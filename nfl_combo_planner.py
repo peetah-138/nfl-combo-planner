@@ -8462,6 +8462,7 @@ def insurance_words(h, o):
 SCORES_URL = "https://site.api.espn.com/apis/site/v2/sports/football/nfl/scoreboard"
 SCORES = {"at": 0, "by_team": {}}
 SCORES_BY = {}            # league -> {"at": time, "by": {team key: [game info, ...]}}
+SCORES_OK = {}            # league -> did the last ESPN read answer 2xx on every request (False on a 429 or error page; display pacer only)
 
 # Every sport the Live page can show, including leftover college-basketball combos.
 SPORTS = {
@@ -9322,6 +9323,7 @@ def fetch_scores(max_age=None, code=None):
     if sp.get("feed"):
         return _fetch_feed_scores(code, sp, got)
     by = {}
+    all_ok = True
     try:
         events = []
         base = sp.get("score_q") or sp["q"]      # scores may ask wider than the lines do (college football: FCS too)
@@ -9337,6 +9339,7 @@ def fetch_scores(max_age=None, code=None):
             if not evs and "dates" in q:
                 r = requests.get(url, params=base, timeout=8)
                 evs = r.json().get("events", []) if r.ok else []
+            all_ok = all_ok and bool(r.ok)         # (#694) a 429 still saves an empty board below; this lets the pacer see it
             events += evs
         for ev in events:
             comp = (ev.get("competitions") or [{}])[0]
@@ -9399,7 +9402,9 @@ def fetch_scores(max_age=None, code=None):
                             "@" + (tm.get("abbreviation") or "").upper()} - {"", "@"}:
                     by.setdefault(alt, []).append(info)
     except (requests.RequestException, ValueError, TypeError, AttributeError):
+        SCORES_OK[code] = False
         return got["by"]
+    SCORES_OK[code] = all_ok
     SCORES_BY[code] = {"at": time.time(), "by": by}
     if code == LEAGUE["code"]:
         SCORES.update(at=time.time(), by_team=by)

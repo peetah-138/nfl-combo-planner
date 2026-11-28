@@ -1400,6 +1400,15 @@ SCORES_CALLS_PER_MIN_CAP = 36                # ESPN scoreboard reads per minute 
 LIVE_TICK_MIN_GAP_SECS = 2                   # at most one extra "new data" tick this often
 
 
+def score_read_good(before, after, by, answered_ok=True):
+    """Was one scoreboard read good, for the pacer's back-off count? Not when the timestamp did not move, ESPN did not
+    answer 2xx (a 429 or error page is saved as an empty board with a fresh timestamp, so the timestamp alone looks
+    fine: #694), or the board came back empty after a board with games."""
+    if (after.get("at") or 0) <= (before.get("at") or 0):
+        return False
+    return bool(answered_ok) and not (not by and before.get("by"))
+
+
 class ScorePacer:
     """Keeps the faster score reads inside ESPN's comfort zone: a ceiling on reads per minute, and a back-off when
     reads fail. Pure bookkeeping (no network); the web app wraps its scoreboard read with it."""
@@ -3291,7 +3300,7 @@ def webapp_main():
             by = _orig_fetch_scores(max_age=age, code=c)
             now_got = A.SCORES_BY.get(c) or {}
             # a failed read keeps the old timestamp; a 429 or error page comes back as an empty board
-            PACER.note(not ((now_got.get("at") or 0) <= (got.get("at") or 0) or (not by and got.get("by"))), c)
+            PACER.note(score_read_good(got, now_got, by, A.SCORES_OK.get(c, True)), c)
             return by
         except Exception:
             PACER.note(False, c)
