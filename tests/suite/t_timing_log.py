@@ -170,12 +170,26 @@ callers = [m.start() for m in _re.finditer(r"(?<![\w.])timing_log_pass\(", engin
 ok("timing_log_pass is only defined in the engine (no engine caller; the watcher calls it)",
    len(callers) == 1 and "def timing_log_pass(" in engine_src, len(callers))
 wsrc = open(os.path.join(REPO, "watcher", "combo_watcher.py"), encoding="utf-8").read()
-ok("the watcher calls it twice, both after the lock block", wsrc.count("H.timing_log_pass()") == 2)
+ok("the watcher calls it once, in shadow_loop", wsrc.count("H.timing_log_pass()") == 1)
+ok("no timing_log_pass call anywhere inside panel_loop (it runs under odds.lock)",
+   "timing_log_pass" not in wsrc[wsrc.index("def panel_loop("):wsrc.index("def ", wsrc.index("def panel_loop(") + 10)])
 k = wsrc.index("H.panel_pass(log=log) + H.panel_settle()")
 blk = wsrc[k:wsrc.index("n_lab = H.lab_pass()")]
 tail = wsrc[wsrc.index("n_lab = H.lab_pass()"):]
-ok("the call in the odds.lock pass sits outside the `with odds.lock` block",
+ok("the shadow_loop call sits after, and outside, the `with odds.lock` block",
    "timing_log_pass" not in blk and tail.splitlines()[1].startswith("            H.timing_log_pass()"), tail.splitlines()[:2])
+# every `with odds.lock:` block in the watcher: none contains the call (indent-based)
+bad = []
+wl = wsrc.splitlines()
+for n_, ln in enumerate(wl):
+    if ln.strip() == "with odds.lock:":
+        ind = len(ln) - len(ln.lstrip())
+        m_ = n_ + 1
+        while m_ < len(wl) and (not wl[m_].strip() or len(wl[m_]) - len(wl[m_].lstrip()) > ind):
+            if "timing_log_pass" in wl[m_]:
+                bad.append(m_ + 1)
+            m_ += 1
+ok("no `with odds.lock:` block in the watcher contains timing_log_pass", not bad, bad)
 ok("the ledger read is narrowed to the needed tickers", "from ledger where ticker in (" in inspect.getsource(E.timing_log_pass)
    and 'select ticker, fees, sell_fees from ledger")' not in inspect.getsource(E.timing_log_pass))
 # tools/timing_report.py --prod: --limit goes to read_prod_logs, and only a bare {"error": ...} line is dropped

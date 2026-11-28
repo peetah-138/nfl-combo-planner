@@ -1930,7 +1930,6 @@ def panel_loop(odds, conf, every=60):
                 if time.time() - settled >= 5 * 60:       # results, exits and game-time prices: every 5 minutes
                     settled = time.time()
                     H.panel_settle()
-                    H.timing_log_pass()                   # (#649) record-only; never raises, never buys
                 lt = time.localtime()
                 if lt.tm_hour == 8 and conf.get("recap_day") != time.strftime("%Y-%m-%d"):
                     conf["recap_day"] = time.strftime("%Y-%m-%d")
