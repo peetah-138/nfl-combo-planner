@@ -40,28 +40,41 @@ function fbNote(b,msg,tone){document.querySelectorAll('.fbnote').forEach(e=>e.re
 function fbFlying(t){return !!(S.fbFly&&S.fbFly[t]);}
 function fbFly(t,on){S.fbFly=S.fbFly||{};if(on)S.fbFly[t]=1;else delete S.fbFly[t];}
 function fbBusyToast(){toast('That one is still going through. Check Live in a moment.',4000);}
+/* #695: after Cash out / Place hedge ends on "Check Kalshi" (unknown outcome) that ticker stays locked for 90 s, so Pete cannot
+   send it again before he has looked at Kalshi. Client-only; it never changes a request, only blocks a new one for THAT ticker.
+   Unlocks by itself after 90 s (checked on use, no timer to leak) or when a fresh Live read shows the position changed. */
+const FB_CHK_MS=90000;
+function fbSig(t){const c=((S.live&&S.live.combos)||[]).find(x=>x.t===t);return c?JSON.stringify([c.cost,c.pays,!!(c.hedge&&c.hedge.done)]):'gone';}
+function fbChkOn(t){const k=S.fbChk&&S.fbChk[t];if(!k)return false;if(Date.now()-k.at>=FB_CHK_MS){delete S.fbChk[t];return false;}return true;}
+function fbChkLock(t,sig){S.fbChk=S.fbChk||{};S.fbChk[t]={at:Date.now(),sig:sig};}
+function fbChkSweep(){if(!S.fbChk)return;Object.keys(S.fbChk).forEach(t=>{if(!fbChkOn(t))return;const g=fbSig(t);if(g!=='gone'&&g!==S.fbChk[t].sig)delete S.fbChk[t];});}   // a combo missing from a read keeps the lock (a flaky read must not unlock; there is nothing to tap anyway)
+/* the one guard in front of Cash out / Place hedge: true = blocked (already said why) */
+function fbHold(t){if(fbFlying(t)){fbBusyToast();return true;}
+ if(fbChkOn(t)){okSheet('Check Kalshi',null,'The last try on this one may or may not have gone through. Look at Kalshi first. It unlocks by itself in a minute or two, or as soon as your account shows a change.',true);return true;}
+ return false;}
+const fbCents=x=>'$'+(+x).toFixed(2);
 /* the button was on a sheet that has since closed: say a refusal in a toast instead of painting a dead button */
 function fbRefused(b,msg){if(b&&b.isConnected&&!(b.closest('#modal')&&!b.closest('#modal.on')))return false;   // gone: removed, or its sheet was closed
  toast(msg,7000,'bad');return true;}
 const FB_LOST='Couldn\'t reach your Mac, so this may or may not have gone through. Check Live before trying again.';
 /* Cash out (the sheet from sell()): same request as before, {a:'go',t}; one tap at a time */
-async function fbSell(t){if(fbFlying(t)){fbBusyToast();return;}const b=$('#sellgo');if(!b||!fbPend(b,'Selling… confirming with Kalshi'))return;hap();fbFly(t,1);
+async function fbSell(t){if(fbHold(t))return;const b=$('#sellgo');if(!b||!fbPend(b,'Selling… confirming with Kalshi'))return;hap();fbFly(t,1);const sig0=fbSig(t);
  const c=((S.live&&S.live.combos)||[]).find(x=>x.t===t)||{};let r;
  try{r=await api('/app/api/act',{a:'go',t});}catch(e){r={ok:false,lost:true,msg:FB_LOST.replace('gone through','sold')};}finally{fbFly(t,0);}
  const k=fbKind(r),msg=r&&r.msg||'';
- if(k==='ok'){fbEnd(b,'ok','Sold'+(r.offer!=null?' · '+money(r.offer):c.offer!=null?' · '+money(c.offer):''));closeModal();S.momSeen=S.momSeen||{};S.momSeen['s:'+t]=1;
+ if(k==='ok'){fbEnd(b,'ok','Sold'+(r.offer!=null?' · '+fbCents(r.offer):c.offer!=null?' · '+fbCents(c.offer):''));closeModal();S.momSeen=S.momSeen||{};S.momSeen['s:'+t]=1;
   setTimeout(()=>soldSheet({label:momName(c),back:r.offer!=null?r.offer:c.offer,cost:c.cost}),360);}
- else if(k==='chk'){okSheet('Check Kalshi',null,(msg||FB_LOST).replace(/^⚠️\s*/,'')+(r.lost||r.check?'':' Check Live to see whether it sold.'),true);}
+ else if(k==='chk'){fbChkLock(t,sig0);okSheet('Check Kalshi',null,(msg||FB_LOST).replace(/^⚠️\s*/,'')+(r.lost||r.check?'':' Check Live to see whether it sold.'),true);}
  else if(!fbRefused(b,msg||'Kalshi didn\'t take it, so nothing was sold.')){fbEnd(b,'bad','Didn\'t go through · tap for a new offer',20000);fbNote(b,msg||'Kalshi didn\'t take it, so nothing was sold.');
   /* the retry re-enters the normal flow: a fresh offer, never the old request */
   b.onclick=()=>{closeModal();ask(t);};b.dataset.t=t;b._fbOld='Get a new offer';}
  load('live',true);}
 /* Place hedge: same request as before, {a:'hedgego',t}; the sheet stays up until the answer is in */
-async function fbHedge(b){const t=b&&b.dataset.t;if(!t)return;if(fbFlying(t)){fbBusyToast();return;}if(!fbPend(b,'Placing hedge… confirming with Kalshi'))return;hap();fbFly(t,1);let r;
+async function fbHedge(b){const t=b&&b.dataset.t;if(!t)return;if(fbHold(t))return;if(!fbPend(b,'Placing hedge… confirming with Kalshi'))return;hap();fbFly(t,1);const sig0=fbSig(t);let r;
  try{r=await api('/app/api/act',{a:'hedgego',t});}catch(e){r={ok:false,lost:true,msg:FB_LOST.replace('gone through','been placed')};}finally{fbFly(t,0);}
  const k=fbKind(r),msg=r&&r.msg||'';
  if(k==='ok'){fbEnd(b,'ok','Hedged');okSheet('Hedged',null,msg.replace(/^✅\s*/,''));}
- else if(k==='chk'){okSheet('Check Kalshi',null,(msg||FB_LOST).replace(/^⚠️\s*/,'')+(r.lost||r.check?'':' Check Live to see whether it went through.'),true);}
+ else if(k==='chk'){fbChkLock(t,sig0);okSheet('Check Kalshi',null,(msg||FB_LOST).replace(/^⚠️\s*/,'')+(r.lost||r.check?'':' Check Live to see whether it went through.'),true);}
  else if(!fbRefused(b,msg||'The hedge wasn\'t placed. Nothing was bought.')){fbEnd(b,'bad','Didn\'t go through · tap to look again',20000);fbNote(b,msg||'The hedge wasn\'t placed. Nothing was bought.');
   b.onclick=()=>{closeModal();hedge(t);};b._fbOld='Look at the hedge again';}
  load('live',true);}
