@@ -24968,7 +24968,7 @@ def _full_auto_pass(paused=False, may_trade=True, now=None, log=print):
                     for c in items0:                         # sized as the live pass sizes them (_fa_sized), each as if the ones before were bought
                         s0 = _fa_sized(float(c.get("stake") or 0), _fa_knob(caut["level"], "size"), mult0, room0, free0, left0, bud0)
                         s0 = _fa_loss_fit(s0, left0)
-                        if s0 >= PANEL_OWN_MIN and g0.allows(c, s0):
+                        if s0 >= PANEL_OWN_MIN and s0 <= room0 + 0.01 and s0 <= free0 + 0.01 and g0.allows(c, s0):   # #645: a bet that would not fit does not use up room
                             g0.take(c, s0)
                             kept0.append(c)
                             room0, free0, left0, bud0 = room0 - s0, free0 - s0, left0 - s0, bud0 - s0
@@ -26498,7 +26498,11 @@ def _ap_knob_braked(kst, now):
     """True while smart sell's own per-league knob brake is on anywhere (the same any-league test the live sellers use), or when
     the knob state can't be read (fail closed: unreadable = braked). #665: only ever blocks a reset that would loosen."""
     try:
-        return bool(_knob_braked_any(kst if kst is not None else knob_state(), now))
+        if kst is None:
+            if not _ap_raw_knobs():
+                return True                                  # #682: a damaged file reads as {} (not braked); the card must fail closed too
+            kst = knob_state()
+        return bool(_knob_braked_any(kst, now))
     except Exception:
         return True
 
