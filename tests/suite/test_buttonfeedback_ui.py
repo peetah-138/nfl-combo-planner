@@ -70,7 +70,7 @@ def state(pg, sel):
 LIVE = "S.live={combos:[{t:'T1',label:'Test combo',offer:12.5,cost:10,p:.5,pays:20,group:'pending',offer_real:true,legs:[],sports:['nfl'],hedge:{name:'Colts',cost:3,locked:10,done:false}}],singles:[]};"
 def reset(pg):
     SENT.clear(); HELD.clear()
-    ev(pg, "closeModal();S.buying=false;S.pSend=false;S.sb=null;S.ss=null;S.potq=null;document.querySelectorAll('.fbfix,.fbnote').forEach(e=>e.remove());1")
+    ev(pg, "closeModal();S.fbChk={};S.buying=false;S.pSend=false;S.sb=null;S.ss=null;S.potq=null;document.querySelectorAll('.fbfix,.fbnote').forEach(e=>e.remove());1")
     nap(300)
 def fixture(pg, id_, label="Go"):
     ev(pg, f"(()=>{{const b=document.createElement('button');b.className='btn acc fbfix';b.id={json.dumps(id_)};b.textContent={json.dumps(label)};b.style.cssText='position:fixed;left:20px;top:300px;z-index:1';document.body.appendChild(b);return 1}})()")
@@ -196,7 +196,7 @@ with sync_playwright() as pw:
             if ev(pg, "!!(S.fbFly&&S.fbFly.T1)"): bad(f"{tag}: {kind}: the flag must clear when the answer arrives")
             if "expired" not in ev(pg, TOAST) or "bad" not in ev(pg, "document.getElementById('toast').className"): bad(f"{tag}: {kind}: a refusal after the sheet closed should be a red toast: {ev(pg, TOAST)!r}")
             if len(SENT) != 1: bad(f"{tag}: {kind}: only one request: {SENT}")
-            # a lost reply clears the flag too, and the sheet can be opened again
+            # a lost reply clears the in-flight flag too (the 90 s Check Kalshi lock is separate: test_checkkalshi_lock_ui.py; reset() clears it)
             reset(pg); ev(pg, "S.fbFly={};1"); ev(pg, js_open + ";1"); wait(pg, f"!!document.querySelector({json.dumps(wait_sel)})"); ev(pg, call + ";1"); wait_held(1); answer(None, abort=True)
             wait(pg, "/Check Kalshi/.test(document.querySelector('#sheet').innerText)", 6)
             if ev(pg, "!!(S.fbFly&&S.fbFly.T1)"): bad(f"{tag}: {kind}: the flag must clear on a failed request")

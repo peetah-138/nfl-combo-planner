@@ -2233,6 +2233,95 @@ Changed (no computed number changes, only how they are shown):
 
 Tests: `tests/suite/test_polish_results.py` (exact strings, 44px, skeleton, empty state).
 
+**Release 151: Check Kalshi lock and Sold cents (#695 item 4; client only).**
+
+Client only (`press.js`, one guard each in `live.js` and `common.js`). Request bodies, endpoints, amounts and cids are unchanged:
+Cash out still sends `{a:'go',t}` and Place hedge `{a:'hedgego',t}`.
+
+- When Cash out or Place hedge ends on "Check Kalshi" (lost reply, timeout, non-JSON, a "may or may not" message, or no check mark),
+  that ticker is locked for 90 seconds. Reopening Cash out or Place hedge for it (sheet, Live card or combo page) shows the
+  "Check Kalshi" card instead of a sheet, and sends nothing. The label has no countdown.
+- It unlocks after 90 s (checked when used, no timer), or as soon as a fresh Live read (`load('live', true)`) shows the position
+  changed (cost, payout or hedge-done differs from just before the request). A combo merely missing from a read keeps the lock (fail closed).
+- Only that ticker locks. A confirmed success or a plain refusal never starts the lock. The old in-flight flag still clears in `finally`.
+- The Sold label shows cents ("Sold · $12.50", "Sold · $40.00").
+
+Tests: `test_checkkalshi_lock_ui.py` (new); `test_buttonfeedback_ui.py` clears the lock between cases.
+
+The Live card's Cash out / Hedge buttons look normal while locked; a tap shows the Check Kalshi card (chosen to keep the change small and in one place).
+
+**Release 151: Timing log outside odds.lock (#649; record only).**
+
+- #649: the buy-timing log (record-only) no longer runs inside `panel_settle` or inside panel_loop's `with odds.lock`
+  block. The only caller is shadow_loop, right after its `with odds.lock` block is released. Its ledger read is limited to
+  the tickers the bets need (read in chunks of 400) instead of the whole ledger. The pl/fees/stake refresh was already
+  fixed in #662. No order, size, limit, brake or sale changed. Closes #649.
+- #648 and #647 skipped (need Pete's decision, see the comments on each issue).
+- Test only: t_sbaccel's 5-hour game lead crossed UTC midnight after 19:00 UTC and failed every evening; the lead now stops at midnight.
+
+**Release 151: In-game field, round 2 (package M5).**
+
+Display only: nothing here reads or changes a price, bet, cap, Pause or rule 8; it fetches nothing. Only
+`watcher/spa/field.js` and `field.css` changed (game.js, game_tabs.js, game.css and every money or server file are
+untouched; the strip is still drawn by `fieldStrip()` and decorated by `Field.update`). NFL only: the app has no court,
+rink or diamond view for basketball, baseball or hockey, so there is nothing to animate there.
+
+- **Ball arc.** A play of 15 yards or more flies in an arc (8 to 20 px high, half a pixel per yard) with a spin, and a
+  shadow stays on the grass and shrinks while the ball is high. Shorter plays still slide.
+- **Gliding markers.** A thin line-of-scrimmage line sits under the ball; it and the gold first-down marker (now with a
+  knob) glide to their new spot instead of jumping. On a change of possession they fade in at the new spot.
+- **Possession arrow** swings around (old way for an instant, then the new way) on a turnover or a change of ball.
+- **Red zone glow** on the attacked end zone's last 20 yards, and a soft glow in the offence's colour on the end zone
+  being attacked. Both are static, and breathe only while the game is live and the feed is fresh.
+- **Team end zones**: stripes in the team's alternate colour and a shade toward the outer edge.
+- **Scoring burst.** A TD sends 24 seeded particles out of the end zone in the scorer's colour (a field goal 14), with
+  the existing wash, banner, ball flight and uprights. **When the other team scores** (the opponent of the pick on this
+  game; no pick side on a game total) it is sober: a quiet grey tag, no wash, no crowd, no burst, no end zone pulse (the
+  ball still flies so the play is shown). A turnover or change of ball that favours the opponent is grey too.
+- **Down-and-distance chip** rolls in: up for the next down, down with a small pop for a new first down, a fade for any
+  other change; the ball-spot text slides in.
+- **Crowd band** along the bottom of the grass swells twice (team colour) when the win chance moves 4 points or more
+  toward the pick between two consecutive fresh snapshots, bigger for a bigger swing (full at 20 points); a swing against
+  it is one slow grey dip.
+- **Rules kept.** Transform and opacity only, `--elev-1` for the knob. One-shot motion only between two real
+  consecutive snapshots (not after a 90 s gap, not while stale, not across live/replay); every loop is under
+  `.fxlive`; loops pause when hidden or offscreen (`.fxpaused`); reduced motion gets the final state only.
+
+Tests: `t_field_m5.py` (arc height, pick side and tone, swing, chip change, seeded capped burst, consecutive rule, loop
+gating and the sober branch). Existing `t_field_motion.py` and `test_fieldstrip.py` still pass.
+
+**Release 151: Polish round 2 (#695, #697 client side; display and motion only).**
+
+Display and motion only. No buy, sell, size, poll timing or server code changed. `field.js`, `field.css`, `common.js` and `press.js` untouched.
+
+**Audit (390x844 phone, Live, Build, Games, game sheet, Results, Settings) and what changed:**
+1. (Dropped) Games cards with no win chance keep their empty chance row on purpose so card heights match (existing page tests require it).
+2. Games bet-type chips were clipped sideways; they now scroll with the edge fade (`.chips.scroll`).
+3. New `motion5.js`/`motion5.css`: a hairline and soft shadow under the top bar once the page has scrolled (IntersectionObserver on a 1px sentinel; no scroll listener, nothing runs while hidden).
+4. Switches (`.tg`): spring on the knob and a stretch while pressed.
+5. Number flash: a gain lifts a touch; a loss is a short dim, no glow.
+6. Sheets leave faster than they arrive, the backdrop blurs slightly, accordions fade as they fold.
+7. The success check pops; segmented buttons ease between states.
+8. Full auto rows ("Confidence" and its value) no longer run together (`.mini` gap, right-aligned value).
+
+**#695 fixes:** game motion stops going stale at 20 s like the game feed (`staleLimit` in `motion3.js`, was 60 s); a lost reply on a panel tap says it may or may not have gone through and asks to check; the Sold sheet treats a $0 sale as break-even (neutral, "Closed", no tick or confetti).
+**#697 client side:** leg scores escaped in `legTag`; `Motion4` calls guarded; `hedge()` guards a missing combo; dead `off` flag removed from `ssChip`.
+
+**Deferred:** #695 item 4 (keep Cash out / Place hedge locked 90 s after an unknown answer) and the Sold label showing cents: money-request behaviour in `press.js`, needs its own reviewed PR. Left for the field builder: `field.js` stale/hidden items. Not done: `rollNums` hidden-tab gate (in `common.js`), `fbEnd` iOS haptics after an await, #697 server items.
+
+Tests: `t_polish_r2.py`, `t_motion_m3.py` (stale limits).
+
+**Release 151: No-money cleanup, queue batch r6 (timing report and test tightening).**
+
+No-money cleanup from backlog queue 5. No trading code changed.
+
+- `tools/timing_report.py --prod` now asks for up to 1000 rows (`--limit N`, was the 200-row default) and drops only real
+  `{"error": ...}` lines instead of any line containing the word "error" (#651 part i).
+- `t_timing_log` is tighter: it fails if the buy-path functions it guards are renamed, and checks that `timing_log_pass`
+  is called from one place only (#650 part f).
+- #650 part g (a stop-loss step UP test) already exists in `t_autopilot_633b`; noted on the issue.
+- Skipped: #648, #647, #649 (money paths), #64 and #148 (large screen work in settings.js/build.js, areas under visual polish).
+
 ### Selling: smart sell everywhere
 - Smart sell runs on **every bet**: combos, singles, spreads, totals — the app's and ones Pete places on Kalshi
   himself — each with a per-bet switch on Live: "🤖 Smart sell" / "✋ I'll sell it" (`combo_selfsell.json`).

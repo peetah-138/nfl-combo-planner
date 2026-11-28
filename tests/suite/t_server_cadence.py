@@ -51,3 +51,57 @@ Q.note(True, "nba")
 ok("the failing league's own good read resets it", Q.max_age(True, "nba") == 5)
 ok("wrapper serves cache on exception, no second read", "return got[\"by\"]" in src and src.count("_orig_fetch_scores(") == 3 and "except Exception:\n            PACER.note(False, c)" in src)
 ok("explicit max_age (trading guards) bypasses the pacer ceiling and back-off", "if max_age is not None:" in src and "return _orig_fetch_scores(max_age=max_age, code=code)" in src and src.index("if max_age is not None:    # an explicit age") < src.index("PACER.allow()"))
+
+# (#694) a 429 saves an empty board with a fresh timestamp: the pacer must still count it as a bad read
+eng_spec = importlib.util.spec_from_file_location("ENG", os.path.join(REPO, "nfl_combo_planner.py"))
+ENG = importlib.util.module_from_spec(eng_spec); eng_spec.loader.exec_module(ENG)
+class _R:
+    def __init__(s, code, js=None): s.status_code, s.ok, s._js = code, code < 400, js or {}
+    def json(s): return s._js
+_code = next(c for c, v in ENG.SPORTS.items() if v.get("espn") and not v.get("feed"))
+_orig_get = ENG.requests.get
+ENG.requests.get = lambda *a, **k: _R(429)
+ENG.SCORES_BY.pop(_code, None)
+by429 = ENG.fetch_scores(max_age=0, code=_code)
+ok("engine: a 429 read saves an empty board but flags the read bad",
+   by429 == {} and ENG.SCORES_BY[_code]["by"] == {} and ENG.SCORES_TLS.ok is False)
+ENG.requests.get = lambda *a, **k: _R(503)
+ENG.fetch_scores(max_age=0, code=_code)
+ok("engine: a 5xx read is bad", ENG.SCORES_TLS.ok is False)
+for _st in (404, 400):
+    ENG.requests.get = lambda *a, _st=_st, **k: _R(_st)
+    ENG.fetch_scores(max_age=0, code=_code)
+    ok(f"engine: a persistent {_st} is not a back-off reason", ENG.SCORES_TLS.ok is True)
+ENG.requests.get = lambda *a, **k: _R(200, {"events": []})
+ENG.fetch_scores(max_age=0, code=_code)
+ok("engine: a 200 with no games flags the read good", ENG.SCORES_TLS.ok is True)
+import threading as _t
+_res = []
+def _other():
+    ENG.requests.get = lambda *a, **k: _R(429); ENG.fetch_scores(max_age=0, code=_code); _res.append(ENG.SCORES_TLS.ok)
+ENG.requests.get = lambda *a, **k: _R(200, {"events": []}); ENG.fetch_scores(max_age=0, code=_code)
+_th = _t.Thread(target=_other); _th.start(); _th.join()
+ok("engine: another thread's bad read does not overwrite this thread's flag", _res == [False] and ENG.SCORES_TLS.ok is True)
+ENG.requests.get = _orig_get
+
+R_ = W.ScorePacer(clock=lambda: t[0])
+before = {"at": 0, "by": {}}                        # nothing cached; a 429 then lands as an empty board, fresh timestamp
+for i in range(2):                                  # the 1,0,1,0 pattern from the issue: empty-to-empty reads, both 429
+    after = {"at": 1000.0 + i, "by": {}}
+    R_.note(W.score_read_good(before, after, {}, answered_ok=False), "nba")
+    before = after
+ok("two 429s in a row now reach the fail limit and back off to 8s",
+   R_.fails["nba"] == 2 and R_.max_age(True, "nba") == W.SCORES_BACKOFF_SECS)
+for i in range(4):
+    after = {"at": 1002.0 + i, "by": {}}
+    R_.note(W.score_read_good(before, after, {}, answered_ok=False), "nba"); before = after
+ok("further 429s double the age up to the 60s cap", R_.max_age(True, "nba") == W.SCORES_BACKOFF_MAX_SECS)
+ok("a real 200 empty board (no games) is still a good read",
+   W.score_read_good({"at": 1, "by": {}}, {"at": 2, "by": {}}, {}, answered_ok=True))
+ok("a 200 board with games is good and resets", W.score_read_good({"at": 1, "by": {}}, {"at": 2, "by": {"x": [1]}}, {"x": [1]}))
+ok("an unmoved timestamp is still bad even when answered ok", not W.score_read_good({"at": 5, "by": {}}, {"at": 5, "by": {}}, {}, True))
+ok("wrapper feeds the engine's SCORES_OK flag to the pacer", 'score_read_good(got, now_got, by, getattr(A.SCORES_TLS, "ok", True))' in src)
+ok("max_age reads still bypass the pacer before any SCORES_OK or pacer bookkeeping",
+   src.index("return _orig_fetch_scores(max_age=max_age, code=code)") < src.index('getattr(A.SCORES_TLS, "ok", True)')
+   and src.index("return _orig_fetch_scores(max_age=max_age, code=code)") < src.index("PACER.allow()")
+   and src.count("_orig_fetch_scores(") == 3)
