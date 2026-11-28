@@ -66,11 +66,12 @@ ok("'cand' is exactly single_candidates' own rule", {x["ticker"] for x in same i
    == {c["legs"][0]["ticker"] for c in pool if c["grade"] == "cand"})
 
 # line_candidates: its answer is unchanged; every strike it priced with an edge is stashed
-DAY = time.strftime("%y%b%d", time.gmtime(now + 5 * 3600)).upper()   # the event's own date must be the game's day (#482)
+LEAD = min(5 * 3600, 86340 - now % 86400)   # stay inside today (UTC): the 5 h lead crossed midnight after 19:00 UTC and failed
+DAY = time.strftime("%y%b%d", time.gmtime(now + LEAD)).upper()   # the event's own date must be the game's day (#482)
 E.line_markets = lambda code: [{"ticker": f"KXNBASPREAD-{DAY}BOSNYK-BOS{k}", "event_ticker": f"KXNBASPREAD-{DAY}BOSNYK",
                                 "kind": "spread", "floor_strike": k - 0.5, "yes_sub_title": f"Boston Celtics wins by over {k - 0.5}",
                                 "yes_ask_dollars": "0.50"} for k in (4, 5, 6)]
-start = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now + 5 * 3600))
+start = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now + LEAD))
 E.espn_lines = lambda code: {"g": {"home_abbr": "NYK", "away_abbr": "BOS", "home": "New York Knicks", "away": "Boston Celtics",
                                    "spread_home": 4.5, "total": 220, "start": start}}
 FAIRS = {3.5: 0.60, 4.5: 0.535, 5.5: 0.45}
