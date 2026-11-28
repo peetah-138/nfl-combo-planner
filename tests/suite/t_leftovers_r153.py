@@ -1,6 +1,5 @@
 # CHECK: group=engine
-"""Release 153 leftovers (#707-#710, #717, #712 minor): knob-reset refusal wording for a damaged file, a 429 keeping the old
-score board, and source checks for the display fixes. Wording and display only: no order, sale or limit is touched."""
+"""Release 153 leftovers (#707-#710, #717, #712 minor): knob-reset refusal wording for a damaged file, and source checks for the display fixes. Wording and display only: no order, sale or limit is touched."""
 import os, json, tempfile, importlib.util
 os.environ["COMBOWATCH_HOME"] = os.path.abspath("wahome")
 spec = importlib.util.spec_from_file_location("E", "wahome/engine.py"); E = importlib.util.module_from_spec(spec); spec.loader.exec_module(E)
@@ -18,23 +17,6 @@ json.dump({"groups": {}, "brake": {}, "settings": {}}, open(E.KNOBS_FILE, "w"))
 a, why = E._ap_reset_why(item, False, True, True)
 ok("readable knob file + league brake: still the brake wording", a is False and "own brake" in why)
 ok("no brake: allowed as before", E._ap_reset_why(item, False, True, False) == (True, ""))
-
-# 2. #717: ESPN 429 keeps the previous board and its timestamp; the pacer sees the failure
-class R:
-    status_code = 429
-    ok = False
-    def json(self): return {}
-E.requests.get = lambda *a, **k: R()
-old = {"at": 1.0, "by": {"Team": [{"me": 3}]}}
-E.SCORES_BY["nba"] = old
-by = E.fetch_scores(max_age=0, code="nba")
-ok("429: previous board returned", by == old["by"])
-ok("429: board and timestamp kept (not replaced by an empty one)", E.SCORES_BY["nba"] is old and old["at"] == 1.0)
-ok("429: pacer flag says not ok", E.SCORES_TLS.ok is False)
-E.SCORES_BY["nba"] = {"at": E.time.time(), "by": {}}
-E.SCORES_TLS.ok = False
-E.fetch_scores(code="nba")
-ok("early return (cache fresh) resets the pacer flag to ok", E.SCORES_TLS.ok is True)
 
 # 3. display source checks
 mom, live, fld, m5 = rd("moments.js"), rd("live.js"), rd("field.js"), rd("motion5.css")

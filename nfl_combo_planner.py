@@ -9316,7 +9316,6 @@ def fetch_scores(max_age=None, code=None):
     Keeps the last good copy if ESPN can't be reached."""
     import time
     code = code or LEAGUE["code"]
-    SCORES_TLS.ok = True                  # (#717) early returns below (cache still fresh, no feed) are not a back-off reason
     max_age = SCORES_MAX_AGE if max_age is None else max_age
     sp = SPORTS.get(code)
     got = SCORES_BY.get(code) or {"at": 0, "by": {}}
@@ -9341,7 +9340,7 @@ def fetch_scores(max_age=None, code=None):
             if not evs and "dates" in q:
                 r = requests.get(url, params=base, timeout=8)
                 evs = r.json().get("events", []) if r.ok else []
-            all_ok = all_ok and not (r.status_code == 429 or r.status_code >= 500)   # (#694/#717) all_ok only sees the last response per query; a 429 keeps the old board below
+            all_ok = all_ok and not (r.status_code == 429 or r.status_code >= 500)   # (#694) a 429 still saves an empty board below; this lets the pacer see it
             events += evs
         for ev in events:
             comp = (ev.get("competitions") or [{}])[0]
@@ -9407,8 +9406,6 @@ def fetch_scores(max_age=None, code=None):
         SCORES_TLS.ok = False
         return got["by"]
     SCORES_TLS.ok = all_ok
-    if not all_ok and not by and got["by"]:
-        return got["by"]                  # (#717) ESPN said 429/5xx and sent nothing: keep the last board and its own timestamp
     SCORES_BY[code] = {"at": time.time(), "by": by}
     if code == LEAGUE["code"]:
         SCORES.update(at=time.time(), by_team=by)
