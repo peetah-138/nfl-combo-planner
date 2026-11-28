@@ -2,8 +2,10 @@
 .fld .fball,.fld .fdir{transition:none}
 .fstrip .fld{--fxc:var(--acc,#2a6)}
 /* richer end zones: a stripe texture and a bright goal line, team colour comes from the existing inline background */
-.fstrip .ez{overflow:hidden}
-.fstrip .ez::before{content:"";position:absolute;inset:0;background:repeating-linear-gradient(135deg,rgba(255,255,255,.14) 0 6px,rgba(255,255,255,0) 6px 12px);pointer-events:none}
+.fstrip .ez{overflow:hidden;--ezalt:#fff}
+.fstrip .ez span{position:relative;z-index:1}
+.fstrip .ez::before{content:"";position:absolute;inset:0;background:repeating-linear-gradient(135deg,color-mix(in srgb,var(--ezalt) 22%,transparent) 0 6px,transparent 6px 12px),linear-gradient(90deg,rgba(0,0,0,.3),transparent);pointer-events:none}
+.fstrip .ez.r::before{background:repeating-linear-gradient(135deg,color-mix(in srgb,var(--ezalt) 22%,transparent) 0 6px,transparent 6px 12px),linear-gradient(270deg,rgba(0,0,0,.3),transparent)}
 .fstrip .ez.l::after,.fstrip .ez.r::after{content:"";position:absolute;top:0;bottom:0;width:2px;background:rgba(255,255,255,.7);pointer-events:none}
 .fstrip .ez.l::after{right:0}.fstrip .ez.r::after{left:0}
 /* drive trail */
@@ -48,8 +50,29 @@
 .pp{position:relative}
 .pp i.fxrail{position:absolute;left:0;top:0;bottom:0;width:3px;background:var(--yes,#2a6);opacity:0;pointer-events:none;animation:fxrail 1.5s ease-out both}
 @keyframes fxrail{0%{opacity:0}20%{opacity:1}100%{opacity:0}}
+/* ---- round 2 (M5) ---- */
+/* line of scrimmage (the ball arcs over it) and the ball's shadow */
+.fld .grass b.fxlos{position:absolute;top:0;bottom:0;width:2px;margin-left:-1px;background:rgba(255,255,255,.55);pointer-events:none}
+.fld .grass b.fxshd{position:absolute;top:calc(50% + 7px);width:20px;height:5px;margin-left:-10px;border-radius:50%;background:rgba(0,0,0,.6);opacity:0;pointer-events:none;z-index:3}
+/* first-down marker: a gold knob on the chain */
+.fld .fdline::before{content:"";position:absolute;top:-1px;left:-6px;width:9px;height:9px;border-radius:50%;background:#f5d020;box-shadow:var(--elev-1,0 1px 2px rgba(0,0,0,.28))}
+/* red-zone glow (static when not live; breathes only while live and fresh) and the attacked end zone's glow in the offence's colour */
+.fld .grass b.fxrzg{position:absolute;top:0;bottom:0;left:0;width:20%;background:linear-gradient(90deg,rgba(255,70,60,.5),transparent);opacity:.6;pointer-events:none}
+.fld .grass b.fxrzg.r{left:auto;right:0;background:linear-gradient(270deg,rgba(255,70,60,.5),transparent)}
+.fstrip.fxlive b.fxrzg{animation:fxrzg 2.4s ease-in-out infinite}
+@keyframes fxrzg{0%,100%{opacity:.35}50%{opacity:.85}}
+.ez b.fxezg{position:absolute;inset:0;background:var(--c,#fff);opacity:.16;pointer-events:none}
+.fstrip.fxlive .ez b.fxezg{animation:fxezg 2.8s ease-in-out infinite}
+@keyframes fxezg{0%,100%{opacity:.1}50%{opacity:.4}}
+.fstrip.fxpaused b.fxrzg,.fstrip.fxpaused .ez b.fxezg{animation-play-state:paused!important}
+/* scoring burst particles and the crowd band */
+.fld b.fxpt{position:absolute;border-radius:50%;pointer-events:none;z-index:5;opacity:0}
+.fld b.fxcb{position:absolute;left:8.333%;right:8.333%;bottom:20px;height:12px;transform-origin:50% 100%;background:repeating-linear-gradient(90deg,var(--c,#fff) 0 3px,transparent 3px 7px);opacity:0;pointer-events:none;z-index:2}
+/* the other team scored: a quiet grey tag, opacity only, no colour wash */
+.fld .fxban.sober{background:var(--c,#6b7380);animation:fxsober 1.8s ease-out both;box-shadow:none;font-weight:700}
+@keyframes fxsober{0%{opacity:0}18%,75%{opacity:.92}100%{opacity:0}}
 /* reduced motion: static final state only */
 @media (prefers-reduced-motion:reduce){
- .fld .fxban,.fld i.fxwash,.fld i.fxsweep,.ez i.fxezp,.fld .fxcrowd,.fld i.fxup,.pp i.fxrail{display:none!important}
- .fstrip.fxlive i.fxdot,.fstrip.fxlive .fdir,.fld .fball.fxturn,.fld .fdline.fxlock,.fld .frz.fxrz,.fstrip .rzt.fxpop{animation:none!important}
+ .fld .fxban,.fld b.fxpt,.fld b.fxcb,.fld b.fxshd,.fld i.fxwash,.fld i.fxsweep,.ez i.fxezp,.fld .fxcrowd,.fld i.fxup,.pp i.fxrail{display:none!important}
+ .fstrip.fxlive i.fxdot,.fstrip.fxlive .fdir,.fstrip.fxlive b.fxrzg,.fstrip.fxlive .ez b.fxezg,.fld .fball.fxturn,.fld .fdline.fxlock,.fld .frz.fxrz,.fstrip .rzt.fxpop{animation:none!important}
 }
