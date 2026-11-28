@@ -1,0 +1,64 @@
+/* Motion package M6: Build, Settings, self-tuning cards. Transform and opacity only; tokens from app.css. Display only. */
+/* Build: spring stagger on the first six, 30 ms apart (the base stagger rule in common.js tags the grids; this tunes its feel). */
+.m6st.stag>*{animation:m6rise var(--dur-3) var(--spring) both;animation-delay:calc(min(var(--i,0),6)*30ms)}
+@keyframes m6rise{from{opacity:0;transform:translateY(var(--s3)) scale(.985)}to{opacity:1;transform:none}}
+.m6fade{animation:m6fadein var(--dur-3) var(--ease) both}
+.m6soft{animation:m6rise var(--dur-3) var(--ease) both}
+@keyframes m6fadein{from{opacity:0}to{opacity:1}}
+/* Confidence meter: the fill grows from the left; a refill starts from the old level (--w0). */
+.mrow .pickbtn.m6fill::after{animation:m6fill .6s var(--ease) both;animation-delay:var(--m6i,0ms)}
+.mrow .pickbtn.m6refill::after{animation:m6refill .6s var(--ease) both}
+@keyframes m6fill{from{transform:scaleX(0)}}
+@keyframes m6refill{from{transform:scaleX(var(--w0,0))}}
+/* Number rolls: a gain lifts a little and glows green; a drop only dims, no colour alarm. */
+.m6lift{animation:m6lift .5s var(--spring)}
+.m6dim{animation:m6dim .5s var(--ease)}
+@keyframes m6lift{0%{transform:translateY(35%);opacity:.4}100%{transform:none;opacity:1}}
+@keyframes m6dim{0%{opacity:.4}100%{opacity:1}}
+.m6lift{color:var(--yes)}
+/* Add to slip: the flying dot, and the stake stepper press feel. */
+.m6fly{position:fixed;z-index:60;width:14px;height:14px;border-radius:50%;background:var(--acc);box-shadow:var(--elev-2);pointer-events:none;will-change:transform,opacity}
+.stkb{transition:transform var(--dur-1) var(--spring)}
+.stkb:active{transform:scale(.9)}
+.stkh b{display:inline-block}
+/* Loading: a sweep that moves by transform (the old one moved a background), paused while the page is hidden. */
+.skel,.skel-line,.hsk i{position:relative;overflow:hidden;background:var(--panel2);animation:none}
+.skel::after,.skel-line::after,.hsk i::after{content:"";position:absolute;inset:0;background:linear-gradient(90deg,transparent,var(--hover),transparent);transform:translateX(-100%);animation:m6sweep 1.3s var(--ease) infinite}
+@keyframes m6sweep{to{transform:translateX(100%)}}
+html.m6hide .skel::after,html.m6hide .skel-line::after,html.m6hide .hsk i::after{animation-play-state:paused}
+/* Settings: the sections slide by FLIP in motion6.js, so the old grid-rows tween is off for them. */
+.scard>.fold{transition:none}
+.segind{transition:none}
+.m6row{position:relative}
+.m6wash{position:absolute;inset:0;border-radius:inherit;background:color-mix(in srgb,var(--acc) 14%,transparent);opacity:0;pointer-events:none}
+.tg{position:relative}
+.tg.m6on::before,.tg.m6off::before{content:"";position:absolute;inset:0;border-radius:999px;pointer-events:none;animation:m6ring .6s var(--ease) both}
+.tg.m6on::before{box-shadow:0 0 0 2px var(--yes)}
+.tg.m6off::before{box-shadow:0 0 0 2px var(--mute)}
+@keyframes m6ring{from{opacity:.9;transform:scale(1)}to{opacity:0;transform:scale(1.5)}}
+/* Saved tick: ring pulse and a check that pops. Not saved just settles, no shake. */
+.m6tick{display:inline-block;width:1.1em;height:1.1em;vertical-align:-.2em}
+.m6tick svg{width:100%;height:100%;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.m6tick circle{opacity:.35}
+.m6ok .m6tick{animation:m6pop .45s var(--spring)}
+.m6bad{animation:m6settle .5s var(--ease)}
+@keyframes m6pop{0%{transform:scale(.4);opacity:0}60%{transform:scale(1.15);opacity:1}100%{transform:none}}
+@keyframes m6settle{from{opacity:.4;transform:translateY(2px)}to{opacity:1;transform:none}}
+/* Knobs: a step arrow in a neutral colour (a step is not a win or a loss), a sparkline that draws, an Undo chip that pops. */
+.m6arr{display:inline-block;font-style:normal;font-size:.8em;margin-right:6px;color:var(--sub)}
+.m6arr.m6go.up{animation:m6nudgeU .5s var(--spring)}
+.m6arr.m6go.down{animation:m6nudgeD .5s var(--spring)}
+@keyframes m6nudgeU{from{transform:translateY(6px);opacity:0}to{transform:none;opacity:1}}
+@keyframes m6nudgeD{from{transform:translateY(-6px);opacity:0}to{transform:none;opacity:1}}
+.m6spark{position:relative;display:inline-block;width:56px;height:16px;margin-left:8px;vertical-align:middle;color:var(--sub)}
+.m6spark svg{width:56px;height:16px;display:block;overflow:visible}
+.m6spark polyline{stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
+.m6spark i{position:absolute;width:5px;height:5px;margin:-2.5px 0 0 -2.5px;border-radius:50%;background:currentColor}
+.m6spark.m6draw svg{transform-origin:left center;animation:m6draw .7s var(--ease) both}
+.m6spark.m6draw i{animation:m6fadein .3s var(--ease) .6s both}
+@keyframes m6draw{from{transform:scaleX(0)}}
+.fabtns .btn.m6pop{animation:m6pop .5s var(--spring)}
+@media (prefers-reduced-motion:reduce){
+.m6st.stag>*,.m6fade,.m6soft,.mrow .pickbtn.m6fill::after,.mrow .pickbtn.m6refill::after,.m6lift,.m6dim,.m6fly,.skel::after,.skel-line::after,.hsk i::after,.tg.m6on::before,.tg.m6off::before,.m6ok .m6tick,.m6bad,.m6arr.m6go,.m6spark.m6draw svg,.m6spark.m6draw i,.fabtns .btn.m6pop{animation:none!important}
+.mrow .pickbtn::after,.stkb{transition:none}
+.stkb:active{transform:none}}

@@ -22,7 +22,7 @@ ENGINE = os.path.join(HOME, "engine.py")
 CONF = os.path.join(HOME, "watcher.json")
 REPO = "https://raw.githubusercontent.com/peetah-138/nfl-combo-planner/main/"
 NTFY = os.environ.get("COMBOWATCH_NTFY", "https://ntfy.sh")
-WATCHER_VERSION = "2026.11.28.151"
+WATCHER_VERSION = "2026.11.28.152"
 
 # Settings the phone may change on the watcher. Keys and anything else are never accepted.
 SYNCED = ("take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "bankroll", "ride", "tp_follow", "tp_auto", "tp_ladder", "refresh_secs", "auto_sell", "auto_cap", "flex_sell", "flex_learn", "flex_backstop", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "learned_guards", "mkt_hold",
@@ -1398,6 +1398,15 @@ SCORES_BACKOFF_MAX_SECS = 60                 # each further bad read doubles the
 SCORES_FAIL_LIMIT = 2                        # bad reads in a row (error, 429 or empty answer) before backing off
 SCORES_CALLS_PER_MIN_CAP = 36                # ESPN scoreboard reads per minute across all leagues; over it, serve the cache
 LIVE_TICK_MIN_GAP_SECS = 2                   # at most one extra "new data" tick this often
+
+
+def score_read_good(before, after, by, answered_ok=True):
+    """Was one scoreboard read good, for the pacer's back-off count? Not when the timestamp did not move, ESPN did not
+    answer 2xx (a 429 or error page is saved as an empty board with a fresh timestamp, so the timestamp alone looks
+    fine: #694), or the board came back empty after a board with games."""
+    if (after.get("at") or 0) <= (before.get("at") or 0):
+        return False
+    return bool(answered_ok) and not (not by and before.get("by"))
 
 
 class ScorePacer:
@@ -3288,10 +3297,11 @@ def webapp_main():
             if not PACER.allow():                    # ceiling reached: serve the cached copy
                 return got["by"]
             PACER.record_call()
+            A.SCORES_TLS.ok = True
             by = _orig_fetch_scores(max_age=age, code=c)
             now_got = A.SCORES_BY.get(c) or {}
             # a failed read keeps the old timestamp; a 429 or error page comes back as an empty board
-            PACER.note(not ((now_got.get("at") or 0) <= (got.get("at") or 0) or (not by and got.get("by"))), c)
+            PACER.note(score_read_good(got, now_got, by, getattr(A.SCORES_TLS, "ok", True)), c)
             return by
         except Exception:
             PACER.note(False, c)
