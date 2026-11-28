@@ -265,6 +265,7 @@ references and a frame-by-frame motion brief are in issue #12's comments. Still 
 - **Release 2026.11.28.148:** Autopilot "Drift since start" and "Back to start" with fail-closed resets (#145); Buy path follow-ups (date on the ESPN match, pace for full-game totals only, alert path runs the Build page's checks) (#482); autopilot invariant simulator (tests only); no-money batch 5 (#650-#652); Games score memory covers every game (#654 follow-up).
 - **Release 2026.11.28.149:** Full-auto loss room counts a settled loss once, with a named 10% cushion (#646, Pete's choice); buy-timing log correctness fixes, record only (#640, #649).
 - **Release 2026.11.28.150:** Number, motion and button-feedback polish across Live, Games, Build, Results and Settings (display only); faster score and game refresh (server pacer with a 4s floor, 36/min cap and backoff; browser and game page refresh); nits and reset hardening (#664, #665); button feedback and follow-ups (#689, #691).
+- **Release 2026.11.28.151:** In-game field round 2 (ball arc, gliding markers, red zone glow, sober opponent scoring, crowd swell; display only); polish round 2 and #695/#697 client fixes; Cash out / Place hedge locked 90 s after an unknown answer and Sold shows cents (client only, request bodies unchanged); buy-timing log moved outside odds.lock (#649); timing report batch (#650, #651).
 
 ---
 
