@@ -2322,6 +2322,51 @@ No-money cleanup from backlog queue 5. No trading code changed.
 - #650 part g (a stop-loss step UP test) already exists in `t_autopilot_633b`; noted on the issue.
 - Skipped: #648, #647, #649 (money paths), #64 and #148 (large screen work in settings.js/build.js, areas under visual polish).
 
+**Release 152: Score pacer counts ESPN 429s as bad reads (#694; display only).**
+The score pacer's back-off (8s, doubling to 60s) never started after ESPN 429s. A 429 was saved as an empty board
+with a fresh timestamp, so the pacer saw bad, good, bad, good and never reached two bad reads in a row.
+
+- **Fix.** The engine's `fetch_scores` now records whether ESPN hit a 429 or 5xx (404/400 are not back-off reasons) (per thread, `SCORES_TLS`). The
+  server pacer counts a read as bad when that flag is false, using a small `score_read_good` helper. The saved board
+  is unchanged, so every other reader sees exactly what it saw before.
+- **Unchanged.** 4s floor, 36 reads a minute across leagues, engine loop age of 8s. Reads with an explicit `max_age`
+  (`_game_over`, `live_side_fair` and every other trading guard) still bypass the pacer entirely and are never slowed.
+- **Tests.** `t_server_cadence.py` covers two and more 429s in a row backing off, a real empty 200 staying good, and
+  the explicit `max_age` bypass.
+
+**Release 152: Autopilot follow-ups (#645 partly, #682, #683; tighten-only).**
+- #645 (partly): the open-slot evidence pre-filter no longer spends room on a bet that would not fit (it records evidence only; buys nothing). Skipped: flooring an old smart.json's stop-loss numbers at the start. It would change live loss-guard values that t_knobs and t_knobpr567 deliberately keep (a league's own value counts) and must match stoploss_params; commented on the issue. Issue stays open.
+- #682: the Back to start card fails closed when the exit-knob file is damaged (`_ap_knob_braked(None)` now checks the file on disk), so it no longer shows Reset as allowed. Display only; the write already refused.
+- #683: the weak `and ... or` asserts in t_autopilot_drift.py are parenthesised so they check the real condition.
+- #665: the note() re-read, the smart-sell league brake on exit-knob resets and the raw caution check were already shipped in #676. Left open: `_event_day_ok` UTC-10h (watch skip counts; changing it would widen what is bought) and the issue stays open.
+- Skipped: nothing that loosens a live value or moves money was changed.
+
+**Release 152: Build, Settings and self-tuning motion (package M6; display only).**
+Display only: nothing here reads or changes a price, bet, stake, cap, Pause, setting or rule, and it fetches nothing. New files
+`watcher/spa/motion6.js` and `motion6.css` (listed last in `MANIFEST.json`) wrap the page's own functions after they run
+(`renderBuild`, `renderSettings`, `renderResults`, `pick`, `stkSet`, `setv`, `saved`, `sShow`, `segInd`) and swallow every error, so
+the page stays as drawn. Small edits: `build.css` (the confidence meter is a transform now), `build.js` and `build_cards.js`
+(`data-m6e` spans around the expected-return and edge numbers). `press.js`, `common.js`, `field.*` and every server or money file are untouched.
+
+- **Build.** Cards spring in (first six, 30 ms apart). Expected-return and edge numbers roll to the new value only between two real
+  values: a gain lifts a little in green, a drop only dims (no colour alarm). The confidence meter fills from the left on first paint
+  and refills from its old level when it moves. Adding a pick sends a dot flying in an arc to the slip bar, which pops on landing. The
+  stake amount ticks up or down with the step, and the stepper buttons press in. Skeletons shimmer by a moving sweep (transform)
+  and content fades in after them; empty states ease in.
+- **Settings.** Opening or closing a section slides the sections below by FLIP (timed by the measured height, 180 to 420 ms) while the
+  opened body fades and rises; skipped while searching. The segmented control's thumb slides by transform. A switch flip sends out a
+  ring (green on, grey off). A changed setting's row gets a short colour wash. The Saved label gets a ring and a popping tick; Not saved
+  just settles, no shake.
+- **Self-tuning cards.** Each change row gets a small arrow in a neutral colour (a step is not a win or a loss) that nudges once when
+  first seen; a new change gets a wash. A knob with two or more real changes gets a sparkline of its values that draws in (never drawn
+  from fewer than two steps). The Undo chip pops once for each new thing it can undo.
+- **Rules kept.** Transform and opacity only, tokens only (`--dur-*`, `--spring`, `--elev-2`, `--s*`). Reduced motion gets the final
+  state only. Nothing animates while the page is hidden, and the shimmer pauses (`html.m6hide`). Nothing implies live data when the
+  link is down (rolls snap). Wins are celebrated, losses sober.
+
+
+Tests: `t_motion_m6.py` (exact-value tests of the pure logic under node, css and manifest checks).
+
 ### Selling: smart sell everywhere
 - Smart sell runs on **every bet**: combos, singles, spreads, totals — the app's and ones Pete places on Kalshi
   himself — each with a per-bet switch on Live: "🤖 Smart sell" / "✋ I'll sell it" (`combo_selfsell.json`).
