@@ -12,13 +12,13 @@ body.scrolled .top{box-shadow:0 1px 0 var(--line),0 6px 16px rgba(0,0,0,.10)}
 .fold>.fin{opacity:1;transition:opacity .24s var(--ease)}
 .fold.shut>.fin{opacity:0}
 /* 4. switch: spring on the knob, a stretch while pressed */
-.tg::after{transition:transform .3s var(--spring),width .15s var(--ease)}
-.tg:active::after{width:24px}.tg:checked:active::after{transform:translateX(14px)}
+.tg::after{transition:transform .3s var(--spring);transform-origin:left center}
+.tg:active::after{transform:scaleX(1.2)}.tg:checked:active::after{transform:translateX(14px) scaleX(1.2)}   /* #709: scale, not width (no layout) */
 .tg{transition:background .2s var(--ease),border-color .2s var(--ease)}
 /* 7. success check pops; segmented buttons ease between states */
 .btn.fb-ok i{display:inline-block;animation:m5pop .38s var(--spring)}
 @keyframes m5pop{0%{transform:scale(.4);opacity:0}100%{transform:none;opacity:1}}
-.seg button{transition:background .18s var(--ease),color .18s var(--ease),box-shadow .18s var(--ease),transform .12s var(--ease)}
+.seg button{transition:background .18s var(--ease),color .18s var(--ease),transform .12s var(--ease)}
 .seg button:active{transform:scale(.96)}
 /* 8. rows that hold a label and a value never run together */
 .mini{gap:var(--s3)}.mini b{text-align:right}
