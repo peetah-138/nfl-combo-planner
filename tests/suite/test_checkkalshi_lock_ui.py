@@ -126,9 +126,23 @@ with sync_playwright() as pw:
         ev(pg, "S.fbChk.T1.at=Date.now()-90001;1")
         if locked(): bad(f"{kind}: a gone position still expires at 90 s")
         # a confirmed success and a plain refusal never start the lock
-        for what, reply in (("a confirmed success", {"ok": True, "msg": "✅ Done Test combo for $12.50.", "offer": 12.5}), ("a refusal", {"ok": True, "msg": "Test combo: that offer expired."})):
+        for what, reply in (("a confirmed success", {"ok": True, "msg": "✅ Done Test combo for $12.50.", "offer": 12.5}), ("a refusal", {"ok": True, "msg": "Test combo: that offer expired."}), ("a busy/restarting refusal", {"ok": False, "busy": True, "msg": "The Mac is restarting. Nothing was done; try again in a moment."}), ("an updating refusal", {"ok": False, "busy": True, "msg": "The app is busy updating. Nothing was done; try again in a moment."}), ("nothing to hedge", {"ok": True, "msg": "Nothing to hedge on this combo now."})):
             reset(pg); ev(pg, LIVE + open1 + ";1"); opened(sel); ev(pg, call + ";1"); wait_held(1); answer(reply); nap(900)
             if locked(): bad(f"{kind}: {what} must not start the lock")
+    # the load('live', true) wiring in common.js unlocks on a changed position (not just a direct fbChkSweep call), and a non-fresh load never does
+    def live_body(cost):
+        c = {"t": "T1", "label": "Test combo", "offer": 12.5, "cost": cost, "p": .5, "pays": 20, "group": "pending", "legs": [], "sports": ["nfl"], "hedge": {"name": "Colts", "cost": 3, "locked": 10, "done": False}}
+        return json.dumps({"combos": [c], "singles": [], "fresh": {}})
+    NEW = [live_body(10)]
+    pg.route("**/app/api/live*", lambda r: r.fulfill(status=200, content_type="application/json", body=NEW[0]))
+    reset(pg); ev(pg, LIVE + "sell('T1');1"); opened("#sellgo"); ev(pg, "doSell('T1');1"); wait_held(1); answer(*UNKNOWN)
+    wait(pg, "fbChkOn('T1')", 6); nap(900)
+    if not locked(): bad("a fresh Live read of an unchanged position must keep the lock")
+    NEW[0] = live_body(13)
+    ev(pg, "load('live',false);1"); nap(900)
+    if not locked(): bad("a NON-fresh Live load must not unlock")
+    ev(pg, "load('live',true);1")
+    if not wait(pg, "!fbChkOn('T1')", 6): bad("load('live', true) showing a changed position should unlock the ticker")
     # Sold label shows cents
     reset(pg); ev(pg, LIVE + "sell('T1');1"); opened("#sellgo"); ev(pg, "doSell('T1');1"); wait_held(1)
     answer({"ok": True, "msg": "✅ Cashed out Test combo for $12.50.", "offer": 12.5})

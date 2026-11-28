@@ -31,7 +31,7 @@ function fbIdle(b){if(!b||!b.isConnected)return;b.classList.remove('fb-pend','fb
 function fbKind(r){if(!r)return 'chk';const m=String(r.msg||'');
  if(r.lost||r.check||/^⚠️|may or may not|no clear answer|^That didn't work/i.test(m))return 'chk';   // "That didn't work: <error>" can mean the outcome is unknown
  if(r.ok&&/^✅/.test(m))return 'ok';
- if(/offer expired|isn't live any more|wasn't placed|nothing was (bought|sold)|isn't allowing|no one was selling|didn't take/i.test(m))return 'bad';   // only the Mac's own plain refusals are red; any other ok:false falls through to Check Kalshi
+ if(/offer expired|isn't live any more|wasn't placed|nothing was (bought|sold)|isn't allowing|no one was selling|didn't take|nothing was done|nothing to hedge/i.test(m))return 'bad';   // only the Mac's own plain refusals are red; any other ok:false falls through to Check Kalshi
  return 'chk';}   // ok without the check mark and not a known refusal: not confirmed, so never green
 /* a plain-words line under a button (red for a refusal, amber for unknown); role=status so it is read out once */
 function fbNote(b,msg,tone){document.querySelectorAll('.fbnote').forEach(e=>e.remove());if(!b||!b.isConnected)return;const d=document.createElement('div');d.className='fbnote'+(tone==='chk'?' chk':'');
