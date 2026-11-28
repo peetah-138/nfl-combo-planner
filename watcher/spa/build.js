@@ -210,7 +210,7 @@ async function panelAdd(b,view){if(S.pSend||b.disabled)return;const src=view==='
  if(r.ok)pBuyWatch();else if(r.check)checkLive(r.msg,'Checking with Kalshi');else btnFail('button[onclick^="panelAdd"]',r.msg,b);}
 /* Approve/Add requests give up waiting after 30 s so a hung link can't leave every button dead; the Mac's side is
    safe to repeat (panel_tx), so the next tap can't buy anything twice. */
-function pPost(body){return Promise.race([api('/app/api/act',body).catch(()=>({ok:false,msg:'Couldn\'t reach the Mac.'})),
+function pPost(body){return Promise.race([api('/app/api/act',body).catch(()=>({ok:false,check:true,msg:'Couldn\'t reach the Mac, so this may or may not have gone through. Check Live before trying again.'})),
  new Promise(res=>setTimeout(()=>res({ok:false,check:true,msg:'The Mac is slow to answer, so this may or may not have gone through. Pull to refresh in a moment to see.'}),30000))]);}   // check: an unknown answer, shown as "checking", never as a plain failure
 async function panelRestart(b){if(!fbPend(b,'Restarting…'))return;hap();   // one tap at a time (press.js)
  const r=await api('/app/api/act',{a:'panel_restart'}).catch(()=>({ok:false,msg:'Couldn\'t reach the Mac.'}));

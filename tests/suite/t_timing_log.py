@@ -156,12 +156,47 @@ except BaseException as err:
 db0 = E.STORE["db"]; E.STORE["db"] = None
 ok("no history file: 0, no raise", E.timing_log_pass(now) == 0)
 E.STORE["db"] = db0
-# panel_settle: a recorder that raised anyway would still be inside panel_settle's own path only after its work; prove it is
-# the LAST thing it does and the settle result is unchanged
+# (#649) panel_settle no longer writes the timing log: the watcher does, after odds.lock is released
 import inspect
 src = inspect.getsource(E.panel_settle)
-ok("recorded at the very end of panel_settle, after the settling", src.rstrip().endswith("timing_log_pass()                                      # (#8) record-only buy-timing rows; never raises, never buys\n    return []".rstrip()) or src.index("timing_log_pass") > src.index("_set_items"))
-ok("the buy path never calls it", all("timing_log_pass" not in inspect.getsource(getattr(E, f)) for f in ("panel_exec", "full_auto_pass", "panel_pass") if hasattr(E, f)))
+ok("panel_settle does not call the timing log (it can run under odds.lock)", "timing_log_pass" not in src)
+buy_fns = ("panel_exec", "full_auto_pass", "panel_pass", "panel_buy_item", "full_auto_buy")
+present = [f for f in ("panel_exec", "full_auto_pass", "panel_pass") if hasattr(E, f)]
+ok("the buy-path functions this test guards still exist (a rename must not silently empty the check)", len(present) == 3, present)
+ok("the buy path never calls it", all("timing_log_pass" not in inspect.getsource(getattr(E, f)) for f in buy_fns if hasattr(E, f)))
+import re as _re
+engine_src = open(os.path.join(REPO, "nfl_combo_planner.py"), encoding="utf-8").read()
+callers = [m.start() for m in _re.finditer(r"(?<![\w.])timing_log_pass\(", engine_src)]
+ok("timing_log_pass is only defined in the engine (no engine caller; the watcher calls it)",
+   len(callers) == 1 and "def timing_log_pass(" in engine_src, len(callers))
+wsrc = open(os.path.join(REPO, "watcher", "combo_watcher.py"), encoding="utf-8").read()
+ok("the watcher calls it once, in shadow_loop", wsrc.count("H.timing_log_pass()") == 1)
+ok("no timing_log_pass call anywhere inside panel_loop (it runs under odds.lock)",
+   "timing_log_pass" not in wsrc[wsrc.index("def panel_loop("):wsrc.index("def ", wsrc.index("def panel_loop(") + 10)])
+k = wsrc.index("H.panel_pass(log=log) + H.panel_settle()")
+blk = wsrc[k:wsrc.index("n_lab = H.lab_pass()")]
+tail = wsrc[wsrc.index("n_lab = H.lab_pass()"):]
+ok("the shadow_loop call sits after, and outside, the `with odds.lock` block",
+   "timing_log_pass" not in blk and tail.splitlines()[1].startswith("            H.timing_log_pass()"), tail.splitlines()[:2])
+# every `with odds.lock:` block in the watcher: none contains the call (indent-based)
+bad = []
+wl = wsrc.splitlines()
+for n_, ln in enumerate(wl):
+    if ln.strip() == "with odds.lock:":
+        ind = len(ln) - len(ln.lstrip())
+        m_ = n_ + 1
+        while m_ < len(wl) and (not wl[m_].strip() or len(wl[m_]) - len(wl[m_].lstrip()) > ind):
+            if "timing_log_pass" in wl[m_]:
+                bad.append(m_ + 1)
+            m_ += 1
+ok("no `with odds.lock:` block in the watcher contains timing_log_pass", not bad, bad)
+ok("the ledger read is narrowed to the needed tickers", "from ledger where ticker in (" in inspect.getsource(E.timing_log_pass)
+   and 'select ticker, fees, sell_fees from ledger")' not in inspect.getsource(E.timing_log_pass))
+# tools/timing_report.py --prod: --limit goes to read_prod_logs, and only a bare {"error": ...} line is dropped
+txt = '{"error": "boom"}\n{"mode": "real", "note": "no error here", "league": "NBA"}\nnot json\n{"mode": "paper"}\n{bad'
+got = TR.parse_prod_lines(txt)
+ok("prod lines: error lines dropped, bet rows that mention error kept, junk skipped", [g.get("mode") for g in got] == ["real", "paper"], got)
+ok("prod default limit is the Mac's cap", TR.DEFAULT_LIMIT == 1000)
 
 # 6. the report
 rows = [dict(mode="real", day="d1", kick=K, bought_at=K - 2 * H, stake=10.0, result="won", pl=5.0, pl_real=4.0, clv=0.10, league="NBA"),

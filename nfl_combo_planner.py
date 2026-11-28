@@ -13,7 +13,7 @@ from urllib.parse import quote, unquote
 import requests
 
 SEED = None  # leave as is
-VERSION = "2026.11.28.150"
+VERSION = "2026.11.28.151"
 UPDATE_URL = "https://raw.githubusercontent.com/peetah-138/nfl-combo-planner/main"   # new versions (your GitHub repo)
 
 # Starting values. The settings screen changes these for you and remembers them.
@@ -24057,8 +24057,7 @@ def panel_settle():
                     changes[c["id"]] = ch
             if changes:
                 _set_items(r["day"], r["mode"], changes)
-    timing_log_pass()                                      # (#8) record-only buy-timing rows; never raises, never buys
-    return []
+    return []                                              # (#649) the timing log is written by the watcher AFTER odds.lock is released
 
 
 # ---- (#8) buy-timing evidence. RECORD ONLY: one flat row per bought panel bet (real, paper and lab), written from
@@ -24200,8 +24199,13 @@ def timing_log_pass(now=None, log=console_note):
             return 0
         tks = {l.get("ticker") for _, _, c in items for l in (c.get("legs") or []) if l.get("ticker")}
         closes = close_prices(sorted(tks), mid=True) if tks else {}
-        led = {r["ticker"]: (r["fees"] or 0) + (r["sell_fees"] or 0) for r in store_rows("select ticker, fees, sell_fees from ledger")} \
-            if STORE.get("ledger_ok") else {}
+        led = {}
+        if STORE.get("ledger_ok") and tks:              # (#649) only the tickers these bets need, not the whole ledger
+            tl_ = sorted(tks)
+            for i_ in range(0, len(tl_), 400):
+                part = tl_[i_:i_ + 400]
+                for r in store_rows("select ticker, fees, sell_fees from ledger where ticker in (" + ",".join("?" * len(part)) + ")", tuple(part)):
+                    led[r["ticker"]] = (r["fees"] or 0) + (r["sell_fees"] or 0)
         # (#640) one ticker bought twice: its ledger fees are split across ALL its real buys still on file (the rows are
         # kept TIMING["keep"] long, longer than the write window), by stake; an unreadable stake or all-zero stakes: equal parts
         wts, counted = {}, set()
