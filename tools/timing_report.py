@@ -3,7 +3,7 @@
 Mac's read-only log window), never writes, never starts the watcher, never places an order, no other network call.
 
     python3 tools/timing_report.py --db ~/combowatch/combo_history.db      # a local copy of the history file
-    python3 tools/timing_report.py --prod                                    # via tools/read_prod_logs.py (dev Mac)
+    python3 tools/timing_report.py --prod [--limit N]                        # via tools/read_prod_logs.py (dev Mac; N up to 1000)
     python3 tools/timing_report.py --db FILE --json                          # the same numbers as JSON
 
 For real bets and paper bets apart, by hours-before-start bucket and by league: sample size, net dollars after fees
@@ -22,6 +22,7 @@ import subprocess
 import sys
 from collections import defaultdict
 
+DEFAULT_LIMIT = 1000            # rows asked of the production Mac (it caps at 1000; read_prod_logs alone defaults to 200)
 MIN_N = 20                      # fewer bets than this in a group: shown, flagged "too few" (same as the scoreboard's BOARD_FEW)
 BUCKETS = (("live", "During the game"), ("lt1h", "Under 1 hour before"), ("1-6h", "1-6 hours before"),
            ("6-24h", "6-24 hours before"), ("24h+", "A day or more before"), (None, "Unknown timing"))
@@ -136,13 +137,33 @@ def from_db(path):
         con.close()
 
 
-def from_prod():
+def _is_error_line(row):
+    """A read_prod_logs failure line is an object whose only key is "error"; a bet row that merely contains the word is not one."""
+    return isinstance(row, dict) and set(row) == {"error"}
+
+
+def parse_prod_lines(text):
+    """The JSON object lines of read_prod_logs' output, minus its error lines (bad lines are skipped, never raised)."""
+    out = []
+    for line in text.splitlines():
+        if not line.startswith("{"):
+            continue
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue
+        if not _is_error_line(row):
+            out.append(row)
+    return out
+
+
+def from_prod(limit=DEFAULT_LIMIT):
     here = os.path.dirname(os.path.abspath(__file__))
     res = []
     for sql in (TIMING_SQL, FALLBACK_SQL):
-        p = subprocess.run([sys.executable, os.path.join(here, "read_prod_logs.py"), "--source", "db", "--sql", sql, "--json"],
-                           capture_output=True, text=True, timeout=120)
-        res = [json.loads(line) for line in p.stdout.splitlines() if line.startswith("{") and '"error"' not in line]
+        p = subprocess.run([sys.executable, os.path.join(here, "read_prod_logs.py"), "--source", "db", "--sql", sql, "--json",
+                            "--limit", str(limit)], capture_output=True, text=True, timeout=120)
+        res = parse_prod_lines(p.stdout)
         if res:
             return res
     return res
@@ -152,12 +173,13 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--db", help="path to combo_history.db (opened read-only)")
     ap.add_argument("--prod", action="store_true", help="read through tools/read_prod_logs.py")
+    ap.add_argument("--limit", type=int, default=DEFAULT_LIMIT, help="with --prod: most rows to ask for (the Mac caps it at 1000)")
     ap.add_argument("--json", action="store_true")
     a = ap.parse_args(argv)
     if not a.db and not a.prod:
         ap.error("give --db FILE or --prod")
     try:
-        raw = from_db(a.db) if a.db else from_prod()
+        raw = from_db(a.db) if a.db else from_prod(a.limit)
     except (sqlite3.Error, OSError, ValueError, subprocess.SubprocessError) as err:
         print(f"skipped: could not read the data ({type(err).__name__}: {err})")
         return 1

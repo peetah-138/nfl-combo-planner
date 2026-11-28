@@ -161,7 +161,20 @@ E.STORE["db"] = db0
 import inspect
 src = inspect.getsource(E.panel_settle)
 ok("recorded at the very end of panel_settle, after the settling", src.rstrip().endswith("timing_log_pass()                                      # (#8) record-only buy-timing rows; never raises, never buys\n    return []".rstrip()) or src.index("timing_log_pass") > src.index("_set_items"))
-ok("the buy path never calls it", all("timing_log_pass" not in inspect.getsource(getattr(E, f)) for f in ("panel_exec", "full_auto_pass", "panel_pass") if hasattr(E, f)))
+buy_fns = ("panel_exec", "full_auto_pass", "panel_pass", "panel_buy_item", "full_auto_buy")
+present = [f for f in ("panel_exec", "full_auto_pass", "panel_pass") if hasattr(E, f)]
+ok("the buy-path functions this test guards still exist (a rename must not silently empty the check)", len(present) == 3, present)
+ok("the buy path never calls it", all("timing_log_pass" not in inspect.getsource(getattr(E, f)) for f in buy_fns if hasattr(E, f)))
+import re as _re
+engine_src = open(os.path.join(REPO, "nfl_combo_planner.py"), encoding="utf-8").read()
+callers = [m.start() for m in _re.finditer(r"(?<![\w.])timing_log_pass\(", engine_src)]
+ok("timing_log_pass is called from exactly one place (panel_settle) besides its definition",
+   len(callers) == 2 and "def timing_log_pass(" in engine_src and "timing_log_pass(" in inspect.getsource(E.panel_settle), len(callers))
+# tools/timing_report.py --prod: --limit goes to read_prod_logs, and only a bare {"error": ...} line is dropped
+txt = '{"error": "boom"}\n{"mode": "real", "note": "no error here", "league": "NBA"}\nnot json\n{"mode": "paper"}\n{bad'
+got = TR.parse_prod_lines(txt)
+ok("prod lines: error lines dropped, bet rows that mention error kept, junk skipped", [g.get("mode") for g in got] == ["real", "paper"], got)
+ok("prod default limit is the Mac's cap", TR.DEFAULT_LIMIT == 1000)
 
 # 6. the report
 rows = [dict(mode="real", day="d1", kick=K, bought_at=K - 2 * H, stake=10.0, result="won", pl=5.0, pl_real=4.0, clv=0.10, league="NBA"),
