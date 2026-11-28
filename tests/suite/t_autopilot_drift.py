@@ -71,7 +71,7 @@ ok("the hold is the shared one", E._ap_held(L(), "bar:nba", NOW + DAY) and not E
 fresh(ALL, caution={"level": 1, "base_at": 0, "since": round(NOW - 1000), "why": "x"})
 okc, msg = E.ap_reset("bar:nba", NOW)
 ok("cautious: no loosening, nothing saved", okc is False and L()["vals"] == ALL and "careful" in msg and "stays at +1.5 points" in msg
-   and "holds" not in L() or L().get("holds") == {})
+   and ("holds" not in L() or L().get("holds") == {}))
 d = E.ap_drift_view(E.fa_state(), NOW)
 ok("cautious: the card says why in words and offers no Reset all", d["cautious"] is True and d["can_reset"] is False
    and all(x["reset_ok"] is False and "careful" in x["why_not"] for x in d["items"]))
@@ -287,7 +287,7 @@ ok("exit knob tighter than start: a reset would loosen, so the knob brake refuse
    len(it) == 1 and it[0]["loosens"] is True and it[0]["reset_ok"] is False and it[0]["why_not"] == KB_WHY)
 okc, msg = E.ap_reset("knob:nba:smart_floor", NOW)
 ok("...ap_reset changes nothing and says why", okc is False and KB_WHY in msg and E.knob_state()["groups"]["nba"]["lv"]["smart_floor"] == tight_v
-   and "holds" not in L() or L().get("holds") == {})
+   and ("holds" not in L() or L().get("holds") == {}))
 okc, msg = E.ap_reset("all", NOW)
 ok("...Reset all leaves the loosening knob alone", E.knob_state()["groups"]["nba"]["lv"]["smart_floor"] == tight_v)
 fresh(ALL); knobfile2(tight_v)
@@ -306,6 +306,13 @@ ok("a knob brake that starts after the look still stops the loosening", okc is F
 # an unreadable knob brake state counts as braked (fail closed)
 fresh(ALL)
 ok("unreadable knob state counts as braked", E._ap_knob_braked(None, NOW) is False and E._ap_knob_braked({"brake": 5}, NOW) is True)
+# #682: a damaged knob file on disk makes the card fail closed too (the in-memory reader would turn it into {} = not braked)
+open(E.KNOBS_FILE, "w").write("{not json")
+ok("damaged knob file: the brake test fails closed (reset not allowed)", E._ap_knob_braked(None, NOW) is True)
+open(E.KNOBS_FILE, "w").write('{"groups": 5}')
+ok("knob file with a non-record section: fails closed too", E._ap_knob_braked(None, NOW) is True)
+os.remove(E.KNOBS_FILE); E.KNOB_STATE_CACHE["d"] = None
+ok("no knob file at all is simply not braked", E._ap_knob_braked(None, NOW) is False)
 # note(): the saved file is re-read before the hold is written; unreadable = no hold, said in words
 fresh(ALL); knobfile2(tight_v)
 orig_raw, orig_ks, flag = E._ap_raw_fa, E._knob_save, {"saved": False}
