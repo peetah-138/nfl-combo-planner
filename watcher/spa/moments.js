@@ -2,14 +2,14 @@
 /* Cashing out gets the same drawn-check sheet as buying: what came back, the profit and a ticket stub. A loss gets a
    calm grey version (no alarm), like Kalshi's "Position closed" card. Shown for your own taps and, while the page is
    open, for sales smart sell or auto cash-out made by themselves. */
-function soldSheet(o){const back=+o.back||0,cost=+o.cost||0,pl=back-cost,tone=typeof Motion4!=='undefined'?Motion4.soldTone(back,cost):(pl>0.004?'win':pl>=-0.004?'flat':'loss'),up=tone==='win',flat=tone==='flat';hap(up?'success':'light');
+function soldSheet(o){const back=+o.back||0,cost=+o.cost||0,unk=!(+o.back)&&!(+o.cost),pl=back-cost,tone=typeof Motion4!=='undefined'?Motion4.soldTone(back,cost):(pl>0.004?'win':pl>=-0.004?'flat':'loss'),up=tone==='win',flat=tone==='flat';hap(up?'success':'light');
  const id='sold:'+Date.now();S.nums[id]=0;
  modal(`<div class="okcard sold ${up?'':'okloss'}${flat?' okflat':''}"><svg viewBox="0 0 84 84"><circle cx="42" cy="42" r="38"/>${up?'<path d="M27 43 L37 53 L58 32"/>':'<path d="M28 42 L56 42"/>'}</svg>
   <div class="stamp">${o.auto?'SOLD BY SMART SELL':'POSITION CLOSED'}</div><h3>${up?'Sold':'Closed'} · ${esc(o.label||'')}</h3>
   <div class="amt" data-num="${id}" data-v="${back.toFixed(2)}">${money(back)}</div>
-  <div class="plp">${flat?'Break-even':(pl>=0?'+':'−')+money(Math.abs(pl))+' '+(pl>=0?'profit':'loss')}${cost&&!flat?` · ${pl>=0?'+':'−'}${Math.abs(Math.round(pl/cost*100))}%`:''}</div>
+  <div class="plp">${unk?'Amount unknown':flat?'Break-even':(pl>=0?'+':'−')+money(Math.abs(pl))+' '+(pl>=0?'profit':'loss')}${cost&&!flat?` · ${pl>=0?'+':'−'}${Math.abs(Math.round(pl/cost*100))}%`:''}</div>
   <div class="tkt"><div>You paid<b>${money(cost)}</b></div><div>Got back<b>${money(back)}</b></div></div>
-  <p>${up?(o.auto?'Smart sell took the offer because it beat holding.':'Locked in. The money is back in your balance.'):(o.auto?'Smart sell cut this one before it slid further.':'Some of it came back. On to the next one.')}</p>
+  <p>${up?(o.auto?'Smart sell took the offer because it beat holding.':'Locked in. The money is back in your balance.'):unk?'The amounts did not come through, so check Kalshi for the exact numbers.':flat?'It sold for about what you paid, so nothing won, nothing lost.':(o.auto?'Smart sell cut this one before it slid further.':'Some of it came back. On to the next one.')}</p>
   ${niceBtn(up?'Nice':'Done')}</div>`);
  rollNums($('#sheet'));clearTimeout(S.okT);
  if(up&&typeof Motion4!=='undefined'){setTimeout(()=>{celebrate(Motion4.burstCounts('sold')[0]);Motion4.sparks($('#sheet .okcard svg'),12);},520);}}   // M4: a profit celebrates; flat and loss do not (#140: no auto-close, so a real tap on the big button lands the tick)

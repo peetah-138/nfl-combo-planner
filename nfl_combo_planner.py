@@ -26517,6 +26517,8 @@ def _ap_reset_why(item, cautious, quiet, league_brake=False):
     if cautious:
         return False, "The brake is being careful, so nothing is loosened right now. Try again once it is back to normal."
     if item["rec"] == "knob" and league_brake:
+        if not _ap_raw_knobs():                              # #712: unreadable also reads as braked (fail closed); say the real cause
+            return False, "Smart sell's saved numbers file is damaged and needs repair, so nothing is loosened right now."
         return False, "Smart sell's own brake is on for a league, so nothing is loosened right now. Try again once it has ended."
     if item["rec"] in FAL_RISKY and not quiet:
         return False, "The brake has not been quiet for two weeks yet, so this stays as it is. Try again when it has."
