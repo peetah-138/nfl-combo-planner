@@ -2599,6 +2599,7 @@ def shadow_loop(odds, notifier=None, every=600):
                     + [f"smart sell {m}" for m in H.smart_tune()] \
                     + [f"spread/total bar {m}" for m in H.line_edge_tune()]      # never raises (logs instead)
                 n_lab = H.lab_pass()
+            H.timing_log_pass()                           # (#649) record-only, OUTSIDE odds.lock; never raises, never buys
             if n_lab:
                 log(f"combo lab: paper-bought {n_lab} at different price levels")
             if did:
