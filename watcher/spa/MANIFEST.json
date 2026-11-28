@@ -25,7 +25,8 @@
     "live.css",
     "motion4.css",
     "press.css",
-    "motion3.css"
+    "motion3.css",
+    "motion5.css"
   ],
   "js": [
     "common.js",
@@ -60,6 +61,7 @@
     "settings.js",
     "smallwins.js",
     "update.js",
+    "motion5.js",
     "boot.js"
   ],
   "login": "login.html"

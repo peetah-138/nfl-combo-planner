@@ -45,8 +45,8 @@ function gameCard(g){const live=GLIVE(g),fin=g.phase==='over',sc=g.sc,ch=g.chanc
   <div class="tms"><div class="gtr me"><span class="nm" title="${esc(g.kind==='total'&&g.matchup?g.matchup:g.name)}">${esc(g.kind==='total'&&g.matchup?g.matchup:g.name)}</span>${myPts!=null?`<b class="pts ${sg?'bump':''}">${esc(String(myPts))}</b>`:''}</div>
    ${oppNm||oppPts!=null?`<div class="gtr them"><span class="nm" title="${esc(oppNm||'Opponent')}">${esc(oppNm||'Opponent')}</span>${oppPts!=null?`<b class="pts">${esc(String(oppPts))}</b>`:''}</div>`:''}</div>
   ${g.matchup&&g.kind&&g.kind!=='total'&&!oppNm&&oppPts==null?`<div class="gmu">${esc(g.matchup)}${g.found===false?' <i class="nf" title="Kalshi has no matching game on our schedule feed yet; this does not mean the bet is wrong">game not found</i>':''}</div>`:''}${g.kind==='total'&&g.found===false?'<div class="gmu"><i class="nf" title="Kalshi has no matching game on our schedule feed yet; this does not mean the bet is wrong">game not found</i></div>':''}
-  <div class="gl${ch==null?' none':''}"><div class="ch"><b class="${ch==null?'':ch>=.5?'up':'down'}" ${ch!=null?`data-num="gch:${esc(g.ticker||g.name)}" data-v="${ch}" data-f="pct"`:''}>${ch==null?'—':pct(ch)}</b><small>${what}</small>
-   <div class="gbar"><i data-m3b="${esc(g.ticker||g.name)}" data-v="${ch==null?0:Math.max(2,Math.min(100,ch*100))/100}" style="transform:scaleX(${ch==null?0:Math.max(2,Math.min(100,ch*100))/100});background:${col}"></i></div></div>${miniLine(gameLine(g),col)}</div>
+  ${ch==null&&(gameLine(g)||[]).length<2?'':`<div class="gl${ch==null?' none':''}"><div class="ch"><b class="${ch==null?'':ch>=.5?'up':'down'}" ${ch!=null?`data-num="gch:${esc(g.ticker||g.name)}" data-v="${ch}" data-f="pct"`:''}>${ch==null?'—':pct(ch)}</b><small>${what}</small>
+   <div class="gbar"><i data-m3b="${esc(g.ticker||g.name)}" data-v="${ch==null?0:Math.max(2,Math.min(100,ch*100))/100}" style="transform:scaleX(${ch==null?0:Math.max(2,Math.min(100,ch*100))/100});background:${col}"></i></div></div>${miniLine(gameLine(g),col)}</div>`}
   <div class="bets">${bets}</div><div class="gft"><span class="rd">${money(g.pays)} riding</span><span class="go">Open game ›</span></div></div>`;}
 function scoreWatch(gs){/* who scored since the last paint: your side, or theirs */
  S.gsc=S.gsc||{};S.gscore={};let any=null;
@@ -73,7 +73,7 @@ function setGtype(k){hap();S.gtype=k;renderGames();}
 function gTypeRow(all,cur){const n={};all.forEach(g=>gKinds(g).forEach(k=>{n[k]=(n[k]||0)+1;}));const have=GTYPES.filter(([k])=>n[k]);
  if(have.length<2)return {row:'',cur:'all'};if(cur!=='all'&&!n[cur])cur='all';
  const chip=(k,t,c)=>`<button class="chip ${cur===k?'on':''}" aria-pressed="${cur===k}" onclick="setGtype('${k}')">${t} <span class="n">${c}</span></button>`;
- return {row:`<div class="chips btchips" role="group" aria-label="Bet type">${chip('all','All',all.length)}${have.map(([k,t])=>chip(k,t,n[k])).join('')}</div>`,cur};}
+ return {row:`<div class="chips scroll btchips" role="group" aria-label="Bet type">${chip('all','All',all.length)}${have.map(([k,t])=>chip(k,t,n[k])).join('')}</div>`,cur};}
 function renderGames(){const d=S.games;const m=$('#main');if(!d){m.innerHTML=(S.lerr||{}).games?gamesErr():gamesSkel();return;}
  const allG=(d.games||[]).slice().sort(gameOrder);const tr=gTypeRow(allG,S.gtype||'all');S.gtype=tr.cur;
  const keepX=(document.querySelector('.btchips')||{}).scrollLeft||0;
