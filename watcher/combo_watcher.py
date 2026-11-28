@@ -3297,10 +3297,11 @@ def webapp_main():
             if not PACER.allow():                    # ceiling reached: serve the cached copy
                 return got["by"]
             PACER.record_call()
+            A.SCORES_TLS.ok = True
             by = _orig_fetch_scores(max_age=age, code=c)
             now_got = A.SCORES_BY.get(c) or {}
             # a failed read keeps the old timestamp; a 429 or error page comes back as an empty board
-            PACER.note(score_read_good(got, now_got, by, A.SCORES_OK.get(c, True)), c)
+            PACER.note(score_read_good(got, now_got, by, getattr(A.SCORES_TLS, "ok", True)), c)
             return by
         except Exception:
             PACER.note(False, c)
