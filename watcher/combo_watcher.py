@@ -1930,6 +1930,7 @@ def panel_loop(odds, conf, every=60):
                 if time.time() - settled >= 5 * 60:       # results, exits and game-time prices: every 5 minutes
                     settled = time.time()
                     H.panel_settle()
+                    H.timing_log_pass()                   # (#649) record-only; never raises, never buys
                 lt = time.localtime()
                 if lt.tm_hour == 8 and conf.get("recap_day") != time.strftime("%Y-%m-%d"):
                     conf["recap_day"] = time.strftime("%Y-%m-%d")
@@ -2599,6 +2600,7 @@ def shadow_loop(odds, notifier=None, every=600):
                     + [f"smart sell {m}" for m in H.smart_tune()] \
                     + [f"spread/total bar {m}" for m in H.line_edge_tune()]      # never raises (logs instead)
                 n_lab = H.lab_pass()
+            H.timing_log_pass()                           # (#649) record-only, OUTSIDE odds.lock; never raises, never buys
             if n_lab:
                 log(f"combo lab: paper-bought {n_lab} at different price levels")
             if did:
