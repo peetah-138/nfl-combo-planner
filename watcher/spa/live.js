@@ -7,7 +7,7 @@ function legCls(l){if(l.res==='yes')return 'won';if(l.res==='no')return 'lost';i
  if(sc&&num(sc.me)&&num(sc.opp))return sc.me>sc.opp?'up':sc.me<sc.opp?'down':'live';
  const ch=l.live!=null?l.live:l.chance;
  if(ch!=null&&ch>=.6)return 'up';if(ch!=null&&ch<=.4)return 'down';return 'live';}
-function legTag(l){const c=legCls(l);const sc=l.state==='live'&&l.sc?` ${l.sc.me}–${l.sc.opp}`:'';
+function legTag(l){const c=legCls(l);const sc=l.state==='live'&&l.sc?` ${esc(l.sc.me)}–${esc(l.sc.opp)}`:'';
  const pre=c==='won'?'✓ ':c==='lost'?'✕ ':['up','down','live'].includes(c)?'<i class="pd"></i>':'';
  const tip=l.phase==='probably_over'?'Probably finished, waiting on Kalshi':l.phase==='waiting'?'Not started yet':c==='up'?'Winning right now':c==='down'?'Losing right now':c==='live'?'Tied or close':c==='won'?'Won':c==='lost'?'Lost':'Not started';
  return `<span class="leg ${c}" data-lk="${esc(l.ticker||'')}" title="${tip}">${pre}${esc(betChip(l))}${sc}</span>`;}
@@ -190,10 +190,9 @@ function singlesLive(d){const all=d.singles||[];
  ${foldE()}`;}
 const cents=x=>'$'+(+x).toFixed(2);   /* sell lines in cents: lm() rounds $12.70 up to "$13" (#371) */
 function ssChip(x){if(autoOff()&&!x.self)return '';   /* one shared note says it (autoNote); no per-card chip */
- const off=false;
  const isC=x.smart_txt!==undefined,at=x.sell_at!=null?x.sell_at:isC?x.smart_at:x.threshold,over=x.sell_at!=null?x.sell_over:isC?x.smart_over:(x.sell_over!=null?x.sell_over:x.thr_over);   /* combos carry threshold/thr_over (#376) */
- const hint=x.self||off?'':(isC&&(x.smart_profit||x.loss_chip))?'':(isC&&x.smart_chip)?` · ${esc(x.smart_chip)}`:at?` · sells at ${cents(at)}+`:over?` · no offer can beat waiting`:'';   /* never a line above what it pays (#371) */
- return `<button class="ss ${x.self?'me':''} ${off&&!x.self?'dim':''}" data-t="${esc(x.t)}" onclick="event.stopPropagation();selfSell(this.dataset.t,${!x.self})">${x.self?'✋ I\'ll sell it':'🤖 Smart sell'+(off?' · off in Settings':hint)}</button>`;}
+ const hint=x.self?'':(isC&&(x.smart_profit||x.loss_chip))?'':(isC&&x.smart_chip)?` · ${esc(x.smart_chip)}`:at?` · sells at ${cents(at)}+`:over?` · no offer can beat waiting`:'';   /* never a line above what it pays (#371) */
+ return `<button class="ss ${x.self?'me':''} " data-t="${esc(x.t)}" onclick="event.stopPropagation();selfSell(this.dataset.t,${!x.self})">${x.self?'✋ I\'ll sell it':'🤖 Smart sell'+hint}</button>`;}
 async function selfSell(t,mine){hap();const d=S.live;for(const x of [...(d.singles||[]),...(d.combos||[])])if(x.t===t)x.self=mine;renderLive();
  const r=await api('/app/api/act',{a:'selfsell',t,on:mine}).catch(()=>({ok:false}));toast(r.msg||'Couldn\'t reach the Mac.',3500);if(!r.ok){for(const x of [...(d.singles||[]),...(d.combos||[])])if(x.t===t)x.self=!mine;renderLive();}}
 function ssLines(x){if(x.self||autoOff()||!(x.smart_profit||x.loss_chip))return '';   /* Smart sell: its two jobs, one block (display only) */
@@ -254,7 +253,7 @@ function sell(t){const c=(S.live.combos||[]).find(x=>x.t===t);if(!c)return;if(fb
  modal(`<h3>Cash out ${esc(c.label)} for ${lm(c.offer)}?</h3><p>You paid ${lm(c.cost)} (${lsm(c.offer-c.cost)}). If you hold instead: ${pct(c.p)} chance of ${lm(c.pays)}. Kalshi's offer only lasts a few seconds.</p>
  <div class="row"><button class="btn" onclick="closeModal()">Cancel</button><button class="btn yes" id="sellgo" data-t="${esc(t)}" onclick="doSell(this.dataset.t)">Cash out</button></div>`);}
 async function doSell(t){return fbSell(t);}   // press.js: pending, result, one tap at a time
-async function hedge(t){const c=(S.live.combos||[]).find(x=>x.t===t);if(fbFlying(t)){fbBusyToast();return;}modal(`<h3>Hedge ${esc(c.label)}?</h3><p>Buys the other side of its last game for about ${lm(c.hedge.cost)}, so you collect about ${lm(c.hedge.locked)} whichever team wins.</p><div class="row"><button class="btn" onclick="closeModal()">Cancel</button><button class="btn acc" data-t="${esc(t)}" onclick="fbHedge(this)">Place hedge</button></div>`);}
+async function hedge(t){const c=(S.live.combos||[]).find(x=>x.t===t);if(!c||!c.hedge){toast('That hedge is no longer available.',4000);return;}if(fbFlying(t)){fbBusyToast();return;}modal(`<h3>Hedge ${esc(c.label)}?</h3><p>Buys the other side of its last game for about ${lm(c.hedge.cost)}, so you collect about ${lm(c.hedge.locked)} whichever team wins.</p><div class="row"><button class="btn" onclick="closeModal()">Cancel</button><button class="btn acc" data-t="${esc(t)}" onclick="fbHedge(this)">Place hedge</button></div>`);}
 async function act(a,t){const r=await api('/app/api/act',{a,t});if(r.msg)toast(r.msg);load('live',true);}
 
 /* ---- Live motion (package M2). Display only: it reads what the page already drew and adds motion on top; it never changes a

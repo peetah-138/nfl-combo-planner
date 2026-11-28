@@ -66,3 +66,6 @@ ok("css: reduced-motion rule and the stale/hidden hold exist", "prefers-reduced-
 ok("the win-chance bar is a transform now, not a width", "transition:transform" in open(os.path.join(HERE, "spa", "games.css")).read() and "data-m3b" in open(os.path.join(HERE, "spa", "games.js")).read())
 man = json.load(open(os.path.join(HERE, "spa", "MANIFEST.json")))
 ok("manifest lists the new files", "motion3.js" in man["js"] and "motion3.css" in man["css"])
+# #695: the game sheet's feed goes old at 20 s, prices at 60 s, and game motion uses the same limits
+r2 = subprocess.run(["node", "-e", "const M=require(process.argv[1]);console.log(JSON.stringify([M.staleLimit('G'),M.staleLimit('N'),M.staleLimit('x'),M.GAME_STALE_S,M.STALE_S]))", JS], capture_output=True, text=True)
+ok("stale limits: game feed 20 s, prices 60 s", r2.returncode == 0 and json.loads(r2.stdout) == [20, 60, 60, 20, 60], r2.stdout + r2.stderr[-200:])

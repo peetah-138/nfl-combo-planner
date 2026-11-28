@@ -73,7 +73,7 @@ function setGtype(k){hap();S.gtype=k;renderGames();}
 function gTypeRow(all,cur){const n={};all.forEach(g=>gKinds(g).forEach(k=>{n[k]=(n[k]||0)+1;}));const have=GTYPES.filter(([k])=>n[k]);
  if(have.length<2)return {row:'',cur:'all'};if(cur!=='all'&&!n[cur])cur='all';
  const chip=(k,t,c)=>`<button class="chip ${cur===k?'on':''}" aria-pressed="${cur===k}" onclick="setGtype('${k}')">${t} <span class="n">${c}</span></button>`;
- return {row:`<div class="chips btchips" role="group" aria-label="Bet type">${chip('all','All',all.length)}${have.map(([k,t])=>chip(k,t,n[k])).join('')}</div>`,cur};}
+ return {row:`<div class="chips scroll btchips" role="group" aria-label="Bet type">${chip('all','All',all.length)}${have.map(([k,t])=>chip(k,t,n[k])).join('')}</div>`,cur};}
 function renderGames(){const d=S.games;const m=$('#main');if(!d){m.innerHTML=(S.lerr||{}).games?gamesErr():gamesSkel();return;}
  const allG=(d.games||[]).slice().sort(gameOrder);const tr=gTypeRow(allG,S.gtype||'all');S.gtype=tr.cur;
  const keepX=(document.querySelector('.btchips')||{}).scrollLeft||0;

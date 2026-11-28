@@ -1,0 +1,25 @@
+/* Polish round 2 (motion5). Loaded last, so these refine existing rules. transform and opacity for motion; reduced motion at the end. */
+/* 3. scroll hairline under the top bar once the page has moved */
+.top{box-shadow:0 0 0 rgba(0,0,0,0)}
+body.scrolled .top{box-shadow:0 1px 0 var(--line),0 6px 16px rgba(0,0,0,.10)}
+/* 5. number flash: a gain gets a quick lift, a loss stays sober (short, dim, no glow) */
+@keyframes flup{0%{color:var(--yes);transform:translateY(-1px) scale(1.04)}100%{}}
+@keyframes fldn{0%{color:var(--no);opacity:.75}100%{}}
+.fl-up{animation:flup .7s var(--ease)}.fl-down{animation:fldn .45s var(--ease)}
+/* 6. sheets leave faster than they arrive; the backdrop blurs a little; accordions fade as they fold */
+.modal:not(.on) .sheet{transition:transform .2s cubic-bezier(.4,0,1,1)}
+.modal.on{-webkit-backdrop-filter:blur(3px);backdrop-filter:blur(3px)}
+.fold>.fin{opacity:1;transition:opacity .24s var(--ease)}
+.fold.shut>.fin{opacity:0}
+/* 4. switch: spring on the knob, a stretch while pressed */
+.tg::after{transition:transform .3s var(--spring),width .15s var(--ease)}
+.tg:active::after{width:24px}.tg:checked:active::after{transform:translateX(14px)}
+.tg{transition:background .2s var(--ease),border-color .2s var(--ease)}
+/* 7. success check pops; segmented buttons ease between states */
+.btn.fb-ok i{display:inline-block;animation:m5pop .38s var(--spring)}
+@keyframes m5pop{0%{transform:scale(.4);opacity:0}100%{transform:none;opacity:1}}
+.seg button{transition:background .18s var(--ease),color .18s var(--ease),box-shadow .18s var(--ease),transform .12s var(--ease)}
+.seg button:active{transform:scale(.96)}
+/* 8. rows that hold a label and a value never run together */
+.mini{gap:var(--s3)}.mini b{text-align:right}
+@media (prefers-reduced-motion:reduce){.fl-up,.fl-down,.btn.fb-ok i{animation:none}.modal:not(.on) .sheet,.tg::after,.seg button,.fold>.fin{transition:none}}

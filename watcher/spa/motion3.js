@@ -8,7 +8,9 @@
    are exact-value tested by t_motion_m3.py under node. */
 const Motion3=(()=>{
 const GAP_MS=90000;             // a longer silence between two snapshots is a gap: snap, replay nothing
-const STALE_S=60;               // same threshold as the page's ".old" freshness text
+const STALE_S=60;               // same threshold as the page's ".old" freshness text for prices ('N')
+const GAME_STALE_S=20;          // the game sheet's feed goes ".old" at 20 s (common.js GAME_STALE_S), so game motion stops there too (#695)
+const staleLimit=key=>key==='G'?GAME_STALE_S:STALE_S;
 const SHOW_PTS=3,BIG_PTS=10;    // a win-chance move shows a "+N" chip from 3 points, and a glow from 10
 const MAX_STAG=6,STAG_MS=30;    // list entrances: the first six, 30 ms apart
 const COUNT_MS={win:800,flat:520,loss:520};
@@ -58,7 +60,7 @@ const deltaText=d=>(d>0?'+':d<0?'−':'')+Math.abs(d);
 /* ---- page side ------------------------------------------------------------------------------------------------------------- */
 const reduceNow=()=>typeof matchMedia==='function'&&matchMedia('(prefers-reduced-motion: reduce)').matches;
 function stale(key){try{const b=typeof frBuilt==='function'?frBuilt(key):null;
- if(b==null||b>STALE_S)return true;if(typeof netIsDown==='function'&&netIsDown())return true;
+ if(b==null||b>staleLimit(key))return true;if(typeof netIsDown==='function'&&netIsDown())return true;
  if(typeof S!=='undefined'&&S.live_ok===false&&!!S.esEver)return true;
  const sc=typeof frScores==='function'?frScores(key):null;return !!(sc!=null&&sc>90&&typeof frLive==='function'&&frLive(key));}catch(e){return true;}}
 const st=()=>{S.m3=S.m3||{bars:{},sp:{}};return S.m3;};
@@ -145,6 +147,6 @@ function install(){
  document.addEventListener('visibilitychange',()=>{try{const m=document.getElementById('main');if(m)flag(m,'N');}catch(e){}});
  setInterval(()=>{try{const m=document.getElementById('main');if(m&&S.view==='games')flag(m,'N');}catch(e){}},5000);}
 try{if(typeof document!=='undefined'&&typeof renderGames==='function')install();}catch(e){}
-return {gate,scoreMove,chanceMove,finalTone,snapGames,diffGames,barScale,barFrom,stagDelay,resultTone,countText,easeOut,deltaText,GAP_MS,STALE_S,SHOW_PTS,BIG_PTS,MAX_STAG,STAG_MS,COUNT_MS};
+return {gate,scoreMove,chanceMove,finalTone,snapGames,diffGames,barScale,barFrom,stagDelay,resultTone,countText,easeOut,deltaText,staleLimit,GAP_MS,STALE_S,GAME_STALE_S,SHOW_PTS,BIG_PTS,MAX_STAG,STAG_MS,COUNT_MS};
 })();
 if(typeof module!=='undefined'&&module.exports)module.exports=Motion3;
