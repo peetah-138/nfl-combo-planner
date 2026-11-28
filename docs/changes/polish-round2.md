@@ -3,7 +3,7 @@
 Display and motion only. No buy, sell, size, poll timing or server code changed. `field.js`, `field.css`, `common.js` and `press.js` untouched.
 
 **Audit (390x844 phone, Live, Build, Games, game sheet, Results, Settings) and what changed:**
-1. Games cards with no win chance and no line (NHL) drew a big empty block; it is now left out.
+1. (Dropped) Games cards with no win chance keep their empty chance row on purpose so card heights match (existing page tests require it).
 2. Games bet-type chips were clipped sideways; they now scroll with the edge fade (`.chips.scroll`).
 3. New `motion5.js`/`motion5.css`: a hairline and soft shadow under the top bar once the page has scrolled (IntersectionObserver on a 1px sentinel; no scroll listener, nothing runs while hidden).
 4. Switches (`.tg`): spring on the knob and a stretch while pressed.
