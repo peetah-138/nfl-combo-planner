@@ -143,7 +143,7 @@ function runEvents(st,ev,s,prev,d,W){const home=(d.board||{}).home||{},away=(d.b
  const hc=col(home.color,'#444'),ac=col(away.color,'#444'),teamCol=a=>sideOf(d,a)==='home'?hc:ac,sideCol=x=>x==='home'?hc:ac,sideAbbr=x=>x==='home'?home.abbr:away.abbr;
  let shown=false;const f=R.cur,mine=f&&f.mine,seed=((s.home||0)*31+(s.away||0)*7+(prev.los||0)*3)>>>0;
  const say=(kind,txt,color,ms)=>{if(shown)return;shown=true;banner(st,kind,txt,color);if(f)f.fx={kind,txt,color,t0:Date.now(),ms};};
- ev.forEach(e=>{const t=tone(e.side||sideOf(d,e.team),mine);
+ ev.forEach(e=>{const t=f&&f.total?'sober':tone(e.side||sideOf(d,e.team),mine);   /* #709: a game-total pick has no side, so nothing here is cheered (an Under bet must not celebrate a TD) */
   if(e.k==='td'||e.k==='fg'){const td=e.k==='td',lab=(sideAbbr(e.side)||'')+(td?' TOUCHDOWN':' FIELD GOAL');
    if(t==='sober'){say('sober',lab,SOBER,1800);flight(st,s,prev,e.side,e.k,W);}   // the other team scored: the ball is shown, nothing is celebrated
    else{say(td?'td':'fg',lab,sideCol(e.side),1800);wash(st,sideCol(e.side),0);if(td)ezPulse(st,e.side,sideCol(e.side));flight(st,s,prev,e.side,e.k,W);crowd(st,sideCol(e.side));burst(st,e.side,sideCol(e.side),td?24:14,seed);}}
@@ -166,12 +166,12 @@ function rows(r,key,f,ok){const pan=document.querySelector('#sheet .gpanel[data-
   if(x.classList.contains('sc')){const rl=el('i','fxrail');x.appendChild(rl);gone(rl,1600);}});}
 
 function watch(st){if(typeof IntersectionObserver==='undefined')return;if(io)io.disconnect();
- io=new IntersectionObserver(es=>{es.forEach(e=>e.target.classList.toggle('fxpaused',!e.isIntersecting||document.hidden));},{threshold:0});io.observe(st);}
+ io=new IntersectionObserver(es=>{es.forEach(e=>{e.target.dataset.off=e.isIntersecting?'':'1';e.target.classList.toggle('fxpaused',!e.isIntersecting||document.hidden);});},{threshold:0});io.observe(st);}
 
 // Live state of the strip: the pulsing dot and the arrow nudge run only while the game is live AND the feed is fresh.
 function liveState(){const st=strip();if(!st)return;const f=R.cur;if(!f||!f.snap)return;
  const live=f.mode==='live'&&f.snap.live,run=live&&!isStale()&&!reduceMQ()&&!document.hidden;
- st.classList.toggle('fxlive',run);st.classList.toggle('fxstale',live&&!run);st.classList.toggle('fxpaused',document.hidden||st.classList.contains('fxpaused')&&!run&&false);
+ st.classList.toggle('fxlive',run);st.classList.toggle('fxstale',live&&!run);st.classList.toggle('fxpaused',document.hidden||st.dataset.off==='1');   /* #709: keep the offscreen pause the observer set */
  const dot=st.querySelector('.fxdot');if(dot)dot.title=run?'Live, feed fresh':live?'Feed is not fresh, so nothing here is moving':'';}
 
 function update(r){const st=strip();if(!st||!r)return;const t=(typeof S!=='undefined'&&S.gameOpen)||'';
@@ -187,7 +187,7 @@ function update(r){const st=strip();if(!st||!r)return;const t=(typeof S!=='undef
   const pl=plan(prevSnap,s,{now:Date.now(),prevAt:f.at,prevStale:f.stale,prevMode:f.mode,mode,ok:ok&&W>0});
   const tr=driveTrail(f.snap&&f.mode===mode?{poss:f.snap.poss,start:f.start}:null,s);
   const prevTr=f.snap&&f.mode===mode&&f.start!=null?{start:f.start,width:Math.abs(f.snap.los-f.start)}:null;
-  const lead=(typeof S!=='undefined'&&S.gameR&&S.gameR.leg)||r.leg||{},mine=mineSide(d,lead),ch=lead.live!=null?lead.live:lead.chance;f.mine=mine;
+  const lead=(typeof S!=='undefined'&&S.gameR&&S.gameR.leg)||r.leg||{},mine=mineSide(d,lead),ch=lead.live!=null?lead.live:lead.chance;f.mine=mine;f.total=lead.kind==='total';
   drawTrail(st,tr,s,prevTr,!!pl.glide,d);const los=drawMarks(st,s,d);
   if(pl.glide){glideBall(st,pl.glide,W,lastDelay);shift(los,pl.glide.from,pl.glide.to,W,lastDelay);}
   const ps=f.snap,fdl=st.querySelector('.fdline');
@@ -212,7 +212,7 @@ function install(){if(typeof document==='undefined')return;
  if(typeof gameAfterPaint==='function'){const o=gameAfterPaint;gameAfterPaint=function(r){o(r);try{update(r);}catch(e){}};}
  if(typeof pbpFx==='function'){const o=pbpFx;pbpFx=function(p){const v=o(p);lastDelay=v||0;return v;};}
  if(typeof pbpRefresh==='function'){const o=pbpRefresh;pbpRefresh=function(mode){lastDelay=0;o(mode);if(mode){try{update(S.gameR);}catch(e){}}};}
- document.addEventListener('visibilitychange',()=>{try{liveState();const s=strip();if(s)s.classList.toggle('fxpaused',document.hidden);}catch(e){}});
+ document.addEventListener('visibilitychange',()=>{try{liveState();const s=strip();if(s)s.classList.toggle('fxpaused',document.hidden||s.dataset.off==='1');}catch(e){}});
  setInterval(()=>{try{liveState();}catch(e){}},2000);}
 install();
 
