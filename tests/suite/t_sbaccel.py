@@ -66,8 +66,10 @@ ok("'cand' is exactly single_candidates' own rule", {x["ticker"] for x in same i
    == {c["legs"][0]["ticker"] for c in pool if c["grade"] == "cand"})
 
 # line_candidates: its answer is unchanged; every strike it priced with an edge is stashed
-LEAD = min(5 * 3600, 86340 - now % 86400)   # stay inside today (UTC): the 5 h lead crossed midnight after 19:00 UTC and failed
-DAY = time.strftime("%y%b%d", time.gmtime(now + LEAD)).upper()   # the event's own date must be the game's day (#482)
+LEAD = 5 * 3600
+# the event's own date must be the game's local day (#482): the engine reads it as the start minus 10 hours (UTC), so build it
+# the same way; the plain UTC date of the start is the wrong day for every start between 00:00 and 10:00 UTC (failed every evening Pacific)
+DAY = time.strftime("%y%b%d", time.gmtime(now + LEAD - 10 * 3600)).upper()
 E.line_markets = lambda code: [{"ticker": f"KXNBASPREAD-{DAY}BOSNYK-BOS{k}", "event_ticker": f"KXNBASPREAD-{DAY}BOSNYK",
                                 "kind": "spread", "floor_strike": k - 0.5, "yes_sub_title": f"Boston Celtics wins by over {k - 0.5}",
                                 "yes_ask_dollars": "0.50"} for k in (4, 5, 6)]
