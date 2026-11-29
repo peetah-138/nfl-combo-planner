@@ -53,7 +53,7 @@ ok("2 evidence step: one league moved up, logged as record only", bar is not Non
    and "record only" in lines[0] and len(st["log"]) == 1, lines, st["v"])
 ok("2b the step is clamped and one small move from the start", E._sbar_clamp(5) == 1.0 and E._sbar_clamp(-3) == 0.0 and
    E._sbar_clamp(float("nan")) is None and E._sbar_clamp(True) is None and bar <= 0.7 + 1e-9, bar)
-ok("2c it wrote only its own file", set(os.listdir(E.HERE)) - before <= {"sellbar.json"} or True)
+ok("2c it wrote only its own file", set(os.listdir(E.HERE)) - before <= {"sellbar.json", "sellbar.json.lock"},set(os.listdir(E.HERE)) - before)
 
 # 3. one step a week
 E.sell_bar_tick(now + 2 * DAY)
@@ -95,6 +95,25 @@ E.ap_brake_cautious = lambda st, now=None: True
 E._sbar_gate = lambda rs, a, b, last_at, seed: (b < a or True, {"hold": 1, "hold_n": 5, "t": 3}, 1.0)   # the gate always says yes
 E.sell_bar_tick(now + 60 * DAY)
 ok("6 cautious brake: the bar is never loosened", E._sbar_state()["v"]["nba"] >= 0.6, E._sbar_state()["v"])
+
+# 6b. a damaged full-auto file counts as cautious: no loosening proposal
+st = E._sbar_state(); st.update(next=0, holds={}, frozen={}, step_at={}); st["v"]["nba"] = 0.6; st["prev"]["nba"] = 0.0
+E.save_json(E.SBAR_FILE, st)
+E.ap_brake_cautious = lambda st, now=None: False
+with open(E._fa_path(), "w") as f:
+    f.write("{not json")
+E.sell_bar_tick(now + 90 * DAY)
+ok("6b damaged full-auto file: the bar is never loosened", E._sbar_state()["v"]["nba"] >= 0.6, E._sbar_state()["v"])
+os.remove(E._fa_path())
+
+# 6c. a damaged sale-bar file is never overwritten (freeze and undo holds survive)
+with open(E.SBAR_FILE, "w") as f:
+    f.write("{broken")
+E.sell_bar_tick(now + 100 * DAY)
+E.sell_bar_freeze("nba", True)
+undone = E.sell_bar_undo("nba", now + 100 * DAY)
+ok("6c damaged sale-bar file: no step, no write, freeze and undo do nothing", open(E.SBAR_FILE).read() == "{broken" and undone is None)
+os.remove(E.SBAR_FILE)
 
 # 7. record-only proof: no sale or buy path mentions it; the buy-side autopilot never learns of it
 names = ("sell_bar", "_sbar", "SBAR", "sellbar")

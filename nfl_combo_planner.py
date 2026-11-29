@@ -30889,6 +30889,18 @@ def _sbar_state():
     return d
 
 
+def _sbar_damaged():
+    """True when combo_sellbar.json exists but can't be read as a record. It is then left exactly as it is (no step, no
+    write), so a freeze or an undo hold is never lost to a fresh file."""
+    try:
+        if not os.path.exists(SBAR_FILE):
+            return False
+        with open(SBAR_FILE, encoding="utf-8") as f:
+            return not isinstance(json.load(f), dict)
+    except Exception:
+        return True
+
+
 def _sbar_clamp(v):
     if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v):
         return None
@@ -30940,15 +30952,18 @@ def sell_bar_tick(now=None):
         if ROLE_BACKUP or not STORE["db"]:
             return []
         now = now or time.time()
-        if float(_sbar_state().get("next") or 0) > now:
+        if _sbar_damaged() or float(_sbar_state().get("next") or 0) > now:
             return []
         rows = _sbar_rows(now)                       # unreadable data raises: no step, retried next time
         try:
-            cautious = ap_brake_cautious(fa_state(), now)
+            raw, _why = _ap_raw_fa()                 # the file as it is on disk: a damaged one is cautious, not calm
+            cautious = raw is None or ap_brake_cautious(raw, now)
         except Exception:
             cautious = True
         lines = []
         with file_lock(SBAR_FILE):
+            if _sbar_damaged():
+                return []
             st = _sbar_state()
             if float(st.get("next") or 0) > now:
                 return []
@@ -31010,6 +31025,8 @@ def sell_bar_undo(lg, now=None):
     """Pete's Undo: puts the league back to its previous number and holds it there AP_HOLD (14 days)."""
     now = now or time.time()
     with file_lock(SBAR_FILE):
+        if _sbar_damaged():
+            return None
         st = _sbar_state()
         prev = st["prev"].get(lg)
         v = _sbar_clamp(prev if isinstance(prev, (int, float)) else SBAR_START)
@@ -31022,6 +31039,8 @@ def sell_bar_undo(lg, now=None):
 
 def sell_bar_freeze(lg, on=True):
     with file_lock(SBAR_FILE):
+        if _sbar_damaged():
+            return
         st = _sbar_state()
         st["frozen"][lg] = bool(on)
         save_json(SBAR_FILE, st, strict=True)
