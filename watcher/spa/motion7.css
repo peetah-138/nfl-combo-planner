@@ -1,0 +1,51 @@
+/* Motion M7: the Live tab and the Your Combos list. Transform and opacity only, on the --dur-* tokens. Loaded after motion6.css.
+   Honest motion is decided in motion7.js (fresh, consecutive pictures, visible page, no reduced motion); this file is the look. */
+/* ---- a settled combo's row: a ghost above the page, so a repaint cannot wipe it ---- */
+#m7gl{position:absolute;left:0;top:0;width:0;height:0;z-index:30;pointer-events:none}
+.m7g{position:absolute;margin:0;transform-origin:50% 50%;will-change:transform,opacity;box-shadow:var(--elev-1)}
+.m7g .trow{border-top:0}
+/* a win: the row holds, the payout pill settles with a soft pop and a green edge breathes once, then it lifts away. Calm, no confetti. */
+.m7g.win{animation:m7win calc(var(--dur-3)*4) var(--ease) both;border-color:var(--pos)}
+@keyframes m7win{0%{opacity:1;transform:none}72%{opacity:1;transform:none}100%{opacity:0;transform:translateY(-6px) scale(.985)}}
+.m7g.win .verdict{animation:m7pill calc(var(--dur-3)*2) var(--spring) both}
+@keyframes m7pill{0%{transform:scale(.86);opacity:.5}55%{transform:scale(1.07);opacity:1}100%{transform:none;opacity:1}}
+.m7g.win .m7ck,.m7ck{display:inline-block;font-style:normal;animation:m7tick var(--dur-3) var(--spring) both}
+@keyframes m7tick{0%{transform:scale(.3);opacity:0}60%{transform:scale(1.25);opacity:1}100%{transform:none;opacity:1}}
+.m7dots{position:absolute;right:var(--s4,16px);top:50%;width:0;height:0}
+.m7dots i{position:absolute;left:0;top:0;width:6px;height:6px;margin:-3px 0 0 -3px;border-radius:50%;background:var(--pos);opacity:0;animation:m7dot calc(var(--dur-3)*2.2) var(--out) both}
+@keyframes m7dot{0%{opacity:0;transform:translate(0,0) scale(.4)}25%{opacity:.9}100%{opacity:0;transform:translate(var(--dx),var(--dy)) scale(1)}}
+/* a loss: sober. The row greys and sinks slowly, no colour, no dots. */
+.m7g.loss{animation:m7loss calc(var(--dur-3)*3) var(--ease) both}
+@keyframes m7loss{0%{opacity:1;transform:none;filter:none}60%{opacity:.78;transform:none;filter:grayscale(1)}100%{opacity:0;transform:translateY(4px);filter:grayscale(1)}}
+/* cashed out: a short settle then away */
+.m7g.cash{animation:m7cash calc(var(--dur-3)*2.5) var(--ease) both}
+@keyframes m7cash{0%{opacity:1;transform:none}50%{opacity:1;transform:none}100%{opacity:0;transform:translateY(-4px)}}
+/* ---- legs: a hit settles green with a pop, a lead glows once, a miss or a fall behind only dims ---- */
+.leg.m7hit{animation:m7hit calc(var(--dur-3)*2.5) var(--spring) both}
+@keyframes m7hit{0%{transform:scale(.94);opacity:.6}35%{transform:scale(1.08);opacity:1}100%{transform:none;opacity:1}}
+.leg.m7lead{animation:m7lead calc(var(--dur-3)*2) var(--ease) both}
+@keyframes m7lead{0%{transform:scale(.97);opacity:.7}40%{transform:scale(1.04);opacity:1}100%{transform:none;opacity:1}}
+.leg.m7trail,.leg.m7miss{animation:m7dim calc(var(--dur-3)*1.2) var(--ease) both}
+@keyframes m7dim{0%{opacity:1}35%{opacity:.55}100%{opacity:1}}
+/* ---- the worth-now change chip: a gain rises in green, a drop is a calm grey (never red) ---- */
+.trow .offer{position:relative}
+.m7d{position:absolute;right:0;bottom:100%;margin-bottom:2px;font-style:normal;font-size:var(--t-xs,11px);font-weight:600;line-height:1;white-space:nowrap;pointer-events:none;animation:m7chip calc(var(--dur-3)*3) var(--out) both}
+.m7d.up{color:var(--pos)}
+.m7d.calm{color:var(--sub)}
+@keyframes m7chip{0%{opacity:0;transform:translateY(6px)}20%{opacity:1;transform:none}75%{opacity:1;transform:none}100%{opacity:0;transform:translateY(-4px)}}
+.offer.m7up b{animation:m7lift calc(var(--dur-3)*1.6) var(--ease) both}
+@keyframes m7lift{0%{transform:scale(1)}35%{transform:scale(1.07)}100%{transform:none}}
+/* ---- the updating bar: a thin sweep under the top bar while a slow fetch is still going ---- */
+#m7bar{position:absolute;left:0;right:0;bottom:-1px;height:2px;overflow:hidden;opacity:0;pointer-events:none;transition:opacity var(--dur-2) var(--ease)}
+#m7bar i{position:absolute;left:0;top:0;width:35%;height:100%;background:var(--pos);border-radius:2px;transform:translateX(-100%)}
+html.m7busy #m7bar{opacity:.85}
+html.m7busy #m7bar i{animation:m7sweep calc(var(--dur-3)*3.5) var(--ease) infinite}
+@keyframes m7sweep{0%{transform:translateX(-100%)}100%{transform:translateX(300%)}}
+/* ---- pause everything that loops or plays while the page is hidden ---- */
+html.m7hide #m7bar i,html.m7hide .m7dots i,html.m7hide .m7d,html.m7hide .m7g{animation-play-state:paused}
+/* ---- reduced motion: nothing moves; the bar is a still faint line, a ghost simply is not shown ---- */
+@media (prefers-reduced-motion:reduce){
+ .m7g,.m7g .verdict,.m7ck,.m7dots i,.leg.m7hit,.leg.m7lead,.leg.m7trail,.leg.m7miss,.m7d,.offer.m7up b{animation:none!important}
+ #m7gl{display:none}
+ html.m7busy #m7bar i{animation:none;transform:none;width:100%;opacity:.4}
+}

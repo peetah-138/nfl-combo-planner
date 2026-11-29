@@ -65,4 +65,4 @@ ok("css: reduced-motion block and the hidden-page pause", "prefers-reduced-motio
 ok("css uses the tokens", all(t in css for t in ("var(--dur-3)", "var(--spring)", "var(--elev-2)", "var(--s3)")))
 ok("meter is a transform now, not a width", "transition:transform" in open(os.path.join(HERE, "spa", "build.css")).read().split(".mrow .pickbtn::after")[1].split("\n")[0])
 man = json.load(open(os.path.join(HERE, "spa", "MANIFEST.json")))
-ok("manifest: motion6 after motion5, js before boot", man["css"].index("motion6.css") > man["css"].index("motion5.css") and man["js"].index("motion6.js") == man["js"].index("boot.js") - 1 and man["js"].index("motion5.js") < man["js"].index("motion6.js"))
+ok("manifest: motion6 after motion5, js before boot", man["css"].index("motion6.css") > man["css"].index("motion5.css") and man["js"].index("motion6.js") < man["js"].index("boot.js") and man["js"].index("motion5.js") < man["js"].index("motion6.js"))
