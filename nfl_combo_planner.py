@@ -26848,6 +26848,132 @@ def _ap_timing_save(s, tp):
 
 
 
+# ---- "What I learned" notes (display only). One plain line under each change in the card's log: the real dollars the bets that
+# change touched gained or lost since it, from the same per-bet numbers the gate reads (_fal_ds). It adds no analysis, writes no
+# state file, and no decision reads it. Under the gate's own minimum sample it says "too early to tell" and never a verdict.
+FAL_NOTE_TTL = 300
+_FAL_NOTE_CACHE = {}                                         # {record: (when, (by, passes) or None)}: memory only, so the card stays quick
+
+
+def _fal_note_load(rec, now):
+    hit = _FAL_NOTE_CACHE.get(rec)
+    if hit and now - hit[0] < FAL_NOTE_TTL:
+        return hit[1]
+    try:
+        got = AP_REG[rec]["load"](rec, now)
+    except Exception:
+        got = None                                           # unreadable: the note says it couldn't check
+    _FAL_NOTE_CACHE[rec] = (now, got)
+    return got
+
+
+def _fal_money_note(n, net, what="this change"):
+    """The one plain line from a count of bets and their net dollars. Under KNOB_HOLD_MIN bets it only says it is too early."""
+    try:
+        n = int(n)
+        net = float(net)
+    except (TypeError, ValueError):
+        return "Couldn't check how this change has done."
+    if not math.isfinite(net) or n < 0:
+        return "Couldn't check how this change has done."
+    if n < KNOB_HOLD_MIN:
+        return f"Too early to tell: only {n} bet{'' if n == 1 else 's'} since {what} (it takes {KNOB_HOLD_MIN})."
+    if abs(net) < 0.005:
+        return f"Since {what}, the {n} bets it changed came out about even after fees. Still early."
+    return (f"Since {what}, the {n} bets it changed left you ${abs(net):,.2f} {'better' if net > 0 else 'worse'} off after fees. "
+            "Still early, so this can change.")
+
+
+def _fal_step_post(e, now):
+    """(count, net dollars) of the bets one saved step changed since it was made, from the gate's own per-bet changes (_fal_ds),
+    or None when unreadable. RAISES nothing."""
+    try:
+        ev, key = e["ev"], e["key"]
+        got = _fal_note_load(_fal_split(key)[0], now)
+        if not got:
+            return None
+        by, passes = got
+        ds = _fal_ds(by.get(key, []), passes, float(ev["from"]), float(ev["to"]))
+        if any(not math.isfinite(d) for _, d, _ in ds):
+            return None
+        post = [d for k, d, _ in ds if (k or 0) > float(e["at"]) and abs(d) > KNOB_EPS]
+        return len(post), sum(post)
+    except Exception:
+        return None
+
+
+def _fal_entry_note(e, now):
+    """The note for one saved log entry, or None when the entry is not a change. Never raises."""
+    try:
+        if not isinstance(e, dict):
+            return None
+        ev = e.get("ev") if isinstance(e.get("ev"), dict) else {}
+        if e.get("kind") == "kept":
+            return _fal_money_note(ev.get("n"), ev.get("net"))
+        if e.get("kind") != "step":
+            return None                                      # a put-back already says what it lost; the rest are not changes
+        r = _fal_step_post(e, now)
+        return _fal_money_note(*r) if r else "Couldn't check how this change has done just now."
+    except Exception:
+        return "Couldn't check how this change has done."
+
+
+def _knob_since_note(h):
+    """The note for a Smart Sell step, from the full-auto result ap_knob_entries already shows on it (all full-auto bets since,
+    not only the ones the step touched, and it says so)."""
+    try:
+        if not isinstance(h, dict) or h.get("brake") or h.get("undone"):
+            return None
+        fa = h.get("fa") if isinstance(h.get("fa"), dict) else None
+        if not fa:
+            return "Too early to tell: not enough full-auto bets have settled since this step."
+        n, net = int(fa["n"]), float(fa["net"])
+        if not math.isfinite(net) or n < 0:
+            return "Couldn't check how this step has done."
+        if n < AP_KNOB_REVIEW_MIN:
+            return f"Too early to tell: only {n} full-auto bet{'' if n == 1 else 's'} since this step (it takes {AP_KNOB_REVIEW_MIN})."
+        return (f"Since this step, all {n} full-auto bets netted {_ap_money(net)} after fees (every bet, not only the ones "
+                "this step changed). Still early.")
+    except Exception:
+        return "Couldn't check how this step has done."
+
+
+def fal_learned_notes(L, kst, rows, allrows, now):
+    """(notes aligned with `rows`, the weekly summary line). rows / allrows are the log's (at, order, text) entries as fal_view
+    lists them (shown / all). The summary counts the changes of the last 7 days and adds up the measured dollars of the settings
+    steps among them (Smart Sell's own steps are counted but not added in: their number is every full-auto bet, not just theirs).
+    Never raises; unreadable = (no notes, no summary)."""
+    try:
+        logs = L.get("log") if isinstance(L.get("log"), list) else []
+        by_at = {}
+        for e in logs:
+            if isinstance(e, dict) and isinstance(e.get("at"), (int, float)):
+                by_at.setdefault((e["at"], e.get("text")), e)
+        kby = {(x["at"], x["text"]): x["h"] for x in ap_knob_entries(kst)}
+        notes = []
+        for at, _i, text in rows:
+            e = by_at.get((at, text))
+            notes.append(_fal_entry_note(e, now) if e else _knob_since_note(kby.get((at, text))))
+        n_week, n_meas, net = 0, 0, 0.0
+        for e in by_at.values():
+            if e.get("kind") == "step" and 0 <= now - e["at"] <= 7 * 86400:
+                n_week += 1
+                r = _fal_step_post(e, now)
+                if r and r[0] >= KNOB_HOLD_MIN:
+                    n_meas, net = n_meas + 1, net + r[1]
+        n_week += sum(1 for (at, _t), h in kby.items() if isinstance(h, dict) and not h.get("brake") and not h.get("undone")
+                      and 0 <= now - at <= 7 * 86400)
+        if not n_week:
+            return notes, "This week I made no changes."
+        s = '' if n_week == 1 else 's'
+        if not n_meas:
+            return notes, f"This week I made {n_week} change{s}. It is too early to tell what they have done."
+        return notes, (f"This week I made {n_week} change{s}; since the {n_meas} I can measure, net {_ap_money(net)} after fees. "
+                       "Early numbers, they can flip.")
+    except Exception:
+        return [None] * len(rows), None
+
+
 def fal_view(st):
     """What the full-auto card shows about lessons, from what the last look saved (nothing is computed here). Never raises."""
     try:
@@ -26879,7 +27005,9 @@ def fal_view(st):
         kx = ap_knob_last(kst)
         ents = [(e.get("at") or 0, i, e.get("text")) for i, e in enumerate(L.get("log") or []) if isinstance(e, dict)]
         ents += [(x["at"], -1, x["text"]) for x in ap_knob_entries(kst)]
-        log = [t for _, _, t in sorted(ents, key=lambda x: (x[0], x[1]))[-6:]][::-1]
+        order = sorted(ents, key=lambda x: (x[0], x[1]))
+        log = [t for _, _, t in order[-6:]][::-1]
+        notes, week = fal_learned_notes(L, kst, order[-6:][::-1], order, time.time())
         ch = L.get("change") if isinstance(L.get("change"), dict) and not L["change"].get("undone") else None
         undo = None
         if ch and vals and ch.get("rec") in AP_REG and abs(_fal_cur(vals, ch["key"]) - ch["to"]) < 1e-9:
@@ -26903,12 +27031,12 @@ def fal_view(st):
             except Exception:
                 pass                                         # a malformed hold is no hold
         return {"switch": st.get("fa_lessons") is not False, "active": fal_on(st), "learned": learned, "log": log,
-                "undo": undo, "frozen": frozen, "holds": holds, "cautious": ap_brake_cautious(st), "drift": ap_drift_view(st),
+                "log_notes": notes, "week": week, "undo": undo, "frozen": frozen, "holds": holds, "cautious": ap_brake_cautious(st), "drift": ap_drift_view(st),
                 "timing": (L.get("timing") if isinstance(L.get("timing"), dict) else None),
                 "recs": recs, "not_wired": [{"name": n, "why": w} for n, w in FAL_NOT_WIRED], "err": err}
     except Exception as err:
         console_note("autopilot: " + repr(err))          # the detail stays in the server log, not on the card
-        return {"switch": True, "active": False, "learned": [], "log": [], "recs": [], "not_wired": [],
+        return {"switch": True, "active": False, "learned": [], "log": [], "log_notes": [], "week": None, "recs": [], "not_wired": [],
                 "err": "Autopilot couldn't be read just now."}
 
 
