@@ -84,7 +84,8 @@ function makeGhost(box,kind,c){const lay=ghostLayer(),g=document.createElement('
   const v=row.querySelector('.verdict');
   if(v&&typeof plOf==='function'&&typeof lsm==='function'){const pl=plOf(c);
    v.className='verdict pl '+(kind==='win'?'won':'cashed');
-   v.innerHTML='<b>'+lsm(pl)+'</b><small>'+(kind==='win'?'<span class="m7ck">\u2713</span> Won':kind==='cash'?'Cashed out':'Out')+'</small>';}}}catch(e){}
+   v.innerHTML='<b>'+lsm(pl)+'</b><small>'+(kind==='win'?'<span class="m7ck">\u2713</span> Won':kind==='cash'?'Cashed out':'Lost')+'</small>';
+   if(kind==='loss')row.querySelectorAll('.offer').forEach(e=>e.remove());}}}catch(e){}   /* #726: a lost bet says Lost and shows no old worth-now */
  if(kind==='win'){const d=document.createElement('span');d.className='m7dots';dotPlan(MAX_DOTS).forEach(p=>{const i=document.createElement('i');
    i.style.cssText='--dx:'+p.dx+'px;--dy:'+p.dy+'px;animation-delay:'+(200+p.delay)+'ms';d.appendChild(i);});g.appendChild(d);}
  lay.appendChild(g);const s=st();s.ghosts++;let done=false;const fin=()=>{if(done)return;done=true;g.remove();s.ghosts=Math.max(0,s.ghosts-1);};
@@ -124,7 +125,7 @@ function cues(m,s,d,byT,ok,now){
   (d.combos||[]).forEach(c=>(c.legs||[]).forEach(l=>{const k=c.t+'|'+(l.ticker||''),a=s.legs[k];if(!a)return;
    const t=legTone(a,{cls:typeof legCls==='function'?legCls(l):'',res:l.res||''});if(!t||t==='miss'&&false)return;
    const fx='l:'+k+'|'+t;if(s.fx[fx])return;s.fx[fx]={kind:t,sel:'.trow[data-key="c:'+q(c.t)+'"] .leg[data-lk="'+q(l.ticker||'')+'"]',at:now,ms:FX_MS[t]||FX_MS.trail};
-   if(t==='hit'&&typeof hap==='function'){try{hap('light');}catch(e){}}}));}
+   /* #726: no buzz here; a haptic belongs to a tap, and a leg hit lands from a refresh */}));}
  // worth-now: a change chip beside the number when it moved by a real amount, from the displayed value itself
  m.querySelectorAll('.trow[data-key^="c:"] .offer b[data-num]').forEach(b=>{const nk=b.dataset.num,v=parseFloat(b.dataset.v);if(isNaN(v))return;const old=s.nums[nk];s.nums[nk]=v;
   if(!ok)return;const p=chipPlan(old,v);if(!p)return;const row=b.closest('.trow');if(!row)return;
