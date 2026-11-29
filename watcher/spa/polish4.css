@@ -31,7 +31,7 @@ main.arrived .hrow2 .verdict{animation:p4pop var(--dur-3) var(--spring) calc(min
 .toast{box-shadow:var(--elev-2)}
 .toast:not(.on){transition:transform var(--dur-2) var(--ease),opacity var(--dur-2) var(--ease)!important}
 .toast.on{transition:transform var(--dur-3) var(--spring),opacity var(--dur-2) var(--ease)!important}
-.toast.good{box-shadow:var(--elev-2),0 0 0 1px color-mix(in srgb,var(--yes) 55%,transparent)}
+.toast.good{box-shadow:var(--elev-2),0 0 0 1px color-mix(in srgb,var(--ink) 40%,transparent)}
 .toast.tap.on:active{transform:translateX(-50%) scale(.97)}
 /* the Notifications settings rows: a pressed row is visibly pressed */
 .srow:active{background:var(--hover)}
