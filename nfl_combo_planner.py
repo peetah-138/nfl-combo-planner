@@ -27165,6 +27165,7 @@ def analytics(max_age=600):
     except Exception:
         out["tuning"] = []
     out["knobs"] = knob_view()                          # the knob registry, read-only (issue #228); never raises
+    out["sell_bar"] = sell_bar_view()                  # record-only sale-margin proposal (no sale reads it)
     out["knob_shadow"] = knob_shadow_view()            # what self-tuning would change, not active yet (#228 PR2)
     out["league_shadow"] = league_shadow_view()        # per-league numbers beside today's, read-only (#13)
     ANALYTICS.update(at=now, v=out)
@@ -30941,6 +30942,7 @@ def knob_pass(now=None):
         pushes = knob_brake_pass(now)
         feed_resolve(now)                             # close score-age episodes that have waited long enough
         steps = knob_tune(now)
+        steps = list(steps) + sell_bar_tick(now)      # record-only: logs what it would change, never sells
         result = ([f"brake: {m}" for m in pushes] + [f"self-tuning {m}" for m in steps], pushes)
     except Exception as err:
         print("knob pass:", type(err).__name__, err)
@@ -30950,6 +30952,199 @@ def knob_pass(now=None):
     except Exception as err:
         print("league shadow:", type(err).__name__, err)
     return result
+
+
+# ---- Smart Sell sale bar: what it WOULD change (RECORD-ONLY / PROPOSE-ONLY; no sale reads this) ----------------------
+# Smart Sell's stepper judges by replay. This one judges by what really happened: each automatic sale that ended, scored
+# as sold (after fees, `knob_sale_expect`) against what holding paid. Per league it proposes a "minimum sale margin": skip a
+# sale whose offer is under BAR x what holding was expected to pay then. It follows the autopilot's pattern (the shared
+# evidence gate in net dollars after fees: older 70% picks the step, newest 30% agrees, bootstrap low end above 0, a
+# minimum sample; one step a week either way; loosening never while the full-auto brake is cautious; undo with a 14-day
+# hold; freeze; a change log; clamped; unreadable data = no step) but it is NOT in AP_REG, so the buy-side autopilot never
+# loads, steps or applies it. NOTHING here is read by a sale: it only writes its own file, combo_sellbar.json.
+SBAR_FILE = os.path.join(HERE, "combo_sellbar.json")
+SBAR = {"week": 7 * 86400, "days": 120, "min_n": 20, "lo": 0.0, "hi": 1.0, "step": 0.1, "log": 30}
+SBAR_START = 0.0                                   # every past sale passes: no extra bar
+
+
+def _sbar_state():
+    d = load_json(SBAR_FILE, {})
+    d = d if isinstance(d, dict) else {}
+    for k in ("v", "step_at", "last", "frozen", "holds", "prev"):
+        if not isinstance(d.get(k), dict):
+            d[k] = {}
+    if not isinstance(d.get("log"), list):
+        d["log"] = []
+    return d
+
+
+def _sbar_damaged():
+    """True when combo_sellbar.json exists but can't be read as a record. It is then left exactly as it is (no step, no
+    write), so a freeze or an undo hold is never lost to a fresh file."""
+    try:
+        if not os.path.exists(SBAR_FILE):
+            return False
+        with open(SBAR_FILE, encoding="utf-8") as f:
+            return not isinstance(json.load(f), dict)
+    except Exception:
+        return True
+
+
+def _sbar_clamp(v):
+    if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v):
+        return None
+    return round(min(max(v, SBAR["lo"]), SBAR["hi"]), 4)
+
+
+def _sbar_rows(now):
+    """Finished automatic sales, one per sale row: {k: when, lg, m: sold / expected hold, d: sold - held (dollars after
+    fees), s: stake}. A sale with no logged chance, an unsettled or void bet, or any unreadable number is left out."""
+    out = []
+    for r in store_rows("select ts, ticker, kind, offer, cost, pays, frac, chance, live, ask, disc, outcome, held from "
+                        "sell_log where result='sold' and ts > ? order by ts", (now - SBAR["days"] * 86400,)):
+        try:
+            if r.get("outcome") in (None, "void") or r.get("held") is None:
+                continue
+            se = knob_sale_expect(r)
+            if not se or se[1] <= 0:
+                continue
+            sold, exp = float(se[0]), float(se[1])
+            held = float(r["held"])
+            if not all(math.isfinite(x) for x in (sold, exp, held)):
+                continue
+            t = r["ticker"]
+            lg = _combo_league_of(t) if is_combo(t) else league_key(t)
+            out.append({"k": float(r["ts"]), "lg": lg or "mix", "m": sold / exp, "d": sold - held,
+                        "s": float(r.get("cost") or 0)})
+        except (TypeError, ValueError, KeyError):
+            continue
+    return out
+
+
+def _sbar_passes(rs, v):
+    return [r["m"] >= v for r in rs]
+
+
+def _sbar_gate(rs, a, b, last_at, seed):
+    """The autopilot's gate (`ap_gate`'s body) with this record's own sample size: (ok, evidence, bootstrap low end)."""
+    ds = _fal_ds(rs, _sbar_passes, a, b)
+    ev = knob_evidence(ds, 0, last_at)
+    lb = _guard_bootstrap(ds, last_at, f"sbar:{seed}:{a}>{b}")
+    clean = all(math.isfinite(d) for _, d, _ in ds)
+    return bool(clean and len(rs) >= SBAR["min_n"] and ev["ok"] and lb > 0), ev, lb
+
+
+def sell_bar_tick(now=None):
+    """About daily the file is looked at; per league at most one small step of the proposed minimum sale margin a week,
+    each way. Returns the log lines. Never raises, never sells, writes only combo_sellbar.json; the Pi does nothing."""
+    try:
+        if ROLE_BACKUP or not STORE["db"]:
+            return []
+        now = now or time.time()
+        if _sbar_damaged() or float(_sbar_state().get("next") or 0) > now:
+            return []
+        rows = _sbar_rows(now)                       # unreadable data raises: no step, retried next time
+        try:
+            raw, _why = _ap_raw_fa()                 # the file as it is on disk: a damaged one is cautious, not calm
+            cautious = raw is None or ap_brake_cautious(raw, now)
+        except Exception:
+            cautious = True
+        lines = []
+        with file_lock(SBAR_FILE):
+            if _sbar_damaged():
+                return []
+            st = _sbar_state()
+            if float(st.get("next") or 0) > now:
+                return []
+            for lg in sorted({r["lg"] for r in rows}):
+                rs = [r for r in rows if r["lg"] == lg]
+                cur = _sbar_clamp(st["v"].get(lg, SBAR_START))
+                if cur is None:
+                    continue
+                last_at = float(st["step_at"].get(lg) or 0)
+                note = {"n": len(rs), "bar": cur}
+                if st["frozen"].get(lg) or float(st["holds"].get(lg) or 0) > now or now - last_at < SBAR["week"]:
+                    note["say"] = "held (frozen, undone lately, or stepped this week)"
+                    st["last"][lg] = note
+                    continue
+                grid = SBAR["step"]
+                new, why = None, ""
+                prev = st["prev"].get(lg)
+                if isinstance(prev, (int, float)) and cur > prev:     # a tighter step is re-scored: a net loss puts it back
+                    skipped = [r for r in rs if r["k"] > last_at and prev <= r["m"] < cur]
+                    net = sum(-r["d"] for r in skipped)
+                    if len(skipped) >= KNOB_HOLD_MIN and net < -KNOB_EPS:
+                        new, why = prev, f"put back: the {len(skipped)} sales it would have skipped did {net:+.2f} against selling"
+                if new is None and cur > SBAR_START and not cautious:      # loosen one step back toward the start
+                    b = _sbar_clamp(max(SBAR_START, cur - grid))
+                    ok, ev, lb = _sbar_gate(rs, cur, b, last_at, lg)
+                    if ok:
+                        new, why = b, "the sales it lets back through beat holding, after fees"
+                if new is None:                                          # tighten: the next step that changes a sale
+                    b = cur
+                    for _ in range(int(round((SBAR["hi"] - SBAR["lo"]) / grid))):
+                        b = _sbar_clamp(b + grid)
+                        if b is None or b <= cur or any(cur <= r["m"] < b for r in rs):
+                            break
+                    if b is not None and b > cur:
+                        ok, ev, lb = _sbar_gate(rs, cur, b, last_at, lg)
+                        note["ev"] = {"hold": ev["hold"], "hold_n": ev["hold_n"], "t": ev["t"],
+                                      "low": round(lb, 3) if math.isfinite(lb) else None}
+                        if ok:
+                            new, why = b, "the sales it would skip did better held, after fees"
+                if new is None or new == cur:
+                    note["say"] = "not enough evidence" if len(rs) < SBAR["min_n"] else "no step"
+                    st["last"][lg] = note
+                    continue
+                st["v"][lg], st["step_at"][lg], st["prev"][lg] = new, now, cur
+                st["log"].append({"at": now, "league": lg, "from": cur, "to": new, "why": why, "n": len(rs)})
+                st["log"] = st["log"][-SBAR["log"]:]
+                note.update(bar=new, say="would " + ("tighten" if new > cur else "loosen") + " (record only)")
+                st["last"][lg] = note
+                lines.append(f"sale bar (record only) {league_label(lg)}: {cur:g} to {new:g}: {why}")
+            st["next"] = now + 86400
+            save_json(SBAR_FILE, st, strict=True)
+        return lines
+    except Exception as err:
+        print("sale bar:", type(err).__name__, err)
+        return []
+
+
+def sell_bar_undo(lg, now=None):
+    """Pete's Undo: puts the league back to its previous number and holds it there AP_HOLD (14 days)."""
+    now = now or time.time()
+    with file_lock(SBAR_FILE):
+        if _sbar_damaged():
+            return None
+        st = _sbar_state()
+        prev = st["prev"].get(lg)
+        v = _sbar_clamp(prev if isinstance(prev, (int, float)) else SBAR_START)
+        st["log"].append({"at": now, "league": lg, "from": st["v"].get(lg, SBAR_START), "to": v, "why": "undone by you"})
+        st["v"][lg], st["holds"][lg] = v, now + AP_HOLD
+        st["log"] = st["log"][-SBAR["log"]:]
+        save_json(SBAR_FILE, st, strict=True)
+    return v
+
+
+def sell_bar_freeze(lg, on=True):
+    with file_lock(SBAR_FILE):
+        if _sbar_damaged():
+            return
+        st = _sbar_state()
+        st["frozen"][lg] = bool(on)
+        save_json(SBAR_FILE, st, strict=True)
+
+
+def sell_bar_view():
+    """The card: per league the proposed bar, what it saw, and the change log. Never raises."""
+    try:
+        st = _sbar_state()
+        return {"record_only": True,
+                "leagues": [{"league": lg, "name": league_label(lg), "frozen": bool(st["frozen"].get(lg)), **n}
+                            for lg, n in sorted(st["last"].items()) if isinstance(n, dict)],
+                "log": [dict(x, name=league_label(x.get("league"))) for x in reversed(st["log"][-8:]) if isinstance(x, dict)]}
+    except Exception:
+        return {}
 
 
 def knob_shadow_view(now=None):
