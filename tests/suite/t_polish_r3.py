@@ -18,3 +18,10 @@ ok("numbers do not roll when stale, offline or hidden", "function calmNow()" in 
 ok("scoreboard: one calm line when only the older totals exist", "pbmini" in sb and "S.res.settled" in sb and ".card.pb.pbmini" in css)
 ok("Live status line wraps instead of running under the verdict", ".trow .name>span{white-space:normal" in css)
 ok("no money path is mentioned", all(w not in css for w in ("buy", "sell(", "accept")))
+
+import subprocess, re
+m = re.search(r"function calmKeys\(\)\{.*?\n", com).group(0) + re.search(r"function calmNow\(\)\{.*?\n", com).group(0)
+js = "var document={hidden:false},S={view:'results',fr:{N:{}},gameOpen:null},netIsDown=()=>false,frBuilt=k=>k==='N'?300:5;" + m + \
+     "const o=[];o.push(calmNow());S.view='games';o.push(calmNow());S.view='live';o.push(calmNow());S.fr.L={};frBuilt=k=>k==='L'?300:5;o.push(calmNow());S.view='results';o.push(calmNow());console.log(JSON.stringify(o))"
+r = subprocess.run(["node", "-e", js], capture_output=True, text=True)
+ok("a stale feed from a screen you left does not freeze rolls; the current one still does", r.stdout.strip() == "[false,true,false,true,false]", r.stdout + r.stderr)

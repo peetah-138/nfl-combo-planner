@@ -224,7 +224,8 @@ function afterPaint(){stagger();segInd();rollNums(document);paintErr();wireScrub
   if((S.burst[k]||0)>now){el.classList.add('rowpop','burst');setTimeout(()=>{el.classList.remove('rowpop','burst');if((S.burst[k]||0)<=Date.now())delete S.burst[k];},Math.max(50,S.burst[k]-now));}});}
 /* Numbers roll to their new value frame by frame (~0.65 s, ease-out) with a green/red flash; chance bars slide. */
 let rollBusy=0;   /* number-rolls running right now; past 24 the rest just show the new value (long lists stay smooth, #140) */
-function calmNow(){try{if(document.hidden||netIsDown())return true;return Object.keys(S.fr||{}).some(k=>{const b=frBuilt(k);return b!=null&&b>60;});}catch(e){return false;}}   // stale or hidden: numbers just change, nothing rolls or flashes as if live
+function calmKeys(){const k=[];if(S.view==='live')k.push('L');else if(S.view==='games')k.push('N');if(S.gameOpen)k.push('G');return k;}   // only the feeds behind what is on screen right now
+function calmNow(){try{if(document.hidden||netIsDown())return true;return calmKeys().some(k=>{const b=frBuilt(k);return b!=null&&b>60;});}catch(e){return false;}}   // stale or hidden: numbers just change, nothing rolls or flashes as if live; a feed from a screen you left does not count
 function rollNums(root){const reduce=matchMedia('(prefers-reduced-motion: reduce)').matches||calmNow();S.bars=S.bars||{};
  root.querySelectorAll('[data-bar]').forEach(el=>{const k=el.dataset.bar,w=el.style.width,old=S.bars[k];S.bars[k]=w;
   if(old==null||old===w||reduce)return;el.style.transition='none';el.style.width=old;void el.offsetWidth;el.style.transition='';el.style.width=w;});
