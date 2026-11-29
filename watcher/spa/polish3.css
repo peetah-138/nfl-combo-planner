@@ -46,6 +46,9 @@ summary,.sech{-webkit-tap-highlight-color:transparent}
 /* 7. Live cards: the status line wraps inside its column instead of running under the HOLD pill. */
 .trow .name{min-width:0}
 .trow .name>span{white-space:normal;overflow-wrap:anywhere}
+/* (#726) a changed score pops its digits on an inline-block, which sized to its text and ran under the HOLD pill; keep it a block
+   that wraps in its column (the pop scales from the left edge, so it never grows toward the pill). */
+.trow.burst .name>span{display:block;max-width:100%;transform-origin:0 50%}
 /* 8. Live: the colour legend, the Change-vs-paid switch and the list keep one rhythm (--s2 / --s3). */
 .legend{margin:var(--s3) 2px var(--s1)}
 .legend+.chgbar,.chgbar{margin:var(--s2) 0 var(--s2)}
