@@ -1,0 +1,59 @@
+/* Polish + motion round 4: the bottom tab bar, Results, toasts (the in-app notification), empty states and loading skeletons.
+   Transform and opacity only; tokens from app.css (--t-*, --s*, --r-*, --dur-*, --elev-*, --pos/--neg). Display only: no money path,
+   request or press.js is touched. Calm by default; a loss only settles. Loaded after motion7.css. */
+
+/* 1. Bottom tab bar. The active-tab bar slides on transform (it was left/width), springs from tab to tab and lands on the same
+   centre line; a press shows a soft pill behind the icon in the first frame (:active), and the pressed icon sinks a hair. */
+.tabbar .tabind{left:0!important;width:28px!important;transition:transform var(--dur-3) var(--spring);will-change:transform}
+.tabbar button{position:relative;isolation:isolate;min-height:var(--hit,44px);-webkit-tap-highlight-color:transparent;transition:color var(--dur-2) var(--ease),transform var(--dur-1) var(--ease)}
+.tabbar button::before{content:"";position:absolute;left:50%;top:2px;width:56px;height:34px;margin-left:-28px;z-index:-1;border-radius:var(--r-pill);background:var(--accbg);opacity:0;transform:scale(.6);transition:transform var(--dur-1) var(--ease),opacity var(--dur-1) var(--ease);pointer-events:none}
+.tabbar button:active::before,.tabbar button.prs::before{opacity:1;transform:none}
+.tabbar button svg{transition:transform var(--dur-2) var(--spring)}
+.tabbar button:active svg,.tabbar button.prs svg{transform:scale(.88)}
+.tabbar button.on:not(:active):not(.prs) svg{transform:translateY(-1px)}
+
+/* 2. Results. The profit tile takes the colour of the result (a soft wash, red only as a tint); a history row you press leans in
+   with a clear edge; the filter chips, Day/Week and sort controls sink when pressed; verdict pills settle in after the row. */
+.kpis.rk .kpi.rkh{box-shadow:var(--elev-1)}
+.kpis.rk .kpi.rkh:has(b.up){background:linear-gradient(135deg,var(--yesbg),transparent 70%),var(--panel)}
+.kpis.rk .kpi.rkh:has(b.down){background:linear-gradient(135deg,var(--nobg),transparent 70%),var(--panel)}
+.hrow2{position:relative}
+.hrow2 .hd2{transition:transform var(--dur-1) var(--ease)}
+.hrow2::before{content:"";position:absolute;left:0;top:var(--s2);bottom:var(--s2);width:3px;border-radius:var(--r-xs);background:var(--acc);opacity:0;transform:scaleY(.4);transition:transform var(--dur-1) var(--ease),opacity var(--dur-1) var(--ease)}
+.hrow2:active::before,.hrow2.prs::before{opacity:1;transform:none}
+.hrow2:active .hd2,.hrow2.prs .hd2{transform:translateX(var(--s1))}
+.hfilters .chip:active,.hsort:active,.rng2 button:active,.seg.ant button:active,.hfilters .chip.prs,.hsort.prs,.rng2 button.prs{transform:scale(.94)}
+main.arrived .hrow2 .verdict{animation:p4pop var(--dur-3) var(--spring) calc(min(var(--i,0),6)*30ms + 120ms) both}
+@keyframes p4pop{from{opacity:0;transform:scale(.8)}to{opacity:1;transform:none}}
+
+/* 3. Toasts (the in-app notification: "Notifications are on", news, link-to-combo taps). They leave faster than
+   they arrive (spring in, short ease out), lift on --elev-2, a good one gets a green hairline, and a tappable one sinks under a thumb. */
+.toast{box-shadow:var(--elev-2)}
+.toast:not(.on){transition:transform var(--dur-2) var(--ease),opacity var(--dur-2) var(--ease)!important}
+.toast.on{transition:transform var(--dur-3) var(--spring),opacity var(--dur-2) var(--ease)!important}
+.toast.good{box-shadow:var(--elev-2),0 0 0 1px color-mix(in srgb,var(--yes) 55%,transparent)}
+.toast.tap.on:active{transform:translateX(-50%) scale(.97)}
+/* the Notifications settings rows: a pressed row is visibly pressed */
+.srow:active{background:var(--hover)}
+
+/* 4. Empty states. First paint of a screen: the whole block eases up once (the icon pop and button rise from round 3 follow it);
+   a button inside sinks when pressed. Repaints do not replay it (only while <main> is .arrived). */
+main.arrived .empty{animation:p4fade var(--dur-3) var(--ease) both}
+@keyframes p4fade{from{opacity:0;transform:translateY(var(--s2))}to{opacity:1;transform:none}}
+.empty .btn:active,.empty .btn.prs{transform:scale(.96)}
+
+/* 5. Loading skeletons on every tab. The Results answer block, the Settings cards and the Games-sheet rows get the same moving
+   highlight as the other placeholders (a transform sweep, paused when the page is hidden), and the blocks cascade in. */
+.ansk i,.setsk i{position:relative;overflow:hidden}
+.ansk i::after,.setsk i::after{content:"";position:absolute;inset:0;background:linear-gradient(90deg,transparent,var(--hover),transparent);transform:translateX(-100%);animation:m6sweep 1.3s var(--ease) infinite}
+html.m6hide .ansk i::after,html.m6hide .setsk i::after{animation-play-state:paused}
+.hsk,.ansk,.setsk>div,.gskr{animation:p3rise var(--dur-3) var(--ease) both}
+.setsk>div:nth-child(2){animation-delay:30ms}.setsk>div:nth-child(3){animation-delay:60ms}.setsk>div:nth-child(n+4){animation-delay:90ms}
+.gskr:nth-child(2){animation-delay:30ms}.gskr:nth-child(3){animation-delay:60ms}.gskr:nth-child(n+4){animation-delay:90ms}
+
+@media (prefers-reduced-motion:reduce){
+ .tabbar .tabind,.tabbar button,.tabbar button::before,.tabbar button svg,.hrow2 .hd2,.hrow2::before{transition:none}
+ .tabbar button:active svg,.tabbar button.prs svg,.tabbar button.on:not(:active):not(.prs) svg,.hrow2:active .hd2,.hrow2.prs .hd2,.hfilters .chip:active,.hsort:active,.rng2 button:active,.seg.ant button:active,.empty .btn:active,.toast.tap.on:active{transform:none}
+ .toast:not(.on),.toast.on{transition:opacity var(--dur-1) linear!important}
+ main.arrived .hrow2 .verdict,main.arrived .empty,.ansk i::after,.setsk i::after,.hsk,.ansk,.setsk>div,.gskr{animation:none!important}
+}
