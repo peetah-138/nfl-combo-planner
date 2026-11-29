@@ -190,7 +190,9 @@ function tapEl(t){if(t&&t.classList&&t.classList.contains('hsw'))t=t.parentEleme
   p.classList.remove('go','done');p._hit=0;p.style.opacity=0;p.style.transform='translateY(-40px)';dy=0;});})();
 function chrome(){const tabs=[['live','Live'],['games','Games'],['build','Build'],['results','Results'],['settings','Settings']];
  $('#nav').innerHTML=tabs.map(([k,l])=>`<button class="${S.view===k?'on':''}" onclick="go('${k}')">${l}</button>`).join('');
- $('#tabbar').innerHTML=tabs.map(([k,l])=>`<button class="${S.view===k?'on':''}" onclick="go('${k}')">${SVG[k]}${l}</button>`).join('');
+ const tbr=$('#tabbar');const bs=tbr.querySelectorAll('button');
+ if(bs.length===tabs.length)bs.forEach((b,i)=>b.classList.toggle('on',tabs[i][0]===S.view));   // keep the buttons and the sliding bar alive so the bar glides from tab to tab
+ else tbr.innerHTML=tabs.map(([k,l])=>`<button class="${S.view===k?'on':''}" onclick="go('${k}')">${SVG[k]}${l}</button>`).join('');
 }
 const TABS=['live','games','build','results','settings'];
 function go(v,dir){hap('selection');const same=S.view===v;if(!same)S.entered=true;const from=TABS.indexOf(S.view);S.view=v;try{localStorage.setItem('cw_view',v)}catch(e){};chrome();
@@ -214,7 +216,7 @@ function segInd(){document.querySelectorAll('.seg,.ant').forEach((sg,k)=>{const 
   if(prev&&(prev.left!==to.left||prev.top!==to.top)){ind.style.transition='none';Object.assign(ind.style,{left:prev.left+'px',top:prev.top+'px',width:prev.width+'px',height:prev.height+'px'});void ind.offsetWidth;ind.style.transition='';}
   Object.assign(ind.style,{left:to.left+'px',top:to.top+'px',width:to.width+'px',height:to.height+'px'});S.segs[key]=to;});
  const tb=document.querySelector('.tabbar');const on=tb&&tb.querySelector('button.on');if(on){let ti=tb.querySelector('.tabind');if(!ti){ti=document.createElement('i');ti.className='tabind';tb.appendChild(ti);}
-  ti.style.left=(on.offsetLeft+on.offsetWidth/2-14)+'px';ti.style.width='28px';}}
+  const first=!ti.style.transform;if(first)ti.style.transition='none';ti.style.transform='translateX('+Math.round(on.offsetLeft+on.offsetWidth/2-14)+'px)';if(first){void ti.offsetWidth;ti.style.transition='';}}}
 function afterPaint(){stagger();segInd();rollNums(document);paintErr();wireScrubs(document);
  const reduce=matchMedia('(prefers-reduced-motion: reduce)').matches;
  /* #140 score burst: a changed score glows its row and pops the digits. The burst is kept in S with an expiry, because Live
