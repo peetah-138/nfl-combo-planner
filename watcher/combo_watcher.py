@@ -1415,6 +1415,7 @@ class ScorePacer:
 
     def __init__(self, clock=time.time):
         self.clock, self.fails, self.calls = clock, {}, []     # fails: consecutive bad reads per league
+        self.lock = threading.Lock()                           # (#697) several threads read scores; keep the counts exact
 
     def max_age(self, fast, code=None):
         """How old a league's scores may be before they are read again. Backing off only ever lengthens it."""
@@ -1431,15 +1432,18 @@ class ScorePacer:
     def allow(self):
         """True when one more read fits under the per-minute ceiling."""
         now = self.clock()
-        self.calls = [t for t in self.calls if now - t < 60]
-        return len(self.calls) < SCORES_CALLS_PER_MIN_CAP
+        with self.lock:
+            self.calls = [t for t in self.calls if now - t < 60]
+            return len(self.calls) < SCORES_CALLS_PER_MIN_CAP
 
     def record_call(self):
-        self.calls.append(self.clock())
+        with self.lock:
+            self.calls.append(self.clock())
 
     def note(self, ok, code=None):
         """A good read resets only that league's count."""
-        self.fails[code] = 0 if ok else self.fails.get(code, 0) + 1
+        with self.lock:
+            self.fails[code] = 0 if ok else self.fails.get(code, 0) + 1
 
 
 class TickGate:
@@ -3723,7 +3727,8 @@ def webapp_main():
                 longshots_kick(lg, games)
             board = []
             on = {e for e, sides in games.items() if any(A.started(x) for x in sides)}
-            for code in {A.ticker_sport(games[e][0]["ticker"]) for e in on if games[e]}:
+            _codes = {A.ticker_sport(games[e][0]["ticker"]) for e in on if games[e]}
+            for code in sorted(_codes, key=lambda k: ((A.SCORES_BY.get(k) or {}).get("at") or 0, str(k))):   # (#697) longest-unread league first, so the per-minute ceiling cannot starve the same one
                 try:                                    # live scores for the games under way (cached ~45 s)
                     A.fetch_scores(code=code)
                 except Exception:
