@@ -1,3 +1,0 @@
-### Test only: t_sbaccel no longer fails in the 00:00-05:00 UTC window
-
-`t_sbaccel` built its fake spread event's date from the UTC date of the game's start. The engine's rule (`_event_day_ok`, #482) is the start minus 10 hours. The two only agree when the start falls at 10:00 UTC or later. The earlier fix capped the 5 hour lead at midnight, which fixed 19:00-24:00 UTC but broke 00:00-05:00 UTC (a start between 00:00 and 10:00 UTC reads as the previous day). The test now builds the date with the engine's own rule and uses a plain 5 hour lead, so it passes at any time of day. No engine code changed.
