@@ -25,12 +25,13 @@ function faCard(v,full){if(!v)return '';const on=!!v.on,m=x=>'$'+(+x||0).toFixed
 /* (#144) "Autopilot" (the Lessons switch): while full auto is on, it may take one small step a week from the paper records that passed their bar.
    Every step is listed here in plain words, with its reason; the switch is its own tap. */
 function faLessons(v,on,full){const L=v.lessons;if(!L)return '';
- const lines=(L.log||[]).map(x=>`<li>${esc(x)}</li>`).join(''),
+ const nt=L.log_notes||[],lines=(L.log||[]).map((x,i)=>`<li>${esc(x)}${nt[i]?`<br><span class="m fanote">${esc(nt[i])}</span>`:''}</li>`).join(''),
   learned=(L.learned||[]).map(x=>`<li>${esc(x.name)}: ${esc(x.text)}</li>`).join(''),
   fz=new Set(L.frozen||[]),
   recs=(L.recs||[]).map(x=>`<li>${esc(x.name)}: ${esc(x.state)}${x.n!=null?` (${x.n} bets, needs ${x.min})`:''}${x.note?' - '+esc(x.note):''}${full?` <button class="btn ghost" style="min-height:44px;min-width:44px" aria-label="${fz.has(x.rec)?'Unfreeze':'Freeze'} ${esc(x.name)}" data-rec="${esc(x.rec)}" data-on="${fz.has(x.rec)?'false':'true'}" onclick="faFreeze(this,this.dataset.rec,this.dataset.on==='true')">${fz.has(x.rec)?'Unfreeze':'Freeze'} this</button>`:''}</li>`).join('');
  return `<div class="m" style="font-size:12px;margin-top:8px"><b>Autopilot</b> <span class="tag ${L.switch&&on?'good':''}">${!L.switch?'Off':on?'On':'Waits for full auto'}</span><br>While full auto is on, a record with enough bets that clearly passes its bar may move one small step a week, inside fixed limits. Your daily cap, loss limit and bankroll never change, and bets can grow up to 150% of their normal size, never past your limits. After a losing streak it gets more careful on its own, then eases back. A looser step that does worse the next week is undone. Smart sell's own numbers also adjust weekly, even with full auto off, and are never undone for you. You can take any change back with Undo last change, freeze a setting, or use the switch to pause.</div>
   ${L.err?`<div class="sbw sbx"><i>⚠️</i><span style="flex:1">${esc(L.err)}</span></div>`:''}
+  ${L.week?`<div class="m fawk" style="font-size:12.5px;margin:6px 0"><b>${esc(L.week)}</b></div>`:''}
   ${lines?`<ul class="fab">${lines}</ul>`:'<div class="m" style="font-size:12px">Nothing learned yet.</div>'}
   ${learned?`<div class="m" style="font-size:12px">In use now:</div><ul class="fab">${learned}</ul>`:''}
   ${recs?`<details class="m" style="font-size:12px"><summary>What each record says</summary><ul class="fab">${recs}</ul></details>`:''}
