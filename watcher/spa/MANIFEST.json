@@ -27,7 +27,8 @@
     "press.css",
     "motion3.css",
     "motion5.css",
-    "motion6.css"
+    "motion6.css",
+    "motion7.css"
   ],
   "js": [
     "common.js",
@@ -64,6 +65,7 @@
     "update.js",
     "motion5.js",
     "motion6.js",
+    "motion7.js",
     "boot.js"
   ],
   "login": "login.html"
