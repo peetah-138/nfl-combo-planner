@@ -26131,9 +26131,27 @@ def fal_tick(st, now, log=print):
     except Exception as err:                                 # any error at all: no step
         log("full auto autopilot: no change:", type(err).__name__, err)
         return False
+    try:                                                     # (step 8) propose only: a note for the card, nothing reads it to act
+        tp = ap_timing_proposal(st, now)
+    except Exception as err:
+        log("full auto buy timing: no proposal:", type(err).__name__, err)
+        tp = {"at": round(now), "state": "unreadable", "text": "Buy timing: no suggestion, the data couldn't be read."}
+    try:
+        _fa_update(lambda s: _ap_timing_save(s, tp))
+    except Exception as err:
+        log("full auto buy timing: not saved:", type(err).__name__, err)
     if not plan["status"]:
         return False
-    _fa_update(lambda s: _fal_apply(s, plan, now))
+    def _apply(s):
+        raw, why = _ap_raw_fa()                              # #665: a damaged saved file is never repaired-and-saved by a step
+        if raw is None:
+            raise _ApRefuse("the saved full-auto file can't be read, so no step was saved")
+        _fal_apply(s, plan, now)
+    try:
+        _fa_update(_apply)
+    except _ApRefuse as err:
+        log("full auto autopilot: no change:", err)
+        return False
     for a in plan["actions"]:
         log("full auto lessons:", a["do"], a["key"])
     return True
@@ -26760,6 +26778,76 @@ def _ap_reset_say(out, whole):
     return bool(done), " ".join(parts) or "Nothing was changed."
 
 
+# ---- (#8, #145 step 8) buy timing, PROPOSE ONLY. (Not ap_gate itself: that is tied to an AP_REG record's bounds and min_n; this has no value to move.) Reads the timing_log (real full-auto bets, net dollars after fees) and, at most,
+# writes ONE plain-English proposal into the autopilot's saved status ("buys made under an hour before the start lost $X on N
+# bets; skipping that window would have saved it"). NOTHING reads it to buy, size or skip: it is not an AP_REG record, has no
+# value to clamp, nothing to undo or freeze, and cannot loosen anything (it can only ever say "skip a window"). It uses the shared
+# gate's own pieces (min sample, older 70% picks / newest 30% agrees, bootstrap low end above zero) and waits for the timing data
+# to span FAL_TIMING["min_days"] (Pete's plan: 6 to 8 weeks of timing data before any step). Unreadable data = no proposal.
+FAL_TIMING = {"min_n": 40, "min_days": 42, "days": 120}
+FAL_TIMING_WINDOWS = {"lt1h": "under 1 hour before the start", "1-6h": "1 to 6 hours before the start",
+                      "6-24h": "6 to 24 hours before the start", "24h+": "a day or more before the start"}
+
+
+def ap_timing_proposal(st, now):
+    """{state, text, ...} for the full-auto card. States: 'collecting' (not enough weeks of data), 'none' (no window clearly
+    loses), 'proposal' (one window clearly loses). RAISES when the data can't be read (the caller records 'unreadable')."""
+    if not STORE.get("db"):
+        raise RuntimeError("no database")
+    _timing_table()
+    rows = store_rows_strict(
+        "select ts, bucket, stake, pl, pl_real from timing_log where mode='real' and auto=1 and result in ('won','lost') "
+        "and bucket in ('lt1h','1-6h','6-24h','24h+') and ts >= ?", (now - FAL_TIMING["days"] * 86400,))
+    first = store_rows_strict("select min(ts) t from timing_log where mode='real' and auto=1")
+    t0 = first[0]["t"] if first else None
+    days = (now - float(t0)) / 86400 if t0 else 0.0
+    out = {"at": round(now), "days": round(days, 1), "n": len(rows), "state": "collecting", "text": ""}
+    if not rows or days < FAL_TIMING["min_days"]:
+        out["text"] = (f"Buy timing: collecting data ({round(days)} of {FAL_TIMING['min_days']} days). "
+                       "This only ever makes a suggestion; nothing about when full auto buys changes.")
+        return out
+    by = defaultdict(list)
+    for r in rows:
+        net = r["pl_real"] if r["pl_real"] is not None else r["pl"]
+        try:
+            net, stake, ts = float(net), float(r["stake"] or 0), float(r["ts"])
+        except (TypeError, ValueError):
+            raise ValueError("unreadable timing row")
+        if not (math.isfinite(net) and math.isfinite(stake) and math.isfinite(ts)):
+            raise ValueError("unreadable timing row")
+        by[r["bucket"]].append((ts, -net, stake))              # dollars gained by NOT buying in that window
+    best = None
+    for b, ds in sorted(by.items()):
+        if len(ds) < FAL_TIMING["min_n"]:
+            continue
+        gain = sum(d for _, d, _ in ds)
+        if gain <= 0 or not knob_evidence(ds, 0, None)["ok"] or not _guard_bootstrap(ds, None, f"timing:{b}") > 0:
+            continue
+        if best is None or gain > best[1]:
+            best = (b, gain, len(ds))
+    if best is None:
+        out.update(state="none", text="Buy timing: no time window clearly loses money, so no change is suggested.")
+        return out
+    b, gain, n = best
+    out.update(state="proposal", bucket=b, gain=round(gain, 2), n_bucket=n,
+               text=(f"Buy timing suggestion (nothing was changed): full auto's buys made {FAL_TIMING_WINDOWS[b]} lost "
+                     f"${gain:.2f} net after fees on {n} bets, and the newer bets agree. This is a pattern in past bets, "
+                     "not a promise. Nothing changes on its own; ask if you want full auto to skip that window."))
+    return out
+
+
+def _ap_timing_save(s, tp):
+    raw, why = _ap_raw_fa()                                  # #665: a damaged file is never repaired-and-saved by this note
+    if raw is None or not fal_on(s):
+        raise _ApRefuse("the saved full-auto file isn't readable or autopilot is off, so the timing note wasn't saved")
+    L = s.get("lessons")
+    if L is None:
+        L = s["lessons"] = {}
+    if isinstance(L, dict):
+        L["timing"] = tp
+
+
+
 def fal_view(st):
     """What the full-auto card shows about lessons, from what the last look saved (nothing is computed here). Never raises."""
     try:
@@ -26816,6 +26904,7 @@ def fal_view(st):
                 pass                                         # a malformed hold is no hold
         return {"switch": st.get("fa_lessons") is not False, "active": fal_on(st), "learned": learned, "log": log,
                 "undo": undo, "frozen": frozen, "holds": holds, "cautious": ap_brake_cautious(st), "drift": ap_drift_view(st),
+                "timing": (L.get("timing") if isinstance(L.get("timing"), dict) else None),
                 "recs": recs, "not_wired": [{"name": n, "why": w} for n, w in FAL_NOT_WIRED], "err": err}
     except Exception as err:
         console_note("autopilot: " + repr(err))          # the detail stays in the server log, not on the card
