@@ -2439,6 +2439,49 @@ Tests: `t_motion_m7.py` (pure logic under node, css and manifest checks). `t_mot
 **Release 153: Test only: t_sbaccel no longer fails in the 00:00-05:00 UTC window.**
 `t_sbaccel` built its fake spread event's date from the UTC date of the game's start. The engine's rule (`_event_day_ok`, #482) is the start minus 10 hours. The two only agree when the start falls at 10:00 UTC or later. The test now builds the date with the engine's own rule and uses a plain 5 hour lead, so it passes at any time of day. No engine code changed.
 
+**Release 154: Autopilot step 8, buy-timing suggestion (propose only; issues #8, #145).**
+Steps 5 to 7 were already in `AP_REG` with tests (`t_autopilot_borrow`, `t_autopilot_share`, `t_autopilot_stake`); step 8 had only the record-only timing log (`timing_log`, `tools/timing_report.py`). This adds its first piece, as a suggestion only.
+
+`ap_timing_proposal(st, now)` (beside `fal_view`) reads the real full-auto rows of `timing_log` (won/lost, net dollars after fees, `pl_real` else `pl`, last 120 days) and, per hours-before-start window (`lt1h`, `1-6h`, `6-24h`, `24h+`), applies the shared gate's pieces (not `ap_gate` itself, which is tied to an AP_REG record's bounds and `min_n`; this has no value to move): at least `FAL_TIMING["min_n"]` (40) bets, losing money, `knob_evidence` (older 70% picks, newest 30% must agree) and a bootstrap low end above zero (`_guard_bootstrap`). It also waits until the timing data spans `FAL_TIMING["min_days"]` (42 days). States: `collecting`, `none`, `proposal`, `unreadable` (any error or bad number: no suggestion).
+
+`fal_tick` saves the result in the autopilot's lessons status (`lessons.timing`); `fal_view` returns it as `timing`; the full-auto card (`watcher/spa/fullauto.js`) shows one plain line ("Buy timing suggestion (nothing was changed): ..."). The save re-reads the raw full-auto file (`_ap_raw_fa`, #665) and writes nothing when it is unreadable or autopilot is off.
+
+**It changes nothing.** It is not an `AP_REG` record, so nothing steps, clamps, undoes or freezes it; no buy, size, skip or cap path reads it (the test counts the callers); it can only ever say "skip a window", never loosen. Pause, the Pi, rule 8 and Pete's limits ($300 bankroll, $30 daily cap, 15 open, $20 daily loss) are untouched. A real skip-only step is a later PR for Pete's decision.
+
+Tests: `t_autopilot_timing.py`.
+
+**Release 154: Smart Sell sale bar, learns from finished sales (RECORD-ONLY / PROPOSE-ONLY; no sale, price, timing or cap changes).**
+Smart Sell's weekly stepper (`knob_tune`) judges by replay and had no memory of how each real sale did against holding. `sell_bar_tick(now)` (called from `knob_pass` after `knob_tune`, own try/except, a no-op on the Pi, about daily with a per-league one-week rule) takes the last 120 days of automatic sales whose bets have settled (`_sbar_rows`: sold net of the sell fee via `knob_sale_expect`, expected hold at the time, and what holding really paid). Per league it proposes a "minimum sale margin": skip a sale whose net offer is under BAR x what holding was expected to pay. Start 0 (every sale passes), clamp 0 to 1, step 0.1.
+
+Behaviours copied from the autopilot but kept OUT of `AP_REG` (a bad value can never stop a buy-side step, and the autopilot never loads or applies it): the shared evidence gate in net dollars after fees (oldest 70% picks the step, newest 30% must agree, bootstrap low end above zero, minimum 20 sales; `_sbar_gate` mirrors `ap_gate`); one small step a week per league; loosening never while `ap_brake_cautious(fa_state())` (unreadable = cautious); a tighter step that the next week's data shows lost money is put back; Undo (`sell_bar_undo`, back one step and held 14 days, `AP_HOLD`); freeze (`sell_bar_freeze`); a change log (last 30) on the Results card; unreadable data or any error means no step and no write.
+
+Where: state file `combo_sellbar.json` (git-ignored by `combo_*.json`; `file_lock` + `save_json(strict=True)`), the only thing written. Results payload `analytics()["sell_bar"]`; the Results scoreboard shows "Smart Sell would change (record only, nothing sells differently)" (`pbBar` in `watcher/spa/scoreboard.js`). The scoreboard subtitle now says the all-time number is "after Kalshi's selling fee".
+
+Honest limits: a skipped sale is scored as held to the end, but smart sell might have sold later; `sell_log` holds only sold bets (not declined offers); about 60 sales in total means most leagues will say "not enough evidence" for a while; combos without a ledger row use fee 0 (the RFQ fee is unverified) and held has no settlement fee. Going live (a sale reading the bar) needs Pete's opt-in and a minutes-left and lead-size record in `sell_log` first.
+
+Never touches: Pause, `can_trade`, the Pi, rule 8, the caps, `exit_policy`, `autosell_pass`, `single_sell_reason`, `knob_live_value`, `smart_params`, `AP_REG`. Tests: `t_sellbar.py`.
+
+**Release 154: Polish round 4 (tab bar, Results, toasts, empty states, skeletons; display only).**
+New `watcher/spa/polish4.css` (listed after `motion7.css` in `MANIFEST.json`), plus two small edits in `common.js`. Transform and opacity only, tokens only (`--t-*`, `--s*`, `--r-*`, `--dur-*`, `--elev-*`), one `prefers-reduced-motion` block that switches every new transition and animation off. `press.js` is untouched.
+
+- **Bottom tab bar.** The active-tab bar never slid: `chrome()` rebuilt `#tabbar.innerHTML` on every screen change, and `segInd()` moved it with `left`/`width`. `chrome()` now keeps the buttons (only toggles `.on`; rebuilds only if the tab count changes) and `segInd()` sets `transform: translateX(...)`, so the bar springs from tab to tab (first placement instant). A press shows a soft pill behind the icon on the first frame (`:active` and `.prs`).
+- **Results.** The profit tile gets a soft green or red wash and `--elev-1`; a pressed history row shows a 3px accent edge; filter chips, Day/Week, sort buttons sink when pressed; verdict pills pop in with a stagger after the screen arrives (`main.arrived` only).
+- **Notifications.** The in-app notification is the toast (settings rows are Settings > Notifications). Toasts lift on `--elev-2`, leave faster than they arrive, a good one gets a green hairline, a tappable one sinks under a thumb.
+- **Empty states and skeletons.** An empty block eases up once on arrival; the Results answer skeleton and Settings skeleton get the shared `m6sweep` highlight (paused when hidden) and skeleton blocks cascade in with `p3rise`.
+
+Tests: `t_polish_r4.py`.
+
+**Release 154: Delight nits (#726) and backlog sweep r155 (#726 items 3-4, #664; display only).**
+No buy, sell, hedge, amount or money logic changed; `press.js` untouched.
+
+- **Status line vs HOLD.** A live row whose score just changed (`.trow.burst`) popped its digits on an inline-block that ran under the HOLD pill; it is now a block that wraps inside its column (`polish3.css`).
+- **Win ghost not clipped.** The settled-row ghost (`motion7.js` `makeGhost`) now uses `min-height`, so the new pill cannot cut off the PAID/PAYS row.
+- **Error card announced once.** `errCard` (`common.js`) puts `role="alert"` on only the first draw of a given message per screen (`S.errSaid`); Try again or a new message announces again.
+- **Loss ghost** on Live says "Lost" (was "Out") with no old greyed worth-now; a leg hit no longer buzzes by itself (a haptic belongs to a tap); `settings.css` `.fa .fal label` uses `--mute` (it named an undefined `--muted`). #664 is fully done; #726 items 1, 2 and 5 stay open.
+- Found already fixed on develop: #708, #683, #710, #651.
+
+Tests: `t_nits_726.py`, `t_backlog_r155.py`.
+
 ### Selling: smart sell everywhere
 - Smart sell runs on **every bet**: combos, singles, spreads, totals — the app's and ones Pete places on Kalshi
   himself — each with a per-bet switch on Live: "🤖 Smart sell" / "✋ I'll sell it" (`combo_selfsell.json`).
