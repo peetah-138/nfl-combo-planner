@@ -4807,6 +4807,12 @@ def log_decision(rec):
             rec["picks"] = [str(nm)[:80] for nm, _ in list(MINE["snap"][rec["ticker"]]["legs"].values())[:12]]
     except Exception:
         pass
+    try:                                          # record-only context: minutes left and the lead (scores already in memory)
+        rec["mins_left"], rec["lead"] = _sell_ctx(rec)
+        if rec.get("result") == "skipped":
+            sell_declined_note(rec)
+    except Exception:
+        pass
     try:
         with SELL_LOG_LOCK:
             with open(SELL_LOG, "a", encoding="utf-8") as f:
@@ -7628,6 +7634,9 @@ def smart_sell_singles():
             console_note(f"smart sell more: {type(err).__name__}: {err}")
             path = None
         if not why:
+            if bid:                                   # record-only: an offer existed and Smart Sell held (read by nothing that trades)
+                sell_declined_note({"ticker": x["t"], "kind": x.get("kind"), "side": side, "offer": round(x["n"] * bid, 2),
+                                    "cost": x.get("cost"), "chance": x.get("chance"), "why": "held: no sell rule fired"})
             continue
         if ask and bid and round(ask - bid, 4) > LIVE_SPREAD:   # rounded: 56c - 50c is 6c, not 6.0000001c
             continue                                  # too thin to sell at a fair price right now
@@ -27167,6 +27176,7 @@ def analytics(max_age=600):
     out["knobs"] = knob_view()                          # the knob registry, read-only (issue #228); never raises
     out["sell_bar"] = sell_bar_view()                  # record-only sale-margin proposal (no sale reads it)
     out["knob_shadow"] = knob_shadow_view()            # what self-tuning would change, not active yet (#228 PR2)
+    out["sell_declined"] = sell_declined_view()        # record-only: offers Smart Sell declined (nothing trades on it)
     out["league_shadow"] = league_shadow_view()        # per-league numbers beside today's, read-only (#13)
     ANALYTICS.update(at=now, v=out)
     return out
@@ -27227,6 +27237,14 @@ def _ledger_table():
             if have and col not in have:
                 store_x(f"alter table sell_log add column {col} {typ}")
         have = {r.get("name") for r in store_rows("pragma table_info(sell_log)")}
+        for col in ("mins_left", "lead"):          # record-only (sell-decline-log): game minutes left and the lead at the decision
+            try:
+                if have and col not in have:
+                    store_x(f"alter table sell_log add column {col} real")
+            except Exception:
+                pass
+        have = {r.get("name") for r in store_rows("pragma table_info(sell_log)")}
+        STORE["sell_ctx"] = {"mins_left", "lead"} <= have   # else the sale is written without them, as before
         STORE["sell_live"] = {"live", "ask"} <= have   # else the old columns (a busy file): sales are never lost
         STORE["sell_disc"] = STORE["sell_live"] and "disc" in have   # #300: only `disc` missing keeps live/ask
         STORE["ledger_ok"] = True
@@ -27478,6 +27496,100 @@ def sale_store(rec):
     else:                                         # the new columns couldn't be added (a busy file): the sale still counts
         store_x("insert or ignore into sell_log(ts, ticker, result, why, kind, side, offer, cost, pays, frac, chance, "
                 "by, combo) values(?,?,?,?,?,?,?,?,?,?,?,?,?)", row)
+    try:                                          # record-only extras: a failure here never touches the sale row above
+        if STORE.get("sell_ctx") and (rec.get("mins_left") is not None or rec.get("lead") is not None):
+            store_x("update sell_log set mins_left=?, lead=? where ts=? and ticker=? and result=?",
+                    (rec.get("mins_left"), rec.get("lead"), row[0], row[1], row[2]))
+    except Exception:
+        pass
+
+
+# ---- sell-decline log (RECORD ONLY). Nothing that sells, hedges or buys reads any of this: it is for analytics()
+# and log lines. One small file of offers Smart Sell declined, bounded in rows, in time and in write rate. A file that
+# exists but can't be read is left exactly as it is (the #665 pattern): nothing is written over it.
+SELL_DECLINED = os.path.join(HERE, "combo_sell_declined.json")
+SELLDEC = {"cap": 300, "gap": 300, "days": 30, "seen": {}, "lock": threading.Lock()}
+
+
+def _sell_ctx(rec):
+    """(minutes of game left, lead in points/goals for the pick's side) from scores already in memory, else (None, None).
+    No network. Never raises."""
+    try:
+        t = rec.get("ticker") or ""
+        toks = [t]
+        if is_combo(t):
+            toks = [tk for (_, tk), _ in ((MINE.get("hold") or {}).get(t) or {}).get("need") or []]
+        best = None
+        for tk in toks[:12]:
+            sc = leg_score({"ticker": tk, "side": rec.get("side") or "yes"})
+            if not sc or sc.get("state") != "in" or sc.get("frac") is None:
+                continue
+            code = ticker_sport(tk) or ""
+            n_per = (SPORTS.get(code) or {}).get("periods") or 4
+            mins = round(float(sc["frac"]) * n_per * PERIOD_MIN.get(code, 15), 1)
+            if best is None or mins < best[0]:
+                best = (mins, int(sc.get("me") or 0) - int(sc.get("opp") or 0))
+        return best if best else (None, None)
+    except Exception:
+        return (None, None)
+
+
+def _sell_declined_raw():
+    """(saved record, None) or (None, why). Absent = empty; present but unreadable or odd = not trusted, never rewritten."""
+    if not os.path.exists(SELL_DECLINED):
+        return {"rows": []}, None
+    try:
+        with open(SELL_DECLINED, encoding="utf-8") as f:
+            raw = json.load(f)
+    except (OSError, ValueError):
+        return None, "the saved sell-decline file can't be read"
+    if not isinstance(raw, dict) or not isinstance(raw.get("rows", []), list):
+        return None, "the saved sell-decline file can't be read"
+    raw.setdefault("rows", [])
+    return raw, None
+
+
+def sell_declined_note(rec):
+    """Record-only: one offer Smart Sell declined (a hold where an offer existed). Same bet at most once per
+    SELLDEC["gap"] seconds, at most SELLDEC["cap"] rows kept, rows older than SELLDEC["days"] days dropped. Any failure
+    is swallowed: this can never slow or stop a sale (no network, its own short lock, never held during an order)."""
+    try:
+        t = rec.get("ticker") or ""
+        offer = rec.get("offer") or 0
+        if not t or offer <= 0:
+            return
+        now = time.time()
+        if now - SELLDEC["seen"].get(t, 0) < SELLDEC["gap"]:
+            return
+        if len(SELLDEC["seen"]) > 2000:
+            SELLDEC["seen"].clear()
+        SELLDEC["seen"][t] = now
+        mins, lead = _sell_ctx(rec)
+        row = {"ts": int(now), "ticker": t, "kind": rec.get("kind"), "offer": offer, "cost": rec.get("cost"),
+               "chance": rec.get("chance"), "why": str(rec.get("why") or "held")[:120], "mins_left": mins, "lead": lead}
+        with SELLDEC["lock"]:
+            raw, _why = _sell_declined_raw()
+            if raw is None:
+                return
+            rows = [r for r in raw["rows"] if isinstance(r, dict) and now - (r.get("ts") or 0) < SELLDEC["days"] * 86400]
+            rows.append(row)
+            raw["rows"] = rows[-SELLDEC["cap"]:]
+            tmp = SELL_DECLINED + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump(raw, f)
+            os.replace(tmp, SELL_DECLINED)
+    except Exception:
+        pass
+
+
+def sell_declined_view():
+    """Read-only summary for analytics(): never writes, never raises."""
+    try:
+        raw, _why = _sell_declined_raw()
+        rows = (raw or {}).get("rows") or []
+        return {"n": len(rows), "readable": raw is not None, "recent": rows[-5:]}
+    except Exception:
+        return {"n": 0, "readable": False, "recent": []}
 
 
 def sale_import():
