@@ -26142,7 +26142,16 @@ def fal_tick(st, now, log=print):
         log("full auto buy timing: not saved:", type(err).__name__, err)
     if not plan["status"]:
         return False
-    _fa_update(lambda s: _fal_apply(s, plan, now))
+    def _apply(s):
+        raw, why = _ap_raw_fa()                              # #665: a damaged saved file is never repaired-and-saved by a step
+        if raw is None:
+            raise _ApRefuse("the saved full-auto file can't be read, so no step was saved")
+        _fal_apply(s, plan, now)
+    try:
+        _fa_update(_apply)
+    except _ApRefuse as err:
+        log("full auto autopilot: no change:", err)
+        return False
     for a in plan["actions"]:
         log("full auto lessons:", a["do"], a["key"])
     return True
@@ -26822,12 +26831,15 @@ def ap_timing_proposal(st, now):
     b, gain, n = best
     out.update(state="proposal", bucket=b, gain=round(gain, 2), n_bucket=n,
                text=(f"Buy timing suggestion (nothing was changed): full auto's buys made {FAL_TIMING_WINDOWS[b]} lost "
-                     f"${gain:.2f} net after fees on {n} bets, and the newer bets agree. Skipping that window would have "
-                     "saved it. Nothing changes on its own; ask if you want full auto to skip that window."))
+                     f"${gain:.2f} net after fees on {n} bets, and the newer bets agree. This is a pattern in past bets, "
+                     "not a promise. Nothing changes on its own; ask if you want full auto to skip that window."))
     return out
 
 
 def _ap_timing_save(s, tp):
+    raw, why = _ap_raw_fa()                                  # #665: a damaged file is never repaired-and-saved by this note
+    if raw is None or not fal_on(s):
+        raise _ApRefuse("the saved full-auto file isn't readable or autopilot is off, so the timing note wasn't saved")
     L = s.get("lessons")
     if L is None:
         L = s["lessons"] = {}

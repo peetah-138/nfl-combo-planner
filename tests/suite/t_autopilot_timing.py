@@ -91,3 +91,12 @@ E.FAL_RUN["at"] = 0.0
 E.fal_tick(E.fa_state(), NOW + 10, lambda *a: None)
 E.store_rows_strict = orig
 ok("an unreadable log says so and proposes nothing", ((E.fa_state().get("lessons") or {}).get("timing") or {}).get("state") == "unreadable")
+
+# a damaged saved file is never repaired-and-saved by the timing note (#665 guard)
+good = E.fa_state()
+for label, body in (("garbage", "{not json"), ("caution not a record", '{"on": true, "gate": "passed", "caution": 7}')):
+    with open(E._fa_path(), "w", encoding="utf-8") as f:
+        f.write(body)
+    E.FAL_RUN["at"] = 0.0
+    E.fal_tick(good, NOW + 20, lambda *a: None)
+    ok("damaged file untouched: " + label, open(E._fa_path(), encoding="utf-8").read() == body)

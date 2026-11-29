@@ -13,3 +13,6 @@ Audit of the plan's steps 5 to 8 on develop: step 5 (global buy-bar borrow, AP_R
 Tests: `t_autopilot_timing.py` (proposal, collecting under 42 days, min sample, no losing window, 70/30 disagreement, Pete's own and paper bets ignored, unreadable data, tick saves it, view carries it, no new AP_REG record, unreadable log at the tick).
 
 ROADMAP: autopilot step 8 (buy timing): suggestion shipped; a real skip-only step waits on Pete.
+
+
+The save re-reads the raw full-auto file (`_ap_raw_fa`, #665) and writes nothing when it is unreadable or autopilot is off, so a damaged file is never repaired-and-saved by this note.
