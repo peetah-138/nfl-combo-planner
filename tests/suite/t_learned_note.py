@@ -121,13 +121,13 @@ v = E.fal_view({"on": True, "lessons": {"log": [step()]}, "fa_lessons": "x"})
 ok("an odd switch value still never raises", "log_notes" in v)
 
 # ---- 5. Smart Sell steps use the number already saved on the step (all full-auto bets), say so, and wait under 5
-ok("smart sell: no full-auto bets yet", "Too early" in E._knob_since_note({"live": True, "knob": "smart_floor"}))
-ok("smart sell: 3 bets is too early", "only 3 full-auto bets" in E._knob_since_note({"fa": {"n": 3, "net": 9.0}}))
-t = E._knob_since_note({"fa": {"n": 9, "net": -7.5}})
+ok("smart sell: no full-auto bets yet", "Too early" in E._sell_since_note({"live": True, "knob": "smart_floor"}))
+ok("smart sell: 3 bets is too early", "only 3 full-auto bets" in E._sell_since_note({"fa": {"n": 3, "net": 9.0}}))
+t = E._sell_since_note({"fa": {"n": 9, "net": -7.5}})
 ok("smart sell: 9 bets gives the saved dollars and says it is every bet", "−$7.50" in t and "9 full-auto bets" in t and "not only" in t, t)
 ok("smart sell: undone or brake steps get no note; junk says couldn't check",
-   E._knob_since_note({"undone": True, "fa": {"n": 9, "net": 1}}) is None and E._knob_since_note({"brake": True}) is None
-   and "Couldn't" in E._knob_since_note({"fa": {"n": "x", "net": 1}}) and E._knob_since_note("bad") is None)
+   E._sell_since_note({"undone": True, "fa": {"n": 9, "net": 1}}) is None and E._sell_since_note({"brake": True}) is None
+   and "Couldn't" in E._sell_since_note({"fa": {"n": "x", "net": 1}}) and E._sell_since_note("bad") is None)
 kst = {"groups": {"nba": {"hist": [{"live": True, "knob": "smart_floor", "from": 1.7, "to": 1.8, "at": int(now - DAY), "gain": 4.0, "n": 60,
                                    "band": 12, "fa": {"n": 9, "net": 6.0}}]}}}
 ents = E.ap_knob_entries(kst)
@@ -146,5 +146,5 @@ ok("viewing writes nothing to the full-auto file", open(E._fa_path(), "rb").read
 src = open("wahome/engine.py").read()
 body = src[src.index('# ---- "What I learned" notes'):src.index("\ndef fal_view(st):")]
 rest = src.replace(body, "")
-n_use = len(re.findall(r"fal_learned_notes\(|log_notes|_FAL_NOTE_CACHE|_fal_step_post\(|_fal_entry_note\(|_knob_since_note\(", rest))
+n_use = len(re.findall(r"fal_learned_notes\(|log_notes|_FAL_NOTE_CACHE|_fal_step_post\(|_fal_entry_note\(|_sell_since_note\(", rest))
 ok("only fal_view (one call, two result keys) touches the notes: no buy, size, skip, cap or step path reads them", n_use == 3, n_use)

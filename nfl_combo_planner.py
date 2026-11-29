@@ -26918,7 +26918,7 @@ def _fal_entry_note(e, now):
         return "Couldn't check how this change has done."
 
 
-def _knob_since_note(h):
+def _sell_since_note(h):
     """The note for a Smart Sell step, from the full-auto result ap_knob_entries already shows on it (all full-auto bets since,
     not only the ones the step touched, and it says so)."""
     try:
@@ -26953,7 +26953,7 @@ def fal_learned_notes(L, kst, rows, allrows, now):
         notes = []
         for at, _i, text in rows:
             e = by_at.get((at, text))
-            notes.append(_fal_entry_note(e, now) if e else _knob_since_note(kby.get((at, text))))
+            notes.append(_fal_entry_note(e, now) if e else _sell_since_note(kby.get((at, text))))
         n_week, n_meas, net = 0, 0, 0.0
         for e in by_at.values():
             if e.get("kind") == "step" and 0 <= now - e["at"] <= 7 * 86400:
