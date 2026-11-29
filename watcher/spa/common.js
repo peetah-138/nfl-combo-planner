@@ -270,11 +270,13 @@ async function load(v,fresh){try{warm(v);
  if(v==='games'){S.games=await api('/app/api/games');cput('games',S.games);frSet('N',S.games.fresh);}
  if(v==='settings'){const [st,mac,pk]=await Promise.all([api('/app/api/settings?lg='+(S.slg||S.lg)),LOCAL?api('/app/mac',{a:'status'}).catch(()=>null):api('/app/mac-info',{}).catch(()=>null),api('/app/push',{a:'key'}).catch(()=>null)]);S.set=st;S.mac=mac;S.pk=pk;await fidLoad();try{const pp=await api('/app/api/panel?v=all');S.panelCuts=pp.cutoffs;S.skim={reserved:pp.reserved}}catch(e){}
   try{const reg=navigator.serviceWorker&&await navigator.serviceWorker.getRegistration();const sub=reg&&reg.pushManager&&await reg.pushManager.getSubscription();S.pushOn=!!sub;}catch(e){S.pushOn=false;}}
- if(S.lerr)delete S.lerr[v];if(S.view===v)render();}catch(e){if(e)console.log(e);
+ if(S.lerr)delete S.lerr[v];if(S.errSaid)delete S.errSaid[v];if(S.view===v)render();}catch(e){if(e)console.log(e);
   const have={live:S.live,games:S.games,build:S.build,results:S.res,settings:S.set}[v];   // nothing to show yet: say so, with a retry, instead of a skeleton forever
   if(e!==0&&!have){S.lerr=S.lerr||{};S.lerr[v]=navigator.onLine===false?'You\'re offline.':'Couldn\'t reach your Mac. It may be asleep or restarting.';if(S.view===v)render();}}}
 /* the error card for a screen that couldn't load: calm, says why, and a Try again that spins while it retries */
-function errCard(v){return `<div class="card empty err" role="alert" data-ic="⚠️"><b>Couldn't load this screen</b>${esc((S.lerr||{})[v]||'')}<br><button class="btn acc" onclick="retry('${v}',this)">Try again</button></div>`;}
+function errCard(v){/* (#726) announced once per error: a repaint redraws the card, and a fresh role="alert" each time would read it out again */
+ const key=String((S.lerr||{})[v]||''),said=(S.errSaid=S.errSaid||{}),first=said[v]!==key;said[v]=key;
+ return `<div class="card empty err"${first?' role="alert"':''} data-ic="⚠️"><b>Couldn't load this screen</b>${esc((S.lerr||{})[v]||'')}<br><button class="btn acc" onclick="retry('${v}',this)">Try again</button></div>`;}
 async function retry(v,b){btnBusy(b,'Trying…');await load(v,true);
  if((S.lerr||{})[v]&&b&&b.isConnected){btnState(b,false,'Still no answer');setTimeout(()=>{if(b.isConnected){b.className='btn acc';b.textContent='Try again';}},2200);}}
 /* A button that reports back: spins while working, then a check and "Done" (green) or a cross (red, a small shake),

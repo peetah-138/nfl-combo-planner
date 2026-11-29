@@ -78,7 +78,7 @@ function before(){if(S.view!=='live')return null;const m=document.getElementById
 // A settled combo's old row, kept on screen above the page (so the list repaint cannot wipe it) while it settles and fades.
 function ghostLayer(){let g=document.getElementById('m7gl');if(!g){g=document.createElement('div');g.id='m7gl';g.setAttribute('aria-hidden','true');document.body.appendChild(g);}return g;}
 function makeGhost(box,kind,c){const lay=ghostLayer(),g=document.createElement('div'),row=box.el;
- g.className='tbl m7g '+kind;g.style.cssText='left:'+Math.round(box.left+scrollX)+'px;top:'+Math.round(box.top+scrollY)+'px;width:'+Math.round(box.w)+'px;height:'+Math.round(box.h)+'px';
+ g.className='tbl m7g '+kind;g.style.cssText='left:'+Math.round(box.left+scrollX)+'px;top:'+Math.round(box.top+scrollY)+'px;width:'+Math.round(box.w)+'px;min-height:'+Math.round(box.h)+'px';
  row.classList.remove('lvhot','lvwin','lvloss','burst','rowpop');g.appendChild(row);
  try{if(c){const lg=row.querySelector('.legs');if(lg&&typeof legTags==='function')lg.innerHTML=legTags(c.legs||[]);
   const v=row.querySelector('.verdict');
