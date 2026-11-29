@@ -399,7 +399,9 @@ and each test registers itself with a `# CHECK: group=... [secs=N] [retry]` head
   fails, it logs, keeps the skips (never puts a bet back) and keeps choose_panel's numbers marked `stale`. Test: `t_lowcredit`.
   Asking only for sharp bookmakers (`bookmakers=` instead of `regions=us,eu`, 1 credit instead of 2) was **not** done:
   the fair price falls back to the median of all books when neither Pinnacle nor a sharp book lists a game, and a
-  bookmaker filter would change that. Tests: `t_oddscredits`, `test_oddscredits`.
+  bookmaker filter would change that. Tests: `t_oddscredits`, `test_oddscredits`. `test_oddscredits` works out the
+  reset (1st of next month, 00:00 UTC, year rollover included) and the run-out times from the clock; `ODDS_TEST_NOW=<epoch>`
+  replays another day.
 - Live scores from ESPN's free scoreboard (none for EuroLeague, UFC, tennis). The AHL isn't on ESPN: its scores,
   periods and clocks come from the league's own public score feed (the JSON theahl.com's widgets read; HockeyTech,
   no login; `_fetch_feed_scores`, light polling), with the same cache and last-good-copy fallback as ESPN.
