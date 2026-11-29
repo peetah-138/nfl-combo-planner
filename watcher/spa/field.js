@@ -11,7 +11,8 @@
    real consecutive snapshots. NFL only: there is no court, rink or diamond view in the app to animate. */
 const Field=(()=>{
 const GAP_MS=90000;            // a longer silence between two snapshots is a gap: snap to the new picture, replay nothing
-const STALE_S=60;              // the same threshold the page uses for its ".old" freshness text
+const STALE_S=60;              // prices' ".old" threshold
+const GAME_STALE_S=20;         // the game sheet's feed goes ".old" at 20 s (common.js GAME_STALE_S), so field motion stops there too (#695)
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
 const num=v=>(v==null||v===''||isNaN(+v))?null:+v;
 
@@ -86,7 +87,7 @@ const R={};              // per game: {snap,mode,at,stale,start,fx,pids}
 let io=null,lastDelay=0;
 const reduceMQ=()=>typeof matchMedia==='function'&&matchMedia('(prefers-reduced-motion: reduce)').matches;
 function isStale(){try{const b=typeof frBuilt==='function'?frBuilt('G'):null;
- return b==null||b>STALE_S||(typeof netIsDown==='function'&&netIsDown())||(typeof S!=='undefined'&&S.live_ok===false&&!!S.esEver);}catch(e){return true;}}
+ return b==null||b>GAME_STALE_S||(typeof netIsDown==='function'&&netIsDown())||(typeof S!=='undefined'&&S.live_ok===false&&!!S.esEver);}catch(e){return true;}}
 const col=(c,fb)=>typeof fcolor==='function'?fcolor(c,fb):fb;
 const strip=()=>document.querySelector('#sheet .fstrip');
 const el=(tag,cls,css)=>{const e=document.createElement(tag);if(cls)e.className=cls;if(css)e.style.cssText=css;return e;};
@@ -216,6 +217,6 @@ function install(){if(typeof document==='undefined')return;
  setInterval(()=>{try{liveState();}catch(e){}},2000);}
 install();
 
-return {losPct,fdPct,pctPx,snap,classify,driveTrail,glideKind,gate,plan,isConsecutive,mineSide,tone,arcHeight,swing,chipKind,burstPlan,MAX_BURST,SOBER,GAP_MS,STALE_S,update};
+return {losPct,fdPct,pctPx,snap,classify,driveTrail,glideKind,gate,plan,isConsecutive,mineSide,tone,arcHeight,swing,chipKind,burstPlan,MAX_BURST,SOBER,GAP_MS,STALE_S,GAME_STALE_S,update};
 })();
 if(typeof module!=='undefined'&&module.exports)module.exports=Field;

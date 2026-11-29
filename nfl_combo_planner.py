@@ -24228,8 +24228,12 @@ def timing_log_pass(now=None, log=console_note):
         try:
             for r_ in store_rows("select day, mode, body from panel where mode like 'real%' and day >= ?",
                                  ((dt.datetime.now(PACIFIC).date() - dt.timedelta(seconds=TIMING["keep"])).isoformat(),)):
-                for c in json.loads(r_["body"]).get("items", []):
-                    _count(r_["mode"], r_["day"], c)
+                try:                                      # (#681) one bad row is skipped; the other rows still count
+                    for c in json.loads(r_["body"]).get("items", []):
+                        if isinstance(c, dict):
+                            _count(r_["mode"], r_["day"], c)
+                except (ValueError, AttributeError, TypeError):
+                    continue
         except Exception:
             pass                                          # the recent bets above still count
         have = {r["key"]: tuple(r[k] for k in _TIMING_WATCH) for r in
@@ -24675,6 +24679,11 @@ def fa_check(st=None, paused=False, may_trade=True, now=None, read_positions=Fal
            "max_open": mo, "max_open_set": st["max_open"], "bank": st["bank"], "free": free, "pl": pl, "streak": run,
            "streak_limit": st["streak"], "loss_today": loss_today, "day_loss": st["day_loss"], "brake": brake,
            "room": round(max(0.0, cap_eff - spent), 2), "slots": max(0, mo - open_n)}
+    try:                                                  # DISPLAY ONLY (#681/#684): lets the card say why buying stopped; buying reads _fa_loss_room itself
+        out["loss_room"] = _fa_loss_room({"day_loss": st["day_loss"], "loss_today": loss_today, "open_stake": open_stake, "extra_loss": extra_loss})
+    except (KeyError, TypeError, ValueError):
+        out["loss_room"] = None
+    out["loss_room_min"] = PANEL_OWN_MIN
     b = []
     if paused or (TRADING_PAUSED and TRADING_PAUSED()):
         b.append("Pause is on. Nothing new is approved or bought until you turn Pause off.")
