@@ -1,0 +1,108 @@
+# CHECK: group=page secs=25
+"""The "Auto" chip on bets full auto bought: shown on Live rows, the combo page and Results history rows only for markets the
+Mac lists in `fa`, absent otherwise, no sideways scroll at 390px, dark and light. Scripted /app/api answers; nothing real is
+touched."""
+import sys, os, time, threading, json
+exec(open("test_webapp_pw.py").read().split('sys.argv = ["combo_watcher.py", "--webapp"]')[0])
+sys.argv = ["combo_watcher.py", "--webapp"]
+import importlib.util
+spec = importlib.util.spec_from_file_location("W", "wtest/combo_watcher.py")
+W = importlib.util.module_from_spec(spec); spec.loader.exec_module(W)
+threading.Thread(target=W.webapp_main, daemon=True).start(); __import__("upwait").wait_up()
+B = "http://127.0.0.1:" + os.environ.get("CW_WEBAPP_PORT", "8766")
+from playwright.sync_api import sync_playwright
+
+TA = "KXMVENFLMULTIGAMEEXTENDED-S2026COMBO24"
+TB = "KXMVENFLMULTIGAMEEXTENDED-S2026COMBO25"
+
+
+def until(pg, js, secs=12):
+    end = time.time() + secs
+    while time.time() < end:
+        try:
+            if pg.evaluate(js):
+                return True
+        except Exception:
+            pass
+        time.sleep(.15)
+    return False
+
+
+def leg(i):
+    return {"ticker": f"KXNFLGAME-26NOV29T{i:02d}-T{i:02d}", "name": f"Team {i}", "opp": f"Rival {i}", "chance": .67, "live": None,
+            "res": None, "state": "pre", "phase": "", "note": "", "short": "", "score": "", "sc": None, "src": "",
+            "starts": "Sun 9:30 AM", "sport": "nfl", "side": "yes", "url": ""}
+
+
+def combo(t, i):
+    return {"t": t, "i": i, "label": f"Combo {i}", "group": "pending", "kind": "waiting", "sports": ["nfl"], "p": .2, "pays": 30.0,
+            "cost": 5.0, "back": 0, "live": False, "hold_value": 4.85, "offer": 4.1, "offer_real": False, "offer_live": None,
+            "verdict": "hold", "why": "", "threshold": None, "moment": None, "hedge": None, "nudge": None, "self": False,
+            "own": False, "legs": [leg(i), leg(i + 1)]}
+
+
+def live(fa):
+    return {"at": time.time(), "balance": 211.0, "combos": [combo(TA, 24), combo(TB, 25)], "today": {}, "singles": [],
+            "auto_sell": True, "riding": 2, "staked": 10.0, "chance_one": .2, "best": 60.0, "cash_now": 8.0, "hold_value": 9.7,
+            "locked": 0, "week_pl": 0.0, "games": [], "risk": None, "todo": [], "fa": fa,
+            "fresh": {"now": time.time(), "built": time.time() - 2, "scores": 3, "fast": True}}
+
+
+def hist(t):
+    return {"t": t, "status": "won", "cost": 5.0, "back": 30.0, "pl": 25.0, "pays": 30.0, "week": "2026-W47", "day": "2026-11-23",
+            "bought": "2026-11-22", "cashed": "2026-11-23", "picks": ["Team 1", "Team 2"], "sports": ["nfl"]}
+
+
+state = {"fa": [TA]}
+fails = []
+
+
+def check(name, cond):
+    print(("PASS " if cond else "FAIL ") + name)
+    if not cond:
+        fails.append(name)
+
+
+CHIP = "document.querySelectorAll('.trow .fa').length"
+with sync_playwright() as pw:
+    br = pw.chromium.launch()
+    for scheme in ("dark", "light"):
+        state["fa"] = [TA]
+        pg = br.new_page(viewport={"width": 390, "height": 844}, color_scheme=scheme)
+        errs = []
+        pg.on("pageerror", lambda e: errs.append(str(e)))
+        pg.route("**/app/api/live*", lambda r: r.fulfill(status=200, content_type="application/json", body=json.dumps(live(state["fa"]))))
+        pg.route("**/app/api/combo*", lambda r: r.fulfill(status=200, content_type="application/json", body=json.dumps(
+            {"combo": combo(TA, 24), "history": {"offers": [], "ticks": {}}})))
+        pg.route("**/app/api/results*", lambda r: r.fulfill(status=200, content_type="application/json", body=json.dumps(
+            {"balance": 211.0, "settled": 2, "won": 2, "cashed": 0, "staked": 10.0, "returned": 60.0, "pl": 50.0, "roi": 5.0,
+             "best": 25.0, "weeks": [], "history": [hist(TA), hist(TB)], "fa": [TA]})))
+        pg.goto(B + "/app")
+        pg.evaluate("go('live')")
+        until(pg, "document.querySelectorAll('.trow').length>=2", 20)
+        check(f"{scheme}: the full-auto combo has the chip, the other does not", pg.evaluate(CHIP) == 1 and pg.evaluate(
+            "!!document.querySelector('.trow[data-t=\"%s\"] .fa')&&!document.querySelector('.trow[data-t=\"%s\"] .fa')" % (TA, TB)))
+        check(f"{scheme}: the chip says Auto and explains itself", pg.evaluate(
+            "(()=>{const e=document.querySelector('.trow .fa');return e.textContent.trim()==='Auto'&&e.title==='Bought by full auto'})()"))
+        check(f"{scheme}: no sideways scroll", not pg.evaluate("document.documentElement.scrollWidth>innerWidth+1"))
+        pg.evaluate("openCombo(%s)" % json.dumps(TA))
+        until(pg, "!!document.querySelector('#sheet .fa')", 8)
+        check(f"{scheme}: the combo page shows it", pg.evaluate("!!document.querySelector('#sheet .fa')"))
+        pg.evaluate("closeModal()")
+        pg.evaluate("go('results')")
+        until(pg, "!!document.querySelector('.hrow2')", 15)
+        check(f"{scheme}: Results history marks only the full-auto bet", pg.evaluate(
+            "document.querySelectorAll('.hrow2').length>=2&&document.querySelectorAll('.hrow2 .fa').length===1"))
+        check(f"{scheme}: no sideways scroll on Results", not pg.evaluate("document.documentElement.scrollWidth>innerWidth+1"))
+        pg.evaluate("S.live.fa=[];S.res.fa=[]")
+        check(f"{scheme}: no chip when the Mac proves none", pg.evaluate("faChip(%s)===''" % json.dumps(TA)))
+        check(f"{scheme}: no JS errors", not errs)
+        if errs:
+            print(errs)
+        pg.close()
+    br.close()
+
+if fails:
+    print("PROBLEMS:", "; ".join(fails))
+else:
+    print("PASS full-auto chip on bets")

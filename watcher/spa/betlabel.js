@@ -14,3 +14,8 @@ function betWhere(x){const m=betMatch(x);if(!m)return '';
 function betChip(l){const p=betPlain(l);if(!l||!l.plain)return short(p);
  const base=p.replace(/\s*\(.*\)$/,'');
  return /total points$/.test(base)&&l.matchup?base.replace(/ total points$/,'')+' · '+l.matchup:base;}
+
+/* "Auto" chip on a bet full auto bought (display only). The Mac lists the markets it can prove full auto bought (live.fa and
+   results.fa); a bet it cannot prove gets nothing. Fixed size, so nothing shifts. */
+function faChip(t){let on=false;try{on=!!t&&((S.live&&S.live.fa||[]).includes(t)||(S.res&&S.res.fa||[]).includes(t));}catch(e){}
+ return on?' <span class="fa" title="Bought by full auto" aria-label="Bought by full auto">Auto</span>':'';}
