@@ -203,7 +203,8 @@ async function panelAdd(b,view){if(S.pSend||b.disabled)return;const src=view==='
  hap(r.ok?'success':'error');if(!r.ok)fbIdle(b);if(r.ok)toast(r.msg,6000,'good');if(r.ok)pStakeClear(its);
  if(r.ok){if(view==='extra'){S.pSent=S.pSent||{};const now=Date.now();ids.forEach(id=>S.pSent[id]=now);}
   if(b.isConnected){fbEnd(b,'ok','Added');b.classList.add('done');}await new Promise(res=>setTimeout(res,700));}
- S.pOff=new Set();await load('build');
+ S.pOff=new Set();if(r.ok&&view==='extra'&&S.view==='build'&&S.panel)renderBuild();   // the added card goes now, not when the refresh answers (load's own warm repaint used to do this on every call)
+ await load('build');
  /* keep hidden only what today's panel now really has; anything the Mac left out (budget, same game) shows again */
  if(r.ok&&view==='extra'&&S.panel&&S.panel.panel){const has=new Set((S.panel.panel.items||[]).filter(c=>['scheduled','buying','bought','check','failed'].includes(c.state)).map(c=>c.id));
   let back=false;ids.forEach(id=>{if(!has.has(id)){delete S.pSent[id];back=true;}});if(back)renderBuild();}

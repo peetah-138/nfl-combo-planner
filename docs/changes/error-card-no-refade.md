@@ -11,3 +11,5 @@ just put a saved copy on screen. Successful loads still always render. `press.js
 
 Tests: `test_makeover3` clicked that button with Playwright and failed about 1 run in 3 with "element is not stable" /
 "element was detached from the DOM". It now passes reliably.
+
+Also: adding a "New since you approved" extra now repaints the build screen itself right after the Added tick, so the card goes straight away. It used to ride on a repaint inside `load()` that the deflake removed (found by `test_addonce_ui`).
