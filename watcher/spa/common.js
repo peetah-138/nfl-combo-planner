@@ -238,11 +238,12 @@ function rollNums(root){const reduce=matchMedia('(prefers-reduced-motion: reduce
 function cget(k){try{const x=JSON.parse(localStorage.getItem('cw_c_'+k)||'null');return x&&Date.now()-x.t<6*3600e3?x.d:null}catch(e){return null}}
 function cput(k,d){try{if(d)localStorage.setItem('cw_c_'+k,JSON.stringify({t:Date.now(),d}))}catch(e){}}
 function warm(v){/* show the last copy straight away while the fresh one loads */
+ const b4=[S.live,S.build,S.panel,S.res,S.an,S.games];
  if(v==='live'&&!S.live){S.live=cget('live');if(S.live)head(S.live);}
  if(v==='build'&&(!S.build||S.build.lg!==S.lg)){S.build=cget('build_'+S.lg);S.panel=cget('panel_'+(S.pview||'all'))||S.panel;}
  if(v==='results'&&!S.res)S.res=cget('results');if(v==='results'&&!S.an)S.an=cget('analytics');
  if(v==='games'&&!S.games)S.games=cget('games');
- if(S.view===v&&(v!=='build'||S.build))render();}
+ if(S.view===v&&(v!=='build'||S.build)&&[S.live,S.build,S.panel,S.res,S.an,S.games].some((x,i)=>x!==b4[i]))render();}   // only when a saved copy was just put on screen: every background poll calls this, and a repaint then replaced the Try again button under the finger
 // ---- freshness: how old the numbers on screen are, counted on the phone between loads. Two separate things:
 //   • the snapshot ("prices"): when the dollar numbers on screen were last worked out (the snapshot build) — this is
 //     the age the big number actually has, so the stamp leads with it and goes red when it is stale;
@@ -272,7 +273,8 @@ async function load(v,fresh){try{warm(v);
   try{const reg=navigator.serviceWorker&&await navigator.serviceWorker.getRegistration();const sub=reg&&reg.pushManager&&await reg.pushManager.getSubscription();S.pushOn=!!sub;}catch(e){S.pushOn=false;}}
  if(S.lerr)delete S.lerr[v];if(S.errSaid)delete S.errSaid[v];if(S.view===v)render();}catch(e){if(e)console.log(e);
   const have={live:S.live,games:S.games,build:S.build,results:S.res,settings:S.set}[v];   // nothing to show yet: say so, with a retry, instead of a skeleton forever
-  if(e!==0&&!have){S.lerr=S.lerr||{};S.lerr[v]=navigator.onLine===false?'You\'re offline.':'Couldn\'t reach your Mac. It may be asleep or restarting.';if(S.view===v)render();}}}
+  if(e!==0&&!have){S.lerr=S.lerr||{};const was=S.lerr[v];S.lerr[v]=navigator.onLine===false?'You\'re offline.':'Couldn\'t reach your Mac. It may be asleep or restarting.';
+   if(S.view===v&&(was!==S.lerr[v]||!document.querySelector('#main .card.err')))render();}}}   // a repeat failure (the background poll) leaves the card alone: no re-fade, and the Try again button stays under the finger
 /* the error card for a screen that couldn't load: calm, says why, and a Try again that spins while it retries */
 function errCard(v){/* (#726) announced once per error: a repaint redraws the card, and a fresh role="alert" each time would read it out again */
  const key=String((S.lerr||{})[v]||''),said=(S.errSaid=S.errSaid||{}),first=said[v]!==key;said[v]=key;
