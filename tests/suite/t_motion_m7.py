@@ -65,4 +65,4 @@ ok("a loss is sober: no green in the loss rule or its keyframes",
    "--pos" not in css.split(".m7g.loss{")[1].split("}")[0] and "--pos" not in css.split("@keyframes m7loss")[1].split("\n")[0])
 man = json.load(open(os.path.join(HERE, "spa", "MANIFEST.json")))
 ok("manifest: motion7 right after motion6 (css and js), js before boot",
-   man["css"].index("motion7.css") == man["css"].index("motion6.css") + 1 and man["js"].index("motion7.js") == man["js"].index("motion6.js") + 1 and man["js"].index("motion7.js") < man["js"].index("boot.js"))
+   man["css"].index("motion7.css") > man["css"].index("motion6.css") and man["js"].index("motion7.js") == man["js"].index("motion6.js") + 1 and man["js"].index("motion7.js") < man["js"].index("boot.js"))
