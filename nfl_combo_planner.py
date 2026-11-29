@@ -24514,6 +24514,50 @@ def _fa_rows(now, days=None):
     return [(r["day"], c) for r in rows for c in json.loads(r["body"]).get("items", [])]
 
 
+_FA_BADGE = {"at": 0.0, "val": frozenset()}
+
+
+def fa_bought_tickers(fresh=False, now=None):
+    """The Kalshi tickers (a combo's market, a single's market) that full auto bought, for the "Auto" badge. Display only:
+    nothing buys, sizes, times or sells on it, and nothing is written. Proven from the records full auto already keeps,
+    never guessed: the ledger in combo_fullauto.json (the ids it chose, written before approving) plus any bet swapped in
+    for one of them (followed through swap_of, like fa_check), and only a real panel bet that was actually bought and has a
+    ticker. A market that ALSO has a bought bet that is not full auto's is left unmarked. Bets bought before the ledger
+    existed are unmarked. Unreadable = nothing marked; never raises. Kept 30 seconds."""
+    now = time.time() if now is None else now
+    if not fresh and now - _FA_BADGE["at"] < 30:
+        return _FA_BADGE["val"]
+    out = frozenset()
+    try:
+        led = fa_state().get("bets") or {}
+        if led and STORE.get("db"):
+            rows = _fa_rows(now)
+            mine, grew = set(), True
+            while grew:
+                grew = False
+                for d, c in rows:
+                    k = f"{d}|{c.get('id')}"
+                    if k not in mine and (k in led or (c.get("swap_of") and f"{d}|{c['swap_of']}" in mine)):
+                        mine.add(k)
+                        grew = True
+            auto, other = set(), set()
+            for d, c in rows:
+                if c.get("state") != "bought":
+                    continue
+                t = _panel_ticker(c)
+                if isinstance(t, str) and t:
+                    (auto if f"{d}|{c.get('id')}" in mine else other).add(t)
+            out = frozenset(auto - other)
+    except Exception as err:
+        out = frozenset()
+        try:
+            console_note(f"full-auto badge: {type(err).__name__}: {err}")
+        except Exception:
+            pass
+    _FA_BADGE.update(at=now, val=out)
+    return out
+
+
 def _fa_stamp(c):
     return c.get("bought_at") or c.get("at") or 0
 
