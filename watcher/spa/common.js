@@ -159,8 +159,8 @@ $('#modal').addEventListener('click',e=>{if(e.target.id==='modal')closeModal();}
    folded into the same tick; success/warning/error always play their own pattern. */
 const TAP='button,a[href],[onclick],#toast.tap,.chip,.trow,label,select,summary,input[type=checkbox],input[type=range]';
 function tapEl(t){if(t&&t.classList&&t.classList.contains('hsw'))t=t.parentElement;const el=t&&t.closest&&t.closest(TAP);return el&&!el.closest('.hapx')&&!el.disabled?el:null;}
-(()=>{let held=null;const up=()=>{const el=held;held=null;if(el)setTimeout(()=>el.classList.remove('prs'),70);};
- addEventListener('pointerdown',e=>{if(e.button)return;const el=tapEl(e.target);if(!el)return;up();held=el;el.classList.add('prs');},{capture:true,passive:true});
+(()=>{let held=null,pDown=0;const PRS_MIN=130;const up=()=>{const el=held;held=null;if(el)setTimeout(()=>el.classList.remove('prs'),Math.max(70,PRS_MIN-(Date.now()-pDown)));};
+ addEventListener('pointerdown',e=>{if(e.button)return;const el=tapEl(e.target);if(!el)return;up();held=el;pDown=Date.now();el.classList.add('prs');},{capture:true,passive:true});
  ['pointerup','pointercancel','dragstart'].forEach(k=>addEventListener(k,up,{capture:true,passive:true}));addEventListener('scroll',up,{capture:true,passive:true});
  addEventListener('click',e=>{const tg=e.target;if(tg&&tg.matches&&(tg.matches('.hsw,input[switch]')||tg.matches('label')&&tg.querySelector('input[switch]')))S.hswAt=performance.now();   // the finger's own switch ticked
   S.tapAt=performance.now();
@@ -224,7 +224,9 @@ function afterPaint(){stagger();segInd();rollNums(document);paintErr();wireScrub
   if((S.burst[k]||0)>now){el.classList.add('rowpop','burst');setTimeout(()=>{el.classList.remove('rowpop','burst');if((S.burst[k]||0)<=Date.now())delete S.burst[k];},Math.max(50,S.burst[k]-now));}});}
 /* Numbers roll to their new value frame by frame (~0.65 s, ease-out) with a green/red flash; chance bars slide. */
 let rollBusy=0;   /* number-rolls running right now; past 24 the rest just show the new value (long lists stay smooth, #140) */
-function rollNums(root){const reduce=matchMedia('(prefers-reduced-motion: reduce)').matches;S.bars=S.bars||{};
+function calmKeys(){const k=[];if(S.view==='live')k.push('L');else if(S.view==='games')k.push('N');if(S.gameOpen)k.push('G');return k;}   // only the feeds behind what is on screen right now
+function calmNow(){try{if(document.hidden||netIsDown())return true;return calmKeys().some(k=>{const b=frBuilt(k);return b!=null&&b>60;});}catch(e){return false;}}   // stale or hidden: numbers just change, nothing rolls or flashes as if live; a feed from a screen you left does not count
+function rollNums(root){const reduce=matchMedia('(prefers-reduced-motion: reduce)').matches||calmNow();S.bars=S.bars||{};
  root.querySelectorAll('[data-bar]').forEach(el=>{const k=el.dataset.bar,w=el.style.width,old=S.bars[k];S.bars[k]=w;
   if(old==null||old===w||reduce)return;el.style.transition='none';el.style.width=old;void el.offsetWidth;el.style.transition='';el.style.width=w;});
  root.querySelectorAll('[data-num]').forEach(el=>{const k=el.dataset.num,v=parseFloat(el.dataset.v),f=el.dataset.f,pre=el.dataset.pre||'';if(isNaN(v))return;const old=S.nums[k];S.nums[k]=v;
@@ -270,7 +272,7 @@ async function load(v,fresh){try{warm(v);
   const have={live:S.live,games:S.games,build:S.build,results:S.res,settings:S.set}[v];   // nothing to show yet: say so, with a retry, instead of a skeleton forever
   if(e!==0&&!have){S.lerr=S.lerr||{};S.lerr[v]=navigator.onLine===false?'You\'re offline.':'Couldn\'t reach your Mac. It may be asleep or restarting.';if(S.view===v)render();}}}
 /* the error card for a screen that couldn't load: calm, says why, and a Try again that spins while it retries */
-function errCard(v){return `<div class="card empty err" data-ic="⚠️"><b>Couldn't load this screen</b>${esc((S.lerr||{})[v]||'')}<br><button class="btn acc" onclick="retry('${v}',this)">Try again</button></div>`;}
+function errCard(v){return `<div class="card empty err" role="alert" data-ic="⚠️"><b>Couldn't load this screen</b>${esc((S.lerr||{})[v]||'')}<br><button class="btn acc" onclick="retry('${v}',this)">Try again</button></div>`;}
 async function retry(v,b){btnBusy(b,'Trying…');await load(v,true);
  if((S.lerr||{})[v]&&b&&b.isConnected){btnState(b,false,'Still no answer');setTimeout(()=>{if(b.isConnected){b.className='btn acc';b.textContent='Try again';}},2200);}}
 /* A button that reports back: spins while working, then a check and "Done" (green) or a cross (red, a small shake),

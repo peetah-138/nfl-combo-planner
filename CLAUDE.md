@@ -2072,8 +2072,8 @@ publishes an extra `tick` on the BUS (at most one per `LIVE_TICK_MIN_GAP_SECS` =
 Rate-limit safety: `ScorePacer` wraps the web app's `fetch_scores`. Never faster than 4 s by default; at most
 `SCORES_CALLS_PER_MIN_CAP` (36) ESPN scoreboard reads a minute across leagues (over it the cached copy is served);
 after 2 failed reads in a row (error, no new timestamp, or an empty board after a non-empty one, which is how a 429 looks)
-the age falls back to 8 s and doubles per further failure up to 60 s; one good read resets it. Kalshi call volume is
-unchanged (the account cache is not touched).
+the age falls back to 8 s and doubles per further failure up to 60 s; one good read resets it. Kalshi account reads are
+unchanged (the account cache is not touched); public market reads and live-kick reads rise about 1.6x with the faster cadence.
 
 Never touches: the watcher engine's `E.SCORES_MAX_AGE` (8 s), `SL_FEED_AGE`, `LIVE_SCORE_AGE`, `SINGLES_SELL_AGE`, any
 `max_age=0` guard read, buy/sell/stop-loss logic, Pause, caps, rule 8.
@@ -2366,6 +2366,78 @@ the page stays as drawn. Small edits: `build.css` (the confidence meter is a tra
 
 
 Tests: `t_motion_m6.py` (exact-value tests of the pure logic under node, css and manifest checks).
+
+**Release 153: Polish round 3 (display only).**
+Results, Your Combos, notifications, empty/loading/error states and sheets got the same care as Build and Settings.
+
+- **Pressed and working buttons:** a press is held at least 130 ms so a quick tap still shows; a busy button stays solid with a slow light sweep instead of going grey; summaries, section heads, ghost buttons and the +/- steppers have 44 px hit areas.
+- **Empty, error, loading:** empty icons pop in once; the error card is an alert that settles in calmly (no shake); skeleton cards cascade in 30 ms apart.
+- **Calm numbers:** numbers no longer roll or flash when the feed is over 60 s old, the link is down or the page is hidden (`calmNow` in `common.js`), so nothing looks live when it is not.
+- **Results:** with no scoreboard history but older totals, the scoreboard is one compact line instead of a full hero above the numbers.
+- **Live:** the status line (for example tennis "serving") wraps inside its column rather than running under the HOLD pill; the legend and "Change vs paid" bar share one spacing rhythm.
+
+Files: `watcher/spa/polish3.css` (new, in `MANIFEST.json`), `common.js`, `scoreboard.js`. Test: `t_polish_r3.py`. No buy, sell, size or Pause path is touched.
+
+**Release 153: Leftovers (#708, #709 part, #710 part, #717 part, #712 minor; display, wording and test only).**
+No order body, amount, sale timing or full-auto limit changed.
+
+- **#712 minor:** the knob-reset refusal in `_ap_reset_why` says "Smart sell's saved numbers file is damaged and needs repair" when the
+  knob file can't be read (`_ap_raw_knobs()` false), instead of "own brake is on". Same fail-closed refusal; only the words differ.
+- **#708:** the Sold sheet (`moments.js`) has a break-even sentence and shows "Amount unknown" when both amounts are missing.
+- **#709:** `liveState` no longer undoes the offscreen pause (`dataset.off`); a game-total pick is sober (no TD cheer for an Under);
+  the switch press animates `scaleX` not `width`; `.seg button` no longer transitions `box-shadow`.
+- **#710:** Hedge button uses `data-t` and `this.dataset.t`; stray space in the `ssChip` class removed.
+- **#717:** `t_polish_r2` compares motion5 to motion6 properly. The idea of `fetch_scores` keeping the last board on a 429/5xx was
+  dropped: it changes what the buy/sell gates see, so it needs a decision (filed as its own issue).
+- Skipped on purpose: #707 (the lock before-snapshot and server lock change when Cash out/Hedge taps are allowed), dimming
+  locked buttons (#710), the #645 pre-filter test and the motion6 items (#717). Left for the field builder: the truncated folded
+  note in this file about `field.js` stale/hidden items.
+- Tests: `t_leftovers_r153.py`, `t_polish_r2.py`, `t_server_cadence.py`.
+
+**Release 153: Backlog round 154 (#697, #681, #684, #695 leftovers; display, wording, log and test only).**
+No order body, amount, sale timing or full-auto limit changed.
+
+- **#697:** `ScorePacer` counts are now under a lock. The Build loop reads live scores longest-unread league first, so the 36/min
+  ceiling does not always starve the same league (default-age reads only; every trading guard still passes an explicit max_age
+  straight through). The "Faster server cadence" paragraph above carries the matching wording change about Kalshi reads.
+- **#681/#684:** the Full auto card says why it stopped buying under the $2 minimum of loss room ("Taking a breather ..."). The view
+  carries `loss_room` and `loss_room_min` for display only; buying still calls `_fa_loss_room` itself. `timing_log_pass` skips one
+  bad older panel row instead of ending the fee-share count. A test pins `FA_LOSS_MARGIN >= 0.10`.
+- **#695:** field motion goes still at `GAME_STALE_S` (20 s) for the game feed (item 1). Items 2, 3 and 5 were already done
+  (#703, #709); item 4 skipped as told.
+- **#697 already done:** `legTag` escapes, `soldSheet`/`bigWin` guard `Motion4`, `hedge()` guards a missing combo.
+- Not done (needs money review or a decision): #697 tick publish under `alock` (watch tap latency; no change made); #676 hold dropped when
+  the full-auto file is unreadable (full-auto hold); #681 sim check strengthening and counting open bets from earlier days /
+  manual Kalshi bets in the loss room (full-auto limit: `_fa_loss_room` and the open_stake sum); `press.js` fbEnd haptics after an await
+  (haptics are off for Pete; no-op).
+- Tests: `t_backlog_r154.py`.
+
+**Release 153: Live tab and Your Combos list motion (package M7; display only).**
+Adds `watcher/spa/motion7.js` and `motion7.css` (listed after `motion6` in `MANIFEST.json`).
+No buy, sell, hedge, amount, cap or Pause logic is touched; `press.js` is untouched and `api` is never wrapped.
+
+What Pete sees on the Live tab and the Riding list, between two real fetches only:
+- **Rows move**: a combo that changed place slides to its new spot; a new combo fades in; the rest wait while a settled one finishes.
+- **A won combo**: the row stays a moment, the payout pill settles with a soft pop, a few green dots rise, then it lifts away. Calm; the existing confetti in `moments.js` is unchanged.
+- **A lost combo**: the row greys and sinks slowly. No colour, no dots, no confetti.
+- **Cashed out**: a short settle, then away.
+- **Legs**: a hit pops its check, a leg taking the lead settles green with a short pop, a miss or falling behind only dims (never an alarm).
+- **Worth now**: a small chip (+$0.50 green, a drop in calm grey) rises by the number when it moves by 10 cents and 2%.
+- **Games you need**: the score pops when it changes.
+- **Updating bar**: a thin sweep under the top bar when a tab's fetch takes over 700 ms (never with the network down).
+- **Lists** crossfade when the filter changes and settle in on first paint after a skeleton.
+
+Honest motion: nothing plays after a gap over 90 s, when the earlier picture was stale, on a tap, filter or open, while the page is hidden
+or in reduced motion; cues that imply live data also stop when the feed is stale. After a gap the Live number memory is dropped so numbers
+show the new value without a roll. Only transform and opacity (plus a grey filter on a loss) animate, on the `--dur-*` tokens.
+
+Settled-row ghosts live in `#m7gl`, outside `#main`, so the page's repaints cannot wipe them. Effects are kept in `S.m7` with an expiry
+and put back after each repaint.
+
+Tests: `t_motion_m7.py` (pure logic under node, css and manifest checks). `t_motion_m6.py` manifest assertion loosened to allow motion7.
+
+**Release 153: Test only: t_sbaccel no longer fails in the 00:00-05:00 UTC window.**
+`t_sbaccel` built its fake spread event's date from the UTC date of the game's start. The engine's rule (`_event_day_ok`, #482) is the start minus 10 hours. The two only agree when the start falls at 10:00 UTC or later. The test now builds the date with the engine's own rule and uses a plain 5 hour lead, so it passes at any time of day. No engine code changed.
 
 ### Selling: smart sell everywhere
 - Smart sell runs on **every bet**: combos, singles, spreads, totals — the app's and ones Pete places on Kalshi

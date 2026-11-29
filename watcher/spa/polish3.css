@@ -1,0 +1,57 @@
+/* Polish round 3: pressed and working buttons, empty/error/loading states, Live row spacing. Transform and opacity only;
+   tokens from app.css (--t-*, --s*, --r-*, --dur-*, --elev-*, --pos/--neg). Display only: no money path is touched.
+   Wins are celebrated elsewhere (moments.js); everything here is calm, and a failure only settles in, it never wobbles or flashes red. */
+
+/* 1. Pressed and working buttons. A press is shown in the first frame (press.css brightness) and now also sinks a hair and
+   loses its shadow, so a quick tap still reads as "pushed". A button that is busy (btnBusy: disabled + .spin) stays fully
+   opaque with a slow light sweep instead of going grey, so "working" is visible and different from "off". */
+.btn:not(:disabled):active,.btn.prs:not(:disabled){box-shadow:none}
+.btn{transition:transform var(--dur-1) var(--ease),filter var(--dur-1) var(--ease),box-shadow var(--dur-2) var(--ease)}
+.btn[disabled]:has(>.spin){opacity:.92;position:relative;cursor:progress}
+.btn[disabled]:has(>.spin)::after{content:"";position:absolute;inset:0;background:linear-gradient(100deg,transparent 30%,rgba(255,255,255,.28) 50%,transparent 70%);border-radius:inherit;pointer-events:none;background-size:250% 100%;background-position:150% 0;animation:p3work 1.2s var(--ease) infinite}
+@keyframes p3work{to{background-position:-50% 0}}
+html.m6hide .btn[disabled]:has(>.spin)::after{animation-play-state:paused}
+
+/* 2. Hit areas: every tappable thing is at least --hit tall. The steppers keep their look and gain an invisible slop. */
+summary,.sech,.btn.ghost{min-height:var(--hit,44px);display:flex;align-items:center}
+summary{display:list-item}
+summary,.sech{-webkit-tap-highlight-color:transparent}
+.stp button{position:relative}
+.stp button::before{content:"";position:absolute;inset:-7px -2px}
+
+/* 3. Empty states: the icon pops in once (spring, 5% overshoot at most), floats twice, then settles; the button rises after it. */
+.empty:before{animation:p3pop var(--dur-3) var(--spring) both,floaty 3s ease-in-out var(--dur-3) 2}
+.empty .btn{animation:p3rise var(--dur-3) var(--ease) .12s both}
+@keyframes p3pop{from{opacity:0;transform:scale(.7)}to{opacity:1;transform:none}}
+@keyframes p3rise{from{opacity:0;transform:translateY(var(--s2))}to{opacity:1;transform:none}}
+
+/* 4. Error state: calm. It settles in over 200 ms (no wobble, no red flash); the soft red edge stays. */
+.card.empty.err{animation:p3rise var(--dur-2) var(--ease) both}
+.card.empty.err:before{animation:p3pop var(--dur-3) var(--ease) both;filter:saturate(.8)}
+
+/* 5. Loading: skeleton cards fade in one after another (30 ms apart, first six), only on first paint; same heights as the content. */
+.skel-card,.lcsk,.kpis.rk .kpi.skel{animation:p3rise var(--dur-3) var(--ease) both}
+.skel-card:nth-child(2),.lcsk:nth-child(2),.kpis.rk .kpi.skel:nth-child(2){animation-delay:30ms}
+.skel-card:nth-child(3),.lcsk:nth-child(3),.kpis.rk .kpi.skel:nth-child(3){animation-delay:60ms}
+.skel-card:nth-child(4),.lcsk:nth-child(4),.kpis.rk .kpi.skel:nth-child(4){animation-delay:90ms}
+.skel-card:nth-child(5),.lcsk:nth-child(5),.kpis.rk .kpi.skel:nth-child(5){animation-delay:120ms}
+.skel-card:nth-child(n+6),.lcsk:nth-child(n+6){animation-delay:150ms}
+
+/* 6. Results: when the scoreboard has no history yet but the older totals do, it is one calm line, not a full-height hero above the numbers. */
+.card.pb.pbmini{display:flex;align-items:center;gap:var(--s3);padding:var(--s3) var(--s4);text-align:left;margin-bottom:var(--s3)}
+.card.pb.pbmini:before{content:attr(data-ic);text-align:center;font-size:var(--t-xl);margin:0;flex:none;width:36px;height:36px;line-height:36px;animation:p3pop var(--dur-3) var(--spring) both}
+.card.pb.pbmini b{display:inline;font-size:var(--t-md);margin:0}
+.card.pb.pbmini span{display:block;color:var(--sub);font-size:var(--t-sm);margin-top:2px}
+
+/* 7. Live cards: the status line wraps inside its column instead of running under the HOLD pill. */
+.trow .name{min-width:0}
+.trow .name>span{white-space:normal;overflow-wrap:anywhere}
+/* 8. Live: the colour legend, the Change-vs-paid switch and the list keep one rhythm (--s2 / --s3). */
+.legend{margin:var(--s3) 2px var(--s1)}
+.legend+.chgbar,.chgbar{margin:var(--s2) 0 var(--s2)}
+
+@media (prefers-reduced-motion:reduce){
+ .btn[disabled]:has(>.spin)::after{animation:none;display:none}
+ .empty:before,.empty .btn,.card.empty.err,.card.empty.err:before,.skel-card,.lcsk,.kpis.rk .kpi.skel,.card.pb.pbmini:before{animation:none!important}
+ .btn{transition:none}
+}
