@@ -154,6 +154,12 @@ with sync_playwright() as pw:
         okc = wait(pg, "!!document.querySelector('.card.err button')", 8)
         print(tag, "error card:", okc, pg.evaluate("(document.querySelector('.card.err')||{}).textContent"))
         if not okc: bad(f"{tag}: Games shows no error card when it can't load")
+        if okc:
+            # the background poll fails again every ~5 s (the route still aborts); it must leave a card that is already
+            # showing alone (it used to swap in a new card and replay its fade, so the button under a finger vanished:
+            # Playwright "not stable")
+            pg.evaluate("window.__eb=document.querySelector('.card.err button')"); time.sleep(6.5)
+            if not pg.evaluate("!!window.__eb&&window.__eb.isConnected"): bad(f"{tag}: the error card was rebuilt by a repeat failed poll (Try again was swapped out)")
         pg.unroute("**/app/api/games")
         if okc:
             pg.locator(".card.err button").click()
