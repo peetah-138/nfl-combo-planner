@@ -63,7 +63,7 @@ def check(name, cond):
         fails.append(name)
 
 
-CHIP = "document.querySelectorAll('.trow .fa').length"
+CHIP = "document.querySelectorAll('.trow .fachip').length"
 with sync_playwright() as pw:
     br = pw.chromium.launch()
     for scheme in ("dark", "light"):
@@ -81,19 +81,38 @@ with sync_playwright() as pw:
         pg.evaluate("go('live')")
         until(pg, "document.querySelectorAll('.trow').length>=2", 20)
         check(f"{scheme}: the full-auto combo has the chip, the other does not", pg.evaluate(CHIP) == 1 and pg.evaluate(
-            "!!document.querySelector('.trow[data-t=\"%s\"] .fa')&&!document.querySelector('.trow[data-t=\"%s\"] .fa')" % (TA, TB)))
+            "!!document.querySelector('.trow[data-t=\"%s\"] .fachip')&&!document.querySelector('.trow[data-t=\"%s\"] .fachip')" % (TA, TB)))
         check(f"{scheme}: the chip says Auto and explains itself", pg.evaluate(
-            "(()=>{const e=document.querySelector('.trow .fa');return e.textContent.trim()==='Auto'&&e.title==='Bought by full auto'})()"))
+            "(()=>{const e=document.querySelector('.trow .fachip');return e.textContent.includes('Auto')&&e.textContent.includes('bought by full auto')&&e.querySelector('[aria-hidden=true]')&&e.title==='Bought by full auto'})()"))
         check(f"{scheme}: no sideways scroll", not pg.evaluate("document.documentElement.scrollWidth>innerWidth+1"))
         pg.evaluate("openCombo(%s)" % json.dumps(TA))
-        until(pg, "!!document.querySelector('#sheet .fa')", 8)
-        check(f"{scheme}: the combo page shows it", pg.evaluate("!!document.querySelector('#sheet .fa')"))
+        until(pg, "!!document.querySelector('#sheet .fachip')", 8)
+        check(f"{scheme}: the combo page shows it", pg.evaluate("!!document.querySelector('#sheet .fachip')"))
         pg.evaluate("closeModal()")
         pg.evaluate("go('results')")
         until(pg, "!!document.querySelector('.hrow2')", 15)
         check(f"{scheme}: Results history marks only the full-auto bet", pg.evaluate(
-            "document.querySelectorAll('.hrow2').length>=2&&document.querySelectorAll('.hrow2 .fa').length===1"))
+            "document.querySelectorAll('.hrow2').length>=2&&document.querySelectorAll('.hrow2 .fachip').length===1"))
         check(f"{scheme}: no sideways scroll on Results", not pg.evaluate("document.documentElement.scrollWidth>innerWidth+1"))
+        # regression: the chip's styles must never leak onto the Full auto card (class "fa") on Results or Settings
+        chip_css = pg.evaluate("(()=>{const e=document.querySelector('.hrow2 .fachip');const c=getComputedStyle(e);"
+                               "return {r:c.borderRadius,bg:c.backgroundColor,ws:c.whiteSpace}})()")
+        for where, full in (("Results", "false"), ("Settings", "true")):
+            card = pg.evaluate("""(full)=>{document.querySelectorAll('#fatest').forEach(x=>x.remove());
+              const h=document.createElement('div');h.id='fatest';h.style.cssText='padding:0 16px';
+              h.innerHTML=faCard({ok:true,on:true,gate_ready:true,blockers:[],free:50,bank:211,spent:5,limits:{cap:50,max_open:6,streak:3,day_loss:25},
+                lessons:{switch:true,week:'This week I made no changes.',log:[],learned:[],recs:[],frozen:[]}},full);
+              document.body.appendChild(h);const e=h.querySelector('.card');const c=getComputedStyle(e);
+              const b=getComputedStyle(e.querySelector('.m'));
+              return {cls:e.className,r:c.borderRadius,bg:c.backgroundColor,ws:c.whiteSpace,fs:c.fontSize,fw:c.fontWeight,
+                      before:getComputedStyle(e,'::before').content,wide:e.scrollWidth>e.clientWidth+1,page:document.documentElement.scrollWidth>innerWidth+1,
+                      bws:b.whiteSpace,weekbold:!!e.querySelector('.fawk b')}}""", full == "true")
+            check(f"{scheme}: Full auto card on {where} does not get the Auto chip's styles",
+                  card["r"] != chip_css["r"] and card["bg"] != chip_css["bg"] and card["ws"] != "nowrap" and card["before"] in ("none", "normal")
+                  and card["fw"] != "700")
+            check(f"{scheme}: Full auto card on {where} wraps, no sideways scroll at 390px", not card["wide"] and not card["page"] and card["bws"] != "nowrap")
+            check(f"{scheme}: 'made no changes' line is not bold", not card["weekbold"])
+            pg.evaluate("document.querySelectorAll('#fatest').forEach(x=>x.remove())")
         pg.evaluate("S.live.fa=[];S.res.fa=[]")
         check(f"{scheme}: no chip when the Mac proves none", pg.evaluate("faChip(%s)===''" % json.dumps(TA)))
         check(f"{scheme}: no JS errors", not errs)
