@@ -81,3 +81,38 @@ E.print = None                                    # a print that fails
 ok("a failing print is swallowed", run(E.log_read_failure, "x", "n2")[0] == ("ok", None))
 del E.print
 ok("no note (not set up) logs nothing", run(E.log_read_failure, "x", None)[1] == "")
+
+# the step label: set by a local read failure, never stale on a hub-returned failure
+import requests
+
+
+class _Resp:
+    status_code = 429
+
+
+def _pages(key, kid, path, name, params=None):
+    if name == "fills":
+        return []
+    raise requests.HTTPError(response=_Resp())
+
+
+E.hub_up = lambda: False
+E.CFG["kalshi_key_id"] = "k"
+E.KEYFILE = os.path.abspath("t_read_fail_log.py")        # any file that exists
+E.load_private_key = lambda _t: object()
+E.account_pages = _pages
+got = E._fetch_account()
+ok("a local 429 on settlements returns the same kind of note as before", got[0] is None and "slow down" in (got[2] or ""))
+ok("the failed read is recorded as settlements", E.ACCT_FAIL["step"] == "settlements")
+E._READ_FAIL_TOLD = {}
+r, out = run(E.log_read_failure, "x", got[2])
+ok("the log line names the settlements read", "[while reading: settlements]" in out)
+E.hub_up = lambda: True
+E.hub_call = lambda *a, **k: {"value": [None, None, NOTE503]}
+got = E._fetch_account()
+ok("a hub-returned failure keeps its note", got == (None, None, NOTE503))
+E._READ_FAIL_TOLD = {}
+r, out = run(E.log_read_failure, "x", got[2])
+ok("and carries no stale read label", "503" in out and "while reading" not in out)
+E._READ_FAIL_TOLD = {}
+ok("a huge note is cut, not split whole", len(run(E.log_read_failure, "x", "a b " * 500000)[1]) < 400)

@@ -2439,7 +2439,7 @@ def log_read_failure(site, note, now=None):
             return
         import time
         now = time.time() if now is None else now
-        text = " ".join(str(note).split())[:200]
+        text = " ".join(str(note)[:2000].split())[:200]
         k = (str(site), text)
         last = _READ_FAIL_TOLD.get(k)
         if last is not None and 0 <= now - last < READ_FAIL_EVERY:
@@ -2475,6 +2475,7 @@ def fetch_account(max_age=60, every_league=False):
 
 
 def _fetch_account(fresh=False):
+    ACCT_FAIL["step"] = None                      # (#757) a failure that never reaches the local reads has no step
     if hub_up():
         got = hub_call("account", timeout=30, **({"fresh": True} if fresh else {}))
         if got and isinstance(got.get("value"), list):
