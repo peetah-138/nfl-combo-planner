@@ -33,7 +33,7 @@ function _renderBuild(){const d=S.build;const m=$('#main');
   ${adv?`${secHead('games',`${esc(d.icon)} ${esc(d.name)} games`,d.board.length,'Kalshi price · fair chance from the sportsbooks')}
   ${secOpen('games')?`<div class="board">${d.board.slice().sort(ovLast).map(g=>{const sc=g.sc;return `<div class="mrow ${g.started?'livegame':''}${g.over?' over':''}" data-key="b:${g.event}" data-sig="${sc?sc.me+'-'+sc.opp:''}"><div class="when">${SPN[g.sport]?`<div class="wlg">${ICON[g.sport]||''} ${esc(SPN[g.sport])}</div>`:''}${g.started?(sc?`<span class="lvsc"><i class="livedot"></i>${esc(sc.detail||'LIVE')}</span>`:'<span class="lvsc"><i class="livedot"></i>LIVE</span>'):esc(g.label||'')}</div>
    ${g.sides.filter(s=>!s.tie).map(s=>{const on=S.slip.includes(s.ticker);const mine=sc?(s.ticker===g.first?sc.me:sc.opp):null,their=sc?(s.ticker===g.first?sc.opp:sc.me):null;
-    return `<button class="pickbtn ${on?'on':''} ${on&&S.justPicked===s.ticker?'pop':''} ${mine!=null?(mine>their?'lead':mine<their?'trail':''):''}" style="--w:${Math.max(0,Math.min(1,s.fair!=null?s.fair:(s.p||0))).toFixed(2)}" ${g.over?'aria-disabled="true" tabindex="-1"':`data-t="${esc(s.ticker)}" data-ev="${esc(g.event)}" onclick="pick(this.dataset.t,this.dataset.ev)"`}><span class="nm">${mine!=null?`<em class="scr">${mine}</em>`:''}<span class="full">${esc(s.pick)}</span><span class="short">${esc(short(s.pick))}</span>${s.edge!=null&&s.edge>=.01?'<span class="val">VALUE</span>':''}</span>
+    return `<button class="pickbtn ${on?'on':''} ${on&&S.justPicked===s.ticker?'pop':''} ${mine!=null?(mine>their?'lead':mine<their?'trail':''):''} ${(s.fair!=null?s.fair:(s.p||0))<.5?'lo':''}" style="--w:${Math.max(0,Math.min(1,s.fair!=null?s.fair:(s.p||0))).toFixed(2)}" ${g.over?'aria-disabled="true" tabindex="-1"':`data-t="${esc(s.ticker)}" data-ev="${esc(g.event)}" onclick="pick(this.dataset.t,this.dataset.ev)"`}><span class="nm">${mine!=null?`<em class="scr">${mine}</em>`:''}<span class="full">${esc(s.pick)}</span><span class="short">${esc(short(s.pick))}</span>${s.edge!=null&&s.edge>=.01?'<span class="val">VALUE</span>':''}</span>
     <span class="pr"><b ${s.p!=null?`data-num="bp:${s.ticker}" data-v="${s.p}" data-f="cent"`:''}>${s.p!=null?Math.round(s.p*100)+'¢':'—'}</b><span>${s.fair!=null?'fair '+pct(s.fair):''}</span></span></button>`}).join('')}${ovBar(g.over,'build')}</div>`;}).join('')||'<div class="empty"><b>No games right now</b>Try another sport.</div>'}</div>`:''}
   ${narrow?slip(d):''}
   ${lsSection(d,true)}
@@ -186,7 +186,7 @@ async function panelApprove(b){if(S.pSend||b.disabled)return;const its=(S.panel.
  try{r=await pPost({a:'panel_approve',ids,view:S.pview||'all',at:S.panel.panel.at,stakes});}finally{S.pSend=false;}
  if(r.ok){const tot=its.reduce((a,c)=>a+(+stakes[c.id]||+c.stake||0),0);okSheet('Approved',`${its.length} bet${its.length===1?'':'s'}${tot>0?' · '+money(tot)+' at work':''}`,r.msg||'The Mac buys them within seconds.');pStakeClear(its);}   // #140: a big Approved moment, after the answer is in
  else{fbIdle(b);hap(r.check?'warning':'error');}
- S.pOff=new Set();await load('build');if(r.ok)pBuyWatch();else if(r.check)checkLive(r.msg,'Checking with Kalshi');else btnFail('button[onclick^="panelApprove"]',r.msg,b);}
+ S.pOff=new Set();await load('build');if(r.ok)pBuyWatch();else if(r.check)checkLive(r.msg,'Check Kalshi');else btnFail('button[onclick^="panelApprove"]',r.msg,b);}
 /* Right after Approve / Add the Mac buys within seconds: look again a few times so "Buying now" turns into "Bought". */
 function pBuyWatch(){clearTimeout(S.pbT);let i=0;const tick=()=>{if(S.view!=='build')return;
  if(document.hidden||S.buying||$('#modal').classList.contains('on')){S.pbT=setTimeout(tick,3000);return;}
@@ -203,11 +203,12 @@ async function panelAdd(b,view){if(S.pSend||b.disabled)return;const src=view==='
  hap(r.ok?'success':'error');if(!r.ok)fbIdle(b);if(r.ok)toast(r.msg,6000,'good');if(r.ok)pStakeClear(its);
  if(r.ok){if(view==='extra'){S.pSent=S.pSent||{};const now=Date.now();ids.forEach(id=>S.pSent[id]=now);}
   if(b.isConnected){fbEnd(b,'ok','Added');b.classList.add('done');}await new Promise(res=>setTimeout(res,700));}
- S.pOff=new Set();await load('build');
+ S.pOff=new Set();if(r.ok&&view==='extra'&&S.view==='build'&&S.panel)renderBuild();   // the added card goes now, not when the refresh answers (load's own warm repaint used to do this on every call)
+ await load('build');
  /* keep hidden only what today's panel now really has; anything the Mac left out (budget, same game) shows again */
  if(r.ok&&view==='extra'&&S.panel&&S.panel.panel){const has=new Set((S.panel.panel.items||[]).filter(c=>['scheduled','buying','bought','check','failed'].includes(c.state)).map(c=>c.id));
   let back=false;ids.forEach(id=>{if(!has.has(id)){delete S.pSent[id];back=true;}});if(back)renderBuild();}
- if(r.ok)pBuyWatch();else if(r.check)checkLive(r.msg,'Checking with Kalshi');else btnFail('button[onclick^="panelAdd"]',r.msg,b);}
+ if(r.ok)pBuyWatch();else if(r.check)checkLive(r.msg,'Check Kalshi');else btnFail('button[onclick^="panelAdd"]',r.msg,b);}
 /* Approve/Add requests give up waiting after 30 s so a hung link can't leave every button dead; the Mac's side is
    safe to repeat (panel_tx), so the next tap can't buy anything twice. */
 function pPost(body){return Promise.race([api('/app/api/act',body).catch(()=>({ok:false,check:true,msg:'Couldn\'t reach the Mac, so this may or may not have gone through. Check Live before trying again.'})),

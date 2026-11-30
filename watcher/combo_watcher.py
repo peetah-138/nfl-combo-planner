@@ -22,7 +22,7 @@ ENGINE = os.path.join(HOME, "engine.py")
 CONF = os.path.join(HOME, "watcher.json")
 REPO = "https://raw.githubusercontent.com/peetah-138/nfl-combo-planner/main/"
 NTFY = os.environ.get("COMBOWATCH_NTFY", "https://ntfy.sh")
-WATCHER_VERSION = "2026.11.29.154"
+WATCHER_VERSION = "2026.11.30.155"
 
 # Settings the phone may change on the watcher. Keys and anything else are never accepted.
 SYNCED = ("take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "bankroll", "ride", "tp_follow", "tp_auto", "tp_ladder", "refresh_secs", "auto_sell", "auto_cap", "flex_sell", "flex_learn", "flex_backstop", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "learned_guards", "mkt_hold",
@@ -3425,6 +3425,13 @@ def webapp_main():
                 "live": bool(on), "fast": bool(LIVE.get("fast")),
                 "ver": str(getattr(A, "VERSION", "") or "")}       # the running version: the page compares it to the one it loaded with (#150)
 
+    def fa_tickers():
+        """The markets full auto bought, for the "Auto" chip (display only; engine fa_bought_tickers never raises)."""
+        try:
+            return sorted(A.fa_bought_tickers())
+        except Exception:
+            return []
+
     def live_extras(out):
         try:
             info = {}
@@ -3441,7 +3448,7 @@ def webapp_main():
             pnl = A.pnl_series() if A.STORE.get("db") else None    # #221: the hero chart's profit line (cached)
         except Exception:
             pnl = None
-        return dict(out, ideas=ideas, orders=orders, pnl=pnl, sales=recent_sales(), **ideas_extra,
+        return dict(out, ideas=ideas, orders=orders, pnl=pnl, sales=recent_sales(), **ideas_extra, fa=fa_tickers(),
                     auto_sell=bool(A.CFG.get("auto_sell")), fresh=freshness()) if isinstance(out, dict) else out
 
     def recent_sales(hours=3):
@@ -3856,7 +3863,8 @@ def webapp_main():
                              "cover": A.cover_summary() if A.STORE.get("db") else None,
                              "mkt": paper_part("mkt_fair_summary"), "carry": paper_part("carry_summary"),
                              "panel": A.panel_record() if A.STORE.get("db") else None, "board": board(),
-                             "full_auto": A.full_auto_view(paused=paused_now(), may_trade=A.can_trade())})
+                             "full_auto": A.full_auto_view(paused=paused_now(), may_trade=A.can_trade()),
+                             "fa": fa_tickers()})
 
     CLOSED_WHY = {"smart": "smart sell took the profit", "take profit": "took the profit", "lock in": "locked in a profit",
                   "checkpoint": "checkpoint sale", "cut loss": "cut the loss", "stop loss": "stop-loss"}

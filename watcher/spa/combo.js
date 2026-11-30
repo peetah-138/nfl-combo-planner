@@ -3,7 +3,7 @@ async function openCombo(t){S.gameOpen=null;S.ideaOpen=null;S.comboOpen=t;pushOp
  const [r]=await Promise.all([api('/app/api/combo?t='+encodeURIComponent(t)).catch(()=>null),pushWait()]);if(S.comboOpen!==t)return;const c=r&&r.combo;
  if(!c){closedFill(t,'Combo');return;}
  const h=r.history||{offers:[],ticks:{}};const [vc,vt]=verdictOf(c);
- pushFill(`<div class="dhead"><div><div class="m" style="font-size:12px;font-weight:700;letter-spacing:.06em;text-transform:uppercase">${(c.sports||[]).map(s=>SPN[s]||s).join(' · ')}</div><h3 style="font-size:22px">${esc(c.label)}</h3><div class="m">${esc(nextLine(c))}</div></div>
+ pushFill(`<div class="dhead"><div><div class="m" style="font-size:12px;font-weight:700;letter-spacing:.06em;text-transform:uppercase">${(c.sports||[]).map(s=>SPN[s]||s).join(' · ')}</div><h3 style="font-size:22px">${esc(c.label)}${faChip(c.t)}</h3><div class="m">${esc(nextLine(c))}</div></div>
   <div style="display:flex;gap:8px;align-items:center"><span class="verdict ${vc}">${vt}</span></div></div>
   <div class="dkpis"><div><span>Paid</span><b>${money(c.cost)}</b></div><div><span>Pays</span><b>${money(c.pays)}</b></div><div><span>Chance</span><b>${c.group==='pending'?`<span data-num="dp:${c.t}" data-v="${c.p}" data-f="pct">${pct(c.p)}</span>`:'—'}</b></div><div><span>${c.offer_real?'Offer':'Likely offer'}</span><b>${c.offer!=null?`<span data-num="do:${c.t}" data-v="${offNow(c)}" data-pre="${c.offer_real?'':'≈ '}">${(c.offer_real?'':'≈ ')+money(offNow(c))}</span>${chgHtml('dc:'+c.t,offNow(c),c.cost,!c.offer_real)}`:'—'}</b></div></div>
   ${whyShown(c)?`<p style="margin:-4px 0 14px">${esc(whyShown(c))}</p>`:''}

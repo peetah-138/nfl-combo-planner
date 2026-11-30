@@ -13,7 +13,7 @@ from urllib.parse import quote, unquote
 import requests
 
 SEED = None  # leave as is
-VERSION = "2026.11.29.154"
+VERSION = "2026.11.30.155"
 UPDATE_URL = "https://raw.githubusercontent.com/peetah-138/nfl-combo-planner/main"   # new versions (your GitHub repo)
 
 # Starting values. The settings screen changes these for you and remembers them.
@@ -4807,6 +4807,12 @@ def log_decision(rec):
             rec["picks"] = [str(nm)[:80] for nm, _ in list(MINE["snap"][rec["ticker"]]["legs"].values())[:12]]
     except Exception:
         pass
+    try:                                          # record-only context: minutes left and the lead (scores already in memory)
+        rec["mins_left"], rec["lead"] = _sell_ctx(rec)
+        if rec.get("result") == "skipped":
+            sell_declined_note(rec)
+    except Exception:
+        pass
     try:
         with SELL_LOG_LOCK:
             with open(SELL_LOG, "a", encoding="utf-8") as f:
@@ -7628,6 +7634,9 @@ def smart_sell_singles():
             console_note(f"smart sell more: {type(err).__name__}: {err}")
             path = None
         if not why:
+            if bid:                                   # record-only: an offer existed and Smart Sell held (read by nothing that trades)
+                sell_declined_note({"ticker": x["t"], "kind": x.get("kind"), "side": side, "offer": round(x["n"] * bid, 2),
+                                    "cost": x.get("cost"), "chance": x.get("chance"), "why": "held: no sell rule fired"})
             continue
         if ask and bid and round(ask - bid, 4) > LIVE_SPREAD:   # rounded: 56c - 50c is 6c, not 6.0000001c
             continue                                  # too thin to sell at a fair price right now
@@ -24514,6 +24523,50 @@ def _fa_rows(now, days=None):
     return [(r["day"], c) for r in rows for c in json.loads(r["body"]).get("items", [])]
 
 
+_FA_BADGE = {"at": 0.0, "val": frozenset()}
+
+
+def fa_bought_tickers(fresh=False, now=None):
+    """The Kalshi tickers (a combo's market, a single's market) that full auto bought, for the "Auto" badge. Display only:
+    nothing buys, sizes, times or sells on it, and nothing is written. Proven from the records full auto already keeps,
+    never guessed: the ledger in combo_fullauto.json (the ids it chose, written before approving) plus any bet swapped in
+    for one of them (followed through swap_of, like fa_check), and only a real panel bet that was actually bought and has a
+    ticker. A market that ALSO has a bought bet that is not full auto's is left unmarked. Bets bought before the ledger
+    existed are unmarked. Unreadable = nothing marked; never raises. Kept 30 seconds."""
+    now = time.time() if now is None else now
+    if not fresh and now - _FA_BADGE["at"] < 30:
+        return _FA_BADGE["val"]
+    out = frozenset()
+    try:
+        led = fa_state().get("bets") or {}
+        if led and STORE.get("db"):
+            rows = _fa_rows(now)
+            mine, grew = set(), True
+            while grew:
+                grew = False
+                for d, c in rows:
+                    k = f"{d}|{c.get('id')}"
+                    if k not in mine and (k in led or (c.get("swap_of") and f"{d}|{c['swap_of']}" in mine)):
+                        mine.add(k)
+                        grew = True
+            auto, other = set(), set()
+            for d, c in rows:
+                if c.get("state") != "bought":
+                    continue
+                t = _panel_ticker(c)
+                if isinstance(t, str) and t:
+                    (auto if f"{d}|{c.get('id')}" in mine else other).add(t)
+            out = frozenset(auto - other)
+    except Exception as err:
+        out = frozenset()
+        try:
+            console_note(f"full-auto badge: {type(err).__name__}: {err}")
+        except Exception:
+            pass
+    _FA_BADGE.update(at=now, val=out)
+    return out
+
+
 def _fa_stamp(c):
     return c.get("bought_at") or c.get("at") or 0
 
@@ -26848,6 +26901,132 @@ def _ap_timing_save(s, tp):
 
 
 
+# ---- "What I learned" notes (display only). One plain line under each change in the card's log: the real dollars the bets that
+# change touched gained or lost since it, from the same per-bet numbers the gate reads (_fal_ds). It adds no analysis, writes no
+# state file, and no decision reads it. Under the gate's own minimum sample it says "too early to tell" and never a verdict.
+FAL_NOTE_TTL = 300
+_FAL_NOTE_CACHE = {}                                         # {record: (when, (by, passes) or None)}: memory only, so the card stays quick
+
+
+def _fal_note_load(rec, now):
+    hit = _FAL_NOTE_CACHE.get(rec)
+    if hit and now - hit[0] < FAL_NOTE_TTL:
+        return hit[1]
+    try:
+        got = AP_REG[rec]["load"](rec, now)
+    except Exception:
+        got = None                                           # unreadable: the note says it couldn't check
+    _FAL_NOTE_CACHE[rec] = (now, got)
+    return got
+
+
+def _fal_money_note(n, net, what="this change"):
+    """The one plain line from a count of bets and their net dollars. Under KNOB_HOLD_MIN bets it only says it is too early."""
+    try:
+        n = int(n)
+        net = float(net)
+    except (TypeError, ValueError):
+        return "Couldn't check how this change has done."
+    if not math.isfinite(net) or n < 0:
+        return "Couldn't check how this change has done."
+    if n < KNOB_HOLD_MIN:
+        return f"Too early to tell: only {n} bet{'' if n == 1 else 's'} since {what} (it takes {KNOB_HOLD_MIN})."
+    if abs(net) < 0.005:
+        return f"Since {what}, the {n} bets it changed came out about even after fees. Still early."
+    return (f"Since {what}, the {n} bets it changed left you ${abs(net):,.2f} {'better' if net > 0 else 'worse'} off after fees. "
+            "Still early, so this can change.")
+
+
+def _fal_step_post(e, now):
+    """(count, net dollars) of the bets one saved step changed since it was made, from the gate's own per-bet changes (_fal_ds),
+    or None when unreadable. RAISES nothing."""
+    try:
+        ev, key = e["ev"], e["key"]
+        got = _fal_note_load(_fal_split(key)[0], now)
+        if not got:
+            return None
+        by, passes = got
+        ds = _fal_ds(by.get(key, []), passes, float(ev["from"]), float(ev["to"]))
+        if any(not math.isfinite(d) for _, d, _ in ds):
+            return None
+        post = [d for k, d, _ in ds if (k or 0) > float(e["at"]) and abs(d) > KNOB_EPS]
+        return len(post), sum(post)
+    except Exception:
+        return None
+
+
+def _fal_entry_note(e, now):
+    """The note for one saved log entry, or None when the entry is not a change. Never raises."""
+    try:
+        if not isinstance(e, dict):
+            return None
+        ev = e.get("ev") if isinstance(e.get("ev"), dict) else {}
+        if e.get("kind") == "kept":
+            return _fal_money_note(ev.get("n"), ev.get("net"))
+        if e.get("kind") != "step":
+            return None                                      # a put-back already says what it lost; the rest are not changes
+        r = _fal_step_post(e, now)
+        return _fal_money_note(*r) if r else "Couldn't check how this change has done just now."
+    except Exception:
+        return "Couldn't check how this change has done."
+
+
+def _sell_since_note(h):
+    """The note for a Smart Sell step, from the full-auto result ap_knob_entries already shows on it (all full-auto bets since,
+    not only the ones the step touched, and it says so)."""
+    try:
+        if not isinstance(h, dict) or h.get("brake") or h.get("undone"):
+            return None
+        fa = h.get("fa") if isinstance(h.get("fa"), dict) else None
+        if not fa:
+            return "Too early to tell: not enough full-auto bets have settled since this step."
+        n, net = int(fa["n"]), float(fa["net"])
+        if not math.isfinite(net) or n < 0:
+            return "Couldn't check how this step has done."
+        if n < AP_KNOB_REVIEW_MIN:
+            return f"Too early to tell: only {n} full-auto bet{'' if n == 1 else 's'} since this step (it takes {AP_KNOB_REVIEW_MIN})."
+        return (f"Since this step, all {n} full-auto bets netted {_ap_money(net)} after fees (every bet, not only the ones "
+                "this step changed). Still early.")
+    except Exception:
+        return "Couldn't check how this step has done."
+
+
+def fal_learned_notes(L, kst, rows, allrows, now):
+    """(notes aligned with `rows`, the weekly summary line). rows / allrows are the log's (at, order, text) entries as fal_view
+    lists them (shown / all). The summary counts the changes of the last 7 days and adds up the measured dollars of the settings
+    steps among them (Smart Sell's own steps are counted but not added in: their number is every full-auto bet, not just theirs).
+    Never raises; unreadable = (no notes, no summary)."""
+    try:
+        logs = L.get("log") if isinstance(L.get("log"), list) else []
+        by_at = {}
+        for e in logs:
+            if isinstance(e, dict) and isinstance(e.get("at"), (int, float)):
+                by_at.setdefault((e["at"], e.get("text")), e)
+        kby = {(x["at"], x["text"]): x["h"] for x in ap_knob_entries(kst)}
+        notes = []
+        for at, _i, text in rows:
+            e = by_at.get((at, text))
+            notes.append(_fal_entry_note(e, now) if e else _sell_since_note(kby.get((at, text))))
+        n_week, n_meas, net = 0, 0, 0.0
+        for e in by_at.values():
+            if e.get("kind") == "step" and 0 <= now - e["at"] <= 7 * 86400:
+                n_week += 1
+                r = _fal_step_post(e, now)
+                if r and r[0] >= KNOB_HOLD_MIN:
+                    n_meas, net = n_meas + 1, net + r[1]
+        n_week += sum(1 for (at, _t), h in kby.items() if isinstance(h, dict) and not h.get("brake") and not h.get("undone")
+                      and 0 <= now - at <= 7 * 86400)
+        if not n_week:
+            return notes, "This week I made no changes."
+        s = '' if n_week == 1 else 's'
+        if not n_meas:
+            return notes, f"This week I made {n_week} change{s}. It is too early to tell what they have done."
+        return notes, (f"This week I made {n_week} change{s}; since the {n_meas} I can measure, net {_ap_money(net)} after fees. "
+                       "Early numbers, they can flip.")
+    except Exception:
+        return [None] * len(rows), None
+
+
 def fal_view(st):
     """What the full-auto card shows about lessons, from what the last look saved (nothing is computed here). Never raises."""
     try:
@@ -26879,7 +27058,9 @@ def fal_view(st):
         kx = ap_knob_last(kst)
         ents = [(e.get("at") or 0, i, e.get("text")) for i, e in enumerate(L.get("log") or []) if isinstance(e, dict)]
         ents += [(x["at"], -1, x["text"]) for x in ap_knob_entries(kst)]
-        log = [t for _, _, t in sorted(ents, key=lambda x: (x[0], x[1]))[-6:]][::-1]
+        order = sorted(ents, key=lambda x: (x[0], x[1]))
+        log = [t for _, _, t in order[-6:]][::-1]
+        notes, week = fal_learned_notes(L, kst, order[-6:][::-1], order, time.time())
         ch = L.get("change") if isinstance(L.get("change"), dict) and not L["change"].get("undone") else None
         undo = None
         if ch and vals and ch.get("rec") in AP_REG and abs(_fal_cur(vals, ch["key"]) - ch["to"]) < 1e-9:
@@ -26903,12 +27084,12 @@ def fal_view(st):
             except Exception:
                 pass                                         # a malformed hold is no hold
         return {"switch": st.get("fa_lessons") is not False, "active": fal_on(st), "learned": learned, "log": log,
-                "undo": undo, "frozen": frozen, "holds": holds, "cautious": ap_brake_cautious(st), "drift": ap_drift_view(st),
+                "log_notes": notes, "week": week, "undo": undo, "frozen": frozen, "holds": holds, "cautious": ap_brake_cautious(st), "drift": ap_drift_view(st),
                 "timing": (L.get("timing") if isinstance(L.get("timing"), dict) else None),
                 "recs": recs, "not_wired": [{"name": n, "why": w} for n, w in FAL_NOT_WIRED], "err": err}
     except Exception as err:
         console_note("autopilot: " + repr(err))          # the detail stays in the server log, not on the card
-        return {"switch": True, "active": False, "learned": [], "log": [], "recs": [], "not_wired": [],
+        return {"switch": True, "active": False, "learned": [], "log": [], "log_notes": [], "week": None, "recs": [], "not_wired": [],
                 "err": "Autopilot couldn't be read just now."}
 
 
@@ -27167,6 +27348,7 @@ def analytics(max_age=600):
     out["knobs"] = knob_view()                          # the knob registry, read-only (issue #228); never raises
     out["sell_bar"] = sell_bar_view()                  # record-only sale-margin proposal (no sale reads it)
     out["knob_shadow"] = knob_shadow_view()            # what self-tuning would change, not active yet (#228 PR2)
+    out["sell_declined"] = sell_declined_view()        # record-only: offers Smart Sell declined (nothing trades on it)
     out["league_shadow"] = league_shadow_view()        # per-league numbers beside today's, read-only (#13)
     ANALYTICS.update(at=now, v=out)
     return out
@@ -27227,6 +27409,14 @@ def _ledger_table():
             if have and col not in have:
                 store_x(f"alter table sell_log add column {col} {typ}")
         have = {r.get("name") for r in store_rows("pragma table_info(sell_log)")}
+        for col in ("mins_left", "lead"):          # record-only (sell-decline-log): game minutes left and the lead at the decision
+            try:
+                if have and col not in have:
+                    store_x(f"alter table sell_log add column {col} real")
+            except Exception:
+                pass
+        have = {r.get("name") for r in store_rows("pragma table_info(sell_log)")}
+        STORE["sell_ctx"] = {"mins_left", "lead"} <= have   # else the sale is written without them, as before
         STORE["sell_live"] = {"live", "ask"} <= have   # else the old columns (a busy file): sales are never lost
         STORE["sell_disc"] = STORE["sell_live"] and "disc" in have   # #300: only `disc` missing keeps live/ask
         STORE["ledger_ok"] = True
@@ -27478,6 +27668,100 @@ def sale_store(rec):
     else:                                         # the new columns couldn't be added (a busy file): the sale still counts
         store_x("insert or ignore into sell_log(ts, ticker, result, why, kind, side, offer, cost, pays, frac, chance, "
                 "by, combo) values(?,?,?,?,?,?,?,?,?,?,?,?,?)", row)
+    try:                                          # record-only extras: a failure here never touches the sale row above
+        if STORE.get("sell_ctx") and (rec.get("mins_left") is not None or rec.get("lead") is not None):
+            store_x("update sell_log set mins_left=?, lead=? where ts=? and ticker=? and result=?",
+                    (rec.get("mins_left"), rec.get("lead"), row[0], row[1], row[2]))
+    except Exception:
+        pass
+
+
+# ---- sell-decline log (RECORD ONLY). Nothing that sells, hedges or buys reads any of this: it is for analytics()
+# and log lines. One small file of offers Smart Sell declined, bounded in rows, in time and in write rate. A file that
+# exists but can't be read is left exactly as it is (the #665 pattern): nothing is written over it.
+SELL_DECLINED = os.path.join(HERE, "combo_sell_declined.json")
+SELLDEC = {"cap": 300, "gap": 300, "days": 30, "seen": {}, "lock": threading.Lock()}
+
+
+def _sell_ctx(rec):
+    """(minutes of game left, lead in points/goals for the pick's side) from scores already in memory, else (None, None).
+    No network. Never raises."""
+    try:
+        t = rec.get("ticker") or ""
+        toks = [t]
+        if is_combo(t):
+            toks = [tk for (_, tk), _ in ((MINE.get("hold") or {}).get(t) or {}).get("need") or []]
+        best = None
+        for tk in toks[:12]:
+            sc = leg_score({"ticker": tk, "side": rec.get("side") or "yes"})
+            if not sc or sc.get("state") != "in" or sc.get("frac") is None:
+                continue
+            code = ticker_sport(tk) or ""
+            n_per = (SPORTS.get(code) or {}).get("periods") or 4
+            mins = round(float(sc["frac"]) * n_per * PERIOD_MIN.get(code, 15), 1)
+            if best is None or mins < best[0]:
+                best = (mins, int(sc.get("me") or 0) - int(sc.get("opp") or 0))
+        return best if best else (None, None)
+    except Exception:
+        return (None, None)
+
+
+def _sell_declined_raw():
+    """(saved record, None) or (None, why). Absent = empty; present but unreadable or odd = not trusted, never rewritten."""
+    if not os.path.exists(SELL_DECLINED):
+        return {"rows": []}, None
+    try:
+        with open(SELL_DECLINED, encoding="utf-8") as f:
+            raw = json.load(f)
+    except (OSError, ValueError):
+        return None, "the saved sell-decline file can't be read"
+    if not isinstance(raw, dict) or not isinstance(raw.get("rows", []), list):
+        return None, "the saved sell-decline file can't be read"
+    raw.setdefault("rows", [])
+    return raw, None
+
+
+def sell_declined_note(rec):
+    """Record-only: one offer Smart Sell declined (a hold where an offer existed). Same bet at most once per
+    SELLDEC["gap"] seconds, at most SELLDEC["cap"] rows kept, rows older than SELLDEC["days"] days dropped. Any failure
+    is swallowed: this can never slow or stop a sale (no network, its own short lock, never held during an order)."""
+    try:
+        t = rec.get("ticker") or ""
+        offer = rec.get("offer") or 0
+        if not t or offer <= 0:
+            return
+        now = time.time()
+        if now - SELLDEC["seen"].get(t, 0) < SELLDEC["gap"]:
+            return
+        if len(SELLDEC["seen"]) > 2000:
+            SELLDEC["seen"].clear()
+        SELLDEC["seen"][t] = now
+        mins, lead = _sell_ctx(rec)
+        row = {"ts": int(now), "ticker": t, "kind": rec.get("kind"), "offer": offer, "cost": rec.get("cost"),
+               "chance": rec.get("chance"), "why": str(rec.get("why") or "held")[:120], "mins_left": mins, "lead": lead}
+        with SELLDEC["lock"]:
+            raw, _why = _sell_declined_raw()
+            if raw is None:
+                return
+            rows = [r for r in raw["rows"] if isinstance(r, dict) and now - (r.get("ts") or 0) < SELLDEC["days"] * 86400]
+            rows.append(row)
+            raw["rows"] = rows[-SELLDEC["cap"]:]
+            tmp = SELL_DECLINED + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump(raw, f)
+            os.replace(tmp, SELL_DECLINED)
+    except Exception:
+        pass
+
+
+def sell_declined_view():
+    """Read-only summary for analytics(): never writes, never raises."""
+    try:
+        raw, _why = _sell_declined_raw()
+        rows = (raw or {}).get("rows") or []
+        return {"n": len(rows), "readable": raw is not None, "recent": rows[-5:]}
+    except Exception:
+        return {"n": 0, "readable": False, "recent": []}
 
 
 def sale_import():

@@ -269,6 +269,7 @@ references and a frame-by-frame motion brief are in issue #12's comments. Still 
 - **Release 2026.11.28.152:** Score pacer now backs off after ESPN 429s (#694; explicit max_age trading reads still bypass); autopilot follow-ups (open-slot evidence pre-filter, Back to start fails closed on a damaged knob file, drift test asserts; #645 partly, #682, #683); Build, Settings and self-tuning motion (package M6, display only).
 - **Release 2026.11.29.153:** Polish round 3 and leftovers (display and wording only: pressed/working buttons, calm numbers when the feed is stale, Sold sheet break-even line, knob-file repair wording); backlog round 154 (score pacer lock and fair league order, Full auto card says why it stopped under the $2 loss room, field motion stills at 20 s stale; #697, #681, #684, #695); Live tab and Your Combos motion (package M7, display only); t_sbaccel clock-window test fix. No new automatic money movement.
 - **Release 2026.11.29.154:** Buy-timing suggestion for full auto (autopilot step 8, suggest-only; #8, #145); Smart Sell sale bar learns from finished sales (record-only, nothing sells differently); polish round 4 (tab bar slide, Results, toasts, empty states, skeletons; display only); delight nits and backlog sweep (#726, #664). No new automatic money movement.
+- **Release 2026.11.30.155:** Full-auto badge on bets; "what I learned" notes on the Full auto card; Smart Sell decline log (record-only); Results wording; Build fair-chance bar colour and motion6 minors (#652, #717); delight nits; panel sheets say Check Kalshi; error card no longer re-renders on failed polls (deflake). Display and record-only, no new automatic money movement.
 
 ---
 
@@ -278,8 +279,7 @@ Short lines so nothing is lost; the issue has the detail.
 - **Panel auto-buy / standing orders overlap guard (#374):** killer is guarded; standing orders and the panel's own auto-buy
   are not (the alert when killer keeps skipping as unreadable shipped).
 - **97% loss-cut guard decision (#383):** loss-cut floor, back-off vs hedge, busy hold.
-- **Log access (#387, #378-#380):** the endpoint shipped (#377), waiting on Pete turning it on; follow-ups for worst-case timing,
-  setup and a sheet instead of `confirm()`.
+- **Log access (#387):** the endpoint shipped (#377), waiting on Pete turning it on. The follow-ups #378, #379, #380 and #528 are shipped and closed.
 - **Smart sell on favorites bought above ~67 cents (#375).**
 - **Overlap guard follow-ups:** re-grey after Add anyway (#366), measure it (#367).
 - **Auto cash-out follow-ups:** (#312 shipped in 144.)
@@ -288,11 +288,10 @@ Short lines so nothing is lost; the issue has the detail.
   samey slate analysis (#332), player-prop recon (#323), market-anchored fair held-out check (#345),
   empty `closes`/`live_fairs` tables (#336), Free-lines killer/orders (#344).
 - **Autopilot (#145) next steps:** steps 1 to 7 are done, plus Drift since start and Back to start (registry, exit knobs, open-bet limit, bar borrow, league and bet-type budget shares, stake size 50-150% and cap use 50-100%). Step 8, buy timing: the suggest-only line shipped in release 154 (changes nothing); a real skip-only step waits on Pete's decision after 6 to 8 weeks of data. The ESPN win-chance scorecard (#483) needs data before any pricing use (separate, Pete-approved PR).
-- **Smart Sell sale bar goes live:** needs Pete's opt-in, enough settled sales per league, and minutes-left and lead-size logged in `sell_log`. Today it is record-only.
-- **Self-tuning (#228 and follow-ups):** #258-#268, #285, #284, #299-#302, #309, #315-#316, #260, #265-#267 (#265 shipped in 144, loosening stays tighten-only until Pete sets `lg265_loosen_ok`; #309 nits done); wording cards
-  #283, #304, #307, #313. Still open from 144: the old `_sl_tune` mover can loosen `sl_prog`/`sl_drop` with self-tuning off; mkt_learn holdout measure-before-change (#474).
+- **Smart Sell sale bar goes live:** needs Pete's opt-in and enough settled sales per league (20+). Minutes-left and lead-size are now logged in `sell_log`, and declined offers in `combo_sell_declined.json` (release 155). Today it is record-only.
+- **Self-tuning (#228 and follow-ups):** #258-#268, #285, #284, #299-#302, #309, #315-#316, #260, #265-#267 (#265 shipped in 144, loosening stays tighten-only until Pete sets `lg265_loosen_ok`; #309 nits done); (wording cards #283, #304, #307, #313 are closed). Still open from 144: the old `_sl_tune` mover can loosen `sl_prog`/`sl_drop` with self-tuning off; mkt_learn holdout measure-before-change (#474).
 - **Smaller bugs and polish:** #242, #238, #240, #252, #256, #320, #318, #324, #331, #298, #272-#275, #281, #290, #244, #245,
-  #246, #247, #248, #249, #255, #270, #271, #287 (enforcing the learned in-play bar; paper only now).
+  #247, #248, #249, #255, #270, #271, #287 (enforcing the learned in-play bar; paper only now).
 - **Kalshi API watch:** #292-#296 (concert, weather, orderbook and UTF-8 changes; see the Kalshi API watch section).
 
 ---
