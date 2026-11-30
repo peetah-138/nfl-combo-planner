@@ -91,6 +91,7 @@
  .mrow .pickbtn .full{display:inline}.mrow .pickbtn .short{display:none}
  .mrow .pickbtn .nm{font-size:15.5px}.mrow .pickbtn .pr b{font-size:16px}
  .mrow .pickbtn::after{content:"";position:absolute;left:14px;bottom:8px;height:3px;border-radius:2px;width:calc(100% - 28px);transform:scaleX(var(--w,0));transform-origin:left center;background:color-mix(in srgb,var(--yes) 75%,transparent);transition:transform .5s var(--ease)}
+ .mrow .pickbtn.lo::after{background:color-mix(in srgb,var(--mute) 70%,transparent)}
  .mrow .pickbtn.on::after{background:var(--acc)}
  .slipbar{background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:22px;padding:12px 12px 12px 16px;column-gap:10px;box-shadow:0 14px 36px rgba(0,0,0,.42)}
  .slipbar .sbey{flex:1;font-size:11px;font-weight:800;letter-spacing:.14em;text-transform:uppercase;color:var(--mute)}

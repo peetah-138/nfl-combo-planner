@@ -61,6 +61,8 @@ const st=()=>{S.m6=S.m6||{nums:{},meter:{},seen:{},undo:{},seg:null};return S.m6
 const okNow=live=>gate({reduce:reduceNow(),hidden:!!document.hidden,live:!!live,stale:down()});
 const EASE='cubic-bezier(.2,.8,.2,1)',POP='cubic-bezier(.2,.9,.25,1.12)';
 function anim(el,frames,opt){try{return el.animate?el.animate(frames,opt):null;}catch(e){return null;}}
+// Selector-safe text for an attribute value (a ticker or setting key), so an odd character can never break a query.
+function cssEsc(v){v=String(v);return typeof CSS!=='undefined'&&CSS.escape?CSS.escape(v):v.replace(/["\\'\]\[]/g,'\\$&');}
 function once(el,cls,ms){if(!el)return;el.classList.remove(cls);void el.offsetWidth;el.classList.add(cls);setTimeout(()=>el.classList.remove(cls),ms||900);}
 function before(m){return {first:!!(typeof S!=='undefined'&&S.entered),hadSkel:!!(m&&m.querySelector('[aria-busy="true"],.skel,.hsk,.ansk'))};}
 
@@ -100,19 +102,19 @@ function fly(from){if(!from||reduceNow()||document.hidden)return;
  if(a)a.onfinish=done;else done();setTimeout(()=>{if(d.isConnected)d.remove();},p.ms+400);}
 
 // The stake stepper: the amount slides a few pixels up or down in the direction it moved.
-function tick(key,old){const e=document.querySelector('.stk[data-sk="'+key+'"] .stkh b');if(!e||reduceNow()||document.hidden)return;
+function tick(key,old){const e=document.querySelector('.stk[data-sk="'+cssEsc(key)+'"] .stkh b');if(!e||reduceNow()||document.hidden)return;
  const d=stepDir(old,parseFloat(e.dataset.v));if(!d)return;
  anim(e,[{transform:'translateY('+(d==='up'?'55%':'-55%')+')',opacity:.25},{transform:'none',opacity:1}],{duration:260,easing:POP});}
 
 // Settings: the "Saved" tick is a ring that pulses once and a check that pops; "Not saved" just settles, grey, no shake.
 function paintSaved(t,c){const e=document.getElementById('saved');if(!e)return;const tone=savedTone(t,c);e.classList.remove('m6ok','m6bad');
- if(tone==='ok'){e.innerHTML='<span class="m6tick" aria-hidden="true"><svg viewBox="0 0 20 20"><circle cx="10" cy="10" r="9"/><path d="M5.8 10.4l2.8 2.8 5.6-5.8"/></svg></span> '+String(t);if(okNow(false))once(e,'m6ok',900);}
+ if(tone==='ok'){const tk=document.createElement('span');tk.className='m6tick';tk.setAttribute('aria-hidden','true');tk.innerHTML='<svg viewBox="0 0 20 20"><circle cx="10" cy="10" r="9"/><path d="M5.8 10.4l2.8 2.8 5.6-5.8"/></svg>';e.textContent='';e.appendChild(tk);e.appendChild(document.createTextNode(' '+String(t)));if(okNow(false))once(e,'m6ok',900);}
  else if(tone==='fail'&&okNow(false))once(e,'m6bad',900);}
 
 // A setting just changed: its row gets a short wash of colour that fades (a child element, so nothing in the row moves).
 function highlightRow(row){if(!row||!okNow(false))return;const w=document.createElement('i');w.className='m6wash';w.setAttribute('aria-hidden','true');row.classList.add('m6row');row.appendChild(w);
  const gone=()=>{w.remove();row.classList.remove('m6row');};const a=anim(w,[{opacity:0},{opacity:1,offset:.18},{opacity:0}],{duration:1400,easing:EASE});if(a)a.onfinish=gone;else gone();setTimeout(gone,1700);}
-function rowFor(k){try{const q='.srow [onchange*="\''+k+'\'"],.srow [onclick*="\''+k+'\'"]';const e=document.querySelector(q);return e?e.closest('.srow'):null;}catch(e){return null;}}
+function rowFor(k){try{const kk=cssEsc(k),q='.srow [onchange*="\''+kk+'\'"],.srow [onclick*="\''+kk+'\'"]';const e=document.querySelector(q);return e?e.closest('.srow'):null;}catch(e){return null;}}
 
 // The "Undo last change" chip pops once for each new thing it can undo.
 function undoChip(m){const s=st();m.querySelectorAll('.fabtns').forEach(f=>{const b=f.querySelector('.btn'),t=f.querySelector('.m');if(!b)return;const key=t?t.textContent:'undo';
@@ -159,10 +161,10 @@ function install(){
   const r=o.apply(this,arguments);if(pre){try{afterBuild(pre);}catch(e){}}return r;};}
  if(typeof renderSettings==='function'){const o=renderSettings;renderSettings=function(){const r=o.apply(this,arguments);try{afterSettings();}catch(e){}return r;};}
  if(typeof renderResults==='function'){const o=renderResults;renderResults=function(){const r=o.apply(this,arguments);try{afterResults();}catch(e){}return r;};}
- if(typeof pick==='function'){const o=pick;pick=function(t,ev){let from=null;try{const b=document.querySelector('#main .pickbtn[data-t="'+t+'"]');
+ if(typeof pick==='function'){const o=pick;pick=function(t,ev){let from=null;try{const b=document.querySelector('#main .pickbtn[data-t="'+cssEsc(t)+'"]');
    if(b&&!(S.slip||[]).includes(t)){const r=b.getBoundingClientRect();from={x:r.left+r.width/2,y:r.top+r.height/2};}}catch(e){}
   const r=o.apply(this,arguments);try{if(from&&(S.slip||[]).includes(t))fly(from);}catch(e){}return r;};}
- if(typeof stkSet==='function'){const o=stkSet;stkSet=function(key,v){let old=null;try{const e=document.querySelector('.stk[data-sk="'+key+'"] .stkh b');old=e?parseFloat(e.dataset.v):null;}catch(e){}
+ if(typeof stkSet==='function'){const o=stkSet;stkSet=function(key,v){let old=null;try{const e=document.querySelector('.stk[data-sk="'+cssEsc(key)+'"] .stkh b');old=e?parseFloat(e.dataset.v):null;}catch(e){}
   const r=o.apply(this,arguments);try{tick(key,old);}catch(e){}return r;};}
  if(typeof saved==='function'){const o=saved;saved=function(t,c){const r=o.apply(this,arguments);try{paintSaved(t,c);}catch(e){}return r;};}
  if(typeof setv==='function'){const o=setv;setv=function(k){const r=o.apply(this,arguments);try{highlightRow(rowFor(k));}catch(e){}return r;};}
@@ -170,7 +172,8 @@ function install(){
  if(typeof segInd==='function'){const o=segInd;segInd=function(){let prev=null;try{prev=Object.assign({},S.segs||{});}catch(e){}const r=o.apply(this,arguments);try{thumb(prev);}catch(e){}return r;};}
  // A switch gets a ring when it flips: green for on, grey for off.
  document.addEventListener('change',e=>{try{const t=e.target;if(!t||!t.classList||!t.classList.contains('tg')||!okNow(false))return;t.classList.remove('m6on','m6off');void t.offsetWidth;t.classList.add(t.checked?'m6on':'m6off');setTimeout(()=>t.classList.remove('m6on','m6off'),700);}catch(x){}},true);
- // Loops (the shimmer) stop while the page is hidden.
+ // Loops (the shimmer) stop while the page is hidden (also when the page opens in a background tab).
+ document.documentElement.classList.toggle('m6hide',!!document.hidden);
  document.addEventListener('visibilitychange',()=>{try{document.documentElement.classList.toggle('m6hide',document.hidden);}catch(e){}});}
 try{if(typeof document!=='undefined'&&typeof renderBuild==='function')install();}catch(e){}
 return {gate,easeOut,rollPlan,rollText,rollTone,flyPlan,stepDir,foldMs,foldFrames,savedTone,numOf,arrowDir,seriesFromChanges,sparkPoints,undoPop,stagDelay,meterFrom,MAX_STAG,STAG_MS};
