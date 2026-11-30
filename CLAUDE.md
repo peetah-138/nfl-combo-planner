@@ -2484,6 +2484,53 @@ No buy, sell, hedge, amount or money logic changed; `press.js` untouched.
 
 Tests: `t_nits_726.py`, `t_backlog_r155.py`.
 
+**Release 155: Full-auto badge on bets (display only).**
+A small "Auto" chip (robot glyph, tooltip and screen-reader label "Bought by full auto") marks bets full auto bought: Live rows (singles and combos), the combo page, and Results history rows (and the by-bar list's rows). It reuses the bet-wording files (`betlabel.js` `faChip`, `betlabel.css` `.fa`), has a fixed pill size like the "You, on Kalshi" chip, and follows the design tokens in dark and light.
+
+Nothing new is recorded and no purchase code is touched. Full auto already writes the ids it chose into `combo_fullauto.json`'s ledger (`bets`, keyed `day|id`) before approving. `fa_bought_tickers()` (engine, just above `_fa_stamp`) walks the real panel rows, follows `swap_of` chains (a bet swapped in for a full-auto bet is full auto's), and returns the market tickers of bets that were actually bought (`state == "bought"`). A market that also has a bought bet that is not full auto's is left unmarked, so a hand-bought bet is never labelled. Bets bought before the ledger existed, or with an unreadable ledger, get no chip (never guessed). Kept 30 s; never raises; writes nothing. The watcher puts the list in the Live payload and in `/app/api/results` as `fa` (`fa_tickers()` in `combo_watcher.py`); the page marks a row when its ticker is in it. Not done: push notifications and the closed-bet detail page header chip. Never touches buying, sizing, timing, selling, Pause, caps, rule 8 or any order.
+
+Tests: `t_fa_badge.py`, `test_fa_badge_ui.py`.
+
+**Release 155: Full auto card, "what I learned" notes (display only).**
+Under each change in the card's log, one plain line says what the change has done in real dollars. A weekly line sits above the log: "This week I made N changes; since the M I can measure, net $X after fees. Early numbers, they can flip."
+
+- **Settings steps and kept notes.** The dollars are the bets that step changed since it was made, from the same per-bet numbers the gate already computes (`_fal_ds`, `post` = bets after the step with a real change, same `KNOB_EPS`). Under `KNOB_HOLD_MIN` (3) bets it says "Too early to tell" and shows no dollars. A "kept" entry uses the numbers it saved. Put-backs, no-change and other lines get no note.
+- **Smart Sell steps** reuse the full-auto result `ap_knob_entries` already shows. It is every full-auto bet since the step, not only the ones the step touched, and the note says so. Under `AP_KNOB_REVIEW_MIN` (5) bets: "Too early to tell".
+- **Weekly line.** Counts the changes of the last 7 days; only settings steps with 3+ measured bets add dollars (Smart Sell's figure is counted but not summed).
+- **Honest by construction.** A record that can't be read says "Couldn't check how this change has done just now." A damaged saved state never raises and never invents a number. Bets are named bets, never "Combo N".
+- **Display only.** `fal_view` returns `log_notes` (parallel to `log`, which is unchanged) and `week`; `fullauto.js` draws them. Per-record loads are cached in memory for 5 minutes (`_FAL_NOTE_CACHE`). Nothing is written to any state file, and no buy, size, skip, cap or step decision reads any of it (the test counts the references). Pause, the Pi, rule 8 and Pete's limits are untouched.
+
+Tests: `t_learned_note.py`.
+
+**Release 155: Smart Sell decline log (RECORD-ONLY; nothing reads it to decide any sell, hedge, buy or full-auto step).**
+It gives later, separately approved work (the sale bar going live) the missing half of the record.
+
+- `sell_log` (history file) gets two nullable columns, `mins_left` (minutes of game left, from the sport's period length and the cached score's share left) and `lead` (the pick side's score minus the opponent's), written beside every sale after the normal insert. Older files are migrated with `alter table`; old rows stay NULL. A failure writing them never touches the sale row. Combos use the live leg with least time left.
+- Offers Smart Sell declined go in a separate file, `combo_sell_declined.json` (git-ignored by `combo_*.json`): `smart_sell_singles` records a hold where a bid existed and no rule fired, and `log_decision` records every "skipped" decision that carried an offer. Row: time, ticker, kind, offer, cost, chance, why, `mins_left`, `lead`. Combo holds with no reason are not recorded.
+- Bounded: one row per bet per 5 minutes (`SELLDEC["gap"]`), at most 300 rows, rows older than 30 days dropped.
+- Safe: scores already in memory only (no network); the write is wrapped in try/except; its own short lock is never held while an order is placed. A saved file that cannot be read is left exactly as it is and nothing is written over it (`_sell_declined_raw`, the #665 pattern).
+- Consumer: `sell_declined_view()` in `analytics()["sell_declined"]` only (count and last 5 rows).
+
+Test: `t_selldecline.py`.
+
+**Release 155: Results wording and stale roadmap lines (display and docs only).**
+On the Results page (`watcher/spa/results.js`): the paper card is titled "Practice auto-trading" (was "Shadow auto-trading") and still carries the "paper" tag; the Smart Buy preview line says "skipping saved $X" (was "shadow saved $X"; `test_analytics.py` pins the new words); the Bet types / Sports tables head their last column "Vs close" (was "CLV"), and the sentence above the table says "Vs close" too. No number, rule or money path changed.
+
+**Release 155: Build page and Settings motion leftovers (display only; #652, #717).**
+- **#652 fair-chance bars:** the thin bar under each Build pick (`.mrow .pickbtn::after`, width = fair chance) was green for every pick. A pick under 50% now gets the `lo` class (`build.js`) and a quiet grey bar (`build.css`); 50% and up stays green, a picked leg stays the accent colour. Colour only.
+- **#717 motion6 minors:** the Saved line builds its text as a text node (no `innerHTML` from a message); ticker, stake key and setting key selectors go through `cssEsc` (`CSS.escape` with a fallback); the shimmer pause (`m6hide`) is also set at install; a number lift inside an accent button keeps the button's colour. Left alone: the #717 items that touch the score board or the autopilot (money gate), and the #695 items in `press.js`.
+
+Tests: `t_polish_r157.py`; `t_motion_m6.py` and `t_polish_r2.py` still pass.
+
+**Release 155: Delight nits from the release 154 review, backlog sweep r156 (display only).**
+- The Smart Sell change log on the profit scoreboard shows its steps as percents ("0% to 2%", a half-point step shows "0.5%") instead of raw decimals.
+- A league you paused reads "paused by you" instead of "frozen" (scoreboard card, full-auto card, Back to start sheet). Internal field names are unchanged. The green success toast's outline uses the app's `--ink` colour so it shows in dark and light mode. Test: `t_delight_nits_664.py` (its reset-sheet check expects "You paused it").
+- The panel Approve and Add sheets said "Checking with Kalshi" for an unknown outcome; they now say "Check Kalshi" like every other buy flow (#695 note). Test: `t_backlog_r156.py`.
+- Found already done and closed with evidence: #726, #664, #709, #438, #439, #435, #456, #196, #195, #213, #283, #290, #304, #307, #313. Still open on purpose: #695 (win-chance bar glide not gated on stale, focus-ring clip), #112, #281 (needs a device).
+
+**Release 155: Error card no longer re-renders on every failed background poll (display only).**
+When a screen could not load, the background poll (every ~5 s) failed again and `load()` re-rendered the identical error card each time, replacing its DOM, replaying its 200 ms settle-in and detaching the Try again button. `load()` (in `common.js`) now re-renders on a failure only when the message changed or the card is not on screen, and `warm()` (called at the start of every `load()`) repaints only when it just put a saved copy on screen. Successful loads still always render. `press.js` is untouched. `test_makeover3` (failed about 1 run in 3 with "element was detached from the DOM") now passes reliably. Also: adding a "New since you approved" extra now repaints the build screen itself right after the Added tick (it used to ride on a repaint inside `load()` that the deflake removed; found by `test_addonce_ui`).
+
 ### Selling: smart sell everywhere
 - Smart sell runs on **every bet**: combos, singles, spreads, totals — the app's and ones Pete places on Kalshi
   himself — each with a per-bet switch on Live: "🤖 Smart sell" / "✋ I'll sell it" (`combo_selfsell.json`).
