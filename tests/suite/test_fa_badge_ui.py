@@ -107,7 +107,7 @@ with sync_playwright() as pw:
             for label, week, flag, bold in (("flag says quiet", "'This week I made no changes.'", "week_quiet:true,", False),
                                             ("flag says changes", "'This week I made 2 changes.'", "week_quiet:false,", True),
                                             ("no flag, old text match", "'This week I made no changes.'", "", False)):
-                card = pg.evaluate("""(a)=>{S.%s=eval('('+a+')');render();
+                card = pg.evaluate("""(a)=>{%s=eval('('+a+')');render();
                   const e=document.querySelector('#main .card.fa');if(!e)return null;const c=getComputedStyle(e);
                   const b=getComputedStyle(e.querySelector('.m'));const btn=[...e.querySelectorAll('button[data-rec]')].map(x=>x.textContent.trim()+'|'+x.getAttribute('aria-label'));
                   return {cls:e.className,r:c.borderRadius,bg:c.backgroundColor,ws:c.whiteSpace,fw:c.fontWeight,

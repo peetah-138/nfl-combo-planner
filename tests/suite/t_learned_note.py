@@ -89,8 +89,8 @@ ok("a put-back and other log lines get no note",
 # ---- 3. the weekly summary
 put_log([step(at=now - 3 * DAY), step(at=now - 20 * DAY, key="bar:nfl")])
 v = view()
-ok("summary: this week's one step is measured: 'This week I made 1 change; ... net +$20.00 after fees' (the 20-day-old step is not this week's)",
-   v["week"].startswith("This week I made 1 change;") and "net +$20.00" in v["week"], v["week"])
+ok("summary: this week's one step is measured: 'This week I made 1 change. I can measure 1 of them so far: net +$20.00 after fees' (the 20-day-old step is not this week's)",
+   v["week"].startswith("This week I made 1 change.") and "net +$20.00" in v["week"], v["week"])
 put_log([])
 ok("no changes at all: 'This week I made no changes.'", view()["week"] == "This week I made no changes.")
 ok("(#756) the no-changes week carries week_quiet=True, so the card needs no English text match", view().get("week_quiet") is True)
