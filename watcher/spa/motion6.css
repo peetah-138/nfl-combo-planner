@@ -16,6 +16,7 @@
 @keyframes m6lift{0%{transform:translateY(35%);opacity:.4}100%{transform:none;opacity:1}}
 @keyframes m6dim{0%{opacity:.4}100%{opacity:1}}
 .m6lift{color:var(--yes)}
+.btn.acc .m6lift{color:inherit}
 /* Add to slip: the flying dot, and the stake stepper press feel. */
 .m6fly{position:fixed;z-index:60;width:14px;height:14px;border-radius:50%;background:var(--acc);box-shadow:var(--elev-2);pointer-events:none;will-change:transform,opacity}
 .stkb{transition:transform var(--dur-1) var(--spring)}
