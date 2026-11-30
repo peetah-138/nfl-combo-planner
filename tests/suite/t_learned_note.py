@@ -89,10 +89,15 @@ ok("a put-back and other log lines get no note",
 # ---- 3. the weekly summary
 put_log([step(at=now - 3 * DAY), step(at=now - 20 * DAY, key="bar:nfl")])
 v = view()
-ok("summary: this week's one step is measured: 'This week I made 1 change; ... net +$20.00 after fees' (the 20-day-old step is not this week's)",
-   v["week"].startswith("This week I made 1 change;") and "net +$20.00" in v["week"], v["week"])
+ok("summary: this week's one step is measured: 'This week I made 1 change. I can measure 1 of them so far: net +$20.00 after fees' (the 20-day-old step is not this week's)",
+   v["week"].startswith("This week I made 1 change.") and "net +$20.00" in v["week"], v["week"])
 put_log([])
 ok("no changes at all: 'This week I made no changes.'", view()["week"] == "This week I made no changes.")
+ok("(#756) the no-changes week carries week_quiet=True, so the card needs no English text match", view().get("week_quiet") is True)
+put_log([step(at=now - 3 * DAY)])
+ok("(#754) a measured week reads 'I can measure N of them so far', not 'since the N I can measure'; week_quiet is False",
+   "I can measure 1 of them so far: net +$20.00 after fees." in view()["week"] and "since the" not in view()["week"] and view().get("week_quiet") is False, view()["week"])
+put_log([])
 state["load"] = rows(1)
 put_log([step()])
 ok("changes but nothing measurable: 'too early to tell', no dollars", "too early to tell" in view()["week"] and "$" not in view()["week"], view()["week"])

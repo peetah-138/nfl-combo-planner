@@ -52,7 +52,7 @@ async function sbBuy(b){const s=S.sb,q=s&&s.q;if(!q||s.sending||b.disabled)retur
   setTimeout(()=>{if(b.isConnected&&b.dataset.sure==='1'&&!s.sending){b.dataset.sure='';sbPaint();}},4000);return;}
  s.sending=true;b.classList.remove('arm');fbPend(b,'Buying… confirming with Kalshi');
  let r;try{r=await api('/app/api/act',{a:'singlebuy',t:q.t,q:q.q,anyway:!(q.clears&&!q.blocked),cost:q.cost});}
- catch(e){r={ok:false,check:true,msg:'Lost contact with your Mac while buying, so this may or may not have gone through. Check Live in a minute before trying again.'};}
+ catch(e){r={ok:false,check:true,msg:'Lost contact with your Mac while buying, so this may or may not have gone through. Check Kalshi in a minute before trying again.'};}
  s.sending=false;q.used=1;clearInterval(S.sbT);if(r.ok&&S.view==='live')load('live',true).catch(()=>{});
  /* the answer is always shown, even if the sheet was closed or another one opened meanwhile (a Bought or a Check Kalshi
     must never go unseen): on this sheet, else as a sheet of its own, else (another sheet is up) as a long toast */

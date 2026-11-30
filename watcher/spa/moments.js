@@ -62,7 +62,7 @@ function okSheet(title,amt,sub,bad){hap(bad?'error':'success');modal(`<div class
  clearTimeout(S.okT);}   // #140: no auto-close: a good result ends on a big Nice button, so a real tap lands the buzz
 /* #453: a buy whose reply was lost (or came back unclear) leaves a note that stays until tapped, not a 6 second toast.
    Shown as a sheet when none is open, else as a long toast. Display only; it sends nothing. */
-function checkLive(msg,title){if(!$('#modal').classList.contains('on'))okSheet(title||'Check Live',null,msg,true);else{hap('error');toast((title||'Check Live')+': '+msg,9000,'bad');}}
+function checkLive(msg,title){if(!$('#modal').classList.contains('on'))okSheet(title||'Check Kalshi',null,msg,true);else{hap('error');toast((title||'Check Kalshi')+': '+msg,9000,'bad');}}
 function celebrate(n,seed){hap('success');if(typeof Motion4!=='undefined')Motion4.confetti(n==null?32:n,{seed});}   // M4: one capped, transform-only layer; none on reduced motion or a hidden page
 function connect(){if(!window.EventSource)return;try{const es=new EventSource('/app/events');S.es=es;
  es.onopen=()=>{S.live_ok=true;S.esEver=true;stat();};

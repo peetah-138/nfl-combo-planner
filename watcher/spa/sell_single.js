@@ -60,7 +60,7 @@ async function ssSell(b){const s=S.ss,q=s&&s.q;if(!q||s.sending||b.disabled)retu
   setTimeout(()=>{if(b.isConnected&&b.dataset.sure==='1'&&!s.sending){b.dataset.sure='';ssPaint();}},4000);return;}
  s.sending=true;b.classList.remove('arm');fbPend(b,'Selling… confirming with Kalshi');
  let r;try{r=await api('/app/api/act',{a:'singlesell',t:q.t,q:q.q,anyway:!ssOk(q)});}
- catch(e){r={ok:false,check:true,msg:'Lost contact with your Mac while selling, so this may or may not have gone through. Check Live in a minute before trying again.'};}
+ catch(e){r={ok:false,check:true,msg:'Lost contact with your Mac while selling, so this may or may not have gone through. Check Kalshi in a minute before trying again.'};}
  s.sending=false;q.used=1;if(S.sellq[q.t]===q)delete S.sellq[q.t];clearInterval(S.ssT);
  if(r.ok||r.check)load('live',true).catch(()=>{});
  const here=S.ss===s&&!!$('#ssx')&&$('#modal').classList.contains('on'),free=here||!$('#modal').classList.contains('on');

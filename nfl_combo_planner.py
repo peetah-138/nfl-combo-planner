@@ -27021,7 +27021,7 @@ def fal_learned_notes(L, kst, rows, allrows, now):
         s = '' if n_week == 1 else 's'
         if not n_meas:
             return notes, f"This week I made {n_week} change{s}. It is too early to tell what they have done."
-        return notes, (f"This week I made {n_week} change{s}; since the {n_meas} I can measure, net {_ap_money(net)} after fees. "
+        return notes, (f"This week I made {n_week} change{s}. I can measure {n_meas} of them so far: net {_ap_money(net)} after fees. "
                        "Early numbers, they can flip.")
     except Exception:
         return [None] * len(rows), None
@@ -27084,7 +27084,7 @@ def fal_view(st):
             except Exception:
                 pass                                         # a malformed hold is no hold
         return {"switch": st.get("fa_lessons") is not False, "active": fal_on(st), "learned": learned, "log": log,
-                "log_notes": notes, "week": week, "undo": undo, "frozen": frozen, "holds": holds, "cautious": ap_brake_cautious(st), "drift": ap_drift_view(st),
+                "log_notes": notes, "week": week, "week_quiet": bool(week) and week.startswith("This week I made no changes"), "undo": undo, "frozen": frozen, "holds": holds, "cautious": ap_brake_cautious(st), "drift": ap_drift_view(st),
                 "timing": (L.get("timing") if isinstance(L.get("timing"), dict) else None),
                 "recs": recs, "not_wired": [{"name": n, "why": w} for n, w in FAL_NOT_WIRED], "err": err}
     except Exception as err:
