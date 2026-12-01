@@ -152,7 +152,7 @@ ok("undo of a revert restores the stepped value even with Autopilot off, and hol
 # ---- freeze
 reset(); seed_bar()
 okF, msgF = E.ap_freeze("bar:nba", True)
-ok("freeze one setting", okF and "frozen" in msgF and "bar:nba" in E.full_auto_view()["lessons"]["frozen"])
+ok("freeze one setting", okF and "paused" in msgF and "bar:nba" in E.full_auto_view()["lessons"]["frozen"])
 tick(NOW)
 ok("a frozen setting takes no step", vals() == {})
 tick(NOW + DAY)

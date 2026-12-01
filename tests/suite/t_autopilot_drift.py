@@ -105,7 +105,7 @@ E.ap_freeze("bar", True)
 E.ap_freeze("stake_mult", True)
 okc, msg = E.ap_reset("all", NOW)
 ok("Reset all leaves frozen settings alone and names them", okc is True and set(L()["vals"]) == {"bar:nba", "stake_mult"}
-   and "froze" in msg and "NBA combo bar" in msg and "Bet size" in msg and L()["frozen"] == {"bar": True, "stake_mult": True})
+   and "paused them" in msg and "NBA combo bar" in msg and "Bet size" in msg and L()["frozen"] == {"bar": True, "stake_mult": True})
 okc, msg = E.ap_reset("bar:nba", NOW)
 ok("a tap on one frozen setting is Pete's own call: it resets and stays frozen", okc is True and "bar:nba" not in L()["vals"] and L()["frozen"]["bar"] is True)
 v = E.ap_drift_view(E.fa_state(), NOW)
@@ -114,7 +114,7 @@ fresh(ALL)
 for k in ("bar", "sbev", "game", "share", "stake_mult", "cap_use"):
     E.ap_freeze(k, True)
 okc, msg = E.ap_reset("all", NOW)
-ok("everything frozen: nothing changes", okc is False and L()["vals"] == ALL and "froze" in msg)
+ok("everything frozen: nothing changes", okc is False and L()["vals"] == ALL and "paused them" in msg)
 
 # master switch off (fa_lessons False) and full auto off: resets still work, with the same gates
 fresh(ALL, fa_lessons=False)
