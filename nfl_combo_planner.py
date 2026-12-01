@@ -25177,6 +25177,7 @@ FAL = {"week": 7 * 86400, "look": 6 * 3600, "judge_max": 14 * 86400, "days": 60,
        "share": {"lo": 0.05, "hi": 1.0, "step": 0.05},       # (#145 step 6) the most of a day's cap one league / bet type may use
        "stake": {"lo": 0.5, "hi": 1.5, "step": 0.05},        # (#145 step 7) bet size as a multiple of today's size; a step is 5% of the CURRENT size
        "capuse": {"lo": 0.5, "hi": 1.0, "step": 0.05}}       # (#145 step 7) the share of Pete's daily cap full auto may use
+FAL_FAST = {"tight_day": 86400}                          # a TIGHTENING may step again after a day (loosening keeps its week / 14 days)
 FAL_START = {"bar": 0.0, "sbev": 0, "game": 0.30, "open": FA["max_open"], "share": 1.0, "stake": 1.0, "capuse": 1.0}   # = today's behaviour (the identity); "open" starts from Pete's own number
 FAL_RECS = ("bar", "sbev", "game", "open", "share", "stake", "capuse")
 FAL_NAMES = {"bar": "Combo bars, league by league", "sbev": "Smart Buy bars", "game": "Per-game limit", "open": "Open-bet limit",
@@ -26083,7 +26084,12 @@ def _fal_plan(st, now):
             if not cands:
                 s["note"] = "no clear lesson yet"
             elif now - float(steps.get(rec) or 0) < FAL["week"]:
-                s["note"] = "one step a week: next one waits"
+                fast = [c for c in cands if c["dir"] == "tighter" and not c.get("stale") and c["lb"] > 0
+                        and now - float(steps.get(rec) or 0) >= FAL_FAST["tight_day"]]
+                if fast:                                     # tighten fast: the gate already passed (bootstrap low end above zero, newest 30% agree)
+                    pending.append((rec, dict(max(fast, key=lambda c: c["lb"]), fast=True)))
+                else:
+                    s["note"] = "one step a week: next one waits"
             else:
                 pending.append((rec, max(cands, key=lambda c: c["lb"])))
         except Exception as err:
@@ -26162,7 +26168,8 @@ def _fal_apply(s, plan, now):
                 continue                                     # section 3: never the same week as its partner record
             if a["dir"] != "tighter" and _ap_week_n(L["steps"], rec, now) >= AP_WEEK_MAX:
                 continue                                     # section 3: at most two settings LOOSEN or move in a week; a tightening is never held back by it
-            if now - float(L["steps"].get(rec) or 0) < FAL["week"] \
+            if (now - float(L["steps"].get(rec) or 0) < FAL["week"]
+                    and not (a.get("fast") and a["dir"] == "tighter" and now - float(L["steps"].get(rec) or 0) >= FAL_FAST["tight_day"])) \
                     or (lr and not lr.get("judged") and not (lr.get("borrow") and lr.get("key") != key)) \
                     or abs(_fal_cur(vals, key) - a["from"]) > 1e-9:
                 continue
