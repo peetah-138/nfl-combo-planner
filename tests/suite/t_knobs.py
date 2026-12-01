@@ -140,6 +140,8 @@ LIVE_OK = ["knob_auto_slip", "knob_exit_prm", "knob_shadow", "knob_shadow_view",
            "KNOB_SHADOW_ROWS", "knob_live_names",
            # (#144) the full-auto lessons reuse the stepper's judging maths (evidence, minimums) for their own full-auto-only numbers
            "KNOB_EPS", "KNOB_HOLD_MIN", "knob_evidence",
+           # (CLV for tightening) the CLV newest-30% split reads the same holdout share
+           "KNOB_EVIDENCE",
            # (#145) the Autopilot card shows, undoes and freezes the live exit knob steps (display and Pete's controls only)
            "KNOBS", "KNOB_BY", "_knob_ap_inforce", "_knob_braked_any",   # (#665) a reset that would loosen waits for any league brake
             "_knob_own_live", "_knob_save", "knob_loosens", "knob_say", "knob_state"]

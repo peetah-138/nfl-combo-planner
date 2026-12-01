@@ -51,10 +51,9 @@ with sync_playwright() as pw:
     br = pw.chromium.launch()
     for vw, vh, scheme, tag in ((390, 844, "dark", "phone"), (390, 844, "light", "phone-light"), (1440, 900, "dark", "desktop")):
         pg = br.new_page(viewport={"width": vw, "height": vh}, device_scale_factor=2, color_scheme=scheme)
-        pg.add_init_script(__import__("upwait").COUNT_FETCHES)
         errs = []; pg.on("pageerror", lambda e: errs.append(str(e)))
         pg.route("**/app/api/analytics", lambda r: r.fulfill(status=200, content_type="application/json", body=json.dumps(AN)))
-        pg.goto(B + "/app"); pg.wait_for_function("typeof window.load==='function'&&typeof S==='object'", timeout=30000)
+        __import__("upwait").open_app(pg, B, hold=False)   # boot loads over before Results opens
         pg.evaluate("go('results')"); wait(pg, "!!document.querySelector('.an .ant')", 40)
         pg.locator(".ant button", has_text="Selling").click()
         if not wait(pg, "!!document.querySelector('.an .knp .knh')", 10):
@@ -63,7 +62,7 @@ with sync_playwright() as pw:
         bb = hd.bounding_box()
         if hd.get_attribute("aria-expanded") != "false" or pg.locator(".an .knp .knr").count():
             P.append(tag + ": the knob card isn't folded by default")
-        if bb["height"] < 44: P.append(tag + ": the knob card's header is under 44pt: %r" % bb)
+        if bb["height"] < 43.9: P.append(tag + ": the knob card's header is under 44pt: %r" % bb)   # 43.9998 is sub-pixel layout rounding, not a short target
         if "never move" not in hd.inner_text(): P.append(tag + ": header has no counts: " + hd.inner_text())
         hd.click(); wait(pg, "document.querySelectorAll('.an .knp .kgh').length>=4", 5)
         # (#261) each group is its own fold, shut by default, with a count summary ("12 numbers · 2 learned")
@@ -71,7 +70,7 @@ with sync_playwright() as pw:
             P.append(tag + ": the groups should start shut")
         gh = pg.locator(".an .knp .kgh")
         if gh.count() < 4 or "numbers" not in gh.first.inner_text(): P.append(tag + ": group headers/counts missing: " + gh.first.inner_text())
-        if gh.first.bounding_box()["height"] < 44: P.append(tag + ": a group header is under 44pt")
+        if gh.first.bounding_box()["height"] < 43.9: P.append(tag + ": a group header is under 44pt")
         if "fh" not in (pg.locator(".an .knp .knh").get_attribute("class") or "").split() or pg.evaluate("getComputedStyle(document.querySelector('.an .knp .knh')).getPropertyValue('all')")=="unset":
             P.append(tag + ": the card header isn't on the shared fold class")
         pg.locator(".an .knp").screenshot(path=os.path.join(os.environ.get("SHOT_DIR", "."), "knobs_folded_%s.png" % tag))
