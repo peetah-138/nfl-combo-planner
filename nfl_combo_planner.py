@@ -3379,6 +3379,26 @@ def breakdown_html():
 CAL_BUCKETS = (("Under 5%", 0, 0.05), ("5–15%", 0.05, 0.15), ("15–30%", 0.15, 0.30), ("30% or more", 0.30, 1.01))
 
 
+EDGE_RES = {}   # ticker -> "yes"/"no": a settled market's result never changes, so edge_stats asks Kalshi for it only once
+
+
+def edge_results(tickers):
+    """fetch_results for the tickers, but a result Kalshi already gave is remembered (perf): every Results open used to
+    re-ask Kalshi about every cashed combo's picks (a chain of web calls, plus up to 80 one-by-one lookups for markets that
+    had moved to the archive). Only tickers with no result yet are asked again. Same answers as fetch_results; display only."""
+    want = [t for t in tickers if t]
+    need = [t for t in dict.fromkeys(want) if t not in EDGE_RES]
+    fresh = fetch_results(set(need)) if need else {}
+    for t, r in fresh.items():
+        if r in ("yes", "no"):
+            EDGE_RES[t] = r
+    if len(EDGE_RES) > 50000:
+        EDGE_RES.clear()
+    out = {t: EDGE_RES[t] for t in want if t in EDGE_RES}
+    out.update(fresh)           # whatever the fresh fetch said, exactly as fetch_results gave it
+    return out
+
+
 def edge_stats(acct, days=150):
     """The numbers that say whether this is profitable: your price vs the kickoff price, how often
     combos hit vs the chance the market gave them, returns by picks and sport, and what cash-outs
@@ -3389,7 +3409,7 @@ def edge_stats(acct, days=150):
     week_ago = (dt.date.today() - dt.timedelta(days=7)).isoformat()
     mine = [a for a in acct or [] if (a.get("week") or "9") >= since]
     cashed = [a for a in mine if a["status"] == "cashed"]
-    res = fetch_results({l["ticker"] for a in cashed for l in a["legs"] if l["ticker"]}) if cashed else {}
+    res = edge_results({l["ticker"] for a in cashed for l in a["legs"] if l["ticker"]}) if cashed else {}
 
     def games_say(a):
         rs = [res.get(l["ticker"]) if l.get("side", "yes") == "yes" else

@@ -57,7 +57,9 @@ function barSheet(b){if(!b)return;const xs=b.items||[];
    ${when2(h)?`<div class="m" style="font-size:12px;margin:2px 0 4px">${esc(when2(h))}</div>`:''}${hnRow(h)}</div>`).join('')||'<div class="m">The bet-by-bet detail for this one is older than the history kept here.</div>'}</div>
   <div class="row"><button class="btn acc" onclick="closeModal()">Done</button></div>`);}
 try{S.hf=Object.assign({sport:'all',res:'all',when:'all',sort:'new'},JSON.parse(localStorage.getItem('cw_hf')||'{}'))}catch(e){S.hf={sport:'all',res:'all',when:'all',sort:'new'}}
-function hset(k,v){hap();S.hf[k]=v;try{localStorage.setItem('cw_hf',JSON.stringify(S.hf))}catch(e){}renderResults();}
+const HROWS=40;   // (perf) History draws this many rows first; the totals above it still count every row
+function hmore(){hap();S.hmax=(S.hmax||HROWS)+HROWS*2;renderResults();}
+function hset(k,v){hap();S.hf[k]=v;S.hmax=0;try{localStorage.setItem('cw_hf',JSON.stringify(S.hf))}catch(e){}renderResults();}
 const RESN={won:'Rode it and won',cashed:'Cashed out early',lost:'Lost'};
 function historyBlock(all){const f=S.hf;const today=new Date();const iso=d=>d.toISOString().slice(0,10);
  const since=f.when==='7'?iso(new Date(Date.now()-7*864e5)):f.when==='30'?iso(new Date(Date.now()-30*864e5)):f.when==='month'?iso(new Date(today.getFullYear(),today.getMonth(),1)):'';
@@ -74,9 +76,9 @@ function historyBlock(all){const f=S.hf;const today=new Date();const iso=d=>d.to
    <div class="chips">${chip('when','all','All time')}${chip('when','7','Last 7 days')}${chip('when','30','Last 30 days')}${chip('when','month','This month')}
     <select class="hsort" onchange="hset('sort',this.value)">${[['new','Newest first'],['old','Oldest first'],['best','Biggest win'],['worst','Biggest loss']].map(([v,l])=>`<option value="${v}" ${f.sort===v?'selected':''}>${l}</option>`).join('')}</select></div></div>
   <div class="m" style="font-size:12.5px;margin:2px 2px 10px">${xs.length} combo${xs.length===1?'':'s'} · ${rmoney(staked)} paid · <b class="${rcls(pl)}">${srmoney(pl)}</b>${staked?` (${pl>=0?'+':'−'}${Math.abs(Math.round(pl/staked*100))}%)`:''}</div>
-  <div class="tbl">${xs.map(h=>`<div class="hrow2" role="button" tabindex="0" data-t="${esc(h.t)}" onclick="openClosed(this.dataset.t)"><div class="hd2"><span class="hs">${(h.sports||[]).map(s=>ICON[s]||'').join('')||'🎲'}</span><b>${dlab(h.day)}${faChip(h.t)}</b><span class="m">${(h.sports||[]).map(s=>SPN[s]||s.toUpperCase()).join(' + ')} · ${h.picks.length} pick${h.picks.length===1?'':'s'}</span><span class="verdict ${h.status}" style="margin-left:auto">${h.status==='won'?'RODE IT':h.status==='cashed'?'CASHED':'LOST'}</span></div>
+  <div class="tbl">${xs.slice(0,S.hmax||HROWS).map(h=>`<div class="hrow2" role="button" tabindex="0" data-t="${esc(h.t)}" onclick="openClosed(this.dataset.t)"><div class="hd2"><span class="hs">${(h.sports||[]).map(s=>ICON[s]||'').join('')||'🎲'}</span><b>${dlab(h.day)}${faChip(h.t)}</b><span class="m">${(h.sports||[]).map(s=>SPN[s]||s.toUpperCase()).join(' + ')} · ${h.picks.length} pick${h.picks.length===1?'':'s'}</span><span class="verdict ${h.status}" style="margin-left:auto">${h.status==='won'?'RODE IT':h.status==='cashed'?'CASHED':'LOST'}</span></div>
    <div class="legs">${h.picks.map(p=>`<span class="leg">${esc(short(p))}</span>`).join('')}</div>
-   ${hnRow(h)}</div>`).join('')||'<div class="empty" data-ic="🔍"><b>Nothing matches</b>Try fewer filters.</div>'}</div>`;}
+   ${hnRow(h)}</div>`).join('')||'<div class="empty" data-ic="🔍"><b>Nothing matches</b>Try fewer filters.</div>'}</div>${xs.length>(S.hmax||HROWS)?`<button class="btn ghost hmore" type="button" style="width:100%;justify-content:center;margin:10px 0" onclick="hmore()">Show more (${xs.length-(S.hmax||HROWS)} more)</button>`:''}`;}
 function proofCard(p){if(!p)return '';const row=(lab,c,fmt)=>c?`<div class="mini">${lab}<b>${fmt(c.mean)} <span class="m" style="font-weight:500">(${fmt(c.lo)} to ${fmt(c.hi)}, ${c.n})</span></b></div>`:`<div class="mini">${lab}<b class="m">not enough yet</b></div>`;
  const pc=x=>(x>=0?'+':'−')+Math.abs(x*100).toFixed(1)+'%';
  return `<div class="card" style="border-color:${p.tone==='good'?'color-mix(in srgb,var(--yes) 50%,transparent)':p.tone==='bad'?'color-mix(in srgb,var(--no) 50%,transparent)':'var(--line)'}"><h3>Is it working? <span>95% ranges</span></h3>
