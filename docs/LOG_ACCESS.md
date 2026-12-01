@@ -53,6 +53,7 @@ file itself is never sent, only query results.
 - cells are scrubbed like logs; a column named like a credential is masked whole; blobs are shown as `[blob N bytes]`
 - a bad question is a 400 with a short JSON reason (`{"ok":false,"error":...}`); other refusals keep an empty body
 - client: `tools/read_prod_logs.py --source db --tables | --table X --since ... | --sql "select ..."`
+- e.g. the declined-sales record (what holding paid vs each declined offer): `--table sell_decline --since <unix>` (record-only, #750)
 
 ## What the autopilot learned: `source=autopilot` (#758)
 

@@ -38,8 +38,11 @@ function faLessons(v,on,full){const L=v.lessons;if(!L)return '';
   ${recs?`<details class="m" style="font-size:12px"><summary>What each record says</summary><ul class="fab">${recs}</ul></details>`:''}
   ${L.cautious?`<div class="m" style="font-size:12px">The brake is cautious, so nothing loosens right now.</div>`:''}
   ${(L.holds||[]).length?`<div class="m" style="font-size:12px">Held after your undo: ${(L.holds).map(h=>esc(h.name)).join(', ')}.</div>`:''}
+  ${L.chal&&L.chal.line?`<div class="m fachal" style="font-size:12px">${esc(L.chal.line)}</div>`:''}
   ${L.timing&&L.timing.text?`<div class="m" style="font-size:12px">${esc(L.timing.text)}</div>`:''}
+  ${L.clv&&L.clv.text?`<div class="m" style="font-size:12px">${esc(L.clv.text)}${(L.clv.lines||[]).map(x=>`<br>${esc(x)}`).join('')}</div>`:''}
   ${faDrift(L.drift,full)}
+  ${faScore(L.scorecard)}
   ${full&&L.undo?`<div class="fabtns"><button class="btn" onclick="faUndo(this)">Undo last change</button> <span class="m" style="font-size:12px">${esc(L.undo)}</span></div>`:''}
   ${full?`<div class="fabtns"><button class="btn" onclick="faLessonsSet(this,${L.switch?'false':'true'})">${L.switch?'Turn Autopilot off':'Turn Autopilot on'}</button></div>`:''}`;}
 /* (#758) "What it learned this week": one plain line per setting (its value now, the last change with the dollars behind it, or
@@ -50,6 +53,11 @@ function faLearnedWeek(L,on){const P=L.progress;if(!P)return '';
  return `<details class="m falw" style="font-size:12px;margin:6px 0"><summary data-hsw="0" style="min-height:44px;display:flex;align-items:center;cursor:pointer"><b>What it learned this week</b></summary>
   ${rows?`<ul class="fab">${rows}</ul>`:'<div class="m" style="font-size:12px">Nothing to report yet.</div>'}
   <div class="m" style="font-size:12px;overflow-wrap:anywhere">${esc(ca.text||'')}${P.brake?` ${esc(P.brake)}`:''}</div></details>`;}
+/* Learner scorecard: did each autopilot step make money? Before/after dollars after fees, read-only; a clue, never proof. */
+function faScore(C){if(!C)return '';const its=C.items||[];
+ return `<details class="m fascore" style="font-size:12px;margin-top:8px"><summary><b>Did its steps make money?</b></summary>
+  ${C.err?`<div class="sbw sbx"><i>⚠️</i><span style="flex:1">${esc(C.err)}</span></div>`:`<div class="m" style="font-size:12px;margin:4px 0">${esc(C.summary||'')}</div>
+  <ul class="fab">${its.map(x=>`<li>${esc(x.text)}<br><span class="m">${esc(x.line)}</span></li>`).join('')}</ul>`}</details>`;}
 /* (#145) "Drift since start": every setting autopilot has moved, start -> now in one plain line, with a Back to start tap per setting
    and Reset all. A tap opens a confirm sheet (never confirm()); the server decides again and says why in words when it holds one back. */
 const FA_DG=[['spend','How much it bets'],['picky','How picky it is'],['sell','How smart sell sells']];

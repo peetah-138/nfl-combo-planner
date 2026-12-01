@@ -71,7 +71,10 @@ PROBE = """([html, stubs])=>{
 with sync_playwright() as pw:
     br = pw.chromium.launch(); pg = br.new_page(viewport={"width": 390, "height": 844})
     errs = []; pg.on("pageerror", lambda e: errs.append(str(e)))
-    pg.goto(B + "/app"); pg.wait_for_function("typeof S==='object'&&typeof ssActs==='function'", timeout=60000)
+    # opened SETTLED (boot loads over, page no longer refreshing itself): a poll landing later replaced S.live and the
+    # sheet the test had just built, so the Cash out / Hedge taps saw no buttons ("saw []")
+    __import__("upwait").open_app(pg, B, "live")
+    pg.wait_for_function("typeof ssActs==='function'", timeout=60000)
 
     def probe(label, expr, want):
         """want: list of [fn, first-arg] that must appear as a call from some onclick in the fragment."""
