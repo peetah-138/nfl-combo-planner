@@ -2453,6 +2453,70 @@ def log_read_failure(site, note, now=None):
         pass
 
 
+READ_RETRIES = 2               # (#760) extra tries per account read, for transient errors only
+READ_RETRY_BACKOFF = (0.4, 0.8)    # seconds before the 1st and 2nd extra try
+READ_RETRY_CAP = 2.0           # longest Retry-After we honour (seconds)
+READ_RETRY_BUDGET = 2.5        # most extra waiting in one whole account read (all four reads together), seconds
+_read_sleep = time.sleep       # tests replace this
+
+
+def transient_read_error(err):
+    """(#760) True only for errors worth one more try: Kalshi 429 or 5xx, a timeout, a dropped or reset connection.
+    Never an auth error (PermissionError, 401/403), another 4xx, or anything unrecognised."""
+    if isinstance(err, PermissionError):
+        return False
+    if isinstance(err, requests.HTTPError):
+        code = getattr(getattr(err, "response", None), "status_code", None)
+        return code == 429 or (isinstance(code, int) and code >= 500)
+    return isinstance(err, (requests.Timeout, requests.ConnectionError, ConnectionError, TimeoutError))
+
+
+def log_read_retry(step, err, attempt, now=None):
+    """(#760) Say once per 10 minutes per read and reason that a transient failure is being retried. Never raises;
+    only the read's name and the status or error type are written (no key, header or URL)."""
+    try:
+        code = getattr(getattr(err, "response", None), "status_code", None)
+        why = f"HTTP {code}" if code else type(err).__name__
+        now = time.time() if now is None else now
+        k = ("retry:" + str(step), why)
+        last = _READ_FAIL_TOLD.get(k)
+        if last is not None and 0 <= now - last < READ_FAIL_EVERY:
+            return
+        if len(_READ_FAIL_TOLD) > 200:
+            _READ_FAIL_TOLD.clear()
+        _READ_FAIL_TOLD[k] = now
+        print(f"account read retry ({step}, try {attempt + 1} of {READ_RETRIES + 1}): {why}", flush=True)
+    except Exception:
+        pass
+
+
+def read_with_retry(step, fn, budget):
+    """(#760) Run one read-only account read; on a transient error try again up to READ_RETRIES more times with a short
+    wait (Retry-After if Kalshi sent one, at most READ_RETRY_CAP). `budget` is a one-item list holding the seconds of
+    extra waiting left for the whole account read; when it runs out the last error is raised. A read that never
+    succeeds raises exactly as before: nothing is guessed, nothing is reused."""
+    attempt = 0
+    while True:
+        try:
+            return fn()
+        except Exception as err:
+            if attempt >= READ_RETRIES or not transient_read_error(err):
+                raise
+            wait = READ_RETRY_BACKOFF[min(attempt, len(READ_RETRY_BACKOFF) - 1)]
+            try:
+                ra = float(getattr(getattr(err, "response", None), "headers", {}).get("Retry-After"))
+                wait = max(wait, min(ra, READ_RETRY_CAP)) if ra >= 0 else wait
+            except (TypeError, ValueError, AttributeError):
+                pass
+            wait = min(wait, READ_RETRY_CAP)
+            if wait > budget[0]:
+                raise
+            budget[0] -= wait
+            log_read_retry(step, err, attempt)
+            _read_sleep(wait)
+            attempt += 1
+
+
 def fetch_account(max_age=60, every_league=False):
     """Your combo bets from Kalshi (cached for a minute), for the league on screen unless
     every_league. Returns (bets, balance, note)."""
@@ -2488,20 +2552,28 @@ def _fetch_account(fresh=False):
     try:
         with open(KEYFILE, encoding="utf-8") as f:
             key = load_private_key(f.read())
+        budget = [READ_RETRY_BUDGET]              # (#760) transient errors get a couple of quick retries, per read
         step = "fills"
-        fills = account_pages(key, key_id, "/portfolio/fills", "fills",
-                              {"min_ts": int((dt.datetime.now() - dt.timedelta(days=200)).timestamp())})
+        fills = read_with_retry(step, lambda: account_pages(
+            key, key_id, "/portfolio/fills", "fills",
+            {"min_ts": int((dt.datetime.now() - dt.timedelta(days=200)).timestamp())}), budget)
         step = "settlements"
-        settles = account_pages(key, key_id, "/portfolio/settlements", "settlements")
+        settles = read_with_retry(step, lambda: account_pages(key, key_id, "/portfolio/settlements", "settlements"), budget)
         step = "positions"
-        positions = all_positions(key, key_id, strict=True)     # a failed read is not cached as "no positions" (#451)
+        # a failed read is not cached as "no positions" (#451)
+        positions = read_with_retry(step, lambda: all_positions(key, key_id, strict=True), budget)
         ACCT_POS.update(at=time.time(), items=positions)
         step = "balance"
-        bal = account_get(key, key_id, "/portfolio/balance")
+        bal = read_with_retry(step, lambda: account_get(key, key_id, "/portfolio/balance"), budget)
         note_pots(bal)
     except (ValueError, PermissionError) as err:
         ACCT_FAIL["step"] = step                  # (#757) diagnostic only: which read failed, for the log
         return None, None, str(err)
+    except RuntimeError:
+        # (#760) the Mac hub can answer a read with an error (hub_kalshi raises RuntimeError): same failed read as any
+        # other, never a crash and never "$0". Fixed wording: the hub's own message is not passed on.
+        ACCT_FAIL["step"] = step
+        return None, None, "Couldn't reach your Kalshi account just now (the Mac reported an error). Showing what's saved."
     except (requests.RequestException, OSError) as err:
         ACCT_FAIL["step"] = step
         code = getattr(getattr(err, "response", None), "status_code", None)
