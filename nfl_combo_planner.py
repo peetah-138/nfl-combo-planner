@@ -25169,7 +25169,7 @@ def _full_auto_pass(paused=False, may_trade=True, now=None, log=print):
 # daily loss limit, the bankroll and the losing-streak brake are never touched. Inert unless full auto is ON; the
 # master switch is st["fa_lessons"] (only an explicit False turns it off). Buying stays in panel_exec.
 FAL = {"week": 7 * 86400, "look": 6 * 3600, "judge_max": 14 * 86400, "days": 60, "log": 30,
-       "borrow_max": 1.5, "stale": 28 * 86400,                # a borrowed bar adds at most this; eases back after this long unconfirmed
+       "borrow_max": 1.5, "borrow_lvl": 2, "borrow_k": 30, "stale": 28 * 86400,                # a borrowed bar adds at most this; eases back after this long unconfirmed
        "bar": {"lo": 0.0, "hi": 5.0, "step": 0.5},          # points over the league's combo cut-off
        "sbev": {"lo": 0, "hi": 4, "step": 1},                # SB_DIAL_BARS level: none .. +$0.10 expected on $5
        "game": {"lo": 0.10, "hi": 0.30, "step": 0.025},      # share of the full-auto bankroll one game may carry
@@ -25879,6 +25879,17 @@ def _fal_ds(rs, passes, a, b):
     return [(r["k"], (int(y) - int(x)) * (r["d"] or 0.0), r["s"]) for r, x, y in zip(rs, pa, pb)]
 
 
+def _fal_shrunk(own, others):
+    """Evidence for a league too thin to judge itself (tighten-only): its own bets at weight n/(n+k) and the other leagues'
+    at the rest, each bet's dollars and stake scaled by its weight (so a thin league's few bets barely count, and more of
+    them count more as they come in). With none of its own it is the group's evidence exactly as before."""
+    n = len(own)
+    w = n / (n + FAL["borrow_k"])
+    mix = [dict(r, d=(r["d"] or 0.0) * w, s=(r["s"] or 0.0) * w) for r in own] + \
+          [dict(r, d=(r["d"] or 0.0) * (1 - w), s=(r["s"] or 0.0) * (1 - w)) for r in others]
+    return sorted(mix, key=lambda r: r["k"])
+
+
 def _fal_judge(rec, key, rs, passes, a, b, last_at):
     """Kept name for #602's callers: the shared gate (ap_gate) does the work."""
     return ap_gate(rec, key, rs, passes, a, b, last_at)
@@ -26036,9 +26047,11 @@ def _fal_plan(st, now):
                 if _ap_frozen(L, key) or key == skip_key:
                     continue                                 # frozen by Pete: no new step (a pending revert is still judged)
                 held = _ap_held(L, key, now)
-                ers, borrow = rs, False
-                if rec == "bar" and len(rs) < spec["min_n"](rec):   # too thin for its own step: borrow the group's evidence
-                    ers = sorted((r for k2, v2 in by.items() if k2 != key for r in v2), key=lambda r: r["k"])
+                ers, borrow, ers_t = rs, False, None
+                if rec in ("bar", "sbev") and len(rs) < spec["min_n"](rec):   # too thin for its own step: borrow the group's evidence
+                    others = [r for k2, v2 in by.items() if k2 != key for r in v2]
+                    ers = sorted(others, key=lambda r: r["k"])   # (a bar's easing back keeps judging on this, exactly as before)
+                    ers_t = _fal_shrunk(rs, others)              # (a tightening judges on the shrunk mix of own and group)
                     borrow = True
                 for dirn, new in _fal_moves(rec, _fal_cur(vals, key), rs, passes):
                     if rec == "open" and new > _ap_open_base(st):
@@ -26049,11 +26062,11 @@ def _fal_plan(st, now):
                         continue                             # (#145) tighten fast, loosen slow
                     if rec == "share" and dirn == "looser" and not _share_clv_ok(rs):
                         continue                             # (#145 step 6) a share is only given back on readable, non-negative closing-line value
-                    if borrow and dirn == "looser" and (L.get("src") or {}).get(key) != "borrow":
+                    if borrow and dirn == "looser" and (rec != "bar" or (L.get("src") or {}).get(key) != "borrow"):
                         continue                             # only a bar this logic borrowed is eased back; an earned one is its own
-                    if borrow and dirn == "tighter" and new > FAL["borrow_max"] + 1e-9:
-                        continue                             # a borrowed bar never adds more than +1.5 in all
-                    ok, ev, lb = ap_gate(rec, key, ers, passes, _fal_cur(vals, key), new, since.get(key) or 0,
+                    if borrow and dirn == "tighter" and new > (FAL["borrow_max"] if rec == "bar" else FAL["borrow_lvl"]) + 1e-9:
+                        continue                             # a borrowed bar never adds more than +1.5 in all (a Smart Buy bar, 2 levels)
+                    ok, ev, lb = ap_gate(rec, key, ers_t if borrow and dirn == "tighter" else ers, passes, _fal_cur(vals, key), new, since.get(key) or 0,
                                          clv=None if borrow or dirn != "tighter" else _fal_clv_for(clv_rows, key))
                     stale = False
                     if not ok and borrow and dirn == "looser" and now - float(since.get(key) or 0) >= FAL["stale"]:
@@ -26189,7 +26202,7 @@ def _fal_apply(s, plan, now):
                                                           "hold": ev["hold"], "lb": a["lb"], "from": a["from"], "to": a["to"],
                                                           "borrow": bool(a.get("borrow"))})
             _fal_set(L, rec, key, a["to"])
-            if not a.get("borrow") or (L["src"].get(key) or "borrow") != "borrow":
+            if not a.get("borrow") or rec != "bar" or (L["src"].get(key) or "borrow") != "borrow":
                 L["src"][key] = "own"                        # earned from its own data (or tightened past a borrowed one)
             else:
                 L["src"][key] = "borrow"
