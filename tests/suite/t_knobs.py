@@ -144,7 +144,9 @@ LIVE_OK = ["knob_auto_slip", "knob_exit_prm", "knob_shadow", "knob_shadow_view",
            "KNOB_EVIDENCE",
            # (#145) the Autopilot card shows, undoes and freezes the live exit knob steps (display and Pete's controls only)
            "KNOBS", "KNOB_BY", "_knob_ap_inforce", "_knob_braked_any",   # (#665) a reset that would loosen waits for any league brake
-            "_knob_own_live", "_knob_save", "knob_loosens", "knob_say", "knob_state"]
+            "_knob_own_live", "_knob_save", "knob_loosens", "knob_say", "knob_state",
+           # Learning health (read-only monitor): reads when the stepper last ran and how often it should
+           "KNOB_TUNE_EVERY"]
 LIVE_OK = sorted(LIVE_OK)
 ok("outside the registry only analytics and, from PR3, smart sell's exit numbers (behind the switch) read it"
    + (f" {uses}" if uses != LIVE_OK else ""), uses == LIVE_OK)

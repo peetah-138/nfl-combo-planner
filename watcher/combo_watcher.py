@@ -2665,6 +2665,10 @@ def shadow_loop(odds, notifier=None, every=600):
             knob_tune_kick(odds, log)                     # the weekly stepper: own thread, never waited for (its clock can reach 8 min)
         except Exception as err:
             log("self-tuning test skipped:", type(err).__name__, err)
+        try:                                              # Learning health (read-only): one plain push per issue a day
+            odds.engine().learner_health_pass(notifier.add if notifier else None)
+        except Exception as err:
+            log("learning health skipped:", type(err).__name__, err)
         try:                                              # "cover the early games" paper test, over the NFL week
             # Runs OUTSIDE odds.lock on purpose: both bodies do batched Kalshi requests.get (via fetch_results and
             # cover_ticks' own calls, up to 15-20 s each) and the lock is the same one panel_loop holds to place a

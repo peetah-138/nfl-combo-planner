@@ -2439,6 +2439,7 @@ def log_read_failure(site, note, now=None):
             return
         import time
         now = time.time() if now is None else now
+        _lh_note_failure(now)                      # Learning health counts every report (not only the logged ones)
         text = " ".join(str(note)[:2000].split())[:200]
         k = (str(site), text)
         last = _READ_FAIL_TOLD.get(k)
@@ -2515,6 +2516,210 @@ def read_with_retry(step, fn, budget):
             log_read_retry(step, err, attempt)
             _read_sleep(wait)
             attempt += 1
+
+
+# ---- Learning health (read-only monitor). Says, in plain words, when something that is supposed to keep learning has gone
+# quiet: a tuner or recorder that has not written within its usual period, repeated failures reading the Kalshi account, or
+# no newly settled bets in days while bets exist. It only READS what the learners already save, writes its own tiny file
+# (combo_learnhealth.json: when each was last seen working and which issue was pushed on which day), and sends at most one push
+# per issue per day through the watcher's own notifier (so its 10 PM to 7 AM quiet hours and 30-minute digest apply).
+# NOTHING here is read by a buy, sell, size, cap or brake decision, and it moves no money.
+LH_FILE = os.path.join(HERE, "combo_learnhealth.json")   # git-ignored (combo_*.json); a few lines, pruned on every write
+LH = {"every": 600,            # the check runs at most every 10 minutes (the card re-reads at most every minute)
+      "bad_after": 36 * 3600,  # a run that reports failure this long (the tuner retries daily) counts as stuck
+      "fail_windows": 4,       # Kalshi reads failing in this many of the last 6 ten-minute windows = "repeatedly"
+      "stall_days": 4,         # settled bets: none in this many days while older bets exist
+      "told_keep": 3}          # days of "already pushed" kept
+_READ_FAIL_HITS = []           # when each failed account read was reported (log_read_failure); newest 200, in memory
+LH_CACHE = {"at": 0.0, "v": None, "pass": 0.0}
+
+
+def _lh_note_failure(now):
+    """Count one reported account-read failure for the Learning health row. Memory only, 200 entries; never raises."""
+    try:
+        _READ_FAIL_HITS.append(float(now))
+        del _READ_FAIL_HITS[:-200]
+    except Exception:
+        pass
+
+
+def _lh_table_max(sql, args=()):
+    """One number from a read-only query (None when the table is missing, empty or unreadable)."""
+    try:
+        if not STORE.get("db"):
+            return None
+        v = (store_rows(sql, args) or [{}])[0]
+        v = next(iter(v.values()), None) if v else None
+        return float(v) if v is not None else None
+    except Exception:
+        return None
+
+
+def _lh_knob(now):
+    if ROLE_BACKUP or not STORE.get("db"):
+        return None
+    run = knob_state().get("run")
+    run = run if isinstance(run, dict) else {}
+    at = run.get("at")
+    at = float(at) if isinstance(at, (int, float)) and not isinstance(at, bool) else None
+    if run.get("done") is False:
+        return {"ts": None, "bad": True, "note": "its last run ran out of time reading the settled bets (it tries again each day)"}
+    return {"ts": at}
+
+
+def _lh_lessons(now):
+    st = fa_state()
+    if not fal_on(st):
+        return None                                    # full auto off or Lessons off: nothing is expected to learn
+    L = st.get("lessons") if isinstance(st.get("lessons"), dict) else {}
+    ts = L.get("checked")
+    ts = float(ts) if isinstance(ts, (int, float)) and not isinstance(ts, bool) else None
+    stat = L.get("status") if isinstance(L.get("status"), dict) else {}
+    miss = [r for r in AP_REG if r not in stat] if ts else []
+    if miss:
+        return {"ts": ts, "bad": True, "note": f"{len(miss)} of its {len(AP_REG)} settings were not judged on the last look"}
+    return {"ts": ts}
+
+
+def _lh_table(sql):
+    return lambda now: {"ts": _lh_table_max(sql)} if STORE.get("db") else None
+
+
+LH_LEARNERS = (
+    # key, plain name, reader, how often it should write (seconds), how often in words, late after (x the period),
+    # quiet for good after (seconds; None = always flag)
+    ("exit_tuner", "The exit tuner (smart sell's weekly self-tuning)", _lh_knob, lambda: KNOB_TUNE_EVERY, "weekly", 1.5, None),
+    ("lessons", "Autopilot's lessons (the settings full auto adjusts)", _lh_lessons, lambda: FAL["look"], "every few hours", 6, None),
+    ("paper_book", "The Smart Buy paper book", _lh_table("select max(ts) from sb_paper"), 86400, "daily", 3, 21 * 86400),
+    ("timing_log", "The buy-timing log", _lh_table("select max(coalesce(upd, ts)) from timing_log"),
+     86400, "daily while bets are open", 4, 21 * 86400),
+    ("league_shadow", "The per-league shadow numbers", _lh_table("select max(ts) from league_shadow"), 86400, "daily", 3, 21 * 86400),
+    ("exit_shadow", "The exit recorder", _lh_table("select max(ts) from exit_shadow"),
+     86400, "daily while bets are open", 4, 21 * 86400),
+)
+
+
+def _lh_day(ts):
+    return dt.datetime.fromtimestamp(ts, PACIFIC).strftime("%b %-d")
+
+
+def learner_health_scan(now=None, state=None):
+    """Every issue found right now: ([{'key', 'text'}], the updated memory of when each learner was last seen working).
+    Pure reads (the caller saves the memory). Never raises: a learner it cannot read is not flagged."""
+    now = time.time() if now is None else now
+    st = state if isinstance(state, dict) else {}
+    seen, bad = st.setdefault("seen", {}), st.setdefault("bad", {})
+    issues = []
+    for key, name, reader, period, every, grace, dormant in LH_LEARNERS:
+        try:
+            period = period() if callable(period) else period
+            got = reader(now)
+            if not got:
+                seen.pop(key, None)
+                bad.pop(key, None)
+                continue
+            ts = got.get("ts")
+            if ts and ts <= now + 3600:
+                seen[key] = max(float(seen.get(key) or 0), float(ts))
+            elif not seen.get(key):
+                seen[key] = now                        # first look: it has until its usual period to show itself
+            last = float(seen[key])
+            if got.get("bad"):
+                bad.setdefault(key, now)
+                if now - float(bad[key]) >= LH["bad_after"]:
+                    issues.append({"key": key, "text": f"{name} is stuck: {got.get('note') or 'its last run failed'}; "
+                                                       f"it last finished {_lh_day(last)}."})
+                    continue
+            else:
+                bad.pop(key, None)
+            age = now - last
+            if age > period * grace and (dormant is None or age <= dormant):
+                issues.append({"key": key, "text": f"{name} has not written anything since {_lh_day(last)}; it normally does so {every}."})
+        except Exception:
+            continue
+    try:                                               # (b) the Kalshi account read keeps failing
+        windows = {int((now - t) // 600) for t in _READ_FAIL_HITS if 0 <= now - t < 3600}
+        if len(windows) >= LH["fail_windows"]:
+            issues.append({"key": "kalshi_read", "text": "Reading your Kalshi account has failed repeatedly in the last hour, "
+                           "so anything that needs your balance or positions waits. Details are in the watcher log."})
+    except Exception:
+        pass
+    try:                                               # (c) bets exist but none has settled for days
+        if STORE.get("db"):
+            n = int(_lh_table_max("select count(*) from bets where first_seen > ? and first_seen < ?",
+                                  (now - 30 * 86400, now - LH["stall_days"] * 86400)) or 0)
+            last = max(_lh_table_max("select max(settled) from bets") or 0, _lh_table_max("select max(closed) from ledger") or 0)
+            if n >= 2 and last < now - LH["stall_days"] * 86400:
+                when = f"since {_lh_day(last)}" if last else "yet"
+                issues.append({"key": "no_settled", "text": f"No new settled bets have come in {when} even though bets are open, "
+                               "so the learners have nothing new to learn from."})
+    except Exception:
+        pass
+    return issues, st
+
+
+def learner_health_state():
+    d = load_json(LH_FILE, {})
+    d = d if isinstance(d, dict) else {}
+    for k in ("seen", "bad", "told"):
+        if not isinstance(d.get(k), dict):
+            d[k] = {}
+    return d
+
+
+def learner_health_view(now=None, max_age=60):
+    """The Learning health row of the full-auto card: {'ok': bool, 'line': one plain sentence, 'issues': [text], 'n'}.
+    Re-checked at most every `max_age` seconds. Reads only (the watcher's pass saves); never raises."""
+    now = time.time() if now is None else now
+    try:
+        c = LH_CACHE
+        if c["v"] is not None and 0 <= now - c["at"] < max_age:
+            return c["v"]
+        issues, _ = learner_health_scan(now, learner_health_state())
+        texts = [i["text"] for i in issues]
+        v = {"ok": not texts, "n": len(texts), "issues": texts[:5],
+             "line": "Everything that learns is writing on schedule." if not texts else
+                     texts[0] + (f" (and {len(texts) - 1} more)" if len(texts) > 1 else "")}
+        c.update(at=now, v=v)
+        return v
+    except Exception:
+        return {"ok": True, "n": 0, "issues": [], "line": "Learning health could not be read just now."}
+
+
+def learner_health_pass(send, now=None):
+    """The watcher's call (outside odds.lock): re-check, remember, and push each issue at most once a day, never between
+    10 PM and 7 AM. `send` is the watcher's own notifier. Returns how many were sent. Never raises; touches no money."""
+    try:
+        now = time.time() if now is None else now
+        if ROLE_BACKUP or not STORE.get("db") or send is None or 0 <= now - LH_CACHE["pass"] < LH["every"]:
+            return 0
+        LH_CACHE["pass"] = now
+        d = learner_health_state()
+        issues, d = learner_health_scan(now, d)
+        LH_CACHE.update(at=0.0, v=None)
+        local = dt.datetime.fromtimestamp(now, PACIFIC)
+        today, quiet = local.strftime("%Y-%m-%d"), (local.hour >= 22 or local.hour < 7)
+        told = d["told"]
+        for k in [k for k, v in told.items() if v < (local - dt.timedelta(days=LH["told_keep"])).strftime("%Y-%m-%d")]:
+            told.pop(k, None)
+        names = {x[0] for x in LH_LEARNERS}
+        d["seen"] = {k: v for k, v in d["seen"].items() if k in names}
+        d["bad"] = {k: v for k, v in d["bad"].items() if k in names}
+        due = [] if quiet else [i for i in issues if told.get(i["key"]) != today]
+        for i in due:
+            told[i["key"]] = today
+        d["told"] = dict(sorted(told.items())[-50:])
+        save_json(LH_FILE, d)                          # saved BEFORE sending, then read back: a save that fails sends nothing
+        if due and (load_json(LH_FILE, {}).get("told") or {}) != json.loads(json.dumps(d["told"])):
+            return 0
+        n = 0
+        for i in due:
+            if send("Learning health: " + i["text"], "info"):
+                n += 1
+        return n
+    except Exception as err:
+        console_note(f"learning health: {type(err).__name__}: {err}")
+        return 0
 
 
 def fetch_account(max_age=60, every_league=False):
@@ -24903,6 +25108,7 @@ def full_auto_view(paused=False, may_trade=True):
         lessons = fal_view(st)
         if st["on"] and lessons["active"] and lessons["err"]:
             v["blockers"].append(lessons["err"])
+        v["learning"] = learner_health_view()            # read-only "Learning health" row; decides nothing
         v.update({"lessons": lessons, "limits": {k: st[k] for k in FA_LIMITS}, "history": (st.get("history") or [])[-3:],
                   "paper": st.get("paper"), "on_at": st.get("on_at"), "ok": True})
         try:
