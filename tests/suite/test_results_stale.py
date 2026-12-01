@@ -1,0 +1,101 @@
+# CHECK: group=page secs=40
+"""Results tab review fixes (perf PR): an older Results copy is never shown as if it were fresh (the page says how old it is and
+keeps saying so until a fresh answer lands); a tap that is still running when a Results read lands does not let the 20 s
+no-re-ask skip hide it (the stamp is also set when the tap ends); and the Mac's background Results rebuild stands aside while
+a tap is waiting for the account lock."""
+import sys, os, time, threading, json
+exec(open("test_webapp_pw.py").read().split('sys.argv = ["combo_watcher.py", "--webapp"]')[0])
+sys.argv = ["combo_watcher.py", "--webapp"]
+import importlib.util
+spec = importlib.util.spec_from_file_location("W", "wtest/combo_watcher.py")
+W = importlib.util.module_from_spec(spec); spec.loader.exec_module(W)
+real_load = W.load_engine
+def load():
+    A = real_load()
+    A.fetch_account = lambda max_age=60, every_league=False: ([], 211.03, "test")
+    A.fetch_results = lambda t: {}
+    A.resting_sells = lambda: {}
+    A.fetch_markets = lambda *a, **k: []          # the Live page's own read: no network, no traceback
+    return A
+W.load_engine = load
+threading.Thread(target=W.webapp_main, daemon=True).start(); __import__("upwait").wait_up()
+B = "http://127.0.0.1:" + os.environ.get("CW_WEBAPP_PORT", "8766")
+from playwright.sync_api import sync_playwright
+problems = []
+def bad(m): problems.append(m); print("PROBLEM:", m)
+
+# 3. the warm loop's decision: never while a tap waits, otherwise as before
+R = {"asked": 1000.0, "at": 1000.0, "bgen": 1, "gen": 1}
+if not W.res_warm_due(1030.0, R, 0): bad("an old copy that was asked about lately should be rebuilt")
+if W.res_warm_due(1030.0, R, 1): bad("the Results rebuild must stand aside while a tap is waiting")
+if W.res_warm_due(1010.0, R, 0): bad("a fresh copy should not be rebuilt")
+if not W.res_warm_due(1010.0, dict(R, bgen=0), 0): bad("a tap or settings change (new generation) should rebuild")
+if W.res_warm_due(1010.0, dict(R, bgen=0), 2): bad("a changed copy still waits for the waiting tap")
+if W.res_warm_due(3000.0, R, 0): bad("nobody asked for 15 minutes: no rebuild")
+src = open("wtest/combo_watcher.py").read()
+if "res_warm_due(time.time(), RES, ACT.waiting)" not in src: bad("res_warm_loop must pass ACT.waiting to res_warm_due")
+
+RES = {"pl": -45, "roi": -.7627, "settled": 3, "won": 1, "cashed": 0, "best": 9, "history": [], "weeks": [], "board": {"n": 0}}
+with sync_playwright() as pw:
+    br = pw.chromium.launch()
+    ctx = br.new_context(viewport={"width": 390, "height": 844}, has_touch=True)
+    pg = ctx.new_page(); errs = []; pg.on("pageerror", lambda e: errs.append(str(e)))
+    pg.goto(B + "/app"); time.sleep(2.5)
+
+    # 1. an older copy says so, and keeps saying so until a fresh one arrives
+    mode = {"stale": True}
+    def answer(route):
+        body = dict(RES, stale=True, age=12) if mode["stale"] else dict(RES)
+        route.fulfill(status=200, content_type="application/json", body=json.dumps(body))
+    pg.route("**/app/api/results", answer)
+    pg.evaluate("S.res=null;S.resAt=0;S.an=S.pr=null;S.anAt=S.prAt=0;S.stale={};S.lerr={};S.resTries=0;localStorage.clear();S.view='live';go('results')")
+    try:
+        pg.wait_for_function("!!document.querySelector('#stalenote')", timeout=10000)
+        txt = pg.inner_text("#stalenote")
+        if "seconds" not in txt and "minute" not in txt: bad(f"the stale note should say how old the answer is: {txt}")
+        if "12" not in txt and "13" not in txt: bad(f"the stale note should carry the age (about 12 s): {txt}")
+    except Exception:
+        bad("an older Results copy was shown with no note saying so")
+    pg.evaluate("render()")
+    if not pg.evaluate("!!document.querySelector('#stalenote')"): bad("a redraw dropped the stale note while the copy is still old")
+    mode["stale"] = False
+    pg.evaluate("S.resTries=0;load('results')")
+    try:
+        pg.wait_for_function("!document.querySelector('#stalenote')&&S.res&&!S.res.stale", timeout=10000)
+    except Exception:
+        bad("the stale note stayed after a fresh answer arrived")
+    pg.unroute("**/app/api/results")
+
+    # 2. a tap still running when a Results read lands: coming back to Results must ask again
+    n = {"res": 0}
+    held = {"r": None}
+    def count(route):
+        n["res"] += 1
+        route.fulfill(status=200, content_type="application/json", body=json.dumps(RES))
+    pg.route("**/app/api/results", count)
+    pg.route("**/app/api/act", lambda r: held.__setitem__("r", r))
+    pg.evaluate("S.res=null;S.resAt=0;S.an=S.pr=null;S.anAt=S.prAt=0;S.stale={};S.lerr={};S.view='live';go('results')")
+    pg.wait_for_function("S.res&&S.resAt>0", timeout=10000)
+    pg.evaluate("(()=>{window.__tap=api('/app/api/act',{a:'keep',t:'x'}).catch(()=>0);})()")      # the tap starts (stamp set) and stays in flight
+    t0 = time.time()
+    while held["r"] is None and time.time() - t0 < 5: pg.wait_for_timeout(50)
+    pg.wait_for_timeout(300)
+    pg.evaluate("S.resAt=Date.now()")                                                   # a Results read lands while the tap runs: newer than the start stamp
+    pg.wait_for_timeout(200)
+    held["r"].fulfill(status=200, content_type="application/json", body=json.dumps({"ok": True}))
+    pg.evaluate("window.__tap")                                                         # now it resolves: wait for the tap to finish
+    pg.wait_for_timeout(300)
+    pg.evaluate("go('live')"); pg.wait_for_timeout(200)
+    before = n["res"]
+    pg.evaluate("go('results')")
+    pg.wait_for_timeout(1500)
+    if n["res"] <= before: bad("Results was not asked again after a tap that was still running when the last read landed")
+    # and a quiet return still skips (the speed-up stays)
+    pg.evaluate("go('live')"); pg.wait_for_timeout(200)
+    before = n["res"]
+    pg.evaluate("go('results')"); pg.wait_for_timeout(1000)
+    if n["res"] != before: bad("a quiet return to Results within 20 s should not re-ask")
+    if errs: bad(f"page errors: {errs[:3]}")
+    br.close()
+if problems: print("PROBLEMS:", problems); sys.exit(1)
+print("PASS results stale, tap stamp and warm yield")
