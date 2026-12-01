@@ -27979,7 +27979,8 @@ def _market_results(tickers):
 
 def sell_decline_settle(now=None):
     """Record-only: once a declined bet's market has settled, writes what holding paid (`held_payout`) and
-    `delta` = held_payout - the declined offer (above 0: declining was right). Public Kalshi read, at most 200 markets a
+    `delta` = held_payout - the declined offer (above 0: declining was right). A win with no recorded contracts
+    (`pays` missing) is left unscored: held_payout and delta stay null. Public Kalshi read, at most 200 markets a
     pass; nothing is bought or sold and nothing that trades reads the result. Never raises."""
     try:
         if not STORE.get("db") or not _decl_table():
@@ -28000,9 +28001,15 @@ def sell_decline_settle(now=None):
                 store_x("update sell_decline set outcome='void', done=? where id=?", (now, r["id"]))
             else:
                 won = got == (r["side"] or "yes")
-                held = round((r["pays"] or 0) * (r["frac"] or 1.0), 2) if won else 0.0
+                if won and r["pays"] is None:
+                    # a win whose record never carried the contracts (the loss-cut clock retry skips): what holding
+                    # paid is unknown, so it stays unscored (held_payout and delta null), never "paid 0"
+                    held = delta = None
+                else:
+                    held = round((r["pays"] or 0) * (r["frac"] or 1.0), 2) if won else 0.0
+                    delta = round(held - (r["offer"] or 0), 2)
                 store_x("update sell_decline set outcome=?, held_payout=?, delta=?, done=? where id=?",
-                        ("won" if won else "lost", held, round(held - (r["offer"] or 0), 2), now, r["id"]))
+                        ("won" if won else "lost", held, delta, now, r["id"]))
             n += 1
         if n:
             ANALYTICS["at"] = 0
@@ -28018,19 +28025,21 @@ DECL_WORDS = {"below_cost": "the offer was under what you paid", "below_line": "
 def sell_declined_summary():
     """Plain numbers for the Smart Sell card. Only REAL declines (the offer was seen and judged not worth taking) that
     have finished are scored; pauses are only counted. Read-only, never raises."""
-    out = {"real": 0, "paused": 0, "settled": 0, "right": 0, "offered": 0.0, "held": 0.0, "net": 0.0,
+    out = {"real": 0, "paused": 0, "settled": 0, "unscored": 0, "right": 0, "offered": 0.0, "held": 0.0, "net": 0.0,
            "leagues": [], "reasons": [], "words": ""}
     try:
         if not STORE.get("db") or not _decl_table():
             out["words"] = sell_declined_words(out)
             return out
-        q = ("select {k} k, count(*) n, sum(case when outcome in ('won','lost') then 1 else 0 end) s, "
+        q = ("select {k} k, count(*) n, sum(case when outcome in ('won','lost') and delta is not null then 1 else 0 end) s, "
+             "sum(case when outcome in ('won','lost') and delta is null then 1 else 0 end) u, "
              "sum(case when outcome in ('won','lost') and delta > 0 then 1 else 0 end) r, "
-             "sum(case when outcome in ('won','lost') then offer else 0 end) o, "
-             "sum(case when outcome in ('won','lost') then held_payout else 0 end) h from sell_decline where real = 1 group by {k}")
+             "sum(case when outcome in ('won','lost') and delta is not null then offer else 0 end) o, "
+             "sum(case when outcome in ('won','lost') and delta is not null then held_payout else 0 end) h "
+             "from sell_decline where real = 1 group by {k}")
         for key, dst in (("league", "leagues"), ("tag", "reasons")):
             for r in store_rows(q.format(k=key)):
-                row = {"name": r["k"], "n": r["n"], "settled": r["s"] or 0, "right": r["r"] or 0,
+                row = {"name": r["k"], "n": r["n"], "settled": r["s"] or 0, "unscored": r["u"] or 0, "right": r["r"] or 0,
                        "offered": round(r["o"] or 0, 2), "held": round(r["h"] or 0, 2),
                        "net": round((r["h"] or 0) - (r["o"] or 0), 2)}
                 if key == "tag":
@@ -28039,6 +28048,7 @@ def sell_declined_summary():
                 if key == "league":
                     out["real"] += row["n"]
                     out["settled"] += row["settled"]
+                    out["unscored"] += row["unscored"]
                     out["right"] += row["right"]
                     out["offered"] += row["offered"]
                     out["held"] += row["held"]
@@ -28058,11 +28068,15 @@ def sell_declined_words(s):
     if not s.get("real"):
         return "Smart Sell has not turned down an offer worth counting yet."
     if not s.get("settled"):
+        if s.get("unscored"):
+            return (f"Smart Sell turned down {s['real']} offer{'s' if s['real'] != 1 else ''}; {s['unscored']} finished "
+                    f"but could not be scored (what holding paid was not recorded).")
         return f"Smart Sell turned down {s['real']} offer{'s' if s['real'] != 1 else ''}; none of those games are over yet."
     gain = s["net"] >= 0
     return (f"Of {s['real']} offers Smart Sell turned down, {s['settled']} are over. Holding paid ${s['held']:.2f} where "
             f"selling would have paid ${s['offered']:.2f}, so waiting {'gained' if gain else 'lost'} ${abs(s['net']):.2f} "
-            f"(waiting was right {s['right']} of {s['settled']} times).")
+            f"(waiting was right {s['right']} of {s['settled']} times)"
+            + (f"; {s['unscored']} more finished but could not be scored." if s.get("unscored") else "."))
 
 
 def sell_declined_view():

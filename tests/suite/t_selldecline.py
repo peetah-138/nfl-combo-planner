@@ -176,3 +176,28 @@ ok("an unsettled market waits", E.sell_decline_settle(now=time.time() + 3000) ==
 before = E.store_rows("select count(*) n from sell_log")[0]["n"]
 ok("settling never touches the sales log", E.store_rows("select count(*) n from sell_log")[0]["n"] == before)
 ok("no words when nothing is counted", "not turned down" in E.sell_declined_words({"real": 0}))
+
+# 14. a win with no recorded contracts (the loss-cut clock retry skips carry no pays/frac) is unscored, not "waiting lost"
+E.SELL_DECLINED = os.path.join(E.HERE, "nopays.json")
+E.SELLDEC.update(seen={}, buf=[], flush_gap=0)
+E.store_x("delete from sell_decline")
+NW, NL, GW = (f"KXNBAGAME-26NOV19{x}-{x}" for x in ("NPW", "NPL", "GOOD"))
+E.sell_declined_note({"ticker": NW, "offer": 4.0, "why": "loss-cut clock retry: the offer is under the smart-sell line"})
+E.sell_declined_note({"ticker": NL, "offer": 4.0, "why": "loss-cut clock retry: the offer is under the smart-sell line"})
+E.sell_declined_note({"ticker": GW, "offer": 4.0, "pays": 10, "frac": 1.0, "why": "below what you paid"})
+E._market_results = lambda ts: {NW: "yes", NL: "no", GW: "yes"}
+ok("settled all three", E.sell_decline_settle(now=time.time() + 1000) == 3)
+rows = {r["ticker"]: r for r in E.store_rows("select * from sell_decline")}
+ok("no-pays win: outcome won, held and delta null", rows[NW]["outcome"] == "won" and rows[NW]["held_payout"] is None
+   and rows[NW]["delta"] is None, rows[NW])
+ok("no-pays loss is still scored (holding paid 0)", rows[NL]["outcome"] == "lost" and rows[NL]["held_payout"] == 0.0
+   and rows[NL]["delta"] == -4.0, rows[NL])
+ok("normal win still scored", rows[GW]["delta"] == 6.0 and rows[GW]["held_payout"] == 10.0, rows[GW])
+sm = E.sell_declined_summary()
+ok("unscored win left out of net and counts", sm["real"] == 3 and sm["settled"] == 2 and sm["unscored"] == 1
+   and sm["right"] == 1 and sm["offered"] == 8.0 and sm["held"] == 10.0 and sm["net"] == 2.0, sm)
+ok("per league and per reason skip it too", sum(r["settled"] for r in sm["leagues"]) == 2
+   and sum(r["unscored"] for r in sm["leagues"]) == 1
+   and next(r for r in sm["reasons"] if r["name"] == "below_line")["net"] == -4.0, sm["reasons"])
+ok("words mention the unscored one", "1 more finished but could not be scored" in sm["words"], sm["words"])
+ok("only-unscored sentence", "could not be scored" in E.sell_declined_words({"real": 1, "settled": 0, "unscored": 1}))
