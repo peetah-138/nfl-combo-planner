@@ -46,6 +46,8 @@ combo plus the hedge really netted with what selling the combo at the whole cash
   hedges, or anything unreadable means **no raise** (fail closed).
 - A hedge whose combo or hedge bet has not settled, has no ledger row or `hedge_seen` row, or whose numbers are odd is not
   scored and is counted as skipped, never guessed.
+- `combo_hedges.json` keeps no placement time, so each hedge is compared with the BEST cash-out offer ever recorded for its
+  combo (never a later, lower one). That can only make the sale look better, so a raise is never made easier by the join.
 - It only stops raises. It never lowers your own cap, and the brake still gives back any raise. The $150 ceiling, $10 step,
   30 decisions and the strict evidence bar are unchanged.
 - Shown in Results analytics as `hedge_honest` (`hedge_honest_view`: finished hedges, skipped, hedge net, sale net,
@@ -65,3 +67,6 @@ estimate would make, the $150 ceiling), `t_sellbar.py`, `t_selldecline.py`, `t_k
 
 ROADMAP: remove "sale bar live" and "hedge cap raise judged on real results"; add "feed the sale bar's skipped sales into its
 loosening once the declined-sales log carries outcomes (#750-#752)".
+
+At fold: CLAUDE.md hard rule 2 currently says the hedge-cap raise is watch-only (`HEDGE_RAISE_LIVE = False`) and the sale bar
+is record-only. Both flip to live, with Pete's opt-in relayed by the coordinator; fold that text the same way.

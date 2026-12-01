@@ -31055,7 +31055,12 @@ def hedge_honest_rows(now=None):
         have = store_rows("select name from sqlite_master where type='table' and name='hedge_seen'")
         seen = {}
         for r in (store_rows("select * from hedge_seen order by ts") if have else []):
-            seen[r["ticker"]] = r
+            try:                                           # no placement time is kept, so use the BEST cash-out offer ever
+                w = float(r["whole"])                      # recorded: the sale is never understated, so a raise is never easier
+            except (TypeError, ValueError):
+                continue
+            if r["ticker"] not in seen or w > float(seen[r["ticker"]]["whole"]):
+                seen[r["ticker"]] = r
         for combo, hv in (load_json(HEDGES, {}) or {}).items():
             try:
                 if not isinstance(hv, dict) or hv.get("check") or not (hv.get("n") or 0) > 0 or not hv.get("ticker"):

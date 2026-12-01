@@ -152,6 +152,14 @@ ok("9 honest rows use real net dollars (fees and the hedge's cost in)", len(rows
 v = E.hedge_honest_view()
 ok("9b an honest loss blocks a raise", v["blocks_raise"] is True and v["diff"] < 0, v)
 
+# no placement time is kept, so the BEST cash-out offer recorded is used: a later, lower offer can never make a hedge look better
+c0 = next(iter(ho))
+E.store_x("insert into hedge_seen(ts, ticker, league, whole, locked, hcost, cost, cap, prefer, ok) values(?,?,?,?,?,?,?,?,?,?)",
+          (now - 50, c0, "nba", 1.0, 5.0, 3.0, 10.0, 100.0, 1, 1))
+rows, skipped = E.hedge_honest_rows()
+r0 = [r for r in rows if abs(r["sale"] - 2.0) < 1e-6]
+ok("9c a later lower offer does not shrink the sale (best offer kept)", len(r0) == 10, [r["sale"] for r in rows])
+
 # an unfinished hedge or a combo with no ledger row is skipped and counted, never guessed
 led("KXMVECOMBO-OPEN", 10.0, 0.0, status="open")
 put_hedges(dict(ho, **{"KXMVECOMBO-OPEN": {"n": 2.0, "ticker": "KXNBAGAME-26NOV19LALBOS-OPENH"}, "KXMVECOMBO-NOPE": {"n": 2.0, "ticker": "X"},
