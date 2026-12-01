@@ -27095,7 +27095,7 @@ def _ap_score_line(n0, d0, n1, d1, what):
     head = f"Before: {n0} bets, {_ap_money(d0)} after fees. After: {n1} bets, {_ap_money(d1)}. "
     if abs(diff) < 0.005:
         return head + "About the same per bet."
-    return (head + f"Per bet that is {_ap_money(abs(a1 - a0))} {'better' if diff > 0 else 'worse'}, about {_ap_money(abs(diff))} "
+    return (head + f"Per bet that is ${abs(a1 - a0):,.2f} {'better' if diff > 0 else 'worse'}, about ${abs(diff):,.2f} "
             f"{'ahead' if diff > 0 else 'behind'} over the bets since. Other things changed too, so this is a clue, not proof.")
 
 
@@ -27105,9 +27105,8 @@ def ap_scorecard(st, now=None):
     before and after it. Never raises; unreadable bets = err in words and no items."""
     now = time.time() if now is None else now
     hit = _AP_SCORE_CACHE
-    if hit["val"] is not None and now - hit["at"] < AP_SCORE_TTL and hit["key"] == id(st):
-        return hit["val"]
     out = {"items": [], "summary": "", "err": None}
+    key = None
     try:
         L = st.get("lessons") if isinstance(st.get("lessons"), dict) else {}
         steps = [(float(e["at"]), str(e.get("text") or ""))
@@ -27115,7 +27114,10 @@ def ap_scorecard(st, now=None):
                  and isinstance(e.get("at"), (int, float)) and not isinstance(e.get("at"), bool)]
         steps += [(float(x["at"]), x["text"]) for x in ap_knob_entries(knob_state())
                   if not x["h"].get("brake") and isinstance(x.get("at"), (int, float))]
-        steps = sorted(set(steps))
+        steps = sorted(set(steps))[-(AP_SCORE_MAX + 1):]     # the newest shown, plus one older neighbour for the window edge
+        key = tuple(steps)
+        if hit["val"] is not None and now - hit["at"] < AP_SCORE_TTL and hit["key"] == key:
+            return hit["val"]
         if not steps:
             out["summary"] = "No autopilot steps to score yet."
         else:
@@ -27143,7 +27145,7 @@ def ap_scorecard(st, now=None):
                                      f"{len(meas) - better} did not. A clue, not proof." if meas else "None has enough bets yet to compare."))
     except Exception:
         out = {"items": [], "summary": "", "err": "Couldn't score the autopilot's steps just now."}
-    hit.update(at=now, key=id(st), val=out)
+    hit.update(at=now, key=key, val=out)
     return out
 
 
@@ -30877,7 +30879,7 @@ def knob_tune(now=None, force=False, budget=KNOB_BUDGET):
         if budget == KNOB_BUDGET:                     # only the clock grows: every bar, gate and threshold is untouched
             budget = knob_budget_for(lvl)
         else:
-            lvl = 0                                   # an explicit budget (a test, a forced run) is never escalated
+            lvl = knob_level({"lvl": prev.get("lvl"), "done": True})   # an explicit budget (a test, a forced run) is never escalated; it keeps the saved level
         try:
             rows = _knob_rows(now, t0 + budget)
         except KnobOutOfTime:
@@ -31366,13 +31368,23 @@ def knob_brake_pass(now=None, force=False):
         return []
 
 
-def knob_pass(now=None):
+def knob_tune_run(now=None):
+    """The weekly stepper alone, for the watcher's own background thread (a run can now take minutes, so it must never sit on
+    the shadow loop's thread). Returns the lines to log. Never raises."""
+    try:
+        return [f"self-tuning {m}" for m in knob_tune(now)]
+    except Exception as err:
+        print("knob tune:", type(err).__name__, err)
+        return []
+
+
+def knob_pass(now=None, tune=True):
     """The watcher's call (outside odds.lock): the brake (every 30 min), then the stepper (weekly). Returns
-    (lines to log, messages to push). Never raises."""
+    (lines to log, messages to push). Never raises. `tune=False` leaves the stepper to `knob_tune_run` on its own thread."""
     try:
         pushes = knob_brake_pass(now)
         feed_resolve(now)                             # close score-age episodes that have waited long enough
-        steps = knob_tune(now)
+        steps = knob_tune(now) if tune else []
         steps = list(steps) + sell_bar_tick(now)      # record-only: logs what it would change, never sells
         result = ([f"brake: {m}" for m in pushes] + [f"self-tuning {m}" for m in steps], pushes)
     except Exception as err:

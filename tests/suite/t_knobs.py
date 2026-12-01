@@ -163,7 +163,9 @@ wsrc_ = open("wtest/combo_watcher.py", encoding="utf-8").read() if os.path.exist
 if wsrc_ is not None:
     code_ = "\n".join(l.split("#")[0] for l in wsrc_.split("\n"))          # code only, not comments
     wu = sorted({m.group(0) for m in re.finditer(r"\b(KNOBS|KNOB_[A-Z_]+|_?knob_\w+|knob(?=\())", code_)})
-    ok("the watcher only runs the shadow pass (knob_pass)" + (f" {wu}" if wu != ["knob_pass"] else ""), wu == ["knob_pass"])
+    _ALLOWED = ["KNOB_TUNE_THREAD", "knob_pass", "knob_tune_kick", "knob_tune_run"]     # shadow pass + the stepper's own thread; nothing that decides
+    ok("the watcher only runs the shadow pass (knob_pass) and the stepper's own thread" + (f" {wu}" if wu != _ALLOWED else ""),
+       wu == _ALLOWED)
 
 # ---- 5. knob_view mirrors the live resolvers league by league
 TICK = {"nba": "KXNBAGAME-26NOV19LALBOS-LAL", "nhl": "KXNHLGAME-26NOV19PHIBOS-PHI", "epl": "KXEPLGAME-26NOV22ARSCHE-ARS",

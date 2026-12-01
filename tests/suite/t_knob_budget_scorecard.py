@@ -102,3 +102,69 @@ for fn in ast.walk(tree):
 ok("no function but the card view reads the scorecard (no decision path does)", users == set())
 body = ast.get_source_segment(src, next(n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == "ap_scorecard"))
 ok("it writes no state file and no table", not re.search(r"save_json|_fa_update|_knob_save|store_x\(|open\(|_fal_save|fa_set", body))
+
+# ---- review follow-ups: the level really climbs through the stepper, the cache keys on the steps, the sentence reads right
+S2 = {}
+E.knob_state = lambda: S2
+
+
+def _cut(now_, deadline):
+    raise E.KnobOutOfTime()
+
+
+def _save(fn):
+    return fn(S2)
+
+
+E._knob_rows = _cut
+E._knob_save = _save
+E.ap_knob_ctl = lambda now_: {}
+E._knob_cautious = lambda: False
+seen = []
+for i in range(5):
+    E.KNOB_RUN["tune_next"] = 0.0
+    S2.pop("_next", None)
+    E.knob_tune(NOW + i * 2 * DAY)
+    seen.append((S2.get("run") or {}).get("lvl"))
+ok("the saved run level runs the base clock first, then climbs 1, 2, 3 and holds (through knob_tune itself)", seen == [0, 1, 2, 3, 3])
+ok("a cut run is saved as not done", S2["run"].get("done") is False)
+S2["run"] = {"done": True, "lvl": 2}
+E.KNOB_RUN["tune_next"] = 0.0
+E.knob_tune(NOW + 20 * DAY, force=True, budget=0.0)
+ok("a forced run with its own budget keeps the saved level, never climbs", S2["run"].get("lvl") == 2)
+E.knob_state = lambda: {}
+E.ap_knob_entries = lambda kst: []
+calls = []
+
+
+def _rows(st_, now, days):
+    calls.append(1)
+    return rows(before + after)
+
+
+E._ap_real_rows = _rows
+E._AP_SCORE_CACHE.update(at=0.0, key=None, val=None)
+E.ap_scorecard({"lessons": {"log": list(step)}}, NOW)
+E.ap_scorecard({"lessons": {"log": list(step)}}, NOW + 5)
+ok("an equal state in a new dict is a cache hit (the bets are read once)", len(calls) == 1)
+many = [{"kind": "step", "at": NOW - (40 - i) * DAY, "text": f"s{i}"} for i in range(30)]
+E._AP_SCORE_CACHE.update(at=0.0, key=None, val=None)
+v = E.ap_scorecard({"lessons": {"log": many}}, NOW)
+ok("only the newest steps are scored", len(v["items"]) == E.AP_SCORE_MAX and v["items"][0]["text"] == "s29")
+line = E._ap_score_line(4, -4.0, 4, 8.0, "x")
+ok("the sentence reads in plain dollars", "$3.00 better" in line and "$12.00 ahead" in line)
+
+# ---- the stepper can run on its own thread: knob_pass(tune=False) leaves it out, knob_tune_run is it alone
+ran = []
+E.knob_tune = lambda *a, **k: ran.append(1) or ["step said"]
+E.knob_brake_pass = lambda now_=None: []
+E.feed_resolve = lambda now_=None: None
+E.sell_bar_tick = lambda now_=None: []
+E.league_shadow_run = lambda now_=None: None
+lines, _p = E.knob_pass(NOW, tune=False)
+ok("knob_pass(tune=False) does not run the stepper", ran == [] and lines == [])
+lines, _p = E.knob_pass(NOW)
+ok("knob_pass() still runs it inline for any other caller", ran == [1] and lines == ["self-tuning step said"])
+ok("knob_tune_run is the stepper alone", E.knob_tune_run(NOW) == ["self-tuning step said"] and ran == [1, 1])
+E.knob_tune = lambda *a, **k: 1 / 0
+ok("knob_tune_run never raises", E.knob_tune_run(NOW) == [])
