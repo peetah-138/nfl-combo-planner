@@ -27697,6 +27697,95 @@ def fal_learned_notes(L, kst, rows, allrows, now):
         return [None] * len(rows), None
 
 
+def fal_progress(st, now=None):
+    """(#758) What autopilot has learned, setting by setting, for the full-auto card and the read-only log source. Display only:
+    reads the saved state and the gate's own per-setting bet counts (the display cache `_fal_note_load`), writes nothing, never
+    raises. {"rows": [{key, name, now, last, x, y, text}], "caution": {level, pct, text}, "brake": text or None}.
+    x of y = the bets the gate has for that setting out of the bets it needs before it may change it (the same min_n it uses;
+    for bet size and the cap share the saved 30-day count and bar)."""
+    try:
+        now = time.time() if now is None else now
+        L = st.get("lessons") if isinstance(st.get("lessons"), dict) else {}
+        vals, err = _fal_vals(st)
+        stat = L.get("status") if isinstance(L.get("status"), dict) else {}
+        counts, keys = {}, set()
+        for rec in AP_REG:
+            if rec in FAL_RISKY:
+                x = stat.get(rec) if isinstance(stat.get(rec), dict) else {}
+                k = _fal_key(rec)
+                counts[k] = (x.get("n"), x.get("min", AP_REG[rec]["min_n"](rec)))
+                keys.add(k)
+                continue
+            got = _fal_note_load(rec, now)
+            if not isinstance(got, dict):
+                continue
+            for k, rs in got.items():
+                counts[k] = (len(rs), AP_REG[rec]["min_n"](rec))
+                keys.add(k)
+        last = {}
+        for e in (L.get("log") if isinstance(L.get("log"), list) else []):
+            if isinstance(e, dict) and e.get("kind") in ("step", "revert", "undo") and isinstance(e.get("key"), str) \
+                    and isinstance(e.get("at"), (int, float)) and e["at"] >= last.get(e["key"], {}).get("at", 0):
+                last[e["key"]] = e
+        keys |= set(last)
+        rows = []
+        for k in sorted(keys):
+            try:
+                rec, _lg = _fal_split(k)
+                name = _fal_name(k)
+                cur = _fal_val_text(rec, _fal_cur(vals, k)) if vals and not err else None
+                x, y = counts.get(k, (None, AP_REG[rec]["min_n"](rec)))
+                e = last.get(k)
+                lc = None
+                if e:
+                    lc = {"at": e["at"], "text": e.get("text"), "note": _fal_entry_note(e, now) if e.get("kind") == "step" else None}
+                row = {"key": k, "name": name, "now": cur, "last": lc, "x": x, "y": y}
+                head = f"{name[:1].upper()}{name[1:]}" + (f": now {cur}." if cur else ":")
+                if lc:
+                    row["text"] = f"{head} Last change: {lc['text']}." + (f" {lc['note']}" if lc["note"] else "")
+                elif isinstance(x, (int, float)) and isinstance(y, (int, float)):
+                    row["text"] = (f"{head} No change yet: {int(x)} of {int(y)} bets needed." if x < y
+                                   else f"{head} No change yet: it has the {int(x)} bets it needs and sees no clear lesson.")
+                else:
+                    row["text"] = f"{head} No change yet: not checked yet."
+                rows.append(row)
+            except Exception:
+                continue
+        c = st.get("caution") if isinstance(st.get("caution"), dict) else {}
+        lv = c.get("level") if isinstance(c.get("level"), (int, float)) and not isinstance(c.get("level"), bool) else 0
+        pct = round(FA_LADDER[min(int(lv), len(FA_LADDER) - 1)]["size"] * 100) if lv else 100
+        caution = {"level": lv, "pct": pct,
+                   "text": ("Confidence is normal." if not lv else
+                            f"Cautious: bets are at {pct}% of their normal size, and nothing loosens."
+                            + (f" {c['why']}" if c.get("why") else ""))}
+        b = st.get("brake") if isinstance(st.get("brake"), dict) else None
+        return {"rows": rows, "caution": caution, "brake": (b.get("why") or "Paused by a brake.") if b and b.get("kind") else None}
+    except Exception as err:
+        console_note("autopilot progress: " + repr(err))
+        return {"rows": [], "caution": {"level": 0, "pct": None, "text": ""}, "brake": None}
+
+
+def fal_report(st, now=None):
+    """(#758) The autopilot's change log, per-setting progress and brake state as plain text for the read-only log source
+    (watcher /api/logs?source=autopilot). Only words and numbers built here: never a raw state file, key or id. Never raises."""
+    now = time.time() if now is None else now
+    try:
+        L = st.get("lessons") if isinstance(st.get("lessons"), dict) else {}
+        prog = fal_progress(st, now)
+        kst = knob_state()
+        log = [{"at": e["at"], "kind": str(e.get("kind") or ""), "text": str(e.get("text") or "")}
+               for e in (L.get("log") if isinstance(L.get("log"), list) else [])
+               if isinstance(e, dict) and isinstance(e.get("at"), (int, float))][-40:]
+        knobs = [{"at": x["at"], "kind": "sell step", "text": str(x["text"])} for x in ap_knob_entries(kst)][-20:]
+        return {"now": round(now), "switch": st.get("fa_lessons") is not False, "active": fal_on(st),
+                "week": fal_learned_notes(L, kst, [], [], now)[1],
+                "caution": prog["caution"], "brake": prog["brake"], "progress": [r["text"] for r in prog["rows"]],
+                "log": sorted(log + knobs, key=lambda r: r["at"])[-50:]}
+    except Exception as err:
+        console_note("autopilot report: " + repr(err))
+        return {"now": round(now), "error": "unreadable"}
+
+
 # ---- Learner scorecard (display only): "did the autopilot's own steps make money". For each past step, the real dollars full auto's
 # own bets made after fees (panel_pl, as _ap_real_rows reads them) in the stretch BEFORE it and the stretch AFTER it, bucketed by
 # when each bet was bought. It is a before/after comparison, never proof (the games, the leagues and the other steps change too),
@@ -27838,7 +27927,7 @@ def fal_view(st):
         return {"switch": st.get("fa_lessons") is not False, "active": fal_on(st), "learned": learned, "log": log,
                 "log_notes": notes, "week": week, "week_quiet": bool(week) and week.startswith("This week I made no changes"), "undo": undo, "frozen": frozen, "holds": holds, "cautious": ap_brake_cautious(st), "drift": ap_drift_view(st), "scorecard": ap_scorecard(st),
                 "timing": (L.get("timing") if isinstance(L.get("timing"), dict) else None), "chal": ap_chal_view(),
-                "clv": (L.get("clv") if isinstance(L.get("clv"), dict) else None),
+                "clv": (L.get("clv") if isinstance(L.get("clv"), dict) else None), "progress": fal_progress(st),
                 "recs": recs, "not_wired": [{"name": n, "why": w} for n, w in FAL_NOT_WIRED], "err": err}
     except Exception as err:
         console_note("autopilot: " + repr(err))          # the detail stays in the server log, not on the card
