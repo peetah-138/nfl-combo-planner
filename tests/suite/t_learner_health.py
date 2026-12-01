@@ -187,5 +187,5 @@ def _boom(*a, **k): raise RuntimeError("boom")
 E.learner_health_scan = _boom
 v = E.learner_health_view(NOW, max_age=0)
 E.learner_health_scan = _real_scan
-ok("a failed health check is not a green OK (neutral, says it could not be read)", v["ok"] is not True and v.get("unread") is True and "could not be read" in v["line"], v)
+ok("a failed health check is not a green OK (neutral, says it could not be read)", v["ok"] is not True and v.get("unread") is True and "could not be read" in v["line"])
 E.LH_CACHE.update(at=0.0, v=None)
