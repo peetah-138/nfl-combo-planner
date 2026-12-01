@@ -30,7 +30,7 @@ function lessonPlan(seen,log,notes,week){const L=(Array.isArray(log)?log:[]).fil
  if(!fresh.length)return {seed:keep,fresh,text:''};
  const f=fresh[0],more=fresh.length>1?' (+'+(fresh.length-1)+' more)':'';
  const full='Full auto learned something: '+f.t+(f.n?' — '+f.n:'')+more;
- return {seed:keep,fresh,text:full.length>260?full.slice(0,259).trimEnd()+'…':full};}
+ return {seed:keep,fresh,text:(cp=>cp.length>260?cp.slice(0,259).join('').trimEnd()+'…':full)(Array.from(full))};}
 /* should this hero figure count up now? once per key per page load, only on a fresh paint, never for a still figure */
 function countPlan(o){o=o||{};if(!COUNT_KEYS.test(String(o.key||'')))return false;
  if(o.counted||o.hadPrev||o.still||o.reduce||o.hidden||!o.fresh)return false;

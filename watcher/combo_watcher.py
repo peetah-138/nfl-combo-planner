@@ -3916,7 +3916,7 @@ def webapp_main():
             if v2 is not None and c["money"] == m and c["bgen"] == c["gen"]:
                 return v2
             if v2 is not None and time.time() - c["at"] < RES_STALE_MAX:
-                return dict(v2, stale=True, age=int(time.time() - c["at"]))
+                return dict(v2, stale=True, age=int(time.time() - c["at"]), moved=c["money"] != m)   # moved: a sale/fill/settlement since this copy, so its money is out of date and the page says so at once
         return {"error": "Results are still being worked out. Try again in a moment." + (f" ({c['err']})" if c["err"] else ""), "building": True}
 
     def res_warm_loop():

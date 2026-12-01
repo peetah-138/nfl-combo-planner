@@ -16,7 +16,8 @@ const apiRaw=(p,b,o)=>{const get=b===undefined,ac=get&&typeof AbortController!==
   .finally(()=>{clearTimeout(tm);if(set)set.delete(ac);});};
 /* Every POST in flight is counted (update.js never reloads under one), and a money result holds a reload for 15 s so its message can be read. */
 const VER_HOLD_ACTS=['buy','go','hedgego','singlebuy','pot_move','panel_approve','panel_add','panel_cancel','panel_restart'];
-const api=(p,b,o)=>{if(b===undefined)return apiRaw(p,undefined,o);S.actAt=Date.now();S.inflight=(S.inflight||0)+1;return apiRaw(p,b).finally(()=>{S.actAt=Date.now();S.inflight=Math.max(0,(S.inflight||1)-1);if(b&&VER_HOLD_ACTS.includes(b.a))S.verHold=Date.now()+15000;});};
+const BGPOST=/^\/app\/(push|mac)/;   // Settings' own background posts are not taps on Results
+const api=(p,b,o)=>{if(b===undefined)return apiRaw(p,undefined,o);const bg=BGPOST.test(p);if(!bg)S.actAt=Date.now();S.inflight=(S.inflight||0)+1;return apiRaw(p,b).finally(()=>{if(!bg)S.actAt=Date.now();S.inflight=Math.max(0,(S.inflight||1)-1);if(b&&VER_HOLD_ACTS.includes(b.a))S.verHold=Date.now()+15000;});};
 /* Kalshi's refusals, shown honestly (issue #134). When Kalshi turns an order down for the account or the region, the page says
    so in Kalshi's own words, in full (a sheet you can read and copy), and a calm banner stays up while the Mac waits before trying
    again. It is Kalshi's rule, not a bug in the app: the page only reports it and never offers a way around it. `S.rs` is the
@@ -220,15 +221,16 @@ function staleNote(){try{const old=document.getElementById('stalenote');if(old)o
  const rr=S.view==='results'&&S.res&&S.res.stale,age=rr?(S.res.age||0)+(Date.now()-(S.resAt||Date.now()))/1000:0,rs=rr?Math.max(1,Math.round(age)):0;
  const gaveUp=!!(rr&&(S.resTries||0)>=4);   // the quiet retries ran out: stop promising, offer a tap
  const acted=!!(rr&&(S.actAt||0)>(S.resAt||0)-(S.res.age||0)*1000);   // a tap landed after this copy was made: it is out of date for a reason
- const show=on&&(!rr||age>=STALE_OLD_S||acted||gaveUp);
- if(!show){if(S.staleShown){S.staleShown=false;if(!matchMedia('(prefers-reduced-motion: reduce)').matches){const g=document.createElement('div');g.id='stalenote';g.className='m stalenote out';g.setAttribute('aria-hidden','true');g.innerHTML='<div><div>&nbsp;</div></div>';g.addEventListener('animationend',()=>g.remove());m.insertBefore(g,m.firstChild);setTimeout(()=>g.remove(),600);}}return;}
- const d=document.createElement('div');d.id='stalenote';d.className='m stalenote'+(S.staleShown?' still':'');
- if(!S.staleShown)d.setAttribute('role','status');   // announced once when it first appears, not on every redraw
- S.staleShown=true;
+ const moved=!!(rr&&S.res.moved);   // the server says money moved since this copy: its balance and profit are out of date
+ const show=on&&(!rr||age>=STALE_OLD_S||acted||gaveUp||moved);
+ if(!show){const was=S.staleShown===S.view;S.staleShown=null;if(was){if(!matchMedia('(prefers-reduced-motion: reduce)').matches){const g=document.createElement('div');g.id='stalenote';g.className='m stalenote out';g.setAttribute('aria-hidden','true');g.innerHTML='<div><div>&nbsp;</div></div>';g.addEventListener('animationend',()=>g.remove());m.insertBefore(g,m.firstChild);setTimeout(()=>g.remove(),600);}}return;}
+ const d=document.createElement('div');d.id='stalenote';d.className='m stalenote'+(S.staleShown===S.view?' still':'');
+ if(S.staleShown!==S.view)d.setAttribute('role','status');   // announced once when it first appears, not on every redraw
+ S.staleShown=S.view;   // which screen the note is on: another screen's first note is announced, and a fade-out never lands on a different screen
  const inner=document.createElement('div'),t=document.createElement('div');inner.appendChild(t);d.appendChild(inner);
  if(gaveUp){t.textContent='Couldn\u2019t refresh just now \u2014 tap to try again.';d.classList.add('tap');d.tabIndex=0;d.setAttribute('role','button');
   const go2=()=>{S.resTries=0;t.textContent='Trying again\u2026';load('results').catch(()=>{});};d.onclick=go2;d.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();go2();}};}
- else t.textContent=rs?'Showing results from '+(rs<90?rs+(rs===1?' second':' seconds'):Math.round(rs/60)+' minutes')+' ago. A fresh answer is on its way.':'Showing the last update. It could not refresh just now, and it will try again.';
+ else t.textContent=rs?'Showing results from '+(rs<90?rs+(rs===1?' second':' seconds'):Math.max(1,Math.floor(rs/60))+(rs<120?' minute':' minutes'))+' ago. A fresh answer is on its way.':'Showing the last update. It could not refresh just now, and it will try again.';
  m.insertBefore(d,m.firstChild);}catch(e){}}S.nums=S.nums||{};S.sigs=S.sigs||{};S.entered=true;   // the first real paint of the page staggers in too
 const rndm=x=>Math.sign(x)*Math.round(Math.abs(x));   // rounds on magnitude, so -0.5 and +0.5 match
 function fmtNum(v,f){return f==='pct'?pct(v):f==='int'?String(Math.round(v)):f==='cint'?Math.round(v).toLocaleString('en-US'):f==='cent'?Math.round(v*100)+'¢':f==='chg'?(r=>(r>0?'+':r<0?'−':'')+Math.abs(r)+'%')(rndm(v*100)):f==='chgd'?(r=>(r>0?'+':r<0?'−':'')+'$'+(Math.abs(r)/100).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2}))(rndm(v*100)):f==='absm'?money(Math.abs(v)):f==='sm'?smoney(v):f==='spct'?(v>=0?'+':'−')+Math.abs(Math.round(v*100))+'%':money(v);}

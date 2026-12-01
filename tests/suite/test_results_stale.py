@@ -36,6 +36,7 @@ if not W.res_warm_due(1010.0, dict(R, bgen=0), 0): bad("a tap or settings change
 if W.res_warm_due(1010.0, dict(R, bgen=0), 2): bad("a changed copy still waits for the waiting tap")
 if W.res_warm_due(3000.0, R, 0): bad("nobody asked for 15 minutes: no rebuild")
 src = open("wtest/combo_watcher.py").read()
+if "moved=c[\"money\"] != m" not in src: bad("api_results must mark a stale answer moved when the money stamp changed")
 if "res_warm_due(time.time(), RES, ACT.waiting)" not in src: bad("res_warm_loop must pass ACT.waiting to res_warm_due")
 
 RES = {"pl": -45, "roi": -.7627, "settled": 3, "won": 1, "cashed": 0, "best": 9, "history": [], "weeks": [], "board": {"n": 0}}
@@ -57,7 +58,7 @@ with sync_playwright() as pw:
         pg.wait_for_function("!!document.querySelector('#stalenote')", timeout=10000)
         txt = pg.inner_text("#stalenote")
         if "seconds" not in txt and "minute" not in txt: bad(f"the stale note should say how old the answer is: {txt}")
-        if "90" not in txt and "91" not in txt and "2 minutes" not in txt: bad(f"the stale note should carry the age (about 90 s): {txt}")
+        if "90" not in txt and "91" not in txt and "1 minute" not in txt: bad(f"the stale note should carry the age (about 90 s): {txt}")
         if "1 seconds" in txt: bad(f"pluralise: {txt}")
     except Exception:
         bad("a genuinely old Results copy was shown with no note saying so")
@@ -102,7 +103,33 @@ with sync_playwright() as pw:
     pg.evaluate("S.actAt=Date.now()+50;S.res.age=0;S.resAt=Date.now();render()")
     t1 = pg.evaluate("(document.querySelector('#stalenote')||{}).textContent||''")
     if "1 seconds" in t1: bad(f"pluralise: {t1}")
-    mode["stale"] = False
+    # 1c. money moved (a sale/fill/settlement): even a young copy says so at once, with no tap needed
+    mode.update(stale=True, age=8)
+    moved = {"on": True}
+    def answer2(route):
+        route.fulfill(status=200, content_type="application/json", body=json.dumps(dict(RES, stale=True, age=8, moved=moved["on"])))
+    pg.unroute("**/app/api/results"); pg.route("**/app/api/results", answer2)
+    pg.evaluate(reset)
+    try:
+        pg.wait_for_function("!!document.querySelector('#stalenote')", timeout=10000)
+    except Exception:
+        bad("a young copy marked moved (money changed since) showed no note")
+    # 1d. leaving Results while its note shows: Live gets no empty placeholder; Live's own first stale note is announced
+    pg.evaluate("go('live')")
+    pg.wait_for_timeout(150)
+    if pg.evaluate("document.querySelectorAll('#main #stalenote').length") and not pg.evaluate("S.stale&&S.stale.live"):
+        bad("switching to Live while the Results note showed inserted a note-sized placeholder on Live")
+    pg.evaluate("S.stale={live:Date.now()};render()")
+    if pg.evaluate("(document.querySelector('#stalenote')||{getAttribute:()=>null}).getAttribute('role')") != "status":
+        bad("Live's first stale note should be role=status (announced once)")
+    # 90 s reads '1 minute', not '2 minutes'
+    pg.route("**/app/api/results", lambda r: r.fulfill(status=200, content_type="application/json", body=json.dumps(dict(RES, stale=True, age=90))))
+    pg.evaluate(reset)
+    try:
+        pg.wait_for_function("!!document.querySelector('#stalenote')", timeout=10000)
+        if "1 minute" not in pg.inner_text("#stalenote") or "2 minutes" in pg.inner_text("#stalenote"): bad("90 s should read 1 minute")
+    except Exception:
+        bad("the 90 s note never showed")
     pg.unroute("**/app/api/results")
 
     # 2. a tap still running when a Results read lands: coming back to Results must ask again
@@ -134,6 +161,7 @@ with sync_playwright() as pw:
     before = n["res"]
     pg.evaluate("go('results')"); pg.wait_for_timeout(1000)
     if n["res"] != before: bad("a quiet return to Results within 20 s should not re-ask")
+    errs = [e for e in errs if "ViewTransition" not in e]   # a browser note when two screen switches come back to back, harmless
     if errs: bad(f"page errors: {errs[:3]}")
     br.close()
 if problems: print("PROBLEMS:", problems); sys.exit(1)
