@@ -31016,6 +31016,25 @@ def _knob_brake_sig(d, g):
     return "|" + json.dumps(b.get(g), sort_keys=True, default=str)
 
 
+def _knob_put_blocked(g, e, ctl, cautious, now):
+    """True when Pete's controls changed while the stepper judged: this group took a live 'stepped' knob that is now
+    stopped (switch off or frozen), held after an Undo, or loosens while the brake is cautious. Same spirit as the Undo and
+    brake signatures, but freeze / switch / cautious live in the full-auto file, which those signatures never see."""
+    for r in (e.get("last") or []):
+        if isinstance(r, dict) and r.get("status") == "stepped":
+            n_ = r.get("knob")
+            if ap_knob_stopped(ctl, n_) or ap_knob_held(ctl, g, n_, now) or (cautious and knob_loosens(n_, r.get("from"), r.get("to"))):
+                return True
+    return False
+
+
+def _knob_put_blocked_safe(g, e, ctl, cautious, now):
+    try:
+        return _knob_put_blocked(g, e, ctl, cautious, now)
+    except Exception:
+        return True                                   # fail closed
+
+
 def ap_knob_name(key):
     """Plain name of a knob freeze/hold key ('knobs', 'knob:smart_floor', 'knob:nba:smart_floor'), else None."""
     if key == "knobs":
@@ -31274,8 +31293,14 @@ def knob_tune(now=None, force=False, budget=KNOB_BUDGET):
                                 r.get("hold_n"), r["say"][:600], r.get("n"), r.get("staked"), json.dumps(r["from"]), ver))
 
         def put(d):
+            try:                                      # Pete's controls again, fresh: a freeze, Autopilot off or the cautious brake
+                ctl_now, caut_now, ctl_bad = ap_knob_ctl(now), _knob_cautious(), False   # may have landed mid-run
+            except Exception:
+                ctl_now, caut_now, ctl_bad = None, True, True     # fail closed: unreadable controls save nothing
             for g_, e_ in groups.items():             # an Undo while this run was judging changed the group: never write over it
                 if _knob_grp_sig(d["groups"].get(g_)) + _knob_brake_sig(d, g_) != sigs.get(g_):   # an Undo or the brake got there first
+                    skipped.append(g_)
+                elif ctl_bad or _knob_put_blocked_safe(g_, e_, ctl_now, caut_now, now):   # a control stopped its live step
                     skipped.append(g_)
                 else:
                     d["groups"][g_] = e_

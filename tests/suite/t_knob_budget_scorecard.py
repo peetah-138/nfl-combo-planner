@@ -25,6 +25,109 @@ ok("only the clock changes: the evidence constants are untouched",
    re.search(r"^KNOB_BUDGET = 60\.0", src, re.M) and re.search(r"^KNOB_HOLD_MIN = 3\b", src, re.M) is not None)
 ok("an explicit budget is never escalated (the test hook and forced runs)", "an explicit budget (a test, a forced run) is never escalated" in src)
 
+# ---- the stepper's save re-reads Pete's controls. A freeze, Autopilot off and the cautious brake live in the full-auto file, not the
+# knob file, so the Undo / brake signature never sees them: a live step whose knob is stopped / held / loosening-while-cautious by save time is dropped
+import json
+E.CFG["loss_cut_default"] = False
+E.SMART_FILE = os.path.join(E.HERE, "smart.json"); E.SMART_CACHE["at"] = 0
+E.SB_DIAL_FILE = os.path.join(E.HERE, "sb.json"); E.SB_GATE["dial"] = None
+E.DISCOUNT_FILE = os.path.join(E.HERE, "disc.json"); E.MAIN_SAVED = os.path.join(E.HERE, "main.json")
+E.KNOBS_FILE = os.path.join(E.HERE, "knobs.json")
+E.CFG["knobs_live"] = True
+E.save_json(E.MAIN_SAVED, {"knobs_live": True})
+E.KNOB_SWITCH["on"] = None
+_bets = [({"id": i, "stake": 5.0, "kick": NOW - 50 * DAY + i * DAY * 0.75, "pl": -5.0, "kind": "single",
+           "legs": [{"ticker": "KXNBAGAME-X%d-LAL" % i}]}, [], []) for i in range(60)]
+_ROWS = {"replay": {"nba": _bets, "all": _bets}, "sl": {"nba": _bets[:55]}, "sb": {}}
+E._knob_rows = lambda now, deadline=None: _ROWS
+E._ap_fa_tickers = lambda now: set()
+NBA_T = "KXNBAGAME-X1-LAL"
+_MODE = {"m": "up"}
+_FLIP = {"fn": None, "done": False}
+
+
+def _judge(jd, rs, cur_, name, to, cache=None, **kw):
+    if _FLIP["fn"] and not _FLIP["done"]:
+        _FLIP["done"] = True
+        _FLIP["fn"]()                                 # Pete's control changes while the run is judging
+    base = [((x[0] if isinstance(x, tuple) else x).get("kick"), 0.0, 5.0) for x in rs]
+    if name == "smart_floor" and ((_MODE["m"] == "up" and to == 1.8) or (_MODE["m"] == "down" and to == 1.6)):
+        return [(k, (0.9 if i % 4 == 0 else 0.0), s) for i, (k, _, s) in enumerate(base)]
+    return base
+
+
+E.knob_judge = _judge
+
+
+def _run(flip, mode="up", fa=None):
+    """One forced weekly run on a fresh record; flip() fires inside the first judge call: after the controls were read, before the save."""
+    for f in (E.KNOBS_FILE, E._fa_path()):
+        try:
+            os.remove(f)
+        except OSError:
+            pass
+    if fa:
+        E._fa_update(lambda s_: s_.update(fa))
+    json.dump({"nba": {"n": 45, "floor": 1.7, "lam": 1.0, "loss": None}, "_at": NOW}, open(E.SMART_FILE, "w"))
+    E.SMART_CACHE["at"] = 0
+    E.KNOB_STATE_CACHE["d"] = None
+    E.KNOB_RUN["tune_next"] = 0.0
+    _MODE["m"] = mode
+    _FLIP.update(fn=flip, done=False)
+    said_ = E.knob_tune(NOW, force=True)
+    _FLIP.update(fn=None)
+    E.KNOB_STATE_CACHE["d"] = None
+    st_ = E.knob_state()
+    return (st_.get("groups") or {}).get("nba") or {}, said_, st_
+
+
+g0, _, st0 = _run(None)
+ok("baseline: with nothing changing mid-run the live step saves (floor 1.7 to 1.8)", (g0.get("lv") or {}) == {"smart_floor": 1.8}
+   and st0["run"]["done"] is True)
+g1, said1, st1 = _run(lambda: E.ap_freeze("knob:smart_floor", True))
+ok("a freeze that lands mid-run: nothing is saved for that group", "smart_floor" not in (g1.get("lv") or {}) and not g1.get("hist")
+   and st1["run"]["done"] is False and any("while the weekly run was going" in x for x in said1))
+ok("...and the live floor stays at its old value", E.smart_params([NBA_T])["floor"] == 1.7)
+g2, _, st2 = _run(lambda: E.ap_freeze("knobs", True))
+ok("freezing every exit knob mid-run saves nothing either", "smart_floor" not in (g2.get("lv") or {}) and st2["run"]["done"] is False)
+g3, _, st3 = _run(lambda: E._fa_update(lambda s_: s_.update(fa_lessons=False)))
+ok("Autopilot switched off mid-run: nothing is saved", "smart_floor" not in (g3.get("lv") or {}) and st3["run"]["done"] is False)
+g4, _, st4 = _run(lambda: E._fa_update(lambda s_: s_.update(caution={"level": 2})), mode="down")
+ok("the brake going cautious mid-run: a loosening step (floor 1.7 down to 1.6) is not saved",
+   "smart_floor" not in (g4.get("lv") or {}) and st4["run"]["done"] is False and E.knob_loosens("smart_floor", 1.7, 1.6))
+g5, _, st5 = _run(lambda: E._fa_update(lambda s_: s_.update(caution={"level": 2})), mode="up")
+ok("...but a tightening step still saves when the brake goes cautious (unaffected)", (g5.get("lv") or {}) == {"smart_floor": 1.8}
+   and st5["run"]["done"] is True)
+g6, _, st6 = _run(lambda: E.ap_freeze("knob:trail_drop", True))
+ok("freezing a different knob mid-run leaves this step alone (unaffected group still saves)",
+   (g6.get("lv") or {}) == {"smart_floor": 1.8} and st6["run"]["done"] is True)
+g7, _, st7 = _run(lambda: E._fa_update(lambda s_: s_.setdefault("lessons", {}).setdefault("holds", {}).update(
+    {"knob:nba:smart_floor": round(NOW + DAY)})))
+ok("a hold landing mid-run (Undo elsewhere) drops the step", "smart_floor" not in (g7.get("lv") or {}) and st7["run"]["done"] is False)
+_rc = E.ap_knob_ctl
+_calls = []
+
+
+def _ctl_then_boom(now_):
+    _calls.append(1)
+    if len(_calls) > 1:                               # readable at the start of the run, unreadable at save time
+        raise OSError("controls unreadable")
+    return _rc(now_)
+
+
+E.ap_knob_ctl = _ctl_then_boom
+g8, _, st8 = _run(None)
+E.ap_knob_ctl = _rc
+ok("fail closed: if the controls can't be read at save time nothing is saved", len(_calls) == 2 and not g8.get("lv")
+   and not g8.get("hist") and (st8.get("run") or {}).get("done") is not True)
+_sg = {"last": [{"knob": "smart_floor", "status": "stepped", "from": 1.7, "to": 1.6}, {"knob": "trail_drop", "status": "qualifies"}]}
+_c0 = {"paused": False, "frozen": set(), "holds": {}}
+ok("the helper: only a live 'stepped' row counts, and only when stopped / held / loosening while cautious",
+   E._knob_put_blocked("nba", _sg, _c0, False, NOW) is False and E._knob_put_blocked("nba", _sg, _c0, True, NOW) is True
+   and E._knob_put_blocked("nba", _sg, dict(_c0, paused=True), False, NOW) is True
+   and E._knob_put_blocked("nba", {"last": [{"knob": "smart_floor", "status": "qualifies"}]}, dict(_c0, paused=True), True, NOW) is False
+   and E._knob_put_blocked_safe("nba", {"last": [{"knob": "nope", "status": "stepped", "from": 1, "to": 2}]}, _c0, True, NOW) is True)
+
 # ---- B: the scorecard
 KN = {"at": 0}
 E.knob_state = lambda: {}
