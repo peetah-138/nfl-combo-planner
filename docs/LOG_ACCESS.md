@@ -54,6 +54,16 @@ file itself is never sent, only query results.
 - a bad question is a 400 with a short JSON reason (`{"ok":false,"error":...}`); other refusals keep an empty body
 - client: `tools/read_prod_logs.py --source db --tables | --table X --since ... | --sql "select ..."`
 
+## What the autopilot learned: `source=autopilot` (#758)
+
+`GET /api/logs?source=autopilot[&limit=N]` (no other parameters; anything else is a 400). Same token, same Tailscale-only
+reach, same on/off switch, same rate limit. It serves **words and numbers built by the engine** (`fal_report`): the newest
+change-log lines (steps, put-backs, "no change"), one plain line per setting ("NHL combo bar: no change yet: 18 of 30 bets
+needed" or its last change with the dollars behind it), the soft-brake (confidence) level and the hard brake. It never sends
+`combo_fullauto.json` or `combo_knobs.json` (or any state file) as they are: only fields the report names, each scrubbed
+like a log line and checked by the same last-line tripwire. A failure sends nothing (503). Read-only: it writes no file and
+changes no setting. Client: `tools/read_prod_logs.py --source autopilot [--json]`.
+
 ## Redaction (server-side, before anything is sent)
 
 Only **credentials** are scrubbed. Ordinary content (team names, tickers, prices, balances, order outcomes, emails, IPs,

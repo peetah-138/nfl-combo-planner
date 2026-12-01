@@ -32,6 +32,7 @@ function faLessons(v,on,full){const L=v.lessons;if(!L)return '';
  return `<div class="m" style="font-size:12px;margin-top:8px"><b>Autopilot</b> <span class="tag ${L.switch&&on?'good':''}">${!L.switch?'Off':on?'On':'Waits for full auto'}</span><br>While full auto is on, a record with enough bets that clearly passes its bar may move one small step a week, inside fixed limits. Your daily cap, loss limit and bankroll never change, and bets can grow up to 150% of their normal size, never past your limits. After a losing streak it gets more careful on its own, then eases back. A looser step that does worse the next week is undone. Smart sell's own numbers also adjust weekly, even with full auto off, and are never undone for you. You can take any change back with Undo last change, freeze a setting, or use the switch to pause.</div>
   ${L.err?`<div class="sbw sbx"><i>⚠️</i><span style="flex:1">${esc(L.err)}</span></div>`:''}
   ${L.week?`<div class="m fawk" style="font-size:12.5px;margin:6px 0">${(L.week_quiet!=null?L.week_quiet:/made no changes/i.test(L.week))?esc(L.week):`<b>${esc(L.week)}</b>`}</div>`:''}
+  ${faLearnedWeek(L,on)}
   ${lines?`<ul class="fab">${lines}</ul>`:'<div class="m" style="font-size:12px">Nothing learned yet.</div>'}
   ${learned?`<div class="m" style="font-size:12px">In use now:</div><ul class="fab">${learned}</ul>`:''}
   ${recs?`<details class="m" style="font-size:12px"><summary>What each record says</summary><ul class="fab">${recs}</ul></details>`:''}
@@ -41,6 +42,14 @@ function faLessons(v,on,full){const L=v.lessons;if(!L)return '';
   ${faDrift(L.drift,full)}
   ${full&&L.undo?`<div class="fabtns"><button class="btn" onclick="faUndo(this)">Undo last change</button> <span class="m" style="font-size:12px">${esc(L.undo)}</span></div>`:''}
   ${full?`<div class="fabtns"><button class="btn" onclick="faLessonsSet(this,${L.switch?'false':'true'})">${L.switch?'Turn Autopilot off':'Turn Autopilot on'}</button></div>`:''}`;}
+/* (#758) "What it learned this week": one plain line per setting (its value now, the last change with the dollars behind it, or
+   "no change yet: X of Y bets needed") and how careful the brake is. Display only: the lines come built from the engine (fal_progress). */
+function faLearnedWeek(L,on){const P=L.progress;if(!P)return '';
+ const rows=(P.rows||[]).map(r=>`<li style="overflow-wrap:anywhere">${esc(r.text)}</li>`).join(''),
+  ca=P.caution||{};
+ return `<details class="m falw" style="font-size:12px;margin:6px 0"><summary data-hsw="0" style="min-height:44px;display:flex;align-items:center;cursor:pointer"><b>What it learned this week</b></summary>
+  ${rows?`<ul class="fab">${rows}</ul>`:'<div class="m" style="font-size:12px">Nothing to report yet.</div>'}
+  <div class="m" style="font-size:12px;overflow-wrap:anywhere">${esc(ca.text||'')}${P.brake?` ${esc(P.brake)}`:''}</div></details>`;}
 /* (#145) "Drift since start": every setting autopilot has moved, start -> now in one plain line, with a Back to start tap per setting
    and Reset all. A tap opens a confirm sheet (never confirm()); the server decides again and says why in words when it holds one back. */
 const FA_DG=[['spend','How much it bets'],['picky','How picky it is'],['sell','How smart sell sells']];
