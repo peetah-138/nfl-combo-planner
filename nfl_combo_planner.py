@@ -25322,15 +25322,24 @@ def _ap_held(L, key, now):
         return True
 
 
-def ap_gate(rec, key, rs, passes, a, b, last_at):
+def ap_gate(rec, key, rs, passes, a, b, last_at, clv=None):
     """THE shared evidence gate for every registered setting: (ok, evidence, bootstrap low end) for moving a -> b. Needs the
     setting's own minimum sample, the stepper's evidence (the older 70% picks the step, the newest 30% must agree) and a
-    bootstrap low end above zero, in net dollars after fees. No evidence, no step."""
+    bootstrap low end above zero, in net dollars after fees. No evidence, no step.
+    `clv` (closing-line value, [(kick, clv)] for this setting's league; None = none) is an early signal for a TIGHTENING only:
+    when the full bar is not met yet, a step that skips bets passes anyway if the bootstrap low end is above zero, the older bets
+    it changes are enough, the newest 30% do not contradict it and the price moved clearly against full auto's buys after it
+    bought (fal_clv_negative). A loosening (or a step that does not tighten) is judged exactly as before, whatever `clv` says."""
     ds = _fal_ds(rs, passes, a, b)
     ev = knob_evidence(ds, 0, last_at)
     lb = _guard_bootstrap(ds, last_at, f"fal:{key}:{a}>{b}")
     clean = all(math.isfinite(d) for _, d, _ in ds)               # a NaN anywhere: no step
-    return bool(clean and len(rs) >= AP_REG[rec]["min_n"](rec) and ev["ok"] and lb > 0), ev, lb
+    enough = bool(clean and len(rs) >= AP_REG[rec]["min_n"](rec))
+    ok = bool(enough and ev["ok"] and lb > 0)
+    if not ok and clv and enough and lb > 0 and not _ap_looser(rec, a, b) and abs(b - a) > 1e-9 \
+            and ev["checks"]["band"] and ev["gain"] > 0 and ev["hold"] >= 0 and fal_clv_negative(clv, last_at):
+        return True, dict(ev, via="clv"), lb
+    return ok, ev, lb
 
 
 def fal_on(st):
@@ -25943,6 +25952,13 @@ def _fal_plan(st, now):
     actions, status, nochange = [], {}, []
     cautious = ap_brake_cautious(st)
     real, real_err = None, None
+    clv_rows, clv_state = None, {"state": "unreadable", "text": "Closing-line value: not shown, the data couldn't be read."}
+    try:                                                     # closing-line value: an extra evidence line, and an early signal for tightening only
+        clv_rows = fal_clv_rows(now)
+        clv_state = fal_clv_summary(clv_rows, L, now)
+    except Exception as e3:
+        console_note("autopilot clv: " + repr(e3))           # unreadable = no evidence from it, and nothing else changes
+        clv_rows = None
     pending = []                                             # (rec, chosen step): arbitrated after every record has looked
     for rec, spec in AP_REG.items():
         s = {"n": None, "min": spec["min_n"](rec), "pass": False, "at": round(now), "note": ""}
@@ -26037,7 +26053,8 @@ def _fal_plan(st, now):
                         continue                             # only a bar this logic borrowed is eased back; an earned one is its own
                     if borrow and dirn == "tighter" and new > FAL["borrow_max"] + 1e-9:
                         continue                             # a borrowed bar never adds more than +1.5 in all
-                    ok, ev, lb = ap_gate(rec, key, ers, passes, _fal_cur(vals, key), new, since.get(key) or 0)
+                    ok, ev, lb = ap_gate(rec, key, ers, passes, _fal_cur(vals, key), new, since.get(key) or 0,
+                                         clv=None if borrow or dirn != "tighter" else _fal_clv_for(clv_rows, key))
                     stale = False
                     if not ok and borrow and dirn == "looser" and now - float(since.get(key) or 0) >= FAL["stale"]:
                         ok, stale = True, True               # four weeks without its own data to confirm it: ease back toward the start
@@ -26072,7 +26089,7 @@ def _fal_plan(st, now):
             s["note"] = "waits: two settings already changed this week"
         else:
             actions.append(a)
-    return {"actions": actions, "status": status, "nochange": nochange}
+    return {"actions": actions, "status": status, "nochange": nochange, "clv": clv_state}
 
 
 def _ap_brake_tighten(a):
@@ -26166,6 +26183,8 @@ def _fal_apply(s, plan, now):
                        + ("." if a["dir"] == "tighter" else ", and its closing-line value is not negative."))
             else:
                 why = f"on {ev['band']} past bets this would have made ${ev['gain']:.2f} more after fees."
+            if ev.get("via") == "clv":
+                why += " Kalshi's price has also been moving against these buys after full auto bought (closing-line value is clearly negative)."
             say("step", key, f"{_fal_change(key, a['dir'], a['to'])}: {why}", ev={"band": ev["band"], "gain": ev["gain"], "hold_n": ev["hold_n"],
                                                           "hold": ev["hold"], "lb": a["lb"], "from": a["from"], "to": a["to"],
                                                           "borrow": bool(a.get("borrow"))})
@@ -26200,6 +26219,8 @@ def _fal_apply(s, plan, now):
                 lr["judged"] = True
     L["status"] = status
     L["checked"] = round(now)
+    if isinstance(plan.get("clv"), dict):
+        _ap_clv_put(L, plan["clv"], now)
 
 
 def _fal_set(L, rec, key, v):
@@ -26942,6 +26963,120 @@ def _ap_timing_save(s, tp):
 
 
 
+# ---- Closing-line value (CLV): does Kalshi's price move our way after full auto buys? From the timing_log (real full-auto bets,
+# clv_buy = the price at the game's start over the price paid, minus 1: above zero = we paid less than it closed at). It is shown
+# per league and, for a setting that moved, before versus after the move, as an extra line on the card and now and then in the log.
+# It is also an early signal for TIGHTENING steps only (ap_gate's `clv`): a step that skips bets may pass before the full bar when
+# the bootstrap low end is above zero, the older bets are enough, the newest 30% don't contradict it AND the league's CLV is
+# clearly negative on fresh bets. It never loosens or moves anything by itself. Unreadable data = no CLV evidence at all.
+FAL_CLV = {"min_n": 30, "days": 120, "mean": -0.02, "se": 2.0, "new_n": 5, "side_n": 8, "shown": 6, "log_every": 7 * 86400}
+
+
+def fal_clv_rows(now):
+    """[(league, kick, clv_buy)] of real full-auto buys made before the start. RAISES when the data can't be read."""
+    if not STORE.get("db"):
+        raise RuntimeError("no database")
+    _timing_table()
+    rows = store_rows_strict(
+        "select league, kick, clv_buy from timing_log where mode='real' and auto=1 and live=0 and clv_buy is not null "
+        "and kick is not null and ts >= ?", (now - FAL_CLV["days"] * 86400,))
+    out = []
+    for r in rows:
+        try:
+            k, c = float(r["kick"]), float(r["clv_buy"])
+        except (TypeError, ValueError):
+            raise ValueError("unreadable timing row")
+        if not (math.isfinite(k) and math.isfinite(c)):
+            raise ValueError("unreadable timing row")
+        out.append((str(r["league"] or ""), k, c))
+    return out
+
+
+def _fal_clv_for(rows, key):
+    """[(kick, clv)] for the league a setting belongs to (a bar or Smart Buy bar: its league; a budget share for a league: that
+    league; every other setting, or 'mix': all leagues). None when there is nothing to go on."""
+    if not rows:
+        return None
+    try:
+        rec, lg = _fal_split(key)
+    except Exception:
+        return None
+    lg = (lg or "").split("@")[0]
+    one = lg and lg != "mix" and rec in ("bar", "sbev", "share")
+    xs = [(k, c) for l2, k, c in rows if not one or l2 == lg]
+    return xs or None
+
+
+def _clv_stats(xs, last_at=None):
+    """{n, mean, t, new_n, new_mean} of [(kick, clv)] after `last_at`; the newest 30% by start time is the 'new' part."""
+    ys = sorted((k, c) for k, c in xs if not last_at or k > last_at)
+    n = len(ys)
+    out = {"n": n, "mean": None, "t": 0.0, "new_n": 0, "new_mean": None}
+    if n < 2:
+        return out
+    cs = [c for _, c in ys]
+    m, sd = sum(cs) / n, statistics.stdev(cs)
+    out["mean"] = m
+    out["t"] = m / (sd / math.sqrt(n)) if sd > 0 else (-math.inf if m < 0 else math.inf if m > 0 else 0.0)
+    new = cs[min(int(n * (1 - KNOB_EVIDENCE["holdout"])), n - 1):]
+    out["new_n"], out["new_mean"] = len(new), sum(new) / len(new)
+    return out
+
+
+def fal_clv_negative(xs, last_at=None):
+    """True only when the price clearly moved against full auto's buys: enough fresh buys, a clearly negative average, at least
+    two standard errors from zero, and the newest 30% also negative."""
+    s = _clv_stats(xs, last_at)
+    return bool(s["n"] >= FAL_CLV["min_n"] and s["mean"] is not None and s["mean"] <= FAL_CLV["mean"]
+                and s["t"] <= -FAL_CLV["se"] and s["new_n"] >= FAL_CLV["new_n"] and s["new_mean"] < 0)
+
+
+def fal_clv_summary(rows, L, now):
+    """The card's extra evidence line (pure). {state, text, leagues: [...], lines: [...]}."""
+    by = defaultdict(list)
+    for lg, k, c in rows:
+        by[lg].append((k, c))
+    leagues = []
+    for lg, xs in sorted(by.items()):
+        s = _clv_stats(xs)
+        if lg and s["n"] >= FAL_CLV["min_n"]:
+            leagues.append({"league": lg, "n": s["n"], "mean": round(s["mean"], 4), "new_mean": round(s["new_mean"], 4),
+                            "negative": fal_clv_negative(xs)})
+    lines = []
+    since = L.get("since") if isinstance(L.get("since"), dict) else {}
+    for key, at in sorted(since.items()):
+        try:
+            xs = _fal_clv_for(rows, key)
+            at = float(at)
+        except Exception:
+            continue
+        if not xs or at <= 0 or len(lines) >= FAL_CLV["shown"]:
+            continue
+        after = [c for k, c in xs if k > at]
+        before = [c for k, c in xs if k <= at]
+        if len(after) >= FAL_CLV["side_n"] and len(before) >= FAL_CLV["side_n"]:
+            lines.append(f"{_fal_name(key)}: price move after we buy was {sum(after) / len(after) * 100:+.1f}% on {len(after)} buys "
+                         f"since the last change, {sum(before) / len(before) * 100:+.1f}% on {len(before)} before it.")
+    if not leagues:
+        return {"state": "collecting", "text": "Closing-line value: collecting data (it needs "
+                f"{FAL_CLV['min_n']} full-auto buys in a league).", "leagues": [], "lines": lines}
+    text = "Closing-line value (does Kalshi's price move our way after full auto buys?): " + "; ".join(
+        f"{league_label(x['league'])} {x['mean'] * 100:+.1f}% on {x['n']} buys" + (", clearly against us" if x["negative"] else "")
+        for x in leagues[:FAL_CLV["shown"]]) + ". It only ever counts toward tightening a setting, never loosening."
+    return {"state": "ok", "text": text, "leagues": leagues[:FAL_CLV["shown"]], "lines": lines}
+
+
+def _ap_clv_put(L, clv, now):
+    """Save the CLV line on the card; in the autopilot log it is written at most once a week (and only when it has leagues)."""
+    L["clv"] = dict(clv, at=round(now))
+    if clv.get("state") == "ok" and now - float(L.get("clv_log") or 0) >= FAL_CLV["log_every"]:
+        if not isinstance(L.get("log"), list):
+            L["log"] = []
+        L["log"].append({"at": round(now), "kind": "clv", "key": "all", "text": clv["text"]})
+        del L["log"][:-FAL["log"]]
+        L["clv_log"] = round(now)
+
+
 # ---- "What I learned" notes (display only). One plain line under each change in the card's log: the real dollars the bets that
 # change touched gained or lost since it, from the same per-bet numbers the gate reads (_fal_ds). It adds no analysis, writes no
 # state file, and no decision reads it. Under the gate's own minimum sample it says "too early to tell" and never a verdict.
@@ -27127,6 +27262,7 @@ def fal_view(st):
         return {"switch": st.get("fa_lessons") is not False, "active": fal_on(st), "learned": learned, "log": log,
                 "log_notes": notes, "week": week, "week_quiet": bool(week) and week.startswith("This week I made no changes"), "undo": undo, "frozen": frozen, "holds": holds, "cautious": ap_brake_cautious(st), "drift": ap_drift_view(st),
                 "timing": (L.get("timing") if isinstance(L.get("timing"), dict) else None),
+                "clv": (L.get("clv") if isinstance(L.get("clv"), dict) else None),
                 "recs": recs, "not_wired": [{"name": n, "why": w} for n, w in FAL_NOT_WIRED], "err": err}
     except Exception as err:
         console_note("autopilot: " + repr(err))          # the detail stays in the server log, not on the card
