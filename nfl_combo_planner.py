@@ -13,7 +13,7 @@ from urllib.parse import quote, unquote
 import requests
 
 SEED = None  # leave as is
-VERSION = "2026.11.30.155"
+VERSION = "2026.11.30.156"
 UPDATE_URL = "https://raw.githubusercontent.com/peetah-138/nfl-combo-planner/main"   # new versions (your GitHub repo)
 
 # Starting values. The settings screen changes these for you and remembers them.
@@ -2453,6 +2453,70 @@ def log_read_failure(site, note, now=None):
         pass
 
 
+READ_RETRIES = 2               # (#760) extra tries per account read, for transient errors only
+READ_RETRY_BACKOFF = (0.4, 0.8)    # seconds before the 1st and 2nd extra try
+READ_RETRY_CAP = 2.0           # longest Retry-After we honour (seconds)
+READ_RETRY_BUDGET = 2.5        # most extra waiting in one whole account read (all four reads together), seconds
+_read_sleep = time.sleep       # tests replace this
+
+
+def transient_read_error(err):
+    """(#760) True only for errors worth one more try: Kalshi 429 or 5xx, a timeout, a dropped or reset connection.
+    Never an auth error (PermissionError, 401/403), another 4xx, or anything unrecognised."""
+    if isinstance(err, PermissionError):
+        return False
+    if isinstance(err, requests.HTTPError):
+        code = getattr(getattr(err, "response", None), "status_code", None)
+        return code == 429 or (isinstance(code, int) and code >= 500)
+    return isinstance(err, (requests.Timeout, requests.ConnectionError, ConnectionError, TimeoutError))
+
+
+def log_read_retry(step, err, attempt, now=None):
+    """(#760) Say once per 10 minutes per read and reason that a transient failure is being retried. Never raises;
+    only the read's name and the status or error type are written (no key, header or URL)."""
+    try:
+        code = getattr(getattr(err, "response", None), "status_code", None)
+        why = f"HTTP {code}" if code else type(err).__name__
+        now = time.time() if now is None else now
+        k = ("retry:" + str(step), why)
+        last = _READ_FAIL_TOLD.get(k)
+        if last is not None and 0 <= now - last < READ_FAIL_EVERY:
+            return
+        if len(_READ_FAIL_TOLD) > 200:
+            _READ_FAIL_TOLD.clear()
+        _READ_FAIL_TOLD[k] = now
+        print(f"account read retry ({step}, try {attempt + 1} of {READ_RETRIES + 1}): {why}", flush=True)
+    except Exception:
+        pass
+
+
+def read_with_retry(step, fn, budget):
+    """(#760) Run one read-only account read; on a transient error try again up to READ_RETRIES more times with a short
+    wait (Retry-After if Kalshi sent one, at most READ_RETRY_CAP). `budget` is a one-item list holding the seconds of
+    extra waiting left for the whole account read; when it runs out the last error is raised. A read that never
+    succeeds raises exactly as before: nothing is guessed, nothing is reused."""
+    attempt = 0
+    while True:
+        try:
+            return fn()
+        except Exception as err:
+            if attempt >= READ_RETRIES or not transient_read_error(err):
+                raise
+            wait = READ_RETRY_BACKOFF[min(attempt, len(READ_RETRY_BACKOFF) - 1)]
+            try:
+                ra = float(getattr(getattr(err, "response", None), "headers", {}).get("Retry-After"))
+                wait = max(wait, min(ra, READ_RETRY_CAP)) if ra >= 0 else wait
+            except (TypeError, ValueError, AttributeError):
+                pass
+            wait = min(wait, READ_RETRY_CAP)
+            if wait > budget[0]:
+                raise
+            budget[0] -= wait
+            log_read_retry(step, err, attempt)
+            _read_sleep(wait)
+            attempt += 1
+
+
 def fetch_account(max_age=60, every_league=False):
     """Your combo bets from Kalshi (cached for a minute), for the league on screen unless
     every_league. Returns (bets, balance, note)."""
@@ -2488,20 +2552,28 @@ def _fetch_account(fresh=False):
     try:
         with open(KEYFILE, encoding="utf-8") as f:
             key = load_private_key(f.read())
+        budget = [READ_RETRY_BUDGET]              # (#760) transient errors get a couple of quick retries, per read
         step = "fills"
-        fills = account_pages(key, key_id, "/portfolio/fills", "fills",
-                              {"min_ts": int((dt.datetime.now() - dt.timedelta(days=200)).timestamp())})
+        fills = read_with_retry(step, lambda: account_pages(
+            key, key_id, "/portfolio/fills", "fills",
+            {"min_ts": int((dt.datetime.now() - dt.timedelta(days=200)).timestamp())}), budget)
         step = "settlements"
-        settles = account_pages(key, key_id, "/portfolio/settlements", "settlements")
+        settles = read_with_retry(step, lambda: account_pages(key, key_id, "/portfolio/settlements", "settlements"), budget)
         step = "positions"
-        positions = all_positions(key, key_id, strict=True)     # a failed read is not cached as "no positions" (#451)
+        # a failed read is not cached as "no positions" (#451)
+        positions = read_with_retry(step, lambda: all_positions(key, key_id, strict=True), budget)
         ACCT_POS.update(at=time.time(), items=positions)
         step = "balance"
-        bal = account_get(key, key_id, "/portfolio/balance")
+        bal = read_with_retry(step, lambda: account_get(key, key_id, "/portfolio/balance"), budget)
         note_pots(bal)
     except (ValueError, PermissionError) as err:
         ACCT_FAIL["step"] = step                  # (#757) diagnostic only: which read failed, for the log
         return None, None, str(err)
+    except RuntimeError:
+        # (#760) the Mac hub can answer a read with an error (hub_kalshi raises RuntimeError): same failed read as any
+        # other, never a crash and never "$0". Fixed wording: the hub's own message is not passed on.
+        ACCT_FAIL["step"] = step
+        return None, None, "Couldn't reach your Kalshi account just now (the Mac reported an error). Showing what's saved."
     except (requests.RequestException, OSError) as err:
         ACCT_FAIL["step"] = step
         code = getattr(getattr(err, "response", None), "status_code", None)
@@ -7676,8 +7748,12 @@ def smart_sell_singles():
             path = None
         if not why:
             if bid:                                   # record-only: an offer existed and Smart Sell held (read by nothing that trades)
-                sell_declined_note({"ticker": x["t"], "kind": x.get("kind"), "side": side, "offer": round(x["n"] * bid, 2),
-                                    "cost": x.get("cost"), "chance": x.get("chance"), "why": "held: no sell rule fired"})
+                try:                                  # #751: the offer maths is inside the try, so a bad number can't skip the bet
+                    sell_declined_note({"ticker": x["t"], "kind": x.get("kind"), "side": side, "offer": round(x["n"] * bid, 2),
+                                        "pays": x["n"], "cost": x.get("cost"), "chance": x.get("chance"),
+                                        "why": "held: no sell rule fired"})
+                except Exception:
+                    pass
             continue
         if ask and bid and round(ask - bid, 4) > LIVE_SPREAD:   # rounded: 56c - 50c is 6c, not 6.0000001c
             continue                                  # too thin to sell at a fair price right now
@@ -27730,7 +27806,16 @@ def sale_store(rec):
 # and log lines. One small file of offers Smart Sell declined, bounded in rows, in time and in write rate. A file that
 # exists but can't be read is left exactly as it is (the #665 pattern): nothing is written over it.
 SELL_DECLINED = os.path.join(HERE, "combo_sell_declined.json")
-SELLDEC = {"cap": 300, "gap": 300, "days": 30, "seen": {}, "lock": threading.Lock()}
+SELLDEC = {"cap": 300, "gap": 300, "days": 30, "seen": {}, "lock": threading.Lock(), "buf": [], "buf_max": 500,
+           "flush_gap": 30, "flushed": 0, "db_days": 90, "db_cap": 20000, "follow_days": 60, "ddl": None}
+# (words found in the skip's own text, tag, real): a REAL decline is an offer Smart Sell saw and judged not worth taking.
+# A pause (cap, wait, guard, estimate, failed read, Pete's own tap) is kept for the record but never counted as a "no"
+# (#750). The first match wins; words nobody listed are "other", never real.
+DECL_TAGS = (("below what you paid", "below_cost", 1), ("under the smart-sell line", "below_line", 1),
+             ("no sell rule fired", "no_rule", 1), ("daily cap", "daily_cap", 0), ("under one contract", "too_small", 0),
+             ("97%", "retry_guard", 0), ("real offer not asked", "estimate_only", 0), ("your own cash out", "manual_tap", 0),
+             ("account unreadable", "unreadable", 0), ("gone or reduced", "gone", 0), ("fresh score", "waiting", 0),
+             ("waiting", "waiting", 0), ("clock retry", "waiting", 0), ("no fresh offer", "waiting", 0))
 
 
 def _sell_ctx(rec):
@@ -27771,47 +27856,246 @@ def _sell_declined_raw():
     return raw, None
 
 
+def sell_decline_tag(rec):
+    """(tag, real): why Smart Sell did not sell. real = 1 only when it saw a real offer and judged it not worth taking;
+    a pause (a cap, a wait, a retry guard, an estimate, a failed read) is kept for the record but is never a "no".
+    Words nobody listed are "other", never real. Record-only: nothing that trades reads the answer."""
+    text = " ".join(str(rec.get(k) or "") for k in ("why", "stop", "note")).lower()
+    for words, tag, real in DECL_TAGS:
+        if words in text:
+            return tag, real
+    return "other", 0
+
+
+def _decl_league(rec):
+    """The league (or "mix") of a declined bet, for the per-league summary. Never raises."""
+    try:
+        t = rec.get("ticker") or ""
+        if is_combo(t):
+            toks = [tk for (_, tk), _ in ((MINE.get("hold") or {}).get(t) or {}).get("need") or []]
+            return bet_key(toks) if toks else "mix"
+        return league_key(t)
+    except Exception:
+        return "other"
+
+
+def _decl_table():
+    """Creates the settle table once per open history file. False when there is no history file or it can't be made."""
+    db = STORE.get("db")
+    if not db:
+        return False
+    if SELLDEC["ddl"] is db:
+        return True
+    if store_x("create table if not exists sell_decline(id integer primary key, ts real, ticker text, side text, kind text, "
+               "league text, tag text, real int, offer real, cost real, pays real, frac real, chance real, mins_left real, "
+               "lead real, why text, outcome text, held_payout real, delta real, done real)") is None:
+        return False
+    store_x("create index if not exists sell_decline_t on sell_decline(ticker)")
+    SELLDEC["ddl"] = db
+    return True
+
+
+def sell_declined_flush():
+    """Writes every waiting decline in ONE pass: one read-modify-write of the small file and one history transaction
+    (#752: it used to rewrite the whole file for every decline). A file that can't be read is left as it is (#665).
+    Never raises."""
+    try:
+        with SELLDEC["lock"]:
+            rows, SELLDEC["buf"] = SELLDEC["buf"], []
+            now = SELLDEC["flushed"] = time.time()
+            if not rows:
+                return 0
+            raw, _why = _sell_declined_raw()
+            if raw is not None:
+                keep = [r for r in raw["rows"] if isinstance(r, dict) and now - (r.get("ts") or 0) < SELLDEC["days"] * 86400]
+                raw["rows"] = (keep + rows)[-SELLDEC["cap"]:]
+                tmp = SELL_DECLINED + ".tmp"
+                try:
+                    with open(tmp, "w", encoding="utf-8") as f:
+                        json.dump(raw, f)
+                    os.replace(tmp, SELL_DECLINED)
+                except OSError:
+                    pass
+        if _decl_table():
+            _sig_insert({"sell_decline": [
+                (None, r["ts"], r["ticker"], r.get("side"), r.get("kind"), r.get("league"), r.get("tag"), r.get("real"),
+                 r.get("offer"), r.get("cost"), r.get("pays"), r.get("frac"), r.get("chance"), r.get("mins_left"),
+                 r.get("lead"), r.get("why"), None, None, None, None) for r in rows]})
+            store_x("delete from sell_decline where ts < ?", (now - SELLDEC["db_days"] * 86400,))
+            n = (store_rows("select count(*) n from sell_decline") or [{"n": 0}])[0]["n"]
+            if n > SELLDEC["db_cap"]:
+                store_x("delete from sell_decline where id in (select id from sell_decline order by ts limit ?)",
+                        (n - SELLDEC["db_cap"],))
+        return len(rows)
+    except Exception:
+        return 0
+
+
 def sell_declined_note(rec):
-    """Record-only: one offer Smart Sell declined (a hold where an offer existed). Same bet at most once per
-    SELLDEC["gap"] seconds, at most SELLDEC["cap"] rows kept, rows older than SELLDEC["days"] days dropped. Any failure
-    is swallowed: this can never slow or stop a sale (no network, its own short lock, never held during an order)."""
+    """Record-only: one offer Smart Sell declined (a skip where an offer existed), with a reason tag
+    (`sell_decline_tag`) so a pause is never counted as a real "no". The same bet at most once per SELLDEC["gap"]
+    seconds (checked under the same lock as the waiting list, #752), written in batches at most every
+    SELLDEC["flush_gap"] seconds (`sell_declined_flush`); at most SELLDEC["cap"] rows kept in the file, older than
+    SELLDEC["days"] days dropped. Any failure is swallowed: this can never slow or stop a sale (no network, short lock,
+    never held during an order)."""
     try:
         t = rec.get("ticker") or ""
         offer = rec.get("offer") or 0
         if not t or offer <= 0:
             return
         now = time.time()
-        if now - SELLDEC["seen"].get(t, 0) < SELLDEC["gap"]:
-            return
-        if len(SELLDEC["seen"]) > 2000:
-            SELLDEC["seen"].clear()
-        SELLDEC["seen"][t] = now
         mins, lead = _sell_ctx(rec)
-        row = {"ts": int(now), "ticker": t, "kind": rec.get("kind"), "offer": offer, "cost": rec.get("cost"),
-               "chance": rec.get("chance"), "why": str(rec.get("why") or "held")[:120], "mins_left": mins, "lead": lead}
+        tag, real = sell_decline_tag(rec)
+        row = {"ts": int(now), "ticker": t, "kind": rec.get("kind"), "side": rec.get("side") or "yes",
+               "league": _decl_league(rec), "tag": tag, "real": real, "offer": offer, "cost": rec.get("cost"),
+               "pays": rec.get("pays"), "frac": rec.get("frac"), "chance": rec.get("chance"),
+               "why": str(rec.get("why") or rec.get("stop") or rec.get("note") or "held")[:120],
+               "mins_left": mins, "lead": lead}
         with SELLDEC["lock"]:
-            raw, _why = _sell_declined_raw()
-            if raw is None:
+            if now - SELLDEC["seen"].get(t, 0) < SELLDEC["gap"]:
                 return
-            rows = [r for r in raw["rows"] if isinstance(r, dict) and now - (r.get("ts") or 0) < SELLDEC["days"] * 86400]
-            rows.append(row)
-            raw["rows"] = rows[-SELLDEC["cap"]:]
-            tmp = SELL_DECLINED + ".tmp"
-            with open(tmp, "w", encoding="utf-8") as f:
-                json.dump(raw, f)
-            os.replace(tmp, SELL_DECLINED)
+            if len(SELLDEC["seen"]) > 2000:
+                SELLDEC["seen"].clear()
+            SELLDEC["seen"][t] = now
+            SELLDEC["buf"].append(row)
+            del SELLDEC["buf"][:-SELLDEC["buf_max"]]
+            due = now - SELLDEC["flushed"] >= SELLDEC["flush_gap"]
+        if due:
+            sell_declined_flush()
     except Exception:
         pass
 
 
+def _market_results(tickers):
+    """{ticker: 'yes'/'no'/'void'} for markets Kalshi has settled (public read, 50 a call). A failed call just waits."""
+    res, tickers = {}, list(tickers)
+    for i in range(0, len(tickers), 50):
+        try:
+            r = requests.get(f"{KALSHI}/markets", params={"tickers": ",".join(tickers[i:i + 50])}, timeout=15)
+            r.raise_for_status()
+            for m in r.json().get("markets", []):
+                if not isinstance(m, dict):
+                    continue
+                st = str(m.get("status") or "").lower()
+                if m.get("result") in ("yes", "no"):
+                    res[m.get("ticker")] = m["result"]
+                elif st in ("settled", "finalized") and m.get("result") not in (None, ""):
+                    res[m.get("ticker")] = "void"
+        except (requests.RequestException, ValueError, AttributeError):
+            continue
+    return res
+
+
+def sell_decline_settle(now=None):
+    """Record-only: once a declined bet's market has settled, writes what holding paid (`held_payout`) and
+    `delta` = held_payout - the declined offer (above 0: declining was right). A win with no recorded contracts
+    (`pays` missing) is left unscored: held_payout and delta stay null. Public Kalshi read, at most 200 markets a
+    pass; nothing is bought or sold and nothing that trades reads the result. Never raises."""
+    try:
+        if not STORE.get("db") or not _decl_table():
+            return 0
+        now = now or time.time()
+        sell_declined_flush()
+        rows = store_rows("select id, ticker, side, offer, pays, frac from sell_decline where outcome is null "
+                          "and ts > ? and ts < ? order by ts limit 1000",
+                          (now - SELLDEC["follow_days"] * 86400, now - 600))
+        want = list(dict.fromkeys(r["ticker"] for r in rows if r["ticker"]))[:200]
+        res = _market_results(want) if want else {}
+        n = 0
+        for r in rows:
+            got = res.get(r["ticker"])
+            if not got:
+                continue
+            if got == "void":
+                store_x("update sell_decline set outcome='void', done=? where id=?", (now, r["id"]))
+            else:
+                won = got == (r["side"] or "yes")
+                if won and r["pays"] is None:
+                    # a win whose record never carried the contracts (the loss-cut clock retry skips): what holding
+                    # paid is unknown, so it stays unscored (held_payout and delta null), never "paid 0"
+                    held = delta = None
+                else:
+                    held = round((r["pays"] or 0) * (r["frac"] or 1.0), 2) if won else 0.0
+                    delta = round(held - (r["offer"] or 0), 2)
+                store_x("update sell_decline set outcome=?, held_payout=?, delta=?, done=? where id=?",
+                        ("won" if won else "lost", held, delta, now, r["id"]))
+            n += 1
+        if n:
+            ANALYTICS["at"] = 0
+        return n
+    except Exception:
+        return 0
+
+
+DECL_WORDS = {"below_cost": "the offer was under what you paid", "below_line": "the offer was under the Smart Sell line",
+              "no_rule": "no sell rule said to sell"}
+
+
+def sell_declined_summary():
+    """Plain numbers for the Smart Sell card. Only REAL declines (the offer was seen and judged not worth taking) that
+    have finished are scored; pauses are only counted. Read-only, never raises."""
+    out = {"real": 0, "paused": 0, "settled": 0, "unscored": 0, "right": 0, "offered": 0.0, "held": 0.0, "net": 0.0,
+           "leagues": [], "reasons": [], "words": ""}
+    try:
+        if not STORE.get("db") or not _decl_table():
+            out["words"] = sell_declined_words(out)
+            return out
+        q = ("select {k} k, count(*) n, sum(case when outcome in ('won','lost') and delta is not null then 1 else 0 end) s, "
+             "sum(case when outcome in ('won','lost') and delta is null then 1 else 0 end) u, "
+             "sum(case when outcome in ('won','lost') and delta > 0 then 1 else 0 end) r, "
+             "sum(case when outcome in ('won','lost') and delta is not null then offer else 0 end) o, "
+             "sum(case when outcome in ('won','lost') and delta is not null then held_payout else 0 end) h "
+             "from sell_decline where real = 1 group by {k}")
+        for key, dst in (("league", "leagues"), ("tag", "reasons")):
+            for r in store_rows(q.format(k=key)):
+                row = {"name": r["k"], "n": r["n"], "settled": r["s"] or 0, "unscored": r["u"] or 0, "right": r["r"] or 0,
+                       "offered": round(r["o"] or 0, 2), "held": round(r["h"] or 0, 2),
+                       "net": round((r["h"] or 0) - (r["o"] or 0), 2)}
+                if key == "tag":
+                    row["words"] = DECL_WORDS.get(r["k"], r["k"])
+                out[dst].append(row)
+                if key == "league":
+                    out["real"] += row["n"]
+                    out["settled"] += row["settled"]
+                    out["unscored"] += row["unscored"]
+                    out["right"] += row["right"]
+                    out["offered"] += row["offered"]
+                    out["held"] += row["held"]
+        out["offered"], out["held"] = round(out["offered"], 2), round(out["held"], 2)
+        out["net"] = round(out["held"] - out["offered"], 2)
+        out["paused"] = (store_rows("select count(*) n from sell_decline where real = 0") or [{"n": 0}])[0]["n"]
+        for k in ("leagues", "reasons"):
+            out[k].sort(key=lambda r: -r["n"])
+        out["words"] = sell_declined_words(out)
+    except Exception:
+        pass
+    return out
+
+
+def sell_declined_words(s):
+    """One plain-English sentence about the declined sales (display only)."""
+    if not s.get("real"):
+        return "Smart Sell has not turned down an offer worth counting yet."
+    if not s.get("settled"):
+        if s.get("unscored"):
+            return (f"Smart Sell turned down {s['real']} offer{'s' if s['real'] != 1 else ''}; {s['unscored']} finished "
+                    f"but could not be scored (what holding paid was not recorded).")
+        return f"Smart Sell turned down {s['real']} offer{'s' if s['real'] != 1 else ''}; none of those games are over yet."
+    gain = s["net"] >= 0
+    return (f"Of {s['real']} offers Smart Sell turned down, {s['settled']} are over. Holding paid ${s['held']:.2f} where "
+            f"selling would have paid ${s['offered']:.2f}, so waiting {'gained' if gain else 'lost'} ${abs(s['net']):.2f} "
+            f"(waiting was right {s['right']} of {s['settled']} times)"
+            + (f"; {s['unscored']} more finished but could not be scored." if s.get("unscored") else "."))
+
+
 def sell_declined_view():
-    """Read-only summary for analytics(): never writes, never raises."""
+    """Read-only summary for analytics(): never writes the file, never raises."""
     try:
         raw, _why = _sell_declined_raw()
         rows = (raw or {}).get("rows") or []
-        return {"n": len(rows), "readable": raw is not None, "recent": rows[-5:]}
+        return {"n": len(rows), "readable": raw is not None, "recent": rows[-5:], "summary": sell_declined_summary()}
     except Exception:
-        return {"n": 0, "readable": False, "recent": []}
+        return {"n": 0, "readable": False, "recent": [], "summary": {}}
 
 
 def sale_import():
@@ -27887,6 +28171,7 @@ def sale_outcomes(now=None, every=600):
                     ("void" if got == "void" else "won" if won else "lost",
                      None if got == "void" else round(r["n_sold"] if won else 0.0, 2), r["ticker"]))
             n += 1
+    n += sell_decline_settle(now)                 # record-only: what holding paid vs each declined offer
     if n:
         BOARD["at"] = 0
         ANALYTICS["at"] = 0
