@@ -27421,6 +27421,87 @@ def fal_learned_notes(L, kst, rows, allrows, now):
         return [None] * len(rows), None
 
 
+# ---- Learner scorecard (display only): "did the autopilot's own steps make money". For each past step, the real dollars full auto's
+# own bets made after fees (panel_pl, as _ap_real_rows reads them) in the stretch BEFORE it and the stretch AFTER it, bucketed by
+# when each bet was bought. It is a before/after comparison, never proof (the games, the leagues and the other steps change too),
+# and under KNOB_HOLD_MIN settled bets on either side it only says it is too early. Reads the same saved log and bets the card
+# already reads, writes nothing (memory cache only), and no decision reads it (t_ap_scorecard.py scans for that).
+AP_SCORE_WINDOW = 14 * 86400                                 # how far before / after a step the comparison looks (never past a neighbouring step)
+AP_SCORE_TTL = 300
+AP_SCORE_MAX = 12                                            # the newest steps shown
+_AP_SCORE_CACHE = {"at": 0.0, "key": None, "val": None}
+
+
+def _ap_score_side(rows, lo, hi):
+    """(count, net dollars) of the bets bought in [lo, hi)."""
+    xs = [r["d"] for r in rows if lo <= r["k"] < hi]
+    return len(xs), sum(xs)
+
+
+def _ap_score_line(n0, d0, n1, d1, what):
+    """The one plain sentence for a step. Honest about the sample and about being a comparison, never a verdict."""
+    if n0 < KNOB_HOLD_MIN or n1 < KNOB_HOLD_MIN:
+        return (f"Too early to tell: {n0} settled bet{'' if n0 == 1 else 's'} before and {n1} after {what} "
+                f"(it takes {KNOB_HOLD_MIN} on each side).")
+    a0, a1 = d0 / n0, d1 / n1
+    diff = (a1 - a0) * n1                                    # what the after-bets made over what the before-rate would have given
+    head = f"Before: {n0} bets, {_ap_money(d0)} after fees. After: {n1} bets, {_ap_money(d1)}. "
+    if abs(diff) < 0.005:
+        return head + "About the same per bet."
+    return (head + f"Per bet that is ${abs(a1 - a0):,.2f} {'better' if diff > 0 else 'worse'}, about ${abs(diff):,.2f} "
+            f"{'ahead' if diff > 0 else 'behind'} over the bets since. Other things changed too, so this is a clue, not proof.")
+
+
+def ap_scorecard(st, now=None):
+    """{items: [{at, text, n_before, net_before, n_after, net_after, line}], summary, err}: for each past autopilot step (the saved
+    log's steps plus the exit knob stepper's live steps, newest AP_SCORE_MAX), what full auto's own settled bets made after fees
+    before and after it. Never raises; unreadable bets = err in words and no items."""
+    now = time.time() if now is None else now
+    hit = _AP_SCORE_CACHE
+    out = {"items": [], "summary": "", "err": None}
+    key = None
+    try:
+        L = st.get("lessons") if isinstance(st.get("lessons"), dict) else {}
+        steps = [(float(e["at"]), str(e.get("text") or ""))
+                 for e in (L.get("log") or []) if isinstance(e, dict) and e.get("kind") == "step"
+                 and isinstance(e.get("at"), (int, float)) and not isinstance(e.get("at"), bool)]
+        steps += [(float(x["at"]), x["text"]) for x in ap_knob_entries(knob_state())
+                  if not x["h"].get("brake") and isinstance(x.get("at"), (int, float))]
+        steps = sorted(set(steps))[-(AP_SCORE_MAX + 1):]     # the newest shown, plus one older neighbour for the window edge
+        key = tuple(steps)
+        if hit["val"] is not None and now - hit["at"] < AP_SCORE_TTL and hit["key"] == key:
+            return hit["val"]
+        if not steps:
+            out["summary"] = "No autopilot steps to score yet."
+        else:
+            days = int((now - steps[0][0]) / 86400) + 15 + int(AP_SCORE_WINDOW / 86400)
+            try:
+                rows = _ap_real_rows(st, now, max(days, 30))
+            except Exception:
+                rows = None
+                out["err"] = "Couldn't read full auto's settled bets just now, so no step was scored."
+            if rows is not None:
+                ats = [a for a, _t in steps]
+                res = []
+                for i, (at, text) in enumerate(steps):
+                    prev_at = ats[i - 1] if i else at - AP_SCORE_WINDOW
+                    next_at = ats[i + 1] if i + 1 < len(ats) else now + 1
+                    n0, d0 = _ap_score_side(rows, max(prev_at, at - AP_SCORE_WINDOW), at)
+                    n1, d1 = _ap_score_side(rows, at, min(next_at, at + AP_SCORE_WINDOW, now + 1))
+                    res.append({"at": at, "text": text, "n_before": n0, "net_before": round(d0, 2), "n_after": n1,
+                                "net_after": round(d1, 2), "line": _ap_score_line(n0, d0, n1, d1, "this step")})
+                out["items"] = res[-AP_SCORE_MAX:][::-1]
+                meas = [r for r in res if r["n_before"] >= KNOB_HOLD_MIN and r["n_after"] >= KNOB_HOLD_MIN]
+                better = sum(1 for r in meas if r["net_after"] / r["n_after"] > r["net_before"] / r["n_before"])
+                out["summary"] = (f"{len(res)} step{'' if len(res) == 1 else 's'} so far. "
+                                  + (f"Of the {len(meas)} with enough bets to compare, {better} did better per bet afterwards and "
+                                     f"{len(meas) - better} did not. A clue, not proof." if meas else "None has enough bets yet to compare."))
+    except Exception:
+        out = {"items": [], "summary": "", "err": "Couldn't score the autopilot's steps just now."}
+    hit.update(at=now, key=key, val=out)
+    return out
+
+
 def fal_view(st):
     """What the full-auto card shows about lessons, from what the last look saved (nothing is computed here). Never raises."""
     try:
@@ -27478,7 +27559,7 @@ def fal_view(st):
             except Exception:
                 pass                                         # a malformed hold is no hold
         return {"switch": st.get("fa_lessons") is not False, "active": fal_on(st), "learned": learned, "log": log,
-                "log_notes": notes, "week": week, "week_quiet": bool(week) and week.startswith("This week I made no changes"), "undo": undo, "frozen": frozen, "holds": holds, "cautious": ap_brake_cautious(st), "drift": ap_drift_view(st),
+                "log_notes": notes, "week": week, "week_quiet": bool(week) and week.startswith("This week I made no changes"), "undo": undo, "frozen": frozen, "holds": holds, "cautious": ap_brake_cautious(st), "drift": ap_drift_view(st), "scorecard": ap_scorecard(st),
                 "timing": (L.get("timing") if isinstance(L.get("timing"), dict) else None), "chal": ap_chal_view(),
                 "clv": (L.get("clv") if isinstance(L.get("clv"), dict) else None),
                 "recs": recs, "not_wired": [{"name": n, "why": w} for n, w in FAL_NOT_WIRED], "err": err}
@@ -30121,6 +30202,7 @@ KNOB_TUNE_EVERY = 7 * 86400     # the stepper's run: weekly, like smart_tune
 KNOB_RETRY = 86400              # a run cut short by its time budget continues a day later
 KNOB_BRAKE_EVERY = 1800         # the brake looks at real automatic sales at most every 30 minutes
 KNOB_BUDGET = 60.0              # seconds one run may spend replaying; what's left waits for the next run
+KNOB_BUDGET_DOUBLINGS = 3       # a run cut short earns its retry a doubled budget (60, 120, 240, 480 s), then holds there
 KNOB_DAYS = 60                  # settled bets the judges replay (smart_tune's window)
 KNOB_KEEP_DAYS = 180            # shadow log rows kept
 KNOB_MONTH = 30 * 86400         # "the month" for the brake: the last 30 days
@@ -31335,6 +31417,32 @@ def _knob_grp_sig(e):
     return json.dumps([e.get("lv"), e.get("lat"), e.get("lstep_at"), h], sort_keys=True, default=str)
 
 
+def _knob_brake_sig(d, g):
+    """The league's brake entry as a string: the stepper skips saving a group whose brake changed while it judged (it can now
+    run for minutes on its own thread), so a stale save never lands over a brake that tripped in between."""
+    b = d.get("brake") if isinstance(d, dict) and isinstance(d.get("brake"), dict) else {}
+    return "|" + json.dumps(b.get(g), sort_keys=True, default=str)
+
+
+def _knob_put_blocked(g, e, ctl, cautious, now):
+    """True when Pete's controls changed while the stepper judged: this group took a live 'stepped' knob that is now
+    stopped (switch off or frozen), held after an Undo, or loosens while the brake is cautious. Same spirit as the Undo and
+    brake signatures, but freeze / switch / cautious live in the full-auto file, which those signatures never see."""
+    for r in (e.get("last") or []):
+        if isinstance(r, dict) and r.get("status") == "stepped":
+            n_ = r.get("knob")
+            if ap_knob_stopped(ctl, n_) or ap_knob_held(ctl, g, n_, now) or (cautious and knob_loosens(n_, r.get("from"), r.get("to"))):
+                return True
+    return False
+
+
+def _knob_put_blocked_safe(g, e, ctl, cautious, now):
+    try:
+        return _knob_put_blocked(g, e, ctl, cautious, now)
+    except Exception:
+        return True                                   # fail closed
+
+
 def ap_knob_name(key):
     """Plain name of a knob freeze/hold key ('knobs', 'knob:smart_floor', 'knob:nba:smart_floor'), else None."""
     if key == "knobs":
@@ -31343,6 +31451,27 @@ def ap_knob_name(key):
     if p and p[0] == "knob" and p[-1] in KNOB_BY and len(p) in (2, 3):
         return (f"{league_label(p[1])} " if len(p) == 3 else "") + KNOB_BY[p[-1]]["label"]
     return None
+
+
+def knob_level(prev):
+    """The clock level this run starts at: the last run's level, one higher if that run was cut short by the clock. A level
+    that finished is kept (the next week starts there, so it never climbs again from 60 s). Never raises."""
+    try:
+        if not isinstance(prev, dict):
+            return 0
+        n = prev.get("lvl")
+        n = int(n) if isinstance(n, (int, float)) and not isinstance(n, bool) else 0
+        n = max(0, min(n, KNOB_BUDGET_DOUBLINGS))
+        return min(n + 1, KNOB_BUDGET_DOUBLINGS) if prev.get("done") is False else n
+    except Exception:
+        return 0
+
+
+def knob_budget_for(lvl):
+    """Seconds one run may spend replaying. A run cut short by the clock lost the group it was in the middle of (a group
+    takes no step half-judged), so a group too big for the base budget would be cut every week. Each retry doubles the
+    clock (up to KNOB_BUDGET_DOUBLINGS times); nothing about WHAT is judged or the evidence bar changes."""
+    return KNOB_BUDGET * (2 ** max(0, min(int(lvl), KNOB_BUDGET_DOUBLINGS)))
 
 
 def knob_tune(now=None, force=False, budget=KNOB_BUDGET):
@@ -31371,11 +31500,17 @@ def knob_tune(now=None, force=False, budget=KNOB_BUDGET):
             return []
         KNOB_RUN["tune_next"] = now + KNOB_RETRY      # until this run finishes: a failure waits a day, never 10 minutes
         t0 = time.monotonic()
+        prev = st.get("run") if isinstance(st.get("run"), dict) else {}
+        lvl = knob_level(prev)                        # the clock level (a run cut short earns its retry a longer clock)
+        if budget == KNOB_BUDGET:                     # only the clock grows: every bar, gate and threshold is untouched
+            budget = knob_budget_for(lvl)
+        else:
+            lvl = knob_level({"lvl": prev.get("lvl"), "done": True})   # an explicit budget (a test, a forced run) is never escalated; it keeps the saved level
         try:
             rows = _knob_rows(now, t0 + budget)
         except KnobOutOfTime:
             _knob_save(lambda d: d.update(_next=now + KNOB_RETRY, run={
-                "at": now, "done": False, "mode": KNOB_MODE, "secs": round(time.monotonic() - t0, 1),
+                "at": now, "done": False, "mode": KNOB_MODE, "secs": round(time.monotonic() - t0, 1), "lvl": lvl,
                 "why": "ran out of time reading the settled bets; tries again in a day"}))
             return ["ran out of time reading the bets; tries again in a day"]
         smart = load_json(SMART_FILE, {})
@@ -31393,7 +31528,6 @@ def knob_tune(now=None, force=False, budget=KNOB_BUDGET):
         tun = [k for k in KNOBS if k["cls"] == "tunable" and (gon or k["name"] != "sl_feed_age")]   # off = develop's list
         ver = json.dumps({"ev": KNOB_EVIDENCE, "hold_min": KNOB_HOLD_MIN, "days": KNOB_DAYS, "mode": KNOB_MODE,
                           "live": live, "split": "older 70% / newest 30%, after the last step"})
-        prev = st.get("run") if isinstance(st.get("run"), dict) else {}
         cycle = float(prev.get("cycle") or 0) if prev.get("done") is False and prev.get("cycle") else now
         groups, said, logrows, done, cache = {}, [], [], True, {}   # the cache is shared: groups hold the same bets
         sigs, skipped = {}, []                        # each group as the run first read it; groups an Undo touched meanwhile
@@ -31402,7 +31536,7 @@ def knob_tune(now=None, force=False, budget=KNOB_BUDGET):
                 done = False
                 break
             e = dict(st["groups"].get(g) or {}) if isinstance(st["groups"].get(g), dict) else {}
-            sigs[g] = _knob_grp_sig(st["groups"].get(g))
+            sigs[g] = _knob_grp_sig(st["groups"].get(g)) + _knob_brake_sig(st, g)
             if cycle < now and float(e.get("at") or 0) >= cycle:
                 continue                              # already judged in this weekly cycle (a run cut short resumes)
             v = dict(e.get("v") or {}) if isinstance(e.get("v"), dict) else {}
@@ -31567,8 +31701,14 @@ def knob_tune(now=None, force=False, budget=KNOB_BUDGET):
                                 r.get("hold_n"), r["say"][:600], r.get("n"), r.get("staked"), json.dumps(r["from"]), ver))
 
         def put(d):
+            try:                                      # Pete's controls again, fresh: a freeze, Autopilot off or the cautious brake
+                ctl_now, caut_now, ctl_bad = ap_knob_ctl(now), _knob_cautious(), False   # may have landed mid-run
+            except Exception:
+                ctl_now, caut_now, ctl_bad = None, True, True     # fail closed: unreadable controls save nothing
             for g_, e_ in groups.items():             # an Undo while this run was judging changed the group: never write over it
-                if _knob_grp_sig(d["groups"].get(g_)) != sigs.get(g_):
+                if _knob_grp_sig(d["groups"].get(g_)) + _knob_brake_sig(d, g_) != sigs.get(g_):   # an Undo or the brake got there first
+                    skipped.append(g_)
+                elif ctl_bad or _knob_put_blocked_safe(g_, e_, ctl_now, caut_now, now):   # a control stopped its live step
                     skipped.append(g_)
                 else:
                     d["groups"][g_] = e_
@@ -31576,7 +31716,7 @@ def knob_tune(now=None, force=False, budget=KNOB_BUDGET):
             d["_at"] = now
             d["_next"] = now + (KNOB_TUNE_EVERY if ok_ else KNOB_RETRY)
             d["run"] = {"at": now, "secs": round(time.monotonic() - t0, 1), "done": ok_, "groups": len(groups) - len(skipped),
-                        "mode": "live" if live else KNOB_MODE, "cycle": cycle,
+                        "mode": "live" if live else KNOB_MODE, "cycle": cycle, "lvl": lvl,
                         "why": None if ok_ else "you changed a setting while it ran; that league is judged again tomorrow"
                         if done else "ran out of time; the rest waits a day"}
             for name in ("auto_cap", "hedge_cap"):     # #260: Pete's own value, kept apart from any system raise
@@ -31860,13 +32000,23 @@ def knob_brake_pass(now=None, force=False):
         return []
 
 
-def knob_pass(now=None):
+def knob_tune_run(now=None):
+    """The weekly stepper alone, for the watcher's own background thread (a run can now take minutes, so it must never sit on
+    the shadow loop's thread). Returns the lines to log. Never raises."""
+    try:
+        return [f"self-tuning {m}" for m in knob_tune(now)]
+    except Exception as err:
+        print("knob tune:", type(err).__name__, err)
+        return []
+
+
+def knob_pass(now=None, tune=True):
     """The watcher's call (outside odds.lock): the brake (every 30 min), then the stepper (weekly). Returns
-    (lines to log, messages to push). Never raises."""
+    (lines to log, messages to push). Never raises. `tune=False` leaves the stepper to `knob_tune_run` on its own thread."""
     try:
         pushes = knob_brake_pass(now)
         feed_resolve(now)                             # close score-age episodes that have waited long enough
-        steps = knob_tune(now)
+        steps = knob_tune(now) if tune else []
         steps = list(steps) + sell_bar_tick(now)      # record-only: logs what it would change, never sells
         result = ([f"brake: {m}" for m in pushes] + [f"self-tuning {m}" for m in steps], pushes)
     except Exception as err:

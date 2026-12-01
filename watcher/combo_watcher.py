@@ -2564,6 +2564,33 @@ def held_teams(odds):
 WATCHER = {}
 
 
+KNOB_TUNE_THREAD = [None]
+
+
+def knob_tune_kick(odds, log=None):
+    """The weekly knob stepper on its OWN daemon thread, one at a time (a run can take up to 8 minutes now, and the shadow loop
+    also runs the killer deals, the live panel re-collect and standing orders, whose prices go stale after 6 minutes). The loop
+    never waits for it. Reads history and writes only combo_knobs.json (the knob table), as before. Never raises."""
+    try:
+        t = KNOB_TUNE_THREAD[0]
+        if t is not None and t.is_alive():
+            return False
+        eng = odds.engine()
+
+        def work():
+            try:
+                for m in eng.knob_tune_run():
+                    (log or print)("knobs:", m)
+            except Exception as err:
+                (log or print)("self-tuning skipped:", type(err).__name__, err)
+        KNOB_TUNE_THREAD[0] = threading.Thread(target=work, name="knob-tune", daemon=True)
+        KNOB_TUNE_THREAD[0].start()
+        return True
+    except Exception as err:
+        (log or print)("self-tuning not started:", type(err).__name__, err)
+        return False
+
+
 def shadow_loop(odds, notifier=None, every=600):
     """Paper full-auto trading on the Mac (see the planner's shadow section). Real quotes, no money."""
     time.sleep(120)
@@ -2630,11 +2657,12 @@ def shadow_loop(odds, notifier=None, every=600):
         except Exception as err:
             log("smart-sell scorecard skipped:", type(err).__name__, err)
         try:                                              # self-tuning (#228), OUTSIDE odds.lock: brake every 30 min,
-            lines, pushes = odds.engine().knob_pass()     # stepper weekly, time-bounded; reads history only and writes
+            lines, pushes = odds.engine().knob_pass(tune=False)   # brake etc; the weekly stepper has its own thread below
             for m in lines:                               # combo_knobs.json + knob_shadow. With 'Let smart sell tune
                 log("knobs:", m)                          # its own numbers' on, smart sell's exit numbers read them
             for m in pushes if notifier else []:          # (PR3); everything else stays a test
                 notifier.add(m)                           # a brake only: one per league per 14 days
+            knob_tune_kick(odds, log)                     # the weekly stepper: own thread, never waited for (its clock can reach 8 min)
         except Exception as err:
             log("self-tuning test skipped:", type(err).__name__, err)
         try:                                              # "cover the early games" paper test, over the NFL week
