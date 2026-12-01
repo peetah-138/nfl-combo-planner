@@ -319,3 +319,13 @@ input.stake{width:72px;border:1px solid var(--line);background:var(--panel2);col
 .berr i{font-style:normal;font-weight:800}
 .nice{min-height:44px;min-width:160px;font-size:var(--t-lg);font-weight:700}
 @media (prefers-reduced-motion:reduce){.btn.st-bad{animation:none}.berr{animation:none}}
+
+/* the "showing an older answer" note grows in and shrinks away (rows 0fr to 1fr) so the page below glides instead of jumping; a redraw re-inserts it with .still (no replay) */
+.stalenote{display:grid;grid-template-rows:1fr;font-size:12px;margin:0 0 8px;animation:stIn .25s ease-out}
+.stalenote>div{overflow:hidden;min-height:0}
+.stalenote.still{animation:none}
+.stalenote.out{grid-template-rows:0fr;margin-bottom:0;animation:stOut .25s ease-in forwards}
+.stalenote.tap{cursor:pointer;text-decoration:underline;text-underline-offset:2px}
+@keyframes stIn{from{grid-template-rows:0fr;opacity:0;margin-bottom:0}to{grid-template-rows:1fr;opacity:1;margin-bottom:8px}}
+@keyframes stOut{from{grid-template-rows:1fr;opacity:1;margin-bottom:8px}to{grid-template-rows:0fr;opacity:0;margin-bottom:0}}
+@media (prefers-reduced-motion:reduce){.stalenote,.stalenote.out{animation:none}}

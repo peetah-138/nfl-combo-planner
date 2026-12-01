@@ -97,7 +97,7 @@ with sync_playwright() as pw:
     pg.evaluate("faCard({on:false,lessons:{log:['Skip late NBA totals'],log_notes:['It saved $3.20 last week.']}},false)"); time.sleep(.5)
     if "learned" in (pg.evaluate("document.querySelector('#toast.on')?document.querySelector('#toast').textContent:''") or ""): bad("first sight of the lessons must be silent")
     pg.evaluate("faCard({on:false,lessons:{log:['Trim stakes on back-to-backs','Skip late NBA totals'],log_notes:['It saved $4.10 over 9 bets.','It saved $3.20 last week.']}},false)")
-    if not until(pg, "document.querySelector('#toast').textContent.includes('Full auto learned something: Trim stakes on back-to-backs It saved $4.10')", 3): bad("a new lesson should toast with its dollars")
+    if not until(pg, "document.querySelector('#toast').textContent.includes('Full auto learned something: Trim stakes on back-to-backs — It saved $4.10')", 3): bad("a new lesson should toast with its dollars")
     shot(pg, "delight_lesson_toast.png")
     pg.evaluate("toastHide()"); time.sleep(.4)
     pg.evaluate("faCard({on:false,lessons:{log:['Trim stakes on back-to-backs','Skip late NBA totals'],log_notes:[]}},false)"); time.sleep(.5)

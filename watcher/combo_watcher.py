@@ -953,6 +953,7 @@ class ActBusy(Exception):
 
 
 RES_TTL_S = 25   # how long a Results copy is fresh (the webapp's RES_TTL)
+RES_WARM_S = 12  # the background loop rebuilds once a copy is this old, so a visit almost never meets a copy past RES_TTL_S
 
 
 def res_warm_due(now, res, waiting):
@@ -961,7 +962,7 @@ def res_warm_due(now, res, waiting):
     fetch, so the loop stands aside like Live's does (taps go first); it tries again on its next turn."""
     if waiting:
         return False
-    return now - res["asked"] < 900 and (now - res["at"] > RES_TTL_S - 5 or res["bgen"] != res["gen"])
+    return now - res["asked"] < 900 and (now - res["at"] > RES_WARM_S or res["bgen"] != res["gen"])
 
 
 class TapLock:
@@ -3915,7 +3916,7 @@ def webapp_main():
             if v2 is not None and c["money"] == m and c["bgen"] == c["gen"]:
                 return v2
             if v2 is not None and time.time() - c["at"] < RES_STALE_MAX:
-                return dict(v2, stale=True, age=int(time.time() - c["at"]))
+                return dict(v2, stale=True, age=int(time.time() - c["at"]), moved=c["money"] != m)   # moved: a sale/fill/settlement since this copy, so its money is out of date and the page says so at once
         return {"error": "Results are still being worked out. Try again in a moment." + (f" ({c['err']})" if c["err"] else ""), "building": True}
 
     def res_warm_loop():
@@ -3923,7 +3924,7 @@ def webapp_main():
         time.sleep(4)
         res_build()
         while True:
-            time.sleep(10)
+            time.sleep(5)
             try:
                 if res_warm_due(time.time(), RES, ACT.waiting):
                     res_build()
