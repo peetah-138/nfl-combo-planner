@@ -5,7 +5,7 @@
    fetches), a new autopilot lesson (the server's own words and its own dollar note, shown once per lesson on a phone), and a
    one-time count-up of the Live hero figures on the first fresh paint of a page load (never on a refresh, never on a cached
    copy, never on a figure marked data-still, #195). Animation is transform/opacity only (delight.css) and never delays data:
-   the final number is in the DOM and in the aria-label from the first frame.
+   the real figure is in the aria-label from the first frame (the digits on screen roll up for 420 ms).
    No-motion test mode: add ?nomo=1 to the address (or set localStorage cw_nomo=1) and the page behaves as if the phone asked
    for reduced motion (matchMedia says so, so every module stills itself) and delight.css switches every animation and
    transition off. Playwright's reduced_motion='reduce' works too. The pure parts are exported on Delight and exact-value
@@ -29,7 +29,8 @@ function lessonPlan(seen,log,notes,week){const L=(Array.isArray(log)?log:[]).fil
  const keep=L.concat(seen.filter(x=>!L.includes(x))).slice(0,SEEN_MAX);
  if(!fresh.length)return {seed:keep,fresh,text:''};
  const f=fresh[0],more=fresh.length>1?' (+'+(fresh.length-1)+' more)':'';
- return {seed:keep,fresh,text:('Full auto learned something: '+f.t+(f.n?' '+f.n:'')+more).slice(0,260)};}
+ const full='Full auto learned something: '+f.t+(f.n?' — '+f.n:'')+more;
+ return {seed:keep,fresh,text:full.length>260?full.slice(0,259).trimEnd()+'…':full};}
 /* should this hero figure count up now? once per key per page load, only on a fresh paint, never for a still figure */
 function countPlan(o){o=o||{};if(!COUNT_KEYS.test(String(o.key||'')))return false;
  if(o.counted||o.hadPrev||o.still||o.reduce||o.hidden||!o.fresh)return false;
@@ -65,7 +66,7 @@ function dayMoment(prev,d,won0){const t=d&&d.today,pt=prev&&prev.today,now=Date.
  if(!plan)return;lset('cw_dayup',day);
  const wonNow=Object.keys(S.momSeen||{}).filter(k=>k[0]==='w').length>won0;   // a big win moment already celebrated on this fetch: no second burst
  D.glowAt=now;D.glowTxt=plan.text;glowPaint();
- if(!wonNow&&typeof celebrate==='function')celebrate(20);
+ if(!wonNow&&typeof Motion4!=='undefined')Motion4.confetti(20,{});   // confetti only: a background refresh gives no haptic (celebrate() would)
  toast(plan.text,5000,'good');}
 function glowPaint(){if(!D.glowAt||Date.now()-D.glowAt>1800){return;}const h=document.querySelector('#main .kpis.hero');if(!h||h.classList.contains('dlglow'))return;
  h.style.setProperty('--dlel',(Date.now()-D.glowAt)+'ms');h.classList.add('dlglow');}
@@ -80,7 +81,7 @@ function heroCount(pre){if(!pre||!pre.length)return;const hid=document.hidden,re
   D.counted[x.k]=1;if(el.classList.contains('fl-up')||el.classList.contains('fl-down'))return;
   const f=el.dataset.f,pre2=el.dataset.pre||'',fin=el.textContent;
   if(!el.getAttribute('aria-label')&&el.parentElement&&!el.closest('[aria-label]'))el.setAttribute('aria-label',fin);   // the real figure, for a screen reader, from the first frame
-  const t0=performance.now();const step=t=>{if(!el.isConnected)return;const k=Math.min(1,(t-t0)/COUNT_MS);el.textContent=k<1?pre2+fmtNum(countAt(v,k),f):fin;if(k<1)requestAnimationFrame(step);};requestAnimationFrame(step);});}
+  const t0=performance.now();const step=t=>{if(!el.isConnected)return;const k=Math.min(1,(t-t0)/COUNT_MS);el.textContent=k<1?pre2+fmtNum(countAt(v,k),f):(el.dataset.v!=null&&Number.isFinite(parseFloat(el.dataset.v))&&parseFloat(el.dataset.v)!==v?pre2+fmtNum(parseFloat(el.dataset.v),f):fin);if(k<1)requestAnimationFrame(step);};requestAnimationFrame(step);});}
 try{if(typeof document!=='undefined'&&typeof S!=='undefined'&&typeof renderLive==='function')install();}catch(e){}
 return {dayPlan,lessonPlan,countPlan,countAt,COUNT_MS,GAP_MS,SEEN_MAX};})();
 if(typeof module!=='undefined'&&module.exports)module.exports=Delight;

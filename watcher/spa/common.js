@@ -214,11 +214,22 @@ function go(v,dir){hap('selection');const same=S.view===v;if(!same)S.entered=tru
  if(!(v==='results'&&S.res&&S.resAt>(S.actAt||0)&&Date.now()-S.resAt<20000&&!S.res.stale)&&!(v==='results'&&S.gets&&S.gets.results&&S.gets.results.size))load(v);}   // (perf) leaving a screen cancels its reads; Results isn't re-asked within 20 s unless a tap happened or a read is already out
 function render(){({live:renderLive,games:renderGames,build:renderBuild,results:renderResults,settings:renderSettings}[S.view]||renderLive)();afterPaint();staleNote();}
 /* (#755) A refresh that fails leaves the screen on its last drawing; say so quietly, once, at the top, until a refresh works. */
-function staleNote(){try{document.querySelectorAll('#stalenote').forEach(e=>e.remove());const m=$('#main');if(!m||!(S.stale||{})[S.view])return;
- const d=document.createElement('div');d.id='stalenote';d.className='m';d.setAttribute('role','status');d.style.cssText='font-size:12px;margin:2px 0 8px';
- const rs=S.view==='results'&&S.res&&S.res.stale?Math.max(1,Math.round((S.res.age||0)+(Date.now()-(S.resAt||Date.now()))/1000)):0;
- d.textContent=rs?'Showing results from '+(rs<90?rs+' seconds':Math.round(rs/60)+' minutes')+' ago. A fresh answer is on its way.':'Showing the last update. It could not refresh just now, and it will try again.';m.insertBefore(d,m.firstChild);}catch(e){}}
-S.nums=S.nums||{};S.sigs=S.sigs||{};S.entered=true;   // the first real paint of the page staggers in too
+const STALE_OLD_S=60;   // a Results copy younger than this, with no tap since, is not worth a note: the fresh one lands in a few seconds
+function staleNote(){try{const old=document.getElementById('stalenote');if(old)old.remove();const m=$('#main');if(!m)return;
+ const on=!!(S.stale||{})[S.view];
+ const rr=S.view==='results'&&S.res&&S.res.stale,age=rr?(S.res.age||0)+(Date.now()-(S.resAt||Date.now()))/1000:0,rs=rr?Math.max(1,Math.round(age)):0;
+ const gaveUp=!!(rr&&(S.resTries||0)>=4);   // the quiet retries ran out: stop promising, offer a tap
+ const acted=!!(rr&&(S.actAt||0)>(S.resAt||0)-(S.res.age||0)*1000);   // a tap landed after this copy was made: it is out of date for a reason
+ const show=on&&(!rr||age>=STALE_OLD_S||acted||gaveUp);
+ if(!show){if(S.staleShown){S.staleShown=false;if(!matchMedia('(prefers-reduced-motion: reduce)').matches){const g=document.createElement('div');g.id='stalenote';g.className='m stalenote out';g.setAttribute('aria-hidden','true');g.innerHTML='<div><div>&nbsp;</div></div>';g.addEventListener('animationend',()=>g.remove());m.insertBefore(g,m.firstChild);setTimeout(()=>g.remove(),600);}}return;}
+ const d=document.createElement('div');d.id='stalenote';d.className='m stalenote'+(S.staleShown?' still':'');
+ if(!S.staleShown)d.setAttribute('role','status');   // announced once when it first appears, not on every redraw
+ S.staleShown=true;
+ const inner=document.createElement('div'),t=document.createElement('div');inner.appendChild(t);d.appendChild(inner);
+ if(gaveUp){t.textContent='Couldn\u2019t refresh just now \u2014 tap to try again.';d.classList.add('tap');d.tabIndex=0;d.setAttribute('role','button');
+  const go2=()=>{S.resTries=0;t.textContent='Trying again\u2026';load('results').catch(()=>{});};d.onclick=go2;d.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();go2();}};}
+ else t.textContent=rs?'Showing results from '+(rs<90?rs+(rs===1?' second':' seconds'):Math.round(rs/60)+' minutes')+' ago. A fresh answer is on its way.':'Showing the last update. It could not refresh just now, and it will try again.';
+ m.insertBefore(d,m.firstChild);}catch(e){}}S.nums=S.nums||{};S.sigs=S.sigs||{};S.entered=true;   // the first real paint of the page staggers in too
 const rndm=x=>Math.sign(x)*Math.round(Math.abs(x));   // rounds on magnitude, so -0.5 and +0.5 match
 function fmtNum(v,f){return f==='pct'?pct(v):f==='int'?String(Math.round(v)):f==='cint'?Math.round(v).toLocaleString('en-US'):f==='cent'?Math.round(v*100)+'¢':f==='chg'?(r=>(r>0?'+':r<0?'−':'')+Math.abs(r)+'%')(rndm(v*100)):f==='chgd'?(r=>(r>0?'+':r<0?'−':'')+'$'+(Math.abs(r)/100).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2}))(rndm(v*100)):f==='absm'?money(Math.abs(v)):f==='sm'?smoney(v):f==='spct'?(v>=0?'+':'−')+Math.abs(Math.round(v*100))+'%':money(v);}
 function stagger(){if(!S.entered||document.querySelector('#main .skel,#main .hsk'))return;S.entered=false;if(matchMedia('(prefers-reduced-motion: reduce)').matches)return;

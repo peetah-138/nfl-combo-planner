@@ -2683,7 +2683,8 @@ def learner_health_view(now=None, max_age=60):
         c.update(at=now, v=v)
         return v
     except Exception:
-        return {"ok": True, "n": 0, "issues": [], "line": "Learning health could not be read just now."}
+        # the check itself failed: say so, neutrally. Never ok=True (a green OK would claim a clean bill of health nobody read)
+        return {"ok": None, "unread": True, "n": 0, "issues": [], "line": "Learning health could not be read just now."}
 
 
 def learner_health_pass(send, now=None):

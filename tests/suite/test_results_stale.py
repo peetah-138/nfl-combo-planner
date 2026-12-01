@@ -27,6 +27,9 @@ def bad(m): problems.append(m); print("PROBLEM:", m)
 # 3. the warm loop's decision: never while a tap waits, otherwise as before
 R = {"asked": 1000.0, "at": 1000.0, "bgen": 1, "gen": 1}
 if not W.res_warm_due(1030.0, R, 0): bad("an old copy that was asked about lately should be rebuilt")
+if not W.res_warm_due(1013.0, R, 0): bad("a copy older than ~12 s should be rebuilt early, so a visit rarely meets one past 25 s")
+if W.res_warm_due(1011.0, R, 0): bad("a copy under ~12 s old should not be rebuilt yet")
+if not (W.RES_WARM_S < W.RES_TTL_S - 10): bad("the warm threshold should leave real headroom under the 25 s freshness window")
 if W.res_warm_due(1030.0, R, 1): bad("the Results rebuild must stand aside while a tap is waiting")
 if W.res_warm_due(1010.0, R, 0): bad("a fresh copy should not be rebuilt")
 if not W.res_warm_due(1010.0, dict(R, bgen=0), 0): bad("a tap or settings change (new generation) should rebuild")
@@ -42,22 +45,26 @@ with sync_playwright() as pw:
     pg = ctx.new_page(); errs = []; pg.on("pageerror", lambda e: errs.append(str(e)))
     pg.goto(B + "/app"); time.sleep(2.5)
 
-    # 1. an older copy says so, and keeps saying so until a fresh one arrives
-    mode = {"stale": True}
+    # 1. a genuinely old copy (over a minute) says so, and keeps saying so until a fresh one arrives
+    mode = {"stale": True, "age": 90}
     def answer(route):
-        body = dict(RES, stale=True, age=12) if mode["stale"] else dict(RES)
+        body = dict(RES, stale=True, age=mode["age"]) if mode["stale"] else dict(RES)
         route.fulfill(status=200, content_type="application/json", body=json.dumps(body))
     pg.route("**/app/api/results", answer)
-    pg.evaluate("S.res=null;S.resAt=0;S.an=S.pr=null;S.anAt=S.prAt=0;S.stale={};S.lerr={};S.resTries=0;localStorage.clear();S.view='live';go('results')")
+    reset = "S.res=null;S.resAt=0;S.an=S.pr=null;S.anAt=S.prAt=0;S.stale={};S.lerr={};S.resTries=0;S.actAt=0;S.staleShown=false;localStorage.clear();S.view='live';go('results')"
+    pg.evaluate(reset)
     try:
         pg.wait_for_function("!!document.querySelector('#stalenote')", timeout=10000)
         txt = pg.inner_text("#stalenote")
         if "seconds" not in txt and "minute" not in txt: bad(f"the stale note should say how old the answer is: {txt}")
-        if "12" not in txt and "13" not in txt: bad(f"the stale note should carry the age (about 12 s): {txt}")
+        if "90" not in txt and "91" not in txt and "2 minutes" not in txt: bad(f"the stale note should carry the age (about 90 s): {txt}")
+        if "1 seconds" in txt: bad(f"pluralise: {txt}")
     except Exception:
-        bad("an older Results copy was shown with no note saying so")
+        bad("a genuinely old Results copy was shown with no note saying so")
     pg.evaluate("render()")
     if not pg.evaluate("!!document.querySelector('#stalenote')"): bad("a redraw dropped the stale note while the copy is still old")
+    # a redraw must not make a screen reader say it again: only the first insert is role=status
+    if pg.evaluate("document.querySelector('#stalenote').getAttribute('role')"): bad("a redrawn stale note should not carry role=status again")
     # the analytics/promote reads landing (and taps on the screen) redraw Results directly, not through render(): the note must survive
     # that too. Called straight, so there is no race with the real reads (which made this test fail now and then on a slow runner).
     pg.evaluate("renderResults()")
@@ -65,9 +72,37 @@ with sync_playwright() as pw:
     mode["stale"] = False
     pg.evaluate("S.resTries=0;load('results')")
     try:
-        pg.wait_for_function("!document.querySelector('#stalenote')&&S.res&&!S.res.stale", timeout=10000)
+        pg.wait_for_function("!S.res.stale&&S.res&&!document.querySelector('#stalenote:not(.out)')", timeout=10000)
     except Exception:
         bad("the stale note stayed after a fresh answer arrived")
+    # the retry limit stops promising 'on its way' and offers a tap
+    mode.update(stale=True, age=90)
+    pg.evaluate("S.resTries=4;load('results')")
+    try:
+        pg.wait_for_function("(document.querySelector('#stalenote')||{}).textContent&&document.querySelector('#stalenote').textContent.includes('tap to try again')", timeout=10000)
+        if "on its way" in pg.inner_text("#stalenote"): bad("after the retries ran out the note still promised a fresh answer")
+        mode["stale"] = False
+        pg.click("#stalenote")
+        pg.wait_for_function("S.res&&!S.res.stale&&S.resTries===0", timeout=10000)
+    except Exception:
+        bad("the give-up note should offer a tap that retries")
+
+    # 1b. a copy that is only a little old (27 s) with no tap since shows nothing at all: no note, no page jump
+    mode.update(stale=True, age=27)
+    pg.evaluate(reset)
+    pg.wait_for_function("S.res&&S.res.stale&&S.resAt>0", timeout=10000)
+    pg.wait_for_timeout(300)
+    if pg.evaluate("!!document.querySelector('#stalenote')"): bad("a 27-second-old copy with no tap since should show no note")
+    # ...but the same copy after a tap does say so (the user changed something the copy does not know about)
+    pg.evaluate("S.actAt=Date.now()+50;render()")
+    if not pg.evaluate("!!document.querySelector('#stalenote')"): bad("a young copy older than the user's last tap should show the note")
+    # 1 second old, after a tap: 'second', never '1 seconds'
+    mode.update(stale=True, age=0)
+    pg.evaluate(reset); pg.wait_for_function("S.res&&S.res.stale", timeout=10000)
+    pg.evaluate("S.actAt=Date.now()+50;S.res.age=0;S.resAt=Date.now();render()")
+    t1 = pg.evaluate("(document.querySelector('#stalenote')||{}).textContent||''")
+    if "1 seconds" in t1: bad(f"pluralise: {t1}")
+    mode["stale"] = False
     pg.unroute("**/app/api/results")
 
     # 2. a tap still running when a Results read lands: coming back to Results must ask again

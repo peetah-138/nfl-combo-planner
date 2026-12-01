@@ -88,6 +88,6 @@ function faSet(b,on,o){o=o||{};const lim={};if(o.limits)for(const k of ['cap','m
   toast(r.msg,5000);btnState(b,!!r.ok);setTimeout(()=>load(S.view),600)}).catch(()=>btnState(b,false));};
  if(on&&!o.limits&&!o.reset&&!confirm('Turn full auto on? It will approve and buy bets on its own, inside your limits, until you turn it off.'))return;
  return send(false);}
-/* Learning health: a calm, read-only row. Green when everything that learns is writing on schedule; amber with the first reason otherwise. */
-function faHealth(v){const h=v&&v.learning;if(!h)return '';const ok=h.ok!==false;
- return `<div class="mini" id="fa_health">Learning health<b class="${ok?'':'down'}">${ok?'<span class="tag good">OK</span>':'<span class="tag">Needs a look</span>'}</b></div><div class="m" style="font-size:12.5px;margin:2px 0 6px">${esc(h.line||'')}${!ok&&(h.issues||[]).length>1?` <span class="m">(${h.issues.slice(1).map(esc).join(' ')})</span>`:''}</div>`;}
+/* Learning health: a calm, read-only row. Green when everything that learns is writing on schedule; amber with the first reason otherwise; plain grey "Not checked" when the check itself could not run. */
+function faHealth(v){const h=v&&v.learning;if(!h)return '';const unread=h.ok==null||h.unread,ok=!unread&&h.ok!==false;   // unread = the check itself failed: neutral, never a green OK
+ return `<div class="mini" id="fa_health">Learning health<b class="${ok||unread?'':'down'}">${unread?'<span class="tag">Not checked</span>':ok?'<span class="tag good">OK</span>':'<span class="tag">Needs a look</span>'}</b></div><div class="m" style="font-size:12.5px;margin:2px 0 6px">${esc(h.line||'')}</div>`;}   // the line already says "(and N more)"; the extra issues are not repeated

@@ -181,3 +181,11 @@ E.fa_state()
 v = E.full_auto_view()
 ok("the full-auto card data carries the learning row", isinstance(v.get("learning"), dict) and "line" in v["learning"])
 ok("it never raises when a learner is unreadable", E.learner_health_view(NOW, max_age=0)["ok"] in (True, False))
+# when the health check itself fails the row is neutral, never a green OK
+_real_scan = E.learner_health_scan
+def _boom(*a, **k): raise RuntimeError("boom")
+E.learner_health_scan = _boom
+v = E.learner_health_view(NOW, max_age=0)
+E.learner_health_scan = _real_scan
+ok("a failed health check is not a green OK (neutral, says it could not be read)", v["ok"] is not True and v.get("unread") is True and "could not be read" in v["line"], v)
+E.LH_CACHE.update(at=0.0, v=None)
