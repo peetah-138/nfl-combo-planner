@@ -25170,6 +25170,14 @@ def _fa_candidates(st, real, now, caut, log, quiet=False):
             return None
         if held and not quiet:
             log(f"full auto lessons: left out {len(held)} bet{'' if len(held) == 1 else 's'}")
+    if TIMING_LIVE and fal_on(st):                        # (step 8) a bet buy timing skipped is skipped for the whole panel day, in every later window (live too)
+        try:
+            gone = timing_skip_ids(_panel_day(real.get("at")))
+        except Exception as err:                          # can't read what was skipped: approve nothing (a skip must never turn into a later buy)
+            log("full auto buy timing: nothing approved:", type(err).__name__, err)
+            return None
+        if gone:
+            items = [c for c in items if c.get("id") not in gone]
     if caut["level"]:                                     # (#144 soft brake) cautious: one more notch on the bar, tighten-only
         try:
             lv, lerr = _fal_vals(st) if fal_on(st) else ({"bar": {}}, None)
@@ -25445,6 +25453,12 @@ def _full_auto_pass(paused=False, may_trade=True, now=None, log=print):
     if not ids:
         return None
     day = _panel_day(real.get("at"))
+    ids = fa_timing_skip(st, items, ids, own, now, log, day)   # (#145 step 8) skip-only: drop chosen bets in a proven-losing buy window
+    sw = timing_skip_windows(st)
+    if sw and skipped:                                    # a bet in a skipped window is not an open-slot skip (it was never going to be bought)
+        skipped = [c for c in skipped if timing_bucket(c.get("kick"), now, bool(c.get("live")))[0] not in sw]
+    if not ids:
+        return None
     book = {c["id"]: own.get(c["id"], float(c.get("stake") or 0)) for c in items if c["id"] in ids}
     def _book(s):
         s["bets"].update({f"{day}|{i}": a for i, a in book.items()})   # written BEFORE approving
@@ -25498,15 +25512,20 @@ FAL = {"week": 7 * 86400, "look": 6 * 3600, "judge_max": 14 * 86400, "days": 60,
        "open": {"lo": 8, "hi": 20, "step": 1},               # (#145) the most bets full auto may have open at once
        "share": {"lo": 0.05, "hi": 1.0, "step": 0.05},       # (#145 step 6) the most of a day's cap one league / bet type may use
        "stake": {"lo": 0.5, "hi": 1.5, "step": 0.05},        # (#145 step 7) bet size as a multiple of today's size; a step is 5% of the CURRENT size
-       "capuse": {"lo": 0.5, "hi": 1.0, "step": 0.05}}       # (#145 step 7) the share of Pete's daily cap full auto may use
+       "capuse": {"lo": 0.5, "hi": 1.0, "step": 0.05},       # (#145 step 7) the share of Pete's daily cap full auto may use
+       "timing": {"lo": 0, "hi": 1, "step": 1}}              # (#145 step 8) one buy-timing bucket: 0 = buy as usual, 1 = skip full auto's buys in it
 FAL_FAST = {"tight_day": 86400}                          # a TIGHTENING may step again after a day (loosening keeps its week / 14 days)
-FAL_START = {"bar": 0.0, "sbev": 0, "skipfilter": 0, "game": 0.30, "open": FA["max_open"], "share": 1.0, "stake": 1.0, "capuse": 1.0}   # = today's behaviour (the identity); "open" starts from Pete's own number
+# (#145 step 8) Buy timing, SKIP ONLY and ON by Pete's opt-in. False = a true no-op (nothing registered, saved timing values ignored).
+# On, it does nothing until the shared evidence rule passes for a bucket (42 days of timing data, 40 bets, older 70% / newer 30%, bootstrap).
+TIMING_LIVE = True
+FAL_START = {"bar": 0.0, "sbev": 0, "skipfilter": 0, "game": 0.30, "open": FA["max_open"], "share": 1.0, "stake": 1.0, "capuse": 1.0, "timing": 0}   # = today's behaviour (the identity); "open" starts from Pete's own number
 FAL_RECS = ("bar", "sbev", "game", "open", "share", "stake", "capuse", "skipfilter")
 FAL_SKIPF = {"min_n": 20, "keep": 90 * 86400}                # (skipfilter) skipped slots a league needs before its evidence counts at all
 FAL_NAMES = {"bar": "Combo bars, league by league", "sbev": "Smart Buy bars", "game": "Per-game limit", "open": "Open-bet limit",
              "share": "Budget share, league by league and combo vs single",
              "stake": "Bet size (a multiple of today's size)", "capuse": "How much of your daily cap it uses",
-             "skipfilter": "Extra buy bar from what the filters skipped"}
+             "skipfilter": "Extra buy bar from what the filters skipped",
+             "timing": "Skip buys in a losing hours-before-start window"}
 FAL_OPEN = {"min_n": 25, "loose_mult": 2, "loose_wait": 14 * 86400, "keep": 90 * 86400, "look": 600}
 # (#145 step 6) the budget-share record: judged on the PRACTICE (paper) panel's settled bets, which the shares never filter, so a
 # shrunk league keeps producing the evidence that could win it its share back. min_n bets per key, loosening needs twice that and
@@ -25688,7 +25707,9 @@ def _fal_split(key):
     if key == "cap_use":
         return "capuse", None
     rec, lg = key.split(":", 1)
-    if rec not in ("bar", "sbev", "share", "skipfilter") or not lg:
+    if rec not in ("bar", "sbev", "share", "skipfilter", "timing") or not lg:
+        raise ValueError(key)
+    if rec == "timing" and lg not in FAL_TIMING_WINDOWS:
         raise ValueError(key)
     return rec, lg
 
@@ -25696,7 +25717,7 @@ def _fal_split(key):
 def _fal_vals(st):
     """(values, None) or (None, why). values = {'bar': {league: points}, 'sbev': {league: level}, 'game': share}. Nothing
     saved yet = the start values. A value that isn't a plain number inside its fixed range is a blocker, never a guess."""
-    out = {"bar": {}, "sbev": {}, "skipfilter": {}, "share": {}, "game": FAL_START["game"], "open": _ap_open_base(st),
+    out = {"bar": {}, "sbev": {}, "skipfilter": {}, "share": {}, "timing": {}, "game": FAL_START["game"], "open": _ap_open_base(st),
            "stake": FAL_START["stake"], "capuse": FAL_START["capuse"]}
     L = st.get("lessons")
     if L is None:
@@ -25705,8 +25726,12 @@ def _fal_vals(st):
         if not isinstance(L, dict) or not isinstance(L.get("vals", {}), dict):
             raise ValueError("lessons")
         for key, v in (L.get("vals") or {}).items():
+            if key.startswith("timing:") and not TIMING_LIVE:
+                continue                                     # (#145 step 8) switched off: a saved timing value is ignored, never a blocker
             rec, lg = _fal_split(key)
             if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v):
+                raise ValueError(key)
+            if rec == "timing" and v not in (0, 1):
                 raise ValueError(key)
             b = FAL[rec]
             if not b["lo"] - 1e-9 <= v <= b["hi"] + 1e-9 or (rec in ("sbev", "skipfilter") and int(v) != v):
@@ -25720,7 +25745,7 @@ def _fal_vals(st):
             elif rec in FAL_RISKY:
                 out[rec] = float(v)
             else:
-                out[rec][lg] = int(v) if rec in ("sbev", "skipfilter") else float(v)
+                out[rec][lg] = int(v) if rec in ("sbev", "skipfilter", "timing") else float(v)
         return out, None
     except Exception:
         return None, ("Full auto's learned numbers couldn't be read, so it approves nothing until they can. "
@@ -25771,7 +25796,8 @@ def _fal_min_n(rec):
     """The record's own minimum sample (the stepper's 10 changed / 20 new bets come on top, in knob_evidence)."""
     return {"bar": LGSH["k_roi"], "sbev": SB_OPTIN["n"], "game": EXPO["dollar_n"], "open": FAL_OPEN["min_n"],
             "share": FAL_SHARE["min_n"], "stake": FAL_RISK["min_n"], "capuse": FAL_RISK["min_n"],
-            "skipfilter": FAL_SKIPF["min_n"]}[rec]
+            "skipfilter": FAL_SKIPF["min_n"],
+            "timing": FAL_TIMING["min_n"]}[rec]
 
 
 def share_keys(c):
@@ -25794,6 +25820,99 @@ def _share_passes(rs, v):
         if ok:
             run[r["day"]] += r["s"]
     return out
+
+
+def timing_skip_windows(st):
+    """The windows step 8 is skipping right now (a set; empty when it is off or the numbers can't be read)."""
+    try:
+        if not TIMING_LIVE or not fal_on(st):
+            return set()
+        vals, err = _fal_vals(st)
+        if err:
+            return set()
+        return {lg for lg, v in vals["timing"].items() if v >= 0.5}
+    except Exception:
+        return set()
+
+
+def _tskip_table():
+    store_x("create table if not exists timing_skips(key text primary key, ts real, day text, bucket text, kind text, stake real, "
+            "pays real, tickers text, outcome text, pnl real)")
+    store_x("create index if not exists timing_skips_t on timing_skips(ts)")
+
+
+def timing_skip_ids(day):
+    """The ids step 8 skipped on this panel day (so they are never bought later that day, whatever the window). RAISES when
+    the record can't be read (the caller then approves nothing)."""
+    if not STORE.get("db"):
+        return set()
+    _tskip_table()
+    return {r["key"].split("|", 1)[1] for r in store_rows_strict("select key from timing_skips where day=?", (day,))}
+
+
+def timing_skip_record(c, b, stake, day, now):
+    """Remember a skipped bet: it is never bought later that day, and its result is worked out as if it had been held to the end
+    (paper only, buys nothing) so a skipped window can earn its way back through the shared gate. RAISES when it can't be saved."""
+    if not STORE.get("db"):
+        raise RuntimeError("no database")
+    _tskip_table()
+    try:
+        pays = _fa_slot_pays(c, stake)
+    except Exception:
+        pays = None
+    tks = [l.get("ticker") for l in c.get("legs") or [] if l.get("ticker")]
+    store_x_strict("insert or ignore into timing_skips values(?,?,?,?,?,?,?,?,?,?)",
+                   (f"{day}|{c['id']}", now, day, b, c.get("kind"), round(float(stake), 2),
+                    round(pays, 4) if pays and tks else None, json.dumps(tks) if pays and tks else None, None, None))
+
+
+def timing_skip_settle(now, limit=100):
+    """Give each skipped bet a paper result once Kalshi has settled every leg (held to the end, after fees). Drops old rows."""
+    _tskip_table()
+    rows = store_rows_strict("select key, kind, tickers, stake, pays from timing_skips where outcome is null and tickers is not null "
+                             "and ts < ? order by ts limit ?", (now - 3 * 3600, limit))
+    legs = {r["key"]: json.loads(r["tickers"]) for r in rows}
+    res = fetch_results({t for v in legs.values() for t in v}) if legs else {}
+    for r in rows:
+        rs = [res.get(t) for t in legs[r["key"]]]
+        out = "lost" if "no" in rs else "won" if rs and all(x == "yes" for x in rs) else None
+        if not out:
+            continue
+        pnl = _lgsh_pnl(out, r["stake"], r["pays"]) if r["kind"] == "combo" else (r["pays"] - r["stake"] if out == "won" else -r["stake"])
+        store_x_strict("update timing_skips set outcome=?, pnl=? where key=?", (out, round(pnl, 4), r["key"]))
+    store_x("delete from timing_skips where ts < ?", (now - (FAL_TIMING["days"] + 10) * 86400,))
+
+
+def fa_timing_skip(st, items, ids, own, now, log=print, day=None):
+    """Drop the chosen bets whose buy window autopilot has stopped buying in. Remove-only. Each dropped bet is written down for
+    the panel day, so it can't come back as an extra and be bought in a later window (a skip is not a delay). Fails closed."""
+    if not TIMING_LIVE or not fal_on(st):
+        return ids
+    vals, err = _fal_vals(st)
+    if err:
+        log("full auto buy timing: nothing approved this pass:", err)
+        return []
+    skip = {lg for lg, v in vals["timing"].items() if v >= 0.5}
+    if not skip:
+        return ids
+    day = day or _panel_day(now)
+    byid = {c["id"]: c for c in items}
+    keep = []
+    for i in ids:
+        c = byid.get(i) or {}
+        b, _ = timing_bucket(c.get("kick"), now, bool(c.get("live")))
+        if b not in skip:
+            keep.append(i)
+            continue
+        stake = float(own.pop(i, None) or c.get("stake") or 0)
+        try:
+            timing_skip_record(c, b, stake, day, now)
+        except Exception as e:                            # can't write it down: buy nothing this pass rather than risk a later buy
+            log("full auto buy timing: nothing approved this pass:", type(e).__name__, e)
+            return []
+        log(f"full auto skipped a ${stake:.2f} buy {FAL_TIMING_WINDOWS[b]}: autopilot stopped buying in that window "
+            "because those buys lost money after fees (its log has the dollars). It stays skipped for the rest of the day.")
+    return keep
 
 
 def _fa_level_saved(st):
@@ -25951,6 +26070,67 @@ def _capuse_load(now):
     by, _ = _share_load(now)
     rows = sorted([r for k in ("share:@combo", "share:@single") for r in by.get(k, [])], key=lambda r: (r["day"], r["k"]))
     return ({"cap_use": rows} if rows else {}), _capuse_passes
+
+
+_TIMING_ALIAS = {"lt1h": "lt1h", "<1h": "lt1h", "under1h": "lt1h", "under 1h": "lt1h", "0-1h": "lt1h",
+                 "1-6h": "1-6h", "1to6h": "1-6h", "1-6": "1-6h",
+                 "6-24h": "6-24h", "6to24h": "6-24h", "6-24": "6-24h",
+                 "24h+": "24h+", "24h": "24h+", "24+": "24h+", ">24h": "24h+", "24h plus": "24h+"}
+
+
+def _timing_norm(b):
+    """A timing bucket name in its one canonical spelling, or None for 'live' and anything unknown (never skippable)."""
+    if not isinstance(b, str):
+        return None
+    return _TIMING_ALIAS.get(b.strip().lower().replace("_", " ").replace("\u2013", "-"))
+
+
+def _timing_passes(rs, v):
+    return [v < 0.5 for _ in rs]                             # value 1 = skip the window: no bet in it passes
+
+
+def _timing_load(now):
+    """({'timing:<window>': [row]}, passes) from full auto's real settled bets in the timing log. A row is {k: when, d: dollars
+    the bet made after fees (pl_real, else pl), s: stake}. Windows are canonical (split spellings merge; 'live' and unknown
+    names never count). Nothing is returned until the timing data spans FAL_TIMING['min_days'] (the shared gate has no span
+    check of its own). RAISES when unreadable (the caller then takes no step)."""
+    _timing_table()
+    first = store_rows_strict("select min(ts) t from timing_log where mode='real' and auto=1")
+    t0 = first[0]["t"] if first else None
+    if not t0 or (now - float(t0)) / 86400 < FAL_TIMING["min_days"]:
+        return {}, _timing_passes
+    rows = store_rows_strict(
+        "select ts, bucket, stake, pl, pl_real from timing_log where mode='real' and auto=1 and result in ('won','lost') "
+        "and ts >= ?", (now - FAL_TIMING["days"] * 86400,))
+    by = defaultdict(list)
+    for r in rows:
+        b = _timing_norm(r["bucket"])
+        if b is None:
+            continue
+        net = r["pl_real"] if r["pl_real"] is not None else r["pl"]
+        try:
+            net, stake, ts = float(net), float(r["stake"] or 0), float(r["ts"])
+        except (TypeError, ValueError):
+            raise ValueError("unreadable timing row")
+        if not (math.isfinite(net) and math.isfinite(stake) and math.isfinite(ts)):
+            raise ValueError("unreadable timing row")
+        by[_fal_key("timing", b)].append({"k": ts, "d": net, "s": stake})
+    _tskip_table()                                           # paper rows: bets a skipped window turned away, held to the end (nothing was bought)
+    for r in store_rows_strict("select ts, bucket, stake, pnl from timing_skips where outcome in ('won','lost') and pnl is not null "
+                               "and ts >= ?", (now - FAL_TIMING["days"] * 86400,)):
+        b = _timing_norm(r["bucket"])
+        if b is None:
+            continue
+        try:
+            net, stake, ts = float(r["pnl"]), float(r["stake"] or 0), float(r["ts"])
+        except (TypeError, ValueError):
+            raise ValueError("unreadable timing row")
+        if not (math.isfinite(net) and math.isfinite(stake) and math.isfinite(ts)):
+            raise ValueError("unreadable timing row")
+        by[_fal_key("timing", b)].append({"k": ts, "d": net, "s": stake})
+    for v in by.values():
+        v.sort(key=lambda r: r["k"])
+    return dict(by), _timing_passes
 
 
 def _ap_quiet(st, now):
@@ -26149,6 +26329,8 @@ def _fal_load(rec, now):
         return _stake_load(now)
     if rec == "capuse":
         return _capuse_load(now)
+    if rec == "timing":
+        return _timing_load(now)
     if rec == "bar":
         _league_shadow_q_table()
         for r in store_rows_strict("select ts, league, pct, cut_now, stake, pnl from league_shadow_q where outcome is not null "
@@ -26250,6 +26432,8 @@ def _fal_judge(rec, key, rs, passes, a, b, last_at):
 
 
 def _fal_val_text(rec, v):
+    if rec == "timing":
+        return "skipped" if v >= 0.5 else "buying as usual"
     if rec == "open":
         return f"{int(v)} open bets"
     if rec == "share":
@@ -26268,6 +26452,8 @@ def _fal_val_text(rec, v):
 def _fal_change(key, dirn, to=None):
     """A step in plain words: 'Raised the NBA combo bar a little' (a per-game limit goes the other way: tighter = lower)."""
     rec, _ = _fal_split(key)
+    if rec == "timing":
+        return f"{'Stopped' if dirn == 'tighter' else 'Started again'} full-auto buys {FAL_TIMING_WINDOWS[_fal_split(key)[1]]}"
     up = (dirn == "tighter") != (rec in ("game", "open", "share") + FAL_RISKY)
     tail = f" to {_fal_val_text(rec, to)}" if rec in ("game", "open", "share") + FAL_RISKY and to is not None else " one level" if rec in ("sbev", "skipfilter") else " a little"
     return f"{'Raised' if up else 'Lowered'} the {_fal_name(key)}{tail}"
@@ -26275,6 +26461,8 @@ def _fal_change(key, dirn, to=None):
 
 def _fal_name(key):
     rec, lg = _fal_split(key)
+    if rec == "timing":
+        return f"buy timing ({FAL_TIMING_WINDOWS[lg]})"
     if rec == "game":
         return "per-game limit"
     if rec == "open":
@@ -26299,6 +26487,8 @@ ap_register("share", FAL_NAMES["share"], lambda rec, now: _fal_load(rec, now), _
 ap_register("stake", FAL_NAMES["stake"], lambda rec, now: _fal_load(rec, now), _fal_min_n, _fal_val_text, FAL["stake"], FAL_START["stake"], -1)
 ap_register("capuse", FAL_NAMES["capuse"], lambda rec, now: _fal_load(rec, now), _fal_min_n, _fal_val_text, FAL["capuse"], FAL_START["capuse"], -1)
 ap_register("skipfilter", FAL_NAMES["skipfilter"], lambda rec, now: _fal_load(rec, now), _fal_min_n, _fal_val_text, FAL["skipfilter"], FAL_START["skipfilter"], 1)
+if TIMING_LIVE:                                      # (#145 step 8) skip-only buy timing; tighter = skip a bucket (value 1), start = buy as usual (0)
+    ap_register("timing", FAL_NAMES["timing"], lambda rec, now: _fal_load(rec, now), _fal_min_n, _fal_val_text, FAL["timing"], FAL_START["timing"], 1)
 
 
 def _fal_slow(L, key, rs, now, rec="open"):
@@ -26547,6 +26737,10 @@ def _fal_apply(s, plan, now):
                     why = "the soft brake stepped in within the last week, so this setting tightens one step now instead of waiting for its weekly turn."
                 else:
                     why = f"full auto's last 30 days were {money(ev['gain'])} after fees ({ev['band']} bets) and the bets since this setting last moved are also down."
+            elif rec == "timing":
+                why = (f"on {ev['band']} past full-auto bets made in that window, buying there lost ${ev['gain']:.2f} net after fees "
+                       "(the newer bets agree). Full auto now skips that window; Undo or Reset puts it back.") if a["dir"] == "tighter" else \
+                      f"on {ev['band']} past bets, buying there again would have made ${ev['gain']:.2f} more after fees."
             elif rec in FAL_RISKY:
                 why = (f"the last 30 days were up after fees, the brake has been quiet for two weeks, and on {ev['band']} past bets "
                        f"this would have made ${ev['gain']:.2f} more after fees.")
@@ -26583,7 +26777,7 @@ def _fal_apply(s, plan, now):
                 L["src"][key] = "borrow"
             L["steps"][rec], L["since"][key] = round(now), round(now)
             L["last"][rec] = {"key": key, "from": a["from"], "to": a["to"], "at": round(now),
-                              "judged": rec in FAL_RISKY and not _ap_looser(rec, a["from"], to),   # a tightening is never undone by the weekly review
+                              "judged": (rec in FAL_RISKY or rec == "timing") and not _ap_looser(rec, a["from"], to),   # a tightening is never undone by the weekly review (a skipped window stops producing bets, so there is nothing to judge it on)
                               **({"borrow": True} if a.get("borrow") else {})}
             L["change"] = {"rec": rec, "key": key, "from": a["from"], "to": a["to"], "at": round(now), "kind": "step"}
         elif lr and not lr.get("judged") and lr.get("key") == key:
@@ -26629,6 +26823,10 @@ def fal_tick(st, now, log=print):
         fa_slot_settle(now)                                  # (#145) give turned-away bets their results (a failure just means thinner evidence)
     except Exception as err:
         log("full auto open-bet evidence:", type(err).__name__, err)
+    try:
+        timing_skip_settle(now)                              # (step 8) paper results for bets a skipped window turned away (thinner evidence on failure)
+    except Exception as err:
+        log("full auto buy timing evidence:", type(err).__name__, err)
     try:
         plan = _fal_plan(st, now)
     except Exception as err:                                 # any error at all: no step
@@ -27000,7 +27198,7 @@ def ap_freeze(key, on):
 # Pete's own limits (bankroll, daily cap, loss limit, Pause, his open-bet number, the streak limit) are never written.
 AP_DRIFT_GROUPS = (("spend", "How much it bets"), ("picky", "How picky it is"), ("sell", "How smart sell sells"))
 AP_DRIFT_REC_GROUP = {"stake": "spend", "capuse": "spend", "share": "spend", "game": "spend", "open": "spend",
-                      "bar": "picky", "sbev": "picky", "skipfilter": "picky"}
+                      "bar": "picky", "sbev": "picky", "skipfilter": "picky", "timing": "picky"}
 AP_DRIFT_KEY_MAX = 64
 
 
@@ -27017,7 +27215,7 @@ def _ap_short(rec, v):
         return f"{round(v * 100, 1):g}% of bankroll"
     if rec == "bar":
         return f"+{v:g} point" + ("" if abs(v - 1) < 1e-9 else "s")
-    if rec in ("sbev", "skipfilter"):
+    if rec in ("sbev", "skipfilter", "timing"):
         return _fal_val_text(rec, v)
     return f"{v:g}"
 
@@ -27106,6 +27304,8 @@ def ap_drift_items(st, now=None, kst=None):
         add("sbev", _fal_key("sbev", lg), FAL_START["sbev"], v)
     for lg, v in sorted(vals["skipfilter"].items()):
         add("skipfilter", _fal_key("skipfilter", lg), FAL_START["skipfilter"], v)
+    for lg, v in sorted(vals["timing"].items()):
+        add("timing", _fal_key("timing", lg), FAL_START["timing"], v)
     add("game", "game_share", FAL_START["game"], vals["game"])
     base = _ap_open_base(st)
     if isinstance(L.get("vals"), dict) and "open_slots" in L["vals"]:
@@ -27433,7 +27633,7 @@ def ap_timing_proposal(st, now):
     out = {"at": round(now), "days": round(days, 1), "n": len(rows), "state": "collecting", "text": ""}
     if not rows or days < FAL_TIMING["min_days"]:
         out["text"] = (f"Buy timing: collecting data ({round(days)} of {FAL_TIMING['min_days']} days). "
-                       "This only ever makes a suggestion; nothing about when full auto buys changes.")
+                       "Autopilot only ever skips a window, and only once the evidence passes.")
         return out
     by = defaultdict(list)
     for r in rows:
@@ -27459,9 +27659,10 @@ def ap_timing_proposal(st, now):
         return out
     b, gain, n = best
     out.update(state="proposal", bucket=b, gain=round(gain, 2), n_bucket=n,
-               text=(f"Buy timing suggestion (nothing was changed): full auto's buys made {FAL_TIMING_WINDOWS[b]} lost "
+               text=(f"Buy timing suggestion{' (nothing was changed)' if not TIMING_LIVE else ''}: full auto's buys made {FAL_TIMING_WINDOWS[b]} lost "
                      f"${gain:.2f} net after fees on {n} bets, and the newer bets agree. This is a pattern in past bets, "
-                     "not a promise. Nothing changes on its own; ask if you want full auto to skip that window."))
+                     "not a promise. " + ("Autopilot skips that window at its next weekly step (Undo or Reset puts it back)."
+                                          if TIMING_LIVE else "Nothing changes on its own; ask if you want full auto to skip that window.")))
     return out
 
 
@@ -27515,6 +27716,8 @@ def _fal_clv_for(rows, key):
         rec, lg = _fal_split(key)
     except Exception:
         return None
+    if rec == "timing":
+        return None        # (step 8) the closing-line rows carry no hours-before-start window, so they cannot speak for one window: no CLV path to a skip
     lg = (lg or "").split("@")[0]
     one = lg and lg != "mix" and rec in ("bar", "sbev", "share")
     xs = [(k, c) for l2, k, c in rows if not one or l2 == lg]
@@ -27897,6 +28100,8 @@ def fal_view(st):
             learned = [{"name": _fal_name(_fal_key("bar", lg)), "text": _fal_val_text("bar", v)} for lg, v in sorted(vals["bar"].items()) if v > 0]
             learned += [{"name": _fal_name(_fal_key("sbev", lg)), "text": _fal_val_text("sbev", v)} for lg, v in sorted(vals["sbev"].items()) if v > 0]
             learned += [{"name": _fal_name(_fal_key("skipfilter", lg)), "text": _fal_val_text("skipfilter", v)} for lg, v in sorted(vals["skipfilter"].items()) if v > 0]
+            learned += [{"name": _fal_name(_fal_key("timing", lg)), "text": _fal_val_text("timing", v)}
+                        for lg, v in sorted(vals["timing"].items()) if v > 0]
             if vals["game"] < FAL_START["game"] - 1e-9:
                 learned.append({"name": _fal_name("game_share"), "text": _fal_val_text("game", vals["game"])})
             learned += [{"name": _fal_name(_fal_key("share", k)), "text": _fal_val_text("share", v)}
