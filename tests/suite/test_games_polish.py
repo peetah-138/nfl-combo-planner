@@ -56,7 +56,7 @@ with sync_playwright() as pw:
         ctx = br.new_context(viewport={"width": 390, "height": 844}, color_scheme=scheme, has_touch=True)
         pg = ctx.new_page(); errs = []; pg.on("pageerror", lambda e: errs.append(str(e)))
         pg.add_init_script("localStorage.clear();localStorage.setItem('cw_view','games')")
-        pg.goto(B + "/app")
+        __import__("upwait").open_app(pg, B, "games")   # settled: no boot load or poll may re-render over the cards the test sets
         if not wait(pg, "typeof gameCard==='function'&&typeof gameErr==='function'&&!!document.querySelector('#main')", 20): bad(f"{scheme}: page didn't load")
         o = pg.evaluate(PROBE, CARDS); t = scheme
         if o["n"] != 2: bad(f"{t}: expected 2 cards: {o}")

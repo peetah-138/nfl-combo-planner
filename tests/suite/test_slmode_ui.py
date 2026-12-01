@@ -37,11 +37,12 @@ with sync_playwright() as pw:
         requests.post(B + "/app/api/settings", headers={"X-CW": "x"}, json={"lg": "nba", "values": {"stop_loss_mode": "tune", "auto_sell": True}})
         requests.post(B + "/app/api/settings", headers={"X-CW": "x"}, json={"lg": "nba", "values": {"stop_loss": True}})
         if saved()[0] != "tune": bad(f"an old page's 'on' loosened the choice ({saved()})")
-        pg.goto(B + "/app"); time.sleep(2)
+        __import__("upwait").open_app(pg, B, hold=False)   # the boot loads are over before the test starts (was a fixed 2 s)
         if not open_settings(pg):
             bad("no 'Selling at a loss' choice on Settings"); break
         if pg.evaluate("document.querySelector('#s-cash').classList.contains('shut')"):
-            pg.evaluate("sTog('cash')"); time.sleep(.8)            # open the Cash out & hedging card
+            pg.evaluate("sTog('cash')")            # open the Cash out & hedging card
+            pg.wait_for_function("!document.querySelector('#s-cash').classList.contains('shut')", timeout=15000)
         names = pg.evaluate("[...document.querySelectorAll('#slrow .slseg button')].map(b=>b.textContent)")
         if names != ["Let it tune itself", "Allow (guarded)"]: bad(f"the choices read {names}")
         if pg.evaluate("document.querySelector('#slrow b').textContent") != "Selling at a loss": bad("the row isn't titled 'Selling at a loss'")
@@ -54,7 +55,7 @@ with sync_playwright() as pw:
         if nv != "tune": bad(f"a saved 'never' reads as {nv}, not tune (the choice was removed)")
         for want, words, old in (("tune", "own results show", False), ("allow", "late in a game", True)):
             pg.evaluate(f"document.querySelector('#slrow button[data-slm={want}]').click()")
-            time.sleep(.3)
+            pg.wait_for_function("[...document.querySelectorAll('#slrow .slseg button.on')].length===1&&document.querySelector('#slrow button[data-slm=%s]').classList.contains('on')" % want, timeout=15000)
             if pg.evaluate(ON) != [{"tune": "Let it tune itself", "allow": "Allow (guarded)"}[want]]:
                 bad(f"after tapping {want} the highlighted choice is {pg.evaluate(ON)}")
             if words not in pg.evaluate("document.querySelector('#slrow small').textContent"):

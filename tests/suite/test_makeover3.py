@@ -60,9 +60,8 @@ with sync_playwright() as pw:
         pg = ctx.new_page(); errs = []; pg.on("pageerror", lambda e: errs.append(str(e))); pg.on("dialog", lambda d: d.dismiss())
         acts = []; fake(pg, acts)
         pg.add_init_script("window.__haps=[];if(!sessionStorage.getItem('k')){localStorage.clear();sessionStorage.setItem('k','1');}localStorage.setItem('cw_view','live')")
-        pg.goto(B + "/app")
-        if not wait(pg, "!!(S.live&&S.live.combos)", 25): bad(f"{tag}: Live never loaded")
-        time.sleep(1)
+        __import__("upwait").open_app(pg, B, hold=False)
+        if not wait(pg, "!!(S.live&&S.live.combos)", 60): bad(f"{tag}: Live never loaded")
         # ---- light mode is really light; dark is dark; the native controls follow
         th = pg.evaluate("({bg:getComputedStyle(document.body).backgroundColor,cs:getComputedStyle(document.documentElement).colorScheme,meta:[...document.querySelectorAll('meta[name=theme-color]')].map(m=>m.media+'|'+m.content)})")
         lum = sum(int(x) for x in re.findall(r"\d+", th["bg"])[:3]) / 3

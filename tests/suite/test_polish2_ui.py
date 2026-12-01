@@ -73,8 +73,8 @@ with sync_playwright() as pw:
         pg.route(re.compile(r".*/app/api/build\?.*"), build)
         pg.route("**/app", lambda route: (lambda r: route.fulfill(response=r, body=r.text().replace("LOCAL=false", "LOCAL=true")))(route.fetch()))
         pg.route("**/app/mac", mac)
-        pg.goto(B + "/app")
-        if not wait(pg, "S.build&&S.build.best&&document.querySelector('#main .bfrow')", 40):
+        __import__("upwait").open_app(pg, B, hold=False)
+        if not wait(pg, "S.build&&S.build.best&&document.querySelector('#main .bfrow')", 60):
             bad(f"{scheme}: best bets didn't render"); ctx.close(); continue
         time.sleep(.8)
         t = pg.evaluate("document.querySelector('#main .bfrow').innerText")
