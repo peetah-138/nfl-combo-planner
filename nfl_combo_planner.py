@@ -27811,7 +27811,8 @@ SELLDEC = {"cap": 300, "gap": 300, "days": 30, "seen": {}, "lock": threading.Loc
 # (words found in the skip's own text, tag, real): a REAL decline is an offer Smart Sell saw and judged not worth taking.
 # A pause (cap, wait, guard, estimate, failed read, Pete's own tap) is kept for the record but never counted as a "no"
 # (#750). The first match wins; words nobody listed are "other", never real.
-DECL_TAGS = (("below what you paid", "below_cost", 1), ("under the smart-sell line", "below_line", 1),
+DECL_TAGS = (("sale bar", "sale_bar", 1),         # (#720) the sale bar's OWN skips: first, so another reason's words never relabel one
+             ("below what you paid", "below_cost", 1), ("under the smart-sell line", "below_line", 1),
              ("no sell rule fired", "no_rule", 1), ("daily cap", "daily_cap", 0), ("under one contract", "too_small", 0),
              ("97%", "retry_guard", 0), ("real offer not asked", "estimate_only", 0), ("your own cash out", "manual_tap", 0),
              ("account unreadable", "unreadable", 0), ("gone or reduced", "gone", 0), ("fresh score", "waiting", 0),
@@ -28027,7 +28028,7 @@ def sell_decline_settle(now=None):
         return 0
 
 
-DECL_WORDS = {"below_cost": "the offer was under what you paid", "below_line": "the offer was under the Smart Sell line",
+DECL_WORDS = {"sale_bar": "the sale bar skipped a sale that paid too little against holding", "below_cost": "the offer was under what you paid", "below_line": "the offer was under the Smart Sell line",
               "no_rule": "no sell rule said to sell"}
 
 
@@ -31222,6 +31223,9 @@ def knob_tune(now=None, force=False, budget=KNOB_BUDGET):
                 e["hist"] = (list(e.get("hist") or []) + [{"at": int(now), "knob": row["knob"], "from": row["from"],
                                                            "to": row["to"], "live": False}])[-12:]
                 said.append(f"(not active yet) {league_label(g)}: {row['say']}")
+            if best_live and sbar_moved_week(g, now):   # (#720) one sell setting moves per league per week: the sale bar stepped
+                last.append({"knob": "*", "status": "waits", "say": "waits a week: the sale bar stepped in this group's league"})
+                best_live = None
             if best_live:                             # live: smart sell uses it from now on, for this group's own bets
                 row = best_live[1]
                 row["status"] = "stepped"
@@ -31654,8 +31658,9 @@ SBAR_FILE = os.path.join(HERE, "combo_sellbar.json")
 SBAR = {"week": 7 * 86400, "days": 120, "min_n": 20, "lo": 0.0, "hi": 1.0, "step": 0.1, "log": 30}
 SBAR_START = 0.0                                   # every past sale passes: no extra bar
 SALEBAR_LIVE = True                                # Pete's opt-in (#720): the bar may skip a Smart Sell sale. False = record only
-SBAR_TAG = "sale bar"                              # the reason tag a declined-sales row needs to count as one of the bar's own skips
-SBAR_SKIP_WHY = "sale bar"                         # the why on the logged skip (never read back as evidence)
+SBAR_TAG = "sale_bar"                              # the declined-sales reason tag of the bar's OWN skips (attributable evidence)
+SBAR_SKIP_WHY = "sale bar"                         # the why on the logged skip; the margin follows as "m=0.4512" (read back by `_sbar_declined_rows`)
+SBAR_PROTECTIVE = ("cut loss", "take profit", "lock in", "plan")   # protective / chosen exits: the bar never blocks these, and their sales are not its evidence
 
 
 def _sbar_state():
@@ -31692,8 +31697,8 @@ def _sbar_rows(now):
     fees), s: stake}. A sale with no logged chance, an unsettled or void bet, or any unreadable number is left out."""
     out = []
     for r in store_rows("select ts, ticker, kind, offer, cost, pays, frac, chance, live, ask, disc, outcome, held from "
-                        "sell_log where result='sold' and coalesce(why,'') <> 'cut loss' and ts > ? order by ts",
-                        (now - SBAR["days"] * 86400,)):
+                        "sell_log where result='sold' and coalesce(why,'') not in ('cut loss','take profit','lock in','plan') "
+                        "and ts > ? order by ts", (now - SBAR["days"] * 86400,)):
         try:
             if r.get("outcome") in (None, "void") or r.get("held") is None:
                 continue
@@ -31714,49 +31719,82 @@ def _sbar_rows(now):
 
 
 def _sbar_declined_rows(now):
-    """The sale bar's OWN declined sales that have since ended, as the same row shape `_sbar_rows` gives: {k, lg, m, d, s}
-    with d = what selling would have got - what holding paid (a NEGATIVE d means declining was right). Read from the
-    declined-sales log (`_sell_declined_raw`) and trusted only for a row that carries the reason tag SBAR_TAG and a full,
-    finite outcome (outcome, held, pays, frac, offer, cost, chance, kind, ts, ticker). Today's log rows have no outcome or tag
-    (#750-#752 add them), so this returns [] until then; a missing, unreadable or odd file is also []. Never raises."""
-    try:
-        raw, _why = _sell_declined_raw()
-        if raw is None:
-            return []
-        out = []
-        for r in raw.get("rows") or []:
-            try:
-                if not isinstance(r, dict) or r.get("tag") != SBAR_TAG or r.get("outcome") in (None, "void"):
-                    continue
-                if any(r.get(k) is None for k in ("held", "pays", "frac", "offer", "cost", "chance", "kind", "ts", "ticker")):
-                    continue
-                if float(r["ts"]) <= now - SBAR["days"] * 86400:
-                    continue
-                se = knob_sale_expect(r)
-                if not se or se[1] <= 0:
-                    continue
-                sold, exp, held = float(se[0]), float(se[1]), float(r["held"])
-                if not all(math.isfinite(x) for x in (sold, exp, held)):
-                    continue
-                t = r["ticker"]
-                lg = _combo_league_of(t) if is_combo(t) else league_key(t)
-                out.append({"k": float(r["ts"]), "lg": lg or "mix", "m": sold / exp, "d": sold - held, "s": float(r["cost"] or 0)})
-            except (TypeError, ValueError, KeyError):
+    """The sale bar's OWN skipped sales that have since ended, as the same row shape `_sbar_rows` gives: {k, lg, m, d, s}
+    with d = what selling would have got (after fees) - what holding paid (a NEGATIVE d means skipping was right). Read from
+    #769's `sell_decline` table: only rows tagged SBAR_TAG, finished (won or lost) and SCORED (held_payout and delta not
+    null; an unscored row is left out, never guessed), with the margin the bar judged it on (the "m=" in its why). A bet
+    that was later sold anyway counts as that real sale, not twice; a bet skipped again counts once (its first skip).
+    Unlike a missing table, an unreadable one RAISES, so the caller takes no step this time. Never guesses."""
+    if not STORE.get("db") or not _decl_table():
+        raise RuntimeError("sell_decline table unavailable")
+    cut = now - SBAR["days"] * 86400
+    sold = {r["ticker"] for r in store_rows_strict("select distinct ticker from sell_log where result='sold' and ts > ?", (cut,))}
+    out, seen = [], set()
+    for r in store_rows_strict("select ts, ticker, side, kind, offer, cost, pays, frac, chance, why, outcome, held_payout, delta "
+                               "from sell_decline where tag=? and outcome in ('won','lost') and ts > ? order by ts", (SBAR_TAG, cut)):
+        try:
+            if r["delta"] is None or r["held_payout"] is None or r["ticker"] in sold:
                 continue
-        return out
+            key = (r["ticker"], r["side"])
+            if key in seen:
+                continue
+            mm = re.search(r"\bm=(\d+(?:\.\d+)?)", str(r.get("why") or ""))
+            se = knob_sale_expect(r)
+            if not mm or not se:
+                continue
+            m, got, held = float(mm.group(1)), float(se[0]), float(r["held_payout"])
+            if not all(math.isfinite(x) for x in (m, got, held)):
+                continue
+            seen.add(key)
+            t = r["ticker"]
+            lg = _combo_league_of(t) if is_combo(t) else league_key(t)
+            out.append({"k": float(r["ts"]), "lg": lg or "mix", "m": m, "d": got - held, "s": float(r["cost"] or 0)})
+        except (TypeError, ValueError, KeyError):
+            continue
+    return out
+
+
+def _sbar_knob_week(lg, now):
+    """True when a live exit-number step (smart floor / lam / loss, the exit estimates, take-profit minimum: anything
+    `knob_tune` or its brake moved live) landed in this league's own group, its sport's or "all" within the last week. The
+    two never move in the same league in the same week, so a result is always one change's. Unreadable = True."""
+    try:
+        st = knob_state()
+        for g in _knob_chain(lg):
+            e = st["groups"].get(g)
+            if isinstance(e, dict) and now - float(e.get("lstep_at") or 0) < SBAR["week"]:
+                return True
+        return False
     except Exception:
-        return []
+        return True
+
+
+def sbar_moved_week(g, now):
+    """True when the sale bar stepped (a tighten, a loosen or a put-back; Pete's own undo doesn't count) within the last
+    week in a league covered by exit-knob group `g` ("all", a sport, or one league), so `knob_tune` leaves that group's
+    live exit numbers alone this week. A damaged bar file never stops them (the bar isn't moving then)."""
+    try:
+        if _sbar_damaged():
+            return False
+        st = _sbar_state()
+        for lg, at in st["step_at"].items():
+            if now - float(at or 0) < SBAR["week"] and (g == "all" or lg == g or _knob_sport(lg) == g):
+                return True
+        return False
+    except Exception:
+        return False
 
 
 def salebar_blocks(rec):
     """(blocked, words) for one automatic Smart Sell sale about to be made, `rec` being its decision record. STRICTER ONLY: it
     can turn a sale into a logged skip, never cause or enlarge one. Blocked only when SALEBAR_LIVE is on, the league has a
-    bar above the start (0.0), the league isn't frozen, the sale isn't a loss cut, and its margin (what it gets over what
+    bar above the start (0.0), the league isn't frozen, the sale isn't protective (a loss cut, take profit, lock-in or a
+    planned cash-out: SBAR_PROTECTIVE, never blocked), and its margin (what it gets over what
     holding was expected to pay, `knob_sale_expect`, the same number the evidence was scored on) is under the bar. ANY doubt
     (the Pi, a damaged or unreadable file, a frozen league, a record with no chance, an error) = NOT blocked: Smart Sell
     decides exactly as it does without the bar, because stopping an exit on a corrupt file could trap money."""
     try:
-        if not SALEBAR_LIVE or ROLE_BACKUP or rec.get("why") == "cut loss" or _sbar_damaged():
+        if not SALEBAR_LIVE or ROLE_BACKUP or rec.get("why") in SBAR_PROTECTIVE or _sbar_damaged():
             return False, ""
         t = rec.get("ticker") or ""
         lg = (_combo_league_of(t) if is_combo(t) else league_key(t)) or "mix"
@@ -31770,7 +31808,7 @@ def salebar_blocks(rec):
         m = float(se[0]) / float(se[1])
         if not math.isfinite(m) or m >= bar:
             return False, ""
-        return True, f"{SBAR_SKIP_WHY}: this sale gets {m:.0%} of what holding was expected to pay, under {league_label(lg)}'s {bar:.0%} bar"
+        return True, f"{SBAR_SKIP_WHY} m={m:.4f}: this sale gets {m:.0%} of what holding was expected to pay, under {league_label(lg)}'s {bar:.0%} bar"
     except Exception:
         return False, ""
 
@@ -31798,7 +31836,7 @@ def sell_bar_tick(now=None):
         if _sbar_damaged() or float(_sbar_state().get("next") or 0) > now:
             return []
         rows = _sbar_rows(now)                       # unreadable data raises: no step, retried next time
-        declined = _sbar_declined_rows(now) if SALEBAR_LIVE else []   # the bar's own skips that ended (none until #750-#752)
+        declined = _sbar_declined_rows(now) if SALEBAR_LIVE else []   # the bar's own skips that ended and were scored (unreadable raises: no step)
         try:
             raw, _why = _ap_raw_fa()                 # the file as it is on disk: a damaged one is cautious, not calm
             cautious = raw is None or ap_brake_cautious(raw, now)
@@ -31811,7 +31849,7 @@ def sell_bar_tick(now=None):
             st = _sbar_state()
             if float(st.get("next") or 0) > now:
                 return []
-            for lg in sorted({r["lg"] for r in rows}):
+            for lg in sorted({r["lg"] for r in rows} | {r["lg"] for r in declined}):
                 rs = [r for r in rows if r["lg"] == lg]
                 cur = _sbar_clamp(st["v"].get(lg, SBAR_START))
                 if cur is None:
@@ -31825,14 +31863,19 @@ def sell_bar_tick(now=None):
                 grid = SBAR["step"]
                 new, why = None, ""
                 prev = st["prev"].get(lg)
+                dl = [r for r in declined if r["lg"] == lg]
                 if isinstance(prev, (int, float)) and cur > prev:     # a tighter step is re-scored: a net loss puts it back
-                    skipped = [r for r in rs if r["k"] > last_at and prev <= r["m"] < cur]
-                    net = sum(-r["d"] for r in skipped)
+                    skipped = [r for r in dl if r["k"] > last_at and prev <= r["m"] < cur]   # what the bar really skipped since the step
+                    net = sum(-r["d"] for r in skipped)               # + = skipping beat selling
                     if len(skipped) >= KNOB_HOLD_MIN and net < -KNOB_EPS:
-                        new, why = prev, f"put back: the {len(skipped)} sales it would have skipped did {net:+.2f} against selling"
+                        new, why = prev, f"put back: the {len(skipped)} sales it skipped did {net:+.2f} against selling"
+                if new is None and _sbar_knob_week(lg, now):          # one setting moves per league per week (a put-back is exempt)
+                    note["say"] = "waits: an exit number stepped in this league this week"
+                    st["last"][lg] = note
+                    continue
                 if new is None and cur > SBAR_START and not cautious:      # loosen one step back toward the start
                     b = _sbar_clamp(max(SBAR_START, cur - grid))
-                    pool = rs + [r for r in declined if r["lg"] == lg]    # sales and the bar's own skips, the same dollars
+                    pool = rs + dl                                        # sales and the bar's own skips, the same dollars
                     ok, ev, lb = _sbar_gate(pool, cur, b, last_at, lg)
                     if ok and len(rs) >= SBAR["min_n"]:                   # the 20-sale rule counts real sales
                         new, why = b, "the sales it lets back through beat holding, after fees"

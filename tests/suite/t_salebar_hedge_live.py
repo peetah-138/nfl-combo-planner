@@ -57,18 +57,40 @@ with open(E.SBAR_FILE, "w") as f:
 ok("4d a damaged file fails open (Smart Sell decides as today)", E.salebar_blocks(rec)[0] is False)
 os.remove(E.SBAR_FILE)
 
-# ---- sale bar: declined-sales adapter is inert without complete tagged rows, and accepts a complete one
-E.save_json(E.SELL_DECLINED, {"rows": [{"ts": now - 100, "ticker": T, "offer": 3.0, "cost": 5.0, "why": "held", "kind": "win"}]})
-ok("5 today's untagged declined rows give nothing", E._sbar_declined_rows(now) == [])
-full = {"ts": now - 100, "ticker": T, "offer": 3.0, "cost": 5.0, "pays": 10, "frac": 1.0, "chance": 0.6, "kind": "win",
-        "held": 10.0, "outcome": "won", "tag": E.SBAR_TAG, "why": "sale bar"}
-E.save_json(E.SELL_DECLINED, {"rows": [full, dict(full, outcome="void"), dict(full, held=None), dict(full, tag="other"),
-                                         dict(full, chance=None)]})
+# ---- sale bar: its own skips are read back from #769's sell_decline table: only the bar's tag, finished AND scored rows
+E.KNOBS_FILE = os.path.join(E.HERE, "knobs.json")
+E._decl_table()
+
+
+def dec(ts, tick, tag, outcome, held, m, offer=3.0, delta="auto"):
+    d = (held - offer) if (delta == "auto" and held is not None) else (None if delta == "auto" else delta)
+    E.store_x("insert into sell_decline(ts, ticker, side, kind, league, tag, real, offer, cost, pays, frac, chance, why, outcome, "
+              "held_payout, delta) values(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+              (ts, tick, "yes", "win", "nba", tag, 1, offer, 5.0, 10, 1.0, 0.6, f"sale bar m={m:.4f}: test", outcome, held, d))
+
+
+ok("5 no rows in the table: nothing", E._sbar_declined_rows(now) == [])
+dec(now - 100, T, E.SBAR_TAG, "lost", 0.0, 0.5)
+dec(now - 90, T + "1", E.SBAR_TAG, "void", None, 0.5)                 # void: not evidence
+dec(now - 80, T + "2", E.SBAR_TAG, "lost", None, 0.5, delta=None)       # finished but unscored: left out
+dec(now - 70, T + "3", "below_cost", "lost", 0.0, 0.5)                 # another reason's row: not the bar's
+dec(now - 60, T + "4", E.SBAR_TAG, None, None, 0.5, delta=None)         # not finished yet
 r = E._sbar_declined_rows(now)
-ok("5b only the complete, tagged, finished row counts", len(r) == 1 and r[0]["lg"] == "nba" and r[0]["d"] < 0, r)
-with open(E.SELL_DECLINED, "w") as f:
-    f.write("{nope")
-ok("5c a damaged declined file gives nothing", E._sbar_declined_rows(now) == [])
+ok("5b only the bar's own finished, scored row counts, as money lost by skipping (d>0 = selling was right)",
+   len(r) == 1 and r[0]["lg"] == "nba" and r[0]["d"] > 0 and abs(r[0]["m"] - 0.5) < 1e-9, r)
+ok("5c the bar's skip tags itself as its own in the declined log", E.sell_decline_tag({"why": "sale bar m=0.5000: x"}) == ("sale_bar", 1))
+E.store_x("update sell_decline set ts = ts - 1000000 * 100")
+ok("5d a row older than the evidence window is left out", E._sbar_declined_rows(now) == [])
+E.store_x("delete from sell_decline")
+STH = E.STORE["db"]
+E.STORE["db"] = None
+try:
+    E._sbar_declined_rows(now)
+    raised = False
+except Exception:
+    raised = True
+E.STORE["db"] = STH
+ok("5e an unreadable table raises (the tick then takes no step)", raised)
 
 # ---- sale bar through sell_bar_tick: on = moves with the evidence, never past bounds; under 20 sales = nothing
 E.ap_brake_cautious = lambda st, now=None: False
