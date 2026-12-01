@@ -30817,6 +30817,13 @@ def _knob_grp_sig(e):
     return json.dumps([e.get("lv"), e.get("lat"), e.get("lstep_at"), h], sort_keys=True, default=str)
 
 
+def _knob_brake_sig(d, g):
+    """The league's brake entry as a string: the stepper skips saving a group whose brake changed while it judged (it can now
+    run for minutes on its own thread), so a stale save never lands over a brake that tripped in between."""
+    b = d.get("brake") if isinstance(d, dict) and isinstance(d.get("brake"), dict) else {}
+    return "|" + json.dumps(b.get(g), sort_keys=True, default=str)
+
+
 def ap_knob_name(key):
     """Plain name of a knob freeze/hold key ('knobs', 'knob:smart_floor', 'knob:nba:smart_floor'), else None."""
     if key == "knobs":
@@ -30910,7 +30917,7 @@ def knob_tune(now=None, force=False, budget=KNOB_BUDGET):
                 done = False
                 break
             e = dict(st["groups"].get(g) or {}) if isinstance(st["groups"].get(g), dict) else {}
-            sigs[g] = _knob_grp_sig(st["groups"].get(g))
+            sigs[g] = _knob_grp_sig(st["groups"].get(g)) + _knob_brake_sig(st, g)
             if cycle < now and float(e.get("at") or 0) >= cycle:
                 continue                              # already judged in this weekly cycle (a run cut short resumes)
             v = dict(e.get("v") or {}) if isinstance(e.get("v"), dict) else {}
@@ -31076,7 +31083,7 @@ def knob_tune(now=None, force=False, budget=KNOB_BUDGET):
 
         def put(d):
             for g_, e_ in groups.items():             # an Undo while this run was judging changed the group: never write over it
-                if _knob_grp_sig(d["groups"].get(g_)) != sigs.get(g_):
+                if _knob_grp_sig(d["groups"].get(g_)) + _knob_brake_sig(d, g_) != sigs.get(g_):   # an Undo or the brake got there first
                     skipped.append(g_)
                 else:
                     d["groups"][g_] = e_

@@ -168,3 +168,11 @@ ok("knob_pass() still runs it inline for any other caller", ran == [1] and lines
 ok("knob_tune_run is the stepper alone", E.knob_tune_run(NOW) == ["self-tuning step said"] and ran == [1, 1])
 E.knob_tune = lambda *a, **k: 1 / 0
 ok("knob_tune_run never raises", E.knob_tune_run(NOW) == [])
+
+# ---- the stepper's save never lands over a brake that tripped while it ran (it can now run for minutes on its own thread)
+_b0 = E._knob_brake_sig({"brake": {}}, "nba")
+_b1 = E._knob_brake_sig({"brake": {"nba": {"at": 5, "until": 9}}}, "nba")
+ok("a league's brake entry changes the stepper's save signature", _b0 != _b1 and E._knob_brake_sig({}, "nba") == _b0
+   and E._knob_brake_sig({"brake": {"nba": {"at": 5, "until": 9}}}, "nfl") == _b0)
+_ks = src[src.index("def knob_tune(now=None"):src.index("def knob_brake_pass")]
+ok("knob_tune compares the brake signature when it saves", _ks.count("_knob_brake_sig(") == 2)
