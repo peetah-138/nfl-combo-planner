@@ -26225,6 +26225,7 @@ def fal_tick(st, now, log=print):
     except Exception as err:                                 # any error at all: no step
         log("full auto autopilot: no change:", type(err).__name__, err)
         return False
+    ap_chal_pass(st, now)                                    # paper challengers: record only, never raises, nothing reads it
     try:                                                     # (step 8) propose only: a note for the card, nothing reads it to act
         tp = ap_timing_proposal(st, now)
     except Exception as err:
@@ -26249,6 +26250,125 @@ def fal_tick(st, now, log=print):
     for a in plan["actions"]:
         log("full auto lessons:", a["do"], a["key"])
     return True
+
+
+# ---------------------------------------------------------------- champion / challenger on PAPER (record only)
+# For every autopilot setting in AP_REG, the setting full auto uses now is the CHAMPION. One step tighter and one step looser
+# (the registry's own neighbours, `_fal_moves`: inside the fixed range, looser only back toward the start) are the CHALLENGERS. They
+# are replayed on the same settled candidate bets the gate already reads (`spec["load"]`: the league shadow quotes, the Smart Buy
+# paper book, the open-slot record, the practice panel, full auto's own bets), so no new bet, order or request exists. What is
+# kept is one row per day, setting key and variant: how many settled bets the variant would have decided differently, and the
+# dollars after fees it would have added (+) or lost (-) against the champion. Table `ap_chal`, bounded (APC), readable through the
+# log source (`source=db&table=ap_chal`) and on the full-auto card (`fal_view()["chal"]`).
+# RECORD ONLY. Nothing that decides anything reads it: not ap_gate, not _fal_plan / _fal_apply, not any buy path (t_ap_chal
+# scans the engine for that). A later PR may feed it into ap_gate as extra out-of-sample evidence (docs/changes/761-ap-challenger-paper.md).
+APC = {"every": 6 * 3600, "keep_days": 60, "settle_days": 3, "max_rows": 20000, "show_n": 5, "show_days": 30}
+APC_RUN = {"at": 0.0}
+APC_SQL = "insert or %s into ap_chal values(?,?,?,?,?,?,?,?,?,?,?)"
+
+
+def _apc_table():
+    store_x("create table if not exists ap_chal(day text, rec text, key text, variant text, val real, base real, n int, "
+            "diff_n int, net real, staked real, at real, primary key(day, rec, key, variant))")
+
+
+def ap_chal_rows(st, now):
+    """[(day, rec, key, variant, val, base, n, diff_n, net, staked, at)] for every registered setting that has settled bets.
+    Pure read of the loaders; a record or key that can't be read is skipped. Never raises."""
+    out = []
+    try:
+        vals, err = _fal_vals(st)
+        if err or not vals:
+            return out
+        for rec, spec in list(AP_REG.items()):
+            try:
+                by, passes = spec["load"](rec, now)
+            except Exception:
+                continue
+            for key, rs in by.items():
+                try:
+                    cur = _fal_cur(vals, key)
+                    if not rs or isinstance(cur, bool) or not math.isfinite(cur):
+                        continue
+                    for dirn, v in _fal_moves(rec, cur, rs, passes):
+                        days = defaultdict(lambda: [0, 0, 0.0, 0.0])
+                        for r, (k, d, s) in zip(rs, _fal_ds(rs, passes, cur, v)):
+                            if r.get("d") is None or not (math.isfinite(d) and math.isfinite(s)):
+                                continue                      # not settled yet, or unreadable: not evidence
+                            a = days[_panel_day(k or r["k"])]
+                            a[0] += 1
+                            if abs(d) > 1e-9:
+                                a[1] += 1
+                                a[3] += abs(s)
+                            a[2] += d
+                        for day, (n, dn, net, stk) in days.items():
+                            out.append((day, rec, key, dirn, float(v), float(cur), n, dn, round(net, 4), round(stk, 2), now))
+                except Exception:
+                    continue
+    except Exception:
+        return []
+    return out
+
+
+def ap_chal_pass(st, now=None, force=False):
+    """Replay the challengers and save them (at most every APC['every']). The newest APC['settle_days'] days are rewritten (late
+    results arrive); older days are written once and kept as they were. Then prune: older than keep_days and over max_rows go,
+    oldest first. Paper only, writes only `ap_chal`, never raises. Returns the rows written."""
+    now = now or time.time()
+    try:
+        if not STORE.get("db") or (not force and now - APC_RUN["at"] < APC["every"]):
+            return 0
+        APC_RUN["at"] = now
+        rows = ap_chal_rows(st, now)
+        _apc_table()
+        if rows:
+            edge = _panel_day(now - APC["settle_days"] * 86400)
+            _sb_insert([r for r in rows if r[0] >= edge], APC_SQL % "replace")
+            _sb_insert([r for r in rows if r[0] < edge], APC_SQL % "ignore")
+        store_x("delete from ap_chal where day < ?", (_panel_day(now - APC["keep_days"] * 86400),))
+        cnt = (store_rows("select count(*) c from ap_chal") or [{"c": 0}])[0]["c"]
+        if cnt > APC["max_rows"]:
+            store_x("delete from ap_chal where rowid in (select rowid from ap_chal order by day, rowid limit ?)", (cnt - APC["max_rows"],))
+        if rows:
+            console_note(f"autopilot challengers (paper only, nothing reads them): {len(rows)} rows for {len({r[1:3] for r in rows})} settings")
+        return len(rows)
+    except Exception as err:
+        console_note("autopilot challengers: " + type(err).__name__)
+        return 0
+
+
+def ap_chal_view(now=None):
+    """For the full-auto card, from the saved rows only (nothing is replayed here): per setting, over the last show_days, how
+    many settled bets a looser / tighter step would have decided differently and the dollars after fees it would have added or
+    lost. Under show_n such bets: no number. {"line": text or None, "recs": [...]}. Never raises."""
+    try:
+        if not STORE.get("db"):
+            return {"line": None, "recs": []}
+        now = now or time.time()
+        _apc_table()
+        rows = store_rows("select rec, variant, sum(diff_n) dn, sum(net) net, sum(n) n from ap_chal where day >= ? "
+                          "group by rec, variant", (_panel_day(now - APC["show_days"] * 86400),))
+        got = {(r["rec"], r["variant"]): r for r in rows}
+        recs, bits = [], []
+        for rec in AP_REG:
+            x = {"rec": rec, "name": FAL_NAMES.get(rec, rec)}
+            for v in ("looser", "tighter"):
+                r = got.get((rec, v))
+                dn = int(r["dn"] or 0) if r else 0
+                x[v] = {"n": dn, "net": round(float(r["net"] or 0), 2) if r and dn >= APC["show_n"] else None}
+            if x["looser"]["net"] is None and x["tighter"]["net"] is None:
+                continue
+            recs.append(x)
+            t = [f"{v} {'+' if x[v]['net'] >= 0 else '-'}${abs(x[v]['net']):.2f}" for v in ("looser", "tighter") if x[v]["net"] is not None]
+            bits.append(f"{x['name']}: {', '.join(t)}")
+        line = None
+        if bits:
+            line = ("On paper, the last %d days, against today's setting (dollars after fees): " % APC["show_days"]
+                    + "; ".join(bits) + ". For reading only: nothing uses it to decide yet.")
+        return {"line": line, "recs": recs}
+    except Exception as err:
+        console_note("autopilot challengers view: " + type(err).__name__)
+        return {"line": None, "recs": []}
 
 
 def fal_filter(items, st, now):
@@ -27126,7 +27246,7 @@ def fal_view(st):
                 pass                                         # a malformed hold is no hold
         return {"switch": st.get("fa_lessons") is not False, "active": fal_on(st), "learned": learned, "log": log,
                 "log_notes": notes, "week": week, "week_quiet": bool(week) and week.startswith("This week I made no changes"), "undo": undo, "frozen": frozen, "holds": holds, "cautious": ap_brake_cautious(st), "drift": ap_drift_view(st),
-                "timing": (L.get("timing") if isinstance(L.get("timing"), dict) else None),
+                "timing": (L.get("timing") if isinstance(L.get("timing"), dict) else None), "chal": ap_chal_view(),
                 "recs": recs, "not_wired": [{"name": n, "why": w} for n, w in FAL_NOT_WIRED], "err": err}
     except Exception as err:
         console_note("autopilot: " + repr(err))          # the detail stays in the server log, not on the card
