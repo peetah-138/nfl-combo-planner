@@ -119,12 +119,13 @@ with sync_playwright() as pw:
     pg.evaluate("window.__load=load;load=v=>v==='live'?Promise.resolve():window.__load(v)")   # Live's own read is held back so its stale mark stays (as after a failed read)
     pg.evaluate("S.staleShown=null;S.stale={results:Date.now(),live:Date.now()};render()")
     if not pg.evaluate("!!document.querySelector('#stalenote')"): bad("the Results note should be showing before leaving")
-    pg.evaluate("window.__seen=[];new MutationObserver(ms=>ms.forEach(m=>m.addedNodes.forEach(n=>{if(n.id==='stalenote')window.__seen.push([n.className,n.getAttribute('role')]);}))).observe(document.body,{childList:true,subtree:true})")
+    pg.evaluate("window.__seen=[];new MutationObserver(ms=>ms.forEach(m=>m.addedNodes.forEach(n=>{if(n.id==='stalenote')window.__seen.push([n.className,n.getAttribute('role'),S.view]);}))).observe(document.body,{childList:true,subtree:true})")
     pg.evaluate("go('live')")
     pg.wait_for_function("S.view==='live'", timeout=5000)
     pg.wait_for_timeout(300)
     pg.evaluate("load=window.__load")
-    seen = pg.evaluate("window.__seen")
+    # only notes drawn once the view is Live count: a background Results redraw landing before go('live') adds a 'still' Results note
+    seen = [[c, r] for c, r, v in pg.evaluate("window.__seen") if v == "live"]
     if not seen: bad("Live's own stale note never appeared")
     if any("out" in c.split() for c, r in seen): bad(f"a fade-out placeholder landed on Live: {seen}")
     if seen and seen[0][1] != "status": bad(f"Live's first stale note should be announced (role=status): {seen}")
