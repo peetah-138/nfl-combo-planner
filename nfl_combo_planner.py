@@ -13,7 +13,7 @@ from urllib.parse import quote, unquote
 import requests
 
 SEED = None  # leave as is
-VERSION = "2026.11.30.155"
+VERSION = "2026.11.30.156"
 UPDATE_URL = "https://raw.githubusercontent.com/peetah-138/nfl-combo-planner/main"   # new versions (your GitHub repo)
 
 # Starting values. The settings screen changes these for you and remembers them.
@@ -2424,6 +2424,35 @@ def kalshi_pots():
             "at": int(ACCT_POTS["at"])}
 
 
+ACCT_FAIL = {"step": None}     # (#757) which of the four reads failed last; only ever read by log_read_failure
+_READ_FAIL_TOLD = {}           # (#757) (call site, note) -> when it was last written to the log
+READ_FAIL_EVERY = 600          # at most once per 10 minutes for the same call site and note
+
+
+def log_read_failure(site, note, now=None):
+    """(#757) Diagnostic only: write why the account read failed (the note `fetch_account` returned: 429 'slow down',
+    'Kalshi said 5xx', the exception type) to the watcher log, once per 10 minutes per call site and note. It changes
+    nothing: no return value, no retry, no cache. It never raises, and it logs only the note and the read's name
+    (never a key, a header or a URL)."""
+    try:
+        if not note:
+            return
+        import time
+        now = time.time() if now is None else now
+        text = " ".join(str(note)[:2000].split())[:200]
+        k = (str(site), text)
+        last = _READ_FAIL_TOLD.get(k)
+        if last is not None and 0 <= now - last < READ_FAIL_EVERY:
+            return
+        if len(_READ_FAIL_TOLD) > 200:
+            _READ_FAIL_TOLD.clear()
+        _READ_FAIL_TOLD[k] = now
+        step = ACCT_FAIL.get("step")
+        print(f"account read failed ({site}): {text}" + (f" [while reading: {step}]" if step else ""), flush=True)
+    except Exception:
+        pass
+
+
 def fetch_account(max_age=60, every_league=False):
     """Your combo bets from Kalshi (cached for a minute), for the league on screen unless
     every_league. Returns (bets, balance, note)."""
@@ -2446,6 +2475,7 @@ def fetch_account(max_age=60, every_league=False):
 
 
 def _fetch_account(fresh=False):
+    ACCT_FAIL["step"] = None                      # (#757) a failure that never reaches the local reads has no step
     if hub_up():
         got = hub_call("account", timeout=30, **({"fresh": True} if fresh else {}))
         if got and isinstance(got.get("value"), list):
@@ -2454,19 +2484,26 @@ def _fetch_account(fresh=False):
     key_id = CFG.get("kalshi_key_id", "").strip()
     if not key_id or not os.path.exists(KEYFILE):
         return None, None, None
+    step = "key"
     try:
         with open(KEYFILE, encoding="utf-8") as f:
             key = load_private_key(f.read())
+        step = "fills"
         fills = account_pages(key, key_id, "/portfolio/fills", "fills",
                               {"min_ts": int((dt.datetime.now() - dt.timedelta(days=200)).timestamp())})
+        step = "settlements"
         settles = account_pages(key, key_id, "/portfolio/settlements", "settlements")
+        step = "positions"
         positions = all_positions(key, key_id, strict=True)     # a failed read is not cached as "no positions" (#451)
         ACCT_POS.update(at=time.time(), items=positions)
+        step = "balance"
         bal = account_get(key, key_id, "/portfolio/balance")
         note_pots(bal)
     except (ValueError, PermissionError) as err:
+        ACCT_FAIL["step"] = step                  # (#757) diagnostic only: which read failed, for the log
         return None, None, str(err)
     except (requests.RequestException, OSError) as err:
+        ACCT_FAIL["step"] = step
         code = getattr(getattr(err, "response", None), "status_code", None)
         why = "Kalshi asked us to slow down" if code == 429 else f"Kalshi said {code}" if code else type(err).__name__
         return None, None, f"Couldn't reach your Kalshi account just now ({why}). Showing what's saved."
@@ -18477,8 +18514,9 @@ def cap_bets(now=None):
     unreachable) the last good read only while it is CAP_READ_AGE seconds old or less. Otherwise raises CapUnknown:
     a failed read never counts as $0. The one rule for every cap (combos, ideas, Buy straight)."""
     now = now or time.time()
-    bets, _, _ = fetch_account(max_age=60, every_league=True)
+    bets, _, note = fetch_account(max_age=60, every_league=True)
     if bets is None:                                    # the read failed: the last good one, only while recent
+        log_read_failure("spending cap", note)
         old = ACCT_CACHE.get("value")
         if old and old[0] is not None and ACCT_CACHE.get("at") and now - ACCT_CACHE["at"] <= CAP_READ_AGE:
             bets = old[0]
@@ -20375,7 +20413,10 @@ def sizing_base(balance=None, save=True):
     s["guess"] is True; the paper panel alone may size from the bankroll setting."""
     s = load_json(SIZING_FILE, {})
     if balance is None:
-        balance = fetch_account(max_age=600, every_league=True)[1]
+        got = fetch_account(max_age=600, every_league=True)
+        balance = got[1]
+        if got[0] is None:
+            log_read_failure("panel sizing", got[2] if len(got) > 2 else None)
     try:
         bal = float(balance) if balance is not None else None
     except (TypeError, ValueError):
@@ -27021,7 +27062,7 @@ def fal_learned_notes(L, kst, rows, allrows, now):
         s = '' if n_week == 1 else 's'
         if not n_meas:
             return notes, f"This week I made {n_week} change{s}. It is too early to tell what they have done."
-        return notes, (f"This week I made {n_week} change{s}; since the {n_meas} I can measure, net {_ap_money(net)} after fees. "
+        return notes, (f"This week I made {n_week} change{s}. I can measure {n_meas} of them so far: net {_ap_money(net)} after fees. "
                        "Early numbers, they can flip.")
     except Exception:
         return [None] * len(rows), None
@@ -27084,7 +27125,7 @@ def fal_view(st):
             except Exception:
                 pass                                         # a malformed hold is no hold
         return {"switch": st.get("fa_lessons") is not False, "active": fal_on(st), "learned": learned, "log": log,
-                "log_notes": notes, "week": week, "undo": undo, "frozen": frozen, "holds": holds, "cautious": ap_brake_cautious(st), "drift": ap_drift_view(st),
+                "log_notes": notes, "week": week, "week_quiet": bool(week) and week.startswith("This week I made no changes"), "undo": undo, "frozen": frozen, "holds": holds, "cautious": ap_brake_cautious(st), "drift": ap_drift_view(st),
                 "timing": (L.get("timing") if isinstance(L.get("timing"), dict) else None),
                 "recs": recs, "not_wired": [{"name": n, "why": w} for n, w in FAL_NOT_WIRED], "err": err}
     except Exception as err:

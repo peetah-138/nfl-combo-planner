@@ -6,7 +6,7 @@ ok = lambda n, c: print(("PASS " if c else "FAIL ") + n)
 rd = lambda f: open(os.path.join("wtest", "spa", f), encoding="utf-8").read()
 mo, bj, ls, ide, ix, ap = rd("moments.js"), rd("build.js"), rd("longshots.js"), rd("ideas.js"), rd("index.html"), rd("app.css")
 ok("checkLive helper: a sheet when none is open, else a long toast",
-   "function checkLive(" in mo and "okSheet(title||'Check Live',null,msg,true)" in mo and "toast((title||'Check Live')" in mo)
+   "function checkLive(" in mo and "okSheet(title||'Check Kalshi',null,msg,true)" in mo and "toast((title||'Check Kalshi')" in mo)
 ok("Build buy: a lost reply is flagged and shown by checkLive, not a plain toast",
    "lost:true" in bj and "checkLive(m" in bj and "if(r.check)toast(m,9000" not in bj)
 ok("Long shots buy: same", "lost:true" in ls and "checkLive(m" in ls and "if(res.check)toast(m,9000" not in ls)

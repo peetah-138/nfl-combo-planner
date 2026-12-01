@@ -97,22 +97,45 @@ with sync_playwright() as pw:
         # regression: the chip's styles must never leak onto the Full auto card (class "fa") on Results or Settings
         chip_css = pg.evaluate("(()=>{const e=document.querySelector('.hrow2 .fachip');const c=getComputedStyle(e);"
                                "return {r:c.borderRadius,bg:c.backgroundColor,ws:c.whiteSpace}})()")
-        for where, full in (("Results", "false"), ("Settings", "true")):
-            card = pg.evaluate("""(full)=>{document.querySelectorAll('#fatest').forEach(x=>x.remove());
-              const h=document.createElement('div');h.id='fatest';h.style.cssText='padding:0 16px';
-              h.innerHTML=faCard({ok:true,on:true,gate_ready:true,blockers:[],free:50,bank:211,spent:5,limits:{cap:50,max_open:6,streak:3,day_loss:25},
-                lessons:{switch:true,week:'This week I made no changes.',log:[],learned:[],recs:[],frozen:[]}},full);
-              document.body.appendChild(h);const e=h.querySelector('.card');const c=getComputedStyle(e);
-              const b=getComputedStyle(e.querySelector('.m'));
-              return {cls:e.className,r:c.borderRadius,bg:c.backgroundColor,ws:c.whiteSpace,fs:c.fontSize,fw:c.fontWeight,
-                      before:getComputedStyle(e,'::before').content,wide:e.scrollWidth>e.clientWidth+1,page:document.documentElement.scrollWidth>innerWidth+1,
-                      bws:b.whiteSpace,weekbold:!!e.querySelector('.fawk b')}}""", full == "true")
-            check(f"{scheme}: Full auto card on {where} does not get the Auto chip's styles",
-                  card["r"] != chip_css["r"] and card["bg"] != chip_css["bg"] and card["ws"] != "nowrap" and card["before"] in ("none", "normal")
-                  and card["fw"] != "700")
-            check(f"{scheme}: Full auto card on {where} wraps, no sideways scroll at 390px", not card["wide"] and not card["page"] and card["bws"] != "nowrap")
-            check(f"{scheme}: 'made no changes' line is not bold", not card["weekbold"])
-            pg.evaluate("document.querySelectorAll('#fatest').forEach(x=>x.remove())")
+        # (#756) the card is drawn by the real Results and Settings screens (not dropped on the bare page)
+        FA = ("{ok:true,on:true,gate_ready:true,blockers:[],free:50,bank:211,spent:5,open:1,max_open:6,streak:0,streak_limit:3,loss_today:0,day_loss:25,cap:50,"
+              "limits:{cap:50,max_open:6,streak:3,day_loss:25},lessons:{switch:true,week:%s,%slog:[],learned:[],frozen:['r1'],"
+              "recs:[{rec:'r1',name:'Spend',state:'ok'},{rec:'r2',name:'Bar',state:'ok'}]}}")
+        for where, full, view, setter in (("Results", False, "results", "S.res.full_auto"), ("Settings", True, "settings", "S.set.full_auto")):
+            pg.evaluate("go('%s')" % view)
+            until(pg, "!!(S.%s)&&S.view==='%s'" % ("res" if view == "results" else "set", view), 15)
+            for label, week, flag, bold in (("flag says quiet", "'This week I made no changes.'", "week_quiet:true,", False),
+                                            ("flag says changes", "'This week I made 2 changes.'", "week_quiet:false,", True),
+                                            ("no flag, old text match", "'This week I made no changes.'", "", False)):
+                card = pg.evaluate("""(a)=>{%s=eval('('+a+')');render();
+                  const e=document.querySelector('#main .card.fa');if(!e)return null;const c=getComputedStyle(e);
+                  const b=getComputedStyle(e.querySelector('.m'));const btn=[...e.querySelectorAll('button[data-rec]')].map(x=>x.textContent.trim()+'|'+x.getAttribute('aria-label'));
+                  return {cls:e.className,r:c.borderRadius,bg:c.backgroundColor,ws:c.whiteSpace,fw:c.fontWeight,
+                          before:getComputedStyle(e,'::before').content,wide:e.scrollWidth>e.clientWidth+1,page:document.documentElement.scrollWidth>innerWidth+1,
+                          bws:b.whiteSpace,weekbold:!!e.querySelector('.fawk b'),btn:btn,inMain:!!document.querySelector('#main .card.fa')}}""" % setter,
+                                  FA % (week, flag))
+                check(f"{scheme}: Full auto card is drawn by the real {where} screen ({label})", bool(card) and card["inMain"])
+                if not card:
+                    continue
+                check(f"{scheme}: Full auto card on {where} does not get the Auto chip's styles ({label})",
+                      card["r"] != chip_css["r"] and card["bg"] != chip_css["bg"] and card["ws"] != "nowrap" and card["before"] in ("none", "normal")
+                      and card["fw"] != "700")
+                check(f"{scheme}: Full auto card on {where} wraps, no sideways scroll at 390px ({label})", not card["wide"] and not card["page"] and card["bws"] != "nowrap")
+                check(f"{scheme}: weekly line on {where} bold={bold} ({label})", card["weekbold"] == bold)
+            if full:
+                check(f"{scheme}: Settings uses Pause/Resume, never Freeze/Unfreeze", card["btn"] == ["Resume this|Resume Spend", "Pause this|Pause Bar"])
+        # (#755) a failed refresh keeps the drawing and says so quietly; the next good refresh clears it
+        pg.evaluate("go('live')")
+        until(pg, "document.querySelectorAll('.trow').length>=2", 15)
+        pg.route("**/app/api/live*", lambda r: r.fulfill(status=500, body="no"))
+        pg.evaluate("load('live')")
+        check(f"{scheme}: failed refresh keeps the rows and shows the quiet stale note", until(pg, "!!document.querySelector('#stalenote')&&document.querySelectorAll('.trow').length>=2", 8)
+              and "last update" in pg.inner_text("#stalenote").lower())
+        pg.route("**/app/api/live*", lambda r: r.fulfill(status=200, content_type="application/json", body=json.dumps(live(state["fa"]))))
+        pg.evaluate("load('live')")
+        check(f"{scheme}: the stale note goes away after a good refresh", until(pg, "!document.querySelector('#stalenote')", 8))
+        pg.evaluate("go('results')")
+        until(pg, "!!document.querySelector('.hrow2')", 15)
         pg.evaluate("S.live.fa=[];S.res.fa=[]")
         check(f"{scheme}: no chip when the Mac proves none", pg.evaluate("faChip(%s)===''" % json.dumps(TA)))
         check(f"{scheme}: no JS errors", not errs)

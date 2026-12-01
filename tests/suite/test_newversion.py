@@ -111,7 +111,7 @@ with sync_playwright() as pw:
              "price on screen": "S.quotes={1:{at:Date.now()/1000}}", "scrubbing": "S.scrub=true",
              "approve on its way": "S.pSend=true", "live idea quote": "S.ideaq={x:{at:Date.now()/1000}}",
              "any tap's request in flight": "S.inflight=1", "a result just landed": "S.verHold=Date.now()+15000",
-             "a refusal being read": "toast('Didn\\'t go through.',9000,'bad')", "a check message": "toast('Check Live before trying again',9000)", "finger down": "dispatchEvent(new PointerEvent('pointerdown'))"}
+             "a refusal being read": "toast('Didn\\'t go through.',9000,'bad')", "a check message": "toast('Check Kalshi before trying again',9000)", "finger down": "dispatchEvent(new PointerEvent('pointerdown'))"}
     for name, js in cases.items():
         pg.evaluate(js); pg.evaluate(f"S.srvVer='';S.verIdleAt=0;verSeen('{NEWV}')")
         until(pg, "!!document.querySelector('#verpill.on')", 3)

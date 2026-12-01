@@ -2531,6 +2531,23 @@ Tests: `t_polish_r157.py`; `t_motion_m6.py` and `t_polish_r2.py` still pass.
 **Release 155: Error card no longer re-renders on every failed background poll (display only).**
 When a screen could not load, the background poll (every ~5 s) failed again and `load()` re-rendered the identical error card each time, replacing its DOM, replaying its 200 ms settle-in and detaching the Try again button. `load()` (in `common.js`) now re-renders on a failure only when the message changed or the card is not on screen, and `warm()` (called at the start of every `load()`) repaints only when it just put a saved copy on screen. Successful loads still always render. `press.js` is untouched. `test_makeover3` (failed about 1 run in 3 with "element was detached from the DOM") now passes reliably. Also: adding a "New since you approved" extra now repaints the build screen itself right after the Added tick (it used to ride on a repaint inside `load()` that the deflake removed; found by `test_addonce_ui`).
 
+**Release 156: Wording, quiet stale note, bold-flag and real-screen test (display only; #754, #755, #756).**
+- **One word for the per-setting control (#754).** The Autopilot buttons said "Freeze this / Unfreeze this" while the rest of the card says "paused by you". They now say "Pause this / Resume this" (aria-labels "Pause <name>" / "Resume <name>"); the Back to start sheet says "Paused settings". Internal names (`faFreeze`, `autopilot_freeze`, `frozen`) are unchanged.
+- **One label for an unknown outcome (#754).** Sheets and toasts in the web app said "Check Kalshi" in the title and "Check Live" in the body. Every client string (`checkLive` default title, build.js, ideas.js, longshots.js, press.js, sell_single.js, buy_straight.js) now says "Check Kalshi". Strings that come from the Mac (nfl_combo_planner.py) are untouched.
+- **What-I-learned line (#754).** "since the 2 I can measure" now reads "I can measure 2 of them so far: net $X after fees."
+- **Quiet stale note (#755).** When a refresh (`load`) fails but the screen keeps its last drawing, `staleNote()` shows "Showing the last update. It could not refresh just now, and it will try again." at the top of the screen (`#stalenote`, `role=status`). A good refresh removes it. The "Couldn't load this screen" card for a screen with nothing drawn is unchanged.
+- **Weekly line bold from a flag (#756).** `fal_view` returns `week_quiet` (true for the no-changes week); `faLessons` uses it, and falls back to the old "made no changes" text match when the flag is absent.
+- **Test placement (#756).** `test_fa_badge_ui.py` now injects the Full auto card data into the real Results and Settings screens and checks the card there, plus the new buttons and the stale note.
+
+Tests: `test_fa_badge_ui.py`, `t_learned_note.py`, `t_nomoney_f.py`, `test_newversion.py`. Nothing in buying, selling or sizing changed.
+
+**Release 156: Log why the Kalshi account read failed (#757, #759; diagnostic only).**
+- When the Kalshi account read fails, the real reason is now written to the watcher log: "slow down" (429), "Kalshi said 5xx", or the error type, plus which of the four reads failed (fills, settlements, positions, balance). Before, only the generic fail-closed lines appeared.
+- Written once per 10 minutes per place (spending-cap check, which also covers standing orders and killer deals; panel sizing) and reason. Only the reason and the read's name are logged, never a key or header.
+- Nothing else changed: no retries, same caches and cap read age, same messages, and a failed read still stops buying and sizing exactly as before. The logging can never raise.
+
+Tests: `tests/suite/t_read_fail_log.py`.
+
 ### Selling: smart sell everywhere
 - Smart sell runs on **every bet**: combos, singles, spreads, totals — the app's and ones Pete places on Kalshi
   himself — each with a per-bet switch on Live: "🤖 Smart sell" / "✋ I'll sell it" (`combo_selfsell.json`).

@@ -211,7 +211,7 @@ async function panelAdd(b,view){if(S.pSend||b.disabled)return;const src=view==='
  if(r.ok)pBuyWatch();else if(r.check)checkLive(r.msg,'Check Kalshi');else btnFail('button[onclick^="panelAdd"]',r.msg,b);}
 /* Approve/Add requests give up waiting after 30 s so a hung link can't leave every button dead; the Mac's side is
    safe to repeat (panel_tx), so the next tap can't buy anything twice. */
-function pPost(body){return Promise.race([api('/app/api/act',body).catch(()=>({ok:false,check:true,msg:'Couldn\'t reach the Mac, so this may or may not have gone through. Check Live before trying again.'})),
+function pPost(body){return Promise.race([api('/app/api/act',body).catch(()=>({ok:false,check:true,msg:'Couldn\'t reach the Mac, so this may or may not have gone through. Check Kalshi before trying again.'})),
  new Promise(res=>setTimeout(()=>res({ok:false,check:true,msg:'The Mac is slow to answer, so this may or may not have gone through. Pull to refresh in a moment to see.'}),30000))]);}   // check: an unknown answer, shown as "checking", never as a plain failure
 async function panelRestart(b){if(!fbPend(b,'Restarting…'))return;hap();   // one tap at a time (press.js)
  const r=await api('/app/api/act',{a:'panel_restart'}).catch(()=>({ok:false,msg:'Couldn\'t reach the Mac.'}));
@@ -396,7 +396,7 @@ async function buy(i,custom,btn){if(S.buying)return;
  if(!custom){S.bpend=S.bpend||{};S.bpend[i]={t:Date.now(),sig:ccSig((S.build&&S.build.combos||[]).find(x=>x.i===i))};const cc=btn&&btn.closest('.ccard');if(cc)cc.dataset.ph='buy';const sc=btn&&btn.parentNode&&btn.parentNode.querySelector('.sec');if(sc)sc.disabled=true;}
  hap();const named=legSummary(custom?S.slip.map(sideBy).filter(Boolean):((S.build&&S.build.combos||[]).find(x=>x.i===i)||{}).legs);if(btn)fbPend(btn,'Buying… confirming with Kalshi');
  const lgs=custom?S.slip.slice():(((S.build&&S.build.combos||[]).find(x=>x.i===i)||{}).legs||[]).map(l=>l.ticker);   // rule 7: the Mac checks the offer is for these picks
- let r;try{r=await api('/app/api/act',{a:'buy',i,legs:lgs.length?lgs:undefined});}catch(e){r={ok:false,lost:true,msg:'Couldn\'t reach your Mac ('+(e&&e.message||e)+'). Check Live before trying again, so you don\'t buy twice.'};}
+ let r;try{r=await api('/app/api/act',{a:'buy',i,legs:lgs.length?lgs:undefined});}catch(e){r={ok:false,lost:true,msg:'Couldn\'t reach your Mac ('+(e&&e.message||e)+'). Check Kalshi before trying again, so you don\'t buy twice.'};}
  S.buying=false;if(S.bpend)delete S.bpend[i];if(r.ok&&S.stk)delete S.stk[custom?'slip:c':'cc:'+i];if(r.ok){okSheet('Bought',`${money(r.pays||0)} if it hits`,(named?named+'. ':'')+'It shows on Live within a minute. Smart sell watches it from there.');}else{S.failMsg=r.msg||'Didn\'t go through.';}
  if(custom)S.custom=null;else if(S.quotes)delete S.quotes[i];if(r.ok&&custom)S.slip=[];
  if(r.ok&&!custom&&S.build){const c=S.build.combos.find(x=>x.i===i);if(c)c.bought=true;}renderBuild();
