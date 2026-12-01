@@ -25520,7 +25520,7 @@ def _share_load(now):
 
 def _share_step(rs, passes, cur, dirn):
     """The next share from `cur`. Looser: exactly ONE 5-pt step (slow), reaching 100% clears the share. Tighter: the first of the
-    next three 5-pt values (at most 15 pts in a week) that changes which of the key's bets pass, so a share at 100% can still
+    next three 5-pt values (at most 15 pts per step; a tightening may step again after a day) that changes which of the key's bets pass, so a share at 100% can still
     be tested; None when there is none, and never below the 5% floor."""
     b = FAL["share"]
     if dirn == "looser":
@@ -26084,7 +26084,7 @@ def _fal_plan(st, now):
             if not cands:
                 s["note"] = "no clear lesson yet"
             elif now - float(steps.get(rec) or 0) < FAL["week"]:
-                fast = [c for c in cands if c["dir"] == "tighter" and not c.get("stale") and c["lb"] > 0
+                fast = [c for c in cands if c["dir"] == "tighter" and not c.get("stale") and c["lb"] > 0 and c["ev"].get("via") != "clv"
                         and now - float(steps.get(rec) or 0) >= FAL_FAST["tight_day"]]
                 if fast:                                     # tighten fast: the gate already passed (bootstrap low end above zero, newest 30% agree)
                     pending.append((rec, dict(max(fast, key=lambda c: c["lb"]), fast=True)))

@@ -97,3 +97,16 @@ tick(NOW)
 ok("loosening still waits the week after a step", vals() == {"bar:nba": 1.0})
 tick(NOW + 6 * DAY)
 ok("loosening comes after the week, as before", vals() == {"bar:nba": 0.5})
+
+# ---- a step that passed only on the closing-line early path never gets the one-day cadence
+reset(); seed(False, NOW - 4 * DAY)
+tick(NOW)
+E._fa_update(lambda s: s["lessons"]["last"]["bar"].update(judged=True))
+seed(False, NOW + 3600, n=60, base=2000, pct=0.956)
+_gate = E.ap_gate
+E.ap_gate = lambda *a, **k: (lambda r: (r[0], dict(r[1], via="clv"), r[2]))(_gate(*a, **k))
+tick(NOW + 2 * DAY)
+ok("a closing-line-only pass waits for the weekly turn", vals() == {"bar:nba": 0.5})
+tick(NOW + 8 * DAY)
+ok("and steps at the weekly turn as before", vals().get("bar:nba", 0) > 0.5)
+E.ap_gate = _gate
