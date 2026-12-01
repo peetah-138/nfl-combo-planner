@@ -13,7 +13,7 @@ from urllib.parse import quote, unquote
 import requests
 
 SEED = None  # leave as is
-VERSION = "2026.11.30.155"
+VERSION = "2026.11.30.156"
 UPDATE_URL = "https://raw.githubusercontent.com/peetah-138/nfl-combo-planner/main"   # new versions (your GitHub repo)
 
 # Starting values. The settings screen changes these for you and remembers them.
@@ -2453,6 +2453,70 @@ def log_read_failure(site, note, now=None):
         pass
 
 
+READ_RETRIES = 2               # (#760) extra tries per account read, for transient errors only
+READ_RETRY_BACKOFF = (0.4, 0.8)    # seconds before the 1st and 2nd extra try
+READ_RETRY_CAP = 2.0           # longest Retry-After we honour (seconds)
+READ_RETRY_BUDGET = 2.5        # most extra waiting in one whole account read (all four reads together), seconds
+_read_sleep = time.sleep       # tests replace this
+
+
+def transient_read_error(err):
+    """(#760) True only for errors worth one more try: Kalshi 429 or 5xx, a timeout, a dropped or reset connection.
+    Never an auth error (PermissionError, 401/403), another 4xx, or anything unrecognised."""
+    if isinstance(err, PermissionError):
+        return False
+    if isinstance(err, requests.HTTPError):
+        code = getattr(getattr(err, "response", None), "status_code", None)
+        return code == 429 or (isinstance(code, int) and code >= 500)
+    return isinstance(err, (requests.Timeout, requests.ConnectionError, ConnectionError, TimeoutError))
+
+
+def log_read_retry(step, err, attempt, now=None):
+    """(#760) Say once per 10 minutes per read and reason that a transient failure is being retried. Never raises;
+    only the read's name and the status or error type are written (no key, header or URL)."""
+    try:
+        code = getattr(getattr(err, "response", None), "status_code", None)
+        why = f"HTTP {code}" if code else type(err).__name__
+        now = time.time() if now is None else now
+        k = ("retry:" + str(step), why)
+        last = _READ_FAIL_TOLD.get(k)
+        if last is not None and 0 <= now - last < READ_FAIL_EVERY:
+            return
+        if len(_READ_FAIL_TOLD) > 200:
+            _READ_FAIL_TOLD.clear()
+        _READ_FAIL_TOLD[k] = now
+        print(f"account read retry ({step}, try {attempt + 1} of {READ_RETRIES + 1}): {why}", flush=True)
+    except Exception:
+        pass
+
+
+def read_with_retry(step, fn, budget):
+    """(#760) Run one read-only account read; on a transient error try again up to READ_RETRIES more times with a short
+    wait (Retry-After if Kalshi sent one, at most READ_RETRY_CAP). `budget` is a one-item list holding the seconds of
+    extra waiting left for the whole account read; when it runs out the last error is raised. A read that never
+    succeeds raises exactly as before: nothing is guessed, nothing is reused."""
+    attempt = 0
+    while True:
+        try:
+            return fn()
+        except Exception as err:
+            if attempt >= READ_RETRIES or not transient_read_error(err):
+                raise
+            wait = READ_RETRY_BACKOFF[min(attempt, len(READ_RETRY_BACKOFF) - 1)]
+            try:
+                ra = float(getattr(getattr(err, "response", None), "headers", {}).get("Retry-After"))
+                wait = max(wait, min(ra, READ_RETRY_CAP)) if ra >= 0 else wait
+            except (TypeError, ValueError, AttributeError):
+                pass
+            wait = min(wait, READ_RETRY_CAP)
+            if wait > budget[0]:
+                raise
+            budget[0] -= wait
+            log_read_retry(step, err, attempt)
+            _read_sleep(wait)
+            attempt += 1
+
+
 def fetch_account(max_age=60, every_league=False):
     """Your combo bets from Kalshi (cached for a minute), for the league on screen unless
     every_league. Returns (bets, balance, note)."""
@@ -2488,20 +2552,28 @@ def _fetch_account(fresh=False):
     try:
         with open(KEYFILE, encoding="utf-8") as f:
             key = load_private_key(f.read())
+        budget = [READ_RETRY_BUDGET]              # (#760) transient errors get a couple of quick retries, per read
         step = "fills"
-        fills = account_pages(key, key_id, "/portfolio/fills", "fills",
-                              {"min_ts": int((dt.datetime.now() - dt.timedelta(days=200)).timestamp())})
+        fills = read_with_retry(step, lambda: account_pages(
+            key, key_id, "/portfolio/fills", "fills",
+            {"min_ts": int((dt.datetime.now() - dt.timedelta(days=200)).timestamp())}), budget)
         step = "settlements"
-        settles = account_pages(key, key_id, "/portfolio/settlements", "settlements")
+        settles = read_with_retry(step, lambda: account_pages(key, key_id, "/portfolio/settlements", "settlements"), budget)
         step = "positions"
-        positions = all_positions(key, key_id, strict=True)     # a failed read is not cached as "no positions" (#451)
+        # a failed read is not cached as "no positions" (#451)
+        positions = read_with_retry(step, lambda: all_positions(key, key_id, strict=True), budget)
         ACCT_POS.update(at=time.time(), items=positions)
         step = "balance"
-        bal = account_get(key, key_id, "/portfolio/balance")
+        bal = read_with_retry(step, lambda: account_get(key, key_id, "/portfolio/balance"), budget)
         note_pots(bal)
     except (ValueError, PermissionError) as err:
         ACCT_FAIL["step"] = step                  # (#757) diagnostic only: which read failed, for the log
         return None, None, str(err)
+    except RuntimeError:
+        # (#760) the Mac hub can answer a read with an error (hub_kalshi raises RuntimeError): same failed read as any
+        # other, never a crash and never "$0". Fixed wording: the hub's own message is not passed on.
+        ACCT_FAIL["step"] = step
+        return None, None, "Couldn't reach your Kalshi account just now (the Mac reported an error). Showing what's saved."
     except (requests.RequestException, OSError) as err:
         ACCT_FAIL["step"] = step
         code = getattr(getattr(err, "response", None), "status_code", None)
@@ -26266,6 +26338,7 @@ def fal_tick(st, now, log=print):
     except Exception as err:                                 # any error at all: no step
         log("full auto autopilot: no change:", type(err).__name__, err)
         return False
+    ap_chal_pass(st, now)                                    # paper challengers: record only, never raises, nothing reads it
     try:                                                     # (step 8) propose only: a note for the card, nothing reads it to act
         tp = ap_timing_proposal(st, now)
     except Exception as err:
@@ -26290,6 +26363,125 @@ def fal_tick(st, now, log=print):
     for a in plan["actions"]:
         log("full auto lessons:", a["do"], a["key"])
     return True
+
+
+# ---------------------------------------------------------------- champion / challenger on PAPER (record only)
+# For every autopilot setting in AP_REG, the setting full auto uses now is the CHAMPION. One step tighter and one step looser
+# (the registry's own neighbours, `_fal_moves`: inside the fixed range, looser only back toward the start) are the CHALLENGERS. They
+# are replayed on the same settled candidate bets the gate already reads (`spec["load"]`: the league shadow quotes, the Smart Buy
+# paper book, the open-slot record, the practice panel, full auto's own bets), so no new bet, order or request exists. What is
+# kept is one row per day, setting key and variant: how many settled bets the variant would have decided differently, and the
+# dollars after fees it would have added (+) or lost (-) against the champion. Table `ap_chal`, bounded (APC), readable through the
+# log source (`source=db&table=ap_chal`) and on the full-auto card (`fal_view()["chal"]`).
+# RECORD ONLY. Nothing that decides anything reads it: not ap_gate, not _fal_plan / _fal_apply, not any buy path (t_ap_chal
+# scans the engine for that). A later PR may feed it into ap_gate as extra out-of-sample evidence (docs/changes/761-ap-challenger-paper.md).
+APC = {"every": 6 * 3600, "keep_days": 60, "settle_days": 3, "max_rows": 20000, "show_n": 5, "show_days": 30}
+APC_RUN = {"at": 0.0}
+APC_SQL = "insert or %s into ap_chal values(?,?,?,?,?,?,?,?,?,?,?)"
+
+
+def _apc_table():
+    store_x("create table if not exists ap_chal(day text, rec text, key text, variant text, val real, base real, n int, "
+            "diff_n int, net real, staked real, at real, primary key(day, rec, key, variant))")
+
+
+def ap_chal_rows(st, now):
+    """[(day, rec, key, variant, val, base, n, diff_n, net, staked, at)] for every registered setting that has settled bets.
+    Pure read of the loaders; a record or key that can't be read is skipped. Never raises."""
+    out = []
+    try:
+        vals, err = _fal_vals(st)
+        if err or not vals:
+            return out
+        for rec, spec in list(AP_REG.items()):
+            try:
+                by, passes = spec["load"](rec, now)
+            except Exception:
+                continue
+            for key, rs in by.items():
+                try:
+                    cur = _fal_cur(vals, key)
+                    if not rs or isinstance(cur, bool) or not math.isfinite(cur):
+                        continue
+                    for dirn, v in _fal_moves(rec, cur, rs, passes):
+                        days = defaultdict(lambda: [0, 0, 0.0, 0.0])
+                        for r, (k, d, s) in zip(rs, _fal_ds(rs, passes, cur, v)):
+                            if r.get("d") is None or not (math.isfinite(d) and math.isfinite(s)):
+                                continue                      # not settled yet, or unreadable: not evidence
+                            a = days[_panel_day(k or r["k"])]
+                            a[0] += 1
+                            if abs(d) > 1e-9:
+                                a[1] += 1
+                                a[3] += abs(s)
+                            a[2] += d
+                        for day, (n, dn, net, stk) in days.items():
+                            out.append((day, rec, key, dirn, float(v), float(cur), n, dn, round(net, 4), round(stk, 2), now))
+                except Exception:
+                    continue
+    except Exception:
+        return []
+    return out
+
+
+def ap_chal_pass(st, now=None, force=False):
+    """Replay the challengers and save them (at most every APC['every']). The newest APC['settle_days'] days are rewritten (late
+    results arrive); older days are written once and kept as they were. Then prune: older than keep_days and over max_rows go,
+    oldest first. Paper only, writes only `ap_chal`, never raises. Returns the rows written."""
+    now = now or time.time()
+    try:
+        if not STORE.get("db") or (not force and now - APC_RUN["at"] < APC["every"]):
+            return 0
+        APC_RUN["at"] = now
+        rows = ap_chal_rows(st, now)
+        _apc_table()
+        if rows:
+            edge = _panel_day(now - APC["settle_days"] * 86400)
+            _sb_insert([r for r in rows if r[0] >= edge], APC_SQL % "replace")
+            _sb_insert([r for r in rows if r[0] < edge], APC_SQL % "ignore")
+        store_x("delete from ap_chal where day < ?", (_panel_day(now - APC["keep_days"] * 86400),))
+        cnt = (store_rows("select count(*) c from ap_chal") or [{"c": 0}])[0]["c"]
+        if cnt > APC["max_rows"]:
+            store_x("delete from ap_chal where rowid in (select rowid from ap_chal order by day, rowid limit ?)", (cnt - APC["max_rows"],))
+        if rows:
+            console_note(f"autopilot challengers (paper only, nothing reads them): {len(rows)} rows for {len({r[1:3] for r in rows})} settings")
+        return len(rows)
+    except Exception as err:
+        console_note("autopilot challengers: " + type(err).__name__)
+        return 0
+
+
+def ap_chal_view(now=None):
+    """For the full-auto card, from the saved rows only (nothing is replayed here): per setting, over the last show_days, how
+    many settled bets a looser / tighter step would have decided differently and the dollars after fees it would have added or
+    lost. Under show_n such bets: no number. {"line": text or None, "recs": [...]}. Never raises."""
+    try:
+        if not STORE.get("db"):
+            return {"line": None, "recs": []}
+        now = now or time.time()
+        _apc_table()
+        rows = store_rows("select rec, variant, sum(diff_n) dn, sum(net) net, sum(n) n from ap_chal where day >= ? "
+                          "group by rec, variant", (_panel_day(now - APC["show_days"] * 86400),))
+        got = {(r["rec"], r["variant"]): r for r in rows}
+        recs, bits = [], []
+        for rec in AP_REG:
+            x = {"rec": rec, "name": FAL_NAMES.get(rec, rec)}
+            for v in ("looser", "tighter"):
+                r = got.get((rec, v))
+                dn = int(r["dn"] or 0) if r else 0
+                x[v] = {"n": dn, "net": round(float(r["net"] or 0), 2) if r and dn >= APC["show_n"] else None}
+            if x["looser"]["net"] is None and x["tighter"]["net"] is None:
+                continue
+            recs.append(x)
+            t = [f"{v} {'+' if x[v]['net'] >= 0 else '-'}${abs(x[v]['net']):.2f}" for v in ("looser", "tighter") if x[v]["net"] is not None]
+            bits.append(f"{x['name']}: {', '.join(t)}")
+        line = None
+        if bits:
+            line = ("On paper, the last %d days, against today's setting (dollars after fees): " % APC["show_days"]
+                    + "; ".join(bits) + ". For reading only: nothing uses it to decide yet.")
+        return {"line": line, "recs": recs}
+    except Exception as err:
+        console_note("autopilot challengers view: " + type(err).__name__)
+        return {"line": None, "recs": []}
 
 
 def fal_filter(items, st, now):
@@ -27281,7 +27473,7 @@ def fal_view(st):
                 pass                                         # a malformed hold is no hold
         return {"switch": st.get("fa_lessons") is not False, "active": fal_on(st), "learned": learned, "log": log,
                 "log_notes": notes, "week": week, "week_quiet": bool(week) and week.startswith("This week I made no changes"), "undo": undo, "frozen": frozen, "holds": holds, "cautious": ap_brake_cautious(st), "drift": ap_drift_view(st),
-                "timing": (L.get("timing") if isinstance(L.get("timing"), dict) else None),
+                "timing": (L.get("timing") if isinstance(L.get("timing"), dict) else None), "chal": ap_chal_view(),
                 "clv": (L.get("clv") if isinstance(L.get("clv"), dict) else None),
                 "recs": recs, "not_wired": [{"name": n, "why": w} for n, w in FAL_NOT_WIRED], "err": err}
     except Exception as err:
