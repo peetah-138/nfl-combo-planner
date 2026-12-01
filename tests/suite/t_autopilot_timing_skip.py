@@ -240,3 +240,8 @@ r = {x["key"]: x for x in E.store_rows("select key, outcome, pnl from timing_ski
 ok("a skipped bet that would have won gets its dollars", r["d|w1"]["outcome"] == "won" and r["d|w1"]["pnl"] > 0, r)
 ok("one that would have lost is minus its stake", r["d|w2"]["outcome"] == "lost" and abs(r["d|w2"]["pnl"] + 5.0) < 0.01, r)
 ok("an unsettled one stays open", r["d|w3"]["outcome"] is None)
+
+# ---- the closing-line (CLV) path can never speak for one timing window (its rows have no window)
+_rows = [("nba", float(i), -0.05) for i in range(60)]
+ok("CLV rows give a timing window no evidence (so no CLV path to a skip)", E._fal_clv_for(_rows, "timing:lt1h") is None)
+ok("a league bar still gets its own league's CLV rows", E._fal_clv_for(_rows, "bar:nba") is not None)

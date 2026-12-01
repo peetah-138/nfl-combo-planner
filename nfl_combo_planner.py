@@ -27716,6 +27716,8 @@ def _fal_clv_for(rows, key):
         rec, lg = _fal_split(key)
     except Exception:
         return None
+    if rec == "timing":
+        return None        # (step 8) the closing-line rows carry no hours-before-start window, so they cannot speak for one window: no CLV path to a skip
     lg = (lg or "").split("@")[0]
     one = lg and lg != "mix" and rec in ("bar", "sbev", "share")
     xs = [(k, c) for l2, k, c in rows if not one or l2 == lg]

@@ -51,3 +51,5 @@ Pause, the caps and rule 8 are untouched. No new order code.
 Tests: `t_autopilot_timing_skip.py` (default on, bounds, names merge, loader span and filters, one step for a losing window and
 none for winning, holdout-disagree, thin or short data or "live", remove-only skip with unchanged stakes, fail closed, no-op with
 `TIMING_LIVE` False, undo, freeze, call sites), `t_autopilot_timing.py` (updated for the live step).
+
+The closing-line value path (`_fal_clv_for`, from the skipfilter and CLV work) gives a timing window no evidence: its rows carry no hours-before-start window, so they cannot speak for one. A window is skipped only on its own timing evidence.
