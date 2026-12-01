@@ -952,6 +952,18 @@ class ActBusy(Exception):
     """A tap gave up waiting for the web app's lock; nothing was done."""
 
 
+RES_TTL_S = 25   # how long a Results copy is fresh (the webapp's RES_TTL)
+
+
+def res_warm_due(now, res, waiting):
+    """Whether the background loop should rebuild Results now: someone looked in the last 15 minutes and the copy is getting
+    old (or a tap changed things). Never while a tap is waiting for the account lock: a rebuild holds it through the account
+    fetch, so the loop stands aside like Live's does (taps go first); it tries again on its next turn."""
+    if waiting:
+        return False
+    return now - res["asked"] < 900 and (now - res["at"] > RES_TTL_S - 5 or res["bgen"] != res["gen"])
+
+
 class TapLock:
     """How a tap takes the web app's lock: the wait is capped at ACT_WAIT seconds (nothing is done when it runs
     out, so a timed-out sell is never sent twice), and while a tap waits, background Live rebuilds stand aside."""
@@ -3806,7 +3818,7 @@ def webapp_main():
                                            if k in A.SPORTS]})
 
     RES = {"v": None, "at": 0.0, "money": -1.0, "gen": 0, "bgen": -1, "busy": False, "asked": 0.0, "err": None, "done": threading.Condition()}
-    RES_TTL, RES_WAIT, RES_FIRST_WAIT, RES_STALE_MAX = 25, 8, 16, 900   # fresh 25 s; a rebuild is waited on 8 s (16 s the first time); a copy is never served past 15 min
+    RES_TTL, RES_WAIT, RES_FIRST_WAIT, RES_STALE_MAX = RES_TTL_S, 8, 16, 900   # fresh 25 s; a rebuild is waited on 8 s (16 s the first time); a copy is never served past 15 min
 
     def res_invalidate():
         """Something Results shows may have changed without the money stamp moving (a tap, a settings save): the next look rebuilds."""
@@ -3881,7 +3893,7 @@ def webapp_main():
         while True:
             time.sleep(10)
             try:
-                if time.time() - RES["asked"] < 900 and (time.time() - RES["at"] > RES_TTL - 5 or RES["bgen"] != RES["gen"]):
+                if res_warm_due(time.time(), RES, ACT.waiting):
                     res_build()
             except Exception as err:
                 print("results warm:", type(err).__name__, err, flush=True)

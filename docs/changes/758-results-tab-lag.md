@@ -20,4 +20,10 @@ Measured on a 2,500-bet history, phone-like (4x slower CPU, 150 ms delay, 200 kB
 | 11 fast tab switches: requests / settle | 16 / 12.8 s | 14 / 0.75 s |
 | Stalled Results request | skeleton forever (40 s+) | Try again button at 25 s |
 
-Tests: `tests/suite/test_results_lag.py`, `tests/suite/t_edge_results_memo.py`.
+Review fixes (Opus review of PR #782; no buy, sell, size, cap or number on Results changed):
+
+- An older saved Results copy is never shown as fresh. While the answer is the older copy, the page says "Showing results from N seconds (or minutes) ago. A fresh answer is on its way." (`S.stale.results`, drawn by `staleNote`) and keeps saying it through redraws until a fresh answer lands.
+- The page's tap stamp (`S.actAt`) is also set when a tap finishes, so the 20 s "skip re-asking Results" shortcut cannot hide a tap that was still running when a Results read landed.
+- The Mac's background Results rebuild stands aside while a tap is waiting for the account lock (`res_warm_due(now, res, waiting)`, same rule Live uses), so taps are never starved.
+
+Tests: `tests/suite/test_results_lag.py`, `tests/suite/t_edge_results_memo.py`, `tests/suite/test_results_stale.py`.

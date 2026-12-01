@@ -16,7 +16,7 @@ const apiRaw=(p,b,o)=>{const get=b===undefined,ac=get&&typeof AbortController!==
   .finally(()=>{clearTimeout(tm);if(set)set.delete(ac);});};
 /* Every POST in flight is counted (update.js never reloads under one), and a money result holds a reload for 15 s so its message can be read. */
 const VER_HOLD_ACTS=['buy','go','hedgego','singlebuy','pot_move','panel_approve','panel_add','panel_cancel','panel_restart'];
-const api=(p,b,o)=>{if(b===undefined)return apiRaw(p,undefined,o);S.actAt=Date.now();S.inflight=(S.inflight||0)+1;return apiRaw(p,b).finally(()=>{S.inflight=Math.max(0,(S.inflight||1)-1);if(b&&VER_HOLD_ACTS.includes(b.a))S.verHold=Date.now()+15000;});};
+const api=(p,b,o)=>{if(b===undefined)return apiRaw(p,undefined,o);S.actAt=Date.now();S.inflight=(S.inflight||0)+1;return apiRaw(p,b).finally(()=>{S.actAt=Date.now();S.inflight=Math.max(0,(S.inflight||1)-1);if(b&&VER_HOLD_ACTS.includes(b.a))S.verHold=Date.now()+15000;});};
 /* Kalshi's refusals, shown honestly (issue #134). When Kalshi turns an order down for the account or the region, the page says
    so in Kalshi's own words, in full (a sheet you can read and copy), and a calm banner stays up while the Mac waits before trying
    again. It is Kalshi's rule, not a bug in the app: the page only reports it and never offers a way around it. `S.rs` is the
@@ -216,7 +216,8 @@ function render(){({live:renderLive,games:renderGames,build:renderBuild,results:
 /* (#755) A refresh that fails leaves the screen on its last drawing; say so quietly, once, at the top, until a refresh works. */
 function staleNote(){try{document.querySelectorAll('#stalenote').forEach(e=>e.remove());const m=$('#main');if(!m||!(S.stale||{})[S.view])return;
  const d=document.createElement('div');d.id='stalenote';d.className='m';d.setAttribute('role','status');d.style.cssText='font-size:12px;margin:2px 0 8px';
- d.textContent='Showing the last update. It could not refresh just now, and it will try again.';m.insertBefore(d,m.firstChild);}catch(e){}}
+ const rs=S.view==='results'&&S.res&&S.res.stale?Math.max(1,Math.round((S.res.age||0)+(Date.now()-(S.resAt||Date.now()))/1000)):0;
+ d.textContent=rs?'Showing results from '+(rs<90?rs+' seconds':Math.round(rs/60)+' minutes')+' ago. A fresh answer is on its way.':'Showing the last update. It could not refresh just now, and it will try again.';m.insertBefore(d,m.firstChild);}catch(e){}}
 S.nums=S.nums||{};S.sigs=S.sigs||{};S.entered=true;   // the first real paint of the page staggers in too
 const rndm=x=>Math.sign(x)*Math.round(Math.abs(x));   // rounds on magnitude, so -0.5 and +0.5 match
 function fmtNum(v,f){return f==='pct'?pct(v):f==='int'?String(Math.round(v)):f==='cint'?Math.round(v).toLocaleString('en-US'):f==='cent'?Math.round(v*100)+'¢':f==='chg'?(r=>(r>0?'+':r<0?'−':'')+Math.abs(r)+'%')(rndm(v*100)):f==='chgd'?(r=>(r>0?'+':r<0?'−':'')+'$'+(Math.abs(r)/100).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2}))(rndm(v*100)):f==='absm'?money(Math.abs(v)):f==='sm'?smoney(v):f==='spct'?(v>=0?'+':'−')+Math.abs(Math.round(v*100))+'%':money(v);}
@@ -283,7 +284,7 @@ async function load(v,fresh){const G=p=>api(p,undefined,{view:v});try{warm(v);
   if(lg!==S.lg||pv!==(S.pview||'all'))return;S.build=b;S.panel=p;cput('build_'+lg,b);cput('panel_'+pv,p);}
  if(v==='results'){const r=await G('/app/api/results');
   if(!r||r.error)throw Object.assign(new Error(String((r&&r.error)||'No answer')),{soft:true});   // a refusal or "still working" is a failure to show, never a half-drawn screen
-  S.res=r;S.resAt=Date.now();head(S.res);
+  S.res=r;S.resAt=Date.now();head(S.res);if(r.stale){S.stale=S.stale||{};S.stale.results=Date.now();}   // an older copy: say so until a fresh answer lands
   if(!r.stale){S.resTries=0;cput('results',S.res);}
   else if((S.resTries||0)<4){S.resTries=(S.resTries||0)+1;clearTimeout(S.resT);S.resT=setTimeout(()=>{if(S.view==='results'&&!(S.gets&&S.gets.results&&S.gets.results.size))load('results').catch(()=>{});},6000);}   // an older copy came back while a fresh one is built: ask again, a few times
   const fresh_=(t,ms)=>t&&Date.now()-t<ms;
@@ -292,7 +293,7 @@ async function load(v,fresh){const G=p=>api(p,undefined,{view:v});try{warm(v);
  if(v==='games'){S.games=await api('/app/api/games');cput('games',S.games);frSet('N',S.games.fresh);}
  if(v==='settings'){const [st,mac,pk]=await Promise.all([api('/app/api/settings?lg='+(S.slg||S.lg)),LOCAL?api('/app/mac',{a:'status'}).catch(()=>null):api('/app/mac-info',{}).catch(()=>null),api('/app/push',{a:'key'}).catch(()=>null)]);S.set=st;S.mac=mac;S.pk=pk;await fidLoad();try{const pp=await api('/app/api/panel?v=all');S.panelCuts=pp.cutoffs;S.skim={reserved:pp.reserved}}catch(e){}
   try{const reg=navigator.serviceWorker&&await navigator.serviceWorker.getRegistration();const sub=reg&&reg.pushManager&&await reg.pushManager.getSubscription();S.pushOn=!!sub;}catch(e){S.pushOn=false;}}
- if(S.lerr)delete S.lerr[v];if(S.errSaid)delete S.errSaid[v];if(S.stale)delete S.stale[v];if(S.view===v)render();}catch(e){if(e===ABORTED)return;if(e)console.log(e);
+ if(S.lerr)delete S.lerr[v];if(S.errSaid)delete S.errSaid[v];if(S.stale&&!(v==='results'&&S.res&&S.res.stale))delete S.stale[v];if(S.view===v)render();}catch(e){if(e===ABORTED)return;if(e)console.log(e);
   const have={live:S.live,games:S.games,build:S.build,results:S.res,settings:S.set}[v];   // nothing to show yet: say so, with a retry, instead of a skeleton forever
   if(e!==0&&have){S.stale=S.stale||{};S.stale[v]=Date.now();if(S.view===v)staleNote();}
   if(e!==0&&!have){S.lerr=S.lerr||{};const was=S.lerr[v];S.lerr[v]=navigator.onLine===false?'You\'re offline.':e===TIMED_OUT?'Your Mac took too long to answer.':e&&e.soft?'Your Mac is still working this out. Try again in a moment.':'Couldn\'t reach your Mac. It may be asleep or restarting.';
