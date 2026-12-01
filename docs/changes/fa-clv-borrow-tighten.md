@@ -28,8 +28,9 @@ the Pi, rule 8, every cap. Every step is still written to the log in plain words
    TIGHTENS and passes the full gate (bootstrap low end above zero, the newest 30% agreeing, and the stepper's own evidence, which
    needs 20+ new results since the last step) may apply once the last step is a day old. Loosening still waits the week (14 days for the
    slow settings). A step whose last step is still being judged is never stacked on. The partner-setting rule, the loosening cap and
-   all bounds are unchanged. Effect on share: a share tightening that was held to one step a week can now repeat daily (it can only
-   lower the share).
+   all bounds are unchanged. A step that passed only on the closing-line early path (item 1) never gets the one-day cadence; it waits the usual week.
+   Share: a share tightening was at most 15 points in a week; it is now at most 15 points per step and steps can come a day apart,
+   so it can fall faster (it can only lower a league's share, never raise it).
 
 ## Not changed / tests
 
