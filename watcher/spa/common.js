@@ -209,7 +209,7 @@ function chrome(){const tabs=[['live','Live'],['games','Games'],['build','Build'
 const TABS=['live','games','build','results','settings'];
 function go(v,dir){hap('selection');const same=S.view===v;if(!same)S.entered=true;const from=TABS.indexOf(S.view);S.view=v;try{localStorage.setItem('cw_view',v)}catch(e){};chrome();
  const paint=()=>{render();window.scrollTo(0,0);hcSync();tbSet();};
- if(!same&&!dir&&document.startViewTransition&&!matchMedia('(prefers-reduced-motion: reduce)').matches){document.startViewTransition(paint);}
+ if(!same&&!dir&&document.startViewTransition&&!matchMedia('(prefers-reduced-motion: reduce)').matches){const vt=document.startViewTransition(paint);if(vt){vt.ready.catch(()=>{});vt.finished.catch(()=>{});vt.updateCallbackDone.catch(()=>{});}}   // a second switch skips the first transition: that is fine, not an error
  else{paint();const m=$('#main');if(m&&!same){const c=dir?(dir>0?'sw-l':'sw-r'):'enter';m.classList.remove('enter','sw-l','sw-r');void m.offsetWidth;m.classList.add(c);}}
  getsAbort(v);
  if(!(v==='results'&&S.res&&S.resAt>(S.actAt||0)&&Date.now()-S.resAt<20000&&!S.res.stale)&&!(v==='results'&&S.gets&&S.gets.results&&S.gets.results.size))load(v);}   // (perf) leaving a screen cancels its reads; Results isn't re-asked within 20 s unless a tap happened or a read is already out

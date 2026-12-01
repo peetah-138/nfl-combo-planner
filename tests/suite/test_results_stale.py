@@ -114,14 +114,21 @@ with sync_playwright() as pw:
         pg.wait_for_function("!!document.querySelector('#stalenote')", timeout=10000)
     except Exception:
         bad("a young copy marked moved (money changed since) showed no note")
-    # 1d. leaving Results while its note shows: Live gets no empty placeholder; Live's own first stale note is announced
+    # 1d. leaving Results while its note shows, with Live ALREADY stale (its own note): Live gets no note-sized placeholder
+    # and its first note is announced (role=status)
+    pg.evaluate("window.__load=load;load=v=>v==='live'?Promise.resolve():window.__load(v)")   # Live's own read is held back so its stale mark stays (as after a failed read)
+    pg.evaluate("S.staleShown=null;S.stale={results:Date.now(),live:Date.now()};render()")
+    if not pg.evaluate("!!document.querySelector('#stalenote')"): bad("the Results note should be showing before leaving")
+    pg.evaluate("window.__seen=[];new MutationObserver(ms=>ms.forEach(m=>m.addedNodes.forEach(n=>{if(n.id==='stalenote')window.__seen.push([n.className,n.getAttribute('role')]);}))).observe(document.body,{childList:true,subtree:true})")
     pg.evaluate("go('live')")
-    pg.wait_for_timeout(150)
-    if pg.evaluate("document.querySelectorAll('#main #stalenote').length") and not pg.evaluate("S.stale&&S.stale.live"):
-        bad("switching to Live while the Results note showed inserted a note-sized placeholder on Live")
-    pg.evaluate("S.stale={live:Date.now()};render()")
-    if pg.evaluate("(document.querySelector('#stalenote')||{getAttribute:()=>null}).getAttribute('role')") != "status":
-        bad("Live's first stale note should be role=status (announced once)")
+    pg.wait_for_function("S.view==='live'", timeout=5000)
+    pg.wait_for_timeout(300)
+    pg.evaluate("load=window.__load")
+    seen = pg.evaluate("window.__seen")
+    if not seen: bad("Live's own stale note never appeared")
+    if any("out" in c.split() for c, r in seen): bad(f"a fade-out placeholder landed on Live: {seen}")
+    if seen and seen[0][1] != "status": bad(f"Live's first stale note should be announced (role=status): {seen}")
+    if any(r == "status" for c, r in seen[1:]): bad(f"a redraw announced Live's note again: {seen}")
     # 90 s reads '1 minute', not '2 minutes'
     pg.route("**/app/api/results", lambda r: r.fulfill(status=200, content_type="application/json", body=json.dumps(dict(RES, stale=True, age=90))))
     pg.evaluate(reset)
@@ -161,7 +168,6 @@ with sync_playwright() as pw:
     before = n["res"]
     pg.evaluate("go('results')"); pg.wait_for_timeout(1000)
     if n["res"] != before: bad("a quiet return to Results within 20 s should not re-ask")
-    errs = [e for e in errs if "ViewTransition" not in e]   # a browser note when two screen switches come back to back, harmless
     if errs: bad(f"page errors: {errs[:3]}")
     br.close()
 if problems: print("PROBLEMS:", problems); sys.exit(1)
