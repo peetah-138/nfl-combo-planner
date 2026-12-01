@@ -58,6 +58,10 @@ with sync_playwright() as pw:
         bad("an older Results copy was shown with no note saying so")
     pg.evaluate("render()")
     if not pg.evaluate("!!document.querySelector('#stalenote')"): bad("a redraw dropped the stale note while the copy is still old")
+    # the analytics/promote reads landing (and taps on the screen) redraw Results directly, not through render(): the note must survive
+    # that too. Called straight, so there is no race with the real reads (which made this test fail now and then on a slow runner).
+    pg.evaluate("renderResults()")
+    if not pg.evaluate("!!document.querySelector('#stalenote')"): bad("a direct Results redraw (analytics landing, a tap) dropped the stale note while the copy is still old")
     mode["stale"] = False
     pg.evaluate("S.resTries=0;load('results')")
     try:
