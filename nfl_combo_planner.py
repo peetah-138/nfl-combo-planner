@@ -25020,11 +25020,15 @@ def fa_slot_skips(items, level, v, open_at, real, now, log=print, mult=1.0, loss
         log("full auto open-bet evidence:", type(err).__name__, err)
 
 
-def fa_slot_settle(now, limit=100):
+FA_SLOT_VOID = 14 * 86400      # a turned-away bet still unsettled after this long is labelled 'void' (not evidence either way)
+
+
+def fa_slot_settle(now, limit=300):
     """Give each turned-away bet its result once Kalshi has settled every leg: dollars it would have made held to the end,
-    after fees. Also drops rows older than FAL_OPEN['keep']. Quietly leaves a bet unresolved when a leg isn't settled yet."""
+    after fees. Also drops rows older than FAL_OPEN['keep']. Quietly leaves a bet unresolved when a leg isn't settled yet; one
+    still unresolved after FA_SLOT_VOID is labelled 'void' ONLY if Kalshi reported every leg finished (a failed lookup leaves it open)."""
     _fa_slot_table()
-    rows = store_rows_strict("select key, tickers, stake, pays from fa_slots where kind='skip' and outcome is null and ts < ? "
+    rows = store_rows_strict("select key, ts, tickers, stake, pays from fa_slots where kind='skip' and outcome is null and ts < ? "
                              "order by ts limit ?", (now - 3 * 3600, limit))
     legs = {r["key"]: json.loads(r["tickers"]) for r in rows}
     res = fetch_results({t for v in legs.values() for t in v[1:]}) if legs else {}
@@ -25033,6 +25037,11 @@ def fa_slot_settle(now, limit=100):
         rs = [res.get(t) for t in tks]
         out = "lost" if "no" in rs else "won" if rs and all(x == "yes" for x in rs) else None
         if not out:
+            # void only when Kalshi itself reported every leg finished/settled (with no clean yes for all): a failed lookup says nothing,
+            # and voiding it would drop a bet that may yet win (a 'lost' needs one leg, a 'won' needs all), biasing the limit tighter
+            if r["ts"] is not None and r["ts"] < now - FA_SLOT_VOID and tks and all(
+                    (MARKET_INFO.get(t) or {}).get("status") in ("settled", "finalized", "determined") for t in tks):
+                store_x_strict("update fa_slots set outcome='void' where key=? and outcome is null", (r["key"],))
             continue
         pnl = _lgsh_pnl(out, r["stake"], r["pays"]) if kind == "combo" else (r["pays"] - r["stake"] if out == "won" else -r["stake"])
         store_x_strict("update fa_slots set outcome=?, pnl=? where key=?", (out, round(pnl, 4), r["key"]))
@@ -25250,17 +25259,20 @@ FAL = {"week": 7 * 86400, "look": 6 * 3600, "judge_max": 14 * 86400, "days": 60,
        "borrow_max": 1.5, "borrow_lvl": 2, "borrow_k": 30, "stale": 28 * 86400,                # a borrowed bar adds at most this; eases back after this long unconfirmed
        "bar": {"lo": 0.0, "hi": 5.0, "step": 0.5},          # points over the league's combo cut-off
        "sbev": {"lo": 0, "hi": 4, "step": 1},                # SB_DIAL_BARS level: none .. +$0.10 expected on $5
+       "skipfilter": {"lo": 0, "hi": 4, "step": 1},          # (skipfilter) an extra expected-dollars bar on buys, same levels as sbev; 0 = off
        "game": {"lo": 0.10, "hi": 0.30, "step": 0.025},      # share of the full-auto bankroll one game may carry
        "open": {"lo": 8, "hi": 20, "step": 1},               # (#145) the most bets full auto may have open at once
        "share": {"lo": 0.05, "hi": 1.0, "step": 0.05},       # (#145 step 6) the most of a day's cap one league / bet type may use
        "stake": {"lo": 0.5, "hi": 1.5, "step": 0.05},        # (#145 step 7) bet size as a multiple of today's size; a step is 5% of the CURRENT size
        "capuse": {"lo": 0.5, "hi": 1.0, "step": 0.05}}       # (#145 step 7) the share of Pete's daily cap full auto may use
 FAL_FAST = {"tight_day": 86400}                          # a TIGHTENING may step again after a day (loosening keeps its week / 14 days)
-FAL_START = {"bar": 0.0, "sbev": 0, "game": 0.30, "open": FA["max_open"], "share": 1.0, "stake": 1.0, "capuse": 1.0}   # = today's behaviour (the identity); "open" starts from Pete's own number
-FAL_RECS = ("bar", "sbev", "game", "open", "share", "stake", "capuse")
+FAL_START = {"bar": 0.0, "sbev": 0, "skipfilter": 0, "game": 0.30, "open": FA["max_open"], "share": 1.0, "stake": 1.0, "capuse": 1.0}   # = today's behaviour (the identity); "open" starts from Pete's own number
+FAL_RECS = ("bar", "sbev", "game", "open", "share", "stake", "capuse", "skipfilter")
+FAL_SKIPF = {"min_n": 20, "keep": 90 * 86400}                # (skipfilter) skipped slots a league needs before its evidence counts at all
 FAL_NAMES = {"bar": "Combo bars, league by league", "sbev": "Smart Buy bars", "game": "Per-game limit", "open": "Open-bet limit",
              "share": "Budget share, league by league and combo vs single",
-             "stake": "Bet size (a multiple of today's size)", "capuse": "How much of your daily cap it uses"}
+             "stake": "Bet size (a multiple of today's size)", "capuse": "How much of your daily cap it uses",
+             "skipfilter": "Extra buy bar from what the filters skipped"}
 FAL_OPEN = {"min_n": 25, "loose_mult": 2, "loose_wait": 14 * 86400, "keep": 90 * 86400, "look": 600}
 # (#145 step 6) the budget-share record: judged on the PRACTICE (paper) panel's settled bets, which the shares never filter, so a
 # shrunk league keeps producing the evidence that could win it its share back. min_n bets per key, loosening needs twice that and
@@ -25278,7 +25290,8 @@ FAL_RISKY = ("stake", "capuse")
 FAL_SLOW = {"open": FAL_OPEN, "share": FAL_SHARE, "stake": FAL_RISK, "capuse": FAL_RISK}   # records that loosen slowly (the tighter step is always the fast one)
 # plan section 3: settings that depend on each other are never moved in the same week (size and cap use; bar, share, size and cap use)
 AP_EXCL = {"bar": ("share", "stake", "capuse"), "share": ("bar", "stake", "capuse"),
-           "stake": ("capuse", "bar", "share"), "capuse": ("stake", "bar", "share")}
+           "stake": ("capuse", "bar", "share"), "capuse": ("stake", "bar", "share"),
+           "sbev": ("skipfilter",), "skipfilter": ("sbev",)}   # both are bars on the same expected-dollars number: never tightened in the same week
 AP_WEEK_MAX = 2                                              # plan section 3: at most two autopilot settings change in one week
 FAL_RUN = {"at": 0.0}
 FAL_NOT_WIRED = (
@@ -25376,7 +25389,7 @@ def ap_clamp(rec, v):
     v = min(max(v, b["lo"]), b["hi"])
     if rec == "game":
         v = min(v, 1.0)
-    return int(round(v)) if rec in ("sbev", "open") else round(float(v), 4)
+    return int(round(v)) if rec in ("sbev", "open", "skipfilter") else round(float(v), 4)
 
 
 def _ap_looser(rec, a, b):
@@ -25441,7 +25454,7 @@ def _fal_split(key):
     if key == "cap_use":
         return "capuse", None
     rec, lg = key.split(":", 1)
-    if rec not in ("bar", "sbev", "share") or not lg:
+    if rec not in ("bar", "sbev", "share", "skipfilter") or not lg:
         raise ValueError(key)
     return rec, lg
 
@@ -25449,7 +25462,7 @@ def _fal_split(key):
 def _fal_vals(st):
     """(values, None) or (None, why). values = {'bar': {league: points}, 'sbev': {league: level}, 'game': share}. Nothing
     saved yet = the start values. A value that isn't a plain number inside its fixed range is a blocker, never a guess."""
-    out = {"bar": {}, "sbev": {}, "share": {}, "game": FAL_START["game"], "open": _ap_open_base(st),
+    out = {"bar": {}, "sbev": {}, "skipfilter": {}, "share": {}, "game": FAL_START["game"], "open": _ap_open_base(st),
            "stake": FAL_START["stake"], "capuse": FAL_START["capuse"]}
     L = st.get("lessons")
     if L is None:
@@ -25462,7 +25475,7 @@ def _fal_vals(st):
             if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v):
                 raise ValueError(key)
             b = FAL[rec]
-            if not b["lo"] - 1e-9 <= v <= b["hi"] + 1e-9 or (rec == "sbev" and int(v) != v):
+            if not b["lo"] - 1e-9 <= v <= b["hi"] + 1e-9 or (rec in ("sbev", "skipfilter") and int(v) != v):
                 raise ValueError(key)
             if rec == "game":
                 out["game"] = float(v)
@@ -25473,7 +25486,7 @@ def _fal_vals(st):
             elif rec in FAL_RISKY:
                 out[rec] = float(v)
             else:
-                out[rec][lg] = int(v) if rec == "sbev" else float(v)
+                out[rec][lg] = int(v) if rec in ("sbev", "skipfilter") else float(v)
         return out, None
     except Exception:
         return None, ("Full auto's learned numbers couldn't be read, so it approves nothing until they can. "
@@ -25517,13 +25530,14 @@ def _fal_moves(rec, cur, rs=None, passes=None):
     if (cur - s0) * sg > 1e-9:
         lo = cur - sg * b["step"]
         out.append(("looser", s0 if (lo - s0) * sg < 0 else lo))
-    return [(d, int(round(v)) if rec == "sbev" else round(v, 4)) for d, v in out]
+    return [(d, int(round(v)) if rec in ("sbev", "skipfilter") else round(v, 4)) for d, v in out]
 
 
 def _fal_min_n(rec):
     """The record's own minimum sample (the stepper's 10 changed / 20 new bets come on top, in knob_evidence)."""
     return {"bar": LGSH["k_roi"], "sbev": SB_OPTIN["n"], "game": EXPO["dollar_n"], "open": FAL_OPEN["min_n"],
-            "share": FAL_SHARE["min_n"], "stake": FAL_RISK["min_n"], "capuse": FAL_RISK["min_n"]}[rec]
+            "share": FAL_SHARE["min_n"], "stake": FAL_RISK["min_n"], "capuse": FAL_RISK["min_n"],
+            "skipfilter": FAL_SKIPF["min_n"]}[rec]
 
 
 def share_keys(c):
@@ -25915,6 +25929,21 @@ def _fal_load(rec, now):
                                    "and ts>? order by ts", (since,)):
             by[_fal_key("sbev", r["league"])].append({"k": r["ts"], "d": float(r["outcome"]), "s": SB_STAKE, "ev": float(r["ev"])})
         return by, lambda rs, v: [_sb_pass(r["ev"], int(v)) for r in rs]
+    if rec == "skipfilter":
+        _sb_paper_table()
+        # What the Smart Buy gate's skipped slots would have returned, net of fees, had a $5 hold been bought ('plain'; 'outcome' is
+        # 0 for a skip by design). A skip with no result yet, or no expected-dollars read, is not evidence. Passing = "bought".
+        for r in store_rows_strict("select ts, league, ev, plain from sb_paper where role='skip' and source != 'backfill' "
+                                   "and ev is not null and plain is not null and ts>? order by ts", (since,)):
+            d = float(r["plain"])
+            if math.isfinite(d) and math.isfinite(float(r["ev"])):
+                by[_fal_key("skipfilter", r["league"])].append({"k": r["ts"], "d": d, "s": SB_STAKE, "ev": float(r["ev"])})
+        return by, lambda rs, v: [_sb_pass(r["ev"], int(v)) for r in rs]
+    if rec == "skipf_both":                          # log-line context only (_skipf_both_sides); never a learner's input
+        _expo_tables()
+        for r in store_rows_strict("select ts, net from expo_pos where blocked='both_sides' and net is not null and ts>?", (since,)):
+            by["both"].append({"k": r["ts"], "d": float(r["net"]), "s": 0.0})
+        return by, lambda rs, v: [True for _ in rs]
     if rec == "open":
         _fa_slot_table()
         pl = {}
@@ -25923,7 +25952,8 @@ def _fal_load(rec, now):
             if v is not None:
                 pl[f"{day}|{c.get('id')}"] = float(v)
         for r in store_rows_strict("select key, ts, kind, open_at, stake, outcome, pnl from fa_slots where ts>? order by ts", (since,)):
-            d = pl.get(r["key"]) if r["kind"] == "taken" else (float(r["pnl"]) if r["outcome"] else None)
+            d = pl.get(r["key"]) if r["kind"] == "taken" else (
+                float(r["pnl"]) if r["outcome"] in ("won", "lost") and r["pnl"] is not None else None)   # a 'void' label is not evidence
             if d is None:
                 continue                                                # not settled yet: not evidence
             by["open_slots"].append({"k": r["ts"], "d": d, "s": float(r["stake"] or 0), "open_at": int(r["open_at"])})
@@ -25947,6 +25977,17 @@ def _fal_load(rec, now):
                     run[g] += a
         return out
     return by, passes
+
+
+def _skipf_both_sides(now):
+    """Context only for the skipfilter log line: {'both_n', 'both_net'} for the bets the no-both-sides paper rule would have
+    blocked and that have settled (net after fees). Never raises; unreadable = nothing to say. No decision reads it; the read
+    itself lives in _fal_load (the one place the exposure tables may be read)."""
+    try:
+        rows = _fal_load("skipf_both", now)[0]["both"]
+        return {"both_n": len(rows), "both_net": round(sum(r["d"] for r in rows), 2)}
+    except Exception:
+        return {"both_n": 0, "both_net": 0.0}
 
 
 def _fal_ds(rs, passes, a, b):
@@ -25985,7 +26026,7 @@ def _fal_val_text(rec, v):
         return f"{round(v * 100):g}% of your daily cap"
     if rec == "bar":
         return f"+{v:g} points"
-    if rec == "sbev":
+    if rec in ("sbev", "skipfilter"):
         return "no extra bar" if int(v) <= 0 else f"${SB_DIAL_BARS[int(v)]:+.2f} expected on $5"
     return f"{v * 100:g}% of the bankroll"
 
@@ -25994,7 +26035,7 @@ def _fal_change(key, dirn, to=None):
     """A step in plain words: 'Raised the NBA combo bar a little' (a per-game limit goes the other way: tighter = lower)."""
     rec, _ = _fal_split(key)
     up = (dirn == "tighter") != (rec in ("game", "open", "share") + FAL_RISKY)
-    tail = f" to {_fal_val_text(rec, to)}" if rec in ("game", "open", "share") + FAL_RISKY and to is not None else " one level" if rec == "sbev" else " a little"
+    tail = f" to {_fal_val_text(rec, to)}" if rec in ("game", "open", "share") + FAL_RISKY and to is not None else " one level" if rec in ("sbev", "skipfilter") else " a little"
     return f"{'Raised' if up else 'Lowered'} the {_fal_name(key)}{tail}"
 
 
@@ -26011,6 +26052,8 @@ def _fal_name(key):
     if rec == "share":
         return ("combo budget share" if lg == "@combo" else "single-bet budget share" if lg == "@single"
                 else "mixed-sports budget share" if lg == "mix" else f"{league_label(lg)} budget share")
+    if rec == "skipfilter":
+        return f"{league_label(lg)} extra buy bar"
     return f"{league_label(lg)} combo bar" if rec == "bar" else f"{league_label(lg)} Smart Buy bar"
 
 
@@ -26021,6 +26064,7 @@ ap_register("open", FAL_NAMES["open"], lambda rec, now: _fal_load(rec, now), _fa
 ap_register("share", FAL_NAMES["share"], lambda rec, now: _fal_load(rec, now), _fal_min_n, _fal_val_text, FAL["share"], FAL_START["share"], -1)
 ap_register("stake", FAL_NAMES["stake"], lambda rec, now: _fal_load(rec, now), _fal_min_n, _fal_val_text, FAL["stake"], FAL_START["stake"], -1)
 ap_register("capuse", FAL_NAMES["capuse"], lambda rec, now: _fal_load(rec, now), _fal_min_n, _fal_val_text, FAL["capuse"], FAL_START["capuse"], -1)
+ap_register("skipfilter", FAL_NAMES["skipfilter"], lambda rec, now: _fal_load(rec, now), _fal_min_n, _fal_val_text, FAL["skipfilter"], FAL_START["skipfilter"], 1)
 
 
 def _fal_slow(L, key, rs, now, rec="open"):
@@ -26185,6 +26229,8 @@ def _fal_plan(st, now):
         elif a["dir"] != "tighter" and _ap_week_n(steps, rec, now, actions) >= AP_WEEK_MAX:
             s["note"] = "waits: two settings already changed this week"
         else:
+            if rec == "skipfilter":
+                a = dict(a, ctx=_skipf_both_sides(now))      # read here, outside the file lock; only used in the log line
             actions.append(a)
     return {"actions": actions, "status": status, "nochange": nochange, "clv": clv_state}
 
@@ -26270,6 +26316,16 @@ def _fal_apply(s, plan, now):
             elif rec in FAL_RISKY:
                 why = (f"the last 30 days were up after fees, the brake has been quiet for two weeks, and on {ev['band']} past bets "
                        f"this would have made ${ev['gain']:.2f} more after fees.")
+            elif rec == "skipfilter":
+                tight = a["dir"] == "tighter"
+                why = (f"the {ev['band']} slots the buy filters skipped that fall under this bar "
+                       f"{'would have lost' if tight else 'would have made'} ${ev['gain']:.2f} "
+                       f"{'(so leaving them out saves that)' if tight else 'net'} after fees on $5 holds, and the newest results agree.")
+                cx = a.get("ctx") or {}
+                if cx.get("both_n"):
+                    why += (f" For context, the no-both-sides rule turned away {cx['both_n']} bets that would have "
+                            f"{'lost' if cx['both_net'] < 0 else 'made'} ${abs(cx['both_net']):.2f}.")
+                why += " It can only make full auto skip more, never buy more."
             elif rec == "open":
                 why = (f"the bets that fit only as the {max(a['from'], a['to'])}th open one {'lost' if a['dir'] == 'tighter' else 'would have made'} "
                        f"money: on {ev['band']} past bets this would have made ${ev['gain']:.2f} more after fees.")
@@ -26497,7 +26553,7 @@ def fal_filter(items, st, now):
     vals, err = _fal_vals(st)
     if err:
         raise ValueError(err)
-    if not (vals["bar"] or vals["sbev"] or vals["game"] < FAL_START["game"] - 1e-9):
+    if not (vals["bar"] or vals["sbev"] or vals["skipfilter"] or vals["game"] < FAL_START["game"] - 1e-9):
         return list(items), []
     ex = None
     if vals["game"] < FAL_START["game"] - 1e-9:              # strict read of every open bet and order: unreadable = none pass
@@ -26519,6 +26575,10 @@ def fal_filter(items, st, now):
             if ok and lvl > 0:
                 sim = _sb_sim(c, now)
                 ok = bool(sim) and sim.get("ev") is not None and _sb_pass(sim["ev"], lvl)
+            slv = vals["skipfilter"].get(lg, 0)              # (skipfilter) the extra bar learned from the skipped slots: leaves out, never adds
+            if ok and slv > 0:
+                sim = _sb_sim(c, now)
+                ok = bool(sim) and sim.get("ev") is not None and _sb_pass(sim["ev"], slv)
             if ok and ex is not None:
                 games = {overlap_key(l.get("event") or "", l.get("ticker") or "") for l in c.get("legs") or []} - {""}
                 s = float(c.get("stake") or 0)
@@ -26706,7 +26766,7 @@ def ap_freeze(key, on):
 # Pete's own limits (bankroll, daily cap, loss limit, Pause, his open-bet number, the streak limit) are never written.
 AP_DRIFT_GROUPS = (("spend", "How much it bets"), ("picky", "How picky it is"), ("sell", "How smart sell sells"))
 AP_DRIFT_REC_GROUP = {"stake": "spend", "capuse": "spend", "share": "spend", "game": "spend", "open": "spend",
-                      "bar": "picky", "sbev": "picky"}
+                      "bar": "picky", "sbev": "picky", "skipfilter": "picky"}
 AP_DRIFT_KEY_MAX = 64
 
 
@@ -26723,8 +26783,8 @@ def _ap_short(rec, v):
         return f"{round(v * 100, 1):g}% of bankroll"
     if rec == "bar":
         return f"+{v:g} point" + ("" if abs(v - 1) < 1e-9 else "s")
-    if rec == "sbev":
-        return _fal_val_text("sbev", v)
+    if rec in ("sbev", "skipfilter"):
+        return _fal_val_text(rec, v)
     return f"{v:g}"
 
 
@@ -26810,6 +26870,8 @@ def ap_drift_items(st, now=None, kst=None):
         add("bar", _fal_key("bar", lg), FAL_START["bar"], v, "borrowed from the other leagues' record" if src.get(_fal_key("bar", lg)) == "borrow" else "")
     for lg, v in sorted(vals["sbev"].items()):
         add("sbev", _fal_key("sbev", lg), FAL_START["sbev"], v)
+    for lg, v in sorted(vals["skipfilter"].items()):
+        add("skipfilter", _fal_key("skipfilter", lg), FAL_START["skipfilter"], v)
     add("game", "game_share", FAL_START["game"], vals["game"])
     base = _ap_open_base(st)
     if isinstance(L.get("vals"), dict) and "open_slots" in L["vals"]:
@@ -27511,6 +27573,7 @@ def fal_view(st):
         if vals:
             learned = [{"name": _fal_name(_fal_key("bar", lg)), "text": _fal_val_text("bar", v)} for lg, v in sorted(vals["bar"].items()) if v > 0]
             learned += [{"name": _fal_name(_fal_key("sbev", lg)), "text": _fal_val_text("sbev", v)} for lg, v in sorted(vals["sbev"].items()) if v > 0]
+            learned += [{"name": _fal_name(_fal_key("skipfilter", lg)), "text": _fal_val_text("skipfilter", v)} for lg, v in sorted(vals["skipfilter"].items()) if v > 0]
             if vals["game"] < FAL_START["game"] - 1e-9:
                 learned.append({"name": _fal_name("game_share"), "text": _fal_val_text("game", vals["game"])})
             learned += [{"name": _fal_name(_fal_key("share", k)), "text": _fal_val_text("share", v)}
