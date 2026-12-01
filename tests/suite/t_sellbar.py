@@ -49,8 +49,8 @@ os.remove(E.SBAR_FILE)
 lines = E.sell_bar_tick(now)
 st = E._sbar_state()
 bar = st["v"].get("nba")
-ok("2 evidence step: one league moved up, logged as record only", bar is not None and 0 < bar <= 1.0 and len(lines) == 1
-   and "record only" in lines[0] and len(st["log"]) == 1, lines, st["v"])
+ok("2 evidence step: one league moved up, logged as live", bar is not None and 0 < bar <= 1.0 and len(lines) == 1
+   and "live" in lines[0] and len(st["log"]) == 1, lines, st["v"])
 ok("2b the step is clamped and one small move from the start", E._sbar_clamp(5) == 1.0 and E._sbar_clamp(-3) == 0.0 and
    E._sbar_clamp(float("nan")) is None and E._sbar_clamp(True) is None and bar <= 0.7 + 1e-9, bar)
 ok("2c it wrote only its own file", set(os.listdir(E.HERE)) - before <= {"sellbar.json", "sellbar.json.lock"},set(os.listdir(E.HERE)) - before)
@@ -121,6 +121,7 @@ bad = [f for f in ("exit_policy", "autosell_pass", "single_sell_reason", "knob_l
                    "_fal_plan", "_fal_apply", "fal_tick", "ap_gate", "ap_clamp", "panel_exec", "accept_offer")
        if hasattr(E, f) and any(n in inspect.getsource(getattr(E, f)) for n in names)]
 ok("7 no sale, buy or autopilot function mentions the sale bar", not bad, bad)
-ok("7b AP_REG is unchanged (the autopilot never loads or steps it)", set(E.AP_REG) == set(E.FAL_RECS) and "sellbar" not in E.AP_REG, sorted(E.AP_REG))
+# FAL_RECS is the lessons-settings tuple only (nothing else reads it); step 8 timing is skip-only and registered separately, so it is excluded here
+ok("7b AP_REG is unchanged (the autopilot never loads or steps it)", set(E.AP_REG) - {"timing"} == set(E.FAL_RECS) - {"timing"} and "sellbar" not in E.AP_REG, sorted(E.AP_REG))
 view = E.sell_bar_view()
-ok("8 the card view says record only", view.get("record_only") is True and isinstance(view.get("log"), list))
+ok("8 the card view says live (on by default)", view.get("record_only") is False and view.get("live") is True and E.SALEBAR_LIVE is True and isinstance(view.get("log"), list))

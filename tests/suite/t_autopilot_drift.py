@@ -3,7 +3,7 @@
 # plain line; a reset puts one setting (or all) back to its start, holds it two weeks like Undo and is logged; it never loosens
 # while the soft brake is cautious (or, for bet size and cap use, before a quiet fortnight), never touches Pete's own limits,
 # leaves frozen settings alone under Reset all, works with Autopilot off, and changes nothing on unreadable state.
-import os, time, tempfile, importlib.util
+import os, time, datetime as dt, tempfile, importlib.util
 os.environ["COMBOWATCH_HOME"] = os.path.abspath("wahome")
 spec = importlib.util.spec_from_file_location("E", "wahome/engine.py"); E = importlib.util.module_from_spec(spec); spec.loader.exec_module(E)
 E.store_open(os.path.join(tempfile.mkdtemp(), "h.db")); E.HERE = tempfile.mkdtemp()
@@ -255,14 +255,16 @@ ok("unreadable knob file: refused and left alone", okc is False and open(E.KNOBS
 def run(now):
     E._fa_update(lambda s: E._fal_apply(s, {"actions": [], "status": {}}, now))
 fresh(ALL)
-run(NOW)
+# a fixed mid-month moment in Pacific, so the test never depends on the wall clock (NOW + 1h used to cross a month end at 23:00-midnight PT)
+MID = dt.datetime(2026, 5, 15, 12, 0, tzinfo=E.PACIFIC).timestamp()
+run(MID)
 n1 = [x for x in L()["log"] if x["kind"] == "drift"]
-run(NOW + 3600)
+run(MID + 3600)
 n2 = [x for x in L()["log"] if x["kind"] == "drift"]
 ok("one summary line in the month, exact", len(n1) == 1 and len(n2) == 1 and n1[0]["text"].startswith(
    "Autopilot, month in review: 6 settings are away from where you started. Per-game limit: from 30% of bankroll to 20% of bankroll, tighter;")
    and n1[0]["text"].endswith("Tap Back to start on the card to put one or all of them back."))
-run(NOW + 40 * DAY)
+run(MID + 40 * DAY)
 ok("...and another a month later", len([x for x in L()["log"] if x["kind"] == "drift"]) == 2)
 
 # ---- #665 hardening (tighten-only) and #664 wording

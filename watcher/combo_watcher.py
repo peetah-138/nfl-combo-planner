@@ -22,7 +22,7 @@ ENGINE = os.path.join(HOME, "engine.py")
 CONF = os.path.join(HOME, "watcher.json")
 REPO = "https://raw.githubusercontent.com/peetah-138/nfl-combo-planner/main/"
 NTFY = os.environ.get("COMBOWATCH_NTFY", "https://ntfy.sh")
-WATCHER_VERSION = "2026.11.30.156"
+WATCHER_VERSION = "2026.12.01.157"
 
 # Settings the phone may change on the watcher. Keys and anything else are never accepted.
 SYNCED = ("take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "bankroll", "ride", "tp_follow", "tp_auto", "tp_ladder", "refresh_secs", "auto_sell", "auto_cap", "flex_sell", "flex_learn", "flex_backstop", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "learned_guards", "mkt_hold",
@@ -950,6 +950,19 @@ ACT_WAIT = 20                    # most seconds a tap (sell, hedge, buy) waits f
 
 class ActBusy(Exception):
     """A tap gave up waiting for the web app's lock; nothing was done."""
+
+
+RES_TTL_S = 25   # how long a Results copy is fresh (the webapp's RES_TTL)
+RES_WARM_S = 12  # the background loop rebuilds once a copy is this old, so a visit almost never meets a copy past RES_TTL_S
+
+
+def res_warm_due(now, res, waiting):
+    """Whether the background loop should rebuild Results now: someone looked in the last 15 minutes and the copy is getting
+    old (or a tap changed things). Never while a tap is waiting for the account lock: a rebuild holds it through the account
+    fetch, so the loop stands aside like Live's does (taps go first); it tries again on its next turn."""
+    if waiting:
+        return False
+    return now - res["asked"] < 900 and (now - res["at"] > RES_WARM_S or res["bgen"] != res["gen"])
 
 
 class TapLock:
@@ -2564,6 +2577,33 @@ def held_teams(odds):
 WATCHER = {}
 
 
+KNOB_TUNE_THREAD = [None]
+
+
+def knob_tune_kick(odds, log=None):
+    """The weekly knob stepper on its OWN daemon thread, one at a time (a run can take up to 8 minutes now, and the shadow loop
+    also runs the killer deals, the live panel re-collect and standing orders, whose prices go stale after 6 minutes). The loop
+    never waits for it. Reads history and writes only combo_knobs.json (the knob table), as before. Never raises."""
+    try:
+        t = KNOB_TUNE_THREAD[0]
+        if t is not None and t.is_alive():
+            return False
+        eng = odds.engine()
+
+        def work():
+            try:
+                for m in eng.knob_tune_run():
+                    (log or print)("knobs:", m)
+            except Exception as err:
+                (log or print)("self-tuning skipped:", type(err).__name__, err)
+        KNOB_TUNE_THREAD[0] = threading.Thread(target=work, name="knob-tune", daemon=True)
+        KNOB_TUNE_THREAD[0].start()
+        return True
+    except Exception as err:
+        (log or print)("self-tuning not started:", type(err).__name__, err)
+        return False
+
+
 def shadow_loop(odds, notifier=None, every=600):
     """Paper full-auto trading on the Mac (see the planner's shadow section). Real quotes, no money."""
     time.sleep(120)
@@ -2630,13 +2670,18 @@ def shadow_loop(odds, notifier=None, every=600):
         except Exception as err:
             log("smart-sell scorecard skipped:", type(err).__name__, err)
         try:                                              # self-tuning (#228), OUTSIDE odds.lock: brake every 30 min,
-            lines, pushes = odds.engine().knob_pass()     # stepper weekly, time-bounded; reads history only and writes
+            lines, pushes = odds.engine().knob_pass(tune=False)   # brake etc; the weekly stepper has its own thread below
             for m in lines:                               # combo_knobs.json + knob_shadow. With 'Let smart sell tune
                 log("knobs:", m)                          # its own numbers' on, smart sell's exit numbers read them
             for m in pushes if notifier else []:          # (PR3); everything else stays a test
                 notifier.add(m)                           # a brake only: one per league per 14 days
+            knob_tune_kick(odds, log)                     # the weekly stepper: own thread, never waited for (its clock can reach 8 min)
         except Exception as err:
             log("self-tuning test skipped:", type(err).__name__, err)
+        try:                                              # Learning health (read-only): one plain push per issue a day
+            odds.engine().learner_health_pass(notifier.add if notifier else None)
+        except Exception as err:
+            log("learning health skipped:", type(err).__name__, err)
         try:                                              # "cover the early games" paper test, over the NFL week
             # Runs OUTSIDE odds.lock on purpose: both bodies do batched Kalshi requests.get (via fetch_results and
             # cover_ticks' own calls, up to 15-20 s each) and the lock is the same one panel_loop holds to place a
@@ -3805,8 +3850,89 @@ def webapp_main():
                                            for k in ("nfl", "nba", "nhl", "ahl", "ncaaf", "ncaamb", "ncaawb", "soccer", "ufc", "tennis", "euroleague")
                                            if k in A.SPORTS]})
 
+    RES = {"v": None, "at": 0.0, "money": -1.0, "gen": 0, "bgen": -1, "busy": False, "asked": 0.0, "err": None, "done": threading.Condition()}
+    RES_TTL, RES_WAIT, RES_FIRST_WAIT, RES_STALE_MAX = RES_TTL_S, 8, 16, 900   # fresh 25 s; a rebuild is waited on 8 s (16 s the first time); a copy is never served past 15 min
+
+    def res_invalidate():
+        """Something Results shows may have changed without the money stamp moving (a tap, a settings save): the next look rebuilds."""
+        with RES["done"]:
+            RES["gen"] += 1
+
+    def res_build():
+        """Build the Results answer in the background and keep it (single flight). Same numbers as before: only when it is
+        built changed, never what it says."""
+        c = RES
+        with c["done"]:
+            if c["busy"]:
+                return
+            c["busy"] = True
+
+        def run():
+            try:
+                for _ in range(3):                       # a tap that landed mid-build makes one more pass
+                    t0 = time.time()
+                    gen = c["gen"]
+                    stamp = money_check()
+                    v = api_results_work()
+                    with c["done"]:
+                        c.update(v=v, at=time.time(), money=stamp, bgen=gen, err=None)
+                        c["done"].notify_all()
+                    if time.time() - t0 > 5:
+                        log(f"results rebuilt in {time.time() - t0:.1f}s")
+                    if c["gen"] == gen:
+                        break
+            except Exception as err:
+                log("results rebuild:", type(err).__name__, err)
+                with c["done"]:
+                    c["err"] = f"{type(err).__name__}: {err}"
+            finally:
+                with c["done"]:
+                    c["busy"] = False
+                    c["done"].notify_all()
+        threading.Thread(target=run, daemon=True, name="results-build").start()
+
     def api_results():
-        money_check()                                   # money moved (#242): the account and scoreboard read fresh
+        """The Results answer, served from a copy at most RES_TTL seconds old and rebuilt in the background (perf: it used to
+        be rebuilt from scratch on every visit, holding the account lock through Kalshi lookups and history scans, so one
+        slow Results open delayed Live, Build, taps and the next Results open). Money moving (a sale, fill or settlement) or a
+        tap makes the copy stale at once: the rebuild is waited on for RES_WAIT seconds, then the older copy is served marked
+        `stale` (the page asks again). It never raises while any copy exists."""
+        c = RES
+        m = money_check()
+        now = time.time()
+        c["asked"] = now
+        v = c["v"]
+        same = v is not None and c["money"] == m and c["bgen"] == c["gen"]
+        if same and now - c["at"] < RES_TTL:
+            return v
+        res_build()
+        if same and now - c["at"] < RES_STALE_MAX:
+            return dict(v, stale=True, age=int(now - c["at"]))   # nothing moved, just a little old: show it now, the rebuild lands next look
+        end = now + (RES_WAIT if v is not None else RES_FIRST_WAIT)
+        with c["done"]:
+            while time.time() < end and c["busy"] and not (c["v"] is not None and c["money"] == m and c["bgen"] == c["gen"]):
+                c["done"].wait(0.25)
+            v2 = c["v"]
+            if v2 is not None and c["money"] == m and c["bgen"] == c["gen"]:
+                return v2
+            if v2 is not None and time.time() - c["at"] < RES_STALE_MAX:
+                return dict(v2, stale=True, age=int(time.time() - c["at"]), moved=c["money"] != m)   # moved: a sale/fill/settlement since this copy, so its money is out of date and the page says so at once
+        return {"error": "Results are still being worked out. Try again in a moment." + (f" ({c['err']})" if c["err"] else ""), "building": True}
+
+    def res_warm_loop():
+        """Keep the copy ready while someone has looked at Results lately (and build it once at start)."""
+        time.sleep(4)
+        res_build()
+        while True:
+            time.sleep(5)
+            try:
+                if res_warm_due(time.time(), RES, ACT.waiting):
+                    res_build()
+            except Exception as err:
+                print("results warm:", type(err).__name__, err, flush=True)
+
+    def api_results_work():
+        edge = bt = model = None
         with alock:
             bets, balance, note = A.fetch_account(max_age=30, every_league=True)
             bets = bets or []
@@ -3846,10 +3972,17 @@ def webapp_main():
             staked = sum(a["cost"] for a in done)
             ret = sum(back(a) for a in done)
             shadow = A.hub_call("shadow", timeout=10) if A.hub_conf() else None
-            try:
-                edge = A.edge_stats(bets)
-            except Exception:
-                edge = None
+            rest = (balance, shadow, done, back, weeks, hist, staked, ret)
+        # the slow parts read only the history file and Kalshi's settled answers (their own locks), so they run outside the
+        # account lock: Live, Build and taps no longer queue behind them
+        try:
+            edge = A.edge_stats(bets)
+        except Exception:
+            edge = None
+        bt = A.backtest() if A.STORE.get("db") else None
+        model = model_summary()
+        with alock:
+            balance, shadow, done, back, weeks, hist, staked, ret = rest
             return jsonable({"balance": balance, "settled": len(done), "won": sum(a["status"] == "won" for a in done),
                              "cashed": sum(a["status"] == "cashed" for a in done), "staked": staked,
                              "returned": ret, "pl": ret - staked, "roi": (ret - staked) / staked if staked else None,
@@ -3857,8 +3990,8 @@ def webapp_main():
                              "weeks": sorted(weeks.values(), key=lambda w: w["week"])[-12:], "history": hist,
                              "shadow": (shadow or {}).get("summary"), "accuracy": (shadow or {}).get("accuracy"),
                              "accuracy_text": A.accuracy_text((shadow or {}).get("accuracy") or {}),
-                             "edge": edge, "backtest": A.backtest() if A.STORE.get("db") else None,
-                             "model": model_summary(), "by_tier": by_tier(done), "proof": proof(bets, done),
+                             "edge": edge, "backtest": bt,
+                             "model": model, "by_tier": by_tier(done), "proof": proof(bets, done),
                              "killer": A.killer_summary() if A.STORE.get("db") else None,
                              "cover": A.cover_summary() if A.STORE.get("db") else None,
                              "mkt": paper_part("mkt_fair_summary"), "carry": paper_part("carry_summary"),
@@ -5039,6 +5172,7 @@ def webapp_main():
                     import traceback
                     traceback.print_exc()
                     out = {"ok": False, "msg": f"Couldn't save: {type(err).__name__}: {err}"}
+                res_invalidate()                            # Results shows settings-driven numbers: the next look rebuilds
                 return self._send(200, json.dumps(out, default=str))
             if self.path == "/app/api/act":
                 try:
@@ -5047,6 +5181,7 @@ def webapp_main():
                     import traceback
                     traceback.print_exc()
                     out = {"ok": False, "msg": f"That didn't work: {type(err).__name__}: {err}"}
+                res_invalidate()                            # a tap (full auto, panel, pause...) can change what Results shows
                 return self._send(200, json.dumps(out, default=str))
             self._send(404, "{}")
 
@@ -5065,6 +5200,7 @@ def webapp_main():
     srv.daemon_threads = True
     log(f"planner app for the browser ready (engine {A.VERSION})")
     threading.Thread(target=lambda: (time.sleep(3), api_live()), daemon=True).start()   # warm up the Live numbers
+    threading.Thread(target=res_warm_loop, daemon=True).start()                          # and the Results copy
 
     def warmer():
         """Keeps pages ready: Live rebuilt a little ahead of its limit while a page is open and a game is on (every
@@ -5937,8 +6073,38 @@ def log_send(handler, code, body=b""):
         handler.wfile.write(body)
 
 
+def log_autopilot_answer(conf, E, limit=None):
+    """(#758) source=autopilot: what the autopilot learned, as words and numbers only. The engine builds the report
+    (`fal_report`: change log, per-setting bets-needed progress, soft-brake level, hard brake); no state file is ever sent
+    whole. Each string is scrubbed like a log line and the body goes through the same last-line tripwire. Raises on any
+    problem (the route then sends 503 and nothing)."""
+    secrets_ = log_secrets(conf, E)
+    rep = E.fal_report(E.fa_state())
+    n = max(1, min(50, int(limit))) if limit else 50
+
+    def clean(v):
+        if isinstance(v, str):
+            return log_safe(v, secrets_)
+        if isinstance(v, list):
+            return [clean(x) for x in v]
+        if isinstance(v, dict):
+            return {str(k)[:40]: clean(x) for k, x in v.items()}
+        return v if isinstance(v, (int, float, bool)) or v is None else log_safe(str(v), secrets_)
+
+    rep = clean(rep)
+    if isinstance(rep.get("log"), list):
+        rep["log"] = rep["log"][-n:]
+    ans = dict({"ok": True, "source": "autopilot"}, **rep)
+    ans["status"] = {"watcher": WATCHER_VERSION, "engine": str(getattr(E, "VERSION", "") or ""), "now": int(time.time())}
+    body = json.dumps(ans)
+    if len(body) > 200_000:
+        raise LogLeak("answer too large")
+    log_tripwire(json.dumps(rep), secrets_)
+    return body.encode()
+
+
 def log_route(handler, conf, E):
-    """GET /api/logs?source=console|autosell&since=<unix seconds>&limit=N with `Authorization: Bearer <code>`.
+    """GET /api/logs?source=console|autosell&since=<unix seconds>&limit=N (or source=autopilot, #758) with `Authorization: Bearer <code>`.
     404 when off or not from the tailnet, 401 for a wrong code, 429 when too fast, 400 for a bad question, 503 when
     redaction failed. Every refusal has an empty body."""
     from urllib.parse import urlparse, parse_qs
@@ -5976,6 +6142,21 @@ def log_route(handler, conf, E):
             return send(400)
         except Exception as err:                                 # fail closed: nothing of the data is sent
             log("dev Mac data read: nothing sent,", type(err).__name__)
+            return send(503)
+        LOG_STATE["read"] = int(time.time())
+        return send(200, body)
+    if source == "autopilot":                                   # the autopilot's learning (#758): words only, read-only
+        if set(q) - {"source", "limit"} or any(len(v) != 1 for v in q.values()):
+            return send(400)
+        try:
+            lim = int(q["limit"][0]) if "limit" in q else None
+            if lim is not None and lim < 1:
+                return send(400)
+            body = log_autopilot_answer(conf, E, lim)
+        except (ValueError, OverflowError):
+            return send(400)
+        except Exception as err:                                 # fail closed: nothing is sent
+            log("dev Mac autopilot read: nothing sent,", type(err).__name__)
             return send(503)
         LOG_STATE["read"] = int(time.time())
         return send(200, body)

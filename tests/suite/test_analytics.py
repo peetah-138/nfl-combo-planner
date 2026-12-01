@@ -144,7 +144,7 @@ with sync_playwright() as pw:
     AN["smart_buy"] = SBP
     pg.evaluate("go('results')"); wait(pg, "document.querySelectorAll('.an .anrow:not(.h)').length>=2", 40)
     if pg.locator(".an .sbp").count(): print("PROBLEMS: the Smart Buy preview shows with its switch off")
-    AN["smart_buy"] = dict(SBP, on=True); pg.evaluate("S.an=null"); pg.evaluate("load('results',true)")
+    AN["smart_buy"] = dict(SBP, on=True); pg.evaluate("S.an=null;S.anAt=0"); pg.evaluate("load('results',true)")
     wait(pg, "!!document.querySelector('.an .sbp')", 20)
     hd = pg.locator(".an .sbp .sbh")
     if hd.count() != 1 or hd.get_attribute("aria-expanded") != "false" or "1 league active" not in hd.inner_text() \

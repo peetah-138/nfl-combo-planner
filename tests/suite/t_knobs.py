@@ -140,9 +140,13 @@ LIVE_OK = ["knob_auto_slip", "knob_exit_prm", "knob_shadow", "knob_shadow_view",
            "KNOB_SHADOW_ROWS", "knob_live_names",
            # (#144) the full-auto lessons reuse the stepper's judging maths (evidence, minimums) for their own full-auto-only numbers
            "KNOB_EPS", "KNOB_HOLD_MIN", "knob_evidence",
+           # (CLV for tightening) the CLV newest-30% split reads the same holdout share
+           "KNOB_EVIDENCE",
            # (#145) the Autopilot card shows, undoes and freezes the live exit knob steps (display and Pete's controls only)
            "KNOBS", "KNOB_BY", "_knob_ap_inforce", "_knob_braked_any",   # (#665) a reset that would loosen waits for any league brake
-            "_knob_own_live", "_knob_save", "knob_loosens", "knob_say", "knob_state"]
+            "_knob_own_live", "_knob_save", "knob_loosens", "knob_say", "knob_state",
+           # Learning health (read-only monitor): reads when the stepper last ran and how often it should
+           "KNOB_TUNE_EVERY"]
 LIVE_OK = sorted(LIVE_OK)
 ok("outside the registry only analytics and, from PR3, smart sell's exit numbers (behind the switch) read it"
    + (f" {uses}" if uses != LIVE_OK else ""), uses == LIVE_OK)
@@ -163,7 +167,9 @@ wsrc_ = open("wtest/combo_watcher.py", encoding="utf-8").read() if os.path.exist
 if wsrc_ is not None:
     code_ = "\n".join(l.split("#")[0] for l in wsrc_.split("\n"))          # code only, not comments
     wu = sorted({m.group(0) for m in re.finditer(r"\b(KNOBS|KNOB_[A-Z_]+|_?knob_\w+|knob(?=\())", code_)})
-    ok("the watcher only runs the shadow pass (knob_pass)" + (f" {wu}" if wu != ["knob_pass"] else ""), wu == ["knob_pass"])
+    _ALLOWED = ["KNOB_TUNE_THREAD", "knob_pass", "knob_tune_kick", "knob_tune_run"]     # shadow pass + the stepper's own thread; nothing that decides
+    ok("the watcher only runs the shadow pass (knob_pass) and the stepper's own thread" + (f" {wu}" if wu != _ALLOWED else ""),
+       wu == _ALLOWED)
 
 # ---- 5. knob_view mirrors the live resolvers league by league
 TICK = {"nba": "KXNBAGAME-26NOV19LALBOS-LAL", "nhl": "KXNHLGAME-26NOV19PHIBOS-PHI", "epl": "KXEPLGAME-26NOV22ARSCHE-ARS",

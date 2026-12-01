@@ -2,10 +2,22 @@ const TOK="__CWTOK__",LOCAL=__CWLOCAL__,PAGE_VER="__CWVER__";
 const $=s=>document.querySelector(s);
 /* Browser refresh pacing (our own server only; a hidden tab never polls). */
 const TICK_GATE_MS=1500,POLL_EVERY_MS=5000,POLL_SSE_SKIP_MS=30000,POLL_NOSSE_SKIP_MS=4000,FG_RELOAD_MIN_MS=5000,GAME_TICK_GATE_MS=3000,GAME_POLL_EVERY_MS=2000,GAME_POLL_SKIP_MS=3500,GAME_STALE_S=20;
-const apiRaw=(p,b)=>fetch(p,b===undefined?{credentials:'same-origin',headers:{'X-CW':TOK}}:{method:'POST',credentials:'same-origin',headers:{'X-CW':TOK,'Content-Type':'application/json'},body:JSON.stringify(b)}).then(r=>{if(r.status==403){location.href='/';throw 0;}netUp(r.ok||r.status<500);return r.json().then(rsSee);},e=>{netUp(false);throw e;});
+/* (perf) A READ (GET) that gets no answer in GET_TIMEOUT_MS is given up on, so a stalled connection (typical when the phone app wakes up) becomes
+   a visible "Try again" instead of a spinner forever. Never applied to a POST (an order or tap that may still go through must not be abandoned
+   by the page). `o.view` tags a read with its screen so leaving that screen cancels it (ABORTED: a deliberate cancel, not an outage). */
+let GET_TIMEOUT_MS=25000;const ABORTED={aborted:true},TIMED_OUT={timedOut:true};
+function getsAbort(except){const g=(S.gets||{});for(const k of Object.keys(g)){if(k===except)continue;for(const ac of [...g[k]]){ac.cancelled=true;try{ac.abort();}catch(e){}}}}
+const apiRaw=(p,b,o)=>{const get=b===undefined,ac=get&&typeof AbortController!=='undefined'?new AbortController():null;let tm=0,set=null;
+ const init=get?{credentials:'same-origin',headers:{'X-CW':TOK}}:{method:'POST',credentials:'same-origin',headers:{'X-CW':TOK,'Content-Type':'application/json'},body:JSON.stringify(b)};
+ if(ac){init.signal=ac.signal;tm=setTimeout(()=>{ac.timedOut=true;try{ac.abort();}catch(e){}},(o&&o.ms)||GET_TIMEOUT_MS);
+  if(o&&o.view){S.gets=S.gets||{};set=S.gets[o.view]=S.gets[o.view]||new Set();set.add(ac);}}
+ return fetch(p,init).then(r=>{if(r.status==403){location.href='/';throw 0;}netUp(r.ok||r.status<500);return r.json().then(rsSee);},e=>{if(!(ac&&ac.cancelled))netUp(false);throw e;})
+  .catch(e=>{if(ac&&ac.cancelled)throw ABORTED;if(ac&&ac.timedOut)throw TIMED_OUT;throw e;})
+  .finally(()=>{clearTimeout(tm);if(set)set.delete(ac);});};
 /* Every POST in flight is counted (update.js never reloads under one), and a money result holds a reload for 15 s so its message can be read. */
 const VER_HOLD_ACTS=['buy','go','hedgego','singlebuy','pot_move','panel_approve','panel_add','panel_cancel','panel_restart'];
-const api=(p,b)=>{if(b===undefined)return apiRaw(p);S.inflight=(S.inflight||0)+1;return apiRaw(p,b).finally(()=>{S.inflight=Math.max(0,(S.inflight||1)-1);if(b&&VER_HOLD_ACTS.includes(b.a))S.verHold=Date.now()+15000;});};
+const BGPOST=/^\/app\/(push|mac)/;   // Settings' own background posts are not taps on Results
+const api=(p,b,o)=>{if(b===undefined)return apiRaw(p,undefined,o);const bg=BGPOST.test(p);if(!bg)S.actAt=Date.now();S.inflight=(S.inflight||0)+1;return apiRaw(p,b).finally(()=>{if(!bg)S.actAt=Date.now();S.inflight=Math.max(0,(S.inflight||1)-1);if(b&&VER_HOLD_ACTS.includes(b.a))S.verHold=Date.now()+15000;});};
 /* Kalshi's refusals, shown honestly (issue #134). When Kalshi turns an order down for the account or the region, the page says
    so in Kalshi's own words, in full (a sheet you can read and copy), and a calm banner stays up while the Mac waits before trying
    again. It is Kalshi's rule, not a bug in the app: the page only reports it and never offers a way around it. `S.rs` is the
@@ -197,15 +209,29 @@ function chrome(){const tabs=[['live','Live'],['games','Games'],['build','Build'
 const TABS=['live','games','build','results','settings'];
 function go(v,dir){hap('selection');const same=S.view===v;if(!same)S.entered=true;const from=TABS.indexOf(S.view);S.view=v;try{localStorage.setItem('cw_view',v)}catch(e){};chrome();
  const paint=()=>{render();window.scrollTo(0,0);hcSync();tbSet();};
- if(!same&&!dir&&document.startViewTransition&&!matchMedia('(prefers-reduced-motion: reduce)').matches){document.startViewTransition(paint);}
+ if(!same&&!dir&&document.startViewTransition&&!matchMedia('(prefers-reduced-motion: reduce)').matches){const vt=document.startViewTransition(paint);if(vt){vt.ready.catch(()=>{});vt.finished.catch(()=>{});vt.updateCallbackDone.catch(()=>{});}}   // a second switch skips the first transition: that is fine, not an error
  else{paint();const m=$('#main');if(m&&!same){const c=dir?(dir>0?'sw-l':'sw-r'):'enter';m.classList.remove('enter','sw-l','sw-r');void m.offsetWidth;m.classList.add(c);}}
- load(v);}
+ getsAbort(v);
+ if(!(v==='results'&&S.res&&S.resAt>(S.actAt||0)&&Date.now()-S.resAt<20000&&!S.res.stale)&&!(v==='results'&&S.gets&&S.gets.results&&S.gets.results.size))load(v);}   // (perf) leaving a screen cancels its reads; Results isn't re-asked within 20 s unless a tap happened or a read is already out
 function render(){({live:renderLive,games:renderGames,build:renderBuild,results:renderResults,settings:renderSettings}[S.view]||renderLive)();afterPaint();staleNote();}
 /* (#755) A refresh that fails leaves the screen on its last drawing; say so quietly, once, at the top, until a refresh works. */
-function staleNote(){try{document.querySelectorAll('#stalenote').forEach(e=>e.remove());const m=$('#main');if(!m||!(S.stale||{})[S.view])return;
- const d=document.createElement('div');d.id='stalenote';d.className='m';d.setAttribute('role','status');d.style.cssText='font-size:12px;margin:2px 0 8px';
- d.textContent='Showing the last update. It could not refresh just now, and it will try again.';m.insertBefore(d,m.firstChild);}catch(e){}}
-S.nums=S.nums||{};S.sigs=S.sigs||{};S.entered=true;   // the first real paint of the page staggers in too
+const STALE_OLD_S=60;   // a Results copy younger than this, with no tap since, is not worth a note: the fresh one lands in a few seconds
+function staleNote(){try{const old=document.getElementById('stalenote');if(old)old.remove();const m=$('#main');if(!m)return;
+ const on=!!(S.stale||{})[S.view];
+ const rr=S.view==='results'&&S.res&&S.res.stale,age=rr?(S.res.age||0)+(Date.now()-(S.resAt||Date.now()))/1000:0,rs=rr?Math.max(1,Math.round(age)):0;
+ const gaveUp=!!(rr&&(S.resTries||0)>=4);   // the quiet retries ran out: stop promising, offer a tap
+ const acted=!!(rr&&(S.actAt||0)>(S.resAt||0)-(S.res.age||0)*1000);   // a tap landed after this copy was made: it is out of date for a reason
+ const moved=!!(rr&&S.res.moved);   // the server says money moved since this copy: its balance and profit are out of date
+ const show=on&&(!rr||age>=STALE_OLD_S||acted||gaveUp||moved);
+ if(!show){const was=S.staleShown===S.view;S.staleShown=null;if(was){if(!matchMedia('(prefers-reduced-motion: reduce)').matches){const g=document.createElement('div');g.id='stalenote';g.className='m stalenote out';g.setAttribute('aria-hidden','true');g.innerHTML='<div><div>&nbsp;</div></div>';g.addEventListener('animationend',()=>g.remove());m.insertBefore(g,m.firstChild);setTimeout(()=>g.remove(),600);}}return;}
+ const d=document.createElement('div');d.id='stalenote';d.className='m stalenote'+(S.staleShown===S.view?' still':'');
+ if(S.staleShown!==S.view)d.setAttribute('role','status');   // announced once when it first appears, not on every redraw
+ S.staleShown=S.view;   // which screen the note is on: another screen's first note is announced, and a fade-out never lands on a different screen
+ const inner=document.createElement('div'),t=document.createElement('div');inner.appendChild(t);d.appendChild(inner);
+ if(gaveUp){t.textContent='Couldn\u2019t refresh just now \u2014 tap to try again.';d.classList.add('tap');d.tabIndex=0;d.setAttribute('role','button');
+  const go2=()=>{S.resTries=0;t.textContent='Trying again\u2026';load('results').catch(()=>{});};d.onclick=go2;d.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();go2();}};}
+ else t.textContent=rs?'Showing results from '+(rs<90?rs+(rs===1?' second':' seconds'):Math.max(1,Math.floor(rs/60))+(rs<120?' minute':' minutes'))+' ago. A fresh answer is on its way.':'Showing the last update. It could not refresh just now, and it will try again.';
+ m.insertBefore(d,m.firstChild);}catch(e){}}S.nums=S.nums||{};S.sigs=S.sigs||{};S.entered=true;   // the first real paint of the page staggers in too
 const rndm=x=>Math.sign(x)*Math.round(Math.abs(x));   // rounds on magnitude, so -0.5 and +0.5 match
 function fmtNum(v,f){return f==='pct'?pct(v):f==='int'?String(Math.round(v)):f==='cint'?Math.round(v).toLocaleString('en-US'):f==='cent'?Math.round(v*100)+'¢':f==='chg'?(r=>(r>0?'+':r<0?'−':'')+Math.abs(r)+'%')(rndm(v*100)):f==='chgd'?(r=>(r>0?'+':r<0?'−':'')+'$'+(Math.abs(r)/100).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2}))(rndm(v*100)):f==='absm'?money(Math.abs(v)):f==='sm'?smoney(v):f==='spct'?(v>=0?'+':'−')+Math.abs(Math.round(v*100))+'%':money(v);}
 function stagger(){if(!S.entered||document.querySelector('#main .skel,#main .hsk'))return;S.entered=false;if(matchMedia('(prefers-reduced-motion: reduce)').matches)return;
@@ -265,20 +291,25 @@ function frTxt(k){const b=frBuilt(k);if(b==null)return '';const s=frScores(k);
 function frTick(){document.querySelectorAll('[data-fr]').forEach(e=>{const k=e.dataset.fr,t=frTxt(k);if(e.textContent!==t)e.textContent=t;e.classList.toggle('old',(frBuilt(k)||0)>(k==='G'?GAME_STALE_S:60));});}
 setInterval(()=>{frTick();clkTick();if(S.netShown||S.netDown||S.live_ok===false)netBanner();},1000);
 setInterval(()=>{if(!document.hidden&&S.gameOpen&&$('#modal').classList.contains('on')&&Date.now()-(S.gameAt||0)>GAME_POLL_SKIP_MS)drawGame();},GAME_POLL_EVERY_MS);
-async function load(v,fresh){try{warm(v);
- if(v==='live'){const prev=S.liveNet?S.live:null;S.live=await api('/app/api/live'+(fresh?'?fresh=1'+ovQ('&'):ovQ('?')));head(S.live);cput('live',S.live);frSet('L',S.live.fresh);try{liveMoments(prev,S.live)}catch(e){}if(fresh){try{fbChkSweep()}catch(e){}}S.liveNet=true;}
- if(v==='build'){const lg=S.lg,pv=S.pview||'all';const [b,p]=await Promise.all([api('/app/api/build?lg='+lg+(fresh?'&fresh=1':'')+ovQ('&')),api('/app/api/panel?v='+pv+ovQ('&')).catch(()=>null)]);
+async function load(v,fresh){const G=p=>api(p,undefined,{view:v});try{warm(v);
+ if(v==='live'){const prev=S.liveNet?S.live:null;S.live=await G('/app/api/live'+(fresh?'?fresh=1'+ovQ('&'):ovQ('?')));head(S.live);cput('live',S.live);frSet('L',S.live.fresh);try{liveMoments(prev,S.live)}catch(e){}if(fresh){try{fbChkSweep()}catch(e){}}S.liveNet=true;}
+ if(v==='build'){const lg=S.lg,pv=S.pview||'all';const [b,p]=await Promise.all([G('/app/api/build?lg='+lg+(fresh?'&fresh=1':'')+ovQ('&')),G('/app/api/panel?v='+pv+ovQ('&')).catch(e=>e===ABORTED?Promise.reject(e):null)]);
   if(lg!==S.lg||pv!==(S.pview||'all'))return;S.build=b;S.panel=p;cput('build_'+lg,b);cput('panel_'+pv,p);}
- if(v==='results'){S.res=await api('/app/api/results');head(S.res);cput('results',S.res);
-  api('/app/api/analytics').then(a=>{S.an=a;cput('analytics',a);if(S.view==='results')renderResults();}).catch(()=>{});
-  api('/app/api/promote').then(a=>{S.pr=a;if(S.view==='results')renderResults();if(a&&a.computing&&!S.prTry){S.prTry=1;setTimeout(()=>{S.prTry=0;if(S.view==='results')api('/app/api/promote').then(b=>{S.pr=b;if(S.view==='results')renderResults();}).catch(()=>{});},7000);}}).catch(()=>{});}
+ if(v==='results'){const r=await G('/app/api/results');
+  if(!r||r.error)throw Object.assign(new Error(String((r&&r.error)||'No answer')),{soft:true});   // a refusal or "still working" is a failure to show, never a half-drawn screen
+  S.res=r;S.resAt=Date.now();head(S.res);if(r.stale){S.stale=S.stale||{};S.stale.results=Date.now();}   // an older copy: say so until a fresh answer lands
+  if(!r.stale){S.resTries=0;cput('results',S.res);}
+  else if((S.resTries||0)<4){S.resTries=(S.resTries||0)+1;clearTimeout(S.resT);S.resT=setTimeout(()=>{if(S.view==='results'&&!(S.gets&&S.gets.results&&S.gets.results.size))load('results').catch(()=>{});},6000);}   // an older copy came back while a fresh one is built: ask again, a few times
+  const fresh_=(t,ms)=>t&&Date.now()-t<ms;
+  if(!(S.an&&fresh_(S.anAt,60000)))G('/app/api/analytics').then(a=>{S.an=a;S.anAt=Date.now();cput('analytics',a);if(S.view==='results')renderResults();}).catch(()=>{});
+  if(!(S.pr&&!S.pr.computing&&fresh_(S.prAt,30000)))G('/app/api/promote').then(a=>{S.pr=a;S.prAt=Date.now();if(S.view==='results')renderResults();if(a&&a.computing&&!S.prTry){S.prTry=1;setTimeout(()=>{S.prTry=0;if(S.view==='results')G('/app/api/promote').then(b=>{S.pr=b;S.prAt=Date.now();if(S.view==='results')renderResults();}).catch(()=>{});},7000);}}).catch(()=>{});}
  if(v==='games'){S.games=await api('/app/api/games');cput('games',S.games);frSet('N',S.games.fresh);}
  if(v==='settings'){const [st,mac,pk]=await Promise.all([api('/app/api/settings?lg='+(S.slg||S.lg)),LOCAL?api('/app/mac',{a:'status'}).catch(()=>null):api('/app/mac-info',{}).catch(()=>null),api('/app/push',{a:'key'}).catch(()=>null)]);S.set=st;S.mac=mac;S.pk=pk;await fidLoad();try{const pp=await api('/app/api/panel?v=all');S.panelCuts=pp.cutoffs;S.skim={reserved:pp.reserved}}catch(e){}
   try{const reg=navigator.serviceWorker&&await navigator.serviceWorker.getRegistration();const sub=reg&&reg.pushManager&&await reg.pushManager.getSubscription();S.pushOn=!!sub;}catch(e){S.pushOn=false;}}
- if(S.lerr)delete S.lerr[v];if(S.errSaid)delete S.errSaid[v];if(S.stale)delete S.stale[v];if(S.view===v)render();}catch(e){if(e)console.log(e);
+ if(S.lerr)delete S.lerr[v];if(S.errSaid)delete S.errSaid[v];if(S.stale&&!(v==='results'&&S.res&&S.res.stale))delete S.stale[v];if(S.view===v)render();}catch(e){if(e===ABORTED)return;if(e)console.log(e);
   const have={live:S.live,games:S.games,build:S.build,results:S.res,settings:S.set}[v];   // nothing to show yet: say so, with a retry, instead of a skeleton forever
   if(e!==0&&have){S.stale=S.stale||{};S.stale[v]=Date.now();if(S.view===v)staleNote();}
-  if(e!==0&&!have){S.lerr=S.lerr||{};const was=S.lerr[v];S.lerr[v]=navigator.onLine===false?'You\'re offline.':'Couldn\'t reach your Mac. It may be asleep or restarting.';
+  if(e!==0&&!have){S.lerr=S.lerr||{};const was=S.lerr[v];S.lerr[v]=navigator.onLine===false?'You\'re offline.':e===TIMED_OUT?'Your Mac took too long to answer.':e&&e.soft?'Your Mac is still working this out. Try again in a moment.':'Couldn\'t reach your Mac. It may be asleep or restarting.';
    if(S.view===v&&(was!==S.lerr[v]||!document.querySelector('#main .card.err')))render();}}}   // a repeat failure (the background poll) leaves the card alone: no re-fade, and the Try again button stays under the finger
 /* the error card for a screen that couldn't load: calm, says why, and a Try again that spins while it retries */
 function errCard(v){/* (#726) announced once per error: a repaint redraws the card, and a fresh role="alert" each time would read it out again */

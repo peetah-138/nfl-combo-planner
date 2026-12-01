@@ -41,10 +41,15 @@ with sync_playwright() as pw:
     pg.evaluate("localStorage.removeItem('cw_bsec');S.bsec={}")
     __import__("upwait").go_and_hold(pg, "build")
     # the Mac works long shots out in the background: the next Build load carries them
-    for _ in range(30):
+    # (the work runs on a thread of the web app; under load it can take well over the old 30 tries, so keep asking
+    # for up to 2 minutes while the API still says it is working, and stop early once it has answered)
+    t_end = time.time() + 120
+    while time.time() < t_end:
         if pg.evaluate("((S.build&&S.build.longshots||{}).recs||[]).length"):
             break
-        pg.evaluate("load('build').catch(()=>{})"); time.sleep(1)
+        # go_and_hold() turned window.load into a no-op, so asking again must go through the real one it kept (__ldw);
+        # calling load() here asked nothing, and a first answer that was still "busy" was never refreshed
+        pg.evaluate("window.__ldw('build').catch(()=>{})"); time.sleep(1)
     if not pg.evaluate("((S.build&&S.build.longshots||{}).recs||[]).length"):
         print("PROBLEMS: the Build API never carried the long shots:", pg.evaluate("S.build&&S.build.longshots"))
     pg.evaluate("window.load=async()=>{};renderBuild()")

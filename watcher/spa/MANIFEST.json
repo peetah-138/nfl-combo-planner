@@ -30,7 +30,8 @@
     "motion6.css",
     "polish3.css",
     "motion7.css",
-    "polish4.css"
+    "polish4.css",
+    "delight.css"
   ],
   "js": [
     "common.js",
@@ -68,6 +69,7 @@
     "motion5.js",
     "motion6.js",
     "motion7.js",
+    "delight.js",
     "boot.js"
   ],
   "login": "login.html"

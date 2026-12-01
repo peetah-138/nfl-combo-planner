@@ -95,9 +95,9 @@ def until(pg, js, secs=10):
 
 
 def open_game(pg):
-    pg.goto(B + "/app"); time.sleep(.6)
+    __import__("upwait").open_app(pg, B, hold=False)
     pg.evaluate(f"S.boxSide=null;openGame('{TK}')")
-    return until(pg, "!!document.querySelector('#sheet .board2')")
+    return until(pg, "!!document.querySelector('#sheet .board2')", 40)
 
 
 def redraw(pg):
