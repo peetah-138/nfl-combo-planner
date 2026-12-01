@@ -165,7 +165,78 @@ ok("a frozen window takes no step", vals()["timing"] == {})
 
 # ---- the only call sites: the buy pass (after sizing) and the tick; never in candidate selection or the price checks
 src = open("wahome/engine.py").read()
-ok("one call in the buy pass, after the sizing loop", src.count("fa_timing_skip(st, items, ids, own, now, log)") == 1
-   and src.index("fa_timing_skip(st, items, ids, own, now, log)") > src.index("if guard and not guard.allows(c, s):"))
+CALL = "fa_timing_skip(st, items, ids, own, now, log, day)"
+ok("one call in the buy pass, after the sizing loop", src.count(CALL) == 1 and src.index(CALL) > src.index("if guard and not guard.allows(c, s):"))
 body = src[src.index("def _fa_candidates("):src.index("def _full_auto_pass(") if src.index("def _fa_candidates(") < src.index("def _full_auto_pass(") else len(src)]
 ok("not in the candidate picker or the filter", "fa_timing_skip" not in body and "timing" not in src[src.index("def fal_filter("):src.index("def fal_filter(") + 3000])
+
+# ---- a skip is not a delay: a skipped bet is never bought later that day, in ANY window (live included)
+E._tskip_table()
+E.store_x("delete from timing_skips", ())
+fresh()
+E._fa_update(lambda s: s.setdefault("lessons", {}).setdefault("vals", {}).update({"timing:lt1h": 1}))
+real = {"status": "draft", "at": NOW, "items": [
+    {"id": "s1", "kind": "single", "kick": NOW + 30 * 60, "stake": 5.0, "price": 0.5, "state": "draft",
+     "legs": [{"ticker": "KXNBAGAME-26NOV30AAABBB-AAA"}]},
+    {"id": "s2", "kind": "single", "kick": NOW + 3 * 3600, "stake": 4.0, "price": 0.5, "state": "draft",
+     "legs": [{"ticker": "KXNBAGAME-26NOV30CCCDDD-CCC"}]}]}
+day = E._panel_day(real["at"])
+caut = {"level": 0}
+logs.clear()
+out = E.fa_timing_skip(E.fa_state(), real["items"], ["s1", "s2"], {}, NOW, note, day)
+ok("(setup) the lt1h bet is skipped, the later one is kept", out == ["s2"], out)
+ok("the skip is written down for the panel day", E.timing_skip_ids(day) == {"s1"}, E.timing_skip_ids(day))
+ok("the log says it stays skipped all day", any("rest of the day" in x for x in logs), logs)
+for label, when in (("the same window a minute later", NOW + 60), ("the next window", NOW + 29 * 60 + 60), ("live, after the start", NOW + 31 * 60),
+                    ("hours later", NOW + 5 * 3600)):
+    items2 = E._fa_candidates(E.fa_state(), real, when, caut, note, quiet=True)
+    ok(f"never offered again: {label}", items2 is not None and [c["id"] for c in items2] == ["s2"], items2)
+E.TIMING_LIVE = False
+ok("TIMING_LIVE False: nothing is excluded (true no-op)", sorted(c["id"] for c in E._fa_candidates(E.fa_state(), real, NOW, caut, note, quiet=True)) == ["s1", "s2"])
+E.TIMING_LIVE = True
+real2 = dict(real, at=NOW + 2 * DAY)
+ok("another panel day starts clean", sorted(c["id"] for c in E._fa_candidates(E.fa_state(), real2, NOW, caut, note, quiet=True)) == ["s1", "s2"])
+orig = E.timing_skip_record
+def boom(*a, **k):
+    raise RuntimeError("disk full")
+E.timing_skip_record = boom
+logs.clear()
+ok("can't write the skip down: buy nothing this pass (fail closed)", E.fa_timing_skip(E.fa_state(), real["items"], ["s1", "s2"], {}, NOW, note, day) == [] and logs)
+E.timing_skip_record = orig
+
+
+def set_skipped():
+    fresh()
+    E._fa_update(lambda s: s.setdefault("lessons", {}).setdefault("vals", {}).update({"timing:lt1h": 1}))
+    E._fa_update(lambda s: s["lessons"].update(change={"key": "timing:lt1h", "at": NOW - 40 * DAY, "to": 1, "frm": 0}))
+    E.FAL_RUN["at"] = 0.0
+
+
+# ---- paper evidence: a skipped window can earn its way back (nothing is bought)
+E.store_x("delete from timing_skips", ())
+E.store_x("delete from timing_log", ())
+for i in range(40):                                   # real buys there lost money, long ago
+    put(f"r{i}", "lt1h", -0.5 + (0.3 if i % 2 else -0.3), 60 - i * 20 / 40)
+for i in range(60):                                   # since the skip: bets turned away, held to the end, would have won
+    E.store_x("insert into timing_skips(key,ts,day,bucket,kind,stake,pays,tickers,outcome,pnl) values (?,?,?,?,?,?,?,?,?,?)",
+              (f"d|p{i}", NOW - (38 - i * 0.6) * DAY, "d", "lt1h", "single", 5.0, 9.0, '["T"]', "won", 3.0 + (0.2 if i % 2 else -0.2)))
+by, _ = E._timing_load(NOW)
+ok("paper rows join the window's evidence (40 real + 60 paper)", len(by.get("timing:lt1h", [])) == 100, {k: len(v) for k, v in by.items()})
+set_skipped()
+E.fal_tick(E.fa_state(), NOW, note)
+ok("loosening 1 -> 0 passes the shared gate on the paper evidence", vals()["timing"].get("lt1h", 0) == 0,
+   (vals()["timing"], E.ap_gate("timing", "timing:lt1h", by["timing:lt1h"], E._timing_passes, 1, 0, 0)))
+E.store_x("delete from timing_skips", ())            # the same window with no paper evidence can never come back
+set_skipped()
+E.fal_tick(E.fa_state(), NOW, note)
+ok("without paper evidence a skipped window stays skipped (the old starvation)", vals()["timing"] == {"lt1h": 1}, vals()["timing"])
+
+# ---- paper results: settled from Kalshi's results, held to the end, after fees
+for k, t in (("w1", "TW"), ("w2", "TL"), ("w3", "TX")):
+    E.timing_skip_record({"id": k, "kind": "single", "price": 0.5, "stake": 5.0, "legs": [{"ticker": t}]}, "lt1h", 5.0, "d", NOW - 5 * 3600)
+E.fetch_results = lambda tks: {"TW": "yes", "TL": "no"}
+E.timing_skip_settle(NOW)
+r = {x["key"]: x for x in E.store_rows("select key, outcome, pnl from timing_skips")}
+ok("a skipped bet that would have won gets its dollars", r["d|w1"]["outcome"] == "won" and r["d|w1"]["pnl"] > 0, r)
+ok("one that would have lost is minus its stake", r["d|w2"]["outcome"] == "lost" and abs(r["d|w2"]["pnl"] + 5.0) < 0.01, r)
+ok("an unsettled one stays open", r["d|w3"]["outcome"] is None)

@@ -24930,6 +24930,14 @@ def _fa_candidates(st, real, now, caut, log, quiet=False):
             return None
         if held and not quiet:
             log(f"full auto lessons: left out {len(held)} bet{'' if len(held) == 1 else 's'}")
+    if TIMING_LIVE and fal_on(st):                        # (step 8) a bet buy timing skipped is skipped for the whole panel day, in every later window (live too)
+        try:
+            gone = timing_skip_ids(_panel_day(real.get("at")))
+        except Exception as err:                          # can't read what was skipped: approve nothing (a skip must never turn into a later buy)
+            log("full auto buy timing: nothing approved:", type(err).__name__, err)
+            return None
+        if gone:
+            items = [c for c in items if c.get("id") not in gone]
     if caut["level"]:                                     # (#144 soft brake) cautious: one more notch on the bar, tighten-only
         try:
             lv, lerr = _fal_vals(st) if fal_on(st) else ({"bar": {}}, None)
@@ -25195,10 +25203,13 @@ def _full_auto_pass(paused=False, may_trade=True, now=None, log=print):
         room, free, taken = room - s, free - s, taken + s
     if not ids:
         return None
-    ids = fa_timing_skip(st, items, ids, own, now, log)   # (#145 step 8) skip-only: drop chosen bets in a proven-losing buy window
+    day = _panel_day(real.get("at"))
+    ids = fa_timing_skip(st, items, ids, own, now, log, day)   # (#145 step 8) skip-only: drop chosen bets in a proven-losing buy window
+    sw = timing_skip_windows(st)
+    if sw and skipped:                                    # a bet in a skipped window is not an open-slot skip (it was never going to be bought)
+        skipped = [c for c in skipped if timing_bucket(c.get("kick"), now, bool(c.get("live")))[0] not in sw]
     if not ids:
         return None
-    day = _panel_day(real.get("at"))
     book = {c["id"]: own.get(c["id"], float(c.get("stake") or 0)) for c in items if c["id"] in ids}
     def _book(s):
         s["bets"].update({f"{day}|{i}": a for i, a in book.items()})   # written BEFORE approving
@@ -25547,12 +25558,70 @@ def _share_passes(rs, v):
     return out
 
 
-def fa_timing_skip(st, items, ids, own, now, log=print):
-    """(#145 step 8) Skip-only buy timing. Returns `ids` minus the chosen bets whose hours-before-start window autopilot has
-    switched to 'skip' (its `timing:<window>` value is 1). Runs AFTER the bets were chosen and sized, so it can only REMOVE a
-    bet: the rest keep exactly the stakes they had, nothing is added, no cap, slot or bankroll freed for another bet, and it
-    never moves a buy later or changes a price check. Off (TIMING_LIVE False), autopilot off, no skipped window, a bet with an
-    unknown start or one under way: no change. A saved value that can't be read: nothing is approved this pass (fail closed)."""
+def timing_skip_windows(st):
+    """The windows step 8 is skipping right now (a set; empty when it is off or the numbers can't be read)."""
+    try:
+        if not TIMING_LIVE or not fal_on(st):
+            return set()
+        vals, err = _fal_vals(st)
+        if err:
+            return set()
+        return {lg for lg, v in vals["timing"].items() if v >= 0.5}
+    except Exception:
+        return set()
+
+
+def _tskip_table():
+    store_x("create table if not exists timing_skips(key text primary key, ts real, day text, bucket text, kind text, stake real, "
+            "pays real, tickers text, outcome text, pnl real)")
+    store_x("create index if not exists timing_skips_t on timing_skips(ts)")
+
+
+def timing_skip_ids(day):
+    """The ids step 8 skipped on this panel day (so they are never bought later that day, whatever the window). RAISES when
+    the record can't be read (the caller then approves nothing)."""
+    if not STORE.get("db"):
+        return set()
+    _tskip_table()
+    return {r["key"].split("|", 1)[1] for r in store_rows_strict("select key from timing_skips where day=?", (day,))}
+
+
+def timing_skip_record(c, b, stake, day, now):
+    """Remember a skipped bet: it is never bought later that day, and its result is worked out as if it had been held to the end
+    (paper only, buys nothing) so a skipped window can earn its way back through the shared gate. RAISES when it can't be saved."""
+    if not STORE.get("db"):
+        raise RuntimeError("no database")
+    _tskip_table()
+    try:
+        pays = _fa_slot_pays(c, stake)
+    except Exception:
+        pays = None
+    tks = [l.get("ticker") for l in c.get("legs") or [] if l.get("ticker")]
+    store_x_strict("insert or ignore into timing_skips values(?,?,?,?,?,?,?,?,?,?)",
+                   (f"{day}|{c['id']}", now, day, b, c.get("kind"), round(float(stake), 2),
+                    round(pays, 4) if pays and tks else None, json.dumps(tks) if pays and tks else None, None, None))
+
+
+def timing_skip_settle(now, limit=100):
+    """Give each skipped bet a paper result once Kalshi has settled every leg (held to the end, after fees). Drops old rows."""
+    _tskip_table()
+    rows = store_rows_strict("select key, kind, tickers, stake, pays from timing_skips where outcome is null and tickers is not null "
+                             "and ts < ? order by ts limit ?", (now - 3 * 3600, limit))
+    legs = {r["key"]: json.loads(r["tickers"]) for r in rows}
+    res = fetch_results({t for v in legs.values() for t in v}) if legs else {}
+    for r in rows:
+        rs = [res.get(t) for t in legs[r["key"]]]
+        out = "lost" if "no" in rs else "won" if rs and all(x == "yes" for x in rs) else None
+        if not out:
+            continue
+        pnl = _lgsh_pnl(out, r["stake"], r["pays"]) if r["kind"] == "combo" else (r["pays"] - r["stake"] if out == "won" else -r["stake"])
+        store_x_strict("update timing_skips set outcome=?, pnl=? where key=?", (out, round(pnl, 4), r["key"]))
+    store_x("delete from timing_skips where ts < ?", (now - (FAL_TIMING["days"] + 10) * 86400,))
+
+
+def fa_timing_skip(st, items, ids, own, now, log=print, day=None):
+    """Drop the chosen bets whose buy window autopilot has stopped buying in. Remove-only. Each dropped bet is written down for
+    the panel day, so it can't come back as an extra and be bought in a later window (a skip is not a delay). Fails closed."""
     if not TIMING_LIVE or not fal_on(st):
         return ids
     vals, err = _fal_vals(st)
@@ -25562,6 +25631,7 @@ def fa_timing_skip(st, items, ids, own, now, log=print):
     skip = {lg for lg, v in vals["timing"].items() if v >= 0.5}
     if not skip:
         return ids
+    day = day or _panel_day(now)
     byid = {c["id"]: c for c in items}
     keep = []
     for i in ids:
@@ -25571,8 +25641,13 @@ def fa_timing_skip(st, items, ids, own, now, log=print):
             keep.append(i)
             continue
         stake = float(own.pop(i, None) or c.get("stake") or 0)
+        try:
+            timing_skip_record(c, b, stake, day, now)
+        except Exception as e:                            # can't write it down: buy nothing this pass rather than risk a later buy
+            log("full auto buy timing: nothing approved this pass:", type(e).__name__, e)
+            return []
         log(f"full auto skipped a ${stake:.2f} buy {FAL_TIMING_WINDOWS[b]}: autopilot stopped buying in that window "
-            "because those buys lost money after fees (its log has the dollars).")
+            "because those buys lost money after fees (its log has the dollars). It stays skipped for the rest of the day.")
     return keep
 
 
@@ -25771,6 +25846,19 @@ def _timing_load(now):
         net = r["pl_real"] if r["pl_real"] is not None else r["pl"]
         try:
             net, stake, ts = float(net), float(r["stake"] or 0), float(r["ts"])
+        except (TypeError, ValueError):
+            raise ValueError("unreadable timing row")
+        if not (math.isfinite(net) and math.isfinite(stake) and math.isfinite(ts)):
+            raise ValueError("unreadable timing row")
+        by[_fal_key("timing", b)].append({"k": ts, "d": net, "s": stake})
+    _tskip_table()                                           # paper rows: bets a skipped window turned away, held to the end (nothing was bought)
+    for r in store_rows_strict("select ts, bucket, stake, pnl from timing_skips where outcome in ('won','lost') and pnl is not null "
+                               "and ts >= ?", (now - FAL_TIMING["days"] * 86400,)):
+        b = _timing_norm(r["bucket"])
+        if b is None:
+            continue
+        try:
+            net, stake, ts = float(r["pnl"]), float(r["stake"] or 0), float(r["ts"])
         except (TypeError, ValueError):
             raise ValueError("unreadable timing row")
         if not (math.isfinite(net) and math.isfinite(stake) and math.isfinite(ts)):
@@ -26398,6 +26486,10 @@ def fal_tick(st, now, log=print):
         fa_slot_settle(now)                                  # (#145) give turned-away bets their results (a failure just means thinner evidence)
     except Exception as err:
         log("full auto open-bet evidence:", type(err).__name__, err)
+    try:
+        timing_skip_settle(now)                              # (step 8) paper results for bets a skipped window turned away (thinner evidence on failure)
+    except Exception as err:
+        log("full auto buy timing evidence:", type(err).__name__, err)
     try:
         plan = _fal_plan(st, now)
     except Exception as err:                                 # any error at all: no step

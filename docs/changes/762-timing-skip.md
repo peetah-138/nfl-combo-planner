@@ -27,8 +27,20 @@ back."), shows as a "buy timing" learned line on the card, and each skipped buy 
 has the dollars)". `Undo`, `Freeze` (`timing:<window>` or `timing`) and `Reset` work like for every setting. The tightening is
 not reverted by the weekly "thin" review: a skipped window stops producing bets, so there would be nothing to judge it on.
 
-**Known limit, by design.** Once a window is skipped no new bets arrive there, so autopilot never loosens it by itself. Undo or
-Reset are the way back. It is stricter-only, so this is the safe direction.
+**A skip is not a delay (review fix).** Each skipped bet is written down for the panel day (table `timing_skips`, key
+`<day>|<id>`). `_fa_candidates` leaves those ids out, so a skipped draft can never come back as an extra and be bought in a
+later window, live included, that day. If the record can't be written or read, full auto approves nothing that pass (fails
+closed). A new panel day starts clean. A bet in a skipped window is no longer fed to the open-slot skip evidence
+(`fa_slot_skips`).
+
+**A skipped window can earn its way back (review fix).** Each skipped bet is also tracked on paper: once Kalshi has settled
+every leg (`timing_skip_settle`, run in the autopilot tick) it gets a result as if held to the end, after fees, and joins the
+window's evidence in `_timing_load`. Nothing is bought for this. The shared gate then judges loosening 1 to 0 on the same
+42 day / 40 bet / 70-30 / bootstrap rule, using the real rows from before the skip plus the paper rows since.
+
+**Known limit.** The paper rows are held-to-end results, while real rows use `pl_real` (what the bet really made, sales
+included), so the two are not measured the same way. A fair read for "should we reopen this window", not an exact one. Undo and
+Reset still work at any time.
 
 **Off switch for the code.** With `TIMING_LIVE = False` it is a true no-op: nothing is registered, `fa_timing_skip` returns its
 input, and a leftover saved `timing:*` value is ignored (never blocks autopilot). The earlier "Buy timing suggestion" card line
