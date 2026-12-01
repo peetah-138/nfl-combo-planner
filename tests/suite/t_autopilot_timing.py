@@ -34,7 +34,7 @@ reg0 = set(E.AP_REG)
 fill(-2.0, 0.4)
 tp = E.ap_timing_proposal(st0, NOW)
 ok("a clearly losing window (60 bets, steady) is proposed", tp["state"] == "proposal" and tp["bucket"] == "lt1h" and tp["gain"] > 100, tp)
-ok("plain words say nothing was changed", "nothing was changed" in tp["text"] and "ask if you want full auto to skip that window" in tp["text"])
+ok("plain words say autopilot only skips, on its next weekly step (on by default)", "nothing was changed" not in tp["text"] and"weekly step" in tp["text"] and "Undo or Reset puts it back" in tp["text"], tp["text"])
 
 fill(-2.0, 0.4, span=20)
 tp = E.ap_timing_proposal(st0, NOW)
@@ -80,8 +80,8 @@ L = stt.get("lessons") or {}
 ok("the tick saves the proposal", (L.get("timing") or {}).get("state") == "proposal")
 v = E.fal_view(stt)
 ok("the card view carries it", (v.get("timing") or {}).get("state") == "proposal" and "Buy timing suggestion" in v["timing"]["text"])
-ok("no timing record exists to step, undo or freeze", set(E.AP_REG) == reg0 and "timing" not in E.AP_REG)
-ok("no bound or learned value moved", {r: dict(E.AP_REG[r]["bounds"]) for r in E.AP_REG} == before and "timing" not in (L.get("vals") or {}))
+ok("the timing record exists (on by default) and is the only one added", set(E.AP_REG) == reg0 and "timing" in E.AP_REG and E.TIMING_LIVE is True)
+ok("no bound or learned value moved", {r: dict(E.AP_REG[r]["bounds"]) for r in E.AP_REG} == before and set(k for k in (L.get("vals") or {}) if k.startswith("timing")) <= {"timing:lt1h"})   # at most the one proven window, skip-only
 src = open("wahome/engine.py").read()
 ok("only the tick calls it (no buy or size path)", src.count("ap_timing_proposal(") == 2)
 

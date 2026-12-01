@@ -121,6 +121,6 @@ bad = [f for f in ("exit_policy", "autosell_pass", "single_sell_reason", "knob_l
                    "_fal_plan", "_fal_apply", "fal_tick", "ap_gate", "ap_clamp", "panel_exec", "accept_offer")
        if hasattr(E, f) and any(n in inspect.getsource(getattr(E, f)) for n in names)]
 ok("7 no sale, buy or autopilot function mentions the sale bar", not bad, bad)
-ok("7b AP_REG is unchanged (the autopilot never loads or steps it)", set(E.AP_REG) == set(E.FAL_RECS) and "sellbar" not in E.AP_REG, sorted(E.AP_REG))
+ok("7b AP_REG is unchanged (the autopilot never loads or steps it)", set(E.AP_REG) - {"timing"} == set(E.FAL_RECS) - {"timing"} and "sellbar" not in E.AP_REG, sorted(E.AP_REG))
 view = E.sell_bar_view()
 ok("8 the card view says record only", view.get("record_only") is True and isinstance(view.get("log"), list))

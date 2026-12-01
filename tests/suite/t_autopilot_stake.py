@@ -96,7 +96,7 @@ def cautious(level=1):
 
 # 1. registered with the right bounds and steps; empty data = no change
 reset(False)
-ok("stake and capuse are registered with their ranges", list(E.AP_REG) == ["bar", "sbev", "game", "open", "share", "stake", "capuse"]
+ok("stake and capuse are registered with their ranges", list(E.AP_REG)[:7] == ["bar", "sbev", "game", "open", "share", "stake", "capuse"]
    and E.FAL["stake"] == {"lo": 0.5, "hi": 1.5, "step": 0.05} and E.FAL["capuse"] == {"lo": 0.5, "hi": 1.0, "step": 0.05})
 ok("both start at today's behaviour", E.FAL_START["stake"] == 1.0 and E.FAL_START["capuse"] == 1.0)
 tick()
