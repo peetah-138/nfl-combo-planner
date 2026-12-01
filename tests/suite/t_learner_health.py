@@ -19,7 +19,7 @@ E.store_x("create table if not exists bets(combo text primary key, first_seen re
 
 
 def noon(days_ahead=0):
-    t = dt.datetime.now().replace(hour=12, minute=0, second=0, microsecond=0) + dt.timedelta(days=days_ahead)
+    t = dt.datetime.now(E.PACIFIC).replace(hour=12, minute=0, second=0, microsecond=0) + dt.timedelta(days=days_ahead)
     return t.timestamp()
 
 
@@ -152,7 +152,7 @@ ok("a second, different issue is its own push", n4 == 1 and "paper book" in SENT
 clear(); fresh()
 E.save_json(E.KNOBS_FILE, {"run": {"at": NOW - 20 * DAY, "done": True}})
 SENT.clear()
-night = noon() + 11 * 3600                                # 23:00 local
+night = noon() + 11 * 3600                                # 23:00 Pacific (the zone the code uses, not the machine's)
 n = E.learner_health_pass(send, now=night)
 ok("quiet hours (10 PM to 7 AM): no push", n == 0 and not SENT)
 E.LH_CACHE["pass"] = 0.0
