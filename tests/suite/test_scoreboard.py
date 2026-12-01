@@ -128,6 +128,7 @@ with sync_playwright() as pw:
         if errs: bad(tag, "JS errors:", errs[:3])
         pg.close()
     os.environ["SB_EMPTY"] = "1"
+    __import__("requests").post(B + "/app/api/settings", json={"lg": "nfl", "values": {}}, headers={"X-CW": "x"}, timeout=30)   # the Mac keeps a Results answer for 25 s; a saved setting makes the next one fresh
     pg = br.new_page(viewport={"width": 390, "height": 844}, color_scheme="dark")
     pg.goto(B + "/app"); pg.wait_for_function("typeof window.load==='function'&&typeof S==='object'", timeout=30000)
     pg.evaluate("go('results')")

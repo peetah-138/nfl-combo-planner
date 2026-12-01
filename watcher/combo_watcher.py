@@ -952,6 +952,18 @@ class ActBusy(Exception):
     """A tap gave up waiting for the web app's lock; nothing was done."""
 
 
+RES_TTL_S = 25   # how long a Results copy is fresh (the webapp's RES_TTL)
+
+
+def res_warm_due(now, res, waiting):
+    """Whether the background loop should rebuild Results now: someone looked in the last 15 minutes and the copy is getting
+    old (or a tap changed things). Never while a tap is waiting for the account lock: a rebuild holds it through the account
+    fetch, so the loop stands aside like Live's does (taps go first); it tries again on its next turn."""
+    if waiting:
+        return False
+    return now - res["asked"] < 900 and (now - res["at"] > RES_TTL_S - 5 or res["bgen"] != res["gen"])
+
+
 class TapLock:
     """How a tap takes the web app's lock: the wait is capped at ACT_WAIT seconds (nothing is done when it runs
     out, so a timed-out sell is never sent twice), and while a tap waits, background Live rebuilds stand aside."""
@@ -3837,8 +3849,89 @@ def webapp_main():
                                            for k in ("nfl", "nba", "nhl", "ahl", "ncaaf", "ncaamb", "ncaawb", "soccer", "ufc", "tennis", "euroleague")
                                            if k in A.SPORTS]})
 
+    RES = {"v": None, "at": 0.0, "money": -1.0, "gen": 0, "bgen": -1, "busy": False, "asked": 0.0, "err": None, "done": threading.Condition()}
+    RES_TTL, RES_WAIT, RES_FIRST_WAIT, RES_STALE_MAX = RES_TTL_S, 8, 16, 900   # fresh 25 s; a rebuild is waited on 8 s (16 s the first time); a copy is never served past 15 min
+
+    def res_invalidate():
+        """Something Results shows may have changed without the money stamp moving (a tap, a settings save): the next look rebuilds."""
+        with RES["done"]:
+            RES["gen"] += 1
+
+    def res_build():
+        """Build the Results answer in the background and keep it (single flight). Same numbers as before: only when it is
+        built changed, never what it says."""
+        c = RES
+        with c["done"]:
+            if c["busy"]:
+                return
+            c["busy"] = True
+
+        def run():
+            try:
+                for _ in range(3):                       # a tap that landed mid-build makes one more pass
+                    t0 = time.time()
+                    gen = c["gen"]
+                    stamp = money_check()
+                    v = api_results_work()
+                    with c["done"]:
+                        c.update(v=v, at=time.time(), money=stamp, bgen=gen, err=None)
+                        c["done"].notify_all()
+                    if time.time() - t0 > 5:
+                        log(f"results rebuilt in {time.time() - t0:.1f}s")
+                    if c["gen"] == gen:
+                        break
+            except Exception as err:
+                log("results rebuild:", type(err).__name__, err)
+                with c["done"]:
+                    c["err"] = f"{type(err).__name__}: {err}"
+            finally:
+                with c["done"]:
+                    c["busy"] = False
+                    c["done"].notify_all()
+        threading.Thread(target=run, daemon=True, name="results-build").start()
+
     def api_results():
-        money_check()                                   # money moved (#242): the account and scoreboard read fresh
+        """The Results answer, served from a copy at most RES_TTL seconds old and rebuilt in the background (perf: it used to
+        be rebuilt from scratch on every visit, holding the account lock through Kalshi lookups and history scans, so one
+        slow Results open delayed Live, Build, taps and the next Results open). Money moving (a sale, fill or settlement) or a
+        tap makes the copy stale at once: the rebuild is waited on for RES_WAIT seconds, then the older copy is served marked
+        `stale` (the page asks again). It never raises while any copy exists."""
+        c = RES
+        m = money_check()
+        now = time.time()
+        c["asked"] = now
+        v = c["v"]
+        same = v is not None and c["money"] == m and c["bgen"] == c["gen"]
+        if same and now - c["at"] < RES_TTL:
+            return v
+        res_build()
+        if same and now - c["at"] < RES_STALE_MAX:
+            return dict(v, stale=True, age=int(now - c["at"]))   # nothing moved, just a little old: show it now, the rebuild lands next look
+        end = now + (RES_WAIT if v is not None else RES_FIRST_WAIT)
+        with c["done"]:
+            while time.time() < end and c["busy"] and not (c["v"] is not None and c["money"] == m and c["bgen"] == c["gen"]):
+                c["done"].wait(0.25)
+            v2 = c["v"]
+            if v2 is not None and c["money"] == m and c["bgen"] == c["gen"]:
+                return v2
+            if v2 is not None and time.time() - c["at"] < RES_STALE_MAX:
+                return dict(v2, stale=True, age=int(time.time() - c["at"]))
+        return {"error": "Results are still being worked out. Try again in a moment." + (f" ({c['err']})" if c["err"] else ""), "building": True}
+
+    def res_warm_loop():
+        """Keep the copy ready while someone has looked at Results lately (and build it once at start)."""
+        time.sleep(4)
+        res_build()
+        while True:
+            time.sleep(10)
+            try:
+                if res_warm_due(time.time(), RES, ACT.waiting):
+                    res_build()
+            except Exception as err:
+                print("results warm:", type(err).__name__, err, flush=True)
+
+    def api_results_work():
+        edge = bt = model = None
         with alock:
             bets, balance, note = A.fetch_account(max_age=30, every_league=True)
             bets = bets or []
@@ -3878,10 +3971,17 @@ def webapp_main():
             staked = sum(a["cost"] for a in done)
             ret = sum(back(a) for a in done)
             shadow = A.hub_call("shadow", timeout=10) if A.hub_conf() else None
-            try:
-                edge = A.edge_stats(bets)
-            except Exception:
-                edge = None
+            rest = (balance, shadow, done, back, weeks, hist, staked, ret)
+        # the slow parts read only the history file and Kalshi's settled answers (their own locks), so they run outside the
+        # account lock: Live, Build and taps no longer queue behind them
+        try:
+            edge = A.edge_stats(bets)
+        except Exception:
+            edge = None
+        bt = A.backtest() if A.STORE.get("db") else None
+        model = model_summary()
+        with alock:
+            balance, shadow, done, back, weeks, hist, staked, ret = rest
             return jsonable({"balance": balance, "settled": len(done), "won": sum(a["status"] == "won" for a in done),
                              "cashed": sum(a["status"] == "cashed" for a in done), "staked": staked,
                              "returned": ret, "pl": ret - staked, "roi": (ret - staked) / staked if staked else None,
@@ -3889,8 +3989,8 @@ def webapp_main():
                              "weeks": sorted(weeks.values(), key=lambda w: w["week"])[-12:], "history": hist,
                              "shadow": (shadow or {}).get("summary"), "accuracy": (shadow or {}).get("accuracy"),
                              "accuracy_text": A.accuracy_text((shadow or {}).get("accuracy") or {}),
-                             "edge": edge, "backtest": A.backtest() if A.STORE.get("db") else None,
-                             "model": model_summary(), "by_tier": by_tier(done), "proof": proof(bets, done),
+                             "edge": edge, "backtest": bt,
+                             "model": model, "by_tier": by_tier(done), "proof": proof(bets, done),
                              "killer": A.killer_summary() if A.STORE.get("db") else None,
                              "cover": A.cover_summary() if A.STORE.get("db") else None,
                              "mkt": paper_part("mkt_fair_summary"), "carry": paper_part("carry_summary"),
@@ -5071,6 +5171,7 @@ def webapp_main():
                     import traceback
                     traceback.print_exc()
                     out = {"ok": False, "msg": f"Couldn't save: {type(err).__name__}: {err}"}
+                res_invalidate()                            # Results shows settings-driven numbers: the next look rebuilds
                 return self._send(200, json.dumps(out, default=str))
             if self.path == "/app/api/act":
                 try:
@@ -5079,6 +5180,7 @@ def webapp_main():
                     import traceback
                     traceback.print_exc()
                     out = {"ok": False, "msg": f"That didn't work: {type(err).__name__}: {err}"}
+                res_invalidate()                            # a tap (full auto, panel, pause...) can change what Results shows
                 return self._send(200, json.dumps(out, default=str))
             self._send(404, "{}")
 
@@ -5097,6 +5199,7 @@ def webapp_main():
     srv.daemon_threads = True
     log(f"planner app for the browser ready (engine {A.VERSION})")
     threading.Thread(target=lambda: (time.sleep(3), api_live()), daemon=True).start()   # warm up the Live numbers
+    threading.Thread(target=res_warm_loop, daemon=True).start()                          # and the Results copy
 
     def warmer():
         """Keeps pages ready: Live rebuilt a little ahead of its limit while a page is open and a game is on (every

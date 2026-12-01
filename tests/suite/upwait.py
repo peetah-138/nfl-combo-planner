@@ -90,6 +90,7 @@ def go_and_hold(pg, view, secs=60):
     pg.evaluate("""(()=>{if(window.__ldw){window.load=window.__ldw;return;}const L=window.load;window.__loads=0;window.__done=0;
       window.load=window.__ldw=async(...a)=>{window.__loads++;try{return await L(...a)}finally{window.__loads--;window.__done++}};})()""")
     n0 = pg.evaluate("window.__done")
+    pg.evaluate("S.resAt=0")    # the page skips re-asking Results within 20 s of an answer (perf); a test that calls this wants a real load
     pg.evaluate("v=>go(v)", view)
     ok = quiet(pg, "window.__done>%d&&S.view===%s" % (n0, repr(view)), secs)
     if not ok:
