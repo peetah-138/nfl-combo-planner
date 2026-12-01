@@ -32,7 +32,7 @@ single = {"id": "s1", "kind": "single", "state": "bought", "league": "NBA", "kic
 r = E.timing_row("real", "2026-11-26", single, {"2026-11-26|s1"}, {"KXNBAGAME-A": 0.60}, 0.31, K)
 ok("single row exact", r and r["key"] == "real|2026-11-26|s1" and r["bucket"] == "1-6h" and r["hours"] == 2.0 and r["auto"] == 1
    and r["p_build"] == 0.52 and r["p_buy"] == 0.5 and r["close"] == 0.6 and r["clv_buy"] == 0.2 and r["fees"] == 0.31
-   and r["stake"] == 5.0 and r["pl"] == 4.2 and r["pl_real"] == 4.0 and r["league"] == "NBA" and r["mode"] == "real", r)
+   and r["stake"] == 5.0 and r["pl"] == 4.2 and r["pl_real"] == 4.0 and r["league"] == "nba" and r["mode"] == "real", r)
 r = E.timing_row("real#2", "2026-11-26", single, set(), {}, None, K)
 ok("not full auto, no close, no fees -> None, not zero", r["auto"] == 0 and r["close"] is None and r["clv_buy"] is None
    and r["fees"] is None and r["mode"] == "real")

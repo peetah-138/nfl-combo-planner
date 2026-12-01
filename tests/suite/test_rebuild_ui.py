@@ -36,7 +36,7 @@ with sync_playwright() as pw:
     br = pw.chromium.launch()
     pg = br.new_page(viewport={"width": 390, "height": 844}, color_scheme="dark", has_touch=True, is_mobile=True)
     errs = []; pg.on("pageerror", lambda e: errs.append(str(e)))
-    pg.goto(B + "/app"); time.sleep(4)
+    __import__("upwait").open_app(pg, B, hold=False)   # settled, not a fixed 4 s
     for _ in range(120):
         if ENG.get("A") and ENG["A"].STORE.get("db"): break
         time.sleep(.25)
