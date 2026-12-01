@@ -3,7 +3,8 @@
 
 Read-only: it asks the watcher's /api/logs for a credential-scrubbed tail of watcher.log or the auto cash-out log, or
 (--source db) for rows of the collected data (history database: ticks, offers, sell_log, ledger, price_path ...) by table
-or by one SELECT. It can't buy, sell, pause or change anything, and never gets the Kalshi key, ~/combowatch, the database
+or by one SELECT, or (--source autopilot) what the autopilot has learned: its change log, how many bets each setting
+still needs, and the brake state (words and numbers only). It can't buy, sell, pause or change anything, and never gets the Kalshi key, ~/combowatch, the database
 file itself or combo_*.json.
 
 Where it finds the address and code (nothing secret is in this file):
@@ -15,6 +16,7 @@ Examples:
   python3 tools/read_prod_logs.py --source autosell --since 2h
   python3 tools/read_prod_logs.py --since 30m --grep "cash-out|Traceback"
   python3 tools/read_prod_logs.py --follow              # keep printing new lines (Ctrl-C to stop)
+  python3 tools/read_prod_logs.py --source autopilot    # what the autopilot learned, per setting, plus its brakes
   python3 tools/read_prod_logs.py --source db --tables  # the tables and their columns
   python3 tools/read_prod_logs.py --source db --table sell_log --since 1d --limit 50
   python3 tools/read_prod_logs.py --source db --sql "select ticker, count(*) from offers group by 1 limit 20" --json
@@ -149,6 +151,30 @@ def show_db(ans, as_json):
         print("# more rows exist than were sent: narrow the question or raise --limit (the Mac caps it at 1000)", file=sys.stderr)
 
 
+def show_autopilot(ans, as_json):
+    """The autopilot's learning as plain lines (or one JSON object with --json)."""
+    if as_json:
+        print(json.dumps(ans, ensure_ascii=False))
+        return
+    if ans.get("error"):
+        print("The autopilot's record couldn't be read on the production Mac.")
+        return
+    print("Autopilot learning:", "on" if ans.get("active") else "off")
+    if ans.get("week"):
+        print(ans["week"])
+    print("Confidence:", (ans.get("caution") or {}).get("text") or "unknown")
+    print("Brake:", ans.get("brake") or "none")
+    print("")
+    print("Each setting:")
+    for line in ans.get("progress") or []:
+        print("  -", line)
+    print("")
+    print("Change log (oldest first):")
+    for r in ans.get("log") or []:
+        t = time.strftime("%Y-%m-%d %H:%M", time.localtime(r["at"])) if r.get("at") else "?"
+        print(f"  {t} [{r.get('kind')}] {r.get('text')}")
+
+
 def show(ans, rx, as_json, seen):
     """Print new rows. `seen` holds only the previous answer's rows (so --follow's overlap isn't printed twice, and
     two identical lines in one answer both are); returns this answer's rows for the next call."""
@@ -173,7 +199,7 @@ def show(ans, rx, as_json, seen):
 
 def main():
     ap = argparse.ArgumentParser(description="Read the production Mac's redacted logs (read-only).")
-    ap.add_argument("--source", choices=("console", "autosell", "both", "db"), default="console")
+    ap.add_argument("--source", choices=("console", "autosell", "both", "db", "autopilot"), default="console")
     ap.add_argument("--table", help="with --source db: a table's newest rows (--since limits by its ts column)")
     ap.add_argument("--sql", help="with --source db: one SELECT (the Mac refuses anything else, and stops it after 5 s)")
     ap.add_argument("--tables", action="store_true", help="with --source db: list the tables and their columns")
@@ -188,9 +214,18 @@ def main():
         ap.error("use --problems or --grep, not both")
     if a.problems and a.source == "db":
         ap.error("--problems filters log lines, not --source db")
+    if a.source == "autopilot" and (a.problems or a.grep or a.follow or a.table or a.sql or a.tables or a.since):
+        ap.error("--source autopilot takes only --limit and --json")
     rx = re.compile(PROBLEMS if a.problems else a.grep, re.I) if (a.problems or a.grep) else None
     url, tok = settings()
     since = parse_since(a.since)
+    if a.source == "autopilot":
+        try:
+            ans = fetch(url, tok, "autopilot", None, a.limit)
+        except Failed as err:
+            sys.exit(str(err))
+        show_autopilot(ans, a.json)
+        return
     if a.source == "db":
         if not (a.table or a.sql or a.tables):
             sys.exit("With --source db give --tables, --table NAME or --sql \"select ...\".")

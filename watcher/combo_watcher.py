@@ -2665,6 +2665,10 @@ def shadow_loop(odds, notifier=None, every=600):
             knob_tune_kick(odds, log)                     # the weekly stepper: own thread, never waited for (its clock can reach 8 min)
         except Exception as err:
             log("self-tuning test skipped:", type(err).__name__, err)
+        try:                                              # Learning health (read-only): one plain push per issue a day
+            odds.engine().learner_health_pass(notifier.add if notifier else None)
+        except Exception as err:
+            log("learning health skipped:", type(err).__name__, err)
         try:                                              # "cover the early games" paper test, over the NFL week
             # Runs OUTSIDE odds.lock on purpose: both bodies do batched Kalshi requests.get (via fetch_results and
             # cover_ticks' own calls, up to 15-20 s each) and the lock is the same one panel_loop holds to place a
@@ -5965,8 +5969,38 @@ def log_send(handler, code, body=b""):
         handler.wfile.write(body)
 
 
+def log_autopilot_answer(conf, E, limit=None):
+    """(#758) source=autopilot: what the autopilot learned, as words and numbers only. The engine builds the report
+    (`fal_report`: change log, per-setting bets-needed progress, soft-brake level, hard brake); no state file is ever sent
+    whole. Each string is scrubbed like a log line and the body goes through the same last-line tripwire. Raises on any
+    problem (the route then sends 503 and nothing)."""
+    secrets_ = log_secrets(conf, E)
+    rep = E.fal_report(E.fa_state())
+    n = max(1, min(50, int(limit))) if limit else 50
+
+    def clean(v):
+        if isinstance(v, str):
+            return log_safe(v, secrets_)
+        if isinstance(v, list):
+            return [clean(x) for x in v]
+        if isinstance(v, dict):
+            return {str(k)[:40]: clean(x) for k, x in v.items()}
+        return v if isinstance(v, (int, float, bool)) or v is None else log_safe(str(v), secrets_)
+
+    rep = clean(rep)
+    if isinstance(rep.get("log"), list):
+        rep["log"] = rep["log"][-n:]
+    ans = dict({"ok": True, "source": "autopilot"}, **rep)
+    ans["status"] = {"watcher": WATCHER_VERSION, "engine": str(getattr(E, "VERSION", "") or ""), "now": int(time.time())}
+    body = json.dumps(ans)
+    if len(body) > 200_000:
+        raise LogLeak("answer too large")
+    log_tripwire(json.dumps(rep), secrets_)
+    return body.encode()
+
+
 def log_route(handler, conf, E):
-    """GET /api/logs?source=console|autosell&since=<unix seconds>&limit=N with `Authorization: Bearer <code>`.
+    """GET /api/logs?source=console|autosell&since=<unix seconds>&limit=N (or source=autopilot, #758) with `Authorization: Bearer <code>`.
     404 when off or not from the tailnet, 401 for a wrong code, 429 when too fast, 400 for a bad question, 503 when
     redaction failed. Every refusal has an empty body."""
     from urllib.parse import urlparse, parse_qs
@@ -6004,6 +6038,21 @@ def log_route(handler, conf, E):
             return send(400)
         except Exception as err:                                 # fail closed: nothing of the data is sent
             log("dev Mac data read: nothing sent,", type(err).__name__)
+            return send(503)
+        LOG_STATE["read"] = int(time.time())
+        return send(200, body)
+    if source == "autopilot":                                   # the autopilot's learning (#758): words only, read-only
+        if set(q) - {"source", "limit"} or any(len(v) != 1 for v in q.values()):
+            return send(400)
+        try:
+            lim = int(q["limit"][0]) if "limit" in q else None
+            if lim is not None and lim < 1:
+                return send(400)
+            body = log_autopilot_answer(conf, E, lim)
+        except (ValueError, OverflowError):
+            return send(400)
+        except Exception as err:                                 # fail closed: nothing is sent
+            log("dev Mac autopilot read: nothing sent,", type(err).__name__)
             return send(503)
         LOG_STATE["read"] = int(time.time())
         return send(200, body)

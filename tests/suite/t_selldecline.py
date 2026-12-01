@@ -75,7 +75,8 @@ src = open("wahome/engine.py", encoding="utf-8").read()
 names = ("sell_decline", "SELL_DECLINED", "SELLDEC", "_sell_declined_raw", "_decl_table", "_decl_league", "DECL_")
 allowed = {"log_decision", "smart_sell_singles", "analytics", "sale_outcomes", "sell_declined_note", "sell_declined_view",
            "_sell_declined_raw", "_sell_ctx", "sell_declined_flush", "sell_decline_settle", "sell_declined_summary",
-           "sell_declined_words", "sell_decline_tag", "_decl_table", "_decl_league"}
+           "sell_declined_words", "sell_decline_tag", "_decl_table", "_decl_league",
+           "_sbar_declined_rows"}   # #720: the sale bar reads back only its own tagged, settled, scored rows
 bad = []
 cur = None
 for line in src.splitlines():

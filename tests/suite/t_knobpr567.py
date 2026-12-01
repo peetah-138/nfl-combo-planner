@@ -157,6 +157,8 @@ ok("self-tuning off: your own value", E.hedge_cap_now() == 100)
 switch(True)
 rows = [{"kick": now - 86400 * 20 + i * 3600, "whole": 20.0, "locked": 30.0, "hcost": 105.0, "cost": 20.0, "cap": 100.0,
          "prefer": True, "ok": True} for i in range(60)]
+_hv = E.hedge_honest_view
+E.hedge_honest_view = lambda: {"blocks_raise": False}      # #720: the estimate is judged here; the honest record has its own test
 for cap0, want in ((100, 110), (145, 150), (150, None)):
     st = {"groups": {}, "brake": {}, "settings": {"hedge_cap": {"system": cap0 if cap0 > 100 else None}}}
     r = E.knob_cap_step([dict(x, hcost=cap0 + 5 if cap0 < 150 else 155) for x in rows], st, True, now)
@@ -165,6 +167,7 @@ for cap0, want in ((100, 110), (145, 150), (150, None)):
         want = "bad"
         break
 ok("the cap steps $10 at a time on evidence, never above $150", want != "bad")
+E.hedge_honest_view = _hv
 ok("...and not without enough recorded decisions", E.knob_cap_step(rows[:10], {"groups": {}, "brake": {}, "settings": {}}, True, now) is None)
 
 # ---- the hedge judge's sign
@@ -255,8 +258,8 @@ ok("an old page's 'off' turns Allow into Let it tune itself, never looser",
 W_ = open("wtest/combo_watcher.py").read()
 ok("the watcher applies phone settings through sl_sync (never the raw value)", "E.sl_sync(E.CFG" in W_
    and 'k not in ("stop_loss", "stop_loss_mode")' in W_ and "A.sl_sync(A.CFG" in W_)
-ok("the hedge lock-in numbers and the cap raise stay watch-only until judged on real results",
-   not {"hedge_lock_share", "hedge_lock_cost"} & set(E.KNOB_LIVE) and E.HEDGE_RAISE_LIVE is False)
+ok("the hedge lock-in numbers stay watch-only; the cap raise is on by default (#720) but needs the real record",
+   not {"hedge_lock_share", "hedge_lock_cost"} & set(E.KNOB_LIVE) and E.HEDGE_RAISE_LIVE is True)
 
 # ---- a saved 'never' (retired) reads as 'tune': a single's learned loss cut works as under 'tune' (its own guards)
 E.CFG.update(stop_loss_mode="never", smart_sell=True, auto_sell=True)

@@ -1,0 +1,86 @@
+/* Delight pass: calm, cheap, honest moments. Display only: nothing here reads or changes a price, bet, cap, Pause, setting or
+   rule, it fetches nothing and it never wraps the page's request function. It wraps four display functions (liveMoments, faCard,
+   rollNums, renderLive), each returning what it always returned; an error in here is swallowed and the page stays as drawn.
+   New here: a winning day (the Today profit crosses from nothing or less to above zero between two real consecutive Live
+   fetches), a new autopilot lesson (the server's own words and its own dollar note, shown once per lesson on a phone), and a
+   one-time count-up of the Live hero figures on the first fresh paint of a page load (never on a refresh, never on a cached
+   copy, never on a figure marked data-still, #195). Animation is transform/opacity only (delight.css) and never delays data:
+   the final number is in the DOM and in the aria-label from the first frame.
+   No-motion test mode: add ?nomo=1 to the address (or set localStorage cw_nomo=1) and the page behaves as if the phone asked
+   for reduced motion (matchMedia says so, so every module stills itself) and delight.css switches every animation and
+   transition off. Playwright's reduced_motion='reduce' works too. The pure parts are exported on Delight and exact-value
+   tested by t_delight.py under node. */
+const Delight=(()=>{
+const GAP_MS=90000,PL_MIN=0.004,COUNT_MS=420,COUNT_KEYS=/^h:(kalshi|worth|st|most)$/,SEEN_MAX=12;
+// ---- pure parts
+/* is the day newly in the green? prev/cur are the Today profit in dollars from two consecutive Live fetches */
+function dayPlan(o){o=o||{};if(o.prev==null||o.cur==null)return null;const p=+o.prev,c=+o.cur;
+ if(!Number.isFinite(p)||!Number.isFinite(c))return null;
+ if(o.hidden||o.reduce)return null;
+ if(o.prevAt==null||o.now<o.prevAt||o.now-o.prevAt>GAP_MS)return null;   // not two consecutive pictures
+ if(!(p<=PL_MIN)||!(c>PL_MIN))return null;                                // only a crossing into profit
+ if(!(o.n>0))return null;                                                 // something actually finished today
+ if(o.seenDay===o.day)return null;                                        // once per calendar day
+ return {text:'Day in the green · +$'+c.toFixed(2)+' today'};}
+/* new autopilot lessons. seen = the texts already shown on this phone (null = first look: remember them, say nothing) */
+function lessonPlan(seen,log,notes,week){const L=(Array.isArray(log)?log:[]).filter(x=>typeof x==='string'&&x);
+ if(!Array.isArray(seen))return {seed:L.slice(0,SEEN_MAX),fresh:[],text:''};
+ const fresh=[];L.forEach((t,i)=>{if(!seen.includes(t))fresh.push({t,n:(notes&&notes[i])||''});});
+ const keep=L.concat(seen.filter(x=>!L.includes(x))).slice(0,SEEN_MAX);
+ if(!fresh.length)return {seed:keep,fresh,text:''};
+ const f=fresh[0],more=fresh.length>1?' (+'+(fresh.length-1)+' more)':'';
+ return {seed:keep,fresh,text:('Full auto learned something: '+f.t+(f.n?' '+f.n:'')+more).slice(0,260)};}
+/* should this hero figure count up now? once per key per page load, only on a fresh paint, never for a still figure */
+function countPlan(o){o=o||{};if(!COUNT_KEYS.test(String(o.key||'')))return false;
+ if(o.counted||o.hadPrev||o.still||o.reduce||o.hidden||!o.fresh)return false;
+ return Number.isFinite(+o.v)&&Math.abs(+o.v)>=0.01;}
+const ease=k=>1-Math.pow(1-k,3);
+function countAt(v,k){return v*ease(Math.max(0,Math.min(1,k)));}
+// ---- page wiring (browser only)
+const D={counted:{},prevPl:null,prevAt:null,glowAt:0,glowTxt:''};
+const nomo=()=>{try{return /[?&]nomo=1\b/.test(location.search)||localStorage.getItem('cw_nomo')==='1';}catch(e){return false;}};
+const reduceNow=()=>{try{return matchMedia('(prefers-reduced-motion: reduce)').matches;}catch(e){return false;}};
+const lget=k=>{try{return localStorage.getItem(k);}catch(e){return null;}};
+const lset=(k,v)=>{try{localStorage.setItem(k,v);}catch(e){}};
+function install(){
+ const root=document.documentElement;
+ if(nomo()){root.classList.add('nomo');   // no-motion test mode: every module asks matchMedia, so tell them yes
+  const mm=window.matchMedia.bind(window);window.matchMedia=q=>{const r=mm(q);if(/prefers-reduced-motion\s*:\s*reduce/.test(String(q))){return {matches:true,media:String(q),addEventListener(){},removeEventListener(){},addListener(){},removeListener(){},onchange:null,dispatchEvent(){return false;}};}return r;};}
+ // #213: a page that has just reloaded itself for an update fades in, so a slow load never shows a flash
+ try{const o=JSON.parse(sessionStorage.getItem('cw_vrl')||lget('cw_vrl')||'null');if(o&&Date.now()-(+o.at||0)<8000&&!reduceNow()){root.classList.add('dlreload');setTimeout(()=>root.classList.remove('dlreload'),600);}}catch(e){}
+ // winning day: wraps liveMoments (already the one place that sees two consecutive real Live fetches)
+ if(typeof liveMoments==='function'){const o=liveMoments;liveMoments=function(prev,d){const won0=Object.keys(S.momSeen||{}).filter(k=>k[0]==='w').length;
+  const r=o.apply(this,arguments);try{dayMoment(prev,d,won0);}catch(e){}return r;};}
+ // a new autopilot lesson: faCard is drawn from fresh Results / Settings data
+ if(typeof faCard==='function'){const o=faCard;faCard=function(v,full){try{lessonCheck(v);}catch(e){}return o.apply(this,arguments);};}
+ // hero figures count up once
+ if(typeof rollNums==='function'){const o=rollNums;rollNums=function(root){let pre=null;try{pre=heroBefore(root);}catch(e){}
+  const r=o.apply(this,arguments);try{heroCount(pre);}catch(e){}return r;};}
+ // a glow on the hero for a winning day survives Live repaints (its age is passed to css as a negative delay)
+ if(typeof renderLive==='function'){const o=renderLive;renderLive=function(){const r=o.apply(this,arguments);try{glowPaint();}catch(e){}return r;};}}
+function dayMoment(prev,d,won0){const t=d&&d.today,pt=prev&&prev.today,now=Date.now(),pAt=D.prevAt;D.prevAt=now;
+ if(!t||!pt){D.prevPl=t?+t.pl:null;return;}
+ const day=new Date().toDateString();
+ const plan=dayPlan({prev:pt.pl,cur:t.pl,n:(+t.won||0)+(+t.cashed||0)+(+t.lost||0),prevAt:pAt,now,hidden:document.hidden,reduce:reduceNow(),seenDay:lget('cw_dayup'),day});
+ if(!plan)return;lset('cw_dayup',day);
+ const wonNow=Object.keys(S.momSeen||{}).filter(k=>k[0]==='w').length>won0;   // a big win moment already celebrated on this fetch: no second burst
+ D.glowAt=now;D.glowTxt=plan.text;glowPaint();
+ if(!wonNow&&typeof celebrate==='function')celebrate(20);
+ toast(plan.text,5000,'good');}
+function glowPaint(){if(!D.glowAt||Date.now()-D.glowAt>1800){return;}const h=document.querySelector('#main .kpis.hero');if(!h||h.classList.contains('dlglow'))return;
+ h.style.setProperty('--dlel',(Date.now()-D.glowAt)+'ms');h.classList.add('dlglow');}
+function lessonCheck(v){const L=v&&v.lessons;if(!L||L.err||!Array.isArray(L.log))return;
+ let seen=null;try{seen=JSON.parse(lget('cw_fa_seen')||'null');}catch(e){}
+ const p=lessonPlan(seen,L.log,L.log_notes,L.week);lset('cw_fa_seen',JSON.stringify(p.seed));
+ if(p.text&&!document.hidden)setTimeout(()=>toast(p.text,7000,'good',()=>{try{go('settings');}catch(e){}}),0);}
+function heroBefore(root){const out=[];(root||document).querySelectorAll('[data-num]').forEach(el=>{const k=el.dataset.num;if(COUNT_KEYS.test(k))out.push({el,k,had:S.nums&&S.nums[k]!=null});});return out;}
+function heroCount(pre){if(!pre||!pre.length)return;const hid=document.hidden,red=reduceNow(),fresh=!!(S.liveNet&&S.view==='live');
+ pre.forEach(x=>{const el=x.el,v=parseFloat(el.dataset.v);
+  if(!countPlan({key:x.k,counted:D.counted[x.k],hadPrev:x.had,still:!!el.dataset.still,reduce:red,hidden:hid,fresh,v}))return;
+  D.counted[x.k]=1;if(el.classList.contains('fl-up')||el.classList.contains('fl-down'))return;
+  const f=el.dataset.f,pre2=el.dataset.pre||'',fin=el.textContent;
+  if(!el.getAttribute('aria-label')&&el.parentElement&&!el.closest('[aria-label]'))el.setAttribute('aria-label',fin);   // the real figure, for a screen reader, from the first frame
+  const t0=performance.now();const step=t=>{if(!el.isConnected)return;const k=Math.min(1,(t-t0)/COUNT_MS);el.textContent=k<1?pre2+fmtNum(countAt(v,k),f):fin;if(k<1)requestAnimationFrame(step);};requestAnimationFrame(step);});}
+try{if(typeof document!=='undefined'&&typeof S!=='undefined'&&typeof renderLive==='function')install();}catch(e){}
+return {dayPlan,lessonPlan,countPlan,countAt,COUNT_MS,GAP_MS,SEEN_MAX};})();
+if(typeof module!=='undefined'&&module.exports)module.exports=Delight;

@@ -18,6 +18,7 @@ function faCard(v,full){if(!v)return '';const on=!!v.on,m=x=>'$'+(+x||0).toFixed
   <div class="mini">Down today<b>${m(Math.max(0,-v.loss_today))} <span class="m" style="font-weight:500">pauses at ${m(v.day_loss)}</span></b></div>
   ${on&&!br&&v.loss_room!=null&&v.loss_room<(v.loss_room_min||2)?`<div class="m" style="font-size:12.5px;margin:2px 0 6px">Taking a breather: under ${m(v.loss_room_min||2)} of today's loss room is left, so it adds no new bets until one settles or tomorrow starts.</div>`:''}
   <div class="mini">Bankroll free<b>${m(v.free)} <span class="m" style="font-weight:500">of ${m(v.bank)}</span></b></div>
+  ${faHealth(v)}
   ${faLessons(v,on,full)}
   <div class="m" style="font-size:12px;margin-top:6px">${esc(gate)}${on&&v.gate==='overridden'?' You turned it on by overriding the gate.':''} It buys with the same checks as Smart Buy, respects Pause, and exits use smart sell and the loss cut.</div>
   ${full?`<div class="fal"><label>Daily cap<input class="txt" type="text" inputmode="decimal" id="fa_cap" value="${v.limits.cap}"></label><label>Open bets<input class="txt" type="text" inputmode="numeric" id="fa_max_open" value="${v.limits.max_open}"></label><label>Go cautious after losses in a row<input class="txt" type="text" inputmode="numeric" id="fa_streak" value="${v.limits.streak}"></label><label>Daily loss limit<input class="txt" type="text" inputmode="decimal" id="fa_day_loss" value="${v.limits.day_loss}"></label></div>
@@ -32,6 +33,7 @@ function faLessons(v,on,full){const L=v.lessons;if(!L)return '';
  return `<div class="m" style="font-size:12px;margin-top:8px"><b>Autopilot</b> <span class="tag ${L.switch&&on?'good':''}">${!L.switch?'Off':on?'On':'Waits for full auto'}</span><br>While full auto is on, a record with enough bets that clearly passes its bar may move one small step a week, inside fixed limits. Your daily cap, loss limit and bankroll never change, and bets can grow up to 150% of their normal size, never past your limits. After a losing streak it gets more careful on its own, then eases back. A looser step that does worse the next week is undone. Smart sell's own numbers also adjust weekly, even with full auto off, and are never undone for you. You can take any change back with Undo last change, freeze a setting, or use the switch to pause.</div>
   ${L.err?`<div class="sbw sbx"><i>⚠️</i><span style="flex:1">${esc(L.err)}</span></div>`:''}
   ${L.week?`<div class="m fawk" style="font-size:12.5px;margin:6px 0">${(L.week_quiet!=null?L.week_quiet:/made no changes/i.test(L.week))?esc(L.week):`<b>${esc(L.week)}</b>`}</div>`:''}
+  ${faLearnedWeek(L,on)}
   ${lines?`<ul class="fab">${lines}</ul>`:'<div class="m" style="font-size:12px">Nothing learned yet.</div>'}
   ${learned?`<div class="m" style="font-size:12px">In use now:</div><ul class="fab">${learned}</ul>`:''}
   ${recs?`<details class="m" style="font-size:12px"><summary>What each record says</summary><ul class="fab">${recs}</ul></details>`:''}
@@ -44,6 +46,14 @@ function faLessons(v,on,full){const L=v.lessons;if(!L)return '';
   ${faScore(L.scorecard)}
   ${full&&L.undo?`<div class="fabtns"><button class="btn" onclick="faUndo(this)">Undo last change</button> <span class="m" style="font-size:12px">${esc(L.undo)}</span></div>`:''}
   ${full?`<div class="fabtns"><button class="btn" onclick="faLessonsSet(this,${L.switch?'false':'true'})">${L.switch?'Turn Autopilot off':'Turn Autopilot on'}</button></div>`:''}`;}
+/* (#758) "What it learned this week": one plain line per setting (its value now, the last change with the dollars behind it, or
+   "no change yet: X of Y bets needed") and how careful the brake is. Display only: the lines come built from the engine (fal_progress). */
+function faLearnedWeek(L,on){const P=L.progress;if(!P)return '';
+ const rows=(P.rows||[]).map(r=>`<li style="overflow-wrap:anywhere">${esc(r.text)}</li>`).join(''),
+  ca=P.caution||{};
+ return `<details class="m falw" style="font-size:12px;margin:6px 0"><summary data-hsw="0" style="min-height:44px;display:flex;align-items:center;cursor:pointer"><b>What it learned this week</b></summary>
+  ${rows?`<ul class="fab">${rows}</ul>`:'<div class="m" style="font-size:12px">Nothing to report yet.</div>'}
+  <div class="m" style="font-size:12px;overflow-wrap:anywhere">${esc(ca.text||'')}${P.brake?` ${esc(P.brake)}`:''}</div></details>`;}
 /* Learner scorecard: did each autopilot step make money? Before/after dollars after fees, read-only; a clue, never proof. */
 function faScore(C){if(!C)return '';const its=C.items||[];
  return `<details class="m fascore" style="font-size:12px;margin-top:8px"><summary><b>Did its steps make money?</b></summary>
@@ -78,3 +88,6 @@ function faSet(b,on,o){o=o||{};const lim={};if(o.limits)for(const k of ['cap','m
   toast(r.msg,5000);btnState(b,!!r.ok);setTimeout(()=>load(S.view),600)}).catch(()=>btnState(b,false));};
  if(on&&!o.limits&&!o.reset&&!confirm('Turn full auto on? It will approve and buy bets on its own, inside your limits, until you turn it off.'))return;
  return send(false);}
+/* Learning health: a calm, read-only row. Green when everything that learns is writing on schedule; amber with the first reason otherwise. */
+function faHealth(v){const h=v&&v.learning;if(!h)return '';const ok=h.ok!==false;
+ return `<div class="mini" id="fa_health">Learning health<b class="${ok?'':'down'}">${ok?'<span class="tag good">OK</span>':'<span class="tag">Needs a look</span>'}</b></div><div class="m" style="font-size:12.5px;margin:2px 0 6px">${esc(h.line||'')}${!ok&&(h.issues||[]).length>1?` <span class="m">(${h.issues.slice(1).map(esc).join(' ')})</span>`:''}</div>`;}

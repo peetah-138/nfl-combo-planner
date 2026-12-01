@@ -2439,6 +2439,7 @@ def log_read_failure(site, note, now=None):
             return
         import time
         now = time.time() if now is None else now
+        _lh_note_failure(now)                      # Learning health counts every report (not only the logged ones)
         text = " ".join(str(note)[:2000].split())[:200]
         k = (str(site), text)
         last = _READ_FAIL_TOLD.get(k)
@@ -2515,6 +2516,210 @@ def read_with_retry(step, fn, budget):
             log_read_retry(step, err, attempt)
             _read_sleep(wait)
             attempt += 1
+
+
+# ---- Learning health (read-only monitor). Says, in plain words, when something that is supposed to keep learning has gone
+# quiet: a tuner or recorder that has not written within its usual period, repeated failures reading the Kalshi account, or
+# no newly settled bets in days while bets exist. It only READS what the learners already save, writes its own tiny file
+# (combo_learnhealth.json: when each was last seen working and which issue was pushed on which day), and sends at most one push
+# per issue per day through the watcher's own notifier (so its 10 PM to 7 AM quiet hours and 30-minute digest apply).
+# NOTHING here is read by a buy, sell, size, cap or brake decision, and it moves no money.
+LH_FILE = os.path.join(HERE, "combo_learnhealth.json")   # git-ignored (combo_*.json); a few lines, pruned on every write
+LH = {"every": 600,            # the check runs at most every 10 minutes (the card re-reads at most every minute)
+      "bad_after": 36 * 3600,  # a run that reports failure this long (the tuner retries daily) counts as stuck
+      "fail_windows": 4,       # Kalshi reads failing in this many of the last 6 ten-minute windows = "repeatedly"
+      "stall_days": 4,         # settled bets: none in this many days while older bets exist
+      "told_keep": 3}          # days of "already pushed" kept
+_READ_FAIL_HITS = []           # when each failed account read was reported (log_read_failure); newest 200, in memory
+LH_CACHE = {"at": 0.0, "v": None, "pass": 0.0}
+
+
+def _lh_note_failure(now):
+    """Count one reported account-read failure for the Learning health row. Memory only, 200 entries; never raises."""
+    try:
+        _READ_FAIL_HITS.append(float(now))
+        del _READ_FAIL_HITS[:-200]
+    except Exception:
+        pass
+
+
+def _lh_table_max(sql, args=()):
+    """One number from a read-only query (None when the table is missing, empty or unreadable)."""
+    try:
+        if not STORE.get("db"):
+            return None
+        v = (store_rows(sql, args) or [{}])[0]
+        v = next(iter(v.values()), None) if v else None
+        return float(v) if v is not None else None
+    except Exception:
+        return None
+
+
+def _lh_knob(now):
+    if ROLE_BACKUP or not STORE.get("db"):
+        return None
+    run = knob_state().get("run")
+    run = run if isinstance(run, dict) else {}
+    at = run.get("at")
+    at = float(at) if isinstance(at, (int, float)) and not isinstance(at, bool) else None
+    if run.get("done") is False:
+        return {"ts": None, "bad": True, "note": "its last run ran out of time reading the settled bets (it tries again each day)"}
+    return {"ts": at}
+
+
+def _lh_lessons(now):
+    st = fa_state()
+    if not fal_on(st):
+        return None                                    # full auto off or Lessons off: nothing is expected to learn
+    L = st.get("lessons") if isinstance(st.get("lessons"), dict) else {}
+    ts = L.get("checked")
+    ts = float(ts) if isinstance(ts, (int, float)) and not isinstance(ts, bool) else None
+    stat = L.get("status") if isinstance(L.get("status"), dict) else {}
+    miss = [r for r in AP_REG if r not in stat] if ts else []
+    if miss:
+        return {"ts": ts, "bad": True, "note": f"{len(miss)} of its {len(AP_REG)} settings were not judged on the last look"}
+    return {"ts": ts}
+
+
+def _lh_table(sql):
+    return lambda now: {"ts": _lh_table_max(sql)} if STORE.get("db") else None
+
+
+LH_LEARNERS = (
+    # key, plain name, reader, how often it should write (seconds), how often in words, late after (x the period),
+    # quiet for good after (seconds; None = always flag)
+    ("exit_tuner", "The exit tuner (smart sell's weekly self-tuning)", _lh_knob, lambda: KNOB_TUNE_EVERY, "weekly", 1.5, None),
+    ("lessons", "Autopilot's lessons (the settings full auto adjusts)", _lh_lessons, lambda: FAL["look"], "every few hours", 6, None),
+    ("paper_book", "The Smart Buy paper book", _lh_table("select max(ts) from sb_paper"), 86400, "daily", 3, 21 * 86400),
+    ("timing_log", "The buy-timing log", _lh_table("select max(coalesce(upd, ts)) from timing_log"),
+     86400, "daily while bets are open", 4, 21 * 86400),
+    ("league_shadow", "The per-league shadow numbers", _lh_table("select max(ts) from league_shadow"), 86400, "daily", 3, 21 * 86400),
+    ("exit_shadow", "The exit recorder", _lh_table("select max(ts) from exit_shadow"),
+     86400, "daily while bets are open", 4, 21 * 86400),
+)
+
+
+def _lh_day(ts):
+    return dt.datetime.fromtimestamp(ts, PACIFIC).strftime("%b %-d")
+
+
+def learner_health_scan(now=None, state=None):
+    """Every issue found right now: ([{'key', 'text'}], the updated memory of when each learner was last seen working).
+    Pure reads (the caller saves the memory). Never raises: a learner it cannot read is not flagged."""
+    now = time.time() if now is None else now
+    st = state if isinstance(state, dict) else {}
+    seen, bad = st.setdefault("seen", {}), st.setdefault("bad", {})
+    issues = []
+    for key, name, reader, period, every, grace, dormant in LH_LEARNERS:
+        try:
+            period = period() if callable(period) else period
+            got = reader(now)
+            if not got:
+                seen.pop(key, None)
+                bad.pop(key, None)
+                continue
+            ts = got.get("ts")
+            if ts and ts <= now + 3600:
+                seen[key] = max(float(seen.get(key) or 0), float(ts))
+            elif not seen.get(key):
+                seen[key] = now                        # first look: it has until its usual period to show itself
+            last = float(seen[key])
+            if got.get("bad"):
+                bad.setdefault(key, now)
+                if now - float(bad[key]) >= LH["bad_after"]:
+                    issues.append({"key": key, "text": f"{name} is stuck: {got.get('note') or 'its last run failed'}; "
+                                                       f"it last finished {_lh_day(last)}."})
+                    continue
+            else:
+                bad.pop(key, None)
+            age = now - last
+            if age > period * grace and (dormant is None or age <= dormant):
+                issues.append({"key": key, "text": f"{name} has not written anything since {_lh_day(last)}; it normally does so {every}."})
+        except Exception:
+            continue
+    try:                                               # (b) the Kalshi account read keeps failing
+        windows = {int((now - t) // 600) for t in _READ_FAIL_HITS if 0 <= now - t < 3600}
+        if len(windows) >= LH["fail_windows"]:
+            issues.append({"key": "kalshi_read", "text": "Reading your Kalshi account has failed repeatedly in the last hour, "
+                           "so anything that needs your balance or positions waits. Details are in the watcher log."})
+    except Exception:
+        pass
+    try:                                               # (c) bets exist but none has settled for days
+        if STORE.get("db"):
+            n = int(_lh_table_max("select count(*) from bets where first_seen > ? and first_seen < ?",
+                                  (now - 30 * 86400, now - LH["stall_days"] * 86400)) or 0)
+            last = max(_lh_table_max("select max(settled) from bets") or 0, _lh_table_max("select max(closed) from ledger") or 0)
+            if n >= 2 and last < now - LH["stall_days"] * 86400:
+                when = f"since {_lh_day(last)}" if last else "yet"
+                issues.append({"key": "no_settled", "text": f"No new settled bets have come in {when} even though bets are open, "
+                               "so the learners have nothing new to learn from."})
+    except Exception:
+        pass
+    return issues, st
+
+
+def learner_health_state():
+    d = load_json(LH_FILE, {})
+    d = d if isinstance(d, dict) else {}
+    for k in ("seen", "bad", "told"):
+        if not isinstance(d.get(k), dict):
+            d[k] = {}
+    return d
+
+
+def learner_health_view(now=None, max_age=60):
+    """The Learning health row of the full-auto card: {'ok': bool, 'line': one plain sentence, 'issues': [text], 'n'}.
+    Re-checked at most every `max_age` seconds. Reads only (the watcher's pass saves); never raises."""
+    now = time.time() if now is None else now
+    try:
+        c = LH_CACHE
+        if c["v"] is not None and 0 <= now - c["at"] < max_age:
+            return c["v"]
+        issues, _ = learner_health_scan(now, learner_health_state())
+        texts = [i["text"] for i in issues]
+        v = {"ok": not texts, "n": len(texts), "issues": texts[:5],
+             "line": "Everything that learns is writing on schedule." if not texts else
+                     texts[0] + (f" (and {len(texts) - 1} more)" if len(texts) > 1 else "")}
+        c.update(at=now, v=v)
+        return v
+    except Exception:
+        return {"ok": True, "n": 0, "issues": [], "line": "Learning health could not be read just now."}
+
+
+def learner_health_pass(send, now=None):
+    """The watcher's call (outside odds.lock): re-check, remember, and push each issue at most once a day, never between
+    10 PM and 7 AM. `send` is the watcher's own notifier. Returns how many were sent. Never raises; touches no money."""
+    try:
+        now = time.time() if now is None else now
+        if ROLE_BACKUP or not STORE.get("db") or send is None or 0 <= now - LH_CACHE["pass"] < LH["every"]:
+            return 0
+        LH_CACHE["pass"] = now
+        d = learner_health_state()
+        issues, d = learner_health_scan(now, d)
+        LH_CACHE.update(at=0.0, v=None)
+        local = dt.datetime.fromtimestamp(now, PACIFIC)
+        today, quiet = local.strftime("%Y-%m-%d"), (local.hour >= 22 or local.hour < 7)
+        told = d["told"]
+        for k in [k for k, v in told.items() if v < (local - dt.timedelta(days=LH["told_keep"])).strftime("%Y-%m-%d")]:
+            told.pop(k, None)
+        names = {x[0] for x in LH_LEARNERS}
+        d["seen"] = {k: v for k, v in d["seen"].items() if k in names}
+        d["bad"] = {k: v for k, v in d["bad"].items() if k in names}
+        due = [] if quiet else [i for i in issues if told.get(i["key"]) != today]
+        for i in due:
+            told[i["key"]] = today
+        d["told"] = dict(sorted(told.items())[-50:])
+        save_json(LH_FILE, d)                          # saved BEFORE sending, then read back: a save that fails sends nothing
+        if due and (load_json(LH_FILE, {}).get("told") or {}) != json.loads(json.dumps(d["told"])):
+            return 0
+        n = 0
+        for i in due:
+            if send("Learning health: " + i["text"], "info"):
+                n += 1
+        return n
+    except Exception as err:
+        console_note(f"learning health: {type(err).__name__}: {err}")
+        return 0
 
 
 def fetch_account(max_age=60, every_league=False):
@@ -6321,6 +6526,10 @@ def auto_sell_now(plan):
                 rec["est"] = round(rec["disc"] * h["p"] * h["pays"] * o.get("frac", 1.0), 2)
             except Exception:
                 pass
+            _sb_block, _sb_why = salebar_blocks(rec)      # (#720) the league's learned sale bar: stricter only, never causes a sale
+            if _sb_block:
+                log_decision(dict(rec, result="skipped", why=_sb_why))
+                continue
             if auto_cap_reached():
                 log_decision(dict(rec, result="skipped", why="daily cap reached"))
                 if MINE.get("cap_told") != dt.date.today().isoformat():
@@ -7780,6 +7989,10 @@ def smart_sell_singles():
             if more_cap_blocks(rec["offer"]):
                 log_decision(dict(rec, result="skipped", why="daily cap reached (smart sell more)"))
                 continue
+        _sb_block, _sb_why = salebar_blocks(rec)          # (#720) the league's learned sale bar: stricter only, never causes a sale
+        if _sb_block:
+            log_decision(dict(rec, result="skipped", why=_sb_why))
+            continue
         if auto_cap_reached():
             log_decision(dict(rec, result="skipped", why="daily cap reached"))
             continue
@@ -24895,6 +25108,7 @@ def full_auto_view(paused=False, may_trade=True):
         lessons = fal_view(st)
         if st["on"] and lessons["active"] and lessons["err"]:
             v["blockers"].append(lessons["err"])
+        v["learning"] = learner_health_view()            # read-only "Learning health" row; decides nothing
         v.update({"lessons": lessons, "limits": {k: st[k] for k in FA_LIMITS}, "history": (st.get("history") or [])[-3:],
                   "paper": st.get("paper"), "on_at": st.get("on_at"), "ok": True})
         try:
@@ -27684,6 +27898,95 @@ def fal_learned_notes(L, kst, rows, allrows, now):
         return [None] * len(rows), None
 
 
+def fal_progress(st, now=None):
+    """(#758) What autopilot has learned, setting by setting, for the full-auto card and the read-only log source. Display only:
+    reads the saved state and the gate's own per-setting bet counts (the display cache `_fal_note_load`), writes nothing, never
+    raises. {"rows": [{key, name, now, last, x, y, text}], "caution": {level, pct, text}, "brake": text or None}.
+    x of y = the bets the gate has for that setting out of the bets it needs before it may change it (the same min_n it uses;
+    for bet size and the cap share the saved 30-day count and bar)."""
+    try:
+        now = time.time() if now is None else now
+        L = st.get("lessons") if isinstance(st.get("lessons"), dict) else {}
+        vals, err = _fal_vals(st)
+        stat = L.get("status") if isinstance(L.get("status"), dict) else {}
+        counts, keys = {}, set()
+        for rec in AP_REG:
+            if rec in FAL_RISKY:
+                x = stat.get(rec) if isinstance(stat.get(rec), dict) else {}
+                k = _fal_key(rec)
+                counts[k] = (x.get("n"), x.get("min", AP_REG[rec]["min_n"](rec)))
+                keys.add(k)
+                continue
+            got = _fal_note_load(rec, now)
+            if not isinstance(got, dict):
+                continue
+            for k, rs in got.items():
+                counts[k] = (len(rs), AP_REG[rec]["min_n"](rec))
+                keys.add(k)
+        last = {}
+        for e in (L.get("log") if isinstance(L.get("log"), list) else []):
+            if isinstance(e, dict) and e.get("kind") in ("step", "revert", "undo") and isinstance(e.get("key"), str) \
+                    and isinstance(e.get("at"), (int, float)) and e["at"] >= last.get(e["key"], {}).get("at", 0):
+                last[e["key"]] = e
+        keys |= set(last)
+        rows = []
+        for k in sorted(keys):
+            try:
+                rec, _lg = _fal_split(k)
+                name = _fal_name(k)
+                cur = _fal_val_text(rec, _fal_cur(vals, k)) if vals and not err else None
+                x, y = counts.get(k, (None, AP_REG[rec]["min_n"](rec)))
+                e = last.get(k)
+                lc = None
+                if e:
+                    lc = {"at": e["at"], "text": e.get("text"), "note": _fal_entry_note(e, now) if e.get("kind") == "step" else None}
+                row = {"key": k, "name": name, "now": cur, "last": lc, "x": x, "y": y}
+                head = f"{name[:1].upper()}{name[1:]}" + (f": now {cur}." if cur else ":")
+                if lc:
+                    row["text"] = f"{head} Last change: {lc['text']}." + (f" {lc['note']}" if lc["note"] else "")
+                elif isinstance(x, (int, float)) and isinstance(y, (int, float)):
+                    row["text"] = (f"{head} No change yet: {int(x)} of {int(y)} bets needed." if x < y
+                                   else f"{head} No change yet: it has the {int(x)} bets it needs and sees no clear lesson.")
+                else:
+                    row["text"] = f"{head} No change yet: not checked yet."
+                rows.append(row)
+            except Exception:
+                continue
+        c = st.get("caution") if isinstance(st.get("caution"), dict) else {}
+        lv = c.get("level") if isinstance(c.get("level"), (int, float)) and not isinstance(c.get("level"), bool) else 0
+        pct = round(FA_LADDER[min(int(lv), len(FA_LADDER) - 1)]["size"] * 100) if lv else 100
+        caution = {"level": lv, "pct": pct,
+                   "text": ("Confidence is normal." if not lv else
+                            f"Cautious: bets are at {pct}% of their normal size, and nothing loosens."
+                            + (f" {c['why']}" if c.get("why") else ""))}
+        b = st.get("brake") if isinstance(st.get("brake"), dict) else None
+        return {"rows": rows, "caution": caution, "brake": (b.get("why") or "Paused by a brake.") if b and b.get("kind") else None}
+    except Exception as err:
+        console_note("autopilot progress: " + repr(err))
+        return {"rows": [], "caution": {"level": 0, "pct": None, "text": ""}, "brake": None}
+
+
+def fal_report(st, now=None):
+    """(#758) The autopilot's change log, per-setting progress and brake state as plain text for the read-only log source
+    (watcher /api/logs?source=autopilot). Only words and numbers built here: never a raw state file, key or id. Never raises."""
+    now = time.time() if now is None else now
+    try:
+        L = st.get("lessons") if isinstance(st.get("lessons"), dict) else {}
+        prog = fal_progress(st, now)
+        kst = knob_state()
+        log = [{"at": e["at"], "kind": str(e.get("kind") or ""), "text": str(e.get("text") or "")}
+               for e in (L.get("log") if isinstance(L.get("log"), list) else [])
+               if isinstance(e, dict) and isinstance(e.get("at"), (int, float))][-40:]
+        knobs = [{"at": x["at"], "kind": "sell step", "text": str(x["text"])} for x in ap_knob_entries(kst)][-20:]
+        return {"now": round(now), "switch": st.get("fa_lessons") is not False, "active": fal_on(st),
+                "week": fal_learned_notes(L, kst, [], [], now)[1],
+                "caution": prog["caution"], "brake": prog["brake"], "progress": [r["text"] for r in prog["rows"]],
+                "log": sorted(log + knobs, key=lambda r: r["at"])[-50:]}
+    except Exception as err:
+        console_note("autopilot report: " + repr(err))
+        return {"now": round(now), "error": "unreadable"}
+
+
 # ---- Learner scorecard (display only): "did the autopilot's own steps make money". For each past step, the real dollars full auto's
 # own bets made after fees (panel_pl, as _ap_real_rows reads them) in the stretch BEFORE it and the stretch AFTER it, bucketed by
 # when each bet was bought. It is a before/after comparison, never proof (the games, the leagues and the other steps change too),
@@ -27827,7 +28130,7 @@ def fal_view(st):
         return {"switch": st.get("fa_lessons") is not False, "active": fal_on(st), "learned": learned, "log": log,
                 "log_notes": notes, "week": week, "week_quiet": bool(week) and week.startswith("This week I made no changes"), "undo": undo, "frozen": frozen, "holds": holds, "cautious": ap_brake_cautious(st), "drift": ap_drift_view(st), "scorecard": ap_scorecard(st),
                 "timing": (L.get("timing") if isinstance(L.get("timing"), dict) else None), "chal": ap_chal_view(),
-                "clv": (L.get("clv") if isinstance(L.get("clv"), dict) else None),
+                "clv": (L.get("clv") if isinstance(L.get("clv"), dict) else None), "progress": fal_progress(st),
                 "recs": recs, "not_wired": [{"name": n, "why": w} for n, w in FAL_NOT_WIRED], "err": err}
     except Exception as err:
         console_note("autopilot: " + repr(err))          # the detail stays in the server log, not on the card
@@ -28088,6 +28391,7 @@ def analytics(max_age=600):
     except Exception:
         out["tuning"] = []
     out["knobs"] = knob_view()                          # the knob registry, read-only (issue #228); never raises
+    out["hedge_honest"] = hedge_honest_view()          # #720: placed hedges scored on real net dollars (read only)
     out["sell_bar"] = sell_bar_view()                  # record-only sale-margin proposal (no sale reads it)
     out["knob_shadow"] = knob_shadow_view()            # what self-tuning would change, not active yet (#228 PR2)
     out["sell_declined"] = sell_declined_view()        # record-only: offers Smart Sell declined (nothing trades on it)
@@ -28427,7 +28731,8 @@ SELLDEC = {"cap": 300, "gap": 300, "days": 30, "seen": {}, "lock": threading.Loc
 # (words found in the skip's own text, tag, real): a REAL decline is an offer Smart Sell saw and judged not worth taking.
 # A pause (cap, wait, guard, estimate, failed read, Pete's own tap) is kept for the record but never counted as a "no"
 # (#750). The first match wins; words nobody listed are "other", never real.
-DECL_TAGS = (("below what you paid", "below_cost", 1), ("under the smart-sell line", "below_line", 1),
+DECL_TAGS = (("sale bar", "sale_bar", 1),         # (#720) the sale bar's OWN skips: first, so another reason's words never relabel one
+             ("below what you paid", "below_cost", 1), ("under the smart-sell line", "below_line", 1),
              ("no sell rule fired", "no_rule", 1), ("daily cap", "daily_cap", 0), ("under one contract", "too_small", 0),
              ("97%", "retry_guard", 0), ("real offer not asked", "estimate_only", 0), ("your own cash out", "manual_tap", 0),
              ("account unreadable", "unreadable", 0), ("gone or reduced", "gone", 0), ("fresh score", "waiting", 0),
@@ -28549,7 +28854,7 @@ def sell_declined_flush():
 
 def sell_declined_note(rec):
     """Record-only: one offer Smart Sell declined (a skip where an offer existed), with a reason tag
-    (`sell_decline_tag`) so a pause is never counted as a real "no". The same bet at most once per SELLDEC["gap"]
+    (`sell_decline_tag`) so a pause is never counted as a real "no". The same bet and reason at most once per SELLDEC["gap"]
     seconds (checked under the same lock as the waiting list, #752), written in batches at most every
     SELLDEC["flush_gap"] seconds (`sell_declined_flush`); at most SELLDEC["cap"] rows kept in the file, older than
     SELLDEC["days"] days dropped. Any failure is swallowed: this can never slow or stop a sale (no network, short lock,
@@ -28568,11 +28873,12 @@ def sell_declined_note(rec):
                "why": str(rec.get("why") or rec.get("stop") or rec.get("note") or "held")[:120],
                "mins_left": mins, "lead": lead}
         with SELLDEC["lock"]:
-            if now - SELLDEC["seen"].get(t, 0) < SELLDEC["gap"]:
+            sk = (t, tag)                 # per bet AND reason: a "held" row must never hide the sale bar's skip a moment later
+            if now - SELLDEC["seen"].get(sk, 0) < SELLDEC["gap"]:
                 return
             if len(SELLDEC["seen"]) > 2000:
                 SELLDEC["seen"].clear()
-            SELLDEC["seen"][t] = now
+            SELLDEC["seen"][sk] = now
             SELLDEC["buf"].append(row)
             del SELLDEC["buf"][:-SELLDEC["buf_max"]]
             due = now - SELLDEC["flushed"] >= SELLDEC["flush_gap"]
@@ -28643,7 +28949,7 @@ def sell_decline_settle(now=None):
         return 0
 
 
-DECL_WORDS = {"below_cost": "the offer was under what you paid", "below_line": "the offer was under the Smart Sell line",
+DECL_WORDS = {"sale_bar": "the sale bar skipped a sale that paid too little against holding", "below_cost": "the offer was under what you paid", "below_line": "the offer was under the Smart Sell line",
               "no_rule": "no sell rule said to sell"}
 
 
@@ -30534,7 +30840,7 @@ KNOB_LIVE = ("smart_floor", "smart_lam", "smart_loss", "exit_q_min", "exit_est_s
 # The hedge's lock-in share and least lock-in, and a raise of your hedge cap, are judged in SHADOW only for now: their
 # judge counts a hedge at what it locked in (never its upside) against a sale at the offer, so it can't yet tell a good
 # hedge from a bad one on real results (code review of #228 PR6). They go live once judged on how the games ended.
-HEDGE_RAISE_LIVE = False
+HEDGE_RAISE_LIVE = True                            # Pete's opt-in (#720): the hedge cap may be raised on evidence (ceiling $150); False = watch only
 KNOB_SL_FIELD = {"sl_prog": "prog", "sl_drop": "drop"}                                   # smart_tune's sl_* fields
 KNOB_SMART_FIELD = {"smart_floor": "floor", "smart_lam": "lam", "smart_loss": "loss"}     # smart_tune's file names
 KNOB_EXIT_PRM = {"exit_q_min": "q_min", "exit_est_smart": "est_smart", "exit_est_tp": "est_tp", "tp_min_gain": "tp_min",
@@ -31928,6 +32234,9 @@ def knob_tune(now=None, force=False, budget=KNOB_BUDGET):
                 e["hist"] = (list(e.get("hist") or []) + [{"at": int(now), "knob": row["knob"], "from": row["from"],
                                                            "to": row["to"], "live": False}])[-12:]
                 said.append(f"(not active yet) {league_label(g)}: {row['say']}")
+            if best_live and sbar_moved_week(g, now):   # (#720) one sell setting moves per league per week: the sale bar stepped
+                last.append({"knob": "*", "status": "waits", "say": "waits a week: the sale bar stepped in this group's league"})
+                best_live = None
             if best_live:                             # live: smart sell uses it from now on, for this group's own bets
                 row = best_live[1]
                 row["status"] = "stepped"
@@ -32034,6 +32343,71 @@ def _knob_braked_any(st, now):
     return any(_knob_braked(st, g, now) for g in (st.get("brake") or {}))
 
 
+HEDGE_HONEST_MIN = 8                               # finished hedges (both bets settled) the honest score needs before a raise
+
+
+def hedge_honest_rows(now=None):
+    """(rows, skipped): every hedge the app really placed (combo_hedges.json: a combo with a hedge bought, not marked
+    'check'), scored on what REALLY happened in Kalshi's own record (the ledger, fees and the hedge's cost in): the
+    combo's money plus the hedge's money, against what selling the combo at the whole cash-out offer then (hedge_seen)
+    would have netted. {kick, diff, cost, hedge, sale}. A hedge whose combo or hedge bet hasn't settled, has no ledger
+    row, or whose numbers are odd is NOT scored (unknown is never guessed) and is counted in `skipped`. Read only;
+    raises nothing (an unreadable file or table = no rows, so nothing is raised on it)."""
+    rows, skipped = [], 0
+    try:
+        if not STORE.get("db"):
+            return [], 0
+        _ledger_table()
+        have = store_rows("select name from sqlite_master where type='table' and name='hedge_seen'")
+        seen = {}
+        for r in (store_rows("select * from hedge_seen order by ts") if have else []):
+            try:                                           # no placement time is kept, so use the BEST cash-out offer ever
+                w = float(r["whole"])                      # recorded: the sale is never understated, so a raise is never easier
+            except (TypeError, ValueError):
+                continue
+            if r["ticker"] not in seen or w > float(seen[r["ticker"]]["whole"]):
+                seen[r["ticker"]] = r
+        for combo, hv in (load_json(HEDGES, {}) or {}).items():
+            try:
+                if not isinstance(hv, dict) or hv.get("check") or not (hv.get("n") or 0) > 0 or not hv.get("ticker"):
+                    continue
+                led = {r["ticker"]: r for r in store_rows("select ticker, cost, back, status, closed from ledger where ticker in (?,?)",
+                                                          (combo, hv["ticker"]))}
+                a, b, sn = led.get(combo), led.get(hv["ticker"]), seen.get(combo)
+                if (not a or not b or not sn or a["status"] not in ("won", "lost", "sold") or b["status"] not in ("won", "lost", "sold")
+                        or a["cost"] is None or b["cost"] is None or sn["whole"] is None):
+                    skipped += 1
+                    continue
+                net_a = float(a["back"] or 0) - float(a["cost"])
+                net_b = float(b["back"] or 0) - float(b["cost"])
+                sale = float(sn["whole"]) - float(a["cost"])
+                vals = (net_a, net_b, sale)
+                if not all(math.isfinite(x) for x in vals):
+                    skipped += 1
+                    continue
+                rows.append({"kick": float(max(a["closed"] or 0, b["closed"] or 0, 0)), "diff": round(net_a + net_b - sale, 4),
+                             "cost": float(a["cost"]) + float(b["cost"]), "hedge": round(net_a + net_b, 2), "sale": round(sale, 2)})
+            except Exception:
+                skipped += 1
+    except Exception as err:
+        print("hedge honest rows:", type(err).__name__, err)
+        return [], 0
+    return rows, skipped
+
+
+def hedge_honest_view():
+    """The Results card's numbers: the hedges really placed and finished, what they netted against selling instead,
+    how many aren't finished (not scored), and whether the honest score blocks a raise now. Never raises."""
+    try:
+        rows, skipped = hedge_honest_rows()
+        tot = round(sum(r["diff"] for r in rows), 2)
+        return {"live": bool(HEDGE_RAISE_LIVE), "n": len(rows), "skipped": skipped, "need": HEDGE_HONEST_MIN,
+                "hedge_net": round(sum(r["hedge"] for r in rows), 2), "sale_net": round(sum(r["sale"] for r in rows), 2),
+                "diff": tot, "blocks_raise": bool(len(rows) < HEDGE_HONEST_MIN or tot <= 0)}
+    except Exception:
+        return {"live": bool(HEDGE_RAISE_LIVE), "n": 0, "skipped": 0, "need": HEDGE_HONEST_MIN, "blocks_raise": True}
+
+
 def knob_cap_step(rows, st, live, now):
     """#228 PR6 (Pete's opt-in): one raise of the hedge cap by the system, $10 at a time and never above the $150
     ceiling, judged on the recorded hedge decisions everyone made (hedge_seen: a hedge counted at what it locked in, a
@@ -32057,6 +32431,13 @@ def knob_cap_step(rows, st, live, now):
                        KNOB_EVIDENCE_STRICT)
     if not ev["ok"]:
         return None
+    if live:                                          # #720: the estimate above is optimistic; a raise also needs the REAL record
+        try:
+            hon = hedge_honest_view()                 # to say hedging beat selling (net of fees and the hedge's cost)
+        except Exception:
+            hon = {"blocks_raise": True}
+        if hon.get("blocks_raise"):
+            return None                               # too few finished hedges, a loss, or anything unreadable: no raise
     return {"knob": "hedge_cap", "from": cur, "to": to, "status": "stepped" if live else "would step", "n": len(rows),
             **{x: ev[x] for x in ("gain", "share", "band", "t", "new", "hold", "hold_n")},
             "say": knob_step_say("hedge_cap", cur, to, ev, len(rows))}
@@ -32283,7 +32664,7 @@ def knob_pass(now=None, tune=True):
         pushes = knob_brake_pass(now)
         feed_resolve(now)                             # close score-age episodes that have waited long enough
         steps = knob_tune(now) if tune else []
-        steps = list(steps) + sell_bar_tick(now)      # record-only: logs what it would change, never sells
+        steps = list(steps) + sell_bar_tick(now)      # the sale bar (#720): small steps; only writes its own file, never sells
         result = ([f"brake: {m}" for m in pushes] + [f"self-tuning {m}" for m in steps], pushes)
     except Exception as err:
         print("knob pass:", type(err).__name__, err)
@@ -32295,7 +32676,9 @@ def knob_pass(now=None, tune=True):
     return result
 
 
-# ---- Smart Sell sale bar: what it WOULD change (RECORD-ONLY / PROPOSE-ONLY; no sale reads this) ----------------------
+# ---- Smart Sell sale bar: per-league minimum sale margin, judged on what really happened -----------------------------
+# (#720; Pete opted in, so SALEBAR_LIVE is True by default: the bar is read by the two automatic Smart Sell sale sites, as a
+# STRICTER-ONLY skip. With the constant False it is the old record-only proposal and no sale reads it.)
 # Smart Sell's stepper judges by replay. This one judges by what really happened: each automatic sale that ended, scored
 # as sold (after fees, `knob_sale_expect`) against what holding paid. Per league it proposes a "minimum sale margin": skip a
 # sale whose offer is under BAR x what holding was expected to pay then. It follows the autopilot's pattern (the shared
@@ -32306,6 +32689,10 @@ def knob_pass(now=None, tune=True):
 SBAR_FILE = os.path.join(HERE, "combo_sellbar.json")
 SBAR = {"week": 7 * 86400, "days": 120, "min_n": 20, "lo": 0.0, "hi": 1.0, "step": 0.1, "log": 30}
 SBAR_START = 0.0                                   # every past sale passes: no extra bar
+SALEBAR_LIVE = True                                # Pete's opt-in (#720): the bar may skip a Smart Sell sale. False = record only
+SBAR_TAG = "sale_bar"                              # the declined-sales reason tag of the bar's OWN skips (attributable evidence)
+SBAR_SKIP_WHY = "sale bar"                         # the why on the logged skip; the margin follows as "m=0.4512" (read back by `_sbar_declined_rows`)
+SBAR_PROTECTIVE = ("cut loss", "take profit", "lock in", "plan")   # protective / chosen exits: the bar never blocks these, and their sales are not its evidence
 
 
 def _sbar_state():
@@ -32342,7 +32729,8 @@ def _sbar_rows(now):
     fees), s: stake}. A sale with no logged chance, an unsettled or void bet, or any unreadable number is left out."""
     out = []
     for r in store_rows("select ts, ticker, kind, offer, cost, pays, frac, chance, live, ask, disc, outcome, held from "
-                        "sell_log where result='sold' and ts > ? order by ts", (now - SBAR["days"] * 86400,)):
+                        "sell_log where result='sold' and coalesce(why,'') not in ('cut loss','take profit','lock in','plan') "
+                        "and ts > ? order by ts", (now - SBAR["days"] * 86400,)):
         try:
             if r.get("outcome") in (None, "void") or r.get("held") is None:
                 continue
@@ -32360,6 +32748,103 @@ def _sbar_rows(now):
         except (TypeError, ValueError, KeyError):
             continue
     return out
+
+
+def _sbar_declined_rows(now):
+    """The sale bar's OWN skipped sales that have since ended, as the same row shape `_sbar_rows` gives: {k, lg, m, d, s}
+    with d = what selling would have got (after fees) - what holding paid (a NEGATIVE d means skipping was right). Read from
+    #769's `sell_decline` table: only rows tagged SBAR_TAG, finished (won or lost) and SCORED (held_payout and delta not
+    null; an unscored row is left out, never guessed), with the margin the bar judged it on (the "m=" in its why). A bet
+    that was later sold anyway by a Smart Sell call counts as that real sale, not twice (a protective sale, a loss cut, take profit,
+    lock-in or plan, doesn't drop it); a bet skipped again counts once (its first skip).
+    Unlike a missing table, an unreadable one RAISES, so the caller takes no step this time. Never guesses."""
+    if not STORE.get("db") or not _decl_table():
+        raise RuntimeError("sell_decline table unavailable")
+    cut = now - SBAR["days"] * 86400
+    sold = {r["ticker"] for r in store_rows_strict("select distinct ticker from sell_log where result='sold' and "
+                                                 "coalesce(why,'') not in ('cut loss','take profit','lock in','plan') and ts > ?", (cut,))}
+    out, seen = [], set()
+    for r in store_rows_strict("select ts, ticker, side, kind, offer, cost, pays, frac, chance, why, outcome, held_payout, delta "
+                               "from sell_decline where tag=? and outcome in ('won','lost') and ts > ? order by ts", (SBAR_TAG, cut)):
+        try:
+            if r["delta"] is None or r["held_payout"] is None or r["ticker"] in sold:
+                continue
+            key = (r["ticker"], r["side"])
+            if key in seen:
+                continue
+            mm = re.search(r"\bm=(\d+(?:\.\d+)?)", str(r.get("why") or ""))
+            se = knob_sale_expect(r)
+            if not mm or not se:
+                continue
+            m, got, held = float(mm.group(1)), float(se[0]), float(r["held_payout"])
+            if not all(math.isfinite(x) for x in (m, got, held)):
+                continue
+            seen.add(key)
+            t = r["ticker"]
+            lg = _combo_league_of(t) if is_combo(t) else league_key(t)
+            out.append({"k": float(r["ts"]), "lg": lg or "mix", "m": m, "d": got - held, "s": float(r["cost"] or 0)})
+        except (TypeError, ValueError, KeyError):
+            continue
+    return out
+
+
+def _sbar_knob_week(lg, now):
+    """True when a live exit-number step (smart floor / lam / loss, the exit estimates, take-profit minimum: anything
+    `knob_tune` or its brake moved live) landed in this league's own group, its sport's or "all" within the last week. The
+    two never move in the same league in the same week, so a result is always one change's. Unreadable = True."""
+    try:
+        st = knob_state()
+        for g in _knob_chain(lg):
+            e = st["groups"].get(g)
+            if isinstance(e, dict) and now - float(e.get("lstep_at") or 0) < SBAR["week"]:
+                return True
+        return False
+    except Exception:
+        return True
+
+
+def sbar_moved_week(g, now):
+    """True when the sale bar stepped (a tighten, a loosen or a put-back; Pete's own undo doesn't count) within the last
+    week in a league covered by exit-knob group `g` ("all", a sport, or one league), so `knob_tune` leaves that group's
+    live exit numbers alone this week. A damaged bar file never stops them (the bar isn't moving then)."""
+    try:
+        if _sbar_damaged():
+            return False
+        st = _sbar_state()
+        for lg, at in st["step_at"].items():
+            if now - float(at or 0) < SBAR["week"] and (g == "all" or lg == g or _knob_sport(lg) == g):
+                return True
+        return False
+    except Exception:
+        return False
+
+
+def salebar_blocks(rec):
+    """(blocked, words) for one automatic Smart Sell sale about to be made, `rec` being its decision record. STRICTER ONLY: it
+    can turn a sale into a logged skip, never cause or enlarge one. Blocked only when SALEBAR_LIVE is on, the league has a
+    bar above the start (0.0), the league isn't frozen, the sale isn't protective (a loss cut, take profit, lock-in or a
+    planned cash-out: SBAR_PROTECTIVE, never blocked), and its margin (what it gets over what
+    holding was expected to pay, `knob_sale_expect`, the same number the evidence was scored on) is under the bar. ANY doubt
+    (the Pi, a damaged or unreadable file, a frozen league, a record with no chance, an error) = NOT blocked: Smart Sell
+    decides exactly as it does without the bar, because stopping an exit on a corrupt file could trap money."""
+    try:
+        if not SALEBAR_LIVE or ROLE_BACKUP or rec.get("why") in SBAR_PROTECTIVE or _sbar_damaged():
+            return False, ""
+        t = rec.get("ticker") or ""
+        lg = (_combo_league_of(t) if is_combo(t) else league_key(t)) or "mix"
+        st = _sbar_state()
+        bar = _sbar_clamp(st["v"].get(lg, SBAR_START))
+        if bar is None or bar <= SBAR_START or st["frozen"].get(lg):
+            return False, ""
+        se = knob_sale_expect(rec)
+        if not se or se[1] <= 0:
+            return False, ""
+        m = float(se[0]) / float(se[1])
+        if not math.isfinite(m) or m >= bar:
+            return False, ""
+        return True, f"{SBAR_SKIP_WHY} m={m:.4f}: this sale gets {m:.0%} of what holding was expected to pay, under {league_label(lg)}'s {bar:.0%} bar"
+    except Exception:
+        return False, ""
 
 
 def _sbar_passes(rs, v):
@@ -32385,6 +32870,7 @@ def sell_bar_tick(now=None):
         if _sbar_damaged() or float(_sbar_state().get("next") or 0) > now:
             return []
         rows = _sbar_rows(now)                       # unreadable data raises: no step, retried next time
+        declined = _sbar_declined_rows(now) if SALEBAR_LIVE else []   # the bar's own skips that ended and were scored (unreadable raises: no step)
         try:
             raw, _why = _ap_raw_fa()                 # the file as it is on disk: a damaged one is cautious, not calm
             cautious = raw is None or ap_brake_cautious(raw, now)
@@ -32397,7 +32883,7 @@ def sell_bar_tick(now=None):
             st = _sbar_state()
             if float(st.get("next") or 0) > now:
                 return []
-            for lg in sorted({r["lg"] for r in rows}):
+            for lg in sorted({r["lg"] for r in rows} | {r["lg"] for r in declined}):
                 rs = [r for r in rows if r["lg"] == lg]
                 cur = _sbar_clamp(st["v"].get(lg, SBAR_START))
                 if cur is None:
@@ -32411,16 +32897,29 @@ def sell_bar_tick(now=None):
                 grid = SBAR["step"]
                 new, why = None, ""
                 prev = st["prev"].get(lg)
+                dl = [r for r in declined if r["lg"] == lg]
+                wait_skips = False
                 if isinstance(prev, (int, float)) and cur > prev:     # a tighter step is re-scored: a net loss puts it back
-                    skipped = [r for r in rs if r["k"] > last_at and prev <= r["m"] < cur]
-                    net = sum(-r["d"] for r in skipped)
+                    skipped = [r for r in dl if r["k"] > last_at and prev <= r["m"] < cur]   # what the bar really skipped since the step
+                    net = sum(-r["d"] for r in skipped)               # + = skipping beat selling
                     if len(skipped) >= KNOB_HOLD_MIN and net < -KNOB_EPS:
-                        new, why = prev, f"put back: the {len(skipped)} sales it would have skipped did {net:+.2f} against selling"
+                        new, why = prev, f"put back: the {len(skipped)} sales it skipped did {net:+.2f} against selling"
+                    elif len(skipped) < KNOB_HOLD_MIN:
+                        wait_skips = True                             # too few settled skips to judge: no tighten this run, `prev` kept
+                if new is None and _sbar_knob_week(lg, now):          # one setting moves per league per week (a put-back is exempt)
+                    note["say"] = "waits: an exit number stepped in this league this week"
+                    st["last"][lg] = note
+                    continue
                 if new is None and cur > SBAR_START and not cautious:      # loosen one step back toward the start
                     b = _sbar_clamp(max(SBAR_START, cur - grid))
-                    ok, ev, lb = _sbar_gate(rs, cur, b, last_at, lg)
-                    if ok:
+                    pool = rs + dl                                        # sales and the bar's own skips, the same dollars
+                    ok, ev, lb = _sbar_gate(pool, cur, b, last_at, lg)
+                    if ok and len(rs) >= SBAR["min_n"]:                   # the 20-sale rule counts real sales
                         new, why = b, "the sales it lets back through beat holding, after fees"
+                if new is None and wait_skips:                           # a tighter step still waiting on its re-score: don't stack another
+                    note["say"] = "waits: the last tighter step has too few settled skips to re-score"
+                    st["last"][lg] = note
+                    continue
                 if new is None:                                          # tighten: the next step that changes a sale
                     b = cur
                     for _ in range(int(round((SBAR["hi"] - SBAR["lo"]) / grid))):
@@ -32440,9 +32939,10 @@ def sell_bar_tick(now=None):
                 st["v"][lg], st["step_at"][lg], st["prev"][lg] = new, now, cur
                 st["log"].append({"at": now, "league": lg, "from": cur, "to": new, "why": why, "n": len(rs)})
                 st["log"] = st["log"][-SBAR["log"]:]
-                note.update(bar=new, say="would " + ("tighten" if new > cur else "loosen") + " (record only)")
+                note.update(bar=new, say=("" if SALEBAR_LIVE else "would ") + ("tighten" if new > cur else "loosen")
+                            + ("ed" if SALEBAR_LIVE else " (record only)"))
                 st["last"][lg] = note
-                lines.append(f"sale bar (record only) {league_label(lg)}: {cur:g} to {new:g}: {why}")
+                lines.append(f"sale bar ({'live' if SALEBAR_LIVE else 'record only'}) {league_label(lg)}: {cur:g} to {new:g}: {why}")
             st["next"] = now + 86400
             save_json(SBAR_FILE, st, strict=True)
         return lines
@@ -32480,7 +32980,7 @@ def sell_bar_view():
     """The card: per league the proposed bar, what it saw, and the change log. Never raises."""
     try:
         st = _sbar_state()
-        return {"record_only": True,
+        return {"record_only": not SALEBAR_LIVE, "live": bool(SALEBAR_LIVE),
                 "leagues": [{"league": lg, "name": league_label(lg), "frozen": bool(st["frozen"].get(lg)), **n}
                             for lg, n in sorted(st["last"].items()) if isinstance(n, dict)],
                 "log": [dict(x, name=league_label(x.get("league"))) for x in reversed(st["log"][-8:]) if isinstance(x, dict)]}

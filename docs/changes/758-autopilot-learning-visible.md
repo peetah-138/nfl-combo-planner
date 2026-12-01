@@ -1,0 +1,11 @@
+# Autopilot learning made visible and queryable (issue #758; display and read-only)
+
+**Section:** Autopilot (full auto card) and Reading production logs
+
+- **What it learned this week (Settings and Results, full auto card).** A folded section lists each setting with its value now, then either the last change with the dollars behind it ("Last change: Raised the NBA combo bar a little: on 20 past bets this would have made $9.00 more after fees"), or "No change yet: 18 of 30 bets needed", or "No change yet: it has the 30 bets it needs and sees no clear lesson". Under it, the soft brake in words ("Confidence is normal." or "Cautious: bets are at 50% of their normal size, and nothing loosens. ..."), plus the hard brake reason if one is on. The counts are the gate's own (same loaders and minimums the stepper uses), so the card never disagrees with what the autopilot will do. `fal_progress` builds it inside `fal_view` (`lessons.progress`); the card code is `faLearnedWeek` in `watcher/spa/fullauto.js`. No section when the Mac sends no progress.
+- **Queryable from the dev Mac.** `GET /api/logs?source=autopilot` (optional `limit`, 1 to 50 change-log lines) returns `fal_report`: the week line, soft and hard brake, the per-setting lines and the change log as plain text. `python3 tools/read_prod_logs.py --source autopilot [--limit N] [--json]` prints it. It sits behind the same gates as every log source (off by default, tailnet only, rate limit, access code), is scrubbed through the same secret filter and tripwire, and an engine error answers an empty 503. It builds the answer from text and numbers only: no state file is ever opened or sent (hard rule 9), `LOG_SOURCES` is unchanged, and extra or repeated query parameters are a 400. See `docs/LOG_ACCESS.md`.
+- **Nothing else changed.** No buy, sell, size, cap, brake or threshold behaviour; nothing reads the new functions in a decision path (checked by `t_autopilot_visible`), nothing is written, and no new automatic money movement.
+
+ROADMAP: none.
+
+Tests: `tests/suite/t_autopilot_visible.py` (counts and wording, last change with dollars, brakes, damaged state never raises, read-only, no decision reads it), `tests/suite/t_logs_autopilot.py` (gates, parameters, secret scrubbing, 503s, CLI printer), `tests/suite/test_fa_learned_ui.py` (390x844, dark and light, 44px tap target, no sideways scroll).
