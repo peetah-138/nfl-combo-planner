@@ -24259,7 +24259,7 @@ def timing_row(mode, day, c, auto_keys=(), closes=None, fees=None, now=None):
     k = f"{day}|{c['id']}"
     auto = 1 if (k in auto_keys or (c.get("swap_of") and f"{day}|{c['swap_of']}" in auto_keys)) else 0
     return {"key": f"{mode}|{k}", "mode": mode.split("#")[0], "day": day, "auto": auto if mode.startswith("real") else 0,
-            "league": c.get("league") or (league_key(legs[0].get("ticker")) if legs else None), "kind": c.get("kind"),
+            "league": canon_league(c.get("league") or (league_key(legs[0].get("ticker")) if legs else None)), "kind": c.get("kind"),
             "live": int(live), "kick": c.get("kick"), "bought_at": at, "hours": hours, "bucket": bucket, "p_build": p_build,
             "p_buy": p_buy, "close": round(close, 4) if close else None, "clv": c.get("clv"), "clv_buy": clv_buy,
             "stake": c.get("stake"), "fees": fees, "result": c.get("result"), "pl": c.get("pl"), "pl_real": c.get("pl_real")}
@@ -24367,6 +24367,8 @@ def timing_log_pass(now=None, log=console_note):
             fee = led.get(_panel_ticker(c)) if mode.startswith("real") else None
             if fee is not None:
                 fee = _timing_fee_part(fee, wts.get(_panel_ticker(c)) or [], _timing_stake(c))
+            if mode.startswith("real") and c.get("result") in ("won", "lost") and c.get("pl_real") is None:
+                c = dict(c, **(_panel_fill_pl(c) or {}))      # realized profit from the ledger, for THIS row only (panel untouched)
             row = timing_row(mode, day, c, auto, closes, round(fee, 4) if fee is not None else None, now)
             if not row or have.get(row["key"]) == tuple(row[k] for k in _TIMING_WATCH):
                 continue
@@ -28559,6 +28561,43 @@ def bet_key(tickers):
 
 def league_label(k):
     return LEAGUE_NAME.get(k) or (SPORTS.get(k) or {}).get("name") or k.upper()
+
+
+_CANON_LG = {}
+
+
+def canon_league(x):
+    """THE one league key for learning evidence (#learner-evidence-cleanup): the lowercase code `league_key` gives
+    ('nba', 'ncaamb', 'epl'). Accepts a code in any case ('NBA'), a display tag ('CBB', 'Premier League', 'Euro'), a
+    long name ("Men's college basketball") or a Kalshi ticker, so rows written with a display tag merge with the code rows.
+    Blank/None -> None (caller picks its own 'other'); anything unknown comes back lowercased, never invented.
+    Pure: no I/O, so it can never change a decision; it only names groups in records and reports."""
+    if x is None:
+        return None
+    s = str(x).strip()
+    if not s:
+        return None
+    if not _CANON_LG:
+        codes = set(LEAGUES) | set(SPORTS) | set(LEAGUE_NAME) | set(SOCCER_LEAGUE.values()) | {"other"}
+        names = {}
+        for src in (LEAGUES, SPORTS):
+            for k, v in src.items():
+                for f in ("short", "name"):
+                    if v.get(f):
+                        names.setdefault(str(v[f]).strip().lower(), k)
+        for k, v in LEAGUE_NAME.items():
+            names.setdefault(v.lower(), k)
+        _CANON_LG.update(codes={c.lower() for c in codes}, names=names)
+    low = s.lower()
+    if low in _CANON_LG["codes"]:
+        return low
+    if low in _CANON_LG["names"]:
+        return _CANON_LG["names"][low]
+    if s.upper().startswith("KX"):
+        k = league_key(s)
+        if k != "other":
+            return k
+    return low
 
 
 def smart_table():
