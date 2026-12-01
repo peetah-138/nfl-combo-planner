@@ -222,7 +222,9 @@ with sync_playwright() as pw:
     print("clock seen running:", run)
     if not run: print("PROBLEMS: running clock not noticed")
     pg.evaluate("S.clk['" + TK + "'].recv-=4000")          # four seconds pass with no new answer
-    ok = until(pg, "document.querySelector('#sheet [data-clk]').textContent==='Q2 5:16'", 4)
+    # the clock must show the time counted down by itself: 5:16 or lower (a loaded runner can tick late, and the exact
+    # 5:16 lasts only one second, so a test that sampled for it missed it), never still 5:20 and never above it
+    ok = until(pg, "/^Q2 5:(0\\d|1[0-6])$/.test(document.querySelector('#sheet [data-clk]').textContent)", 20)
     print("clock ticks locally:", ok, repr(pg.evaluate("document.querySelector('#sheet [data-clk]').textContent")))
     if not ok: print("PROBLEMS: clock didn't count down by itself")
     # a stopped clock (same time twice) stops ticking

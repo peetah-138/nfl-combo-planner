@@ -81,9 +81,8 @@ with sync_playwright() as pw:
         pg.route("**/app/api/act", act)
         pg.route("**/app/api/game?*", lambda r: r.fulfill(status=200, content_type="application/json", body=json.dumps(GAME)))
         pg.add_init_script("window.__haps=[];localStorage.clear();localStorage.setItem('cw_view','games')")
-        pg.goto(B + "/app")
-        if not wait(pg, "document.querySelectorAll('.gc').length>=2", 20): bad(f"{tag}: the live game cards didn't draw")
-        time.sleep(1)
+        __import__("upwait").open_app(pg, B, hold=False)   # the boot loads are over before the cards are counted (was a fixed 1 s after they drew)
+        if not wait(pg, "document.querySelectorAll('.gc').length>=2&&document.querySelectorAll('.gc .mline').length===document.querySelectorAll('.gc').length", 40): bad(f"{tag}: the live game cards didn't draw")
         sk = pg.evaluate("(()=>{const g=S.games;S.games=null;renderGames();const n=document.querySelectorAll('#main .gsk').length;S.games=g;render();return n;})()")   # the skeleton while Games loads
         if not sk: bad(f"{tag}: Games has no skeleton while loading")
         c = pg.evaluate("""(()=>{const cs=[...document.querySelectorAll('.gc')];return {n:cs.length,live:cs.filter(e=>e.classList.contains('live')).length,
