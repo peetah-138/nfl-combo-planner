@@ -39,6 +39,7 @@ function faLessons(v,on,full){const L=v.lessons;if(!L)return '';
   ${(L.holds||[]).length?`<div class="m" style="font-size:12px">Held after your undo: ${(L.holds).map(h=>esc(h.name)).join(', ')}.</div>`:''}
   ${L.chal&&L.chal.line?`<div class="m fachal" style="font-size:12px">${esc(L.chal.line)}</div>`:''}
   ${L.timing&&L.timing.text?`<div class="m" style="font-size:12px">${esc(L.timing.text)}</div>`:''}
+  ${L.clv&&L.clv.text?`<div class="m" style="font-size:12px">${esc(L.clv.text)}${(L.clv.lines||[]).map(x=>`<br>${esc(x)}`).join('')}</div>`:''}
   ${faDrift(L.drift,full)}
   ${full&&L.undo?`<div class="fabtns"><button class="btn" onclick="faUndo(this)">Undo last change</button> <span class="m" style="font-size:12px">${esc(L.undo)}</span></div>`:''}
   ${full?`<div class="fabtns"><button class="btn" onclick="faLessonsSet(this,${L.switch?'false':'true'})">${L.switch?'Turn Autopilot off':'Turn Autopilot on'}</button></div>`:''}`;}
