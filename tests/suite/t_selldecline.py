@@ -73,7 +73,8 @@ import re
 src = open("wahome/engine.py", encoding="utf-8").read()
 names = ("sell_declined_note", "sell_declined_view", "SELL_DECLINED", "SELLDEC", "_sell_declined_raw")
 allowed = {"log_decision", "smart_sell_singles", "analytics", "sell_declined_note", "sell_declined_view",
-           "_sell_declined_raw", "_sell_ctx"}
+           "_sell_declined_raw", "_sell_ctx",
+           "_sbar_declined_rows"}   # #720: the sale bar's loosening reads only its own tagged, finished rows (none exist yet)
 bad = []
 cur = None
 for line in src.splitlines():

@@ -1,0 +1,67 @@
+# Sale-bar autopilot and honest hedge scoring, ON by default (issue #720)
+
+**Section:** Selling (Smart Sell's sale bar and the auto-hedge cap raise, both under the #228 self-tuning opt-in)
+
+**Ships ON by default.** Pete opted in (relayed by the coordinator), so `SALEBAR_LIVE = True` and `HEDGE_RAISE_LIVE = True`.
+Everything below is gated by the shared evidence rule, small steps, outer bounds, undo and freeze, and fails closed. Pete's
+one-time limits are unchanged: bankroll, daily cap, loss limit and Pause.
+
+## 1. Sale-bar autopilot (`SALEBAR_LIVE`)
+
+What it does in plain English: Smart Sell sometimes accepts an exit that pays less than holding was expected to pay. Per
+league, the app keeps a "sale bar", the least share of the expected hold value a Smart Sell exit must get. When 20 or more
+finished sales in that league show that cheap sales then turned out wrong (holding paid more, after fees), the bar goes up
+one small step (at most one step a week per league, never above 100%). When the evidence shows the bar is stopping sales
+that were right, the bar goes down one small step (never below 0%, the start, which means no bar).
+
+- A sale under its league's bar is **skipped and logged** ("sale bar: this sale gets X% of what holding was expected to pay,
+  under <league>'s Y% bar"). It is stricter only: the bar can stop a Smart Sell exit, never cause or enlarge one. Smart Sell
+  decides exactly as before when the bar is at 0%.
+- Never blocked: a loss cut (`why == "cut loss"`), a league you froze, the Pi (it never trades), and any doubt (damaged or
+  unreadable bar file, a sale record with no chance, any error). Those fall back to Smart Sell's own decision, because
+  stopping an exit on a bad file could trap money.
+- Loosening never happens while the full-auto brake is cautious, and uses the same evidence rule as the stepping:
+  `_sbar_gate` (the 70/30 split, bootstrap above 0, 20 sales per league; a copy of `ap_gate`'s body, because `ap_gate` needs
+  an `AP_REG` entry and the autopilot registry stays unchanged). Loosening also counts the bar's own skipped sales once they
+  have ended (`_sbar_declined_rows`), but only complete rows tagged `sale bar` with a finished outcome. Today's declined-sales
+  log has no such rows (the other builder's #750-#752 add them), so this part is inert until then.
+- Sales already counted as cut losses are left out of the evidence.
+- Controls (Settings, sale-bar card): undo (back to the start, held 14 days) and freeze per league. `sell_bar_view` says
+  `live: true`.
+- Code: `salebar_blocks` (called in `auto_sell_now` for combos and in the singles pass, before the daily-cap check),
+  `sell_bar_tick` (from `knob_pass`, writes only `combo_sellbar.json`).
+
+**To turn it off:** set `SALEBAR_LIVE = False` in `nfl_combo_planner.py`, then let the update install and the Mac watcher
+restart (an edit needs a restart to take effect). Off = the bar only records what it would change ("record only") and
+never blocks a sale: identical to before this change.
+
+## 2. Honest hedge scoring (`HEDGE_RAISE_LIVE`)
+
+What it does: the auto-hedge cap ($100 by default) can be raised by the system, $10 at a time up to the $150 ceiling, on
+the existing evidence rule. The old judge scored each hedge on an estimate (what it would lock in, minus an estimate of cost).
+Now a raise ALSO needs the real record: `hedge_honest_rows` takes every hedge actually placed (`combo_hedges.json`, not marked
+"check"), joins Kalshi's own record (the `ledger`: fees and the hedge's cost counted) for both bets, and compares what the
+combo plus the hedge really netted with what selling the combo at the whole cash-out offer would have netted (`hedge_seen`).
+- A raise needs at least 8 finished hedges (`HEDGE_HONEST_MIN`) and a total above zero. An honest loss, too few finished
+  hedges, or anything unreadable means **no raise** (fail closed).
+- A hedge whose combo or hedge bet has not settled, has no ledger row or `hedge_seen` row, or whose numbers are odd is not
+  scored and is counted as skipped, never guessed.
+- It only stops raises. It never lowers your own cap, and the brake still gives back any raise. The $150 ceiling, $10 step,
+  30 decisions and the strict evidence bar are unchanged.
+- Shown in Results analytics as `hedge_honest` (`hedge_honest_view`: finished hedges, skipped, hedge net, sale net,
+  difference, whether it blocks a raise).
+
+**To turn it off:** set `HEDGE_RAISE_LIVE = False` in `nfl_combo_planner.py` and restart through an update. Off = the raise is
+only noted as "would step" (watch only) and the honest record is not consulted: identical to before.
+
+## What it never touches
+
+Pause, the Pi, rule 8, the daily cap, the loss limit, bankroll, killer deals and the panel. No new money movement: the sale bar
+only stops sales, and the hedge change only blocks cap raises.
+
+Tests: `t_salebar_hedge_live.py` (defaults on; blocking, clamping, cut loss, frozen, damaged file; no step under 20 sales; step
+only in the direction of the evidence; flag off identical; honest rows, skipped counts, an honest loss stopping a raise the
+estimate would make, the $150 ceiling), `t_sellbar.py`, `t_selldecline.py`, `t_knobpr567.py` (updated for the new defaults).
+
+ROADMAP: remove "sale bar live" and "hedge cap raise judged on real results"; add "feed the sale bar's skipped sales into its
+loosening once the declined-sales log carries outcomes (#750-#752)".
