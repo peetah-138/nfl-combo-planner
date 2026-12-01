@@ -24948,7 +24948,7 @@ FA_SLOT_VOID = 14 * 86400      # a turned-away bet still unsettled after this lo
 def fa_slot_settle(now, limit=300):
     """Give each turned-away bet its result once Kalshi has settled every leg: dollars it would have made held to the end,
     after fees. Also drops rows older than FAL_OPEN['keep']. Quietly leaves a bet unresolved when a leg isn't settled yet; one
-    still unresolved after FA_SLOT_VOID is labelled 'void' so it stops crowding out newer rows (the learners read only won/lost)."""
+    still unresolved after FA_SLOT_VOID is labelled 'void' ONLY if Kalshi reported every leg finished (a failed lookup leaves it open)."""
     _fa_slot_table()
     rows = store_rows_strict("select key, ts, tickers, stake, pays from fa_slots where kind='skip' and outcome is null and ts < ? "
                              "order by ts limit ?", (now - 3 * 3600, limit))
@@ -24959,7 +24959,10 @@ def fa_slot_settle(now, limit=300):
         rs = [res.get(t) for t in tks]
         out = "lost" if "no" in rs else "won" if rs and all(x == "yes" for x in rs) else None
         if not out:
-            if r["ts"] is not None and r["ts"] < now - FA_SLOT_VOID:
+            # void only when Kalshi itself reported every leg finished/settled (with no clean yes for all): a failed lookup says nothing,
+            # and voiding it would drop a bet that may yet win (a 'lost' needs one leg, a 'won' needs all), biasing the limit tighter
+            if r["ts"] is not None and r["ts"] < now - FA_SLOT_VOID and tks and all(
+                    (MARKET_INFO.get(t) or {}).get("status") in ("settled", "finalized", "determined") for t in tks):
                 store_x_strict("update fa_slots set outcome='void' where key=? and outcome is null", (r["key"],))
             continue
         pnl = _lgsh_pnl(out, r["stake"], r["pays"]) if kind == "combo" else (r["pays"] - r["stake"] if out == "won" else -r["stake"])
@@ -25848,6 +25851,11 @@ def _fal_load(rec, now):
             if math.isfinite(d) and math.isfinite(float(r["ev"])):
                 by[_fal_key("skipfilter", r["league"])].append({"k": r["ts"], "d": d, "s": SB_STAKE, "ev": float(r["ev"])})
         return by, lambda rs, v: [_sb_pass(r["ev"], int(v)) for r in rs]
+    if rec == "skipf_both":                          # log-line context only (_skipf_both_sides); never a learner's input
+        _expo_tables()
+        for r in store_rows_strict("select ts, net from expo_pos where blocked='both_sides' and net is not null and ts>?", (since,)):
+            by["both"].append({"k": r["ts"], "d": float(r["net"]), "s": 0.0})
+        return by, lambda rs, v: [True for _ in rs]
     if rec == "open":
         _fa_slot_table()
         pl = {}
@@ -25885,12 +25893,11 @@ def _fal_load(rec, now):
 
 def _skipf_both_sides(now):
     """Context only for the skipfilter log line: {'both_n', 'both_net'} for the bets the no-both-sides paper rule would have
-    blocked and that have settled (net after fees). Never raises; unreadable = nothing to say. No decision reads it."""
+    blocked and that have settled (net after fees). Never raises; unreadable = nothing to say. No decision reads it; the read
+    itself lives in _fal_load (the one place the exposure tables may be read)."""
     try:
-        _expo_tables()
-        rows = store_rows_strict("select net from expo_pos where blocked='both_sides' and net is not null and ts>?",
-                                 (now - FAL["days"] * 86400,))
-        return {"both_n": len(rows), "both_net": round(sum(float(r["net"]) for r in rows), 2)}
+        rows = _fal_load("skipf_both", now)[0]["both"]
+        return {"both_n": len(rows), "both_net": round(sum(r["d"] for r in rows), 2)}
     except Exception:
         return {"both_n": 0, "both_net": 0.0}
 

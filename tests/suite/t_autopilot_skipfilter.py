@@ -175,6 +175,7 @@ ok("never both the Smart Buy dial and the skip-filter bar in one week", not ({"s
 # 8. turned-away bets with no result for 14 days are labelled void; recent ones wait; the open-bet learner ignores void
 reset()
 E.fetch_results = lambda ts: {}
+E.MARKET_INFO["T1"] = {"status": "finalized"}              # Kalshi reported the leg finished (but no clean yes/no result)
 old, recent = NOW - 20 * DAY, NOW - 5 * DAY
 for k, ts in (("old", old), ("recent", recent)):
     E.store_x("insert into fa_slots values(?,?,?,?,?,?,?,?,?,?)", (k, ts, "d", "skip", 15, 5.0, 9.0, '["combo","T1"]', None, None))
@@ -182,6 +183,18 @@ E.fa_slot_settle(NOW)
 st = {r["key"]: r["outcome"] for r in E.store_rows("select key, outcome from fa_slots", ())}
 ok("an unsettled turned-away bet older than 14 days is labelled void", st.get("old") == "void")
 ok("a recent unsettled one waits", st.get("recent") is None)
+# a failed lookup (nothing reported for the leg) must NOT void an old bet: it stays open
+E.MARKET_INFO.pop("T1", None); E.MARKET_INFO.pop("T2", None)
+for k in ("flaky", "partial"):
+    E.store_x("insert into fa_slots values(?,?,?,?,?,?,?,?,?,?)", (k, old, "d", "skip", 15, 5.0, 9.0, '["combo","T1","T2"]', None, None))
+E.MARKET_INFO["T1"] = {"status": "finalized"}              # only one of two legs known finished
+E.fa_slot_settle(NOW)
+st = {r["key"]: r["outcome"] for r in E.store_rows("select key, outcome from fa_slots", ())}
+ok("an old bet whose result lookup failed is left open, not voided", st.get("flaky") is None and st.get("partial") is None)
+E.MARKET_INFO["T2"] = {"status": "settled"}
+E.fa_slot_settle(NOW)
+st = {r["key"]: r["outcome"] for r in E.store_rows("select key, outcome from fa_slots", ())}
+ok("void once every leg is reported finished", st.get("flaky") == "void" and st.get("partial") == "void")
 E.store_x("insert into fa_slots values(?,?,?,?,?,?,?,?,?,?)", ("v", NOW - DAY, "d", "skip", 15, 5.0, 9.0, "[]", "void", 7.0))
 by, _ = E._fal_load("open", NOW)
 ok("a void row is not evidence for the open-bet limit", not by["open_slots"])
