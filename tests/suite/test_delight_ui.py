@@ -56,7 +56,6 @@ with sync_playwright() as pw:
     # ---- no-motion test mode
     ctx, pg = fresh_ctx(br, "?nomo=1")
     st = pg.evaluate("({c:document.documentElement.classList.contains('nomo'),m:matchMedia('(prefers-reduced-motion: reduce)').matches,a:getComputedStyle(document.querySelector('.trow')).animationName,t:getComputedStyle(document.querySelector('.trow')).transitionDuration})")
-    print("nomo:", st, pg.evaluate("window.__dlerr||null"), pg.evaluate("typeof Delight"))
     if not (st["c"] and st["m"] and st["a"] == "none" and st["t"] in ("0s", "0s, 0s")): bad(f"?nomo=1 should still every animation: {st}")
     ctx.close()
 

@@ -5,11 +5,11 @@
 main.enter,main.sw-l,main.sw-r{animation-duration:140ms!important}
 main.enter>*:nth-child(-n+6){animation-duration:130ms!important}
 .stag>*{animation-duration:140ms!important;animation-delay:calc(min(var(--i,0),4)*10ms)!important}
-/* spring-back on release: only when the finger is up, so the press itself stays instant */
+/* spring-back on release: only when the finger is up, so the press itself stays instant. Only the easing curve is set, never the property list or the time, so every screen keeps the transitions it already has */
 button:not(.prs):not(:active),.btn:not(.prs):not(:active),.chip:not(.prs):not(:active),.trow:not(.prs):not(:active),.pitem:not(.prs):not(:active),.kpi:not(.prs):not(:active),.moment:not(.prs):not(:active),.ss:not(.prs):not(:active){
- transition:transform .3s var(--spring,cubic-bezier(.34,1.56,.64,1)),background-color var(--dur-2,.22s),border-color var(--dur-2,.22s),opacity var(--dur-2,.22s),box-shadow var(--dur-2,.22s)}
+ transition-timing-function:var(--spring,cubic-bezier(.34,1.56,.64,1))}
 /* pull to refresh: the page springs back instead of snapping */
-main:not(.ptrd){transition:transform .32s var(--spring,cubic-bezier(.34,1.56,.64,1))}
+main:not(.ptrd){transition-timing-function:var(--spring,cubic-bezier(.34,1.56,.64,1))}
 /* a winning day: one soft glow on the hero card */
 .kpis.hero{position:relative}
 .kpis.hero.dlglow::after{content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;box-shadow:0 0 0 2px var(--good,#1fb26b),0 0 28px 4px var(--good,#1fb26b);opacity:0;animation:dlglow 1.6s ease-out 1 both;animation-delay:calc(var(--dlel,0ms)*-1)}

@@ -81,6 +81,6 @@ function heroCount(pre){if(!pre||!pre.length)return;const hid=document.hidden,re
   const f=el.dataset.f,pre2=el.dataset.pre||'',fin=el.textContent;
   if(!el.getAttribute('aria-label')&&el.parentElement&&!el.closest('[aria-label]'))el.setAttribute('aria-label',fin);   // the real figure, for a screen reader, from the first frame
   const t0=performance.now();const step=t=>{if(!el.isConnected)return;const k=Math.min(1,(t-t0)/COUNT_MS);el.textContent=k<1?pre2+fmtNum(countAt(v,k),f):fin;if(k<1)requestAnimationFrame(step);};requestAnimationFrame(step);});}
-try{if(typeof document!=='undefined'&&typeof S!=='undefined'&&typeof renderLive==='function')install();}catch(e){try{window.__dlerr=String(e&&e.stack||e);}catch(x){}}
+try{if(typeof document!=='undefined'&&typeof S!=='undefined'&&typeof renderLive==='function')install();}catch(e){}
 return {dayPlan,lessonPlan,countPlan,countAt,COUNT_MS,GAP_MS,SEEN_MAX};})();
 if(typeof module!=='undefined'&&module.exports)module.exports=Delight;
