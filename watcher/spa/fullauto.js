@@ -37,6 +37,7 @@ function faLessons(v,on,full){const L=v.lessons;if(!L)return '';
   ${recs?`<details class="m" style="font-size:12px"><summary>What each record says</summary><ul class="fab">${recs}</ul></details>`:''}
   ${L.cautious?`<div class="m" style="font-size:12px">The brake is cautious, so nothing loosens right now.</div>`:''}
   ${(L.holds||[]).length?`<div class="m" style="font-size:12px">Held after your undo: ${(L.holds).map(h=>esc(h.name)).join(', ')}.</div>`:''}
+  ${L.chal&&L.chal.line?`<div class="m fachal" style="font-size:12px">${esc(L.chal.line)}</div>`:''}
   ${L.timing&&L.timing.text?`<div class="m" style="font-size:12px">${esc(L.timing.text)}</div>`:''}
   ${faDrift(L.drift,full)}
   ${faScore(L.scorecard)}
