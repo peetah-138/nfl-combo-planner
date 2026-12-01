@@ -38,7 +38,10 @@ def combo(**kw):
 with sync_playwright() as pw:
     br = pw.chromium.launch(); pg = br.new_page(viewport={"width": 390, "height": 844})
     errs = []; pg.on("pageerror", lambda e: errs.append(str(e)))
-    pg.goto(B + "/app"); pg.wait_for_function("typeof S==='object'&&typeof lm==='function'&&typeof autoNote==='function'", timeout=60000)
+    # opened SETTLED: the boot loads are over and the page no longer refreshes itself, so the Live data this test sets in S
+    # is never replaced by a poll still on its way (that race left no card rows: "Cannot read properties of undefined")
+    __import__("upwait").open_app(pg, B, "live")
+    pg.wait_for_function("typeof lm==='function'&&typeof autoNote==='function'", timeout=60000)
     ev = pg.evaluate
 
     # 1) the one money rule: exact strings
@@ -111,7 +114,7 @@ with sync_playwright() as pw:
         pg.emulate_media(color_scheme=scheme)
         pg.evaluate("""()=>{S.view='live';S.filter='all';S.live={auto_sell:false,staked:5,cash_now:8.82,riding:true,chance_one:.3,best:41.2,singles:[],
           combos:[%s,%s]};renderLive();}""" % (json.dumps(combo(t="KXT-1")), json.dumps(combo(t="KXT-2", label="Suns + Rublev"))))
-        pg.wait_for_timeout(200)
+        pg.wait_for_function("document.querySelectorAll('#main .trow').length>=2", timeout=30000)   # the render is synchronous, but wait on it rather than a fixed 200 ms
         r = pg.evaluate("""()=>{const q=s=>[...document.querySelectorAll(s)];const h=e=>Math.round(e.getBoundingClientRect().height);
           const rows=q('#main .trow');const nums=rows[0].querySelector('.numwrap');const first=nums.children;const r4=first[3].getBoundingClientRect(),r1=first[0].getBoundingClientRect();
           return {notes:q('#main .anote').length,txt:(document.querySelector('#main').innerText.match(/off in Settings/g)||[]).length,

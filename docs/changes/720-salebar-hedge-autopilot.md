@@ -17,15 +17,29 @@ that were right, the bar goes down one small step (never below 0%, the start, wh
 - A sale under its league's bar is **skipped and logged** ("sale bar: this sale gets X% of what holding was expected to pay,
   under <league>'s Y% bar"). It is stricter only: the bar can stop a Smart Sell exit, never cause or enlarge one. Smart Sell
   decides exactly as before when the bar is at 0%.
-- Never blocked: a loss cut (`why == "cut loss"`), a league you froze, the Pi (it never trades), and any doubt (damaged or
+- Never blocked: protective or chosen exits (`SBAR_PROTECTIVE`: a loss cut, take profit, lock-in, and a planned cash-out;
+  the safe choice: only Smart Sell's own judgement calls, "smart" and "smart sell more", can be skipped), a league you froze,
+  the Pi (it never trades), and any doubt (damaged or
   unreadable bar file, a sale record with no chance, any error). Those fall back to Smart Sell's own decision, because
   stopping an exit on a bad file could trap money.
-- Loosening never happens while the full-auto brake is cautious, and uses the same evidence rule as the stepping:
-  `_sbar_gate` (the 70/30 split, bootstrap above 0, 20 sales per league; a copy of `ap_gate`'s body, because `ap_gate` needs
-  an `AP_REG` entry and the autopilot registry stays unchanged). Loosening also counts the bar's own skipped sales once they
-  have ended (`_sbar_declined_rows`), but only complete rows tagged `sale bar` with a finished outcome. Today's declined-sales
-  log has no such rows (the other builder's #750-#752 add them), so this part is inert until then.
-- Sales already counted as cut losses are left out of the evidence.
+- **The bar can come back down.** Every sale the bar skips is logged as a skipped sale with its margin ("sale bar
+  m=0.4512: ...") and lands in #769's `sell_decline` table under its own tag `sale_bar` (so its evidence is never mixed with
+  Smart Sell's other declines). When that bet ends, #769's settle step records what holding paid. The bar reads those back
+  (`_sbar_declined_rows`): only its own tag, finished (won or lost) and scored (rows with no `delta` are unscored and left out;
+  void rows too); a bet skipped again counts once, and a bet later sold anyway counts as the real sale. An unreadable table
+  means no step at all that run.
+- **Loosening** (one step down, at most one move a week per league, never while the full-auto brake is cautious) uses the same
+  evidence rule as the stepping: `_sbar_gate` (the 70/30 split, bootstrap above 0, 20 real sales per league; a copy of
+  `ap_gate`'s body, because `ap_gate` needs an `AP_REG` entry and the autopilot registry stays unchanged). The pool is the real
+  sales plus the bar's own scored skips; the band it must show gains in is the sales the bar now blocks.
+- **Put back a week later:** a step up is re-scored once a week has passed since it. If at least 3 sales it actually skipped
+  since then, in the band the step added, did net worse than selling, after fees, it goes back to the number before. A put-back
+  is not held up by the same-week rule below.
+- **One setting moves per league per week:** the sale bar and the live exit numbers (smart floor, lam, loss cut, the exit
+  estimates, take-profit minimum) never step in the same league in the same week. `sell_bar_tick` holds ("waits") if the
+  league's own, its sport's or the "all" exit group stepped live in the last 7 days; `knob_tune` drops its live step for a
+  group if the sale bar stepped in a league that group covers (`sbar_moved_week`). Pete's undo and the brake are not held up.
+- Sales the bar never blocks (the protective exits above) are left out of the evidence.
 - Controls (Settings, sale-bar card): undo (back to the start, held 14 days) and freeze per league. `sell_bar_view` says
   `live: true`.
 - Code: `salebar_blocks` (called in `auto_sell_now` for combos and in the singles pass, before the daily-cap check),
@@ -65,8 +79,16 @@ Tests: `t_salebar_hedge_live.py` (defaults on; blocking, clamping, cut loss, fro
 only in the direction of the evidence; flag off identical; honest rows, skipped counts, an honest loss stopping a raise the
 estimate would make, the $150 ceiling), `t_sellbar.py`, `t_selldecline.py`, `t_knobpr567.py` (updated for the new defaults).
 
-ROADMAP: remove "sale bar live" and "hedge cap raise judged on real results"; add "feed the sale bar's skipped sales into its
-loosening once the declined-sales log carries outcomes (#750-#752)".
+Also: `t_sellbar_loosen.py` (loosening steps the bar down on seeded skips; unscored, cautious, wrong-tag cases; put-back after a
+week and not before; same-week exclusion both ways; protective exits never blocked; the skip lands in `sell_decline`).
+
+Needs #769 (`sell_decline` table and settle): this branch merges `feat/sell-declined-settle`, so #769 lands first.
+
+Known limit: the sale bar check runs before the daily-cap and below-cost checks on the combo path, so a skipped sale might
+also have been skipped for those reasons; its score then says "selling would have won/lost" for a sale that would not have
+happened anyway. Tightening and loosening both read the same way, so this slows rather than breaks the loop.
+
+ROADMAP: remove "sale bar live" and "hedge cap raise judged on real results".
 
 At fold: CLAUDE.md hard rule 2 currently says the hedge-cap raise is watch-only (`HEDGE_RAISE_LIVE = False`) and the sale bar
 is record-only. Both flip to live, with Pete's opt-in relayed by the coordinator; fold that text the same way.
