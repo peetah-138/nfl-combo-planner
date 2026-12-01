@@ -52,6 +52,25 @@ def bucket_of(kick, bought_at, live=False):
     return "lt1h" if h < 1 else "1-6h" if h < 6 else "6-24h" if h < 24 else "24h+"
 
 
+# One league key for the report (a copy of the engine's canon_league, minus tickers: importing the engine would run it;
+# t_learner_evidence keeps the two equal for every code, short name, long name and soccer league). The panel's saved bets and
+# old timing rows carry the display tag ("NBA", "CBB"); newer rows carry the code ("nba", "ncaamb"). Both are one league.
+_CODES = ("nfl", "nba", "nhl", "ahl", "ncaaf", "ncaamb", "ncaawb", "euroleague", "ufc", "soccer", "tennis", "mix", "all", "other",
+          "epl", "laliga", "seriea", "bundesliga", "ligue1", "mls", "ligamx")
+_NAMES = {"cfb": "ncaaf", "college football": "ncaaf", "cbb": "ncaamb", "men's college basketball": "ncaamb",
+          "college": "ncaamb", "wcbb": "ncaawb", "women's college basketball": "ncaawb", "women's college": "ncaawb",
+          "euro": "euroleague", "atp tennis": "tennis", "mixed sports": "mix", "premier league": "epl", "la liga": "laliga",
+          "serie a": "seriea", "ligue 1": "ligue1", "liga mx": "ligamx", "mixed": "mix", "everything": "all"}
+
+
+def canon_league(x):
+    """The league code for a code in any case or a display tag; None for blank; unknown = lowercased as is."""
+    if x is None or not str(x).strip():
+        return None
+    low = str(x).strip().lower()
+    return low if low in _CODES else _NAMES.get(low, low)
+
+
 def _num(x):
     return float(x) if isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x) else None
 
@@ -61,7 +80,7 @@ def normalise(r):
     net = _num(r.get("pl_real"))
     if net is None:
         net = _num(r.get("pl"))
-    return {"mode": str(r.get("mode") or "").split("#")[0] or "?", "league": r.get("league") or "other",
+    return {"mode": str(r.get("mode") or "").split("#")[0] or "?", "league": canon_league(r.get("league")) or "other",
             "bucket": bucket_of(r.get("kick"), r.get("bought_at"), bool(r.get("live"))), "stake": _num(r.get("stake")),
             "net": net if r.get("result") in ("won", "lost") else None, "clv": _num(r.get("clv")),
             "day": r.get("day"), "auto": r.get("auto")}

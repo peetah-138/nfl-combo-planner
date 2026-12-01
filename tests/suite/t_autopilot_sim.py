@@ -151,7 +151,7 @@ def seed_evidence(rng, scen, d):
 
 # the loosening runs start with every autopilot setting TIGHTENED (so there is room to loosen back), a brake that has been quiet for
 # 40 days, and extra settled evidence in every table the autopilot judges, built so each setting's next step has a real, positive edge.
-LOOSEN_VALS = {**{f"bar:{lg}": 1.0 for lg in LGS}, **{f"sbev:{lg}": 2 for lg in LGS}, "game_share": 0.20, "open_slots": 10,
+LOOSEN_VALS = {**{f"bar:{lg}": 1.0 for lg in LGS}, **{f"sbev:{lg}": 2 for lg in LGS}, **{f"skipfilter:{lg}": 2 for lg in LGS}, "game_share": 0.20, "open_slots": 10,
                "share:@single": 0.65, "share:@combo": 0.30, "stake_mult": 0.80, "cap_use": 0.65}
 
 
@@ -173,6 +173,12 @@ def seed_loosen(rng, d):
                       "values(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                       (f"sx{d}_{lg}_{j}", t0 + 2400 + j * 30, pday(t0), lg, lg, "single", "live", "cand", "stake", .5, .55, evv, 10.0, 5.0,
                        evv, round(5.0 if won else -5.0, 2), .01, t0 + 2400, f"gx{d}{lg}{j}"))
+    for lg in LGS:                                        # (skipfilter) skipped slots between level 1's and level 2's bars that would have made money
+        for j in range(6):
+            E.store_x("insert or replace into sb_paper(bet, ts, day, league, sport, kind, source, grade, role, price, fair, ev, pays, stake, plain, outcome, clv, at, game) "
+                      "values(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                      (f"sk{d}_{lg}_{j}", t0 + 2600 + j * 30, pday(t0), lg, lg, "single", "live", "cand", "skip", .5, .55, -0.15, 10.0, 5.0,
+                       round(rng.uniform(1.0, 3.0), 2), 0.0, .01, t0 + 2600, f"gk{d}{lg}{j}"))
     for j in range(4):
         won = rng.random() < .85
         E.store_x("insert or replace into expo_pos(pos, ts, day, league, kind, cost, bank, games, alloc, seed, blocked, net, settled, batch, own) "
@@ -268,7 +274,7 @@ class Book:
 
 # ------------------------------------------------------------------------------------------------ autopilot bookkeeping
 RECS = {"open_slots": "open", "stake_mult": "stake", "cap_use": "capuse", "game_share": "game"}
-START = {"bar": 0.0, "sbev": 0, "game": 0.30, "open": MAXOPEN, "share": 1.0, "stake": 1.0, "capuse": 1.0}
+START = {"bar": 0.0, "sbev": 0, "game": 0.30, "open": MAXOPEN, "share": 1.0, "stake": 1.0, "capuse": 1.0, "skipfilter": 0}
 
 
 def rec_of(key):
