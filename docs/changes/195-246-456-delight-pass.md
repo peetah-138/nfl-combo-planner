@@ -8,7 +8,7 @@ Display only. No money number, price, decision, setting or request changes; noth
 - **New autopilot lesson.** "Full auto learned something: <lesson> <its own dollar note>" (+N more), tap goes to Settings. First sight on a phone is silent (it remembers the list, `cw_fa_seen`, 12 kept). It only shows when the lessons card is drawn, that is on Results and Settings; Live does not load it.
 - **Hero count-up (#195).** The four Live hero figures count up from 0 in 420 ms once per page load, only on the first fresh paint: never on a refresh, a cached copy, a `data-still` figure, while hidden or in reduced motion. The final text is in the DOM and the aria-label from the first frame.
 - **Tab switches under 150 ms.** View transition old 70 ms, new 120 ms, `main.enter`/slides 140 ms, staggered children 130-140 ms. Skeletons already exist and are unchanged.
-- **Press and release.** Tappables spring back on release (`--spring`), only when the finger is up so the press stays instant. Pull-to-refresh snaps back with a spring.
+- **Press and release.** Tappables spring back on release (`--spring`), only when the finger is up so the press stays instant. (Pull-to-refresh is left as it was: the page has no transition to spring, and an overshoot curve on it let the Results page slide sideways past the screen edge, which test_fa_badge_ui caught.)
 - **#213.** A page that just reloaded for an update (`cw_vrl` under 8 s old) fades in over 350 ms.
 - **#456.** The working button already locks its width (`fbPend`); the page test now checks it.
 - **No-motion test mode.** `?nomo=1` (or `cw_nomo=1`) makes `matchMedia` report reduced motion and kills every animation and transition in css. Playwright `reduced_motion='reduce'` works too.
