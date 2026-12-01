@@ -774,7 +774,7 @@ if __name__ == "__main__":
     loose_recs = {e["rec"] for r in lrun for e in r.w.events if e["looser"]}
     for rec in E.AP_REG:
         if rec == "timing":
-            continue                                       # skip-only (step 8): it tightens a window and never loosens by itself; Undo/Reset is the way back (t_autopilot_timing_skip)
+            continue                                       # the sim never exercises timing's loosening: it can turn back on by itself (shared gate + paper evidence from skipped windows) but that needs the skip/paper-evidence setup covered in t_autopilot_timing_skip, which these scenarios don't build
         ok(f"the autopilot loosened its {rec} setting", rec in loose_recs,
            {r.label: [(e["rec"], e["day"], e["looser"]) for e in r.w.events] for r in lrun})
     ok("a loosening happened early enough for the 12-day controls to prove something",
