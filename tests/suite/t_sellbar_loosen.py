@@ -137,6 +137,18 @@ setbar(0.6, prev=0.5, step_days=8)
 E.sell_bar_tick(now)
 ok("3d only 2 skips: no verdict, the step stays", abs(E._sbar_state()["v"]["nba"] - 0.6) < 1e-9)
 
+# 3d2. too few settled skips: wait, never fall through to a tighten that overwrites `prev` (the step stays re-scoreable)
+reset()
+for i in range(60):
+    sale(now - (60 - i) * 0.5 * DAY, tk("c", i), 0.30 if i % 2 == 0 else 0.60, i % 2 == 0)   # evidence that would tighten from 0.6
+for i in range(2):
+    skip(now - (6 - i) * DAY, tk("s", i), 0.55, False, 3.0)
+setbar(0.6, prev=0.5, step_days=8)
+lines = E.sell_bar_tick(now)
+st = E._sbar_state()
+ok("3d2 fewer than 3 skips: no step this run, prev kept", lines == [] and abs(st["v"]["nba"] - 0.6) < 1e-9
+   and abs(st["prev"]["nba"] - 0.5) < 1e-9 and "waits" in st["last"]["nba"]["say"], (lines, st))
+
 # 3e. skips from BEFORE the step (older bar) or outside [prev, cur) are not counted against it
 reset()
 real_sales("r")
@@ -152,6 +164,15 @@ for i in range(5):
     skip(now - 3 * DAY, tk("s", i), 0.55, False, 3.0)
 sale(now - 2 * DAY, tk("s", 0), 0.60, False)
 ok("4 a skipped bet later sold is not double counted", len(E._sbar_declined_rows(now)) == 4)
+
+# 4b. only a Smart Sell call that sold the bet takes it out of the skip pool; a protective sale does not
+reset()
+for i in range(5):
+    skip(now - 3 * DAY, tk("s", i), 0.55, False, 3.0)
+sale(now - 2 * DAY, tk("s", 0), 0.60, False, why="cut loss")
+sale(now - 2 * DAY, tk("s", 1), 0.60, False, why="smart")
+ok("4b a protective sale keeps the skip; a smart sale drops it", len(E._sbar_declined_rows(now)) == 4
+   and tk("s", 0) in {r.get("t") or tk("s", 0) for r in E._sbar_declined_rows(now)})
 
 # 5. SAME-WEEK EXCLUSION: an exit number stepped live in this league this week -> the bar waits, in either order
 reset()
@@ -221,3 +242,17 @@ E.sell_declined_flush()
 got = E.store_rows("select tag, real, why from sell_decline")
 ok("7 the logged skip lands in sell_decline tagged sale_bar", len(got) == 1 and got[0]["tag"] == "sale_bar" and got[0]["real"] == 1
    and "m=" in got[0]["why"], got)
+
+# 8. the gate is per bet AND reason: a "held" row first must not hide the sale bar's skip, and repeats still count once
+reset()
+E.SELLDEC["seen"].clear()
+E.SELLDEC["buf"].clear()
+E.sell_declined_note({"ticker": T, "kind": "win", "side": "yes", "offer": 3.0, "pays": 10, "cost": 5.0, "chance": 0.6,
+                      "why": "held: no sell rule fired"})
+E.log_decision(dict(base, why=why, result="skipped"))
+E.log_decision(dict(base, why=why, result="skipped"))                    # identical repeat: logged and noted once
+E.sell_declined_note(dict(base, why=why, result="skipped"))               # and the 300 s gate holds it too
+E.sell_declined_flush()
+got = E.store_rows("select tag from sell_decline order by tag")
+ok("8 no_rule row then a sale-bar skip: both rows exist, the repeat is counted once",
+   [g["tag"] for g in got] == ["no_rule", "sale_bar"], got)

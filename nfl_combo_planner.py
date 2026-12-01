@@ -28056,7 +28056,7 @@ def sell_declined_flush():
 
 def sell_declined_note(rec):
     """Record-only: one offer Smart Sell declined (a skip where an offer existed), with a reason tag
-    (`sell_decline_tag`) so a pause is never counted as a real "no". The same bet at most once per SELLDEC["gap"]
+    (`sell_decline_tag`) so a pause is never counted as a real "no". The same bet and reason at most once per SELLDEC["gap"]
     seconds (checked under the same lock as the waiting list, #752), written in batches at most every
     SELLDEC["flush_gap"] seconds (`sell_declined_flush`); at most SELLDEC["cap"] rows kept in the file, older than
     SELLDEC["days"] days dropped. Any failure is swallowed: this can never slow or stop a sale (no network, short lock,
@@ -28075,11 +28075,12 @@ def sell_declined_note(rec):
                "why": str(rec.get("why") or rec.get("stop") or rec.get("note") or "held")[:120],
                "mins_left": mins, "lead": lead}
         with SELLDEC["lock"]:
-            if now - SELLDEC["seen"].get(t, 0) < SELLDEC["gap"]:
+            sk = (t, tag)                 # per bet AND reason: a "held" row must never hide the sale bar's skip a moment later
+            if now - SELLDEC["seen"].get(sk, 0) < SELLDEC["gap"]:
                 return
             if len(SELLDEC["seen"]) > 2000:
                 SELLDEC["seen"].clear()
-            SELLDEC["seen"][t] = now
+            SELLDEC["seen"][sk] = now
             SELLDEC["buf"].append(row)
             del SELLDEC["buf"][:-SELLDEC["buf_max"]]
             due = now - SELLDEC["flushed"] >= SELLDEC["flush_gap"]
@@ -31882,12 +31883,14 @@ def _sbar_declined_rows(now):
     with d = what selling would have got (after fees) - what holding paid (a NEGATIVE d means skipping was right). Read from
     #769's `sell_decline` table: only rows tagged SBAR_TAG, finished (won or lost) and SCORED (held_payout and delta not
     null; an unscored row is left out, never guessed), with the margin the bar judged it on (the "m=" in its why). A bet
-    that was later sold anyway counts as that real sale, not twice; a bet skipped again counts once (its first skip).
+    that was later sold anyway by a Smart Sell call counts as that real sale, not twice (a protective sale, a loss cut, take profit,
+    lock-in or plan, doesn't drop it); a bet skipped again counts once (its first skip).
     Unlike a missing table, an unreadable one RAISES, so the caller takes no step this time. Never guesses."""
     if not STORE.get("db") or not _decl_table():
         raise RuntimeError("sell_decline table unavailable")
     cut = now - SBAR["days"] * 86400
-    sold = {r["ticker"] for r in store_rows_strict("select distinct ticker from sell_log where result='sold' and ts > ?", (cut,))}
+    sold = {r["ticker"] for r in store_rows_strict("select distinct ticker from sell_log where result='sold' and "
+                                                 "coalesce(why,'') not in ('cut loss','take profit','lock in','plan') and ts > ?", (cut,))}
     out, seen = [], set()
     for r in store_rows_strict("select ts, ticker, side, kind, offer, cost, pays, frac, chance, why, outcome, held_payout, delta "
                                "from sell_decline where tag=? and outcome in ('won','lost') and ts > ? order by ts", (SBAR_TAG, cut)):
@@ -32023,11 +32026,14 @@ def sell_bar_tick(now=None):
                 new, why = None, ""
                 prev = st["prev"].get(lg)
                 dl = [r for r in declined if r["lg"] == lg]
+                wait_skips = False
                 if isinstance(prev, (int, float)) and cur > prev:     # a tighter step is re-scored: a net loss puts it back
                     skipped = [r for r in dl if r["k"] > last_at and prev <= r["m"] < cur]   # what the bar really skipped since the step
                     net = sum(-r["d"] for r in skipped)               # + = skipping beat selling
                     if len(skipped) >= KNOB_HOLD_MIN and net < -KNOB_EPS:
                         new, why = prev, f"put back: the {len(skipped)} sales it skipped did {net:+.2f} against selling"
+                    elif len(skipped) < KNOB_HOLD_MIN:
+                        wait_skips = True                             # too few settled skips to judge: no tighten this run, `prev` kept
                 if new is None and _sbar_knob_week(lg, now):          # one setting moves per league per week (a put-back is exempt)
                     note["say"] = "waits: an exit number stepped in this league this week"
                     st["last"][lg] = note
@@ -32038,6 +32044,10 @@ def sell_bar_tick(now=None):
                     ok, ev, lb = _sbar_gate(pool, cur, b, last_at, lg)
                     if ok and len(rs) >= SBAR["min_n"]:                   # the 20-sale rule counts real sales
                         new, why = b, "the sales it lets back through beat holding, after fees"
+                if new is None and wait_skips:                           # a tighter step still waiting on its re-score: don't stack another
+                    note["say"] = "waits: the last tighter step has too few settled skips to re-score"
+                    st["last"][lg] = note
+                    continue
                 if new is None:                                          # tighten: the next step that changes a sale
                     b = cur
                     for _ in range(int(round((SBAR["hi"] - SBAR["lo"]) / grid))):
