@@ -25616,6 +25616,7 @@ def _full_auto_pass(paused=False, may_trade=True, now=None, log=print):
         return None
     day = _panel_day(real.get("at"))
     ids = fa_timing_skip(st, items, ids, own, now, log, day)   # (#145 step 8) skip-only: drop chosen bets in a proven-losing buy window
+    ids = fa_clv_veto(st, items, ids, own, now, log, day)   # (CLV veto) skip-only: drop chosen bets in a buy window that lost to the closing line
     sw = timing_skip_windows(st)
     if sw and skipped:                                    # a bet in a skipped window is not an open-slot skip (it was never going to be bought)
         skipped = [c for c in skipped if timing_bucket(c.get("kick"), now, bool(c.get("live")))[0] not in sw]
@@ -26100,6 +26101,127 @@ def fa_timing_skip(st, items, ids, own, now, log=print, day=None):
             log(f"full auto buy timing ALERT: the timing filter has turned away {sh['share']:.0%} of the last "
                 f"{FAL_TIMING['share_days']} days' buys ({sh['skipped']} of {sh['skipped'] + sh['bought']}), over the "
                 f"{FAL_TIMING['share_alert']:.0%} line. Check Settings > Full auto, or Undo / Reset buy timing if it looks wrong.")
+    return keep
+
+
+# ---- (CLV veto) VETO ONLY. Full auto may skip a chosen buy when real full-auto bets bought in that same hours-before-start window
+# lost against the closing line (closing-line value, timing_log.clv_buy) AND lost net dollars after fees, on evidence the shared
+# autopilot bar accepts (older 70% picks, newest 30% must agree, bootstrap low end above 0). It only ever REMOVES chosen bets
+# (never adds one, never changes a stake, frees no cap or slot), so it can only reduce buying. FAIL CLOSED: any missing, unreadable
+# or thin data means no veto (today's behaviour). ON by default (state key clv_veto; only an explicit False turns it off); Freeze
+# ("clv") and the switch both mean "no veto". "live" is never vetoed. Skipped bets are written down like timing skips, so a veto is
+# not a delay: the bet is not bought later that day.
+CLV_VETO = {"min_n": 40, "min_days": 42, "days": 120, "max_vetoed": 2, "every": 3600, "bad_rows": 3, "bad_share": 0.05}
+CLV_RUN = {"at": 0.0, "key": None, "val": set(), "noted": set()}
+
+
+def clv_veto_on(st):
+    """The veto counts while full auto and Autopilot are on, the switch is not explicitly False and 'clv' is not frozen."""
+    try:
+        if not fal_on(st) or st.get("clv_veto") is False:
+            return False
+        return not _ap_frozen(st.get("lessons") or {}, "clv")
+    except Exception:
+        return False
+
+
+def _clv_rows(now):
+    """{bucket: [(when, clv_buy, net dollars after fees, stake)]} from full auto's real settled bets. RAISES when unreadable."""
+    _timing_table()
+    first = store_rows_strict("select min(ts) t from timing_log where mode='real' and auto=1")
+    t0 = first[0]["t"] if first else None
+    if not t0 or (now - float(t0)) / 86400 < CLV_VETO["min_days"]:
+        return {}
+    rows = store_rows_strict("select ts, bucket, stake, clv_buy, pl, pl_real from timing_log where mode='real' and auto=1 "
+                             "and result in ('won','lost') and clv_buy is not null and ts >= ?", (now - CLV_VETO["days"] * 86400,))
+    by, bad = defaultdict(list), 0
+    for r in rows:
+        b = _timing_norm(r["bucket"])
+        if b is None:
+            continue
+        try:
+            net = r["pl_real"] if r["pl_real"] is not None else r["pl"]
+            ts, c, net, stake = float(r["ts"]), float(r["clv_buy"]), float(net), float(r["stake"] or 0)
+            if not all(math.isfinite(v) for v in (ts, c, net, stake)):
+                raise ValueError("unreadable")
+        except (TypeError, ValueError, KeyError):
+            bad += 1
+            continue
+        by[b].append((ts, c, net, stake))
+    if bad > max(CLV_VETO["bad_rows"], len(rows) * CLV_VETO["bad_share"]):
+        raise ValueError(f"too many unreadable CLV rows ({bad} of {len(rows)})")
+    return {b: sorted(v) for b, v in by.items()}
+
+
+def clv_veto_windows(st, now=None):
+    """The buy windows the CLV veto is skipping right now (a set; empty when off, thin, unreadable or on any error)."""
+    try:
+        if not clv_veto_on(st) or not STORE.get("db"):
+            return set()
+        now = time.time() if now is None else now
+        if now - CLV_RUN["at"] < CLV_VETO["every"] and CLV_RUN["key"] == id(STORE.get("db")):
+            return set(CLV_RUN["val"])
+        out = []
+        for b, v in _clv_rows(now).items():
+            if len(v) < CLV_VETO["min_n"]:
+                continue
+            cut = min(int(len(v) * 0.7), len(v) - 1)
+            old, new = v[:cut], v[cut:]
+            if not old or not new or sum(x[1] for x in old) / len(old) >= 0 or sum(x[1] for x in new) / len(new) >= 0:
+                continue                                   # the closing line must have beaten our buys on BOTH the older and the newest slice
+            ds = [(k, -net, s_) for k, _, net, s_ in v]    # what skipping the window would have gained
+            ev = knob_evidence(ds, 0, 0)
+            lb = _guard_bootstrap(ds, 0, f"clv:{b}")
+            if ev["ok"] and lb > 0:
+                out.append((sum(x[2] for x in v), b))
+        out = {b for _, b in sorted(out)[:CLV_VETO["max_vetoed"]]}
+        CLV_RUN.update(at=now, key=id(STORE.get("db")), val=set(out))
+        return out
+    except Exception as err:
+        console_note(f"clv veto: no veto ({type(err).__name__})")
+        return set()
+
+
+def fa_clv_veto(st, items, ids, own, now, log=print, day=None):
+    """Drop chosen bets in a window the closing line has been beating. Remove-only; a dropped bet is written down for the panel day
+    so it is not bought later. Fails closed: no evidence, or any trouble reading it, leaves `ids` exactly as given."""
+    try:
+        skip = clv_veto_windows(st, now)
+    except Exception:
+        return ids
+    if not skip:
+        return ids
+    day = day or _panel_day(now)
+    byid = {c["id"]: c for c in items}
+    keep, dropped = [], []
+    for i in ids:
+        c = byid.get(i) or {}
+        b, _ = timing_bucket(c.get("kick"), now, bool(c.get("live")))
+        if b not in skip:
+            keep.append(i)
+            continue
+        stake = float(own.get(i) or c.get("stake") or 0)
+        try:
+            timing_skip_record(c, b, stake, day, now)
+        except Exception as e:                            # can't write it down: leave it exactly as it was (no veto, today's behaviour)
+            log("full auto CLV veto: no veto this pass:", type(e).__name__)
+            return ids
+        dropped.append((i, b))
+    for i, b in dropped:
+        own.pop(i, None)
+        log(f"full auto skipped a buy {FAL_TIMING_WINDOWS[b]}: the closing price has beaten full auto's buys in that window, and "
+            "they lost money after fees. It stays skipped for the rest of the day.")
+        if b not in CLV_RUN["noted"]:
+            CLV_RUN["noted"].add(b)
+            try:
+                def note(s, b=b):
+                    L = s.setdefault("lessons", {})
+                    L.setdefault("log", []).append({"at": round(now), "kind": "clv", "key": f"clv:{b}",
+                        "text": f"CLV veto: skipping buys {FAL_TIMING_WINDOWS[b]} (they lost to the closing price and lost money after fees)"})
+                    del L["log"][:-FAL["log"]]
+                _fa_update(note)
+            except Exception:
+                pass
     return keep
 
 
@@ -27416,7 +27538,7 @@ def ap_freeze(key, on):
     """Freeze or unfreeze one setting (a key like "bar:nba", or a whole record: "bar", "sbev", "game"). A frozen setting
     takes no automatic step or revert. Works with Autopilot off. (ok, message)."""
     try:
-        if key not in AP_REG and not (ap_knob_name(key) and key.count(":") <= 1):   # #145: "knobs" or "knob:<name>" too
+        if key not in AP_REG and key != "clv" and not (ap_knob_name(key) and key.count(":") <= 1):   # #145: "knobs" or "knob:<name>" too
             _fal_split(key)
     except Exception:
         return False, "That isn't one of autopilot's settings."
@@ -27438,7 +27560,7 @@ def ap_freeze(key, on):
     except Exception as err:
         console_note("autopilot: " + repr(err))          # the detail stays in the server log, not on the card
         return False, "Couldn't save that just now. Please try again."
-    name = FAL_NAMES.get(key) or ap_knob_name(key) or _fal_name(key)
+    name = "The CLV veto" if key == "clv" else FAL_NAMES.get(key) or ap_knob_name(key) or _fal_name(key)
     return True, f"{name} is {'paused: autopilot leaves it alone' if on else 'resumed: autopilot can change it again'}."
 
 
