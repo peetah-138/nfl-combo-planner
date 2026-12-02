@@ -953,6 +953,8 @@ class ActBusy(Exception):
 
 
 RES_TTL_S = 25   # how long a Results copy is fresh (the webapp's RES_TTL)
+RES_FAIL_PAUSE_S = 30   # (#791) after a failed Results rebuild, none starts for this long
+RES_STALE_FAIL_S = 6 * 3600   # (#791) while Kalshi cannot be read, the last good copy is served, labelled, for up to this long
 RES_WARM_S = 12  # the background loop rebuilds once a copy is this old, so a visit almost never meets a copy past RES_TTL_S
 
 
@@ -3852,6 +3854,11 @@ def webapp_main():
 
     RES = {"v": None, "at": 0.0, "money": -1.0, "gen": 0, "bgen": -1, "busy": False, "asked": 0.0, "err": None, "done": threading.Condition()}
     RES_TTL, RES_WAIT, RES_FIRST_WAIT, RES_STALE_MAX = RES_TTL_S, 8, 16, 900   # fresh 25 s; a rebuild is waited on 8 s (16 s the first time); a copy is never served past 15 min
+    RES_FAIL_PAUSE = RES_FAIL_PAUSE_S   # (#791) each rebuild is four Kalshi reads, so one that failed is not retried by every look (the 429s)
+    RES_STALE_FAIL_MAX = RES_STALE_FAIL_S   # (#791) while Kalshi cannot be read, the last good copy is still better than nothing: served, labelled, for up to 6 h
+
+    class ResultsReadFailed(Exception):
+        """(#791) Kalshi's account could not be read, so a Results answer built now would be empty. Never cached over a good copy."""
 
     def res_invalidate():
         """Something Results shows may have changed without the money stamp moving (a tap, a settings save): the next look rebuilds."""
@@ -3882,9 +3889,10 @@ def webapp_main():
                     if c["gen"] == gen:
                         break
             except Exception as err:
-                log("results rebuild:", type(err).__name__, err)
+                log("results rebuild:", type(err).__name__, err)   # the detail stays in the log; the screen only ever gets fixed wording (#791, #794)
                 with c["done"]:
-                    c["err"] = f"{type(err).__name__}: {err}"
+                    c["err"] = "account" if isinstance(err, ResultsReadFailed) else "build"
+                    c["failat"] = time.time()   # (#791) a failed read is not retried by every look: see RES_FAIL_PAUSE
             finally:
                 with c["done"]:
                     c["busy"] = False
@@ -3898,26 +3906,38 @@ def webapp_main():
         tap makes the copy stale at once: the rebuild is waited on for RES_WAIT seconds, then the older copy is served marked
         `stale` (the page asks again). It never raises while any copy exists."""
         c = RES
-        m = money_check()
+        try:
+            m = money_check()
+        except Exception:
+            m = None   # (#791) can't tell whether money moved: every comparison below then says "possibly moved"
         now = time.time()
         c["asked"] = now
         v = c["v"]
-        same = v is not None and c["money"] == m and c["bgen"] == c["gen"]
+        same = v is not None and m is not None and c["money"] == m and c["bgen"] == c["gen"] and not c["err"]
         if same and now - c["at"] < RES_TTL:
             return v
-        res_build()
+        if not (c["err"] and now - c.get("failat", 0) < RES_FAIL_PAUSE):
+            res_build()
+        # (#791) the last rebuild failed (Kalshi unreadable): the money stamp cannot be trusted to say nothing moved (the watcher
+        # reads the same account), so such a copy is always flagged `moved`, and an unreadable-account copy is kept longer
+        stale_max = RES_STALE_FAIL_MAX if c["err"] == "account" else RES_STALE_MAX
         if same and now - c["at"] < RES_STALE_MAX:
             return dict(v, stale=True, age=int(now - c["at"]))   # nothing moved, just a little old: show it now, the rebuild lands next look
+        if v is not None and c["err"] and now - c["at"] < stale_max:
+            return dict(v, stale=True, age=int(now - c["at"]), moved=True, failed=c["err"] == "account")
         end = now + (RES_WAIT if v is not None else RES_FIRST_WAIT)
         with c["done"]:
-            while time.time() < end and c["busy"] and not (c["v"] is not None and c["money"] == m and c["bgen"] == c["gen"]):
+            while time.time() < end and c["busy"] and not (c["v"] is not None and c["money"] == m and c["bgen"] == c["gen"] and not c["err"]):
                 c["done"].wait(0.25)
             v2 = c["v"]
-            if v2 is not None and c["money"] == m and c["bgen"] == c["gen"]:
+            if v2 is not None and c["money"] == m and c["bgen"] == c["gen"] and not c["err"]:
                 return v2
-            if v2 is not None and time.time() - c["at"] < RES_STALE_MAX:
-                return dict(v2, stale=True, age=int(time.time() - c["at"]), moved=c["money"] != m)   # moved: a sale/fill/settlement since this copy, so its money is out of date and the page says so at once
-        return {"error": "Results are still being worked out. Try again in a moment." + (f" ({c['err']})" if c["err"] else ""), "building": True}
+            if v2 is not None and time.time() - c["at"] < (RES_STALE_FAIL_MAX if c["err"] == "account" else RES_STALE_MAX):
+                return dict(v2, stale=True, age=int(time.time() - c["at"]), moved=c["money"] != m or m is None or bool(c["err"]),
+                            failed=c["err"] == "account")   # moved: a sale/fill/settlement since this copy, so its money is out of date and the page says so at once
+        if c["err"] == "account":
+            return {"error": "Couldn't reach your Kalshi account just now, and there is no recent copy to show. Try again in a moment.", "building": True}
+        return {"error": "Results are still being worked out. Try again in a moment.", "building": True}
 
     def res_warm_loop():
         """Keep the copy ready while someone has looked at Results lately (and build it once at start)."""
@@ -3926,7 +3946,7 @@ def webapp_main():
         while True:
             time.sleep(5)
             try:
-                if res_warm_due(time.time(), RES, ACT.waiting):
+                if res_warm_due(time.time(), RES, ACT.waiting) and not (RES["err"] and time.time() - RES.get("failat", 0) < RES_FAIL_PAUSE):
                     res_build()
             except Exception as err:
                 print("results warm:", type(err).__name__, err, flush=True)
@@ -3935,6 +3955,8 @@ def webapp_main():
         edge = bt = model = None
         with alock:
             bets, balance, note = A.fetch_account(max_age=30, every_league=True)
+            if bets is None and note:                   # (#791) a failed read (not "no key set up"): keep the last good copy, never build an empty one
+                raise ResultsReadFailed(note)
             bets = bets or []
             done = [a for a in bets if a["status"] in ("won", "lost", "cashed")]
             back = lambda a: a["back"] if a["status"] == "cashed" else a["pays"] if a["status"] == "won" else 0.0

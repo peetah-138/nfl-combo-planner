@@ -222,16 +222,17 @@ function staleNote(){try{const old=document.getElementById('stalenote');const m=
  const gaveUp=!!(rr&&(S.resTries||0)>=4);   // the quiet retries ran out: stop promising, offer a tap
  const acted=!!(rr&&(S.actAt||0)>(S.resAt||0)-(S.res.age||0)*1000);   // a tap landed after this copy was made: it is out of date for a reason
  const moved=!!(rr&&S.res.moved);   // the server says money moved since this copy: its balance and profit are out of date
- const show=on&&(!rr||age>=STALE_OLD_S||acted||gaveUp||moved);
+ const failed=!!(rr&&S.res.failed);   // (#791) Kalshi could not be read: this is the last good copy, and its money may have moved
+ const show=on&&(!rr||age>=STALE_OLD_S||acted||gaveUp||moved||failed);
  if(!show){if(old)old.remove();const was=S.staleShown===S.view;S.staleShown=null;if(was){if(!matchMedia('(prefers-reduced-motion: reduce)').matches){const g=document.createElement('div');g.id='stalenote';g.className='m stalenote out';g.setAttribute('aria-hidden','true');g.innerHTML='<div><div>&nbsp;</div></div>';g.addEventListener('animationend',()=>g.remove());m.insertBefore(g,m.firstChild);setTimeout(()=>g.remove(),600);}}return;}
- const said=gaveUp?'Couldn\u2019t refresh just now \u2014 tap to try again.':moved?'Money moved since this copy was made, so the balance and profit here may be out of date. A fresh answer is on its way.':rs?'Showing results from '+(rs<90?rs+(rs===1?' second':' seconds'):Math.max(1,Math.floor(rs/60))+(rs<120?' minute':' minutes'))+' ago. A fresh answer is on its way.':'Showing the last update. It could not refresh just now, and it will try again.';
+ const said=gaveUp?'Couldn\u2019t refresh just now \u2014 tap to try again.'+(failed?' Your balance and profit may have changed since.':''):failed?'Couldn\u2019t reach Kalshi just now. Showing results from '+(rs<90?rs+(rs===1?' second':' seconds'):rs<5400?Math.max(1,Math.floor(rs/60))+(rs<120?' minute':' minutes'):Math.floor(rs/3600)+(rs<7200?' hour':' hours'))+' ago; your balance and profit may have changed since. It will try again.':moved?'Money moved since this copy was made, so the balance and profit here may be out of date. A fresh answer is on its way.':rs?'Showing results from '+(rs<90?rs+(rs===1?' second':' seconds'):Math.max(1,Math.floor(rs/60))+(rs<120?' minute':' minutes'))+' ago. A fresh answer is on its way.':'Showing the last update. It could not refresh just now, and it will try again.';
  if(old&&!old.classList.contains('out')&&old.parentNode===m&&m.firstChild===old&&old.dataset.view===S.view&&old.dataset.said===said)return;   // (#795) already there and unchanged: a second call in the same redraw must not replay its entrance or drop its place
  if(old)old.remove();
  const d=document.createElement('div');d.id='stalenote';d.dataset.view=S.view;d.dataset.said=said;d.className='m stalenote'+(S.staleShown===S.view?' still':'');
  if(S.staleShown!==S.view)d.setAttribute('role','status');   // announced once when it first appears, not on every redraw
  S.staleShown=S.view;   // which screen the note is on: another screen's first note is announced, and a fade-out never lands on a different screen
  const inner=document.createElement('div'),t=document.createElement('div');inner.appendChild(t);d.appendChild(inner);
- if(gaveUp){t.textContent='Couldn\u2019t refresh just now \u2014 tap to try again.';d.classList.add('tap');d.tabIndex=0;d.setAttribute('role','button');
+ if(gaveUp){t.textContent=said;d.classList.add('tap');d.tabIndex=0;d.setAttribute('role','button');
   const go2=()=>{S.resTries=0;t.textContent='Trying again\u2026';load('results').catch(()=>{});};d.onclick=go2;d.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();go2();}};}
  else t.textContent=said;
  m.insertBefore(d,m.firstChild);}catch(e){}}S.nums=S.nums||{};S.sigs=S.sigs||{};S.entered=true;   // the first real paint of the page staggers in too
