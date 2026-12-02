@@ -154,7 +154,6 @@ ok("H3 a backfilled sale leaves done empty (the sell-more record needs done, so 
 
 # ---- J. record only: live inputs identical, window, give-up limit, flag, edge cases
 E.store_x("delete from sell_log")
-E.store_x("create table if not exists bets(combo text, cost real, pays real, legs text, first_seen real, settled real, status text)")
 E.store_x("delete from bets")
 
 
@@ -169,14 +168,21 @@ def snap():
         sell_f = E.more_settled(NOW)
     except Exception as err:
         sell_f = [type(err).__name__]
-    return json.dumps([E._sbar_rows(NOW), E._knob_items(), sell_f, E.sell_scorecard(None, NOW)], sort_keys=True, default=str)
+    return json.dumps([E._sbar_rows(NOW), E._knob_items(), sell_f, E.sell_scorecard(None, NOW), E.flex_fb_events("all", 0, 0.5, 1.5)], sort_keys=True, default=str)
 
 
 sale2(NOW - 70 * DAY, "KXNBAGAME-26OCT01AAABBB-AAA", outcome="won", held=5.0, done=NOW - 69 * DAY)      # live-completed, old
 sale2(NOW - 80 * DAY, "OLD1")                                                                          # unfilled, past the window
 sale2(NOW - 81 * DAY, "OLD2", kind="combo")
 sale2(NOW - 10 * DAY, "NEW1")                                                                          # inside the live window
-E.store_x("insert into bets values('OLD2', 4.0, 10.0, '[\"KXNBAGAME-26OCT01CCCDDD-CCC\"]', ?, ?, 'cashed')", (NOW - 82 * DAY, NOW - 80 * DAY))
+E.store_x("insert into bets(combo, cost, pays, legs, first_seen, settled, status) values('OLD2', 4.0, 10.0, '[\"KXNBAGAME-26OCT01CCCDDD-CCC\"]', ?, ?, 'cashed')",
+          (NOW - 82 * DAY, NOW - 50 * DAY))   # settled inside the stepper's 60-day window
+E.store_x("insert into bets(combo, cost, pays, legs, first_seen, settled, status) values('KXNBAGAME-26OCT01AAABBB-AAA', 4.0, 10.0, '[\"KXNBAGAME-26OCT01AAABBB-AAA\"]', ?, ?, 'cashed')",
+          (NOW - 71 * DAY, NOW - 50 * DAY))
+E.flex_shadow_table()
+E.store_x("delete from flex_shadow")
+E.store_x("insert into flex_shadow(ts, ticker, try, auto, cutting, offer, first_offer, accept) values(?,?,?,?,?,?,?,?)",
+          (NOW - 80 * DAY - 600, "OLD1", 1, 1, 0, 2.7, 3.0, 0))
 E.SELL_LOG = os.path.join(tempfile.mkdtemp(), "sl.jsonl")
 with open(E.SELL_LOG, "w") as f:
     f.write(json.dumps({"more": True, "at": NOW - 80 * DAY, "ticker": "OLD1", "net": 1.0, "result": "sold"}) + "\n")
@@ -186,6 +192,7 @@ n = E.sale_backfill(NOW)
 ok("J1 a sale inside the live follower's 60 days is left for the live path", rows("select outcome, bf_at from sell_log where ticker='NEW1'")[0] == {"outcome": None, "bf_at": None})
 ok("J2 the old unfilled sales are filled, done stays empty", n == 2 and all(r["outcome"] == "won" and r["done"] is None for r in rows("select * from sell_log where ticker in ('OLD1','OLD2')")))
 ok("J3 sale bar, knob stepper, sell-more record and scorecard are identical before and after a backfill", before == snap())
+ok("J3a the knob stepper reads a real cashed bet (live-completed) and not the backfilled one", [c["id"] for c in E._knob_items() if c.get("sold")] == ["KXNBAGAME-26OCT01AAABBB-AAA"])
 ok("J3b the live-completed sale is still in the evidence", len(E._sbar_rows(NOW)) == 1)
 
 # give-up limit: a market that never resolves is asked 5 times, then left; a 429 is not a look
