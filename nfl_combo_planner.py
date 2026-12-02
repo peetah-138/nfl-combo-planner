@@ -26589,7 +26589,7 @@ def _fal_plan(st, now):
     actions, status, nochange = [], {}, []
     cautious = ap_brake_cautious(st)
     real, real_err = None, None
-    clv_rows, clv_state = None, {"state": "unreadable", "text": "Closing-line value: not shown, the data couldn't be read."}
+    clv_rows, clv_state = None, {"state": "unreadable", "text": "Price check: not shown, the data couldn't be read."}
     try:                                                     # closing-line value: an extra evidence line, and an early signal for tightening only
         clv_rows = fal_clv_rows(now)
         clv_state = fal_clv_summary(clv_rows, L, now)
@@ -26644,7 +26644,7 @@ def _fal_plan(st, now):
             if rec in FAL_RISKY:
                 rkey = _fal_key(rec)
                 if _ap_frozen(L, rkey):
-                    s["note"] = "frozen by you"
+                    s["note"] = "paused by you"
                     continue
                 if real is None and real_err is None:
                     try:
@@ -26847,11 +26847,11 @@ def _fal_apply(s, plan, now):
             elif rec == "share":
                 why = (f"on {ev['band']} past practice bets {'the bets above this share lost' if a['dir'] == 'tighter' else 'the bets it would let back in made'} "
                        f"money: this would have made ${ev['gain']:.2f} more after fees"
-                       + ("." if a["dir"] == "tighter" else ", and its closing-line value is not negative."))
+                       + ("." if a["dir"] == "tighter" else ", and the price has not been moving against these buys."))
             else:
                 why = f"on {ev['band']} past bets this would have made ${ev['gain']:.2f} more after fees."
             if ev.get("via") == "clv":
-                why += " Kalshi's price has also been moving against these buys after full auto bought (closing-line value is clearly negative)."
+                why += " Kalshi's price has also been moving against these buys after full auto bought (the price check is clearly negative)."
             say("step", key, f"{_fal_change(key, a['dir'], a['to'])}: {why}", ev={"band": ev["band"], "gain": ev["gain"], "hold_n": ev["hold_n"],
                                                           "hold": ev["hold"], "lb": a["lb"], "from": a["from"], "to": a["to"],
                                                           "borrow": bool(a.get("borrow"))})
@@ -27275,7 +27275,7 @@ def ap_freeze(key, on):
         console_note("autopilot: " + repr(err))          # the detail stays in the server log, not on the card
         return False, "Couldn't save that just now. Please try again."
     name = FAL_NAMES.get(key) or ap_knob_name(key) or _fal_name(key)
-    return True, f"{name} is {'frozen: autopilot leaves it alone' if on else 'unfrozen'}."
+    return True, f"{name} is {'paused: autopilot leaves it alone' if on else 'resumed: autopilot can change it again'}."
 
 
 # ---------------------------------------------------------------- Autopilot: drift since start and "Back to start" (#145, plan section 5)
@@ -27565,7 +27565,7 @@ def ap_reset(key, now=None):
         if L is None:
             L = s["lessons"] = {}
         if L.get("frozen") is not None and not isinstance(L.get("frozen"), dict):
-            raise _ApRefuse("Autopilot's frozen list couldn't be read, so nothing was changed.")   # never guess what Pete froze
+            raise _ApRefuse("Autopilot's paused list couldn't be read, so nothing was changed.")   # never guess what Pete froze
         for k in ("vals", "since", "last", "holds", "src", "frozen"):
             if not isinstance(L.get(k), dict):
                 L[k] = {}
@@ -27693,7 +27693,7 @@ def _ap_reset_say(out, whole):
     for it, why in wait:
         parts.append(f"{it['name']} stays at {it['cur_text']}. {why}")
     if frozen:
-        parts.append("Left alone because you froze them: " + ", ".join(x["name"] for x in frozen) + ".")
+        parts.append("Left alone because you paused them: " + ", ".join(x["name"] for x in frozen) + ".")
     if out.get("nohold"):
         parts.append("The 2-week hold and log line for the exit numbers couldn't be saved just now.")
     return bool(done), " ".join(parts) or "Nothing was changed."
@@ -27870,9 +27870,9 @@ def fal_clv_summary(rows, L, now):
             lines.append(f"{_fal_name(key)}: price move after we buy was {sum(after) / len(after) * 100:+.1f}% on {len(after)} buys "
                          f"since the last change, {sum(before) / len(before) * 100:+.1f}% on {len(before)} before it.")
     if not leagues:
-        return {"state": "collecting", "text": "Closing-line value: collecting data (it needs "
+        return {"state": "collecting", "text": "Price check: still collecting data (it needs "
                 f"{FAL_CLV['min_n']} full-auto buys in a league).", "leagues": [], "lines": lines}
-    text = "Closing-line value (does Kalshi's price move our way after full auto buys?): " + "; ".join(
+    text = "Price check (after full auto buys, does Kalshi's price move our way before the game starts?): " + "; ".join(
         f"{league_label(x['league'])} {x['mean'] * 100:+.1f}% on {x['n']} buys" + (", clearly against us" if x["negative"] else "")
         for x in leagues[:FAL_CLV["shown"]]) + ". It only ever counts toward tightening a setting, never loosening."
     return {"state": "ok", "text": text, "leagues": leagues[:FAL_CLV["shown"]], "lines": lines}
@@ -28234,7 +28234,7 @@ def fal_view(st):
         kfz = bool(fz.get("knobs")) or any(k.startswith("knob:") and v for k, v in fz.items())
         recs.append({"rec": "knobs", "name": "Smart sell's sell settings", "n": None, "min": None,
                      "state": "paused" if (st.get("fa_lessons") is False or fz.get("knobs")) else "on",
-                     "note": ("frozen one by one" if kfz and not fz.get("knobs") else "") or
+                     "note": ("paused one by one" if kfz and not fz.get("knobs") else "") or
                              "changes come from its own weekly check; here you can see them and take them back"})
         frozen = sorted(k for k, v in (L.get("frozen") or {}).items() if v) if isinstance(L.get("frozen"), dict) else []
         holds = []

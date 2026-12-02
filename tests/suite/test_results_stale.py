@@ -114,6 +114,15 @@ with sync_playwright() as pw:
         pg.wait_for_function("!!document.querySelector('#stalenote')", timeout=10000)
     except Exception:
         bad("a young copy marked moved (money changed since) showed no note")
+    else:
+        if "money moved" not in pg.inner_text("#stalenote").lower(): bad("the stale note on a copy where money moved should say that money moved: " + pg.inner_text("#stalenote"))
+    # (#795) the other tabs redraw directly too (a poll, a tap): their note must survive that, not only Results'
+    for fn, view in (("renderGames", "games"), ("renderBuild", "build"), ("renderSettings", "settings"), ("renderLive", "live")):
+        pg.evaluate(f"S.view='{view}';S.stale={{{view}:Date.now()}};S.staleShown=null;{fn}()")
+        if not pg.evaluate("!!document.querySelector('#main #stalenote')"): bad(f"a direct {fn}() redraw dropped the stale note")
+        pg.evaluate(f"{fn}()")
+        if pg.evaluate("document.querySelectorAll('#stalenote').length") != 1: bad(f"{fn}() twice left more than one stale note")
+    pg.evaluate("S.view='results'")
     # 1d. leaving Results while its note shows, with Live ALREADY stale (its own note): Live gets no note-sized placeholder
     # and its first note is announced (role=status)
     pg.evaluate("window.__load=load;load=v=>v==='live'?Promise.resolve():window.__load(v)")   # Live's own read is held back so its stale mark stays (as after a failed read)
