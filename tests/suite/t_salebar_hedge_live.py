@@ -229,3 +229,22 @@ ok("11d at the $150 ceiling there is nothing to raise", E.knob_cap_step(rows30, 
 # the honest view is on the Results payload and never raises
 E.STORE["db"] = None
 ok("12 no history file: the honest view fails closed", E.hedge_honest_view()["blocks_raise"] is True)
+
+# ---- #796: a hedge-cap raise is re-checked against the controls at SAVE time (the start-of-run flag only decides to judge)
+stp = {"knob": "hedge_cap", "from": 100.0, "to": 110.0, "status": "stepped"}
+wld = dict(stp, status="would step")
+okctl = {"paused": False, "frozen": set(), "holds": {}, "why": ""}
+d0 = {"brake": {}, "settings": {}}
+blk = lambda cr, ctl=okctl, caut=False, bad=False, d=d0: E._knob_cap_put_blocked(cr, ctl, caut, bad, d, now)
+ok("13 all clear: a stepped raise is saved", blk(stp) is False)
+ok("13b no raise: nothing to block", blk(None) is False)
+ok("13c brake went cautious mid-run: the raise is not saved", blk(stp, caut=True) is True)
+ok("13d Autopilot switched off mid-run: not saved", blk(stp, ctl=dict(okctl, paused=True)) is True)
+ok("13e the cap setting paused mid-run: not saved", blk(stp, ctl=dict(okctl, frozen={"knob:hedge_cap"})) is True)
+ok("13f all smart sell numbers paused mid-run: not saved", blk(stp, ctl=dict(okctl, frozen={"knobs"})) is True)
+ok("13g another setting paused: the raise is still saved", blk(stp, ctl=dict(okctl, frozen={"knob:smart_floor"})) is False)
+ok("13h unreadable controls fail closed", blk(stp, bad=True) is True)
+ok("13i a league brake that tripped mid-run: not saved",
+   blk(stp, d={"brake": {"nba": {"at": now, "until": now + 86400, "why": "x"}}, "settings": {}}) is True)
+ok("13j a shadow 'would step' note is never blocked (changes nothing live)", blk(wld, caut=True) is False)
+ok("13k a garbled control record fails closed", blk(stp, ctl=None) is True)
