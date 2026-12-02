@@ -7,7 +7,7 @@ const $=s=>document.querySelector(s);
    Motion.flip(els,change,o)  FLIP: measure, run change() (it does the real DOM work, always), then slide each element from its old spot
                    by transform only. Without motion it just runs change().
    Motion.count(el,to,o)  text is set to the TRUE value at once (textContent and data-v never lag); a visual-only count from o.from (a real
-                   previous value; never from 0 on first sight) is drawn by css for at most 600 ms. Returns true if it played.
+                   previous value; never from 0 on first sight) is drawn by css for at most 600 ms. Returns true if it played. Never counts text containing '$' (money is shown true from the first frame).
    Motion.pop(el)  a one-shot scale pop (.mpop) that clears itself. Motion.D / Motion.EASE hold the css tokens' values for JS.
    html.mhide is the ONE shared "hidden tab" class (the older m4hide / m6hide / m7hide are kept in step so nothing breaks). ---- */
 const Motion=(()=>{
@@ -37,6 +37,7 @@ const Motion=(()=>{
   return true;}
  function count(el,to,o){o=o||{};if(!el)return false;const fmt=o.fmt||(v=>String(Math.round(v))),from=o.from;
   el.textContent=fmt(to);try{el.dataset.v=String(to);}catch(e){}
+  try{if(String(fmt(to)).indexOf('$')>=0)return false;}catch(e){return false;}   // owner rule: a dollar amount is never counted, its exact text is there from the first frame
   if(typeof from!=='number'||typeof to!=='number'||!isFinite(from)||!isFinite(to)||from===to||!ok(o))return false;
   const ms=clamp(+o.ms||D.countMax,60,D.countMax);let done=false;
   const end=()=>{if(done)return;done=true;try{el.classList.remove('mcnt');el.removeAttribute('data-mc');el.style.removeProperty('--mcc');}catch(e){}};

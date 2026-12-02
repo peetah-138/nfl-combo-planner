@@ -5,7 +5,9 @@
    and a hidden tab).
    What it adds:
    - A Results loading skeleton shaped like the real page (profit tile, four tiles, chart, history rows), so nothing jumps on arrival.
-   - The Results KPI tiles count up from zero on the first paint of a visit (500 ms at most, Motion.count). The tile's text is
+   - The Results KPI tiles that are NOT dollar amounts (return %, won, cashed) count up from zero on the first paint of a visit
+     (500 ms at most, Motion.count). Dollar tiles (profit / loss, best result) never count: they show their exact value at once.
+     The tile's text is
      already the TRUE value from the first frame (a screen reader, a test and a copy of the text all see it); only the drawn digits
      count, and only when the page was empty or had just arrived. A refresh, a filter tap or a stale redraw never counts.
    - The little win-chance line on each Games card, and the value line in a combo sheet, draw in left to right (a clip reveal) the
@@ -19,8 +21,9 @@ const MS_COUNT=500,MS_DRAW=700,MS_FADE=120,DRAW_GAP=8000;
 function kpiParse(t){const m=/^([+−-]?\$?)(\d{1,3}(?:,\d{3})+|\d+)(?:\.(\d+))?(%?)$/.exec(String(t==null?'':t).trim());if(!m)return null;
  const num=parseFloat(m[2].replace(/,/g,'')+(m[3]?'.'+m[3]:''));if(!isFinite(num))return null;return {pre:m[1],num,dec:m[3]?m[3].length:0,suf:m[4]};}
 function kpiFmt(p,v){const x=Math.max(0,+v||0);return p.pre+x.toLocaleString('en-US',{minimumFractionDigits:p.dec,maximumFractionDigits:p.dec})+p.suf;}
-/* A count-up is planned only for a tile worth counting: a real number above zero. A zero, an em dash or a non-number stays still. */
-function countPlan(text){const p=kpiParse(text);if(!p||!(p.num>0))return null;return {p,to:p.num,from:0,ms:MS_COUNT};}
+/* A count-up is planned only for a tile worth counting: a real number above zero. A zero, an em dash or a non-number stays still.
+   NEVER a dollar amount: money is shown at once, true, at first paint (owner rule: never delay money info). */
+function countPlan(text){if(String(text==null?'':text).indexOf('$')>=0)return null;const p=kpiParse(text);if(!p||!(p.num>0))return null;return {p,to:p.num,from:0,ms:MS_COUNT};}
 /* A line draws in only when the page was empty or had just arrived, and only when motion is allowed. */
 function drawGate(c){c=c||{};if(c.reduce||c.hidden)return false;return !!(c.first||c.hadSkel);}
 /* The value line in a sheet draws when no chart was seen in the last 8 s (a refresh repaints it every few seconds). */
