@@ -38,6 +38,7 @@ W.load_engine = load
 threading.Thread(target=W.webapp_main, daemon=True).start(); time.sleep(3)
 B = "http://127.0.0.1:" + os.environ.get("CW_WEBAPP_PORT", "8766")
 from playwright.sync_api import sync_playwright
+import pwcalm  # noqa: F401  (page tests default to animations OFF)
 problems = []
 with sync_playwright() as pw:
     br = pw.chromium.launch(); pg = br.new_page(viewport={"width": 390, "height": 844}, device_scale_factor=2)

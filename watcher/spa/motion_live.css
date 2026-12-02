@@ -1,0 +1,32 @@
+/* Motion round 3, package 3 (Live, sell, full auto). Only transform and opacity animate. Nothing here delays a price, a result or a tap:
+   the sell button's states show at once (the colour and words are press.css's), the motion is a short settle on top. Reduced motion and
+   <html data-motion=off> are handled by the one block in motion_base.css (the end state shows); html.mhide pauses the one loop below. */
+
+/* ---- sell button morph: press (instant, press.css) -> working (spinner, a small settle) -> done (check pops in) / refused (a short shake) ---- */
+#sssell.fb-pend,#sellgo.fb-pend,.sacts .btn.yes.fb-pend{animation:mlsettle var(--dur-1) var(--out) both}
+#sssell.fb-ok,#sellgo.fb-ok,.sacts .btn.yes.fb-ok{animation:mlok var(--dur-3) var(--spring) both}
+#sssell.fb-ok i,#sellgo.fb-ok i,.sacts .btn.yes.fb-ok i{animation:mlchk var(--dur-2) var(--spring) both}
+#sssell.fb-bad,#sellgo.fb-bad,.sacts .btn.yes.fb-bad{animation:mlno var(--dur-3) var(--out) both}
+#sssell.fb-chk,#sellgo.fb-chk,.sacts .btn.yes.fb-chk{animation:mlsettle var(--dur-2) var(--out) both}
+#sssell.arm{animation:mlarm var(--dur-2) var(--spring) both}   /* "Tap again to sell": one nudge, so the second tap is noticed */
+@keyframes mlsettle{0%{transform:scale(.97)}100%{transform:none}}
+@keyframes mlok{0%{transform:scale(.95)}55%{transform:scale(1.04)}100%{transform:none}}
+@keyframes mlchk{0%{transform:scale(.3);opacity:0}100%{transform:none;opacity:1}}
+@keyframes mlno{0%,100%{transform:none}20%{transform:translateX(-4px)}45%{transform:translateX(3px)}70%{transform:translateX(-2px)}}
+@keyframes mlarm{0%{transform:scale(1.03)}100%{transform:none}}
+
+/* ---- value-change flash: a see-through wash over a live price that really moved (a gain a touch warmer, a drop shorter and calmer) ---- */
+.mlf{position:relative}
+.mlf::after{content:"";position:absolute;inset:-2px -5px;border-radius:7px;background:var(--mlc,transparent);opacity:0;pointer-events:none}
+.mlf-up{--mlc:var(--yesbg)}.mlf-dn{--mlc:var(--nobg)}
+.mlf-up::after{animation:mlwash 900ms var(--ease) both}
+.mlf-dn::after{animation:mlwash 520ms var(--ease) both;--mlk:.7}
+@keyframes mlwash{0%{opacity:0}16%{opacity:var(--mlk,1)}100%{opacity:0}}
+
+/* ---- the alive dot on the Live hero: a calm breathing dot while the feed is fresh and the tab is visible; a still grey dot otherwise ---- */
+.malive{position:absolute;top:12px;right:12px;width:8px;height:8px;border-radius:50%;background:var(--mute);pointer-events:none}
+html.mlfresh .malive{background:var(--yes);animation:malive 2.4s ease-in-out infinite}
+@keyframes malive{0%,100%{opacity:1}50%{opacity:.35}}
+
+/* reduced motion: the shared block in motion_base.css already ends every animation; this keeps the flash wash and the dot still here too */
+@media (prefers-reduced-motion:reduce){.mlf::after,.malive{animation:none!important}}

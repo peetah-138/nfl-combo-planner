@@ -33,6 +33,7 @@ function lessonPlan(seen,log,notes,week){const L=(Array.isArray(log)?log:[]).fil
  return {seed:keep,fresh,text:(cp=>cp.length>260?cp.slice(0,259).join('').trimEnd()+'…':full)(Array.from(full))};}
 /* should this hero figure count up now? once per key per page load, only on a fresh paint, never for a still figure */
 function countPlan(o){o=o||{};if(!COUNT_KEYS.test(String(o.key||'')))return false;
+ if(String(o.text==null?'':o.text).indexOf('$')>=0)return false;   // owner rule: a dollar amount never counts up; its exact text stays from the first frame
  if(o.counted||o.hadPrev||o.still||o.reduce||o.hidden||!o.fresh)return false;
  return Number.isFinite(+o.v)&&Math.abs(+o.v)>=0.01;}
 const ease=k=>1-Math.pow(1-k,3);
@@ -81,7 +82,7 @@ function lessonCheck(v){const L=v&&v.lessons;if(!L||L.err||!Array.isArray(L.log)
 function heroBefore(root){const out=[];(root||document).querySelectorAll('[data-num]').forEach(el=>{const k=el.dataset.num;if(COUNT_KEYS.test(k))out.push({el,k,had:S.nums&&S.nums[k]!=null});});return out;}
 function heroCount(pre){if(!pre||!pre.length)return;const hid=document.hidden,red=reduceNow(),fresh=!!(S.liveNet&&S.view==='live');
  pre.forEach(x=>{const el=x.el,v=parseFloat(el.dataset.v);
-  if(!countPlan({key:x.k,counted:D.counted[x.k],hadPrev:x.had,still:!!el.dataset.still,reduce:red,hidden:hid,fresh,v}))return;
+  if(!countPlan({key:x.k,counted:D.counted[x.k],hadPrev:x.had,still:!!el.dataset.still,reduce:red,hidden:hid,fresh,v,text:el.textContent}))return;
   D.counted[x.k]=1;if(el.classList.contains('fl-up')||el.classList.contains('fl-down'))return;
   const f=el.dataset.f,pre2=el.dataset.pre||'',fin=el.textContent;
   if(!el.getAttribute('aria-label')&&el.parentElement&&!el.closest('[aria-label]'))el.setAttribute('aria-label',fin);   // the real figure, for a screen reader, from the first frame

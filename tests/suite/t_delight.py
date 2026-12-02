@@ -19,6 +19,7 @@ o.les=[D.lessonPlan(null,['a','b'],['na','nb'],{}),D.lessonPlan(['a','b'],['a','
 o.seedcap=D.lessonPlan(null,Array.from({length:20},(_, i)=>'t'+i),[],{}).seed.length;
 const c=x=>D.countPlan(Object.assign({key:'h:kalshi',v:12.5,fresh:true},x));
 o.cnt=[c({}),c({key:'h:worth'}),c({key:'h:n'}),c({key:'o:t1'}),c({counted:true}),c({hadPrev:true}),c({still:true}),c({reduce:true}),c({hidden:true}),c({fresh:false}),c({v:0}),c({v:'x'}),c({v:-4})];
+o.money=[c({text:'$12.50'}),c({text:'\u2248 $1,234.00'}),c({text:'\u2212$3.00'}),c({text:'45%'}),c({text:''})];
 o.at=[D.countAt(100,0),D.countAt(100,1),D.countAt(100,2),D.countAt(100,-1),D.countAt(100,.5)];
 o.k=[D.COUNT_MS,D.GAP_MS,D.SEEN_MAX];
 console.log(JSON.stringify(o));
@@ -41,6 +42,8 @@ ok("lesson: several new ones say how many more", l[3]["text"] == "Full auto lear
 ok("lesson: empty or junk logs are safe", l[4]["text"] == "" and l[5]["text"] == "" and l[7]["text"] == "Full auto learned something: c", l[4:])
 ok("lesson: text is capped at 260 and the seen list at 12", len(l[6]["text"]) == 260 and l[6]["text"].endswith("…") and not l[2]["text"].endswith("…") and o.get("seedcap") == 12, (len(l[6]["text"]), o.get("seedcap")))
 ok("count-up: only the four hero figures, once, fresh, not still, with something to show", o.get("cnt") == [True, True, False, False, False, False, False, False, False, False, False, False, True], o.get("cnt"))
+ok("count-up: any text with a dollar sign never counts (money is true from the first frame); non-money text still can", o.get("money") == [False, False, False, True, True], o.get("money"))
+ok("count-up: heroCount hands the figure's own text to countPlan", "text:el.textContent" in open(JS).read())
 ok("count-up curve: starts at 0, ends at the real value, clamps", o.get("at") == [0, 100, 100, 0, 87.5], o.get("at"))
 ok("constants", o.get("k") == [420, 90000, 12], o.get("k"))
 src = open(JS).read()

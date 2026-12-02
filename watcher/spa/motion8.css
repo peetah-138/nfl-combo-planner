@@ -1,0 +1,20 @@
+/* Motion round 3, package 1 (shell and chrome). Transform and opacity only, on the --dur-* tokens; the data-motion=off kill switch and the
+   reduced-motion block at the end stop all of it. Nothing here hides content for longer than a frame or two or blocks a tap. */
+
+/* ---- tab change: the new screen slides in 8 px from the side its tab lives on (JS gives go() the direction) ---- */
+main.sw-l{animation:m8l var(--dur-2) var(--out) backwards}
+main.sw-r{animation:m8r var(--dur-2) var(--out) backwards}
+@keyframes m8l{from{opacity:.5;transform:translateX(8px)}to{opacity:1;transform:none}}
+@keyframes m8r{from{opacity:.5;transform:translateX(-8px)}to{opacity:1;transform:none}}
+
+/* ---- toast: a quicker, calmer exit; the one it replaces lifts away; a tappable one can be dragged ---- */
+.toast:not(.on){transition:transform var(--dur-2) var(--in),opacity var(--dur-1) var(--in)!important}
+.toast.m8ghost{pointer-events:none;transition:none!important;animation:m8gout var(--dur-2) var(--in) both}
+@keyframes m8gout{from{opacity:1;transform:translateX(-50%)}to{opacity:0;transform:translateX(-50%) translateY(-34px) scale(.96)}}
+.toast.tap{touch-action:none}
+.toast.m8drag.on{transition:none!important}
+
+/* ---- bottom sheet: the dimmed backdrop follows the pull without a lag ---- */
+.modal.m8drag{transition:none!important}
+
+@media (prefers-reduced-motion:reduce){main.sw-l,main.sw-r,.toast.m8ghost{animation:none!important}.toast,.modal{transition:none!important}}

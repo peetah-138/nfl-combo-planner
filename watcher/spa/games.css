@@ -66,8 +66,7 @@
 .btchips .chip.on{background:var(--panel2);color:var(--ink);border:2px solid var(--ink);padding:0 17px}
 .btchips .chip.on .n{color:var(--sub)}
 .gsk-h{margin:24px 0 10px}.gsk-h i{display:block;height:14px;width:34%;border-radius:7px;background:var(--panel2)}
-.gsk i,.gsk-h i{background:linear-gradient(90deg,var(--panel2),var(--hover),var(--panel2));background-size:200% 100%;animation:sk 1.2s infinite}
-@media (prefers-reduced-motion:reduce){.gsk i,.gsk-h i{animation:none}}
+.gsk i,.gsk-h i{background:var(--panel2)}   /* sweep: transform, motion_base.css */
 .gc:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
 /* Games polish (package B, display only): clear hierarchy, aligned numbers, calm loading, no card taller than it needs to be. */
 .gc .gh .gsp{display:inline-flex;align-items:center;gap:8px;min-width:0}

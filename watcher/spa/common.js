@@ -1,5 +1,58 @@
 const TOK="__CWTOK__",LOCAL=__CWLOCAL__,PAGE_VER="__CWVER__";
 const $=s=>document.querySelector(s);
+/* ---- Motion (round 3 helpers; display only). One gate, one hidden-tab class, three tiny helpers. Nothing here reads or changes a price,
+   stake, payout, balance, P/L, confirmation, cap, error or Pause / Full-auto state, and nothing waits on an animation to enable a tap.
+   Motion.ok(o)    false when the phone asks for reduced motion, when <html data-motion="off"> (the kill switch: tests, "?motion=off",
+                   localStorage cw_motion=off), when the page is hidden, or (o.live) when the feed is stale (o.stale). Use it before ANY motion.
+   Motion.flip(els,change,o)  FLIP: measure, run change() (it does the real DOM work, always), then slide each element from its old spot
+                   by transform only. Without motion it just runs change().
+   Motion.count(el,to,o)  text is set to the TRUE value at once (textContent and data-v never lag); a visual-only count from o.from (a real
+                   previous value; never from 0 on first sight) is drawn by css for at most 600 ms. Returns true if it played. Never counts text containing '$' (money is shown true from the first frame).
+   Motion.pop(el)  a one-shot scale pop (.mpop) that clears itself. Motion.D / Motion.EASE hold the css tokens' values for JS.
+   html.mhide is the ONE shared "hidden tab" class (the older m4hide / m6hide / m7hide are kept in step so nothing breaks). ---- */
+const Motion=(()=>{
+ const D={d1:120,d2:200,d3:320,c1:600,c2:1000,c3:1400,stag:30,countMax:600},EASE={ease:'cubic-bezier(.2,.8,.2,1)',out:'cubic-bezier(.22,.8,.24,1)',in:'cubic-bezier(.4,0,1,1)',spring:'cubic-bezier(.2,.9,.25,1.12)'};
+ const root=()=>document.documentElement;
+ const off=()=>{try{return root().dataset.motion==='off';}catch(e){return false;}};
+ const REDUCE=/prefers-reduced-motion\s*:\s*reduce/;
+ // data-motion="off" also makes matchMedia say "reduced", so every module that asks the phone itself (there are many) stills too
+ try{const mm=window.matchMedia&&window.matchMedia.bind(window);if(mm&&!window.__mmOff){window.__mmOff=1;
+  window.matchMedia=q=>{const r=mm(q);if(off()&&REDUCE.test(String(q)))return {matches:true,media:String(q),onchange:null,addEventListener(){},removeEventListener(){},addListener(){},removeListener(){},dispatchEvent(){return false;}};return r;};}}catch(e){}
+ try{if(/[?&]motion=off\b/.test(location.search)||localStorage.getItem('cw_motion')==='off')root().dataset.motion='off';}catch(e){}
+ const reduced=()=>{try{return off()||matchMedia('(prefers-reduced-motion: reduce)').matches;}catch(e){return false;}};
+ const hidden=()=>{try{return !!document.hidden;}catch(e){return false;}};
+ const ok=o=>{if(reduced()||hidden())return false;if(o&&o.live&&o.stale)return false;return true;};
+ const setHid=()=>{try{const c=root().classList,h=hidden();['mhide','m4hide','m6hide','m7hide'].forEach(k=>c.toggle(k,h));}catch(e){}};
+ try{setHid();document.addEventListener('visibilitychange',setHid);}catch(e){}
+ const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+ /* one count frame, pure so it can be tested: t is 0..1 of the run; returns the number to draw (ease-out cubic) */
+ const countAt=(from,to,t)=>{t=clamp(+t||0,0,1);return from+(to-from)*(1-Math.pow(1-t,3));};
+ function flip(els,change,o){o=o||{};const list=Array.from(typeof els==='string'?document.querySelectorAll(els):(els||[])).filter(Boolean);
+  if(!ok(o)||!list.length||!list[0].animate){if(typeof change==='function')change();return false;}
+  const before=new Map();list.forEach(e=>{try{before.set(e,e.getBoundingClientRect());}catch(x){}});
+  if(typeof change==='function')change();
+  list.forEach(e=>{try{const a=before.get(e);if(!a||!e.isConnected)return;const b=e.getBoundingClientRect(),dx=a.left-b.left,dy=a.top-b.top;
+   if(Math.abs(dx)<1&&Math.abs(dy)<1)return;
+   e.animate([{transform:'translate('+dx+'px,'+dy+'px)'},{transform:'none'}],{duration:o.ms||D.d3,easing:EASE.out,fill:'backwards'});}catch(x){}});
+  return true;}
+ function count(el,to,o){o=o||{};if(!el)return false;const fmt=o.fmt||(v=>String(Math.round(v))),from=o.from;
+  el.textContent=fmt(to);try{el.dataset.v=String(to);}catch(e){}
+  try{if(String(fmt(to)).indexOf('$')>=0)return false;}catch(e){return false;}   // owner rule: a dollar amount is never counted, its exact text is there from the first frame
+  if(typeof from!=='number'||typeof to!=='number'||!isFinite(from)||!isFinite(to)||from===to||!ok(o))return false;
+  const ms=clamp(+o.ms||D.countMax,60,D.countMax);let done=false;
+  const end=()=>{if(done)return;done=true;try{el.classList.remove('mcnt');el.removeAttribute('data-mc');el.style.removeProperty('--mcc');}catch(e){}};
+  try{el.style.setProperty('--mcc',getComputedStyle(el).color);el.dataset.mc=fmt(from);el.classList.add('mcnt');}catch(e){end();return false;}
+  const t0=performance.now();
+  const step=now=>{if(done)return;if(hidden()||!el.isConnected){end();return;}const t=(now-t0)/ms;
+   if(t>=1){end();return;}try{el.dataset.mc=fmt(countAt(from,to,t));}catch(e){end();return;}requestAnimationFrame(step);};
+  requestAnimationFrame(step);setTimeout(end,ms+120);   // the fallback also covers a tab that never ticks a frame
+  return true;}
+ function pop(el){if(!el||!ok())return false;let tm=0;const clear=()=>{clearTimeout(tm);try{el.classList.remove('mpop');}catch(e){}};
+  el.classList.remove('mpop');void el.offsetWidth;el.classList.add('mpop');
+  el.addEventListener('animationend',function f(ev){if(ev.target!==el)return;el.removeEventListener('animationend',f);clear();});
+  tm=setTimeout(clear,D.d2+200);return true;}
+ return {D,EASE,ok,reduced,hidden,flip,count,pop,countAt,off};
+})();
 /* Browser refresh pacing (our own server only; a hidden tab never polls). */
 const TICK_GATE_MS=1500,POLL_EVERY_MS=5000,POLL_SSE_SKIP_MS=30000,POLL_NOSSE_SKIP_MS=4000,FG_RELOAD_MIN_MS=5000,GAME_TICK_GATE_MS=3000,GAME_POLL_EVERY_MS=2000,GAME_POLL_SKIP_MS=3500,GAME_STALE_S=20;
 /* (perf) A READ (GET) that gets no answer in GET_TIMEOUT_MS is given up on, so a stalled connection (typical when the phone app wakes up) becomes
@@ -225,7 +278,8 @@ function staleNote(){try{const old=document.getElementById('stalenote');const m=
  const failed=!!(rr&&S.res.failed);   // (#791) Kalshi could not be read: this is the last good copy, and its money may have moved
  const show=on&&(!rr||age>=STALE_OLD_S||acted||gaveUp||moved||failed);
  if(!show){if(old)old.remove();const was=S.staleShown===S.view;S.staleShown=null;if(was){if(!matchMedia('(prefers-reduced-motion: reduce)').matches){const g=document.createElement('div');g.id='stalenote';g.className='m stalenote out';g.setAttribute('aria-hidden','true');g.innerHTML='<div><div>&nbsp;</div></div>';g.addEventListener('animationend',()=>g.remove());m.insertBefore(g,m.firstChild);setTimeout(()=>g.remove(),600);}}return;}
- const said=gaveUp?'Couldn\u2019t refresh just now \u2014 tap to try again.'+(failed?' Your balance and profit may have changed since.':''):failed?'Couldn\u2019t reach Kalshi just now. Showing results from '+(rs<90?rs+(rs===1?' second':' seconds'):rs<5400?Math.max(1,Math.floor(rs/60))+(rs<120?' minute':' minutes'):Math.floor(rs/3600)+(rs<7200?' hour':' hours'))+' ago; your balance and profit may have changed since. It will try again.':moved?'Money moved since this copy was made, so the balance and profit here may be out of date. A fresh answer is on its way.':rs?'Showing results from '+(rs<90?rs+(rs===1?' second':' seconds'):Math.max(1,Math.floor(rs/60))+(rs<120?' minute':' minutes'))+' ago. A fresh answer is on its way.':'Showing the last update. It could not refresh just now, and it will try again.';
+ const ago=(rs<90?rs+(rs===1?' second':' seconds'):rs<5400?Math.max(1,Math.floor(rs/60))+(rs<120?' minute':' minutes'):Math.floor(rs/3600)+(rs<7200?' hour':' hours'))+' ago';   // one way of saying how old the copy is, in every note below
+ const said=gaveUp?(failed?'Couldn\u2019t reach Kalshi':'Couldn\u2019t refresh just now')+' \u2014 tap to try again. Showing results from '+ago+'.'+(failed?' Your balance and profit may have changed since.':''):failed?'Couldn\u2019t reach Kalshi just now. Showing results from '+ago+'; your balance and profit may have changed since. It will try again.':moved?'Money moved since this copy was made, so the balance and profit here may be out of date. A fresh answer is on its way.':rs?'Showing results from '+ago+'. A fresh answer is on its way.':'Showing the last update. It could not refresh just now, and it will try again.';
  if(old&&!old.classList.contains('out')&&old.parentNode===m&&m.firstChild===old&&old.dataset.view===S.view&&old.dataset.said===said)return;   // (#795) already there and unchanged: a second call in the same redraw must not replay its entrance or drop its place
  if(old)old.remove();
  const d=document.createElement('div');d.id='stalenote';d.dataset.view=S.view;d.dataset.said=said;d.className='m stalenote'+(S.staleShown===S.view?' still':'');
@@ -300,7 +354,7 @@ async function load(v,fresh){const G=p=>api(p,undefined,{view:v});try{warm(v);
  if(v==='build'){const lg=S.lg,pv=S.pview||'all';const [b,p]=await Promise.all([G('/app/api/build?lg='+lg+(fresh?'&fresh=1':'')+ovQ('&')),G('/app/api/panel?v='+pv+ovQ('&')).catch(e=>e===ABORTED?Promise.reject(e):null)]);
   if(lg!==S.lg||pv!==(S.pview||'all'))return;S.build=b;S.panel=p;cput('build_'+lg,b);cput('panel_'+pv,p);}
  if(v==='results'){const r=await G('/app/api/results');
-  if(!r||r.error)throw Object.assign(new Error(String((r&&r.error)||'No answer')),{soft:true});   // a refusal or "still working" is a failure to show, never a half-drawn screen
+  if(!r||r.error)throw Object.assign(new Error(String((r&&r.error)||'No answer')),{soft:true,say:r&&r.building?String(r.error):''});   // (#822) the server's own words ride along when it says it is still building   // a refusal or "still working" is a failure to show, never a half-drawn screen
   S.res=r;S.resAt=Date.now();head(S.res);if(r.stale){S.stale=S.stale||{};S.stale.results=Date.now();}   // an older copy: say so until a fresh answer lands
   if(!r.stale){S.resTries=0;cput('results',S.res);}
   else if((S.resTries||0)<4){S.resTries=(S.resTries||0)+1;clearTimeout(S.resT);S.resT=setTimeout(()=>{if(S.view==='results'&&!(S.gets&&S.gets.results&&S.gets.results.size))load('results').catch(()=>{});},6000);}   // an older copy came back while a fresh one is built: ask again, a few times
@@ -313,7 +367,7 @@ async function load(v,fresh){const G=p=>api(p,undefined,{view:v});try{warm(v);
  if(S.lerr)delete S.lerr[v];if(S.errSaid)delete S.errSaid[v];if(S.stale&&!(v==='results'&&S.res&&S.res.stale))delete S.stale[v];if(S.view===v)render();}catch(e){if(e===ABORTED)return;if(e)console.log(e);
   const have={live:S.live,games:S.games,build:S.build,results:S.res,settings:S.set}[v];   // nothing to show yet: say so, with a retry, instead of a skeleton forever
   if(e!==0&&have){S.stale=S.stale||{};S.stale[v]=Date.now();if(S.view===v)staleNote();}
-  if(e!==0&&!have){S.lerr=S.lerr||{};const was=S.lerr[v];S.lerr[v]=navigator.onLine===false?'You\'re offline.':e===TIMED_OUT?'Your Mac took too long to answer.':e&&e.soft?'Your Mac is still working this out. Try again in a moment.':'Couldn\'t reach your Mac. It may be asleep or restarting.';
+  if(e!==0&&!have){S.lerr=S.lerr||{};const was=S.lerr[v];S.lerr[v]=navigator.onLine===false?'You\'re offline.':e===TIMED_OUT?'Your Mac took too long to answer.':e&&e.soft?(e.say||'Your Mac is still working this out. Try again in a moment.'):'Couldn\'t reach your Mac. It may be asleep or restarting.';
    if(S.view===v&&(was!==S.lerr[v]||!document.querySelector('#main .card.err')))render();}}}   // a repeat failure (the background poll) leaves the card alone: no re-fade, and the Try again button stays under the finger
 /* the error card for a screen that couldn't load: calm, says why, and a Try again that spins while it retries */
 function errCard(v){/* (#726) announced once per error: a repaint redraws the card, and a fresh role="alert" each time would read it out again */

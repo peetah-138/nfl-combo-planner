@@ -3,6 +3,7 @@
 # closed port ("connection refused", a traceback, a failed test). wait_up() waits for the port itself (up to `secs`),
 # and never less than the old 3 s, so nothing that relied on those 3 s changes.
 import os, socket, time
+import pwcalm  # noqa: F401  (page tests default to animations OFF; see pwcalm.py)
 
 
 # A page's first load can take far longer than Playwright's 30 s on a loaded runner (the web app loads the whole engine

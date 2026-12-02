@@ -25,7 +25,7 @@ def events(n, share, kind, league="nfl", first=10.0):
         E.store_x("insert into flex_shadow(ts, ticker, try, auto, cutting, offer, first_offer, accept, old_accept) "
                   "values(?,?,?,?,?,?,?,?,?)", (T["ts"], tk, 1, 0, 0, off, first, acc, 0))
         later = {"miss": off * 0.6, "paid": off * 1.4, "cheap": off * 1.5, "fine": off * 0.5}[kind]
-        E.store_x("insert into sell_log(ts, ticker, result, offer, held, outcome) values(?,?,?,?,?,?)",
+        E.store_x("insert into sell_log(ts, ticker, result, offer, held, outcome, done) values(?,?,?,?,?,?,1)",
                   (T["ts"] + 30, tk, "sold", later if not acc else off, later if acc else None, "won"))
         E.store_x("insert or replace into ledger(ticker, league, cost) values(?,?,?)", (tk, league, 5))
 
@@ -106,7 +106,7 @@ for bad in (None, "abc", float("nan"), 0, -3, 1e308):
     for _ in range(25):
         T["n"] += 1; T["ts"] += 60; tk = f"KXMVE-{T['n']}"
         E.store_x("insert into flex_shadow(ts, ticker, try, offer, first_offer, accept) values(?,?,?,?,?,?)", (T["ts"], tk, 1, bad, bad, 0))
-        E.store_x("insert into sell_log(ts, ticker, result, offer, held, outcome) values(?,?,?,?,?,?)", (T["ts"] + 5, tk, "sold", bad, bad, "won"))
+        E.store_x("insert into sell_log(ts, ticker, result, offer, held, outcome, done) values(?,?,?,?,?,?,1)", (T["ts"] + 5, tk, "sold", bad, bad, "won"))
 ok("corrupt, NaN, text and zero history: 97%", go() == 0.97, E.flex_fallback())
 for bad in (float("nan"), 7.0, 0.1, -1.0, 1.0, "x", None):
     E.store_x("insert or replace into flex_learn(scope, value, seen, streak, n, upd) values('all', ?, 0, 0, 0, 0)", (bad,))
@@ -148,7 +148,7 @@ def sale_with_retries(k, retries, share=0.95, first=10.0):
         T["ts"] += 5
         E.store_x("insert into flex_shadow(ts, ticker, try, auto, cutting, offer, first_offer, accept, old_accept) values(?,?,?,?,?,?,?,?,?)",
                   (T["ts"], tk, j + 1, 0, 0, round(first * share, 4), first, 0, 0))
-    E.store_x("insert into sell_log(ts, ticker, result, offer, held, outcome) values(?,?,?,?,?,?)",
+    E.store_x("insert into sell_log(ts, ticker, result, offer, held, outcome, done) values(?,?,?,?,?,?,1)",
               (T["ts"] + 30, tk, "sold", first * share * 0.6, None, "won"))
     E.store_x("insert or replace into ledger(ticker, league, cost) values(?,?,?)", (tk, "nfl", 5))
 
@@ -176,7 +176,7 @@ for j, sh in enumerate((0.95, 0.99)):                        # retry 1 in the ba
     E.store_x("insert into flex_shadow(ts, ticker, try, auto, cutting, offer, first_offer, accept, old_accept) values(?,?,?,?,?,?,?,?,?)",
               (T["ts"], tk, j + 1, 0, 0, round(10.0 * sh, 4), 10.0, 0, 0))
 last_retry = T["ts"]
-E.store_x("insert into sell_log(ts, ticker, result, offer, held, outcome) values(?,?,?,?,?,?)", (T["ts"] + 30, tk, "sold", 5.7, None, "won"))
+E.store_x("insert into sell_log(ts, ticker, result, offer, held, outcome, done) values(?,?,?,?,?,?,1)", (T["ts"] + 30, tk, "sold", 5.7, None, "won"))
 E.store_x("insert or replace into ledger(ticker, league, cost) values(?,?,?)", (tk, "nfl", 5))
 ev1 = E.flex_fb_events("all", 0, 0.5, 0.97)
 ok("one sale, one in-band retry plus a later out-of-band one: one piece of evidence stamped with the LAST retry",

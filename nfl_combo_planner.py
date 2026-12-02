@@ -13,7 +13,7 @@ from urllib.parse import quote, unquote
 import requests
 
 SEED = None  # leave as is
-VERSION = "2026.12.01.158"
+VERSION = "2026.12.02.159"
 UPDATE_URL = "https://raw.githubusercontent.com/peetah-138/nfl-combo-planner/main"   # new versions (your GitHub repo)
 
 # Starting values. The settings screen changes these for you and remembers them.
@@ -2709,8 +2709,8 @@ def loop_heartbeat(name, text, now=None, every=86400, log=None):
         last = LOOP_BEAT.get(name)
         if last is not None and 0 <= now - last < every:
             return False
-        LOOP_BEAT[name] = now
         (log or console_note)(text)
+        LOOP_BEAT[name] = now                      # (#824a) only after the line really went out: a failed log retries next time
         return True
     except Exception:
         return False
@@ -11766,7 +11766,7 @@ def flex_shadow_table():
     if not _FLEX_N.get("col"):
         if not any(r.get("name") == "began_at_profit_ended_below_cost"
                    for r in store_rows("pragma table_info(flex_shadow)")):
-            store_x("alter table flex_shadow add column began_at_profit_ended_below_cost int")
+            _add_column("flex_shadow", "began_at_profit_ended_below_cost", "int")
         _FLEX_N["col"] = True
 
 
@@ -11829,7 +11829,7 @@ def flex_fb_events(scope, since, lo_share, hi_share):
     rows = store_rows(
         "select s.ts, s.ticker, k.ts sale_ts, s.offer, s.first_offer, s.accept, k.offer sale_offer, k.held, k.outcome, g.league "
         "from flex_shadow s join sell_log k on k.ticker = s.ticker and k.result = 'sold' and k.ts >= s.ts "
-        "and k.ts < s.ts + ? and k.outcome in ('won', 'lost') left join ledger g on g.ticker = s.ticker "
+        "and k.ts < s.ts + ? and k.outcome in ('won', 'lost') and k.done is not null left join ledger g on g.ticker = s.ticker "
         "where s.try > 0 and s.ts > ? order by s.ts", (FLEX_FB_WINDOW, since))
     out, by_sale, last_ts = [], {}, {}
     for r in rows:                                                 # every retry of a sale, in band or not (#499)
@@ -21342,7 +21342,7 @@ def resolve_closes(limit=150):
         resolve_line_fairs(limit)
     except Exception:
         pass
-    for fn in (mkt_resolve, carry_resolve):            # (#341) the paper tests: market-anchored fair, cost-carry combos
+    for fn in (mkt_resolve, carry_resolve, skip_close_fill, sale_backfill):   # (#341) the paper tests; (learning data) skip closes, sale results
         try:
             fn()
         except Exception as err:
@@ -24493,6 +24493,115 @@ def timing_bucket(kick, bought_at, live=False):
     return "24h+", round(h, 3)
 
 
+# ---- (learning data) every skipped candidate says WHY, with the setting's value when it was skipped, and later gets
+# the game-time (closing) price. RECORD ONLY: the table below is written by the skip paths and by skip_close_fill; no buy,
+# sell, size, gate or learner reads it (t_learning_data.py scans the engine for that). Rows come from: the Smart Buy gate
+# (smart_buy_filter), the paper book's skips (sb_paper_build), turned-away slots (fa_slot_skips), the autopilot's filters,
+# share guard and stake/limit skips in fa_check, and the league shadow's skipped quotes. A row is written once (insert or
+# ignore: its first reason stands) and only ever gets its close added. `close` = the legs' last Kalshi price before their
+# games started, multiplied (empty unless every leg has one: never a guess); `clv` = close / the price the skip would have
+# paid - 1. It is a separate table because sb_paper and fa_slots rows are replaced and pruned. No dollar balance is stored.
+SKIPL = {"keep": 120 * 86400, "give_up": 10 * 86400, "relook": 86400, "max": 150000, "db": None, "full": False, "seen": set()}
+
+
+def _skipl_table():
+    db = STORE.get("db")
+    if SKIPL["db"] is db and db is not None:
+        return
+    store_x("create table if not exists skip_learn(src text, key text, ts real, day text, role text, why text, setval text, "
+            "legs text, p_ref real, close real, clv real, done real, primary key(src, key))")
+    store_x("create index if not exists skip_learn_ts on skip_learn(ts)")
+    SKIPL["db"] = db
+    SKIPL["seen"].clear()
+    SKIPL["full"] = False
+
+
+def skip_note(src, key, why, setval=None, legs=None, p_ref=None, role="skip", day=None, now=None):
+    """Record one skipped candidate (insert or ignore: the first reason stands). Never raises, never blocks a decision."""
+    try:
+        if not STORE.get("db") or not key or SKIPL["full"]:
+            return False
+        _skipl_table()
+        if SKIPL["full"] or (src, key) in SKIPL["seen"]:   # already written this run: a panel pass sees the same skip again and again
+            return False
+        p = float(p_ref) if isinstance(p_ref, (int, float)) and 0 < float(p_ref) < 1.5 else None
+        store_x("insert or ignore into skip_learn(src, key, ts, day, role, why, setval, legs, p_ref) values(?,?,?,?,?,?,?,?,?)",
+                (str(src), str(key)[:200], time.time() if now is None else now, day, role, str(why or "")[:240],
+                 json.dumps(setval, sort_keys=True, default=str)[:600] if setval is not None else None,
+                 json.dumps([t for t in (legs or []) if t][:12]), p))
+        if len(SKIPL["seen"]) > 20000:
+            SKIPL["seen"].clear()
+        SKIPL["seen"].add((src, key))
+        return True
+    except Exception:
+        return False
+
+
+def _skip_pref(c):
+    """What the skipped bet would have paid per dollar of payout (a combo: stake/pays; a single: its price). None if unknown."""
+    try:
+        if c.get("kind") == "combo":
+            pays, stake = c.get("pays"), c.get("stake")
+            return float(stake) / float(pays) if pays and stake else None
+        p = c.get("paid") or c.get("price")
+        return float(p) if p else None
+    except (TypeError, ValueError):
+        return None
+
+
+def _skipl_bet(c, at, why, setval=None, now=None):
+    """Note one skipped panel bet (a dict as the panel builds them). Never raises."""
+    try:
+        tks = [l.get("ticker") for l in c.get("legs") or [] if l.get("ticker")]
+        day = _panel_day(at)
+        skip_note("fa_filter", f"{day}|{c.get('id')}|{str(why)[:20]}", why, setval, tks, _skip_pref(c), day=day, now=now)
+    except Exception:
+        pass
+
+
+def skip_close_fill(now=None, limit=500):
+    """Give each noted skip its closing price and CLV once its games have started and the closes table has every leg
+    (the same close_prices, mid=True, the stake rows use). A row whose legs never get a close (spreads/totals have none)
+    is marked done after SKIPL['give_up'] with the close left empty. Also prunes old rows and sets the row ceiling.
+    Never raises; returns the number filled."""
+    try:
+        if not STORE.get("db"):
+            return 0
+        now = now or time.time()
+        _skipl_table()
+        store_x("delete from skip_learn where ts < ?", (now - SKIPL["keep"],))
+        SKIPL["full"] = ((store_rows("select count(*) as n from skip_learn") or [{}])[0].get("n") or 0) >= SKIPL["max"]
+        rows = store_rows("select src, key, ts, legs, p_ref from skip_learn where close is null and done is null and ts < ? "
+                          "order by ts limit ?", (now - 3600, limit))
+        legs = {}
+        for r in rows:
+            try:
+                legs[(r["src"], r["key"])] = [t for t in json.loads(r["legs"] or "[]") if isinstance(t, str)]
+            except ValueError:
+                legs[(r["src"], r["key"])] = []
+        want = sorted({t for v in legs.values() for t in v})
+        cl = {}
+        for i in range(0, len(want), 400):
+            cl.update(close_prices(want[i:i + 400], mid=True))
+        n = 0
+        for r in rows:
+            ts_ = legs[(r["src"], r["key"])]
+            vals = [cl.get(t) for t in ts_]
+            if ts_ and all(vals):
+                close = round(math.prod(vals), 4)
+                clv = round(close / r["p_ref"] - 1, 4) if r["p_ref"] else None
+                store_x("update skip_learn set close=?, clv=?, done=? where src=? and key=? and close is null",
+                        (close, clv, now, r["src"], r["key"]))
+                n += 1
+            elif r["ts"] < now - SKIPL["give_up"]:
+                store_x("update skip_learn set done=? where src=? and key=? and close is null and done is null",
+                        (now, r["src"], r["key"]))
+        return n
+    except Exception as err:
+        console_note(f"skip close fill: {type(err).__name__}")
+        return 0
+
+
 def _timing_table():
     store_x("create table if not exists timing_log(key text primary key, ts real, upd real, mode text, day text, auto int, "
             "league text, kind text, live int, kick real, bought_at real, hours real, bucket text, p_build real, p_buy real, "
@@ -25205,6 +25314,16 @@ def _fa_candidates(st, real, now, caut, log, quiet=False):
         except Exception as err:                          # a malformed value or any error: approve nothing this pass
             log("full auto lessons: nothing approved:", type(err).__name__, err)
             return None
+        try:                                              # record-only (learning data): why each was left out, with the settings in force
+            if held:
+                fv = _fal_vals(st)[0] or {}
+                for c in held:
+                    lg0 = bet_key([l.get("ticker") for l in c.get("legs") or [] if l.get("ticker")]) or "mix"
+                    _skipl_bet(c, real.get("at"), "autopilot filter (bar / smart buy level / skip-filter level / game limit)",
+                               {"league": lg0, "bar": (fv.get("bar") or {}).get(lg0, 0.0), "sbev": (fv.get("sbev") or {}).get(lg0, 0),
+                                "skipfilter": (fv.get("skipfilter") or {}).get(lg0, 0), "game": fv.get("game")}, now=now)
+        except Exception:
+            pass
         if held and not quiet:
             log(f"full auto lessons: left out {len(held)} bet{'' if len(held) == 1 else 's'}")
     if TIMING_LIVE and fal_on(st):                        # (step 8) a bet buy timing skipped is skipped for the whole panel day, in every later window (live too)
@@ -25290,6 +25409,8 @@ def fa_slot_skips(items, level, v, open_at, real, now, log=print, mult=1.0, loss
             store_x("insert or ignore into fa_slots values(?,?,?,?,?,?,?,?,?,?)",
                     (f"{day}|{c['id']}", now, day, "skip", int(open_at) + n, round(s, 2), round(pays, 4),
                      json.dumps([c.get("kind")] + tks), None, None))
+            skip_note("fa_slots", f"{day}|{c['id']}", "open-bet limit was full", {"open_at": int(open_at) + n},
+                      tks, (s / pays) if c.get("kind") == "combo" else _skip_pref(c), day=day, now=now)   # record-only
             room, free, n = room - s, free - s, n + 1
             if loss_room is not None:
                 loss_room -= s
@@ -25476,10 +25597,14 @@ def _full_auto_pass(paused=False, may_trade=True, now=None, log=print):
         s = _fa_sized(normal, _fa_knob(caut["level"], "size"), mult, room, free, left, budget - riding - taken)   # cautious: smaller bets
         s = _fa_loss_fit(s, left)                        # (#632) at ANY size (normal or grown) a bet never passes the loss room: trimmed to it, or left out
         if guard and not guard.allows(c, s):
+            _skipl_bet(c, real.get("at"), "over its league's or bet type's share of the day's cap", {"share": dict(guard.sh)}, now=now)
             continue                                      # (#145 step 6) over its league's / bet type's share of the day's cap: left out, not an open-slot skip
         if s >= PANEL_OWN_MIN and s <= room + 0.01 and s <= free + 0.01 and len(ids) >= slots:
             skipped.append(c)                             # (#145) it fit everything except the open-bet limit
         if s < PANEL_OWN_MIN or s > room + 0.01 or s > free + 0.01 or len(ids) >= slots:
+            why0 = ("stake under the minimum" if s < PANEL_OWN_MIN else "stake over the room left today" if s > room + 0.01
+                    else "stake over the free bankroll" if s > free + 0.01 else "open-bet limit was full")
+            _skipl_bet(c, real.get("at"), why0, {"min": PANEL_OWN_MIN, "open_slots": slots}, now=now)
             continue
         ids.append(c["id"])
         if guard:
@@ -28057,6 +28182,83 @@ def fal_learned_notes(L, kst, rows, allrows, now):
         return [None] * len(rows), None
 
 
+FAL_WEEK_LINES = 8                                           # at most this many step lines on the card (newest first)
+
+
+def _fal_week_why(text):
+    """The reason part of a saved step line ('Raised the NBA combo bar a little: on 20 past bets ...') in one short sentence."""
+    s = str(text or "")
+    s = s.split(": ", 1)[1] if ": " in s else ""
+    return s.strip().rstrip(".")[:300]
+
+
+def _fal_week_step_line(e, now):
+    """One line for one settings step of the last week: what changed, from and to, why, and how its bets have done since."""
+    key = e["key"]
+    rec, _ = _fal_split(key)
+    ev = e.get("ev") if isinstance(e.get("ev"), dict) else {}
+    name = _fal_name(key)
+    head = f"{name[:1].upper()}{name[1:]}"
+    if "from" in ev and "to" in ev:
+        head += f": {_fal_val_text(rec, float(ev['from']))} to {_fal_val_text(rec, float(ev['to']))}."
+    else:
+        head += ": changed."
+    why = _fal_week_why(e.get("text"))
+    note = _fal_entry_note(e, now)
+    return head + (f" Why: {why}." if why else "") + (f" {note}" if note else "")
+
+
+def _fal_week_knob_line(x):
+    """One line for one Smart Sell step of the last week (the same words and result the log already uses)."""
+    h, g = x["h"], x["g"]
+    k = KNOB_BY[h["knob"]]
+    u = k["unit"]
+    head = f"{league_label(g)} {k['label']}: {knob_say(u, h['from'])} to {knob_say(u, h['to'])}."
+    why = ""
+    if isinstance(h.get("gain"), (int, float)) and h.get("n"):
+        why = f" Why: {h.get('band', '?')} of {h['n']} past bets would have ended differently, {_ap_money(h['gain'])} in all after fees."
+    elif h.get("why"):
+        why = " Why: " + str(h["why"]).split(": ", 1)[-1][:300].rstrip(".") + "."
+    note = _sell_since_note(h)
+    return head + why + (f" {note}" if note else "")
+
+
+def fal_learned_week(L, kst, now):
+    """'What I learned this week' (display only): {"lines": one plain line per autopilot or Smart Sell step of the last 7 days
+    (what changed, from and to, why, and the result of the bets it changed since), "next": what has a clear lesson and waits
+    for its turn, "idle": a calm line when nothing changed}. Built only from the saved change log, knob history and last-look
+    status: no new analysis, writes nothing, never raises (unreadable = no lines and no idle claim)."""
+    try:
+        got = []                                                       # (when, line)
+        for e in (L.get("log") if isinstance(L.get("log"), list) else []):
+            if isinstance(e, dict) and e.get("kind") == "step" and isinstance(e.get("at"), (int, float)) \
+                    and 0 <= now - e["at"] <= 7 * 86400 and isinstance(e.get("key"), str):
+                try:
+                    got.append((e["at"], _fal_week_step_line(e, now)))
+                except Exception:
+                    got.append((e["at"], "A setting changed; its details couldn't be read just now."))
+        for x in ap_knob_entries(kst):
+            h = x["h"]
+            if not h.get("brake") and not h.get("undone") and 0 <= now - x["at"] <= 7 * 86400:
+                try:
+                    got.append((x["at"], _fal_week_knob_line(x)))
+                except Exception:
+                    got.append((x["at"], "A Smart Sell setting changed; its details couldn't be read just now."))
+        got.sort(key=lambda t: -t[0])
+        lines = [t for _, t in got[:FAL_WEEK_LINES]]
+        stat = L.get("status") if isinstance(L.get("status"), dict) else {}
+        nxt = []
+        for rec in AP_REG:
+            x = stat.get(rec) if isinstance(stat.get(rec), dict) else {}
+            if x.get("pass") and not lines:
+                nxt.append(f"{FAL_NAMES[rec][:1].upper()}{FAL_NAMES[rec][1:]} has a clear lesson and waits for its turn "
+                           "(one small step a week, inside your limits).")
+        return {"lines": lines, "next": nxt[:3],
+                "idle": None if lines else ("No changes this week." if nxt else "No changes this week: there is not enough evidence yet.")}
+    except Exception:
+        return {"lines": [], "next": [], "idle": None}
+
+
 def fal_progress(st, now=None):
     """(#758) What autopilot has learned, setting by setting, for the full-auto card and the read-only log source. Display only:
     reads the saved state and the gate's own per-setting bet counts (the display cache `_fal_note_load`), writes nothing, never
@@ -28287,7 +28489,7 @@ def fal_view(st):
             except Exception:
                 pass                                         # a malformed hold is no hold
         return {"switch": st.get("fa_lessons") is not False, "active": fal_on(st), "learned": learned, "log": log,
-                "log_notes": notes, "week": week, "week_quiet": bool(week) and week.startswith("This week I made no changes"), "undo": undo, "frozen": frozen, "holds": holds, "cautious": ap_brake_cautious(st), "drift": ap_drift_view(st), "scorecard": ap_scorecard(st),
+                "log_notes": notes, "week": week, "learned_week": fal_learned_week(L, kst, time.time()), "week_quiet": bool(week) and week.startswith("This week I made no changes"), "undo": undo, "frozen": frozen, "holds": holds, "cautious": ap_brake_cautious(st), "drift": ap_drift_view(st), "scorecard": ap_scorecard(st),
                 "timing": (L.get("timing") if isinstance(L.get("timing"), dict) else None), "chal": ap_chal_view(),
                 "clv": (L.get("clv") if isinstance(L.get("clv"), dict) else None), "progress": fal_progress(st),
                 "recs": recs, "not_wired": [{"name": n, "why": w} for n, w in FAL_NOT_WIRED], "err": err}
@@ -28591,13 +28793,19 @@ BOARD = {"at": 0, "v": None}
 SALE_OUT = {"at": 0}
 BOARD_FEW = 20                 # fewer settled bets than this in a group: shown, but marked "too few to trust"
 SALE_FOLLOW_DAYS = 60          # how long a sale's games are followed for "what holding would have paid"
+SALE_BACKFILL = True           # record only (learning data): False stops sale_backfill entirely (nothing is read or written)
+SALE_BF_LOOKS = 5              # a sale whose result never arrives (delisted market, win with no contracts) is asked about this often, then left
 LEDGER_FROZEN = 180            # a ledger row closed longer ago than this is never rewritten (Kalshi's fills go back 200 days)
 BOARD_COMBO_MIN = 30           # combos have heavy tails (a few big wins): they need this many settled bets before a verdict
 BOARD_Z = 2.5                  # standard errors before a breakdown's sentence says "more (or worse) than luck explains"
 
 
 def _ledger_table():
-    if STORE["db"] and not STORE.get("ledger_ok"):
+    if not (STORE["db"] and not STORE.get("ledger_ok")):
+        return
+    with _SLOCK:        # one thread migrates: the check-then-alter below must not interleave with another caller's
+        if STORE.get("ledger_ok"):
+            return
         store_x("create table if not exists ledger(ticker text primary key, kind text, league text, side text, "
                 "cost real, back real, fees real, sold_back real, sell_fees real, n_sold real, status text, "
                 "opened real, closed real, legs text, outcome text, held real, seen real, nf int, n_bought real, "
@@ -28605,22 +28813,30 @@ def _ledger_table():
         have = {r.get("name") for r in store_rows("pragma table_info(ledger)")}
         for col, typ in (("nf", "int"), ("n_bought", "real"), ("unit_cost", "real")):   # older files: added, rows stay NULL
             if col not in have:
-                store_x(f"alter table ledger add column {col} {typ}")
+                _add_column("ledger", col, typ)
         store_x("create table if not exists sell_log(ts real, ticker text, result text, why text, kind text, "
                 "side text, offer real, cost real, pays real, frac real, chance real, by text, combo text, "
                 "outcome text, held real, done real, primary key(ts, ticker, result))")
         have = {r.get("name") for r in store_rows("pragma table_info(sell_log)")}
         for col, typ in (("live", "int"), ("ask", "real"), ("disc", "real")):   # #228 PR4: in play at the sale; a single's ask; #300: the combo discount at the sale
             if have and col not in have:
-                store_x(f"alter table sell_log add column {col} {typ}")
+                _add_column("sell_log", col, typ)
         have = {r.get("name") for r in store_rows("pragma table_info(sell_log)")}
         for col in ("mins_left", "lead"):          # record-only (sell-decline-log): game minutes left and the lead at the decision
             try:
                 if have and col not in have:
-                    store_x(f"alter table sell_log add column {col} real")
+                    _add_column("sell_log", col, "real")
             except Exception:
                 pass
         have = {r.get("name") for r in store_rows("pragma table_info(sell_log)")}
+        for col in ("bf_at", "bf_n"):              # record-only (learning data): when the backfill last looked at a sale, and how often
+            try:
+                if have and col not in have:
+                    _add_column("sell_log", col, "real")
+            except Exception:
+                pass
+        have = {r.get("name") for r in store_rows("pragma table_info(sell_log)")}
+        STORE["sell_bf"] = {"bf_at", "bf_n"} <= have
         STORE["sell_ctx"] = {"mins_left", "lead"} <= have   # else the sale is written without them, as before
         STORE["sell_live"] = {"live", "ask"} <= have   # else the old columns (a busy file): sales are never lost
         STORE["sell_disc"] = STORE["sell_live"] and "disc" in have   # #300: only `disc` missing keeps live/ask
@@ -29047,8 +29263,9 @@ def sell_declined_note(rec):
         pass
 
 
-def _market_results(tickers):
-    """{ticker: 'yes'/'no'/'void'} for markets Kalshi has settled (public read, 50 a call). A failed call just waits."""
+def _market_results(tickers, failed=None):
+    """{ticker: 'yes'/'no'/'void'} for markets Kalshi has settled (public read, 50 a call). A failed call just waits
+    (its tickers are added to `failed` when a set is passed, so a caller can tell "asked, no result" from "could not ask")."""
     res, tickers = {}, list(tickers)
     for i in range(0, len(tickers), 50):
         try:
@@ -29063,6 +29280,8 @@ def _market_results(tickers):
                 elif st in ("settled", "finalized") and m.get("result") not in (None, ""):
                     res[m.get("ticker")] = "void"
         except (requests.RequestException, ValueError, AttributeError):
+            if failed is not None:
+                failed.update(tickers[i:i + 50])
             continue
     return res
 
@@ -29257,6 +29476,53 @@ def sale_outcomes(now=None, every=600):
         BOARD["at"] = 0
         ANALYTICS["at"] = 0
     return n
+
+
+def sale_backfill(now=None, batch=100):
+    """Record-only (learning data): fills `outcome`/`held` for past sales `sale_outcomes` no longer follows (older than its
+    window) or never reached. Same formula as `sale_outcomes`, from Kalshi's settled result only (public read, `_market_results`).
+    Never overwrites (`outcome is null` in the update), never guesses: no result, or a win with no recorded contracts, is left
+    as it was. Each look is stamped in `bf_at` and a row is looked at again only after SKIPL["relook"] (a day), so a stuck row
+    neither starves the rest nor is asked about every pass. `done` is left empty on purpose and every live reader of outcome/held requires it (sale
+    bar, knob stepper, smart-sell-more, flex fallback, sell scorecard), so no live decision sees a backfilled row. Nothing that trades reads this function. Never raises."""
+    try:
+        if not SALE_BACKFILL or not STORE.get("db"):
+            return 0
+        _ledger_table()
+        if not STORE.get("sell_bf"):
+            return 0
+        now = now or time.time()
+        # only sales older than the live follower's window (sale_outcomes follows `ts > now - SALE_FOLLOW_DAYS`): a sale it
+        # still follows is left to it, so `done` is never left empty here for a sale the live path would have completed
+        a = store_rows("select rowid as id, ticker, side, pays, frac from sell_log where result='sold' and outcome is null "
+                       "and ts < ? and coalesce(bf_n, 0) < ? and (bf_at is null or bf_at < ?) "
+                       "order by bf_at is not null, bf_at, ts limit ?",
+                       (now - SALE_FOLLOW_DAYS * 86400, SALE_BF_LOOKS, now - SKIPL["relook"], int(batch)))
+        if not a:
+            return 0
+        failed = set()
+        res = _market_results(list(dict.fromkeys(r["ticker"] for r in a if r["ticker"])), failed)
+        n = 0
+        for r in a:
+            got = res.get(r["ticker"])
+            if r["ticker"] in failed:              # Kalshi could not be reached (429, timeout): not a look, just wait a day
+                store_x("update sell_log set bf_at=? where rowid=? and outcome is null", (now, r["id"]))
+                continue
+            if not got:
+                store_x("update sell_log set bf_at=?, bf_n=coalesce(bf_n, 0) + 1 where rowid=? and outcome is null", (now, r["id"]))
+                continue
+            won = got == (r["side"] or "yes")
+            if won and got != "void" and not r["pays"]:
+                store_x("update sell_log set bf_at=?, bf_n=coalesce(bf_n, 0) + 1 where rowid=? and outcome is null", (now, r["id"]))
+                continue                           # a win with no recorded contracts: no guess
+            held = round((r["pays"] or 0) * (r["frac"] or 1.0), 2) if won else 0.0
+            store_x("update sell_log set outcome=?, held=?, bf_at=? where rowid=? and outcome is null",
+                    ("void" if got == "void" else "won" if won else "lost", None if got == "void" else held, now, r["id"]))
+            n += 1
+        return n
+    except Exception as err:
+        console_note(f"sale backfill: {type(err).__name__}")
+        return 0
 
 
 def _ledger_rows():
@@ -29472,7 +29738,9 @@ def sell_scorecard(rows=None, now=None):
     now = now or time.time()
     _ledger_table()
     led = {r["ticker"]: r for r in (rows if rows is not None else _ledger_rows())}
-    sales = store_rows("select ts, ticker, why, kind, side, offer, cost, pays, frac, by, combo, outcome, held from "
+    sales = store_rows("select ts, ticker, why, kind, side, offer, cost, pays, frac, by, combo, "
+                       "case when done is null then null else outcome end as outcome, "
+                       "case when done is null then null else held end as held from "
                        "sell_log where result='sold' order by ts")
     groups = defaultdict(lambda: {"n": 0, "done": 0, "sold": 0.0, "held": 0.0, "early": 0, "right": 0, "early_usd": 0.0})
     auto = set()
@@ -31018,7 +31286,7 @@ def _knob_shadow_table():
         have = {r["name"] for r in store_rows("pragma table_info(knob_shadow)")}
         for col, typ in (("n", "int"), ("staked", "real"), ("live", "text"), ("ver", "text")):
             if have and col not in have:
-                store_x(f"alter table knob_shadow add column {col} {typ}")
+                _add_column("knob_shadow", col, typ)
         STORE["knob_ok"] = True
 
 
@@ -31852,7 +32120,7 @@ def _knob_items(days=KNOB_DAYS):
         auto = {r["ticker"] for r in store_rows("select distinct ticker from sell_log where result='sold'")}
         res = {r["ticker"]: r["outcome"] for r in store_rows(
             "select ticker, outcome from ledger where outcome in ('won','lost')") if r["ticker"] in auto}
-        for r in store_rows("select ticker, outcome from sell_log where result='sold' and outcome in ('won','lost')"):
+        for r in store_rows("select ticker, outcome from sell_log where result='sold' and outcome in ('won','lost') and done is not null"):
             res.setdefault(r["ticker"], r["outcome"])      # smart sell's own sales only, never your own Cash out taps
         for r in store_rows("select combo, cost, pays, legs, first_seen from bets where status = 'cashed' and settled > ?",
                             (cut,)):
@@ -32480,7 +32748,8 @@ def knob_tune(now=None, force=False, budget=KNOB_BUDGET):
         _knob_save(put)
         if cap_skipped:                               # (#796) the hedge-cap raise was not saved: not reported or logged either
             said = [x for x in said if not x.startswith("changed everyone: ")]
-            logrows = [r for r in logrows if r[2] != "hedge_cap"]
+            logrows = [r[:5] + ("blocked",) + r[6:13] + (("not saved: a setting or the brake changed mid-run. " + r[13])[:600],)
+                       + r[14:] if r[2] == "hedge_cap" else r for r in logrows]   # (#816) the move log shows the blocked raise
             said.append("a setting or the brake changed while the weekly run was going, so the hedge cap was left as it was")
         if skipped:                                   # not saved, so not reported or logged as changes either
             gone = tuple(f"{pre}{league_label(g_)}:" for g_ in skipped for pre in ("changed ", "(not active yet) "))
@@ -32509,7 +32778,7 @@ def knob_tune(now=None, force=False, budget=KNOB_BUDGET):
         ANALYTICS["at"] = 0
         if done and not skip_only and not said:               # (#804) the weekly run finished and changed nothing: say so
             loop_heartbeat("knob_tune", f"self-tuning: weekly run done, {len(groups)} groups judged, no change "
-                           "(no step cleared the evidence bar: needs enough settled bets and a clear, steady gain)", now, every=3600)
+                           "(no step cleared the evidence bar: needs enough settled bets and a clear, steady gain)", now, every=86400)
         return said + ([] if done or skip_only else ["ran out of time; the rest waits a day"])
     except Exception as err:
         print("knob stepper:", type(err).__name__, err)
@@ -32892,13 +33161,16 @@ def _sbar_state():
 def _sbar_damaged():
     """True when combo_sellbar.json exists but can't be read as a record. It is then left exactly as it is (no step, no
     write), so a freeze or an undo hold is never lost to a fresh file."""
-    try:
-        if not os.path.exists(SBAR_FILE):
-            return False
-        with open(SBAR_FILE, encoding="utf-8") as f:
-            return not isinstance(json.load(f), dict)
-    except Exception:
-        return True
+    for attempt in (0, 1):                         # (#824b) one retry: a read caught mid-write is not damage; two bad reads still fail closed
+        try:
+            if not os.path.exists(SBAR_FILE):
+                return False
+            with open(SBAR_FILE, encoding="utf-8") as f:
+                return not isinstance(json.load(f), dict)
+        except Exception:
+            if attempt == 0:
+                time.sleep(0.05)
+    return True
 
 
 def _sbar_clamp(v):
@@ -32912,7 +33184,8 @@ def _sbar_rows(now):
     fees), s: stake}. A sale with no logged chance, an unsettled or void bet, or any unreadable number is left out."""
     out = []
     for r in store_rows("select ts, ticker, kind, offer, cost, pays, frac, chance, live, ask, disc, outcome, held from "
-                        "sell_log where result='sold' and coalesce(why,'') not in ('cut loss','take profit','lock in','plan') "
+                        "sell_log where result='sold' and done is not null "
+                        "and coalesce(why,'') not in ('cut loss','take profit','lock in','plan') "
                         "and ts > ? order by ts", (now - SBAR["days"] * 86400,)):
         try:
             if r.get("outcome") in (None, "void") or r.get("held") is None:
@@ -33143,7 +33416,8 @@ def sell_bar_tick(now=None):
             nl = {r["lg"] for r in rows} | {r["lg"] for r in declined}
             thin = sum(1 for g in nl if sum(1 for r in rows if r["lg"] == g) < SBAR["min_n"])
             loop_heartbeat("sale_bar", f"sale bar checked {len(nl)} leagues, no change "
-                           + ("(not enough finished sales yet)" if thin == len(nl) else
+                           + ("(no leagues with finished sales to look at yet)" if not nl else
+                              "(not enough finished sales yet)" if thin == len(nl) else
                               f"({thin} still have too few finished sales, the rest need no step)"), now)
         return lines
     except Exception as err:
@@ -33540,7 +33814,7 @@ def _lgsh_pnl(outcome, stake, pays):
 
 def _lgsh_log_batch(new, d, blend):
     """Insert one batch of quotes with their pass/skip; returns how many were logged."""
-    args = []
+    args, skips = [], []
     # the green Buy never goes below your accept-% (green_bar starts from it whether or not "Stricter green Buy" is on;
     # that switch only adds the league cut-off on top), so neither does a pass
     floor = CFG["accept_pct"]
@@ -33559,10 +33833,28 @@ def _lgsh_log_batch(new, d, blend):
         pct = float(q["pct"]) * 100
         args.append((q["qid"], q["ts"], lg, sp, n, float(q["pct"]), q["stake"], q["pays"], cur, cb,
                      int(pct >= max(cur, floor)), int(pct >= max(cb, floor)), None, None))
+        try:                                              # record-only (learning data): a skipped quote keeps its reason and both cut-offs
+            if not args[-1][10] and not SKIPL["full"] and len(skips) < 2000:
+                why = "below today's cut-off and the blended cut-off" if not args[-1][11] else "below today's cut-off"
+                p_ = (q["stake"] / q["pays"]) if q["stake"] and q["pays"] else None
+                skips.append(("league_shadow_q", str(q["qid"]), q["ts"], None, "skip", why,
+                              json.dumps({"cut_now": cur, "cut_blend": cb, "floor": floor, "pct": round(pct, 1)}, sort_keys=True),
+                              json.dumps([x[0] for x in legs if isinstance(x, (list, tuple)) and x][:12]), p_))
+        except Exception:
+            pass
     if args:
         with _SLOCK:
             STORE["db"].executemany("insert or ignore into league_shadow_q values(?,?,?,?,?,?,?,?,?,?,?,?,?,?)", args)
             STORE["db"].commit()
+    if skips:
+        try:
+            _skipl_table()
+            with _SLOCK:
+                STORE["db"].executemany("insert or ignore into skip_learn(src, key, ts, day, role, why, setval, legs, p_ref) "
+                                        "values(?,?,?,?,?,?,?,?,?)", skips)
+                STORE["db"].commit()
+        except Exception:
+            pass
     return len(args)
 
 
@@ -34534,6 +34826,22 @@ def store_x(sql, args=()):
         try:
             return db.execute(sql, args)
         except Exception as err:                     # history is best-effort: never break a trade over it
+            console_note(f"history: {type(err).__name__}: {err}")
+            return None
+
+
+def _add_column(table, col, typ):
+    """`alter table .. add column`, safe to race: under _SLOCK, and a column another thread just added ("duplicate
+    column name") is fine. Any other error is logged and returns None exactly as store_x does (best-effort history)."""
+    with _SLOCK:
+        db = STORE["db"]
+        if not db:
+            return None
+        try:
+            return db.execute(f"alter table {table} add column {col} {typ}")
+        except Exception as err:
+            if type(err).__name__ == "OperationalError" and "duplicate column name" in str(err):
+                return True
             console_note(f"history: {type(err).__name__}: {err}")
             return None
 
@@ -35930,6 +36238,12 @@ def smart_buy_filter(items, now=None):
         text = text or " + ".join(str(l.get("pick") or l.get("ticker") or "") for l in c.get("legs") or [])
         skipped.append({"id": c.get("id"), "text": text, "why": why, "stake": c.get("stake") or 0,
                         "events": _events_of(c), "league": c.get("league") or c.get("code")})
+        try:                                               # record-only (learning data): the reason and the dial's level in force
+            tk0 = [l.get("ticker") for l in c.get("legs") or [] if l.get("ticker")]
+            lv0 = sb_dial(tk0, now) if tk0 else {}
+            _skipl_bet(c, None, why, {"sbev": lv0.get("level"), "dial": lv0.get("key"), "under_fair": SB_UNDER_FAIR}, now=now)
+        except Exception:
+            pass
     return kept, skipped
 
 
@@ -37242,7 +37556,7 @@ def _price_table():
     if not CB_STATE.get("pcols"):                     # (#348) the share of the game left, for the comeback table
         have = {r["name"] for r in store_rows("pragma table_info(price_path)")}
         if "frac" not in have:
-            store_x("alter table price_path add column frac real")
+            _add_column("price_path", "frac", "real")
             have = {r["name"] for r in store_rows("pragma table_info(price_path)")}
         CB_STATE["pcols"] = "frac" in have
 
@@ -38285,7 +38599,7 @@ def _wp_tables():
     if not WPR.get("cols"):
         have = {r["name"] for r in store_rows("pragma table_info(wp_shadow)")}
         if "screened" not in have:
-            store_x("alter table wp_shadow add column screened text")
+            _add_column("wp_shadow", "screened", "text")
         have = {r["name"] for r in store_rows("pragma table_info(wp_shadow)")}
         WPR["cols"] = "screened" in have
     store_x("create index if not exists wp_shadow_ts on wp_shadow(ts)")
@@ -38706,7 +39020,7 @@ def _bp_tables():
         have = {r["name"] for r in store_rows(f"pragma table_info({tbl})")}
         for col, typ in cols:
             if col not in have:
-                ok = store_x(f"alter table {tbl} add column {col} {typ}") is not None and ok
+                ok = _add_column(tbl, col, typ) is not None and ok
     if ok:
         BP["tbl"] = db
     return ok
@@ -39118,7 +39432,7 @@ def _exit_shadow_table():
                 ("grade", "text"))                     # #137: 'cand' = passes the panel's own rule, 'wide' = below it
         for col, typ in cols:
             if col not in have:
-                store_x(f"alter table exit_shadow add column {col} {typ}")
+                _add_column("exit_shadow", col, typ)
         store_x("create index if not exists exit_shadow_k on exit_shadow(tickers)")
         have = {r["name"] for r in store_rows("pragma table_info(exit_shadow)")}
         SB_GATE["cols"] = all(c in have for c, _ in cols)  # a failed add (a busy file) is tried again next time
@@ -39624,6 +39938,21 @@ def sb_paper_build(now=None, force=False):
         _sb_paper_table()
         _sb_insert(out, "insert or replace into sb_paper values(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", raise_=True)
         store_x("delete from sb_paper where ts < ? or at < ?", (now - SB_LEARN_DAYS * 86400, now - 1))
+        try:                                               # record-only (learning data): why each skip was a skip, with the dial's level then
+            lv = {}
+            for r in rs:
+                if _sb_paper_role(r) != "skip":
+                    continue
+                if r["league"] not in lv:
+                    d_ = sb_dial(r["tickers"], now)
+                    lv[r["league"]] = (d_.get("level"), d_.get("key"))
+                single = r["kind"] in ("single", "line")
+                p_ = (r.get("first_price") or r.get("price")) if single else (SB_STAKE / r["pays"] if r.get("pays") else None)
+                skip_note("sb_paper", json.dumps(r["tickers"]), "smart buy gate turned it down (expected dollars under the league's bar)",
+                          {"sbev": lv[r["league"]][0], "dial": lv[r["league"]][1], "ev": r["ev"]},
+                          r["tickers"][:1] if single else r["tickers"], p_, day=r["day"], now=r["ts"])
+        except Exception:
+            pass
         SB_PAPER.pop("legs", None)
         return len(out)
     except Exception as err:

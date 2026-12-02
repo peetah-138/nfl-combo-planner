@@ -31,9 +31,10 @@ function faLessons(v,on,full){const L=v.lessons;if(!L)return '';
   fz=new Set(L.frozen||[]),
   recs=(L.recs||[]).map(x=>`<li>${esc(x.name)}: ${esc(x.state)}${x.n!=null?` (${x.n} bets, needs ${x.min})`:''}${x.note?' - '+esc(x.note):''}${full?` <button class="btn ghost" style="min-height:44px;min-width:44px" aria-label="${fz.has(x.rec)?'Resume':'Pause'} ${esc(x.name)}" data-rec="${esc(x.rec)}" data-on="${fz.has(x.rec)?'false':'true'}" onclick="faFreeze(this,this.dataset.rec,this.dataset.on==='true')">${fz.has(x.rec)?'Resume':'Pause'} this</button>`:''}</li>`).join('');
  return `<div class="m" style="font-size:12px;margin-top:8px"><b>Autopilot</b> <span class="tag ${L.switch&&on?'good':''}">${!L.switch?'Off':on?'On':'Waits for full auto'}</span><br>Once a week it may nudge one setting a small step when the results back it up, always inside your limits.
-  <details class="m fafmore" style="font-size:12px;margin-top:4px"><summary data-hsw="0" style="min-height:44px;display:flex;align-items:center;cursor:pointer">More about Autopilot</summary>While full auto is on, a record with enough bets that clearly passes its bar may move one small step a week, inside fixed limits. Your daily cap, loss limit and bankroll never change, and bets can grow up to 150% of their normal size, never past your limits. After a losing streak it gets more careful on its own, then eases back. A looser step that does worse the next week is undone. Smart sell's own numbers also adjust weekly, even with full auto off, and are never undone for you. You can take any change back with Undo last change, pause a setting, or use the switch to pause everything.</details></div>
+  <details class="m fafmore" style="font-size:12px;margin-top:4px"><summary data-hsw="0" style="min-height:44px;display:flex;align-items:center;cursor:pointer">More about Autopilot</summary>While full auto is on, a record with enough bets that clearly passes its bar may move one small step a week, inside fixed limits. Your daily cap, loss limit and bankroll never change, and bets can grow up to 150% of their normal size, never past your limits. After a losing streak it gets more careful on its own, then eases back. A looser step that does worse the next week is undone. Smart sell's own numbers also adjust weekly, even with full auto off, and are never undone for you. You can take any change back with Undo last change, pause a setting, or turn full auto off with the switch.</details></div>
   ${L.err?`<div class="sbw sbx"><i>⚠️</i><span style="flex:1">${esc(L.err)}</span></div>`:''}
   ${L.week?`<div class="m fawk" style="font-size:12.5px;margin:6px 0">${(L.week_quiet!=null?L.week_quiet:/made no changes/i.test(L.week))?esc(L.week):`<b>${esc(L.week)}</b>`}</div>`:''}
+  ${faLearnedNote(L)}
   ${faLearnedWeek(L,on)}
   ${lines?`<ul class="fab">${lines}</ul>`:'<div class="m" style="font-size:12px">Nothing learned yet.</div>'}
   ${learned?`<div class="m" style="font-size:12px">In use now:</div><ul class="fab">${learned}</ul>`:''}
@@ -47,6 +48,13 @@ function faLessons(v,on,full){const L=v.lessons;if(!L)return '';
   ${full?`<div class="fabtns"><button class="btn" onclick="faLessonsSet(this,${L.switch?'false':'true'})">${L.switch?'Turn Autopilot off':'Turn Autopilot on'}</button></div>`:''}`;}
 /* (#758) "What it learned this week": one plain line per setting (its value now, the last change with the dollars behind it, or
    "no change yet: X of Y bets needed") and how careful the brake is. Display only: the lines come built from the engine (fal_progress). */
+/* "What I learned this week": one plain line per autopilot or Smart Sell step of the last 7 days (what changed, from and to, why, what the
+   bets it changed did since), what waits for its turn, or a calm "no changes" line. Display only; the lines come built from the engine. */
+function faLearnedNote(L){const W=L.learned_week;if(!W)return '';
+ const li=(W.lines||[]).map(x=>`<li style="overflow-wrap:anywhere">${esc(x)}</li>`).join(''),nx=(W.next||[]).map(x=>`<li style="overflow-wrap:anywhere">${esc(x)}</li>`).join('');
+ return `<div class="m falnote" style="font-size:12.5px;margin:8px 0"><b>What I learned this week</b>
+  ${li?`<ul class="fab">${li}</ul>`:`<div class="m" style="font-size:12.5px;overflow-wrap:anywhere">${esc(W.idle||'No changes this week.')}</div>`}
+  ${nx?`<div class="m" style="font-size:12px;margin-top:4px">Testing next:</div><ul class="fab">${nx}</ul>`:''}</div>`;}
 function faLearnedWeek(L,on){const P=L.progress;if(!P)return '';
  const rows=(P.rows||[]).map(r=>`<li style="overflow-wrap:anywhere">${esc(r.text)}</li>`).join(''),
   ca=P.caution||{};
@@ -89,5 +97,5 @@ function faSet(b,on,o){o=o||{};const lim={};if(o.limits)for(const k of ['cap','m
  return send(false);}
 /* Learning health: a calm, read-only row. Green when everything that learns is writing on schedule; amber with the first reason otherwise; plain grey "Not checked" when the check itself could not run. */
 function faHealth(v){const h=v&&v.learning;if(!h)return '';const unread=h.ok==null||h.unread,ok=!unread&&h.ok!==false;   // unread = the check itself failed: neutral, never a green OK
- const line=String(h.line||''),extra=(h.issues||[]).slice(1),n=+h.n||0,more=!ok&&!unread&&n>1&&!/more\)/.test(line)?` (and ${n-1} more)`:'';   // (#795) the "(and N more)" shows on screen again, and the other problems can be opened
+ const line=String(h.line||''),extra=(h.issues||[]).slice(1),n=(h.issues||[]).length||+h.n||0,more=!ok&&!unread&&n>1&&!/more\)/.test(line)?` (and ${n-1} more)`:'';   // (#795) the "(and N more)" shows on screen again, and the other problems can be opened
  return `<div class="mini" id="fa_health">Is it keeping up?<b class="${ok||unread?'':'down'}">${unread?'<span class="tag">Not checked</span>':ok?'<span class="tag good">OK</span>':'<span class="tag">Needs a look</span>'}</b></div><div class="m" id="fa_health_line" style="font-size:12.5px;margin:2px 0 6px">${esc(line+more)}</div>${extra.length?`<details class="m" id="fa_health_more" style="font-size:12px;margin:0 0 6px"><summary style="min-height:44px;display:flex;align-items:center;cursor:pointer">See the other ${extra.length===1?'problem':extra.length+' problems'}</summary><ul class="fab">${extra.map(x=>`<li>${esc(x)}</li>`).join('')}</ul></details>`:''}`;}

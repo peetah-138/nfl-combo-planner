@@ -22,7 +22,7 @@ ENGINE = os.path.join(HOME, "engine.py")
 CONF = os.path.join(HOME, "watcher.json")
 REPO = "https://raw.githubusercontent.com/peetah-138/nfl-combo-planner/main/"
 NTFY = os.environ.get("COMBOWATCH_NTFY", "https://ntfy.sh")
-WATCHER_VERSION = "2026.12.01.158"
+WATCHER_VERSION = "2026.12.02.159"
 
 # Settings the phone may change on the watcher. Keys and anything else are never accepted.
 SYNCED = ("take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "bankroll", "ride", "tp_follow", "tp_auto", "tp_ladder", "refresh_secs", "auto_sell", "auto_cap", "flex_sell", "flex_learn", "flex_backstop", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "learned_guards", "mkt_hold",
@@ -3904,7 +3904,7 @@ def webapp_main():
                     if c["gen"] == gen:
                         break
             except Exception as err:
-                log("results rebuild:", type(err).__name__, err)   # the detail stays in the log; the screen only ever gets fixed wording (#791, #794)
+                log("results rebuild:", type(err).__name__)   # the error text is not logged (#823); the screen only ever gets fixed wording (#791, #794)
                 with c["done"]:
                     c["err"] = "account" if isinstance(err, ResultsReadFailed) else "build"
                     c["failat"] = time.time()   # (#791) a failed read is not retried by every look: see RES_FAIL_PAUSE
@@ -3939,7 +3939,7 @@ def webapp_main():
         if same and now - c["at"] < RES_STALE_MAX:
             return dict(v, stale=True, age=int(now - c["at"]))   # nothing moved, just a little old: show it now, the rebuild lands next look
         if v is not None and c["err"] and now - c["at"] < stale_max:
-            return dict(v, stale=True, age=int(now - c["at"]), moved=True, failed=c["err"] == "account")
+            return dict(v, stale=True, age=int(now - c["at"]), moved=c["err"] == "account" or c["money"] != m or m is None, failed=c["err"] == "account")   # (#822) only an unreadable Kalshi makes "money moved" a guess; another failed rebuild says so only when the stamp changed
         end = now + (RES_WAIT if v is not None else RES_FIRST_WAIT)
         with c["done"]:
             while time.time() < end and c["busy"] and not (c["v"] is not None and c["money"] == m and c["bgen"] == c["gen"] and not c["err"]):
@@ -3948,7 +3948,7 @@ def webapp_main():
             if v2 is not None and c["money"] == m and c["bgen"] == c["gen"] and not c["err"]:
                 return v2
             if v2 is not None and time.time() - c["at"] < (RES_STALE_FAIL_MAX if c["err"] == "account" else RES_STALE_MAX):
-                return dict(v2, stale=True, age=int(time.time() - c["at"]), moved=c["money"] != m or m is None or bool(c["err"]),
+                return dict(v2, stale=True, age=int(time.time() - c["at"]), moved=c["money"] != m or m is None or c["err"] == "account",
                             failed=c["err"] == "account")   # moved: a sale/fill/settlement since this copy, so its money is out of date and the page says so at once
         if c["err"] == "account":
             return {"error": "Couldn't reach your Kalshi account just now, and there is no recent copy to show. Try again in a moment.", "building": True}
@@ -6255,7 +6255,7 @@ def start_hub(conf, E, odds=None):
                 paused = paused or (os.path.exists(CONF) and bool(load_conf().get("paused")))
             except (OSError, ValueError, AttributeError):
                 paused = True                            # can't read the Pause switch: never move on a guess
-            log("phone pot move:", str(req.get("amount"))[:12], str(req.get("frm"))[:4], "->", str(req.get("to"))[:4])
+            log("phone pot move requested")   # no amount in the log (#823)
             return E.pot_transfer(req.get("frm"), req.get("to"), req.get("amount"), cid=req.get("cid"), paused=paused)
         if op == "pot_clear":
             return {"ok": E.pot_clear(str(req.get("cid") or "")[:40])}

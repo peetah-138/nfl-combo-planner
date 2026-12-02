@@ -98,8 +98,8 @@ DAY = 86400
 
 
 def sale(ts, tick, bid, won, n=10):
-    E.store_x("insert into sell_log(ts, ticker, result, why, kind, side, offer, cost, pays, frac, chance, outcome, held, live, ask) "
-              "values(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+    E.store_x("insert into sell_log(ts, ticker, result, why, kind, side, offer, cost, pays, frac, chance, outcome, held, live, ask, done) "
+              "values(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,1)",
               (ts, tick, "sold", "smart", "win", "yes", bid * n, 5.0, n, 1.0, 0.6, "won" if won else "lost",
                float(n) if won else 0.0, 1, None))
 

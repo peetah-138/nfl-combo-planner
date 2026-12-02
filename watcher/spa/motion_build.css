@@ -1,0 +1,11 @@
+/* Motion round 3, package 2: Build and approve (see motion_build.js). Styling for the short-lived pieces the script adds: the lock-in
+   ring and the ghost of a card that has just left. Everything animates by Web Animations (transform and opacity only), so there are no
+   keyframes and no loops here. Both pieces are removed by the script when done and hidden outright with reduced motion or data-motion=off. */
+.mbl-host{position:relative}
+.mbl-ring{position:absolute;inset:0;border-radius:inherit;pointer-events:none;box-shadow:inset 0 0 0 2px var(--yes);opacity:0;z-index:2}
+.mbl-ghost{position:fixed;margin:0;pointer-events:none;z-index:40;box-sizing:border-box}
+.ps .tag.mpop{display:inline-block}
+@media (prefers-reduced-motion:reduce){
+ .mbl-ring,.mbl-ghost{display:none!important}
+}
+:root[data-motion=off] .mbl-ring,:root[data-motion=off] .mbl-ghost,html.mhide .mbl-ring,html.mhide .mbl-ghost{display:none!important}
