@@ -71,7 +71,7 @@ sale(NOW - 92 * DAY, "V1")                      # void
 sale(NOW - 93 * DAY, "M1")                      # no result known
 sale(NOW - 94 * DAY, "P1", pays=None)           # won with no recorded contracts: no guess
 sale(NOW - 95 * DAY, "W1", outcome="lost", held=1.23)   # an existing value (different ts, same ticker)
-E._market_results = lambda tks: {t: v for t, v in {"W1": "yes", "L1": "no", "V1": "void", "P1": "yes"}.items() if t in tks}
+E._market_results = lambda tks, failed=None: {t: v for t, v in {"W1": "yes", "L1": "no", "V1": "void", "P1": "yes"}.items() if t in tks}
 n = E.sale_backfill(NOW)
 g = {r["ticker"] + str(round(r["ts"])): r for r in rows("select * from sell_log")}
 w1 = rows("select * from sell_log where ticker='W1' and outcome='won'")
@@ -85,9 +85,9 @@ ok("E7 count", n == 3 and len(g) == 6)
 before = rows("select * from sell_log order by ts")
 n2 = E.sale_backfill(NOW + 10)
 after = rows("select * from sell_log order by ts")
-stamp_only = all({k: v for k, v in x.items() if k != "bf_at"} == {k: v for k, v in y.items() if k != "bf_at"} for x, y in zip(before, after))
+stamp_only = all({k: v for k, v in x.items() if k not in ("bf_at", "bf_n")} == {k: v for k, v in y.items() if k not in ("bf_at", "bf_n")} for x, y in zip(before, after))
 ok("E8 second run is idempotent (only the look stamp may change)", n2 == 0 and stamp_only)
-E._market_results = lambda tks: (_ for _ in ()).throw(RuntimeError("down"))
+E._market_results = lambda tks, failed=None: (_ for _ in ()).throw(RuntimeError("down"))
 ok("E9 a failing read never raises and changes nothing", E.sale_backfill(NOW + 20) == 0)
 ok("E10 the new column exists", "bf_at" in {r["name"] for r in rows("pragma table_info(sell_log)")})
 
@@ -142,15 +142,98 @@ ok("G3 sb_paper_build writes a row for a skip-role bet", len(g) == 1 and json.lo
 E.store_x("delete from sell_log")
 sale(NOW - 90 * DAY, "S1")
 calls = []
-E._market_results = lambda tks: (calls.append(list(tks)) or {})
+E._market_results = lambda tks, failed=None: (calls.append(list(tks)) or {})
 E.sale_backfill(NOW)
 E.sale_backfill(NOW + 600)
 ok("H1 an unresolved sale is not asked about again within the cooldown", len(calls) == 1)
 E.sale_backfill(NOW + E.SKIPL["relook"] + 60)
 ok("H2 it is asked again after the cooldown", len(calls) == 2)
-E._market_results = lambda tks: {"S1": "yes"}
+E._market_results = lambda tks, failed=None: {"S1": "yes"}
 ok("H3 a backfilled sale leaves done empty (the sell-more record needs done, so it never sees it)",
    E.sale_backfill(NOW + 3 * E.SKIPL["relook"]) == 1 and rows("select outcome, done from sell_log where ticker='S1'")[0] == {"outcome": "won", "done": None})
+
+# ---- J. record only: live inputs identical, window, give-up limit, flag, edge cases
+E.store_x("delete from sell_log")
+E.store_x("create table if not exists bets(combo text, cost real, pays real, legs text, first_seen real, settled real, status text)")
+E.store_x("delete from bets")
+
+
+def sale2(ts, tk, side="yes", pays=10.0, frac=0.5, chance=0.6, offer=3.0, cost=4.0, outcome=None, held=None, done=None, kind="single"):
+    E.store_x("insert into sell_log(ts, ticker, result, why, kind, side, offer, cost, pays, frac, chance, outcome, held, done) "
+              "values(?,?,?,?,?,?,?,?,?,?,?,?,?,?)", (ts, tk, "sold", "smart sell", kind, side, offer, cost, pays, frac, chance, outcome, held, done))
+
+
+def snap():
+    sell_f = []
+    try:
+        sell_f = E.more_settled(NOW)
+    except Exception as err:
+        sell_f = [type(err).__name__]
+    return json.dumps([E._sbar_rows(NOW), E._knob_items(), sell_f, E.sell_scorecard(None, NOW)], sort_keys=True, default=str)
+
+
+sale2(NOW - 70 * DAY, "KXNBAGAME-26OCT01AAABBB-AAA", outcome="won", held=5.0, done=NOW - 69 * DAY)      # live-completed, old
+sale2(NOW - 80 * DAY, "OLD1")                                                                          # unfilled, past the window
+sale2(NOW - 81 * DAY, "OLD2", kind="combo")
+sale2(NOW - 10 * DAY, "NEW1")                                                                          # inside the live window
+E.store_x("insert into bets values('OLD2', 4.0, 10.0, '[\"KXNBAGAME-26OCT01CCCDDD-CCC\"]', ?, ?, 'cashed')", (NOW - 82 * DAY, NOW - 80 * DAY))
+E.SELL_LOG = os.path.join(tempfile.mkdtemp(), "sl.jsonl")
+with open(E.SELL_LOG, "w") as f:
+    f.write(json.dumps({"more": True, "at": NOW - 80 * DAY, "ticker": "OLD1", "net": 1.0, "result": "sold"}) + "\n")
+before = snap()
+E._market_results = lambda tks, failed=None: {t: "yes" for t in tks}
+n = E.sale_backfill(NOW)
+ok("J1 a sale inside the live follower's 60 days is left for the live path", rows("select outcome, bf_at from sell_log where ticker='NEW1'")[0] == {"outcome": None, "bf_at": None})
+ok("J2 the old unfilled sales are filled, done stays empty", n == 2 and all(r["outcome"] == "won" and r["done"] is None for r in rows("select * from sell_log where ticker in ('OLD1','OLD2')")))
+ok("J3 sale bar, knob stepper, sell-more record and scorecard are identical before and after a backfill", before == snap())
+ok("J3b the live-completed sale is still in the evidence", len(E._sbar_rows(NOW)) == 1)
+
+# give-up limit: a market that never resolves is asked 5 times, then left; a 429 is not a look
+E.store_x("delete from sell_log"); sale2(NOW - 90 * DAY, "GONE1")
+calls = []
+E._market_results = lambda tks, failed=None: (calls.append(1) or {})
+for k in range(8):
+    E.sale_backfill(NOW + k * (E.SKIPL["relook"] + 60))
+ok("J4 an unresolved sale is asked about only SALE_BF_LOOKS times", len(calls) == E.SALE_BF_LOOKS and rows("select bf_n from sell_log")[0]["bf_n"] == E.SALE_BF_LOOKS)
+
+
+def r429(tks, failed=None):
+    if failed is not None:
+        failed.update(tks)
+    return {}
+
+
+E.store_x("delete from sell_log"); sale2(NOW - 90 * DAY, "T429")
+E._market_results = r429
+for k in range(8):
+    E.sale_backfill(NOW + k * (E.SKIPL["relook"] + 60))
+x = rows("select bf_n, outcome from sell_log")[0]
+ok("J5 a 429 never counts as a look and never fills", not x["bf_n"] and x["outcome"] is None)
+E._market_results = lambda tks, failed=None: {"T429": "yes"}
+ok("J5b the same sale is filled once Kalshi answers", E.sale_backfill(NOW + 9 * (E.SKIPL["relook"] + 60)) == 1)
+
+# flag off
+E.store_x("delete from sell_log"); sale2(NOW - 90 * DAY, "F1")
+calls.clear()
+E._market_results = lambda tks, failed=None: (calls.append(1) or {"F1": "yes"})
+E.SALE_BACKFILL = False
+ok("J6 flag off: nothing read, nothing written", E.sale_backfill(NOW) == 0 and not calls and rows("select outcome, bf_at from sell_log")[0] == {"outcome": None, "bf_at": None})
+E.SALE_BACKFILL = True
+
+# edge cases: win on NO, frac missing, several partial sales of one market
+E.store_x("delete from sell_log")
+sale2(NOW - 90 * DAY, "NO1", side="no", pays=8.0, frac=0.25)
+sale2(NOW - 90 * DAY, "NO2", side="no", pays=8.0, frac=0.25)
+sale2(NOW - 91 * DAY, "FR1", pays=6.0, frac=None)
+sale2(NOW - 92 * DAY, "PT1", pays=10.0, frac=0.3)
+sale2(NOW - 92 * DAY + 5, "PT1", pays=10.0, frac=0.2)
+sale2(NOW - 92 * DAY + 9, "PT1", pays=10.0, frac=0.5)
+E._market_results = lambda tks, failed=None: {"NO1": "no", "NO2": "yes", "FR1": "yes", "PT1": "yes"}
+ok("J7 batch fills all", E.sale_backfill(NOW) == 6)
+ok("J8 a win on side no pays held; a loss on no is zero", rows("select held from sell_log where ticker='NO1'")[0]["held"] == 2.0
+   and rows("select outcome, held from sell_log where ticker='NO2'")[0] == {"outcome": "lost", "held": 0.0})
+ok("J9 frac missing counts the whole position", rows("select held from sell_log where ticker='FR1'")[0]["held"] == 6.0)
+ok("J10 several partial sales of one market each get their own share", sorted(r["held"] for r in rows("select held from sell_log where ticker='PT1'")) == [2.0, 3.0, 5.0])
 
 # ---- I. migration: an old sell_log with no bf_at gains the column, keeps its row, and the flag is set
 E.STORE["db"] = None                            # open a second, brand-new file

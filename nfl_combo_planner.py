@@ -11829,7 +11829,7 @@ def flex_fb_events(scope, since, lo_share, hi_share):
     rows = store_rows(
         "select s.ts, s.ticker, k.ts sale_ts, s.offer, s.first_offer, s.accept, k.offer sale_offer, k.held, k.outcome, g.league "
         "from flex_shadow s join sell_log k on k.ticker = s.ticker and k.result = 'sold' and k.ts >= s.ts "
-        "and k.ts < s.ts + ? and k.outcome in ('won', 'lost') left join ledger g on g.ticker = s.ticker "
+        "and k.ts < s.ts + ? and k.outcome in ('won', 'lost') and k.done is not null left join ledger g on g.ticker = s.ticker "
         "where s.try > 0 and s.ts > ? order by s.ts", (FLEX_FB_WINDOW, since))
     out, by_sale, last_ts = [], {}, {}
     for r in rows:                                                 # every retry of a sale, in band or not (#499)
@@ -28716,6 +28716,8 @@ BOARD = {"at": 0, "v": None}
 SALE_OUT = {"at": 0}
 BOARD_FEW = 20                 # fewer settled bets than this in a group: shown, but marked "too few to trust"
 SALE_FOLLOW_DAYS = 60          # how long a sale's games are followed for "what holding would have paid"
+SALE_BACKFILL = True           # record only (learning data): False stops sale_backfill entirely (nothing is read or written)
+SALE_BF_LOOKS = 5              # a sale whose result never arrives (delisted market, win with no contracts) is asked about this often, then left
 LEDGER_FROZEN = 180            # a ledger row closed longer ago than this is never rewritten (Kalshi's fills go back 200 days)
 BOARD_COMBO_MIN = 30           # combos have heavy tails (a few big wins): they need this many settled bets before a verdict
 BOARD_Z = 2.5                  # standard errors before a breakdown's sentence says "more (or worse) than luck explains"
@@ -28746,13 +28748,14 @@ def _ledger_table():
             except Exception:
                 pass
         have = {r.get("name") for r in store_rows("pragma table_info(sell_log)")}
-        try:                                       # record-only (learning data): when the backfill last looked at a sale
-            if have and "bf_at" not in have:
-                store_x("alter table sell_log add column bf_at real")
-        except Exception:
-            pass
+        for col in ("bf_at", "bf_n"):              # record-only (learning data): when the backfill last looked at a sale, and how often
+            try:
+                if have and col not in have:
+                    store_x(f"alter table sell_log add column {col} real")
+            except Exception:
+                pass
         have = {r.get("name") for r in store_rows("pragma table_info(sell_log)")}
-        STORE["sell_bf"] = "bf_at" in have
+        STORE["sell_bf"] = {"bf_at", "bf_n"} <= have
         STORE["sell_ctx"] = {"mins_left", "lead"} <= have   # else the sale is written without them, as before
         STORE["sell_live"] = {"live", "ask"} <= have   # else the old columns (a busy file): sales are never lost
         STORE["sell_disc"] = STORE["sell_live"] and "disc" in have   # #300: only `disc` missing keeps live/ask
@@ -29179,8 +29182,9 @@ def sell_declined_note(rec):
         pass
 
 
-def _market_results(tickers):
-    """{ticker: 'yes'/'no'/'void'} for markets Kalshi has settled (public read, 50 a call). A failed call just waits."""
+def _market_results(tickers, failed=None):
+    """{ticker: 'yes'/'no'/'void'} for markets Kalshi has settled (public read, 50 a call). A failed call just waits
+    (its tickers are added to `failed` when a set is passed, so a caller can tell "asked, no result" from "could not ask")."""
     res, tickers = {}, list(tickers)
     for i in range(0, len(tickers), 50):
         try:
@@ -29195,6 +29199,8 @@ def _market_results(tickers):
                 elif st in ("settled", "finalized") and m.get("result") not in (None, ""):
                     res[m.get("ticker")] = "void"
         except (requests.RequestException, ValueError, AttributeError):
+            if failed is not None:
+                failed.update(tickers[i:i + 50])
             continue
     return res
 
@@ -29396,30 +29402,37 @@ def sale_backfill(now=None, batch=100):
     window) or never reached. Same formula as `sale_outcomes`, from Kalshi's settled result only (public read, `_market_results`).
     Never overwrites (`outcome is null` in the update), never guesses: no result, or a win with no recorded contracts, is left
     as it was. Each look is stamped in `bf_at` and a row is looked at again only after SKIPL["relook"] (a day), so a stuck row
-    neither starves the rest nor is asked about every pass. `done` is left empty on purpose: `more_settled` needs it, so the
-    smart-sell-more record never sees a backfilled row. Nothing that trades reads this function. Never raises."""
+    neither starves the rest nor is asked about every pass. `done` is left empty on purpose and every live reader of outcome/held requires it (sale
+    bar, knob stepper, smart-sell-more, flex fallback, sell scorecard), so no live decision sees a backfilled row. Nothing that trades reads this function. Never raises."""
     try:
-        if not STORE.get("db"):
+        if not SALE_BACKFILL or not STORE.get("db"):
             return 0
         _ledger_table()
         if not STORE.get("sell_bf"):
             return 0
         now = now or time.time()
+        # only sales older than the live follower's window (sale_outcomes follows `ts > now - SALE_FOLLOW_DAYS`): a sale it
+        # still follows is left to it, so `done` is never left empty here for a sale the live path would have completed
         a = store_rows("select rowid as id, ticker, side, pays, frac from sell_log where result='sold' and outcome is null "
-                       "and ts < ? and (bf_at is null or bf_at < ?) order by bf_at is not null, bf_at, ts limit ?",
-                       (now - 3600, now - SKIPL["relook"], int(batch)))
+                       "and ts < ? and coalesce(bf_n, 0) < ? and (bf_at is null or bf_at < ?) "
+                       "order by bf_at is not null, bf_at, ts limit ?",
+                       (now - SALE_FOLLOW_DAYS * 86400, SALE_BF_LOOKS, now - SKIPL["relook"], int(batch)))
         if not a:
             return 0
-        res = _market_results(list(dict.fromkeys(r["ticker"] for r in a if r["ticker"])))
+        failed = set()
+        res = _market_results(list(dict.fromkeys(r["ticker"] for r in a if r["ticker"])), failed)
         n = 0
         for r in a:
             got = res.get(r["ticker"])
-            if not got:
+            if r["ticker"] in failed:              # Kalshi could not be reached (429, timeout): not a look, just wait a day
                 store_x("update sell_log set bf_at=? where rowid=? and outcome is null", (now, r["id"]))
+                continue
+            if not got:
+                store_x("update sell_log set bf_at=?, bf_n=coalesce(bf_n, 0) + 1 where rowid=? and outcome is null", (now, r["id"]))
                 continue
             won = got == (r["side"] or "yes")
             if won and got != "void" and not r["pays"]:
-                store_x("update sell_log set bf_at=? where rowid=? and outcome is null", (now, r["id"]))
+                store_x("update sell_log set bf_at=?, bf_n=coalesce(bf_n, 0) + 1 where rowid=? and outcome is null", (now, r["id"]))
                 continue                           # a win with no recorded contracts: no guess
             held = round((r["pays"] or 0) * (r["frac"] or 1.0), 2) if won else 0.0
             store_x("update sell_log set outcome=?, held=?, bf_at=? where rowid=? and outcome is null",
@@ -29644,7 +29657,9 @@ def sell_scorecard(rows=None, now=None):
     now = now or time.time()
     _ledger_table()
     led = {r["ticker"]: r for r in (rows if rows is not None else _ledger_rows())}
-    sales = store_rows("select ts, ticker, why, kind, side, offer, cost, pays, frac, by, combo, outcome, held from "
+    sales = store_rows("select ts, ticker, why, kind, side, offer, cost, pays, frac, by, combo, "
+                       "case when done is null then null else outcome end as outcome, "
+                       "case when done is null then null else held end as held from "
                        "sell_log where result='sold' order by ts")
     groups = defaultdict(lambda: {"n": 0, "done": 0, "sold": 0.0, "held": 0.0, "early": 0, "right": 0, "early_usd": 0.0})
     auto = set()
@@ -32024,7 +32039,7 @@ def _knob_items(days=KNOB_DAYS):
         auto = {r["ticker"] for r in store_rows("select distinct ticker from sell_log where result='sold'")}
         res = {r["ticker"]: r["outcome"] for r in store_rows(
             "select ticker, outcome from ledger where outcome in ('won','lost')") if r["ticker"] in auto}
-        for r in store_rows("select ticker, outcome from sell_log where result='sold' and outcome in ('won','lost')"):
+        for r in store_rows("select ticker, outcome from sell_log where result='sold' and outcome in ('won','lost') and done is not null"):
             res.setdefault(r["ticker"], r["outcome"])      # smart sell's own sales only, never your own Cash out taps
         for r in store_rows("select combo, cost, pays, legs, first_seen from bets where status = 'cashed' and settled > ?",
                             (cut,)):
@@ -33084,7 +33099,8 @@ def _sbar_rows(now):
     fees), s: stake}. A sale with no logged chance, an unsettled or void bet, or any unreadable number is left out."""
     out = []
     for r in store_rows("select ts, ticker, kind, offer, cost, pays, frac, chance, live, ask, disc, outcome, held from "
-                        "sell_log where result='sold' and coalesce(why,'') not in ('cut loss','take profit','lock in','plan') "
+                        "sell_log where result='sold' and done is not null "
+                        "and coalesce(why,'') not in ('cut loss','take profit','lock in','plan') "
                         "and ts > ? order by ts", (now - SBAR["days"] * 86400,)):
         try:
             if r.get("outcome") in (None, "void") or r.get("held") is None:
