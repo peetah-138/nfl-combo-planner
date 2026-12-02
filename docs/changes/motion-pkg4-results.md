@@ -2,7 +2,7 @@
 
 **Section:** Results / Games screens. All in `watcher/spa/motion_results.js` and `motion_results.css`. No money path is touched; nothing is fetched.
 
-- **KPI count-up.** The five Results tiles count up (500 ms at most, `Motion.count`) on the first paint of a visit, i.e. when the page was
+- **KPI count-up.** Only the non-money Results tiles (return %, won, cashed) count up; dollar tiles never count and show their exact value at once. These count up (500 ms at most, `Motion.count`) on the first paint of a visit, i.e. when the page was
   empty or a skeleton was showing. The tile's text is the true value from the first frame; only the drawn digits count. Zero, dashes
   and text stay still. A refresh, a filter tap or a stale redraw never counts.
 - **Layout-shaped skeleton.** The Results loading state now ends in a heading plus three history-row shapes (legs line, title line,
