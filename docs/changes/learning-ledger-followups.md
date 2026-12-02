@@ -8,3 +8,7 @@
 - **#844 lock scope.** `_ledger_table` serialises migrators with its own lock and takes the history lock per statement, not across the whole setup, so other history writes are not held up behind a busy file's column adds.
 - **#844 ready flag.** `ledger_ok` is set only when every column exists; after a failed add the setup is retried after `LEDGER_RETRY` (5 minutes), not on every call. The per-feature flags (`sell_live`, etc.) are unchanged.
 - **#844 test.** `t_ledger_race` counts the ALTERs (each column exactly once) and covers the partial failure and retry. New `t_learning_followups.py`.
+- **#838 sb_paper key migration.** On first open of the table, old `["T1",...]` sb_paper skips are renamed to `day|[...]` (a clash with an existing new-key row is ignored and the old row dropped), so the 60-day re-walk does not double the evidence. Idempotent; a failure is harmless.
+- **#844 retry wait.** The ledger setup's retry wait doubles per failure (5 min up to an hour), so a permanent failure logs far fewer `history:` lines.
+- **Timing log.** While the ledger is still being retried, the timing record still reads ledger fees (the table's fee columns exist from the create) instead of storing 0.
+- **Per-source cap.** Commented: three sources at 50,000 can reach the shared 150,000 ceiling and silence a fourth (accepted).

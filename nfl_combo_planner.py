@@ -24501,6 +24501,7 @@ def timing_bucket(kick, bought_at, live=False):
 # ignore: its first reason stands) and only ever gets its close added. `close` = the legs' last Kalshi price before their
 # games started, multiplied (empty unless every leg has one: never a guess); `clv` = close / the price the skip would have
 # paid - 1. It is a separate table because sb_paper and fa_slots rows are replaced and pruned. No dollar balance is stored.
+# Note: three sources each at src_max (50,000) can reach the shared 150,000 ceiling and silence a fourth; accepted.
 SKIPL = {"keep": 120 * 86400, "give_up": 10 * 86400, "relook": 86400, "max": 150000, "src_max": 50000, "db": None, "full": False, "full_src": set(), "seen": set()}
 
 
@@ -24511,6 +24512,11 @@ def _skipl_table():
     store_x("create table if not exists skip_learn(src text, key text, ts real, day text, role text, why text, setval text, "
             "legs text, p_ref real, close real, clv real, done real, primary key(src, key))")
     store_x("create index if not exists skip_learn_ts on skip_learn(ts)")
+    # (#838 follow-up) one-time, idempotent: sb_paper skips used to be keyed by the tickers list alone; the key is now
+    # day|tickers and the build re-walks 60 days, so an old row would get a twin. Rename old keys (a clash with an
+    # existing new-key row is ignored), then drop the old rows that clash. Failures are harmless (store_x never raises).
+    store_x("update or ignore skip_learn set key = day || '|' || key where src='sb_paper' and key like '[%' and day is not null")
+    store_x("delete from skip_learn where src='sb_paper' and key like '[%' and day is not null")
     SKIPL["db"] = db
     SKIPL["seen"].clear()
     SKIPL["full"] = False
@@ -24718,7 +24724,7 @@ def timing_log_pass(now=None, log=console_note):
         tks = {l.get("ticker") for _, _, c in items for l in (c.get("legs") or []) if l.get("ticker")}
         closes = close_prices(sorted(tks), mid=True) if tks else {}
         led = {}
-        if STORE.get("ledger_ok") and tks:              # (#649) only the tickers these bets need, not the whole ledger
+        if (STORE.get("ledger_ok") or STORE.get("ledger_retry")) and tks:   # (#649) (the ledger table and its fee columns exist from the create, even while a later column add is being retried) only the tickers these bets need, not the whole ledger
             tl_ = sorted(tks)
             for i_ in range(0, len(tl_), 400):
                 part = tl_[i_:i_ + 400]
@@ -28855,8 +28861,11 @@ def _ledger_table():
         led = {r.get("name") for r in store_rows("pragma table_info(ledger)")}
         if {"nf", "n_bought", "unit_cost"} <= led and {"live", "ask", "disc", "mins_left", "lead", "bf_at", "bf_n"} <= have:
             STORE["ledger_ok"] = True
+            STORE.pop("ledger_fails", None)
         else:                                       # (#844) a column add failed: not "ready"; try again later, not on every call
-            STORE["ledger_retry"] = time.time() + LEDGER_RETRY
+            n_ = STORE.get("ledger_fails", 0)           # the wait doubles per failure (5 min, 10, 20 ... up to an hour): a permanent failure logs little
+            STORE["ledger_fails"] = n_ + 1
+            STORE["ledger_retry"] = time.time() + min(3600, LEDGER_RETRY * 2 ** min(n_, 4))
 
 
 def fill_yes_delta(f, pos, n):

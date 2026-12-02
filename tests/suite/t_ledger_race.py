@@ -68,3 +68,14 @@ ok("no retry before the wait is over", not E.STORE.get("ledger_ok"))
 E._add_column = real_add; E.STORE["ledger_retry"] = 0
 E._ledger_table()
 ok("the retry completes the setup and sets the flag", E.STORE.get("ledger_ok") is True and E.STORE.get("sell_bf") is True)
+
+# the wait doubles per failure (a permanent failure logs little): fail again after the retry window and check the gap grew
+E.STORE.pop("ledger_ok", None); E.STORE.pop("ledger_retry", None); E.STORE.pop("ledger_fails", None)
+E._add_column = lambda t, c, y: None if c == "bf_n" else real_add(t, c, y)
+E.store_x("drop table sell_log")
+E.store_x("create table sell_log(ts real, ticker text, result text, why text, kind text, side text, offer real, cost real, "
+          "pays real, frac real, chance real, by text, combo text, outcome text, held real, done real, primary key(ts, ticker, result))")
+E._ledger_table(); w1 = E.STORE["ledger_retry"] - time.time()
+E.STORE["ledger_retry"] = 0; E._ledger_table(); w2 = E.STORE["ledger_retry"] - time.time()
+ok("the retry wait doubles after a repeat failure", w2 > w1 * 1.8 and w2 <= 3600, (w1, w2))
+E._add_column = real_add

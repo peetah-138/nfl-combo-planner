@@ -39,3 +39,17 @@ E.skip_note("sb_paper", k2, "x", None, ["T1", "T2"], 0.5, day="2026-11-27", now=
 ok("3 same combo on two days is two rows", len(rows("select 1 from skip_learn where src='sb_paper'")) == 2)
 src = open("wahome/engine.py").read()
 ok("3b sb_paper_build keys by day", """skip_note("sb_paper", f'{r["day"]}|{json.dumps(r["tickers"])}'""" in src)
+
+# 4. one-time sb_paper key migration: an old ["T1",..] skip is renamed day|[..]; one that already has a new-key twin is dropped; idempotent
+E.store_x("delete from skip_learn where src='sb_paper'")
+day = dt.datetime.now(E.PACIFIC).strftime("%Y-%m-%d")
+old, tw = json.dumps(["KXNBAGAME-26NOV19AABB-AA"]), json.dumps(["KXNBAGAME-26NOV19CCDD-CC"])
+for k in (old, f"{day}|{tw}", tw):
+    E.store_x("insert into skip_learn(src, key, ts, day, role, why) values('sb_paper',?,?,?,'skip','x')", (k, NOW, day))
+E.SKIPL["db"] = None
+E._skipl_table()
+ks = sorted(r["key"] for r in rows("select key from skip_learn where src='sb_paper'"))
+ok("4 old key renamed, twin not doubled", ks == sorted([f"{day}|{old}", f"{day}|{tw}"]))
+E.SKIPL["db"] = None
+E._skipl_table()
+ok("4b migration is idempotent", len(rows("select key from skip_learn where src='sb_paper'")) == 2)
