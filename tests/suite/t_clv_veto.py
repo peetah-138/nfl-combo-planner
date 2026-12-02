@@ -271,7 +271,7 @@ def old_table():
     E.store_x("drop table if exists timing_skips", ())
     E.store_x("create table timing_skips(key text primary key, ts real, day text, bucket text, kind text, stake real, "
               "pays real, tickers text, outcome text, pnl real)")
-    E.store_x("insert into timing_skips values ('dOld|o1',?,'dOld','lt1h','single',5.0,null,null,null,null)", (NOW - 3600,))
+    E.store_x("insert into timing_skips(key,ts,day,bucket,kind,stake,pays,tickers,outcome,pnl) values ('dOld|o1',?,'dOld','lt1h','single',5.0,null,null,null,null)", (NOW - 3600,))
     E.STORE.pop("tskip_src", None)
 old_table()
 E._tskip_table()
