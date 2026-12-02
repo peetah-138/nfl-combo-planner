@@ -42,7 +42,7 @@ ok("no css file animates a background (background-position is gone everywhere)",
    [f for f in m["css"] if "background-position" in nocomment(rd(f))])
 
 # every infinite animation must be a known loop. Names are the keyframes used; a new one fails until it is gated and listed here.
-LOOPS = {"floaty", "sp", "sdot", "pulse", "pulse2", "lvring", "lvsheen", "fxdot", "fxnudge", "fxrzg", "fxezg", "m6sweep", "m6sweepin", "m4halo", "m7sweep", "flick", "glow", "ring2"}
+LOOPS = {"floaty", "sp", "sdot", "pulse", "pulse2", "lvring", "lvsheen", "fxdot", "fxnudge", "fxrzg", "fxezg", "m6sweep", "m6sweepin", "m4halo", "m7sweep", "flick", "glow", "ring2", "malive"}
 found, unknown = set(), []
 for f in m["css"]:
     for mm in re.finditer(r"animation(?:-name)?\s*:([^;}]*)", nocomment(rd(f))):
