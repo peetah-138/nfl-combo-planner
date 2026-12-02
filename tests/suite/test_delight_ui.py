@@ -103,6 +103,19 @@ with sync_playwright() as pw:
     pg.evaluate("faCard({on:false,lessons:{log:['Trim stakes on back-to-backs','Skip late NBA totals'],log_notes:[]}},false)"); time.sleep(.5)
     if "learned" in (pg.evaluate("document.querySelector('#toast.on')?document.querySelector('#toast').textContent:''") or ""): bad("a lesson should toast once")
 
+    # ---- (#795) plain words on the full-auto card, the health "(and N more)" back on screen, and "Pause this" matching the rest
+    h = pg.evaluate("""(()=>{const v={on:true,ok:true,open:0,max_open:5,spent:0,cap:20,free:50,bank:100,loss_today:0,day_loss:10,streak:0,streak_limit:3,blockers:[],gate_ready:false,limits:{cap:20,max_open:5,streak:3,day_loss:10},
+      learning:{ok:false,n:3,line:'Exit tuner has not written. (and 2 more)',issues:['Exit tuner has not written.','Kalshi read failing.','No settled bets.']},
+      lessons:{switch:true,log:[],recs:[{rec:'bar',name:'Combo bars',state:'on',n:5,min:30}],frozen:['bar'],clv:{text:'Price check: NFL +1.0% on 40 buys.',lines:[]},timing:{text:'Timing note.'}}};
+      const d=document.createElement('div');d.innerHTML=faCard(v,true);return {t:d.textContent,hl:(d.querySelector('#fa_health_line')||{}).textContent||'',more:!!d.querySelector('#fa_health_more'),
+        moreDet:[...d.querySelectorAll('details.fafmore')].map(x=>x.open),clvIn:[...d.querySelectorAll('details.fafmore')].some(x=>x.textContent.includes('Price check')),btn:(d.querySelector('button[data-rec]')||{}).textContent}})()""")
+    for bad_word in ("CLV", "paper test", "paper gate", "Closing-line", "Learning health", "freeze", "frozen"):
+        if bad_word in h["t"]: bad(f"the full-auto card still says {bad_word!r}")
+    if h["hl"].count("(and 2 more)") != 1: bad("the health line should show '(and 2 more)' once: " + h["hl"])
+    if not h["more"]: bad("the health row should let the other problems be opened")
+    if not h["clvIn"] or any(h["moreDet"]): bad("the price check and timing notes belong behind a closed 'More detail' expander")
+    if h["btn"] != "Resume this": bad("a paused setting's button should say 'Resume this': " + str(h["btn"]))
+
     # ---- pressed state: every tap target changes visibly while a finger is down, and springs back
     res = pg.evaluate("""(()=>{const out=[];document.querySelectorAll('main button,main .trow,main .chip,.tabbar button').forEach((e,i)=>{if(i>40||!e.getBoundingClientRect().width)return;
       const t=tapEl(e);if(!t)return;e.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,button:0,pointerType:'touch'}));
