@@ -25621,12 +25621,9 @@ def _full_auto_pass(paused=False, may_trade=True, now=None, log=print):
     if sw and skipped:                                    # a bet in a skipped window is not an open-slot skip (it was never going to be bought)
         skipped = [c for c in skipped if timing_bucket(c.get("kick"), now, bool(c.get("live")))[0] not in sw]
     if skipped:                                           # nor is a bet the CLV veto just removed
-        try:
-            cv = clv_veto_windows(st, now)
-            if cv:
-                skipped = [c for c in skipped if timing_bucket(c.get("kick"), now, bool(c.get("live")))[0] not in cv]
-        except Exception:
-            pass
+        cv = CLV_RUN.get("used") or set()                 # the windows fa_clv_veto really vetoed this pass (empty when it failed)
+        if cv:
+            skipped = [c for c in skipped if timing_bucket(c.get("kick"), now, bool(c.get("live")))[0] not in cv]
     if not ids:
         return None
     book = {c["id"]: own.get(c["id"], float(c.get("stake") or 0)) for c in items if c["id"] in ids}
@@ -26064,16 +26061,20 @@ def timing_skip_record_many(rows):
     _tskip_table()
     db = STORE["db"]
     with _SLOCK:
-        db.execute("begin")
+        own = not db.in_transaction                      # inside someone's transaction: join it
         try:
+            if own:
+                db.execute("begin")
             for r in rows:
                 db.execute(_TSKIP_INS, r)
-            db.execute("commit")
+            if own:
+                db.execute("commit")
         except Exception:
-            try:
-                db.execute("rollback")
-            except Exception:
-                pass
+            if own and db.in_transaction:
+                try:
+                    db.execute("rollback")
+                except Exception:
+                    pass
             raise
 
 
@@ -26150,7 +26151,7 @@ def fa_timing_skip(st, items, ids, own, now, log=print, day=None):
 # ("clv") and the switch both mean "no veto". "live" is never vetoed. Skipped bets are written down like timing skips, so a veto is
 # not a delay: the bet is not bought later that day.
 CLV_VETO = {"min_n": 40, "min_days": 42, "days": 120, "max_vetoed": 2, "every": 3600, "bad_rows": 3, "bad_share": 0.05, "fresh_days": 21}
-CLV_RUN = {"at": 0.0, "key": None, "val": set(), "noted": set(), "day": None}
+CLV_RUN = {"at": 0.0, "key": None, "val": set(), "noted": set(), "day": None, "used": set()}
 
 
 def clv_veto_on(st):
@@ -26208,6 +26209,11 @@ def clv_veto_windows(st, now=None):
             if len(v) < CLV_VETO["min_n"]:
                 continue
             cut = min(int(len(v) * 0.7), len(v) - 1)
+            gap = [i for i in range(1, len(v)) if (v[i][0] - v[i - 1][0]) / 86400 > CLV_VETO["fresh_days"]]
+            if gap:                                        # the window was lifted for staleness: only bets bought SINCE the lift can veto it again
+                cut = gap[-1]                              # (the last 21+ day gap between bets); older rows are the "old" slice
+                if len(v) - cut < max(1, int(CLV_VETO["min_n"] * 0.3)) or sum(x[2] for x in v[cut:]) >= 0:
+                    continue                               # fewer than 12 new bets, or they made money: knob_evidence's own newest-30% still mixes old rows
             old, new = v[:cut], v[cut:]
             if not old or not new or sum(x[1] for x in old) / len(old) >= 0 or sum(x[1] for x in new) / len(new) >= 0:
                 continue                                   # the closing line must have beaten our buys on BOTH the older and the newest slice
@@ -26228,6 +26234,7 @@ def fa_clv_veto(st, items, ids, own, now, log=print, day=None):
     """Drop chosen bets in a window the closing line has been beating. Remove-only; a dropped bet is written down for the panel day
     so it is not bought later. Fails closed: no evidence, or ANY trouble (reading, deciding or writing), leaves `ids` exactly as
     given. The drops are decided first and written in one transaction, so a failed write leaves nothing half done."""
+    CLV_RUN["used"] = set()
     try:
         skip = clv_veto_windows(st, now)
         if not skip:
@@ -26247,8 +26254,10 @@ def fa_clv_veto(st, items, ids, own, now, log=print, day=None):
             rows.append(_tskip_row(dict(c, id=i), b, stake, day, now, "clv"))
             dropped.append((i, b))
         if not dropped:
+            CLV_RUN["used"] = set(skip)                       # ran fine, nothing chosen in a vetoed window: skipped bets there still are not slot skips
             return ids
         timing_skip_record_many(rows)                         # all or none; a failure lands in the except below (no veto)
+        CLV_RUN["used"] = set(skip)
     except Exception as e:
         log("full auto CLV veto: no veto this pass:", type(e).__name__)
         return ids

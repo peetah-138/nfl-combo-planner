@@ -37,3 +37,14 @@ Test: `tests/suite/t_clv_veto.py`.
   (`CLV_RUN["day"]`).
 - Tests (`t_clv_veto.py`, clock pinned like `t_review`): stale window, aging out, recovery, per-window span, hourly cache and
   noted reset, exception in the loop, failed and partial writes, no leak into step 8 or the skip share.
+
+## Round 2 (PR #847)
+
+- **Lifted windows really re-sample.** Stateless rule, nothing to lose on a restart: when a window's bets have a gap of more than
+  `fresh_days` (21) between two of them (that is what a staleness lift looks like), the "new" slice of the 70/30 test is exactly the
+  bets after the LAST such gap and the older bets are the "old" slice. The window can only be vetoed again once there are at least
+  12 (0.3 x `min_n`) bets after the gap. Before, one new bet made the window "fresh" again and the newest 30% was still mostly old
+  losing rows, so the veto came straight back. Windows with no such gap use the plain 70/30 split as before.
+- `timing_skip_record_many` uses the file's `own = not db.in_transaction` pattern (no rollback when `begin` itself failed).
+- The slot-skip filter in `fa_check` uses `CLV_RUN["used"]`, the windows `fa_clv_veto` actually vetoed that pass (empty after any failure).
+- Tests: lift then good / bad / 11 / 12 / 1 new bets on the real path, migration of a pre-PR 10-column `timing_skips` table, and the alter-failure path.

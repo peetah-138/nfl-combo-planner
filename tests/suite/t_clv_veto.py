@@ -3,7 +3,7 @@
 # lost to the closing line (older 70% AND newest 30%) and lost net dollars after fees, on the shared evidence bar (42 days, 40 bets,
 # 70/30, bootstrap). It only removes chosen bets (never adds, never changes a stake), "live" is never vetoed, unreadable or thin data
 # means no veto, the switch and Freeze turn it off, and the plain-English log carries no balance figures. Kalshi is fake.
-# CHECK_PORT_BASE for ad-hoc runs: 59700
+# CHECK_PORT_BASE for ad-hoc runs: 59710
 import os, time, tempfile, importlib.util, datetime as dt, types as _types
 _real_time = time.time                                      # pin the clock to noon Pacific 2026-11-24 (time still moves), like t_review
 _OFF = dt.datetime(2026, 11, 24, 20, 0, tzinfo=dt.timezone.utc).timestamp() - _real_time()
@@ -165,10 +165,24 @@ ok("no new rows for 22 days: no longer vetoed", E.clv_veto_windows(E.fa_state(),
 fill(-2.0, -0.10, span=50); fresh()
 E.store_x("update timing_log set ts = ts - ?", (100 * DAY,))
 ok("evidence aged past 120 days is gone: no veto", E.clv_veto_windows(E.fa_state(), NOW) == set())
-# recovery: newest sample beats the close again
-fill(-2.0, -0.10); fresh()
-E.store_x("update timing_log set clv_buy=0.1, pl_real=2.0 where bucket='lt1h' and ts > ?", (NOW - 30 * DAY,))
-ok("recovery: newest sample good again, no veto", E.clv_veto_windows(E.fa_state(), NOW) == set())
+# recovery on the REAL path: lifted by staleness, then new rows settle (no rewriting of old rows)
+def lifted(n_new, good, k=0, clv_bad=None, net_good=None):
+    fill(-2.0, -0.10); fresh()
+    later = NOW + 23 * DAY                               # no new lt1h bets for 23 days: lifted
+    assert E.clv_veto_windows(E.fa_state(), NOW + 22 * DAY) == set()
+    for i in range(n_new):
+        E.store_x(f"insert into timing_log({cols}) values (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                  (f"r{k}_{i}", NOW + 22 * DAY + 3600 * (i + 1), NOW, "real", "d", 1, "NBA", "single", 0, "lt1h", 5.0,
+                   (0.10 if good else -0.10) if clv_bad is None else (-0.10 if clv_bad else 0.10),
+                   "won" if (good if net_good is None else net_good) else "lost", None, 2.0 if (good if net_good is None else net_good) else -2.0))
+    E.CLV_RUN.update(at=0.0, key=None, val=set())
+    return E.clv_veto_windows(E.fa_state(), later)
+ok("lifted, 15 good new bets: still no veto", lifted(15, True, 1) == set())
+ok("lifted, 15 bad new bets: the veto returns", lifted(15, False, 2) == {"lt1h"})
+ok("lifted, only 11 bad new bets: not enough, no veto", lifted(11, False, 3) == set())
+ok("lifted, exactly 12 bad new bets: judged, veto returns", lifted(12, False, 4) == {"lt1h"})
+ok("lifted, 15 new bets lose to the close but win money: no veto", lifted(15, True, 6, clv_bad=True, net_good=True) == set())
+ok("lifted, 1 new bet: no veto (the old bug)", lifted(1, False, 5) == set())
 # per-bucket 42-day span (not the global first bet)
 fill(-2.0, -0.10); fresh()
 E.store_x("delete from timing_log where bucket='lt1h' and ts < ?", (NOW - 30 * DAY,))
@@ -213,5 +227,50 @@ ok("unfreeze text reads like the veto", E.ap_freeze("clv", False)[1] == "The CLV
 # 6. wired into the buy path right after the timing skip, with the Pacific clock
 src = open("wahome/engine.py").read()
 ok("hooked after fa_timing_skip", src.index("fa_clv_veto(st, items, ids, own, now, log, day)") > src.index("ids = fa_timing_skip(st, items, ids"))
-ok("the veto is also filtered out of the slot skips", "cv = clv_veto_windows(st, now)" in src)
+ok("the veto is also filtered out of the slot skips", 'cv = CLV_RUN.get("used") or set()' in src)
 ok("the pinned clock gives the Pacific panel day", E._panel_day() == (E.dt.datetime.now(E.PACIFIC) - dt.timedelta(hours=4)).date().isoformat())
+
+# 7. the slot-skip filter uses the windows fa_clv_veto really used: empty after a failed write
+fill(-2.0, -0.10); fresh()
+E.timing_skip_record_many = bad
+E.fa_clv_veto(E.fa_state(), items, list(ids0), {}, NOW, note, "dE")
+E.timing_skip_record_many = real_many
+ok("failed veto: no windows recorded as used", E.CLV_RUN["used"] == set())
+E.fa_clv_veto(E.fa_state(), items, list(ids0), {}, NOW, note, "dF")
+E.fa_clv_veto(E.fa_state(), items, ["x2"], {}, NOW, note, "dH")
+ok("veto active but no chosen bet in it: the window still counts as used", E.CLV_RUN["used"] == {"lt1h"}, E.CLV_RUN["used"])
+ok("successful veto: the windows are recorded", E.CLV_RUN["used"] == {"lt1h"}, E.CLV_RUN["used"])
+
+# 8. a pre-PR 10-column timing_skips table is migrated; step 8 still works; the share counts it
+def old_table():
+    E.store_x("drop table if exists timing_skips", ())
+    E.store_x("create table timing_skips(key text primary key, ts real, day text, bucket text, kind text, stake real, "
+              "pays real, tickers text, outcome text, pnl real)")
+    E.store_x("insert into timing_skips values ('dOld|o1',?,'dOld','lt1h','single',5.0,null,null,null,null)", (NOW - 3600,))
+    E.STORE.pop("tskip_src", None)
+old_table()
+E._tskip_table()
+cols_now = [r["name"] for r in E.store_rows("pragma table_info(timing_skips)")]
+ok("old table gains src", "src" in cols_now, cols_now)
+ok("old row reads as src timing", E.store_rows("select coalesce(src,'timing') s from timing_skips where key='dOld|o1'")[0]["s"] == "timing")
+E.timing_skip_record(items[0], "lt1h", 5.0, "dNew", NOW)
+ok("step 8 insert works on the migrated table", E.store_rows("select src from timing_skips where key='dNew|x1'")[0]["src"] == "timing")
+sh = E.timing_skip_share(NOW)
+ok("the share counts the old row and the new one", sh is not None and sh["skipped"] == 2, sh)
+
+# 9. alter fails: step 8 buys nothing (raises), share is None, and the next call retries
+old_table()
+real_add = E._add_column
+E._add_column = lambda *a, **k: None
+try:
+    E.timing_skip_record(items[0], "lt1h", 5.0, "dG", NOW)
+    raised = False
+except Exception:
+    raised = True
+ok("alter failed: the skip write raises (step 8 fails closed)", raised)
+ok("alter failed: share is None, never a made-up number", E.timing_skip_share(NOW) is None)
+E._add_column = real_add
+E.timing_skip_record(items[0], "lt1h", 5.0, "dG", NOW)
+ok("next call retries the alter and works", E.store_rows("select src from timing_skips where key='dG|x1'")[0]["src"] == "timing")
+sh = E.timing_skip_share(NOW)
+ok("share is readable again", sh is not None and sh["skipped"] == 2, sh)
