@@ -8,9 +8,8 @@
 .btn:not(:disabled):active,.btn.prs:not(:disabled){box-shadow:none}
 .btn{transition:transform var(--dur-1) var(--ease),filter var(--dur-1) var(--ease),box-shadow var(--dur-2) var(--ease)}
 .btn[disabled]:has(>.spin){opacity:.92;position:relative;cursor:progress}
-.btn[disabled]:has(>.spin)::after{content:"";position:absolute;inset:0;background:linear-gradient(100deg,transparent 30%,rgba(255,255,255,.28) 50%,transparent 70%);border-radius:inherit;pointer-events:none;background-size:250% 100%;background-position:150% 0;animation:p3work 1.2s var(--ease) infinite}
-@keyframes p3work{to{background-position:-50% 0}}
-html.m6hide .btn[disabled]:has(>.spin)::after{animation-play-state:paused}
+.btn[disabled]:has(>.spin)::after{content:"";position:absolute;inset:0;background:linear-gradient(100deg,transparent 30%,rgba(255,255,255,.28) 50%,transparent 70%);border-radius:inherit;pointer-events:none;inset:0 auto 0 0;width:30%;animation:m6sweepin 1.2s var(--ease) infinite}
+@keyframes m6sweepin{from{transform:none}to{transform:translateX(233%)}}   /* stays inside the button: it never widens the scroll area */
 
 /* 2. Hit areas: every tappable thing is at least --hit tall. The steppers keep their look and gain an invisible slop. */
 summary,.sech,.btn.ghost{min-height:var(--hit,44px);display:flex;align-items:center}
