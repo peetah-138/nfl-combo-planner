@@ -59,17 +59,17 @@ with sync_playwright() as pw:
         st = pg.evaluate(f"""({{ph:document.querySelector('{card}').dataset.ph,quote:!!(S.quotes&&S.quotes[{ci}]),buy:!!document.getElementById('b{ci}'),
           q:(()=>{{const b=document.getElementById('q{ci}');return b?{{dis:b.disabled,stale:b.dataset.stale,txt:b.textContent.trim()}}:null}})(),
           wait:!!document.querySelector('{card} .lrow.wait'),dep:document.querySelectorAll('{card} .dep').length,sec:document.querySelector('{card} .sec').disabled,
-          shim:getComputedStyle(document.querySelector('{card} .hd .dep')).animationName,qline:!!document.querySelector('{card} .qline')}})""")
+          shim:getComputedStyle(document.querySelector('{card} .hd .dep'),'::after').animationName,qline:!!document.querySelector('{card} .qline')}})""")
         print(tag, "loading:", st)
         if st["quote"] or st["buy"] or st["qline"]: bad(f"{tag}: the old quote/Buy survived the tap: {st}")
         if not (st["q"] and st["q"]["dis"] and st["q"]["stale"] == "1"): bad(f"{tag}: Get price isn't disabled/marked stale while loading: {st}")
         if not st["wait"] or st["dep"] < 3 or not st["sec"]: bad(f"{tag}: no loading look on the row/numbers or 'Not this one' still on: {st}")
-        if reduce == "no-preference" and st["shim"] == "none": bad(f"{tag}: the numbers don't shimmer while loading")
+        if reduce == "no-preference" and st["shim"] != "m6sweep": bad(f"{tag}: the numbers don't shimmer while loading")
         if reduce == "reduce" and pg.evaluate(f"getComputedStyle(document.querySelector('{card} .lrow.wait')).animationName")!="none": bad(f"{tag}: reduced motion still animates the loading row")
         # #206: the loading row keeps its size (no fold) and shimmers softly; reduced motion holds it still
-        rw = pg.evaluate(f"(()=>{{const r=document.querySelector('{card} .lrow.wait');const cs=getComputedStyle(r);return {{an:cs.animationName,tf:cs.transform,h:r.getBoundingClientRect().height,w:r.getBoundingClientRect().width}}}})()")
+        rw = pg.evaluate(f"(()=>{{const r=document.querySelector('{card} .lrow.wait');const cs=getComputedStyle(r);return {{an:getComputedStyle(r,'::after').animationName,tf:cs.transform,h:r.getBoundingClientRect().height,w:r.getBoundingClientRect().width}}}})()")
         if rw["tf"] not in ("none", "matrix(1, 0, 0, 1, 0, 0)") or rw["h"] < 40: bad(f"{tag}: the loading row folded or shrank: {rw}")
-        if reduce == "no-preference" and rw["an"] != "lshim": bad(f"{tag}: the loading row doesn't shimmer: {rw}")
+        if reduce == "no-preference" and rw["an"] != "m6sweep": bad(f"{tag}: the loading row doesn't shimmer: {rw}")
         shot("2_loading")
         # held answer: refreshes keep the same card node & state, a second tap sends nothing, a quote can't be asked
         pg.evaluate(f"window.__n0=document.querySelector('{card}')")

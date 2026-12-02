@@ -1,5 +1,4 @@
 /* ---- makeover 1: press feedback on everything, push sheets, the hero chart ---- */
-:root{--out:cubic-bezier(.22,.8,.24,1)}
 .prs{transform:scale(.965)!important;transition:transform .08s var(--ease)!important}
 .trow.prs,.pitem.prs,.gt.prs,.dcard.prs,.ccard.prs,.bet.prs,.mrow.prs{transform:scale(.985)!important}
 .srow.prs,.moment.prs,.g.prs,.lrow.prs,.sech.prs,.mixr.prs,.hrow2.prs{transform:none!important;background:var(--hover)}

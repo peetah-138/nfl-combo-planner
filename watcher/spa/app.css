@@ -9,7 +9,13 @@
 :root{--t-xs:11px;--t-sm:13px;--t-base:14px;--t-md:15px;--t-lg:17px;--t-xl:22px;--t-2xl:28px;--t-hero:36px;
  --s1:4px;--s2:8px;--s3:12px;--s4:16px;--s5:24px;--s6:32px;
  --r-xs:4px;--r-sm:8px;--r-lg:20px;--r-pill:999px;--hit:44px;
- --dur-1:.12s;--dur-2:.22s;--dur-3:.36s;
+ /* ---- MOTION TOKENS (the one place; round 3). Durations: --dur-1 press and micro, --dur-2 state change / fade / tab, --dur-3 sheets and
+   entrances; --dur-c1..c3 are the celebrate tier (600 / 1000 / 1400 ms): rare, one-shot, never a loop. Exits run about 60% of the entrance.
+   Easings: --ease standard, --out decelerate (entrances), --in accelerate (exits), --spring (the only overshoot, under 12%).
+   --stag is the gap between staggered items (first six only). Only transform and opacity animate; the kill switch
+   :root[data-motion=off] and reduced motion live in motion_base.css, the JS gate is Motion.ok() in common.js. ---- */
+ --dur-1:.12s;--dur-2:.2s;--dur-3:.32s;--dur-c1:.6s;--dur-c2:1s;--dur-c3:1.4s;--stag:30ms;
+ --ease:cubic-bezier(.2,.8,.2,1);--out:cubic-bezier(.22,.8,.24,1);--in:cubic-bezier(.4,0,1,1);--spring:cubic-bezier(.2,.9,.25,1.12);
  --ink-2:var(--sub);--pos:var(--yes);--neg:var(--no);
  --elev-1:0 1px 2px rgba(0,0,0,.28);--elev-2:0 8px 24px rgba(0,0,0,.36)}
 @media (prefers-color-scheme:light){:root{--bg:#f6f7fa;--panel:#fff;--panel2:#f2f4f8;--hover:#eef1f7;--line:#e4e7ee;--ink:#0e1320;--sub:#4c5568;--mute:#6f7890;
@@ -69,15 +75,11 @@ h2 .r{margin-left:auto;text-transform:none;letter-spacing:0}
  .anrow>div[data-l]:not([data-l=""])::before{content:attr(data-l);display:block;color:var(--mute);font-size:var(--t-xs);font-weight:700;text-transform:uppercase;letter-spacing:.05em}}
 .anrow.h{border-top:0;color:var(--mute);font-size:var(--t-xs);font-weight:700;text-transform:uppercase;letter-spacing:.05em}
 /* ---- motion & feel ---- */
-:root{--spring:cubic-bezier(.2,.9,.25,1.12);--ease:cubic-bezier(.2,.8,.2,1)}
 button,.trow,.chip,.pitem,.kpi,.moment,.ss{transition:transform var(--dur-1) var(--ease),background-color var(--dur-2),color var(--dur-2),box-shadow var(--dur-2),opacity var(--dur-2)}
 button:active:not(:disabled),.trow:active,.chip:active,.pitem:active,.moment:active,.ss:active{transform:scale(.97)}
 main.enter{animation:pgin var(--dur-2) var(--ease)}   /* calm tab switch: a short fade with a 4px settle, nothing travels */
 @keyframes pgin{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
 ::view-transition-old(root),::view-transition-new(root){animation-duration:var(--dur-2)}
-.fl-up{animation:flup .9s var(--ease)}.fl-down{animation:fldn .9s var(--ease)}
-@keyframes flup{0%{color:var(--yes);text-shadow:0 0 18px var(--yesbg)}100%{}}
-@keyframes fldn{0%{color:var(--no);text-shadow:0 0 18px var(--nobg)}100%{}}
 .rowpop{animation:rowpop 1.2s var(--ease)}
 @keyframes rowpop{0%{background:var(--livebg)}100%{}}
 .modal{display:flex!important;opacity:0;pointer-events:none;transition:opacity .22s var(--ease)}
@@ -141,7 +143,6 @@ main.sw-l{animation:swl var(--dur-2) var(--ease)}main.sw-r{animation:swr var(--d
 .hv .delta.up{color:var(--yes);background:var(--yesbg)}.hv .delta.down{color:var(--no);background:var(--nobg)}.hv .delta.flat{color:var(--sub);background:var(--panel2)}
 .sparkw{position:relative;margin-top:10px}
 .sdot{position:absolute;width:10px;height:10px;border-radius:50%;box-shadow:0 0 0 0 currentColor;animation:sdot 1.8s infinite}
-@keyframes sdot{0%{box-shadow:0 0 0 0 color-mix(in srgb,currentColor 60%,transparent)}100%{box-shadow:0 0 0 10px transparent}}
 .hs{display:grid;grid-template-columns:1fr 1fr;border-left:1px solid var(--line);position:relative}
 .hs>div{padding:13px 16px;border-bottom:1px solid var(--line);border-right:1px solid var(--line);min-width:0}
 .hs>div:nth-child(2n){border-right:0}.hs>div:nth-last-child(-n+2){border-bottom:0}
@@ -151,7 +152,6 @@ main.sw-l{animation:swl var(--dur-2) var(--ease)}main.sw-r{animation:swr var(--d
 .ring{width:22px;height:22px;flex:none;vertical-align:-4px;margin-right:6px}
 .livedot{width:7px;height:7px;border-radius:50%;background:var(--live);display:inline-block;animation:pulse 1.6s infinite}
 @media (max-width:760px){.kpis.hero{grid-template-columns:1fr;border-radius:var(--r-lg)}.hs{border-left:0;border-top:1px solid var(--line)}.hv .big{font-size:var(--t-hero)}}
-@media (prefers-reduced-motion:reduce){*,*:before,*:after{animation:none!important;transition:none!important}}
 .sech{cursor:pointer;user-select:none;-webkit-user-select:none}.sech .chev{display:inline-block;width:16px;color:var(--mute);transition:transform .2s var(--ease)}
 .secfold{font-size:var(--t-sm);margin:-4px 2px 14px;cursor:pointer}
 .btn.warn{background:#f5b544;color:#1c1405;border-color:transparent}.btn.warn:hover{filter:brightness(1.05)}
@@ -187,14 +187,12 @@ main.sw-l{animation:swl var(--dur-2) var(--ease)}main.sw-r{animation:swr var(--d
 .tag{font-size:var(--t-xs);font-weight:800;padding:2px 6px;border-radius:var(--r-xs);background:var(--livebg);color:var(--live);margin-left:6px;vertical-align:1px;letter-spacing:.03em}
 .mini{display:flex;justify-content:space-between;padding:6px 0;color:var(--sub)}.mini b{color:var(--ink)}
 .empty{padding:40px 20px;text-align:center;color:var(--sub)}.empty b{display:block;color:var(--ink);font-size:var(--t-lg);margin-bottom:4px}
-.skel{background:linear-gradient(90deg,var(--panel2),var(--hover),var(--panel2));background-size:200% 100%;animation:sk 1.2s infinite;border-radius:var(--r-sm)}
-@keyframes sk{to{background-position:-200% 0}}
+.skel{background:var(--panel2);border-radius:var(--r-sm)}   /* the sweep is a transform in motion6.css (.skel::after) */
 /* skeletons: card-shaped placeholders for first paint and tab switches (skelCards(n) in common.js builds them). Quiet shimmer;
    still (no animation) under reduced motion. Lines inside a .skel-card are .skel-line (+ .w40/.w60/.w80 widths). */
 .skel-card{display:grid;gap:var(--s2);padding:var(--s4);margin-bottom:var(--s3);background:var(--panel);border:1px solid var(--line);border-radius:var(--r);min-height:84px}
-.skel-line{display:block;height:var(--s3);border-radius:var(--r-xs);background:linear-gradient(90deg,var(--panel2),var(--hover),var(--panel2));background-size:200% 100%;animation:sk 1.4s infinite}
+.skel-line{display:block;height:var(--s3);border-radius:var(--r-xs);background:var(--panel2)}
 .skel-line.w40{width:40%}.skel-line.w60{width:60%}.skel-line.w80{width:80%}.skel-line.big{height:var(--t-lg)}
-@media (prefers-reduced-motion:reduce){.skel,.skel-line{animation:none}}
 /* build */
 .board{background:var(--panel);border:1px solid var(--line);border-radius:var(--r);overflow:hidden}
 .mrow{display:grid;grid-template-columns:96px minmax(0,1fr) minmax(0,1fr);gap:10px;align-items:center;padding:10px 14px;border-bottom:1px solid var(--line)}
@@ -326,6 +324,6 @@ input.stake{width:72px;border:1px solid var(--line);background:var(--panel2);col
 .stalenote.still{animation:none}
 .stalenote.out{grid-template-rows:0fr;margin-bottom:0;animation:stOut .25s ease-in forwards}
 .stalenote.tap{cursor:pointer;text-decoration:underline;text-underline-offset:2px}
-@keyframes stIn{from{grid-template-rows:0fr;opacity:0;margin-bottom:0}to{grid-template-rows:1fr;opacity:1;margin-bottom:8px}}
-@keyframes stOut{from{grid-template-rows:1fr;opacity:1;margin-bottom:8px}to{grid-template-rows:0fr;opacity:0;margin-bottom:0}}
+@keyframes stIn{from{opacity:0;transform:translateY(-4px)}to{opacity:1;transform:none}}
+@keyframes stOut{from{opacity:1;transform:none}to{opacity:0;transform:translateY(-4px)}}
 @media (prefers-reduced-motion:reduce){.stalenote,.stalenote.out{animation:none}}

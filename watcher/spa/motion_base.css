@@ -1,0 +1,32 @@
+/* Motion base (round 3, package 0). Display only: nothing here touches a price, stake, payout, balance, P/L, confirmation, cap, error or
+   the Pause / Full-auto state, and nothing delays a tap. Only transform and opacity animate. Tokens live at the top of app.css; the JS
+   gate is Motion.ok() in common.js. This file holds (1) the legacy shimmers as transform sweeps, (2) the two small shared one-shots
+   (.mpop, .mcnt), (3) the shared pause for a hidden tab and the stale-feed gates for the loops that imply live data, and (4) the ONE
+   reduced-motion block plus the kill switch :root[data-motion=off] (used by the tests and by "?motion=off"). Per-file reduced-motion
+   blocks stay for the pieces JS creates; this block is the safety net under all of them. */
+
+/* ---- 1. the old background-position shimmers now sweep by transform (same look: a soft highlight crossing the placeholder) ---- */
+.gsk i,.gsk-h i,.bsk,.lrow.wait,.ccard[data-ph=flip] .dep{position:relative;overflow:hidden}
+.gsk i::after,.gsk-h i::after,.bsk::after,.lrow.wait::after,.ccard[data-ph=flip] .dep::after{content:"";position:absolute;inset:0;pointer-events:none;
+ background:linear-gradient(90deg,transparent,var(--hover),transparent);transform:translateX(-100%);animation:m6sweep 1.3s var(--ease) infinite}
+
+/* ---- 2. shared one-shots for packages 1-4 ----
+   .mpop: a small scale pop (Motion.pop). .mcnt: a visual-only count-up (Motion.count): the element's text is already the TRUE value and
+   never changes; the digits you see while it runs are drawn by ::after from data-mc, and the text itself is hidden for at most 600 ms. */
+.mpop{animation:mpop var(--dur-2) var(--spring) both}
+@keyframes mpop{0%{transform:scale(.9)}55%{transform:scale(1.06)}100%{transform:none}}
+.mcnt{position:relative;color:transparent!important;text-shadow:none!important}
+.mcnt::after{content:attr(data-mc);position:absolute;left:0;top:0;right:0;bottom:0;color:var(--mcc,var(--ink));text-align:inherit;white-space:nowrap;pointer-events:none}
+
+/* ---- 3. loops pause while the page is hidden (one class, html.mhide, set by Motion in common.js) and the ones that imply live data
+   stop when the feed is stale (the Live and Games screens already mark that on <main>) ---- */
+html.mhide *,html.mhide *::before,html.mhide *::after{animation-play-state:paused!important}
+main.lvstale .sdot,main.lvstale .live-dot,main.lvstale .sparkw .sdot,main.m3stale .gc .gh .lv i,main.m3stale .live-dot{animation:none}
+
+/* ---- 4. reduced motion and the kill switch: the end state is shown, nothing moves ---- */
+@media (prefers-reduced-motion:reduce){
+ *,*::before,*::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}
+ ::view-transition-group(*),::view-transition-old(*),::view-transition-new(*){animation:none!important}
+}
+:root[data-motion=off] *,:root[data-motion=off] *::before,:root[data-motion=off] *::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}
+:root[data-motion=off]::view-transition-group(*),:root[data-motion=off]::view-transition-old(*),:root[data-motion=off]::view-transition-new(*){animation:none!important}

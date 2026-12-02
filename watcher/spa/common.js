@@ -1,5 +1,57 @@
 const TOK="__CWTOK__",LOCAL=__CWLOCAL__,PAGE_VER="__CWVER__";
 const $=s=>document.querySelector(s);
+/* ---- Motion (round 3 helpers; display only). One gate, one hidden-tab class, three tiny helpers. Nothing here reads or changes a price,
+   stake, payout, balance, P/L, confirmation, cap, error or Pause / Full-auto state, and nothing waits on an animation to enable a tap.
+   Motion.ok(o)    false when the phone asks for reduced motion, when <html data-motion="off"> (the kill switch: tests, "?motion=off",
+                   localStorage cw_motion=off), when the page is hidden, or (o.live) when the feed is stale (o.stale). Use it before ANY motion.
+   Motion.flip(els,change,o)  FLIP: measure, run change() (it does the real DOM work, always), then slide each element from its old spot
+                   by transform only. Without motion it just runs change().
+   Motion.count(el,to,o)  text is set to the TRUE value at once (textContent and data-v never lag); a visual-only count from o.from (a real
+                   previous value; never from 0 on first sight) is drawn by css for at most 600 ms. Returns true if it played.
+   Motion.pop(el)  a one-shot scale pop (.mpop) that clears itself. Motion.D / Motion.EASE hold the css tokens' values for JS.
+   html.mhide is the ONE shared "hidden tab" class (the older m4hide / m6hide / m7hide are kept in step so nothing breaks). ---- */
+const Motion=(()=>{
+ const D={d1:120,d2:200,d3:320,c1:600,c2:1000,c3:1400,stag:30,countMax:600},EASE={ease:'cubic-bezier(.2,.8,.2,1)',out:'cubic-bezier(.22,.8,.24,1)',in:'cubic-bezier(.4,0,1,1)',spring:'cubic-bezier(.2,.9,.25,1.12)'};
+ const root=()=>document.documentElement;
+ const off=()=>{try{return root().dataset.motion==='off';}catch(e){return false;}};
+ const REDUCE=/prefers-reduced-motion\s*:\s*reduce/;
+ // data-motion="off" also makes matchMedia say "reduced", so every module that asks the phone itself (there are many) stills too
+ try{const mm=window.matchMedia&&window.matchMedia.bind(window);if(mm&&!window.__mmOff){window.__mmOff=1;
+  window.matchMedia=q=>{const r=mm(q);if(off()&&REDUCE.test(String(q)))return {matches:true,media:String(q),onchange:null,addEventListener(){},removeEventListener(){},addListener(){},removeListener(){},dispatchEvent(){return false;}};return r;};}}catch(e){}
+ try{if(/[?&]motion=off\b/.test(location.search)||localStorage.getItem('cw_motion')==='off')root().dataset.motion='off';}catch(e){}
+ const reduced=()=>{try{return off()||matchMedia('(prefers-reduced-motion: reduce)').matches;}catch(e){return false;}};
+ const hidden=()=>{try{return !!document.hidden;}catch(e){return false;}};
+ const ok=o=>{if(reduced()||hidden())return false;if(o&&o.live&&o.stale)return false;return true;};
+ const setHid=()=>{try{const c=root().classList,h=hidden();['mhide','m4hide','m6hide','m7hide'].forEach(k=>c.toggle(k,h));}catch(e){}};
+ try{setHid();document.addEventListener('visibilitychange',setHid);}catch(e){}
+ const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+ /* one count frame, pure so it can be tested: t is 0..1 of the run; returns the number to draw (ease-out cubic) */
+ const countAt=(from,to,t)=>{t=clamp(+t||0,0,1);return from+(to-from)*(1-Math.pow(1-t,3));};
+ function flip(els,change,o){o=o||{};const list=Array.from(typeof els==='string'?document.querySelectorAll(els):(els||[])).filter(Boolean);
+  if(!ok(o)||!list.length||!list[0].animate){if(typeof change==='function')change();return false;}
+  const before=new Map();list.forEach(e=>{try{before.set(e,e.getBoundingClientRect());}catch(x){}});
+  if(typeof change==='function')change();
+  list.forEach(e=>{try{const a=before.get(e);if(!a||!e.isConnected)return;const b=e.getBoundingClientRect(),dx=a.left-b.left,dy=a.top-b.top;
+   if(Math.abs(dx)<1&&Math.abs(dy)<1)return;
+   e.animate([{transform:'translate('+dx+'px,'+dy+'px)'},{transform:'none'}],{duration:o.ms||D.d3,easing:EASE.out,fill:'backwards'});}catch(x){}});
+  return true;}
+ function count(el,to,o){o=o||{};if(!el)return false;const fmt=o.fmt||(v=>String(Math.round(v))),from=o.from;
+  el.textContent=fmt(to);try{el.dataset.v=String(to);}catch(e){}
+  if(typeof from!=='number'||typeof to!=='number'||!isFinite(from)||!isFinite(to)||from===to||!ok(o))return false;
+  const ms=clamp(+o.ms||D.countMax,60,D.countMax);let done=false;
+  const end=()=>{if(done)return;done=true;try{el.classList.remove('mcnt');el.removeAttribute('data-mc');el.style.removeProperty('--mcc');}catch(e){}};
+  try{el.style.setProperty('--mcc',getComputedStyle(el).color);el.dataset.mc=fmt(from);el.classList.add('mcnt');}catch(e){end();return false;}
+  const t0=performance.now();
+  const step=now=>{if(done)return;if(hidden()||!el.isConnected){end();return;}const t=(now-t0)/ms;
+   if(t>=1){end();return;}try{el.dataset.mc=fmt(countAt(from,to,t));}catch(e){end();return;}requestAnimationFrame(step);};
+  requestAnimationFrame(step);setTimeout(end,ms+120);   // the fallback also covers a tab that never ticks a frame
+  return true;}
+ function pop(el){if(!el||!ok())return false;let tm=0;const clear=()=>{clearTimeout(tm);try{el.classList.remove('mpop');}catch(e){}};
+  el.classList.remove('mpop');void el.offsetWidth;el.classList.add('mpop');
+  el.addEventListener('animationend',function f(ev){if(ev.target!==el)return;el.removeEventListener('animationend',f);clear();});
+  tm=setTimeout(clear,D.d2+200);return true;}
+ return {D,EASE,ok,reduced,hidden,flip,count,pop,countAt,off};
+})();
 /* Browser refresh pacing (our own server only; a hidden tab never polls). */
 const TICK_GATE_MS=1500,POLL_EVERY_MS=5000,POLL_SSE_SKIP_MS=30000,POLL_NOSSE_SKIP_MS=4000,FG_RELOAD_MIN_MS=5000,GAME_TICK_GATE_MS=3000,GAME_POLL_EVERY_MS=2000,GAME_POLL_SKIP_MS=3500,GAME_STALE_S=20;
 /* (perf) A READ (GET) that gets no answer in GET_TIMEOUT_MS is given up on, so a stalled connection (typical when the phone app wakes up) becomes

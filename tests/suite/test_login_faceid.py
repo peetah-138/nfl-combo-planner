@@ -6,6 +6,7 @@ sys.argv = ["combo_watcher.py"]
 spec = importlib.util.spec_from_file_location("W", "wtest/combo_watcher.py")
 W = importlib.util.module_from_spec(spec); spec.loader.exec_module(W)
 from playwright.sync_api import sync_playwright
+import pwcalm  # noqa: F401  (page tests default to animations OFF)
 HOST = "https://mac.example.ts.net"
 PAGE = W.LOGIN_HTML.replace("__MSG__", "").replace("__FID__", "1").replace("__HTTPS__", HOST).replace("__ICON__", W.ICON_PNG)
 problems, errs, calls = [], [], []
