@@ -30,26 +30,37 @@ retroactively. Skips from before the deploy are not recovered (their sb_paper/fa
 ##### 2. Sell outcomes
 
 `sell_log` gets a guarded column `bf_at` (the repo's migration pattern in `_ledger_table`, `STORE["sell_bf"]`; an older file
-just skips the backfill). `sale_backfill` (from `resolve_closes`) fills `outcome`/`held`/`done` for sold rows still empty,
-100 a pass, oldest-looked-at first, with Kalshi's public settled result (`_market_results`), the same formula as
-`sale_outcomes` (held = contracts x share sold when the side won, 0 when it lost, void has no held). It has no 60-day window
-(that is its point). It never overwrites (`outcome is null` in the update), leaves a row alone when the result is missing or a
-win has no recorded contracts (no guess), is idempotent, and stamps each look in `bf_at` so stuck rows do not starve the rest.
-`mins_left`/`lead` were already recorded going forward by `log_decision` (#735); old rows stay empty (the game state then is
-not recoverable).
+just skips the backfill). `sale_backfill` (from `resolve_closes`) fills `outcome` and `held` for sold rows still empty, 100 a
+pass, oldest-looked-at first, with Kalshi's public settled result (`_market_results`), the same formula as `sale_outcomes`
+(held = contracts x share sold when the side won, 0 when it lost, void has no held). It has no 60-day window (that is its
+point). It never overwrites (`outcome is null` in the update), leaves a row alone when the result is missing or a win has no
+recorded contracts (no guess), and is idempotent. `done` is deliberately left empty (see below).
+`mins_left`/`lead` were already recorded going forward by `_sell_ctx`; old rows stay empty (the game state then is not
+recoverable).
 
-**Learner impact (checked).** Readers of `sell_log.outcome`/`held`: the per-sale lookup (~7837), and the "cashed combos
-that settled" map (~32024) joined to `bets` rows inside their own window. A backfilled outcome can now appear there for a
-sale the 60-day follower never reached; it is the same settled result the ledger carries, so it only fills gaps and never
-changes a value. Recent sales (the ones windows look at) were already followed, so the effect is small. The decline learner
-reads `sell_decline`, not these columns.
+**Request volume (for Pete's approval).** One batched public read (`_market_results`, no key, same call `sale_outcomes` makes)
+per history pass, at most 100 sales, only while some sale is still unanswered. A sale Kalshi has no result for (or a win with
+no recorded contracts) is stamped `bf_at` and looked at again only after a day (`SKIPL["relook"]`), so once the old backlog is
+done the steady state is zero requests. Failures wait for the next pass.
+
+**Learner impact (checked, plainly).** Every reader of `sell_log.outcome` / `held` / `done`:
+- `more_settled` (the smart-sell-more record, ~7837) needs `done`; backfilled rows have none, so this learner never sees them.
+- `_knob_items` (~32024, the knob stepper's cashed combos, 60 days) reads `outcome in ('won','lost')` and fills a gap with what
+  holding paid. A backfilled sale inside its 60 days that the live follower missed now counts there. This learner steps numbers
+  once its own evidence bars are met, so the backfill can add evidence to it (it never changes an existing value).
+- `_sbar_rows` (~33084, the sale bar, 120 days) reads `outcome`/`held`: same effect, more settled sales can appear.
+- `sell_scorecard` (~29645, a display) and `flex_fb_events` (~11831, joins recent retries to their sale): a backfilled row can
+  appear there; display and measurement only.
+Sales inside the live follower's window were already filled the same way, so the extra evidence is only for sales it missed.
+This is the intended effect of the task (more settled sales to learn from), not a change in how any learner decides.
 
 ##### Isolation and tests
 
 `t_learning_data.py`: first reason stands, close/CLV from the legs, give-up after 10 days, rows survive an emptied
-`sb_paper`, the league shadow's skipped quotes (and its 14-column row unchanged), backfill (won/lost/void, missing result,
-no contracts, existing values kept, idempotent, failing read), and a source scan proving no decision function (`_size`,
-`smart_buy_gate`, `smart_buy_ok`, `exit_policy`, `build_panel`, `choose_panel`, `accept_offer`, `get_offer`, `fal_filter`,
-`fal_tick`) or any other function outside the recorder mentions `skip_learn` or `bf_at`.
+`sb_paper`, the real hooks write rows (`fa_slot_skips`, `smart_buy_filter`, `sb_paper_build`, `_lgsh_log_batch`; `fa_check`'s
+three sites are only exercised by the full-auto tests and checked by reading), backfill (won/lost/void, missing result, no
+contracts, existing values kept, idempotent, failing read, re-look cooldown, `done` left empty), migration of an old
+`sell_log`, the flag-off path, and a source scan proving no decision function (named in the test, each must exist) or any
+other function outside the recorder mentions `skip_learn` or `bf_at`.
 
 ROADMAP: none.

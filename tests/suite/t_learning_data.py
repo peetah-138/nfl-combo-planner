@@ -54,7 +54,7 @@ q = [{"qid": 1, "ts": NOW - 5000, "sport": "nba", "n": 2, "legs": json.dumps([["
 E._lgsh_log_batch(q, {}, {})
 sk = rows("select * from skip_learn where src='league_shadow_q'")
 ok("D1 a skipped quote is recorded with both cut-offs", len(sk) == 1 and "cut_now" in json.loads(sk[0]["setval"]) and "cut_blend" in json.loads(sk[0]["setval"]))
-ok("D2 the quote row itself is as before (14 columns, pass_now 0)", rows("select pass_now from league_shadow_q where qid=1")[0]["pass_now"] == 0)
+ok("D2 the quote row itself still has pass_now 0", rows("select pass_now from league_shadow_q where qid=1")[0]["pass_now"] == 0)
 
 # ---- E. sale_backfill
 E._ledger_table()
@@ -92,7 +92,6 @@ ok("E9 a failing read never raises and changes nothing", E.sale_backfill(NOW + 2
 ok("E10 the new column exists", "bf_at" in {r["name"] for r in rows("pragma table_info(sell_log)")})
 
 # ---- F. no decision path reads the new data
-src = open("wahome/engine.py").read() if os.path.exists("wahome/engine.py") else ""
 src = open(E.__file__).read()
 starts = [m.start() for m in re.finditer(r"^def (\w+)\(", src, re.M)]
 names = [m.group(1) for m in re.finditer(r"^def (\w+)\(", src, re.M)]
@@ -105,9 +104,66 @@ for i, s in enumerate(starts):
     if re.search(r"\bskip_learn\b", body) or re.search(r"\bbf_at\b", body):
         bad.append(names[i])
 ok("F1 no function outside the recorder mentions skip_learn or bf_at " + str(bad), not bad)
-ok("F2 the ledger migration is the only other place bf_at appears", len(re.findall(r"\bbf_at\b", src)) > 0)
-for fn in ("_size", "smart_buy_gate", "smart_buy_ok", "exit_policy", "build_panel", "choose_panel", "accept_offer", "get_offer", "fal_filter", "fal_tick"):
-    body = ""
+for fn in ("_size", "smart_buy_gate", "smart_buy_ok", "exit_policy", "build_panel", "choose_panel", "accept_offer", "get_offer", "fal_filter",
+           "_buy_panel_bet", "single_sell_reason", "autosell_pass", "more_settled"):
     m = re.search(rf"^def {fn}\(.*?(?=^def )", src, re.M | re.S)
-    body = m.group(0) if m else ""
-    ok(f"F3 {fn} does not mention the new data", "skip_learn" not in body and "skip_note" not in body and "bf_at" not in body)
+    body = m.group(0) if m else None
+    ok(f"F3 {fn} exists and does not mention the new data",
+       body is not None and "skip_learn" not in body and "skip_note" not in body and "bf_at" not in body and "SKIPL" not in body)
+
+# ---- G. the real hooks write rows (not only skip_note called by hand)
+E.store_x("delete from skip_learn")
+E.SKIPL["seen"].clear()
+E._fa_slot_table()
+E.fa_slot_skips([{"id": "g1", "kind": "combo", "stake": 5.0, "pays": 9.0, "legs": [{"ticker": "GT1"}, {"ticker": "GT2"}]}], 0,
+                {"room": 30.0, "free": 100.0}, 15, {"at": NOW}, NOW)
+g = rows("select * from skip_learn where src='fa_slots'")
+ok("G1 fa_slot_skips writes a skip_learn row with the open-bet setting", len(g) == 1 and "open_at" in json.loads(g[0]["setval"]) and json.loads(g[0]["legs"]) == ["GT1", "GT2"])
+
+E.smart_buy_gate = lambda c, now=None, on=None: (False, "no likely profit")
+E.sb_dial = lambda tks, now=None: {"level": 2, "key": "nba"}
+kept, sk = E.smart_buy_filter([{"id": "single:G2", "kind": "single", "price": 0.4, "legs": [{"ticker": "GT3", "pick": "x"}]}], NOW)
+g = rows("select * from skip_learn where src='fa_filter'")
+ok("G2 smart_buy_filter writes a row with the dial's level and the reason", len(g) == 1 and json.loads(g[0]["setval"]).get("sbev") == 2
+   and g[0]["why"] == "no likely profit" and len(sk) == 1 and not kept)
+
+E._exit_shadow_table()
+E.store_x("delete from exit_shadow"); E.store_x("delete from sb_paper")
+E.SIZING_FILE = os.path.join(E.HERE, "s.json"); E.save_json(E.SIZING_FILE, {"base": 1000.0})
+K = NOW - 2 * DAY
+E.store_x("insert into exit_shadow(ts, cand, source, league, kind, tickers, kick, price, fair, ev, route, old, new, ver, pays, res, outcome, grade, skip) "
+          "values(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+          (K - 600, "panel:GT4", "panel", "nhl", "single", json.dumps(["KXNHLGAME-26NOV19G9-A"]), K, 0.5, 0.55, 0.3, "hold", 1, 1, 1, 9.5, "won", 4.5, None, 1))
+E.sb_paper_build(now=NOW, force=True)
+g = rows("select * from skip_learn where src='sb_paper'")
+ok("G3 sb_paper_build writes a row for a skip-role bet", len(g) == 1 and json.loads(g[0]["setval"]).get("sbev") == 2 and json.loads(g[0]["legs"]) == ["KXNHLGAME-26NOV19G9-A"])
+
+# ---- H. the re-look cooldown: a stuck row is asked about once a day, not every pass
+E.store_x("delete from sell_log")
+sale(NOW - 90 * DAY, "S1")
+calls = []
+E._market_results = lambda tks: (calls.append(list(tks)) or {})
+E.sale_backfill(NOW)
+E.sale_backfill(NOW + 600)
+ok("H1 an unresolved sale is not asked about again within the cooldown", len(calls) == 1)
+E.sale_backfill(NOW + E.SKIPL["relook"] + 60)
+ok("H2 it is asked again after the cooldown", len(calls) == 2)
+E._market_results = lambda tks: {"S1": "yes"}
+ok("H3 a backfilled sale leaves done empty (the sell-more record needs done, so it never sees it)",
+   E.sale_backfill(NOW + 3 * E.SKIPL["relook"]) == 1 and rows("select outcome, done from sell_log where ticker='S1'")[0] == {"outcome": "won", "done": None})
+
+# ---- I. migration: an old sell_log with no bf_at gains the column, keeps its row, and the flag is set
+E.STORE["db"] = None                            # open a second, brand-new file
+E.store_open(os.path.join(tempfile.mkdtemp(), "old.db"))
+E.store_x("create table sell_log(ts real, ticker text, result text, why text, kind text, side text, offer real, cost real, pays real, frac real, chance real)")
+E.store_x("insert into sell_log(ts, ticker, result, why) values(1.0, 'OLD1', 'sold', 'x')")
+E.STORE["ledger_ok"] = False                   # the once-per-database memo
+E._ledger_table()
+ok("I1 the column is added, the old row is intact and the flag is set",
+   "bf_at" in {r["name"] for r in rows("pragma table_info(sell_log)")} and rows("select ticker, why from sell_log")[0] == {"ticker": "OLD1", "why": "x"}
+   and E.STORE.get("sell_bf"))
+STORE_FLAG = E.STORE.get("sell_bf")
+E.STORE["sell_bf"] = False
+E._ledger_table = lambda: None
+ok("I2 with the flag off the backfill does nothing", E.sale_backfill(NOW) == 0)
+E.STORE["sell_bf"] = STORE_FLAG

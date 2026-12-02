@@ -24501,7 +24501,7 @@ def timing_bucket(kick, bought_at, live=False):
 # ignore: its first reason stands) and only ever gets its close added. `close` = the legs' last Kalshi price before their
 # games started, multiplied (empty unless every leg has one: never a guess); `clv` = close / the price the skip would have
 # paid - 1. It is a separate table because sb_paper and fa_slots rows are replaced and pruned. No dollar balance is stored.
-SKIPL = {"keep": 120 * 86400, "give_up": 10 * 86400, "max": 150000, "db": None, "full": False, "seen": set()}
+SKIPL = {"keep": 120 * 86400, "give_up": 10 * 86400, "relook": 86400, "max": 150000, "db": None, "full": False, "seen": set()}
 
 
 def _skipl_table():
@@ -29395,7 +29395,9 @@ def sale_backfill(now=None, batch=100):
     """Record-only (learning data): fills `outcome`/`held` for past sales `sale_outcomes` no longer follows (older than its
     window) or never reached. Same formula as `sale_outcomes`, from Kalshi's settled result only (public read, `_market_results`).
     Never overwrites (`outcome is null` in the update), never guesses: no result, or a win with no recorded contracts, is left
-    as it was. Each look is stamped in `bf_at` so a stuck row does not starve the rest. Nothing that trades reads it. Never raises."""
+    as it was. Each look is stamped in `bf_at` and a row is looked at again only after SKIPL["relook"] (a day), so a stuck row
+    neither starves the rest nor is asked about every pass. `done` is left empty on purpose: `more_settled` needs it, so the
+    smart-sell-more record never sees a backfilled row. Nothing that trades reads this function. Never raises."""
     try:
         if not STORE.get("db"):
             return 0
@@ -29404,7 +29406,8 @@ def sale_backfill(now=None, batch=100):
             return 0
         now = now or time.time()
         a = store_rows("select rowid as id, ticker, side, pays, frac from sell_log where result='sold' and outcome is null "
-                       "and ts < ? order by bf_at is not null, bf_at, ts limit ?", (now - 3600, int(batch)))
+                       "and ts < ? and (bf_at is null or bf_at < ?) order by bf_at is not null, bf_at, ts limit ?",
+                       (now - 3600, now - SKIPL["relook"], int(batch)))
         if not a:
             return 0
         res = _market_results(list(dict.fromkeys(r["ticker"] for r in a if r["ticker"])))
@@ -29419,8 +29422,8 @@ def sale_backfill(now=None, batch=100):
                 store_x("update sell_log set bf_at=? where rowid=? and outcome is null", (now, r["id"]))
                 continue                           # a win with no recorded contracts: no guess
             held = round((r["pays"] or 0) * (r["frac"] or 1.0), 2) if won else 0.0
-            store_x("update sell_log set outcome=?, held=?, done=?, bf_at=? where rowid=? and outcome is null",
-                    ("void" if got == "void" else "won" if won else "lost", None if got == "void" else held, now, now, r["id"]))
+            store_x("update sell_log set outcome=?, held=?, bf_at=? where rowid=? and outcome is null",
+                    ("void" if got == "void" else "won" if won else "lost", None if got == "void" else held, now, r["id"]))
             n += 1
         return n
     except Exception as err:
