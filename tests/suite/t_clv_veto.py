@@ -184,6 +184,7 @@ ok("lifted, exactly 12 bad new bets: judged, veto returns", lifted(12, False, 4)
 ok("lifted, 15 new bets lose to the close but win money: no veto", lifted(15, True, 6, clv_bad=True, net_good=True) == set())
 ok("lifted, 1 new bet: no veto (the old bug)", lifted(1, False, 5) == set())
 # the gap only moves the "new" slice LATER, never earlier than the plain newest 30%; and the LAST of several gaps is the one that counts
+CLV_FRESH = E.CLV_VETO["fresh_days"]
 def rows_of(spec):                                       # spec: [(age_days, clv, net)], lt1h only, oldest first
     E.store_x("delete from timing_log", ())
     for n, (age, clv, net) in enumerate(spec):
@@ -192,10 +193,15 @@ def rows_of(spec):                                       # spec: [(age_days, clv
     return E.clv_veto_windows(E.fa_state(), NOW)
 def block(a0, a1, n, clv, net):                          # n bets spread from age a0 down to a1, tiny alternation like fill()
     return [(a0 - (a0 - a1) * i / max(1, n - 1), clv + (0.003 if i % 2 else -0.003), net + (0.3 if i % 2 else -0.3)) for i in range(n)]
-def early(gap):                                          # 5 old rows, then 55: first 36 lose to the close, newest 19 beat it, net still losing
-    old = block(60 if gap else 52, 56 if gap else 48, 5, -0.10, -2.0)
-    return old + block(40 if gap else 47, 14, 36, -0.10, -2.0) + block(12, 0, 19, 0.10, 0.6)
-ok("early gap, newest 30% beats the close, net losing: no veto", rows_of(early(True)) == set())
+def early(gap):                                          # 5 old rows, then 55: first 36 lose to the close, newest 19 beat it, money still losing
+    old = block(70 if gap else 52, 66 if gap else 48, 5, -0.10, -2.0)     # old rows end at age 66; the gap run starts at age 40 = a 26-day gap
+    return old + block(40 if gap else 47, 14, 36, -0.10, -2.0) + block(12, 0, 19, 0.10, -2.0)
+def max_gap_days(spec):
+    ages = sorted((a for a, _, _ in spec), reverse=True)
+    return max(x - y for x, y in zip(ages, ages[1:]))
+ok("(setup) the early-gap data really has a gap over 21 days", max_gap_days(early(True)) > CLV_FRESH)
+ok("(setup) the no-gap control has no gap over 21 days", max_gap_days(early(False)) <= CLV_FRESH)
+ok("early gap, newest 30% beats the close, net losing: no veto (old code vetoed lt1h)", rows_of(early(True)) == set())
 ok("the same rows with no gap: not vetoed either (consistent)", rows_of(early(False)) == set())
 two = block(100, 60, 50, -0.10, -2.0) + block(38, 28, 15, -0.10, -2.0)       # lifted once, 15 bad bets after it
 ok("two lifts, one bad bet after the second: no veto", rows_of(two + [(2, -0.10, -2.0)]) == set())

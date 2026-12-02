@@ -56,6 +56,6 @@ Test: `tests/suite/t_clv_veto.py`.
   Now the gap still gates the verdict (at least 12 bets after it, and those bets lost money), but the cut is the LATER of the gap and
   the plain 70/30 cut: the newest slice is both post-lift and within the newest 30%. Cases where the gap is late (the existing lifted
   tests) cut at the same place as before.
-- Tests: early gap with the newest 30% beating the close and net losing = no veto (and the same rows with no gap = no veto too);
+- Tests: early gap (a real 26-day gap, asserted in the test) with the newest 30% beating the close while the newest bets lose money = no veto (the old code vetoed this; the same rows with no gap = no veto too);
   several gaps (the last one counts): one or 11 bad bets after the second lift = no veto, 12 = the veto is back.
 - Skipped on purpose: requiring the post-lift bets to span 2 panel days (not trivial to do safely with the per-window row shape).
