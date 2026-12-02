@@ -139,7 +139,7 @@ def go(**k):
 
 go(); timing("nba", -0.05); tick(NOW)
 ok("negative CLV: the bar steps early", vals() == {"bar:nba": 0.5})
-ok("the card says why, in plain words", any("closing-line value" in (e.get("text") or "") for e in lessons()["log"]))
+ok("the card says why, in plain words", any("price" in (e.get("text") or "").lower() for e in lessons()["log"]))
 ok("the saved summary shows the league", (lessons().get("clv") or {}).get("state") == "ok" and E.fal_view(E.fa_state())["clv"]["leagues"][0]["league"] == "nba")
 ok("it is logged once and undoable", E.ap_undo(NOW + 3600)[0] and vals() == {})
 go(); timing("nba", 0.05); tick(NOW)

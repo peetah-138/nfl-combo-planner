@@ -114,17 +114,27 @@ with sync_playwright() as pw:
         pg.wait_for_function("!!document.querySelector('#stalenote')", timeout=10000)
     except Exception:
         bad("a young copy marked moved (money changed since) showed no note")
+    else:
+        if "money moved" not in pg.inner_text("#stalenote").lower(): bad("the stale note on a copy where money moved should say that money moved: " + pg.inner_text("#stalenote"))
+    # (#795) the other tabs redraw directly too (a poll, a tap): their note must survive that, not only Results'
+    for fn, view in (("renderGames", "games"), ("renderBuild", "build"), ("renderSettings", "settings"), ("renderLive", "live")):
+        pg.evaluate(f"S.view='{view}';S.stale={{{view}:Date.now()}};S.staleShown=null;{fn}()")
+        if not pg.evaluate("!!document.querySelector('#main #stalenote')"): bad(f"a direct {fn}() redraw dropped the stale note")
+        pg.evaluate(f"{fn}()")
+        if pg.evaluate("document.querySelectorAll('#stalenote').length") != 1: bad(f"{fn}() twice left more than one stale note")
+    pg.evaluate("S.view='results'")
     # 1d. leaving Results while its note shows, with Live ALREADY stale (its own note): Live gets no note-sized placeholder
     # and its first note is announced (role=status)
     pg.evaluate("window.__load=load;load=v=>v==='live'?Promise.resolve():window.__load(v)")   # Live's own read is held back so its stale mark stays (as after a failed read)
     pg.evaluate("S.staleShown=null;S.stale={results:Date.now(),live:Date.now()};render()")
     if not pg.evaluate("!!document.querySelector('#stalenote')"): bad("the Results note should be showing before leaving")
-    pg.evaluate("window.__seen=[];new MutationObserver(ms=>ms.forEach(m=>m.addedNodes.forEach(n=>{if(n.id==='stalenote')window.__seen.push([n.className,n.getAttribute('role')]);}))).observe(document.body,{childList:true,subtree:true})")
+    pg.evaluate("window.__seen=[];new MutationObserver(ms=>ms.forEach(m=>m.addedNodes.forEach(n=>{if(n.id==='stalenote')window.__seen.push([n.className,n.getAttribute('role'),S.view]);}))).observe(document.body,{childList:true,subtree:true})")
     pg.evaluate("go('live')")
     pg.wait_for_function("S.view==='live'", timeout=5000)
     pg.wait_for_timeout(300)
     pg.evaluate("load=window.__load")
-    seen = pg.evaluate("window.__seen")
+    # only notes drawn once the view is Live count: a background Results redraw landing before go('live') adds a 'still' Results note
+    seen = [[c, r] for c, r, v in pg.evaluate("window.__seen") if v == "live"]
     if not seen: bad("Live's own stale note never appeared")
     if any("out" in c.split() for c, r in seen): bad(f"a fade-out placeholder landed on Live: {seen}")
     if seen and seen[0][1] != "status": bad(f"Live's first stale note should be announced (role=status): {seen}")

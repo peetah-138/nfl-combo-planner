@@ -72,8 +72,9 @@ ok(f"breakdown shows this market's pot short: says so with the total and the pot
    and "this market's pot has $4.10" in err and "isn't enough money in your" not in err)
 ok("a refusal: nothing placed, no 'check', no block on the market, one order sent",
    not E.order_unsure(BAY) and not E.order_blocks() and len([x for x in D["sent"] if x[0] == "POST"]) == 1)
-ok("the balance by pot is logged (no account ids), once while it doesn't change",
-   sum("Kalshi balance by pot: index 0 $4.10, index 1 $65.39, total $69.49" == x for x in LOGS) == 1)
+ok("the balance by pot is logged without amounts (no account ids), once while it doesn't change",
+   sum("Kalshi balance by pot: index 0, index 1 read (amounts not logged)" == x for x in LOGS) == 1
+   and not any("$" in x for x in LOGS if "insufficient_balance" in x or "balance by pot" in x))
 ok("Settings can read it: total and each pot", E.kalshi_pots() == {"total": 69.49, "by": [[0, 4.1], [1, 65.39]],
                                                                     "at": E.kalshi_pots()["at"]})
 reset(next=(400, "insufficient_balance"), balance=pots(69.49, (0, 4.10), (1, 65.39)))

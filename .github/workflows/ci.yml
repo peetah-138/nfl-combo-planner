@@ -139,7 +139,29 @@ jobs:
         run: python -m playwright install --with-deps chromium webkit   # webkit: test_hsw.py checks the iPhone haptic switches in Safari's engine
       - name: Install the browsers' system libraries
         if: steps.browsers.outputs.cache-hit == 'true'
-        run: python -m playwright install-deps chromium webkit
+        # A slow apt mirror made this step take 13-15 min (normally ~23s) and the job was cancelled
+        # before any test ran (#790). Each attempt is capped at 3 min (8x the normal time), a hung apt is
+        # killed, and it tries up to 3 times: worst case ~10 min, inside this step's 11 min cap and the
+        # job's 15 min cap, leaving the tests room to run.
+        timeout-minutes: 11
+        run: |
+          # apt itself gives up on a stalled connection instead of hanging, and retries failed downloads
+          printf 'Acquire::Retries "3";\nAcquire::http::Timeout "30";\nAcquire::https::Timeout "30";\n' \
+            | sudo tee /etc/apt/apt.conf.d/99ci-timeouts >/dev/null
+          export DEBIAN_FRONTEND=noninteractive
+          for attempt in 1 2 3; do
+            if timeout --kill-after=15s 180s python -m playwright install-deps chromium webkit; then
+              exit 0
+            fi
+            echo "::warning::install-deps attempt $attempt failed or timed out; cleaning up and retrying"
+            sudo pkill -9 -x apt-get || true
+            sudo pkill -9 -x apt || true
+            sudo rm -f /var/lib/apt/lists/lock /var/cache/apt/archives/lock /var/lib/dpkg/lock /var/lib/dpkg/lock-frontend
+            sudo dpkg --configure -a || true
+            sleep 5
+          done
+          echo "::error::could not install the browsers' system libraries after 3 attempts"
+          exit 1
       - name: Page tests
         run: |
           export CHECK_PORT_BASE=$((18766 + 10 * SHARD_NO))   # each shard on its own ports (18776+, 18786+, ...)

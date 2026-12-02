@@ -166,7 +166,7 @@ ok("an older entry shows with its own why, but is not undoable (no record of wha
 # ---- 3. freeze, the master switch, a hold, unreadable controls
 fresh()
 okf, msg = E.ap_freeze("knob:smart_floor", True)
-ok("freeze one knob (or all: 'knobs'); a made-up key is refused", okf and "frozen" in msg and "Profit floor" in msg
+ok("freeze one knob (or all: 'knobs'); a made-up key is refused", okf and "paused" in msg and "Profit floor" in msg
    and E.ap_freeze("knobs", False)[0] and E.ap_freeze("knob:nope", True)[0] is False
    and E.ap_freeze("knob:nba:smart_floor", True)[0] is False and E.ap_freeze("bar", False)[0])
 tune()

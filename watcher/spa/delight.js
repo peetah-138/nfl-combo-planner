@@ -58,7 +58,11 @@ function install(){
  if(typeof rollNums==='function'){const o=rollNums;rollNums=function(root){let pre=null;try{pre=heroBefore(root);}catch(e){}
   const r=o.apply(this,arguments);try{heroCount(pre);}catch(e){}return r;};}
  // a glow on the hero for a winning day survives Live repaints (its age is passed to css as a negative delay)
- if(typeof renderLive==='function'){const o=renderLive;renderLive=function(){const r=o.apply(this,arguments);try{glowPaint();}catch(e){}return r;};}}
+ if(typeof renderLive==='function'){const o=renderLive;renderLive=function(){const r=o.apply(this,arguments);try{glowPaint();}catch(e){}try{if(typeof staleNote==='function')staleNote();}catch(e){}return r;};}
+ // (#795) a direct redraw of Games / Build / Settings (a poll, a tap) replaces #main and the "older copy" note with it: put it back, the way Results does
+ if(typeof renderGames==='function'){const o=renderGames;renderGames=function(){const r=o.apply(this,arguments);try{if(typeof staleNote==='function')staleNote();}catch(e){}return r;};}
+ if(typeof renderBuild==='function'){const o=renderBuild;renderBuild=function(){const r=o.apply(this,arguments);try{if(typeof staleNote==='function')staleNote();}catch(e){}return r;};}
+ if(typeof renderSettings==='function'){const o=renderSettings;renderSettings=function(){const r=o.apply(this,arguments);try{if(typeof staleNote==='function')staleNote();}catch(e){}return r;};}}
 function dayMoment(prev,d,won0){const t=d&&d.today,pt=prev&&prev.today,now=Date.now(),pAt=D.prevAt;D.prevAt=now;
  if(!t||!pt){D.prevPl=t?+t.pl:null;return;}
  const day=new Date().toDateString();
