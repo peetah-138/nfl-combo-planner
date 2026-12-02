@@ -3939,7 +3939,7 @@ def webapp_main():
         if same and now - c["at"] < RES_STALE_MAX:
             return dict(v, stale=True, age=int(now - c["at"]))   # nothing moved, just a little old: show it now, the rebuild lands next look
         if v is not None and c["err"] and now - c["at"] < stale_max:
-            return dict(v, stale=True, age=int(now - c["at"]), moved=True, failed=c["err"] == "account")
+            return dict(v, stale=True, age=int(now - c["at"]), moved=c["err"] == "account" or c["money"] != m or m is None, failed=c["err"] == "account")   # (#822) only an unreadable Kalshi makes "money moved" a guess; another failed rebuild says so only when the stamp changed
         end = now + (RES_WAIT if v is not None else RES_FIRST_WAIT)
         with c["done"]:
             while time.time() < end and c["busy"] and not (c["v"] is not None and c["money"] == m and c["bgen"] == c["gen"] and not c["err"]):
@@ -3948,7 +3948,7 @@ def webapp_main():
             if v2 is not None and c["money"] == m and c["bgen"] == c["gen"] and not c["err"]:
                 return v2
             if v2 is not None and time.time() - c["at"] < (RES_STALE_FAIL_MAX if c["err"] == "account" else RES_STALE_MAX):
-                return dict(v2, stale=True, age=int(time.time() - c["at"]), moved=c["money"] != m or m is None or bool(c["err"]),
+                return dict(v2, stale=True, age=int(time.time() - c["at"]), moved=c["money"] != m or m is None or c["err"] == "account",
                             failed=c["err"] == "account")   # moved: a sale/fill/settlement since this copy, so its money is out of date and the page says so at once
         if c["err"] == "account":
             return {"error": "Couldn't reach your Kalshi account just now, and there is no recent copy to show. Try again in a moment.", "building": True}
