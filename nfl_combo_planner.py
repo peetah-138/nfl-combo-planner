@@ -2404,8 +2404,9 @@ def note_pots(bal):
         total = dollars(bal, "balance")
         by = shard_balances(bal) if "balance_breakdown" in bal else ACCT_POTS["by"]   # none sent: keep the last
         ACCT_POTS.update(at=time.time(), total=total, by=by)
-        line = ("Kalshi balance by pot: " + (", ".join(f"index {k} {_usd(v)}" for k, v in sorted(by.items()))
-                                             or "none listed") + f", total {_usd(total)}")
+        # Amounts are never logged (#794): only which pots Kalshi listed. Settings shows the numbers (kalshi_pots).
+        line = ("Kalshi balance by pot: " + (", ".join(f"index {k}" for k in sorted(by)) or "none listed")
+                + " read (amounts not logged)")
         if line != ACCT_POTS["logged"]:
             ACCT_POTS["logged"] = line
             print(line, flush=True)
@@ -13797,8 +13798,8 @@ def balance_words(o):
         total, need = dollars(bal, "balance"), order_cost(o)
         pots = shard_balances(bal)
         shard = shard_of(o["ticker"]) if pots else None
-        print(f"insufficient_balance: order needs about {_usd(need)}, total {_usd(total)}, this market's pot "
-              f"{shard if shard is not None else '?'}", flush=True)
+        print(f"insufficient_balance: this market's pot {shard if shard is not None else '?'} "
+              f"({'short in total' if total + 0.005 < need else 'short in this pot'}; amounts not logged)", flush=True)
         if total + 0.005 < need:
             return (f"there isn't enough money in your Kalshi account for it (it needs about {_usd(need)}; "
                     f"your total is {_usd(total)})")
@@ -14154,7 +14155,7 @@ def pot_clear(cid):
                 m["cleared"], hit = time.time(), m
         if hit is None or not _pot_save(moves):
             return False
-    print(f"pot move cleared by you: {hit['cid']} {hit.get('status')} {_usd(hit.get('amount') or 0)} "
+    print(f"pot move cleared by you: {hit['cid']} {hit.get('status')} "
           f"index {hit.get('from')} -> {hit.get('to')}", flush=True)
     return True
 
@@ -14284,7 +14285,7 @@ def _pot_send(f, t, cents, amt, cid, names, left, sleep):
         sh.recent.pop(k, None)
     body = {"client_transfer_id": cid, "source": "event_contract", "destination": "event_contract",
             "amount": cents * 100, "source_exchange_shard": f, "destination_exchange_shard": t}
-    print(f"pot move: sending {_usd(amt)} index {f} -> {t} (client id {cid})", flush=True)
+    print(f"pot move: sending index {f} -> {t} (client id {cid})", flush=True)
     try:
         r = _signed("POST", POT_TRANSFER, body, timeout=POT_SEND_WAIT)
     except KalshiRefused as err:                # the key couldn't be read: nothing was sent
@@ -14340,7 +14341,7 @@ def _pot_answer(r, cid, key, f, t, amt, names, left, sleep):
             pots = {"by": [[k, v] for k, v in sorted(shard_balances(bal).items())], "total": dollars(bal, "balance")}
     except Exception:
         pass
-    print(f"pot move: {st} {_usd(amt)} index {f} -> {t} (transfer {tid})", flush=True)
+    print(f"pot move: {st} index {f} -> {t} (transfer {tid})", flush=True)
     if st == "complete":
         return {"ok": True, "status": st, "pots": pots, "msg": f"Moved {_usd(amt)} from {names['from_name']} to "
                 f"{names['to_name']}.", **names}
@@ -32537,7 +32538,7 @@ def hedge_honest_rows(now=None):
             except Exception:
                 skipped += 1
     except Exception as err:
-        print("hedge honest rows:", type(err).__name__, err)
+        print("hedge honest rows: read failed:", type(err).__name__)
         return [], 0
     return rows, skipped
 
