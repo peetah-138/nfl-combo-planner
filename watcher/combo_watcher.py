@@ -6621,7 +6621,7 @@ def main():
             push(conf, f"The watcher couldn't read your Kalshi account: {note or 'no answer'}. It keeps "
                        "trying; if this lasts, check its key (run its installer with --new-key).", priority="high")
         time.sleep(min(30 * tries, 300))                 # usually just the network settling after a restart
-    log(f"Kalshi OK: {sum(1 for b in bets if b['status'] == 'pending')} live combos, balance ${balance or 0:.2f}")
+    log(f"Kalshi OK: {sum(1 for b in bets if b['status'] == 'pending')} live combos, balance {'read' if balance is not None else 'not read'}")
     import threading
     lock = threading.Lock()
     listen_for_settings(conf, E, lock)
