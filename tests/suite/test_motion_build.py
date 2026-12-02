@@ -40,7 +40,7 @@ CHANGE = """(()=>{const r=document.getElementById('mbtest');const a=r.querySelec
 
 def run(pg, tag, want):
     pg.evaluate(FAKE)
-    pg.evaluate("window.__an=0;const o=Element.prototype.animate;Element.prototype.animate=function(){window.__an++;return o.apply(this,arguments)}")
+    pg.evaluate("window.__an=0;const o=Element.prototype.animate;Element.prototype.animate=function(){window.__an++;return o.apply(this,arguments)};0")
     pg.evaluate("window.__pre=Mbuild.snap(document.getElementById('mbtest'))")
     pg.evaluate(CHANGE)
     res = pg.evaluate("Mbuild.after(window.__pre,document.getElementById('mbtest'))")
