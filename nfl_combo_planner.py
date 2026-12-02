@@ -32141,6 +32141,19 @@ def _knob_put_blocked_safe(g, e, ctl, cautious, now):
         return True                                   # fail closed
 
 
+def _knob_cap_put_blocked(cap_raise, ctl, cautious, ctl_bad, d, now):
+    """(#796) True when a live hedge-cap raise this run judged must NOT be saved: Pete's controls were read again at save
+    time (the start-of-run `cautious` flag only decided whether to judge a raise at all) and now say stop. That is the brake
+    gone cautious, a league braked, Autopilot off or the cap's setting paused, or any control unreadable. A raise loosens, so
+    it fails closed. Only a 'stepped' raise is ever blocked; a shadow 'would step' note changes nothing live."""
+    if not cap_raise or cap_raise.get("status") != "stepped":
+        return False
+    try:
+        return bool(ctl_bad or cautious or ap_knob_stopped(ctl, "hedge_cap") or _knob_braked_any(d, now))
+    except Exception:
+        return True
+
+
 def ap_knob_name(key):
     """Plain name of a knob freeze/hold key ('knobs', 'knob:smart_floor', 'knob:nba:smart_floor'), else None."""
     if key == "knobs":
@@ -32401,6 +32414,8 @@ def knob_tune(now=None, force=False, budget=KNOB_BUDGET):
                                 r.get("gain"), r.get("share"), r.get("band"), r.get("t"), r.get("new"), r.get("hold"),
                                 r.get("hold_n"), r["say"][:600], r.get("n"), r.get("staked"), json.dumps(r["from"]), ver))
 
+        cap_skipped = []
+
         def put(d):
             try:                                      # Pete's controls again, fresh: a freeze, Autopilot off or the cautious brake
                 ctl_now, caut_now, ctl_bad = ap_knob_ctl(now), _knob_cautious(), False   # may have landed mid-run
@@ -32423,11 +32438,17 @@ def knob_tune(now=None, force=False, budget=KNOB_BUDGET):
             for name in ("auto_cap", "hedge_cap"):     # #260: Pete's own value, kept apart from any system raise
                 s = d["settings"].get(name) if isinstance(d["settings"].get(name), dict) else {}
                 d["settings"][name] = dict(s, pete=_knob_pete(name), system=s.get("system"))
-            if cap_raise and cap_raise["status"] == "stepped":
+            if _knob_cap_put_blocked(cap_raise, ctl_now, caut_now, ctl_bad, d, now):
+                cap_skipped.append(1)                 # (#796) a control or brake landed mid-run: no raise is saved
+            elif cap_raise and cap_raise["status"] == "stepped":
                 d["settings"]["hedge_cap"].update(system=cap_raise["to"], at=now, why=cap_raise["say"][:600])
             elif cap_raise:
                 d["settings"]["hedge_cap"].update(would=cap_raise["to"], would_at=now)
         _knob_save(put)
+        if cap_skipped:                               # (#796) the hedge-cap raise was not saved: not reported or logged either
+            said = [x for x in said if not x.startswith("changed everyone: ")]
+            logrows = [r for r in logrows if r[2] != "hedge_cap"]
+            said.append("a setting or the brake changed while the weekly run was going, so the hedge cap was left as it was")
         if skipped:                                   # not saved, so not reported or logged as changes either
             gone = tuple(f"{pre}{league_label(g_)}:" for g_ in skipped for pre in ("changed ", "(not active yet) "))
             said = [x for x in said if not x.startswith(gone)]
