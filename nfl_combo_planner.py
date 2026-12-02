@@ -32361,13 +32361,7 @@ def knob_tune(now=None, force=False, budget=KNOB_BUDGET):
                                                            "to": row["to"], "live": False}])[-12:]
                 said.append(f"(not active yet) {league_label(g)}: {row['say']}")
             if best_live and sbar_moved_week(g, now):   # (#720) one sell setting moves per league per week: the sale bar stepped
-                try:
-                    bar_bad = bool(_sbar_damaged())
-                except Exception:
-                    bar_bad = True
-                last.append({"knob": "*", "status": "waits",
-                             "say": ("waiting: sale-bar file unreadable" if bar_bad
-                                     else "waits a week: the sale bar stepped in this group's league")})
+                last.append({"knob": "*", "status": "waits", "say": sbar_wait_say()})
                 best_live = None
             if best_live:                             # live: smart sell uses it from now on, for this group's own bets
                 row = best_live[1]
@@ -32933,6 +32927,16 @@ def _sbar_knob_week(lg, now):
         return False
     except Exception:
         return True
+
+
+def sbar_wait_say():
+    """Why knob_tune is waiting on the sale bar: an unreadable bar file (or any error) or a real bar step this week."""
+    try:
+        bad = bool(_sbar_damaged())
+    except Exception:
+        bad = True
+    return ("waiting: sale-bar file unreadable" if bad
+            else "waits a week: the sale bar stepped in this group's league")
 
 
 def sbar_moved_week(g, now):
