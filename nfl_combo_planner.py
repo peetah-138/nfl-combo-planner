@@ -25710,6 +25710,9 @@ def _fal_key(rec, lg=None):
     return {"game": "game_share", "open": "open_slots", "stake": "stake_mult", "capuse": "cap_use"}.get(rec) or f"{rec}:{lg}"
 
 
+_FAL_KNOWN_RECS = ("bar", "sbev", "share", "skipfilter", "timing")   # the one list of prefixed record types (a test ties it to AP_REG)
+
+
 def _fal_split(key):
     """('bar', 'nba') from 'bar:nba'; ('game', None) from 'game_share'. Anything else raises (a malformed value)."""
     if key == "game_share":
@@ -25721,14 +25724,13 @@ def _fal_split(key):
     if key == "cap_use":
         return "capuse", None
     rec, lg = key.split(":", 1)
-    if rec not in ("bar", "sbev", "share", "skipfilter", "timing") or not lg:
+    if rec not in _FAL_KNOWN_RECS or not lg:
         raise ValueError(key)
     if rec == "timing" and lg not in FAL_TIMING_WINDOWS:
         raise ValueError(key)
     return rec, lg
 
 
-_FAL_KNOWN_RECS = ("bar", "sbev", "share", "skipfilter", "timing")
 _FAL_IGNORED = set()
 
 
@@ -25945,11 +25947,15 @@ def fa_timing_skip(st, items, ids, own, now, log=print, day=None):
             "because those buys lost money after fees (its log has the dollars). It stays skipped for the rest of the day.")
     if len(keep) < len(ids):                              # (#793) the skip-share alert: log it when the filter is turning away too much
         sh = timing_skip_share(now)
-        if sh and sh["alert"]:
+        if sh and sh["alert"] and now - _TIMING_ALERT_AT.get("at", 0) >= 86400:   # at most one alert a day
+            _TIMING_ALERT_AT["at"] = now
             log(f"full auto buy timing ALERT: the timing filter has turned away {sh['share']:.0%} of the last "
                 f"{FAL_TIMING['share_days']} days' buys ({sh['skipped']} of {sh['skipped'] + sh['bought']}), over the "
                 f"{FAL_TIMING['share_alert']:.0%} line. Check Settings > Full auto, or Undo / Reset buy timing if it looks wrong.")
     return keep
+
+
+_TIMING_ALERT_AT = {}
 
 
 def timing_skip_share(now):
@@ -27571,6 +27577,9 @@ def ap_reset(key, now=None):
                 L[k] = {}
         if not isinstance(L.get("log"), list):
             L["log"] = []
+        if whole:                                            # (#792a) a key some other version wrote is dropped on Reset all too
+            for k in [k for k in L["vals"] if _fal_unknown_key(k)]:
+                L["vals"].pop(k, None)
         for it in mine:
             ok, why = _ap_reset_why(it, cautious, quiet, kbr)
             if not ok:
@@ -32352,7 +32361,13 @@ def knob_tune(now=None, force=False, budget=KNOB_BUDGET):
                                                            "to": row["to"], "live": False}])[-12:]
                 said.append(f"(not active yet) {league_label(g)}: {row['say']}")
             if best_live and sbar_moved_week(g, now):   # (#720) one sell setting moves per league per week: the sale bar stepped
-                last.append({"knob": "*", "status": "waits", "say": "waits a week: the sale bar stepped in this group's league"})
+                try:
+                    bar_bad = bool(_sbar_damaged())
+                except Exception:
+                    bar_bad = True
+                last.append({"knob": "*", "status": "waits",
+                             "say": ("waiting: sale-bar file unreadable" if bar_bad
+                                     else "waits a week: the sale bar stepped in this group's league")})
                 best_live = None
             if best_live:                             # live: smart sell uses it from now on, for this group's own bets
                 row = best_live[1]

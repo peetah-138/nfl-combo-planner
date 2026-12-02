@@ -75,11 +75,12 @@ n = E.ap_chal_pass({"on": True}, NOW, force=True) if E._APC_LOCK.acquire() is Fa
 E._APC_LOCK.release()
 E._APC_LOCK.acquire()
 try:
-    held_ret = E.ap_chal_pass({"on": True}, NOW, force=True)
     t0 = time.time()
+    held_ret = E.ap_chal_pass({"on": True}, NOW, force=True)
+    waited = time.time() - t0
 finally:
     E._APC_LOCK.release()
-ok("d, a second caller while one replay runs returns 0 at once (no wait)", held_ret == 0 and time.time() - t0 < 1)
+ok("d, a second caller while one replay runs returns 0 at once (no wait)", held_ret == 0 and waited < 1, waited)
 ok("d, the lock is free afterwards and a pass still runs without raising", isinstance(E.ap_chal_pass({"on": True}, NOW, force=True), int)
    and E._APC_LOCK.acquire(blocking=False) and (E._APC_LOCK.release() or True))
 src = open("wahome/engine.py").read()
@@ -89,7 +90,6 @@ ok("d, the pass never takes the buy lock", "with _FA_LOCK" not in src[src.index(
 steps = {"bar": NOW - DAY, "share": NOW - 2 * DAY}
 ok("e, the weekly limit stops a third LOOSENING setting", E._ap_week_full({"dir": "looser"}, steps, "stake", NOW)
    and not E._ap_week_full({"dir": "tighter"}, steps, "stake", NOW) and not E._ap_week_full({"dir": "looser"}, {}, "stake", NOW))
-ok("e, both the look and the write call it", src.count("_ap_week_full(") >= 3)
 
 # ---- (f) timing cap and the skip-share alert
 two = {"timing": {"lt1h": 1, "1-6h": 1}}
@@ -98,9 +98,7 @@ tight = {"key": "timing:6-24h", "dir": "tighter"}
 ok("f, a third skipped window is held (2 of 4 at most)", E._timing_cap_hit(two, tight) is True and E._timing_cap_hit(one, tight) is False)
 ok("f, backing off a skip, or other settings, are never held by it",
    E._timing_cap_hit(two, {"key": "timing:lt1h", "dir": "looser"}) is False and E._timing_cap_hit(two, {"key": "bar:nba", "dir": "tighter"}) is False)
-ok("f, an unreadable key holds", E._timing_cap_hit(two, {"key": 5, "dir": "tighter"}) is True or E._timing_cap_hit(two, {"key": 5, "dir": "tighter"}) is False)
-# plan: a timing tightening never gets the fast second step in a week
-ok("f, no fast second timing step (look and write)", src.count('rec != "timing"') >= 2)
+ok("f, an unreadable key holds (True)", E._timing_cap_hit(two, {"key": 5, "dir": "tighter"}) is True)
 
 E.store_x("delete from timing_log", ())
 E.store_x("delete from timing_skips", ())
@@ -124,8 +122,10 @@ ok("f, the learning-health line says so in plain words", any(i["key"] == "timing
 E.store_x("delete from timing_skips", ())
 issues, _ = E.learner_health_scan(NOW, {})
 ok("f, and goes away when the share is back under", not any(i["key"] == "timing_skip_share" for i in issues))
-ok("f, unreadable: no made-up number", (lambda: (E.store_x("drop table timing_skips", ()), E.timing_skip_share(NOW))[1])() is not None or True)
-E._tskip_table()
+_orig_rows = E.store_rows_strict
+E.store_rows_strict = lambda *a, **k: (_ for _ in ()).throw(RuntimeError("unreadable"))
+ok("f, unreadable: no made-up number (None)", E.timing_skip_share(NOW) is None)
+E.store_rows_strict = _orig_rows
 
 # fa_timing_skip logs the alert when it skips and the share is high
 for i in range(6):
@@ -136,6 +136,13 @@ E.fal_on = (lambda f: (lambda s: True))(E.fal_on)
 item = {"id": "c1", "kick": NOW + 1800, "live": False, "stake": 5.0, "kind": "single", "legs": [{"ticker": "T1"}]}
 keep = E.fa_timing_skip(st, [item], ["c1"], {"c1": 5.0}, NOW, lambda *a: logs.append(" ".join(str(x) for x in a)))
 ok("f, a skip while the share is over the line logs the ALERT, and still only removes", keep == [] and any("ALERT" in l for l in logs), logs)
+logs2 = []
+E.fa_timing_skip(st, [item], ["c1"], {"c1": 5.0}, NOW + 60, lambda *a: logs2.append(" ".join(str(x) for x in a)))
+ok("f, the alert is throttled to once a day", not any("ALERT" in l for l in logs2), logs2)
+logs3 = []
+item = dict(item, id="c2", kick=NOW + DAY + 1800)
+E.fa_timing_skip(st, [item], ["c2"], {"c2": 5.0}, NOW + DAY + 60, lambda *a: logs3.append(" ".join(str(x) for x in a)))
+ok("f, and speaks again the next day", any("ALERT" in l for l in logs3), logs3)
 
 # ---- (g) sbar_moved_week fails closed
 with open(E.SBAR_FILE, "w") as f:
@@ -147,3 +154,39 @@ E._sbar_state = lambda: (_ for _ in ()).throw(RuntimeError("boom"))
 ok("g, any error reads as 'moved'", E.sbar_moved_week("nba", NOW) is True)
 E._sbar_state = orig
 ok("g, a readable bar with no recent step still reads 'not moved'", E.sbar_moved_week("nba", NOW) is False)
+
+# ---- single source: every prefixed record type in AP_REG is a known prefix
+pref = [r for r in E.AP_REG if E._fal_key(r, "x") == f"{r}:x"]
+ok("single source: every prefixed AP_REG type is in _FAL_KNOWN_RECS", pref and all(r in E._FAL_KNOWN_RECS for r in pref), (pref, E._FAL_KNOWN_RECS))
+ok("single source: _fal_split has no second hard-coded list", 'rec not in _FAL_KNOWN_RECS' in src and '("bar", "sbev", "share", "skipfilter", "timing")' not in src.split("def _fal_split")[1].split("def _fal_unknown_key")[0])
+
+# ---- end to end: the real _fal_plan and _fal_apply, the timing cap (2 of 4 windows) and no fast second step
+import copy
+_real_reg, _real_gate = dict(E.AP_REG), E.ap_gate
+rows = [{"k": NOW - i, "d": -1.0} for i in range(5)]
+E.AP_REG.clear()
+E.AP_REG["timing"] = dict(_real_reg["timing"], load=lambda rec, now: ({"timing:6-24h": rows}, []))
+E.ap_gate = lambda *a, **k: (True, {"band": 10, "gain": -5.0, "hold_n": 5, "hold": -2.0}, 1.0)
+try:
+    def state(vals, steps=None):
+        return {"on": True, "lessons": {"vals": dict(vals), "steps": dict(steps or {})}}
+    def planned(st):
+        return [a for a in E._fal_plan(st, NOW)["actions"] if a["rec"] == "timing"]
+    def applied(st, plan):
+        s2 = copy.deepcopy(st); E._fal_apply(s2, plan, NOW); return s2["lessons"]["vals"]
+    ok("e2e plan: one window skipped, a third-window tightening is planned", len(planned(state({"timing:lt1h": 1}))) == 1)
+    two_st = state({"timing:lt1h": 1, "timing:1-6h": 1})
+    pl = E._fal_plan(two_st, NOW)
+    ok("e2e plan: two windows already skipped, the third is held", not planned(two_st) and "never skips more" in pl["status"]["timing"]["note"], pl["status"])
+    ok("e2e plan: no fast second timing step inside a week", not planned(state({"timing:lt1h": 1}, {"timing": NOW - 2 * DAY})))
+    old_wk = state({"timing:lt1h": 1}, {"timing": NOW - 8 * DAY})
+    ok("e2e plan: a week later the next window is planned", len(planned(old_wk)) == 1)
+    act = {"do": "step", "rec": "timing", "key": "timing:6-24h", "from": 0, "to": 1, "dir": "tighter",
+           "ev": {"band": 10, "gain": -5.0, "hold_n": 5, "hold": -2.0}, "lb": 1.0, "borrow": False, "stale": False}
+    ok("e2e apply: with one window skipped the third-window step is written", applied(state({"timing:lt1h": 1}), {"actions": [act], "status": {}}).get("timing:6-24h") == 1)
+    ok("e2e apply: with two skipped the step is refused at the write too", "timing:6-24h" not in applied(two_st, {"actions": [act], "status": {}}))
+    fast = dict(act, fast=True)
+    ok("e2e apply: a fast second timing step inside a week is refused", "timing:6-24h" not in applied(state({"timing:lt1h": 1}, {"timing": NOW - 2 * DAY}), {"actions": [fast], "status": {}}))
+    ok("e2e apply: the same step a week later is written", applied(old_wk, {"actions": [act], "status": {}}).get("timing:6-24h") == 1)
+finally:
+    E.AP_REG.clear(); E.AP_REG.update(_real_reg); E.ap_gate = _real_gate

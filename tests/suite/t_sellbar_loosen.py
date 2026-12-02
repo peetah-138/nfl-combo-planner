@@ -198,7 +198,7 @@ ok("5d the other way: knob_tune is told the bar stepped (own league, its sport a
    and not E.sbar_moved_week("nba", now + 9 * DAY))
 with open(E.SBAR_FILE, "w") as f:
     f.write("{broken")
-ok("5e a damaged bar file does not stop the exit numbers", E.sbar_moved_week("nba", now) is True)
+ok("5e a damaged bar file counts as a bar step this week (fails closed: exit numbers hold)", E.sbar_moved_week("nba", now) is True)
 os.remove(E.SBAR_FILE)
 E.save_json(E.KNOBS_FILE, [1, 2])
 ok("5f an unreadable knob file counts as 'stepped' for the bar only if it can't be read as a record",
