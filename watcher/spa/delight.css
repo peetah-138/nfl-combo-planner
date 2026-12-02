@@ -4,7 +4,7 @@
 ::view-transition-new(root){animation-duration:120ms!important}
 main.enter,main.sw-l,main.sw-r{animation-duration:140ms!important}
 main.enter>*:nth-child(-n+6){animation-duration:130ms!important}
-.stag>*{animation-duration:140ms!important;animation-delay:calc(min(var(--i,0),4)*10ms)!important}
+.stag>*:not([data-mown=m3]):not([data-mown=mbuild]){animation-duration:140ms!important;animation-delay:calc(min(var(--i,0),4)*10ms)!important}   /* an element another system owns (data-mown, Motion.claim) keeps its own timing */
 /* spring-back on release: only when the finger is up, so the press itself stays instant. Only the easing curve is set, never the property list or the time, so every screen keeps the transitions it already has */
 button:not(.prs):not(:active),.btn:not(.prs):not(:active),.chip:not(.prs):not(:active),.trow:not(.prs):not(:active),.pitem:not(.prs):not(:active),.kpi:not(.prs):not(:active),.moment:not(.prs):not(:active),.ss:not(.prs):not(:active){
  transition-timing-function:var(--spring,cubic-bezier(.34,1.56,.64,1))}
