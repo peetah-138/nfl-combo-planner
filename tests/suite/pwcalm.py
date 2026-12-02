@@ -6,7 +6,7 @@ classes, never timing. Nothing here touches the app."""
 
 # Tests that exercise motion itself, or the haptic switches (those are off under reduced motion). They opt back in; the rest run calm.
 MOTION_TESTS = {"test_batch_e_ui", "test_buildbuttons", "test_buildlayout", "test_flipleg", "test_fun1_ui", "test_gametabs",
-                "test_gtabscroll", "test_haptics", "test_hsw", "test_ideas2", "test_makeover2", "test_motion", "test_motion_shell", "test_newversion",
+                "test_gtabscroll", "test_haptics", "test_hsw", "test_ideas2", "test_makeover2", "test_motion", "test_motion_build", "test_motion_shell", "test_newversion",
                 "test_pbptabs", "test_pctchange", "test_polish_c_ui", "test_settings_scroll", "test_singlebuy_ui", "test_smallwins_ui"}
 
 OFF_JS = "(function s(){try{var d=document.documentElement;if(d)d.dataset.motion='off';else setTimeout(s,0);}catch(e){}})()"

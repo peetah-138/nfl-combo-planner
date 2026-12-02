@@ -1,1 +1,12 @@
-/* Motion round 3, package 4 (Results and Games): reserved so the package PRs do not conflict on MANIFEST.json. Empty until that package lands. */
+/* Motion round 3, package 4 (Results and Games). Display only. The KPI count-up and the line draw are done by JS (Motion.count and
+   WAAPI, both gated by Motion.ok()); this file holds the Results skeleton shape. It animates nothing of its own except the shared
+   skeleton sweep (.skel::after, motion6.css, a transform loop that already pauses on a hidden tab); the reduced-motion rule below
+   stills that sweep for this shape. Colours come from the shared tokens, so dark and light both work. */
+.mrk-sk{margin-top:6px}
+.mrk-h{display:block;height:18px;width:34%;border-radius:8px;margin:20px 2px 10px}
+.mrk-t{padding:0}
+.mrk-row{padding:12px 14px;border-bottom:1px solid var(--line);display:flex;flex-direction:column;gap:7px}.mrk-row:last-child{border-bottom:0}
+.mrk-a{display:block;height:14px;width:38%;border-radius:7px}
+.mrk-b{display:block;height:20px;width:72%;border-radius:8px}
+.mrk-c{display:grid;grid-template-columns:1.1fr 1fr 1fr;gap:8px}.mrk-c i{display:block;height:34px;border-radius:8px}
+@media (prefers-reduced-motion:reduce){.mrk-sk .skel::after{animation:none;transform:none;opacity:0}}

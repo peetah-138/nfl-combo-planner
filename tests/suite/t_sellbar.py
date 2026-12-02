@@ -16,8 +16,8 @@ DAY = 86400
 
 def sale(i, ts, tick, bid, held_win, n=10):
     """One automatic single sale: n contracts sold at `bid`, logged chance 0.6; the bet then won (held pays n) or lost."""
-    E.store_x("insert into sell_log(ts, ticker, result, why, kind, side, offer, cost, pays, frac, chance, outcome, held, live, ask) "
-              "values(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+    E.store_x("insert into sell_log(ts, ticker, result, why, kind, side, offer, cost, pays, frac, chance, outcome, held, live, ask, done) "
+              "values(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,1)",
               (ts, tick, "sold", "smart", "win", "yes", bid * n, 5.0, n, 1.0, 0.6, "won" if held_win else "lost",
                float(n) if held_win else 0.0, 1, None))
 

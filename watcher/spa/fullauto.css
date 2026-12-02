@@ -1,0 +1,15 @@
+/* Full auto card motion (Results and Settings show it; fullauto.js draws it; motion_live.js adds the data-fa / fain / data-faw / data-fap
+   hooks). Only transform and opacity animate. One short entrance when the card first appears on a screen, one swap when its status really
+   changes, one beat when it places an order, and ONE small breathing dot while it is running with a fresh feed on a visible tab (the same
+   `malive` loop as the Live dot; html.mhide pauses it, and it is a still grey dot when waiting or stale, and gone when off). Nothing here
+   delays any text, amount or button: the card is fully tappable from the first frame (it starts at 60% opacity, never hidden). Reduced
+   motion and data-motion=off: motion_base.css stops every animation, so only the still dot shows. */
+.card.fa h3::before{content:"";display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:8px;vertical-align:middle;background:var(--mute)}
+.card.fa[data-fa=off] h3::before{display:none}
+html.mlfresh .card.fa[data-fa=run] h3::before{background:var(--yes);animation:malive 2.4s ease-in-out infinite}
+.card.fa.fain{animation:fain var(--dur-3) var(--out) both}
+@keyframes fain{0%{opacity:.6;transform:translateY(8px)}100%{opacity:1;transform:none}}
+.card.fa[data-faw] h3 .tag{animation:faswap var(--dur-2) var(--out) both}
+@keyframes faswap{0%{opacity:0;transform:translateY(6px)}100%{opacity:1;transform:none}}
+.card.fa[data-fap]{animation:fabeat var(--dur-3) var(--spring) both}
+@keyframes fabeat{0%{transform:scale(.99)}50%{transform:scale(1.008)}100%{transform:none}}
