@@ -76,7 +76,7 @@ with sync_playwright() as pw:
             {"combo": combo(TA, 24), "history": {"offers": [], "ticks": {}}})))
         pg.route("**/app/api/results*", lambda r: r.fulfill(status=200, content_type="application/json", body=json.dumps(
             {"balance": 211.0, "settled": 2, "won": 2, "cashed": 0, "staked": 10.0, "returned": 60.0, "pl": 50.0, "roi": 5.0,
-             "best": 25.0, "weeks": [], "history": [hist(TA), hist(TB)], "fa": [TA]})))
+             "best": 25.0, "weeks": [], "history": [hist(TA), hist(TB)], "fa": list(state["fa"])})))
         pg.goto(B + "/app")
         pg.evaluate("go('live')")
         until(pg, "document.querySelectorAll('.trow').length>=2", 20)
@@ -136,6 +136,11 @@ with sync_playwright() as pw:
         check(f"{scheme}: the stale note goes away after a good refresh", until(pg, "!document.querySelector('#stalenote')", 8))
         pg.evaluate("go('results')")
         until(pg, "!!document.querySelector('.hrow2')", 15)
+        # Results paints its cached copy first, so a refetch can still be in flight here and would put the old fa back after
+        # the clear below; make every later scripted answer say "none" too, so the order of arrival cannot matter
+        state["fa"] = []
+        pg.evaluate("S.live.fa=[];S.res.fa=[]")
+        time.sleep(.5)
         pg.evaluate("S.live.fa=[];S.res.fa=[]")
         check(f"{scheme}: no chip when the Mac proves none", pg.evaluate("faChip(%s)===''" % json.dumps(TA)))
         check(f"{scheme}: no JS errors", not errs)
