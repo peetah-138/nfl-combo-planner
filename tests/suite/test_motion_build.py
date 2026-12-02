@@ -59,6 +59,34 @@ def run(pg, tag, want):
         if res or ghosts or ring or lock or anims or pops:
             bad(f"{tag}: motion is off but something was created (res={res} ghosts={ghosts} ring={ring} anims={anims} pops={pops})")
     pg.evaluate("document.getElementById('mbtest').remove()")
+    # a skeleton (empty picture) followed by real data: no second entrance and no chip pops from Build motion (the page's own fade owns it)
+    pg.evaluate("(()=>{const h=document.createElement('div');h.id='mbtest';h.innerHTML='<div class=\"skel\"></div>';document.getElementById('main').prepend(h);})()")
+    pg.evaluate("window.__pre=Mbuild.snap(document.getElementById('mbtest'))")
+    pg.evaluate("document.getElementById('mbtest').innerHTML='<span class=\"chip\">NBA</span><div class=\"ccard\" data-i=\"1\">a</div><div class=\"ccard\" data-i=\"2\">b</div>'")
+    pg.evaluate("window.__an=0;0")
+    pg.evaluate("Mbuild.after(window.__pre,document.getElementById('mbtest'))")
+    if pg.evaluate("window.__an") or pg.evaluate("document.querySelectorAll('#mbtest .mpop').length"):
+        bad(f"{tag}: data replacing a skeleton still got an entrance or a chip pop")
+    pg.evaluate("document.getElementById('mbtest').remove()")
+    # the Bought lock-in: the real card markup is matched, the ring plays once the confirmation closes, and never blocks a tap
+    pg.evaluate("window.__card=ccard({bought:1,fair:5,chance:.5,i:7,legs:[]});0")
+    if 'data-bought' not in pg.evaluate("window.__card"): bad(f"{tag}: the bought card markup lost its data-bought hook")
+    pg.evaluate("(()=>{const h=document.createElement('div');h.id='mbtest';h.innerHTML=window.__card+'<button id=mbb>tap</button>';document.getElementById('main').prepend(h);})()")
+    pg.evaluate("okSheet('Bought','x','y')")
+    if not pg.evaluate("document.getElementById('modal').classList.contains('on')&&!!document.querySelector('#modal .okcard')"):
+        bad(f"{tag}: the Bought confirmation is not showing at once")
+    pg.evaluate("closeModal()")
+    if want:
+        if not wait(pg, "document.querySelectorAll('#mbtest .ccard[data-bought] .mbl-ring').length===1", 4): bad(f"{tag}: the Bought lock-in never played on the bought card")
+        else:
+            if pg.evaluate("getComputedStyle(document.querySelector('#mbtest .mbl-ring')).pointerEvents") != "none": bad(f"{tag}: the lock-in ring can catch taps")
+            pg.evaluate("window.__tap=0;document.getElementById('mbb').onclick=()=>window.__tap++;0")
+            pg.click("#mbb", timeout=2000)
+            if pg.evaluate("window.__tap") != 1: bad(f"{tag}: a tap during the lock-in did not land")
+    else:
+        time.sleep(.5)
+        if pg.evaluate("document.querySelectorAll('.mbl-ring').length"): bad(f"{tag}: lock-in ring created with motion off")
+    pg.evaluate("document.getElementById('mbtest').remove()")
 
 with sync_playwright() as pw:
     br = pw.chromium.launch()

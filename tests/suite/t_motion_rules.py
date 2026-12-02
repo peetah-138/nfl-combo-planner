@@ -135,3 +135,18 @@ ok("common.js Motion never fetches or touches a money path", not any(w in src fo
 pw = open("pwcalm.py").read()
 ok("page tests default to reduced motion + data-motion=off (pwcalm), and a test can opt back in", "reduced_motion" in pw and "data-motion" in pw.replace("dataset.motion", "data-motion") and "no-preference" in pw)
 ok("upwait (every page test) imports it", "import pwcalm" in open("upwait.py").read())
+
+# release-159 delight fixes (static)
+_css = {f: rd(f) for f in m["css"]}
+ok("a live price that gets the soft wash (.mlf) does not also run the fl-up/fl-down colour flash",
+   re.search(r"\.mlf\.fl-up,\.mlf\.fl-down\{animation:none\}", _css["motion_live.css"]) is not None)
+ok("the game sheet chart has one entrance: the clip-path draw skips the open game sheet (m3chart owns it)",
+   "S.gameOpen&&cb.closest('#sheet')" in rd("motion_results.js") and ".m3chart{animation:m3in" in _css["motion3.css"])
+_fa = _css["fullauto.css"]
+ok("Full auto heading dot keeps its space when off (opacity, never display:none), so the heading does not shift",
+   "[data-fa=off] h3::before{opacity:0}" in _fa and "[data-fa=off] h3::before{display:none}" not in _fa)
+ok("one tab-slide definition: app.css has no swl/swr, motion8.css owns m8l/m8r",
+   "@keyframes swl" not in _css["app.css"] and "@keyframes swr" not in _css["app.css"] and not re.search(r"main\.sw-l\{animation", _css["app.css"])
+   and "main.sw-l{animation:m8l" in _css["motion8.css"] and not any(re.search(r"\bswl\b|\bswr\b", rd(f)) for f in m["js"]))
+ok("the Bought lock-in finds the card by a real hook (data-bought), not a style guess",
+   "ccard[data-bought]" in rd("motion_build.js") and 'data-bought="1"' in rd("build.js") and '[style*="opacity"]' not in rd("motion_build.js"))
