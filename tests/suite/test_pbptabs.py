@@ -103,6 +103,22 @@ def until(pg, js, secs=12):
     return False
 
 
+def repaint_until(pg, js, secs=10):
+    """Force a repaint of the game sheet and wait for the page to SHOW `js` (a condition the NEW answer makes true and the old one did not).
+    A bare `S.gameSig=null;drawGame()` plus a fixed sleep raced the page's own 2 s game poll (#798): drawGame() returns at once while a
+    poll's read is in flight (S.gameBusy), and that poll can finish painting the OLD answer, so the new one only lands a poll later.
+    So re-trigger the draw (cheap, idempotent) until the condition holds, instead of sleeping and hoping."""
+    end = time.time() + secs
+    while time.time() < end:
+        try:
+            pg.evaluate("S.gameSig=null;drawGame()")
+        except Exception:
+            pass
+        if until(pg, "!!document.querySelector('#sheet .board2')&&(" + js + ")", 1.5):
+            return True
+    return False
+
+
 def open_game(pg, label, probs):
     pg.route("**/app/api/game*", answer)
     pg.goto(B + "/app"); time.sleep(.6)
@@ -367,32 +383,26 @@ def run_absent(pg, label):
     # pbp with empty/odd drives is the same as absent
     for odd in ({"drives": [], "n": 0, "cut": 0}, {"drives": [{"id": "x", "plays": []}], "n": 0, "cut": 0}, {"drives": "nope"}, "junk"):
         state["g"] = game(odd)
-        pg.evaluate("S.gameSig=null;drawGame()"); time.sleep(.5)
-        if pg.evaluate("document.querySelectorAll('#sheet .gtab').length") != 0:
+        if not repaint_until(pg, "document.querySelectorAll('#sheet .gtab').length===0"):
             probs.append(label + ": tabs shown for odd pbp " + repr(odd)[:40])
     # not football: no tabs even if (absurdly) a pbp block arrives
     state["g"] = game(full(), sport="nba", detail=True)
-    pg.evaluate("S.gameSig=null;drawGame()"); time.sleep(.5)
-    if pg.evaluate("document.querySelectorAll('#sheet .gtab').length") != 0:
+    if not repaint_until(pg, "document.querySelectorAll('#sheet .gtab').length===0"):
         probs.append(label + ": a non-football game got tabs")
     # football game: choose pbp, then the drives vanish -> falls back to the overview with no error
     state["g"] = game(full(), sport="nfl")
-    pg.evaluate("S.gameSig=null;drawGame()")
-    until(pg, "document.querySelectorAll('#sheet .gtab').length===2", 5)
+    repaint_until(pg, "document.querySelectorAll('#sheet .gtab').length===2", 5)
     pg.click("#sheet .gtab[data-tab=pbp]"); time.sleep(.3)
     state["g"] = game(None)
-    pg.evaluate("S.gameSig=null;drawGame()"); time.sleep(.6)
-    if pg.evaluate("document.querySelectorAll('#sheet .gtab').length") != 0 or not pg.evaluate("!!document.querySelector('#sheet .chartbox')"):
+    if not repaint_until(pg, "document.querySelectorAll('#sheet .gtab').length===0&&!!document.querySelector('#sheet .chartbox')"):
         probs.append(label + ": the page didn't recover when the drives disappeared")
     # college football gets the same tabs
     state["g"] = game(full(), sport="ncaaf")
-    pg.evaluate("S.gameSig=null;drawGame()")
-    if not until(pg, "document.querySelectorAll('#sheet .gtab').length===2", 5):
+    if not repaint_until(pg, "document.querySelectorAll('#sheet .gtab').length===2", 5):
         probs.append(label + ": college football didn't get the football tabs")
     # hostile feed text and colour
     state["g"] = game({"drives": drives(odd_text="<img src=x onerror=window.__pwn=1><b>bold</b> & \"q\""), "n": 11, "cut": 0}, home_color="red;background:url(//evil)")
-    pg.evaluate("S.gameSig=null;drawGame()")
-    until(pg, "document.querySelectorAll('#sheet .gtab').length===2", 5)
+    repaint_until(pg, "document.querySelectorAll('#sheet .gtab').length===2&&(document.querySelector('#sheet .pctx')||{}).textContent.includes('<img')", 8)
     pg.click("#sheet .gtab[data-tab=pbp]"); time.sleep(.4)
     if pg.evaluate("!!window.__pwn") or pg.evaluate("document.querySelectorAll('#sheet .pbp img, #sheet .pbp b > b').length") != 0:
         probs.append(label + ": feed text reached the DOM as markup")
