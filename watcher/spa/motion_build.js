@@ -76,12 +76,13 @@ function ghost(g){const c=g.el.cloneNode(true);c.removeAttribute('id');[].slice.
 // After a render: slide what moved, rise in what is new, fade out what is gone, pop new chips and changed tags.
 function after(pre,root){root=root||document.getElementById('main');if(!pre||!root||!okNow())return false;
  const now=snap(root),d=diff([...pre.map.keys()],[...now.map.keys()]),vh=now.vh;let n=0;
+ const fresh=pre.map.size===0;   // the earlier picture was a skeleton or empty: real data arriving is the page's own fade (motion6), not a second entrance here
  now.map.forEach((a,k)=>{const b=pre.map.get(k);if(!b)return;const dy=shiftOf(b.top,a.top,vh);if(!dy)return;
   if(anim(a.el,[{transform:'translateY('+dy+'px)'},{transform:'none'}],{duration:moveMs(dy),easing:EASE.out,fill:'backwards'}))n++;});
- d.enter.slice(0,MAX).forEach((k,i)=>{const a=now.map.get(k),dl=enterDelay(i);if(!a||dl==null)return;
+ (fresh?[]:d.enter).slice(0,MAX).forEach((k,i)=>{const a=now.map.get(k),dl=enterDelay(i);if(!a||dl==null)return;
   if(anim(a.el,[{opacity:.6,transform:'translateY(10px)'},{opacity:1,transform:'none'}],{duration:Dm.d3,delay:dl,easing:EASE.spring,fill:'backwards'}))n++;});
  let gh=0;d.leave.forEach(k=>{const g=pre.map.get(k);if(!g||gh>=GHOSTS||!ghostable(g.vt,g.h,vh))return;try{ghost(g);gh++;n++;}catch(e){}});
- newChips(pre.chips,now.chips).forEach(key=>{const t=key.replace(/#\d+$/,''),o=+(/#(\d+)$/.exec(key)||[0,1])[1];
+ (fresh?[]:newChips(pre.chips,now.chips)).forEach(key=>{const t=key.replace(/#\d+$/,''),o=+(/#(\d+)$/.exec(key)||[0,1])[1];
   const c=[].slice.call(root.querySelectorAll('.chip')).filter(x=>(x.textContent||'').trim()===t)[o-1];if(c&&Motion.pop(c))n++;});
  Object.keys(now.tags).forEach(pid=>{if(!tagChanged(pre.tags[pid],now.tags[pid]))return;
   const e=[].slice.call(root.querySelectorAll('.pitem[data-pid]')).filter(x=>x.dataset.pid===pid)[0];if(!e)return;
@@ -90,7 +91,7 @@ function after(pre,root){root=root||document.getElementById('main');if(!pre||!ro
 
 // The lock-in: one green ring flash over the panel card, its chance ring pops, the bets settle in steps.
 function playLock(kind,root){root=root||document.getElementById('main');if(!root||!okNow())return false;
- const host=kind==='panel'?root.querySelector('.card.panel'):root.querySelector('.ccard:not([data-i])[style*="opacity"]');if(!host)return false;
+ const host=kind==='panel'?root.querySelector('.card.panel'):root.querySelector('.ccard[data-bought]');if(!host)return false;
  const ring=document.createElement('i');ring.className='mbl-ring';ring.setAttribute('aria-hidden','true');host.classList.add('mbl-host');host.appendChild(ring);
  const done=()=>{try{ring.remove();host.classList.remove('mbl-host');}catch(e){}};
  const a=anim(ring,[{opacity:0,transform:'scale(.985)'},{opacity:1,transform:'scale(1)',offset:.28},{opacity:0,transform:'scale(1.006)'}],{duration:Dm.c2,easing:EASE.out,fill:'both'});

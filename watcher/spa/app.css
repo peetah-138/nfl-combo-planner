@@ -99,10 +99,8 @@ main.enter{animation:pgin var(--dur-2) var(--ease)}   /* calm tab switch: a shor
 /* ---- stage 2: every screen ---- */
 .stag>*{animation:rise .42s var(--ease) both;animation-delay:calc(var(--i,0)*38ms)}
 @keyframes rise{from{opacity:0;transform:translateY(12px)}to{opacity:1;transform:none}}
-main.sw-l{animation:swl var(--dur-2) var(--ease)}main.sw-r{animation:swr var(--dur-2) var(--ease)}
-@keyframes swl{from{opacity:0;transform:translateX(12px)}to{opacity:1;transform:none}}
+/* tab slide (main.sw-l / main.sw-r) is defined in motion8.css */
 @media (prefers-reduced-motion:reduce){main.enter,main.sw-l,main.sw-r{animation:none}}
-@keyframes swr{from{opacity:0;transform:translateX(-12px)}to{opacity:1;transform:none}}
 .chip.on{animation:chipon .32s var(--spring)}@keyframes chipon{0%{transform:scale(.92)}100%{transform:none}}
 .seg,.ant{position:relative}.segind{position:absolute;border-radius:var(--r-sm);background:var(--panel);box-shadow:0 1px 3px rgba(0,0,0,.3);transition:left .32s var(--spring),width .32s var(--spring),top .32s var(--spring);z-index:0;pointer-events:none}
 .seg.hasind button,.ant.hasind button{position:relative;z-index:1}.seg.hasind button.on,.ant.hasind button.on{background:transparent!important;box-shadow:none!important}

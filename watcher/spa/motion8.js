@@ -20,7 +20,8 @@ function rubber(d,t,k){t=t==null?DISMISS_AT:t;k=k==null?.55:k;d=Math.max(0,+d||0
 // How much of the dimmed backdrop is left while the sheet is pulled down (1 at rest, 0.3 once it has gone its own height).
 function backdrop(d,h){h=+h>0?+h:600;return 1-clamp((+d||0)/h,0,1)*.7;}
 // A flick: far enough with a fast finger (px per ms), or simply far enough. Returns whether to close.
-function sheetClose(dy,ms){dy=+dy||0;ms=Math.max(1,+ms||1);return dy>DISMISS_AT||(dy>36&&dy/ms>.6);}
+// Only a browse sheet (game, combo, idea) takes the quick flick; a buy, confirm or approve sheet needs the long drag, so a scroll flick never dismisses it.
+function sheetClose(dy,ms,browse){dy=+dy||0;ms=Math.max(1,+ms||1);return dy>DISMISS_AT||(!!browse&&dy>36&&dy/ms>.6);}
 // A toast swipe: dismiss when dragged past a third of the width, or flung (fast and past 24 px). dir is -1 left, +1 right.
 function toastFling(dx,ms,w){dx=+dx||0;ms=Math.max(1,+ms||1);w=+w>0?+w:390;const v=dx/ms,fast=Math.abs(v)>.5&&Math.abs(dx)>24;
  return {dismiss:Math.abs(dx)>w*.35||fast,dir:dx<0?-1:1,v};}
@@ -55,9 +56,9 @@ function install(){
  (()=>{const sh=document.getElementById('sheet'),md=document.getElementById('modal');if(!sh||!md)return;let y0=null,t0=0,dy=0;
   sh.addEventListener('touchstart',e=>{y0=null;if(md.classList.contains('push')||sh.scrollTop>0||innerWidth>760||e.touches.length!==1)return;y0=e.touches[0].clientY;t0=performance.now();dy=0;},{passive:true});
   sh.addEventListener('touchmove',e=>{if(y0==null)return;dy=Math.max(0,e.touches[0].clientY-y0);if(dy<=4||!sh.classList.contains('drag'))return;
-   sh.style.transform='translateY('+Math.round(rubber(dy))+'px)';md.classList.add('m8drag');md.style.opacity=String(backdrop(dy,sh.offsetHeight||600));},{passive:true});
-  const end=()=>{if(y0==null)return;const d=dy,ms=performance.now()-t0;y0=null;dy=0;md.classList.remove('m8drag');md.style.opacity='';
-   if(sheetClose(d,ms)&&md.classList.contains('on')&&typeof closeModal==='function')closeModal();};
+   sh.style.transform='translateY('+Math.round(rubber(dy))+'px)';md.classList.add('m8drag');md.style.setProperty('--m8bd',String(backdrop(dy,sh.offsetHeight||600)));},{passive:true});
+  const end=()=>{if(y0==null)return;const d=dy,ms=performance.now()-t0;y0=null;dy=0;md.classList.remove('m8drag');md.style.removeProperty('--m8bd');
+   if(sheetClose(d,ms,!!(S.gameOpen||S.comboOpen||S.ideaOpen))&&md.classList.contains('on')&&typeof closeModal==='function')closeModal();};
   sh.addEventListener('touchend',end,{passive:true});sh.addEventListener('touchcancel',end,{passive:true});})();
 }
 try{if(typeof document!=='undefined'&&typeof go==='function')install();}catch(e){}
