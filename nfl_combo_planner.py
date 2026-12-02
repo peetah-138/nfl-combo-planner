@@ -24501,7 +24501,8 @@ def timing_bucket(kick, bought_at, live=False):
 # ignore: its first reason stands) and only ever gets its close added. `close` = the legs' last Kalshi price before their
 # games started, multiplied (empty unless every leg has one: never a guess); `clv` = close / the price the skip would have
 # paid - 1. It is a separate table because sb_paper and fa_slots rows are replaced and pruned. No dollar balance is stored.
-SKIPL = {"keep": 120 * 86400, "give_up": 10 * 86400, "relook": 86400, "max": 150000, "db": None, "full": False, "seen": set()}
+# Note: three sources each at src_max (50,000) can reach the shared 150,000 ceiling and silence a fourth; accepted.
+SKIPL = {"keep": 120 * 86400, "give_up": 10 * 86400, "relook": 86400, "max": 150000, "src_max": 50000, "db": None, "full": False, "full_src": set(), "seen": set()}
 
 
 def _skipl_table():
@@ -24511,9 +24512,15 @@ def _skipl_table():
     store_x("create table if not exists skip_learn(src text, key text, ts real, day text, role text, why text, setval text, "
             "legs text, p_ref real, close real, clv real, done real, primary key(src, key))")
     store_x("create index if not exists skip_learn_ts on skip_learn(ts)")
+    # (#838 follow-up) one-time, idempotent: sb_paper skips used to be keyed by the tickers list alone; the key is now
+    # day|tickers and the build re-walks 60 days, so an old row would get a twin. Rename old keys (a clash with an
+    # existing new-key row is ignored), then drop the old rows that clash. Failures are harmless (store_x never raises).
+    store_x("update or ignore skip_learn set key = day || '|' || key where src='sb_paper' and key like '[%' and day is not null")
+    store_x("delete from skip_learn where src='sb_paper' and key like '[%' and day is not null")
     SKIPL["db"] = db
     SKIPL["seen"].clear()
     SKIPL["full"] = False
+    SKIPL["full_src"] = set()
 
 
 def skip_note(src, key, why, setval=None, legs=None, p_ref=None, role="skip", day=None, now=None):
@@ -24522,7 +24529,7 @@ def skip_note(src, key, why, setval=None, legs=None, p_ref=None, role="skip", da
         if not STORE.get("db") or not key or SKIPL["full"]:
             return False
         _skipl_table()
-        if SKIPL["full"] or (src, key) in SKIPL["seen"]:   # already written this run: a panel pass sees the same skip again and again
+        if SKIPL["full"] or src in SKIPL["full_src"] or (src, key) in SKIPL["seen"]:   # already written this run: a panel pass sees the same skip again and again
             return False
         p = float(p_ref) if isinstance(p_ref, (int, float)) and 0 < float(p_ref) < 1.5 else None
         store_x("insert or ignore into skip_learn(src, key, ts, day, role, why, setval, legs, p_ref) values(?,?,?,?,?,?,?,?,?)",
@@ -24570,7 +24577,13 @@ def skip_close_fill(now=None, limit=500):
         now = now or time.time()
         _skipl_table()
         store_x("delete from skip_learn where ts < ?", (now - SKIPL["keep"],))
-        SKIPL["full"] = ((store_rows("select count(*) as n from skip_learn") or [{}])[0].get("n") or 0) >= SKIPL["max"]
+        per = {r["src"]: r["n"] for r in store_rows("select src, count(*) as n from skip_learn group by src")}
+        SKIPL["full"] = sum(per.values()) >= SKIPL["max"]
+        SKIPL["full_src"] = {s_ for s_, n_ in per.items() if n_ >= SKIPL["src_max"]}   # (#838) one noisy source cannot silence the others
+        # (#838) a leg that is a spread or a total never gets a closing price (closes are the game-winner sides only), so
+        # such a row is finished at once instead of sitting at the front of the oldest-500 window for 10 days
+        store_x("update skip_learn set done=? where close is null and done is null and (legs like '%SPREAD-%' or legs like '%TOTAL-%')",
+                (now,))
         rows = store_rows("select src, key, ts, legs, p_ref from skip_learn where close is null and done is null and ts < ? "
                           "order by ts limit ?", (now - 3600, limit))
         legs = {}
@@ -24711,7 +24724,7 @@ def timing_log_pass(now=None, log=console_note):
         tks = {l.get("ticker") for _, _, c in items for l in (c.get("legs") or []) if l.get("ticker")}
         closes = close_prices(sorted(tks), mid=True) if tks else {}
         led = {}
-        if STORE.get("ledger_ok") and tks:              # (#649) only the tickers these bets need, not the whole ledger
+        if (STORE.get("ledger_ok") or STORE.get("ledger_retry")) and tks:   # (#649) (the ledger table and its fee columns exist from the create, even while a later column add is being retried) only the tickers these bets need, not the whole ledger
             tl_ = sorted(tks)
             for i_ in range(0, len(tl_), 400):
                 part = tl_[i_:i_ + 400]
@@ -28979,11 +28992,16 @@ BOARD_COMBO_MIN = 30           # combos have heavy tails (a few big wins): they 
 BOARD_Z = 2.5                  # standard errors before a breakdown's sentence says "more (or worse) than luck explains"
 
 
+LEDGER_RETRY = 300   # (#844) seconds before a partly failed ledger/sell-log setup is tried again
+
+
 def _ledger_table():
-    if not (STORE["db"] and not STORE.get("ledger_ok")):
+    if not (STORE["db"] and not STORE.get("ledger_ok")) or time.time() < STORE.get("ledger_retry", 0):
         return
-    with _SLOCK:        # one thread migrates: the check-then-alter below must not interleave with another caller's
-        if STORE.get("ledger_ok"):
+    with _LEDGER_MIG:   # one thread migrates: the check-then-alter below must not interleave with another caller's. (#844) The
+        # history lock is NOT held across the whole setup: each statement takes it alone, so other history writes slip in
+        # between the column adds instead of waiting out a busy file's timeout for each one.
+        if STORE.get("ledger_ok") or time.time() < STORE.get("ledger_retry", 0):
             return
         store_x("create table if not exists ledger(ticker text primary key, kind text, league text, side text, "
                 "cost real, back real, fees real, sold_back real, sell_fees real, n_sold real, status text, "
@@ -29019,7 +29037,14 @@ def _ledger_table():
         STORE["sell_ctx"] = {"mins_left", "lead"} <= have   # else the sale is written without them, as before
         STORE["sell_live"] = {"live", "ask"} <= have   # else the old columns (a busy file): sales are never lost
         STORE["sell_disc"] = STORE["sell_live"] and "disc" in have   # #300: only `disc` missing keeps live/ask
-        STORE["ledger_ok"] = True
+        led = {r.get("name") for r in store_rows("pragma table_info(ledger)")}
+        if {"nf", "n_bought", "unit_cost"} <= led and {"live", "ask", "disc", "mins_left", "lead", "bf_at", "bf_n"} <= have:
+            STORE["ledger_ok"] = True
+            STORE.pop("ledger_fails", None)
+        else:                                       # (#844) a column add failed: not "ready"; try again later, not on every call
+            n_ = STORE.get("ledger_fails", 0)           # the wait doubles per failure (5 min, 10, 20 ... up to an hour): a permanent failure logs little
+            STORE["ledger_fails"] = n_ + 1
+            STORE["ledger_retry"] = time.time() + min(3600, LEDGER_RETRY * 2 ** min(n_, 4))
 
 
 def fill_yes_delta(f, pos, n):
@@ -34013,7 +34038,7 @@ def _lgsh_log_batch(new, d, blend):
         args.append((q["qid"], q["ts"], lg, sp, n, float(q["pct"]), q["stake"], q["pays"], cur, cb,
                      int(pct >= max(cur, floor)), int(pct >= max(cb, floor)), None, None))
         try:                                              # record-only (learning data): a skipped quote keeps its reason and both cut-offs
-            if not args[-1][10] and not SKIPL["full"] and len(skips) < 2000:
+            if not args[-1][10] and not SKIPL["full"] and "league_shadow_q" not in SKIPL["full_src"] and len(skips) < 2000:
                 why = "below today's cut-off and the blended cut-off" if not args[-1][11] else "below today's cut-off"
                 p_ = (q["stake"] / q["pays"]) if q["stake"] and q["pays"] else None
                 skips.append(("league_shadow_q", str(q["qid"]), q["ts"], None, "skip", why,
@@ -34944,6 +34969,7 @@ def accuracy_text(sm):
 # offer, and when you bought what. Only the Mac opens it (store_open); on the phone it stays off.
 STORE = {"db": None, "path": None, "last": {}}
 _SLOCK = threading.RLock()
+_LEDGER_MIG = threading.Lock()   # (#844) one thread migrates the ledger/sell-log tables; the history lock is taken per statement, not held throughout
 _SCHEMA = """
 create table if not exists cover(sunday text primary key, ts real, early text, late text, r_buy real, r_sell real,
   status text, result text);
@@ -40127,7 +40153,7 @@ def sb_paper_build(now=None, force=False):
                     lv[r["league"]] = (d_.get("level"), d_.get("key"))
                 single = r["kind"] in ("single", "line")
                 p_ = (r.get("first_price") or r.get("price")) if single else (SB_STAKE / r["pays"] if r.get("pays") else None)
-                skip_note("sb_paper", json.dumps(r["tickers"]), "smart buy gate turned it down (expected dollars under the league's bar)",
+                skip_note("sb_paper", f'{r["day"]}|{json.dumps(r["tickers"])}', "smart buy gate turned it down (expected dollars under the league's bar)",
                           {"sbev": lv[r["league"]][0], "dial": lv[r["league"]][1], "ev": r["ev"]},
                           r["tickers"][:1] if single else r["tickers"], p_, day=r["day"], now=r["ts"])
         except Exception:
