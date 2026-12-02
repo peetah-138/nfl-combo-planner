@@ -11766,7 +11766,7 @@ def flex_shadow_table():
     if not _FLEX_N.get("col"):
         if not any(r.get("name") == "began_at_profit_ended_below_cost"
                    for r in store_rows("pragma table_info(flex_shadow)")):
-            store_x("alter table flex_shadow add column began_at_profit_ended_below_cost int")
+            _add_column("flex_shadow", "began_at_profit_ended_below_cost", "int")
         _FLEX_N["col"] = True
 
 
@@ -28801,7 +28801,11 @@ BOARD_Z = 2.5                  # standard errors before a breakdown's sentence s
 
 
 def _ledger_table():
-    if STORE["db"] and not STORE.get("ledger_ok"):
+    if not (STORE["db"] and not STORE.get("ledger_ok")):
+        return
+    with _SLOCK:        # one thread migrates: the check-then-alter below must not interleave with another caller's
+        if STORE.get("ledger_ok"):
+            return
         store_x("create table if not exists ledger(ticker text primary key, kind text, league text, side text, "
                 "cost real, back real, fees real, sold_back real, sell_fees real, n_sold real, status text, "
                 "opened real, closed real, legs text, outcome text, held real, seen real, nf int, n_bought real, "
@@ -28809,26 +28813,26 @@ def _ledger_table():
         have = {r.get("name") for r in store_rows("pragma table_info(ledger)")}
         for col, typ in (("nf", "int"), ("n_bought", "real"), ("unit_cost", "real")):   # older files: added, rows stay NULL
             if col not in have:
-                store_x(f"alter table ledger add column {col} {typ}")
+                _add_column("ledger", col, typ)
         store_x("create table if not exists sell_log(ts real, ticker text, result text, why text, kind text, "
                 "side text, offer real, cost real, pays real, frac real, chance real, by text, combo text, "
                 "outcome text, held real, done real, primary key(ts, ticker, result))")
         have = {r.get("name") for r in store_rows("pragma table_info(sell_log)")}
         for col, typ in (("live", "int"), ("ask", "real"), ("disc", "real")):   # #228 PR4: in play at the sale; a single's ask; #300: the combo discount at the sale
             if have and col not in have:
-                store_x(f"alter table sell_log add column {col} {typ}")
+                _add_column("sell_log", col, typ)
         have = {r.get("name") for r in store_rows("pragma table_info(sell_log)")}
         for col in ("mins_left", "lead"):          # record-only (sell-decline-log): game minutes left and the lead at the decision
             try:
                 if have and col not in have:
-                    store_x(f"alter table sell_log add column {col} real")
+                    _add_column("sell_log", col, "real")
             except Exception:
                 pass
         have = {r.get("name") for r in store_rows("pragma table_info(sell_log)")}
         for col in ("bf_at", "bf_n"):              # record-only (learning data): when the backfill last looked at a sale, and how often
             try:
                 if have and col not in have:
-                    store_x(f"alter table sell_log add column {col} real")
+                    _add_column("sell_log", col, "real")
             except Exception:
                 pass
         have = {r.get("name") for r in store_rows("pragma table_info(sell_log)")}
@@ -31282,7 +31286,7 @@ def _knob_shadow_table():
         have = {r["name"] for r in store_rows("pragma table_info(knob_shadow)")}
         for col, typ in (("n", "int"), ("staked", "real"), ("live", "text"), ("ver", "text")):
             if have and col not in have:
-                store_x(f"alter table knob_shadow add column {col} {typ}")
+                _add_column("knob_shadow", col, typ)
         STORE["knob_ok"] = True
 
 
@@ -34826,6 +34830,22 @@ def store_x(sql, args=()):
             return None
 
 
+def _add_column(table, col, typ):
+    """`alter table .. add column`, safe to race: under _SLOCK, and a column another thread just added ("duplicate
+    column name") is fine. Any other error is logged and returns None exactly as store_x does (best-effort history)."""
+    with _SLOCK:
+        db = STORE["db"]
+        if not db:
+            return None
+        try:
+            return db.execute(f"alter table {table} add column {col} {typ}")
+        except Exception as err:
+            if type(err).__name__ == "OperationalError" and "duplicate column name" in str(err):
+                return True
+            console_note(f"history: {type(err).__name__}: {err}")
+            return None
+
+
 def store_x_strict(sql, args=()):
     """Like store_x, for money paths (killer deals): no history open or any error raises, never swallowed."""
     db = STORE["db"]
@@ -37536,7 +37556,7 @@ def _price_table():
     if not CB_STATE.get("pcols"):                     # (#348) the share of the game left, for the comeback table
         have = {r["name"] for r in store_rows("pragma table_info(price_path)")}
         if "frac" not in have:
-            store_x("alter table price_path add column frac real")
+            _add_column("price_path", "frac", "real")
             have = {r["name"] for r in store_rows("pragma table_info(price_path)")}
         CB_STATE["pcols"] = "frac" in have
 
@@ -38579,7 +38599,7 @@ def _wp_tables():
     if not WPR.get("cols"):
         have = {r["name"] for r in store_rows("pragma table_info(wp_shadow)")}
         if "screened" not in have:
-            store_x("alter table wp_shadow add column screened text")
+            _add_column("wp_shadow", "screened", "text")
         have = {r["name"] for r in store_rows("pragma table_info(wp_shadow)")}
         WPR["cols"] = "screened" in have
     store_x("create index if not exists wp_shadow_ts on wp_shadow(ts)")
@@ -39000,7 +39020,7 @@ def _bp_tables():
         have = {r["name"] for r in store_rows(f"pragma table_info({tbl})")}
         for col, typ in cols:
             if col not in have:
-                ok = store_x(f"alter table {tbl} add column {col} {typ}") is not None and ok
+                ok = _add_column(tbl, col, typ) is not None and ok
     if ok:
         BP["tbl"] = db
     return ok
@@ -39412,7 +39432,7 @@ def _exit_shadow_table():
                 ("grade", "text"))                     # #137: 'cand' = passes the panel's own rule, 'wide' = below it
         for col, typ in cols:
             if col not in have:
-                store_x(f"alter table exit_shadow add column {col} {typ}")
+                _add_column("exit_shadow", col, typ)
         store_x("create index if not exists exit_shadow_k on exit_shadow(tickers)")
         have = {r["name"] for r in store_rows("pragma table_info(exit_shadow)")}
         SB_GATE["cols"] = all(c in have for c, _ in cols)  # a failed add (a busy file) is tried again next time
