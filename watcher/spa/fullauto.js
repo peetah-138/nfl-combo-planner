@@ -6,7 +6,7 @@ function faCard(v,full){if(!v)return '';const on=!!v.on,m=x=>'$'+(+x||0).toFixed
  const br=v.brake,ca=v.caution||{level:0},b=(v.blockers||[]).filter(x=>!(br&&x.indexOf('Paused itself')===0));
  const state=on?(b.length?'<span class="tag">Waiting</span>':'<span class="tag good">Running</span>'):'<span class="tag">Off</span>';
  const say=on?(b.length?'It is on, but not buying right now:':'It is on. Each minute it approves and adds the bets Smart Buy picks, inside your limits.'):'Off. Nothing is approved or bought on its own until you turn it on.';
- const gate=v.gate_ready?'The paper gate has passed.':'The paper gate has not passed yet.';
+ const gate=v.gate_ready?'Its practice run (pretend bets, no real money) has passed.':'Its practice run (pretend bets, no real money) has not passed yet.';
  return `<div class="card fa" id="fa"><h3>Full auto <span>${state}</span></h3>
   <div class="m" style="font-size:12.5px;margin-bottom:8px">${esc(say)}</div>
   ${on&&b.length?`<ul class="fab">${b.map(x=>`<li>${esc(x)}</li>`).join('')}</ul>`:''}
@@ -30,7 +30,8 @@ function faLessons(v,on,full){const L=v.lessons;if(!L)return '';
   learned=(L.learned||[]).map(x=>`<li>${esc(x.name)}: ${esc(x.text)}</li>`).join(''),
   fz=new Set(L.frozen||[]),
   recs=(L.recs||[]).map(x=>`<li>${esc(x.name)}: ${esc(x.state)}${x.n!=null?` (${x.n} bets, needs ${x.min})`:''}${x.note?' - '+esc(x.note):''}${full?` <button class="btn ghost" style="min-height:44px;min-width:44px" aria-label="${fz.has(x.rec)?'Resume':'Pause'} ${esc(x.name)}" data-rec="${esc(x.rec)}" data-on="${fz.has(x.rec)?'false':'true'}" onclick="faFreeze(this,this.dataset.rec,this.dataset.on==='true')">${fz.has(x.rec)?'Resume':'Pause'} this</button>`:''}</li>`).join('');
- return `<div class="m" style="font-size:12px;margin-top:8px"><b>Autopilot</b> <span class="tag ${L.switch&&on?'good':''}">${!L.switch?'Off':on?'On':'Waits for full auto'}</span><br>While full auto is on, a record with enough bets that clearly passes its bar may move one small step a week, inside fixed limits. Your daily cap, loss limit and bankroll never change, and bets can grow up to 150% of their normal size, never past your limits. After a losing streak it gets more careful on its own, then eases back. A looser step that does worse the next week is undone. Smart sell's own numbers also adjust weekly, even with full auto off, and are never undone for you. You can take any change back with Undo last change, freeze a setting, or use the switch to pause.</div>
+ return `<div class="m" style="font-size:12px;margin-top:8px"><b>Autopilot</b> <span class="tag ${L.switch&&on?'good':''}">${!L.switch?'Off':on?'On':'Waits for full auto'}</span><br>Once a week it may nudge one setting a small step when the results back it up, always inside your limits.
+  <details class="m fafmore" style="font-size:12px;margin-top:4px"><summary data-hsw="0" style="min-height:44px;display:flex;align-items:center;cursor:pointer">More about Autopilot</summary>While full auto is on, a record with enough bets that clearly passes its bar may move one small step a week, inside fixed limits. Your daily cap, loss limit and bankroll never change, and bets can grow up to 150% of their normal size, never past your limits. After a losing streak it gets more careful on its own, then eases back. A looser step that does worse the next week is undone. Smart sell's own numbers also adjust weekly, even with full auto off, and are never undone for you. You can take any change back with Undo last change, pause a setting, or use the switch to pause everything.</details></div>
   ${L.err?`<div class="sbw sbx"><i>⚠️</i><span style="flex:1">${esc(L.err)}</span></div>`:''}
   ${L.week?`<div class="m fawk" style="font-size:12.5px;margin:6px 0">${(L.week_quiet!=null?L.week_quiet:/made no changes/i.test(L.week))?esc(L.week):`<b>${esc(L.week)}</b>`}</div>`:''}
   ${faLearnedWeek(L,on)}
@@ -39,9 +40,7 @@ function faLessons(v,on,full){const L=v.lessons;if(!L)return '';
   ${recs?`<details class="m" style="font-size:12px"><summary>What each record says</summary><ul class="fab">${recs}</ul></details>`:''}
   ${L.cautious?`<div class="m" style="font-size:12px">The brake is cautious, so nothing loosens right now.</div>`:''}
   ${(L.holds||[]).length?`<div class="m" style="font-size:12px">Held after your undo: ${(L.holds).map(h=>esc(h.name)).join(', ')}.</div>`:''}
-  ${L.chal&&L.chal.line?`<div class="m fachal" style="font-size:12px">${esc(L.chal.line)}</div>`:''}
-  ${L.timing&&L.timing.text?`<div class="m" style="font-size:12px">${esc(L.timing.text)}</div>`:''}
-  ${L.clv&&L.clv.text?`<div class="m" style="font-size:12px">${esc(L.clv.text)}${(L.clv.lines||[]).map(x=>`<br>${esc(x)}`).join('')}</div>`:''}
+  ${(()=>{const x=[L.chal&&L.chal.line?`<div class="m fachal" style="font-size:12px">${esc(L.chal.line)}</div>`:'',L.timing&&L.timing.text?`<div class="m" style="font-size:12px">${esc(L.timing.text)}</div>`:'',L.clv&&L.clv.text?`<div class="m" style="font-size:12px">${esc(L.clv.text)}${(L.clv.lines||[]).map(y=>`<br>${esc(y)}`).join('')}</div>`:''].filter(Boolean).join('');return x?`<details class="m fafmore" style="font-size:12px;margin:6px 0"><summary data-hsw="0" style="min-height:44px;display:flex;align-items:center;cursor:pointer"><b>More detail</b></summary>${x}</details>`:'';})()}
   ${faDrift(L.drift,full)}
   ${faScore(L.scorecard)}
   ${full&&L.undo?`<div class="fabtns"><button class="btn" onclick="faUndo(this)">Undo last change</button> <span class="m" style="font-size:12px">${esc(L.undo)}</span></div>`:''}
@@ -84,10 +83,11 @@ function faFreeze(b,key,on){hap('light');btnBusy(b);return api('/app/api/act',{a
 function faLessonsSet(b,on){hap('light');btnBusy(b);return api('/app/api/act',{a:'full_auto_lessons',on:on}).then(r=>{toast(r.msg,4000);btnState(b,!!r.ok);setTimeout(()=>load(S.view),600)}).catch(()=>btnState(b,false));}
 function faSet(b,on,o){o=o||{};const lim={};if(o.limits)for(const k of ['cap','max_open','streak','day_loss']){const e=$('#fa_'+k);if(e)lim[k]=e.value.trim();}
  const send=ov=>{hap('light');btnBusy(b);return api('/app/api/act',{a:'full_auto_set',on:on,turn_on:!!(on&&!o.limits&&!o.reset),override:!!ov,reset_brake:!!o.reset,limits:o.limits?lim:undefined}).then(r=>{
-  if(r.needs_override&&!ov){btnState(b,false);if(confirm('The paper gate has not passed yet. Override the paper gate and turn full auto on anyway? It will start approving real bets within your limits.'))return send(true);toast('Left off.');return;}
+  if(r.needs_override&&!ov){btnState(b,false);if(confirm('Its practice run (pretend bets, no real money) has not passed yet. Turn full auto on anyway? It will start approving real bets within your limits.'))return send(true);toast('Left off.');return;}
   toast(r.msg,5000);btnState(b,!!r.ok);setTimeout(()=>load(S.view),600)}).catch(()=>btnState(b,false));};
  if(on&&!o.limits&&!o.reset&&!confirm('Turn full auto on? It will approve and buy bets on its own, inside your limits, until you turn it off.'))return;
  return send(false);}
 /* Learning health: a calm, read-only row. Green when everything that learns is writing on schedule; amber with the first reason otherwise; plain grey "Not checked" when the check itself could not run. */
 function faHealth(v){const h=v&&v.learning;if(!h)return '';const unread=h.ok==null||h.unread,ok=!unread&&h.ok!==false;   // unread = the check itself failed: neutral, never a green OK
- return `<div class="mini" id="fa_health">Learning health<b class="${ok||unread?'':'down'}">${unread?'<span class="tag">Not checked</span>':ok?'<span class="tag good">OK</span>':'<span class="tag">Needs a look</span>'}</b></div><div class="m" style="font-size:12.5px;margin:2px 0 6px">${esc(h.line||'')}</div>`;}   // the line already says "(and N more)"; the extra issues are not repeated
+ const line=String(h.line||''),extra=(h.issues||[]).slice(1),n=+h.n||0,more=!ok&&!unread&&n>1&&!/more\)/.test(line)?` (and ${n-1} more)`:'';   // (#795) the "(and N more)" shows on screen again, and the other problems can be opened
+ return `<div class="mini" id="fa_health">Is it keeping up?<b class="${ok||unread?'':'down'}">${unread?'<span class="tag">Not checked</span>':ok?'<span class="tag good">OK</span>':'<span class="tag">Needs a look</span>'}</b></div><div class="m" id="fa_health_line" style="font-size:12.5px;margin:2px 0 6px">${esc(line+more)}</div>${extra.length?`<details class="m" id="fa_health_more" style="font-size:12px;margin:0 0 6px"><summary style="min-height:44px;display:flex;align-items:center;cursor:pointer">See the other ${extra.length===1?'problem':extra.length+' problems'}</summary><ul class="fab">${extra.map(x=>`<li>${esc(x)}</li>`).join('')}</ul></details>`:''}`;}
