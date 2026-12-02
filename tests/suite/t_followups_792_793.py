@@ -174,7 +174,7 @@ try:
         return [a for a in E._fal_plan(st, NOW)["actions"] if a["rec"] == "timing"]
     def applied(st, plan):
         s2 = copy.deepcopy(st); E._fal_apply(s2, plan, NOW); return s2["lessons"]["vals"]
-    ok("e2e plan: one window skipped, a third-window tightening is planned", len(planned(state({"timing:lt1h": 1}))) == 1)
+    ok("e2e plan: one window skipped, the second window's tightening is planned", len(planned(state({"timing:lt1h": 1}))) == 1)
     two_st = state({"timing:lt1h": 1, "timing:1-6h": 1})
     pl = E._fal_plan(two_st, NOW)
     ok("e2e plan: two windows already skipped, the third is held", not planned(two_st) and "never skips more" in pl["status"]["timing"]["note"], pl["status"])
