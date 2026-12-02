@@ -3904,7 +3904,7 @@ def webapp_main():
                     if c["gen"] == gen:
                         break
             except Exception as err:
-                log("results rebuild:", type(err).__name__, err)   # the detail stays in the log; the screen only ever gets fixed wording (#791, #794)
+                log("results rebuild:", type(err).__name__)   # the error text is not logged (#823); the screen only ever gets fixed wording (#791, #794)
                 with c["done"]:
                     c["err"] = "account" if isinstance(err, ResultsReadFailed) else "build"
                     c["failat"] = time.time()   # (#791) a failed read is not retried by every look: see RES_FAIL_PAUSE
@@ -6255,7 +6255,7 @@ def start_hub(conf, E, odds=None):
                 paused = paused or (os.path.exists(CONF) and bool(load_conf().get("paused")))
             except (OSError, ValueError, AttributeError):
                 paused = True                            # can't read the Pause switch: never move on a guess
-            log("phone pot move:", str(req.get("amount"))[:12], str(req.get("frm"))[:4], "->", str(req.get("to"))[:4])
+            log("phone pot move requested")   # no amount in the log (#823)
             return E.pot_transfer(req.get("frm"), req.get("to"), req.get("amount"), cid=req.get("cid"), paused=paused)
         if op == "pot_clear":
             return {"ok": E.pot_clear(str(req.get("cid") or "")[:40])}

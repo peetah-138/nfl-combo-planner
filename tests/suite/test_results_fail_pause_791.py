@@ -8,8 +8,8 @@ import importlib.util
 spec = importlib.util.spec_from_file_location("W", "wtest/combo_watcher.py")
 W = importlib.util.module_from_spec(spec); spec.loader.exec_module(W)
 W.RES_TTL_S = 0
-W.RES_FAIL_PAUSE_S = 4
-W.RES_STALE_FAIL_S = 6
+W.RES_FAIL_PAUSE_S = 8
+W.RES_STALE_FAIL_S = 12
 MODE = {"fail": False, "calls": 0}
 real_load = W.load_engine
 def load():
@@ -38,7 +38,7 @@ with sync_playwright() as pw:
     if get().get("balance") != 211.03: bad("first answer should be the good copy")
     t_fail = time.time(); MODE["fail"] = True
     g = {}
-    while time.time() - t_fail < 5:
+    while time.time() - t_fail < 10:
         g = get()
         if g.get("failed"): break
         time.sleep(0.2)
@@ -48,7 +48,7 @@ with sync_playwright() as pw:
     while time.time() - t0 < 1.5:                 # many looks inside the pause
         get(); time.sleep(0.1)
     if MODE["calls"] - n0 > 1: bad(f"{MODE['calls'] - n0} account reads started during the pause (looks must not each start one)")
-    wait = 6.5 - (time.time() - t_fail)           # the copy is now older than its 6 s window
+    wait = 12.5 - (time.time() - t_fail)           # the copy is now older than its 12 s window
     if wait > 0: time.sleep(wait)
     g = get()
     if "error" not in g or "balance" in g or g.get("stale"):

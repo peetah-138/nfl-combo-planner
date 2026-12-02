@@ -40,3 +40,9 @@ ok("insufficient_balance line has no amounts", "insufficient_balance: this marke
 ok("pot move log lines have no amounts", not re.search(r'print\(f"pot move[^\n]*_usd', src))
 w = open("wtest/combo_watcher.py").read()
 ok("watcher start-up line names no balance amount", "balance ${balance" not in w and "Kalshi OK:" in w)
+
+# (#823) the phone pot move line says a move was requested, nothing else; results rebuild logs the error type only
+pm = [ln.split("#")[0] for ln in w.splitlines() if "phone pot move" in ln]
+ok("phone pot move log line has no amount, pot or request fields", len(pm) == 1 and not re.search(r"amount|frm|\"to\"|req\.get", pm[0]))
+rb = [ln.split("#")[0] for ln in w.splitlines() if '"results rebuild:"' in ln]
+ok("results rebuild log prints the error type, not its text", len(rb) == 1 and "type(err).__name__" in rb[0] and ", err)" not in rb[0])

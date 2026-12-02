@@ -2709,8 +2709,8 @@ def loop_heartbeat(name, text, now=None, every=86400, log=None):
         last = LOOP_BEAT.get(name)
         if last is not None and 0 <= now - last < every:
             return False
-        LOOP_BEAT[name] = now
         (log or console_note)(text)
+        LOOP_BEAT[name] = now                      # (#824a) only after the line really went out: a failed log retries next time
         return True
     except Exception:
         return False
@@ -32509,7 +32509,7 @@ def knob_tune(now=None, force=False, budget=KNOB_BUDGET):
         ANALYTICS["at"] = 0
         if done and not skip_only and not said:               # (#804) the weekly run finished and changed nothing: say so
             loop_heartbeat("knob_tune", f"self-tuning: weekly run done, {len(groups)} groups judged, no change "
-                           "(no step cleared the evidence bar: needs enough settled bets and a clear, steady gain)", now, every=3600)
+                           "(no step cleared the evidence bar: needs enough settled bets and a clear, steady gain)", now, every=86400)
         return said + ([] if done or skip_only else ["ran out of time; the rest waits a day"])
     except Exception as err:
         print("knob stepper:", type(err).__name__, err)
@@ -32892,13 +32892,16 @@ def _sbar_state():
 def _sbar_damaged():
     """True when combo_sellbar.json exists but can't be read as a record. It is then left exactly as it is (no step, no
     write), so a freeze or an undo hold is never lost to a fresh file."""
-    try:
-        if not os.path.exists(SBAR_FILE):
-            return False
-        with open(SBAR_FILE, encoding="utf-8") as f:
-            return not isinstance(json.load(f), dict)
-    except Exception:
-        return True
+    for attempt in (0, 1):                         # (#824b) one retry: a read caught mid-write is not damage; two bad reads still fail closed
+        try:
+            if not os.path.exists(SBAR_FILE):
+                return False
+            with open(SBAR_FILE, encoding="utf-8") as f:
+                return not isinstance(json.load(f), dict)
+        except Exception:
+            if attempt == 0:
+                time.sleep(0.05)
+    return True
 
 
 def _sbar_clamp(v):
@@ -33143,7 +33146,8 @@ def sell_bar_tick(now=None):
             nl = {r["lg"] for r in rows} | {r["lg"] for r in declined}
             thin = sum(1 for g in nl if sum(1 for r in rows if r["lg"] == g) < SBAR["min_n"])
             loop_heartbeat("sale_bar", f"sale bar checked {len(nl)} leagues, no change "
-                           + ("(not enough finished sales yet)" if thin == len(nl) else
+                           + ("(no leagues with finished sales to look at yet)" if not nl else
+                              "(not enough finished sales yet)" if thin == len(nl) else
                               f"({thin} still have too few finished sales, the rest need no step)"), now)
         return lines
     except Exception as err:
