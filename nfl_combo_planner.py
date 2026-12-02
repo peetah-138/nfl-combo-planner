@@ -2696,6 +2696,26 @@ def learner_health_view(now=None, max_age=60):
         return {"ok": None, "unread": True, "n": 0, "issues": [], "line": "Learning health could not be read just now."}
 
 
+LOOP_BEAT = {}                                     # (#804) loop name -> when its last "checked, no change" line was logged (this process)
+
+
+def loop_heartbeat(name, text, now=None, every=86400, log=None):
+    """(#804) One plain "checked, no change" line for a loop that otherwise logs nothing when it looks and changes nothing, so
+    a quiet loop can be told from a stopped one. At most one per `name` per `every` seconds (this process; a restart may log
+    one more). LOG ONLY: it returns True when it logged, touches no file, setting, gate or decision, and never raises. `text`
+    states what was checked and why nothing moved; callers pass counts and reasons only, never dollar amounts."""
+    try:
+        now = time.time() if now is None else now
+        last = LOOP_BEAT.get(name)
+        if last is not None and 0 <= now - last < every:
+            return False
+        LOOP_BEAT[name] = now
+        (log or console_note)(text)
+        return True
+    except Exception:
+        return False
+
+
 def learner_health_pass(send, now=None):
     """The watcher's call (outside odds.lock): re-check, remember, and push each issue at most once a day, never between
     10 PM and 7 AM. `send` is the watcher's own notifier. Returns how many were sent. Never raises; touches no money."""
@@ -2720,6 +2740,8 @@ def learner_health_pass(send, now=None):
         names = {x[0] for x in LH_LEARNERS}
         d["seen"] = {k: v for k, v in d["seen"].items() if k in names}
         d["bad"] = {k: v for k, v in d["bad"].items() if k in names}
+        if not issues:                                 # (#804) a clean look says so, at most once a day
+            loop_heartbeat("learner_health", f"learning health: all {len(LH_LEARNERS)} learners on schedule, nothing to report", now)
         due = [] if quiet else [i for i in issues if told.get(i["key"]) != today]
         for i in due:
             told[i["key"]] = today
@@ -26935,6 +26957,7 @@ def fal_tick(st, now, log=print):
     except Exception as err:
         log("full auto buy timing: not saved:", type(err).__name__, err)
     if not plan["status"]:
+        loop_heartbeat("fal_lessons", "full auto lessons: checked 0 records, no step (nothing to judge yet)", now, log=lambda m: log(m))
         return False
     def _apply(s):
         raw, why = _ap_raw_fa()                              # #665: a damaged saved file is never repaired-and-saved by a step
@@ -26948,6 +26971,15 @@ def fal_tick(st, now, log=print):
         return False
     for a in plan["actions"]:
         log("full auto lessons:", a["do"], a["key"])
+    if not plan["actions"]:                                  # (#804) checked, nothing moved: say so, at most once a day
+        try:
+            sts = list(plan["status"].values())
+            thin = sum(1 for x in sts if (x.get("n") or 0) < (x.get("min") or 0))
+            why = ("not enough settled bets yet" if thin == len(sts) else
+                   f"{thin} of them still have too few settled bets, the rest had no step that cleared the evidence bar")
+            loop_heartbeat("fal_lessons", f"full auto lessons: checked {len(sts)} records, no step ({why})", now, log=lambda m: log(m))
+        except Exception:
+            pass
     return True
 
 
@@ -32475,6 +32507,9 @@ def knob_tune(now=None, force=False, budget=KNOB_BUDGET):
             store_x("delete from break_ep where rowid not in (select rowid from break_ep order by ts desc limit ?)",
                     (BRK_KEEP_ROWS,))
         ANALYTICS["at"] = 0
+        if done and not skip_only and not said:               # (#804) the weekly run finished and changed nothing: say so
+            loop_heartbeat("knob_tune", f"self-tuning: weekly run done, {len(groups)} groups judged, no change "
+                           "(no step cleared the evidence bar: needs enough settled bets and a clear, steady gain)", now, every=3600)
         return said + ([] if done or skip_only else ["ran out of time; the rest waits a day"])
     except Exception as err:
         print("knob stepper:", type(err).__name__, err)
@@ -33104,6 +33139,12 @@ def sell_bar_tick(now=None):
                 lines.append(f"sale bar ({'live' if SALEBAR_LIVE else 'record only'}) {league_label(lg)}: {cur:g} to {new:g}: {why}")
             st["next"] = now + 86400
             save_json(SBAR_FILE, st, strict=True)
+        if not lines:                                  # (#804) looked at (about daily) and moved nothing: say so
+            nl = {r["lg"] for r in rows} | {r["lg"] for r in declined}
+            thin = sum(1 for g in nl if sum(1 for r in rows if r["lg"] == g) < SBAR["min_n"])
+            loop_heartbeat("sale_bar", f"sale bar checked {len(nl)} leagues, no change "
+                           + ("(not enough finished sales yet)" if thin == len(nl) else
+                              f"({thin} still have too few finished sales, the rest need no step)"), now)
         return lines
     except Exception as err:
         print("sale bar:", type(err).__name__, err)
