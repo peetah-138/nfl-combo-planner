@@ -967,6 +967,20 @@ def res_warm_due(now, res, waiting):
     return now - res["asked"] < 900 and (now - res["at"] > RES_WARM_S or res["bgen"] != res["gen"])
 
 
+RES_YIELD_S = 2.0   # (#797) most a Results rebuild step waits, in total per step, for a waiting tap to take the account lock
+
+
+def res_yield(waiting, sleep=time.sleep, now=time.time, limit=None, step=0.05):
+    """(#797) A Results rebuild step (an account read, a pass) steps aside briefly while a tap is waiting for the account lock,
+    so the tap goes first. `waiting` returns how many taps wait. Bounded by `limit` seconds (RES_YIELD_S): the rebuild is never
+    starved for longer. Returns the seconds it waited. Changes only when a rebuild step runs, never what Results shows."""
+    end = now() + (RES_YIELD_S if limit is None else limit)
+    t0 = now()
+    while waiting() and now() < end:
+        sleep(step)
+    return now() - t0
+
+
 class TapLock:
     """How a tap takes the web app's lock: the wait is capped at ACT_WAIT seconds (nothing is done when it runs
     out, so a timed-out sell is never sent twice), and while a tap waits, background Live rebuilds stand aside."""
@@ -3877,6 +3891,7 @@ def webapp_main():
         def run():
             try:
                 for _ in range(3):                       # a tap that landed mid-build makes one more pass
+                    res_yield(lambda: ACT.waiting)       # (#797) a waiting tap takes the lock before each pass
                     t0 = time.time()
                     gen = c["gen"]
                     stamp = money_check()
@@ -3953,6 +3968,7 @@ def webapp_main():
 
     def api_results_work():
         edge = bt = model = None
+        res_yield(lambda: ACT.waiting)                  # (#797) a waiting tap goes before the account read, which holds the lock
         with alock:
             bets, balance, note = A.fetch_account(max_age=30, every_league=True)
             if bets is None and note:                   # (#791) a failed read (not "no key set up"): keep the last good copy, never build an empty one
@@ -4003,6 +4019,7 @@ def webapp_main():
             edge = None
         bt = A.backtest() if A.STORE.get("db") else None
         model = model_summary()
+        res_yield(lambda: ACT.waiting)                  # (#797) and again before the closing step
         with alock:
             balance, shadow, done, back, weeks, hist, staked, ret = rest
             return jsonable({"balance": balance, "settled": len(done), "won": sum(a["status"] == "won" for a in done),
