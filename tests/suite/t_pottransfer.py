@@ -99,7 +99,7 @@ ok(f"moved: complete, the new pots read back ({r.get('pots')})",
 led = E.pot_moves()
 ok(f"ledger: the move, its pots, amount, status and client id ({led[0]})",
    led[0]["cid"] == cid and led[0]["status"] == "complete" and led[0]["amount"] == 5.0 and not led[0]["open"])
-ok("logged with the client id and no key", any("pot move: complete $5.00 index 1 -> 3" in x for x in LOGS)
+ok("logged with the client id and no key", any("pot move: complete index 1 -> 3" in x and "$" not in x for x in LOGS)
    and not any("fake-key-id" in x for x in LOGS))
 reset(status="pending")
 r = move(1, 3, "2.00")
