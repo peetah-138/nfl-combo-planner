@@ -155,7 +155,7 @@ E.STORE_DB = E.STORE.get("db"); E.STORE["db"] = None
 tick(NOW)
 E.STORE["db"] = E.STORE_DB
 ok("no database takes no step", vals() == {})
-for bad in ({"bar:nba": "x"}, {"bar:nba": 9.0}, {"bar:nba": True}, {"bar:nba": float("nan")}, {"sbev:nba": 1.5}, {"nope:x": 1}, {"game_share": 0.9}):
+for bad in ({"bar:nba": "x"}, {"bar:nba": 9.0}, {"bar:nba": True}, {"bar:nba": float("nan")}, {"sbev:nba": 1.5}, {"timing:nope": 1}, {"game_share": 0.9}):
     reset()
     E._fa_update(lambda s: s.update(lessons={"vals": bad}))
     ok(f"a malformed learned value is a blocker: {bad}", E.fa_state()["lessons"]["vals"].keys() == bad.keys() and E._fal_vals(E.fa_state())[0] is None
