@@ -32557,7 +32557,8 @@ def knob_tune(now=None, force=False, budget=KNOB_BUDGET):
         _knob_save(put)
         if cap_skipped:                               # (#796) the hedge-cap raise was not saved: not reported or logged either
             said = [x for x in said if not x.startswith("changed everyone: ")]
-            logrows = [r for r in logrows if r[2] != "hedge_cap"]
+            logrows = [r[:5] + ("blocked",) + r[6:13] + (("not saved: a setting or the brake changed mid-run. " + r[13])[:600],)
+                       + r[14:] if r[2] == "hedge_cap" else r for r in logrows]   # (#816) the move log shows the blocked raise
             said.append("a setting or the brake changed while the weekly run was going, so the hedge cap was left as it was")
         if skipped:                                   # not saved, so not reported or logged as changes either
             gone = tuple(f"{pre}{league_label(g_)}:" for g_ in skipped for pre in ("changed ", "(not active yet) "))
