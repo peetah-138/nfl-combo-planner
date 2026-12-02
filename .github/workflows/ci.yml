@@ -136,32 +136,59 @@ jobs:
           key: playwright-${{ runner.os }}-${{ steps.tools.outputs.pw }}-chromium-webkit
       - name: Install the browsers
         if: steps.browsers.outputs.cache-hit != 'true'
-        run: python -m playwright install --with-deps chromium webkit   # webkit: test_hsw.py checks the iPhone haptic switches in Safari's engine
+        timeout-minutes: 8
+        # Browser download only (no apt): the system libraries are handled, with retries, in the next step (#820).
+        # webkit: test_hsw.py checks the iPhone haptic switches in Safari's engine
+        run: |
+          for attempt in 1 2 3; do
+            timeout 150s python -m playwright install chromium webkit && exit 0
+            echo "::warning::browser download attempt $attempt failed or timed out"
+            sleep 5
+          done
+          echo "::error::could not download the browsers after 3 attempts"
+          exit 1
       - name: Install the browsers' system libraries
-        if: steps.browsers.outputs.cache-hit == 'true'
         # A slow apt mirror made this step take 13-15 min (normally ~23s) and the job was cancelled
-        # before any test ran (#790). Each attempt is capped at 3 min (8x the normal time), a hung apt is
-        # killed, and it tries up to 3 times: worst case ~10 min, inside this step's 11 min cap and the
-        # job's 15 min cap, leaving the tests room to run.
+        # before any test ran (#790), and a flaky one failed all 3 attempts (#820). So: (1) skip apt entirely
+        # when both browsers already launch; (2) each attempt is capped at 3 min and uses apt's own lock wait
+        # and download retries; (3) a failed attempt is never cleaned up by killing apt/dpkg or deleting lock
+        # files (that could race a running dpkg child, #824 f): we wait for them to finish and only run
+        # `dpkg --configure -a` (under its own timeout) when none is running; (4) if every attempt fails we
+        # warn and let the page tests run, so a missing library shows up as a clear browser-launch failure
+        # instead of an infrastructure error. Worst case ~10 min, inside this step's 11 min cap and the
+        # job's 15 min cap.
         timeout-minutes: 11
         run: |
-          # apt itself gives up on a stalled connection instead of hanging, and retries failed downloads
-          printf 'Acquire::Retries "3";\nAcquire::http::Timeout "30";\nAcquire::https::Timeout "30";\n' \
+          cat > "$RUNNER_TEMP/libs_ok.py" <<'PY'
+          from playwright.sync_api import sync_playwright
+          with sync_playwright() as p:
+              for b in (p.chromium, p.webkit):
+                  b.launch().close()
+          PY
+          libs_ok() { timeout 60s python "$RUNNER_TEMP/libs_ok.py" >/dev/null 2>&1; }
+          apt_busy() { sudo fuser /var/lib/dpkg/lock-frontend /var/lib/dpkg/lock /var/lib/apt/lists/lock >/dev/null 2>&1; }
+          if libs_ok; then echo "browsers already launch; no system libraries to install"; exit 0; fi
+          # apt itself gives up on a stalled connection instead of hanging, retries failed downloads, and
+          # waits for a held lock instead of failing
+          printf 'Acquire::Retries "3";\nAcquire::http::Timeout "30";\nAcquire::https::Timeout "30";\nDpkg::Lock::Timeout "120";\n' \
             | sudo tee /etc/apt/apt.conf.d/99ci-timeouts >/dev/null
           export DEBIAN_FRONTEND=noninteractive
           for attempt in 1 2 3; do
+            # timeout signals its whole process group, so apt-get and its dpkg children get the TERM too
             if timeout --kill-after=15s 180s python -m playwright install-deps chromium webkit; then
               exit 0
             fi
-            echo "::warning::install-deps attempt $attempt failed or timed out; cleaning up and retrying"
-            sudo pkill -9 -x apt-get || true
-            sudo pkill -9 -x apt || true
-            sudo rm -f /var/lib/apt/lists/lock /var/cache/apt/archives/lock /var/lib/dpkg/lock /var/lib/dpkg/lock-frontend
-            sudo dpkg --configure -a || true
+            echo "::warning::install-deps attempt $attempt failed or timed out; letting apt/dpkg settle and retrying"
+            for _ in $(seq 1 12); do apt_busy || break; sleep 5; done
+            if apt_busy; then
+              echo "apt/dpkg still running after 60s; not touching it"
+            else
+              sudo timeout --kill-after=10s 120s dpkg --configure -a || true
+            fi
             sleep 5
           done
-          echo "::error::could not install the browsers' system libraries after 3 attempts"
-          exit 1
+          if libs_ok; then echo "install-deps failed but the browsers launch; continuing"; exit 0; fi
+          echo "::warning::could not install the browsers' system libraries after 3 attempts; running the page tests anyway"
       - name: Page tests
         run: |
           export CHECK_PORT_BASE=$((18766 + 10 * SHARD_NO))   # each shard on its own ports (18776+, 18786+, ...)
