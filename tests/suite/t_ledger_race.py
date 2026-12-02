@@ -25,6 +25,8 @@ def slow_rows(sql, args=()):                         # widen the check-then-alte
         time.sleep(0.05)
     return out
 E.store_rows = slow_rows
+alters, real_add = [], E._add_column                   # (#844) the idempotent add hides a lost lock: count the ALTERs themselves
+E._add_column = lambda t, c, y: (alters.append((t, c)), real_add(t, c, y))[1]
 gate = threading.Barrier(8)
 def work():
     try:
@@ -34,6 +36,8 @@ def work():
 ths = [threading.Thread(target=work) for _ in range(8)]
 [t.start() for t in ths]; [t.join(30) for t in ths]
 E.store_rows = real_rows
+E._add_column = real_add
+ok("each missing column is ALTERed exactly once across 8 threads", len(alters) == 10 and len(set(alters)) == 10, sorted(alters))
 ok("no thread raised", not errs, errs)
 ok("no history error logged", not [n for n in notes if n.startswith("history:")], notes[:3])
 for tbl, cols in (("ledger", ("nf", "n_bought", "unit_cost")),
@@ -44,3 +48,23 @@ ok("migration marked done", E.STORE.get("ledger_ok") is True and E.STORE.get("se
 ok("the add-column helper ignores a repeat", E._add_column("ledger", "nf", "int") is not None and not [n for n in notes if n.startswith("history:")])
 ok("the add-column helper still reports other errors", E._add_column("no_such_table", "x", "int") is None
    and any(n.startswith("history:") for n in notes))
+
+# (#844) a partly failed setup is not "ready": a failed column add leaves ledger_ok unset, is retried only after the wait, then completes
+for tbl in ("ledger", "sell_log"):                     # an old file again: rebuild both tables without the new columns
+    E.store_x(f"drop table {tbl}")
+E.store_x("create table ledger(ticker text primary key, kind text, league text, side text, cost real, back real, fees real, "
+          "sold_back real, sell_fees real, n_sold real, status text, opened real, closed real, legs text, outcome text, held real, seen real)")
+E.store_x("create table sell_log(ts real, ticker text, result text, why text, kind text, side text, offer real, cost real, "
+          "pays real, frac real, chance real, by text, combo text, outcome text, held real, done real, primary key(ts, ticker, result))")
+E.STORE.pop("ledger_ok", None); E.STORE.pop("ledger_retry", None)
+E._add_column = lambda t, c, y: None if c == "bf_n" else real_add(t, c, y)
+E._ledger_table()
+ok("a failed column add leaves the ready flag unset", not E.STORE.get("ledger_ok") and E.STORE.get("ledger_retry", 0) > time.time())
+def too_soon(t, c, y):
+    raise AssertionError("retried too soon")
+E._add_column = too_soon
+E._ledger_table()
+ok("no retry before the wait is over", not E.STORE.get("ledger_ok"))
+E._add_column = real_add; E.STORE["ledger_retry"] = 0
+E._ledger_table()
+ok("the retry completes the setup and sets the flag", E.STORE.get("ledger_ok") is True and E.STORE.get("sell_bf") is True)
