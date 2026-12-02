@@ -183,6 +183,25 @@ ok("lifted, only 11 bad new bets: not enough, no veto", lifted(11, False, 3) == 
 ok("lifted, exactly 12 bad new bets: judged, veto returns", lifted(12, False, 4) == {"lt1h"})
 ok("lifted, 15 new bets lose to the close but win money: no veto", lifted(15, True, 6, clv_bad=True, net_good=True) == set())
 ok("lifted, 1 new bet: no veto (the old bug)", lifted(1, False, 5) == set())
+# the gap only moves the "new" slice LATER, never earlier than the plain newest 30%; and the LAST of several gaps is the one that counts
+def rows_of(spec):                                       # spec: [(age_days, clv, net)], lt1h only, oldest first
+    E.store_x("delete from timing_log", ())
+    for n, (age, clv, net) in enumerate(spec):
+        put(f"g{n}", "lt1h", net, clv, age)
+    fresh()
+    return E.clv_veto_windows(E.fa_state(), NOW)
+def block(a0, a1, n, clv, net):                          # n bets spread from age a0 down to a1, tiny alternation like fill()
+    return [(a0 - (a0 - a1) * i / max(1, n - 1), clv + (0.003 if i % 2 else -0.003), net + (0.3 if i % 2 else -0.3)) for i in range(n)]
+def early(gap):                                          # 5 old rows, then 55: first 36 lose to the close, newest 19 beat it, net still losing
+    old = block(60 if gap else 52, 56 if gap else 48, 5, -0.10, -2.0)
+    return old + block(40 if gap else 47, 14, 36, -0.10, -2.0) + block(12, 0, 19, 0.10, 0.6)
+ok("early gap, newest 30% beats the close, net losing: no veto", rows_of(early(True)) == set())
+ok("the same rows with no gap: not vetoed either (consistent)", rows_of(early(False)) == set())
+two = block(100, 60, 50, -0.10, -2.0) + block(38, 28, 15, -0.10, -2.0)       # lifted once, 15 bad bets after it
+ok("two lifts, one bad bet after the second: no veto", rows_of(two + [(2, -0.10, -2.0)]) == set())
+ok("two lifts, 11 bad bets after the second: no veto", rows_of(two + block(5, 2, 11, -0.10, -2.0)) == set())
+ok("two lifts, 12 bad bets after the second: the veto is back", rows_of(two + block(5, 2, 12, -0.10, -2.0)) == {"lt1h"})
+ok("one lift, 15 bad bets after it: vetoed (control for the data shape)", rows_of(block(100, 60, 50, -0.10, -2.0) + block(35, 0, 15, -0.10, -2.0)) == {"lt1h"})
 # per-bucket 42-day span (not the global first bet)
 fill(-2.0, -0.10); fresh()
 E.store_x("delete from timing_log where bucket='lt1h' and ts < ?", (NOW - 30 * DAY,))

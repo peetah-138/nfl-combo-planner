@@ -48,3 +48,14 @@ Test: `tests/suite/t_clv_veto.py`.
 - `timing_skip_record_many` uses the file's `own = not db.in_transaction` pattern (no rollback when `begin` itself failed).
 - The slot-skip filter in `fa_check` uses `CLV_RUN["used"]`, the windows `fa_clv_veto` actually vetoed that pass (empty after any failure).
 - Tests: lift then good / bad / 11 / 12 / 1 new bets on the real path, migration of a pre-PR 10-column `timing_skips` table, and the alter-failure path.
+
+## Round 3 (PR #847)
+
+- **An early gap no longer widens the "newest" slice.** In round 2 the last 21+ day gap REPLACED the 70/30 cut, so with 5 old bets, a
+  gap, then 55 bets, the "newest" closing-line check covered all 55 post-gap bets and a natural lull made the veto easier to trigger.
+  Now the gap still gates the verdict (at least 12 bets after it, and those bets lost money), but the cut is the LATER of the gap and
+  the plain 70/30 cut: the newest slice is both post-lift and within the newest 30%. Cases where the gap is late (the existing lifted
+  tests) cut at the same place as before.
+- Tests: early gap with the newest 30% beating the close and net losing = no veto (and the same rows with no gap = no veto too);
+  several gaps (the last one counts): one or 11 bad bets after the second lift = no veto, 12 = the veto is back.
+- Skipped on purpose: requiring the post-lift bets to span 2 panel days (not trivial to do safely with the per-window row shape).

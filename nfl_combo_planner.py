@@ -26211,9 +26211,10 @@ def clv_veto_windows(st, now=None):
             cut = min(int(len(v) * 0.7), len(v) - 1)
             gap = [i for i in range(1, len(v)) if (v[i][0] - v[i - 1][0]) / 86400 > CLV_VETO["fresh_days"]]
             if gap:                                        # the window was lifted for staleness: only bets bought SINCE the lift can veto it again
-                cut = gap[-1]                              # (the last 21+ day gap between bets); older rows are the "old" slice
-                if len(v) - cut < max(1, int(CLV_VETO["min_n"] * 0.3)) or sum(x[2] for x in v[cut:]) >= 0:
+                g = gap[-1]                                # (the last 21+ day gap between bets); the old/new slices come from the later cut below
+                if len(v) - g < max(1, int(CLV_VETO["min_n"] * 0.3)) or sum(x[2] for x in v[g:]) >= 0:
                     continue                               # fewer than 12 new bets, or they made money: knob_evidence's own newest-30% still mixes old rows
+                cut = max(g, cut)                          # the newest slice is both post-lift AND within the newest 30% (an early gap must not widen it)
             old, new = v[:cut], v[cut:]
             if not old or not new or sum(x[1] for x in old) / len(old) >= 0 or sum(x[1] for x in new) / len(new) >= 0:
                 continue                                   # the closing line must have beaten our buys on BOTH the older and the newest slice
