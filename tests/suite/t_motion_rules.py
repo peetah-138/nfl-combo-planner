@@ -106,6 +106,9 @@ t=make({hidden:true});o.hid=[t.M.ok(),t.cls.mhide,t.cls.m4hide,t.cls.m6hide];
 t=make({});o.vis=[t.cls.mhide,t.cls.m7hide];
 t=make({off:true});let e=t.el();o.cnt=[t.M.count(e,1234,{from:1000,fmt:v=>'$'+Math.round(v)}),e.textContent,e.dataset.v];
 t=make({});e=t.el();o.first=[t.M.count(e,50),e.textContent,t.M.count(e,50,{from:50}),t.M.count(e,7,{from:NaN})];
+function rec(){const added=[];const e=t.el();e.classList={add(k){added.push(k);},remove(){}};e.added=added;return e;}
+t=make({});e=rec();o.money=[t.M.count(e,1234.5,{from:1000,fmt:v=>'$'+v.toFixed(2)}),e.textContent,e.added.length,t.M.count(e,1234.5,{from:1000,fmt:v=>'-\u2212$'+Math.round(v)}),e.added.length];
+t=make({});e=rec();o.nonmoney=[t.M.count(e,80,{from:50,fmt:v=>Math.round(v)+'%'}),e.textContent,e.added.length];
 t=make({off:true});o.pop=t.M.pop(t.el());
 o.at=[0,.5,1,2,-1].map(x=>t.M.countAt(0,100,x));o.D=[t.M.D.d1,t.M.D.d2,t.M.D.d3,t.M.D.c1,t.M.D.c3,t.M.D.countMax];
 let ran=0;o.flip=[t.M.flip([],()=>{ran++;}),ran];
@@ -120,6 +123,8 @@ ok("data-motion=off: no motion, and matchMedia says 'reduced' for old code (othe
 ok("hidden tab: no motion, and html.mhide plus the older m4hide / m6hide are set; visible clears them", o.get("hid") == [False, True, True, True] and o.get("vis") == [False, False], (o.get("hid"), o.get("vis")))
 ok("Motion.count puts the TRUE value in the text and data-v at once, even with motion off", o.get("cnt") == [False, "$1234", "1234"], o.get("cnt"))
 ok("Motion.count never plays on first sight (no real previous value) or when nothing changed", o.get("first") == [False, "50", False, False], o.get("first"))
+ok("Motion.count never counts text with a dollar sign: exact text, no count overlay (synthetic values)", o.get("money") == [False, "$1234.50", 0, False, 0], o.get("money"))
+ok("Motion.count still counts a non-money value such as a percent", o.get("nonmoney") == [True, "80%", 1], o.get("nonmoney"))
 ok("Motion.pop does nothing with motion off", o.get("pop") is False)
 ok("the count curve is ease-out, exact at both ends, clamped", o.get("at") == [0, 87.5, 100, 100, 0], o.get("at"))
 ok("JS duration tokens match the css tokens; the count roll is capped at 600 ms", o.get("D") == [120, 200, 320, 600, 1400, 600], o.get("D"))
