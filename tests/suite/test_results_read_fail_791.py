@@ -7,6 +7,7 @@ sys.argv = ["combo_watcher.py", "--webapp"]
 import importlib.util
 spec = importlib.util.spec_from_file_location("W", "wtest/combo_watcher.py")
 W = importlib.util.module_from_spec(spec); spec.loader.exec_module(W)
+W.RES_FAIL_PAUSE_S = 1                            # (the pause between failed rebuilds is tested in test_results_fail_pause_791)
 W.RES_TTL_S = 0                                   # every look asks for a rebuild, so the test needs no waiting for a copy to age
 MODE = {"fail": False}
 SECRET = "boom SECRETBODY key=abc123"

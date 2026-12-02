@@ -229,7 +229,7 @@ function staleNote(){try{const old=document.getElementById('stalenote');if(old)o
  if(S.staleShown!==S.view)d.setAttribute('role','status');   // announced once when it first appears, not on every redraw
  S.staleShown=S.view;   // which screen the note is on: another screen's first note is announced, and a fade-out never lands on a different screen
  const inner=document.createElement('div'),t=document.createElement('div');inner.appendChild(t);d.appendChild(inner);
- if(gaveUp){t.textContent='Couldn\u2019t refresh just now \u2014 tap to try again.';d.classList.add('tap');d.tabIndex=0;d.setAttribute('role','button');
+ if(gaveUp){t.textContent='Couldn\u2019t refresh just now \u2014 tap to try again.'+(failed?' Your balance and profit may have changed since.':'');d.classList.add('tap');d.tabIndex=0;d.setAttribute('role','button');
   const go2=()=>{S.resTries=0;t.textContent='Trying again\u2026';load('results').catch(()=>{});};d.onclick=go2;d.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();go2();}};}
  else if(failed)t.textContent='Couldn\u2019t reach Kalshi just now. Showing results from '+(rs<90?rs+(rs===1?' second':' seconds'):rs<5400?Math.max(1,Math.floor(rs/60))+(rs<120?' minute':' minutes'):Math.floor(rs/3600)+(rs<7200?' hour':' hours'))+' ago; your balance and profit may have changed since. It will try again.';
  else t.textContent=rs?'Showing results from '+(rs<90?rs+(rs===1?' second':' seconds'):Math.max(1,Math.floor(rs/60))+(rs<120?' minute':' minutes'))+' ago. A fresh answer is on its way.':'Showing the last update. It could not refresh just now, and it will try again.';
