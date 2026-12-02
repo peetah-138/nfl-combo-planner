@@ -5,7 +5,7 @@
    delays any text, amount or button: the card is fully tappable from the first frame (it starts at 60% opacity, never hidden). Reduced
    motion and data-motion=off: motion_base.css stops every animation, so only the still dot shows. */
 .card.fa h3::before{content:"";display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:8px;vertical-align:middle;background:var(--mute)}
-.card.fa[data-fa=off] h3::before{display:none}
+.card.fa[data-fa=off] h3::before{opacity:0}   /* keeps its 16px so the heading does not shift when Full auto turns on or off */
 html.mlfresh .card.fa[data-fa=run] h3::before{background:var(--yes);animation:malive 2.4s ease-in-out infinite}
 .card.fa.fain{animation:fain var(--dur-3) var(--out) both}
 @keyframes fain{0%{opacity:.6;transform:translateY(8px)}100%{opacity:1;transform:none}}

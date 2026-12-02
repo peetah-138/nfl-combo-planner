@@ -15,6 +15,6 @@ main.sw-r{animation:m8r var(--dur-2) var(--out) backwards}
 .toast.m8drag.on{transition:none!important}
 
 /* ---- bottom sheet: the dimmed backdrop follows the pull without a lag ---- */
-.modal.m8drag{transition:none!important}
+.modal.m8drag{transition:none!important;background:rgba(0,0,0,calc(.5*var(--m8bd,1)))}   /* only the backdrop fades, never the sheet's content */
 
 @media (prefers-reduced-motion:reduce){main.sw-l,main.sw-r,.toast.m8ghost{animation:none!important}.toast,.modal{transition:none!important}}

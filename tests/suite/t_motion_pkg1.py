@@ -12,7 +12,7 @@ const M=require(process.argv[1]),o={},T=['live','games','build','results','setti
 o.dir=[M.tabDir(T,'live','games'),M.tabDir(T,'settings','live'),M.tabDir(T,'build','build'),M.tabDir(T,'live','nope'),M.tabDir(null,'a','b')];
 o.rub=[M.rubber(0),M.rubber(60),M.rubber(110),M.rubber(210),M.rubber(-5),M.rubber('x')];
 o.bd=[M.backdrop(0,500),M.backdrop(250,500),M.backdrop(500,500),M.backdrop(9999,500),M.backdrop(100,0)];
-o.sc=[M.sheetClose(120,1000),M.sheetClose(50,50),M.sheetClose(50,500),M.sheetClose(20,1),M.sheetClose(0,10)];
+o.sc=[M.sheetClose(120,1000),M.sheetClose(50,50,true),M.sheetClose(50,500,true),M.sheetClose(20,1,true),M.sheetClose(0,10,true),M.sheetClose(50,50,false),M.sheetClose(50,50),M.sheetClose(120,1000,false)];
 o.tf=[M.toastFling(-200,900,390),M.toastFling(40,50,390),M.toastFling(40,500,390),M.toastFling(10,5,390),M.toastFling(150,900,390)];
 console.log(JSON.stringify(o));
 """
@@ -22,7 +22,10 @@ o = json.loads(r.stdout) if r.returncode == 0 else {}
 ok("tab direction: right +1, left -1, same or unknown 0", o.get("dir") == [1, -1, 0, 0, 0], o.get("dir"))
 ok("rubber band: 1:1 to the dismiss point, then resisted, never negative", o.get("rub") == [0, 60, 110, 165, 0, 0], o.get("rub"))
 ok("backdrop lightens with the pull and never goes below 30%", [round(x, 3) for x in o.get("bd", [])] == [1, 0.65, 0.3, 0.3, 0.883], o.get("bd"))
-ok("sheet closes on a far pull or a quick flick, not on a short slow one", o.get("sc") == [True, True, False, False, False], o.get("sc"))
+ok("sheet closes on a far pull or a quick flick, not on a short slow one", o.get("sc") == [True, True, False, False, False, False, False, True], o.get("sc"))
+src8 = open(JS, encoding="utf-8").read()
+ok("a short fast flick never closes a confirm sheet (only browse sheets flick); the backdrop fade leaves the sheet content alone",
+   "!!(S.gameOpen||S.comboOpen||S.ideaOpen)" in src8 and "md.style.opacity" not in src8 and "--m8bd" in src8)
 tf = o.get("tf") or [{}] * 5
 ok("toast swipe: far or flung dismisses (with its side), a short slow drag springs back",
    [t.get("dismiss") for t in tf] == [True, True, False, False, True] and tf[0]["dir"] == -1 and tf[1]["dir"] == 1, tf)
