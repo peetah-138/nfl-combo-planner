@@ -28057,6 +28057,83 @@ def fal_learned_notes(L, kst, rows, allrows, now):
         return [None] * len(rows), None
 
 
+FAL_WEEK_LINES = 8                                           # at most this many step lines on the card (newest first)
+
+
+def _fal_week_why(text):
+    """The reason part of a saved step line ('Raised the NBA combo bar a little: on 20 past bets ...') in one short sentence."""
+    s = str(text or "")
+    s = s.split(": ", 1)[1] if ": " in s else ""
+    return s.strip().rstrip(".")[:300]
+
+
+def _fal_week_step_line(e, now):
+    """One line for one settings step of the last week: what changed, from and to, why, and how its bets have done since."""
+    key = e["key"]
+    rec, _ = _fal_split(key)
+    ev = e.get("ev") if isinstance(e.get("ev"), dict) else {}
+    name = _fal_name(key)
+    head = f"{name[:1].upper()}{name[1:]}"
+    if "from" in ev and "to" in ev:
+        head += f": {_fal_val_text(rec, float(ev['from']))} to {_fal_val_text(rec, float(ev['to']))}."
+    else:
+        head += ": changed."
+    why = _fal_week_why(e.get("text"))
+    note = _fal_entry_note(e, now)
+    return head + (f" Why: {why}." if why else "") + (f" {note}" if note else "")
+
+
+def _fal_week_knob_line(x):
+    """One line for one Smart Sell step of the last week (the same words and result the log already uses)."""
+    h, g = x["h"], x["g"]
+    k = KNOB_BY[h["knob"]]
+    u = k["unit"]
+    head = f"{league_label(g)} {k['label']}: {knob_say(u, h['from'])} to {knob_say(u, h['to'])}."
+    why = ""
+    if isinstance(h.get("gain"), (int, float)) and h.get("n"):
+        why = f" Why: {h.get('band', '?')} of {h['n']} past bets would have ended differently, {_ap_money(h['gain'])} in all after fees."
+    elif h.get("why"):
+        why = " Why: " + str(h["why"]).split(": ", 1)[-1][:300].rstrip(".") + "."
+    note = _sell_since_note(h)
+    return head + why + (f" {note}" if note else "")
+
+
+def fal_learned_week(L, kst, now):
+    """'What I learned this week' (display only): {"lines": one plain line per autopilot or Smart Sell step of the last 7 days
+    (what changed, from and to, why, and the result of the bets it changed since), "next": what has a clear lesson and waits
+    for its turn, "idle": a calm line when nothing changed}. Built only from the saved change log, knob history and last-look
+    status: no new analysis, writes nothing, never raises (unreadable = no lines and no idle claim)."""
+    try:
+        got = []                                                       # (when, line)
+        for e in (L.get("log") if isinstance(L.get("log"), list) else []):
+            if isinstance(e, dict) and e.get("kind") == "step" and isinstance(e.get("at"), (int, float)) \
+                    and 0 <= now - e["at"] <= 7 * 86400 and isinstance(e.get("key"), str):
+                try:
+                    got.append((e["at"], _fal_week_step_line(e, now)))
+                except Exception:
+                    got.append((e["at"], "A setting changed; its details couldn't be read just now."))
+        for x in ap_knob_entries(kst):
+            h = x["h"]
+            if not h.get("brake") and not h.get("undone") and 0 <= now - x["at"] <= 7 * 86400:
+                try:
+                    got.append((x["at"], _fal_week_knob_line(x)))
+                except Exception:
+                    got.append((x["at"], "A Smart Sell setting changed; its details couldn't be read just now."))
+        got.sort(key=lambda t: -t[0])
+        lines = [t for _, t in got[:FAL_WEEK_LINES]]
+        stat = L.get("status") if isinstance(L.get("status"), dict) else {}
+        nxt = []
+        for rec in AP_REG:
+            x = stat.get(rec) if isinstance(stat.get(rec), dict) else {}
+            if x.get("pass") and not lines:
+                nxt.append(f"{FAL_NAMES[rec][:1].upper()}{FAL_NAMES[rec][1:]} has a clear lesson and waits for its turn "
+                           "(one small step a week, inside your limits).")
+        return {"lines": lines, "next": nxt[:3],
+                "idle": None if lines else ("No changes this week." if nxt else "No changes this week: there is not enough evidence yet.")}
+    except Exception:
+        return {"lines": [], "next": [], "idle": None}
+
+
 def fal_progress(st, now=None):
     """(#758) What autopilot has learned, setting by setting, for the full-auto card and the read-only log source. Display only:
     reads the saved state and the gate's own per-setting bet counts (the display cache `_fal_note_load`), writes nothing, never
@@ -28287,7 +28364,7 @@ def fal_view(st):
             except Exception:
                 pass                                         # a malformed hold is no hold
         return {"switch": st.get("fa_lessons") is not False, "active": fal_on(st), "learned": learned, "log": log,
-                "log_notes": notes, "week": week, "week_quiet": bool(week) and week.startswith("This week I made no changes"), "undo": undo, "frozen": frozen, "holds": holds, "cautious": ap_brake_cautious(st), "drift": ap_drift_view(st), "scorecard": ap_scorecard(st),
+                "log_notes": notes, "week": week, "learned_week": fal_learned_week(L, kst, time.time()), "week_quiet": bool(week) and week.startswith("This week I made no changes"), "undo": undo, "frozen": frozen, "holds": holds, "cautious": ap_brake_cautious(st), "drift": ap_drift_view(st), "scorecard": ap_scorecard(st),
                 "timing": (L.get("timing") if isinstance(L.get("timing"), dict) else None), "chal": ap_chal_view(),
                 "clv": (L.get("clv") if isinstance(L.get("clv"), dict) else None), "progress": fal_progress(st),
                 "recs": recs, "not_wired": [{"name": n, "why": w} for n, w in FAL_NOT_WIRED], "err": err}
