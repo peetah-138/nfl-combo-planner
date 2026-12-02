@@ -20,3 +20,20 @@ works with `ap_freeze("clv", True)`. Every veto is logged in plain English (no b
 Not an `AP_REG` record (nothing to step or undo; turning it off or freezing it is the undo).
 
 Test: `tests/suite/t_clv_veto.py`.
+
+## Review fixes (PR #847)
+
+- **No stuck veto.** `CLV_VETO["fresh_days"]` = 21: a window whose newest settled bet is older than 21 days is not vetoed, so it
+  trades again, re-samples and earns a new verdict. The 42-day span check is now per window (that window's own oldest bet), not the
+  first full-auto bet overall.
+- **No leak into step 8.** `timing_skips` has a `src` column (`'timing'` default, guarded `_add_column`); the CLV veto writes
+  `src='clv'`. Step 8's evidence (`_timing_load`) and the skip-share alert read only `timing` (or null) rows. `timing_skip_ids`
+  still reads both, so a vetoed bet stays blocked for the day. The insert now names its columns.
+- **Fail closed everywhere.** The whole body of `fa_clv_veto` is in one try: any error returns the ids unchanged with a log line.
+  Drops are decided first, then written in ONE transaction (`timing_skip_record_many`, all or none), and only then is the reduced list
+  returned and the own sizes dropped.
+- **Slot skips.** Bets the CLV veto removes are also taken out of the `skipped` list passed to `fa_slot_skips`.
+- **Nits.** Unfreezing `clv` says "The CLV veto can skip bets again."; the once-per-window autopilot-log note resets each panel day
+  (`CLV_RUN["day"]`).
+- Tests (`t_clv_veto.py`, clock pinned like `t_review`): stale window, aging out, recovery, per-window span, hourly cache and
+  noted reset, exception in the loop, failed and partial writes, no leak into step 8 or the skip share.

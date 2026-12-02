@@ -25620,6 +25620,13 @@ def _full_auto_pass(paused=False, may_trade=True, now=None, log=print):
     sw = timing_skip_windows(st)
     if sw and skipped:                                    # a bet in a skipped window is not an open-slot skip (it was never going to be bought)
         skipped = [c for c in skipped if timing_bucket(c.get("kick"), now, bool(c.get("live")))[0] not in sw]
+    if skipped:                                           # nor is a bet the CLV veto just removed
+        try:
+            cv = clv_veto_windows(st, now)
+            if cv:
+                skipped = [c for c in skipped if timing_bucket(c.get("kick"), now, bool(c.get("live")))[0] not in cv]
+        except Exception:
+            pass
     if not ids:
         return None
     book = {c["id"]: own.get(c["id"], float(c.get("stake") or 0)) for c in items if c["id"] in ids}
@@ -26021,6 +26028,10 @@ def _tskip_table():
     store_x("create table if not exists timing_skips(key text primary key, ts real, day text, bucket text, kind text, stake real, "
             "pays real, tickers text, outcome text, pnl real)")
     store_x("create index if not exists timing_skips_t on timing_skips(ts)")
+    db = STORE.get("db")
+    if db and STORE.get("tskip_src") != id(db):
+        if _add_column("timing_skips", "src", "text default 'timing'") is not None:   # who skipped it: 'timing' (step 8) or 'clv' (CLV veto)
+            STORE["tskip_src"] = id(db)
 
 
 def timing_skip_ids(day):
@@ -26032,20 +26043,47 @@ def timing_skip_ids(day):
     return {r["key"].split("|", 1)[1] for r in store_rows_strict("select key from timing_skips where day=?", (day,))}
 
 
-def timing_skip_record(c, b, stake, day, now):
-    """Remember a skipped bet: it is never bought later that day, and its result is worked out as if it had been held to the end
-    (paper only, buys nothing) so a skipped window can earn its way back through the shared gate. RAISES when it can't be saved."""
-    if not STORE.get("db"):
-        raise RuntimeError("no database")
-    _tskip_table()
+def _tskip_row(c, b, stake, day, now, src="timing"):
     try:
         pays = _fa_slot_pays(c, stake)
     except Exception:
         pays = None
     tks = [l.get("ticker") for l in c.get("legs") or [] if l.get("ticker")]
-    store_x_strict("insert or ignore into timing_skips values(?,?,?,?,?,?,?,?,?,?)",
-                   (f"{day}|{c['id']}", now, day, b, c.get("kind"), round(float(stake), 2),
-                    round(pays, 4) if pays and tks else None, json.dumps(tks) if pays and tks else None, None, None))
+    return (f"{day}|{c['id']}", now, day, b, c.get("kind"), round(float(stake), 2),
+            round(pays, 4) if pays and tks else None, json.dumps(tks) if pays and tks else None, None, None, src)
+
+
+_TSKIP_INS = ("insert or ignore into timing_skips(key,ts,day,bucket,kind,stake,pays,tickers,outcome,pnl,src) "
+              "values(?,?,?,?,?,?,?,?,?,?,?)")
+
+
+def timing_skip_record_many(rows):
+    """Write several skipped bets in ONE transaction: all of them or none. RAISES when it can't (nothing is left half written)."""
+    if not STORE.get("db"):
+        raise RuntimeError("no database")
+    _tskip_table()
+    db = STORE["db"]
+    with _SLOCK:
+        db.execute("begin")
+        try:
+            for r in rows:
+                db.execute(_TSKIP_INS, r)
+            db.execute("commit")
+        except Exception:
+            try:
+                db.execute("rollback")
+            except Exception:
+                pass
+            raise
+
+
+def timing_skip_record(c, b, stake, day, now, src="timing"):
+    """Remember a skipped bet: it is never bought later that day, and its result is worked out as if it had been held to the end
+    (paper only, buys nothing) so a skipped window can earn its way back through the shared gate. RAISES when it can't be saved."""
+    if not STORE.get("db"):
+        raise RuntimeError("no database")
+    _tskip_table()
+    store_x_strict(_TSKIP_INS, _tskip_row(c, b, stake, day, now, src))
 
 
 def timing_skip_settle(now, limit=100):
@@ -26111,8 +26149,8 @@ def fa_timing_skip(st, items, ids, own, now, log=print, day=None):
 # or thin data means no veto (today's behaviour). ON by default (state key clv_veto; only an explicit False turns it off); Freeze
 # ("clv") and the switch both mean "no veto". "live" is never vetoed. Skipped bets are written down like timing skips, so a veto is
 # not a delay: the bet is not bought later that day.
-CLV_VETO = {"min_n": 40, "min_days": 42, "days": 120, "max_vetoed": 2, "every": 3600, "bad_rows": 3, "bad_share": 0.05}
-CLV_RUN = {"at": 0.0, "key": None, "val": set(), "noted": set()}
+CLV_VETO = {"min_n": 40, "min_days": 42, "days": 120, "max_vetoed": 2, "every": 3600, "bad_rows": 3, "bad_share": 0.05, "fresh_days": 21}
+CLV_RUN = {"at": 0.0, "key": None, "val": set(), "noted": set(), "day": None}
 
 
 def clv_veto_on(st):
@@ -26128,10 +26166,6 @@ def clv_veto_on(st):
 def _clv_rows(now):
     """{bucket: [(when, clv_buy, net dollars after fees, stake)]} from full auto's real settled bets. RAISES when unreadable."""
     _timing_table()
-    first = store_rows_strict("select min(ts) t from timing_log where mode='real' and auto=1")
-    t0 = first[0]["t"] if first else None
-    if not t0 or (now - float(t0)) / 86400 < CLV_VETO["min_days"]:
-        return {}
     rows = store_rows_strict("select ts, bucket, stake, clv_buy, pl, pl_real from timing_log where mode='real' and auto=1 "
                              "and result in ('won','lost') and clv_buy is not null and ts >= ?", (now - CLV_VETO["days"] * 86400,))
     by, bad = defaultdict(list), 0
@@ -26150,7 +26184,15 @@ def _clv_rows(now):
         by[b].append((ts, c, net, stake))
     if bad > max(CLV_VETO["bad_rows"], len(rows) * CLV_VETO["bad_share"]):
         raise ValueError(f"too many unreadable CLV rows ({bad} of {len(rows)})")
-    return {b: sorted(v) for b, v in by.items()}
+    out = {}
+    for b, v in by.items():
+        v = sorted(v)
+        if (now - v[0][0]) / 86400 < CLV_VETO["min_days"]:      # this window's own data must span the minimum days
+            continue
+        if (now - v[-1][0]) / 86400 > CLV_VETO["fresh_days"]:   # no new bets there lately: stale, so it trades again and re-samples
+            continue
+        out[b] = v
+    return out
 
 
 def clv_veto_windows(st, now=None):
@@ -26184,29 +26226,32 @@ def clv_veto_windows(st, now=None):
 
 def fa_clv_veto(st, items, ids, own, now, log=print, day=None):
     """Drop chosen bets in a window the closing line has been beating. Remove-only; a dropped bet is written down for the panel day
-    so it is not bought later. Fails closed: no evidence, or any trouble reading it, leaves `ids` exactly as given."""
+    so it is not bought later. Fails closed: no evidence, or ANY trouble (reading, deciding or writing), leaves `ids` exactly as
+    given. The drops are decided first and written in one transaction, so a failed write leaves nothing half done."""
     try:
         skip = clv_veto_windows(st, now)
-    except Exception:
-        return ids
-    if not skip:
-        return ids
-    day = day or _panel_day(now)
-    byid = {c["id"]: c for c in items}
-    keep, dropped = [], []
-    for i in ids:
-        c = byid.get(i) or {}
-        b, _ = timing_bucket(c.get("kick"), now, bool(c.get("live")))
-        if b not in skip:
-            keep.append(i)
-            continue
-        stake = float(own.get(i) or c.get("stake") or 0)
-        try:
-            timing_skip_record(c, b, stake, day, now)
-        except Exception as e:                            # can't write it down: leave it exactly as it was (no veto, today's behaviour)
-            log("full auto CLV veto: no veto this pass:", type(e).__name__)
+        if not skip:
             return ids
-        dropped.append((i, b))
+        day = day or _panel_day(now)
+        if CLV_RUN.get("day") != day:
+            CLV_RUN.update(day=day, noted=set())              # the autopilot-log line is once per window per panel day
+        byid = {c["id"]: c for c in items}
+        keep, dropped, rows = [], [], []
+        for i in ids:
+            c = byid.get(i) or {}
+            b, _ = timing_bucket(c.get("kick"), now, bool(c.get("live")))
+            if b not in skip:
+                keep.append(i)
+                continue
+            stake = float(own.get(i) or c.get("stake") or 0)
+            rows.append(_tskip_row(dict(c, id=i), b, stake, day, now, "clv"))
+            dropped.append((i, b))
+        if not dropped:
+            return ids
+        timing_skip_record_many(rows)                         # all or none; a failure lands in the except below (no veto)
+    except Exception as e:
+        log("full auto CLV veto: no veto this pass:", type(e).__name__)
+        return ids
     for i, b in dropped:
         own.pop(i, None)
         log(f"full auto skipped a buy {FAL_TIMING_WINDOWS[b]}: the closing price has beaten full auto's buys in that window, and "
@@ -26239,7 +26284,7 @@ def timing_skip_share(now):
         _tskip_table()
         _timing_table()
         since = now - FAL_TIMING["share_days"] * 86400
-        sk = int(store_rows_strict("select count(*) c from timing_skips where ts >= ?", (since,))[0]["c"] or 0)
+        sk = int(store_rows_strict("select count(*) c from timing_skips where ts >= ? and coalesce(src,'timing')='timing'", (since,))[0]["c"] or 0)
         bt = int(store_rows_strict("select count(*) c from timing_log where mode='real' and auto=1 and ts >= ?", (since,))[0]["c"] or 0)
         tot = sk + bt
         share = sk / tot if tot else 0.0
@@ -26458,7 +26503,7 @@ def _timing_load(now):
         _row(r, r["pl_real"] if r["pl_real"] is not None else r["pl"])
     _tskip_table()                                           # paper rows: bets a skipped window turned away, held to the end (nothing was bought)
     for r in store_rows_strict("select ts, bucket, stake, pnl from timing_skips where outcome in ('won','lost') and pnl is not null "
-                               "and ts >= ?", (now - FAL_TIMING["days"] * 86400,)):
+                               "and coalesce(src,'timing')='timing' and ts >= ?", (now - FAL_TIMING["days"] * 86400,)):
         _row(r, r["pnl"])
     TIMING_BAD.update(n=bad[0], seen=bad[1], at=now)
     if bad[0]:
@@ -27561,6 +27606,8 @@ def ap_freeze(key, on):
         console_note("autopilot: " + repr(err))          # the detail stays in the server log, not on the card
         return False, "Couldn't save that just now. Please try again."
     name = "The CLV veto" if key == "clv" else FAL_NAMES.get(key) or ap_knob_name(key) or _fal_name(key)
+    if key == "clv" and not on:
+        return True, "The CLV veto can skip bets again."
     return True, f"{name} is {'paused: autopilot leaves it alone' if on else 'resumed: autopilot can change it again'}."
 
 

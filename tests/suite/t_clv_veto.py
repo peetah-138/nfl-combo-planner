@@ -3,10 +3,22 @@
 # lost to the closing line (older 70% AND newest 30%) and lost net dollars after fees, on the shared evidence bar (42 days, 40 bets,
 # 70/30, bootstrap). It only removes chosen bets (never adds, never changes a stake), "live" is never vetoed, unreadable or thin data
 # means no veto, the switch and Freeze turn it off, and the plain-English log carries no balance figures. Kalshi is fake.
-# CHECK_PORT_BASE for ad-hoc runs: 59500
-import os, time, tempfile, importlib.util, datetime as dt
+# CHECK_PORT_BASE for ad-hoc runs: 59700
+import os, time, tempfile, importlib.util, datetime as dt, types as _types
+_real_time = time.time                                      # pin the clock to noon Pacific 2026-11-24 (time still moves), like t_review
+_OFF = dt.datetime(2026, 11, 24, 20, 0, tzinfo=dt.timezone.utc).timestamp() - _real_time()
+time.time = lambda: _real_time() + _OFF
+
+
+class _FDT(dt.datetime):
+    @classmethod
+    def now(cls, tz=None):
+        return dt.datetime.fromtimestamp(time.time(), tz)
+
+
 os.environ["COMBOWATCH_HOME"] = os.path.abspath("wahome")
 spec = importlib.util.spec_from_file_location("E", "wahome/engine.py"); E = importlib.util.module_from_spec(spec); spec.loader.exec_module(E)
+E.dt = _types.SimpleNamespace(**{k: getattr(dt, k) for k in dir(dt) if not k.startswith("__")}); E.dt.datetime = _FDT
 E.store_open(os.path.join(tempfile.mkdtemp(), "h.db")); E.HERE = tempfile.mkdtemp()
 ok = lambda n, c, *x: print(("PASS " if c else "FAIL ") + n + ("" if c or not x else "  " + repr(x[0])))
 NOW = time.time()
@@ -116,14 +128,90 @@ ok("full auto off: no veto", E.fa_clv_veto(E.fa_state(), items, list(ids0), {}, 
 
 # 5. writing the skip failed: leave ids untouched (today's behaviour)
 fresh()
-real_rec = E.timing_skip_record
 def bad(*a, **k):
     raise RuntimeError("no write")
-E.timing_skip_record = bad
-ok("can't record a skip: nothing vetoed", E.fa_clv_veto(E.fa_state(), items, list(ids0), {}, NOW, note, "d6") == ids0)
-E.timing_skip_record = real_rec
+real_many = E.timing_skip_record_many
+E.timing_skip_record_many = bad
+own6 = {"x1": 3.0}
+ok("failed write: ids and own sizes untouched", E.fa_clv_veto(E.fa_state(), items, list(ids0), own6, NOW, note, "d6") == ids0 and own6 == {"x1": 3.0})
+E.timing_skip_record_many = real_many
+
+# 5b. ANY exception in the decision loop fails closed (no veto)
+fresh()
+real_tb = E.timing_bucket
+E.timing_bucket = bad
+ok("exception in the loop: ids unchanged", E.fa_clv_veto(E.fa_state(), items, list(ids0), {}, NOW, note, "d7") == ids0)
+E.timing_bucket = real_tb
+ok("a bet with a junk own size: no veto, no crash", E.fa_clv_veto(E.fa_state(), items, list(ids0), {"x1": "junk"}, NOW, note, "d7") == ids0)
+ok("a bet id nobody knows does not crash", isinstance(E.fa_clv_veto(E.fa_state(), items, ["zz", "x2"], {}, NOW, note, "d7"), list))
+# partial write: the 2nd row fails -> the whole transaction rolls back, nothing is written
+E.store_x("delete from timing_skips", ())
+rows2 = [E._tskip_row(items[0], "lt1h", 5.0, "d8", NOW, "clv"), E._tskip_row(items[2], "lt1h", 5.0, "d8", NOW, "clv")[:5]]
+try:
+    E.timing_skip_record_many(rows2)
+    raised = False
+except Exception:
+    raised = True
+ok("a partial write raises and leaves no row", raised and E.timing_skip_ids("d8") == set(), E.timing_skip_ids("d8"))
+E.timing_skip_record_many(rows2[:1])
+ok("the table still works after a rollback", E.timing_skip_ids("d8") == {"x1"})
+
+# 5c. stale evidence: no new bets in the window for 21+ days -> not vetoed (it trades again and re-samples)
+fill(-2.0, -0.10); fresh()
+ok("fresh data is vetoed", E.clv_veto_windows(E.fa_state(), NOW) == {"lt1h"})
+fresh()
+ok("no new rows for 22 days: no longer vetoed", E.clv_veto_windows(E.fa_state(), NOW + 22 * DAY) == set())
+# aging out: rows older than 120 days leave the window
+fill(-2.0, -0.10, span=50); fresh()
+E.store_x("update timing_log set ts = ts - ?", (100 * DAY,))
+ok("evidence aged past 120 days is gone: no veto", E.clv_veto_windows(E.fa_state(), NOW) == set())
+# recovery: newest sample beats the close again
+fill(-2.0, -0.10); fresh()
+E.store_x("update timing_log set clv_buy=0.1, pl_real=2.0 where bucket='lt1h' and ts > ?", (NOW - 30 * DAY,))
+ok("recovery: newest sample good again, no veto", E.clv_veto_windows(E.fa_state(), NOW) == set())
+# per-bucket 42-day span (not the global first bet)
+fill(-2.0, -0.10); fresh()
+E.store_x("delete from timing_log where bucket='lt1h' and ts < ?", (NOW - 30 * DAY,))
+E.store_x("insert into timing_log(key,ts,upd,mode,day,auto,league,kind,live,bucket,stake,clv_buy,result,pl_real) values ('old1',?,?,'real','d',1,'NBA','single',0,'1-6h',5,0.0,'won',1)", (NOW - 49 * DAY, NOW))
+ok("a window whose own data spans under 42 days: no veto, even if another window is older", E.clv_veto_windows(E.fa_state(), NOW) == set())
+
+# 5d. the hourly cache: serves a stale set inside the hour, refreshes after it; "noted" resets with the panel day
+fill(-2.0, -0.10); fresh()
+ok("(setup) vetoed", E.clv_veto_windows(E.fa_state(), NOW) == {"lt1h"})
+E.store_x("delete from timing_log", ())
+ok("inside the hour the cached set is served", E.clv_veto_windows(E.fa_state(), NOW + 1800) == {"lt1h"})
+ok("after the hour it is recomputed (no data: no veto)", E.clv_veto_windows(E.fa_state(), NOW + 3700) == set())
+fill(-2.0, -0.10); fresh()
+nlog = lambda: sum(1 for e in (E.fa_state().get("lessons") or {}).get("log", []) if e.get("kind") == "clv")
+E.fa_clv_veto(E.fa_state(), items, list(ids0), {}, NOW, note, "dA")
+ok("the autopilot-log line is written once per window per day", nlog() == 1)
+E.fa_clv_veto(E.fa_state(), items, list(ids0), {}, NOW + 60, note, "dA")
+ok("a second pass the same day adds no second line", nlog() == 1)
+E.fa_clv_veto(E.fa_state(), items, list(ids0), {}, NOW + 120, note, "dB")
+ok("a new panel day notes it again", nlog() == 2)
+
+# 5e. a CLV veto leaks into neither step 8's evidence nor the skip share, but still blocks the bet for the day
+fill(-2.0, -0.10); fresh()
+E.store_x("delete from timing_skips", ())
+share0 = E.timing_skip_share(NOW)
+ev0, _ = E._timing_load(NOW)
+E.fa_clv_veto(E.fa_state(), items, list(ids0), {}, NOW, note, "dC")
+for r in E.store_rows("select key from timing_skips"):
+    E.store_x("update timing_skips set outcome='lost', pnl=-5.0 where key=?", (r["key"],))
+ok("the veto rows are tagged clv", {r["src"] for r in E.store_rows("select src from timing_skips")} == {"clv"})
+ok("vetoed bets stay blocked for the day", {"x1", "x3"} <= E.timing_skip_ids("dC"))
+ok("skip share unchanged by a CLV veto", E.timing_skip_share(NOW) == share0, (share0, E.timing_skip_share(NOW)))
+ev1, _ = E._timing_load(NOW)
+ok("step 8's evidence unchanged by a CLV veto", ev1 == ev0)
+E.timing_skip_record(items[0], "lt1h", 5.0, "dD", NOW)
+ok("a step 8 skip is tagged timing", E.store_rows("select src from timing_skips where key='dD|x1'")[0]["src"] == "timing")
+
+# 5f. freeze text
+E.ap_freeze("clv", True)
+ok("unfreeze text reads like the veto", E.ap_freeze("clv", False)[1] == "The CLV veto can skip bets again.")
 
 # 6. wired into the buy path right after the timing skip, with the Pacific clock
 src = open("wahome/engine.py").read()
 ok("hooked after fa_timing_skip", src.index("fa_clv_veto(st, items, ids, own, now, log, day)") > src.index("ids = fa_timing_skip(st, items, ids"))
-ok("pacific clock available", isinstance(dt.datetime.now(E.PACIFIC), dt.datetime))
+ok("the veto is also filtered out of the slot skips", "cv = clv_veto_windows(st, now)" in src)
+ok("the pinned clock gives the Pacific panel day", E._panel_day() == (E.dt.datetime.now(E.PACIFIC) - dt.timedelta(hours=4)).date().isoformat())
