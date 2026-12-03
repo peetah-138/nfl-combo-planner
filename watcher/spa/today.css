@@ -1,0 +1,26 @@
+/* The Today strip (Live) and Day by day (Results). Tokens only. Only transform and opacity ever move (the page's own JS does the
+   entrances through Motion.claim, gated by Motion.ok()); the rules below add a press shrink, which the reduced-motion block removes. */
+.tdy{display:block;width:100%;text-align:left;font:inherit;color:inherit;background:var(--panel);border:1px solid var(--line);border-radius:var(--r);padding:var(--s3) var(--s4);margin:0 0 var(--s3);cursor:pointer;min-height:var(--hit);transition:transform var(--dur-1) var(--ease)}
+.tdy:active{transform:scale(.985)}
+.tdy span{display:block}.tdh{display:flex!important;align-items:baseline;gap:var(--s2)}
+.tdl{font-size:var(--t-xs);font-weight:800;letter-spacing:.06em;text-transform:uppercase;color:var(--mute)}
+.tdp{font-size:var(--t-xl);font-weight:800;letter-spacing:-.02em;font-variant-numeric:tabular-nums}.tdp.tdq{font-size:var(--t-md);font-weight:600;color:var(--sub);letter-spacing:0}
+.tdg{margin-left:auto;color:var(--mute);font-size:var(--t-lg)}
+.tds{display:flex!important;flex-wrap:wrap;gap:2px var(--s4);margin-top:var(--s1);font-size:var(--t-sm);color:var(--sub)}.tds span{display:inline!important}.tds b{color:var(--ink)}.tds small{color:var(--mute)}
+.tdsp b{color:var(--ink)}.tdfa{margin-top:2px;font-size:var(--t-sm);color:var(--mute)}
+.tdbar{display:block!important;height:4px;border-radius:2px;background:var(--panel2);margin-top:5px;overflow:hidden}.tdbar i{display:block;height:100%;background:var(--acc);transform-origin:left}
+.tdbar2{display:flex;align-items:center;justify-content:space-between;gap:var(--s3);margin:0 0 var(--s3)}.tdt{font-size:var(--t-sm);font-weight:700;color:var(--sub)}
+.tdsw{display:flex;gap:2px;background:var(--panel2);border-radius:var(--r-sm);padding:2px}.tdsw button{border:0;background:none;color:var(--mute);font:inherit;font-size:var(--t-sm);font-weight:700;min-height:var(--hit);padding:0 var(--s4);border-radius:var(--r-sm)}
+.tdsw button.on{background:var(--panel);color:var(--ink);box-shadow:var(--elev-1)}
+.tdday{padding:var(--s3) var(--s3) var(--s4);margin-bottom:var(--s4)}
+.tdnav{display:flex;align-items:center;gap:var(--s2)}.tdnav h3{flex:1;margin:0;text-align:center;font-size:var(--t-lg)}
+.tda{flex:none;width:var(--hit);height:var(--hit);border:1px solid var(--line);background:var(--panel2);color:var(--ink);border-radius:var(--r-sm);font-size:var(--t-xl);line-height:1;transition:transform var(--dur-1) var(--ease)}
+.tda:active:not(:disabled){transform:scale(.94)}.tda:disabled{opacity:.3}
+.tdstrip{display:flex;gap:6px;overflow-x:auto;scroll-snap-type:x proximity;-webkit-overflow-scrolling:touch;padding:var(--s3) 2px var(--s2);margin:0 -2px;scrollbar-width:none}.tdstrip::-webkit-scrollbar{display:none}
+.tdc{flex:none;scroll-snap-align:center;min-width:56px;min-height:64px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;padding:4px 8px;border:1px solid var(--line);background:var(--panel2);color:var(--sub);border-radius:var(--r-sm);font:inherit}
+.tdc i{font-style:normal;font-size:var(--t-xs);text-transform:uppercase;letter-spacing:.05em}.tdc b{font-size:var(--t-lg);color:var(--ink)}.tdc small{font-size:var(--t-xs);font-weight:700;font-variant-numeric:tabular-nums;min-height:1em}
+.tdc.on{border-color:var(--acc);background:var(--accbg)}.tdc.now i{color:var(--acc)}
+.tdnet{display:flex;flex-direction:column;gap:2px;margin:var(--s2) 0 var(--s3)}.tdnet b{font-size:var(--t-2xl);font-weight:800;letter-spacing:-.02em;font-variant-numeric:tabular-nums}.tdnet span{font-size:var(--t-sm);color:var(--sub)}
+.tdnote,.tdwk{font-size:var(--t-sm);margin-top:var(--s2)}.tdwk{padding-top:var(--s3);border-top:1px solid var(--line)}
+.tdempty{padding:var(--s5) var(--s3)}
+@media (prefers-reduced-motion:reduce){.tdy,.tda{transition:none}.tdy:active,.tda:active:not(:disabled){transform:none}}
