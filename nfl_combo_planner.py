@@ -27691,6 +27691,74 @@ def fa_lessons_set(on):
                   if on else "Autopilot is OFF. Full auto uses its starting numbers, as before.")
 
 
+# The learning safety switches (the file-edit kill switches, now taps). Each is one flag in the saved full-auto file where ONLY an explicit
+# False turns the check off; missing, unreadable or anything else means ON (the evidence-gated default). A tap writes an explicit bool
+# and one plain line in the autopilot log. They never touch the bankroll, daily cap, loss limit, open-bet number or Pause.
+AP_SWITCHES = {
+    "chal_confirm": {"name": "Paper double-check",
+                     "text": "A step the evidence passed is only taken when the saved paper run also backed it.",
+                     "off": "Autopilot steps now go by the evidence alone, without the paper double-check.",
+                     "on": "Autopilot steps need the paper double-check again."},
+    "sbwin": {"name": "Win-chance bar for hold bets",
+              "text": "Autopilot may raise the win chance a Smart Buy hold bet needs, and leaves out bets under it.",
+              "off": "Autopilot no longer raises the win-chance bar for hold bets; the starting rule applies.",
+              "on": "Autopilot may raise the win-chance bar for hold bets again, when the evidence backs it."},
+    "clv_veto": {"name": "Closing-price veto",
+                 "text": "Skips a buy window where full auto's settled bets keep losing to the closing price.",
+                 "off": "The closing-price veto is off; it will not skip any buy windows.",
+                 "on": "The closing-price veto is on again; it may skip buy windows that keep losing to the closing price."},
+}
+
+
+def ap_switch_states(st=None):
+    """[{key, name, text, on}] for the card, in a fixed order. Never raises; any doubt reads as on (the default)."""
+    try:
+        st = st if isinstance(st, dict) else fa_state()
+        return [{"key": k, "name": v["name"], "text": v["text"], "on": st.get(k) is not False} for k, v in AP_SWITCHES.items()]
+    except Exception:
+        return [{"key": k, "name": v["name"], "text": v["text"], "on": True} for k, v in AP_SWITCHES.items()]
+
+
+def ap_switch_set(key, on, now=None):
+    """Turn one learning safety switch off or on. (ok, message). Validates the key (a fixed list) and that `on` is a real bool; fails
+    closed (nothing written) on anything else. Logs one plain-English line in the autopilot log when the value really changes."""
+    if not isinstance(key, str) or key not in AP_SWITCHES or not isinstance(on, bool):
+        return False, "That isn't one of the learning switches."
+    now = now or time.time()
+    spec = AP_SWITCHES[key]
+    txt = f"You turned {'on' if on else 'off'} the {spec['name']}. " + (spec["on"] if on else spec["off"])
+
+    def go(s):
+        changed = (s.get(key) is not False) != on
+        s[key] = on
+        if changed:
+            L = s.get("lessons")
+            if not isinstance(L, dict):
+                L = s["lessons"] = {}
+            if not isinstance(L.get("log"), list):
+                L["log"] = []
+            L["log"].append({"at": round(now), "kind": "switch", "key": key, "text": txt})
+            del L["log"][:-FAL["log"]]
+    try:
+        _fa_update(go)
+    except Exception as err:
+        console_note("autopilot: " + repr(err))          # the detail stays in the server log, not on the card
+        return False, "Couldn't save that just now. Please try again."
+    return True, txt
+
+
+def chal_confirm_set(on):
+    return ap_switch_set("chal_confirm", on)
+
+
+def sbwin_set(on):
+    return ap_switch_set("sbwin", on)
+
+
+def clv_veto_set(on):
+    return ap_switch_set("clv_veto", on)
+
+
 def ap_undo(now=None):
     """Undo last change: put the setting the autopilot last moved (a step or an automatic revert) back to its previous value
     and hold THAT setting for two weeks. Works with Autopilot off. Only while the setting is still where the autopilot left
@@ -28895,6 +28963,7 @@ def fal_view(st):
                 pass                                         # a malformed hold is no hold
         return {"switch": st.get("fa_lessons") is not False, "active": fal_on(st), "learned": learned, "log": log,
                 "log_notes": notes, "week": week, "learned_week": fal_learned_week(L, kst, time.time()), "week_quiet": bool(week) and week.startswith("This week I made no changes"), "undo": undo, "frozen": frozen, "holds": holds, "cautious": ap_brake_cautious(st), "drift": ap_drift_view(st), "scorecard": ap_scorecard(st),
+                "switches": ap_switch_states(st),
                 "timing": (L.get("timing") if isinstance(L.get("timing"), dict) else None), "chal": ap_chal_view(),
                 "clv": (L.get("clv") if isinstance(L.get("clv"), dict) else None), "progress": fal_progress(st),
                 "recs": recs, "not_wired": [{"name": n, "why": w} for n, w in FAL_NOT_WIRED], "err": err}
