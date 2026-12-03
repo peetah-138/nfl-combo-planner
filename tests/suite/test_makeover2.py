@@ -152,7 +152,7 @@ with sync_playwright() as pw:
         a1 = pg.evaluate("(document.querySelector('.bigwin .amt')||{}).textContent"); time.sleep(1.4)
         bw = pg.evaluate(f"({{on:!!document.querySelector('.bigwin'),amt:(document.querySelector('.bigwin .amt')||{{}}).textContent,haps:__haps.slice({n0}).filter(k=>k==='success').length}})")
         print(tag, "big win:", bw, "mid-roll:", a1)
-        if not bw["on"] or bw["amt"] != "$41" or a1 == "$41" or bw["haps"] < 2: bad(f"{tag}: the big hit didn't roll up with a double haptic: {bw} {a1}")
+        if not bw["on"] or bw["amt"] != "$41" or a1 != "$41" or bw["haps"] < 2: bad(f"{tag}: the big hit must show its final dollars from the first frame (no count-up) with a double haptic: {bw} {a1}")
         pg.locator(".bigwin").click(); time.sleep(.6)
         if pg.evaluate("!!document.querySelector('.bigwin')"): bad(f"{tag}: the big hit didn't close on tap")
         pg.evaluate("p=>{const d=JSON.parse(JSON.stringify(p));const c=d.combos.find(x=>x.t==='KXMVE-1');c.group='won';liveMoments(p,d);}", prev); time.sleep(.3)

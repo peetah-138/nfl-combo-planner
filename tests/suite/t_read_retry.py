@@ -30,6 +30,7 @@ calls = {"n": 0}
 def install(errors):
     """Each read call pops the next scripted error (None = success)."""
     script = list(errors); calls["n"] = 0; sleeps.clear()
+    E.acct_cooldown_clear()          # a 429 in an earlier case starts the shared Kalshi cooldown; each case starts fresh
     def step():
         calls["n"] += 1
         e = script.pop(0) if script else None

@@ -51,7 +51,22 @@ const Motion=(()=>{
   el.classList.remove('mpop');void el.offsetWidth;el.classList.add('mpop');
   el.addEventListener('animationend',function f(ev){if(ev.target!==el)return;el.removeEventListener('animationend',f);clear();});
   tm=setTimeout(clear,D.d2+200);return true;}
- return {D,EASE,ok,reduced,hidden,flip,count,pop,countAt,off};
+ /* ONE price-change flash for the whole app. tick(el,'up'|'down',{soft,live,stale}) restarts a short flash on a figure that really changed (a gain
+    a little brighter and lifted, a drop duller and shorter); soft:true is the see-through wash used on a live price. It only paints a class
+    (colour, transform, opacity), never touches the text (the DOM already holds the true value), never runs for data-still, with motion off,
+    in a hidden tab or (live) on a stale feed. */
+ function tick(el,dir,o){o=o||{};if(!el||(dir!=='up'&&dir!=='down')||!ok(o))return false;try{if(el.dataset&&el.dataset.still)return false;}catch(e){}
+  const all=['fl-up','fl-down','mlf','mlf-up','mlf-dn'],soft=!!o.soft;
+  try{el.classList.remove.apply(el.classList,all);void el.offsetWidth;
+   (soft?['mlf',dir==='up'?'mlf-up':'mlf-dn']:[dir==='up'?'fl-up':'fl-down']).forEach(c=>el.classList.add(c));
+   clearTimeout(el.__mtk);el.__mtk=setTimeout(()=>{try{el.classList.remove.apply(el.classList,all);}catch(e){}},soft?1000:D.countMax+100);}catch(e){return false;}
+  return true;}
+ /* One owner per entrance: before a script (or the stagger) animates an element's entrance it claims it. A claim by someone else holds for
+    ~1.8 s (data-mown), so the second system skips the element instead of animating it twice. */
+ function claim(el,who,ms){if(!el||!who)return false;try{const cur=el.dataset&&el.dataset.mown;if(cur&&cur!==who)return false;el.dataset.mown=who;
+  clearTimeout(el.__mo);el.__mo=setTimeout(()=>{try{if(el.dataset.mown===who)delete el.dataset.mown;}catch(e){}},ms||1800);return true;}catch(e){return false;}}
+ const isMoney=t=>String(t==null?'':t).indexOf('$')>=0;
+ return {D,EASE,ok,reduced,hidden,flip,count,pop,countAt,off,tick,claim,isMoney};
 })();
 /* Browser refresh pacing (our own server only; a hidden tab never polls). */
 const TICK_GATE_MS=1500,POLL_EVERY_MS=5000,POLL_SSE_SKIP_MS=30000,POLL_NOSSE_SKIP_MS=4000,FG_RELOAD_MIN_MS=5000,GAME_TICK_GATE_MS=3000,GAME_POLL_EVERY_MS=2000,GAME_POLL_SKIP_MS=3500,GAME_STALE_S=20;
@@ -294,7 +309,7 @@ const rndm=x=>Math.sign(x)*Math.round(Math.abs(x));   // rounds on magnitude, so
 function fmtNum(v,f){return f==='pct'?pct(v):f==='int'?String(Math.round(v)):f==='cint'?Math.round(v).toLocaleString('en-US'):f==='cent'?Math.round(v*100)+'¢':f==='chg'?(r=>(r>0?'+':r<0?'−':'')+Math.abs(r)+'%')(rndm(v*100)):f==='chgd'?(r=>(r>0?'+':r<0?'−':'')+'$'+(Math.abs(r)/100).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2}))(rndm(v*100)):f==='absm'?money(Math.abs(v)):f==='sm'?smoney(v):f==='spct'?(v>=0?'+':'−')+Math.abs(Math.round(v*100))+'%':money(v);}
 function stagger(){if(!S.entered||document.querySelector('#main .skel,#main .hsk'))return;S.entered=false;if(matchMedia('(prefers-reduced-motion: reduce)').matches)return;
  const mn=$('#main');if(mn){mn.classList.add('arrived');clearTimeout(S.arrT);S.arrT=setTimeout(()=>mn.classList.remove('arrived'),1600);}
- document.querySelectorAll('.cgrid,.games,.tbl,.board,.panel-items,.antbl,.hist,.set>div:last-child,.doit,.hs,.plist').forEach(box=>{box.classList.add('stag');[...box.children].slice(0,24).forEach((c,i)=>c.style.setProperty('--i',i));setTimeout(()=>box.classList.remove('stag'),1600);});
+ document.querySelectorAll('.cgrid,.games,.tbl,.board,.panel-items,.antbl,.hist,.set>div:last-child,.doit,.hs,.plist').forEach(box=>{box.classList.add('stag');[...box.children].slice(0,24).forEach((c,i)=>{Motion.claim(c,'stag',1700);c.style.setProperty('--i',i);});setTimeout(()=>box.classList.remove('stag'),1600);});
  const kp=document.querySelector('.kpis');if(kp){kp.classList.add('stag');[...kp.children].forEach((c,i)=>c.style.setProperty('--i',i));setTimeout(()=>kp.classList.remove('stag'),900);}
  document.querySelectorAll('.chart rect').forEach((r,i)=>r.style.setProperty('--i',i));}
 function segInd(){document.querySelectorAll('.seg,.ant').forEach((sg,k)=>{const on=sg.querySelector('button.on');let ind=sg.querySelector(':scope>.segind');
@@ -320,9 +335,12 @@ function rollNums(root){const reduce=matchMedia('(prefers-reduced-motion: reduce
  root.querySelectorAll('[data-bar]').forEach(el=>{const k=el.dataset.bar,w=el.style.width,old=S.bars[k];S.bars[k]=w;
   if(old==null||old===w||reduce)return;el.style.transition='none';el.style.width=old;void el.offsetWidth;el.style.transition='';el.style.width=w;});
  root.querySelectorAll('[data-num]').forEach(el=>{const k=el.dataset.num,v=parseFloat(el.dataset.v),f=el.dataset.f,pre=el.dataset.pre||'';if(isNaN(v))return;const old=S.nums[k];S.nums[k]=v;
-  if(old==null||Math.abs(old-v)<(f==='pct'||f==='spct'||f==='chg'?.0005:.005)||reduce||el.dataset.still)return;el.classList.remove('fl-up','fl-down');void el.offsetWidth;el.classList.add(v>old?'fl-up':'fl-down');
+  if(old==null||Math.abs(old-v)<(f==='pct'||f==='spct'||f==='chg'?.0005:.005)||reduce||el.dataset.still)return;
+  Motion.tick(el,v>old?'up':'down');   // the one shared flash (see Motion.tick)
+  if(Motion.isMoney(pre+fmtNum(v,f)))return;   // a dollar amount never counts: its exact text is already in the DOM, only the flash plays
   if(rollBusy>=24)return;rollBusy++;
-  const t0=performance.now(),dur=650;const step=t=>{const k2=Math.min(1,(t-t0)/dur),e=1-Math.pow(1-k2,3);el.textContent=pre+fmtNum(old+(v-old)*e,f);if(k2<1)requestAnimationFrame(step);else rollBusy--;};requestAnimationFrame(step);});}
+  // the text is the true value from the first frame; the count is a css overlay (Motion.count, at most 600 ms)
+  Motion.count(el,v,{from:old,fmt:x=>pre+fmtNum(x,f)});setTimeout(()=>{rollBusy=Math.max(0,rollBusy-1);},Motion.D.countMax+150);});}
 function cget(k){try{const x=JSON.parse(localStorage.getItem('cw_c_'+k)||'null');return x&&Date.now()-x.t<6*3600e3?x.d:null}catch(e){return null}}
 function cput(k,d){try{if(d)localStorage.setItem('cw_c_'+k,JSON.stringify({t:Date.now(),d}))}catch(e){}}
 function warm(v){/* show the last copy straight away while the fresh one loads */

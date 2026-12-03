@@ -43,7 +43,7 @@ ok("the drift lines are exact and plain",
                "Bet size: from 100% to 90%, tighter",
                "Share of the daily cap it uses: from 100% to 80%, tighter",
                "NBA combo bar: from +0 points to +1.5 points, tighter",
-               "NBA Smart Buy bar: from no extra bar to $-0.10 expected on $5, tighter"] or print(lines()))
+               "NBA Smart Buy bar: from no extra bar to -$0.10 expected on $5, tighter"] or print(lines()))
 v = E.full_auto_view()["lessons"]
 ok("the card carries the drift, grouped, with every item resettable and nothing looser", v["drift"]["err"] is None
    and [x["group"] for x in v["drift"]["items"]] == ["spend"] * 4 + ["picky"] * 2 and v["drift"]["all_n"] == 6)

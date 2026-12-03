@@ -12,6 +12,11 @@
    - Chip pop-ins: a filter chip that appears, and the status tag on a bet when its state changes (Buying now to Bought), pop once.
    - Lock-in: after the Approved / Added / Bought sheet is closed, the panel gets one green ring flash, its chance ring pops and the
      bets settle in six steps (light haptic comes from the sheet itself). Nothing waits on it.
+   - Bought signature: on top of the ring, a green check stamp lands on the card (a quick spring in, a hold, a fade, 1.4 s in all), the card
+     gives one small lift, and a bought combo gets a light confetti puff. The stamp ignores taps (pointer-events:none), is created only after
+     the confirmation sheet has closed, and the confirmation text, money info and every sell / approve action are already on screen and live.
+   - One owner per entrance: before animating a bet or card it claims it (Motion.claim, data-mown=mbuild); one the page's own stagger already
+     owns is left alone, and the stagger's css steps aside for one this file owns.
    The pure parts (keys, shifts, timings, diffs, gates) are exact-value tested by t_motion_build.py under node. */
 const Mbuild=(()=>{
 const MAX=6,STAG=30,GHOSTS=4,MOVE_MIN=2,LOCK_MS=300000;
@@ -53,6 +58,7 @@ const down=()=>{try{return typeof netIsDown==='function'&&netIsDown();}catch(e){
 const okNow=()=>{try{return typeof Motion!=='undefined'&&Motion.ok({live:true,stale:down()});}catch(e){return false;}};
 const st=()=>{S.mb=S.mb||{scene:null,chips:null,tags:null,lock:null};return S.mb;};
 const anim=(el,fr,o)=>{try{return el.animate?el.animate(fr,o):null;}catch(e){return null;}};
+const own=e=>typeof Motion==='undefined'||!Motion.claim||Motion.claim(e,'mbuild');   // one owner per entrance
 const scene=()=>sceneOf({view:S.view,lg:S.lg,pview:S.pview});
 const SEL='.pitem[data-pid],.ccard[data-i],.sech[data-k]';
 const keyEl=e=>e.dataset.pid!=null&&e.classList.contains('pitem')?keyOf('p',e.dataset.pid):e.classList.contains('ccard')?keyOf('c',e.dataset.i):keyOf('h',e.dataset.k);
@@ -76,12 +82,14 @@ function ghost(g){const c=g.el.cloneNode(true);c.removeAttribute('id');[].slice.
 // After a render: slide what moved, rise in what is new, fade out what is gone, pop new chips and changed tags.
 function after(pre,root){root=root||document.getElementById('main');if(!pre||!root||!okNow())return false;
  const now=snap(root),d=diff([...pre.map.keys()],[...now.map.keys()]),vh=now.vh;let n=0;
+ const fresh=pre.map.size===0;   // the earlier picture was a skeleton or empty: real data arriving is the page's own fade (motion6), not a second entrance here
  now.map.forEach((a,k)=>{const b=pre.map.get(k);if(!b)return;const dy=shiftOf(b.top,a.top,vh);if(!dy)return;
   if(anim(a.el,[{transform:'translateY('+dy+'px)'},{transform:'none'}],{duration:moveMs(dy),easing:EASE.out,fill:'backwards'}))n++;});
- d.enter.slice(0,MAX).forEach((k,i)=>{const a=now.map.get(k),dl=enterDelay(i);if(!a||dl==null)return;
+ (fresh?[]:d.enter).slice(0,MAX).forEach((k,i)=>{const a=now.map.get(k),dl=enterDelay(i);if(!a||dl==null)return;
+  if(!own(a.el))return;
   if(anim(a.el,[{opacity:.6,transform:'translateY(10px)'},{opacity:1,transform:'none'}],{duration:Dm.d3,delay:dl,easing:EASE.spring,fill:'backwards'}))n++;});
  let gh=0;d.leave.forEach(k=>{const g=pre.map.get(k);if(!g||gh>=GHOSTS||!ghostable(g.vt,g.h,vh))return;try{ghost(g);gh++;n++;}catch(e){}});
- newChips(pre.chips,now.chips).forEach(key=>{const t=key.replace(/#\d+$/,''),o=+(/#(\d+)$/.exec(key)||[0,1])[1];
+ (fresh?[]:newChips(pre.chips,now.chips)).forEach(key=>{const t=key.replace(/#\d+$/,''),o=+(/#(\d+)$/.exec(key)||[0,1])[1];
   const c=[].slice.call(root.querySelectorAll('.chip')).filter(x=>(x.textContent||'').trim()===t)[o-1];if(c&&Motion.pop(c))n++;});
  Object.keys(now.tags).forEach(pid=>{if(!tagChanged(pre.tags[pid],now.tags[pid]))return;
   const e=[].slice.call(root.querySelectorAll('.pitem[data-pid]')).filter(x=>x.dataset.pid===pid)[0];if(!e)return;
@@ -90,14 +98,26 @@ function after(pre,root){root=root||document.getElementById('main');if(!pre||!ro
 
 // The lock-in: one green ring flash over the panel card, its chance ring pops, the bets settle in steps.
 function playLock(kind,root){root=root||document.getElementById('main');if(!root||!okNow())return false;
- const host=kind==='panel'?root.querySelector('.card.panel'):root.querySelector('.ccard:not([data-i])[style*="opacity"]');if(!host)return false;
+ const host=kind==='panel'?root.querySelector('.card.panel'):root.querySelector('.ccard[data-bought]');if(!host)return false;
  const ring=document.createElement('i');ring.className='mbl-ring';ring.setAttribute('aria-hidden','true');host.classList.add('mbl-host');host.appendChild(ring);
- const done=()=>{try{ring.remove();host.classList.remove('mbl-host');}catch(e){}};
+ const done=()=>{try{ring.remove();}catch(e){}};   // the host keeps position:relative until the stamp has finished too (below)
+ setTimeout(()=>{try{host.classList.remove('mbl-host');}catch(e){}},Dm.c3+350);
  const a=anim(ring,[{opacity:0,transform:'scale(.985)'},{opacity:1,transform:'scale(1)',offset:.28},{opacity:0,transform:'scale(1.006)'}],{duration:Dm.c2,easing:EASE.out,fill:'both'});
  if(a)a.onfinish=done;else done();setTimeout(done,Dm.c2+300);
  if(kind==='panel'){const pr=host.querySelector('.pring');if(pr)Motion.pop(pr);
-  [].slice.call(host.querySelectorAll('.pitem')).slice(0,MAX).forEach((e,i)=>anim(e,[{opacity:.75,transform:'translateY(6px)'},{opacity:1,transform:'none'}],{duration:Dm.d3,delay:i*STAG,easing:EASE.spring,fill:'backwards'}));
+  [].slice.call(host.querySelectorAll('.pitem')).slice(0,MAX).forEach((e,i)=>own(e)&&anim(e,[{opacity:.75,transform:'translateY(6px)'},{opacity:1,transform:'none'}],{duration:Dm.d3,delay:i*STAG,easing:EASE.spring,fill:'backwards'}));
   [].slice.call(host.querySelectorAll('.pitem .ps .tag.good')).slice(0,MAX).forEach(t=>Motion.pop(t));}
+ stamp(host,kind);
+ return true;}
+// The Bought signature: a check stamp lands on the card, the card lifts once, a bought combo gets a light confetti puff. Display only.
+function stampPlan(kind){return {stamp:kind==='card'||kind==='panel',lift:kind==='card',confetti:kind==='card'?16:0,ms:Dm.c3};}
+function stamp(host,kind){const p=stampPlan(kind);if(!p.stamp)return false;
+ const s=document.createElement('i');s.className='mbl-stamp';s.setAttribute('aria-hidden','true');s.textContent='\u2713';host.appendChild(s);
+ const done=()=>{try{s.remove();}catch(e){}};
+ const a=anim(s,[{opacity:0,transform:'scale(.3) rotate(-14deg)'},{opacity:1,transform:'scale(1.18) rotate(0deg)',offset:.22,easing:EASE.spring},{opacity:1,transform:'scale(1)',offset:.4},{opacity:1,transform:'scale(1)',offset:.78},{opacity:0,transform:'scale(.96)'}],{duration:p.ms,easing:EASE.out,fill:'both'});
+ if(a)a.onfinish=done;else done();setTimeout(done,p.ms+300);
+ if(p.lift&&own(host))anim(host,[{transform:'scale(1)'},{transform:'scale(1.014)',offset:.35},{transform:'scale(1)'}],{duration:Dm.d3+Dm.d2,easing:EASE.out});
+ if(p.confetti&&typeof Motion4!=='undefined'&&Motion4.confetti){try{Motion4.confetti(p.confetti,{});}catch(e){}}
  return true;}
 function lockNow(){const s=st();if(!lockLive(s.lock,Date.now())){s.lock=null;return false;}
  const m=document.getElementById('modal');if(m&&m.classList.contains('on'))return false;   // the sheet is still up: play when it closes
@@ -116,6 +136,6 @@ function install(){
  if(typeof closeModal==='function'){const o=closeModal;closeModal=function(){const r=o.apply(this,arguments);
    try{if(st().lock)requestAnimationFrame(()=>{try{lockNow();}catch(e){}});}catch(e){}return r;};}}
 try{if(typeof document!=='undefined'&&typeof renderBuild==='function')install();}catch(e){}
-return {keyOf,shiftOf,moveMs,enterDelay,diff,newChips,tagChanged,lockKind,lockLive,ghostable,sceneOf,snap,after,playLock,MAX,STAG,GHOSTS};
+return {keyOf,shiftOf,moveMs,enterDelay,diff,newChips,tagChanged,lockKind,lockLive,ghostable,sceneOf,stampPlan,snap,after,playLock,MAX,STAG,GHOSTS};
 })();
 if(typeof module!=='undefined'&&module.exports)module.exports=Mbuild;

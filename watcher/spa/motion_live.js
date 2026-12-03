@@ -41,7 +41,7 @@ function liveDress(){const m=document.getElementById('main'),d=S.live;if(!m||!d|
  Object.keys(S.sellq||{}).forEach(t=>{const p=S.sellq[t];if(!p||!p.ok)return;const btn=m.querySelector('.sacts [data-ssp="'+esc1(t)+'"]');const line=btn&&btn.parentNode&&btn.parentNode.querySelector('.s');
   if(!line)return;const bs=line.querySelectorAll('b');if(bs[0]){next['b:'+t]=Math.round(p.bid*100);els['b:'+t]=bs[0];}if(bs[1]){next['g:'+t]=+p.got;els['g:'+t]=bs[1];}});
  const plan=flashPlan(s.vals,next,okNow({live:true,stale:staleNow()}),s.at?now-s.at:null);
- plan.forEach(x=>{const e=els[x.k];if(e)once(e,'mlf '+(x.dir==='up'?'mlf-up':'mlf-dn'),1000);});
+ plan.forEach(x=>{const e=els[x.k];if(!e)return;if(typeof Motion!=='undefined'&&Motion.tick)Motion.tick(e,x.dir==='up'?'up':'down',{soft:true});else once(e,'mlf '+(x.dir==='up'?'mlf-up':'mlf-dn'),1000);});
  s.vals=Object.assign({},s.vals,next);s.at=now;}
 function faDress(h,v){if(typeof h!=='string'||h.indexOf('class="card fa" id="fa"')<0)return h;
  const s=st(),c={view:S.view,st:faState(v),open:+v.open||0},p=faPlan(s.fa,c,okNow());s.fa=c;

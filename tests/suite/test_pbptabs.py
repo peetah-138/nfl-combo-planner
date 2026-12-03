@@ -199,15 +199,20 @@ def run(pg, label, phone, shots=None):
 
     # ---- selection survives a redraw, and the underline does not re-animate on a same-tab redraw: the row is rebuilt, so sample
     #      the COMPUTED left/width on every frame (the inline style alone looks right even while the box glides in from 0)
-    pg.evaluate("""(()=>{window.__ls=[];let n=0;const tick=()=>{const i=document.querySelector('#sheet .gtabind');
-      if(i){const c=getComputedStyle(i);window.__ls.push([parseFloat(c.left),parseFloat(c.width)]);}if(n++<40)requestAnimationFrame(tick);};requestAnimationFrame(tick);})()""")
+    #      The sampler runs until told to stop (not a fixed 40 frames: a slow runner's frames could all land before the repaint, or
+    #      be too few) and only counts frames of the REBUILT indicator, so "enough frames" no longer depends on machine speed.
+    pg.evaluate("""(()=>{window.__ls=[];window.__stop=false;window.__ind0=document.querySelector('#sheet .gtabind');const tick=()=>{
+      const i=document.querySelector('#sheet .gtabind');
+      if(i&&i!==window.__ind0){const c=getComputedStyle(i);window.__ls.push([parseFloat(c.left),parseFloat(c.width)]);}
+      if(!window.__stop)requestAnimationFrame(tick);};requestAnimationFrame(tick);})()""")
     if not redraw(pg, .31):
         probs.append(label + ": the page didn't repaint on a new answer")
-    time.sleep(.9)
+    until(pg, "window.__ls.length>=12", 6)
+    pg.evaluate("window.__stop=true")
     want = pg.evaluate("(()=>{const b=document.querySelector('#sheet .gtab.on');return [b.offsetLeft,b.offsetWidth];})()")
     ls = pg.evaluate("window.__ls")
-    if want[0] < 20 or len(ls) < 10 or any(abs(l - want[0]) > .6 or abs(w - want[1]) > .6 for l, w in ls):
-        probs.append(label + ": the tab underline moved on a same-tab redraw (computed left/width per frame vs %r): %r" % (want, [x for x in ls if abs(x[0] - want[0]) > .6 or abs(x[1] - want[1]) > .6][:6]))
+    if want[0] < 20 or len(ls) < 6 or any(abs(l - want[0]) > .6 or abs(w - want[1]) > .6 for l, w in ls):
+        probs.append(label + ": the tab underline moved on a same-tab redraw (computed left/width per frame vs %r, %d frames): %r" % (want, len(ls), [x for x in ls if abs(x[0] - want[0]) > .6 or abs(x[1] - want[1]) > .6][:6]))
     if not pg.evaluate("document.querySelector('#sheet .gtab.on').dataset.tab==='pbp'&&!document.querySelector('#sheet .gpanel[data-tab=pbp]').hidden"):
         probs.append(label + ": the chosen tab was lost on a redraw")
 

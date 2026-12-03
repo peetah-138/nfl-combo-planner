@@ -108,7 +108,7 @@ def reset_world():
     E.FAL_RUN["at"] = 0.0
     E.FA_SLOT_RUN["at"] = 0.0
     SIM["t"] = SIM["wall"] = BASE
-    E._fa_update(lambda s: s.update(on=True, gate="passed", lessons={"cq": {"first": BASE - 40 * DAY, "last": 0}}))
+    E._fa_update(lambda s: s.update(on=True, gate="passed", chal_confirm=False, lessons={"cq": {"first": BASE - 40 * DAY, "last": 0}}))
     E.fa_set(True, limits={"cap": CAP, "bank": BANK, "max_open": MAXOPEN})
 
 
@@ -274,7 +274,7 @@ class Book:
 
 # ------------------------------------------------------------------------------------------------ autopilot bookkeeping
 RECS = {"open_slots": "open", "stake_mult": "stake", "cap_use": "capuse", "game_share": "game"}
-START = {"bar": 0.0, "sbev": 0, "game": 0.30, "open": MAXOPEN, "share": 1.0, "stake": 1.0, "capuse": 1.0, "skipfilter": 0}
+START = {"bar": 0.0, "sbev": 0, "game": 0.30, "open": MAXOPEN, "share": 1.0, "stake": 1.0, "capuse": 1.0, "skipfilter": 0, "sbwin": 0}
 
 
 def rec_of(key):
@@ -773,6 +773,8 @@ if __name__ == "__main__":
     ok("the daily cap was the limit at times", any(r.stats["cap_bound"] for r in runs[:5]))
     loose_recs = {e["rec"] for r in lrun for e in r.w.events if e["looser"]}
     for rec in E.AP_REG:
+        if rec == "sbwin":
+            continue                                       # its loosening runs on exit_shadow hold-route rows this sim does not seed: covered end to end in t_autopilot_sbwin
         if rec == "timing":
             continue                                       # the sim never exercises timing's loosening: it can turn back on by itself (shared gate + paper evidence from skipped windows) but that needs the skip/paper-evidence setup covered in t_autopilot_timing_skip, which these scenarios don't build
         ok(f"the autopilot loosened its {rec} setting", rec in loose_recs,

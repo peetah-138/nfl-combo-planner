@@ -37,6 +37,8 @@
     "motion_live.css",
     "fullauto.css",
     "motion_results.css",
+    "today.css",
+    "cheer.css",
     "delight.css"
   ],
   "js": [
@@ -49,6 +51,7 @@
     "build.js",
     "haptics.js",
     "results.js",
+    "today.js",
     "scoreboard.js",
     "knobs.js",
     "access.js",
@@ -79,6 +82,7 @@
     "motion_build.js",
     "motion_live.js",
     "motion_results.js",
+    "cheer.js",
     "delight.js",
     "boot.js"
   ],

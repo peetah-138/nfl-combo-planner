@@ -40,7 +40,7 @@ def reset(on=True, lessons=True):
     E.TRADING_PAUSED = None
     BOUGHT.clear(); SENT.clear()
     if on:
-        E._fa_update(lambda s: s.update(on=True, gate="passed", **({} if lessons else {"fa_lessons": False})))
+        E._fa_update(lambda s: s.update(on=True, gate="passed", chal_confirm=False, **({} if lessons else {"fa_lessons": False})))
 
 
 def tick(at):
@@ -93,7 +93,7 @@ def step_bar():
 
 
 # ---- the registry and the shared gate
-ok("registry lists the eight lessons settings plus skip-only timing (step 8, on by default)", list(E.AP_REG) == ["bar", "sbev", "game", "open", "share", "stake", "capuse", "skipfilter", "timing"])
+ok("registry lists the eight lessons settings plus sbwin and skip-only timing (step 8, on by default)", list(E.AP_REG) == ["bar", "sbev", "game", "open", "share", "stake", "capuse", "skipfilter", "sbwin", "timing"])
 ok("registry bounds and steps are #602's", E.AP_REG["bar"]["bounds"] == {"lo": 0.0, "hi": 5.0, "step": 0.5}
    and E.AP_REG["game"]["bounds"]["step"] == 0.025 and E.AP_REG["sbev"]["bounds"]["hi"] == 4)
 for _r in ("stake", "capuse"):   # step 7 has its own test (t_autopilot_stake)

@@ -107,11 +107,11 @@ for i in range(9):
 sh = E.timing_skip_share(NOW)
 ok("f, no skips: no alert", sh and sh["skipped"] == 0 and sh["bought"] == 9 and sh["alert"] is False, sh)
 for i in range(2):
-    E.store_x("insert into timing_skips values(?,?,?,?,?,?,?,?,?,?)", (f"d|x{i}", NOW - DAY, "d", "lt1h", "single", 5.0, None, None, None, None))
+    E.store_x("insert into timing_skips(key,ts,day,bucket,kind,stake,pays,tickers,outcome,pnl) values(?,?,?,?,?,?,?,?,?,?)", (f"d|x{i}", NOW - DAY, "d", "lt1h", "single", 5.0, None, None, None, None))
 sh = E.timing_skip_share(NOW)
 ok("f, 2 of 11 (18%) is under the 25% line: no alert", sh["alert"] is False and abs(sh["share"] - 2 / 11) < 1e-3, sh)
 for i in range(2, 5):
-    E.store_x("insert into timing_skips values(?,?,?,?,?,?,?,?,?,?)", (f"d|x{i}", NOW - DAY, "d", "lt1h", "single", 5.0, None, None, None, None))
+    E.store_x("insert into timing_skips(key,ts,day,bucket,kind,stake,pays,tickers,outcome,pnl) values(?,?,?,?,?,?,?,?,?,?)", (f"d|x{i}", NOW - DAY, "d", "lt1h", "single", 5.0, None, None, None, None))
 sh = E.timing_skip_share(NOW)
 ok("f, 5 of 14 (36%) is over the line: alert", sh["alert"] is True, sh)
 E.store_x("update timing_skips set ts=?", (NOW - 30 * DAY,))
@@ -129,7 +129,7 @@ E.store_rows_strict = _orig_rows
 
 # fa_timing_skip logs the alert when it skips and the share is high
 for i in range(6):
-    E.store_x("insert into timing_skips values(?,?,?,?,?,?,?,?,?,?)", (f"d|y{i}", NOW - DAY, "d", "lt1h", "single", 5.0, None, None, None, None))
+    E.store_x("insert into timing_skips(key,ts,day,bucket,kind,stake,pays,tickers,outcome,pnl) values(?,?,?,?,?,?,?,?,?,?)", (f"d|y{i}", NOW - DAY, "d", "lt1h", "single", 5.0, None, None, None, None))
 logs = []
 st = {"on": True, "lessons": {"vals": {"timing:lt1h": 1}}}
 E.fal_on = (lambda f: (lambda s: True))(E.fal_on)
@@ -169,7 +169,7 @@ E.AP_REG["timing"] = dict(_real_reg["timing"], load=lambda rec, now: ({"timing:6
 E.ap_gate = lambda *a, **k: (True, {"band": 10, "gain": -5.0, "hold_n": 5, "hold": -2.0}, 1.0)
 try:
     def state(vals, steps=None):
-        return {"on": True, "lessons": {"vals": dict(vals), "steps": dict(steps or {})}}
+        return {"on": True, "chal_confirm": False, "lessons": {"vals": dict(vals), "steps": dict(steps or {})}}
     def planned(st):
         return [a for a in E._fal_plan(st, NOW)["actions"] if a["rec"] == "timing"]
     def applied(st, plan):

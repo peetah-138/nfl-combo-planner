@@ -99,10 +99,8 @@ main.enter{animation:pgin var(--dur-2) var(--ease)}   /* calm tab switch: a shor
 /* ---- stage 2: every screen ---- */
 .stag>*{animation:rise .42s var(--ease) both;animation-delay:calc(var(--i,0)*38ms)}
 @keyframes rise{from{opacity:0;transform:translateY(12px)}to{opacity:1;transform:none}}
-main.sw-l{animation:swl var(--dur-2) var(--ease)}main.sw-r{animation:swr var(--dur-2) var(--ease)}
-@keyframes swl{from{opacity:0;transform:translateX(12px)}to{opacity:1;transform:none}}
+/* tab slide (main.sw-l / main.sw-r) is defined in motion8.css */
 @media (prefers-reduced-motion:reduce){main.enter,main.sw-l,main.sw-r{animation:none}}
-@keyframes swr{from{opacity:0;transform:translateX(-12px)}to{opacity:1;transform:none}}
 .chip.on{animation:chipon .32s var(--spring)}@keyframes chipon{0%{transform:scale(.92)}100%{transform:none}}
 .seg,.ant{position:relative}.segind{position:absolute;border-radius:var(--r-sm);background:var(--panel);box-shadow:0 1px 3px rgba(0,0,0,.3);transition:left .32s var(--spring),width .32s var(--spring),top .32s var(--spring);z-index:0;pointer-events:none}
 .seg.hasind button,.ant.hasind button{position:relative;z-index:1}.seg.hasind button.on,.ant.hasind button.on{background:transparent!important;box-shadow:none!important}
@@ -142,7 +140,8 @@ main.sw-l{animation:swl var(--dur-2) var(--ease)}main.sw-r{animation:swr var(--d
 .hv .delta{font-weight:700;font-size:var(--t-base);display:inline-flex;align-items:center;gap:6px;padding:3px 9px;border-radius:var(--r-pill)}
 .hv .delta.up{color:var(--yes);background:var(--yesbg)}.hv .delta.down{color:var(--no);background:var(--nobg)}.hv .delta.flat{color:var(--sub);background:var(--panel2)}
 .sparkw{position:relative;margin-top:10px}
-.sdot{position:absolute;width:10px;height:10px;border-radius:50%;box-shadow:0 0 0 0 currentColor;animation:sdot 1.8s infinite}
+.sdot{position:absolute;width:10px;height:10px;border-radius:50%}
+.sdot::after{content:"";position:absolute;inset:0;border-radius:50%;background:currentColor;opacity:0;pointer-events:none;animation:lvring 1.8s var(--ease) infinite}   /* the ring is a scaled, fading copy (transform and opacity), not an animated box-shadow */
 .hs{display:grid;grid-template-columns:1fr 1fr;border-left:1px solid var(--line);position:relative}
 .hs>div{padding:13px 16px;border-bottom:1px solid var(--line);border-right:1px solid var(--line);min-width:0}
 .hs>div:nth-child(2n){border-right:0}.hs>div:nth-last-child(-n+2){border-bottom:0}
@@ -150,7 +149,7 @@ main.sw-l{animation:swl var(--dur-2) var(--ease)}main.sw-r{animation:swr var(--d
 .hs b{display:block;font-size:var(--t-xl);font-weight:750;letter-spacing:-.03em;margin-top:3px;white-space:nowrap;font-variant-numeric:tabular-nums}
 .hs small{display:block;color:var(--sub);font-size:var(--t-sm);margin-top:1px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .ring{width:22px;height:22px;flex:none;vertical-align:-4px;margin-right:6px}
-.livedot{width:7px;height:7px;border-radius:50%;background:var(--live);display:inline-block;animation:pulse 1.6s infinite}
+.livedot{width:7px;height:7px;border-radius:50%;background:var(--live);display:inline-block}
 @media (max-width:760px){.kpis.hero{grid-template-columns:1fr;border-radius:var(--r-lg)}.hs{border-left:0;border-top:1px solid var(--line)}.hv .big{font-size:var(--t-hero)}}
 .sech{cursor:pointer;user-select:none;-webkit-user-select:none}.sech .chev{display:inline-block;width:16px;color:var(--mute);transition:transform .2s var(--ease)}
 .secfold{font-size:var(--t-sm);margin:-4px 2px 14px;cursor:pointer}
@@ -286,8 +285,8 @@ input.stake{width:72px;border:1px solid var(--line);background:var(--panel2);col
 .qline.good{background:var(--yesbg)}.qline.good b{color:var(--yes)}.qline.bad{background:var(--nobg)}.qline.bad b{color:var(--no)}
 .pred{display:inline-flex;align-items:center;gap:6px;font-size:var(--t-sm);font-weight:700;border-radius:var(--r-pill);padding:3px 9px;background:var(--panel2);color:var(--sub)}
 .pred.good{background:var(--yesbg);color:var(--yes)}.pred.bad{background:var(--nobg);color:var(--no)}
-.live-dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--yes);margin-right:6px;animation:pulse 2s infinite}
-@keyframes pulse{0%{box-shadow:0 0 0 0 color-mix(in srgb,var(--yes) 60%,transparent)}70%{box-shadow:0 0 0 7px transparent}100%{box-shadow:0 0 0 0 transparent}}
+.live-dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--yes);margin-right:6px;position:relative;color:var(--yes)}
+.live-dot::after{content:"";position:absolute;inset:0;border-radius:50%;background:currentColor;opacity:0;pointer-events:none;animation:lvring 2s var(--ease) infinite}
 @media (max-width:900px){.dcard{grid-template-columns:minmax(0,1fr)}.dbtns{grid-row:auto}.dbtns .btn{flex:1}.dkpis{grid-template-columns:repeat(2,minmax(0,1fr))}
  .modal{padding:0;align-items:flex-end}.sheet.wide{max-height:92vh;border-radius:var(--r-lg) var(--r-lg) 0 0;padding:18px 16px calc(18px + env(safe-area-inset-bottom))}
  .dlegs .lg{grid-template-columns:minmax(0,1fr) 84px 46px}.dlegs svg{width:84px}.games{grid-template-columns:minmax(0,1fr)}}

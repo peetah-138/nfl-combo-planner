@@ -25,7 +25,7 @@ def reset():
     except OSError:
         pass
     E.FAL_RUN["at"] = 0.0
-    E._fa_update(lambda s: s.update(on=True, gate="passed"))
+    E._fa_update(lambda s: s.update(on=True, gate="passed", chal_confirm=False))
 
 
 def tick(at=NOW):

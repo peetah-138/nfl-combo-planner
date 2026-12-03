@@ -81,7 +81,8 @@ function watchCharts(){if(chartObs||typeof MutationObserver==='undefined'||!docu
   for(const r of list){for(const n of r.addedNodes){if(n.nodeType!==1)continue;
    const q=n.matches&&n.matches('.chartbox')?[n]:n.querySelectorAll?[].slice.call(n.querySelectorAll('.chartbox')):[];if(q.length){found=q;break;}}if(found)break;}
   if(!found)return;const s=mst(),now=Date.now(),go=sheetDraw(s.sheetAt,now);s.sheetAt=now;
-  if(go&&okNow())found.forEach(cb=>{const svg=cb.querySelector(':scope>svg');if(svg)anim(svg,[{clipPath:'inset(0 100% 0 0)'},{clipPath:'inset(0 0 0 0)'}],{duration:MS_DRAW,easing:EASE,fill:'backwards'});});
+  if(go&&okNow())found.forEach(cb=>{if(typeof S!=='undefined'&&S.gameOpen&&cb.closest('#sheet'))return;   // the game sheet chart already has its one entrance (m3chart in motion3.js)
+   const svg=cb.querySelector(':scope>svg');if(svg)anim(svg,[{clipPath:'inset(0 100% 0 0)'},{clipPath:'inset(0 0 0 0)'}],{duration:MS_DRAW,easing:EASE,fill:'backwards'});});
  }catch(e){}});
  chartObs.observe(document.body,{childList:true,subtree:true});}
 

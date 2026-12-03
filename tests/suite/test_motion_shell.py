@@ -74,11 +74,11 @@ with sync_playwright() as pw:
             pg.evaluate(TOUCH, ["touchmove", "#sheet", sy + 210, 100])
             tr = pg.evaluate("document.getElementById('sheet').style.transform")
             if tr != "translateY(165px)": bad(f"{tag}: past the dismiss point the pull should be resisted to 165px, got {tr!r}")
-            op = pg.evaluate("document.getElementById('modal').style.opacity")
+            op = pg.evaluate("document.getElementById('modal').style.getPropertyValue('--m8bd')")
             if not op or float(op) >= 1: bad(f"{tag}: the backdrop did not lighten while pulled ({op!r})")
             pg.evaluate(TOUCH, ["touchend", "#sheet", sy + 210, 100]); time.sleep(.5)
             if pg.evaluate("document.getElementById('modal').classList.contains('on')"): bad(f"{tag}: a far pull didn't close the sheet")
-            if pg.evaluate("document.getElementById('modal').style.opacity"): bad(f"{tag}: the backdrop opacity wasn't cleared")
+            if pg.evaluate("document.getElementById('modal').style.getPropertyValue('--m8bd')"): bad(f"{tag}: the backdrop opacity wasn't cleared")
             # a short slow pull springs back and stays open
             pg.evaluate("modal('<h3>Sheet</h3>')"); time.sleep(.6)
             pg.evaluate(TOUCH, ["touchstart", "#sheet", sy, 100]); pg.evaluate(TOUCH, ["touchmove", "#sheet", sy + 30, 100])

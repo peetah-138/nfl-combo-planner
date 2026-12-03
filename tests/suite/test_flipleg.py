@@ -95,15 +95,13 @@ with sync_playwright() as pw:
         if not (now["q"] and not now["q"]["dis"] and now["q"]["txt"] == "Get price") or now["buy"] or now["quote"]: bad(f"{tag}: Buy didn't revert to Get price: {now}")
         if reduce == "reduce" and now["anim"] not in ("lfade",): bad(f"{tag}: reduced motion should crossfade, got {now['anim']}")
         if reduce == "no-preference" and now["anim"] != "lturn": bad(f"{tag}: the new row doesn't turn in: {now['anim']}")
-        # the numbers roll (no-preference only): sample the fair payout mid-roll
+        # the fair payout is a dollar amount: it never counts. Its true text is in the DOM at once (no in-between values) and the shared flash class plays.
         if reduce == "no-preference":
-            roll = pg.evaluate("new Promise(res=>{const seen=[];const el=document.querySelector('CARD [data-num=\\'cf:CI\\']');const t0=performance.now();(function f(){seen.push(el.textContent);if(performance.now()-t0<900)requestAnimationFrame(f);else res(seen);})();})".replace("CARD", card).replace("CI", str(ci)))
-            uniq = list(dict.fromkeys(roll)); print(tag, "payout texts over frames:", uniq[:8])
-            if len(uniq) < 3: bad(f"{tag}: the fair payout didn't roll through values: {uniq}")
-            mid = pg.evaluate(f"document.querySelector('{card} [data-num=\"cf:{ci}\"]').textContent")
+            roll = pg.evaluate("new Promise(res=>{const seen=[];const el=document.querySelector('CARD [data-num=\\'cf:CI\\']');const t0=performance.now();(function f(){seen.push([el.textContent,el.className]);if(performance.now()-t0<900)requestAnimationFrame(f);else res(seen);})();})".replace("CARD", card).replace("CI", str(ci)))
             fin = pg.evaluate(f"money(S.build.combos.find(c=>c.i=={ci}).fair)")
-            print(tag, "fair payout mid-roll:", mid, "final:", fin, "was:", before["fair"])
-            if not wait(pg, f"document.querySelector('{card} [data-num=\"cf:{ci}\"]').textContent===money(S.build.combos.find(c=>c.i=={ci}).fair)", 4): bad(f"{tag}: the fair payout never rolled to its new value")
+            uniq = list(dict.fromkeys(t for t, _ in roll)); print(tag, "payout texts over frames:", uniq[:8], "final:", fin, "was:", before["fair"])
+            if uniq != [fin]: bad(f"{tag}: a dollar payout must show its true value from the first frame and never count: {uniq} vs {fin}")
+            if before["fair"] != fin and not any(("fl-up" in c or "fl-down" in c) for _, c in roll): bad(f"{tag}: the changed payout didn't flash (fl-up / fl-down)")
             time.sleep(.4); shot("3_after")
         # a dead old-price tap can't happen: no Buy exists; also an old fetched quote that lands late is dropped (sig changed)
         if pg.evaluate(f"ccSig(S.build.combos.find(c=>c.i=={ci}))") == before["sig"]: bad(f"{tag}: the legs didn't change")
