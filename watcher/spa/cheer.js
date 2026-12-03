@@ -17,7 +17,7 @@ const n0=v=>{if(v===null||v===undefined||v==='')return null;const x=+v;return Nu
 // ---- pure parts
 /* the picture remembered for next time: every leg's result, every combo's group, today's and the week's profit */
 function snap(d,now,day,wk){const legs={},grp={};((d&&d.combos)||[]).forEach(c=>{grp[c.t]=c.group||'';(c.legs||[]).forEach(l=>{legs[c.t+'|'+(l.ticker||'')]=l.res||'';});});
- return {at:now,day,wk,grp,legs,dpl:d&&d.today?n0(d.today.pl):null,wpl:d?n0(d.week_pl):null};}
+ return {at:now,day,wk,grp,legs};}   // (r160) no money figures are stored on the phone: milestones are remembered as fired keys only
 /* what landed since the remembered picture: wins (pending -> won) and legs (not yes -> yes while the combo still waits). base null = nothing to compare. */
 function catchPlan(base,d,o){o=o||{};const out={wins:[],legs:[]};
  if(!base||!d||d.error||!base.at||o.now-base.at>BASE_MAX_MS||o.now<base.at)return out;
@@ -35,6 +35,14 @@ function milestonePlan(o){o=o||{};const p=n0(o.prev),c=n0(o.cur);if(p==null||c==
  if(hit!=null)return {key:'m:'+o.kind+':'+id+':'+hit,step:hit,text:(o.kind==='week'?'This week passed +$':'Today passed +$')+hit};
  if(o.kind==='week'&&p<=ZERO&&c>ZERO&&!fired.includes('m:week:'+id+':0'))return {key:'m:week:'+id+':0',step:0,text:'Week in the green'};
  return null;}
+/* milestones without remembering any profit: the keys of every step the profit is already at or over (fired or not), and the highest one not yet shown.
+   A first look seeds them (nothing celebrates); later the highest unfired step at or under the profit fires once and all the lower ones are marked too. */
+function milestoneKeys(kind,cur,id){const c=n0(cur);if(c==null)return [];const steps=kind==='week'?WEEK_STEPS:DAY_STEPS,out=[];
+ steps.forEach(s=>{if(c>=s)out.push('m:'+kind+':'+id+':'+s);});if(kind==='week'&&c>ZERO)out.push('m:week:'+id+':0');return out;}
+function milestoneNow(o){o=o||{};const c=n0(o.cur);if(c==null)return null;const fired=o.fired||[],id=o.id||'',keys=milestoneKeys(o.kind,c,id).filter(k=>!fired.includes(k));
+ if(!keys.length)return null;const steps=o.kind==='week'?WEEK_STEPS:DAY_STEPS;let hit=null;steps.forEach(s=>{if(keys.includes('m:'+o.kind+':'+id+':'+s))hit=s;});
+ if(hit!=null)return {key:'m:'+o.kind+':'+id+':'+hit,step:hit,keys,text:(o.kind==='week'?'This week passed +$':'Today passed +$')+hit};
+ return {key:'m:week:'+id+':0',step:0,keys,text:'Week in the green'};}
 /* a first of its kind: true only the first time (firsts = {kind:1}) */
 function firstPlan(kind,firsts){return !(firsts&&firsts[kind]);}
 /* the cheer for a first: the words change, the event stays one */
@@ -43,7 +51,7 @@ function firstText(kind,name){return kind==='win'?'First win on this phone'+(nam
 function gate(o){o=o||{};const words=!o.hidden&&!o.stale&&!!o.fresh;return {words,motion:words&&!o.reduce&&!o.off};}
 /* is this paint a catch-up (the first fresh one of the page load, or after a gap)? consecutive pictures belong to the live moments */
 function isCatchUp(lastAt,now){return lastAt==null||now-lastAt>GAP_MS||now<lastAt;}
-function pushFired(list,keys){const a=(Array.isArray(list)?list:[]).filter(x=>!keys.includes(x)).concat(keys);return a.slice(-FIRED_MAX);}
+function pushFired(list,keys){keys=Array.from(new Set(keys||[]));const a=(Array.isArray(list)?list:[]).filter(x=>!keys.includes(x)).concat(keys);return a.slice(-FIRED_MAX);}
 function weekId(t){const d=new Date(t),w=(d.getDay()+6)%7;d.setHours(0,0,0,0);d.setDate(d.getDate()-w);return d.getFullYear()+'-'+(d.getMonth()+1)+'-'+d.getDate();}
 function dayId(t){const d=new Date(t);return d.getFullYear()+'-'+(d.getMonth()+1)+'-'+d.getDate();}
 
@@ -55,7 +63,8 @@ const stale=()=>{try{return typeof lvStale==='function'?lvStale():true;}catch(e)
 const reduceNow=()=>{try{return matchMedia('(prefers-reduced-motion: reduce)').matches;}catch(e){return false;}};
 const offNow=()=>{try{return document.documentElement.dataset.motion==='off';}catch(e){return false;}};
 const esc1=t=>(typeof CSS!=='undefined'&&CSS.escape)?CSS.escape(t):String(t).replace(/["\\'\]\[]/g,'\\$&');
-function mem(){let o=null;try{o=JSON.parse(lget('cw_cheer')||'null');}catch(e){}return o&&typeof o==='object'?o:{fired:[],firsts:{},base:null};}
+function mem(){let o=null;try{o=JSON.parse(lget('cw_cheer')||'null');}catch(e){}if(!o||typeof o!=='object')return {fired:[],firsts:{},base:null};
+ if(o.base&&typeof o.base==='object'){delete o.base.dpl;delete o.base.wpl;}return o;}   // old versions stored today's / the week's profit: dropped on load, never written back
 function save(m){lset('cw_cheer',JSON.stringify(m));}
 /* play one effect on one element once: claimed so nothing else animates it, removed when done */
 function play(el,cls,ms,sp){if(!el||typeof Motion==='undefined'||reduceNow()||offNow()||document.hidden||!Motion.claim(el,'cheer',ms+200))return false;
@@ -80,9 +89,12 @@ function paint(){const d=S.live;if(!d||d.error||S.view!=='live'||!S.liveNet)retu
  // milestones: any real paint (consecutive too), against the remembered profit of the same day / week
  let ms=null;
  if(base&&now-base.at<=BASE_MAX_MS){
-  const dprev=base.day===day?base.dpl:0,wprev=base.wk===wk?base.wpl:0,dcur=d.today?n0(d.today.pl):null,wcur=n0(d.week_pl);
-  ms=milestonePlan({kind:'day',prev:(dprev<=ZERO&&dcur>ZERO)?dcur:dprev,cur:dcur,fired,id:day})||milestonePlan({kind:'week',prev:wprev,cur:wcur,fired,id:wk});}
- if(ms){newKeys.push(ms.key);const wkFirst=ms.step===0&&firstPlan('week',firsts);
+  const dcur=d.today?n0(d.today.pl):null,wcur=n0(d.week_pl);
+  ms=milestoneNow({kind:'day',cur:dcur,fired,id:day})||milestoneNow({kind:'week',cur:wcur,fired,id:wk});
+  if(ms)milestoneKeys('day',dcur,day).concat(milestoneKeys('week',wcur,wk)).forEach(k=>{if(k!==ms.key&&!fired.includes(k)&&newKeys.indexOf(k)<0)newKeys.push(k);});}   // one toast per look: the other kind's steps passed now are marked, not queued for the next paint
+ else{const dcur=d.today?n0(d.today.pl):null,wcur=n0(d.week_pl);   // first look (or after a long gap): only remember where things stand, never celebrate
+  milestoneKeys('day',dcur,day).concat(milestoneKeys('week',wcur,wk)).forEach(k=>{if(!fired.includes(k))newKeys.push(k);});}
+ if(ms){ms.keys.forEach(k=>{if(k!==ms.key)newKeys.push(k);});newKeys.push(ms.key);const wkFirst=ms.step===0&&firstPlan('week',firsts);
   if(wkFirst){firsts.week=1;big=true;}
   if(!cp.wins.length){text=wkFirst?firstText('week'):ms.text;}   // a win's words win; the milestone still glows
   setTimeout(()=>{const h=document.querySelector('#main .kpis.hero');if(h&&!h.classList.contains('dlglow'))play(h,'chm',1600,10);
@@ -96,5 +108,5 @@ function install(){
  if(typeof renderLive==='function'){const o=renderLive;renderLive=function(){const r=o.apply(this,arguments);try{paint();}catch(e){}return r;};}
  if(typeof faCard==='function'){const o=faCard;faCard=function(){const h=o.apply(this,arguments);try{setTimeout(faSparks,60);}catch(e){}return h;};}}
 try{if(typeof document!=='undefined'&&typeof S!=='undefined'&&typeof renderLive==='function')install();}catch(e){}
-return {snap,catchPlan,milestonePlan,firstPlan,firstText,gate,isCatchUp,pushFired,weekId,dayId,DAY_STEPS,WEEK_STEPS,GAP_MS,BASE_MAX_MS,FIRED_MAX,MAX_LEGS,MAX_WINS};})();
+return {snap,catchPlan,milestonePlan,milestoneKeys,milestoneNow,firstPlan,firstText,gate,isCatchUp,pushFired,weekId,dayId,DAY_STEPS,WEEK_STEPS,GAP_MS,BASE_MAX_MS,FIRED_MAX,MAX_LEGS,MAX_WINS};})();
 if(typeof module!=='undefined'&&module.exports)module.exports=Cheer;

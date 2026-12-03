@@ -77,6 +77,11 @@ with sync_playwright() as pw:
     st = calm(pg)
     if st: bad(f"the very first look must not celebrate: {st}")
     if not pg.evaluate("!!localStorage.getItem('cw_cheer')"): bad("the first look should be remembered")
+    # (r160) no money figures are kept on the phone, and an old stored profit is dropped on the next look
+    if pg.evaluate("/dpl|wpl/.test(localStorage.getItem('cw_cheer')||'')"): bad("the cheer memory must not keep today's or the week's profit")
+    pg.evaluate("(()=>{const o=JSON.parse(localStorage.getItem('cw_cheer'));o.base.dpl=12.5;o.base.wpl=99;localStorage.setItem('cw_cheer',JSON.stringify(o));})()")
+    visit(pg)
+    if pg.evaluate("/dpl|wpl/.test(localStorage.getItem('cw_cheer')||'')"): bad("an old stored profit should be gone after the next look")
 
     # ---- a leg lands while the page is closed: a pop on that leg and one honest toast
     P["v"] = payload([combo(1, ["Chiefs", "Bills"], 5.0, 40.0)]); visit(pg)

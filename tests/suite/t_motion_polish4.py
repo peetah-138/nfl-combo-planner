@@ -17,7 +17,13 @@ prog = r"""
 const C=require(process.argv[1]);const o={};const H=3600000,now=1e12;
 const d0={combos:[{t:'A',group:'pending',legs:[{ticker:'a1',res:null},{ticker:'a2',res:null}]},{t:'B',group:'pending',legs:[{ticker:'b1',res:null}]}],today:{pl:2},week_pl:2};
 const base=C.snap(d0,now-H,'d','w');
-o.snap=[base.grp,base.legs,base.dpl,base.wpl];
+o.snap=[base.grp,base.legs,Object.keys(base).sort()];
+o.mk=[C.milestoneKeys('day',30,'d'),C.milestoneKeys('week',120,'w'),C.milestoneKeys('day',null,'d'),C.milestoneKeys('day',-3,'d')];
+o.mn1=C.milestoneNow({kind:'day',cur:30,fired:[],id:'d'});
+o.mn2=C.milestoneNow({kind:'day',cur:30,fired:['m:day:d:10','m:day:d:25'],id:'d'});
+o.mn3=C.milestoneNow({kind:'day',cur:120,fired:['m:day:d:10','m:day:d:25'],id:'d'});
+o.mn4=C.milestoneNow({kind:'week',cur:4,fired:[],id:'w'});
+o.mn5=C.milestoneNow({kind:'day',cur:4,fired:[],id:'d'});
 const won={combos:[{t:'A',group:'won',legs:[{ticker:'a1',res:'yes'},{ticker:'a2',res:'yes'}]},{t:'B',group:'pending',legs:[{ticker:'b1',res:'yes'}]}]};
 o.catch=C.catchPlan(base,won,{now});
 o.catchFired=C.catchPlan(base,won,{now,fired:['w:A','l:B|b1']});
@@ -42,7 +48,15 @@ console.log(JSON.stringify(o));
 r = subprocess.run(["node", "-e", prog, os.path.join(SPA, "cheer.js")], capture_output=True, text=True)
 ok("Cheer loads under node", r.returncode == 0, r.stderr[-300:])
 o = json.loads(r.stdout) if r.returncode == 0 else {}
-ok("snap remembers every combo group, every leg result and the profits", o.get("snap") == [{"A": "pending", "B": "pending"}, {"A|a1": "", "A|a2": "", "B|b1": ""}, 2, 2], o.get("snap"))
+ok("snap remembers every combo group, every leg result and the profits", o.get("snap") == [{"A": "pending", "B": "pending"}, {"A|a1": "", "A|a2": "", "B|b1": ""}, ["at", "day", "grp", "legs", "wk"]], o.get("snap"))
+ok("(r160) the remembered picture holds no money figures at all: no today / week profit", "dpl" not in str(o.get("snap")) and "wpl" not in str(o.get("snap")))
+ok("(r160) milestone keys: every step at or under the profit, none for an unknown or a losing day, a week in the green also gets its zero key",
+   o.get("mk") == [["m:day:d:10", "m:day:d:25"], ["m:week:w:25", "m:week:w:100", "m:week:w:0"], [], []], o.get("mk"))
+ok("(r160) milestoneNow fires the highest unfired step once, marks the lower ones, and never repeats",
+   o["mn1"]["text"] == "Today passed +$25" and o["mn1"]["keys"] == ["m:day:d:10", "m:day:d:25"] and o["mn2"] is None and o["mn3"]["step"] == 100, [o.get(k) for k in ("mn1", "mn2", "mn3")])
+ok("(r160) a week crossing zero is its own moment; a day under its first step is nothing", o["mn4"]["text"] == "Week in the green" and o["mn5"] is None, [o.get("mn4"), o.get("mn5")])
+src = nocomment(rd("cheer.js"))
+ok("(r160) cheer.js no longer stores today's or the week's profit (dpl / wpl) and drops old stored ones on load", "dpl:" not in src and "wpl:" not in src and "delete o.base.dpl" in src and "delete o.base.wpl" in src)
 c = o.get("catch", {})
 ok("catchPlan: a pending combo that is now won is a win; a leg newly yes on a still-waiting combo is a leg (and a won combo's legs are not)",
    c.get("wins") == [{"t": "A"}] and [l["k"] for l in c.get("legs", [])] == ["B|b1"], c)

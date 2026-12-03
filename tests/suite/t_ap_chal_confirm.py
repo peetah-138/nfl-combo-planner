@@ -91,7 +91,7 @@ ok("thin veto says how many days it had", any(e.get("kind") == "veto" and "only 
 reset(); seed(var, to, frm, [1.5] * 10)
 tick()
 ok("confirmed step goes through", cur() == to and "step" in log_kinds())
-ok("step wording says the paper check agreed", any(e.get("kind") == "step" and "paper check agreed" in e["text"] for e in lessons().get("log") or []))
+ok("step wording says the paper check agreed", any(e.get("kind") == "step" and "paper check backed it" in e["text"] for e in lessons().get("log") or []))
 ok("evidence marks gate+chal", any((e.get("ev") or {}).get("via") == "gate+chal" for e in lessons().get("log") or [] if e.get("kind") == "step"))
 
 # the paper rows saved by the real recorder confirm the same way (key/value/base line up end to end)

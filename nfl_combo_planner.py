@@ -13,7 +13,7 @@ from urllib.parse import quote, unquote
 import requests
 
 SEED = None  # leave as is
-VERSION = "2026.12.03.160"
+VERSION = "2026.12.03.161"
 UPDATE_URL = "https://raw.githubusercontent.com/peetah-138/nfl-combo-planner/main"   # new versions (your GitHub repo)
 
 # Starting values. The settings screen changes these for you and remembers them.
@@ -2575,6 +2575,54 @@ def acct_cooldown_clear():
     ACCT_COOL.update(until=0.0, fails=0)
 
 
+def acct_cooldown_good(bypass=False):
+    """(r160 nit) A full account read answered: the cooldown ends, but the back-off escalation only DECAYS by one step
+    (a single good read, e.g. an urgent one, used to reset it to the 5 s start so the cooldown could bounce on and off).
+    Three good reads in a row walk it back down; a 429 in between climbs it again.
+    (r160 follow-up) A read that went out THROUGH an active cooldown (`bypass`: a sell, a guard or an urgent live read)
+    proves nothing for the callers who are still waiting, so it neither clears `until` nor decays the step: the cooldown
+    ends on its own clock or on a genuine good read made outside one. A 429 on such a read still restarts it."""
+    if bypass:
+        return
+    ACCT_COOL.update(until=0.0, fails=max(0, ACCT_COOL["fails"] - 1))
+
+
+def acct_step_secs():
+    """Length in seconds of the CURRENT back-off step (no jitter, no Retry-After): 5 s at the first 429, doubling to 60 s."""
+    return min(ACCT_COOL_BASE * 2 ** max(0, ACCT_COOL["fails"] - 1), ACCT_COOL_MAX)
+
+
+ACCT_LIVE_BYPASS = {"at": 0.0}  # monotonic time of the last cooldown-bypassing live-loop read (see live_read_urgent)
+
+
+def live_read_urgent():
+    """True when the live loop's account read must go out: it feeds a sale (`sell_read_urgent`), or a rate-limit
+    cooldown is on and the loop would otherwise get an empty answer and drop won/lost alerts (r160 nit). That second
+    case is throttled to one bypassing read per current back-off step (5 s at the first 429, doubling to 60 s: the deeper
+    the back-off, the rarer the bypass) so the live loop cannot hammer a throttling Kalshi; with no cooldown the read is an ordinary background one. Reads only; moves no money."""
+    if sell_read_urgent():
+        return True
+    if acct_cooldown_left() <= 0:
+        return False
+    now = time.monotonic()
+    if now - ACCT_LIVE_BYPASS["at"] < max(ACCT_COOL_BASE, acct_step_secs()):
+        return False
+    ACCT_LIVE_BYPASS["at"] = now
+    return True
+
+
+def acct_moved(at, fresh=False, urgent=False, now=None):
+    """The hub's "money moved since the cached read" test (#242), with a guard (r160 nit): a failed read does not
+    refresh ACCT_CACHE["at"], so during a 429 cooldown every web-app poll looked "moved" and became a max_age=0 read
+    that ignores the cooldown (4 requests each). A plain (non-fresh, non-urgent) poll during an active cooldown is now
+    NOT moved; buy-safety reads (fresh) and sell reads (urgent) always are, so they are never starved."""
+    if fresh:
+        return True
+    if not urgent and acct_cooldown_left(now) > 0:
+        return False
+    return money_seen() > at
+
+
 # ---- Learning health (read-only monitor). Says, in plain words, when something that is supposed to keep learning has gone
 # quiet: a tuner or recorder that has not written within its usual period, repeated failures reading the Kalshi account, or
 # no newly settled bets in days while bets exist. It only READS what the learners already save, writes its own tiny file
@@ -2834,7 +2882,10 @@ def sell_read_urgent():
         return False
 
 
-def fetch_account(max_age=60, every_league=False, urgent=False):
+HUB_FLIGHT_WAIT = 20.0         # the hub's wait for the shared-read lock: under the web app's 30 s hub_call timeout
+
+
+def fetch_account(max_age=60, every_league=False, urgent=False, flight_wait=45):
     """Your combo bets from Kalshi (cached for a minute), for the league on screen unless
     every_league. Returns (bets, balance, note). urgent (or max_age <= 0) is the sell path: it ignores the
     shared cooldown and the shared-read lock (a 429 on it still starts the cooldown for everyone else)."""
@@ -2846,7 +2897,7 @@ def fetch_account(max_age=60, every_league=False, urgent=False):
         # then use its answer from the cache instead of each sending their own four requests. A guard read
         # (max_age <= 0) never waits and never uses the cache.
         urgent = urgent or max_age <= 0
-        flight = not urgent and _ACCT_FLIGHT.acquire(timeout=45)
+        flight = not urgent and _ACCT_FLIGHT.acquire(timeout=flight_wait)
         try:
             if flight and ACCT_CACHE["value"] and time.time() - ACCT_CACHE["at"] < max_age:
                 value = ACCT_CACHE["value"]
@@ -2871,7 +2922,8 @@ def fetch_account(max_age=60, every_league=False, urgent=False):
 def _fetch_account(fresh=False, urgent=False):
     ACCT_FAIL["step"] = None                      # (#757) a failure that never reaches the local reads has no step
     if hub_up():
-        got = hub_call("account", timeout=30, **({"fresh": True} if fresh else {}))
+        got = hub_call("account", timeout=30, **({"fresh": True} if fresh else {}),
+                       **({"urgent": True} if urgent and not fresh else {}))
         if got and isinstance(got.get("value"), list):
             ACCT_HUB_STALE["v"] = bool(got.get("held_back"))
             return tuple(got["value"])
@@ -2881,6 +2933,7 @@ def _fetch_account(fresh=False, urgent=False):
     if not (fresh or urgent) and acct_cooldown_left() > 0:    # Kalshi just said slow down: send nothing, fail like a failed read
         ACCT_FAIL["step"] = "cooldown"
         return None, None, ACCT_SLOW_NOTE
+    bypass = acct_cooldown_left() > 0             # (r160) this read goes out through a cooldown that other callers still obey
     step = "key"
     try:
         with open(KEYFILE, encoding="utf-8") as f:
@@ -2899,7 +2952,7 @@ def _fetch_account(fresh=False, urgent=False):
         step = "balance"
         bal = read_with_retry(step, lambda: account_get(key, key_id, "/portfolio/balance"), budget)
         note_pots(bal)
-        acct_cooldown_clear()                     # every read answered: Kalshi is happy again
+        acct_cooldown_good(bypass)                # only a genuine good read outside a cooldown clears it (a bypass read does not)
     except (ValueError, PermissionError) as err:
         ACCT_FAIL["step"] = step                  # (#757) diagnostic only: which read failed, for the log
         return None, None, str(err)
@@ -6630,7 +6683,7 @@ def auto_sell_now(plan):
                         if time.time() - told.get(t, 0) >= 300:        # one note per combo per 5 minutes
                             told[t] = time.time()
                             log_decision({"combo": h.get("label", t), "ticker": t, "why": why, "kind": "combo", "result": "skipped",
-                                          "note": f"REAL OFFER not asked: {gate_why}; the estimate (${o.get('offer') or 0:.2f}) never sells on its own",
+                                          "note": f"REAL OFFER not asked: {gate_why}; the estimate never sells on its own",
                                           "est": round(o.get("offer") or 0, 2), "bar": round(thr, 2)})
                         continue
                     real_ask_note(t)
@@ -6641,8 +6694,8 @@ def auto_sell_now(plan):
                     clears = bool(got) and got >= slip * thr
                     real_ask_result(t, clears, exempt=ask_exempt)
                     log_decision({"combo": h.get("label", t), "ticker": t, "why": why, "kind": "combo", "result": "asked",
-                                  "note": f"REAL OFFER asked ({'estimate reached the bar' if from_est else 'partial'}): got "
-                                          f"{('$%.2f' % got) if got else 'no offer'}, bar ${slip * thr:.2f}, "
+                                  "note": f"REAL OFFER asked ({'estimate reached the bar' if from_est else 'partial'}): {'an offer' if got else 'no offer'} "
+                                          f"(amounts not logged), "
                                           f"{'will try to sell' if clears else 'not sold'}",
                                   "offer": round(got or 0, 2), "bar": round(slip * thr, 2), "estimate_driven": from_est})
                 if not o.get("offer") or o["offer"] / max(o.get("frac", 1.0), 0.01) < slip * thr:
@@ -7560,8 +7613,8 @@ def mom_record(kind, t, live, q, pays, cost, o_est, o_net, real_flag, quote_age,
                 MOM["told"][t] = now
         if (protect or cut) and not was_ep:                    # once per episode, not every pass
             rule = "protect" if protect else "cut"
-            console_note(f"MOMENTUM would sell {t} rule={rule} z={z:.1f} q {q_peak:.0%}->{q:.0%} offer net ${o_net:.2f} "
-                         f"vs cost ${cost:.2f} (today: {d.get('reason') or 'hold'}{', ' + short if short else ''})")
+            console_note(f"MOMENTUM would sell {t} rule={rule} z={z:.1f} q {q_peak:.0%}->{q:.0%} offer net vs cost "
+                         f"{'above' if o_net >= cost else 'below'} (amounts not logged) (today: {d.get('reason') or 'hold'}{', ' + short if short else ''})")
         if say_no:                                             # every 10 min per position
             console_note(f"NO SELL {t}: blocked by {long_}")
         if not write:
@@ -11081,7 +11134,7 @@ def autosell_pass():
         return []
     if trading_paused():                   # (#421) Pause stops every automatic sale; an unreadable Pause counts as paused
         return []
-    acct, _, _ = fetch_account(every_league=True)
+    acct, _, _ = fetch_account(every_league=True, **({"urgent": True} if sell_read_urgent() else {}))   # (r160) a take-profit read is not skipped by a cooldown
     resting = resting_sells()
     done = []
     for a in acct or []:
@@ -12247,8 +12300,8 @@ def _accept_with_retries(ticker, o, h, label, frac, agreed, floor=None):
                 haptic("success")             # a haptic needs a tap behind it (auto cash-out has none)
             if auto and attempt and o["offer"] < agreed - 0.005:   # #395: a retry sold under the first agreed offer
                 info["below_agreed"] = round(agreed - o["offer"], 2)   # (it only had to clear the smart-sell line)
-                console_note(f"auto cash-out: {ticker} sold on retry {attempt} for {money(o['offer'])}, "
-                             f"{money(info['below_agreed'])} under the first agreed {money(agreed)}")
+                console_note(f"auto cash-out: {ticker} sold on retry {attempt} below the first agreed price "
+                             "(amounts not logged)")
             extra = f" (after {attempt} retr{'y' if attempt == 1 else 'ies'})" if attempt else ""
             if fx is not None and fx.get("mode") == "flex" and not fx.get("old"):     # taken only because waiting looked worse
                 extra += f" (under the {money(agreed)} first offer: {fx.get('why')})"
@@ -12497,7 +12550,7 @@ def mine_page(live=False):
     e = html.escape
     if not live:
         loading("Reading your Kalshi account…")
-    acct, balance, note = fetch_account(every_league=True, **({"urgent": True} if live and sell_read_urgent() else {}))   # Live shows every sport
+    acct, balance, note = fetch_account(every_league=True, **({"urgent": True} if live and live_read_urgent() else {}))   # Live shows every sport; (r160) urgent in a cooldown too, so won/lost alerts are not dropped
     head = ("<!doctype html><html><head><meta charset='utf-8'>"
             "<meta name='viewport' content='width=device-width,initial-scale=1'>"
             f"<title>My Kalshi combos</title><style>{CSS}</style></head><body>")
@@ -16139,7 +16192,7 @@ def main():
     CTX.update({"games": games, "all_games": all_games, "days": days, "sunday": sunday,
                 "locks": locks, "skipped": skipped, "news": news, "notes": notes, "combos": combos,
                 "build_id": build_id, "stake": CFG["stake"], "offers": {}, "autoq": True})
-    console_note(f"Built {len(combos)} combos (${len(combos) * CFG['stake']}). Opening results...")
+    console_note(f"Built {len(combos)} combos. Opening results...")
     show_build()
 
 
@@ -26317,16 +26370,24 @@ def fa_timing_skip(st, items, ids, own, now, log=print, day=None):
         except Exception as e:                            # can't write it down: buy nothing this pass rather than risk a later buy
             log("full auto buy timing: nothing approved this pass:", type(e).__name__, e)
             return []
-        log(f"full auto skipped a ${stake:.2f} buy {FAL_TIMING_WINDOWS[b]}: autopilot stopped buying in that window "
-            "because those buys lost money after fees (its log has the dollars). It stays skipped for the rest of the day.")
+        log(f"full auto skipped a buy {FAL_TIMING_WINDOWS[b]}: autopilot stopped buying in that window "
+            "because those buys lost money after fees (amounts not logged). It stays skipped for the rest of the day.")
     if len(keep) < len(ids):                              # (#793) the skip-share alert: log it when the filter is turning away too much
+        _timing_share_alert(now, log)
+    return keep
+
+
+def _timing_share_alert(now, log):
+    """The skip-share alert (timing skips and CLV vetoes both count). At most one a day. Never raises."""
+    try:
         sh = timing_skip_share(now)
-        if sh and sh["alert"] and now - _TIMING_ALERT_AT.get("at", 0) >= 86400:   # at most one alert a day
+        if sh and sh["alert"] and now - _TIMING_ALERT_AT.get("at", 0) >= 86400:
             _TIMING_ALERT_AT["at"] = now
-            log(f"full auto buy timing ALERT: the timing filter has turned away {sh['share']:.0%} of the last "
+            log(f"full auto buy timing ALERT: the timing filter and the closing-price check have turned away {sh['share']:.0%} of the last "
                 f"{FAL_TIMING['share_days']} days' buys ({sh['skipped']} of {sh['skipped'] + sh['bought']}), over the "
                 f"{FAL_TIMING['share_alert']:.0%} line. Check Settings > Full auto, or Undo / Reset buy timing if it looks wrong.")
-    return keep
+    except Exception:
+        pass
 
 
 # ---- (CLV veto) VETO ONLY. Full auto may skip a chosen buy when real full-auto bets bought in that same hours-before-start window
@@ -26409,12 +26470,31 @@ def clv_veto_windows(st, now=None):
             lb = _guard_bootstrap(ds, 0, f"clv:{b}")
             if ev["ok"] and lb > 0:
                 out.append((sum(x[2] for x in v), b))
-        out = {b for _, b in sorted(out)[:CLV_VETO["max_vetoed"]]}
-        CLV_RUN.update(at=now, key=id(STORE.get("db")), val=set(out))
+        ordered = [b for _, b in sorted(out)[:CLV_VETO["max_vetoed"]]]   # worst dollars first
+        out = set(ordered)
+        CLV_RUN.update(at=now, key=id(STORE.get("db")), val=set(out), ord=ordered)
         return out
     except Exception as err:
         console_note(f"clv veto: no veto ({type(err).__name__})")
         return set()
+
+
+PREGAME_WINDOWS = ("lt1h", "1-6h", "6-24h", "24h+")
+
+
+def learner_window_cap(blocked_first, extra):
+    """(r160 nit) The combined cap: the timing skip and the CLV veto each have their own cap, so together they could shut all four
+    pre-game buy windows. `blocked_first` = windows already blocked (timing skip), `extra` = windows the CLV veto wants, worst first.
+    Returns the part of `extra` that may be used so at least one pre-game window always stays open for a bet. Only ever removes
+    from `extra` (it can only let more buys through than the uncapped veto, never fewer than the timing skip alone)."""
+    out, shut = [], {b for b in blocked_first if b in PREGAME_WINDOWS}
+    for b in extra:
+        if b not in PREGAME_WINDOWS:
+            out.append(b)                                  # 'live' is never vetoed by the CLV veto anyway; no cap applies
+        elif b in shut or len(shut) + 1 <= len(PREGAME_WINDOWS) - 1:
+            shut.add(b)
+            out.append(b)
+    return out
 
 
 def fa_clv_veto(st, items, ids, own, now, log=print, day=None):
@@ -26424,11 +26504,21 @@ def fa_clv_veto(st, items, ids, own, now, log=print, day=None):
     CLV_RUN["used"] = set()
     try:
         skip = clv_veto_windows(st, now)
-        if not skip:
-            return ids
         day = day or _panel_day(now)
         if CLV_RUN.get("day") != day:
-            CLV_RUN.update(day=day, noted=set())              # the autopilot-log line is once per window per panel day
+            CLV_RUN.update(day=day, noted=set())              # the autopilot-log lines are once per window per panel day
+        if skip:                                          # combined cap with the timing skip: one pre-game window always stays open
+            order = [b for b in (CLV_RUN.get("ord") or []) if b in skip] + sorted(b for b in skip if b not in (CLV_RUN.get("ord") or []))
+            kept = set(learner_window_cap(timing_skip_windows(st), order))
+            if kept != set(skip):
+                left = sorted(b for b in set(skip) - kept if "open:" + b not in CLV_RUN["noted"])   # once per window per panel day
+                if left:
+                    CLV_RUN["noted"].update("open:" + b for b in left)
+                    log("full auto CLV veto: not vetoing", ", ".join(FAL_TIMING_WINDOWS.get(b, b) for b in left),
+                        "so at least one buying window stays open.")
+            skip = kept
+        if not skip:
+            return ids
         byid = {c["id"]: c for c in items}
         keep, dropped, rows = [], [], []
         for i in ids:
@@ -26463,6 +26553,7 @@ def fa_clv_veto(st, items, ids, own, now, log=print, day=None):
                 _fa_update(note)
             except Exception:
                 pass
+    _timing_share_alert(now, log)
     return keep
 
 
@@ -26480,7 +26571,7 @@ def timing_skip_share(now):
         _tskip_table()
         _timing_table()
         since = now - FAL_TIMING["share_days"] * 86400
-        sk = int(store_rows_strict("select count(*) c from timing_skips where ts >= ? and coalesce(src,'timing')='timing'", (since,))[0]["c"] or 0)
+        sk = int(store_rows_strict("select count(*) c from timing_skips where ts >= ? and coalesce(src,'timing') in ('timing','clv')", (since,))[0]["c"] or 0)
         bt = int(store_rows_strict("select count(*) c from timing_log where mode='real' and auto=1 and ts >= ?", (since,))[0]["c"] or 0)
         tot = sk + bt
         share = sk / tot if tot else 0.0
@@ -27441,11 +27532,14 @@ def _chal_check(rec, key, dirn, frm, to, ev, now, st, vetoes, L=None):
     try:
         if ev.get("via") == "clv":
             return True, ev                                  # protective: the price check is clearly negative, it only tightens
+        if ev.get("decay") and dirn == "tighter":
+            return True, ev                                  # (r160 nit) a fading-edge tighten rests on its own evidence (3+ stopped bets that lost, a bootstrap
+            #   low end above 0): the paper check needs 7+ days it may never have, and a tighten only ever skips more, so it does not wait for it
         ok, info = ap_chal_confirm(rec, key, dirn, frm, to, now, st)
         if ok:
             return True, (ev if info.get("off") else dict(ev, via="gate+chal", chal=info))
         wk = _chal_held_weeks(L, key, now, dirn)
-        if (not ev.get("decay") and info.get("why") == "thin" and info.get("net", 0.0) >= 0 and wk >= CHAL["relax_weeks"]
+        if (info.get("why") == "thin" and info.get("net", 0.0) >= 0 and wk >= CHAL["relax_weeks"]
                 and info.get("days", 0) >= 1 and info.get("rec_days", 0) >= CHAL["rec_days"]
                 and info.get("newest_at", 0) >= now - CHAL["live_age"]):   # the challenger must be alive: recorded on enough days AND a settled-bet day rewritten in the last 2 days (the newest 3 days are rewritten every 6 h), else fail closed
             return True, dict(ev, via="gate+thin", chal=info, held_weeks=wk)
@@ -27608,6 +27702,8 @@ def _fal_apply(s, plan, now):
                        + ("." if a["dir"] == "tighter" else ", and the price has not been moving against these buys."))
             else:
                 why = f"on {ev['band']} past bets this would have made {usd_signed(ev['gain'])} more after fees."
+            if ev.get("decay"):
+                why += " The paper check was not asked: tightening only skips more bets, so a fading edge does not wait for it."
             if ev.get("via") == "clv":
                 why += " Kalshi's price has also been moving against these buys after full auto bought (the price check is clearly negative)."
             cf = ev.get("chal") if ev.get("via") in ("gate+chal", "gate+thin") and isinstance(ev.get("chal"), dict) else None
@@ -27615,8 +27711,9 @@ def _fal_apply(s, plan, now):
                 why += (f" The paper check had been too thin to judge this for {ev.get('held_weeks')} weeks running (only {cf['days']} days where it "
                         f"decided any bet differently, and together they did not lose), so the evidence alone decided it.")
             elif cf:
-                why += (f" The paper check agreed: over {cf['days']} days it decided {cf['diff_n']} bets differently and, "
-                        f"counting only those bets, came out {usd_signed(cf['net'])} ahead after fees (the newest days agreed too).")
+                why += (f" The paper check backed it: over {cf['days']} days it decided {cf['diff_n']} bets differently and, "
+                        f"counting only those bets, came out {usd_signed(cf['net'])} ahead after fees (the newest days agreed too). "
+                        "This is a re-check of the same recent bets, so on a setting's first pass it is not independent proof.")
             say("step", key, f"{_fal_change(key, a['dir'], a['to'])}: {why}", ev={"band": ev["band"], "gain": ev["gain"], "hold_n": ev["hold_n"],
                                                           "hold": ev["hold"], "lb": a["lb"], "from": a["from"], "to": a["to"],
                                                           "borrow": bool(a.get("borrow")), **({"via": ev["via"], "chal": cf} if cf else {}), **({"decay": True} if ev.get("decay") else {})})
@@ -27899,7 +27996,8 @@ def _chal_veto_words(info):
     why = (info or {}).get("why")
     n = int((info or {}).get("days") or 0)
     if why == "thin":
-        return f"the paper check has only {n} of the {CHAL['min_days']} days it needs where this change would have decided any bet differently"
+        return (f"the paper check has only {n} of the {CHAL['min_days']} days it needs where this change would have decided any bet "
+                "differently, so it cannot judge this change yet (held for thin data, not turned down)")
     if why == "disagrees":
         return "the paper check over the last month, or its newest days, did not back this change"
     if why == "mixed":
@@ -27980,19 +28078,19 @@ def fa_lessons_set(on):
 AP_SWITCHES = {
     "chal_confirm": {"name": "Paper double-check",
                      "text": "A step the evidence passed is only taken when the saved paper run also backed it.",
-                     "off": "Autopilot steps now go by the evidence alone, without the paper double-check.",
+                     "off": "Paper double-check is off. This makes full auto less cautious: its steps now go by the evidence alone, without the paper double-check.",
                      "on": "Autopilot steps need the paper double-check again."},
     "sbwin": {"name": "Win-chance bar for hold bets",
               "text": "Autopilot may raise the win chance a Smart Buy hold bet needs, and leaves out bets under it.",
-              "off": "Autopilot no longer raises the win-chance bar for hold bets; the starting rule applies.",
+              "off": "Win-chance bar is off. This makes full auto less cautious: it will no longer leave out hold bets under a raised win-chance bar, and the starting rule applies.",
               "on": "Autopilot may raise the win-chance bar for hold bets again, when the evidence backs it."},
     "clv_veto": {"name": "Closing-price veto",
                  "text": "Skips a buy window where full auto's settled bets keep losing to the closing price.",
-                 "off": "The closing-price veto is off; it will not skip any buy windows.",
+                 "off": "Closing-price veto is off. This makes full auto less cautious: it will no longer skip buy windows that keep losing to the closing price.",
                  "on": "The closing-price veto is on again; it may skip buy windows that keep losing to the closing price."},
     "edge_decay": {"name": "Fading-edge tightening",
                    "text": "When a bar's recent bets keep losing after fees while its older ones did better, full auto tightens it one step on less evidence.",
-                   "off": "Fading-edge tightening is off; full auto can stay looser after results worsen, until the normal weekly evidence says otherwise.",
+                   "off": "Fading-edge tightening is off. This makes full auto less cautious: it can stay looser after results worsen, until the normal weekly evidence says otherwise.",
                    "on": "Fading-edge tightening is on again; full auto may tighten a bar one step when its recent results fade."},
 }
 
@@ -28096,13 +28194,18 @@ def ap_undo(now=None):
             old_hold = float(L["holds"].get(key) or 0)
         except (TypeError, ValueError):
             old_hold = 0.0
-        L["holds"][key] = max(round(now + AP_HOLD), round(old_hold)) if old_hold == old_hold else round(now + AP_HOLD)
+        if not math.isfinite(old_hold):                      # (r160 nit) a saved NaN / Infinity hold is invalid (round(inf) raises): ignore it
+            old_hold = 0.0
+        old_hold = min(old_hold, now + 2 * AP_HOLD)          # and nothing longer than the longest hold autopilot itself sets (28 days)
+        L["holds"][key] = max(round(now + AP_HOLD), round(old_hold))
+        hold_days = max(AP_HOLD, round(old_hold) - now) / 86400
+        stays = "2 weeks" if hold_days <= 14.5 else f"{round(hold_days / 7)} weeks"
         lr = L["last"].get(rec)
         if isinstance(lr, dict) and lr.get("key") == key:
             lr["judged"] = True                              # no later automatic revert of what Pete already undid
         ch["undone"] = True
         txt = (f"Autopilot: you undid {_fal_name(key)}: {_fal_val_text(rec, ch['to'])} → {_fal_val_text(rec, back)}. "
-               f"It stays there for 2 weeks.")
+               f"It stays there for {stays}.")
         L["log"].append({"at": round(now), "kind": "undo", "key": key, "text": txt})
         del L["log"][:-FAL["log"]]
         out["r"] = (True, txt)
@@ -36133,10 +36236,6 @@ def exposure_paper_summary():
         return {}
 
 
-def _expo_money(x):
-    return "-$%.0f" % abs(x) if x < 0 else "$%.0f" % x
-
-
 def exposure_paper_line(info, summary):
     """The plain-English line for the log. `info` is what the pass found (exposure_paper_pass's result)."""
     bank = info.get("bank") or 0
@@ -36150,9 +36249,9 @@ def exposure_paper_line(info, summary):
         bits.append("%d game%s with 2+ bets stacked" % (info["stacked"], "" if info["stacked"] == 1 else "s"))
     top = info.get("top_game")
     if top:
-        bits.append("biggest game %s %s%s" % (top[0], _expo_money(top[1]), " (%.0f%% of the bankroll)" % (100 * top[1] / bank) if bank else ""))
+        bits.append("biggest game %s%s" % (top[0], " (%.0f%% of the bankroll, amount not logged)" % (100 * top[1] / bank) if bank else " (amount not logged)"))
     if info.get("day_cost") and bank:
-        bits.append("today %s (%.0f%%)" % (_expo_money(info["day_cost"]), 100 * info["day_cost"] / bank))
+        bits.append("today %.0f%% of the bankroll (amount not logged)" % (100 * info["day_cost"] / bank))
     line = "exposure (paper only, nothing is blocked): " + "; ".join(bits) + "."
     if summary and summary.get("n"):
         b, a = summary["blocked"], summary["all"]
@@ -36163,8 +36262,8 @@ def exposure_paper_line(info, summary):
             if b["net"] is None:
                 line += ", too few settled yet (under %d) to show what they made." % EXPO["dollar_n"]
             else:
-                line += ", and the %d that settled made %s on %s staked (%.0f%%)" % (
-                    b["settled"], _expo_money(b["net"]), _expo_money(b["staked"]), 100 * (b["roi"] or 0))
+                line += ", and the %d that settled %s (%.0f%% on what was staked, amounts not logged)" % (
+                    b["settled"], "made money" if b["net"] > 0 else "lost money" if b["net"] < 0 else "broke even", 100 * (b["roi"] or 0))
                 if a["roi"] is not None:
                     line += " against %.0f%% for all bets" % (100 * a["roi"])
                 line += (", a small sample." if b["settled"] < 50 else ".")

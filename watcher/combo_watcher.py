@@ -22,7 +22,7 @@ ENGINE = os.path.join(HOME, "engine.py")
 CONF = os.path.join(HOME, "watcher.json")
 REPO = "https://raw.githubusercontent.com/peetah-138/nfl-combo-planner/main/"
 NTFY = os.environ.get("COMBOWATCH_NTFY", "https://ntfy.sh")
-WATCHER_VERSION = "2026.12.03.160"
+WATCHER_VERSION = "2026.12.03.161"
 
 # Settings the phone may change on the watcher. Keys and anything else are never accepted.
 SYNCED = ("take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "bankroll", "ride", "tp_follow", "tp_auto", "tp_ladder", "refresh_secs", "auto_sell", "auto_cap", "flex_sell", "flex_learn", "flex_backstop", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "learned_guards", "mkt_hold",
@@ -326,8 +326,15 @@ def share_account_cooldown(E):
             _COOL_SHARED.update(cool=E.ACCT_COOL, flight=E._ACCT_FLIGHT)
         else:
             E.ACCT_COOL, E._ACCT_FLIGHT = _COOL_SHARED["cool"], _COOL_SHARED["flight"]
+    except (AttributeError, KeyError):
+        pass                                       # an older engine without the cooldown (or one copy's bypass shared first): nothing to share
+    try:                                           # (r160) the live loop's bypass throttle is one clock too, not one per copy
+        if "bypass" not in _COOL_SHARED:
+            _COOL_SHARED["bypass"] = E.ACCT_LIVE_BYPASS
+        else:
+            E.ACCT_LIVE_BYPASS = _COOL_SHARED["bypass"]
     except AttributeError:
-        pass                                       # an older engine without the cooldown: nothing to share
+        pass                                       # an older engine without the bypass state
 
 
 DEP = {"conf": None}                               # set by main(); the web app's copy only logs
@@ -2780,6 +2787,10 @@ def maker_retry_round(odds, notifier=None):
         return
     for code in due:
         try:
+            try:                                          # (r160) the account read may wait up to 45 s for the shared-read
+                H.fetch_account(max_age=60, every_league=True)   # lock: do it BEFORE taking odds.lock; the cap check inside
+            except Exception:                             # then finds it cached (or fails closed fast in a cooldown)
+                pass
             with odds.lock:
                 snap = odds.get(code, "")
                 did = H.maker_retry_pass(snap, alert=notifier.add if notifier else None, log=log)
@@ -2787,6 +2798,11 @@ def maker_retry_round(odds, notifier=None):
                 log(f"standing orders {code} (retry):", "; ".join(did))
         except Exception as err:
             log(f"standing orders retry {code} skipped:", type(err).__name__, err)
+            try:                                          # (r160) a pass that raised before its spend check must not stay due
+                if code in H.MAKER_RETRY:                 # (entry still there = the check never ran)
+                    H.maker_retry_note(code)                  # (it ran every quick round): back off, still capped at 5 tries.
+            except Exception:                             # Nothing was bought: the exception aborted the pass.
+                pass
 
 
 def smart_buy_universe(odds):
@@ -3166,7 +3182,7 @@ class WebBuild:
             H.set_league(b["lg"])
             H.CTX.clear()
             H.CTX.update(combos=b["combos"], stake=b["stake"], offers={i: off}, build_id=None)
-            log("web buy:", b["lg"], "combo", i, f"${off['stake']}")
+            log("web buy:", b["lg"], "combo", i, "(amount not logged)")
             with H.manual_tap():
                 r = H.accept_offer(i, expect_legs=list(legs))
         b["offers"].pop(i, None)
@@ -6308,12 +6324,14 @@ def start_hub(conf, E, odds=None):
             # can't force a Kalshi read per request. A held-back copy is flagged: the app uses it but doesn't keep it.
             at = E.ACCT_CACHE.get("at") or 0
             fresh = bool(req.get("fresh"))               # (#450) a guard check (max_age=0) must see Kalshi now: no floor
-            moved = fresh or getattr(E, "money_seen", float)() > at
+            urgent = bool(req.get("urgent"))             # (r160) a sell-path read: it ignores the cooldown and the lock
+            moved = fresh or (E.acct_moved(at, fresh, urgent) if hasattr(E, "acct_moved") else getattr(E, "money_seen", float)() > at)
             floor = getattr(E, "HUB_FRESH_FLOOR", 3)
             held = moved and bool(E.ACCT_CACHE.get("value")) and time.time() - at < floor and not fresh
             if held:
                 print(f"hub account: fresh read held back ({time.time() - at:.1f}s-old copy, floor {floor}s)", flush=True)
-            out = {"value": list(E.fetch_account(max_age=15 if held or not moved else 0, every_league=True))}
+            kw = {"urgent": True} if urgent else {"flight_wait": getattr(E, "HUB_FLIGHT_WAIT", 20.0)}   # (r160) wait < the app's 30 s
+            out = {"value": list(E.fetch_account(max_age=15 if held or not moved else 0, every_league=True, **kw))}
             if held:
                 out["held_back"] = True
             return out
