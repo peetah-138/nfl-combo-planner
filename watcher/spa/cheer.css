@@ -1,0 +1,18 @@
+/* Cheers (motion polish 4): see-through overlays only, transform and opacity only, no loops, never over a number's taps. */
+.trow.chw,.leg.chl,.kpis.hero.chm,#fa h3 .tag.chf{position:relative}
+.trow.chw::after,.kpis.hero.chm::after,.leg.chl::after,#fa h3 .tag.chf::after{content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;box-shadow:0 0 0 2px var(--good,#1fb26b),0 0 22px 3px var(--good,#1fb26b);opacity:0}
+.trow.chw::after{animation:chring 1.4s ease-out 1 both}
+.kpis.hero.chm::after{animation:chring 1.6s ease-out 1 both}
+.leg.chl::after,#fa h3 .tag.chf::after{box-shadow:0 0 0 2px var(--good,#1fb26b);animation:chring 1.1s ease-out 1 both}
+.leg.chl{animation:chpop .6s cubic-bezier(.2,.9,.3,1.4) 1 both}
+@keyframes chring{0%{opacity:0;transform:scale(.97)}20%{opacity:.6;transform:scale(1)}100%{opacity:0;transform:scale(1.03)}}
+@keyframes chpop{0%{transform:scale(1)}40%{transform:scale(1.12)}100%{transform:scale(1)}}
+@media (prefers-reduced-motion:reduce){.trow.chw::after,.kpis.hero.chm::after,.leg.chl::after,#fa h3 .tag.chf::after{animation:none!important;opacity:0}.leg.chl{animation:none!important}}
+:root[data-motion=off] .trow.chw::after,:root[data-motion=off] .kpis.hero.chm::after,:root[data-motion=off] .leg.chl::after,:root[data-motion=off] #fa h3 .tag.chf::after{animation:none!important;opacity:0}
+:root[data-motion=off] .leg.chl{animation:none!important}
+html.mhide .trow.chw::after,html.mhide .kpis.hero.chm::after,html.mhide .leg.chl::after,html.mhide #fa h3 .tag.chf::after{animation:none!important;opacity:0}
+/* a win whose row is not on screen (it sits under Settled): the Settled chip gets the ring instead */
+.lchips .chip.chw{position:relative}
+.lchips .chip.chw::after{content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;box-shadow:0 0 0 2px var(--good,#1fb26b),0 0 16px 2px var(--good,#1fb26b);opacity:0;animation:chring 1.4s ease-out 1 both}
+@media (prefers-reduced-motion:reduce){.lchips .chip.chw::after{animation:none!important;opacity:0}}
+:root[data-motion=off] .lchips .chip.chw::after,html.mhide .lchips .chip.chw::after{animation:none!important;opacity:0}
