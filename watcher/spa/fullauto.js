@@ -45,7 +45,14 @@ function faLessons(v,on,full){const L=v.lessons;if(!L)return '';
   ${faDrift(L.drift,full)}
   ${faScore(L.scorecard)}
   ${full&&L.undo?`<div class="fabtns"><button class="btn" onclick="faUndo(this)">Undo last change</button> <span class="m" style="font-size:12px">${esc(L.undo)}</span></div>`:''}
-  ${full?`<div class="fabtns"><button class="btn" onclick="faLessonsSet(this,${L.switch?'false':'true'})">${L.switch?'Turn Autopilot off':'Turn Autopilot on'}</button></div>`:''}`;}
+  ${full?`<div class="fabtns"><button class="btn" onclick="faLessonsSet(this,${L.switch?'false':'true'})">${L.switch?'Turn Autopilot off':'Turn Autopilot on'}</button></div>`:''}
+  ${faSwitches(L.switches,full)}`;}
+/* Learning safety switches: three protective checks that used to need a file edit. Plain words, state and one tap each; the server checks the key again. */
+function faSwitches(sw,full){if(!Array.isArray(sw)||!sw.length)return '';
+ const rows=sw.map(x=>`<li class="faswrow" style="display:flex;gap:8px;align-items:center;justify-content:space-between;overflow-wrap:anywhere"><span><b>${esc(x.name)}</b> <span class="tag ${x.on?'good':''}">${x.on?'On':'Off'}</span><br><span class="m" style="font-size:12px">${esc(x.text)}</span></span>${full?`<button class="btn ghost" type="button" style="min-height:44px;min-width:44px" aria-label="${x.on?'Turn off':'Turn on'} ${esc(x.name)}" data-key="${esc(x.key)}" data-on="${x.on?'false':'true'}" onclick="faSwitchSet(this,this.dataset.key,this.dataset.on==='true')">${x.on?'Turn off':'Turn on'}</button>`:''}</li>`).join('');
+ return `<details class="m faswitches" style="font-size:12px;margin-top:8px"><summary data-hsw="0" style="min-height:44px;display:flex;align-items:center;cursor:pointer"><b>Learning safety switches</b></summary><div class="m" style="font-size:12px">On is the normal setting. Turning one off removes that extra check; turning it on puts it back. Your bankroll, daily cap, loss limit and Pause never change.</div><ul class="fab">${rows}</ul></details>`;}
+function faSwitchSet(b,key,on){if(!on&&!confirm('Turn this check off? Autopilot will skip this extra safety check until you turn it back on.'))return;
+ hap('light');btnBusy(b);return api('/app/api/act',{a:'full_auto_switch',key:key,on:on}).then(r=>{toast(r.msg,5000);btnState(b,!!r.ok);setTimeout(()=>load(S.view),600)}).catch(()=>btnState(b,false));}
 /* (#758) "What it learned this week": one plain line per setting (its value now, the last change with the dollars behind it, or
    "no change yet: X of Y bets needed") and how careful the brake is. Display only: the lines come built from the engine (fal_progress). */
 /* "What I learned this week": one plain line per autopilot or Smart Sell step of the last 7 days (what changed, from and to, why, what the
