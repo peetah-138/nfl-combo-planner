@@ -2952,7 +2952,7 @@ def _fetch_account(fresh=False, urgent=False):
         step = "balance"
         bal = read_with_retry(step, lambda: account_get(key, key_id, "/portfolio/balance"), budget)
         note_pots(bal)
-        acct_cooldown_good(bypass)                # every read answered: the cooldown ends, the escalation only decays a step
+        acct_cooldown_good(bypass)                # only a genuine good read outside a cooldown clears it (a bypass read does not)
     except (ValueError, PermissionError) as err:
         ACCT_FAIL["step"] = step                  # (#757) diagnostic only: which read failed, for the log
         return None, None, str(err)

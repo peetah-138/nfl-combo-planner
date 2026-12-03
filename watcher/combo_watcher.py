@@ -326,8 +326,8 @@ def share_account_cooldown(E):
             _COOL_SHARED.update(cool=E.ACCT_COOL, flight=E._ACCT_FLIGHT)
         else:
             E.ACCT_COOL, E._ACCT_FLIGHT = _COOL_SHARED["cool"], _COOL_SHARED["flight"]
-    except AttributeError:
-        pass                                       # an older engine without the cooldown: nothing to share
+    except (AttributeError, KeyError):
+        pass                                       # an older engine without the cooldown (or one copy's bypass shared first): nothing to share
     try:                                           # (r160) the live loop's bypass throttle is one clock too, not one per copy
         if "bypass" not in _COOL_SHARED:
             _COOL_SHARED["bypass"] = E.ACCT_LIVE_BYPASS
