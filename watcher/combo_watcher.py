@@ -3166,7 +3166,7 @@ class WebBuild:
             H.set_league(b["lg"])
             H.CTX.clear()
             H.CTX.update(combos=b["combos"], stake=b["stake"], offers={i: off}, build_id=None)
-            log("web buy:", b["lg"], "combo", i, f"${off['stake']}")
+            log("web buy:", b["lg"], "combo", i, "(amount not logged)")
             with H.manual_tap():
                 r = H.accept_offer(i, expect_legs=list(legs))
         b["offers"].pop(i, None)

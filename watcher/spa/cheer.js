@@ -51,7 +51,7 @@ function firstText(kind,name){return kind==='win'?'First win on this phone'+(nam
 function gate(o){o=o||{};const words=!o.hidden&&!o.stale&&!!o.fresh;return {words,motion:words&&!o.reduce&&!o.off};}
 /* is this paint a catch-up (the first fresh one of the page load, or after a gap)? consecutive pictures belong to the live moments */
 function isCatchUp(lastAt,now){return lastAt==null||now-lastAt>GAP_MS||now<lastAt;}
-function pushFired(list,keys){const a=(Array.isArray(list)?list:[]).filter(x=>!keys.includes(x)).concat(keys);return a.slice(-FIRED_MAX);}
+function pushFired(list,keys){keys=Array.from(new Set(keys||[]));const a=(Array.isArray(list)?list:[]).filter(x=>!keys.includes(x)).concat(keys);return a.slice(-FIRED_MAX);}
 function weekId(t){const d=new Date(t),w=(d.getDay()+6)%7;d.setHours(0,0,0,0);d.setDate(d.getDate()-w);return d.getFullYear()+'-'+(d.getMonth()+1)+'-'+d.getDate();}
 function dayId(t){const d=new Date(t);return d.getFullYear()+'-'+(d.getMonth()+1)+'-'+d.getDate();}
 

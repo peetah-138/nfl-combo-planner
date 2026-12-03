@@ -32,6 +32,11 @@ E._tskip_table()
 out = E.fa_clv_veto({}, items, [c["id"] for c in items], {}, NOW, lambda *a: logs.append(" ".join(map(str, a))), "dR")
 ok("all four windows vetoed: exactly one buy window stays open", len(out) == 1, out)
 ok("and the log says why", any("stays open" in line for line in logs), logs)
+logs.clear()
+E.fa_clv_veto({}, items, [c["id"] for c in items], {}, NOW, lambda *a: logs.append(" ".join(map(str, a))), "dR")
+ok("the 'stays open' line is once per window per panel day (a second pass says nothing)", not any("stays open" in line for line in logs), logs)
+E.fa_clv_veto({}, items, [c["id"] for c in items], {}, NOW, lambda *a: logs.append(" ".join(map(str, a))), "dR2")
+ok("...and speaks again on the next panel day", any("stays open" in line for line in logs), logs)
 E.timing_skip_windows = lambda st: {"lt1h", "1-6h", "6-24h"}
 E.CLV_RUN["ord"] = ["24h+"]
 E.clv_veto_windows = lambda st, now: {"24h+"}
