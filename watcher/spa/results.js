@@ -15,7 +15,7 @@ function kpiTiles(d){const pl=d.pl||0,won=d.won||0,cashed=d.cashed||0;
 function renderResults(){const d=S.res;const m=$('#main');if(!d){m.innerHTML=(S.lerr||{}).results?errCard('results'):resultsSkel();return;}
  if(S.scrub){S.resDirty=true;return;}
  const sh=d.shadow;
- m.innerHTML=`<div class="grid"><div>${!d.settled&&!(d.history||[]).length&&d.board===undefined?`<div class="card empty" data-ic="📊" style="margin-bottom:16px"><b>No results yet</b>Profit and what's working fill in as bets settle.<br><button class="btn acc" onclick="go('build')">See today's bets</button></div>`:''}${pbBlock(d.board===undefined?null:d.board,S.an)}${d.board&&d.board.n||!d.settled?'':kpiTiles(d)}
+ m.innerHTML=`<div class="grid"><div>${dayPanel(d)}${!d.settled&&!(d.history||[]).length&&d.board===undefined?`<div class="card empty" data-ic="📊" style="margin-bottom:16px"><b>No results yet</b>Profit and what's working fill in as bets settle.<br><button class="btn acc" onclick="go('build')">See today's bets</button></div>`:''}${pbBlock(d.board===undefined?null:d.board,S.an)}${d.board&&d.board.n||!d.settled?'':kpiTiles(d)}
   ${plChart(d)}
   ${anBlock(S.an)}${promoBlock(S.pr)}${edgeBlock(d)}
   ${historyBlock(d.history||[])}
@@ -23,7 +23,7 @@ function renderResults(){const d=S.res;const m=$('#main');if(!d){m.innerHTML=(S.
   <div class="card"><h3>Practice auto-trading <span>paper</span></h3>${sh&&sh.quotes?`<div class="mini">Settled<b>${sh.n}</b></div><div class="mini">Paper P/L<b class="${sh.back-sh.staked>=0?'up':'down'}">${smoney(sh.back-sh.staked)}</b></div>
    <div class="mini">Open<b>${sh.open}</b></div><div class="mini">Kalshi quotes, median<b>${pct(sh.median)} of fair</b></div><div class="mini">Buys at<b>${sh.min_pct}%+</b></div>${sh.same_game&&(sh.same_game.n||sh.same_game.open)?`<div class="mini">Same-game test (winner + total)<b class="${sh.same_game.pl>=0?'up':'down'}">${smoney(sh.same_game.pl)} · ${sh.same_game.n} settled, ${sh.same_game.open} open</b></div>`:''}`:'<div class="m">No quotes yet. The Mac asks within 8 hours of game time.</div>'}</div>
   <div class="card"><h3>Most accurate odds</h3><div class="m" style="font-size:13px">${esc(d.accuracy_text||'')}</div></div>
- </aside></div>`;wireScrubs(m);staleNote();}   // this redraw replaces #main, note and all: the analytics/promote reads landing, and every tap on this screen, call it directly, so the "older copy" note goes back on here
+ </aside></div>`;wireScrubs(m);staleNote();try{todayFx();}catch(e){}}   // this redraw replaces #main, note and all: the analytics/promote reads landing, and every tap on this screen, call it directly, so the "older copy" note goes back on here
 /* Profit by day or by week: bars you can drag a finger across (the readout and a haptic tick follow it) and tap to see
    that day's or week's bets in a sheet. Day = the last 14 days that had a result; Week = the last 12 weeks. */
 try{S.plr=localStorage.getItem('cw_plr')==='day'?'day':'week'}catch(e){S.plr='week'}
