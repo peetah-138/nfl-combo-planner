@@ -64,7 +64,7 @@ function legendFor(pend){const on=new Set();pend.forEach(c=>c.legs.forEach(l=>{c
  const it=[['up','<i class="pd"></i>Winning now'],['down','<i class="pd"></i>Losing now'],['live','<i class="pd"></i>Tied'],['won','✓ Won'],['lost','✕ Lost']].filter(x=>on.has(x[0]));
  return `<div class="legend">${it.map(x=>`<span class="leg ${x[0]}">${x[1]}</span>`).join('')}</div>`;}
 /* while a finger is on the chart the page holds still; the refresh that came in meanwhile paints on release */
-function renderLive(){if(S.scrub){S.liveDirty=true;return;}_renderLive();afterPaint();try{lvFx();}catch(e){}if(S.ideaOpen)ideaSheet();}
+function renderLive(){if(S.scrub){S.liveDirty=true;return;}_renderLive();afterPaint();try{lvFx();}catch(e){}try{todayFx();}catch(e){}if(S.ideaOpen)ideaSheet();}
 function liveSkel(){return `<div class="kpis hero"><div class="hsk"><i style="height:12px;width:46%"></i><i style="height:42px;width:58%"></i><i style="height:22px;width:40%"></i></div>
  <div class="hsk"><i style="height:50px"></i><i style="height:50px"></i></div></div><div class="hsk" style="padding:4px 0 10px"><i style="height:14px;width:34%"></i></div>`+liveCardSkel(3);}
 function liveCardSkel(n){return Array.from({length:n},()=>'<div class="skel lcsk" aria-hidden="true"></div>').join('');}   /* card-shaped: same height as a real card, so nothing jumps when data lands */
@@ -80,6 +80,7 @@ function _renderLive(){const d=S.live;const m=$('#main');
  const sumW=(d.cash_now||0)+sOpen.reduce((a,x)=>a+(x.worth||0),0),sumS=d.staked+sOpen.reduce((a,x)=>a+(x.cost||0),0),dl=sumW-sumS;
  m.innerHTML=`<div class="grid"><div>
  ${heroLive(d,pend,sOpen,sumW,sumS,dl)}
+ ${todayStrip(d,pend.length+sOpen.length)}
 
  ${recapCard()}${momentBar(cs)}${doNow(d,cs)}
  ${autoNote(pend.length+sOpen.length)}

@@ -576,8 +576,17 @@ def _pause_fail_note(err):
 
 
 def money(x):
-    sign = "-" if x < 0 and round(abs(x), 2) > 0 else ""    # -$3.50, never $-3.50
+    sign = "-" if x < 0 and round(abs(x), 2) > 0 else ""    # -$3.50
     return sign + (f"${abs(x):,.0f}" if abs(x) >= 10 else f"${abs(x):,.2f}".replace(".00", ""))
+
+
+def usd_signed(x, plus=False):
+    """The ONE way the learning and autopilot text shows a dollar amount that may be negative: "-$0.20", with the minus sign in front of the dollar sign.
+    plus=True puts a "+" on a gain ("+$0.10"). Always two decimals; a zero (or -0.00) has no sign."""
+    r = round(float(x), 2)
+    if r < 0:
+        return "-$%.2f" % abs(r)
+    return ("+$%.2f" % r) if plus and r > 0 else "$%.2f" % abs(r)
 
 
 # ================================================================ Kalshi
@@ -2288,12 +2297,12 @@ def done_stamp(a, cache):
 
 def realized_buckets(a, st=None):
     """(day, week_key) for the Results "Profit by day/week" bars, both from ONE realized date in ONE
-    local timezone so a bet can't land in different buckets (issue #91). Precedence: the realized
+    timezone (Pacific) so a bet can't land in different buckets (issue #91). Precedence: the realized
     transaction time (realized_ts), else the game-date "week" already on the bet. The week is the Sunday
     of the realized local day (sunday_of), the same rounding weeks always used."""
     ts = realized_ts(a, st)
     if ts:
-        d = dt.date.fromtimestamp(ts)             # the Mac's local day the money moved
+        d = dt.datetime.fromtimestamp(ts, PACIFIC).date()   # the Pacific day the money moved (the app's day boundary, wherever the Mac sits)
         return d.isoformat(), sunday_of(d).isoformat()
     wk = a.get("week") or ""                      # last resort: an un-timestamped bet still lands somewhere
     if wk:                                        # round the game date to its week too (daily leagues' week
@@ -2605,7 +2614,16 @@ def _lh_knob(now):
     at = run.get("at")
     at = float(at) if isinstance(at, (int, float)) and not isinstance(at, bool) else None
     if run.get("done") is False:
-        return {"ts": None, "bad": True, "note": "its last run ran out of time reading the settled bets (it tries again each day)"}
+        why = str(run.get("why") or "")
+        if "reading the settled bets" in why or "reading the bets" in why:
+            note = "its last run ran out of time reading the settled bets (it tries again each day)"
+        elif "ran out of time" in why:
+            note = "its last run ran out of time judging the settled bets (it tries again each day)"
+        else:
+            note = "its last run did not finish (it tries again each day)"
+        done_at = knob_state().get("_done_at")
+        done_at = float(done_at) if isinstance(done_at, (int, float)) and not isinstance(done_at, bool) else None
+        return {"ts": done_at, "bad": True, "note": note}     # ts = when it last really finished (None: never seen)
     return {"ts": at}
 
 
@@ -8537,7 +8555,7 @@ def live_view(mine, views, plan, chance_one, balance):
     week_pl = sum((a["back"] if a["status"] == "cashed" else a["pays"] if a["status"] == "won" else 0) - a["cost"]
                   for a in settled)
     today = day_money(MINE.get("acct") or mine)
-    return {"at": time.time(), "balance": balance, "combos": views, "today": today, "singles": singles, "singles_ok": singles_ok,
+    return {"at": time.time(), "balance": balance, "combos": views, "today": today, "fa_today": fa_today_view(), "singles": singles, "singles_ok": singles_ok,
             "auto_sell": bool(CFG.get("auto_sell")),
             "riding": sum(1 for v in views if v["group"] == "pending"),
             "staked": round(sum(v["cost"] for v in views if v["group"] == "pending"), 2),
@@ -25399,6 +25417,23 @@ def full_auto_view(paused=False, may_trade=True):
         return {"ok": False, "on": False, "blockers": ["Full auto couldn't read its state, so it stays off (" + type(err).__name__ + ")."]}
 
 
+def fa_today_view():
+    """The few full-auto numbers the Live screen's "Today" strip shows (display only; never raises, None = nothing to show):
+    on/off state, what the panel spent today against the daily cap, how many panel bets were bought today, and what it is
+    down today. The same read as the full-auto card (fa_check), trimmed so Live does not carry the whole card."""
+    try:
+        v = fa_check()
+        day = v["day"]
+        bought = sum(1 for d, c in _fa_rows(time.time(), days=1) if d == day and c.get("state") in PANEL_LIVE)
+        br = v.get("brake")
+        blockers = [b for b in (v.get("blockers") or []) if not (br and b.startswith("Paused itself"))]
+        state = "off" if not v.get("on") else "wait" if (blockers or br) else "run"
+        return {"on": bool(v.get("on")), "state": state, "spent": v.get("spent"), "cap": v.get("cap"), "bought": bought,
+                "loss_today": v.get("loss_today"), "paused": bool(br)}
+    except Exception:
+        return None
+
+
 def _fa_overlap_ok(c):
     """True when no game this extra touches is already over the overlap line. Unreadable: not ok (never a guess)."""
     try:
@@ -27025,7 +27060,7 @@ def _fal_val_text(rec, v):
     if rec == "sbwin":
         return "no extra bar" if int(v) <= 0 else f"hold-route buys need a {_sbwin_bar(v) * 100:g}% win chance"
     if rec in ("sbev", "skipfilter"):
-        return "no extra bar" if int(v) <= 0 else f"${SB_DIAL_BARS[int(v)]:+.2f} expected on $5"
+        return "no extra bar" if int(v) <= 0 else f"{usd_signed(SB_DIAL_BARS[int(v)], plus=True)} expected on $5"
     return f"{v * 100:g}% of the bankroll"
 
 
@@ -27406,18 +27441,18 @@ def _fal_apply(s, plan, now):
                 if ev.get("why") == "brake":
                     why = "the soft brake stepped in within the last week, so this setting tightens one step now instead of waiting for its weekly turn."
                 else:
-                    why = f"full auto's last 30 days were {money(ev['gain'])} after fees ({ev['band']} bets) and the bets since this setting last moved are also down."
+                    why = f"full auto's last 30 days were {usd_signed(ev['gain'])} after fees ({ev['band']} bets) and the bets since this setting last moved are also down."
             elif rec == "timing":
-                why = (f"on {ev['band']} past full-auto bets made in that window, buying there lost ${ev['gain']:.2f} net after fees "
+                why = (f"on {ev['band']} past full-auto bets made in that window, buying there lost {usd_signed(abs(ev['gain']))} net after fees "
                        "(the newer bets agree). Full auto now skips that window; Undo or Reset puts it back.") if a["dir"] == "tighter" else \
-                      f"on {ev['band']} past bets, buying there again would have made ${ev['gain']:.2f} more after fees."
+                      f"on {ev['band']} past bets, buying there again would have made {usd_signed(ev['gain'])} more after fees."
             elif rec in FAL_RISKY:
                 why = (f"the last 30 days were up after fees, the brake has been quiet for two weeks, and on {ev['band']} past bets "
-                       f"this would have made ${ev['gain']:.2f} more after fees.")
+                       f"this would have made {usd_signed(ev['gain'])} more after fees.")
             elif rec == "skipfilter":
                 tight = a["dir"] == "tighter"
                 why = (f"the {ev['band']} slots the buy filters skipped that fall under this bar "
-                       f"{'would have lost' if tight else 'would have made'} ${ev['gain']:.2f} "
+                       f"{'would have lost' if tight else 'would have made'} {usd_signed(abs(ev['gain']))} "
                        f"{'(so leaving them out saves that)' if tight else 'net'} after fees on $5 holds, and the newest results agree.")
                 cx = a.get("ctx") or {}
                 if cx.get("both_n"):
@@ -27427,19 +27462,19 @@ def _fal_apply(s, plan, now):
             elif rec == "sbwin":
                 tight = a["dir"] == "tighter"
                 why = (f"the {ev['band']} hold-route bets with a win chance under {_sbwin_bar(max(a['from'], a['to'])) * 100:g}% "
-                       f"{'lost' if tight else 'would have made'} ${ev['gain']:.2f} {'(so leaving them out saves that)' if tight else 'net'} "
+                       f"{'lost' if tight else 'would have made'} {usd_signed(abs(ev['gain']))} {'(so leaving them out saves that)' if tight else 'net'} "
                        "after fees on $5 holds, and the newest results agree. It can only make full auto skip more, never buy more.")
             elif rec == "open":
                 why = (f"the bets that fit only as the {max(a['from'], a['to'])}th open one {'lost' if a['dir'] == 'tighter' else 'would have made'} "
-                       f"money: on {ev['band']} past bets this would have made ${ev['gain']:.2f} more after fees.")
+                       f"money: on {ev['band']} past bets this would have made {usd_signed(ev['gain'])} more after fees.")
             elif a.get("borrow"):
-                why = f"on {ev['band']} past bets from " + src + f" this would have made ${ev['gain']:.2f} more after fees."
+                why = f"on {ev['band']} past bets from " + src + f" this would have made {usd_signed(ev['gain'])} more after fees."
             elif rec == "share":
                 why = (f"on {ev['band']} past practice bets {'the bets above this share lost' if a['dir'] == 'tighter' else 'the bets it would let back in made'} "
-                       f"money: this would have made ${ev['gain']:.2f} more after fees"
+                       f"money: this would have made {usd_signed(ev['gain'])} more after fees"
                        + ("." if a["dir"] == "tighter" else ", and the price has not been moving against these buys."))
             else:
-                why = f"on {ev['band']} past bets this would have made ${ev['gain']:.2f} more after fees."
+                why = f"on {ev['band']} past bets this would have made {usd_signed(ev['gain'])} more after fees."
             if ev.get("via") == "clv":
                 why += " Kalshi's price has also been moving against these buys after full auto bought (the price check is clearly negative)."
             cf = ev.get("chal") if ev.get("via") in ("gate+chal", "gate+thin") and isinstance(ev.get("chal"), dict) else None
@@ -27448,7 +27483,7 @@ def _fal_apply(s, plan, now):
                         f"decided any bet differently, and together they did not lose), so the evidence alone decided it.")
             elif cf:
                 why += (f" The paper check agreed: over {cf['days']} days it decided {cf['diff_n']} bets differently and, "
-                        f"counting only those bets, came out ${cf['net']:.2f} ahead after fees (the newest days agreed too).")
+                        f"counting only those bets, came out {usd_signed(cf['net'])} ahead after fees (the newest days agreed too).")
             say("step", key, f"{_fal_change(key, a['dir'], a['to'])}: {why}", ev={"band": ev["band"], "gain": ev["gain"], "hold_n": ev["hold_n"],
                                                           "hold": ev["hold"], "lb": a["lb"], "from": a["from"], "to": a["to"],
                                                           "borrow": bool(a.get("borrow")), **({"via": ev["via"], "chal": cf} if cf else {})})
@@ -27479,7 +27514,7 @@ def _fal_apply(s, plan, now):
                 lr.update(judged=True, reverted=True)
                 L["change"] = {"rec": rec, "key": key, "from": lr["to"], "to": lr["from"], "at": round(now), "kind": "revert"}
             elif a["do"] == "kept":
-                say("kept", key, f"Kept the {_fal_name(key)} change: the {a['n']} bets it affected since made ${a['net']:.2f} "
+                say("kept", key, f"Kept the {_fal_name(key)} change: the {a['n']} bets it affected since made {usd_signed(a['net'])} "
                     f"after fees." if a["n"] else f"Kept the {_fal_name(key)} change: too few bets since to tell.",
                     ev={"net": a["net"], "n": a["n"]})
                 lr["judged"] = True
@@ -28505,7 +28540,7 @@ def ap_timing_proposal(st, now):
     b, gain, n = best
     out.update(state="proposal", bucket=b, gain=round(gain, 2), n_bucket=n,
                text=(f"Buy timing suggestion{' (nothing was changed)' if not TIMING_LIVE else ''}: full auto's buys made {FAL_TIMING_WINDOWS[b]} lost "
-                     f"${gain:.2f} net after fees on {n} bets, and the newer bets agree. This is a pattern in past bets, "
+                     f"{usd_signed(gain)} net after fees on {n} bets, and the newer bets agree. This is a pattern in past bets, "
                      "not a promise. " + ("Autopilot skips that window at its next weekly step (Undo or Reset puts it back)."
                                           if TIMING_LIVE else "Nothing changes on its own; ask if you want full auto to skip that window.")))
     return out
@@ -29981,8 +30016,8 @@ def sell_declined_words(s):
                     f"but could not be scored (what holding paid was not recorded).")
         return f"Smart Sell turned down {s['real']} offer{'s' if s['real'] != 1 else ''}; none of those games are over yet."
     gain = s["net"] >= 0
-    return (f"Of {s['real']} offers Smart Sell turned down, {s['settled']} are over. Holding paid ${s['held']:.2f} where "
-            f"selling would have paid ${s['offered']:.2f}, so waiting {'gained' if gain else 'lost'} ${abs(s['net']):.2f} "
+    return (f"Of {s['real']} offers Smart Sell turned down, {s['settled']} are over. Holding paid {usd_signed(s['held'])} where "
+            f"selling would have paid {usd_signed(s['offered'])}, so waiting {'gained' if gain else 'lost'} ${abs(s['net']):.2f} "
             f"(waiting was right {s['right']} of {s['settled']} times)"
             + (f"; {s['unscored']} more finished but could not be scored." if s.get("unscored") else "."))
 
@@ -30725,20 +30760,68 @@ def ride_lam():
     return RIDE_LAM.get(i)
 
 
-def _paths(c):
+TICK_CACHE_ROWS = 400000                      # most recorded prices the weekly run keeps in memory at once
+
+
+def _paths_since(c):
+    return (c.get("bought_at") or c.get("at") or c.get("kick") or 0) if c.get("live") else (c.get("kick") or 0) - 300
+
+
+def _tick_cache(items=()):
+    """A weekly run's shared copy of the recorded game prices. Many settled bets sit on the same games, and each bet's two
+    path reads used to ask the database for the very same rows again (about 3 queries a bet). This reads each market's
+    prices once, from the earliest time any bet needs, and every bet is cut from that copy. Same rows, same order, so
+    every path comes out exactly as before; only the repeat reading goes. `items` = the bets that will be read."""
+    need = {}
+    for c in items:
+        s_ = min(_paths_since(c), (c.get("kick") or 0) - 3600)
+        for l in c.get("legs") or []:
+            t = l.get("ticker")
+            if t:
+                need[t] = min(need.get(t, s_), s_)
+    return {"need": need, "t": {}, "n": 0}
+
+
+def _tick_rows(cache, ticker, since):
+    """One market's recorded prices (ts, ticker, chance, score) from `since`, oldest first, out of the run's shared copy."""
+    ent = cache["t"].get(ticker)
+    if ent is None or since < ent[0]:
+        if cache["n"] > TICK_CACHE_ROWS:         # bounded: start over rather than grow without limit
+            cache["t"].clear()
+            cache["n"] = 0
+        frm = min(since, cache["need"].get(ticker, since))
+        rows = store_rows("select ts, chance, score from ticks where ticker=? and ts >= ? and chance is not null "
+                          "order by ts", (ticker, frm))
+        ent = cache["t"][ticker] = (frm, [r["ts"] for r in rows],
+                                    [(r["ts"], ticker, r["chance"], r["score"]) for r in rows])
+        cache["n"] += len(rows)
+    return ent[2][bisect.bisect_left(ent[1], since):]
+
+
+def _price_rows(c, since, score, cache):
+    """A bet's recorded prices as (ts, ticker, chance, score) tuples, oldest first: one database read, or, with a run's
+    shared `cache`, cut from it (the same rows either way)."""
+    tks = list(dict.fromkeys(l["ticker"] for l in c["legs"]))
+    if cache is None:
+        q_ = ",".join("?" * len(tks))
+        return [(r["ts"], r["ticker"], r["chance"], r.get("score")) for r in store_rows(
+            f"select ts, ticker, chance{', score' if score else ''} from ticks where ticker in ({q_}) and ts >= ? "
+            f"and chance is not null order by ts", (*tks, since))]
+    rows = [r for t in tks for r in _tick_rows(cache, t, since)]
+    rows.sort(key=lambda r: r[0])
+    return rows
+
+
+def _paths(c, cache=None):
     """A bet's recorded game prices as [(time, {ticker: chance})], oldest first (any source of ticks)."""
-    tks = [l["ticker"] for l in c["legs"]]
-    q_ = ",".join("?" * len(tks))
-    since = (c.get("bought_at") or c.get("at") or c.get("kick") or 0) if c.get("live") else (c.get("kick") or 0) - 300
-    rows = store_rows(f"select ts, ticker, chance from ticks where ticker in ({q_}) and ts >= ? and chance is not null "
-                      f"order by ts", (*tks, since))
+    rows = _price_rows(c, _paths_since(c), False, cache)
     cur = {l["ticker"]: (l.get("p") or 0.5) for l in c["legs"]}
     out, by = [], defaultdict(list)
     for r in rows:
-        by[round(r["ts"])].append(r)
+        by[round(r[0])].append(r)
     for ts in sorted(by):
         for r in by[ts]:
-            cur[r["ticker"]] = r["chance"]
+            cur[r[1]] = r[2]
         out.append((ts, dict(cur)))
     return out
 
@@ -30764,6 +30847,7 @@ def _replay(c, path, fl=1.5, lm=1.0, loss=None, trail=True, cut_at=None, tp=0, e
     tks = [l["ticker"] for l in c["legs"]]
     kind = "combo" if c["kind"] == "combo" else "single"
     cut_at = cut_at or ()
+    swing = {t: SWING.get(ticker_sport(t) or "", 1.0) for t in tks}   # a pick's swing weight is fixed along the path
     peak = 0.0
     for ts, cur in path:
         q = math.prod(cur[t] for t in tks)
@@ -30775,7 +30859,7 @@ def _replay(c, path, fl=1.5, lm=1.0, loss=None, trail=True, cut_at=None, tp=0, e
         else:
             x = cur[tks[0]]
             est = P * max(x - single_fee(x) - 0.01, 0)
-        lam = SWING_BASE * lm * sum(SWING.get(ticker_sport(t) or "", 1.0) for t in open_) / len(open_)
+        lam = SWING_BASE * lm * sum(swing[t] for t in open_) / len(open_)
         peak = max(peak, est)
         d = exit_policy({"kind": kind, "value": est, "real": 0.0, "peak": peak, "pays": P, "cost": stake, "q": q,
                          "live": True},
@@ -30828,8 +30912,29 @@ def _tune_items(days=60, now=None, dedupe=False):
     return out
 
 
+_SL_PLAYED_MEMO = {}
+
+
 def _sl_played(code, text):
-    """(share of the game played or None, at a break?) from a recorded score line like 'NYK 54–60 BOS Q3 5:42'."""
+    """(share of the game played or None, at a break?) from a recorded score line like 'NYK 54–60 BOS Q3 5:42'.
+    The answer depends only on its two arguments, and the weekly stepper asks about the same few thousand score lines
+    millions of times (every bet x every trial setting x every recorded price), so each is worked out once."""
+    k = (code, text)
+    try:
+        return _SL_PLAYED_MEMO[k]
+    except (KeyError, TypeError):
+        pass
+    out = _sl_played_raw(code, text)
+    try:
+        if len(_SL_PLAYED_MEMO) > 60000:
+            _SL_PLAYED_MEMO.clear()
+        _SL_PLAYED_MEMO[k] = out
+    except TypeError:
+        pass
+    return out
+
+
+def _sl_played_raw(code, text):
     t = (text or "").strip()
     n_per = (SPORTS.get(code) or {}).get("periods") or 4
     if not t or t.startswith("Final") or t.endswith("Final") or "Final" in t.split()[-2:]:
@@ -30848,19 +30953,16 @@ def _sl_played(code, text):
     return round(1 - frac, 3), bool(re.fullmatch(r"0:00|0\.0", m.group(2)))
 
 
-def _sl_paths(c):
+def _sl_paths(c, cache=None):
     """A combo's recorded game prices with their score lines: [(time, {ticker: (chance, score line)})]."""
-    tks = [l["ticker"] for l in c["legs"]]
-    q_ = ",".join("?" * len(tks))
-    rows = store_rows(f"select ts, ticker, chance, score from ticks where ticker in ({q_}) and ts >= ? and chance is not null "
-                      f"order by ts", (*tks, (c.get("kick") or 0) - 3600))
+    rows = _price_rows(c, (c.get("kick") or 0) - 3600, True, cache)
     cur = {l["ticker"]: (l.get("p") or 0.5, "") for l in c["legs"]}
     out, by = [], defaultdict(list)
     for r in rows:
-        by[round(r["ts"])].append(r)
+        by[round(r[0])].append(r)
     for ts in sorted(by):
         for r in by[ts]:
-            cur[r["ticker"]] = (r["chance"], r["score"] or "")
+            cur[r[1]] = (r[2], r[3] or "")
         out.append((ts, dict(cur)))
     return out
 
@@ -30873,6 +30975,7 @@ def _sl_held(c, path, prog, drop, also=None, cf=None):
     checks, span, gap = cf or (SL_CHECKS, SL_SPAN, SL_GAP)
     tks = [l["ticker"] for l in c["legs"]]
     pre = {l["ticker"]: l.get("p") for l in c["legs"]}
+    codes = {t: ticker_sport(t) or "" for t in tks}     # a ticker's sport does not change along the path
     seen = []
     for ts, cur in path:
         if not any(0.02 < cur[t][0] < 0.98 for t in tks):
@@ -30880,7 +30983,7 @@ def _sl_held(c, path, prog, drop, also=None, cf=None):
         hit = False
         for t in tks:
             ch, txt = cur[t]
-            played, brk = _sl_played(ticker_sport(t) or "", txt)
+            played, brk = _sl_played(codes[t], txt)
             if played is None:
                 if not txt:
                     pre[t] = ch                           # before the game: the latest pregame chance
@@ -32301,6 +32404,7 @@ def _replay_real(c, path, fl=1.5, lm=1.0, loss=None, trail=True, cut_at=None, tp
     life = offer_life()
     disc = kalshi_discount(True)
     cut_at = cut_at or ()
+    swing = {t: SWING.get(ticker_sport(t) or "", 1.0) for t in tks}   # a pick's swing weight is fixed along the path
     peak, oi, bi = 0.0, 0, 0
     for ts, cur in path:
         q = math.prod(cur[t] for t in tks)
@@ -32323,7 +32427,7 @@ def _replay_real(c, path, fl=1.5, lm=1.0, loss=None, trail=True, cut_at=None, tp
                 wide = bk[2] is not None and round(bk[2] - bk[1], 4) > LIVE_SPREAD
             else:
                 value = P * max(x - single_fee(x) - (KNOB_HAIRCUT["single"] if hair else 0.01), 0)
-        lam = SWING_BASE * lm * sum(SWING.get(ticker_sport(t) or "", 1.0) for t in open_) / len(open_)
+        lam = SWING_BASE * lm * sum(swing[t] for t in open_) / len(open_)
         peak = max(peak, value)
         d = exit_policy({"kind": "combo" if combo else "single", "value": value, "real": real, "peak": peak, "pays": P,
                          "cost": stake, "q": q, "live": True},
@@ -32578,19 +32682,21 @@ def _knob_rows(now, deadline=None):
     """Each group's evidence: {'replay': {key: [(bet, prices, score lines)]}, 'sl': {...} (combos with score lines),
     'sb': {key: [result rows]}} — the same bets smart_tune and smart_buy_learn learn from."""
     rp, sl, sb = defaultdict(list), defaultdict(list), defaultdict(list)
-    for c in _knob_items(KNOB_DAYS):
+    items = _knob_items(KNOB_DAYS)
+    tcache = _tick_cache(items)                       # each market's prices read once for the whole run, not once per bet
+    for c in items:
         if deadline is not None and time.monotonic() > deadline:
             raise KnobOutOfTime()
         tks = [x["ticker"] for x in c.get("legs") or [] if x.get("ticker")]
         if not tks or not c.get("stake"):
             continue
-        path = _paths(c)
+        path = _paths(c, tcache)
         if len(path) < 3:
             continue
         if c.get("sold") and not all(not 0.02 < path[-1][1].get(t, 0.5) < 0.98 for t in tks):
             continue                                  # a cashed combo's prices stop at the sale: judged only when they
         #                                               were recorded on to the end (another bet on the same games)
-        slp = _sl_paths(c)
+        slp = _sl_paths(c, tcache)
         c["_mk"] = _knob_market(c, path)
         k = bet_key(tks)
         for key in {k, ticker_sport(tks[0]) if k != "mix" else None, "all"}:
@@ -33331,6 +33437,8 @@ def knob_tune(now=None, force=False, budget=KNOB_BUDGET):
             ok_ = done and not skipped
             d["_at"] = now
             d["_next"] = now + (KNOB_TUNE_EVERY if ok_ else KNOB_RETRY)
+            if ok_:
+                d["_done_at"] = now                   # the last time a weekly run really finished (the health card says so)
             d["run"] = {"at": now, "secs": round(time.monotonic() - t0, 1), "done": ok_, "groups": len(groups) - len(skipped),
                         "mode": "live" if live else KNOB_MODE, "cycle": cycle, "lvl": lvl,
                         "why": None if ok_ else "you changed a setting while it ran; that league is judged again tomorrow"
@@ -37826,10 +37934,10 @@ def cb_pick_side(j, j2, now=None):
         return dict(out, pick="neither", ticker=None, why=why)
     if c2 is None or c1 is not None and c1 >= c2:
         return dict(out, pick="this", ticker=j["ticker"],
-                    why=f"this side: about ${c1:.2f} expected on $5" + (f" vs ${s2:.2f} the other way" if s2 is not None
+                    why=f"this side: about {usd_signed(c1)} expected on $5" + (f" vs {usd_signed(s2)} the other way" if s2 is not None
                                                                          else ""))
     return dict(out, pick="other", ticker=j2["ticker"],
-                why=f"the other side: about ${c2:.2f} expected on $5" + (f" vs ${s1:.2f} this way" if s1 is not None
+                why=f"the other side: about {usd_signed(c2)} expected on $5" + (f" vs {usd_signed(s1)} this way" if s1 is not None
                                                                          else ""))
 
 

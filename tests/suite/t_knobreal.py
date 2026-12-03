@@ -191,9 +191,9 @@ E.store_x("insert into offers values(?,?,?,?,?,?,?,?)", (now - 7880, "KXMVE-SOLD
 ok("the same quote written again 2 minutes later is one offer (kept at the time it came in)",
    E._knob_market(sold[0], [(now - 8100, {}), (now - 7000, {})]) == {"offers": [(now - 8000, 8.5)]})
 real_p = E._paths
-E._paths = lambda c: [(now - 9000 + j * 60, {NBA: x}) for j, x in enumerate((0.5, 0.6, 0.7))]
+E._paths = lambda c, cache=None: [(now - 9000 + j * 60, {NBA: x}) for j, x in enumerate((0.5, 0.6, 0.7))]
 cut_off = [c for c, _, _ in E._knob_rows(now)["replay"].get("all", []) if c.get("id") == "KXMVE-SOLD"]
-E._paths = lambda c: [(now - 9000 + j * 60, {NBA: x}) for j, x in enumerate((0.5, 0.6, 0.99))]
+E._paths = lambda c, cache=None: [(now - 9000 + j * 60, {NBA: x}) for j, x in enumerate((0.5, 0.6, 0.99))]
 to_end = [c for c, _, _ in E._knob_rows(now)["replay"].get("all", []) if c.get("id") == "KXMVE-SOLD"]
 E._paths = real_p
 ok("a cashed combo whose prices stop at the sale is left out; one recorded on to the end is judged",
