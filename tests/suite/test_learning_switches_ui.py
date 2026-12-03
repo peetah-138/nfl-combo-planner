@@ -37,7 +37,7 @@ LIM = ("bank", "cap", "max_open", "streak", "day_loss")
 before = {k: A.fa_state()[k] for k in LIM}
 raw = lambda: json.load(open(A._fa_path()))
 
-for key in ("chal_confirm", "sbwin", "clv_veto"):
+for key in ("chal_confirm", "sbwin", "clv_veto", "edge_decay"):
     r = post({"a": "full_auto_switch", "key": key, "on": False})
     if not r.get("ok") or raw().get(key) is not False: bad(f"{key} off over the real route: {r}")
     sw = {x["key"]: x for x in ((r.get("full_auto") or {}).get("lessons") or {}).get("switches") or []}
@@ -62,7 +62,7 @@ if st.get("on") is not True or "paused" in raw(): bad("master switch / Pause unt
 if not any(e.get("kind") == "switch" for e in (st.get("lessons") or {}).get("log", [])): bad("each change must be in the autopilot log")
 
 js = open("wtest/spa/fullauto.js").read()
-for need in ("full_auto_switch", "faSwitches", "faSwitchSet", "L.switches", "min-height:44px", "confirm("):
+for need in ("full_auto_switch", "faSwitches", "faSwitchSet", "L.switches", "min-height:44px", "confirm(", "edge_decay"):
     if need not in js: bad("fullauto.js must contain " + need)
 seg = js[js.find("function faSwitches"):js.find("function faSwitchSet")]
 if "$" in re.sub(r"\$\{", "", seg): bad("switch card text must hold no dollar amounts")

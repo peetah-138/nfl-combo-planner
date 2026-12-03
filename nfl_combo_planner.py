@@ -25734,6 +25734,10 @@ FAL = {"week": 7 * 86400, "look": 6 * 3600, "judge_max": 14 * 86400, "days": 60,
        "stake": {"lo": 0.5, "hi": 1.5, "step": 0.05},        # (#145 step 7) bet size as a multiple of today's size; a step is 5% of the CURRENT size
        "capuse": {"lo": 0.5, "hi": 1.0, "step": 0.05},       # (#145 step 7) the share of Pete's daily cap full auto may use
        "timing": {"lo": 0, "hi": 1, "step": 1}}              # (#145 step 8) one buy-timing bucket: 0 = buy as usual, 1 = skip full auto's buys in it
+# Edge-decay tighten (SKIP ONLY, ON by default; kill switch: an explicit False in the full-auto file's `edge_decay`). A bar whose recent bets
+# are clearly worse than its older ones tightens ONE step, on lighter evidence than a loosening needs. Never loosens, never adds a buy.
+EDGE_DECAY = {"recs": ("bar", "sbev", "sbwin"), "recent": 14 * 86400, "min_recent": 8, "min_old": 20, "min_stopped": 3,
+              "cool": 14 * 86400, "clv_min": 5, "clv_recs": ("bar", "sbev")}
 FAL_FAST = {"tight_day": 86400}                          # a TIGHTENING may step again after a day (loosening keeps its week / 14 days)
 # (#145 step 8) Buy timing, SKIP ONLY and ON by Pete's opt-in. False = a true no-op (nothing registered, saved timing values ignored).
 # On, it does nothing until the shared evidence rule passes for a bucket (42 days of timing data, 40 bets, older 70% / newer 30%, bootstrap).
@@ -26833,10 +26837,12 @@ def _fal_load(rec, now):
         return _timing_load(now)
     if rec == "bar":
         _league_shadow_q_table()
-        for r in store_rows_strict("select ts, league, pct, cut_now, stake, pnl from league_shadow_q where outcome is not null "
-                                   "and pnl is not null and pass_now=1 and ts>? order by ts", (since,)):
+        for r in store_rows_strict("select s.ts, s.league, s.pct, s.cut_now, s.stake, s.pnl, q.legs from league_shadow_q s "
+                                   "left join quotes q on q.rowid = s.qid where s.outcome is not null "
+                                   "and s.pnl is not null and s.pass_now=1 and s.ts>? order by s.ts", (since,)):
             by[_fal_key("bar", r["league"])].append({"k": r["ts"], "d": float(r["pnl"]), "s": float(r["stake"] or 0),
-                                                     "pct": float(r["pct"]) * 100, "cut": float(r["cut_now"])})
+                                                     "pct": float(r["pct"]) * 100, "cut": float(r["cut_now"]),
+                                                     "leg": _leg_set(r["legs"])})
         return by, lambda rs, v: [r["pct"] >= r["cut"] + v - 1e-9 for r in rs]
     if rec == "sbev":
         _sb_paper_table()
@@ -27013,12 +27019,98 @@ if TIMING_LIVE:                                      # (#145 step 8) skip-only b
     ap_register("timing", FAL_NAMES["timing"], lambda rec, now: _fal_load(rec, now), _fal_min_n, _fal_val_text, FAL["timing"], FAL_START["timing"], 1)
 
 
+def _leg_set(legs):
+    """The combo's identity for evidence counting: its sorted leg tickers as one string (None when the saved legs can't be read, so that
+    row counts on its own). Kalshi is quoted the same combo many times; those quotes are one bet's worth of evidence, not many."""
+    try:
+        xs = json.loads(legs) if isinstance(legs, str) else legs
+        t = sorted(str(x[0]) for x in xs)
+        return "|".join(t) if t else None
+    except Exception:
+        return None
+
+
+def _one_per_combo(rs):
+    """rs with one row per combo (the earliest quote of each leg set); rows with no leg set each count alone. Order kept."""
+    seen, out = set(), []
+    for r in sorted(rs, key=lambda r: (r["k"] or 0)):
+        lg = r.get("leg")
+        if lg is not None:
+            if lg in seen:
+                continue
+            seen.add(lg)
+        out.append(r)
+    return out
+
+
 def _fal_slow(L, key, rs, now, rec="open"):
     """True when a slow-loosening setting (the open-bet limit, a budget share) may NOT loosen yet: it needs two weeks since its
     last move and twice the usual sample."""
     since = (L.get("since") or {}).get(key) or 0
     f = FAL_SLOW[rec]
     return now - float(since) < f["loose_wait"] or len(rs) < f["loose_mult"] * f["min_n"]
+
+
+def _edge_decay_on(st):
+    """The edge-decay kill switch: the saved full-auto file's `edge_decay`. Only an explicit False turns it off. Missing or unreadable means on."""
+    try:
+        return not (isinstance(st, dict) and st.get("edge_decay") is False)
+    except Exception:
+        return True
+
+
+def _edge_decay_check(rec, key, rs, passes, cur, new, clv_rows, now, since_at):
+    """(ok, evidence, bootstrap low end) for ONE tighter step because this setting's edge is DECAYING. Only the bets the setting lets through
+    now count. Needs: the setting has not moved for ED['cool']; at least ED['min_old'] older and ED['min_recent'] recent (last ED['recent']
+    days) bets; the recent bets lost money net after fees; the seeded bootstrap of (older mean minus recent mean) has a low end above zero;
+    the step would stop at least ED['min_stopped'] recent bets that lost net; and for a bar or Smart Buy bar the price check (closing-line value
+    by bet time, `clv_rows` = [(league, bet time, value)]) must show a real fade: enough older and recent rows, the recent average below zero
+    and strictly below the older one (unreadable or thin = no step). A bar counts one quote per combo. Any error or NaN = no step."""
+    no = (False, {}, 0.0)
+    try:
+        ed = EDGE_DECAY
+        if not (math.isfinite(float(now)) and math.isfinite(float(since_at or 0))):
+            return no                                        # a NaN clock must not skip the cooldown: fail closed
+        if now - float(since_at or 0) < ed["cool"] or abs(new - cur) < 1e-9 or _ap_looser(rec, cur, new):
+            return no
+        cut = now - ed["recent"]
+        if rec == "bar":
+            rs = _one_per_combo(rs)                          # one quote per combo: the same losing combo quoted again is not new evidence
+        pa, pb = passes(rs, cur), passes(rs, new)
+        live = [r for r, x in zip(rs, pa) if x]
+        old = [r["d"] for r in live if (r["k"] or 0) < cut]
+        rec_ = [r["d"] for r in live if (r["k"] or 0) >= cut]
+        stopped = [r["d"] for r, x, y in zip(rs, pa, pb) if x and not y and (r["k"] or 0) >= cut]
+        if len(old) < ed["min_old"] or len(rec_) < ed["min_recent"] or len(stopped) < ed["min_stopped"]:
+            return no
+        if not all(isinstance(d, (int, float)) and math.isfinite(d) for d in old + rec_ + stopped):
+            return no
+        if sum(rec_) >= 0 or sum(stopped) >= 0:
+            return no
+        mo, mr = sum(old) / len(old), sum(rec_) / len(rec_)
+        rng = random.Random(zlib.crc32(f"decay:{key}:{cur}>{new}".encode()))
+        diffs = sorted(sum(rng.choices(old, k=len(old))) / len(old) - sum(rng.choices(rec_, k=len(rec_))) / len(rec_)
+                       for _ in range(GUARD_BOOT["n"]))
+        lb = diffs[int(GUARD_BOOT["pct"] * (GUARD_BOOT["n"] - 1))]
+        if not lb > 0:
+            return no
+        if rec in ed["clv_recs"]:
+            xs = _fal_clv_for(clv_rows, key)
+            if not xs:
+                return no
+            rc = [c for k, c in xs if k >= cut]              # (xs is split by the time of the BET, the same clock as the bets above)
+            oc = [c for k, c in xs if k < cut]
+            if len(rc) < ed["clv_min"] or len(oc) < ed["clv_min"]:
+                return no                                    # a fade needs a before and an after
+            if not sum(rc) / len(rc) < sum(oc) / len(oc) or sum(rc) / len(rc) >= 0:
+                return no                                    # recent average strictly below the older one, and below zero
+        gain = round(-sum(stopped), 2)
+        return True, {"band": len(rec_) + len(old), "gain": gain, "hold_n": len(stopped), "hold": gain, "decay": True,
+                      "old_n": len(old), "old_mean": round(mo, 3), "new_n": len(rec_), "new_mean": round(mr, 3),
+                      "new_net": round(sum(rec_), 2)}, lb
+    except Exception as err:
+        console_note("autopilot edge decay: " + type(err).__name__)
+        return no
 
 
 def _fal_plan(st, now):
@@ -27039,6 +27131,11 @@ def _fal_plan(st, now):
     except Exception as e3:
         console_note("autopilot clv: " + repr(e3))           # unreadable = no evidence from it, and nothing else changes
         clv_rows = None
+    clv_bet = None
+    try:
+        clv_bet = fal_clv_rows_bet(now)                      # the same rows by bet time, for the edge-decay price check
+    except Exception as e4:
+        console_note("autopilot clv (decay): " + repr(e4))
     pending = []                                             # (rec, chosen step): arbitrated after every record has looked
     for rec, spec in AP_REG.items():
         s = {"n": None, "min": spec["min_n"](rec), "pass": False, "at": round(now), "note": ""}
@@ -27149,6 +27246,13 @@ def _fal_plan(st, now):
                     if ok:                                   # (found is built from the gate alone: the paper check never shapes it)
                         found.append({"do": "step", "rec": rec, "key": key, "from": _fal_cur(vals, key), "to": new,
                                       "dir": dirn, "ev": ev, "lb": lb, "borrow": borrow, "stale": stale})
+                if not any(f["dir"] == "tighter" for f in found) and not borrow and not held and rec in EDGE_DECAY["recs"] and _edge_decay_on(st):
+                    tmv = [(d2, n2) for d2, n2 in _fal_moves(rec, _fal_cur(vals, key), rs, passes) if d2 == "tighter"]
+                    if tmv:                                  # a decaying edge: one tighter step on lighter evidence (never loosens, never adds a buy)
+                        ok, ev, lb = _edge_decay_check(rec, key, rs, passes, _fal_cur(vals, key), tmv[0][1], clv_bet, now, since.get(key) or 0)
+                        if ok:
+                            found = [{"do": "step", "rec": rec, "key": key, "from": _fal_cur(vals, key), "to": tmv[0][1],
+                                      "dir": "tighter", "ev": ev, "lb": lb, "borrow": False, "stale": False}]   # (a fading edge outranks a looser lesson on the same setting)
                 if len(found) > 1:
                     found = [f for f in found if not f["stale"]]   # a gated lesson beats the timed ease-back
                 if len(found) == 1:                          # both ways at once = no clear lesson
@@ -27163,7 +27267,7 @@ def _fal_plan(st, now):
             if not cands:
                 s["note"] = "waiting for the paper check to back it" if any(v["rec"] == rec for v in vetoes) else "no clear lesson yet"
             elif now - float(steps.get(rec) or 0) < FAL["week"]:
-                fast = [c for c in cands if c["dir"] == "tighter" and not c.get("stale") and c["lb"] > 0 and c["ev"].get("via") != "clv"
+                fast = [c for c in cands if c["dir"] == "tighter" and not c.get("stale") and c["lb"] > 0 and c["ev"].get("via") != "clv" and not c["ev"].get("decay")   # (edge decay never steps twice in a week)
                         and rec != "timing"                  # (#793) buy timing moves at most once a week: no fast second step
                         and now - float(steps.get(rec) or 0) >= FAL_FAST["tight_day"]]
                 if fast:                                     # tighten fast: the gate already passed (bootstrap low end above zero, newest 30% agree)
@@ -27226,7 +27330,7 @@ def _chal_check(rec, key, dirn, frm, to, ev, now, st, vetoes, L=None):
         if ok:
             return True, (ev if info.get("off") else dict(ev, via="gate+chal", chal=info))
         wk = _chal_held_weeks(L, key, now, dirn)
-        if (info.get("why") == "thin" and info.get("net", 0.0) >= 0 and wk >= CHAL["relax_weeks"]
+        if (not ev.get("decay") and info.get("why") == "thin" and info.get("net", 0.0) >= 0 and wk >= CHAL["relax_weeks"]
                 and info.get("days", 0) >= 1 and info.get("rec_days", 0) >= CHAL["rec_days"]
                 and info.get("newest_at", 0) >= now - CHAL["live_age"]):   # the challenger must be alive: recorded on enough days AND a settled-bet day rewritten in the last 2 days (the newest 3 days are rewritten every 6 h), else fail closed
             return True, dict(ev, via="gate+thin", chal=info, held_weeks=wk)
@@ -27318,6 +27422,8 @@ def _fal_apply(s, plan, now):
                         and now - float(L["since"].get(key) or 0) < FAL_SLOW[rec]["loose_wait"])\
                     or (rec in FAL_RISKY and _ap_looser(rec, a["from"], to) and not _ap_quiet(s, now)[0]):
                 continue
+            if (a.get("ev") or {}).get("decay") and (not _edge_decay_on(s) or _ap_held(L, key, now)):
+                continue                                     # a fading-edge step is judged again right before it is saved: switch turned off or setting held since the look
             if not _ap_brake_tighten(a) and any(now - float(L["steps"].get(o) or 0) < FAL["week"] for o in AP_EXCL.get(rec, ())):
                 continue                                     # section 3: never the same week as its partner record
             if _ap_week_full(a, L["steps"], rec, now):
@@ -27341,7 +27447,15 @@ def _fal_apply(s, plan, now):
                 L["change"] = {"rec": rec, "key": key, "from": a["from"], "to": a["to"], "at": round(now), "kind": "step"}
                 continue
             src = "the other leagues' record (this one has too little of its own)" if a.get("borrow") else "this league"
-            if rec in FAL_RISKY and a["dir"] == "tighter":
+            if ev.get("decay"):
+                before = (f"the {ev['old_n']} before made about ${ev['old_mean']:.2f} a bet" if ev["old_mean"] > 0
+                          else f"the {ev['old_n']} before were not profitable either, but these did worse")
+                agree = ", and the price check agrees" if rec in EDGE_DECAY["clv_recs"] else ""
+                why = (f"its edge is fading: the last {ev['new_n']} bets it let through lost ${-ev['new_net']:.2f} net after fees "
+                       f"while {before}{agree}. "
+                       f"One step tighter would have left out {ev['hold_n']} of the recent bets, which lost {usd_signed(abs(ev['gain']))}. "
+                       "It can only make full auto skip more, never buy more.")
+            elif rec in FAL_RISKY and a["dir"] == "tighter":
                 if ev.get("why") == "brake":
                     why = "the soft brake stepped in within the last week, so this setting tightens one step now instead of waiting for its weekly turn."
                 else:
@@ -27390,7 +27504,7 @@ def _fal_apply(s, plan, now):
                         f"counting only those bets, came out {usd_signed(cf['net'])} ahead after fees (the newest days agreed too).")
             say("step", key, f"{_fal_change(key, a['dir'], a['to'])}: {why}", ev={"band": ev["band"], "gain": ev["gain"], "hold_n": ev["hold_n"],
                                                           "hold": ev["hold"], "lb": a["lb"], "from": a["from"], "to": a["to"],
-                                                          "borrow": bool(a.get("borrow")), **({"via": ev["via"], "chal": cf} if cf else {})})
+                                                          "borrow": bool(a.get("borrow")), **({"via": ev["via"], "chal": cf} if cf else {}), **({"decay": True} if ev.get("decay") else {})})
             for _d in ("tighter", "looser"):
                 L["chalthin"].pop(_chal_tkey(key, _d), None)
             _fal_set(L, rec, key, a["to"])
@@ -27401,7 +27515,7 @@ def _fal_apply(s, plan, now):
             L["steps"][rec], L["since"][key] = round(now), round(now)
             L["last"][rec] = {"key": key, "from": a["from"], "to": a["to"], "at": round(now),
                               "judged": (rec in FAL_RISKY or rec == "timing") and not _ap_looser(rec, a["from"], to),   # a tightening is never undone by the weekly review (a skipped window stops producing bets, so there is nothing to judge it on)
-                              **({"borrow": True} if a.get("borrow") else {})}
+                              **({"borrow": True} if a.get("borrow") else {}), **({"decay": True} if ev.get("decay") else {})}
             L["change"] = {"rec": rec, "key": key, "from": a["from"], "to": a["to"], "at": round(now), "kind": "step"}
         elif lr and not lr.get("judged") and lr.get("key") == key:
             if a["do"] == "revert" and abs(_fal_cur(vals, key) - lr["to"]) < 1e-9 \
@@ -27416,6 +27530,8 @@ def _fal_apply(s, plan, now):
                 _fal_set(L, rec, key, ap_clamp(rec, lr["from"]))
                 L["steps"][rec], L["since"][key] = round(now), round(now)
                 lr.update(judged=True, reverted=True)
+                if lr.get("decay"):                          # a fading-edge step the normal judge undid: no new one on this setting for 28 days
+                    L.setdefault("holds", {})[key] = round(now + 2 * AP_HOLD)
                 L["change"] = {"rec": rec, "key": key, "from": lr["to"], "to": lr["from"], "at": round(now), "kind": "revert"}
             elif a["do"] == "kept":
                 say("kept", key, f"Kept the {_fal_name(key)} change: the {a['n']} bets it affected since made {usd_signed(a['net'])} "
@@ -27759,6 +27875,10 @@ AP_SWITCHES = {
                  "text": "Skips a buy window where full auto's settled bets keep losing to the closing price.",
                  "off": "The closing-price veto is off; it will not skip any buy windows.",
                  "on": "The closing-price veto is on again; it may skip buy windows that keep losing to the closing price."},
+    "edge_decay": {"name": "Fading-edge tightening",
+                   "text": "When a bar's recent bets keep losing after fees while its older ones did better, full auto tightens it one step on less evidence.",
+                   "off": "Fading-edge tightening is off; full auto can stay looser after results worsen, until the normal weekly evidence says otherwise.",
+                   "on": "Fading-edge tightening is on again; full auto may tighten a bar one step when its recent results fade."},
 }
 
 
@@ -27811,6 +27931,10 @@ def clv_veto_set(on):
     return ap_switch_set("clv_veto", on)
 
 
+def edge_decay_set(on):
+    return ap_switch_set("edge_decay", on)
+
+
 def ap_undo(now=None):
     """Undo last change: put the setting the autopilot last moved (a step or an automatic revert) back to its previous value
     and hold THAT setting for two weeks. Works with Autopilot off. Only while the setting is still where the autopilot left
@@ -27853,7 +27977,11 @@ def ap_undo(now=None):
             L["log"] = []
         _fal_set(L, rec, key, back)
         L["since"][key] = round(now)                         # only bets after this count toward its next step
-        L["holds"][key] = round(now + AP_HOLD)
+        try:                                                 # never shorten a hold: a 28-day hold (a reverted fading-edge step) stays
+            old_hold = float(L["holds"].get(key) or 0)
+        except (TypeError, ValueError):
+            old_hold = 0.0
+        L["holds"][key] = max(round(now + AP_HOLD), round(old_hold)) if old_hold == old_hold else round(now + AP_HOLD)
         lr = L["last"].get(rec)
         if isinstance(lr, dict) and lr.get("key") == key:
             lr["judged"] = True                              # no later automatic revert of what Pete already undid
@@ -28483,6 +28611,27 @@ def fal_clv_rows(now):
     for r in rows:
         try:
             k, c = float(r["kick"]), float(r["clv_buy"])
+        except (TypeError, ValueError):
+            raise ValueError("unreadable timing row")
+        if not (math.isfinite(k) and math.isfinite(c)):
+            raise ValueError("unreadable timing row")
+        out.append((str(r["league"] or ""), k, c))
+    return out
+
+
+def fal_clv_rows_bet(now):
+    """[(league, bet time, clv_buy)] of the same real full-auto buys, by the time the bet was made (not the game's start). RAISES when
+    the data can't be read."""
+    if not STORE.get("db"):
+        raise RuntimeError("no database")
+    _timing_table()
+    rows = store_rows_strict(
+        "select league, ifnull(bought_at, ts) t, clv_buy from timing_log where mode='real' and auto=1 and live=0 and clv_buy is not null "
+        "and ts >= ?", (now - FAL_CLV["days"] * 86400,))
+    out = []
+    for r in rows:
+        try:
+            k, c = float(r["t"]), float(r["clv_buy"])
         except (TypeError, ValueError):
             raise ValueError("unreadable timing row")
         if not (math.isfinite(k) and math.isfinite(c)):
