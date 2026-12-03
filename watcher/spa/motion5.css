@@ -6,6 +6,7 @@ body.scrolled .top{box-shadow:0 1px 0 var(--line),0 6px 16px rgba(0,0,0,.10)}
 @keyframes flup{0%{color:var(--yes);transform:translateY(-1px) scale(1.04)}100%{}}
 @keyframes fldn{0%{color:var(--no);opacity:.75}100%{}}
 .fl-up{animation:flup .7s var(--ease)}.fl-down{animation:fldn .45s var(--ease)}
+.btn.acc .fl-up,.btn.acc .fl-down{animation:m6lift .5s var(--spring)}   /* inside an accent button the colour must not change: a lift only */
 /* 6. sheets leave faster than they arrive; the backdrop blurs a little; accordions fade as they fold */
 .modal:not(.on) .sheet{transition:transform .2s cubic-bezier(.4,0,1,1)}
 .modal.on{-webkit-backdrop-filter:blur(3px);backdrop-filter:blur(3px)}

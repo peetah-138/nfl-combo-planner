@@ -83,7 +83,7 @@ function once(el,cls,ms){if(!el)return;el.classList.remove(cls);void el.offsetWi
 function before(m){const first=!!(typeof S!=='undefined'&&S.entered);return {first,hadSkel:!!(m&&m.querySelector('[aria-busy="true"],.skel,.hsk,.ansk'))};}
 function fadeIn(m){[].slice.call(m.children).forEach(e=>{if(e.classList.contains('m3in'))return;e.classList.add('m3fade');setTimeout(()=>e.classList.remove('m3fade'),700);});}
 
-function staggerIn(m,els){const n=[];let i=0;els.forEach(e=>{const d=stagDelay(i);if(d==null)return;i++;e.classList.add('m3in');e.style.setProperty('--m3i',String(d)+'ms');n.push(e);});
+function staggerIn(m,els){const n=[];let i=0;els.forEach(e=>{const d=stagDelay(i);if(d==null)return;if(typeof Motion!=='undefined'&&!Motion.claim(e,'m3'))return;i++;e.classList.add('m3in');e.style.setProperty('--m3i',String(d)+'ms');n.push(e);});
  if(n.length){m.classList.add('m3st');setTimeout(()=>m.classList.remove('m3st'),900);}}
 
 function afterGames(pre){const m=document.getElementById('main'),d=S.games;if(!m||!d||!m.querySelector('.gc'))return;

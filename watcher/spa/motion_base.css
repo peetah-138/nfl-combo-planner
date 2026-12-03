@@ -22,6 +22,7 @@
    stop when the feed is stale (the Live and Games screens already mark that on <main>) ---- */
 html.mhide *,html.mhide *::before,html.mhide *::after{animation-play-state:paused!important}
 main.lvstale .sdot,main.lvstale .live-dot,main.lvstale .sparkw .sdot,main.m3stale .gc .gh .lv i,main.m3stale .live-dot{animation:none}
+main.lvstale .sdot::after,main.lvstale .live-dot::after,main.lvstale .sparkw .sdot::after,main.m3stale .live-dot::after{animation:none}
 
 /* ---- 4. reduced motion and the kill switch: the end state is shown, nothing moves ---- */
 @media (prefers-reduced-motion:reduce){
