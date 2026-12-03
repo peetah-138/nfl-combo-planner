@@ -25695,6 +25695,10 @@ FAL = {"week": 7 * 86400, "look": 6 * 3600, "judge_max": 14 * 86400, "days": 60,
        "stake": {"lo": 0.5, "hi": 1.5, "step": 0.05},        # (#145 step 7) bet size as a multiple of today's size; a step is 5% of the CURRENT size
        "capuse": {"lo": 0.5, "hi": 1.0, "step": 0.05},       # (#145 step 7) the share of Pete's daily cap full auto may use
        "timing": {"lo": 0, "hi": 1, "step": 1}}              # (#145 step 8) one buy-timing bucket: 0 = buy as usual, 1 = skip full auto's buys in it
+# Edge-decay tighten (SKIP ONLY, ON by default; kill switch: an explicit False in the full-auto file's `edge_decay`). A bar whose recent bets
+# are clearly worse than its older ones tightens ONE step, on lighter evidence than a loosening needs. Never loosens, never adds a buy.
+EDGE_DECAY = {"recs": ("bar", "sbev", "sbwin"), "recent": 14 * 86400, "min_recent": 8, "min_old": 20, "min_stopped": 3,
+              "cool": 14 * 86400, "clv_min": 5, "clv_recs": ("bar", "sbev")}
 FAL_FAST = {"tight_day": 86400}                          # a TIGHTENING may step again after a day (loosening keeps its week / 14 days)
 # (#145 step 8) Buy timing, SKIP ONLY and ON by Pete's opt-in. False = a true no-op (nothing registered, saved timing values ignored).
 # On, it does nothing until the shared evidence rule passes for a bucket (42 days of timing data, 40 bets, older 70% / newer 30%, bootstrap).
@@ -26973,6 +26977,62 @@ def _fal_slow(L, key, rs, now, rec="open"):
     return now - float(since) < f["loose_wait"] or len(rs) < f["loose_mult"] * f["min_n"]
 
 
+def _edge_decay_on(st):
+    """The edge-decay kill switch: the saved full-auto file's `edge_decay`. Only an explicit False turns it off. Missing or unreadable means on."""
+    try:
+        return not (isinstance(st, dict) and st.get("edge_decay") is False)
+    except Exception:
+        return True
+
+
+def _edge_decay_check(rec, key, rs, passes, cur, new, clv_rows, now, since_at):
+    """(ok, evidence, bootstrap low end) for ONE tighter step because this setting's edge is DECAYING. Only the bets the setting lets through
+    now count. Needs: the setting has not moved for ED['cool']; at least ED['min_old'] older and ED['min_recent'] recent (last ED['recent']
+    days) bets; the recent bets lost money net after fees; the seeded bootstrap of (older mean minus recent mean) has a low end above zero;
+    the step would stop at least ED['min_stopped'] recent bets that lost net; and for a bar whose closing-line value is readable the price
+    check has not been better lately than before (unreadable or thin = no step). Any error or NaN = no step."""
+    no = (False, {}, 0.0)
+    try:
+        ed = EDGE_DECAY
+        if now - float(since_at or 0) < ed["cool"] or abs(new - cur) < 1e-9 or _ap_looser(rec, cur, new):
+            return no
+        cut = now - ed["recent"]
+        pa, pb = passes(rs, cur), passes(rs, new)
+        live = [r for r, x in zip(rs, pa) if x]
+        old = [r["d"] for r in live if (r["k"] or 0) < cut]
+        rec_ = [r["d"] for r in live if (r["k"] or 0) >= cut]
+        stopped = [r["d"] for r, x, y in zip(rs, pa, pb) if x and not y and (r["k"] or 0) >= cut]
+        if len(old) < ed["min_old"] or len(rec_) < ed["min_recent"] or len(stopped) < ed["min_stopped"]:
+            return no
+        if not all(isinstance(d, (int, float)) and math.isfinite(d) for d in old + rec_ + stopped):
+            return no
+        if sum(rec_) >= 0 or sum(stopped) >= 0:
+            return no
+        mo, mr = sum(old) / len(old), sum(rec_) / len(rec_)
+        rng = random.Random(zlib.crc32(f"decay:{key}:{cur}>{new}".encode()))
+        diffs = sorted(sum(rng.choices(old, k=len(old))) / len(old) - sum(rng.choices(rec_, k=len(rec_))) / len(rec_)
+                       for _ in range(GUARD_BOOT["n"]))
+        lb = diffs[int(GUARD_BOOT["pct"] * (GUARD_BOOT["n"] - 1))]
+        if not lb > 0:
+            return no
+        if rec in ed["clv_recs"]:
+            xs = _fal_clv_for(clv_rows, key)
+            if not xs:
+                return no
+            rc = [c for k, c in xs if k >= cut]
+            oc = [c for k, c in xs if k < cut]
+            if len(rc) < ed["clv_min"] or sum(rc) / len(rc) > 0 \
+                    or (len(oc) >= ed["clv_min"] and sum(rc) / len(rc) >= sum(oc) / len(oc)):
+                return no
+        gain = round(-sum(stopped), 2)
+        return True, {"band": len(rec_) + len(old), "gain": gain, "hold_n": len(stopped), "hold": gain, "decay": True,
+                      "old_n": len(old), "old_mean": round(mo, 3), "new_n": len(rec_), "new_mean": round(mr, 3),
+                      "new_net": round(sum(rec_), 2)}, lb
+    except Exception as err:
+        console_note("autopilot edge decay: " + type(err).__name__)
+        return no
+
+
 def _fal_plan(st, now):
     """What this look decided, read-only: {'actions': [...], 'status': {record: {...}}}. Raises nothing for one record's
     unreadable data (that record just takes no step); a malformed saved value stops everything (no actions)."""
@@ -27101,6 +27161,13 @@ def _fal_plan(st, now):
                     if ok:                                   # (found is built from the gate alone: the paper check never shapes it)
                         found.append({"do": "step", "rec": rec, "key": key, "from": _fal_cur(vals, key), "to": new,
                                       "dir": dirn, "ev": ev, "lb": lb, "borrow": borrow, "stale": stale})
+                if not found and not borrow and rec in EDGE_DECAY["recs"] and _edge_decay_on(st):
+                    tmv = [(d2, n2) for d2, n2 in _fal_moves(rec, _fal_cur(vals, key), rs, passes) if d2 == "tighter"]
+                    if tmv:                                  # a decaying edge: one tighter step on lighter evidence (never loosens, never adds a buy)
+                        ok, ev, lb = _edge_decay_check(rec, key, rs, passes, _fal_cur(vals, key), tmv[0][1], clv_rows, now, since.get(key) or 0)
+                        if ok:
+                            found.append({"do": "step", "rec": rec, "key": key, "from": _fal_cur(vals, key), "to": tmv[0][1],
+                                          "dir": "tighter", "ev": ev, "lb": lb, "borrow": False, "stale": False})
                 if len(found) > 1:
                     found = [f for f in found if not f["stale"]]   # a gated lesson beats the timed ease-back
                 if len(found) == 1:                          # both ways at once = no clear lesson
@@ -27115,7 +27182,7 @@ def _fal_plan(st, now):
             if not cands:
                 s["note"] = "waiting for the paper check to back it" if any(v["rec"] == rec for v in vetoes) else "no clear lesson yet"
             elif now - float(steps.get(rec) or 0) < FAL["week"]:
-                fast = [c for c in cands if c["dir"] == "tighter" and not c.get("stale") and c["lb"] > 0 and c["ev"].get("via") != "clv"
+                fast = [c for c in cands if c["dir"] == "tighter" and not c.get("stale") and c["lb"] > 0 and c["ev"].get("via") != "clv" and not c["ev"].get("decay")   # (edge decay never steps twice in a week)
                         and rec != "timing"                  # (#793) buy timing moves at most once a week: no fast second step
                         and now - float(steps.get(rec) or 0) >= FAL_FAST["tight_day"]]
                 if fast:                                     # tighten fast: the gate already passed (bootstrap low end above zero, newest 30% agree)
@@ -27178,7 +27245,7 @@ def _chal_check(rec, key, dirn, frm, to, ev, now, st, vetoes, L=None):
         if ok:
             return True, (ev if info.get("off") else dict(ev, via="gate+chal", chal=info))
         wk = _chal_held_weeks(L, key, now, dirn)
-        if (info.get("why") == "thin" and info.get("net", 0.0) >= 0 and wk >= CHAL["relax_weeks"]
+        if (not ev.get("decay") and info.get("why") == "thin" and info.get("net", 0.0) >= 0 and wk >= CHAL["relax_weeks"]
                 and info.get("days", 0) >= 1 and info.get("rec_days", 0) >= CHAL["rec_days"]
                 and info.get("newest_at", 0) >= now - CHAL["live_age"]):   # the challenger must be alive: recorded on enough days AND a settled-bet day rewritten in the last 2 days (the newest 3 days are rewritten every 6 h), else fail closed
             return True, dict(ev, via="gate+thin", chal=info, held_weeks=wk)
@@ -27293,7 +27360,12 @@ def _fal_apply(s, plan, now):
                 L["change"] = {"rec": rec, "key": key, "from": a["from"], "to": a["to"], "at": round(now), "kind": "step"}
                 continue
             src = "the other leagues' record (this one has too little of its own)" if a.get("borrow") else "this league"
-            if rec in FAL_RISKY and a["dir"] == "tighter":
+            if ev.get("decay"):
+                why = (f"its edge is fading: the last {ev['new_n']} bets it let through lost ${-ev['new_net']:.2f} net after fees "
+                       f"while the {ev['old_n']} before made about ${ev['old_mean']:.2f} a bet, and the price check agrees where it can be read. "
+                       f"One step tighter would have left out {ev['hold_n']} of the recent bets, which lost ${ev['gain']:.2f}. "
+                       "It can only make full auto skip more, never buy more.")
+            elif rec in FAL_RISKY and a["dir"] == "tighter":
                 if ev.get("why") == "brake":
                     why = "the soft brake stepped in within the last week, so this setting tightens one step now instead of waiting for its weekly turn."
                 else:
@@ -27342,7 +27414,7 @@ def _fal_apply(s, plan, now):
                         f"counting only those bets, came out ${cf['net']:.2f} ahead after fees (the newest days agreed too).")
             say("step", key, f"{_fal_change(key, a['dir'], a['to'])}: {why}", ev={"band": ev["band"], "gain": ev["gain"], "hold_n": ev["hold_n"],
                                                           "hold": ev["hold"], "lb": a["lb"], "from": a["from"], "to": a["to"],
-                                                          "borrow": bool(a.get("borrow")), **({"via": ev["via"], "chal": cf} if cf else {})})
+                                                          "borrow": bool(a.get("borrow")), **({"via": ev["via"], "chal": cf} if cf else {}), **({"decay": True} if ev.get("decay") else {})})
             for _d in ("tighter", "looser"):
                 L["chalthin"].pop(_chal_tkey(key, _d), None)
             _fal_set(L, rec, key, a["to"])
