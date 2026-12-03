@@ -306,6 +306,36 @@ tick()
 ok("4 different losing combos: it still steps", abs(cur() - 0.5) < 1e-9 and len(decay_steps()) == 1, (cur(), steps()))
 E.store_x("delete from quotes", ())
 
+# 16b. a combo quoted across the recent/older boundary counts ONCE, in its earliest window (the older one): the recent losing copies of an
+# older winning combo are not new stopped bets, so nothing steps. Control: the same rows with distinct combos do step.
+def boundary(shared):
+    stopped = E.store_rows("select qid from league_shadow_q where pct > 1.0 and pct < 1.005 order by ts", ())
+    olds = E.store_rows("select qid from league_shadow_q where pct > 1.04 and ts <= ? order by ts desc limit 4", (NOW - 19 * DAY,))
+    for i, (a, b) in enumerate(zip(stopped, olds)):
+        E.store_x("insert into quotes(rowid, ts, legs) values (?,?,?)", (b["qid"], NOW - (20 + i) * DAY, legs_of("KXA", f"KXC{i if not shared else 0}")))
+        E.store_x("insert into quotes(rowid, ts, legs) values (?,?,?)", (a["qid"], NOW - (4 - i) * DAY, legs_of("KXA", f"KXC{0 if shared else 'R' + str(i)}")))
+    return len(stopped), len(olds)
+
+
+fill(); fresh()
+ok("(setup) 4 recent stopped rows and 4 older rows to pair them with", boundary(True) == (4, 4))
+tick()
+ok("recent copies of an older combo count once, in the older window: no decay step", cur() == 0.0 and not steps(), (cur(), steps()))
+E.store_x("delete from quotes", ())
+fill(); fresh()
+boundary(False)
+tick()
+ok("(control) the same rows as distinct combos do step", abs(cur() - 0.5) < 1e-9 and len(decay_steps()) == 1, (cur(), steps()))
+E.store_x("delete from quotes", ())
+
+# 16c. a quote whose legs are missing (NULL, empty or unreadable) counts alone, even when several such rows exist
+fill(); fresh()
+for i, r in enumerate(E.store_rows("select qid from league_shadow_q where pct > 1.0 and pct < 1.005 order by ts", ())):
+    E.store_x("insert into quotes(rowid, ts, legs) values (?,?,?)", (r["qid"], NOW - i * DAY, (None, "[]", "junk", E.json.dumps([5]))[i % 4]))
+tick()
+ok("quotes with missing legs each count alone: it still steps", abs(cur() - 0.5) < 1e-9 and len(decay_steps()) == 1, (cur(), steps()))
+E.store_x("delete from quotes", ())
+
 
 # 17. (review fix 2) a fading-edge step the normal judge undoes is held for 28 days, on the real tick path
 def seed_decay_step():
@@ -373,3 +403,42 @@ ok("older bets that made money: says how much, and the price check agrees on a b
 fresh(); E.store_x("delete from league_shadow_q", ()); E.store_x("delete from timing_log", ()); sfill(); tick()
 t = ([e for e in steps(SKEY) if "its edge is fading" in e.get("text", "")] or [{}])[0].get("text", "")
 ok("sbwin step has no price check, so the text never claims one", cur(SKEY) == 1 and t and "price check" not in t, t)
+
+
+# 21. (review nit 1) _fal_apply re-checks a decay step right before writing it: plan on the real path, change the world, then apply
+def plan_decay():
+    fill(); fresh()
+    E.FAL_RUN["at"] = 0.0
+    E.APC_RUN["at"] = 0.0
+    plan = E._fal_plan(E.fa_state(), NOW)
+    return plan, [a for a in plan["actions"] if a["do"] == "step" and a["rec"] == "bar" and (a.get("ev") or {}).get("decay")]
+
+
+plan, acts = plan_decay()
+ok("(setup) the plan holds one decay step for the bar", len(acts) == 1 and acts[0]["key"] == KEY, plan["actions"])
+E._fa_update(lambda s: (s.update(edge_decay=False), E._fal_apply(s, plan, NOW)))
+ok("kill switch turned off between plan and apply: nothing is written (bar or sbwin)", cur() == 0.0 and cur(SKEY) == 0 and not steps(), (cur(), steps()))
+plan, acts = plan_decay()
+E._fa_update(lambda s: E._fal_apply(s, plan, NOW))
+ok("(control) the same plan applied with the switch on is written", abs(cur() - 0.5) < 1e-9 and len(decay_steps()) >= 1, (cur(), steps()))
+plan, acts = plan_decay()
+E._fa_update(lambda s: s.setdefault("lessons", {}).setdefault("holds", {}).update({KEY: NOW + 5 * DAY}))
+E._fa_update(lambda s: E._fal_apply(s, plan, NOW))
+ok("setting held between plan and apply: the bar's decay step is not written", cur() == 0.0 and not steps(KEY), (cur(), steps()))
+
+
+# 22. (review nit 2) undoing a revert never shortens the 28-day hold the revert set
+def seed_reverted(hold):
+    fresh()
+    E._fa_update(lambda s: s.update(lessons={"vals": {KEY: 0.0}, "since": {KEY: NOW - DAY}, "holds": {KEY: hold},
+                                             "last": {"bar": {"key": KEY, "from": 0.5, "to": 0.0, "at": NOW - DAY, "judged": True, "reverted": True}},
+                                             "change": {"rec": "bar", "key": KEY, "from": 0.5, "to": 0.0, "at": NOW - DAY, "kind": "revert"}}))
+
+
+seed_reverted(NOW + 28 * DAY)
+res = E.ap_undo(NOW)
+ok("undo of a revert goes through", res[0] and abs(cur() - 0.5) < 1e-9, res)
+ok("...and keeps the longer 28-day hold, not 14", (lessons().get("holds") or {}).get(KEY, 0) >= NOW + 27 * DAY, lessons().get("holds"))
+seed_reverted(NOW + 3 * DAY)
+res = E.ap_undo(NOW)
+ok("(control) a shorter old hold is lengthened to the usual 14 days", res[0] and abs((lessons().get("holds") or {}).get(KEY, 0) - (NOW + 14 * DAY)) < 2, lessons().get("holds"))

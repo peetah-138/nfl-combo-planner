@@ -27418,6 +27418,8 @@ def _fal_apply(s, plan, now):
                         and now - float(L["since"].get(key) or 0) < FAL_SLOW[rec]["loose_wait"])\
                     or (rec in FAL_RISKY and _ap_looser(rec, a["from"], to) and not _ap_quiet(s, now)[0]):
                 continue
+            if (a.get("ev") or {}).get("decay") and (not _edge_decay_on(s) or _ap_held(L, key, now)):
+                continue                                     # a fading-edge step is judged again right before it is saved: switch turned off or setting held since the look
             if not _ap_brake_tighten(a) and any(now - float(L["steps"].get(o) or 0) < FAL["week"] for o in AP_EXCL.get(rec, ())):
                 continue                                     # section 3: never the same week as its partner record
             if _ap_week_full(a, L["steps"], rec, now):
@@ -27447,7 +27449,7 @@ def _fal_apply(s, plan, now):
                 agree = ", and the price check agrees" if rec in EDGE_DECAY["clv_recs"] else ""
                 why = (f"its edge is fading: the last {ev['new_n']} bets it let through lost ${-ev['new_net']:.2f} net after fees "
                        f"while {before}{agree}. "
-                       f"One step tighter would have left out {ev['hold_n']} of the recent bets, which lost ${ev['gain']:.2f}. "
+                       f"One step tighter would have left out {ev['hold_n']} of the recent bets, which lost {usd_signed(abs(ev['gain']))}. "
                        "It can only make full auto skip more, never buy more.")
             elif rec in FAL_RISKY and a["dir"] == "tighter":
                 if ev.get("why") == "brake":
@@ -27971,7 +27973,11 @@ def ap_undo(now=None):
             L["log"] = []
         _fal_set(L, rec, key, back)
         L["since"][key] = round(now)                         # only bets after this count toward its next step
-        L["holds"][key] = round(now + AP_HOLD)
+        try:                                                 # never shorten a hold: a 28-day hold (a reverted fading-edge step) stays
+            old_hold = float(L["holds"].get(key) or 0)
+        except (TypeError, ValueError):
+            old_hold = 0.0
+        L["holds"][key] = max(round(now + AP_HOLD), round(old_hold)) if old_hold == old_hold else round(now + AP_HOLD)
         lr = L["last"].get(rec)
         if isinstance(lr, dict) and lr.get("key") == key:
             lr["judged"] = True                              # no later automatic revert of what Pete already undid

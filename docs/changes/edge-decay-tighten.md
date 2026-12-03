@@ -3,8 +3,8 @@
 **Section:** Autopilot / full auto lessons (the learning ledger)
 
 **In plain English.** Full auto already loosens a setting slowly, only on strong evidence. This adds the other direction, fast and
-only the safe way: when a setting's recent bets are clearly worse than its older bets, net after fees, and the price check agrees,
-the autopilot tightens that one setting ONE step. It can only make full auto skip more bets. It never buys more, never loosens
+only the safe way: when a setting's recent bets are clearly worse than its older bets, net after fees (and, for the combo bar and
+Smart Buy level steps, the closing-price check agrees; the hold win-chance bar has no price check), the autopilot tightens that one setting ONE step. It can only make full auto skip more bets. It never buys more, never loosens
 anything, and never touches Pete's outer limits (bankroll, daily cap, loss limit, Pause).
 
 **The exact rule.** For a covered setting (the combo bar `bar`, Smart Buy's `sbev` and `sbwin`), looking only at the bets the
