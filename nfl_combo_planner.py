@@ -2288,12 +2288,12 @@ def done_stamp(a, cache):
 
 def realized_buckets(a, st=None):
     """(day, week_key) for the Results "Profit by day/week" bars, both from ONE realized date in ONE
-    local timezone so a bet can't land in different buckets (issue #91). Precedence: the realized
+    timezone (Pacific) so a bet can't land in different buckets (issue #91). Precedence: the realized
     transaction time (realized_ts), else the game-date "week" already on the bet. The week is the Sunday
     of the realized local day (sunday_of), the same rounding weeks always used."""
     ts = realized_ts(a, st)
     if ts:
-        d = dt.date.fromtimestamp(ts)             # the Mac's local day the money moved
+        d = dt.datetime.fromtimestamp(ts, PACIFIC).date()   # the Pacific day the money moved (the app's day boundary, wherever the Mac sits)
         return d.isoformat(), sunday_of(d).isoformat()
     wk = a.get("week") or ""                      # last resort: an un-timestamped bet still lands somewhere
     if wk:                                        # round the game date to its week too (daily leagues' week
@@ -8479,7 +8479,7 @@ def live_view(mine, views, plan, chance_one, balance):
     week_pl = sum((a["back"] if a["status"] == "cashed" else a["pays"] if a["status"] == "won" else 0) - a["cost"]
                   for a in settled)
     today = day_money(MINE.get("acct") or mine)
-    return {"at": time.time(), "balance": balance, "combos": views, "today": today, "singles": singles, "singles_ok": singles_ok,
+    return {"at": time.time(), "balance": balance, "combos": views, "today": today, "fa_today": fa_today_view(), "singles": singles, "singles_ok": singles_ok,
             "auto_sell": bool(CFG.get("auto_sell")),
             "riding": sum(1 for v in views if v["group"] == "pending"),
             "staked": round(sum(v["cost"] for v in views if v["group"] == "pending"), 2),
@@ -25297,6 +25297,23 @@ def full_auto_view(paused=False, may_trade=True):
         return v
     except Exception as err:
         return {"ok": False, "on": False, "blockers": ["Full auto couldn't read its state, so it stays off (" + type(err).__name__ + ")."]}
+
+
+def fa_today_view():
+    """The few full-auto numbers the Live screen's "Today" strip shows (display only; never raises, None = nothing to show):
+    on/off state, what the panel spent today against the daily cap, how many panel bets were bought today, and what it is
+    down today. The same read as the full-auto card (fa_check), trimmed so Live does not carry the whole card."""
+    try:
+        v = fa_check()
+        day = v["day"]
+        bought = sum(1 for d, c in _fa_rows(time.time(), days=1) if d == day and c.get("state") in PANEL_LIVE)
+        br = v.get("brake")
+        blockers = [b for b in (v.get("blockers") or []) if not (br and b.startswith("Paused itself"))]
+        state = "off" if not v.get("on") else "wait" if (blockers or br) else "run"
+        return {"on": bool(v.get("on")), "state": state, "spent": v.get("spent"), "cap": v.get("cap"), "bought": bought,
+                "loss_today": v.get("loss_today"), "paused": bool(br)}
+    except Exception:
+        return None
 
 
 def _fa_overlap_ok(c):
