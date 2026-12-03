@@ -26832,7 +26832,7 @@ def _fal_plan(st, now):
                         and not _fal_slow(L, rkey, rs, now, rec):   # loosen slow: a quiet month, a profitable month, the shared gate
                     ok, ev, lb = ap_gate(rec, rkey, rs, passes, cur, mv["looser"], since.get(rkey) or 0)
                     if ok:
-                        ok, ev = _chal_check(rec, rkey, "looser", cur, mv["looser"], ev, now, st, vetoes)
+                        ok, ev = _chal_check(rec, rkey, "looser", cur, mv["looser"], ev, now, st, vetoes, L)
                     if ok:
                         cands.append({"do": "step", "rec": rec, "key": rkey, "from": cur, "to": mv["looser"], "dir": "looser",
                                       "ev": ev, "lb": lb, "borrow": False, "stale": False})
@@ -26867,15 +26867,19 @@ def _fal_plan(st, now):
                     if not ok and borrow and dirn == "looser" and now - float(since.get(key) or 0) >= FAL["stale"]:
                         ok, stale = True, True               # four weeks without its own data to confirm it: ease back toward the start
                         ev, lb = {"band": 0, "gain": 0.0, "hold_n": 0, "hold": 0.0}, 0.0
-                    if ok and not stale:
-                        ok, ev = _chal_check(rec, key, dirn, _fal_cur(vals, key), new, ev, now, st, vetoes)
-                    if ok:
+                    if ok:                                   # (found is built from the gate alone: the paper check never shapes it)
                         found.append({"do": "step", "rec": rec, "key": key, "from": _fal_cur(vals, key), "to": new,
                                       "dir": dirn, "ev": ev, "lb": lb, "borrow": borrow, "stale": stale})
                 if len(found) > 1:
                     found = [f for f in found if not f["stale"]]   # a gated lesson beats the timed ease-back
                 if len(found) == 1:                          # both ways at once = no clear lesson
-                    cands.append(found[0])
+                    f = found[0]
+                    if not f["stale"]:                       # the paper check looks only at the ONE step that survived; a veto is "no step", never a fallback to another entry
+                        ok, f["ev"] = _chal_check(rec, key, f["dir"], f["from"], f["to"], f["ev"], now, st, vetoes, L)
+                        if ok:
+                            cands.append(f)
+                    else:
+                        cands.append(f)
             s["pass"] = bool(cands)
             if not cands:
                 s["note"] = "waiting for the paper check to back it" if any(v["rec"] == rec for v in vetoes) else "no clear lesson yet"
@@ -26912,16 +26916,33 @@ def _fal_plan(st, now):
     return {"actions": actions, "status": status, "nochange": nochange, "clv": clv_state, "vetoes": vetoes}
 
 
-def _chal_check(rec, key, dirn, frm, to, ev, now, st, vetoes):
+def _chal_held_weeks(L, key, now):
+    """Whole weeks this key's step has been vetoed as 'thin' (and only that) in a row. 0 when unknown. Never raises."""
+    try:
+        t = (L or {}).get("chalthin", {}).get(key)
+        if not isinstance(t, dict) or now - float(t.get("last") or 0) > CHAL["gap"]:
+            return 0
+        return max(0, int((now - float(t["first"])) // FAL["week"]))
+    except Exception:
+        return 0
+
+
+def _chal_check(rec, key, dirn, frm, to, ev, now, st, vetoes, L=None):
     """The veto-only forward confirm, applied to a step ap_gate passed. (ok, ev). The protective paths never come here (the brake
     week and both-negative tighten are not gated; a closing-line early tighten and the stale ease-back skip it). A step it does not
-    confirm is dropped and noted in `vetoes` for the log. Fails closed on anything unexpected."""
+    confirm is dropped and noted in `vetoes` for the log. Fails closed on anything unexpected. Called ONLY on the single step that
+    survived every other filter, so a veto can only turn that step into no step. One measured way out: a veto that is only 'thin'
+    (too few paper days, and the days it has do not disagree) for CHAL['relax_weeks'] weeks running, while the gate kept passing,
+    lets the gated step through (the gate stays the authority); it is logged plainly. A real 'disagrees' / 'mixed' veto is never relaxed."""
     try:
         if ev.get("via") == "clv":
             return True, ev                                  # protective: the price check is clearly negative, it only tightens
         ok, info = ap_chal_confirm(rec, key, dirn, frm, to, now, st)
         if ok:
             return True, (ev if info.get("off") else dict(ev, via="gate+chal", chal=info))
+        wk = _chal_held_weeks(L, key, now)
+        if info.get("why") == "thin" and info.get("net", 0.0) >= 0 and wk >= CHAL["relax_weeks"]:
+            return True, dict(ev, via="gate+thin", chal=info, held_weeks=wk)
         vetoes.append({"rec": rec, "key": key, "dir": dirn, "from": frm, "to": to, "info": info})
         return False, ev
     except Exception as err:
@@ -26960,12 +26981,28 @@ def _fal_apply(s, plan, now):
         if rec in AP_REG and now - float(L["nochg"].get(rec) or 0) >= 86400:
             say("nochange", rec, f"Autopilot: {FAL_NAMES[rec]}: no change, not enough evidence.")
             L["nochg"][rec] = round(now)
+    if not isinstance(L.get("chalthin"), dict):
+        L["chalthin"] = {}
+    for v in plan.get("vetoes") or []:                       # the run of weeks a step has been held back ONLY for thin paper data
+        try:
+            t = L["chalthin"].get(v["key"])
+            if (v.get("info") or {}).get("why") == "thin":
+                if not isinstance(t, dict) or now - float(t.get("last") or 0) > CHAL["gap"]:
+                    t = L["chalthin"][v["key"]] = {"first": round(now)}
+                t["last"] = round(now)
+            else:
+                L["chalthin"].pop(v["key"], None)            # a real disagreement (or an error) restarts the count: never relaxed
+        except Exception as err:
+            console_note("autopilot veto count: " + type(err).__name__)
     for v in plan.get("vetoes") or []:                       # a step the paper check did not back: say so, at most once a day each
         try:
-            vk = "chal:" + v["key"]
+            vk = f"chal:{v['key']}:{v['dir']}"
             if v["rec"] in AP_REG and now - float(L["nochg"].get(vk) or 0) >= 86400:
+                wk = _chal_held_weeks(L, v["key"], now)
                 say("veto", v["key"], f"Autopilot: {_fal_change(v['key'], v['dir'], v['to'])} was held back: "
-                    f"the evidence said yes, but {_chal_veto_words(v.get('info'))}. Nothing was changed.")
+                    f"the evidence said yes, but {_chal_veto_words(v.get('info'))}"
+                    + (f" (held back {wk} week{'s' if wk != 1 else ''} now)" if wk and (v.get('info') or {}).get('why') == 'thin' else "")
+                    + ". Nothing was changed.")
                 L["nochg"][vk] = round(now)
         except Exception as err:
             console_note("autopilot veto note: " + type(err).__name__)
@@ -27050,13 +27087,17 @@ def _fal_apply(s, plan, now):
                 why = f"on {ev['band']} past bets this would have made ${ev['gain']:.2f} more after fees."
             if ev.get("via") == "clv":
                 why += " Kalshi's price has also been moving against these buys after full auto bought (the price check is clearly negative)."
-            cf = ev.get("chal") if ev.get("via") == "gate+chal" and isinstance(ev.get("chal"), dict) else None
-            if cf:
+            cf = ev.get("chal") if ev.get("via") in ("gate+chal", "gate+thin") and isinstance(ev.get("chal"), dict) else None
+            if cf and ev.get("via") == "gate+thin":
+                why += (f" The paper check had been too thin to judge this for {ev.get('held_weeks')} weeks running (only {cf['days']} days where it "
+                        f"decided any bet differently, and none of them against it), so the evidence alone decided it.")
+            elif cf:
                 why += (f" The paper check agreed: over {cf['days']} days it decided {cf['diff_n']} bets differently and, "
                         f"counting only those bets, came out ${cf['net']:.2f} ahead after fees (the newest days agreed too).")
             say("step", key, f"{_fal_change(key, a['dir'], a['to'])}: {why}", ev={"band": ev["band"], "gain": ev["gain"], "hold_n": ev["hold_n"],
                                                           "hold": ev["hold"], "lb": a["lb"], "from": a["from"], "to": a["to"],
-                                                          "borrow": bool(a.get("borrow")), **({"via": "gate+chal", "chal": cf} if cf else {})})
+                                                          "borrow": bool(a.get("borrow")), **({"via": ev["via"], "chal": cf} if cf else {})})
+            L["chalthin"].pop(key, None)
             _fal_set(L, rec, key, a["to"])
             if not a.get("borrow") or rec != "bar" or (L["src"].get(key) or "borrow") != "borrow":
                 L["src"][key] = "own"                        # earned from its own data (or tightened past a borrowed one)
@@ -27119,7 +27160,7 @@ def fal_tick(st, now, log=print):
     except Exception as err:                                 # any error at all: no step
         log("full auto autopilot: no change:", type(err).__name__, err)
         return False
-    ap_chal_pass(st, now)                                    # paper challengers: record only, never raises, nothing reads it
+    ap_chal_pass(st, now)                                    # paper challengers: record only, never raises; only the veto-only step confirm (ap_chal_confirm) reads the rows
     try:                                                     # (step 8) propose only: a note for the card, nothing reads it to act
         tp = ap_timing_proposal(st, now)
     except Exception as err:
@@ -27169,7 +27210,7 @@ def fal_tick(st, now, log=print):
 # one, and it fails closed. No buy path reads the table (t_ap_chal scans the engine for that).
 APC = {"every": 6 * 3600, "keep_days": 60, "settle_days": 3, "max_rows": 20000, "show_n": 5, "show_days": 30}
 APC_RUN = {"at": 0.0}
-CHAL = {"min_days": 7, "min_share": 0.5, "new_share": 0.3, "window": 30 * 86400}   # (veto-only confirm) days it must have differed, share of those days up, newest slice, look-back
+CHAL = {"min_days": 7, "min_share": 0.5, "new_share": 0.3, "window": 30 * 86400, "relax_weeks": 4, "gap": 9 * 86400}   # (veto-only confirm) days it must have differed, share of those days up, newest slice, look-back; relax_weeks of thin-only vetoes lets a gated step through, gap = longest silence that still counts as "in a row"
 APC_SQL = "insert or %s into ap_chal values(?,?,?,?,?,?,?,?,?,?,?)"
 
 
@@ -27303,8 +27344,11 @@ def ap_chal_confirm(rec, key, dirn, frm, to, now, st=None):
             return True, {"off": True}
         variant = "tighter" if dirn == "tighter" else "looser"
         edge = _panel_day(now - CHAL["window"])
-        rows = store_rows_strict("select day, diff_n, net from ap_chal where rec=? and key=? and variant=? and day>=? "
-                                 "and abs(val-?)<1e-6 and abs(base-?)<1e-6 order by day", (rec, key, variant, edge, float(to), float(frm)))
+        # a share's step value is re-picked each day from that day's bets (_share_step), so its rows carry a drifting `val`: match a share on
+        # (key, variant, base) only. Every other setting's neighbour is fixed by its current value, so val is matched too.
+        sql = ("select day, diff_n, net from ap_chal where rec=? and key=? and variant=? and day>=? and abs(base-?)<1e-6"
+               + ("" if rec == "share" else " and abs(val-?)<1e-6") + " order by day")
+        rows = store_rows_strict(sql, (rec, key, variant, edge, float(frm)) + (() if rec == "share" else (float(to),)))
         days = [(r["day"], int(r["diff_n"] or 0), float(r["net"] or 0.0)) for r in rows if int(r["diff_n"] or 0) > 0]
         if any(not math.isfinite(d[2]) for d in days):
             return False, {"why": "unreadable"}
