@@ -25902,6 +25902,7 @@ def _fal_split(key):
 
 
 _FAL_IGNORED = set()
+_FAL_SBWIN_BAD = set()                                       # its own small cap so these can't crowd out the unknown-key log lines
 
 
 def _fal_unknown_key(key):
@@ -25927,6 +25928,14 @@ def _fal_vals(st):
             if key.startswith("timing:") and not TIMING_LIVE:
                 continue                                     # (#145 step 8) switched off: a saved timing value is ignored, never a blocker
             if key.startswith("sbwin:") and not _sbwin_on(st):
+                try:
+                    bad_v = isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) \
+                        or not FAL["sbwin"]["lo"] - 1e-9 <= v <= FAL["sbwin"]["hi"] + 1e-9 or int(v) != v
+                except Exception:                            # e.g. an int too big for a float: counts as bad, never raises
+                    bad_v = True
+                if bad_v and key not in _FAL_SBWIN_BAD and len(_FAL_SBWIN_BAD) < 50:
+                    _FAL_SBWIN_BAD.add(key)                  # log only, once per key: the kill switch is off, so it is ignored, not a blocker
+                    console_note(f"autopilot: sbwin is switched off, so the unreadable saved value for {key} is ignored")
                 continue                                     # (sbwin) kill switch off: a saved value is ignored (nothing is filtered), never a blocker
             if _fal_unknown_key(key):
                 if key not in _FAL_IGNORED and len(_FAL_IGNORED) < 200:
@@ -27650,20 +27659,24 @@ def fal_filter(items, st, now):
             tks = [l.get("ticker") for l in c.get("legs") or [] if l.get("ticker")]
             lg = bet_key(tks) if tks else "mix"
             ok = True
+            sim, have = None, False                          # one _sb_sim per item, shared by the three Smart Buy bars below
             e = vals["bar"].get(lg, 0.0)
             if ok and e > 0 and c.get("kind") == "combo":
                 ok = float(c.get("pct") or 0) >= combo_cutoff(c["code"], len(c["legs"]), c["legs"]) + e / 100 - 1e-9
             lvl = vals["sbev"].get(lg, 0)
             if ok and lvl > 0:
-                sim = _sb_sim(c, now)
+                if not have:
+                    sim, have = _sb_sim(c, now), True
                 ok = bool(sim) and sim.get("ev") is not None and _sb_pass(sim["ev"], lvl)
             slv = vals["skipfilter"].get(lg, 0)              # (skipfilter) the extra bar learned from the skipped slots: leaves out, never adds
             if ok and slv > 0:
-                sim = _sb_sim(c, now)
+                if not have:
+                    sim, have = _sb_sim(c, now), True
                 ok = bool(sim) and sim.get("ev") is not None and _sb_pass(sim["ev"], slv)
             wlv = vals["sbwin"].get(lg, 0)                   # (sbwin) a hold-route bet needs more win chance than today's SB_WIN_MIN: leaves out, never adds
             if ok and wlv > 0:
-                sim = _sb_sim(c, now)
+                if not have:
+                    sim, have = _sb_sim(c, now), True
                 ok = bool(sim) and (sim.get("route") != "hold" or _sbwin_pass(sim.get("win"), wlv))
             if ok and ex is not None:
                 games = {overlap_key(l.get("event") or "", l.get("ticker") or "") for l in c.get("legs") or []} - {""}
