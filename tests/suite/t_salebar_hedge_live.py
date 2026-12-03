@@ -222,7 +222,7 @@ E.HEDGE_RAISE_LIVE = False
 r = E.knob_cap_step(rows30, st, False, now)
 ok("11c flag OFF (watch only): exactly today's path, a 'would step' note, honest record not consulted", r is not None and r["status"] == "would step", r)
 E.HEDGE_RAISE_LIVE = True
-st["settings"] = {"hedge_cap": {"system": 150.0}}
+st["settings"] = {"hedge_cap": {"system": 150.0, "base": 100.0}}
 E._knob_pete = lambda name: 150.0
 ok("11d at the $150 ceiling there is nothing to raise", E.knob_cap_step(rows30, st, True, now) is None)
 
