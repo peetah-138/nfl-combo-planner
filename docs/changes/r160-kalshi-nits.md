@@ -20,4 +20,7 @@ Reads and fail-closed only. No new automatic money movement; Pause, caps and rul
   poll became a max_age=0 read ignoring the cooldown. `acct_moved` now treats a plain poll during a cooldown as not moved;
   buy-safety (fresh) and sell (urgent) reads always still go out.
 
+- **Wording fix.** The Release 160 note said the web app "shares" the cooldown. It is covered through the hub's live-loop
+  copy, not a copy of its own; a direct fallback read is outside it. CLAUDE.md's Release 160 Kalshi back-off paragraph now says so.
+
 Tests: `t_kalshi_ratelimit_paths.py` (n1 to n7).
