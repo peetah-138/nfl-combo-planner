@@ -2575,14 +2575,18 @@ def acct_cooldown_clear():
     ACCT_COOL.update(until=0.0, fails=0)
 
 
-def acct_cooldown_good(bypass=False):
+def acct_cooldown_good(bypass=False, started=None):
     """(r160 nit) A full account read answered: the cooldown ends, but the back-off escalation only DECAYS by one step
     (a single good read, e.g. an urgent one, used to reset it to the 5 s start so the cooldown could bounce on and off).
     Three good reads in a row walk it back down; a 429 in between climbs it again.
     (r160 follow-up) A read that went out THROUGH an active cooldown (`bypass`: a sell, a guard or an urgent live read)
     proves nothing for the callers who are still waiting, so it neither clears `until` nor decays the step: the cooldown
-    ends on its own clock or on a genuine good read made outside one. A 429 on such a read still restarts it."""
+    ends on its own clock or on a genuine good read made outside one. A 429 on such a read still restarts it.
+    (r161 nit) `started` = the monotonic time this read began. If a cooldown now runs past that moment, another thread's 429
+    started it while this read was in flight, so this older good answer must not wipe it: nothing is cleared."""
     if bypass:
+        return
+    if started is not None and ACCT_COOL["until"] > started:
         return
     ACCT_COOL.update(until=0.0, fails=max(0, ACCT_COOL["fails"] - 1))
 
@@ -2592,7 +2596,7 @@ def acct_step_secs():
     return min(ACCT_COOL_BASE * 2 ** max(0, ACCT_COOL["fails"] - 1), ACCT_COOL_MAX)
 
 
-ACCT_LIVE_BYPASS = {"at": 0.0}  # monotonic time of the last cooldown-bypassing live-loop read (see live_read_urgent)
+ACCT_LIVE_BYPASS = {"at": float("-inf")}  # (r161 nit) -inf: the first bypass read is never throttled, however small the monotonic clock is; monotonic time of the last cooldown-bypassing live-loop read (see live_read_urgent)
 
 
 def live_read_urgent():
@@ -2933,6 +2937,7 @@ def _fetch_account(fresh=False, urgent=False):
     if not (fresh or urgent) and acct_cooldown_left() > 0:    # Kalshi just said slow down: send nothing, fail like a failed read
         ACCT_FAIL["step"] = "cooldown"
         return None, None, ACCT_SLOW_NOTE
+    started = time.monotonic()                    # (r161 nit) when this read began, so a cooldown a 429 starts meanwhile is not wiped
     bypass = acct_cooldown_left() > 0             # (r160) this read goes out through a cooldown that other callers still obey
     step = "key"
     try:
@@ -2952,7 +2957,7 @@ def _fetch_account(fresh=False, urgent=False):
         step = "balance"
         bal = read_with_retry(step, lambda: account_get(key, key_id, "/portfolio/balance"), budget)
         note_pots(bal)
-        acct_cooldown_good(bypass)                # only a genuine good read outside a cooldown clears it (a bypass read does not)
+        acct_cooldown_good(bypass, started)                # only a genuine good read outside a cooldown clears it (a bypass read does not)
     except (ValueError, PermissionError) as err:
         ACCT_FAIL["step"] = step                  # (#757) diagnostic only: which read failed, for the log
         return None, None, str(err)
@@ -26491,7 +26496,8 @@ PREGAME_WINDOWS = ("lt1h", "1-6h", "6-24h", "24h+")
 def learner_window_cap(blocked_first, extra):
     """(r160 nit) The combined cap: the timing skip and the CLV veto each have their own cap, so together they could shut all four
     pre-game buy windows. `blocked_first` = windows already blocked (timing skip), `extra` = windows the CLV veto wants, worst first.
-    Returns the part of `extra` that may be used so at least one pre-game window always stays open for a bet. Only ever removes
+    Returns the part of `extra` that may be used so the CLV veto's own share never shuts the last pre-game window (if the timing
+    skip alone has already blocked every pre-game window, that is not undone here: only the veto's share is capped). Only ever removes
     from `extra` (it can only let more buys through than the uncapped veto, never fewer than the timing skip alone)."""
     out, shut = [], {b for b in blocked_first if b in PREGAME_WINDOWS}
     for b in extra:
