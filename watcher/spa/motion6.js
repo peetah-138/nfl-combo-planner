@@ -70,9 +70,9 @@ function before(m){return {first:!!(typeof S!=='undefined'&&S.entered),hadSkel:!
 function rollEdges(root){const s=st(),ok=okNow(true);
  root.querySelectorAll('[data-m6e]').forEach(el=>{const k=el.dataset.m6e,v=parseFloat(el.dataset.v),d=+el.dataset.d||0;if(isNaN(v))return;const old=s.nums[k];s.nums[k]=v;
   const p=rollPlan(old,v,d,ok);if(!p)return;
-  once(el,'m6'+rollTone(p.dir),p.ms+300);
-  const t0=performance.now(),step=t=>{const f=(t-t0)/p.ms;el.textContent=rollText(p.from,p.to,f,d);if(f<1&&el.isConnected&&!document.hidden)requestAnimationFrame(step);else el.textContent=rollText(p.from,p.to,1,d);};
-  requestAnimationFrame(step);});}
+  // the one shared flash (Motion.tick) and the one count overlay (Motion.count): the text is the true value from the first frame
+  if(typeof Motion!=='undefined'){Motion.tick(el,p.dir==='up'?'up':'down');Motion.count(el,p.to,{from:p.from,ms:p.ms,fmt:x=>(+x).toFixed(d)});return;}
+  once(el,'m6'+rollTone(p.dir),p.ms+300);});}
 
 // The confidence meter under each pick: it fills in on the first paint, and refills from the old level when its value moves.
 function meters(m,pre){const s=st(),first=(pre.first||pre.hadSkel)&&okNow(false);

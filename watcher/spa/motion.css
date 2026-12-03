@@ -21,9 +21,8 @@ body.pushed main,body.pushed .top{filter:brightness(.5)}
 .fadein{animation:fadein .2s var(--ease)}@keyframes fadein{from{opacity:0}to{opacity:1}}
 .sparkw{touch-action:pan-y;user-select:none;-webkit-user-select:none;cursor:crosshair}
 .spark.draw{animation:reveal .75s var(--out)}@keyframes reveal{from{clip-path:inset(0 100% 0 0)}to{clip-path:inset(0 0 0 0)}}
-.sparkw .sdot.draw{animation:fadein .3s .6s both,sdot 1.8s .9s infinite}
+.sparkw .sdot.draw{animation:fadein .3s .6s both}.sparkw .sdot.draw::after{animation-delay:.9s}
 .sdot{z-index:1;box-shadow:0 0 0 3px color-mix(in srgb,currentColor 28%,transparent),0 0 14px 2px color-mix(in srgb,currentColor 55%,transparent)}
-@keyframes sdot{0%{box-shadow:0 0 0 0 color-mix(in srgb,currentColor 60%,transparent),0 0 14px 2px color-mix(in srgb,currentColor 55%,transparent)}100%{box-shadow:0 0 0 12px transparent,0 0 14px 2px color-mix(in srgb,currentColor 55%,transparent)}}
 .scrl{position:absolute;top:0;bottom:0;width:1.5px;margin-left:-.75px;background:var(--sub);opacity:0;pointer-events:none;transition:opacity .15s}
 .scrd{position:absolute;width:12px;height:12px;margin:-6px 0 0 -6px;border-radius:50%;border:2px solid var(--panel);opacity:0;pointer-events:none;transition:opacity .15s;z-index:2}
 .sparkw.on .scrl,.sparkw.on .scrd{opacity:1}.sparkw.on .sdot{opacity:.25}

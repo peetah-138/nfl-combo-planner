@@ -112,11 +112,16 @@ with sync_playwright() as pw:
         check(pg.evaluate(GRAB)["over"] <= 1, "sideways scroll with bigger dollars")
         # rolling: sample the text every frame while the number moves; it must pass through in-between values
         pg.evaluate(SETUP, [2.78, 4.0]); settle(pg, CH, r"^≈ −7% \| ≈ −\$0\.22$")
-        pg.evaluate("window.__s=[];(function f(){const e=document.querySelector('%s .cp');if(e)window.__s.push(e.textContent);if(window.__s.length<80)requestAnimationFrame(f)})()" % CH)
+        pg.evaluate("window.__s=[];window.__d=[];(function f(){const e=document.querySelector('%s .cp'),d=document.querySelector('%s .cd');"
+                    "if(e)window.__s.push(e.classList.contains('mcnt')?e.dataset.mc:e.textContent);"   # what is on screen: the count overlay while it runs, else the text
+                    "if(d)window.__d.push(d.classList.contains('mcnt')?'COUNTING':d.textContent);"
+                    "if(window.__s.length<80)requestAnimationFrame(f)})()" % (CH, CH))
         pg.evaluate(SETUP, [3.30, 4.0]); settle(pg, CH, r"^≈ \+10% \| ≈ \+\$0\.30$")
         seen = set(pg.evaluate("window.__s"))
         print(tag, "rolling samples:", sorted(seen))
         check(len(seen - {"≈ −7%", "≈ +10%"}) >= 1, "the percent did not roll through in-between values", sorted(seen))
+        dol = set(pg.evaluate("window.__d"))
+        check("COUNTING" not in dol and len(dol) <= 2, "a dollar amount must never count (only its true text, before and after)", sorted(dol))
         pg.evaluate(SETUP, [2.78, 4.0]); settle(pg, CH, r"^≈ −7% \| ≈ −\$0\.22$")
         # the switch: no redraw (same row node, scroll kept), % only, $ only, remembered, aria-pressed
         pg.evaluate("window.__row=document.querySelector('.trow');window.scrollTo(0,200)")
