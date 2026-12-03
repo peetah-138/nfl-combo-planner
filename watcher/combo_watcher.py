@@ -308,7 +308,26 @@ def load_engine():
     sys.argv = [ENGINE]
     spec.loader.exec_module(E)
     E.DEPRECATION_HOOK = deprecation_alert         # Kalshi retiring something: one push a day per notice
+    share_account_cooldown(E)
     return E
+
+
+_COOL_SHARED = {}
+
+
+def share_account_cooldown(E):
+    """The watcher holds two engine copies (E for the live loop, H for the shadow/standing orders), both reading
+    Kalshi's account from this one machine. They must share ONE rate-limit cooldown and ONE read lock, or a 429
+    seen by one would not slow the other. The first copy's state is adopted by every later one (the same dict and
+    lock objects; the engine only ever updates them in place). The web app is another process; its reads go
+    through the hub into E, so they share it too."""
+    try:
+        if not _COOL_SHARED:
+            _COOL_SHARED.update(cool=E.ACCT_COOL, flight=E._ACCT_FLIGHT)
+        else:
+            E.ACCT_COOL, E._ACCT_FLIGHT = _COOL_SHARED["cool"], _COOL_SHARED["flight"]
+    except AttributeError:
+        pass                                       # an older engine without the cooldown: nothing to share
 
 
 DEP = {"conf": None}                               # set by main(); the web app's copy only logs
@@ -2718,10 +2737,22 @@ def shadow_loop(odds, notifier=None, every=600):
 def quick_rounds(odds, notifier, until, gap=150):
     """Between full rounds: every 2.5 minutes, look again at the sports with a game starting in the next two
     hours (that's when prices move and good bets come and go), and refresh the panel from them."""
+    last_quick = time.time()
     while time.time() < until:
-        time.sleep(min(gap, max(until - time.time(), 1)))
+        step = max(last_quick + gap - time.time(), 1)
+        try:                                                # a failed standing-orders check waits for its retry too
+            wait = odds.engine().maker_retry_due()[1]
+            if wait is not None:
+                step = min(step, max(wait, 1))
+        except Exception:
+            pass
+        time.sleep(min(step, max(until - time.time(), 1)))
         if time.time() >= until:
             break
+        maker_retry_round(odds, notifier)
+        if time.time() - last_quick < gap - 0.5:
+            continue
+        last_quick = time.time()
         try:
             with odds.lock:
                 H = odds.engine()
@@ -2736,6 +2767,26 @@ def quick_rounds(odds, notifier, until, gap=150):
         except Exception as err:
             log("quick check skipped:", type(err).__name__, err)
         smart_buy_universe(odds)
+
+
+def maker_retry_round(odds, notifier=None):
+    """A league's standing-orders spend check failed (Kalshi's account couldn't be read), so nothing was posted. Look
+    again once Kalshi's cooldown is over instead of waiting out the whole 10-minute round. It runs the same
+    maker_pass with the same cap check, so a check that fails again still posts nothing. Never raises."""
+    try:
+        H = odds.engine()
+        due = H.maker_retry_due()[0]
+    except Exception:
+        return
+    for code in due:
+        try:
+            with odds.lock:
+                snap = odds.get(code, "")
+                did = H.maker_retry_pass(snap, alert=notifier.add if notifier else None, log=log)
+            if did:
+                log(f"standing orders {code} (retry):", "; ".join(did))
+        except Exception as err:
+            log(f"standing orders retry {code} skipped:", type(err).__name__, err)
 
 
 def smart_buy_universe(odds):
