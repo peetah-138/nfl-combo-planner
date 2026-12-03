@@ -99,8 +99,9 @@ ok("...and its good answer ends the cooldown", E.acct_cooldown_left() == 0)
 
 E.CFG["auto_sell"] = False
 reset(); fake["err"] = http(429, retry_after=30); quiet(E.fetch_account, 60, True); fake["err"] = None; c0 = fake["calls"]
+E.ACCT_LIVE_BYPASS["at"] = 0.0
 mine()
-ok("auto cash-out OFF: the live loop's read waits out the cooldown like any background read", fake["calls"] == c0)
+ok("auto cash-out OFF: (r160) the live loop's read still goes out once during a cooldown, so alerts are not dropped", fake["calls"] - c0 == 4)
 E.CFG["auto_sell"] = True
 
 reset(); fake["delay"] = 1.5
@@ -242,4 +243,132 @@ ok("a second engine copy shares the cooldown and the read lock", E2.ACCT_COOL is
 reset(); fake["err"] = http(429, retry_after=20)
 quiet(E.fetch_account, 60, True)
 ok("a 429 seen by one copy slows the other", E2.acct_cooldown_left() > 15)
+reset()
+
+# ---- r160 nits (post-Release-160 review of #863) ----
+real_fa = E.fetch_account
+E.CFG["maker_mode"] = "on"
+
+# n1) one good read does not reset the escalation: the cooldown ends, the step only decays by one
+reset()
+E.ACCT_COOL.update(until=time.monotonic() + 30, fails=4)
+r = quiet(E.fetch_account, 0, True)
+ok("n1 a good urgent read ends the cooldown", r[0] is not None and E.acct_cooldown_left() == 0)
+ok("n1 ...but the back-off escalation only steps down by one (4 -> 3), not back to 0", E.ACCT_COOL["fails"] == 3)
+fake["err"] = http(429)
+quiet(E.fetch_account, 0, True)
+ok("n1 the next 429 climbs from the kept step (40 s, not the 5 s start)", E.acct_cooldown_left() > 30)
+reset()
+
+# n2) auto sell OFF: the live loop's read is exempt from a cooldown (throttled), so alerts are not dropped
+E.CFG["auto_sell"] = False
+E.MINE.update(all_games={}, book={}, notes=[])
+reset(); fake["err"] = http(429, retry_after=30); quiet(E.fetch_account, 60, True)
+fake["err"] = None; E.ACCT_LIVE_BYPASS["at"] = 0.0; c0 = fake["calls"]
+mine()
+ok("n2 auto sell off, cooldown on: the live loop's read goes out (4 requests)", fake["calls"] - c0 == 4)
+reset(); fake["err"] = http(429, retry_after=30); quiet(E.fetch_account, 60, True)
+fake["err"] = None; E.ACCT_LIVE_BYPASS["at"] = time.monotonic(); c0 = fake["calls"]
+mine()
+ok("n2 ...but not more than one bypassing read per 5 s (no hammering)", fake["calls"] == c0)
+reset(); E.ACCT_LIVE_BYPASS["at"] = 0.0
+ok("n2 no cooldown: an ordinary background read, not urgent", E.live_read_urgent() is False)
+E.CFG["auto_sell"] = True
+
+# n3) urgent travels through hub_call; the hub's lock wait is under the web app's 30 s
+seen = []
+E.hub_up = lambda: True
+E.hub_call = lambda op, timeout=0, **kw: (seen.append((op, timeout, dict(kw))), {"value": [[], 7.0, "n"]})[1]
+reset()
+quiet(real_fa, 60, True, urgent=True)
+ok("n3 an urgent read asks the hub urgently", seen and seen[-1][2] == {"urgent": True})
+reset(); seen.clear()
+quiet(real_fa, 60, True)
+ok("n3 an ordinary read sends no flags", seen and seen[-1][2] == {})
+reset(); seen.clear()
+quiet(real_fa, 0, True)
+ok("n3 a guard read still sends fresh only", seen and seen[-1][2] == {"fresh": True})
+E.hub_up = lambda: False
+ok("n3 the hub's wait for the read lock is under the app's 30 s hub timeout", 0 < E.HUB_FLIGHT_WAIT < 30)
+wsrc = open("wtest/combo_watcher.py", encoding="utf-8").read()
+hubsrc = wsrc.split('if op == "account":')[1].split('if op == "pots":')[0]
+ok("n3 the hub passes urgent through and the shorter lock wait to fetch_account",
+   'req.get("urgent")' in hubsrc and "HUB_FLIGHT_WAIT" in hubsrc and "acct_moved" in hubsrc)
+reset(); fake["delay"] = 0.0
+E._ACCT_FLIGHT.acquire()
+t0 = time.time()
+try:
+    quiet(E.fetch_account, 60, True, False, 0.3)
+finally:
+    E._ACCT_FLIGHT.release()
+ok("n3 a short flight_wait gives up waiting on the lock quickly (and still reads)", time.time() - t0 < 5 and fake["calls"] == 4)
+
+# n4) the retry's account read happens BEFORE odds.lock is taken (it can wait up to 45 s for the shared-read lock)
+reset()
+held_during = []
+E.fetch_account = lambda *a, **k: (held_during.append(FakeOdds.lock._is_owned()), (None, None, "x"))[1]
+E.MAKER_RETRY[code] = {"at": 0, "n": 1}
+quiet(W.maker_retry_round, odds, None)
+E.fetch_account = real_fa
+ok("n4 maker_retry_round makes its first (possibly slow) account read without holding odds.lock", bool(held_during) and held_during[0] is False)
+
+# n5) a maker pass that raises before its spend check backs the entry off (still capped at 5), buys nothing
+reset(); posted.clear()
+real_mrp = E.maker_retry_pass
+
+
+def boom(*a, **k):
+    raise RuntimeError("boom")
+
+
+E.maker_retry_pass = boom
+E.MAKER_RETRY[code] = {"at": 0, "n": 1}
+quiet(W.maker_retry_round, odds, None)
+ok("n5 a raising pass is backed off, not left due", E.MAKER_RETRY[code]["n"] == 2 and E.MAKER_RETRY[code]["at"] > time.monotonic())
+ok("n5 ...so it is not due on the next quick round", E.maker_retry_due()[0] == [])
+for _ in range(10):
+    E.MAKER_RETRY[code]["at"] = 0
+    quiet(W.maker_retry_round, odds, None)
+ok("n5 it gives up after 5 tries even if it keeps raising", E.MAKER_RETRY[code]["n"] == E.MAKER_RETRY_MAX and E.maker_retry_due()[0] == [])
+ok("n5 nothing was posted on an exception (fail closed)", not posted)
+E.MAKER_RETRY.pop(code, None)
+
+
+def late(*a, **k):
+    E.MAKER_RETRY.pop(code, None)
+    raise RuntimeError("late")
+
+
+E.maker_retry_pass = late
+E.MAKER_RETRY[code] = {"at": 0, "n": 1}
+quiet(W.maker_retry_round, odds, None)
+ok("n5 a pass that raised AFTER its check ran does not book a new retry", code not in E.MAKER_RETRY)
+E.maker_retry_pass = real_mrp
+
+# n6) autosell_pass reads the account urgently while auto cash-out is on (take-profit orders are not skipped)
+reset(); calls6 = []
+E.fetch_account = lambda *a, **k: (calls6.append(dict(k)), (None, None, "x"))[1]
+E.AUTOSELL = True
+E.CFG["tp_auto"] = True; E.CFG["auto_sell"] = True
+E.can_trade = lambda: True
+E.MINE["busy"] = False
+E.resting_sells = lambda *a, **k: {}
+try:
+    quiet(E.autosell_pass)
+except Exception:
+    pass
+ok("n6 autosell_pass passes urgent while auto sell is on", calls6 and calls6[0].get("urgent") is True)
+E.fetch_account = real_fa
+
+# n7) a plain poll during a cooldown is not "money moved"; buy-safety (fresh) and sell (urgent) reads still are
+newer = time.time()
+real_ms = E.money_seen
+E.money_seen = lambda: newer
+reset()
+ok("n7 no cooldown: money newer than the cache counts as moved", E.acct_moved(newer - 100) is True)
+E.ACCT_COOL["until"] = time.monotonic() + 30
+ok("n7 cooldown on: a plain poll is NOT moved (no max_age=0 bypass)", E.acct_moved(newer - 100) is False)
+ok("n7 cooldown on: a buy-safety (fresh) read still is", E.acct_moved(newer - 100, fresh=True) is True)
+ok("n7 cooldown on: a sell (urgent) read still is", E.acct_moved(newer - 100, urgent=True) is True)
+E.money_seen = real_ms
 reset()

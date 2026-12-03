@@ -32,7 +32,7 @@ a web-app read, waited up to 45 seconds for the shared-read lock). That is fixed
 - **One cooldown for the watcher's two engine copies.** The watcher loads the engine twice (the live loop and the
   shadow/standing orders), both reading Kalshi straight from this machine. They now share one cooldown record and one
   read lock (`share_account_cooldown`), so a 429 seen by either slows both. The account cache stays per copy. The web
-  app is another process; its reads go through the hub into the watcher's live-loop copy, so they share it too.
+  app is another process; its reads go through the hub into the watcher's live-loop copy, so it is covered by the live-loop copy's cooldown, not a copy of its own. If the hub does not answer, the web app reads Kalshi directly and that read is outside the shared cooldown (see r160-kalshi-nits.md for the shorter hub wait that makes this rare).
 - **Standing orders retry after the backoff.** A failed spending check now schedules one more look for when the
   cooldown ends (plus jitter), up to 5 tries, then it gives up until the next 10-minute round; the watcher runs it
   between rounds. The retry runs exactly the same `maker_pass` and the same spending check: if it fails again, nothing
