@@ -25332,9 +25332,9 @@ def _fa_candidates(st, real, now, caut, log, quiet=False):
                 fv = _fal_vals(st)[0] or {}
                 for c in held:
                     lg0 = bet_key([l.get("ticker") for l in c.get("legs") or [] if l.get("ticker")]) or "mix"
-                    _skipl_bet(c, real.get("at"), "autopilot filter (bar / smart buy level / skip-filter level / game limit)",
+                    _skipl_bet(c, real.get("at"), "autopilot filter (bar / smart buy level / skip-filter level / hold win-chance bar / game limit)",
                                {"league": lg0, "bar": (fv.get("bar") or {}).get(lg0, 0.0), "sbev": (fv.get("sbev") or {}).get(lg0, 0),
-                                "skipfilter": (fv.get("skipfilter") or {}).get(lg0, 0), "game": fv.get("game")}, now=now)
+                                "skipfilter": (fv.get("skipfilter") or {}).get(lg0, 0), "sbwin": (fv.get("sbwin") or {}).get(lg0, 0), "game": fv.get("game")}, now=now)
         except Exception:
             pass
         if held and not quiet:
@@ -25688,6 +25688,7 @@ FAL = {"week": 7 * 86400, "look": 6 * 3600, "judge_max": 14 * 86400, "days": 60,
        "bar": {"lo": 0.0, "hi": 5.0, "step": 0.5},          # points over the league's combo cut-off
        "sbev": {"lo": 0, "hi": 4, "step": 1},                # SB_DIAL_BARS level: none .. +$0.10 expected on $5
        "skipfilter": {"lo": 0, "hi": 4, "step": 1},          # (skipfilter) an extra expected-dollars bar on buys, same levels as sbev; 0 = off
+       "sbwin": {"lo": 0, "hi": 4, "step": 1},               # (sbwin) levels of extra win chance a hold-route buy needs: 0 = today's SB_WIN_MIN, 4 = +0.20 (the registry's own 0.60 ceiling)
        "game": {"lo": 0.10, "hi": 0.30, "step": 0.025},      # share of the full-auto bankroll one game may carry
        "open": {"lo": 8, "hi": 20, "step": 1},               # (#145) the most bets full auto may have open at once
        "share": {"lo": 0.05, "hi": 1.0, "step": 0.05},       # (#145 step 6) the most of a day's cap one league / bet type may use
@@ -25698,13 +25699,15 @@ FAL_FAST = {"tight_day": 86400}                          # a TIGHTENING may step
 # (#145 step 8) Buy timing, SKIP ONLY and ON by Pete's opt-in. False = a true no-op (nothing registered, saved timing values ignored).
 # On, it does nothing until the shared evidence rule passes for a bucket (42 days of timing data, 40 bets, older 70% / newer 30%, bootstrap).
 TIMING_LIVE = True
-FAL_START = {"bar": 0.0, "sbev": 0, "skipfilter": 0, "game": 0.30, "open": FA["max_open"], "share": 1.0, "stake": 1.0, "capuse": 1.0, "timing": 0}   # = today's behaviour (the identity); "open" starts from Pete's own number
-FAL_RECS = ("bar", "sbev", "game", "open", "share", "stake", "capuse", "skipfilter")
+FAL_START = {"bar": 0.0, "sbev": 0, "skipfilter": 0, "sbwin": 0, "game": 0.30, "open": FA["max_open"], "share": 1.0, "stake": 1.0, "capuse": 1.0, "timing": 0}   # = today's behaviour (the identity); "open" starts from Pete's own number
+FAL_RECS = ("bar", "sbev", "game", "open", "share", "stake", "capuse", "skipfilter", "sbwin")
+SBWIN_STEP = 0.05                                            # (sbwin) one level = this much more win chance than SB_WIN_MIN (which itself is NEVER changed: exit_shadow keeps logging today's rule)
 FAL_SKIPF = {"min_n": 20, "keep": 90 * 86400}                # (skipfilter) skipped slots a league needs before its evidence counts at all
 FAL_NAMES = {"bar": "Combo bars, league by league", "sbev": "Smart Buy bars", "game": "Per-game limit", "open": "Open-bet limit",
              "share": "Budget share, league by league and combo vs single",
              "stake": "Bet size (a multiple of today's size)", "capuse": "How much of your daily cap it uses",
              "skipfilter": "Extra buy bar from what the filters skipped",
+             "sbwin": "Smart Buy hold-route win-chance bar",
              "timing": "Skip buys in a losing hours-before-start window"}
 FAL_OPEN = {"min_n": 25, "loose_mult": 2, "loose_wait": 14 * 86400, "keep": 90 * 86400, "look": 600}
 # (#145 step 6) the budget-share record: judged on the PRACTICE (paper) panel's settled bets, which the shares never filter, so a
@@ -25724,7 +25727,8 @@ FAL_SLOW = {"open": FAL_OPEN, "share": FAL_SHARE, "stake": FAL_RISK, "capuse": F
 # plan section 3: settings that depend on each other are never moved in the same week (size and cap use; bar, share, size and cap use)
 AP_EXCL = {"bar": ("share", "stake", "capuse"), "share": ("bar", "stake", "capuse"),
            "stake": ("capuse", "bar", "share"), "capuse": ("stake", "bar", "share"),
-           "sbev": ("skipfilter",), "skipfilter": ("sbev",)}   # both are bars on the same expected-dollars number: never tightened in the same week
+           "sbev": ("skipfilter", "sbwin"), "skipfilter": ("sbev", "sbwin"),   # three bars on Smart Buy's keep-or-skip call (the first two on one expected-dollars number): never moved in the same week, so each one's effect stays separable
+           "sbwin": ("sbev", "skipfilter")}
 AP_WEEK_MAX = 2                                              # plan section 3: at most two autopilot settings change in one week
 FAL_RUN = {"at": 0.0}
 FAL_NOT_WIRED = (
@@ -25822,7 +25826,7 @@ def ap_clamp(rec, v):
     v = min(max(v, b["lo"]), b["hi"])
     if rec == "game":
         v = min(v, 1.0)
-    return int(round(v)) if rec in ("sbev", "open", "skipfilter") else round(float(v), 4)
+    return int(round(v)) if rec in ("sbev", "open", "skipfilter", "sbwin") else round(float(v), 4)
 
 
 def _ap_looser(rec, a, b):
@@ -25876,7 +25880,7 @@ def _fal_key(rec, lg=None):
     return {"game": "game_share", "open": "open_slots", "stake": "stake_mult", "capuse": "cap_use"}.get(rec) or f"{rec}:{lg}"
 
 
-_FAL_KNOWN_RECS = ("bar", "sbev", "share", "skipfilter", "timing")   # the one list of prefixed record types (a test ties it to AP_REG)
+_FAL_KNOWN_RECS = ("bar", "sbev", "share", "skipfilter", "sbwin", "timing")   # the one list of prefixed record types (a test ties it to AP_REG)
 
 
 def _fal_split(key):
@@ -25911,7 +25915,7 @@ def _fal_unknown_key(key):
 def _fal_vals(st):
     """(values, None) or (None, why). values = {'bar': {league: points}, 'sbev': {league: level}, 'game': share}. Nothing
     saved yet = the start values. A value that isn't a plain number inside its fixed range is a blocker, never a guess."""
-    out = {"bar": {}, "sbev": {}, "skipfilter": {}, "share": {}, "timing": {}, "game": FAL_START["game"], "open": _ap_open_base(st),
+    out = {"bar": {}, "sbev": {}, "skipfilter": {}, "sbwin": {}, "share": {}, "timing": {}, "game": FAL_START["game"], "open": _ap_open_base(st),
            "stake": FAL_START["stake"], "capuse": FAL_START["capuse"]}
     L = st.get("lessons")
     if L is None:
@@ -25922,6 +25926,8 @@ def _fal_vals(st):
         for key, v in (L.get("vals") or {}).items():
             if key.startswith("timing:") and not TIMING_LIVE:
                 continue                                     # (#145 step 8) switched off: a saved timing value is ignored, never a blocker
+            if key.startswith("sbwin:") and not _sbwin_on(st):
+                continue                                     # (sbwin) kill switch off: a saved value is ignored (nothing is filtered), never a blocker
             if _fal_unknown_key(key):
                 if key not in _FAL_IGNORED and len(_FAL_IGNORED) < 200:
                     _FAL_IGNORED.add(key)
@@ -25933,7 +25939,7 @@ def _fal_vals(st):
             if rec == "timing" and v not in (0, 1):
                 raise ValueError(key)
             b = FAL[rec]
-            if not b["lo"] - 1e-9 <= v <= b["hi"] + 1e-9 or (rec in ("sbev", "skipfilter") and int(v) != v):
+            if not b["lo"] - 1e-9 <= v <= b["hi"] + 1e-9 or (rec in ("sbev", "skipfilter", "sbwin") and int(v) != v):
                 raise ValueError(key)
             if rec == "game":
                 out["game"] = float(v)
@@ -25944,7 +25950,7 @@ def _fal_vals(st):
             elif rec in FAL_RISKY:
                 out[rec] = float(v)
             else:
-                out[rec][lg] = int(v) if rec in ("sbev", "skipfilter", "timing") else float(v)
+                out[rec][lg] = int(v) if rec in ("sbev", "skipfilter", "sbwin", "timing") else float(v)
         return out, None
     except Exception:
         return None, ("Full auto's learned numbers couldn't be read, so it approves nothing until they can. "
@@ -25988,14 +25994,14 @@ def _fal_moves(rec, cur, rs=None, passes=None):
     if (cur - s0) * sg > 1e-9:
         lo = cur - sg * b["step"]
         out.append(("looser", s0 if (lo - s0) * sg < 0 else lo))
-    return [(d, int(round(v)) if rec in ("sbev", "skipfilter") else round(v, 4)) for d, v in out]
+    return [(d, int(round(v)) if rec in ("sbev", "skipfilter", "sbwin") else round(v, 4)) for d, v in out]
 
 
 def _fal_min_n(rec):
     """The record's own minimum sample (the stepper's 10 changed / 20 new bets come on top, in knob_evidence)."""
     return {"bar": LGSH["k_roi"], "sbev": SB_OPTIN["n"], "game": EXPO["dollar_n"], "open": FAL_OPEN["min_n"],
             "share": FAL_SHARE["min_n"], "stake": FAL_RISK["min_n"], "capuse": FAL_RISK["min_n"],
-            "skipfilter": FAL_SKIPF["min_n"],
+            "skipfilter": FAL_SKIPF["min_n"], "sbwin": SB_OPTIN["n"],
             "timing": FAL_TIMING["min_n"]}[rec]
 
 
@@ -26738,6 +26744,29 @@ def _fa_sized(normal, factor, mult, room=None, free=None, loss_room=None, panel_
     return max(base, math.floor(top * 100 + 1e-9) / 100)
 
 
+def _sbwin_on(st):
+    """The sbwin kill switch: the saved full-auto file's `sbwin`. Only an explicit False turns the hold-route bar off (no step, and a saved
+    level is ignored). Missing or unreadable means on."""
+    try:
+        return not (isinstance(st, dict) and st.get("sbwin") is False)
+    except Exception:
+        return True
+
+
+def _sbwin_bar(lvl):
+    """The win chance a hold-route buy needs at this level: today's SB_WIN_MIN plus SBWIN_STEP per level (read at use, never copied)."""
+    return round(SB_WIN_MIN + SBWIN_STEP * int(lvl), 4)
+
+
+def _sbwin_pass(win, lvl):
+    """True when a hold-route bet with this win chance clears the bar at `lvl`. An unreadable win chance never passes."""
+    try:
+        w = float(win)
+    except (TypeError, ValueError):
+        return False
+    return math.isfinite(w) and w >= _sbwin_bar(lvl) - 1e-9
+
+
 def _fal_load(rec, now):
     """({key: [row]}, passes) for one record, from its own table. A row is {k: when, d: dollars the bet made after fees,
     s: stake, ...}; passes(rows, value) says which rows the value would let through. RAISES when the data can't be read
@@ -26778,6 +26807,23 @@ def _fal_load(rec, now):
             if math.isfinite(d) and math.isfinite(float(r["ev"])):
                 by[_fal_key("skipfilter", r["league"])].append({"k": r["ts"], "d": d, "s": SB_STAKE, "ev": float(r["ev"])})
         return by, lambda rs, v: [_sb_pass(r["ev"], int(v)) for r in rs]
+    if rec == "sbwin":
+        # ONE row per bet (never one per half-hour check: the same bet logged many times would fake a big sample). _sb_results keeps each
+        # bet's last check before its game; only the gate's own bets (panel / Buy ideas, never the backfill or universe), only a settled
+        # bet whose route at that check was 'hold', with a readable win chance and a readable $5-held result (after fees). Settled only.
+        # It reads what Smart Buy logged under TODAY's SB_WIN_MIN, whatever level this bar is at, so the evidence is never filtered by it.
+        for r in _sb_results(now, wide=False, settled=True):
+            if r.get("route") != "hold" or r["source"] not in ("panel", "idea"):
+                continue
+            try:
+                w, d = float(r["win"]), float(r["out"])
+            except (TypeError, ValueError):
+                continue
+            if r["kick"] > since and math.isfinite(w) and math.isfinite(d):
+                by[_fal_key("sbwin", r["league"])].append({"k": r["ts"], "d": d, "s": SB_STAKE, "win": w})
+        for v in by.values():
+            v.sort(key=lambda r: r["k"])
+        return by, lambda rs, v: [_sbwin_pass(r["win"], int(v)) for r in rs]
     if rec == "skipf_both":                          # log-line context only (_skipf_both_sides); never a learner's input
         _expo_tables()
         for r in store_rows_strict("select ts, net from expo_pos where blocked='both_sides' and net is not null and ts>?", (since,)):
@@ -26867,6 +26913,8 @@ def _fal_val_text(rec, v):
         return f"{round(v * 100):g}% of your daily cap"
     if rec == "bar":
         return f"+{v:g} points"
+    if rec == "sbwin":
+        return "no extra bar" if int(v) <= 0 else f"hold-route buys need a {_sbwin_bar(v) * 100:g}% win chance"
     if rec in ("sbev", "skipfilter"):
         return "no extra bar" if int(v) <= 0 else f"${SB_DIAL_BARS[int(v)]:+.2f} expected on $5"
     return f"{v * 100:g}% of the bankroll"
@@ -26878,7 +26926,7 @@ def _fal_change(key, dirn, to=None):
     if rec == "timing":
         return f"{'Stopped' if dirn == 'tighter' else 'Started again'} full-auto buys {FAL_TIMING_WINDOWS[_fal_split(key)[1]]}"
     up = (dirn == "tighter") != (rec in ("game", "open", "share") + FAL_RISKY)
-    tail = f" to {_fal_val_text(rec, to)}" if rec in ("game", "open", "share") + FAL_RISKY and to is not None else " one level" if rec in ("sbev", "skipfilter") else " a little"
+    tail = f" to {_fal_val_text(rec, to)}" if rec in ("game", "open", "share") + FAL_RISKY and to is not None else " one level" if rec in ("sbev", "skipfilter", "sbwin") else " a little"
     return f"{'Raised' if up else 'Lowered'} the {_fal_name(key)}{tail}"
 
 
@@ -26899,6 +26947,8 @@ def _fal_name(key):
                 else "mixed-sports budget share" if lg == "mix" else f"{league_label(lg)} budget share")
     if rec == "skipfilter":
         return f"{league_label(lg)} extra buy bar"
+    if rec == "sbwin":
+        return f"{league_label(lg)} hold-route win-chance bar"
     return f"{league_label(lg)} combo bar" if rec == "bar" else f"{league_label(lg)} Smart Buy bar"
 
 
@@ -26910,6 +26960,7 @@ ap_register("share", FAL_NAMES["share"], lambda rec, now: _fal_load(rec, now), _
 ap_register("stake", FAL_NAMES["stake"], lambda rec, now: _fal_load(rec, now), _fal_min_n, _fal_val_text, FAL["stake"], FAL_START["stake"], -1)
 ap_register("capuse", FAL_NAMES["capuse"], lambda rec, now: _fal_load(rec, now), _fal_min_n, _fal_val_text, FAL["capuse"], FAL_START["capuse"], -1)
 ap_register("skipfilter", FAL_NAMES["skipfilter"], lambda rec, now: _fal_load(rec, now), _fal_min_n, _fal_val_text, FAL["skipfilter"], FAL_START["skipfilter"], 1)
+ap_register("sbwin", FAL_NAMES["sbwin"], lambda rec, now: _fal_load(rec, now), _fal_min_n, _fal_val_text, FAL["sbwin"], FAL_START["sbwin"], 1)
 if TIMING_LIVE:                                      # (#145 step 8) skip-only buy timing; tighter = skip a bucket (value 1), start = buy as usual (0)
     ap_register("timing", FAL_NAMES["timing"], lambda rec, now: _fal_load(rec, now), _fal_min_n, _fal_val_text, FAL["timing"], FAL_START["timing"], 1)
 
@@ -26944,6 +26995,9 @@ def _fal_plan(st, now):
     for rec, spec in AP_REG.items():
         s = {"n": None, "min": spec["min_n"](rec), "pass": False, "at": round(now), "note": ""}
         status[rec] = s
+        if rec == "sbwin" and not _sbwin_on(st):
+            s["note"] = "switched off"                       # (sbwin) kill switch: no step, no revert, nothing read
+            continue
         try:
             by, passes = spec["load"](rec, now)
             s["n"] = sum(len(v) for v in by.values())
@@ -27126,7 +27180,7 @@ def _chal_check(rec, key, dirn, frm, to, ev, now, st, vetoes, L=None):
         wk = _chal_held_weeks(L, key, now, dirn)
         if (info.get("why") == "thin" and info.get("net", 0.0) >= 0 and wk >= CHAL["relax_weeks"]
                 and info.get("days", 0) >= 1 and info.get("rec_days", 0) >= CHAL["rec_days"]
-                and info.get("newest_at", 0) >= now - CHAL["live_age"]):   # the challenger must be alive: recorded on enough days AND written to in the last 2 days (the recorder rewrites the newest 3 days every 6 h), else fail closed
+                and info.get("newest_at", 0) >= now - CHAL["live_age"]):   # the challenger must be alive: recorded on enough days AND a settled-bet day rewritten in the last 2 days (the newest 3 days are rewritten every 6 h), else fail closed
             return True, dict(ev, via="gate+thin", chal=info, held_weeks=wk)
         vetoes.append({"rec": rec, "key": key, "dir": dirn, "from": frm, "to": to, "info": info})
         return False, ev
@@ -27206,7 +27260,7 @@ def _fal_apply(s, plan, now):
     for a in plan.get("actions") or []:
         rec, key = a["rec"], a["key"]
         lr = L["last"].get(rec) if isinstance(L["last"].get(rec), dict) else None
-        if rec not in AP_REG:
+        if rec not in AP_REG or (rec == "sbwin" and not _sbwin_on(s)):
             continue
         if a["do"] == "step":
             to = ap_clamp(rec, a["to"])                      # the outer fence, once more, right before it is saved
@@ -27261,6 +27315,11 @@ def _fal_apply(s, plan, now):
                     why += (f" For context, the no-both-sides rule turned away {cx['both_n']} bets that would have "
                             f"{'lost' if cx['both_net'] < 0 else 'made'} ${abs(cx['both_net']):.2f}.")
                 why += " It can only make full auto skip more, never buy more."
+            elif rec == "sbwin":
+                tight = a["dir"] == "tighter"
+                why = (f"the {ev['band']} hold-route bets with a win chance under {_sbwin_bar(max(a['from'], a['to'])) * 100:g}% "
+                       f"{'lost' if tight else 'would have made'} ${ev['gain']:.2f} {'(so leaving them out saves that)' if tight else 'net'} "
+                       "after fees on $5 holds, and the newest results agree. It can only make full auto skip more, never buy more.")
             elif rec == "open":
                 why = (f"the bets that fit only as the {max(a['from'], a['to'])}th open one {'lost' if a['dir'] == 'tighter' else 'would have made'} "
                        f"money: on {ev['band']} past bets this would have made ${ev['gain']:.2f} more after fees.")
@@ -27576,7 +27635,7 @@ def fal_filter(items, st, now):
     vals, err = _fal_vals(st)
     if err:
         raise ValueError(err)
-    if not (vals["bar"] or vals["sbev"] or vals["skipfilter"] or vals["game"] < FAL_START["game"] - 1e-9):
+    if not (vals["bar"] or vals["sbev"] or vals["skipfilter"] or vals["sbwin"] or vals["game"] < FAL_START["game"] - 1e-9):
         return list(items), []
     ex = None
     if vals["game"] < FAL_START["game"] - 1e-9:              # strict read of every open bet and order: unreadable = none pass
@@ -27602,6 +27661,10 @@ def fal_filter(items, st, now):
             if ok and slv > 0:
                 sim = _sb_sim(c, now)
                 ok = bool(sim) and sim.get("ev") is not None and _sb_pass(sim["ev"], slv)
+            wlv = vals["sbwin"].get(lg, 0)                   # (sbwin) a hold-route bet needs more win chance than today's SB_WIN_MIN: leaves out, never adds
+            if ok and wlv > 0:
+                sim = _sb_sim(c, now)
+                ok = bool(sim) and (sim.get("route") != "hold" or _sbwin_pass(sim.get("win"), wlv))
             if ok and ex is not None:
                 games = {overlap_key(l.get("event") or "", l.get("ticker") or "") for l in c.get("legs") or []} - {""}
                 s = float(c.get("stake") or 0)
@@ -27791,7 +27854,7 @@ def ap_freeze(key, on):
 # Pete's own limits (bankroll, daily cap, loss limit, Pause, his open-bet number, the streak limit) are never written.
 AP_DRIFT_GROUPS = (("spend", "How much it bets"), ("picky", "How picky it is"), ("sell", "How smart sell sells"))
 AP_DRIFT_REC_GROUP = {"stake": "spend", "capuse": "spend", "share": "spend", "game": "spend", "open": "spend",
-                      "bar": "picky", "sbev": "picky", "skipfilter": "picky", "timing": "picky"}
+                      "bar": "picky", "sbev": "picky", "skipfilter": "picky", "sbwin": "picky", "timing": "picky"}
 AP_DRIFT_KEY_MAX = 64
 
 
@@ -27808,7 +27871,7 @@ def _ap_short(rec, v):
         return f"{round(v * 100, 1):g}% of bankroll"
     if rec == "bar":
         return f"+{v:g} point" + ("" if abs(v - 1) < 1e-9 else "s")
-    if rec in ("sbev", "skipfilter", "timing"):
+    if rec in ("sbev", "skipfilter", "sbwin", "timing"):
         return _fal_val_text(rec, v)
     return f"{v:g}"
 
@@ -27897,6 +27960,8 @@ def ap_drift_items(st, now=None, kst=None):
         add("sbev", _fal_key("sbev", lg), FAL_START["sbev"], v)
     for lg, v in sorted(vals["skipfilter"].items()):
         add("skipfilter", _fal_key("skipfilter", lg), FAL_START["skipfilter"], v)
+    for lg, v in sorted(vals["sbwin"].items()):
+        add("sbwin", _fal_key("sbwin", lg), FAL_START["sbwin"], v)
     for lg, v in sorted(vals["timing"].items()):
         add("timing", _fal_key("timing", lg), FAL_START["timing"], v)
     add("game", "game_share", FAL_START["game"], vals["game"])
@@ -28315,6 +28380,8 @@ def _fal_clv_for(rows, key):
         rec, lg = _fal_split(key)
     except Exception:
         return None
+    if rec == "sbwin":
+        return None        # (sbwin) a closing-line move says nothing about a hold bet's win chance: no CLV path to this bar
     if rec == "timing":
         return None        # (step 8) the closing-line rows carry no hours-before-start window, so they cannot speak for one window: no CLV path to a skip
     lg = (lg or "").split("@")[0]
@@ -28776,6 +28843,7 @@ def fal_view(st):
             learned = [{"name": _fal_name(_fal_key("bar", lg)), "text": _fal_val_text("bar", v)} for lg, v in sorted(vals["bar"].items()) if v > 0]
             learned += [{"name": _fal_name(_fal_key("sbev", lg)), "text": _fal_val_text("sbev", v)} for lg, v in sorted(vals["sbev"].items()) if v > 0]
             learned += [{"name": _fal_name(_fal_key("skipfilter", lg)), "text": _fal_val_text("skipfilter", v)} for lg, v in sorted(vals["skipfilter"].items()) if v > 0]
+            learned += [{"name": _fal_name(_fal_key("sbwin", lg)), "text": _fal_val_text("sbwin", v)} for lg, v in sorted(vals["sbwin"].items()) if v > 0]
             learned += [{"name": _fal_name(_fal_key("timing", lg)), "text": _fal_val_text("timing", v)}
                         for lg, v in sorted(vals["timing"].items()) if v > 0]
             if vals["game"] < FAL_START["game"] - 1e-9:
@@ -36710,7 +36778,7 @@ def _sb_results(now=None, wide=False, settled=True, uni=False):
     first, last_pre, src, fc, gate = {}, {}, {}, {}, {}
     keep = "" if wide else (" and source in ('panel', 'idea', 'universe') and coalesce(grade, 'cand') != 'wide'" if uni
                             else " and source in ('panel', 'idea')")
-    sql = ("select rowid _rid, ts, league, kind, tickers, kick, price, fair, ev, outcome, skip, source, grade, new, pays from "
+    sql = ("select rowid _rid, ts, league, kind, tickers, kick, price, fair, ev, outcome, skip, source, grade, new, pays, win, route from "
            "exit_shadow where ts > ?" + (" and outcome is not null" if settled else "") + keep + " order by ts")
     for r in _sb_rows_chunked(sql, now - SB_LEARN_DAYS * 86400):
         k = r["tickers"]
@@ -36738,7 +36806,7 @@ def _sb_results(now=None, wide=False, settled=True, uni=False):
                     "price": r["price"], "kind": r["kind"], "skip": bool(r["skip"]), "kick": r["kick"] or r["ts"],
                     "ts": r["ts"], "fair": r["fair"], "pays": r["pays"], "ok": bool(r["new"]),
                     "grade": "wide" if r["grade"] == "wide" else "cand", "source": src.get(key) or r["source"],
-                    "game": _sb_game(tks), "first_price": f0["price"], "first_ts": f0["ts"],
+                    "game": _sb_game(tks), "first_price": f0["price"], "first_ts": f0["ts"], "win": r["win"], "route": r["route"],
                     "gate_skip": bool(gate[key]["skip"]) if key in gate else None})
     if uni and not wide:                               # universe bets: one per game, never on a covered game
         covered, drop = {x["game"] for x in out if x["source"] != "universe"}, set()
