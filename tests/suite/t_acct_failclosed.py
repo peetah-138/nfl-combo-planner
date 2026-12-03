@@ -146,6 +146,62 @@ def fa_real_overlap_when_readable():
             and E._fa_overlap_ok(hot_extra) is False)
 
 
+def fa_overlap_strict_880():
+    # (#880) every unreadable source skips the extra; readable = same answers as before; base None = skipped
+    hot = {"ticker": "KXNBAGAME-26NOV23CCCDDD-CCC", "event": "KXNBAGAME-26NOV23CCCDDD", "pick": "CCC"}
+    bets = [{"status": "pending", "legs": [hot], "cost": 5.0} for _ in range(2)]
+    clear_extra, hot_extra = {"legs": LEGS}, {"legs": [hot]}
+
+    def good():
+        E.ACCT_CACHE.update(at=time.time(), value=(bets, 100.0, "test"))
+    good()
+    base_line = (E._fa_overlap_ok(clear_extra) is True and E._fa_overlap_ok(hot_extra) is False)
+    real_panel, real_singles, real_settings = E.panel_get, E._overlap_singles, E.overlap_settings
+    out = {}
+
+    def boom(*a, **k):
+        raise RuntimeError("unreadable (test)")
+
+    def case(name, patch, undo):
+        good()
+        patch()
+        lines = []
+        try:
+            ev = (E._fa_overlap_ok(clear_extra, log=lambda *a: lines.append(a)) is False
+                  and E._fa_overlap_ok(hot_extra) is False)
+            lenient = isinstance(E.overlap_games(), dict)          # the display path never raises
+        finally:
+            undo()
+        out[name] = ev and lenient and len(lines) == 1
+
+    case("settings", lambda: setattr(E, "overlap_settings", boom), lambda: setattr(E, "overlap_settings", real_settings))
+    case("singles", lambda: setattr(E, "_overlap_singles", boom), lambda: setattr(E, "_overlap_singles", real_singles))
+    case("panel", lambda: setattr(E, "panel_get", boom), lambda: setattr(E, "panel_get", real_panel))
+    case("base", lambda: E.ACCT_CACHE.update(value=(bets, None, "test")), lambda: None)
+    good()
+    E.ACCT_CACHE.update(value=([], None, "test"))                  # base unknown, nothing at the line: still skipped
+    out["base-empty"] = E._fa_overlap_ok(clear_extra) is False
+    good()
+    E.panel_get = boom                                             # the whole pass: one log line, no extra survives
+    logged = []
+    try:
+        E.panel_extras = lambda r: {"items": [{"legs": LEGS}, {"legs": [hot]}]}
+        cands = E._fa_candidates({}, {"status": "approved", "items": []}, time.time(), {"level": 0},
+                                 lambda *a: logged.append(a))
+    finally:
+        E.panel_get = real_panel
+    out["pass"] = not (cands or []) and len(logged) == 1
+    good()
+    E.overlap_settings = lambda: (False, 2, 8)                     # switch off: nothing read, nothing skipped
+    try:
+        out["off"] = E._fa_overlap_ok(hot_extra) is True
+    finally:
+        E.overlap_settings = real_settings
+    good()
+    print("fa strict detail:", out)
+    return base_line and all(out.values())
+
+
 def display_never_raises():
     E.week_spend_shown(); E.edge_stats(None); E.this_week(__import__("datetime").date(2026, 11, 22))
     return True
@@ -175,6 +231,7 @@ TABLE = [
     ("maker_pass on (standing orders)", maker_posts_nothing),
     ("autosell_pass (sells: does nothing, no crash)", autosell_does_nothing),
     ("_fa_account_ok / extras (full-auto: one read, every extra skipped)", fa_overlap_refuses),
+    ("full-auto overlap reads fail closed on any unreadable source (#880)", fa_overlap_strict_880),
     ("display-only readers (spent line, edge report, week check)", display_never_raises),
     ("results_page shows the note, no crash", results_page_empty),
     ("mine_page shows the note, no crash", mine_page_empty),
