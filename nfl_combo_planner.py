@@ -25509,6 +25509,7 @@ def fa_today_view():
 def _fa_overlap_ok(c):
     """True when no game this extra touches is already over the overlap line. Unreadable: not ok (never a guess)."""
     try:
+        cap_bets()          # (#818) no readable account = no open-bet count: overlap_games would answer {} (all clear). Skip.
         over = overlap_games(allow=overlap_allow([]))
         legs = c.get("legs") or []
         return not overlap_of(over, [l.get("event") or "" for l in legs], [l.get("ticker") or "" for l in legs])
