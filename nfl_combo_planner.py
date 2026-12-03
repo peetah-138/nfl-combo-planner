@@ -2575,11 +2575,21 @@ def acct_cooldown_clear():
     ACCT_COOL.update(until=0.0, fails=0)
 
 
-def acct_cooldown_good():
+def acct_cooldown_good(bypass=False):
     """(r160 nit) A full account read answered: the cooldown ends, but the back-off escalation only DECAYS by one step
     (a single good read, e.g. an urgent one, used to reset it to the 5 s start so the cooldown could bounce on and off).
-    Three good reads in a row walk it back down; a 429 in between climbs it again."""
+    Three good reads in a row walk it back down; a 429 in between climbs it again.
+    (r160 follow-up) A read that went out THROUGH an active cooldown (`bypass`: a sell, a guard or an urgent live read)
+    proves nothing for the callers who are still waiting, so it neither clears `until` nor decays the step: the cooldown
+    ends on its own clock or on a genuine good read made outside one. A 429 on such a read still restarts it."""
+    if bypass:
+        return
     ACCT_COOL.update(until=0.0, fails=max(0, ACCT_COOL["fails"] - 1))
+
+
+def acct_step_secs():
+    """Length in seconds of the CURRENT back-off step (no jitter, no Retry-After): 5 s at the first 429, doubling to 60 s."""
+    return min(ACCT_COOL_BASE * 2 ** max(0, ACCT_COOL["fails"] - 1), ACCT_COOL_MAX)
 
 
 ACCT_LIVE_BYPASS = {"at": 0.0}  # monotonic time of the last cooldown-bypassing live-loop read (see live_read_urgent)
@@ -2588,14 +2598,14 @@ ACCT_LIVE_BYPASS = {"at": 0.0}  # monotonic time of the last cooldown-bypassing 
 def live_read_urgent():
     """True when the live loop's account read must go out: it feeds a sale (`sell_read_urgent`), or a rate-limit
     cooldown is on and the loop would otherwise get an empty answer and drop won/lost alerts (r160 nit). That second
-    case is throttled to one bypassing read per ACCT_COOL_BASE seconds so the live loop cannot hammer a throttling
-    Kalshi; with no cooldown the read is an ordinary background one. Reads only; moves no money."""
+    case is throttled to one bypassing read per current back-off step (5 s at the first 429, doubling to 60 s: the deeper
+    the back-off, the rarer the bypass) so the live loop cannot hammer a throttling Kalshi; with no cooldown the read is an ordinary background one. Reads only; moves no money."""
     if sell_read_urgent():
         return True
     if acct_cooldown_left() <= 0:
         return False
     now = time.monotonic()
-    if now - ACCT_LIVE_BYPASS["at"] < ACCT_COOL_BASE:
+    if now - ACCT_LIVE_BYPASS["at"] < max(ACCT_COOL_BASE, acct_step_secs()):
         return False
     ACCT_LIVE_BYPASS["at"] = now
     return True
@@ -2923,6 +2933,7 @@ def _fetch_account(fresh=False, urgent=False):
     if not (fresh or urgent) and acct_cooldown_left() > 0:    # Kalshi just said slow down: send nothing, fail like a failed read
         ACCT_FAIL["step"] = "cooldown"
         return None, None, ACCT_SLOW_NOTE
+    bypass = acct_cooldown_left() > 0             # (r160) this read goes out through a cooldown that other callers still obey
     step = "key"
     try:
         with open(KEYFILE, encoding="utf-8") as f:
@@ -2941,7 +2952,7 @@ def _fetch_account(fresh=False, urgent=False):
         step = "balance"
         bal = read_with_retry(step, lambda: account_get(key, key_id, "/portfolio/balance"), budget)
         note_pots(bal)
-        acct_cooldown_good()                      # every read answered: the cooldown ends, the escalation only decays a step
+        acct_cooldown_good(bypass)                # every read answered: the cooldown ends, the escalation only decays a step
     except (ValueError, PermissionError) as err:
         ACCT_FAIL["step"] = step                  # (#757) diagnostic only: which read failed, for the log
         return None, None, str(err)

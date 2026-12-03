@@ -328,6 +328,13 @@ def share_account_cooldown(E):
             E.ACCT_COOL, E._ACCT_FLIGHT = _COOL_SHARED["cool"], _COOL_SHARED["flight"]
     except AttributeError:
         pass                                       # an older engine without the cooldown: nothing to share
+    try:                                           # (r160) the live loop's bypass throttle is one clock too, not one per copy
+        if "bypass" not in _COOL_SHARED:
+            _COOL_SHARED["bypass"] = E.ACCT_LIVE_BYPASS
+        else:
+            E.ACCT_LIVE_BYPASS = _COOL_SHARED["bypass"]
+    except AttributeError:
+        pass                                       # an older engine without the bypass state
 
 
 DEP = {"conf": None}                               # set by main(); the web app's copy only logs
