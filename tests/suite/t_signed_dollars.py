@@ -12,7 +12,10 @@ ok("a positive is $0.10", E.usd_signed(0.1) == "$0.10")
 ok("plus=True puts + on a gain only", E.usd_signed(0.1, plus=True) == "+$0.10" and E.usd_signed(-0.1, plus=True) == "-$0.10"
    and E.usd_signed(0, plus=True) == "$0.00")
 ok("a value that rounds to zero has no sign", E.usd_signed(-0.001) == "$0.00" and E.usd_signed(-0.0) == "$0.00")
-ok("big and fractional amounts", E.usd_signed(-1234.567) == "-$1234.57" and E.usd_signed("2.5") == "$2.50")
+ok("big and fractional amounts", E.usd_signed(-1234.567) == "-$1,234.57" and E.usd_signed("2.5") == "$2.50")
+ok("thousands separators, with the + on a gain", E.usd_signed(1234.5, plus=True) == "+$1,234.50" and E.usd_signed(1234.5) == "$1,234.50")
+ok("NaN, inf and -inf show a dash, never $nan / $inf",
+   all(E.usd_signed(v) == "\u2014" and E.usd_signed(v, plus=True) == "\u2014" for v in (float("nan"), float("inf"), float("-inf"))))
 
 # the real builder: every dial level, with its dollar bar
 txts = []

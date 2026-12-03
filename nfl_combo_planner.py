@@ -583,10 +583,13 @@ def money(x):
 def usd_signed(x, plus=False):
     """The ONE way the learning and autopilot text shows a dollar amount that may be negative: "-$0.20", with the minus sign in front of the dollar sign.
     plus=True puts a "+" on a gain ("+$0.10"). Always two decimals; a zero (or -0.00) has no sign."""
-    r = round(float(x), 2)
+    r = float(x)
+    if r != r or r in (float("inf"), float("-inf")):
+        return "\u2014"                                  # NaN / infinity: a plain dash, never "$nan"
+    r = round(r, 2)
     if r < 0:
-        return "-$%.2f" % abs(r)
-    return ("+$%.2f" % r) if plus and r > 0 else "$%.2f" % abs(r)
+        return "-$%s" % format(abs(r), ",.2f")
+    return ("+$%s" % format(r, ",.2f")) if plus and r > 0 else "$%s" % format(abs(r), ",.2f")
 
 
 # ================================================================ Kalshi
@@ -2568,7 +2571,8 @@ def _lh_table_max(sql, args=()):
 def _lh_knob(now):
     if ROLE_BACKUP or not STORE.get("db"):
         return None
-    run = knob_state().get("run")
+    ks = knob_state()
+    run = ks.get("run")
     run = run if isinstance(run, dict) else {}
     at = run.get("at")
     at = float(at) if isinstance(at, (int, float)) and not isinstance(at, bool) else None
@@ -2580,7 +2584,7 @@ def _lh_knob(now):
             note = "its last run ran out of time judging the settled bets (it tries again each day)"
         else:
             note = "its last run did not finish (it tries again each day)"
-        done_at = knob_state().get("_done_at")
+        done_at = ks.get("_done_at")
         done_at = float(done_at) if isinstance(done_at, (int, float)) and not isinstance(done_at, bool) else None
         return {"ts": done_at, "bad": True, "note": note}     # ts = when it last really finished (None: never seen)
     return {"ts": at}
@@ -30660,7 +30664,7 @@ def ride_lam():
     return RIDE_LAM.get(i)
 
 
-TICK_CACHE_ROWS = 400000                      # most recorded prices the weekly run keeps in memory at once
+TICK_CACHE_ROWS = 180000                      # most recorded prices the weekly run keeps in memory at once
 
 
 def _paths_since(c):

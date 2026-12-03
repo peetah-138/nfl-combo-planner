@@ -69,6 +69,7 @@ cache = E._tick_cache(items)
 c0 = {"legs": items[0]["legs"], "kick": items[0]["kick"], "live": False}
 ok("cached _paths == plain _paths", E._paths(c0, cache) == E._paths(c0))
 ok("cached _sl_paths == plain _sl_paths", E._sl_paths(c0, cache) == E._sl_paths(c0))
+ok("the shared price copy stays small (row cap 150k-200k)", 150000 <= E.TICK_CACHE_ROWS <= 200000)
 ok("_knob_rows still returns rows", isinstance(items2, dict) and bool(items2.get("replay")))
 
 # ---- the played-share memo is the same answer as the raw parse
