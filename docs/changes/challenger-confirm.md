@@ -33,7 +33,12 @@ challenger is demonstrably alive, the gated step goes through and is logged plai
 had been too thin to judge this for N weeks running ... so the evidence alone decided it"). Alive means: at least one
 day where the step changed a bet, and the challenger recorded a row for this setting and direction on at least 14
 distinct days in the 30-day window (`CHAL["rec_days"]`). A missing or empty row, or a recorder that is not writing
-(`ap_chal_pass` swallows its errors), is still a veto: it fails closed and never relaxes. "N weeks running" is elapsed
+(`ap_chal_pass` swallows its errors), is still a veto. The recorder must also be writing NOW: the newest row's write time
+(`newest_at`, the `at` column) has to be within 2 days (`CHAL["live_age"]`); a live recorder rewrites the newest 3 days every
+6 hours (`APC["every"]`, `APC["settle_days"]`), so a recorder that died 10 days ago after 20 recorded days no longer relaxes.
+A missing or zero write time vetoes. `rec_days` counts days that have settled bets, so on a thin NFL-only stretch 14 days
+in 30 may not be reached (or the newest rows may be over 2 days old) and the relax simply does not fire: it fails closed.
+Still a veto: it fails closed and never relaxes. "N weeks running" is elapsed
 time since the first thin veto of that run (a silence of more than 9 days, `CHAL["gap"]`, restarts it); it is not a count
 of gate passes. The count is per setting AND direction (`lessons["chalthin"]["<key>:<tighter|looser>"]`): a thin veto of
 the other direction drops the opposite entry, so a newly gated looser step starts its own count from zero. A 'disagrees',

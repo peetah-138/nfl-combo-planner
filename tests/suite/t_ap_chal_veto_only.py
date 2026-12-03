@@ -196,6 +196,7 @@ ok("(i) ...and the veto stays on the books", "veto" in kinds())
 reset()                                                        # (i-b) a probe at the check itself
 E._fa_update(lambda s: s.setdefault("lessons", {}).update(chalthin={"open_slots:tighter": {"first": round(NOW - 5 * WK), "last": round(NOW)}}))
 E.store_x("delete from ap_chal", ())
+E._fa_update(lambda s: s.setdefault("lessons", {}).update(chalthin={"open_slots:tighter": {"first": round(NOW - 5 * WK), "last": round(NOW)}, "open_slots": {"first": round(NOW - 5 * WK), "last": round(NOW)}}))   # also the old bare key
 okc, ev = E._chal_check("open", "open_slots", "tighter", 14, 13, {}, NOW, {}, [], E.fa_state().get("lessons"))
 ok("(i) _chal_check with an empty table and a 5-week thin run: not relaxed", not okc)
 reset()                                                        # (ii) fewer than 14 recorded days
@@ -216,6 +217,27 @@ reset()                                                        # (iv) a live cha
 thin_weeks("tighter", 5, None)
 ok("(iv) live challenger (14 recorded days), thin for 4 weeks: the gated step goes through", cur() == 13 and "step" in kinds())
 ok("(iv) ...logged as gate+thin with the reworded text", any((e.get("ev") or {}).get("via") == "gate+thin" and "together they did not lose" in e.get("text", "") for e in L().get("log") or []))
+
+reset()                                                        # (v) a recorder that died 10 days ago: 20 recorded days, newest write 10 days old
+thin_weeks("tighter", 4, None)
+t = NOW + 4 * WK + 60
+seed_live("open", "open_slots", "tighter", 13, 14, [2.0] * 3, at=t - 10 * DAY, rec_days=20)
+okc, info = E.ap_chal_confirm("open", "open_slots", "tighter", 14, 13, t, {})
+ok("(v) dead recorder: rec_days counts history (20) but newest_at is 10 days old", info.get("rec_days") == 20 and abs(info.get("newest_at", 0) - (t - 10 * DAY)) < 1)
+tick(t)
+ok("(v) recorder dead 10 days (20 recorded days, 4+ thin weeks, gate passing): still vetoed", cur() == 14 and "step" not in kinds())
+reset()                                                        # (v-b) the same, newest write today: relaxes
+thin_weeks("tighter", 4, None)
+t = NOW + 4 * WK + 60
+seed_live("open", "open_slots", "tighter", 13, 14, [2.0] * 3, at=t, rec_days=20)
+tick(t)
+ok("(v) live recorder (newest write today), 4+ thin weeks: the gated step goes through", cur() == 13 and "step" in kinds())
+reset()                                                        # (v-c) a missing/zero write time fails closed
+thin_weeks("tighter", 4, None)
+t = NOW + 4 * WK + 60
+seed_live("open", "open_slots", "tighter", 13, 14, [2.0] * 3, at=0, rec_days=20)
+tick(t)
+ok("(v) a row with no write time (0): fails closed, vetoed", cur() == 14 and "step" not in kinds())
 
 # --- share: paper rows match on (key, variant, base) although each day's val drifts ---
 E.store_x("delete from ap_chal", ())

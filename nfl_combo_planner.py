@@ -27125,7 +27125,8 @@ def _chal_check(rec, key, dirn, frm, to, ev, now, st, vetoes, L=None):
             return True, (ev if info.get("off") else dict(ev, via="gate+chal", chal=info))
         wk = _chal_held_weeks(L, key, now, dirn)
         if (info.get("why") == "thin" and info.get("net", 0.0) >= 0 and wk >= CHAL["relax_weeks"]
-                and info.get("days", 0) >= 1 and info.get("rec_days", 0) >= CHAL["rec_days"]):   # the challenger must be alive: recorded on enough days, else fail closed
+                and info.get("days", 0) >= 1 and info.get("rec_days", 0) >= CHAL["rec_days"]
+                and info.get("newest_at", 0) >= now - CHAL["live_age"]):   # the challenger must be alive: recorded on enough days AND written to in the last 2 days (the recorder rewrites the newest 3 days every 6 h), else fail closed
             return True, dict(ev, via="gate+thin", chal=info, held_weeks=wk)
         vetoes.append({"rec": rec, "key": key, "dir": dirn, "from": frm, "to": to, "info": info})
         return False, ev
@@ -27397,7 +27398,7 @@ def fal_tick(st, now, log=print):
 # one, and it fails closed. No buy path reads the table (t_ap_chal scans the engine for that).
 APC = {"every": 6 * 3600, "keep_days": 60, "settle_days": 3, "max_rows": 20000, "show_n": 5, "show_days": 30}
 APC_RUN = {"at": 0.0}
-CHAL = {"min_days": 7, "min_share": 0.5, "new_share": 0.3, "window": 30 * 86400, "relax_weeks": 4, "gap": 9 * 86400, "rec_days": 14}   # (veto-only confirm) days it must have differed, share of those days up, newest slice, look-back; relax_weeks of thin-only vetoes lets a gated step through (only if the challenger recorded on rec_days distinct days in the window: a dead recorder never relaxes), gap = longest silence that still counts as "in a row"
+CHAL = {"min_days": 7, "min_share": 0.5, "new_share": 0.3, "window": 30 * 86400, "relax_weeks": 4, "gap": 9 * 86400, "rec_days": 14, "live_age": 2 * 86400}   # (veto-only confirm) days it must have differed, share of those days up, newest slice, look-back; relax_weeks of thin-only vetoes lets a gated step through (only if the challenger recorded on rec_days distinct days in the window: a dead recorder never relaxes), gap = longest silence that still counts as "in a row"
 APC_SQL = "insert or %s into ap_chal values(?,?,?,?,?,?,?,?,?,?,?)"
 
 
@@ -27533,13 +27534,13 @@ def ap_chal_confirm(rec, key, dirn, frm, to, now, st=None):
         edge = _panel_day(now - CHAL["window"])
         # a share's step value is re-picked each day from that day's bets (_share_step), so its rows carry a drifting `val`: match a share on
         # (key, variant, base) only. Every other setting's neighbour is fixed by its current value, so val is matched too.
-        sql = ("select day, diff_n, net from ap_chal where rec=? and key=? and variant=? and day>=? and abs(base-?)<1e-6"
+        sql = ("select day, diff_n, net, at from ap_chal where rec=? and key=? and variant=? and day>=? and abs(base-?)<1e-6"
                + ("" if rec == "share" else " and abs(val-?)<1e-6") + " order by day")
         rows = store_rows_strict(sql, (rec, key, variant, edge, float(frm)) + (() if rec == "share" else (float(to),)))
         days = [(r["day"], int(r["diff_n"] or 0), float(r["net"] or 0.0)) for r in rows if int(r["diff_n"] or 0) > 0]
         if any(not math.isfinite(d[2]) for d in days):
             return False, {"why": "unreadable"}
-        info = {"rec_days": len({r["day"] for r in rows}), "days": len(days), "diff_n": sum(d[1] for d in days), "net": round(sum(d[2] for d in days), 2)}
+        info = {"rec_days": len({r["day"] for r in rows}), "newest_at": max([float(r["at"] or 0) for r in rows] or [0.0]), "days": len(days), "diff_n": sum(d[1] for d in days), "net": round(sum(d[2] for d in days), 2)}
         if len(days) < CHAL["min_days"]:
             return False, dict(info, why="thin")
         k = max(1, int(math.ceil(len(days) * CHAL["new_share"])))
