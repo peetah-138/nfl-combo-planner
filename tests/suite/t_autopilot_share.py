@@ -41,7 +41,7 @@ def reset():
     except OSError:
         pass
     E.FAL_RUN["at"] = 0.0
-    E._fa_update(lambda s: s.update(on=True, gate="passed"))
+    E._fa_update(lambda s: s.update(on=True, gate="passed", chal_confirm=False))
 
 
 def seed(days=20, nba_pls=(4, -7, -7, -7), clv=0.02, stake=7.0, nhl_pl=1.0):

@@ -72,7 +72,7 @@ try:
     os.remove(E._fa_path())
 except OSError:
     pass
-E._fa_update(lambda s: s.update(on=True, gate="passed"))
+E._fa_update(lambda s: s.update(on=True, gate="passed", chal_confirm=False))
 E.FAL_RUN["at"] = 0.0
 E.fal_tick(E.fa_state(), NOW, lambda *a: None)
 stt = E.fa_state()

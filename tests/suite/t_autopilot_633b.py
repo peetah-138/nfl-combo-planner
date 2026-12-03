@@ -69,7 +69,7 @@ def reset():
     except OSError:
         pass
     E.FAL_RUN["at"] = 0.0
-    E._fa_update(lambda s: s.update(on=True, gate="passed", cap=30.0))
+    E._fa_update(lambda s: s.update(on=True, gate="passed", chal_confirm=False, cap=30.0))
 
 
 def seed_paper(days=3):

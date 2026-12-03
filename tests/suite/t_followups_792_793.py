@@ -169,7 +169,7 @@ E.AP_REG["timing"] = dict(_real_reg["timing"], load=lambda rec, now: ({"timing:6
 E.ap_gate = lambda *a, **k: (True, {"band": 10, "gain": -5.0, "hold_n": 5, "hold": -2.0}, 1.0)
 try:
     def state(vals, steps=None):
-        return {"on": True, "lessons": {"vals": dict(vals), "steps": dict(steps or {})}}
+        return {"on": True, "chal_confirm": False, "lessons": {"vals": dict(vals), "steps": dict(steps or {})}}
     def planned(st):
         return [a for a in E._fal_plan(st, NOW)["actions"] if a["rec"] == "timing"]
     def applied(st, plan):

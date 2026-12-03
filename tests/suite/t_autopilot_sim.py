@@ -108,7 +108,7 @@ def reset_world():
     E.FAL_RUN["at"] = 0.0
     E.FA_SLOT_RUN["at"] = 0.0
     SIM["t"] = SIM["wall"] = BASE
-    E._fa_update(lambda s: s.update(on=True, gate="passed", lessons={"cq": {"first": BASE - 40 * DAY, "last": 0}}))
+    E._fa_update(lambda s: s.update(on=True, gate="passed", chal_confirm=False, lessons={"cq": {"first": BASE - 40 * DAY, "last": 0}}))
     E.fa_set(True, limits={"cap": CAP, "bank": BANK, "max_open": MAXOPEN})
 
 

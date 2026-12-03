@@ -40,7 +40,7 @@ def reset(on=True, lessons=True):
     E.TRADING_PAUSED = None
     BOUGHT.clear(); SENT.clear()
     if on:
-        E._fa_update(lambda s: s.update(on=True, gate="passed", **({} if lessons else {"fa_lessons": False})))
+        E._fa_update(lambda s: s.update(on=True, gate="passed", chal_confirm=False, **({} if lessons else {"fa_lessons": False})))
 
 
 def tick(at):

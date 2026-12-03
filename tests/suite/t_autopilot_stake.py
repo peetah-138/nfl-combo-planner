@@ -36,7 +36,7 @@ def reset(quiet=True):
     except OSError:
         pass
     E.FAL_RUN["at"] = 0.0
-    E._fa_update(lambda s: s.update(on=True, gate="passed", lessons={"cq": {"first": NOW - 40 * DAY, "last": 0}} if quiet else {}))
+    E._fa_update(lambda s: s.update(on=True, gate="passed", chal_confirm=False, lessons={"cq": {"first": NOW - 40 * DAY, "last": 0}} if quiet else {}))
 
 
 def seed(days=25, pls=(4, 3, -2, 4), stake=5.0, mult=None):
