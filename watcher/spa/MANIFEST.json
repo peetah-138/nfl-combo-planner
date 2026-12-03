@@ -38,6 +38,7 @@
     "fullauto.css",
     "motion_results.css",
     "today.css",
+    "cheer.css",
     "delight.css"
   ],
   "js": [
@@ -81,6 +82,7 @@
     "motion_build.js",
     "motion_live.js",
     "motion_results.js",
+    "cheer.js",
     "delight.js",
     "boot.js"
   ],
