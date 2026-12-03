@@ -99,7 +99,7 @@ ok("...and (r160 follow-up) its good answer does NOT end the cooldown for the ot
 
 E.CFG["auto_sell"] = False
 reset(); fake["err"] = http(429, retry_after=30); quiet(E.fetch_account, 60, True); fake["err"] = None; c0 = fake["calls"]
-E.ACCT_LIVE_BYPASS["at"] = 0.0
+E.ACCT_LIVE_BYPASS["at"] = float("-inf")
 mine()
 ok("auto cash-out OFF: (r160) the live loop's read still goes out once during a cooldown, so alerts are not dropped", fake["calls"] - c0 == 4)
 E.CFG["auto_sell"] = True
@@ -268,14 +268,14 @@ reset()
 E.CFG["auto_sell"] = False
 E.MINE.update(all_games={}, book={}, notes=[])
 reset(); fake["err"] = http(429, retry_after=30); quiet(E.fetch_account, 60, True)
-fake["err"] = None; E.ACCT_LIVE_BYPASS["at"] = 0.0; c0 = fake["calls"]
+fake["err"] = None; E.ACCT_LIVE_BYPASS["at"] = float("-inf"); c0 = fake["calls"]
 mine()
 ok("n2 auto sell off, cooldown on: the live loop's read goes out (4 requests)", fake["calls"] - c0 == 4)
 reset(); fake["err"] = http(429, retry_after=30); quiet(E.fetch_account, 60, True)
 fake["err"] = None; E.ACCT_LIVE_BYPASS["at"] = time.monotonic(); c0 = fake["calls"]
 mine()
 ok("n2 ...but not more than one bypassing read per 5 s (no hammering)", fake["calls"] == c0)
-reset(); E.ACCT_LIVE_BYPASS["at"] = 0.0
+reset(); E.ACCT_LIVE_BYPASS["at"] = float("-inf")
 ok("n2 no cooldown: an ordinary background read, not urgent", E.live_read_urgent() is False)
 E.CFG["auto_sell"] = True
 
@@ -408,7 +408,7 @@ for fails in (1, 2, 3, 4, 5, 8):
     secs.append(E.acct_step_secs())
     E.ACCT_LIVE_BYPASS["at"] = time.monotonic() - 6.0       # 6 s ago
     short = E.live_read_urgent()
-    E.ACCT_LIVE_BYPASS["at"] = 0.0
+    E.ACCT_LIVE_BYPASS["at"] = float("-inf")
     ok(f"f3 step {fails}: a bypass 6 s after the last is {'allowed' if fails == 1 else 'throttled'}", short is (fails == 1))
     E.ACCT_LIVE_BYPASS["at"] = time.monotonic() - (secs[-1] + 1.0)
     ok(f"f3 step {fails}: once the step ({secs[-1]:.0f} s) has passed it is allowed", E.live_read_urgent() is True)
@@ -421,17 +421,17 @@ E3 = quiet(W.load_engine)
 ok("f4 a third engine copy shares the live-loop bypass state", E3.ACCT_LIVE_BYPASS is E.ACCT_LIVE_BYPASS and E2.ACCT_LIVE_BYPASS is E.ACCT_LIVE_BYPASS)
 E.CFG["auto_sell"] = False; E3.CFG["auto_sell"] = False
 E3.sell_read_urgent = lambda: False; E.sell_read_urgent = lambda: False
-reset(); E.ACCT_COOL.update(until=time.monotonic() + 30, fails=1); E.ACCT_LIVE_BYPASS["at"] = 0.0
+reset(); E.ACCT_COOL.update(until=time.monotonic() + 30, fails=1); E.ACCT_LIVE_BYPASS["at"] = float("-inf")
 first = E.live_read_urgent(); second = E3.live_read_urgent()
 ok("f4 one copy's bypass throttles the other (not one per copy)", first is True and second is False)
-reset(); E.ACCT_LIVE_BYPASS["at"] = 0.0
+reset(); E.ACCT_LIVE_BYPASS["at"] = float("-inf")
 
 # f5) an engine copy lacking ACCT_COOL never raises when another copy's bypass state was shared first
 import types
 _saved = dict(W._COOL_SHARED)
 W._COOL_SHARED.clear()
 try:
-    _a = types.SimpleNamespace(ACCT_LIVE_BYPASS={"at": 0.0}); _b = types.SimpleNamespace(ACCT_LIVE_BYPASS={"at": 0.0})
+    _a = types.SimpleNamespace(ACCT_LIVE_BYPASS={"at": float("-inf")}); _b = types.SimpleNamespace(ACCT_LIVE_BYPASS={"at": float("-inf")})
     W.share_account_cooldown(_a)                   # no ACCT_COOL: the bypass state is shared, the cooldown is not
     try:
         W.share_account_cooldown(_b); raised = False
@@ -440,3 +440,35 @@ try:
     ok("f5 an engine copy without ACCT_COOL does not raise (no KeyError)", not raised and _b.ACCT_LIVE_BYPASS is _a.ACCT_LIVE_BYPASS)
 finally:
     W._COOL_SHARED.clear(); W._COOL_SHARED.update(_saved)
+
+# g) (r161 nits)
+# g1) the bypass clock starts at -inf, so the first bypass read is never throttled even when the monotonic clock is tiny
+_saved_mono = E.time.monotonic
+try:
+    reset(); E.ACCT_LIVE_BYPASS["at"] = float("-inf")
+    E.time.monotonic = lambda: 1.0      # a freshly started process: tiny clock
+    E.ACCT_COOL.update(until=31.0, fails=1)
+    ok("g1 first bypass read goes out with a tiny monotonic clock", quiet(E.live_read_urgent) is True)
+    ok("g1 ...and the next one inside the same step is throttled", quiet(E.live_read_urgent) is False)
+finally:
+    E.time.monotonic = _saved_mono
+
+# g2) a good read that began before another thread's 429 must not wipe that cooldown
+reset()
+_orig_pages = E.account_pages
+_fired = []
+def _race_pages(key, kid, path, field, params=None):
+    if not _fired:
+        _fired.append(1)
+        E.acct_cooldown_start(http(429, retry_after=30))       # another thread's 429 lands while this read is in flight
+    return []
+E.account_pages = _race_pages
+quiet(E.fetch_account, 60, True)
+E.account_pages = _orig_pages
+ok("g2 a read that started outside a cooldown does not wipe one started while it ran", E.acct_cooldown_left() > 0 and E.ACCT_COOL["fails"] >= 1)
+reset()
+quiet(E.fetch_account, 60, True)
+ok("g2 an ordinary good read outside a cooldown still ends it", E.acct_cooldown_left() <= 0)
+reset(); E.ACCT_COOL.update(until=time.monotonic() - 1, fails=2)
+E.acct_cooldown_good(False, time.monotonic())
+ok("g2 an already-expired cooldown is cleared by a later good read", E.ACCT_COOL["until"] == 0.0 and E.ACCT_COOL["fails"] == 1)
