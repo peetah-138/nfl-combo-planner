@@ -1,7 +1,7 @@
 # CHECK: group=engine
 # Autopilot champion/challenger on PAPER (record only): each setting's one-step-tighter and one-step-looser neighbours are replayed
 # on the settled bets the gate already reads; per day the hypothetical dollars after fees are saved in ap_chal. Bounded, never
-# raises, changes nothing live, and nothing that decides anything reads it. Kalshi is fake.
+# raises, changes nothing live, and only the veto-only step confirm reads it (t_ap_chal_confirm). Kalshi is fake.
 import os, time, tempfile, importlib.util, ast, json
 os.environ["COMBOWATCH_HOME"] = os.path.abspath("wahome")
 spec = importlib.util.spec_from_file_location("E", "wahome/engine.py"); E = importlib.util.module_from_spec(spec); spec.loader.exec_module(E)
@@ -62,7 +62,7 @@ ok("an old day is written once and kept as it was", abs(old["net"] - 3.0) < 1e-6
 
 # view: under show_n differing bets no number; enough shows the line
 v = E.ap_chal_view(NOW)
-ok("card line says paper, read only", bool(v["line"]) and "paper" in v["line"] and "nothing uses it" in v["line"])
+ok("card line says paper, read only", bool(v["line"]) and "paper" in v["line"] and "never uses it to take one" in v["line"])
 ok("view carries both variants", bool(v["recs"]) and v["recs"][0]["looser"]["net"] is not None)
 E.store_x("delete from ap_chal", ())
 E.store_x("insert into ap_chal values(?,?,?,?,?,?,?,?,?,?,?)", (E._panel_day(NOW), "open", "open", "looser", 16, 15, 3, 2, 9.0, 4.0, NOW))
@@ -93,9 +93,9 @@ E.STORE["db"] = None
 ok("no history: quiet zero", E.ap_chal_pass(st, NOW + 7, force=True) == 0 and E.ap_chal_view(NOW)["line"] is None)
 E.STORE["db"] = _db
 
-# isolation: only the recorder, fal_tick (the call) and fal_view (the read) may name it
+# isolation: only the recorder, fal_tick (the call), fal_view (the read) and the veto-only confirm (ap_chal_confirm, via _chal_check) may name it
 src = open("wahome/engine.py").read()
-allowed = {"ap_chal_rows", "ap_chal_pass", "ap_chal_view", "_apc_table", "fal_tick", "fal_view"}
+allowed = {"ap_chal_rows", "ap_chal_pass", "ap_chal_view", "_apc_table", "fal_tick", "fal_view", "ap_chal_confirm", "_chal_check"}
 fns = [x for x in ast.walk(ast.parse(src)) if isinstance(x, ast.FunctionDef)]
 bad = []
 for fn in fns:
