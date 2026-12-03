@@ -127,13 +127,23 @@ def autosell_does_nothing():
 
 
 def fa_overlap_refuses():
-    return E._fa_overlap_ok({"legs": LEGS}) is False
+    logged = []
+    ok_acct = E._fa_account_ok(lambda *a: logged.append(a))
+    real = {"status": "approved", "items": []}
+    E.panel_extras = lambda r: {"items": [{"legs": LEGS}, {"legs": LEGS}]}
+    cands = E._fa_candidates({}, real, time.time(), {"level": 0}, lambda *a: logged.append(a))
+    return ok_acct is False and not (cands or []) and len(logged) == 2 and READS["n"] >= 2
 
 
-def fa_overlap_ok_when_readable():
-    E.ACCT_CACHE.update(at=time.time(), value=([], 100.0, "test"))
-    E.overlap_games = lambda allow=(), **k: {}
-    return E._fa_overlap_ok({"legs": LEGS}) is True
+def fa_real_overlap_when_readable():
+    # the real overlap_games path (nothing faked): two open bets on one game put it over the 2-bet line
+    hot = {"ticker": "KXNBAGAME-26NOV23CCCDDD-CCC", "event": "KXNBAGAME-26NOV23CCCDDD", "pick": "CCC"}
+    bets = [{"status": "pending", "legs": [hot], "cost": 5.0} for _ in range(2)]
+    E.ACCT_CACHE.update(at=time.time(), value=(bets, 100.0, "test"))
+    E.SIZING_TOLD.clear()
+    clear_extra, hot_extra = {"legs": LEGS}, {"legs": [hot]}
+    return (E._fa_account_ok(lambda *a: None) is True and E._fa_overlap_ok(clear_extra) is True
+            and E._fa_overlap_ok(hot_extra) is False)
 
 
 def display_never_raises():
@@ -164,7 +174,7 @@ TABLE = [
     ("killer_act on (killer deals)", killer_not_bought),
     ("maker_pass on (standing orders)", maker_posts_nothing),
     ("autosell_pass (sells: does nothing, no crash)", autosell_does_nothing),
-    ("_fa_overlap_ok (full-auto extras)", fa_overlap_refuses),
+    ("_fa_account_ok / extras (full-auto: one read, every extra skipped)", fa_overlap_refuses),
     ("display-only readers (spent line, edge report, week check)", display_never_raises),
     ("results_page shows the note, no crash", results_page_empty),
     ("mine_page shows the note, no crash", mine_page_empty),
@@ -178,5 +188,5 @@ for name, fn in TABLE:
         continue
     ok(name + " fails closed on (None, None, note)", good)
 reset()
-ok("_fa_overlap_ok still lets a clear extra through when the account reads", fa_overlap_ok_when_readable())
+ok("readable account, real overlap_games: a clear extra passes, an over-the-line extra is skipped", fa_real_overlap_when_readable())
 ok("the table really went through the failing read", READS["n"] >= len(TABLE) - 3)

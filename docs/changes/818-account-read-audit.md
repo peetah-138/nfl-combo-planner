@@ -6,7 +6,7 @@ account was checked to see what it does with that. All money gates already refus
 ## Fixed (skip-only, never buys more)
 - Full auto's extras overlap check (`_fa_overlap_ok`) asked `overlap_games`, which answers "nothing is over the line"
   when the account cannot be read. So with no readable account an extra passed the overlap guard. It now needs a
-  readable account first (`cap_bets()`), otherwise the extra is left out. Other checks (size, cap, balance) already
+  readable account first: the account is read once per pass (`_fa_account_ok`, which calls `cap_bets()`), and if it can't be read every extra is left out with one log line. Other checks (size, cap, balance) already
   refused such a buy; this makes the overlap guard honest too.
 
 ## Audit (function, what it does with the failure tuple)

@@ -25512,13 +25512,25 @@ def fa_today_view():
 
 
 def _fa_overlap_ok(c):
-    """True when no game this extra touches is already over the overlap line. Unreadable: not ok (never a guess)."""
+    """True when no game this extra touches is already over the overlap line. Unreadable: not ok (never a guess).
+    The caller reads the account once first (`_fa_account_ok`): overlap_games answers {} (all clear) when it can't."""
     try:
-        cap_bets()          # (#818) no readable account = no open-bet count: overlap_games would answer {} (all clear). Skip.
         over = overlap_games(allow=overlap_allow([]))
         legs = c.get("legs") or []
         return not overlap_of(over, [l.get("event") or "" for l in legs], [l.get("ticker") or "" for l in legs])
     except Exception:
+        return False
+
+
+def _fa_account_ok(log, quiet=False):
+    """(#818) True when the account reads. No readable account = no open-bet count, and overlap_games would then answer
+    {} (all clear), so every extra is skipped for the pass. Read once, not once per extra."""
+    try:
+        cap_bets()
+        return True
+    except Exception:
+        if not quiet:
+            log("full auto: extras skipped, the Kalshi account could not be read")
         return False
 
 
@@ -25531,7 +25543,8 @@ def _fa_candidates(st, real, now, caut, log, quiet=False):
         items = [c for c in real.get("items", []) if c.get("state") in (None, "draft", "")]
     elif status == "approved":
         x = panel_extras(real)
-        items = [c for c in ((x or {}).get("items") or []) if _fa_overlap_ok(c)]
+        items = [c for c in ((x or {}).get("items") or []) if c] if _fa_account_ok(log, quiet) else []
+        items = [c for c in items if _fa_overlap_ok(c)]
     else:
         return None
     if fal_on(st):                                        # (#144) skip-only: what the learned numbers say to leave out
