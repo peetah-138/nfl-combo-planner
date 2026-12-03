@@ -14,6 +14,10 @@ was in place, the lower setting did nothing: the old, higher raise kept the cap 
 - A raise with no record of what it was raised from (one saved before this change) is ignored, so the cap falls back to
   Pete's own setting. That is the cautious direction; a fresh raise can be earned again.
 
+- A hedge cap of zero (or less) means hedging is off: no raise applies and the cap stays zero.
+
+**Known, bounded quirk.** If Pete changes his own cap while a run is judging, that week's raise is simply dropped and judged again next run; it never raises the cap above what his setting plus one step allows.
+
 **What did not change.** The evidence bar, the step size, the ceiling, the honest-hedge check, the brake giving a raise
 back, Pause and the other save-time checks. Pete's own value is still never clamped or raised by this.
 

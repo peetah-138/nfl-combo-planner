@@ -70,7 +70,7 @@ ok("815a unchanged cap: the raise still applies (100 raised to 110)", kc(100.0, 
 ok("815b lowered to 60 while raised to 110: effective 70, not 110", kc(60.0, base_st(110.0, 100.0)) == 70.0, kc(60.0, base_st(110.0, 100.0)))
 ok("815c effective never above what the current setting plus the raise allows",
    all(kc(p_, base_st(140.0, 100.0)) <= p_ + 40.0 + 1e-9 for p_ in (0.0, 10.0, 60.0, 100.0)))
-ok("815d lowered to zero (hedging off): the raise cannot reopen it above its own step", kc(0.0, base_st(110.0, 100.0)) == 10.0)
+ok("815d lowered to zero (hedging off): no raise applies, stays 0", kc(0.0, base_st(110.0, 100.0)) == 0.0 and kc(-5.0, base_st(110.0, 100.0)) == -5.0)
 ok("815e Pete raising his own cap above the old raise: his value wins", kc(130.0, base_st(110.0, 100.0)) == 130.0)
 ok("815f no raise recorded: his own value", kc(60.0, base_st(None, None)) == 60.0)
 ok("815g raise with no record of what it was raised from fails closed to his own value",
@@ -88,7 +88,7 @@ ok("815k live: raised cap in force", E.hedge_cap_now() == 110.0, E.hedge_cap_now
 E.CFG["hedge_cap"] = 60
 ok("815l live: lowering mid-run lowers the effective cap right away", E.hedge_cap_now() == 70.0, E.hedge_cap_now())
 E.CFG["hedge_cap"] = 0
-ok("815m live: cap lowered to zero stays tiny", E.hedge_cap_now() == 10.0, E.hedge_cap_now())
+ok("815m live: cap lowered to zero stays zero", E.hedge_cap_now() == 0.0, E.hedge_cap_now())
 E.CFG["hedge_cap"] = 100
 
 

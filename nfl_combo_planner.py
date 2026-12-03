@@ -32570,6 +32570,8 @@ def knob_cap(name, pete="read", st=None, now=None):
         return pete
     if k.get("max") is not None:
         sysv = min(sysv, k["max"])
+    if name == "hedge_cap" and pete <= 0:
+        return pete                                   # (#815) hedging off (zero or less): no raise applies
     if name == "hedge_cap":                           # (#815) a raise is Pete's value when it was made PLUS a step, so it
         try:                                          # follows his CURRENT value: lowering his cap lowers the raise too
             base = float(rec.get("base"))
