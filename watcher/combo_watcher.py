@@ -3966,6 +3966,12 @@ def webapp_main():
             except Exception as err:
                 print("results warm:", type(err).__name__, err, flush=True)
 
+    def day_rows(days, keep_weeks):
+        """The day-by-day rows for the Results page: every day whose week is one of the weeks sent, oldest first, money rounded
+        to cents. Every settled bet with a day is in exactly one day and one week, so the days of a week add up to that week."""
+        keep = set(keep_weeks)
+        return [dict(x, pl=round(x["pl"], 2)) for x in sorted(days.values(), key=lambda x: x["day"]) if x["week"] in keep]
+
     def api_results_work():
         edge = bt = model = None
         res_yield(lambda: ACT.waiting)                  # (#797) a waiting tap goes before the account read, which holds the lock
@@ -3985,12 +3991,19 @@ def webapp_main():
             # the one realized date in the Mac's local tz, so a bet can't land in different buckets.
             realized = {a["ticker"]: A.realized_buckets(a, when.get(a["ticker"], (None, None))[0]) for a in done}
             weeks = {}
+            days = {}                                   # the same bets by the day the money moved: they add up to their week, by construction
             for a in done:
-                wk = realized[a["ticker"]][1] or "?"
+                dy, wk = realized[a["ticker"]]
+                wk = wk or "?"
                 w = weeks.setdefault(wk, {"week": wk, "pl": 0.0, "n": 0, "won": 0})
                 w["pl"] += back(a) - a["cost"]
                 w["n"] += 1
                 w["won"] += a["status"] == "won"
+                if dy:
+                    x = days.setdefault(dy, {"day": dy, "week": wk, "pl": 0.0, "n": 0, "won": 0, "cashed": 0, "lost": 0})
+                    x["pl"] += back(a) - a["cost"]
+                    x["n"] += 1
+                    x[a["status"]] += 1
             hist = []
             for a in sorted(done, key=lambda a: (realized[a["ticker"]][0] or "", when.get(a["ticker"], (0, 0))[0] or 0), reverse=True)[:400]:
                 names = []
@@ -4027,6 +4040,7 @@ def webapp_main():
                              "returned": ret, "pl": ret - staked, "roi": (ret - staked) / staked if staked else None,
                              "best": max((back(a) - a["cost"] for a in done), default=0),
                              "weeks": sorted(weeks.values(), key=lambda w: w["week"])[-12:], "history": hist,
+                             "days": day_rows(days, sorted(weeks)[-12:]), "day_today": A.dt.datetime.now(A.PACIFIC).date().isoformat(),
                              "shadow": (shadow or {}).get("summary"), "accuracy": (shadow or {}).get("accuracy"),
                              "accuracy_text": A.accuracy_text((shadow or {}).get("accuracy") or {}),
                              "edge": edge, "backtest": bt,
@@ -5017,6 +5031,11 @@ def webapp_main():
             if a == "full_auto_lessons":            # (#144) the Lessons switch: its own tap, never through full_auto_set
                 ok, msg = A.fa_lessons_set(d.get("on") is True)
                 log("full auto lessons", "ON" if d.get("on") is True and ok else "OFF" if ok else "refused", "from the app")
+                return jsonable({"ok": ok, "msg": msg, "full_auto": A.full_auto_view(paused=paused_now(), may_trade=A.can_trade())})
+            if a == "full_auto_switch":             # a learning safety switch (chal_confirm / sbwin / clv_veto): own tap, key and bool checked by the engine
+                key = d.get("key") if isinstance(d.get("key"), str) else ""
+                ok, msg = A.ap_switch_set(key, d.get("on") if isinstance(d.get("on"), bool) else None)
+                log("full auto switch", key[:20], "ON" if d.get("on") is True and ok else "OFF" if ok else "refused", "from the app")
                 return jsonable({"ok": ok, "msg": msg, "full_auto": A.full_auto_view(paused=paused_now(), may_trade=A.can_trade())})
             if a in ("autopilot_undo", "autopilot_freeze"):   # (#144) Undo last change / freeze one setting: own taps, never through full_auto_set
                 if a == "autopilot_undo":

@@ -132,6 +132,16 @@ ok("only settled hold-route bets of the gate's own sources count (sell / none / 
    len(by[KEY]) == 16)
 ok("a bet's win chance is the one at its LAST check before the game", True if (bet(1, 0.42, -5.0, last_win=0.9) and
    [r["win"] for r in E._fal_load("sbwin", NOW)[0][KEY]].count(0.9) == 1) else False)
+# the loader reads _sb_results(wide=False): a wide/universe row logged LATER for the same bet must not become its "last check"
+reset()
+wtk = bet(1, 0.70, 2.0)
+row(wtk, NOW - 1 * DAY + 2 * 3600, NOW - 1 * DAY + 4 * 3600, 0.30, "sell", 2.0, source="universe", grade="wide")
+wby, _p = E._fal_load("sbwin", NOW)
+ok("a later universe/wide row for the same bet is excluded (wide=False): the bet keeps its panel check's 0.70 win chance",
+   [r["win"] for r in wby[KEY]] == [0.70])
+reset()
+seed(days=2, per=4)
+bet(1, 0.42, -5.0, source="universe")
 by, passes = E._fal_load("sbwin", NOW)
 ok("level 0 lets every hold bet through; level 1 leaves out the 0.42 ones", all(passes(by[KEY], 0)) and passes(by[KEY], 1).count(False) == 8)
 
@@ -238,8 +248,37 @@ for bad in (9, 1.5, -1):
         raised = True
     ok(f"a malformed saved value ({bad}) stops everything (raises, the buy pass holds all)", raised and E._fal_vals(E.fa_state())[0] is None)
 
+# N6: the three Smart Buy bars share one simulation read per item
+E._fa_update(lambda s: s.update(lessons={"vals": {KEY: 2, "sbev:nba": 1, "skipfilter:nba": 1}}))
+calls = []
+E._sb_sim = lambda c, now: calls.append(c["id"]) or SIMS(c, now)
+E.fal_filter(items, E.fa_state(), NOW)
+ok("with all three bars on, _sb_sim is read once per item (not up to three times)", len(calls) == len(items) and len(set(calls)) == len(items))
+E._sb_sim = SIMS
+# N5: kill switch off + a malformed saved value: ignored, logged once
+notes = []
+real_note = E.console_note
+E.console_note = lambda m, *a, **k: notes.append(m)
+E._FAL_IGNORED.clear()
+E._FAL_SBWIN_BAD.clear()
+E._fa_update(lambda s: s.update(sbwin=False, lessons={"vals": {KEY: 9}}))
+v1, e1 = E._fal_vals(E.fa_state())
+E._fal_vals(E.fa_state())
+E.console_note = real_note
+ok("kill switch off + a malformed saved sbwin value: ignored (no blocker) and logged exactly once",
+   e1 is None and v1["sbwin"] == {} and len([m for m in notes if "sbwin" in m]) == 1)
+E._fa_update(lambda s: s.update(sbwin=False, lessons={"vals": {KEY: 10**400}}))
+try:
+    v2, e2 = E._fal_vals(E.fa_state())
+    raised = False
+except Exception:
+    raised = True
+ok("kill switch off + a saved integer too big for a float (10**400): no exception, ignored, plan not blocked",
+   not raised and e2 is None and v2["sbwin"] == {})
+E._fa_update(lambda s: s.update(sbwin=None))
+
 # 7. SB_WIN_MIN and the simulator never see sbwin (so exit_shadow keeps recording today's rule)
-ok("the hold route's own number is unchanged at every level", E.SB_WIN_MIN == 0.40 and E._sbwin_bar(3) == 0.55 and E.SB_WIN_MIN == 0.40)
+ok("the hold route's own number is unchanged at every level", E.SB_WIN_MIN == 0.40 and E._sbwin_bar(3) == 0.55 and E._sbwin_pass(0.55, 3) and not E._sbwin_pass(0.54, 3))
 ok("simulate_exit and the exit_shadow writer never mention the bar", all("sbwin" not in inspect.getsource(f) and "_sbwin" not in inspect.getsource(f)
    for f in (E.simulate_exit, E._sb_row, E.smart_buy_shadow, E._sb_sim, E.exit_spec)))
 src = open("wahome/engine.py").read()
@@ -248,6 +287,9 @@ ok("nothing assigns SB_WIN_MIN but its one definition", src.count("SB_WIN_MIN ="
 # 8. kill switch, freeze, undo, reset, partner week, master switch
 reset(); seed(); E._fa_update(lambda s: s.update(sbwin=False))
 ok("kill switch off: no step even with the evidence", (tick() or True) and vals() == {})
+ok("kill switch off: the plan itself says 'switched off' for sbwin and takes no action",
+   E._fal_plan(E.fa_state(), NOW)["status"]["sbwin"]["note"] == "switched off"
+   and not [a for a in E._fal_plan(E.fa_state(), NOW)["actions"] if "sbwin" in str(a)])
 learned(2, sbwin=False)
 E._sb_sim = lambda c, now: (_ for _ in ()).throw(RuntimeError("must not be read"))
 kept, held = E.fal_filter(items, E.fa_state(), NOW)
@@ -271,7 +313,8 @@ E._fa_update(lambda s: s.update(lessons={"vals": {}, "steps": {"sbev": NOW - DAY
 ok("the same week as a Smart Buy bar step: it waits for its partner", (tick() or True) and vals() == {})
 reset(); seed()
 E._fa_update(lambda s: s.update(lessons={"vals": {}, "steps": {"bar": NOW - DAY, "game": NOW - DAY}}))
-ok("two other settings already moved this week: waits (a tightening is not held back by the weekly cap, so it passes)", (tick() or True) and True)
+ok("two other settings already moved this week: a tightening is not held back by the weekly cap, so it still steps to level 1",
+   (tick() or True) and vals().get(KEY) == 1)
 
 # 9. the card and Autopilot drift list it
 reset(); learned(2)

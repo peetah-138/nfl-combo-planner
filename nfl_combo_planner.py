@@ -2288,12 +2288,12 @@ def done_stamp(a, cache):
 
 def realized_buckets(a, st=None):
     """(day, week_key) for the Results "Profit by day/week" bars, both from ONE realized date in ONE
-    local timezone so a bet can't land in different buckets (issue #91). Precedence: the realized
+    timezone (Pacific) so a bet can't land in different buckets (issue #91). Precedence: the realized
     transaction time (realized_ts), else the game-date "week" already on the bet. The week is the Sunday
     of the realized local day (sunday_of), the same rounding weeks always used."""
     ts = realized_ts(a, st)
     if ts:
-        d = dt.date.fromtimestamp(ts)             # the Mac's local day the money moved
+        d = dt.datetime.fromtimestamp(ts, PACIFIC).date()   # the Pacific day the money moved (the app's day boundary, wherever the Mac sits)
         return d.isoformat(), sunday_of(d).isoformat()
     wk = a.get("week") or ""                      # last resort: an un-timestamped bet still lands somewhere
     if wk:                                        # round the game date to its week too (daily leagues' week
@@ -8479,7 +8479,7 @@ def live_view(mine, views, plan, chance_one, balance):
     week_pl = sum((a["back"] if a["status"] == "cashed" else a["pays"] if a["status"] == "won" else 0) - a["cost"]
                   for a in settled)
     today = day_money(MINE.get("acct") or mine)
-    return {"at": time.time(), "balance": balance, "combos": views, "today": today, "singles": singles, "singles_ok": singles_ok,
+    return {"at": time.time(), "balance": balance, "combos": views, "today": today, "fa_today": fa_today_view(), "singles": singles, "singles_ok": singles_ok,
             "auto_sell": bool(CFG.get("auto_sell")),
             "riding": sum(1 for v in views if v["group"] == "pending"),
             "staked": round(sum(v["cost"] for v in views if v["group"] == "pending"), 2),
@@ -25299,6 +25299,23 @@ def full_auto_view(paused=False, may_trade=True):
         return {"ok": False, "on": False, "blockers": ["Full auto couldn't read its state, so it stays off (" + type(err).__name__ + ")."]}
 
 
+def fa_today_view():
+    """The few full-auto numbers the Live screen's "Today" strip shows (display only; never raises, None = nothing to show):
+    on/off state, what the panel spent today against the daily cap, how many panel bets were bought today, and what it is
+    down today. The same read as the full-auto card (fa_check), trimmed so Live does not carry the whole card."""
+    try:
+        v = fa_check()
+        day = v["day"]
+        bought = sum(1 for d, c in _fa_rows(time.time(), days=1) if d == day and c.get("state") in PANEL_LIVE)
+        br = v.get("brake")
+        blockers = [b for b in (v.get("blockers") or []) if not (br and b.startswith("Paused itself"))]
+        state = "off" if not v.get("on") else "wait" if (blockers or br) else "run"
+        return {"on": bool(v.get("on")), "state": state, "spent": v.get("spent"), "cap": v.get("cap"), "bought": bought,
+                "loss_today": v.get("loss_today"), "paused": bool(br)}
+    except Exception:
+        return None
+
+
 def _fa_overlap_ok(c):
     """True when no game this extra touches is already over the overlap line. Unreadable: not ok (never a guess)."""
     try:
@@ -25902,6 +25919,7 @@ def _fal_split(key):
 
 
 _FAL_IGNORED = set()
+_FAL_SBWIN_BAD = set()                                       # its own small cap so these can't crowd out the unknown-key log lines
 
 
 def _fal_unknown_key(key):
@@ -25927,6 +25945,14 @@ def _fal_vals(st):
             if key.startswith("timing:") and not TIMING_LIVE:
                 continue                                     # (#145 step 8) switched off: a saved timing value is ignored, never a blocker
             if key.startswith("sbwin:") and not _sbwin_on(st):
+                try:
+                    bad_v = isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) \
+                        or not FAL["sbwin"]["lo"] - 1e-9 <= v <= FAL["sbwin"]["hi"] + 1e-9 or int(v) != v
+                except Exception:                            # e.g. an int too big for a float: counts as bad, never raises
+                    bad_v = True
+                if bad_v and key not in _FAL_SBWIN_BAD and len(_FAL_SBWIN_BAD) < 50:
+                    _FAL_SBWIN_BAD.add(key)                  # log only, once per key: the kill switch is off, so it is ignored, not a blocker
+                    console_note(f"autopilot: sbwin is switched off, so the unreadable saved value for {key} is ignored")
                 continue                                     # (sbwin) kill switch off: a saved value is ignored (nothing is filtered), never a blocker
             if _fal_unknown_key(key):
                 if key not in _FAL_IGNORED and len(_FAL_IGNORED) < 200:
@@ -27650,20 +27676,24 @@ def fal_filter(items, st, now):
             tks = [l.get("ticker") for l in c.get("legs") or [] if l.get("ticker")]
             lg = bet_key(tks) if tks else "mix"
             ok = True
+            sim, have = None, False                          # one _sb_sim per item, shared by the three Smart Buy bars below
             e = vals["bar"].get(lg, 0.0)
             if ok and e > 0 and c.get("kind") == "combo":
                 ok = float(c.get("pct") or 0) >= combo_cutoff(c["code"], len(c["legs"]), c["legs"]) + e / 100 - 1e-9
             lvl = vals["sbev"].get(lg, 0)
             if ok and lvl > 0:
-                sim = _sb_sim(c, now)
+                if not have:
+                    sim, have = _sb_sim(c, now), True
                 ok = bool(sim) and sim.get("ev") is not None and _sb_pass(sim["ev"], lvl)
             slv = vals["skipfilter"].get(lg, 0)              # (skipfilter) the extra bar learned from the skipped slots: leaves out, never adds
             if ok and slv > 0:
-                sim = _sb_sim(c, now)
+                if not have:
+                    sim, have = _sb_sim(c, now), True
                 ok = bool(sim) and sim.get("ev") is not None and _sb_pass(sim["ev"], slv)
             wlv = vals["sbwin"].get(lg, 0)                   # (sbwin) a hold-route bet needs more win chance than today's SB_WIN_MIN: leaves out, never adds
             if ok and wlv > 0:
-                sim = _sb_sim(c, now)
+                if not have:
+                    sim, have = _sb_sim(c, now), True
                 ok = bool(sim) and (sim.get("route") != "hold" or _sbwin_pass(sim.get("win"), wlv))
             if ok and ex is not None:
                 games = {overlap_key(l.get("event") or "", l.get("ticker") or "") for l in c.get("legs") or []} - {""}
@@ -27689,6 +27719,74 @@ def fa_lessons_set(on):
         return False, "Couldn't save that just now. Please try again."
     return True, ("Autopilot is ON. While full auto is on, it may take small steps from the paper records."
                   if on else "Autopilot is OFF. Full auto uses its starting numbers, as before.")
+
+
+# The learning safety switches (the file-edit kill switches, now taps). Each is one flag in the saved full-auto file where ONLY an explicit
+# False turns the check off; missing, unreadable or anything else means ON (the evidence-gated default). A tap writes an explicit bool
+# and one plain line in the autopilot log. They never touch the bankroll, daily cap, loss limit, open-bet number or Pause.
+AP_SWITCHES = {
+    "chal_confirm": {"name": "Paper double-check",
+                     "text": "A step the evidence passed is only taken when the saved paper run also backed it.",
+                     "off": "Autopilot steps now go by the evidence alone, without the paper double-check.",
+                     "on": "Autopilot steps need the paper double-check again."},
+    "sbwin": {"name": "Win-chance bar for hold bets",
+              "text": "Autopilot may raise the win chance a Smart Buy hold bet needs, and leaves out bets under it.",
+              "off": "Autopilot no longer raises the win-chance bar for hold bets; the starting rule applies.",
+              "on": "Autopilot may raise the win-chance bar for hold bets again, when the evidence backs it."},
+    "clv_veto": {"name": "Closing-price veto",
+                 "text": "Skips a buy window where full auto's settled bets keep losing to the closing price.",
+                 "off": "The closing-price veto is off; it will not skip any buy windows.",
+                 "on": "The closing-price veto is on again; it may skip buy windows that keep losing to the closing price."},
+}
+
+
+def ap_switch_states(st=None):
+    """[{key, name, text, on}] for the card, in a fixed order. Never raises; any doubt reads as on (the default)."""
+    try:
+        st = st if isinstance(st, dict) else fa_state()
+        return [{"key": k, "name": v["name"], "text": v["text"], "on": st.get(k) is not False} for k, v in AP_SWITCHES.items()]
+    except Exception:
+        return [{"key": k, "name": v["name"], "text": v["text"], "on": True} for k, v in AP_SWITCHES.items()]
+
+
+def ap_switch_set(key, on, now=None):
+    """Turn one learning safety switch off or on. (ok, message). Validates the key (a fixed list) and that `on` is a real bool; fails
+    closed (nothing written) on anything else. Logs one plain-English line in the autopilot log when the value really changes."""
+    if not isinstance(key, str) or key not in AP_SWITCHES or not isinstance(on, bool):
+        return False, "That isn't one of the learning switches."
+    now = now or time.time()
+    spec = AP_SWITCHES[key]
+    txt = f"You turned {'on' if on else 'off'} the {spec['name']}. " + (spec["on"] if on else spec["off"])
+
+    def go(s):
+        changed = (s.get(key) is not False) != on
+        s[key] = on
+        if changed:
+            L = s.get("lessons")
+            if not isinstance(L, dict):
+                L = s["lessons"] = {}
+            if not isinstance(L.get("log"), list):
+                L["log"] = []
+            L["log"].append({"at": round(now), "kind": "switch", "key": key, "text": txt})
+            del L["log"][:-FAL["log"]]
+    try:
+        _fa_update(go)
+    except Exception as err:
+        console_note("autopilot: " + repr(err))          # the detail stays in the server log, not on the card
+        return False, "Couldn't save that just now. Please try again."
+    return True, txt
+
+
+def chal_confirm_set(on):
+    return ap_switch_set("chal_confirm", on)
+
+
+def sbwin_set(on):
+    return ap_switch_set("sbwin", on)
+
+
+def clv_veto_set(on):
+    return ap_switch_set("clv_veto", on)
 
 
 def ap_undo(now=None):
@@ -28895,6 +28993,7 @@ def fal_view(st):
                 pass                                         # a malformed hold is no hold
         return {"switch": st.get("fa_lessons") is not False, "active": fal_on(st), "learned": learned, "log": log,
                 "log_notes": notes, "week": week, "learned_week": fal_learned_week(L, kst, time.time()), "week_quiet": bool(week) and week.startswith("This week I made no changes"), "undo": undo, "frozen": frozen, "holds": holds, "cautious": ap_brake_cautious(st), "drift": ap_drift_view(st), "scorecard": ap_scorecard(st),
+                "switches": ap_switch_states(st),
                 "timing": (L.get("timing") if isinstance(L.get("timing"), dict) else None), "chal": ap_chal_view(),
                 "clv": (L.get("clv") if isinstance(L.get("clv"), dict) else None), "progress": fal_progress(st),
                 "recs": recs, "not_wired": [{"name": n, "why": w} for n, w in FAL_NOT_WIRED], "err": err}

@@ -14,6 +14,8 @@ plus the forward paper confirmation from #850 (veto-only). One level a week, tig
 toward level 0 when loosening (never below today's rule), waits its week next to the other two Smart Buy bars (`sbev`,
 `skipfilter`), gives way to the brake (nothing loosens while it is cautious), and supports Pete's freeze, Undo and Reset.
 Evidence is settled hold-route bets only, one row per bet (the last check before the game), what a $5 hold made after fees.
+Which route counts: the evidence uses the route at the bet's last check before the game; the filter uses the route at buy time, so a
+bet can be judged on a different route in each place.
 
 ## Safety
 - Kill switch: `sbwin: false` in the saved full-auto file. Off means no step, no revert, and any saved level is ignored.
@@ -23,7 +25,10 @@ Evidence is settled hold-route bets only, one row per bet (the last check before
 - Bankroll, daily cap, loss limit and Pause are not touched.
 
 ## Also in this change
-- The evidence reads one `exit_shadow` row per bet, so a bet checked many times is not counted many times.
+- The evidence reads one `exit_shadow` row per bet through the existing `_sb_results` logic (its last check before the game), so a bet
+  checked many times is not counted many times. No new de-duplication was added.
+- Small cleanups after review: the kill-switch note, the `wide=False` loader and the shared per-item simulation read in `fal_filter` are
+  now pinned by tests, and a malformed saved sbwin value ignored while the switch is off is logged once. No behaviour change.
 - Comment fix in `_chal_check`: "a settled-bet day rewritten in the last 2 days".
 
 Tests: `tests/suite/t_autopilot_sbwin.py` (real fal_tick path, filter property test, kill switch, brake, freeze, undo).

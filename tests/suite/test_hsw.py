@@ -104,6 +104,7 @@ with sync_playwright() as pw:
 
             # a tap reaches the control's own handler exactly once, through its switch (handlers swapped for counters)
             pg.evaluate("""(()=>{let k=0;document.querySelectorAll('[onclick]').forEach(e=>{e.dataset.hk=++k;e.setAttribute('onclick','__hit(this,event)');});window.__hits.length=0;})()""")
+            if view == "live": pg.evaluate("window.scrollTo(0,140)"); frames(pg)   # the Today strip (about 100px) now sits above the card buttons, so scroll it past, as a thumb would
             keys = pg.evaluate("""(()=>{const out=[];for(const e of document.querySelectorAll('main [onclick],.tabbar [onclick]')){if(out.length>=6)break;const s=e.querySelector(':scope>.hsw');if(!s||e.matches('a')||e.querySelector('[onclick]'))continue;
               const r=e.getBoundingClientRect();if(r.width<8||r.height<8||r.top<60||r.bottom>innerHeight-90||r.left<0||r.right>innerWidth)continue;   /* a chip scrolled out of its sideways row can't be tapped */const t=document.elementFromPoint(r.left+r.width/2,r.top+r.height/2);if(t!==s)continue;out.push(e.dataset.hk);}return out;})()""")
             for k in keys:
