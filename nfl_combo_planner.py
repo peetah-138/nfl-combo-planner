@@ -2519,6 +2519,47 @@ def read_with_retry(step, fn, budget):
             attempt += 1
 
 
+# ---- Shared Kalshi account-read cooldown (rate limit). Every background caller (hub, web app, panel sizing, cap checks,
+# standing orders, Live) used to re-fire the whole four-request read the instant a 429 came back, which kept Kalshi
+# throttling us. Now a 429 that survives the in-line retries starts ONE shared cooldown (Retry-After honoured, otherwise
+# 5 s doubling to 60 s, with jitter); during it a background read fails at once WITHOUT sending anything, with the same
+# "Kalshi asked us to slow down" note, so every caller's existing fail-closed path runs exactly as for a failed read.
+# A guard read (max_age=0, the sell path) is never held back by it: it still tries. Nothing is guessed or reused.
+ACCT_COOL = {"until": 0.0, "fails": 0}
+ACCT_COOL_BASE = 5.0           # seconds of cooldown after the first 429
+ACCT_COOL_MAX = 60.0           # longest cooldown (also the longest Retry-After honoured)
+ACCT_COOL_JITTER = 0.25        # up to this share added, so loops that all failed together don't all return together
+ACCT_SLOW_NOTE = "Couldn't reach your Kalshi account just now (Kalshi asked us to slow down). Showing what's saved."
+_cool_rand = random.random     # tests replace this
+_ACCT_FLIGHT = threading.Lock()  # one background account read at a time; the rest wait and then use its answer
+
+
+def acct_cooldown_left(now=None):
+    """Seconds of cooldown left (0 when none)."""
+    now = time.time() if now is None else now
+    return max(0.0, ACCT_COOL["until"] - now)
+
+
+def acct_cooldown_start(err, now=None):
+    """A 429 survived the retries: start (or lengthen) the shared cooldown. Returns the seconds it will last."""
+    now = time.time() if now is None else now
+    ACCT_COOL["fails"] = min(ACCT_COOL["fails"] + 1, 8)
+    wait = min(ACCT_COOL_BASE * 2 ** (ACCT_COOL["fails"] - 1), ACCT_COOL_MAX)
+    try:
+        ra = float(getattr(getattr(err, "response", None), "headers", {}).get("Retry-After"))
+        if ra >= 0:
+            wait = max(wait, min(ra, ACCT_COOL_MAX))
+    except (TypeError, ValueError, AttributeError):
+        pass
+    wait = min(wait * (1 + ACCT_COOL_JITTER * _cool_rand()), ACCT_COOL_MAX * (1 + ACCT_COOL_JITTER))
+    ACCT_COOL["until"] = max(ACCT_COOL["until"], now + wait)
+    return wait
+
+
+def acct_cooldown_clear():
+    ACCT_COOL.update(until=0.0, fails=0)
+
+
 # ---- Learning health (read-only monitor). Says, in plain words, when something that is supposed to keep learning has gone
 # quiet: a tuner or recorder that has not written within its usual period, repeated failures reading the Kalshi account, or
 # no newly settled bets in days while bets exist. It only READS what the learners already save, writes its own tiny file
@@ -2766,14 +2807,25 @@ def fetch_account(max_age=60, every_league=False):
     if ACCT_CACHE["value"] and time.time() - ACCT_CACHE["at"] < max_age:
         value = ACCT_CACHE["value"]
     else:
-        ACCT_HUB_STALE["v"] = False
-        # (#450, #536) max_age=0 is a guard check: the hub skips its 3s floor. The flag is passed down this one call
-        # (never a module global), so a read another thread starts or ends in between cannot clear it.
-        value = _fetch_account(fresh=True) if max_age <= 0 else _fetch_account()
-        if value[0] is not None:
-            # a copy the hub held back from refreshing (#271) is used but never kept: the next call asks again
-            ACCT_CACHE.update(at=0 if ACCT_HUB_STALE["v"] else time.time(), value=value)
-            ACCT_HUB_STALE["v"] = False
+        # Background reads (max_age > 0) go one at a time: callers that arrive together wait for the one read and
+        # then use its answer from the cache instead of each sending their own four requests. A guard read
+        # (max_age <= 0) never waits and never uses the cache.
+        flight = max_age > 0 and _ACCT_FLIGHT.acquire(timeout=45)
+        try:
+            if flight and ACCT_CACHE["value"] and time.time() - ACCT_CACHE["at"] < max_age:
+                value = ACCT_CACHE["value"]
+            else:
+                ACCT_HUB_STALE["v"] = False
+                # (#450, #536) max_age=0 is a guard check: the hub skips its 3s floor. The flag is passed down this one call
+                # (never a module global), so a read another thread starts or ends in between cannot clear it.
+                value = _fetch_account(fresh=True) if max_age <= 0 else _fetch_account()
+                if value[0] is not None:
+                    # a copy the hub held back from refreshing (#271) is used but never kept: the next call asks again
+                    ACCT_CACHE.update(at=0 if ACCT_HUB_STALE["v"] else time.time(), value=value)
+                    ACCT_HUB_STALE["v"] = False
+        finally:
+            if flight:
+                _ACCT_FLIGHT.release()
     bets, balance, note = value
     if bets is None or every_league:
         return value
@@ -2790,6 +2842,9 @@ def _fetch_account(fresh=False):
     key_id = CFG.get("kalshi_key_id", "").strip()
     if not key_id or not os.path.exists(KEYFILE):
         return None, None, None
+    if not fresh and acct_cooldown_left() > 0:    # Kalshi just said slow down: send nothing, fail like a failed read
+        ACCT_FAIL["step"] = "cooldown"
+        return None, None, ACCT_SLOW_NOTE
     step = "key"
     try:
         with open(KEYFILE, encoding="utf-8") as f:
@@ -2808,6 +2863,7 @@ def _fetch_account(fresh=False):
         step = "balance"
         bal = read_with_retry(step, lambda: account_get(key, key_id, "/portfolio/balance"), budget)
         note_pots(bal)
+        acct_cooldown_clear()                     # every read answered: Kalshi is happy again
     except (ValueError, PermissionError) as err:
         ACCT_FAIL["step"] = step                  # (#757) diagnostic only: which read failed, for the log
         return None, None, str(err)
@@ -2819,6 +2875,8 @@ def _fetch_account(fresh=False):
     except (requests.RequestException, OSError) as err:
         ACCT_FAIL["step"] = step
         code = getattr(getattr(err, "response", None), "status_code", None)
+        if code == 429:
+            acct_cooldown_start(err)              # one shared cooldown for every caller (Retry-After honoured)
         why = "Kalshi asked us to slow down" if code == 429 else f"Kalshi said {code}" if code else type(err).__name__
         return None, None, f"Couldn't reach your Kalshi account just now ({why}). Showing what's saved."
 
@@ -18189,6 +18247,46 @@ def _maker_status(order_id):
     return (o.get("status") or "").lower(), filled
 
 
+MAKER_RETRY = {}               # league code -> {"at": when to look again, "n": tries so far} (a failed spend check)
+MAKER_RETRY_MAX = 5            # tries after a failed check; after that the normal 10-minute round is the only one
+MAKER_RETRY_MIN = 5.0          # seconds, never sooner than this after a failure
+
+
+def maker_retry_note(code, now=None):
+    """A standing-orders spend check failed: ask for one more look once the shared Kalshi cooldown is over (plus a
+    little jitter). Only schedules a look; the look re-runs the very same cap check, which still fails closed."""
+    now = time.time() if now is None else now
+    n = (MAKER_RETRY.get(code) or {}).get("n", 0)
+    if n >= MAKER_RETRY_MAX:
+        MAKER_RETRY[code] = {"at": float("inf"), "n": n}     # given up until a check works; the 10-minute round goes on
+        return
+    wait = max(acct_cooldown_left(now), MAKER_RETRY_MIN) * (1 + ACCT_COOL_JITTER * _cool_rand())
+    MAKER_RETRY[code] = {"at": now + wait, "n": n + 1}
+
+
+def maker_retry_due(now=None):
+    """League codes whose failed spend check is due for another look, and seconds until the next one is due
+    (None when nothing waits). Never raises."""
+    now = time.time() if now is None else now
+    try:
+        due = sorted(c for c, v in list(MAKER_RETRY.items()) if v["at"] <= now)
+        later = [v["at"] - now for v in list(MAKER_RETRY.values()) if now < v["at"] < float("inf")]
+        return due, (min(later) if later else None)
+    except Exception:
+        return [], None
+
+
+def maker_retry_pass(book_snap, alert=None, log=print):
+    """Re-run only the standing-orders step for the loaded league (what single_pass does first), after a failed spend
+    check. Same maker_pass, same cap check, same fail-closed answer: a check that fails again posts nothing."""
+    if not STORE["db"]:
+        return []
+    book = load_book_state(book_snap)
+    games, _, _ = week_games(fetch_markets())
+    attach_fair(games, book)
+    return maker_pass(games, book_snap, alert, log)
+
+
 def maker_pass(games, book_snap, alert=None, log=print):
     """Keep standing buy orders a few cents under fair for the league on screen: post, re-price when the
     fair chance moves, cancel near game time or on news, and record fills. Watch mode only simulates."""
@@ -18250,7 +18348,9 @@ def maker_pass(games, book_snap, alert=None, log=print):
     committed = sum(r["price"] * r["n"] for r in live)
     try:
         spent = week_spend() if (mode == "on" and can_trade()) else 0
+        MAKER_RETRY.pop(LEAGUE["code"], None)          # the check ran: nothing left to retry
     except Exception:                                  # unreadable spend: post nothing new this pass (never $0)
+        maker_retry_note(LEAGUE["code"], now)          # ...and look again once Kalshi's cooldown is over, not in 10 min
         if now - _CAP_LOGGED.get("maker", 0) > 600:    # said once, not every pass
             _CAP_LOGGED["maker"] = now
             log("standing orders: couldn't check your spending cap (Kalshi's account couldn't be read); "
