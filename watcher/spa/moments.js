@@ -15,11 +15,10 @@ function soldSheet(o){const back=+o.back||0,cost=+o.cost||0,unk=!(+o.back)&&!(+o
  if(up&&typeof Motion4!=='undefined'){setTimeout(()=>{celebrate(Motion4.burstCounts('sold')[0]);Motion4.sparks($('#sheet .okcard svg'),12);},520);}}   // M4: a profit celebrates; flat and loss do not (#140: no auto-close, so a real tap on the big button lands the tick)
 function bigWin(c){const pays=+c.pays||0,cost=+c.cost||0,reduce=matchMedia('(prefers-reduced-motion: reduce)').matches;
  document.querySelectorAll('.bigwin').forEach(e=>e.remove());const box=document.createElement('div');box.className='bigwin';
- box.innerHTML=`<i class="ring2"></i><i class="ring2 b"></i><div class="bw"><div class="ey">Big hit</div><div class="amt">${money(reduce?pays:0)}</div><div class="lb">${esc(momName(c))}</div>
+ box.innerHTML=`<i class="ring2"></i><i class="ring2 b"></i><div class="bw"><div class="ey">Big hit</div><div class="amt">${money(pays)}</div><div class="lb">${esc(momName(c))}</div>
   <div class="mx">+${money(pays-cost)}${cost?` · ${(pays/cost).toFixed(1)}× your money`:''}</div><br><button class="btn acc nice" type="button" aria-label="Nice, close">Nice</button></div>`;
  const close=()=>{box.classList.add('out');setTimeout(()=>box.remove(),380);};box.addEventListener('click',e=>{if(e.target.closest&&e.target.closest('.nice'))hap('success');close();});document.body.appendChild(box);
- hap('success');setTimeout(()=>hap('success'),650);if(!reduce&&typeof Motion4!=='undefined'){const bc=Motion4.burstCounts('big');celebrate(bc[0]);setTimeout(()=>celebrate(bc[1]),700);setTimeout(()=>Motion4.sparks(box.querySelector('.amt'),14),900);
-  const a=box.querySelector('.amt'),t0=performance.now();const step=t=>{const k=Math.min(1,(t-t0)/1400),e=1-Math.pow(1-k,4);a.textContent=money(pays*e);if(k<1)requestAnimationFrame(step);};requestAnimationFrame(step);}
+ hap('success');setTimeout(()=>hap('success'),650);if(!reduce&&typeof Motion4!=='undefined'){const bc=Motion4.burstCounts('big');celebrate(bc[0]);setTimeout(()=>celebrate(bc[1]),700);setTimeout(()=>Motion4.sparks(box.querySelector('.amt'),14),900);}
  }   // #140: stays until tapped (it used to close itself after 9 s, so the tap tick never landed)
 function isBig(c){const p=(+c.pays||0)-(+c.cost||0);return p>=50||(p>=15&&c.cost>0&&c.pays/c.cost>=5);}
 function winMoment(c){S.momSeen=S.momSeen||{};if(S.momSeen['w:'+c.t])return;S.momSeen['w:'+c.t]=1;
