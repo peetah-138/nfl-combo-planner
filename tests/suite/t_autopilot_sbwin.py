@@ -260,12 +260,21 @@ notes = []
 real_note = E.console_note
 E.console_note = lambda m, *a, **k: notes.append(m)
 E._FAL_IGNORED.clear()
+E._FAL_SBWIN_BAD.clear()
 E._fa_update(lambda s: s.update(sbwin=False, lessons={"vals": {KEY: 9}}))
 v1, e1 = E._fal_vals(E.fa_state())
 E._fal_vals(E.fa_state())
 E.console_note = real_note
 ok("kill switch off + a malformed saved sbwin value: ignored (no blocker) and logged exactly once",
    e1 is None and v1["sbwin"] == {} and len([m for m in notes if "sbwin" in m]) == 1)
+E._fa_update(lambda s: s.update(sbwin=False, lessons={"vals": {KEY: 10**400}}))
+try:
+    v2, e2 = E._fal_vals(E.fa_state())
+    raised = False
+except Exception:
+    raised = True
+ok("kill switch off + a saved integer too big for a float (10**400): no exception, ignored, plan not blocked",
+   not raised and e2 is None and v2["sbwin"] == {})
 E._fa_update(lambda s: s.update(sbwin=None))
 
 # 7. SB_WIN_MIN and the simulator never see sbwin (so exit_shadow keeps recording today's rule)

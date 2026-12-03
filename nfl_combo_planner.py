@@ -25902,6 +25902,7 @@ def _fal_split(key):
 
 
 _FAL_IGNORED = set()
+_FAL_SBWIN_BAD = set()                                       # its own small cap so these can't crowd out the unknown-key log lines
 
 
 def _fal_unknown_key(key):
@@ -25927,10 +25928,13 @@ def _fal_vals(st):
             if key.startswith("timing:") and not TIMING_LIVE:
                 continue                                     # (#145 step 8) switched off: a saved timing value is ignored, never a blocker
             if key.startswith("sbwin:") and not _sbwin_on(st):
-                bad_v = isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) \
-                    or not FAL["sbwin"]["lo"] - 1e-9 <= v <= FAL["sbwin"]["hi"] + 1e-9 or int(v) != v
-                if bad_v and ("sbwin-bad:" + key) not in _FAL_IGNORED and len(_FAL_IGNORED) < 200:
-                    _FAL_IGNORED.add("sbwin-bad:" + key)     # log only, once per key: the kill switch is off, so it is ignored, not a blocker
+                try:
+                    bad_v = isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) \
+                        or not FAL["sbwin"]["lo"] - 1e-9 <= v <= FAL["sbwin"]["hi"] + 1e-9 or int(v) != v
+                except Exception:                            # e.g. an int too big for a float: counts as bad, never raises
+                    bad_v = True
+                if bad_v and key not in _FAL_SBWIN_BAD and len(_FAL_SBWIN_BAD) < 50:
+                    _FAL_SBWIN_BAD.add(key)                  # log only, once per key: the kill switch is off, so it is ignored, not a blocker
                     console_note(f"autopilot: sbwin is switched off, so the unreadable saved value for {key} is ignored")
                 continue                                     # (sbwin) kill switch off: a saved value is ignored (nothing is filtered), never a blocker
             if _fal_unknown_key(key):
