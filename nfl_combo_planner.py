@@ -6630,7 +6630,7 @@ def auto_sell_now(plan):
                         if time.time() - told.get(t, 0) >= 300:        # one note per combo per 5 minutes
                             told[t] = time.time()
                             log_decision({"combo": h.get("label", t), "ticker": t, "why": why, "kind": "combo", "result": "skipped",
-                                          "note": f"REAL OFFER not asked: {gate_why}; the estimate (${o.get('offer') or 0:.2f}) never sells on its own",
+                                          "note": f"REAL OFFER not asked: {gate_why}; the estimate never sells on its own",
                                           "est": round(o.get("offer") or 0, 2), "bar": round(thr, 2)})
                         continue
                     real_ask_note(t)
@@ -6641,8 +6641,8 @@ def auto_sell_now(plan):
                     clears = bool(got) and got >= slip * thr
                     real_ask_result(t, clears, exempt=ask_exempt)
                     log_decision({"combo": h.get("label", t), "ticker": t, "why": why, "kind": "combo", "result": "asked",
-                                  "note": f"REAL OFFER asked ({'estimate reached the bar' if from_est else 'partial'}): got "
-                                          f"{('$%.2f' % got) if got else 'no offer'}, bar ${slip * thr:.2f}, "
+                                  "note": f"REAL OFFER asked ({'estimate reached the bar' if from_est else 'partial'}): {'an offer' if got else 'no offer'} "
+                                          f"(amounts not logged), "
                                           f"{'will try to sell' if clears else 'not sold'}",
                                   "offer": round(got or 0, 2), "bar": round(slip * thr, 2), "estimate_driven": from_est})
                 if not o.get("offer") or o["offer"] / max(o.get("frac", 1.0), 0.01) < slip * thr:
@@ -7560,8 +7560,8 @@ def mom_record(kind, t, live, q, pays, cost, o_est, o_net, real_flag, quote_age,
                 MOM["told"][t] = now
         if (protect or cut) and not was_ep:                    # once per episode, not every pass
             rule = "protect" if protect else "cut"
-            console_note(f"MOMENTUM would sell {t} rule={rule} z={z:.1f} q {q_peak:.0%}->{q:.0%} offer net ${o_net:.2f} "
-                         f"vs cost ${cost:.2f} (today: {d.get('reason') or 'hold'}{', ' + short if short else ''})")
+            console_note(f"MOMENTUM would sell {t} rule={rule} z={z:.1f} q {q_peak:.0%}->{q:.0%} offer net vs cost "
+                         f"{'above' if o_net >= cost else 'below'} (amounts not logged) (today: {d.get('reason') or 'hold'}{', ' + short if short else ''})")
         if say_no:                                             # every 10 min per position
             console_note(f"NO SELL {t}: blocked by {long_}")
         if not write:
@@ -12247,8 +12247,8 @@ def _accept_with_retries(ticker, o, h, label, frac, agreed, floor=None):
                 haptic("success")             # a haptic needs a tap behind it (auto cash-out has none)
             if auto and attempt and o["offer"] < agreed - 0.005:   # #395: a retry sold under the first agreed offer
                 info["below_agreed"] = round(agreed - o["offer"], 2)   # (it only had to clear the smart-sell line)
-                console_note(f"auto cash-out: {ticker} sold on retry {attempt} for {money(o['offer'])}, "
-                             f"{money(info['below_agreed'])} under the first agreed {money(agreed)}")
+                console_note(f"auto cash-out: {ticker} sold on retry {attempt} below the first agreed price "
+                             "(amounts not logged)")
             extra = f" (after {attempt} retr{'y' if attempt == 1 else 'ies'})" if attempt else ""
             if fx is not None and fx.get("mode") == "flex" and not fx.get("old"):     # taken only because waiting looked worse
                 extra += f" (under the {money(agreed)} first offer: {fx.get('why')})"
@@ -16139,7 +16139,7 @@ def main():
     CTX.update({"games": games, "all_games": all_games, "days": days, "sunday": sunday,
                 "locks": locks, "skipped": skipped, "news": news, "notes": notes, "combos": combos,
                 "build_id": build_id, "stake": CFG["stake"], "offers": {}, "autoq": True})
-    console_note(f"Built {len(combos)} combos (${len(combos) * CFG['stake']}). Opening results...")
+    console_note(f"Built {len(combos)} combos. Opening results...")
     show_build()
 
 
@@ -26317,8 +26317,8 @@ def fa_timing_skip(st, items, ids, own, now, log=print, day=None):
         except Exception as e:                            # can't write it down: buy nothing this pass rather than risk a later buy
             log("full auto buy timing: nothing approved this pass:", type(e).__name__, e)
             return []
-        log(f"full auto skipped a ${stake:.2f} buy {FAL_TIMING_WINDOWS[b]}: autopilot stopped buying in that window "
-            "because those buys lost money after fees (its log has the dollars). It stays skipped for the rest of the day.")
+        log(f"full auto skipped a buy {FAL_TIMING_WINDOWS[b]}: autopilot stopped buying in that window "
+            "because those buys lost money after fees (amounts not logged). It stays skipped for the rest of the day.")
     if len(keep) < len(ids):                              # (#793) the skip-share alert: log it when the filter is turning away too much
         _timing_share_alert(now, log)
     return keep
@@ -26451,18 +26451,21 @@ def fa_clv_veto(st, items, ids, own, now, log=print, day=None):
     CLV_RUN["used"] = set()
     try:
         skip = clv_veto_windows(st, now)
+        day = day or _panel_day(now)
+        if CLV_RUN.get("day") != day:
+            CLV_RUN.update(day=day, noted=set())              # the autopilot-log lines are once per window per panel day
         if skip:                                          # combined cap with the timing skip: one pre-game window always stays open
             order = [b for b in (CLV_RUN.get("ord") or []) if b in skip] + sorted(b for b in skip if b not in (CLV_RUN.get("ord") or []))
             kept = set(learner_window_cap(timing_skip_windows(st), order))
             if kept != set(skip):
-                log("full auto CLV veto: not vetoing", ", ".join(FAL_TIMING_WINDOWS.get(b, b) for b in sorted(set(skip) - kept)),
-                    "so at least one buying window stays open.")
+                left = sorted(b for b in set(skip) - kept if "open:" + b not in CLV_RUN["noted"])   # once per window per panel day
+                if left:
+                    CLV_RUN["noted"].update("open:" + b for b in left)
+                    log("full auto CLV veto: not vetoing", ", ".join(FAL_TIMING_WINDOWS.get(b, b) for b in left),
+                        "so at least one buying window stays open.")
             skip = kept
         if not skip:
             return ids
-        day = day or _panel_day(now)
-        if CLV_RUN.get("day") != day:
-            CLV_RUN.update(day=day, noted=set())              # the autopilot-log line is once per window per panel day
         byid = {c["id"]: c for c in items}
         keep, dropped, rows = [], [], []
         for i in ids:
@@ -36180,10 +36183,6 @@ def exposure_paper_summary():
         return {}
 
 
-def _expo_money(x):
-    return "-$%.0f" % abs(x) if x < 0 else "$%.0f" % x
-
-
 def exposure_paper_line(info, summary):
     """The plain-English line for the log. `info` is what the pass found (exposure_paper_pass's result)."""
     bank = info.get("bank") or 0
@@ -36197,9 +36196,9 @@ def exposure_paper_line(info, summary):
         bits.append("%d game%s with 2+ bets stacked" % (info["stacked"], "" if info["stacked"] == 1 else "s"))
     top = info.get("top_game")
     if top:
-        bits.append("biggest game %s %s%s" % (top[0], _expo_money(top[1]), " (%.0f%% of the bankroll)" % (100 * top[1] / bank) if bank else ""))
+        bits.append("biggest game %s%s" % (top[0], " (%.0f%% of the bankroll, amount not logged)" % (100 * top[1] / bank) if bank else " (amount not logged)"))
     if info.get("day_cost") and bank:
-        bits.append("today %s (%.0f%%)" % (_expo_money(info["day_cost"]), 100 * info["day_cost"] / bank))
+        bits.append("today %.0f%% of the bankroll (amount not logged)" % (100 * info["day_cost"] / bank))
     line = "exposure (paper only, nothing is blocked): " + "; ".join(bits) + "."
     if summary and summary.get("n"):
         b, a = summary["blocked"], summary["all"]
@@ -36210,8 +36209,8 @@ def exposure_paper_line(info, summary):
             if b["net"] is None:
                 line += ", too few settled yet (under %d) to show what they made." % EXPO["dollar_n"]
             else:
-                line += ", and the %d that settled made %s on %s staked (%.0f%%)" % (
-                    b["settled"], _expo_money(b["net"]), _expo_money(b["staked"]), 100 * (b["roi"] or 0))
+                line += ", and the %d that settled %s (%.0f%% on what was staked, amounts not logged)" % (
+                    b["settled"], "made money" if b["net"] > 0 else "lost money" if b["net"] < 0 else "broke even", 100 * (b["roi"] or 0))
                 if a["roi"] is not None:
                     line += " against %.0f%% for all bets" % (100 * a["roi"])
                 line += (", a small sample." if b["settled"] < 50 else ".")

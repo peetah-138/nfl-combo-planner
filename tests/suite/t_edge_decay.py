@@ -427,6 +427,17 @@ E._fa_update(lambda s: s.setdefault("lessons", {}).setdefault("holds", {}).updat
 E._fa_update(lambda s: E._fal_apply(s, plan, NOW))
 ok("setting held between plan and apply: the bar's decay step is not written", cur() == 0.0 and not steps(KEY), (cur(), steps()))
 
+plan, acts = plan_decay()
+E._fa_update(lambda s: s.setdefault("lessons", {}).setdefault("frozen", {}).update({KEY: True}))
+E._fa_update(lambda s: E._fal_apply(s, plan, NOW))
+ok("setting frozen between plan and apply: the bar's decay step is not written", cur() == 0.0 and not steps(KEY), (cur(), steps()))
+E._fa_update(lambda s: s["lessons"]["frozen"].pop(KEY, None))
+plan, acts = plan_decay()
+E._fa_update(lambda s: s.setdefault("lessons", {}).setdefault("holds", {}).update({KEY: float("inf")}))
+E._fa_update(lambda s: E._fal_apply(s, plan, NOW))
+ok("a never-expiring hold also keeps the decay step out", cur() == 0.0 and not steps(KEY), (cur(), steps()))
+E._fa_update(lambda s: s["lessons"]["holds"].pop(KEY, None))
+
 
 # 22. (review nit 2) undoing a revert never shortens the 28-day hold the revert set
 def seed_reverted(hold):
