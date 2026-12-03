@@ -96,9 +96,9 @@ ok("an invariant is its live value", E.knob("cap_read_age", "nba", st, now) == E
 
 # ---- 4. Pete's caps apart from the system's raise (#260)
 E.CFG["hedge_cap"] = 100
-st2 = {"groups": {}, "brake": {}, "settings": {"hedge_cap": {"pete": 100, "system": 140}, "auto_cap": {"system": 9}}}
+st2 = {"groups": {}, "brake": {}, "settings": {"hedge_cap": {"pete": 100, "system": 140, "base": 100}, "auto_cap": {"system": 9}}}
 ok("a system raise counts, up to the $150 ceiling", E.knob_cap("hedge_cap", st=st2, now=now) == 140
-   and E.knob_cap("hedge_cap", st={**st2, "settings": {"hedge_cap": {"system": 400}}}, now=now) == 150)
+   and E.knob_cap("hedge_cap", st={**st2, "settings": {"hedge_cap": {"system": 400, "base": 100}}}, now=now) == 150)
 ok("Pete's own value above the ceiling is never clamped", E.knob_cap("hedge_cap", pete=500, st=st2, now=now) == 500)
 ok("a brake anywhere gives Pete's own value back", E.knob_cap("hedge_cap", st={**st2, "brake": {"nba": {"until": now + 60}}}, now=now) == 100)
 ok("auto_cap: Unlimited stays unlimited; a raise has no ceiling", E.knob_cap("auto_cap", pete=None, st=st2, now=now) is None
