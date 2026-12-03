@@ -308,7 +308,26 @@ def load_engine():
     sys.argv = [ENGINE]
     spec.loader.exec_module(E)
     E.DEPRECATION_HOOK = deprecation_alert         # Kalshi retiring something: one push a day per notice
+    share_account_cooldown(E)
     return E
+
+
+_COOL_SHARED = {}
+
+
+def share_account_cooldown(E):
+    """The watcher holds two engine copies (E for the live loop, H for the shadow/standing orders), both reading
+    Kalshi's account from this one machine. They must share ONE rate-limit cooldown and ONE read lock, or a 429
+    seen by one would not slow the other. The first copy's state is adopted by every later one (the same dict and
+    lock objects; the engine only ever updates them in place). The web app is another process; its reads go
+    through the hub into E, so they share it too."""
+    try:
+        if not _COOL_SHARED:
+            _COOL_SHARED.update(cool=E.ACCT_COOL, flight=E._ACCT_FLIGHT)
+        else:
+            E.ACCT_COOL, E._ACCT_FLIGHT = _COOL_SHARED["cool"], _COOL_SHARED["flight"]
+    except AttributeError:
+        pass                                       # an older engine without the cooldown: nothing to share
 
 
 DEP = {"conf": None}                               # set by main(); the web app's copy only logs
