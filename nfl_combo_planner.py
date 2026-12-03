@@ -2575,6 +2575,44 @@ def acct_cooldown_clear():
     ACCT_COOL.update(until=0.0, fails=0)
 
 
+def acct_cooldown_good():
+    """(r160 nit) A full account read answered: the cooldown ends, but the back-off escalation only DECAYS by one step
+    (a single good read, e.g. an urgent one, used to reset it to the 5 s start so the cooldown could bounce on and off).
+    Three good reads in a row walk it back down; a 429 in between climbs it again."""
+    ACCT_COOL.update(until=0.0, fails=max(0, ACCT_COOL["fails"] - 1))
+
+
+ACCT_LIVE_BYPASS = {"at": 0.0}  # monotonic time of the last cooldown-bypassing live-loop read (see live_read_urgent)
+
+
+def live_read_urgent():
+    """True when the live loop's account read must go out: it feeds a sale (`sell_read_urgent`), or a rate-limit
+    cooldown is on and the loop would otherwise get an empty answer and drop won/lost alerts (r160 nit). That second
+    case is throttled to one bypassing read per ACCT_COOL_BASE seconds so the live loop cannot hammer a throttling
+    Kalshi; with no cooldown the read is an ordinary background one. Reads only; moves no money."""
+    if sell_read_urgent():
+        return True
+    if acct_cooldown_left() <= 0:
+        return False
+    now = time.monotonic()
+    if now - ACCT_LIVE_BYPASS["at"] < ACCT_COOL_BASE:
+        return False
+    ACCT_LIVE_BYPASS["at"] = now
+    return True
+
+
+def acct_moved(at, fresh=False, urgent=False, now=None):
+    """The hub's "money moved since the cached read" test (#242), with a guard (r160 nit): a failed read does not
+    refresh ACCT_CACHE["at"], so during a 429 cooldown every web-app poll looked "moved" and became a max_age=0 read
+    that ignores the cooldown (4 requests each). A plain (non-fresh, non-urgent) poll during an active cooldown is now
+    NOT moved; buy-safety reads (fresh) and sell reads (urgent) always are, so they are never starved."""
+    if fresh:
+        return True
+    if not urgent and acct_cooldown_left(now) > 0:
+        return False
+    return money_seen() > at
+
+
 # ---- Learning health (read-only monitor). Says, in plain words, when something that is supposed to keep learning has gone
 # quiet: a tuner or recorder that has not written within its usual period, repeated failures reading the Kalshi account, or
 # no newly settled bets in days while bets exist. It only READS what the learners already save, writes its own tiny file
@@ -2834,7 +2872,10 @@ def sell_read_urgent():
         return False
 
 
-def fetch_account(max_age=60, every_league=False, urgent=False):
+HUB_FLIGHT_WAIT = 20.0         # the hub's wait for the shared-read lock: under the web app's 30 s hub_call timeout
+
+
+def fetch_account(max_age=60, every_league=False, urgent=False, flight_wait=45):
     """Your combo bets from Kalshi (cached for a minute), for the league on screen unless
     every_league. Returns (bets, balance, note). urgent (or max_age <= 0) is the sell path: it ignores the
     shared cooldown and the shared-read lock (a 429 on it still starts the cooldown for everyone else)."""
@@ -2846,7 +2887,7 @@ def fetch_account(max_age=60, every_league=False, urgent=False):
         # then use its answer from the cache instead of each sending their own four requests. A guard read
         # (max_age <= 0) never waits and never uses the cache.
         urgent = urgent or max_age <= 0
-        flight = not urgent and _ACCT_FLIGHT.acquire(timeout=45)
+        flight = not urgent and _ACCT_FLIGHT.acquire(timeout=flight_wait)
         try:
             if flight and ACCT_CACHE["value"] and time.time() - ACCT_CACHE["at"] < max_age:
                 value = ACCT_CACHE["value"]
@@ -2871,7 +2912,8 @@ def fetch_account(max_age=60, every_league=False, urgent=False):
 def _fetch_account(fresh=False, urgent=False):
     ACCT_FAIL["step"] = None                      # (#757) a failure that never reaches the local reads has no step
     if hub_up():
-        got = hub_call("account", timeout=30, **({"fresh": True} if fresh else {}))
+        got = hub_call("account", timeout=30, **({"fresh": True} if fresh else {}),
+                       **({"urgent": True} if urgent and not fresh else {}))
         if got and isinstance(got.get("value"), list):
             ACCT_HUB_STALE["v"] = bool(got.get("held_back"))
             return tuple(got["value"])
@@ -2899,7 +2941,7 @@ def _fetch_account(fresh=False, urgent=False):
         step = "balance"
         bal = read_with_retry(step, lambda: account_get(key, key_id, "/portfolio/balance"), budget)
         note_pots(bal)
-        acct_cooldown_clear()                     # every read answered: Kalshi is happy again
+        acct_cooldown_good()                      # every read answered: the cooldown ends, the escalation only decays a step
     except (ValueError, PermissionError) as err:
         ACCT_FAIL["step"] = step                  # (#757) diagnostic only: which read failed, for the log
         return None, None, str(err)
@@ -11081,7 +11123,7 @@ def autosell_pass():
         return []
     if trading_paused():                   # (#421) Pause stops every automatic sale; an unreadable Pause counts as paused
         return []
-    acct, _, _ = fetch_account(every_league=True)
+    acct, _, _ = fetch_account(every_league=True, **({"urgent": True} if sell_read_urgent() else {}))   # (r160) a take-profit read is not skipped by a cooldown
     resting = resting_sells()
     done = []
     for a in acct or []:
@@ -12497,7 +12539,7 @@ def mine_page(live=False):
     e = html.escape
     if not live:
         loading("Reading your Kalshi account…")
-    acct, balance, note = fetch_account(every_league=True, **({"urgent": True} if live and sell_read_urgent() else {}))   # Live shows every sport
+    acct, balance, note = fetch_account(every_league=True, **({"urgent": True} if live and live_read_urgent() else {}))   # Live shows every sport; (r160) urgent in a cooldown too, so won/lost alerts are not dropped
     head = ("<!doctype html><html><head><meta charset='utf-8'>"
             "<meta name='viewport' content='width=device-width,initial-scale=1'>"
             f"<title>My Kalshi combos</title><style>{CSS}</style></head><body>")
