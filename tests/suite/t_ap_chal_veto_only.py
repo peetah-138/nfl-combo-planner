@@ -124,18 +124,26 @@ reset(chal_confirm=False)
 tick()
 ok("(iii) veto removed, both ways gated: no step (as the old code)", cur() == 14 and "step" not in kinds() and "veto" not in kinds())
 
+def seed_live(rec, key, variant, val, base, nets, at=NOW, rec_days=14):
+    """A live recorder: `nets` are the days the step changed a bet, the rest of the rec_days days were recorded with no changed bet."""
+    seed(rec, key, variant, val, base, nets, at=at, fresh=True)
+    for i in range(rec_days - len(nets)):
+        d = E._panel_day(at - (len(nets) + 1 + i) * DAY)
+        E.store_x("insert or replace into ap_chal values(?,?,?,?,?,?,?,?,?,?,?)", (d, rec, key, variant, val, base, 6, 0, 0.0, 0.0, at))
+
+
 # --- thin-only veto: relaxes after 4 weeks of it, never a real disagreement ---
 GATE["open"] = lambda cur_, new: new < cur_
 WK = 7 * DAY
 reset()
 for k in range(4):                                             # weeks 0..3 of a thin record (3 days) while the gate keeps passing
     t = NOW + k * WK
-    seed("open", "open_slots", "tighter", 13, 14, [2.0] * 3, at=t, fresh=True)
+    seed_live("open", "open_slots", "tighter", 13, 14, [2.0] * 3, at=t)
     tick(t)
     ok(f"thin for {k} week(s) in a row: still vetoed", cur() == 14 and "step" not in kinds())
 ok("the log says how long it has been held back", any(("held back 3 week" in e.get("text", "") or "held back 2 week" in e.get("text", "")) for e in L().get("log") or []))
 t = NOW + 4 * WK + 60                                          # (a minute past the 4-week mark: `first` is stored rounded to the second)
-seed("open", "open_slots", "tighter", 13, 14, [2.0] * 3, at=t, fresh=True)
+seed_live("open", "open_slots", "tighter", 13, 14, [2.0] * 3, at=t)
 tick(t)
 ok("thin for 4 weeks running: the gated step goes through", cur() == 13 and "step" in kinds())
 ok("...and is logged plainly (via gate+thin, 'too thin')", any((e.get("ev") or {}).get("via") == "gate+thin" and "too thin" in e.get("text", "") for e in L().get("log") or []))
@@ -143,7 +151,7 @@ ok("...and is logged plainly (via gate+thin, 'too thin')", any((e.get("ev") or {
 reset()                                                        # a thin record that is also LOSING is never relaxed
 for k in range(6):
     t = NOW + k * WK
-    seed("open", "open_slots", "tighter", 13, 14, [-2.0] * 3, at=t, fresh=True)
+    seed_live("open", "open_slots", "tighter", 13, 14, [-2.0] * 3, at=t)
     tick(t)
 ok("thin but losing paper days: never relaxed", cur() == 14 and "step" not in kinds())
 
@@ -157,16 +165,57 @@ ok("a real 'paper disagrees' veto is never relaxed (6 weeks)", cur() == 14 and "
 reset()                                                        # a disagreement in the middle restarts the thin count
 for k, nets in enumerate(([2.0] * 3, [2.0] * 3, [-1.0] * 10, [2.0] * 3, [2.0] * 3)):
     t = NOW + k * WK
-    seed("open", "open_slots", "tighter", 13, 14, nets, at=t, fresh=True)
+    seed_live("open", "open_slots", "tighter", 13, 14, nets, at=t)
     tick(t)
 ok("a disagreement in the middle restarts the count: no relax", cur() == 14 and "step" not in kinds())
 
 reset()                                                        # weeks apart (a gap over 9 days) are not 'in a row'
 for k in range(5):
     t = NOW + k * 3 * WK
-    seed("open", "open_slots", "tighter", 13, 14, [2.0] * 3, at=t, fresh=True)
+    seed_live("open", "open_slots", "tighter", 13, 14, [2.0] * 3, at=t)
     tick(t)
 ok("vetoes three weeks apart are not a run: no relax", cur() == 14 and "step" not in kinds())
+
+# --- round 3: the relax needs a LIVE challenger (recorded rows on 14+ distinct days) and the count is per direction ---
+def thin_weeks(variant, weeks, gate, rec_days=14, nets=None, start=0):
+    for k in range(start, weeks):
+        t = NOW + k * WK + (60 if k == weeks - 1 else 0)
+        nt = nets if nets is not None else [2.0] * 3
+        if rec_days is None:
+            E.store_x("delete from ap_chal", ())               # a dead recorder: nothing recorded at all
+        else:
+            seed_live("open", "open_slots", variant, 13 if variant == "tighter" else 15, 14, nt, at=t, rec_days=rec_days)
+        tick(t)
+    return NOW + (weeks - 1) * WK + 60
+
+
+reset()                                                        # (i) dead recorder: empty ap_chal for 5 weeks -> never relaxed
+thin_weeks("tighter", 5, None, rec_days=None)
+ok("(i) dead recorder (empty ap_chal) for 5 weeks: still vetoed", cur() == 14 and "step" not in kinds())
+ok("(i) ...and the veto stays on the books", "veto" in kinds())
+reset()                                                        # (i-b) a probe at the check itself
+E._fa_update(lambda s: s.setdefault("lessons", {}).update(chalthin={"open_slots:tighter": {"first": round(NOW - 5 * WK), "last": round(NOW)}}))
+E.store_x("delete from ap_chal", ())
+okc, ev = E._chal_check("open", "open_slots", "tighter", 14, 13, {}, NOW, {}, [], E.fa_state().get("lessons"))
+ok("(i) _chal_check with an empty table and a 5-week thin run: not relaxed", not okc)
+reset()                                                        # (ii) fewer than 14 recorded days
+thin_weeks("tighter", 5, None, rec_days=13)
+ok("(ii) challenger recorded on only 13 days, 5 weeks thin: still vetoed", cur() == 14 and "step" not in kinds())
+reset()                                                        # (iii) per direction
+GATE["open"] = lambda cur_, new: new < cur_
+thin_weeks("tighter", 4, None)
+ok("(iii) tighter step held 3 weeks thin: still vetoed", cur() == 14 and "step" not in kinds())
+GATE["open"] = lambda cur_, new: new > cur_                    # now only the LOOSER step is gated, thin
+t = NOW + 4 * WK + 60
+seed_live("open", "open_slots", "looser", 15, 14, [2.0] * 3, at=t)
+tick(t)
+ok("(iii) a newly gated looser step after 4 weeks of thin TIGHTER: still vetoed (own counter starts)", cur() == 14 and "step" not in kinds())
+ok("(iii) the tighter counter was dropped when the looser run began", "open_slots:tighter" not in (L().get("chalthin") or {}))
+GATE["open"] = lambda cur_, new: new < cur_
+reset()                                                        # (iv) a live challenger, 4 thin weeks: goes through
+thin_weeks("tighter", 5, None)
+ok("(iv) live challenger (14 recorded days), thin for 4 weeks: the gated step goes through", cur() == 13 and "step" in kinds())
+ok("(iv) ...logged as gate+thin with the reworded text", any((e.get("ev") or {}).get("via") == "gate+thin" and "together they did not lose" in e.get("text", "") for e in L().get("log") or []))
 
 # --- share: paper rows match on (key, variant, base) although each day's val drifts ---
 E.store_x("delete from ap_chal", ())

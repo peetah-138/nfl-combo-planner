@@ -26916,10 +26916,16 @@ def _fal_plan(st, now):
     return {"actions": actions, "status": status, "nochange": nochange, "clv": clv_state, "vetoes": vetoes}
 
 
-def _chal_held_weeks(L, key, now):
-    """Whole weeks this key's step has been vetoed as 'thin' (and only that) in a row. 0 when unknown. Never raises."""
+def _chal_tkey(key, dirn):
+    """The thin-veto counter is per setting AND direction: a thin veto of the other direction is a different run."""
+    return f"{key}:{'tighter' if dirn == 'tighter' else 'looser'}"
+
+
+def _chal_held_weeks(L, key, now, dirn):
+    """Elapsed whole weeks since this key's step in this direction was first vetoed as 'thin' (and only that) in a row; a silence of
+    more than CHAL['gap'] restarts it. It is elapsed time, not a count of gate passes. 0 when unknown. Never raises."""
     try:
-        t = (L or {}).get("chalthin", {}).get(key)
+        t = (L or {}).get("chalthin", {}).get(_chal_tkey(key, dirn))
         if not isinstance(t, dict) or now - float(t.get("last") or 0) > CHAL["gap"]:
             return 0
         return max(0, int((now - float(t["first"])) // FAL["week"]))
@@ -26940,8 +26946,9 @@ def _chal_check(rec, key, dirn, frm, to, ev, now, st, vetoes, L=None):
         ok, info = ap_chal_confirm(rec, key, dirn, frm, to, now, st)
         if ok:
             return True, (ev if info.get("off") else dict(ev, via="gate+chal", chal=info))
-        wk = _chal_held_weeks(L, key, now)
-        if info.get("why") == "thin" and info.get("net", 0.0) >= 0 and wk >= CHAL["relax_weeks"]:
+        wk = _chal_held_weeks(L, key, now, dirn)
+        if (info.get("why") == "thin" and info.get("net", 0.0) >= 0 and wk >= CHAL["relax_weeks"]
+                and info.get("days", 0) >= 1 and info.get("rec_days", 0) >= CHAL["rec_days"]):   # the challenger must be alive: recorded on enough days, else fail closed
             return True, dict(ev, via="gate+thin", chal=info, held_weeks=wk)
         vetoes.append({"rec": rec, "key": key, "dir": dirn, "from": frm, "to": to, "info": info})
         return False, ev
@@ -26985,20 +26992,22 @@ def _fal_apply(s, plan, now):
         L["chalthin"] = {}
     for v in plan.get("vetoes") or []:                       # the run of weeks a step has been held back ONLY for thin paper data
         try:
-            t = L["chalthin"].get(v["key"])
+            tk = _chal_tkey(v["key"], v["dir"])
+            L["chalthin"].pop(_chal_tkey(v["key"], "looser" if v["dir"] == "tighter" else "tighter"), None)   # a new direction starts its own count
+            t = L["chalthin"].get(tk)
             if (v.get("info") or {}).get("why") == "thin":
                 if not isinstance(t, dict) or now - float(t.get("last") or 0) > CHAL["gap"]:
-                    t = L["chalthin"][v["key"]] = {"first": round(now)}
+                    t = L["chalthin"][tk] = {"first": round(now)}
                 t["last"] = round(now)
             else:
-                L["chalthin"].pop(v["key"], None)            # a real disagreement (or an error) restarts the count: never relaxed
+                L["chalthin"].pop(tk, None)                  # a real disagreement (or an error) restarts the count: never relaxed
         except Exception as err:
             console_note("autopilot veto count: " + type(err).__name__)
     for v in plan.get("vetoes") or []:                       # a step the paper check did not back: say so, at most once a day each
         try:
             vk = f"chal:{v['key']}:{v['dir']}"
             if v["rec"] in AP_REG and now - float(L["nochg"].get(vk) or 0) >= 86400:
-                wk = _chal_held_weeks(L, v["key"], now)
+                wk = _chal_held_weeks(L, v["key"], now, v["dir"])
                 say("veto", v["key"], f"Autopilot: {_fal_change(v['key'], v['dir'], v['to'])} was held back: "
                     f"the evidence said yes, but {_chal_veto_words(v.get('info'))}"
                     + (f" (held back {wk} week{'s' if wk != 1 else ''} now)" if wk and (v.get('info') or {}).get('why') == 'thin' else "")
@@ -27090,14 +27099,15 @@ def _fal_apply(s, plan, now):
             cf = ev.get("chal") if ev.get("via") in ("gate+chal", "gate+thin") and isinstance(ev.get("chal"), dict) else None
             if cf and ev.get("via") == "gate+thin":
                 why += (f" The paper check had been too thin to judge this for {ev.get('held_weeks')} weeks running (only {cf['days']} days where it "
-                        f"decided any bet differently, and none of them against it), so the evidence alone decided it.")
+                        f"decided any bet differently, and together they did not lose), so the evidence alone decided it.")
             elif cf:
                 why += (f" The paper check agreed: over {cf['days']} days it decided {cf['diff_n']} bets differently and, "
                         f"counting only those bets, came out ${cf['net']:.2f} ahead after fees (the newest days agreed too).")
             say("step", key, f"{_fal_change(key, a['dir'], a['to'])}: {why}", ev={"band": ev["band"], "gain": ev["gain"], "hold_n": ev["hold_n"],
                                                           "hold": ev["hold"], "lb": a["lb"], "from": a["from"], "to": a["to"],
                                                           "borrow": bool(a.get("borrow")), **({"via": ev["via"], "chal": cf} if cf else {})})
-            L["chalthin"].pop(key, None)
+            for _d in ("tighter", "looser"):
+                L["chalthin"].pop(_chal_tkey(key, _d), None)
             _fal_set(L, rec, key, a["to"])
             if not a.get("borrow") or rec != "bar" or (L["src"].get(key) or "borrow") != "borrow":
                 L["src"][key] = "own"                        # earned from its own data (or tightened past a borrowed one)
@@ -27210,7 +27220,7 @@ def fal_tick(st, now, log=print):
 # one, and it fails closed. No buy path reads the table (t_ap_chal scans the engine for that).
 APC = {"every": 6 * 3600, "keep_days": 60, "settle_days": 3, "max_rows": 20000, "show_n": 5, "show_days": 30}
 APC_RUN = {"at": 0.0}
-CHAL = {"min_days": 7, "min_share": 0.5, "new_share": 0.3, "window": 30 * 86400, "relax_weeks": 4, "gap": 9 * 86400}   # (veto-only confirm) days it must have differed, share of those days up, newest slice, look-back; relax_weeks of thin-only vetoes lets a gated step through, gap = longest silence that still counts as "in a row"
+CHAL = {"min_days": 7, "min_share": 0.5, "new_share": 0.3, "window": 30 * 86400, "relax_weeks": 4, "gap": 9 * 86400, "rec_days": 14}   # (veto-only confirm) days it must have differed, share of those days up, newest slice, look-back; relax_weeks of thin-only vetoes lets a gated step through (only if the challenger recorded on rec_days distinct days in the window: a dead recorder never relaxes), gap = longest silence that still counts as "in a row"
 APC_SQL = "insert or %s into ap_chal values(?,?,?,?,?,?,?,?,?,?,?)"
 
 
@@ -27352,7 +27362,7 @@ def ap_chal_confirm(rec, key, dirn, frm, to, now, st=None):
         days = [(r["day"], int(r["diff_n"] or 0), float(r["net"] or 0.0)) for r in rows if int(r["diff_n"] or 0) > 0]
         if any(not math.isfinite(d[2]) for d in days):
             return False, {"why": "unreadable"}
-        info = {"days": len(days), "diff_n": sum(d[1] for d in days), "net": round(sum(d[2] for d in days), 2)}
+        info = {"rec_days": len({r["day"] for r in rows}), "days": len(days), "diff_n": sum(d[1] for d in days), "net": round(sum(d[2] for d in days), 2)}
         if len(days) < CHAL["min_days"]:
             return False, dict(info, why="thin")
         k = max(1, int(math.ceil(len(days) * CHAL["new_share"])))

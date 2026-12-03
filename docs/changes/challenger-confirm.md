@@ -28,11 +28,16 @@ can only turn a step into no step. (Before, a veto inside the per-direction loop
 so create a step out of an ambiguous "both ways" case.) The looser step on the risky records is checked the same way.
 
 **A measured way out for a thin record.** If a setting's gated step is vetoed only as 'thin' (too few paper days, and
-the days it has do not lose money) for 4 weeks running (`CHAL["relax_weeks"]`; a silence of more than 9 days,
-`CHAL["gap"]`, restarts the count) while the gate keeps passing, the gated step goes through and is logged plainly
-(`via: gate+thin`, "The paper check had been too thin to judge this for N weeks running ... so the evidence alone decided
-it"). A 'disagrees', 'mixed', 'unreadable' or error veto is never relaxed and resets the count. The count lives in
-`lessons["chalthin"]`.
+the days it has do not lose money) for 4 weeks running (`CHAL["relax_weeks"]`) while the gate keeps passing, AND the
+challenger is demonstrably alive, the gated step goes through and is logged plainly (`via: gate+thin`, "The paper check
+had been too thin to judge this for N weeks running ... so the evidence alone decided it"). Alive means: at least one
+day where the step changed a bet, and the challenger recorded a row for this setting and direction on at least 14
+distinct days in the 30-day window (`CHAL["rec_days"]`). A missing or empty row, or a recorder that is not writing
+(`ap_chal_pass` swallows its errors), is still a veto: it fails closed and never relaxes. "N weeks running" is elapsed
+time since the first thin veto of that run (a silence of more than 9 days, `CHAL["gap"]`, restarts it); it is not a count
+of gate passes. The count is per setting AND direction (`lessons["chalthin"]["<key>:<tighter|looser>"]`): a thin veto of
+the other direction drops the opposite entry, so a newly gated looser step starts its own count from zero. A 'disagrees',
+'mixed', 'unreadable' or error veto is never relaxed and resets the count.
 
 ## What is not vetoed (protective paths, unchanged)
 
@@ -71,7 +76,7 @@ records, and the stale ease-back never go through the confirm. Only a step that 
 
 `t_ap_chal_veto_only.py` (real fal_tick path): both directions gated and only one confirmed gives no step; a gated
 tighter step that is vetoed beside a stale looser ease-back gives no step and no loosen; with `chal_confirm` off the
-old behaviour is unchanged; thin for 3 weeks is still vetoed, thin for 4 weeks goes through and is logged; a losing thin
+old behaviour is unchanged; thin for 3 weeks is still vetoed, thin for 4 weeks with a live challenger (14 recorded days) goes through and is logged; a dead or near-empty recorder (none, or 13 days) is never relaxed; the counter is per direction (4 thin weeks on tighter do not pass a newly gated looser step); a losing thin
 record, a disagreeing record, a disagreement in the middle and vetoes weeks apart are never relaxed; a share's rows match
 despite a drifting value.
 
