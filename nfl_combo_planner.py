@@ -23695,7 +23695,7 @@ def overlap_games(allow=(), base=None, exposure=None, strict=False):
     Off (Settings › Money) or anything unreadable: {} (the lists show as before). base None: the count rule only.
     (#366) An allowed game whose open bets or dollars at risk are now higher than when Pete tapped Add anyway is
     greyed again (only ever stricter). (#367) Greyed games and Add anyway taps are written to overlap_log.
-    (#880) `strict=True` is for money gates (full auto's extras): it fails closed like killer_overlap. The settings, the
+    (#880) `strict=True` is for money gates (full auto's extras): it is stricter than the lenient path (known gaps: panel_get swallows database errors and _overlap_singles reads memory and never raises). The settings, the
     singles, today's panel or the sizing base unreadable (base None) RAISES instead of answering {} / dropping the
     dollars-at-risk rule. The display lists never pass it and behave exactly as before."""
     try:
@@ -25540,7 +25540,7 @@ def _fa_overlap_read(log=None):
 
 def _fa_overlap_ok(c, over=False, log=None):
     """True when no game this extra touches is already over the overlap line. Unreadable: not ok (never a guess): the
-    settings, singles, panel and balance are read strictly (#880), like killer_overlap. `over` is that read made once
+    settings, singles, panel and balance are read strictly where a failure can be detected (#880; not fully as strict as killer_overlap, see overlap_games). `over` is that read made once
     for the pass (None = unreadable); left out, it is read here."""
     try:
         if over is False:
