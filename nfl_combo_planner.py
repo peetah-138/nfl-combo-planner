@@ -26893,8 +26893,10 @@ def _ap_risk(st, rows, now, since):
 
 def _ap_watch_secs(rec, lr):
     """How long the last step of `rec` is watched before a new one may come: a day for a TIGHTENING of a skip-only setting
-    (AP_DAILY), a week for everything else (any loosening, and every setting that can raise spending)."""
+    (AP_DAILY), a week for everything else (any loosening, every setting that can raise spending, and an edge-decay step)."""
     try:
+        if lr.get("decay"):
+            return FAL["week"]                               # an edge-decay step keeps the slow, week-long watch
         if rec in AP_DAILY and not _ap_looser(rec, float(lr["from"]), float(lr["to"])):
             return FAL_FAST["tight_day"]
     except Exception:
@@ -27747,7 +27749,7 @@ def _fal_apply(s, plan, now):
         elif lr and not lr.get("judged") and lr.get("key") == key:
             if a["do"] == "revert" and abs(_fal_cur(vals, key) - lr["to"]) < 1e-9 \
                     and ap_clamp(rec, lr["from"]) is not None and not (cautious and _ap_looser(rec, lr["to"], lr["from"])):
-                why = ("the " + str(a["n"]) + " bets that change affected lost $" + format(-a["net"], ".2f") + " after fees in the week since."
+                why = ("the " + str(a["n"]) + " bets that change affected lost $" + format(-a["net"], ".2f") + " after fees since the step."
                        if a.get("why", "lost") == "lost" else
                        "its results could not be read." if a.get("why") == "unreadable" else
                        "too few bets came in over two weeks to show it helped.")

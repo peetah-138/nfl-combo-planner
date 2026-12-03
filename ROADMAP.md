@@ -294,7 +294,7 @@ Short lines so nothing is lost; the issue has the detail.
   empty `closes`/`live_fairs` tables (#336), Free-lines killer/orders (#344).
 - **Autopilot (#145) next steps:** steps 1 to 7 are done, plus Drift since start and Back to start (registry, exit knobs, open-bet limit, bar borrow, league and bet-type budget shares, stake size 50-150% and cap use 50-100%). Step 8, buy timing: the suggest-only line shipped in release 154 (changes nothing); the skip-only step is live since release 157 (`TIMING_LIVE = True`, fails closed, tightenings marked judged); the autopilot challenger's evidence going into `ap_gate` (stricter-only first) waits on a few weeks of `ap_chal` rows and Pete's opt-in (#772 veto-only wiring needs Pete's go). The ESPN win-chance scorecard (#483) needs data before any pricing use (separate, Pete-approved PR).
 - **Next, each needs an Opus money review before it ships (money path):**
-  - Daily cadence: move the skip-only weekly self-tuning settings to a daily cadence.
+  - Exploration floor for bar and sbev: the daily skip-only cadence (done) has no floor on how far these can keep tightening; add one so full auto still sees enough bets to learn from.
   - Edge-decay tighten for skipfilter and timing: waits on a dollar-denominated evidence stream; bar, sbev and sbwin are done (release 160).
   - CLV veto, challenger confirmation and the sbwin bar shipped in release 160 (veto-only). #772 (promoting the challenger past a veto) stays parked.
 - **Smart Sell sale bar goes live:** done in release 157 (`SALEBAR_LIVE = True`). Follow-ups below.

@@ -111,3 +111,14 @@ E._fa_update(lambda s: s["lessons"].setdefault("frozen", {}).update({"bar": True
 tick(NOW + 2 * DAY)
 tick(NOW + 2 * DAY + 600)
 ok("frozen setting takes no daily step", vals() == {"bar:nba": 0.5})
+
+# ---- an edge-decay step keeps the slow, week-long watch (docs: "edge-decay ... stay slow too")
+ok("decay step watched a week, tightening or not",
+   all(E._ap_watch_secs(r, {"from": 0, "to": 1, "decay": True}) == 7 * DAY for r in ("bar", "sbev", "skipfilter", "sbwin", "timing")))
+reset(); seed(False, NOW - 4 * DAY)
+tick(NOW)
+ok("decay setup: a bar step exists", bool((E.fa_state().get("lessons") or {}).get("last", {}).get("bar")))
+E._fa_update(lambda s: s["lessons"]["last"]["bar"].update(judged=False, decay=True, at=round(NOW)))
+note = lambda t: (E._fal_plan(E.fa_state(), t)["status"].get("bar") or {}).get("note")
+ok("decay step is still watched after a day", note(NOW + 2 * DAY) == "watching its last step")
+ok("decay step is judged after a week", note(NOW + 8 * DAY) != "watching its last step")
