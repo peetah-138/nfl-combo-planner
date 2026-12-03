@@ -148,13 +148,13 @@ ok("no double step in a week (one step total)", abs(cur() - (base + 0.5)) < 1e-9
 
 # 3. cooldown and the direct refusals
 rs, passes = E._fal_load("bar", NOW)[0][KEY], E._fal_load("bar", NOW)[1]
-okc, ev, lb = E._edge_decay_check("bar", KEY, rs, passes, 0.0, 0.5, E.fal_clv_rows(NOW), NOW, NOW - 3 * DAY)
+okc, ev, lb = E._edge_decay_check("bar", KEY, rs, passes, 0.0, 0.5, E.fal_clv_rows_bet(NOW), NOW, NOW - 3 * DAY)
 ok("cooldown: stepped 3 days ago = no decay step", not okc)
-okc, ev, lb = E._edge_decay_check("bar", KEY, rs, passes, 0.0, 0.5, E.fal_clv_rows(NOW), NOW, NOW - 20 * DAY)
+okc, ev, lb = E._edge_decay_check("bar", KEY, rs, passes, 0.0, 0.5, E.fal_clv_rows_bet(NOW), NOW, NOW - 20 * DAY)
 ok("past the cooldown the same evidence passes", okc and lb > 0)
-okc, ev, lb = E._edge_decay_check("bar", KEY, rs, passes, 0.5, 0.0, E.fal_clv_rows(NOW), NOW, 0)
+okc, ev, lb = E._edge_decay_check("bar", KEY, rs, passes, 0.5, 0.0, E.fal_clv_rows_bet(NOW), NOW, 0)
 ok("cannot loosen: a looser move is refused outright", not okc)
-okc, ev, lb = E._edge_decay_check("bar", KEY, rs, passes, 0.0, 0.0, E.fal_clv_rows(NOW), NOW, 0)
+okc, ev, lb = E._edge_decay_check("bar", KEY, rs, passes, 0.0, 0.0, E.fal_clv_rows_bet(NOW), NOW, 0)
 ok("a move to the same value is refused", not okc)
 
 # 4. thin data: too few recent bets, too few older bets, too few stopped bets
@@ -178,7 +178,7 @@ ok("noisy older window: every other gate passes but the bootstrap low end is not
 rsn, pn = E._fal_load("bar", NOW)[0][KEY], E._fal_load("bar", NOW)[1]
 recent_net = sum(r["d"] for r in rsn if r["k"] >= NOW - 14 * DAY)
 stop_net = sum(r["d"] for r in rsn if r["k"] >= NOW - 14 * DAY and not pn([r], 0.5)[0])
-okc, ev, lb = E._edge_decay_check("bar", KEY, rsn, pn, 0.0, 0.5, E.fal_clv_rows(NOW), NOW, 0)
+okc, ev, lb = E._edge_decay_check("bar", KEY, rsn, pn, 0.0, 0.5, E.fal_clv_rows_bet(NOW), NOW, 0)
 ok("(direct) the noisy window is refused with recent and stopped nets below zero, so the bootstrap did it", not okc and recent_net < 0 and stop_net < 0, (recent_net, stop_net))
 fill(old_pnl=0.3, swing=0.2); fresh(); tick()
 ok("the same shape with a quiet older window steps (so the noise alone held the other back)", cur() == 0.5)
@@ -189,14 +189,14 @@ ok("price check did not fade: no step", cur() == 0.0 and not steps())
 fill(with_clv=False); fresh(); tick()
 ok("no readable closing-line rows: no step (fails closed)", cur() == 0.0 and not steps())
 fill(); fresh()
-_cr = E.fal_clv_rows
-E.fal_clv_rows = lambda now: (_ for _ in ()).throw(RuntimeError("boom"))
+_cr = E.fal_clv_rows_bet
+E.fal_clv_rows_bet = lambda now: (_ for _ in ()).throw(RuntimeError("boom"))
 try:
     tick()
     ok("unreadable closing-line data raises inside: no step, no crash", cur() == 0.0 and not steps())
 except Exception:
     ok("unreadable closing-line data raises inside: no step, no crash", False)
-E.fal_clv_rows = _cr
+E.fal_clv_rows_bet = _cr
 
 # 7. NaN or junk dollars: no step, no crash
 fill(); fresh()
@@ -207,7 +207,7 @@ tick()
 ok("a row with no dollars is ignored by the loader and the rest still decides (one step)", cur() == 0.5)
 rs2 = [dict(r) for r in rs]
 rs2[-1]["d"] = float("nan")
-okc, ev, lb = E._edge_decay_check("bar", KEY, rs2, passes, 0.0, 0.5, E.fal_clv_rows(NOW), NOW, 0)
+okc, ev, lb = E._edge_decay_check("bar", KEY, rs2, passes, 0.0, 0.5, E.fal_clv_rows_bet(NOW), NOW, 0)
 ok("a NaN dollar value fails closed", not okc)
 okc, ev, lb = E._edge_decay_check("bar", KEY, None, passes, 0.0, 0.5, [], NOW, 0)
 ok("an error inside (None rows) fails closed, no raise", not okc)
@@ -280,3 +280,96 @@ ok("sbwin decaying: one level tighter (0 -> 1), by the decay rule", cur(SKEY) ==
 fresh(); sfill(n_rec=5, n_stop=3); tick()
 ok("sbwin thin recent window: no step", cur(SKEY) == 0 and not steps(SKEY))
 ok("sbwin is covered but has no closing-line check; bar and sbev do", "sbwin" not in E.EDGE_DECAY["clv_recs"] and {"bar", "sbev"} <= set(E.EDGE_DECAY["clv_recs"]))
+
+# 16. (review fix 1) one combo quoted many times is ONE piece of evidence. Kalshi is quoted the same combo again and again; four quotes of one
+# losing combo must not look like four stopped bets. Quote rows share a qid with league_shadow_q; rows with no quote row count alone.
+def legs_of(*ts):
+    return E.json.dumps([[t, 0.6, 0.6] for t in ts])
+
+
+def quote_stopped(same):
+    rows = E.store_rows("select qid from league_shadow_q where pct > 1.0 and pct < 1.005 order by ts", ())
+    for i, r in enumerate(rows):
+        E.store_x("insert into quotes(rowid, ts, legs) values (?,?,?)", (r["qid"], NOW - i * DAY, legs_of("KXA", "KXB") if same else legs_of("KXA", f"KXB{i}")))
+    return len(rows)
+
+
+ok("_leg_set: leg order does not matter", E._leg_set(legs_of("KXA", "KXB")) == E._leg_set(legs_of("KXB", "KXA")) and E._leg_set(legs_of("KXA", "KXB")) is not None)
+ok("_leg_set: junk or empty legs give None (the row then counts alone)", all(E._leg_set(x) is None for x in (None, "", "not json", "[]", "5", E.json.dumps([5]))))
+fill(); fresh()
+ok("(setup) four stopped rows", quote_stopped(True) == 4)
+tick()
+ok("one losing combo quoted 4 times: no decay step", cur() == 0.0 and not steps(), (cur(), steps()))
+fill(); fresh()
+quote_stopped(False)
+tick()
+ok("4 different losing combos: it still steps", abs(cur() - 0.5) < 1e-9 and len(decay_steps()) == 1, (cur(), steps()))
+E.store_x("delete from quotes", ())
+
+
+# 17. (review fix 2) a fading-edge step the normal judge undoes is held for 28 days, on the real tick path
+def seed_decay_step():
+    E._fa_update(lambda s: s.update(lessons={"vals": {KEY: 0.5}, "since": {KEY: NOW - 8 * DAY}, "steps": {"bar": NOW - 8 * DAY},
+                                             "last": {"bar": {"key": KEY, "from": 0.0, "to": 0.5, "at": NOW - 8 * DAY, "decay": True}}}))
+
+
+fill(rec_stop=3.0); fresh(); seed_decay_step()          # the bets the step stopped would have WON, so the weekly judge undoes it
+tick()
+L = lessons()
+ok("the weekly judge undid the losing fading-edge step", cur() == 0.0 and (L.get("last") or {}).get("bar", {}).get("reverted"), (cur(), L.get("last")))
+ok("...and held that setting for 28 days", (L.get("holds") or {}).get(KEY, 0) >= NOW + 27 * DAY, L.get("holds"))
+E._fa_update(lambda s: s["lessons"].update(since={KEY: NOW - 30 * DAY}, steps={}))
+fill()                                                    # now the stopped bets lose again: a fading edge
+tick()
+ok("with the 14-day cooldown long past the fading edge does not re-fire while held", cur() == 0.0 and not decay_steps(), (cur(), steps()))
+E._fa_update(lambda s: s["lessons"].update(holds={}))
+tick()
+ok("(control) with the hold cleared the same data does step, so the hold is what blocked it", abs(cur() - 0.5) < 1e-9, (cur(), steps()))
+
+# 18. (review fix 3) a NaN clock or NaN last-step time must not skip the cooldown
+fill(); fresh()
+rs, passes = E._fal_load("bar", NOW)[0][KEY], E._fal_load("bar", NOW)[1]
+clvb = E.fal_clv_rows_bet(NOW)
+okc, ev, lb = E._edge_decay_check("bar", KEY, rs, passes, 0.0, 0.5, clvb, NOW, float("nan"))
+ok("NaN last-step time: no step (fails closed)", not okc)
+okc, ev, lb = E._edge_decay_check("bar", KEY, rs, passes, 0.0, 0.5, clvb, float("nan"), 0)
+ok("NaN clock: no step (fails closed)", not okc)
+okc, ev, lb = E._edge_decay_check("bar", KEY, rs, passes, 0.0, 0.5, clvb, NOW, 0)
+ok("(control) the same inputs with a real time pass", okc)
+
+
+# 19. (review fix 4) the price check needs a real fade: enough rows on both sides, recent below zero and strictly below the older average
+def crows(rec, old, n_rec=8, n_old=8):
+    return [("nba", NOW - (1 + i) * DAY, rec) for i in range(n_rec)] + [("nba", NOW - (20 + i) * DAY, old) for i in range(n_old)]
+
+
+def dchk(rows):
+    return E._edge_decay_check("bar", KEY, rs, passes, 0.0, 0.5, rows, NOW, 0)[0]
+
+
+ok("price check: a real fade (-0.02 now, +0.03 before) passes", dchk(crows(-0.02, 0.03)))
+ok("price check: recent average exactly 0 is refused", not dchk(crows(0.0, 0.03)))
+ok("price check: recent equal to older (both -0.02) is refused", not dchk(crows(-0.02, -0.02)))
+ok("price check: recent better than older is refused", not dchk(crows(-0.01, -0.05)))
+ok("price check: too few older rows is refused (not just thin recent)", not dchk(crows(-0.02, 0.03, n_old=4)))
+ok("price check: too few recent rows is refused", not dchk(crows(-0.02, 0.03, n_rec=4)))
+fill(with_clv=False); fresh()
+TB = "insert into timing_log(key, ts, upd, mode, day, auto, league, kind, live, kick, clv_buy, stake, bought_at) values (?,?,?,?,?,?,?,?,?,?,?,?,?)"
+for i in range(8):
+    N[0] += 1
+    E.store_x(TB, (f"b{N[0]}", NOW - DAY, NOW, "real", "d", 1, "nba", "single", 0, NOW - DAY, 0.03, 5.0, NOW - (20 + i) * DAY))
+    N[0] += 1
+    E.store_x(TB, (f"b{N[0]}", NOW - DAY, NOW, "real", "d", 1, "nba", "single", 0, NOW - DAY, -0.02, 5.0, NOW - (1 + i) * DAY))
+tick()
+ok("price check splits by the time of the BET (all games were yesterday, bets were 20 days vs 1 day ago): it steps", abs(cur() - 0.5) < 1e-9, (cur(), steps()))
+
+# 20. (review fix 5) wording
+fill(old_pnl=-0.01, swing=0.01, rec_stop=-8.0); fresh(); tick()
+t = (decay_steps() or [{}])[0].get("text", "")
+ok("older bets that lost money: the step fires and says so without a minus-dollar sign", len(decay_steps()) == 1 and "$-" not in t and "were not profitable" in t, (t, steps()))
+fill(); fresh(); tick()
+t = (decay_steps() or [{}])[0].get("text", "")
+ok("older bets that made money: says how much, and the price check agrees on a bar", "made about $" in t and "price check agrees" in t, t)
+fresh(); E.store_x("delete from league_shadow_q", ()); E.store_x("delete from timing_log", ()); sfill(); tick()
+t = ([e for e in steps(SKEY) if "its edge is fading" in e.get("text", "")] or [{}])[0].get("text", "")
+ok("sbwin step has no price check, so the text never claims one", cur(SKEY) == 1 and t and "price check" not in t, t)
