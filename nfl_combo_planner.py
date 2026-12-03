@@ -27161,13 +27161,13 @@ def _fal_plan(st, now):
                     if ok:                                   # (found is built from the gate alone: the paper check never shapes it)
                         found.append({"do": "step", "rec": rec, "key": key, "from": _fal_cur(vals, key), "to": new,
                                       "dir": dirn, "ev": ev, "lb": lb, "borrow": borrow, "stale": stale})
-                if not found and not borrow and rec in EDGE_DECAY["recs"] and _edge_decay_on(st):
+                if not any(f["dir"] == "tighter" for f in found) and not borrow and rec in EDGE_DECAY["recs"] and _edge_decay_on(st):
                     tmv = [(d2, n2) for d2, n2 in _fal_moves(rec, _fal_cur(vals, key), rs, passes) if d2 == "tighter"]
                     if tmv:                                  # a decaying edge: one tighter step on lighter evidence (never loosens, never adds a buy)
                         ok, ev, lb = _edge_decay_check(rec, key, rs, passes, _fal_cur(vals, key), tmv[0][1], clv_rows, now, since.get(key) or 0)
                         if ok:
-                            found.append({"do": "step", "rec": rec, "key": key, "from": _fal_cur(vals, key), "to": tmv[0][1],
-                                          "dir": "tighter", "ev": ev, "lb": lb, "borrow": False, "stale": False})
+                            found = [{"do": "step", "rec": rec, "key": key, "from": _fal_cur(vals, key), "to": tmv[0][1],
+                                      "dir": "tighter", "ev": ev, "lb": lb, "borrow": False, "stale": False}]   # (a fading edge outranks a looser lesson on the same setting)
                 if len(found) > 1:
                     found = [f for f in found if not f["stale"]]   # a gated lesson beats the timed ease-back
                 if len(found) == 1:                          # both ways at once = no clear lesson

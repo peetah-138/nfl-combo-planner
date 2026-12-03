@@ -258,8 +258,15 @@ fill(stop_pct=100.7); fresh(); seed(KEY, 0.5); tick()
 ok("a bar already at 0.5 whose bets at that bar are fading goes up exactly one step (to 1.0)", abs(cur() - 1.0) < 1e-9 and len(decay_steps()) == 1, (cur(), steps()))
 ok("every fading step went to a bigger bar than it came from", all((e.get("ev") or {}).get("to", 0) > (e.get("ev") or {}).get("from", 9) for e in decay_steps()))
 fill(old_pnl=-0.5, rec_stop=2.0); fresh(); seed(KEY, 0.5); tick()
-ok("an improving bar is never loosened by the decay path (no fading step, no lowering by it)", not decay_steps() and cur() >= 0.5 - 1e-9 or
-   all((e.get("ev") or {}).get("to", 0) > (e.get("ev") or {}).get("from", 9) for e in decay_steps()), (cur(), steps()))
+ok("an improving bar: the decay path does not fire and nothing it did lowered the bar", not decay_steps()
+   and not any("its edge is fading" in e.get("text", "") for e in steps(KEY) if (e.get("ev") or {}).get("to", 9) < (e.get("ev") or {}).get("from", 0)), (cur(), steps()))
+
+# 13b. a looser lesson from the ordinary gate and a fading edge on the same setting: the fading edge wins, the bar goes UP
+_ag = E.ap_gate
+E.ap_gate = lambda rec, key, rs, passes, c, new, since, **kw: (True, {"band": 9, "gain": 1.0, "hold_n": 4, "hold": 1.0}, 1.0) if new < c else _ag(rec, key, rs, passes, c, new, since, **kw)
+fill(stop_pct=100.7); fresh(); seed(KEY, 0.5); tick()
+E.ap_gate = _ag
+ok("ordinary gate says loosen, edge is fading: it tightens (0.5 -> 1.0), never loosens", abs(cur() - 1.0) < 1e-9 and len(decay_steps()) == 1, (cur(), steps()))
 
 # 14. outer bound: a bar already at its top (5.0) stays there
 fill(stop_pct=104.9); fresh(); seed(KEY, 5.0); tick()

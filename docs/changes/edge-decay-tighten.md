@@ -16,7 +16,7 @@ setting lets through today, split by 14 days:
 - the setting has not moved for 14 days (cooldown);
 - it is the tighter move (a looser one, or the same value, is refused outright).
 Any error, a NaN, missing or thin data means no step. At most one step per setting per week: the decay step is left out of the
-"fast" second step. Freeze, Undo (and its hold), the week cap, `AP_EXCL`, brake priority and the outer bounds (bar 0 to 5 in 0.5;
+"fast" second step. Freeze, Undo (and its hold), the week cap, `AP_EXCL` and the outer bounds (bar 0 to 5 in 0.5;
 sbev, sbwin and skipfilter 0 to 4 in 1) are the normal ones.
 
 **Decisions Pete should know.**
@@ -25,7 +25,8 @@ sbev, sbwin and skipfilter 0 to 4 in 1) are the normal ones.
 3. Deviation from "use ap_gate": decay reuses the existing bar, sbev and sbwin entries in `AP_REG` and the shared arbitration (week cap, `AP_EXCL`, Freeze, Undo), but replaces `ap_gate`'s loosening-grade evidence bar with its own lighter test above (it needs less than a loosening does, by design). The numbers 8, 20, 3, 14 days and 5 CLV rows are guesses to tune from the record.
 4. The #850 forward confirm (`_chal_check`, veto only) applies. With the confirm on and no agreeing paper record the step is vetoed and logged. In production the feature therefore waits for the paper record to agree. The 4-weeks-thin "relax" path in `_chal_check` is switched off for decay steps, so thin data can never let a decay step through.
 5. `sbwin` has no closing-line check (only `bar` and `sbev` do), so its decay step acts on dollars alone.
-6. It records itself as a step in the learning log (`ev.decay`), with a plain why: "its edge is fading ...".
+6. If the ordinary gate has a looser lesson for the same setting on the same tick, a fading edge wins and the setting tightens instead. Brakes: decay never loosens, so a cautious brake cannot be undone by it; the brake's own tightening and arbitration are unchanged (no dedicated brake test).
+7. It records itself as a step in the learning log (`ev.decay`), with a plain why: "its edge is fading ...".
 
 **What it never touches.** Pete's outer limits, Pause, rule 8, the buy path, sizing, caps, the Pi. It only raises a skip bar.
 
@@ -34,4 +35,5 @@ decay, bootstrap-only refusal (with a quiet twin that steps), CLV not faded, unr
 confirm veto logged and agreeing record passes, Undo holds, cannot loosen (seeded bars), bar at its top stays, sbwin steps and thin does not.
 It fails on the develop engine.
 
-ROADMAP: remove "Edge-decay tighten: tighten bars as measured edge decays." (done for bar, sbev, sbwin; skipfilter and timing remain open)
+ROADMAP: removes "Edge-decay tighten: tighten bars as measured edge decays."
+ROADMAP: adds "Edge-decay tighten for skipfilter and timing: waits on a dollar-denominated evidence stream for those settings; bar, sbev and sbwin are done"
