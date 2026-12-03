@@ -425,3 +425,18 @@ reset(); E.ACCT_COOL.update(until=time.monotonic() + 30, fails=1); E.ACCT_LIVE_B
 first = E.live_read_urgent(); second = E3.live_read_urgent()
 ok("f4 one copy's bypass throttles the other (not one per copy)", first is True and second is False)
 reset(); E.ACCT_LIVE_BYPASS["at"] = 0.0
+
+# f5) an engine copy lacking ACCT_COOL never raises when another copy's bypass state was shared first
+import types
+_saved = dict(W._COOL_SHARED)
+W._COOL_SHARED.clear()
+try:
+    _a = types.SimpleNamespace(ACCT_LIVE_BYPASS={"at": 0.0}); _b = types.SimpleNamespace(ACCT_LIVE_BYPASS={"at": 0.0})
+    W.share_account_cooldown(_a)                   # no ACCT_COOL: the bypass state is shared, the cooldown is not
+    try:
+        W.share_account_cooldown(_b); raised = False
+    except (AttributeError, KeyError):
+        raised = True
+    ok("f5 an engine copy without ACCT_COOL does not raise (no KeyError)", not raised and _b.ACCT_LIVE_BYPASS is _a.ACCT_LIVE_BYPASS)
+finally:
+    W._COOL_SHARED.clear(); W._COOL_SHARED.update(_saved)

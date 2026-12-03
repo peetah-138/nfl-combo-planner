@@ -22,7 +22,7 @@ ENGINE = os.path.join(HOME, "engine.py")
 CONF = os.path.join(HOME, "watcher.json")
 REPO = "https://raw.githubusercontent.com/peetah-138/nfl-combo-planner/main/"
 NTFY = os.environ.get("COMBOWATCH_NTFY", "https://ntfy.sh")
-WATCHER_VERSION = "2026.12.03.160"
+WATCHER_VERSION = "2026.12.03.161"
 
 # Settings the phone may change on the watcher. Keys and anything else are never accepted.
 SYNCED = ("take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "bankroll", "ride", "tp_follow", "tp_auto", "tp_ladder", "refresh_secs", "auto_sell", "auto_cap", "flex_sell", "flex_learn", "flex_backstop", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "learned_guards", "mkt_hold",
@@ -326,8 +326,8 @@ def share_account_cooldown(E):
             _COOL_SHARED.update(cool=E.ACCT_COOL, flight=E._ACCT_FLIGHT)
         else:
             E.ACCT_COOL, E._ACCT_FLIGHT = _COOL_SHARED["cool"], _COOL_SHARED["flight"]
-    except AttributeError:
-        pass                                       # an older engine without the cooldown: nothing to share
+    except (AttributeError, KeyError):
+        pass                                       # an older engine without the cooldown (or one copy's bypass shared first): nothing to share
     try:                                           # (r160) the live loop's bypass throttle is one clock too, not one per copy
         if "bypass" not in _COOL_SHARED:
             _COOL_SHARED["bypass"] = E.ACCT_LIVE_BYPASS
