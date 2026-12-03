@@ -103,7 +103,7 @@ jobs:
   pages:
     name: page tests ${{ matrix.shard }}/5
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
@@ -156,7 +156,7 @@ jobs:
         # `dpkg --configure -a` (under its own timeout) when none is running; (4) if every attempt fails we
         # warn and let the page tests run, so a missing library shows up as a clear browser-launch failure
         # instead of an infrastructure error. Worst case ~10 min, inside this step's 11 min cap and the
-        # job's 15 min cap.
+        # job's 25 min cap (raised from 15: a slow apt mirror used up 10 min of it twice on PR #878).
         timeout-minutes: 11
         run: |
           cat > "$RUNNER_TEMP/libs_ok.py" <<'PY'
