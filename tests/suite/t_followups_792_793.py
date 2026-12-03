@@ -178,7 +178,8 @@ try:
     two_st = state({"timing:lt1h": 1, "timing:1-6h": 1})
     pl = E._fal_plan(two_st, NOW)
     ok("e2e plan: two windows already skipped, the third is held", not planned(two_st) and "never skips more" in pl["status"]["timing"]["note"], pl["status"])
-    ok("e2e plan: no fast second timing step inside a week", not planned(state({"timing:lt1h": 1}, {"timing": NOW - 2 * DAY})))
+    ok("e2e plan: a second timing step waits inside the first day (daily cadence)", not planned(state({"timing:lt1h": 1}, {"timing": NOW - 3600})))
+    ok("e2e plan: a second timing step may come after a day (daily cadence, same gate)", len(planned(state({"timing:lt1h": 1}, {"timing": NOW - 2 * DAY}))) == 1)
     old_wk = state({"timing:lt1h": 1}, {"timing": NOW - 8 * DAY})
     ok("e2e plan: a week later the next window is planned", len(planned(old_wk)) == 1)
     act = {"do": "step", "rec": "timing", "key": "timing:6-24h", "from": 0, "to": 1, "dir": "tighter",
@@ -186,7 +187,8 @@ try:
     ok("e2e apply: with one window skipped the third-window step is written", applied(state({"timing:lt1h": 1}), {"actions": [act], "status": {}}).get("timing:6-24h") == 1)
     ok("e2e apply: with two skipped the step is refused at the write too", "timing:6-24h" not in applied(two_st, {"actions": [act], "status": {}}))
     fast = dict(act, fast=True)
-    ok("e2e apply: a fast second timing step inside a week is refused", "timing:6-24h" not in applied(state({"timing:lt1h": 1}, {"timing": NOW - 2 * DAY}), {"actions": [fast], "status": {}}))
+    ok("e2e apply: a fast second timing step inside the first day is refused", "timing:6-24h" not in applied(state({"timing:lt1h": 1}, {"timing": NOW - 3600}), {"actions": [fast], "status": {}}))
+    ok("e2e apply: a fast second timing step after a day is written", applied(state({"timing:lt1h": 1}, {"timing": NOW - 2 * DAY}), {"actions": [fast], "status": {}}).get("timing:6-24h") == 1)
     ok("e2e apply: the same step a week later is written", applied(old_wk, {"actions": [act], "status": {}}).get("timing:6-24h") == 1)
 finally:
     E.AP_REG.clear(); E.AP_REG.update(_real_reg); E.ap_gate = _real_gate

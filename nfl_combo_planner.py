@@ -25907,6 +25907,11 @@ FAL = {"week": 7 * 86400, "look": 6 * 3600, "judge_max": 14 * 86400, "days": 60,
 EDGE_DECAY = {"recs": ("bar", "sbev", "sbwin"), "recent": 14 * 86400, "min_recent": 8, "min_old": 20, "min_stopped": 3,
               "cool": 14 * 86400, "clv_min": 5, "clv_recs": ("bar", "sbev")}
 FAL_FAST = {"tight_day": 86400}                          # a TIGHTENING may step again after a day (loosening keeps its week / 14 days)
+# Daily cadence (SKIP ONLY). These settings can only make full auto buy LESS, so a TIGHTENING of one is also watched for a day
+# (not a week) before the next step may come. Same shared gate, small steps, outer bounds, Undo / hold, brake priority and
+# fail-closed rules; a loosening of any setting, and every setting that can raise spending (stake, capuse, open, share, game),
+# keeps its week. The combined cap on skipped buy windows (timing) still applies.
+AP_DAILY = ("bar", "sbev", "skipfilter", "sbwin", "timing")
 # (#145 step 8) Buy timing, SKIP ONLY and ON by Pete's opt-in. False = a true no-op (nothing registered, saved timing values ignored).
 # On, it does nothing until the shared evidence rule passes for a bucket (42 days of timing data, 40 bets, older 70% / newer 30%, bootstrap).
 TIMING_LIVE = True
@@ -26886,6 +26891,17 @@ def _ap_risk(st, rows, now, since):
             "loosen_ok": bool(quiet and not cautious and len(last30) >= FAL_RISK["net_min_n"] and net30 > 0)}
 
 
+def _ap_watch_secs(rec, lr):
+    """How long the last step of `rec` is watched before a new one may come: a day for a TIGHTENING of a skip-only setting
+    (AP_DAILY), a week for everything else (any loosening, and every setting that can raise spending)."""
+    try:
+        if rec in AP_DAILY and not _ap_looser(rec, float(lr["from"]), float(lr["to"])):
+            return FAL_FAST["tight_day"]
+    except Exception:
+        pass
+    return FAL["week"]
+
+
 def _ap_week_n(steps, rec, now, actions=()):
     """How many OTHER autopilot settings stepped in the last week (saved steps) or are about to in this plan."""
     names = {o for o, t in (steps or {}).items() if o in AP_REG and o != rec and now - float(t or 0) < FAL["week"]}
@@ -27356,7 +27372,7 @@ def _fal_plan(st, now):
             lr = last.get(rec) if isinstance(last.get(rec), dict) else None
             if lr and not lr.get("judged"):                  # the last step is judged before anything new
                 age = now - float(lr["at"])
-                if age < FAL["week"]:
+                if age < _ap_watch_secs(rec, lr):
                     s["note"] = "watching its last step"
                     if not lr.get("borrow"):
                         continue
@@ -27474,7 +27490,6 @@ def _fal_plan(st, now):
                 s["note"] = "waiting for the paper check to back it" if any(v["rec"] == rec for v in vetoes) else "no clear lesson yet"
             elif now - float(steps.get(rec) or 0) < FAL["week"]:
                 fast = [c for c in cands if c["dir"] == "tighter" and not c.get("stale") and c["lb"] > 0 and c["ev"].get("via") != "clv" and not c["ev"].get("decay")   # (edge decay never steps twice in a week)
-                        and rec != "timing"                  # (#793) buy timing moves at most once a week: no fast second step
                         and now - float(steps.get(rec) or 0) >= FAL_FAST["tight_day"]]
                 if fast:                                     # tighten fast: the gate already passed (bootstrap low end above zero, newest 30% agree)
                     pending.append((rec, dict(max(fast, key=lambda c: c["lb"]), fast=True)))
@@ -27640,7 +27655,7 @@ def _fal_apply(s, plan, now):
             if _timing_cap_hit(vals, a):
                 continue                                     # (#793) never more than 2 of the 4 buy windows skipped at once
             if (now - float(L["steps"].get(rec) or 0) < FAL["week"]
-                    and not (a.get("fast") and a["dir"] == "tighter" and rec != "timing"
+                    and not (a.get("fast") and a["dir"] == "tighter"
                              and now - float(L["steps"].get(rec) or 0) >= FAL_FAST["tight_day"])) \
                     or (lr and not lr.get("judged") and not (lr.get("borrow") and lr.get("key") != key)) \
                     or abs(_fal_cur(vals, key) - a["from"]) > 1e-9:
