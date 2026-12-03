@@ -151,7 +151,7 @@ before = {k: v for k, v in E.fa_state().items() if k not in ("lessons", "chal", 
 ok("tighten: one level, the paper check agreed", tick() is not None and vals() == {KEY: 1} and "step" in kinds())
 st1 = [e for e in lessons()["log"] if e.get("kind") == "step"][-1]
 ok("the log line says what it did in plain words and that it can only skip", "hold-route" in st1["text"] and "never buy more" in st1["text"]
-   and "paper check agreed" in st1["text"] and st1["ev"].get("via") == "gate+chal")
+   and "paper check backed it" in st1["text"] and st1["ev"].get("via") == "gate+chal")
 ok("the paper challenger rows for it exist (it is a registered record)", E.store_rows("select count(*) n from ap_chal where rec='sbwin'", ())[0]["n"] > 0)
 after = {k: v for k, v in E.fa_state().items() if k not in ("lessons", "chal", "log")}
 ok("Pete's limits and switches are untouched by the step", {k: after.get(k) for k in before if k not in ("last_look", "gate_at")} ==

@@ -221,21 +221,22 @@ ok("kill switch (edge_decay False): no decay step", cur() == 0.0 and not steps()
 ok("the switch reads missing as on, only an explicit False as off", E._edge_decay_on({}) and E._edge_decay_on({"edge_decay": True})
    and not E._edge_decay_on({"edge_decay": False}) and E._edge_decay_on(None))
 
-# 9. the veto-only paper confirm applies. On with an empty record: vetoed and said so. On with an agreeing record: it steps.
-fill(); fresh(chal_confirm=True); tick(paper=False)
-vetoes = [e for e in lessons().get("log") or [] if e.get("kind") == "veto" and e.get("key") == KEY]
-ok("paper confirm on and nothing recorded: the decay step is vetoed and the log says so", cur() == 0.0 and not steps() and len(vetoes) == 1, lessons().get("log"))
-fill(); fresh(chal_confirm=True)
-for d in range(1, 11):
-    E.store_x("insert or replace into ap_chal values(?,?,?,?,?,?,?,?,?,?,?)", (E._panel_day(NOW - d * DAY), "bar", KEY, "tighter", 0.5, 0.0, 6, 2, 1.0, 6.0, NOW))
-tick(paper=False)
-ok("paper confirm on and an agreeing paper record: the decay step goes through, marked as backed by the paper check",
-   abs(cur() - 0.5) < 1e-9 and len(decay_steps()) == 1 and (steps()[0].get("ev") or {}).get("via") == "gate+chal", lessons().get("log"))
-fill(); fresh(chal_confirm=True)
-for d in range(1, 11):
-    E.store_x("insert or replace into ap_chal values(?,?,?,?,?,?,?,?,?,?,?)", (E._panel_day(NOW - d * DAY), "bar", KEY, "tighter", 0.5, 0.0, 6, 2, -1.0, 6.0, NOW))
-tick(paper=False)
-ok("paper confirm on and a disagreeing paper record: vetoed", cur() == 0.0 and not steps())
+# 9. (r160) a fading-edge tighten skips the challenger confirm: it only skips more bets and rests on its own evidence, so an empty,
+#    agreeing or disagreeing paper record never holds it back forever. It says plainly that the paper check was not asked.
+def _decay_goes_through(label, rows=None):
+    fill(); fresh(chal_confirm=True)
+    for d in range(1, 11):
+        for r in rows or []:
+            E.store_x("insert or replace into ap_chal values(?,?,?,?,?,?,?,?,?,?,?)", (E._panel_day(NOW - d * DAY), "bar", KEY, "tighter", 0.5, 0.0, 6, 2, r, 6.0, NOW))
+    tick(paper=False)
+    vetoes = [e for e in lessons().get("log") or [] if e.get("kind") == "veto" and e.get("key") == KEY]
+    st = steps()
+    ok(label, abs(cur() - 0.5) < 1e-9 and len(decay_steps()) == 1 and not vetoes and st and "paper check was not asked" in st[0]["text"], lessons().get("log"))
+
+
+_decay_goes_through("paper confirm on and nothing recorded: the decay tighten goes through and says the paper check was not asked")
+_decay_goes_through("paper confirm on and an agreeing paper record: the decay tighten goes through", [1.0])
+_decay_goes_through("paper confirm on and a disagreeing paper record: a tighten still goes through (it can only skip more)", [-1.0])
 
 # 10. Undo puts it back, and it stays put
 fill(); fresh(); tick()

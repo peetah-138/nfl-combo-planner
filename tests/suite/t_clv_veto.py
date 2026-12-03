@@ -229,7 +229,7 @@ ok("a second pass the same day adds no second line", nlog() == 1)
 E.fa_clv_veto(E.fa_state(), items, list(ids0), {}, NOW + 120, note, "dB")
 ok("a new panel day notes it again", nlog() == 2)
 
-# 5e. a CLV veto leaks into neither step 8's evidence nor the skip share, but still blocks the bet for the day
+# 5e. a CLV veto leaks into step 8's evidence (it does count in the skip share, r160), and still blocks the bet for the day
 fill(-2.0, -0.10); fresh()
 E.store_x("delete from timing_skips", ())
 share0 = E.timing_skip_share(NOW)
@@ -239,7 +239,7 @@ for r in E.store_rows("select key from timing_skips"):
     E.store_x("update timing_skips set outcome='lost', pnl=-5.0 where key=?", (r["key"],))
 ok("the veto rows are tagged clv", {r["src"] for r in E.store_rows("select src from timing_skips")} == {"clv"})
 ok("vetoed bets stay blocked for the day", {"x1", "x3"} <= E.timing_skip_ids("dC"))
-ok("skip share unchanged by a CLV veto", E.timing_skip_share(NOW) == share0, (share0, E.timing_skip_share(NOW)))
+ok("a CLV veto counts in the skip share (r160)", E.timing_skip_share(NOW)["skipped"] == share0["skipped"] + 2, (share0, E.timing_skip_share(NOW)))
 ev1, _ = E._timing_load(NOW)
 ok("step 8's evidence unchanged by a CLV veto", ev1 == ev0)
 E.timing_skip_record(items[0], "lt1h", 5.0, "dD", NOW)
