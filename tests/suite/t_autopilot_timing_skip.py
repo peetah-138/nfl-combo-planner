@@ -204,6 +204,19 @@ logs.clear()
 ok("can't write the skip down: buy nothing this pass (fail closed)", E.fa_timing_skip(E.fa_state(), real["items"], ["s1", "s2"], {}, NOW, note, day) == [] and logs)
 E.timing_skip_record = orig
 
+# a pre-PR timing_skips table whose `src` column can't be added: step 8 buys nothing; the next call retries and works
+E.store_x("drop table if exists timing_skips", ())
+E.store_x("create table timing_skips(key text primary key, ts real, day text, bucket text, kind text, stake real, "
+          "pays real, tickers text, outcome text, pnl real)")
+E.STORE.pop("tskip_src", None)
+real_add = E._add_column
+E._add_column = lambda *a, **k: None
+logs.clear()
+ok("alter failed: step 8 buys nothing (fail closed)", E.fa_timing_skip(E.fa_state(), real["items"], ["s1", "s2"], {}, NOW, note, day) == [] and logs)
+ok("alter failed: the skip share is None", E.timing_skip_share(NOW) is None)
+E._add_column = real_add
+ok("next call retries the alter and step 8 works again", E.fa_timing_skip(E.fa_state(), real["items"], ["s1", "s2"], {}, NOW, note, day) == ["s2"])
+
 
 def set_skipped():
     fresh()
