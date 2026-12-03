@@ -95,7 +95,7 @@ quiet(E.fetch_account, 60, True)
 ok("cooldown on: a background read sends nothing", fake["calls"] == c0)
 mine()
 ok("auto cash-out on: the live loop's read goes out during the cooldown (4 requests)", fake["calls"] - c0 == 4)
-ok("...and its good answer ends the cooldown", E.acct_cooldown_left() == 0)
+ok("...and (r160 follow-up) its good answer does NOT end the cooldown for the other callers", E.acct_cooldown_left() > 0)
 
 E.CFG["auto_sell"] = False
 reset(); fake["err"] = http(429, retry_after=30); quiet(E.fetch_account, 60, True); fake["err"] = None; c0 = fake["calls"]
@@ -253,8 +253,12 @@ E.CFG["maker_mode"] = "on"
 reset()
 E.ACCT_COOL.update(until=time.monotonic() + 30, fails=4)
 r = quiet(E.fetch_account, 0, True)
-ok("n1 a good urgent read ends the cooldown", r[0] is not None and E.acct_cooldown_left() == 0)
-ok("n1 ...but the back-off escalation only steps down by one (4 -> 3), not back to 0", E.ACCT_COOL["fails"] == 3)
+ok("n1 a good urgent read leaves the cooldown for the others (r160 follow-up)", r[0] is not None and E.acct_cooldown_left() > 0)
+E.ACCT_COOL["until"] = 0.0
+E.ACCT_COOL["fails"] = 4
+r = quiet(E.fetch_account, 0, True)
+ok("n1 a genuine good read (no cooldown on) keeps the cooldown off", r[0] is not None and E.acct_cooldown_left() == 0)
+ok("n1 ...and the back-off escalation only steps down by one (4 -> 3), not back to 0", E.ACCT_COOL["fails"] == 3)
 fake["err"] = http(429)
 quiet(E.fetch_account, 0, True)
 ok("n1 the next 429 climbs from the kept step (40 s, not the 5 s start)", E.acct_cooldown_left() > 30)
@@ -372,3 +376,52 @@ ok("n7 cooldown on: a buy-safety (fresh) read still is", E.acct_moved(newer - 10
 ok("n7 cooldown on: a sell (urgent) read still is", E.acct_moved(newer - 100, urgent=True) is True)
 E.money_seen = real_ms
 reset()
+
+# ---- r160 follow-up (Opus review of #869) ----
+# f1) a 429 on a bypass read restarts the cooldown
+reset(); fake["err"] = http(429); quiet(E.fetch_account, 60, True)
+E.ACCT_COOL["until"] = time.monotonic() + 0.5; f0 = E.ACCT_COOL["fails"]
+fake["err"] = http(429); c0 = fake["calls"]
+quiet(E.fetch_account, 0, True)
+ok("f1 a bypass read really went out and got the 429", fake["calls"] > c0)
+ok("f1 a 429 on a bypass read restarts the cooldown (longer than the 0.5 s left) and climbs the step",
+   E.acct_cooldown_left() > 2 and E.ACCT_COOL["fails"] == f0 + 1)
+
+# f2) a bypass read does not clear `until` for other callers; no step decay either
+reset(); E.ACCT_COOL.update(until=time.monotonic() + 30, fails=3); fake["err"] = None; c0 = fake["calls"]
+r = quiet(E.fetch_account, 0, True)
+ok("f2 a good bypass read answered", r[0] is not None and fake["calls"] > c0)
+ok("f2 ...but the shared cooldown and step are untouched for everyone else", E.acct_cooldown_left() > 25 and E.ACCT_COOL["fails"] == 3)
+c0 = fake["calls"]; quiet(E.fetch_account, 60, True)
+ok("f2 ...so a background caller still sends nothing", fake["calls"] == c0)
+E.acct_cooldown_good(bypass=True)
+ok("f2 acct_cooldown_good(bypass=True) is a no-op", E.acct_cooldown_left() > 25 and E.ACCT_COOL["fails"] == 3)
+E.ACCT_COOL["until"] = 0.0
+E.acct_cooldown_good()
+ok("f2 only a genuine good read (acct_cooldown_good) clears it and steps down", E.acct_cooldown_left() == 0 and E.ACCT_COOL["fails"] == 2)
+
+# f3) the bypass throttle grows with the cooldown step (and never drops under the 5 s base)
+E.CFG["auto_sell"] = False
+secs = []
+for fails in (1, 2, 3, 4, 5, 8):
+    reset(); E.ACCT_COOL.update(until=time.monotonic() + 600, fails=fails)
+    secs.append(E.acct_step_secs())
+    E.ACCT_LIVE_BYPASS["at"] = time.monotonic() - 6.0       # 6 s ago
+    short = E.live_read_urgent()
+    E.ACCT_LIVE_BYPASS["at"] = 0.0
+    ok(f"f3 step {fails}: a bypass 6 s after the last is {'allowed' if fails == 1 else 'throttled'}", short is (fails == 1))
+    E.ACCT_LIVE_BYPASS["at"] = time.monotonic() - (secs[-1] + 1.0)
+    ok(f"f3 step {fails}: once the step ({secs[-1]:.0f} s) has passed it is allowed", E.live_read_urgent() is True)
+ok("f3 throttle steps 5, 10, 20, 40, 60, 60 s", secs == [5.0, 10.0, 20.0, 40.0, 60.0, 60.0])
+E.CFG["auto_sell"] = True
+reset()
+
+# f4) the watcher's two engine copies share the bypass state
+E3 = quiet(W.load_engine)
+ok("f4 a third engine copy shares the live-loop bypass state", E3.ACCT_LIVE_BYPASS is E.ACCT_LIVE_BYPASS and E2.ACCT_LIVE_BYPASS is E.ACCT_LIVE_BYPASS)
+E.CFG["auto_sell"] = False; E3.CFG["auto_sell"] = False
+E3.sell_read_urgent = lambda: False; E.sell_read_urgent = lambda: False
+reset(); E.ACCT_COOL.update(until=time.monotonic() + 30, fails=1); E.ACCT_LIVE_BYPASS["at"] = 0.0
+first = E.live_read_urgent(); second = E3.live_read_urgent()
+ok("f4 one copy's bypass throttles the other (not one per copy)", first is True and second is False)
+reset(); E.ACCT_LIVE_BYPASS["at"] = 0.0

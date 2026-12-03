@@ -83,7 +83,9 @@ fake["err"] = None
 before = fake["calls"]
 r = quiet(E.fetch_account, 0, True)
 ok("guard read during cooldown still tries and succeeds", r[0] is not None and fake["calls"] - before == 4)
-ok("a good read ends the cooldown", E.acct_cooldown_left() == 0)
+ok("(r160 follow-up) a good guard read sent through the cooldown leaves it on for the other callers", E.acct_cooldown_left() > 0)
+E.acct_cooldown_good()
+ok("a genuine good read (acct_cooldown_good) ends the cooldown", E.acct_cooldown_left() == 0)
 
 # 5) repeated 429s back off (doubling) and cap
 reset()
