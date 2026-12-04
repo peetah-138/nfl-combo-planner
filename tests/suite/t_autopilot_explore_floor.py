@@ -214,7 +214,7 @@ E.ap_starved = lambda *a: (_ for _ in ()).throw(ValueError("unreadable"))
 tick(NOW)
 note = (E._fal_plan(E.fa_state(), NOW + 600)["status"].get("bar") or {}).get("note") or ""
 ok("unreadable row: still no step", vals() == {"bar:nba": 0.5})
-ok("unreadable row: the card says so plainly", "unreadable row" in note and "no change" in note and "no clear lesson" not in note)
+ok("unreadable row: the card says so plainly", "unreadable row" in note and "no change to that setting" in note and "no clear lesson" not in note)
 E.ap_starved = _real
 
 # ---- (r162 nit 3) a borrowed (thin) setting is judged on the pooled leagues, so the card does not say "its own buys"

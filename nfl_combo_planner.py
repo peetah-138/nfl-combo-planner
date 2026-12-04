@@ -27646,7 +27646,7 @@ def _explore_words(e):
 def _unreadable_words(keys):
     """Plain words for a league held because one of its rows could not be read (never money)."""
     names = ", ".join(_fal_name(k) for k in keys)
-    return f"holding: some of the data for the {names} had an unreadable row, so autopilot makes no change until it reads cleanly"
+    return f"holding: some of the data for the {names} had an unreadable row, so autopilot makes no change to that setting until it reads cleanly"
 
 
 def _chal_tkey(key, dirn):
