@@ -71,6 +71,25 @@ Options: `--cache DIR` (default `~/dev/research/weather-edge/`), `--start YYYY-M
   trades) and the pooled lower end is above 0. KILL if the market's log loss is at or below the model's in every regime
   with enough rows. Otherwise INCONCLUSIVE.
 
+## First real run (window 2025-09-01 to 2026-12-03)
+
+```
+settlement value vs NWS climate report: NYC 390 days, CHI 394, MIA 384, AUS 390; equal 100% at every station
+city-days with a model and a two-sided quote: 1732 (brackets 9532); train days 303, test days 130 from 2026-07-24
+test sample: 520 city-days, 2791 brackets
+score test: log loss model 0.4246 vs market 0.3409; Brier model 0.1352 vs market 0.1095
+train: X=3c -7.04c n=3887; X=5c -7.87c n=3052; X=8c -7.82c n=2016 (net cents per $1, taker); chosen X = 3c
+OUT-OF-SAMPLE taker: 1851 trades, net -12.28c per $1, 90% interval [-16.02, -8.52]c; minimum detectable edge 5.69c per $1
+maker variant (optimistic, confirm on live fee page): 2085 trades, net -4.05c per $1, 90% interval [-7.59, -0.52]c
+summer: 156 city-days, log loss model 0.3919 vs market 0.3392; taker net -9.71c [-16.68, -2.37] on 500 trades
+fall:   356 city-days, log loss model 0.4387 vs market 0.3424; taker net -13.04c [-17.42, -8.44] on 1318 trades
+VERDICT: KILL - the market's log loss is at or below the model's in all 2 season regimes
+```
+
+Plain English: the market is better calibrated than a free-forecast model in every slice, and even the optimistic
+maker variant loses. Caveats: the test window covers only summer and fall; the model's few high-probability calls
+(above 50%) were badly overconfident, so a sharper model could change the picture, but this one does not beat the price.
+
 ## Safety, politeness and caveats
 
 * GET only, on an allowlist of exact public paths (Kalshi series, markets, historical markets and candlesticks; IEM
