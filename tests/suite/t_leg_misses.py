@@ -158,11 +158,14 @@ def t_buy_probe():
     # unflagged baseline: quote reaches the normal path
     prep()
     E.kalshi_send = fake_send()
+    out = {}
     try:
-        out = E.get_offer(1)
-        ok("0 / absent: get_offer still prices (no misses refusal)", not out.get("misses"))
+        out = E.get_offer(1) or {}
     except Exception:
-        ok("0 / absent: get_offer still prices (no misses refusal)", True)  # later steps need a full fixture; not the guard
+        out = {}          # later steps may need a fuller fixture; what matters is what was sent
+    ok("0 / absent: get_offer still posts an RFQ (the guard does not block)", rfq_posted())
+    ok("0 / absent: no misses refusal and the combo is not flagged",
+       not out.get("misses") and not E.combo_has_misses("KXMVE-1"))
 
 
 def t_held():
