@@ -2925,7 +2925,10 @@ def fetch_account(max_age=60, every_league=False, urgent=False, flight_wait=45):
 
 def _fetch_account(fresh=False, urgent=False):
     ACCT_FAIL["step"] = None                      # (#757) a failure that never reaches the local reads has no step
-    if hub_up():
+    if hub_up():                                  # (#883) this early return never touches ACCT_POS, so never sets its `seen`.
+        # Only a web-app copy with hub_conf forced (combo_watcher.py, "A") takes it, and it reads singles from the hub's
+        # account, not from its own cache. The watcher's engine copies (E, H) trade from the machine that holds the keys,
+        # have no hub of their own to call, and fill ACCT_POS below. If one ever did take it, extras would skip as "not loaded".
         got = hub_call("account", timeout=30, **({"fresh": True} if fresh else {}),
                        **({"urgent": True} if urgent and not fresh else {}))
         if got and isinstance(got.get("value"), list):

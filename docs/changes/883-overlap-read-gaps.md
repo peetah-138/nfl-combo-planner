@@ -22,3 +22,5 @@ counts; unloaded singles skip with one log line; loaded-and-empty gives the same
 never raises).
 
 Depends on #882 (the strict read from #880). This branch is based on it.
+
+Follow-up from review: a new check (t_seen_flag) covers the real steps that mark the account and singles as "read at least once", and confirms a failed positions read leaves the mark unset. The hub shortcut in the account read was checked: only the web-app copy takes it, the watcher's own engine copies read the account directly and set the mark, so nothing changes there (a short comment records this).
