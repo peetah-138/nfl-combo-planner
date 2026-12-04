@@ -222,6 +222,28 @@ def t_buy_probe():
     prep({"allowed_leg_misses": 0})
     E.kalshi_send = fake_send(quote_extra={"allowed_leg_misses": 1})
     ok("carry_quote: a quote with misses gives no price and the RFQ is withdrawn", E.carry_quote(LEGS) is None and rfq_deleted())
+    # follow-up: an unreadable field (429 / raise / missing) in carry_quote refuses now but never pins the combo
+    class R429(Resp):
+        def __init__(self): super().__init__({}); self.ok = False; self.status_code = 429
+    for label in ("raise", "429", "missing"):
+        prep({})
+        if label == "raise":
+            MKT["raise"] = True
+        elif label == "429":
+            E.requests.get = lambda url, **k: R429()
+        E.kalshi_send = fake_send()
+        ok(f"carry_quote ({label}): no price, no RFQ", E.carry_quote(LEGS) is None and not rfq_posted())
+        ok(f"carry_quote ({label}): NOT pinned as misses (re-read next time)", "KXMVE-1" not in E.LEG_MISSES
+           and "_misses" not in E.load_json(E.LEGS_CACHE, {}))
+        MKT["v"], MKT["raise"] = {"allowed_leg_misses": 0}, False
+        E.requests.get = market_get
+        del SENT[:]
+        E.kalshi_send = fake_send()
+        E.carry_quote(LEGS)
+        ok(f"carry_quote ({label}): a later buy of the same combo with a good read goes to the RFQ", rfq_posted()
+           and "KXMVE-1" not in E.UNKNOWN_MISSES)
+        out = offer()
+        ok(f"get_offer ({label}): the same combo is then offered, not blocked", rfq_posted() and not out.get("misses"))
     # withdraw_rfq: retry once, then mark unsure
     prep()
     E.kalshi_send = fake_send(delete_fail=1)

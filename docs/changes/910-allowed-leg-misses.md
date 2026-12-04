@@ -32,3 +32,5 @@ mis-sold and mis-settled. We only create RFQs and read quotes (never POST a quot
 Tests: `t_leg_misses.py` (Kalshi's real answer shapes: only the market GET, only the market payload, only a quote carries the field;
 unknown / null / bad / failed read refused and re-read; RFQ withdrawal retry, unsure and `finally`; held combos) and
 `t_leg_misses_views.py` (`edge_stats` exclusion, the `_fetch_account` flag copy, the Needs review card).
+
+Follow-up (review round 2): `carry_quote` no longer pins a combo as allowing misses when the field was only unreadable (a 429 or a missing field): it is refused now and re-read next time (`_flag_known`). New `t_leg_misses_guards.py` plus more cases in `t_leg_misses.py` and `t_leg_misses_views.py` cover the games_say, combo_chance_now, check_combo, lost-mark and preview guards. The card fair-value guard has no output test: a review card is always in the pending group, whose value block is the cash-out box.

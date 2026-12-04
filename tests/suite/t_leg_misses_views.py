@@ -105,3 +105,33 @@ del state["bets"][0]["allowed_leg_misses"]
 E.ACCT_CACHE = {"at": 0, "value": None}
 page3, _ = E.mine_page(live=True)
 ok("mine_page: reviews a combo through combo_has_misses even when the bet carries no flag", "Needs review" in page3)
+
+# ---- follow-up: each guard on the card is tested against a plain control that shows the thing the guard hides ----
+RES = {}
+E.fetch_results = lambda t: dict(RES)
+# The card's "Fair value" line (guard on fair_pay) is not testable by output: a review card is always in the pending
+# group, and a pending card's value block is replaced by the cash-out box, so a Fair value line never reaches the page.
+
+
+def render(ticker, flagged, res):
+    RES.clear(); RES.update(res)
+    c = dict(card, ticker=ticker)
+    if flagged:
+        c["allowed_leg_misses"] = 1
+    else:
+        c.pop("allowed_leg_misses", None)
+    state["bets"] = [c]
+    E.ACCT_CACHE = {"at": 0, "value": None}
+    E.MINE.update(all_games={}, days={}, book={}, notes=[], live=True)
+    return E.mine_page(live=True)
+
+
+E.UNKNOWN_MISSES.clear()
+ctl, _ = render("KXMVE-C3", False, {A: "no"})
+rev, snap = render("KXMVE-C4", True, {A: "no"})
+ok("guard (lost mark/preview): a plain card with a lost pick shows the lost mark and 'Lost on'",
+   "class='n l'" in ctl and "Lost on" in ctl)
+ok("guard (lost mark): the review card with a lost pick has no lost mark", "Needs review" in rev and "class='n l'" not in rev)
+ok("guard (preview text): the review card says the review words, not 'Lost on'",
+   "needs review: Kalshi lets this combo miss a pick" in rev and "Lost on" not in rev)
+ok("guard: the review card is still pending in the snapshot", snap.get("KXMVE-C4", {}).get("status") == "pending")

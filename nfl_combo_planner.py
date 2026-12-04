@@ -22253,6 +22253,13 @@ def _my_open_rfqs(ticker):
     return [r for r in data.get("rfqs", []) if r.get("market_ticker") == ticker and r.get("id")]
 
 
+def _flag_known(market):
+    """Pin a combo as allowing missed picks, unless its field was only unreadable (a 429 or a missing field): an
+    unknown one is refused now but re-read next time, never pinned until restart."""
+    if market not in UNKNOWN_MISSES:
+        flag_misses(market)
+
+
 def carry_quote(legs, stake=5.0):
     """Ask Kalshi's combo makers for a price on these picks and withdraw the request straight away: never accepted.
     Returns the best YES price per $1 contract, or None. (#350) Never withdraws a request that is not its own: Kalshi
@@ -22267,7 +22274,7 @@ def carry_quote(legs, stake=5.0):
                                              for l in legs], "with_market_payload": True})
     market = made["market_ticker"]
     if allows_misses(made) or combo_market_refused(market, made):   # (#910) never priced
-        flag_misses(market)
+        _flag_known(market)
         return None
     if rfq_unsure(market):
         return None
@@ -22280,14 +22287,14 @@ def carry_quote(legs, stake=5.0):
     best, start = None, time.time()
     try:
         if allows_misses(rfq_made):                        # (#910) withdrawn by the finally below
-            flag_misses(market)
+            _flag_known(market)
             return None
         while time.time() - start < 15:
             time.sleep(1.5)
             qs = kalshi_send("GET", "/communications/quotes",
                              params={"rfq_id": rfq, "rfq_user_filter": "self"}).get("quotes", [])
             if any(allows_misses(q) for q in qs):          # (#910) refuse the lot; the finally withdraws the request
-                flag_misses(market)
+                _flag_known(market)
                 return None
             for q in qs:
                 if q.get("status") == "open" and q.get("no_bid_dollars"):
