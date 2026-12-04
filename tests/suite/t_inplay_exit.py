@@ -105,7 +105,7 @@ def t_offer():
     E.CTX.clear()
     E.CTX.update(stake=5.0, offers={}, combos=[{"kind": "own", "legs": legs, "fair": 5 / 0.36, "min": 5 / 0.36 * 0.95}])
     E.CFG.update(budget=500.0, accept_pct=95)
-    E.kalshi_send = lambda m, p, body=None, params=None: ({"market_ticker": "M"} if p.startswith("/multivariate") else
+    E.kalshi_send = lambda m, p, body=None, params=None: ({"market_ticker": "M", "market": {"ticker": "M", "mve_collection_ticker": "C", "allowed_leg_misses": 0}} if p.startswith("/multivariate") else
                                                          {"id": "r"} if p == "/communications/rfqs" else
                                                          {"quotes": [{"status": "open", "no_bid_dollars": "0.7", "id": "q"}]}
                                                          if p == "/communications/quotes" else {})

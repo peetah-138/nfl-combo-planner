@@ -25,7 +25,7 @@ OPEN = {"rfqs": []}
 def fake_send(method, path, body=None, params=None, **k):
     SENT.append((method, path))
     if method == "POST" and path.startswith("/multivariate_event_collections/"):
-        return {"market_ticker": "KXMVE-TEST-1"}
+        return {"market_ticker": "KXMVE-TEST-1", "market": {"ticker": "KXMVE-TEST-1", "mve_collection_ticker": "COLL", "allowed_leg_misses": 0}}
     if method == "GET" and path == "/communications/rfqs":
         if OPEN.get("boom"):
             raise RuntimeError("unreadable")

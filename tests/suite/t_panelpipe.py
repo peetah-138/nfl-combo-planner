@@ -246,7 +246,7 @@ ok("carry: the summary splits separate and same-game", {r["kind"] for r in cs["r
 # carry_pass never runs paused, on the Pi or without trading access, and never accepts
 sent = []
 E.kalshi_send = lambda m, path, body=None, params=None: (sent.append((m, path)) or
-                                                         ({"market_ticker": "MV1"} if "collections" in path else
+                                                         ({"market_ticker": "MV1", "market": {"ticker": "MV1", "mve_collection_ticker": "C", "allowed_leg_misses": 0}} if "collections" in path else
                                                           {"id": "R1"} if path.endswith("/rfqs") else
                                                           {"quotes": [{"status": "open", "no_bid_dollars": "0.7700"}]} if m == "GET" else {}))
 E.find_collection = lambda legs: "COLL"
@@ -272,7 +272,7 @@ ok("carry_pass: one quote, withdrawn, never accepted", did and any(m == "DELETE"
    and not any(m == "PUT" or "accept" in pth for m, pth in sent))
 rows_c = E.store_rows("select count(*) n from carry where source='carry'")[0]["n"]
 E.kalshi_send = lambda m, path, body=None, params=None: (sent.append((m, path)) or
-                                                         ({"market_ticker": "MV1"} if "collections" in path else
+                                                         ({"market_ticker": "MV1", "market": {"ticker": "MV1", "mve_collection_ticker": "C", "allowed_leg_misses": 0}} if "collections" in path else
                                                           {"id": "R2"} if path.endswith("/rfqs") else
                                                           {"quotes": []} if m == "GET" else {}))
 E.clear_my_rfqs = lambda t: sent.append(("CLEAR", t))
