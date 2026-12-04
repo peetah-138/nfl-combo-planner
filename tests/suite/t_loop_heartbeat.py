@@ -26,6 +26,16 @@ def boom(_):
 
 ok("a failing log never raises", E.loop_heartbeat("c", "z", NOW, log=boom) is False)
 
+# (#824a) a log that raised is not remembered as logged: the same line is tried again on the next call
+_n = {"c": 0}
+def _flaky_log(t):
+    _n["c"] += 1
+    if _n["c"] == 1:
+        raise RuntimeError("log broke once")
+ok("a failed log call returns False and is not remembered", E.loop_heartbeat("d", "w", NOW, log=_flaky_log) is False and "d" not in E.LOOP_BEAT)
+ok("the same loop logs on the very next call (not silenced for the window)", E.loop_heartbeat("d", "w", NOW + 1, log=_flaky_log) is True and _n["c"] == 2)
+ok("then the rate limit applies again", E.loop_heartbeat("d", "w", NOW + 2, log=_flaky_log) is False and _n["c"] == 2)
+
 # learning health: a clean look logs one line, a second look the same day does not
 E._sb_paper_table(); E._timing_table(); E._league_shadow_table(); E._exit_shadow_table(); E._ledger_table()
 E.store_x("create table if not exists bets(combo text primary key, first_seen real, cost real, pays real, legs text, status text, settled real)")
