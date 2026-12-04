@@ -88,7 +88,11 @@ VERDICT: KILL - the market's log loss is at or below the model's in all 2 season
 
 Plain English: the market is better calibrated than a free-forecast model in every slice, and even the optimistic
 maker variant loses. Caveats: the test window covers only summer and fall; the model's few high-probability calls
-(above 50%) were badly overconfident, so a sharper model could change the picture, but this one does not beat the price.
+(above 50%, about 110 brackets) hit far less often than predicted. Checked for a bug and found none: the tool's own bracket
+outcome matches Kalshi's settled result on all 9,348 brackets, and the mean of observed minus model mean is within 0.15 F in
+every city. Every such call is a tail bracket ("above X" or "below Y"), mostly NYC and Chicago, so the cause is the normal
+curve's thin tails and a spread learned from calm recent weeks, which fronts then break. A model with fatter tails and a
+season-aware spread is the obvious next try; this one does not beat the price.
 
 ## Safety, politeness and caveats
 
