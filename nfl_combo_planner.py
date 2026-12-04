@@ -8467,7 +8467,7 @@ def open_singles(max_age=30):
             except Exception:
                 pass
     out.sort(key=lambda x: (x["state"] != "live", x["state"] == "done", x["starts"] or "~"))   # order kept: smart sell walks it
-    SINGLES.update(at=time.time(), items=out, mk=mk, mk_at=mk_at, seen=True, read_at=time.time())   # a fallback copy has no stamp: never "fresh"
+    SINGLES.update(at=time.time(), items=out, mk=mk, mk_at=mk_at, seen=True, read_at=ACCT_POS.get("read_at"))   # (r163) the positions' real read time (a reused copy keeps its old stamp); none = never "fresh"
     return out
 
 
@@ -23551,7 +23551,7 @@ def _overlap_singles(strict=False):
         # (r163) a strict read also needs a RECENT account read. `read_at` is when the memory was really filled from the account
         # (a buy or sell zeroes `at`, never `read_at`); the source used is the one judged: SINGLES when it holds items, else the
         # newer of the two. Older than CAP_READ_AGE, or no stamp = unreadable (raises), never "no open singles".
-        stamp = SINGLES.get("read_at") if SINGLES.get("items") else max(float(SINGLES.get("read_at") or 0), float(ACCT_POS.get("read_at") or 0))
+        stamp = max(float(SINGLES.get("read_at") or 0), float(ACCT_POS.get("read_at") or 0))
         if not stamp or time.time() - float(stamp) > CAP_READ_AGE:
             raise RuntimeError("open singles read is too old")
     if SINGLES.get("items"):

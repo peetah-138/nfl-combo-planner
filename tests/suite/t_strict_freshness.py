@@ -52,6 +52,10 @@ state(BOUND + 1, 60, items=(), pos_age=30)
 ok("empty singles, positions read 30 s ago: strict reads empty", E._overlap_singles(strict=True) == [])
 state(BOUND + 1, 60, items=(), pos_age=BOUND + 1)
 ok("empty singles, both memories 121 s old: strict raises", raises(E._overlap_singles, strict=True))
+state(BOUND + 1, 60, pos_age=30)
+ok("items stale but positions read 30 s ago: the newer stamp counts, strict reads 2 singles", len(E._overlap_singles(strict=True)) == 2)
+state(BOUND + 1, 60, pos_age=BOUND + 1)
+ok("items and positions both 121 s old: strict raises", raises(E._overlap_singles, strict=True))
 state(60, 60)
 E.SINGLES.update(at=0)
 ok("a buy zeroing the 'at' stamp does not make a fresh read stale", len(E._overlap_singles(strict=True)) == 2)
@@ -98,3 +102,28 @@ E.SINGLES.update(seen=True, read_at=time.time())
 E._fetch_account(urgent=True)
 ok("hub path with the singles already read: no warning", not notes and E.HUB_SEEN_WARNED["done"] is False)
 E.console_note, E.hub_up, E.hub_call = _cn, _hu, _hc
+
+# 5. open_singles stamps the positions' REAL read time: a reused saved copy keeps its old stamp
+for age in (200, 100):
+    now = time.time()
+    E.SINGLES.clear(); E.SINGLES.update(at=0, items=[], mk={}, mk_at={}, seen=False)
+    E.ACCT_POS.clear(); E.ACCT_POS.update(at=now - age, items=[], seen=True, read_at=now - age)
+    E.open_singles(max_age=0)
+    ok(f"{age} s old positions copy reused: stamp keeps its age, strict {'raises' if age > BOUND else 'reads'}",
+       abs((time.time() - E.SINGLES["read_at"]) - age) < 5 and raises(E._overlap_singles, strict=True) == (age > BOUND))
+E.SINGLES.clear(); E.SINGLES.update(at=0, items=[], mk={}, mk_at={}, seen=False)
+E.ACCT_POS.clear(); E.ACCT_POS.update(at=time.time() - 200, items=[], seen=True)
+E.open_singles(max_age=0)
+ok("a reused copy with no stamp stays unstamped: strict raises", not E.SINGLES.get("read_at") and raises(E._overlap_singles, strict=True))
+
+# 6. killer_overlap with a stale balance fails closed (the exposure itself reads fine)
+_ke = E.killer_exposure
+E.killer_exposure = lambda now=None: {KEY: {"n": 0, "risk": 0.0}}
+leg = [{"ticker": hot["t"], "event": hot["event"]}]
+state(60, 60)
+ok("killer_overlap fresh balance (60 s): clear", E.killer_overlap(leg) is None)
+state(60, BOUND + 1)
+ok("killer_overlap stale balance (121 s): refuses as unreadable", E.killer_overlap(leg) == E.KILLER_OVERLAP_UNREAD)
+state(60, None)
+ok("killer_overlap balance stamp cleared: refuses as unreadable", E.killer_overlap(leg) == E.KILLER_OVERLAP_UNREAD)
+E.killer_exposure = _ke
