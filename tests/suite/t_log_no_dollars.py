@@ -37,3 +37,20 @@ for f in ["nfl_combo_planner.py", "watcher/combo_watcher.py"] + sorted(glob.glob
             if ("$" in lits or MONEY.search(seg)) and not any(fl == f and frag in seg for fl, frag in ALLOW):
                 bad.append("%s:%d %s" % (f, n.lineno, " ".join(seg.split())[:90]))
 ok("no audited log/print call prints a dollar amount", not bad, bad)
+
+# (2) the decision log's numeric fields and the flex-sale text, which also reaches the log as a note
+src = open(os.path.join(os.environ.get("REPO", "."), "nfl_combo_planner.py")).read()
+tree = ast.parse(src)
+bad2 = []
+for n in ast.walk(tree):
+    if isinstance(n, ast.Call) and ast.unparse(n.func) == "log_decision":
+        seg = ast.get_source_segment(src, n) or ""
+        keys = {k.value for d in ast.walk(n) if isinstance(d, ast.Dict) for k in d.keys if isinstance(k, ast.Constant)}
+        if keys & {"est", "bar"} or ("REAL OFFER" in seg and "offer" in keys):
+            bad2.append("%d dollar-valued key %s" % (n.lineno, sorted(keys & {"est", "bar", "offer"})))
+    if isinstance(n, ast.Subscript) and ast.unparse(n.value) == "rec" and isinstance(n.slice, ast.Constant) and n.slice.value in ("est", "bar") \
+            and isinstance(getattr(n, "ctx", None), ast.Store):
+        bad2.append("%d rec[%r] stored" % (n.lineno, n.slice.value))
+    if isinstance(n, ast.AugAssign) and isinstance(n.target, ast.Name) and n.target.id == "extra" and MONEY.search(ast.get_source_segment(src, n) or ""):
+        bad2.append("%d flex `extra` text carries money" % n.lineno)
+ok("no log_decision record carries an est/bar/offer dollar field on the REAL OFFER lines, and the flex text has no amount", not bad2, bad2)

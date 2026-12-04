@@ -154,7 +154,7 @@ def fa_overlap_strict_880():
 
     def good():
         E.ACCT_CACHE.update(at=time.time(), value=(bets, 100.0, "test"))
-        E.SINGLES.update(seen=True)                                # (#883) the singles were read from the account
+        E.SINGLES.update(seen=True, read_at=time.time())                                # (#883) the singles were read from the account
     good()
     base_line = (E._fa_overlap_ok(clear_extra) is True and E._fa_overlap_ok(hot_extra) is False)
     real_panel, real_singles, real_settings = E.panel_get, E._overlap_singles, E.overlap_settings

@@ -105,7 +105,8 @@ ok("control: the same low bar with an offer over cost does sell", ACC == ["C1"],
 BAR["v"] = ("smart", 12.0)
 
 log = open(E.SELL_LOG, encoding="utf-8").read()
-ok("the decision log has REAL OFFER asked lines with the offer and the bar", "REAL OFFER asked" in log and '"bar"' in log)
+ok("the decision log has REAL OFFER asked lines with the offer and the bar", "REAL OFFER asked" in log and '"offer_vs_bar"' in log)
+ok("those lines carry ratios, not dollar fields", '"est": ' not in log and '"bar": ' not in log)
 ok("the decision log says when a request was not sent", "REAL OFFER not asked" in log)
 
 SRC = open("wahome/engine.py", encoding="utf-8").read()

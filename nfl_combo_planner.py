@@ -13,7 +13,7 @@ from urllib.parse import quote, unquote
 import requests
 
 SEED = None  # leave as is
-VERSION = "2026.12.03.162"
+VERSION = "2026.12.04.163"
 UPDATE_URL = "https://raw.githubusercontent.com/peetah-138/nfl-combo-planner/main"   # new versions (your GitHub repo)
 
 # Starting values. The settings screen changes these for you and remembers them.
@@ -32,6 +32,7 @@ CFG = {
     "slate_shadow": True, # record slate-concentration aggregates (write-only, nothing reads them); false = off
     "mom_shadow": True,   # record the momentum-exit shadow (what a drop-based rule WOULD do; write-only, never sells); false = off
     "sig_shadow": True,   # record the early-exit test's shadow tables (write-only, nothing reads them); false = off
+    "polymarket_shadow": True,   # record-only Kalshi vs Polymarket price log (public read-only data; nothing decides from it); false = off
     "broad_shadow": True,   # watch-all recorder (bp_* tables): price paths + signals for every market already fetched; write-only; false = off
     "wp_shadow": True,    # (#483) record ESPN win chance beside Kalshi and our model (write-only, nothing reads it); false = off
     "wp_hist": True,      # (#483) keep ESPN's win-chance history and betting line for followed games (rate-limited GETs); false = off
@@ -666,6 +667,15 @@ def fetch_markets():
 
 
 def fetch_series(series):
+    out = fetch_series_raw(series)
+    price_seen_markets(out)                            # Smart Buy's price recorder: what we just read, no new call
+    prop_shadow(out, series)                           # (#323) player-prop prices, only if a prop series was read: no new call
+    return out
+
+
+def fetch_series_raw(series):
+    """The open markets of one series, paged from Kalshi (20 s a page). Touches no shared state and no league globals,
+    so a caller may run it with no lock held; fetch_series adds the recorders."""
     out, cursor = [], None
     while True:
         params = {"series_ticker": series, "status": "open", "limit": 1000}
@@ -677,8 +687,6 @@ def fetch_series(series):
         out += data.get("markets", [])
         cursor = data.get("cursor")
         if not cursor:
-            price_seen_markets(out)                    # Smart Buy's price recorder: what we just read, no new call
-            prop_shadow(out, series)                   # (#323) player-prop prices, only if a prop series was read: no new call
             return out
 
 
@@ -1131,13 +1139,15 @@ POLY_TAGS = {"nfl": ["nfl"], "nba": ["nba"], "nhl": ["nhl"], "ncaaf": ["cfb", "c
              "ncaamb": ["cbb", "ncaab"], "ncaawb": ["wncaab"], "ufc": ["ufc"], "euroleague": ["euroleague"]}
 
 
-def poly_games(code):
-    """Polymarket's two-way game markets for a league: [(name A, name B, chance A)], mid-price, liquid only."""
+def poly_games(code, timeout=12, headers=None):
+    """Polymarket's two-way game markets for a league: [(name A, name B, chance A)], mid-price, liquid only.
+    (`timeout`/`headers` are only for the record-only price shadow; the free lines call it with neither.)"""
     out = []
     for tag in POLY_TAGS.get(code, []):
         try:
-            r = requests.get("https://gamma-api.polymarket.com/events", timeout=12,
-                             params={"tag_slug": tag, "closed": "false", "active": "true", "limit": 200})
+            r = requests.get("https://gamma-api.polymarket.com/events", timeout=timeout,
+                             params={"tag_slug": tag, "closed": "false", "active": "true", "limit": 200},
+                             **({"headers": headers} if headers else {}))      # the free lines send none, as before
             evs = r.json() if r.ok else []
         except (requests.RequestException, ValueError):
             evs = []
@@ -2400,6 +2410,7 @@ def on_live(a, week):
     return in_week(a, week) or (a["status"] == "pending" and bool(a.get("week")) and a["week"] < (week or ""))
 
 
+HUB_SEEN_WARNED = {"done": False}   # (r162 nit) the one-time hub-path warning in _fetch_account
 ACCT_POS = {"at": 0, "items": []}      # every position from the last account read (singles and spreads too)
 # Kalshi's cash by exchange shard ("pot") from the last balance read: GET /portfolio/balance's balance_breakdown.
 # Kalshi's own app shows one total; API orders can only use the pot of their market's shard (docs: Exchange Sharding).
@@ -2929,6 +2940,9 @@ def _fetch_account(fresh=False, urgent=False):
         # Only a web-app copy with hub_conf forced (combo_watcher.py, "A") takes it, and it reads singles from the hub's
         # account, not from its own cache. The watcher's engine copies (E, H) trade from the machine that holds the keys,
         # have no hub of their own to call, and fill ACCT_POS below. If one ever did take it, extras would skip as "not loaded".
+        if not HUB_SEEN_WARNED["done"] and not (SINGLES.get("seen") or ACCT_POS.get("seen")):
+            HUB_SEEN_WARNED["done"] = True            # (r162 nit) once a run: strict extras read "not loaded" for as long as this path is taken
+            console_note("account read goes through the hub (hub_conf is set): strict overlap extras will read 'not loaded' on this copy")
         got = hub_call("account", timeout=30, **({"fresh": True} if fresh else {}),
                        **({"urgent": True} if urgent and not fresh else {}))
         if got and isinstance(got.get("value"), list):
@@ -2956,7 +2970,7 @@ def _fetch_account(fresh=False, urgent=False):
         step = "positions"
         # a failed read is not cached as "no positions" (#451)
         positions = read_with_retry(step, lambda: all_positions(key, key_id, strict=True), budget)
-        ACCT_POS.update(at=time.time(), items=positions, seen=True)
+        ACCT_POS.update(at=time.time(), items=positions, seen=True, read_at=time.time())
         step = "balance"
         bal = read_with_retry(step, lambda: account_get(key, key_id, "/portfolio/balance"), budget)
         note_pots(bal)
@@ -6692,7 +6706,7 @@ def auto_sell_now(plan):
                             told[t] = time.time()
                             log_decision({"combo": h.get("label", t), "ticker": t, "why": why, "kind": "combo", "result": "skipped",
                                           "note": f"REAL OFFER not asked: {gate_why}; the estimate never sells on its own",
-                                          "est": round(o.get("offer") or 0, 2), "bar": round(thr, 2)})
+                                          "est_vs_bar": round((o.get("offer") or 0) / max(o.get("frac", 1.0), 0.01) / thr, 2) if thr else None})   # a ratio, no dollar amount (privacy)
                         continue
                     real_ask_note(t)
                 o = get_cash_offer(t, f)
@@ -6705,7 +6719,8 @@ def auto_sell_now(plan):
                                   "note": f"REAL OFFER asked ({'estimate reached the bar' if from_est else 'partial'}): {'an offer' if got else 'no offer'} "
                                           f"(amounts not logged), "
                                           f"{'will try to sell' if clears else 'not sold'}",
-                                  "offer": round(got or 0, 2), "bar": round(slip * thr, 2), "estimate_driven": from_est})
+                                  "offer_vs_bar": round((got or 0) / (slip * thr), 2) if slip * thr else None,   # a ratio, no dollar amount (privacy)
+                                  "estimate_driven": from_est})
                 if not o.get("offer") or o["offer"] / max(o.get("frac", 1.0), 0.01) < slip * thr:
                     if clock:
                         log_decision({"combo": h.get("label", t), "ticker": t, "kind": "combo", "result": "skipped",
@@ -6735,7 +6750,8 @@ def auto_sell_now(plan):
                                    "legs": [tk for (_, tk), _ in h.get("need") or []]}
             try:                                      # (#300) log only: the estimate smart sell held this sale against
                 rec["disc"] = round(kalshi_discount(rec["live"]), 4)
-                rec["est"] = round(rec["disc"] * h["p"] * h["pays"] * o.get("frac", 1.0), 2)
+                _est = rec["disc"] * h["p"] * h["pays"] * o.get("frac", 1.0)
+                rec["est_vs_offer"] = round(_est / o["offer"], 3) if o.get("offer") else None   # a ratio, no dollar amount (privacy)
             except Exception:
                 pass
             _sb_block, _sb_why = salebar_blocks(rec)      # (#720) the league's learned sale bar: stricter only, never causes a sale
@@ -8354,7 +8370,7 @@ def open_singles(max_age=30):
         with open(KEYFILE, encoding="utf-8") as f:
             key = load_private_key(f.read())
         pos = all_positions(key, key_id, strict=True)   # raises on a failed read: nothing cached, live_view fails closed (#451)
-        ACCT_POS.update(at=time.time(), items=pos, seen=True)
+        ACCT_POS.update(at=time.time(), items=pos, seen=True, read_at=time.time())
     held = []
     for p in pos:
         t = p.get("ticker") or p.get("market_ticker")
@@ -8463,7 +8479,7 @@ def open_singles(max_age=30):
             except Exception:
                 pass
     out.sort(key=lambda x: (x["state"] != "live", x["state"] == "done", x["starts"] or "~"))   # order kept: smart sell walks it
-    SINGLES.update(at=time.time(), items=out, mk=mk, mk_at=mk_at, seen=True)   # a fallback copy has no stamp: never "fresh"
+    SINGLES.update(at=time.time(), items=out, mk=mk, mk_at=mk_at, seen=True, read_at=ACCT_POS.get("read_at"))   # (r163) the positions' real read time (a reused copy keeps its old stamp); none = never "fresh"
     return out
 
 
@@ -12312,7 +12328,7 @@ def _accept_with_retries(ticker, o, h, label, frac, agreed, floor=None):
                              "(amounts not logged)")
             extra = f" (after {attempt} retr{'y' if attempt == 1 else 'ies'})" if attempt else ""
             if fx is not None and fx.get("mode") == "flex" and not fx.get("old"):     # taken only because waiting looked worse
-                extra += f" (under the {money(agreed)} first offer: {fx.get('why')})"
+                extra += f" (under the first offer: {fx.get('why')})"   # no amount: this text is also logged
             paid = (h.get("cost") or 0) * frac if h else None     # this share's cost, as the auto-sell path judges it
             res = sale_result_note(o["offer"], paid, cutting=bool(getattr(_CASH_CTX, "cutting", False)))
             return f"✅ {label} cashed out for about {money(o['offer'])}{extra}" + (f": {res}." if res[0] != "(" else f" {res}.")
@@ -23543,6 +23559,19 @@ def _overlap_singles(strict=False):
     read", so it raises instead of looking like "no open singles"; the lenient callers still get the empty list."""
     if strict and not (SINGLES.get("seen") or ACCT_POS.get("seen")):
         raise RuntimeError("open singles not loaded yet")
+    if strict:
+        # (r163) a strict read also needs a RECENT account read. `read_at` is when the memory was really filled from the account
+        # (a buy or sell zeroes `at`, never `read_at`). The stamp judged is the one of the source actually RETURNED below:
+        # SINGLES when it holds items (stale SINGLES never passes on a fresher ACCT_POS stamp), else ACCT_POS' own stamp
+        # (when SINGLES is empty, the newer of the two, as the empty list may come from a fresh read of either).
+        # Older than CAP_READ_AGE, or no stamp = unreadable (raises), never "no open singles".
+        if SINGLES.get("items"):
+            stamp = SINGLES.get("read_at")
+        else:
+            stamp = max(float(SINGLES.get("read_at") or 0), float(ACCT_POS.get("read_at") or 0))
+        stamp = float(stamp or 0)
+        if not stamp or time.time() - float(stamp) > CAP_READ_AGE:
+            raise RuntimeError("open singles read is too old")
     if SINGLES.get("items"):
         return [{"t": x.get("t") or x.get("ticker"), "event": x.get("event") or "", "cost": x.get("cost") or 0,
                  "state": x.get("state")} for x in SINGLES.get("items") or []]
@@ -23619,8 +23648,12 @@ def game_exposure(bets=None, singles=None, panel_items=None, extra=(), strict=Fa
     return {k: {"n": x["n"], "risk": round(x["risk"], 2)} for k, x in out.items()}
 
 
-def _overlap_base():
-    """The panel's sizing base from the balance already read, without saving anything; None when unknown."""
+def _overlap_base(strict=False):
+    """The panel's sizing base from the balance already read, without saving anything; None when unknown.
+    (r163) `strict` (full auto's overlap check, killer deals): a balance read older than CAP_READ_AGE (or one marked
+    stale/cleared, `at` 0) is unknown too, so None; the lenient callers (display lists) are unchanged."""
+    if strict and (not ACCT_CACHE.get("at") or time.time() - ACCT_CACHE["at"] > CAP_READ_AGE):
+        return None
     v = ACCT_CACHE.get("value")
     bal = v[1] if v else None
     if bal is None:
@@ -23712,7 +23745,7 @@ def overlap_games(allow=(), base=None, exposure=None, strict=False, panel_items=
             return {}
         ex = game_exposure(strict=strict, panel_items=panel_items) if exposure is None else exposure
         if strict and base is None:
-            base = _overlap_base()
+            base = _overlap_base(strict=True)
             if base is None:
                 raise ValueError("no balance for the sizing base")
         if not ex:
@@ -23885,7 +23918,7 @@ def killer_overlap(legs):
         return None
     try:
         ex = killer_exposure()
-        base = _overlap_base()
+        base = _overlap_base(strict=True)
         if base is None:
             raise ValueError("no balance for the sizing base")
     except Exception as err:
@@ -26127,14 +26160,16 @@ def _ap_held(L, key, now):
         return True
 
 
-# Exploration floor (SKIP ONLY, for the bar and Smart Buy's level). A setting that skips nearly all of its own candidates starves
+# Exploration floor (SKIP ONLY, for the bar, Smart Buy's level and the hold-route win-chance bar). A setting that skips nearly all of its own candidates starves
 # the data that would show whether it is right, so it may not TIGHTEN further. Over the evidence window (FAL["days"] days) the
 # share of a league's settled candidates the setting skips may not pass EXPLORE["max_skip"]; over it, no tightening of that key
 # (the edge-decay and closing-line quick paths included). A tighten that would have qualified also vetoes any loosen that look
 # (no step either way); only when no tighten qualifies does a loosen proceed, through the existing path (the same shared gate,
 # brake priority, hold and one-step-a-week rules). The floor itself never proposes a loosen. It never adds a buy, raises a stake or
 # touches sells, guards or hedges. Fewer than EXPLORE["min_n"] candidates = too few to say, no floor; unreadable = no step.
-EXPLORE = {"recs": ("bar", "sbev"), "max_skip": 0.85, "min_n": 20}
+# sbwin's rows are the settled hold-route buys Smart Buy let through under today's SB_WIN_MIN, so its share is the share of those buys its level
+# would cut. skipfilter is NOT floored: its rows are the slots the gate already skipped, so "share skipped" there says nothing about real buys.
+EXPLORE = {"recs": ("bar", "sbev", "sbwin"), "max_skip": 0.85, "min_n": 20}
 
 
 def ap_starved(rec, rs, passes, cur):
@@ -26146,7 +26181,7 @@ def ap_starved(rec, rs, passes, cur):
     if len(ps) != len(rs) or not math.isfinite(float(cur)):
         raise ValueError("explore floor: unreadable")
     for r in rs:
-        for f in ("pct", "cut", "ev"):
+        for f in ("pct", "cut", "ev", "win"):
             if f in r and not math.isfinite(float(r[f])):
                 raise ValueError("explore floor: unreadable " + f)
     share = 1.0 - sum(1 for x in ps if x) / len(rs)
@@ -27456,6 +27491,7 @@ def _fal_plan(st, now):
             s["note"] = "switched off"                       # (sbwin) kill switch: no step, no revert, nothing read
             continue
         starved_keys = []
+        unreadable = []                                      # leagues whose rows could not be read this look (held, fail closed)
         try:
             by, passes = spec["load"](rec, now)
             s["n"] = sum(len(v) for v in by.values())
@@ -27541,9 +27577,12 @@ def _fal_plan(st, now):
                     starved, skip_share = ap_starved(rec, ers, passes, _fal_cur(vals, key))
                 except Exception as e3:                      # unreadable numbers in THIS league: no step for this league only (others carry on)
                     console_note("autopilot explore floor: " + type(e3).__name__ + " (" + key + ")")
+                    unreadable.append(key)                   # (r162 nit) the card says so plainly instead of "no clear lesson yet"
                     continue
+                sk = None
                 if starved:
-                    starved_keys.append({"rec": rec, "key": key, "share": skip_share})
+                    sk = {"rec": rec, "key": key, "share": skip_share, "borrow": borrow, "dropped": False}
+                    starved_keys.append(sk)
                 for dirn, new in _fal_moves(rec, _fal_cur(vals, key), rs, passes):
                     if rec == "open" and new > _ap_open_base(st):
                         continue                             # (#145) never above Pete's saved number
@@ -27574,6 +27613,7 @@ def _fal_plan(st, now):
                             found = [{"do": "step", "rec": rec, "key": key, "from": _fal_cur(vals, key), "to": tmv[0][1],
                                       "dir": "tighter", "ev": ev, "lb": lb, "borrow": False, "stale": False}]   # (a fading edge outranks a looser lesson on the same setting)
                 if starved and any(f["dir"] == "tighter" for f in found):
+                    sk["dropped"] = True                     # (r162 nit) only a tighten actually dropped earns the daily explore log line
                     found = []                               # exploration floor: a tighten that would have qualified (the edge-decay one too) is dropped AND vetoes
                     #   any looser step on the same setting, exactly as "both ways at once" and "a fading edge outranks a looser lesson" always did
                 if len(found) > 1:
@@ -27586,7 +27626,7 @@ def _fal_plan(st, now):
                             cands.append(f)
                     else:
                         cands.append(f)
-            explored.extend(starved_keys)
+            explored.extend(k for k in starved_keys if k["dropped"])   # (r162 nit) the log keeps 30 lines: a floor that blocked nothing writes none
             s["pass"] = bool(cands)
             if not cands:
                 s["note"] = "waiting for the paper check to back it" if any(v["rec"] == rec for v in vetoes) else "no clear lesson yet"
@@ -27601,6 +27641,8 @@ def _fal_plan(st, now):
                 pending.append((rec, max(cands, key=lambda c: c["lb"])))
             if starved_keys:
                 s["note"] = (s["note"] + "; " if s["note"] else "") + _explore_words(starved_keys[0])
+            if unreadable:                                   # (r162 nit) fail-closed stays; the card just says why nothing moved
+                s["note"] = (s["note"] + "; " if s["note"] and s["note"] != "no clear lesson yet" else "") + _unreadable_words(unreadable)
         except Exception as err:
             s["note"] = "couldn't read its data, no step (" + type(err).__name__ + ")"
             nochange.append(rec)
@@ -27626,8 +27668,16 @@ def _fal_plan(st, now):
 
 def _explore_words(e):
     """The exploration-floor line in plain words (a share of buys, never money)."""
-    return (f"The {_fal_name(e['key'])} already skips about {round(e['share'] * 100)}% of its own buys, so autopilot won't "
+    # (r162 nit) a borrowed (thin) setting is judged on the pooled leagues' candidates, so it is not "its own" buys
+    whose = "of the pooled leagues' buys it is judged on" if e.get("borrow") else "of its own buys"
+    return (f"The {_fal_name(e['key'])} already skips about {round(e['share'] * 100)}% {whose}, so autopilot won't "
             f"raise it further")
+
+
+def _unreadable_words(keys):
+    """Plain words for a league held because one of its rows could not be read (never money)."""
+    names = ", ".join(_fal_name(k) for k in keys)
+    return f"holding: some of the data for the {names} had an unreadable row, so autopilot makes no change to that setting until it reads cleanly"
 
 
 def _chal_tkey(key, dirn):
@@ -35919,6 +35969,170 @@ create index if not exists plays_t on plays(ticker, ts);
 create table if not exists suggestions(id text primary key, ts real, lg text, legs text, picks text, n int,
   pct real, pays real, stake real, fair real, kick real);
 """
+
+
+# ================================================================ Polymarket price shadow (record only)
+# Beside the Kalshi winner price, on a slow clock, note what Polymarket's PUBLIC market data says for the same game. No key,
+# no account, no trading. One row per game (side A) per pass, in `pm_shadow`. NOTHING reads the table except
+# tools/polymarket_gap_report.py (read-only) and the resolver below; no decision, order or page does. Every failure is
+# swallowed: a Polymarket outage costs rows, never anything else. Prices are fractions of 1.
+PMS = {"every": 300,          # seconds between passes (per process); the watcher loop also sleeps 300 s
+       "timeout": 6,          # seconds for one Polymarket request
+       "gap": 10,             # at least this many seconds between two Polymarket reads
+       "keep_days": 120, "max_rows": 200_000,
+       "ua": "combo-planner-shadow/1.0 (read-only price research)",   # one polite client name, no personal details
+       "last": 0.0, "last_req": 0.0, "tbl": None}
+
+
+def _pms_on():
+    """The kill switch, read from the shared settings file too (like live_panel_on), so a saved false stops every engine."""
+    try:
+        return bool(shared_flag("polymarket_shadow"))
+    except Exception:
+        return bool(CFG.get("polymarket_shadow", True))
+
+
+def _pms_tables():
+    db = STORE.get("db")
+    if db is None or PMS["tbl"] is db:
+        return db is not None
+    ok = store_x("create table if not exists pm_shadow(id integer primary key, ts real, league text, event text, ticker text, "
+                 "team text, kalshi real, poly real, sharp real, mins real, result integer)") is not None
+    ok = store_x("create index if not exists pm_shadow_t on pm_shadow(ticker, ts)") is not None and ok
+    ok = store_x("create index if not exists pm_shadow_ts on pm_shadow(ts)") is not None and ok   # the age prune must not scan
+    ok = store_x("create index if not exists pm_shadow_res on pm_shadow(result)") is not None and ok   # the resolver's "result is null"
+    if ok:
+        PMS["tbl"] = db
+    return ok
+
+
+def _pms_same(a, b):
+    """Two team names are the same team: equal once normalised, or one is the other's trailing nickname."""
+    a, b = norm_team(a), norm_team(b)
+    return bool(a and b and (a == b or a.endswith(" " + b) or b.endswith(" " + a)))
+
+
+def pm_shadow_plan(games, snap, now=None):
+    """Pure read of what the engine already holds: one dict per pre-game two-way game that has a Kalshi winner price.
+    Never fetches, never raises."""
+    out = []
+    try:
+        now = now or time.time()
+        parts = (snap or {}).get("parts") or {}
+        for e, sides in (games or {}).items():
+            if len(sides) != 2 or any(x.get("tie") for x in sides):
+                continue
+            a = sides[0]
+            name = a.get("book_name") or a.get("pick")
+            opp = sides[1].get("book_name") or sides[1].get("pick")
+            tot = sum(x["p"] for x in sides)
+            try:
+                kt = dt.datetime.fromisoformat(str(KICKOFF.get(e)).replace("Z", "+00:00")).timestamp()
+            except ValueError:
+                continue
+            if not name or not tot or kt <= now:
+                continue
+            pp = parts.get(name) or {}
+            sharp = pp.get("pinnacle") if pp.get("pinnacle") is not None else pp.get("odds service")
+            out.append({"league": ticker_sport(a["ticker"]), "event": e, "ticker": a["ticker"], "team": name, "opp": opp,
+                        "kalshi": round(a["p"] / tot, 4), "sharp": round(sharp, 4) if sharp is not None else None,
+                        "mins": round((kt - now) / 60, 1)})
+    except Exception as err:
+        console_note(f"polymarket shadow plan: {type(err).__name__}")
+        return []
+    return out
+
+
+def pm_poly_read(code, now=None):
+    """Polymarket's two-way game prices for a league ([(name A, name B, chance A)]), through the same reader the free lines
+    use (`poly_games`), with the shadow's own timeout and client name and a global rate limit. [] when off, too soon, or on
+    any failure. Call it OFF the odds lock."""
+    try:
+        now = now or time.time()
+        if not _pms_on() or now - PMS["last_req"] < PMS["gap"]:
+            return []
+        PMS["last_req"] = now
+        return poly_games(code, timeout=PMS["timeout"], headers={"User-Agent": PMS["ua"], "Accept": "application/json"})
+    except Exception as err:
+        console_note(f"polymarket shadow read: {type(err).__name__}")
+        return []
+
+
+def pm_shadow_write(plan, poly, now=None):
+    """Match the plan to Polymarket's games and store one row each. Returns rows written; never raises."""
+    try:
+        if not plan or not poly or not STORE.get("db") or not _pms_on() or not _pms_tables():
+            return 0
+        now = now or time.time()
+        rows = []
+        for r in plan:
+            def pair(na, nb, r=r):      # both names must be the game's two teams (when the plan knows the opponent)
+                if _pms_same(na, r["team"]):
+                    return not r.get("opp") or _pms_same(nb, r["opp"])
+                return _pms_same(nb, r["team"]) and (not r.get("opp") or _pms_same(na, r["opp"]))
+            pm = next(((p if _pms_same(na, r["team"]) else 1 - p) for na, nb, p in poly if pair(na, nb)), None)
+            if pm is None:
+                continue
+            rows.append((now, r["league"], r["event"], r["ticker"], r["team"], r["kalshi"], round(pm, 4), r["sharp"], r["mins"]))
+        if not rows:
+            return 0
+        with _SLOCK:
+            db = STORE["db"]
+            db.execute("begin")
+            try:
+                db.executemany("insert into pm_shadow(ts, league, event, ticker, team, kalshi, poly, sharp, mins) "
+                               "values(?,?,?,?,?,?,?,?,?)", rows)
+                db.execute("delete from pm_shadow where ts < ?", (now - PMS["keep_days"] * 86400,))
+                db.execute("delete from pm_shadow where id <= (select max(id) from pm_shadow) - ?", (PMS["max_rows"],))
+                db.execute("commit")
+            except Exception:
+                db.execute("rollback")
+                raise
+        return len(rows)
+    except Exception as err:
+        console_note(f"polymarket shadow write: {type(err).__name__}")
+        return 0
+
+
+def pm_shadow_run(code, games, snap, now=None):
+    """plan + read + write for one league in one call (the watcher does the steps itself so the read happens off the odds
+    lock). Returns rows written; never raises."""
+    try:
+        now = now or time.time()
+        if not _pms_on():
+            return 0
+        plan = pm_shadow_plan(games, snap, now)
+        if not plan:
+            return 0
+        return pm_shadow_write(plan, pm_poly_read(code, now), now)
+    except Exception as err:
+        console_note(f"polymarket shadow: {type(err).__name__}")
+        return 0
+
+
+def pm_shadow_resolve(now=None, limit=50):
+    """Mark rows of finished games won (1) or lost (0) from Kalshi's own settled results. Never raises."""
+    try:
+        if not _pms_on() or not STORE.get("db") or not _pms_tables():
+            return 0
+        now = now or time.time()
+        # over 4 hours past KICKOFF (ts + mins), newest first so old never-settling tickers cannot crowd the slots
+        tk = [r["ticker"] for r in store_rows("select ticker from pm_shadow where result is null and ts < ? group by ticker "
+                                              "having max(ts + coalesce(mins, 0) * 60) < ? order by max(ts) desc limit ?",
+                                              (now - 4 * 3600, now - 4 * 3600, limit))]   # ts < bound lets the ts index narrow the scan
+        res = fetch_results(tk) if tk else {}
+        n = 0
+        for t, out in res.items():
+            if out in ("yes", "no"):
+                store_x("update pm_shadow set result=? where ticker=?", (1 if out == "yes" else 0, t))
+                n += 1
+        # never settled 3 days after kickoff (void or cancelled): its own value, -1, never a win or a loss
+        store_x("update pm_shadow set result=-1 where result is null and ts < ? and ts + coalesce(mins, 0) * 60 < ?",
+              (now - 3 * 86400, now - 3 * 86400))
+        return n
+    except Exception as err:
+        console_note(f"polymarket shadow resolve: {type(err).__name__}")
+        return 0
 
 
 def store_open(path=None):
