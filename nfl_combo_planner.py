@@ -35980,6 +35980,7 @@ PMS = {"every": 300,          # seconds between passes (per process); the watche
        "timeout": 6,          # seconds for one Polymarket request
        "gap": 10,             # at least this many seconds between two Polymarket reads
        "keep_days": 120, "max_rows": 200_000,
+       "near": 4 * 3600,      # only a game kicking off within this many seconds gets a row (the watcher's PMS_NEAR gate is the same 4 h)
        "ua": "combo-planner-shadow/1.0 (read-only price research)",   # one polite client name, no personal details
        "last": 0.0, "last_req": 0.0, "tbl": None}
 
@@ -36030,8 +36031,8 @@ def pm_shadow_plan(games, snap, now=None):
                 kt = dt.datetime.fromisoformat(str(KICKOFF.get(e)).replace("Z", "+00:00")).timestamp()
             except ValueError:
                 continue
-            if not name or not tot or kt <= now:
-                continue
+            if not name or not tot or kt <= now or kt - now > PMS["near"]:
+                continue                # started, or too far off: a week's slate must not fill the table (keep_days would never apply)
             pp = parts.get(name) or {}
             sharp = pp.get("pinnacle") if pp.get("pinnacle") is not None else pp.get("odds service")
             out.append({"league": ticker_sport(a["ticker"]), "event": e, "ticker": a["ticker"], "team": name, "opp": opp,

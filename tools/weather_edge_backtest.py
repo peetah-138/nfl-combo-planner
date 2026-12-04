@@ -572,7 +572,7 @@ def load_events(cache, start, end):
         ev = defaultdict(lambda: {"obs": None, "markets": []})
         for m in json.loads(mp.read_text()):
             d = event_day(m["event_ticker"])
-            cp = cache / "candles" / (m["ticker"] + ".json")
+            cp = cache_file(cache, "candles", m["ticker"] + ".json")
             if not d or not start <= d <= end or not cp.exists() or m.get("result") not in ("yes", "no"):
                 continue
             try:
