@@ -5618,6 +5618,64 @@ def accuracy_loop(odds, every=300):
         time.sleep(every)
 
 
+PMS_NEAR = 4 * 3600      # only a game starting within this many seconds is worth a shadow row
+
+
+def pm_shadow_pass(odds, H, code, now=None):
+    """One league, one pass: [] when nothing to do. The cheap checks come BEFORE the odds lock is taken, so a league
+    with no Polymarket tag, a saved-off kill switch, or no game within a few hours costs no lock and no Kalshi fetch.
+    The odds lock is only held for the cached snapshot and the in-memory steps (week_games / attach_fair / the plan): the
+    Kalshi series are read in between with NO lock held (fetch_series_raw: no recorders, no shared state), so a real
+    approved buy never waits on a Kalshi or Polymarket read from here. (odds.get is the same call every loop makes; it
+    can refresh the cached free lines once per its TTL, as it does for them.)
+    Returns the plan to write (the Polymarket request and the write also happen OFF the lock)."""
+    if not hasattr(H, "pm_shadow_plan") or not hasattr(H, "pm_poly_read") or not hasattr(H, "fetch_series_raw"):
+        return []                                           # an old engine with a new watcher: nothing to do
+    if not H.shared_flag("polymarket_shadow"):              # per league: each engine reloads this switch on its own
+        return []
+    if code not in H.POLY_TAGS or code not in H.LEAGUES:
+        return []                                           # Polymarket has no market for this league (e.g. AHL)
+    now = now or time.time()
+    with odds.lock:                                         # short: the cached snapshot only, no network
+        soon = odds.soonest(odds.get(code, ""))
+    if not soon or soon - now > PMS_NEAR:                   # nothing starts within PMS_NEAR (4 h, wider than accuracy_loop's 25 min)
+        return []
+    markets = [m for ser in str(H.LEAGUES[code]["series"]).split(",") for m in H.fetch_series_raw(ser)]   # NO lock held, no shared state touched
+    with odds.lock:                                         # short: in-memory steps only, no network
+        snap = odds.get(code, "")                           # points the engine at this league again, then prices
+        games, _, _ = H.week_games(markets)
+        H.attach_fair(games, H.load_book_state(snap))
+        return H.pm_shadow_plan(games, snap)
+
+
+def pm_shadow_loop(odds, every=300):
+    """Record-only: beside Kalshi's winner price, note Polymarket's public price for the same game (engine `pm_shadow_*`).
+    The gates run before the odds lock (see pm_shadow_pass); the Polymarket request and the write happen OFF it. Every
+    failure is swallowed: nothing here can touch a decision, an order or a page. Nothing but
+    tools/polymarket_gap_report.py reads what it writes."""
+    time.sleep(150)
+    last_resolve = 0
+    while True:
+        try:
+            H = odds.engine()
+            for code in SHADOW_LEAGUES:
+                try:
+                    plan = pm_shadow_pass(odds, H, code)
+                    if plan:
+                        n = H.pm_shadow_write(plan, H.pm_poly_read(code))
+                        if n:
+                            log(f"polymarket shadow: recorded {n} {code} game(s)")
+                        time.sleep(H.PMS["gap"] + 1)         # the rate limit: one Polymarket read per gap
+                except Exception as err:
+                    log(f"polymarket shadow {code} skipped:", type(err).__name__)
+            if hasattr(H, "pm_shadow_resolve") and H.shared_flag("polymarket_shadow") and time.time() - last_resolve > 1800:
+                last_resolve = time.time()
+                H.pm_shadow_resolve()
+        except Exception as err:
+            log("polymarket shadow skipped:", type(err).__name__)
+        time.sleep(every)
+
+
 # ---------------------------------------------------------------- dev Mac log reading (issue #377, docs/LOG_ACCESS.md)
 # A read-only, redacted tail of this Mac's logs for the dev Mac, over Tailscale only. Off until Pete turns on
 # Settings › This Mac › "Let the dev Mac read logs" on this Mac itself, which makes a read-only code (only its SHA-256
@@ -6736,6 +6794,7 @@ def main():
                 threading.Thread(target=panel_loop, args=(odds, conf), daemon=True, name="panel").start()
                 threading.Thread(target=rebuild_loop, args=(odds, notifier), daemon=True, name="rebuild").start()
         threading.Thread(target=accuracy_loop, args=(odds,), daemon=True, name="accuracy").start()
+        threading.Thread(target=pm_shadow_loop, args=(odds,), daemon=True, name="pmshadow").start()
         if conf.get("webapp", True):
             start_webapp()
     if not backup:                                     # the Ready-to-promote scoreboard and its one-time push (#541)
