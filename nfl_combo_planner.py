@@ -2400,6 +2400,7 @@ def on_live(a, week):
     return in_week(a, week) or (a["status"] == "pending" and bool(a.get("week")) and a["week"] < (week or ""))
 
 
+HUB_SEEN_WARNED = {"done": False}   # (r162 nit) the one-time hub-path warning in _fetch_account
 ACCT_POS = {"at": 0, "items": []}      # every position from the last account read (singles and spreads too)
 # Kalshi's cash by exchange shard ("pot") from the last balance read: GET /portfolio/balance's balance_breakdown.
 # Kalshi's own app shows one total; API orders can only use the pot of their market's shard (docs: Exchange Sharding).
@@ -2929,6 +2930,9 @@ def _fetch_account(fresh=False, urgent=False):
         # Only a web-app copy with hub_conf forced (combo_watcher.py, "A") takes it, and it reads singles from the hub's
         # account, not from its own cache. The watcher's engine copies (E, H) trade from the machine that holds the keys,
         # have no hub of their own to call, and fill ACCT_POS below. If one ever did take it, extras would skip as "not loaded".
+        if not HUB_SEEN_WARNED["done"] and not (SINGLES.get("seen") or ACCT_POS.get("seen")):
+            HUB_SEEN_WARNED["done"] = True            # (r162 nit) once a run: strict extras read "not loaded" for as long as this path is taken
+            console_note("account read goes through the hub (hub_conf is set): strict overlap extras will read 'not loaded' on this copy")
         got = hub_call("account", timeout=30, **({"fresh": True} if fresh else {}),
                        **({"urgent": True} if urgent and not fresh else {}))
         if got and isinstance(got.get("value"), list):
@@ -27456,6 +27460,7 @@ def _fal_plan(st, now):
             s["note"] = "switched off"                       # (sbwin) kill switch: no step, no revert, nothing read
             continue
         starved_keys = []
+        unreadable = []                                      # leagues whose rows could not be read this look (held, fail closed)
         try:
             by, passes = spec["load"](rec, now)
             s["n"] = sum(len(v) for v in by.values())
@@ -27541,9 +27546,12 @@ def _fal_plan(st, now):
                     starved, skip_share = ap_starved(rec, ers, passes, _fal_cur(vals, key))
                 except Exception as e3:                      # unreadable numbers in THIS league: no step for this league only (others carry on)
                     console_note("autopilot explore floor: " + type(e3).__name__ + " (" + key + ")")
+                    unreadable.append(key)                   # (r162 nit) the card says so plainly instead of "no clear lesson yet"
                     continue
+                sk = None
                 if starved:
-                    starved_keys.append({"rec": rec, "key": key, "share": skip_share})
+                    sk = {"rec": rec, "key": key, "share": skip_share, "borrow": borrow, "dropped": False}
+                    starved_keys.append(sk)
                 for dirn, new in _fal_moves(rec, _fal_cur(vals, key), rs, passes):
                     if rec == "open" and new > _ap_open_base(st):
                         continue                             # (#145) never above Pete's saved number
@@ -27574,6 +27582,7 @@ def _fal_plan(st, now):
                             found = [{"do": "step", "rec": rec, "key": key, "from": _fal_cur(vals, key), "to": tmv[0][1],
                                       "dir": "tighter", "ev": ev, "lb": lb, "borrow": False, "stale": False}]   # (a fading edge outranks a looser lesson on the same setting)
                 if starved and any(f["dir"] == "tighter" for f in found):
+                    sk["dropped"] = True                     # (r162 nit) only a tighten actually dropped earns the daily explore log line
                     found = []                               # exploration floor: a tighten that would have qualified (the edge-decay one too) is dropped AND vetoes
                     #   any looser step on the same setting, exactly as "both ways at once" and "a fading edge outranks a looser lesson" always did
                 if len(found) > 1:
@@ -27586,7 +27595,7 @@ def _fal_plan(st, now):
                             cands.append(f)
                     else:
                         cands.append(f)
-            explored.extend(starved_keys)
+            explored.extend(k for k in starved_keys if k["dropped"])   # (r162 nit) the log keeps 30 lines: a floor that blocked nothing writes none
             s["pass"] = bool(cands)
             if not cands:
                 s["note"] = "waiting for the paper check to back it" if any(v["rec"] == rec for v in vetoes) else "no clear lesson yet"
@@ -27601,6 +27610,8 @@ def _fal_plan(st, now):
                 pending.append((rec, max(cands, key=lambda c: c["lb"])))
             if starved_keys:
                 s["note"] = (s["note"] + "; " if s["note"] else "") + _explore_words(starved_keys[0])
+            if unreadable:                                   # (r162 nit) fail-closed stays; the card just says why nothing moved
+                s["note"] = (s["note"] + "; " if s["note"] and s["note"] != "no clear lesson yet" else "") + _unreadable_words(unreadable)
         except Exception as err:
             s["note"] = "couldn't read its data, no step (" + type(err).__name__ + ")"
             nochange.append(rec)
@@ -27626,8 +27637,16 @@ def _fal_plan(st, now):
 
 def _explore_words(e):
     """The exploration-floor line in plain words (a share of buys, never money)."""
-    return (f"The {_fal_name(e['key'])} already skips about {round(e['share'] * 100)}% of its own buys, so autopilot won't "
+    # (r162 nit) a borrowed (thin) setting is judged on the pooled leagues' candidates, so it is not "its own" buys
+    whose = "of the pooled leagues' buys it is judged on" if e.get("borrow") else "of its own buys"
+    return (f"The {_fal_name(e['key'])} already skips about {round(e['share'] * 100)}% {whose}, so autopilot won't "
             f"raise it further")
+
+
+def _unreadable_words(keys):
+    """Plain words for a league held because one of its rows could not be read (never money)."""
+    names = ", ".join(_fal_name(k) for k in keys)
+    return f"holding: some of the data for the {names} had an unreadable row, so autopilot makes no change until it reads cleanly"
 
 
 def _chal_tkey(key, dirn):
