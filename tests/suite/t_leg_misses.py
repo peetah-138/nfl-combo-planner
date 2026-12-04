@@ -308,6 +308,7 @@ def t_held():
        and E.combo_has_misses("MVE-Z"))
     ok("... NOT cached (so it is read again) and not remembered as misses", "MVE-Z" not in cache and "MVE-Z" not in E.LEG_MISSES
        and "_misses" not in cache)
+    E.UNKNOWN_READ.clear()                  # (#914) an unknown one is re-read at most once a minute: that minute has passed
     mget({"allowed_leg_misses": 0})
     E.combo_legs("MVE-Z", cache)
     ok("... a later 0 clears the unknown flag and caches", not E.combo_has_misses("MVE-Z") and "MVE-Z" in cache)

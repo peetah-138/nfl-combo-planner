@@ -308,6 +308,7 @@ def load_engine():
     sys.argv = [ENGINE]
     spec.loader.exec_module(E)
     E.DEPRECATION_HOOK = deprecation_alert         # Kalshi retiring something: one push a day per notice
+    E.MISSES_HOOK = misses_alert                   # allowed_leg_misses unreadable on several buys in a row (#914)
     share_account_cooldown(E)
     return E
 
@@ -370,6 +371,20 @@ def deprecation_alert(code, conf=None):
     log("Kalshi retirement notice:", code)
     push(conf, f"Kalshi is retiring something the app uses ({code[:32]}). Claude is looking at it.",
          title="Kalshi change", priority="high", tag="kalshi-retired")
+    return True
+
+
+def misses_alert(n, conf=None):
+    """(#914) Several combo buys / price checks in a row were refused because Kalshi's allowed_leg_misses could not be read
+    (the engine sends this at most once an hour). One plain-English push (web push + ntfy); no new network beyond that push.
+    Returns True if sent."""
+    conf = conf or DEP["conf"]
+    log("combo buys refused, allowed_leg_misses unreadable:", n, "in a row")
+    if not conf or not conf.get("topic"):
+        return False
+    push(conf, f"Combo buys are paused: Kalshi's answers about missed picks couldn't be read {n} times in a row, so nothing "
+               "is being bought on those combos. Claude is looking at it.",
+         title="Combo check", priority="high", tag="combo-unreadable")
     return True
 
 
