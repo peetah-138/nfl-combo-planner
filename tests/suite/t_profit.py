@@ -218,7 +218,7 @@ def sec_c():
     def fake_send(method, path, body=None, params=None):
         calls.append((method, path))
         if path.startswith("/multivariate_event_collections/"):
-            return {"market_ticker": "KXMVE-TEST"}
+            return {"market_ticker": "KXMVE-TEST", "market": {"ticker": "KXMVE-TEST", "mve_collection_ticker": "C", "allowed_leg_misses": 0}}
         if path == "/communications/rfqs" and method == "POST":
             return {"id": "rfq1"}
         if path == "/communications/quotes":

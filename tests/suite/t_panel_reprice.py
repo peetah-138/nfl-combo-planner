@@ -48,7 +48,7 @@ E.store_quote = E.carry_note = E.note_quote_time = E.note_buy_ratio = lambda *a,
 def send(m, p, body=None, params=None):
     SENT.append((m, p))
     if p.startswith("/multivariate"):
-        return {"market_ticker": "M"}
+        return {"market_ticker": "M", "market": {"ticker": "M", "mve_collection_ticker": "C", "allowed_leg_misses": 0}}
     if p == "/communications/rfqs" and m == "POST":
         return {"id": "r9"}
     if p == "/communications/quotes":

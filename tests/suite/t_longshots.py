@@ -211,7 +211,7 @@ def t_offer():
     def send(method, path, body=None, params=None):
         calls.append((method, path))
         if path.startswith("/multivariate_event_collections/"):
-            return {"market_ticker": "KXMVE-1"}
+            return {"market_ticker": "KXMVE-1", "market": {"ticker": "KXMVE-1", "mve_collection_ticker": "C", "allowed_leg_misses": 0}}
         if path == "/communications/rfqs" and method == "POST":
             return {"id": "r1"}
         if path == "/communications/quotes":
