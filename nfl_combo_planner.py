@@ -13,7 +13,7 @@ from urllib.parse import quote, unquote
 import requests
 
 SEED = None  # leave as is
-VERSION = "2026.12.03.161"
+VERSION = "2026.12.03.162"
 UPDATE_URL = "https://raw.githubusercontent.com/peetah-138/nfl-combo-planner/main"   # new versions (your GitHub repo)
 
 # Starting values. The settings screen changes these for you and remembers them.
@@ -2575,14 +2575,18 @@ def acct_cooldown_clear():
     ACCT_COOL.update(until=0.0, fails=0)
 
 
-def acct_cooldown_good(bypass=False):
+def acct_cooldown_good(bypass=False, started=None):
     """(r160 nit) A full account read answered: the cooldown ends, but the back-off escalation only DECAYS by one step
     (a single good read, e.g. an urgent one, used to reset it to the 5 s start so the cooldown could bounce on and off).
     Three good reads in a row walk it back down; a 429 in between climbs it again.
     (r160 follow-up) A read that went out THROUGH an active cooldown (`bypass`: a sell, a guard or an urgent live read)
     proves nothing for the callers who are still waiting, so it neither clears `until` nor decays the step: the cooldown
-    ends on its own clock or on a genuine good read made outside one. A 429 on such a read still restarts it."""
+    ends on its own clock or on a genuine good read made outside one. A 429 on such a read still restarts it.
+    (r161 nit) `started` = the monotonic time this read began. If a cooldown now runs past that moment, another thread's 429
+    started it while this read was in flight, so this older good answer must not wipe it: nothing is cleared."""
     if bypass:
+        return
+    if started is not None and ACCT_COOL["until"] > started:
         return
     ACCT_COOL.update(until=0.0, fails=max(0, ACCT_COOL["fails"] - 1))
 
@@ -2592,7 +2596,7 @@ def acct_step_secs():
     return min(ACCT_COOL_BASE * 2 ** max(0, ACCT_COOL["fails"] - 1), ACCT_COOL_MAX)
 
 
-ACCT_LIVE_BYPASS = {"at": 0.0}  # monotonic time of the last cooldown-bypassing live-loop read (see live_read_urgent)
+ACCT_LIVE_BYPASS = {"at": float("-inf")}  # (r161 nit) -inf: the first bypass read is never throttled, however small the monotonic clock is; monotonic time of the last cooldown-bypassing live-loop read (see live_read_urgent)
 
 
 def live_read_urgent():
@@ -2921,7 +2925,10 @@ def fetch_account(max_age=60, every_league=False, urgent=False, flight_wait=45):
 
 def _fetch_account(fresh=False, urgent=False):
     ACCT_FAIL["step"] = None                      # (#757) a failure that never reaches the local reads has no step
-    if hub_up():
+    if hub_up():                                  # (#883) this early return never touches ACCT_POS, so never sets its `seen`.
+        # Only a web-app copy with hub_conf forced (combo_watcher.py, "A") takes it, and it reads singles from the hub's
+        # account, not from its own cache. The watcher's engine copies (E, H) trade from the machine that holds the keys,
+        # have no hub of their own to call, and fill ACCT_POS below. If one ever did take it, extras would skip as "not loaded".
         got = hub_call("account", timeout=30, **({"fresh": True} if fresh else {}),
                        **({"urgent": True} if urgent and not fresh else {}))
         if got and isinstance(got.get("value"), list):
@@ -2933,6 +2940,7 @@ def _fetch_account(fresh=False, urgent=False):
     if not (fresh or urgent) and acct_cooldown_left() > 0:    # Kalshi just said slow down: send nothing, fail like a failed read
         ACCT_FAIL["step"] = "cooldown"
         return None, None, ACCT_SLOW_NOTE
+    started = time.monotonic()                    # (r161 nit) when this read began, so a cooldown a 429 starts meanwhile is not wiped
     bypass = acct_cooldown_left() > 0             # (r160) this read goes out through a cooldown that other callers still obey
     step = "key"
     try:
@@ -2948,11 +2956,11 @@ def _fetch_account(fresh=False, urgent=False):
         step = "positions"
         # a failed read is not cached as "no positions" (#451)
         positions = read_with_retry(step, lambda: all_positions(key, key_id, strict=True), budget)
-        ACCT_POS.update(at=time.time(), items=positions)
+        ACCT_POS.update(at=time.time(), items=positions, seen=True)
         step = "balance"
         bal = read_with_retry(step, lambda: account_get(key, key_id, "/portfolio/balance"), budget)
         note_pots(bal)
-        acct_cooldown_good(bypass)                # only a genuine good read outside a cooldown clears it (a bypass read does not)
+        acct_cooldown_good(bypass, started)                # only a genuine good read outside a cooldown clears it (a bypass read does not)
     except (ValueError, PermissionError) as err:
         ACCT_FAIL["step"] = step                  # (#757) diagnostic only: which read failed, for the log
         return None, None, str(err)
@@ -8346,7 +8354,7 @@ def open_singles(max_age=30):
         with open(KEYFILE, encoding="utf-8") as f:
             key = load_private_key(f.read())
         pos = all_positions(key, key_id, strict=True)   # raises on a failed read: nothing cached, live_view fails closed (#451)
-        ACCT_POS.update(at=time.time(), items=pos)
+        ACCT_POS.update(at=time.time(), items=pos, seen=True)
     held = []
     for p in pos:
         t = p.get("ticker") or p.get("market_ticker")
@@ -8455,7 +8463,7 @@ def open_singles(max_age=30):
             except Exception:
                 pass
     out.sort(key=lambda x: (x["state"] != "live", x["state"] == "done", x["starts"] or "~"))   # order kept: smart sell walks it
-    SINGLES.update(at=time.time(), items=out, mk=mk, mk_at=mk_at)   # a fallback copy has no stamp: never "fresh"
+    SINGLES.update(at=time.time(), items=out, mk=mk, mk_at=mk_at, seen=True)   # a fallback copy has no stamp: never "fresh"
     return out
 
 
@@ -23527,10 +23535,14 @@ def overlap_settings():
     return shared_flag("overlap_guard"), int(num("overlap_n", 1, 10)), num("overlap_pct", 1, 50)
 
 
-def _overlap_singles():
+def _overlap_singles(strict=False):
     """Open singles, spreads and totals from what was last read: the Live list, else the raw account positions. The
     last items are used even after a buy or sell clears the read stamp (at=0), so a game doesn't drop under the line
-    in the minutes right after a buy, until the next account read."""
+    in the minutes right after a buy, until the next account read.
+    (#883) `strict` (full auto's overlap check only): memory that was never filled by an account read is "could not
+    read", so it raises instead of looking like "no open singles"; the lenient callers still get the empty list."""
+    if strict and not (SINGLES.get("seen") or ACCT_POS.get("seen")):
+        raise RuntimeError("open singles not loaded yet")
     if SINGLES.get("items"):
         return [{"t": x.get("t") or x.get("ticker"), "event": x.get("event") or "", "cost": x.get("cost") or 0,
                  "state": x.get("state")} for x in SINGLES.get("items") or []]
@@ -23544,14 +23556,16 @@ def _overlap_singles():
     return out
 
 
-def game_exposure(bets=None, singles=None, panel_items=None, extra=()):
+def game_exposure(bets=None, singles=None, panel_items=None, extra=(), strict=False):
     """{game: {"n": open bets on it, "risk": dollars they cost}} from what's already been read (never a lookup). A combo
     counts once on every game it touches, at its full cost (if that game goes wrong the whole stake goes). Today's
     panel bets (scheduled, buying, bought, or 'check': an unknown outcome counts as open) count too, unless the account
     already shows that bet. Settled bets and finished singles don't count.
     The pick lists call it with nothing (what's in memory, any failure = fewer bets). Killer deals (killer_overlap)
     pass every source read strictly instead, plus `extra`: [(tickers, cost)] for their own buys and standing orders,
-    each skipped when the account already shows that bet (one real bet never counts twice)."""
+    each skipped when the account already shows that bet (one real bet never counts twice).
+    (#880) `strict` (full auto's overlap check only): a panel that can't be read raises instead of counting as no bets.
+    (#883) strict also raises when the open singles were never loaded from the account (`_overlap_singles`)."""
     out = defaultdict(lambda: {"n": 0, "risk": 0.0})
     sets, tks, seen = set(), set(), set()
 
@@ -23572,15 +23586,19 @@ def game_exposure(bets=None, singles=None, panel_items=None, extra=()):
         legs = a.get("legs") or []
         sets.add(frozenset(l.get("ticker") for l in legs if l.get("ticker")))
         add([overlap_key(l.get("event") or "", l.get("ticker") or "") for l in legs], a.get("cost"))
-    for x in (_overlap_singles() if singles is None else singles):
+    for x in (_overlap_singles(strict=strict) if singles is None else singles):
         if not x["t"] or x["t"] in tks or x.get("state") in ("over", "done"):
             continue
         tks.add(x["t"])
         add([overlap_key(x["event"], x["t"])], x["cost"])
     if panel_items is None:
         try:
+            if strict and not STORE.get("db"):
+                raise RuntimeError("no history to read today's panel from")
             real = panel_get("real") if STORE.get("db") else None
         except Exception:
+            if strict:
+                raise
             real = None
         panel_items = (real or {}).get("items") or []
     for c in panel_items:
@@ -23680,16 +23698,23 @@ def overlap_log(kind, game, n, risk, why="", now=None):
         pass
 
 
-def overlap_games(allow=(), base=None, exposure=None):
+def overlap_games(allow=(), base=None, exposure=None, strict=False, panel_items=None):
     """{game: {"n", "risk", "why": "n"|"risk", "text"}} for every game over the line, without the ones in `allow`.
     Off (Settings › Money) or anything unreadable: {} (the lists show as before). base None: the count rule only.
     (#366) An allowed game whose open bets or dollars at risk are now higher than when Pete tapped Add anyway is
-    greyed again (only ever stricter). (#367) Greyed games and Add anyway taps are written to overlap_log."""
+    greyed again (only ever stricter). (#367) Greyed games and Add anyway taps are written to overlap_log.
+    (#880) `strict=True` is for money gates (full auto's extras): it is stricter than the lenient path (#883: it also raises when the singles were never loaded, and the caller can hand in the panel it already holds as `panel_items` so a database error cannot read as no panel bets). The settings, the
+    singles, today's panel or the sizing base unreadable (base None) RAISES instead of answering {} / dropping the
+    dollars-at-risk rule. The display lists never pass it and behave exactly as before."""
     try:
         on, n_max, pct = overlap_settings()
         if not on:
             return {}
-        ex = game_exposure() if exposure is None else exposure
+        ex = game_exposure(strict=strict, panel_items=panel_items) if exposure is None else exposure
+        if strict and base is None:
+            base = _overlap_base()
+            if base is None:
+                raise ValueError("no balance for the sizing base")
         if not ex:
             return {}
         if base is None:
@@ -23712,6 +23737,8 @@ def overlap_games(allow=(), base=None, exposure=None):
                 overlap_log("grey", k, x["n"], x["risk"], why="n" if by_n else "risk")
         return out
     except Exception as err:
+        if strict:
+            raise                                  # the caller logs its one line
         print("overlap guard:", type(err).__name__, err, flush=True)
         return {}
 
@@ -25506,13 +25533,43 @@ def fa_today_view():
         return None
 
 
-def _fa_overlap_ok(c):
-    """True when no game this extra touches is already over the overlap line. Unreadable: not ok (never a guess)."""
+def _fa_overlap_read(log=None, panel_items=None):
+    """(#880) The games over the overlap line, read strictly for full auto's extras, or None when any source can't be read
+    (the settings, the open singles, today's panel, or the balance for the sizing base): every extra is then skipped,
+    never waved through. Skip-only: it can only ever leave an extra out. Logs one plain line when it can't read."""
     try:
-        over = overlap_games(allow=overlap_allow([]))
+        return overlap_games(allow=overlap_allow([]), strict=True, panel_items=panel_items)
+    except Exception as err:
+        print(f"full auto overlap check couldn't read open bets ({type(err).__name__}: {err})", flush=True)
+        if log:
+            log("full auto: extras skipped, the open bets on each game could not be checked")
+        return None
+
+
+def _fa_overlap_ok(c, over=False, log=None):
+    """True when no game this extra touches is already over the overlap line. Unreadable: not ok (never a guess): the
+    settings, singles, panel and balance are read strictly where a failure can be detected (#880; not fully as strict as killer_overlap, see overlap_games). `over` is that read made once
+    for the pass (None = unreadable); left out, it is read here."""
+    try:
+        if over is False:
+            over = _fa_overlap_read(log)
+        if over is None:
+            return False
         legs = c.get("legs") or []
         return not overlap_of(over, [l.get("event") or "" for l in legs], [l.get("ticker") or "" for l in legs])
     except Exception:
+        return False
+
+
+def _fa_account_ok(log, quiet=False):
+    """(#818) True when the account reads. No readable account = no open-bet count, and overlap_games would then answer
+    {} (all clear) on the lenient path, so every extra is skipped for the pass. Read once, not once per extra."""
+    try:
+        cap_bets()
+        return True
+    except Exception:
+        if not quiet:
+            log("full auto: extras skipped, the Kalshi account could not be read")
         return False
 
 
@@ -25525,7 +25582,10 @@ def _fa_candidates(st, real, now, caut, log, quiet=False):
         items = [c for c in real.get("items", []) if c.get("state") in (None, "draft", "")]
     elif status == "approved":
         x = panel_extras(real)
-        items = [c for c in ((x or {}).get("items") or []) if _fa_overlap_ok(c)]
+        items = [c for c in ((x or {}).get("items") or []) if c] if _fa_account_ok(log, quiet) else []
+        if items:                                         # (#880) read once per pass, strictly; unreadable = every extra skipped
+            over = _fa_overlap_read(None if quiet else log, panel_items=real.get("items") or [])
+            items = [c for c in items if _fa_overlap_ok(c, over)]
     else:
         return None
     if fal_on(st):                                        # (#144) skip-only: what the learned numbers say to leave out
@@ -25907,6 +25967,11 @@ FAL = {"week": 7 * 86400, "look": 6 * 3600, "judge_max": 14 * 86400, "days": 60,
 EDGE_DECAY = {"recs": ("bar", "sbev", "sbwin"), "recent": 14 * 86400, "min_recent": 8, "min_old": 20, "min_stopped": 3,
               "cool": 14 * 86400, "clv_min": 5, "clv_recs": ("bar", "sbev")}
 FAL_FAST = {"tight_day": 86400}                          # a TIGHTENING may step again after a day (loosening keeps its week / 14 days)
+# Daily cadence (SKIP ONLY). These settings can only make full auto buy LESS, so a TIGHTENING of one is also watched for a day
+# (not a week) before the next step may come. Same shared gate, small steps, outer bounds, Undo / hold, brake priority and
+# fail-closed rules; a loosening of any setting, and every setting that can raise spending (stake, capuse, open, share, game),
+# keeps its week. The combined cap on skipped buy windows (timing) still applies.
+AP_DAILY = ("bar", "sbev", "skipfilter", "sbwin", "timing")
 # (#145 step 8) Buy timing, SKIP ONLY and ON by Pete's opt-in. False = a true no-op (nothing registered, saved timing values ignored).
 # On, it does nothing until the shared evidence rule passes for a bucket (42 days of timing data, 40 bets, older 70% / newer 30%, bootstrap).
 TIMING_LIVE = True
@@ -26060,6 +26125,32 @@ def _ap_held(L, key, now):
         return float(h.get(key) or 0) > now
     except (TypeError, ValueError):
         return True
+
+
+# Exploration floor (SKIP ONLY, for the bar and Smart Buy's level). A setting that skips nearly all of its own candidates starves
+# the data that would show whether it is right, so it may not TIGHTEN further. Over the evidence window (FAL["days"] days) the
+# share of a league's settled candidates the setting skips may not pass EXPLORE["max_skip"]; over it, no tightening of that key
+# (the edge-decay and closing-line quick paths included). A tighten that would have qualified also vetoes any loosen that look
+# (no step either way); only when no tighten qualifies does a loosen proceed, through the existing path (the same shared gate,
+# brake priority, hold and one-step-a-week rules). The floor itself never proposes a loosen. It never adds a buy, raises a stake or
+# touches sells, guards or hedges. Fewer than EXPLORE["min_n"] candidates = too few to say, no floor; unreadable = no step.
+EXPLORE = {"recs": ("bar", "sbev"), "max_skip": 0.85, "min_n": 20}
+
+
+def ap_starved(rec, rs, passes, cur):
+    """(starved, skipped share; counts every quote, edge-decay counts one per combo) for a bar / Smart Buy level `cur` on its league's candidates `rs`. It only tells the stepper to
+    stop tightening; it never loosens or buys by itself. RAISES on unreadable numbers (the caller then takes no step)."""
+    if rec not in EXPLORE["recs"] or len(rs) < EXPLORE["min_n"]:
+        return False, 0.0
+    ps = passes(rs, cur)
+    if len(ps) != len(rs) or not math.isfinite(float(cur)):
+        raise ValueError("explore floor: unreadable")
+    for r in rs:
+        for f in ("pct", "cut", "ev"):
+            if f in r and not math.isfinite(float(r[f])):
+                raise ValueError("explore floor: unreadable " + f)
+    share = 1.0 - sum(1 for x in ps if x) / len(rs)
+    return share > EXPLORE["max_skip"] + 1e-9, round(share, 4)
 
 
 def ap_gate(rec, key, rs, passes, a, b, last_at, clv=None):
@@ -26485,7 +26576,8 @@ PREGAME_WINDOWS = ("lt1h", "1-6h", "6-24h", "24h+")
 def learner_window_cap(blocked_first, extra):
     """(r160 nit) The combined cap: the timing skip and the CLV veto each have their own cap, so together they could shut all four
     pre-game buy windows. `blocked_first` = windows already blocked (timing skip), `extra` = windows the CLV veto wants, worst first.
-    Returns the part of `extra` that may be used so at least one pre-game window always stays open for a bet. Only ever removes
+    Returns the part of `extra` that may be used so the CLV veto's own share never shuts the last pre-game window (if the timing
+    skip alone has already blocked every pre-game window, that is not undone here: only the veto's share is capped). Only ever removes
     from `extra` (it can only let more buys through than the uncapped veto, never fewer than the timing skip alone)."""
     out, shut = [], {b for b in blocked_first if b in PREGAME_WINDOWS}
     for b in extra:
@@ -26884,6 +26976,19 @@ def _ap_risk(st, rows, now, since):
         tight = "loss"
     return {"n30": len(last30), "net30": net30, "quiet": quiet, "last": last, "tighten": tight,
             "loosen_ok": bool(quiet and not cautious and len(last30) >= FAL_RISK["net_min_n"] and net30 > 0)}
+
+
+def _ap_watch_secs(rec, lr):
+    """How long the last step of `rec` is watched before a new one may come: a day for a TIGHTENING of a skip-only setting
+    (AP_DAILY), a week for everything else (any loosening, every setting that can raise spending, and an edge-decay step)."""
+    try:
+        if lr.get("decay"):
+            return FAL["week"]                               # an edge-decay step keeps the slow, week-long watch
+        if rec in AP_DAILY and not _ap_looser(rec, float(lr["from"]), float(lr["to"])):
+            return FAL_FAST["tight_day"]
+    except Exception:
+        pass
+    return FAL["week"]
 
 
 def _ap_week_n(steps, rec, now, actions=()):
@@ -27343,12 +27448,14 @@ def _fal_plan(st, now):
     except Exception as e4:
         console_note("autopilot clv (decay): " + repr(e4))
     pending = []                                             # (rec, chosen step): arbitrated after every record has looked
+    explored = []                                            # keys held at the exploration floor this look (for the log line)
     for rec, spec in AP_REG.items():
         s = {"n": None, "min": spec["min_n"](rec), "pass": False, "at": round(now), "note": ""}
         status[rec] = s
         if rec == "sbwin" and not _sbwin_on(st):
             s["note"] = "switched off"                       # (sbwin) kill switch: no step, no revert, nothing read
             continue
+        starved_keys = []
         try:
             by, passes = spec["load"](rec, now)
             s["n"] = sum(len(v) for v in by.values())
@@ -27356,7 +27463,7 @@ def _fal_plan(st, now):
             lr = last.get(rec) if isinstance(last.get(rec), dict) else None
             if lr and not lr.get("judged"):                  # the last step is judged before anything new
                 age = now - float(lr["at"])
-                if age < FAL["week"]:
+                if age < _ap_watch_secs(rec, lr):
                     s["note"] = "watching its last step"
                     if not lr.get("borrow"):
                         continue
@@ -27430,6 +27537,13 @@ def _fal_plan(st, now):
                     ers = sorted(others, key=lambda r: r["k"])   # (a bar's easing back keeps judging on this, exactly as before)
                     ers_t = _fal_shrunk(rs, others)              # (a tightening judges on the shrunk mix of own and group)
                     borrow = True
+                try:                                         # (a borrowed, thin setting is judged on `ers`, the pooled group's candidates, not its own)
+                    starved, skip_share = ap_starved(rec, ers, passes, _fal_cur(vals, key))
+                except Exception as e3:                      # unreadable numbers in THIS league: no step for this league only (others carry on)
+                    console_note("autopilot explore floor: " + type(e3).__name__ + " (" + key + ")")
+                    continue
+                if starved:
+                    starved_keys.append({"rec": rec, "key": key, "share": skip_share})
                 for dirn, new in _fal_moves(rec, _fal_cur(vals, key), rs, passes):
                     if rec == "open" and new > _ap_open_base(st):
                         continue                             # (#145) never above Pete's saved number
@@ -27459,6 +27573,9 @@ def _fal_plan(st, now):
                         if ok:
                             found = [{"do": "step", "rec": rec, "key": key, "from": _fal_cur(vals, key), "to": tmv[0][1],
                                       "dir": "tighter", "ev": ev, "lb": lb, "borrow": False, "stale": False}]   # (a fading edge outranks a looser lesson on the same setting)
+                if starved and any(f["dir"] == "tighter" for f in found):
+                    found = []                               # exploration floor: a tighten that would have qualified (the edge-decay one too) is dropped AND vetoes
+                    #   any looser step on the same setting, exactly as "both ways at once" and "a fading edge outranks a looser lesson" always did
                 if len(found) > 1:
                     found = [f for f in found if not f["stale"]]   # a gated lesson beats the timed ease-back
                 if len(found) == 1:                          # both ways at once = no clear lesson
@@ -27469,12 +27586,12 @@ def _fal_plan(st, now):
                             cands.append(f)
                     else:
                         cands.append(f)
+            explored.extend(starved_keys)
             s["pass"] = bool(cands)
             if not cands:
                 s["note"] = "waiting for the paper check to back it" if any(v["rec"] == rec for v in vetoes) else "no clear lesson yet"
             elif now - float(steps.get(rec) or 0) < FAL["week"]:
                 fast = [c for c in cands if c["dir"] == "tighter" and not c.get("stale") and c["lb"] > 0 and c["ev"].get("via") != "clv" and not c["ev"].get("decay")   # (edge decay never steps twice in a week)
-                        and rec != "timing"                  # (#793) buy timing moves at most once a week: no fast second step
                         and now - float(steps.get(rec) or 0) >= FAL_FAST["tight_day"]]
                 if fast:                                     # tighten fast: the gate already passed (bootstrap low end above zero, newest 30% agree)
                     pending.append((rec, dict(max(fast, key=lambda c: c["lb"]), fast=True)))
@@ -27482,6 +27599,8 @@ def _fal_plan(st, now):
                     s["note"] = "one step a week: next one waits"
             else:
                 pending.append((rec, max(cands, key=lambda c: c["lb"])))
+            if starved_keys:
+                s["note"] = (s["note"] + "; " if s["note"] else "") + _explore_words(starved_keys[0])
         except Exception as err:
             s["note"] = "couldn't read its data, no step (" + type(err).__name__ + ")"
             nochange.append(rec)
@@ -27502,7 +27621,13 @@ def _fal_plan(st, now):
             if rec == "skipfilter":
                 a = dict(a, ctx=_skipf_both_sides(now))      # read here, outside the file lock; only used in the log line
             actions.append(a)
-    return {"actions": actions, "status": status, "nochange": nochange, "clv": clv_state, "vetoes": vetoes}
+    return {"actions": actions, "status": status, "nochange": nochange, "clv": clv_state, "vetoes": vetoes, "explore": explored}
+
+
+def _explore_words(e):
+    """The exploration-floor line in plain words (a share of buys, never money)."""
+    return (f"The {_fal_name(e['key'])} already skips about {round(e['share'] * 100)}% of its own buys, so autopilot won't "
+            f"raise it further")
 
 
 def _chal_tkey(key, dirn):
@@ -27581,6 +27706,14 @@ def _fal_apply(s, plan, now):
         if rec in AP_REG and now - float(L["nochg"].get(rec) or 0) >= 86400:
             say("nochange", rec, f"Autopilot: {FAL_NAMES[rec]}: no change, not enough evidence.")
             L["nochg"][rec] = round(now)
+    for e in plan.get("explore") or []:                      # held at the exploration floor: say so, at most once a day per setting
+        try:
+            ek = f"explore:{e['key']}"
+            if e["rec"] in AP_REG and now - float(L["nochg"].get(ek) or 0) >= 86400:
+                say("explore", e["key"], "Autopilot: " + _explore_words(e) + ".")
+                L["nochg"][ek] = round(now)
+        except Exception as err:
+            console_note("autopilot explore note: " + type(err).__name__)
     if not isinstance(L.get("chalthin"), dict):
         L["chalthin"] = {}
     for v in plan.get("vetoes") or []:                       # the run of weeks a step has been held back ONLY for thin paper data
@@ -27640,7 +27773,7 @@ def _fal_apply(s, plan, now):
             if _timing_cap_hit(vals, a):
                 continue                                     # (#793) never more than 2 of the 4 buy windows skipped at once
             if (now - float(L["steps"].get(rec) or 0) < FAL["week"]
-                    and not (a.get("fast") and a["dir"] == "tighter" and rec != "timing"
+                    and not (a.get("fast") and a["dir"] == "tighter"
                              and now - float(L["steps"].get(rec) or 0) >= FAL_FAST["tight_day"])) \
                     or (lr and not lr.get("judged") and not (lr.get("borrow") and lr.get("key") != key)) \
                     or abs(_fal_cur(vals, key) - a["from"]) > 1e-9:
@@ -27732,7 +27865,7 @@ def _fal_apply(s, plan, now):
         elif lr and not lr.get("judged") and lr.get("key") == key:
             if a["do"] == "revert" and abs(_fal_cur(vals, key) - lr["to"]) < 1e-9 \
                     and ap_clamp(rec, lr["from"]) is not None and not (cautious and _ap_looser(rec, lr["to"], lr["from"])):
-                why = ("the " + str(a["n"]) + " bets that change affected lost $" + format(-a["net"], ".2f") + " after fees in the week since."
+                why = ("the " + str(a["n"]) + " bets that change affected lost $" + format(-a["net"], ".2f") + " after fees since the step."
                        if a.get("why", "lost") == "lost" else
                        "its results could not be read." if a.get("why") == "unreadable" else
                        "too few bets came in over two weeks to show it helped.")
@@ -32537,7 +32670,8 @@ def knob_cap(name, pete="read", st=None, now=None):
         return None                                   # Unlimited (or unreadable): never lowered by this
     now = now or time.time()
     st = st if st is not None else knob_state()
-    sysv = ((st.get("settings") or {}).get(name) or {}).get("system")
+    rec = (st.get("settings") or {}).get(name) or {}
+    sysv = rec.get("system")
     if sysv is None or any(_knob_braked(st, g, now) for g in st.get("brake") or {}):
         return pete
     try:
@@ -32546,6 +32680,16 @@ def knob_cap(name, pete="read", st=None, now=None):
         return pete
     if k.get("max") is not None:
         sysv = min(sysv, k["max"])
+    if name == "hedge_cap" and pete <= 0:
+        return pete                                   # (#815) hedging off (zero or less): no raise applies
+    if name == "hedge_cap":                           # (#815) a raise is Pete's value when it was made PLUS a step, so it
+        try:                                          # follows his CURRENT value: lowering his cap lowers the raise too
+            base = float(rec.get("base"))
+            if base != base or base in (float("inf"), float("-inf")):
+                return pete
+        except (TypeError, ValueError):
+            return pete                               # no record of what it was raised from: fail closed, his own value
+        sysv = min(sysv, pete + max(sysv - base, 0.0))
     return max(pete, sysv)
 
 
@@ -33717,10 +33861,15 @@ def knob_tune(now=None, force=False, budget=KNOB_BUDGET):
             for name in ("auto_cap", "hedge_cap"):     # #260: Pete's own value, kept apart from any system raise
                 s = d["settings"].get(name) if isinstance(d["settings"].get(name), dict) else {}
                 d["settings"][name] = dict(s, pete=_knob_pete(name), system=s.get("system"))
-            if _knob_cap_put_blocked(cap_raise, ctl_now, caut_now, ctl_bad, d, now):
+            pete_now = d["settings"]["hedge_cap"].get("pete")      # (#815) read fresh just above, at save time
+            if _knob_cap_put_blocked(cap_raise, ctl_now, caut_now, ctl_bad, d, now) or (
+                    cap_raise and cap_raise["status"] == "stepped" and (
+                        pete_now is None or pete_now != cap_raise.get("pete", pete_now))):
                 cap_skipped.append(1)                 # (#796) a control or brake landed mid-run: no raise is saved
+                # (#815) or Pete changed his own hedge cap while the run judged: the raise was sized from the old value
             elif cap_raise and cap_raise["status"] == "stepped":
-                d["settings"]["hedge_cap"].update(system=cap_raise["to"], at=now, why=cap_raise["say"][:600])
+                d["settings"]["hedge_cap"].update(system=cap_raise["to"], base=pete_now, at=now,
+                                                  why=cap_raise["say"][:600])
             elif cap_raise:
                 d["settings"]["hedge_cap"].update(would=cap_raise["to"], would_at=now)
         _knob_save(put)
@@ -33868,7 +34017,7 @@ def knob_cap_step(rows, st, live, now):
             hon = {"blocks_raise": True}
         if hon.get("blocks_raise"):
             return None                               # too few finished hedges, a loss, or anything unreadable: no raise
-    return {"knob": "hedge_cap", "from": cur, "to": to, "status": "stepped" if live else "would step", "n": len(rows),
+    return {"knob": "hedge_cap", "from": cur, "to": to, "pete": pete, "status": "stepped" if live else "would step", "n": len(rows),
             **{x: ev[x] for x in ("gain", "share", "band", "t", "new", "hold", "hold_n")},
             "say": knob_step_say("hedge_cap", cur, to, ev, len(rows))}
 

@@ -84,7 +84,7 @@ for i in range(400):
                                 ("sl_prog", "sl_drop", "sl_checks", "sl_span", "sl_gap", "hedge_lock_share",
                                  "hedge_lock_cost", "hedge_checks", "sl_auto") if rng.random() < 0.5},
                          "lat": {}} for k in LG if rng.random() < 0.5},
-          "settings": {"hedge_cap": {"system": rng.choice([None, 120, 140, 400])}}}
+          "settings": {"hedge_cap": {"system": rng.choice([None, 120, 140, 400]), "base": 100}}}
     put_knobs(kn)
     tks = rng.sample(TK, rng.choice([1, 1, 2]))
     hg = {"locked": rng.uniform(5, 30), "cost": rng.uniform(1, 200)}
@@ -147,12 +147,12 @@ ok("a hedge never locks in a loss (the least lock-in can't go under 1x)", E.hedg
 
 # ---- the hedge cap: raised only up to $150, given back by a brake
 E.CFG["hedge_cap"] = 100
-put_knobs({"settings": {"hedge_cap": {"system": 400}}})
+put_knobs({"settings": {"hedge_cap": {"system": 400, "base": 100}}})
 ok("a system raise never goes past $150", E.hedge_cap_now() == 150)
-put_knobs({"settings": {"hedge_cap": {"system": 140}}, "brake": {"nfl": {"until": now + 60}}})
+put_knobs({"settings": {"hedge_cap": {"system": 140, "base": 100}}, "brake": {"nfl": {"until": now + 60}}})
 ok("a brake anywhere gives your own value back", E.hedge_cap_now() == 100)
 switch(False)
-put_knobs({"settings": {"hedge_cap": {"system": 140}}})
+put_knobs({"settings": {"hedge_cap": {"system": 140, "base": 100}}})
 ok("self-tuning off: your own value", E.hedge_cap_now() == 100)
 switch(True)
 rows = [{"kick": now - 86400 * 20 + i * 3600, "whole": 20.0, "locked": 30.0, "hcost": 105.0, "cost": 20.0, "cap": 100.0,
@@ -160,7 +160,7 @@ rows = [{"kick": now - 86400 * 20 + i * 3600, "whole": 20.0, "locked": 30.0, "hc
 _hv = E.hedge_honest_view
 E.hedge_honest_view = lambda: {"blocks_raise": False}      # #720: the estimate is judged here; the honest record has its own test
 for cap0, want in ((100, 110), (145, 150), (150, None)):
-    st = {"groups": {}, "brake": {}, "settings": {"hedge_cap": {"system": cap0 if cap0 > 100 else None}}}
+    st = {"groups": {}, "brake": {}, "settings": {"hedge_cap": {"system": cap0 if cap0 > 100 else None, "base": 100}}}
     r = E.knob_cap_step([dict(x, hcost=cap0 + 5 if cap0 < 150 else 155) for x in rows], st, True, now)
     if (r or {}).get("to") != want:
         print("cap step", cap0, r)

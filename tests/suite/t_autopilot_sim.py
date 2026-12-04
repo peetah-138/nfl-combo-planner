@@ -412,8 +412,10 @@ def rules_check(r):
             r.v(f"{tag}: loosened only {(e['t'] - e['cq']) / DAY:.1f} days after the brake was last cautious")
         if e["rec"] == "open" and e["b"] > MAXOPEN:
             r.v(f"{tag}: the open-bet limit went above Pete's {MAXOPEN}")
-        for x in ev[:i]:                                 # one step per setting per week (an Undo is Pete's, not a step)
-            if x["rec"] == e["rec"] and e["t"] - x["t"] < 7 * DAY and kind != "undo":
+        for x in ev[:i]:                                 # one step per setting per week, a day for a skip-only tightening (an Undo is Pete's, not a step)
+            daily = (not e["looser"]) and e["rec"] in E.AP_DAILY and e["t"] - x["t"] >= DAY - 60   # skip-only tightening: one step a DAY
+            back = (kind == "revert" and not x["looser"] and x["rec"] in E.AP_DAILY and abs(e["b"] - x["a"]) < 1e-6 and e["t"] - x["t"] >= DAY - 60)   # a lost skip-only step put back
+            if x["rec"] == e["rec"] and e["t"] - x["t"] < 7 * DAY and kind != "undo" and not daily and not back:
                 gx = [h for h in w.logs if h.get("key") == x["key"] and 0 <= x["t"] - h["at"] <= DAY]
                 if not gx or gx[-1].get("kind") != "undo":
                     r.v(f"{tag}: {x['key']} had already moved {(e['t'] - x['t']) / DAY:.1f} days earlier (one step per setting per week)")

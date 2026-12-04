@@ -96,7 +96,9 @@ ok("on by default", E.CFG.get("overlap_guard") is True and E.overlap_settings()[
 ok("all three keys are shared with the web app's settings",
    {"overlap_guard", "overlap_n", "overlap_pct"} <= set(E.SHARED_KEYS))
 REAL_GE = E.game_exposure
-E.game_exposure = lambda: 1 / 0
+def _boom(**kw):
+    return 1 / 0
+E.game_exposure = _boom
 ok("a failure means no guard, never a broken list", E.overlap_games() == {} and E.overlap_note([G1 + "-AAA"]) is None)
 E.game_exposure = REAL_GE
 
