@@ -194,3 +194,44 @@ tick(NOW)
 ok("one league unreadable: it takes no step", vals().get("bar:nba") == 0.5)
 ok("one league unreadable: the other league still tightens", vals().get("bar:nhl") == 0.5)
 E.ap_starved = _real
+
+# ---- (r162 nit 1) the daily explore log line is written only when a tighten was actually dropped (the log keeps 30 lines)
+SKIP_WIN[0] = True
+reset(); seed_mix(12, 88); at_half(week_ago=8)             # starved, but only a loosen would qualify: nothing was blocked
+note = (E._fal_plan(E.fa_state(), NOW)["status"].get("bar") or {}).get("note") or ""
+tick(NOW)
+ok("starved, no tighten dropped: no explore log line", not any("skips about" in l for l in log_lines()))
+ok("starved, no tighten dropped: the card still says it", "skips about" in note)
+SKIP_WIN[0] = False
+reset(); seed_mix(36, 264); at_half()                      # a tighten that qualified and was dropped
+tick(NOW)
+ok("a dropped tighten still writes the explore log line", sum("skips about" in l for l in log_lines()) == 1)
+
+# ---- (r162 nit 2) one unreadable row holds the league and the card says so plainly
+SKIP_WIN[0] = True
+reset(); seed_mix(12, 88); at_half(week_ago=8)
+E.ap_starved = lambda *a: (_ for _ in ()).throw(ValueError("unreadable"))
+tick(NOW)
+note = (E._fal_plan(E.fa_state(), NOW + 600)["status"].get("bar") or {}).get("note") or ""
+ok("unreadable row: still no step", vals() == {"bar:nba": 0.5})
+ok("unreadable row: the card says so plainly", "unreadable row" in note and "no change to that setting" in note and "no clear lesson" not in note)
+E.ap_starved = _real
+
+# ---- (r162 nit 3) a borrowed (thin) setting is judged on the pooled leagues, so the card does not say "its own buys"
+_own = E._explore_words({"key": "bar:nba", "share": 0.9})
+_bor = E._explore_words({"key": "bar:nba", "share": 0.9, "borrow": True})
+ok("own setting keeps 'its own buys'", "its own buys" in _own)
+ok("borrowed setting says pooled leagues", "pooled leagues" in _bor and "its own" not in _bor)
+
+# ---- (r162 nit 4) the hub path of _fetch_account never sets `seen`: warn once, read unchanged
+_notes = []
+_cn, _hu, _hc = E.console_note, E.hub_up, E.hub_call
+E.console_note = lambda m: _notes.append(m)
+E.hub_up = lambda: True
+E.hub_call = lambda *a, **k: {"value": [[], 1.0, None]}
+E.HUB_SEEN_WARNED["done"] = False
+E.ACCT_POS.pop("seen", None); E.SINGLES.pop("seen", None)
+r1 = E._fetch_account(); r2 = E._fetch_account()
+ok("hub path: read is unchanged", r1 == ([], 1.0, None) and r2 == r1)
+ok("hub path: warns exactly once", sum("hub_conf" in n for n in _notes) == 1)
+E.console_note, E.hub_up, E.hub_call = _cn, _hu, _hc
