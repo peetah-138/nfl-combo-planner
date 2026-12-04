@@ -23549,9 +23549,15 @@ def _overlap_singles(strict=False):
         raise RuntimeError("open singles not loaded yet")
     if strict:
         # (r163) a strict read also needs a RECENT account read. `read_at` is when the memory was really filled from the account
-        # (a buy or sell zeroes `at`, never `read_at`); the source used is the one judged: SINGLES when it holds items, else the
-        # newer of the two. Older than CAP_READ_AGE, or no stamp = unreadable (raises), never "no open singles".
-        stamp = max(float(SINGLES.get("read_at") or 0), float(ACCT_POS.get("read_at") or 0))
+        # (a buy or sell zeroes `at`, never `read_at`). The stamp judged is the one of the source actually RETURNED below:
+        # SINGLES when it holds items (stale SINGLES never passes on a fresher ACCT_POS stamp), else ACCT_POS' own stamp
+        # (when SINGLES is empty, the newer of the two, as the empty list may come from a fresh read of either).
+        # Older than CAP_READ_AGE, or no stamp = unreadable (raises), never "no open singles".
+        if SINGLES.get("items"):
+            stamp = SINGLES.get("read_at")
+        else:
+            stamp = max(float(SINGLES.get("read_at") or 0), float(ACCT_POS.get("read_at") or 0))
+        stamp = float(stamp or 0)
         if not stamp or time.time() - float(stamp) > CAP_READ_AGE:
             raise RuntimeError("open singles read is too old")
     if SINGLES.get("items"):

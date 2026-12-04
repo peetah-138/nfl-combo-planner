@@ -10,7 +10,7 @@ Two fail-closed gaps from the Release 162 reviews. Both only make strict overlap
 
 Before and after, exact values (`t_strict_freshness.py`): singles read 121 s ago, strict raises (before: returned both singles); 119-or-60 s ago, unchanged. Balance read 121 s ago or cleared, strict base None (before: 50.0 on the test fake); 60 s ago, 50.0 as before.
 
-Review fixes: `open_singles` reusing a saved positions copy (up to 300 s old) keeps that copy's real read stamp instead of stamping now, and a strict singles read judges the newer of the singles and positions stamps (a fresh positions read is not refused). Both only stricter or equal.
+Review fixes: `open_singles` reusing a saved positions copy (up to 300 s old) keeps that copy's real read stamp instead of stamping now, and a strict singles read judges the stamp of the source it returns: SINGLES' own stamp when SINGLES has items (stale items are refused even if positions were read more recently), the newer of the two only when SINGLES is empty. Both only stricter or equal.
 
 Tests: `t_strict_freshness.py` (new); `t_fullauto.py` and `t_acct_failclosed.py` fixtures now stamp a fresh read.
 
