@@ -26129,7 +26129,7 @@ EXPLORE = {"recs": ("bar", "sbev"), "max_skip": 0.85, "min_n": 20}
 
 
 def ap_starved(rec, rs, passes, cur):
-    """(starved, skipped share) for a bar / Smart Buy level `cur` on its league's candidates `rs`. It only tells the stepper to
+    """(starved, skipped share; counts every quote, edge-decay counts one per combo) for a bar / Smart Buy level `cur` on its league's candidates `rs`. It only tells the stepper to
     stop tightening; it never loosens or buys by itself. RAISES on unreadable numbers (the caller then takes no step)."""
     if rec not in EXPLORE["recs"] or len(rs) < EXPLORE["min_n"]:
         return False, 0.0
@@ -27528,12 +27528,14 @@ def _fal_plan(st, now):
                     ers = sorted(others, key=lambda r: r["k"])   # (a bar's easing back keeps judging on this, exactly as before)
                     ers_t = _fal_shrunk(rs, others)              # (a tightening judges on the shrunk mix of own and group)
                     borrow = True
-                starved, skip_share = ap_starved(rec, ers, passes, _fal_cur(vals, key))   # raises on unreadable data: no step for the record
+                try:
+                    starved, skip_share = ap_starved(rec, ers, passes, _fal_cur(vals, key))
+                except Exception as e3:                      # unreadable numbers in THIS league: no step for this league only (others carry on)
+                    console_note("autopilot explore floor: " + type(e3).__name__ + " (" + key + ")")
+                    continue
                 if starved:
                     starved_keys.append({"rec": rec, "key": key, "share": skip_share})
                 for dirn, new in _fal_moves(rec, _fal_cur(vals, key), rs, passes):
-                    if dirn == "tighter" and starved:
-                        continue                             # exploration floor: it already skips too much of its own data to tighten further
                     if rec == "open" and new > _ap_open_base(st):
                         continue                             # (#145) never above Pete's saved number
                     if dirn == "looser" and (cautious or held):
@@ -27555,13 +27557,16 @@ def _fal_plan(st, now):
                     if ok:                                   # (found is built from the gate alone: the paper check never shapes it)
                         found.append({"do": "step", "rec": rec, "key": key, "from": _fal_cur(vals, key), "to": new,
                                       "dir": dirn, "ev": ev, "lb": lb, "borrow": borrow, "stale": stale})
-                if not starved and not any(f["dir"] == "tighter" for f in found) and not borrow and not held and rec in EDGE_DECAY["recs"] and _edge_decay_on(st):
+                if not any(f["dir"] == "tighter" for f in found) and not borrow and not held and rec in EDGE_DECAY["recs"] and _edge_decay_on(st):
                     tmv = [(d2, n2) for d2, n2 in _fal_moves(rec, _fal_cur(vals, key), rs, passes) if d2 == "tighter"]
                     if tmv:                                  # a decaying edge: one tighter step on lighter evidence (never loosens, never adds a buy)
                         ok, ev, lb = _edge_decay_check(rec, key, rs, passes, _fal_cur(vals, key), tmv[0][1], clv_bet, now, since.get(key) or 0)
                         if ok:
                             found = [{"do": "step", "rec": rec, "key": key, "from": _fal_cur(vals, key), "to": tmv[0][1],
                                       "dir": "tighter", "ev": ev, "lb": lb, "borrow": False, "stale": False}]   # (a fading edge outranks a looser lesson on the same setting)
+                if starved and any(f["dir"] == "tighter" for f in found):
+                    found = []                               # exploration floor: a tighten that would have qualified (the edge-decay one too) is dropped AND vetoes
+                    #   any looser step on the same setting, exactly as "both ways at once" and "a fading edge outranks a looser lesson" always did
                 if len(found) > 1:
                     found = [f for f in found if not f["stale"]]   # a gated lesson beats the timed ease-back
                 if len(found) == 1:                          # both ways at once = no clear lesson
@@ -27613,7 +27618,7 @@ def _fal_plan(st, now):
 def _explore_words(e):
     """The exploration-floor line in plain words (a share of buys, never money)."""
     return (f"The {_fal_name(e['key'])} already skips about {round(e['share'] * 100)}% of its own buys, so autopilot won't "
-            f"raise it further and may ease it back toward the start")
+            f"raise it further")
 
 
 def _chal_tkey(key, dirn):
@@ -27696,7 +27701,7 @@ def _fal_apply(s, plan, now):
         try:
             ek = f"explore:{e['key']}"
             if e["rec"] in AP_REG and now - float(L["nochg"].get(ek) or 0) >= 86400:
-                say("explore", e["key"], "Autopilot: " + _explore_words(e) + ". Nothing was changed.")
+                say("explore", e["key"], "Autopilot: " + _explore_words(e) + ".")
                 L["nochg"][ek] = round(now)
         except Exception as err:
             console_note("autopilot explore note: " + type(err).__name__)
