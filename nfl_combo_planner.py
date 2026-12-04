@@ -26131,14 +26131,16 @@ def _ap_held(L, key, now):
         return True
 
 
-# Exploration floor (SKIP ONLY, for the bar and Smart Buy's level). A setting that skips nearly all of its own candidates starves
+# Exploration floor (SKIP ONLY, for the bar, Smart Buy's level and the hold-route win-chance bar). A setting that skips nearly all of its own candidates starves
 # the data that would show whether it is right, so it may not TIGHTEN further. Over the evidence window (FAL["days"] days) the
 # share of a league's settled candidates the setting skips may not pass EXPLORE["max_skip"]; over it, no tightening of that key
 # (the edge-decay and closing-line quick paths included). A tighten that would have qualified also vetoes any loosen that look
 # (no step either way); only when no tighten qualifies does a loosen proceed, through the existing path (the same shared gate,
 # brake priority, hold and one-step-a-week rules). The floor itself never proposes a loosen. It never adds a buy, raises a stake or
 # touches sells, guards or hedges. Fewer than EXPLORE["min_n"] candidates = too few to say, no floor; unreadable = no step.
-EXPLORE = {"recs": ("bar", "sbev"), "max_skip": 0.85, "min_n": 20}
+# sbwin's rows are the settled hold-route buys Smart Buy let through under today's SB_WIN_MIN, so its share is the share of those buys its level
+# would cut. skipfilter is NOT floored: its rows are the slots the gate already skipped, so "share skipped" there says nothing about real buys.
+EXPLORE = {"recs": ("bar", "sbev", "sbwin"), "max_skip": 0.85, "min_n": 20}
 
 
 def ap_starved(rec, rs, passes, cur):
@@ -26150,7 +26152,7 @@ def ap_starved(rec, rs, passes, cur):
     if len(ps) != len(rs) or not math.isfinite(float(cur)):
         raise ValueError("explore floor: unreadable")
     for r in rs:
-        for f in ("pct", "cut", "ev"):
+        for f in ("pct", "cut", "ev", "win"):
             if f in r and not math.isfinite(float(r[f])):
                 raise ValueError("explore floor: unreadable " + f)
     share = 1.0 - sum(1 for x in ps if x) / len(rs)

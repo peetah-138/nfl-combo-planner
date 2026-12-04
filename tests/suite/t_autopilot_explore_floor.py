@@ -88,7 +88,7 @@ def log_lines():
 
 
 # ---- the constant and the pure check
-ok("limit is a documented constant near 85%", 0.8 <= E.EXPLORE["max_skip"] <= 0.9 and set(E.EXPLORE["recs"]) == {"bar", "sbev"})
+ok("limit is a documented constant near 85%", 0.8 <= E.EXPLORE["max_skip"] <= 0.9 and set(E.EXPLORE["recs"]) == {"bar", "sbev", "sbwin"})
 rows = [{"k": i, "d": 1.0, "s": 5.0, "pct": 95.1, "cut": 95.0} for i in range(40)]
 pz = lambda rs, v: [r["pct"] >= r["cut"] + v for r in rs]
 ok("a level skipping nearly everything is starved", E.ap_starved("bar", rows, pz, 0.5)[0] is True)
