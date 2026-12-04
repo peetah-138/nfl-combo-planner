@@ -32,6 +32,7 @@ CFG = {
     "slate_shadow": True, # record slate-concentration aggregates (write-only, nothing reads them); false = off
     "mom_shadow": True,   # record the momentum-exit shadow (what a drop-based rule WOULD do; write-only, never sells); false = off
     "sig_shadow": True,   # record the early-exit test's shadow tables (write-only, nothing reads them); false = off
+    "polymarket_shadow": True,   # record-only Kalshi vs Polymarket price log (public read-only data; nothing decides from it); false = off
     "broad_shadow": True,   # watch-all recorder (bp_* tables): price paths + signals for every market already fetched; write-only; false = off
     "wp_shadow": True,    # (#483) record ESPN win chance beside Kalshi and our model (write-only, nothing reads it); false = off
     "wp_hist": True,      # (#483) keep ESPN's win-chance history and betting line for followed games (rate-limited GETs); false = off
@@ -1131,13 +1132,15 @@ POLY_TAGS = {"nfl": ["nfl"], "nba": ["nba"], "nhl": ["nhl"], "ncaaf": ["cfb", "c
              "ncaamb": ["cbb", "ncaab"], "ncaawb": ["wncaab"], "ufc": ["ufc"], "euroleague": ["euroleague"]}
 
 
-def poly_games(code):
-    """Polymarket's two-way game markets for a league: [(name A, name B, chance A)], mid-price, liquid only."""
+def poly_games(code, timeout=12, headers=None):
+    """Polymarket's two-way game markets for a league: [(name A, name B, chance A)], mid-price, liquid only.
+    (`timeout`/`headers` are only for the record-only price shadow; the free lines call it with neither.)"""
     out = []
     for tag in POLY_TAGS.get(code, []):
         try:
-            r = requests.get("https://gamma-api.polymarket.com/events", timeout=12,
-                             params={"tag_slug": tag, "closed": "false", "active": "true", "limit": 200})
+            r = requests.get("https://gamma-api.polymarket.com/events", timeout=timeout,
+                             params={"tag_slug": tag, "closed": "false", "active": "true", "limit": 200},
+                             **({"headers": headers} if headers else {}))      # the free lines send none, as before
             evs = r.json() if r.ok else []
         except (requests.RequestException, ValueError):
             evs = []
@@ -35940,6 +35943,152 @@ create index if not exists plays_t on plays(ticker, ts);
 create table if not exists suggestions(id text primary key, ts real, lg text, legs text, picks text, n int,
   pct real, pays real, stake real, fair real, kick real);
 """
+
+
+# ================================================================ Polymarket price shadow (record only)
+# Beside the Kalshi winner price, on a slow clock, note what Polymarket's PUBLIC market data says for the same game. No key,
+# no account, no trading. One row per game (side A) per pass, in `pm_shadow`. NOTHING reads the table except
+# tools/polymarket_gap_report.py (read-only) and the resolver below; no decision, order or page does. Every failure is
+# swallowed: a Polymarket outage costs rows, never anything else. Prices are fractions of 1.
+PMS = {"every": 300,          # seconds between passes (per process); the watcher loop also sleeps 300 s
+       "timeout": 6,          # seconds for one Polymarket request
+       "gap": 10,             # at least this many seconds between two Polymarket reads
+       "keep_days": 120, "max_rows": 200_000,
+       "ua": "combo-planner-shadow/1.0 (read-only price research)",   # one polite client name, no personal details
+       "last": 0.0, "last_req": 0.0, "tbl": None}
+
+
+def _pms_on():
+    return bool(CFG.get("polymarket_shadow", True))
+
+
+def _pms_tables():
+    db = STORE.get("db")
+    if db is None or PMS["tbl"] is db:
+        return db is not None
+    ok = store_x("create table if not exists pm_shadow(id integer primary key, ts real, league text, event text, ticker text, "
+                 "team text, kalshi real, poly real, sharp real, mins real, result integer)") is not None
+    ok = store_x("create index if not exists pm_shadow_t on pm_shadow(ticker, ts)") is not None and ok
+    if ok:
+        PMS["tbl"] = db
+    return ok
+
+
+def _pms_same(a, b):
+    """Two team names are the same team: equal once normalised, or one is the other's trailing nickname."""
+    a, b = norm_team(a), norm_team(b)
+    return bool(a and b and (a == b or a.endswith(" " + b) or b.endswith(" " + a)))
+
+
+def pm_shadow_plan(games, snap, now=None):
+    """Pure read of what the engine already holds: one dict per pre-game two-way game that has a Kalshi winner price.
+    Never fetches, never raises."""
+    out = []
+    try:
+        now = now or time.time()
+        parts = (snap or {}).get("parts") or {}
+        for e, sides in (games or {}).items():
+            if len(sides) != 2 or any(x.get("tie") for x in sides):
+                continue
+            a = sides[0]
+            name = a.get("book_name") or a.get("pick")
+            tot = sum(x["p"] for x in sides)
+            try:
+                kt = dt.datetime.fromisoformat(str(KICKOFF.get(e)).replace("Z", "+00:00")).timestamp()
+            except ValueError:
+                continue
+            if not name or not tot or kt <= now:
+                continue
+            pp = parts.get(name) or {}
+            sharp = pp.get("pinnacle") if pp.get("pinnacle") is not None else pp.get("odds service")
+            out.append({"league": ticker_sport(a["ticker"]), "event": e, "ticker": a["ticker"], "team": name,
+                        "kalshi": round(a["p"] / tot, 4), "sharp": round(sharp, 4) if sharp is not None else None,
+                        "mins": round((kt - now) / 60, 1)})
+    except Exception as err:
+        console_note(f"polymarket shadow plan: {type(err).__name__}")
+        return []
+    return out
+
+
+def pm_poly_read(code, now=None):
+    """Polymarket's two-way game prices for a league ([(name A, name B, chance A)]), through the same reader the free lines
+    use (`poly_games`), with the shadow's own timeout and client name and a global rate limit. [] when off, too soon, or on
+    any failure. Call it OFF the odds lock."""
+    try:
+        now = now or time.time()
+        if not _pms_on() or now - PMS["last_req"] < PMS["gap"]:
+            return []
+        PMS["last_req"] = now
+        return poly_games(code, timeout=PMS["timeout"], headers={"User-Agent": PMS["ua"], "Accept": "application/json"})
+    except Exception as err:
+        console_note(f"polymarket shadow read: {type(err).__name__}")
+        return []
+
+
+def pm_shadow_write(plan, poly, now=None):
+    """Match the plan to Polymarket's games and store one row each. Returns rows written; never raises."""
+    try:
+        if not plan or not poly or not STORE.get("db") or not _pms_on() or not _pms_tables():
+            return 0
+        now = now or time.time()
+        rows = []
+        for r in plan:
+            pm = next(((p if _pms_same(na, r["team"]) else 1 - p) for na, nb, p in poly
+                       if _pms_same(na, r["team"]) or _pms_same(nb, r["team"])), None)
+            if pm is None:
+                continue
+            rows.append((now, r["league"], r["event"], r["ticker"], r["team"], r["kalshi"], round(pm, 4), r["sharp"], r["mins"]))
+        if not rows:
+            return 0
+        with _SLOCK:
+            db = STORE["db"]
+            db.execute("begin")
+            try:
+                db.executemany("insert into pm_shadow(ts, league, event, ticker, team, kalshi, poly, sharp, mins) "
+                               "values(?,?,?,?,?,?,?,?,?)", rows)
+                db.execute("delete from pm_shadow where ts < ?", (now - PMS["keep_days"] * 86400,))
+                db.execute("delete from pm_shadow where id <= (select max(id) from pm_shadow) - ?", (PMS["max_rows"],))
+                db.execute("commit")
+            except Exception:
+                db.execute("rollback")
+                raise
+        return len(rows)
+    except Exception as err:
+        console_note(f"polymarket shadow write: {type(err).__name__}")
+        return 0
+
+
+def pm_shadow_run(code, games, snap, now=None):
+    """plan + read + write for one league in one call (the watcher does the steps itself so the read happens off the odds
+    lock). Returns rows written; never raises."""
+    try:
+        now = now or time.time()
+        if not _pms_on():
+            return 0
+        plan = pm_shadow_plan(games, snap, now)
+        if not plan:
+            return 0
+        return pm_shadow_write(plan, pm_poly_read(code, now), now)
+    except Exception as err:
+        console_note(f"polymarket shadow: {type(err).__name__}")
+        return 0
+
+
+def pm_shadow_resolve(now=None, limit=50):
+    """Mark rows of finished games won (1) or lost (0) from Kalshi's own settled results. Never raises."""
+    try:
+        if not _pms_on() or not STORE.get("db") or not _pms_tables():
+            return 0
+        now = now or time.time()
+        tk = [r["ticker"] for r in store_rows("select distinct ticker from pm_shadow where result is null and ts < ? limit ?",
+                                              (now - 4 * 3600, limit))]
+        res = fetch_results(tk) if tk else {}
+        for t, out in res.items():
+            store_x("update pm_shadow set result=? where ticker=?", (1 if out == "yes" else 0, t))
+        return len(res)
+    except Exception as err:
+        console_note(f"polymarket shadow resolve: {type(err).__name__}")
+        return 0
 
 
 def store_open(path=None):

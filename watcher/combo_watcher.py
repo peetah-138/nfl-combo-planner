@@ -5618,6 +5618,38 @@ def accuracy_loop(odds, every=300):
         time.sleep(every)
 
 
+def pm_shadow_loop(odds, every=300):
+    """Record-only: beside Kalshi's winner price, note Polymarket's public price for the same game (engine `pm_shadow_*`).
+    The plan is read under the odds lock; the Polymarket request and the write happen OFF it. Every failure is swallowed:
+    nothing here can touch a decision, an order or a page. Nothing but tools/polymarket_gap_report.py reads what it writes."""
+    time.sleep(150)
+    last_resolve = 0
+    while True:
+        try:
+            H = odds.engine()
+            if H.CFG.get("polymarket_shadow", True):
+                for code in SHADOW_LEAGUES:
+                    try:
+                        with odds.lock:
+                            snap = odds.get(code, "")
+                            games, _, _ = H.week_games(H.fetch_markets())
+                            H.attach_fair(games, H.load_book_state(snap))
+                            plan = H.pm_shadow_plan(games, snap)
+                        if plan:
+                            n = H.pm_shadow_write(plan, H.pm_poly_read(code))
+                            if n:
+                                log(f"polymarket shadow: recorded {n} {code} game(s)")
+                            time.sleep(H.PMS["gap"] + 1)             # the rate limit: one Polymarket read per gap
+                    except Exception as err:
+                        log(f"polymarket shadow {code} skipped:", type(err).__name__)
+                if time.time() - last_resolve > 1800:
+                    last_resolve = time.time()
+                    H.pm_shadow_resolve()
+        except Exception as err:
+            log("polymarket shadow skipped:", type(err).__name__)
+        time.sleep(every)
+
+
 # ---------------------------------------------------------------- dev Mac log reading (issue #377, docs/LOG_ACCESS.md)
 # A read-only, redacted tail of this Mac's logs for the dev Mac, over Tailscale only. Off until Pete turns on
 # Settings › This Mac › "Let the dev Mac read logs" on this Mac itself, which makes a read-only code (only its SHA-256
@@ -6736,6 +6768,7 @@ def main():
                 threading.Thread(target=panel_loop, args=(odds, conf), daemon=True, name="panel").start()
                 threading.Thread(target=rebuild_loop, args=(odds, notifier), daemon=True, name="rebuild").start()
         threading.Thread(target=accuracy_loop, args=(odds,), daemon=True, name="accuracy").start()
+        threading.Thread(target=pm_shadow_loop, args=(odds,), daemon=True, name="pmshadow").start()
         if conf.get("webapp", True):
             start_webapp()
     if not backup:                                     # the Ready-to-promote scoreboard and its one-time push (#541)
