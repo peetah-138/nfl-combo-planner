@@ -16,6 +16,7 @@ E.REBUILD_FLAG = os.path.join(E.HERE, "panel_rebuild.flag"); E.REBUILD_STATE = o
 E.BUY_FLAG = os.path.join(E.HERE, "panel_buy.flag")
 E.fetch_account = lambda **k: ([], 300.0, None)
 E.ACCT_CACHE.update(at=0, value=([], 300.0, None))   # (#880) the overlap check needs the balance the real read caches
+E.SINGLES.update(seen=True)   # (#883) the open singles count as read from the account
 E.account_events = lambda *a, **k: set()
 SENT = []
 E.kalshi_send = lambda *a, **k: (SENT.append((a, k)) or {})          # every Kalshi call is recorded, none leaves

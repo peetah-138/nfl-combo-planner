@@ -154,6 +154,7 @@ def fa_overlap_strict_880():
 
     def good():
         E.ACCT_CACHE.update(at=time.time(), value=(bets, 100.0, "test"))
+        E.SINGLES.update(seen=True)                                # (#883) the singles were read from the account
     good()
     base_line = (E._fa_overlap_ok(clear_extra) is True and E._fa_overlap_ok(hot_extra) is False)
     real_panel, real_singles, real_settings = E.panel_get, E._overlap_singles, E.overlap_settings
@@ -182,7 +183,18 @@ def fa_overlap_strict_880():
     E.ACCT_CACHE.update(value=([], None, "test"))                  # base unknown, nothing at the line: still skipped
     out["base-empty"] = E._fa_overlap_ok(clear_extra) is False
     good()
-    E.panel_get = boom                                             # the whole pass: one log line, no extra survives
+    E._overlap_singles = boom                                      # the whole pass: one log line, no extra survives
+    logged = []
+    try:
+        E.panel_extras = lambda r: {"items": [{"legs": LEGS}, {"legs": [hot]}]}
+        cands = E._fa_candidates({}, {"status": "approved", "items": []}, time.time(), {"level": 0},
+                                 lambda *a: logged.append(a))
+    finally:
+        E._overlap_singles = real_singles
+    out["pass"] = not (cands or []) and len(logged) == 1
+    # (#883) the panel full auto already holds is passed in: a database error cannot read as "no panel bets"
+    good()
+    E.panel_get = boom
     logged = []
     try:
         E.panel_extras = lambda r: {"items": [{"legs": LEGS}, {"legs": [hot]}]}
@@ -190,7 +202,25 @@ def fa_overlap_strict_880():
                                  lambda *a: logged.append(a))
     finally:
         E.panel_get = real_panel
-    out["pass"] = not (cands or []) and len(logged) == 1
+    out["panel-held"] = [c["legs"] for c in cands or []] == [LEGS] and not logged
+    # a panel bet already on that game counts, read from the held panel, still without panel_get
+    good()
+    E.panel_get = boom
+    pan = [{"state": "scheduled", "stake": 5.0, "legs": [{"ticker": LEGS[0]["ticker"], "event": LEGS[0].get("event") or ""}]}] * 2
+    try:
+        over = E._fa_overlap_read(panel_items=pan)
+    finally:
+        E.panel_get = real_panel
+    out["panel-counted"] = isinstance(over, dict) and E.overlap_key(LEGS[0].get("event") or "", LEGS[0]["ticker"]) in over
+    # (#883) singles never loaded from the account: skipped with one plain line; loaded and empty: readable as before
+    good()
+    E.SINGLES.update(seen=False, at=0, items=[]); E.ACCT_POS.update(seen=False, at=0, items=[])
+    lines = []
+    out["singles-unloaded"] = (E._fa_overlap_read(lambda *a: lines.append(a)) is None and len(lines) == 1
+                               and E._fa_overlap_ok(clear_extra) is False and isinstance(E.overlap_games(), dict)
+                               and isinstance(E.game_exposure(), dict))
+    good()
+    out["singles-loaded-empty"] = E._fa_overlap_ok(clear_extra) is True and E._fa_overlap_ok(hot_extra) is False
     good()
     E.overlap_settings = lambda: (False, 2, 8)                     # switch off: nothing read, nothing skipped
     try:
