@@ -23549,14 +23549,15 @@ def _overlap_singles():
     return out
 
 
-def game_exposure(bets=None, singles=None, panel_items=None, extra=()):
+def game_exposure(bets=None, singles=None, panel_items=None, extra=(), strict=False):
     """{game: {"n": open bets on it, "risk": dollars they cost}} from what's already been read (never a lookup). A combo
     counts once on every game it touches, at its full cost (if that game goes wrong the whole stake goes). Today's
     panel bets (scheduled, buying, bought, or 'check': an unknown outcome counts as open) count too, unless the account
     already shows that bet. Settled bets and finished singles don't count.
     The pick lists call it with nothing (what's in memory, any failure = fewer bets). Killer deals (killer_overlap)
     pass every source read strictly instead, plus `extra`: [(tickers, cost)] for their own buys and standing orders,
-    each skipped when the account already shows that bet (one real bet never counts twice)."""
+    each skipped when the account already shows that bet (one real bet never counts twice).
+    (#880) `strict` (full auto's overlap check only): a panel that can't be read raises instead of counting as no bets."""
     out = defaultdict(lambda: {"n": 0, "risk": 0.0})
     sets, tks, seen = set(), set(), set()
 
@@ -23584,8 +23585,12 @@ def game_exposure(bets=None, singles=None, panel_items=None, extra=()):
         add([overlap_key(x["event"], x["t"])], x["cost"])
     if panel_items is None:
         try:
+            if strict and not STORE.get("db"):
+                raise RuntimeError("no history to read today's panel from")
             real = panel_get("real") if STORE.get("db") else None
         except Exception:
+            if strict:
+                raise
             real = None
         panel_items = (real or {}).get("items") or []
     for c in panel_items:
@@ -23685,16 +23690,23 @@ def overlap_log(kind, game, n, risk, why="", now=None):
         pass
 
 
-def overlap_games(allow=(), base=None, exposure=None):
+def overlap_games(allow=(), base=None, exposure=None, strict=False):
     """{game: {"n", "risk", "why": "n"|"risk", "text"}} for every game over the line, without the ones in `allow`.
     Off (Settings › Money) or anything unreadable: {} (the lists show as before). base None: the count rule only.
     (#366) An allowed game whose open bets or dollars at risk are now higher than when Pete tapped Add anyway is
-    greyed again (only ever stricter). (#367) Greyed games and Add anyway taps are written to overlap_log."""
+    greyed again (only ever stricter). (#367) Greyed games and Add anyway taps are written to overlap_log.
+    (#880) `strict=True` is for money gates (full auto's extras): it is stricter than the lenient path (known gaps: panel_get swallows database errors and _overlap_singles reads memory and never raises). The settings, the
+    singles, today's panel or the sizing base unreadable (base None) RAISES instead of answering {} / dropping the
+    dollars-at-risk rule. The display lists never pass it and behave exactly as before."""
     try:
         on, n_max, pct = overlap_settings()
         if not on:
             return {}
-        ex = game_exposure() if exposure is None else exposure
+        ex = game_exposure(strict=strict) if exposure is None else exposure
+        if strict and base is None:
+            base = _overlap_base()
+            if base is None:
+                raise ValueError("no balance for the sizing base")
         if not ex:
             return {}
         if base is None:
@@ -23717,6 +23729,8 @@ def overlap_games(allow=(), base=None, exposure=None):
                 overlap_log("grey", k, x["n"], x["risk"], why="n" if by_n else "risk")
         return out
     except Exception as err:
+        if strict:
+            raise                                  # the caller logs its one line
         print("overlap guard:", type(err).__name__, err, flush=True)
         return {}
 
@@ -25511,11 +25525,28 @@ def fa_today_view():
         return None
 
 
-def _fa_overlap_ok(c):
-    """True when no game this extra touches is already over the overlap line. Unreadable: not ok (never a guess).
-    The caller reads the account once first (`_fa_account_ok`): overlap_games answers {} (all clear) when it can't."""
+def _fa_overlap_read(log=None):
+    """(#880) The games over the overlap line, read strictly for full auto's extras, or None when any source can't be read
+    (the settings, the open singles, today's panel, or the balance for the sizing base): every extra is then skipped,
+    never waved through. Skip-only: it can only ever leave an extra out. Logs one plain line when it can't read."""
     try:
-        over = overlap_games(allow=overlap_allow([]))
+        return overlap_games(allow=overlap_allow([]), strict=True)
+    except Exception as err:
+        print(f"full auto overlap check couldn't read open bets ({type(err).__name__}: {err})", flush=True)
+        if log:
+            log("full auto: extras skipped, the open bets on each game could not be checked")
+        return None
+
+
+def _fa_overlap_ok(c, over=False, log=None):
+    """True when no game this extra touches is already over the overlap line. Unreadable: not ok (never a guess): the
+    settings, singles, panel and balance are read strictly where a failure can be detected (#880; not fully as strict as killer_overlap, see overlap_games). `over` is that read made once
+    for the pass (None = unreadable); left out, it is read here."""
+    try:
+        if over is False:
+            over = _fa_overlap_read(log)
+        if over is None:
+            return False
         legs = c.get("legs") or []
         return not overlap_of(over, [l.get("event") or "" for l in legs], [l.get("ticker") or "" for l in legs])
     except Exception:
@@ -25524,7 +25555,7 @@ def _fa_overlap_ok(c):
 
 def _fa_account_ok(log, quiet=False):
     """(#818) True when the account reads. No readable account = no open-bet count, and overlap_games would then answer
-    {} (all clear), so every extra is skipped for the pass. Read once, not once per extra."""
+    {} (all clear) on the lenient path, so every extra is skipped for the pass. Read once, not once per extra."""
     try:
         cap_bets()
         return True
@@ -25544,7 +25575,9 @@ def _fa_candidates(st, real, now, caut, log, quiet=False):
     elif status == "approved":
         x = panel_extras(real)
         items = [c for c in ((x or {}).get("items") or []) if c] if _fa_account_ok(log, quiet) else []
-        items = [c for c in items if _fa_overlap_ok(c)]
+        if items:                                         # (#880) read once per pass, strictly; unreadable = every extra skipped
+            over = _fa_overlap_read(None if quiet else log)
+            items = [c for c in items if _fa_overlap_ok(c, over)]
     else:
         return None
     if fal_on(st):                                        # (#144) skip-only: what the learned numbers say to leave out
