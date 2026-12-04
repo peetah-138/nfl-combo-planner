@@ -22,7 +22,8 @@ later, separately approved step could use it. This only **collects the evidence*
 - **Fail silent.** Every step swallows its errors (type name only is logged). An outage, a timeout, junk JSON or a missing
   history file writes no rows and affects no decision, order or page. A row is written only when Polymarket data was really read.
 - **Kill switch.** `CFG["polymarket_shadow"]` (default ON, since it is record-only and read-only; a saved `false` turns the
-  reads, the writes and the resolver off). It is an engine setting only; no new Settings screen.
+  reads, the writes and the resolver off). It is read per league through `shared_flag` (the shared settings file, like
+  `live_panel_on`), before the odds lock is taken, so a saved `false` stops every call without a reload. No new Settings screen.
 - **Nothing decides from it.** No decision function, page, push or the watcher outside the loop mentions the table or its
   functions (`t_polymarket_shadow.py` scans the engine, watcher and web app files). Only `tools/polymarket_gap_report.py` reads
   it, and the resolver's own lookup.
@@ -34,8 +35,12 @@ later, separately approved step could use it. This only **collects the evidence*
   the Dec 31 2026 rebate promotion is **not assumed**. Kalshi's own fee can be added with `--kalshi-fee-at-50` (default 0).
 - **Limits, honestly.** It records only games Polymarket lists and the app matches by team name (a game it cannot match is
   skipped, not guessed); one row per game per pass, side A only; the gap is a mid-to-mid comparison, not a fill price, so it
-  says how big the difference is, not that it could be traded. The 5-minute pass reads each league's Kalshi markets
-  (`week_games(fetch_markets())`) under the odds lock like the accuracy loop does, so it is a little heavier than that loop.
+  says how big the difference is, not that it could be traded. Lock and fetch gating: the loop skips a league with no Polymarket tag (e.g. the AHL) and one whose kill switch is
+  off before taking the odds lock, and only does the locked Kalshi fetch (`week_games(fetch_markets())`) when a game starts within
+  4 hours (`odds.soonest`, as the accuracy loop gates). Everything else costs no lock and no fetch, so real buys never wait on it.
+  The resolver asks only about games over 4 hours past kickoff (newest first); one never settled 3 days after kickoff is marked
+  with its own value, -1, which the report never counts as a win or a loss. The prune has its own index on `ts`. A game must
+  match both team names. An old engine without the recorder is skipped.
 
 Never touches: Pause, caps, rule 8, any buy, sell, sizing, panel, Smart Buy, the Pi, `~/combowatch`, keys or any
 `combo_*.json`.

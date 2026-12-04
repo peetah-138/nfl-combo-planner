@@ -184,8 +184,11 @@ def d_rate():
     w = open(os.path.join(REPO, "watcher", "combo_watcher.py")).read()
     m = re.search(r"def pm_shadow_loop\(odds, every=(\d+)\)", w)
     ok("D the watcher loop sleeps at least three minutes between passes", m and int(m.group(1)) >= 180)
-    ok("D the loop reads Polymarket outside the odds lock", re.search(r"with odds\.lock:.*?plan = H\.pm_shadow_plan\(games, snap\)\n\s+if plan:", w, re.S)
-       and "pm_poly_read" in w.split("def pm_shadow_loop")[1].split("# ----")[0])
+    pas = w.split("def pm_shadow_pass")[1].split("def pm_shadow_loop")[0]
+    ok("D the Polymarket read happens outside the odds lock (not in the locked pass, in the loop)",
+       "pm_poly_read" not in pas.split("with odds.lock")[1] and "pm_poly_read" in w.split("def pm_shadow_loop")[1].split("# ----")[0])
+    ok("D every cheap gate comes before the lock is taken",
+       all(pas.index(g) < pas.index("with odds.lock") for g in ("shared_flag", "POLY_TAGS", "hasattr")) and "odds.soonest" in pas)
 
 
 def e_unread():
@@ -198,7 +201,7 @@ def e_unread():
     ok("E poly_games callers outside are unchanged (the free lines pass neither timeout nor headers)",
        len(re.findall(r"poly_games\(", outside)) >= 1 and not re.search(r"poly_games\([^)]*(timeout|headers)", outside.split("def poly_games")[1][2000:]))
     w = open(os.path.join(REPO, "watcher", "combo_watcher.py")).read()
-    loop = re.search(r"def pm_shadow_loop.*?\n\n\n", w, re.S).group(0)
+    loop = w[w.index("PMS_NEAR = "):w.index("# ---------------------------------------------------------------- dev Mac log reading")]
     wout = w.replace(loop, "")
     ok("E the watcher outside the loop (and its one thread start) never mentions the table", not re.search(r"pm_shadow|pm_poly|PMS\b", wout.replace(
         'threading.Thread(target=pm_shadow_loop, args=(odds,), daemon=True, name="pmshadow").start()', "")))
@@ -219,7 +222,7 @@ def f_resolve():
     E.fetch_results = lambda tk: (seen.append(list(tk)) or {EV + "-LAL": "yes"})
     try:
         too_soon = E.pm_shadow_resolve(NOW + 600)
-        n = E.pm_shadow_resolve(NOW + 5 * 3600)
+        n = E.pm_shadow_resolve(NOW + 6 * 3600)
     finally:
         E.fetch_results = real
     ok("F nothing is asked for a game that cannot be over", too_soon == 0 and len(seen) == 1)
@@ -227,7 +230,7 @@ def f_resolve():
     E.store_x("update pm_shadow set result=null")
     E.fetch_results = lambda tk: {EV + "-LAL": "no"}
     try:
-        E.pm_shadow_resolve(NOW + 5 * 3600)
+        E.pm_shadow_resolve(NOW + 6 * 3600)
     finally:
         E.fetch_results = real
     ok("F a settled no marks the row 0", rows()[0]["result"] == 0)
@@ -276,5 +279,112 @@ def g_report():
     ok("G the tool opens mode=ro and makes no request", "mode=ro" in src and not re.search(r"requests|urllib|socket|insert|update |delete |create ", src, re.I))
 
 
-for n, f in (("a", a_values), ("b", b_swallow), ("c", c_switch), ("d", d_rate), ("e", e_unread), ("f", f_resolve), ("g", g_report)):
+def h_gating():
+    import types
+    w = open(os.path.join(REPO, "watcher", "combo_watcher.py")).read()
+    src = w[w.index("PMS_NEAR = "):w.index("def pm_shadow_loop")]
+    ns = {"time": __import__("time")}
+    exec(src, ns)
+    cnt = {"lock": 0, "fetch": 0}
+
+    class Lock:
+        def __enter__(self):
+            cnt["lock"] += 1
+
+        def __exit__(self, *a):
+            return False
+
+    def mk(flag=True, soon=None, tags=("nba", "nhl")):
+        cnt.update(lock=0, fetch=0)
+        odds = types.SimpleNamespace(lock=Lock(), get=lambda c, k: {}, soonest=lambda snap: soon)
+
+        def fetch():
+            cnt["fetch"] += 1
+            return {}
+        H = types.SimpleNamespace(shared_flag=lambda k: flag, POLY_TAGS={t: 1 for t in tags}, fetch_markets=fetch,
+                                  week_games=lambda m: ({}, 0, 0), attach_fair=lambda g, b: None, load_book_state=lambda s: {},
+                                  pm_shadow_plan=lambda g, s: [{"x": 1}], pm_poly_read=lambda c: [])
+        return odds, H
+    now = 1_000_000.0
+    odds, H = mk(soon=now + 3600)
+    ok("H a near game in a tagged league plans (one lock, one fetch)", ns["pm_shadow_pass"](odds, H, "nba", now) == [{"x": 1}] and cnt == {"lock": 1, "fetch": 1}, cnt)
+    odds, H = mk(soon=now + 3600)
+    ok("H a league with no Polymarket tag (ahl): no lock, no fetch", ns["pm_shadow_pass"](odds, H, "ahl", now) == [] and cnt == {"lock": 0, "fetch": 0}, cnt)
+    odds, H = mk(flag=False, soon=now + 3600)
+    ok("H kill switch false: no lock, no fetch", ns["pm_shadow_pass"](odds, H, "nba", now) == [] and cnt == {"lock": 0, "fetch": 0}, cnt)
+    odds, H = mk(soon=now + 9 * 3600)
+    ok("H a game more than a few hours away: no Kalshi fetch", ns["pm_shadow_pass"](odds, H, "nba", now) == [] and cnt["fetch"] == 0, cnt)
+    odds, H = mk(soon=None)
+    ok("H no game at all: no fetch", ns["pm_shadow_pass"](odds, H, "nba", now) == [] and cnt["fetch"] == 0, cnt)
+    odds, H = mk(soon=now + 3600)
+    del H.pm_shadow_plan
+    ok("H an old engine without the recorder: nothing, no lock", ns["pm_shadow_pass"](odds, H, "nba", now) == [] and cnt["lock"] == 0, cnt)
+    odds, H = mk(soon=now + 3600)
+    flags = iter([True, False])
+    H.shared_flag = lambda k: next(flags)
+    a = ns["pm_shadow_pass"](odds, H, "nba", now)
+    b = ns["pm_shadow_pass"](odds, H, "nhl", now)
+    ok("H the switch is read per league (second league stops once saved false)", a and not b and cnt["fetch"] == 1, cnt)
+
+
+def i_switch_file():
+    reset(True); stub(poly_payload())
+    mp = os.path.join(tempfile.mkdtemp(), "saved.json")
+    old = E.MAIN_SAVED
+    E.MAIN_SAVED = mp
+    try:
+        open(mp, "w").write(json.dumps({"polymarket_shadow": False}))
+        ok("I a saved false in the shared settings file stops the recorder (CFG still true)",
+           not E._pms_on() and E.pm_shadow_run("nba", games(), SNAP, NOW) == 0 and not CALLS and rows() == [])
+        open(mp, "w").write(json.dumps({"polymarket_shadow": True}))
+        ok("I a saved true runs it", E._pms_on() and E.pm_shadow_run("nba", games(), SNAP, NOW) == 1)
+    finally:
+        E.MAIN_SAVED = old
+
+
+def j_nits():
+    reset(); stub(poly_payload(("Lakers", "Spurs")))
+    ok("J the Polymarket game must match both teams (Lakers v Spurs is not Lakers v Celtics)", E.pm_shadow_run("nba", games(), SNAP, NOW) == 0 and rows() == [])
+    reset(); stub(poly_payload(("Celtics", "Lakers"), ("0.40", "0.60")))
+    ok("J the reversed order still matches", E.pm_shadow_run("nba", games(), SNAP, NOW) == 1)
+    ok("J the prune has an index on ts", bool(E.store_rows("select name from sqlite_master where name='pm_shadow_ts'")))
+
+
+def k_resolve_order():
+    reset(); E._pms_tables()
+
+    def ins(tk, ts, mins):
+        E.store_x("insert into pm_shadow(ts, league, event, ticker, team, kalshi, poly, sharp, mins, result) values(?,?,?,?,?,?,?,?,?,null)",
+                  (ts, "nba", "E" + tk, tk, "T", 0.5, 0.5, None, mins))
+    ins("OLD", NOW - 20 * 3600, 60)
+    ins("MID", NOW - 10 * 3600, 60)
+    ins("NEW", NOW - 6 * 3600, 60)
+    ins("FUT", NOW - 6 * 3600, 900)           # written long ago but kicks off 9h after the write: not over yet
+    seen = []
+    real = E.fetch_results
+    E.fetch_results = lambda tk: (seen.append(list(tk)) or {})
+    try:
+        E.pm_shadow_resolve(NOW, limit=2)
+    finally:
+        E.fetch_results = real
+    ok("K newest first, a limit of 2 asks NEW and MID, never OLD", seen and seen[0] == ["NEW", "MID"], seen)
+    ok("K a game whose kickoff (not write time) is under 4h ago is not asked", all("FUT" not in x for x in seen), seen)
+    E.fetch_results = lambda tk: {"NEW": "yes", "MID": "no"}
+    try:
+        n = E.pm_shadow_resolve(NOW, limit=10)
+    finally:
+        E.fetch_results = real
+    res = {r["ticker"]: r["result"] for r in rows()}
+    ok("K settled rows are 1/0 and counted", n == 2 and res["NEW"] == 1 and res["MID"] == 0, res)
+    ins("VOID", NOW - 5 * 86400, 60)
+    E.fetch_results = lambda tk: {}
+    try:
+        n2 = E.pm_shadow_resolve(NOW, limit=10)
+    finally:
+        E.fetch_results = real
+    res = {r["ticker"]: r["result"] for r in rows()}
+    ok("K never-settled after 3 days is a void with its own value (-1), not counted as settled", res["VOID"] == -1 and n2 == 0 and res["FUT"] is None, res)
+
+
+for n, f in (("a", a_values), ("b", b_swallow), ("c", c_switch), ("d", d_rate), ("e", e_unread), ("f", f_resolve), ("g", g_report), ("h", h_gating), ("i", i_switch_file), ("j", j_nits), ("k", k_resolve_order)):
     section(n, f)

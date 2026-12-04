@@ -35959,7 +35959,11 @@ PMS = {"every": 300,          # seconds between passes (per process); the watche
 
 
 def _pms_on():
-    return bool(CFG.get("polymarket_shadow", True))
+    """The kill switch, read from the shared settings file too (like live_panel_on), so a saved false stops every engine."""
+    try:
+        return bool(shared_flag("polymarket_shadow"))
+    except Exception:
+        return bool(CFG.get("polymarket_shadow", True))
 
 
 def _pms_tables():
@@ -35969,6 +35973,7 @@ def _pms_tables():
     ok = store_x("create table if not exists pm_shadow(id integer primary key, ts real, league text, event text, ticker text, "
                  "team text, kalshi real, poly real, sharp real, mins real, result integer)") is not None
     ok = store_x("create index if not exists pm_shadow_t on pm_shadow(ticker, ts)") is not None and ok
+    ok = store_x("create index if not exists pm_shadow_ts on pm_shadow(ts)") is not None and ok   # the age prune must not scan
     if ok:
         PMS["tbl"] = db
     return ok
@@ -35992,6 +35997,7 @@ def pm_shadow_plan(games, snap, now=None):
                 continue
             a = sides[0]
             name = a.get("book_name") or a.get("pick")
+            opp = sides[1].get("book_name") or sides[1].get("pick")
             tot = sum(x["p"] for x in sides)
             try:
                 kt = dt.datetime.fromisoformat(str(KICKOFF.get(e)).replace("Z", "+00:00")).timestamp()
@@ -36001,7 +36007,7 @@ def pm_shadow_plan(games, snap, now=None):
                 continue
             pp = parts.get(name) or {}
             sharp = pp.get("pinnacle") if pp.get("pinnacle") is not None else pp.get("odds service")
-            out.append({"league": ticker_sport(a["ticker"]), "event": e, "ticker": a["ticker"], "team": name,
+            out.append({"league": ticker_sport(a["ticker"]), "event": e, "ticker": a["ticker"], "team": name, "opp": opp,
                         "kalshi": round(a["p"] / tot, 4), "sharp": round(sharp, 4) if sharp is not None else None,
                         "mins": round((kt - now) / 60, 1)})
     except Exception as err:
@@ -36033,8 +36039,11 @@ def pm_shadow_write(plan, poly, now=None):
         now = now or time.time()
         rows = []
         for r in plan:
-            pm = next(((p if _pms_same(na, r["team"]) else 1 - p) for na, nb, p in poly
-                       if _pms_same(na, r["team"]) or _pms_same(nb, r["team"])), None)
+            def pair(na, nb, r=r):      # both names must be the game's two teams (when the plan knows the opponent)
+                if _pms_same(na, r["team"]):
+                    return not r.get("opp") or _pms_same(nb, r["opp"])
+                return _pms_same(nb, r["team"]) and (not r.get("opp") or _pms_same(na, r["opp"]))
+            pm = next(((p if _pms_same(na, r["team"]) else 1 - p) for na, nb, p in poly if pair(na, nb)), None)
             if pm is None:
                 continue
             rows.append((now, r["league"], r["event"], r["ticker"], r["team"], r["kalshi"], round(pm, 4), r["sharp"], r["mins"]))
@@ -36080,12 +36089,19 @@ def pm_shadow_resolve(now=None, limit=50):
         if not _pms_on() or not STORE.get("db") or not _pms_tables():
             return 0
         now = now or time.time()
-        tk = [r["ticker"] for r in store_rows("select distinct ticker from pm_shadow where result is null and ts < ? limit ?",
+        # over 4 hours past KICKOFF (ts + mins), newest first so old never-settling tickers cannot crowd the slots
+        tk = [r["ticker"] for r in store_rows("select ticker from pm_shadow where result is null group by ticker "
+                                              "having max(ts + coalesce(mins, 0) * 60) < ? order by max(ts) desc limit ?",
                                               (now - 4 * 3600, limit))]
         res = fetch_results(tk) if tk else {}
+        n = 0
         for t, out in res.items():
-            store_x("update pm_shadow set result=? where ticker=?", (1 if out == "yes" else 0, t))
-        return len(res)
+            if out in ("yes", "no"):
+                store_x("update pm_shadow set result=? where ticker=?", (1 if out == "yes" else 0, t))
+                n += 1
+        # never settled 3 days after kickoff (void or cancelled): its own value, -1, never a win or a loss
+        store_x("update pm_shadow set result=-1 where result is null and ts + coalesce(mins, 0) * 60 < ?", (now - 3 * 86400,))
+        return n
     except Exception as err:
         console_note(f"polymarket shadow resolve: {type(err).__name__}")
         return 0
