@@ -13,7 +13,8 @@ ok = lambda n, c, *why: print(("PASS " if c else "FAIL ") + n + ("" if c or not 
 now = dt.datetime.now(E.PACIFIC).timestamp()
 E.CFG["knobs_live"] = True; E.KNOB_SWITCH["on"] = None
 E._knob_rows = lambda now, deadline=None: {"replay": {}, "sl": {}, "sb": {}, "brk": {}, "hedge": {"all": []}, "feed": {}}
-STEP = {"knob": "hedge_cap", "from": 100.0, "to": 110.0, "status": "stepped", "n": 40, "gain": 5.0, "share": 0.03,
+E.CFG["hedge_cap"] = 100
+STEP = {"knob": "hedge_cap", "from": 100.0, "to": 110.0, "pete": 100.0, "status": "stepped", "n": 40, "gain": 5.0, "share": 0.03,
         "band": 12, "t": 2.5, "new": 25, "hold": 1.0, "hold_n": 6, "say": "raised the hedge cap from 100 to 110"}
 E.knob_cap_step = lambda rows, st, live, now: dict(STEP)
 CAUT = {"n": 0, "after": None}
@@ -61,3 +62,47 @@ ok("3 expired brake: the raise is saved", cap == 110.0 and [r["status"] for r in
 # 3b. a live league brake means no raise is judged at all (the start-of-run check)
 said, cap, rows = run(brake={"nba": {"at": now - 60, "until": now + 86400, "why": "x"}})
 ok("3b live brake: no raise, no row", cap is None and rows == [], cap, rows)
+
+# ---- #815: Pete's CURRENT hedge cap always bounds the effective cap
+base_st = lambda sysv, base, **kw: {"groups": {}, "brake": {}, "settings": {"hedge_cap": dict({"system": sysv, "base": base}, **kw)}}
+kc = lambda pete, st: E.knob_cap("hedge_cap", pete=pete, st=st, now=now)
+ok("815a unchanged cap: the raise still applies (100 raised to 110)", kc(100.0, base_st(110.0, 100.0)) == 110.0)
+ok("815b lowered to 60 while raised to 110: effective 70, not 110", kc(60.0, base_st(110.0, 100.0)) == 70.0, kc(60.0, base_st(110.0, 100.0)))
+ok("815c effective never above what the current setting plus the raise allows",
+   all(kc(p_, base_st(140.0, 100.0)) <= p_ + 40.0 + 1e-9 for p_ in (0.0, 10.0, 60.0, 100.0)))
+ok("815d lowered to zero (hedging off): no raise applies, stays 0", kc(0.0, base_st(110.0, 100.0)) == 0.0 and kc(-5.0, base_st(110.0, 100.0)) == -5.0)
+ok("815e Pete raising his own cap above the old raise: his value wins", kc(130.0, base_st(110.0, 100.0)) == 130.0)
+ok("815f no raise recorded: his own value", kc(60.0, base_st(None, None)) == 60.0)
+ok("815g raise with no record of what it was raised from fails closed to his own value",
+   kc(60.0, base_st(110.0, None)) == 60.0 and kc(60.0, base_st(110.0, "junk")) == 60.0 and kc(60.0, base_st(110.0, float("nan"))) == 60.0)
+ok("815h a brake still gives it all back", kc(60.0, {**base_st(110.0, 100.0), "brake": {"nba": {"until": now + 60}}}) == 60.0)
+ok("815i the $150 ceiling still holds", kc(100.0, base_st(400.0, 100.0)) == 150.0)
+ok("815j unlimited cap is still unlimited", E.knob_cap("hedge_cap", pete=None, st=base_st(110.0, 100.0), now=now) is None)
+# live path: hedge_cap_now() re-reads CFG each call, so lowering takes effect on the very next hedge
+E.CFG["hedge_cap"] = 100
+if os.path.exists(E.KNOBS_FILE):
+    os.remove(E.KNOBS_FILE)
+E._knob_save(lambda d: d["settings"].update(hedge_cap={"pete": 100.0, "system": 110.0, "base": 100.0}))
+E.knob_state_cached = lambda: E.knob_state()
+ok("815k live: raised cap in force", E.hedge_cap_now() == 110.0, E.hedge_cap_now())
+E.CFG["hedge_cap"] = 60
+ok("815l live: lowering mid-run lowers the effective cap right away", E.hedge_cap_now() == 70.0, E.hedge_cap_now())
+E.CFG["hedge_cap"] = 0
+ok("815m live: cap lowered to zero stays zero", E.hedge_cap_now() == 0.0, E.hedge_cap_now())
+E.CFG["hedge_cap"] = 100
+
+
+# a weekly run that judged a raise from 100, but Pete lowered the cap before the save: nothing is written
+def lowering_step(rows, st, live, now_):
+    E.CFG["hedge_cap"] = 60
+    return dict(STEP)
+
+
+E.knob_cap_step = lowering_step
+said, cap, rows = run()
+ok("815n lowered mid-run: the stale raise is not saved, logged blocked", cap is None and [r["status"] for r in rows] == ["blocked"], cap, rows)
+E.CFG["hedge_cap"] = 100
+E.knob_cap_step = lambda rows, st, live, now_: dict(STEP)
+said, cap, rows = run()
+base = ((E.knob_state().get("settings") or {}).get("hedge_cap") or {}).get("base")
+ok("815o unchanged cap: raise saved with the value it was raised from", cap == 110.0 and base == 100.0, cap, base)
