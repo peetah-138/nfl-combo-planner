@@ -26122,8 +26122,9 @@ def _ap_held(L, key, now):
 # Exploration floor (SKIP ONLY, for the bar and Smart Buy's level). A setting that skips nearly all of its own candidates starves
 # the data that would show whether it is right, so it may not TIGHTEN further. Over the evidence window (FAL["days"] days) the
 # share of a league's settled candidates the setting skips may not pass EXPLORE["max_skip"]; over it, no tightening of that key
-# (the edge-decay and closing-line quick paths included) and a looser step toward the start value may be proposed, through the
-# same shared gate, brake priority, hold and one-step-a-week rules as any loosening. It never adds a buy, raises a stake or
+# (the edge-decay and closing-line quick paths included). A tighten that would have qualified also vetoes any loosen that look
+# (no step either way); only when no tighten qualifies does a loosen proceed, through the existing path (the same shared gate,
+# brake priority, hold and one-step-a-week rules). The floor itself never proposes a loosen. It never adds a buy, raises a stake or
 # touches sells, guards or hedges. Fewer than EXPLORE["min_n"] candidates = too few to say, no floor; unreadable = no step.
 EXPLORE = {"recs": ("bar", "sbev"), "max_skip": 0.85, "min_n": 20}
 
@@ -27528,7 +27529,7 @@ def _fal_plan(st, now):
                     ers = sorted(others, key=lambda r: r["k"])   # (a bar's easing back keeps judging on this, exactly as before)
                     ers_t = _fal_shrunk(rs, others)              # (a tightening judges on the shrunk mix of own and group)
                     borrow = True
-                try:
+                try:                                         # (a borrowed, thin setting is judged on `ers`, the pooled group's candidates, not its own)
                     starved, skip_share = ap_starved(rec, ers, passes, _fal_cur(vals, key))
                 except Exception as e3:                      # unreadable numbers in THIS league: no step for this league only (others carry on)
                     console_note("autopilot explore floor: " + type(e3).__name__ + " (" + key + ")")
