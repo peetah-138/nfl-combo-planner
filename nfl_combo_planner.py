@@ -32615,7 +32615,8 @@ def knob_cap(name, pete="read", st=None, now=None):
         return None                                   # Unlimited (or unreadable): never lowered by this
     now = now or time.time()
     st = st if st is not None else knob_state()
-    sysv = ((st.get("settings") or {}).get(name) or {}).get("system")
+    rec = (st.get("settings") or {}).get(name) or {}
+    sysv = rec.get("system")
     if sysv is None or any(_knob_braked(st, g, now) for g in st.get("brake") or {}):
         return pete
     try:
@@ -32624,6 +32625,16 @@ def knob_cap(name, pete="read", st=None, now=None):
         return pete
     if k.get("max") is not None:
         sysv = min(sysv, k["max"])
+    if name == "hedge_cap" and pete <= 0:
+        return pete                                   # (#815) hedging off (zero or less): no raise applies
+    if name == "hedge_cap":                           # (#815) a raise is Pete's value when it was made PLUS a step, so it
+        try:                                          # follows his CURRENT value: lowering his cap lowers the raise too
+            base = float(rec.get("base"))
+            if base != base or base in (float("inf"), float("-inf")):
+                return pete
+        except (TypeError, ValueError):
+            return pete                               # no record of what it was raised from: fail closed, his own value
+        sysv = min(sysv, pete + max(sysv - base, 0.0))
     return max(pete, sysv)
 
 
@@ -33795,10 +33806,15 @@ def knob_tune(now=None, force=False, budget=KNOB_BUDGET):
             for name in ("auto_cap", "hedge_cap"):     # #260: Pete's own value, kept apart from any system raise
                 s = d["settings"].get(name) if isinstance(d["settings"].get(name), dict) else {}
                 d["settings"][name] = dict(s, pete=_knob_pete(name), system=s.get("system"))
-            if _knob_cap_put_blocked(cap_raise, ctl_now, caut_now, ctl_bad, d, now):
+            pete_now = d["settings"]["hedge_cap"].get("pete")      # (#815) read fresh just above, at save time
+            if _knob_cap_put_blocked(cap_raise, ctl_now, caut_now, ctl_bad, d, now) or (
+                    cap_raise and cap_raise["status"] == "stepped" and (
+                        pete_now is None or pete_now != cap_raise.get("pete", pete_now))):
                 cap_skipped.append(1)                 # (#796) a control or brake landed mid-run: no raise is saved
+                # (#815) or Pete changed his own hedge cap while the run judged: the raise was sized from the old value
             elif cap_raise and cap_raise["status"] == "stepped":
-                d["settings"]["hedge_cap"].update(system=cap_raise["to"], at=now, why=cap_raise["say"][:600])
+                d["settings"]["hedge_cap"].update(system=cap_raise["to"], base=pete_now, at=now,
+                                                  why=cap_raise["say"][:600])
             elif cap_raise:
                 d["settings"]["hedge_cap"].update(would=cap_raise["to"], would_at=now)
         _knob_save(put)
@@ -33946,7 +33962,7 @@ def knob_cap_step(rows, st, live, now):
             hon = {"blocks_raise": True}
         if hon.get("blocks_raise"):
             return None                               # too few finished hedges, a loss, or anything unreadable: no raise
-    return {"knob": "hedge_cap", "from": cur, "to": to, "status": "stepped" if live else "would step", "n": len(rows),
+    return {"knob": "hedge_cap", "from": cur, "to": to, "pete": pete, "status": "stepped" if live else "would step", "n": len(rows),
             **{x: ev[x] for x in ("gain", "share", "band", "t", "new", "hold", "hold_n")},
             "say": knob_step_say("hedge_cap", cur, to, ev, len(rows))}
 
