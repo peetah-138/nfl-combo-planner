@@ -36,8 +36,11 @@ later, separately approved step could use it. This only **collects the evidence*
 - **Limits, honestly.** It records only games Polymarket lists and the app matches by team name (a game it cannot match is
   skipped, not guessed); one row per game per pass, side A only; the gap is a mid-to-mid comparison, not a fill price, so it
   says how big the difference is, not that it could be traded. Lock and fetch gating: the loop skips a league with no Polymarket tag (e.g. the AHL) and one whose kill switch is
-  off before taking the odds lock, and only does the locked Kalshi fetch (`week_games(fetch_markets())`) when a game starts within
-  4 hours (`odds.soonest`, as the accuracy loop gates). Everything else costs no lock and no fetch, so real buys never wait on it.
+  off before taking the odds lock. Only a league with a game starting within 4 hours (`odds.soonest`; the accuracy loop's own
+  gate is 25 minutes, this one is wider) reads Kalshi, about once per 5-minute pass per such league. The odds lock is held only for
+  in-memory steps (the cached snapshot, then `week_games` / `attach_fair` / the plan); the Kalshi series are read between them with
+  no lock held (`fetch_series_raw` per series: it pages Kalshi and touches no shared state; the price recorders `fetch_series` adds are not run here), and the Polymarket read is also off the lock, so a real approved buy never waits on a
+  Kalshi or Polymarket read from this recorder (`odds.get` is the same call every loop makes and can refresh the cached free lines once per its TTL) (it can still wait the few milliseconds of the in-memory steps).
   The resolver asks only about games over 4 hours past kickoff (newest first); one never settled 3 days after kickoff is marked
   with its own value, -1, which the report never counts as a win or a loss. The prune has its own index on `ts`. A game must
   match both team names. An old engine without the recorder is skipped.

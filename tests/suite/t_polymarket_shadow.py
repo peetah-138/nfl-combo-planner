@@ -285,33 +285,57 @@ def h_gating():
     src = w[w.index("PMS_NEAR = "):w.index("def pm_shadow_loop")]
     ns = {"time": __import__("time")}
     exec(src, ns)
-    cnt = {"lock": 0, "fetch": 0}
+    cnt = {"lock": 0, "fetch": 0, "held": 0, "bad": [], "series": []}
 
     class Lock:
         def __enter__(self):
             cnt["lock"] += 1
+            cnt["held"] += 1
 
         def __exit__(self, *a):
+            cnt["held"] -= 1
             return False
 
-    def mk(flag=True, soon=None, tags=("nba", "nhl")):
-        cnt.update(lock=0, fetch=0)
-        odds = types.SimpleNamespace(lock=Lock(), get=lambda c, k: {}, soonest=lambda snap: soon)
+    def net(what):                       # every Kalshi / Polymarket read goes through here
+        if cnt["held"]:
+            cnt["bad"].append(what)      # a network read while the odds lock is held: the test must FAIL
 
-        def fetch():
+    def mk(flag=True, soon=None, tags=("nba", "nhl"), series="KXNBAGAME"):
+        cnt.update(lock=0, fetch=0, held=0, bad=[], series=[])
+
+        def fetch_series(ser):
+            net("fetch_series")
             cnt["fetch"] += 1
+            cnt["series"].append(ser)
+            return [{"t": ser}]
+
+        def fetch_markets():
+            net("fetch_markets")
             return {}
-        H = types.SimpleNamespace(shared_flag=lambda k: flag, POLY_TAGS={t: 1 for t in tags}, fetch_markets=fetch,
-                                  week_games=lambda m: ({}, 0, 0), attach_fair=lambda g, b: None, load_book_state=lambda s: {},
-                                  pm_shadow_plan=lambda g, s: [{"x": 1}], pm_poly_read=lambda c: [])
+        odds = types.SimpleNamespace(lock=Lock(), get=lambda c, k: {}, soonest=lambda snap: soon)
+        H = types.SimpleNamespace(shared_flag=lambda k: flag, POLY_TAGS={t: 1 for t in tags},
+                                  LEAGUES={t: {"series": series} for t in ("nba", "nhl", "ahl")},
+                                  fetch_series_raw=fetch_series, fetch_markets=fetch_markets,
+                                  week_games=lambda m: ({"n": len(m)}, 0, 0), attach_fair=lambda g, b: None,
+                                  load_book_state=lambda s: {}, pm_shadow_plan=lambda g, s: [{"x": 1}],
+                                  pm_poly_read=lambda c: [])
         return odds, H
     now = 1_000_000.0
     odds, H = mk(soon=now + 3600)
-    ok("H a near game in a tagged league plans (one lock, one fetch)", ns["pm_shadow_pass"](odds, H, "nba", now) == [{"x": 1}] and cnt == {"lock": 1, "fetch": 1}, cnt)
+    ok("H a near game in a tagged league plans (two short locks, one fetch)", ns["pm_shadow_pass"](odds, H, "nba", now) == [{"x": 1}] and cnt["lock"] == 2 and cnt["fetch"] == 1, cnt)
+    ok("H NO Kalshi/Polymarket read happens while the odds lock is held", cnt["bad"] == [] and cnt["held"] == 0, cnt)
+    odds, H = mk(soon=now + 3600, series="KXNBAGAME,KXNBASPREAD")
+    ns["pm_shadow_pass"](odds, H, "nba", now)
+    ok("H a comma-separated series is read one series at a time, off the lock", cnt["series"] == ["KXNBAGAME", "KXNBASPREAD"] and cnt["bad"] == [], cnt)
+    # self-check: a pass that DID fetch under the lock would be caught by this harness
     odds, H = mk(soon=now + 3600)
-    ok("H a league with no Polymarket tag (ahl): no lock, no fetch", ns["pm_shadow_pass"](odds, H, "ahl", now) == [] and cnt == {"lock": 0, "fetch": 0}, cnt)
+    with odds.lock:
+        H.fetch_series_raw("X")
+    ok("H (self-check) the harness flags a fetch made under the lock", cnt["bad"] == ["fetch_series"], cnt)
+    odds, H = mk(soon=now + 3600)
+    ok("H a league with no Polymarket tag (ahl): no lock, no fetch", ns["pm_shadow_pass"](odds, H, "ahl", now) == [] and cnt["lock"] == 0 and cnt["fetch"] == 0, cnt)
     odds, H = mk(flag=False, soon=now + 3600)
-    ok("H kill switch false: no lock, no fetch", ns["pm_shadow_pass"](odds, H, "nba", now) == [] and cnt == {"lock": 0, "fetch": 0}, cnt)
+    ok("H kill switch false: no lock, no fetch", ns["pm_shadow_pass"](odds, H, "nba", now) == [] and cnt["lock"] == 0 and cnt["fetch"] == 0, cnt)
     odds, H = mk(soon=now + 9 * 3600)
     ok("H a game more than a few hours away: no Kalshi fetch", ns["pm_shadow_pass"](odds, H, "nba", now) == [] and cnt["fetch"] == 0, cnt)
     odds, H = mk(soon=None)
@@ -325,6 +349,20 @@ def h_gating():
     a = ns["pm_shadow_pass"](odds, H, "nba", now)
     b = ns["pm_shadow_pass"](odds, H, "nhl", now)
     ok("H the switch is read per league (second league stops once saved false)", a and not b and cnt["fetch"] == 1, cnt)
+    pas = w.split("def pm_shadow_pass")[1].split("def pm_shadow_loop")[0]
+    blocks = []                           # the body of each "with odds.lock:" (the lines indented deeper than it)
+    lines = pas.split("\n")
+    for i, ln in enumerate(lines):
+        if ln.strip().startswith("with odds.lock"):
+            ind = len(ln) - len(ln.lstrip())
+            body = []
+            for nx in lines[i + 1:]:
+                if nx.strip() and len(nx) - len(nx.lstrip()) <= ind:
+                    break
+                body.append(nx)
+            blocks.append("\n".join(body))
+    ok("H source: no with-odds.lock block of the pass mentions fetch_ or requests",
+       len(blocks) == 2 and not any("fetch_" in b or "requests" in b or "price_seen" in b or "prop_shadow" in b or "pm_poly_read" in b for b in blocks))
 
 
 def i_switch_file():

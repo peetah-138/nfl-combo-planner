@@ -5624,20 +5624,26 @@ PMS_NEAR = 4 * 3600      # only a game starting within this many seconds is wort
 def pm_shadow_pass(odds, H, code, now=None):
     """One league, one pass: [] when nothing to do. The cheap checks come BEFORE the odds lock is taken, so a league
     with no Polymarket tag, a saved-off kill switch, or no game within a few hours costs no lock and no Kalshi fetch.
-    Returns the plan to write (the Polymarket request and the write happen OFF the lock)."""
-    if not hasattr(H, "pm_shadow_plan") or not hasattr(H, "pm_poly_read"):
+    The odds lock is only held for the cached snapshot and the in-memory steps (week_games / attach_fair / the plan): the
+    Kalshi series are read in between with NO lock held (fetch_series_raw: no recorders, no shared state), so a real
+    approved buy never waits on a Kalshi or Polymarket read from here. (odds.get is the same call every loop makes; it
+    can refresh the cached free lines once per its TTL, as it does for them.)
+    Returns the plan to write (the Polymarket request and the write also happen OFF the lock)."""
+    if not hasattr(H, "pm_shadow_plan") or not hasattr(H, "pm_poly_read") or not hasattr(H, "fetch_series_raw"):
         return []                                           # an old engine with a new watcher: nothing to do
     if not H.shared_flag("polymarket_shadow"):              # per league: each engine reloads this switch on its own
         return []
-    if code not in H.POLY_TAGS:
+    if code not in H.POLY_TAGS or code not in H.LEAGUES:
         return []                                           # Polymarket has no market for this league (e.g. AHL)
     now = now or time.time()
-    with odds.lock:
-        snap = odds.get(code, "")
-        soon = odds.soonest(snap)
-        if not soon or soon - now > PMS_NEAR:               # nothing within a few hours (same gate as accuracy_loop)
-            return []
-        games, _, _ = H.week_games(H.fetch_markets())
+    with odds.lock:                                         # short: the cached snapshot only, no network
+        soon = odds.soonest(odds.get(code, ""))
+    if not soon or soon - now > PMS_NEAR:                   # nothing starts within PMS_NEAR (4 h, wider than accuracy_loop's 25 min)
+        return []
+    markets = [m for ser in str(H.LEAGUES[code]["series"]).split(",") for m in H.fetch_series_raw(ser)]   # NO lock held, no shared state touched
+    with odds.lock:                                         # short: in-memory steps only, no network
+        snap = odds.get(code, "")                           # points the engine at this league again, then prices
+        games, _, _ = H.week_games(markets)
         H.attach_fair(games, H.load_book_state(snap))
         return H.pm_shadow_plan(games, snap)
 

@@ -667,6 +667,15 @@ def fetch_markets():
 
 
 def fetch_series(series):
+    out = fetch_series_raw(series)
+    price_seen_markets(out)                            # Smart Buy's price recorder: what we just read, no new call
+    prop_shadow(out, series)                           # (#323) player-prop prices, only if a prop series was read: no new call
+    return out
+
+
+def fetch_series_raw(series):
+    """The open markets of one series, paged from Kalshi (20 s a page). Touches no shared state and no league globals,
+    so a caller may run it with no lock held; fetch_series adds the recorders."""
     out, cursor = [], None
     while True:
         params = {"series_ticker": series, "status": "open", "limit": 1000}
@@ -678,8 +687,6 @@ def fetch_series(series):
         out += data.get("markets", [])
         cursor = data.get("cursor")
         if not cursor:
-            price_seen_markets(out)                    # Smart Buy's price recorder: what we just read, no new call
-            prop_shadow(out, series)                   # (#323) player-prop prices, only if a prop series was read: no new call
             return out
 
 
@@ -35974,6 +35981,7 @@ def _pms_tables():
                  "team text, kalshi real, poly real, sharp real, mins real, result integer)") is not None
     ok = store_x("create index if not exists pm_shadow_t on pm_shadow(ticker, ts)") is not None and ok
     ok = store_x("create index if not exists pm_shadow_ts on pm_shadow(ts)") is not None and ok   # the age prune must not scan
+    ok = store_x("create index if not exists pm_shadow_res on pm_shadow(result)") is not None and ok   # the resolver's "result is null"
     if ok:
         PMS["tbl"] = db
     return ok
@@ -36090,9 +36098,9 @@ def pm_shadow_resolve(now=None, limit=50):
             return 0
         now = now or time.time()
         # over 4 hours past KICKOFF (ts + mins), newest first so old never-settling tickers cannot crowd the slots
-        tk = [r["ticker"] for r in store_rows("select ticker from pm_shadow where result is null group by ticker "
+        tk = [r["ticker"] for r in store_rows("select ticker from pm_shadow where result is null and ts < ? group by ticker "
                                               "having max(ts + coalesce(mins, 0) * 60) < ? order by max(ts) desc limit ?",
-                                              (now - 4 * 3600, limit))]
+                                              (now - 4 * 3600, now - 4 * 3600, limit))]   # ts < bound lets the ts index narrow the scan
         res = fetch_results(tk) if tk else {}
         n = 0
         for t, out in res.items():
@@ -36100,7 +36108,8 @@ def pm_shadow_resolve(now=None, limit=50):
                 store_x("update pm_shadow set result=? where ticker=?", (1 if out == "yes" else 0, t))
                 n += 1
         # never settled 3 days after kickoff (void or cancelled): its own value, -1, never a win or a loss
-        store_x("update pm_shadow set result=-1 where result is null and ts + coalesce(mins, 0) * 60 < ?", (now - 3 * 86400,))
+        store_x("update pm_shadow set result=-1 where result is null and ts < ? and ts + coalesce(mins, 0) * 60 < ?",
+              (now - 3 * 86400, now - 3 * 86400))
         return n
     except Exception as err:
         console_note(f"polymarket shadow resolve: {type(err).__name__}")
