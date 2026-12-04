@@ -26119,6 +26119,31 @@ def _ap_held(L, key, now):
         return True
 
 
+# Exploration floor (SKIP ONLY, for the bar and Smart Buy's level). A setting that skips nearly all of its own candidates starves
+# the data that would show whether it is right, so it may not TIGHTEN further. Over the evidence window (FAL["days"] days) the
+# share of a league's settled candidates the setting skips may not pass EXPLORE["max_skip"]; over it, no tightening of that key
+# (the edge-decay and closing-line quick paths included) and a looser step toward the start value may be proposed, through the
+# same shared gate, brake priority, hold and one-step-a-week rules as any loosening. It never adds a buy, raises a stake or
+# touches sells, guards or hedges. Fewer than EXPLORE["min_n"] candidates = too few to say, no floor; unreadable = no step.
+EXPLORE = {"recs": ("bar", "sbev"), "max_skip": 0.85, "min_n": 20}
+
+
+def ap_starved(rec, rs, passes, cur):
+    """(starved, skipped share) for a bar / Smart Buy level `cur` on its league's candidates `rs`. It only tells the stepper to
+    stop tightening; it never loosens or buys by itself. RAISES on unreadable numbers (the caller then takes no step)."""
+    if rec not in EXPLORE["recs"] or len(rs) < EXPLORE["min_n"]:
+        return False, 0.0
+    ps = passes(rs, cur)
+    if len(ps) != len(rs) or not math.isfinite(float(cur)):
+        raise ValueError("explore floor: unreadable")
+    for r in rs:
+        for f in ("pct", "cut", "ev"):
+            if f in r and not math.isfinite(float(r[f])):
+                raise ValueError("explore floor: unreadable " + f)
+    share = 1.0 - sum(1 for x in ps if x) / len(rs)
+    return share > EXPLORE["max_skip"] + 1e-9, round(share, 4)
+
+
 def ap_gate(rec, key, rs, passes, a, b, last_at, clv=None):
     """THE shared evidence gate for every registered setting: (ok, evidence, bootstrap low end) for moving a -> b. Needs the
     setting's own minimum sample, the stepper's evidence (the older 70% picks the step, the newest 30% must agree) and a
@@ -27414,12 +27439,14 @@ def _fal_plan(st, now):
     except Exception as e4:
         console_note("autopilot clv (decay): " + repr(e4))
     pending = []                                             # (rec, chosen step): arbitrated after every record has looked
+    explored = []                                            # keys held at the exploration floor this look (for the log line)
     for rec, spec in AP_REG.items():
         s = {"n": None, "min": spec["min_n"](rec), "pass": False, "at": round(now), "note": ""}
         status[rec] = s
         if rec == "sbwin" and not _sbwin_on(st):
             s["note"] = "switched off"                       # (sbwin) kill switch: no step, no revert, nothing read
             continue
+        starved_keys = []
         try:
             by, passes = spec["load"](rec, now)
             s["n"] = sum(len(v) for v in by.values())
@@ -27501,7 +27528,12 @@ def _fal_plan(st, now):
                     ers = sorted(others, key=lambda r: r["k"])   # (a bar's easing back keeps judging on this, exactly as before)
                     ers_t = _fal_shrunk(rs, others)              # (a tightening judges on the shrunk mix of own and group)
                     borrow = True
+                starved, skip_share = ap_starved(rec, ers, passes, _fal_cur(vals, key))   # raises on unreadable data: no step for the record
+                if starved:
+                    starved_keys.append({"rec": rec, "key": key, "share": skip_share})
                 for dirn, new in _fal_moves(rec, _fal_cur(vals, key), rs, passes):
+                    if dirn == "tighter" and starved:
+                        continue                             # exploration floor: it already skips too much of its own data to tighten further
                     if rec == "open" and new > _ap_open_base(st):
                         continue                             # (#145) never above Pete's saved number
                     if dirn == "looser" and (cautious or held):
@@ -27523,7 +27555,7 @@ def _fal_plan(st, now):
                     if ok:                                   # (found is built from the gate alone: the paper check never shapes it)
                         found.append({"do": "step", "rec": rec, "key": key, "from": _fal_cur(vals, key), "to": new,
                                       "dir": dirn, "ev": ev, "lb": lb, "borrow": borrow, "stale": stale})
-                if not any(f["dir"] == "tighter" for f in found) and not borrow and not held and rec in EDGE_DECAY["recs"] and _edge_decay_on(st):
+                if not starved and not any(f["dir"] == "tighter" for f in found) and not borrow and not held and rec in EDGE_DECAY["recs"] and _edge_decay_on(st):
                     tmv = [(d2, n2) for d2, n2 in _fal_moves(rec, _fal_cur(vals, key), rs, passes) if d2 == "tighter"]
                     if tmv:                                  # a decaying edge: one tighter step on lighter evidence (never loosens, never adds a buy)
                         ok, ev, lb = _edge_decay_check(rec, key, rs, passes, _fal_cur(vals, key), tmv[0][1], clv_bet, now, since.get(key) or 0)
@@ -27540,6 +27572,7 @@ def _fal_plan(st, now):
                             cands.append(f)
                     else:
                         cands.append(f)
+            explored.extend(starved_keys)
             s["pass"] = bool(cands)
             if not cands:
                 s["note"] = "waiting for the paper check to back it" if any(v["rec"] == rec for v in vetoes) else "no clear lesson yet"
@@ -27552,6 +27585,8 @@ def _fal_plan(st, now):
                     s["note"] = "one step a week: next one waits"
             else:
                 pending.append((rec, max(cands, key=lambda c: c["lb"])))
+            if starved_keys:
+                s["note"] = (s["note"] + "; " if s["note"] else "") + _explore_words(starved_keys[0])
         except Exception as err:
             s["note"] = "couldn't read its data, no step (" + type(err).__name__ + ")"
             nochange.append(rec)
@@ -27572,7 +27607,13 @@ def _fal_plan(st, now):
             if rec == "skipfilter":
                 a = dict(a, ctx=_skipf_both_sides(now))      # read here, outside the file lock; only used in the log line
             actions.append(a)
-    return {"actions": actions, "status": status, "nochange": nochange, "clv": clv_state, "vetoes": vetoes}
+    return {"actions": actions, "status": status, "nochange": nochange, "clv": clv_state, "vetoes": vetoes, "explore": explored}
+
+
+def _explore_words(e):
+    """The exploration-floor line in plain words (a share of buys, never money)."""
+    return (f"The {_fal_name(e['key'])} already skips about {round(e['share'] * 100)}% of its own buys, so autopilot won't "
+            f"raise it further and may ease it back toward the start")
 
 
 def _chal_tkey(key, dirn):
@@ -27651,6 +27692,14 @@ def _fal_apply(s, plan, now):
         if rec in AP_REG and now - float(L["nochg"].get(rec) or 0) >= 86400:
             say("nochange", rec, f"Autopilot: {FAL_NAMES[rec]}: no change, not enough evidence.")
             L["nochg"][rec] = round(now)
+    for e in plan.get("explore") or []:                      # held at the exploration floor: say so, at most once a day per setting
+        try:
+            ek = f"explore:{e['key']}"
+            if e["rec"] in AP_REG and now - float(L["nochg"].get(ek) or 0) >= 86400:
+                say("explore", e["key"], "Autopilot: " + _explore_words(e) + ". Nothing was changed.")
+                L["nochg"][ek] = round(now)
+        except Exception as err:
+            console_note("autopilot explore note: " + type(err).__name__)
     if not isinstance(L.get("chalthin"), dict):
         L["chalthin"] = {}
     for v in plan.get("vetoes") or []:                       # the run of weeks a step has been held back ONLY for thin paper data
