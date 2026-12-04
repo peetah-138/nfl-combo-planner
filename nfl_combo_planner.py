@@ -2925,7 +2925,10 @@ def fetch_account(max_age=60, every_league=False, urgent=False, flight_wait=45):
 
 def _fetch_account(fresh=False, urgent=False):
     ACCT_FAIL["step"] = None                      # (#757) a failure that never reaches the local reads has no step
-    if hub_up():
+    if hub_up():                                  # (#883) this early return never touches ACCT_POS, so never sets its `seen`.
+        # Only a web-app copy with hub_conf forced (combo_watcher.py, "A") takes it, and it reads singles from the hub's
+        # account, not from its own cache. The watcher's engine copies (E, H) trade from the machine that holds the keys,
+        # have no hub of their own to call, and fill ACCT_POS below. If one ever did take it, extras would skip as "not loaded".
         got = hub_call("account", timeout=30, **({"fresh": True} if fresh else {}),
                        **({"urgent": True} if urgent and not fresh else {}))
         if got and isinstance(got.get("value"), list):
@@ -2953,7 +2956,7 @@ def _fetch_account(fresh=False, urgent=False):
         step = "positions"
         # a failed read is not cached as "no positions" (#451)
         positions = read_with_retry(step, lambda: all_positions(key, key_id, strict=True), budget)
-        ACCT_POS.update(at=time.time(), items=positions)
+        ACCT_POS.update(at=time.time(), items=positions, seen=True)
         step = "balance"
         bal = read_with_retry(step, lambda: account_get(key, key_id, "/portfolio/balance"), budget)
         note_pots(bal)
@@ -8351,7 +8354,7 @@ def open_singles(max_age=30):
         with open(KEYFILE, encoding="utf-8") as f:
             key = load_private_key(f.read())
         pos = all_positions(key, key_id, strict=True)   # raises on a failed read: nothing cached, live_view fails closed (#451)
-        ACCT_POS.update(at=time.time(), items=pos)
+        ACCT_POS.update(at=time.time(), items=pos, seen=True)
     held = []
     for p in pos:
         t = p.get("ticker") or p.get("market_ticker")
@@ -8460,7 +8463,7 @@ def open_singles(max_age=30):
             except Exception:
                 pass
     out.sort(key=lambda x: (x["state"] != "live", x["state"] == "done", x["starts"] or "~"))   # order kept: smart sell walks it
-    SINGLES.update(at=time.time(), items=out, mk=mk, mk_at=mk_at)   # a fallback copy has no stamp: never "fresh"
+    SINGLES.update(at=time.time(), items=out, mk=mk, mk_at=mk_at, seen=True)   # a fallback copy has no stamp: never "fresh"
     return out
 
 
@@ -23532,10 +23535,14 @@ def overlap_settings():
     return shared_flag("overlap_guard"), int(num("overlap_n", 1, 10)), num("overlap_pct", 1, 50)
 
 
-def _overlap_singles():
+def _overlap_singles(strict=False):
     """Open singles, spreads and totals from what was last read: the Live list, else the raw account positions. The
     last items are used even after a buy or sell clears the read stamp (at=0), so a game doesn't drop under the line
-    in the minutes right after a buy, until the next account read."""
+    in the minutes right after a buy, until the next account read.
+    (#883) `strict` (full auto's overlap check only): memory that was never filled by an account read is "could not
+    read", so it raises instead of looking like "no open singles"; the lenient callers still get the empty list."""
+    if strict and not (SINGLES.get("seen") or ACCT_POS.get("seen")):
+        raise RuntimeError("open singles not loaded yet")
     if SINGLES.get("items"):
         return [{"t": x.get("t") or x.get("ticker"), "event": x.get("event") or "", "cost": x.get("cost") or 0,
                  "state": x.get("state")} for x in SINGLES.get("items") or []]
@@ -23557,7 +23564,8 @@ def game_exposure(bets=None, singles=None, panel_items=None, extra=(), strict=Fa
     The pick lists call it with nothing (what's in memory, any failure = fewer bets). Killer deals (killer_overlap)
     pass every source read strictly instead, plus `extra`: [(tickers, cost)] for their own buys and standing orders,
     each skipped when the account already shows that bet (one real bet never counts twice).
-    (#880) `strict` (full auto's overlap check only): a panel that can't be read raises instead of counting as no bets."""
+    (#880) `strict` (full auto's overlap check only): a panel that can't be read raises instead of counting as no bets.
+    (#883) strict also raises when the open singles were never loaded from the account (`_overlap_singles`)."""
     out = defaultdict(lambda: {"n": 0, "risk": 0.0})
     sets, tks, seen = set(), set(), set()
 
@@ -23578,7 +23586,7 @@ def game_exposure(bets=None, singles=None, panel_items=None, extra=(), strict=Fa
         legs = a.get("legs") or []
         sets.add(frozenset(l.get("ticker") for l in legs if l.get("ticker")))
         add([overlap_key(l.get("event") or "", l.get("ticker") or "") for l in legs], a.get("cost"))
-    for x in (_overlap_singles() if singles is None else singles):
+    for x in (_overlap_singles(strict=strict) if singles is None else singles):
         if not x["t"] or x["t"] in tks or x.get("state") in ("over", "done"):
             continue
         tks.add(x["t"])
@@ -23690,19 +23698,19 @@ def overlap_log(kind, game, n, risk, why="", now=None):
         pass
 
 
-def overlap_games(allow=(), base=None, exposure=None, strict=False):
+def overlap_games(allow=(), base=None, exposure=None, strict=False, panel_items=None):
     """{game: {"n", "risk", "why": "n"|"risk", "text"}} for every game over the line, without the ones in `allow`.
     Off (Settings › Money) or anything unreadable: {} (the lists show as before). base None: the count rule only.
     (#366) An allowed game whose open bets or dollars at risk are now higher than when Pete tapped Add anyway is
     greyed again (only ever stricter). (#367) Greyed games and Add anyway taps are written to overlap_log.
-    (#880) `strict=True` is for money gates (full auto's extras): it is stricter than the lenient path (known gaps: panel_get swallows database errors and _overlap_singles reads memory and never raises). The settings, the
+    (#880) `strict=True` is for money gates (full auto's extras): it is stricter than the lenient path (#883: it also raises when the singles were never loaded, and the caller can hand in the panel it already holds as `panel_items` so a database error cannot read as no panel bets). The settings, the
     singles, today's panel or the sizing base unreadable (base None) RAISES instead of answering {} / dropping the
     dollars-at-risk rule. The display lists never pass it and behave exactly as before."""
     try:
         on, n_max, pct = overlap_settings()
         if not on:
             return {}
-        ex = game_exposure(strict=strict) if exposure is None else exposure
+        ex = game_exposure(strict=strict, panel_items=panel_items) if exposure is None else exposure
         if strict and base is None:
             base = _overlap_base()
             if base is None:
@@ -25525,12 +25533,12 @@ def fa_today_view():
         return None
 
 
-def _fa_overlap_read(log=None):
+def _fa_overlap_read(log=None, panel_items=None):
     """(#880) The games over the overlap line, read strictly for full auto's extras, or None when any source can't be read
     (the settings, the open singles, today's panel, or the balance for the sizing base): every extra is then skipped,
     never waved through. Skip-only: it can only ever leave an extra out. Logs one plain line when it can't read."""
     try:
-        return overlap_games(allow=overlap_allow([]), strict=True)
+        return overlap_games(allow=overlap_allow([]), strict=True, panel_items=panel_items)
     except Exception as err:
         print(f"full auto overlap check couldn't read open bets ({type(err).__name__}: {err})", flush=True)
         if log:
@@ -25576,7 +25584,7 @@ def _fa_candidates(st, real, now, caut, log, quiet=False):
         x = panel_extras(real)
         items = [c for c in ((x or {}).get("items") or []) if c] if _fa_account_ok(log, quiet) else []
         if items:                                         # (#880) read once per pass, strictly; unreadable = every extra skipped
-            over = _fa_overlap_read(None if quiet else log)
+            over = _fa_overlap_read(None if quiet else log, panel_items=real.get("items") or [])
             items = [c for c in items if _fa_overlap_ok(c, over)]
     else:
         return None
