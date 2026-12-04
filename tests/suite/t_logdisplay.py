@@ -81,7 +81,7 @@ finally:
 sold = [r for r in logs if r.get("result") == "sold"]
 d = E.kalshi_discount(True)
 ok("#300 a sale is logged with the discount and the estimate (disc x chance x pays x share)",
-   len(sold) == 1 and abs(sold[0]["disc"] - round(d, 4)) < 1e-9 and abs(sold[0]["est"] - round(d * 0.7 * 20 * 1.0, 2)) < 0.006
+   len(sold) == 1 and abs(sold[0]["disc"] - round(d, 4)) < 1e-9 and abs(sold[0]["est_vs_offer"] * sold[0]["offer"] - d * 0.7 * 20 * 1.0) < 0.01 * sold[0]["offer"]
    and sold[0]["offer"] == 13.0, sold)
 ok("#300 ...the same offer and cut-off as before (logging only)", sold[0]["cut_off"] == 12.0 and sold[0]["why"] == "smart")
 

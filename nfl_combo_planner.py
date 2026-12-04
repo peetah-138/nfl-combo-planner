@@ -6696,7 +6696,7 @@ def auto_sell_now(plan):
                             told[t] = time.time()
                             log_decision({"combo": h.get("label", t), "ticker": t, "why": why, "kind": "combo", "result": "skipped",
                                           "note": f"REAL OFFER not asked: {gate_why}; the estimate never sells on its own",
-                                          "est": round(o.get("offer") or 0, 2), "bar": round(thr, 2)})
+                                          "est_vs_bar": round((o.get("offer") or 0) / max(o.get("frac", 1.0), 0.01) / thr, 2) if thr else None})   # a ratio, no dollar amount (privacy)
                         continue
                     real_ask_note(t)
                 o = get_cash_offer(t, f)
@@ -6709,7 +6709,8 @@ def auto_sell_now(plan):
                                   "note": f"REAL OFFER asked ({'estimate reached the bar' if from_est else 'partial'}): {'an offer' if got else 'no offer'} "
                                           f"(amounts not logged), "
                                           f"{'will try to sell' if clears else 'not sold'}",
-                                  "offer": round(got or 0, 2), "bar": round(slip * thr, 2), "estimate_driven": from_est})
+                                  "offer_vs_bar": round((got or 0) / (slip * thr), 2) if slip * thr else None,   # a ratio, no dollar amount (privacy)
+                                  "estimate_driven": from_est})
                 if not o.get("offer") or o["offer"] / max(o.get("frac", 1.0), 0.01) < slip * thr:
                     if clock:
                         log_decision({"combo": h.get("label", t), "ticker": t, "kind": "combo", "result": "skipped",
@@ -6739,7 +6740,8 @@ def auto_sell_now(plan):
                                    "legs": [tk for (_, tk), _ in h.get("need") or []]}
             try:                                      # (#300) log only: the estimate smart sell held this sale against
                 rec["disc"] = round(kalshi_discount(rec["live"]), 4)
-                rec["est"] = round(rec["disc"] * h["p"] * h["pays"] * o.get("frac", 1.0), 2)
+                _est = rec["disc"] * h["p"] * h["pays"] * o.get("frac", 1.0)
+                rec["est_vs_offer"] = round(_est / o["offer"], 3) if o.get("offer") else None   # a ratio, no dollar amount (privacy)
             except Exception:
                 pass
             _sb_block, _sb_why = salebar_blocks(rec)      # (#720) the league's learned sale bar: stricter only, never causes a sale
@@ -12316,7 +12318,7 @@ def _accept_with_retries(ticker, o, h, label, frac, agreed, floor=None):
                              "(amounts not logged)")
             extra = f" (after {attempt} retr{'y' if attempt == 1 else 'ies'})" if attempt else ""
             if fx is not None and fx.get("mode") == "flex" and not fx.get("old"):     # taken only because waiting looked worse
-                extra += f" (under the {money(agreed)} first offer: {fx.get('why')})"
+                extra += f" (under the first offer: {fx.get('why')})"   # no amount: this text is also logged
             paid = (h.get("cost") or 0) * frac if h else None     # this share's cost, as the auto-sell path judges it
             res = sale_result_note(o["offer"], paid, cutting=bool(getattr(_CASH_CTX, "cutting", False)))
             return f"✅ {label} cashed out for about {money(o['offer'])}{extra}" + (f": {res}." if res[0] != "(" else f" {res}.")

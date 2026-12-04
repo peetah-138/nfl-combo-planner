@@ -178,12 +178,17 @@ reset(); learned(1); mix(14, low=18, lowout=-5.0, mid=2)
 mix(14, low=6, lowout=-5.0, mid=6, league="nhl")
 E._fa_update(lambda s: (s["lessons"]["vals"].update({"sbwin:nhl": 1}), s["lessons"]["since"].update({"sbwin:nhl": NOW - 30 * DAY})))
 _real = E.ap_starved
+_real_cur, _KEY = E._fal_cur, [None]
+def _spy_cur(vals, key):                                   # the stepper reads a setting's level just before asking ap_starved about it
+    _KEY[0] = key
+    return _real_cur(vals, key)
 def _bad_nba(rec, rs, passes, cur):
-    if len(rs) > 250:                                      # the nba pool (14 x 21 bets; nhl is 14 x 13)
+    if _KEY[0] == KEY:                                     # fail the NBA league by its key, not by how many rows it has
         raise ValueError("unreadable")
     return _real(rec, rs, passes, cur)
-E.ap_starved = _bad_nba
+E._fal_cur, E.ap_starved = _spy_cur, _bad_nba
 tick()
+E._fal_cur = _real_cur
 ok("one league unreadable: it takes no step", vals().get(KEY) == 1)
 ok("one league unreadable: the other league still tightens", vals().get("sbwin:nhl") == 2)
 E.ap_starved = _real

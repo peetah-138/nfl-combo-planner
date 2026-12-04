@@ -4,7 +4,7 @@
 
 The Release 162 exploration floor (`EXPLORE`, `ap_starved`, applied in `_fal_plan`, wording in `_explore_words`) now also covers
 `sbwin`, the hold-route win-chance bar. Before, `sbwin` could tighten a level a day up to Pete's top level (4, a 60% win chance)
-with nothing stopping it from skipping nearly every hold-route buy, which would starve the settled results it learns from.
+with nothing stopping it from skipping nearly every hold-route buy, which would leave too few hold-route buys to learn from. The floor works as a cap: it never lets the bar cut more than 85% of a league's hold buys.
 
 Same rules as the bar and Smart Buy's level, unchanged code path (the generic per-league loop in `_fal_plan`):
 - Over the evidence window, if the league's `sbwin` level already skips more than `EXPLORE["max_skip"]` (85%) of that league's settled
@@ -12,7 +12,7 @@ Same rules as the bar and Smart Buy's level, unchanged code path (the generic pe
   edge-decay one) are still computed; if either would have qualified there is NO step either way (a loosen on the same setting is
   vetoed, as with "both ways at once"); otherwise the tighten is dropped and a gated loosen proceeds through the existing path (shared
   `ap_gate`, paper confirm, brake priority, hold, one step a week, freeze, Undo). The floor never proposes a loosen itself.
-- Per league, fail closed: an unreadable row (now including a non-finite `win`) means that league takes no step; other leagues carry on.
+- Per league, fail closed: an unreadable row (now including a non-finite `win`) is dropped by the loader, so it never reaches the floor and is still safe; if the floor itself ever cannot read a league's rows, that league takes no step and other leagues carry on.
 - The card/status line reads, for example, "The NBA hold-route win-chance bar already skips about 90% of its own buys, so autopilot
   won't raise it further" (no dollar amounts), logged at most once a day per setting.
 
