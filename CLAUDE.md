@@ -3611,7 +3611,7 @@ REAL combo offer (`get_cash_offer`). It sells **only** if that real offer meets 
   Unreadable state fails closed (no request). Ask history, back-off and told-notes of combos no longer held are pruned
   each pass (`real_ask_prune`). Learned loss cuts ("cut loss") bypass the
   gate on purpose, so the #396 clock-retry behaviour is unchanged.
-- **Log:** every request and outcome is a `log_decision` line: "REAL OFFER asked (...): got $X, bar $Y, ..." and, when the
+- **Log:** every request and outcome is a `log_decision` line: "REAL OFFER asked (...)" with ratios only (`est_vs_bar` / `offer_vs_bar`, "(amounts not logged)") and, when the
   gate refuses, "REAL OFFER not asked: ...; the estimate (...) never sells on its own" (one per combo per 300 s).
 - **Switch off (`real_offer_ask` false) is stricter than before the switch:** automatic selling never asks Kalshi for
   an offer, lock-in and the guarded stop-loss included (the Settings text names them, #542); it sells only on a real offer already in hand that clears the bar (so a plan part-sale waits too). Kept on purpose

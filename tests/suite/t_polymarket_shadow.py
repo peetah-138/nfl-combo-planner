@@ -8,6 +8,7 @@
 #  D  the rate limit: a second read inside the gap makes no request
 #  E  no decision (or page, or the watcher outside its loop) reads the table; no dollar or account words in the block
 #  F  settled results are marked from Kalshi's own results
+#  L  review nits (#908): plan only within the near window, back-off after an HTTP error, cached first look
 #  G  tools/polymarket_gap_report.py: exact average gap and fee-adjusted count, settled scoring, read-only
 import os, re, json, copy, tempfile, sqlite3, importlib.util, traceback, datetime as dt
 os.environ["COMBOWATCH_HOME"] = os.path.abspath("wahome")
@@ -283,7 +284,7 @@ def h_gating():
     import types
     w = open(os.path.join(REPO, "watcher", "combo_watcher.py")).read()
     src = w[w.index("PMS_NEAR = "):w.index("def pm_shadow_loop")]
-    ns = {"time": __import__("time")}
+    ns = {"time": __import__("time"), "requests": E.requests}
     exec(src, ns)
     cnt = {"lock": 0, "fetch": 0, "held": 0, "bad": [], "series": []}
 
@@ -312,7 +313,7 @@ def h_gating():
         def fetch_markets():
             net("fetch_markets")
             return {}
-        odds = types.SimpleNamespace(lock=Lock(), get=lambda c, k: {}, soonest=lambda snap: soon)
+        odds = types.SimpleNamespace(lock=Lock(), get=lambda c, k, cached=False: {}, soonest=lambda snap: soon)
         H = types.SimpleNamespace(shared_flag=lambda k: flag, POLY_TAGS={t: 1 for t in tags},
                                   LEAGUES={t: {"series": series} for t in ("nba", "nhl", "ahl")},
                                   fetch_series_raw=fetch_series, fetch_markets=fetch_markets,
@@ -424,5 +425,35 @@ def k_resolve_order():
     ok("K never-settled after 3 days is a void with its own value (-1), not counted as settled", res["VOID"] == -1 and n2 == 0 and res["FUT"] is None, res)
 
 
-for n, f in (("a", a_values), ("b", b_swallow), ("c", c_switch), ("d", d_rate), ("e", e_unread), ("f", f_resolve), ("g", g_report), ("h", h_gating), ("i", i_switch_file), ("j", j_nits), ("k", k_resolve_order)):
+def l_nits():
+    # item 2: a plan only covers games inside the near window, so a week's slate cannot fill the table
+    far = games()
+    far["KXNBAGAME-26NOV30FARAWAY"] = copy.deepcopy(far[EV])
+    for x in far["KXNBAGAME-26NOV30FARAWAY"]:
+        x["ticker"] = x["ticker"] + "F"
+    E.KICKOFF["KXNBAGAME-26NOV30FARAWAY"] = iso(NOW + 3 * 86400)
+    plan = E.pm_shadow_plan(far, SNAP, NOW)
+    ok("L only the game inside the near window is planned (a game 3 days out is not)",
+       [p["event"] for p in plan] == [EV], [p["event"] for p in plan])
+    ok("L the window is the same 4 h as the watcher's PMS_NEAR", E.PMS["near"] == 4 * 3600)
+    # item 3: a back-off after a rate limit / HTTP error, none for other errors
+    w = open(os.path.join(REPO, "watcher", "combo_watcher.py")).read()
+    src = w[w.index("PMS_BACKOFF = "):w.index("def pm_shadow_pass")]
+    ns = {"requests": E.requests}
+    exec(src, ns)
+
+    class R:
+        status_code = 429
+    he = E.requests.exceptions.HTTPError("429", response=R())
+    ok("L a 429 / HTTP error backs off", ns["pm_backoff_secs"](he) == ns["PMS_BACKOFF"] > 0)
+    ok("L a connection error backs off", ns["pm_backoff_secs"](E.requests.exceptions.ConnectionError()) > 0)
+    ok("L a non-network error does not", ns["pm_backoff_secs"](ValueError("x")) == 0)
+    loop = w.split("def pm_shadow_loop")[1].split("# ----")[0]
+    ok("L the loop sleeps pm_backoff_secs(err) in its per-league except", "time.sleep(pm_backoff_secs(err))" in loop)
+    # item 4: the first look reads the held snapshot (cached=True)
+    pas = w.split("def pm_shadow_pass")[1].split("def pm_shadow_loop")[0]
+    ok("L the pass's first odds.get is cached=True", 'odds.get(code, "", cached=True)' in pas)
+
+
+for n, f in (("a", a_values), ("b", b_swallow), ("c", c_switch), ("d", d_rate), ("e", e_unread), ("f", f_resolve), ("g", g_report), ("h", h_gating), ("i", i_switch_file), ("j", j_nits), ("k", k_resolve_order), ("l", l_nits)):
     section(n, f)
