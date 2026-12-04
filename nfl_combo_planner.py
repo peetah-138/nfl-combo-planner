@@ -2960,7 +2960,7 @@ def _fetch_account(fresh=False, urgent=False):
         step = "positions"
         # a failed read is not cached as "no positions" (#451)
         positions = read_with_retry(step, lambda: all_positions(key, key_id, strict=True), budget)
-        ACCT_POS.update(at=time.time(), items=positions, seen=True)
+        ACCT_POS.update(at=time.time(), items=positions, seen=True, read_at=time.time())
         step = "balance"
         bal = read_with_retry(step, lambda: account_get(key, key_id, "/portfolio/balance"), budget)
         note_pots(bal)
@@ -8360,7 +8360,7 @@ def open_singles(max_age=30):
         with open(KEYFILE, encoding="utf-8") as f:
             key = load_private_key(f.read())
         pos = all_positions(key, key_id, strict=True)   # raises on a failed read: nothing cached, live_view fails closed (#451)
-        ACCT_POS.update(at=time.time(), items=pos, seen=True)
+        ACCT_POS.update(at=time.time(), items=pos, seen=True, read_at=time.time())
     held = []
     for p in pos:
         t = p.get("ticker") or p.get("market_ticker")
@@ -8469,7 +8469,7 @@ def open_singles(max_age=30):
             except Exception:
                 pass
     out.sort(key=lambda x: (x["state"] != "live", x["state"] == "done", x["starts"] or "~"))   # order kept: smart sell walks it
-    SINGLES.update(at=time.time(), items=out, mk=mk, mk_at=mk_at, seen=True)   # a fallback copy has no stamp: never "fresh"
+    SINGLES.update(at=time.time(), items=out, mk=mk, mk_at=mk_at, seen=True, read_at=ACCT_POS.get("read_at"))   # (r163) the positions' real read time (a reused copy keeps its old stamp); none = never "fresh"
     return out
 
 
@@ -23549,6 +23549,19 @@ def _overlap_singles(strict=False):
     read", so it raises instead of looking like "no open singles"; the lenient callers still get the empty list."""
     if strict and not (SINGLES.get("seen") or ACCT_POS.get("seen")):
         raise RuntimeError("open singles not loaded yet")
+    if strict:
+        # (r163) a strict read also needs a RECENT account read. `read_at` is when the memory was really filled from the account
+        # (a buy or sell zeroes `at`, never `read_at`). The stamp judged is the one of the source actually RETURNED below:
+        # SINGLES when it holds items (stale SINGLES never passes on a fresher ACCT_POS stamp), else ACCT_POS' own stamp
+        # (when SINGLES is empty, the newer of the two, as the empty list may come from a fresh read of either).
+        # Older than CAP_READ_AGE, or no stamp = unreadable (raises), never "no open singles".
+        if SINGLES.get("items"):
+            stamp = SINGLES.get("read_at")
+        else:
+            stamp = max(float(SINGLES.get("read_at") or 0), float(ACCT_POS.get("read_at") or 0))
+        stamp = float(stamp or 0)
+        if not stamp or time.time() - float(stamp) > CAP_READ_AGE:
+            raise RuntimeError("open singles read is too old")
     if SINGLES.get("items"):
         return [{"t": x.get("t") or x.get("ticker"), "event": x.get("event") or "", "cost": x.get("cost") or 0,
                  "state": x.get("state")} for x in SINGLES.get("items") or []]
@@ -23625,8 +23638,12 @@ def game_exposure(bets=None, singles=None, panel_items=None, extra=(), strict=Fa
     return {k: {"n": x["n"], "risk": round(x["risk"], 2)} for k, x in out.items()}
 
 
-def _overlap_base():
-    """The panel's sizing base from the balance already read, without saving anything; None when unknown."""
+def _overlap_base(strict=False):
+    """The panel's sizing base from the balance already read, without saving anything; None when unknown.
+    (r163) `strict` (full auto's overlap check, killer deals): a balance read older than CAP_READ_AGE (or one marked
+    stale/cleared, `at` 0) is unknown too, so None; the lenient callers (display lists) are unchanged."""
+    if strict and (not ACCT_CACHE.get("at") or time.time() - ACCT_CACHE["at"] > CAP_READ_AGE):
+        return None
     v = ACCT_CACHE.get("value")
     bal = v[1] if v else None
     if bal is None:
@@ -23718,7 +23735,7 @@ def overlap_games(allow=(), base=None, exposure=None, strict=False, panel_items=
             return {}
         ex = game_exposure(strict=strict, panel_items=panel_items) if exposure is None else exposure
         if strict and base is None:
-            base = _overlap_base()
+            base = _overlap_base(strict=True)
             if base is None:
                 raise ValueError("no balance for the sizing base")
         if not ex:
@@ -23891,7 +23908,7 @@ def killer_overlap(legs):
         return None
     try:
         ex = killer_exposure()
-        base = _overlap_base()
+        base = _overlap_base(strict=True)
         if base is None:
             raise ValueError("no balance for the sizing base")
     except Exception as err:
