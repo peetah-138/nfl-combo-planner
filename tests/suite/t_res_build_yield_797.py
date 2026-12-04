@@ -31,5 +31,15 @@ c = Clock()
 w = W.res_yield(lambda: 1, sleep=c.sleep, now=c.now, limit=0.3)
 ok("an explicit limit is honoured", 0.3 <= w < 0.5, w)
 ok("the cap is short enough not to starve the rebuild", W.RES_YIELD_S <= 3)
-ok("the build's pass and both lock steps yield to ACT.waiting", src.count("res_yield(lambda: ACT.waiting)") == 3)
+# (#824g) counted from the parsed code (real calls of res_yield whose argument is a lambda returning ACT.waiting), not by
+# matching source text, so a reformat or a mention in a comment/string cannot change the count
+import ast
+def _is_act_waiting_call(n):
+    return (isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id == "res_yield" and n.args
+            and isinstance(n.args[0], ast.Lambda) and ast.unparse(n.args[0].body) == "ACT.waiting") if hasattr(ast, "unparse") else \
+           (isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id == "res_yield" and n.args
+            and isinstance(n.args[0], ast.Lambda) and isinstance(n.args[0].body, ast.Attribute)
+            and n.args[0].body.attr == "waiting" and getattr(n.args[0].body.value, "id", None) == "ACT")
+n_calls = sum(1 for n in ast.walk(ast.parse(src)) if _is_act_waiting_call(n))
+ok("the build's pass and both lock steps yield to ACT.waiting", n_calls == 3, n_calls)
 ok("freshness rules untouched", W.RES_TTL_S == 25 and W.RES_FAIL_PAUSE_S == 30 and W.RES_STALE_FAIL_S == 6 * 3600)

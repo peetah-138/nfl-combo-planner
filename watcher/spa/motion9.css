@@ -3,8 +3,8 @@
    on the day controls. Reduced motion, the kill switch and a hidden tab switch all of it off. */
 .tdl2.m9in .hrow2 .verdict{animation:p4pop var(--dur-3) var(--spring) calc(min(var(--i,0),6)*var(--stag)) both}
 .tdc,.tdsw button{transition:transform var(--dur-1) var(--ease),background var(--dur-1) var(--ease)}
-.tdc:active,.tdc.prs,.tdsw button:active,.tdsw button.prs{transform:scale(.95)}
-@media (prefers-reduced-motion:reduce){.tdl2.m9in .hrow2 .verdict{animation:none!important}.tdc,.tdsw button{transition:none}.tdc:active,.tdc.prs,.tdsw button:active,.tdsw button.prs{transform:none}}
+.tdc:active,.tdsw button:active{transform:scale(.95)}
+@media (prefers-reduced-motion:reduce){.tdl2.m9in .hrow2 .verdict{animation:none!important}.tdc,.tdsw button{transition:none}.tdc:active,.tdsw button:active{transform:none}}
 :root[data-motion=off] .tdl2.m9in .hrow2 .verdict,html.mhide .tdl2.m9in .hrow2 .verdict{animation:none!important}
 :root[data-motion=off] .tdc,:root[data-motion=off] .tdsw button{transition:none}
 :root[data-motion=off] .tdc:active,:root[data-motion=off] .tdsw button:active{transform:none}
