@@ -30,7 +30,7 @@ def load(db_path):
     con = sqlite3.connect("file:" + os.path.abspath(os.path.expanduser(db_path)) + "?mode=ro", uri=True)
     con.row_factory = sqlite3.Row
     try:
-        cur = con.execute("select ts, ticker, league, game, guard, kq, mq, wp, cb, frac, p, would_veto, out, leg_out "
+        cur = con.execute("select ts, ticker, league, game, guard, kq, mq, wp, cb, frac, p, would_veto, out, leg_out, cutval "
                           "from loss_cut_state order by ts")
         return [dict(r) for r in cur.fetchall()]
     finally:
@@ -62,7 +62,7 @@ def analyse(rows, band=0.15, min_played=0.5):
                and r["leg_out"] in (0, 1) and r["mq"] is not None]
         seen, cands = set(), []
         for r in mine:                       # candidates: every guard passed; one per game
-            if r["guard"] != "ok" or r["out"] not in (0, 1) or r["p"] is None:
+            if r["guard"] != "ok" or r["out"] not in (0, 1) or r.get("cutval") is None:   # no logged offer: not counted
                 continue
             k = r["game"] or r["ticker"]
             if k in seen:
@@ -70,7 +70,7 @@ def analyse(rows, band=0.15, min_played=0.5):
             seen.add(k)
             cands.append(r)
         veto = [r for r in cands if r["would_veto"] == 1]
-        d = [r["out"] - r["p"] for r in veto]
+        d = [r["out"] - r["cutval"] for r in veto]    # what holding paid minus the real offer after fees, per contract of payout
         out[lg] = {
             "calibration": {
                 "n": len(cal), "kalshi": _mean([r["kq"] for r in cal]), "model": _mean([r["mq"] for r in cal]),

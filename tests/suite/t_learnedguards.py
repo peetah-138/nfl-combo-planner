@@ -392,6 +392,9 @@ allowed = {"guards_on", "knob_live_names", "feed_age_limit", "fresh_live_score",
            "stoploss_params", "knob_live_names", "_knob_ctx", "knob_judge", "knob_cap", "knob", "break_watch", "break_watch_held", "lcs_collect"}
 odd = sorted(c for c in callers if c not in allowed and not str(c).startswith(("_knob", "knob", "hedge", "sell_more", "stop_loss", "sl_", "auto_")))
 ok("only the automatic sell paths and the stepper read the learned guards (never the manual Sell)" + (f" {odd}" if odd else ""), not odd)
+lcs_callers = sorted({owner_of(m.start()) for m in re.finditer(r"\blcs_review\(", src)} - {"lcs_review"})
+ok("the state-aware veto's review is called from exactly the two automatic sell paths (never the manual Sell)" + f" {lcs_callers}",
+   lcs_callers == ["auto_sell_now", "smart_sell_singles"])
 man = inspect.getsource(E.sell_single_now) + inspect.getsource(E.accept_offer)
 ok("the one-tap Sell and the order sender never read a guard",
    not any(u in man for u in ("guards_on", "feed_age_limit", "fresh_live_score", "break_ok", "feed_note")))

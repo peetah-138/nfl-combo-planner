@@ -8495,7 +8495,7 @@ def smart_sell_singles():
             if x.get("state") == "live" and x.get("chance") is not None and x["chance"] <= loss:
                 try:                                  # the state-aware veto: can only turn a cut into a hold
                     blk, say = lcs_review(x["t"], x.get("label", x["t"]), [(x["side"], x["t"])], {x["t"]: single_pre(x)},
-                                          {x["t"]: x["chance"]}, x["chance"], cut_ok, gw, kind="single", side=x["side"])
+                                          {x["t"]: x["chance"]}, x["chance"], cut_ok, gw, kind="single", side=x["side"], offer=bid)
                     if blk:
                         cut_ok = False
                         note_cut_held(x["t"], x.get("label", x["t"]), "cut loss", LCS_GUARD, note=say)
@@ -34764,26 +34764,26 @@ def _lcs_state():
 
 def _lcs_damaged():
     """True when the state file exists but can't be read as a record: left exactly as it is, and the veto does not act."""
-    for attempt in (0, 1):
-        try:
-            if not os.path.exists(LCS_FILE):
-                return False
-            with open(LCS_FILE, encoding="utf-8") as f:
-                return not isinstance(json.load(f), dict)
-        except Exception:
-            if attempt == 0:
-                time.sleep(0.05)
-    return True
+    try:
+        if not os.path.exists(LCS_FILE):
+            return False
+        with open(LCS_FILE, encoding="utf-8") as f:
+            return not isinstance(json.load(f), dict)
+    except Exception:
+        return True
 
 
 def lcs_acts(lg):
     """May the veto ACT in this league right now? Fails closed to False: the kill switch off, the Pi, a mixed or unknown league,
-    a damaged file, a frozen league, a cautious full-auto brake at the last gate pass, or a league whose record hasn't turned it on."""
+    a damaged file, a frozen league, a cautious full-auto brake (read live; unreadable counts as cautious), or a league whose record hasn't turned it on."""
     try:
         if ROLE_BACKUP or not lcs_on() or lg in LCS_NOLG or lg is None or _lcs_damaged():
             return False
         st = _lcs_state()
-        return bool(st["v"].get(lg) == 1 and not st["frozen"].get(lg) and not st.get("cautious"))
+        if not (st["v"].get(lg) == 1 and not st["frozen"].get(lg)):
+            return False
+        raw, _why = _ap_raw_fa()                     # the brake is read live, so a mid-day brake stops the veto at once
+        return not (raw is None or ap_brake_cautious(raw, time.time()) or st.get("cautious"))
     except Exception:
         return False
 
@@ -34791,7 +34791,8 @@ def lcs_acts(lg):
 def lcs_judge(legs, edge=None, cb_rate=None):
     """The veto's decision, pure: `legs` = one dict per trouble leg {q: Kalshi's chance, model: the model's chance or None,
     cb: the comeback table's recovery rate or None}. Returns (would_veto, say %). Every trouble leg must have model data and be
-    realistic (model >= Kalshi + edge, or a usable recovery rate >= cb_rate); any gap = no veto."""
+    realistic (model >= Kalshi + edge, or a usable recovery rate >= cb_rate AND model >= Kalshi); any gap = no veto.
+    The line shown is the model's own chance (the lowest across the trouble legs), never the recovery rate."""
     edge = LCS["edge"] if edge is None else edge
     cb_rate = LCS["cb_rate"] if cb_rate is None else cb_rate
     if not legs:
@@ -34801,10 +34802,8 @@ def lcs_judge(legs, edge=None, cb_rate=None):
         q, m, cb = lg.get("q"), lg.get("model"), lg.get("cb")
         if q is None or m is None:
             return False, None
-        if m >= q + edge:
+        if m >= q + edge or (cb is not None and cb >= cb_rate and m >= q):   # the recovery rate never overrides a model below Kalshi
             say.append(m)
-        elif cb is not None and cb >= cb_rate:
-            say.append(cb)
         else:
             return False, None
     return True, round(100 * min(say))
@@ -34826,9 +34825,7 @@ def lcs_collect(need, pre_of, ch_of, now=None):
             continue
         sc, why = fresh_live_score(tk, side, now, loose=True)
         if not sc:
-            if why == "game not under way":
-                continue
-            return None, why
+            return None, why                             # a trouble leg that is not in play (not started, final, no feed): no veto
         sport = ticker_sport(tk) or ""
         if _bet_kind(tk) != "win" or sport in LIVE_EXCLUDED or sport not in LIVE_MODEL or sc.get("frac") is None:
             return None, "no live model for this leg"
@@ -34852,7 +34849,23 @@ def lcs_collect(need, pre_of, ch_of, now=None):
     return (legs, "") if legs else (None, "no trouble leg in play")
 
 
-def lcs_review(t, label, need, pre_of, ch_of, p, guard_ok, gw, kind="combo", side="yes", now=None):
+def _lcs_offer_frac(t, kind, offer, now):
+    """What cutting right now would have paid per contract of payout, after fees, from the offer already in hand (a single's bid
+    less its fee; a combo's cached offer under 15 minutes old). None when there is no usable offer: such a row is never scored."""
+    try:
+        if kind == "single":
+            b = float(offer)
+            v = b - single_fee(b) if 0 < b < 1 else None
+        else:
+            c = (MINE.get("cash") or {}).get(t) or {}
+            n = float(c.get("contracts") or 0)
+            v = float(c["offer"]) / n if n > 0 and now - float(c.get("at") or 0) < 900 else None
+        return round(v, 4) if v is not None and math.isfinite(v) and 0 < v < 1 else None
+    except Exception:
+        return None
+
+
+def lcs_review(t, label, need, pre_of, ch_of, p, guard_ok, gw, kind="combo", side="yes", now=None, offer=None):
     """One loss-cut candidate (a cut that the guards passed, or one they held): records the shadow row (once per bet and reason
     per episode) and returns (block, plain-English line). block is True ONLY when every existing guard passed, the model says a
     comeback is still realistic, and the league's gate has turned the veto on. Never raises; any error = (False, "")."""
@@ -34869,10 +34882,10 @@ def lcs_review(t, label, need, pre_of, ch_of, p, guard_ok, gw, kind="combo", sid
         _lcs_note({"ts": now, "ticker": t, "kind": kind, "side": side, "league": lg,
                    "game": (weak.get("tk") or t).rsplit("-", 1)[0], "leg": weak.get("tk"), "leg_side": weak.get("side"),
                    "guard": "ok" if guard_ok else str(gw or "held")[:40], "kq": weak.get("q"), "mq": weak.get("model"),
-                   "wp": weak.get("wp"), "cb": weak.get("cb"), "margin": weak.get("margin"), "mins": weak.get("mins"),
+                   "cutval": _lcs_offer_frac(t, kind, offer, now), "wp": weak.get("wp"), "cb": weak.get("cb"), "margin": weak.get("margin"), "mins": weak.get("mins"),
                    "frac": weak.get("frac"), "period": weak.get("period"), "poss": weak.get("poss"), "p": p,
                    "would_veto": int(bool(would)), "acted": int(block), "why": str(why or "")[:60]})
-        return block, (f"Loss cut held back: model still gives {pct}% comeback" if block else "")
+        return block, (f"Loss cut held back: model still gives {pct}% to win" if block else "")
     except Exception:
         return False, ""
 
@@ -34903,7 +34916,12 @@ def _lcs_table():
     ok = store_x("create table if not exists loss_cut_state(id integer primary key autoincrement, ts real, ticker text, kind text, "
                  "side text, league text, game text, leg text, leg_side text, guard text, kq real, mq real, wp real, cb real, "
                  "margin real, mins real, frac real, period integer, poss text, p real, would_veto integer, acted integer, "
-                 "why text, out integer, leg_out integer)") is not None
+                 "why text, out integer, leg_out integer, cutval real)") is not None
+    try:                                              # a table made before the offer column existed
+        if not any(c.get("name") == "cutval" for c in (store_rows("pragma table_info(loss_cut_state)") or [])):
+            ok = store_x("alter table loss_cut_state add column cutval real") is not None and ok
+    except Exception:
+        ok = False
     ok = store_x("create index if not exists loss_cut_state_ts on loss_cut_state(ts)") is not None and ok
     ok = store_x("create index if not exists loss_cut_state_t on loss_cut_state(ticker)") is not None and ok
     if ok:
@@ -34924,7 +34942,7 @@ def lcs_flush(now=None):
             return 0
         now = now or time.time()
         cols = ("ts", "ticker", "kind", "side", "league", "game", "leg", "leg_side", "guard", "kq", "mq", "wp", "cb", "margin",
-                "mins", "frac", "period", "poss", "p", "would_veto", "acted", "why")
+                "mins", "frac", "period", "poss", "p", "would_veto", "acted", "why", "cutval")
         for r in rows:
             store_x("insert into loss_cut_state(%s) values(%s)" % (",".join(cols), ",".join("?" * len(cols))),
                     tuple(r.get(c) for c in cols))
@@ -34970,16 +34988,28 @@ def lcs_resolve(now=None):
 
 
 def _lcs_rows(now):
-    """Cut candidates the guards passed, that the model said to hold, and that ended: {k: when, lg, d: what holding gained per
-    contract in chance units (1 if it won, 0 if not, minus its chance when the cut would have happened), s: 1}. One per game
-    (the first), so two bets on one game are not counted twice. Unreadable data raises: no step."""
+    """Cut candidates the guards passed, that the model said to hold, and that ended, scored on what really happened:
+    {k: when, lg, d: what holding paid minus what cutting would have paid, per contract of payout (1 or 0 at the end, against
+    the real offer after fees logged at the time), s: 1}. One per game (the first). A row with no logged offer, a void or
+    unsettled end, or a later actual sale of that bet is NOT counted (conservative). Unreadable data raises: no step."""
+    if not _lcs_table():
+        raise RuntimeError("loss cut table unavailable")
     out, seen = [], set()
-    for r in store_rows("select ts, league, game, p, out from loss_cut_state where guard='ok' and would_veto=1 and out in (0,1) "
-                        "and p is not null and ts > ? order by ts", (now - LCS["days"] * 86400,)):
+    rows = store_rows("select ts, ticker, league, game, cutval, out from loss_cut_state where guard='ok' and would_veto=1 "
+                      "and out in (0,1) and cutval is not null and ts > ? order by ts", (now - LCS["days"] * 86400,))
+    sold = {}
+    for r in store_rows("select ticker, max(ts) at from sell_log where result='sold' and ts > ? group by ticker",
+                        (now - LCS["days"] * 86400,)):
+        sold[r["ticker"]] = float(r["at"])
+    for r in rows:
         if (r["league"], r["game"]) in seen:
             continue
         seen.add((r["league"], r["game"]))
-        out.append({"k": r["ts"], "lg": r["league"], "d": float(r["out"]) - float(r["p"]), "s": 1.0})
+        if sold.get(r["ticker"], 0.0) >= r["ts"]:       # sold after the veto: that path isn't the held one, so not counted
+            continue
+        d = float(r["out"]) - float(r["cutval"])
+        if math.isfinite(d):
+            out.append({"k": r["ts"], "lg": r["league"], "d": d, "s": 1.0})
     return out
 
 

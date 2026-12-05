@@ -25,7 +25,7 @@ ok("model well above Kalshi: would veto", J([{"q": 0.15, "model": 0.30, "cb": No
 ok("...and says the model's chance", J([{"q": 0.15, "model": 0.30, "cb": None}])[1] == 30)
 ok("model only a little above Kalshi: no veto", J([{"q": 0.15, "model": 0.20, "cb": None}])[0] is False)
 ok("model BELOW Kalshi: no veto", J([{"q": 0.15, "model": 0.05, "cb": None}])[0] is False)
-ok("a high comeback rate alone is enough", J([{"q": 0.15, "model": 0.16, "cb": 0.6}]) == (True, 60))
+ok("a high comeback rate (with the model at least at Kalshi's) is enough", J([{"q": 0.15, "model": 0.16, "cb": 0.6}])[0] is True)
 ok("a low comeback rate is not", J([{"q": 0.15, "model": 0.16, "cb": 0.3}])[0] is False)
 ok("no model data: no veto (even with a high rate)", J([{"q": 0.15, "model": None, "cb": 0.9}])[0] is False)
 ok("every trouble leg must be realistic", J([{"q": 0.15, "model": 0.30, "cb": None}, {"q": 0.2, "model": 0.21, "cb": None}])[0] is False)
@@ -84,7 +84,7 @@ def rev(guard_ok=True, hh=None, sc=live, kind="combo"):
                         "" if guard_ok else "too early in the game")
 E.save_json(E.LCS_FILE, {"v": {"nba": 1}})
 blk, say = rev()
-ok("gate on, guards passed, model says comeback: blocks, with the plain-English line", blk is True and say.startswith("Loss cut held back: model still gives ") and say.endswith("% comeback") and "Combo" not in say)
+ok("gate on, guards passed, model says comeback: blocks, with the plain-English line", blk is True and say.startswith("Loss cut held back: model still gives ") and say.endswith("% to win") and "Combo" not in say)
 ok("the guards did NOT pass: the veto never creates a cut (no block)", rev(guard_ok=False)[0] is False)
 ok("a blowout: no block (the cut goes ahead)", rev(sc=blowout)[0] is False)
 E.save_json(E.LCS_FILE, {"v": {}})
@@ -215,8 +215,8 @@ ok("outcomes are filled from the market results, never dollars", E.store_rows("s
 # build evidence: 30 games where holding won 80% against a 15% chance
 E.store_x("delete from loss_cut_state")
 for i in range(30):
-    E.store_x("insert into loss_cut_state(ts, ticker, kind, side, league, game, guard, p, would_veto, acted, out) values(?,?,?,?,?,?,?,?,?,?,?)",
-              (now - 86400 * 30 + i * 3600, "X%d" % i, "combo", "yes", "nba", "G%d" % i, "ok", 0.15, 1, 0, 1 if i % 5 else 0))
+    E.store_x("insert into loss_cut_state(ts, ticker, kind, side, league, game, guard, p, would_veto, acted, out, cutval) values(?,?,?,?,?,?,?,?,?,?,?,?)",
+              (now - 86400 * 30 + i * 3600, "X%d" % i, "combo", "yes", "nba", "G%d" % i, "ok", 0.15, 1, 0, 1 if i % 5 else 0, 0.15))
 E.save_json(E.LCS_FILE, {"v": {}})
 E.STORE["db"] = E.STORE["db"]
 lines = E.lcs_tick(now)
@@ -234,8 +234,8 @@ ok("too few games: no step", E.lcs_acts("nba") is False)
 # ---- a put-back: once on, cuts it held that then lost-less (held lost money) turn it off again
 E.store_x("delete from loss_cut_state")
 for i in range(5):
-    E.store_x("insert into loss_cut_state(ts, ticker, kind, side, league, game, guard, p, would_veto, acted, out) values(?,?,?,?,?,?,?,?,?,?,?)",
-              (now - 3600 * (10 - i), "Y%d" % i, "combo", "yes", "nba", "H%d" % i, "ok", 0.3, 1, 1, 0))
+    E.store_x("insert into loss_cut_state(ts, ticker, kind, side, league, game, guard, p, would_veto, acted, out, cutval) values(?,?,?,?,?,?,?,?,?,?,?,?)",
+              (now - 3600 * (10 - i), "Y%d" % i, "combo", "yes", "nba", "H%d" % i, "ok", 0.3, 1, 1, 0, 0.3))
 E.save_json(E.LCS_FILE, {"v": {"nba": 1}, "step_at": {"nba": now - 86400 * 2}, "next": 0})
 E.lcs_tick(now)
 ok("holding the cuts did worse than selling: the league's veto is put back OFF", E.lcs_acts("nba") is False)
@@ -277,3 +277,145 @@ ok("single, evidence passed: a blowout is still cut", singles(now + 340000, blow
 E.CFG["loss_cut_state"] = False
 ok("single, kill switch off: the cut sells as today", singles(now + 360000, live) == [S1])
 E.CFG["loss_cut_state"] = True
+
+
+# =====================================================================================================================
+# Review round: every rule that decides alone is pinned by its own test (each was shown to fail when the rule is removed).
+# =====================================================================================================================
+E.smart_sell_singles = real_sss
+# -- fix 1: a trouble leg that is not in play means no veto
+TA, TB = "KXNBAGAME-26NOV19AAABBB-AAA", "KXNBAGAME-26NOV19CCCDDD-CCC"
+_fls = E.fresh_live_score
+E.fresh_live_score = lambda tk, side, now_, loose=False: ((live, "") if tk == TB else (None, "game not under way" if tk == TA else "no"))
+lg2, why2 = E.lcs_collect([("yes", TA), ("yes", TB)], {TA: 0.6, TB: 0.6}, {TA: 0.02, TB: 0.15}, now)
+ok("a trouble leg whose game is not in play (final or not started) + a live realistic leg: no veto (fails open)", lg2 is None)
+E.fresh_live_score = lambda tk, side, now_, loose=False: (live, "")
+lg2, why2 = E.lcs_collect([("yes", TA), ("yes", TB)], {TA: 0.6, TB: 0.6}, {TA: 0.02, TB: 0.15}, now)
+ok("(control) both trouble legs live: judged as usual", lg2 is not None and len(lg2) == 2)
+E.fresh_live_score = _fls
+# -- fix 2: the recovery rate never overrides a model below Kalshi; the line is the model's chance
+ok("recovery rate high but model below Kalshi: no veto", J([{"q": 0.15, "model": 0.05, "cb": 0.55}])[0] is False)
+ok("recovery rate high, model at least Kalshi: veto says the model's chance, not the rate", J([{"q": 0.15, "model": 0.16, "cb": 0.6}]) == (True, 16))
+# -- fix 3: the brake is read live, not from the last daily pass
+E.save_json(E.LCS_FILE, {"v": {"nba": 1}, "cautious": False})
+_abc = E.ap_brake_cautious
+ok("(control) calm brake: acts", E.lcs_acts("nba") is True)
+E.ap_brake_cautious = lambda *a, **k: True
+ok("a brake that turned cautious since the last daily pass stops the veto at once", E.lcs_acts("nba") is False)
+E.ap_brake_cautious = _abc
+_raf = E._ap_raw_fa
+E._ap_raw_fa = lambda *a, **k: (None, "unreadable")
+ok("an unreadable brake counts as cautious: no veto", E.lcs_acts("nba") is False)
+E._ap_raw_fa = _raf
+ok("a damaged file does not sleep in the sell loop", (lambda t0: (open(E.LCS_FILE, "w").write("[1,"), E.lcs_acts("nba"), time.time() - t0)[2] < 0.04)(time.time()))
+E.save_json(E.LCS_FILE, {"v": {}})
+
+
+# -- scoring helpers
+def seed(n, prefix, out=1, cut=0.15, guard="ok", lg="nba", t0=None, dup=1, ts_gap=3600):
+    t0 = t0 if t0 is not None else now - 86400 * 30
+    for i in range(n):
+        E.store_x("insert into loss_cut_state(ts, ticker, kind, side, league, game, guard, p, would_veto, acted, out, cutval) "
+                  "values(?,?,?,?,?,?,?,?,?,?,?,?)",
+                  (t0 + i * ts_gap, "%s%d" % (prefix, i), "combo", "yes", lg, "%sG%d" % (prefix, i // dup), guard, 0.15, 1, 0,
+                   out(i) if callable(out) else out, cut))
+
+
+def fresh(st=None):
+    E.save_json(E.LCS_FILE, st if st is not None else {"v": {}, "next": 0})
+    E.store_x("delete from loss_cut_state")
+    E.store_x("delete from sell_log")
+
+
+win80 = lambda i: 1 if i % 5 else 0
+fresh(); seed(30, "A", win80)
+E.lcs_tick(now)
+ok("(control) 30 distinct strong games step the veto on", E.lcs_acts("nba") is True)
+# one row per game: the same evidence spread over only 5 games must not count 30 times
+fresh(); seed(30, "B", win80, dup=6)
+E.lcs_tick(now)
+ok("many bets on few games count once per game: 5 games are not enough", E.lcs_acts("nba") is False)
+# bootstrap low end above zero
+fresh(); seed(30, "C", win80)
+_gb = E._guard_bootstrap
+E._guard_bootstrap = lambda *a, **k: -0.05
+E.lcs_tick(now)
+E._guard_bootstrap = _gb
+ok("a bootstrap low end at or below zero: no step", E.lcs_acts("nba") is False)
+# one step a week
+fresh({"v": {}, "next": 0, "step_at": {"nba": now - 86400 * 8}, "last": {}}); seed(30, "D0", win80, t0=now - 86400 * 8 + 600, ts_gap=3600)
+E.lcs_tick(now)
+ok("(control) stepped 8 days ago, strong evidence since: steps", E.lcs_acts("nba") is True)
+fresh({"v": {}, "next": 0, "step_at": {"nba": now - 86400 * 3}, "last": {}}); seed(30, "D", win80, t0=now - 86400 * 3 + 600, ts_gap=3600)
+E.lcs_tick(now)
+ok("stepped 3 days ago, strong evidence since: no second step this week", E.lcs_acts("nba") is False)
+# a cautious brake blocks the ON step
+fresh(); seed(30, "E", win80)
+E.ap_brake_cautious = lambda *a, **k: True
+E.lcs_tick(now)
+E.ap_brake_cautious = _abc
+ok("the daily tick does not step ON while the brake is cautious", E._lcs_state()["v"].get("nba") != 1)
+# guard-held rows never count
+fresh(); seed(30, "F", win80, guard="too early in the game")
+E.lcs_tick(now)
+ok("candidates the old guards held are never scored", E.lcs_acts("nba") is False)
+# minimum sample of 20 games
+fresh(); seed(15, "G", win80, cut=0.15)
+_kn = E.KNOB_EVIDENCE["new"]; E.KNOB_EVIDENCE["new"] = 5      # the shared bar's own count is loosened so only OUR minimum can stop it
+E.lcs_tick(now)
+E.KNOB_EVIDENCE["new"] = _kn
+ok("15 strong games: under the loss-cut minimum sample of 20, no step", E.lcs_acts("nba") is False)
+# the Pi never steps
+fresh(); seed(30, "H", win80)
+E.ROLE_BACKUP = True
+E.lcs_tick(now)
+E.ROLE_BACKUP = False
+ok("the Pi never steps the gate", E._lcs_state()["v"].get("nba") != 1)
+# put-back needs KNOB_HOLD_MIN rows since the step
+fresh({"v": {"nba": 1}, "step_at": {"nba": now - 86400 * 2}, "next": 0}); seed(E.KNOB_HOLD_MIN - 1, "I", 0, cut=0.3, t0=now - 7200, ts_gap=600)
+E.lcs_tick(now)
+ok("only %d bad holds since the step: not enough to put it back" % (E.KNOB_HOLD_MIN - 1), E._lcs_state()["v"].get("nba") == 1)
+fresh({"v": {"nba": 1}, "step_at": {"nba": now - 86400 * 2}, "next": 0}); seed(E.KNOB_HOLD_MIN, "J", 0, cut=0.3, t0=now - 7200, ts_gap=600)
+E.lcs_tick(now)
+ok("%d bad holds since the step: put back off" % E.KNOB_HOLD_MIN, E._lcs_state()["v"].get("nba") == 0)
+
+# -- fix 4: scored on what really happened (the real offer after fees), uncounted rows
+fresh(); seed(30, "K", 1, cut=0.15); E.store_x("update loss_cut_state set cutval=NULL")
+ok("rows with no logged offer are NOT counted", E._lcs_rows(now) == [])
+E.lcs_tick(now)
+ok("...so they can never turn the veto on", E.lcs_acts("nba") is False)
+fresh(); seed(4, "L", 1, cut=0.9)
+rs = E._lcs_rows(now)
+ok("a row is scored as what holding paid minus the real offer after fees (here 1 - 0.9)", len(rs) == 4 and all(abs(r["d"] - 0.1) < 1e-9 for r in rs))
+fresh(); seed(4, "M", 0, cut=0.9)
+ok("holding that lost is worse than a 0.9 offer (0 - 0.9)", all(abs(r["d"] + 0.9) < 1e-9 for r in E._lcs_rows(now)))
+fresh(); seed(4, "N", 1, cut=0.15)
+E.store_x("insert into sell_log(ts, ticker, result) values(?,?,?)", (now - 86400 * 29 + 5, "N0", "sold"))
+ok("a bet that was sold after the veto was not the held path: not counted", sorted(r["k"] for r in E._lcs_rows(now)) == sorted(now - 86400 * 30 + i * 3600 for i in (1, 2, 3)))
+fresh(); seed(2, "O", -1, cut=0.15)
+E.store_x("update loss_cut_state set out=-1")
+ok("void and unsettled ends are not counted", E._lcs_rows(now) == [])
+# the cut value is recorded at review time from the real offer (single: the bid less its fee; combo: the fresh cached offer)
+E.LCS_BUF["rows"].clear(); E.LCS_BUF["seen"].clear()
+E.MINE["cash"] = {"C9": {"offer": 3.0, "contracts": 10, "at": now}}
+ok("a combo's cut value comes from its fresh cached offer, per contract", abs(E._lcs_offer_frac("C9", "combo", None, now) - 0.3) < 1e-9)
+ok("a stale or missing combo offer gives no cut value", E._lcs_offer_frac("C9", "combo", None, now + 3600) is None and E._lcs_offer_frac("zz", "combo", None, now) is None)
+ok("a single's cut value is its bid less the fee", abs(E._lcs_offer_frac("S", "single", 0.11, now) - round(0.11 - E.single_fee(0.11), 4)) < 1e-9)
+
+# -- lcs_resolve: void / unsettled are never wins
+fresh()
+E.store_x("insert into loss_cut_state(ts, ticker, kind, side, league, game, guard, p, would_veto, acted, cutval) values(?,?,?,?,?,?,?,?,?,?,?)",
+          (now - 86400 * 7, "V1", "combo", "yes", "nba", "VG1", "ok", 0.1, 1, 0, 0.1))
+E.store_x("insert into loss_cut_state(ts, ticker, kind, side, league, game, guard, p, would_veto, acted, cutval) values(?,?,?,?,?,?,?,?,?,?,?)",
+          (now - 86400 * 7, "V2", "combo", "yes", "nba", "VG2", "ok", 0.1, 1, 0, 0.1))
+E._market_results = lambda tks, failed=None: {"V1": "void"}
+E.lcs_resolve(now)
+o = {r["ticker"]: r["out"] for r in E.store_rows("select ticker, out from loss_cut_state")}
+ok("a void market is recorded as -1, never a win; a never-settled old one is -1 too", o["V1"] == -1 and o["V2"] == -1)
+
+# -- singles: an exception inside the hook can never stop the sell
+fresh({"v": {"nba": 1}})
+E.SMART_CACHE["at"] = 0
+E.lcs_review = _boom
+ok("single: lcs_review blowing up: the cut still sells and nothing crashes", singles(now + 500000, live) == [S1])
+E.lcs_review = _rv
