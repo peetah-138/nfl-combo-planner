@@ -24,7 +24,6 @@ MONEY = re.compile(r"\b(money|usd|usd_signed|_expo_money|fmt_money)\(")
 ALLOW = {  # (file, text fragment) reviewed: market prices of held bets or public-data research output, not account amounts
     ("nfl_combo_planner.py", "cents per $1 staked"), ("tools/kalshi_history_replay.py", "cents per $1 staked"),
     ("tools/kalshi_history_replay.py", "1c/$1 over hold"),
-    ("watcher/combo_watcher.py", "real offer for"),
 }
 bad = []
 for f in ["nfl_combo_planner.py", "watcher/combo_watcher.py"] + sorted(glob.glob("tools/**/*.py", recursive=True)):
@@ -54,3 +53,9 @@ for n in ast.walk(tree):
     if isinstance(n, ast.AugAssign) and isinstance(n.target, ast.Name) and n.target.id == "extra" and MONEY.search(ast.get_source_segment(src, n) or ""):
         bad2.append("%d flex `extra` text carries money" % n.lineno)
 ok("no log_decision record carries an est/bar/offer dollar field on the REAL OFFER lines, and the flex text has no amount", not bad2, bad2)
+
+# (#165) the watcher's "real offer for ..." line prints cents a contract, never the held bet's dollar total (that shows its size)
+wsrc = open(os.path.join(os.environ.get("REPO", "."), "watcher/combo_watcher.py")).read()
+seg = wsrc.split('log(f"real offer for', 1)[1].split("\n")[0] if 'log(f"real offer for' in wsrc else ""
+ok("real offer line is in the source and has no dollar sign or total", bool(seg) and "$" not in seg and ":.2f" not in seg, seg)
+ok("real offer line says cents a contract", "a contract" in seg and "* 100" in seg, seg)

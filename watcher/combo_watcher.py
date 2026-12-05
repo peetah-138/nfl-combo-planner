@@ -22,10 +22,10 @@ ENGINE = os.path.join(HOME, "engine.py")
 CONF = os.path.join(HOME, "watcher.json")
 REPO = "https://raw.githubusercontent.com/peetah-138/nfl-combo-planner/main/"
 NTFY = os.environ.get("COMBOWATCH_NTFY", "https://ntfy.sh")
-WATCHER_VERSION = "2026.12.04.164"
+WATCHER_VERSION = "2026.12.05.165"
 
 # Settings the phone may change on the watcher. Keys and anything else are never accepted.
-SYNCED = ("take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "bankroll", "ride", "tp_follow", "tp_auto", "tp_ladder", "refresh_secs", "auto_sell", "auto_cap", "flex_sell", "flex_learn", "flex_backstop", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "learned_guards", "mkt_hold",
+SYNCED = ("take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "bankroll", "ride", "tp_follow", "tp_auto", "tp_ladder", "refresh_secs", "auto_sell", "auto_cap", "flex_sell", "flex_learn", "flex_backstop", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "ride_auto", "learned_guards", "mkt_hold",
           "auto_hedge", "hedge_cap", "prefer_hedge", "notify_value", "notify_price", "notify_cash", "notify_news",
           "killer_mode", "maker_mode", "accept_pct", "size_min", "size_max", "budget", "include_live", "live_min", "panel_live",
           "line_model", "panel_rank_dollars", "idea_bar_strict", "stop_loss_mode")
@@ -309,6 +309,7 @@ def load_engine():
     spec.loader.exec_module(E)
     E.DEPRECATION_HOOK = deprecation_alert         # Kalshi retiring something: one push a day per notice
     E.MISSES_HOOK = misses_alert                   # allowed_leg_misses unreadable on several buys in a row (#914)
+    E.RATELIMIT_HOOK = ratelimit_alert             # Kalshi keeps rate-limiting market reads: one push per 6 hours (#919)
     share_account_cooldown(E)
     return E
 
@@ -383,8 +384,21 @@ def misses_alert(n, conf=None):
     if not conf or not conf.get("topic"):
         return False
     push(conf, f"Combo buys are paused: Kalshi's answers about missed picks couldn't be read {n} times in a row, so nothing "
-               "is being bought on those combos. Claude is looking at it.",
+               "is being bought on those combos. Check the combo in the Kalshi app; the app refused to buy it.",
          title="Combo check", priority="high", tag="combo-unreadable")
+    return True
+
+
+def ratelimit_alert(n, conf=None):
+    """(#919) Kalshi rate-limited many combo market reads in a row, so combos are being refused (the engine sends this at most
+    once per 6 hours). One plain-English push (web push + ntfy). Returns True if sent."""
+    conf = conf or DEP["conf"]
+    log("Kalshi rate-limiting market reads:", n, "in a row")
+    if not conf or not conf.get("topic"):
+        return False
+    push(conf, "Kalshi is rate-limiting market reads, so combos are being refused until it clears. Nothing is being bought "
+               "on them meanwhile; no action needed unless it lasts.",
+         title="Combo check", priority="high", tag="combo-ratelimited")
     return True
 
 
@@ -938,7 +952,11 @@ def estimate_offers(E):
             real = E.get_cash_offer(t)
             if real.get("offer"):
                 E.MINE["cash"][t] = real
-                log(f"real offer for {h['label']}: ${real['offer']:.2f} (sells at ${thr:.2f}+)")
+                n_c = h.get("pays") or 0     # per-contract cents: the dollar total would show the position size (privacy)
+                if n_c > 0:
+                    log(f"real offer for {h['label']}: {real['offer'] / n_c * 100:.0f}c a contract (sells at {thr / n_c * 100:.0f}c+)")
+                else:
+                    log(f"real offer for {h['label']}: received (amounts not logged)")
 
 
 
@@ -4509,7 +4527,7 @@ def webapp_main():
                 "prefer_hedge", "hedge_cap", "notify_value", "notify_price", "notify_cash", "notify_news", "killer_mode",
                 "maker_mode", "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "panel_live", "line_model",
                 "panel_rank_dollars", "idea_bar_strict", "smart_buy_gate", "ideas_shown", "knobs_live", "learned_guards", "mkt_hold", "stop_loss_mode",
-                "overlap_guard", "overlap_n", "overlap_pct", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default")
+                "overlap_guard", "overlap_n", "overlap_pct", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "ride_auto")
 
     def send_synced():
         """Settings the Mac's watcher uses go to it signed, exactly like a save on the phone."""
@@ -4598,7 +4616,7 @@ def webapp_main():
                              "full_auto": A.full_auto_view(paused=paused_now(), may_trade=A.can_trade()),
                              "keys": {"kalshi": bool(A.CFG.get("kalshi_key_id")) or bool(A.hub_conf()),
                                       "odds": bool(A.CFG.get("odds_key"))},
-                             "ride": [n for n, _ in A.RIDE], "windows": A.MIX_WINDOWS, "version": A.VERSION,
+                             "ride": [n for n, _ in A.RIDE], "ride_auto": A.ride_auto_view(), "windows": A.MIX_WINDOWS, "version": A.VERSION,
                              "killer": A.killer_summary() if A.STORE.get("db") else None,
                              "maker": A.maker_summary() if A.STORE.get("db") else None,
                              "blocks": A.order_blocks(), "flexfb": A.flex_fb_view(),
@@ -5123,7 +5141,7 @@ def webapp_main():
                 return jsonable({"ok": ok, "msg": msg, "full_auto": A.full_auto_view(paused=paused_now(), may_trade=A.can_trade())})
             if a in ("autopilot_undo", "autopilot_freeze"):   # (#144) Undo last change / freeze one setting: own taps, never through full_auto_set
                 if a == "autopilot_undo":
-                    ok, msg = A.ap_undo()
+                    ok, msg = A.ap_undo(rec_only=(str(d.get("rec") or "") or None) if str(d.get("rec") or "") == "ride" else None)
                 else:
                     ok, msg = A.ap_freeze(str(d.get("key") or ""), d.get("on") is True)
                 log("full auto autopilot", a.split("_")[1], "ok" if ok else "refused", "from the app")
