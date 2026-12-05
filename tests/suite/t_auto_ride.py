@@ -371,3 +371,12 @@ stp = [e for e in lessons()["log"] if e.get("kind") == "step"][-1]
 ok("the card's note under a Let it ride step is the plain note, never a money line", E._fal_entry_note(stp, NOW) == E.RIDE_NOTE and gone(E.RIDE_NOTE))
 ok("the log entries for it carry no dollars", ride_log() != [] and gone(json.dumps(ride_log())))
 ok("the change record behind Undo carries no dollars", gone(json.dumps(lessons().get("change"))))
+
+# 18. review follow-ups: a braked league parks a bolder multiplier at the slider; a step planned under another slider is not saved
+reset(world=1.0); learned(0.9)
+E._RIDE_LIVE["at"] = 0.0
+ok("no brake: a stored 0.9 is live", E.ride_mult(TKS) == 0.9)
+E._fa_update(lambda s: s.update(brake={"kind": "streak", "why": "test"}))
+ok("brake cautious: a stored bolder 0.9 reads as the slider (1.0) until it clears", E.ride_mult(TKS) == 1.0)
+reset(world=1.0); learned(1.1); E._fa_update(lambda s: s.update(brake={"kind": "streak", "why": "test"}))
+ok("brake cautious: a stored more cautious 1.1 stays", E.ride_mult(TKS) == 1.1)

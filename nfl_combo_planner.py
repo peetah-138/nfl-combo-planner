@@ -28264,6 +28264,7 @@ def _fal_apply(s, plan, now):
         if a["do"] == "step":
             to = ap_clamp(rec, a["to"])                      # the outer fence, once more, right before it is saved
             if to is None or abs(to - a["to"]) > 1e-9 or _ap_frozen(L, key) \
+                    or (rec == "ride" and not (ride_bounds(_ride_idx(CFG.get("ride", 2)))[0] - 1e-9 <= to <= ride_bounds(_ride_idx(CFG.get("ride", 2)))[1] + 1e-9)) \
                     or (_ap_looser(rec, a["from"], to) and (cautious or _ap_held(L, key, now)))\
                     or (rec in FAL_SLOW and _ap_looser(rec, a["from"], to)
                         and now - float(L["since"].get(key) or 0) < FAL_SLOW[rec]["loose_wait"])\
@@ -31782,6 +31783,8 @@ def _ride_stored(now=None):
                     if isinstance(k, str) and k.startswith("ride:") and not isinstance(v, bool) and isinstance(v, (int, float)) \
                             and math.isfinite(v) and lo - 1e-9 <= v <= hi + 1e-9:
                         out[k[5:]] = round(float(v), 2)
+                if out and ap_brake_cautious(st):
+                    out = {k: max(v, 1.0) for k, v in out.items()}   # braked: a bolder (looser) value stays parked at the slider until the brake clears; tighter values stay
     except Exception:
         out = {}                                             # unreadable: today's behaviour
     c.update(at=now, sig=sig, v=out)
@@ -33517,7 +33520,7 @@ def _ride_group_mults(key):
             return [st[key]]
         return sorted(set(st.values()))                      # a sport or "all", or a league with none of its own: any league's value might apply (worst case, fail closed)
     except Exception:
-        return []
+        return [float("inf")]                                # unreadable: refuse the step (never skip the factor)
 
 
 def _knob_blocked(name, to, cur, key=None):
