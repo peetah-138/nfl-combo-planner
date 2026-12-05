@@ -98,6 +98,19 @@ del state["bets"][0]["allowed_leg_misses"]
 E.ACCT_CACHE = {"at": 0, "value": None}
 page2, _ = E.mine_page(live=True)
 ok("mine_page: a plain combo is not marked Needs review", "Needs review" not in page2)
+
+# (#914) a held combo flagged only because its field could not be read: its own words, no hold entry; one good read puts it back
+E.UNKNOWN_MISSES.clear(); E.LEG_MISSES.clear()
+E.UNKNOWN_MISSES.add("KXMVE-OK")
+E.ACCT_CACHE = {"at": 0, "value": None}
+page4, _ = E.mine_page(live=True)
+ok("mine_page: an unreadable-field combo says it couldn't read, not that Kalshi lets it miss",
+   "Needs review" in page4 and "couldn&#x27;t read whether" in page4.replace("'", "&#x27;") or "couldn't read whether" in page4)
+ok("... and has no hold entry (no take-profit / loss-cut)", "KXMVE-OK" not in E.MINE.get("hold", {}))
+E.UNKNOWN_MISSES.discard("KXMVE-OK")                 # what combo_legs / combo_market_refused do after a good read
+E.ACCT_CACHE = {"at": 0, "value": None}
+page5, _ = E.mine_page(live=True)
+ok("mine_page: after a good read it is back to normal with its hold entry", "Needs review" not in page5 and "KXMVE-OK" in E.MINE.get("hold", {}))
 # the review check asks combo_has_misses for the bet's ticker, so an unknown (not yet on the account bet) is still caught
 E.UNKNOWN_MISSES.clear(); E.UNKNOWN_MISSES.add("KXMVE-LATE")
 state["bets"] = [dict(card, ticker="KXMVE-LATE")]
