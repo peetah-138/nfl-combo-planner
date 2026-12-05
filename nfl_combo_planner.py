@@ -35501,7 +35501,7 @@ def lcs_tick(now=None):
             cautious = raw is None or ap_brake_cautious(raw, now)
         except Exception:
             cautious = True
-        lines = []
+        lines, pushes = [], []
         with file_lock(LCS_FILE):
             if _lcs_damaged():
                 return []
@@ -35541,13 +35541,15 @@ def lcs_tick(now=None):
                     st["log"] = st["log"][-LCS["log"]:]
                     note["on"], note["say"] = bool(new), ("on" if new else "off")
                     lines.append(f"loss cut state {league_label(lg)}: {'off' if cur == 0 else 'on'} to {'on' if new else 'off'}: {why}")
-                    if new:
-                        with LCS_BUF["lock"]:             # a plain-words push (no dollars), sent by knob_pass through the watcher's notifier
-                            LCS_BUF["push"].append(f"Loss cut: for {league_label(lg)}, the app now holds back a loss cut when the game model "
-                                                   f"says a comeback is still realistic. Its own past results backed this. Undo or Freeze it in Settings.")
+                    if new:                               # queued only after the state file is saved (below): no save, no push
+                        pushes.append(f"Loss cut: for {league_label(lg)}, the app now holds back a loss cut when the game model "
+                                      f"says a comeback is still realistic. Its own past results backed this. Undo or Freeze it in Settings.")
                 st["last"][lg] = note
             st["next"] = now + 86400
             save_json(LCS_FILE, st, strict=True)
+            if pushes:
+                with LCS_BUF["lock"]:                     # a plain-words push (no dollars), sent by knob_pass through the watcher's notifier
+                    LCS_BUF["push"].extend(pushes)
         return lines
     except Exception as err:
         print("loss cut state:", type(err).__name__, err)

@@ -215,12 +215,25 @@ E.lcs_tick(now + 10)
 ok("no evidence: no step and no push", E.lcs_acts("nba") is False and not E.LCS_BUF["push"])
 # mutant: a tick that forgets to queue the push fails the push check above
 real_tick = E.lcs_tick
-E.lcs_tick = mutate("lcs_tick", 'LCS_BUF["push"].append(', "[].append(")
+E.lcs_tick = mutate("lcs_tick", 'LCS_BUF["push"].extend(', "[].extend(")
 E.store_x("delete from loss_cut_state"); E.save_json(E.LCS_FILE, {"v": {}, "next": 0}); E.LCS_BUF["push"].clear()
 seed(30, "M", lambda i: 1 if i % 5 else 0)
 E.lcs_tick(now)
 ok("MUTANT: a tick that never queues the push (the veto still turns on) leaves the queue empty (caught)", E.lcs_acts("nba") is True and not E.LCS_BUF["push"])
 E.lcs_tick = real_tick
+# a failed save of the state file queues no push (the step is not kept either)
+E.store_x("delete from loss_cut_state"); E.save_json(E.LCS_FILE, {"v": {}, "next": 0}); E.LCS_BUF["push"].clear()
+seed(30, "F", lambda i: 1 if i % 5 else 0)
+_sj = E.save_json
+def _failing(path, data, strict=False):
+    if path == E.LCS_FILE and strict:
+        raise OSError("disk full")
+    return _sj(path, data, strict)
+E.save_json = _failing
+with contextlib.redirect_stdout(io.StringIO()):
+    E.lcs_tick(now)
+E.save_json = _sj
+ok("a failed save of the state file queues no push", not E.LCS_BUF["push"] and E.lcs_acts("nba") is False)
 
 # ---- 5. no sell_log table: the tick books its next run and prints nothing
 E.save_json(E.LCS_FILE, {"v": {}, "next": 0})
@@ -234,3 +247,45 @@ ok("...and the next run is saved a day ahead", float(E._lcs_state().get("next") 
 _nx = float(E._lcs_state()["next"])
 E.lcs_tick(now + 30)
 ok("...a later call inside that day does not touch it", float(E._lcs_state()["next"]) == _nx)
+
+# ---- 6. the watcher's tap handler, run for real (its own source block, with the engine behind it): extra fields change nothing else
+_i = WATCHER.index('if a in ("lcs_undo", "lcs_freeze"):')
+_blk = WATCHER[_i:WATCHER.index('if a == "autopilot_reset"', _i)]
+_ns = {"A": E, "log": lambda *a, **k: None, "jsonable": lambda x: x}
+exec("def tap(a, d):\n" + "".join("    " + ln + "\n" for ln in _blk.splitlines()) + "    return None\n", _ns)
+E.CFG["loss_cut_state"] = True
+base_state = {"v": {"nba": 1, "nfl": 1}, "holds": {}, "frozen": {}, "log": []}
+E.save_json(E.LCS_FILE, base_state)
+cfg_before, files_before = dict(E.CFG), sorted(os.listdir(E.HERE))
+r = _ns["tap"]("lcs_freeze", {"a": "lcs_freeze", "key": "nba", "league": "nfl", "t": "x", "on": True, "v": {"nba": 0}})
+st = E._lcs_state()
+ok("tap handler: a Freeze with extra fields (key, league) freezes only the all-leagues flag, leaves each league's veto as it was",
+   r["ok"] is True and st["frozen"] == {E.LCS_ALL: True} and st["v"] == {"nba": 1, "nfl": 1} and not st["holds"])
+ok("...and touches no setting and creates no other file", E.CFG == cfg_before and sorted(os.listdir(E.HERE)) == files_before)
+r = _ns["tap"]("lcs_freeze", {"a": "lcs_freeze", "key": "nba", "on": "yes"})
+ok("tap handler: a Resume needs a real true to freeze (anything else resumes) and still touches only the all-leagues flag",
+   r["ok"] is True and not E._lcs_state()["frozen"].get(E.LCS_ALL) and E._lcs_state()["v"] == {"nba": 1, "nfl": 1})
+r = _ns["tap"]("lcs_undo", {"a": "lcs_undo", "key": "nfl", "league": "nfl", "lg": "nfl", "on": True})
+st = E._lcs_state()
+ok("tap handler: an Undo with extra fields undoes exactly what the engine undoes (every league holding, whatever the tap names), and changes nothing else",
+   r["ok"] is True and st["v"] == {"nba": 0, "nfl": 0} and sorted(st["holds"]) == ["nba", "nfl"] and E.CFG == cfg_before
+   and not st["frozen"].get(E.LCS_ALL) and sorted(os.listdir(E.HERE)) == files_before)
+ok("tap handler: the reply carries the line view and no dollar signs", "loss_cut_state" in r and NOSIGN(str(r)))
+
+# ---- 7. the switch's fallback: no key, or an unreadable settings file, means ON (the old default)
+E.CFG.pop("loss_cut_state", None)
+_saved = E.MAIN_SAVED
+_sf = os.path.join(E.HERE, "settings_probe.json")
+E.MAIN_SAVED = _sf
+if os.path.exists(_sf):
+    os.remove(_sf)
+ok("no key anywhere and no settings file: the switch is ON", E.lcs_on() is True)
+open(_sf, "w").write('{"bankroll": 5}')
+ok("a settings file without the key: ON", E.lcs_on() is True)
+for _junk in ("{not json", "", "\x00\x01garbage"):
+    open(_sf, "w").write(_junk)
+    ok("an unreadable settings file (%r): ON" % _junk[:12], E.lcs_on() is True)
+open(_sf, "w").write('{"loss_cut_state": false}')
+ok("(control) a saved off is honoured", E.lcs_on() is False)
+E.MAIN_SAVED = _saved
+E.CFG["loss_cut_state"] = True
