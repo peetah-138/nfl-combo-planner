@@ -380,3 +380,24 @@ E._fa_update(lambda s: s.update(brake={"kind": "streak", "why": "test"}))
 ok("brake cautious: a stored bolder 0.9 reads as the slider (1.0) until it clears", E.ride_mult(TKS) == 1.0)
 reset(world=1.0); learned(1.1); E._fa_update(lambda s: s.update(brake={"kind": "streak", "why": "test"}))
 ok("brake cautious: a stored more cautious 1.1 stays", E.ride_mult(TKS) == 1.1)
+
+# 19. review follow-ups, continued: the fence is rechecked at save, an unreadable guard refuses, the whole risk weight bounds a step
+reset(world=1.0); setcfg(4)  # Bold slider (index 3 is Bold; 4 is Ride it out), check by detent below
+setcfg(3)
+ok("save-time fence: a Bold-scale step (1.3) is allowed at a Bold slider", E._ride_in_fence("ride:nba", 1.3))
+setcfg(0)
+ok("save-time fence: the same step is refused once the slider is Cautious (fence 0.9 to 1.0)", not E._ride_in_fence("ride:nba", 1.3) and E._ride_in_fence("ride:nba", 0.95))
+setcfg(2)
+ok("save-time fence: unreadable league key refuses", not E._ride_in_fence("junk", 1.05))
+_o = E.knob_live_value
+E.knob_live_value = lambda *a, **k: (_ for _ in ()).throw(RuntimeError("boom"))
+ok("save-time fence: an unreadable knob record refuses (fail closed)", not E._ride_in_fence("ride:nba", 1.05))
+ok("read side: an unreadable knob record reads the slider (1.0)", (learned(1.1) or True) and E.ride_mult(TKS) == 1.0)
+E.knob_live_value = _o
+_os = E._ride_stored
+E._ride_stored = lambda *a, **k: (_ for _ in ()).throw(RuntimeError("boom"))
+ok("drift guard: an unreadable ride record refuses a smart_lam step", E._knob_blocked("smart_lam", E.KNOB_BY["smart_lam"]["start"] * 1.1, {}, "nba") is not None)
+E._ride_stored = _os
+_ys = [k for k in E.KNOBS if k["name"] == "your_switches"]
+ok("the your_switches text names Pete's Let it ride exception on purpose (and no longer says nothing tunes it)",
+   len(_ys) == 1 and "ride_auto" in _ys[0]["why"] and "Let it ride" in _ys[0]["why"] and "never" in _ys[0]["why"].lower() and "kill switch" in _ys[0]["why"].lower())

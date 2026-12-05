@@ -28265,7 +28265,7 @@ def _fal_apply(s, plan, now):
         if a["do"] == "step":
             to = ap_clamp(rec, a["to"])                      # the outer fence, once more, right before it is saved
             if to is None or abs(to - a["to"]) > 1e-9 or _ap_frozen(L, key) \
-                    or (rec == "ride" and not (ride_bounds(_ride_idx(CFG.get("ride", 2)))[0] - 1e-9 <= to <= ride_bounds(_ride_idx(CFG.get("ride", 2)))[1] + 1e-9)) \
+                    or (rec == "ride" and not _ride_in_fence(key, to)) \
                     or (_ap_looser(rec, a["from"], to) and (cautious or _ap_held(L, key, now)))\
                     or (rec in FAL_SLOW and _ap_looser(rec, a["from"], to)
                         and now - float(L["since"].get(key) or 0) < FAL_SLOW[rec]["loose_wait"])\
@@ -31792,6 +31792,31 @@ def _ride_stored(now=None):
     return out
 
 
+def _ride_in_fence(key, to):
+    """True when saving multiplier `to` for "ride:<league>" stays inside the slider's one-notch fence AND the league's whole risk weight
+    (smart_lam x swing_base x checkpoint_lam x this) stays inside KNOB_PRODUCT's band. Anything unreadable = False (not saved)."""
+    try:
+        lg = key.split(":", 1)[1]
+        kp = knob_live_value("smart_lam", lg)[0] / KNOB_BY["smart_lam"]["start"] * _ride_kp_rest(lg)
+        b = ride_bounds(_ride_idx(CFG.get("ride", 2)), kp)
+        return b is not None and b[0] - 1e-9 <= to <= b[1] + 1e-9
+    except Exception:
+        return False
+
+
+def _ride_kp_rest(key):
+    """The league's swing_base and checkpoint_lam relative to their starts (the other two factors of KNOB_PRODUCT, besides smart_lam).
+    Raises when unreadable; callers fail closed (ride_mult reads 1.0, a save is skipped)."""
+    kp = 1.0
+    for n in KNOB_PRODUCT["names"]:
+        if n == "smart_lam":
+            continue
+        v = knob_live_value(n, key)[0]
+        st_ = KNOB_BY[n]["start"]
+        kp *= (v / st_) if v is not None and st_ else 1.0
+    return kp
+
+
 def ride_mult(tickers, single=False):
     """The multiplier full auto has put on Let it ride for this bet's league: 1.0 (the slider exactly) unless every gate is on and a
     value is saved, and always inside Pete's one-notch bounds and the knob product band (clamped again here at READ time)."""
@@ -31801,7 +31826,7 @@ def ride_mult(tickers, single=False):
         m = _ride_stored().get(bet_key(list(tickers)))
         if m is None or abs(m - 1.0) < 1e-9:
             return 1.0
-        kp = float(smart_params(list(tickers), single=bool(single))["lam"]) / SMART_DEFAULT["lam"]
+        kp = float(smart_params(list(tickers), single=bool(single))["lam"]) / SMART_DEFAULT["lam"] * _ride_kp_rest(bet_key(list(tickers)))
         b = ride_bounds(_ride_idx(CFG.get("ride", 2)), kp)
         return 1.0 if b is None else round(min(max(m, b[0]), b[1]), 2)
     except Exception:

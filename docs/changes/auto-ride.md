@@ -43,6 +43,19 @@ The replay accepts a ride multiplier (`rm`) and applies it through the same `rid
 - **Ships enabled** with a kill switch: the "Let full auto adjust Let it ride" toggle (`ride_auto` setting, shared flag). Off means every
   multiplier reads 1.0 immediately. With no evidence nothing changes: every league starts at 1.0.
 
+## Review hardening
+
+- **Braked leagues park bolder values.** While the brake is cautious, a stored multiplier below 1.0 reads as 1.0 (the slider) until the
+  brake clears; more cautious values stay. (A fourth layer on top of the three that stop new loosening.)
+- **The fence is re-checked when a step is saved** (`_ride_in_fence`), against the slider as it is at that moment, so a step planned
+  before Pete moved the slider is not written. The same check includes the league's whole risk weight
+  (smart_lam x swing_base x checkpoint_lam x this), as does the read-time clamp.
+- **Unreadable = refuse.** If the ride record cannot be read, the drift guard refuses the smart_lam step; if knob values cannot be read, the
+  save is skipped and the read side uses the slider.
+- Known and left alone: the 30 s read cache is per process (the Pi watcher and the Mac can differ by up to 30 s), the settings handler's
+  pre-existing bool coercion, a replay haircut that applies only to the bolder side, a smart_lam step being refused while the product is
+  already outside its band.
+
 ## Display, logs, and no dollars
 
 - A line under the slider: "Full auto is managing this: now NBA Balanced+ ..." with Undo, Freeze and Resume, in Settings > Cash out
