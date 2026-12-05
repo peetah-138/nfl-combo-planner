@@ -15756,7 +15756,7 @@ def ride_auto_html():
     if not v.get("on"):
         return ""
     e = html.escape
-    note = " It is paused: full auto leaves it alone." if v["frozen"] else ""
+    note = " Frozen: each league stays where it is now, and full auto won't change it until you Resume." if v["frozen"] else ""
     btns = ("<button class='btn' onclick=\"go('ride-resume')\">Resume</button>" if v["frozen"] else
             ("<button class='btn' onclick=\"go('ride-undo')\">Undo</button>" if v["can_undo"] else "")
             + "<button class='btn' onclick=\"go('ride-freeze')\">Freeze</button>")
@@ -31920,7 +31920,7 @@ def ride_auto_view():
         moved = sorted((lg, m) for lg, m in stored.items() if abs(m - 1.0) >= 1e-9)
         base = RIDE_NAMES[idx]
         if moved:
-            parts = [f"{league_label(lg)} {ride_label(idx, m)}" for lg, m in moved[:6]]
+            parts = [f"{league_label(lg)} {ride_label(idx, m)} ({'sells a bit sooner' if m > 1.0 else 'rides a bit longer'})" for lg, m in moved[:6]]
             label = ", ".join(parts) + (" and more" if len(moved) > 6 else "")
             text = f"Full auto is managing this: now {label} (your slider is {base}; any league not listed is just your slider)."
         else:
