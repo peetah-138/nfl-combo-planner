@@ -952,7 +952,11 @@ def estimate_offers(E):
             real = E.get_cash_offer(t)
             if real.get("offer"):
                 E.MINE["cash"][t] = real
-                log(f"real offer for {h['label']}: ${real['offer']:.2f} (sells at ${thr:.2f}+)")
+                n_c = h.get("pays") or 0     # per-contract cents: the dollar total would show the position size (privacy)
+                if n_c > 0:
+                    log(f"real offer for {h['label']}: {real['offer'] / n_c * 100:.0f}c a contract (sells at {thr / n_c * 100:.0f}c+)")
+                else:
+                    log(f"real offer for {h['label']}: received (amounts not logged)")
 
 
 
