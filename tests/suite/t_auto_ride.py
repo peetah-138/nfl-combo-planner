@@ -261,6 +261,28 @@ for wk in range(8):
     E._fa_update(lambda s, wk=wk: s["lessons"]["steps"].update({"ride": NOW + wk * 8 * DAY - 9 * DAY}) if "steps" in s["lessons"] else None)
 top = max([v for v in [mult()] if v is not None] or [1.0])
 ok("eight weeks of 'tighter' evidence stop at the Steady fence (1.15), never beyond", top <= 1.15 + 1e-9)
+# the fence is re-checked when the step is saved: Pete moving the slider between the plan and the save stops an out-of-fence notch.
+# From 1.0 the "from" still matches after the move (the move resets to 1.0), so only the save-time fence can stop it.
+reset(world=-1.0)
+tick()
+ok("control: with the slider left alone the planned bolder notch (0.95) is saved", mult() == 0.95)
+_plan0 = E._fal_plan
+
+
+def _plan_then_move(*a, **k):
+    p = _plan0(*a, **k)
+    E.CFG["ride"] = 3                                      # Pete drags it to Bold (fence 1.0 to 1.3) after the plan, before the save
+    return p
+
+
+reset(world=-1.0)
+E._fal_plan = _plan_then_move
+try:
+    tick()
+finally:
+    E._fal_plan = _plan0
+    setcfg(2)
+ok("slider moved between plan and save: the out-of-fence bolder notch (0.95) is not saved", mult() != 0.95)
 # Pete moves the slider: what was learned for the old detent is dropped, the new detent starts at 1.0
 reset(world=0.0); learned(1.1)
 setcfg(3); E.ride_cache_clear()
