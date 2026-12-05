@@ -25596,6 +25596,7 @@ def fa_state():
 def _fa_save(st):
     with file_lock(_fa_path()):
         save_json(_fa_path(), st, strict=True)
+        _RIDE_LIVE["at"] = 0.0                               # (ride_auto) a brake trip or any other save is live at once in this process
 
 
 def _fa_update(fn):
