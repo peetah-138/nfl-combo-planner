@@ -232,6 +232,14 @@ reset(world=1.0); learned(1.1, stepped=NOW - 8 * DAY)
 tick()
 ok("never two notches in one look", mult() == 1.15)
 
+# the weekly limit on its own (no step is being watched): three days after the last notch, strong evidence still waits
+reset(world=1.0); learned(1.0, stepped=NOW - 3 * DAY)
+tick()
+ok("three days since the last notch, nothing being watched: still no step (the weekly limit alone)", mult() == 1.0 and E._fal_plan(E.fa_state(), NOW)["status"]["ride"]["note"] == "one step a week: next one waits")
+reset(world=1.0); learned(1.0, stepped=NOW - 8 * DAY)
+tick()
+ok("eight days since the last notch: the same evidence steps", mult() == 1.05)
+
 # 10. loosening toward a bolder setting; both directions are judged on evidence
 reset(world=-1.0)
 ok("looser evidence from the start: one notch bolder (0.95)", (tick() or True) and mult() == 0.95)
