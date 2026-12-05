@@ -2218,7 +2218,13 @@ _MISSES_LOGGED = set()
 UNKNOWN_READ = {}                              # (#914) combo ticker -> (monotonic time, legs or None) of its last unknown read
 UNKNOWN_RECHECK = 60.0                         # seconds between re-reads of a combo whose field was unreadable
 UNKNOWN_STREAK = {"n": 0, "told": None}        # (#914) unreadable-field refusals in a row, and when the banner last went out
-UNKNOWN_RETRY_429 = 10.0                       # a 429 on the market read is transient: a held combo is re-read after this, not UNKNOWN_RECHECK
+UNKNOWN_RETRY_429 = 25.0                       # a 429 on the market read is transient: a held combo is re-read after this (plus jitter), not UNKNOWN_RECHECK
+UNKNOWN_RETRY_429_JITTER = 5.0                 # up to this many extra seconds, so held combos don't all re-read at once (a 429 means back off, never speed up)
+_retry_rand = random.random                    # tests swap this for a fixed value
+RATE_STREAK = {"n": 0, "told": None}           # consecutive 429 refusals on the fallback market read, and when its note last went out
+RATE_STREAK_N = 20
+RATE_BANNER_GAP = 6 * 3600.0                   # at most one rate-limit note per 6 hours
+RATELIMIT_HOOK = None                          # the watcher sets this: one push when Kalshi keeps rate-limiting market reads
 WITHDRAW_RETRY_WAIT = 1.5                      # seconds before withdraw_rfq's one retry
 UNKNOWN_STREAK_N = 5
 UNKNOWN_BANNER_GAP = 3600.0                    # at most one banner an hour
@@ -2296,6 +2302,9 @@ def collection_names_misses(c):
         return True
 
 
+# FAIL CLOSED: if Kalshi rewords this phrase, every collection whose description mentions legs missing stops matching it and is
+# refused (never bought). Whoever sees combos refused for no clear reason should compare this phrase with the collection's
+# functional_description from Kalshi (GET /multivariate_event_collections/{ticker}) before anything else.
 _ALL_MUST_HIT = re.compile(r"only\s+resolve\s+to\s+yes\s+if\s+every\s+associated\s+market\s+resolves\s+to\s+yes", re.I)
 
 
@@ -2372,6 +2381,26 @@ def unknown_cleared():
     UNKNOWN_STREAK["n"] = 0
 
 
+def rate_limited_refused():
+    """(#919 nit) A 429 refusal on the fallback market read. After RATE_STREAK_N in a row: one console line and at most one push
+    every RATE_BANNER_GAP (RATELIMIT_HOOK). Separate from unknown_refused (a 429 is not an unreadable field). Never raises;
+    returns True when the note went out."""
+    try:
+        RATE_STREAK["n"] += 1
+        n, now = RATE_STREAK["n"], time.monotonic()
+        told = RATE_STREAK["told"]
+        if n < RATE_STREAK_N or (told is not None and now - told < RATE_BANNER_GAP):
+            return False
+        RATE_STREAK["told"] = now
+        print(f"!! {n} combo market reads in a row were rate-limited by Kalshi: combos are being refused (nothing bought) "
+              "until it clears.", flush=True)
+        if RATELIMIT_HOOK:
+            threading.Thread(target=RATELIMIT_HOOK, args=(n,), daemon=True, name="kalshi-rate-limited").start()
+        return True
+    except Exception:
+        return False
+
+
 def flag_unknown(ticker):
     """The field could not be read on this combo market: refused and Needs review, but not remembered (re-read next time)."""
     if ticker:
@@ -2400,9 +2429,13 @@ def combo_market_refused(market, made=None):
             n = None
     if n is None:
         flag_unknown(market)
-        if not throttled:                       # a 429 is transient: refused, but not a sign the field is unreadable
+        if throttled:                           # a 429 is transient: refused, but not a sign the field is unreadable
+            rate_limited_refused()
+        else:
+            RATE_STREAK["n"] = 0
             unknown_refused()
         return True
+    RATE_STREAK["n"] = 0
     UNKNOWN_MISSES.discard(market)
     unknown_cleared()
     if n != 0:
@@ -2479,7 +2512,7 @@ def combo_legs(ticker, cache):
     legs = m.get("mve_selected_legs")
     if legs is None:
         if unknown:                             # a 429 is transient: stamp it so the next re-read comes after UNKNOWN_RETRY_429
-            UNKNOWN_READ[ticker] = (time.monotonic() - (max(0.0, UNKNOWN_RECHECK - UNKNOWN_RETRY_429) if throttled else 0.0),
+            UNKNOWN_READ[ticker] = (time.monotonic() - (max(0.0, UNKNOWN_RECHECK - UNKNOWN_RETRY_429 - UNKNOWN_RETRY_429_JITTER * _retry_rand()) if throttled else 0.0),
                                     cache.get(ticker))
             return cache.get(ticker)            # still flagged: refused until a read works
         return None                             # couldn't tell; try again next time
@@ -15152,7 +15185,10 @@ def get_offer(i, amount=None, check_cap=True):
             for q in quotes:
                 if q.get("status") != "open" or not q.get("no_bid_dollars"):
                     continue
-                yes_price = 1 - float(q["no_bid_dollars"])     # buying YES = hitting their NO bid
+                try:
+                    yes_price = 1 - float(q["no_bid_dollars"])     # buying YES = hitting their NO bid
+                except (ValueError, TypeError):                    # fail closed: nothing priced; the finally withdraws our request
+                    return {"error": "Kalshi's quote couldn't be read, so nothing was priced or bought."}
                 if 0 < yes_price < 1 and (best is None or yes_price < best[0]):
                     best = (yes_price, q)
             if best and time.time() - start > 5:
@@ -22427,7 +22463,10 @@ def carry_quote(legs, stake=5.0):
                 return None
             for q in qs:
                 if q.get("status") == "open" and q.get("no_bid_dollars"):
-                    y = 1 - float(q["no_bid_dollars"])
+                    try:
+                        y = 1 - float(q["no_bid_dollars"])
+                    except (ValueError, TypeError):    # fail closed: no quote; the finally withdraws our request
+                        return None
                     if 0 < y < 1 and (best is None or y < best):
                         best = y
             if best and time.time() - start > 5:

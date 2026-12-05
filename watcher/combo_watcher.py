@@ -309,6 +309,7 @@ def load_engine():
     spec.loader.exec_module(E)
     E.DEPRECATION_HOOK = deprecation_alert         # Kalshi retiring something: one push a day per notice
     E.MISSES_HOOK = misses_alert                   # allowed_leg_misses unreadable on several buys in a row (#914)
+    E.RATELIMIT_HOOK = ratelimit_alert             # Kalshi keeps rate-limiting market reads: one push per 6 hours (#919)
     share_account_cooldown(E)
     return E
 
@@ -385,6 +386,19 @@ def misses_alert(n, conf=None):
     push(conf, f"Combo buys are paused: Kalshi's answers about missed picks couldn't be read {n} times in a row, so nothing "
                "is being bought on those combos. Check the combo in the Kalshi app; the app refused to buy it.",
          title="Combo check", priority="high", tag="combo-unreadable")
+    return True
+
+
+def ratelimit_alert(n, conf=None):
+    """(#919) Kalshi rate-limited many combo market reads in a row, so combos are being refused (the engine sends this at most
+    once per 6 hours). One plain-English push (web push + ntfy). Returns True if sent."""
+    conf = conf or DEP["conf"]
+    log("Kalshi rate-limiting market reads:", n, "in a row")
+    if not conf or not conf.get("topic"):
+        return False
+    push(conf, "Kalshi is rate-limiting market reads, so combos are being refused until it clears. Nothing is being bought "
+               "on them meanwhile; no action needed unless it lasts.",
+         title="Combo check", priority="high", tag="combo-ratelimited")
     return True
 
 
