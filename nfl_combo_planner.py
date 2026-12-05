@@ -6316,7 +6316,7 @@ def cut_loss_single_check(x, loss, now=None):
     return _sl_confirm("cut:" + x["t"], ok, why, now, sl_confirm_params([x["t"]]))
 
 
-def note_cut_held(t, label, why, guard, hedge=False):
+def note_cut_held(t, label, why, guard, hedge=False, note=None):
     """A learned loss cut (or, with hedge=True, an auto-hedge) that the guards held back: logged once per bet and
     reason (for Results › Selling)."""
     if len(MINE.setdefault("cut_told", {})) > 500:
@@ -6326,7 +6326,7 @@ def note_cut_held(t, label, why, guard, hedge=False):
         return
     told.add(guard)
     log_decision(dict({"combo": label, "ticker": t, "why": why, "result": "held", "guard": guard},
-                      **({"hedge": True} if hedge else {})))
+                      **({"hedge": True} if hedge else {}), **({"note": note} if note else {})))
 
 
 # ---------------------------------------------------------------- auto-hedge, guarded (issue #27)
@@ -6965,6 +6965,15 @@ def auto_sell_now(plan):
                 cut_ready[t], gw = stop_loss_check(t, h, also=trig, key="cut:" + t)
                 if trig and not cut_ready[t]:
                     note_cut_held(t, h.get("label", t), "cut loss", gw)
+                if trig:                                  # the state-aware veto: can only turn a cut into a hold (never errors out of here)
+                    try:
+                        blk, say = lcs_review(t, h.get("label", t), [(s_, tk) for (s_, tk), _ in h.get("need") or []],
+                                              h.get("pre_of"), h.get("ch_of"), h.get("p"), cut_ready[t], gw)
+                        if blk:
+                            cut_ready[t] = False
+                            note_cut_held(t, h.get("label", t), "cut loss", LCS_GUARD, note=say)
+                    except Exception:
+                        pass
         for t, h in list(MINE["hold"].items()):          # Pete's profit rules, on every live combo
             if any(c[0] == t for c in cands) or hands_off(t):
                 continue
@@ -8483,6 +8492,15 @@ def smart_sell_singles():
             cut_ok, gw = cut_loss_single_check(x, loss)
             if not cut_ok and x.get("state") == "live" and x.get("chance") is not None and x["chance"] <= loss:
                 note_cut_held(x["t"], x.get("label", x["t"]), "cut loss", gw)
+            if x.get("state") == "live" and x.get("chance") is not None and x["chance"] <= loss:
+                try:                                  # the state-aware veto: can only turn a cut into a hold
+                    blk, say = lcs_review(x["t"], x.get("label", x["t"]), [(x["side"], x["t"])], {x["t"]: single_pre(x)},
+                                          {x["t"]: x["chance"]}, x["chance"], cut_ok, gw, kind="single", side=x["side"])
+                    if blk:
+                        cut_ok = False
+                        note_cut_held(x["t"], x.get("label", x["t"]), "cut loss", LCS_GUARD, note=say)
+                except Exception:
+                    pass
         why, floor = single_sell_reason(x, bid, ask, cut_ok=cut_ok)
         path = None                                   # smart sell more (A / B): only where the usual rules said no
         try:
@@ -30956,6 +30974,7 @@ def sale_outcomes(now=None, every=600):
                      None if got == "void" else round(r["n_sold"] if won else 0.0, 2), r["ticker"]))
             n += 1
     n += sell_decline_settle(now)                 # record-only: what holding paid vs each declined offer
+    n += lcs_resolve(now)                         # record-only: the state-aware loss cut's shadow rows (flush, then their results)
     if n:
         BOARD["at"] = 0
         ANALYTICS["at"] = 0
@@ -34690,6 +34709,7 @@ def knob_pass(now=None, tune=True):
         feed_resolve(now)                             # close score-age episodes that have waited long enough
         steps = knob_tune(now) if tune else []
         steps = list(steps) + sell_bar_tick(now)      # the sale bar (#720): small steps; only writes its own file, never sells
+        steps = list(steps) + lcs_tick(now)           # the state-aware loss cut's gate: its own file only, never sells
         result = ([f"brake: {m}" for m in pushes] + [f"self-tuning {m}" for m in steps], pushes)
     except Exception as err:
         print("knob pass:", type(err).__name__, err)
@@ -34699,6 +34719,357 @@ def knob_pass(now=None, tune=True):
     except Exception as err:
         print("league shadow:", type(err).__name__, err)
     return result
+
+
+# ---- State-aware loss cut: a TIGHTEN-ONLY veto beside the learned loss cut (phase 1) ---------------------------------------
+# Today a loss cut reads Kalshi's chance (plus the guards: late in the game, a fresh score, not at a break, a big fall, held
+# 3+ minutes). This adds one more check that can only HOLD a cut the guards already passed, never cause or speed one: for the
+# trouble legs (in play, under SL_UNDER) the engine's own live model (score margin, time left, ESPN's win chance, calibrated on
+# your record) or the comeback table's recovery rate (NOT a win rate: the share of such spots where the bid later recovered
+# 10%+) says a comeback is still realistic. It ACTS only in a league whose own record has passed the shared evidence gate
+# (`lcs_tick`: replay vs holding, bootstrap low end above 0, a minimum sample, one step a week, undo, freeze, and never
+# stepped on while the full-auto brake is cautious). Until then it only records `would_veto` rows in the record-only table
+# `loss_cut_state` (no dollars: chances in 0..1 and yes/no flags; the outcome comes back from Kalshi's public results).
+# ANY doubt (a missing or stale score or model, a non-game-winner leg, the Pi, a damaged file, an error) = no veto: today's
+# guards decide. Kill switch: Settings key `loss_cut_state` (shared_flag; off = no rows, no veto). Not in AP_REG.
+LCS_FILE = os.path.join(HERE, "combo_losscut_state.json")
+LCS = {"edge": 0.08,          # a comeback is "realistic" when the model gives the pick this much more than Kalshi does...
+       "cb_rate": 0.5,        # ...or the comeback table's recovery rate for this lead/time bucket (>= CB["min_n"] rows) is this high
+       "min_n": 20, "week": 7 * 86400, "days": 120, "follow_days": 5, "max_rows": 5000, "buf_max": 500,
+       "gap": 6 * 3600,       # one row per bet and reason per 6 hours (an episode), never one per tick
+       "log": 30}
+LCS_BUF = {"rows": [], "seen": {}, "lock": threading.Lock(), "ddl": None}
+LCS_GUARD = "comeback still realistic"
+LCS_NOLG = ("", "mix", "other")
+
+
+def lcs_on():
+    """The kill switch (Settings key `loss_cut_state`, default on), read from the shared settings file too. Off = no rows, no veto."""
+    try:
+        return bool(shared_flag("loss_cut_state"))
+    except Exception:
+        return False
+
+
+def _lcs_state():
+    d = load_json(LCS_FILE, {})
+    d = d if isinstance(d, dict) else {}
+    for k in ("v", "step_at", "last", "frozen", "holds", "prev"):
+        if not isinstance(d.get(k), dict):
+            d[k] = {}
+    if not isinstance(d.get("log"), list):
+        d["log"] = []
+    return d
+
+
+def _lcs_damaged():
+    """True when the state file exists but can't be read as a record: left exactly as it is, and the veto does not act."""
+    for attempt in (0, 1):
+        try:
+            if not os.path.exists(LCS_FILE):
+                return False
+            with open(LCS_FILE, encoding="utf-8") as f:
+                return not isinstance(json.load(f), dict)
+        except Exception:
+            if attempt == 0:
+                time.sleep(0.05)
+    return True
+
+
+def lcs_acts(lg):
+    """May the veto ACT in this league right now? Fails closed to False: the kill switch off, the Pi, a mixed or unknown league,
+    a damaged file, a frozen league, a cautious full-auto brake at the last gate pass, or a league whose record hasn't turned it on."""
+    try:
+        if ROLE_BACKUP or not lcs_on() or lg in LCS_NOLG or lg is None or _lcs_damaged():
+            return False
+        st = _lcs_state()
+        return bool(st["v"].get(lg) == 1 and not st["frozen"].get(lg) and not st.get("cautious"))
+    except Exception:
+        return False
+
+
+def lcs_judge(legs, edge=None, cb_rate=None):
+    """The veto's decision, pure: `legs` = one dict per trouble leg {q: Kalshi's chance, model: the model's chance or None,
+    cb: the comeback table's recovery rate or None}. Returns (would_veto, say %). Every trouble leg must have model data and be
+    realistic (model >= Kalshi + edge, or a usable recovery rate >= cb_rate); any gap = no veto."""
+    edge = LCS["edge"] if edge is None else edge
+    cb_rate = LCS["cb_rate"] if cb_rate is None else cb_rate
+    if not legs:
+        return False, None
+    say = []
+    for lg in legs:
+        q, m, cb = lg.get("q"), lg.get("model"), lg.get("cb")
+        if q is None or m is None:
+            return False, None
+        if m >= q + edge:
+            say.append(m)
+        elif cb is not None and cb >= cb_rate:
+            say.append(cb)
+        else:
+            return False, None
+    return True, round(100 * min(say))
+
+
+def _lcs_period(sc):
+    m = re.match(r"^[A-Za-z]*(\d+)\b", str(sc.get("detail") or "").strip())
+    return int(m.group(1)) if m else None
+
+
+def lcs_collect(need, pre_of, ch_of, now=None):
+    """(trouble legs, why not): for each leg of the bet that is in play and under SL_UNDER, its state and the model's chance,
+    from scores already in memory (NO network). (None, why) when anything needed is missing: the caller then does not veto."""
+    now = now or time.time()
+    legs = []
+    for side, tk in need:
+        ch = (ch_of or {}).get(tk)
+        if ch is None or ch >= SL_UNDER:
+            continue
+        sc, why = fresh_live_score(tk, side, now, loose=True)
+        if not sc:
+            if why == "game not under way":
+                continue
+            return None, why
+        sport = ticker_sport(tk) or ""
+        if _bet_kind(tk) != "win" or sport in LIVE_EXCLUDED or sport not in LIVE_MODEL or sc.get("frac") is None:
+            return None, "no live model for this leg"
+        pre = (pre_of or {}).get(tk)
+        if pre is None:
+            return None, "no pregame chance"
+        lead, frac = int(sc.get("me") or 0) - int(sc.get("opp") or 0), float(sc["frac"])
+        raw = live_model_chance(sport, calib_fair(sport, pre, tk), lead, frac, sc.get("wp"))
+        model = calib_fair(sport, raw, tk, table="live_fairs")
+        cb = None
+        try:
+            lu, tb = _cb_bucket(sport, lead, frac)
+            rate, _n, used = comeback_rate(tk, lu, tb, model, now)
+            cb = rate if used else None
+        except Exception:
+            cb = None
+        n_per = (SPORTS.get(sport) or {}).get("periods") or 4
+        legs.append({"tk": tk, "side": side, "q": float(ch), "model": float(model), "cb": cb, "wp": sc.get("wp"), "margin": lead,
+                     "frac": round(frac, 3), "mins": round(frac * n_per * PERIOD_MIN.get(sport, 15), 1),
+                     "period": _lcs_period(sc), "poss": str((sc.get("situation") or {}).get("possAbbr") or "")})
+    return (legs, "") if legs else (None, "no trouble leg in play")
+
+
+def lcs_review(t, label, need, pre_of, ch_of, p, guard_ok, gw, kind="combo", side="yes", now=None):
+    """One loss-cut candidate (a cut that the guards passed, or one they held): records the shadow row (once per bet and reason
+    per episode) and returns (block, plain-English line). block is True ONLY when every existing guard passed, the model says a
+    comeback is still realistic, and the league's gate has turned the veto on. Never raises; any error = (False, "")."""
+    try:
+        if not lcs_on():
+            return False, ""
+        now = now or time.time()
+        need = [(s_, tk) for s_, tk in need]
+        lg = (bet_key([tk for _, tk in need]) if kind == "combo" else league_key(t)) or "mix"
+        legs, why = lcs_collect(need, pre_of, ch_of, now)
+        would, pct = lcs_judge(legs) if legs else (False, None)
+        block = bool(guard_ok and would and lcs_acts(lg))
+        weak = min(legs, key=lambda x: x["q"]) if legs else {}
+        _lcs_note({"ts": now, "ticker": t, "kind": kind, "side": side, "league": lg,
+                   "game": (weak.get("tk") or t).rsplit("-", 1)[0], "leg": weak.get("tk"), "leg_side": weak.get("side"),
+                   "guard": "ok" if guard_ok else str(gw or "held")[:40], "kq": weak.get("q"), "mq": weak.get("model"),
+                   "wp": weak.get("wp"), "cb": weak.get("cb"), "margin": weak.get("margin"), "mins": weak.get("mins"),
+                   "frac": weak.get("frac"), "period": weak.get("period"), "poss": weak.get("poss"), "p": p,
+                   "would_veto": int(bool(would)), "acted": int(block), "why": str(why or "")[:60]})
+        return block, (f"Loss cut held back: model still gives {pct}% comeback" if block else "")
+    except Exception:
+        return False, ""
+
+
+def _lcs_note(row):
+    """Queue one shadow row in memory (no database in the sell path), once per bet and reason per episode; the batch is written
+    by `lcs_flush` from the sale follow-up pass. Capped. Never raises."""
+    try:
+        with LCS_BUF["lock"]:
+            k = (row["ticker"], row["guard"] if row["guard"] == "ok" else "held:" + row["guard"])
+            if row["ts"] - LCS_BUF["seen"].get(k, 0) < LCS["gap"]:
+                return
+            if len(LCS_BUF["seen"]) > 2000:
+                LCS_BUF["seen"].clear()
+            LCS_BUF["seen"][k] = row["ts"]
+            LCS_BUF["rows"].append(row)
+            del LCS_BUF["rows"][:-LCS["buf_max"]]
+    except Exception:
+        pass
+
+
+def _lcs_table():
+    db = STORE.get("db")
+    if db is None:
+        return False
+    if LCS_BUF["ddl"] is db:
+        return True
+    ok = store_x("create table if not exists loss_cut_state(id integer primary key autoincrement, ts real, ticker text, kind text, "
+                 "side text, league text, game text, leg text, leg_side text, guard text, kq real, mq real, wp real, cb real, "
+                 "margin real, mins real, frac real, period integer, poss text, p real, would_veto integer, acted integer, "
+                 "why text, out integer, leg_out integer)") is not None
+    ok = store_x("create index if not exists loss_cut_state_ts on loss_cut_state(ts)") is not None and ok
+    ok = store_x("create index if not exists loss_cut_state_t on loss_cut_state(ticker)") is not None and ok
+    if ok:
+        LCS_BUF["ddl"] = db
+    return ok
+
+
+def lcs_flush(now=None):
+    """Writes the waiting shadow rows in one pass, then prunes by age and row cap. Never raises."""
+    try:
+        with LCS_BUF["lock"]:
+            rows, LCS_BUF["rows"] = LCS_BUF["rows"], []
+        if not rows:
+            return 0
+        if not _lcs_table():
+            with LCS_BUF["lock"]:
+                LCS_BUF["rows"] = (rows + LCS_BUF["rows"])[-LCS["buf_max"]:]
+            return 0
+        now = now or time.time()
+        cols = ("ts", "ticker", "kind", "side", "league", "game", "leg", "leg_side", "guard", "kq", "mq", "wp", "cb", "margin",
+                "mins", "frac", "period", "poss", "p", "would_veto", "acted", "why")
+        for r in rows:
+            store_x("insert into loss_cut_state(%s) values(%s)" % (",".join(cols), ",".join("?" * len(cols))),
+                    tuple(r.get(c) for c in cols))
+        store_x("delete from loss_cut_state where ts < ?", (now - LCS["days"] * 86400,))
+        n = (store_rows("select count(*) n from loss_cut_state") or [{"n": 0}])[0]["n"]
+        if n > LCS["max_rows"]:
+            store_x("delete from loss_cut_state where id in (select id from loss_cut_state order by ts limit ?)", (n - LCS["max_rows"],))
+        return len(rows)
+    except Exception:
+        return 0
+
+
+def lcs_resolve(now=None):
+    """Record-only: fills `out` (did the bet win: 1/0, -1 void or never settled) and `leg_out` (did the weakest leg's pick win) from
+    Kalshi's public market results, at most 200 markets a pass. Never overwrites, never raises, trades nothing."""
+    try:
+        if not STORE.get("db") or not _lcs_table():
+            return 0
+        now = now or time.time()
+        lcs_flush(now)
+        rows = store_rows("select id, ts, ticker, side, leg, leg_side, out, leg_out from loss_cut_state where (out is null or "
+                          "(leg_out is null and leg is not null)) and ts > ? and ts < ? order by ts limit 400",
+                          (now - 30 * 86400, now - 600))
+        want = list(dict.fromkeys(x for r in rows for x in (r["ticker"], r["leg"]) if x))[:200]
+        res = _market_results(want) if want else {}
+        n = 0
+        for r in rows:
+            stale = now - r["ts"] > LCS["follow_days"] * 86400
+
+            def val(tk, sd):
+                got = res.get(tk)
+                if got is None:
+                    return -1 if stale else None
+                return -1 if got == "void" else int(got == (sd or "yes"))
+            o = val(r["ticker"], r["side"]) if r["out"] is None else r["out"]
+            lo = val(r["leg"], r["leg_side"]) if r["leg_out"] is None and r["leg"] else r["leg_out"]
+            if o != r["out"] or lo != r["leg_out"]:
+                store_x("update loss_cut_state set out=?, leg_out=? where id=?", (o, lo, r["id"]))
+                n += 1
+        return n
+    except Exception:
+        return 0
+
+
+def _lcs_rows(now):
+    """Cut candidates the guards passed, that the model said to hold, and that ended: {k: when, lg, d: what holding gained per
+    contract in chance units (1 if it won, 0 if not, minus its chance when the cut would have happened), s: 1}. One per game
+    (the first), so two bets on one game are not counted twice. Unreadable data raises: no step."""
+    out, seen = [], set()
+    for r in store_rows("select ts, league, game, p, out from loss_cut_state where guard='ok' and would_veto=1 and out in (0,1) "
+                        "and p is not null and ts > ? order by ts", (now - LCS["days"] * 86400,)):
+        if (r["league"], r["game"]) in seen:
+            continue
+        seen.add((r["league"], r["game"]))
+        out.append({"k": r["ts"], "lg": r["league"], "d": float(r["out"]) - float(r["p"]), "s": 1.0})
+    return out
+
+
+def lcs_tick(now=None):
+    """About daily: per league at most one step a week. ON needs the shared evidence gate (the newest 30% agrees, 10+ bets in the
+    band, a gain of 2+ points a bet, 2+ standard errors, bootstrap low end above 0, 20+ games) and a calm full-auto brake; OFF
+    (a put-back) when the bets it held since turning on did worse than cutting. Returns the log lines. Never raises, never sells;
+    writes only combo_losscut_state.json; the Pi does nothing."""
+    try:
+        if ROLE_BACKUP or not STORE["db"] or not lcs_on():
+            return []
+        now = now or time.time()
+        if _lcs_damaged() or float(_lcs_state().get("next") or 0) > now:
+            return []
+        rows = _lcs_rows(now)
+        try:
+            raw, _why = _ap_raw_fa()
+            cautious = raw is None or ap_brake_cautious(raw, now)
+        except Exception:
+            cautious = True
+        lines = []
+        with file_lock(LCS_FILE):
+            if _lcs_damaged():
+                return []
+            st = _lcs_state()
+            if float(st.get("next") or 0) > now:
+                return []
+            st["cautious"] = bool(cautious)
+            for lg in sorted({r["lg"] for r in rows} | set(st["v"])):
+                if lg in LCS_NOLG:
+                    continue
+                rs = [r for r in rows if r["lg"] == lg]
+                cur = 1 if st["v"].get(lg) == 1 else 0
+                last_at = float(st["step_at"].get(lg) or 0)
+                note = {"n": len(rs), "on": bool(cur)}
+                new, why = None, ""
+                if cur:
+                    since = [r for r in rs if r["k"] > last_at]
+                    net = sum(r["d"] for r in since)
+                    if len(since) >= KNOB_HOLD_MIN and net < -KNOB_EPS:
+                        new, why = 0, f"put back: the {len(since)} cuts it held back did worse than cutting"
+                elif st["frozen"].get(lg) or float(st["holds"].get(lg) or 0) > now or now - last_at < LCS["week"]:
+                    note["say"] = "held (frozen, undone lately, or stepped this week)"
+                elif cautious:
+                    note["say"] = "waits: the full-auto brake is cautious"
+                else:
+                    ds = [(r["k"], r["d"], r["s"]) for r in rs]
+                    ev = knob_evidence(ds, 0, last_at)
+                    lb = _guard_bootstrap(ds, last_at, f"lcs:{lg}")
+                    note["low"] = round(lb, 3) if math.isfinite(lb) else None
+                    if len(rs) >= LCS["min_n"] and ev["ok"] and lb > 0 and all(math.isfinite(d) for _, d, _ in ds):
+                        new, why = 1, "the cuts it would hold back did better held, against selling"
+                    else:
+                        note["say"] = "not enough evidence" if len(rs) < LCS["min_n"] else "no step"
+                if new is not None and new != cur:
+                    st["v"][lg], st["step_at"][lg], st["prev"][lg] = new, now, cur
+                    st["log"].append({"at": now, "league": lg, "from": cur, "to": new, "why": why, "n": len(rs)})
+                    st["log"] = st["log"][-LCS["log"]:]
+                    note["on"], note["say"] = bool(new), ("on" if new else "off")
+                    lines.append(f"loss cut state {league_label(lg)}: {'off' if cur == 0 else 'on'} to {'on' if new else 'off'}: {why}")
+                st["last"][lg] = note
+            st["next"] = now + 86400
+            save_json(LCS_FILE, st, strict=True)
+        return lines
+    except Exception as err:
+        print("loss cut state:", type(err).__name__, err)
+        return []
+
+
+def lcs_undo(lg, now=None):
+    """Pete's Undo: the veto back off for the league and held off AP_HOLD (14 days)."""
+    now = now or time.time()
+    with file_lock(LCS_FILE):
+        if _lcs_damaged():
+            return None
+        st = _lcs_state()
+        st["log"].append({"at": now, "league": lg, "from": st["v"].get(lg, 0), "to": 0, "why": "undone by you"})
+        st["v"][lg], st["holds"][lg] = 0, now + AP_HOLD
+        st["log"] = st["log"][-LCS["log"]:]
+        save_json(LCS_FILE, st, strict=True)
+    return 0
+
+
+def lcs_freeze(lg, on=True):
+    with file_lock(LCS_FILE):
+        if _lcs_damaged():
+            return
+        st = _lcs_state()
+        st["frozen"][lg] = bool(on)
+        save_json(LCS_FILE, st, strict=True)
 
 
 # ---- Smart Sell sale bar: per-league minimum sale margin, judged on what really happened -----------------------------
