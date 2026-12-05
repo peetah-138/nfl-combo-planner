@@ -82,6 +82,9 @@ held = [{"ticker": "T1", "event": "E1", "side": "yes"}]
 E.ACCT_COOL.update(until=0.0, fails=0)
 
 
+E._retry_rand = lambda: 0.0                    # no jitter here: t_pr919_nits covers it
+
+
 def reread_age(resp):
     E.UNKNOWN_MISSES.clear(); E.UNKNOWN_READ.clear(); E.UNKNOWN_MISSES.add("MVE-H")
     state["r"] = resp
