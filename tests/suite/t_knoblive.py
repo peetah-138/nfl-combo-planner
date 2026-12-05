@@ -206,8 +206,8 @@ st1 = {"kind": "single", "value": 9.0, "peak": 9.0, "pays": 10, "cost": 5.0, "q"
 pr1 = {"tp": 0, "trail": False, "smart": True, "lam": 0.35, "floor": 1.5}
 ok("...and the least chance: 55% sells at the start (50%), holds at 60%",
    E.exit_policy(st1, pr1)["sell"] and not E.exit_policy(st1, dict(pr1, q_min=0.6))["sell"])
-ok("_replay passes them through, and gives the old answer without them",
-   E._replay.__defaults__[-2:] == (0, None))
+ok("_replay passes them through, and gives the old answer without them (ride_auto's Let it ride multiplier rm defaults to 1.0: no change)",
+   E._replay.__defaults__[-3:] == (0, None, 1.0))
 c_ = {"id": "x", "kind": "single", "stake": 5.0, "price": 0.5, "kick": now - 86400, "pl": -5.0,
       "legs": [{"ticker": "KXNBAGAME-26NOV19LALBOS-LAL", "p": 0.5}]}
 path = [(now - 86400 + i * 60, {"KXNBAGAME-26NOV19LALBOS-LAL": x}) for i, x in enumerate((0.5, 0.6, 0.75, 0.92, 0.94, 0.7, 0.3, 0.1))]
