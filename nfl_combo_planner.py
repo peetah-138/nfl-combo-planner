@@ -13,7 +13,7 @@ from urllib.parse import quote, unquote
 import requests
 
 SEED = None  # leave as is
-VERSION = "2026.12.04.163"
+VERSION = "2026.12.04.164"
 UPDATE_URL = "https://raw.githubusercontent.com/peetah-138/nfl-combo-planner/main"   # new versions (your GitHub repo)
 
 # Starting values. The settings screen changes these for you and remembers them.
@@ -2197,7 +2197,8 @@ def is_combo(ticker):
 
 def fetch_legs_parallel(tickers, cache):
     """Look up several combos' picks at once (only ones not already remembered)."""
-    todo = [t for t in tickers if t not in cache]
+    _misses_cached(cache)
+    todo = [t for t in tickers if t not in cache or t in UNKNOWN_MISSES]   # (#914) an unreadable one is re-read (bounded in combo_legs)
     if not todo:
         return
     from concurrent.futures import ThreadPoolExecutor
@@ -2205,19 +2206,266 @@ def fetch_legs_parallel(tickers, cache):
         list(pool.map(lambda t: combo_legs(t, cache), todo))
 
 
-def combo_legs(ticker, cache):
-    """The legs of a Kalshi combo market (public data, cached)."""
-    if ticker not in cache:
+# (#910, Kalshi changes #899/#903) Kalshi's combos can now allow missed picks (`allowed_leg_misses` on collections, markets,
+# RFQs and quotes). Everything here (pricing, buying, selling, settling) assumes EVERY pick must hit, so a combo that allows
+# a miss is never bought, priced, valued or sold by that rule. Fails closed. Absent / null = 0 for a collection (logged once); a value that is not a non-negative whole number can't be trusted and counts as "allows misses".
+# Kalshi's docs say an ABSENT field means unknown, not standard, and real markets already carry 0 today. So absent = 0 holds
+# only for COLLECTIONS (until Kalshi's Dec 10 rollout); a COMBO MARKET with no readable field is unknown (market_misses ->
+# None) and is refused / marked Needs review, never remembered as fine (UNKNOWN_MISSES is process-only and re-read).
+LEG_MISSES = {}                                 # combo market ticker -> allowed_leg_misses (> 0), seen in this process
+UNKNOWN_MISSES = set()                         # combo tickers whose field was missing / unreadable: refused, re-read next time
+_MISSES_LOGGED = set()
+UNKNOWN_READ = {}                              # (#914) combo ticker -> (monotonic time, legs or None) of its last unknown read
+UNKNOWN_RECHECK = 60.0                         # seconds between re-reads of a combo whose field was unreadable
+UNKNOWN_STREAK = {"n": 0, "told": None}        # (#914) unreadable-field refusals in a row, and when the banner last went out
+UNKNOWN_STREAK_N = 5
+UNKNOWN_BANNER_GAP = 3600.0                    # at most one banner an hour
+MISSES_HOOK = None                             # the watcher sets this: one push when the field stays unreadable
+SELL_IN_APP = "You can still sell it in the Kalshi app."
+MISSES_WORDS = ("needs review: Kalshi lets this combo miss a pick and still pay (allowed_leg_misses). This app prices and "
+                "settles combos as all picks must hit, so it won't buy, price, value or sell it. " + SELL_IN_APP)
+UNKNOWN_WORDS = ("needs review: couldn't read whether Kalshi lets this combo miss a pick (Kalshi's answer was missing or "
+                 "didn't load). Until it can be read, this app won't buy, price, value or sell it. " + SELL_IN_APP)
+UNKNOWN_ERROR = ("Couldn't read whether Kalshi lets this combo miss a pick (its answer was missing or didn't load), so "
+                 "nothing was bought or priced. Try again in a minute.")
+
+
+def _misses_once(key, msg):
+    if key not in _MISSES_LOGGED:
+        _MISSES_LOGGED.add(key)
         try:
-            r = requests.get(f"{KALSHI}/markets/{ticker}", timeout=15)
-            m = r.json().get("market", {}) if r.ok else {}
-        except (requests.RequestException, ValueError):
-            m = {}
-        legs = m.get("mve_selected_legs")
-        if legs is None:
-            return None                         # couldn't tell; try again next time
-        cache[ticker] = [{"ticker": l.get("market_ticker"), "event": l.get("event_ticker"),
-                          "side": l.get("side", "yes")} for l in legs]
+            console_note(msg)
+        except Exception:
+            pass
+
+
+def leg_misses(obj):
+    """allowed_leg_misses read from a Kalshi collection / market / RFQ / quote answer (also inside a nested market / rfq /
+    quote / collection object). 0 when absent or null (logged once), the number when it is a whole number, None when it is
+    present but can't be read. Never raises."""
+    try:
+        if not isinstance(obj, dict):
+            return 0
+        found = []
+        for o in [obj] + [obj[k] for k in ("market", "rfq", "quote", "collection", "multivariate_contract")
+                          if isinstance(obj.get(k), dict)]:
+            if o.get("allowed_leg_misses") is not None:
+                found.append(o["allowed_leg_misses"])
+        if not found:
+            _misses_once("absent", "allowed_leg_misses is not in Kalshi's answers: read as 0 (all picks must hit)")
+            return 0
+        worst = 0
+        for v in found:
+            if isinstance(v, bool):
+                return None
+            try:
+                f = float(v)
+            except (TypeError, ValueError):
+                return None
+            if not math.isfinite(f) or f < 0 or f != int(f):
+                return None
+            worst = max(worst, int(f))
+        return worst
+    except Exception:
+        return None
+
+
+def allows_misses(obj):
+    """True when this Kalshi object allows missed picks, or says so in a way we can't read: refuse it."""
+    return leg_misses(obj) != 0
+
+
+_MISS_TICKER = re.compile(r"miss", re.I)
+_MISS_WORDS = re.compile(r"\bmiss(?:es|ed)?\b", re.I)
+
+
+def collection_names_misses(c):
+    """(#914) A collection whose NAME says a leg may miss (ticker / series like KXMVECROSSCATEGORY-1MISS-R, or a title or
+    description saying "may miss"). Kalshi opened these on 2026-12-04 before the allowed_leg_misses field shows on the
+    collection (it appears from Dec 10), and they have the same size and games as the all-picks-must-hit ones. Never raises;
+    anything unreadable counts as naming misses (fail closed)."""
+    try:
+        if not isinstance(c, dict):
+            return True
+        if any(_MISS_TICKER.search(str(c.get(k) or "")) for k in ("collection_ticker", "series_ticker")):
+            return True
+        return any(_MISS_WORDS.search(str(c.get(k) or "")) for k in ("title", "description"))
+    except Exception:
+        return True
+
+
+def collection_unsafe(c):
+    """(#914) A collection we must never use: it allows misses by its field, or by its name (see above)."""
+    return allows_misses(c) or collection_names_misses(c)
+
+
+def market_misses(m):
+    """allowed_leg_misses of a COMBO MARKET answer: None when the field is missing / null / unreadable (unknown: refuse),
+    else the whole number (0 = every pick must hit). Never raises."""
+    try:
+        if not isinstance(m, dict):
+            return None
+        objs = [m] + [m[k] for k in ("market", "rfq", "quote", "collection", "multivariate_contract")
+                      if isinstance(m.get(k), dict)]
+        if not any(o.get("allowed_leg_misses") is not None for o in objs):
+            return None
+        return leg_misses(m)
+    except Exception:
+        return None
+
+
+def combo_has_misses(ticker):
+    """A combo market that allows missed picks, or whose field we could not read (this process or remembered)."""
+    return bool(ticker) and (ticker in LEG_MISSES or ticker in UNKNOWN_MISSES)
+
+
+def misses_words(ticker=None, flagged=False):   # flagged: the account bet carries allowed_leg_misses
+    """(#914) The Needs review words: Kalshi really says it lets a pick miss, or we only couldn't read the field."""
+    if ticker in UNKNOWN_MISSES and ticker not in LEG_MISSES:   # (the account copy of an unknown one carries a flag too)
+        return UNKNOWN_WORDS
+    return MISSES_WORDS
+
+
+def unknown_refused():
+    """(#914) A buy / price probe was refused because the field could not be read. After UNKNOWN_STREAK_N in a row, one
+    loud console line and one push (MISSES_HOOK), at most once an hour. Never raises; no network of its own."""
+    try:
+        UNKNOWN_STREAK["n"] += 1
+        n, now = UNKNOWN_STREAK["n"], time.monotonic()
+        told = UNKNOWN_STREAK["told"]
+        if n < UNKNOWN_STREAK_N or (told is not None and now - told < UNKNOWN_BANNER_GAP):
+            return False
+        UNKNOWN_STREAK["told"] = now
+        print(f"!! {n} combo buys / price checks in a row refused: Kalshi's allowed_leg_misses could not be read. "
+              "Nothing is being bought on these combos until it can be.", flush=True)
+        if MISSES_HOOK:
+            threading.Thread(target=MISSES_HOOK, args=(n,), daemon=True, name="leg-misses-unreadable").start()
+        return True
+    except Exception:
+        return False
+
+
+def unknown_cleared():
+    UNKNOWN_STREAK["n"] = 0
+
+
+def flag_unknown(ticker):
+    """The field could not be read on this combo market: refused and Needs review, but not remembered (re-read next time)."""
+    if ticker:
+        UNKNOWN_MISSES.add(ticker)
+        _misses_once("unk:" + str(ticker), f"combo {ticker}: Kalshi's allowed_leg_misses is missing or unreadable on this "
+                                           "combo market, so it is not bought, priced or valued (re-checked each time)")
+
+
+def combo_market_refused(market, made=None):
+    """Before buying or pricing a combo market: read its allowed_leg_misses from the create-market answer's market
+    payload, else from GET /markets/{market} (Kalshi's create answer without a payload holds only the ticker). True =
+    refuse (flagged); False = it says 0, every pick must hit. A missing / unreadable / failed read refuses too."""
+    if not market:
+        return True
+    if market in LEG_MISSES:
+        return True
+    pay = made.get("market") if isinstance(made, dict) and isinstance(made.get("market"), dict) else None
+    n = market_misses(pay)
+    if n is None:
+        try:
+            r = requests.get(f"{KALSHI}/markets/{market}", timeout=15)
+            n = market_misses(r.json().get("market") if r.ok else None)
+        except (requests.RequestException, ValueError, AttributeError):
+            n = None
+    if n is None:
+        flag_unknown(market)
+        unknown_refused()
+        return True
+    UNKNOWN_MISSES.discard(market)
+    unknown_cleared()
+    if n != 0:
+        flag_misses(market, n)
+        return True
+    return False
+
+
+def flag_misses(ticker, n=None):
+    if ticker:
+        LEG_MISSES[ticker] = n if n else LEG_MISSES.get(ticker, 1)
+
+
+def _misses_cached(cache):
+    m = cache.get("_misses") if isinstance(cache, dict) else None
+    if isinstance(m, dict):
+        for t, n in m.items():
+            if n:
+                LEG_MISSES.setdefault(t, n)
+
+
+def withdraw_rfq(market, rfq):
+    """Delete our own RFQ: a failure is logged and tried once more, and if it still fails the combo is marked unsure
+    (no new request or quote on it until the block ends or Pete clears it). True = withdrawn."""
+    err = None
+    for _ in range(2):
+        try:
+            kalshi_send("DELETE", f"/communications/rfqs/{rfq}")
+            return True
+        except Exception as e:
+            err = e
+            print(f"combo {market}: could not withdraw our request {rfq} ({str(e)[:80]}), trying again", flush=True)
+    mark_rfq_unsure(market, "buy", f"our request {rfq} could not be withdrawn: {str(err)[:60]}")
+    return False
+
+
+def misses_refusal(market, rfq=None):
+    """A Kalshi RFQ/quote/market that allows missed picks: nothing is bought, our own request is withdrawn."""
+    unknown = market in UNKNOWN_MISSES
+    if not unknown:
+        flag_misses(market)
+    if rfq:
+        withdraw_rfq(market, rfq)
+    if unknown:                                 # (#914) only unreadable: its own words, not "Kalshi lets it miss"
+        print(f"combo {market}: allowed_leg_misses could not be read, refused (not bought or priced)", flush=True)
+        return {"error": UNKNOWN_ERROR, "misses": True, "unknown": True}
+    print(f"combo {market}: Kalshi allows missed picks, refused (not bought or priced)", flush=True)
+    return {"error": "Kalshi lets this combo miss a pick and still pay, and this app only prices combos where every pick "
+                     "must hit, so it won't price or buy it.", "misses": True}
+
+
+def combo_legs(ticker, cache):
+    """The legs of a Kalshi combo market (public data, cached). (#914) A combo whose allowed_leg_misses could not be read
+    (UNKNOWN_MISSES) is read again at most every UNKNOWN_RECHECK seconds, even when its legs are cached, and never while
+    Kalshi has us paused (acct_cooldown_left): a good read clears the flag (a held combo is valued and sold again), a bad one
+    leaves it flagged, so it stays refused."""
+    _misses_cached(cache)
+    unknown = ticker in UNKNOWN_MISSES
+    if ticker in cache and not unknown:
+        return cache[ticker]
+    if unknown:
+        seen, now = UNKNOWN_READ.get(ticker), time.monotonic()
+        if acct_cooldown_left() > 0 or (seen and now - seen[0] < UNKNOWN_RECHECK):
+            return cache.get(ticker) or (seen[1] if seen else None)
+    try:
+        r = requests.get(f"{KALSHI}/markets/{ticker}", timeout=15)
+        m = r.json().get("market", {}) if r.ok else {}
+    except (requests.RequestException, ValueError):
+        m = {}
+    legs = m.get("mve_selected_legs")
+    if legs is None:
+        if unknown:
+            UNKNOWN_READ[ticker] = (time.monotonic(), cache.get(ticker))
+            return cache.get(ticker)            # still flagged: refused until a read works
+        return None                             # couldn't tell; try again next time
+    got = [{"ticker": l.get("market_ticker"), "event": l.get("event_ticker"),
+            "side": l.get("side", "yes")} for l in legs]
+    n = market_misses(m)                        # (#910) a combo market: a missing / unreadable field is unknown
+    if n is None:
+        flag_unknown(ticker)
+        UNKNOWN_READ[ticker] = (time.monotonic(), got)
+        return cache.get(ticker, got)           # not newly cached: read again later, held one shows Needs review
+    UNKNOWN_MISSES.discard(ticker)
+    UNKNOWN_READ.pop(ticker, None)
+    if n != 0:                                  # remembered, also in the saved cache, so it stays flagged
+        flag_misses(ticker, n)
+        if isinstance(cache.get("_misses"), dict) or "_misses" not in cache:
+            cache.setdefault("_misses", {})[ticker] = LEG_MISSES[ticker]
+    cache[ticker] = got
     return cache[ticker]
 
 
@@ -3091,7 +3339,8 @@ def _fetch_account(fresh=False, urgent=False):
                      "full_pays": round(h["bought_n"] or h["contracts"] or h["sold_n"], 2),
                      "winners": winners_only(legs),
                      "lg": lg if lg in LEAGUES else "nfl",    # other combos are shown with the NFL
-                     "lgs": combo_leagues(legs)})
+                     "lgs": combo_leagues(legs),
+                     **({"allowed_leg_misses": LEG_MISSES.get(t) or 1} if combo_has_misses(t) else {})})   # (#910)
     save_json(LEGS_CACHE, cache)
     try:                                         # the profit scoreboard's ledger (#138): read-only, never in the way
         ledger_note(bets, held, single_fills, settled)
@@ -3255,6 +3504,8 @@ def settle(history):
 
 
 def combo_status(b, c):
+    if c.get("allowed_leg_misses") or any(combo_has_misses(c.get(k)) for k in ("ticker", "market")):
+        return "pending"                       # (#910) one 'no' pick doesn't lose a combo that allows misses
     res = [b["results"].get(l["ticker"]) for l in c["legs"]]
     if "no" in res:
         return "lost"
@@ -3895,6 +4146,8 @@ def edge_stats(acct, days=150):
     res = edge_results({l["ticker"] for a in cashed for l in a["legs"] if l["ticker"]}) if cashed else {}
 
     def games_say(a):
+        if a.get("allowed_leg_misses"):          # (#910) not decided by "one pick lost"
+            return None
         rs = [res.get(l["ticker"]) if l.get("side", "yes") == "yes" else
               {"yes": "no", "no": "yes"}.get(res.get(l["ticker"])) for l in a["legs"]]
         return "lost" if "no" in rs else "won" if rs and all(r == "yes" for r in rs) else None
@@ -3909,7 +4162,7 @@ def edge_stats(acct, days=150):
                 probs = None
                 break
             probs.append(v if l.get("side", "yes") == "yes" else 1 - v)
-        fair = math.prod(probs) if probs else None
+        fair = math.prod(probs) if probs and not a.get("allowed_leg_misses") else None   # (#910) all-picks-must-hit maths
         full = a.get("full_pays") or a["pays"]
         if fair and a["cost"] > 0:
             st["clv"][0] += a["cost"]
@@ -4079,6 +4332,8 @@ def results_page(sunday):
 
     def games_say(a):
         """'won' / 'lost' if the games have decided this combo, else None."""
+        if a.get("allowed_leg_misses"):          # (#910) not decided by "one pick lost"
+            return None
         rs = [res.get(l["ticker"]) if l.get("side", "yes") == "yes" else
               {"yes": "no", "no": "yes"}.get(res.get(l["ticker"])) for l in a["legs"]]
         if any(r == "no" for r in rs):
@@ -11126,7 +11381,10 @@ def retarget_take_profits():
 
 def combo_chance_now(a):
     """A combo's chance of hitting right now from each pick's own current Kalshi price
-    (in-game prices for games under way, results for finished ones). 0 if a pick lost."""
+    (in-game prices for games under way, results for finished ones). 0 if a pick lost. None (unknown: never sold or
+    valued) for a combo that allows missed picks (#910): this is the all-picks-must-hit rule."""
+    if a.get("allowed_leg_misses") or combo_has_misses(a.get("ticker")):
+        return None
     res = fetch_results({l["ticker"] for l in a["legs"] if l["ticker"]})
     p = 1.0
     for l in a["legs"]:
@@ -12723,13 +12981,15 @@ def mine_page(live=False):
     MINE["tp"] = resting_sells() if can_trade() and any(a["status"] == "pending" for a in mine) else {}
     for i, (a, inf) in enumerate(zip(mine, infos), 1):
         p = a.get("_hits", 0) / trials
+        review = bool(a.get("allowed_leg_misses") or combo_has_misses(a["ticker"])) and a["status"] == "pending"    # (#910) allows missed picks: needs review
         st = "cashed" if a["status"] == "cashed" else \
+            "pending" if review else \
             "won" if a["status"] == "won" or all(r == "yes" for *_, r in inf) else \
             "lost" if a["status"] == "lost" or any(r == "no" for *_, r in inf) else "pending"
         snap[a["ticker"]] = {"label": cnames[i - 1], "num": f"Combo {i}", "pays": a["pays"], "status": st,
                              "legs": {l["ticker"]: (nm, r) for l, (nm, _, _, r) in zip(a["legs"], inf)}}
-        lost = any(r == "no" for *_, r in inf)
-        done = all(r == "yes" for *_, r in inf)
+        lost = any(r == "no" for *_, r in inf) and not review
+        done = all(r == "yes" for *_, r in inf) and not review
         pre, missing = [], []
         for l, (nm, _, ch, r) in zip(a["legs"], inf):
             t = l["ticker"]
@@ -12741,9 +13001,9 @@ def mine_page(live=False):
             if v is None and t in side_of and not started(side_of[t]) and not r:
                 v = side_of[t]["fair"]
             (pre.append(v) if v else missing.append(nm))
-        fair_pay = a["cost"] / math.prod(pre) if not missing and pre else None
+        fair_pay = a["cost"] / math.prod(pre) if not missing and pre and not review else None   # (#910) not for a review card
         left = sum(1 for *_, r in inf if not r)
-        if st == "pending":
+        if st == "pending" and not review:             # (#910) a combo needing review never gets a hold / sell entry
             ll = legs_left_of(a["legs"], inf, side_of)
             paid = a["cost"] / a["pays"] if a["pays"] else 1.0
             # "Earned" = a pick has won, or (for games played at the same time, where nothing is won
@@ -12772,6 +13032,8 @@ def mine_page(live=False):
             status = f"<span class='tag {'good' if gain >= 0 else 'bad'}'>Cashed out</span>"
         elif a["status"] == "won" or done:
             status = "<span class='tag good'>Won</span>"
+        elif review:
+            status = "<span class='tag dog'>Needs review</span>"
         elif a["status"] == "lost" or lost:
             status = "<span class='tag red'>Lost</span>"
         else:
@@ -12820,7 +13082,7 @@ def mine_page(live=False):
             if (l["ticker"] or "").startswith(tuple(GAME_SLUG)):
                 tag += (f" <a class='klink' href='combo://open/{quote(game_url(l['ticker']), safe='')}'>"
                         f"game ↗</a>")
-            mk = ("<span class='n w'>✓</span>" if res == "yes" else "<span class='n l'>✕</span>" if res == "no" else
+            mk = ("<span class='n w'>✓</span>" if res == "yes" else "<span class='n l'>✕</span>" if res == "no" and not review else
                   "<span class='n live'></span>" if pick_state(l, side_of) == "live" else "<span class='n o'></span>")
             rows.append(f"<li>{mk}<span class='who'><b>{e(name)}</b> {tag}"
                         f"<small>{sub}</small></span><span class='pct'>{pct}</span></li>")
@@ -12876,7 +13138,9 @@ def mine_page(live=False):
         sort_t = 0 if any_live and not gone_live else (nxt.timestamp() if nxt else 9e12)
         need_names = [nm for _, (nm, _, _, r) in legs_sorted if not r]
         lost_names = [nm for _, (nm, _, _, r) in legs_sorted if r == "no"]
-        if lost_names:
+        if review:
+            preview = misses_words(a["ticker"], bool(a.get("allowed_leg_misses")))
+        elif lost_names:
             preview = "Lost on " + ", ".join(lost_names[:2])
         elif not need_names:
             preview = "Every pick won"
@@ -12902,6 +13166,8 @@ def mine_page(live=False):
                   f"{('≈ ' if not o else '') + ('+' if gnow >= 0 else '−')}{money(abs(gnow))}</b>")
             pct_txt = f"{p:.0%}" if p >= 0.01 else f"{p:.1%}" if p >= 0.001 else "<0.1%"
             n2 = f"<span data-k='p-{e(a['ticker'])}'>{pct_txt}</span>"
+            if review:                                     # (#910) no all-picks-must-hit numbers on a review card
+                n1, n2 = "<b>—</b>", "<span>review</span>"
         elif group == "cashed":
             gain = a["back"] - a["cost"]
             n1 = f"<b class='{'pos' if gain >= 0 else 'neg'}'>{'+' if gain >= 0 else '−'}{money(abs(gain))}</b>"
@@ -14581,6 +14847,10 @@ def combo_rules(events):
         return None                                   # nothing listed: can't tell, so don't block
     want, best = set(events), None
     for c in colls:
+        if collection_unsafe(c):                      # (#910, #914) such a collection is not one we can price
+            _misses_once("coll:" + str(c.get("collection_ticker")),
+                         f"combo collection {c.get('collection_ticker')} allows missed picks: skipped")
+            continue
         inside = {a.get("ticker") for a in c.get("associated_events", [])} or \
             set(c.get("associated_event_tickers") or [])
         got = want & inside
@@ -14602,6 +14872,10 @@ def find_collection(legs):
             set(c.get("associated_event_tickers") or [])
         lo, hi = c.get("size_min") or 1, c.get("size_max") or 99
         if events <= inside and lo <= len(legs) <= hi:
+            if collection_unsafe(c):            # (#910, #914) a collection that allows missed picks is never used
+                _misses_once("coll:" + str(c.get("collection_ticker")),
+                             f"combo collection {c.get('collection_ticker')} allows missed picks: skipped")
+                continue
             if best is None or len(inside) > best[1]:
                 best = (c["collection_ticker"], len(inside))
     if not best:
@@ -14821,27 +15095,41 @@ def get_offer(i, amount=None, check_cap=True):
     legs = [{"market_ticker": l["ticker"], "event_ticker": l["event"], "side": "yes"} for l in c["legs"]]
     coll = find_collection(c["legs"])
     made = kalshi_send("POST", f"/multivariate_event_collections/{coll}",
-                       {"selected_markets": legs, "with_market_payload": False})
+                       {"selected_markets": legs, "with_market_payload": True})
     market = made["market_ticker"]
+    if allows_misses(made) or combo_market_refused(market, made):   # (#910) before any RFQ is made
+        return misses_refusal(market)
     if rfq_unsure(market):
         return {"error": COMBO_UNSURE_MSG, "check": True}
     clear_my_rfqs(market)
-    rfq = kalshi_send("POST", "/communications/rfqs",
-                      {"market_ticker": market, "target_cost_dollars": f"{stake:.2f}",
-                       "rest_remainder": False, "replace_existing": False})["id"]
-    best, start = None, time.time()
-    while time.time() - start < 20:
-        time.sleep(1.5)
-        quotes = kalshi_send("GET", "/communications/quotes",
-                             params={"rfq_id": rfq, "rfq_user_filter": "self"}).get("quotes", [])
-        for q in quotes:
-            if q.get("status") != "open" or not q.get("no_bid_dollars"):
-                continue
-            yes_price = 1 - float(q["no_bid_dollars"])     # buying YES = hitting their NO bid
-            if 0 < yes_price < 1 and (best is None or yes_price < best[0]):
-                best = (yes_price, q)
-        if best and time.time() - start > 5:
-            break
+    rfq_made = kalshi_send("POST", "/communications/rfqs",
+                           {"market_ticker": market, "target_cost_dollars": f"{stake:.2f}",
+                            "rest_remainder": False, "replace_existing": False})
+    rfq = rfq_made["id"]
+    best, start, settled = None, time.time(), False
+    try:
+        if allows_misses(rfq_made):                           # (#910) withdrawn, never priced
+            settled = True
+            return misses_refusal(market, rfq)
+        while time.time() - start < 20:
+            time.sleep(1.5)
+            quotes = kalshi_send("GET", "/communications/quotes",
+                                 params={"rfq_id": rfq, "rfq_user_filter": "self"}).get("quotes", [])
+            if any(allows_misses(q) for q in quotes):         # (#910) any quote that allows misses: refuse the lot
+                settled = True
+                return misses_refusal(market, rfq)
+            for q in quotes:
+                if q.get("status") != "open" or not q.get("no_bid_dollars"):
+                    continue
+                yes_price = 1 - float(q["no_bid_dollars"])     # buying YES = hitting their NO bid
+                if 0 < yes_price < 1 and (best is None or yes_price < best[0]):
+                    best = (yes_price, q)
+            if best and time.time() - start > 5:
+                break
+        settled = True
+    finally:
+        if not settled:                                       # (#910) the quote read raised: our request is withdrawn
+            withdraw_rfq(market, rfq)
     if not best:
         kalshi_send("DELETE", f"/communications/rfqs/{rfq}")
         return {"error": "No offers came in for this combo. Try again in a minute, or Swap it."}
@@ -14965,6 +15253,9 @@ def accept_offer(i, skip_cap=False, expect_legs=None, legs_sent_empty=False):
         except Exception:
             pass
         return {"error": PAUSE_MSG, "paused": True}
+    if combo_has_misses(o.get("market")):          # (#910) last line of defence: never accept a combo that allows misses
+        CTX["offers"].pop(i, None)
+        return misses_refusal(o.get("market"), o.get("rfq"))
     clash = combo_contradiction(o.get("legs") or [])   # a leg against a single he holds (Chicago held, Detroit in the combo): never bought
     if clash:
         CTX["offers"].pop(i, None)
@@ -15749,6 +16040,8 @@ def check_combo(ticker, stake=None):
     save_json(LEGS_CACHE, cache)
     if not legs:
         return {"error": "Kalshi didn't return this combo's picks. Check the link and try again."}
+    if combo_has_misses(ticker):                    # (#910) not priced as all-picks-must-hit
+        return misses_refusal(ticker)
     picks, chances, asks = [], [], []
     for l in legs:
         try:
@@ -15775,22 +16068,35 @@ def check_combo(ticker, stake=None):
     if can_trade():
         try:
             clear_my_rfqs(ticker)
-            rfq = kalshi_send("POST", "/communications/rfqs",
-                              {"market_ticker": ticker, "target_cost_dollars": f"{stake:.2f}",
-                               "rest_remainder": False, "replace_existing": False})["id"]
-            best, start = None, time.time()
-            while time.time() - start < 20:
-                time.sleep(1.5)
-                qs = kalshi_send("GET", "/communications/quotes",
-                                 params={"rfq_id": rfq, "rfq_user_filter": "self"}).get("quotes", [])
-                for q in qs:
-                    if q.get("status") == "open" and q.get("no_bid_dollars"):
-                        y = 1 - float(q["no_bid_dollars"])
-                        if 0 < y < 1 and (best is None or y < best):
-                            best = y
-                if best and time.time() - start > 5:
-                    break
-            kalshi_send("DELETE", f"/communications/rfqs/{rfq}")
+            rfq_made = kalshi_send("POST", "/communications/rfqs",
+                                   {"market_ticker": ticker, "target_cost_dollars": f"{stake:.2f}",
+                                    "rest_remainder": False, "replace_existing": False})
+            rfq = rfq_made["id"]
+            settled = False
+            try:                                    # (#914) a raised read never leaves our request open
+                if allows_misses(rfq_made):         # (#910) withdrawn, never priced
+                    settled = True
+                    return misses_refusal(ticker, rfq)
+                best, start = None, time.time()
+                while time.time() - start < 20:
+                    time.sleep(1.5)
+                    qs = kalshi_send("GET", "/communications/quotes",
+                                     params={"rfq_id": rfq, "rfq_user_filter": "self"}).get("quotes", [])
+                    if any(allows_misses(q) for q in qs):   # (#910)
+                        settled = True
+                        return misses_refusal(ticker, rfq)
+                    for q in qs:
+                        if q.get("status") == "open" and q.get("no_bid_dollars"):
+                            y = 1 - float(q["no_bid_dollars"])
+                            if 0 < y < 1 and (best is None or y < best):
+                                best = y
+                    if best and time.time() - start > 5:
+                        break
+                settled = True
+            finally:
+                if not settled:                     # the quote read raised: withdrawn here, as get_offer does
+                    withdraw_rfq(ticker, rfq)
+            withdraw_rfq(ticker, rfq)               # retried once, and the combo is marked unsure if it still fails
             if best:
                 out["pays"] = stake / best
                 note_buy_ratio(len(legs), out["pays"] / (stake / math.prod(asks)))
@@ -18214,6 +18520,8 @@ def combo_probe(code):
             cols = []
         game_ev = re.sub(r"(SPREAD|TOTAL)-", "GAME-", m["event_ticker"])
         for c in cols:
+            if collection_unsafe(c):                  # (#910, #914) a collection that allows misses is not offered
+                continue
             inside = {a.get("ticker") for a in c.get("associated_events", [])} or set(c.get("associated_event_tickers") or [])
             if m["event_ticker"] in inside and game_ev in inside:
                 out[kind] = True
@@ -22040,6 +22348,13 @@ def _my_open_rfqs(ticker):
     return [r for r in data.get("rfqs", []) if r.get("market_ticker") == ticker and r.get("id")]
 
 
+def _flag_known(market):
+    """Pin a combo as allowing missed picks, unless its field was only unreadable (a 429 or a missing field): an
+    unknown one is refused now but re-read next time, never pinned until restart."""
+    if market not in UNKNOWN_MISSES:
+        flag_misses(market)
+
+
 def carry_quote(legs, stake=5.0):
     """Ask Kalshi's combo makers for a price on these picks and withdraw the request straight away: never accepted.
     Returns the best YES price per $1 contract, or None. (#350) Never withdraws a request that is not its own: Kalshi
@@ -22051,21 +22366,32 @@ def carry_quote(legs, stake=5.0):
     coll = find_collection(legs)
     made = kalshi_send("POST", f"/multivariate_event_collections/{coll}",
                        {"selected_markets": [{"market_ticker": l["ticker"], "event_ticker": l["event"], "side": "yes"}
-                                             for l in legs], "with_market_payload": False})
+                                             for l in legs], "with_market_payload": True})
     market = made["market_ticker"]
+    if allows_misses(made) or combo_market_refused(market, made):   # (#910) never priced
+        _flag_known(market)
+        return None
     if rfq_unsure(market):
         return None
     if _my_open_rfqs(market) != []:                    # (#350) a request of ours is already open on this combo: it is
         return None                                    # Pete's price (or unreadable): never withdrawn underneath him
-    rfq = kalshi_send("POST", "/communications/rfqs",
-                      {"market_ticker": market, "target_cost_dollars": f"{stake:.2f}",
-                       "rest_remainder": False, "replace_existing": False})["id"]
+    rfq_made = kalshi_send("POST", "/communications/rfqs",
+                           {"market_ticker": market, "target_cost_dollars": f"{stake:.2f}",
+                            "rest_remainder": False, "replace_existing": False})
+    rfq = rfq_made["id"]
     best, start = None, time.time()
     try:
+        if allows_misses(rfq_made):                        # (#910) withdrawn by the finally below
+            _flag_known(market)
+            return None
         while time.time() - start < 15:
             time.sleep(1.5)
-            for q in kalshi_send("GET", "/communications/quotes",
-                                 params={"rfq_id": rfq, "rfq_user_filter": "self"}).get("quotes", []):
+            qs = kalshi_send("GET", "/communications/quotes",
+                             params={"rfq_id": rfq, "rfq_user_filter": "self"}).get("quotes", [])
+            if any(allows_misses(q) for q in qs):          # (#910) refuse the lot; the finally withdraws the request
+                _flag_known(market)
+                return None
+            for q in qs:
                 if q.get("status") == "open" and q.get("no_bid_dollars"):
                     y = 1 - float(q["no_bid_dollars"])
                     if 0 < y < 1 and (best is None or y < best):
@@ -22073,10 +22399,7 @@ def carry_quote(legs, stake=5.0):
             if best and time.time() - start > 5:
                 break
     finally:
-        try:
-            kalshi_send("DELETE", f"/communications/rfqs/{rfq}")
-        except Exception:
-            pass
+        withdraw_rfq(market, rfq)
     return best
 
 
@@ -35980,6 +36303,7 @@ PMS = {"every": 300,          # seconds between passes (per process); the watche
        "timeout": 6,          # seconds for one Polymarket request
        "gap": 10,             # at least this many seconds between two Polymarket reads
        "keep_days": 120, "max_rows": 200_000,
+       "near": 4 * 3600,      # only a game kicking off within this many seconds gets a row (the watcher's PMS_NEAR gate is the same 4 h)
        "ua": "combo-planner-shadow/1.0 (read-only price research)",   # one polite client name, no personal details
        "last": 0.0, "last_req": 0.0, "tbl": None}
 
@@ -36030,8 +36354,8 @@ def pm_shadow_plan(games, snap, now=None):
                 kt = dt.datetime.fromisoformat(str(KICKOFF.get(e)).replace("Z", "+00:00")).timestamp()
             except ValueError:
                 continue
-            if not name or not tot or kt <= now:
-                continue
+            if not name or not tot or kt <= now or kt - now > PMS["near"]:
+                continue                # started, or too far off: a week's slate must not fill the table (keep_days would never apply)
             pp = parts.get(name) or {}
             sharp = pp.get("pinnacle") if pp.get("pinnacle") is not None else pp.get("odds service")
             out.append({"league": ticker_sport(a["ticker"]), "event": e, "ticker": a["ticker"], "team": name, "opp": opp,

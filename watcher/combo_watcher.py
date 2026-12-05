@@ -22,7 +22,7 @@ ENGINE = os.path.join(HOME, "engine.py")
 CONF = os.path.join(HOME, "watcher.json")
 REPO = "https://raw.githubusercontent.com/peetah-138/nfl-combo-planner/main/"
 NTFY = os.environ.get("COMBOWATCH_NTFY", "https://ntfy.sh")
-WATCHER_VERSION = "2026.12.04.163"
+WATCHER_VERSION = "2026.12.04.164"
 
 # Settings the phone may change on the watcher. Keys and anything else are never accepted.
 SYNCED = ("take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "bankroll", "ride", "tp_follow", "tp_auto", "tp_ladder", "refresh_secs", "auto_sell", "auto_cap", "flex_sell", "flex_learn", "flex_backstop", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "learned_guards", "mkt_hold",
@@ -308,6 +308,7 @@ def load_engine():
     sys.argv = [ENGINE]
     spec.loader.exec_module(E)
     E.DEPRECATION_HOOK = deprecation_alert         # Kalshi retiring something: one push a day per notice
+    E.MISSES_HOOK = misses_alert                   # allowed_leg_misses unreadable on several buys in a row (#914)
     share_account_cooldown(E)
     return E
 
@@ -370,6 +371,20 @@ def deprecation_alert(code, conf=None):
     log("Kalshi retirement notice:", code)
     push(conf, f"Kalshi is retiring something the app uses ({code[:32]}). Claude is looking at it.",
          title="Kalshi change", priority="high", tag="kalshi-retired")
+    return True
+
+
+def misses_alert(n, conf=None):
+    """(#914) Several combo buys / price checks in a row were refused because Kalshi's allowed_leg_misses could not be read
+    (the engine sends this at most once an hour). One plain-English push (web push + ntfy); no new network beyond that push.
+    Returns True if sent."""
+    conf = conf or DEP["conf"]
+    log("combo buys refused, allowed_leg_misses unreadable:", n, "in a row")
+    if not conf or not conf.get("topic"):
+        return False
+    push(conf, f"Combo buys are paused: Kalshi's answers about missed picks couldn't be read {n} times in a row, so nothing "
+               "is being bought on those combos. Claude is looking at it.",
+         title="Combo check", priority="high", tag="combo-unreadable")
     return True
 
 
@@ -1232,13 +1247,15 @@ class HubOdds:
                        f"(from {a:.0%}) vs {opp}. Often injury or lineup news.")
         return out
 
-    def get(self, league, key):
+    def get(self, league, key, cached=False):
+        """cached=True (the Polymarket shadow's first look only): a free snapshot already held is used even past its TTL, so
+        that look never refreshes the free lines under the lock; with none held it reads as usual."""
         with self.lock:
             H = self.engine()
             H.set_league(league)
             now = time.time()
             f = self.free.get(league)
-            if not f or now - f[0] > self.FREE_TTL:
+            if not f or (not cached and now - f[0] > self.FREE_TTL):
                 old = f
                 f = (now, H.free_snapshot(H.league_codes()))
                 self.free[league] = f
@@ -5621,13 +5638,28 @@ def accuracy_loop(odds, every=300):
 PMS_NEAR = 4 * 3600      # only a game starting within this many seconds is worth a shadow row
 
 
+PMS_BACKOFF = 30         # seconds to rest after Kalshi or Polymarket answered an error (429 or any HTTP error) before the next league
+
+
+def pm_backoff_secs(err):
+    """How long the shadow loop rests after an error: PMS_BACKOFF for a rate limit or any HTTP / network error from a
+    read, so the next league is not hit at once; 0 for anything else. Never raises."""
+    try:
+        if isinstance(err, requests.exceptions.RequestException):
+            return PMS_BACKOFF
+    except Exception:
+        pass
+    return 0
+
+
 def pm_shadow_pass(odds, H, code, now=None):
     """One league, one pass: [] when nothing to do. The cheap checks come BEFORE the odds lock is taken, so a league
     with no Polymarket tag, a saved-off kill switch, or no game within a few hours costs no lock and no Kalshi fetch.
     The odds lock is only held for the cached snapshot and the in-memory steps (week_games / attach_fair / the plan): the
     Kalshi series are read in between with NO lock held (fetch_series_raw: no recorders, no shared state), so a real
-    approved buy never waits on a Kalshi or Polymarket read from here. (odds.get is the same call every loop makes; it
-    can refresh the cached free lines once per its TTL, as it does for them.)
+    approved buy never waits on a Kalshi or Polymarket read from here. (The first look passes cached=True so it never
+    refreshes the free lines under the lock; the second odds.get is the same call every loop makes and can refresh them
+    once per its TTL, as it does for them, so a refresh under the lock is cut to that one call, not removed.)
     Returns the plan to write (the Polymarket request and the write also happen OFF the lock)."""
     if not hasattr(H, "pm_shadow_plan") or not hasattr(H, "pm_poly_read") or not hasattr(H, "fetch_series_raw"):
         return []                                           # an old engine with a new watcher: nothing to do
@@ -5636,8 +5668,8 @@ def pm_shadow_pass(odds, H, code, now=None):
     if code not in H.POLY_TAGS or code not in H.LEAGUES:
         return []                                           # Polymarket has no market for this league (e.g. AHL)
     now = now or time.time()
-    with odds.lock:                                         # short: the cached snapshot only, no network
-        soon = odds.soonest(odds.get(code, ""))
+    with odds.lock:                                         # short: the held snapshot (cached=True: no free-line refresh here)
+        soon = odds.soonest(odds.get(code, "", cached=True))
     if not soon or soon - now > PMS_NEAR:                   # nothing starts within PMS_NEAR (4 h, wider than accuracy_loop's 25 min)
         return []
     markets = [m for ser in str(H.LEAGUES[code]["series"]).split(",") for m in H.fetch_series_raw(ser)]   # NO lock held, no shared state touched
@@ -5668,6 +5700,7 @@ def pm_shadow_loop(odds, every=300):
                         time.sleep(H.PMS["gap"] + 1)         # the rate limit: one Polymarket read per gap
                 except Exception as err:
                     log(f"polymarket shadow {code} skipped:", type(err).__name__)
+                    time.sleep(pm_backoff_secs(err))         # a 429 / HTTP error: rest before the next league
             if hasattr(H, "pm_shadow_resolve") and H.shared_flag("polymarket_shadow") and time.time() - last_resolve > 1800:
                 last_resolve = time.time()
                 H.pm_shadow_resolve()

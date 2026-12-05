@@ -115,6 +115,28 @@ undone = E.sell_bar_undo("nba", now + 100 * DAY)
 ok("6c damaged sale-bar file: no step, no write, freeze and undo do nothing", open(E.SBAR_FILE).read() == "{broken" and undone is None)
 os.remove(E.SBAR_FILE)
 
+# 6d. (#824b) one retry on the sale-bar read: a read that fails once (caught mid-write) and then works is not damage;
+# two failed reads still fail closed
+E.save_json(E.SBAR_FILE, {"v": {}})
+_real_load, _real_sleep = E.json.load, E.time.sleep
+_calls = {"n": 0, "fail": 1}
+def _flaky(f):
+    _calls["n"] += 1
+    if _calls["n"] <= _calls["fail"]:
+        raise ValueError("read mid-write")
+    return _real_load(f)
+E.json.load, E.time.sleep = _flaky, lambda s: None
+try:
+    first_bad_then_ok = E._sbar_damaged()
+    n_one = _calls["n"]
+    _calls.update(n=0, fail=2)
+    both_bad = E._sbar_damaged()
+finally:
+    E.json.load, E.time.sleep = _real_load, _real_sleep
+ok("6d first read fails, second works: not damaged (read twice)", first_bad_then_ok is False and n_one == 2, first_bad_then_ok, n_one)
+ok("6d both reads fail: damaged (fails closed)", both_bad is True)
+os.remove(E.SBAR_FILE)
+
 # 7. record-only proof: no sale or buy path mentions it; the buy-side autopilot never learns of it
 names = ("sell_bar", "_sbar", "SBAR", "sellbar")
 bad = [f for f in ("exit_policy", "autosell_pass", "single_sell_reason", "knob_live_value", "smart_params", "knob_tune",
