@@ -144,11 +144,13 @@ def run(base, sc):
 
 E.save_json(E.LCS_FILE, {"v": {}})
 E.LCS_BUF["rows"].clear(); E.LCS_BUF["seen"].clear()
+E.MINE["cash"] = {"C1": {"offer": 2.5, "frac": 1.0, "rfq": "x", "contracts": 20, "at": now}}
 ok("no evidence yet: the cut sells exactly as today", run(now, live) == ["C1"])
 E.lcs_flush(now + 1000)
 rows = E.store_rows("select * from loss_cut_state")
 fired = [r for r in rows if r["guard"] == "ok"]
 ok("a shadow row was written for the cut that fired, once (not once per tick)", len(fired) == 1 and fired[0]["would_veto"] == 1 and fired[0]["acted"] == 0)
+ok("...with what cutting would have paid per contract, from the combo's offer already in hand (a fraction, not dollars)", fired[0]["cutval"] is not None and abs(fired[0]["cutval"] - 0.125) < 1e-9)
 ok("...with the league, the model and Kalshi chances, the margin and time left", fired[0]["league"] == "nba" and abs(fired[0]["kq"] - 0.15) < 1e-9
    and fired[0]["mq"] > 0.23 and fired[0]["margin"] == -5 and fired[0]["frac"] == 0.4 and fired[0]["period"] == 3 and fired[0]["wp"] == 0.35)
 held = [r for r in rows if r["guard"] != "ok"]
@@ -211,12 +213,14 @@ n_old = len(E.store_rows("select id from loss_cut_state"))
 res_map = {"C1": "yes", T: "yes"}
 E._market_results = lambda tks, failed=None: {t: res_map[t] for t in tks if t in res_map}
 E.lcs_resolve(now + 200000)
+e2e = E._lcs_rows(now + 200000)
+ok("end to end: a real shadow cut that sold, then settled, is counted (scored on its own logged sale, net of fees)", len(e2e) >= 1)
 ok("outcomes are filled from the market results, never dollars", E.store_rows("select count(*) n from loss_cut_state where out=1")[0]["n"] >= 1)
 # build evidence: 30 games where holding won 80% against a 15% chance
 E.store_x("delete from loss_cut_state")
 for i in range(30):
     E.store_x("insert into loss_cut_state(ts, ticker, kind, side, league, game, guard, p, would_veto, acted, out, cutval) values(?,?,?,?,?,?,?,?,?,?,?,?)",
-              (now - 86400 * 30 + i * 3600, "X%d" % i, "combo", "yes", "nba", "G%d" % i, "ok", 0.15, 1, 0, 1 if i % 5 else 0, 0.15))
+              (now - 86400 * 30 + i * 3600, "X%d" % i, "combo", "yes", "nba", "G%d" % i, "ok", 0.15, 1, 1, 1 if i % 5 else 0, 0.15))
 E.save_json(E.LCS_FILE, {"v": {}})
 E.STORE["db"] = E.STORE["db"]
 lines = E.lcs_tick(now)
@@ -312,12 +316,12 @@ E.save_json(E.LCS_FILE, {"v": {}})
 
 
 # -- scoring helpers
-def seed(n, prefix, out=1, cut=0.15, guard="ok", lg="nba", t0=None, dup=1, ts_gap=3600):
+def seed(n, prefix, out=1, cut=0.15, guard="ok", lg="nba", t0=None, dup=1, ts_gap=3600, acted=1):
     t0 = t0 if t0 is not None else now - 86400 * 30
     for i in range(n):
         E.store_x("insert into loss_cut_state(ts, ticker, kind, side, league, game, guard, p, would_veto, acted, out, cutval) "
                   "values(?,?,?,?,?,?,?,?,?,?,?,?)",
-                  (t0 + i * ts_gap, "%s%d" % (prefix, i), "combo", "yes", lg, "%sG%d" % (prefix, i // dup), guard, 0.15, 1, 0,
+                  (t0 + i * ts_gap, "%s%d" % (prefix, i), "combo", "yes", lg, "%sG%d" % (prefix, i // dup), guard, 0.15, 1, acted,
                    out(i) if callable(out) else out, cut))
 
 
@@ -389,9 +393,26 @@ rs = E._lcs_rows(now)
 ok("a row is scored as what holding paid minus the real offer after fees (here 1 - 0.9)", len(rs) == 4 and all(abs(r["d"] - 0.1) < 1e-9 for r in rs))
 fresh(); seed(4, "M", 0, cut=0.9)
 ok("holding that lost is worse than a 0.9 offer (0 - 0.9)", all(abs(r["d"] + 0.9) < 1e-9 for r in E._lcs_rows(now)))
-fresh(); seed(4, "N", 1, cut=0.15)
-E.store_x("insert into sell_log(ts, ticker, result) values(?,?,?)", (now - 86400 * 29 + 5, "N0", "sold"))
-ok("a bet that was sold after the veto was not the held path: not counted", sorted(r["k"] for r in E._lcs_rows(now)) == sorted(now - 86400 * 30 + i * 3600 for i in (1, 2, 3)))
+def sale(tk, ts, offer, pays=10):
+    E.store_x("insert into sell_log(ts, ticker, result, why, kind, offer, cost, pays, frac, chance) values(?,?,?,?,?,?,?,?,?,?)",
+              (ts, tk, "sold", "cut loss", "win", offer, 5.0, pays, 1.0, 0.1))
+    return E._lcs_sale_per({"ts": ts, "ticker": tk, "kind": "win", "offer": offer, "cost": 5.0, "pays": pays, "frac": 1.0, "chance": 0.1})
+
+
+# the cut really happened (acted=0): scored on the logged sale after fees against how holding ended
+fresh(); seed(1, "P", 1, cut=0.9, acted=0)
+sp = sale("P0", now - 86400 * 30 + 60, 1.0)
+rs = E._lcs_rows(now)
+ok("a cut that really happened: held path (1) minus its own sale after fees, NOT the cached offer", len(rs) == 1 and sp is not None and abs(rs[0]["d"] - (1 - sp)) < 1e-9)
+fresh(); seed(1, "Q", 1, cut=0.9, acted=0)
+ok("a cut with no logged sale (and so no cut path) is not counted", E._lcs_rows(now) == [])
+# the veto really held it (acted=1) and it was sold anyway: the realized held path is that later sale
+fresh(); seed(1, "R", 1, cut=0.5, acted=1)
+sp = sale("R0", now - 86400 * 30 + 600, 0.2)
+rs = E._lcs_rows(now)
+ok("a held bet that was cut later at a worse price is scored on that later sale (not dropped, not the settled result)", len(rs) == 1 and abs(rs[0]["d"] - (sp - 0.5)) < 1e-9 and rs[0]["d"] < 0)
+fresh(); seed(1, "R2", 1, cut=None, acted=1)
+ok("a held bet with no logged offer at the time is not counted", E._lcs_rows(now) == [])
 fresh(); seed(2, "O", -1, cut=0.15)
 E.store_x("update loss_cut_state set out=-1")
 ok("void and unsettled ends are not counted", E._lcs_rows(now) == [])

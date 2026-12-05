@@ -34859,7 +34859,7 @@ def _lcs_offer_frac(t, kind, offer, now):
         else:
             c = (MINE.get("cash") or {}).get(t) or {}
             n = float(c.get("contracts") or 0)
-            v = float(c["offer"]) / n if n > 0 and now - float(c.get("at") or 0) < 900 else None
+            v = float(c["offer"]) / n if n > 0 and now - float(c.get("at") or 0) < max(900, int(CFG.get("cash_every", 2) * 60) + 60) else None
         return round(v, 4) if v is not None and math.isfinite(v) and 0 < v < 1 else None
     except Exception:
         return None
@@ -34987,27 +34987,48 @@ def lcs_resolve(now=None):
         return 0
 
 
+def _lcs_sale_per(r):
+    """What a logged sale got per contract of payout, after fees (the same footing as the sale bar), or None."""
+    try:
+        se = knob_sale_expect(r)
+        n = float(r.get("pays") or 0) * float(r.get("frac") or 1.0)
+        v = (float(se[0]) if se else float(r.get("offer") or 0)) / n if n > 0 else None
+        return v if v is not None and math.isfinite(v) and 0 <= v <= 1.5 else None
+    except Exception:
+        return None
+
+
 def _lcs_rows(now):
     """Cut candidates the guards passed, that the model said to hold, and that ended, scored on what really happened:
-    {k: when, lg, d: what holding paid minus what cutting would have paid, per contract of payout (1 or 0 at the end, against
-    the real offer after fees logged at the time), s: 1}. One per game (the first). A row with no logged offer, a void or
-    unsettled end, or a later actual sale of that bet is NOT counted (conservative). Unreadable data raises: no step."""
+    {k: when, lg, d: the held path minus the cut path, per contract of payout, s: 1}. One per game (the first).
+      - the cut really happened (acted=0): the cut path is the bet's logged sale after fees; the held path is how it ended (1 or 0)
+      - the veto really held it (acted=1): the held path is how it ended, or the later logged sale after fees if it was sold
+        anyway; the cut path is the real offer after fees logged at the time (`cutval`)
+    A row with no usable cut path (no sale and no logged offer), or that ended void or unsettled, is NOT counted (conservative).
+    Unreadable data raises: no step."""
     if not _lcs_table():
         raise RuntimeError("loss cut table unavailable")
+    since = now - LCS["days"] * 86400
+    rows = store_rows("select ts, ticker, league, game, acted, cutval, out from loss_cut_state where guard='ok' and would_veto=1 "
+                      "and out in (0,1) and ts > ? order by ts", (since,))
+    sales = {}
+    for r in store_rows("select ts, ticker, kind, offer, cost, pays, frac, chance, live, ask, disc from sell_log "
+                        "where result='sold' and ts > ? order by ts", (since,)):
+        sales.setdefault(r["ticker"], []).append(r)
     out, seen = [], set()
-    rows = store_rows("select ts, ticker, league, game, cutval, out from loss_cut_state where guard='ok' and would_veto=1 "
-                      "and out in (0,1) and cutval is not null and ts > ? order by ts", (now - LCS["days"] * 86400,))
-    sold = {}
-    for r in store_rows("select ticker, max(ts) at from sell_log where result='sold' and ts > ? group by ticker",
-                        (now - LCS["days"] * 86400,)):
-        sold[r["ticker"]] = float(r["at"])
     for r in rows:
         if (r["league"], r["game"]) in seen:
             continue
         seen.add((r["league"], r["game"]))
-        if sold.get(r["ticker"], 0.0) >= r["ts"]:       # sold after the veto: that path isn't the held one, so not counted
+        later = next((x for x in sales.get(r["ticker"], []) if float(x["ts"]) >= r["ts"]), None)
+        sale = _lcs_sale_per(later) if later else None
+        if r["acted"]:                                  # held back: judged against the offer it had, on the path it really took
+            cut, held = r["cutval"], (sale if later else float(r["out"]))
+        else:                                           # cut anyway: judged on the real sale, against holding to the end
+            cut, held = sale, float(r["out"])
+        if cut is None or held is None or (later and sale is None):
             continue
-        d = float(r["out"]) - float(r["cutval"])
+        d = float(held) - float(cut)
         if math.isfinite(d):
             out.append({"k": r["ts"], "lg": r["league"], "d": d, "s": 1.0})
     return out

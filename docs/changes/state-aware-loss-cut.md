@@ -16,17 +16,18 @@ order, a quote accept or a dollar path, and leaves the 97% retry rules and the c
 - **Phase 1 shadow log** (`loss_cut_state` table, record-only). One row per cut candidate (fired or guard-held): league, Kalshi q,
   model q, ESPN wp, comeback rate, margin, minutes and fraction left, period, possession, guard result, would_veto, whether it
   acted, ticker, and `cutval` (what cutting would have paid per contract of payout after fees, from the offer in hand at the time:
-  a single's bid less its fee, a combo's cached offer if under 15 minutes old; a fraction, not a dollar amount; empty when there was
+  a single's bid less its fee, a combo's cached offer if no older than the offer refresh (at least 15 minutes); a fraction, not a dollar amount; empty when there was
   no usable offer). Rows are buffered in memory (`_lcs_note`, capped) so the sell path never touches the database,
   written by `lcs_flush` from `sale_outcomes`, once per bet and reason per 6 hours. Outcomes are backfilled by `lcs_resolve` from
   the same market results the sale log uses; pruned by age and a row cap.
 - **Kill switch:** `shared_flag("loss_cut_state")` (default on). Off: no veto, no rows.
 - **Acts per league only after evidence** (`lcs_acts`, `lcs_tick`, state file `combo_losscut_state.json`). Until a league earns it the
   veto only logs would_veto. A league is switched on when at least `LCS["min_n"]` (20) finished would-veto games exist, the realized
-  replay (`_lcs_rows`: what holding actually paid, 1 or 0 at the end, minus `cutval`, the real offer after fees logged at the time,
-  both per contract of payout) clears `knob_evidence`. A row is NOT counted (conservative) when it has no `cutval`, ended void or
-  unsettled, or the bet was sold after the veto (that is not the held path); the gate's older-70% / newest-30% split is unchanged.
-  The put-back uses the same rows and scoring, its seeded bootstrap low
+  replay (`_lcs_rows`, per contract of payout, after fees) clears `knob_evidence`. A cut that really happened (veto off or not yet
+  earned) is scored as how holding ended (1 or 0) minus its own logged sale after fees. A cut the veto really held is scored as how
+  it ended, or its later logged sale after fees if it was sold anyway, minus `cutval` (the real offer after fees logged at the
+  time). A row with no usable cut path (no sale and no logged offer), or that ended void or unsettled, is NOT counted
+  (conservative). The gate's older-70% / newest-30% split is unchanged. The put-back uses the same rows and scoring, its seeded bootstrap low
   end is above 0, no freeze or undo hold applies, one step per week, and the shared brake is not cautious (the brake is also read live every time the veto is about to act, so a mid-day brake stops it at once). It is put back off when
   the held cuts since the step net below zero (`KNOB_HOLD_MIN` of them). The brake makes it cautious (never switches the log off).
   The Pi (`ROLE_BACKUP`) never acts. A damaged state file means no veto.
@@ -58,5 +59,7 @@ gate, flipping `m >= q + edge`, flipping the comeback comparison, treating missi
 Review round 2: the ten mutations (drop the one-row-per-game rule, drop the bootstrap low end above 0, drop the one-step-a-week
 limit, tick ignoring the cautious brake, count guard-held rows, put-back without `KNOB_HOLD_MIN`, drop the minimum sample of 20,
 drop the Pi guard in `lcs_tick`, count void/unsettled as wins in `lcs_resolve`, an exception raised inside the singles hook) plus
-the new ones (a not-in-play trouble leg, the recovery rate overriding a low model, the stale brake, rows without an offer, a sale
-after the veto) are each caught by `t_loss_cut_state.py`. Removing the `lcs_review`-callers check in `t_learnedguards.py` fails too.
+the new ones (a not-in-play trouble leg, the recovery rate overriding a low model, the stale brake, rows without an offer, a held bet sold anyway and a cut scored on the cached offer instead of its sale) are each caught by `t_loss_cut_state.py`. Adding a third `lcs_review` caller makes the `t_learnedguards.py` check fail.
+
+`cutval` is a price fraction per contract of payout (for example 0.30), never a dollar amount. A fresh install with no full-auto file
+counts as a calm brake (the veto may act once a league earns it); a damaged or unreadable full-auto file counts as cautious.
