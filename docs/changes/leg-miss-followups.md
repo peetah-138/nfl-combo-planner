@@ -1,4 +1,4 @@
-#### Missed-pick guard follow-ups: collection names, held-combo recovery, louder failures (#914; stricter only)
+#### Missed-pick guard follow-ups: collection names, held-combo recovery, louder failures (#917; stricter only)
 
 Section: Fair prices and data / The daily panel (money paths). Nothing here adds a buy, an order or a quote accept; it only refuses
 more, recovers a refusal that was a read failure, and says so more clearly. No new network calls beyond the existing market read.

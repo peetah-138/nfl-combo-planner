@@ -105,7 +105,7 @@ E.UNKNOWN_MISSES.add("KXMVE-OK")
 E.ACCT_CACHE = {"at": 0, "value": None}
 page4, _ = E.mine_page(live=True)
 ok("mine_page: an unreadable-field combo says it couldn't read, not that Kalshi lets it miss",
-   "Needs review" in page4 and "couldn&#x27;t read whether" in page4.replace("'", "&#x27;") or "couldn't read whether" in page4)
+   "Needs review" in page4 and ("couldn&#x27;t read whether" in page4.replace("'", "&#x27;") or "couldn't read whether" in page4))
 ok("... and has no hold entry (no take-profit / loss-cut)", "KXMVE-OK" not in E.MINE.get("hold", {}))
 E.UNKNOWN_MISSES.discard("KXMVE-OK")                 # what combo_legs / combo_market_refused do after a good read
 E.ACCT_CACHE = {"at": 0, "value": None}

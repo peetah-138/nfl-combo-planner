@@ -2218,6 +2218,8 @@ _MISSES_LOGGED = set()
 UNKNOWN_READ = {}                              # (#914) combo ticker -> (monotonic time, legs or None) of its last unknown read
 UNKNOWN_RECHECK = 60.0                         # seconds between re-reads of a combo whose field was unreadable
 UNKNOWN_STREAK = {"n": 0, "told": None}        # (#914) unreadable-field refusals in a row, and when the banner last went out
+UNKNOWN_RETRY_429 = 10.0                       # a 429 on the market read is transient: a held combo is re-read after this, not UNKNOWN_RECHECK
+WITHDRAW_RETRY_WAIT = 1.5                      # seconds before withdraw_rfq's one retry
 UNKNOWN_STREAK_N = 5
 UNKNOWN_BANNER_GAP = 3600.0                    # at most one banner an hour
 MISSES_HOOK = None                             # the watcher sets this: one push when the field stays unreadable
@@ -2294,9 +2296,30 @@ def collection_names_misses(c):
         return True
 
 
+_ALL_MUST_HIT = re.compile(r"only\s+resolve\s+to\s+yes\s+if\s+every\s+associated\s+market\s+resolves\s+to\s+yes", re.I)
+
+
+def collection_describes_misses(c):
+    """(#917 follow-up) The collection's functional_description is Kalshi's own rule text: normal collections say they "only
+    resolve to YES if every associated market resolves to YES", the miss ones say "specifies how many selected legs may miss".
+    True when it is present, lacks the all-must-hit wording and mentions legs missing (or is not text). An absent
+    description says nothing (False). Never raises."""
+    try:
+        d = c.get("functional_description") if isinstance(c, dict) else None
+        if d is None:
+            return False
+        if not isinstance(d, str):
+            return True
+        return not _ALL_MUST_HIT.search(d) and bool(_MISS_WORDS.search(d))
+    except Exception:
+        return True
+
+
 def collection_unsafe(c):
-    """(#914) A collection we must never use: it allows misses by its field, or by its name (see above)."""
-    return allows_misses(c) or collection_names_misses(c)
+    """(#914) A collection this app will not use: it allows misses by its field, by its name, or by its own rule text
+    (see above). It is a best-effort screen on top of the field, not proof: a collection with no signal at all and no
+    field is still read as 0 until Kalshi's Dec 10 rollout."""
+    return allows_misses(c) or collection_names_misses(c) or collection_describes_misses(c)
 
 
 def market_misses(m):
@@ -2367,15 +2390,18 @@ def combo_market_refused(market, made=None):
         return True
     pay = made.get("market") if isinstance(made, dict) and isinstance(made.get("market"), dict) else None
     n = market_misses(pay)
+    throttled = False
     if n is None:
         try:
             r = requests.get(f"{KALSHI}/markets/{market}", timeout=15)
+            throttled = (not r.ok) and getattr(r, "status_code", None) == 429
             n = market_misses(r.json().get("market") if r.ok else None)
         except (requests.RequestException, ValueError, AttributeError):
             n = None
     if n is None:
         flag_unknown(market)
-        unknown_refused()
+        if not throttled:                       # a 429 is transient: refused, but not a sign the field is unreadable
+            unknown_refused()
         return True
     UNKNOWN_MISSES.discard(market)
     unknown_cleared()
@@ -2402,7 +2428,9 @@ def withdraw_rfq(market, rfq):
     """Delete our own RFQ: a failure is logged and tried once more, and if it still fails the combo is marked unsure
     (no new request or quote on it until the block ends or Pete clears it). True = withdrawn."""
     err = None
-    for _ in range(2):
+    for i in range(2):
+        if i:
+            time.sleep(WITHDRAW_RETRY_WAIT)     # a 429 on the first try needs a breath, or the retry fails too and blocks the combo
         try:
             kalshi_send("DELETE", f"/communications/rfqs/{rfq}")
             return True
@@ -2441,15 +2469,18 @@ def combo_legs(ticker, cache):
         seen, now = UNKNOWN_READ.get(ticker), time.monotonic()
         if acct_cooldown_left() > 0 or (seen and now - seen[0] < UNKNOWN_RECHECK):
             return cache.get(ticker) or (seen[1] if seen else None)
+    throttled = False
     try:
         r = requests.get(f"{KALSHI}/markets/{ticker}", timeout=15)
+        throttled = (not r.ok) and getattr(r, "status_code", None) == 429
         m = r.json().get("market", {}) if r.ok else {}
     except (requests.RequestException, ValueError):
         m = {}
     legs = m.get("mve_selected_legs")
     if legs is None:
-        if unknown:
-            UNKNOWN_READ[ticker] = (time.monotonic(), cache.get(ticker))
+        if unknown:                             # a 429 is transient: stamp it so the next re-read comes after UNKNOWN_RETRY_429
+            UNKNOWN_READ[ticker] = (time.monotonic() - (max(0.0, UNKNOWN_RECHECK - UNKNOWN_RETRY_429) if throttled else 0.0),
+                                    cache.get(ticker))
             return cache.get(ticker)            # still flagged: refused until a read works
         return None                             # couldn't tell; try again next time
     got = [{"ticker": l.get("market_ticker"), "event": l.get("event_ticker"),
@@ -16087,7 +16118,10 @@ def check_combo(ticker, stake=None):
                         return misses_refusal(ticker, rfq)
                     for q in qs:
                         if q.get("status") == "open" and q.get("no_bid_dollars"):
-                            y = 1 - float(q["no_bid_dollars"])
+                            try:
+                                y = 1 - float(q["no_bid_dollars"])
+                            except (ValueError, TypeError):     # fail closed: nothing priced, our request is withdrawn below
+                                return {"error": "Kalshi's quote couldn't be read, so nothing was priced or bought."}
                             if 0 < y < 1 and (best is None or y < best):
                                 best = y
                     if best and time.time() - start > 5:

@@ -383,7 +383,7 @@ def misses_alert(n, conf=None):
     if not conf or not conf.get("topic"):
         return False
     push(conf, f"Combo buys are paused: Kalshi's answers about missed picks couldn't be read {n} times in a row, so nothing "
-               "is being bought on those combos. Claude is looking at it.",
+               "is being bought on those combos. Check the combo in the Kalshi app; the app refused to buy it.",
          title="Combo check", priority="high", tag="combo-unreadable")
     return True
 
