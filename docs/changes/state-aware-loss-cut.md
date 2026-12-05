@@ -15,18 +15,18 @@ order, a quote accept or a dollar path, and leaves the 97% retry rules and the c
   `auto_sell_now` (combos, so the clock retry reads the same `cut_ready`) and in `smart_sell_singles`.
 - **Phase 1 shadow log** (`loss_cut_state` table, record-only). One row per cut candidate (fired or guard-held): league, Kalshi q,
   model q, ESPN wp, comeback rate, margin, minutes and fraction left, period, possession, guard result, would_veto, whether it
-  acted, ticker, and `cutval` (what cutting would have paid per contract of payout after fees, from the offer in hand at the time:
-  a single's bid less its fee, a combo's cached offer if no older than the offer refresh (at least 15 minutes); a fraction, not a dollar amount; empty when there was
+  acted, ticker, and `cutval` (what cutting would have paid per contract of payout, from the offer in hand at the time:
+  a single's bid less its fee (net of fees), a combo's cached offer as quoted (gross of fees, the same basis as a combo's logged sale) if no older than the offer refresh (at least 15 minutes); a fraction, not a dollar amount; empty when there was
   no usable offer). Rows are buffered in memory (`_lcs_note`, capped) so the sell path never touches the database,
   written by `lcs_flush` from `sale_outcomes`, once per bet and reason per 6 hours. Outcomes are backfilled by `lcs_resolve` from
   the same market results the sale log uses; pruned by age and a row cap.
 - **Kill switch:** `shared_flag("loss_cut_state")` (default on). Off: no veto, no rows.
 - **Acts per league only after evidence** (`lcs_acts`, `lcs_tick`, state file `combo_losscut_state.json`). Until a league earns it the
   veto only logs would_veto. A league is switched on when at least `LCS["min_n"]` (20) finished would-veto games exist, the realized
-  replay (`_lcs_rows`, per contract of payout, after fees) clears `knob_evidence`. A cut that really happened (veto off or not yet
-  earned) is scored as how holding ended (1 or 0) minus its own logged sale after fees. A cut the veto really held is scored as how
-  it ended, or its later logged sale after fees if it was sold anyway, minus `cutval` (the real offer after fees logged at the
-  time). A row with no usable cut path (no sale and no logged offer), or that ended void or unsettled, is NOT counted
+  replay (`_lcs_rows`, per contract of payout) clears `knob_evidence`. A cut that really happened (veto off or not yet
+  earned) is scored as how holding ended (1 or 0) minus its own logged sale. A cut the veto really held is scored as how
+  it ended, or its later logged sale if it was sold anyway, minus `cutval` (the real offer logged at the
+  time). Fee basis: singles are net of fees on both sides; combos are gross of fees on both sides (cut value and logged sale alike), so each comparison is like for like. A row with no usable cut path (no sale and no logged offer), or that ended void or unsettled, is NOT counted
   (conservative). The gate's older-70% / newest-30% split is unchanged. The put-back uses the same rows and scoring, its seeded bootstrap low
   end is above 0, no freeze or undo hold applies, one step per week, and the shared brake is not cautious (the brake is also read live every time the veto is about to act, so a mid-day brake stops it at once). It is put back off when
   the held cuts since the step net below zero (`KNOB_HOLD_MIN` of them). The brake makes it cautious (never switches the log off).

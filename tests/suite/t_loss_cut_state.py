@@ -296,6 +296,9 @@ ok("a trouble leg whose game is not in play (final or not started) + a live real
 E.fresh_live_score = lambda tk, side, now_, loose=False: (live, "")
 lg2, why2 = E.lcs_collect([("yes", TA), ("yes", TB)], {TA: 0.6, TB: 0.6}, {TA: 0.02, TB: 0.15}, now)
 ok("(control) both trouble legs live: judged as usual", lg2 is not None and len(lg2) == 2)
+E.fresh_live_score = lambda tk, side, now_, loose=False: (live, "")
+lg2, why2 = E.lcs_collect([("yes", TA), ("yes", TB)], {TA: 0.6, TB: 0.6}, {TB: 0.15}, now)
+ok("a trouble leg with no current price (dead or finished-lost) + a live realistic leg: no veto", lg2 is None and "no price" in why2)
 E.fresh_live_score = _fls
 # -- fix 2: the recovery rate never overrides a model below Kalshi; the line is the model's chance
 ok("recovery rate high but model below Kalshi: no veto", J([{"q": 0.15, "model": 0.05, "cb": 0.55}])[0] is False)
@@ -422,6 +425,34 @@ E.MINE["cash"] = {"C9": {"offer": 3.0, "contracts": 10, "at": now}}
 ok("a combo's cut value comes from its fresh cached offer, per contract", abs(E._lcs_offer_frac("C9", "combo", None, now) - 0.3) < 1e-9)
 ok("a stale or missing combo offer gives no cut value", E._lcs_offer_frac("C9", "combo", None, now + 3600) is None and E._lcs_offer_frac("zz", "combo", None, now) is None)
 ok("a single's cut value is its bid less the fee", abs(E._lcs_offer_frac("S", "single", 0.11, now) - round(0.11 - E.single_fee(0.11), 4)) < 1e-9)
+
+# -- surviving mutants: each rule below fails a test when removed
+# (a) a row the veto would NOT have vetoed is never scored
+fresh(); seed(3, "WV", 1, cut=0.9); E.store_x("update loss_cut_state set would_veto=0")
+ok("rows that were not would_veto are not scored", E._lcs_rows(now) == [])
+# (b) a sale logged BEFORE the row is not that row's cut
+fresh(); seed(1, "SB", 1, cut=0.9, acted=0)
+sale("SB0", now - 86400 * 30 - 600, 1.0)
+ok("a sale logged before the row is not its cut path (not counted)", E._lcs_rows(now) == [])
+fresh(); seed(1, "SC", 1, cut=0.5, acted=1)
+sale("SC0", now - 86400 * 30 - 600, 0.2)
+rs = E._lcs_rows(now)
+ok("a held bet's earlier sale is ignored: scored on how it ended against the logged offer", len(rs) == 1 and abs(rs[0]["d"] - 0.5) < 1e-9)
+# (c) a single's sale is scored after its fee, not at the gross offer
+fresh(); seed(1, "SG", 1, cut=0.9, acted=0)
+sale("SG0", now - 86400 * 30 + 60, 2.0, pays=10)
+net = (2.0 - E.single_fee(0.2) * 10) / 10
+rs = E._lcs_rows(now)
+ok("a single's logged sale is scored net of its fee (not the gross 0.2)", len(rs) == 1 and E.single_fee(0.2) > 0 and abs(rs[0]["d"] - (1 - net)) < 1e-9 and abs(rs[0]["d"] - 0.8) > 1e-6)
+ok("a sale is capped at the cut value's ceiling", E._lcs_sale_per({"ts": 1, "ticker": "X", "kind": "win", "offer": 50.0, "pays": 10, "frac": 1.0, "chance": 0.1}) in (None, 1.0))
+# (d) a table made before the offer column existed gets it added
+E.store_x("drop table loss_cut_state")
+E.store_x("create table loss_cut_state(id integer primary key autoincrement, ts real, ticker text, kind text, side text, league text, "
+          "game text, leg text, leg_side text, guard text, kq real, mq real, wp real, cb real, margin real, mins real, frac real, "
+          "period integer, poss text, p real, would_veto integer, acted integer, why text, out integer, leg_out integer)")
+E.LCS_BUF["ddl"] = None
+ok("(d) an older table is migrated", E._lcs_table() is True and any(c.get("name") == "cutval" for c in E.store_rows("pragma table_info(loss_cut_state)")))
+fresh()
 
 # -- lcs_resolve: void / unsettled are never wins
 fresh()

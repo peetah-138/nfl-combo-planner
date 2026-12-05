@@ -34821,7 +34821,9 @@ def lcs_collect(need, pre_of, ch_of, now=None):
     legs = []
     for side, tk in need:
         ch = (ch_of or {}).get(tk)
-        if ch is None or ch >= SL_UNDER:
+        if ch is None:
+            return None, "no price for a leg"            # a leg with no current price (dead, finished, no book) can't be judged: no veto
+        if ch >= SL_UNDER:
             continue
         sc, why = fresh_live_score(tk, side, now, loose=True)
         if not sc:
@@ -34993,7 +34995,7 @@ def _lcs_sale_per(r):
         se = knob_sale_expect(r)
         n = float(r.get("pays") or 0) * float(r.get("frac") or 1.0)
         v = (float(se[0]) if se else float(r.get("offer") or 0)) / n if n > 0 else None
-        return v if v is not None and math.isfinite(v) and 0 <= v <= 1.5 else None
+        return min(v, 1.0) if v is not None and math.isfinite(v) and v >= 0 else None   # same ceiling as the cut value
     except Exception:
         return None
 
