@@ -292,12 +292,22 @@ ok("kill switch off: the plan says so and still has a status row (the health che
 setcfg(2)
 
 # 13. the brake: never loosening while cautious, tightening still allowed
-reset(world=-1.0); learned(1.1, stepped=NOW - 30 * DAY)
+def only_ride():
+    """Freeze every other setting so the two-a-week cap cannot be what holds Let it ride back (a vacuous pass)."""
+    for r in E.AP_REG:
+        if r != "ride":
+            E.ap_freeze(r, True)
+reset(world=-1.0); learned(1.1, stepped=NOW - 30 * DAY); only_ride()
+tick()
+ok("control, no brake: the same evidence loosens one notch (so the brake test below is not vacuous)", mult() == 1.05)
+reset(world=-1.0); learned(1.1, stepped=NOW - 30 * DAY); only_ride()
 E._fa_update(lambda s: s.update(brake={"kind": "streak", "why": "test"}))
-ok("brake cautious: a loosening (bolder) is blocked", (tick() or True) and mult() == 1.1)
-reset(world=1.0)
+tick()
+ok("brake cautious: a loosening (bolder) is blocked", mult() == 1.1)
+reset(world=1.0); only_ride()
 E._fa_update(lambda s: s.update(brake={"kind": "streak", "why": "test"}))
-ok("brake cautious: a tightening (more cautious) may still pass", (tick() or True) and mult() == 1.05)
+tick()
+ok("brake cautious: a tightening (more cautious) may still pass", mult() == 1.05)
 
 # 14. freeze and undo
 reset(world=1.0); E.ap_freeze(KEY, True)
