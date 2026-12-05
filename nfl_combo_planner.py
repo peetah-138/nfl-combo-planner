@@ -68,6 +68,7 @@ CFG = {
     "live_bar_learn": True,           # (#287) learn (paper only) the in-play single green bar per league from live_fairs
     "combo_sell_fee": True,   # combo cost floor nets Kalshi's selling fee (#382/#383). ASSUMES the combo sell fee = the single taker fee: UNCONFIRMED. False = judge the gross offer (old way)
     "loss_cut_default": True,   # the cautious starting loss cut (12.5% win chance, combos) for a league with no record of its own; off = the old "never until a league's own record turns it on". Every loss guard still applies
+    "ride_auto": True,   # kill switch: full auto may nudge the Let it ride setting league by league (never past one notch of your slider; off = exactly your slider)
     "smart_sell": True,   # auto cash-out: weighs the offer against the risk of holding, by sport (on top of take profit)
     "exit_cap_shadow": False,   # #375 paper test: log what a capped profit floor WOULD do on favorites; sells nothing, default OFF
     "panel_budget": 40,   # the daily panel: most to spend on one day's panel
@@ -282,7 +283,7 @@ PRIMARY_SPORTS = ("nfl", "nba", "nhl", "ncaaf")        # on the sport picker; th
 def sport_rule(ticker, key, default):
     """A betting rule for the sport this pick is in (e.g. soccer's draw-aware thresholds)."""
     return (LEAGUES.get(ticker_sport(ticker)) or LG()).get(key, default)
-SHARED_KEYS = ("kalshi_key_id", "odds_key", "bankroll", "auto_cash", "cash_every", "ride", "tp_follow", "tp_auto", "tp_ladder", "watcher_code", "auto_sell", "auto_cap", "flex_sell", "flex_learn", "flex_backstop", "auto_hedge", "hedge_cap", "prefer_hedge", "size_auto", "notify_value", "notify_price", "notify_cash", "notify_news", "killer_mode", "maker_mode", "hub_ui", "refresh_secs", "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "panel_live", "line_model", "tp_v2", "panel_rank_dollars", "idea_bar_strict", "smart_buy_gate", "ideas_shown", "knobs_live", "learned_guards", "mkt_hold", "stop_loss_mode", "overlap_guard", "overlap_n", "overlap_pct", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default")
+SHARED_KEYS = ("kalshi_key_id", "odds_key", "bankroll", "auto_cash", "cash_every", "ride", "tp_follow", "tp_auto", "tp_ladder", "watcher_code", "auto_sell", "auto_cap", "flex_sell", "flex_learn", "flex_backstop", "auto_hedge", "hedge_cap", "prefer_hedge", "size_auto", "notify_value", "notify_price", "notify_cash", "notify_news", "killer_mode", "maker_mode", "hub_ui", "refresh_secs", "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "panel_live", "line_model", "tp_v2", "panel_rank_dollars", "idea_bar_strict", "smart_buy_gate", "ideas_shown", "knobs_live", "learned_guards", "mkt_hold", "stop_loss_mode", "overlap_guard", "overlap_n", "overlap_pct", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "ride_auto")
 
 
 def next_league():
@@ -6655,7 +6656,7 @@ def take_profit_reason(t, h, cut_ok=False):
     prm = {"tp": float(CFG.get("take_profit") or 0) / 100, "trail": CFG.get("lock_trail", True), "cut_ok": cut_ok,
            **knob_exit_prm(tks)}                      # self-tuning's numbers (#228 PR3): {} while it is off
     pr = smart_params(tks)
-    rl = ride_lam()
+    rl = ride_lam(tks)
     if CFG.get("smart_sell", True) and rl is not None:  # nimble: lock in when that beats the risk of holding
         lam, why_note = swing_lambda(h)
         lam *= pr["lam"] * rl
@@ -6766,7 +6767,7 @@ def _smart_trigger(t, h):
     stop_chip = f"won't sell now ({other[0][0]})" if other else ""
     tks = [tk for (_, tk), _ in h.get("need") or []]
     knob = knob_exit_prm(tks)
-    rl = ride_lam()
+    rl = ride_lam(tks)
     tp = float(CFG.get("take_profit") or 0) / 100
     lock_on = bool(CFG.get("lock_trail", True))
     if CFG.get("lock_trail", True):
@@ -7660,7 +7661,7 @@ def single_sell_reason(x, bid, ask, track=True, cut_ok=False, more=None, cap=Non
     prm = {"tp": float(CFG.get("take_profit") or 0) / 100, "trail": CFG.get("lock_trail", True), "cut_ok": cut_ok,
            **knob_exit_prm([t])}                      # self-tuning's numbers (#228 PR3): {} while it is off
     pr = smart_params([t], single=True)
-    rl = ride_lam()
+    rl = ride_lam([t], single=True)
     if CFG.get("smart_sell", True) and rl is not None:
         leg = _score_leg(t, x.get("kind") or "win", x.get("side") or "yes", x.get("sport") or "")
         lam, _ = swing_lambda({"need": [((leg["side"], leg["ticker"]), "")], "legs_left": [(q, x.get("state") == "live", 0)]})
@@ -11504,7 +11505,7 @@ def autosell_pass():
 # ---- the Raspberry Pi watcher (see watcher/combo_watcher.py) ----
 NTFY = "https://ntfy.sh"
 WATCHER_SYNCED = ("bankroll", "ride", "tp_follow", "tp_auto", "tp_ladder", "refresh_secs", "auto_sell", "auto_cap",
-                  "flex_sell", "flex_learn", "flex_backstop", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "learned_guards", "mkt_hold",
+                  "flex_sell", "flex_learn", "flex_backstop", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "ride_auto", "learned_guards", "mkt_hold",
                   "auto_hedge", "hedge_cap", "prefer_hedge", "notify_value", "notify_price", "notify_cash", "notify_news",
                   "killer_mode", "maker_mode", "accept_pct", "size_min", "size_max", "budget", "include_live", "live_min",
                   "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "panel_live", "line_model",
@@ -26390,6 +26391,7 @@ FAL = {"week": 7 * 86400, "look": 6 * 3600, "judge_max": 14 * 86400, "days": 60,
        "share": {"lo": 0.05, "hi": 1.0, "step": 0.05},       # (#145 step 6) the most of a day's cap one league / bet type may use
        "stake": {"lo": 0.5, "hi": 1.5, "step": 0.05},        # (#145 step 7) bet size as a multiple of today's size; a step is 5% of the CURRENT size
        "capuse": {"lo": 0.5, "hi": 1.0, "step": 0.05},       # (#145 step 7) the share of Pete's daily cap full auto may use
+       "ride": {"lo": 0.75, "hi": 1.4, "step": 0.05},        # (ride_auto) the Let it ride multiplier, per league, on top of Pete's slider (a bigger one sells sooner)
        "timing": {"lo": 0, "hi": 1, "step": 1}}              # (#145 step 8) one buy-timing bucket: 0 = buy as usual, 1 = skip full auto's buys in it
 # Edge-decay tighten (SKIP ONLY, ON by default; kill switch: an explicit False in the full-auto file's `edge_decay`). A bar whose recent bets
 # are clearly worse than its older ones tightens ONE step, on lighter evidence than a loosening needs. Never loosens, never adds a buy.
@@ -26404,7 +26406,7 @@ AP_DAILY = ("bar", "sbev", "skipfilter", "sbwin", "timing")
 # (#145 step 8) Buy timing, SKIP ONLY and ON by Pete's opt-in. False = a true no-op (nothing registered, saved timing values ignored).
 # On, it does nothing until the shared evidence rule passes for a bucket (42 days of timing data, 40 bets, older 70% / newer 30%, bootstrap).
 TIMING_LIVE = True
-FAL_START = {"bar": 0.0, "sbev": 0, "skipfilter": 0, "sbwin": 0, "game": 0.30, "open": FA["max_open"], "share": 1.0, "stake": 1.0, "capuse": 1.0, "timing": 0}   # = today's behaviour (the identity); "open" starts from Pete's own number
+FAL_START = {"bar": 0.0, "sbev": 0, "skipfilter": 0, "sbwin": 0, "game": 0.30, "open": FA["max_open"], "share": 1.0, "stake": 1.0, "capuse": 1.0, "timing": 0, "ride": 1.0}   # = today's behaviour (the identity); "open" starts from Pete's own number
 FAL_RECS = ("bar", "sbev", "game", "open", "share", "stake", "capuse", "skipfilter", "sbwin")
 SBWIN_STEP = 0.05                                            # (sbwin) one level = this much more win chance than SB_WIN_MIN (which itself is NEVER changed: exit_shadow keeps logging today's rule)
 FAL_SKIPF = {"min_n": 20, "keep": 90 * 86400}                # (skipfilter) skipped slots a league needs before its evidence counts at all
@@ -26413,7 +26415,9 @@ FAL_NAMES = {"bar": "Combo bars, league by league", "sbev": "Smart Buy bars", "g
              "stake": "Bet size (a multiple of today's size)", "capuse": "How much of your daily cap it uses",
              "skipfilter": "Extra buy bar from what the filters skipped",
              "sbwin": "Smart Buy hold-route win-chance bar",
-             "timing": "Skip buys in a losing hours-before-start window"}
+             "timing": "Skip buys in a losing hours-before-start window",
+             "ride": "Let it ride, league by league (on top of your slider)"}
+FAL_RIDE = {"min_n": 40, "rows": 120, "secs": 20.0, "cache": 1500, "live_cache": 30}   # (ride_auto) bets a league needs, replayed rows kept per league (newest), time budget of one load, load / live-read cache lifetimes
 FAL_OPEN = {"min_n": 25, "loose_mult": 2, "loose_wait": 14 * 86400, "keep": 90 * 86400, "look": 600}
 # (#145 step 6) the budget-share record: judged on the PRACTICE (paper) panel's settled bets, which the shares never filter, so a
 # shrunk league keeps producing the evidence that could win it its share back. min_n bets per key, loosening needs twice that and
@@ -26531,6 +26535,8 @@ def ap_clamp(rec, v):
     v = min(max(v, b["lo"]), b["hi"])
     if rec == "game":
         v = min(v, 1.0)
+    if rec == "ride":
+        return round(float(v), 2)                            # a ride step is one 0.05 notch: always a clean two-decimal number
     return int(round(v)) if rec in ("sbev", "open", "skipfilter", "sbwin") else round(float(v), 4)
 
 
@@ -26613,7 +26619,7 @@ def _fal_key(rec, lg=None):
     return {"game": "game_share", "open": "open_slots", "stake": "stake_mult", "capuse": "cap_use"}.get(rec) or f"{rec}:{lg}"
 
 
-_FAL_KNOWN_RECS = ("bar", "sbev", "share", "skipfilter", "sbwin", "timing")   # the one list of prefixed record types (a test ties it to AP_REG)
+_FAL_KNOWN_RECS = ("bar", "sbev", "share", "skipfilter", "sbwin", "timing", "ride")   # the one list of prefixed record types (a test ties it to AP_REG)
 
 
 def _fal_split(key):
@@ -26649,7 +26655,7 @@ def _fal_unknown_key(key):
 def _fal_vals(st):
     """(values, None) or (None, why). values = {'bar': {league: points}, 'sbev': {league: level}, 'game': share}. Nothing
     saved yet = the start values. A value that isn't a plain number inside its fixed range is a blocker, never a guess."""
-    out = {"bar": {}, "sbev": {}, "skipfilter": {}, "sbwin": {}, "share": {}, "timing": {}, "game": FAL_START["game"], "open": _ap_open_base(st),
+    out = {"bar": {}, "sbev": {}, "skipfilter": {}, "sbwin": {}, "share": {}, "timing": {}, "ride": {}, "game": FAL_START["game"], "open": _ap_open_base(st),
            "stake": FAL_START["stake"], "capuse": FAL_START["capuse"]}
     L = st.get("lessons")
     if L is None:
@@ -26670,6 +26676,8 @@ def _fal_vals(st):
                     _FAL_SBWIN_BAD.add(key)                  # log only, once per key: the kill switch is off, so it is ignored, not a blocker
                     console_note(f"autopilot: sbwin is switched off, so the unreadable saved value for {key} is ignored")
                 continue                                     # (sbwin) kill switch off: a saved value is ignored (nothing is filtered), never a blocker
+            if key.startswith("ride:") and (not shared_flag("ride_auto") or L.get("ride_idx") != _ride_idx(CFG.get("ride", 2))):
+                continue                                     # (ride_auto) kill switch off, or saved for another slider position: ignored (the read side gives 1.0), never a blocker
             if _fal_unknown_key(key):
                 if key not in _FAL_IGNORED and len(_FAL_IGNORED) < 200:
                     _FAL_IGNORED.add(key)
@@ -26715,6 +26723,14 @@ def _fal_moves(rec, cur, rs=None, passes=None):
             return []                                        # Pete's own number is outside autopilot's range: it leaves it alone
         return [d for d in (("tighter", cur - b["step"]) if cur - b["step"] >= b["lo"] else None,
                             ("looser", cur + b["step"]) if cur + b["step"] <= b["hi"] else None) if d]
+    if rec == "ride":                                        # (ride_auto) one 0.05 notch either side of where it stands; a bigger multiple sells sooner = tighter
+        lo, hi = b["lo"], b["hi"]                            # the loader's per-league bounds (Pete's slider +/- one detent, the knob product) when it has rows
+        if rs and isinstance(rs[0], dict):
+            lo, hi = max(lo, rs[0].get("lo", lo)), min(hi, rs[0].get("hi", hi))
+        if not lo - 1e-9 <= cur <= hi + 1e-9:
+            return []                                        # outside what Pete's slider allows (he moved it): leave it, the read side already clamps
+        up, dn = round(cur + b["step"], 2), round(cur - b["step"], 2)
+        return [d for d in (("tighter", up) if up <= hi + 1e-9 else None, ("looser", dn) if dn >= lo - 1e-9 else None) if d]
     if rec == "share":
         out = []
         for d in ("tighter", "looser"):
@@ -26744,7 +26760,7 @@ def _fal_min_n(rec):
     return {"bar": LGSH["k_roi"], "sbev": SB_OPTIN["n"], "game": EXPO["dollar_n"], "open": FAL_OPEN["min_n"],
             "share": FAL_SHARE["min_n"], "stake": FAL_RISK["min_n"], "capuse": FAL_RISK["min_n"],
             "skipfilter": FAL_SKIPF["min_n"], "sbwin": SB_OPTIN["n"],
-            "timing": FAL_TIMING["min_n"]}[rec]
+            "timing": FAL_TIMING["min_n"], "ride": FAL_RIDE["min_n"]}[rec]
 
 
 def share_keys(c):
@@ -27697,6 +27713,8 @@ def _fal_judge(rec, key, rs, passes, a, b, last_at):
 
 
 def _fal_val_text(rec, v):
+    if rec == "ride":
+        return ride_label(_ride_idx(CFG.get("ride", 2)), v)
     if rec == "timing":
         return "skipped" if v >= 0.5 else "buying as usual"
     if rec == "open":
@@ -27719,6 +27737,8 @@ def _fal_val_text(rec, v):
 def _fal_change(key, dirn, to=None):
     """A step in plain words: 'Raised the NBA combo bar a little' (a per-game limit goes the other way: tighter = lower)."""
     rec, _ = _fal_split(key)
+    if rec == "ride":
+        return f"Nudged {_fal_name(key)} {'a little more cautious' if dirn == 'tighter' else 'a little bolder'}"
     if rec == "timing":
         return f"{'Stopped' if dirn == 'tighter' else 'Started again'} full-auto buys {FAL_TIMING_WINDOWS[_fal_split(key)[1]]}"
     up = (dirn == "tighter") != (rec in ("game", "open", "share") + FAL_RISKY)
@@ -27732,6 +27752,8 @@ def _fal_name(key):
         return f"buy timing ({FAL_TIMING_WINDOWS[lg]})"
     if rec == "game":
         return "per-game limit"
+    if rec == "ride":
+        return f"{league_label(lg)} Let it ride setting"
     if rec == "open":
         return "open-bet limit"
     if rec == "stake":
@@ -27757,6 +27779,7 @@ ap_register("stake", FAL_NAMES["stake"], lambda rec, now: _fal_load(rec, now), _
 ap_register("capuse", FAL_NAMES["capuse"], lambda rec, now: _fal_load(rec, now), _fal_min_n, _fal_val_text, FAL["capuse"], FAL_START["capuse"], -1)
 ap_register("skipfilter", FAL_NAMES["skipfilter"], lambda rec, now: _fal_load(rec, now), _fal_min_n, _fal_val_text, FAL["skipfilter"], FAL_START["skipfilter"], 1)
 ap_register("sbwin", FAL_NAMES["sbwin"], lambda rec, now: _fal_load(rec, now), _fal_min_n, _fal_val_text, FAL["sbwin"], FAL_START["sbwin"], 1)
+ap_register("ride", FAL_NAMES["ride"], lambda rec, now: _ride_load(rec, now), _fal_min_n, _fal_val_text, FAL["ride"], FAL_START["ride"], 1)
 if TIMING_LIVE:                                      # (#145 step 8) skip-only buy timing; tighter = skip a bucket (value 1), start = buy as usual (0)
     ap_register("timing", FAL_NAMES["timing"], lambda rec, now: _fal_load(rec, now), _fal_min_n, _fal_val_text, FAL["timing"], FAL_START["timing"], 1)
 
@@ -27885,6 +27908,9 @@ def _fal_plan(st, now):
         status[rec] = s
         if rec == "sbwin" and not _sbwin_on(st):
             s["note"] = "switched off"                       # (sbwin) kill switch: no step, no revert, nothing read
+            continue
+        if rec == "ride" and not _ride_auto_on(st):
+            s["note"] = "switched off"                       # (ride_auto) kill switch off, smart sell off or 'Ride it out': no step, no revert, nothing read
             continue
         starved_keys = []
         unreadable = []                                      # leagues whose rows could not be read this look (held, fail closed)
@@ -28027,7 +28053,7 @@ def _fal_plan(st, now):
             if not cands:
                 s["note"] = "waiting for the paper check to back it" if any(v["rec"] == rec for v in vetoes) else "no clear lesson yet"
             elif now - float(steps.get(rec) or 0) < FAL["week"]:
-                fast = [c for c in cands if c["dir"] == "tighter" and not c.get("stale") and c["lb"] > 0 and c["ev"].get("via") != "clv" and not c["ev"].get("decay")   # (edge decay never steps twice in a week)
+                fast = [c for c in cands if rec != "ride" and c["dir"] == "tighter" and not c.get("stale") and c["lb"] > 0 and c["ev"].get("via") != "clv" and not c["ev"].get("decay")   # (edge decay never steps twice in a week)
                         and now - float(steps.get(rec) or 0) >= FAL_FAST["tight_day"]]
                 if fast:                                     # tighten fast: the gate already passed (bootstrap low end above zero, newest 30% agree)
                     pending.append((rec, dict(max(fast, key=lambda c: c["lb"]), fast=True)))
@@ -28197,11 +28223,18 @@ def _fal_apply(s, plan, now):
         except Exception as err:
             console_note("autopilot drift: " + repr(err))
     cautious = ap_brake_cautious(s)
+    if L.get("ride_idx") != _ride_idx(CFG.get("ride", 2)) and (any(k.startswith("ride:") for k in L["vals"]) or "ride" in L["last"]):
+        for k in [k for k in L["vals"] if k.startswith("ride:")]:   # (ride_auto) Pete moved the slider: the saved multipliers were for the old one, so they start over at 1.0
+            L["vals"].pop(k, None)
+            L["since"].pop(k, None)
+        L["last"].pop("ride", None)
+        L["steps"].pop("ride", None)
+        L.pop("ride_idx", None)
     for a in plan.get("actions") or []:
         rec, key = a["rec"], a["key"]
         lr = L["last"].get(rec) if isinstance(L["last"].get(rec), dict) else None
-        if rec not in AP_REG or (rec == "sbwin" and not _sbwin_on(s)):
-            continue
+        if rec not in AP_REG or (rec == "sbwin" and not _sbwin_on(s)) or (rec == "ride" and not _ride_auto_on(s)):
+            continue                                         # (ride_auto) kill switch off, smart sell off or 'Ride it out' since the look: nothing is written
         if a["do"] == "step":
             to = ap_clamp(rec, a["to"])                      # the outer fence, once more, right before it is saved
             if to is None or abs(to - a["to"]) > 1e-9 or _ap_frozen(L, key) \
@@ -28219,7 +28252,7 @@ def _fal_apply(s, plan, now):
             if _timing_cap_hit(vals, a):
                 continue                                     # (#793) never more than 2 of the 4 buy windows skipped at once
             if (now - float(L["steps"].get(rec) or 0) < FAL["week"]
-                    and not (a.get("fast") and a["dir"] == "tighter"
+                    and not (a.get("fast") and a["dir"] == "tighter" and rec != "ride"
                              and now - float(L["steps"].get(rec) or 0) >= FAL_FAST["tight_day"])) \
                     or (lr and not lr.get("judged") and not (lr.get("borrow") and lr.get("key") != key)) \
                     or abs(_fal_cur(vals, key) - a["from"]) > 1e-9:
@@ -28273,6 +28306,9 @@ def _fal_apply(s, plan, now):
             elif rec == "open":
                 why = (f"the bets that fit only as the {max(a['from'], a['to'])}th open one {'lost' if a['dir'] == 'tighter' else 'would have made'} "
                        f"money: on {ev['band']} past bets this would have made {usd_signed(ev['gain'])} more after fees.")
+            elif rec == "ride":
+                why = (f"on {ev['band']} past bets this would have done better, so full auto moved a little "
+                       f"{'more cautious' if a['dir'] == 'tighter' else 'bolder'}. It stays within one step of your slider; Undo or Freeze puts you back in charge.")
             elif a.get("borrow"):
                 why = f"on {ev['band']} past bets from " + src + f" this would have made {usd_signed(ev['gain'])} more after fees."
             elif rec == "share":
@@ -28285,7 +28321,7 @@ def _fal_apply(s, plan, now):
                 why += " The paper check was not asked: tightening only skips more bets, so a fading edge does not wait for it."
             if ev.get("via") == "clv":
                 why += " Kalshi's price has also been moving against these buys after full auto bought (the price check is clearly negative)."
-            cf = ev.get("chal") if ev.get("via") in ("gate+chal", "gate+thin") and isinstance(ev.get("chal"), dict) else None
+            cf = ev.get("chal") if ev.get("via") in ("gate+chal", "gate+thin") and isinstance(ev.get("chal"), dict) and rec != "ride" else None
             if cf and ev.get("via") == "gate+thin":
                 why += (f" The paper check had been too thin to judge this for {ev.get('held_weeks')} weeks running (only {cf['days']} days where it "
                         f"decided any bet differently, and together they did not lose), so the evidence alone decided it.")
@@ -28293,9 +28329,14 @@ def _fal_apply(s, plan, now):
                 why += (f" The paper check backed it: over {cf['days']} days it decided {cf['diff_n']} bets differently and, "
                         f"counting only those bets, came out {usd_signed(cf['net'])} ahead after fees (the newest days agreed too). "
                         "This is a re-check of the same recent bets, so on a setting's first pass it is not independent proof.")
-            say("step", key, f"{_fal_change(key, a['dir'], a['to'])}: {why}", ev={"band": ev["band"], "gain": ev["gain"], "hold_n": ev["hold_n"],
-                                                          "hold": ev["hold"], "lb": a["lb"], "from": a["from"], "to": a["to"],
-                                                          "borrow": bool(a.get("borrow")), **({"via": ev["via"], "chal": cf} if cf else {}), **({"decay": True} if ev.get("decay") else {})})
+            if rec == "ride":                                # (ride_auto) the log keeps no dollar amounts: counts and the two multipliers only
+                L["ride_idx"] = _ride_idx(CFG.get("ride", 2))
+                lev = {"band": ev["band"], "from": a["from"], "to": a["to"], "borrow": False}
+            else:
+                lev = {"band": ev["band"], "gain": ev["gain"], "hold_n": ev["hold_n"],
+                       "hold": ev["hold"], "lb": a["lb"], "from": a["from"], "to": a["to"],
+                       "borrow": bool(a.get("borrow")), **({"via": ev["via"], "chal": cf} if cf else {}), **({"decay": True} if ev.get("decay") else {})}
+            say("step", key, f"{_fal_change(key, a['dir'], a['to'])}: {why}", ev=lev)
             for _d in ("tighter", "looser"):
                 L["chalthin"].pop(_chal_tkey(key, _d), None)
             _fal_set(L, rec, key, a["to"])
@@ -28311,13 +28352,15 @@ def _fal_apply(s, plan, now):
         elif lr and not lr.get("judged") and lr.get("key") == key:
             if a["do"] == "revert" and abs(_fal_cur(vals, key) - lr["to"]) < 1e-9 \
                     and ap_clamp(rec, lr["from"]) is not None and not (cautious and _ap_looser(rec, lr["to"], lr["from"])):
-                why = ("the " + str(a["n"]) + " bets that change affected lost $" + format(-a["net"], ".2f") + " after fees since the step."
+                why = (("the " + str(a["n"]) + " bets that change affected did worse than before since the step." if rec == "ride"
+                        else "the " + str(a["n"]) + " bets that change affected lost $" + format(-a["net"], ".2f") + " after fees since the step.")
                        if a.get("why", "lost") == "lost" else
                        "its results could not be read." if a.get("why") == "unreadable" else
                        "too few bets came in over two weeks to show it helped.")
                 back = f" to {_fal_val_text(rec, lr['from'])}" if rec in ("game", "share") + FAL_RISKY else " where it was"
                 say("revert", key, f"Put the {_fal_name(key)} back{back}: " + why,
-                    ev={"net": a["net"], "n": a["n"], "why": a.get("why", "lost"), "from": lr["to"], "to": lr["from"]})
+                    ev=({"n": a["n"], "why": a.get("why", "lost"), "from": lr["to"], "to": lr["from"]} if rec == "ride"
+                        else {"net": a["net"], "n": a["n"], "why": a.get("why", "lost"), "from": lr["to"], "to": lr["from"]}))
                 _fal_set(L, rec, key, ap_clamp(rec, lr["from"]))
                 L["steps"][rec], L["since"][key] = round(now), round(now)
                 lr.update(judged=True, reverted=True)
@@ -28325,9 +28368,11 @@ def _fal_apply(s, plan, now):
                     L.setdefault("holds", {})[key] = round(now + 2 * AP_HOLD)
                 L["change"] = {"rec": rec, "key": key, "from": lr["to"], "to": lr["from"], "at": round(now), "kind": "revert"}
             elif a["do"] == "kept":
-                say("kept", key, f"Kept the {_fal_name(key)} change: the {a['n']} bets it affected since made {usd_signed(a['net'])} "
-                    f"after fees." if a["n"] else f"Kept the {_fal_name(key)} change: too few bets since to tell.",
-                    ev={"net": a["net"], "n": a["n"]})
+                say("kept", key, (f"Kept the {_fal_name(key)} change: the {a['n']} bets it affected since did no worse than before."
+                                  if rec == "ride" else
+                                  f"Kept the {_fal_name(key)} change: the {a['n']} bets it affected since made {usd_signed(a['net'])} "
+                                  f"after fees.") if a["n"] else f"Kept the {_fal_name(key)} change: too few bets since to tell.",
+                    ev={"n": a["n"]} if rec == "ride" else {"net": a["net"], "n": a["n"]})
                 lr["judged"] = True
     L["status"] = status
     L["checked"] = round(now)
@@ -28727,14 +28772,15 @@ def edge_decay_set(on):
     return ap_switch_set("edge_decay", on)
 
 
-def ap_undo(now=None):
+def ap_undo(now=None, rec_only=None):
     """Undo last change: put the setting the autopilot last moved (a step or an automatic revert) back to its previous value
     and hold THAT setting for two weeks. Works with Autopilot off. Only while the setting is still where the autopilot left
-    it. (ok, message). Never raises."""
+    it. (ok, message). `rec_only` (e.g. "ride"): undo only when the last change is of that record (the Let it ride line's own Undo
+    never reverses some other setting). Never raises."""
     now = now or time.time()
     out = {}
     try:                                                     # #145: a knob step newer than the last setting change is the "last change"
-        kx = ap_knob_last(knob_state())
+        kx = None if rec_only else ap_knob_last(knob_state())
         if kx:
             st0 = fa_state()
             ch0 = (st0.get("lessons") or {}).get("change") if isinstance(st0.get("lessons"), dict) else None
@@ -28754,6 +28800,9 @@ def ap_undo(now=None):
             return
         vals, err = _fal_vals(s)
         rec, key = ch["rec"], ch["key"]
+        if rec_only and rec != rec_only:
+            out["r"] = (False, "Nothing to undo here: the last change autopilot made was to a different setting.")
+            return
         back = ap_clamp(rec, ch["from"]) if rec in AP_REG else None
         if err or back is None or abs(_fal_cur(vals, key) - ch["to"]) > 1e-9:
             out["r"] = (False, "Nothing to undo: that setting is no longer where autopilot left it.")
@@ -28899,7 +28948,7 @@ def ap_freeze(key, on):
 # Pete's own limits (bankroll, daily cap, loss limit, Pause, his open-bet number, the streak limit) are never written.
 AP_DRIFT_GROUPS = (("spend", "How much it bets"), ("picky", "How picky it is"), ("sell", "How smart sell sells"))
 AP_DRIFT_REC_GROUP = {"stake": "spend", "capuse": "spend", "share": "spend", "game": "spend", "open": "spend",
-                      "bar": "picky", "sbev": "picky", "skipfilter": "picky", "sbwin": "picky", "timing": "picky"}
+                      "bar": "picky", "sbev": "picky", "skipfilter": "picky", "sbwin": "picky", "timing": "picky", "ride": "sell"}
 AP_DRIFT_KEY_MAX = 64
 
 
@@ -28916,7 +28965,7 @@ def _ap_short(rec, v):
         return f"{round(v * 100, 1):g}% of bankroll"
     if rec == "bar":
         return f"+{v:g} point" + ("" if abs(v - 1) < 1e-9 else "s")
-    if rec in ("sbev", "skipfilter", "sbwin", "timing"):
+    if rec in ("sbev", "skipfilter", "sbwin", "timing", "ride"):
         return _fal_val_text(rec, v)
     return f"{v:g}"
 
@@ -29009,6 +29058,8 @@ def ap_drift_items(st, now=None, kst=None):
         add("sbwin", _fal_key("sbwin", lg), FAL_START["sbwin"], v)
     for lg, v in sorted(vals["timing"].items()):
         add("timing", _fal_key("timing", lg), FAL_START["timing"], v)
+    for lg, v in sorted(vals["ride"].items()):
+        add("ride", _fal_key("ride", lg), FAL_START["ride"], v)
     add("game", "game_share", FAL_START["game"], vals["game"])
     base = _ap_open_base(st)
     if isinstance(L.get("vals"), dict) and "open_slots" in L["vals"]:
@@ -29580,12 +29631,17 @@ def _fal_step_post(e, now):
         return None
 
 
+RIDE_NOTE = "Full auto keeps checking this against the bets since, and puts it back if they do worse. Undo does it now."
+
+
 def _fal_entry_note(e, now):
     """The note for one saved log entry, or None when the entry is not a change. Never raises."""
     try:
         if not isinstance(e, dict):
             return None
         ev = e.get("ev") if isinstance(e.get("ev"), dict) else {}
+        if isinstance(e.get("key"), str) and e["key"].startswith("ride:") and e.get("kind") in ("step", "kept"):
+            return RIDE_NOTE                                 # (ride_auto) no dollars on a Let it ride step: it is judged on its own bets and put back if they do worse
         if e.get("kind") == "kept":
             return _fal_money_note(ev.get("n"), ev.get("net"))
         if e.get("kind") != "step":
@@ -29636,6 +29692,8 @@ def fal_learned_notes(L, kst, rows, allrows, now):
         for e in by_at.values():
             if e.get("kind") == "step" and 0 <= now - e["at"] <= 7 * 86400:
                 n_week += 1
+                if str(e.get("key") or "").startswith("ride:"):
+                    continue                                 # (ride_auto) counted as a change, never added into the dollar total
                 r = _fal_step_post(e, now)
                 if r and r[0] >= KNOB_HOLD_MIN:
                     n_meas, net = n_meas + 1, net + r[1]
@@ -29748,7 +29806,7 @@ def fal_progress(st, now=None):
                 counts[k] = (x.get("n"), x.get("min", AP_REG[rec]["min_n"](rec)))
                 keys.add(k)
                 continue
-            got = _fal_note_load(rec, now)
+            got = _ride_peek() if rec == "ride" else _fal_note_load(rec, now)   # (ride_auto) the card never starts the heavy replay read
             if not isinstance(got, dict):
                 continue
             for k, rs in got.items():
@@ -31604,10 +31662,255 @@ def _smart_params_walk(tickers):
     return dict(SMART_DEFAULT, key=None)
 
 
-def ride_lam():
-    """How the Let it ride setting scales smart sell (None: Ride it out turns smart sell off)."""
-    i = min(max(int(CFG.get("ride", 2)), 0), len(RIDE) - 1)
-    return RIDE_LAM.get(i)
+# ---------------------------------------------------------------- Let it ride, adjusted by full auto (ride_auto)
+# Pete's five-detent slider stays the starting point AND the outer fence. On top of it full auto keeps ONE multiplier per league
+# (`ride_mult`, 0.75 to 1.4 in 0.05 notches; 1.0 = exactly the slider) that the shared autopilot gate moves, at most one notch a week,
+# on replays of past bets (too early vs right). Three things are Pete's alone and never touched: 'Ride it out' (smart sell's
+# own off position, no scale at all), the Smart sell switch, and Auto cash-out. Nothing here ever turns selling on.
+#   * BOUNDS (the choice, documented): the multiplied scale never leaves the range of the detents ONE STEP either side of Pete's
+#     slider (RIDE_LAM of index-1 .. index+1, 'Ride it out' has no scale so it is never a neighbour). ride_bounds() turns that
+#     into a multiplier range, rounded INWARD to the 0.05 grid. A slider at Cautious can therefore only get a bit bolder; at Bold, a bit more cautious.
+#   * ONE SCALE, NOT TWO: ride_lam() is the only place the slider scale and the multiplier meet, and every live call site, the
+#     exit_settings view and the replay (`_replay_real(rm=...)`) take their scale from it. The multiplier is a separate factor from smart_lam
+#     (the self-tuned per-league weight), so the two could drift apart. They cannot: (1) the loader and the read side both keep the
+#     product ride_mult x smart_lam inside KNOB_PRODUCT's 0.5x..2.0x band, and (2) _knob_blocked refuses a smart_lam / swing_base /
+#     checkpoint step that would take the product with the stored ride_mult out of that band. The knob tuner's own replays still run at rm=1
+#     (they never included Pete's slider either), which is why (2) exists.
+RIDE_NAMES = ("Cautious", "Steady", "Balanced", "Bold")
+_RIDE_LIVE = {"at": 0.0, "sig": None, "v": {}}
+
+
+def _ride_idx(v):
+    """Pete's Let it ride detent (0..4) from whatever is saved. Old or odd values are migrated, never guessed wildly: a whole number
+    0..4 is itself, a whole number outside that is held at the nearest end (as the slider always did), a decimal or text number goes
+    to the nearest detent, and anything else (a bool, nothing, junk) is the middle detent, Balanced."""
+    try:
+        if isinstance(v, bool) or v is None:
+            return 2
+        x = float(v)
+        if not math.isfinite(x):
+            return 2
+        return int(min(max(round(x), 0), len(RIDE) - 1))
+    except (TypeError, ValueError):
+        return 2
+
+
+def ride_bounds(idx, kp=1.0):
+    """(lo, hi) of the ride multiplier allowed for a slider at detent `idx`, or None for 'Ride it out' (no scale). `kp` = the league's
+    smart_lam relative to its start: the product ride_mult x kp stays inside KNOB_PRODUCT's band."""
+    if idx not in RIDE_LAM:
+        return None
+    base = RIDE_LAM[idx]
+    near = [RIDE_LAM[j] for j in (idx - 1, idx, idx + 1) if j in RIDE_LAM]
+    step = FAL["ride"]["step"]
+    lo, hi = min(near) / base, max(near) / base
+    kp = kp if isinstance(kp, (int, float)) and math.isfinite(kp) and kp > 0 else 1.0
+    lo, hi = max(lo, KNOB_PRODUCT["lo"] / kp), min(hi, KNOB_PRODUCT["hi"] / kp)
+    lo = max(FAL["ride"]["lo"], math.ceil(lo / step - 1e-9) * step)       # rounded INWARD: never wider than the neighbour detents
+    hi = min(FAL["ride"]["hi"], math.floor(hi / step + 1e-9) * step)
+    lo, hi = round(lo, 2), round(hi, 2)
+    return (min(lo, 1.0), max(hi, 1.0)) if lo > 1.0 or hi < 1.0 else (lo, hi)   # the slider itself (1.0) is always allowed
+
+
+def ride_label(idx, mult):
+    """A plain name for where the slider and the multiplier put Let it ride: the nearest detent, with '+' when it is a bit more
+    cautious than that detent (sells sooner) and '-' when a bit bolder. 'Steady+', 'Balanced-'. 1.0 is just the slider's own name."""
+    idx = idx if idx in RIDE_LAM else 2
+    try:
+        lam = RIDE_LAM[idx] * float(mult)
+    except (TypeError, ValueError):
+        lam = RIDE_LAM[idx]
+    j = min(RIDE_LAM, key=lambda k: (abs(lam - RIDE_LAM[k]), k))
+    d = lam - RIDE_LAM[j]
+    return RIDE_NAMES[j] + ("" if abs(d) < 0.02 else "+" if d > 0 else "-")
+
+
+def _ride_auto_on(st=None):
+    """True when full auto may be adjusting Let it ride right now: the kill switch (ride_auto) is on, smart sell is on and the slider
+    is not on 'Ride it out'. Autopilot itself being on is checked separately (fal_on)."""
+    try:
+        return bool(CFG.get("smart_sell", True)) and _ride_idx(CFG.get("ride", 2)) in RIDE_LAM and shared_flag("ride_auto")
+    except Exception:
+        return False
+
+
+def _ride_stored(now=None):
+    """{league: multiplier} full auto has saved and that is live right now, else {} (every gate off or unreadable = the slider alone).
+    Cached for FAL_RIDE['live_cache'] seconds: the live sell paths call it for every bet."""
+    now = time.time() if now is None else now
+    sig = (CFG.get("ride"), CFG.get("smart_sell"), CFG.get("ride_auto"))
+    c = _RIDE_LIVE
+    if c["sig"] == sig and 0 <= now - c["at"] < FAL_RIDE["live_cache"]:
+        return c["v"]
+    out = {}
+    try:
+        idx = _ride_idx(CFG.get("ride", 2))
+        if _ride_auto_on():
+            st = fa_state()
+            L = st.get("lessons") if isinstance(st.get("lessons"), dict) else {}
+            if fal_on(st) and L.get("ride_idx") == idx and isinstance(L.get("vals"), dict):
+                lo, hi = FAL["ride"]["lo"], FAL["ride"]["hi"]
+                for k, v in L["vals"].items():
+                    if isinstance(k, str) and k.startswith("ride:") and not isinstance(v, bool) and isinstance(v, (int, float)) \
+                            and math.isfinite(v) and lo - 1e-9 <= v <= hi + 1e-9:
+                        out[k[5:]] = round(float(v), 2)
+    except Exception:
+        out = {}                                             # unreadable: today's behaviour
+    c.update(at=now, sig=sig, v=out)
+    return out
+
+
+def ride_mult(tickers, single=False):
+    """The multiplier full auto has put on Let it ride for this bet's league: 1.0 (the slider exactly) unless every gate is on and a
+    value is saved, and always inside Pete's one-notch bounds and the knob product band (clamped again here at READ time)."""
+    try:
+        if not tickers:
+            return 1.0
+        m = _ride_stored().get(bet_key(list(tickers)))
+        if m is None or abs(m - 1.0) < 1e-9:
+            return 1.0
+        kp = float(smart_params(list(tickers), single=bool(single))["lam"]) / SMART_DEFAULT["lam"]
+        b = ride_bounds(_ride_idx(CFG.get("ride", 2)), kp)
+        return 1.0 if b is None else round(min(max(m, b[0]), b[1]), 2)
+    except Exception:
+        return 1.0
+
+
+_RIDE_LOAD = {"at": 0.0, "sig": None, "v": None}
+_RIDE_BUDGET = {"t0": 0.0, "last": 0.0}
+
+
+class _RidePasses:
+    """The ride gate's `passes`: ds(rows, a, b) = [(kick, what moving a league's multiplier from a to b would have changed on each
+    bet's result, stake)], each bet replayed with smart sell at slider-scale x multiplier through the same real-market replay the
+    Smart Sell tuner uses (_replay_real, rm=...). Loosening carries the same haircut as the tuner's. Cached per bet and scale."""
+
+    def __init__(self, idx):
+        self.idx, self.cache = idx, {}
+
+    def _res(self, r, mult, hair):
+        c = r["c"]
+        lam = round(RIDE_LAM[self.idx] * mult, 4)
+        key = (id(c), lam, bool(hair))
+        if key in self.cache:
+            return self.cache[key]
+        now = time.monotonic()
+        if now - _RIDE_BUDGET["last"] > 5.0:
+            _RIDE_BUDGET["t0"] = now                          # a fresh look: a fresh time allowance
+        _RIDE_BUDGET["last"] = now
+        if now - _RIDE_BUDGET["t0"] > FAL_RIDE["secs"] * 3:
+            raise KnobOutOfTime()                            # out of time: the whole record takes no step (fail closed)
+        pr, tp, trail = r["pr"], r["tp"], r["trail"]
+        loss = pr["loss"]
+        cut_at = _cut_guard_ts(c, r["slp"], loss) if loss else None
+        mk = dict(c.get("_mk") or {}, hair=bool(hair))
+        got = _replay_real(c, r["path"], pr["floor"], pr["lam"], loss, trail=trail, cut_at=cut_at, tp=tp, ex=r["ex"],
+                           mk=mk, rm=lam)
+        res = got[0] if got else c["pl"]                     # no sale in the replay = the bet rode to its result
+        self.cache[key] = res
+        return res
+
+    def ds(self, rs, a, b):
+        hair = b < a - 1e-9                                  # a LOWER multiple sells later = loosens: the tuner's haircut applies
+        return [(r["k"], self._res(r, b, hair) - self._res(r, a, False), r["s"]) for r in rs]
+
+
+def ride_cache_clear():
+    _RIDE_LIVE.update(at=0.0, sig=None, v={})
+    _RIDE_LOAD.update(at=0.0, sig=None, v=None)
+
+
+def _ride_peek():
+    """The league rows the ride gate last read, for the card's counts: never starts a read (None = not read yet)."""
+    v = _RIDE_LOAD.get("v")
+    return v[0] if v else None
+
+
+def _ride_load(rec, now):
+    """(by, passes) for the ride gate: {"ride:<league>": [row]}, newest FAL_RIDE['rows'] settled bets per league, each row
+    {k: kick, d: the bet's real result, s: stake, c, path, slp, pr: smart_params, ...}. Slider on 'Ride it out' = nothing. Cached
+    FAL_RIDE['cache'] s so a look's plan, its paper check and the card share one read. Any bet that can't be read is left out;
+    past the time allowance it raises (the record takes no step)."""
+    idx = _ride_idx(CFG.get("ride", 2))
+    if idx not in RIDE_LAM or not _ride_auto_on():
+        return {}, _RidePasses(2)                            # 'Ride it out', smart sell off or the kill switch off: nothing to judge
+    sig = (idx, bool(CFG.get("smart_sell", True)))
+    if _RIDE_LOAD["v"] is not None and _RIDE_LOAD["sig"] == sig and 0 <= now - _RIDE_LOAD["at"] < FAL_RIDE["cache"]:
+        return _RIDE_LOAD["v"]
+    by, passes = defaultdict(list), _RidePasses(idx)
+    deadline = time.monotonic() + FAL_RIDE["secs"]
+    items = sorted(_knob_items(FAL["days"]), key=lambda c: c.get("kick") or 0, reverse=True)
+    tcache = _tick_cache(items)
+    tp, trail = _knob_replay_cfg()
+    for c in items:
+        if time.monotonic() > deadline:
+            raise KnobOutOfTime()
+        tks = [x["ticker"] for x in c.get("legs") or [] if x.get("ticker")]
+        if not tks or not c.get("stake") or c.get("pl") is None:
+            continue
+        k = bet_key(tks)
+        if k == "mix" or len(by["ride:" + k]) >= FAL_RIDE["rows"]:
+            continue
+        path = _paths(c, tcache)
+        if len(path) < 3:
+            continue
+        if c.get("sold") and not all(not 0.02 < path[-1][1].get(t, 0.5) < 0.98 for t in tks):
+            continue
+        pr = smart_params(tks, single=c.get("kind") != "combo")
+        slp = _sl_paths(c, tcache) if pr.get("loss") else None
+        c["_mk"] = _knob_market(c, path)
+        try:
+            ex = knob_exit_prm(tks)
+        except Exception:
+            ex = {}
+        by["ride:" + k].append({"k": c.get("kick") or 0, "d": c["pl"], "s": c["stake"], "c": c, "path": path, "slp": slp,
+                                "pr": pr, "tp": tp, "trail": trail, "ex": ex})
+    for rs in by.values():
+        rs.sort(key=lambda r: r["k"])
+    out = (dict(by), passes)
+    _RIDE_LOAD.update(at=now, sig=sig, v=out)
+    return out
+
+
+def ride_auto_view():
+    """What the Let it ride card shows under the slider (stored state only, never starts a read; never raises):
+    {"on": False} when full auto is not managing it (kill switch off, full auto off, smart sell off, 'Ride it out'), else
+    {"on": True, "label": plain name, "text": the whole line, "frozen", "can_undo", "moved": leagues at a non-slider value}."""
+    off = {"on": False}
+    try:
+        idx = _ride_idx(CFG.get("ride", 2))
+        if not _ride_auto_on():
+            return off
+        st = fa_state()
+        if not fal_on(st):
+            return off
+        L = st.get("lessons") if isinstance(st.get("lessons"), dict) else {}
+        stored = _ride_stored()
+        moved = sorted((lg, m) for lg, m in stored.items() if abs(m - 1.0) >= 1e-9)
+        base = RIDE_NAMES[idx]
+        if moved:
+            parts = [f"{league_label(lg)} {ride_label(idx, m)}" for lg, m in moved[:6]]
+            label = ", ".join(parts) + (" and more" if len(moved) > 6 else "")
+            text = f"Full auto is managing this: now {label} (your slider is {base}; any league not listed is just your slider)."
+        else:
+            label = base
+            text = f"Full auto is managing this: now {base}, the same as your slider so far. It nudges it a notch a week at most, and only when past bets back it."
+        ch = L.get("change") if isinstance(L.get("change"), dict) else None
+        can_undo = bool(ch and ch.get("rec") == "ride" and not ch.get("undone") and stored.get(str(ch.get("key", ""))[5:]) is not None
+                        and abs(stored.get(str(ch["key"])[5:], 1.0) - float(ch.get("to", -1))) < 1e-9)
+        return {"on": True, "label": label, "text": text, "frozen": bool(_ap_frozen(L, "ride")), "can_undo": can_undo,
+                "moved": [lg for lg, _m in moved]}
+    except Exception:
+        return off
+
+
+def ride_lam(tickers=None, single=False):
+    """How the Let it ride setting scales smart sell (None: Ride it out turns smart sell off): Pete's detent scale, times the
+    league's autopilot multiplier when `tickers` is given and ride_auto has one. The ONLY place the two meet."""
+    base = RIDE_LAM.get(_ride_idx(CFG.get("ride", 2)))
+    if base is None or not tickers:
+        return base
+    return base * ride_mult(tickers, single)
 
 
 TICK_CACHE_ROWS = 180000                      # most recorded prices the weekly run keeps in memory at once
@@ -31676,7 +31979,7 @@ def _paths(c, cache=None):
     return out
 
 
-def _replay(c, path, fl=1.5, lm=1.0, loss=None, trail=True, cut_at=None, tp=0, ex=None):
+def _replay(c, path, fl=1.5, lm=1.0, loss=None, trail=True, cut_at=None, tp=0, ex=None, rm=1.0):
     """Replays smart sell on a bet's path with the given settings. Returns (profit, why) when it would have
     sold, else None (it rides to the end). A loss cut happens only at the times in `cut_at` (when the live loss
     guards would have held: _cut_guard_ts); with none given, never.
@@ -31709,7 +32012,7 @@ def _replay(c, path, fl=1.5, lm=1.0, loss=None, trail=True, cut_at=None, tp=0, e
         else:
             x = cur[tks[0]]
             est = P * max(x - single_fee(x) - 0.01, 0)
-        lam = SWING_BASE * lm * sum(swing[t] for t in open_) / len(open_)
+        lam = SWING_BASE * lm * rm * sum(swing[t] for t in open_) / len(open_)
         peak = max(peak, est)
         d = exit_policy({"kind": kind, "value": est, "real": 0.0, "peak": peak, "pays": P, "cost": stake, "q": q,
                          "live": True},
@@ -33172,8 +33475,24 @@ def _knob_dist(name, a, b):
     return round(abs(b - a) / (k.get("step") or 1), 6)
 
 
-def _knob_blocked(name, to, cur):
-    """Why a step of `name` to `to` is not allowed given the group's other values (#258), or None."""
+def _ride_group_mults(key):
+    """The Let it ride multipliers that apply to a knob group: its own league's, else every live stored one (a sport, "all"; the worst
+    case is any of them). Empty = just the knob product. `key` is a league key as bet_key gives it, a sport code or "all"."""
+    try:
+        st = _ride_stored()
+        if not st or not key:
+            return []
+        if key in st:
+            return [st[key]]
+        return sorted(set(st.values()))                      # a sport or "all", or a league with none of its own: any league's value might apply (worst case, fail closed)
+    except Exception:
+        return []
+
+
+def _knob_blocked(name, to, cur, key=None):
+    """Why a step of `name` to `to` is not allowed given the group's other values (#258), or None. `key` = the group (a league,
+    a sport or "all"): the Let it ride multiplier full auto holds for it (ride_auto) is a fourth factor in the same product, so a
+    smart_lam / swing_base / checkpoint step can't push the whole risk weight out of the band behind its back."""
     for grp in KNOB_ONE_OF:
         if name in grp:
             off = [n for n in grp if n != name and n in cur and cur[n] != KNOB_BY[n]["start"]]
@@ -33185,6 +33504,9 @@ def _knob_blocked(name, to, cur):
         for n in p["names"]:
             v = to if n == name else cur.get(n, KNOB_BY[n]["start"])
             prod *= (v / KNOB_BY[n]["start"]) if v is not None and KNOB_BY[n]["start"] else 1.0
+        for rm in _ride_group_mults(key):
+            if not p["lo"] - 1e-9 <= prod * rm <= p["hi"] + 1e-9:
+                return f"the whole risk weight would be {prod * rm:.2f}× its start (with the Let it ride setting full auto holds), outside {p['lo']:g}× to {p['hi']:g}×"
         if not p["lo"] - 1e-9 <= prod <= p["hi"] + 1e-9:
             return f"the whole risk weight would be {prod:.2f}× its start, outside {p['lo']:g}× to {p['hi']:g}×"
     return None
@@ -33233,7 +33555,7 @@ def _knob_replay_cfg():
     return tp, bool(CFG.get("lock_trail", True))
 
 
-def _replay_real(c, path, fl=1.5, lm=1.0, loss=None, trail=True, cut_at=None, tp=0, ex=None, mk=None, when=None):
+def _replay_real(c, path, fl=1.5, lm=1.0, loss=None, trail=True, cut_at=None, tp=0, ex=None, mk=None, when=None, rm=1.0):
     """_replay against the bet's REAL market record, for self-tuning's judge (#228 PR4, #285). Same decision
     (exit_policy, the same inputs), but a sale is priced the way live smart sell really sells:
       - a combo: exit_policy sees the real Kalshi offer recorded within an offer's life before that moment (`real`, as
@@ -33244,7 +33566,9 @@ def _replay_real(c, path, fl=1.5, lm=1.0, loss=None, trail=True, cut_at=None, tp
         gap wider than LIVE_SPREAD; with no recorded bid, at the chance after the fee less 1 cent, as _replay.
     mk = {"offers": [(ts, whole-combo offer)], "book": [(ts, bid, ask)], "hair": True for a loosening step}: with
     `hair`, a price that is not a real recorded one is cut (KNOB_HAIRCUT). Returns (profit, why) or None (rides on).
-    `when`, if a dict, gets "ts" = the moment of the sale (#265: which of two loss drivers would have sold first)."""
+    `when`, if a dict, gets "ts" = the moment of the sale (#265: which of two loss drivers would have sold first).
+    `rm` = the Let it ride scale (ride_lam: Pete's detent times the autopilot's ride multiplier) on top of `lm`; the default 1.0 keeps every
+    existing caller exactly as before (self-tuning's own replays never included Pete's slider)."""
     mk = mk or {}
     ex = ex or {}
     stake = c["stake"]
@@ -33288,7 +33612,7 @@ def _replay_real(c, path, fl=1.5, lm=1.0, loss=None, trail=True, cut_at=None, tp
                 wide = bk[2] is not None and round(bk[2] - bk[1], 4) > LIVE_SPREAD
             else:
                 value = P * max(x - single_fee(x) - (KNOB_HAIRCUT["single"] if hair else 0.01), 0)
-        lam = SWING_BASE * lm * sum(swing[t] for t in open_) / len(open_)
+        lam = SWING_BASE * lm * rm * sum(swing[t] for t in open_) / len(open_)
         peak = max(peak, value)
         d = exit_policy({"kind": "combo" if combo else "single", "value": value, "real": real, "peak": peak, "pays": P,
                          "cost": stake, "q": q, "live": True},
@@ -34177,7 +34501,7 @@ def knob_tune(now=None, force=False, budget=KNOB_BUDGET):
                     if live and n_ in knob_live_names() and cautious and knob_loosens(n_, cur[n_], to):
                         last.append({"knob": n_, "from": cur[n_], "to": to, "status": "cautious"})   # brake priority: tightening only
                         continue
-                    blk = _knob_blocked(n_, to, cur)
+                    blk = _knob_blocked(n_, to, cur, g)
                     if blk:
                         last.append({"knob": n_, "from": cur[n_], "to": to, "status": "blocked",
                                      "say": f"{knob_step_say(n_, cur[n_], to, None)}: {blk}"})
@@ -37515,7 +37839,7 @@ def exit_settings(tickers, single=False):
     """Smart sell's settings for a bet, as exit_policy takes them (the same reads take_profit_reason makes), plus
     the parts the simulator needs to rebuild the risk weight step by step."""
     pr = smart_params(list(tickers), single=bool(single))
-    rl = ride_lam()
+    rl = ride_lam(tickers, single)
     smart = bool(CFG.get("smart_sell", True) and rl is not None)
     sl = stoploss_params(list(tickers))
     return {"tp": float(CFG.get("take_profit") or 0) / 100, "trail": CFG.get("lock_trail", True), "smart": smart,
