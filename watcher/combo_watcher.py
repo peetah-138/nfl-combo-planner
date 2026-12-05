@@ -4612,7 +4612,7 @@ def webapp_main():
                              "full_auto": A.full_auto_view(paused=paused_now(), may_trade=A.can_trade()),
                              "keys": {"kalshi": bool(A.CFG.get("kalshi_key_id")) or bool(A.hub_conf()),
                                       "odds": bool(A.CFG.get("odds_key"))},
-                             "ride": [n for n, _ in A.RIDE], "windows": A.MIX_WINDOWS, "version": A.VERSION,
+                             "ride": [n for n, _ in A.RIDE], "ride_auto": A.ride_auto_view(), "windows": A.MIX_WINDOWS, "version": A.VERSION,
                              "killer": A.killer_summary() if A.STORE.get("db") else None,
                              "maker": A.maker_summary() if A.STORE.get("db") else None,
                              "blocks": A.order_blocks(), "flexfb": A.flex_fb_view(),
@@ -5137,7 +5137,7 @@ def webapp_main():
                 return jsonable({"ok": ok, "msg": msg, "full_auto": A.full_auto_view(paused=paused_now(), may_trade=A.can_trade())})
             if a in ("autopilot_undo", "autopilot_freeze"):   # (#144) Undo last change / freeze one setting: own taps, never through full_auto_set
                 if a == "autopilot_undo":
-                    ok, msg = A.ap_undo()
+                    ok, msg = A.ap_undo(rec_only=(str(d.get("rec") or "") or None) if str(d.get("rec") or "") == "ride" else None)
                 else:
                     ok, msg = A.ap_freeze(str(d.get("key") or ""), d.get("on") is True)
                 log("full auto autopilot", a.split("_")[1], "ok" if ok else "refused", "from the app")

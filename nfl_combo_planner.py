@@ -15749,6 +15749,20 @@ def offer_html(i, o):
             f"{ev}<div class='quote'>{accept}</div>")
 
 
+def ride_auto_html():
+    """The line under the Let it ride slider while full auto is managing it (hidden otherwise): where it is now in plain words, and
+    Undo / Freeze (or Resume). Stored state only. Never raises."""
+    v = ride_auto_view()
+    if not v.get("on"):
+        return ""
+    e = html.escape
+    note = " It is paused: full auto leaves it alone." if v["frozen"] else ""
+    btns = ("<button class='btn' onclick=\"go('ride-resume')\">Resume</button>" if v["frozen"] else
+            ("<button class='btn' onclick=\"go('ride-undo')\">Undo</button>" if v["can_undo"] else "")
+            + "<button class='btn' onclick=\"go('ride-freeze')\">Freeze</button>")
+    return f"<div class='srow'><div class='muted'>{e(v['text'])}{note}</div><div class='row'>{btns}</div></div>"
+
+
 # ================================================================ settings screen (a page in the same window)
 SETTINGS_JS = r"""
 var SL = %s;
@@ -15890,6 +15904,7 @@ def settings_page(all_games, days, counts):
                 + slider("cash_every", "Fresh cash-out offers every", 1, 10, 1, " min")
                         + slider("ride", "Let it ride", 0, len(RIDE) - 1, 1, "",
                                  names=[n for n, _ in RIDE])
+                        + ride_auto_html()
                         + switch("auto_sell", "Auto cash-out at my Let it ride level")
                         + slider("auto_cap", "Auto cash-outs a day, at most", 1, AUTO_CAP_MAX + 1, 1, "",
                                  names=[str(i) for i in range(AUTO_CAP_MAX + 1)] + ["Unlimited"])
@@ -15918,7 +15933,10 @@ def settings_page(all_games, days, counts):
                          "out the games still to come in order and, at each step, weighs cashing out then (at the "
                          "discount Kalshi buyers really pay, learned from your own offers) against waiting another "
                          "game. Cautious acts on your real bankroll, Steady 2×, Balanced 4×, Bold 10×, Ride it out "
-                         "only near full value. Auto cash-out sells by itself when the card says Cash out: a pick "
+                         "only near full value. Your slider is the starting point. With full auto on, it may nudge Let it ride a "
+                         "small notch (at most one a week, league by league) toward what past bets favour, never more than one "
+                         "step either side of your slider; Ride it out, Smart sell and Auto cash-out are only ever yours. "
+                         "The line under the slider shows where it is, with Undo and Freeze. Auto cash-out sells by itself when the card says Cash out: a pick "
                          "has already won and Kalshi's offer beats waiting another game at your level. It works "
                          "while the planner is open, or all the time if your watcher (Mac or Pi) is running (Kalshi buys "
                          "combos back only through live offers), and tells you each time. It stops after the daily "
@@ -16437,6 +16455,12 @@ def main():
         APP["where"] = "results"
     if choice == "check":
         return diagnose()
+    if choice in ("ride-undo", "ride-freeze", "ride-resume"):
+        ok, msg = ap_undo(rec_only="ride") if choice == "ride-undo" else ap_freeze("ride", choice == "ride-freeze")
+        RUN_OPTS["notice"] = ("Saved. " if ok else "") + str(msg)
+        RUN_OPTS["smode"] = "settings"
+        RUN_OPTS["goto"] = "settings"
+        return main()
     if choice == "catalog":
         loading("Asking Kalshi which events it allows in combos…")
         return present(combos_catalog_html())
@@ -25580,6 +25604,7 @@ def _fa_update(fn):
         st = fa_state()
         fn(st)
         save_json(_fa_path(), st, strict=True)
+        _RIDE_LIVE["at"] = 0.0                               # (ride_auto) a step, Undo, freeze or switch is live at once, not after the 30 s read cache
         return st
 
 
@@ -26724,9 +26749,10 @@ def _fal_moves(rec, cur, rs=None, passes=None):
         return [d for d in (("tighter", cur - b["step"]) if cur - b["step"] >= b["lo"] else None,
                             ("looser", cur + b["step"]) if cur + b["step"] <= b["hi"] else None) if d]
     if rec == "ride":                                        # (ride_auto) one 0.05 notch either side of where it stands; a bigger multiple sells sooner = tighter
-        lo, hi = b["lo"], b["hi"]                            # the loader's per-league bounds (Pete's slider +/- one detent, the knob product) when it has rows
-        if rs and isinstance(rs[0], dict):
-            lo, hi = max(lo, rs[0].get("lo", lo)), min(hi, rs[0].get("hi", hi))
+        fence = ride_bounds(_ride_idx(CFG.get("ride", 2)))   # Pete's slider +/- one detent (the read side also applies the league's knob-product room)
+        if fence is None:
+            return []                                        # 'Ride it out': no scale, nothing to move
+        lo, hi = max(b["lo"], fence[0]), min(b["hi"], fence[1])
         if not lo - 1e-9 <= cur <= hi + 1e-9:
             return []                                        # outside what Pete's slider allows (he moved it): leave it, the read side already clamps
         up, dn = round(cur + b["step"], 2), round(cur - b["step"], 2)
@@ -28552,6 +28578,8 @@ def ap_chal_view(now=None):
         got = {(r["rec"], r["variant"]): r for r in rows}
         recs, bits = [], []
         for rec in AP_REG:
+            if rec == "ride":
+                continue                                     # (ride_auto) the paper record still backs a step, but the card shows no dollars for Let it ride
             x = {"rec": rec, "name": FAL_NAMES.get(rec, rec)}
             for v in ("looser", "tighter"):
                 r = got.get((rec, v))
@@ -32770,8 +32798,11 @@ KNOBS = (
     {"name": "your_switches", "group": "invariant", "cls": "invariant", "label": "Your switches always win",
      "owner": "auto_sell_now, smart_sell_singles (auto_sell, smart_sell, ride, auto_hedge, stop_loss, I'll sell it)",
      "src": None, "start": True, "unit": "rule",
-     "why": "Auto cash-out, Smart sell, Let it ride (and Ride it out), auto-hedge, the stop-loss override and a "
-            "bet's \"I'll sell it\" are yours: nothing tunes or flips them"},
+     "why": "Auto cash-out, Smart sell, Ride it out, auto-hedge, the stop-loss override and a bet's \"I'll sell it\" are yours: "
+            "nothing tunes or flips them. Let it ride is yours too, with one deliberate exception (Pete, 2026-12-05: full auto should "
+            "be truly fully automatic): your slider stays the starting point and outer fence, and full auto may nudge a per-league "
+            "multiplier (ride_auto, one 0.05 notch a week, never past the detents one step either side of your slider, never to Ride "
+            "it out, never turning selling on; a kill switch and Undo/Freeze)"},
     {"name": "sell_more_start", "group": "sell", "cls": "invariant", "label": "Smart sell more: starting daily limit",
      "owner": "smart_sell_singles (more_limit)", "src": "MORE_CAP_DEFAULT", "start": 50.0, "unit": "usd",
      "why": "Pete, 2026-11-24: the cheaper-single profit floor and the earlier loss cut share one daily dollar limit that "
