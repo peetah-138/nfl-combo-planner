@@ -35225,6 +35225,7 @@ LCS = {"edge": 0.08,          # a comeback is "realistic" when the model gives t
        "min_n": 20, "week": 7 * 86400, "days": 120, "follow_days": 5, "max_rows": 5000, "buf_max": 500,
        "gap": 6 * 3600,       # one row per bet and reason per 6 hours (an episode), never one per tick
        "log": 30,
+       "late_elapsed": 0.90,  # once this share of the game has been played the veto stops holding cuts back (only ever removes a hold)
        "replay_win": 150}     # the Let it ride replay holds a cut only within this many seconds of a recorded would-veto row for the same bet
 LCS_BUF = {"rows": [], "seen": {}, "lock": threading.Lock(), "ddl": None, "push": []}
 LCS_GUARD = "comeback still realistic"
@@ -35292,11 +35293,25 @@ def lcs_judge(legs, edge=None, cb_rate=None):
         q, m, cb = lg.get("q"), lg.get("model"), lg.get("cb")
         if q is None or m is None:
             return False, None
+        if "frac" in lg and _lcs_late(lg.get("frac")):   # late in the game (or an unreadable clock): the normal loss cut proceeds
+            return False, None
         if m >= q + edge or (cb is not None and cb >= cb_rate and m >= q):   # the recovery rate never overrides a model below Kalshi
             say.append(m)
         else:
             return False, None
     return True, round(100 * min(say))
+
+
+def _lcs_late(frac):
+    """True when about LCS['late_elapsed'] of the game has been played (frac = share of the game LEFT), or when the clock is
+    missing or unreadable (fail open: no veto). Only ever makes the veto stand down."""
+    try:
+        left = float(frac)
+        if not math.isfinite(left):
+            return True
+        return (1.0 - left) >= LCS["late_elapsed"] - 1e-9
+    except (TypeError, ValueError):
+        return True
 
 
 def _lcs_period(sc):
