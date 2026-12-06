@@ -2493,6 +2493,52 @@ def note_seen_misses(market, n):
         pass
 
 
+REFUSED_GAP = 1800                              # (#168) at most one refused-combo price row per combo per 30 minutes
+SEEN_REFUSED = {}                               # combo market ticker -> time of its last refused-price row (process only, bounded)
+
+
+def note_refused_quote(market, legs, stake, answers):
+    """(#168, MEASURE ONLY) A combo that allows leg misses was refused (#910) and never bought. When data we ALREADY HOLD
+    (Kalshi's market payload ask, or open quotes that came back on a request we had already made) carries a price for it and
+    an explicit allowed_leg_misses of 1 or more, keep one row in the `refused_quotes` table (never `quotes`) so
+    tools/leg_miss_report.py can compare our chance with Kalshi's implied chance. No network call, at most one row per combo
+    per REFUSED_GAP, nothing is read back by any buy, price or sell decision, and it never raises and returns nothing."""
+    try:
+        if not (market and legs and STORE["db"] and stake and stake > 0):
+            return
+        now = time.time()
+        if now - SEEN_REFUSED.get(market, 0) < REFUSED_GAP:
+            return
+        n, ys, kind = 0, [], "refused_market"
+        for a in (answers or []):
+            if not isinstance(a, dict):
+                continue
+            m = market_misses(a)
+            n = max(n, m) if isinstance(m, int) and not isinstance(m, bool) else n
+            if a.get("no_bid_dollars") and a.get("status", "open") == "open":      # an open quote: buying YES hits their NO bid
+                kind = "refused_quote"
+                ys.append(1 - float(a["no_bid_dollars"]))
+            else:
+                pay = a.get("market") if isinstance(a.get("market"), dict) else a
+                if pay.get("yes_ask_dollars") not in (None, ""):
+                    ys.append(float(pay["yes_ask_dollars"]))
+        n = n or SEEN_MISSES.get(market) or 0           # the market's own explicit answer, never assumed
+        ys = [y for y in ys if 0 < y < 1]
+        if n < 1 or not ys:
+            return
+        if len(SEEN_REFUSED) >= 2000:
+            SEEN_REFUSED.clear()
+        SEEN_REFUSED[market] = now
+        rows = [[l["ticker"], round(l.get("p") or 0, 4), round(l.get("fair") or 0, 4)] for l in legs]
+        sports = sorted({ticker_sport(l["ticker"]) or "other" for l in legs})
+        store_x("insert into refused_quotes(ts, source, sport, n, legs, stake, pays, allowed_leg_misses, hours) "
+                "values(?,?,?,?,?,?,?,?,?)",
+                (now, kind, ",".join(sports), len(legs), json.dumps(rows), stake, round(stake / min(ys), 2), int(n),
+                 _hours_to(legs)))
+    except Exception:
+        pass
+
+
 def flag_misses(ticker, n=None):
     if ticker:
         LEG_MISSES[ticker] = n if n else LEG_MISSES.get(ticker, 1)
@@ -15229,6 +15275,7 @@ def get_offer(i, amount=None, check_cap=True):
                        {"selected_markets": legs, "with_market_payload": True})
     market = made["market_ticker"]
     if allows_misses(made) or combo_market_refused(market, made):   # (#910) before any RFQ is made
+        note_refused_quote(market, c["legs"], stake, [made])         # (#168) measure only: the payload's ask, no new call
         return misses_refusal(market)
     if rfq_unsure(market):
         return {"error": COMBO_UNSURE_MSG, "check": True}
@@ -15248,6 +15295,7 @@ def get_offer(i, amount=None, check_cap=True):
                                  params={"rfq_id": rfq, "rfq_user_filter": "self"}).get("quotes", [])
             if any(allows_misses(q) for q in quotes):         # (#910) any quote that allows misses: refuse the lot
                 settled = True
+                note_refused_quote(market, c["legs"], stake, quotes)     # (#168) measure only
                 return misses_refusal(market, rfq)
             for q in quotes:
                 if q.get("status") != "open" or not q.get("no_bid_dollars"):
@@ -16249,6 +16297,7 @@ def check_combo(ticker, stake=None):
                                      params={"rfq_id": rfq, "rfq_user_filter": "self"}).get("quotes", [])
                     if any(allows_misses(q) for q in qs):   # (#910)
                         settled = True
+                        note_refused_quote(ticker, [{"ticker": l["ticker"], "p": ch} for l, ch in zip(legs, chances)], stake, qs)   # (#168) measure only
                         return misses_refusal(ticker, rfq)
                     for q in qs:
                         if q.get("status") == "open" and q.get("no_bid_dollars"):
@@ -22549,6 +22598,7 @@ def carry_quote(legs, stake=5.0):
                                              for l in legs], "with_market_payload": True})
     market = made["market_ticker"]
     if allows_misses(made) or combo_market_refused(market, made):   # (#910) never priced
+        note_refused_quote(market, legs, stake, [made])      # (#168) measure only
         _flag_known(market)
         return None
     if rfq_unsure(market):
@@ -22569,6 +22619,7 @@ def carry_quote(legs, stake=5.0):
             qs = kalshi_send("GET", "/communications/quotes",
                              params={"rfq_id": rfq, "rfq_user_filter": "self"}).get("quotes", [])
             if any(allows_misses(q) for q in qs):          # (#910) refuse the lot; the finally withdraws the request
+                note_refused_quote(market, legs, stake, qs)  # (#168) measure only
                 _flag_known(market)
                 return None
             for q in qs:
@@ -37541,6 +37592,8 @@ create index if not exists offers_c on offers(combo, ts);
 create table if not exists quotes(ts real, source text, sport text, n int, legs text, stake real, pays real,
   fair real, kalshi real, pct real, hours real, outcome text, resolved real);
 create index if not exists quotes_r on quotes(outcome, ts);
+create table if not exists refused_quotes(ts real, source text, sport text, n int, legs text, stake real, pays real,
+  allowed_leg_misses int, hours real);
 create table if not exists bets(combo text primary key, first_seen real, cost real, pays real, legs text,
   sports text, status text, back real, settled real, p_first real);
 create table if not exists events(ts real, kind text, combo text, text text);

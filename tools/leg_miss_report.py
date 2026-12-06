@@ -67,17 +67,20 @@ def load_quotes(db):
     """[(k, n, our chance, implied chance)] for every leg-miss quote that has usable numbers; plus counts of rows skipped."""
     have = R.columns(db, "quotes")
     col = next((c for c in MISS_COLS if c in have), None)
-    sel = "source, legs, stake, pays" + (f", {col}" if col else "")
+    sources = [f"select source, legs, stake, pays, {col or 'null'} as m_ from quotes"]
+    # (#168) combos the engine refused for allowing leg misses keep their price in their own table, never in `quotes`
+    if "refused_quotes" in R.tables(db) and not R.need(db, "refused_quotes", ["source", "legs", "stake", "pays", "allowed_leg_misses"]):
+        sources.append("select source, legs, stake, pays, allowed_leg_misses as m_ from refused_quotes")
     out, skipped = [], 0
-    for r in db.execute(f"select {sel} from quotes"):
+    for r in (row for q in sources for row in db.execute(q)):
         try:
             legs = json.loads(r["legs"] or "[]")
         except (TypeError, ValueError):
             legs = []
         k = 0
-        if col and r[col] is not None:
+        if r["m_"] is not None:
             try:
-                k = int(r[col])
+                k = int(r["m_"])
             except (TypeError, ValueError):
                 k = 0
         if k <= 0:
