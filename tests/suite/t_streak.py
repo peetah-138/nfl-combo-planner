@@ -30,6 +30,14 @@ S.res={by,day_today:'2026-12-05'};o.stale=[S.words(up),S.chip(up)];
 S.res={by};o.nodate=S.words(up);
 S.res={by,day_today:'2026-12-05'};o.stalelose=S.words({today:{pl:2,won:1,cashed:0,lost:0},day_today:'2026-12-07'});
 S.res=null;o.nores=S.words(up);
+// a streak longer than the look-back: the start day slides forward daily, so it is flagged capped and no milestone re-fires
+const big={};for(let i=1;i<=80;i++)big[S_addDay(T,-i)]={pl:1,n:1};
+function S_addDay(s,n){return new Date(Date.parse(s+'T12:00:00Z')+n*864e5).toISOString().slice(0,10);}
+const c1=S.plan({by:big,today:T,pl:1,n:1}),c2=S.plan({by:big,today:S_addDay(T,1),pl:1,n:1});
+const big2={};for(let i=1;i<=S.LOOK-1;i++)big2[S_addDay(T,-i)]={pl:1,n:1};
+const c3=S.plan({by:big2,today:T,pl:1,n:1});
+o.cap=[c1.n,c1.capped===true,c2.n,c2.capped===true,c1.start!==c2.start,c3.capped===undefined,Object.keys(c3).join()];
+o.capms=[S.milestonePlan(c1.n,c1.start,['x:30'],true),S.milestonePlan(c2.n,c2.start,['x:30'],c2.capped),S.milestonePlan(30,'a',['a:3'],false).fire.step];
 console.log(JSON.stringify(o));
 """
 r = subprocess.run(["node", "-e", prog, os.path.join(SPA, "streak.js")], capture_output=True, text=True)
@@ -57,8 +65,17 @@ ok("constants", o.get("k") == [[3, 5, 7, 14, 30], 2, 24], o.get("k"))
 ok("now: today's Results snapshot feeds the streak (words and chip)", o["fresh"] == ["2 winning days in a row", True], o.get("fresh"))
 ok("now: a snapshot from another day is never read (no streak, no chip), with or without a date, or with no snapshot",
    o["stale"] == ["", ""] and o["nodate"] == "" and o["nores"] == "" and o["stalelose"] == "", [o.get("stale"), o.get("nodate"), o.get("nores")])
+cp = o.get("cap", [])
+ok("plan: a streak that runs past the look-back is flagged capped (start slides daily); a shorter one is not", cp[:2] == [61, True] and cp[2] >= 60 and cp[3] is True and cp[4] is True and cp[5] is True and cp[6] == "n,start", cp)
+cm = o.get("capms", [])
+ok("milestone: a capped streak fires nothing, day after day, and keeps the memory; an uncapped one still fires its step",
+   cm[0]["fire"] is None and cm[0]["seed"] == ["x:30"] and cm[1]["fire"] is None and cm[1]["seed"] == ["x:30"] and cm[2] == 30, cm)
 lget_keys = lambda t: " ".join(re.findall(r"lset\([^)]*\)", t))
 js, css, man = rd("streak.js"), rd("today.css"), json.load(open(os.path.join(SPA, "MANIFEST.json")))
+ok("css: the chip shrinks and truncates before it can overflow a 360px phone (profit shrinks next; label and arrow never), one line, nothing wraps",
+   re.search(r"\.tdk\{[^}]*flex:0 3 auto[^}]*min-width:0[^}]*overflow:hidden[^}]*text-overflow:ellipsis[^}]*white-space:nowrap", css) is not None
+   and re.search(r"\.tdh \.tdp\{[^}]*min-width:0[^}]*overflow:hidden[^}]*text-overflow:ellipsis[^}]*white-space:nowrap", css) is not None
+   and re.search(r"\.tdh\{min-width:0\}", css) is not None)
 ok("manifest: streak.js right after today.js, before delight.js and boot.js",
    man["js"].index("streak.js") == man["js"].index("today.js") + 1 and man["js"][-2:] == ["delight.js", "boot.js"], man["js"][-6:])
 ok("css: chip never wraps and takes no taps; pressed day controls have a reduced-motion off switch",
