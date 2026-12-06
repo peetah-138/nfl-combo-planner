@@ -35425,7 +35425,7 @@ def lcs_review(t, label, need, pre_of, ch_of, p, guard_ok, gw, kind="combo", sid
         lg = (bet_key([tk for _, tk in need]) if kind == "combo" else league_key(t)) or "mix"
         legs, why = lcs_collect(need, pre_of, ch_of, now)
         would, pct = lcs_judge(legs) if legs else (False, None)
-        block = bool(guard_ok and would and lcs_acts(lg))
+        block = bool(guard_ok and would and kind == "single" and lcs_acts(lg))   # combos feed no evidence (cut combos are unscoreable), so the switch never holds them
         weak = min(legs, key=lambda x: x["q"]) if legs else {}
         _lcs_note({"ts": now, "ticker": t, "kind": kind, "side": side, "league": lg,
                    "game": (weak.get("tk") or t).rsplit("-", 1)[0], "leg": weak.get("tk"), "leg_side": weak.get("side"),
@@ -35618,7 +35618,8 @@ def _lcs_held_late(r, out):
             return None
         if late_seen:
             return out                                      # late, and above the line every time it was looked at
-        last = rows[-1].get("mid")
+        inplay = [x for x in rows if x.get("frac") is not None and (1.0 - float(x["frac"])) < LCS["late_elapsed"] - 1e-9]
+        last = inplay[-1].get("mid") if inplay else None    # the last in-game price BEFORE the late mark (never an after-game row)
         if last is not None and (float(last) >= 0.97 or float(last) <= 0.03):
             return out                                      # decided before the late stretch
         return None

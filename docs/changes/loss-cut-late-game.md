@@ -32,10 +32,10 @@ as late.
     left out of the evidence, never scored on how it ended.
   - **Combos** that were cut are not counted at all. A combo's prices and offers are recorded only while it is held, so after the
     sale there is nothing to judge the late stretch by, and scoring it on the final result would favour switching the veto on. So
-    the veto will not switch on for combos from this evidence for now (the status quo, which is the safe side).
+    the veto will not switch on for combos from this evidence for now (the status quo, which is the safe side). To keep that true in the live code, a combo cut is never held by the veto even when the league's switch is on from singles' evidence; only singles are held.
 - Limits: the shadow log records one leg per row (the weakest leg; for a single, the pick itself) and its clock, for every row, not
   only older ones. The live rule stands down when ANY trouble leg is late, but a combo is not rescored at all, so this does not
-  matter for the evidence. Rows age out of the shadow log after 120 days.
+  matter for the evidence. The shadow rows themselves age out after 120 days, but a single's price history is kept only about 30 days (the price record's own limit and row cap), so the singles evidence window is about 30 days, not 120.
 
 ## Safety
 

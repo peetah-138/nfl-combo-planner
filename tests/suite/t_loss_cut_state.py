@@ -77,13 +77,15 @@ ok("kill switch off: does not act", E.lcs_acts("nba") is False)
 E.CFG["loss_cut_state"] = True
 
 # ---- the review: guards passed + model says comeback + gate on = block; every other combination = no block
-def rev(guard_ok=True, hh=None, sc=live, kind="combo"):
+def rev(guard_ok=True, hh=None, sc=live, kind="single"):
     SC["sc"] = sc
     hh = hh or h
-    return E.lcs_review("C1", "Combo 1", [(s_, tk) for (s_, tk), _ in hh["need"]], hh["pre_of"], hh["ch_of"], hh["p"], guard_ok,
-                        "" if guard_ok else "too early in the game")
+    return E.lcs_review("C1" if kind == "combo" else T, "Combo 1", [(s_, tk) for (s_, tk), _ in hh["need"]], hh["pre_of"], hh["ch_of"], hh["p"], guard_ok,
+                        "" if guard_ok else "too early in the game", kind=kind)
 E.save_json(E.LCS_FILE, {"v": {"nba": 1}})
 blk, say = rev()
+ok("league on, a COMBO review: never blocks (combos feed no evidence, so the switch does not hold them)", rev(kind="combo")[0] is False)
+ok("league on, a single review: blocks", blk is True)
 ok("gate on, guards passed, model says comeback: blocks, with the plain-English line", blk is True and say.startswith("Loss cut held back: model still gives ") and say.endswith("% to win") and "Combo" not in say)
 ok("the guards did NOT pass: the veto never creates a cut (no block)", rev(guard_ok=False)[0] is False)
 ok("a blowout: no block (the cut goes ahead)", rev(sc=blowout)[0] is False)
@@ -160,10 +162,8 @@ ok("no dollar field in the shadow table", not any(w in c for c in cols for w in 
 
 E.save_json(E.LCS_FILE, {"v": {"nba": 1}})
 got = run(now + 20000, live)
-ok("evidence passed for nba: the same cut is HELD (nothing sold)", got == [])
-vl = [r for r in logs if r.get("guard") == E.LCS_GUARD]
-ok("...the line is logged once, in plain English, with no combo number of its own", len(vl) == 1 and vl[0]["note"].startswith("Loss cut held back: model still gives ")
-   and "Combo" not in vl[0]["note"])
+ok("evidence passed for nba: a COMBO's cut still goes ahead (the switch never holds combos)", got == ["C1"])
+ok("...and no 'held back' line is logged for it", not [r for r in logs if r.get("guard") == E.LCS_GUARD])
 got = run(now + 40000, blowout)
 ok("evidence on, but a blowout: the cut still goes ahead (the veto only holds a realistic comeback)", got == ["C1"])
 E.CFG["loss_cut_state"] = False
@@ -455,6 +455,12 @@ tk, sp, rs = one("D", [(120, 0.98, 0.985, 0.5)])
 ok("decided (won) before the late stretch and never late: held keeps how it ended", len(rs) == 1 and abs(rs[0]["d"] - (1 - sp)) < 1e-9)
 tk, sp, rs = one("U", [(120, 0.1, 0.1, 0.5)])
 ok("record ends mid-game with the pick still under the line: unknown, excluded", rs == [])
+tk, sp, rs = one("AG", [(120, 0.1, 0.1, 0.5), (5000, 0.995, 0.995, None)])
+ok("a decided price recorded AFTER the game (no clock), with no late in-play price: excluded", rs == [])
+tk, sp, rs = one("S2", [(120, 0.9, 0.9, 0.5)])
+ok("the last in-game price is high but NOT decided (90%), and no late price: excluded", rs == [])
+tk, sp, rs = one("S3", [(120, 0.98, 0.985, 0.5), (5000, 0.1, 0.1, None)])
+ok("decided before the late stretch, the after-game rows are ignored: held keeps how it ended", len(rs) == 1 and abs(rs[0]["d"] - (1 - sp)) < 1e-9)
 tk, sp, rs = one("N", [])
 ok("no recorded prices after the row: the row is excluded (never scored on how it ended)", rs == [])
 tk, sp, rs = one("N3", [(-500, 0.1, 0.1, 0.05)])

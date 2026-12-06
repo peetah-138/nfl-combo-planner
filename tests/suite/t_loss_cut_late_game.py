@@ -65,7 +65,7 @@ def live(frac, detail):
     return {"state": "in", "frac": frac, "detail": detail, "brk": False, "me": 95, "opp": 100, "wp": 0.35}
 def rev(sc, guard_ok=True):
     SC["sc"] = sc
-    return E.lcs_review("C1", "Combo 1", [("yes", T)], {T: 0.6}, {T: 0.15}, 0.15, guard_ok, "" if guard_ok else "held")
+    return E.lcs_review(T, "Combo 1", [("yes", T)], {T: 0.6}, {T: 0.15}, 0.15, guard_ok, "" if guard_ok else "held", kind="single")
 ok("control: mid game, gate on, guards passed: the cut is held", rev(live(0.4, "Q3 7:12"))[0] is True)
 ok("late game (5% left): the cut is NOT held (normal loss cut proceeds)", rev(live(0.05, "Q4 0:40")) == (False, ""))
 ok("at the boundary (10% left): not held", rev(live(0.10, "Q4 1:12"))[0] is False)
