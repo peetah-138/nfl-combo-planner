@@ -3563,6 +3563,8 @@ def _fetch_account_read(fresh=False, urgent=False):
             acct_partial_clear()
         else:
             acct_partial_record(bets, key_id, started, started_wall)
+            if ACCT_WRITES["n"] != writes0:      # a buy stamped the cache in the gap between the check and the record
+                acct_partial_clear()
         ACCT_FAIL["step"] = "balance"
         return None, None, _acct_fail_note(bal_err)
     try:                                         # the profit scoreboard's ledger (#138): read-only, never in the way

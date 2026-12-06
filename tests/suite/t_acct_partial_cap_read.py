@@ -125,12 +125,15 @@ ok("2b ...with 0 new Kalshi requests during the cooldown", fake["calls"] == c0)
 ok("2c the same combo cost a fresh read would show", v == 1.0)
 
 # 3) expiry
-t0 = E.ACCT_PARTIAL["at"]
-ok("3a still usable at 19 s", E.acct_partial_bets(now=t0 + 19.0) is not None)
-ok("3b usable exactly at the limit", E.acct_partial_bets(now=t0 + E.ACCT_PARTIAL_AGE) is not None)
-ok("3c expired just past the limit", E.acct_partial_bets(now=t0 + E.ACCT_PARTIAL_AGE + 0.01) is None)
+# Fixed, exactly representable clock values on BOTH clocks: no real time, no float rounding at the limit.
+T0, W0, LIM = 1000.0, 2000000000.0, E.ACCT_PARTIAL_AGE
+E.ACCT_PARTIAL.update(at=T0, wall=W0)
+usable = lambda dm, dw: E.acct_partial_bets(now=T0 + dm, wall=W0 + dw) is not None
+ok("3a still usable at 19 s", usable(19.0, 19.0))
+ok("3b usable exactly at the limit", usable(LIM, LIM))
+ok("3c expired just past the limit (either clock)", not usable(LIM + 0.25, LIM) and not usable(LIM, LIM + 0.25))
 ok("3d the limit is at most 20 s", E.ACCT_PARTIAL_AGE <= 20.0)
-ok("3e a negative age (clock oddity) is refused", E.acct_partial_bets(now=t0 - 1.0) is None)
+ok("3e a negative age (clock oddity) is refused", not usable(-1.0, 0.0) and not usable(0.0, -1.0))
 E.ACCT_PARTIAL["at"] = time.monotonic() - 25
 ok("3f aged 25 s: the cap check fails closed (CapUnknown)", cap() == "unknown")
 
@@ -142,6 +145,14 @@ ok("3i wall clock behind the read start: refused", E.acct_partial_bets(wall=E.AC
 ok("3j NaN ages are refused", E.acct_partial_bets(now=float("nan")) is None and E.acct_partial_bets(wall=float("nan")) is None)
 E.ACCT_PARTIAL["wall"] = time.time() - 60
 ok("3k through cap_bets: a slept-through record fails the cap closed", cap() == "unknown")
+
+# 3l) the age handed back is the LARGER of the two clocks (a slept-through wall clock must not look young)
+reset(); fake["bal_err"] = http(429); quiet(E.fetch_account, 60, True)
+t0, w0 = E.ACCT_PARTIAL["at"], E.ACCT_PARTIAL["wall"]
+got = E.acct_partial_bets(now=t0 + 2.0, wall=w0 + 7.0)
+ok("3l wall age 7 s, monotonic age 2 s: the returned age is 7 s", got is not None and abs(got[1] - 7.0) < 1e-6)
+got = E.acct_partial_bets(now=t0 + 9.0, wall=w0 + 3.0)
+ok("3m monotonic age 9 s, wall age 3 s: the returned age is 9 s", got is not None and abs(got[1] - 9.0) < 1e-6)
 
 # 4) invalidation: money moved, a read stamped, another key ID
 reset(); fake["bal_err"] = http(429); quiet(E.fetch_account, 60, True)
