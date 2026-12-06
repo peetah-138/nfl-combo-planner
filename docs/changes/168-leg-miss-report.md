@@ -1,0 +1,9 @@
+# Leg-miss combo pricing report (issue #168)
+
+**Section:** Fair prices and data (offline research tools, next to the ladder consistency report)
+
+Kalshi combos that let one or more legs miss and still pay (`allowed_leg_misses` above 0: the "1MISS" collection today, the planned "2MISS" collection from 2027-01-01) are refused by the engine (#910). Before anyone decides to trade them, `tools/leg_miss_report.py --db <copy of combo_history.db>` measures whether Kalshi's price for them is fair against our own leg-probability model. It is measure-only: private read-only copy of the history file (reuses `resting_bid_replay`), no Kalshi call, never imports the engine, no order, no switch because there is no live path, and no dollar balance in the output.
+
+It reads `quotes` (legs as ticker, market chance, our fair chance; stake; pays). A quote counts as leg-miss when an optional `allowed_leg_misses` (or `misses`) column is above 0, else when its source or a leg ticker contains `MISS` (`2MISS` is 2, bare `MISS` is 1). Our chance it pays is the chance at most k of n legs miss (`at_most_k_miss`, independent legs); Kalshi's implied chance is stake / pays; gap is ours minus Kalshi's in cents per $1 of payout. The stored `outcome` assumes every pick must hit, so it is never used here.
+
+Output: `RESULT leg_miss_counts` (quotes by allowed misses) and `RESULT leg_miss_verdict`: `NO_DATA` (prints "no data yet"), `INCONCLUSIVE` under 200 quotes, then `KALSHI_CHEAP` / `FAIR` / `KALSHI_RICH` by the mean gap against a plus or minus 2 cent band. Caveats: legs in one game are correlated (independence is rough), prices exclude the fee, a quote is not a fill. Expect `NO_DATA` until quotes for these combos are recorded with their miss count (nothing records that today, and logging it is a separate change). A cheap verdict only means a paper study is worth designing; trading on it needs Pete's decision. Test: `t_leg_miss_report.py`.
