@@ -34567,9 +34567,6 @@ def ap_knob_ctl(now):
         for k in ("frozen", "holds"):
             if L.get(k) is not None and not isinstance(L.get(k), dict):
                 raise ValueError(k)
-        for k in ("caution", "brake"):           # same trust rule as Freeze (_ap_raw_fa): a broken record pauses the live steps
-            if raw.get(k) is not None and not isinstance(raw.get(k), dict):
-                raise ValueError(k)
         out["frozen"] = {k for k, v in (L.get("frozen") or {}).items() if v}
         out["holds"] = dict(L.get("holds") or {})
     except Exception as err:

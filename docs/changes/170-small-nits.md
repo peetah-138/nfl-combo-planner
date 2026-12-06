@@ -11,4 +11,8 @@ Nothing here changes how money moves. Each fix only makes a failure louder or sa
    nowhere to go. The watcher now logs one plain line each time that happens, and Settings > The Mac > Alerts shows a short
    heads-up. No alert is sent or held differently, and no new network requests are made.
 
+Known narrow case, left as is on purpose: if the saved file reads fine but its `caution` or `brake` part is damaged, Freeze
+is refused, while the knob autopilot keeps treating a damaged caution record as cautious (an existing, tested rule), so it still
+runs its cautious path. Both are safe directions; pausing the knob autopilot there would break that existing rule.
+
 Tests: `tests/suite/t_small_nits_170.py`.
