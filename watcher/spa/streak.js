@@ -1,0 +1,54 @@
+/* Winning-day streak (Today strip on Live). Display only: nothing here buys, sells, sizes or changes a setting, it fetches nothing and
+   it reads only numbers the Mac already sent (Live's `today` and `day_today`, Results' day rows when Results has been opened).
+   A winning day is a day with at least one settled bet and a profit above zero. Days with no settled bets are skipped (an off day
+   does not break a streak); a losing or flat day ends it. Today counts only once it is up; while today is still empty it neither
+   adds to the streak nor breaks it, and a losing today shows no streak at all (no guilt trip). The Today strip shows a small
+   "N days up" chip from two days on. A milestone toast (3, 5, 7, 14, 30 days) shows once per streak, remembered on the phone
+   (localStorage cw_streak, as keys only: no money is stored); the first look on a phone seeds the memory and says nothing, so a
+   reload never replays one. No dollar amount is shown or logged here. Motion: one small pop on the chip when its count changes,
+   transform and opacity only, never with reduced motion. The pure parts are exported on Streak and exact-value tested by t_streak.py. */
+const Streak=(()=>{
+const STEPS=[3,5,7,14,30],MIN_SHOW=2,KEEP=24,LOOK=60,TOAST_DELAY=5300;
+const addDay=(s,n)=>new Date(Date.parse(s+'T12:00:00Z')+n*864e5).toISOString().slice(0,10);
+// ---- pure parts
+/* o: {by:{day:{pl,n}}, today:'YYYY-MM-DD', pl, n} (pl, n: today's live profit and settled count). -> {n, start} (n = 0: no streak) */
+function plan(o){o=o||{};const by=o.by||{},today=o.today;if(typeof today!=='string'||!/^\d{4}-\d\d-\d\d$/.test(today))return {n:0,start:''};
+ const pl=+o.pl,cnt=+o.n||0;let n=0,start='';
+ if(cnt>0){if(!(pl>0.004))return {n:0,start:''};n=1;start=today;}
+ const keys=Object.keys(by).filter(k=>k<today).sort();if(!keys.length)return {n,start};
+ const low=keys[0];
+ for(let i=1,d=addDay(today,-1);i<=LOOK&&d>=low;i++,d=addDay(d,-1)){const r=by[d];
+  if(!r||!(+r.n>0))continue;                       // an off day: skipped, not a break
+  if(+r.pl>0.004){n++;start=d;}else break;}
+ return {n,start};}
+const chipText=n=>n>=MIN_SHOW?'🔥 '+n+' days up':'';
+/* the highest milestone newly reached. seen = keys already shown (null = first look: remember, say nothing). */
+function milestonePlan(n,start,seen){const keys=STEPS.filter(s=>n>=s&&start).map(s=>start+':'+s);
+ if(!Array.isArray(seen))return {seed:keys.slice(-KEEP),fire:null};
+ const fresh=keys.filter(k=>!seen.includes(k)),seed=seen.concat(fresh).slice(-KEEP);
+ if(!fresh.length)return {seed,fire:null};
+ const step=+fresh[fresh.length-1].split(':')[1];
+ return {seed,fire:{step,text:step+' winning days in a row'}};}
+// ---- page wiring (browser only)
+const lget=k=>{try{return localStorage.getItem(k);}catch(e){return null;}};
+const lset=(k,v)=>{try{localStorage.setItem(k,v);}catch(e){}};
+const reduceNow=()=>{try{return matchMedia('(prefers-reduced-motion: reduce)').matches;}catch(e){return false;}};
+function now(d){if(!d||d.error||!d.today)return {n:0,start:''};const by=S.res&&!S.res.error?resDays(S.res):{};
+ return plan({by,today:d.day_today||pacToday(),pl:d.today.pl,n:(+d.today.won||0)+(+d.today.cashed||0)+(+d.today.lost||0)});}
+/* the chip inside the Today strip's header line (no new line, so nothing below it moves) */
+function chip(d){const s=now(d),t=chipText(s.n);
+ return t?`<span class="tdk" aria-label="${s.n} winning days in a row">${t}</span>`:'';}
+function check(){if(S.view!=='live'||!S.liveNet||document.hidden)return;const d=S.live,s=now(d);
+ const el=document.querySelector('.tdy .tdk');
+ if(el&&S.stkShown!==s.n){const had=S.stkShown!=null;S.stkShown=s.n;
+  if(had&&typeof Motion!=='undefined'&&Motion.ok()&&el.animate&&Motion.claim(el,'streak',400))try{el.animate([{opacity:.4,transform:'scale(.8)'},{opacity:1,transform:'scale(1.08)',offset:.6},{opacity:1,transform:'none'}],{duration:360,easing:'cubic-bezier(.22,.8,.24,1)'});}catch(e){}}
+ else if(!el)S.stkShown=s.n;
+ let seen=null;try{seen=JSON.parse(lget('cw_streak')||'null');}catch(e){}
+ const p=milestonePlan(s.n,s.start,seen);lset('cw_streak',JSON.stringify(p.seed));
+ if(!p.fire)return;
+ setTimeout(()=>{if(document.hidden)return;toast(p.fire.text,5000,'good');   // after the day-in-the-green toast has had its moment
+  try{if(typeof Motion!=='undefined'&&Motion.ok()&&!reduceNow()&&typeof Motion4!=='undefined')Motion4.confetti(14,{});}catch(e){}},TOAST_DELAY);}
+function install(){if(typeof todayFx==='function'){const o=todayFx;todayFx=function(){const r=o.apply(this,arguments);try{check();}catch(e){}return r;};}}
+try{if(typeof document!=='undefined'&&typeof S!=='undefined'&&typeof todayFx==='function')install();}catch(e){}
+return {plan,chip,chipText,milestonePlan,STEPS,MIN_SHOW,KEEP,LOOK};})();
+if(typeof module!=='undefined'&&module.exports)module.exports=Streak;
