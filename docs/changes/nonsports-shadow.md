@@ -33,7 +33,7 @@ at the ask on each strike a little before the market closed, what would that hav
   its own day. Only H1 gets a verdict; every other line is labelled EXPLORATORY so slicing the data many ways cannot
   manufacture a result.
 - **The report.** `python3 tools/nonsports_shadow_report.py --db ~/combowatch/combo_history.db` (read-only, no network).
-  It prints `COUNT` lines (rows, strikes, settled, void, events) and one `RESULT` line per series, side and price band
+  It prints `COUNT` lines (rows, strikes, settled, void, days) and one `RESULT` line per series, side and price band
   (`all`, `yes_2_35c`, `upside_yes_2_35c`): contracts, days, mean cents per contract after fee, and the 5th and 95th
   percentile of the day-level bootstrap (13 hourly ladders = one cluster), H1-only verdicts, the real watcher loop run with a fake clock (it sleeps every pass and survives errors from both calls). H1 alone carries a verdict: COLLECTING (under 60 settled days), PROVE (low end above 0),
   KILL (high end below 0), INCONCLUSIVE. Weekly gas is count-only: the log keeps 120 days (about 17 weeks), never the 60 weeks a verdict needs, so it never gets one. The report also notes that it uses the smooth fee while Kalshi rounds up per order with a 1 cent minimum. Counts and cents only; no account figures. A verdict changes nothing by itself:
