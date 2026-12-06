@@ -24,7 +24,7 @@ with sync_playwright() as pw:
     pg.goto(B + "/app"); time.sleep(5)
     try:
         blocked = pg.evaluate("()=>{try{localStorage.getItem('x');return false}catch(e){return true}}")
-    except Exception as e:
+    except Exception:
         blocked = False
     if not blocked:
         probs.append("test setup: storage was not actually blocked")
