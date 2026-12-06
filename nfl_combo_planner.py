@@ -31943,7 +31943,7 @@ class _RidePasses:
                 return None
         return (bool(lcs_on()), bool(ROLE_BACKUP), mt(LCS_FILE), mt(_fa_path()))
 
-    def _hold(self, c, cut_at):
+    def _hold(self, c, cut_at, slp=None):
         """The replay's cut moments with the state-aware loss-cut veto applied (the live hooks turn a cut into a hold; the replay used
         to cut there anyway). TIGHTEN-ONLY and fail-open: the result is always a subset of `cut_at` (a held cut is only ever removed,
         never added or moved). The veto counts only where live would act on it right now (kill switch on, not the Pi, the league's own
@@ -31951,7 +31951,9 @@ class _RidePasses:
         writes ONE row per bet per episode (LCS['gap'], 6 h), at the first cut candidate, so a row stands for the whole episode: every cut
         moment from LCS['replay_win'] seconds before the row is held, and so is every following one that continues the same run (no break
         of more than SL_GAP seconds between cut moments), up to LCS['gap'] after the row. Holding only the first moments would show a short
-        dip's benefit but hide a long dip's cost. No row, no table, another bet, a run that broke, or any error = cut_at as it was."""
+        dip's benefit but hide a long dip's cost. A cut moment that is LATE (any trouble leg at LCS['late_elapsed'] of the game or more, by the
+        recorded score line in `slp`; no readable clock = late, fail open) is never held: live stands the veto down there, so the cut stays.
+        No row, no table, another bet, a run that broke, or any error = cut_at as it was."""
         try:
             if not cut_at:
                 return cut_at
@@ -31976,11 +31978,26 @@ class _RidePasses:
             if not self._acts[lg]:
                 return cut_at
             win, span, brk = LCS["replay_win"], LCS["gap"], SL_GAP
+            at = {round(ts): cur for ts, cur in (slp or [])}
+            codes = {x["ticker"]: ticker_sport(x["ticker"]) or "" for x in c.get("legs") or [] if x.get("ticker")}
+
+            def late(x):
+                cur = at.get(x)
+                if cur is None:
+                    return True                            # no recorded score line for this moment: fail open (the cut stays)
+                trouble = [tk for tk in tks if tk in cur and cur[tk][0] < SL_UNDER]
+                if not trouble:
+                    return True
+                for tk in trouble:
+                    pl = _sl_played(codes.get(tk, ""), cur[tk][1])[0]
+                    if pl is None or pl >= LCS["late_elapsed"] - 1e-9:
+                        return True
+                return False
             held = set()
             for s_ in stamps:
                 prev = None
                 for x in sorted(cut_at):
-                    if x < s_ - win or x > s_ + span:
+                    if x < s_ - win or x > s_ + span or late(x):
                         continue
                     if x <= s_ + win or (prev is not None and x - prev <= brk):
                         held.add(x)
@@ -32010,7 +32027,7 @@ class _RidePasses:
         pr, tp, trail = r["pr"], r["tp"], r["trail"]
         loss = pr["loss"]
         cut_at = _cut_guard_ts(c, r["slp"], loss) if loss else None
-        cut_at = self._hold(c, cut_at) if cut_at else cut_at   # the loss-cut veto: a held cut is no cut here either (tighten-only, fail-open)
+        cut_at = self._hold(c, cut_at, r["slp"]) if cut_at else cut_at   # the loss-cut veto: a held cut is no cut here either (tighten-only, fail-open)
         mk = dict(c.get("_mk") or {}, hair=bool(hair))
         got = _replay_real(c, r["path"], pr["floor"], pr["lam"], loss, trail=trail, cut_at=cut_at, tp=tp, ex=r["ex"],
                            mk=mk, rm=lam)
@@ -35260,6 +35277,7 @@ LCS = {"edge": 0.08,          # a comeback is "realistic" when the model gives t
        "min_n": 20, "week": 7 * 86400, "days": 120, "follow_days": 5, "max_rows": 5000, "buf_max": 500,
        "gap": 6 * 3600,       # one row per bet and reason per 6 hours (an episode), never one per tick
        "log": 30,
+       "late_elapsed": 0.90,  # once this share of the game has been played the veto stops holding cuts back (only ever removes a hold)
        "replay_win": 150}     # the Let it ride replay holds a cut only within this many seconds of a recorded would-veto row for the same bet
 LCS_BUF = {"rows": [], "seen": {}, "lock": threading.Lock(), "ddl": None, "push": []}
 LCS_GUARD = "comeback still realistic"
@@ -35327,11 +35345,25 @@ def lcs_judge(legs, edge=None, cb_rate=None):
         q, m, cb = lg.get("q"), lg.get("model"), lg.get("cb")
         if q is None or m is None:
             return False, None
+        if "frac" in lg and _lcs_late(lg.get("frac")):   # late in the game (or an unreadable clock): the normal loss cut proceeds
+            return False, None
         if m >= q + edge or (cb is not None and cb >= cb_rate and m >= q):   # the recovery rate never overrides a model below Kalshi
             say.append(m)
         else:
             return False, None
     return True, round(100 * min(say))
+
+
+def _lcs_late(frac):
+    """True when about LCS['late_elapsed'] of the game has been played (frac = share of the game LEFT), or when the clock is
+    missing or unreadable (fail open: no veto). Only ever makes the veto stand down."""
+    try:
+        left = float(frac)
+        if not math.isfinite(left):
+            return True
+        return (1.0 - left) >= LCS["late_elapsed"] - 1e-9
+    except (TypeError, ValueError):
+        return True
 
 
 def _lcs_period(sc):
@@ -35387,7 +35419,8 @@ def lcs_replay_rows(now=None):
             return {}
         since = (now or time.time()) - LCS["days"] * 86400
         out = {}
-        for r in store_rows("select ts, ticker, kind from loss_cut_state where guard='ok' and would_veto=1 and ts > ? order by ts", (since,)) or []:
+        for r in store_rows("select ts, ticker, kind from loss_cut_state where guard='ok' and would_veto=1 and ts > ? "
+                              "and frac > ? order by ts", (since, 1 - LCS["late_elapsed"] + 1e-9)) or []:
             try:
                 ts = float(r["ts"])                          # a row with no usable time is skipped, never blanks the rest
                 if r.get("ticker") and math.isfinite(ts):
@@ -35427,7 +35460,7 @@ def lcs_review(t, label, need, pre_of, ch_of, p, guard_ok, gw, kind="combo", sid
         lg = (bet_key([tk for _, tk in need]) if kind == "combo" else league_key(t)) or "mix"
         legs, why = lcs_collect(need, pre_of, ch_of, now)
         would, pct = lcs_judge(legs) if legs else (False, None)
-        block = bool(guard_ok and would and lcs_acts(lg))
+        block = bool(guard_ok and would and kind == "single" and lcs_acts(lg))   # combos feed no evidence (cut combos are unscoreable), so the switch never holds them
         weak = min(legs, key=lambda x: x["q"]) if legs else {}
         _lcs_note({"ts": now, "ticker": t, "kind": kind, "side": side, "league": lg,
                    "game": (weak.get("tk") or t).rsplit("-", 1)[0], "leg": weak.get("tk"), "leg_side": weak.get("side"),
@@ -35578,6 +35611,57 @@ def _lcs_has_sell_log():
         return False
 
 
+def _lcs_held_late(r, out):
+    """What holding a cut that WAS made would really have paid under today's late-game rule, per contract of payout after fees:
+    the veto stands down once LCS['late_elapsed'] of the game is played, so a bet still under the cut line then is sold there, not
+    carried to its result. SINGLES ONLY, from the single's own recorded price path (`price_path`: bid, mid and the share of the game
+    left, kept until the game is over, also after the sale). From the row's time, the first moment the game is late with the pick
+    under SL_UNDER gives the after-fee sale value (the latest recorded bid within SINGLES_SELL_AGE, less the fee); a pick above the
+    line at a late moment is skipped (a later dip is still caught). `out` (how it ended) comes back only with positive evidence that
+    no late sale would have happened: the record shows the game late with the pick above the line the whole way, or the last recorded
+    price is already decided (97% or 3%). Everything else is None (the row is NOT counted): no recorded prices after the row, no
+    readable clock, no recorded bid at the late moment, a no-side single, or any error. A COMBO is always None: its prices stop at
+    the sale (offers are recorded only while it is held), so a cut combo has no honest late sale value and never feeds the evidence.
+    The row records one leg (the weak one; for a single, the pick itself). Never raises."""
+    try:
+        if r.get("kind") != "single" or (r.get("leg_side") or "yes") == "no":
+            return None
+        tk = r.get("leg") or r["ticker"]
+        _price_table()
+        rows = store_rows("select ts, bid, mid, frac from price_path where ticker=? and ts >= ? order by ts", (tk, float(r["ts"])))
+        if not rows:
+            return None
+        clock = late_seen = False
+        for x in rows:
+            if x.get("frac") is None:
+                continue
+            clock = True
+            if (1.0 - float(x["frac"])) < LCS["late_elapsed"] - 1e-9:
+                continue
+            late_seen = True
+            ch = x.get("mid") if x.get("mid") is not None else x.get("bid")
+            if ch is None or float(ch) >= SL_UNDER:
+                continue                                    # above the cut line at a late moment: nothing to sell yet
+            at = float(x["ts"])
+            b = store_rows("select bid from price_path where ticker=? and ts <= ? and ts >= ? and bid is not null order by ts desc limit 1",
+                           (tk, at, at - SINGLES_SELL_AGE))
+            bid = float(b[0]["bid"]) if b else 0.0
+            if not 0 < bid < 1:
+                return None
+            return round(min(bid - single_fee(bid), 1.0), 4)
+        if not clock:
+            return None
+        if late_seen:
+            return out                                      # late, and above the line every time it was looked at
+        inplay = [x for x in rows if x.get("frac") is not None and (1.0 - float(x["frac"])) < LCS["late_elapsed"] - 1e-9]
+        last = inplay[-1].get("mid") if inplay else None    # the last in-game price BEFORE the late mark (never an after-game row)
+        if last is not None and (float(last) >= 0.97 or float(last) <= 0.03):
+            return out                                      # decided before the late stretch
+        return None
+    except Exception:
+        return None
+
+
 def _lcs_rows(now):
     """Cut candidates the guards passed, that the model said to hold, and that ended, scored on what really happened:
     {k: when, lg, d: the held path minus the cut path, per contract of payout, s: 1}. One per game (the first).
@@ -35589,8 +35673,9 @@ def _lcs_rows(now):
     if not _lcs_table():
         raise RuntimeError("loss cut table unavailable")
     since = now - LCS["days"] * 86400
-    rows = store_rows("select ts, ticker, league, game, acted, cutval, out from loss_cut_state where guard='ok' and would_veto=1 "
-                      "and out in (0,1) and ts > ? order by ts", (since,))
+    rows = store_rows("select ts, ticker, kind, leg, leg_side, league, game, acted, cutval, out from loss_cut_state where guard='ok' "
+                      "and would_veto=1 and out in (0,1) and ts > ? and frac > ? order by ts",   # an unknown clock (NULL) counts as late: not read
+                      (since, 1 - LCS["late_elapsed"] + 1e-9))
     sales = {}
     for r in store_rows("select ts, ticker, kind, offer, cost, pays, frac, chance, live, ask, disc from sell_log "
                         "where result='sold' and ts > ? order by ts", (since,)):
@@ -35605,7 +35690,9 @@ def _lcs_rows(now):
         if r["acted"]:                                  # held back: judged against the offer it had, on the path it really took
             cut, held = r["cutval"], (sale if later else float(r["out"]))
         else:                                           # cut anyway: judged on the real sale, against holding to the end
-            cut, held = sale, float(r["out"])
+            cut, held = sale, _lcs_held_late(r, float(r["out"]))   # live stands the veto down late, so "held" ends at the late sale, not the result
+            if held is None:
+                continue                                    # no recorded prices to judge the late stretch: never counted
         if cut is None or held is None or (later and sale is None):
             continue
         d = float(held) - float(cut)

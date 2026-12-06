@@ -71,7 +71,6 @@ E.get_cash_offer = lambda t, f=1.0: {"offer": 2.5, "frac": 1.0, "rfq": "x", "con
 E.fresh_offer = lambda t: None
 E.fetch_account = lambda **k: ([{"ticker": "C1", "status": "pending", "pays": 20}], None)
 E.sold_today = lambda: 0
-E.smart_sell_singles = lambda: []
 E.accept_cash = lambda t, floor=None: (sold.append(t), "✅ sold")[1]
 real_log = E.log_decision
 E.log_decision = lambda rec: (logs.append(rec), real_log(rec))
@@ -81,16 +80,24 @@ plan = {"acts": {}}
 clock = {"base": now}
 
 
+E.sell_single_now = lambda t, side, n, price: (sold.append(t), (n, None))[1]
+E.resting_single_sells = lambda: set()
+E.MINE["pre_single"] = {T: 0.6}
+XS = {"t": T, "kind": "win", "sport": "nba", "side": "yes", "n": 10, "cost": 5.0, "chance": 0.12, "state": "live", "label": "Lakers to win"}
+E.SINGLES.update(items=[XS], mk={T: {"yes_bid_dollars": "0.11", "yes_ask_dollars": "0.13"}})
+
+
 def tick(dt_):
+    """One pass of the real smart_sell_singles (the veto only ever holds a SINGLE's cut; combos are never held by it)."""
     SC["sc"] = live
     E.time.time = lambda: clock["base"] + dt_
     E.SCORES_BY["nba"]["at"] = clock["base"] + dt_
-    E.MINE["hold"] = {"C1": dict(h)}
-    return E.auto_sell_now(plan)
+    E.SINGLES["at"] = clock["base"] + dt_
+    return E.smart_sell_singles()
 
 
 def run():
-    """The learned cut on the faked combo, five checks: what got sold (the same evidence, the same game each time)."""
+    """The learned cut on the faked single, five checks: what got sold (the same evidence, the same game each time)."""
     clock["base"] += 20000
     E.MINE["sl_streak"] = {}; E.MINE["cut_told"] = {}; sold.clear(); logs.clear(); E.COMBO_WAIT.clear()
     with contextlib.redirect_stdout(io.StringIO()):
@@ -109,7 +116,7 @@ ok("(control) evidence on, switch on: the cut is held", run() == [])
 
 # ---- 1. each control flips what really happens
 E.CFG["loss_cut_state"] = False
-ok("the switch off: the cut sells as today", run() == ["C1"])
+ok("the switch off: the cut sells as today", run() == [T])
 ok("...and the view hides the line", E.lcs_view() == {"on": False})
 E.CFG["loss_cut_state"] = True
 ok("the switch back on: held again", run() == [])
@@ -119,7 +126,7 @@ ok("...in the app's own words, not 'Full auto is managing this'", v["text"].star
 ok("the phone buttons carry distinct aria-labels and the toggle is greyed with the sell switches",
    all(f'aria-label="{x} loss-cut hold-back"' in SETJS for x in ("Undo", "Freeze", "Resume")) and "it keeps no notes.',!v.auto_sell||!v.smart_sell)" in SETJS)
 ok("a Freeze tap saves and reports", E.lcs_freeze_act(True)[0] is True and E.lcs_view()["frozen"] is True)
-ok("frozen: the cut sells (the veto stops holding)", run() == ["C1"])
+ok("frozen: the cut sells (the veto stops holding)", run() == [T])
 _fz = E.lcs_view()
 ok("the line now offers Resume (frozen), not Undo; it says no cuts are held back and never claims it is holding any",
    _fz["frozen"] and "Frozen: no loss cuts are held back until you Resume." in _fz["text"] and "is holding back" not in _fz["text"] and "stays as it is" not in _fz["text"])
@@ -130,7 +137,7 @@ ok("a Resume tap saves and reports", E.lcs_freeze_act(False)[0] is True and E.lc
 ok("resumed: held again", run() == [])
 ok_, msg = E.lcs_undo_act()
 ok("an Undo tap turns the league off, with a plain message", ok_ is True and "NBA" in msg and NOSIGN(msg))
-ok("undone: the cut sells", run() == ["C1"])
+ok("undone: the cut sells", run() == [T])
 st = E._lcs_state()
 ok("...and stays held off for the 14 days, logged as undone", st["v"]["nba"] == 0 and st["holds"]["nba"] > now + 13 * 86400 and st["log"][-1]["why"] == "undone by you")
 ok("a second Undo has nothing to undo", E.lcs_undo_act()[0] is False and E.lcs_view()["can_undo"] is False)
@@ -147,17 +154,17 @@ state()
 real_acts = E.lcs_acts
 E.lcs_acts = mutate("lcs_acts", ' and not st["frozen"].get(LCS_ALL)', "")
 E.lcs_freeze(E.LCS_ALL, True)
-ok("MUTANT: lcs_acts ignoring Freeze still holds the cut, so 'frozen: the cut sells' would break (caught)", run() != ["C1"])
+ok("MUTANT: lcs_acts ignoring Freeze still holds the cut, so 'frozen: the cut sells' would break (caught)", run() != [T])
 E.lcs_freeze(E.LCS_ALL, False)
 E.lcs_acts = real_acts
 E.lcs_freeze(E.LCS_ALL, True)
-ok("(real code) the same frozen state sells the cut", run() == ["C1"])
+ok("(real code) the same frozen state sells the cut", run() == [T])
 E.lcs_freeze(E.LCS_ALL, False)
 
 real_on = E.lcs_on
 E.lcs_on = lambda: True                          # a switch that is not read
 E.CFG["loss_cut_state"] = False
-ok("MUTANT: a veto that ignores the switch still holds with it off, so 'switch off: the cut sells' would break (caught)", run() != ["C1"])
+ok("MUTANT: a veto that ignores the switch still holds with it off, so 'switch off: the cut sells' would break (caught)", run() != [T])
 E.lcs_on = real_on
 E.CFG["loss_cut_state"] = True
 
@@ -169,17 +176,16 @@ ok("MUTANT: an Undo that saves nothing is reported as a failure, never as done, 
 E.lcs_undo = _undo
 ok("(real code) the same tap undoes it", E.lcs_undo_act()[0] is True)
 
-# the combo path in auto_sell_now itself: drop the line that turns a veto into a hold
+# the single path in smart_sell_singles itself: drop the line that turns a veto into a hold
 state()
-real_sell = E.auto_sell_now
-E.auto_sell_now = mutate("auto_sell_now", "                        if blk:\n                            cut_ready[t] = False\n",
-                         "                        if blk:\n                            pass\n", wrap=E._as_auto)
-ok("MUTANT: auto_sell_now's veto line removed: the cut sells although the veto said hold (so the 'held' check would break, caught)", run() == ["C1"])
-E.auto_sell_now = real_sell
+real_sell = E.smart_sell_singles
+E.smart_sell_singles = mutate("smart_sell_singles", "                    if blk:\n                        cut_ok = False\n", "                    if blk:\n                        pass\n")
+ok("MUTANT: auto_sell_now's veto line removed: the cut sells although the veto said hold (so the 'held' check would break, caught)", run() == [T])
+E.smart_sell_singles = real_sell
 ok("(real code) the same game is held", run() == [])
-E.auto_sell_now = mutate("auto_sell_now", "blk, say = lcs_review(", "blk, say = (False, '') if True else lcs_review(", wrap=E._as_auto)
-ok("MUTANT: auto_sell_now never asks the veto: the cut sells (caught)", run() == ["C1"])
-E.auto_sell_now = real_sell
+E.smart_sell_singles = mutate("smart_sell_singles", "blk, say = lcs_review(", "blk, say = (False, '') if True else lcs_review(")
+ok("MUTANT: auto_sell_now never asks the veto: the cut sells (caught)", run() == [T])
+E.smart_sell_singles = real_sell
 ok("(real code) held again", run() == [])
 
 # ---- 3. the Autopilot log: the held cut shows as one plain line, no dollars
@@ -200,6 +206,7 @@ def seed(n, prefix, out):
     for i in range(n):
         E.store_x("insert into loss_cut_state(ts, ticker, kind, side, league, game, guard, p, would_veto, acted, out, cutval) values(?,?,?,?,?,?,?,?,?,?,?,?)",
                   (now - 86400 * 30 + i * 3600, "%s%d" % (prefix, i), "combo", "yes", "nba", "%sG%d" % (prefix, i), "ok", 0.15, 1, 1, out(i), 0.15))
+        E.store_x("update loss_cut_state set frac = 0.5 where frac is null")
 
 
 E.store_x("delete from loss_cut_state")
