@@ -5,7 +5,8 @@
    adds to the streak nor breaks it, and a losing today shows no streak at all (no guilt trip). The Today strip shows a small
    "N days up" chip from two days on. A milestone toast (3, 5, 7, 14, 30 days) shows once per streak, remembered on the phone
    (localStorage cw_streak, as keys only: no money is stored); the first look on a phone seeds the memory and says nothing, so a
-   reload never replays one. No dollar amount is shown or logged here. Motion: one small pop on the chip when its count changes,
+   reload never replays one. The look-back is LOOK days: past it the streak's start day slides forward every day, so a streak that hits
+   the limit is flagged `capped` and its milestone keys are dropped (every step up to 30 already fired on the way; none re-fires daily). No dollar amount is shown or logged here. Motion: one small pop on the chip when its count changes,
    transform and opacity only, never with reduced motion. The pure parts are exported on Streak and exact-value tested by t_streak.py. */
 const Streak=(()=>{
 const STEPS=[3,5,7,14,30],MIN_SHOW=2,KEEP=24,LOOK=60,TOAST_DELAY=5300;
@@ -17,13 +18,14 @@ function plan(o){o=o||{};const by=o.by||{},today=o.today;if(typeof today!=='stri
  if(cnt>0){if(!(pl>0.004))return {n:0,start:''};n=1;start=today;}
  const keys=Object.keys(by).filter(k=>k<today).sort();if(!keys.length)return {n,start};
  const low=keys[0];
- for(let i=1,d=addDay(today,-1);i<=LOOK&&d>=low;i++,d=addDay(d,-1)){const r=by[d];
+ let i=1,d=addDay(today,-1);
+ for(;i<=LOOK&&d>=low;i++,d=addDay(d,-1)){const r=by[d];
   if(!r||!(+r.n>0))continue;                       // an off day: skipped, not a break
   if(+r.pl>0.004){n++;start=d;}else break;}
- return {n,start};}
+ return i>LOOK&&d>=low?{n,start,capped:true}:{n,start};}
 const chipText=n=>n>=MIN_SHOW?'🔥 '+n+' days up':'';
 /* the highest milestone newly reached. seen = keys already shown (null = first look: remember, say nothing). */
-function milestonePlan(n,start,seen){const keys=STEPS.filter(s=>n>=s&&start).map(s=>start+':'+s);
+function milestonePlan(n,start,seen,capped){const keys=capped?[]:STEPS.filter(s=>n>=s&&start).map(s=>start+':'+s);
  if(!Array.isArray(seen))return {seed:keys.slice(-KEEP),fire:null};
  const fresh=keys.filter(k=>!seen.includes(k)),seed=seen.concat(fresh).slice(-KEEP);
  if(!fresh.length)return {seed,fire:null};
@@ -46,7 +48,7 @@ function check(){if(S.view!=='live'||!S.liveNet||document.hidden)return;const d=
   if(had&&typeof Motion!=='undefined'&&Motion.ok()&&el.animate&&Motion.claim(el,'streak',400))try{el.animate([{opacity:.4,transform:'scale(.8)'},{opacity:1,transform:'scale(1.08)',offset:.6},{opacity:1,transform:'none'}],{duration:360,easing:'cubic-bezier(.22,.8,.24,1)'});}catch(e){}}
  else if(!el)S.stkShown=s.n;
  let seen=null;try{seen=JSON.parse(lget('cw_streak')||'null');}catch(e){}
- const p=milestonePlan(s.n,s.start,seen);lset('cw_streak',JSON.stringify(p.seed));
+ const p=milestonePlan(s.n,s.start,seen,s.capped);lset('cw_streak',JSON.stringify(p.seed));
  if(!p.fire)return;
  setTimeout(()=>{if(document.hidden)return;toast(p.fire.text,5000,'good');   // after the day-in-the-green toast has had its moment
   try{if(typeof Motion!=='undefined'&&Motion.ok()&&!reduceNow()&&typeof Motion4!=='undefined')Motion4.confetti(14,{});}catch(e){}},TOAST_DELAY);}

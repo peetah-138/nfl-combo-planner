@@ -35684,8 +35684,8 @@ def _lcs_rows(now):
         sales.setdefault(r["ticker"], []).append(r)
     out, seen = [], set()
     for r in rows:
-        if r["acted"] and r["kind"] != "single":
-            continue                                        # old held-combo rows (live holds singles only): not evidence
+        if r["kind"] != "single":
+            continue                                        # combos (held or cut) are not evidence, and never take a game's slot below
         if (r["league"], r["game"]) in seen:
             continue
         seen.add((r["league"], r["game"]))

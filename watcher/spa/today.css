@@ -24,7 +24,9 @@
 .tdnote,.tdwk{font-size:var(--t-sm);margin-top:var(--s2)}.tdwk{padding-top:var(--s3);border-top:1px solid var(--line)}
 .tdempty{padding:var(--s5) var(--s3)}
 /* winning-day streak chip (streak.js): sits in the header line, never wraps, takes no taps of its own */
-.tdk{flex:none;white-space:nowrap;font-size:var(--t-xs);font-weight:800;color:var(--yes);background:var(--yesbg);border-radius:var(--r-sm);padding:2px var(--s2);align-self:center}
+.tdk{flex:0 3 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:var(--t-xs);font-weight:800;color:var(--yes);background:var(--yesbg);border-radius:var(--r-sm);padding:2px var(--s2);align-self:center}
+/* a 360px phone with a 4-digit profit: the header line stays one line, the chip gives way first (ellipsis), then the profit; the label and arrow never shrink */
+.tdh{min-width:0}.tdh .tdl,.tdh .tdg{flex:none}.tdh .tdp{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 /* pressed state on the day controls (instant, transform only; the reduced-motion block below removes the shrink) */
 .tdc,.tdsw button{transition:transform var(--dur-1) var(--ease),background-color var(--dur-1) var(--ease)}
 .tdc:active,.tdsw button:active{transform:scale(.96)}.tdsw button:active:not(.on){background:var(--panel)}

@@ -354,10 +354,10 @@ E._fa_update(lambda s_: s_.update(caution={"level": 0}))
 ok("...caution cleared: the veto is back", msum(pc, rc) == withv)
 
 # 4. the real gate on a veto world: 0.05 steps, fences unchanged
-def run_gate(ride, shares, looks=4, rowsfn=veto_rows):
+def run_gate(ride, shares, looks=4, rowsfn=veto_rows, sg=False):
     league_on(True)
     for k in range(looks):
-        clear(); seed("dip", 90, k, shares)
+        clear(); seed("dip", 90, k, shares, sg=sg)
         if rowsfn:
             rr, _p = load(k); rowsfn(rr)
         if k == 0:
@@ -369,6 +369,10 @@ lo, hi = E.ride_bounds(2)
 v = run_gate(2, None, looks=1)
 v_no = run_gate(2, None, looks=1, rowsfn=None)
 ok("Balanced, combo veto rows recorded: a combo is never held, so the evidence is exactly what it is without them (one 0.05 notch)", v == v_no == 1.05)
+vs = run_gate(2, None, looks=1, sg=True)
+vs_no = run_gate(2, None, looks=1, rowsfn=None, sg=True)
+ok("a single-only world (every bet filed as a single, the veto rows recorded): the gate runs and saves nothing or one 0.05 step inside Balanced's fence",
+   all(x is None or (abs(round(x * 20) - x * 20) < 1e-9 and lo - 1e-9 <= x <= hi + 1e-9) for x in (vs, vs_no)))
 seen = []
 for k in range(6):
     clear(); seed("dip", 90, k, None); rr, _p = load(k); veto_rows(rr); league_on(True); E.ride_cache_clear()
