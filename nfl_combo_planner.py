@@ -675,6 +675,32 @@ def fetch_series(series):
     return out
 
 
+SERIES_429_TRIES = 2          # extra tries after a 429 on one market page (bounded: never a loop)
+SERIES_429_WAIT = 1.0         # seconds before the first extra try, doubling once
+SERIES_429_CAP = 3.0          # longest pause we take, even if Kalshi's Retry-After asks for more
+_series_sleep = time.sleep    # tests replace this
+
+
+def _get_429_paused(url, params):
+    """One page read. On HTTP 429, pause briefly (Retry-After honoured, capped at SERIES_429_CAP) and try again at most
+    SERIES_429_TRIES times. Fails closed: if it is still 429 the last answer is returned and the caller's raise_for_status
+    raises exactly as before. Any other answer, or an exception, passes straight through."""
+    tries = 0
+    while True:
+        r = requests.get(url, params=params, timeout=20)
+        if getattr(r, "status_code", None) != 429 or tries >= SERIES_429_TRIES:
+            return r
+        wait = SERIES_429_WAIT * (2 ** tries)
+        try:
+            ra = float((getattr(r, "headers", None) or {}).get("Retry-After"))
+            if ra >= 0:
+                wait = max(wait, ra)
+        except (TypeError, ValueError, AttributeError):
+            pass
+        _series_sleep(min(wait, SERIES_429_CAP))
+        tries += 1
+
+
 def fetch_series_raw(series):
     """The open markets of one series, paged from Kalshi (20 s a page). Touches no shared state and no league globals,
     so a caller may run it with no lock held; fetch_series adds the recorders."""
@@ -683,7 +709,7 @@ def fetch_series_raw(series):
         params = {"series_ticker": series, "status": "open", "limit": 1000}
         if cursor:
             params["cursor"] = cursor
-        r = requests.get(f"{KALSHI}/markets", params=params, timeout=20)
+        r = _get_429_paused(f"{KALSHI}/markets", params)
         r.raise_for_status()
         data = r.json()
         out += data.get("markets", [])
@@ -2223,6 +2249,7 @@ UNKNOWN_STREAK = {"n": 0, "told": None}        # (#914) unreadable-field refusal
 UNKNOWN_RETRY_429 = 25.0                       # a 429 on the market read is transient: a held combo is re-read after this (plus jitter), not UNKNOWN_RECHECK
 UNKNOWN_RETRY_429_JITTER = 5.0                 # up to this many extra seconds, so held combos don't all re-read at once (a 429 means back off, never speed up)
 _retry_rand = random.random                    # tests swap this for a fixed value
+RATE_STREAK_LOCK = threading.Lock()              # RATE_STREAK is touched from several threads
 RATE_STREAK = {"n": 0, "told": None}           # consecutive 429 refusals on the fallback market read, and when its note last went out
 RATE_STREAK_N = 20
 RATE_BANNER_GAP = 6 * 3600.0                   # at most one rate-limit note per 6 hours
@@ -2388,12 +2415,13 @@ def rate_limited_refused():
     every RATE_BANNER_GAP (RATELIMIT_HOOK). Separate from unknown_refused (a 429 is not an unreadable field). Never raises;
     returns True when the note went out."""
     try:
-        RATE_STREAK["n"] += 1
-        n, now = RATE_STREAK["n"], time.monotonic()
-        told = RATE_STREAK["told"]
-        if n < RATE_STREAK_N or (told is not None and now - told < RATE_BANNER_GAP):
-            return False
-        RATE_STREAK["told"] = now
+        with RATE_STREAK_LOCK:
+            RATE_STREAK["n"] += 1
+            n, now = RATE_STREAK["n"], time.monotonic()
+            told = RATE_STREAK["told"]
+            if n < RATE_STREAK_N or (told is not None and now - told < RATE_BANNER_GAP):
+                return False
+            RATE_STREAK["told"] = now
         print(f"!! {n} combo market reads in a row were rate-limited by Kalshi: combos are being refused (nothing bought) "
               "until it clears.", flush=True)
         if RATELIMIT_HOOK:
@@ -2434,10 +2462,12 @@ def combo_market_refused(market, made=None):
         if throttled:                           # a 429 is transient: refused, but not a sign the field is unreadable
             rate_limited_refused()
         else:
-            RATE_STREAK["n"] = 0
+            with RATE_STREAK_LOCK:
+                RATE_STREAK["n"] = 0
             unknown_refused()
         return True
-    RATE_STREAK["n"] = 0
+    with RATE_STREAK_LOCK:
+        RATE_STREAK["n"] = 0
     UNKNOWN_MISSES.discard(market)
     unknown_cleared()
     if n != 0:
