@@ -13,7 +13,7 @@ from urllib.parse import quote, unquote
 import requests
 
 SEED = None  # leave as is
-VERSION = "2026.12.05.165"
+VERSION = "2026.12.06.166"
 UPDATE_URL = "https://raw.githubusercontent.com/peetah-138/nfl-combo-planner/main"   # new versions (your GitHub repo)
 
 # Starting values. The settings screen changes these for you and remembers them.
@@ -35485,7 +35485,7 @@ def _lcs_held_note(acted, now):
                 mq = r.get("mq")
                 pct = f" the model still gave it about {round(100 * mq)}% to win, so" if isinstance(mq, (int, float)) and 0 <= mq <= 1 else ""
                 st["held"].append({"at": round(float(r.get("ts") or now)), "league": r.get("league"),
-                                   "text": f"Loss cut held back: {league_label(r.get('league'))}:{pct} the cut waited."})
+                                   "text": f"Loss cut held back in {league_label(r.get('league'))}:{pct} the cut waited."})
             st["held"] = st["held"][-20:]
             save_json(LCS_FILE, st, strict=True)
     except Exception:
@@ -35719,12 +35719,12 @@ def lcs_view():
         lgs = sorted(lg for lg, v in st["v"].items() if v == 1 and lg not in LCS_NOLG)
         frozen = bool(st["frozen"].get(LCS_ALL))
         if lgs:
-            text = (f"Full auto is managing this: it is holding back loss cuts in {', '.join(league_label(g) for g in lgs)}, "
+            text = (f"The app is holding back loss cuts in {', '.join(league_label(g) for g in lgs)}, "
                     "where its own past results backed it. Every other league sells as before.")
         else:
             text = "No league has earned this yet, so it only keeps notes and holds nothing back."
         if frozen:
-            text += " Frozen: no league changes until you Resume."
+            text = "Frozen: no loss cuts are held back until you Resume."   # lcs_acts is False while frozen, so every cut sells as before
         return {"on": True, "text": text, "frozen": frozen, "can_undo": bool(lgs), "leagues": lgs}
     except Exception:
         return off
@@ -35748,7 +35748,7 @@ def lcs_freeze_act(on):
     """Freeze / Resume (the Settings buttons). (ok, message)."""
     if not lcs_freeze(LCS_ALL, bool(on)):
         return False, "Couldn't save that just now. Please try again."
-    return True, ("Frozen: the loss-cut hold-back stays as it is until you Resume." if on else "Resumed: the loss-cut hold-back may change again when its results back it.")
+    return True, ("Frozen: no loss cuts are held back until you Resume." if on else "Resumed: the loss-cut hold-back may change again when its results back it.")
 
 
 # ---- Smart Sell sale bar: per-league minimum sale margin, judged on what really happened -----------------------------
