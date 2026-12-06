@@ -282,9 +282,17 @@ ok("...and back on: the veto is back", total(pc.ds(rc, 1.0, 1.05)) == withv)
 league_on(True, frozen={"nba": True})
 ok("a freeze mid-look: no veto at once", total(pc.ds(rc, 1.0, 1.05)) == total(up0))
 league_on(True, cautious=True)
-ok("a cautious brake mid-look: no veto at once", total(pc.ds(rc, 1.0, 1.05)) == total(up0))
+ok("the veto state file's own cautious flag mid-look: no veto at once", total(pc.ds(rc, 1.0, 1.05)) == total(up0))
 league_on(True)
 ok("cleared: the veto is back", total(pc.ds(rc, 1.0, 1.05)) == withv)
+E._fa_update(lambda s_: s_.update(brake={"kind": "streak"}))      # the REAL full-auto brake, in combo_fullauto.json
+ok("the hard full-auto brake tripped mid-look: no veto at once (same cached passes)", total(pc.ds(rc, 1.0, 1.05)) == total(up0))
+E._fa_update(lambda s_: s_.update(brake={}))
+ok("...brake cleared: the veto is back", total(pc.ds(rc, 1.0, 1.05)) == withv)
+E._fa_update(lambda s_: s_.update(caution={"level": 1}))          # the soft brake's confidence level
+ok("the soft caution level 1 mid-look: no veto at once (same cached passes)", total(pc.ds(rc, 1.0, 1.05)) == total(up0))
+E._fa_update(lambda s_: s_.update(caution={"level": 0}))
+ok("...caution cleared: the veto is back", total(pc.ds(rc, 1.0, 1.05)) == withv)
 
 # 4. the real gate on a veto world: 0.05 steps, fences unchanged
 def run_gate(ride, shares, looks=4, rowsfn=veto_rows):
