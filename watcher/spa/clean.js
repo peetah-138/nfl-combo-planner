@@ -5,10 +5,11 @@
    storage is blocked a per-page-load memory still keeps it to once a day). It fires only on a real step: this page load must have
    already seen today with fewer than MIN_WINS wins and no loss, and then seen the threshold reached, so a phone's very first look,
    a reload or an upgrade onto a day that is already clean stays silent (that day is just remembered). A loss ends the chance for
-   the day. Motion: one soft pulse of the Today strip (transform and opacity only), never with reduced motion; the words show anyway.
+   the day. Motion: one soft pulse of the Today strip (transform and opacity only), never with reduced motion; the words show anyway. Toast and pulse
+   wait TOAST_DELAY (5300 ms) together, so the win toast (and any winning-day toast) that came with the third win is read first; the streak toast waits twice that, so the three never land together. The day is remembered at trigger time, not when the wait ends.
    The pure parts are exported on Clean and exact-value tested by t_clean.py. */
 const Clean=(()=>{
-const MIN_WINS=3,KEEP=3,DAY=/^\d{4}-\d\d-\d\d$/;
+const MIN_WINS=3,KEEP=3,TOAST_DELAY=5300,DAY=/^\d{4}-\d\d-\d\d$/;
 // ---- pure parts
 /* o: {day, won, lost, prevWon (null = nothing seen yet on this page load), prevLost, seen (days already celebrated: array, or null = first look ever on this phone)}
    -> {seed, fire}. fire is null or {text}. seed is the list of days to remember. */
@@ -37,12 +38,15 @@ function check(){if(S.view!=='live'||!S.liveNet||document.hidden)return;const d=
  lset('cw_clean',JSON.stringify(p.seed));
  if(!p.fire)return;
  memo=(memo||[]).concat(day);
- try{if(typeof toast==='function')toast(p.fire.text,5000,'good');}catch(e){}
- try{const el=document.querySelector('.tdy');
-  if(el&&el.animate&&typeof Motion!=='undefined'&&Motion.ok()&&!reduceNow()&&Motion.claim(el,'clean',900))
-   el.animate([{transform:'scale(1)'},{transform:'scale(1.025)',offset:.4},{transform:'scale(1)'}],{duration:620,easing:'cubic-bezier(.22,.8,.24,1)'});}catch(e){}}
+ /* The day is remembered above (cw_clean and memo) at trigger time, so a redraw or reload inside the wait can never queue a second one.
+    Toast and pulse wait together (same idea as streak.js) so the win toast for the win that earned this is read first and is not replaced. */
+ setTimeout(()=>{if(document.hidden)return;
+  try{if(typeof toast==='function')toast(p.fire.text,5000,'good');}catch(e){}
+  try{const el=document.querySelector('.tdy');
+   if(el&&el.animate&&typeof Motion!=='undefined'&&Motion.ok()&&!reduceNow()&&Motion.claim(el,'clean',900))
+    el.animate([{transform:'scale(1)'},{transform:'scale(1.025)',offset:.4},{transform:'scale(1)'}],{duration:620,easing:'cubic-bezier(.22,.8,.24,1)'});}catch(e){}},TOAST_DELAY);}
 const reduceNow=()=>{try{return matchMedia('(prefers-reduced-motion: reduce)').matches;}catch(e){return false;}};
 function install(){if(typeof todayFx==='function'){const o=todayFx;todayFx=function(){const r=o.apply(this,arguments);try{check();}catch(e){}return r;};}}
 try{if(typeof document!=='undefined'&&typeof S!=='undefined'&&typeof todayFx==='function')install();}catch(e){}
-return {plan,MIN_WINS,KEEP};})();
+return {plan,MIN_WINS,KEEP,TOAST_DELAY};})();
 if(typeof module!=='undefined'&&module.exports)module.exports=Clean;

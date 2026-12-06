@@ -15,12 +15,18 @@ o.first=p({seen:null});o.reload=p({prevWon:null});o.already=p({seen:[D]});o.unde
 o.loss=p({lost:1});o.lossBefore=p({prevLost:1});o.prevClean=p({prevWon:3});
 o.badday=[p({day:'junk'}),p({day:null}),C.plan(null),C.plan({})];
 o.keep=C.plan({day:D,won:3,lost:0,prevWon:2,prevLost:0,seen:['2026-12-01','2026-12-02','2026-12-03']}).seed;
-o.k=[C.MIN_WINS,C.KEEP];
+o.k=[C.MIN_WINS,C.KEEP];o.delay=C.TOAST_DELAY;
 console.log(JSON.stringify(o));
 """
 r = subprocess.run(["node", "-e", prog, os.path.join(SPA, "clean.js")], capture_output=True, text=True)
 ok("clean.js loads under node and runs", r.returncode == 0, r.stderr[-300:])
 o = json.loads(r.stdout) if r.returncode == 0 else {}
+src = rd("clean.js"); stk = rd("streak.js")
+sd = re.search(r"TOAST_DELAY=(\d+)", stk)
+ok("Clean sheet waits 5300 ms, and the streak toast waits twice that so they never land together",
+   o.get("delay") == 5300 and sd is not None and int(sd.group(1)) == 2 * o["delay"], (o.get("delay"), sd and sd.group(1)))
+ok("the Clean sheet toast and pulse both sit inside the delayed callback; the day is remembered before it",
+   re.search(r"lset\('cw_clean'.*?setTimeout\(\(\)=>\{if\(document\.hidden\)return;.*?toast\(.*?\.animate\(.*?TOAST_DELAY", src, re.S) is not None)
 ok("fires once on a watched step to three wins and no loss; the day is remembered",
    o["step"] == {"seed": ["2026-12-06"], "fire": {"text": "Clean sheet: 3 wins, no losses today"}}, o.get("step"))
 ok("the toast counts wins, never money", o["step5"]["fire"]["text"] == "Clean sheet: 5 wins, no losses today" and "$" not in json.dumps(o))
