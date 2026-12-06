@@ -1,0 +1,14 @@
+# Refused leg-miss combo prices (issue #168, measure only)
+
+**Section:** Fair prices and data (history file, next to the leg-miss report)
+
+Kalshi's 2MISS combo collection opens 2027-01-01, and the engine refuses every combo that allows leg misses (#910). To have data before then, the engine now keeps the price of a refused combo, without ever buying it, so `tools/leg_miss_report.py` can compare our chance with Kalshi's implied chance.
+
+- **Own table, not `quotes`.** Rows go to a new table `refused_quotes` (ts, source, sport, n, legs, stake, pays, allowed_leg_misses, hours), created by the schema (`create table if not exists`, safe on old files). `quotes` has about ten readers (predictor, back-test, `resolve_quotes`, shadow logs) and none filters by source; `resolve_quotes` would even mark such a row won or lost on the all-picks-must-hit rule. A separate table means no existing reader can ever see a refused price as an offer or a result.
+- **What is logged (`note_refused_quote`).** Only when data we already hold carries both an explicit `allowed_leg_misses` of 1 or more and a price: source `refused_market` uses the create-market payload's `yes_ask_dollars` (an indicative ask, not a firm quote); source `refused_quote` uses an open quote (YES price = 1 minus its NO bid) that came back on a request the engine had already made. Called from the refusal branches of `get_offer`, `check_combo` and `carry_quote`. Unreadable or missing counts, and answers with no price, log nothing. Legs are stored as `[ticker, market chance, our fair chance]`.
+- **No new requests.** No RFQ, GET or POST is added; the helper only reads answers already in hand. Honest limit: a market-level refusal happens before any RFQ, so those rows carry only the payload's ask when Kalshi includes it; firm quotes appear only when a quote itself carries the count.
+- **Throttle.** At most one row per combo per `REFUSED_GAP` (30 minutes), process-local and bounded (2000 entries, cleared when full).
+- **Fail-safe.** The whole helper is inside `try/except Exception`; a closed history, a failed write or junk data does nothing. The call sites are bare statements placed before the existing `misses_refusal`, so the refusal and its return value are identical. It touches no `CTX["offers"]`, never raises and returns nothing.
+- **Report.** `load_quotes` also reads `refused_quotes` when it exists (its own `allowed_leg_misses` column gives k); files without the table behave as before. Counts and cents only, no dollar balance.
+- **Unchanged.** Which combos are bought, priced, refused, valued or sold; no switch; no automatic money movement.
+- **Tests:** `t_refused_leg_miss_quotes.py` (logging, quote path, throttle and gates, fail-safe, a refused row cannot reach buy or offer paths, report). `t_leg_miss_logging.py` test E now also allows the logger to read `SEEN_MISSES`.
