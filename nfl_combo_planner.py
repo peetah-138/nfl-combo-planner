@@ -13,7 +13,7 @@ from urllib.parse import quote, unquote
 import requests
 
 SEED = None  # leave as is
-VERSION = "2026.12.06.167"
+VERSION = "2026.12.06.168"
 UPDATE_URL = "https://raw.githubusercontent.com/peetah-138/nfl-combo-planner/main"   # new versions (your GitHub repo)
 
 # Starting values. The settings screen changes these for you and remembers them.
@@ -2243,6 +2243,7 @@ def fetch_legs_parallel(tickers, cache):
 # Kalshi's docs say an ABSENT field means unknown, not standard, and real markets already carry 0 today. So absent = 0 holds
 # only for COLLECTIONS (until Kalshi's Dec 10 rollout); a COMBO MARKET with no readable field is unknown (market_misses ->
 # None) and is refused / marked Needs review, never remembered as fine (UNKNOWN_MISSES is process-only and re-read).
+SEEN_MISSES = {}                                # (#168) combo market ticker -> allowed_leg_misses Kalshi's answer EXPLICITLY carried (log only)
 LEG_MISSES = {}                                 # combo market ticker -> allowed_leg_misses (> 0), seen in this process
 UNKNOWN_MISSES = set()                         # combo tickers whose field was missing / unreadable: refused, re-read next time
 _MISSES_LOGGED = set()
@@ -2473,10 +2474,69 @@ def combo_market_refused(market, made=None):
         RATE_STREAK["n"] = 0
     UNKNOWN_MISSES.discard(market)
     unknown_cleared()
+    note_seen_misses(market, n)
     if n != 0:
         flag_misses(market, n)
         return True
     return False
+
+
+def note_seen_misses(market, n):
+    """(#168, measure only) Remember the allowed_leg_misses count a combo market's answer explicitly carried, so the quote
+    history can record it. Never read by any buy, price or sell decision; bounded; never raises."""
+    try:
+        if market and isinstance(n, int) and not isinstance(n, bool) and n >= 0:
+            if len(SEEN_MISSES) >= 2000:
+                SEEN_MISSES.clear()
+            SEEN_MISSES[market] = n
+    except Exception:
+        pass
+
+
+REFUSED_GAP = 1800                              # (#168) at most one refused-combo price row per combo per 30 minutes
+SEEN_REFUSED = {}                               # combo market ticker -> time of its last refused-price row (process only, bounded)
+
+
+def note_refused_quote(market, legs, stake, answers):
+    """(#168, MEASURE ONLY) A combo that allows leg misses was refused (#910) and never bought. When data we ALREADY HOLD
+    (Kalshi's market payload ask, or open quotes that came back on a request we had already made) carries a price for it and
+    an explicit allowed_leg_misses of 1 or more, keep one row in the `refused_quotes` table (never `quotes`) so
+    tools/leg_miss_report.py can compare our chance with Kalshi's implied chance. No network call, at most one row per combo
+    per REFUSED_GAP, nothing is read back by any buy, price or sell decision, and it never raises and returns nothing."""
+    try:
+        if not (market and legs and STORE["db"] and stake and stake > 0):
+            return
+        now = time.time()
+        if now - SEEN_REFUSED.get(market, 0) < REFUSED_GAP:
+            return
+        n, ys, kind = 0, [], "refused_market"
+        for a in (answers or []):
+            if not isinstance(a, dict):
+                continue
+            m = market_misses(a)
+            n = max(n, m) if isinstance(m, int) and not isinstance(m, bool) else n
+            if a.get("no_bid_dollars") and a.get("status", "open") == "open":      # an open quote: buying YES hits their NO bid
+                kind = "refused_quote"
+                ys.append(1 - float(a["no_bid_dollars"]))
+            else:
+                pay = a.get("market") if isinstance(a.get("market"), dict) else a
+                if pay.get("yes_ask_dollars") not in (None, ""):
+                    ys.append(float(pay["yes_ask_dollars"]))
+        n = n or SEEN_MISSES.get(market) or 0           # the market's own explicit answer, never assumed
+        ys = [y for y in ys if 0 < y < 1]
+        if n < 1 or not ys:
+            return
+        if len(SEEN_REFUSED) >= 2000:
+            SEEN_REFUSED.clear()
+        SEEN_REFUSED[market] = now
+        rows = [[l["ticker"], round(l.get("p") or 0, 4), round(l.get("fair") or 0, 4)] for l in legs]
+        sports = sorted({ticker_sport(l["ticker"]) or "other" for l in legs})
+        store_x("insert into refused_quotes(ts, source, sport, n, legs, stake, pays, allowed_leg_misses, hours) "
+                "values(?,?,?,?,?,?,?,?,?)",
+                (now, kind, ",".join(sports), len(legs), json.dumps(rows), stake, round(stake / min(ys), 2), int(n),
+                 _hours_to(legs)))
+    except Exception:
+        pass
 
 
 def flag_misses(ticker, n=None):
@@ -2673,7 +2733,73 @@ def realized_buckets(a, st=None):
     return (a.get("week") or ""), wk
 
 
-ACCT_CACHE = {"at": 0, "value": None}
+# (#168) A balance read that 429s AFTER fills, settlements and positions were read leaves a fresh combo record behind. It is
+# kept in its own small slot (never in ACCT_CACHE's value, so no balance consumer ever sees it) and is used ONLY by the
+# spending-cap check (`cap_bets`), only while ACCT_PARTIAL_AGE seconds old or less, only for the same key ID, and only
+# until anything writes ACCT_CACHE["at"] (a buy, sale, hedge or any new read zeroes or sets it: the slot is dropped then).
+# Switch: `acct_partial_cap_read` (Settings file / shared_flag, on unless turned off). Off = exactly the old behaviour.
+ACCT_PARTIAL_AGE = 20.0                  # seconds the partial combo record may be reused by a cap check
+ACCT_PARTIAL = {"bets": None, "key": None, "at": float("-inf"), "wall": float("-inf")}   # "at" = monotonic and "wall" =
+#   wall-clock time the fills read began. BOTH ages must be within 0..ACCT_PARTIAL_AGE: the monotonic clock stops while the
+#   Mac sleeps (a lid-close could make an old record look seconds old), the wall clock does not.
+ACCT_WRITES = {"n": 0}                   # counts writes to ACCT_CACHE's "at"/"value" (money moved or a read answered)
+_ACCT_TLS = threading.local()            # the balance error of this thread's read in progress (see _fetch_account)
+
+
+def acct_partial_clear():
+    ACCT_PARTIAL.update(bets=None, key=None, at=float("-inf"), wall=float("-inf"))
+
+
+class _AcctCache(dict):
+    """The account read cache. Writing its "at" (money moved: zeroed; a read answered: stamped) also drops the partial
+    combo record, so a buy or sale made after a partial read can never be hidden by it (#168)."""
+
+    def __setitem__(self, k, v):
+        if k in ("at", "value"):
+            ACCT_WRITES["n"] += 1
+            acct_partial_clear()
+        dict.__setitem__(self, k, v)
+
+    def update(self, *a, **k):
+        d = dict(*a, **k)
+        if "at" in d or "value" in d:
+            ACCT_WRITES["n"] += 1
+            acct_partial_clear()
+        dict.update(self, d)
+
+
+ACCT_CACHE = _AcctCache(at=0, value=None)
+
+
+def acct_partial_on():
+    try:
+        return bool(shared_flag("acct_partial_cap_read"))
+    except Exception:
+        return False
+
+
+def acct_partial_record(bets, key_id, started, started_wall):
+    """Keep the combo record a read got before its balance request failed, under the key ID that read actually used.
+    `started` / `started_wall` = monotonic / wall time the read began (the oldest moment it could describe)."""
+    ACCT_PARTIAL.update(bets=bets, key=key_id, at=started, wall=started_wall)
+
+
+def acct_partial_bets(now=None, wall=None):
+    """(bets, age_seconds) for a cap check, or None. None on: switch off, nothing kept, another key ID than the one that
+    read it, or EITHER clock's age (monotonic and wall) outside 0..ACCT_PARTIAL_AGE (NaN too), or anything unexpected."""
+    try:
+        if not acct_partial_on():
+            return None
+        bets, key = ACCT_PARTIAL["bets"], ACCT_PARTIAL["key"]
+        if bets is None or not key or key != CFG.get("kalshi_key_id", "").strip():
+            return None
+        age = (time.monotonic() if now is None else now) - ACCT_PARTIAL["at"]
+        wage = (time.time() if wall is None else wall) - ACCT_PARTIAL["wall"]
+        if not (0 <= age <= ACCT_PARTIAL_AGE and 0 <= wage <= ACCT_PARTIAL_AGE):
+            return None
+        return bets, max(age, wage)
+    except Exception:
+        return None
 
 # Display only (issue #242): a stamp that money moved (a sale, hedge, fill or settlement), so the web app drops its
 # Live snapshot and Results caches and open pages refetch within seconds instead of waiting out their caches. Only
@@ -3281,7 +3407,29 @@ def fetch_account(max_age=60, every_league=False, urgent=False, flight_wait=45):
     return [a for a in bets if LEAGUE["code"] in a.get("lgs", [a.get("lg", "nfl")])], balance, note
 
 
+def _acct_fail_note(err):
+    code = getattr(getattr(err, "response", None), "status_code", None)
+    why = "Kalshi asked us to slow down" if code == 429 else f"Kalshi said {code}" if code else type(err).__name__
+    return f"Couldn't reach your Kalshi account just now ({why}). Showing what's saved."
+
+
 def _fetch_account(fresh=False, urgent=False):
+    """(#168) The read itself is `_fetch_account_read`. If the balance request failed (error noted in `_ACCT_TLS` and the
+    shared cooldown already started there) and anything then goes wrong while the combo record is being assembled, the
+    answer is still the usual failed read (no bets, no balance, the note), never a raised exception."""
+    _ACCT_TLS.err = None
+    try:
+        return _fetch_account_read(fresh, urgent)
+    except Exception:
+        err = getattr(_ACCT_TLS, "err", None)
+        if err is None:
+            raise
+        acct_partial_clear()
+        ACCT_FAIL["step"] = "balance"
+        return None, None, _acct_fail_note(err)
+
+
+def _fetch_account_read(fresh=False, urgent=False):
     ACCT_FAIL["step"] = None                      # (#757) a failure that never reaches the local reads has no step
     if hub_up():                                  # (#883) this early return never touches ACCT_POS, so never sets its `seen`.
         # Only a web-app copy with hub_conf forced (combo_watcher.py, "A") takes it, and it reads singles from the hub's
@@ -3301,9 +3449,11 @@ def _fetch_account(fresh=False, urgent=False):
     if not (fresh or urgent) and acct_cooldown_left() > 0:    # Kalshi just said slow down: send nothing, fail like a failed read
         ACCT_FAIL["step"] = "cooldown"
         return None, None, ACCT_SLOW_NOTE
+    started_wall, writes0 = time.time(), ACCT_WRITES["n"]    # (#168) for the partial record's own freshness checks
     started = time.monotonic()                    # (r161 nit) when this read began, so a cooldown a 429 starts meanwhile is not wiped
     bypass = acct_cooldown_left() > 0             # (r160) this read goes out through a cooldown that other callers still obey
     step = "key"
+    bal_err = None                                # (#168) set when only the balance request failed (see below)
     try:
         with open(KEYFILE, encoding="utf-8") as f:
             key = load_private_key(f.read())
@@ -3319,9 +3469,19 @@ def _fetch_account(fresh=False, urgent=False):
         positions = read_with_retry(step, lambda: all_positions(key, key_id, strict=True), budget)
         ACCT_POS.update(at=time.time(), items=positions, seen=True, read_at=time.time())
         step = "balance"
-        bal = read_with_retry(step, lambda: account_get(key, key_id, "/portfolio/balance"), budget)
-        note_pots(bal)
-        acct_cooldown_good(bypass, started)                # only a genuine good read outside a cooldown clears it (a bypass read does not)
+        try:
+            bal = read_with_retry(step, lambda: account_get(key, key_id, "/portfolio/balance"), budget)
+        except (requests.RequestException, OSError) as err:
+            if not (transient_read_error(err) and acct_partial_on()):
+                raise
+            bal, bal_err = None, err               # (#168) the combo record is in hand; only the balance is missing
+            _ACCT_TLS.err = err
+            ACCT_FAIL["step"] = "balance"
+            if getattr(getattr(err, "response", None), "status_code", None) == 429:
+                acct_cooldown_start(err)           # at once, before the combo record is assembled (as for any other 429)
+        else:
+            note_pots(bal)
+            acct_cooldown_good(bypass, started)            # only a genuine good read outside a cooldown clears it (a bypass read does not)
     except (ValueError, PermissionError) as err:
         ACCT_FAIL["step"] = step                  # (#757) diagnostic only: which read failed, for the log
         return None, None, str(err)
@@ -3441,6 +3601,18 @@ def _fetch_account(fresh=False, urgent=False):
                      "lgs": combo_leagues(legs),
                      **({"allowed_leg_misses": LEG_MISSES.get(t) or 1} if combo_has_misses(t) else {})})   # (#910)
     save_json(LEGS_CACHE, cache)
+    if bal_err is not None:
+        # (#168) Only the balance failed. The read still FAILS for every caller exactly as before (no bets, no balance, the
+        # same note, the same cooldown), but the fresh combo record is kept for the spending-cap check alone, and only when
+        # every combo's legs were read (a combo left out would under-count what was spent).
+        if unread or ACCT_WRITES["n"] != writes0:    # also not when money moved (or a read answered) while this one ran
+            acct_partial_clear()
+        else:
+            acct_partial_record(bets, key_id, started, started_wall)
+            if ACCT_WRITES["n"] != writes0:      # a buy stamped the cache in the gap between the check and the record
+                acct_partial_clear()
+        ACCT_FAIL["step"] = "balance"
+        return None, None, _acct_fail_note(bal_err)
     try:                                         # the profit scoreboard's ledger (#138): read-only, never in the way
         ledger_note(bets, held, single_fills, settled)
     except Exception as err:
@@ -15215,6 +15387,7 @@ def get_offer(i, amount=None, check_cap=True):
                        {"selected_markets": legs, "with_market_payload": True})
     market = made["market_ticker"]
     if allows_misses(made) or combo_market_refused(market, made):   # (#910) before any RFQ is made
+        note_refused_quote(market, c["legs"], stake, [made])         # (#168) measure only: the payload's ask, no new call
         return misses_refusal(market)
     if rfq_unsure(market):
         return {"error": COMBO_UNSURE_MSG, "check": True}
@@ -15234,6 +15407,7 @@ def get_offer(i, amount=None, check_cap=True):
                                  params={"rfq_id": rfq, "rfq_user_filter": "self"}).get("quotes", [])
             if any(allows_misses(q) for q in quotes):         # (#910) any quote that allows misses: refuse the lot
                 settled = True
+                note_refused_quote(market, c["legs"], stake, quotes)     # (#168) measure only
                 return misses_refusal(market, rfq)
             for q in quotes:
                 if q.get("status") != "open" or not q.get("no_bid_dollars"):
@@ -15302,7 +15476,7 @@ def get_offer(i, amount=None, check_cap=True):
     if fair_pay is not None:                       # a price with no fair chance never feeds the predictor or the log
         note_quote_time(legs_now, pct)
         try:
-            store_quote(dict(c, legs=legs_now, fair=fair_pay), stake, pays, pct)
+            store_quote(dict(c, legs=legs_now, fair=fair_pay, allowed_leg_misses=quote_misses(market, q)), stake, pays, pct)
         except Exception:
             pass
     carry_note(c["legs"], yes_price, CTX.get("source") or "build", same=c.get("same_game"))   # (#341 C) paper log only
@@ -16235,6 +16409,7 @@ def check_combo(ticker, stake=None):
                                      params={"rfq_id": rfq, "rfq_user_filter": "self"}).get("quotes", [])
                     if any(allows_misses(q) for q in qs):   # (#910)
                         settled = True
+                        note_refused_quote(ticker, [{"ticker": l["ticker"], "p": ch} for l, ch in zip(legs, chances)], stake, qs)   # (#168) measure only
                         return misses_refusal(ticker, rfq)
                     for q in qs:
                         if q.get("status") == "open" and q.get("no_bid_dollars"):
@@ -19552,7 +19727,13 @@ def cap_bets(now=None):
     if bets is None:                                    # the read failed: the last good one, only while recent
         log_read_failure("spending cap", note)
         old = ACCT_CACHE.get("value")
-        if old and old[0] is not None and ACCT_CACHE.get("at") and now - ACCT_CACHE["at"] <= CAP_READ_AGE:
+        part = acct_partial_bets()                      # (#168) a combo record read seconds ago whose balance request failed
+        cached = old and old[0] is not None and ACCT_CACHE.get("at") and now - ACCT_CACHE["at"] <= CAP_READ_AGE
+        if part is not None and not (cached and now - ACCT_CACHE["at"] < part[1]):
+            bets = part[0]                              # fresher than the old good read (or the only one): never staler
+            _log_once(("cap_partial",), "spending cap: used the account's combo record read seconds ago (only its balance "
+                                        "request was slowed down); a fresh read is still required past 20 seconds")
+        elif cached:
             bets = old[0]
         else:
             raise CapUnknown("no fresh account read")
@@ -22535,6 +22716,7 @@ def carry_quote(legs, stake=5.0):
                                              for l in legs], "with_market_payload": True})
     market = made["market_ticker"]
     if allows_misses(made) or combo_market_refused(market, made):   # (#910) never priced
+        note_refused_quote(market, legs, stake, [made])      # (#168) measure only
         _flag_known(market)
         return None
     if rfq_unsure(market):
@@ -22555,6 +22737,7 @@ def carry_quote(legs, stake=5.0):
             qs = kalshi_send("GET", "/communications/quotes",
                              params={"rfq_id": rfq, "rfq_user_filter": "self"}).get("quotes", [])
             if any(allows_misses(q) for q in qs):          # (#910) refuse the lot; the finally withdraws the request
+                note_refused_quote(market, legs, stake, qs)  # (#168) measure only
                 _flag_known(market)
                 return None
             for q in qs:
@@ -35684,8 +35867,8 @@ def _lcs_rows(now):
         sales.setdefault(r["ticker"], []).append(r)
     out, seen = [], set()
     for r in rows:
-        if r["acted"] and r["kind"] != "single":
-            continue                                        # old held-combo rows (live holds singles only): not evidence
+        if r["kind"] != "single":
+            continue                                        # combos (held or cut) are not evidence, and never take a game's slot below
         if (r["league"], r["game"]) in seen:
             continue
         seen.add((r["league"], r["game"]))
@@ -37527,6 +37710,8 @@ create index if not exists offers_c on offers(combo, ts);
 create table if not exists quotes(ts real, source text, sport text, n int, legs text, stake real, pays real,
   fair real, kalshi real, pct real, hours real, outcome text, resolved real);
 create index if not exists quotes_r on quotes(outcome, ts);
+create table if not exists refused_quotes(ts real, source text, sport text, n int, legs text, stake real, pays real,
+  allowed_leg_misses int, hours real);
 create table if not exists bets(combo text primary key, first_seen real, cost real, pays real, legs text,
   sports text, status text, back real, settled real, p_first real);
 create table if not exists events(ts real, kind text, combo text, text text);
@@ -37688,6 +37873,33 @@ def nss_write(plan, now=None):
         return 0
 
 
+SHADOW_JITTER_MAX = 5.0        # seconds: the longest random wait before a measure-only shadow reads Kalshi's public markets
+_shadow_rand = random.random   # tests replace these two
+_shadow_sleep = time.sleep
+
+
+def shadow_cooling():
+    """True while Kalshi has told the account reads to slow down (ACCT_COOL). The measure-only shadow readers (nonsports,
+    Polymarket) skip their pass then and try again next cycle, so their public /markets requests never land beside the
+    account reads that are being rate limited. Never raises; reads only, changes no state."""
+    try:
+        return acct_cooldown_left() > 0
+    except Exception:
+        return False
+
+
+def shadow_jitter():
+    """Wait a random 0..SHADOW_JITTER_MAX seconds before a shadow Kalshi read so it does not land beside an account-read
+    burst. Callers must hold NO lock (the odds lock, _SLOCK) while it sleeps. Returns the seconds waited; never raises."""
+    try:
+        wait = min(max(0.0, float(_shadow_rand())), 1.0) * SHADOW_JITTER_MAX
+        if wait > 0:
+            _shadow_sleep(wait)
+        return wait
+    except Exception:
+        return 0.0
+
+
 def nss_run(now=None):
     """One pass: for each series whose own clock is due, read its public open markets (no lock, no account) and store the
     near-expiry snapshot. Returns rows written; never raises. The kill switch off = no request, no row."""
@@ -37696,10 +37908,15 @@ def nss_run(now=None):
         now = now or time.time()
         if not _nss_on() or not STORE.get("db") or not _nss_tables():
             return 0          # no history file to write to: make no request at all
+        if shadow_cooling():
+            return 0          # Kalshi is rate limiting the account reads: make no request, no row; the next cycle tries again
         for series, cfg in NSS["series"].items():
             try:
                 if now - NSS["last"].get(series, 0.0) < cfg["every"]:
                     continue
+                shadow_jitter()                            # no lock held here (this function takes none before the write)
+                if shadow_cooling():
+                    return n                               # a cooldown began while waiting: leave this series due, try next cycle
                 NSS["last"][series] = now
                 n += nss_write(nss_plan(fetch_series_raw(series), series, now), now)
             except Exception as err:
@@ -37907,6 +38124,14 @@ def store_open(path=None):
         db.execute("pragma journal_mode=wal")
         db.execute("pragma busy_timeout=8000")
         db.executescript(_SCHEMA)
+        try:                                        # (#168) additive, nullable; old rows stay NULL; re-running is harmless
+            db.execute("alter table quotes add column allowed_leg_misses int")
+        except Exception:
+            pass
+        try:
+            STORE["miss_col"] = any(r[1] == "allowed_leg_misses" for r in db.execute("pragma table_info(quotes)"))
+        except Exception:
+            STORE["miss_col"] = False
         try:
             db.execute("alter table suggestions add column live int")   # added after the first release
         except Exception:
@@ -37973,17 +38198,36 @@ def _hours_to(legs):
     return round((min(ts) - time.time()) / 3600, 2) if ts else None
 
 
-def store_quote(c, stake, pays, pct, source=None):
-    """Every combo quote Kalshi gives (yours, the shadow's), with what the market and the books said."""
+def quote_misses(market, q=None):
+    """(#168, measure only) allowed_leg_misses Kalshi's answers explicitly carried for this combo: the quote's own field
+    when it has one, else what the combo market's answer said. None = not exposed. Never raises; no decision reads it."""
+    try:
+        n = market_misses(q)
+        return n if n is not None else SEEN_MISSES.get(market)
+    except Exception:
+        return None
+
+
+def store_quote(c, stake, pays, pct, source=None, misses=None):
+    """Every combo quote Kalshi gives (yours, the shadow's), with what the market and the books said. `misses` (#168) is
+    the allowed_leg_misses count when Kalshi's answer carried it, else NULL (measure only)."""
     if not STORE["db"]:
         return
     k = stake / max(CTX.get("stake") or stake, 0.01)
     legs = [[l["ticker"], round(l.get("p") or 0, 4), round(l.get("fair") or 0, 4)] for l in c["legs"]]
     sports = sorted({ticker_sport(l["ticker"]) or "other" for l in c["legs"]})
-    store_x("insert into quotes(ts, source, sport, n, legs, stake, pays, fair, kalshi, pct, hours) values(?,?,?,?,?,?,?,?,?,?,?)",
-            (time.time(), source or CTX.get("source") or "build", ",".join(sports), len(c["legs"]), json.dumps(legs),
-             stake, round(pays, 2), round((c.get("fair") or 0) * k, 2), round((c.get("kalshi") or 0) * k, 2),
-             round(pct, 4) if pct else None, _hours_to(c["legs"])))
+    if misses is None:
+        misses = c.get("allowed_leg_misses")          # (#168) carried on the combo dict so old call shapes keep working
+    row = (time.time(), source or CTX.get("source") or "build", ",".join(sports), len(c["legs"]), json.dumps(legs),
+           stake, round(pays, 2), round((c.get("fair") or 0) * k, 2), round((c.get("kalshi") or 0) * k, 2),
+           round(pct, 4) if pct else None, _hours_to(c["legs"]))
+    if STORE.get("miss_col"):
+        store_x("insert into quotes(ts, source, sport, n, legs, stake, pays, fair, kalshi, pct, hours, allowed_leg_misses) "
+                "values(?,?,?,?,?,?,?,?,?,?,?,?)",
+                row + ((int(misses) if isinstance(misses, int) and not isinstance(misses, bool) and misses >= 0 else None),))
+    else:                                            # the column could not be added: log the quote as before
+        store_x("insert into quotes(ts, source, sport, n, legs, stake, pays, fair, kalshi, pct, hours) values(?,?,?,?,?,?,?,?,?,?,?)",
+                row)
 
 
 def resolve_quotes(limit=200):

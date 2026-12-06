@@ -422,6 +422,12 @@ fresh(); seed(1, "P", 1, cut=0.9, acted=0)
 sp = sale("P0", now - 86400 * 30 + 60, 1.0)
 rs = E._lcs_rows(now)
 ok("a cut that really happened: held path (1) minus its own sale after fees, NOT the cached offer", len(rs) == 1 and sp is not None and abs(rs[0]["d"] - (1 - sp)) < 1e-9)
+# a combo row (cut or held) is skipped BEFORE the one-per-game dedupe, so it never uses up a game's evidence slot
+fresh(); seed(1, "KXNBAGAME-26NOV20DALNYG-X", 1, cut=0.9, acted=1)
+E.store_x("insert into loss_cut_state(ts, ticker, kind, side, league, game, guard, p, would_veto, acted, out, cutval, frac) values(?,?,?,?,?,?,?,?,?,?,?,?,?)",
+          (now - 86400 * 30 - 600, "COMBOX", "combo", "yes", "nba", "KXNBAGAME-26NOV20DALNYG-XG0", "ok", 0.15, 1, 0, 1, 0.5, 0.5))
+rs = E._lcs_rows(now)
+ok("a combo cut row earlier in the same game does not take the game's evidence slot: the single is still counted", len(rs) == 1 and abs(rs[0]["d"] - 0.1) < 1e-9)
 # -- a cut that was made, scored against holding UNDER TODAY'S RULE: the veto stands down at the late mark, so "held" ends at the late sale
 # (singles only: a cut combo's prices stop at its sale, so it has no honest late value and is never counted)
 SK = "KXNBAGAME-26NOV20DALNYG-"
