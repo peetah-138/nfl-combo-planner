@@ -3,12 +3,22 @@
 # on the settled bets the gate already reads; per day the hypothetical dollars after fees are saved in ap_chal. Bounded, never
 # raises, changes nothing live, and only the veto-only step confirm reads it (t_ap_chal_confirm). Kalshi is fake.
 import os, time, tempfile, importlib.util, ast, json
+import datetime as dt
 os.environ["COMBOWATCH_HOME"] = os.path.abspath("wahome")
 spec = importlib.util.spec_from_file_location("E", "wahome/engine.py"); E = importlib.util.module_from_spec(spec); spec.loader.exec_module(E)
 E.store_open(os.path.join(tempfile.mkdtemp(), "h.db")); E.HERE = tempfile.mkdtemp()
 ok = lambda n, c: print(("PASS " if c else "FAIL ") + n)
-NOW = time.time()
 DAY = 86400
+
+
+def snap_now(raw):
+    # The panel day rolls over at 04:00 Pacific (12:00 UTC in winter, 11:00 UTC in summer). The rows below sit at NOW-1day+0..41s
+    # and the pass is re-run at NOW+2..+7, so a wall-clock NOW within ~a minute before a rollover split them across two days
+    # and "a recent day is rewritten" failed by chance. Snap to 12:00 Pacific of that Pacific date: 8 hours from either rollover.
+    return dt.datetime.fromtimestamp(raw, E.PACIFIC).replace(hour=12, minute=0, second=0, microsecond=0).timestamp()
+
+
+NOW = snap_now(time.time())
 ROWS = []
 
 
@@ -79,6 +89,35 @@ for i in range(10):
 E.ap_chal_pass(st, NOW + 5, force=True)
 ok("row cap holds", E.store_rows("select count(*) c from ap_chal")[0]["c"] <= 3)
 E.APC["max_rows"] = 20000
+
+# regression: the same scenario at fixed instants around a panel-day rollover, winter (12:00 UTC) and summer (11:00 UTC)
+def scenario(raw):
+    global NOW
+    NOW = snap_now(raw)
+    ROWS.clear()
+    for i in range(6):
+        ROWS.append(mk(i, cur, 2.0, 1))
+        ROWS.append(mk(10 + i, cur - 1, -1.5, 1))
+    E.store_x("delete from ap_chal", ())
+    E.ap_chal_pass(st, NOW, force=True)
+    day = E._panel_day(NOW - DAY)
+    safe = E._panel_day(NOW - DAY) == E._panel_day(NOW - DAY + 45) and E._panel_day(NOW) == E._panel_day(NOW + 10)
+    r1 = E.store_rows("select * from ap_chal where variant='looser' and day=?", (day,))
+    ROWS.append(mk(40, cur, 1.0, 1))
+    E.ap_chal_pass(st, NOW + 2, force=True)
+    r2 = E.store_rows("select * from ap_chal where variant='looser' and day=?", (day,))
+    return safe and bool(r1) and bool(r2) and abs(r1[0]["net"] - 12.0) < 1e-6 and abs(r2[0]["net"] - 13.0) < 1e-6
+
+
+for label, hour_utc, d in (("winter", 12, dt.datetime(2026, 12, 7)), ("summer", 11, dt.datetime(2026, 7, 15))):
+    bound = d.replace(hour=hour_utc, tzinfo=dt.timezone.utc).timestamp()
+    ok(label + " boundary is the panel-day rollover", E._panel_day(bound - 1) != E._panel_day(bound))
+    for off in (-20, -5, 0, 5):
+        ok(f"{label}: recent day rewritten with late results at boundary{off:+d}s", scenario(bound + off))
+    # the unpinned clock really did straddle the rollover: rows at raw-1day+0..41s land on two panel days
+    raw = bound - 5 + DAY
+    ok(label + ": an unpinned instant 5s before rollover splits the rows (the old flake)", E._panel_day(raw - DAY) != E._panel_day(raw - DAY + 41))
+NOW = snap_now(time.time())
 
 # never raises
 E.AP_REG["open"]["load"] = lambda rec, now: (_ for _ in ()).throw(RuntimeError("boom"))
