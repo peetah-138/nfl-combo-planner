@@ -35647,15 +35647,39 @@ def lcs_review(t, label, need, pre_of, ch_of, p, guard_ok, gw, kind="combo", sid
         would, pct = lcs_judge(legs) if legs else (False, None)
         block = bool(guard_ok and would and kind == "single" and lcs_acts(lg))   # combos feed no evidence (cut combos are unscoreable), so the switch never holds them
         weak = min(legs, key=lambda x: x["q"]) if legs else {}
+        lf = _lcs_leg_fracs(need, legs, ch_of, now)     # (#171) record only: every leg's share-of-game-left, beside the weakest leg's
         _lcs_note({"ts": now, "ticker": t, "kind": kind, "side": side, "league": lg,
                    "game": (weak.get("tk") or t).rsplit("-", 1)[0], "leg": weak.get("tk"), "leg_side": weak.get("side"),
                    "guard": "ok" if guard_ok else str(gw or "held")[:40], "kq": weak.get("q"), "mq": weak.get("model"),
                    "cutval": _lcs_offer_frac(t, kind, offer, now), "wp": weak.get("wp"), "cb": weak.get("cb"), "margin": weak.get("margin"), "mins": weak.get("mins"),
                    "frac": weak.get("frac"), "period": weak.get("period"), "poss": weak.get("poss"), "p": p,
-                   "would_veto": int(bool(would)), "acted": int(block), "why": str(why or "")[:60]})
+                   "would_veto": int(bool(would)), "acted": int(block), "why": str(why or "")[:60], "leg_fracs": lf})
         return block, (f"Loss cut held back: model still gives {pct}% to win" if block else "")
     except Exception:
         return False, ""
+
+
+def _lcs_leg_fracs(need, legs, ch_of, now):
+    """(#171, record only) JSON text of EVERY leg's game clock for one loss-cut row: [{"tk", "side", "q", "frac"}], frac = share
+    of the game still to play (None when that leg has no fresh in-play score). The weakest leg's frac is the old `frac` column;
+    this adds the rest so leg-miss and comeback calibration can be studied later. Reads only scores already in memory (no
+    request, no book read) and feeds no decision. None on any doubt; never raises."""
+    try:
+        have = {(x.get("tk"), x.get("side")): x.get("frac") for x in (legs or [])}
+        out = []
+        for side, tk in list(need)[:12]:
+            fr = have.get((tk, side))
+            if fr is None:
+                sc = leg_score({"ticker": tk, "side": side})
+                if sc and sc.get("state") == "in" and sc.get("frac") is not None \
+                        and score_age(ticker_sport(tk) or "", now) <= SL_FEED_AGE:
+                    fr = round(float(sc["frac"]), 3)
+            q = (ch_of or {}).get(tk)
+            out.append({"tk": tk, "side": side, "q": round(float(q), 4) if q is not None else None,
+                        "frac": fr if fr is None or math.isfinite(float(fr)) else None})
+        return json.dumps(out)[:1500] if out else None
+    except Exception:
+        return None
 
 
 def _lcs_note(row):
@@ -35690,6 +35714,14 @@ def _lcs_table():
             ok = store_x("alter table loss_cut_state add column cutval real") is not None and ok
     except Exception:
         ok = False
+    LCS_BUF["lf"] = False
+    try:                                              # (#171) all legs' clocks; additive, and a failure here never blocks the table
+        if any(c.get("name") == "leg_fracs" for c in (store_rows("pragma table_info(loss_cut_state)") or [])):
+            LCS_BUF["lf"] = True
+        else:
+            LCS_BUF["lf"] = _add_column("loss_cut_state", "leg_fracs", "text") is not None
+    except Exception:
+        LCS_BUF["lf"] = False
     ok = store_x("create index if not exists loss_cut_state_ts on loss_cut_state(ts)") is not None and ok
     ok = store_x("create index if not exists loss_cut_state_t on loss_cut_state(ticker)") is not None and ok
     if ok:
@@ -35713,8 +35745,12 @@ def lcs_flush(now=None):
                 "mins", "frac", "period", "poss", "p", "would_veto", "acted", "why", "cutval")
         _lcs_held_note([r for r in rows if r.get("acted")], now)
         for r in rows:
-            store_x("insert into loss_cut_state(%s) values(%s)" % (",".join(cols), ",".join("?" * len(cols))),
-                    tuple(r.get(c) for c in cols))
+            q = "insert into loss_cut_state(%s) values(%s)"
+            if LCS_BUF.get("lf") and r.get("leg_fracs") is not None:     # (#171) with the extra column; if that fails, the old row still goes in
+                if store_x(q % (",".join(cols + ("leg_fracs",)), ",".join("?" * (len(cols) + 1))),
+                           tuple(r.get(c) for c in cols + ("leg_fracs",))) is not None:
+                    continue
+            store_x(q % (",".join(cols), ",".join("?" * len(cols))), tuple(r.get(c) for c in cols))
         store_x("delete from loss_cut_state where ts < ?", (now - LCS["days"] * 86400,))
         n = (store_rows("select count(*) n from loss_cut_state") or [{"n": 0}])[0]["n"]
         if n > LCS["max_rows"]:
