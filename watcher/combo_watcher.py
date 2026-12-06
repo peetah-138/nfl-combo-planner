@@ -105,6 +105,16 @@ def push(conf, msg, title="Combo planner", priority="default", topic=None, pause
         PUSHLOG.update(at=time.time(), ok=False, title=title, msg=f"failed: {err}"[:120], code=0)
 
 
+NO_NOTIFIER = {"on": False}     # set when a background loop runs with no notifier: its alerts are not sent (shown in Settings)
+
+
+def note_no_notifier(where):
+    """A background loop was started with no notifier, so its alerts would be dropped. Log one plain line and remember it for
+    Settings. Visibility only: nothing is sent, nothing is bought or sold differently."""
+    NO_NOTIFIER["on"] = True
+    log(f"{where}: no notifier is set up, so alerts from this run are not sent to your phone")
+
+
 def sign(secret, body):
     return hmac.new(secret.encode(), body.encode(), hashlib.sha256).hexdigest()
 
@@ -2057,6 +2067,8 @@ def rebuild_loop(odds, notifier=None, every=2):
     """'Build a fresh panel' / 'Look now' starts at once: the tap leaves a flag, this sees it within a couple of
     seconds and looks at every sport right away (not at the shadow's next 10-minute round), noting progress for the
     Build page. It only makes drafts; buying stays with panel_loop (Pause, started games and all)."""
+    if notifier is None:
+        note_no_notifier("rebuild")
     while True:
         time.sleep(every)
         try:
@@ -2685,6 +2697,8 @@ def shadow_loop(odds, notifier=None, every=600):
     """Paper full-auto trading on the Mac (see the planner's shadow section). Real quotes, no money."""
     time.sleep(120)
     while True:
+        if notifier is None:
+            note_no_notifier("shadow")
         carried = False                                   # (#341 C) at most one cost-carry paper quote a round
         for code in SHADOW_LEAGUES:
             try:
@@ -5481,7 +5495,7 @@ def mac_settings(conf, web, d, tok):
                 "ts": mac_tailscale_ip(), "pass": conf.get("web_pass", ""), "role": conf.get("role") or "main",
                 "paused": bool(conf.get("paused")), "approved": (conf.get("approve") or {}).get("version", ""),
                 "https": conf.get("https") or {}, "push_devices": len(PUSH.subs()), "push_ok": PUSH.ok(),
-                "auto_update": auto_updates(conf), "last_push": dict(PUSHLOG),
+                "auto_update": auto_updates(conf), "last_push": dict(PUSHLOG), "no_notifier": bool(NO_NOTIFIER["on"]),
                 "quiet": not (7 <= time.localtime().tm_hour < 22),
                 "history": E.store_rows("select (select count(*) from quotes) q, (select count(*) from ticks) t, "
                                         "(select count(*) from bets) b")[0] if getattr(E, "STORE", {}).get("db") else None,

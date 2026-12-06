@@ -36,9 +36,17 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 ENGINE_PATH = HERE.parent / "nfl_combo_planner.py"
-_R_SPEC = importlib.util.spec_from_file_location("resting_bid_replay_for_gate_count", HERE / "resting_bid_replay.py")
-R = importlib.util.module_from_spec(_R_SPEC)
-_R_SPEC.loader.exec_module(R)
+R = None    # the resting-bid helper; loaded by _load_helper() when a run starts, so importing this file runs nothing
+
+
+def _load_helper():
+    """Load tools/resting_bid_replay.py once (the import used to run it as a side effect)."""
+    global R
+    if R is None:
+        spec = importlib.util.spec_from_file_location("resting_bid_replay_for_gate_count", HERE / "resting_bid_replay.py")
+        R = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(R)
+    return R
 
 
 def load_engine(path=None):
@@ -84,6 +92,7 @@ def compare(E, rec, key, rs, passes, cur, new, dirn):
 
 def run(path, now=None, engine=None, out=None):
     """(exit code, summary dict). Prints the report. 0 for a usable-or-degraded file, 2 when the file or the engine cannot be opened."""
+    _load_helper()
     try:
         db, cleanup_db, note = R.open_copy(path)
     except (FileNotFoundError, R.sqlite3.Error) as e:

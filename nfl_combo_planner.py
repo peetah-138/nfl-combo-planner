@@ -29198,6 +29198,10 @@ def ap_freeze(key, on):
             _fal_split(key)
     except Exception:
         return False, "That isn't one of autopilot's settings."
+    _raw, why = _ap_raw_fa()                     # a damaged saved file is never written over: fail closed, say so plainly
+    if why:
+        return False, ("Can't read the saved full-auto state, so nothing was frozen." if on else
+                       "Can't read the saved full-auto state, so nothing was changed.")
 
     def go(s):
         if s.get("lessons") is None:
