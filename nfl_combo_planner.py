@@ -31908,7 +31908,7 @@ class _RidePasses:
                 return None
         return (bool(lcs_on()), bool(ROLE_BACKUP), mt(LCS_FILE), mt(_fa_path()))
 
-    def _hold(self, c, cut_at):
+    def _hold(self, c, cut_at, slp=None):
         """The replay's cut moments with the state-aware loss-cut veto applied (the live hooks turn a cut into a hold; the replay used
         to cut there anyway). TIGHTEN-ONLY and fail-open: the result is always a subset of `cut_at` (a held cut is only ever removed,
         never added or moved). The veto counts only where live would act on it right now (kill switch on, not the Pi, the league's own
@@ -31916,7 +31916,9 @@ class _RidePasses:
         writes ONE row per bet per episode (LCS['gap'], 6 h), at the first cut candidate, so a row stands for the whole episode: every cut
         moment from LCS['replay_win'] seconds before the row is held, and so is every following one that continues the same run (no break
         of more than SL_GAP seconds between cut moments), up to LCS['gap'] after the row. Holding only the first moments would show a short
-        dip's benefit but hide a long dip's cost. No row, no table, another bet, a run that broke, or any error = cut_at as it was."""
+        dip's benefit but hide a long dip's cost. A cut moment that is LATE (any trouble leg at LCS['late_elapsed'] of the game or more, by the
+        recorded score line in `slp`; no readable clock = late, fail open) is never held: live stands the veto down there, so the cut stays.
+        No row, no table, another bet, a run that broke, or any error = cut_at as it was."""
         try:
             if not cut_at:
                 return cut_at
@@ -31941,11 +31943,26 @@ class _RidePasses:
             if not self._acts[lg]:
                 return cut_at
             win, span, brk = LCS["replay_win"], LCS["gap"], SL_GAP
+            at = {round(ts): cur for ts, cur in (slp or [])}
+            codes = {x["ticker"]: ticker_sport(x["ticker"]) or "" for x in c.get("legs") or [] if x.get("ticker")}
+
+            def late(x):
+                cur = at.get(x)
+                if cur is None:
+                    return True                            # no recorded score line for this moment: fail open (the cut stays)
+                trouble = [tk for tk in tks if tk in cur and cur[tk][0] < SL_UNDER]
+                if not trouble:
+                    return True
+                for tk in trouble:
+                    pl = _sl_played(codes.get(tk, ""), cur[tk][1])[0]
+                    if pl is None or pl >= LCS["late_elapsed"] - 1e-9:
+                        return True
+                return False
             held = set()
             for s_ in stamps:
                 prev = None
                 for x in sorted(cut_at):
-                    if x < s_ - win or x > s_ + span:
+                    if x < s_ - win or x > s_ + span or late(x):
                         continue
                     if x <= s_ + win or (prev is not None and x - prev <= brk):
                         held.add(x)
@@ -31975,7 +31992,7 @@ class _RidePasses:
         pr, tp, trail = r["pr"], r["tp"], r["trail"]
         loss = pr["loss"]
         cut_at = _cut_guard_ts(c, r["slp"], loss) if loss else None
-        cut_at = self._hold(c, cut_at) if cut_at else cut_at   # the loss-cut veto: a held cut is no cut here either (tighten-only, fail-open)
+        cut_at = self._hold(c, cut_at, r["slp"]) if cut_at else cut_at   # the loss-cut veto: a held cut is no cut here either (tighten-only, fail-open)
         mk = dict(c.get("_mk") or {}, hair=bool(hair))
         got = _replay_real(c, r["path"], pr["floor"], pr["lam"], loss, trail=trail, cut_at=cut_at, tp=tp, ex=r["ex"],
                            mk=mk, rm=lam)
@@ -35367,7 +35384,8 @@ def lcs_replay_rows(now=None):
             return {}
         since = (now or time.time()) - LCS["days"] * 86400
         out = {}
-        for r in store_rows("select ts, ticker, kind from loss_cut_state where guard='ok' and would_veto=1 and ts > ? order by ts", (since,)) or []:
+        for r in store_rows("select ts, ticker, kind from loss_cut_state where guard='ok' and would_veto=1 and ts > ? "
+                              "and (frac is null or frac > ?) order by ts", (since, 1 - LCS["late_elapsed"] + 1e-9)) or []:
             try:
                 ts = float(r["ts"])                          # a row with no usable time is skipped, never blanks the rest
                 if r.get("ticker") and math.isfinite(ts):
@@ -35570,7 +35588,8 @@ def _lcs_rows(now):
         raise RuntimeError("loss cut table unavailable")
     since = now - LCS["days"] * 86400
     rows = store_rows("select ts, ticker, league, game, acted, cutval, out from loss_cut_state where guard='ok' and would_veto=1 "
-                      "and out in (0,1) and ts > ? order by ts", (since,))
+                      "and out in (0,1) and ts > ? and (frac is null or frac > ?) order by ts",
+                      (since, 1 - LCS["late_elapsed"] + 1e-9))
     sales = {}
     for r in store_rows("select ts, ticker, kind, offer, cost, pays, frac, chance, live, ask, disc from sell_log "
                         "where result='sold' and ts > ? order by ts", (since,)):

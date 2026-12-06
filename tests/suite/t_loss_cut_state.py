@@ -396,6 +396,12 @@ rs = E._lcs_rows(now)
 ok("a row is scored as what holding paid minus the real offer after fees (here 1 - 0.9)", len(rs) == 4 and all(abs(r["d"] - 0.1) < 1e-9 for r in rs))
 fresh(); seed(4, "M", 0, cut=0.9)
 ok("holding that lost is worse than a 0.9 offer (0 - 0.9)", all(abs(r["d"] + 0.9) < 1e-9 for r in E._lcs_rows(now)))
+# late-game history: rows recorded in the last 10% of the game (the veto now stands down there) are not scored
+E.store_x("update loss_cut_state set frac = 0.5"); ok("scoring: rows with the game mostly left are counted", len(E._lcs_rows(now)) == 4)
+E.store_x("update loss_cut_state set frac = 0.10"); ok("scoring: a row at exactly the late cutoff is not counted", E._lcs_rows(now) == [])
+E.store_x("update loss_cut_state set frac = 0.03"); ok("scoring: a late-game row is not counted", E._lcs_rows(now) == [])
+E.store_x("update loss_cut_state set frac = 0.11"); ok("scoring: a row just before the cutoff is counted", len(E._lcs_rows(now)) == 4)
+E.store_x("update loss_cut_state set frac = NULL"); ok("scoring: a row with no clock recorded is counted as before", len(E._lcs_rows(now)) == 4)
 def sale(tk, ts, offer, pays=10):
     E.store_x("insert into sell_log(ts, ticker, result, why, kind, offer, cost, pays, frac, chance) values(?,?,?,?,?,?,?,?,?,?)",
               (ts, tk, "sold", "cut loss", "win", offer, 5.0, pays, 1.0, 0.1))

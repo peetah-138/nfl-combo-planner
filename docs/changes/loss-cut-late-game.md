@@ -19,8 +19,15 @@ as late.
 - Any trouble leg being late is enough: a combo with one leg in the final stretch is no longer held back.
 - If the clock is missing or unreadable, the veto does not hold (it already failed open when the clock was missing; this keeps it
   that way for odd values too).
-- The recorded shadow rows now show a late spot as "would not hold", so the Let it ride replay and the weekly evidence check stay in
-  step with what the live veto does.
+- The Let it ride replay follows the same rule: a replayed cut moment that is late (by the recorded score line; an unreadable clock
+  counts as late) is never held, so it stays a cut, as it does live.
+- History matches: shadow rows recorded with 10% or less of the game left are no longer read by the replay or by the weekly evidence
+  check. New rows for late spots are recorded as "would not hold".
+
+**Known approximation:** a shadow row is written once per bet at the first cut candidate. For a cut the app really made
+(not held), the weekly evidence check scores "holding" as holding all the way to the final result. Live would now cut once the game
+turns late, so for a bet that was held through the late stretch this slightly overstates what holding would have paid. The evidence
+check is therefore a little generous to the veto for such bets; it is not exactly in step with the late-game rule.
 
 ## Safety
 

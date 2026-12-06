@@ -40,6 +40,10 @@ def seed(kind, n, k=0, shares=None, tk="KXNBAGAME-26NOV20DALNYG-DAL"):
             climb = range(41, 44) if kind == "single" else range(50, 91)      # a single that never reaches smart sell's line before the dip
             pts = [(0.40, None), (0.40, None)] + [(x / 100, "DAL 54-50 NYG Q2 5:00") for x in climb] + tail
             won = not long_
+        elif kind == "late":                                      # a long dip that runs from NBA Q4 9:00 (early) into Q4 4:00 (past 90% played) and LOSES
+            pts = [(0.40, None), (0.40, None)] + [(x / 100, "DAL 54-50 NYG Q2 5:00") for x in range(50, 91)] \
+                + [(0.10, "DAL 60-80 NYG Q4 9:00")] * 6 + [(0.08, "DAL 60-82 NYG Q4 4:00")] * 6 + [(0.02, "DAL 60-90 NYG Q4 0:30")]
+            won = False
         elif kind == "dip":
             pts = [(0.40, None), (0.40, None)] + [(x / 100, "DAL 54-50 NYG Q2 5:00") for x in range(50, 91)] \
                 + [(0.10, "DAL 60-80 NYG Q4 8:00")] * 4 + [(0.97, "DAL 90-80 NYG Q4 1:00"), (0.99, "DAL 92-80 NYG Q4 0:30")]
@@ -160,9 +164,9 @@ res = [ps._res(r, 1.0, False) for r in rows]
 ok("a held cut changes the replayed outcome of the bets that rode into the dip: they end at the win, +5.0", res.count(5.0) > 0 and all(x in (5.0,) or x > -5.0 for x in res))
 # tighten-only: the veto only removes cut moments
 ok("tighten-only: the held set is always a subset of the original cut moments, never a new or moved one",
-   all(ps._hold(r["c"], set(cut_moments(r))) <= set(cut_moments(r)) for r in rows) and all(not ps._hold(r["c"], set(cut_moments(r))) for r in rows))
+   all(ps._hold(r["c"], set(cut_moments(r)), r["slp"]) <= set(cut_moments(r)) for r in rows) and all(not ps._hold(r["c"], set(cut_moments(r)), r["slp"]) for r in rows))
 extra = {max(cut_moments(rows[0])) + 3000}
-ok("a cut moment far from any recorded row is never held, and none is ever added", ps._hold(rows[0]["c"], set(cut_moments(rows[0])) | extra) == extra)
+ok("a cut moment far from any recorded row is never held, and none is ever added", ps._hold(rows[0]["c"], set(cut_moments(rows[0])) | extra, rows[0]["slp"]) == extra)
 
 # 2. byte-identical wherever the veto does not apply
 clear(); seed("dip", 60); rows, ps = load(); veto_rows(rows)
@@ -236,14 +240,39 @@ E.ride_cache_clear(); ro, po = load()
 S_old = mixed_sum(ro, po)
 E.LCS["gap"] = _gap; E.ride_cache_clear()
 long_bets = [r for r in rn if len(cut_moments(r)) > 1]
-ok("whole-episode hold: every cut moment of a long dip's run is held, not just the first", len(long_bets) == 30 and all(not pn._hold(r["c"], set(cut_moments(r))) for r in long_bets))
+ok("whole-episode hold: every cut moment of a long dip's run is held, not just the first", len(long_bets) == 30 and all(not pn._hold(r["c"], set(cut_moments(r)), r["slp"]) for r in long_bets))
 ok("a long dip that is held rides to its LOSS, so the veto's cost shows (the window-only version hid it and read too optimistic)", S0 < S_new < S_old)
 ok("...in numbers: no veto, window-only and whole-episode sums differ, and the whole-episode one is the most pessimistic of the held versions", len({S0, S_old, S_new}) == 3 and S_new < S_old)
 ok("...and the evidence for a sooner-selling notch is higher with the full cost shown than with the window-only hold", up_n > total(po.ds(ro, 1.0, 1.05)))
 # a run that breaks is a new, unrecorded dip: no veto for it
 r1 = long_bets[0]; cm1 = sorted(cut_moments(r1))
 far = {cm1[0], cm1[1], cm1[-1] + 2000}
-ok("a run that breaks (a gap over SL_GAP between cut moments) ends the hold: the later, unrecorded dip is cut as before", pn._hold(r1["c"], far) == {cm1[-1] + 2000})
+ok("a run that breaks (a gap over SL_GAP between cut moments) ends the hold: the later, unrecorded dip is cut as before", pn._hold(r1["c"], far, r1["slp"]) == {cm1[-1] + 2000})
+
+# 3b2. late game: the cut moments past LCS['late_elapsed'] of the game stay cuts (live stands the veto down there)
+clear(); seed("late", 20); rows, ps = load(); veto_rows(rows); league_on(True); E.ride_cache_clear(); rows, ps = load()
+lr = rows[0]; lcm = sorted(cut_moments(lr)); at_ = {round(t_): cur for t_, cur in lr["slp"]}
+pl_ = {x: E._sl_played("nba", at_[x]["KXNBAGAME-26NOV20DALNYG-DAL0"][1])[0] for x in lcm}
+early_m = {x for x in lcm if pl_[x] < 0.9 - 1e-9}; late_m = {x for x in lcm if pl_[x] >= 0.9 - 1e-9}
+ok("setup: the cut moments run from early Q4 into the last 10% of the game", len(early_m) >= 2 and len(late_m) >= 2)
+held_r = ps._hold(lr["c"], set(lcm), lr["slp"])
+ok("late game: the late cut moments stay in cut_at, only the early ones are held", held_r == late_m and held_r <= set(lcm))
+ok("late game: with no score lines the clock is unknown, so nothing is held (fail open)", ps._hold(lr["c"], set(lcm), []) == set(lcm) and ps._hold(lr["c"], set(lcm), None) == set(lcm))
+_late = E.LCS["late_elapsed"]; E.LCS["late_elapsed"] = 0.99
+ok("late game: the cutoff is the LCS constant (at 99% the whole dip is held)", ps._hold(lr["c"], set(lcm), lr["slp"]) == set())
+E.LCS["late_elapsed"] = _late
+# history matches: shadow rows recorded in the last 10% of the game are not read back
+E.store_x("update loss_cut_state set frac = 0.5")
+ok("history: rows with the game mostly left are read", len(E.lcs_replay_rows()) == 20)
+E.store_x("update loss_cut_state set frac = 0.10")
+ok("history: a row at exactly the cutoff is not read by the replay", E.lcs_replay_rows() == {})
+E.store_x("update loss_cut_state set frac = 0.05")
+ok("history: a row after the cutoff is not read by the replay", E.lcs_replay_rows() == {})
+E.store_x("update loss_cut_state set frac = 0.11")
+ok("history: a row just before the cutoff is read", len(E.lcs_replay_rows()) == 20)
+E.store_x("update loss_cut_state set frac = NULL")
+ok("history: a row with no clock recorded is still read (nothing to judge it by)", len(E.lcs_replay_rows()) == 20)
+clear(); E.ride_cache_clear()
 
 # 3c. a single the veto really holds
 _sp = E.smart_params
