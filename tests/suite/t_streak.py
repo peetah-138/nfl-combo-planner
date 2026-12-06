@@ -35,9 +35,23 @@ const big={};for(let i=1;i<=80;i++)big[S_addDay(T,-i)]={pl:1,n:1};
 function S_addDay(s,n){return new Date(Date.parse(s+'T12:00:00Z')+n*864e5).toISOString().slice(0,10);}
 const c1=S.plan({by:big,today:T,pl:1,n:1}),c2=S.plan({by:big,today:S_addDay(T,1),pl:1,n:1});
 const big2={};for(let i=1;i<=S.LOOK-1;i++)big2[S_addDay(T,-i)]={pl:1,n:1};
+big2[S_addDay(T,-S.LOOK)]={pl:-1,n:1};   // a real break just inside the look-back: not capped, not an edge
 const c3=S.plan({by:big2,today:T,pl:1,n:1});
 o.cap=[c1.n,c1.capped===true,c2.n,c2.capped===true,c1.start!==c2.start,c3.capped===undefined,Object.keys(c3).join()];
 o.capms=[S.milestonePlan(c1.n,c1.start,['x:30'],true),S.milestonePlan(c2.n,c2.start,['x:30'],c2.capped),S.milestonePlan(30,'a',['a:3'],false).fire.step];
+// the oldest loaded day: a streak running unbroken down to it may have begun on an unloaded day -> `edge`, a lower bound, no milestone keys, '+' in the words
+const e1=S.plan({by:{'2026-12-03':{pl:1,n:1},'2026-12-04':{pl:1,n:1},'2026-12-05':{pl:1,n:1}},today:T,pl:0,n:0});
+const e2=S.plan({by:{'2026-12-02':{pl:-1,n:1},'2026-12-03':{pl:1,n:1},'2026-12-04':{pl:1,n:1},'2026-12-05':{pl:1,n:1}},today:T,pl:0,n:0});
+const e3=S.plan({by:{'2026-12-03':{pl:1,n:1},'2026-12-05':{pl:1,n:1}},today:T,pl:0,n:0});   // oldest loaded day is a win; yesterday off
+const e4=S.plan({by:{'2026-12-03':{pl:0,n:0},'2026-12-04':{pl:1,n:1},'2026-12-05':{pl:1,n:1}},today:T,pl:0,n:0});   // oldest loaded day is an off day
+o.edge=[e1,e2,e3,e4,S.plan({by:{},today:T,pl:2,n:1}),S.plan({by:{'2026-12-05':{pl:1,n:1}},today:T,pl:-1,n:1})];
+o.edgems=[S.milestonePlan(3,'2026-12-03',[],true),S.milestonePlan(3,'2026-12-03',null,true),S.milestonePlan(3,'2026-12-03',[],false).fire.step];
+o.edgechip=[S.chipText(4,true),S.chipText(4,false),S.chipText(1,true)];
+globalThis.resDays=r=>r.by;globalThis.pacToday=()=>T;
+S.res={by:{'2026-12-03':{pl:1,n:1},'2026-12-04':{pl:1,n:1},'2026-12-05':{pl:1,n:1}},day_today:T};
+o.edgenow=[S.words({today:{pl:0,won:0,cashed:0,lost:0},day_today:T}),S.chip({today:{pl:0,won:0,cashed:0,lost:0},day_today:T})];
+S.res={by:{'2026-12-02':{pl:-1,n:1},'2026-12-03':{pl:1,n:1},'2026-12-04':{pl:1,n:1},'2026-12-05':{pl:1,n:1}},day_today:T};
+o.edgenow2=[S.words({today:{pl:0,won:0,cashed:0,lost:0},day_today:T}),S.chip({today:{pl:0,won:0,cashed:0,lost:0},day_today:T})];
 console.log(JSON.stringify(o));
 """
 r = subprocess.run(["node", "-e", prog, os.path.join(SPA, "streak.js")], capture_output=True, text=True)
@@ -70,6 +84,22 @@ ok("plan: a streak that runs past the look-back is flagged capped (start slides 
 cm = o.get("capms", [])
 ok("milestone: a capped streak fires nothing, day after day, and keeps the memory; an uncapped one still fires its step",
    cm[0]["fire"] is None and cm[0]["seed"] == ["x:30"] and cm[1]["fire"] is None and cm[1]["seed"] == ["x:30"] and cm[2] == 30, cm)
+eg = o.get("edge", [])
+ok("plan: a streak running unbroken to the oldest loaded day is flagged edge (a lower bound), off days at either end included",
+   eg[0] == {"n": 3, "start": "2026-12-03", "edge": True} and eg[2]["edge"] is True and eg[3]["edge"] is True and eg[2]["n"] == 2 and eg[3]["n"] == 2, eg[:4])
+ok("plan: a streak that ends on a real losing day is exact (no edge); no history or a losing today is never an edge",
+   eg[1] == {"n": 3, "start": "2026-12-03"} and "edge" not in eg[4] and eg[5]["n"] == 0 and "edge" not in eg[5], eg[1:])
+em = o.get("edgems", [])
+ok("milestone: an edge streak fires nothing and seeds nothing (it depends on unloaded days); the same streak with a known start still fires",
+   em[0]["fire"] is None and em[0]["seed"] == [] and em[1]["fire"] is None and em[1]["seed"] == [] and em[2] == 3, em)
+ok("chip: an edge or capped streak reads 'N+ days up'; an exact one and a one-day edge are unchanged",
+   o["edgechip"][0].endswith("4+ days up") and o["edgechip"][1].endswith("4 days up") and o["edgechip"][2] == "", o.get("edgechip"))
+ok("now: the chip words and spoken label say 'at least N' for an edge streak and plain N when the streak is exact",
+   o["edgenow"][0] == "at least 3 winning days in a row" and "3+ days up" in o["edgenow"][1] and 'aria-label="at least 3 winning days in a row"' in o["edgenow"][1]
+   and o["edgenow2"][0] == "3 winning days in a row" and "3 days up" in o["edgenow2"][1] and "3+" not in o["edgenow2"][1], [o.get("edgenow"), o.get("edgenow2")])
+st = rd("settings.js")
+ok("settings.js: the daily-limit row uses the shared money rule (fmtMoney), not a hand-built dollar string",
+   "fmtMoney(m.limit)" in st and "fmtMoney(m.used)" in st and "'$'+(+m." not in st and "$'+(+m." not in st)
 lget_keys = lambda t: " ".join(re.findall(r"lset\([^)]*\)", t))
 js, css, man = rd("streak.js"), rd("today.css"), json.load(open(os.path.join(SPA, "MANIFEST.json")))
 ok("css: the chip shrinks and truncates before it can overflow a 360px phone (profit shrinks next; label and arrow never), one line, nothing wraps",
