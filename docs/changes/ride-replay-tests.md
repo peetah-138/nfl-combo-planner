@@ -14,7 +14,7 @@ cache, and it returns the same numbers as before.
   value above 1.0 and a Bold one never below 1.0; a win world loosens a Balanced slider by one notch; the kill switch, Smart sell
   off and Ride it out make the real loader read nothing, take no step and leave the slider alone as the live setting. The step log
   carries no dollars.
-- **Not modeled:** the state-aware loss-cut veto is not part of this replay. The issue does not ask for it, and it can only hold a
+- **Not modeled (now modeled, see `ride-replay-veto.md`):** the state-aware loss-cut veto was not part of this replay. The issue does not ask for it, and it can only hold a
   cut back, so leaving it out cannot make a step look better than it is.
 - **N2, cache key.** `_ride_stored` is still cached for 30 seconds on the slider, Smart sell and the kill switch. A save made in
   this process drops it at once; a brake tripped or a step saved by another process (the Pi watcher, a second window) reaches

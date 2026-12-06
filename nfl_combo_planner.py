@@ -31894,6 +31894,37 @@ class _RidePasses:
 
     def __init__(self, idx):
         self.idx, self.cache = idx, {}
+        self._veto, self._acts = None, {}                    # the recorded would-veto cut candidates (read once per look) and per-league "may it act now"
+
+    def _hold(self, c, cut_at):
+        """The replay's cut moments with the state-aware loss-cut veto applied (the live hooks turn a cut into a hold; the replay used
+        to cut there anyway). TIGHTEN-ONLY and fail-open: the result is always a subset of `cut_at` (a held cut is only ever removed,
+        never added or moved), and the veto counts only where live would act on it right now (kill switch on, not the Pi, the league's
+        own gate on, not frozen, calm brake: lcs_acts) AND a recorded shadow row (guard ok, would veto) for this very bet sits within
+        LCS['replay_win'] seconds of the cut moment. No row, no table, a stale or different bet, any doubt or error = cut_at as it was."""
+        try:
+            if not cut_at:
+                return cut_at
+            if self._veto is None:
+                self._veto = lcs_replay_rows()
+            if not self._veto:
+                return cut_at
+            tks = [x["ticker"] for x in c.get("legs") or [] if x.get("ticker")]
+            combo = c.get("kind") == "combo"
+            t = (c.get("market") or c.get("id")) if combo else (tks[0] if tks else None)
+            stamps = self._veto.get(("combo" if combo else "single", t))
+            if not stamps or not tks:
+                return cut_at
+            lg = (bet_key(tks) if combo else league_key(t)) or "mix"
+            if lg not in self._acts:
+                self._acts[lg] = bool(lcs_acts(lg))
+            if not self._acts[lg]:
+                return cut_at
+            win = LCS["replay_win"]
+            keep = {x for x in cut_at if not any(abs(x - s_) <= win for s_ in stamps)}
+            return keep & set(cut_at)
+        except Exception:
+            return cut_at
 
     def _res(self, r, mult, hair):
         c = r["c"]
@@ -31910,6 +31941,7 @@ class _RidePasses:
         pr, tp, trail = r["pr"], r["tp"], r["trail"]
         loss = pr["loss"]
         cut_at = _cut_guard_ts(c, r["slp"], loss) if loss else None
+        cut_at = self._hold(c, cut_at) if cut_at else cut_at   # the loss-cut veto: a held cut is no cut here either (tighten-only, fail-open)
         mk = dict(c.get("_mk") or {}, hair=bool(hair))
         got = _replay_real(c, r["path"], pr["floor"], pr["lam"], loss, trail=trail, cut_at=cut_at, tp=tp, ex=r["ex"],
                            mk=mk, rm=lam)
@@ -35158,7 +35190,8 @@ LCS = {"edge": 0.08,          # a comeback is "realistic" when the model gives t
        "cb_rate": 0.5,        # ...or the comeback table's recovery rate for this lead/time bucket (>= CB["min_n"] rows) is this high
        "min_n": 20, "week": 7 * 86400, "days": 120, "follow_days": 5, "max_rows": 5000, "buf_max": 500,
        "gap": 6 * 3600,       # one row per bet and reason per 6 hours (an episode), never one per tick
-       "log": 30}
+       "log": 30,
+       "replay_win": 150}     # the Let it ride replay holds a cut only within this many seconds of a recorded would-veto row for the same bet
 LCS_BUF = {"rows": [], "seen": {}, "lock": threading.Lock(), "ddl": None, "push": []}
 LCS_GUARD = "comeback still realistic"
 LCS_NOLG = ("", "mix", "other")
@@ -35272,6 +35305,26 @@ def lcs_collect(need, pre_of, ch_of, now=None):
                      "frac": round(frac, 3), "mins": round(frac * n_per * PERIOD_MIN.get(sport, 15), 1),
                      "period": _lcs_period(sc), "poss": str((sc.get("situation") or {}).get("possAbbr") or "")})
     return (legs, "") if legs else (None, "no trouble leg in play")
+
+
+def lcs_replay_rows(now=None):
+    """{(kind, ticker): [row times]} of the recorded cut candidates the guards passed and the model would have held (the shadow
+    rows), newest LCS['days'], for the Let it ride replay. Read-only (never creates the table). {} on ANY doubt: kill switch off, the
+    Pi, no database or table, an unreadable row, an error. Missing data means no veto."""
+    try:
+        if ROLE_BACKUP or not lcs_on() or not STORE.get("db"):
+            return {}
+        if not store_rows("select 1 from sqlite_master where type='table' and name='loss_cut_state'"):
+            return {}
+        since = (now or time.time()) - LCS["days"] * 86400
+        out = {}
+        for r in store_rows("select ts, ticker, kind from loss_cut_state where guard='ok' and would_veto=1 and ts > ? order by ts", (since,)) or []:
+            ts = float(r["ts"])
+            if r.get("ticker") and math.isfinite(ts):
+                out.setdefault((str(r.get("kind") or "combo"), r["ticker"]), []).append(ts)
+        return out
+    except Exception:
+        return {}
 
 
 def _lcs_offer_frac(t, kind, offer, now):
