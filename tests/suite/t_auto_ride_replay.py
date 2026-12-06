@@ -201,6 +201,11 @@ ok("a single is its own cache entry (its settings differ), worked out once", cal
 E._fa_update(lambda s: None)
 E.ride_mult(TKS)
 ok("a save in this process drops the cache at once", calls["sp"] > one["sp"] + 1)
+E.ride_mult(TKS)
+settled = calls["sp"]
+E._knob_save(lambda d: None)
+E.ride_mult(TKS)
+ok("a self-tuning (knob) save in this process drops the ride cache at once", calls["sp"] > settled)
 E._fa_update(lambda s: s["lessons"]["vals"].update({KEY: 1.4}))
 ok("a cached weight never widens the fence: a value saved past it still reads the fence", E.ride_mult(TKS) == hi and E.ride_mult(TKS) == hi)
 E.smart_params, E.knob_live_value = _sp, _kn

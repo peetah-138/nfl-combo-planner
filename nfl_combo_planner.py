@@ -31809,7 +31809,8 @@ def _ride_stored(now=None):
     """{league: multiplier} full auto has saved and that is live right now, else {} (every gate off or unreadable = the slider alone).
     Cached for FAL_RIDE['live_cache'] seconds: the live sell paths call it for every bet. The cache key is the slider, smart sell and
     the kill switch (CFG) only; a save made by THIS process drops it at once (_fa_update / _fa_save), but a brake tripped or a step
-    saved by ANOTHER process (the Pi watcher, a second Mac window) reaches this one after at most that long. Known and accepted: the
+    saved by ANOTHER process (the Pi watcher, a second Mac window) reaches this one after at most that long. A self-tuning
+    save (_knob_save: step, brake, knobs switch) in this process drops it too, as the risk weight is built from the knobs. Known and accepted: the
     brake only ever makes a value tighter-or-parked, never opens the fence, and 30 s is far inside a weekly one-notch cadence."""
     now = time.time() if now is None else now
     sig = (CFG.get("ride"), CFG.get("smart_sell"), CFG.get("ride_auto"))
@@ -33278,6 +33279,7 @@ def _knob_save(fn):
         if load_json(KNOBS_FILE, None) != json.loads(json.dumps(d)):
             raise OSError("self-tuning state not saved: " + os.path.basename(KNOBS_FILE))
     KNOB_STATE_CACHE["d"] = None                      # this process's live sellers see the change at once
+    _RIDE_LIVE["at"] = 0.0                            # (ride_auto) the ride risk weight reads the knobs too: live at once, not after the 30 s cache
     return out
 
 
