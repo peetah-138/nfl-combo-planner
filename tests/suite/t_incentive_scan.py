@@ -69,6 +69,14 @@ def a_pure():
     ok("A fee is zero at the price extremes and about 1.75c at 50c", I.fee_cents(0, 1) == 0 and abs(I.fee_cents(50, 1) - 1.75) < 0.01, I.fee_cents(50, 1))
 
 
+def b_ticker_escaped():
+    odd = "KXA/B?x=1#2"
+    api = Fake({"/incentive_programs": {"incentive_programs": [prog(odd)]}, "/markets/KXA%2FB%3Fx%3D1%232/orderbook": book([[50, 210]], [[48, 210]])})
+    code, s, text = go(api, size=100, top=10)
+    ok("B2 an API-supplied ticker is percent-escaped in the order book path (no slash, query or fragment injection)",
+       any(p == "/markets/KXA%2FB%3Fx%3D1%232/orderbook" for p, _ in api.calls) and not any("?" in p or "#" in p for p, _ in api.calls), api.calls)
+
+
 def b_incentive_mode():
     deep = book([[50, 1000], [49, 1000]], [[48, 1000], [47, 1000]])        # lots ahead of us: small share
     thin = book([[50, 210]], [[48, 210]])                                   # only 210 ahead: big share
@@ -126,5 +134,5 @@ def e_source():
     ok("E history is opened through the read-only copy helper", "R.open_copy" in src and "mode=ro" in open(os.path.join(REPO, "tools", "resting_bid_replay.py")).read())
 
 
-for n, f in (("A", a_pure), ("B", b_incentive_mode), ("C", c_proxy), ("D", d_history), ("E", e_source)):
+for n, f in (("A", a_pure), ("B", b_incentive_mode), ("B2", b_ticker_escaped), ("C", c_proxy), ("D", d_history), ("E", e_source)):
     section(n, f)

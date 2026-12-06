@@ -300,7 +300,7 @@ def run(api, db_path=None, size=100, top=15, max_markets=3000, now=None, out=Non
             try:
                 if i:
                     time.sleep(pause)
-                book = api.get(f"/markets/{prog['ticker']}/orderbook", {"depth": 50})
+                book = api.get(f"/markets/{urllib.parse.quote(prog['ticker'], safe='')}/orderbook", {"depth": 50})
             except ApiError as e:
                 rows.append({"ticker": prog["ticker"], "why": f"order book: {e}"})
                 continue

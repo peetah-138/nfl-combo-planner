@@ -205,7 +205,7 @@ ok("a damaged state file shows no lines (and is not rewritten)", E.lcs_entries()
 def seed(n, prefix, out):
     for i in range(n):
         E.store_x("insert into loss_cut_state(ts, ticker, kind, side, league, game, guard, p, would_veto, acted, out, cutval) values(?,?,?,?,?,?,?,?,?,?,?,?)",
-                  (now - 86400 * 30 + i * 3600, "%s%d" % (prefix, i), "combo", "yes", "nba", "%sG%d" % (prefix, i), "ok", 0.15, 1, 1, out(i), 0.15))
+                  (now - 86400 * 30 + i * 3600, "%s%d" % (prefix, i), "single", "yes", "nba", "%sG%d" % (prefix, i), "ok", 0.15, 1, 1, out(i), 0.15))
         E.store_x("update loss_cut_state set frac = 0.5 where frac is null")
 
 

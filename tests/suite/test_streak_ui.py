@@ -51,7 +51,7 @@ def fresh_ctx(br, url_q="", reduce=False):
 
 
 def days_res(pls):
-    return {"days": [{"day": f"2026-12-{5 - i:02d}", "pl": v, "n": 1, "won": 1 if v > 0 else 0, "cashed": 0, "lost": 0 if v > 0 else 1} for i, v in enumerate(pls)]}
+    return {"day_today": "2026-12-06", "days": [{"day": f"2026-12-{5 - i:02d}", "pl": v, "n": 1, "won": 1 if v > 0 else 0, "cashed": 0, "lost": 0 if v > 0 else 1} for i, v in enumerate(pls)]}
 def toast_text(pg):
     return pg.evaluate("document.querySelector('#toast.on')?document.querySelector('#toast').textContent:''") or ""
 def probe(pg):

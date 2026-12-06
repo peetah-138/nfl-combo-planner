@@ -33,11 +33,13 @@ function milestonePlan(n,start,seen){const keys=STEPS.filter(s=>n>=s&&start).map
 const lget=k=>{try{return localStorage.getItem(k);}catch(e){return null;}};
 const lset=(k,v)=>{try{localStorage.setItem(k,v);}catch(e){}};
 const reduceNow=()=>{try{return matchMedia('(prefers-reduced-motion: reduce)').matches;}catch(e){return false;}};
-function now(d){if(!d||d.error||!d.today)return {n:0,start:''};const by=S.res&&!S.res.error?resDays(S.res):{};
- return plan({by,today:d.day_today||pacToday(),pl:d.today.pl,n:(+d.today.won||0)+(+d.today.cashed||0)+(+d.today.lost||0)});}
+function now(d){if(!d||d.error||!d.today)return {n:0,start:''};const today=d.day_today||pacToday(),by=S.res&&!S.res.error&&S.res.day_today===today?resDays(S.res):{};   // a snapshot from another day is never read
+ return plan({by,today,pl:d.today.pl,n:(+d.today.won||0)+(+d.today.cashed||0)+(+d.today.lost||0)});}
 /* the chip inside the Today strip's header line (no new line, so nothing below it moves) */
 function chip(d){const s=now(d),t=chipText(s.n);
  return t?`<span class="tdk" aria-label="${s.n} winning days in a row">${t}</span>`:'';}
+/* the streak in words, for the Today button's spoken label ('' when there is no chip) */
+function words(d){const n=now(d).n;return n>=MIN_SHOW?n+' winning days in a row':'';}
 function check(){if(S.view!=='live'||!S.liveNet||document.hidden)return;const d=S.live,s=now(d);
  const el=document.querySelector('.tdy .tdk');
  if(el&&S.stkShown!==s.n){const had=S.stkShown!=null;S.stkShown=s.n;
@@ -50,5 +52,5 @@ function check(){if(S.view!=='live'||!S.liveNet||document.hidden)return;const d=
   try{if(typeof Motion!=='undefined'&&Motion.ok()&&!reduceNow()&&typeof Motion4!=='undefined')Motion4.confetti(14,{});}catch(e){}},TOAST_DELAY);}
 function install(){if(typeof todayFx==='function'){const o=todayFx;todayFx=function(){const r=o.apply(this,arguments);try{check();}catch(e){}return r;};}}
 try{if(typeof document!=='undefined'&&typeof S!=='undefined'&&typeof todayFx==='function')install();}catch(e){}
-return {plan,chip,chipText,milestonePlan,STEPS,MIN_SHOW,KEEP,LOOK};})();
+return {plan,chip,chipText,words,milestonePlan,STEPS,MIN_SHOW,KEEP,LOOK};})();
 if(typeof module!=='undefined'&&module.exports)module.exports=Streak;
