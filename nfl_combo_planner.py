@@ -31968,6 +31968,8 @@ class _RidePasses:
                 return cut_at
             tks = [x["ticker"] for x in c.get("legs") or [] if x.get("ticker")]
             combo = c.get("kind") == "combo"
+            if combo:
+                return cut_at                              # live never holds a combo (lcs_review blocks singles only), so neither does the replay
             t = (c.get("market") or c.get("id")) if combo else (tks[0] if tks else None)
             stamps = self._veto.get(("combo" if combo else "single", t))
             if not stamps or not tks:
@@ -35682,6 +35684,8 @@ def _lcs_rows(now):
         sales.setdefault(r["ticker"], []).append(r)
     out, seen = [], set()
     for r in rows:
+        if r["acted"] and r["kind"] != "single":
+            continue                                        # old held-combo rows (live holds singles only): not evidence
         if (r["league"], r["game"]) in seen:
             continue
         seen.add((r["league"], r["game"]))

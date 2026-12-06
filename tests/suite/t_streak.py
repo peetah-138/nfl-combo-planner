@@ -22,6 +22,14 @@ const k=(n,s,seen)=>S.milestonePlan(n,s,seen);
 o.ms=[k(3,'a',null),k(3,'a',[]),k(3,'a',['a:3']),k(5,'a',['a:3']),k(7,'a',[]),k(2,'a',[]),k(0,'',[]),k(3,'b',['a:3']),k(3,'a','zz')];
 o.keep=k(30,'a',[]).seed.length;
 o.k=[S.STEPS,S.MIN_SHOW,S.KEEP];
+// now(): Results' snapshot counts only when it is today's data (an app left open past midnight must not carry a streak through a losing day)
+globalThis.resDays=r=>r.by;globalThis.pacToday=()=>'2026-12-06';
+const live={today:{pl:-1,won:0,cashed:0,lost:1},day_today:'2026-12-06'},up={today:{pl:0,won:0,cashed:0,lost:0},day_today:'2026-12-06'};
+S.res={by,day_today:'2026-12-06'};o.fresh=[S.words(up),S.chip(up)!==''];
+S.res={by,day_today:'2026-12-05'};o.stale=[S.words(up),S.chip(up)];
+S.res={by};o.nodate=S.words(up);
+S.res={by,day_today:'2026-12-05'};o.stalelose=S.words({today:{pl:2,won:1,cashed:0,lost:0},day_today:'2026-12-07'});
+S.res=null;o.nores=S.words(up);
 console.log(JSON.stringify(o));
 """
 r = subprocess.run(["node", "-e", prog, os.path.join(SPA, "streak.js")], capture_output=True, text=True)
@@ -46,6 +54,9 @@ ok("milestone: under three days or no streak says nothing", m[5]["fire"] is None
 ok("milestone: a new streak (new start day) can fire again; junk memory is treated as a first look", m[7]["fire"] is not None and m[8]["fire"] is None, m[7:])
 ok("milestone: the memory stays small", o.get("keep", 99) <= 24, o.get("keep"))
 ok("constants", o.get("k") == [[3, 5, 7, 14, 30], 2, 24], o.get("k"))
+ok("now: today's Results snapshot feeds the streak (words and chip)", o["fresh"] == ["2 winning days in a row", True], o.get("fresh"))
+ok("now: a snapshot from another day is never read (no streak, no chip), with or without a date, or with no snapshot",
+   o["stale"] == ["", ""] and o["nodate"] == "" and o["nores"] == "" and o["stalelose"] == "", [o.get("stale"), o.get("nodate"), o.get("nores")])
 lget_keys = lambda t: " ".join(re.findall(r"lset\([^)]*\)", t))
 js, css, man = rd("streak.js"), rd("today.css"), json.load(open(os.path.join(SPA, "MANIFEST.json")))
 ok("manifest: streak.js right after today.js, before delight.js and boot.js",

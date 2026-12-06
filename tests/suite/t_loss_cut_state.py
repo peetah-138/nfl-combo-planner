@@ -221,7 +221,7 @@ ok("outcomes are filled from the market results, never dollars", E.store_rows("s
 E.store_x("delete from loss_cut_state")
 for i in range(30):
     E.store_x("insert into loss_cut_state(ts, ticker, kind, side, league, game, guard, p, would_veto, acted, out, cutval) values(?,?,?,?,?,?,?,?,?,?,?,?)",
-              (now - 86400 * 30 + i * 3600, "X%d" % i, "combo", "yes", "nba", "G%d" % i, "ok", 0.15, 1, 1, 1 if i % 5 else 0, 0.15))
+              (now - 86400 * 30 + i * 3600, "X%d" % i, "single", "yes", "nba", "G%d" % i, "ok", 0.15, 1, 1, 1 if i % 5 else 0, 0.15))
 E.store_x("update loss_cut_state set frac = 0.5 where frac is null")
 E.save_json(E.LCS_FILE, {"v": {}})
 E.STORE["db"] = E.STORE["db"]
@@ -241,7 +241,7 @@ ok("too few games: no step", E.lcs_acts("nba") is False)
 E.store_x("delete from loss_cut_state")
 for i in range(5):
     E.store_x("insert into loss_cut_state(ts, ticker, kind, side, league, game, guard, p, would_veto, acted, out, cutval) values(?,?,?,?,?,?,?,?,?,?,?,?)",
-              (now - 3600 * (10 - i), "Y%d" % i, "combo", "yes", "nba", "H%d" % i, "ok", 0.3, 1, 1, 0, 0.3))
+              (now - 3600 * (10 - i), "Y%d" % i, "single", "yes", "nba", "H%d" % i, "ok", 0.3, 1, 1, 0, 0.3))
 E.store_x("update loss_cut_state set frac = 0.5 where frac is null")
 E.save_json(E.LCS_FILE, {"v": {"nba": 1}, "step_at": {"nba": now - 86400 * 2}, "next": 0})
 E.lcs_tick(now)
@@ -327,7 +327,7 @@ def seed(n, prefix, out=1, cut=0.15, guard="ok", lg="nba", t0=None, dup=1, ts_ga
     for i in range(n):
         E.store_x("insert into loss_cut_state(ts, ticker, kind, side, league, game, guard, p, would_veto, acted, out, cutval) "
                   "values(?,?,?,?,?,?,?,?,?,?,?,?)",
-                  (t0 + i * ts_gap, "%s%d" % (prefix, i), "combo", "yes", lg, "%sG%d" % (prefix, i // dup), guard, 0.15, 1, acted,
+                  (t0 + i * ts_gap, "%s%d" % (prefix, i), "single" if acted and kind == "single" else "combo", "yes", lg, "%sG%d" % (prefix, i // dup), guard, 0.15, 1, acted,
                    out(i) if callable(out) else out, cut))
     E.store_x("update loss_cut_state set frac = 0.5 where frac is null")
     if not acted and kind == "single":               # a cut that was made is rescored on the single's own later prices: here it is decided (won) mid-game
@@ -485,6 +485,8 @@ fresh(); seed(1, "R", 1, cut=0.5, acted=1)
 sp = sale("R0", now - 86400 * 30 + 600, 0.2)
 rs = E._lcs_rows(now)
 ok("a held bet that was cut later at a worse price is scored on that later sale (not dropped, not the settled result)", len(rs) == 1 and abs(rs[0]["d"] - (sp - 0.5)) < 1e-9 and rs[0]["d"] < 0)
+fresh(); seed(1, "HC", 1, cut=0.5, acted=1, kind="combo")
+ok("an old held-combo row (acted=1, kind combo) is no evidence: live holds singles only", E._lcs_rows(now) == [])
 fresh(); seed(1, "R2", 1, cut=None, acted=1)
 ok("a held bet with no logged offer at the time is not counted", E._lcs_rows(now) == [])
 fresh(); seed(2, "O", -1, cut=0.15)
