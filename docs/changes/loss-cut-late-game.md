@@ -21,13 +21,16 @@ as late.
   that way for odd values too).
 - The Let it ride replay follows the same rule: a replayed cut moment that is late (by the recorded score line; an unreadable clock
   counts as late) is never held, so it stays a cut, as it does live.
-- History matches: shadow rows recorded with 10% or less of the game left are no longer read by the replay or by the weekly evidence
-  check. New rows for late spots are recorded as "would not hold".
-
-**Known approximation:** a shadow row is written once per bet at the first cut candidate. For a cut the app really made
-(not held), the weekly evidence check scores "holding" as holding all the way to the final result. Live would now cut once the game
-turns late, so for a bet that was held through the late stretch this slightly overstates what holding would have paid. The evidence
-check is therefore a little generous to the veto for such bets; it is not exactly in step with the late-game rule.
+- History matches: shadow rows recorded with 10% or less of the game left, or with no clock recorded (an unknown clock counts as
+  late), are not read by the replay or by the weekly evidence check. New rows for late spots are recorded as "would not hold".
+- The weekly evidence check scores "holding" the way the live rule would have played it. Each row where the bet was really cut is
+  re-scored from the bet's own recorded prices after the row: the first moment the weak leg reaches 90% played with the bet still
+  under the cut line, "held" is the after-fee sale value at that moment (a combo's real recorded offer, a single's recorded bid less
+  its fee), not the final result. If the bet recovered, or the game ended, before that point, "held" is how it ended. A row with no
+  recorded prices after it, no readable clock, or no recorded sale value at the late moment is left out of the evidence, never
+  scored on how the bet ended. So a bet still trailing at 90% that went on to win no longer counts as a win for holding.
+- Limit: older combo rows store only the weakest leg's clock, so the late check on history reads that one leg. Those rows age out
+  of the shadow log after 120 days.
 
 ## Safety
 
@@ -37,4 +40,6 @@ touches any guard. At worst a cut that would have been held goes ahead as it wou
 ## Tests
 
 `tests/suite/t_loss_cut_late_game.py`: before the cutoff holds, after it does not, the exact boundary, missing and unreadable clocks,
-each sport's clock (including overtime), the setting being the real knob, and the whole review path end to end.
+each sport's clock (including overtime), the setting being the real knob, and the whole review path end to end. The replay and
+evidence tests are in `t_auto_ride_replay_veto.py` (late moments stay cuts, every trouble leg is checked, a missing leg or clock) and
+`t_loss_cut_state.py` (late-sale rescoring, recovered bets, rows with no prices excluded, unknown clock excluded).

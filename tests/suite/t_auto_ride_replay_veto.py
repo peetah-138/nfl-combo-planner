@@ -125,6 +125,7 @@ def veto_rows(rows, guard="ok", would=1, dt=20.0, kind=None, tick_for=None):
         E.store_x("insert into loss_cut_state(ts, ticker, kind, side, league, game, guard, p, would_veto, acted) values(?,?,?,?,?,?,?,?,?,?)",
                   (cm[0] + dt, tick_for or r["c"]["market"], kind or r["c"]["kind"], "yes", "nba", r["c"]["market"], guard, 0.1, would, 0))
         n += 1
+    E.store_x("update loss_cut_state set frac = 0.5 where frac is null")
     return n
 
 
@@ -258,6 +259,24 @@ ok("setup: the cut moments run from early Q4 into the last 10% of the game", len
 held_r = ps._hold(lr["c"], set(lcm), lr["slp"])
 ok("late game: the late cut moments stay in cut_at, only the early ones are held", held_r == late_m and held_r <= set(lcm))
 ok("late game: with no score lines the clock is unknown, so nothing is held (fail open)", ps._hold(lr["c"], set(lcm), []) == set(lcm) and ps._hold(lr["c"], set(lcm), None) == set(lcm))
+# two legs: the late rule looks at EVERY trouble leg, not just the first one
+LA, LB = "KXNBAGAME-26NOV20DALNYG-DAL0", "KXNBAGAME-26NOV20DALNYG-DAL1"
+c2 = dict(lr["c"], legs=[{"ticker": LA, "p": 0.4}, {"ticker": LB, "p": 0.4}])
+EARLY, LATE = "DAL 60-80 NYG Q4 9:00", "DAL 60-82 NYG Q4 4:00"
+
+
+def slp_of(a, b):
+    return [(float(x), {k: v for k, v in ((LA, a), (LB, b)) if v is not None}) for x in lcm]
+
+
+ok("two legs both trailing, leg 1 early and leg 2 past 90%: NOT held (every trouble leg is checked)", ps._hold(c2, set(lcm), slp_of((0.1, EARLY), (0.1, LATE))) == set(lcm))
+ok("...and the other way round (leg 1 late, leg 2 early): NOT held", ps._hold(c2, set(lcm), slp_of((0.1, LATE), (0.1, EARLY))) == set(lcm))
+ok("two legs both trailing and both early: the cut IS held (control)", ps._hold(c2, set(lcm), slp_of((0.1, EARLY), (0.1, EARLY))) < set(lcm))
+ok("a leg missing from the score line: the other trouble leg decides (early: held)", ps._hold(c2, set(lcm), slp_of((0.1, EARLY), None)) < set(lcm))
+ok("a leg missing from the score line: the other trouble leg decides (late: not held)", ps._hold(c2, set(lcm), slp_of((0.1, LATE), None)) == set(lcm))
+ok("no leg at all on the score line at a cut moment: no trouble leg to judge, so the cut stays", ps._hold(c2, set(lcm), slp_of(None, None)) == set(lcm))
+ok("a trouble leg whose score line has no readable clock: the cut stays", ps._hold(c2, set(lcm), slp_of((0.1, EARLY), (0.1, "no clock here"))) == set(lcm))
+ok("a leg that is NOT trailing (above the cut line) is not a trouble leg: the early leg decides", ps._hold(c2, set(lcm), slp_of((0.1, EARLY), (0.9, LATE))) < set(lcm))
 _late = E.LCS["late_elapsed"]; E.LCS["late_elapsed"] = 0.99
 ok("late game: the cutoff is the LCS constant (at 99% the whole dip is held)", ps._hold(lr["c"], set(lcm), lr["slp"]) == set())
 E.LCS["late_elapsed"] = _late
@@ -271,7 +290,7 @@ ok("history: a row after the cutoff is not read by the replay", E.lcs_replay_row
 E.store_x("update loss_cut_state set frac = 0.11")
 ok("history: a row just before the cutoff is read", len(E.lcs_replay_rows()) == 20)
 E.store_x("update loss_cut_state set frac = NULL")
-ok("history: a row with no clock recorded is still read (nothing to judge it by)", len(E.lcs_replay_rows()) == 20)
+ok("history: a row with no clock recorded (unknown clock = late) is not read", E.lcs_replay_rows() == {})
 clear(); E.ride_cache_clear()
 
 # 3c. a single the veto really holds

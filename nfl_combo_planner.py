@@ -35385,7 +35385,7 @@ def lcs_replay_rows(now=None):
         since = (now or time.time()) - LCS["days"] * 86400
         out = {}
         for r in store_rows("select ts, ticker, kind from loss_cut_state where guard='ok' and would_veto=1 and ts > ? "
-                              "and (frac is null or frac > ?) order by ts", (since, 1 - LCS["late_elapsed"] + 1e-9)) or []:
+                              "and frac > ? order by ts", (since, 1 - LCS["late_elapsed"] + 1e-9)) or []:
             try:
                 ts = float(r["ts"])                          # a row with no usable time is skipped, never blanks the rest
                 if r.get("ticker") and math.isfinite(ts):
@@ -35576,6 +35576,56 @@ def _lcs_has_sell_log():
         return False
 
 
+def _lcs_held_late(r, out):
+    """What holding a cut that WAS made would really have paid under today's late-game rule, per contract of payout after fees:
+    the veto stands down once LCS['late_elapsed'] of the game is played, so a bet still trailing then is sold there, not carried to
+    its result. Walks the weak leg's recorded prices from the row's time. Returns `out` (how it ended) when the bet recovered, or the
+    game ended, before that point; the after-fee sale value at the first late moment while it is still under SL_UNDER (a combo's
+    real recorded offer, a single's recorded bid less the fee); None (the row is NOT counted) when there are no recorded prices after
+    the row, no recorded sale value at that moment, or anything is unreadable. Only the weak leg's clock is read (older combo rows
+    keep only that leg). Never raises."""
+    try:
+        tk = r.get("leg") or (r["ticker"] if r.get("kind") == "single" else None)
+        if not tk:
+            return None
+        code = ticker_sport(tk) or ""
+        no = (r.get("leg_side") or "yes") == "no"
+        ticks = store_rows("select ts, chance, score from ticks where ticker=? and ts >= ? and chance is not null order by ts",
+                           (tk, float(r["ts"])))
+        if not ticks:
+            return None
+        clock = False
+        for tkr in ticks:
+            played = _sl_played(code, tkr.get("score") or "")[0]
+            if played is None:
+                continue
+            clock = True
+            if played < LCS["late_elapsed"] - 1e-9:
+                continue
+            ch = 1 - float(tkr["chance"]) if no else float(tkr["chance"])
+            if ch >= SL_UNDER:
+                return out                                  # back above the cut line when it got late: it recovered
+            at = float(tkr["ts"])
+            if r.get("kind") == "single":
+                if no:
+                    return None
+                _price_table()
+                b = store_rows("select bid from price_path where ticker=? and ts <= ? and ts >= ? and bid is not null order by ts desc limit 1",
+                               (tk, at, at - SINGLES_SELL_AGE))
+                bid = float(b[0]["bid"]) if b else 0.0
+                v = bid - single_fee(bid) if 0 < bid < 1 else None
+            else:
+                o = store_rows("select ts, offer, pays from offers where combo=? and real_offer=1 and offer > 0 and pays > 0 and ts between ? and ? "
+                               "order by ts", (r["ticker"], at - offer_life(), at + offer_life()))
+                prior = [x for x in o if x["ts"] <= at]
+                x = prior[-1] if prior else (o[0] if o else None)
+                v = float(x["offer"]) / float(x["pays"]) if x else None
+            return round(min(v, 1.0), 4) if v is not None and math.isfinite(v) and v > 0 else None
+        return out if clock else None                       # the game ended (or the record stops) before the late stretch; no readable clock at all: unknown
+    except Exception:
+        return None
+
+
 def _lcs_rows(now):
     """Cut candidates the guards passed, that the model said to hold, and that ended, scored on what really happened:
     {k: when, lg, d: the held path minus the cut path, per contract of payout, s: 1}. One per game (the first).
@@ -35587,8 +35637,8 @@ def _lcs_rows(now):
     if not _lcs_table():
         raise RuntimeError("loss cut table unavailable")
     since = now - LCS["days"] * 86400
-    rows = store_rows("select ts, ticker, league, game, acted, cutval, out from loss_cut_state where guard='ok' and would_veto=1 "
-                      "and out in (0,1) and ts > ? and (frac is null or frac > ?) order by ts",
+    rows = store_rows("select ts, ticker, kind, leg, leg_side, league, game, acted, cutval, out from loss_cut_state where guard='ok' "
+                      "and would_veto=1 and out in (0,1) and ts > ? and frac > ? order by ts",   # an unknown clock (NULL) counts as late: not read
                       (since, 1 - LCS["late_elapsed"] + 1e-9))
     sales = {}
     for r in store_rows("select ts, ticker, kind, offer, cost, pays, frac, chance, live, ask, disc from sell_log "
@@ -35604,7 +35654,9 @@ def _lcs_rows(now):
         if r["acted"]:                                  # held back: judged against the offer it had, on the path it really took
             cut, held = r["cutval"], (sale if later else float(r["out"]))
         else:                                           # cut anyway: judged on the real sale, against holding to the end
-            cut, held = sale, float(r["out"])
+            cut, held = sale, _lcs_held_late(r, float(r["out"]))   # live stands the veto down late, so "held" ends at the late sale, not the result
+            if held is None:
+                continue                                    # no recorded prices to judge the late stretch: never counted
         if cut is None or held is None or (later and sale is None):
             continue
         d = float(held) - float(cut)
