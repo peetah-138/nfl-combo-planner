@@ -7,7 +7,8 @@
 #  D  row cap and age prune
 #  E  settled results marked (1/0, void -1 after 3 days); fee-net returns exact
 #  F  isolation: nothing outside the block reads the table; no order, account or dollar words; registered as not wired
-#  G  report: clustered bootstrap is by whole event, exact cents, RESULT lines, read-only, engine and tool constants agree
+#  H  the real ns_shadow_loop run with a fake clock: sleeps every pass, survives errors from both calls
+#  G  report: clustered bootstrap is by whole Eastern day (KXBTCD is hourly), H1 alone has a verdict, exact cents, RESULT lines, read-only, engine and tool constants agree
 import os, re, json, tempfile, sqlite3, subprocess, sys, importlib.util, traceback, datetime as dt
 os.environ["COMBOWATCH_HOME"] = os.path.abspath("wahome")
 spec = importlib.util.spec_from_file_location("E", "wahome/engine.py"); E = importlib.util.module_from_spec(spec); spec.loader.exec_module(E)
@@ -237,26 +238,38 @@ def g_report():
     ins = "insert into ns_shadow(ts, series, event, ticker, kind, strike, yes_bid, yes_ask, mins, close_ts, result) values(?,?,?,?,?,?,?,?,?,?,?)"
     for i in range(70):
         ev = f"KXBTCD-D{i}"
-        con.execute(ins, (1000.0 + i, "KXBTCD", ev, ev + "-A", "greater", 1.0, 0.08, 0.10, 90, 9999.0, 0))
-        con.execute(ins, (2000.0 + i, "KXBTCD", ev, ev + "-A", "greater", 1.0, 0.50, 0.50, 5, 9999.0, 0))      # too late: not the entry
-        con.execute(ins, (1000.0 + i, "KXBTCD", ev, ev + "-B", "less", 2.0, 0.30, 0.34, 40, 9999.0, 1))
-        con.execute(ins, (1000.0 + i, "KXBTCD", ev, ev + "-C", "greater", 3.0, 0.06, 0.08, 40, 9999.0, None))    # unsettled
-    con.execute(ins, (1.0, "KXAAAGASW", "KXAAAGASW-W1", "KXAAAGASW-W1-A", "greater", 3.0, 0.40, 0.45, 2000, 9999.0, 1))
+        CT = 1_700_000_000.0 + i * 86400 + 20 * 3600     # one close per Eastern day
+        con.execute(ins, (1000.0 + i, "KXBTCD", ev, ev + "-A", "greater", 1.0, 0.08, 0.10, 90, CT, 0))
+        con.execute(ins, (2000.0 + i, "KXBTCD", ev, ev + "-A", "greater", 1.0, 0.50, 0.50, 5, CT, 0))      # too late: not the entry
+        con.execute(ins, (1000.0 + i, "KXBTCD", ev, ev + "-B", "less", 2.0, 0.30, 0.34, 40, CT, 1))
+        con.execute(ins, (1000.0 + i, "KXBTCD", ev, ev + "-C", "greater", 3.0, 0.06, 0.08, 40, CT, None))    # unsettled
+    con.execute(ins, (1.0, "KXAAAGASW", "KXAAAGASW-W1", "KXAAAGASW-W1-A", "greater", 3.0, 0.40, 0.45, 2000, 1_700_000_000.0, 1))
     con.commit(); con.close()
     res = R.analyse(R.load(d), 300)
     byk = {(r["series"], r["side"], r["band"]): r for r in res["results"]}
     h1 = byk[("KXBTCD", "NO", "upside_yes_2_35c")]
     no_ask = 1 - 0.08
     exp_no = 1 - no_ask - 0.07 * no_ask * (1 - no_ask)
-    ok("G H1 line: 70 events, 70 contracts, exact cents", h1["events"] == 70 and h1["contracts"] == 70 and abs(h1["mean_c"] / 100 - exp_no) < 1e-9, h1)
+    ok("G H1 line: 70 events, 70 contracts, exact cents", h1["days"] == 70 and h1["contracts"] == 70 and abs(h1["mean_c"] / 100 - exp_no) < 1e-9, h1)
     ok("G identical events give a zero-width range and a PROVE verdict", h1["verdict"] == "PROVE" and abs(h1["low_c"] - h1["high_c"]) < 1e-9, h1)
     y = byk[("KXBTCD", "YES", "upside_yes_2_35c")]
     ok("G buying YES at 10c on a miss: -(10 + 0.63) cents", abs(y["mean_c"] - (-10.63)) < 1e-6, y["mean_c"])
     allb = byk[("KXBTCD", "YES", "all")]
     ok("G 'all' counts both settled strikes per event, not the unsettled one or the late snapshot", allb["contracts"] == 140, allb)
     g = byk[("KXAAAGASW", "NO", "all")]
-    ok("G gas: one event is COLLECTING with an open range", g["events"] == 1 and g["verdict"] == "COLLECTING", g)
+    ok("G gas: count-only (no verdict), one day, open range", g["days"] == 1 and g["verdict"] == "EXPLORATORY", g)
+    ok("G only H1 carries a verdict; every other line is EXPLORATORY",
+       [k for k, r in byk.items() if r["verdict"] != "EXPLORATORY"] == [R.H1], [k for k, r in byk.items() if r["verdict"] != "EXPLORATORY"])
+    # KXBTCD is hourly: 13 expiries on one Eastern day are ONE cluster, not 13; the next day is a second cluster
+    d0 = 1_700_000_000.0 + 15 * 3600
+    ents = [("KXBTCD", f"KXBTCD-H{h}", f"KXBTCD-H{h}-A", "greater", 0.08, 0.10, 90, 0, 1.0, d0 + h * 3600) for h in range(13)]
+    ents += [("KXBTCD", "KXBTCD-N", "KXBTCD-N-A", "greater", 0.08, 0.10, 90, 0, 1.0, d0 + 86400)]
+    cl = R.returns(ents, "KXBTCD", "NO", "upside_yes_2_35c")
+    ok("G thirteen hourly ladders of one Eastern day are one cluster", len(cl) == 2 and sorted(len(v) for v in cl.values()) == [1, 13], {k: len(v) for k, v in cl.items()})
+    ok("G a close just after Eastern midnight belongs to the next Eastern day, not the UTC day",
+       R.day_key(1_700_000_000.0 + 3 * 3600, "e") != R.day_key(1_700_000_000.0 + 8 * 3600, "e") and R.day_key(None, "ev") == "ev")
     txt = R.render(res)
+    ok("G the fee-rounding caveat is printed", "Fee note" in R.render(res) and "1 cent minimum" in R.render(res))
     ok("G RESULT and COUNT lines printed", len([l for l in txt.splitlines() if l.startswith("RESULT ")]) == 12 and "COUNT series=KXBTCD" in txt)
     ok("G the report prints no dollar amounts or account words", not re.search(r"\$|balance|bankroll|account|wallet", txt, re.I), txt[:300])
     # read-only and a missing table
@@ -271,5 +284,71 @@ def g_report():
     ok("G the tool opens read-only and never writes or fetches", "mode=ro" in src and not re.search(r"requests|urllib|insert |update |delete |create table|\.commit\(", src, re.I))
 
 
-for n, f in (("a", a_plan), ("b", b_swallow), ("c", c_switch), ("d", d_cap), ("e", e_resolve), ("f", f_isolation), ("g", g_report)):
+def h_loop():
+    """Runs the REAL ns_shadow_loop source with a fake clock: it must sleep every pass and survive both calls raising."""
+    w = open(os.path.join(REPO, "watcher", "combo_watcher.py")).read()
+    src = w[w.index("def ns_shadow_loop"):w.index("# ---------------------------------------------------------------- dev Mac log reading")]
+
+    class Stop(BaseException):   # not an Exception: the loop's own except cannot swallow it
+        pass
+
+    def run(stop_after, boom_run, boom_res):
+        sl, calls, clock = [], {"run": 0, "res": 0}, [1000.0]
+
+        class T:
+            @staticmethod
+            def sleep(x):
+                sl.append(x)
+                if len(sl) >= stop_after:
+                    raise Stop()
+                clock[0] += 2000          # every pass is more than 1800 s after the last resolve
+
+            @staticmethod
+            def time():
+                return clock[0]
+
+        class H:
+            @staticmethod
+            def shared_flag(k):
+                return True
+
+            @staticmethod
+            def nss_run():
+                calls["run"] += 1
+                if calls["run"] > 20:
+                    raise Stop()          # a loop that never sleeps would spin: stop it and let the checks fail
+                if boom_run:
+                    raise RuntimeError("run down")
+                return 1
+
+            @staticmethod
+            def nss_resolve():
+                calls["res"] += 1
+                if boom_res:
+                    raise RuntimeError("resolve down")
+                return 0
+
+        class Odds:
+            @staticmethod
+            def engine():
+                return H
+
+        ns = {"time": T, "log": lambda *a: None}
+        exec(src, ns)
+        try:
+            ns["ns_shadow_loop"](Odds, every=7)
+        except Stop:
+            pass
+        return sl, calls
+
+    sl, c = run(5, False, False)
+    ok("H the loop waits 200 s first, then sleeps every pass", sl == [200, 7, 7, 7, 7], sl)
+    ok("H it runs the logger every pass and the resolver when due", c["run"] == 4 and c["res"] == 4, c)
+    sl, c = run(5, True, False)
+    ok("H an error from nss_run is swallowed: the loop keeps sleeping and going", sl == [200, 7, 7, 7, 7] and c["run"] == 4, (sl, c))
+    sl, c = run(5, False, True)
+    ok("H an error from nss_resolve is swallowed too", sl == [200, 7, 7, 7, 7] and c["run"] == 4 and c["res"] == 4, (sl, c))
+
+
+for n, f in (("a", a_plan), ("b", b_swallow), ("c", c_switch), ("d", d_cap), ("e", e_resolve), ("f", f_isolation), ("g", g_report), ("h", h_loop)):
     section(n, f)

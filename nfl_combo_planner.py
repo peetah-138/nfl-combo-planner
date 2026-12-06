@@ -37428,14 +37428,14 @@ create table if not exists suggestions(id text primary key, ts real, lg text, le
 # resolver below. Registered in FAL_NOT_WIRED as measurement only: no full-auto number depends on it. Every failure is
 # swallowed: an outage costs rows, never anything else. Prices are fractions of 1.
 # Pre-registered before any data (do not change after looking): H1 = "NO at the ask on upside (strike_type greater)
-# strikes whose YES ask is 2c to 35c, KXBTCD". Resampling unit = the whole event (one day's / one week's ladder), because
-# the strikes of one expiry are one correlated bet. Entry = the last snapshot at least `entry_mins` before the close.
+# strikes whose YES ask is 2c to 35c, KXBTCD". Resampling unit = the whole Eastern-time calendar DAY of the close (KXBTCD is hourly, about
+# 13 expiries a day on one Bitcoin path; a gas week is its own day), because those strikes are one correlated bet. Entry = the last snapshot at least `entry_mins` before the close.
 NSS = {"every": 120,            # seconds between passes (per process); each series also has its own clock below
-       "timeout": 15, "keep_days": 120, "max_rows": 200_000,
+       "keep_days": 120, "max_rows": 200_000,
        "series": {"KXBTCD": {"near": 4 * 3600, "every": 600, "entry_mins": 30},       # snapshots in the 4 h before the close
                   "KXAAAGASW": {"near": 3 * 86400, "every": 3600, "entry_mins": 1440}},   # 3 days before; entry = a day out
        "band": (0.02, 0.35),   # the YES-ask band H1 is about (also the lowest/highest price worth a row: 2c to 98c)
-       "min_clusters": 60,     # events needed before the report may say anything but COLLECTING
+       "min_clusters": 60,     # days needed before the report may say anything but COLLECTING
        "last": {}, "tbl": None}
 
 
@@ -37571,8 +37571,8 @@ def nss_run(now=None):
     n = 0
     try:
         now = now or time.time()
-        if not _nss_on():
-            return 0
+        if not _nss_on() or not STORE.get("db") or not _nss_tables():
+            return 0          # no history file to write to: make no request at all
         for series, cfg in NSS["series"].items():
             try:
                 if now - NSS["last"].get(series, 0.0) < cfg["every"]:
