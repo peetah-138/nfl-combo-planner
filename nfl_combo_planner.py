@@ -31748,7 +31748,7 @@ def _smart_params_walk(tickers):
 #     checkpoint step that would take the product with the stored ride_mult out of that band. The knob tuner's own replays still run at rm=1
 #     (they never included Pete's slider either), which is why (2) exists.
 RIDE_NAMES = ("Cautious", "Steady", "Balanced", "Bold")
-_RIDE_LIVE = {"at": 0.0, "sig": None, "v": {}}
+_RIDE_LIVE = {"at": 0.0, "sig": None, "v": {}, "kp": {}}   # "kp": the league risk weights ride_mult reads, per (league, single), dropped with every refresh of "v"
 
 
 def _ride_idx(v):
@@ -31807,7 +31807,11 @@ def _ride_auto_on(st=None):
 
 def _ride_stored(now=None):
     """{league: multiplier} full auto has saved and that is live right now, else {} (every gate off or unreadable = the slider alone).
-    Cached for FAL_RIDE['live_cache'] seconds: the live sell paths call it for every bet."""
+    Cached for FAL_RIDE['live_cache'] seconds: the live sell paths call it for every bet. The cache key is the slider, smart sell and
+    the kill switch (CFG) only; a save made by THIS process drops it at once (_fa_update / _fa_save), but a brake tripped or a step
+    saved by ANOTHER process (the Pi watcher, a second Mac window) reaches this one after at most that long. A self-tuning
+    save (_knob_save: step, brake, knobs switch) in this process drops it too, as the risk weight is built from the knobs. Known and accepted: the
+    brake only ever makes a value tighter-or-parked, never opens the fence, and 30 s is far inside a weekly one-notch cadence."""
     now = time.time() if now is None else now
     sig = (CFG.get("ride"), CFG.get("smart_sell"), CFG.get("ride_auto"))
     c = _RIDE_LIVE
@@ -31829,7 +31833,7 @@ def _ride_stored(now=None):
                     out = {k: max(v, 1.0) for k, v in out.items()}   # braked: a bolder (looser) value stays parked at the slider until the brake clears; tighter values stay
     except Exception:
         out = {}                                             # unreadable: today's behaviour
-    c.update(at=now, sig=sig, v=out)
+    c.update(at=now, sig=sig, v=out, kp={})                  # a fresh read: the cached risk weights start over too
     return out
 
 
@@ -31867,7 +31871,12 @@ def ride_mult(tickers, single=False):
         m = _ride_stored().get(bet_key(list(tickers)))
         if m is None or abs(m - 1.0) < 1e-9:
             return 1.0
-        kp = float(smart_params(list(tickers), single=bool(single))["lam"]) / SMART_DEFAULT["lam"] * _ride_kp_rest(bet_key(list(tickers)))
+        lg = bet_key(list(tickers))
+        kc = _RIDE_LIVE.setdefault("kp", {})                 # (league, single) -> the league's whole risk weight; held as long as the stored values are (<= 30 s)
+        kp = kc.get((lg, bool(single)))
+        if kp is None:
+            kp = float(smart_params(list(tickers), single=bool(single))["lam"]) / SMART_DEFAULT["lam"] * _ride_kp_rest(lg)
+            kc[(lg, bool(single))] = kp
         b = ride_bounds(_ride_idx(CFG.get("ride", 2)), kp)
         return 1.0 if b is None else round(min(max(m, b[0]), b[1]), 2)
     except Exception:
@@ -31914,7 +31923,7 @@ class _RidePasses:
 
 
 def ride_cache_clear():
-    _RIDE_LIVE.update(at=0.0, sig=None, v={})
+    _RIDE_LIVE.update(at=0.0, sig=None, v={}, kp={})
     _RIDE_LOAD.update(at=0.0, sig=None, v=None)
 
 
@@ -32004,7 +32013,9 @@ def ride_auto_view():
 
 def ride_lam(tickers=None, single=False):
     """How the Let it ride setting scales smart sell (None: Ride it out turns smart sell off): Pete's detent scale, times the
-    league's autopilot multiplier when `tickers` is given and ride_auto has one. The ONLY place the two meet."""
+    league's autopilot multiplier when `tickers` is given and ride_auto has one. The ONLY place the two meet.
+    Known and accepted: a Pi watcher that has no full-auto file reads no multiplier, so it sells at the plain slider while the Mac applies the
+    multiplier; the two can differ by under one notch (inside the fence), never more."""
     base = RIDE_LAM.get(_ride_idx(CFG.get("ride", 2)))
     if base is None or not tickers:
         return base
@@ -33268,6 +33279,7 @@ def _knob_save(fn):
         if load_json(KNOBS_FILE, None) != json.loads(json.dumps(d)):
             raise OSError("self-tuning state not saved: " + os.path.basename(KNOBS_FILE))
     KNOB_STATE_CACHE["d"] = None                      # this process's live sellers see the change at once
+    _RIDE_LIVE["at"] = 0.0                            # (ride_auto) the ride risk weight reads the knobs too: live at once, not after the 30 s cache
     return out
 
 
