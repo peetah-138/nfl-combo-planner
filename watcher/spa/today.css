@@ -27,6 +27,10 @@
 .tdk{flex:0 3 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:var(--t-xs);font-weight:800;color:var(--yes);background:var(--yesbg);border-radius:var(--r-sm);padding:2px var(--s2);align-self:center}
 /* a 360px phone with a 4-digit profit: the header line stays one line, the chip gives way first (ellipsis), then the profit; the label and arrow never shrink */
 .tdh{min-width:0}.tdh .tdl,.tdh .tdg{flex:none}.tdh .tdp{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* the "days up" words are an inline span (the strip's own `.tdy span` rule would make them a block) */
+.tdk .tdkw{display:inline}
+/* very narrow phones (320-380 px): the chip never truncates, it shrinks to the flame and the count (the spoken label still says the whole thing) and the profit keeps its room */
+@media (max-width:380px){.tdk{flex:none;overflow:visible;padding:2px var(--s1,4px)}.tdk .tdkw{display:none}}
 /* pressed state on the day controls (instant, transform only; the reduced-motion block below removes the shrink) */
 .tdc,.tdsw button{transition:transform var(--dur-1) var(--ease),background-color var(--dur-1) var(--ease)}
 .tdc:active,.tdsw button:active{transform:scale(.96)}.tdsw button:active:not(.on){background:var(--panel)}

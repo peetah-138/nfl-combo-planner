@@ -8,7 +8,7 @@
    reload never replays one. The look-back is LOOK days: past it the streak's start day slides forward every day, so a streak that hits
    the limit is flagged `capped` and its milestone keys are dropped (every step up to 30 already fired on the way; none re-fires daily).
    The same goes for the oldest loaded Results day: a streak that runs unbroken down to it may really have begun on a day that is not loaded,
-   so it is flagged `edge` (a lower bound), its milestone keys are dropped too (nothing is celebrated that depends on unloaded days) and
+   so it is flagged `edge` (a lower bound): its steps still toast once under start-free keys 'edge:N' (a brand-new all-winning account gets its 3/5/7 celebration; a step at or under the loaded count is true whatever the older days hold) and
    the chip and spoken label say "N+" instead of "N". No dollar amount is shown or logged here. Motion: one small pop on the chip when its count changes,
    transform and opacity only, never with reduced motion. The pure parts are exported on Streak and exact-value tested by t_streak.py. */
 const Streak=(()=>{
@@ -28,8 +28,10 @@ function plan(o){o=o||{};const by=o.by||{},today=o.today;if(typeof today!=='stri
  if(i>LOOK&&d>=low)return {n,start,capped:true};
  return !broke&&n>0&&d<low?{n,start,edge:true}:{n,start};}   // ran out of loaded days with the streak still alive: only a lower bound
 const chipText=(n,more)=>n>=MIN_SHOW?'🔥 '+n+(more?'+':'')+' days up':'';
-/* the highest milestone newly reached. seen = keys already shown (null = first look: remember, say nothing). */
-function milestonePlan(n,start,seen,capped){const keys=capped?[]:STEPS.filter(s=>n>=s&&start).map(s=>start+':'+s);
+/* the highest milestone newly reached. seen = keys already shown (null = first look: remember, say nothing).
+   edge (a streak that runs to the oldest loaded day, e.g. a brand-new account of only winning days): a step at or under n is already
+   true whatever the unloaded days hold, so it fires too, once, under a start-free key 'edge:N' (a lower bound can't be keyed by a start day). */
+function milestonePlan(n,start,seen,capped,edge){const keys=capped?[]:edge?STEPS.filter(s=>n>=s).map(s=>'edge:'+s):STEPS.filter(s=>n>=s&&start).map(s=>start+':'+s);
  if(!Array.isArray(seen))return {seed:keys.slice(-KEEP),fire:null};
  const fresh=keys.filter(k=>!seen.includes(k)),seed=seen.concat(fresh).slice(-KEEP);
  if(!fresh.length)return {seed,fire:null};
@@ -43,7 +45,7 @@ function now(d){if(!d||d.error||!d.today)return {n:0,start:''};const today=d.day
  return plan({by,today,pl:d.today.pl,n:(+d.today.won||0)+(+d.today.cashed||0)+(+d.today.lost||0)});}
 /* the chip inside the Today strip's header line (no new line, so nothing below it moves) */
 function chip(d){const s=now(d),t=chipText(s.n,s.capped||s.edge);
- return t?`<span class="tdk" aria-label="${s.capped||s.edge?'at least ':''}${s.n} winning days in a row">${t}</span>`:'';}
+ return t?`<span class="tdk" aria-label="${s.capped||s.edge?'at least ':''}${s.n} winning days in a row">${t.replace(' days up','<span class="tdkw"> days up</span>')}</span>`:'';}
 /* the streak in words, for the Today button's spoken label ('' when there is no chip) */
 function words(d){const s=now(d);return s.n>=MIN_SHOW?(s.capped||s.edge?'at least ':'')+s.n+' winning days in a row':'';}
 function check(){if(S.view!=='live'||!S.liveNet||document.hidden)return;const d=S.live,s=now(d);
@@ -52,7 +54,7 @@ function check(){if(S.view!=='live'||!S.liveNet||document.hidden)return;const d=
   if(had&&typeof Motion!=='undefined'&&Motion.ok()&&el.animate&&Motion.claim(el,'streak',400))try{el.animate([{opacity:.4,transform:'scale(.8)'},{opacity:1,transform:'scale(1.08)',offset:.6},{opacity:1,transform:'none'}],{duration:360,easing:'cubic-bezier(.22,.8,.24,1)'});}catch(e){}}
  else if(!el)S.stkShown=s.n;
  let seen=null;try{seen=JSON.parse(lget('cw_streak')||'null');}catch(e){}
- const p=milestonePlan(s.n,s.start,seen,s.capped||s.edge);lset('cw_streak',JSON.stringify(p.seed));
+ const p=milestonePlan(s.n,s.start,seen,s.capped,s.edge);lset('cw_streak',JSON.stringify(p.seed));
  if(!p.fire)return;
  setTimeout(()=>{if(document.hidden)return;toast(p.fire.text,5000,'good');   // after the day-in-the-green toast has had its moment
   try{if(typeof Motion!=='undefined'&&Motion.ok()&&!reduceNow()&&typeof Motion4!=='undefined')Motion4.confetti(14,{});}catch(e){}},TOAST_DELAY);}
