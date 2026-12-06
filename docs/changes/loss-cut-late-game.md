@@ -23,14 +23,19 @@ as late.
   counts as late) is never held, so it stays a cut, as it does live.
 - History matches: shadow rows recorded with 10% or less of the game left, or with no clock recorded (an unknown clock counts as
   late), are not read by the replay or by the weekly evidence check. New rows for late spots are recorded as "would not hold".
-- The weekly evidence check scores "holding" the way the live rule would have played it. Each row where the bet was really cut is
-  re-scored from the bet's own recorded prices after the row: the first moment the weak leg reaches 90% played with the bet still
-  under the cut line, "held" is the after-fee sale value at that moment (a combo's real recorded offer, a single's recorded bid less
-  its fee), not the final result. If the bet recovered, or the game ended, before that point, "held" is how it ended. A row with no
-  recorded prices after it, no readable clock, or no recorded sale value at the late moment is left out of the evidence, never
-  scored on how the bet ended. So a bet still trailing at 90% that went on to win no longer counts as a win for holding.
-- Limit: older combo rows store only the weakest leg's clock, so the late check on history reads that one leg. Those rows age out
-  of the shadow log after 120 days.
+- The weekly evidence check scores "holding" the way the live rule would have played it, for cuts the app really made (not held):
+  - **Singles** are re-scored from the single's own recorded price path, which keeps recording after the sale. From the row's
+    time, the first moment the game is 90% played with the pick still under the cut line, "held" is the after-fee sale value there
+    (the latest recorded bid within the sell-age window, less the fee). A later dip after the late mark counts too. If the pick
+    stayed above the line when the game was late, or was already decided before the late stretch, "held" is how it ended. A
+    single with no recorded prices after the row, no readable clock, no recorded bid at the late moment, or a no-side pick is
+    left out of the evidence, never scored on how it ended.
+  - **Combos** that were cut are not counted at all. A combo's prices and offers are recorded only while it is held, so after the
+    sale there is nothing to judge the late stretch by, and scoring it on the final result would favour switching the veto on. So
+    the veto will not switch on for combos from this evidence for now (the status quo, which is the safe side).
+- Limits: the shadow log records one leg per row (the weakest leg; for a single, the pick itself) and its clock, for every row, not
+  only older ones. The live rule stands down when ANY trouble leg is late, but a combo is not rescored at all, so this does not
+  matter for the evidence. Rows age out of the shadow log after 120 days.
 
 ## Safety
 
@@ -42,4 +47,5 @@ touches any guard. At worst a cut that would have been held goes ahead as it wou
 `tests/suite/t_loss_cut_late_game.py`: before the cutoff holds, after it does not, the exact boundary, missing and unreadable clocks,
 each sport's clock (including overtime), the setting being the real knob, and the whole review path end to end. The replay and
 evidence tests are in `t_auto_ride_replay_veto.py` (late moments stay cuts, every trouble leg is checked, a missing leg or clock) and
-`t_loss_cut_state.py` (late-sale rescoring, recovered bets, rows with no prices excluded, unknown clock excluded).
+`t_loss_cut_state.py` (single late-sale rescoring and its fee and sell-age window, recovered and later-dip bets, combos and no-side
+singles excluded, rows with no prices or no clock excluded).

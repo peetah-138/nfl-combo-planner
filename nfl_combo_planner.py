@@ -35578,50 +35578,50 @@ def _lcs_has_sell_log():
 
 def _lcs_held_late(r, out):
     """What holding a cut that WAS made would really have paid under today's late-game rule, per contract of payout after fees:
-    the veto stands down once LCS['late_elapsed'] of the game is played, so a bet still trailing then is sold there, not carried to
-    its result. Walks the weak leg's recorded prices from the row's time. Returns `out` (how it ended) when the bet recovered, or the
-    game ended, before that point; the after-fee sale value at the first late moment while it is still under SL_UNDER (a combo's
-    real recorded offer, a single's recorded bid less the fee); None (the row is NOT counted) when there are no recorded prices after
-    the row, no recorded sale value at that moment, or anything is unreadable. Only the weak leg's clock is read (older combo rows
-    keep only that leg). Never raises."""
+    the veto stands down once LCS['late_elapsed'] of the game is played, so a bet still under the cut line then is sold there, not
+    carried to its result. SINGLES ONLY, from the single's own recorded price path (`price_path`: bid, mid and the share of the game
+    left, kept until the game is over, also after the sale). From the row's time, the first moment the game is late with the pick
+    under SL_UNDER gives the after-fee sale value (the latest recorded bid within SINGLES_SELL_AGE, less the fee); a pick above the
+    line at a late moment is skipped (a later dip is still caught). `out` (how it ended) comes back only with positive evidence that
+    no late sale would have happened: the record shows the game late with the pick above the line the whole way, or the last recorded
+    price is already decided (97% or 3%). Everything else is None (the row is NOT counted): no recorded prices after the row, no
+    readable clock, no recorded bid at the late moment, a no-side single, or any error. A COMBO is always None: its prices stop at
+    the sale (offers are recorded only while it is held), so a cut combo has no honest late sale value and never feeds the evidence.
+    The row records one leg (the weak one; for a single, the pick itself). Never raises."""
     try:
-        tk = r.get("leg") or (r["ticker"] if r.get("kind") == "single" else None)
-        if not tk:
+        if r.get("kind") != "single" or (r.get("leg_side") or "yes") == "no":
             return None
-        code = ticker_sport(tk) or ""
-        no = (r.get("leg_side") or "yes") == "no"
-        ticks = store_rows("select ts, chance, score from ticks where ticker=? and ts >= ? and chance is not null order by ts",
-                           (tk, float(r["ts"])))
-        if not ticks:
+        tk = r.get("leg") or r["ticker"]
+        _price_table()
+        rows = store_rows("select ts, bid, mid, frac from price_path where ticker=? and ts >= ? order by ts", (tk, float(r["ts"])))
+        if not rows:
             return None
-        clock = False
-        for tkr in ticks:
-            played = _sl_played(code, tkr.get("score") or "")[0]
-            if played is None:
+        clock = late_seen = False
+        for x in rows:
+            if x.get("frac") is None:
                 continue
             clock = True
-            if played < LCS["late_elapsed"] - 1e-9:
+            if (1.0 - float(x["frac"])) < LCS["late_elapsed"] - 1e-9:
                 continue
-            ch = 1 - float(tkr["chance"]) if no else float(tkr["chance"])
-            if ch >= SL_UNDER:
-                return out                                  # back above the cut line when it got late: it recovered
-            at = float(tkr["ts"])
-            if r.get("kind") == "single":
-                if no:
-                    return None
-                _price_table()
-                b = store_rows("select bid from price_path where ticker=? and ts <= ? and ts >= ? and bid is not null order by ts desc limit 1",
-                               (tk, at, at - SINGLES_SELL_AGE))
-                bid = float(b[0]["bid"]) if b else 0.0
-                v = bid - single_fee(bid) if 0 < bid < 1 else None
-            else:
-                o = store_rows("select ts, offer, pays from offers where combo=? and real_offer=1 and offer > 0 and pays > 0 and ts between ? and ? "
-                               "order by ts", (r["ticker"], at - offer_life(), at + offer_life()))
-                prior = [x for x in o if x["ts"] <= at]
-                x = prior[-1] if prior else (o[0] if o else None)
-                v = float(x["offer"]) / float(x["pays"]) if x else None
-            return round(min(v, 1.0), 4) if v is not None and math.isfinite(v) and v > 0 else None
-        return out if clock else None                       # the game ended (or the record stops) before the late stretch; no readable clock at all: unknown
+            late_seen = True
+            ch = x.get("mid") if x.get("mid") is not None else x.get("bid")
+            if ch is None or float(ch) >= SL_UNDER:
+                continue                                    # above the cut line at a late moment: nothing to sell yet
+            at = float(x["ts"])
+            b = store_rows("select bid from price_path where ticker=? and ts <= ? and ts >= ? and bid is not null order by ts desc limit 1",
+                           (tk, at, at - SINGLES_SELL_AGE))
+            bid = float(b[0]["bid"]) if b else 0.0
+            if not 0 < bid < 1:
+                return None
+            return round(min(bid - single_fee(bid), 1.0), 4)
+        if not clock:
+            return None
+        if late_seen:
+            return out                                      # late, and above the line every time it was looked at
+        last = rows[-1].get("mid")
+        if last is not None and (float(last) >= 0.97 or float(last) <= 0.03):
+            return out                                      # decided before the late stretch
+        return None
     except Exception:
         return None
 
