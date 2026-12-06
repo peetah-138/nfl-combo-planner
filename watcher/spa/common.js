@@ -166,7 +166,8 @@ const SVG={live:'<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4.5" fill="
  games:'<svg viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="14" rx="3" fill="none" stroke="currentColor" stroke-width="1.9"/><path d="M12 5v14M3.5 12h17" stroke="currentColor" stroke-width="1.5" opacity=".7"/></svg>',
  settings:'<svg viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h4M12 17h8" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><circle cx="16" cy="7" r="2.4" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="10" cy="17" r="2.4" fill="none" stroke="currentColor" stroke-width="2"/></svg>',
  more:'<svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.8" fill="currentColor"/><circle cx="12" cy="12" r="1.8" fill="currentColor"/><circle cx="19" cy="12" r="1.8" fill="currentColor"/></svg>'};
-const S={view:(localStorage.getItem('cw_view')||'live'),live:null,build:null,res:null,open:{},filter:'all',lg:localStorage.getItem('cw_lg')||'nba',slip:[],busy:{}};
+const lsRead=k=>{try{return localStorage.getItem(k)}catch(e){return null}};   /* storage can throw on every call (private window, blocked site data): the app still boots, settings just don't stick */
+const S={view:(lsRead('cw_view')||'live'),live:null,build:null,res:null,open:{},filter:'all',lg:lsRead('cw_lg')||'nba',slip:[],busy:{}};
 /* A toast always goes away. It has a deadline (not just a timer), and the page also checks that deadline on its own
    every second and whenever you touch, scroll or come back to it, because phones pause timers in the background.
    Tap anywhere to dismiss it early. After the fade it is taken out of the layout so it can never linger. */
