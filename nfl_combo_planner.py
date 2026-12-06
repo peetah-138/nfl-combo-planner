@@ -33,6 +33,7 @@ CFG = {
     "mom_shadow": True,   # record the momentum-exit shadow (what a drop-based rule WOULD do; write-only, never sells); false = off
     "sig_shadow": True,   # record the early-exit test's shadow tables (write-only, nothing reads them); false = off
     "polymarket_shadow": True,   # record-only Kalshi vs Polymarket price log (public read-only data; nothing decides from it); false = off
+    "nonsports_shadow": True,   # paper-only Bitcoin daily / weekly gas ladder log (public Kalshi prices + settled result; no orders, nothing decides from it); false = off
     "broad_shadow": True,   # watch-all recorder (bp_* tables): price paths + signals for every market already fetched; write-only; false = off
     "wp_shadow": True,    # (#483) record ESPN win chance beside Kalshi and our model (write-only, nothing reads it); false = off
     "wp_hist": True,      # (#483) keep ESPN's win-chance history and betting line for followed games (rate-limited GETs); false = off
@@ -26517,6 +26518,8 @@ FAL_NOT_WIRED = (
     ("Broad practice run", "it has no pass mark yet, and no full-auto number depends on it"),
     ("Slate practice run", "it has no pass mark yet, and no full-auto number depends on it"),
     ("Prop practice run", "it has no pass mark yet, and no full-auto number depends on it"),
+    ("Bitcoin daily ladder practice run", "paper only: it has no pass mark yet, and no full-auto number depends on it"),
+    ("Weekly gas practice run", "paper only: it has no pass mark yet, and no full-auto number depends on it"),
     ("Market-odds weighting", "it already steers long-shot ideas on its own; no full-auto number depends on it"))
 
 
@@ -37415,6 +37418,193 @@ create index if not exists plays_t on plays(ticker, ts);
 create table if not exists suggestions(id text primary key, ts real, lg text, legs text, picks text, n int,
   pct real, pays real, stake real, fair real, kick real);
 """
+
+
+# ================================================================ Non-sports ladder shadow (paper only, record only)
+# Kalshi's public Bitcoin daily ladder (KXBTCD) and weekly gas (KXAAAGASW): near each expiry, note every strike's public
+# bid/ask, then the settled answer, so a report can say what "buy YES at the ask" and "buy NO at the ask" WOULD have paid
+# after Kalshi's taker fee (0.07 x P x (1 - P) per contract). No account, no key, no order, no stake: only
+# public market data, in `ns_shadow`. NOTHING reads the table except tools/nonsports_shadow_report.py (read-only) and the
+# resolver below. Registered in FAL_NOT_WIRED as measurement only: no full-auto number depends on it. Every failure is
+# swallowed: an outage costs rows, never anything else. Prices are fractions of 1.
+# Pre-registered before any data (do not change after looking): H1 = "NO at the ask on upside (strike_type greater)
+# strikes whose YES ask is 2c to 35c, KXBTCD". Resampling unit = the whole Eastern-time calendar DAY of the close (KXBTCD is hourly, about
+# 13 expiries a day on one Bitcoin path; a gas week is its own day), because those strikes are one correlated bet. Entry = the last snapshot at least `entry_mins` before the close.
+NSS = {"every": 120,            # seconds between passes (per process); each series also has its own clock below
+       "keep_days": 120, "max_rows": 200_000,
+       "series": {"KXBTCD": {"near": 4 * 3600, "every": 600, "entry_mins": 30},       # snapshots in the 4 h before the close
+                  "KXAAAGASW": {"near": 3 * 86400, "every": 3600, "entry_mins": 1440}},   # 3 days before; entry = a day out
+       "band": (0.02, 0.35),   # the YES-ask band H1 is about (also the lowest/highest price worth a row: 2c to 98c)
+       "min_clusters": 60,     # days needed before the report may say anything but COLLECTING
+       "last": {}, "tbl": None}
+
+
+def _nss_on():
+    """The kill switch, read from the shared settings file too (like the Polymarket log), so a saved false stops every engine."""
+    try:
+        return bool(shared_flag("nonsports_shadow"))
+    except Exception:
+        return bool(CFG.get("nonsports_shadow", True))
+
+
+def _nss_tables():
+    db = STORE.get("db")
+    if db is None or NSS["tbl"] is db:
+        return db is not None
+    ok = store_x("create table if not exists ns_shadow(id integer primary key, ts real, series text, event text, ticker text, "
+                 "kind text, strike real, yes_bid real, yes_ask real, mins real, close_ts real, result integer)") is not None
+    ok = store_x("create index if not exists ns_shadow_t on ns_shadow(ticker, ts)") is not None and ok
+    ok = store_x("create index if not exists ns_shadow_ts on ns_shadow(ts)") is not None and ok
+    ok = store_x("create index if not exists ns_shadow_res on ns_shadow(result)") is not None and ok
+    if ok:
+        NSS["tbl"] = db
+    return ok
+
+
+def nss_fee(p):
+    """Kalshi's taker fee per contract at price p (fraction): 0.07 x p x (1 - p). Not rounded up: per-order rounding on
+    one contract would swamp the measurement, so this is the smooth per-contract figure."""
+    return FEE_RATE * p * (1.0 - p)
+
+
+def nss_returns(yes_ask, yes_bid, result):
+    """(YES return, NO return) per contract, net of the taker fee, for buying at the ask. YES costs yes_ask; NO costs
+    1 - yes_bid. None for a side with no usable price or an unsettled/void result. Fractions of 1 (0.01 = one cent)."""
+    if result not in (0, 1) or isinstance(result, bool):
+        return None, None
+    y = n = None
+    if yes_ask is not None and 0 < yes_ask < 1:
+        y = result - yes_ask - nss_fee(yes_ask)
+    if yes_bid is not None and 0 < yes_bid < 1:
+        no_ask = 1.0 - yes_bid
+        n = (1 - result) - no_ask - nss_fee(no_ask)
+    return y, n
+
+
+def _nss_px(m, name):
+    """One public price as a fraction, None when absent, zero or unreadable."""
+    for k, div in ((name + "_dollars", 1.0), (name, 100.0)):
+        v = m.get(k)
+        if v not in (None, ""):
+            try:
+                x = float(v) / div
+            except (TypeError, ValueError):
+                return None
+            return x if math.isfinite(x) and 0 < x < 1 else None
+    return None
+
+
+def nss_plan(markets, series, now=None):
+    """Pure: one dict per open market of `series` that closes within the series' window and has a tradable price (a YES
+    ask or a NO ask between 2c and 98c). Never fetches, never raises."""
+    out = []
+    try:
+        now = now or time.time()
+        cfg = NSS["series"].get(series)
+        if not cfg:
+            return []
+        lo, hi = 0.02, 0.98
+        for m in markets or []:
+            try:
+                t = str(m.get("ticker") or "")
+                ev = str(m.get("event_ticker") or t.rsplit("-", 1)[0])
+                if not t.startswith(series) or (m.get("status") or "open").lower() not in ("open", "active"):
+                    continue
+                close = _iso_dt(m.get("close_time") or m.get("expiration_time"))
+                if close is None:
+                    continue
+                cts = close.timestamp()
+                if cts <= now or cts - now > cfg["near"]:
+                    continue
+                ask, bid = _nss_px(m, "yes_ask"), _nss_px(m, "yes_bid")
+                if ask is not None and bid is not None and bid > ask + 1e-9:
+                    continue                                   # a crossed book is bad data: no row
+                yes_ok = ask is not None and lo <= ask <= hi
+                no_ok = bid is not None and lo <= 1.0 - bid <= hi
+                if not (yes_ok or no_ok):
+                    continue
+                try:
+                    strike = float(m.get("floor_strike") if m.get("floor_strike") is not None else m.get("cap_strike"))
+                    strike = strike if math.isfinite(strike) else None
+                except (TypeError, ValueError):
+                    strike = None
+                out.append({"series": series, "event": ev, "ticker": t, "kind": str(m.get("strike_type") or "")[:16],
+                            "strike": strike, "yes_bid": bid, "yes_ask": ask, "mins": round((cts - now) / 60, 1),
+                            "close_ts": cts})
+            except Exception:
+                continue
+    except Exception as err:
+        console_note(f"nonsports shadow plan: {type(err).__name__}")
+        return []
+    return out
+
+
+def nss_write(plan, now=None):
+    """Store the plan's rows and prune by age and by row count. Returns rows written; never raises."""
+    try:
+        if not plan or not STORE.get("db") or not _nss_on() or not _nss_tables():
+            return 0
+        now = now or time.time()
+        rows = [(now, r["series"], r["event"], r["ticker"], r["kind"], r["strike"], r["yes_bid"], r["yes_ask"], r["mins"],
+                 r["close_ts"]) for r in plan]
+        with _SLOCK:
+            db = STORE["db"]
+            db.execute("begin")
+            try:
+                db.executemany("insert into ns_shadow(ts, series, event, ticker, kind, strike, yes_bid, yes_ask, mins, close_ts) "
+                               "values(?,?,?,?,?,?,?,?,?,?)", rows)
+                db.execute("delete from ns_shadow where ts < ?", (now - NSS["keep_days"] * 86400,))
+                db.execute("delete from ns_shadow where id <= (select max(id) from ns_shadow) - ?", (NSS["max_rows"],))
+                db.execute("commit")
+            except Exception:
+                db.execute("rollback")
+                raise
+        return len(rows)
+    except Exception as err:
+        console_note(f"nonsports shadow write: {type(err).__name__}")
+        return 0
+
+
+def nss_run(now=None):
+    """One pass: for each series whose own clock is due, read its public open markets (no lock, no account) and store the
+    near-expiry snapshot. Returns rows written; never raises. The kill switch off = no request, no row."""
+    n = 0
+    try:
+        now = now or time.time()
+        if not _nss_on() or not STORE.get("db") or not _nss_tables():
+            return 0          # no history file to write to: make no request at all
+        for series, cfg in NSS["series"].items():
+            try:
+                if now - NSS["last"].get(series, 0.0) < cfg["every"]:
+                    continue
+                NSS["last"][series] = now
+                n += nss_write(nss_plan(fetch_series_raw(series), series, now), now)
+            except Exception as err:
+                console_note(f"nonsports shadow {series}: {type(err).__name__}")
+    except Exception as err:
+        console_note(f"nonsports shadow: {type(err).__name__}")
+    return n
+
+
+def nss_resolve(now=None, limit=60):
+    """Mark finished rows won (1) or lost (0) from Kalshi's own settled results; -1 for never settled after 3 days. Never raises."""
+    try:
+        if not _nss_on() or not STORE.get("db") or not _nss_tables():
+            return 0
+        now = now or time.time()
+        tk = [r["ticker"] for r in store_rows("select ticker from ns_shadow where result is null and close_ts < ? "
+                                              "group by ticker order by max(close_ts) desc limit ?", (now - 2 * 3600, limit))]
+        res = fetch_results(tk) if tk else {}
+        n = 0
+        for t, out in res.items():
+            if out in ("yes", "no"):
+                store_x("update ns_shadow set result=? where ticker=?", (1 if out == "yes" else 0, t))
+                n += 1
+        store_x("update ns_shadow set result=-1 where result is null and close_ts < ?", (now - 3 * 86400,))
+        return n
+    except Exception as err:
+        console_note(f"nonsports shadow resolve: {type(err).__name__}")
+        return 0
 
 
 # ================================================================ Polymarket price shadow (record only)
