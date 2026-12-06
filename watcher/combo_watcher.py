@@ -22,7 +22,7 @@ ENGINE = os.path.join(HOME, "engine.py")
 CONF = os.path.join(HOME, "watcher.json")
 REPO = "https://raw.githubusercontent.com/peetah-138/nfl-combo-planner/main/"
 NTFY = os.environ.get("COMBOWATCH_NTFY", "https://ntfy.sh")
-WATCHER_VERSION = "2026.12.06.166"
+WATCHER_VERSION = "2026.12.06.167"
 
 # Settings the phone may change on the watcher. Keys and anything else are never accepted.
 SYNCED = ("take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "bankroll", "ride", "tp_follow", "tp_auto", "tp_ladder", "refresh_secs", "auto_sell", "auto_cap", "flex_sell", "flex_learn", "flex_backstop", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "ride_auto", "learned_guards", "mkt_hold",
@@ -5697,7 +5697,7 @@ def pm_shadow_pass(odds, H, code, now=None):
         soon = odds.soonest(odds.get(code, "", cached=True))
     if not soon or soon - now > PMS_NEAR:                   # nothing starts within PMS_NEAR (4 h, wider than accuracy_loop's 25 min)
         return []
-    markets = [m for ser in str(H.LEAGUES[code]["series"]).split(",") for m in H.fetch_series_raw(ser)]   # NO lock held, no shared state touched
+    markets = [m for ser in str(H.LEAGUES[code]["series"]).split(",") for m in H.fetch_series_raw(ser, pause_429=True)]   # NO lock held, no shared state touched
     with odds.lock:                                         # short: in-memory steps only, no network
         snap = odds.get(code, "")                           # points the engine at this league again, then prices
         games, _, _ = H.week_games(markets)
@@ -5731,6 +5731,27 @@ def pm_shadow_loop(odds, every=300):
                 H.pm_shadow_resolve()
         except Exception as err:
             log("polymarket shadow skipped:", type(err).__name__)
+        time.sleep(every)
+
+
+def ns_shadow_loop(odds, every=120):
+    """Paper only: note Kalshi's public Bitcoin-daily and weekly-gas ladder prices near each expiry, then the settled answer
+    (engine `nss_*`). Public market reads only, no lock held, no account, no order. Every failure is swallowed: nothing here
+    can touch a decision, an order or a page. Nothing but tools/nonsports_shadow_report.py reads what it writes."""
+    time.sleep(200)
+    last_resolve = 0
+    while True:
+        try:
+            H = odds.engine()
+            if hasattr(H, "nss_run") and H.shared_flag("nonsports_shadow"):
+                n = H.nss_run()
+                if n:
+                    log(f"nonsports shadow: recorded {n} ladder row(s)")
+                if time.time() - last_resolve > 1800:
+                    last_resolve = time.time()
+                    H.nss_resolve()
+        except Exception as err:
+            log("nonsports shadow skipped:", type(err).__name__)
         time.sleep(every)
 
 
@@ -6853,6 +6874,7 @@ def main():
                 threading.Thread(target=rebuild_loop, args=(odds, notifier), daemon=True, name="rebuild").start()
         threading.Thread(target=accuracy_loop, args=(odds,), daemon=True, name="accuracy").start()
         threading.Thread(target=pm_shadow_loop, args=(odds,), daemon=True, name="pmshadow").start()
+        threading.Thread(target=ns_shadow_loop, args=(odds,), daemon=True, name="nsshadow").start()
         if conf.get("webapp", True):
             start_webapp()
     if not backup:                                     # the Ready-to-promote scoreboard and its one-time push (#541)

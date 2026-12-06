@@ -13,7 +13,7 @@ from urllib.parse import quote, unquote
 import requests
 
 SEED = None  # leave as is
-VERSION = "2026.12.06.166"
+VERSION = "2026.12.06.167"
 UPDATE_URL = "https://raw.githubusercontent.com/peetah-138/nfl-combo-planner/main"   # new versions (your GitHub repo)
 
 # Starting values. The settings screen changes these for you and remembers them.
@@ -33,6 +33,7 @@ CFG = {
     "mom_shadow": True,   # record the momentum-exit shadow (what a drop-based rule WOULD do; write-only, never sells); false = off
     "sig_shadow": True,   # record the early-exit test's shadow tables (write-only, nothing reads them); false = off
     "polymarket_shadow": True,   # record-only Kalshi vs Polymarket price log (public read-only data; nothing decides from it); false = off
+    "nonsports_shadow": True,   # paper-only Bitcoin daily / weekly gas ladder log (public Kalshi prices + settled result; no orders, nothing decides from it); false = off
     "broad_shadow": True,   # watch-all recorder (bp_* tables): price paths + signals for every market already fetched; write-only; false = off
     "wp_shadow": True,    # (#483) record ESPN win chance beside Kalshi and our model (write-only, nothing reads it); false = off
     "wp_hist": True,      # (#483) keep ESPN's win-chance history and betting line for followed games (rate-limited GETs); false = off
@@ -675,15 +676,43 @@ def fetch_series(series):
     return out
 
 
-def fetch_series_raw(series):
+SERIES_429_TRIES = 2          # extra tries after a 429 on one market page (bounded: never a loop)
+SERIES_429_WAIT = 1.0         # seconds before the first extra try, doubling once
+SERIES_429_CAP = 3.0          # longest pause we take, even if Kalshi's Retry-After asks for more
+_series_sleep = time.sleep    # tests replace this
+
+
+def _get_429_paused(url, params, pause=True):
+    """One page read. On HTTP 429, pause briefly (Retry-After honoured, capped at SERIES_429_CAP) and try again at most
+    SERIES_429_TRIES times. Fails closed: if it is still 429 the last answer is returned and the caller's raise_for_status
+    raises exactly as before. Any other answer, or an exception, passes straight through. pause=False (the default for
+    fetch_series_raw) never sleeps: callers that hold odds.lock must not wait."""
+    tries = 0
+    while True:
+        r = requests.get(url, params=params, timeout=20)
+        if not pause or getattr(r, "status_code", None) != 429 or tries >= SERIES_429_TRIES:
+            return r
+        wait = SERIES_429_WAIT * (2 ** tries)
+        try:
+            ra = float((getattr(r, "headers", None) or {}).get("Retry-After"))
+            if ra >= 0:
+                wait = max(wait, ra)
+        except (TypeError, ValueError, AttributeError):
+            pass
+        _series_sleep(min(wait, SERIES_429_CAP))
+        tries += 1
+
+
+def fetch_series_raw(series, pause_429=False):
     """The open markets of one series, paged from Kalshi (20 s a page). Touches no shared state and no league globals,
-    so a caller may run it with no lock held; fetch_series adds the recorders."""
+    so a caller may run it with no lock held; fetch_series adds the recorders. pause_429=True (only for callers that hold
+    no lock, the Polymarket shadow pass) pauses briefly and retries on a 429; the default fails fast so a lock holder never waits."""
     out, cursor = [], None
     while True:
         params = {"series_ticker": series, "status": "open", "limit": 1000}
         if cursor:
             params["cursor"] = cursor
-        r = requests.get(f"{KALSHI}/markets", params=params, timeout=20)
+        r = _get_429_paused(f"{KALSHI}/markets", params, pause_429)
         r.raise_for_status()
         data = r.json()
         out += data.get("markets", [])
@@ -2223,6 +2252,7 @@ UNKNOWN_STREAK = {"n": 0, "told": None}        # (#914) unreadable-field refusal
 UNKNOWN_RETRY_429 = 25.0                       # a 429 on the market read is transient: a held combo is re-read after this (plus jitter), not UNKNOWN_RECHECK
 UNKNOWN_RETRY_429_JITTER = 5.0                 # up to this many extra seconds, so held combos don't all re-read at once (a 429 means back off, never speed up)
 _retry_rand = random.random                    # tests swap this for a fixed value
+RATE_STREAK_LOCK = threading.Lock()              # RATE_STREAK is touched from several threads
 RATE_STREAK = {"n": 0, "told": None}           # consecutive 429 refusals on the fallback market read, and when its note last went out
 RATE_STREAK_N = 20
 RATE_BANNER_GAP = 6 * 3600.0                   # at most one rate-limit note per 6 hours
@@ -2388,12 +2418,13 @@ def rate_limited_refused():
     every RATE_BANNER_GAP (RATELIMIT_HOOK). Separate from unknown_refused (a 429 is not an unreadable field). Never raises;
     returns True when the note went out."""
     try:
-        RATE_STREAK["n"] += 1
-        n, now = RATE_STREAK["n"], time.monotonic()
-        told = RATE_STREAK["told"]
-        if n < RATE_STREAK_N or (told is not None and now - told < RATE_BANNER_GAP):
-            return False
-        RATE_STREAK["told"] = now
+        with RATE_STREAK_LOCK:
+            RATE_STREAK["n"] += 1
+            n, now = RATE_STREAK["n"], time.monotonic()
+            told = RATE_STREAK["told"]
+            if n < RATE_STREAK_N or (told is not None and now - told < RATE_BANNER_GAP):
+                return False
+            RATE_STREAK["told"] = now
         print(f"!! {n} combo market reads in a row were rate-limited by Kalshi: combos are being refused (nothing bought) "
               "until it clears.", flush=True)
         if RATELIMIT_HOOK:
@@ -2434,10 +2465,12 @@ def combo_market_refused(market, made=None):
         if throttled:                           # a 429 is transient: refused, but not a sign the field is unreadable
             rate_limited_refused()
         else:
-            RATE_STREAK["n"] = 0
+            with RATE_STREAK_LOCK:
+                RATE_STREAK["n"] = 0
             unknown_refused()
         return True
-    RATE_STREAK["n"] = 0
+    with RATE_STREAK_LOCK:
+        RATE_STREAK["n"] = 0
     UNKNOWN_MISSES.discard(market)
     unknown_cleared()
     if n != 0:
@@ -26517,6 +26550,8 @@ FAL_NOT_WIRED = (
     ("Broad practice run", "it has no pass mark yet, and no full-auto number depends on it"),
     ("Slate practice run", "it has no pass mark yet, and no full-auto number depends on it"),
     ("Prop practice run", "it has no pass mark yet, and no full-auto number depends on it"),
+    ("Bitcoin daily ladder practice run", "paper only: it has no pass mark yet, and no full-auto number depends on it"),
+    ("Weekly gas practice run", "paper only: it has no pass mark yet, and no full-auto number depends on it"),
     ("Market-odds weighting", "it already steers long-shot ideas on its own; no full-auto number depends on it"))
 
 
@@ -31908,7 +31943,7 @@ class _RidePasses:
                 return None
         return (bool(lcs_on()), bool(ROLE_BACKUP), mt(LCS_FILE), mt(_fa_path()))
 
-    def _hold(self, c, cut_at):
+    def _hold(self, c, cut_at, slp=None):
         """The replay's cut moments with the state-aware loss-cut veto applied (the live hooks turn a cut into a hold; the replay used
         to cut there anyway). TIGHTEN-ONLY and fail-open: the result is always a subset of `cut_at` (a held cut is only ever removed,
         never added or moved). The veto counts only where live would act on it right now (kill switch on, not the Pi, the league's own
@@ -31916,7 +31951,9 @@ class _RidePasses:
         writes ONE row per bet per episode (LCS['gap'], 6 h), at the first cut candidate, so a row stands for the whole episode: every cut
         moment from LCS['replay_win'] seconds before the row is held, and so is every following one that continues the same run (no break
         of more than SL_GAP seconds between cut moments), up to LCS['gap'] after the row. Holding only the first moments would show a short
-        dip's benefit but hide a long dip's cost. No row, no table, another bet, a run that broke, or any error = cut_at as it was."""
+        dip's benefit but hide a long dip's cost. A cut moment that is LATE (any trouble leg at LCS['late_elapsed'] of the game or more, by the
+        recorded score line in `slp`; no readable clock = late, fail open) is never held: live stands the veto down there, so the cut stays.
+        No row, no table, another bet, a run that broke, or any error = cut_at as it was."""
         try:
             if not cut_at:
                 return cut_at
@@ -31931,6 +31968,8 @@ class _RidePasses:
                 return cut_at
             tks = [x["ticker"] for x in c.get("legs") or [] if x.get("ticker")]
             combo = c.get("kind") == "combo"
+            if combo:
+                return cut_at                              # live never holds a combo (lcs_review blocks singles only), so neither does the replay
             t = (c.get("market") or c.get("id")) if combo else (tks[0] if tks else None)
             stamps = self._veto.get(("combo" if combo else "single", t))
             if not stamps or not tks:
@@ -31941,11 +31980,26 @@ class _RidePasses:
             if not self._acts[lg]:
                 return cut_at
             win, span, brk = LCS["replay_win"], LCS["gap"], SL_GAP
+            at = {round(ts): cur for ts, cur in (slp or [])}
+            codes = {x["ticker"]: ticker_sport(x["ticker"]) or "" for x in c.get("legs") or [] if x.get("ticker")}
+
+            def late(x):
+                cur = at.get(x)
+                if cur is None:
+                    return True                            # no recorded score line for this moment: fail open (the cut stays)
+                trouble = [tk for tk in tks if tk in cur and cur[tk][0] < SL_UNDER]
+                if not trouble:
+                    return True
+                for tk in trouble:
+                    pl = _sl_played(codes.get(tk, ""), cur[tk][1])[0]
+                    if pl is None or pl >= LCS["late_elapsed"] - 1e-9:
+                        return True
+                return False
             held = set()
             for s_ in stamps:
                 prev = None
                 for x in sorted(cut_at):
-                    if x < s_ - win or x > s_ + span:
+                    if x < s_ - win or x > s_ + span or late(x):
                         continue
                     if x <= s_ + win or (prev is not None and x - prev <= brk):
                         held.add(x)
@@ -31975,7 +32029,7 @@ class _RidePasses:
         pr, tp, trail = r["pr"], r["tp"], r["trail"]
         loss = pr["loss"]
         cut_at = _cut_guard_ts(c, r["slp"], loss) if loss else None
-        cut_at = self._hold(c, cut_at) if cut_at else cut_at   # the loss-cut veto: a held cut is no cut here either (tighten-only, fail-open)
+        cut_at = self._hold(c, cut_at, r["slp"]) if cut_at else cut_at   # the loss-cut veto: a held cut is no cut here either (tighten-only, fail-open)
         mk = dict(c.get("_mk") or {}, hair=bool(hair))
         got = _replay_real(c, r["path"], pr["floor"], pr["lam"], loss, trail=trail, cut_at=cut_at, tp=tp, ex=r["ex"],
                            mk=mk, rm=lam)
@@ -35225,6 +35279,7 @@ LCS = {"edge": 0.08,          # a comeback is "realistic" when the model gives t
        "min_n": 20, "week": 7 * 86400, "days": 120, "follow_days": 5, "max_rows": 5000, "buf_max": 500,
        "gap": 6 * 3600,       # one row per bet and reason per 6 hours (an episode), never one per tick
        "log": 30,
+       "late_elapsed": 0.90,  # once this share of the game has been played the veto stops holding cuts back (only ever removes a hold)
        "replay_win": 150}     # the Let it ride replay holds a cut only within this many seconds of a recorded would-veto row for the same bet
 LCS_BUF = {"rows": [], "seen": {}, "lock": threading.Lock(), "ddl": None, "push": []}
 LCS_GUARD = "comeback still realistic"
@@ -35292,11 +35347,25 @@ def lcs_judge(legs, edge=None, cb_rate=None):
         q, m, cb = lg.get("q"), lg.get("model"), lg.get("cb")
         if q is None or m is None:
             return False, None
+        if "frac" in lg and _lcs_late(lg.get("frac")):   # late in the game (or an unreadable clock): the normal loss cut proceeds
+            return False, None
         if m >= q + edge or (cb is not None and cb >= cb_rate and m >= q):   # the recovery rate never overrides a model below Kalshi
             say.append(m)
         else:
             return False, None
     return True, round(100 * min(say))
+
+
+def _lcs_late(frac):
+    """True when about LCS['late_elapsed'] of the game has been played (frac = share of the game LEFT), or when the clock is
+    missing or unreadable (fail open: no veto). Only ever makes the veto stand down."""
+    try:
+        left = float(frac)
+        if not math.isfinite(left):
+            return True
+        return (1.0 - left) >= LCS["late_elapsed"] - 1e-9
+    except (TypeError, ValueError):
+        return True
 
 
 def _lcs_period(sc):
@@ -35352,7 +35421,8 @@ def lcs_replay_rows(now=None):
             return {}
         since = (now or time.time()) - LCS["days"] * 86400
         out = {}
-        for r in store_rows("select ts, ticker, kind from loss_cut_state where guard='ok' and would_veto=1 and ts > ? order by ts", (since,)) or []:
+        for r in store_rows("select ts, ticker, kind from loss_cut_state where guard='ok' and would_veto=1 and ts > ? "
+                              "and frac > ? order by ts", (since, 1 - LCS["late_elapsed"] + 1e-9)) or []:
             try:
                 ts = float(r["ts"])                          # a row with no usable time is skipped, never blanks the rest
                 if r.get("ticker") and math.isfinite(ts):
@@ -35392,7 +35462,7 @@ def lcs_review(t, label, need, pre_of, ch_of, p, guard_ok, gw, kind="combo", sid
         lg = (bet_key([tk for _, tk in need]) if kind == "combo" else league_key(t)) or "mix"
         legs, why = lcs_collect(need, pre_of, ch_of, now)
         would, pct = lcs_judge(legs) if legs else (False, None)
-        block = bool(guard_ok and would and lcs_acts(lg))
+        block = bool(guard_ok and would and kind == "single" and lcs_acts(lg))   # combos feed no evidence (cut combos are unscoreable), so the switch never holds them
         weak = min(legs, key=lambda x: x["q"]) if legs else {}
         _lcs_note({"ts": now, "ticker": t, "kind": kind, "side": side, "league": lg,
                    "game": (weak.get("tk") or t).rsplit("-", 1)[0], "leg": weak.get("tk"), "leg_side": weak.get("side"),
@@ -35543,6 +35613,57 @@ def _lcs_has_sell_log():
         return False
 
 
+def _lcs_held_late(r, out):
+    """What holding a cut that WAS made would really have paid under today's late-game rule, per contract of payout after fees:
+    the veto stands down once LCS['late_elapsed'] of the game is played, so a bet still under the cut line then is sold there, not
+    carried to its result. SINGLES ONLY, from the single's own recorded price path (`price_path`: bid, mid and the share of the game
+    left, kept until the game is over, also after the sale). From the row's time, the first moment the game is late with the pick
+    under SL_UNDER gives the after-fee sale value (the latest recorded bid within SINGLES_SELL_AGE, less the fee); a pick above the
+    line at a late moment is skipped (a later dip is still caught). `out` (how it ended) comes back only with positive evidence that
+    no late sale would have happened: the record shows the game late with the pick above the line the whole way, or the last recorded
+    price is already decided (97% or 3%). Everything else is None (the row is NOT counted): no recorded prices after the row, no
+    readable clock, no recorded bid at the late moment, a no-side single, or any error. A COMBO is always None: its prices stop at
+    the sale (offers are recorded only while it is held), so a cut combo has no honest late sale value and never feeds the evidence.
+    The row records one leg (the weak one; for a single, the pick itself). Never raises."""
+    try:
+        if r.get("kind") != "single" or (r.get("leg_side") or "yes") == "no":
+            return None
+        tk = r.get("leg") or r["ticker"]
+        _price_table()
+        rows = store_rows("select ts, bid, mid, frac from price_path where ticker=? and ts >= ? order by ts", (tk, float(r["ts"])))
+        if not rows:
+            return None
+        clock = late_seen = False
+        for x in rows:
+            if x.get("frac") is None:
+                continue
+            clock = True
+            if (1.0 - float(x["frac"])) < LCS["late_elapsed"] - 1e-9:
+                continue
+            late_seen = True
+            ch = x.get("mid") if x.get("mid") is not None else x.get("bid")
+            if ch is None or float(ch) >= SL_UNDER:
+                continue                                    # above the cut line at a late moment: nothing to sell yet
+            at = float(x["ts"])
+            b = store_rows("select bid from price_path where ticker=? and ts <= ? and ts >= ? and bid is not null order by ts desc limit 1",
+                           (tk, at, at - SINGLES_SELL_AGE))
+            bid = float(b[0]["bid"]) if b else 0.0
+            if not 0 < bid < 1:
+                return None
+            return round(min(bid - single_fee(bid), 1.0), 4)
+        if not clock:
+            return None
+        if late_seen:
+            return out                                      # late, and above the line every time it was looked at
+        inplay = [x for x in rows if x.get("frac") is not None and (1.0 - float(x["frac"])) < LCS["late_elapsed"] - 1e-9]
+        last = inplay[-1].get("mid") if inplay else None    # the last in-game price BEFORE the late mark (never an after-game row)
+        if last is not None and (float(last) >= 0.97 or float(last) <= 0.03):
+            return out                                      # decided before the late stretch
+        return None
+    except Exception:
+        return None
+
+
 def _lcs_rows(now):
     """Cut candidates the guards passed, that the model said to hold, and that ended, scored on what really happened:
     {k: when, lg, d: the held path minus the cut path, per contract of payout, s: 1}. One per game (the first).
@@ -35554,14 +35675,17 @@ def _lcs_rows(now):
     if not _lcs_table():
         raise RuntimeError("loss cut table unavailable")
     since = now - LCS["days"] * 86400
-    rows = store_rows("select ts, ticker, league, game, acted, cutval, out from loss_cut_state where guard='ok' and would_veto=1 "
-                      "and out in (0,1) and ts > ? order by ts", (since,))
+    rows = store_rows("select ts, ticker, kind, leg, leg_side, league, game, acted, cutval, out from loss_cut_state where guard='ok' "
+                      "and would_veto=1 and out in (0,1) and ts > ? and frac > ? order by ts",   # an unknown clock (NULL) counts as late: not read
+                      (since, 1 - LCS["late_elapsed"] + 1e-9))
     sales = {}
     for r in store_rows("select ts, ticker, kind, offer, cost, pays, frac, chance, live, ask, disc from sell_log "
                         "where result='sold' and ts > ? order by ts", (since,)):
         sales.setdefault(r["ticker"], []).append(r)
     out, seen = [], set()
     for r in rows:
+        if r["acted"] and r["kind"] != "single":
+            continue                                        # old held-combo rows (live holds singles only): not evidence
         if (r["league"], r["game"]) in seen:
             continue
         seen.add((r["league"], r["game"]))
@@ -35570,7 +35694,9 @@ def _lcs_rows(now):
         if r["acted"]:                                  # held back: judged against the offer it had, on the path it really took
             cut, held = r["cutval"], (sale if later else float(r["out"]))
         else:                                           # cut anyway: judged on the real sale, against holding to the end
-            cut, held = sale, float(r["out"])
+            cut, held = sale, _lcs_held_late(r, float(r["out"]))   # live stands the veto down late, so "held" ends at the late sale, not the result
+            if held is None:
+                continue                                    # no recorded prices to judge the late stretch: never counted
         if cut is None or held is None or (later and sale is None):
             continue
         d = float(held) - float(cut)
@@ -37415,6 +37541,193 @@ create index if not exists plays_t on plays(ticker, ts);
 create table if not exists suggestions(id text primary key, ts real, lg text, legs text, picks text, n int,
   pct real, pays real, stake real, fair real, kick real);
 """
+
+
+# ================================================================ Non-sports ladder shadow (paper only, record only)
+# Kalshi's public Bitcoin daily ladder (KXBTCD) and weekly gas (KXAAAGASW): near each expiry, note every strike's public
+# bid/ask, then the settled answer, so a report can say what "buy YES at the ask" and "buy NO at the ask" WOULD have paid
+# after Kalshi's taker fee (0.07 x P x (1 - P) per contract). No account, no key, no order, no stake: only
+# public market data, in `ns_shadow`. NOTHING reads the table except tools/nonsports_shadow_report.py (read-only) and the
+# resolver below. Registered in FAL_NOT_WIRED as measurement only: no full-auto number depends on it. Every failure is
+# swallowed: an outage costs rows, never anything else. Prices are fractions of 1.
+# Pre-registered before any data (do not change after looking): H1 = "NO at the ask on upside (strike_type greater)
+# strikes whose YES ask is 2c to 35c, KXBTCD". Resampling unit = the whole Eastern-time calendar DAY of the close (KXBTCD is hourly, about
+# 13 expiries a day on one Bitcoin path; a gas week is its own day), because those strikes are one correlated bet. Entry = the last snapshot at least `entry_mins` before the close.
+NSS = {"every": 120,            # seconds between passes (per process); each series also has its own clock below
+       "keep_days": 120, "max_rows": 200_000,
+       "series": {"KXBTCD": {"near": 4 * 3600, "every": 600, "entry_mins": 30},       # snapshots in the 4 h before the close
+                  "KXAAAGASW": {"near": 3 * 86400, "every": 3600, "entry_mins": 1440}},   # 3 days before; entry = a day out
+       "band": (0.02, 0.35),   # the YES-ask band H1 is about (also the lowest/highest price worth a row: 2c to 98c)
+       "min_clusters": 60,     # days needed before the report may say anything but COLLECTING
+       "last": {}, "tbl": None}
+
+
+def _nss_on():
+    """The kill switch, read from the shared settings file too (like the Polymarket log), so a saved false stops every engine."""
+    try:
+        return bool(shared_flag("nonsports_shadow"))
+    except Exception:
+        return bool(CFG.get("nonsports_shadow", True))
+
+
+def _nss_tables():
+    db = STORE.get("db")
+    if db is None or NSS["tbl"] is db:
+        return db is not None
+    ok = store_x("create table if not exists ns_shadow(id integer primary key, ts real, series text, event text, ticker text, "
+                 "kind text, strike real, yes_bid real, yes_ask real, mins real, close_ts real, result integer)") is not None
+    ok = store_x("create index if not exists ns_shadow_t on ns_shadow(ticker, ts)") is not None and ok
+    ok = store_x("create index if not exists ns_shadow_ts on ns_shadow(ts)") is not None and ok
+    ok = store_x("create index if not exists ns_shadow_res on ns_shadow(result)") is not None and ok
+    if ok:
+        NSS["tbl"] = db
+    return ok
+
+
+def nss_fee(p):
+    """Kalshi's taker fee per contract at price p (fraction): 0.07 x p x (1 - p). Not rounded up: per-order rounding on
+    one contract would swamp the measurement, so this is the smooth per-contract figure."""
+    return FEE_RATE * p * (1.0 - p)
+
+
+def nss_returns(yes_ask, yes_bid, result):
+    """(YES return, NO return) per contract, net of the taker fee, for buying at the ask. YES costs yes_ask; NO costs
+    1 - yes_bid. None for a side with no usable price or an unsettled/void result. Fractions of 1 (0.01 = one cent)."""
+    if result not in (0, 1) or isinstance(result, bool):
+        return None, None
+    y = n = None
+    if yes_ask is not None and 0 < yes_ask < 1:
+        y = result - yes_ask - nss_fee(yes_ask)
+    if yes_bid is not None and 0 < yes_bid < 1:
+        no_ask = 1.0 - yes_bid
+        n = (1 - result) - no_ask - nss_fee(no_ask)
+    return y, n
+
+
+def _nss_px(m, name):
+    """One public price as a fraction, None when absent, zero or unreadable."""
+    for k, div in ((name + "_dollars", 1.0), (name, 100.0)):
+        v = m.get(k)
+        if v not in (None, ""):
+            try:
+                x = float(v) / div
+            except (TypeError, ValueError):
+                return None
+            return x if math.isfinite(x) and 0 < x < 1 else None
+    return None
+
+
+def nss_plan(markets, series, now=None):
+    """Pure: one dict per open market of `series` that closes within the series' window and has a tradable price (a YES
+    ask or a NO ask between 2c and 98c). Never fetches, never raises."""
+    out = []
+    try:
+        now = now or time.time()
+        cfg = NSS["series"].get(series)
+        if not cfg:
+            return []
+        lo, hi = 0.02, 0.98
+        for m in markets or []:
+            try:
+                t = str(m.get("ticker") or "")
+                ev = str(m.get("event_ticker") or t.rsplit("-", 1)[0])
+                if not t.startswith(series) or (m.get("status") or "open").lower() not in ("open", "active"):
+                    continue
+                close = _iso_dt(m.get("close_time") or m.get("expiration_time"))
+                if close is None:
+                    continue
+                cts = close.timestamp()
+                if cts <= now or cts - now > cfg["near"]:
+                    continue
+                ask, bid = _nss_px(m, "yes_ask"), _nss_px(m, "yes_bid")
+                if ask is not None and bid is not None and bid > ask + 1e-9:
+                    continue                                   # a crossed book is bad data: no row
+                yes_ok = ask is not None and lo <= ask <= hi
+                no_ok = bid is not None and lo <= 1.0 - bid <= hi
+                if not (yes_ok or no_ok):
+                    continue
+                try:
+                    strike = float(m.get("floor_strike") if m.get("floor_strike") is not None else m.get("cap_strike"))
+                    strike = strike if math.isfinite(strike) else None
+                except (TypeError, ValueError):
+                    strike = None
+                out.append({"series": series, "event": ev, "ticker": t, "kind": str(m.get("strike_type") or "")[:16],
+                            "strike": strike, "yes_bid": bid, "yes_ask": ask, "mins": round((cts - now) / 60, 1),
+                            "close_ts": cts})
+            except Exception:
+                continue
+    except Exception as err:
+        console_note(f"nonsports shadow plan: {type(err).__name__}")
+        return []
+    return out
+
+
+def nss_write(plan, now=None):
+    """Store the plan's rows and prune by age and by row count. Returns rows written; never raises."""
+    try:
+        if not plan or not STORE.get("db") or not _nss_on() or not _nss_tables():
+            return 0
+        now = now or time.time()
+        rows = [(now, r["series"], r["event"], r["ticker"], r["kind"], r["strike"], r["yes_bid"], r["yes_ask"], r["mins"],
+                 r["close_ts"]) for r in plan]
+        with _SLOCK:
+            db = STORE["db"]
+            db.execute("begin")
+            try:
+                db.executemany("insert into ns_shadow(ts, series, event, ticker, kind, strike, yes_bid, yes_ask, mins, close_ts) "
+                               "values(?,?,?,?,?,?,?,?,?,?)", rows)
+                db.execute("delete from ns_shadow where ts < ?", (now - NSS["keep_days"] * 86400,))
+                db.execute("delete from ns_shadow where id <= (select max(id) from ns_shadow) - ?", (NSS["max_rows"],))
+                db.execute("commit")
+            except Exception:
+                db.execute("rollback")
+                raise
+        return len(rows)
+    except Exception as err:
+        console_note(f"nonsports shadow write: {type(err).__name__}")
+        return 0
+
+
+def nss_run(now=None):
+    """One pass: for each series whose own clock is due, read its public open markets (no lock, no account) and store the
+    near-expiry snapshot. Returns rows written; never raises. The kill switch off = no request, no row."""
+    n = 0
+    try:
+        now = now or time.time()
+        if not _nss_on() or not STORE.get("db") or not _nss_tables():
+            return 0          # no history file to write to: make no request at all
+        for series, cfg in NSS["series"].items():
+            try:
+                if now - NSS["last"].get(series, 0.0) < cfg["every"]:
+                    continue
+                NSS["last"][series] = now
+                n += nss_write(nss_plan(fetch_series_raw(series), series, now), now)
+            except Exception as err:
+                console_note(f"nonsports shadow {series}: {type(err).__name__}")
+    except Exception as err:
+        console_note(f"nonsports shadow: {type(err).__name__}")
+    return n
+
+
+def nss_resolve(now=None, limit=60):
+    """Mark finished rows won (1) or lost (0) from Kalshi's own settled results; -1 for never settled after 3 days. Never raises."""
+    try:
+        if not _nss_on() or not STORE.get("db") or not _nss_tables():
+            return 0
+        now = now or time.time()
+        tk = [r["ticker"] for r in store_rows("select ticker from ns_shadow where result is null and close_ts < ? "
+                                              "group by ticker order by max(close_ts) desc limit ?", (now - 2 * 3600, limit))]
+        res = fetch_results(tk) if tk else {}
+        n = 0
+        for t, out in res.items():
+            if out in ("yes", "no"):
+                store_x("update ns_shadow set result=? where ticker=?", (1 if out == "yes" else 0, t))
+                n += 1
+        store_x("update ns_shadow set result=-1 where result is null and close_ts < ?", (now - 3 * 86400,))
+        return n
+    except Exception as err:
+        console_note(f"nonsports shadow resolve: {type(err).__name__}")
+        return 0
 
 
 # ================================================================ Polymarket price shadow (record only)

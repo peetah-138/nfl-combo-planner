@@ -1,0 +1,70 @@
+# CHECK: group=engine
+"""Winning-day streak (watcher/spa/streak.js, today.js, today.css): exact-value tests of the pure logic under node (what counts as a
+winning day, off days skipped, a losing day breaks it, today's rules, the chip words, once-per-streak milestones that stay silent on
+a first look) plus static checks on the css (chip never wraps, reduced-motion block covers the new pressed states) and the manifest.
+Display only: nothing here touches a price, bet, cap or setting."""
+import os, json, re, subprocess
+HERE = os.path.abspath("wtest")
+ok = lambda n, c, info=None: print(("PASS " if c else "FAIL ") + n + ("" if c or info is None else f"  ({info})"))
+SPA = os.path.join(HERE, "spa")
+rd = lambda n: open(os.path.join(SPA, n), encoding="utf-8").read()
+prog = r"""
+const S=require(process.argv[1]),o={};
+const by={'2026-12-01':{pl:5,n:2},'2026-12-02':{pl:1,n:1},'2026-12-03':{pl:-2,n:2},'2026-12-04':{pl:3,n:1},'2026-12-05':{pl:0.5,n:3}};
+const T='2026-12-06';
+const p=x=>S.plan(Object.assign({by,today:T,pl:0,n:0},x));
+o.plan=[p({}),p({pl:2,n:1}),p({pl:-1,n:1}),p({pl:0,n:1}),p({pl:0.004,n:1}),p({by:{}, pl:2,n:1}),p({by:{}}),p({today:'junk'}),S.plan(null),S.plan({today:T})];
+// an off day (no row, or n=0) is skipped, a flat day breaks
+const by2={'2026-12-01':{pl:1,n:1},'2026-12-03':{pl:0,n:0},'2026-12-04':{pl:2,n:1},'2026-12-05':{pl:0,n:2}};
+o.skip=[S.plan({by:by2,today:T,pl:0,n:0}),S.plan({by:Object.assign({},by2,{'2026-12-05':{pl:1,n:1}}),today:T,pl:0,n:0})];
+o.chip=[S.chipText(0),S.chipText(1),S.chipText(2),S.chipText(9)];
+const k=(n,s,seen)=>S.milestonePlan(n,s,seen);
+o.ms=[k(3,'a',null),k(3,'a',[]),k(3,'a',['a:3']),k(5,'a',['a:3']),k(7,'a',[]),k(2,'a',[]),k(0,'',[]),k(3,'b',['a:3']),k(3,'a','zz')];
+o.keep=k(30,'a',[]).seed.length;
+o.k=[S.STEPS,S.MIN_SHOW,S.KEEP];
+// now(): Results' snapshot counts only when it is today's data (an app left open past midnight must not carry a streak through a losing day)
+globalThis.resDays=r=>r.by;globalThis.pacToday=()=>'2026-12-06';
+const live={today:{pl:-1,won:0,cashed:0,lost:1},day_today:'2026-12-06'},up={today:{pl:0,won:0,cashed:0,lost:0},day_today:'2026-12-06'};
+S.res={by,day_today:'2026-12-06'};o.fresh=[S.words(up),S.chip(up)!==''];
+S.res={by,day_today:'2026-12-05'};o.stale=[S.words(up),S.chip(up)];
+S.res={by};o.nodate=S.words(up);
+S.res={by,day_today:'2026-12-05'};o.stalelose=S.words({today:{pl:2,won:1,cashed:0,lost:0},day_today:'2026-12-07'});
+S.res=null;o.nores=S.words(up);
+console.log(JSON.stringify(o));
+"""
+r = subprocess.run(["node", "-e", prog, os.path.join(SPA, "streak.js")], capture_output=True, text=True)
+ok("streak.js loads under node and runs", r.returncode == 0, r.stderr[-300:])
+o = json.loads(r.stdout) if r.returncode == 0 else {}
+p = o.get("plan", [])
+ok("plan: today still empty -> the streak is the days before (5th, 4th up; the 3rd lost)", p[:1] == [{"n": 2, "start": "2026-12-04"}], p[:1])
+ok("plan: today up adds one", p[1] == {"n": 3, "start": "2026-12-04"}, p[1:2])
+ok("plan: today losing or flat or barely up ends it", p[2]["n"] == 0 and p[3]["n"] == 0 and p[4]["n"] == 0, p[2:5])
+ok("plan: no history -> only today counts; nothing at all -> zero", p[5]["n"] == 1 and p[6]["n"] == 0, p[5:7])
+ok("plan: junk in, zero out", p[7]["n"] == 0 and p[8]["n"] == 0 and p[9]["n"] == 0, p[7:])
+s = o.get("skip", [])
+ok("plan: an off day is skipped, a flat day breaks the streak", s[0] == {"n": 0, "start": ""}, s)
+ok("plan: skipping an off day keeps the streak going", s[1]["n"] == 3 and s[1]["start"] == "2026-12-01", s[1:])
+ok("chip: from two days on, in words; none for 0 or 1", o["chip"][0] == "" and o["chip"][1] == "" and o["chip"][2].endswith("2 days up") and o["chip"][3].endswith("9 days up"), o.get("chip"))
+m = o.get("ms", [])
+ok("milestone: the first look seeds quietly", m[0]["fire"] is None and m[0]["seed"] == ["a:3"], m[:1])
+ok("milestone: a step reached after the first look fires once, in words only", m[1]["fire"] == {"step": 3, "text": "3 winning days in a row"} and m[2]["fire"] is None, m[1:3])
+ok("milestone: the next step fires, the seen one is kept", m[3]["fire"]["step"] == 5 and m[3]["seed"] == ["a:3", "a:5"], m[3:4])
+ok("milestone: several at once -> only the highest speaks", m[4]["fire"]["step"] == 7 and m[4]["seed"] == ["a:3", "a:5", "a:7"], m[4:5])
+ok("milestone: under three days or no streak says nothing", m[5]["fire"] is None and m[6]["fire"] is None, m[5:7])
+ok("milestone: a new streak (new start day) can fire again; junk memory is treated as a first look", m[7]["fire"] is not None and m[8]["fire"] is None, m[7:])
+ok("milestone: the memory stays small", o.get("keep", 99) <= 24, o.get("keep"))
+ok("constants", o.get("k") == [[3, 5, 7, 14, 30], 2, 24], o.get("k"))
+ok("now: today's Results snapshot feeds the streak (words and chip)", o["fresh"] == ["2 winning days in a row", True], o.get("fresh"))
+ok("now: a snapshot from another day is never read (no streak, no chip), with or without a date, or with no snapshot",
+   o["stale"] == ["", ""] and o["nodate"] == "" and o["nores"] == "" and o["stalelose"] == "", [o.get("stale"), o.get("nodate"), o.get("nores")])
+lget_keys = lambda t: " ".join(re.findall(r"lset\([^)]*\)", t))
+js, css, man = rd("streak.js"), rd("today.css"), json.load(open(os.path.join(SPA, "MANIFEST.json")))
+ok("manifest: streak.js right after today.js, before delight.js and boot.js",
+   man["js"].index("streak.js") == man["js"].index("today.js") + 1 and man["js"][-2:] == ["delight.js", "boot.js"], man["js"][-6:])
+ok("css: chip never wraps and takes no taps; pressed day controls have a reduced-motion off switch",
+   re.search(r"\.tdk\{[^}]*white-space:nowrap", css) is not None and "pointer-events" not in css.split(".tdk{")[1].split("}")[0]
+   and re.search(r"prefers-reduced-motion:reduce\)\{[^@]*\.tdc:active,\.tdsw button:active\{transform:none\}", css) is not None)
+ok("js: no money is stored or shown (no toFixed, no dollar text)", "toFixed" not in js and "'$'" not in js and "'+$'" not in js and "pl:" not in lget_keys(js))
+ok("js: motion is gated on Motion.ok() and goes through claim", "Motion.ok()" in js and "Motion.claim(" in js)
+r2 = subprocess.run(["node", "-e", "const S=require(process.argv[1]);console.log(Object.keys(S).sort().join())", os.path.join(SPA, "streak.js")], capture_output=True, text=True)
+ok("streak.js exports everything today.js and the page call (chip, plan, chipText, milestonePlan)", all(k in r2.stdout for k in ("chip", "plan", "chipText", "milestonePlan")), r2.stdout)
