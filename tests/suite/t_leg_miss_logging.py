@@ -66,6 +66,13 @@ E.STORE["db"].execute("pragma wal_checkpoint(truncate)")
 res = R.run(rp)
 ok("B the report reads the new column: only the 1-miss row counts", res["quotes"] == 1 and res["by_misses"] == {1: 1}, res)
 
+# the combo dict carries it too, so a caller (or test stub) with the old four-argument shape still works
+E.store_quote(dict(COMBO, allowed_leg_misses=3), 10, 40, 1.0)
+ok("B the count on the combo dict is written", last() == 3)
+src0 = open("wahome/engine.py").read()
+ok("B get_offer calls store_quote with the old positional shape (no new kwarg)",
+   "allowed_leg_misses=quote_misses(market, q)), stake, pays, pct)" in src0 and "misses=quote_misses" not in src0.replace("allowed_leg_misses=quote_misses", ""))
+
 # ---- C: quote_misses ----
 E.SEEN_MISSES.clear()
 ok("C nothing known is None", E.quote_misses("KXMVE-1", {"id": "q"}) is None and E.quote_misses("KXMVE-1") is None)

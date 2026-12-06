@@ -15316,7 +15316,7 @@ def get_offer(i, amount=None, check_cap=True):
     if fair_pay is not None:                       # a price with no fair chance never feeds the predictor or the log
         note_quote_time(legs_now, pct)
         try:
-            store_quote(dict(c, legs=legs_now, fair=fair_pay), stake, pays, pct, misses=quote_misses(market, q))
+            store_quote(dict(c, legs=legs_now, fair=fair_pay, allowed_leg_misses=quote_misses(market, q)), stake, pays, pct)
         except Exception:
             pass
     carry_note(c["legs"], yes_price, CTX.get("source") or "build", same=c.get("same_game"))   # (#341 C) paper log only
@@ -38013,6 +38013,8 @@ def store_quote(c, stake, pays, pct, source=None, misses=None):
     k = stake / max(CTX.get("stake") or stake, 0.01)
     legs = [[l["ticker"], round(l.get("p") or 0, 4), round(l.get("fair") or 0, 4)] for l in c["legs"]]
     sports = sorted({ticker_sport(l["ticker"]) or "other" for l in c["legs"]})
+    if misses is None:
+        misses = c.get("allowed_leg_misses")          # (#168) carried on the combo dict so old call shapes keep working
     row = (time.time(), source or CTX.get("source") or "build", ",".join(sports), len(c["legs"]), json.dumps(legs),
            stake, round(pays, 2), round((c.get("fair") or 0) * k, 2), round((c.get("kalshi") or 0) * k, 2),
            round(pct, 4) if pct else None, _hours_to(c["legs"]))
