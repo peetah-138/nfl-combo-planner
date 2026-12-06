@@ -214,13 +214,15 @@ res_map = {"C1": "yes", T: "yes"}
 E._market_results = lambda tks, failed=None: {t: res_map[t] for t in tks if t in res_map}
 E.lcs_resolve(now + 200000)
 e2e = E._lcs_rows(now + 200000)
-ok("end to end: a real shadow cut that sold, then settled, is counted (scored on its own logged sale, net of fees)", len(e2e) >= 1)
+ok("end to end: shadow cuts of COMBOS that sold and settled are never counted (no recorded price after the sale to judge the late stretch)", e2e == []
+   and E.store_rows("select count(*) n from loss_cut_state where out is not null")[0]["n"] >= 1)
 ok("outcomes are filled from the market results, never dollars", E.store_rows("select count(*) n from loss_cut_state where out=1")[0]["n"] >= 1)
 # build evidence: 30 games where holding won 80% against a 15% chance
 E.store_x("delete from loss_cut_state")
 for i in range(30):
     E.store_x("insert into loss_cut_state(ts, ticker, kind, side, league, game, guard, p, would_veto, acted, out, cutval) values(?,?,?,?,?,?,?,?,?,?,?,?)",
               (now - 86400 * 30 + i * 3600, "X%d" % i, "combo", "yes", "nba", "G%d" % i, "ok", 0.15, 1, 1, 1 if i % 5 else 0, 0.15))
+E.store_x("update loss_cut_state set frac = 0.5 where frac is null")
 E.save_json(E.LCS_FILE, {"v": {}})
 E.STORE["db"] = E.STORE["db"]
 lines = E.lcs_tick(now)
@@ -240,6 +242,7 @@ E.store_x("delete from loss_cut_state")
 for i in range(5):
     E.store_x("insert into loss_cut_state(ts, ticker, kind, side, league, game, guard, p, would_veto, acted, out, cutval) values(?,?,?,?,?,?,?,?,?,?,?,?)",
               (now - 3600 * (10 - i), "Y%d" % i, "combo", "yes", "nba", "H%d" % i, "ok", 0.3, 1, 1, 0, 0.3))
+E.store_x("update loss_cut_state set frac = 0.5 where frac is null")
 E.save_json(E.LCS_FILE, {"v": {"nba": 1}, "step_at": {"nba": now - 86400 * 2}, "next": 0})
 E.lcs_tick(now)
 ok("holding the cuts did worse than selling: the league's veto is put back OFF", E.lcs_acts("nba") is False)
@@ -319,13 +322,19 @@ E.save_json(E.LCS_FILE, {"v": {}})
 
 
 # -- scoring helpers
-def seed(n, prefix, out=1, cut=0.15, guard="ok", lg="nba", t0=None, dup=1, ts_gap=3600, acted=1):
+def seed(n, prefix, out=1, cut=0.15, guard="ok", lg="nba", t0=None, dup=1, ts_gap=3600, acted=1, kind="single"):
     t0 = t0 if t0 is not None else now - 86400 * 30
     for i in range(n):
         E.store_x("insert into loss_cut_state(ts, ticker, kind, side, league, game, guard, p, would_veto, acted, out, cutval) "
                   "values(?,?,?,?,?,?,?,?,?,?,?,?)",
                   (t0 + i * ts_gap, "%s%d" % (prefix, i), "combo", "yes", lg, "%sG%d" % (prefix, i // dup), guard, 0.15, 1, acted,
                    out(i) if callable(out) else out, cut))
+    E.store_x("update loss_cut_state set frac = 0.5 where frac is null")
+    if not acted and kind == "single":               # a cut that was made is rescored on the single's own later prices: here it is decided (won) mid-game
+        E.store_x("update loss_cut_state set kind='single', leg=ticker, leg_side='yes' where leg is null")
+        for i in range(n):
+            E.store_x("insert into price_path(ts, ticker, bid, ask, mid, depth, score, frac) values(?,?,?,?,?,?,?,?)",
+                      (t0 + i * ts_gap + 120, "%s%d" % (prefix, i), 0.98, 0.99, 0.985, 10, "1-0 Q3", 0.5))
 
 
 def fresh(st=None):
@@ -391,11 +400,17 @@ fresh(); seed(30, "K", 1, cut=0.15); E.store_x("update loss_cut_state set cutval
 ok("rows with no logged offer are NOT counted", E._lcs_rows(now) == [])
 E.lcs_tick(now)
 ok("...so they can never turn the veto on", E.lcs_acts("nba") is False)
-fresh(); seed(4, "L", 1, cut=0.9)
+fresh(); seed(4, "KXNBAGAME-26NOV20DALNYG-L", 1, cut=0.9)
 rs = E._lcs_rows(now)
 ok("a row is scored as what holding paid minus the real offer after fees (here 1 - 0.9)", len(rs) == 4 and all(abs(r["d"] - 0.1) < 1e-9 for r in rs))
 fresh(); seed(4, "M", 0, cut=0.9)
 ok("holding that lost is worse than a 0.9 offer (0 - 0.9)", all(abs(r["d"] + 0.9) < 1e-9 for r in E._lcs_rows(now)))
+# late-game history: rows recorded in the last 10% of the game (the veto now stands down there) are not scored
+E.store_x("update loss_cut_state set frac = 0.5"); ok("scoring: rows with the game mostly left are counted", len(E._lcs_rows(now)) == 4)
+E.store_x("update loss_cut_state set frac = 0.10"); ok("scoring: a row at exactly the late cutoff is not counted", E._lcs_rows(now) == [])
+E.store_x("update loss_cut_state set frac = 0.03"); ok("scoring: a late-game row is not counted", E._lcs_rows(now) == [])
+E.store_x("update loss_cut_state set frac = 0.11"); ok("scoring: a row just before the cutoff is counted", len(E._lcs_rows(now)) == 4)
+E.store_x("update loss_cut_state set frac = NULL"); ok("scoring: a row with no clock recorded (unknown clock = late) is not counted", E._lcs_rows(now) == [])
 def sale(tk, ts, offer, pays=10):
     E.store_x("insert into sell_log(ts, ticker, result, why, kind, offer, cost, pays, frac, chance) values(?,?,?,?,?,?,?,?,?,?)",
               (ts, tk, "sold", "cut loss", "win", offer, 5.0, pays, 1.0, 0.1))
@@ -407,6 +422,56 @@ fresh(); seed(1, "P", 1, cut=0.9, acted=0)
 sp = sale("P0", now - 86400 * 30 + 60, 1.0)
 rs = E._lcs_rows(now)
 ok("a cut that really happened: held path (1) minus its own sale after fees, NOT the cached offer", len(rs) == 1 and sp is not None and abs(rs[0]["d"] - (1 - sp)) < 1e-9)
+# -- a cut that was made, scored against holding UNDER TODAY'S RULE: the veto stands down at the late mark, so "held" ends at the late sale
+# (singles only: a cut combo's prices stop at its sale, so it has no honest late value and is never counted)
+SK = "KXNBAGAME-26NOV20DALNYG-"
+T0 = now - 86400 * 30
+
+
+def pp(tk, ts, bid, mid, frac):
+    E.store_x("insert into price_path(ts, ticker, bid, ask, mid, depth, score, frac) values(?,?,?,?,?,?,?,?)", (ts, tk, bid, None if bid is None else bid + 0.01, mid, 10, "1-0", frac))
+
+
+def one(name, rows, out=1, side="yes", kind="single"):
+    """a single's cut row at T0 (scored on its logged sale), then the given recorded prices (ts offset, bid, mid, frac)"""
+    fresh(); seed(1, SK + name, out, cut=0.9, acted=0)
+    E.store_x("delete from price_path"); tk = SK + name + "0"
+    E.store_x("update loss_cut_state set leg_side=?, kind=?", (side, kind))
+    sp = sale(tk, T0 + 60, 1.0)
+    for dt, bid, mid, fr in rows:
+        pp(tk, T0 + dt, bid, mid, fr)
+    return tk, sp, E._lcs_rows(now)
+
+
+tk, sp, rs = one("L", [(120, 0.1, 0.1, 0.5), (900, 0.12, 0.12, 0.05), (1000, 0.99, 0.99, 0.0)])
+hv = round(0.12 - E.single_fee(0.12), 4)
+ok("still trailing at the late mark and it WON in the end: held is the late sale value (bid less the fee), not the win",
+   len(rs) == 1 and abs(rs[0]["d"] - (hv - sp)) < 1e-9 and abs(rs[0]["d"] - (1 - sp)) > 0.1 and hv < 0.12)
+tk, sp, rs = one("M", [(120, 0.1, 0.1, 0.5), (900, 0.6, 0.6, 0.05)])
+ok("recovered above the line when the game was late: held keeps how it ended", len(rs) == 1 and abs(rs[0]["d"] - (1 - sp)) < 1e-9)
+tk, sp, rs = one("M2", [(120, 0.1, 0.1, 0.5), (900, 0.6, 0.6, 0.05), (1000, 0.1, 0.1, 0.03)], out=0)
+ok("a dip AFTER the late mark is still a late sale (live would cut there)", len(rs) == 1 and abs(rs[0]["d"] - (round(0.1 - E.single_fee(0.1), 4) - sp)) < 1e-9)
+tk, sp, rs = one("D", [(120, 0.98, 0.985, 0.5)])
+ok("decided (won) before the late stretch and never late: held keeps how it ended", len(rs) == 1 and abs(rs[0]["d"] - (1 - sp)) < 1e-9)
+tk, sp, rs = one("U", [(120, 0.1, 0.1, 0.5)])
+ok("record ends mid-game with the pick still under the line: unknown, excluded", rs == [])
+tk, sp, rs = one("N", [])
+ok("no recorded prices after the row: the row is excluded (never scored on how it ended)", rs == [])
+tk, sp, rs = one("N3", [(-500, 0.1, 0.1, 0.05)])
+ok("prices recorded only BEFORE the row do not count", rs == [])
+tk, sp, rs = one("N4", [(900, 0.1, 0.1, None)])
+ok("no readable clock on the recorded prices: excluded", rs == [])
+tk, sp, rs = one("NO", [(120, 0.1, 0.1, 0.5), (900, 0.12, 0.12, 0.05)], side="no")
+ok("a no-side single is not rescored (its price side is not recorded): excluded", rs == [])
+tk, sp, rs = one("W", [(900, None, 0.1, 0.05)])
+ok("a late moment with no recorded bid at all: excluded", rs == [])
+tk, sp, rs = one("W2", [(900 - 100, 0.12, 0.12, 0.5), (900, None, 0.1, 0.05)])
+ok("a late moment with no bid of its own uses the latest bid inside SINGLES_SELL_AGE", len(rs) == 1 and abs(rs[0]["d"] - (hv - sp)) < 1e-9)
+tk, sp, rs = one("W3", [(900 - E.SINGLES_SELL_AGE - 60, 0.12, 0.12, 0.5), (900, None, 0.1, 0.05)])
+ok("...but not a bid older than SINGLES_SELL_AGE: excluded", rs == [])
+tk, sp, rs = one("C", [(120, 0.1, 0.1, 0.5), (900, 0.12, 0.12, 0.05)], kind="combo")
+E.store_x("insert into offers values(?,?,?,?,?,?,?,?)", (T0 + 890, SK + "C0", 0.1, 10.0, 0, 2.0, 1, "x"))
+ok("a cut COMBO is never counted (its prices stop at the sale, so no honest late value)", E._lcs_rows(now) == [])
 fresh(); seed(1, "Q", 1, cut=0.9, acted=0)
 ok("a cut with no logged sale (and so no cut path) is not counted", E._lcs_rows(now) == [])
 # the veto really held it (acted=1) and it was sold anyway: the realized held path is that later sale
