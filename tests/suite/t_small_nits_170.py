@@ -36,6 +36,16 @@ ok("2 with no saved file (a fresh start) freeze still works", okF is True and "p
 okF2, _ = E.ap_freeze("bar:nba", True)
 ok("2 with a readable file freeze still works", okF2 is True)
 
+import json
+for bad in ("caution", "brake"):
+    open(p, "w").write(json.dumps({bad: "oops", "lessons": {}}))
+    ctl = E.ap_knob_ctl(0)
+    ok("2 a broken " + bad + " record pauses the knob autopilot (so a refused Freeze never coexists with it running)",
+       ctl["paused"] is True and E.ap_freeze("bar:nba", True)[0] is False)
+open(p, "w").write(json.dumps({"lessons": {}}))
+ok("2 a healthy file leaves the knob autopilot running", E.ap_knob_ctl(0)["paused"] is False)
+os.remove(p)
+
 # ---- (3) no notifier: one plain log line, flag for Settings
 spec = importlib.util.spec_from_file_location("W", "wtest/combo_watcher.py")
 W = importlib.util.module_from_spec(spec); spec.loader.exec_module(W)
