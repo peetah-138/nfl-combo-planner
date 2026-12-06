@@ -118,4 +118,4 @@ for fn in ast.walk(tree):
         if "SEEN_MISSES" in names or "quote_misses" in names:
             users.add(fn.name)
 ok("E SEEN_MISSES / quote_misses are used only by their bookkeeping functions and get_offer's log call",
-   users <= {"note_seen_misses", "quote_misses", "get_offer"}, users)
+   users <= {"note_seen_misses", "quote_misses", "get_offer", "note_refused_quote"}, users)   # (#168) the refused-price logger reads SEEN_MISSES too
