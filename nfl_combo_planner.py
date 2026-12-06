@@ -2243,6 +2243,7 @@ def fetch_legs_parallel(tickers, cache):
 # Kalshi's docs say an ABSENT field means unknown, not standard, and real markets already carry 0 today. So absent = 0 holds
 # only for COLLECTIONS (until Kalshi's Dec 10 rollout); a COMBO MARKET with no readable field is unknown (market_misses ->
 # None) and is refused / marked Needs review, never remembered as fine (UNKNOWN_MISSES is process-only and re-read).
+SEEN_MISSES = {}                                # (#168) combo market ticker -> allowed_leg_misses Kalshi's answer EXPLICITLY carried (log only)
 LEG_MISSES = {}                                 # combo market ticker -> allowed_leg_misses (> 0), seen in this process
 UNKNOWN_MISSES = set()                         # combo tickers whose field was missing / unreadable: refused, re-read next time
 _MISSES_LOGGED = set()
@@ -2473,10 +2474,23 @@ def combo_market_refused(market, made=None):
         RATE_STREAK["n"] = 0
     UNKNOWN_MISSES.discard(market)
     unknown_cleared()
+    note_seen_misses(market, n)
     if n != 0:
         flag_misses(market, n)
         return True
     return False
+
+
+def note_seen_misses(market, n):
+    """(#168, measure only) Remember the allowed_leg_misses count a combo market's answer explicitly carried, so the quote
+    history can record it. Never read by any buy, price or sell decision; bounded; never raises."""
+    try:
+        if market and isinstance(n, int) and not isinstance(n, bool) and n >= 0:
+            if len(SEEN_MISSES) >= 2000:
+                SEEN_MISSES.clear()
+            SEEN_MISSES[market] = n
+    except Exception:
+        pass
 
 
 def flag_misses(ticker, n=None):
@@ -15302,7 +15316,7 @@ def get_offer(i, amount=None, check_cap=True):
     if fair_pay is not None:                       # a price with no fair chance never feeds the predictor or the log
         note_quote_time(legs_now, pct)
         try:
-            store_quote(dict(c, legs=legs_now, fair=fair_pay), stake, pays, pct)
+            store_quote(dict(c, legs=legs_now, fair=fair_pay), stake, pays, pct, misses=quote_misses(market, q))
         except Exception:
             pass
     carry_note(c["legs"], yes_price, CTX.get("source") or "build", same=c.get("same_game"))   # (#341 C) paper log only
@@ -37907,6 +37921,14 @@ def store_open(path=None):
         db.execute("pragma journal_mode=wal")
         db.execute("pragma busy_timeout=8000")
         db.executescript(_SCHEMA)
+        try:                                        # (#168) additive, nullable; old rows stay NULL; re-running is harmless
+            db.execute("alter table quotes add column allowed_leg_misses int")
+        except Exception:
+            pass
+        try:
+            STORE["miss_col"] = any(r[1] == "allowed_leg_misses" for r in db.execute("pragma table_info(quotes)"))
+        except Exception:
+            STORE["miss_col"] = False
         try:
             db.execute("alter table suggestions add column live int")   # added after the first release
         except Exception:
@@ -37973,17 +37995,34 @@ def _hours_to(legs):
     return round((min(ts) - time.time()) / 3600, 2) if ts else None
 
 
-def store_quote(c, stake, pays, pct, source=None):
-    """Every combo quote Kalshi gives (yours, the shadow's), with what the market and the books said."""
+def quote_misses(market, q=None):
+    """(#168, measure only) allowed_leg_misses Kalshi's answers explicitly carried for this combo: the quote's own field
+    when it has one, else what the combo market's answer said. None = not exposed. Never raises; no decision reads it."""
+    try:
+        n = market_misses(q)
+        return n if n is not None else SEEN_MISSES.get(market)
+    except Exception:
+        return None
+
+
+def store_quote(c, stake, pays, pct, source=None, misses=None):
+    """Every combo quote Kalshi gives (yours, the shadow's), with what the market and the books said. `misses` (#168) is
+    the allowed_leg_misses count when Kalshi's answer carried it, else NULL (measure only)."""
     if not STORE["db"]:
         return
     k = stake / max(CTX.get("stake") or stake, 0.01)
     legs = [[l["ticker"], round(l.get("p") or 0, 4), round(l.get("fair") or 0, 4)] for l in c["legs"]]
     sports = sorted({ticker_sport(l["ticker"]) or "other" for l in c["legs"]})
-    store_x("insert into quotes(ts, source, sport, n, legs, stake, pays, fair, kalshi, pct, hours) values(?,?,?,?,?,?,?,?,?,?,?)",
-            (time.time(), source or CTX.get("source") or "build", ",".join(sports), len(c["legs"]), json.dumps(legs),
-             stake, round(pays, 2), round((c.get("fair") or 0) * k, 2), round((c.get("kalshi") or 0) * k, 2),
-             round(pct, 4) if pct else None, _hours_to(c["legs"])))
+    row = (time.time(), source or CTX.get("source") or "build", ",".join(sports), len(c["legs"]), json.dumps(legs),
+           stake, round(pays, 2), round((c.get("fair") or 0) * k, 2), round((c.get("kalshi") or 0) * k, 2),
+           round(pct, 4) if pct else None, _hours_to(c["legs"]))
+    if STORE.get("miss_col"):
+        store_x("insert into quotes(ts, source, sport, n, legs, stake, pays, fair, kalshi, pct, hours, allowed_leg_misses) "
+                "values(?,?,?,?,?,?,?,?,?,?,?,?)",
+                row + ((int(misses) if isinstance(misses, int) and not isinstance(misses, bool) and misses >= 0 else None),))
+    else:                                            # the column could not be added: log the quote as before
+        store_x("insert into quotes(ts, source, sport, n, legs, stake, pays, fair, kalshi, pct, hours) values(?,?,?,?,?,?,?,?,?,?,?)",
+                row)
 
 
 def resolve_quotes(limit=200):
