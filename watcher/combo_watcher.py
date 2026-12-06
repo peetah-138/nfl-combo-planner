@@ -5734,6 +5734,27 @@ def pm_shadow_loop(odds, every=300):
         time.sleep(every)
 
 
+def ns_shadow_loop(odds, every=120):
+    """Paper only: note Kalshi's public Bitcoin-daily and weekly-gas ladder prices near each expiry, then the settled answer
+    (engine `nss_*`). Public market reads only, no lock held, no account, no order. Every failure is swallowed: nothing here
+    can touch a decision, an order or a page. Nothing but tools/nonsports_shadow_report.py reads what it writes."""
+    time.sleep(200)
+    last_resolve = 0
+    while True:
+        try:
+            H = odds.engine()
+            if hasattr(H, "nss_run") and H.shared_flag("nonsports_shadow"):
+                n = H.nss_run()
+                if n:
+                    log(f"nonsports shadow: recorded {n} ladder row(s)")
+                if time.time() - last_resolve > 1800:
+                    last_resolve = time.time()
+                    H.nss_resolve()
+        except Exception as err:
+            log("nonsports shadow skipped:", type(err).__name__)
+        time.sleep(every)
+
+
 # ---------------------------------------------------------------- dev Mac log reading (issue #377, docs/LOG_ACCESS.md)
 # A read-only, redacted tail of this Mac's logs for the dev Mac, over Tailscale only. Off until Pete turns on
 # Settings › This Mac › "Let the dev Mac read logs" on this Mac itself, which makes a read-only code (only its SHA-256
@@ -6853,6 +6874,7 @@ def main():
                 threading.Thread(target=rebuild_loop, args=(odds, notifier), daemon=True, name="rebuild").start()
         threading.Thread(target=accuracy_loop, args=(odds,), daemon=True, name="accuracy").start()
         threading.Thread(target=pm_shadow_loop, args=(odds,), daemon=True, name="pmshadow").start()
+        threading.Thread(target=ns_shadow_loop, args=(odds,), daemon=True, name="nsshadow").start()
         if conf.get("webapp", True):
             start_webapp()
     if not backup:                                     # the Ready-to-promote scoreboard and its one-time push (#541)
