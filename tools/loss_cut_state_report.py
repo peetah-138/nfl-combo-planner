@@ -18,6 +18,7 @@ the same dollar-free replay the engine's evidence gate uses. One row per game an
 import argparse
 import math
 import os
+import pathlib
 import random
 import sqlite3
 import sys
@@ -27,7 +28,8 @@ BOOT_N, BOOT_PCT = 1000, 0.05
 
 
 def load(db_path):
-    con = sqlite3.connect("file:" + os.path.abspath(os.path.expanduser(db_path)) + "?mode=ro", uri=True)
+    uri = pathlib.Path(os.path.expanduser(db_path)).absolute().as_uri() + "?mode=ro"   # percent-escapes spaces, ?, #
+    con = sqlite3.connect(uri, uri=True)
     con.row_factory = sqlite3.Row
     try:
         cur = con.execute("select ts, ticker, league, game, guard, kq, mq, wp, cb, frac, p, would_veto, out, leg_out, cutval "

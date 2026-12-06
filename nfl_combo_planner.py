@@ -13,7 +13,7 @@ from urllib.parse import quote, unquote
 import requests
 
 SEED = None  # leave as is
-VERSION = "2026.12.05.165"
+VERSION = "2026.12.06.166"
 UPDATE_URL = "https://raw.githubusercontent.com/peetah-138/nfl-combo-planner/main"   # new versions (your GitHub repo)
 
 # Starting values. The settings screen changes these for you and remembers them.
@@ -68,6 +68,7 @@ CFG = {
     "live_bar_learn": True,           # (#287) learn (paper only) the in-play single green bar per league from live_fairs
     "combo_sell_fee": True,   # combo cost floor nets Kalshi's selling fee (#382/#383). ASSUMES the combo sell fee = the single taker fee: UNCONFIRMED. False = judge the gross offer (old way)
     "loss_cut_default": True,   # the cautious starting loss cut (12.5% win chance, combos) for a league with no record of its own; off = the old "never until a league's own record turns it on". Every loss guard still applies
+    "loss_cut_state": True,   # kill switch: the state-aware loss-cut veto (#924/#926); off = no rows and no veto, exactly the old loss cut
     "ride_auto": True,   # kill switch: full auto may nudge the Let it ride setting league by league (never past one notch of your slider; off = exactly your slider)
     "smart_sell": True,   # auto cash-out: weighs the offer against the risk of holding, by sport (on top of take profit)
     "exit_cap_shadow": False,   # #375 paper test: log what a capped profit floor WOULD do on favorites; sells nothing, default OFF
@@ -283,7 +284,7 @@ PRIMARY_SPORTS = ("nfl", "nba", "nhl", "ncaaf")        # on the sport picker; th
 def sport_rule(ticker, key, default):
     """A betting rule for the sport this pick is in (e.g. soccer's draw-aware thresholds)."""
     return (LEAGUES.get(ticker_sport(ticker)) or LG()).get(key, default)
-SHARED_KEYS = ("kalshi_key_id", "odds_key", "bankroll", "auto_cash", "cash_every", "ride", "tp_follow", "tp_auto", "tp_ladder", "watcher_code", "auto_sell", "auto_cap", "flex_sell", "flex_learn", "flex_backstop", "auto_hedge", "hedge_cap", "prefer_hedge", "size_auto", "notify_value", "notify_price", "notify_cash", "notify_news", "killer_mode", "maker_mode", "hub_ui", "refresh_secs", "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "panel_live", "line_model", "tp_v2", "panel_rank_dollars", "idea_bar_strict", "smart_buy_gate", "ideas_shown", "knobs_live", "learned_guards", "mkt_hold", "stop_loss_mode", "overlap_guard", "overlap_n", "overlap_pct", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "ride_auto")
+SHARED_KEYS = ("kalshi_key_id", "odds_key", "bankroll", "auto_cash", "cash_every", "ride", "tp_follow", "tp_auto", "tp_ladder", "watcher_code", "auto_sell", "auto_cap", "flex_sell", "flex_learn", "flex_backstop", "auto_hedge", "hedge_cap", "prefer_hedge", "size_auto", "notify_value", "notify_price", "notify_cash", "notify_news", "killer_mode", "maker_mode", "hub_ui", "refresh_secs", "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "panel_live", "line_model", "tp_v2", "panel_rank_dollars", "idea_bar_strict", "smart_buy_gate", "ideas_shown", "knobs_live", "learned_guards", "mkt_hold", "stop_loss_mode", "overlap_guard", "overlap_n", "overlap_pct", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "ride_auto")
 
 
 def next_league():
@@ -11523,7 +11524,7 @@ def autosell_pass():
 # ---- the Raspberry Pi watcher (see watcher/combo_watcher.py) ----
 NTFY = "https://ntfy.sh"
 WATCHER_SYNCED = ("bankroll", "ride", "tp_follow", "tp_auto", "tp_ladder", "refresh_secs", "auto_sell", "auto_cap",
-                  "flex_sell", "flex_learn", "flex_backstop", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "ride_auto", "learned_guards", "mkt_hold",
+                  "flex_sell", "flex_learn", "flex_backstop", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "ride_auto", "learned_guards", "mkt_hold",
                   "auto_hedge", "hedge_cap", "prefer_hedge", "notify_value", "notify_price", "notify_cash", "notify_news",
                   "killer_mode", "maker_mode", "accept_pct", "size_min", "size_max", "budget", "include_live", "live_min",
                   "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "panel_live", "line_model",
@@ -15781,6 +15782,17 @@ def ride_auto_html():
     return f"<div class='srow'><div class='muted'>{e(v['text'])}{note}</div><div class='row'>{btns}</div></div>"
 
 
+def lcs_html():
+    """The line under the loss-cut switch (Mac settings): where it stands in plain words, with Undo / Freeze (or Resume). Never raises."""
+    v = lcs_view()
+    if not v.get("on"):
+        return ""
+    btns = ("<button class='btn' onclick=\"go('lcs-resume')\">Resume</button>" if v["frozen"] else
+            ("<button class='btn' onclick=\"go('lcs-undo')\">Undo</button>" if v["can_undo"] else "")
+            + "<button class='btn' onclick=\"go('lcs-freeze')\">Freeze</button>")
+    return f"<div class='srow'><div class='muted'>{html.escape(v['text'])}</div><div class='row'>{btns}</div></div>"
+
+
 # ================================================================ settings screen (a page in the same window)
 SETTINGS_JS = r"""
 var SL = %s;
@@ -15923,6 +15935,8 @@ def settings_page(all_games, days, counts):
                         + slider("ride", "Let it ride", 0, len(RIDE) - 1, 1, "",
                                  names=[n for n, _ in RIDE])
                         + ride_auto_html()
+                        + switch("loss_cut_state", "Hold back a loss cut when the game model says a comeback is realistic")
+                        + lcs_html()
                         + switch("auto_sell", "Auto cash-out at my Let it ride level")
                         + slider("auto_cap", "Auto cash-outs a day, at most", 1, AUTO_CAP_MAX + 1, 1, "",
                                  names=[str(i) for i in range(AUTO_CAP_MAX + 1)] + ["Unlimited"])
@@ -16473,6 +16487,12 @@ def main():
         APP["where"] = "results"
     if choice == "check":
         return diagnose()
+    if choice in ("lcs-undo", "lcs-freeze", "lcs-resume"):
+        ok, msg = lcs_undo_act() if choice == "lcs-undo" else lcs_freeze_act(choice == "lcs-freeze")
+        RUN_OPTS["notice"] = ("Saved. " if ok else "") + str(msg)
+        RUN_OPTS["smode"] = "settings"
+        RUN_OPTS["goto"] = "settings"
+        return main()
     if choice in ("ride-undo", "ride-freeze", "ride-resume"):
         ok, msg = ap_undo(rec_only="ride") if choice == "ride-undo" else ap_freeze("ride", choice == "ride-freeze")
         RUN_OPTS["notice"] = ("Saved. " if ok else "") + str(msg)
@@ -29915,6 +29935,7 @@ def fal_report(st, now=None):
                for e in (L.get("log") if isinstance(L.get("log"), list) else [])
                if isinstance(e, dict) and isinstance(e.get("at"), (int, float))][-40:]
         knobs = [{"at": x["at"], "kind": "sell step", "text": str(x["text"])} for x in ap_knob_entries(kst)][-20:]
+        knobs += [{"at": at, "kind": "loss cut", "text": t} for at, t in lcs_entries()][-20:]
         return {"now": round(now), "switch": st.get("fa_lessons") is not False, "active": fal_on(st),
                 "week": fal_learned_notes(L, kst, [], [], now)[1],
                 "caution": prog["caution"], "brake": prog["brake"], "progress": [r["text"] for r in prog["rows"]],
@@ -30040,6 +30061,7 @@ def fal_view(st):
         kx = ap_knob_last(kst)
         ents = [(e.get("at") or 0, i, e.get("text")) for i, e in enumerate(L.get("log") or []) if isinstance(e, dict)]
         ents += [(x["at"], -1, x["text"]) for x in ap_knob_entries(kst)]
+        ents += [(at, -1, t) for at, t in lcs_entries()]         # (#926) the loss-cut hold-back's steps and the cuts it held back
         order = sorted(ents, key=lambda x: (x[0], x[1]))
         log = [t for _, _, t in order[-6:]][::-1]
         notes, week = fal_learned_notes(L, kst, order[-6:][::-1], order, time.time())
@@ -31726,7 +31748,7 @@ def _smart_params_walk(tickers):
 #     checkpoint step that would take the product with the stored ride_mult out of that band. The knob tuner's own replays still run at rm=1
 #     (they never included Pete's slider either), which is why (2) exists.
 RIDE_NAMES = ("Cautious", "Steady", "Balanced", "Bold")
-_RIDE_LIVE = {"at": 0.0, "sig": None, "v": {}}
+_RIDE_LIVE = {"at": 0.0, "sig": None, "v": {}, "kp": {}}   # "kp": the league risk weights ride_mult reads, per (league, single), dropped with every refresh of "v"
 
 
 def _ride_idx(v):
@@ -31785,7 +31807,11 @@ def _ride_auto_on(st=None):
 
 def _ride_stored(now=None):
     """{league: multiplier} full auto has saved and that is live right now, else {} (every gate off or unreadable = the slider alone).
-    Cached for FAL_RIDE['live_cache'] seconds: the live sell paths call it for every bet."""
+    Cached for FAL_RIDE['live_cache'] seconds: the live sell paths call it for every bet. The cache key is the slider, smart sell and
+    the kill switch (CFG) only; a save made by THIS process drops it at once (_fa_update / _fa_save), but a brake tripped or a step
+    saved by ANOTHER process (the Pi watcher, a second Mac window) reaches this one after at most that long. A self-tuning
+    save (_knob_save: step, brake, knobs switch) in this process drops it too, as the risk weight is built from the knobs. Known and accepted: the
+    brake only ever makes a value tighter-or-parked, never opens the fence, and 30 s is far inside a weekly one-notch cadence."""
     now = time.time() if now is None else now
     sig = (CFG.get("ride"), CFG.get("smart_sell"), CFG.get("ride_auto"))
     c = _RIDE_LIVE
@@ -31807,7 +31833,7 @@ def _ride_stored(now=None):
                     out = {k: max(v, 1.0) for k, v in out.items()}   # braked: a bolder (looser) value stays parked at the slider until the brake clears; tighter values stay
     except Exception:
         out = {}                                             # unreadable: today's behaviour
-    c.update(at=now, sig=sig, v=out)
+    c.update(at=now, sig=sig, v=out, kp={})                  # a fresh read: the cached risk weights start over too
     return out
 
 
@@ -31845,7 +31871,12 @@ def ride_mult(tickers, single=False):
         m = _ride_stored().get(bet_key(list(tickers)))
         if m is None or abs(m - 1.0) < 1e-9:
             return 1.0
-        kp = float(smart_params(list(tickers), single=bool(single))["lam"]) / SMART_DEFAULT["lam"] * _ride_kp_rest(bet_key(list(tickers)))
+        lg = bet_key(list(tickers))
+        kc = _RIDE_LIVE.setdefault("kp", {})                 # (league, single) -> the league's whole risk weight; held as long as the stored values are (<= 30 s)
+        kp = kc.get((lg, bool(single)))
+        if kp is None:
+            kp = float(smart_params(list(tickers), single=bool(single))["lam"]) / SMART_DEFAULT["lam"] * _ride_kp_rest(lg)
+            kc[(lg, bool(single))] = kp
         b = ride_bounds(_ride_idx(CFG.get("ride", 2)), kp)
         return 1.0 if b is None else round(min(max(m, b[0]), b[1]), 2)
     except Exception:
@@ -31863,11 +31894,76 @@ class _RidePasses:
 
     def __init__(self, idx):
         self.idx, self.cache = idx, {}
+        self._veto, self._acts, self._vsig = None, {}, None   # the recorded would-veto cut candidates, per-league "may it act", and the switches they were read under
+
+    @staticmethod
+    def _veto_sig():
+        """What the veto depends on besides the rows: the kill switch, the veto's state file and the full-auto file (the brake lives there).
+        Read on every replayed bet, so a switch flipped, a league frozen or a brake tripped mid-look takes effect at once."""
+        def mt(p_):
+            try:
+                st_ = os.stat(p_)
+                return (st_.st_mtime_ns, st_.st_size)
+            except OSError:
+                return None
+        return (bool(lcs_on()), bool(ROLE_BACKUP), mt(LCS_FILE), mt(_fa_path()))
+
+    def _hold(self, c, cut_at):
+        """The replay's cut moments with the state-aware loss-cut veto applied (the live hooks turn a cut into a hold; the replay used
+        to cut there anyway). TIGHTEN-ONLY and fail-open: the result is always a subset of `cut_at` (a held cut is only ever removed,
+        never added or moved). The veto counts only where live would act on it right now (kill switch on, not the Pi, the league's own
+        gate on, not frozen, calm brake: lcs_acts) AND a recorded shadow row (guard ok, would veto) for this very bet exists. The shadow log
+        writes ONE row per bet per episode (LCS['gap'], 6 h), at the first cut candidate, so a row stands for the whole episode: every cut
+        moment from LCS['replay_win'] seconds before the row is held, and so is every following one that continues the same run (no break
+        of more than SL_GAP seconds between cut moments), up to LCS['gap'] after the row. Holding only the first moments would show a short
+        dip's benefit but hide a long dip's cost. No row, no table, another bet, a run that broke, or any error = cut_at as it was."""
+        try:
+            if not cut_at:
+                return cut_at
+            sig = self._veto_sig()
+            if sig != self._vsig:
+                self._veto, self._acts, self._vsig = None, {}, sig
+            if not sig[0] or sig[1]:
+                return cut_at
+            if self._veto is None:
+                self._veto = lcs_replay_rows()
+            if not self._veto:
+                return cut_at
+            tks = [x["ticker"] for x in c.get("legs") or [] if x.get("ticker")]
+            combo = c.get("kind") == "combo"
+            t = (c.get("market") or c.get("id")) if combo else (tks[0] if tks else None)
+            stamps = self._veto.get(("combo" if combo else "single", t))
+            if not stamps or not tks:
+                return cut_at
+            lg = (bet_key(tks) if combo else league_key(t)) or "mix"
+            if lg not in self._acts:
+                self._acts[lg] = bool(lcs_acts(lg))
+            if not self._acts[lg]:
+                return cut_at
+            win, span, brk = LCS["replay_win"], LCS["gap"], SL_GAP
+            held = set()
+            for s_ in stamps:
+                prev = None
+                for x in sorted(cut_at):
+                    if x < s_ - win or x > s_ + span:
+                        continue
+                    if x <= s_ + win or (prev is not None and x - prev <= brk):
+                        held.add(x)
+                        prev = x
+                    else:
+                        prev = None                        # the run broke: later cut moments are a new, unrecorded dip (no veto)
+            return set(cut_at) - held
+        except Exception:
+            return cut_at
 
     def _res(self, r, mult, hair):
         c = r["c"]
         lam = round(RIDE_LAM[self.idx] * mult, 4)
-        key = (id(c), lam, bool(hair))
+        try:
+            vs = self._veto_sig()
+        except Exception:
+            vs = None
+        key = (id(c), lam, bool(hair), vs)                 # a changed veto switch / state file / brake is a different replay (never a stale cached one)
         if key in self.cache:
             return self.cache[key]
         now = time.monotonic()
@@ -31879,6 +31975,7 @@ class _RidePasses:
         pr, tp, trail = r["pr"], r["tp"], r["trail"]
         loss = pr["loss"]
         cut_at = _cut_guard_ts(c, r["slp"], loss) if loss else None
+        cut_at = self._hold(c, cut_at) if cut_at else cut_at   # the loss-cut veto: a held cut is no cut here either (tighten-only, fail-open)
         mk = dict(c.get("_mk") or {}, hair=bool(hair))
         got = _replay_real(c, r["path"], pr["floor"], pr["lam"], loss, trail=trail, cut_at=cut_at, tp=tp, ex=r["ex"],
                            mk=mk, rm=lam)
@@ -31892,7 +31989,7 @@ class _RidePasses:
 
 
 def ride_cache_clear():
-    _RIDE_LIVE.update(at=0.0, sig=None, v={})
+    _RIDE_LIVE.update(at=0.0, sig=None, v={}, kp={})
     _RIDE_LOAD.update(at=0.0, sig=None, v=None)
 
 
@@ -31982,7 +32079,9 @@ def ride_auto_view():
 
 def ride_lam(tickers=None, single=False):
     """How the Let it ride setting scales smart sell (None: Ride it out turns smart sell off): Pete's detent scale, times the
-    league's autopilot multiplier when `tickers` is given and ride_auto has one. The ONLY place the two meet."""
+    league's autopilot multiplier when `tickers` is given and ride_auto has one. The ONLY place the two meet.
+    Known and accepted: a Pi watcher that has no full-auto file reads no multiplier, so it sells at the plain slider while the Mac applies the
+    multiplier; the two can differ by under one notch (inside the fence), never more."""
     base = RIDE_LAM.get(_ride_idx(CFG.get("ride", 2)))
     if base is None or not tickers:
         return base
@@ -33246,6 +33345,7 @@ def _knob_save(fn):
         if load_json(KNOBS_FILE, None) != json.loads(json.dumps(d)):
             raise OSError("self-tuning state not saved: " + os.path.basename(KNOBS_FILE))
     KNOB_STATE_CACHE["d"] = None                      # this process's live sellers see the change at once
+    _RIDE_LIVE["at"] = 0.0                            # (ride_auto) the ride risk weight reads the knobs too: live at once, not after the 30 s cache
     return out
 
 
@@ -35094,7 +35194,10 @@ def knob_pass(now=None, tune=True):
         steps = knob_tune(now) if tune else []
         steps = list(steps) + sell_bar_tick(now)      # the sale bar (#720): small steps; only writes its own file, never sells
         steps = list(steps) + lcs_tick(now)           # the state-aware loss cut's gate: its own file only, never sells
-        result = ([f"brake: {m}" for m in pushes] + [f"self-tuning {m}" for m in steps], pushes)
+        with LCS_BUF["lock"]:
+            lcs_pushes, LCS_BUF["push"] = LCS_BUF["push"], []   # a veto turning ON for a league: one plain push, no dollars
+        pushes = list(pushes) + lcs_pushes
+        result = ([f"brake: {m}" for m in pushes if m not in lcs_pushes] + [f"self-tuning {m}" for m in steps], pushes)
     except Exception as err:
         print("knob pass:", type(err).__name__, err)
         return [], []
@@ -35121,10 +35224,12 @@ LCS = {"edge": 0.08,          # a comeback is "realistic" when the model gives t
        "cb_rate": 0.5,        # ...or the comeback table's recovery rate for this lead/time bucket (>= CB["min_n"] rows) is this high
        "min_n": 20, "week": 7 * 86400, "days": 120, "follow_days": 5, "max_rows": 5000, "buf_max": 500,
        "gap": 6 * 3600,       # one row per bet and reason per 6 hours (an episode), never one per tick
-       "log": 30}
-LCS_BUF = {"rows": [], "seen": {}, "lock": threading.Lock(), "ddl": None}
+       "log": 30,
+       "replay_win": 150}     # the Let it ride replay holds a cut only within this many seconds of a recorded would-veto row for the same bet
+LCS_BUF = {"rows": [], "seen": {}, "lock": threading.Lock(), "ddl": None, "push": []}
 LCS_GUARD = "comeback still realistic"
 LCS_NOLG = ("", "mix", "other")
+LCS_ALL = "*"                       # the Freeze key for every league at once (the one Freeze button in Settings)
 
 
 def lcs_on():
@@ -35141,8 +35246,9 @@ def _lcs_state():
     for k in ("v", "step_at", "last", "frozen", "holds", "prev"):
         if not isinstance(d.get(k), dict):
             d[k] = {}
-    if not isinstance(d.get("log"), list):
-        d["log"] = []
+    for k in ("log", "held"):
+        if not isinstance(d.get(k), list):
+            d[k] = []
     return d
 
 
@@ -35164,7 +35270,7 @@ def lcs_acts(lg):
         if ROLE_BACKUP or not lcs_on() or lg in LCS_NOLG or lg is None or _lcs_damaged():
             return False
         st = _lcs_state()
-        if not (st["v"].get(lg) == 1 and not st["frozen"].get(lg)):
+        if not (st["v"].get(lg) == 1 and not st["frozen"].get(lg) and not st["frozen"].get(LCS_ALL)):
             return False
         raw, _why = _ap_raw_fa()                     # the brake is read live, so a mid-day brake stops the veto at once
         return not (raw is None or ap_brake_cautious(raw, time.time()) or st.get("cautious"))
@@ -35233,6 +35339,29 @@ def lcs_collect(need, pre_of, ch_of, now=None):
                      "frac": round(frac, 3), "mins": round(frac * n_per * PERIOD_MIN.get(sport, 15), 1),
                      "period": _lcs_period(sc), "poss": str((sc.get("situation") or {}).get("possAbbr") or "")})
     return (legs, "") if legs else (None, "no trouble leg in play")
+
+
+def lcs_replay_rows(now=None):
+    """{(kind, ticker): [row times]} of the recorded cut candidates the guards passed and the model would have held (the shadow
+    rows), newest LCS['days'], for the Let it ride replay. Read-only (never creates the table). {} on ANY doubt: kill switch off, the
+    Pi, no database or table, an unreadable row, an error. Missing data means no veto."""
+    try:
+        if ROLE_BACKUP or not lcs_on() or not STORE.get("db"):
+            return {}
+        if not store_rows("select 1 from sqlite_master where type='table' and name='loss_cut_state'"):
+            return {}
+        since = (now or time.time()) - LCS["days"] * 86400
+        out = {}
+        for r in store_rows("select ts, ticker, kind from loss_cut_state where guard='ok' and would_veto=1 and ts > ? order by ts", (since,)) or []:
+            try:
+                ts = float(r["ts"])                          # a row with no usable time is skipped, never blanks the rest
+                if r.get("ticker") and math.isfinite(ts):
+                    out.setdefault((str(r.get("kind") or "combo"), r["ticker"]), []).append(ts)
+            except (TypeError, ValueError):
+                continue
+        return out
+    except Exception:
+        return {}
 
 
 def _lcs_offer_frac(t, kind, offer, now):
@@ -35329,6 +35458,7 @@ def lcs_flush(now=None):
         now = now or time.time()
         cols = ("ts", "ticker", "kind", "side", "league", "game", "leg", "leg_side", "guard", "kq", "mq", "wp", "cb", "margin",
                 "mins", "frac", "period", "poss", "p", "would_veto", "acted", "why", "cutval")
+        _lcs_held_note([r for r in rows if r.get("acted")], now)
         for r in rows:
             store_x("insert into loss_cut_state(%s) values(%s)" % (",".join(cols), ",".join("?" * len(cols))),
                     tuple(r.get(c) for c in cols))
@@ -35339,6 +35469,27 @@ def lcs_flush(now=None):
         return len(rows)
     except Exception:
         return 0
+
+
+def _lcs_held_note(acted, now):
+    """Keeps the cuts the veto really held back (newest 20, plain words, no dollars) in the state file for the Autopilot log. Written
+    from the follow-up pass, never from the sell path. A damaged file is left as it is. Never raises."""
+    try:
+        if not acted:
+            return
+        with file_lock(LCS_FILE):
+            if _lcs_damaged():
+                return
+            st = _lcs_state()
+            for r in acted:
+                mq = r.get("mq")
+                pct = f" the model still gave it about {round(100 * mq)}% to win, so" if isinstance(mq, (int, float)) and 0 <= mq <= 1 else ""
+                st["held"].append({"at": round(float(r.get("ts") or now)), "league": r.get("league"),
+                                   "text": f"Loss cut held back in {league_label(r.get('league'))}:{pct} the cut waited."})
+            st["held"] = st["held"][-20:]
+            save_json(LCS_FILE, st, strict=True)
+    except Exception:
+        pass
 
 
 def lcs_resolve(now=None):
@@ -35382,6 +35533,14 @@ def _lcs_sale_per(r):
         return min(v, 1.0) if v is not None and math.isfinite(v) and v >= 0 else None   # same ceiling as the cut value
     except Exception:
         return None
+
+
+def _lcs_has_sell_log():
+    """True when the sale history table exists (a fresh database has none until the first sale is logged). Never raises."""
+    try:
+        return bool(store_rows("select 1 from sqlite_master where type='table' and name='sell_log'"))
+    except Exception:
+        return False
 
 
 def _lcs_rows(now):
@@ -35431,13 +35590,20 @@ def lcs_tick(now=None):
         now = now or time.time()
         if _lcs_damaged() or float(_lcs_state().get("next") or 0) > now:
             return []
+        if not _lcs_has_sell_log():                  # no sale history yet (a fresh install): nothing to judge, but the next look is still booked
+            with file_lock(LCS_FILE):
+                if not _lcs_damaged():
+                    st = _lcs_state()
+                    st["next"] = now + 86400
+                    save_json(LCS_FILE, st, strict=True)
+            return []
         rows = _lcs_rows(now)
         try:
             raw, _why = _ap_raw_fa()
             cautious = raw is None or ap_brake_cautious(raw, now)
         except Exception:
             cautious = True
-        lines = []
+        lines, pushes = [], []
         with file_lock(LCS_FILE):
             if _lcs_damaged():
                 return []
@@ -35458,7 +35624,7 @@ def lcs_tick(now=None):
                     net = sum(r["d"] for r in since)
                     if len(since) >= KNOB_HOLD_MIN and net < -KNOB_EPS:
                         new, why = 0, f"put back: the {len(since)} cuts it held back did worse than cutting"
-                elif st["frozen"].get(lg) or float(st["holds"].get(lg) or 0) > now or now - last_at < LCS["week"]:
+                elif st["frozen"].get(lg) or st["frozen"].get(LCS_ALL) or float(st["holds"].get(lg) or 0) > now or now - last_at < LCS["week"]:
                     note["say"] = "held (frozen, undone lately, or stepped this week)"
                 elif cautious:
                     note["say"] = "waits: the full-auto brake is cautious"
@@ -35477,9 +35643,15 @@ def lcs_tick(now=None):
                     st["log"] = st["log"][-LCS["log"]:]
                     note["on"], note["say"] = bool(new), ("on" if new else "off")
                     lines.append(f"loss cut state {league_label(lg)}: {'off' if cur == 0 else 'on'} to {'on' if new else 'off'}: {why}")
+                    if new:                               # queued only after the state file is saved (below): no save, no push
+                        pushes.append(f"Loss cut: for {league_label(lg)}, the app now holds back a loss cut when the game model "
+                                      f"says a comeback is still realistic. Its own past results backed this. Undo or Freeze it in Settings.")
                 st["last"][lg] = note
             st["next"] = now + 86400
             save_json(LCS_FILE, st, strict=True)
+            if pushes:
+                with LCS_BUF["lock"]:                     # a plain-words push (no dollars), sent by knob_pass through the watcher's notifier
+                    LCS_BUF["push"].extend(pushes)
         return lines
     except Exception as err:
         print("loss cut state:", type(err).__name__, err)
@@ -35501,12 +35673,82 @@ def lcs_undo(lg, now=None):
 
 
 def lcs_freeze(lg, on=True):
-    with file_lock(LCS_FILE):
-        if _lcs_damaged():
-            return
+    """Freeze (or Resume) one league, or every league with `LCS_ALL`. A frozen league takes no new step on; one already on stops
+    holding cuts back. Returns True when saved."""
+    try:
+        with file_lock(LCS_FILE):
+            if _lcs_damaged():
+                return False
+            st = _lcs_state()
+            st["frozen"][lg] = bool(on)
+            save_json(LCS_FILE, st, strict=True)
+        return True
+    except Exception:
+        return False
+
+
+def lcs_entries(now=None):
+    """[(at, plain-words line)] for the Autopilot log: each time a league's hold-back turned on or off, and the cuts it really held back
+    (the newest 20). Display only, no dollars; unreadable = nothing. Never raises."""
+    try:
         st = _lcs_state()
-        st["frozen"][lg] = bool(on)
-        save_json(LCS_FILE, st, strict=True)
+        out = []
+        for e in st["log"]:
+            if isinstance(e, dict) and isinstance(e.get("at"), (int, float)):
+                to = "on" if e.get("to") == 1 else "off"
+                out.append((round(e["at"]), f"Loss cut hold-back for {league_label(e.get('league'))} turned {to}: {str(e.get('why') or '')[:160]}".rstrip(": ")))
+        for e in st["held"]:
+            if isinstance(e, dict) and isinstance(e.get("at"), (int, float)) and e.get("text"):
+                out.append((round(e["at"]), str(e["text"])[:200]))
+        return out if not _lcs_damaged() else []
+    except Exception:
+        return []
+
+
+def lcs_view():
+    """What the Settings line under the loss-cut switch shows (stored state only; never raises):
+    {"on": switch, "text", "frozen", "can_undo", "leagues": [leagues where it is acting]}. Hidden (on False) when the switch is off."""
+    off = {"on": False}
+    try:
+        if not lcs_on():
+            return off
+        if _lcs_damaged():
+            return {"on": True, "text": "The loss-cut hold-back's saved file is unreadable, so it holds nothing back until that is fixed.",
+                    "frozen": False, "can_undo": False, "leagues": []}
+        st = _lcs_state()
+        lgs = sorted(lg for lg, v in st["v"].items() if v == 1 and lg not in LCS_NOLG)
+        frozen = bool(st["frozen"].get(LCS_ALL))
+        if lgs:
+            text = (f"The app is holding back loss cuts in {', '.join(league_label(g) for g in lgs)}, "
+                    "where its own past results backed it. Every other league sells as before.")
+        else:
+            text = "No league has earned this yet, so it only keeps notes and holds nothing back."
+        if frozen:
+            text = "Frozen: no loss cuts are held back until you Resume."   # lcs_acts is False while frozen, so every cut sells as before
+        return {"on": True, "text": text, "frozen": frozen, "can_undo": bool(lgs), "leagues": lgs}
+    except Exception:
+        return off
+
+
+def lcs_undo_act():
+    """Undo (the Settings button): every league now holding cuts back goes off and stays off for 14 days. (ok, message)."""
+    try:
+        lgs = lcs_view().get("leagues") or []
+        if not lgs:
+            return False, "Nothing to undo: no league is holding loss cuts back right now."
+        done = [g for g in lgs if lcs_undo(g) is not None]
+        if not done:
+            return False, "Couldn't undo that just now. Please try again."
+        return True, (f"Loss cut hold-back is off for {', '.join(league_label(g) for g in done)} and stays off for 2 weeks.")
+    except Exception:
+        return False, "Couldn't undo that just now. Please try again."
+
+
+def lcs_freeze_act(on):
+    """Freeze / Resume (the Settings buttons). (ok, message)."""
+    if not lcs_freeze(LCS_ALL, bool(on)):
+        return False, "Couldn't save that just now. Please try again."
+    return True, ("Frozen: no loss cuts are held back until you Resume." if on else "Resumed: the loss-cut hold-back may change again when its results back it.")
 
 
 # ---- Smart Sell sale bar: per-league minimum sale margin, judged on what really happened -----------------------------
