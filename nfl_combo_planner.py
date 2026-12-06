@@ -2673,7 +2673,66 @@ def realized_buckets(a, st=None):
     return (a.get("week") or ""), wk
 
 
-ACCT_CACHE = {"at": 0, "value": None}
+# (#168) A balance read that 429s AFTER fills, settlements and positions were read leaves a fresh combo record behind. It is
+# kept in its own small slot (never in ACCT_CACHE's value, so no balance consumer ever sees it) and is used ONLY by the
+# spending-cap check (`cap_bets`), only while ACCT_PARTIAL_AGE seconds old or less, only for the same key ID, and only
+# until anything writes ACCT_CACHE["at"] (a buy, sale, hedge or any new read zeroes or sets it: the slot is dropped then).
+# Switch: `acct_partial_cap_read` (Settings file / shared_flag, on unless turned off). Off = exactly the old behaviour.
+ACCT_PARTIAL_AGE = 20.0                  # seconds the partial combo record may be reused by a cap check
+ACCT_PARTIAL = {"bets": None, "key": None, "at": float("-inf")}     # "at" = monotonic time the fills read began
+
+
+def acct_partial_clear():
+    ACCT_PARTIAL.update(bets=None, key=None, at=float("-inf"))
+
+
+class _AcctCache(dict):
+    """The account read cache. Writing its "at" (money moved: zeroed; a read answered: stamped) also drops the partial
+    combo record, so a buy or sale made after a partial read can never be hidden by it (#168)."""
+
+    def __setitem__(self, k, v):
+        if k == "at":
+            acct_partial_clear()
+        dict.__setitem__(self, k, v)
+
+    def update(self, *a, **k):
+        d = dict(*a, **k)
+        if "at" in d or "value" in d:
+            acct_partial_clear()
+        dict.update(self, d)
+
+
+ACCT_CACHE = _AcctCache(at=0, value=None)
+
+
+def acct_partial_on():
+    try:
+        return bool(shared_flag("acct_partial_cap_read"))
+    except Exception:
+        return False
+
+
+def acct_partial_record(bets, started):
+    """Keep the combo record a read got before its balance request failed. `started` = monotonic time the read began
+    (the oldest moment it could describe, so the age is never understated)."""
+    ACCT_PARTIAL.update(bets=bets, key=CFG.get("kalshi_key_id", "").strip(), at=started)
+
+
+def acct_partial_bets(now=None):
+    """(bets, age_seconds) for a cap check, or None. None on: switch off, nothing kept, another key ID than the one that
+    read it, an age over ACCT_PARTIAL_AGE or negative (monotonic clock: never both), or anything unexpected."""
+    try:
+        if not acct_partial_on():
+            return None
+        bets, key = ACCT_PARTIAL["bets"], ACCT_PARTIAL["key"]
+        if bets is None or not key or key != CFG.get("kalshi_key_id", "").strip():
+            return None
+        age = (time.monotonic() if now is None else now) - ACCT_PARTIAL["at"]
+        if not 0 <= age <= ACCT_PARTIAL_AGE:
+            return None
+        return bets, age
+    except Exception:
+        return None
 
 # Display only (issue #242): a stamp that money moved (a sale, hedge, fill or settlement), so the web app drops its
 # Live snapshot and Results caches and open pages refetch within seconds instead of waiting out their caches. Only
@@ -3304,6 +3363,7 @@ def _fetch_account(fresh=False, urgent=False):
     started = time.monotonic()                    # (r161 nit) when this read began, so a cooldown a 429 starts meanwhile is not wiped
     bypass = acct_cooldown_left() > 0             # (r160) this read goes out through a cooldown that other callers still obey
     step = "key"
+    bal_err = None                                # (#168) set when only the balance request failed (see below)
     try:
         with open(KEYFILE, encoding="utf-8") as f:
             key = load_private_key(f.read())
@@ -3319,9 +3379,15 @@ def _fetch_account(fresh=False, urgent=False):
         positions = read_with_retry(step, lambda: all_positions(key, key_id, strict=True), budget)
         ACCT_POS.update(at=time.time(), items=positions, seen=True, read_at=time.time())
         step = "balance"
-        bal = read_with_retry(step, lambda: account_get(key, key_id, "/portfolio/balance"), budget)
-        note_pots(bal)
-        acct_cooldown_good(bypass, started)                # only a genuine good read outside a cooldown clears it (a bypass read does not)
+        try:
+            bal = read_with_retry(step, lambda: account_get(key, key_id, "/portfolio/balance"), budget)
+        except (requests.RequestException, OSError) as err:
+            if not (transient_read_error(err) and acct_partial_on()):
+                raise
+            bal, bal_err = None, err               # (#168) the combo record is in hand; only the balance is missing
+        else:
+            note_pots(bal)
+            acct_cooldown_good(bypass, started)            # only a genuine good read outside a cooldown clears it (a bypass read does not)
     except (ValueError, PermissionError) as err:
         ACCT_FAIL["step"] = step                  # (#757) diagnostic only: which read failed, for the log
         return None, None, str(err)
@@ -3441,6 +3507,20 @@ def _fetch_account(fresh=False, urgent=False):
                      "lgs": combo_leagues(legs),
                      **({"allowed_leg_misses": LEG_MISSES.get(t) or 1} if combo_has_misses(t) else {})})   # (#910)
     save_json(LEGS_CACHE, cache)
+    if bal_err is not None:
+        # (#168) Only the balance failed. The read still FAILS for every caller exactly as before (no bets, no balance, the
+        # same note, the same cooldown), but the fresh combo record is kept for the spending-cap check alone, and only when
+        # every combo's legs were read (a combo left out would under-count what was spent).
+        if unread:
+            acct_partial_clear()
+        else:
+            acct_partial_record(bets, started)
+        ACCT_FAIL["step"] = "balance"
+        code = getattr(getattr(bal_err, "response", None), "status_code", None)
+        if code == 429:
+            acct_cooldown_start(bal_err)
+        why = "Kalshi asked us to slow down" if code == 429 else f"Kalshi said {code}" if code else type(bal_err).__name__
+        return None, None, f"Couldn't reach your Kalshi account just now ({why}). Showing what's saved."
     try:                                         # the profit scoreboard's ledger (#138): read-only, never in the way
         ledger_note(bets, held, single_fills, settled)
     except Exception as err:
@@ -19552,7 +19632,13 @@ def cap_bets(now=None):
     if bets is None:                                    # the read failed: the last good one, only while recent
         log_read_failure("spending cap", note)
         old = ACCT_CACHE.get("value")
-        if old and old[0] is not None and ACCT_CACHE.get("at") and now - ACCT_CACHE["at"] <= CAP_READ_AGE:
+        part = acct_partial_bets()                      # (#168) a combo record read seconds ago whose balance request failed
+        cached = old and old[0] is not None and ACCT_CACHE.get("at") and now - ACCT_CACHE["at"] <= CAP_READ_AGE
+        if part is not None and not (cached and now - ACCT_CACHE["at"] < part[1]):
+            bets = part[0]                              # fresher than the old good read (or the only one): never staler
+            _log_once(("cap_partial",), "spending cap: used the account's combo record read seconds ago (only its balance "
+                                        "request was slowed down); a fresh read is still required past 20 seconds")
+        elif cached:
             bets = old[0]
         else:
             raise CapUnknown("no fresh account read")
