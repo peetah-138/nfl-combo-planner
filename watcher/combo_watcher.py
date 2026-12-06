@@ -5697,7 +5697,7 @@ def pm_shadow_pass(odds, H, code, now=None):
         soon = odds.soonest(odds.get(code, "", cached=True))
     if not soon or soon - now > PMS_NEAR:                   # nothing starts within PMS_NEAR (4 h, wider than accuracy_loop's 25 min)
         return []
-    markets = [m for ser in str(H.LEAGUES[code]["series"]).split(",") for m in H.fetch_series_raw(ser)]   # NO lock held, no shared state touched
+    markets = [m for ser in str(H.LEAGUES[code]["series"]).split(",") for m in H.fetch_series_raw(ser, pause_429=True)]   # NO lock held, no shared state touched
     with odds.lock:                                         # short: in-memory steps only, no network
         snap = odds.get(code, "")                           # points the engine at this league again, then prices
         games, _, _ = H.week_games(markets)

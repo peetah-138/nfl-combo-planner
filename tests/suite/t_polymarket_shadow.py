@@ -304,7 +304,7 @@ def h_gating():
     def mk(flag=True, soon=None, tags=("nba", "nhl"), series="KXNBAGAME"):
         cnt.update(lock=0, fetch=0, held=0, bad=[], series=[])
 
-        def fetch_series(ser):
+        def fetch_series(ser, pause_429=False):
             net("fetch_series")
             cnt["fetch"] += 1
             cnt["series"].append(ser)

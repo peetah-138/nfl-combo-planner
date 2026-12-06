@@ -681,14 +681,15 @@ SERIES_429_CAP = 3.0          # longest pause we take, even if Kalshi's Retry-Af
 _series_sleep = time.sleep    # tests replace this
 
 
-def _get_429_paused(url, params):
+def _get_429_paused(url, params, pause=True):
     """One page read. On HTTP 429, pause briefly (Retry-After honoured, capped at SERIES_429_CAP) and try again at most
     SERIES_429_TRIES times. Fails closed: if it is still 429 the last answer is returned and the caller's raise_for_status
-    raises exactly as before. Any other answer, or an exception, passes straight through."""
+    raises exactly as before. Any other answer, or an exception, passes straight through. pause=False (the default for
+    fetch_series_raw) never sleeps: callers that hold odds.lock must not wait."""
     tries = 0
     while True:
         r = requests.get(url, params=params, timeout=20)
-        if getattr(r, "status_code", None) != 429 or tries >= SERIES_429_TRIES:
+        if not pause or getattr(r, "status_code", None) != 429 or tries >= SERIES_429_TRIES:
             return r
         wait = SERIES_429_WAIT * (2 ** tries)
         try:
@@ -701,15 +702,16 @@ def _get_429_paused(url, params):
         tries += 1
 
 
-def fetch_series_raw(series):
+def fetch_series_raw(series, pause_429=False):
     """The open markets of one series, paged from Kalshi (20 s a page). Touches no shared state and no league globals,
-    so a caller may run it with no lock held; fetch_series adds the recorders."""
+    so a caller may run it with no lock held; fetch_series adds the recorders. pause_429=True (only for callers that hold
+    no lock, the Polymarket shadow pass) pauses briefly and retries on a 429; the default fails fast so a lock holder never waits."""
     out, cursor = [], None
     while True:
         params = {"series_ticker": series, "status": "open", "limit": 1000}
         if cursor:
             params["cursor"] = cursor
-        r = _get_429_paused(f"{KALSHI}/markets", params)
+        r = _get_429_paused(f"{KALSHI}/markets", params, pause_429)
         r.raise_for_status()
         data = r.json()
         out += data.get("markets", [])
