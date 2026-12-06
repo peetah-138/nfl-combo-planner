@@ -134,6 +134,15 @@ ok("3e a negative age (clock oddity) is refused", E.acct_partial_bets(now=t0 - 1
 E.ACCT_PARTIAL["at"] = time.monotonic() - 25
 ok("3f aged 25 s: the cap check fails closed (CapUnknown)", cap() == "unknown")
 
+# 3g) the wall clock jumped (Mac slept: monotonic stopped) -> refused, even though the monotonic age is small
+reset(); fake["bal_err"] = http(429); quiet(E.fetch_account, 60, True)
+ok("3g (setup) kept", E.acct_partial_bets() is not None)
+ok("3h wall clock 60 s ahead, monotonic unchanged: refused", E.acct_partial_bets(wall=time.time() + 60) is None)
+ok("3i wall clock behind the read start: refused", E.acct_partial_bets(wall=E.ACCT_PARTIAL["wall"] - 1) is None)
+ok("3j NaN ages are refused", E.acct_partial_bets(now=float("nan")) is None and E.acct_partial_bets(wall=float("nan")) is None)
+E.ACCT_PARTIAL["wall"] = time.time() - 60
+ok("3k through cap_bets: a slept-through record fails the cap closed", cap() == "unknown")
+
 # 4) invalidation: money moved, a read stamped, another key ID
 reset(); fake["bal_err"] = http(429); quiet(E.fetch_account, 60, True)
 ok("4a (setup) kept", E.acct_partial_bets() is not None)
@@ -170,6 +179,65 @@ E.acct_cooldown_start(http(429, 30))
 ok("6c with only the old good read (<= 120 s) the old fallback still works", cap() == 7.0)
 E.ACCT_CACHE["at"] = time.time() - 200
 ok("6d ...and past 120 s it still fails closed", cap() == "unknown")
+
+# 6e) a cached good read FRESHER than the kept record wins (the fresher-only rule)
+reset()
+E.acct_cooldown_start(http(429, 30))
+E.ACCT_PARTIAL.update(bets=[{"cost": 3.0, "lgs": ["nfl"], "lg": "nfl", "week": None}], key="fake-key-id",
+                      at=time.monotonic() - 10, wall=time.time() - 10)
+dict.update(E.ACCT_CACHE, at=time.time() - 70, value=([{"cost": 5.0, "lgs": ["nfl"], "lg": "nfl", "week": None}], 1.0, "x"))
+ok("6e (setup) cache 70 s old, partial 10 s old: the partial is fresher and is used", cap() == 3.0)
+dict.update(E.ACCT_CACHE, at=time.time() - 65)
+E.ACCT_PARTIAL.update(at=time.monotonic() - 12, wall=time.time() - 12)
+ok("6f the partial 12 s old still beats a 65 s old cache", cap() == 3.0)
+E.ACCT_PARTIAL.update(at=time.monotonic() - 19, wall=time.time() - 19)
+dict.update(E.ACCT_CACHE, at=time.time() - 65)       # a re-read is due (so it fails) ...
+ok("6g ... but judged at a time when the good read is 5 s old (fresher than the 19 s partial): the good read is used",
+   cap(now=time.time() - 60) == 5.0)
+
+# 6h) the key ID recorded is the one the read used, not whatever the settings say at the end
+reset()
+def _swap_key(*a, **k):
+    E.CFG["kalshi_key_id"] = "swapped-key-id"
+    raise http(429)
+E.account_get = _swap_key
+quiet(E.fetch_account, 60, True)
+ok("6h the record carries the key ID the read used", E.ACCT_PARTIAL["key"] == "fake-key-id" and E.acct_partial_bets() is None)
+E.account_get = bal_get
+
+# 6i) the cooldown starts before the combo record is assembled; an error while assembling is still the usual failed read
+reset(); fake["bal_err"] = http(429, retry_after=30)
+seen = {}
+def _boom(tickers, cache):
+    seen["cool"] = E.acct_cooldown_left()
+    raise RuntimeError("legs exploded")
+E.fetch_legs_parallel = _boom
+r = quiet(E.fetch_account, 60, True)
+ok("6i cooldown already on when the combo record is assembled", seen.get("cool", 0) > 0)
+ok("6j an error while assembling: the usual failed read, nothing raised, nothing kept",
+   r[0] is None and r[1] is None and "slow down" in (r[2] or "") and E.ACCT_PARTIAL["bets"] is None)
+E.fetch_legs_parallel = lambda tickers, cache: None
+reset(); fake["bal_err"] = None
+E.fetch_legs_parallel = _boom
+try:
+    quiet(E.fetch_account, 60, True); raised = False
+except RuntimeError:
+    raised = True
+ok("6k an error with a good balance still raises as before (unchanged)", raised)
+E.fetch_legs_parallel = lambda tickers, cache: None
+
+# 6l) money moved while the read ran: nothing kept
+reset(); fake["bal_err"] = http(429)
+def _buy_mid_read(tickers, cache):
+    E.ACCT_CACHE["at"] = 0                                # a buy finishing while the read is assembling
+E.fetch_legs_parallel = _buy_mid_read
+quiet(E.fetch_account, 60, True)
+ok("6l a buy finishing mid-read: nothing kept", E.ACCT_PARTIAL["bets"] is None)
+E.fetch_legs_parallel = lambda tickers, cache: None
+reset()
+fake["bal_err"] = http(429); quiet(E.fetch_account, 60, True)
+E.ACCT_CACHE["value"] = None
+ok("6n (via __setitem__) value write drops it", E.ACCT_PARTIAL["bets"] is None)
 
 # 7) never used by a balance consumer: sizing still fails closed when the balance is unreadable
 reset(); fake["bal_err"] = http(429); quiet(E.fetch_account, 60, True)
