@@ -37688,6 +37688,33 @@ def nss_write(plan, now=None):
         return 0
 
 
+SHADOW_JITTER_MAX = 5.0        # seconds: the longest random wait before a measure-only shadow reads Kalshi's public markets
+_shadow_rand = random.random   # tests replace these two
+_shadow_sleep = time.sleep
+
+
+def shadow_cooling():
+    """True while Kalshi has told the account reads to slow down (ACCT_COOL). The measure-only shadow readers (nonsports,
+    Polymarket) skip their pass then and try again next cycle, so their public /markets requests never land beside the
+    account reads that are being rate limited. Never raises; reads only, changes no state."""
+    try:
+        return acct_cooldown_left() > 0
+    except Exception:
+        return False
+
+
+def shadow_jitter():
+    """Wait a random 0..SHADOW_JITTER_MAX seconds before a shadow Kalshi read so it does not land beside an account-read
+    burst. Callers must hold NO lock (the odds lock, _SLOCK) while it sleeps. Returns the seconds waited; never raises."""
+    try:
+        wait = min(max(0.0, float(_shadow_rand())), 1.0) * SHADOW_JITTER_MAX
+        if wait > 0:
+            _shadow_sleep(wait)
+        return wait
+    except Exception:
+        return 0.0
+
+
 def nss_run(now=None):
     """One pass: for each series whose own clock is due, read its public open markets (no lock, no account) and store the
     near-expiry snapshot. Returns rows written; never raises. The kill switch off = no request, no row."""
@@ -37696,10 +37723,15 @@ def nss_run(now=None):
         now = now or time.time()
         if not _nss_on() or not STORE.get("db") or not _nss_tables():
             return 0          # no history file to write to: make no request at all
+        if shadow_cooling():
+            return 0          # Kalshi is rate limiting the account reads: make no request, no row; the next cycle tries again
         for series, cfg in NSS["series"].items():
             try:
                 if now - NSS["last"].get(series, 0.0) < cfg["every"]:
                     continue
+                shadow_jitter()                            # no lock held here (this function takes none before the write)
+                if shadow_cooling():
+                    return n                               # a cooldown began while waiting: leave this series due, try next cycle
                 NSS["last"][series] = now
                 n += nss_write(nss_plan(fetch_series_raw(series), series, now), now)
             except Exception as err:
