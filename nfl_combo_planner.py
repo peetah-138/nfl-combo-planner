@@ -31894,16 +31894,36 @@ class _RidePasses:
 
     def __init__(self, idx):
         self.idx, self.cache = idx, {}
-        self._veto, self._acts = None, {}                    # the recorded would-veto cut candidates (read once per look) and per-league "may it act now"
+        self._veto, self._acts, self._vsig = None, {}, None   # the recorded would-veto cut candidates, per-league "may it act", and the switches they were read under
+
+    @staticmethod
+    def _veto_sig():
+        """What the veto depends on besides the rows: the kill switch, the veto's state file and the full-auto file (the brake lives there).
+        Read on every replayed bet, so a switch flipped, a league frozen or a brake tripped mid-look takes effect at once."""
+        def mt(p_):
+            try:
+                st_ = os.stat(p_)
+                return (st_.st_mtime_ns, st_.st_size)
+            except OSError:
+                return None
+        return (bool(lcs_on()), bool(ROLE_BACKUP), mt(LCS_FILE), mt(_fa_path()))
 
     def _hold(self, c, cut_at):
         """The replay's cut moments with the state-aware loss-cut veto applied (the live hooks turn a cut into a hold; the replay used
         to cut there anyway). TIGHTEN-ONLY and fail-open: the result is always a subset of `cut_at` (a held cut is only ever removed,
-        never added or moved), and the veto counts only where live would act on it right now (kill switch on, not the Pi, the league's
-        own gate on, not frozen, calm brake: lcs_acts) AND a recorded shadow row (guard ok, would veto) for this very bet sits within
-        LCS['replay_win'] seconds of the cut moment. No row, no table, a stale or different bet, any doubt or error = cut_at as it was."""
+        never added or moved). The veto counts only where live would act on it right now (kill switch on, not the Pi, the league's own
+        gate on, not frozen, calm brake: lcs_acts) AND a recorded shadow row (guard ok, would veto) for this very bet exists. The shadow log
+        writes ONE row per bet per episode (LCS['gap'], 6 h), at the first cut candidate, so a row stands for the whole episode: every cut
+        moment from LCS['replay_win'] seconds before the row is held, and so is every following one that continues the same run (no break
+        of more than SL_GAP seconds between cut moments), up to LCS['gap'] after the row. Holding only the first moments would show a short
+        dip's benefit but hide a long dip's cost. No row, no table, another bet, a run that broke, or any error = cut_at as it was."""
         try:
             if not cut_at:
+                return cut_at
+            sig = self._veto_sig()
+            if sig != self._vsig:
+                self._veto, self._acts, self._vsig = None, {}, sig
+            if not sig[0] or sig[1]:
                 return cut_at
             if self._veto is None:
                 self._veto = lcs_replay_rows()
@@ -31920,16 +31940,30 @@ class _RidePasses:
                 self._acts[lg] = bool(lcs_acts(lg))
             if not self._acts[lg]:
                 return cut_at
-            win = LCS["replay_win"]
-            keep = {x for x in cut_at if not any(abs(x - s_) <= win for s_ in stamps)}
-            return keep & set(cut_at)
+            win, span, brk = LCS["replay_win"], LCS["gap"], SL_GAP
+            held = set()
+            for s_ in stamps:
+                prev = None
+                for x in sorted(cut_at):
+                    if x < s_ - win or x > s_ + span:
+                        continue
+                    if x <= s_ + win or (prev is not None and x - prev <= brk):
+                        held.add(x)
+                        prev = x
+                    else:
+                        prev = None                        # the run broke: later cut moments are a new, unrecorded dip (no veto)
+            return set(cut_at) - held
         except Exception:
             return cut_at
 
     def _res(self, r, mult, hair):
         c = r["c"]
         lam = round(RIDE_LAM[self.idx] * mult, 4)
-        key = (id(c), lam, bool(hair))
+        try:
+            vs = self._veto_sig()
+        except Exception:
+            vs = None
+        key = (id(c), lam, bool(hair), vs)                 # a changed veto switch / state file / brake is a different replay (never a stale cached one)
         if key in self.cache:
             return self.cache[key]
         now = time.monotonic()
@@ -35319,9 +35353,12 @@ def lcs_replay_rows(now=None):
         since = (now or time.time()) - LCS["days"] * 86400
         out = {}
         for r in store_rows("select ts, ticker, kind from loss_cut_state where guard='ok' and would_veto=1 and ts > ? order by ts", (since,)) or []:
-            ts = float(r["ts"])
-            if r.get("ticker") and math.isfinite(ts):
-                out.setdefault((str(r.get("kind") or "combo"), r["ticker"]), []).append(ts)
+            try:
+                ts = float(r["ts"])                          # a row with no usable time is skipped, never blanks the rest
+                if r.get("ticker") and math.isfinite(ts):
+                    out.setdefault((str(r.get("kind") or "combo"), r["ticker"]), []).append(ts)
+            except (TypeError, ValueError):
+                continue
         return out
     except Exception:
         return {}

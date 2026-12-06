@@ -27,13 +27,20 @@ anyway, a row for another bet or too far in time, a league the veto is not on fo
 (`lcs_replay_rows` and `_hold` catch everything and return the original set). The result is always a subset of the original cut moments, so
 the veto can only delay or avoid a sale in the replay, never add, move or hasten one. The shadow table is read-only here (never created).
 
-## Known limits (conservative on purpose)
+## Known limits
 
-- The shadow log writes one row per bet and reason per 6 hours, at the first cut candidate. The replay holds the cut moments within 150 s of
-  that row only; a later cut moment with no row is treated as "no veto" (live would probably have held it again, so the replay still errs
-  toward cutting, as before). The effect is therefore a lower bound on the real veto.
-- Rows exist only from when the shadow log started; older bets replay exactly as before.
-- The replay uses the veto's state today (is the league on). A league that is off replays with no veto, as live behaves today.
+- The shadow log writes one row per bet and reason per 6 hours, at the first cut candidate. That one row stands for the whole episode, so the
+  replay holds every cut moment from 150 s before the row (`LCS["replay_win"]`) through the following moments of the same run (no break over
+  `SL_GAP` between cut moments), up to 6 h (`LCS["gap"]`) after the row. A run that breaks starts a new, unrecorded dip: no veto for it.
+  Holding only the first moments would have shown a short dip's benefit and hidden a long dip's cost (30 short-dip winners plus 30
+  long-dip losers read +1.5 with the window only, against -24.7 with the whole episode and -181.0 with no veto, in the review's mixed world; the test reproduces the direction).
+  The result is therefore not a lower bound in either direction: it is the veto as the shadow log recorded it.
+- A bet the live veto held only partly (it let a later cut through) is still replayed as held for the whole run; the log has one row per
+  episode, so that is the closest reading it allows.
+- Rows exist only from when the shadow log started and only inside `LCS["days"]`; older bets replay exactly as before.
+- The replay uses the veto's state now (switch, league on, freeze, brake), read on every replayed bet, so a flip takes effect at once even
+  on the cached 25-minute look.
+- A shadow row with an unusable time is skipped on its own; the rest still count.
 
 ## What can change live
 

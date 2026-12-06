@@ -34,7 +34,13 @@ def seed(kind, n, k=0, shares=None, tk="KXNBAGAME-26NOV20DALNYG-DAL"):
         kick = float(int((T(k) - 7 * DAY + (i + 0.5) * (6.5 * DAY / n)) // 3600 * 3600))
         share = (shares or GROUPS)[i % len(shares or GROUPS)]
         t, cid = f"{tk}{i}", f"KXMVE-{kind}{i}"
-        if kind == "dip":
+        if kind in ("mixed", "single"):
+            long_ = kind == "mixed" and i % 2 == 1               # mixed: even bets dip 4 looks and WIN, odd bets dip 12 looks and LOSE
+            tail = [(0.10, "DAL 60-80 NYG Q4 8:00")] * (12 if long_ else 4) + ([(0.02, "DAL 60-90 NYG Q4 0:30")] if long_ else [(0.97, "DAL 90-80 NYG Q4 1:00"), (0.99, "DAL 92-80 NYG Q4 0:30")])
+            climb = range(41, 44) if kind == "single" else range(50, 91)      # a single that never reaches smart sell's line before the dip
+            pts = [(0.40, None), (0.40, None)] + [(x / 100, "DAL 54-50 NYG Q2 5:00") for x in climb] + tail
+            won = not long_
+        elif kind == "dip":
             pts = [(0.40, None), (0.40, None)] + [(x / 100, "DAL 54-50 NYG Q2 5:00") for x in range(50, 91)] \
                 + [(0.10, "DAL 60-80 NYG Q4 8:00")] * 4 + [(0.97, "DAL 90-80 NYG Q4 1:00"), (0.99, "DAL 92-80 NYG Q4 0:30")]
             won = True
@@ -44,6 +50,10 @@ def seed(kind, n, k=0, shares=None, tk="KXNBAGAME-26NOV20DALNYG-DAL"):
         for j, (x, sc) in enumerate(pts):
             E.store_x("insert into ticks(ts, ticker, chance, state, score) values(?,?,?,?,?)", (kick + 60 * j, t, x, "in", sc))
             E.store_x("insert into offers values(?,?,?,?,?,?,?,?)", (kick + 60 * j, cid, x, 10.0, 10.0 * x, share * x * 10.0, 1, "hold"))
+        if kind == "single":
+            items.append({"id": f"S{i}", "market": t, "kind": "single", "stake": 5.0, "price": 0.4, "paid": 0.4, "kick": kick, "pl": 5.0 if won else -5.0,
+                          "result": "won" if won else "lost", "legs": [{"ticker": t, "p": 0.4}]})
+            continue
         items.append({"id": cid, "market": cid, "kind": "combo", "stake": 5.0, "pays": 10.0, "kick": kick, "pl": 5.0 if won else -5.0,
                       "result": "won" if won else "lost", "legs": [{"ticker": t, "p": 0.4}]})
     E._panel_table()
@@ -100,7 +110,7 @@ def cut_moments(row):
     return E._cut_guard_ts(row["c"], row["slp"], pr["loss"]) if pr["loss"] else set()
 
 
-def veto_rows(rows, guard="ok", would=1, dt=20.0, kind="combo", tick_for=None):
+def veto_rows(rows, guard="ok", would=1, dt=20.0, kind=None, tick_for=None):
     """one shadow row per bet, `dt` seconds after the bet's first replay cut moment (the live row is written at the live cut candidate)."""
     E._lcs_table()
     n = 0
@@ -109,7 +119,7 @@ def veto_rows(rows, guard="ok", would=1, dt=20.0, kind="combo", tick_for=None):
         if not cm:
             continue
         E.store_x("insert into loss_cut_state(ts, ticker, kind, side, league, game, guard, p, would_veto, acted) values(?,?,?,?,?,?,?,?,?,?)",
-                  (cm[0] + dt, tick_for or r["c"]["market"], kind, "yes", "nba", r["c"]["market"], guard, 0.1, would, 0))
+                  (cm[0] + dt, tick_for or r["c"]["market"], kind or r["c"]["kind"], "yes", "nba", r["c"]["market"], guard, 0.1, would, 0))
         n += 1
     return n
 
@@ -208,6 +218,73 @@ E.store_x("insert into loss_cut_state(ts, ticker, kind, side, league, game, guar
 E.ride_cache_clear(); rB, pB = load()
 ok("the plain crash world (no cut moments): identical with a veto row and the veto on, 15 bets move for one notch as before",
    [x[1] for x in pB.ds(rB, 1.0, 1.05)] == a1 and [x[1] for x in pB.ds(rB, 1.0, 0.95)] == a2 and sum(1 for x in a1 if x > 0) == 15 and min(a1) >= 0)
+
+# 3b. long dips: ONE row per bet per 6 h (at the first cut candidate) stands for the whole episode, so every following cut moment of the same
+#     run is held too (short dips show the veto's benefit, long dips its cost; holding only the first moments would hide the cost)
+clear(); seed("mixed", 60); rows, ps = load()
+ncm = [len(cut_moments(r)) for r in rows]
+ok("setup: the short dips have 1 cut moment, the long dips several", len(rows) == 60 and min(ncm) == 1 and max(ncm) >= 5 and ncm.count(1) == 30)
+def mixed_sum(rr, pp):
+    return round(sum(pp._res(r, 1.0, False) for r in rr), 2)
+league_on(False); E.ride_cache_clear(); r0, p0 = load()
+S0, up_0, dn_0 = mixed_sum(r0, p0), total(p0.ds(r0, 1.0, 1.05)), total(p0.ds(r0, 1.0, 0.95))
+clear(); seed("mixed", 60); rows, ps = load(); veto_rows(rows); league_on(True); E.ride_cache_clear()
+rn, pn = load()
+S_new, up_n, dn_n = mixed_sum(rn, pn), total(pn.ds(rn, 1.0, 1.05)), total(pn.ds(rn, 1.0, 0.95))
+_gap = E.LCS["gap"]; E.LCS["gap"] = E.LCS["replay_win"]            # only the first moments held (the window-only version)
+E.ride_cache_clear(); ro, po = load()
+S_old = mixed_sum(ro, po)
+E.LCS["gap"] = _gap; E.ride_cache_clear()
+long_bets = [r for r in rn if len(cut_moments(r)) > 1]
+ok("whole-episode hold: every cut moment of a long dip's run is held, not just the first", len(long_bets) == 30 and all(not pn._hold(r["c"], set(cut_moments(r))) for r in long_bets))
+ok("a long dip that is held rides to its LOSS, so the veto's cost shows (the window-only version hid it and read too optimistic)", S0 < S_new < S_old)
+ok("...in numbers: no veto, window-only and whole-episode sums differ, and the whole-episode one is the most pessimistic of the held versions", len({S0, S_old, S_new}) == 3 and S_new < S_old)
+ok("...and the evidence for a sooner-selling notch is higher with the full cost shown than with the window-only hold", up_n > total(po.ds(ro, 1.0, 1.05)))
+# a run that breaks is a new, unrecorded dip: no veto for it
+r1 = long_bets[0]; cm1 = sorted(cut_moments(r1))
+far = {cm1[0], cm1[1], cm1[-1] + 2000}
+ok("a run that breaks (a gap over SL_GAP between cut moments) ends the hold: the later, unrecorded dip is cut as before", pn._hold(r1["c"], far) == {cm1[-1] + 2000})
+
+# 3c. a single the veto really holds
+_sp = E.smart_params
+E.smart_params = lambda tk, single=False, **k: dict(_sp(tk, single=single, **k), loss=0.125, floor=9.0) if single else _sp(tk, single=single, **k)
+clear(); seed("single", 60)
+league_on(False); E.ride_cache_clear(); rs0, ps0 = load()
+ok("setup: the real loader reads the singles with a loss cut and one cut moment each", len(rs0) == 60 and all(r["c"]["kind"] == "single" and r["pr"]["loss"] for r in rs0) and all(len(cut_moments(r)) == 1 for r in rs0))
+up_s0 = total(ps0.ds(rs0, 1.0, 1.05)); S_s0 = round(sum(ps0._res(r, 1.0, False) for r in rs0), 2)
+ok("setup: veto rows for singles", veto_rows(rs0) == 60)
+league_on(True); E.ride_cache_clear(); rs1, ps1 = load()
+up_s1 = total(ps1.ds(rs1, 1.0, 1.05))
+ok("a single's held cut changes its replayed outcome (the single rides to its win instead of the cut)", round(sum(ps1._res(r, 1.0, False) for r in rs1), 2) == round(sum(r["c"]["pl"] for r in rs1), 2) and S_s0 < round(sum(ps1._res(r, 1.0, False) for r in rs1), 2))
+E.store_x("update loss_cut_state set kind='combo'"); E.ride_cache_clear(); rs2, ps2 = load()
+ok("the same rows filed as combos never hold a single (kind must match)", round(sum(ps2._res(r, 1.0, False) for r in rs2), 2) == S_s0)
+E.smart_params = _sp
+
+# 3d. a row inside the window but older than the shadow log's keep days is ignored; a row with no usable time is skipped without blanking the rest
+clear(); seed("dip", 60); rows, ps = load(); veto_rows(rows); league_on(True); E.ride_cache_clear()
+okrows = E.lcs_replay_rows()
+_days = E.LCS["days"]; E.LCS["days"] = 0.001                      # every seeded row is now older than the keep window, yet within 150 s of its cut moment
+E.ride_cache_clear(); r2, p2 = load()
+ok("a row in the window but older than LCS['days'] is ignored (identical to no veto)", len(okrows) == 60 and E.lcs_replay_rows() == {} and sig(p2, r2) == base)
+E.LCS["days"] = _days; E.ride_cache_clear(); r3, p3 = load()
+ok("...and the same rows count again inside the keep window (control)", sig(p3, r3) != base)
+E.store_x("insert into loss_cut_state(ts, ticker, kind, guard, would_veto) values('garbled', 'KXMVE-dip0', 'combo', 'ok', 1)")
+ok("a row with an unusable time is skipped, the other rows still count", len(E.lcs_replay_rows()) == len(okrows))
+
+# 3e. the cached passes (1500 s) never serve a stale veto: the switch, a freeze and a cautious brake act at once on the SAME object
+clear(); seed("dip", 60); rows, ps = load(); veto_rows(rows); league_on(True); E.ride_cache_clear()
+rc, pc = load()
+withv = total(pc.ds(rc, 1.0, 1.05))
+setcfg(2, lcs=False)
+ok("kill switch flipped off mid-look: the same cached passes replay with no veto", total(pc.ds(rc, 1.0, 1.05)) == total(up0))
+setcfg(2, lcs=True)
+ok("...and back on: the veto is back", total(pc.ds(rc, 1.0, 1.05)) == withv)
+league_on(True, frozen={"nba": True})
+ok("a freeze mid-look: no veto at once", total(pc.ds(rc, 1.0, 1.05)) == total(up0))
+league_on(True, cautious=True)
+ok("a cautious brake mid-look: no veto at once", total(pc.ds(rc, 1.0, 1.05)) == total(up0))
+league_on(True)
+ok("cleared: the veto is back", total(pc.ds(rc, 1.0, 1.05)) == withv)
 
 # 4. the real gate on a veto world: 0.05 steps, fences unchanged
 def run_gate(ride, shares, looks=4, rowsfn=veto_rows):
