@@ -3945,16 +3945,31 @@ replay alone (`_sl_replay`), so a step could be justified by a feature that is o
   (the old numbers exactly), the guards themselves, Pause, caps, rule 8. No new automatic money movement: it only changes
   which step the existing self-tuning may take. The registry text for the five knobs now names the new judge.
 
-##### Tighten-only first run (Pete's call)
+##### Loss guards unlock on evidence (#193; replaced the tighten-only first run)
 
-Until Pete okays it, the five loss guards can only get **stricter** live. A loosening step the judge would take (`sl_prog`
-or `sl_drop` below the live value) that clears the whole bar is not applied: it is logged in `knob_shadow` with status
-`would have loosened` (and shown in the league's last-run list), and the league takes no live loosening step. Stricter
-steps behave as before. Loosening turns on only when `lg265_loosen_ok` is exactly `true` in `combo_knobs.json`, which Pete
-(or the release owner on his word) sets after reading the log. Fail closed: a missing, damaged, unreadable or non-`true`
-marker keeps it tighten-only. No automatic path sets the marker. Tests: `t_lossguard265.py` (no marker, `false` and a
-non-`true` value; the log row; a stricter step still goes live; marker `true` allows it; the bootstrap range at or below
-0 blocks a loosening even with the marker on and every other check met, above 0 lets it through).
+Pete: full auto should adjust almost everything when the evidence backs it. The five loss guards no longer wait for a hand-set
+marker to LOOSEN. A loosening step goes live (one small step, paced by new settled results since the group's last live step,
+never the calendar) when ALL hold: the existing judge clears the whole shared bar (older 70% pick, newest 30% agree, net of
+fees, bootstrap low end above 0, min sample); the brake is not cautious; the setting is not frozen, paused or held after an
+Undo; the saved-numbers file and the control file read cleanly; Pete has not forced it off; the step is one registry step inside
+the bounds. Otherwise it is logged `would have loosened` with the reason in words. Tightening is never gated.
+- `lg_unlock(...)` is the decision; `lg_bounds_ok` the outer floors; `lg_marker()` reads `lg265_loosen_ok` from the file itself.
+  The marker is now only a force-OFF: `false`, a damaged file, or any non-boolean value = never loosen (fail closed); missing or
+  `true` = the evidence decides (`true` adds no power). `_knob_put_blocked` rechecks it at save time.
+- Hard outer floors, never crossed: `sl_prog` never under 35% (`SL_PROG_FLOOR`), `sl_drop` not under 10 pts, `sl_checks` not
+  under 3, `sl_span` inside 180-600 s, `sl_gap` not under 120 s. `sl_feed_age` and the fresh-score, in-play, two-sided-book and
+  halftime-break floors are not loss guards here and are never loosened.
+- `sl_prog` going BELOW its 50% start also needs the early-cut shadow verdict QUALIFIES (`ecg_gate`, the engine's port of
+  `tools/early_cut_report.py`'s replay and gate, with a parity test). COLLECTING, FAILS, UNREADABLE or no verdict keeps it at 50% or later.
+  The "would have loosened" replay alone is never enough under 50%. The verdict is kept in memory (`ECG_CACHE`, refreshed by
+  `ecs_tick` and at each weekly run, 6 hour ttl) so the sell path never reads the database.
+- `MORE_PROG_MIN` (singles) is the outer floor `SL_PROG_FLOOR`; `more_prog_floor()` gives 35% only while the early-cut verdict
+  QUALIFIES (fresh) and 50% otherwise, and `more_eval` takes `max(learned sl_prog, more_prog_floor())`, so the singles check
+  follows the learned value instead of a fixed 0.50.
+- Log wording: "the loss cut can now act earlier: 45% of the game instead of 50%" (and the matching lines for the other four).
+  Undo, Freeze, Back-to-start and Drift treat these steps like any other knob step. `ap_status_view` has a `lossguards` block
+  (state, plain text, early-cut line, leagues where a guard has loosened) shown in the Full auto tab and `ap_status_lines`.
+- Tests: `t_lossguard_unlock193.py`; `t_lossguard265.py` section 6b now covers the marker as a force-off.
 
 ##### Known gap, not fixed here
 
@@ -5045,7 +5060,7 @@ Tests: `t_money_h.py` (fails on the old code).
   "Expected profit at $S, after fees and on your own record: $a -> $b". "Good flip" now also needs expected dollars not to
   fall (more than a cent); a likelier flip whose dollars fall is a Trade-off, or Worse bet when it is not also clearly
   likelier. Without prices the note is as before.
-- **#265 shipped in release 144** (see "The loss guards are judged on the decisions that really run" under Selling). Loosening the five loss guards stays tighten-only until Pete sets `lg265_loosen_ok`.
+- **#265 shipped in release 144** (see "The loss guards are judged on the decisions that really run" under Selling). Loosening the five loss guards was tighten-only until Pete set `lg265_loosen_ok`; #193 replaced that with an automatic evidence unlock (the marker is now a force-off).
 - **Not done / checked:** none of the three was already built. No screenshots: the only visible change is the order of the
   Best bets rows and one added sentence in the flip note (no layout or style change).
 - **Tests:** `t_ranke.py` (record flips the ranking and the simulated chance, an edge that exists only on the raw chance is

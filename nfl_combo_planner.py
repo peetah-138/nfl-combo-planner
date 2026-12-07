@@ -5969,6 +5969,7 @@ def turning_against(h):
 # chance before the game (and is now under 50%), and that has held on 3+ checks in a row over at least 3 minutes.
 # How late and how big a fall are learned league by league (smart_tune); they start conservative and only a
 # league's own record can loosen them below the start.
+SL_PROG_FLOOR = 0.35                           # (#193) the hard outer floor of "not before this much of the game": the registry's sl_prog `min`, never crossed
 SL_DEFAULT = {"prog": 0.50, "drop": 0.20}      # at least half the game played; at least 20 points under its pregame chance
 SL_BOUNDS = {"prog": (0.35, 0.90), "drop": (0.10, 0.45)}
 SL_STEP = 0.05
@@ -8395,7 +8396,7 @@ MORE_FLOOR = 1.35          # A: profit floor, x cost
 MORE_UNDER = 0.60          # A: only singles bought under this price per contract
 MORE_LOSS = 0.15           # B: the cut-off stand-in (the self-tuning registry's first value for the loss cut)
 MORE_AGE = 120             # seconds: the quote must come from a Kalshi fetch no older than this
-MORE_PROG_MIN = 0.50       # B: never earlier in the game than this share played, whatever the tuner learned
+MORE_PROG_MIN = SL_PROG_FLOOR   # B: the OUTER floor (#193): never earlier than the registered 35% bound; below the 50% start only with early-cut evidence (more_prog_floor)
 MORE_CHECKS_MIN = 3        # B: never fewer confirming checks than this, whatever the tuner learned
 MORE_CAP_MAX = 200.0        # the Settings slider's top: a saved number above it (the watcher accepts any float) reads as this
 MORE_CAP_DEFAULT = 50.0    # the STARTING dollars a day through A and B together (gross sale value); unreadable = this
@@ -8522,7 +8523,7 @@ def more_eval(x, m, now=None):
     else:
         leg = _score_leg(t, x.get("kind") or "win", x.get("side") or "yes", x.get("sport") or "")
         sp = stoploss_params([t])
-        sp = dict(sp, prog=max(sp["prog"], MORE_PROG_MIN))
+        sp = dict(sp, prog=max(sp["prog"], more_prog_floor(now)))   # (#193) follows the learned sl_prog; the outer floor only with early-cut evidence
         ok, gw = stop_loss_leg(leg["ticker"], leg["side"], single_pre(x), q, sp, now)
         if ok and not q <= MORE_LOSS:
             ok, gw = False, "not under the cut-off"
@@ -30329,6 +30330,49 @@ def _aps_losscut(now):
         return {"state": "unknown", "need": need, "text": "I can't read the loss-cut hold-back just now, so I am not guessing.", "leagues": []}
 
 
+def _aps_lossguards(now, cautious):
+    """(#193) The five loss guards' self-loosening in plain words: whether it may loosen right now (and what holds it), the early-cut
+    evidence behind going under 50% of the game, and every league where a guard has already loosened. Read-only; unknown on any error."""
+    try:
+        mk, mwhy = lg_marker()
+        ctl = ap_knob_ctl(now)
+        v = ECG_CACHE.get("v") if isinstance(ECG_CACHE.get("v"), dict) else None
+        if v is None:
+            early = "Early-cut check: not looked at yet, so the 'not before' number stays at 50% or later."
+        elif v.get("verdict") == "QUALIFIES":
+            early = f"Early-cut check: the record backs acting before half the game ({v.get('n')} would-cut results), so the 'not before' number may go below 50%."
+        elif v.get("verdict") == "FAILS":
+            early = f"Early-cut check: {v.get('n')} would-cut results, and they do not back acting early, so the 'not before' number stays at 50% or later."
+        elif v.get("verdict") == "UNREADABLE":
+            early = "Early-cut check: its record can't be read, so the 'not before' number stays at 50% or later."
+        else:
+            early = f"Early-cut check: collecting, {int(v.get('n') or 0)} of {ECG['min_n']} would-cut results, so the 'not before' number stays at 50% or later."
+        if mk == "bad":
+            state, text = "unknown", "I can't read the saved numbers file, so the loss guards can only get stricter, not looser."
+        elif mk == "off":
+            state, text = "held", "You turned loosening off, so the loss guards can only get stricter."
+        elif ctl.get("paused") or "knobs" in ctl.get("frozen", ()):
+            state, text = "frozen", "Autopilot's smart sell numbers are paused (or switched off), so the loss guards do not move."
+        elif cautious:
+            state, text = "held", "The brake is being careful, so the loss guards can only get stricter. They may still tighten."
+        else:
+            state, text = "steady", (f"The loss guards may loosen one small step a week when real results back it. Never before {SL_PROG_FLOOR * 100:g}% "
+                                     "of the game, and never past their registered limits.")
+        rows = []
+        kst = knob_state()
+        for g, e in sorted((kst.get("groups") or {}).items()):
+            lv = e.get("lv") if isinstance(e, dict) and isinstance(e.get("lv"), dict) else {}
+            for name in KNOB_LOSS_GUARDS:
+                cur = lv.get(name)
+                if name in lv and _knob_valid(name, cur) and not isinstance(cur, bool) and knob_loosens(name, KNOB_BY[name]["start"], cur):
+                    frozen = f"knob:{name}" in ctl.get("frozen", ())
+                    rows.append({"league": league_label(g), "name": KNOB_BY[name]["label"], "state": "frozen" if frozen else "moving",
+                                 "text": f"{league_label(g)}: " + lg_loosen_say(name, KNOB_BY[name]["start"], cur) + (" (paused by you)" if frozen else "")})
+        return {"state": state, "text": text, "early": early, "leagues": rows}
+    except Exception:
+        return {"state": "unknown", "text": "I can't read the loss guards just now, so I am not guessing.", "early": "", "leagues": []}
+
+
 def ap_status_view(st, now=None, prog=None):
     """{headline, brake, rows: [{key, name, state, text, more, at, dir}], counts, ride, losscut, err}: what full auto is doing, setting
     by setting, in plain words. Read-only; never raises; anything unreadable is 'unknown'."""
@@ -30356,12 +30400,13 @@ def ap_status_view(st, now=None, prog=None):
         brake = (prog.get("brake") or "The brake is paused.") if prog.get("brake") else (
             "The brake is being careful: nothing loosens, and it may still tighten." if cautious else "The brake is calm: nothing is held back by it.")
         return {"headline": head, "brake": brake, "cautious": cautious, "on": bool(on), "rows": rows, "counts": counts,
-                "ride": _aps_ride(st, now), "losscut": _aps_losscut(now), "err": None}
+                "ride": _aps_ride(st, now), "losscut": _aps_losscut(now), "lossguards": _aps_lossguards(now, cautious), "err": None}
     except Exception as err:
         console_note("autopilot status: " + repr(err))
         return {"headline": "I can't work out what full auto is doing just now, so I am not guessing.", "brake": "", "cautious": True, "on": False,
                 "rows": [], "counts": {}, "ride": {"state": "unknown", "text": "", "leagues": []},
-                "losscut": {"state": "unknown", "need": LCS["min_n"], "text": "", "leagues": []}, "err": "unknown"}
+                "losscut": {"state": "unknown", "need": LCS["min_n"], "text": "", "leagues": []},
+                "lossguards": {"state": "unknown", "text": "", "early": "", "leagues": []}, "err": "unknown"}
 
 
 def ap_status_lines(status):
@@ -30371,6 +30416,9 @@ def ap_status_lines(status):
         out += [f"[{APS_LABELS.get(r['state'], 'Unknown')}] {r['name']}: {r['text']}" for r in status["rows"]]
         out += ["[Let it ride] " + status["ride"]["text"], "[Loss cut hold-back] " + status["losscut"]["text"]]
         out += ["[Loss cut hold-back] " + x["text"] for x in status["losscut"]["leagues"]]
+        lg = status.get("lossguards") or {}
+        out += ["[Loss guards] " + str(lg.get("text") or ""), "[Loss guards] " + str(lg.get("early") or "")]
+        out += ["[Loss guards] " + x["text"] for x in lg.get("leagues") or []]
         return out
     except Exception:
         return ["Unknown: the status could not be read."]
@@ -34459,14 +34507,104 @@ def _knob_res_feed(r, vals):
     return (r["bid"] - single_fee(r["bid"])) - (r["later"] - single_fee(r["later"]))
 
 
-def _lg265_loosen_ok(st):
-    """#265 tighten-only first run: the five loss guards may LOOSEN live only once Pete has okayed it (the marker
-    `lg265_loosen_ok` is True in combo_knobs.json). Until then a loosening step is logged "would have loosened", never
-    applied. Fail closed: a marker that is missing, unreadable or anything but True keeps it tighten-only."""
+# ---- (#193) the loss guards loosen on evidence, automatically. Before this, `lg265_loosen_ok` had to be set to true by hand. Now a
+# loosening step of one of the five loss guards (KNOB_LOSS_GUARDS) goes live when ALL hold: the existing judge cleared the whole shared
+# bar on NEW settled results (oldest 70% pick, newest 30% agree, net of fees, bootstrap low end above 0, the min sample, paced by results
+# since the group's last live step, never by the calendar); the brake is not cautious; the setting is not frozen, paused or held after an
+# Undo; the combo_knobs.json file reads cleanly and Pete has not set `lg265_loosen_ok` to false (the force-off); the step is one small step
+# and ends inside the registered bounds (sl_prog never under SL_PROG_FLOOR); and, for `sl_prog` going BELOW its 50% start, the early-cut
+# evidence (ecg_gate) says QUALIFIES. Everything else is "would have loosened" in the move log, as before. Tightening is never gated here.
+LGU_FORCE_OFF_MARKER = "lg265_loosen_ok"
+
+
+def lg_marker():
+    """('auto' | 'on' | 'off' | 'bad', why): Pete's marker in combo_knobs.json, read from the file itself (knob_state() turns a damaged file
+    into an empty one, which must not look like "no marker"). Missing file or key = 'auto' (the evidence unlock decides); true = 'on' (same
+    as auto, it adds no power); false = 'off' (the force-off: never loosen); a damaged file, a non-object, or any other value = 'bad'
+    (fail closed: never loosen)."""
     try:
-        return isinstance(st, dict) and st.get("lg265_loosen_ok") is True
+        if not os.path.exists(KNOBS_FILE):
+            return "auto", ""
+        with open(KNOBS_FILE) as f:
+            raw = json.load(f)
+        if not isinstance(raw, dict):
+            return "bad", "its saved numbers file isn't readable"
+        if LGU_FORCE_OFF_MARKER not in raw:
+            return "auto", ""
+        v = raw[LGU_FORCE_OFF_MARKER]
+        if v is True:
+            return "on", ""
+        if v is False:
+            return "off", "you turned loosening off"
+        return "bad", "the loosening on/off marker isn't a clear yes or no"
+    except Exception:
+        return "bad", "its saved numbers file isn't readable"
+
+
+def lg_bounds_ok(name, frm, to):
+    """The hard outer floors of a loss-guard loosening step: one registry step at most, never outside the registered min / max,
+    and `sl_prog` never under SL_PROG_FLOOR. Pure; False on anything odd."""
+    try:
+        k = KNOB_BY[name]
+        if name not in KNOB_LOSS_GUARDS or not knob_loosens(name, frm, to):
+            return False
+        if isinstance(to, bool) or not isinstance(to, (int, float)) or not math.isfinite(to):
+            return False
+        lo = max(k["min"], SL_PROG_FLOOR) if name == "sl_prog" else k["min"]
+        if not (lo - 1e-9 <= to <= k["max"] + 1e-9):
+            return False
+        return _knob_dist(name, frm, to) <= 1 + 1e-6
     except Exception:
         return False
+
+
+def lg_unlock(name, frm, to, ev, cautious, ctl, g, ecg=None):
+    """(ok, why): may this loss-guard LOOSENING step go live? `ev` is knob_evidence's answer (with the bootstrap check added), `ecg` the
+    early-cut verdict dict (only read for sl_prog under its 50% start). `why` says in words what held it back. Never raises; fails closed."""
+    try:
+        if name not in KNOB_LOSS_GUARDS or not knob_loosens(name, frm, to):
+            return False, "not a loosening of a loss guard"
+        mk, mwhy = lg_marker()
+        if mk in ("off", "bad"):
+            return False, mwhy
+        if cautious:
+            return False, "the brake is being careful"
+        if not isinstance(ctl, dict) or ap_knob_stopped(ctl, name):
+            return False, "you paused or froze it (or its controls can't be read)"
+        if not lg_bounds_ok(name, frm, to):
+            return False, "it would go outside its safe limits"
+        chk = ev.get("checks") if isinstance(ev, dict) else None
+        if not isinstance(chk, dict) or not ev.get("ok") or chk.get("bootstrap") is not True or not all(v is True for v in chk.values()):
+            return False, "its evidence doesn't clear the whole bar yet"
+        if name == "sl_prog" and to < SL_DEFAULT["prog"] - 1e-9:
+            v = (ecg or {}).get("verdict") if isinstance(ecg, dict) else None
+            if v != "QUALIFIES":
+                have = (ecg or {}).get("n") if isinstance(ecg, dict) else None
+                return False, ("the early-cut evidence is " + ("unreadable" if v == "UNREADABLE" else "still being collected" if v in (None, "COLLECTING")
+                               else "against it") + (f" ({have} of {ECG['min_n']} would-cut results)" if isinstance(have, int) and v in (None, "COLLECTING") else ""))
+        return True, ""
+    except Exception:
+        return False, "it couldn't be checked"
+
+
+def lg_loosen_say(name, frm, to, ecg=None):
+    """The plain-English line for a loosened loss guard (the autopilot log's wording)."""
+    k = KNOB_BY[name]
+    u = k["unit"]
+    a, b = knob_say(u, to), knob_say(u, frm)
+    if name == "sl_prog":
+        out = f"the loss cut can now act earlier: {a} of the game instead of {b}"
+    elif name == "sl_drop":
+        out = f"the loss cut can now act on a smaller fall: {a} instead of {b}"
+    elif name == "sl_checks":
+        out = f"the loss cut can now act after fewer checks in a row: {a} instead of {b}"
+    elif name == "sl_span":
+        out = f"the loss cut can now act after a shorter wait: {a} instead of {b}"
+    else:
+        out = f"the loss cut can now accept checks further apart: {a} instead of {b}"
+    if name == "sl_prog" and to < SL_DEFAULT["prog"] - 1e-9 and isinstance(ecg, dict) and ecg.get("verdict") == "QUALIFIES":
+        out += f" (the early-cut check agrees: {ecg.get('n')} would-cut results)"
+    return out
 
 
 def _guard_bootstrap(ds, last_at, seed):
@@ -34804,6 +34942,8 @@ def ap_knob_hist_extra(row, e):
     """What the live step's history entry records beyond the stepper's own: the evidence in dollars after fees, and
     whether the group already had its own value (so Undo can put things back exactly)."""
     out = {"prev_own": row["knob"] in (e.get("lv") if isinstance(e.get("lv"), dict) else {})}
+    if row.get("unlock") == "evidence":
+        out["unlock"] = "evidence"                    # (#193) a loss guard that loosened itself on the shared evidence bar
     for k in ("gain", "share", "n", "band"):
         if isinstance(row.get(k), (int, float)) and not isinstance(row.get(k), bool) and math.isfinite(row[k]):
             out[k] = row[k]
@@ -34953,6 +35093,9 @@ def _knob_put_blocked(g, e, ctl, cautious, now):
             n_ = r.get("knob")
             if ap_knob_stopped(ctl, n_) or ap_knob_held(ctl, g, n_, now) or (cautious and knob_loosens(n_, r.get("from"), r.get("to"))):
                 return True
+            if n_ in KNOB_LOSS_GUARDS and knob_loosens(n_, r.get("from"), r.get("to")) and (
+                    lg_marker()[0] in ("off", "bad") or not lg_bounds_ok(n_, r.get("from"), r.get("to"))):
+                return True                           # (#193) Pete's force-off (or a damaged file) set mid-run: a loosening never lands
     return False
 
 
@@ -35062,6 +35205,7 @@ def knob_tune(now=None, force=False, budget=KNOB_BUDGET):
         ver = json.dumps({"ev": KNOB_EVIDENCE, "hold_min": KNOB_HOLD_MIN, "days": KNOB_DAYS, "mode": KNOB_MODE,
                           "live": live, "split": "older 70% / newest 30%, after the last step"})
         cycle = float(prev.get("cycle") or 0) if prev.get("done") is False and prev.get("cycle") else now
+        ecg_run = {}                                  # (#193) the early-cut verdict, worked out once per run and only if a step needs it
         groups, said, logrows, done, cache = {}, [], [], True, {}   # the cache is shared: groups hold the same bets
         sigs, skipped = {}, []                        # each group as the run first read it; groups an Undo touched meanwhile
         for g in order:
@@ -35164,8 +35308,12 @@ def knob_tune(now=None, force=False, budget=KNOB_BUDGET):
                         ev["ok"] = all(ev["checks"].values())
                     if ev["band"] == 0 and ev["hold_n"] == 0:
                         continue                      # changes nothing: nothing to log
-                    held_back = (is_live and n_ in KNOB_LOSS_GUARDS and loose_ and ev["ok"]
-                                 and not _lg265_loosen_ok(st))   # #265: tighten-only until Pete okays loosening
+                    held_back, lg_why, lg_ecg = False, "", None
+                    if is_live and n_ in KNOB_LOSS_GUARDS and loose_ and ev["ok"]:   # #193: loosening a loss guard unlocks itself on evidence
+                        if n_ == "sl_prog" and to < SL_DEFAULT["prog"] - 1e-9:       # ...below its 50% start only with the early-cut evidence
+                            lg_ecg = ecg_run.get("v") or ecg_run.setdefault("v", ecg_gate(now))
+                        lg_ok, lg_why = lg_unlock(n_, cur[n_], to, ev, cautious, ctl, g, lg_ecg)
+                        held_back = not lg_ok
                     status = "would have loosened" if held_back else "qualifies" if ev["ok"] else ("vetoed" if all(
                         x for w, x in ev["checks"].items() if w != "holdout") else "below")
                     row = {"knob": n_, "from": cur[n_], "to": to, "status": status, "n": len(rs), "staked": round(staked, 2),
@@ -35173,6 +35321,13 @@ def knob_tune(now=None, force=False, budget=KNOB_BUDGET):
                            "live": is_live,
                            "say": knob_step_say(n_, cur[n_], to, ev, len(rs)) +
                            ("" if ev["ok"] or status == "vetoed" else f" Not yet: {_knob_why_not(ev)}.")}
+                    if is_live and n_ in KNOB_LOSS_GUARDS and loose_ and ev["ok"]:
+                        if held_back:
+                            row["say"] += f" Held for now: {lg_why}."
+                        else:       # the plain wording leads (after the setting's name, which the log strips); the numbers follow
+                            row["say"] = f"{KNOB_BY[n_]['label']}: " + lg_loosen_say(n_, cur[n_], to, lg_ecg) + ". " + \
+                                row["say"].split(". ", 1)[-1]
+                            row["unlock"] = "evidence"
                     last.append(row)
                     if ev["ok"] and not held_back:
                         rank = (-ev["gain"], _knob_dist(n_, cur[n_], to))
@@ -36133,9 +36288,113 @@ def ecs_tick(now=None):
                 o = -1 if got == "void" else int(got == (r["side"] or "yes"))
             store_x("update early_cut_shadow set leg_out=? where id=? and leg_out is null", (o, r["id"]))
             done += 1
+        if now - float(ECG_CACHE.get("at") or 0) > 1800:
+            ecg_gate(now)                            # (#193) keep the in-memory early-cut verdict fresh for the sell path
         return len(rows) + done
     except Exception:
         return 0
+
+
+# ---- (#193) the early-cut evidence gate IN the engine: the same replay and the same gate shape tools/early_cut_report.py prints (a
+# parity test holds them together), so the self-tuner can ask "does cutting before the progress clock beat holding?" before it lets
+# `sl_prog` go below its 50% start. Read-only over `early_cut_shadow`; nothing here trades. The verdict is COLLECTING (too little data),
+# QUALIFIES or FAILS; an unreadable table is UNREADABLE. Anything but QUALIFIES keeps `sl_prog` at or above 50% (fails closed).
+ECG = {"edge": 0.02, "min_n": 20, "train_min": 10, "hold_min": 3, "t_bar": 2.0, "holdout": 0.30, "boot_n": 1000, "boot_pct": 0.05,
+       "ttl": 6 * 3600}
+ECG_CACHE = {"at": 0.0, "v": None}
+
+
+def _ecg_replay(rows):
+    """Pure. [(ts, gain, league)] for the would-cut rows, one per game and pick: gain = cut value (bid less the fee) - hold value (1 won,
+    0 lost). Needs a settled pick, a model chance and a TWO-SIDED book within LIVE_SPREAD; anything else is skipped, never guessed."""
+    seen, cands = set(), []
+    num = lambda x: isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x)
+    for r in rows:
+        if r.get("leg_out") not in (0, 1):
+            continue
+        mq, bid, ask = r.get("mq"), r.get("bid"), r.get("ask")
+        if not (num(mq) and num(bid) and num(ask)):
+            continue
+        if ask - bid > LIVE_SPREAD + 1e-9 or ask < bid or not (0 < bid < 1):
+            continue
+        cut = bid - FEE_RATE * bid * (1 - bid)
+        if not mq <= cut - ECG["edge"] + 1e-12:
+            continue
+        k = (r.get("game") or r.get("ticker"), r.get("side") or "yes")
+        if k in seen:
+            continue
+        seen.add(k)
+        cands.append((r.get("ts") or 0.0, cut - r["leg_out"], r.get("league") or "?"))
+    return cands
+
+
+def _ecg_boot_low(xs, seed):
+    xs = [x for x in xs if math.isfinite(x)]
+    if len(xs) < 2:
+        return -math.inf
+    rng = random.Random(zlib.crc32(seed.encode()))
+    k = len(xs)
+    means = sorted(sum(rng.choices(xs, k=k)) / k for _ in range(ECG["boot_n"]))
+    return means[int(ECG["boot_pct"] * (ECG["boot_n"] - 1))]
+
+
+def ecg_gate_rows(rows):
+    """Pure. The shared evidence gate on early_cut_shadow rows: {"verdict": COLLECTING | QUALIFIES | FAILS, "n", "train_n", "hold_n", ...}."""
+    cands = _ecg_replay(rows)
+    xs = sorted(cands, key=lambda x: x[0])
+    n = len(xs)
+    cut = min(int(n * (1 - ECG["holdout"])), max(n - 1, 0)) if n else 0
+    train, hold = [g for _, g, _ in xs[:cut]], [g for _, g, _ in xs[cut:]]
+    out = {"n": n, "train_n": len(train), "hold_n": len(hold), "need": ECG["min_n"],
+           "train_mean": (sum(train) / len(train)) if train else None, "hold_mean": (sum(hold) / len(hold)) if hold else None,
+           "t": None, "boot_low": None}
+    if len(train) >= 2:
+        sd = statistics.stdev(train)
+        m = sum(train) / len(train)
+        out["t"] = (m / (sd / math.sqrt(len(train)))) if sd > 0 else (math.inf if m > 0 else -math.inf if m < 0 else 0.0)
+    if n >= 2:
+        out["boot_low"] = _ecg_boot_low([g for _, g, _ in xs], "early-cut-all")
+    if n < ECG["min_n"] or len(hold) < ECG["hold_min"] or len(train) < ECG["train_min"]:
+        out["verdict"] = "COLLECTING"
+        return out
+    checks = (out["train_mean"] > 0, out["t"] is not None and out["t"] >= ECG["t_bar"], out["hold_mean"] > 0,
+              out["boot_low"] is not None and out["boot_low"] > 0)
+    out["verdict"] = "QUALIFIES" if all(checks) else "FAILS"
+    return out
+
+
+def ecg_gate(now=None):
+    """The early-cut verdict from the saved shadow rows, and remembered in memory for the sell path (which never reads the database).
+    A table that is missing is COLLECTING (nothing recorded yet); a read that errors is UNREADABLE. Never raises."""
+    now = now or time.time()
+    try:
+        if not STORE.get("db"):
+            raise OSError("no history database")
+        have = store_rows("select 1 from sqlite_master where type='table' and name='early_cut_shadow'")
+        rows = store_rows("select ts, ticker, side, league, game, mq, bid, ask, leg_out from early_cut_shadow order by ts") if have else []
+        out = ecg_gate_rows(rows)
+    except Exception as err:
+        out = {"verdict": "UNREADABLE", "n": 0, "need": ECG["min_n"], "err": type(err).__name__}
+    ECG_CACHE.update(at=now, v=out)
+    return out
+
+
+def ecg_cached(now=None):
+    """The last verdict if it is fresh (ECG['ttl']), else None. Memory only: the sell path reads this."""
+    now = now or time.time()
+    v = ECG_CACHE.get("v")
+    return v if isinstance(v, dict) and 0 <= now - float(ECG_CACHE.get("at") or 0) <= ECG["ttl"] else None
+
+
+def more_prog_floor(now=None):
+    """(#193) How early in the game smart-sell-more's loss check (B) may act at all: the learned `sl_prog` is used as it is, but never
+    below this floor. The floor is the registered 35% outer bound ONLY while the early-cut evidence says QUALIFIES (fresh, in memory);
+    with COLLECTING, FAILS, UNREADABLE, stale or no verdict it is the 50% start (fails closed). Never raises."""
+    try:
+        v = ecg_cached(now)
+        return SL_PROG_FLOOR if v and v.get("verdict") == "QUALIFIES" else SL_DEFAULT["prog"]
+    except Exception:
+        return SL_DEFAULT["prog"]
 
 
 def _lcs_sale_per(r):
