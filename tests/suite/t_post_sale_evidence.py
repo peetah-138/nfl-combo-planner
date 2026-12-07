@@ -136,6 +136,18 @@ ok("(A) the recorder never sleeps, fetches or touches odds.lock", not re.search(
 ok("(A) record_view calls it (the watcher's loop, with or without a screen open)", "pse_pass(view, now)" in inspect.getsource(E.record_view))
 
 
+# slot leak: a combo that leaves the view before it is done frees its slot; the open-leg sampling rules
+fresh(); lrow(CB)
+E.pse_pass(cview(), now)
+ok("(A) a recorded combo holds a slot", CB in E.PSE_STATE["n"])
+E.pse_pass({"combos": [], "singles": []}, now + 10)
+E.pse_pass(cview(t="OTHER"), now + 20)
+ok("(A) a combo that left the view frees its slot", CB not in E.PSE_STATE["n"])
+q_, l_, _ = E.pse_sample({"legs": [{"ticker": T, "chance": 0.15, "live": None, "res": None}, {"ticker": T2, "chance": 0.9, "live": 0.9, "res": None}]}, now)
+ok("(A) an open leg with only a stored pre-game chance (no live price): combo chance None", q_ is None)
+q_, l_, _ = E.pse_sample({"legs": [{"ticker": "KXNBAGAME-26NOV19LALBOS-LAL", "live": 0.5, "res": None}, {"ticker": "KXNBASPREAD-26NOV19LALBOS-LAL5", "live": 0.5, "res": None}]}, now)
+ok("(A) two open legs from the same game (not independent): combo chance None", q_ is None)
+
 # ================================================================ (A) the combo's late-held value
 def post(rows, out=1, disc=None, lost_at=None, weak=T):
     """a cut combo row, then post-sale rows [(dt, q, weak chance, weak frac, other chance, other frac)]"""
@@ -175,6 +187,8 @@ ok("(A) P1 variant: no readable clock at all and the final row all settled: NOT 
    postl([(120, 0.1, [L(T, 0.15, 0.5), L(T2, 0.9, 0.9)]), (5000, 1.0, [L(T, 1.0, None, "yes"), L(T2, 1.0, None, "yes")])], out=1) is None)
 ok("(A) decided before the late stretch with nothing settled and every clock readable: still counted (the singles rule)",
    postl([(120, 0.99, [L(T, 0.99, 0.5), L(T2, 0.995, 0.5)]), (5000, 1.0, [L(T, 1.0, None, "yes"), L(T2, 1.0, None, "yes")])], out=1) == 1)
+ok("(A) every game late but one leg's chance unknown, record stops: NOT counted (a missing chance is never 'above the line')",
+   postl([(120, 0.7, [L(T, 0.7, 0.05), L(T2, None, 0.05)])], out=1) is None)
 ok("(A) one leg settled yes, the other trailing late with the clock gone: NOT counted",
    postl([(120, 0.1, [L(T, 0.15, 0.5), L(T2, 0.9, 0.5)]), (900, 0.15, [L(T, 0.15, None), L(T2, 1.0, None, "yes")])], out=1) is None)
 ok("(A) the OTHER leg in trouble and late also counts (any trouble leg, as live)",

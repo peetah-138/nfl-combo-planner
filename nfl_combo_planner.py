@@ -36417,6 +36417,9 @@ def _lcs_held_late_combo(r, out, disc=None):
             legs = json.loads(x["legs"])
             open_ = [l for l in legs if not l.get("res")]
             trouble = [l for l in open_ if l.get("q") is not None and float(l["q"]) < SL_UNDER]
+            if any(l.get("q") is None or not math.isfinite(float(l["q"])) for l in open_):
+                gap = True                                         # an unsettled leg with no chance at this moment: never read as "above the line"
+                continue
             if any(l.get("frac") is None for l in trouble):
                 gap = True                                         # a trouble leg with no readable clock at this moment: skipped, never guessed
                 continue
