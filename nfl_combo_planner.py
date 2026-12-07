@@ -28281,18 +28281,34 @@ _STAKE_CAP_CACHE = {}   # (#197) key -> (when, result): ap_stake_mult is asked s
 STAKE_CAP_TTL = 60.0
 
 
+_STAKE_CAP_LOCK = threading.Lock()   # (#171 release fix) guards the generation, the memory and the store of a measured answer (held only for dict work, never while measuring)
+
+
 def _stake_cap_clear():
     """(#199) Empty the remembered bet-size answers and bump the generation, so a measure already under way (it began before this clear,
     maybe before the settlement that caused it was saved) can see it is stale and not store its answer. Never raises."""
-    _STAKE_CAP_GEN[0] += 1
-    _STAKE_CAP_CACHE.clear()
+    with _STAKE_CAP_LOCK:
+        _STAKE_CAP_GEN[0] += 1
+        _STAKE_CAP_CACHE.clear()
+
+
+def _panel_sig():
+    """(Release 171 fix) A cheap fingerprint of full auto's saved panel rows (how many, their latest write time, their total size). Every buy, change
+    and settlement rewrites a row, so it changes whenever a bet settles, in ANY engine copy: the memory of the bet-size answer is per copy, and a
+    settlement saved by another copy cannot clear this copy's memory, but it does change this key. A database that can't be read raises (the caller
+    then measures and stores nothing). No database: a fixed value."""
+    if not STORE.get("db"):
+        return (0, 0, 0)
+    _panel_table()
+    r = store_rows_strict("select count(*) n, coalesce(max(ts),0) t, coalesce(sum(length(body)),0) b from panel where mode='real' or mode like 'real#%'")[0]
+    return (r["n"], r["t"], r["b"])
 
 
 def _stake_kelly_cap_cached(st, got, now_arg):
     """(#197) _stake_kelly_cap, remembered for STAKE_CAP_TTL seconds when asked at the live clock (now_arg None), so the panel table is not
-    scanned several times a minute under the locks. The key holds the saved numbers, the multiple, the saved bankroll and how many bet
-    sizes are recorded, and the whole memory is emptied on every panel write (panel_tx: every bet's buy, change and settlement goes through
-    it), so a settled bet is never answered with the old, higher multiple. What is left is only the minute passing on its own (the
+    scanned several times a minute under the locks. The key holds the saved numbers, the multiple, the saved bankroll, how many bet
+    sizes are recorded and a fingerprint of the saved panel rows (`_panel_sig`, which changes when a bet settles in ANY engine copy), and the
+    memory is emptied on every panel write made by this copy (panel_tx), so a settled bet is never answered with the old, higher multiple. What is left is only the minute passing on its own (the
     "recent" window moves with the clock). Only a live call is remembered; one given a time always measures. Never raises."""
     if now_arg is not None:
         return _stake_kelly_cap(st, got, now_arg)
@@ -28301,19 +28317,22 @@ def _stake_kelly_cap_cached(st, got, now_arg):
         L = st.get("lessons") if isinstance(st.get("lessons"), dict) else {}
         kn = L.get("kelly") if isinstance(L.get("kelly"), dict) else {}
         sizes = st.get("sizes")
-        key = (repr(kn.get("f")), repr(kn.get("base")), repr(kn.get("at")), round(float(got), 9), _fa_raw_bank(), len(sizes) if isinstance(sizes, dict) else -1)
-        hit = _STAKE_CAP_CACHE.get(key)
+        key = (repr(kn.get("f")), repr(kn.get("base")), repr(kn.get("at")), round(float(got), 9), _fa_raw_bank(), len(sizes) if isinstance(sizes, dict) else -1, _panel_sig())
+        with _STAKE_CAP_LOCK:
+            hit = _STAKE_CAP_CACHE.get(key)
+            gen = _STAKE_CAP_GEN[0]
         if hit and 0 <= t - hit[0] < STAKE_CAP_TTL:
             return hit[1]
     except Exception:
         return _stake_kelly_cap(st, got, t)
-    gen = _STAKE_CAP_GEN[0]                                  # (#199) noted BEFORE measuring (a caller without odds.lock can overlap a settlement)
+    gen = gen                                  # (#199) noted BEFORE measuring (a caller without odds.lock can overlap a settlement)
     out = _stake_kelly_cap(st, got, t)
-    if gen != _STAKE_CAP_GEN[0]:
-        return out                                           # a clear happened while measuring: the answer may be from before it, so it is not kept
-    if len(_STAKE_CAP_CACHE) > 50:
-        _stake_cap_clear()
-    _STAKE_CAP_CACHE[key] = (t, out)
+    with _STAKE_CAP_LOCK:
+        if gen != _STAKE_CAP_GEN[0]:
+            return out                                       # a clear happened while measuring: the answer may be from before it, so it is not kept
+        if len(_STAKE_CAP_CACHE) > 50:
+            _STAKE_CAP_CACHE.clear()
+        _STAKE_CAP_CACHE[key] = (t, out)
     return out
 
 
@@ -30971,7 +30990,7 @@ def _aps_losscut(now):
             elif n is None:
                 state, text = "unknown", "Not looked at yet, so I can't say."
             elif n < need:
-                state, text = "waiting", f"{int(n)} of the {need} games it needs (games where it would have held a cut back), {need - int(n)} more to go."
+                state, text = "waiting", f"{int(n)} of the {need} games it needs games, {need - int(n)} more to go."
             elif s.get("cautious"):
                 state, text = "held", f"It has the {int(n)} games, but the brake is being careful, so it waits."
             else:
@@ -30994,9 +31013,11 @@ def _aps_lossguards(now, cautious):
         v = ecg_cached(now)                       # fresh only (ECG['ttl']): a verdict older than that counts for nothing, here as in the sell path
         lgs = ", ".join(f"{league_label(lg)} from {x['floor'] * 100:g}%" for lg, x in sorted(((v or {}).get("leagues") or {}).items())
                         if _ecg_num(x.get("floor")) and x["floor"] < ECG["hi"] - 1e-9)
-        age = now - float(ECG_CACHE.get("at") or 0)
-        if v is None and ECG_CACHE.get("v") is not None and age > ECG["ttl"]:
-            early = (f"Early-cut check: no fresh look, because the early-cut evidence is stale (last refreshed about {int(age // 3600)} hours ago), "
+        at_ = ECG_CACHE.get("at")
+        age = now - float(at_) if _ecg_num(at_) and at_ > 0 else None   # a verdict with no readable refresh time: say "a while ago", never "490000 hours"
+        if v is None and ECG_CACHE.get("v") is not None and (age is None or age > ECG["ttl"]):
+            when_ = "a while ago" if age is None else f"about {int(age // 3600)} hours ago"
+            early = (f"Early-cut check: no fresh look, because the early-cut evidence is stale (last refreshed {when_}), "
                      "so every league's earliest point in a game to cut a loss is back at 50% of the game or later until it refreshes.")
         elif v is None:
             early = "Early-cut check: no fresh look yet, so every league's earliest point in a game to cut a loss stays at 50% of the game or later."
@@ -33697,6 +33718,18 @@ def smart_tune(force=False):
     return moved
 
 
+def _sl_prog_shown(v):
+    """(Release 171 fix) A saved smart-table sl_prog for display: at least the 50% start; null, text, a bool or a non-finite number show the default
+    (one bad entry must not blank the whole Selling tuning list). Never raises."""
+    try:
+        if isinstance(v, bool) or v is None:
+            return SL_DEFAULT["prog"]
+        f = float(v)
+        return max(f, SL_DEFAULT["prog"]) if math.isfinite(f) else SL_DEFAULT["prog"]
+    except Exception:
+        return SL_DEFAULT["prog"]
+
+
 def smart_summary():
     """Each league's smart-sell settings for the Results page."""
     d = load_json(SMART_FILE, {})
@@ -33709,7 +33742,7 @@ def smart_summary():
                     "loss_default": (LOSS_CUT_DEFAULT if e.get("loss") is None and CFG.get("loss_cut_default", True)
                                      and not _entry_loss_off(e) else None),   # display only: the cut a combo here starts on
                     "at": e.get("at"), "own": e.get("n", 0) >= SMART_MIN_N,
-                    "sl_prog": max(float(e.get("sl_prog", SL_DEFAULT["prog"])), SL_DEFAULT["prog"]), "sl_drop": e.get("sl_drop", SL_DEFAULT["drop"]),
+                    "sl_prog": _sl_prog_shown(e.get("sl_prog")), "sl_drop": e.get("sl_drop", SL_DEFAULT["drop"]),
                     "sl_n": e.get("sl_n", 0), "sl_own": e.get("sl_n", 0) >= SL_MIN_N, "sl_why": e.get("sl_why", "")})
     return out
 
@@ -35256,7 +35289,7 @@ def lg_unlock(name, frm, to, ev, cautious, ctl, g, ecg=None, trial=None):
         if cautious:
             return False, "the brake is being careful"
         if _fal_loosening_open():
-            return False, "an autopilot loosening is still being watched (one loosening at a time across both)"
+            return False, "an autopilot loosening is still being watched (autopilot and the loss guards never loosen at the same time)"
         if isinstance(trial, dict) and not trial.get("done"):
             return False, "an earlier loosening is still being watched (one at a time per league)"
         if not isinstance(ctl, dict) or ap_knob_stopped(ctl, name):

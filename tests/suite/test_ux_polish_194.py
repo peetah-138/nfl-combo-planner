@@ -64,6 +64,20 @@ with sync_playwright() as pw:
     if "won" not in (pg.evaluate(TXT) or ""): bad("a loss toast must not replace the win toast that is still being read")
     if not until(pg, "document.querySelector('#toast.on')&&document.querySelector('#toast').textContent.includes('lost')", 6): bad("the loss toast should show once the slot is free")
     ctx.close()
+    # ---- 1a2 (Release 171) an urgent alert never waits behind a celebration; a loss toast queued behind a win re-checks if a newer win took the slot
+    ctx, pg = page(br)
+    pg.evaluate("winMoment(%s,null)" % json.dumps(WIN))
+    event(pg, "alert", "Cash out now: Chiefs + Bills")
+    if not until(pg, "document.querySelector('#toast.on')&&document.querySelector('#toast').textContent.includes('Cash out now')", 2): bad("an urgent alert must show at once, not wait behind the win toast")
+    ctx.close()
+    ctx, pg = page(br)
+    event(pg, "settled", "Jets lost")
+    pg.evaluate("celebHold(4000)")
+    time.sleep(.3)
+    pg.evaluate("S.celebUntil=Date.now()+60000")   # a newer celebration took the slot after the loss toast was queued
+    time.sleep(1.5)
+    if "Jets lost" in (pg.evaluate(TXT) or ""): bad("a queued loss toast must re-check the slot and not cover a newer win toast")
+    ctx.close()
     # ---- 1b a settled win does not toast twice (winMoment already did)
     ctx, pg = page(br)
     pg.evaluate("S.live=Object.assign({},S.live||{},{combos:[%s]})" % json.dumps(WIN))
@@ -124,7 +138,7 @@ with sync_playwright() as pw:
          "ride": {"state": "moving", "text": "Full auto is managing Let it ride.", "leagues": []},
          "losscut": {"state": "moving", "need": 20, "text": "It is holding back loss cuts only in the leagues marked on below.",
                      "leagues": [{"league": "NBA", "state": "moving", "text": "NBA: On: it is holding back loss cuts here when a comeback looks realistic."},
-                                 {"league": "NFL", "state": "waiting", "text": "NFL: 12 of the 20 games it needs (games where it would have held a cut back), 8 more to go."}]},
+                                 {"league": "NFL", "state": "waiting", "text": "NFL: 12 of the 20 games it needs, 8 more to go."}]},
          "lossguards": {"state": "steady", "text": "A loss guard may loosen.", "early": "Early-cut check: still collecting, so the earliest point in a game it may cut a loss stays at 50% or later.", "leagues": []}}
     CASES = {"waiting": "Waiting for data", "steady": "Steady", "held": "Held", "frozen": "Frozen", "moving": "Moving", "unknown": "Unknown"}
     CONTRAST = """(()=>{const lum=c=>{const [r,g,b]=c.map(v=>{v/=255;return v<=.03928?v/12.92:Math.pow((v+.055)/1.055,2.4)});return .2126*r+.7152*g+.0722*b};
