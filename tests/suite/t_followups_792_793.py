@@ -86,10 +86,14 @@ ok("d, the lock is free afterwards and a pass still runs without raising", isins
 src = open("wahome/engine.py").read()
 ok("d, the pass never takes the buy lock", "with _FA_LOCK" not in src[src.index("def ap_chal_pass"):src.index("def ap_chal_view")] and "_FA_LOCK.acquire" not in src[src.index("def ap_chal_pass"):src.index("def ap_chal_view")])
 
-# ---- (e) one shared weekly-limit check for the look and the write
-steps = {"bar": NOW - DAY, "share": NOW - 2 * DAY}
-ok("e, the weekly limit stops a third LOOSENING setting", E._ap_week_full({"dir": "looser"}, steps, "stake", NOW)
-   and not E._ap_week_full({"dir": "tighter"}, steps, "stake", NOW) and not E._ap_week_full({"dir": "looser"}, {}, "stake", NOW))
+# ---- (e) one shared 24-hour-cap check for the look and the write (#189)
+Ld = {"steps": {"bar": NOW - DAY}, "stepslog": [NOW - 3600] * E.AP_DAY_MAX}
+ok("e, the 24-hour cap stops a LOOSENING and never a tightening",
+   E._ap_day_full({"dir": "looser"}, Ld, NOW) and not E._ap_day_full({"dir": "tighter"}, Ld, NOW)
+   and not E._ap_day_full({"dir": "looser"}, {}, NOW) and E._ap_day_full({"dir": "looser"}, {}, NOW, planned=E.AP_DAY_MAX))
+ok("e, an unreadable step record blocks a loosening (fail closed) but not a tightening",
+   E._ap_day_full({"dir": "looser"}, {"stepslog": "junk"}, NOW) and E._ap_day_full({"dir": "looser"}, {"steps": {"bar": float("nan")}}, NOW)
+   and not E._ap_day_full({"dir": "tighter"}, {"stepslog": "junk"}, NOW))
 
 # ---- (f) timing cap and the skip-share alert
 two = {"timing": {"lt1h": 1, "1-6h": 1}}
@@ -163,13 +167,13 @@ ok("single source: _fal_split has no second hard-coded list", 'rec not in _FAL_K
 # ---- end to end: the real _fal_plan and _fal_apply, the timing cap (2 of 4 windows) and no fast second step
 import copy
 _real_reg, _real_gate = dict(E.AP_REG), E.ap_gate
-rows = [{"k": NOW - i, "d": -1.0} for i in range(5)]
+rows = [{"k": NOW - i, "d": -1.0} for i in range(25)]
 E.AP_REG.clear()
 E.AP_REG["timing"] = dict(_real_reg["timing"], load=lambda rec, now: ({"timing:6-24h": rows}, []))
 E.ap_gate = lambda *a, **k: (True, {"band": 10, "gain": -5.0, "hold_n": 5, "hold": -2.0}, 1.0)
 try:
-    def state(vals, steps=None):
-        return {"on": True, "chal_confirm": False, "lessons": {"vals": dict(vals), "steps": dict(steps or {})}}
+    def state(vals, steps=None, since=None):
+        return {"on": True, "chal_confirm": False, "lessons": {"vals": dict(vals), "steps": dict(steps or {}), "since": dict(since or {})}}
     def planned(st):
         return [a for a in E._fal_plan(st, NOW)["actions"] if a["rec"] == "timing"]
     def applied(st, plan):
@@ -178,17 +182,22 @@ try:
     two_st = state({"timing:lt1h": 1, "timing:1-6h": 1})
     pl = E._fal_plan(two_st, NOW)
     ok("e2e plan: two windows already skipped, the third is held", not planned(two_st) and "never skips more" in pl["status"]["timing"]["note"], pl["status"])
-    ok("e2e plan: a second timing step waits inside the first day (daily cadence)", not planned(state({"timing:lt1h": 1}, {"timing": NOW - 3600})))
-    ok("e2e plan: a second timing step may come after a day (daily cadence, same gate)", len(planned(state({"timing:lt1h": 1}, {"timing": NOW - 2 * DAY}))) == 1)
-    old_wk = state({"timing:lt1h": 1}, {"timing": NOW - 8 * DAY})
+    ok("e2e plan: a second timing step waits until 20 new settled bets have come in (evidence pacing, #189)",
+       not planned(state({"timing:lt1h": 1}, {"timing": NOW - 10}, {"timing:6-24h": NOW - 10})))
+    ok("e2e plan: ...and says so in bets", "waiting for" in E._fal_plan(state({"timing:lt1h": 1}, {"timing": NOW - 10}, {"timing:6-24h": NOW - 10}), NOW)["status"]["timing"]["note"])
+    ok("e2e plan: a second timing step comes as soon as 20+ new settled bets are in, however soon after the first",
+       len(planned(state({"timing:lt1h": 1}, {"timing": NOW - 3600}, {"timing:6-24h": NOW - 3600}))) == 1)
+    old_wk = state({"timing:lt1h": 1}, {"timing": NOW - 8 * DAY}, {"timing:6-24h": NOW - 8 * DAY})
     ok("e2e plan: a week later the next window is planned", len(planned(old_wk)) == 1)
     act = {"do": "step", "rec": "timing", "key": "timing:6-24h", "from": 0, "to": 1, "dir": "tighter",
            "ev": {"band": 10, "gain": -5.0, "hold_n": 5, "hold": -2.0}, "lb": 1.0, "borrow": False, "stale": False}
     ok("e2e apply: with one window skipped the third-window step is written", applied(state({"timing:lt1h": 1}), {"actions": [act], "status": {}}).get("timing:6-24h") == 1)
     ok("e2e apply: with two skipped the step is refused at the write too", "timing:6-24h" not in applied(two_st, {"actions": [act], "status": {}}))
-    fast = dict(act, fast=True)
-    ok("e2e apply: a fast second timing step inside the first day is refused", "timing:6-24h" not in applied(state({"timing:lt1h": 1}, {"timing": NOW - 3600}), {"actions": [fast], "status": {}}))
-    ok("e2e apply: a fast second timing step after a day is written", applied(state({"timing:lt1h": 1}, {"timing": NOW - 2 * DAY}), {"actions": [fast], "status": {}}).get("timing:6-24h") == 1)
+    seen = dict(act, pace={"timing": 0.0})
+    ok("e2e apply: a step planned before another timing step landed is refused at the write (the count it was judged on is stale)",
+       "timing:6-24h" not in applied(state({"timing:lt1h": 1}, {"timing": NOW - 3600}), {"actions": [seen], "status": {}}))
+    ok("e2e apply: the same step with the snapshot the look saw is written",
+       applied(state({"timing:lt1h": 1}, {"timing": NOW - 3600}), {"actions": [dict(act, pace={"timing": float(NOW - 3600)})], "status": {}}).get("timing:6-24h") == 1)
     ok("e2e apply: the same step a week later is written", applied(old_wk, {"actions": [act], "status": {}}).get("timing:6-24h") == 1)
 finally:
     E.AP_REG.clear(); E.AP_REG.update(_real_reg); E.ap_gate = _real_gate

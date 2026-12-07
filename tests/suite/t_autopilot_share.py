@@ -136,23 +136,23 @@ ok("feedback loop: at the floor the paper evidence still arrives and the share s
 by, _ = E._share_load(NOW)
 ok("the evidence is not filtered by the shares (all 4 NBA bets a day are there)", len(by["share:nba"]) == 80 and len(by["share:@combo"]) == 80 and len(by["share:@single"]) == 20)
 
-# 8. never the same week as the combo bars
+# 8. never together with the combo bars (#189: a partner that just stepped must first collect its own new settled bets)
 reset(); seed()
 E._fa_update(lambda s: s.update(lessons={"steps": {"bar": NOW - 2 * DAY}}))
-ok("a combo-bar step this week holds the share", not stepped() and "share:nba" not in vals())
+ok("a combo-bar step with no new settled bets since holds the share", not stepped() and "share:nba" not in vals())
 reset(); seed()
-E._fa_update(lambda s: s.update(lessons={"steps": {"share": NOW - 12 * 3600}}))
+E._fa_update(lambda s: s.update(lessons={"steps": {"share": NOW - 12 * 3600}, "since": {k: NOW - 12 * 3600 for k in ("share:nba", "share:nhl", "share:@combo", "share:@single")}}))
 plan = E._fal_plan(E.fa_state(), NOW)
-ok("and a share step this week holds the bars", plan["status"]["share"]["note"].startswith("one step a week"))
-# (fast tightening) a share TIGHTENING may step again a day after its last step, inside the week
+ok("and a share step with too few new settled bets holds itself (in bets, not a date)", plan["status"]["share"]["note"].startswith("waiting for "))
+# (#189) a share step may come again as soon as its own new settled bets have come in (seeded bets are all after this step)
 reset(); seed()
-E._fa_update(lambda s: s.update(lessons={"steps": {"share": NOW - 2 * DAY}}))
+E._fa_update(lambda s: s.update(lessons={"steps": {"share": NOW - 6 * DAY}, "since": {"share:nba": NOW - 6 * DAY}}))
 plan = E._fal_plan(E.fa_state(), NOW)
-ok("a share tightening may step again after a day", any(a["rec"] == "share" and a["dir"] == "tighter" for a in plan["actions"]))
+ok("a share tightening may step again once its new settled bets are in", any(a["rec"] == "share" and a["dir"] == "tighter" for a in plan["actions"]))
 reset(); seed()
 E._fa_update(lambda s: s.update(lessons={"steps": {"bar": NOW - 2 * DAY}}))
 plan = E._fal_plan(E.fa_state(), NOW)
-ok("the plan says why it waits", "never move in the same week" in plan["status"]["share"]["note"])
+ok("the plan says why it waits", "never move together" in plan["status"]["share"]["note"])
 
 # 9. fail closed on unreadable data
 reset(); seed()
@@ -340,16 +340,16 @@ E.store_x("insert into panel values(?,?,?,?,?)", (day0, "real", NOW, "done", jso
 E._fa_update(lambda s: s.update(bets={f"{day0}|o1": {"at": NOW}}))
 ok("a bet swapped in for one of ours (new id) counts toward the share", E.FaShareGuard(E.fa_state(), 30.0, day0, NOW).spent["share:nba"] == 20.0)
 
-# 19. the bar side of 'never the same week': a bar step is refused when a share stepped this week
+# 19. the bar side of 'never together': a bar step is refused when its partner stepped since the look that planned it
 reset(); bk = E._fal_key("bar", "nba")
 act = {"do": "step", "rec": "bar", "key": bk, "from": 0.0, "to": E.FAL["bar"]["step"], "dir": "tighter", "lb": 1.0, "borrow": False, "stale": False,
        "ev": {"band": 30, "gain": 5.0, "hold_n": 5, "hold": 1.0}}
 E._fa_update(lambda s: E._fal_apply(s, {"actions": [dict(act)], "status": {}}, NOW))
-ok("control: a bar step applies when no share stepped this week", bk in vals() or "bar" in str(lessons().get("vals")))
+ok("control: a bar step applies when no partner stepped since the look", bk in vals() or "bar" in str(lessons().get("vals")))
 reset()
 E._fa_update(lambda s: s.update(lessons={"steps": {"share": NOW - 2 * DAY}}))
-E._fa_update(lambda s: E._fal_apply(s, {"actions": [dict(act)], "status": {}}, NOW))
-ok("a bar step is refused in the week after a share step", not any(str(k).startswith("bar") for k in (lessons().get("vals") or {}).get("bar", {}) or {}) and bk not in (lessons().get("vals") or {})
+E._fa_update(lambda s: E._fal_apply(s, {"actions": [dict(act, pace={"bar": 0.0, "share": 0.0, "stake": 0.0, "capuse": 0.0})], "status": {}}, NOW))
+ok("a bar step is refused when its partner stepped since the look", not any(str(k).startswith("bar") for k in (lessons().get("vals") or {}).get("bar", {}) or {}) and bk not in (lessons().get("vals") or {})
    and "bar" not in (lessons().get("steps") or {}))
 
 # 14. the card

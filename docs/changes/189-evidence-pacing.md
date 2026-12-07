@@ -1,0 +1,59 @@
+# 189: autopilot steps on evidence, not on the calendar
+
+No version bump. Autopilot (full auto's self-adjusting settings) used to wait out a calendar between steps: one step a week per setting (a day for a tightening of a skip-only setting), 14 days before loosening bet size, cap share, open bets or a budget share, and at most two loosenings a week. Pete: "that is another hard limit for no reason." Those waits are gone. A setting now takes its next step when the evidence says so.
+
+## In plain English (for Pete)
+
+A setting can move again once two things are true:
+
+1. **Enough brand-new results have come in since its last move.** Only bets that settled after the last step count. The bets that justified a step are never counted again, so one lucky stretch cannot push a setting twice.
+2. **The same proof test as before passes on those new bets only.** The older 70% of them has to pick the step, the newest 30% has to agree, it has to make money after Kalshi's fees, a bootstrap check has to say the gain is real (lower bound above zero), and there has to be a minimum number of bets.
+
+So a busy league can move a few days apart, and a quiet one waits as long as it takes to collect the bets, with no date. The card and the log now say "waiting for 12 more settled bets" instead of "waiting until Tuesday".
+
+How many new bets a setting needs depends on what a wrong step would cost. A setting that can only make autopilot skip more bets needs 20. A setting that can make it spend more (per-game limit, open bets, a budget share, bet size, cap use) needs more, because a wrong step there costs real money.
+
+## What did not change
+
+- Tightening is never held back (the only pause is the same one after a step is made: let it show a few results first).
+- Loosening still needs the brake to be not cautious.
+- Bet size and cap share still need the quiet and profitable period (`_ap_quiet`, `_ap_risk`).
+- Bounds and one step size are the same. Undo, Freeze and the master switch work as before (Undo holds the setting 14 days).
+- Unreadable saved state fails closed: nothing loosens.
+- Pete's outer limits (bankroll, daily cap, loss limit, streak count, max open bets, Pause) are never written.
+- The #265 exit-knob policy lock (`_lg265_loosen_ok`) is untouched, and so is the weekly exit-knob stepper (`knob_tune`).
+- The Drift view and the autopilot log wording are the same, apart from the waiting line.
+
+## New safety valve
+
+`AP_DAY_MAX = 6` (a constant in `nfl_combo_planner.py`): at most 6 steps in any rolling 24 hours across all settings. It replaces the old "two loosenings a week". It holds back only a loosening (and the plan is re-checked at the write, so two quick runs cannot slip past). A tightening or a put-back is never held back by it, but it still counts toward the 6. The steps are stamped in `lessons["stepslog"]` (two days kept, at most 200). If the stamps or the per-setting times cannot be read, nothing loosens.
+
+## The new-bet thresholds (`ap_pace_n`)
+
+| Setting | Old rule | New rule: new settled bets needed after its last step |
+|---|---|---|
+| bar (per league), Smart Buy level (sbev), skip filter, sbwin | 1 week (1 day for a tightening); loosening 1 week | 20 |
+| timing (buy windows) | 1 week (1 day for a tightening) | 20 |
+| Let it ride (ride) | 1 week | 20 |
+| game limit (per-game share) | 1 week; loosening 14 days | 20 |
+| open bets limit | 1 week; loosening 14 days, 2x sample | 25 |
+| budget share (league / bet type) | 1 week; loosening 14 days, 2x sample | 40 |
+| bet size (stake), cap use (capuse) | 1 week; loosening 14 days, 2x sample | 40 |
+
+Why these numbers (nothing new was invented, they come from constants already in the code):
+
+- **20 is the floor.** The shared gate (`KNOB_EVIDENCE["new"]`) cannot pass with fewer than 20 bets after the last step: it needs about 10 on the older 70% to pick the step and a few on the newest 30% to agree. A lower number would only make autopilot look and say "not enough".
+- **Spending settings use their own minimum sample** (`EXPO["dollar_n"]` 20, `FAL_OPEN["min_n"]` 25, `FAL_SHARE["min_n"]` 40, `FAL_RISK["min_n"]` 40) when that is more than 20. `ap_pace_n(rec)` is `max(20, that minimum)` for them, so the thresholds follow those constants if they are ever tuned.
+- Settings that cannot raise spending (skip-only ones and Let it ride) sit at the floor: a wrong step only skips more or sells a little sooner.
+
+## Related behaviour
+
+- A step is judged after 3 new settled bets (`KNOB_HOLD_MIN`), not after 7 days (or 1 day), so a step that lost is put back sooner. A put-back is a tightening and is not held back by the brake or the valve.
+- Partner settings that must not move together (bar, share, stake, cap use) now wait until the other has collected its own new bets, instead of for a week.
+- Drift-since-start still works: it reads the saved start numbers, not the calendar.
+
+## Left on a calendar on purpose (not a pacing rule)
+
+The 28-day ease-back of a stale borrowed bar (`FAL["stale"]`), the 14-day thin-league revert (`FAL["judge_max"]`), the edge-decay cooldown (`EDGE_DECAY["cool"]`), the Undo hold (`AP_HOLD`, 14 days), the weekly exit-knob stepper (`knob_tune`), and the weekly sale-bar, loss-cut and line-edge steppers. The Settings text in `watcher/spa/knobs.js` ("Waits its turn: one step a week per league") describes the exit-knob stepper and is unchanged.
+
+Tests: `t_autopilot_evidence_pacing.py` (new), and the autopilot tests that encoded the old calendar were updated (`t_autopilot_fast`, `t_auto_ride`, `t_autopilot_explore_floor*`, `t_autopilot_loosen_pin`, `t_autopilot_sbwin`, `t_autopilot_stake`, `t_autopilot_share`, `t_autopilot_sim`, `t_followups_792_793`, `t_one_per_combo_pin`; `t_autopilot_daily_skip` removed, its idea is now the pacing test).

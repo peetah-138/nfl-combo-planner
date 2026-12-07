@@ -36,6 +36,6 @@ ds = E._fal_ds(same, passes, 0.0, 60.0)
 ok("_fal_ds (what ap_gate and ap_chal_rows read) has one entry per quote", len(ds) == mn and all(abs(d - 2.0) < 1e-9 for _, d, _ in ds), len(ds))
 import inspect
 src = inspect.getsource(E)
-ok("_one_per_combo has exactly one call site (the bar branch of _edge_decay_check)", src.count("_one_per_combo(") == 2, src.count("_one_per_combo("))
+ok("_one_per_combo has exactly two call sites (the bar branch of _edge_decay_check and the bar count in _ap_fresh_n, #189)", src.count("_one_per_combo(") == 3, src.count("_one_per_combo("))
 ok("ap_gate and ap_chal_rows do not call it", "_one_per_combo" not in inspect.getsource(E.ap_gate) + inspect.getsource(E.ap_chal_rows))
 print("one_per_combo pin done")
