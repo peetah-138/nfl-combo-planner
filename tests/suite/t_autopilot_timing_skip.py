@@ -166,7 +166,7 @@ ok("a frozen window takes no step", vals()["timing"] == {})
 # ---- the only call sites: the buy pass (after sizing) and the tick; never in candidate selection or the price checks
 src = open("wahome/engine.py").read()
 CALL = "fa_timing_skip(st, items, ids, own, now, log, day)"
-ok("one call in the buy pass, after the sizing loop", src.count(CALL) == 1 and src.index(CALL) > src.index("if guard and not guard.allows(c, s):"))
+ok("one call in the buy pass, after the sizing loop", src.count(CALL) == 1 and src.index(CALL) > src.index("why_g = guard.why(c, s) if guard else None"))
 body = src[src.index("def _fa_candidates("):src.index("def _full_auto_pass(") if src.index("def _fa_candidates(") < src.index("def _full_auto_pass(") else len(src)]
 ok("not in the candidate picker or the filter", "fa_timing_skip" not in body and "timing" not in src[src.index("def fal_filter("):src.index("def fal_filter(") + 3000])
 
@@ -221,6 +221,7 @@ ok("next call retries the alter and step 8 works again", E.fa_timing_skip(E.fa_s
 def set_skipped():
     fresh()
     E._fa_update(lambda s: s.setdefault("lessons", {}).setdefault("vals", {}).update({"timing:lt1h": 1}))
+    E._fa_update(lambda s: s["lessons"].setdefault("since", {}).update({"timing:lt1h": round(NOW - 40 * DAY)}))   # (#189) a loosening needs a readable last-step time
     E._fa_update(lambda s: s["lessons"].update(change={"key": "timing:lt1h", "at": NOW - 40 * DAY, "to": 1, "frm": 0}))
     E.FAL_RUN["at"] = 0.0
 

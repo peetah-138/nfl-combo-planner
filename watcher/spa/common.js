@@ -179,6 +179,9 @@ function toast(m,ms,tone,onTap){if(S.rsAt&&Date.now()-S.rsAt<1800&&tone!=='good'
  t.classList.toggle('tap',!!(onTap&&!document.querySelector('#modal.on')));t.onclick=onTap?(()=>{toastHide();hap('light');onTap();}):null;
  if(t.classList.contains('tap')){t.setAttribute('role','button');t.tabIndex=0;}else{t.removeAttribute('role');t.removeAttribute('tabindex');}
  clearTimeout(t._x);void t.offsetWidth;t.classList.add('on');t._at=Date.now();t._until=Date.now()+(ms||3200);clearTimeout(t._h);t._h=setTimeout(toastHide,ms||3200);}
+/* (#183) One toast slot: a celebration (win, Clean sheet, streak) holds it for its wait plus its showing, and a score toast arriving inside that window waits its turn. */
+function celebHold(ms){S.celebUntil=Math.max(S.celebUntil||0,Date.now()+ms);}
+function celebWait(){return Math.max(0,Math.max(S.celebUntil||0,S.dayUntil||0)-Date.now());}   // dayUntil: the winning-day toast's own reservation (delight.js)
 setInterval(toastCheck,1000);
 ['touchend','scroll','visibilitychange','focus','pageshow'].forEach(ev=>addEventListener(ev,toastCheck,{passive:true,capture:true}));
 addEventListener('pointerdown',e=>{const t=$('#toast');if(t&&t.classList.contains('on')&&!(t.classList.contains('tap')&&t.contains(e.target))&&Date.now()-(t._at||0)>700)toastHide();},{capture:true,passive:true});

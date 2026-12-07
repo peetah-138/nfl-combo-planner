@@ -220,7 +220,7 @@ ok("the whole card and the progress rows carry no dollars while only Let it ride
 ok("the paper line leaves Let it ride out of its dollar figures (the paper record still backs the step)",
    all(r["rec"] != "ride" for r in E.ap_chal_view(NOW)["recs"]) and E.store_rows("select count(*) n from ap_chal where rec='ride'", ())[0]["n"] > 0)
 
-# 9. the weekly limit is a real clock: after a week it may move again, not before
+# 9. a step is watched until its new bets come in; the next notch needs its own evidence (#189: no calendar)
 reset(world=1.0); tick()
 ok("first step taken", mult() == 1.05)
 E._fa_update(lambda s: s["lessons"]["steps"].update({"ride": NOW - 3 * DAY})); E.ride_cache_clear()
@@ -232,13 +232,13 @@ reset(world=1.0); learned(1.1, stepped=NOW - 8 * DAY)
 tick()
 ok("never two notches in one look", mult() == 1.15)
 
-# the weekly limit on its own (no step is being watched): three days after the last notch, strong evidence still waits
-reset(world=1.0); learned(1.0, stepped=NOW - 3 * DAY)
+# (#189) evidence pacing on its own (no step is being watched): no bets settled since the last notch, strong evidence still waits
+reset(world=1.0); learned(1.0, since=NOW + DAY, stepped=NOW - 3 * DAY)
 tick()
-ok("three days since the last notch, nothing being watched: still no step (the weekly limit alone)", mult() == 1.0 and E._fal_plan(E.fa_state(), NOW)["status"]["ride"]["note"] == "one step a week: next one waits")
+ok("no settled bets since the last notch, nothing being watched: still no step", mult() == 1.0 and E._fal_plan(E.fa_state(), NOW)["status"]["ride"]["note"].startswith("waiting for "))
 reset(world=1.0); learned(1.0, stepped=NOW - 8 * DAY)
 tick()
-ok("eight days since the last notch: the same evidence steps", mult() == 1.05)
+ok("plenty of new settled bets since the last notch: the same evidence steps", mult() == 1.05)
 
 # 10. loosening toward a bolder setting; both directions are judged on evidence
 reset(world=-1.0)

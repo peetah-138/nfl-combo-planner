@@ -38,7 +38,7 @@ LINES = ["NBA combo bar: +0 points to +2 points. Why: on 20 past bets this would
 FA = {"ok": True, "on": True, "gate_ready": True, "blockers": [], "free": 50, "bank": 211, "spent": 5, "open": 1, "max_open": 6, "streak": 0,
       "streak_limit": 3, "loss_today": 0, "day_loss": 25, "cap": 50, "limits": {"cap": 50, "max_open": 6, "streak": 3, "day_loss": 25},
       "lessons": {"switch": True, "week": "x", "week_quiet": False, "log": [], "learned": [], "frozen": [], "recs": []}}
-CASES = {"busy": {"lines": LINES, "next": ["NHL combo bar has a clear lesson and waits for its turn (one small step a week, inside your limits)."], "idle": None},
+CASES = {"busy": {"lines": LINES, "next": ["NHL combo bar has a clear lesson and waits for its turn (it steps once enough new settled bets have come in, inside your limits)."], "idle": None},
          "idle": {"lines": [], "next": [], "idle": "No changes this week: there is not enough evidence yet."},
          "none": None}
 

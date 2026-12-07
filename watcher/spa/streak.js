@@ -31,11 +31,17 @@ const chipText=(n,more)=>n>=MIN_SHOW?'🔥 '+n+(more?'+':'')+' days up':'';
 /* the highest milestone newly reached. seen = keys already shown (null = first look: remember, say nothing).
    edge (a streak that runs to the oldest loaded day, e.g. a brand-new account of only winning days): a step at or under n is already
    true whatever the unloaded days hold, so it fires too, once, under a start-free key 'edge:N' (a lower bound can't be keyed by a start day). */
-function milestonePlan(n,start,seen,capped,edge){const keys=capped?[]:edge?STEPS.filter(s=>n>=s).map(s=>'edge:'+s):STEPS.filter(s=>n>=s&&start).map(s=>start+':'+s);
+function milestonePlan(n,start,seen,capped,edge){
+ const steps=capped?[]:STEPS.filter(s=>n>=s&&(edge||start)),key=s=>edge?'edge:'+s:start+':'+s;
+ const keys=steps.map(key);
  if(!Array.isArray(seen))return {seed:keys.slice(-KEEP),fire:null};
- const fresh=keys.filter(k=>!seen.includes(k)),seed=seen.concat(fresh).slice(-KEEP);
+ /* the two kinds of key name the same step of the same streak: an "at least N" streak that later gets a known start day (more history
+    loaded) must not toast a step again that its 'edge:N' key already celebrated, nor the reverse. */
+ const twin=s=>start?(edge?start+':'+s:'edge:'+s):'';
+ const fresh=steps.filter(s=>!seen.includes(key(s))&&!(twin(s)&&seen.includes(twin(s))));
+ const seed=seen.concat(keys.filter(k=>!seen.includes(k))).slice(-KEEP);
  if(!fresh.length)return {seed,fire:null};
- const step=+fresh[fresh.length-1].split(':')[1];
+ const step=fresh[fresh.length-1];
  return {seed,fire:{step,text:step+' winning days in a row'}};}
 // ---- page wiring (browser only)
 const lget=k=>{try{return localStorage.getItem(k);}catch(e){return null;}};
@@ -56,7 +62,9 @@ function check(){if(S.view!=='live'||!S.liveNet||document.hidden)return;const d=
  let seen=null;try{seen=JSON.parse(lget('cw_streak')||'null');}catch(e){}
  const p=milestonePlan(s.n,s.start,seen,s.capped,s.edge);lset('cw_streak',JSON.stringify(p.seed));
  if(!p.fire)return;
- setTimeout(()=>{if(document.hidden)return;toast(p.fire.text,5000,'good');   // after the win, day-in-the-green and Clean sheet toasts have had their moments
+ try{if(typeof celebHold==='function')celebHold(TOAST_DELAY+5000);}catch(e){}   // a score toast waits until this one has been read
+ setTimeout(()=>{if(document.hidden||S.view!=='live')return;   // moved to another tab during the wait: no toast (the step stays remembered)
+  toast(p.fire.text,5000,'good');   // after the win, day-in-the-green and Clean sheet toasts have had their moments
   try{if(typeof Motion!=='undefined'&&Motion.ok()&&!reduceNow()&&typeof Motion4!=='undefined')Motion4.confetti(14,{});}catch(e){}},TOAST_DELAY);}
 function install(){if(typeof todayFx==='function'){const o=todayFx;todayFx=function(){const r=o.apply(this,arguments);try{check();}catch(e){}return r;};}}
 try{if(typeof document!=='undefined'&&typeof S!=='undefined'&&typeof todayFx==='function')install();}catch(e){}

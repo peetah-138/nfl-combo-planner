@@ -22,7 +22,7 @@ ENGINE = os.path.join(HOME, "engine.py")
 CONF = os.path.join(HOME, "watcher.json")
 REPO = "https://raw.githubusercontent.com/peetah-138/nfl-combo-planner/main/"
 NTFY = os.environ.get("COMBOWATCH_NTFY", "https://ntfy.sh")
-WATCHER_VERSION = "2026.12.06.169"
+WATCHER_VERSION = "2026.12.07.170"
 
 # Settings the phone may change on the watcher. Keys and anything else are never accepted.
 SYNCED = ("take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "bankroll", "ride", "tp_follow", "tp_auto", "tp_ladder", "refresh_secs", "auto_sell", "auto_cap", "flex_sell", "flex_learn", "flex_backstop", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "ride_auto", "learned_guards", "mkt_hold",
@@ -106,12 +106,16 @@ def push(conf, msg, title="Combo planner", priority="default", topic=None, pause
 
 
 NO_NOTIFIER = {"on": False}     # set when a background loop runs with no notifier: its alerts are not sent (shown in Settings)
+NO_NOTIFIER_LOGGED = set()      # loops that have already logged the line above (once per process each)
 
 
 def note_no_notifier(where):
     """A background loop was started with no notifier, so its alerts would be dropped. Log one plain line and remember it for
     Settings. Visibility only: nothing is sent, nothing is bought or sold differently."""
     NO_NOTIFIER["on"] = True
+    if where in NO_NOTIFIER_LOGGED:     # (#183) these loops run every few minutes: say it once per process, not every round
+        return
+    NO_NOTIFIER_LOGGED.add(where)
     log(f"{where}: no notifier is set up, so alerts from this run are not sent to your phone")
 
 

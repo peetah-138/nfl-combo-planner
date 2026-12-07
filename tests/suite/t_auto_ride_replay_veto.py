@@ -164,6 +164,24 @@ rows, ps = load()
 ok("combo rows recorded, veto on: the replay is IDENTICAL to no veto (a combo is never held, as live)", sig(ps, rows) == base and ps.ds(rows, 1.0, 1.05) == up0 and ps.ds(rows, 1.0, 0.95) == dn0)
 ok("...and every combo cut moment stays a cut", all(ps._hold(r["c"], set(cut_moments(r)), r["slp"]) == set(cut_moments(r)) for r in rows) and all(cut_moments(r) for r in rows))
 ok("...even with the combo's market and legs all matching a row", E.lcs_replay_rows() and all(k[0] == "combo" for k in E.lcs_replay_rows()))
+# 1b. (#191) a combo IS held in the replay, but only where ITS OWN pool ("league|combo") is on, exactly as live; always a subset
+def combo_pool(**extra):
+    E.save_json(E.LCS_FILE, {"v": {"nba|combo": 1}, **extra})
+
+
+combo_pool(); E.CFG.pop("loss_cut_state", None)
+rows, ps = load()
+held = [ps._hold(r["c"], set(cut_moments(r)), r["slp"]) for r in rows]
+ok("(#191) combo pool on, would-veto rows: every result is a subset of the cut moments, and some are held (a strict subset)",
+   all(h <= set(cut_moments(r)) for h, r in zip(held, rows)) and any(h != set(cut_moments(r)) for h, r in zip(held, rows)))
+league_on(True); rows, ps = load()
+ok("(#191) only the SINGLE pool on: a combo's cuts all stay", all(ps._hold(r["c"], set(cut_moments(r)), r["slp"]) == set(cut_moments(r)) for r in rows))
+combo_pool(frozen={"nba|combo": True}); rows, ps = load()
+ok("(#191) the combo pool frozen: a combo's cuts all stay", all(ps._hold(r["c"], set(cut_moments(r)), r["slp"]) == set(cut_moments(r)) for r in rows))
+combo_pool(); E.CFG["loss_cut_state"] = False; rows, ps = load()
+ok("(#191) the kill switch off: a combo's cuts all stay", all(ps._hold(r["c"], set(cut_moments(r)), r["slp"]) == set(cut_moments(r)) for r in rows))
+E.CFG.pop("loss_cut_state", None)
+league_on(True)
 ok("the notch that sells sooner on the climb still looks like a gain (no phantom hold in the evidence)", total(ps.ds(rows, 1.0, 1.05)) > 0 and total(ps.ds(rows, 1.0, 1.05)) == total(up0))
 # tighten-only: the veto only removes cut moments (on singles)
 clear(); seed("single", 60); rows, ps = load(); veto_rows(rows); league_on(True); E.ride_cache_clear(); rows, ps = load()

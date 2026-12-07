@@ -25,7 +25,8 @@ E._held_all = lambda: []
 E.panel_record = lambda: {"paper": {"ready": True, "bets": 60, "pl": 40.0, "days": 20, "days_up": 14, "clv": 0.01}, "real": {}}
 ok = lambda n, c: print(("PASS " if c else "FAIL ") + n)
 NOW = time.time()
-for _r in ("stake", "capuse"):   # step 7 has its own test (t_autopilot_stake)
+for _r in ("stake", "capuse", "excl", "pbudget"):   # (#190) excl / pbudget have their own test (t_auto_size_mix)
+      # step 7 has its own test (t_autopilot_stake)
     E.AP_REG.pop(_r, None)
 DAY = 86400
 
@@ -76,10 +77,10 @@ def seed_mix(n_pass, n_skip, base=1000):
         mk(base + i, t0 + i * 600, passing)
 
 
-def at_half(week_ago=2):
+def at_half(week_ago=2, since_days=9):
     """bar:nba already at 0.5, its last step judged and old enough (the daily tighten cadence)."""
     E._fa_update(lambda s: s.update(lessons={"vals": {"bar:nba": 0.5}, "src": {"bar:nba": "own"}, "steps": {"bar": round(NOW - week_ago * DAY)},
-                                             "since": {"bar:nba": round(NOW - 9 * DAY)},
+                                             "since": {"bar:nba": round(NOW - since_days * DAY)},
                                              "last": {"bar": {"key": "bar:nba", "from": 0.0, "to": 0.5, "at": round(NOW - week_ago * DAY), "judged": True}}}))
 
 
@@ -131,10 +132,10 @@ tick(NOW)
 ok("brake week: nothing loosens", vals() == {"bar:nba": 0.5})
 E.ap_brake_cautious = lambda s, now=None: False
 
-# ---- one step a week: a loosening inside the week of the last step waits
-reset(); seed_mix(12, 88); at_half(week_ago=2)
+# ---- (#189) evidence pacing: a loosening with no new settled bets since the last step waits
+reset(); seed_mix(12, 88); at_half(week_ago=2, since_days=2)
 tick(NOW)
-ok("inside the week: no loosening", vals() == {"bar:nba": 0.5})
+ok("no new settled bets since the last step: no loosening", vals() == {"bar:nba": 0.5})
 
 # ---- fail closed: unreadable evidence = no step at all
 reset(); seed_mix(12, 88); at_half(week_ago=8)
