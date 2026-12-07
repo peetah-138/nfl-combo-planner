@@ -211,6 +211,17 @@ def pick(name):
 for name in SMARTF:
     kk = E.KNOB_BY[name]; tight, loose = pick(name)
     for stale, inforce in ((tight, loose), (loose, tight)):
+        if name == "sl_prog" and inforce == loose:
+            # (#198, #199) a smart-table sl_prog under the 50% start is never in force (clamped): only the stepper's own `lv` may go under it,
+            # so the number in force (and any card) is the 50% start, not the raw legacy number
+            E.save_json(E.SMART_FILE, smart_row(name, inforce))
+            fresh(ALL, caution={"level": 1})
+            E.save_json(E.KNOBS_FILE, {"groups": {"nba": {"v": {name: stale}, "lv": {name: stale}, "lat": {name: NOW - DAY}}}}); E.KNOB_STATE_CACHE["d"] = None
+            it = [x for x in E.ap_drift_view(E.fa_state(), NOW)["items"] if x["key"] == f"knob:nba:{name}"]
+            ok("sl_prog, smart_tune's legacy number under 50%: the number in force is the 50% start, and no card shows the raw legacy number",
+               E._knob_own_live(name, "nba", E.knob_state(), E.load_json(E.SMART_FILE, {})) == (True, E.SL_DEFAULT["prog"])
+               and all(abs(x["cur"] - E.SL_DEFAULT["prog"]) < 1e-9 for x in it))
+            continue
         E.save_json(E.SMART_FILE, smart_row(name, inforce))
         fresh(ALL, caution={"level": 1})
         E.save_json(E.KNOBS_FILE, {"groups": {"nba": {"v": {name: stale}, "lv": {name: stale}, "lat": {name: NOW - DAY}}}}); E.KNOB_STATE_CACHE["d"] = None

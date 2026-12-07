@@ -93,7 +93,11 @@ input.txt{width:100%;background:var(--panel2);border:1px solid var(--line);borde
 .fa .fabtns{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}.fa .fabtns .btn{min-height:44px}
 /* (#187) What full auto is doing: calm state tags, no motion at all (so nothing to switch off for reduced motion, but we pin it) */
 .fa .fastl{list-style:none;padding-left:0;color:inherit}.fa .fastl li{padding:6px 0;border-top:1px solid var(--line);line-height:1.4}
-.fastat .tag.fast{min-height:0}.fastat .tag.fast.moving,.fastat .tag.fast.steady{color:var(--ink)}
+.fastat .tag.fast{min-height:0}.fastat .tag.fast.moving{color:var(--ink)}
+/* (#194) the orange tag means "something moved or needs a look" (Moving, Unknown); waiting and steady are neutral, held and frozen are muted (both read in light and dark: ink or sub text on a panel tint) */
+.fastat .tag.fast.waiting,.fastat .tag.fast.steady,.fastat .tag.fast.off{background:var(--panel2);color:var(--ink);box-shadow:inset 0 0 0 1px var(--line)}
+.fastat .tag.fast.held,.fastat .tag.fast.frozen{background:transparent;color:var(--sub);box-shadow:inset 0 0 0 1px var(--line)}
+.fastat .fastmore>summary{-webkit-tap-highlight-color:transparent}.fastat .fastmore>summary:active{opacity:.6}
 @media (prefers-reduced-motion:reduce){.fastat,.fastat *{animation:none!important;transition:none!important}}
 /* Autopilot drift since start (#145): one calm line per setting, a 44pt Back to start beside it */
 .fadrift .fadh{min-height:44px;display:flex;align-items:center}

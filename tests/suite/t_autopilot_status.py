@@ -101,6 +101,7 @@ by = {x["league"]: x for x in lc["leagues"]}
 ok("loss cut: 12 of the 20 needed, 8 to go", lc["need"] == 20 and by["NBA"]["state"] == "waiting" and by["NBA"]["n"] == 12 and "12 of the 20" in by["NBA"]["text"] and "8 more" in by["NBA"]["text"])
 ok("loss cut: enough games but no backing yet is steady", by["NFL"]["state"] == "steady" and "25 games" in by["NFL"]["text"])
 ok("loss cut: shadow only, holds nothing back", "only takes notes" in lc["text"])
+ok("loss cut: plain words, no would-hold-back jargon (#194)", by["NBA"]["text"] == "NBA: 12 of the 20 games it needs, 8 more to go." and "would-hold-back" not in by["NBA"]["text"])
 E.save_json(E.LCS_FILE, {"v": {"nba": 1}, "last": {"nba": {"n": 30, "on": True}}, "frozen": {}, "holds": {}, "step_at": {}, "prev": {}, "log": [], "held": []})
 lc = view()[1]["losscut"]
 ok("loss cut: a league acting says so", lc["state"] == "moving" and lc["leagues"][0]["state"] == "moving")

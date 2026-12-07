@@ -13,7 +13,7 @@ from urllib.parse import quote, unquote
 import requests
 
 SEED = None  # leave as is
-VERSION = "2026.12.07.170"
+VERSION = "2026.12.07.171"
 UPDATE_URL = "https://raw.githubusercontent.com/peetah-138/nfl-combo-planner/main"   # new versions (your GitHub repo)
 
 # Starting values. The settings screen changes these for you and remembers them.
@@ -6160,8 +6160,7 @@ def stoploss_params(tickers):
                 out.update(prog=max(out["prog"], SL_DEFAULT["prog"]), drop=max(out["drop"], SL_DEFAULT["drop"]))
             else:
                 out["prog"] = max(out["prog"], more_prog_floor(time.time(), k))   # (#193) the same per-league floor as the knob path
-            if out["prog"] < SL_DEFAULT["prog"] - 1e-9:
-                out["early"] = True
+            out["prog"] = max(out["prog"], SL_DEFAULT["prog"])   # (#198) a smart-table (legacy) clock is never below the 50% start: only a self-tuning step (`lv`, written by the weekly stepper's strict gate) may go under it
             return out
     return dict(SL_DEFAULT, key=None)
 
@@ -24051,6 +24050,8 @@ def panel_tx(day, mode, fn):
                 db.execute("insert or replace into panel values(?,?,?,?,?)",
                            (day, mode, body.get("at", time.time()), status, json.dumps(body)))
             db.execute("commit")
+            if got:
+                _stake_cap_clear()            # (#197) a bet's result is written here: the remembered bet-size answer must not outlive it
             return got
         except BaseException:
             db.execute("rollback")
@@ -24767,6 +24768,8 @@ def panel_restart():
         if st != "cancelled":
             return None
         db = STORE["db"]                                # inside panel_tx's transaction: one atomic move
+        # (#199) This raw write deliberately leaves _STAKE_CAP_CACHE alone: it only moves today's stopped panel from 'real' to 'real#N' and
+        # does not change which bets are measured (the Kelly re-measure reads 'real' and 'real#%'), so no remembered answer can go stale.
         db.execute("insert or replace into panel values(?,?,?,?,?)", (day, f"real#{n}", cur.get("at", time.time()), "closed",
                                                                      json.dumps({k: v for k, v in cur.items() if k != "status"})))
         db.execute("delete from panel where day=? and mode='real'", (day,))
@@ -27750,7 +27753,8 @@ def _tight_floor_wait(L, rec, now):
 def _excl_out_ok(key, rs, passes, a, b, last_at):
     """(#190) The higher bar for leaving a league out, on top of the shared gate: at least FAL_EXCL['out_min_n'] bets, and the bootstrap low end
     still above zero at 1/`tests` of the usual error rate (a Bonferroni correction: about `tests` league / bet-type keys are retested on every
-    look, so one of them looking weak by luck is expected). Unreadable = no."""
+    look, so one of them looking weak by luck is expected). Leaving a league out is a TIGHTENING, which is never paced (#196 keeps the
+    count as it was: every row; the bootstrap itself only resamples the bets after the key's last step). Unreadable = no."""
     try:
         if len(rs) < FAL_EXCL["out_min_n"]:
             return False
@@ -28055,9 +28059,9 @@ def _ap_pace_need(rec, L, key):
     return n
 
 
-def _ap_loose_busy(L, rec):
-    """(#189, money review) True when ANOTHER setting's last step is a loosening that has not been judged yet (only one loosening at a time,
-    so a loss is never mixed up between two settings), or the saved record can't be read (fails closed). A tightening is never held by it."""
+def _ap_fal_loose_open(L, rec):
+    """(#189, money review) True when ANOTHER autopilot setting's last step is a loosening that has not been judged yet, or the saved record
+    can't be read (fails closed). `rec` None = every setting counts (the loss guards ask this way). Pure; reads only `L`."""
     try:
         last = L.get("last")
         if last is not None and not isinstance(last, dict):
@@ -28070,6 +28074,103 @@ def _ap_loose_busy(L, rec):
         return False
     except Exception:
         return True
+
+
+LGU_BLOCK_MAX = FAL["judge_max"]   # (#196) the longest a loss-guard trial can hold the AUTOPILOT's loosening (the autopilot's own judging age)
+
+
+def _lgu_trial_state(now=None):
+    """(#196) Why a loss-guard loosening (combo_knobs.json, group 'lgu') holds autopilot's loosenings: None = nothing does, 'open' = a trial is
+    still being watched, 'bad' = the saved file can't be read (fails closed). A trial only holds it for LGU_BLOCK_MAX (14 days) after it
+    started (a start time more than a day in the future is corrupt: 'bad'): one the weekly run can't judge (the guard was frozen, the league is out of season or its results can't be read) must not hold
+    autopilot's loosening forever; the loss guards keep judging it themselves, and it still holds the loss guards' own loosening of that
+    league. A trial with no readable start time counts as open (fail closed). Read only, takes no lock; never raises."""
+    try:
+        now = time.time() if now is None else now
+        if not os.path.exists(KNOBS_FILE):
+            return None
+        with open(KNOBS_FILE) as f:
+            raw = json.load(f)
+        if not isinstance(raw, dict):
+            return "bad"
+        groups = raw.get("groups")
+        if groups is None:
+            return None
+        if not isinstance(groups, dict):
+            return "bad"
+        out = None
+        for e in groups.values():
+            if e is None:
+                continue
+            if not isinstance(e, dict):
+                return "bad"
+            tr = e.get("lgu")
+            if tr is None:
+                continue
+            if not isinstance(tr, dict):
+                return "bad"
+            if tr.get("done"):
+                continue
+            at = tr.get("at")
+            if isinstance(at, bool) or not isinstance(at, (int, float)) or not math.isfinite(at):
+                out = out or "open"
+                continue
+            if at > now + 86400:
+                return "bad"                                     # (#197) a start more than a day ahead is a corrupt value, not an age: unreadable (still blocks, but says so)
+            if now - at > LGU_BLOCK_MAX:
+                continue                                         # too old to hold autopilot any longer
+            out = out or "open"
+        return out
+    except Exception:
+        return "bad"
+
+
+def _lgu_trial_open():
+    """(#196) True when a loss-guard loosening is still holding autopilot's loosening, or the saved file can't be read (see _lgu_trial_state)."""
+    return _lgu_trial_state() is not None
+
+
+def _fal_loosening_open():
+    """(#196) The loss guards' side of the same lock: True when ANY autopilot setting's last step is a loosening that has not been judged yet,
+    or its saved file can't be read (fails closed). Read only, takes no lock; never raises. A loss-guard loosening never starts while this holds,
+    so the two kinds of trial are never running on the same bets."""
+    try:
+        p = _fa_path()
+        if not os.path.exists(p):
+            return False
+        raw = load_json(p, None)
+        if not isinstance(raw, dict):
+            return True
+        L = raw.get("lessons")
+        if L is None:
+            return False
+        if not isinstance(L, dict):
+            return True
+        busy = _ap_fal_loose_open(L, None)
+        if busy and isinstance(L.get("last"), dict) and not fal_on(raw):
+            return False                                         # a readable file with full auto off: nothing of it is being judged
+        return busy
+    except Exception:
+        return True
+
+
+def _ap_loose_wait_words(L, rec):
+    """(#196) The card's plain words for a loosening that waits behind another one. Says WHICH kind of trial it is waiting for."""
+    if _ap_fal_loose_open(L, rec):
+        return "waits: only one loosening at a time, and another one is still being checked"
+    why = _lgu_trial_state()
+    if why == "bad":
+        return "waits: the loss guards' saved numbers can't be read, so nothing loosens until they can"
+    if why:
+        return "waits: a loss-guard loosening is still being checked on its settled bets (up to two weeks), and two kinds of loosening never run together"
+    return "waits: only one loosening at a time, and another one is still being checked"
+
+
+def _ap_loose_busy(L, rec):
+    """(#189, money review; #196) True when ANOTHER setting's last step is a loosening that has not been judged yet (only one loosening at a
+    time, so a loss is never mixed up between two settings), or a loss-guard loosening is still being watched (the two systems never trial
+    a loosening on the same bets), or either saved record can't be read (fails closed). A tightening, an undo or a put-back is never held by it."""
+    return _ap_fal_loose_open(L, rec) or _lgu_trial_open()
 
 
 def _ap_loose_n(L, now):
@@ -28140,10 +28241,107 @@ def _timing_cap_hit(vals, a):
         return True                                          # can't tell: hold (a tightening that waits is the safe side)
 
 
-def ap_stake_mult(st, level=0):
+def _stake_kelly_cap(st, got, now):
+    """(#190, #196) A bet-size multiple above Pete's size, held to what the Kelly numbers SAVED when it was raised AND to current settled evidence.
+    The saved numbers must still fit a quarter of Kelly on Pete's saved bankroll (read live). Once a pace of new settled bets (ap_pace_n) has come
+    in since they were saved, or their time can't be read, they are stale: the Kelly share is measured again on full auto's own settled bets and
+    the multiple comes down to the largest one that fits it (never under Pete's size, never above `got`); a measurement that can't be made, or
+    shows no edge, gives Pete's size. Only ever returns a number between FAL_START['stake'] and `got`. Never raises."""
+    start = FAL_START["stake"]
+    try:
+        L = st.get("lessons") if isinstance(st.get("lessons"), dict) else {}
+        kn = L.get("kelly")
+        bank = _fa_raw_bank()
+        if not (isinstance(kn, dict) and _stake_kelly_fits((kn.get("f"), kn.get("base")), got, bank)):
+            return start
+        at = kn.get("at")
+        stale = isinstance(at, bool) or not isinstance(at, (int, float)) or not math.isfinite(at) or at <= 0 or at > now + 86400
+        rows = _ap_real_rows(st, now, FAL["days"])           # raises when the bets can't be read: Pete's size
+        if not stale and _ap_fresh_n("stake", rows, float(at)) < ap_pace_n("stake"):
+            return got
+        # (#197) measured on the whole window AND on the recent bets only (after the saved numbers' time, or the last judging age when that time
+        # can't be read), and the LOWER of the two counts: a strong old record can't hide a bad recent one, and this can only ever come down
+        cut = now - FAL["judge_max"] if stale else float(at)
+        tops = []
+        for rs in (rows, [r for r in rows if r["k"] > cut]):
+            fresh = _stake_kelly_numbers(rs)
+            if not fresh:
+                return start
+            top = 0.25 * fresh[0] * bank / fresh[1]
+            if not math.isfinite(top):
+                return start
+            tops.append(top)
+        return max(start, min(got, *tops))
+    except Exception:
+        return start
+
+
+_STAKE_CAP_GEN = [0]    # (#199) bumped by every clear: a measure that began before a clear must not store its (older) answer after it
+_STAKE_CAP_CACHE = {}   # (#197) key -> (when, result): ap_stake_mult is asked several times a minute; the re-measure scans the panel table, so it is kept ~a minute
+STAKE_CAP_TTL = 60.0
+
+
+_STAKE_CAP_LOCK = threading.Lock()   # (#171 release fix) guards the generation, the memory and the store of a measured answer (held only for dict work, never while measuring)
+
+
+def _stake_cap_clear():
+    """(#199) Empty the remembered bet-size answers and bump the generation, so a measure already under way (it began before this clear,
+    maybe before the settlement that caused it was saved) can see it is stale and not store its answer. Never raises."""
+    with _STAKE_CAP_LOCK:
+        _STAKE_CAP_GEN[0] += 1
+        _STAKE_CAP_CACHE.clear()
+
+
+def _panel_sig():
+    """(Release 171 fix) A cheap fingerprint of full auto's saved panel rows (how many, the panel's max `ts`, and the total length of their bodies).
+    `ts` is only the panel's creation time, so it does not move on a settlement; the total body length is what detects one (settling adds result, pl and
+    fill fields, so the stored text grows). It changes whenever a bet settles, in ANY engine copy: the memory of the bet-size answer is per copy, and a
+    settlement saved by another copy cannot clear this copy's memory, but it does change this key. A database that can't be read raises (the caller
+    then measures and stores nothing). No database: a fixed value."""
+    if not STORE.get("db"):
+        return (0, 0, 0)
+    _panel_table()
+    r = store_rows_strict("select count(*) n, coalesce(max(ts),0) t, coalesce(sum(length(body)),0) b from panel where mode='real' or mode like 'real#%'")[0]
+    return (r["n"], r["t"], r["b"])
+
+
+def _stake_kelly_cap_cached(st, got, now_arg):
+    """(#197) _stake_kelly_cap, remembered for STAKE_CAP_TTL seconds when asked at the live clock (now_arg None), so the panel table is not
+    scanned several times a minute under the locks. The key holds the saved numbers, the multiple, the saved bankroll, how many bet
+    sizes are recorded and a fingerprint of the saved panel rows (`_panel_sig`, which changes when a bet settles in ANY engine copy), and the
+    memory is emptied on every panel write made by this copy (panel_tx), so a settled bet is never answered with the old, higher multiple. What is left is only the minute passing on its own (the
+    "recent" window moves with the clock). Only a live call is remembered; one given a time always measures. Never raises."""
+    if now_arg is not None:
+        return _stake_kelly_cap(st, got, now_arg)
+    t = time.time()
+    try:
+        L = st.get("lessons") if isinstance(st.get("lessons"), dict) else {}
+        kn = L.get("kelly") if isinstance(L.get("kelly"), dict) else {}
+        sizes = st.get("sizes")
+        key = (repr(kn.get("f")), repr(kn.get("base")), repr(kn.get("at")), round(float(got), 9), _fa_raw_bank(), len(sizes) if isinstance(sizes, dict) else -1, _panel_sig())
+        with _STAKE_CAP_LOCK:
+            hit = _STAKE_CAP_CACHE.get(key)
+            gen = _STAKE_CAP_GEN[0]
+        if hit and 0 <= t - hit[0] < STAKE_CAP_TTL:
+            return hit[1]
+    except Exception:
+        return _stake_kelly_cap(st, got, t)
+    out = _stake_kelly_cap(st, got, t)
+    with _STAKE_CAP_LOCK:
+        if gen != _STAKE_CAP_GEN[0]:
+            return out                                       # a clear happened while measuring: the answer may be from before it, so it is not kept
+        if len(_STAKE_CAP_CACHE) > 50:
+            _STAKE_CAP_CACHE.clear()
+        _STAKE_CAP_CACHE[key] = (t, out)
+    return out
+
+
+def ap_stake_mult(st, level=0, now=None):
     """The bet-size multiple full auto buys at right now: autopilot's learned multiple (0.5 to 1.5 of today's size) while Autopilot
     is on and its saved numbers can be read, else 1. While the soft brake is cautious it is never above 1: the brake's own cut
-    (50% / 25%) always applies in full and a bigger multiple never partly cancels it. Never raises; any error reads as 1 (today)."""
+    (50% / 25%) always applies in full and a bigger multiple never partly cancels it. Above Pete's size it also stays inside a quarter of
+    Kelly on his saved bankroll, on numbers that are re-measured once they are a pace of settled bets old (_stake_kelly_cap).
+    Never raises; any error reads as 1 (today)."""
     try:
         if not fal_on(st):
             return 1.0
@@ -28152,9 +28350,7 @@ def ap_stake_mult(st, level=0):
         if got is None:
             return FAL["stake"]["lo"]                        # unreadable: the smallest size, never a bigger one
         if got > FAL_START["stake"] + 1e-9:                  # (#190) above Pete's size only while it still fits a quarter of Kelly on his saved bankroll
-            kn = (st.get("lessons") or {}).get("kelly") if isinstance(st.get("lessons"), dict) else None
-            if not (isinstance(kn, dict) and _stake_kelly_fits((kn.get("f"), kn.get("base")), got, _fa_raw_bank())):
-                got = FAL_START["stake"]
+            got = _stake_kelly_cap_cached(st, got, now)
         return min(got, 1.0) if level else got
     except Exception:
         return FAL["stake"]["lo"]
@@ -28633,10 +28829,10 @@ def _fal_plan(st, now):
                 if any((r.get("k") or 0) > float(lr["at"]) and not (isinstance(r.get("d"), (int, float)) and not isinstance(r.get("d"), bool) and math.isfinite(r["d"])) for r in lrows):
                     more = 0                                 # an unreadable result after the step is judged now (it reverts: fail closed), never waited on   # (#189) a step is judged once enough NEW settled bets came in (the same minimum the judge always needed), not on a date
                 early = more > 0 and age < FAL["judge_max"]   # (a step nobody could check in two weeks is still judged then: never silently kept)
-                if lr.get("decay"):
+                if lr.get("decay") and not loose_step:      # (#197) only a tightening keeps the old week-long watch: a decay mark can never make a loosening wait
                     early = age < FAL["week"]                # a fading-edge step keeps its old week-long watch, then the normal judge (it is a tightening: not paced)
                 brake_since = False
-                if early and loose_step and rec in FAL_RISKY:
+                if early and loose_step and rec in AP_NEEDS_QUIET:   # (#196) the leagues-left-out and budget put-backs too
                     qlast = _ap_quiet(st, now)[1]
                     brake_since = qlast is not None and qlast > float(lr["at"])   # the brake stepped in after this loosening: put it back now
                 if early and not (loose_step and (brake_since or any((r.get("k") or 0) > float(lr["at"]) for r in lrows))):
@@ -28823,7 +29019,7 @@ def _fal_plan(st, now):
         if busy:                                             # (#633) the soft brake's tightening never waits behind a partner's step
             s["note"] = "waits: " + ", ".join(FAL_NAMES[o].lower() for o in busy) + " just moved; these never move together (each needs its own new settled bets first)"
         elif a["dir"] != "tighter" and (_ap_loose_busy(L, rec) or any(x["do"] == "step" and x["dir"] != "tighter" for x in actions)):
-            s["note"] = "waits: only one loosening at a time, and another one is still being checked"
+            s["note"] = _ap_loose_wait_words(L, rec)
         elif a["dir"] != "tighter" and ((_ap_loose_n(L, now) is None) or _ap_loose_n(L, now) + sum(1 for x in actions if x["do"] == "revert" and x.get("loose")) >= AP_LOOSE_DAY_MAX):
             s["note"] = (f"waits: {AP_LOOSE_DAY_MAX} loosenings already happened in the last 24 hours" if _ap_loose_n(L, now) is not None
                          else "waits: its record of recent loosenings can't be read, so nothing loosens")
@@ -29117,7 +29313,7 @@ def _fal_apply(s, plan, now):
             else:
                 lev = {"band": ev["band"], "gain": ev["gain"], "hold_n": ev["hold_n"],
                        "hold": ev["hold"], "lb": a["lb"], "from": a["from"], "to": a["to"],
-                       "borrow": bool(a.get("borrow")), **({"via": ev["via"], "chal": cf} if cf else {}), **({"decay": True} if ev.get("decay") else {})}
+                       "borrow": bool(a.get("borrow")), **({"via": ev["via"], "chal": cf} if cf else {}), **({"decay": True} if ev.get("decay") and a.get("dir") == "tighter" else {})}
             say("step", key, f"{_fal_change(key, a['dir'], a['to'])}: {why}", ev=lev)
             for _d in ("tighter", "looser"):
                 L["chalthin"].pop(_chal_tkey(key, _d), None)
@@ -29130,7 +29326,7 @@ def _fal_apply(s, plan, now):
             _ap_stamp_step(L, now, a["dir"] != "tighter")
             L["last"][rec] = {"key": key, "from": a["from"], "to": a["to"], "at": round(now),
                               "judged": (rec in FAL_RISKY or rec in ("timing", "excl", "pbudget")) and not _ap_looser(rec, a["from"], to),   # a tightening is never undone by the weekly review (a skipped window stops producing bets, so there is nothing to judge it on)
-                              **({"borrow": True} if a.get("borrow") else {}), **({"decay": True} if ev.get("decay") else {})}
+                              **({"borrow": True} if a.get("borrow") else {}), **({"decay": True} if ev.get("decay") and a.get("dir") == "tighter" else {})}
             L["change"] = {"rec": rec, "key": key, "from": a["from"], "to": a["to"], "at": round(now), "kind": "step"}
         elif lr and not lr.get("judged") and lr.get("key") == key:
             if a["do"] == "revert" and abs(_fal_cur(vals, key) - lr["to"]) < 1e-9 \
@@ -30768,7 +30964,7 @@ def _aps_ride(st, now):
 
 
 def _aps_losscut(now):
-    """The loss-cut hold-back's shadow status: per league, the would-hold-back games it has scored against the LCS['min_n'] it needs."""
+    """The loss-cut hold-back's shadow status: per league, the games where it would have held a cut back, scored against the LCS['min_n'] it needs."""
     need = LCS["min_n"]
     try:
         if not lcs_on():
@@ -30794,7 +30990,7 @@ def _aps_losscut(now):
             elif n is None:
                 state, text = "unknown", "Not looked at yet, so I can't say."
             elif n < need:
-                state, text = "waiting", f"{int(n)} of the {need} would-hold-back games it needs, {need - int(n)} more to go."
+                state, text = "waiting", f"{int(n)} of the {need} games it needs, {need - int(n)} more to go."
             elif s.get("cautious"):
                 state, text = "held", f"It has the {int(n)} games, but the brake is being careful, so it waits."
             else:
@@ -30817,16 +31013,22 @@ def _aps_lossguards(now, cautious):
         v = ecg_cached(now)                       # fresh only (ECG['ttl']): a verdict older than that counts for nothing, here as in the sell path
         lgs = ", ".join(f"{league_label(lg)} from {x['floor'] * 100:g}%" for lg, x in sorted(((v or {}).get("leagues") or {}).items())
                         if _ecg_num(x.get("floor")) and x["floor"] < ECG["hi"] - 1e-9)
-        if v is None:
-            early = "Early-cut check: no fresh look yet, so every league's 'not before' number stays at 50% of the game or later."
+        at_ = ECG_CACHE.get("at")
+        age = now - float(at_) if _ecg_num(at_) and at_ > 0 else None   # a verdict with no readable refresh time: say "a while ago", never "490000 hours"
+        if v is None and ECG_CACHE.get("v") is not None and (age is None or age > ECG["ttl"]):
+            when_ = "a while ago" if age is None else f"about {int(age // 3600)} hours ago"
+            early = (f"Early-cut check: no fresh look, because the early-cut evidence is stale (last refreshed {when_}), "
+                     "so every league's earliest point in a game to cut a loss is back at 50% of the game or later until it refreshes.")
+        elif v is None:
+            early = "Early-cut check: no fresh look yet, so every league's earliest point in a game to cut a loss stays at 50% of the game or later."
         elif v.get("verdict") == "QUALIFIES" and lgs:
             early = f"Early-cut check: each league's own record backs acting earlier in {lgs}; every other league stays at 50% or later."
         elif v.get("verdict") == "FAILS":
-            early = f"Early-cut check: {v.get('n')} would-cut results, and they do not back acting early, so the 'not before' number stays at 50% or later."
+            early = f"Early-cut check: {v.get('n')} games where it would have cut early, and they do not back acting early, so the earliest point in a game it may cut a loss stays at 50% or later."
         elif v.get("verdict") == "UNREADABLE":
-            early = "Early-cut check: its record can't be read, so the 'not before' number stays at 50% or later."
+            early = "Early-cut check: its record can't be read, so the earliest point in a game it may cut a loss stays at 50% or later."
         else:
-            early = "Early-cut check: still collecting, so the 'not before' number stays at 50% or later."
+            early = "Early-cut check: still collecting, so the earliest point in a game it may cut a loss stays at 50% or later."
         if mk == "bad":
             state, text = "unknown", "I can't read the saved numbers file, so the loss guards can only get stricter, not looser."
         elif mk == "off":
@@ -33516,6 +33718,18 @@ def smart_tune(force=False):
     return moved
 
 
+def _sl_prog_shown(v):
+    """(Release 171 fix) A saved smart-table sl_prog for display: at least the 50% start; null, text, a bool or a non-finite number show the default
+    (one bad entry must not blank the whole Selling tuning list). Never raises."""
+    try:
+        if isinstance(v, bool) or v is None:
+            return SL_DEFAULT["prog"]
+        f = float(v)
+        return max(f, SL_DEFAULT["prog"]) if math.isfinite(f) else SL_DEFAULT["prog"]
+    except Exception:
+        return SL_DEFAULT["prog"]
+
+
 def smart_summary():
     """Each league's smart-sell settings for the Results page."""
     d = load_json(SMART_FILE, {})
@@ -33528,7 +33742,7 @@ def smart_summary():
                     "loss_default": (LOSS_CUT_DEFAULT if e.get("loss") is None and CFG.get("loss_cut_default", True)
                                      and not _entry_loss_off(e) else None),   # display only: the cut a combo here starts on
                     "at": e.get("at"), "own": e.get("n", 0) >= SMART_MIN_N,
-                    "sl_prog": e.get("sl_prog", SL_DEFAULT["prog"]), "sl_drop": e.get("sl_drop", SL_DEFAULT["drop"]),
+                    "sl_prog": _sl_prog_shown(e.get("sl_prog")), "sl_drop": e.get("sl_drop", SL_DEFAULT["drop"]),
                     "sl_n": e.get("sl_n", 0), "sl_own": e.get("sl_n", 0) >= SL_MIN_N, "sl_why": e.get("sl_why", "")})
     return out
 
@@ -34046,6 +34260,7 @@ def _knob_sl(key, d):
                 out.update(prog=max(out["prog"], SL_DEFAULT["prog"]), drop=max(out["drop"], SL_DEFAULT["drop"]))
             else:
                 out["prog"] = max(out["prog"], more_prog_floor(time.time(), key))   # (#193) as stoploss_params does
+            out["prog"] = max(out["prog"], SL_DEFAULT["prog"])   # (#198) as stoploss_params does: a smart-table clock is never under 50%
             return out, g
     return dict(SL_DEFAULT), None
 
@@ -34416,6 +34631,8 @@ def _knob_own_live(name, g, st, smart):
             sv = float(se.get("sl_" + fs, SL_DEFAULT[fs]))
         except (TypeError, ValueError):
             sv = None
+        if name == "sl_prog" and sv is not None:
+            sv = max(sv, SL_DEFAULT["prog"])             # (#198) a smart-table (legacy) clock is never under the 50% start; only `lv` (the stepper's strict gate) may go under it
         return True, (sv if _knob_valid(name, sv) else KNOB_BY[name]["start"])
     if fld and (se.get("n") or 0) >= SMART_MIN_N:
         if mine and float(lat.get(name) or 0) >= float(se.get("at") or 0):
@@ -35071,6 +35288,8 @@ def lg_unlock(name, frm, to, ev, cautious, ctl, g, ecg=None, trial=None):
             return False, mwhy
         if cautious:
             return False, "the brake is being careful"
+        if _fal_loosening_open():
+            return False, "an autopilot loosening is still being watched (autopilot and the loss guards never loosen at the same time)"
         if isinstance(trial, dict) and not trial.get("done"):
             return False, "an earlier loosening is still being watched (one at a time per league)"
         if not isinstance(ctl, dict) or ap_knob_stopped(ctl, name):
@@ -35085,7 +35304,7 @@ def lg_unlock(name, frm, to, ev, cautious, ctl, g, ecg=None, trial=None):
             if v != "QUALIFIES":
                 have = (ecg or {}).get("n") if isinstance(ecg, dict) else None
                 return False, ("the early-cut evidence is " + ("unreadable" if v == "UNREADABLE" else "still being collected" if v in (None, "COLLECTING")
-                               else "against it") + (f" ({have} of {(ecg or {}).get('need') or ECG['strict_min_n']} would-cut results)" if isinstance(have, int) and v in (None, "COLLECTING") else ""))
+                               else "against it") + (f" ({have} of {(ecg or {}).get('need') or ECG['strict_min_n']} games where it would have cut early)" if isinstance(have, int) and v in (None, "COLLECTING") else ""))
         return True, ""
     except Exception:
         return False, "it couldn't be checked"
@@ -35134,7 +35353,7 @@ def lg_loosen_say(name, frm, to, ecg=None):
     else:
         out = f"the loss cut can now accept checks further apart: {a} instead of {b}"
     if name == "sl_prog" and to < SL_DEFAULT["prog"] - 1e-9 and isinstance(ecg, dict) and ecg.get("verdict") == "QUALIFIES":
-        out += f" (the early-cut check agrees: {ecg.get('n')} would-cut results in this league)"
+        out += f" (the early-cut check agrees: {ecg.get('n')} games where it would have cut early in this league)"
     return out
 
 
@@ -35381,7 +35600,8 @@ def _knob_seed(name, key, smart, dial):
         if name in ("smart_floor", "smart_lam", "smart_loss") and e.get("n", 0) >= SMART_MIN_N:
             return e.get(name.split("_", 1)[1], k["start"])
         if name in ("sl_prog", "sl_drop") and e.get("sl_n", 0) >= SL_MIN_N and e.get("sl_prog") is not None:
-            return float(e.get(name, k["start"]))
+            v = float(e.get(name, k["start"]))
+            return max(v, SL_DEFAULT["prog"]) if name == "sl_prog" else v      # (#199) a legacy sl_prog under the 50% start is never seeded
         de = dial.get(key) if isinstance(dial.get(key), dict) else {}
         if name == "sb_dial" and int(de.get("n") or 0) >= SB_LEARN_N:
             return max(0, min(SB_DIAL_MAX, int(de.get("level") or 0)))
@@ -35615,7 +35835,7 @@ def _knob_brake_sig(d, g):
     return "|" + json.dumps(b.get(g), sort_keys=True, default=str)
 
 
-def _knob_put_blocked(g, e, ctl, cautious, now):
+def _knob_put_blocked(g, e, ctl, cautious, now, fal=True):
     """True when Pete's controls changed while the stepper judged: this group took a live 'stepped' knob that is now
     stopped (switch off or frozen), held after an Undo, or loosens while the brake is cautious. Same spirit as the Undo and
     brake signatures, but freeze / switch / cautious live in the full-auto file, which those signatures never see."""
@@ -35627,6 +35847,18 @@ def _knob_put_blocked(g, e, ctl, cautious, now):
             if n_ in KNOB_LOSS_GUARDS and knob_loosens(n_, r.get("from"), r.get("to")) and (
                     lg_marker()[0] in ("off", "bad") or not lg_bounds_ok(n_, r.get("from"), r.get("to"))):
                 return True                           # (#193) Pete's force-off (or a damaged file) set mid-run: a loosening never lands
+            if fal and _knob_put_fal_held(e):
+                return True                           # (#196) an autopilot loosening started (or its file broke) since the look: this one waits
+    return False
+
+
+def _knob_put_fal_held(e):
+    """(#196) True when this group is saving a new loss-guard LOOSENING while an autopilot loosening is still unjudged (or its file can't be read).
+    Only a loosening is held; a tightening, a revert or a verdict never is."""
+    for r in (e.get("last") or []):
+        if isinstance(r, dict) and r.get("status") == "stepped" and r.get("knob") in KNOB_LOSS_GUARDS \
+                and knob_loosens(r.get("knob"), r.get("from"), r.get("to")):
+            return _fal_loosening_open()
     return False
 
 
@@ -35951,6 +36183,7 @@ def knob_tune(now=None, force=False, budget=KNOB_BUDGET):
                                 r.get("hold_n"), r["say"][:600], r.get("n"), r.get("staked"), json.dumps(r["from"]), ver))
 
         cap_skipped = []
+        fal_held = []                                 # (#196) groups left as they were because an autopilot loosening is still being checked
 
         def put(d):
             try:                                      # Pete's controls again, fresh: a freeze, Autopilot off or the cautious brake
@@ -35962,6 +36195,11 @@ def knob_tune(now=None, force=False, budget=KNOB_BUDGET):
                     skipped.append(g_)
                 elif ctl_bad or _knob_put_blocked_safe(g_, e_, ctl_now, caut_now, now):   # a control stopped its live step
                     skipped.append(g_)
+                    try:
+                        if not ctl_bad and not _knob_put_blocked(g_, e_, ctl_now, caut_now, now, fal=False) and _knob_put_fal_held(e_):
+                            fal_held.append(g_)       # held only by the autopilot lock: say so, not "you changed a setting"
+                    except Exception:
+                        pass
                 else:
                     d["groups"][g_] = e_
             ok_ = done and not skipped
@@ -35971,7 +36209,8 @@ def knob_tune(now=None, force=False, budget=KNOB_BUDGET):
                 d["_done_at"] = now                   # the last time a weekly run really finished (the health card says so)
             d["run"] = {"at": now, "secs": round(time.monotonic() - t0, 1), "done": ok_, "groups": len(groups) - len(skipped),
                         "mode": "live" if live else KNOB_MODE, "cycle": cycle, "lvl": lvl,
-                        "why": None if ok_ else "you changed a setting while it ran; that league is judged again tomorrow"
+                        "why": None if ok_ else ("an autopilot loosening is still being checked; that league is judged again tomorrow"
+                                                 if skipped and all(g_ in fal_held for g_ in skipped) else "you changed a setting while it ran; that league is judged again tomorrow")
                         if done else "ran out of time; the rest waits a day"}
             for name in ("auto_cap", "hedge_cap"):     # #260: Pete's own value, kept apart from any system raise
                 s = d["settings"].get(name) if isinstance(d["settings"].get(name), dict) else {}
@@ -35997,8 +36236,13 @@ def knob_tune(now=None, force=False, budget=KNOB_BUDGET):
             gone = tuple(f"{pre}{league_label(g_)}:" for g_ in skipped for pre in ("changed ", "(not active yet) "))
             said = [x for x in said if not x.startswith(gone)]
             logrows = [r for r in logrows if r[1] not in skipped]
-            said.append("you changed a setting while the weekly run was going, so it left " +
-                        ", ".join(league_label(g_) for g_ in skipped) + " as you set it and judges again tomorrow")
+            lone = [g_ for g_ in skipped if g_ in fal_held]
+            rest = [g_ for g_ in skipped if g_ not in fal_held]
+            if lone:
+                said.append("an autopilot loosening is still being checked, so the loss guards left " + ", ".join(league_label(g_) for g_ in lone) + " as it was and judge again tomorrow")
+            if rest:
+                said.append("you changed a setting while the weekly run was going, so it left " +
+                            ", ".join(league_label(g_) for g_ in rest) + " as you set it and judges again tomorrow")
             done = False
             skip_only = True
         else:
@@ -36869,16 +37113,7 @@ def ecs_tick(now=None):
         if not STORE.get("db") or not _ecs_table():
             return 0
         now = now or time.time()
-        with ECS_BUF["lock"]:
-            rows, ECS_BUF["rows"] = ECS_BUF["rows"], []
-        cols = ("ts", "ticker", "side", "league", "game", "frac", "played", "lead", "mq", "p", "pre", "bid", "ask", "floor", "would_cut")
-        for r in rows:
-            store_x("insert into early_cut_shadow(%s) values(%s)" % (",".join(cols), ",".join("?" * len(cols))),
-                    tuple(r.get(c) for c in cols))
-        store_x("delete from early_cut_shadow where ts < ?", (now - ECS["days"] * 86400,))
-        n = (store_rows("select count(*) n from early_cut_shadow") or [{"n": 0}])[0]["n"]
-        if n > ECS["max_rows"]:
-            store_x("delete from early_cut_shadow where id in (select id from early_cut_shadow order by ts limit ?)", (n - ECS["max_rows"],))
+        written = ecs_flush(now)
         todo = store_rows("select id, ts, ticker, side from early_cut_shadow where leg_out is null and ts > ? and ts < ? "
                           "order by ts limit 300", (now - 30 * 86400, now - 600)) or []
         want = list(dict.fromkeys(r["ticker"] for r in todo))[:100]
@@ -36899,9 +37134,54 @@ def ecs_tick(now=None):
             done += 1
         if now - float(ECG_CACHE.get("at") or 0) > 1800:
             ecg_gate(now)                            # (#193) keep the in-memory early-cut verdict fresh for the sell path
-        return len(rows) + done
+        return written + done
     except Exception:
         return 0
+
+
+def ecs_flush(now=None):
+    """Writes THIS engine copy's queued early-cut rows (each row is queued in exactly one copy and leaves the queue the moment it is taken,
+    so two copies can never write the same row), then prunes by age and row cap. No network. Returns the rows written; never raises."""
+    try:
+        if not STORE.get("db") or not _ecs_table():
+            return 0
+        now = now or time.time()
+        with ECS_BUF["lock"]:
+            rows, ECS_BUF["rows"] = ECS_BUF["rows"], []
+        cols = ("ts", "ticker", "side", "league", "game", "frac", "played", "lead", "mq", "p", "pre", "bid", "ask", "floor", "would_cut")
+        for r in rows:
+            store_x("insert into early_cut_shadow(%s) values(%s)" % (",".join(cols), ",".join("?" * len(cols))),
+                    tuple(r.get(c) for c in cols))
+        store_x("delete from early_cut_shadow where ts < ?", (now - ECS["days"] * 86400,))
+        n = (store_rows("select count(*) n from early_cut_shadow") or [{"n": 0}])[0]["n"]
+        if n > ECS["max_rows"]:
+            store_x("delete from early_cut_shadow where id in (select id from early_cut_shadow order by ts limit ?)", (n - ECS["max_rows"],))
+        return len(rows)
+    except Exception:
+        return 0
+
+
+def shadow_flush(now=None):
+    """(#171) The queueing engine copy's own flush, for the watcher's live-loop copy (E): it queues the early-cut and state-aware loss-cut rows
+    and reads the early-cut verdict, but the sale follow-up pass (`sale_outcomes`) only ever runs on the odds engine copy (H), so before this
+    its rows never reached the database and its verdict cache stayed empty (the learned early-cut floor never reached the sell path). This
+    writes the rows THIS copy queued (no network, no results lookup: the other copy's follow-up fills those from the shared database) and
+    refreshes THIS copy's verdict cache when it is older than 30 minutes. Throttled by the caller, run off the live loop's thread, never under
+    odds.lock, nothing sells or buys. Never raises. Returns the rows written."""
+    n = 0
+    try:
+        now = now or time.time()
+        if not STORE.get("db"):
+            return 0
+        if ECS_BUF["rows"]:
+            n += ecs_flush(now)
+        if LCS_BUF["rows"]:
+            n += lcs_flush(now)
+        if now - float(ECG_CACHE.get("at") or 0) > 1800:
+            ecg_gate(now)
+    except Exception:
+        pass
+    return n
 
 
 # ---- (#193) the early-cut evidence gate IN the engine: the same replay and the same gate shape tools/early_cut_report.py prints (a
