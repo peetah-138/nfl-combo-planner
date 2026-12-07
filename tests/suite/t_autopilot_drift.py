@@ -211,6 +211,8 @@ def pick(name):
 for name in SMARTF:
     kk = E.KNOB_BY[name]; tight, loose = pick(name)
     for stale, inforce in ((tight, loose), (loose, tight)):
+        if name == "sl_prog" and inforce == loose:
+            continue          # (#198) a smart-table sl_prog under the 50% start is never in force (clamped): only the stepper's own `lv` may go under it
         E.save_json(E.SMART_FILE, smart_row(name, inforce))
         fresh(ALL, caution={"level": 1})
         E.save_json(E.KNOBS_FILE, {"groups": {"nba": {"v": {name: stale}, "lv": {name: stale}, "lat": {name: NOW - DAY}}}}); E.KNOB_STATE_CACHE["d"] = None

@@ -21,12 +21,25 @@ first insert failed (nothing written). The other queue-and-flush pairs were chec
 momentum shadow (own writer thread), `price_flush` and `_bp_flush` (self-called) have no cross-copy gap. The third copy `A` (the web app's copy; its display paths can run a loss check) now gets the same flush thread, so
 nothing it queues is stranded either.
 
-**What becomes live.** Only the loosening #193 already designed: for a league whose OWN early-cut record now shows QUALIFIES (strict bar: at
-least 30 settled would-cut rows in its played window, replay beats holding after fees, newest 30% agrees, bootstrap low end above 0, results
-since its last step), the loss cut's and smart-sell-more B's progress floor may step down 45 -> 40 -> 35% (never under 35%), and only for a
-modelled win pick with a fresh two-sided narrow book where the live rule says cut (`early_cut_live`). Everything else (COLLECTING, FAILS,
-UNREADABLE, stale, another league, no model, no book) stays at the 50% start. Pause, the caps, the brake, freeze and the master switch still
-bind; nothing is bought, and no size or price changes. Until enough settled rows exist (the table starts empty) nothing changes at all.
+**What becomes live.** (1) The early-cut loosening #193 designed. The live floor is governed by the LENIENT bar of `ecg_gate_rows` (at least 20
+settled would-cut rows in the league's played window, t 2.0, bootstrap low end above 5%, replay beats holding after fees), NOT the strict bar
+(30 rows, t 3.0, 2.5%, results since the last step), which only the weekly stepper (`ecg_unlock_gate`) uses to approve a step. Making the live verdict
+strict was judged too invasive for this fix (it would change what #193 shipped and its tests); instead a clamp (below) keeps the lenient verdict from
+unlocking anything the strict gate never approved. For a league whose own record QUALIFIES on the lenient bar, the loss cut's and smart-sell-more B's
+progress floor may step down 45 -> 40 -> 35% (never under 35%), only for a modelled win pick with a fresh two-sided narrow book where the live rule
+says cut (`early_cut_live`), and only down to a value the stepper itself wrote (`lv`). Everything else (COLLECTING, FAILS, UNREADABLE, stale, another
+league, no model, no book) stays at the 50% start.
+
+**Clamp (review fix).** A saved smart-table (legacy) `sl_prog` is now never below `SL_DEFAULT["prog"]` (50%) in `stoploss_params` (own-league key),
+`_knob_own_live` (smart-table fallback) and `_knob_sl` (display). Before, a legacy 40% could go live as soon as E's lenient verdict said QUALIFIES.
+Only a stepper-written step may go under 50%.
+
+**`loss_cut_state` now fills from E, so two more things go live per league.** The evidence-gated loss-cut veto (#171: `lcs_tick` / `_lcs_rows`) and
+the Let-it-ride replay input (`lcs_replay_rows`) read that table; both were starved before. Their guards are unchanged: the shared evidence gate,
+one row per pool and game, the kill switch, freeze, the brake, never on the Pi. Pause, the caps and the master switch still bind; nothing is bought and no
+size or price changes. Until enough settled rows exist (the tables start empty) nothing changes at all.
 
 **Tests.** `t_two_copy_flush171.py` (two engine copies on one database: before, the other copy's follow-up writes 0 rows and the verdict never
 reaches the queuing copy; after, the queuing copy's own flush writes each row once, fills its own verdict and floor, throttles, and fails closed).
+Also: the wiring is asserted by parsing the watcher (the flush thread starts on E inside `main()` and on A inside `webapp_main()`; mutant-checked), the
+`leg_fracs` insert branch and the same pick queued in both copies are covered, and a legacy sl_prog of 40% stays 50% with a lenient verdict in both knob-switch states.

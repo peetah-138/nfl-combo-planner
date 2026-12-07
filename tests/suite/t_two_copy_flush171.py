@@ -84,5 +84,67 @@ except Exception:
 ok("a database error inside the flush never raises", not raised)
 E.STORE["db"] = None
 ok("no database: returns 0, no raise", E.shadow_flush(now + 9100) == 0)
-ok("the watcher starts the flush on its own thread, not the live loop's",
-   "shadow_flush_loop" in open(os.path.join(os.environ["REPO"], "watcher", "combo_watcher.py")).read())
+# 6. production wiring: the real watcher starts the flush thread on E inside main() and on A inside webapp_main() (a mutant without either fails here)
+import ast
+tree = ast.parse(open(os.path.join(os.environ["REPO"], "watcher", "combo_watcher.py")).read())
+def starts_flush(fn, who):
+    f = next((n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == fn), None)
+    for c in ast.walk(f) if f else ():
+        if isinstance(c, ast.Call) and getattr(c.func, "attr", "") == "Thread":
+            kw = {k.arg: k.value for k in c.keywords}
+            if isinstance(kw.get("target"), ast.Name) and kw["target"].id == "shadow_flush_loop" and isinstance(kw.get("args"), ast.Tuple) \
+                    and [getattr(a, "id", None) for a in kw["args"].elts] == [who] and any(
+                        isinstance(k.value, ast.Constant) and k.arg == "daemon" and k.value.value is True for k in c.keywords):
+                return True
+    return False
+ok("main() starts shadow_flush_loop(E) on a daemon thread", starts_flush("main", "E"))
+ok("webapp_main() starts shadow_flush_loop(A) on a daemon thread", starts_flush("webapp_main", "A"))
+
+# 7. nice-to-haves: the leg_fracs insert branch, and the same pick queued in BOTH copies
+E2, H2 = load("E2c"), load("H2c")
+db2 = os.path.join(tempfile.mkdtemp(), "h2.db")
+for m in (E2, H2):
+    m.store_open(db2); m.HERE = tempfile.mkdtemp()
+    m._market_results = lambda tks, failed=None: {}
+    m.requests.get = lambda *a, **k: (_ for _ in ()).throw(OSError("no network in this test"))
+E2._lcs_note(dict(lrow, ticker="KXNBAGAME-26NOV19AAABBB-AAA", leg_fracs='[{"tk": "A", "frac": 0.4}]'))
+E2._lcs_note(dict(lrow, ticker="KXNBAGAME-26NOV19CCCDDD-CCC"))
+E2.shadow_flush(now)
+got = {r["ticker"]: r["leg_fracs"] for r in E2.store_rows("select ticker, leg_fracs from loss_cut_state")}
+ok("a loss-cut row with leg_fracs lands with it, one without lands NULL", got.get("KXNBAGAME-26NOV19AAABBB-AAA") == '[{"tk": "A", "frac": 0.4}]'
+   and got.get("KXNBAGAME-26NOV19CCCDDD-CCC") is None and len(got) == 2)
+E2._ecs_note(T, "yes", 0.6, 0.15, PR, early, now - 7200, 0.3)
+H2._ecs_note(T, "yes", 0.6, 0.15, PR, early, now - 7200, 0.3)      # the same pick seen by both copies: one row each (separate queues), none lost
+E2.shadow_flush(now); H2.shadow_flush(now)
+ok("the same pick queued in both copies: both rows kept, each written once", n(H2, "early_cut_shadow") == 2)
+E2.shadow_flush(now); H2.shadow_flush(now); H2.ecs_tick(now)
+ok("...and flushing again writes nothing more", n(H2, "early_cut_shadow") == 2)
+
+# 8. (#198 review) a LEGACY smart-table sl_prog under 50% must never go live on the lenient verdict E now refreshes
+import json
+E3 = load("E3c")
+E3.store_open(os.path.join(tempfile.mkdtemp(), "h3.db")); E3.HERE = tempfile.mkdtemp()
+E3._market_results = lambda tks, failed=None: {}
+E3.requests.get = lambda *a, **k: (_ for _ in ()).throw(OSError("no network in this test"))
+E3.SMART_FILE = os.path.join(E3.HERE, "smart.json"); E3.KNOBS_FILE = os.path.join(E3.HERE, "knobs.json"); E3.MAIN_SAVED = os.path.join(E3.HERE, "main.json")
+SLT = "KXNBAGAME-26NOV19LALBOS-LAL"
+for i in range(20):                                              # 20 qualifying nba rows: the lenient (live) verdict says QUALIFIES, the strict bar (30) would not
+    tk = "KXNBAGAME-26NOV%04dLALBOS-LAL" % i
+    E3.store_x("insert into early_cut_shadow(ts, ticker, side, league, game, played, mq, bid, ask, leg_out) values(?,?,?,?,?,?,?,?,?,?)",
+               (now - 86400 * 40 + i * 3600, tk, "yes", "nba", tk.rsplit("-", 1)[0], 0.47, 0.30, 0.50, 0.52, 0)) if E3._ecs_table() else None
+E3.shadow_flush(now)
+v3 = E3.ecg_cached(now)
+ok("setup: the live verdict on 20 rows QUALIFIES for nba below 50%", v3 is not None and v3["verdict"] == "QUALIFIES" and E3.more_prog_floor(now, "nba") < 0.50)
+json.dump({"nba": {"n": 45, "floor": 1.5, "lam": 1.0, "loss": None, "sl_n": 60, "sl_prog": 0.40, "sl_drop": 0.15}, "_at": now}, open(E3.SMART_FILE, "w"))
+for sw in (False, True):                                         # self-tuning switch off (smart-table branch) and on (_knob_own_live fallback)
+    E3.CFG["knobs_live"] = sw; E3.save_json(E3.MAIN_SAVED, {"knobs_live": sw}); E3.KNOB_SWITCH["on"] = None
+    E3.save_json(E3.KNOBS_FILE, {}); E3.KNOB_STATE_CACHE["d"] = None; E3.SMART_CACHE["at"] = 0
+    sp = E3.stoploss_params([SLT])
+    ok(f"legacy smart sl_prog 0.40 + lenient verdict, switch {'on' if sw else 'off'}: the loss cut stays at the 50% start", sp["prog"] == 0.50 and not sp.get("early"))
+ok("the display path (_knob_sl) shows the same 50%", E3._knob_sl("nba", E3.smart_table())[0]["prog"] == 0.50)
+# a stepper-written value (lv, newer than the smart table) is still allowed under 50%, backed by the verdict
+E3.CFG["knobs_live"] = True; E3.save_json(E3.MAIN_SAVED, {"knobs_live": True}); E3.KNOB_SWITCH["on"] = None
+E3.save_json(E3.KNOBS_FILE, {"groups": {"nba": {"lv": {"sl_prog": 0.40}, "lat": {"sl_prog": now + 10}, "v": {}}}, "brake": {}, "settings": {}})
+E3.KNOB_STATE_CACHE["d"] = None; E3.SMART_CACHE["at"] = 0
+sp = E3.stoploss_params([SLT])
+ok("a stepper-written 40% (lv) is still honoured while the verdict backs it", sp["prog"] == 0.40 and sp.get("early") is True)

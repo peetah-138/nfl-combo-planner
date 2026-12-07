@@ -6160,8 +6160,7 @@ def stoploss_params(tickers):
                 out.update(prog=max(out["prog"], SL_DEFAULT["prog"]), drop=max(out["drop"], SL_DEFAULT["drop"]))
             else:
                 out["prog"] = max(out["prog"], more_prog_floor(time.time(), k))   # (#193) the same per-league floor as the knob path
-            if out["prog"] < SL_DEFAULT["prog"] - 1e-9:
-                out["early"] = True
+            out["prog"] = max(out["prog"], SL_DEFAULT["prog"])   # (#198) a smart-table (legacy) clock is never below the 50% start: only a self-tuning step (`lv`, written by the weekly stepper's strict gate) may go under it
             return out
     return dict(SL_DEFAULT, key=None)
 
@@ -34215,6 +34214,7 @@ def _knob_sl(key, d):
                 out.update(prog=max(out["prog"], SL_DEFAULT["prog"]), drop=max(out["drop"], SL_DEFAULT["drop"]))
             else:
                 out["prog"] = max(out["prog"], more_prog_floor(time.time(), key))   # (#193) as stoploss_params does
+            out["prog"] = max(out["prog"], SL_DEFAULT["prog"])   # (#198) as stoploss_params does: a smart-table clock is never under 50%
             return out, g
     return dict(SL_DEFAULT), None
 
@@ -34585,6 +34585,8 @@ def _knob_own_live(name, g, st, smart):
             sv = float(se.get("sl_" + fs, SL_DEFAULT[fs]))
         except (TypeError, ValueError):
             sv = None
+        if name == "sl_prog" and sv is not None:
+            sv = max(sv, SL_DEFAULT["prog"])             # (#198) a smart-table (legacy) clock is never under the 50% start; only `lv` (the stepper's strict gate) may go under it
         return True, (sv if _knob_valid(name, sv) else KNOB_BY[name]["start"])
     if fld and (se.get("n") or 0) >= SMART_MIN_N:
         if mine and float(lat.get(name) or 0) >= float(se.get("at") or 0):
