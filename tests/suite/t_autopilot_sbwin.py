@@ -200,8 +200,8 @@ ok("brake cautious: a loosening is blocked", (tick() or True) and sbw() == 2)
 reset(); seed()
 E._fa_update(lambda s: s.update(brake={"kind": "streak", "why": "test"}))
 ok("brake cautious: a tightening may still pass", (tick() or True) and sbw() == 1)
-reset(); learned(2, since=NOW - 3 * DAY, stepped=NOW - 3 * DAY); seed(lowwin=0.47, lowout=3.0)
-ok("a step taken a few days ago is not undone early: next one waits its week", (tick() or True) and sbw() == 2)
+reset(); learned(2, since=NOW - 3600, stepped=NOW - 3600); seed(lowwin=0.47, lowout=3.0)
+ok("a step with no new settled bets since is not undone early: the next one waits for its own new bets", (tick() or True) and sbw() == 2)
 
 # 6. the buy filter: skip-only, fail closed, order and stakes kept
 tk = "KXNBAGAME-26NOV20DALNYG-DAL"
