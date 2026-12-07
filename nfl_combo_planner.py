@@ -37311,17 +37311,42 @@ def ecg_load_rows():
 def ecg_gate(now=None):
     """The early-cut evidence PER LEAGUE, from the saved shadow rows, remembered in memory for the sell path (which never reads the
     database): {"verdict": overall, "n", "leagues": {league: {"floor": the lowest played share its record backs, "by": {lo: gate}}}}.
-    A league's floor steps down 45 -> 40 -> 35% only while each window [lo, 50%) QUALIFIES for THAT league. Never raises; an unreadable
-    table is UNREADABLE (every floor back to 50%)."""
+    A league's floor steps down 45 -> 40 -> 35% only while each window [lo, 50%) QUALIFIES for THAT league AND the results since that
+    league's last step of its loss-cut clock (else its last step) do not turn against it (#200: a loosening cannot ride a stale lenient verdict):
+    that window turns STALE when those newer results FAIL the lenient bar, or when there are too few for a verdict (under min_n) but at least
+    hold_min of them and they average a loss. Never raises; an unreadable table or a damaged self-tuning file is UNREADABLE (every floor
+    back to 50%); a missing self-tuning file means no step yet (the whole record)."""
     now = now or time.time()
     try:
         rows = ecg_load_rows()
+        if os.path.exists(KNOBS_FILE):                # (#200) a damaged self-tuning file must fail closed (load_json would read it as "no step yet")
+            with open(KNOBS_FILE, encoding="utf-8") as f:
+                if not isinstance(json.load(f), dict):
+                    raise ValueError("self-tuning state is not an object")
+        groups = knob_state().get("groups") or {}     # (#200) each league's last step: the live verdict must also hold on results SINCE it
         leagues, best_n, fails = {}, 0, False
         for lg in sorted({r.get("league") for r in rows if r.get("league")}):
             by, floor = {}, ECG["hi"]
+            e = groups.get(lg)
+            lat = e.get("lat") if isinstance(e, dict) and isinstance(e.get("lat"), dict) else {}
+            since = 0.0                               # the loss-cut clock's OWN last step, else the league's last step of any kind, else the whole record
+            for sv in (lat.get("sl_prog"), e.get("lstep_at") if isinstance(e, dict) else None):
+                if _ecg_num(sv) and sv > 0:
+                    since = float(sv)
+                    break
             for lo in ECG["levels"]:
                 gt = ecg_gate_rows(rows, lo=lo, group=lg)
                 by[lo] = {k: gt[k] for k in ("verdict", "n", "need")}
+                if gt["verdict"] == "QUALIFIES":      # (#200) a lenient pass cannot ride on older results: the ones since the last step must not turn against it
+                    fg = ecg_gate_rows(rows, lo=lo, group=lg, since=since)
+                    fv = fg["verdict"]
+                    if fv == "COLLECTING" and fg["n"] >= ECG["hold_min"]:   # too few for a verdict, but a small window that is losing still blocks
+                        xs = [g for _, g, _ in _ecg_replay(rows, lo, None, lg, since)]
+                        if xs and sum(xs) / len(xs) <= 0:
+                            fv = "LOSING"
+                    by[lo]["fresh"] = fv
+                    if fv in ("FAILS", "LOSING"):
+                        by[lo]["verdict"] = "STALE"
             for lo in ECG["levels"]:                # contiguous: each step down needs its own window to qualify
                 if by[lo]["verdict"] != "QUALIFIES":
                     break
@@ -37329,7 +37354,7 @@ def ecg_gate(now=None):
             leagues[lg] = {"floor": floor, "by": by}
             top = by[ECG["levels"][0]]
             best_n = max(best_n, top["n"])
-            fails = fails or top["verdict"] == "FAILS"
+            fails = fails or top["verdict"] in ("FAILS", "STALE")   # a STALE top window is a verdict against, not "still collecting"
         anyq = any(x["floor"] < ECG["hi"] for x in leagues.values())
         out = {"verdict": "QUALIFIES" if anyq else "FAILS" if fails else "COLLECTING", "n": best_n, "need": ECG["min_n"],
                "leagues": leagues}
@@ -37449,7 +37474,7 @@ LCS_COMBO_HELD_FROM = 1796601600      # 2026-12-07 00:00 UTC, after #942's stand
 PSE = {"every": 180, "per_combo": 1440, "max_combos": 40, "age": 3 * 86400, "max_rows": 60000, "cands": 120, "cand_days": 5,
        "prune_every": 3600}
 PSE["keep"] = (LCS["days"] * 86400) + AP_HOLD + 7 * 86400     # longer than the evidence's lookback plus a Pete Undo's hold, or the weekly step could lose its data
-PSE_STATE = {"ddl": None, "cands": (0.0, frozenset()), "n": {}, "first": {}, "at": {}, "done": set(), "prune": 0.0}
+PSE_STATE = {"ddl": None, "cands": (0.0, frozenset()), "n": {}, "first": {}, "at": {}, "done": {}, "prune": 0.0}
 
 
 def _pse_table():
@@ -37501,7 +37526,9 @@ def _pse_frac(tk, side, now):
 def _pse_done(t):
     """A combo that needs no more rows: remembered in `done` and dropped from the live counters, so PSE['max_combos'] bounds the combos
     being recorded AT ONCE (not every combo this process ever saw) and the counters cannot grow without end."""
-    PSE_STATE["done"].add(t)
+    d = PSE_STATE["done"]
+    d.pop(t, None)
+    d[t] = None                                       # insertion order = age: the oldest is evicted first (#200)
     for k in ("n", "first", "at"):
         PSE_STATE[k].pop(t, None)
 
@@ -37570,8 +37597,9 @@ def pse_pass(view, now=None):
         if now - PSE_STATE["prune"] >= PSE["prune_every"]:
             PSE_STATE["prune"] = now
             pse_prune(now)
-        if len(PSE_STATE["done"]) > 2000:
-            PSE_STATE["done"].clear()
+        d = PSE_STATE["done"]
+        while len(d) > 2000:                        # (#200) evict the oldest, never forget them all at once (a forgotten combo would start recording again)
+            d.pop(next(iter(d)))
         return wrote
     except Exception:
         return 0

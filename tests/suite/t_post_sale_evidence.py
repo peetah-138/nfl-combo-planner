@@ -29,7 +29,7 @@ def fresh(st=None):
     E.save_json(E.LCS_FILE, st if st is not None else {"v": {}, "next": 0})
     E._ledger_table(); E._lcs_table(); E._pse_table()
     E.store_x("delete from loss_cut_state"); E.store_x("delete from sell_log"); E.store_x("delete from combo_post_sale")
-    E.PSE_STATE.update(cands=(0.0, frozenset()), n={}, first={}, at={}, done=set(), prune=0.0)
+    E.PSE_STATE.update(cands=(0.0, frozenset()), n={}, first={}, at={}, done={}, prune=0.0)
     E.LCS_BUF["rows"] = []
 
 
@@ -383,4 +383,15 @@ ok("(B) no dollar sign in the view or the log", "$" not in json.dumps(E.lcs_view
 
 # ================================================================ (B) hold-only
 ok("(B) lcs_review's block needs guard_ok", "block = bool(guard_ok and would" in inspect.getsource(E.lcs_review))
+
+# ================================================================ (#200) the done memory evicts the oldest
+fresh()
+E._pse_frac = lambda tk, side, n: {T: 0.4, T2: 0.8}.get(tk)
+lrow(CB)
+E.PSE_STATE["done"].update({f"OLD{i}": None for i in range(2001)})
+E.pse_pass(cview(), now)
+ok("(#200) past 2000 done combos the oldest is evicted and the newest kept (no full reset)", len(E.PSE_STATE["done"]) == 2000
+   and "OLD0" not in E.PSE_STATE["done"] and "OLD1" in E.PSE_STATE["done"] and "OLD2000" in E.PSE_STATE["done"])
+E._pse_done("OLD5")
+ok("(#200) re-marking a done combo makes it the newest", list(E.PSE_STATE["done"])[-1] == "OLD5" and len(E.PSE_STATE["done"]) == 2000)
 print("done")
