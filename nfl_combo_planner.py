@@ -32181,16 +32181,15 @@ class _RidePasses:
                 return cut_at
             tks = [x["ticker"] for x in c.get("legs") or [] if x.get("ticker")]
             combo = c.get("kind") == "combo"
-            if combo:
-                return cut_at                              # live never holds a combo (lcs_review blocks singles only), so neither does the replay
             t = (c.get("market") or c.get("id")) if combo else (tks[0] if tks else None)
             stamps = self._veto.get(("combo" if combo else "single", t))
             if not stamps or not tks:
                 return cut_at
             lg = (bet_key(tks) if combo else league_key(t)) or "mix"
-            if lg not in self._acts:
-                self._acts[lg] = bool(lcs_acts(lg))
-            if not self._acts[lg]:
+            ak = _lcs_key(lg, "combo" if combo else "single")   # (#191) a combo is held here only where ITS pool turned the veto on, exactly as live
+            if ak not in self._acts:
+                self._acts[ak] = bool(lcs_acts(lg, "combo" if combo else "single"))
+            if not self._acts[ak]:
                 return cut_at
             win, span, brk = LCS["replay_win"], LCS["gap"], SL_GAP
             at = {round(ts): cur for ts, cur in (slp or [])}
@@ -35531,14 +35530,36 @@ def _lcs_damaged():
         return True
 
 
-def lcs_acts(lg):
-    """May the veto ACT in this league right now? Fails closed to False: the kill switch off, the Pi, a mixed or unknown league,
+LCS_COMBO = "|combo"                 # (#191) a league's COMBO pool is its own gate key ("nfl|combo"): combo evidence never turns the single-bet veto on, nor the reverse
+
+
+def _lcs_key(lg, kind="single"):
+    """The gate key for a league and a kind of bet: the league itself for a single, `league|combo` for a combo."""
+    return f"{lg}{LCS_COMBO}" if kind == "combo" and lg is not None else lg
+
+
+def _lcs_base(k):
+    return str(k).split("|", 1)[0]
+
+
+def _lcs_label(k, kind=None):
+    """Plain words for a gate key: 'NFL' for a league, 'NFL combos' for its combo pool."""
+    if kind == "combo" or str(k).endswith(LCS_COMBO):
+        return f"{league_label(_lcs_base(k))} combos"
+    return league_label(k)
+
+
+def lcs_acts(lg, kind="single"):
+    """May the veto ACT in this league right now, for this kind of bet (a single, or a combo: its own pool, #191)? Fails closed to False: the kill switch off, the Pi, a mixed or unknown league,
     a damaged file, a frozen league, a cautious full-auto brake (read live; unreadable counts as cautious), or a league whose record hasn't turned it on."""
     try:
         if ROLE_BACKUP or not lcs_on() or lg in LCS_NOLG or lg is None or _lcs_damaged():
             return False
+        if kind not in ("single", "combo"):
+            return False
+        key = _lcs_key(lg, kind)
         st = _lcs_state()
-        if not (st["v"].get(lg) == 1 and not st["frozen"].get(lg) and not st["frozen"].get(LCS_ALL)):
+        if not (st["v"].get(key) == 1 and not st["frozen"].get(key) and not st["frozen"].get(LCS_ALL)):
             return False
         raw, _why = _ap_raw_fa()                     # the brake is read live, so a mid-day brake stops the veto at once
         return not (raw is None or ap_brake_cautious(raw, time.time()) or st.get("cautious"))
@@ -35675,7 +35696,7 @@ def lcs_review(t, label, need, pre_of, ch_of, p, guard_ok, gw, kind="combo", sid
         lg = (bet_key([tk for _, tk in need]) if kind == "combo" else league_key(t)) or "mix"
         legs, why = lcs_collect(need, pre_of, ch_of, now)
         would, pct = lcs_judge(legs) if legs else (False, None)
-        block = bool(guard_ok and would and kind == "single" and lcs_acts(lg))   # combos feed no evidence (cut combos are unscoreable), so the switch never holds them
+        block = bool(guard_ok and would and kind in ("single", "combo") and lcs_acts(lg, kind))   # (#191) a combo is held only once ITS pool earned it (its own evidence, post-sale prices); HOLD-ONLY: this only ever turns a cut into a hold
         weak = min(legs, key=lambda x: x["q"]) if legs else {}
         lf = _lcs_leg_fracs(need, legs, ch_of, now)     # (#171) record only: every leg's share-of-game-left, beside the weakest leg's
         _lcs_note({"ts": now, "ticker": t, "kind": kind, "side": side, "league": lg,
@@ -35804,7 +35825,7 @@ def _lcs_held_note(acted, now):
                 mq = r.get("mq")
                 pct = f" the model still gave it about {round(100 * mq)}% to win, so" if isinstance(mq, (int, float)) and 0 <= mq <= 1 else ""
                 st["held"].append({"at": round(float(r.get("ts") or now)), "league": r.get("league"),
-                                   "text": f"Loss cut held back in {league_label(r.get('league'))}:{pct} the cut waited."})
+                                   "text": f"Loss cut held back in {_lcs_label(r.get('league'), r.get('kind'))}:{pct} the cut waited."})
             st["held"] = st["held"][-20:]
             save_json(LCS_FILE, st, strict=True)
     except Exception:
@@ -35913,8 +35934,197 @@ def _lcs_held_late(r, out):
         return None
 
 
+# ---- (#191) post-sale prices for COMBOS the loss cut sold: record-only evidence for the combo veto's own pool ----------------
+# A cut combo's own prices stop at the sale (`ticks` and `offers` are written only while it is pending), so a combo cut could
+# never be scored against holding it. This keeps one small row per sample for a combo that a loss-cut row names, AFTER it was
+# cashed, from the Live refresh's own view (record_view, run by the watcher's loop whether or not any screen is open): its legs'
+# chances, which are settled and, from scores already in memory, each leg's share of the game left. NO new request, no sleep, no
+# lock but the history's own (never odds.lock), bounded four ways (a sample gap, rows per combo, combos at once, an age) and pruned
+# well past the evidence's own lookback. It feeds ONLY `_lcs_held_late_combo`, which feeds only the combo pool's evidence.
+PSE = {"every": 180, "per_combo": 120, "max_combos": 40, "age": 3 * 86400, "max_rows": 40000, "cands": 120, "cand_days": 5,
+       "prune_every": 3600}
+PSE["keep"] = (LCS["days"] * 86400) + AP_HOLD + 7 * 86400     # longer than the evidence's lookback plus a Pete Undo's hold, or the weekly step could lose its data
+PSE_STATE = {"ddl": None, "cands": (0.0, frozenset()), "n": {}, "first": {}, "at": {}, "done": set(), "prune": 0.0}
+
+
+def _pse_table():
+    db = STORE.get("db")
+    if db is None:
+        return False
+    if PSE_STATE["ddl"] is db:
+        return True
+    ok = store_x("create table if not exists combo_post_sale(ts real, combo text, q real, lost integer, legs text)") is not None
+    ok = store_x("create index if not exists combo_post_sale_c on combo_post_sale(combo, ts)") is not None and ok
+    ok = store_x("create index if not exists combo_post_sale_ts on combo_post_sale(ts)") is not None and ok
+    if ok:
+        PSE_STATE["ddl"] = db
+    return ok
+
+
+def _pse_cands(now):
+    """Combo tickers a loss-cut row names (written, or still waiting in the buffer): the only combos worth recording. Cached
+    PSE['cands'] seconds. Never raises; an unreadable table = none."""
+    try:
+        at, got = PSE_STATE["cands"]
+        if now - at < PSE["cands"]:
+            return got
+        out = set()
+        with LCS_BUF["lock"]:
+            out |= {r["ticker"] for r in LCS_BUF["rows"] if r.get("kind") == "combo" and r.get("ticker")}
+        if _lcs_table():
+            out |= {r["ticker"] for r in store_rows("select distinct ticker from loss_cut_state where kind='combo' and ts > ?",
+                                                    (now - PSE["cand_days"] * 86400,)) if r.get("ticker")}
+        PSE_STATE["cands"] = (now, frozenset(out))
+        return PSE_STATE["cands"][1]
+    except Exception:
+        return frozenset()
+
+
+def _pse_frac(tk, side, now):
+    """The share of one leg's game still to play, from the score already in memory (the same read as `_lcs_leg_fracs`); None
+    when there is no fresh in-play score. No request."""
+    try:
+        sc = leg_score({"ticker": tk, "side": side})
+        if sc and sc.get("state") == "in" and sc.get("frac") is not None and score_age(ticker_sport(tk) or "", now) <= SL_FEED_AGE:
+            f = float(sc["frac"])
+            return round(f, 3) if math.isfinite(f) else None
+    except Exception:
+        pass
+    return None
+
+
+def pse_sample(v, now):
+    """(combo chance or None, lost 0/1, legs JSON) for one cashed combo's view row. A settled-yes leg counts 1, a settled-no leg 0
+    (and `lost`), an open leg its live chance (else its stored chance); any open leg with no chance = no combo chance (None)."""
+    q, lost, legs = 1.0, 0, []
+    for l in (v.get("legs") or [])[:12]:
+        res = l.get("res")
+        ch = l.get("live") if l.get("live") is not None else l.get("chance")
+        ch = float(ch) if isinstance(ch, (int, float)) and math.isfinite(float(ch)) and 0 <= float(ch) <= 1 else None
+        if res == "no":
+            lost, q = 1, 0.0
+        elif res != "yes":
+            q = None if (ch is None or q is None) else q * ch
+        legs.append({"tk": l.get("ticker"), "side": l.get("side", "yes"), "q": ch if not res else (1.0 if res == "yes" else 0.0),
+                     "res": res or "", "frac": None if res else _pse_frac(l.get("ticker"), l.get("side", "yes"), now)})
+    return (round(q, 5) if q is not None else None), lost, json.dumps(legs)[:3000]
+
+
+def pse_pass(view, now=None):
+    """Called from record_view: one bounded row per cashed combo that a loss-cut row names, until its legs are all settled. Returns the
+    rows written. Never raises, never sells, no network."""
+    try:
+        if ROLE_BACKUP or not STORE.get("db") or not view or not lcs_on():
+            return 0
+        now = now or time.time()
+        cashed = [v for v in view.get("combos") or [] if v.get("group") == "cashed" and v.get("t") and v.get("legs")]
+        if not cashed or not _pse_table():
+            return 0
+        cands = _pse_cands(now)
+        wrote = 0
+        for v in cashed:
+            t = v["t"]
+            if t not in cands or t in PSE_STATE["done"] or now - PSE_STATE["at"].get(t, 0) < PSE["every"]:
+                continue
+            if t not in PSE_STATE["n"]:
+                if len(PSE_STATE["n"]) >= PSE["max_combos"]:
+                    continue                               # combos at once: bounded
+                got = (store_rows("select count(*) n, min(ts) f from combo_post_sale where combo=?", (t,)) or [{}])[0]
+                PSE_STATE["n"][t], PSE_STATE["first"][t] = int(got.get("n") or 0), float(got.get("f") or now)
+            if PSE_STATE["n"][t] >= PSE["per_combo"] or now - PSE_STATE["first"][t] > PSE["age"]:
+                PSE_STATE["done"].add(t)
+                continue
+            PSE_STATE["at"][t] = now
+            q, lost, legs = pse_sample(v, now)
+            if store_x("insert into combo_post_sale(ts, combo, q, lost, legs) values(?,?,?,?,?)", (now, t, q, lost, legs)) is not None:
+                PSE_STATE["n"][t] += 1
+                wrote += 1
+            if all(l.get("res") for l in v["legs"]):
+                PSE_STATE["done"].add(t)                    # every leg settled: nothing more to learn from it
+        if now - PSE_STATE["prune"] >= PSE["prune_every"]:
+            PSE_STATE["prune"] = now
+            pse_prune(now)
+        if len(PSE_STATE["done"]) > 2000:
+            PSE_STATE["done"].clear()
+        return wrote
+    except Exception:
+        return 0
+
+
+def pse_prune(now=None):
+    """By age (PSE['keep']: past the evidence's lookback and an Undo hold) and by a row cap, oldest first. Never raises."""
+    try:
+        now = now or time.time()
+        if not _pse_table():
+            return
+        store_x("delete from combo_post_sale where ts < ?", (now - PSE["keep"],))
+        n = (store_rows("select count(*) n from combo_post_sale") or [{"n": 0}])[0]["n"]
+        if n > PSE["max_rows"]:
+            store_x("delete from combo_post_sale where rowid in (select rowid from combo_post_sale order by ts limit ?)", (n - PSE["max_rows"],))
+    except Exception:
+        pass
+
+
+def _lcs_held_late_combo(r, out, disc=None):
+    """What holding a CUT COMBO would really have paid under today's late-game rule, per contract of payout, from the combo's own
+    post-sale record (`combo_post_sale`). The same rule as a single's `_lcs_held_late`: the veto stands down once LCS['late_elapsed']
+    of a trouble leg's game is played, so a combo still under the line then is sold there, not carried to its result. From the row's
+    time, the first moment ANY leg under SL_UNDER has its game late gives the modelled sale value: the discount Kalshi's offers
+    usually sit at (kalshi_discount in play, never gentler than the discount logged at the real sale `disc`, as the sale itself is
+    judged in knob_sale_expect) x the combo chance x KNOB_HAIRCUT['combo'] (a modelled offer carries the haircut; the real cut sale does not).
+    `out` (how it ended) comes back only with positive evidence that no late sale would have happened: a leg already lost while the
+    combo ended lost; the weakest leg's game late with nothing under the line; or the last recorded combo chance already decided
+    (97% / 3%). Everything else is None (NOT counted): no post-sale rows, a trouble leg's clock unreadable, no combo chance at the
+    late moment, or any error. A missing value is never read as zero. Never raises."""
+    try:
+        wk = r.get("leg")
+        if r.get("kind") != "combo" or not wk or not _pse_table():
+            return None
+        rows = store_rows("select ts, q, lost, legs from combo_post_sale where combo=? and ts >= ? order by ts", (r["ticker"], float(r["ts"])))
+        if not rows:
+            return None
+        d = kalshi_discount(True)
+        try:
+            d = max(d, float(disc)) if disc is not None and 0.5 <= float(disc) <= 1.0 else d
+        except (TypeError, ValueError):
+            pass
+        late_at = LCS["late_elapsed"] - 1e-9
+        clock = late_seen = False
+        for x in rows:
+            if x.get("lost"):
+                return float(out) if float(out) == 0.0 else None   # a dead combo is worth nothing; a lost leg on a combo that still won (a miss was allowed) is not read
+            legs = json.loads(x["legs"])
+            trouble = [l for l in legs if not l.get("res") and l.get("q") is not None and float(l["q"]) < SL_UNDER]
+            if any(l.get("frac") is None for l in trouble):
+                continue                                           # a trouble leg with no readable clock at this moment: skipped, never guessed
+            w = next((l for l in legs if l.get("tk") == wk), None)
+            if w is not None and w.get("frac") is not None:
+                clock = True
+            elif trouble:
+                clock = True
+            if any((1.0 - float(l["frac"])) >= late_at for l in trouble):
+                q = x.get("q")
+                if q is None or not math.isfinite(float(q)):
+                    return None
+                return round(min(KNOB_HAIRCUT["combo"] * d * float(q), 1.0), 4)
+            if w is not None and w.get("frac") is not None and (1.0 - float(w["frac"])) >= late_at:
+                late_seen = True
+        if not clock:
+            return None
+        if late_seen:
+            return out                                              # late, and nothing under the line every time it was looked at
+        decided = [x for x in rows if x.get("q") is not None]
+        lq = float(decided[-1]["q"]) if decided else None
+        if lq is not None and (lq >= 0.97 or lq <= 0.03):
+            return out                                              # decided before the late stretch
+        return None
+    except Exception:
+        return None
+
+
 def _lcs_rows(now):
-    """Cut candidates the guards passed, that the model said to hold, and that ended, scored on what really happened:
+    """(#191: a combo is scored the same way, in its own pool, league key `league|combo`; the held path is _lcs_held_late_combo.)
+    Cut candidates the guards passed, that the model said to hold, and that ended, scored on what really happened:
     {k: when, lg, d: the held path minus the cut path, per contract of payout, s: 1}. One per game (the first).
       - the cut really happened (acted=0): the cut path is the bet's logged sale after fees; the held path is how it ended (1 or 0)
       - the veto really held it (acted=1): the held path is how it ended, or the later logged sale after fees if it was sold
@@ -35933,24 +36143,28 @@ def _lcs_rows(now):
         sales.setdefault(r["ticker"], []).append(r)
     out, seen = [], set()
     for r in rows:
-        if r["kind"] != "single":
-            continue                                        # combos (held or cut) are not evidence, and never take a game's slot below
-        if (r["league"], r["game"]) in seen:
+        combo = r["kind"] == "combo"
+        if r["kind"] != "single" and not combo:
+            continue                                        # any other kind is not evidence
+        gk = _lcs_key(r["league"], "combo" if combo else "single")   # a combo's evidence is its own pool: it never counts toward a single's gate, nor the reverse
+        if (gk, r["game"]) in seen:
             continue
-        seen.add((r["league"], r["game"]))
+        seen.add((gk, r["game"]))
         later = next((x for x in sales.get(r["ticker"], []) if float(x["ts"]) >= r["ts"]), None)
         sale = _lcs_sale_per(later) if later else None
         if r["acted"]:                                  # held back: judged against the offer it had, on the path it really took
             cut, held = r["cutval"], (sale if later else float(r["out"]))
         else:                                           # cut anyway: judged on the real sale, against holding to the end
-            cut, held = sale, _lcs_held_late(r, float(r["out"]))   # live stands the veto down late, so "held" ends at the late sale, not the result
+            cut = sale                                      # live stands the veto down late, so "held" ends at the late sale, not the result
+            held = (_lcs_held_late_combo(r, float(r["out"]), (later or {}).get("disc")) if combo
+                    else _lcs_held_late(r, float(r["out"])))
             if held is None:
                 continue                                    # no recorded prices to judge the late stretch: never counted
         if cut is None or held is None or (later and sale is None):
             continue
         d = float(held) - float(cut)
         if math.isfinite(d):
-            out.append({"k": r["ts"], "lg": r["league"], "d": d, "s": 1.0})
+            out.append({"k": r["ts"], "lg": gk, "d": d, "s": 1.0})
     return out
 
 
@@ -35987,7 +36201,7 @@ def lcs_tick(now=None):
                 return []
             st["cautious"] = bool(cautious)
             for lg in sorted({r["lg"] for r in rows} | set(st["v"])):
-                if lg in LCS_NOLG:
+                if _lcs_base(lg) in LCS_NOLG:
                     continue
                 rs = [r for r in rows if r["lg"] == lg]
                 cur = 1 if st["v"].get(lg) == 1 else 0
@@ -36017,9 +36231,9 @@ def lcs_tick(now=None):
                     st["log"].append({"at": now, "league": lg, "from": cur, "to": new, "why": why, "n": len(rs)})
                     st["log"] = st["log"][-LCS["log"]:]
                     note["on"], note["say"] = bool(new), ("on" if new else "off")
-                    lines.append(f"loss cut state {league_label(lg)}: {'off' if cur == 0 else 'on'} to {'on' if new else 'off'}: {why}")
+                    lines.append(f"loss cut state {_lcs_label(lg)}: {'off' if cur == 0 else 'on'} to {'on' if new else 'off'}: {why}")
                     if new:                               # queued only after the state file is saved (below): no save, no push
-                        pushes.append(f"Loss cut: for {league_label(lg)}, the app now holds back a loss cut when the game model "
+                        pushes.append(f"Loss cut: for {_lcs_label(lg)}, the app now holds back a loss cut when the game model "
                                       f"says a comeback is still realistic. Its own past results backed this. Undo or Freeze it in Settings.")
                 st["last"][lg] = note
             st["next"] = now + 86400
@@ -36071,7 +36285,7 @@ def lcs_entries(now=None):
         for e in st["log"]:
             if isinstance(e, dict) and isinstance(e.get("at"), (int, float)):
                 to = "on" if e.get("to") == 1 else "off"
-                out.append((round(e["at"]), f"Loss cut hold-back for {league_label(e.get('league'))} turned {to}: {str(e.get('why') or '')[:160]}".rstrip(": ")))
+                out.append((round(e["at"]), f"Loss cut hold-back for {_lcs_label(e.get('league'))} turned {to}: {str(e.get('why') or '')[:160]}".rstrip(": ")))
         for e in st["held"]:
             if isinstance(e, dict) and isinstance(e.get("at"), (int, float)) and e.get("text"):
                 out.append((round(e["at"]), str(e["text"])[:200]))
@@ -36091,16 +36305,18 @@ def lcs_view():
             return {"on": True, "text": "The loss-cut hold-back's saved file is unreadable, so it holds nothing back until that is fixed.",
                     "frozen": False, "can_undo": False, "leagues": []}
         st = _lcs_state()
-        lgs = sorted(lg for lg, v in st["v"].items() if v == 1 and lg not in LCS_NOLG)
+        lgs = sorted(lg for lg, v in st["v"].items() if v == 1 and lg not in LCS_NOLG and not str(lg).endswith(LCS_COMBO))
+        cgs = sorted(lg for lg, v in st["v"].items() if v == 1 and _lcs_base(lg) not in LCS_NOLG and str(lg).endswith(LCS_COMBO))
         frozen = bool(st["frozen"].get(LCS_ALL))
-        if lgs:
-            text = (f"The app is holding back loss cuts in {', '.join(league_label(g) for g in lgs)}, "
+        if lgs or cgs:
+            names = [league_label(g) for g in lgs] + [_lcs_label(g) for g in cgs]
+            text = (f"The app is holding back loss cuts in {', '.join(names)}, "
                     "where its own past results backed it. Every other league sells as before.")
         else:
             text = "No league has earned this yet, so it only keeps notes and holds nothing back."
         if frozen:
             text = "Frozen: no loss cuts are held back until you Resume."   # lcs_acts is False while frozen, so every cut sells as before
-        return {"on": True, "text": text, "frozen": frozen, "can_undo": bool(lgs), "leagues": lgs}
+        return {"on": True, "text": text, "frozen": frozen, "can_undo": bool(lgs or cgs), "leagues": lgs, "combo_leagues": cgs}
     except Exception:
         return off
 
@@ -36108,13 +36324,14 @@ def lcs_view():
 def lcs_undo_act():
     """Undo (the Settings button): every league now holding cuts back goes off and stays off for 14 days. (ok, message)."""
     try:
-        lgs = lcs_view().get("leagues") or []
+        vw = lcs_view()
+        lgs = list(vw.get("leagues") or []) + list(vw.get("combo_leagues") or [])   # (#191) the one Undo covers singles and combos; each key is undone on its own
         if not lgs:
             return False, "Nothing to undo: no league is holding loss cuts back right now."
         done = [g for g in lgs if lcs_undo(g) is not None]
         if not done:
             return False, "Couldn't undo that just now. Please try again."
-        return True, (f"Loss cut hold-back is off for {', '.join(league_label(g) for g in done)} and stays off for 2 weeks.")
+        return True, (f"Loss cut hold-back is off for {', '.join(_lcs_label(g) for g in done)} and stays off for 2 weeks.")
     except Exception:
         return False, "Couldn't undo that just now. Please try again."
 
@@ -38456,6 +38673,7 @@ def record_view(view):
     for x in view.get("singles") or []:             # single bets and spreads: their game's story too
         if x.get("state") in ("live", "pre") and x.get("ticker"):
             _legs(x["t"], [x])
+    pse_pass(view, now)                              # (#191) record-only: post-sale prices of loss-cut combos (never raises, no network)
     exposure_paper_pass(view, now)                   # (#335) paper only: never raises; read back only by `_fal_load` (#144), a full-auto-only bar
     for e in ev:
         store_x("insert into events values(?,?,?,?)", (now, e["kind"], e.get("combo"), e["text"]))
