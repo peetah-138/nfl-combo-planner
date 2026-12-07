@@ -779,6 +779,8 @@ if __name__ == "__main__":
             continue                                       # its loosening runs on exit_shadow hold-route rows this sim does not seed: covered end to end in t_autopilot_sbwin
         if rec == "ride":
             continue                                       # (ride_auto) needs the per-bet replay of a Let it ride notch, which this sim does not seed: covered end to end (steps, weekly limit, brake, freeze, undo) in t_auto_ride
+        if rec in ("excl", "pbudget"):
+            continue                                       # (#190) their loosening needs the practice panel's per-bet rows and a closing-line record this sim does not seed: covered end to end (fence, gate, brake, freeze, undo) in t_auto_size_mix
         if rec == "timing":
             continue                                       # the sim never exercises timing's loosening: it can turn back on by itself (shared gate + paper evidence from skipped windows) but that needs the skip/paper-evidence setup covered in t_autopilot_timing_skip, which these scenarios don't build
         ok(f"the autopilot loosened its {rec} setting", rec in loose_recs,

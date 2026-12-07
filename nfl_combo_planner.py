@@ -26471,13 +26471,20 @@ class FaShareGuard:
     no learned share (every one at 100%) reads nothing and holds nothing. Raises when the numbers or today's bets can't be read:
     the caller then approves nothing this pass (fail closed, as fal_filter does)."""
 
-    def __init__(self, st, cap, day, now):
+    def __init__(self, st, cap, day, now, budget=None):
         vals, err = _fal_vals(st)
         if err:
             raise ValueError(err)
         self.sh = {k: x for k, x in vals["share"].items() if x < FAL_START["share"] - 1e-9}
+        self.ex = {k for k, x in vals["excl"].items() if x >= 0.5}   # (#190) leagues / bet types autopilot left out: skip-only, no database read needed
+        pb = vals["pbudget"]
+        self.pb, self.bud, self.total = (pb if pb < FAL_START["pbudget"] - 1e-9 else None), None, 0.0
+        if self.pb is not None:                                      # (#190) a smaller share of the panel budget: judged on the budget the pass itself uses
+            self.bud = float(budget) if budget is not None else _pbudget_base()
+            if not math.isfinite(self.bud) or self.bud <= 0:
+                raise ValueError("no readable panel budget")
         self.cap, self.spent = float(cap), defaultdict(float)
-        if self.sh:
+        if self.sh or self.pb is not None:
             if not STORE["db"]:
                 raise ValueError("today's bets can't be read")      # fail closed: never treat unreadable as "nothing spent"
             _panel_table()
@@ -26498,17 +26505,29 @@ class FaShareGuard:
                     continue
                 if not (c.get("state") in PANEL_LIVE or c.get("bought_at") or c.get("result")):
                     continue
+                self.total += float(c.get("stake") or 0)
                 for k in share_keys(c):
                     self.spent[k] += float(c.get("stake") or 0)
 
-    def allows(self, c, s):
-        for k in share_keys(c):
+    def why(self, c, s):
+        """None when the bet may pass, else why it is left out: 'excluded' (its league / bet type is left out), 'budget' (it would take the
+        day past the learned share of Pete's panel budget) or 'share' (past its league's / bet type's share of the day's cap)."""
+        ks = share_keys(c)
+        if self.ex and any(k.split(":", 1)[1] in self.ex for k in ks):
+            return "excluded"                                # never "first bet of the day": a left-out league buys nothing
+        if self.pb is not None and self.total + s > self.pb * self.bud + 1e-9:
+            return "budget"
+        for k in ks:
             x = self.sh.get(k.split(":", 1)[1])
             if x is not None and self.spent[k] > 1e-9 and self.spent[k] + s > x * self.cap + 1e-9:
-                return False
-        return True
+                return "share"
+        return None
+
+    def allows(self, c, s):
+        return self.why(c, s) is None
 
     def take(self, c, s):
+        self.total += s
         for k in share_keys(c):
             self.spent[k] += s
 
@@ -26569,7 +26588,7 @@ def _full_auto_pass(paused=False, may_trade=True, now=None, log=print):
                 if not (math.isfinite(mult0) and math.isfinite(loss0) and math.isfinite(budget0)):
                     raise ValueError("sizing numbers are not readable")
                 if items0 and fal_on(st):                    # a bet a budget share would stop is not an open-slot skip
-                    g0, kept0 = FaShareGuard(st, v["cap"], _panel_day(real0.get("at")), now), []
+                    g0, kept0 = FaShareGuard(st, v["cap"], _panel_day(real0.get("at")), now, budget=float(real0.get("budget") or CFG.get("panel_budget", PANEL["budget"]))), []
                     room0, free0, left0, bud0 = float(v["room"]), float(v["free"]), loss0, budget0
                     for c in items0:                         # sized as the live pass sizes them (_fa_sized), each as if the ones before were bought
                         s0 = _fa_sized(float(c.get("stake") or 0), _fa_knob(caut["level"], "size"), mult0, room0, free0, left0, bud0)
@@ -26594,7 +26613,7 @@ def _full_auto_pass(paused=False, may_trade=True, now=None, log=print):
         return None
     own, skipped = {}, []
     try:
-        guard = FaShareGuard(st, v["cap"], _panel_day(real.get("at")), now) if fal_on(st) else None
+        guard = FaShareGuard(st, v["cap"], _panel_day(real.get("at")), now, budget=float(real.get("budget") or CFG.get("panel_budget", PANEL["budget"]))) if fal_on(st) else None
     except Exception as err:                              # unreadable shares or bets: approve nothing this pass
         log("full auto budget shares: nothing approved:", type(err).__name__, err)
         return None
@@ -26612,8 +26631,12 @@ def _full_auto_pass(paused=False, may_trade=True, now=None, log=print):
         left = max(0.0, loss_room - taken)               # (#632) what this pass has not yet taken of the loss room
         s = _fa_sized(normal, _fa_knob(caut["level"], "size"), mult, room, free, left, budget - riding - taken)   # cautious: smaller bets
         s = _fa_loss_fit(s, left)                        # (#632) at ANY size (normal or grown) a bet never passes the loss room: trimmed to it, or left out
-        if guard and not guard.allows(c, s):
-            _skipl_bet(c, real.get("at"), "over its league's or bet type's share of the day's cap", {"share": dict(guard.sh)}, now=now)
+        why_g = guard.why(c, s) if guard else None
+        if why_g:
+            _skipl_bet(c, real.get("at"), ("autopilot left this league or bet type out (a weak record)" if why_g == "excluded" else
+                                           "over the share of your daily panel budget autopilot allows" if why_g == "budget" else
+                                           "over its league's or bet type's share of the day's cap"),
+                       {"share": dict(guard.sh), "left_out": sorted(guard.ex), "budget_share": guard.pb}, now=now)
             continue                                      # (#145 step 6) over its league's / bet type's share of the day's cap: left out, not an open-slot skip
         if s >= PANEL_OWN_MIN and s <= room + 0.01 and s <= free + 0.01 and len(ids) >= slots:
             skipped.append(c)                             # (#145) it fit everything except the open-bet limit
@@ -26698,7 +26721,9 @@ FAL = {"week": 7 * 86400, "look": 6 * 3600, "judge_max": 14 * 86400, "days": 60,
        "stake": {"lo": 0.5, "hi": 1.5, "step": 0.05},        # (#145 step 7) bet size as a multiple of today's size; a step is 5% of the CURRENT size
        "capuse": {"lo": 0.5, "hi": 1.0, "step": 0.05},       # (#145 step 7) the share of Pete's daily cap full auto may use
        "ride": {"lo": 0.75, "hi": 1.4, "step": 0.05},        # (ride_auto) the Let it ride multiplier, per league, on top of Pete's slider (a bigger one sells sooner)
-       "timing": {"lo": 0, "hi": 1, "step": 1}}              # (#145 step 8) one buy-timing bucket: 0 = buy as usual, 1 = skip full auto's buys in it
+       "timing": {"lo": 0, "hi": 1, "step": 1},              # (#145 step 8) one buy-timing bucket: 0 = buy as usual, 1 = skip full auto's buys in it
+       "excl": {"lo": 0, "hi": 1, "step": 1},                # (#190) one league or bet type: 0 = included (Pete's start), 1 = left out of full auto's buys
+       "pbudget": {"lo": 0.5, "hi": 1.0, "step": 0.05}}      # (#190) the share of Pete's daily panel budget full auto may use: never above 100%, never below 50%
 # Edge-decay tighten (SKIP ONLY, ON by default; kill switch: an explicit False in the full-auto file's `edge_decay`). A bar whose recent bets
 # are clearly worse than its older ones tightens ONE step, on lighter evidence than a loosening needs. Never loosens, never adds a buy.
 EDGE_DECAY = {"recs": ("bar", "sbev", "sbwin"), "recent": 14 * 86400, "min_recent": 8, "min_old": 20, "min_stopped": 3,
@@ -26712,7 +26737,7 @@ AP_DAILY = ("bar", "sbev", "skipfilter", "sbwin", "timing")
 # (#145 step 8) Buy timing, SKIP ONLY and ON by Pete's opt-in. False = a true no-op (nothing registered, saved timing values ignored).
 # On, it does nothing until the shared evidence rule passes for a bucket (42 days of timing data, 40 bets, older 70% / newer 30%, bootstrap).
 TIMING_LIVE = True
-FAL_START = {"bar": 0.0, "sbev": 0, "skipfilter": 0, "sbwin": 0, "game": 0.30, "open": FA["max_open"], "share": 1.0, "stake": 1.0, "capuse": 1.0, "timing": 0, "ride": 1.0}   # = today's behaviour (the identity); "open" starts from Pete's own number
+FAL_START = {"bar": 0.0, "sbev": 0, "skipfilter": 0, "sbwin": 0, "game": 0.30, "open": FA["max_open"], "share": 1.0, "stake": 1.0, "capuse": 1.0, "timing": 0, "ride": 1.0, "excl": 0, "pbudget": 1.0}   # = today's behaviour (the identity); "open" starts from Pete's own number
 FAL_RECS = ("bar", "sbev", "game", "open", "share", "stake", "capuse", "skipfilter", "sbwin")
 SBWIN_STEP = 0.05                                            # (sbwin) one level = this much more win chance than SB_WIN_MIN (which itself is NEVER changed: exit_shadow keeps logging today's rule)
 FAL_SKIPF = {"min_n": 20, "keep": 90 * 86400}                # (skipfilter) skipped slots a league needs before its evidence counts at all
@@ -26722,7 +26747,9 @@ FAL_NAMES = {"bar": "Combo bars, league by league", "sbev": "Smart Buy bars", "g
              "skipfilter": "Extra buy bar from what the filters skipped",
              "sbwin": "Smart Buy hold-route win-chance bar",
              "timing": "Skip buys in a losing hours-before-start window",
-             "ride": "Let it ride, league by league (on top of your slider)"}
+             "ride": "Let it ride, league by league (on top of your slider)",
+             "excl": "Leave a weak league or bet type out of full auto's buys",
+             "pbudget": "How much of your daily panel budget it uses"}
 FAL_RIDE = {"min_n": 40, "rows": 120, "secs": 20.0, "cache": 1500, "live_cache": 30}   # (ride_auto) bets a league needs, replayed rows kept per league (newest), time budget of one load, load / live-read cache lifetimes
 FAL_OPEN = {"min_n": 25, "loose_mult": 2, "loose_wait": 14 * 86400, "keep": 90 * 86400, "look": 600}
 # (#145 step 6) the budget-share record: judged on the PRACTICE (paper) panel's settled bets, which the shares never filter, so a
@@ -26738,10 +26765,23 @@ FAL_SHARE = {"min_n": 40, "loose_mult": 2, "loose_wait": 14 * 86400, "clv_n": 10
 FAL_RISK = {"min_n": 40, "loose_mult": 2, "loose_wait": 14 * 86400, "days": 30, "net_min_n": 10, "quiet": 14 * 86400,
             "brake_week": 7 * 86400, "tight_min_n": 5, "keep_sizes": 400}
 FAL_RISKY = ("stake", "capuse")
-FAL_SLOW = {"open": FAL_OPEN, "share": FAL_SHARE, "stake": FAL_RISK, "capuse": FAL_RISK}   # records that loosen slowly (the tighter step is always the fast one)
+# (#190) full auto learns two more things, SKIP-ONLY (neither can add a bet or make one bigger), through the same shared gate (older 70% picks,
+# newest 30% agree, net of fees, bootstrap low end above zero, the record's own minimum sample), judged on the practice panel's settled bets
+# (which neither one filters, so a left-out league and a shrunk budget keep producing evidence). Pete's own numbers are the start and the
+# loose end: 'excl' (a league or bet type left out; start 0 = included; at most `max_leagues` leagues at once, never both bet types)
+# and 'pbudget' (a share of Pete's daily panel budget, 50% to 100%, 5-pt steps, never above his number). Pacing is by NEW settled
+# results: a step needs `pace_k` settled results on that setting's own key since its last step (the one-week floor stays under it).
+# A loosening (putting a left-out league back, giving budget back) is the careful direction: it needs the brake calm and quiet, twice the
+# sample, 14 days since the last move, a readable non-negative closing-line value, and the paper check with no thin-data relax.
+FAL_EXCL = {"min_n": 40, "loose_mult": 2, "loose_wait": 14 * 86400, "clv_n": 10, "max_leagues": 2, "min_leagues": 3, "pace_k": 20}
+FAL_PBUDGET = {"min_n": 40, "loose_mult": 2, "loose_wait": 14 * 86400, "clv_n": 10, "tight_max": 3, "pace_k": 20}
+FAL_PACED = {"excl": FAL_EXCL, "pbudget": FAL_PBUDGET}      # records paced by new settled results
+AP_NEEDS_QUIET = FAL_RISKY + ("excl", "pbudget")             # a loosening of these needs the brake quiet for two weeks (as bet size and cap use)
+FAL_SLOW = {"open": FAL_OPEN, "share": FAL_SHARE, "stake": FAL_RISK, "capuse": FAL_RISK, "excl": FAL_EXCL, "pbudget": FAL_PBUDGET}   # records that loosen slowly (the tighter step is always the fast one)
 # plan section 3: settings that depend on each other are never moved in the same week (size and cap use; bar, share, size and cap use)
-AP_EXCL = {"bar": ("share", "stake", "capuse"), "share": ("bar", "stake", "capuse"),
-           "stake": ("capuse", "bar", "share"), "capuse": ("stake", "bar", "share"),
+AP_EXCL = {"bar": ("share", "stake", "capuse", "excl", "pbudget"), "share": ("bar", "stake", "capuse", "excl", "pbudget"),
+           "stake": ("capuse", "bar", "share", "pbudget"), "capuse": ("stake", "bar", "share", "pbudget"),
+           "excl": ("share", "bar", "pbudget"), "pbudget": ("share", "bar", "stake", "capuse", "excl"),   # (#190) they act on the same spend, so never the same week
            "sbev": ("skipfilter", "sbwin"), "skipfilter": ("sbev", "sbwin"),   # three bars on Smart Buy's keep-or-skip call (the first two on one expected-dollars number): never moved in the same week, so each one's effect stays separable
            "sbwin": ("sbev", "skipfilter")}
 AP_WEEK_MAX = 2                                              # plan section 3: at most two autopilot settings change in one week
@@ -26845,7 +26885,7 @@ def ap_clamp(rec, v):
         v = min(v, 1.0)
     if rec == "ride":
         return round(float(v), 2)                            # a ride step is one 0.05 notch: always a clean two-decimal number
-    return int(round(v)) if rec in ("sbev", "open", "skipfilter", "sbwin") else round(float(v), 4)
+    return int(round(v)) if rec in ("sbev", "open", "skipfilter", "sbwin", "excl") else round(float(v), 4)
 
 
 def _ap_looser(rec, a, b):
@@ -26924,10 +26964,10 @@ def fal_on(st):
 
 
 def _fal_key(rec, lg=None):
-    return {"game": "game_share", "open": "open_slots", "stake": "stake_mult", "capuse": "cap_use"}.get(rec) or f"{rec}:{lg}"
+    return {"game": "game_share", "open": "open_slots", "stake": "stake_mult", "capuse": "cap_use", "pbudget": "pbudget_mult"}.get(rec) or f"{rec}:{lg}"
 
 
-_FAL_KNOWN_RECS = ("bar", "sbev", "share", "skipfilter", "sbwin", "timing", "ride")   # the one list of prefixed record types (a test ties it to AP_REG)
+_FAL_KNOWN_RECS = ("bar", "sbev", "share", "skipfilter", "sbwin", "timing", "ride", "excl")   # the one list of prefixed record types (a test ties it to AP_REG)
 
 
 def _fal_split(key):
@@ -26940,6 +26980,8 @@ def _fal_split(key):
         return "stake", None
     if key == "cap_use":
         return "capuse", None
+    if key == "pbudget_mult":
+        return "pbudget", None
     rec, lg = key.split(":", 1)
     if rec not in _FAL_KNOWN_RECS or not lg:
         raise ValueError(key)
@@ -26963,8 +27005,8 @@ def _fal_unknown_key(key):
 def _fal_vals(st):
     """(values, None) or (None, why). values = {'bar': {league: points}, 'sbev': {league: level}, 'game': share}. Nothing
     saved yet = the start values. A value that isn't a plain number inside its fixed range is a blocker, never a guess."""
-    out = {"bar": {}, "sbev": {}, "skipfilter": {}, "sbwin": {}, "share": {}, "timing": {}, "ride": {}, "game": FAL_START["game"], "open": _ap_open_base(st),
-           "stake": FAL_START["stake"], "capuse": FAL_START["capuse"]}
+    out = {"bar": {}, "sbev": {}, "skipfilter": {}, "sbwin": {}, "share": {}, "timing": {}, "ride": {}, "excl": {}, "game": FAL_START["game"], "open": _ap_open_base(st),
+           "stake": FAL_START["stake"], "capuse": FAL_START["capuse"], "pbudget": FAL_START["pbudget"]}
     L = st.get("lessons")
     if L is None:
         return out, None
@@ -26994,8 +27036,10 @@ def _fal_vals(st):
             rec, lg = _fal_split(key)
             if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v):
                 raise ValueError(key)
-            if rec == "timing" and v not in (0, 1):
+            if rec in ("timing", "excl") and v not in (0, 1):
                 raise ValueError(key)
+            if rec == "excl" and not _excl_key_ok(lg):
+                raise ValueError(key)                        # (#190) only a league or '@combo' / '@single' can be left out (never the mixed-sports key)
             b = FAL[rec]
             if not b["lo"] - 1e-9 <= v <= b["hi"] + 1e-9 or (rec in ("sbev", "skipfilter", "sbwin") and int(v) != v):
                 raise ValueError(key)
@@ -27005,10 +27049,10 @@ def _fal_vals(st):
                 if int(v) != v:
                     raise ValueError(key)
                 out["open"] = int(v)
-            elif rec in FAL_RISKY:
+            elif rec in FAL_RISKY or rec == "pbudget":
                 out[rec] = float(v)
             else:
-                out[rec][lg] = int(v) if rec in ("sbev", "skipfilter", "sbwin", "timing") else float(v)
+                out[rec][lg] = int(v) if rec in ("sbev", "skipfilter", "sbwin", "timing", "excl") else float(v)
         return out, None
     except Exception:
         return None, ("Full auto's learned numbers couldn't be read, so it approves nothing until they can. "
@@ -27017,7 +27061,7 @@ def _fal_vals(st):
 
 def _fal_cur(vals, key):
     rec, lg = _fal_split(key)
-    return vals[rec] if rec in ("game", "open") + FAL_RISKY else vals[rec].get(lg, FAL_START[rec])
+    return vals[rec] if rec in ("game", "open", "pbudget") + FAL_RISKY else vals[rec].get(lg, FAL_START[rec])
 
 
 def _fal_moves(rec, cur, rs=None, passes=None):
@@ -27040,6 +27084,13 @@ def _fal_moves(rec, cur, rs=None, passes=None):
             return []                                        # outside what Pete's slider allows (he moved it): leave it, the read side already clamps
         up, dn = round(cur + b["step"], 2), round(cur - b["step"], 2)
         return [d for d in (("tighter", up) if up <= hi + 1e-9 else None, ("looser", dn) if dn >= lo - 1e-9 else None) if d]
+    if rec == "pbudget":                                     # (#190) the first 5-pt value (at most 3 steps) that changes which of the bets pass; looser = ONE 5-pt step back
+        out = []
+        for d in ("tighter", "looser"):
+            v = None if d == "looser" and cur >= s0 - 1e-9 else _pbudget_step(rs, passes, cur, d)
+            if v is not None:
+                out.append((d, v))
+        return out
     if rec == "share":
         out = []
         for d in ("tighter", "looser"):
@@ -27061,7 +27112,7 @@ def _fal_moves(rec, cur, rs=None, passes=None):
     if (cur - s0) * sg > 1e-9:
         lo = cur - sg * b["step"]
         out.append(("looser", s0 if (lo - s0) * sg < 0 else lo))
-    return [(d, int(round(v)) if rec in ("sbev", "skipfilter", "sbwin") else round(v, 4)) for d, v in out]
+    return [(d, int(round(v)) if rec in ("sbev", "skipfilter", "sbwin", "excl") else round(v, 4)) for d, v in out]
 
 
 def _fal_min_n(rec):
@@ -27069,7 +27120,7 @@ def _fal_min_n(rec):
     return {"bar": LGSH["k_roi"], "sbev": SB_OPTIN["n"], "game": EXPO["dollar_n"], "open": FAL_OPEN["min_n"],
             "share": FAL_SHARE["min_n"], "stake": FAL_RISK["min_n"], "capuse": FAL_RISK["min_n"],
             "skipfilter": FAL_SKIPF["min_n"], "sbwin": SB_OPTIN["n"],
-            "timing": FAL_TIMING["min_n"], "ride": FAL_RIDE["min_n"]}[rec]
+            "timing": FAL_TIMING["min_n"], "ride": FAL_RIDE["min_n"], "excl": FAL_EXCL["min_n"], "pbudget": FAL_PBUDGET["min_n"]}[rec]
 
 
 def share_keys(c):
@@ -27586,6 +27637,85 @@ def _capuse_load(now):
     return ({"cap_use": rows} if rows else {}), _capuse_passes
 
 
+# ---- (#190) leave a weak league or bet type out ('excl') and use a smaller share of Pete's daily panel budget ('pbudget'): both SKIP-ONLY.
+def _excl_key_ok(lg):
+    """A league key, '@combo' or '@single' can be left out; the mixed-sports key ('mix') and anything odd never can."""
+    return isinstance(lg, str) and bool(lg) and lg != "mix" and (not lg.startswith("@") or lg in FAL_SHARE["kinds"])
+
+
+def _excl_passes(rs, v):
+    return [v < 0.5 for _ in rs]                             # value 1 = left out: none of the key's bets pass
+
+
+def _excl_load(now):
+    """({'excl:<league or @kind>': [row]}, passes): the practice panel's settled bets, which leaving a league out never filters, so a
+    left-out league keeps producing (shadow) evidence that could win it back. The same rows, fitted to the live cap, as the budget
+    shares use. RAISES when unreadable."""
+    by, _ = _share_load(now)
+    out = {}
+    for k, rows in by.items():
+        lg = k.split(":", 1)[1]
+        if _excl_key_ok(lg):
+            out[_fal_key("excl", lg)] = rows
+    return out, _excl_passes
+
+
+def _excl_cap_hit(vals, a):
+    """True when this step would leave out one more league or bet type than the fence allows: at most FAL_EXCL['max_leagues'] leagues
+    at once, and never both bet types (so full auto can never be left with nothing to buy). Only a tightening can hit it. Used by the
+    look and the write; can't tell = hold."""
+    try:
+        if _fal_split(a.get("key") or "")[0] != "excl" or a.get("dir") != "tighter":
+            return False
+        lg = _fal_split(a["key"])[1]
+        ex = {k for k, v in vals["excl"].items() if v >= 0.5}
+        if lg in FAL_SHARE["kinds"]:
+            return any(k in ex for k in FAL_SHARE["kinds"] if k != lg)
+        return sum(1 for k in ex if k not in FAL_SHARE["kinds"]) >= FAL_EXCL["max_leagues"]
+    except Exception:
+        return True
+
+
+def _pbudget_base():
+    b = float(CFG.get("panel_budget", PANEL["budget"]))
+    if not math.isfinite(b) or b <= 0:
+        raise ValueError("no readable panel budget")
+    return b
+
+
+def _pbudget_passes(rs, v):
+    """The replay of the SAME rule FaShareGuard enforces: a bet passes while its day's running total (of the bets that passed) stays inside
+    v of the daily panel budget (`base`)."""
+    return _capuse_passes(rs, v)
+
+
+def _pbudget_load(now):
+    """({'pbudget_mult': [row]}, passes) from the practice panel's settled bets (never filtered), each day first fitted into the live daily
+    cap (_share_load), judged against Pete's panel budget. Every bet counts once. RAISES when unreadable."""
+    by, _ = _share_load(now)
+    base = _pbudget_base()
+    rows = sorted([dict(r, base=base) for k in ("share:@combo", "share:@single") for r in by.get(k, [])], key=lambda r: (r["day"], r["k"]))
+    return ({"pbudget_mult": rows} if rows else {}), _pbudget_passes
+
+
+def _pbudget_step(rs, passes, cur, dirn):
+    """The next budget share from `cur`. Looser: exactly ONE 5-pt step back (reaching 100% clears it). Tighter: the first of the next three 5-pt
+    values that changes which of the bets pass (a step no bet ever reached could not be shown to help or hurt); None when there is none, and
+    never below the 50% floor. So it stays still while Pete's budget is well above what the daily cap lets full auto spend."""
+    b = FAL["pbudget"]
+    if dirn == "looser":
+        v = round(cur + b["step"], 4)
+        return b["hi"] if v >= b["hi"] - 1e-9 else v
+    here = passes(rs, cur)
+    for n in range(1, FAL_PBUDGET["tight_max"] + 1):
+        v = round(cur - n * b["step"], 4)
+        if v < b["lo"] - 1e-9:
+            return None
+        if passes(rs, v) != here:
+            return v
+    return None
+
+
 _TIMING_ALIAS = {"lt1h": "lt1h", "<1h": "lt1h", "under1h": "lt1h", "under 1h": "lt1h", "0-1h": "lt1h",
                  "1-6h": "1-6h", "1to6h": "1-6h", "1-6": "1-6h",
                  "6-24h": "6-24h", "6to24h": "6-24h", "6-24": "6-24h",
@@ -27900,6 +28030,10 @@ def _fal_load(rec, now):
         return _stake_load(now)
     if rec == "capuse":
         return _capuse_load(now)
+    if rec == "excl":
+        return _excl_load(now)
+    if rec == "pbudget":
+        return _pbudget_load(now)
     if rec == "timing":
         return _timing_load(now)
     if rec == "bar":
@@ -28030,6 +28164,10 @@ def _fal_val_text(rec, v):
         return f"{int(v)} open bets"
     if rec == "share":
         return f"{v * 100:g}% of the day's cap"
+    if rec == "excl":
+        return "left out of full auto's buys" if v >= 0.5 else "included"
+    if rec == "pbudget":
+        return f"{round(v * 100):g}% of your daily panel budget"
     if rec == "stake":
         return f"{round(v * 100):g}% of today's bet size"   # steps compound (5% of the CURRENT size): show 90%, not 90.3%
     if rec == "capuse":
@@ -28050,8 +28188,10 @@ def _fal_change(key, dirn, to=None):
         return f"Nudged {_fal_name(key)} {'a little more cautious' if dirn == 'tighter' else 'a little bolder'}"
     if rec == "timing":
         return f"{'Stopped' if dirn == 'tighter' else 'Started again'} full-auto buys {FAL_TIMING_WINDOWS[_fal_split(key)[1]]}"
-    up = (dirn == "tighter") != (rec in ("game", "open", "share") + FAL_RISKY)
-    tail = f" to {_fal_val_text(rec, to)}" if rec in ("game", "open", "share") + FAL_RISKY and to is not None else " one level" if rec in ("sbev", "skipfilter", "sbwin") else " a little"
+    if rec == "excl":
+        return f"{'Left' if dirn == 'tighter' else 'Put'} {_fal_name(key)} {'out of' if dirn == 'tighter' else 'back into'} full auto's buys"
+    up = (dirn == "tighter") != (rec in ("game", "open", "share", "pbudget") + FAL_RISKY)
+    tail = f" to {_fal_val_text(rec, to)}" if rec in ("game", "open", "share", "pbudget") + FAL_RISKY and to is not None else " one level" if rec in ("sbev", "skipfilter", "sbwin") else " a little"
     return f"{'Raised' if up else 'Lowered'} the {_fal_name(key)}{tail}"
 
 
@@ -28069,6 +28209,10 @@ def _fal_name(key):
         return "bet size"
     if rec == "capuse":
         return "share of the daily cap it uses"
+    if rec == "pbudget":
+        return "share of your daily panel budget it uses"
+    if rec == "excl":
+        return "combo bets" if lg == "@combo" else "single bets" if lg == "@single" else f"{league_label(lg)} bets"
     if rec == "share":
         return ("combo budget share" if lg == "@combo" else "single-bet budget share" if lg == "@single"
                 else "mixed-sports budget share" if lg == "mix" else f"{league_label(lg)} budget share")
@@ -28091,6 +28235,9 @@ ap_register("sbwin", FAL_NAMES["sbwin"], lambda rec, now: _fal_load(rec, now), _
 ap_register("ride", FAL_NAMES["ride"], lambda rec, now: _ride_load(rec, now), _fal_min_n, _fal_val_text, FAL["ride"], FAL_START["ride"], 1)
 if TIMING_LIVE:                                      # (#145 step 8) skip-only buy timing; tighter = skip a bucket (value 1), start = buy as usual (0)
     ap_register("timing", FAL_NAMES["timing"], lambda rec, now: _fal_load(rec, now), _fal_min_n, _fal_val_text, FAL["timing"], FAL_START["timing"], 1)
+# (#190) full auto's two skip-only learned settings: a league / bet type left out (tighter = 1) and the share of Pete's panel budget (tighter = smaller)
+ap_register("excl", FAL_NAMES["excl"], lambda rec, now: _fal_load(rec, now), _fal_min_n, _fal_val_text, FAL["excl"], FAL_START["excl"], 1)
+ap_register("pbudget", FAL_NAMES["pbudget"], lambda rec, now: _fal_load(rec, now), _fal_min_n, _fal_val_text, FAL["pbudget"], FAL_START["pbudget"], -1)
 
 
 def _leg_set(legs):
@@ -28123,6 +28270,26 @@ def _fal_slow(L, key, rs, now, rec="open"):
     since = (L.get("since") or {}).get(key) or 0
     f = FAL_SLOW[rec]
     return now - float(since) < f["loose_wait"] or len(rs) < f["loose_mult"] * f["min_n"]
+
+
+def _fal_paced(L, key, rs, rec):
+    """(#190) True when a paced setting ('excl', 'pbudget') must WAIT: fewer than its pace_k NEW settled results on its own key since it last
+    moved (pacing is by results, not the calendar; the one-week floor still applies on top). Never moved = no wait. A row with no readable
+    time counts as old, so an unreadable row can only make it wait longer."""
+    f = FAL_PACED.get(rec)
+    if not f:
+        return False
+    since = float((L.get("since") or {}).get(key) or 0)
+    if since <= 0:
+        return False
+    new = 0
+    for r in rs:
+        try:
+            if float(r["k"]) > since:
+                new += 1
+        except Exception:
+            continue
+    return new < f["pace_k"]
 
 
 def _edge_decay_on(st):
@@ -28321,7 +28488,12 @@ def _fal_plan(st, now):
                         continue                             # brake priority, or held after Pete's Undo: nothing loosens
                     if rec in FAL_SLOW and dirn == "looser" and _fal_slow(L, key, rs, now, rec):
                         continue                             # (#145) tighten fast, loosen slow
-                    if rec == "share" and dirn == "looser" and not _share_clv_ok(rs):
+                    if rec in AP_NEEDS_QUIET and dirn == "looser" and not _ap_quiet(st, now)[0]:
+                        continue                             # (#190) putting a league back / giving budget back needs the brake quiet for two weeks
+                    if rec in FAL_PACED and _fal_paced(L, key, rs, rec):
+                        s["note"] = f"waits for {FAL_PACED[rec]['pace_k']} new settled results on this setting"
+                        continue                             # (#190) paced by new settled results, not the calendar
+                    if rec in ("share", "excl", "pbudget") and dirn == "looser" and not _share_clv_ok(rs):
                         continue                             # (#145 step 6) a share is only given back on readable, non-negative closing-line value
                     if borrow and dirn == "looser" and (rec != "bar" or (L.get("src") or {}).get(key) != "borrow"):
                         continue                             # only a bar this logic borrowed is eased back; an earned one is its own
@@ -28390,6 +28562,8 @@ def _fal_plan(st, now):
             s["note"] = "waits: two settings already changed this week"
         elif _timing_cap_hit(vals, a):
             s["note"] = f"waits: autopilot never skips more than {FAL_TIMING['max_skipped']} of the 4 buy windows by itself"
+        elif _excl_cap_hit(vals, a):
+            s["note"] = f"waits: autopilot never leaves out more than {FAL_EXCL['max_leagues']} leagues or both bet types by itself"
         else:
             if rec == "skipfilter":
                 a = dict(a, ctx=_skipf_both_sides(now))      # read here, outside the file lock; only used in the log line
@@ -28445,7 +28619,8 @@ def _chal_check(rec, key, dirn, frm, to, ev, now, st, vetoes, L=None):
         if ok:
             return True, (ev if info.get("off") else dict(ev, via="gate+chal", chal=info))
         wk = _chal_held_weeks(L, key, now, dirn)
-        if (info.get("why") == "thin" and info.get("net", 0.0) >= 0 and wk >= CHAL["relax_weeks"]
+        if (not (rec in FAL_PACED and dirn == "looser")      # (#190) putting a league back / giving budget back never takes the thin-data relax
+                and info.get("why") == "thin" and info.get("net", 0.0) >= 0 and wk >= CHAL["relax_weeks"]
                 and info.get("days", 0) >= 1 and info.get("rec_days", 0) >= CHAL["rec_days"]
                 and info.get("newest_at", 0) >= now - CHAL["live_age"]):   # the challenger must be alive: recorded on enough days AND a settled-bet day rewritten in the last 2 days (the newest 3 days are rewritten every 6 h), else fail closed
             return True, dict(ev, via="gate+thin", chal=info, held_weeks=wk)
@@ -28551,7 +28726,7 @@ def _fal_apply(s, plan, now):
                     or (_ap_looser(rec, a["from"], to) and (cautious or _ap_held(L, key, now)))\
                     or (rec in FAL_SLOW and _ap_looser(rec, a["from"], to)
                         and now - float(L["since"].get(key) or 0) < FAL_SLOW[rec]["loose_wait"])\
-                    or (rec in FAL_RISKY and _ap_looser(rec, a["from"], to) and not _ap_quiet(s, now)[0]):
+                    or (rec in AP_NEEDS_QUIET and _ap_looser(rec, a["from"], to) and not _ap_quiet(s, now)[0]):
                 continue
             if (a.get("ev") or {}).get("decay") and (not _edge_decay_on(s) or _ap_held(L, key, now)):
                 continue                                     # a fading-edge step is judged again right before it is saved: switch turned off or setting held since the look
@@ -28559,8 +28734,8 @@ def _fal_apply(s, plan, now):
                 continue                                     # section 3: never the same week as its partner record
             if _ap_week_full(a, L["steps"], rec, now):
                 continue                                     # section 3: at most two settings LOOSEN or move in a week; a tightening is never held back by it
-            if _timing_cap_hit(vals, a):
-                continue                                     # (#793) never more than 2 of the 4 buy windows skipped at once
+            if _timing_cap_hit(vals, a) or _excl_cap_hit(vals, a):
+                continue                                     # (#793) never more than 2 of the 4 buy windows skipped at once; (#190) never more than 2 leagues or both bet types left out
             if (now - float(L["steps"].get(rec) or 0) < FAL["week"]
                     and not (a.get("fast") and a["dir"] == "tighter" and rec != "ride"
                              and now - float(L["steps"].get(rec) or 0) >= FAL_FAST["tight_day"])) \
@@ -28591,6 +28766,17 @@ def _fal_apply(s, plan, now):
                     why = "the soft brake stepped in within the last week, so this setting tightens one step now instead of waiting for its weekly turn."
                 else:
                     why = f"full auto's last 30 days were {usd_signed(ev['gain'])} after fees ({ev['band']} bets) and the bets since this setting last moved are also down."
+            elif rec == "excl":
+                why = (f"on {ev['band']} past practice bets here, buying them lost {usd_signed(abs(ev['gain']))} net after fees "
+                       "(the newer bets agree). Full auto now skips them, nothing else changes, and the practice panel keeps watching so they can come back; "
+                       "Undo or Reset puts it back.") if a["dir"] == "tighter" else \
+                      (f"on {ev['band']} past practice bets here, buying them would have made {usd_signed(ev['gain'])} more after fees, the brake has been "
+                       "quiet for two weeks and the price has not been moving against them.")
+            elif rec == "pbudget":
+                why = (f"on {ev['band']} past practice bets, the bets past this share of your daily panel budget lost money: this would have made "
+                       f"{usd_signed(ev['gain'])} more after fees. Full auto only skips bets past it, it never goes above your number.") if a["dir"] == "tighter" else \
+                      (f"on {ev['band']} past practice bets, letting a bit more of your daily panel budget back in would have made {usd_signed(ev['gain'])} "
+                       "more after fees, the brake has been quiet for two weeks and the price has not been moving against these buys.")
             elif rec == "timing":
                 why = (f"on {ev['band']} past full-auto bets made in that window, buying there lost {usd_signed(abs(ev['gain']))} net after fees "
                        "(the newer bets agree). Full auto now skips that window; Undo or Reset puts it back.") if a["dir"] == "tighter" else \
@@ -28656,7 +28842,7 @@ def _fal_apply(s, plan, now):
                 L["src"][key] = "borrow"
             L["steps"][rec], L["since"][key] = round(now), round(now)
             L["last"][rec] = {"key": key, "from": a["from"], "to": a["to"], "at": round(now),
-                              "judged": (rec in FAL_RISKY or rec == "timing") and not _ap_looser(rec, a["from"], to),   # a tightening is never undone by the weekly review (a skipped window stops producing bets, so there is nothing to judge it on)
+                              "judged": (rec in FAL_RISKY or rec in ("timing", "excl", "pbudget")) and not _ap_looser(rec, a["from"], to),   # a tightening is never undone by the weekly review (a skipped window stops producing bets, so there is nothing to judge it on)
                               **({"borrow": True} if a.get("borrow") else {}), **({"decay": True} if ev.get("decay") else {})}
             L["change"] = {"rec": rec, "key": key, "from": a["from"], "to": a["to"], "at": round(now), "kind": "step"}
         elif lr and not lr.get("judged") and lr.get("key") == key:
@@ -28667,7 +28853,7 @@ def _fal_apply(s, plan, now):
                        if a.get("why", "lost") == "lost" else
                        "its results could not be read." if a.get("why") == "unreadable" else
                        "too few bets came in over two weeks to show it helped.")
-                back = f" to {_fal_val_text(rec, lr['from'])}" if rec in ("game", "share") + FAL_RISKY else " where it was"
+                back = f" to {_fal_val_text(rec, lr['from'])}" if rec in ("game", "share", "pbudget") + FAL_RISKY else " where it was"
                 say("revert", key, f"Put the {_fal_name(key)} back{back}: " + why,
                     ev=({"n": a["n"], "why": a.get("why", "lost"), "from": lr["to"], "to": lr["from"]} if rec == "ride"
                         else {"net": a["net"], "n": a["n"], "why": a.get("why", "lost"), "from": lr["to"], "to": lr["from"]}))
@@ -29264,7 +29450,8 @@ def ap_freeze(key, on):
 # Pete's own limits (bankroll, daily cap, loss limit, Pause, his open-bet number, the streak limit) are never written.
 AP_DRIFT_GROUPS = (("spend", "How much it bets"), ("picky", "How picky it is"), ("sell", "How smart sell sells"))
 AP_DRIFT_REC_GROUP = {"stake": "spend", "capuse": "spend", "share": "spend", "game": "spend", "open": "spend",
-                      "bar": "picky", "sbev": "picky", "skipfilter": "picky", "sbwin": "picky", "timing": "picky", "ride": "sell"}
+                      "bar": "picky", "sbev": "picky", "skipfilter": "picky", "sbwin": "picky", "timing": "picky", "ride": "sell",
+                      "excl": "picky", "pbudget": "spend"}
 AP_DRIFT_KEY_MAX = 64
 
 
@@ -29275,13 +29462,13 @@ class _ApRefuse(Exception):
 def _ap_short(rec, v):
     if rec == "open":
         return f"{int(v)} open bets"
-    if rec in ("stake", "capuse", "share"):
+    if rec in ("stake", "capuse", "share", "pbudget"):
         return f"{round(v * 100, 1):g}%"
     if rec == "game":
         return f"{round(v * 100, 1):g}% of bankroll"
     if rec == "bar":
         return f"+{v:g} point" + ("" if abs(v - 1) < 1e-9 else "s")
-    if rec in ("sbev", "skipfilter", "sbwin", "timing", "ride"):
+    if rec in ("sbev", "skipfilter", "sbwin", "timing", "ride", "excl"):
         return _fal_val_text(rec, v)
     return f"{v:g}"
 
@@ -29376,6 +29563,8 @@ def ap_drift_items(st, now=None, kst=None):
         add("timing", _fal_key("timing", lg), FAL_START["timing"], v)
     for lg, v in sorted(vals["ride"].items()):
         add("ride", _fal_key("ride", lg), FAL_START["ride"], v)
+    for lg, v in sorted(vals["excl"].items()):
+        add("excl", _fal_key("excl", lg), FAL_START["excl"], v)
     add("game", "game_share", FAL_START["game"], vals["game"])
     base = _ap_open_base(st)
     if isinstance(L.get("vals"), dict) and "open_slots" in L["vals"]:
@@ -29384,6 +29573,7 @@ def ap_drift_items(st, now=None, kst=None):
         add("share", _fal_key("share", k), FAL_START["share"], v)
     add("stake", "stake_mult", FAL_START["stake"], vals["stake"])
     add("capuse", "cap_use", FAL_START["capuse"], vals["capuse"])
+    add("pbudget", "pbudget_mult", FAL_START["pbudget"], vals["pbudget"])
     order = {g: i for i, (g, _) in enumerate(AP_DRIFT_GROUPS)}
     out.sort(key=lambda x: (order[x["group"]], list(AP_REG).index(x["rec"]), x["key"]))
     try:                                                     # the exit knobs: a group's own value that differs from the start
@@ -29446,7 +29636,7 @@ def _ap_reset_why(item, cautious, quiet, league_brake=False):
         if not _ap_raw_knobs():                              # #712: unreadable also reads as braked (fail closed); say the real cause
             return False, "Smart sell's saved numbers file is damaged and needs repair, so nothing is loosened right now."
         return False, "Smart sell's own brake is on for a league, so nothing is loosened right now. Try again once it has ended."
-    if item["rec"] in FAL_RISKY and not quiet:
+    if item["rec"] in AP_NEEDS_QUIET and not quiet:
         return False, "The brake has not been quiet for two weeks yet, so this stays as it is. Try again when it has."
     return True, ""
 
@@ -30295,6 +30485,11 @@ def fal_view(st):
                 learned.append({"name": _fal_name("stake_mult"), "text": _fal_val_text("stake", vals["stake"])})
             if vals["capuse"] < FAL_START["capuse"] - 1e-9:
                 learned.append({"name": _fal_name("cap_use"), "text": _fal_val_text("capuse", vals["capuse"])})
+            if vals["pbudget"] < FAL_START["pbudget"] - 1e-9:
+                learned.append({"name": _fal_name("pbudget_mult"), "text": _fal_val_text("pbudget", vals["pbudget"])})
+            for _lg, _v in sorted(vals["excl"].items()):
+                if _v >= 0.5:
+                    learned.append({"name": _fal_name(_fal_key("excl", _lg)), "text": _fal_val_text("excl", _v)})
             if vals["open"] != _ap_open_base(st):
                 learned.append({"name": _fal_name("open_slots"), "text": _fal_val_text("open", vals["open"])
                                 + f" (you set {_ap_open_base(st)})"})

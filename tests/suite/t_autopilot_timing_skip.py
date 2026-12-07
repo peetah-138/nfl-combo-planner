@@ -166,7 +166,7 @@ ok("a frozen window takes no step", vals()["timing"] == {})
 # ---- the only call sites: the buy pass (after sizing) and the tick; never in candidate selection or the price checks
 src = open("wahome/engine.py").read()
 CALL = "fa_timing_skip(st, items, ids, own, now, log, day)"
-ok("one call in the buy pass, after the sizing loop", src.count(CALL) == 1 and src.index(CALL) > src.index("if guard and not guard.allows(c, s):"))
+ok("one call in the buy pass, after the sizing loop", src.count(CALL) == 1 and src.index(CALL) > src.index("why_g = guard.why(c, s) if guard else None"))
 body = src[src.index("def _fa_candidates("):src.index("def _full_auto_pass(") if src.index("def _fa_candidates(") < src.index("def _full_auto_pass(") else len(src)]
 ok("not in the candidate picker or the filter", "fa_timing_skip" not in body and "timing" not in src[src.index("def fal_filter("):src.index("def fal_filter(") + 3000])
 

@@ -25,7 +25,8 @@ E._held_all = lambda: []
 E.panel_record = lambda: {"paper": {"ready": True, "bets": 60, "pl": 40.0, "days": 20, "days_up": 14, "clv": 0.01}, "real": {}}
 ok = lambda n, c: print(("PASS " if c else "FAIL ") + n)
 NOW = time.time()
-for _r in ("stake", "capuse"):   # step 7 has its own test (t_autopilot_stake): out of this older test's way
+for _r in ("stake", "capuse", "excl", "pbudget"):   # (#190) excl / pbudget have their own test (t_auto_size_mix)
+      # step 7 has its own test (t_autopilot_stake): out of this older test's way
     E.AP_REG.pop(_r, None)
 E.ap_cap_use = lambda st: 1.0     # (#633) share evidence now uses the live cap: this older test keeps cap use out of the way
 DAY = 86400
