@@ -519,3 +519,22 @@ reset(); seed(**GOOD); learned({"excl:nba": 1}); E._fa_update(lambda s: s["lesso
 ok("two loosenings already today: a put-back waits for tomorrow", vals() == {"excl:nba": 1})
 reset(); seed(**GOOD); learned({"excl:nba": 1}); E._fa_update(lambda s: s["lessons"].update(last={"pbudget": {"from": 0.9, "to": 0.95, "judged": False, "at": round(NOW - DAY)}})); tick()
 ok("an unjudged loosening elsewhere: a put-back waits", vals() == {"excl:nba": 1})
+
+# 22. 'kept' only after the setting's OWN pace of fresh bets; the gate runs on the fresh window; pbudget paced the same way
+reset(); seed(**GOOD); learned({"excl:nba": 1}); tick()
+ok("(setup) the put-back landed", "excl:nba" not in vals() and (lessons().get("last") or {}).get("excl", {}).get("judged") is not True)
+seed(days=1, first=-1, **GOOD); tick(NOW + 2 * DAY)
+ok("a put-back is not 'kept' on 3 or 4 new bets (it waits for its own pace)", (lessons().get("last") or {}).get("excl", {}).get("judged") is not True and "excl:nba" not in vals())
+seed(days=10, first=-12, **GOOD); tick(NOW + 14 * DAY)
+ok("after its own pace of fresh bets it is judged and kept", (lessons().get("last") or {}).get("excl", {}).get("judged") is True and "excl:nba" not in vals())
+reset(); seed(days=22, first=13, pls=(4,) * 4); seed(days=12, first=1, pls=(-4,) * 4); learned({"excl:nba": 1}, since=NOW - 12.5 * DAY); tick()
+ok("the fresh bets lose (the older ones won): the put-back is refused even with the pace met", vals() == {"excl:nba": 1} and not steps())
+
+E.AP_REG.pop("excl")
+reset(budget=30.0); seed(**GB); learned({"pbudget:all": 0.9}, since=NOW - 3 * DAY); tick()
+ok("pbudget give-back waits for its own fresh bets (3 days is not enough)", abs(vals().get("pbudget:all", 0) - 0.9) < 1e-9 and not steps())
+reset(budget=30.0); seed(**GB); learned({"pbudget:all": 0.9})
+ok("(control) with the pace met the same give-back does step", stepped() and abs(vals().get("pbudget:all", 0) - 0.95) < 1e-9)
+reset(budget=30.0); seed(**GB); learned({"pbudget:all": 0.9}); E._fa_update(lambda s: s["lessons"]["since"].pop("pbudget:all", None)); tick()
+ok("pbudget with no readable last-step time: no give-back", abs(vals().get("pbudget:all", 0) - 0.9) < 1e-9 and not steps())
+E.AP_REG.clear(); E.AP_REG.update(ALL)
