@@ -35,3 +35,5 @@
 .tdc,.tdsw button{transition:transform var(--dur-1) var(--ease),background-color var(--dur-1) var(--ease)}
 .tdc:active,.tdsw button:active{transform:scale(.96)}.tdsw button:active:not(.on){background:var(--panel)}
 @media (prefers-reduced-motion:reduce){.tdy,.tda,.tdc,.tdsw button{transition:none}.tdc:active,.tdsw button:active{transform:none}.tdy:active,.tda:active:not(:disabled){transform:none}}
+/* best-day tag (record.js): a quiet tag on the second line, wraps with it, takes no taps */
+.tds .tdb{font-size:var(--t-xs);font-weight:800;color:var(--yes);background:var(--yesbg);border-radius:var(--r-sm);padding:1px var(--s2);white-space:nowrap}
