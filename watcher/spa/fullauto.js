@@ -34,6 +34,7 @@ function faLessons(v,on,full){const L=v.lessons;if(!L)return '';
   <details class="m fafmore" style="font-size:12px;margin-top:4px"><summary data-hsw="0" style="min-height:44px;display:flex;align-items:center;cursor:pointer">More about Autopilot</summary>While full auto is on, a record with enough bets that clearly passes its bar may move one small step a week, inside fixed limits. Your daily cap, loss limit and bankroll never change, and bets can grow up to 150% of their normal size, never past your limits. After a losing streak it gets more careful on its own, then eases back. A looser step that does worse the next week is undone. Smart sell's own numbers also adjust weekly, even with full auto off, and are never undone for you. You can take any change back with Undo last change, pause a setting, or turn full auto off with the switch.</details></div>
   ${L.err?`<div class="sbw sbx"><i>⚠️</i><span style="flex:1">${esc(L.err)}</span></div>`:''}
   ${L.week?`<div class="m fawk" style="font-size:12.5px;margin:6px 0">${(L.week_quiet!=null?L.week_quiet:/made no changes/i.test(L.week))?esc(L.week):`<b>${esc(L.week)}</b>`}</div>`:''}
+  ${faStatus(L.status)}
   ${faLearnedNote(L)}
   ${faLearnedWeek(L,on)}
   ${lines?`<ul class="fab">${lines}</ul>`:'<div class="m" style="font-size:12px">Nothing learned yet.</div>'}
@@ -53,6 +54,21 @@ function faSwitches(sw,full){if(!Array.isArray(sw)||!sw.length)return '';
  return `<details class="m faswitches" style="font-size:12px;margin-top:8px"><summary data-hsw="0" style="min-height:44px;display:flex;align-items:center;cursor:pointer"><b>Learning safety switches</b></summary><div class="m" style="font-size:12px">On is the normal setting. Turning one off removes that extra check; turning it on puts it back. Your bankroll, daily cap, loss limit and Pause never change.</div><ul class="fab">${rows}</ul></details>`;}
 function faSwitchSet(b,key,on){if(!on&&!confirm(key==='edge_decay'?'Turn this off? Turning it off makes full auto less cautious: it will be allowed to stay looser after its results get worse, until the normal weekly check says otherwise. Your bankroll, daily cap, loss limit and Pause do not change. You can turn it back on any time.':'Turn this check off? Turning it off makes full auto less cautious: it will skip this extra safety check until you turn it back on. Your bankroll, daily cap, loss limit and Pause do not change.'))return;
  hap('light');btnBusy(b);return api('/app/api/act',{a:'full_auto_switch',key:key,on:on}).then(r=>{toast(r.msg,5000);btnState(b,!!r.ok);setTimeout(()=>load(S.view),600)}).catch(()=>btnState(b,false));}
+/* (#187) "What full auto is doing": every autopilot setting in one plain state (moving, waiting for data, held, frozen, steady, off or unknown),
+   Let it ride per league and the loss-cut hold-back's progress. Read-only: built by the engine (ap_status_view), nothing here changes anything. */
+const FA_ST={moving:'Moving',waiting:'Waiting for data',held:'Held',frozen:'Frozen',steady:'Steady',off:'Off',unknown:'Unknown'};
+function faStatus(T){if(!T)return '';const st=k=>FA_ST[k]||'Unknown',
+ li=r=>`<li style="overflow-wrap:anywhere"><span class="tag fast ${esc(r.state)}">${esc(st(r.state))}</span> <b>${esc(r.name||r.league||'')}</b><br><span class="m">${esc(r.text||'')}</span></li>`,
+ rows=T.rows||[],act=rows.filter(r=>['moving','held','frozen','unknown'].includes(r.state)),rest=rows.filter(r=>!['moving','held','frozen','unknown'].includes(r.state)),
+ R=T.ride||{},C=T.losscut||{};
+ return `<div class="m fastat" style="font-size:12.5px;margin:8px 0"><b>What full auto is doing</b>
+  <div class="m" style="font-size:12.5px;margin-top:4px;overflow-wrap:anywhere">${esc(T.headline||'Unknown: I could not read this just now.')}</div>
+  ${T.brake?`<div class="m" style="font-size:12px;overflow-wrap:anywhere">${esc(T.brake)}</div>`:''}
+  ${act.length?`<ul class="fab fastl">${act.map(li).join('')}</ul>`:''}
+  ${rest.length?`<details class="m" style="font-size:12px"><summary data-hsw="0" style="min-height:44px;display:flex;align-items:center;cursor:pointer">Waiting or steady (${rest.length})</summary><ul class="fab fastl">${rest.map(li).join('')}</ul></details>`:''}
+  <div class="m" style="font-size:12px;margin-top:6px"><span class="tag fast ${esc(R.state||'unknown')}">${esc(st(R.state))}</span> <b>Let it ride</b><br><span class="m" style="overflow-wrap:anywhere">${esc(R.text||'')}</span></div>
+  <div class="m" style="font-size:12px;margin-top:6px"><span class="tag fast ${esc(C.state||'unknown')}">${esc(st(C.state))}</span> <b>Loss-cut hold-back</b> <span class="m">(needs ${esc(String(C.need==null?20:C.need))} would-hold-back games per league)</span><br><span class="m" style="overflow-wrap:anywhere">${esc(C.text||'')}</span>
+   ${(C.leagues||[]).length?`<ul class="fab fastl">${C.leagues.map(li).join('')}</ul>`:''}</div></div>`;}
 /* (#758) "What it learned this week": one plain line per setting (its value now, the last change with the dollars behind it, or
    "no change yet: X of Y bets needed") and how careful the brake is. Display only: the lines come built from the engine (fal_progress). */
 /* "What I learned this week": one plain line per autopilot or Smart Sell step of the last 7 days (what changed, from and to, why, what the
