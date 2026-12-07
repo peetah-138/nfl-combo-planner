@@ -113,7 +113,7 @@ ok("the other records took no step (no data)", set(vals()) == {"bar:nba"})
 # ---- revert: the following week's results are worse
 E.store_x("delete from league_shadow_q where ts > ?", (NOW,))
 at = lessons()["last"]["bar"]["at"]
-for i in range(6):                                      # bets in the band the step stopped, which would have WON
+for i in range(20):                                      # bets in the band the step stopped, which would have WON
     E.store_x("insert into league_shadow_q values(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
               (5000 + i, at + 3600 * (i + 1), "nba", "nba", 2, 0.951, 5.0, 5.5, 95.0, 95.0, 1, 1, "won", 3.0))
 tick(NOW + 8 * DAY)
@@ -126,7 +126,7 @@ reset()
 seed_bar()
 tick(NOW)
 at = lessons()["last"]["bar"]["at"]
-for i in range(6):
+for i in range(20):
     E.store_x("insert into league_shadow_q values(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
               (6000 + i, at + 3600 * (i + 1), "nba", "nba", 2, 0.951, 5.0, 5.5, 95.0, 95.0, 1, 1, "lost", -4.0))
 tick(NOW + 8 * DAY)

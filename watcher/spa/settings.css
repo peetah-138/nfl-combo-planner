@@ -91,6 +91,10 @@ input.txt{width:100%;background:var(--panel2);border:1px solid var(--line);borde
 .fa .fal .txt{width:100%;box-sizing:border-box}
 .fa .falw .fab{color:var(--ink)}.fa .falw summary{-webkit-tap-highlight-color:transparent}.fa .falw summary:active{opacity:.6}
 .fa .fabtns{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}.fa .fabtns .btn{min-height:44px}
+/* (#187) What full auto is doing: calm state tags, no motion at all (so nothing to switch off for reduced motion, but we pin it) */
+.fa .fastl{list-style:none;padding-left:0;color:inherit}.fa .fastl li{padding:6px 0;border-top:1px solid var(--line);line-height:1.4}
+.fastat .tag.fast{min-height:0}.fastat .tag.fast.moving,.fastat .tag.fast.steady{color:var(--ink)}
+@media (prefers-reduced-motion:reduce){.fastat,.fastat *{animation:none!important;transition:none!important}}
 /* Autopilot drift since start (#145): one calm line per setting, a 44pt Back to start beside it */
 .fadrift .fadh{min-height:44px;display:flex;align-items:center}
 .fa .fadr{list-style:none;padding-left:0;color:inherit}.fa .fadr li{display:flex;gap:10px;align-items:center;justify-content:space-between;padding:8px 0;border-top:1px solid var(--line)}

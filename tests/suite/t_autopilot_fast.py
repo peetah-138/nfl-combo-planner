@@ -63,17 +63,18 @@ def seed(win, t0, n=80, base=1000, pct=0.951):
         row(base + i, "nba", t0 + i * 600, i % 2 == 0, win, pct)
 
 
-# ---- tightening: a second step may come within the week, after a day
+# ---- tightening: the next step comes as soon as enough NEW settled bets have come in (#189: evidence pacing, no calendar)
 reset(); seed(False, NOW - 4 * DAY)
 tick(NOW)
 ok("first tightening step", vals() == {"bar:nba": 0.5})
 E._fa_update(lambda s: s["lessons"]["last"]["bar"].update(judged=True))
-seed(False, NOW + 3600, n=60, base=2000, pct=0.956)
+seed(False, NOW + 3600, n=10, base=2000, pct=0.956)
 tick(NOW + 12 * 3600)
-ok("not again within half a day", vals() == {"bar:nba": 0.5})
-tick(NOW + 2 * DAY)
-ok("a clear tightening may step again after a day (inside the old week)", vals() == {"bar:nba": 1.0})
-ok("the step is logged and undoable", E.ap_undo(NOW + 2 * DAY + 60)[0] and vals() == {"bar:nba": 0.5})
+ok("not again on only 10 new settled bets, however clear", vals() == {"bar:nba": 0.5})
+seed(False, NOW + 3600 + 6000, n=50, base=3000, pct=0.956)
+tick(NOW + 14 * 3600)
+ok("a clear tightening steps again within hours once 20+ new settled bets are in (inside the old week)", vals() == {"bar:nba": 1.0})
+ok("the step is logged and undoable", E.ap_undo(NOW + 15 * 3600)[0] and vals() == {"bar:nba": 0.5})
 
 # ---- no fast step without the evidence
 reset(); seed(False, NOW - 4 * DAY)
@@ -90,24 +91,25 @@ seed(False, NOW + 3600, n=60, base=2000, pct=0.956)
 tick(NOW + 2 * DAY)
 ok("an unjudged earlier step is not stacked on inside the week", vals() == {"bar:nba": 0.5})
 
-# ---- loosening keeps its cadence: a bar stepped 2 days ago does not loosen, even with clear evidence
+# ---- loosening is paced by evidence too: a bar that stepped with no new settled bets since does not loosen, even with clear evidence
 reset(); seed(True, NOW - 4 * DAY, pct=0.956)
 E._fa_update(lambda s: s.update(lessons={"vals": {"bar:nba": 1.0}, "src": {"bar:nba": "own"}, "steps": {"bar": round(NOW - 2 * DAY)},
-                                         "since": {"bar:nba": round(NOW - 5 * DAY)}, "last": {"bar": {"key": "bar:nba", "from": 0.5, "to": 1.0, "at": round(NOW - 2 * DAY), "judged": True}}}))
+                                         "since": {"bar:nba": round(NOW - 2 * DAY)}, "last": {"bar": {"key": "bar:nba", "from": 0.5, "to": 1.0, "at": round(NOW - 2 * DAY), "judged": True}}}))
 tick(NOW)
-ok("loosening still waits the week after a step", vals() == {"bar:nba": 1.0})
-tick(NOW + 6 * DAY)
-ok("loosening comes after the week, as before", vals() == {"bar:nba": 0.5})
+ok("loosening waits while no new settled bets have come in since the step", vals() == {"bar:nba": 1.0})
+note = (E._fal_plan(E.fa_state(), NOW)["status"].get("bar") or {}).get("note", "")
+ok("and says so in bets, not a date", note.startswith("waiting for ") and "more settled bet" in note)
+seed(True, NOW - DAY, n=60, base=5000, pct=0.956)
+tick(NOW + 600)
+ok("loosening comes once enough new bets back it", vals() == {"bar:nba": 0.5})
 
-# ---- a step that passed only on the closing-line early path never gets the one-day cadence
+# ---- a step that passed only on the closing-line early path is paced the same way
 reset(); seed(False, NOW - 4 * DAY)
 tick(NOW)
 E._fa_update(lambda s: s["lessons"]["last"]["bar"].update(judged=True))
-seed(False, NOW + 3600, n=60, base=2000, pct=0.956)
+seed(False, NOW + 3600, n=10, base=2000, pct=0.956)
 _gate = E.ap_gate
 E.ap_gate = lambda *a, **k: (lambda r: (r[0], dict(r[1], via="clv"), r[2]))(_gate(*a, **k))
 tick(NOW + 2 * DAY)
-ok("a closing-line-only pass waits for the weekly turn", vals() == {"bar:nba": 0.5})
-tick(NOW + 8 * DAY)
-ok("and steps at the weekly turn as before", vals().get("bar:nba", 0) > 0.5)
+ok("a closing-line-only pass still waits for 20 new settled bets", vals() == {"bar:nba": 0.5})
 E.ap_gate = _gate

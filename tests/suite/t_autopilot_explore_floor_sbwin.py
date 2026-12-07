@@ -151,9 +151,9 @@ reset(); learned(1); mix(14, low=14, lowout=3.0, midout=3.0)
 E._fa_update(lambda s: s.update(brake={"kind": "streak", "why": "test"}))
 tick()
 ok("brake week: nothing loosens", vals().get(KEY) == 1)
-reset(); learned(1, stepped=NOW - 2 * DAY); mix(14, low=14, lowout=3.0, midout=3.0)
+reset(); learned(1, since=NOW - 3600, stepped=NOW - 3600); mix(14, low=14, lowout=3.0, midout=3.0)
 tick()
-ok("inside the week: no loosening", vals().get(KEY) == 1)
+ok("too few new settled bets since the last step: no loosening", vals().get(KEY) == 1)
 
 # a tighten that would have qualified vetoes a loosen on the same setting (both ways at once = no step)
 _gate = E.ap_gate

@@ -99,15 +99,18 @@ ok("loosening: the saving is checked on the setting's own rows", lessons()["last
 
 reset(); seed_loose(); start_at(1.0)
 tick(NOW); tick(NOW + 3 * DAY)
-ok("loosening: a second step inside the week waits", vals() == {"bar:nba": 0.5})
+ok("loosening: a second step right after waits for its own new settled bets", vals() == {"bar:nba": 0.5})
 ok("loosening: bar 1.0 -> 0.5 is one step only (never skips to 0)", vals().get("bar:nba") == 0.5)
 
-reset(); seed_loose(); start_at(1.0, last={})
-E._fa_update(lambda s: s["lessons"].update(steps={"bar": round(NOW - 2 * DAY)}))
+reset(); seed_loose(); start_at(1.0, ago=3600, last={})
+E._fa_update(lambda s: s["lessons"].update(steps={"bar": round(NOW - 3600)}))
 tick(NOW)
-ok("loosening: one step a week blocks a loosen 2 days after the last move", vals() == {"bar:nba": 1.0})
-tick(NOW + 6 * DAY)
-ok("loosening: allowed once the week is up", vals() == {"bar:nba": 0.5})
+ok("loosening: evidence pacing blocks a loosen when no new settled bet has come in since the last move", vals() == {"bar:nba": 1.0})
+for i in range(30):
+    row(7000 + i, "nba", NOW + 60 * i, True, win=True)
+E.store_x("update league_shadow_q set pct=0.957 where pct=0.951", ())
+tick(NOW + 3600)
+ok("loosening: allowed as soon as 20+ new settled bets back it (no calendar wait)", vals() == {"bar:nba": 0.5})
 
 reset(); seed_loose(); start_at(1.0)
 E._fa_update(lambda s: s.update(brake={"kind": "streak", "why": "t"}))
@@ -125,7 +128,7 @@ reset(); seed_loose(); start_at(1.0, holds={"bar:nba": round(NOW + 5 * DAY)})
 tick(NOW)
 ok("loosening: blocked while held after an undo", vals() == {"bar:nba": 1.0})
 
-# a pending (unjudged) step blocks a new one for a week, and a loosened step that loses is put back after a week
+# a pending (unjudged) step blocks a new one until judged, and a loosened step that loses is put back once 3+ new bets show it
 reset(); seed_loose(); start_at(1.0)
 tick(NOW)
 at = lessons()["last"]["bar"]["at"]
@@ -146,13 +149,13 @@ E._fa_update(lambda s: s.update(brake={"kind": "streak", "why": "t"}))
 tick(NOW + 8 * DAY)
 ok("loosening: reverting a loosened step that lost is a tightening, so the brake does not stop it", vals() == {"bar:nba": 1.0})
 
-# max two moves a week for anything that is not tightening
+# (#189) the global safety valve: at most AP_DAY_MAX steps in a rolling 24 hours stops a loosening
 reset(); seed_loose(); start_at(1.0)
-E._fa_update(lambda s: s["lessons"].update(steps={"sbev": round(NOW - 1 * DAY), "game": round(NOW - 1 * DAY)}))
+E._fa_update(lambda s: s["lessons"].update(stepslog=[round(NOW - 3600)] * E.AP_DAY_MAX))
 tick(NOW)
-ok("loosening: AP_WEEK_MAX stops a third mover in the week", vals() == {"bar:nba": 1.0})
-ok("constants unchanged: week 7 days, cap 2, loosen waits 14 days, outer bounds", E.FAL["week"] == 7 * DAY and E.AP_WEEK_MAX == 2
-   and E.FAL_OPEN["loose_wait"] == 14 * DAY and E.FAL_SHARE["loose_wait"] == 14 * DAY and E.FAL_RISK["loose_wait"] == 14 * DAY
+ok("loosening: the 24-hour cap stops another loosening", vals() == {"bar:nba": 1.0})
+ok("constants: the cap is 6 in 24 hours, the old calendar knobs are gone, outer bounds unchanged", E.AP_DAY_MAX == 6 and E.AP_DAY_SECS == DAY
+   and not hasattr(E, "AP_WEEK_MAX") and not any("loose_wait" in d for d in (E.FAL_OPEN, E.FAL_SHARE, E.FAL_RISK))
    and E.FAL["bar"] == {"lo": 0.0, "hi": 5.0, "step": 0.5} and E.FAL["borrow_max"] == 1.5 and E.FAL["stale"] == 28 * DAY)
 
 # borrowed-bar ease-back and stale path (the one place a borrowed bar loosens) are pinned too

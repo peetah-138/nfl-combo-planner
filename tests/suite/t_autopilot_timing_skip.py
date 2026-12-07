@@ -221,6 +221,7 @@ ok("next call retries the alter and step 8 works again", E.fa_timing_skip(E.fa_s
 def set_skipped():
     fresh()
     E._fa_update(lambda s: s.setdefault("lessons", {}).setdefault("vals", {}).update({"timing:lt1h": 1}))
+    E._fa_update(lambda s: s["lessons"].setdefault("since", {}).update({"timing:lt1h": round(NOW - 40 * DAY)}))   # (#189) a loosening needs a readable last-step time
     E._fa_update(lambda s: s["lessons"].update(change={"key": "timing:lt1h", "at": NOW - 40 * DAY, "to": 1, "frm": 0}))
     E.FAL_RUN["at"] = 0.0
 

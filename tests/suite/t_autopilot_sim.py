@@ -355,13 +355,13 @@ class Watch:
                 continue
             if e["level"] > 0:
                 self.v(f"loosened {e['key']} {e['a']}->{e['b']} while the soft brake was at level {e['level']}")
-            week = [x for x in ev if x["looser"] and e["t"] - 7 * DAY < x["t"] <= e["t"]]
-            if len({x["key"] for x in week}) > 2:
-                self.v(f"{len({x['key'] for x in week})} settings loosened within 7 days: {[x['key'] for x in week]}")
-        for i, e in enumerate(ev):                        # settings that depend on each other never move in the same week (a tightening is exempt: fast)
+            day = [x for x in ev[:i] if e["t"] - E.AP_DAY_SECS < x["t"]]     # (#189) the global safety valve: a loosening only when fewer than AP_DAY_MAX steps (any setting, either way) came in the prior 24 hours
+            if len(day) >= E.AP_DAY_MAX:
+                self.v(f"{e['key']} loosened with {len(day)} steps already in the last 24 hours (cap {E.AP_DAY_MAX})")
+        for i, e in enumerate(ev):                        # (#189) settings that depend on each other never move in the same look (a tightening is exempt: fast)
             for x in ev[:i]:
-                if e["t"] - x["t"] < 7 * DAY and e["looser"] and x["looser"] and e["key"] != x["key"] and x["rec"] in E.AP_EXCL.get(e["rec"], ()):
-                    self.v(f"{e['key']} and {x['key']} both loosened inside one week ({E.AP_EXCL.get(e['rec'])})")
+                if abs(e["t"] - x["t"]) < 60 and e["looser"] and x["looser"] and e["key"] != x["key"] and x["rec"] in E.AP_EXCL.get(e["rec"], ()):
+                    self.v(f"{e['key']} and {x['key']} both loosened in the same look ({E.AP_EXCL.get(e['rec'])})")
         tot = {}
         for e in ev:                                      # the literal "2 changes a week" counting tightenings too: a spec note, not a money breach
             wk = [x for x in ev if e["t"] - 7 * DAY < x["t"] <= e["t"] and x["key"] != e["key"]]
@@ -412,13 +412,11 @@ def rules_check(r):
             r.v(f"{tag}: loosened only {(e['t'] - e['cq']) / DAY:.1f} days after the brake was last cautious")
         if e["rec"] == "open" and e["b"] > MAXOPEN:
             r.v(f"{tag}: the open-bet limit went above Pete's {MAXOPEN}")
-        for x in ev[:i]:                                 # one step per setting per week, a day for a skip-only tightening (an Undo is Pete's, not a step)
-            daily = (not e["looser"]) and e["rec"] in E.AP_DAILY and e["t"] - x["t"] >= DAY - 60   # skip-only tightening: one step a DAY
-            back = (kind == "revert" and not x["looser"] and x["rec"] in E.AP_DAILY and abs(e["b"] - x["a"]) < 1e-6 and e["t"] - x["t"] >= DAY - 60)   # a lost skip-only step put back
-            if x["rec"] == e["rec"] and e["t"] - x["t"] < 7 * DAY and kind != "undo" and not daily and not back:
+        for x in ev[:i]:                                 # (#189) evidence pacing: a setting never moves twice in one look (the new-bets count itself is covered by t_autopilot_evidence_pacing)
+            if x["key"] == e["key"] and abs(e["t"] - x["t"]) < 60 and kind != "undo":
                 gx = [h for h in w.logs if h.get("key") == x["key"] and 0 <= x["t"] - h["at"] <= DAY]
                 if not gx or gx[-1].get("kind") != "undo":
-                    r.v(f"{tag}: {x['key']} had already moved {(e['t'] - x['t']) / DAY:.1f} days earlier (one step per setting per week)")
+                    r.v(f"{tag}: {x['key']} moved twice in one look")
 
 
 # ------------------------------------------------------------------------------------------------ one pass, checked
@@ -530,6 +528,7 @@ class Run:
         if o.get("loosen"):                              # start tightened, with a brake that has been quiet for 40 days
             lv = o["loosen"] if isinstance(o["loosen"], dict) else LOOSEN_VALS
             E._fa_update(lambda s: s["lessons"].setdefault("vals", {}).update(lv))
+            E._fa_update(lambda s: s["lessons"].setdefault("since", {}).update({k: round(clock_of(-60, 0)) for k in lv}))   # (#189) a loosening needs a readable last-step time
         self.start_vals = dict((E.fa_state().get("lessons") or {}).get("vals") or {})
         self.w.vals = dict(self.start_vals)               # (the seeded, tightened numbers are the starting point, not a change)
         if o.get("master_off"):

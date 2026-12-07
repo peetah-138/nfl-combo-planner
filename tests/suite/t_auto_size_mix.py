@@ -1,10 +1,10 @@
 # CHECK: group=engine
 # Autopilot learns two more things on its own (#190), both SKIP-ONLY, through the same shared evidence gate as everything else:
 #   excl    a weak league or bet type left out of full auto's buys (value 1; Pete's start is 0 = included). Fence: at most 2 leagues at once,
-#           never both bet types. Re-including is a LOOSENING: brake calm and quiet, twice the sample, 14 days, readable non-negative
+#           never both bet types. Re-including is a LOOSENING: brake calm and quiet, twice the sample, the evidence pace, readable non-negative
 #           closing-line value, and the paper check with no thin-data relax.
 #   pbudget the share of Pete's daily panel budget full auto may use: 50% to 100%, 5-pt steps, never above his number.
-# Pacing is by NEW settled results (pace_k) on top of the week floor. The outer limits (bankroll, daily cap, loss limit, streak limit, max
+# Pacing is #189's evidence pacing (ap_pace_n new settled bets since the key's own last step, the gate on those); a tightening floor of 2 days. The outer limits (bankroll, daily cap, loss limit, streak limit, max
 # open bets, Pause, the master switch, the panel budget number itself) are never written or exceeded. Undo / Freeze / Back to start / Drift
 # cover both. Unreadable state fails closed. Kalshi is fake.
 import os, time, tempfile, json, copy, importlib.util
@@ -111,15 +111,15 @@ reset()
 ok("registered after the others, with plain names", list(E.AP_REG) == ["excl", "pbudget"] and "league or bet type" in E.FAL_NAMES["excl"] and "panel budget" in E.FAL_NAMES["pbudget"])
 ok("fence: pbudget 50% to 100% in 5-pt steps, start 100%", E.FAL["pbudget"] == {"lo": 0.5, "hi": 1.0, "step": 0.05} and E.FAL_START["pbudget"] == 1.0)
 ok("fence: excl is a 0/1 switch that starts included", E.FAL["excl"] == {"lo": 0, "hi": 1, "step": 1} and E.FAL_START["excl"] == 0)
-ok("fence: at most 2 leagues at once, 20 new results between steps", E.FAL_EXCL["max_leagues"] == 2 and E.FAL_EXCL["pace_k"] == 20 and E.FAL_PBUDGET["pace_k"] == 20)
+ok("fence: at most 2 leagues at once, pacing is #189's ap_pace_n", E.FAL_EXCL["max_leagues"] == 2 and E.ap_pace_n("excl") >= 40 and E.ap_pace_n("pbudget") >= 40)
 ok("the shared gate's own minimum sample (40) applies to both", E.AP_REG["excl"]["min_n"]("excl") == 40 and E.AP_REG["pbudget"]["min_n"]("pbudget") == 40)
 ok("a loosening of either needs the quiet brake record", set(E.AP_NEEDS_QUIET) >= {"excl", "pbudget"})
 ok("empty data: no step, nothing saved", not stepped() and vals() == {})
 ok("clamp: pbudget never above Pete's number or below 50%, excl only 0/1", E.ap_clamp("pbudget", 1.2) == 1.0 and E.ap_clamp("pbudget", 0.4) == 0.5
    and E.ap_clamp("pbudget", 0.9) == 0.9 and E.ap_clamp("excl", 2) == 1 and E.ap_clamp("excl", 1) == 1 and E.ap_clamp("pbudget", float("nan")) is None)
-ok("saved value outside the fence is refused (fail closed)", E._fal_vals({"lessons": {"vals": {"pbudget_mult": 1.2}}})[1] and E._fal_vals({"lessons": {"vals": {"excl:nba": 0.5}}})[1]
-   and E._fal_vals({"lessons": {"vals": {"excl:mix": 1}}})[1] and E._fal_vals({"lessons": {"vals": {"pbudget_mult": 0.3}}})[1])
-ok("a good saved value is read", E._fal_vals({"lessons": {"vals": {"pbudget_mult": 0.9, "excl:nba": 1, "excl:@single": 1}}})[1] is None)
+ok("saved value outside the fence is refused (fail closed)", E._fal_vals({"lessons": {"vals": {"pbudget:all": 1.2}}})[1] and E._fal_vals({"lessons": {"vals": {"excl:nba": 0.5}}})[1]
+   and E._fal_vals({"lessons": {"vals": {"excl:mix": 1}}})[1] and E._fal_vals({"lessons": {"vals": {"pbudget:all": 0.3}}})[1])
+ok("a good saved value is read", E._fal_vals({"lessons": {"vals": {"pbudget:all": 0.9, "excl:nba": 1, "excl:@single": 1}}})[1] is None)
 
 # 2. tighten (leave a losing league out) through the gate; Pete's limits untouched
 reset(); seed(); before = limits()
@@ -165,34 +165,46 @@ ok("fence helper: a third league and the second bet type are both held, a step b
    and E._excl_cap_hit({"excl": {}}, None) is True)
 ok("the mixed-sports key can never be left out", not E._excl_key_ok("mix") and not E._excl_key_ok("") and E._excl_key_ok("nba") and E._excl_key_ok("@combo"))
 
-# 5. pacing by new settled results (the week floor is separate)
-rs = [{"k": NOW - i * 3600} for i in range(40)]
-ok("pacing: fewer than 20 new results since the last move waits, 20 does not",
-   E._fal_paced({"since": {"excl:nba": NOW - 18.5 * 3600}}, "excl:nba", rs, "excl") is True
-   and E._fal_paced({"since": {"excl:nba": NOW - 19.5 * 3600}}, "excl:nba", rs, "excl") is False
-   and E._fal_paced({"since": {}}, "excl:nba", rs, "excl") is False)
-ok("pacing: a row with no readable time never counts as new", E._fal_paced({"since": {"k": NOW - 100}}, "k", [{"k": None}] * 30, "excl") is True)
+# 5. pacing is #189's evidence pacing: a loosening waits for ap_pace_n NEW settled bets since its own last step (and the gate on those fresh bets);
+#    a tightening is never paced; a missing last-step time fails closed for a loosening
+GL = dict(pls=(4, 4, 4, 4))
+note = lambda: ((lessons().get("status") or {}).get("excl") or {}).get("note", "")
+reset(); seed(days=22, **GL); learned({"excl:nba": 1}, since=NOW - 8 * DAY); tick()
+ok("a left-out league waits for its own new settled bets: 8 days (32 bets) is not enough, and it says how many are missing", vals() == {"excl:nba": 1} and not steps() and "more settled bets" in note(), note())
+reset(); seed(days=22, **GL); learned({"excl:nba": 1}, since=NOW - 12 * DAY)
+ok("with 48 new settled bets (and the gate passing on them) it is put back", stepped() and "excl:nba" not in vals())
 P2 = dict(leagues=("nba", "mlb"), stake=3.0, pls={"nba": (-3.0,) * 4, "mlb": (20.0,) * 4})
-_pk = E.FAL_EXCL["pace_k"]; E.FAL_EXCL["pace_k"] = 60      # more than the ~32 results of this past week: the week passed but the pace has not
-reset(); seed(days=22, first=1, **P2); learned({}, extra={"since": {"excl:nba": NOW - 8 * DAY}})
-tick(); E.FAL_EXCL["pace_k"] = _pk
-ok("a week passed but no new results since the last move: it waits", vals() == {} and not steps() and "waits for 60 new settled results" in ((lessons().get("status") or {}).get("excl") or {}).get("note", ""))
-reset(); seed(days=22, first=1, **P2); learned({}, extra={"since": {"excl:nba": NOW - 8 * DAY}})
-ok("the same, with 20+ new results: it steps", stepped() and vals() == {"excl:nba": 1})
+reset(); seed(days=22, first=1, **P2); learned({}, extra={"since": {"excl:nba": NOW - 6 * DAY}})
+ok("a tightening is never paced: it steps on the shared gate's own fresh window, not the longer evidence pace", E.ap_pace_n("excl") > 20 and stepped() and vals() == {"excl:nba": 1}, (vals(), note()))
+reset(); seed(days=22, first=1, **P2); learned({}, extra={"steps": {"excl": NOW - DAY}}); tick()
+ok("tightening floor: a second league is not left out one day after the last excl step", vals() == {} and not steps())
+reset(); seed(days=22, first=1, **P2); learned({}, extra={"steps": {"excl": NOW - 3 * DAY}})
+ok("tightening floor: three days after, it steps", stepped() and vals() == {"excl:nba": 1})
+ok("the floor helper: never moved = no wait, an unreadable time = wait", E._tight_floor_wait({"steps": {}}, "excl", NOW) is False
+   and E._tight_floor_wait({"steps": {"excl": "x"}}, "excl", NOW) is True and E._tight_floor_wait({"steps": {"pbudget": NOW - 3600}}, "pbudget", NOW) is True
+   and E._tight_floor_wait({"steps": {"pbudget": NOW - 3 * DAY}}, "pbudget", NOW) is False)
+reset(); seed(days=10, **P2); tick()
+ok("higher bar to leave a league out: 40 bets pass the shared gate but not the 60 it takes here", vals() == {} and not steps())
+reset(); seed(days=16, **P2)
+ok("higher bar: 64 clearly losing bets leave it out", stepped() and vals() == {"excl:nba": 1})
+_noisy = [{"k": NOW - i * 3600, "d": (-1.0 if i % 5 < 3 else 1.0), "s": 3.0, "day": "d%d" % (i // 4), "base": 30.0} for i in range(64)]   # a mild loser: weak, not clearly bad
+_ex = E._excl_passes
+ok("multiple-testing correction: a weak league that clears the usual 5% bootstrap does not clear the corrected one",
+   E._guard_bootstrap(E._fal_ds(_noisy, _ex, 0, 1), 0, "t") > 0 and not E._excl_out_ok("excl:nba", _noisy, _ex, 0, 1, 0))
 
 # 6. the panel budget: skip-only, 5-pt steps, never above Pete's number (the league record steps out of its way here)
 ALL = dict(E.AP_REG)
 E.AP_REG.pop("excl")
 reset(budget=30.0); seed(pls=(4, -7, -7, -7))
-ok("budget: bets past the share lose, so the share steps down 5 pts", stepped() and abs(vals().get("pbudget_mult", 1) - 0.95) < 1e-9)
+ok("budget: bets past the share lose, so the share steps down 5 pts", stepped() and abs(vals().get("pbudget:all", 1) - 0.95) < 1e-9)
 ok("budget: the learned number lives only in autopilot's own record, Pete's budget number is not written", E.CFG.get("panel_budget") == 30.0 and "panel_budget" not in json.dumps(E.fa_state()))
 reset(budget=40.0); seed(pls=(4, -7, -7, -7))
-ok("budget well above what the daily cap lets through: nothing to show, so it never moves (inert)", not stepped() and vals() == {})
+ok("budget well above the daily cap: the share is of the smaller of the two, so it still bites (the live guard is not inert)", stepped() and abs(vals().get("pbudget:all", 1) - 0.95) < 1e-9)
 reset(budget=30.0); seed(pls=(4, 4, 4, 4))
 ok("budget: winners past the share are not cut", not stepped() and vals() == {})
-reset(budget=30.0); seed(pls=(4, -7, -7, -7)); learned({"pbudget_mult": 0.5})
+reset(budget=30.0); seed(pls=(4, -7, -7, -7)); learned({"pbudget:all": 0.5})
 tick()
-ok("budget: at the 50% floor it goes no lower", vals().get("pbudget_mult") == 0.5)
+ok("budget: at the 50% floor it goes no lower", vals().get("pbudget:all") == 0.5)
 E.AP_REG.clear(); E.AP_REG.update(ALL)
 
 # 7. loosening: the care it takes (excl and pbudget)
@@ -212,7 +224,7 @@ ok("frozen by Pete: nothing is put back", vals() == {"excl:nba": 1})
 reset(); seed(**GOOD); learned({"excl:nba": 1}); E.ap_freeze("excl", True); tick()
 ok("the whole record frozen: nothing is put back", vals() == {"excl:nba": 1})
 reset(); seed(**GOOD); learned({"excl:nba": 1}, since=NOW - 2 * DAY); tick()
-ok("loosen waits 14 days after the last move", vals() == {"excl:nba": 1})
+ok("loosen waits for new settled bets after the last move", vals() == {"excl:nba": 1})
 reset(); seed(days=12, **GOOD); learned({"excl:nba": 1}); tick()
 ok("loosen needs twice the sample", vals() == {"excl:nba": 1})
 reset(); seed(clv=-0.03, **GOOD); learned({"excl:nba": 1}); tick()
@@ -227,25 +239,25 @@ E._fa_update(lambda s: s["lessons"].update(chalthin={"excl:nba:looser": {"first"
 ok("even a long run of 'thin' paper vetoes never lets a loosening through", vals() == {"excl:nba": 1})
 GB = dict(pls=(4, 4, 4, 4), stake=6.5)        # a $28 day: the 4th combo fits at 95% of $30 but not at 90%
 E.AP_REG.pop("excl")
-reset(budget=30.0); seed(**GB); learned({"pbudget_mult": 0.9})
-ok("budget loosening: ONE 5-pt step back, never past Pete's number", stepped() and abs(vals().get("pbudget_mult", 0) - 0.95) < 1e-9)
-reset(budget=30.0); seed(**GB); learned({"pbudget_mult": 0.9}); cautious(1); tick()
-ok("budget loosening blocked while the brake is cautious", vals() == {"pbudget_mult": 0.9})
-reset(budget=30.0, quiet=False); seed(**GB); learned({"pbudget_mult": 0.9}); tick()
-ok("budget loosening blocked without a quiet record", vals() == {"pbudget_mult": 0.9})
-reset(budget=30.0); seed(**GB); learned({"pbudget_mult": 0.9}); E.ap_freeze("pbudget_mult", True); tick()
-ok("budget loosening blocked while frozen", vals() == {"pbudget_mult": 0.9})
+reset(budget=30.0); seed(**GB); learned({"pbudget:all": 0.9})
+ok("budget loosening: ONE 5-pt step back, never past Pete's number", stepped() and abs(vals().get("pbudget:all", 0) - 0.95) < 1e-9)
+reset(budget=30.0); seed(**GB); learned({"pbudget:all": 0.9}); cautious(1); tick()
+ok("budget loosening blocked while the brake is cautious", vals() == {"pbudget:all": 0.9})
+reset(budget=30.0, quiet=False); seed(**GB); learned({"pbudget:all": 0.9}); tick()
+ok("budget loosening blocked without a quiet record", vals() == {"pbudget:all": 0.9})
+reset(budget=30.0); seed(**GB); learned({"pbudget:all": 0.9}); E.ap_freeze("pbudget:all", True); tick()
+ok("budget loosening blocked while frozen", vals() == {"pbudget:all": 0.9})
 E.AP_REG.clear(); E.AP_REG.update(ALL)
-reset(budget=30.0); seed(**GB); learned({"pbudget_mult": 0.9}); E._fa_update(lambda s: s["lessons"].update(vals={"pbudget_mult": "x"})); tick()
-ok("unreadable saved value: no step and nothing changes", lessons().get("vals") == {"pbudget_mult": "x"} and not steps())
+reset(budget=30.0); seed(**GB); learned({"pbudget:all": 0.9}); E._fa_update(lambda s: s["lessons"].update(vals={"pbudget:all": "x"})); tick()
+ok("unreadable saved value: no step and nothing changes", lessons().get("vals") == {"pbudget:all": "x"} and not steps())
 reset(); seed(**GOOD); learned({"excl:nba": 1}); E._fa_update(lambda s: s.update(fa_lessons=False)); tick()
 ok("master switch off: nothing moves in either direction", vals() == {"excl:nba": 1} and not steps())
 reset(); seed(); E._fa_update(lambda s: s.update(fa_lessons=False)); tick()
 ok("master switch off: nothing is left out", vals() == {})
-reset(budget=30.0); seed(**GB); learned({"pbudget_mult": 0.9}); real_src = E._pbudget_load
+reset(budget=30.0); seed(**GB); learned({"pbudget:all": 0.9}); real_src = E._pbudget_load
 E._pbudget_load = lambda now: (_ for _ in ()).throw(RuntimeError("unreadable")); tick()
 E._pbudget_load = real_src
-ok("unreadable evidence for the budget: no step", vals() == {"pbudget_mult": 0.9} and not steps())
+ok("unreadable evidence for the budget: no step", vals() == {"pbudget:all": 0.9} and not steps())
 
 # 8. apply re-checks right before saving: a plan made before the brake went up, a freeze, or a fence breach is not written
 reset(); seed(**GOOD); learned({"excl:nba": 1})
@@ -260,10 +272,10 @@ reset(); seed(leagues=("nba", "nhl", "nfl")); learned({"excl:nba": 1, "excl:nhl"
 E._fa_update(lambda s: E._fal_apply(s, {"actions": [{"do": "step", "rec": "excl", "key": "excl:nfl", "from": 0, "to": 1, "dir": "tighter", "ev": {"band": 80, "gain": 9.0, "hold_n": 0, "hold": 0.0}, "lb": 1.0, "borrow": False, "stale": False}], "status": {}}, NOW))
 ok("write re-check: a third league is not written", "excl:nfl" not in vals())
 reset(budget=30.0); seed()
-E._fa_update(lambda s: E._fal_apply(s, {"actions": [{"do": "step", "rec": "pbudget", "key": "pbudget_mult", "from": 1.0, "to": 1.2, "dir": "looser", "ev": {"band": 80, "gain": 9.0, "hold_n": 0, "hold": 0.0}, "lb": 1.0, "borrow": False, "stale": False}], "status": {}}, NOW))
-ok("write re-check: a budget share above Pete's number is never written", "pbudget_mult" not in vals())
-E._fa_update(lambda s: E._fal_apply(s, {"actions": [{"do": "step", "rec": "pbudget", "key": "pbudget_mult", "from": 1.0, "to": 0.3, "dir": "tighter", "ev": {"band": 80, "gain": 9.0, "hold_n": 0, "hold": 0.0}, "lb": 1.0, "borrow": False, "stale": False}], "status": {}}, NOW))
-ok("write re-check: a budget share below the 50% floor is never written", "pbudget_mult" not in vals())
+E._fa_update(lambda s: E._fal_apply(s, {"actions": [{"do": "step", "rec": "pbudget", "key": "pbudget:all", "from": 1.0, "to": 1.2, "dir": "looser", "ev": {"band": 80, "gain": 9.0, "hold_n": 0, "hold": 0.0}, "lb": 1.0, "borrow": False, "stale": False}], "status": {}}, NOW))
+ok("write re-check: a budget share above Pete's number is never written", "pbudget:all" not in vals())
+E._fa_update(lambda s: E._fal_apply(s, {"actions": [{"do": "step", "rec": "pbudget", "key": "pbudget:all", "from": 1.0, "to": 0.3, "dir": "tighter", "ev": {"band": 80, "gain": 9.0, "hold_n": 0, "hold": 0.0}, "lb": 1.0, "borrow": False, "stale": False}], "status": {}}, NOW))
+ok("write re-check: a budget share below the 50% floor is never written", "pbudget:all" not in vals())
 
 # 9. the buy pass: skip-only, never above the budget, never beyond what was there
 E.CFG["panel_budget"] = 30.0
@@ -275,7 +287,7 @@ learned({"excl:nba": 1}); g = E.FaShareGuard(E.fa_state(), 30.0, "d", NOW, budge
 ok("left-out league: its combos are skipped, the NHL single still buys", [g.why(c, c["stake"]) for c in cs] == ["excluded"] * 5 + [None])
 learned({"excl:@single": 1}); g = E.FaShareGuard(E.fa_state(), 30.0, "d", NOW, budget=30.0)
 ok("left-out bet type: singles skipped, combos still buy", [g.why(c, c["stake"]) for c in cs] == [None] * 5 + ["excluded"])
-learned({"pbudget_mult": 0.5}); g = E.FaShareGuard(E.fa_state(), 30.0, "d", NOW, budget=30.0)
+learned({"pbudget:all": 0.5}); g = E.FaShareGuard(E.fa_state(), 30.0, "d", NOW, budget=30.0)
 spent, out = 0.0, []
 for c in cs:
     w = g.why(c, c["stake"])
@@ -285,7 +297,7 @@ for c in cs:
 ok("budget share 50% of $30: what passes never exceeds the share, the rest is skipped as 'budget'", spent <= 0.5 * 30.0 + 1e-9 and "budget" in out and out[:2] == [None, None])
 ok("the guard can only skip: it never adds a bet or changes a stake", set(out) <= {None, "budget"} and all(c["stake"] in (7.0, 2.0) for c in cs))
 ok("the share of the budget is judged on the budget the pass uses, never a bigger one", g.bud == 30.0 and g.pb == 0.5)
-learned({"pbudget_mult": 0.5}); g = E.FaShareGuard(E.fa_state(), 30.0, "d", NOW)
+learned({"pbudget:all": 0.5}); g = E.FaShareGuard(E.fa_state(), 30.0, "d", NOW)
 ok("with no budget given it reads Pete's own number", g.bud == 30.0)
 E.CFG["panel_budget"] = 0
 try:
@@ -315,35 +327,35 @@ ok("undo puts a left-out league back and holds it two weeks", k == ["excl:nba"] 
 E.AP_REG.pop("excl")
 reset(budget=30.0); seed(pls=(4, -7, -7, -7)); tick()
 res = E.ap_undo(NOW + 1)
-ok("undo puts the budget share back to 100% and holds it", vals().get("pbudget_mult") is None and res[0] and lessons()["holds"]["pbudget_mult"] > NOW)
+ok("undo puts the budget share back to 100% and holds it", vals().get("pbudget:all") is None and res[0] and lessons()["holds"]["pbudget:all"] > NOW)
 E.AP_REG.clear(); E.AP_REG.update(ALL)
 reset(); seed(); tick(); E.ap_freeze("excl", True)
-ok("freeze: the whole record can be frozen and unfrozen", E.ap_freeze("excl", False)[0] and E.ap_freeze("pbudget", True)[0] and E.ap_freeze("pbudget_mult", True)[0] and E.ap_freeze("excl:nba", True)[0])
-reset(); learned({"excl:nba": 1, "excl:@combo": 1, "pbudget_mult": 0.8}); items, err = E.ap_drift_items(E.fa_state(), NOW)
+ok("freeze: the whole record can be frozen and unfrozen", E.ap_freeze("excl", False)[0] and E.ap_freeze("pbudget", True)[0] and E.ap_freeze("pbudget:all", True)[0] and E.ap_freeze("excl:nba", True)[0])
+reset(); learned({"excl:nba": 1, "excl:@combo": 1, "pbudget:all": 0.8}); items, err = E.ap_drift_items(E.fa_state(), NOW)
 by = {x["key"]: x for x in items or []}
-ok("drift: shows every moved setting with plain words", err is None and set(by) == {"excl:nba", "excl:@combo", "pbudget_mult"}
-   and by["pbudget_mult"]["cur_text"] == "80%" and by["pbudget_mult"]["dir"] == "tighter" and by["excl:nba"]["dir"] == "tighter" and by["excl:nba"]["cur_text"] == "left out of full auto's buys")
+ok("drift: shows every moved setting with plain words", err is None and set(by) == {"excl:nba", "excl:@combo", "pbudget:all"}
+   and by["pbudget:all"]["cur_text"] == "80%" and by["pbudget:all"]["dir"] == "tighter" and by["excl:nba"]["dir"] == "tighter" and by["excl:nba"]["cur_text"] == "left out of full auto's buys")
 ok("drift: a reset of these would loosen them", all(x["loosens"] for x in by.values()) and all(x["resettable"] for x in by.values()))
 view = E.ap_drift_view(E.fa_state(), NOW)
 ok("drift view: buttons are on while the brake is quiet", view["err"] is None and view["can_reset"] and all(x["reset_ok"] for x in view["items"]))
-reset(quiet=False); learned({"excl:nba": 1, "pbudget_mult": 0.8}); view = E.ap_drift_view(E.fa_state(), NOW)
+reset(quiet=False); learned({"excl:nba": 1, "pbudget:all": 0.8}); view = E.ap_drift_view(E.fa_state(), NOW)
 ok("drift view: Back to start waits for a two-week quiet brake (it loosens)", not view["can_reset"] and all("two weeks" in x["why_not"] for x in view["items"]))
-reset(); learned({"excl:nba": 1, "pbudget_mult": 0.8}); okc, msg = E.ap_reset("excl:nba", NOW)
-ok("back to start: one league", okc and vals() == {"pbudget_mult": 0.8})
-okc, msg = E.ap_reset("pbudget_mult", NOW)
+reset(); learned({"excl:nba": 1, "pbudget:all": 0.8}); okc, msg = E.ap_reset("excl:nba", NOW)
+ok("back to start: one league", okc and vals() == {"pbudget:all": 0.8})
+okc, msg = E.ap_reset("pbudget:all", NOW)
 ok("back to start: the budget share", okc and vals() == {})
-reset(); learned({"excl:nba": 1, "pbudget_mult": 0.8}); cautious(1); okc, msg = E.ap_reset("all", NOW)
-ok("back to start while the brake is cautious: nothing loosened", vals() == {"excl:nba": 1, "pbudget_mult": 0.8})
-reset(); learned({"excl:nba": 1, "pbudget_mult": 0.8}); E._fa_update(lambda s: s["lessons"].update(vals={"excl:nba": 1, "pbudget_mult": 9})); okc, msg = E.ap_reset("all", NOW)
-ok("back to start with an unreadable saved value: refused, nothing changed", okc is False and lessons()["vals"] == {"excl:nba": 1, "pbudget_mult": 9})
-ok("a bad key is refused", E.ap_reset("excl:mix", NOW)[0] is False and E.ap_reset("pbudget_mult;x", NOW)[0] is False)
+reset(); learned({"excl:nba": 1, "pbudget:all": 0.8}); cautious(1); okc, msg = E.ap_reset("all", NOW)
+ok("back to start while the brake is cautious: nothing loosened", vals() == {"excl:nba": 1, "pbudget:all": 0.8})
+reset(); learned({"excl:nba": 1, "pbudget:all": 0.8}); E._fa_update(lambda s: s["lessons"].update(vals={"excl:nba": 1, "pbudget:all": 9})); okc, msg = E.ap_reset("all", NOW)
+ok("back to start with an unreadable saved value: refused, nothing changed", okc is False and lessons()["vals"] == {"excl:nba": 1, "pbudget:all": 9})
+ok("a bad key is refused", E.ap_reset("excl:mix", NOW)[0] is False and E.ap_reset("pbudget:all;x", NOW)[0] is False)
 
 # 11. the outer limits are never written or exceeded by anything above
 reset(budget=30.0); seed(leagues=("nba",), pls=(4, -7, -7, -7)); before = limits()
 for i in range(4):
     tick(NOW + i * 8 * DAY)
 ok("after several weekly looks Pete's bankroll, daily cap, loss limit, streak, open-bet number, Pause, master switch and budget are unchanged", limits() == before)
-ok("and every learned value is inside the fence", all((k == "pbudget_mult" and 0.5 <= v <= 1.0) or (k.startswith("excl:") and v in (0, 1)) for k, v in vals().items()))
+ok("and every learned value is inside the fence", all((k == "pbudget:all" and 0.5 <= v <= 1.0) or (k.startswith("excl:") and v in (0, 1)) for k, v in vals().items()))
 ok("the fence on leagues held through the weeks", sum(1 for k, v in vals().items() if k.startswith("excl:") and not k.startswith("excl:@") and v >= 0.5) <= 2)
 
 # 12. the card: names, status, drift group
@@ -356,13 +368,13 @@ ok("drift groups: both are known (no card crash)", E.AP_DRIFT_REC_GROUP["excl"] 
 reset(); seed(days=22, first=1, leagues=("nba", "mlb", "nfl"), stake=2.0, pls={"nba": (-2.0,) * 4, "mlb": (3.0,) * 4, "nfl": (3.0,) * 4})
 by, _ = E._excl_load(NOW); mine = by["excl:nba"]; every = [r for k in by for r in by[k]]
 since3 = NOW - 3 * DAY
-ok("(setup) the league has under 20 new results while all leagues together have more than 20",
+ok("(setup) the league has few new results while all leagues together have plenty",
    sum(1 for r in mine if r["k"] > since3) < 20 and sum(1 for r in every if r["k"] > since3) > 20)
-ok("other leagues' new results never satisfy a league's pace", E._fal_paced({"since": {"excl:nba": since3}}, "excl:nba", mine, "excl") is True)
+ok("(setup) another league's results never count as this league's", E._ap_fresh_n("excl", mine, since3) < E.ap_pace_n("excl") <= E._ap_fresh_n("excl", every, since3))
 E.AP_REG.pop("pbudget"); learned({"excl:nba": 1}, extra={"since": {"excl:nba": since3}})
 E._fa_update(lambda s: s["lessons"].update(cq={"first": NOW - 40 * DAY, "last": 0}))
 tick()
-ok("a left-out league is not put back until its OWN 20 new results are in", vals() == {"excl:nba": 1})
+ok("a left-out league is not put back until its OWN new settled bets are in", vals() == {"excl:nba": 1})
 E.AP_REG.clear(); E.AP_REG.update(ALL)
 
 # 14. quarter-Kelly cap on a bet-size increase above Pete's size (the stake record, read-only on the bankroll)
@@ -449,7 +461,7 @@ both = {a for a in ("excl", "stake") if a in (lessons().get("steps") or {})}
 ok("excl put-back and a stake increase wanted in the same look: only one lands that week", len(both) == 1, both)
 reset(); seed(**GOOD); learned({"excl:nba": 1}); setbank(1000.0)
 E._fa_update(lambda s: s["lessons"].setdefault("steps", {}).update(stake=round(NOW - DAY))); tick()
-ok("a stake step yesterday holds the league put-back", vals() == {"excl:nba": 1})
+ok("a stake step yesterday (not yet judged on its own new bets) holds the league put-back", vals().get("excl:nba") == 1)
 E.ap_gate, E._chal_check, E._ap_real_rows = _og, _oc, _orr
 E.AP_REG.clear(); E.AP_REG.update(ALL)
 
@@ -462,18 +474,48 @@ okt, _ = E._chal_check("excl", "excl:nba", "tighter", 0, 1, {"band": 80}, NOW, E
 v1 = []
 okl, _ = E._chal_check("excl", "excl:nba", "looser", 1, 0, {"band": 80}, NOW, E.fa_state(), v1, {"chalthin": {E._chal_tkey("excl:nba", "looser"): LTH}})
 v2 = []
-okp, _ = E._chal_check("pbudget", "pbudget_mult", "looser", 0.9, 0.95, {"band": 80}, NOW, E.fa_state(), v2, {"chalthin": {E._chal_tkey("pbudget_mult", "looser"): LTH}})
+okp, _ = E._chal_check("pbudget", "pbudget:all", "looser", 0.9, 0.95, {"band": 80}, NOW, E.fa_state(), v2, {"chalthin": {E._chal_tkey("pbudget:all", "looser"): LTH}})
 v3 = []
 oks, _ = E._chal_check("share", "share:nba", "looser", 0.8, 0.85, {"band": 80}, NOW, E.fa_state(), v3, {"chalthin": {E._chal_tkey("share:nba", "looser"): LTH}})
 ok("thin-paper relax: leaving a league out may use it, putting back / giving budget back never does (a plain share still can)", okt is True and okl is False and okp is False and oks is True and v1 and v2)
 E.ap_chal_confirm = _conf
 
 # 19. missing move time: a learned value with no 'since' is never given back (fail closed)
-ok("pacing and slowness treat a missing move time as 'wait' for a loosening, not for a first tightening",
-   E._fal_paced({"since": {}}, "excl:nba", mine, "excl", True) is True and E._fal_paced({"since": {}}, "excl:nba", mine, "excl", False) is False
-   and E._fal_slow({"since": {}}, "excl:nba", mine * 3, NOW, "excl") is True and E._fal_slow({"since": {}}, "pbudget_mult", mine * 3, NOW, "pbudget") is True)
+ok("a learned value with no recorded move time reads as unreadable (a loosening fails closed), a never-moved one is fine",
+   E._ap_since_ok({"vals": {"excl:nba": 1}, "since": {}}, "excl:nba") is False and E._ap_since_ok({"vals": {}, "since": {}}, "excl:nba") is True)
 reset(); seed(**GOOD); learned({"excl:nba": 1}); E._fa_update(lambda s: s["lessons"]["since"].pop("excl:nba", None)); tick()
 ok("tick: a left-out league with no recorded move time is not put back", vals() == {"excl:nba": 1})
 E._fa_update(lambda s: E._fal_apply(s, {"actions": [{"do": "step", "rec": "excl", "key": "excl:nba", "from": 1, "to": 0, "dir": "looser", "ev": {"band": 80, "gain": 9.0, "hold_n": 0, "hold": 0.0}, "lb": 1.0, "borrow": False, "stale": False}], "status": {}}, NOW))
 ok("write: the same", vals() == {"excl:nba": 1})
 
+
+# 20. pbudget: the live guard is effective when Pete's budget is above the (possibly cap-scaled) day; the colon key rolls back cleanly
+E.CFG["panel_budget"] = 100.0
+reset(budget=100.0); learned({"pbudget:all": 0.5})
+gb = E.FaShareGuard(E.fa_state(), 30.0, "d", NOW, budget=100.0)       # the cap (30) is far below Pete's budget (100): the share is of the 30
+spent, out = 0.0, []
+for c in cs:
+    w = gb.why(c, c["stake"])
+    out.append(w)
+    if not w:
+        gb.take(c, c["stake"]); spent += c["stake"]
+ok("budget above the cap: the share still bites (50% of the room it can really use), not of the bigger number", "budget" in out and spent <= 0.5 * 30.0 + 1e-9, (out, spent))
+ok("the pbudget key is the colon form, so an older version skips it on rollback and this one reads it", E._fal_unknown_key("pbudget:all") is False and E._fal_split("pbudget:all") == ("pbudget", "all")
+   and E._fal_unknown_key("pbudget_mult") is False)
+_old = set(E._FAL_KNOWN_RECS); E._FAL_KNOWN_RECS = _old - {"pbudget"}
+ok("simulated older version (does not know pbudget): the colon key is an unknown key, ignored not applied", E._fal_unknown_key("pbudget:all") is True)
+E._FAL_KNOWN_RECS = _old
+E.CFG["panel_budget"] = 0
+
+# 21. loosening limits shared with #189: one unjudged loosening at a time, and the daily loosening count (loosenlog)
+Lk = {"last": {"pbudget": {"from": 0.9, "to": 0.95, "judged": False}}}
+ok("one unjudged loosening at a time: a put-back waits while another setting's raise is unjudged; a judged one does not hold it",
+   E._ap_loose_busy(Lk, "excl") is True and E._ap_loose_busy({"last": {"pbudget": {"from": 0.9, "to": 0.95, "judged": True}}}, "excl") is False
+   and E._ap_loose_busy(Lk, "pbudget") is False)
+ok("daily loosening count reads loosenlog, an unreadable stamp fails closed",
+   E._ap_loose_n({"loosenlog": [NOW - 3600, NOW - 7200]}, NOW) == 2 and E._ap_loose_n({"loosenlog": ["x"]}, NOW) is None)
+ok("the day max is #189's AP_LOOSE_DAY_MAX", E.AP_LOOSE_DAY_MAX == 2)
+reset(); seed(**GOOD); learned({"excl:nba": 1}); E._fa_update(lambda s: s["lessons"].update(loosenlog=[round(NOW - 3600), round(NOW - 7200)])); tick()
+ok("two loosenings already today: a put-back waits for tomorrow", vals() == {"excl:nba": 1})
+reset(); seed(**GOOD); learned({"excl:nba": 1}); E._fa_update(lambda s: s["lessons"].update(last={"pbudget": {"from": 0.9, "to": 0.95, "judged": False, "at": round(NOW - DAY)}})); tick()
+ok("an unjudged loosening elsewhere: a put-back waits", vals() == {"excl:nba": 1})

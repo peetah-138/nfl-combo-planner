@@ -17,7 +17,8 @@ INFO = {"band": 0.1, "gain": 5.0, "hold_n": 40, "hold": 3.0}
 
 
 def load(rec, now):
-    return ({"open_slots": []} if rec == "open" else {"bar:nba": []}), passes
+    rows = [{"at": 0.0, "k": NOW - DAY + i, "d": 1.0, "t": NOW - DAY + i} for i in range(60)]   # (#189) enough fresh settled bets for a loosening's pace
+    return ({"open_slots": rows} if rec == "open" else {"bar:nba": []}), passes
 
 
 E.AP_REG.clear()
@@ -38,6 +39,7 @@ def reset(**extra):
     E.APC_RUN["at"] = 0.0
     E._fa_update(lambda s: s.update(on=True, gate="passed", max_open=16, **extra))
     E._fa_update(lambda s: s.setdefault("lessons", {"vals": {}}).setdefault("vals", {}).update({"open_slots": 14}))
+    E._fa_update(lambda s: s["lessons"].setdefault("since", {}).update({"open_slots": round(NOW - 30 * DAY)}))   # (#189) a loosening needs a readable last-step time
 
 
 def tick(at=NOW):
@@ -96,7 +98,7 @@ GATE["bar"] = lambda cur_, new: new > cur_                     # tighter passes 
 
 def reset_bar(**extra):
     reset(**extra)
-    E._fa_update(lambda s: s["lessons"].update(vals={"bar:nba": 1.0}, src={"bar:nba": "borrow"}))   # a borrowed bar, no data of its own for 28+ days
+    E._fa_update(lambda s: s["lessons"].update(vals={"bar:nba": 1.0}, src={"bar:nba": "borrow"}, since={"bar:nba": round(NOW - 30 * DAY)}))   # a borrowed bar, no data of its own for 28+ days
 
 
 reset_bar()
