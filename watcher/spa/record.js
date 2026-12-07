@@ -56,9 +56,13 @@ function check(){if(S.view!=='live'||!S.liveNet||document.hidden)return;const d=
  if(!p.fire)return;
  memo=(memo||[]).concat(s.day);
  try{if(typeof celebHold==='function')celebHold(TOAST_DELAY+5000);}catch(e){}   // a score toast waits until this one has been read
- setTimeout(()=>{if(document.hidden||S.view!=='live')return;try{if(typeof toast==='function')toast(p.fire.text,5000,'good');}catch(e){}},TOAST_DELAY);}
+ try{if(typeof intentReg==='function')intentReg('best',TOAST_DELAY+5000);}catch(e){}   // (#201) tell the others this toast is coming, until it has shown or been dropped (the time is only a safety net)
+ setTimeout(()=>{try{if(typeof intentDone==='function')intentDone('best');}catch(e){}
+  if(document.hidden||S.view!=='live')return;try{if(typeof toast==='function')toast(p.fire.text,5000,'good');}catch(e){}},TOAST_DELAY);}
 /* will the best-day toast fire for this picture? The same step check() makes, read only: delight.js asks so the winning-day words are skipped when this one is coming */
-function willToast(d){const s=now(d);if(!s.known||!s.on||!prev||prev.day!==s.day||prev.on!==false)return false;
+function willToast(d){try{if(typeof intentHas==='function'&&intentHas('best'))return true;}catch(e){}   // (#201) check() already scheduled it (it ran before this question): the step it saw is no longer "not best -> best", but the toast is on its way
+ if(document.hidden||S.view!=='live')return false;   // (#201) it would be dropped at its turn, so it is not coming: the winning-day words may show
+ const s=now(d);if(!s.known||!s.on||!prev||prev.day!==s.day||prev.on!==false)return false;
  let seen=null;try{seen=JSON.parse(lget('cw_best')||'null');}catch(e){}
  if(!Array.isArray(seen))seen=[];
  return !seen.includes(s.day)&&!(memo&&memo.includes(s.day));}
