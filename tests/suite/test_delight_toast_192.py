@@ -71,6 +71,28 @@ with sync_playwright() as pw:
     if not until(pg, "document.querySelector('#toast.on')&&document.querySelector('#toast').textContent.includes('Day in the green')", 12): bad("the winning-day toast should still arrive")
     if not (pg.evaluate(TXT) or "").endswith("+$2.50 today"): bad("the words are fixed text, no counting")
     ctx.close()
+    # (#192) a combo settles as a win over the live feed while the page is open: its first-win toast must survive the generic "X won" text and the winning-day
+    # toast that the refetch triggers (they wait behind it), and the plain text must never replace it
+    import copy
+    pend = {"t": "KXT1", "label": "Chiefs + Bills", "group": "pending", "legs": [], "cost": 2.0, "pays": 4.5, "back": 0, "status": "pending"}
+    P0 = copy.deepcopy(P); P0["combos"] = [pend]
+    won = dict(pend, group="won", status="won")
+    P1 = copy.deepcopy(P); P1["combos"] = [won]; P1["today"] = {"won": 1, "cashed": 0, "lost": 0, "back": 4.5, "cost": 2.0, "pl": 2.5}
+    cur = {"p": P0}
+    ctx, pg = page(br)
+    pg.unroute("**/app/api/live*")
+    pg.route("**/app/api/live*", lambda r: r.fulfill(status=200, content_type="application/json", body=json.dumps(cur["p"])))
+    pg.evaluate("S.fwDay='';localStorage.removeItem('cw_dayup');load('live')"); time.sleep(1.0)
+    if not pg.evaluate("(S.live&&S.live.combos||[]).some(c=>c.t==='KXT1')"): bad("scripted live picture should hold the pending combo")
+    cur["p"] = P1
+    pg.evaluate("toastHide();S.celebUntil=0;S.dayUntil=0;S.seen={};S.es.onmessage({data:JSON.stringify({kind:'settled',text:'Chiefs + Bills won',combo:'KXT1'})})")
+    if "first win today" not in (pg.evaluate(TXT) or ""): bad("the first-win toast should show when the combo settles: " + (pg.evaluate(TXT) or ""))
+    time.sleep(1.5)
+    t = pg.evaluate(TXT) or ""
+    if "first win today" not in t: bad("the first-win toast must survive 1.5 s, not be replaced by the plain text or Day in the green: " + t)
+    if not until(pg, "document.querySelector('#toast.on')&&document.querySelector('#toast').textContent.includes('Day in the green')", 9): bad("the winning-day toast should still follow the win toast")
+    if pg.errs: bad("page errors: " + str(pg.errs))
+    ctx.close()
     # reduced motion (#194): the words stay, only the motion (confetti, glow) goes
     ctx, pg = page(br, reduce=True)
     pg.evaluate(CROSS % "0"); time.sleep(.8)

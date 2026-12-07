@@ -36,6 +36,7 @@ the gate, the report says so (INFO polygap_thin) instead of inventing numbers. D
 """
 import argparse
 import gzip
+import hashlib
 import json
 import math
 import random
@@ -114,12 +115,24 @@ class BudgetExceeded(RuntimeError):
     pass
 
 
+class AllowlistRedirect(urllib.request.HTTPRedirectHandler):
+    """urllib follows redirects on its own; this re-runs Client.allowed() on every hop so a redirect can never leave the public allowlist."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if not Client.allowed(urllib.parse.urljoin(req.full_url, newurl)):
+            raise urllib.error.HTTPError(req.full_url, code, "redirect refused (not on the public allowlist)", headers, fp)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+SAFE_OPENER = urllib.request.build_opener(AllowlistRedirect())
+
+
 class Client:
     """GET-only client with a hard request budget. opener(request, timeout) -> response; injectable for tests."""
 
     def __init__(self, gap=0.4, opener=None, sleep=time.sleep, clock=time.time, tries=4, budget=MAX_REQUESTS):
         self.gap, self.sleep, self.clock, self.tries, self.budget = gap, sleep, clock, tries, budget
-        self.opener = opener or (lambda req, timeout: urllib.request.urlopen(req, timeout=timeout))
+        self.opener = opener or (lambda req, timeout: SAFE_OPENER.open(req, timeout=timeout))
         self.last = 0.0
         self.calls = 0
         self.retries = 0
@@ -172,6 +185,13 @@ def cache_path(cache, *parts):
     p = Path(cache).expanduser().joinpath(*safe)
     p.parent.mkdir(parents=True, exist_ok=True)
     return p
+
+
+def token_cache_name(token):
+    """Cache file name for one Polymarket price history: a hash of the WHOLE token, so two tokens that share a prefix never share a
+    file. Only [A-Za-z0-9._-]. Files an older run named from the token's first 40 characters are simply never matched (the history is
+    fetched again and cached under the new name)."""
+    return "h" + hashlib.sha256(str(token).encode()).hexdigest()[:32] + ".json"
 
 
 def cached(path, producer, ttl=None):
@@ -583,7 +603,7 @@ def run(client, families, days, cache, boot=NBOOT, now=None, per_event=PER_EVENT
                 cov["pairs"] += len(pairs)
                 for pr in pairs:
                     cs = get(cache_path(cache, "candles", series, pr["kalshi"]["ticker"] + ".json"), lambda: fetch_candles(client, series, pr["kalshi"]))
-                    hs = get(cache_path(cache, "phist", pr["poly"]["token"][:40] + ".json"), lambda: fetch_poly_history(client, pr["poly"]["token"], close))
+                    hs = get(cache_path(cache, "phist", token_cache_name(pr["poly"]["token"])), lambda: fetch_poly_history(client, pr["poly"]["token"], close))
                     if cs is None or hs is None:
                         continue
                     obs += observations(name, mult, pr, cs, hs, slip_c)

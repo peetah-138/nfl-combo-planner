@@ -86,12 +86,12 @@ def has(key):
     return key in vals()
 
 
-KEL = {"f": 1.0, "base": 1.0, "at": 0}   # (#190) quarter-Kelly numbers a bigger-than-1.0 size is read with
+KEL = {"f": 1.0, "base": 1.0, "at": time.time()}   # (#190) quarter-Kelly numbers a bigger-than-1.0 size is read with
 
 
 def learned(key, v, since=NOW - 30 * DAY):
     E._fa_update(lambda s: s["lessons"].update(vals={**s["lessons"].get("vals", {}), key: v}, since={**s["lessons"].get("since", {}), key: since},
-                                               kelly={"f": 1.0, "base": 1.0, "at": 0}))   # (#190) a size above 1.0 is read only with its quarter-Kelly numbers and a saved bankroll
+                                               kelly={"f": 1.0, "base": 1.0, "at": time.time()}))   # (#190) a size above 1.0 is read only with its quarter-Kelly numbers and a saved bankroll
     E._fa_update(lambda s: s.__setitem__("bank", 300.0))
 
 
