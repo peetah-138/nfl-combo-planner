@@ -28293,8 +28293,9 @@ def _stake_cap_clear():
 
 
 def _panel_sig():
-    """(Release 171 fix) A cheap fingerprint of full auto's saved panel rows (how many, their latest write time, their total size). Every buy, change
-    and settlement rewrites a row, so it changes whenever a bet settles, in ANY engine copy: the memory of the bet-size answer is per copy, and a
+    """(Release 171 fix) A cheap fingerprint of full auto's saved panel rows (how many, the panel's max `ts`, and the total length of their bodies).
+    `ts` is only the panel's creation time, so it does not move on a settlement; the total body length is what detects one (settling adds result, pl and
+    fill fields, so the stored text grows). It changes whenever a bet settles, in ANY engine copy: the memory of the bet-size answer is per copy, and a
     settlement saved by another copy cannot clear this copy's memory, but it does change this key. A database that can't be read raises (the caller
     then measures and stores nothing). No database: a fixed value."""
     if not STORE.get("db"):
@@ -28325,7 +28326,6 @@ def _stake_kelly_cap_cached(st, got, now_arg):
             return hit[1]
     except Exception:
         return _stake_kelly_cap(st, got, t)
-    gen = gen                                  # (#199) noted BEFORE measuring (a caller without odds.lock can overlap a settlement)
     out = _stake_kelly_cap(st, got, t)
     with _STAKE_CAP_LOCK:
         if gen != _STAKE_CAP_GEN[0]:
