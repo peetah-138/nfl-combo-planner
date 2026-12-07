@@ -71,11 +71,11 @@ with sync_playwright() as pw:
     if not until(pg, "document.querySelector('#toast.on')&&document.querySelector('#toast').textContent.includes('Cash out now')", 2): bad("an urgent alert must show at once, not wait behind the win toast")
     ctx.close()
     ctx, pg = page(br)
-    event(pg, "settled", "Jets lost")
-    pg.evaluate("celebHold(4000)")
+    pg.evaluate("celebHold(1500)")
+    event(pg, "settled", "Jets lost")              # queued behind the 1.5 s hold
     time.sleep(.3)
     pg.evaluate("S.celebUntil=Date.now()+60000")   # a newer celebration took the slot after the loss toast was queued
-    time.sleep(1.5)
+    time.sleep(2.6)
     if "Jets lost" in (pg.evaluate(TXT) or ""): bad("a queued loss toast must re-check the slot and not cover a newer win toast")
     ctx.close()
     # ---- 1b a settled win does not toast twice (winMoment already did)
