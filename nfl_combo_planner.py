@@ -26773,15 +26773,15 @@ FAL_RISKY = ("stake", "capuse")
 # results: a step needs `pace_k` settled results on that setting's own key since its last step (the one-week floor stays under it).
 # A loosening (putting a left-out league back, giving budget back) is the careful direction: it needs the brake calm and quiet, twice the
 # sample, 14 days since the last move, a readable non-negative closing-line value, and the paper check with no thin-data relax.
-FAL_EXCL = {"min_n": 40, "loose_mult": 2, "loose_wait": 14 * 86400, "clv_n": 10, "max_leagues": 2, "min_leagues": 3, "pace_k": 20}
+FAL_EXCL = {"min_n": 40, "loose_mult": 2, "loose_wait": 14 * 86400, "clv_n": 10, "max_leagues": 2, "pace_k": 20}
 FAL_PBUDGET = {"min_n": 40, "loose_mult": 2, "loose_wait": 14 * 86400, "clv_n": 10, "tight_max": 3, "pace_k": 20}
 FAL_PACED = {"excl": FAL_EXCL, "pbudget": FAL_PBUDGET}      # records paced by new settled results
 AP_NEEDS_QUIET = FAL_RISKY + ("excl", "pbudget")             # a loosening of these needs the brake quiet for two weeks (as bet size and cap use)
 FAL_SLOW = {"open": FAL_OPEN, "share": FAL_SHARE, "stake": FAL_RISK, "capuse": FAL_RISK, "excl": FAL_EXCL, "pbudget": FAL_PBUDGET}   # records that loosen slowly (the tighter step is always the fast one)
 # plan section 3: settings that depend on each other are never moved in the same week (size and cap use; bar, share, size and cap use)
 AP_EXCL = {"bar": ("share", "stake", "capuse", "excl", "pbudget"), "share": ("bar", "stake", "capuse", "excl", "pbudget"),
-           "stake": ("capuse", "bar", "share", "pbudget"), "capuse": ("stake", "bar", "share", "pbudget"),
-           "excl": ("share", "bar", "pbudget"), "pbudget": ("share", "bar", "stake", "capuse", "excl"),   # (#190) they act on the same spend, so never the same week
+           "stake": ("capuse", "bar", "share", "pbudget", "excl"), "capuse": ("stake", "bar", "share", "pbudget", "excl"),
+           "excl": ("share", "bar", "pbudget", "stake", "capuse"), "pbudget": ("share", "bar", "stake", "capuse", "excl"),   # (#190) they act on the same spend, so never the same week
            "sbev": ("skipfilter", "sbwin"), "skipfilter": ("sbev", "sbwin"),   # three bars on Smart Buy's keep-or-skip call (the first two on one expected-dollars number): never moved in the same week, so each one's effect stays separable
            "sbwin": ("sbev", "skipfilter")}
 AP_WEEK_MAX = 2                                              # plan section 3: at most two autopilot settings change in one week
@@ -27617,28 +27617,49 @@ def _stake_load(now):
     return ({"stake_mult": rows} if rows else {}), _RiskScale()
 
 
-def _stake_kelly_ok(rs, new, st):
-    """(#190) Quarter-Kelly cap on a bet-size INCREASE: the typical bet at the new multiple, as a share of Pete's bankroll, must not
-    exceed a quarter of the Kelly fraction measured on full auto's own settled bets (win rate, and average win and loss per dollar
-    staked, after fees). Reads the bankroll, never writes it. Anything unreadable, no wins or losses, or a Kelly fraction at or below
-    zero = False (no increase)."""
+def _fa_raw_bank():
+    """Pete's SAVED bankroll exactly as written (fa_state clamps it to 50-1000 and defaults it to 300, which would hide a missing or
+    broken value). None when it is missing, not a plain number, not finite or outside the allowed range. Read-only."""
+    raw = load_json(_fa_path(), {})
+    v = raw.get("bank") if isinstance(raw, dict) else None
+    if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) or not FA_LIMITS["bank"][0] <= v <= FA_LIMITS["bank"][1]:
+        return None
+    return float(v)
+
+
+def _stake_kelly_numbers(rs):
+    """(kelly fraction, typical base stake) from full auto's own settled bets, after fees, or None when it can't be told (fewer than 10
+    bets, no wins or no losses, a Kelly at or below zero, anything unreadable). With a win paying w per dollar staked, a loss costing l per
+    dollar and win rate p, the Kelly share of the bankroll to stake is p/l - (1-p)/w."""
     try:
         rows = [r for r in rs if float(r["s"]) > 0 and float(r["m"]) > 0]
         wins = [float(r["d"]) / float(r["s"]) for r in rows if float(r["d"]) > 0]
         loss = [-float(r["d"]) / float(r["s"]) for r in rows if float(r["d"]) < 0]
-        bank = float(st.get("bank"))
-        if len(rows) < 10 or not wins or not loss or not math.isfinite(bank) or bank <= 0 or not math.isfinite(float(new)) or float(new) <= 0:
-            return False
+        if len(rows) < 10 or not wins or not loss:
+            return None
         p, w, l = len(wins) / len(rows), sum(wins) / len(wins), sum(loss) / len(loss)
         if w <= 0 or l <= 0:
-            return False
-        kelly = p - (1 - p) * l / w
-        if not math.isfinite(kelly) or kelly <= 0:
-            return False
+            return None
+        kelly = p / l - (1 - p) / w
         base = sum(float(r["s"]) / float(r["m"]) for r in rows) / len(rows)
-        return base * float(new) / bank <= 0.25 * kelly + 1e-12
+        return (kelly, base) if math.isfinite(kelly) and kelly > 0 and math.isfinite(base) and base > 0 else None
+    except Exception:
+        return None
+
+
+def _stake_kelly_fits(kn, new, bank):
+    """True when the typical bet at multiple `new` is at most a quarter of the Kelly share of the (raw, saved) bankroll."""
+    try:
+        return bool(kn) and bank is not None and math.isfinite(float(new)) and float(new) > 0 and kn[1] * float(new) / bank <= 0.25 * kn[0] + 1e-12
     except Exception:
         return False
+
+
+def _stake_kelly_ok(rs, new, st=None):
+    """(#190) Quarter-Kelly cap on a bet-size INCREASE: the typical bet at the new multiple, as a share of Pete's SAVED bankroll (read only,
+    never written), must not exceed a quarter of the Kelly fraction measured on full auto's own settled bets. A missing or broken
+    saved bankroll, unreadable evidence, too few bets or a Kelly at or below zero = False (no increase)."""
+    return _stake_kelly_fits(_stake_kelly_numbers(rs), new, _fa_raw_bank())
 
 
 def _capuse_passes(rs, v):
@@ -27936,6 +27957,10 @@ def ap_stake_mult(st, level=0):
         got = None if err or vals is None else ap_clamp("stake", vals["stake"])
         if got is None:
             return FAL["stake"]["lo"]                        # unreadable: the smallest size, never a bigger one
+        if got > FAL_START["stake"] + 1e-9:                  # (#190) above Pete's size only while it still fits a quarter of Kelly on his saved bankroll
+            kn = (st.get("lessons") or {}).get("kelly") if isinstance(st.get("lessons"), dict) else None
+            if not (isinstance(kn, dict) and _stake_kelly_fits((kn.get("f"), kn.get("base")), got, _fa_raw_bank())):
+                got = FAL_START["stake"]
         return min(got, 1.0) if level else got
     except Exception:
         return FAL["stake"]["lo"]
@@ -28293,10 +28318,12 @@ def _fal_slow(L, key, rs, now, rec="open"):
     last move and twice the usual sample."""
     since = (L.get("since") or {}).get(key) or 0
     f = FAL_SLOW[rec]
+    if rec in FAL_PACED and float(since) <= 0:
+        return True                                          # (#190) a learned value with no recorded move time: no giving it back (fail closed)
     return now - float(since) < f["loose_wait"] or len(rs) < f["loose_mult"] * f["min_n"]
 
 
-def _fal_paced(L, key, rs, rec):
+def _fal_paced(L, key, rs, rec, looser=False):
     """(#190) True when a paced setting ('excl', 'pbudget') must WAIT: fewer than its pace_k NEW settled results on its own key since it last
     moved (pacing is by results, not the calendar; the one-week floor still applies on top). Never moved = no wait. A row with no readable
     time counts as old, so an unreadable row can only make it wait longer."""
@@ -28305,7 +28332,7 @@ def _fal_paced(L, key, rs, rec):
         return False
     since = float((L.get("since") or {}).get(key) or 0)
     if since <= 0:
-        return False
+        return bool(looser)                                  # first move: no wait; a loosening with no recorded move time: it waits
     new = 0
     for r in rs:
         try:
@@ -28515,7 +28542,7 @@ def _fal_plan(st, now):
                         continue                             # (#145) tighten fast, loosen slow
                     if rec in AP_NEEDS_QUIET and dirn == "looser" and not _ap_quiet(st, now)[0]:
                         continue                             # (#190) putting a league back / giving budget back needs the brake quiet for two weeks
-                    if rec in FAL_PACED and _fal_paced(L, key, rs, rec):
+                    if rec in FAL_PACED and _fal_paced(L, key, rs, rec, dirn == "looser"):
                         s["paced"] = f"waits for {FAL_PACED[rec]['pace_k']} new settled results on this setting"
                         continue                             # (#190) paced by new settled results, not the calendar
                     if rec in ("share", "excl", "pbudget") and dirn == "looser" and not _share_clv_ok(rs):
@@ -28752,8 +28779,18 @@ def _fal_apply(s, plan, now):
                     or (_ap_looser(rec, a["from"], to) and (cautious or _ap_held(L, key, now)))\
                     or (rec in FAL_SLOW and _ap_looser(rec, a["from"], to)
                         and now - float(L["since"].get(key) or 0) < FAL_SLOW[rec]["loose_wait"])\
+                    or (rec in FAL_PACED and _ap_looser(rec, a["from"], to) and float(L["since"].get(key) or 0) <= 0)\
                     or (rec in AP_NEEDS_QUIET and _ap_looser(rec, a["from"], to) and not _ap_quiet(s, now)[0]):
                 continue
+            if rec == "stake" and to > FAL_START["stake"] + 1e-9 and _ap_looser(rec, a["from"], to):
+                try:                                         # (#190) quarter-Kelly, re-read right before it is saved; unreadable = no increase
+                    kn = _stake_kelly_numbers(_ap_real_rows(s, now, FAL["days"]))
+                    if not _stake_kelly_fits(kn, to, _fa_raw_bank()):
+                        continue
+                    L["kelly"] = {"f": kn[0], "base": kn[1], "at": round(now)}
+                except Exception as err:
+                    console_note("autopilot kelly: " + type(err).__name__)
+                    continue
             if (a.get("ev") or {}).get("decay") and (not _edge_decay_on(s) or _ap_held(L, key, now)):
                 continue                                     # a fading-edge step is judged again right before it is saved: switch turned off or setting held since the look
             if not _ap_brake_tighten(a) and any(now - float(L["steps"].get(o) or 0) < FAL["week"] for o in AP_EXCL.get(rec, ())):

@@ -86,8 +86,13 @@ def has(key):
     return key in vals()
 
 
+KEL = {"f": 1.0, "base": 1.0, "at": 0}   # (#190) quarter-Kelly numbers a bigger-than-1.0 size is read with
+
+
 def learned(key, v, since=NOW - 30 * DAY):
-    E._fa_update(lambda s: s["lessons"].update(vals={**s["lessons"].get("vals", {}), key: v}, since={**s["lessons"].get("since", {}), key: since}))
+    E._fa_update(lambda s: s["lessons"].update(vals={**s["lessons"].get("vals", {}), key: v}, since={**s["lessons"].get("since", {}), key: since},
+                                               kelly={"f": 1.0, "base": 1.0, "at": 0}))   # (#190) a size above 1.0 is read only with its quarter-Kelly numbers and a saved bankroll
+    E._fa_update(lambda s: s.__setitem__("bank", 300.0))
 
 
 def cautious(level=1):
@@ -329,7 +334,7 @@ def run_pass(vals_, cap=30.0, bank=300.0, nn=6):
     E.panel_pass()
     E.fa_set(True, limits={"cap": cap, "bank": bank, "max_open": 30})
     if vals_:
-        E._fa_update(lambda s: s["lessons"].update(vals=vals_))
+        E._fa_update(lambda s: s["lessons"].update(vals=vals_, kelly=KEL))
     res = E.full_auto_pass(now=time.time())
     return res, [c for c in E.panel_get("real")["items"] if c.get("state") == "scheduled"]
 
@@ -349,7 +354,7 @@ def small_pass(vals_, n=3, stake=5.0):
     E.panel_tx(E._panel_day(real["at"]), "real", put)
     E.fa_set(True, limits={"cap": 100.0, "bank": 300.0, "max_open": 30})
     if vals_:
-        E._fa_update(lambda s: s["lessons"].update(vals=vals_))
+        E._fa_update(lambda s: s["lessons"].update(vals=vals_, kelly=KEL))
     E.full_auto_pass(now=time.time())
     return [c["stake"] for c in E.panel_get("real")["items"] if c.get("state") == "scheduled"]
 sm0 = small_pass(None)
@@ -388,26 +393,26 @@ GL = {"id": "g1", "kind": "single", "stake": 10.0, "legs": [{"ticker": NBA, "eve
 GK = E.overlap_key("KXNBAGAME-26NOV20LALBOS", NBA)
 E.killer_exposure = lambda now=None: {GK: {"n": 1, "risk": 20.0}}
 def gl_pass(extra):
-    reset(); E._fa_update(lambda s: s["lessons"].update(vals={"game_share": 0.10, **extra}))
+    reset(); E._fa_update(lambda s: s["lessons"].update(vals={"game_share": 0.10, **extra}, kelly=KEL))
     k, h = E.fal_filter([dict(GL)], E.fa_state(), NOW)
     return [c["id"] for c in k], [c["id"] for c in h]
 ok("game limit 10% of $300 = $30: $20 open + a normal $10 bet lands exactly on $30 and is kept", gl_pass({}) == (["g1"], []))
 ok("the same bet at 150% would really cost $15 ($35 on the game): held back", gl_pass({"stake_mult": 1.5}) == ([], ["g1"]))
 ok("at 100% the learned multiple changes nothing", gl_pass({"stake_mult": 1.0}) == (["g1"], []))
 ok("at 90% (smaller bets) the check never uses a smaller stake than the panel's own", gl_pass({"stake_mult": 0.9}) == (["g1"], []))
-reset(); E._fa_update(lambda s: s["lessons"].update(vals={"game_share": 0.10, "stake_mult": 1.5})); cautious(1)
+reset(); E._fa_update(lambda s: s["lessons"].update(vals={"game_share": 0.10, "stake_mult": 1.5}, kelly=KEL)); cautious(1)
 k, h = E.fal_filter([dict(GL)], E.fa_state(), NOW)
 ok("recovery pass: SAVED brake level up, fresh level normal, multiple 1.5: judged at the full $15 ($20 + $15 = $35 > $30), held back, never kept at 1x",
    [c["id"] for c in k] == [] and [c["id"] for c in h] == ["g1"])
 E.killer_exposure = lambda now=None: {GK: {"n": 1, "risk": 15.0}}
-reset(); E._fa_update(lambda s: s["lessons"].update(vals={"game_share": 0.10, "stake_mult": 1.5})); cautious(1)
+reset(); E._fa_update(lambda s: s["lessons"].update(vals={"game_share": 0.10, "stake_mult": 1.5}, kelly=KEL)); cautious(1)
 k, h = E.fal_filter([dict(GL)], E.fa_state(), NOW)
 ok("recovery pass at exactly the limit: $15 open + $15 full-size = $30 is kept with the brake saved up", [c["id"] for c in k] == ["g1"] and not h)
 E.killer_exposure = lambda now=None: {GK: {"n": 1, "risk": 15.01}}
 k, h = E.fal_filter([dict(GL)], E.fa_state(), NOW)
 ok("recovery pass one cent over: $15.01 + $15 = $30.01 is held back", not k and [c["id"] for c in h] == ["g1"])
 E.killer_exposure = lambda now=None: {GK: {"n": 1, "risk": 14.0}}
-reset(); E._fa_update(lambda s: s["lessons"].update(vals={"game_share": 0.10, "stake_mult": 1.5}))
+reset(); E._fa_update(lambda s: s["lessons"].update(vals={"game_share": 0.10, "stake_mult": 1.5}, kelly=KEL))
 two = [dict(GL, id="a"), dict(GL, id="b")]
 k, h = E.fal_filter(two, E.fa_state(), NOW)
 ok("running total uses the multiplied stake: $14 + $15 = $29 fits, the second ($44) is held", [c["id"] for c in k] == ["a"] and [c["id"] for c in h] == ["b"])
@@ -459,7 +464,7 @@ def loss_pass(over, stakes, mult=None):
     E.panel_tx(E._panel_day(real["at"]), "real", put)
     E.fa_set(True, limits={"cap": 100.0, "bank": 300.0, "max_open": 30})
     if mult:
-        E._fa_update(lambda s: s["lessons"].update(vals={"stake_mult": mult}))
+        E._fa_update(lambda s: s["lessons"].update(vals={"stake_mult": mult}, kelly=KEL))
     real_check = E.fa_check
     def fake(*a, **k):
         v = real_check(*a, **k)

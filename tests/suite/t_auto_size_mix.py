@@ -27,6 +27,7 @@ E.panel_record = lambda: {"paper": {"ready": True, "bets": 60, "pl": 40.0, "days
 ok = lambda n, c, *x: print(("PASS " if c else "FAIL ") + n + ("" if c or not x else "   " + repr(x)[:300]))
 NOW = time.time()
 KEEP = ("excl", "pbudget")
+FULL = dict(E.AP_REG)
 for _r in list(E.AP_REG):                    # only the two new records look in this test: the others have their own
     if _r not in KEEP:
         E.AP_REG.pop(_r, None)
@@ -365,15 +366,30 @@ ok("a left-out league is not put back until its OWN 20 new results are in", vals
 E.AP_REG.clear(); E.AP_REG.update(ALL)
 
 # 14. quarter-Kelly cap on a bet-size increase above Pete's size (the stake record, read-only on the bankroll)
+def setbank(b):
+    def f(s):
+        s["bank"] = b
+    E._fa_update(f)
+setbank(300.0)
 kr = [{"k": NOW - i * 3600, "d": 4.5 if i % 10 < 7 else -5.0, "s": 5.0, "m": 1.0, "day": "d"} for i in range(40)]   # 70% wins paying 0.9 per dollar: Kelly 0.367
-ok("quarter-Kelly: a small increase on a big bankroll passes", E._stake_kelly_ok(kr, 1.05, {"bank": 300.0}) is True)
-ok("quarter-Kelly: an increase that puts more than a quarter of Kelly of the bankroll on one bet is refused", E._stake_kelly_ok(kr, 1.5, {"bank": 30.0}) is False)
-ok("quarter-Kelly: unreadable bankroll, no losses, a losing record or too few bets refuses",
-   E._stake_kelly_ok(kr, 1.05, {}) is False and E._stake_kelly_ok(kr, 1.05, {"bank": "x"}) is False and E._stake_kelly_ok(kr, 1.05, {"bank": 0}) is False
-   and E._stake_kelly_ok([r for r in kr if r["d"] > 0], 1.05, {"bank": 300.0}) is False
-   and E._stake_kelly_ok([dict(r, d=-1.0 if r["d"] > 0 else -5.0) for r in kr], 1.05, {"bank": 300.0}) is False
-   and E._stake_kelly_ok(kr[:5], 1.05, {"bank": 300.0}) is False and E._stake_kelly_ok([{"k": 1}] * 20, 1.05, {"bank": 300.0}) is False)
+ok("quarter-Kelly: a small increase on a big bankroll passes", E._stake_kelly_ok(kr, 1.05) is True)
+ok("quarter-Kelly: an increase that puts more than a quarter of Kelly of the bankroll on one bet is refused", (setbank(50.0), E._stake_kelly_ok(kr, 1.5))[1] is False)
+setbank(300.0)
+def rawbank(v):                                     # write the saved file by hand, as a damaged or hand-edited file would be
+    p = E._fa_path(); d = json.load(open(p)); (d.pop("bank", None) if v is None else d.update(bank=v)); json.dump(d, open(p, "w"))
+rawbank(None)
+miss = E._stake_kelly_ok(kr, 1.05)
+rawbank("x"); bad1 = E._stake_kelly_ok(kr, 1.05)
+rawbank(5.0); bad2 = E._stake_kelly_ok(kr, 1.05)
+rawbank(True); bad3 = E._stake_kelly_ok(kr, 1.05)
+ok("quarter-Kelly: a missing, non-numeric, boolean or out-of-range SAVED bankroll refuses (the 300 default never stands in)", miss is False and bad1 is False and bad2 is False and bad3 is False)
+setbank(300.0)
+ok("quarter-Kelly: no losses, a losing record, too few bets or unreadable rows refuses",
+   E._stake_kelly_ok([r for r in kr if r["d"] > 0], 1.05) is False
+   and E._stake_kelly_ok([dict(r, d=-1.0 if r["d"] > 0 else -5.0) for r in kr], 1.05) is False
+   and E._stake_kelly_ok(kr[:5], 1.05) is False and E._stake_kelly_ok([{"k": 1}] * 20, 1.05) is False)
 src = open("wahome/engine.py").read()
+ok("Kelly share is p/l - (1-p)/w (0.7/1 - 0.3/0.9 = 0.3667)", abs(E._stake_kelly_numbers(kr)[0] - (0.7 - 0.3 / 0.9)) < 1e-9)
 ok("the cap sits on the bet-size step (only above Pete's size, so winning back to his size is never blocked)",
    'rec != "stake" or mv["looser"] <= FAL_START["stake"] + 1e-9 or _stake_kelly_ok(rs, mv["looser"], st)' in src)
 
@@ -389,4 +405,75 @@ except Exception:
     built = False
 ok("nothing learned: an unreadable budget still builds a no-op guard (this feature adds no new way to block all buying)", built)
 E.CFG["panel_budget"] = BUDGET0
+
+# 16. behavioural: a bet-size increase that passes the gate but is over quarter-Kelly is neither planned nor applied; the read-time clamp follows the bankroll
+E.AP_REG.clear(); E.AP_REG["stake"] = FULL["stake"]
+_og, _oc, _orr = E.ap_gate, E._chal_check, E._ap_real_rows
+E.ap_gate = lambda *a, **k: (True, {"band": 80, "gain": 9.0, "hold_n": 20, "hold": 3.0, "ok": True}, 1.0)
+E._chal_check = lambda rec, key, dirn, frm, to, ev, *a, **k: (True, ev)
+kr2 = [{"k": NOW - (i + 1) * 3 * 3600, "d": 4.5 if i % 20 < 11 else -5.0, "s": 5.0, "m": 1.0, "day": "d%d" % (i // 4)} for i in range(200)]   # 55% wins paying 0.9: Kelly 0.05
+E._ap_real_rows = lambda st, now, days: list(kr2)
+def stake_plan():
+    return [a for a in E._fal_plan(E.fa_state(), NOW)["actions"] if a["rec"] == "stake"]
+reset(); learned({}); setbank(1000.0)
+ok("(setup) with a big enough bankroll the stake increase IS planned (so the next test discriminates)", [a["dir"] for a in stake_plan()] == ["looser"])
+plan_ok = E._fal_plan(E.fa_state(), NOW)
+setbank(300.0)
+ok("over quarter-Kelly on the saved bankroll: the same increase is not planned", stake_plan() == [])
+E._fa_update(lambda s: E._fal_apply(s, plan_ok, NOW))
+ok("and a plan made earlier is re-checked when it is written: not written", "stake_mult" not in vals())
+setbank(1000.0)
+E._fa_update(lambda s: E._fal_apply(s, plan_ok, NOW))
+ok("with room it is written, and the Kelly numbers it was judged on are saved for the read side", abs(vals().get("stake_mult", 0) - 1.05) < 1e-9 and "f" in (lessons().get("kelly") or {}))
+st = E.fa_state()
+ok("read side: the bigger size stands while it fits a quarter of Kelly", abs(E.ap_stake_mult(st) - 1.05) < 1e-9)
+setbank(300.0)
+ok("read side: if the saved bankroll later drops it falls back to Pete's size, never above", E.ap_stake_mult(E.fa_state()) == 1.0)
+rawbank(None)
+ok("read side: an unreadable saved bankroll also falls back to Pete's size", E.ap_stake_mult(E.fa_state()) == 1.0)
+setbank(1000.0)
+E._ap_real_rows = lambda st, now, days: (_ for _ in ()).throw(RuntimeError("unreadable"))
+reset(); learned({}); setbank(1000.0)
+E._fa_update(lambda s: E._fal_apply(s, plan_ok, NOW))
+ok("write re-check with unreadable bets: no increase", "stake_mult" not in vals())
+E.ap_gate, E._chal_check, E._ap_real_rows = _og, _oc, _orr
+
+# 17. cross-blocks: excl and stake (and capuse) never move in the same week; both directions
+ok("excl and stake/capuse block each other", all(o in E.AP_EXCL["excl"] for o in ("stake", "capuse")) and "excl" in E.AP_EXCL["stake"] and "excl" in E.AP_EXCL["capuse"])
+E.AP_REG.clear(); E.AP_REG["stake"] = FULL["stake"]; E.AP_REG["excl"] = ALL["excl"]
+E.ap_gate = lambda rec, key, rs, passes, cur, new, since=0: _og(rec, key, rs, passes, cur, new, since) if rec == "excl" else (True, {"band": 80, "gain": 9.0, "hold_n": 20, "hold": 3.0, "ok": True}, 1.0)
+E._chal_check = lambda rec, key, dirn, frm, to, ev, *a, **k: (True, ev)
+E._ap_real_rows = lambda st, now, days: list(kr2)
+reset(); seed(**GOOD); learned({"excl:nba": 1}); setbank(1000.0); tick()
+both = {a for a in ("excl", "stake") if a in (lessons().get("steps") or {})}
+ok("excl put-back and a stake increase wanted in the same look: only one lands that week", len(both) == 1, both)
+reset(); seed(**GOOD); learned({"excl:nba": 1}); setbank(1000.0)
+E._fa_update(lambda s: s["lessons"].setdefault("steps", {}).update(stake=round(NOW - DAY))); tick()
+ok("a stake step yesterday holds the league put-back", vals() == {"excl:nba": 1})
+E.ap_gate, E._chal_check, E._ap_real_rows = _og, _oc, _orr
+E.AP_REG.clear(); E.AP_REG.update(ALL)
+
+# 18. a paced loosening never gets the thin-paper relax; a tightening does (so the test can tell)
+_conf = E.ap_chal_confirm
+E.ap_chal_confirm = lambda *a, **k: (False, {"why": "thin", "net": 1.0, "days": 3, "rec_days": 99, "newest_at": NOW})
+LTH = {"first": NOW - 40 * DAY, "last": NOW - DAY}
+v0 = []
+okt, _ = E._chal_check("excl", "excl:nba", "tighter", 0, 1, {"band": 80}, NOW, E.fa_state(), v0, {"chalthin": {E._chal_tkey("excl:nba", "tighter"): LTH}})
+v1 = []
+okl, _ = E._chal_check("excl", "excl:nba", "looser", 1, 0, {"band": 80}, NOW, E.fa_state(), v1, {"chalthin": {E._chal_tkey("excl:nba", "looser"): LTH}})
+v2 = []
+okp, _ = E._chal_check("pbudget", "pbudget_mult", "looser", 0.9, 0.95, {"band": 80}, NOW, E.fa_state(), v2, {"chalthin": {E._chal_tkey("pbudget_mult", "looser"): LTH}})
+v3 = []
+oks, _ = E._chal_check("share", "share:nba", "looser", 0.8, 0.85, {"band": 80}, NOW, E.fa_state(), v3, {"chalthin": {E._chal_tkey("share:nba", "looser"): LTH}})
+ok("thin-paper relax: leaving a league out may use it, putting back / giving budget back never does (a plain share still can)", okt is True and okl is False and okp is False and oks is True and v1 and v2)
+E.ap_chal_confirm = _conf
+
+# 19. missing move time: a learned value with no 'since' is never given back (fail closed)
+ok("pacing and slowness treat a missing move time as 'wait' for a loosening, not for a first tightening",
+   E._fal_paced({"since": {}}, "excl:nba", mine, "excl", True) is True and E._fal_paced({"since": {}}, "excl:nba", mine, "excl", False) is False
+   and E._fal_slow({"since": {}}, "excl:nba", mine * 3, NOW, "excl") is True and E._fal_slow({"since": {}}, "pbudget_mult", mine * 3, NOW, "pbudget") is True)
+reset(); seed(**GOOD); learned({"excl:nba": 1}); E._fa_update(lambda s: s["lessons"]["since"].pop("excl:nba", None)); tick()
+ok("tick: a left-out league with no recorded move time is not put back", vals() == {"excl:nba": 1})
+E._fa_update(lambda s: E._fal_apply(s, {"actions": [{"do": "step", "rec": "excl", "key": "excl:nba", "from": 1, "to": 0, "dir": "looser", "ev": {"band": 80, "gain": 9.0, "hold_n": 0, "hold": 0.0}, "lb": 1.0, "borrow": False, "stale": False}], "status": {}}, NOW))
+ok("write: the same", vals() == {"excl:nba": 1})
 

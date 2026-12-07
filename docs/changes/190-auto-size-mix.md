@@ -36,3 +36,13 @@ All four cover both records. The autopilot log has plain wording ("Left NBA out 
 - `watcher/combo_watcher.py` and `watcher/spa/fullauto.js` are generic over records: no change needed.
 
 Tests: `tests/suite/t_auto_size_mix.py`. No version bump.
+
+## Review fixes (round 2)
+
+- Cross-blocks: leaving a league out / putting it back and a bet-size or cap-use move now block each other in the same week, both directions.
+- Quarter-Kelly is re-checked when a bigger bet size is written (not just when planned), and the live reader falls back to Pete's size if the saved bankroll later drops, is missing or unreadable. The Kelly share uses p/l - (1-p)/w. The bankroll is read raw from Pete's saved file (never the clamped 300 default); a missing or broken one refuses the increase. A pre-existing learned size above Pete's, with no stored Kelly numbers, reads as Pete's size until it is re-earned.
+- A learned league-out or budget value with no recorded move time is never given back (waits), a first tightening is unaffected.
+- Behavioural tests added for the Kelly refusal at plan and write time, the thin-paper relax (denied for put-back / give-back, allowed for a tightening), missing move time, and the excl + stake cross-block.
+- Unused `FAL_EXCL["min_leagues"]` deleted.
+
+Deferred (not in this change): stricter bar and multiple-testing correction for leaving a league out, weekly review of a left-out league, a short floor on tightenings, the `pbudget_mult` rollback colon form, making the budget guard effective against cap-scaled rows, and the "kept only after fresh bets" pacing, which should reuse #984's limits once #984 is in develop.
