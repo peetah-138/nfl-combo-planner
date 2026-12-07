@@ -103,7 +103,7 @@ E.AP_REG["bar"]["load"] = lambda rec, now: E._fal_load(rec, now)
 
 # two-way: borrowed bar above the start eases back when the group's evidence says looser would pay
 reset(); seed(rich_win=True)
-E._fa_update(lambda s: s.update(lessons={"vals": {"bar:nhl": 1.0}, "src": {"bar:nhl": "borrow"}, "frozen": {"bar:nba": True}}))
+E._fa_update(lambda s: s.update(lessons={"vals": {"bar:nhl": 1.0}, "src": {"bar:nhl": "borrow"}, "since": {"bar:nhl": round(NOW - 30 * DAY)}, "frozen": {"bar:nba": True}}))
 tick(NOW)
 ok("a borrowed bar eases back one step when the group's evidence supports looser", vals() == {"bar:nhl": 0.5})
 ok("the registry range stays 0 to 5, step 0.5", E.AP_REG["bar"]["bounds"] == {"lo": 0.0, "hi": 5.0, "step": 0.5})
@@ -114,7 +114,7 @@ E._fa_update(lambda s: s.update(brake={"kind": "streak", "why": "t"}))
 tick(NOW)
 ok("tightening by borrow is still allowed while cautious", vals() == {"bar:nhl": 0.5})
 at = lessons()["last"]["bar"]["at"]
-for i in range(6):
+for i in range(20):
     row(9000 + i, "nhl", at + 3600 * (i + 1), True, win=True)
 tick(NOW + 8 * DAY)
 ok("brake cautious: a lost borrowed step is not loosened back", vals() == {"bar:nhl": 0.5})
@@ -218,3 +218,13 @@ E._fa_update(lambda s: s.update(lessons={"vals": {"bar:nhl": 1.0}, "src": {"bar:
 tick(NOW)
 ok("an earned bar is not eased back (group evidence)", vals() == {"bar:nhl": 1.0})
 ok("a borrowed step is recorded as borrowed", (setup(), tick(NOW), lessons().get("src"))[2] == {"bar:nhl": "borrow"})
+
+# (#189) a borrowed tightening still being watched (too few new bets) is neither judged nor put back; its put-back loosens, so it waits for the full sample
+setup()
+tick(NOW)
+at = lessons()["last"]["bar"]["at"]
+for i in range(5):
+    row(9500 + i, "nhl", at + 3600 * (i + 1), True, win=True)
+tick(NOW + 8 * DAY)
+ok("a borrowed tightening with too few new bets is still watched, not judged or put back",
+   vals() == {"bar:nhl": 0.5} and not lessons()["last"]["bar"].get("judged"))

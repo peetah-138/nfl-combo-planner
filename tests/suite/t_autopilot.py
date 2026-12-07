@@ -140,7 +140,7 @@ ok("undo with nothing changed says so", E.ap_undo(NOW)[0] is False)
 # undo also covers an automatic revert, and works with Autopilot off
 step_bar()
 at = lessons()["last"]["bar"]["at"]
-for i in range(6):
+for i in range(20):
     E.store_x("insert into league_shadow_q values(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
               (7000 + i, at + 3600 * (i + 1), "nba", "nba", 2, 0.951, 5.0, 5.5, 95.0, 95.0, 1, 1, "won", 3.0))
 tick(NOW + 8 * DAY)
@@ -167,7 +167,7 @@ ok("freeze refuses an unknown key", E.ap_freeze("nonsense", True)[0] is False an
 # a frozen setting is not auto-reverted either
 step_bar()
 at = lessons()["last"]["bar"]["at"]
-for i in range(6):
+for i in range(20):
     E.store_x("insert into league_shadow_q values(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
               (8000 + i, at + 3600 * (i + 1), "nba", "nba", 2, 0.951, 5.0, 5.5, 95.0, 95.0, 1, 1, "won", 3.0))
 E.ap_freeze("bar:nba", True)
@@ -180,7 +180,7 @@ ok("the hook is cautious when the brake is tripped", E.ap_brake_cautious({"brake
 step_bar()
 at = lessons()["last"]["bar"]["at"]
 E.store_x("delete from league_shadow_q where ts > ?", (NOW,))
-for i in range(6):
+for i in range(20):
     E.store_x("insert into league_shadow_q values(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
               (9000 + i, at + 3600 * (i + 1), "nba", "nba", 2, 0.951, 5.0, 5.5, 95.0, 95.0, 1, 1, "won", 3.0))
 E._fa_update(lambda s: s.update(brake={"kind": "streak", "why": "test"}))
@@ -195,7 +195,7 @@ tick(NOW)
 ok("tightening is still allowed while cautious", vals() == {"bar:nba": 0.5})
 # a tightened value that wants to loosen (evidence says the bar is too tight) waits while cautious
 reset(); seed_bar()
-E._fa_update(lambda s: s.update(lessons={"vals": {"bar:nba": 2.0}}))
+E._fa_update(lambda s: s.update(lessons={"vals": {"bar:nba": 2.0}, "since": {"bar:nba": NOW - 30 * DAY}}))
 E.store_x("delete from league_shadow_q", ())
 for i in range(80):                                      # the band the +2 bar blocks wins: looser would pay
     E.store_x("insert into league_shadow_q values(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
@@ -250,7 +250,7 @@ ok("hook fails closed on unreadable state", E.ap_brake_cautious({"caution": "x"}
 
 def seed_loosen():
     reset(); seed_bar()
-    E._fa_update(lambda s: s.update(lessons={"vals": {"bar:nba": 2.0}}))
+    E._fa_update(lambda s: s.update(lessons={"vals": {"bar:nba": 2.0}, "since": {"bar:nba": NOW - 30 * DAY}}))
     E.store_x("delete from league_shadow_q", ())
     for i in range(80):
         E.store_x("insert into league_shadow_q values(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
