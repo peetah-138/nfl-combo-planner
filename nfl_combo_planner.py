@@ -6160,8 +6160,7 @@ def stoploss_params(tickers):
                 out.update(prog=max(out["prog"], SL_DEFAULT["prog"]), drop=max(out["drop"], SL_DEFAULT["drop"]))
             else:
                 out["prog"] = max(out["prog"], more_prog_floor(time.time(), k))   # (#193) the same per-league floor as the knob path
-            if out["prog"] < SL_DEFAULT["prog"] - 1e-9:
-                out["early"] = True
+            out["prog"] = max(out["prog"], SL_DEFAULT["prog"])   # (#198) a smart-table (legacy) clock is never below the 50% start: only a self-tuning step (`lv`, written by the weekly stepper's strict gate) may go under it
             return out
     return dict(SL_DEFAULT, key=None)
 
@@ -34215,6 +34214,7 @@ def _knob_sl(key, d):
                 out.update(prog=max(out["prog"], SL_DEFAULT["prog"]), drop=max(out["drop"], SL_DEFAULT["drop"]))
             else:
                 out["prog"] = max(out["prog"], more_prog_floor(time.time(), key))   # (#193) as stoploss_params does
+            out["prog"] = max(out["prog"], SL_DEFAULT["prog"])   # (#198) as stoploss_params does: a smart-table clock is never under 50%
             return out, g
     return dict(SL_DEFAULT), None
 
@@ -34585,6 +34585,8 @@ def _knob_own_live(name, g, st, smart):
             sv = float(se.get("sl_" + fs, SL_DEFAULT[fs]))
         except (TypeError, ValueError):
             sv = None
+        if name == "sl_prog" and sv is not None:
+            sv = max(sv, SL_DEFAULT["prog"])             # (#198) a smart-table (legacy) clock is never under the 50% start; only `lv` (the stepper's strict gate) may go under it
         return True, (sv if _knob_valid(name, sv) else KNOB_BY[name]["start"])
     if fld and (se.get("n") or 0) >= SMART_MIN_N:
         if mine and float(lat.get(name) or 0) >= float(se.get("at") or 0):
@@ -37064,16 +37066,7 @@ def ecs_tick(now=None):
         if not STORE.get("db") or not _ecs_table():
             return 0
         now = now or time.time()
-        with ECS_BUF["lock"]:
-            rows, ECS_BUF["rows"] = ECS_BUF["rows"], []
-        cols = ("ts", "ticker", "side", "league", "game", "frac", "played", "lead", "mq", "p", "pre", "bid", "ask", "floor", "would_cut")
-        for r in rows:
-            store_x("insert into early_cut_shadow(%s) values(%s)" % (",".join(cols), ",".join("?" * len(cols))),
-                    tuple(r.get(c) for c in cols))
-        store_x("delete from early_cut_shadow where ts < ?", (now - ECS["days"] * 86400,))
-        n = (store_rows("select count(*) n from early_cut_shadow") or [{"n": 0}])[0]["n"]
-        if n > ECS["max_rows"]:
-            store_x("delete from early_cut_shadow where id in (select id from early_cut_shadow order by ts limit ?)", (n - ECS["max_rows"],))
+        written = ecs_flush(now)
         todo = store_rows("select id, ts, ticker, side from early_cut_shadow where leg_out is null and ts > ? and ts < ? "
                           "order by ts limit 300", (now - 30 * 86400, now - 600)) or []
         want = list(dict.fromkeys(r["ticker"] for r in todo))[:100]
@@ -37094,9 +37087,54 @@ def ecs_tick(now=None):
             done += 1
         if now - float(ECG_CACHE.get("at") or 0) > 1800:
             ecg_gate(now)                            # (#193) keep the in-memory early-cut verdict fresh for the sell path
-        return len(rows) + done
+        return written + done
     except Exception:
         return 0
+
+
+def ecs_flush(now=None):
+    """Writes THIS engine copy's queued early-cut rows (each row is queued in exactly one copy and leaves the queue the moment it is taken,
+    so two copies can never write the same row), then prunes by age and row cap. No network. Returns the rows written; never raises."""
+    try:
+        if not STORE.get("db") or not _ecs_table():
+            return 0
+        now = now or time.time()
+        with ECS_BUF["lock"]:
+            rows, ECS_BUF["rows"] = ECS_BUF["rows"], []
+        cols = ("ts", "ticker", "side", "league", "game", "frac", "played", "lead", "mq", "p", "pre", "bid", "ask", "floor", "would_cut")
+        for r in rows:
+            store_x("insert into early_cut_shadow(%s) values(%s)" % (",".join(cols), ",".join("?" * len(cols))),
+                    tuple(r.get(c) for c in cols))
+        store_x("delete from early_cut_shadow where ts < ?", (now - ECS["days"] * 86400,))
+        n = (store_rows("select count(*) n from early_cut_shadow") or [{"n": 0}])[0]["n"]
+        if n > ECS["max_rows"]:
+            store_x("delete from early_cut_shadow where id in (select id from early_cut_shadow order by ts limit ?)", (n - ECS["max_rows"],))
+        return len(rows)
+    except Exception:
+        return 0
+
+
+def shadow_flush(now=None):
+    """(#171) The queueing engine copy's own flush, for the watcher's live-loop copy (E): it queues the early-cut and state-aware loss-cut rows
+    and reads the early-cut verdict, but the sale follow-up pass (`sale_outcomes`) only ever runs on the odds engine copy (H), so before this
+    its rows never reached the database and its verdict cache stayed empty (the learned early-cut floor never reached the sell path). This
+    writes the rows THIS copy queued (no network, no results lookup: the other copy's follow-up fills those from the shared database) and
+    refreshes THIS copy's verdict cache when it is older than 30 minutes. Throttled by the caller, run off the live loop's thread, never under
+    odds.lock, nothing sells or buys. Never raises. Returns the rows written."""
+    n = 0
+    try:
+        now = now or time.time()
+        if not STORE.get("db"):
+            return 0
+        if ECS_BUF["rows"]:
+            n += ecs_flush(now)
+        if LCS_BUF["rows"]:
+            n += lcs_flush(now)
+        if now - float(ECG_CACHE.get("at") or 0) > 1800:
+            ecg_gate(now)
+    except Exception:
+        pass
+    return n
 
 
 # ---- (#193) the early-cut evidence gate IN the engine: the same replay and the same gate shape tools/early_cut_report.py prints (a
