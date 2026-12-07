@@ -164,6 +164,30 @@ E.save_json(E.LCS_FILE, {"v": {"nba": 1}})
 got = run(now + 20000, live)
 ok("evidence passed for nba singles: a COMBO's cut still goes ahead (the combo pool has earned nothing, #191)", got == ["C1"])
 ok("...and no 'held back' line is logged for it", not [r for r in logs if r.get("guard") == E.LCS_GUARD])
+# the COMBO pool on (its own evidence, #191): the real auto_sell_now holds a would-veto combo, and only holds
+E.save_json(E.LCS_FILE, {"v": {"nba|combo": 1}})
+got = run(now + 21000, live)
+ok("combo pool on: a would-veto combo cut mid-game is NOT sold (end to end through auto_sell_now)", got == [])
+ok("...and the 'held back' line is logged for it", [r for r in logs if r.get("guard") == E.LCS_GUARD] != [])
+late_ = dict(live, frac=0.08, detail="Q4 0:58")
+ok("combo pool on: at 90% played or more the veto stands down and the cut IS sold", run(now + 22000, late_) == ["C1"])
+ok("combo pool on, guards failing (early in the game): no cut, exactly as with the pool off (the veto creates nothing)",
+   run(now + 23000, dict(live, frac=0.75, detail="Q2 12:00")) == [])
+E.save_json(E.LCS_FILE, {"v": {"nba|combo": 1}, "cautious": True})
+ok("combo pool on + a cautious brake: the cut IS sold", run(now + 24000, live) == ["C1"])
+open(E.LCS_FILE, "w").write("[1,2")
+ok("combo pool on + an unreadable state file: the cut IS sold", run(now + 25000, live) == ["C1"])
+E.save_json(E.LCS_FILE, {"v": {"nba|combo": 1}, "frozen": {E.LCS_ALL: True}})
+ok("combo pool on + Freeze: the cut IS sold", run(now + 26000, live) == ["C1"])
+E.save_json(E.LCS_FILE, {"v": {"nba|combo": 1}, "frozen": {"nba": True}})
+ok("combo pool on + the league frozen: the cut IS sold", run(now + 26500, live) == ["C1"])
+E.save_json(E.LCS_FILE, {"v": {"nba|combo": 1}})
+E.CFG["loss_cut_state"] = False
+ok("combo pool on + the kill switch off: the cut IS sold", run(now + 27000, live) == ["C1"])
+E.CFG["loss_cut_state"] = True
+E.save_json(E.LCS_FILE, {"v": {"nba": 1}})
+ok("only the single pool on: the combo cut IS sold", run(now + 28000, live) == ["C1"])
+E.save_json(E.LCS_FILE, {"v": {"nba": 1}})
 got = run(now + 40000, blowout)
 ok("evidence on, but a blowout: the cut still goes ahead (the veto only holds a realistic comeback)", got == ["C1"])
 E.CFG["loss_cut_state"] = False
@@ -491,8 +515,9 @@ fresh(); seed(1, "R", 1, cut=0.5, acted=1)
 sp = sale("R0", now - 86400 * 30 + 600, 0.2)
 rs = E._lcs_rows(now)
 ok("a held bet that was cut later at a worse price is scored on that later sale (not dropped, not the settled result)", len(rs) == 1 and abs(rs[0]["d"] - (sp - 0.5)) < 1e-9 and rs[0]["d"] < 0)
+_hf = E.LCS_COMBO_HELD_FROM; E.LCS_COMBO_HELD_FROM = 0     # these seeds are 30 days old: pretend the combo veto already existed
 fresh(); seed(1, "HC", 1, cut=0.5, acted=1, kind="combo")
-rs = E._lcs_rows(now)   # (#191) a held combo is evidence in the COMBO pool only: never in the single's pool, and nothing acts on it without the gate
+rs = E._lcs_rows(now); E.LCS_COMBO_HELD_FROM = _hf   # (#191) a held combo is evidence in the COMBO pool only: never in the single's pool, and nothing acts on it without the gate
 ok("a held-combo row (acted=1, kind combo) is evidence only in its own 'nba|combo' pool, never the single pool",
    len(rs) == 1 and rs[0]["lg"] == "nba|combo" and abs(rs[0]["d"] - 0.5) < 1e-9)
 fresh(); seed(1, "R2", 1, cut=None, acted=1)

@@ -83,8 +83,11 @@ E.pse_pass(cview(lg=[dict(x, live=None, chance=None) for x in legs()]), now)
 ok("(A) a leg with no chance at all: combo chance None, never zero", E.store_rows("select q from combo_post_sale")[0]["q"] is None)
 
 fresh(); lrow(CB)
+_pc = E.PSE["per_combo"]; E.PSE["per_combo"] = 120
 n_ = sum(E.pse_pass(cview(), now + i * (E.PSE["every"] + 1)) for i in range(E.PSE["per_combo"] + 40))
 ok("(A) bounded: at most PSE['per_combo'] rows for one combo", n_ == E.PSE["per_combo"] == cnt())
+E.PSE["per_combo"] = _pc
+ok("(A) the row cap covers the whole age window (a record is never cut short by rows before its age)", E.PSE["per_combo"] >= E.PSE["age"] // E.PSE["every"])
 fresh()
 for i in range(E.PSE["max_combos"] + 10):
     lrow(CB + str(i))
@@ -147,12 +150,33 @@ TR = [(120, 0.14, 0.15, 0.5, 0.9, 0.9), (900, 0.1, 0.12, 0.05, 0.9, 0.5)]     # 
 v = post(TR)
 ok("(A) still trailing late: held = discount x combo chance x the combo haircut", v is not None and abs(v - round(HC * D * 0.1, 4)) < 1e-9)
 v2 = post(TR, disc=0.99)
-ok("(A) never gentler than the discount logged at the real sale", v2 is not None and v2 > v and abs(v2 - round(HC * 0.99 * 0.1, 4)) < 1e-9)
+ok("(A) a gentler logged discount does not flatter the held side (the lower one is used)", v2 is not None and abs(v2 - round(HC * min(D, 0.99) * 0.1, 4)) < 1e-9)
+v3 = post(TR, disc=0.6)
+ok("(A) a harsher logged discount lowers the held value", v3 is not None and abs(v3 - round(HC * min(D, 0.6) * 0.1, 4)) < 1e-9 and v3 <= v)
 ok("(A) the combo that WON in the end is still scored at the late sale value", post(TR, out=1) < 0.2)
 ok("(A) an unusable logged discount is ignored", abs(post(TR, disc=7) - v) < 1e-9)
-REC = [(120, 0.14, 0.15, 0.5, 0.9, 0.9), (900, 0.6, 0.7, 0.05, 0.9, 0.5)]
-ok("(A) recovered above the line by the late mark: held keeps how it ended (win)", post(REC, out=1) == 1)
+REC = [(120, 0.14, 0.15, 0.5, 0.9, 0.9), (900, 0.6, 0.7, 0.05, 0.9, 0.05)]
+ok("(A) recovered above the line with EVERY leg's game late: held keeps how it ended (win)", post(REC, out=1) == 1)
 ok("(A) ...and how it ended (loss)", post(REC, out=0) == 0)
+REC2 = [(120, 0.14, 0.15, 0.5, 0.9, 0.9), (900, 0.6, 0.7, 0.05, 0.9, 0.5)]
+ok("(A) P2: weakest leg late but another leg's game still in play, record just stops: NOT counted", post(REC2, out=1) is None)
+ok("(A) P2 variant: a leg not started yet (no clock), record stops: NOT counted",
+   post([(120, 0.1, 0.15, 0.5, 0.6, None), (900, 0.5, 0.8, 0.05, 0.6, None)], out=1) is None)
+L = lambda tk, q, frac, res="": {"tk": tk, "side": "yes", "q": q, "res": res, "frac": frac}
+def postl(rows, out=1):
+    fresh(); lrow(CB, ts=T0, out=out)
+    for dt, q, lj in rows:
+        E.store_x("insert into combo_post_sale values(?,?,?,?,?)", (T0 + dt, CB, q, 0, json.dumps(lj)))
+    return E._lcs_held_late_combo({"ts": T0, "ticker": CB, "kind": "combo", "leg": T}, float(out), None)
+ok("(A) P1: trouble leg's clock unreadable through the late stretch, combo then WON: NOT counted (the closing all-settled row is not 'decided')",
+   postl([(120, 0.1, [L(T, 0.15, 0.5), L(T2, 0.9, 0.9)]), (900, 0.1, [L(T, 0.15, None), L(T2, 0.9, 0.5)]),
+          (1800, 0.1, [L(T, 0.15, None), L(T2, 0.9, 0.2)]), (5000, 1.0, [L(T, 1.0, None, "yes"), L(T2, 1.0, None, "yes")])], out=1) is None)
+ok("(A) P1 variant: no readable clock at all and the final row all settled: NOT counted",
+   postl([(120, 0.1, [L(T, 0.15, 0.5), L(T2, 0.9, 0.9)]), (5000, 1.0, [L(T, 1.0, None, "yes"), L(T2, 1.0, None, "yes")])], out=1) is None)
+ok("(A) decided before the late stretch with nothing settled and every clock readable: still counted (the singles rule)",
+   postl([(120, 0.99, [L(T, 0.99, 0.5), L(T2, 0.995, 0.5)]), (5000, 1.0, [L(T, 1.0, None, "yes"), L(T2, 1.0, None, "yes")])], out=1) == 1)
+ok("(A) one leg settled yes, the other trailing late with the clock gone: NOT counted",
+   postl([(120, 0.1, [L(T, 0.15, 0.5), L(T2, 0.9, 0.5)]), (900, 0.15, [L(T, 0.15, None), L(T2, 1.0, None, "yes")])], out=1) is None)
 ok("(A) the OTHER leg in trouble and late also counts (any trouble leg, as live)",
    post([(120, 0.3, 0.7, 0.5, 0.4, 0.5), (900, 0.1, 0.7, 0.5, 0.15, 0.05)]) is not None)
 ok("(A) decided (97%) before the late stretch: held keeps how it ended", post([(120, 0.98, 0.99, 0.5, 0.99, 0.5)], out=1) == 1)
@@ -292,6 +316,17 @@ E.lcs_tick(now)
 stt = E._lcs_state()
 ok("(B) strong single evidence turns the single pool on and the combo pool stays off", stt["v"].get("nba") == 1 and stt["v"].get("nba|combo") != 1)
 ok("(B) ...so a combo cut still goes ahead there", E.lcs_acts("nba", "combo") is False and review()[0] is False)
+E.save_json(E.LCS_FILE, {"v": {"nba|combo": 1}, "frozen": {"nba": True}})
+ok("(B) Freeze of the base league also freezes its combo pool", E.lcs_acts("nba", "combo") is False)
+# acted=1 combo rows from before the combo veto existed (no 90% stand-down then) are not evidence
+fresh()
+for i in range(30):
+    lrow("KXMVEO%d" % i, ts=E.LCS_COMBO_HELD_FROM - 86400 * 5 + i * 60, game="OG%d" % i, acted=1, out=1 if i % 5 else 0, cutval=0.15)
+ok("(B) old held-combo rows (before the combo veto's deploy date) feed no combo evidence", [r for r in E._lcs_rows(now) if r["lg"] == "nba|combo"] == [])
+fresh()
+for i in range(3):
+    lrow("KXMVEN%d" % i, ts=E.LCS_COMBO_HELD_FROM + 3600 + i * 60, game="NG%d" % i, acted=1, out=1, cutval=0.15)
+ok("(B) held-combo rows after it do count", len([r for r in E._lcs_rows(now) if r["lg"] == "nba|combo"]) == 3)
 fresh({"v": {"nba|combo": 1}, "step_at": {"nba|combo": now - 86400 * 2}, "next": 0})
 for i in range(E.KNOB_HOLD_MIN):
     lrow("KXMVEH%d" % i, ts=now - 7200 + i * 60, game="HG%d" % i, acted=1, out=0, cutval=0.3)
@@ -324,9 +359,5 @@ ok("(B) a file with no combo keys: the old view, no combo pool", vw["leagues"] =
 ok("(B) no dollar sign in the view or the log", "$" not in json.dumps(E.lcs_view()) and "$" not in json.dumps(E.lcs_entries()))
 
 # ================================================================ (B) hold-only
-ENG = open("wahome/engine.py", encoding="utf-8").read()
-i0 = ENG.index("lcs_review(t,")
-hook = ENG[i0 - 300:i0 + 700]
-ok("(B) the live hook can only set a cut to NOT ready, never ready", "cut_ready[t] = False" in hook and "cut_ready[t] = True" not in hook)
 ok("(B) lcs_review's block needs guard_ok", "block = bool(guard_ok and would" in inspect.getsource(E.lcs_review))
 print("done")

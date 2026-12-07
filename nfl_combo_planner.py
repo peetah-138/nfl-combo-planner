@@ -35744,7 +35744,7 @@ def lcs_acts(lg, kind="single"):
             return False
         key = _lcs_key(lg, kind)
         st = _lcs_state()
-        if not (st["v"].get(key) == 1 and not st["frozen"].get(key) and not st["frozen"].get(LCS_ALL)):
+        if not (st["v"].get(key) == 1 and not st["frozen"].get(key) and not st["frozen"].get(lg) and not st["frozen"].get(LCS_ALL)):
             return False
         raw, _why = _ap_raw_fa()                     # the brake is read live, so a mid-day brake stops the veto at once
         return not (raw is None or ap_brake_cautious(raw, time.time()) or st.get("cautious"))
@@ -36236,7 +36236,8 @@ def _lcs_held_late(r, out):
 # chances, which are settled and, from scores already in memory, each leg's share of the game left. NO new request, no sleep, no
 # lock but the history's own (never odds.lock), bounded four ways (a sample gap, rows per combo, combos at once, an age) and pruned
 # well past the evidence's own lookback. It feeds ONLY `_lcs_held_late_combo`, which feeds only the combo pool's evidence.
-PSE = {"every": 180, "per_combo": 120, "max_combos": 40, "age": 3 * 86400, "max_rows": 40000, "cands": 120, "cand_days": 5,
+LCS_COMBO_HELD_FROM = 1796515200      # 2026-12-06: held-combo shadow rows older than the combo veto (#191) are not evidence for the combo pool
+PSE = {"every": 180, "per_combo": 1440, "max_combos": 40, "age": 3 * 86400, "max_rows": 40000, "cands": 120, "cand_days": 5,
        "prune_every": 3600}
 PSE["keep"] = (LCS["days"] * 86400) + AP_HOLD + 7 * 86400     # longer than the evidence's lookback plus a Pete Undo's hold, or the weekly step could lose its data
 PSE_STATE = {"ddl": None, "cands": (0.0, frozenset()), "n": {}, "first": {}, "at": {}, "done": set(), "prune": 0.0}
@@ -36298,15 +36299,20 @@ def _pse_done(t):
 
 def pse_sample(v, now):
     """(combo chance or None, lost 0/1, legs JSON) for one cashed combo's view row. A settled-yes leg counts 1, a settled-no leg 0
-    (and `lost`), an open leg its live chance (else its stored chance); any open leg with no chance = no combo chance (None)."""
-    q, lost, legs = 1.0, 0, []
+    (and `lost`), an open leg its LIVE chance only (a stored pre-game chance is not a live price); any open leg with no live chance,
+    or two open legs from the same game (not independent, so the product is wrong), = no combo chance (None)."""
+    q, lost, legs, games = 1.0, 0, [], set()
     for l in (v.get("legs") or [])[:12]:
         res = l.get("res")
-        ch = l.get("live") if l.get("live") is not None else l.get("chance")
+        ch = l.get("live")
         ch = float(ch) if isinstance(ch, (int, float)) and math.isfinite(float(ch)) and 0 <= float(ch) <= 1 else None
         if res == "no":
             lost, q = 1, 0.0
         elif res != "yes":
+            g = str(l.get("ticker") or "").split("-")[1:2]
+            if g and g[0] in games:
+                q = None
+            games.add(g[0] if g else None)
             q = None if (ch is None or q is None) else q * ch
         legs.append({"tk": l.get("ticker"), "side": l.get("side", "yes"), "q": ch if not res else (1.0 if res == "yes" else 0.0),
                      "res": res or "", "frac": None if res else _pse_frac(l.get("ticker"), l.get("side", "yes"), now)})
@@ -36324,6 +36330,14 @@ def pse_pass(view, now=None):
         if not cashed or not _pse_table():
             return 0
         cands = _pse_cands(now)
+        inview = {v["t"] for v in cashed}
+        for t in list(PSE_STATE["n"]):                              # a combo out of the view, or past its age, frees its slot (it re-reads the table if it returns)
+            if t not in inview or now - PSE_STATE["first"].get(t, now) > PSE["age"]:
+                if t in inview:
+                    _pse_done(t)
+                else:
+                    for k in ("n", "first", "at"):
+                        PSE_STATE[k].pop(t, None)
         wrote = 0
         for v in cashed:
             t = v["t"]
@@ -36372,13 +36386,15 @@ def _lcs_held_late_combo(r, out, disc=None):
     """What holding a CUT COMBO would really have paid under today's late-game rule, per contract of payout, from the combo's own
     post-sale record (`combo_post_sale`). The same rule as a single's `_lcs_held_late`: the veto stands down once LCS['late_elapsed']
     of a trouble leg's game is played, so a combo still under the line then is sold there, not carried to its result. From the row's
-    time, the first moment ANY leg under SL_UNDER has its game late gives the modelled sale value: the discount Kalshi's offers
-    usually sit at (kalshi_discount in play, never gentler than the discount logged at the real sale `disc`, as the sale itself is
-    judged in knob_sale_expect) x the combo chance x KNOB_HAIRCUT['combo'] (a modelled offer carries the haircut; the real cut sale does not).
-    `out` (how it ended) comes back only with positive evidence that no late sale would have happened: a leg already lost while the
-    combo ended lost; the weakest leg's game late with nothing under the line; or the last recorded combo chance already decided
-    (97% / 3%). Everything else is None (NOT counted): no post-sale rows, a trouble leg's clock unreadable, no combo chance at the
-    late moment, or any error. A missing value is never read as zero. Never raises."""
+    time, the first moment ANY unsettled leg under SL_UNDER has its game late gives the modelled sale value: the discount Kalshi's
+    offers usually sit at (kalshi_discount in play, and never gentler than the discount logged at the real sale `disc`: the LOWER of
+    the two, so the held side is not flattered) x the combo chance x KNOB_HAIRCUT['combo'].
+    `out` (how it ended) comes back only with positive evidence that no late sale would have happened: (1) a leg already lost while
+    the combo ended lost; (2) a recorded moment where EVERY unsettled leg's game was late and none was under the line (and no
+    trouble leg's clock was ever unreadable); (3) the last recorded combo chance BEFORE the late mark, with no leg settled yet and
+    every clock readable, already decided (97% / 3%). The closing all-legs-settled row is never read as "decided". Everything else
+    is None (NOT counted): no rows, a trouble leg's clock unreadable at any moment, a record that just stops (row or age limit), no
+    combo chance at the late moment, or any error. A missing value is never read as zero. Never raises."""
     try:
         wk = r.get("leg")
         if r.get("kind") != "combo" or not wk or not _pse_table():
@@ -36388,38 +36404,39 @@ def _lcs_held_late_combo(r, out, disc=None):
             return None
         d = kalshi_discount(True)
         try:
-            d = max(d, float(disc)) if disc is not None and 0.5 <= float(disc) <= 1.0 else d
+            d = min(d, float(disc)) if disc is not None and 0.5 <= float(disc) <= 1.0 else d
         except (TypeError, ValueError):
             pass
         late_at = LCS["late_elapsed"] - 1e-9
-        clock = late_seen = False
+        islate = lambda l: l.get("frac") is not None and (1.0 - float(l["frac"])) >= late_at
+        gap = late_all = False
+        pre = None                                                 # the last row before the late mark with nothing settled
         for x in rows:
             if x.get("lost"):
                 return float(out) if float(out) == 0.0 else None   # a dead combo is worth nothing; a lost leg on a combo that still won (a miss was allowed) is not read
             legs = json.loads(x["legs"])
-            trouble = [l for l in legs if not l.get("res") and l.get("q") is not None and float(l["q"]) < SL_UNDER]
+            open_ = [l for l in legs if not l.get("res")]
+            trouble = [l for l in open_ if l.get("q") is not None and float(l["q"]) < SL_UNDER]
             if any(l.get("frac") is None for l in trouble):
-                continue                                           # a trouble leg with no readable clock at this moment: skipped, never guessed
-            w = next((l for l in legs if l.get("tk") == wk), None)
-            if w is not None and w.get("frac") is not None:
-                clock = True
-            elif trouble:
-                clock = True
-            if any((1.0 - float(l["frac"])) >= late_at for l in trouble):
+                gap = True                                         # a trouble leg with no readable clock at this moment: skipped, never guessed
+                continue
+            if any(islate(l) for l in trouble):
                 q = x.get("q")
                 if q is None or not math.isfinite(float(q)):
                     return None
                 return round(min(KNOB_HAIRCUT["combo"] * d * float(q), 1.0), 4)
-            if w is not None and w.get("frac") is not None and (1.0 - float(w["frac"])) >= late_at:
-                late_seen = True
-        if not clock:
+            if open_ and all(islate(l) for l in open_):
+                late_all = True                                    # every unsettled leg's game is late and nothing is under the line
+            elif open_ and len(open_) == len(legs) and not any(islate(l) for l in legs) and all(l.get("frac") is not None for l in open_):
+                pre = x                                            # in play, no leg late, no leg settled
+        if gap:
             return None
-        if late_seen:
-            return out                                              # late, and nothing under the line every time it was looked at
-        decided = [x for x in rows if x.get("q") is not None]
-        lq = float(decided[-1]["q"]) if decided else None
-        if lq is not None and (lq >= 0.97 or lq <= 0.03):
-            return out                                              # decided before the late stretch
+        if late_all:
+            return out
+        if pre is not None and pre.get("q") is not None:
+            lq = float(pre["q"])
+            if lq >= 0.97 or lq <= 0.03:
+                return out                                          # decided before the late stretch
         return None
     except Exception:
         return None
@@ -36449,6 +36466,8 @@ def _lcs_rows(now):
         combo = r["kind"] == "combo"
         if r["kind"] != "single" and not combo:
             continue                                        # any other kind is not evidence
+        if combo and r["acted"] and r["ts"] < LCS_COMBO_HELD_FROM:
+            continue                                        # a combo held before #191 had no 90% stand-down: not evidence for the combo pool
         gk = _lcs_key(r["league"], "combo" if combo else "single")   # a combo's evidence is its own pool: it never counts toward a single's gate, nor the reverse
         if (gk, r["game"]) in seen:
             continue

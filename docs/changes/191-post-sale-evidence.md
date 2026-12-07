@@ -6,7 +6,7 @@ Pete: "full auto should be able to adjust almost everything as long as there is 
 
 A cut combo's prices used to stop at its sale, so no combo cut could be scored against holding it (#942 therefore counted no combo cuts). New table `combo_post_sale(ts, combo, q, lost, legs)`: one bounded row per cashed combo that a loss-cut row names, written by `pse_pass` from `record_view` (the watcher's loop, with or without a screen open). Each row has the combo chance (product of the legs' chances; a settled-no leg is 0 and flagged lost; a leg with no chance makes it None, never zero), and each leg's ticker, chance, settled state and share of the game left from scores already in memory (`_pse_frac`).
 
-Bounds: one row per 180 s per combo, 120 rows a combo, 40 combos at once, 3 days after the first row, stops once every leg settled, 40000 rows overall, pruned hourly by age (`PSE["keep"]` = evidence lookback + the 14-day Undo hold + 7 days) and by row cap. No network call, no sleep, never touches odds.lock, never raises, off on the Pi and with the `loss_cut_state` kill switch off. Nothing reads it except `_lcs_held_late_combo`.
+Bounds: one row per 180 s per combo, 1440 rows a combo (the whole 3-day window at one per 180 s, so a record is never cut short by the row cap before its age), 40 combos at once, 3 days after the first row, stops once every leg settled, 40000 rows overall, pruned hourly by age (`PSE["keep"]` = evidence lookback + the 14-day Undo hold + 7 days) and by row cap. No network call, no sleep, never touches odds.lock, never raises, off on the Pi and with the `loss_cut_state` kill switch off. Nothing reads it except `_lcs_held_late_combo`.
 
 ## (B) The loss-cut veto may hold a combo's cut, in its own pool
 
@@ -16,6 +16,16 @@ Bounds: one row per 180 s per combo, 120 rows a combo, 40 combos at once, 3 days
 - Controls: Settings line names "NBA combos"; the one Undo and the one Freeze cover both pools (`lcs_undo` per key, 14-day hold; `lcs_view` adds `combo_leagues`); the Autopilot log, held note and push say "NBA combos".
 
 - Decision change for review: #950 made `_lcs_rows` skip held (`acted=1`) combo rows; they now count toward the combo pool only (singles unchanged), and `t_loss_cut_state.py`'s assertion on an old held-combo row changed to expect one row in `nba|combo`. Old held combos predate #942's late stand-down, so they can tilt the new pool until they age out of the 120-day window.
+
+## Review fixes (Opus money review of the PR)
+
+- `_lcs_held_late_combo` now mirrors the singles twin. "How it ended" is returned only with positive evidence: a lost leg on a combo that ended lost; a recorded moment where EVERY unsettled leg's game was late and none under the line; or the last row BEFORE the late mark, nothing settled and every clock readable, already decided (97%/3%). The closing all-legs-settled row is never read as decided (it made every won combo look decided), and a trouble leg with an unreadable clock at any moment makes the record unusable (None). A record that just stops (row or age limit) is None.
+- The recorder frees a combo's slot when it leaves the view; a combo past its age is marked done.
+- Held-combo (`acted=1`) rows count toward the combo pool only from `LCS_COMBO_HELD_FROM` (2026-12-06), so pre-#942 held combos (no 90% stand-down) cannot influence the first ON step.
+- The held value uses the LOWER of Kalshi's usual discount and the discount logged at the real sale (it used the higher one, which flattered the hold side).
+- `pse_sample`: an open leg with no live chance, or two open legs from the same game, gives no combo chance (None) instead of a stored pre-game chance or an independence product.
+- Freeze of the base league (`frozen['nba']`) also freezes `nba|combo`.
+- Tests: `t_loss_cut_state.py` drives the real `auto_sell_now` with the combo pool on (a would-veto combo mid-game is not sold; sold at 90% played, with guards failing nothing new is sold, and with a cautious brake, damaged file, Freeze, league frozen, or kill switch off); regression tests for both reviewer probes in `t_post_sale_evidence.py`. The source-text hold-only check is gone.
 
 ## Not included
 
