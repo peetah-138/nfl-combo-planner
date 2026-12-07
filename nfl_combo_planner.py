@@ -6369,6 +6369,7 @@ def stop_loss_leg(ticker, side, pre, now_ch, pr, now=None, watch=None):
         return False, "halftime or a break"
     played = game_played(sc)
     if played is None or played < pr["prog"]:
+        _ecs_note(ticker, side, pre, now_ch, pr, sc, now, played)   # (#188) record-only shadow; never changes the answer below
         return False, "too early in the game"
     if now_ch >= SL_UNDER or pre - now_ch < pr["drop"]:
         return False, "not far enough below its pregame chance"
@@ -30273,10 +30274,192 @@ def fal_report(st, now=None):
         return {"now": round(now), "switch": st.get("fa_lessons") is not False, "active": fal_on(st),
                 "week": fal_learned_notes(L, kst, [], [], now)[1],
                 "caution": prog["caution"], "brake": prog["brake"], "progress": [r["text"] for r in prog["rows"]],
+                "status": ap_status_lines(ap_status_view(st, now, prog)),
                 "log": sorted(log + knobs, key=lambda r: r["at"])[-50:]}
     except Exception as err:
         console_note("autopilot report: " + repr(err))
         return {"now": round(now), "error": "unreadable"}
+
+
+# ---- (#187) "What full auto is doing": one plain read-only summary of every autopilot setting. DISPLAY ONLY. It reads what the card
+# and the log already read (the saved lessons state, the gate's bet counts via fal_progress, the stored Let it ride multipliers and the
+# loss-cut hold-back's notes), writes nothing, and nothing that trades, sizes, sells or steps reads it (t_autopilot_status.py scans for
+# that). Each setting is in exactly one state: moving (it changed lately: when, and which way), waiting (it needs N more bets), held
+# (the brake is careful, or you undid it lately), frozen (you paused it), steady (it has the bets and sees no clear lesson), off
+# (autopilot is off) or unknown (anything unreadable: it says so and never guesses). No balances, no dollar amounts, no ids.
+APS_RECENT = 30 * 86400                                      # a change this recent counts as "moving"
+APS_LABELS = {"moving": "Moving", "waiting": "Waiting for data", "held": "Held", "frozen": "Frozen", "steady": "Steady",
+              "off": "Off", "unknown": "Unknown"}
+
+
+def _aps_num(v):
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
+
+
+def _aps_when(at, now):
+    d = int(max(0, now - at) // 86400)
+    return "today" if d < 1 else "yesterday" if d < 2 else f"{d} days ago"
+
+
+def _aps_dir(rec, key, vals, st):
+    """'tighter' / 'looser' than where you started, 'at its start', or None when that can't be told."""
+    try:
+        start = _ap_open_base(st) if rec == "open" else FAL_START[rec]
+        cur = _fal_cur(vals, key)
+        if not (_aps_num(start) and _aps_num(cur)):
+            return None
+        if abs(cur - start) < 1e-9:
+            return "at its start"
+        return "tighter" if (cur - start) * AP_REG[rec]["sign"] > 0 else "looser"
+    except Exception:
+        return None
+
+
+def _aps_row(st, L, vals, now, on, cautious, r):
+    key = r.get("key")
+    name = str(r.get("name") or key or "")
+    name = name[:1].upper() + name[1:]
+    row = {"key": str(key), "name": name, "state": "unknown", "text": "I can't tell what this one is doing, so I am not guessing.",
+           "more": None, "at": None, "dir": None}
+    try:
+        rec = _fal_split(key)[0]
+        if rec not in AP_REG or vals is None:
+            return row
+        x, y, last = r.get("x"), r.get("y"), r.get("last")
+        d = _aps_dir(rec, key, vals, st)
+        row["dir"] = d
+        enough = _aps_num(x) and _aps_num(y) and x >= y
+        if not on:
+            row.update(state="off", text="Autopilot is off, so this is not moving.")
+        elif _ap_frozen(L, key):
+            row.update(state="frozen", text="You paused this one, so it will not move until you resume it.")
+        elif _ap_held(L, key, now):
+            until = (L.get("holds") or {}).get(key) if isinstance(L.get("holds"), dict) else None
+            left = int(max(0, float(until) - now) // 86400) + 1 if _aps_num(until) else None
+            row.update(state="held", text="Held after you undid it" + (f", for about {left} more day{'' if left == 1 else 's'}." if left else "."))
+        elif cautious and enough:
+            row.update(state="held", text="Held by the brake: it has the bets it needs, but the brake is being careful, so nothing loosens. It may still tighten.")
+        elif isinstance(last, dict) and _aps_num(last.get("at")) and now - last["at"] < APS_RECENT:
+            row.update(state="moving", at=round(last["at"]),
+                       text=f"Last step {_aps_when(last['at'], now)}: {str(last.get('text') or 'it changed').rstrip('. ')}."
+                            + (f" Now {d} than where you started." if d in ("tighter", "looser") else ""))
+        elif _aps_num(x) and _aps_num(y) and x < y:
+            more = int(math.ceil(y - x))
+            row.update(state="waiting", more=more, text=f"Collecting evidence: {int(x)} of {int(y)} bets, {more} more needed before it may move.")
+        elif enough:
+            row.update(state="steady", text=f"It has the {int(x)} bets it needs and sees no clear lesson, so it stays put.")
+        else:
+            row.update(text="Not checked yet, so I can't say what it is waiting for.")
+    except Exception:
+        row.update(state="unknown", text="I can't tell what this one is doing, so I am not guessing.", more=None)
+    return row
+
+
+def _aps_ride(st, now):
+    """Let it ride, league by league: the multiplier in force (1.0 = just your slider)."""
+    off = {"state": "off", "text": "Full auto is not managing Let it ride right now, so it follows your slider.", "leagues": []}
+    try:
+        v = ride_auto_view()
+        if not v.get("on"):
+            return off
+        idx = _ride_idx(CFG.get("ride", 2))
+        stored = _ride_stored(now)
+        lgs = [{"league": league_label(lg), "mult": m, "label": ride_label(idx, m),
+                "text": f"{league_label(lg)}: {m:g}x ({'sells a bit sooner' if m > 1.0 else 'rides a bit longer'})"}
+               for lg, m in sorted(stored.items()) if abs(m - 1.0) >= 1e-9]
+        text = ("Full auto is managing Let it ride. " + ("Away from your slider: " + "; ".join(x["text"] for x in lgs[:8]) + ". Every other league follows your slider."
+                if lgs else "Every league is at your slider so far (1x)."))
+        return {"state": "moving" if lgs else "steady", "text": text, "leagues": lgs, "frozen": bool(v.get("frozen"))}
+    except Exception:
+        return {"state": "unknown", "text": "I can't read Let it ride just now, so I am not guessing.", "leagues": []}
+
+
+def _aps_losscut(now):
+    """The loss-cut hold-back's shadow status: per league, the would-hold-back games it has scored against the LCS['min_n'] it needs."""
+    need = LCS["min_n"]
+    try:
+        if not lcs_on():
+            return {"state": "off", "need": need, "text": "The loss-cut hold-back is switched off in Settings, so it is not even taking notes.", "leagues": []}
+        if _lcs_damaged():
+            return {"state": "unknown", "need": need, "text": "Its saved file can't be read, so it holds nothing back and I can't say more.", "leagues": []}
+        s = _lcs_state()
+        out = []
+        for lg in sorted((set(s["last"]) | set(s["v"])) - set(LCS_NOLG), key=str):
+            if not isinstance(lg, str):
+                continue
+            note = s["last"].get(lg) if isinstance(s["last"].get(lg), dict) else {}
+            n = note.get("n") if _aps_num(note.get("n")) else None
+            acting = s["v"].get(lg) == 1
+            frozen = bool(s["frozen"].get(lg) or s["frozen"].get(LCS_ALL))
+            held = _aps_num(s["holds"].get(lg)) and s["holds"][lg] > now
+            if frozen:
+                state, text = "frozen", "You paused this, so nothing new changes."
+            elif acting:
+                state, text = "moving", "On: it is holding back loss cuts here when a comeback looks realistic."
+            elif held:
+                state, text = "held", "Held after you undid it."
+            elif n is None:
+                state, text = "unknown", "Not looked at yet, so I can't say."
+            elif n < need:
+                state, text = "waiting", f"{int(n)} of the {need} would-hold-back games it needs, {need - int(n)} more to go."
+            elif s.get("cautious"):
+                state, text = "held", f"It has the {int(n)} games, but the brake is being careful, so it waits."
+            else:
+                state, text = "steady", f"It has the {int(n)} games and its record does not back holding cuts back yet."
+            out.append({"league": league_label(lg), "state": state, "n": None if n is None else int(n), "need": need, "text": f"{league_label(lg)}: {text}"})
+        head = ("It only takes notes so far: it holds nothing back until a league's own record backs it." if not any(x["state"] == "moving" for x in out)
+                else "It is holding back loss cuts only in the leagues marked on below.")
+        return {"state": "moving" if any(x["state"] == "moving" for x in out) else "waiting" if out else "unknown", "need": need,
+                "text": head + ("" if out else " No league has been looked at yet."), "leagues": out}
+    except Exception:
+        return {"state": "unknown", "need": need, "text": "I can't read the loss-cut hold-back just now, so I am not guessing.", "leagues": []}
+
+
+def ap_status_view(st, now=None, prog=None):
+    """{headline, brake, rows: [{key, name, state, text, more, at, dir}], counts, ride, losscut, err}: what full auto is doing, setting
+    by setting, in plain words. Read-only; never raises; anything unreadable is 'unknown'."""
+    now = time.time() if now is None else now
+    try:
+        L = st.get("lessons") if isinstance(st.get("lessons"), dict) else {}
+        vals, verr = _fal_vals(st)
+        vals = None if verr else vals
+        prog = prog if isinstance(prog, dict) else fal_progress(st, now)
+        on = fal_on(st)
+        cautious = bool(ap_brake_cautious(st, now))
+        rows = [_aps_row(st, L, vals, now, on, cautious, r) for r in (prog.get("rows") or []) if isinstance(r, dict)]
+        counts = {k: sum(1 for r in rows if r["state"] == k) for k in APS_LABELS}
+        if st.get("fa_lessons") is False:
+            head = "Autopilot is switched off, so no setting is moving."
+        elif st.get("on") is not True:
+            head = "Full auto is off, so Autopilot waits and no setting is moving."
+        elif vals is None:
+            head = "I can't read autopilot's saved numbers just now, so I can't say what it is doing."
+        else:
+            bits = [f"{counts[k]} {w}" for k, w in (("moving", "moving"), ("waiting", "waiting for data"), ("held", "held"),
+                                                    ("frozen", "frozen"), ("steady", "steady"), ("unknown", "unknown")) if counts[k]]
+            head = ("Autopilot is on. " + (", ".join(bits) + "." if bits else "No settings to report yet.")
+                    + " Each setting takes at most one small step a week, inside your limits.")
+        brake = (prog.get("brake") or "The brake is paused.") if prog.get("brake") else (
+            "The brake is being careful: nothing loosens, and it may still tighten." if cautious else "The brake is calm: nothing is held back by it.")
+        return {"headline": head, "brake": brake, "cautious": cautious, "on": bool(on), "rows": rows, "counts": counts,
+                "ride": _aps_ride(st, now), "losscut": _aps_losscut(now), "err": None}
+    except Exception as err:
+        console_note("autopilot status: " + repr(err))
+        return {"headline": "I can't work out what full auto is doing just now, so I am not guessing.", "brake": "", "cautious": True, "on": False,
+                "rows": [], "counts": {}, "ride": {"state": "unknown", "text": "", "leagues": []},
+                "losscut": {"state": "unknown", "need": LCS["min_n"], "text": "", "leagues": []}, "err": "unknown"}
+
+
+def ap_status_lines(status):
+    """The same summary as plain text lines for the read-only log source. Words only."""
+    try:
+        out = [status["headline"], status["brake"]]
+        out += [f"[{APS_LABELS.get(r['state'], 'Unknown')}] {r['name']}: {r['text']}" for r in status["rows"]]
+        out += ["[Let it ride] " + status["ride"]["text"], "[Loss cut hold-back] " + status["losscut"]["text"]]
+        out += ["[Loss cut hold-back] " + x["text"] for x in status["losscut"]["leagues"]]
+        return out
+    except Exception:
+        return ["Unknown: the status could not be read."]
 
 
 # ---- Learner scorecard (display only): "did the autopilot's own steps make money". For each past step, the real dollars full auto's
@@ -30407,6 +30590,7 @@ def fal_view(st):
             hh, kb = kx["h"], KNOB_BY[kx["h"]["knob"]]
             undo = (f"{league_label(kx['g'])} {kb['label']}: {knob_say(kb['unit'], hh['to'])} "
                     f"back to {knob_say(kb['unit'], hh['from'])}")
+        prog = fal_progress(st)
         fz = L.get("frozen") if isinstance(L.get("frozen"), dict) else {}
         kfz = bool(fz.get("knobs")) or any(k.startswith("knob:") and v for k, v in fz.items())
         recs.append({"rec": "knobs", "name": "Smart sell's sell settings", "n": None, "min": None,
@@ -30425,7 +30609,7 @@ def fal_view(st):
                 "log_notes": notes, "week": week, "learned_week": fal_learned_week(L, kst, time.time()), "week_quiet": bool(week) and week.startswith("This week I made no changes"), "undo": undo, "frozen": frozen, "holds": holds, "cautious": ap_brake_cautious(st), "drift": ap_drift_view(st), "scorecard": ap_scorecard(st),
                 "switches": ap_switch_states(st),
                 "timing": (L.get("timing") if isinstance(L.get("timing"), dict) else None), "chal": ap_chal_view(),
-                "clv": (L.get("clv") if isinstance(L.get("clv"), dict) else None), "progress": fal_progress(st),
+                "clv": (L.get("clv") if isinstance(L.get("clv"), dict) else None), "progress": prog, "status": ap_status_view(st, None, prog),
                 "recs": recs, "not_wired": [{"name": n, "why": w} for n, w in FAL_NOT_WIRED], "err": err}
     except Exception as err:
         console_note("autopilot: " + repr(err))          # the detail stays in the server log, not on the card
@@ -31419,6 +31603,7 @@ def sale_outcomes(now=None, every=600):
             n += 1
     n += sell_decline_settle(now)                 # record-only: what holding paid vs each declined offer
     n += lcs_resolve(now)                         # record-only: the state-aware loss cut's shadow rows (flush, then their results)
+    ecs_tick(now)                                 # (#188) record-only: the early-cut shadow rows (flush, then their results); never raises, adds nothing to n
     if n:
         BOARD["at"] = 0
         ANALYTICS["at"] = 0
@@ -35925,6 +36110,116 @@ def lcs_resolve(now=None):
                 store_x("update loss_cut_state set out=?, leg_out=? where id=?", (o, lo, r["id"]))
                 n += 1
         return n
+    except Exception:
+        return 0
+
+
+# ---- (#188) early-cut shadow: MEASURE ONLY. When the loss guards stop a pick ONLY on the progress clock ("too early in the game":
+# under SL_DEFAULT prog / MORE_PROG_MIN of the game played, every other guard passing: fresh score, in play, not at a break, under
+# SL_UNDER and far enough below its pregame chance), this notes one compact row (game, league, share played, lead, the model's
+# chance, the price, the book if one is already in memory, and a would-cut flag) so tools/early_cut_report.py can replay "cut early on
+# the game state" against "hold to the end" later. Nothing reads these rows to decide anything: stop_loss_leg's answer is the same
+# with or without them. Rows are queued in memory (no database in the sell path) and written/scored by the sale follow-up pass.
+# No network in the note itself. Bounded: one row per pick per ECS["gap"], buffer ECS["buf_max"], table ECS["max_rows"] / ECS["days"].
+ECS = {"on": True, "gap": 900, "buf_max": 300, "max_rows": 5000, "days": 60, "follow_days": 5, "edge": 0.02, "book_age": 60}
+ECS_BUF = {"rows": [], "seen": {}, "lock": threading.Lock(), "ddl": None}
+
+
+def _ecs_note(ticker, side, pre, now_ch, pr, sc, now, played):
+    """Queues one early-cut shadow row when the progress clock is the ONLY thing holding this pick. Never raises, never returns a
+    value the caller uses, no network, no file or database access (the in-memory book copy is only read)."""
+    try:
+        if not ECS["on"] or ROLE_BACKUP or played is None or pre is None or now_ch is None:
+            return
+        if now_ch >= SL_UNDER or pre - now_ch < pr["drop"]:
+            return                                   # blocked by something else too: not a progress-only candidate
+        now = now or time.time()
+        k = (ticker, side)
+        with ECS_BUF["lock"]:
+            if now - ECS_BUF["seen"].get(k, 0) < ECS["gap"]:
+                return
+            if len(ECS_BUF["seen"]) > 2000:
+                ECS_BUF["seen"].clear()
+            ECS_BUF["seen"][k] = now
+        sport = ticker_sport(ticker) or ""
+        lead = int(sc.get("me") or 0) - int(sc.get("opp") or 0)
+        frac = float(sc["frac"])
+        mq = None
+        if _bet_kind(ticker) == "win" and sport in LIVE_MODEL and sport not in LIVE_EXCLUDED:
+            raw = live_model_chance(sport, calib_fair(sport, pre, ticker), lead, frac, sc.get("wp"))
+            mq = float(calib_fair(sport, raw, ticker, table="live_fairs"))
+        bid = ask = None
+        got = BOOK_DEPTH.get(ticker)                 # an already-held copy only; never a fetch
+        if got and now - got[0] <= ECS["book_age"] and isinstance(got[1], dict) and got[1].get("bid") and got[1].get("ask"):
+            bid, ask = float(got[1]["bid"]), float(got[1]["ask"])
+            if side == "no":
+                bid, ask = 1 - ask, 1 - bid
+        p = float(now_ch)
+        would = int(mq is not None and math.isfinite(mq) and mq <= p - single_fee(p) - ECS["edge"])
+        row = {"ts": now, "ticker": ticker, "side": side, "league": league_key(ticker) or sport or "?",
+               "game": ticker.rsplit("-", 1)[0], "frac": round(frac, 3), "played": played, "lead": lead,
+               "mq": None if mq is None or not math.isfinite(mq) else round(mq, 4), "p": round(p, 4), "pre": round(float(pre), 4),
+               "bid": None if bid is None else round(bid, 4), "ask": None if ask is None else round(ask, 4),
+               "floor": round(float(pr["prog"]), 3), "would_cut": would}
+        with ECS_BUF["lock"]:
+            ECS_BUF["rows"].append(row)
+            del ECS_BUF["rows"][:-ECS["buf_max"]]
+    except Exception:
+        pass
+
+
+def _ecs_table():
+    db = STORE.get("db")
+    if db is None:
+        return False
+    if ECS_BUF["ddl"] is db:
+        return True
+    ok = store_x("create table if not exists early_cut_shadow(id integer primary key autoincrement, ts real, ticker text, side text, "
+                 "league text, game text, frac real, played real, lead real, mq real, p real, pre real, bid real, ask real, "
+                 "floor real, would_cut integer, leg_out integer)") is not None
+    ok = store_x("create index if not exists early_cut_shadow_ts on early_cut_shadow(ts)") is not None and ok
+    if ok:
+        ECS_BUF["ddl"] = db
+    return ok
+
+
+def ecs_tick(now=None):
+    """Follow-up pass, record-only: writes the queued rows, prunes by age and row cap, and fills `leg_out` (did the pick win: 1/0, -1
+    void or never settled) from Kalshi's public market results (the same read lcs_resolve makes in this pass; at most 100 markets). Never
+    raises; trades nothing."""
+    try:
+        if not STORE.get("db") or not _ecs_table():
+            return 0
+        now = now or time.time()
+        with ECS_BUF["lock"]:
+            rows, ECS_BUF["rows"] = ECS_BUF["rows"], []
+        cols = ("ts", "ticker", "side", "league", "game", "frac", "played", "lead", "mq", "p", "pre", "bid", "ask", "floor", "would_cut")
+        for r in rows:
+            store_x("insert into early_cut_shadow(%s) values(%s)" % (",".join(cols), ",".join("?" * len(cols))),
+                    tuple(r.get(c) for c in cols))
+        store_x("delete from early_cut_shadow where ts < ?", (now - ECS["days"] * 86400,))
+        n = (store_rows("select count(*) n from early_cut_shadow") or [{"n": 0}])[0]["n"]
+        if n > ECS["max_rows"]:
+            store_x("delete from early_cut_shadow where id in (select id from early_cut_shadow order by ts limit ?)", (n - ECS["max_rows"],))
+        todo = store_rows("select id, ts, ticker, side from early_cut_shadow where leg_out is null and ts > ? and ts < ? "
+                          "order by ts limit 300", (now - 30 * 86400, now - 600)) or []
+        want = list(dict.fromkeys(r["ticker"] for r in todo))[:100]
+        try:
+            res = _market_results(want) if want else {}
+        except Exception:
+            res, todo = {}, []                       # results unreadable this pass: the rows are already saved, try again next pass
+        done = 0
+        for r in todo:
+            got = res.get(r["ticker"])
+            if got is None:
+                if now - r["ts"] <= ECS["follow_days"] * 86400:
+                    continue
+                o = -1
+            else:
+                o = -1 if got == "void" else int(got == (r["side"] or "yes"))
+            store_x("update early_cut_shadow set leg_out=? where id=? and leg_out is null", (o, r["id"]))
+            done += 1
+        return len(rows) + done
     except Exception:
         return 0
 

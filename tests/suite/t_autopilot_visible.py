@@ -77,7 +77,7 @@ v = E.fal_view(E.fa_state())
 ok("fal_view carries progress with rows, caution and brake", isinstance(v.get("progress"), dict) and v["progress"]["rows"] and "caution" in v["progress"])
 E._FAL_NOTE_CACHE.clear()
 rep = E.fal_report(E.fa_state(), now)
-ok("fal_report has only plain fields", set(rep) == {"now", "switch", "active", "week", "caution", "brake", "progress", "log"}, sorted(rep))
+ok("fal_report has only plain fields", set(rep) == {"now", "switch", "active", "week", "caution", "brake", "progress", "status", "log"}, sorted(rep))
 ok("its progress lines are text and its log rows are {at, kind, text}", all(isinstance(t, str) for t in rep["progress"]) and
    all(set(x) == {"at", "kind", "text"} for x in rep["log"]) and rep["log"], rep["log"])
 dump = json.dumps(rep)
