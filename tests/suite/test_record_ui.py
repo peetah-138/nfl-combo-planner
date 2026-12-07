@@ -15,13 +15,17 @@ DELAY = 17.0   # record.js waits 15900 ms before its toast
 def bad(m): problems.append(m); print("PROBLEMS:", m)
 from playwright.sync_api import sync_playwright
 now = time.time(); t0 = int(now - 16 * 3600)
-P = {"day_today": "2026-12-06", "at": now, "balance": 211.0, "combos": [], "today": {"won": 0, "cashed": 0, "lost": 0, "back": 0, "cost": 0, "pl": 0},
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
+TODAY = datetime.now(ZoneInfo("America/Los_Angeles")).date()   # the page reads the real Pacific day (today.js pacToday), so the scripted days follow it
+D = lambda n: (TODAY - timedelta(days=n)).isoformat()
+P = {"day_today": D(0), "at": now, "balance": 211.0, "combos": [], "today": {"won": 0, "cashed": 0, "lost": 0, "back": 0, "cost": 0, "pl": 0},
      "singles": [], "auto_sell": True, "riding": 0, "staked": 0, "chance_one": .4, "best": 0, "cash_now": 0, "hold_value": 0, "locked": 0, "week_pl": 0.0,
      "games": [], "risk": None, "todo": [], "pnl": {"pts": [[t0 + i * 6000, v, 14] for i, v in enumerate([0, -.8, .6])], "t0": t0, "rough": None, "end": int(now)},
      "fresh": {"now": now, "built": now - 2, "scores": 3, "fast": True}}
-RES = {"day_today": "2026-12-06", "days": [{"day": "2026-12-05", "pl": 2.0, "n": 2, "won": 2, "cashed": 0, "lost": 0},
-                                           {"day": "2026-12-04", "pl": 1.0, "n": 1, "won": 1, "cashed": 0, "lost": 0},
-                                           {"day": "2026-12-03", "pl": -1.0, "n": 1, "won": 0, "cashed": 0, "lost": 1}]}
+RES = {"day_today": D(0), "days": [{"day": D(1), "pl": 2.0, "n": 2, "won": 2, "cashed": 0, "lost": 0},
+                                           {"day": D(2), "pl": 1.0, "n": 1, "won": 1, "cashed": 0, "lost": 0},
+                                           {"day": D(3), "pl": -1.0, "n": 1, "won": 0, "cashed": 0, "lost": 1}]}
 def until(pg, js, secs=8):
     for _ in range(int(secs / .2)):
         try:
@@ -82,7 +86,7 @@ with sync_playwright() as pw:
             bad(f"{tg}: the climb into the best spot should toast")
         elif re.search(r"\$|\d\.\d\d", toast_text(pg)): bad(f"{tg}: no dollar amount in the toast")
         mem = pg.evaluate("localStorage.getItem('cw_best')") or ""
-        if "2026-12-06" not in mem or re.search(r"\d\.\d\d", mem): bad(f"{tg}: only the day is remembered ({mem})")
+        if D(0) not in mem or re.search(r"\d\.\d\d", mem): bad(f"{tg}: only the day is remembered ({mem})")
         pg.evaluate("toastHide()"); setday(4.0); pg.evaluate("load('live')"); time.sleep(DELAY)
         if "best day" in toast_text(pg): bad(f"{tg}: once per day")
         if pg.errs: bad(f"{tg}: page errors {pg.errs[:2]}")

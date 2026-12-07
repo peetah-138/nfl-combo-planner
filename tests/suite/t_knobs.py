@@ -149,7 +149,9 @@ LIVE_OK = ["knob_auto_slip", "knob_exit_prm", "knob_shadow", "knob_shadow_view",
            "KNOB_TUNE_EVERY",
            # (ride_auto) full auto's Let it ride multiplier: the drift guard reads KNOB_PRODUCT / _knob_blocked so it never stacks with smart_lam,
            # and its replay reuses the knob replay's bets and config. It only proposes a per-league multiplier inside Pete's slider fence.
-           "KNOB_PRODUCT", "_knob_blocked", "_knob_items", "_knob_market", "_knob_replay_cfg"]
+           "KNOB_PRODUCT", "_knob_blocked", "_knob_items", "_knob_market", "_knob_replay_cfg",
+           # (#193) the status view lists the loss guards that loosened (display only: names the five guards, reads the saved record)
+           "KNOB_LOSS_GUARDS"]
 LIVE_OK = sorted(LIVE_OK)
 ok("outside the registry only analytics and, from PR3, smart sell's exit numbers (behind the switch) read it"
    + (f" {uses}" if uses != LIVE_OK else ""), uses == LIVE_OK)
@@ -221,7 +223,7 @@ ok("epl: borrows soccer's floor, never its loss cut; the loss guards borrowed on
    and by["smart_floor"]["values"]["epl"]["from"] == "borrowed from Soccer"
    and by["sl_prog"]["values"]["epl"]["v"] == 0.5 and by["sl_drop"]["values"]["epl"]["v"] == 0.3)
 ok("nba: its own record, in plain words", by["smart_floor"]["values"]["nba"]["from"] == "own (45 results)"
-   and by["smart_floor"]["values"]["nba"]["say"] == "1.7× what you paid" and by["sl_prog"]["values"]["nba"]["v"] == 0.4)
+   and by["smart_floor"]["values"]["nba"]["say"] == "1.7× what you paid" and by["sl_prog"]["values"]["nba"]["v"] == 0.5)   # (#193) the saved 40% needs the league's early-cut record; none in memory here
 ok("nhl: too few results of its own, borrows everyone's (dial never under its start)",
    by["smart_floor"]["values"]["nhl"]["v"] == 1.4 and by["sb_dial"]["values"]["nhl"]["v"] == 2
    and by["sb_dial"]["values"]["nhl"]["from"] == "borrowed from Everything")

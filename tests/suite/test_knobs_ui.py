@@ -95,7 +95,7 @@ with sync_playwright() as pw:
         wait(pg, "(document.querySelector('.an .knp .knr[data-k=\"smart_floor\"]')||{innerText:''}).innerText.includes('1.7')", 5)
         fr = floor_row()
         if "1.7× what you paid" not in fr or "own (45 results)" not in fr: P.append(tag + ": NBA's own floor not shown: " + fr.replace("\n", " / "))
-        if pg.locator('.an .knp .knr[data-k="sl_prog"]').inner_text().find("40%") < 0:
+        if pg.locator('.an .knp .knr[data-k="sl_prog"]').inner_text().find("50%") < 0:
             P.append(tag + ": NBA's own loss-guard timing not shown")
         pg.locator(".an .knp .knlg button", has_text="Premier League").click()
         wait(pg, "(document.querySelector('.an .knp .knr[data-k=\"smart_floor\"]')||{innerText:''}).innerText.includes('Soccer')", 5)

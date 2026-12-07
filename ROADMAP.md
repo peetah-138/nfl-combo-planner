@@ -79,8 +79,8 @@ Items are grouped by what they're waiting on: **you (Pete)**, **data**, or **jus
 - **#228 hedge knobs live:** judge `hedge_lock_share` / `hedge_lock_cost` / the cap raise on how the games ended
   (`sale_outcomes`), with fresh-book costs, then add them to `KNOB_LIVE` (the confirmation
   counts need a judge too). The cap raise itself went live in release 157 (`HEDGE_RAISE_LIVE = True`, #720). Follow-ups from PR4's reviews: #298-#302.
-- **Learned selling guards, follow-ups:** make the flex-sell 85% backstop and smart sell more's `MORE_PROG_MIN` learned too,
-  once #479 and #480 have records to learn from.
+- **Learned selling guards, follow-ups:** make the flex-sell 85% backstop learned too (smart sell more's old fixed 50% floor is now
+  per-league evidence through `more_prog_floor`, #193), once #479 has records to learn from.
 
 ### Panel pipeline, long shots and in-play (issue #341, #348)
 - **Long shots:** confirm Kalshi's fee on combo (RFQ) trades and set `LONGSHOT["fee_rate"]`; tune the leg band

@@ -16,11 +16,17 @@ Replay of one row (per contract of payout, after fees):
     LIVE_SPREAD (6 cents) wide, read from memory when the row was made. No book, or a wide one: counted, never replayed (fails closed).
   - state-aware early cut = the model's chance of winning is at least --edge (2 cents) BELOW what selling would bring now (the bid less
     Kalshi's fee), that is, the market is paying more than the game state says the pick is worth. Otherwise the replay holds.
-  - cut value = bid - fee(bid); hold value = 1 if the pick won, 0 if it lost. gain = cut value - hold value: above 0 means cutting early
-    beat holding. One row per game and pick (the first would-cut row).
+  - cut value = bid - fee(bid). The alternative is what the app would do otherwise: the cut at the LATEST later row of the same pick if
+    the rule still says cut there (the 50% mark), else holding to the end (1 if the pick won, 0 if it lost). gain = cut value -
+    alternative: above 0 means cutting early beat waiting. One row per REAL game (the date-and-teams part of the ticker, the same across a
+    game's winner, spread and total markets) and side: the first would-cut row inside the played window.
+  - the window is [lo, 50%) of the game played, for lo = 45, 40 and 35%; the gate is run PER LEAGUE (the engine unlocks per league), and
+    a league's floor steps down 45 -> 40 -> 35% only while each window qualifies. The same rule is asked LIVE by stop_loss_leg below 50%.
 Evidence gate (the same shape as the engine's loosening bar, #264/#265): sort by time; the OLDEST 70% must gain on average with a t
 of at least 2 over at least 10 rows; the NEWEST 30% (at least 3 rows) must gain on average with no help from the first 70%; a seeded
 bootstrap of the mean gain over all would-cut rows must have its 5th percentile above 0; and at least --min-n would-cut rows overall.
+(A loosening STEP must clear a stricter bar in the engine: 30 rows, t of 3, bootstrap 2.5th percentile, on rows since its last step;
+the report shows the plain bar.) Parity with the engine's ecg_gate_rows is held by a test.
 
 Also reports how many `knob_shadow` rows say "would have loosened" for sl_prog / sl_drop (the self-tuner's own locked-behind-#265
 proposals to cut earlier or on a smaller fall), with how many of them had a positive logged gain share and holdout.
@@ -44,6 +50,8 @@ MIN_N = 20                # would-cut rows (one per game and pick) before any ve
 TRAIN_MIN, HOLD_MIN, T_BAR = 10, 3, 2.0
 HOLDOUT = 0.30
 BOOT_N, BOOT_PCT = 1000, 0.05
+HI = 0.50                 # the loss cut's start: the played window ends here
+LEVELS = (0.45, 0.40, 0.35)   # the clocks a league may step down to
 
 
 def fee(p):
@@ -86,40 +94,67 @@ def low_end(xs, seed, n=BOOT_N):
     return means[int(BOOT_PCT * (n - 1))]
 
 
-def replay(rows, edge=EDGE):
-    """Pure. Returns (counts, cands): counts of what was and was not replayable, cands = [(ts, gain, league)] for the would-cut rows,
-    one per game and pick. gain = cut value - hold value per contract of payout."""
-    c = {"rows": len(rows), "unscored": 0, "no_model": 0, "no_book": 0, "thin_book": 0, "scored": 0, "would_cut": 0, "games": 0}
-    seen, cands = set(), []
-    for r in rows:
+def real_game(ticker, game=None):
+    """The date-and-teams part of a Kalshi ticker (the same across a game's markets in different series); else `game`."""
+    parts = str(ticker or "").split("-")
+    return parts[1] if len(parts) >= 3 and parts[1] else (game or ticker)
+
+
+def in_group(league, group):
+    return not group or group == "all" or (league or "?") == group
+
+
+def would_cut(mq, bid, ask, edge=EDGE):
+    """The ONE rule (engine: early_cut_cond): a model chance at least `edge` under the bid net of the fee, on a two-sided book within LIVE_SPREAD."""
+    if not (_num(mq) and _num(bid) and _num(ask)):
+        return False
+    if ask - bid > LIVE_SPREAD + 1e-9 or ask < bid or not (0 < bid < 1):
+        return False
+    return mq <= bid - fee(bid) - edge + 1e-12
+
+
+def replay(rows, edge=EDGE, lo=None, hi=HI, group=None, since=0.0):
+    """Pure. Returns (counts, cands): counts of what was and was not replayable, cands = [(ts, gain, league)] for the would-cut picks, one
+    per real game and side, inside the played window [lo, hi) (lo None = no window), for one league (`group`; None = all) on rows newer than
+    `since`. gain = cut value - what the app does otherwise (the cut at the pick's latest later row if the rule still says cut, else holding)."""
+    mine = [r for r in rows if in_group(r.get("league"), group) and (r.get("ts") or 0.0) > since]
+    if lo is not None:
+        mine = [r for r in mine if _num(r.get("played")) and lo - 1e-9 <= r["played"] < hi - 1e-9]
+    mine_ids = {id(r) for r in mine}
+    c = {"rows": len(mine), "unscored": 0, "no_model": 0, "no_book": 0, "thin_book": 0, "scored": 0, "would_cut": 0, "games": 0}
+    for r in mine:
+        mq, bid, ask = r.get("mq"), r.get("bid"), r.get("ask")
         if r.get("leg_out") not in (0, 1):
             c["unscored"] += 1
-            continue
-        mq, bid, ask = r.get("mq"), r.get("bid"), r.get("ask")
-        if not _num(mq):
+        elif not _num(mq):
             c["no_model"] += 1
-            continue
-        if not (_num(bid) and _num(ask)):
+        elif not (_num(bid) and _num(ask)):
             c["no_book"] += 1
-            continue
-        if ask - bid > LIVE_SPREAD + 1e-9 or ask < bid or not (0 < bid < 1):
+        elif ask - bid > LIVE_SPREAD + 1e-9 or ask < bid or not (0 < bid < 1):
             c["thin_book"] += 1
+        else:
+            c["scored"] += 1
+    by = {}
+    for r in rows:                                   # the later row of a pick may sit outside the window: group on all rows of the league
+        if in_group(r.get("league"), group):
+            by.setdefault((real_game(r.get("ticker"), r.get("game")), r.get("side") or "yes"), []).append(r)
+    cands = []
+    for rs in by.values():
+        rs = sorted(rs, key=lambda x: x.get("ts") or 0.0)
+        first = next((r for r in rs if id(r) in mine_ids and would_cut(r.get("mq"), r.get("bid"), r.get("ask"), edge)), None)
+        if first is None or first.get("leg_out") not in (0, 1):
             continue
-        c["scored"] += 1
-        cut = bid - fee(bid)
-        if not mq <= cut - edge + 1e-12:
-            continue                                 # the state says hold: the replay holds
-        k = (r.get("game") or r.get("ticker"), r.get("side") or "yes")
-        if k in seen:
-            continue
-        seen.add(k)
-        cands.append((r.get("ts") or 0.0, cut - r["leg_out"], r.get("league") or "?"))
+        alt = float(first["leg_out"])
+        later = [r for r in rs if r.get("ticker") == first.get("ticker") and (r.get("ts") or 0.0) > (first.get("ts") or 0.0)]
+        if later and would_cut(later[-1].get("mq"), later[-1].get("bid"), later[-1].get("ask"), edge):
+            alt = later[-1]["bid"] - fee(later[-1]["bid"])
+        cands.append((first.get("ts") or 0.0, first["bid"] - fee(first["bid"]) - alt, first.get("league") or "?"))
     c["would_cut"] = len(cands)
-    c["games"] = len({k[0] for k in seen})
+    c["games"] = len(cands)
     return c, cands
 
 
-def gate(cands, min_n=MIN_N, boot_n=BOOT_N):
+def gate(cands, min_n=MIN_N, boot_n=BOOT_N, seed="early-cut|None|None"):
     """Pure. The shared evidence gate on [(ts, gain, league)]. Returns a dict with the numbers (cents/fractions) and `verdict`."""
     xs = sorted(cands, key=lambda x: x[0])
     n = len(xs)
@@ -136,13 +171,30 @@ def gate(cands, min_n=MIN_N, boot_n=BOOT_N):
         m = sum(train) / len(train)
         out["t"] = (m / (sd / math.sqrt(len(train)))) if sd > 0 else (math.inf if m > 0 else -math.inf if m < 0 else 0.0)
     if n >= 2:
-        out["boot_low"] = low_end([g for _, g, _ in xs], "early-cut-all", boot_n)
+        out["boot_low"] = low_end([g for _, g, _ in xs], seed, boot_n)
     if n < min_n or len(hold) < HOLD_MIN or len(train) < TRAIN_MIN:
         out["verdict"] = "COLLECTING"
         return out
     checks = (out["train_mean"] > 0, out["t"] is not None and out["t"] >= T_BAR, out["hold_mean"] > 0,
               out["boot_low"] is not None and out["boot_low"] > 0)
     out["verdict"] = "QUALIFIES" if all(checks) else "FAILS"
+    return out
+
+
+def league_floors(rows, edge=EDGE, min_n=MIN_N, boot_n=BOOT_N):
+    """Pure. {league: (floor, {lo: gate})}: the lowest played share each league's own record backs (45 -> 40 -> 35%, each window must
+    qualify), as the engine's ecg_gate works it out."""
+    out = {}
+    for lg in sorted({r.get("league") for r in rows if r.get("league")}):
+        by, floor = {}, HI
+        for lo in LEVELS:
+            _, cands = replay(rows, edge, lo, HI, lg)
+            by[lo] = gate(cands, min_n, boot_n, "early-cut|%s|%s" % (lg, lo))
+        for lo in LEVELS:
+            if by[lo]["verdict"] != "QUALIFIES":
+                break
+            floor = lo
+        out[lg] = (floor, by)
     return out
 
 
@@ -175,7 +227,7 @@ def render(rows, knobs, edge=EDGE, min_n=MIN_N, boot_n=BOOT_N):
     c, cands = replay(rows, edge)
     g = gate(cands, min_n, boot_n)
     ks = knob_summary(knobs)
-    L = ["== early cut vs holding (record-only; cents per contract of payout, after fees) ==",
+    L = ["== early cut vs waiting (record-only; cents per contract of payout, after fees; pooled over every league and the whole game, for information only) ==",
          "  shadow rows: %d (unsettled or not scored yet: %d, no model chance: %d, no two-sided book: %d, book wider than %d cents: %d)"
          % (c["rows"], c["unscored"], c["no_model"], c["no_book"], round(100 * LIVE_SPREAD), c["thin_book"]),
          "  replayable: %d, the state-aware rule would have cut %d (%d games)" % (c["scored"], c["would_cut"], c["games"])]
@@ -195,6 +247,13 @@ def render(rows, knobs, edge=EDGE, min_n=MIN_N, boot_n=BOOT_N):
         L.append("  no would-cut rows with a result yet")
     L.append("  verdict: %s (needs %d would-cut rows, 10+ in the oldest 70%%, 3+ in the newest 30%%, both gaining, t >= 2, bootstrap low end > 0)"
              % (g["verdict"], min_n))
+    L.append("== per league, played window [lo, 50%): the decision the engine takes (a league's floor steps down only while each window qualifies) ==")
+    lf = league_floors(rows, edge, min_n, boot_n)
+    for lg, (floor, by) in lf.items():
+        L.append("  %s: loss cut may act from %d%% of the game; %s" % (
+            lg, round(100 * floor), ", ".join("%d%%: %s (%d)" % (round(100 * lo), by[lo]["verdict"], by[lo]["n"]) for lo in LEVELS)))
+        L.append("RESULT early_cut_league %s floor=%s %s" % (lg, _rv(floor), " ".join(
+            "v%d=%s" % (round(100 * lo), by[lo]["verdict"]) for lo in LEVELS)))
     L.append("== the self-tuner's own 'would have loosened' rows (locked behind #265; never applied) ==")
     for name, k in ks.items():
         L.append("  %s: %d rows in %d leagues; %d had a positive logged gain and holdout; median gain share %s"

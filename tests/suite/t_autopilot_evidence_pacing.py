@@ -210,7 +210,7 @@ ok("table: spending settings wait for max(20, their own minimum sample)",
    all(E.ap_pace_n(r) == max(20, E._fal_min_n(r)) for r in ("game", "open", "share", "stake", "capuse")))
 ok("table: no setting needs fewer than the floor", all(E.ap_pace_n(r) >= 20 for r in E.FAL_RECS))
 ok("calendar: the weekly knobs are gone", not any(hasattr(E, n) for n in ("AP_WEEK_MAX", "_ap_watch_secs", "AP_DAILY", "FAL_FAST")))
-ok("policy: the #265 lock is untouched", callable(E._lg265_loosen_ok))
+ok("policy: Pete's loss-guard loosening switch is still read (now a force-off, #193)", callable(E.lg_marker))
 
 # 9. (money review) a loosening is judged only after its OWN pace of fresh bets, never after 3 winners
 def loosened_once(extra_rows=0, win=True):
