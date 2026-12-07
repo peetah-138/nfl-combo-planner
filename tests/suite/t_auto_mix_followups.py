@@ -196,6 +196,7 @@ def saved(f=0.3667, at=NOW - 3600, base=5.0, mult=1.05):
 
 
 def mult(level=0):
+    E._STAKE_CAP_CACHE.clear()          # (#197) the live answer is kept for a minute; each check here changes the bets under it
     return E.ap_stake_mult(E.fa_state(), level)
 
 
@@ -391,7 +392,7 @@ ok("a 13-day-old trial still holds it", E._lgu_trial_state() == "open")
 knobs(groups=NOAT)
 ok("a trial with no readable start time holds it (fail closed)", E._lgu_trial_state() == "open")
 knobs(groups=FUT)
-ok("a start time in the far future is not an age: it holds it", E._lgu_trial_state() == "open")
+ok("a start time more than a day in the future is corrupt: unreadable (still blocks, fails closed; #197)", E._lgu_trial_state() == "bad")
 knobs(groups=dict(AGED, mlb=OPEN_T["nba"]))
 ok("one aged-out trial does not hide a real one in another league", E._lgu_trial_state() == "open")
 reset(); seed(**GOOD); learned({"excl:nba": 1}); knobs(groups=AGED)
