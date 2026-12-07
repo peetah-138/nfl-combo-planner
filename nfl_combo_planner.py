@@ -29848,7 +29848,8 @@ def _ap_undo_knob(kx, now):
 
     def go(d):
         if lg_loosen and LGU_FORCE_OFF_MARKER in d and d[LGU_FORCE_OFF_MARKER] is not True:
-            return                                              # (#201) re-checked under the lock: a force-off set in the gap stops this Undo too
+            done["off"] = True                                  # (#201) re-checked under the lock: a force-off set in the gap stops this Undo too
+            return
         e = d["groups"].get(g)
         lv = e.get("lv") if isinstance(e, dict) and isinstance(e.get("lv"), dict) else None
         hh = next((x for x in (e.get("hist") or []) if isinstance(x, dict) and x.get("at") == h.get("at")
@@ -29871,6 +29872,8 @@ def _ap_undo_knob(kx, now):
     try:
         _knob_save(go)
         if not done.get("ok"):
+            if done.get("off"):
+                return False, "Can't undo that: it would loosen a loss guard, and loosening is turned off."
             return False, "Nothing to undo: that setting is no longer where autopilot left it."
         u = k["unit"]
         txt = (f"Autopilot: you undid {league_label(g)} {k['label']}: {knob_say(u, to)} → {knob_say(u, frm)}. "
@@ -31030,6 +31033,9 @@ def _aps_lossguards(now, cautious):
             early = f"Early-cut check: each league's own record backs acting earlier in {lgs}; every other league stays at 50% or later."
         elif v.get("verdict") == "FAILS":
             early = f"Early-cut check: {v.get('n')} games where it would have cut early, and they do not back acting early, so the earliest point in a game it may cut a loss stays at 50% or later."
+            if any(w.get("fresh") == "LOSING" for x in (v.get("leagues") or {}).values() if isinstance(x, dict)
+                   for w in (x.get("by") or {}).values() if isinstance(w, dict)):
+                early += " " + ECG_FRESH_SAY["LOSING"]
         elif v.get("verdict") == "UNREADABLE":
             early = "Early-cut check: its record can't be read, so the earliest point in a game it may cut a loss stays at 50% or later."
         else:
@@ -35438,7 +35444,9 @@ def lg_force_off_pass(now=None):
                     e["lgu"] = dict(tr, done="forced_off")
                 u = k["unit"]
                 why = "You turned loosening off, so the looser number was taken back."
-                e.update(lat=lat, lstep_at=now)
+                e["lstep_at"] = now
+                if lat:                                             # never make an empty `lat` for a group that had none
+                    e["lat"] = lat
                 e["hist"] = (list(e.get("hist") or []) + [{"at": int(now), "knob": name, "from": cur, "to": target, "live": True,
                                                            "revert": True, "forced_off": True, "why": why}])[-12:]
                 said.append(f"{league_label(g)} {k['label']}: back to {knob_say(u, target)} from {knob_say(u, cur)}. {why}")
@@ -35904,7 +35912,8 @@ def ap_knob_entries(kst):
                             txt += " Why: " + str(h["why"]).split(": ", 1)[-1][:300]
                         fa = h.get("fa") if isinstance(h.get("fa"), dict) else None
                         if h.get("forced_off"):
-                            txt += " Taken back when you turned loosening off." if h.get("undone") else ""
+                            if h.get("undone"):
+                                txt += " Taken back when you turned loosening off."
                         elif h.get("undone"):
                             txt += " You undid this."
                         elif fa:
@@ -37491,6 +37500,9 @@ def ecg_gate(now=None):
         out = {"verdict": "UNREADABLE", "n": 0, "need": ECG["min_n"], "err": type(err).__name__, "leagues": {}}
     ECG_CACHE.update(at=now, v=out)
     return out
+
+
+ECG_FRESH_SAY = {"LOSING": "In at least one league the few newer results since its last change are too few for a verdict but average a loss, so that holds it back."}
 
 
 def ecg_cached(now=None):
