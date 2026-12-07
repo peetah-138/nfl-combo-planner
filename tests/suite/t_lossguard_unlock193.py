@@ -609,7 +609,7 @@ lose45 = [row(i, played=0.47, out=1, ts=now - 86400 * 60 + i * 3600) for i in ra
 win40 = [row(100 + i, played=0.42, out=0, ts=now - 86400 * 30 + i * 3600) for i in range(150)]  # 40-45% played: cutting won
 v_ = _gate_for(lose45 + win40)
 nba_ = v_["leagues"]["nba"]
-ok("setup: the 45% window FAILS and the 40% window QUALIFIES for this league", nba_["by"][0.45]["verdict"] == "FAILS" and nba_["by"][0.40]["verdict"] == "QUALIFIES")
+ok("setup: the 45% window does not qualify and the 40% window does for this league", nba_["by"][0.45]["verdict"] == "FAILS" and nba_["by"][0.40]["verdict"] == "QUALIFIES")
 ok("...so its floor stays 0.50 (never skips over the failed window)", nba_["floor"] == 0.50 and E.more_prog_floor(now, "nba") == 0.50)
 v_ = _gate_for([row(i, played=0.47) for i in range(30)])
 ok("a league with all three windows qualifying steps all the way to 35%", v_["leagues"]["nba"]["floor"] == 0.35 and E.more_prog_floor(now, "nba") == 0.35)

@@ -15,6 +15,7 @@ was locked unless Pete hand-set `lg265_loosen_ok`, and `MORE_PROG_MIN` was a sec
   so loosening stays off until Pete turns it back on (the save itself is not refused, because the brake and Undo use it too).
 - A loosening is a trial. It is marked kept only after 10 fresh settled bets the looser setting actually CHANGED (`LGU_KEEP_N`; bets it never touched are no evidence, so with none it stays pending and blocks further loosening), and goes back to the old value on its own if
   going back would have gained on those bets. Only one loosening is being watched per league at a time, across all five guards.
+- The older smart-table fallback in `stoploss_params` takes the same per-league `more_prog_floor` (a saved clock under 50% counts only with the league's early-cut record).
 - Hard outer floors, never crossed: `sl_prog` 35%, `sl_drop` 10 points, `sl_checks` 3, `sl_span` 180 to 600 seconds, `sl_gap` 120 seconds.
   `sl_feed_age` and the fresh-score, in-play, two-sided-book and halftime-break safety floors are never loosened.
   `sl_checks`, `sl_span` and `sl_gap` start AT their bound (3, 180 s, 300 s), so they cannot loosen past their start; the only loosening

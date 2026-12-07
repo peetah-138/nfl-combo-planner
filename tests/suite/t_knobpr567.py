@@ -94,7 +94,9 @@ for i in range(400):
     switch(False)
     a = (E.stoploss_params(tks), E.sl_confirm_params(tks), E.hedge_confirm_params(tks), E.hedge_beats(hg, whole, tks),
          E.hedge_lock_cost(tks), E.hedge_cap_now(), E.sl_allowed(tks))
-    b = (old_stoploss_params(tks), (E.SL_CHECKS, E.SL_SPAN, E.SL_GAP), (3, 180, 300), old_hedge_beats(hg, whole),
+    ob = old_stoploss_params(tks)
+    ob = dict(ob, prog=max(ob["prog"], 0.5))     # (#193) the old smart-table walk too: an earlier-than-50% clock needs the league's early-cut record (none here)
+    b = (ob, (E.SL_CHECKS, E.SL_SPAN, E.SL_GAP), (3, 180, 300), old_hedge_beats(hg, whole),
          1.0, float(E.CFG["hedge_cap"]), bool(E.CFG["stop_loss"]))
     if a != b:
         same_off = False
