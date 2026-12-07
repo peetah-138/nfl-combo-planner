@@ -1,4 +1,4 @@
-# CHECK: group=page secs=40
+# CHECK: group=page secs=150
 """Winning-day streak (watcher/spa/streak.js, today.js, today.css): the "N days up" chip in the Today strip (from two days on, nothing
 below it moves, fits a 360 px phone), the once-per-streak milestone toast (silent on a phone's first look, never replayed), no motion
 with reduced motion, and the pressed state on the day controls. Scripted answers only: nothing is priced or bought; no money is stored by
@@ -87,12 +87,12 @@ with sync_playwright() as pw:
         if nz["cut"] or nz["page"]: bad(f"{tag}: the chip must not truncate and the page must not scroll sideways ({nz})")
         # a brand-new account (only winning days, earlier phone look already seeded with nothing): the 3-day celebration fires once, not again on reload
         pg.evaluate("localStorage.setItem('cw_streak','[]');toastHide();load('live')")
-        if not until(pg, "document.querySelector('#toast.on')&&document.querySelector('#toast').textContent.includes('3 winning days in a row')", 12): bad(f"{tag}: an all-winning history should toast its 3-day milestone")
+        if not until(pg, "document.querySelector('#toast.on')&&document.querySelector('#toast').textContent.includes('3 winning days in a row')", 16): bad(f"{tag}: an all-winning history should toast its 3-day milestone")
         else:
             if re.search(r"\$|\d\.\d\d", toast_text(pg)): bad(f"{tag}: the toast must show no dollar amount ({toast_text(pg)})")
             shot(pg, f"streak_edge_toast_{tag}.png")
         pg.evaluate("toastHide()"); time.sleep(.4)
-        pg.evaluate("load('live')"); time.sleep(6.2)
+        pg.evaluate("load('live')"); time.sleep(11.5)
         if "winning days" in toast_text(pg): bad(f"{tag}: the edge milestone must not toast twice")
         pg.evaluate("localStorage.removeItem('cw_streak')")
         pg.evaluate("S.res=%s;load('live')" % json.dumps(days_res([2.0, 1.5, 3.0, .5, -1.0])))
@@ -111,10 +111,10 @@ with sync_playwright() as pw:
         P["today"] = {"won": 1, "cashed": 0, "lost": 0, "back": 9.0, "cost": 6.5, "pl": 2.5}
         pg.evaluate("load('live')")
         if not until(pg, "(document.querySelector('.tdy .tdk')||{}).textContent==='\uD83D\uDD25 5 days up'", 5): bad(f"{tag}: the chip should grow to 5")
-        if not until(pg, "document.querySelector('#toast.on')&&document.querySelector('#toast').textContent.includes('5 winning days in a row')", 12): bad(f"{tag}: a new milestone should toast once")
+        if not until(pg, "document.querySelector('#toast.on')&&document.querySelector('#toast').textContent.includes('5 winning days in a row')", 16): bad(f"{tag}: a new milestone should toast once")
         else: shot(pg, f"streak_toast_{tag}.png")
         pg.evaluate("toastHide()"); time.sleep(.4)
-        pg.evaluate("load('live')"); time.sleep(6.2)
+        pg.evaluate("load('live')"); time.sleep(11.5)
         if "winning days" in toast_text(pg): bad(f"{tag}: the same streak must not toast twice")
         # a loss today ends it and the chip goes away without moving anything
         P["today"]["pl"] = -1.0; pg.evaluate("load('live')"); time.sleep(.6)

@@ -12,7 +12,7 @@
    the chip and spoken label say "N+" instead of "N". No dollar amount is shown or logged here. Motion: one small pop on the chip when its count changes,
    transform and opacity only, never with reduced motion. The pure parts are exported on Streak and exact-value tested by t_streak.py. */
 const Streak=(()=>{
-const STEPS=[3,5,7,14,30],MIN_SHOW=2,KEEP=24,LOOK=60,TOAST_DELAY=5300;
+const STEPS=[3,5,7,14,30],MIN_SHOW=2,KEEP=24,LOOK=60,TOAST_DELAY=10600;   // twice the Clean sheet wait (5300): win toast, then Clean sheet, then this one, never together
 const addDay=(s,n)=>new Date(Date.parse(s+'T12:00:00Z')+n*864e5).toISOString().slice(0,10);
 // ---- pure parts
 /* o: {by:{day:{pl,n}}, today:'YYYY-MM-DD', pl, n} (pl, n: today's live profit and settled count). -> {n, start} (n = 0: no streak) */
@@ -56,7 +56,7 @@ function check(){if(S.view!=='live'||!S.liveNet||document.hidden)return;const d=
  let seen=null;try{seen=JSON.parse(lget('cw_streak')||'null');}catch(e){}
  const p=milestonePlan(s.n,s.start,seen,s.capped,s.edge);lset('cw_streak',JSON.stringify(p.seed));
  if(!p.fire)return;
- setTimeout(()=>{if(document.hidden)return;toast(p.fire.text,5000,'good');   // after the day-in-the-green toast has had its moment
+ setTimeout(()=>{if(document.hidden)return;toast(p.fire.text,5000,'good');   // after the win, day-in-the-green and Clean sheet toasts have had their moments
   try{if(typeof Motion!=='undefined'&&Motion.ok()&&!reduceNow()&&typeof Motion4!=='undefined')Motion4.confetti(14,{});}catch(e){}},TOAST_DELAY);}
 function install(){if(typeof todayFx==='function'){const o=todayFx;todayFx=function(){const r=o.apply(this,arguments);try{check();}catch(e){}return r;};}}
 try{if(typeof document!=='undefined'&&typeof S!=='undefined'&&typeof todayFx==='function')install();}catch(e){}
