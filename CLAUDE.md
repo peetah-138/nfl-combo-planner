@@ -1748,8 +1748,8 @@ spending, and Pete's limits ($300 bankroll, $30 daily cap, $20 loss limit, Pause
   under the old and the new share (`_share_passes`: a day's first bet always passes, the running stake total stays within the
   share of the LIVE daily cap; each practice day is first fitted into that same cap, so the replay judges the rule the buy pass enforces, not the panel's bigger day). Net dollars after fees plus closing-line value per league. The shared gate (`ap_gate`: 70/30
   out-of-sample, bootstrap low end above zero, `FAL_SHARE["min_n"]` = 40 practice bets for the key; the gate's own minimum of changed bets in each split comes on top) decides. Step sizes (`_share_step`): loosening is exactly one 5-pt step; tightening is the first 5-pt value (at most 3 steps, 15 pts, in a week) that changes which bets pass; never below the 5% floor.
-- **Tighten fast, loosen slow:** loosening needs twice the sample (`loose_mult` 2), 14 days since the last move
-  (`loose_wait`), and non-negative readable closing-line value on the blocked bets (`_share_clv_ok`; unreadable = no loosen).
+- **Tighten fast, loosen slow:** loosening needs twice the sample (`loose_mult` 2; the 14-day `loose_wait` went in #189, replaced by
+  `ap_pace_n` new settled bets since its last step), and non-negative readable closing-line value on the blocked bets (`_share_clv_ok`; unreadable = no loosen).
   No loosening or shift-up while `caution.level` > 0 (fail closed, also on an unreadable level). One step per setting per
   week; a `share` step and a `bar` step never happen in the same week (`AP_EXCL`, plain note on the card).
 - **Floor:** every league keeps 5%, and its first bet of the day always passes, so it keeps producing evidence. Evidence comes
@@ -1766,8 +1766,8 @@ spending, and Pete's limits ($300 bankroll, $30 daily cap, $20 loss limit, Pause
 Full auto now self-adjusts two more settings in small steps: how big each bet is, and how much of Pete's daily cap it uses.
 Two new records in the autopilot registry (`AP_REG`, `FAL_RISKY` = `stake`, `capuse`):
 
-- `stake` (key `stake_mult`): a multiple of today's bet size. 50% to 150%, start 100%, step 5% of the current size, weekly.
-- `capuse` (key `cap_use`): the share of Pete's daily cap full auto may use. 50% to 100%, start 100%, step 5 points, weekly.
+- `stake` (key `stake_mult`): a multiple of today's bet size. 50% to 150%, start 100%, step 5% of the current size.
+- `capuse` (key `cap_use`): the share of Pete's daily cap full auto may use. 50% to 100%, start 100%, step 5 points.
 
 Pete's limits never move: the $300 bankroll, the $30 daily cap, the $20 daily loss limit and Pause stay his. The Pi never trades.
 The cap-use dial can only go down from Pete's cap (never above 100%); a bigger bet is still clamped by what is left of the day's
@@ -1777,9 +1777,9 @@ cap, the free bankroll, what is left before the daily loss limit, the panel budg
   (`caution.level == 0`) with no brake or cautious episode in the last 14 days (`_ap_quiet`, tracked in `lessons["cq"]`; unreadable
   data = not quiet, and no step of either kind is taken, with no made-up log line), and the shared gate (70/30 out of sample, bootstrap low end above zero, minimum sample). Tightening is one
   step after any brake week or net-negative evidence, and needs no bootstrap. A tighten step is never auto-reverted.
-- **Scheduling.** Stake and cap use never move in the same week; neither moves in the same week as a league-share or bar step
-  (`AP_EXCL`). At most 2 autopilot settings LOOSEN or change a week (`AP_WEEK_MAX`), but a tightening of any setting is never held
-  back by that cap (tighten fast), and it comes first in the plan. When loosenings compete for the free slot, the setting stepped
+- **Scheduling (#189).** Stake and cap use never move together; neither moves while a league-share or bar step is still collecting its
+  own new settled bets (`AP_EXCL`, `_ap_partner_busy`). At most `AP_DAY_MAX` (6) autopilot steps in any rolling 24 hours (`stepslog`;
+  replaces the old two-a-week `AP_WEEK_MAX`), but a tightening of any setting is never held back by that cap (tighten fast), and it comes first in the plan. When loosenings compete for the free slot, the setting stepped
   longest ago wins (fair rotation, ties in registry order), so bet size and cap use cannot starve the bar or the shares.
 - **Soft brake stays on top.** The live readers (`ap_stake_mult`, `ap_cap_use`) never go above 1 while the brake is cautious, and
   `_fa_sized` never lets a multiple undo the brake's own 50%/25% cut. Unreadable values fail toward 50%.
@@ -1851,7 +1851,7 @@ monthly line). Phone screenshots: `~/dev/wt/screens/autopilot-drift/`.
   starts near the 150% / 100% ceilings, run C tightens only the two budget shares and run D only bet size and cap use, so the result never depends on who wins the weekly rotation (the exclusion pairs make those settings take turns). The shares are judged against the cap Autopilot actually allows (cap use applied), so run D starts cap use at 90%, not lower. Checked on every step: an exact notch (bet size 5% of the current size, cap use and share 5
   points, bar half a point, Smart Buy one level, per-game 2.5 points, open limit one bet), a card line with gate evidence (positive
   bootstrap low end and newest-30% gain), one step per setting per week, at most 2 loosened settings a week, the exclusion pairs, no
-  loosening while the brake is cautious or within 14 days of it (bet size / cap use), open limit never above Pete's number, and the live
+  loosening while the brake is cautious or within 14 days of it (bet size / cap use; the quiet-period rule, not a step pace), open limit never above Pete's number, and the live
   size multiple and cap use inside their bounds. Undo right after the first loosening must succeed, restore the previous value and
   hold it 2 weeks; 12-day frozen / master-off / full-auto-off controls that would otherwise loosen must move nothing.
 - Known gap: the tightening rules for bet size and cap use are exercised only by the losing / bad-week runs; evidence tables for the

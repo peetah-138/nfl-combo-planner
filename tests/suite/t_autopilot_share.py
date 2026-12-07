@@ -146,9 +146,13 @@ plan = E._fal_plan(E.fa_state(), NOW)
 ok("and a share step with too few new settled bets holds itself (in bets, not a date)", plan["status"]["share"]["note"].startswith("waiting for "))
 # (#189) a share step may come again as soon as its own new settled bets have come in (seeded bets are all after this step)
 reset(); seed()
-E._fa_update(lambda s: s.update(lessons={"steps": {"share": NOW - 6 * DAY}, "since": {"share:nba": NOW - 6 * DAY}}))
+E._fa_update(lambda s: s.update(lessons={"steps": {"share": NOW - 3 * DAY}, "since": {"share:nba": NOW - 3 * DAY}}))
 plan = E._fal_plan(E.fa_state(), NOW)
 ok("a share tightening may step again once its new settled bets are in", any(a["rec"] == "share" and a["dir"] == "tighter" for a in plan["actions"]))
+by_, _p = E.AP_REG["share"]["load"]("share", NOW)
+fresh_n = E._ap_fresh_n("share", [r for v in by_.values() for r in v], NOW - 3 * DAY)
+ok("(#189) that tightening came on %d fresh bets, fewer than a share LOOSENING needs (%d): a tightening is never paced" % (fresh_n, E.ap_pace_n("share")),
+   20 <= fresh_n < E.ap_pace_n("share") and any(a["rec"] == "share" and a["dir"] == "tighter" for a in plan["actions"]))
 reset(); seed()
 E._fa_update(lambda s: s.update(lessons={"steps": {"bar": NOW - 2 * DAY}}))
 plan = E._fal_plan(E.fa_state(), NOW)
@@ -182,12 +186,19 @@ ok("the undone share is held (nothing loosens it) and a second undo does nothing
 # 11. a revert after a losing week puts it back
 reset(); seed(); tick(); k = next(iter(vals())); v_before = vals()[k]
 n_old = len([e for e in lessons()["log"] if e.get("kind") == "revert"])
-for d in range(1, 6):   # newer bets the share would have blocked WON: the step cost money
-    tt = NOW + d * DAY
-    items = [{"id": f"w{i}", "kind": "combo", "state": "paper", "legs": [{"ticker": NBA}], "stake": 7.0, "result": "won", "pl": 4.0, "clv": 0.02,
-              "at": tt + 600 + i * 60} for i in range(4)]
-    E.store_x("insert or replace into panel values(?,?,?,?,?)", (E._panel_day(tt), "paper", tt + 600, "done", json.dumps({"at": tt, "items": items})))
+def winners(d0, d1):
+    for d in range(d0, d1):   # newer bets the share would have blocked WON: the step cost money
+        tt = NOW + d * DAY
+        items = [{"id": f"w{i}", "kind": "combo", "state": "paper", "legs": [{"ticker": NBA}], "stake": 7.0, "result": "won", "pl": 4.0, "clv": 0.02,
+                  "at": tt + 600 + i * 60} for i in range(4)]
+        E.store_x("insert or replace into panel values(?,?,?,?,?)", (E._panel_day(tt), "paper", tt + 600, "done", json.dumps({"at": tt, "items": items})))
+
+
+winners(1, 6)
 tick(NOW + 8 * DAY)
+ok("(#189) a tightened share is put back (a loosening) only after its full sample of new bets: 20 are not enough", vals().get(k) == v_before and len([e for e in lessons()["log"] if e.get("kind") == "revert"]) == n_old)
+winners(6, 12)
+tick(NOW + 13 * DAY)
 ok("a losing step is reverted a week later, in plain words", len([e for e in lessons()["log"] if e.get("kind") == "revert"]) == n_old + 1 and k not in vals())
 ok("the revert is logged with the old value and the dollars", any(e.get("kind") == "revert" and "back" in e["text"] and "lost" in e["text"] for e in lessons()["log"]))
 

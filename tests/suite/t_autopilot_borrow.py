@@ -114,7 +114,7 @@ E._fa_update(lambda s: s.update(brake={"kind": "streak", "why": "t"}))
 tick(NOW)
 ok("tightening by borrow is still allowed while cautious", vals() == {"bar:nhl": 0.5})
 at = lessons()["last"]["bar"]["at"]
-for i in range(6):
+for i in range(20):
     row(9000 + i, "nhl", at + 3600 * (i + 1), True, win=True)
 tick(NOW + 8 * DAY)
 ok("brake cautious: a lost borrowed step is not loosened back", vals() == {"bar:nhl": 0.5})

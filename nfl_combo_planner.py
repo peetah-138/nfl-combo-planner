@@ -28305,7 +28305,10 @@ def _fal_plan(st, now):
             if lr and not lr.get("judged"):                  # the last step is judged before anything new
                 age = now - float(lr["at"])
                 lrows = by.get(lr["key"], [])
-                more = KNOB_HOLD_MIN - _ap_fresh_n(rec, lrows, float(lr["at"]))
+                # (#189) a step is judged once enough NEW settled bets came in: a LOOSENING (more spend) is put back after KNOB_HOLD_MIN, since
+                # putting it back only tightens; a TIGHTENING that would be put back (a loosening) waits for the setting's full ap_pace_n sample
+                need = KNOB_HOLD_MIN if _ap_looser(rec, lr["from"], lr["to"]) else ap_pace_n(rec)
+                more = need - _ap_fresh_n(rec, lrows, float(lr["at"]))
                 if any((r.get("k") or 0) > float(lr["at"]) and not (isinstance(r.get("d"), (int, float)) and not isinstance(r.get("d"), bool) and math.isfinite(r["d"])) for r in lrows):
                     more = 0                                 # an unreadable result after the step is judged now (it reverts: fail closed), never waited on   # (#189) a step is judged once enough NEW settled bets came in (the same minimum the judge always needed), not on a date
                 if more > 0 and age < FAL["judge_max"]:         # (a step nobody could check in two weeks is still judged then: never silently kept)
@@ -28414,8 +28417,8 @@ def _fal_plan(st, now):
                         continue                             # only a bar this logic borrowed is eased back; an earned one is its own
                     if borrow and dirn == "tighter" and new > (FAL["borrow_max"] if rec == "bar" else FAL["borrow_lvl"]) + 1e-9:
                         continue                             # a borrowed bar never adds more than +1.5 in all (a Smart Buy bar, 2 levels)
-                    if paced:
-                        ok, ev, lb = False, None, 0.0        # (#189) too few new bets since its last step: no gate look at all (nothing reused)
+                    if paced and dirn == "looser":
+                        ok, ev, lb = False, None, 0.0        # (#189) too few new bets since its last step: a loosening gets no gate look at all (nothing reused). A tightening is never paced (the gate's own 20 new bets, the CLV early path and the edge-decay cooldown still apply)
                     else:
                         ok, ev, lb = ap_gate(rec, key, ers_t if borrow and dirn == "tighter" else ers, passes, _fal_cur(vals, key), new, since.get(key) or 0,
                                              clv=None if borrow or dirn != "tighter" else _fal_clv_for(clv_rows, key))
@@ -28426,7 +28429,7 @@ def _fal_plan(st, now):
                     if ok:                                   # (found is built from the gate alone: the paper check never shapes it)
                         found.append({"do": "step", "rec": rec, "key": key, "from": _fal_cur(vals, key), "to": new,
                                       "dir": dirn, "ev": ev, "lb": lb, "borrow": borrow, "stale": stale})
-                if not paced and not any(f["dir"] == "tighter" for f in found) and not borrow and not held and rec in EDGE_DECAY["recs"] and _edge_decay_on(st):
+                if not any(f["dir"] == "tighter" for f in found) and not borrow and not held and rec in EDGE_DECAY["recs"] and _edge_decay_on(st):
                     tmv = [(d2, n2) for d2, n2 in _fal_moves(rec, _fal_cur(vals, key), rs, passes) if d2 == "tighter"]
                     if tmv:                                  # a decaying edge: one tighter step on lighter evidence (never loosens, never adds a buy)
                         ok, ev, lb = _edge_decay_check(rec, key, rs, passes, _fal_cur(vals, key), tmv[0][1], clv_bet, now, since.get(key) or 0)

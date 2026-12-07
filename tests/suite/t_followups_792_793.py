@@ -182,9 +182,8 @@ try:
     two_st = state({"timing:lt1h": 1, "timing:1-6h": 1})
     pl = E._fal_plan(two_st, NOW)
     ok("e2e plan: two windows already skipped, the third is held", not planned(two_st) and "never skips more" in pl["status"]["timing"]["note"], pl["status"])
-    ok("e2e plan: a second timing step waits until 20 new settled bets have come in (evidence pacing, #189)",
-       not planned(state({"timing:lt1h": 1}, {"timing": NOW - 10}, {"timing:6-24h": NOW - 10})))
-    ok("e2e plan: ...and says so in bets", "waiting for" in E._fal_plan(state({"timing:lt1h": 1}, {"timing": NOW - 10}, {"timing:6-24h": NOW - 10}), NOW)["status"]["timing"]["note"])
+    ok("e2e plan: a second timing TIGHTENING is never paced (tightening is not held back, #189)",
+       len(planned(state({"timing:lt1h": 1}, {"timing": NOW - 10}, {"timing:6-24h": NOW - 10}))) == 1)
     ok("e2e plan: a second timing step comes as soon as 20+ new settled bets are in, however soon after the first",
        len(planned(state({"timing:lt1h": 1}, {"timing": NOW - 3600}, {"timing:6-24h": NOW - 3600}))) == 1)
     old_wk = state({"timing:lt1h": 1}, {"timing": NOW - 8 * DAY}, {"timing:6-24h": NOW - 8 * DAY})

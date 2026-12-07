@@ -30,6 +30,8 @@ How many new bets a setting needs depends on what a wrong step would cost. A set
 
 ## The new-bet thresholds (`ap_pace_n`)
 
+These are the new settled bets a setting needs before a LOOSENING (and before judging a tightening it made). A tightening needs only the gate's own 20.
+
 | Setting | Old rule | New rule: new settled bets needed after its last step |
 |---|---|---|
 | bar (per league), Smart Buy level (sbev), skip filter, sbwin | 1 week (1 day for a tightening); loosening 1 week | 20 |
@@ -46,10 +48,14 @@ Why these numbers (nothing new was invented, they come from constants already in
 - **Spending settings use their own minimum sample** (`EXPO["dollar_n"]` 20, `FAL_OPEN["min_n"]` 25, `FAL_SHARE["min_n"]` 40, `FAL_RISK["min_n"]` 40) when that is more than 20. `ap_pace_n(rec)` is `max(20, that minimum)` for them, so the thresholds follow those constants if they are ever tuned.
 - Settings that cannot raise spending (skip-only ones and Let it ride) sit at the floor: a wrong step only skips more or sells a little sooner.
 
-## Related behaviour
+## Behaviour changes for the money-gate reviewer
 
-- A step is judged after 3 new settled bets (`KNOB_HOLD_MIN`), not after 7 days (or 1 day), so a step that lost is put back sooner. A put-back is a tightening and is not held back by the brake or the valve.
-- Partner settings that must not move together (bar, share, stake, cap use) now wait until the other has collected its own new bets, instead of for a week.
+- **Pace applies to loosening only.** A tightening is never paced: it still needs the gate's own 20 new bets (or the CLV early path, or the edge-decay rule with its own 14-day cooldown), but not the larger 25/40 of a spending setting. So a bet-size / cap-share / open / budget-share tightening can come on 20 fresh bets while its loosening needs 25 or 40.
+- **Judging a step (the watch).** A step used to be watched for a week (a day for a skip-only tightening) before it could be judged. Now a LOOSENING step is judged after 3 new settled bets (`KNOB_HOLD_MIN`, the same minimum the judge always needed), because putting it back only tightens. A TIGHTENING step is judged only after `ap_pace_n(rec)` new bets, because putting it back is a loosening, and that now needs the same evidence as any loosening. Tightenings of bet size, cap use and buy timing are marked judged and never put back (unchanged). The 14-day `judge_max` "too thin to show it helped" put-back stays on the calendar. A put-back still obeys the brake (a put-back that loosens is blocked while cautious, at the look and at the write); it is not stopped by the 24h valve and counts toward it.
+- **Loosening still needs twice the sample** (`loose_mult` 2 on the setting's own minimum, `_fal_slow`) for open bets, budget share, bet size and cap use, on top of the new-bet pace. Only the 14-day wait (`loose_wait`) was replaced. So the "new rule" column above is the pace, in addition to that.
+- Partner settings that must not move together (bar, share, stake, cap use) wait until the other has collected its own new bets, instead of a week.
+
+## Other behaviour
 - Drift-since-start still works: it reads the saved start numbers, not the calendar.
 
 ## Left on a calendar on purpose (not a pacing rule)
