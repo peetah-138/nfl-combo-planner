@@ -112,9 +112,9 @@ ok("the same pick again inside the gap: no second row", len(E.ECS_BUF["rows"]) =
 E.ECS_BUF["seen"].clear(); called(0.6, 0.15, early)
 ok("after the gap: a new row", len(E.ECS_BUF["rows"]) == 2)
 ok("a price above SL_UNDER: no row", (E.ECS_BUF["seen"].clear(), called(0.9, 0.7, early), len(E.ECS_BUF["rows"]))[2] == 2)
-# the MORE_PROG_MIN floor path (smart sell more B): the same call with prog raised to 0.5
+# the singles floor path (smart sell more B): the same call with prog raised to 0.5
 E.ECS_BUF["rows"].clear(); E.ECS_BUF["seen"].clear()
-ok("a raised floor (MORE_PROG_MIN) still holds and still records", called(0.6, 0.15, dict(early, frac=0.45), dict(PR, prog=0.60)) == (False, "too early in the game") and len(E.ECS_BUF["rows"]) == 1)
+ok("a raised floor (singles) still holds and still records", called(0.6, 0.15, dict(early, frac=0.45), dict(PR, prog=0.60)) == (False, "too early in the game") and len(E.ECS_BUF["rows"]) == 1)
 # a held book copy is read, never fetched
 E.ECS_BUF["rows"].clear(); E.ECS_BUF["seen"].clear()
 E.BOOK_DEPTH[T] = (now, {"bid": 0.14, "ask": 0.16, "spread": 0.02})

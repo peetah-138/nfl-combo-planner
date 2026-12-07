@@ -3959,16 +3959,29 @@ the bounds. Otherwise it is logged `would have loosened` with the reason in word
 - Hard outer floors, never crossed: `sl_prog` never under 35% (`SL_PROG_FLOOR`), `sl_drop` not under 10 pts, `sl_checks` not
   under 3, `sl_span` inside 180-600 s, `sl_gap` not under 120 s. `sl_feed_age` and the fresh-score, in-play, two-sided-book and
   halftime-break floors are not loss guards here and are never loosened.
-- `sl_prog` going BELOW its 50% start also needs the early-cut shadow verdict QUALIFIES (`ecg_gate`, the engine's port of
-  `tools/early_cut_report.py`'s replay and gate, with a parity test). COLLECTING, FAILS, UNREADABLE or no verdict keeps it at 50% or later.
-  The "would have loosened" replay alone is never enough under 50%. The verdict is kept in memory (`ECG_CACHE`, refreshed by
-  `ecs_tick` and at each weekly run, 6 hour ttl) so the sell path never reads the database.
-- `MORE_PROG_MIN` (singles) is the outer floor `SL_PROG_FLOOR`; `more_prog_floor()` gives 35% only while the early-cut verdict
-  QUALIFIES (fresh) and 50% otherwise, and `more_eval` takes `max(learned sl_prog, more_prog_floor())`, so the singles check
-  follows the learned value instead of a fixed 0.50.
+- A loosening is a trial: `e["lgu"]` = {knob, from, to, at}. `lg_trial_verdict` keeps it pending until `LGU_KEEP_N` (10) fresh settled
+  bets, then keeps it, or reverts it (a live tightening step back to `from`) when going back would have gained. `lg_unlock` refuses any
+  loosening in a league while one is still pending (one at a time across the five guards). Never mark kept before the fresh-bet count.
+- `sl_checks`, `sl_span`, `sl_gap` start AT their bound (3, 180 s, 300 s): they cannot loosen past their start. Their only loosening is
+  back toward the start from a tightened value. Do not read the bounds tests as proving a loosening range that is not there.
+- `_knob_save` over a damaged file keeps a `.damaged` copy and writes `lg265_loosen_ok: false` (loosening stays off; the save is not refused
+  because the brake and Undo use it too).
+- `sl_prog` going BELOW its 50% start is decided PER LEAGUE. `ecg_gate(now)` returns `{verdict, n, need, leagues: {lg: {floor, by}}}`:
+  for each league it replays that league's own `early_cut_shadow` rows (`ecg_gate_rows(rows, lo, group, since, strict)`) in the played
+  window [lo, 50%), one result per real game and side (`ecg_real_game`: the date-and-teams part of the ticker), the cut compared with
+  the later cut at 50% (else holding), and steps the floor 45, 40, 35 only while each wider window qualifies. A loosening step also needs
+  the strict per-group gate `ecg_unlock_gate` (30 results since the group's last step, t of 3, bootstrap 2.5th percentile) because
+  `knob_tune` asks it for sl_prog going under 50%. The shared rule is `early_cut_cond` (the same function the offline report's `would_cut`
+  mirrors; a parity test pins both, plus `LIVE_SPREAD` and `FEE_RATE`). The verdict is kept in memory (`ECG_CACHE`, refreshed by
+  `ecs_tick` and each weekly run, 6 hour ttl) so the sell path never reads the database.
+- The sell path: `more_prog_floor(now, league)` is the league's floor only while the cache is fresh and its verdict is QUALIFIES (else 50%).
+  `stoploss_params` uses `max(saved sl_prog, more_prog_floor)` so a saved value under 50% is never trusted without the verdict, and
+  marks `early`. Below 50% `stop_loss_leg` and singles B (`more_eval`) both also need `early_cut_live` (a modelled win pick, a fresh
+  two-sided book, `early_cut_cond` true). B keeps `max(learned, 0.50)` unless that league's gate and the live condition both hold, and
+  clamps `sl_drop` to the 20-point start. `MORE_PROG_MIN` no longer exists.
 - Log wording: "the loss cut can now act earlier: 45% of the game instead of 50%" (and the matching lines for the other four).
   Undo, Freeze, Back-to-start and Drift treat these steps like any other knob step. `ap_status_view` has a `lossguards` block
-  (state, plain text, early-cut line, leagues where a guard has loosened) shown in the Full auto tab and `ap_status_lines`.
+  (state, plain text, early-cut line from a FRESH verdict only, leagues where a guard has loosened) shown in the Full auto tab and `ap_status_lines`.
 - Tests: `t_lossguard_unlock193.py`; `t_lossguard265.py` section 6b now covers the marker as a force-off.
 
 ##### Known gap, not fixed here

@@ -150,7 +150,7 @@ ok("every one of the five is judged by the real-driver judge, and still shares n
 # shared evidence bar clears; the marker lg265_loosen_ok is now only a force-OFF: false (or an unreadable / non-boolean value) = never
 # loosen, true or missing = the evidence decides. sl_prog BELOW its 50% start also needs the early-cut verdict QUALIFIES.
 LOOSE = {"sl_prog": 0.45, "sl_drop": 0.15}     # one step LOOSER than the live start (earlier sale) for the two that can loosen
-real_ecg = E.ecg_gate
+real_ecg = E.ecg_unlock_gate     # (the loosening step reads the strict, per-league verdict; stubbed here)
 def run_once(marker, loosen_to, tighten_to=None, groups=("nba",), knob="sl_prog", raw=None, ecg="QUALIFIES"):
     """One weekly run with the real marker read: the marker goes into combo_knobs.json as a real file (raw = its exact text)."""
     if raw is not None:
@@ -159,7 +159,7 @@ def run_once(marker, loosen_to, tighten_to=None, groups=("nba",), knob="sl_prog"
         E.save_json(E.KNOBS_FILE, {} if marker is None else {"lg265_loosen_ok": marker})
     E.KNOB_STATE_CACHE["d"] = None
     E.CFG["knobs_live"] = True; E.KNOB_SWITCH["on"] = None
-    E.ecg_gate = lambda now=None: {"verdict": ecg, "n": 40, "need": 20}
+    E.ecg_unlock_gate = lambda run, g, to, since: {"verdict": ecg, "n": 40, "need": 30}
     E._knob_rows = lambda now, deadline=None: {"replay": {g_: bets for g_ in groups}, "sl": {g_: bets for g_ in groups}, "sb": {}}
     def jd(jdn, rows, cur_, name, to, cache=None, **kw):
         base = [(cc.get("kick"), 0.0, 5.0) for cc, _, _ in rows]
@@ -169,7 +169,7 @@ def run_once(marker, loosen_to, tighten_to=None, groups=("nba",), knob="sl_prog"
     E.knob_judge = jd
     E.knob_tune(now, force=True)
     E.knob_judge = real_judge
-    E.ecg_gate = real_ecg
+    E.ecg_unlock_gate = real_ecg
     gs = E.knob_state()["groups"]
     g = gs.get(groups[0]) or {}
     return g, {r["to"]: r["status"] for r in g.get("last", []) if r["knob"] == knob}
