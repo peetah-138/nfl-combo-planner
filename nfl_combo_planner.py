@@ -30990,7 +30990,7 @@ def _aps_losscut(now):
             elif n is None:
                 state, text = "unknown", "Not looked at yet, so I can't say."
             elif n < need:
-                state, text = "waiting", f"{int(n)} of the {need} games it needs games, {need - int(n)} more to go."
+                state, text = "waiting", f"{int(n)} of the {need} games it needs, {need - int(n)} more to go."
             elif s.get("cautious"):
                 state, text = "held", f"It has the {int(n)} games, but the brake is being careful, so it waits."
             else:
