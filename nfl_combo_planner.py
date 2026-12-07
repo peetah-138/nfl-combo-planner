@@ -24051,7 +24051,7 @@ def panel_tx(day, mode, fn):
                            (day, mode, body.get("at", time.time()), status, json.dumps(body)))
             db.execute("commit")
             if got:
-                _STAKE_CAP_CACHE.clear()      # (#197) a bet's result is written here: the remembered bet-size answer must not outlive it
+                _stake_cap_clear()            # (#197) a bet's result is written here: the remembered bet-size answer must not outlive it
             return got
         except BaseException:
             db.execute("rollback")
@@ -24768,6 +24768,8 @@ def panel_restart():
         if st != "cancelled":
             return None
         db = STORE["db"]                                # inside panel_tx's transaction: one atomic move
+        # (#199) This raw write deliberately leaves _STAKE_CAP_CACHE alone: it only moves today's stopped panel from 'real' to 'real#N' and
+        # does not change which bets are measured (the Kelly re-measure reads 'real' and 'real#%'), so no remembered answer can go stale.
         db.execute("insert or replace into panel values(?,?,?,?,?)", (day, f"real#{n}", cur.get("at", time.time()), "closed",
                                                                      json.dumps({k: v for k, v in cur.items() if k != "status"})))
         db.execute("delete from panel where day=? and mode='real'", (day,))
@@ -28274,8 +28276,16 @@ def _stake_kelly_cap(st, got, now):
         return start
 
 
+_STAKE_CAP_GEN = [0]    # (#199) bumped by every clear: a measure that began before a clear must not store its (older) answer after it
 _STAKE_CAP_CACHE = {}   # (#197) key -> (when, result): ap_stake_mult is asked several times a minute; the re-measure scans the panel table, so it is kept ~a minute
 STAKE_CAP_TTL = 60.0
+
+
+def _stake_cap_clear():
+    """(#199) Empty the remembered bet-size answers and bump the generation, so a measure already under way (it began before this clear,
+    maybe before the settlement that caused it was saved) can see it is stale and not store its answer. Never raises."""
+    _STAKE_CAP_GEN[0] += 1
+    _STAKE_CAP_CACHE.clear()
 
 
 def _stake_kelly_cap_cached(st, got, now_arg):
@@ -28297,9 +28307,12 @@ def _stake_kelly_cap_cached(st, got, now_arg):
             return hit[1]
     except Exception:
         return _stake_kelly_cap(st, got, t)
+    gen = _STAKE_CAP_GEN[0]                                  # (#199) noted BEFORE measuring (a caller without odds.lock can overlap a settlement)
     out = _stake_kelly_cap(st, got, t)
+    if gen != _STAKE_CAP_GEN[0]:
+        return out                                           # a clear happened while measuring: the answer may be from before it, so it is not kept
     if len(_STAKE_CAP_CACHE) > 50:
-        _STAKE_CAP_CACHE.clear()
+        _stake_cap_clear()
     _STAKE_CAP_CACHE[key] = (t, out)
     return out
 
@@ -33696,7 +33709,7 @@ def smart_summary():
                     "loss_default": (LOSS_CUT_DEFAULT if e.get("loss") is None and CFG.get("loss_cut_default", True)
                                      and not _entry_loss_off(e) else None),   # display only: the cut a combo here starts on
                     "at": e.get("at"), "own": e.get("n", 0) >= SMART_MIN_N,
-                    "sl_prog": e.get("sl_prog", SL_DEFAULT["prog"]), "sl_drop": e.get("sl_drop", SL_DEFAULT["drop"]),
+                    "sl_prog": max(float(e.get("sl_prog", SL_DEFAULT["prog"])), SL_DEFAULT["prog"]), "sl_drop": e.get("sl_drop", SL_DEFAULT["drop"]),
                     "sl_n": e.get("sl_n", 0), "sl_own": e.get("sl_n", 0) >= SL_MIN_N, "sl_why": e.get("sl_why", "")})
     return out
 
@@ -35554,7 +35567,8 @@ def _knob_seed(name, key, smart, dial):
         if name in ("smart_floor", "smart_lam", "smart_loss") and e.get("n", 0) >= SMART_MIN_N:
             return e.get(name.split("_", 1)[1], k["start"])
         if name in ("sl_prog", "sl_drop") and e.get("sl_n", 0) >= SL_MIN_N and e.get("sl_prog") is not None:
-            return float(e.get(name, k["start"]))
+            v = float(e.get(name, k["start"]))
+            return max(v, SL_DEFAULT["prog"]) if name == "sl_prog" else v      # (#199) a legacy sl_prog under the 50% start is never seeded
         de = dial.get(key) if isinstance(dial.get(key), dict) else {}
         if name == "sb_dial" and int(de.get("n") or 0) >= SB_LEARN_N:
             return max(0, min(SB_DIAL_MAX, int(de.get("level") or 0)))

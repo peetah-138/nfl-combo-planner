@@ -186,6 +186,10 @@ ok("a league with no data borrows, but never looser than the start",
 s = {r["key"]: r for r in E.smart_summary()}
 ok("Results › Selling shows each league's stop-loss settings", s["nba"]["sl_prog"] == 0.5 and s["nba"]["sl_own"] and not s["nba"]["sl_why"])
 E.save_json(E.SMART_FILE, {"nba": {"sl_prog": 0.45, "sl_drop": 0.2, "sl_n": 10}}); E.SMART_CACHE["at"] = 0
+E.save_json(E.SMART_FILE, {"nba": {"sl_prog": 0.40, "sl_drop": 0.2, "sl_n": 50}}); E.SMART_CACHE["at"] = 0
+ok("(#199) a legacy smart sl_prog under 50% is shown as 50% on the Selling page", {r["key"]: r for r in E.smart_summary()}["nba"]["sl_prog"] == 0.5)
+ok("(#199) ...and is never seeded under 50% for the stepper", E._knob_seed("sl_prog", "nba", E.load_json(E.SMART_FILE, {}), {}) >= 0.5)
+E.save_json(E.SMART_FILE, {"nba": {"sl_prog": 0.45, "sl_drop": 0.2, "sl_n": 10}}); E.SMART_CACHE["at"] = 0
 ok("too few results: the setting isn't used, the start stays", E.stoploss_params([T])["prog"] == 0.5)
 ok("the bounds keep it later than a quarter of the game", E.SL_BOUNDS["prog"][0] > 0.25)
 d0 = {}

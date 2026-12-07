@@ -245,3 +245,19 @@ l3, n3 = last_step(0, 1, True)
 ok("(control) the same mark on a tightening keeps its week-long watch", "watching" in n3 and not l3.get("judged"), (l3, n3))
 E.AP_REG.clear(); E.AP_REG.update(FULL)
 E._ap_fresh_n = _ofn
+
+# (#199) a measure that overlaps a cache clear (a settlement saved between its reading the bets and its storing the answer) stores nothing
+saved(AT); E._STAKE_CAP_CACHE.clear(); E._ap_real_rows = lambda st, now, days: OLD_STRONG(AT - 3600) + RECENT_GOOD(NOW - 1800)
+_real_cap = E._stake_kelly_cap
+def _cap_with_clear(st, got, now):
+    out = _real_cap(st, got, now)
+    E._stake_cap_clear()                      # the clear lands after the measure read the bets, before it stores
+    return out
+E._stake_kelly_cap = _cap_with_clear
+E.ap_stake_mult(E.fa_state())
+ok("(#199) a clear during a measure: nothing is stored", len(E._STAKE_CAP_CACHE) == 0, E._STAKE_CAP_CACHE)
+E._stake_kelly_cap = _real_cap
+E.ap_stake_mult(E.fa_state())
+ok("(#199) (control) with no clear in between the answer is stored", len(E._STAKE_CAP_CACHE) == 1, E._STAKE_CAP_CACHE)
+g0 = E._STAKE_CAP_GEN[0]; E._stake_cap_clear()
+ok("(#199) every clear bumps the generation and empties the memory", E._STAKE_CAP_GEN[0] == g0 + 1 and not E._STAKE_CAP_CACHE)

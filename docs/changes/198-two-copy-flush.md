@@ -30,7 +30,7 @@ progress floor may step down 45 -> 40 -> 35% (never under 35%), only for a model
 says cut (`early_cut_live`), and only down to a value the stepper itself wrote (`lv`). Everything else (COLLECTING, FAILS, UNREADABLE, stale, another
 league, no model, no book) stays at the 50% start.
 
-**Clamp (review fix).** A saved smart-table (legacy) `sl_prog` is now never below `SL_DEFAULT["prog"]` (50%) in `stoploss_params` (own-league key),
+**Clamp (review fix).** A saved smart-table (legacy) `sl_prog` is now never below `SL_DEFAULT["prog"]` (50%) in `stoploss_params` (every key in its loop: the bet's own key, the sport, then "all"),
 `_knob_own_live` (smart-table fallback) and `_knob_sl` (display). Before, a legacy 40% could go live as soon as E's lenient verdict said QUALIFIES.
 Only a stepper-written step may go under 50%.
 
