@@ -11,7 +11,7 @@
    transition off. Playwright's reduced_motion='reduce' works too. The pure parts are exported on Delight and exact-value
    tested by t_delight.py under node. */
 const Delight=(()=>{
-const GAP_MS=90000,PL_MIN=0.004,COUNT_MS=420,COUNT_KEYS=/^h:(kalshi|worth|st|most)$/,SEEN_MAX=12;
+const GAP_MS=90000,PL_MIN=0.004,COUNT_MS=420,SHOW_MS=5000,COUNT_KEYS=/^h:(kalshi|worth|st|most)$/,SEEN_MAX=12;
 // ---- pure parts
 /* is the day newly in the green? prev/cur are the Today profit in dollars from two consecutive Live fetches */
 function dayPlan(o){o=o||{};if(o.prev==null||o.cur==null)return null;const p=+o.prev,c=+o.cur;
@@ -72,7 +72,14 @@ function dayMoment(prev,d,won0){const t=d&&d.today,pt=prev&&prev.today,now=Date.
  const wonNow=Object.keys(S.momSeen||{}).filter(k=>k[0]==='w').length>won0;   // a big win moment already celebrated on this fetch: no second burst
  D.glowAt=now;D.glowTxt=plan.text;glowPaint();
  if(!wonNow&&typeof Motion4!=='undefined')Motion4.confetti(20,{});   // confetti only: a background refresh gives no haptic (celebrate() would)
- toast(plan.text,5000,'good');}
+ if(wonNow)celebHold(SHOW_MS);   // a win toast went up a moment ago on this same fetch (#192): it holds the slot too
+ const w=celebWait();celebHold(w+SHOW_MS);   // a score toast arriving later waits behind this one
+ if(w>0)setTimeout(()=>dayToast(plan.text,0),w);else dayToast(plan.text,0);}
+/* (#192) The SPA has one toast slot. The winning-day toast waits until the win, streak and Clean sheet toasts (they hold it with celebHold) have been read, and if one of
+   them takes the hold later than this one was queued, it waits again: never swallowed, never swallowing. The words are fixed text, no count-up. */
+function dayToast(text,tries){const extra=celebWait()-SHOW_MS;   // anything held beyond this toast's own showing window
+ if(extra>100&&tries<8){setTimeout(()=>dayToast(text,tries+1),extra);return;}
+ if(document.hidden)return;toast(text,SHOW_MS,'good');}
 function glowPaint(){if(!D.glowAt||Date.now()-D.glowAt>1800){return;}const h=document.querySelector('#main .kpis.hero');if(!h||h.classList.contains('dlglow'))return;
  h.style.setProperty('--dlel',(Date.now()-D.glowAt)+'ms');h.classList.add('dlglow');}
 function lessonCheck(v){const L=v&&v.lessons;if(!L||L.err||!Array.isArray(L.log))return;
@@ -88,5 +95,5 @@ function heroCount(pre){if(!pre||!pre.length)return;const hid=document.hidden,re
   if(!el.getAttribute('aria-label')&&el.parentElement&&!el.closest('[aria-label]'))el.setAttribute('aria-label',fin);   // the real figure, for a screen reader, from the first frame
   const t0=performance.now();const step=t=>{if(!el.isConnected)return;const k=Math.min(1,(t-t0)/COUNT_MS);el.textContent=k<1?pre2+fmtNum(countAt(v,k),f):(el.dataset.v!=null&&Number.isFinite(parseFloat(el.dataset.v))&&parseFloat(el.dataset.v)!==v?pre2+fmtNum(parseFloat(el.dataset.v),f):fin);if(k<1)requestAnimationFrame(step);};requestAnimationFrame(step);});}
 try{if(typeof document!=='undefined'&&typeof S!=='undefined'&&typeof renderLive==='function')install();}catch(e){}
-return {dayPlan,lessonPlan,countPlan,countAt,COUNT_MS,GAP_MS,SEEN_MAX};})();
+return {dayPlan,lessonPlan,countPlan,countAt,dayMoment,COUNT_MS,GAP_MS,SEEN_MAX};})();
 if(typeof module!=='undefined'&&module.exports)module.exports=Delight;
