@@ -25,8 +25,8 @@ src = rd("clean.js"); stk = rd("streak.js")
 sd = re.search(r"TOAST_DELAY=(\d+)", stk)
 ok("Clean sheet waits 5300 ms, and the streak toast waits twice that so they never land together",
    o.get("delay") == 5300 and sd is not None and int(sd.group(1)) == 2 * o["delay"], (o.get("delay"), sd and sd.group(1)))
-ok("the Clean sheet toast and pulse both sit inside the delayed callback; the day is remembered before it",
-   re.search(r"lset\('cw_clean'.*?setTimeout\(\(\)=>\{if\(document\.hidden\)return;.*?toast\(.*?\.animate\(.*?TOAST_DELAY", src, re.S) is not None)
+ok("the Clean sheet toast and pulse both sit inside the delayed callback; the day is remembered before it; the callback re-checks that Live is still showing",
+   re.search(r"lset\('cw_clean'.*?setTimeout\(\(\)=>\{if\(document\.hidden\|\|S\.view!=='live'\)return;.*?toast\(.*?\.animate\(.*?TOAST_DELAY", src, re.S) is not None)
 ok("fires once on a watched step to three wins and no loss; the day is remembered",
    o["step"] == {"seed": ["2026-12-06"], "fire": {"text": "Clean sheet: 3 wins, no losses today"}}, o.get("step"))
 ok("the toast counts wins, never money", o["step5"]["fire"]["text"] == "Clean sheet: 5 wins, no losses today" and "$" not in json.dumps(o))

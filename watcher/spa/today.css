@@ -29,7 +29,7 @@
 .tdh{min-width:0}.tdh .tdl,.tdh .tdg{flex:none}.tdh .tdp{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 /* the "days up" words are an inline span (the strip's own `.tdy span` rule would make them a block) */
 .tdk .tdkw{display:inline}
-/* very narrow phones (320-380 px): the chip never truncates, it shrinks to the flame and the count (the spoken label still says the whole thing) and the profit keeps its room */
+/* very narrow phones (320-380 px): the chip never truncates, it shrinks to the flame and the count (the spoken label still says the whole thing) and takes no more room than that; the profit number may still ellipsize on a very narrow line */
 @media (max-width:380px){.tdk{flex:none;overflow:visible;padding:2px var(--s1,4px)}.tdk .tdkw{display:none}}
 /* pressed state on the day controls (instant, transform only; the reduced-motion block below removes the shrink) */
 .tdc,.tdsw button{transition:transform var(--dur-1) var(--ease),background-color var(--dur-1) var(--ease)}

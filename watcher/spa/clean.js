@@ -40,7 +40,7 @@ function check(){if(S.view!=='live'||!S.liveNet||document.hidden)return;const d=
  memo=(memo||[]).concat(day);
  /* The day is remembered above (cw_clean and memo) at trigger time, so a redraw or reload inside the wait can never queue a second one.
     Toast and pulse wait together (same idea as streak.js) so the win toast for the win that earned this is read first and is not replaced. */
- setTimeout(()=>{if(document.hidden)return;
+ setTimeout(()=>{if(document.hidden||S.view!=='live')return;   // moved to another tab during the wait: skip it (the day stays remembered)
   try{if(typeof toast==='function')toast(p.fire.text,5000,'good');}catch(e){}
   try{const el=document.querySelector('.tdy');
    if(el&&el.animate&&typeof Motion!=='undefined'&&Motion.ok()&&!reduceNow()&&Motion.claim(el,'clean',900))
