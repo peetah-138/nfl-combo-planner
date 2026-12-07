@@ -21,13 +21,15 @@ function bigWin(c){const pays=+c.pays||0,cost=+c.cost||0,reduce=matchMedia('(pre
  hap('success');setTimeout(()=>hap('success'),650);if(!reduce&&typeof Motion4!=='undefined'){const bc=Motion4.burstCounts('big');celebrate(bc[0]);setTimeout(()=>celebrate(bc[1]),700);setTimeout(()=>Motion4.sparks(box.querySelector('.amt'),14),900);}
  }   // #140: stays until tapped (it used to close itself after 9 s, so the tap tick never landed)
 function isBig(c){const p=(+c.pays||0)-(+c.cost||0);return p>=50||(p>=15&&c.cost>0&&c.pays/c.cost>=5);}
-function winMoment(c){S.momSeen=S.momSeen||{};if(S.momSeen['w:'+c.t])return;S.momSeen['w:'+c.t]=1;
- if(isBig(c))bigWin(c);else{celebrate();toast(`${momName(c)} won · +${money((c.pays||0)-(c.cost||0))}`,5000,'good');}}
+/* before = the Live picture from just before this win; a first win of the calendar day says so in its toast (delight.js firstWinPlan; words only). */
+function winMoment(c,before){S.momSeen=S.momSeen||{};if(S.momSeen['w:'+c.t])return;S.momSeen['w:'+c.t]=1;
+ let first='';try{const day=typeof pacToday==='function'?pacToday():'';if(typeof Delight!=='undefined'&&Delight.firstWinPlan(before,day,S.fwDay)){S.fwDay=day;first=' · first win today';}}catch(e){}
+ if(isBig(c))bigWin(c);else{celebrate();toast(`${momName(c)} won · +${money((c.pays||0)-(c.cost||0))}${first}`,5000,'good');}}
 /* What changed between two loads of Live while the page was open: a combo that won, one that was cashed out, and
    any sale smart sell made by itself (singles included, from its log). */
 function liveMoments(prev,d){if(!d||d.error)return;S.momSeen=S.momSeen||{};const was={};((prev&&prev.combos)||[]).forEach(c=>was[c.t]=c.group);
  if(prev&&!prev.error)(d.combos||[]).forEach(c=>{if(was[c.t]!=='pending')return;
-  if(c.group==='won')winMoment(c);
+  if(c.group==='won')winMoment(c,prev);
   else if(c.group==='cashed'&&!S.momSeen['s:'+c.t]){S.momSeen['s:'+c.t]=1;const auto=(d.sales||[]).some(x=>x.ticker===c.t);soldShow({label:momName(c),back:c.back,cost:c.cost,auto});}});
  (d.sales||[]).forEach(x=>{if((x.at||0)<S.t0||S.momSeen['s:'+x.ticker])return;S.momSeen['s:'+x.ticker]=1;soldShow({label:x.combo,back:x.offer,cost:x.cost,auto:true});soldReload();});}
 /* Issue #242: a sale the Mac made shows its Sold moment at once; the list behind it is read again a few seconds
@@ -69,7 +71,7 @@ function connect(){if(!window.EventSource)return;try{const es=new EventSource('/
  es.onmessage=e=>{let ev;try{ev=JSON.parse(e.data)}catch(x){return}
   if(ev.kind==='tick'){moneyTick(ev.money);if(typeof verPoll==='function')verPoll();if(S.gameOpen&&$('#modal').classList.contains('on')){if(Date.now()-(S.gameAt||0)>GAME_TICK_GATE_MS)drawGame();return;}if(['live','games'].includes(S.view)&&Date.now()-(S.lastLoad||0)>TICK_GATE_MS&&!$('#modal').classList.contains('on')){S.lastLoad=Date.now();load(S.view);}return;}
   S.events=(S.events||[]).concat([ev]).slice(-30);
-  if(ev.kind==='settled'&&/ won$/.test(ev.text||'')){const c=((S.live&&S.live.combos)||[]).find(x=>x.t===ev.combo);if(c)winMoment(c);else celebrate();}
+  if(ev.kind==='settled'&&/ won$/.test(ev.text||'')){const c=((S.live&&S.live.combos)||[]).find(x=>x.t===ev.combo);if(c)winMoment(c,S.live);else celebrate();}
   if(['score','advice','alert','settled','idea'].includes(ev.kind)){const k=ev.kind+'|'+ev.text;S.seen=S.seen||{};if(Date.now()-(S.seen[k]||0)>90000){S.seen[k]=Date.now();const tt=()=>toast(ev.text,ev.kind==='score'?6000:ev.kind==='advice'?7000:4500,ev.kind==='score'?(ev.good?'good':'bad'):null,ev.kind==='advice'&&comboOk(ev.combo)?()=>openCombo(ev.combo):null),w=ev.kind==='score'&&typeof celebWait==='function'?celebWait():0;
    if(w>0)setTimeout(()=>{if(!document.hidden)tt();},w+250);else tt();}}
   if(S.gameOpen&&ev.ticker===S.gameOpen)drawGame();
