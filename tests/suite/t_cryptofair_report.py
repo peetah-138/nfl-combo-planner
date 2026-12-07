@@ -165,7 +165,7 @@ def verdict_checks():
     ok("last line is a RESULT: line with the verdict, contracts, days, p5/p95", last.startswith("RESULT: cryptofair verdict=PROVE contracts=480 days=80 ") and " p5_c=" in last and " p95_c=" in last, last)
     ok("calibration table has 10 deciles", sum(l.startswith("CAL decile=") for l in txt.splitlines()) == 10)
     ok("report names the gate, the basis caveat and shows no dollar sign", "60+ days" in txt and "CF Benchmarks" in txt and "$" not in txt)
-    ok("report never prints the word FAIL", "FAIL" not in txt.upper().replace("FAIRS", ""), [l for l in txt.splitlines() if "FAIL" in l.upper()][:1])
+    ok("report has no failure-word lines", "FAIL" not in txt.upper().replace("FAIRS", ""), [l for l in txt.splitlines() if "FAIL" in l.upper()][:1])
     # mutant: verdict that ignores the lower bound
     real = swap("verdict", lambda days, n, lo, hi, incomplete=False: "PROVE" if days >= 60 and n >= 300 else "INCONCLUSIVE")
     bad = C.analyse(make_rows(80, lambda d, k: (d * 6 + k) % 10 < 4, ask=0.40), boot=300)
