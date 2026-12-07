@@ -47,6 +47,9 @@ const e4=S.plan({by:{'2026-12-03':{pl:0,n:0},'2026-12-04':{pl:1,n:1},'2026-12-05
 o.edge=[e1,e2,e3,e4,S.plan({by:{},today:T,pl:2,n:1}),S.plan({by:{'2026-12-05':{pl:1,n:1}},today:T,pl:-1,n:1})];
 o.edgems=[S.milestonePlan(3,'2026-12-03',[],false,true),S.milestonePlan(3,'2026-12-03',null,false,true),S.milestonePlan(3,'2026-12-03',[],false).fire.step,
  S.milestonePlan(3,'2026-12-03',['edge:3'],false,true),S.milestonePlan(5,'2026-12-01',['edge:3'],false,true),S.milestonePlan(2,'2026-12-04',[],false,true),S.milestonePlan(7,'x',[],true,true)];
+// an 'at least N' streak later gets a known start day: the step already celebrated under 'edge:N' must not toast again, nor the reverse
+o.twin=[S.milestonePlan(3,'2026-12-03',['edge:3'],false,false),S.milestonePlan(5,'2026-12-01',['edge:3'],false,false),S.milestonePlan(3,'2026-12-03',['2026-12-03:3'],false,true),
+ S.milestonePlan(3,'2026-12-03',['2026-12-01:3'],false,true),S.milestonePlan(3,'2026-12-03',['edge:5'],false,false)];
 o.edgechip=[S.chipText(4,true),S.chipText(4,false),S.chipText(1,true)];
 globalThis.resDays=r=>r.by;globalThis.pacToday=()=>T;
 S.res={by:{'2026-12-03':{pl:1,n:1},'2026-12-04':{pl:1,n:1},'2026-12-05':{pl:1,n:1}},day_today:T};
@@ -95,6 +98,10 @@ ok("milestone: an all-winning (edge) streak still toasts its step once under a s
    em[0]["fire"] == {"step": 3, "text": "3 winning days in a row"} and em[0]["seed"] == ["edge:3"] and em[1]["fire"] is None and em[1]["seed"] == ["edge:3"] and em[2] == 3
    and em[3]["fire"] is None and em[4]["fire"]["step"] == 5 and em[4]["seed"] == ["edge:3", "edge:5"] and em[5]["fire"] is None and em[5]["seed"] == []
    and em[6]["fire"] is None and em[6]["seed"] == [], em)
+tw = o.get("twin", [])
+ok("milestone: a step already celebrated under 'edge:N' does not toast again once the streak has a known start (and the reverse); a new step still does; the step is remembered under both keys",
+   tw[0]["fire"] is None and tw[0]["seed"] == ["edge:3", "2026-12-03:3"] and tw[1]["fire"]["step"] == 5 and tw[1]["seed"] == ["edge:3", "2026-12-01:3", "2026-12-01:5"]
+   and tw[2]["fire"] is None and tw[2]["seed"] == ["2026-12-03:3", "edge:3"] and tw[3]["fire"]["step"] == 3 and tw[4]["fire"]["step"] == 3, tw)
 ok("chip: an edge or capped streak reads 'N+ days up'; an exact one and a one-day edge are unchanged",
    o["edgechip"][0].endswith("4+ days up") and o["edgechip"][1].endswith("4 days up") and o["edgechip"][2] == "", o.get("edgechip"))
 css_t = open(os.path.join(SPA, "today.css")).read()
@@ -118,6 +125,8 @@ ok("css: chip never wraps and takes no taps; pressed day controls have a reduced
    re.search(r"\.tdk\{[^}]*white-space:nowrap", css) is not None and "pointer-events" not in css.split(".tdk{")[1].split("}")[0]
    and re.search(r"prefers-reduced-motion:reduce\)\{[^@]*\.tdc:active,\.tdsw button:active\{transform:none\}", css) is not None)
 ok("js: no money is stored or shown (no toFixed, no dollar text)", "toFixed" not in js and "'$'" not in js and "'+$'" not in js and "pl:" not in lget_keys(js))
+ok("js: the delayed toast re-checks that Live is still showing; the css comment says the chip takes no more room, not that the profit keeps its room",
+   js.count("S.view!=='live'") >= 2 and "profit keeps its room" not in css and "profit number may still ellipsize" in css)
 ok("js: motion is gated on Motion.ok() and goes through claim", "Motion.ok()" in js and "Motion.claim(" in js)
 r2 = subprocess.run(["node", "-e", "const S=require(process.argv[1]);console.log(Object.keys(S).sort().join())", os.path.join(SPA, "streak.js")], capture_output=True, text=True)
 ok("streak.js exports everything today.js and the page call (chip, plan, chipText, milestonePlan)", all(k in r2.stdout for k in ("chip", "plan", "chipText", "milestonePlan")), r2.stdout)
