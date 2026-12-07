@@ -62,6 +62,7 @@ function check(){if(S.view!=='live'||!S.liveNet||document.hidden)return;const d=
  let seen=null;try{seen=JSON.parse(lget('cw_streak')||'null');}catch(e){}
  const p=milestonePlan(s.n,s.start,seen,s.capped,s.edge);lset('cw_streak',JSON.stringify(p.seed));
  if(!p.fire)return;
+ try{if(typeof celebHold==='function')celebHold(TOAST_DELAY+5000);}catch(e){}   // a score toast waits until this one has been read
  setTimeout(()=>{if(document.hidden||S.view!=='live')return;   // moved to another tab during the wait: no toast (the step stays remembered)
   toast(p.fire.text,5000,'good');   // after the win, day-in-the-green and Clean sheet toasts have had their moments
   try{if(typeof Motion!=='undefined'&&Motion.ok()&&!reduceNow()&&typeof Motion4!=='undefined')Motion4.confetti(14,{});}catch(e){}},TOAST_DELAY);}

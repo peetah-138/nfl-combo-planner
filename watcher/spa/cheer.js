@@ -70,7 +70,7 @@ function save(m){lset('cw_cheer',JSON.stringify(m));}
 function play(el,cls,ms,sp){if(!el||typeof Motion==='undefined'||reduceNow()||offNow()||document.hidden||!Motion.claim(el,'cheer',ms+200))return false;
  el.classList.add(cls);setTimeout(()=>{try{el.classList.remove(cls);}catch(e){}},ms);
  if(sp&&typeof Motion4!=='undefined')Motion4.sparks(el,sp);return true;}
-function say(text){try{if(typeof toast==='function')toast(text,5000,'good');}catch(e){}}
+function say(text){try{if(typeof celebHold==='function')celebHold(5000);if(typeof toast==='function')toast(text,5000,'good');}catch(e){}}
 function paint(){const d=S.live;if(!d||d.error||S.view!=='live'||!S.liveNet)return;
  const g=gate({hidden:document.hidden,stale:stale(),fresh:true,reduce:reduceNow(),off:offNow()});if(!g.words)return;
  const now=Date.now(),m=mem(),catchUp=isCatchUp(D.lastAt,now),day=dayId(now),wk=weekId(now);D.lastAt=now;

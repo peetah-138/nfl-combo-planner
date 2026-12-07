@@ -106,12 +106,16 @@ def push(conf, msg, title="Combo planner", priority="default", topic=None, pause
 
 
 NO_NOTIFIER = {"on": False}     # set when a background loop runs with no notifier: its alerts are not sent (shown in Settings)
+NO_NOTIFIER_LOGGED = set()      # loops that have already logged the line above (once per process each)
 
 
 def note_no_notifier(where):
     """A background loop was started with no notifier, so its alerts would be dropped. Log one plain line and remember it for
     Settings. Visibility only: nothing is sent, nothing is bought or sold differently."""
     NO_NOTIFIER["on"] = True
+    if where in NO_NOTIFIER_LOGGED:     # (#183) these loops run every few minutes: say it once per process, not every round
+        return
+    NO_NOTIFIER_LOGGED.add(where)
     log(f"{where}: no notifier is set up, so alerts from this run are not sent to your phone")
 
 
