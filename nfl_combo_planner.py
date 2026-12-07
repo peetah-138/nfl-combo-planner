@@ -2767,11 +2767,31 @@ class _AcctCache(dict):
             acct_partial_clear()
         dict.update(self, d)
 
-    def clear(self):
-        ACCT_WRITES["n"] += 1             # (#178) emptying the cache is a write too: no partial record may outlive it
+    def _written(self):
+        ACCT_WRITES["n"] += 1
         acct_partial_clear()
-        dict.clear(self)
-        dict.update(self, at=0, value=None)   # an empty cache = never read (the same state it starts in), never a missing key
+
+    def clear(self):
+        self._written()                   # (#178) emptying the cache is a write too: no partial record may outlive it
+        dict.update(self, at=0, value=None)   # (#183) set the two keys first, so a reader never sees the cache empty or a key missing
+        for k in [k for k in self if k not in ("at", "value")]:
+            dict.__delitem__(self, k)
+
+    def pop(self, *a):
+        self._written()
+        return dict.pop(self, *a)
+
+    def popitem(self):
+        self._written()
+        return dict.popitem(self)
+
+    def setdefault(self, *a):
+        self._written()
+        return dict.setdefault(self, *a)
+
+    def __delitem__(self, k):
+        self._written()
+        dict.__delitem__(self, k)
 
 
 ACCT_CACHE = _AcctCache(at=0, value=None)
