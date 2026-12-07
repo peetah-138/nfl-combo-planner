@@ -24051,6 +24051,8 @@ def panel_tx(day, mode, fn):
                 db.execute("insert or replace into panel values(?,?,?,?,?)",
                            (day, mode, body.get("at", time.time()), status, json.dumps(body)))
             db.execute("commit")
+            if got:
+                _STAKE_CAP_CACHE.clear()      # (#197) a bet's result is written here: the remembered bet-size answer must not outlive it
             return got
         except BaseException:
             db.execute("rollback")
@@ -28279,9 +28281,10 @@ STAKE_CAP_TTL = 60.0
 
 def _stake_kelly_cap_cached(st, got, now_arg):
     """(#197) _stake_kelly_cap, remembered for STAKE_CAP_TTL seconds when asked at the live clock (now_arg None), so the panel table is not
-    scanned several times a minute under the locks. The key holds everything the answer depends on except the settled bets themselves
-    (the saved numbers, the multiple, the saved bankroll, how many bet sizes are recorded), so a change of any of those is never served stale.
-    Only a live call is remembered; one given a time always measures. Never raises, and never returns more than _stake_kelly_cap would."""
+    scanned several times a minute under the locks. The key holds the saved numbers, the multiple, the saved bankroll and how many bet
+    sizes are recorded, and the whole memory is emptied on every panel write (panel_tx: every bet's buy, change and settlement goes through
+    it), so a settled bet is never answered with the old, higher multiple. What is left is only the minute passing on its own (the
+    "recent" window moves with the clock). Only a live call is remembered; one given a time always measures. Never raises."""
     if now_arg is not None:
         return _stake_kelly_cap(st, got, now_arg)
     t = time.time()

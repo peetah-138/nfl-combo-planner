@@ -3,6 +3,7 @@
 #   1. a loss-guard trial whose start time is more than a day in the future is a corrupt value: 'bad' (unreadable), not an endless 'open'
 #   2. the Kelly re-measure behind ap_stake_mult is kept for about a minute (no extra scans of the panel table) with identical answers
 #   3. the Kelly re-measure counts the recent bets as well as the whole window, and the LOWER of the two wins (never higher than before)
+#   (a bet settling under the remembered answer is seen at once: every panel write empties the memory)
 #   4. a fading-edge ("decay") mark on a LOOSENING step no longer gives it the week-long watch (only a tightening keeps that)
 # The brake-after-put-back check for excl and pbudget is already covered end to end in t_auto_mix_followups.py (section 27).
 # Kalshi is fake; numbers are fake.
@@ -199,6 +200,27 @@ E.STAKE_CAP_TTL = _t
 n0 = len(calls)
 E.ap_stake_mult(E.fa_state(), 0, NOW); E.ap_stake_mult(E.fa_state(), 0, NOW)
 ok("a call given a time always measures (only the live clock is remembered)", len(calls) == n0 + 2, (len(calls), n0))
+# a bet settling under a remembered answer: the very next ask sees it (every panel write empties the memory)
+ROWS = []
+saved(AT); E._ap_real_rows = lambda st, now, days: list(ROWS); E._STAKE_CAP_CACHE.clear()
+ROWS[:] = OLD_STRONG(AT - 3600) + RECENT_GOOD(NOW - 1800)
+ok("(control) a good record: the saved multiple is answered and remembered", abs(E.ap_stake_mult(E.fa_state()) - 1.05) < 1e-9)
+ROWS[:] = OLD_STRONG(AT - 3600) + RECENT_BAD(NOW - 1800)       # a run of losses settles
+ok("(control) with no panel write the remembered answer is still served (that is what the memory is for)", abs(E.ap_stake_mult(E.fa_state()) - 1.05) < 1e-9)
+E.panel_tx(E._panel_day(), "real", lambda cur, st: ({"at": time.time(), "items": []}, "draft"))      # the settlement is written
+ok("a bet settling is seen by the very next ask: the lower multiple at once, not a minute later", E.ap_stake_mult(E.fa_state()) == 1.0, E.ap_stake_mult(E.fa_state()))
+E.panel_tx(E._panel_day(), "real", lambda cur, st: None)       # a no-change call writes nothing
+ok("(control) a panel call that writes nothing does not matter", E.ap_stake_mult(E.fa_state()) == 1.0)
+
+# both measures positive: recent below the saved multiple, whole window above it: the LOWER one (the recent) is the answer
+REC_MID = lambda t0, n=-(-NREC // 20) * 20: [{"k": t0 - i * H, "d": 4.5 if i % 20 < 13 else -5.0, "s": 5.0, "m": 1.0, "day": "r%d" % (i // 4)} for i in range(n)]   # 65% win
+saved(AT, bank=100.0, mult=1.4); E._ap_real_rows = lambda st, now, days: OLD_STRONG(AT - 3600) + REC_MID(NOW - 1800)
+_kr = E._stake_kelly_numbers(REC_MID(NOW - 1800)); _kw = E._stake_kelly_numbers(OLD_STRONG(AT - 3600) + REC_MID(NOW - 1800))
+_top_r, _top_w = 0.25 * _kr[0] * 100.0 / _kr[1], 0.25 * _kw[0] * 100.0 / _kw[1]
+ok("(setup) both measures are positive, the whole window above the saved multiple and the recent one below it", _top_w > 1.4 > _top_r > 1.0, (_top_w, _top_r))
+got = mult()
+ok("the answer is the recent (lower) measure, not the whole-window one and not the saved multiple", abs(got - _top_r) < 1e-9 and got < 1.4, (got, _top_r))
+
 E._STAKE_CAP_CACHE.clear(); E._ap_real_rows = lambda st, now, days: (_ for _ in ()).throw(RuntimeError("unreadable"))
 ok("unreadable bets through the memory too: Pete's size", E.ap_stake_mult(E.fa_state()) == 1.0)
 E._ap_real_rows = _orr

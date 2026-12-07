@@ -14,10 +14,14 @@ fails closed.
 - **The Kelly re-measure is done about once a minute, not on every ask.** `ap_stake_mult` is asked several times a minute and, above Pete's
   size, the re-measure scans the panel table under the odds lock and `_FA_LOCK`. `_stake_kelly_cap_cached` keeps the answer for
   `STAKE_CAP_TTL` (60 seconds) on the live clock only, keyed on the saved Kelly numbers, the multiple, Pete's saved bankroll and how many
-  bet sizes are recorded, so a change of any of those is never served stale. A call given a time always measures. Same answers as before.
+  bet sizes are recorded, so a change of any of those is never served stale. The memory is also emptied on every panel write (`panel_tx`,
+  the one place a bet is bought, changed or settled), so a bet settling is seen by the very next ask, not a minute later. A call given a time
+  always measures. The only difference from measuring every time is the minute passing by itself.
 - **The re-measure looks at the recent bets too.** It is now taken on the whole window and again on only the bets after the saved
   numbers' time (the last 14 days when that time can't be read), and the LOWER of the two counts. A strong old record can't hide a bad
   recent one. Still between Pete's size and the multiple the gate wrote; it can only come down, never go up.
+  The recent measure needs at least 10 recent bets with a win and a loss among them; with fewer (for example a quiet off-season fortnight
+  with an unreadable saved time), or an all-win run, it can't be made and the answer is Pete's start size, the cautious side.
 - **A fading-edge mark can't turn a loosening into a week-long watch.** In `_fal_plan` the old week-long watch for a "decay" step now
   applies only when the step is a tightening, and a decay mark is only ever written on a tightening.
 
