@@ -55,6 +55,7 @@
     "today.js",
     "streak.js",
     "clean.js",
+    "record.js",
     "scoreboard.js",
     "knobs.js",
     "access.js",
