@@ -26719,7 +26719,7 @@ AP_DAY_SECS = 86400
 #   - the shared gate cannot pass on fewer than KNOB_EVIDENCE["new"] (20) bets after the last step (10 changed bets to pick a step on the older
 #     70% and 3 on the newest 30% need about that many), so 20 is the floor every setting gets;
 #   - a setting that can make full auto SPEND more (per-game limit, open bets, a budget share, bet size, cap use) gets its own minimum
-#     sample (EXPO["dollar_n"], FAL_OPEN["min_n"], FAL_SHARE["min_n"], FAL_RISK["min_n"]) if that is bigger than 20, because a wrong step
+#     sample (the exposure dollar sample, FAL_OPEN["min_n"], FAL_SHARE["min_n"], FAL_RISK["min_n"]) if that is bigger than 20, because a wrong step
 #     there costs real money; the skip-only settings and Let it ride sit at the floor (a wrong step there only skips or sells sooner).
 # ap_pace_n() reads those constants; docs/changes/189-evidence-pacing.md carries the plain-English table and the reasoning.
 AP_PACE_SPEND = ("game", "open", "share", "stake", "capuse")
@@ -28395,6 +28395,8 @@ def _fal_plan(st, now):
                 if any((r.get("k") or 0) > float(lr["at"]) and not (isinstance(r.get("d"), (int, float)) and not isinstance(r.get("d"), bool) and math.isfinite(r["d"])) for r in lrows):
                     more = 0                                 # an unreadable result after the step is judged now (it reverts: fail closed), never waited on   # (#189) a step is judged once enough NEW settled bets came in (the same minimum the judge always needed), not on a date
                 early = more > 0 and age < FAL["judge_max"]   # (a step nobody could check in two weeks is still judged then: never silently kept)
+                if lr.get("decay"):
+                    early = age < FAL["week"]                # a fading-edge step keeps its old week-long watch, then the normal judge (it is a tightening: not paced)
                 brake_since = False
                 if early and loose_step and rec in FAL_RISKY:
                     qlast = _ap_quiet(st, now)[1]
