@@ -33781,6 +33781,8 @@ def _knob_sl(key, d):
             out = {"prog": float(e["sl_prog"]), "drop": float(e.get("sl_drop", SL_DEFAULT["drop"]))}
             if g != key:
                 out.update(prog=max(out["prog"], SL_DEFAULT["prog"]), drop=max(out["drop"], SL_DEFAULT["drop"]))
+            else:
+                out["prog"] = max(out["prog"], more_prog_floor(time.time(), key))   # (#193) as stoploss_params does
             return out, g
     return dict(SL_DEFAULT), None
 

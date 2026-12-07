@@ -223,7 +223,7 @@ ok("epl: borrows soccer's floor, never its loss cut; the loss guards borrowed on
    and by["smart_floor"]["values"]["epl"]["from"] == "borrowed from Soccer"
    and by["sl_prog"]["values"]["epl"]["v"] == 0.5 and by["sl_drop"]["values"]["epl"]["v"] == 0.3)
 ok("nba: its own record, in plain words", by["smart_floor"]["values"]["nba"]["from"] == "own (45 results)"
-   and by["smart_floor"]["values"]["nba"]["say"] == "1.7× what you paid" and by["sl_prog"]["values"]["nba"]["v"] == 0.4)
+   and by["smart_floor"]["values"]["nba"]["say"] == "1.7× what you paid" and by["sl_prog"]["values"]["nba"]["v"] == 0.5)   # (#193) the saved 40% needs the league's early-cut record; none in memory here
 ok("nhl: too few results of its own, borrows everyone's (dial never under its start)",
    by["smart_floor"]["values"]["nhl"]["v"] == 1.4 and by["sb_dial"]["values"]["nhl"]["v"] == 2
    and by["sb_dial"]["values"]["nhl"]["from"] == "borrowed from Everything")
