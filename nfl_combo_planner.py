@@ -27748,15 +27748,14 @@ def _tight_floor_wait(L, rec, now):
 
 
 def _excl_out_ok(key, rs, passes, a, b, last_at):
-    """(#190, #196) The higher bar for leaving a league out, on top of the shared gate: at least FAL_EXCL['out_min_n'] bets, and the bootstrap low end
+    """(#190) The higher bar for leaving a league out, on top of the shared gate: at least FAL_EXCL['out_min_n'] bets, and the bootstrap low end
     still above zero at 1/`tests` of the usual error rate (a Bonferroni correction: about `tests` league / bet-type keys are retested on every
-    look, so one of them looking weak by luck is expected). Both use the SAME bets: the ones after the key's last step that the move changes
-    (exactly the bets the bootstrap resamples), so a count padded with older results can't stand in for fresh ones. Unreadable = no."""
+    look, so one of them looking weak by luck is expected). Leaving a league out is a TIGHTENING, which is never paced (#196 keeps the
+    count as it was: every row; the bootstrap itself only resamples the bets after the key's last step). Unreadable = no."""
     try:
-        ds = _fal_ds(rs, passes, a, b)
-        n = sum(1 for k, d, _ in ds if abs(d) > KNOB_EPS and math.isfinite(d) and (not last_at or (k or 0) > last_at))
-        if n < FAL_EXCL["out_min_n"]:
+        if len(rs) < FAL_EXCL["out_min_n"]:
             return False
+        ds = _fal_ds(rs, passes, a, b)
         return _guard_bootstrap(ds, last_at, f"fal:{key}:{a}>{b}:out", pct=GUARD_BOOT["pct"] / FAL_EXCL["tests"]) > 0
     except Exception:
         return False
@@ -28074,35 +28073,56 @@ def _ap_fal_loose_open(L, rec):
         return True
 
 
-def _lgu_trial_open():
-    """(#196) True when a loss-guard loosening (combo_knobs.json, group 'lgu') is still being watched, or the saved numbers can't be read
-    (fails closed). A missing file means nothing was ever loosened. Read only, takes no lock; never raises."""
+LGU_BLOCK_MAX = FAL["judge_max"]   # (#196) the longest a loss-guard trial can hold the AUTOPILOT's loosening (the autopilot's own judging age)
+
+
+def _lgu_trial_state(now=None):
+    """(#196) Why a loss-guard loosening (combo_knobs.json, group 'lgu') holds autopilot's loosenings: None = nothing does, 'open' = a trial is
+    still being watched, 'bad' = the saved file can't be read (fails closed). A trial only holds it for LGU_BLOCK_MAX (14 days) after it
+    started: one the weekly run can't judge (the guard was frozen, the league is out of season or its results can't be read) must not hold
+    autopilot's loosening forever; the loss guards keep judging it themselves, and it still holds the loss guards' own loosening of that
+    league. A trial with no readable start time counts as open (fail closed). Read only, takes no lock; never raises."""
     try:
+        now = time.time() if now is None else now
         if not os.path.exists(KNOBS_FILE):
-            return False
+            return None
         with open(KNOBS_FILE) as f:
             raw = json.load(f)
         if not isinstance(raw, dict):
-            return True
+            return "bad"
         groups = raw.get("groups")
         if groups is None:
-            return False
+            return None
         if not isinstance(groups, dict):
-            return True
+            return "bad"
+        out = None
         for e in groups.values():
-            if not isinstance(e, dict) or e.get("lgu") is None:
-                if isinstance(e, dict) or e is None:
-                    continue
-                return True
-            tr = e["lgu"]
+            if e is None:
+                continue
+            if not isinstance(e, dict):
+                return "bad"
+            tr = e.get("lgu")
+            if tr is None:
+                continue
             if not isinstance(tr, dict):
-                return True
+                return "bad"
             if tr.get("done"):
                 continue
-            return True
-        return False
+            at = tr.get("at")
+            if isinstance(at, bool) or not isinstance(at, (int, float)) or not math.isfinite(at):
+                out = out or "open"
+                continue
+            if now - at > LGU_BLOCK_MAX:
+                continue                                         # too old to hold autopilot any longer (a future start is no age: it holds)
+            out = out or "open"
+        return out
     except Exception:
-        return True
+        return "bad"
+
+
+def _lgu_trial_open():
+    """(#196) True when a loss-guard loosening is still holding autopilot's loosening, or the saved file can't be read (see _lgu_trial_state)."""
+    return _lgu_trial_state() is not None
 
 
 def _fal_loosening_open():
@@ -28119,9 +28139,26 @@ def _fal_loosening_open():
         L = raw.get("lessons")
         if L is None:
             return False
-        return True if not isinstance(L, dict) else _ap_fal_loose_open(L, None)
+        if not isinstance(L, dict):
+            return True
+        busy = _ap_fal_loose_open(L, None)
+        if busy and isinstance(L.get("last"), dict) and not fal_on(raw):
+            return False                                         # a readable file with full auto off: nothing of it is being judged
+        return busy
     except Exception:
         return True
+
+
+def _ap_loose_wait_words(L, rec):
+    """(#196) The card's plain words for a loosening that waits behind another one. Says WHICH kind of trial it is waiting for."""
+    if _ap_fal_loose_open(L, rec):
+        return "waits: only one loosening at a time, and another one is still being checked"
+    why = _lgu_trial_state()
+    if why == "bad":
+        return "waits: the loss guards' saved numbers can't be read, so nothing loosens until they can"
+    if why:
+        return "waits: a loss-guard loosening is still being checked on its settled bets (up to two weeks), and two kinds of loosening never run together"
+    return "waits: only one loosening at a time, and another one is still being checked"
 
 
 def _ap_loose_busy(L, rec):
@@ -28909,7 +28946,7 @@ def _fal_plan(st, now):
         if busy:                                             # (#633) the soft brake's tightening never waits behind a partner's step
             s["note"] = "waits: " + ", ".join(FAL_NAMES[o].lower() for o in busy) + " just moved; these never move together (each needs its own new settled bets first)"
         elif a["dir"] != "tighter" and (_ap_loose_busy(L, rec) or any(x["do"] == "step" and x["dir"] != "tighter" for x in actions)):
-            s["note"] = "waits: only one loosening at a time, and another one is still being checked"
+            s["note"] = _ap_loose_wait_words(L, rec)
         elif a["dir"] != "tighter" and ((_ap_loose_n(L, now) is None) or _ap_loose_n(L, now) + sum(1 for x in actions if x["do"] == "revert" and x.get("loose")) >= AP_LOOSE_DAY_MAX):
             s["note"] = (f"waits: {AP_LOOSE_DAY_MAX} loosenings already happened in the last 24 hours" if _ap_loose_n(L, now) is not None
                          else "waits: its record of recent loosenings can't be read, so nothing loosens")
@@ -35703,7 +35740,7 @@ def _knob_brake_sig(d, g):
     return "|" + json.dumps(b.get(g), sort_keys=True, default=str)
 
 
-def _knob_put_blocked(g, e, ctl, cautious, now):
+def _knob_put_blocked(g, e, ctl, cautious, now, fal=True):
     """True when Pete's controls changed while the stepper judged: this group took a live 'stepped' knob that is now
     stopped (switch off or frozen), held after an Undo, or loosens while the brake is cautious. Same spirit as the Undo and
     brake signatures, but freeze / switch / cautious live in the full-auto file, which those signatures never see."""
@@ -35715,8 +35752,18 @@ def _knob_put_blocked(g, e, ctl, cautious, now):
             if n_ in KNOB_LOSS_GUARDS and knob_loosens(n_, r.get("from"), r.get("to")) and (
                     lg_marker()[0] in ("off", "bad") or not lg_bounds_ok(n_, r.get("from"), r.get("to"))):
                 return True                           # (#193) Pete's force-off (or a damaged file) set mid-run: a loosening never lands
-            if n_ in KNOB_LOSS_GUARDS and knob_loosens(n_, r.get("from"), r.get("to")) and _fal_loosening_open():
+            if fal and _knob_put_fal_held(e):
                 return True                           # (#196) an autopilot loosening started (or its file broke) since the look: this one waits
+    return False
+
+
+def _knob_put_fal_held(e):
+    """(#196) True when this group is saving a new loss-guard LOOSENING while an autopilot loosening is still unjudged (or its file can't be read).
+    Only a loosening is held; a tightening, a revert or a verdict never is."""
+    for r in (e.get("last") or []):
+        if isinstance(r, dict) and r.get("status") == "stepped" and r.get("knob") in KNOB_LOSS_GUARDS \
+                and knob_loosens(r.get("knob"), r.get("from"), r.get("to")):
+            return _fal_loosening_open()
     return False
 
 
@@ -36041,6 +36088,7 @@ def knob_tune(now=None, force=False, budget=KNOB_BUDGET):
                                 r.get("hold_n"), r["say"][:600], r.get("n"), r.get("staked"), json.dumps(r["from"]), ver))
 
         cap_skipped = []
+        fal_held = []                                 # (#196) groups left as they were because an autopilot loosening is still being checked
 
         def put(d):
             try:                                      # Pete's controls again, fresh: a freeze, Autopilot off or the cautious brake
@@ -36052,6 +36100,11 @@ def knob_tune(now=None, force=False, budget=KNOB_BUDGET):
                     skipped.append(g_)
                 elif ctl_bad or _knob_put_blocked_safe(g_, e_, ctl_now, caut_now, now):   # a control stopped its live step
                     skipped.append(g_)
+                    try:
+                        if not ctl_bad and not _knob_put_blocked(g_, e_, ctl_now, caut_now, now, fal=False) and _knob_put_fal_held(e_):
+                            fal_held.append(g_)       # held only by the autopilot lock: say so, not "you changed a setting"
+                    except Exception:
+                        pass
                 else:
                     d["groups"][g_] = e_
             ok_ = done and not skipped
@@ -36061,7 +36114,8 @@ def knob_tune(now=None, force=False, budget=KNOB_BUDGET):
                 d["_done_at"] = now                   # the last time a weekly run really finished (the health card says so)
             d["run"] = {"at": now, "secs": round(time.monotonic() - t0, 1), "done": ok_, "groups": len(groups) - len(skipped),
                         "mode": "live" if live else KNOB_MODE, "cycle": cycle, "lvl": lvl,
-                        "why": None if ok_ else "you changed a setting while it ran; that league is judged again tomorrow"
+                        "why": None if ok_ else ("an autopilot loosening is still being checked; that league is judged again tomorrow"
+                                                 if skipped and all(g_ in fal_held for g_ in skipped) else "you changed a setting while it ran; that league is judged again tomorrow")
                         if done else "ran out of time; the rest waits a day"}
             for name in ("auto_cap", "hedge_cap"):     # #260: Pete's own value, kept apart from any system raise
                 s = d["settings"].get(name) if isinstance(d["settings"].get(name), dict) else {}
@@ -36087,8 +36141,13 @@ def knob_tune(now=None, force=False, budget=KNOB_BUDGET):
             gone = tuple(f"{pre}{league_label(g_)}:" for g_ in skipped for pre in ("changed ", "(not active yet) "))
             said = [x for x in said if not x.startswith(gone)]
             logrows = [r for r in logrows if r[1] not in skipped]
-            said.append("you changed a setting while the weekly run was going, so it left " +
-                        ", ".join(league_label(g_) for g_ in skipped) + " as you set it and judges again tomorrow")
+            lone = [g_ for g_ in skipped if g_ in fal_held]
+            rest = [g_ for g_ in skipped if g_ not in fal_held]
+            if lone:
+                said.append("an autopilot loosening is still being checked, so the loss guards left " + ", ".join(league_label(g_) for g_ in lone) + " as it was and judge again tomorrow")
+            if rest:
+                said.append("you changed a setting while the weekly run was going, so it left " +
+                            ", ".join(league_label(g_) for g_ in rest) + " as you set it and judges again tomorrow")
             done = False
             skip_only = True
         else:

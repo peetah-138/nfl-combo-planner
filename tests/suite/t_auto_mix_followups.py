@@ -54,8 +54,8 @@ def reset(quiet=True, budget=None):
 
 
 def seed(days=20, first=1, pls=None, clv=0.02, leagues=("nba",), stake=7.0, nhl_single=True):
-    """Practice panel history, one day per age in [first, first+days). Per day: an NHL single ($2) and, per league in `leagues`, four
-    combos of `stake`. `pls` is a list of four results, a function of the day's age giving them, or a dict league -> four results. The day totals the live cap ($30)
+    """Practice panel history, one day per age in [first, first+days). Per day: an NHL single and, per league in `leagues`, four
+    combos of `stake`. `pls` is a list of four results, a function of the day's age giving them, or a dict league -> four results. The day totals the live cap
     with one league and the default stake."""
     for d in range(first, first + days):
         t0 = NOW - d * DAY
@@ -146,14 +146,13 @@ def write(rec, key, a, b, dirn):
     E._fa_update(lambda s: E._fal_apply(s, {"actions": [dict(ST, rec=rec, key=key, **{"from": a, "to": b, "dir": dirn})], "status": {}}, NOW))
 
 
-# 23. item 3: the count of bets needed to leave a league out uses the SAME bets the bootstrap resamples (after the key's last step)
+# 23. leaving a league out is a TIGHTENING and is never paced: the bar is the 60 bets (all of them) and the bootstrap, as before #196
 _ex = E._excl_passes
 LOSE = lambda n, t0: [{"k": t0 - i * 3600, "d": -1.0, "s": 3.0, "day": "d%d" % (i // 4), "base": 30.0} for i in range(n)]
-ok("(control) 60 clearly losing bets with no earlier step leave it out", E._excl_out_ok("excl:nba", LOSE(60, NOW), _ex, 0, 1, 0))
+ok("(control) 60 clearly losing bets leave it out", E._excl_out_ok("excl:nba", LOSE(60, NOW), _ex, 0, 1, 0))
 ok("59 bets do not", not E._excl_out_ok("excl:nba", LOSE(59, NOW), _ex, 0, 1, 0))
 old = LOSE(40, NOW - 30 * DAY)
-ok("40 older bets before the last step plus 59 after it: only the 59 count, so it is still not enough", not E._excl_out_ok("excl:nba", old + LOSE(59, NOW), _ex, 0, 1, NOW - 20 * DAY))
-ok("...and 60 after it is enough", E._excl_out_ok("excl:nba", old + LOSE(60, NOW), _ex, 0, 1, NOW - 20 * DAY))
+ok("older bets still count toward the 60 after the key's last step (a tightening is never paced by a fresh-bet count)", E._excl_out_ok("excl:nba", old + LOSE(30, NOW), _ex, 0, 1, NOW - 20 * DAY))
 ok("an unreadable row or move fails closed (skip-only)", not E._excl_out_ok("excl:nba", [{"k": NOW}] * 70, _ex, 0, 1, 0) and not E._excl_out_ok("excl:nba", None, _ex, 0, 1, 0))
 
 # 24. item 5: the Bonferroni divisor, tested near its edge (not only at the 60-bet bar)
@@ -187,7 +186,7 @@ setbank(300.0)
 # 26. item 1: a saved Kelly number goes stale; the bet-size multiple only ever comes DOWN, never up
 E.AP_REG.clear(); E.AP_REG["stake"] = FULL["stake"]
 _og, _oc, _orr = E.ap_gate, E._chal_check, E._ap_real_rows
-kr2 = [{"k": NOW - (i + 1) * 3 * 3600, "d": 4.5 if i % 20 < 11 else -5.0, "s": 5.0, "m": 1.0, "day": "d%d" % (i // 4)} for i in range(200)]   # 55% win 0.9, loss 1.0: Kelly 0.05, base $5
+kr2 = [{"k": NOW - (i + 1) * 3 * 3600, "d": 4.5 if i % 20 < 11 else -5.0, "s": 5.0, "m": 1.0, "day": "d%d" % (i // 4)} for i in range(200)]   # 55% win 0.9, loss 1.0: Kelly 0.05
 kbig = [dict(r, d=4.5 if i % 20 < 18 else -5.0) for i, r in enumerate(kr2)]                                                                       # a much better record now
 E._ap_real_rows = lambda st, now, days: list(kr2)
 
@@ -203,13 +202,21 @@ def mult(level=0):
 saved(at=NOW - 3600)
 ok("(setup) saved numbers a pace of bets old or newer still stand: the multiple is the saved one", abs(mult() - 1.05) < 1e-9)
 saved(at=NOW - 30 * DAY)
-ok("saved a month ago, with a pace of new settled bets since: re-measured on those bets (Kelly 0.05 on $300 cannot carry 1.05) so it comes down to Pete's size", mult() == 1.0)
+ok("saved a month ago, with a pace of new settled bets since: re-measured on those bets (Kelly 0.05 on that bankroll cannot carry 1.05) so it comes down to Pete's size", mult() == 1.0)
 saved(at=None)
 E._fa_update(lambda s: s["lessons"]["kelly"].pop("at"))
 ok("no saved time: re-measured, not trusted", mult() == 1.0)
 for bad_at in ("x", True, float("nan"), NOW + 10 * DAY, 0):
     saved(at=bad_at)
     ok(f"an unreadable or future saved time ({bad_at!r}) is stale: re-measured", mult() == 1.0)
+saved(at=0); E._ap_real_rows = lambda st, now, days: list(kr2)[:5]
+ok("a saved time of 0 is no time at all: stale, and with too few bets to re-measure it is Pete's size (never trusted as 'saved at the very start')", mult() == 1.0)
+PACE = E.ap_pace_n("stake")
+saved(at=NOW - 7 * DAY); E._ap_real_rows = lambda st, now, days: list(kr2)[:PACE - 1]
+ok("one bet short of the pace since it was saved: the saved numbers still stand", abs(mult() - 1.05) < 1e-9)
+saved(at=NOW - 7 * DAY); E._ap_real_rows = lambda st, now, days: list(kr2)[:PACE]
+ok("exactly the pace of new bets since: re-measured (Kelly 0.05 cannot carry 1.05)", mult() == 1.0)
+E._ap_real_rows = lambda st, now, days: list(kr2)
 saved(at=NOW - 30 * DAY); E._ap_real_rows = lambda st, now, days: (_ for _ in ()).throw(RuntimeError("unreadable"))
 ok("stale and the settled bets cannot be read: Pete's size", mult() == 1.0)
 E._ap_real_rows = lambda st, now, days: list(kbig)
@@ -367,3 +374,39 @@ gt = {"last": [{"knob": "sl_drop", "from": 0.15, "to": 0.20, "status": "stepped"
 ok("write time: a tightening or a revert is never blocked by it", E._knob_put_blocked("nba", gt, CTL, False, NOW) is False)
 fal_file()
 ok("write time: with nothing unjudged the loosening is not blocked by this", E._knob_put_blocked("nba", ge, CTL, False, NOW) is False)
+
+note = lambda: ((lessons().get("status") or {}).get("excl") or {}).get("note", "")
+
+
+# 31. a loss-guard trial that nobody can judge does not hold autopilot's loosening forever; a fresh real one still does; each has its own words
+AGED = {"nba": {"lgu": {"knob": "sl_drop", "from": 0.2, "to": 0.15, "at": NOW - 20 * DAY}}}
+NEARLY = {"nba": {"lgu": {"knob": "sl_drop", "from": 0.2, "to": 0.15, "at": NOW - 13 * DAY}}}
+NOAT = {"nba": {"lgu": {"knob": "sl_drop", "from": 0.2, "to": 0.15}}}
+FUT = {"nba": {"lgu": {"knob": "sl_drop", "from": 0.2, "to": 0.15, "at": NOW + 30 * DAY}}}
+E.AP_REG.clear(); E.AP_REG.update({k: FULL[k] for k in ("excl", "pbudget")})
+knobs(groups=AGED)
+ok("a trial past 14 days (guard frozen, league out of season, results unreadable) stops holding autopilot", E._lgu_trial_state() is None and E._ap_loose_busy({"last": {}}, "excl") is False)
+knobs(groups=NEARLY)
+ok("a 13-day-old trial still holds it", E._lgu_trial_state() == "open")
+knobs(groups=NOAT)
+ok("a trial with no readable start time holds it (fail closed)", E._lgu_trial_state() == "open")
+knobs(groups=FUT)
+ok("a start time in the far future is not an age: it holds it", E._lgu_trial_state() == "open")
+knobs(groups=dict(AGED, mlb=OPEN_T["nba"]))
+ok("one aged-out trial does not hide a real one in another league", E._lgu_trial_state() == "open")
+reset(); seed(**GOOD); learned({"excl:nba": 1}); knobs(groups=AGED)
+ok("behaviour: with only an aged-out trial the put-back goes ahead", stepped() and "excl:nba" not in vals())
+reset(); seed(**GOOD); learned({"excl:nba": 1}); knobs(groups=OPEN_T); tick()
+ok("a fresh real trial: the card says it is waiting for a loss-guard loosening", "loss-guard" in note() and "can't be read" not in note(), note())
+reset(); seed(**GOOD); learned({"excl:nba": 1}); knobs(raw="{broken"); tick()
+ok("an unreadable loss-guard file still holds it and says so in its own words", vals() == {"excl:nba": 1} and "can't be read" in note() and "loss guards" in note(), note())
+reset(); seed(**GOOD); learned({"excl:nba": 1}); E._fa_update(lambda s: s["lessons"].update(last={"pbudget": {"key": "pbudget:all", "from": 0.9, "to": 0.95, "at": round(NOW - DAY), "judged": False}})); knobs(); tick()
+ok("another autopilot setting's trial keeps the original words", "only one loosening at a time" in note(), note())
+fal_file(last=UNJ)
+ok("(control) an unjudged autopilot loosening holds the loss guards while full auto is on", E._fal_loosening_open() is True)
+json.dump({"on": False, "lessons": {"last": UNJ}}, open(fa_p, "w"))
+ok("with full auto off nothing of autopilot is being judged: it holds nothing", E._fal_loosening_open() is False)
+fal_file(last=UNJ)
+ge2 = {"last": [{"knob": "sl_drop", "from": 0.20, "to": 0.15, "status": "stepped"}]}
+ok("write time: the autopilot lock alone is what holds it (fal=False lets it through) so the run can say so", E._knob_put_blocked("nba", ge2, CTL, False, NOW) is True and E._knob_put_blocked("nba", ge2, CTL, False, NOW, fal=False) is False and E._knob_put_fal_held(ge2) is True)
+E.AP_REG.clear(); E.AP_REG.update(FULL)
