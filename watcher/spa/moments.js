@@ -74,9 +74,11 @@ function connect(){if(!window.EventSource)return;try{const es=new EventSource('/
   let wonShown=false;   // (#192) the win moment above already is this event's toast: the plain text must not replace it
   if(ev.kind==='settled'&&/ won$/.test(ev.text||'')){const c=((S.live&&S.live.combos)||[]).find(x=>x.t===ev.combo);if(c){winMoment(c,S.live);wonShown=true;}else celebrate();}
   if(!wonShown&&['score','advice','alert','settled','idea'].includes(ev.kind)){const k=ev.kind+'|'+ev.text;S.seen=S.seen||{};if(Date.now()-(S.seen[k]||0)>90000){S.seen[k]=Date.now();const tt=()=>toast(ev.text,ev.kind==='score'?6000:ev.kind==='advice'?7000:4500,ev.kind==='score'?(ev.good?'good':'bad'):null,ev.kind==='advice'&&comboOk(ev.combo)?()=>openCombo(ev.combo):null),
-     score=ev.kind==='score',w=typeof celebWait!=='function'?0:score?scoreWait():celebWait();
-     // (#194) one slot: a score line waits at most SCORE_WAIT_MS behind a celebration and is dropped if it is still held (stale by then); every other line (a loss, a cash-out, an alert) waits its turn and is never dropped, so none replaces a win toast that is still being read
-    if(w>0)setTimeout(()=>{if(document.hidden)return;if(score&&typeof celebWait==='function'&&celebWait()>0)return;tt();},w+250);else tt();}}
+     score=ev.kind==='score',alert=ev.kind==='alert',w=typeof celebWait!=='function'||alert?0:score?scoreWait():celebWait();
+     // (#194) one slot: a score line waits at most SCORE_WAIT_MS behind a celebration and is dropped if it is still held (stale by then); an urgent alert never waits; every other line (a loss, a cash-out) waits its turn and re-checks the slot, and is dropped silently only if the slot is still busy after 6 re-checks, so none replaces a win toast that is still being read
+     // (Release 171) an urgent alert (cash out, decide now) never waits behind a celebration; the other lines re-check after their wait, so a win toast that took the slot meanwhile is not covered
+    const later=n=>{if(document.hidden)return;const cw=typeof celebWait==='function'?celebWait():0;if(cw>0){if(score||n>=6)return;setTimeout(()=>later(n+1),cw+250);return;}tt();};
+    if(w>0)setTimeout(()=>later(0),w+250);else tt();}}
   if(S.gameOpen&&ev.ticker===S.gameOpen)drawGame();
   if(S.view==='live'||S.view==='games'){S.lastLoad=Date.now();load(S.view,ev.kind==='advice'||ev.kind==='settled'||ev.kind==='idea');}};
  }catch(x){}}

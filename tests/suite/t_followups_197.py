@@ -261,3 +261,32 @@ E.ap_stake_mult(E.fa_state())
 ok("(#199) (control) with no clear in between the answer is stored", len(E._STAKE_CAP_CACHE) == 1, E._STAKE_CAP_CACHE)
 g0 = E._STAKE_CAP_GEN[0]; E._stake_cap_clear()
 ok("(#199) every clear bumps the generation and empties the memory", E._STAKE_CAP_GEN[0] == g0 + 1 and not E._STAKE_CAP_CACHE)
+
+# ---- Release 171 review fixes
+# (a) a settlement saved by ANOTHER engine copy changes the key, so this copy's next call measures again, and the answer can only be lower or equal
+saved(AT); E._STAKE_CAP_CACHE.clear()
+SIG = [(3, 100.0, 5000)]
+E._panel_sig = lambda: SIG[0]
+GOOD = OLD_STRONG(AT - 3600) + RECENT_GOOD(NOW - 1800)
+BADR = OLD_STRONG(AT - 3600) + RECENT_BAD(NOW - 1800)
+cur = [GOOD]
+E._ap_real_rows = lambda st, now, days: list(cur[0])
+m1 = E.ap_stake_mult(E.fa_state())
+cur[0] = BADR; SIG[0] = (4, 101.0, 5200)     # another copy settled a losing bet: this copy's memory was NOT cleared
+m2 = E.ap_stake_mult(E.fa_state())
+ok("(R171) a settlement saved by another engine copy is seen by the next call (no stale multiple)", m2 == 1.0 and m2 <= m1, (m1, m2))
+ok("(R171) never above the multiple the gate wrote", m1 <= 1.05 + 1e-9 and m2 <= 1.05 + 1e-9)
+n0 = []
+def cnt(st, now, days):
+    n0.append(1); return list(BADR)
+E._ap_real_rows = cnt
+E.ap_stake_mult(E.fa_state()); E.ap_stake_mult(E.fa_state())
+ok("(R171) with an unchanged fingerprint the memory still serves", len(n0) <= 1, len(n0))
+E._panel_sig = lambda: (_ for _ in ()).throw(RuntimeError("unreadable"))
+n0.clear(); E._STAKE_CAP_CACHE.clear(); E.ap_stake_mult(E.fa_state()); E.ap_stake_mult(E.fa_state())
+ok("(R171) an unreadable fingerprint measures every time and is never cached", len(n0) == 2 and len(E._STAKE_CAP_CACHE) == 0, (len(n0), len(E._STAKE_CAP_CACHE)))
+ok("(R171) the generation/store guard has its own lock", hasattr(E, "_STAKE_CAP_LOCK"))
+
+# (b) one bad sl_prog entry never blanks the Selling tuning list
+for bad_v, want in ((None, 0.5), ("abc", 0.5), (True, 0.5), (float("nan"), 0.5), (0.4, 0.5), ("0.62", 0.62), (0.7, 0.7)):
+    ok("(R171) sl_prog %r is shown as %s" % (bad_v, want), abs(E._sl_prog_shown(bad_v) - want) < 1e-9, E._sl_prog_shown(bad_v))
