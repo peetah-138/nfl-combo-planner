@@ -33,7 +33,7 @@ def page(br, reduce=False):
     pg.route("**/app/api/live*", lambda r: r.fulfill(status=200, content_type="application/json", body=json.dumps(P)))
     pg.goto(B + "/app"); pg.wait_for_function("typeof window.load==='function'&&typeof S==='object'&&typeof Delight==='object'", timeout=30000)
     pg.evaluate("go('live')"); time.sleep(.8)
-    pg.evaluate("localStorage.removeItem('cw_dayup');toastHide();S.celebUntil=0")
+    pg.evaluate("localStorage.removeItem('cw_dayup');toastHide();S.celebUntil=0;S.dayUntil=0")
     return ctx, pg
 # a crossing from flat to profit between two consecutive pictures, as dayMoment sees it
 CROSS = "(()=>{Delight.dayMoment({today:{pl:0}},{today:{pl:0,won:0,cashed:0,lost:0}},0);Delight.dayMoment({today:{pl:0,won:0}},{today:{pl:2.5,won:1,cashed:0,lost:0}},%s);})()"

@@ -77,12 +77,12 @@ function dayMoment(prev,d,won0){const t=d&&d.today,pt=prev&&prev.today,now=Date.
  D.glowAt=now;D.glowTxt=plan.text;glowPaint();
  if(!wonNow&&typeof Motion4!=='undefined')Motion4.confetti(20,{});   // confetti only: a background refresh gives no haptic (celebrate() would)
  if(wonNow)celebHold(SHOW_MS);   // a win toast went up a moment ago on this same fetch (#192): it holds the slot too
- const w=celebWait();celebHold(w+SHOW_MS);   // a score toast arriving later waits behind this one
+ const w=celebWait();S.dayUntil=Math.max(S.dayUntil||0,Date.now()+w+SHOW_MS);   // a score toast arriving later waits behind this one (kept apart from celebUntil so this toast can tell its own hold from the others')
  if(w>0)setTimeout(()=>dayToast(plan.text,0),w);else dayToast(plan.text,0);}
 /* (#192) The SPA has one toast slot. The winning-day toast waits until the win, streak and Clean sheet toasts (they hold it with celebHold) have been read, and if one of
    them takes the hold later than this one was queued, it waits again: never swallowed, never swallowing. The words are fixed text, no count-up. */
-function dayToast(text,tries){const extra=celebWait()-SHOW_MS;   // anything held beyond this toast's own showing window
- if(extra>100&&tries<8){setTimeout(()=>dayToast(text,tries+1),extra);return;}
+function dayToast(text,tries){const extra=Math.max(0,(S.celebUntil||0)-Date.now());   // another celebration (win, streak, Clean sheet) still holds the slot, or took it after this was queued
+ if(extra>100&&tries<8){S.dayUntil=Math.max(S.dayUntil||0,Date.now()+extra+SHOW_MS);setTimeout(()=>dayToast(text,tries+1),extra);return;}
  if(document.hidden)return;toast(text,SHOW_MS,'good');}
 function glowPaint(){if(!D.glowAt||Date.now()-D.glowAt>1800){return;}const h=document.querySelector('#main .kpis.hero');if(!h||h.classList.contains('dlglow'))return;
  h.style.setProperty('--dlel',(Date.now()-D.glowAt)+'ms');h.classList.add('dlglow');}
