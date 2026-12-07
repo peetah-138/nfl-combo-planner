@@ -146,17 +146,20 @@ E.knob_judge = real_judge
 ok("every one of the five is judged by the real-driver judge, and still shares nothing with the hedge",
    all(E.KNOB_JUDGED[n] == "sl" and E.KNOB_BY[n]["judge"] == "_knob_res_loss" for n in E.KNOB_LOSS_GUARDS))
 
-# ---- 6b. Pete's call: the first weekly run is TIGHTEN-ONLY. A loosening step is logged "would have loosened", never applied,
-# until the marker lg265_loosen_ok is True in combo_knobs.json (Pete's okay after reading the log). Fail closed.
+# ---- 6b. (#193 replaced Pete's hand-set marker with an automatic evidence unlock.) A loosening step goes live on its own when the
+# shared evidence bar clears; the marker lg265_loosen_ok is now only a force-OFF: false (or an unreadable / non-boolean value) = never
+# loosen, true or missing = the evidence decides. sl_prog BELOW its 50% start also needs the early-cut verdict QUALIFIES.
 LOOSE = {"sl_prog": 0.45, "sl_drop": 0.15}     # one step LOOSER than the live start (earlier sale) for the two that can loosen
-def run_once(marker, loosen_to, tighten_to=None, groups=("nba",), knob="sl_prog", raw=None):
-    """One weekly run with the real flag read: the marker goes into combo_knobs.json as a real file (raw = its exact text)."""
+real_ecg = E.ecg_unlock_gate     # (the loosening step reads the strict, per-league verdict; stubbed here)
+def run_once(marker, loosen_to, tighten_to=None, groups=("nba",), knob="sl_prog", raw=None, ecg="QUALIFIES"):
+    """One weekly run with the real marker read: the marker goes into combo_knobs.json as a real file (raw = its exact text)."""
     if raw is not None:
         open(E.KNOBS_FILE, "w").write(raw)
     else:
         E.save_json(E.KNOBS_FILE, {} if marker is None else {"lg265_loosen_ok": marker})
     E.KNOB_STATE_CACHE["d"] = None
     E.CFG["knobs_live"] = True; E.KNOB_SWITCH["on"] = None
+    E.ecg_unlock_gate = lambda run, g, to, since: {"verdict": ecg, "n": 40, "need": 30}
     E._knob_rows = lambda now, deadline=None: {"replay": {g_: bets for g_ in groups}, "sl": {g_: bets for g_ in groups}, "sb": {}}
     def jd(jdn, rows, cur_, name, to, cache=None, **kw):
         base = [(cc.get("kick"), 0.0, 5.0) for cc, _, _ in rows]
@@ -166,45 +169,48 @@ def run_once(marker, loosen_to, tighten_to=None, groups=("nba",), knob="sl_prog"
     E.knob_judge = jd
     E.knob_tune(now, force=True)
     E.knob_judge = real_judge
+    E.ecg_unlock_gate = real_ecg
     gs = E.knob_state()["groups"]
     g = gs.get(groups[0]) or {}
     return g, {r["to"]: r["status"] for r in g.get("last", []) if r["knob"] == knob}
-# the flag read is the real one: missing / corrupt / non-boolean "true" / false / real true, straight from the file
-for label, kw, want in (("missing marker", dict(marker=None), False), ("marker false", dict(marker=False), False),
-                        ("corrupt file", dict(marker=None, raw="{not json ::"), False),
-                        ("empty file", dict(marker=None, raw=""), False),
-                        ("a list, not an object", dict(marker=None, raw="[true]"), False),
-                        ('the string "true"', dict(marker="true"), False), ("the number 1", dict(marker=1), False),
-                        ("marker \"yes\"", dict(marker="yes"), False), ("the real true", dict(marker=True), True)):
+# the marker read is the real one: missing / corrupt / non-boolean "true" / false / real true, straight from the file
+for label, kw, want in (("missing marker", dict(marker=None), "auto"), ("marker false", dict(marker=False), "off"),
+                        ("corrupt file", dict(marker=None, raw="{not json ::"), "bad"),
+                        ("empty file", dict(marker=None, raw=""), "bad"),
+                        ("a list, not an object", dict(marker=None, raw="[true]"), "bad"),
+                        ('the string "true"', dict(marker="true"), "bad"), ("the number 1", dict(marker=1), "bad"),
+                        ("marker \"yes\"", dict(marker="yes"), "bad"), ("the real true", dict(marker=True), "on")):
     if "raw" in kw:
         open(E.KNOBS_FILE, "w").write(kw["raw"])
     else:
         E.save_json(E.KNOBS_FILE, {} if kw["marker"] is None else {"lg265_loosen_ok": kw["marker"]})
     E.KNOB_STATE_CACHE["d"] = None
-    ok("the flag read from the file (" + label + ") says " + ("loosening allowed" if want else "tighten-only"),
-       E._lg265_loosen_ok(E.knob_state()) is want)
-    g, st_ = run_once(**kw, loosen_to=0.45)
-    ok("...and a loosening sl_prog step then " + ("is applied" if want else "is not applied, logged as would have loosened"),
-       (st_.get(0.45) == "stepped" and (g.get("lv") or {}).get("sl_prog") == 0.45) if want else
-       (st_.get(0.45) == "would have loosened" and "sl_prog" not in (g.get("lv") or {})))
+    ok("the marker read from the file (" + label + ") says " + want, E.lg_marker()[0] == want)
+    live = want in ("auto", "on")
+    g, st_ = run_once(**kw, loosen_to=0.15, knob="sl_drop")
+    ok("...and a loosening sl_drop step then " + ("is applied on the evidence" if live else "is not applied, logged as would have loosened"),
+       (st_.get(0.15) == "stepped" and (g.get("lv") or {}).get("sl_drop") == 0.15) if live else
+       (st_.get(0.15) == "would have loosened" and "sl_drop" not in (g.get("lv") or {})))
 ok("...the move log has the would-have-loosened row", any(r["status"] == "would have loosened" for r in E.store_rows(
-    "select status from knob_shadow where knob='sl_prog'")))
-g, st_ = run_once(None, 0.45, tighten_to=0.55)
-ok("tighten-only: a stricter step of the same gain still goes live on that first run",
+    "select status from knob_shadow where knob='sl_drop'")))
+g, st_ = run_once(None, 0.45, tighten_to=0.55, ecg="COLLECTING")
+ok("a stricter step of the same gain still goes live (tightening is never gated)",
    st_.get(0.55) == "stepped" and (g.get("lv") or {}).get("sl_prog") == 0.55)
-# beyond sl_prog / nba: sl_drop, another league, a sport-wide group
+g, st_ = run_once(False, 0.45, tighten_to=0.55)
+ok("...even with the force-off set", st_.get(0.55) == "stepped" and (g.get("lv") or {}).get("sl_prog") == 0.55)
+# beyond sl_drop / nba: sl_prog (needs the early-cut verdict), another league, a sport-wide group
 for grp in ("nba", "nfl", "basketball"):
     for kn in ("sl_prog", "sl_drop"):
-        g, st_ = run_once(None, LOOSE[kn], groups=(grp,), knob=kn)
-        ok(f"{kn} in {grp}: loosening held (would have loosened), nothing live",
+        g, st_ = run_once(False, LOOSE[kn], groups=(grp,), knob=kn)
+        ok(f"{kn} in {grp}: force-off: loosening held (would have loosened), nothing live",
            st_.get(LOOSE[kn]) == "would have loosened" and kn not in (g.get("lv") or {}))
-        g, st_ = run_once(True, LOOSE[kn], groups=(grp,), knob=kn)
-        ok(f"{kn} in {grp}: with Pete's okay it steps", st_.get(LOOSE[kn]) == "stepped" and (g.get("lv") or {}).get(kn) == LOOSE[kn])
-g, st_ = run_once(None, 0.45, groups=("basketball", "nba"), knob="sl_prog")
+        g, st_ = run_once(None, LOOSE[kn], groups=(grp,), knob=kn)
+        ok(f"{kn} in {grp}: on the evidence (no marker) it steps", st_.get(LOOSE[kn]) == "stepped" and (g.get("lv") or {}).get(kn) == LOOSE[kn])
+g, st_ = run_once(False, 0.45, groups=("basketball", "nba"), knob="sl_prog")
 ok("a sport-wide loosening held back does not reach a league that borrows from it (nba stays at its start)",
    E.knob_live_value("sl_prog", "nba", None, E.knob_state(), {}, now)[0] == E.KNOB_BY["sl_prog"]["start"])
-g, st_ = run_once(True, 0.45, groups=("basketball",), knob="sl_prog")
-ok("...and even with the okay, a league only ever borrows the stricter value (never the sport's looser one)",
+g, st_ = run_once(None, 0.45, groups=("basketball",), knob="sl_prog")
+ok("...and even when it is live, a league only ever borrows the stricter value (never the sport's looser one)",
    E.knob_live_value("sl_prog", "nba", None, E.knob_state(), {}, now)[0] >= E.KNOB_BY["sl_prog"]["start"])
 
 # ---- 6c. the reviewer's gap: the bootstrap check blocks a weak loosening gain even with the marker on and every other check met
@@ -220,7 +226,7 @@ def run_boot(lo):
     finally:
         E._guard_bootstrap = real_boot
 g, st_ = run_boot(-0.2)
-ok("same steady gain, bootstrap range at or below 0 (marker on): the loosening is NOT applied",
+ok("same steady gain, bootstrap range at or below 0: the loosening is NOT applied",
    st_.get(0.45) != "stepped" and "sl_prog" not in (g.get("lv") or {}))
 g, st_ = run_boot(0.3)
 ok("...and with the range above 0 it is (so the bootstrap alone is what blocked it)", st_.get(0.45) == "stepped")

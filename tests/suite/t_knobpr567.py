@@ -94,7 +94,9 @@ for i in range(400):
     switch(False)
     a = (E.stoploss_params(tks), E.sl_confirm_params(tks), E.hedge_confirm_params(tks), E.hedge_beats(hg, whole, tks),
          E.hedge_lock_cost(tks), E.hedge_cap_now(), E.sl_allowed(tks))
-    b = (old_stoploss_params(tks), (E.SL_CHECKS, E.SL_SPAN, E.SL_GAP), (3, 180, 300), old_hedge_beats(hg, whole),
+    ob = old_stoploss_params(tks)
+    ob = dict(ob, prog=max(ob["prog"], 0.5))     # (#193) the old smart-table walk too: an earlier-than-50% clock needs the league's early-cut record (none here)
+    b = (ob, (E.SL_CHECKS, E.SL_SPAN, E.SL_GAP), (3, 180, 300), old_hedge_beats(hg, whole),
          1.0, float(E.CFG["hedge_cap"]), bool(E.CFG["stop_loss"]))
     if a != b:
         same_off = False
@@ -104,7 +106,9 @@ for i in range(400):
     switch(True)
     c = (E.stoploss_params(tks), E.sl_confirm_params(tks), E.hedge_confirm_params(tks), E.hedge_beats(hg, whole, tks),
          E.hedge_lock_cost(tks), E.hedge_cap_now(), E.sl_allowed(tks))
-    if (c[0]["prog"], c[0]["drop"]) != (b[0]["prog"], b[0]["drop"]) or c[1:] != b[1:]:
+    # (#193) with the switch on, a saved "not before" under 50% of the game counts only while the early-cut record backs it (none here), so
+    # a smart-table value under 50% reads as the 50% start on this path (off, the old walk is untouched)
+    if (c[0]["prog"], c[0]["drop"]) != (max(b[0]["prog"], 0.5), b[0]["drop"]) or c[1:] != b[1:]:
         same_on = False
         print("on:", c, b)
         break
@@ -115,7 +119,11 @@ ok("switch ON, nothing learned by self-tuning: the same numbers (smart_tune's ow
 put_smart({})
 switch(True)
 put_knobs({"groups": {"nba": {"lv": {"sl_prog": 0.4}, "lat": {}}}})
-ok("a league's own looser loss-guard value counts (on the evidence bar)", E.stoploss_params([NBA])["prog"] == 0.4)
+E.ECG_CACHE.update(at=0.0, v=None)
+ok("a league's own looser loss-guard value does NOT count on its own: with no early-cut record in memory it reads 50% (#193)", E.stoploss_params([NBA])["prog"] == 0.5)
+E.ECG_CACHE.update(at=time.time(), v={"verdict": "QUALIFIES", "n": 40, "need": 20, "leagues": {"nba": {"floor": 0.35, "by": {}}}})
+ok("a league's own looser loss-guard value counts (the evidence bar AND its early-cut record in memory)", E.stoploss_params([NBA])["prog"] == 0.4)
+E.ECG_CACHE.update(at=0.0, v=None)
 put_knobs({"groups": {"all": {"lv": {"sl_prog": 0.4, "sl_drop": 0.35, "sl_checks": 2, "sl_gap": 120}, "lat": {}}}})
 p = E.stoploss_params([NBA])
 ok("borrowed: a looser value is not taken, a stricter one is", p["prog"] == 0.5 and p["drop"] == 0.35
