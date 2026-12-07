@@ -34,7 +34,7 @@ ok("the whole record still qualifies on the lenient bar (setup for the stale cas
    E.ecg_gate_rows(old + bad_new, lo=0.45, group="nba")["verdict"] == "QUALIFIES")
 ok("results since the last step turning against it: floor back to 50% (STALE), not the lenient 45%",
    V["leagues"]["nba"]["floor"] == 0.50 and V["leagues"]["nba"]["by"][0.45]["verdict"] == "STALE" and V["leagues"]["nba"]["by"][0.45]["fresh"] == "FAILS")
-ok("every window stale: the overall verdict reads FAILS, not COLLECTING", V["verdict"] == "FAILS")
+ok("every window stale: the overall verdict is a verdict against it, not still-collecting", V["verdict"] == "FAILS")
 ok("...and the sell path's floor follows it", E.more_prog_floor(now, "nba") == 0.50)
 ok("with the step older than the bad results, they are inside the since-step window too (still held back)",
    gate(old + bad_new, STEP - 10 * 86400)["leagues"]["nba"]["floor"] == 0.50)

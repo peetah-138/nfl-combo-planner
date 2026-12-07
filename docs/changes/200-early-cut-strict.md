@@ -12,7 +12,7 @@ stepper-written `lv` value: `more_prog_floor` only ever raises the clock, never 
 goes STALE (and the floor stops above it) when those newer results FAIL the lenient bar, or when there are too few for a verdict (under 20) but at least `hold_min` (3)
 of them and they average a loss or nothing. A small window that is winning, or has only 1-2 results, does not block: the record the stepper already judged stands until
 fresh results contradict it. No clock or calendar: only results decide. A stale window only stops the floor at the window above it (a stale 40% window leaves 45%).
-When every window is stale the overall verdict reads FAILS (a verdict against), not COLLECTING.
+When every window is stale the overall verdict is a verdict against it (FAILS), not COLLECTING.
 
 **Fail closed.** A damaged `combo_knobs.json` (not valid JSON, or not a JSON object, or empty) makes the whole verdict UNREADABLE, so every floor is 50%; before, it read as
 "no step yet" and the lenient verdict stood. A missing file still means no step yet. An unreadable table is UNREADABLE as before.
