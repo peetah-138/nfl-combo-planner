@@ -27748,13 +27748,15 @@ def _tight_floor_wait(L, rec, now):
 
 
 def _excl_out_ok(key, rs, passes, a, b, last_at):
-    """(#190) The higher bar for leaving a league out, on top of the shared gate: at least FAL_EXCL['out_min_n'] bets, and the bootstrap low end
+    """(#190, #196) The higher bar for leaving a league out, on top of the shared gate: at least FAL_EXCL['out_min_n'] bets, and the bootstrap low end
     still above zero at 1/`tests` of the usual error rate (a Bonferroni correction: about `tests` league / bet-type keys are retested on every
-    look, so one of them looking weak by luck is expected). Unreadable = no."""
+    look, so one of them looking weak by luck is expected). Both use the SAME bets: the ones after the key's last step that the move changes
+    (exactly the bets the bootstrap resamples), so a count padded with older results can't stand in for fresh ones. Unreadable = no."""
     try:
-        if len(rs) < FAL_EXCL["out_min_n"]:
-            return False
         ds = _fal_ds(rs, passes, a, b)
+        n = sum(1 for k, d, _ in ds if abs(d) > KNOB_EPS and math.isfinite(d) and (not last_at or (k or 0) > last_at))
+        if n < FAL_EXCL["out_min_n"]:
+            return False
         return _guard_bootstrap(ds, last_at, f"fal:{key}:{a}>{b}:out", pct=GUARD_BOOT["pct"] / FAL_EXCL["tests"]) > 0
     except Exception:
         return False
@@ -28055,9 +28057,9 @@ def _ap_pace_need(rec, L, key):
     return n
 
 
-def _ap_loose_busy(L, rec):
-    """(#189, money review) True when ANOTHER setting's last step is a loosening that has not been judged yet (only one loosening at a time,
-    so a loss is never mixed up between two settings), or the saved record can't be read (fails closed). A tightening is never held by it."""
+def _ap_fal_loose_open(L, rec):
+    """(#189, money review) True when ANOTHER autopilot setting's last step is a loosening that has not been judged yet, or the saved record
+    can't be read (fails closed). `rec` None = every setting counts (the loss guards ask this way). Pure; reads only `L`."""
     try:
         last = L.get("last")
         if last is not None and not isinstance(last, dict):
@@ -28070,6 +28072,63 @@ def _ap_loose_busy(L, rec):
         return False
     except Exception:
         return True
+
+
+def _lgu_trial_open():
+    """(#196) True when a loss-guard loosening (combo_knobs.json, group 'lgu') is still being watched, or the saved numbers can't be read
+    (fails closed). A missing file means nothing was ever loosened. Read only, takes no lock; never raises."""
+    try:
+        if not os.path.exists(KNOBS_FILE):
+            return False
+        with open(KNOBS_FILE) as f:
+            raw = json.load(f)
+        if not isinstance(raw, dict):
+            return True
+        groups = raw.get("groups")
+        if groups is None:
+            return False
+        if not isinstance(groups, dict):
+            return True
+        for e in groups.values():
+            if not isinstance(e, dict) or e.get("lgu") is None:
+                if isinstance(e, dict) or e is None:
+                    continue
+                return True
+            tr = e["lgu"]
+            if not isinstance(tr, dict):
+                return True
+            if tr.get("done"):
+                continue
+            return True
+        return False
+    except Exception:
+        return True
+
+
+def _fal_loosening_open():
+    """(#196) The loss guards' side of the same lock: True when ANY autopilot setting's last step is a loosening that has not been judged yet,
+    or its saved file can't be read (fails closed). Read only, takes no lock; never raises. A loss-guard loosening never starts while this holds,
+    so the two kinds of trial are never running on the same bets."""
+    try:
+        p = _fa_path()
+        if not os.path.exists(p):
+            return False
+        raw = load_json(p, None)
+        if not isinstance(raw, dict):
+            return True
+        L = raw.get("lessons")
+        if L is None:
+            return False
+        return True if not isinstance(L, dict) else _ap_fal_loose_open(L, None)
+    except Exception:
+        return True
+
+
+def _ap_loose_busy(L, rec):
+    """(#189, money review; #196) True when ANOTHER setting's last step is a loosening that has not been judged yet (only one loosening at a
+    time, so a loss is never mixed up between two settings), or a loss-guard loosening is still being watched (the two systems never trial
+    a loosening on the same bets), or either saved record can't be read (fails closed). A tightening, an undo or a put-back is never held by it."""
+    return _ap_fal_loose_open(L, rec) or _lgu_trial_open()
 
 
 def _ap_loose_n(L, now):
@@ -28140,10 +28199,39 @@ def _timing_cap_hit(vals, a):
         return True                                          # can't tell: hold (a tightening that waits is the safe side)
 
 
-def ap_stake_mult(st, level=0):
+def _stake_kelly_cap(st, got, now):
+    """(#190, #196) A bet-size multiple above Pete's size, held to what the Kelly numbers SAVED when it was raised AND to current settled evidence.
+    The saved numbers must still fit a quarter of Kelly on Pete's saved bankroll (read live). Once a pace of new settled bets (ap_pace_n) has come
+    in since they were saved, or their time can't be read, they are stale: the Kelly share is measured again on full auto's own settled bets and
+    the multiple comes down to the largest one that fits it (never under Pete's size, never above `got`); a measurement that can't be made, or
+    shows no edge, gives Pete's size. Only ever returns a number between FAL_START['stake'] and `got`. Never raises."""
+    start = FAL_START["stake"]
+    try:
+        L = st.get("lessons") if isinstance(st.get("lessons"), dict) else {}
+        kn = L.get("kelly")
+        bank = _fa_raw_bank()
+        if not (isinstance(kn, dict) and _stake_kelly_fits((kn.get("f"), kn.get("base")), got, bank)):
+            return start
+        at = kn.get("at")
+        stale = isinstance(at, bool) or not isinstance(at, (int, float)) or not math.isfinite(at) or at <= 0 or at > now + 86400
+        rows = _ap_real_rows(st, now, FAL["days"])           # raises when the bets can't be read: Pete's size
+        if not stale and _ap_fresh_n("stake", rows, float(at)) < ap_pace_n("stake"):
+            return got
+        fresh = _stake_kelly_numbers(rows)
+        if not fresh:
+            return start
+        top = 0.25 * fresh[0] * bank / fresh[1]
+        return max(start, min(got, top)) if math.isfinite(top) else start
+    except Exception:
+        return start
+
+
+def ap_stake_mult(st, level=0, now=None):
     """The bet-size multiple full auto buys at right now: autopilot's learned multiple (0.5 to 1.5 of today's size) while Autopilot
     is on and its saved numbers can be read, else 1. While the soft brake is cautious it is never above 1: the brake's own cut
-    (50% / 25%) always applies in full and a bigger multiple never partly cancels it. Never raises; any error reads as 1 (today)."""
+    (50% / 25%) always applies in full and a bigger multiple never partly cancels it. Above Pete's size it also stays inside a quarter of
+    Kelly on his saved bankroll, on numbers that are re-measured once they are a pace of settled bets old (_stake_kelly_cap).
+    Never raises; any error reads as 1 (today)."""
     try:
         if not fal_on(st):
             return 1.0
@@ -28152,9 +28240,7 @@ def ap_stake_mult(st, level=0):
         if got is None:
             return FAL["stake"]["lo"]                        # unreadable: the smallest size, never a bigger one
         if got > FAL_START["stake"] + 1e-9:                  # (#190) above Pete's size only while it still fits a quarter of Kelly on his saved bankroll
-            kn = (st.get("lessons") or {}).get("kelly") if isinstance(st.get("lessons"), dict) else None
-            if not (isinstance(kn, dict) and _stake_kelly_fits((kn.get("f"), kn.get("base")), got, _fa_raw_bank())):
-                got = FAL_START["stake"]
+            got = _stake_kelly_cap(st, got, time.time() if now is None else now)
         return min(got, 1.0) if level else got
     except Exception:
         return FAL["stake"]["lo"]
@@ -28636,7 +28722,7 @@ def _fal_plan(st, now):
                 if lr.get("decay"):
                     early = age < FAL["week"]                # a fading-edge step keeps its old week-long watch, then the normal judge (it is a tightening: not paced)
                 brake_since = False
-                if early and loose_step and rec in FAL_RISKY:
+                if early and loose_step and rec in AP_NEEDS_QUIET:   # (#196) the leagues-left-out and budget put-backs too
                     qlast = _ap_quiet(st, now)[1]
                     brake_since = qlast is not None and qlast > float(lr["at"])   # the brake stepped in after this loosening: put it back now
                 if early and not (loose_step and (brake_since or any((r.get("k") or 0) > float(lr["at"]) for r in lrows))):
@@ -35071,6 +35157,8 @@ def lg_unlock(name, frm, to, ev, cautious, ctl, g, ecg=None, trial=None):
             return False, mwhy
         if cautious:
             return False, "the brake is being careful"
+        if _fal_loosening_open():
+            return False, "an autopilot loosening is still being watched (one loosening at a time across both)"
         if isinstance(trial, dict) and not trial.get("done"):
             return False, "an earlier loosening is still being watched (one at a time per league)"
         if not isinstance(ctl, dict) or ap_knob_stopped(ctl, name):
@@ -35627,6 +35715,8 @@ def _knob_put_blocked(g, e, ctl, cautious, now):
             if n_ in KNOB_LOSS_GUARDS and knob_loosens(n_, r.get("from"), r.get("to")) and (
                     lg_marker()[0] in ("off", "bad") or not lg_bounds_ok(n_, r.get("from"), r.get("to"))):
                 return True                           # (#193) Pete's force-off (or a damaged file) set mid-run: a loosening never lands
+            if n_ in KNOB_LOSS_GUARDS and knob_loosens(n_, r.get("from"), r.get("to")) and _fal_loosening_open():
+                return True                           # (#196) an autopilot loosening started (or its file broke) since the look: this one waits
     return False
 
 
