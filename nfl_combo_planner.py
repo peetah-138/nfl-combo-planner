@@ -30768,7 +30768,7 @@ def _aps_ride(st, now):
 
 
 def _aps_losscut(now):
-    """The loss-cut hold-back's shadow status: per league, the would-hold-back games it has scored against the LCS['min_n'] it needs."""
+    """The loss-cut hold-back's shadow status: per league, the games where it would have held a cut back, scored against the LCS['min_n'] it needs."""
     need = LCS["min_n"]
     try:
         if not lcs_on():
@@ -30794,7 +30794,7 @@ def _aps_losscut(now):
             elif n is None:
                 state, text = "unknown", "Not looked at yet, so I can't say."
             elif n < need:
-                state, text = "waiting", f"{int(n)} of the {need} would-hold-back games it needs, {need - int(n)} more to go."
+                state, text = "waiting", f"{int(n)} of the {need} games it needs (games where it would have held a cut back), {need - int(n)} more to go."
             elif s.get("cautious"):
                 state, text = "held", f"It has the {int(n)} games, but the brake is being careful, so it waits."
             else:
@@ -30818,15 +30818,15 @@ def _aps_lossguards(now, cautious):
         lgs = ", ".join(f"{league_label(lg)} from {x['floor'] * 100:g}%" for lg, x in sorted(((v or {}).get("leagues") or {}).items())
                         if _ecg_num(x.get("floor")) and x["floor"] < ECG["hi"] - 1e-9)
         if v is None:
-            early = "Early-cut check: no fresh look yet, so every league's 'not before' number stays at 50% of the game or later."
+            early = "Early-cut check: no fresh look yet, so every league's earliest point in a game to cut a loss stays at 50% of the game or later."
         elif v.get("verdict") == "QUALIFIES" and lgs:
             early = f"Early-cut check: each league's own record backs acting earlier in {lgs}; every other league stays at 50% or later."
         elif v.get("verdict") == "FAILS":
-            early = f"Early-cut check: {v.get('n')} would-cut results, and they do not back acting early, so the 'not before' number stays at 50% or later."
+            early = f"Early-cut check: {v.get('n')} games where it would have cut early, and they do not back acting early, so the earliest point in a game it may cut a loss stays at 50% or later."
         elif v.get("verdict") == "UNREADABLE":
-            early = "Early-cut check: its record can't be read, so the 'not before' number stays at 50% or later."
+            early = "Early-cut check: its record can't be read, so the earliest point in a game it may cut a loss stays at 50% or later."
         else:
-            early = "Early-cut check: still collecting, so the 'not before' number stays at 50% or later."
+            early = "Early-cut check: still collecting, so the earliest point in a game it may cut a loss stays at 50% or later."
         if mk == "bad":
             state, text = "unknown", "I can't read the saved numbers file, so the loss guards can only get stricter, not looser."
         elif mk == "off":
@@ -35085,7 +35085,7 @@ def lg_unlock(name, frm, to, ev, cautious, ctl, g, ecg=None, trial=None):
             if v != "QUALIFIES":
                 have = (ecg or {}).get("n") if isinstance(ecg, dict) else None
                 return False, ("the early-cut evidence is " + ("unreadable" if v == "UNREADABLE" else "still being collected" if v in (None, "COLLECTING")
-                               else "against it") + (f" ({have} of {(ecg or {}).get('need') or ECG['strict_min_n']} would-cut results)" if isinstance(have, int) and v in (None, "COLLECTING") else ""))
+                               else "against it") + (f" ({have} of {(ecg or {}).get('need') or ECG['strict_min_n']} games where it would have cut early)" if isinstance(have, int) and v in (None, "COLLECTING") else ""))
         return True, ""
     except Exception:
         return False, "it couldn't be checked"
@@ -35134,7 +35134,7 @@ def lg_loosen_say(name, frm, to, ecg=None):
     else:
         out = f"the loss cut can now accept checks further apart: {a} instead of {b}"
     if name == "sl_prog" and to < SL_DEFAULT["prog"] - 1e-9 and isinstance(ecg, dict) and ecg.get("verdict") == "QUALIFIES":
-        out += f" (the early-cut check agrees: {ecg.get('n')} would-cut results in this league)"
+        out += f" (the early-cut check agrees: {ecg.get('n')} games where it would have cut early in this league)"
     return out
 
 

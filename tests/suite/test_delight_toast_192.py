@@ -1,7 +1,7 @@
 # CHECK: group=page secs=45
 """(#192) The winning-day toast and the one toast slot: with a win / streak / Clean sheet toast holding the slot (celebHold) the winning-day toast waits
 and shows afterwards, never replacing it; a win that came with the same fetch makes it wait too; with nothing holding it shows straight away; a hold
-taken after it was queued still makes it wait. Static text, no count-up; reduced motion shows no moment at all. Scripted answers only."""
+taken after it was queued still makes it wait. Static text, no count-up; reduced motion keeps the words (#194). Scripted answers only."""
 import sys, os, time, threading, json
 exec(open("test_webapp_pw.py").read().split('sys.argv = ["combo_watcher.py", "--webapp"]')[0])
 sys.argv = ["combo_watcher.py", "--webapp"]
@@ -71,10 +71,10 @@ with sync_playwright() as pw:
     if not until(pg, "document.querySelector('#toast.on')&&document.querySelector('#toast').textContent.includes('Day in the green')", 12): bad("the winning-day toast should still arrive")
     if not (pg.evaluate(TXT) or "").endswith("+$2.50 today"): bad("the words are fixed text, no counting")
     ctx.close()
-    # reduced motion: no moment at all, no toast
+    # reduced motion (#194): the words stay, only the motion (confetti, glow) goes
     ctx, pg = page(br, reduce=True)
     pg.evaluate(CROSS % "0"); time.sleep(.8)
-    if "Day in the green" in (pg.evaluate(TXT) or ""): bad("reduced motion shows no winning-day moment")
+    if "Day in the green" not in (pg.evaluate(TXT) or ""): bad("reduced motion keeps the winning-day words")
     ctx.close()
     br.close()
 print("PROBLEMS" if problems else "ALL OK")

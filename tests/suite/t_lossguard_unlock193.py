@@ -693,6 +693,7 @@ ok("status: a fresh QUALIFIES names the league and its floor", "from 45%" in E.a
 E.ECG_CACHE.update(at=time.time() - 7 * 3600, v=V_("QUALIFIES", nba=0.45))
 LGs = E.ap_status_view(E.fa_state(), time.time()).get("lossguards")
 ok("status: the same verdict 7 hours old is NOT shown as backing anything (the sell path ignores it too)", "from 45%" not in LGs["early"] and "no fresh look" in LGs["early"])
+ok("status: the early-cut line is plain English, no 'not before' or would-cut jargon (#194)", "earliest point in a game" in LGs["early"] and "not before" not in LGs["early"] and "would-cut" not in LGs["early"])
 E.ECG_CACHE.update(at=0.0, v=None)
 fresh()
 tune("sl_drop", 0.15)
