@@ -29841,11 +29841,14 @@ def _ap_undo_knob(kx, now):
         return False, "Nothing to undo: that setting is no longer where autopilot left it."
     if knob_loosens(name, to, frm) and ap_brake_cautious(fa_state()):
         return False, "Can't undo that: it would loosen a setting while the brake is cautious."
-    if name in KNOB_LOSS_GUARDS and knob_loosens(name, to, frm) and lg_marker()[0] in ("off", "bad"):   # (#201) Undo never loosens past the force-off
+    lg_loosen = name in KNOB_LOSS_GUARDS and knob_loosens(name, to, frm)
+    if lg_loosen and lg_marker()[0] in ("off", "bad"):   # (#201) Undo never loosens past the force-off
         return False, "Can't undo that: it would loosen a loss guard, and loosening is turned off."
     done = {}
 
     def go(d):
+        if lg_loosen and LGU_FORCE_OFF_MARKER in d and d[LGU_FORCE_OFF_MARKER] is not True:
+            return                                              # (#201) re-checked under the lock: a force-off set in the gap stops this Undo too
         e = d["groups"].get(g)
         lv = e.get("lv") if isinstance(e, dict) and isinstance(e.get("lv"), dict) else None
         hh = next((x for x in (e.get("hist") or []) if isinstance(x, dict) and x.get("at") == h.get("at")
@@ -35375,7 +35378,10 @@ def _lg_clamp(name, v, e=None):
             plan = lg_revert_plan(e, name, v)
             return plan[0] if plan else v
     except Exception:
-        return KNOB_BY[name]["start"] if name in KNOB_LOSS_GUARDS else v
+        try:
+            return knob_stricter_of(name, v, KNOB_BY[name]["start"]) if name in KNOB_LOSS_GUARDS and _knob_valid(name, v) else v
+        except Exception:
+            return v
     return v
 
 
@@ -35417,11 +35423,8 @@ def lg_force_off_pass(now=None):
                 target, chain, clamped = lg_revert_plan(e, name, cur)
                 lv = e["lv"]
                 lat = e["lat"] if isinstance(e.get("lat"), dict) else {}
-                if chain and not clamped and chain[-1].get("prev_own") is False:
-                    lv.pop(name, None)                              # it had no value of its own before the loosening: back to none
-                    lat.pop(name, None)
-                else:
-                    lv[name], lat[name] = target, now
+                lv[name] = target                                   # the value goes back; its stamp (`lat`) is left exactly as it was, so the revert
+                                                                    # can never change which of lv / the smart table is in use (and so never loosen)
                 if isinstance(e.get("v"), dict):
                     e["v"][name] = target
                 else:

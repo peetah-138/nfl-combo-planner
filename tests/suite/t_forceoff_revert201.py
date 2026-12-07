@@ -68,12 +68,12 @@ ok("a damaged file: the pass does nothing and leaves it alone", E.lg_force_off_p
 os.remove(KF); reset()
 ok("no file at all: nothing to do", E.lg_force_off_pass(now) == [] and not os.path.exists(KF))
 
-# ---- 2. force-off puts a self-loosened guard back (it had no value of its own before: back to none)
+# ---- 2. force-off puts a self-loosened guard back (back to the value from before)
 put_file(loosened_drop(prev_own=False), marker=False)
 ok("setup: sl_drop is loosened and live reads 15 pts without the force-off's help", E.lg_loose_values(E.knob_state()) == [("nba", "sl_drop", 0.15)])
 said = E.lg_force_off_pass(now)
 g = E.knob_state()["groups"]["nba"]
-ok("sl_drop is back at its 20-point start (its own value gone, as Undo does when it had none)", "sl_drop" not in g["lv"] and g["v"]["sl_drop"] == 0.20)
+ok("sl_drop is back at its 20-point start (written as the value, its stamp left alone)", g["lv"]["sl_drop"] == 0.20 and g["v"]["sl_drop"] == 0.20 and g["lat"]["sl_drop"] == now - 5000)
 ok("...the test value follows and the old reason words are gone", g["v"]["sl_drop"] == 0.20 and "sl_drop" not in g["why"])
 ok("...its next step waits for new bets (last-step time moved)", g["lstep_at"] == now)
 ok("...the watched trial is closed", g["lgu"].get("done") == "forced_off")
@@ -100,12 +100,12 @@ ok("the other engine copy is a no-op too", E2.lg_force_off_pass(now + 61) == [] 
 put_file(loosened_drop(prev_own=True), marker=False)
 E.lg_force_off_pass(now)
 g = E.knob_state()["groups"]["nba"]
-ok("it had its own 20 before: it goes back to its own 20 (not popped)", g["lv"].get("sl_drop") == 0.20 and g["lat"]["sl_drop"] == now)
+ok("it had its own 20 before: it goes back to its own 20 (not popped)", g["lv"].get("sl_drop") == 0.20 and g["lat"]["sl_drop"] == now - 5000)
 put_file({"nba": {"lv": {"sl_drop": 0.10}, "lat": {}, "v": {}, "hist": [step("sl_drop", 0.20, 0.15, False, now - 9000, undone=False),
                                                                         step("sl_drop", 0.15, 0.10, True, now - 5000)]}}, marker=False)
 E.lg_force_off_pass(now)
 g = E.knob_state()["groups"]["nba"]
-ok("two kept loosenings in a row (20 -> 15 -> 10): both taken back, to the value from before the first", "sl_drop" not in g["lv"] and g["v"]["sl_drop"] == 0.20
+ok("two kept loosenings in a row (20 -> 15 -> 10): both taken back, to the value from before the first", g["lv"]["sl_drop"] == 0.20 and g["v"]["sl_drop"] == 0.20
    and all(h.get("forced_off") for h in g["hist"][:2]))
 # a step the history has lost: never stop short of the start
 put_file({"nba": {"lv": {"sl_prog": 0.40}, "lat": {}, "v": {}, "hist": []}}, marker=False)
@@ -141,8 +141,8 @@ ok("...and the live path reads their pre-loosening values at once", E.knob_live_
    and E.knob_live_value("sl_span", "nba", None, E.knob_state(), {}, now)[0] == 240 and E.knob_live_value("sl_gap", "nba", None, E.knob_state(), {}, now)[0] == 240)
 E.lg_force_off_pass(now)
 g = E.knob_state()["groups"]["nba"]
-ok("sl_checks 4 -> back to 5, sl_span 210 -> 240 (it had no own value: none), sl_gap 270 -> 240",
-   g["lv"]["sl_checks"] == 5 and g["lv"].get("sl_span") is None and g["v"]["sl_span"] == 240 and g["lv"]["sl_gap"] == 240)
+ok("sl_checks 4 -> back to 5, sl_span 210 -> 240, sl_gap 270 -> 240",
+   g["lv"]["sl_checks"] == 5 and g["lv"].get("sl_span") == 240 and g["v"]["sl_span"] == 240 and g["lv"]["sl_gap"] == 240)
 ok("...none of them went past a start", all(not E.knob_loosens(n, K[n]["start"], g["lv"].get(n, K[n]["start"])) for n in ("sl_checks", "sl_span", "sl_gap")))
 
 # ---- 6. Pete turns loosening back on (or it was never off): nothing is reverted
@@ -203,7 +203,7 @@ ok("control: with no force-off the same Undo works (so the refusal came from the
 put_file(loosened_drop(), marker=False)
 lines, pushes = E.knob_pass(now, tune=False)
 ok("knob_pass reverts it and says so in its log lines", any("back to" in m and "turned loosening off" in m for m in lines)
-   and E.knob_state()["groups"]["nba"].get("lv", {}).get("sl_drop") is None)
+   and E.knob_state()["groups"]["nba"].get("lv", {}).get("sl_drop") == 0.20)
 put_file(loosened_drop(), marker=False)
 LG = E.ap_status_view(E.fa_state(), now).get("lossguards")
 ok("the status view with the force-off does not list a loosened league", LG["state"] == "held" and LG["leagues"] == [])
@@ -231,10 +231,10 @@ for rnd in range(5):
     [t.start() for t in ts]; [t.join() for t in ts]
     g = E.knob_state()["groups"]["nba"]
     n_lines = sum(len(o) for o in outs)
-    if n_lines != 1 or errs or len([h for h in g["hist"] if h.get("revert")]) != 1 or "sl_drop" in g["lv"]:
+    if n_lines != 1 or errs or len([h for h in g["hist"] if h.get("revert")]) != 1 or g["lv"].get("sl_drop") != 0.20:
         break
 ok("4 racing runs across both engine copies (5 rounds): exactly one revert, one history line, no error", n_lines == 1 and not errs
-   and len([h for h in g["hist"] if h.get("revert")]) == 1 and "sl_drop" not in g["lv"])
+   and len([h for h in g["hist"] if h.get("revert")]) == 1 and g["lv"].get("sl_drop") == 0.20)
 
 # ---- 13. the backup copy (the Pi) never writes
 put_file(loosened_drop(), marker=False)
@@ -268,3 +268,81 @@ for _ in range(60):
             if E.knob_loosens(n, v, nv) or E.knob_loosens(n, K[n]["start"], nv):
                 okall = False
 ok("60 random states: no loss guard ever ends looser than it began or looser than its start", okall)
+
+# ---- 15. (#201 review) the revert never changes which number is IN USE for the worse: a smart-table value with a newer stamp stays in force
+def in_use(n, g_, smart):
+    E.KNOB_STATE_CACHE["d"] = None
+    return E.knob_live_value(n, g_, [g_], E.knob_state(), smart, now)[0]
+
+
+for n_, lvv, frm_, smv, smk in (("sl_drop", 0.15, 0.20, 0.25, "sl_drop"), ("sl_prog", 0.40, 0.50, 0.60, "sl_prog")):
+    smart = {"nba": {"sl_n": max(E.SL_MIN_N, 60), "sl_prog": 0.60, "sl_drop": 0.25, "sl_at": int(now - 3000)}}
+    smart["nba"][smk] = smv
+    put_file({"nba": {"lv": {n_: lvv}, "lat": {n_: now - 9000}, "v": {n_: lvv}, "lstep_at": now - 9000,
+                      "hist": [step(n_, frm_, lvv, True, now - 9000)]}}, marker=False)
+    b4 = in_use(n_, "nba", smart)
+    E.lg_force_off_pass(now)
+    af = in_use(n_, "nba", smart)
+    ok(f"{n_}: with a newer stricter smart-table value the value in use is the same after the pass (never lower)", b4 == smv and af == b4)
+    put_file({"nba": {"lv": {n_: lvv}, "lat": {n_: now - 1000}, "v": {n_: lvv}, "lstep_at": now - 1000,
+                      "hist": [step(n_, frm_, lvv, True, now - 1000)]}}, marker=False)
+    smart["nba"]["sl_at"] = int(now - 3000)
+    b4 = in_use(n_, "nba", smart)
+    E.lg_force_off_pass(now)
+    af = in_use(n_, "nba", smart)
+    ok(f"{n_}: its own newer loosened value in use reads the start at once (the clamp) and stays there after the pass", b4 == frm_ and af == frm_)
+    put_file({"nba": {"lv": {n_: lvv}, "lat": {n_: now - 9000}, "v": {}, "hist": [step(n_, frm_, lvv, False, now - 9000)]}}, marker=False)
+    smart["nba"][smk] = smv
+    b4 = in_use(n_, "nba", smart)
+    E.lg_force_off_pass(now)
+    ok(f"{n_}: when it had no value of its own before, the revert still leaves the in-use value alone", in_use(n_, "nba", smart) == b4)
+
+okall = True
+random.seed(11)
+for _ in range(80):
+    groups, smart = {}, {}
+    for g_ in ("nba", "nfl"):
+        lv, lat = {}, {}
+        for n in E.KNOB_LOSS_GUARDS:
+            if random.random() < 0.7:
+                k = K[n]; vals = [k["min"] + i * k["step"] for i in range(int(round((k["max"] - k["min"]) / k["step"])) + 1)]
+                lv[n] = random.choice(vals); lat[n] = now - random.choice([100, 5000, 9000])
+        groups[g_] = {"lv": lv, "lat": lat, "v": {}, "hist": []}
+        smart[g_] = {"sl_n": random.choice([0, 80]), "sl_prog": random.choice([0.5, 0.6, 0.7]), "sl_drop": random.choice([0.15, 0.2, 0.25, 0.3]),
+                     "sl_at": int(now - random.choice([50, 3000, 8000]))}
+    put_file(groups, marker=False)
+    pre = {(g_, n): in_use(n, g_, smart) for g_ in groups for n in ("sl_prog", "sl_drop", "sl_checks", "sl_span", "sl_gap")}
+    E.lg_force_off_pass(now)
+    for (g_, n), v0 in pre.items():
+        v1 = in_use(n, g_, smart)
+        if v0 is not None and v1 is not None and E.knob_loosens(n, v0, v1):
+            okall = False
+ok("80 random states with smart tables: the value IN USE never ends looser than it began", okall)
+
+# ---- 16. the clamp's own error branch never loosens a tighter-than-start value
+class Bad(dict):
+    def get(self, *a):
+        raise RuntimeError("x")
+
+
+E.LG_FORCE["at"] = time.time(); E.LG_FORCE["off"] = True
+ok("clamp error branch: sl_gap 200 (tighter than its 300 start) stays 200, never 300", E._lg_clamp("sl_gap", 200, Bad()) == 200)
+ok("clamp error branch: sl_drop 15 pts (looser than its start) reads the start", E._lg_clamp("sl_drop", 0.15, Bad()) == 0.20)
+reset()
+
+# ---- 17. a knob-file save resets the 5-second force-off cache in the copy that wrote it
+put_file(loosened_drop(), marker=None)
+E.LG_FORCE["at"] = time.time(); E.LG_FORCE["off"] = False
+E._knob_save(lambda d: d.__setitem__("lg265_loosen_ok", False))
+ok("after a save the next read re-checks the marker (cache reset in the writing copy)", E.LG_FORCE["at"] < 0 and E.lg_force_off_now() is True)
+reset()
+
+# ---- 18. Undo's refusal is also checked inside the lock: a force-off set in the gap stops the Undo
+put_file({"nba": {"lv": {"sl_drop": 0.20}, "lat": {"sl_drop": now - 100}, "v": {"sl_drop": 0.20},
+                  "hist": [step("sl_drop", 0.15, 0.20, True, now - 100, revert=True)]}}, marker=None)
+real = E.lg_marker
+E.lg_marker = lambda: ("auto", "")            # the first check sees "not off", then Pete sets the force-off before the save
+d_ = json.load(open(KF)); d_["lg265_loosen_ok"] = False; E.save_json(KF, d_); reset()
+okc, msg = E.ap_undo(now + 10)
+E.lg_marker = real
+ok("a force-off set between the check and the save: the Undo does not loosen", okc is False and E.knob_state()["groups"]["nba"]["lv"]["sl_drop"] == 0.20)
