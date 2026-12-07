@@ -7,7 +7,7 @@ from the-odds-api.com). It never places a bet.
 Pythonista on iPhone: tap Run, set the sliders and switches, tap Build.
 Everything is remembered. No need to edit anything in this file.
 """
-import bisect, csv, zlib, datetime as dt, hashlib, html, itertools, json, math, os, random, re, shutil, statistics, sys, threading, time
+import bisect, csv, glob, zlib, datetime as dt, hashlib, html, itertools, json, math, os, random, re, shutil, statistics, sys, threading, time
 from collections import Counter, defaultdict
 from urllib.parse import quote, unquote
 import requests
@@ -6158,6 +6158,10 @@ def stoploss_params(tickers):
             out = {"prog": float(e["sl_prog"]), "drop": float(e.get("sl_drop", SL_DEFAULT["drop"])), "key": key}
             if key != k:
                 out.update(prog=max(out["prog"], SL_DEFAULT["prog"]), drop=max(out["drop"], SL_DEFAULT["drop"]))
+            else:
+                out["prog"] = max(out["prog"], more_prog_floor(time.time(), k))   # (#193) the same per-league floor as the knob path
+            if out["prog"] < SL_DEFAULT["prog"] - 1e-9:
+                out["early"] = True
             return out
     return dict(SL_DEFAULT, key=None)
 
@@ -30363,6 +30367,8 @@ def _aps_lossguards(now, cautious):
             state, text = "unknown", "I can't read the saved numbers file, so the loss guards can only get stricter, not looser."
         elif mk == "off":
             state, text = "held", "You turned loosening off, so the loss guards can only get stricter."
+            if glob.glob(KNOBS_FILE + ".damaged*"):
+                text += " (A damaged saved-numbers file was found and replaced; its copy is kept next to it, and loosening stays off until you turn it back on.)"
         elif ctl.get("paused") or "knobs" in ctl.get("frozen", ()):
             state, text = "frozen", "Autopilot's smart sell numbers are paused (or switched off), so the loss guards do not move."
         elif cautious:
@@ -33862,7 +33868,7 @@ def _knob_save(fn):
             damaged = True
         if damaged:                                   # keep the damaged copy, start clean, and start with loosening OFF (the force-off)
             try:
-                shutil.copyfile(KNOBS_FILE, KNOBS_FILE + ".damaged")
+                shutil.copyfile(KNOBS_FILE, f"{KNOBS_FILE}.damaged.{int(time.time() * 1000)}")   # timestamped: a second damage never overwrites the first copy
             except Exception:
                 pass
             d[LGU_FORCE_OFF_MARKER] = False
@@ -34621,9 +34627,9 @@ LGU_KEEP_N = 10                                   # fresh settled bets a looseni
 def lg_trial_verdict(back, at):
     """Pure. ('pending' | 'keep' | 'revert', fresh bets, dollars): how a loosened loss guard did on the settled bets AFTER it went live.
     `back` = the judge's per-bet dollars [(kick, dollars, stake)] of going back to the old value from the loosened one (positive = the
-    old value would have done better). Under LGU_KEEP_N fresh bets it is still 'pending' (never kept early); at or over, it is
-    reverted when going back would have gained, else kept."""
-    fresh = [x for x in back if (x[0] or 0) > at]
+    old value would have done better). Only bets the setting CHANGED count (a bet it never touched is no evidence either way). Under LGU_KEEP_N of those it is still
+    'pending' (never kept early, and no further loosening); at or over, it is reverted when going back would have gained, else kept."""
+    fresh = [x for x in back if (x[0] or 0) > at and abs(x[1]) > KNOB_EPS]   # only bets the loosened setting actually changed count
     if len(fresh) < LGU_KEEP_N:
         return "pending", len(fresh), 0.0
     gain = sum(d for _, d, _ in fresh if abs(d) > KNOB_EPS)

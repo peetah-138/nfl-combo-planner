@@ -10,7 +10,7 @@
 # step, a strict bar), the sell path trusts it only from a fresh in-memory verdict (never a saved number alone), and below 50% BOTH the
 # loss cut and singles B also need the live model condition (a modelled win pick with a fresh two-sided book where the rule says cut).
 # The brake, a freeze or pause, an unreadable control file or marker file block loosening; tightening is never gated. Undo takes a step back.
-import os, time, tempfile, importlib.util, json
+import os, time, tempfile, importlib.util, json, glob
 os.environ["COMBOWATCH_HOME"] = os.path.abspath("wahome")
 spec = importlib.util.spec_from_file_location("E", "wahome/engine.py"); E = importlib.util.module_from_spec(spec); spec.loader.exec_module(E)
 E.CFG["loss_cut_default"] = False
@@ -282,6 +282,21 @@ E.store_rows = lambda *a, **k: (_ for _ in ()).throw(AssertionError("the sell pa
 ok("the clamp is memory only (no database read in the sell path)", E.stoploss_params([SLT])["prog"] == 0.45)
 E.ecg_load_rows, E.store_rows = real_load2, real_rows2
 E.ECG_CACHE.update(at=0.0, v=None)
+# the older smart-table path (self-tuning off) gets the same per-league floor
+json.dump({"nba": {"n": 45, "floor": 1.5, "lam": 1.0, "loss": None, "sl_n": 60, "sl_prog": 0.40, "sl_drop": 0.15}, "_at": now}, open(E.SMART_FILE, "w"))
+E.SMART_CACHE["at"] = 0
+E.CFG["knobs_live"] = False; E.save_json(E.MAIN_SAVED, {"knobs_live": False}); E.KNOB_SWITCH["on"] = None
+E.save_json(E.KNOBS_FILE, {}); E.KNOB_STATE_CACHE["d"] = None
+sp_ = E.stoploss_params([SLT])
+ok("smart-table fallback: a league's saved 40% with no record behind it is 50%", sp_["prog"] == 0.50 and sp_["key"] == "nba" and not sp_.get("early"))
+E.ECG_CACHE.update(at=now, v=V_("QUALIFIES", nba=0.35))
+sp_ = E.stoploss_params([SLT])
+ok("...with the league's record behind it the 40% is used and marked early", sp_["prog"] == 0.40 and sp_.get("early") is True)
+E.ECG_CACHE.update(at=now, v=V_("QUALIFIES", nba=0.45))
+ok("...and only down to what the record backs (45%)", E.stoploss_params([SLT])["prog"] == 0.45)
+E.ECG_CACHE.update(at=0.0, v=None)
+json.dump({"nba": {"n": 45, "floor": 1.5, "lam": 1.0, "loss": None, "sl_n": 60}, "_at": now}, open(E.SMART_FILE, "w"))
+E.SMART_CACHE["at"] = 0
 E.save_json(E.KNOBS_FILE, {}); E.KNOB_STATE_CACHE["d"] = None
 
 # ---- 5. through the real weekly stepper
@@ -291,6 +306,7 @@ bets = [({"id": i, "stake": 5.0, "kick": now - 50 * 86400 + i * 86400 * 0.75, "p
           "legs": [{"ticker": "KXNBAGAME-X%d-LAL" % i}]}, [], []) for i in range(60)]
 real_judge = E.knob_judge
 real_unlock_gate = E.ecg_unlock_gate
+real_load_rows = E.ecg_load_rows
 fa_path = E._fa_path()
 UG = []                                                 # every call the stepper made to the strict early-cut gate: (group, to, since)
 
@@ -333,7 +349,7 @@ def tune(knob, to, verdict="QUALIFIES", gain=True, frm_lv=None, extra=None, now_
 
 
 def fresh():
-    for f in (E.KNOBS_FILE, fa_path, E.KNOBS_FILE + ".damaged"):
+    for f in [E.KNOBS_FILE, fa_path] + glob.glob(E.KNOBS_FILE + ".damaged*"):
         try:
             os.remove(f)
         except OSError:
@@ -465,9 +481,16 @@ E.KNOB_STATE_CACHE["d"] = None
 ok("(before) a damaged file reads as 'bad'", E.lg_marker()[0] == "bad")
 E._knob_save(lambda d: d.update(probe=1))
 ok("after a save over a damaged file the marker is OFF (loosening stays off), not 'no marker'", E.lg_marker()[0] == "off")
-ok("...the damaged copy is kept next to it", os.path.exists(E.KNOBS_FILE + ".damaged") and open(E.KNOBS_FILE + ".damaged").read() == "{not json")
+ok("...the damaged copy is kept next to it", len(glob.glob(E.KNOBS_FILE + ".damaged*")) == 1 and open(glob.glob(E.KNOBS_FILE + ".damaged*")[0]).read() == "{not json")
 ok("...and the file is valid again and the save went through", E.load_json(E.KNOBS_FILE, None).get("probe") == 1)
 ok("...a loosening is refused over it", not E.lg_unlock("sl_drop", 0.20, 0.15, GOOD, False, CTL, "nba")[0])
+LGd = E.ap_status_view(E.fa_state(), now).get("lossguards")
+ok("...and the status view says plainly that a damaged file was replaced and its copy kept", "damaged" in LGd["text"] and LGd["state"] == "held")
+open(E.KNOBS_FILE, "w").write("[9]")
+E.KNOB_STATE_CACHE["d"] = None
+time.sleep(0.01)
+E._knob_save(lambda d: d.update(probe=2))
+ok("a second damage keeps BOTH copies (the first is never overwritten)", len(glob.glob(E.KNOBS_FILE + ".damaged*")) == 2)
 fresh()
 open(E.KNOBS_FILE, "w").write("[1, 2]")
 E.KNOB_STATE_CACHE["d"] = None
@@ -493,8 +516,11 @@ mk_back = lambda n, d: [(now + 3600 * (i + 1), d, 5.0) for i in range(n)]
 ok("lg_trial_verdict: under 10 fresh bets is pending whatever they did", E.lg_trial_verdict(mk_back(9, 5.0), now)[0] == "pending" and E.lg_trial_verdict(mk_back(9, 0.0), now)[0] == "pending")
 ok("...bets before the step do not count", E.lg_trial_verdict([(now - 3600 * i, 0.0, 5.0) for i in range(30)], now)[0] == "pending")
 ok("...10 fresh and going back would gain: revert; no gain from going back: keep",
-   E.lg_trial_verdict(mk_back(10, 1.0), now)[0] == "revert" and E.lg_trial_verdict(mk_back(10, 0.0), now)[0] == "keep"
-   and E.lg_trial_verdict(mk_back(10, -1.0), now)[0] == "keep")
+   E.lg_trial_verdict(mk_back(10, 1.0), now)[0] == "revert" and E.lg_trial_verdict(mk_back(10, -1.0), now)[0] == "keep")
+ok("...10 settled bets the looser setting never changed are NO evidence: still pending, never kept",
+   E.lg_trial_verdict(mk_back(10, 0.0), now)[0] == "pending" and E.lg_trial_verdict(mk_back(30, 0.001), now)[:2] == ("pending", 0)
+   and E.lg_trial_verdict(mk_back(9, -1.0) + mk_back(10, 0.0), now)[0] == "pending"
+   and E.lg_trial_verdict(mk_back(10, -1.0) + mk_back(10, 0.0), now)[:2] == ("keep", 10))
 
 
 def fresh_bets(n, start, step=3600 * 20):
@@ -502,7 +528,7 @@ def fresh_bets(n, start, step=3600 * 20):
               "legs": [{"ticker": "KXNBAGAME-Y%d-LAL" % i}]}, [], []) for i in range(n)]
 
 
-def run2(nfresh, back_gain, later):
+def run2(nfresh, back_gain, later, bar_moved=False):
     """Run 1 loosens sl_drop 20 -> 15 pts (with sl_checks sitting at 4 so a second guard could also loosen). Run 2, `later` days on, sees
     `nfresh` new bets; going back to 20 pts is worth `back_gain` a bet on them; both other loosenings also show a clear gain."""
     fresh()
@@ -517,7 +543,13 @@ def run2(nfresh, back_gain, later):
         if (nm, t_) in (("sl_checks", 3), ("sl_drop", 0.10)):    # another loosening that looks great on every 4th bet
             return [(k, (0.9 if i % 4 == 0 else 0.0), s) for i, (k, _, s) in enumerate(base)]
         return base
-    g2, _ = tune("sl_drop", 0.10, bets_=allb, now_=t2, jdf=jdf)
+    real_bar = E.sbar_moved_week
+    if bar_moved:
+        E.sbar_moved_week = lambda g_, n_: True               # the sale bar stepped this week in that league
+    try:
+        g2, _ = tune("sl_drop", 0.10, bets_=allb, now_=t2, jdf=jdf)
+    finally:
+        E.sbar_moved_week = real_bar
     return st1, g2
 
 
@@ -525,13 +557,89 @@ st1, g2 = run2(5, 0.0, 20)
 ok("run 1 loosened sl_drop and started the watch", st1["lv"].get("sl_drop") == 0.15 and st1["lgu"]["knob"] == "sl_drop" and not st1["lgu"].get("done"))
 ok("5 fresh bets: still pending, so NO other guard loosens (one at a time per league): sl_drop stays 15, sl_checks stays 4",
    g2["lv"].get("sl_drop") == 0.15 and g2["lv"].get("sl_checks") == 4 and not g2["lgu"].get("done"))
+st1, g2 = run2(12, -0.5, 20)
+ok("12 fresh bets and going back would have LOST: kept (and only now)", g2["lgu"].get("done") == "kept" and g2["lv"].get("sl_drop") == 0.15)
 st1, g2 = run2(12, 0.0, 20)
-ok("12 fresh bets and going back would not have gained: kept (and only now)", g2["lgu"].get("done") == "kept" and g2["lv"].get("sl_drop") == 0.15)
+ok("12 fresh bets the looser setting never changed: NOT kept (no evidence), still watched, nothing else loosens",
+   g2["lgu"].get("done") is None and g2["lv"].get("sl_drop") == 0.15 and g2["lv"].get("sl_checks") == 4)
 st1, g2 = run2(12, 1.5, 20)
 ok("12 fresh bets and going back would have gained: REVERTED to the 20-point start", g2["lgu"].get("done") == "reverted" and g2["lv"].get("sl_drop") == 0.20)
 ok("...the revert is in the move log in plain words", any(x.get("revert") and "back to" in x.get("say", "") for x in g2.get("last", [])))
 st1, g2 = run2(9, 1.5, 20)
 ok("9 fresh bets, even if they lost: not yet (never decided early)", g2["lgu"].get("done") is None and g2["lv"].get("sl_drop") == 0.15)
+
+# ---- 6c2. the real strict gate, run for real (the stepper tests above stub it): normal-bar evidence is not enough for a loosening
+def _rows_at(n, **kw):
+    return [row(i, **kw) for i in range(n)]
+r25, r35 = _rows_at(25), _rows_at(35)
+ok("setup: 25 would-cut results pass the normal bar but are not enough for the strict one",
+   G(r25, lo=0.45, group="nba")["verdict"] == "QUALIFIES" and G(r25, lo=0.45, group="nba", strict=True)["verdict"] == "COLLECTING")
+ok("ecg_unlock_gate (the real one): 25 results that pass the normal bar do NOT unlock; 35 do",
+   E.ecg_unlock_gate({"rows": r25}, "nba", 0.45, 0)["verdict"] != "QUALIFIES"
+   and E.ecg_unlock_gate({"rows": r35}, "nba", 0.45, 0)["verdict"] == "QUALIFIES")
+old_cut = max(r["ts"] for r in r35) + 1
+ok("ecg_unlock_gate counts only results after the league's last step: all 35 older than the step = nothing (not the old record again)",
+   E.ecg_unlock_gate({"rows": r35}, "nba", 0.45, old_cut)["n"] == 0 and E.ecg_unlock_gate({"rows": r35}, "nba", 0.45, old_cut)["verdict"] != "QUALIFIES")
+half = sorted(r["ts"] for r in r35)[9]
+ok("...and a step in the middle leaves just the newer 25 (the older 10 are used up)",
+   E.ecg_unlock_gate({"rows": r35}, "nba", 0.45, half)["n"] == 25)
+ok("ecg_unlock_gate on an unreadable table: UNREADABLE, never a pass",
+   (lambda: (setattr(E, "ecg_load_rows", lambda: (_ for _ in ()).throw(OSError("x"))), E.ecg_unlock_gate({}, "nba", 0.45, 0))[1]["verdict"])() == "UNREADABLE")
+E.ecg_load_rows = real_load_rows
+
+# the live rule's own 2-cent edge: a model chance between (bid net of the fee) less the edge and the bid net of the fee is NOT a cut
+b_ = 0.50
+net_ = CUT(b_)
+ok("early_cut_cond: the model chance 1 cent under what a sale nets is NOT enough (needs a 2-cent edge)",
+   not E.early_cut_cond(net_ - 0.01, b_, b_ + 0.02) and not E.early_cut_cond(net_ - 0.005, b_, b_ + 0.02) and not E.early_cut_cond(net_, b_, b_ + 0.02))
+ok("...2 cents under is a cut, and the same row is no would-cut result in the gate either",
+   E.early_cut_cond(net_ - 0.02, b_, b_ + 0.02) and E.early_cut_cond(net_ - 0.03, b_, b_ + 0.02)
+   and G([row(i, mq=net_ - 0.01) for i in range(30)], lo=0.45, group="nba")["n"] == 0
+   and G([row(i, mq=net_ - 0.03) for i in range(30)], lo=0.45, group="nba")["n"] == 30)
+
+# a league whose 45% window fails keeps its 50% start even when the deeper 40% window looks fine (the descent stops at the first miss)
+def _gate_for(rows):
+    E.ecg_load_rows = lambda: rows
+    try:
+        v = E.ecg_gate(now)
+    finally:
+        E.ecg_load_rows = real_load_rows
+    return v
+lose45 = [row(i, played=0.47, out=1, ts=now - 86400 * 60 + i * 3600) for i in range(25)]      # held: cutting at 45-50% played lost
+win40 = [row(100 + i, played=0.42, out=0, ts=now - 86400 * 30 + i * 3600) for i in range(150)]  # 40-45% played: cutting won
+v_ = _gate_for(lose45 + win40)
+nba_ = v_["leagues"]["nba"]
+ok("setup: the 45% window FAILS and the 40% window QUALIFIES for this league", nba_["by"][0.45]["verdict"] == "FAILS" and nba_["by"][0.40]["verdict"] == "QUALIFIES")
+ok("...so its floor stays 0.50 (never skips over the failed window)", nba_["floor"] == 0.50 and E.more_prog_floor(now, "nba") == 0.50)
+v_ = _gate_for([row(i, played=0.47) for i in range(30)])
+ok("a league with all three windows qualifying steps all the way to 35%", v_["leagues"]["nba"]["floor"] == 0.35 and E.more_prog_floor(now, "nba") == 0.35)
+
+# normal-bar evidence for a loosened loss guard is not enough: the stricter t bar (3, not 2) applies, so it must NOT go live
+def noisy(base, rows, nm, t_):
+    """Every 2nd bet gains 1.0 or loses 0.3 in turn: clear on the normal bar (t about 2.5), under the strict one (3)."""
+    if nm == "sl_drop" and t_ == 0.15:
+        return [(k, ((1.0 if (i // 2) % 2 == 0 else -0.3) if i % 2 == 0 else 0.0), s_) for i, (k, _, s_) in enumerate(base)]
+    return base
+ds_ = [(now - 50 * 86400 + i * 86400 * 0.75, noisy([(now - 50 * 86400 + j * 86400 * 0.75, 0.0, 5.0) for j in range(60)], None, "sl_drop", 0.15)[i][1], 5.0) for i in range(60)]
+ev_n, ev_s = E.knob_evidence(ds_, 300, None), E.knob_evidence(ds_, 300, None, E.KNOB_EVIDENCE_STRICT)
+ok("setup: that evidence passes the normal bar and not the strict one", ev_n["ok"] and not ev_s["ok"] and 2.0 <= ev_n["t"] < 3.0)
+fresh()
+g, r = tune("sl_drop", 0.15, jdf=noisy)
+ok("the stepper: a loosened loss guard with normal-bar-only evidence stays a test and does not go live",
+   "sl_drop" not in (g.get("lv") or {}) and r.get(0.15, {}).get("status") != "stepped" and not r.get(0.15, {}).get("unlock"))
+
+# the revert is a tightening back to a proven value: a sale-bar step this week does not hold it back (a non-revert live step it does)
+fresh()
+st1, g2 = run2(12, 1.5, 20, bar_moved=True)
+ok("a revert goes ahead within a week of a sale-bar step (back to the 20-point start)", g2["lgu"].get("done") == "reverted" and g2["lv"].get("sl_drop") == 0.20)
+fresh()
+real_bar0 = E.sbar_moved_week
+E.sbar_moved_week = lambda g_, n_: True
+try:
+    g, r = tune("sl_drop", 0.15)
+finally:
+    E.sbar_moved_week = real_bar0
+ok("...but a first loosening is held that week (one sell setting moves per league per week)", "sl_drop" not in (g.get("lv") or {}))
 
 # ---- 6d. sl_checks, sl_span and sl_gap start AT their outer bound: they can only loosen back from a tightened value
 tests_b = (("sl_checks", 4, 3, 3, 2), ("sl_span", 210, 180, 180, 150), ("sl_gap", 270, 300, 300, 330))
