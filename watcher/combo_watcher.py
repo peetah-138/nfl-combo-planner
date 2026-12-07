@@ -2651,6 +2651,18 @@ def history_loop(E, every=900):
         time.sleep(every)
 
 
+def shadow_flush_loop(E, every=30):
+    """(#171) The live-loop engine copy (E) queues the early-cut and state-aware loss-cut shadow rows, but only the odds engine copy (H) runs the
+    sale follow-up pass that used to write them, so E's rows never reached the database and E's early-cut verdict stayed empty. This writes
+    what E queued and keeps E's verdict fresh, on its own thread (never the live loop's, never under odds.lock). Never raises."""
+    while True:
+        try:
+            E.shadow_flush()
+        except Exception as err:
+            log("shadow flush:", type(err).__name__, err)
+        time.sleep(every)
+
+
 SHADOW_LEAGUES = ("nfl", "nba", "nhl", "ncaaf", "ncaamb", "ahl")
 
 
@@ -3378,6 +3390,7 @@ def webapp_main():
         except Exception as err:
             log("manual buy alert failed:", type(err).__name__)
     A.MANUAL_ALERT = manual_alert
+    threading.Thread(target=shadow_flush_loop, args=(A,), daemon=True, name="shadowflushA").start()   # (#171) this copy flushes what it queues too
     try:                                            # get data, odds and trades through the hub like the phone
         c = json.load(open(CONF))                   # does: one shared cache, one set of odds credits
         hub = {"topic": c["topic"], "secret": c["secret"], "hub": f"http://127.0.0.1:{c.get('hub_port', 8765)}"}
@@ -6887,6 +6900,7 @@ def main():
     try:
         E.store_open(os.path.join(HOME, "combo_history.db"))
         threading.Thread(target=history_loop, args=(E,), daemon=True, name="history").start()
+        threading.Thread(target=shadow_flush_loop, args=(E,), daemon=True, name="shadowflush").start()
         threading.Thread(target=ensure_crypto, daemon=True, name="crypto").start()
     except Exception as err:
         log("history off:", type(err).__name__, err)
