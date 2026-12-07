@@ -158,7 +158,7 @@ def post(rows, out=1, disc=None, lost_at=None, weak=T):
     return E._lcs_held_late_combo({"ts": T0, "ticker": CB, "kind": "combo", "leg": weak}, float(out), disc)
 
 
-TR = [(120, 0.14, 0.15, 0.5, 0.9, 0.9), (900, 0.1, 0.12, 0.05, 0.9, 0.5)]     # trouble leg, late at the second row
+TR = [(120, 0.14, 0.15, 0.5, 0.9, 0.9), (300, 0.1, 0.12, 0.05, 0.9, 0.5)]     # trouble leg, late at the second row
 v = post(TR)
 ok("(A) still trailing late: held = discount x combo chance x the combo haircut", v is not None and abs(v - round(HC * D * 0.1, 4)) < 1e-9)
 v2 = post(TR, disc=0.99)
@@ -167,13 +167,13 @@ v3 = post(TR, disc=0.6)
 ok("(A) a harsher logged discount lowers the held value", v3 is not None and abs(v3 - round(HC * min(D, 0.6) * 0.1, 4)) < 1e-9 and v3 <= v)
 ok("(A) the combo that WON in the end is still scored at the late sale value", post(TR, out=1) < 0.2)
 ok("(A) an unusable logged discount is ignored", abs(post(TR, disc=7) - v) < 1e-9)
-REC = [(120, 0.14, 0.15, 0.5, 0.9, 0.9), (900, 0.6, 0.7, 0.05, 0.9, 0.05)]
+REC = [(120, 0.14, 0.15, 0.5, 0.9, 0.9), (300, 0.6, 0.7, 0.05, 0.9, 0.05)]
 ok("(A) recovered above the line with EVERY leg's game late: held keeps how it ended (win)", post(REC, out=1) == 1)
 ok("(A) ...and how it ended (loss)", post(REC, out=0) == 0)
-REC2 = [(120, 0.14, 0.15, 0.5, 0.9, 0.9), (900, 0.6, 0.7, 0.05, 0.9, 0.5)]
+REC2 = [(120, 0.14, 0.15, 0.5, 0.9, 0.9), (300, 0.6, 0.7, 0.05, 0.9, 0.5)]
 ok("(A) P2: weakest leg late but another leg's game still in play, record just stops: NOT counted", post(REC2, out=1) is None)
 ok("(A) P2 variant: a leg not started yet (no clock), record stops: NOT counted",
-   post([(120, 0.1, 0.15, 0.5, 0.6, None), (900, 0.5, 0.8, 0.05, 0.6, None)], out=1) is None)
+   post([(120, 0.1, 0.15, 0.5, 0.6, None), (300, 0.5, 0.8, 0.05, 0.6, None)], out=1) is None)
 L = lambda tk, q, frac, res="": {"tk": tk, "side": "yes", "q": q, "res": res, "frac": frac}
 def postl(rows, out=1):
     fresh(); lrow(CB, ts=T0, out=out)
@@ -181,25 +181,34 @@ def postl(rows, out=1):
         E.store_x("insert into combo_post_sale values(?,?,?,?,?)", (T0 + dt, CB, q, 0, json.dumps(lj)))
     return E._lcs_held_late_combo({"ts": T0, "ticker": CB, "kind": "combo", "leg": T}, float(out), None)
 ok("(A) P1: trouble leg's clock unreadable through the late stretch, combo then WON: NOT counted (the closing all-settled row is not 'decided')",
-   postl([(120, 0.1, [L(T, 0.15, 0.5), L(T2, 0.9, 0.9)]), (900, 0.1, [L(T, 0.15, None), L(T2, 0.9, 0.5)]),
-          (1800, 0.1, [L(T, 0.15, None), L(T2, 0.9, 0.2)]), (5000, 1.0, [L(T, 1.0, None, "yes"), L(T2, 1.0, None, "yes")])], out=1) is None)
+   postl([(120, 0.1, [L(T, 0.15, 0.5), L(T2, 0.9, 0.9)]), (300, 0.1, [L(T, 0.15, None), L(T2, 0.9, 0.5)]),
+          (480, 0.1, [L(T, 0.15, None), L(T2, 0.9, 0.2)]), (660, 1.0, [L(T, 1.0, None, "yes"), L(T2, 1.0, None, "yes")])], out=1) is None)
 ok("(A) P1 variant: no readable clock at all and the final row all settled: NOT counted",
-   postl([(120, 0.1, [L(T, 0.15, 0.5), L(T2, 0.9, 0.9)]), (5000, 1.0, [L(T, 1.0, None, "yes"), L(T2, 1.0, None, "yes")])], out=1) is None)
+   postl([(120, 0.1, [L(T, 0.15, 0.5), L(T2, 0.9, 0.9)]), (660, 1.0, [L(T, 1.0, None, "yes"), L(T2, 1.0, None, "yes")])], out=1) is None)
 ok("(A) decided before the late stretch with nothing settled and every clock readable: still counted (the singles rule)",
-   postl([(120, 0.99, [L(T, 0.99, 0.5), L(T2, 0.995, 0.5)]), (5000, 1.0, [L(T, 1.0, None, "yes"), L(T2, 1.0, None, "yes")])], out=1) == 1)
+   postl([(120, 0.99, [L(T, 0.99, 0.5), L(T2, 0.995, 0.5)]), (660, 1.0, [L(T, 1.0, None, "yes"), L(T2, 1.0, None, "yes")])], out=1) == 1)
 ok("(A) every game late but one leg's chance unknown, record stops: NOT counted (a missing chance is never 'above the line')",
    postl([(120, 0.7, [L(T, 0.7, 0.05), L(T2, None, 0.05)])], out=1) is None)
+ok("(A) P4: decided before the late mark, then a leg settles and the other falls to 30%, rows stop: NOT counted",
+   postl([(120, 0.98, [L(T, 0.99, 0.5), L(T2, 0.99, 0.5)]), (300, 0.3, [L(T, 1.0, 0.4, "yes"), L(T2, 0.3, 0.4)])], out=1) is None)
+ok("(A) P5: no rows from the cut until both legs are late and above the line: NOT counted (a hole before the first row)",
+   postl([(4000, 0.9, [L(T, 0.95, 0.05), L(T2, 0.95, 0.05)])], out=1) is None)
+ok("(A) a hole between two rows (watcher down) before the deciding row: NOT counted",
+   postl([(120, 0.98, [L(T, 0.99, 0.5), L(T2, 0.99, 0.5)]), (3000, 0.98, [L(T, 0.99, 0.05), L(T2, 0.99, 0.05)])], out=1) is None)
+ok("(A) the same record without the holes IS counted",
+   postl([(120, 0.98, [L(T, 0.99, 0.5), L(T2, 0.99, 0.5)]), (300, 0.98, [L(T, 0.99, 0.05), L(T2, 0.99, 0.05)])], out=1) == 1)
+ok("(A) the row cap covers every combo at once (pruning never cuts a live record's start)", E.PSE["max_rows"] >= E.PSE["max_combos"] * E.PSE["per_combo"])
 ok("(A) one leg settled yes, the other trailing late with the clock gone: NOT counted",
-   postl([(120, 0.1, [L(T, 0.15, 0.5), L(T2, 0.9, 0.5)]), (900, 0.15, [L(T, 0.15, None), L(T2, 1.0, None, "yes")])], out=1) is None)
+   postl([(120, 0.1, [L(T, 0.15, 0.5), L(T2, 0.9, 0.5)]), (300, 0.15, [L(T, 0.15, None), L(T2, 1.0, None, "yes")])], out=1) is None)
 ok("(A) the OTHER leg in trouble and late also counts (any trouble leg, as live)",
-   post([(120, 0.3, 0.7, 0.5, 0.4, 0.5), (900, 0.1, 0.7, 0.5, 0.15, 0.05)]) is not None)
+   post([(120, 0.3, 0.7, 0.5, 0.4, 0.5), (300, 0.1, 0.7, 0.5, 0.15, 0.05)]) is not None)
 ok("(A) decided (97%) before the late stretch: held keeps how it ended", post([(120, 0.98, 0.99, 0.5, 0.99, 0.5)], out=1) == 1)
 ok("(A) mid-game record still under the line: unknown, NOT counted", post([(120, 0.14, 0.15, 0.5, 0.9, 0.9)]) is None)
 ok("(A) not decided and never late: NOT counted", post([(120, 0.9, 0.9, 0.5, 0.9, 0.9)]) is None)
 ok("(A) no post-sale rows at all: NOT counted", post([]) is None)
 ok("(A) rows only BEFORE the cut do not count", post([(-500, 0.1, 0.12, 0.05, 0.9, 0.5)]) is None)
-ok("(A) a trouble leg with no readable clock: skipped, never guessed", post([(900, 0.1, 0.12, None, 0.9, 0.5)]) is None)
-ok("(A) a late moment with no combo chance: NOT counted (missing is never zero)", post([(900, None, 0.12, 0.05, 0.9, 0.5)]) is None)
+ok("(A) a trouble leg with no readable clock: skipped, never guessed", post([(300, 0.1, 0.12, None, 0.9, 0.5)]) is None)
+ok("(A) a late moment with no combo chance: NOT counted (missing is never zero)", post([(300, None, 0.12, 0.05, 0.9, 0.5)]) is None)
 ok("(A) a leg lost while the combo ended lost: held paid nothing", post([(120, 0.0, 0.0, 0.5, 0.9, 0.5)], out=0, lost_at=120) == 0)
 ok("(A) a leg lost yet the combo WON (a miss was allowed): NOT counted", post([(120, 0.0, 0.0, 0.5, 0.9, 0.5)], out=1, lost_at=120) is None)
 ok("(A) a row with no weak leg: NOT counted", post(TR, weak=None) is None)
@@ -283,7 +292,7 @@ def seed(n, prefix, out=win80, lg="nba", post_rows=True):
         lsale(tk, ts + 60, 0.3)
         if post_rows:
             lgj = [{"tk": T, "side": "yes", "q": 0.12, "res": "", "frac": 0.05}, {"tk": T2, "side": "yes", "q": 0.9, "res": "", "frac": 0.5}]
-            E.store_x("insert into combo_post_sale values(?,?,?,?,?)", (ts + 900, tk, 0.108, 0, json.dumps(lgj)))
+            E.store_x("insert into combo_post_sale values(?,?,?,?,?)", (ts + 300, tk, 0.108, 0, json.dumps(lgj)))
 
 
 fresh(); seed(2, "Z")

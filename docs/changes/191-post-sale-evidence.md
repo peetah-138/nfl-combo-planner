@@ -21,11 +21,13 @@ Bounds: one row per 180 s per combo, 1440 rows a combo (the whole 3-day window a
 
 - `_lcs_held_late_combo` now mirrors the singles twin. "How it ended" is returned only with positive evidence: a lost leg on a combo that ended lost; a recorded moment where EVERY unsettled leg's game was late and none under the line; or the last row BEFORE the late mark, nothing settled and every clock readable, already decided (97%/3%). The closing all-legs-settled row is never read as decided (it made every won combo look decided), and a trouble leg with an unreadable clock at any moment makes the record unusable (None). A record that just stops (row or age limit) is None.
 - The recorder frees a combo's slot when it leaves the view; a combo past its age is marked done.
-- Held-combo (`acted=1`) rows count toward the combo pool only from `LCS_COMBO_HELD_FROM` (2026-12-06), so pre-#942 held combos (no 90% stand-down) cannot influence the first ON step.
+- Held-combo (`acted=1`) rows count toward the combo pool only from `LCS_COMBO_HELD_FROM` (2026-12-07 00:00 UTC, after #942's stand-down reached main on 12-06 11:01 PT; #924's held combos had no 90% stand-down), so pre-#942 held combos (no 90% stand-down) cannot influence the first ON step.
 - The held value uses the LOWER of Kalshi's usual discount and the discount logged at the real sale (it used the higher one, which flattered the hold side).
 - `pse_sample`: an open leg with no live chance, or two open legs from the same game, gives no combo chance (None) instead of a stored pre-game chance or an independence product.
 - Freeze of the base league (`frozen['nba']`) also freezes `nba|combo`.
 - Tests: `t_loss_cut_state.py` drives the real `auto_sell_now` with the combo pool on (a would-veto combo mid-game is not sold; sold at 90% played, with guards failing nothing new is sold, and with a cautious brake, damaged file, Freeze, league frozen, or kill switch off); regression tests for both reviewer probes in `t_post_sale_evidence.py`. The source-text hold-only check is gone.
+
+Round 2: a hole in the record (two rows, or the cut and the first row, more than 3x `PSE['every']` apart) before the deciding row makes the combo uncounted; a "decided" read is dropped if any later row is undecided again; `PSE['max_rows']` is 60000 so pruning never covers fewer rows than 40 combos x 1440.
 
 ## Not included
 

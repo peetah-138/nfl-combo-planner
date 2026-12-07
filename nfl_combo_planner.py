@@ -36236,8 +36236,8 @@ def _lcs_held_late(r, out):
 # chances, which are settled and, from scores already in memory, each leg's share of the game left. NO new request, no sleep, no
 # lock but the history's own (never odds.lock), bounded four ways (a sample gap, rows per combo, combos at once, an age) and pruned
 # well past the evidence's own lookback. It feeds ONLY `_lcs_held_late_combo`, which feeds only the combo pool's evidence.
-LCS_COMBO_HELD_FROM = 1796515200      # 2026-12-06: held-combo shadow rows older than the combo veto (#191) are not evidence for the combo pool
-PSE = {"every": 180, "per_combo": 1440, "max_combos": 40, "age": 3 * 86400, "max_rows": 40000, "cands": 120, "cand_days": 5,
+LCS_COMBO_HELD_FROM = 1796601600      # 2026-12-07 00:00 UTC, after #942's stand-down + combo block reached main (12-06 11:01 PT; #924's held combos before it had no 90% stand-down): held-combo shadow rows older than the combo veto (#191) are not evidence for the combo pool
+PSE = {"every": 180, "per_combo": 1440, "max_combos": 40, "age": 3 * 86400, "max_rows": 60000, "cands": 120, "cand_days": 5,
        "prune_every": 3600}
 PSE["keep"] = (LCS["days"] * 86400) + AP_HOLD + 7 * 86400     # longer than the evidence's lookback plus a Pete Undo's hold, or the weekly step could lose its data
 PSE_STATE = {"ddl": None, "cands": (0.0, frozenset()), "n": {}, "first": {}, "at": {}, "done": set(), "prune": 0.0}
@@ -36410,8 +36410,15 @@ def _lcs_held_late_combo(r, out, disc=None):
         late_at = LCS["late_elapsed"] - 1e-9
         islate = lambda l: l.get("frac") is not None and (1.0 - float(l["frac"])) >= late_at
         gap = late_all = False
+        prev = float(r["ts"])
+        after = []                                                 # combo chances recorded after `pre`
         pre = None                                                 # the last row before the late mark with nothing settled
         for x in rows:
+            if float(x["ts"]) - prev > 3 * PSE["every"]:
+                return None                                        # a hole in the record (watcher down or the Mac off): what happened in it is unknown
+            prev = float(x["ts"])
+            if pre is not None and x.get("q") is not None:
+                after.append(float(x["q"]))
             if x.get("lost"):
                 return float(out) if float(out) == 0.0 else None   # a dead combo is worth nothing; a lost leg on a combo that still won (a miss was allowed) is not read
             legs = json.loads(x["legs"])
@@ -36432,14 +36439,15 @@ def _lcs_held_late_combo(r, out, disc=None):
                 late_all = True                                    # every unsettled leg's game is late and nothing is under the line
             elif open_ and len(open_) == len(legs) and not any(islate(l) for l in legs) and all(l.get("frac") is not None for l in open_):
                 pre = x                                            # in play, no leg late, no leg settled
+                after = []
         if gap:
             return None
         if late_all:
             return out
         if pre is not None and pre.get("q") is not None:
             lq = float(pre["q"])
-            if lq >= 0.97 or lq <= 0.03:
-                return out                                          # decided before the late stretch
+            if (lq >= 0.97 or lq <= 0.03) and not any(0.03 < a < 0.97 for a in after):
+                return out                                          # decided before the late stretch (and never undecided again in the record)
         return None
     except Exception:
         return None
