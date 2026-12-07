@@ -28079,7 +28079,7 @@ LGU_BLOCK_MAX = FAL["judge_max"]   # (#196) the longest a loss-guard trial can h
 def _lgu_trial_state(now=None):
     """(#196) Why a loss-guard loosening (combo_knobs.json, group 'lgu') holds autopilot's loosenings: None = nothing does, 'open' = a trial is
     still being watched, 'bad' = the saved file can't be read (fails closed). A trial only holds it for LGU_BLOCK_MAX (14 days) after it
-    started: one the weekly run can't judge (the guard was frozen, the league is out of season or its results can't be read) must not hold
+    started (a start time more than a day in the future is corrupt: 'bad'): one the weekly run can't judge (the guard was frozen, the league is out of season or its results can't be read) must not hold
     autopilot's loosening forever; the loss guards keep judging it themselves, and it still holds the loss guards' own loosening of that
     league. A trial with no readable start time counts as open (fail closed). Read only, takes no lock; never raises."""
     try:
@@ -28112,8 +28112,10 @@ def _lgu_trial_state(now=None):
             if isinstance(at, bool) or not isinstance(at, (int, float)) or not math.isfinite(at):
                 out = out or "open"
                 continue
+            if at > now + 86400:
+                return "bad"                                     # (#197) a start more than a day ahead is a corrupt value, not an age: unreadable (still blocks, but says so)
             if now - at > LGU_BLOCK_MAX:
-                continue                                         # too old to hold autopilot any longer (a future start is no age: it holds)
+                continue                                         # too old to hold autopilot any longer
             out = out or "open"
         return out
     except Exception:
@@ -28254,13 +28256,50 @@ def _stake_kelly_cap(st, got, now):
         rows = _ap_real_rows(st, now, FAL["days"])           # raises when the bets can't be read: Pete's size
         if not stale and _ap_fresh_n("stake", rows, float(at)) < ap_pace_n("stake"):
             return got
-        fresh = _stake_kelly_numbers(rows)
-        if not fresh:
-            return start
-        top = 0.25 * fresh[0] * bank / fresh[1]
-        return max(start, min(got, top)) if math.isfinite(top) else start
+        # (#197) measured on the whole window AND on the recent bets only (after the saved numbers' time, or the last judging age when that time
+        # can't be read), and the LOWER of the two counts: a strong old record can't hide a bad recent one, and this can only ever come down
+        cut = now - FAL["judge_max"] if stale else float(at)
+        tops = []
+        for rs in (rows, [r for r in rows if r["k"] > cut]):
+            fresh = _stake_kelly_numbers(rs)
+            if not fresh:
+                return start
+            top = 0.25 * fresh[0] * bank / fresh[1]
+            if not math.isfinite(top):
+                return start
+            tops.append(top)
+        return max(start, min(got, *tops))
     except Exception:
         return start
+
+
+_STAKE_CAP_CACHE = {}   # (#197) key -> (when, result): ap_stake_mult is asked several times a minute; the re-measure scans the panel table, so it is kept ~a minute
+STAKE_CAP_TTL = 60.0
+
+
+def _stake_kelly_cap_cached(st, got, now_arg):
+    """(#197) _stake_kelly_cap, remembered for STAKE_CAP_TTL seconds when asked at the live clock (now_arg None), so the panel table is not
+    scanned several times a minute under the locks. The key holds everything the answer depends on except the settled bets themselves
+    (the saved numbers, the multiple, the saved bankroll, how many bet sizes are recorded), so a change of any of those is never served stale.
+    Only a live call is remembered; one given a time always measures. Never raises, and never returns more than _stake_kelly_cap would."""
+    if now_arg is not None:
+        return _stake_kelly_cap(st, got, now_arg)
+    t = time.time()
+    try:
+        L = st.get("lessons") if isinstance(st.get("lessons"), dict) else {}
+        kn = L.get("kelly") if isinstance(L.get("kelly"), dict) else {}
+        sizes = st.get("sizes")
+        key = (repr(kn.get("f")), repr(kn.get("base")), repr(kn.get("at")), round(float(got), 9), _fa_raw_bank(), len(sizes) if isinstance(sizes, dict) else -1)
+        hit = _STAKE_CAP_CACHE.get(key)
+        if hit and 0 <= t - hit[0] < STAKE_CAP_TTL:
+            return hit[1]
+    except Exception:
+        return _stake_kelly_cap(st, got, t)
+    out = _stake_kelly_cap(st, got, t)
+    if len(_STAKE_CAP_CACHE) > 50:
+        _STAKE_CAP_CACHE.clear()
+    _STAKE_CAP_CACHE[key] = (t, out)
+    return out
 
 
 def ap_stake_mult(st, level=0, now=None):
@@ -28277,7 +28316,7 @@ def ap_stake_mult(st, level=0, now=None):
         if got is None:
             return FAL["stake"]["lo"]                        # unreadable: the smallest size, never a bigger one
         if got > FAL_START["stake"] + 1e-9:                  # (#190) above Pete's size only while it still fits a quarter of Kelly on his saved bankroll
-            got = _stake_kelly_cap(st, got, time.time() if now is None else now)
+            got = _stake_kelly_cap_cached(st, got, now)
         return min(got, 1.0) if level else got
     except Exception:
         return FAL["stake"]["lo"]
@@ -28756,7 +28795,7 @@ def _fal_plan(st, now):
                 if any((r.get("k") or 0) > float(lr["at"]) and not (isinstance(r.get("d"), (int, float)) and not isinstance(r.get("d"), bool) and math.isfinite(r["d"])) for r in lrows):
                     more = 0                                 # an unreadable result after the step is judged now (it reverts: fail closed), never waited on   # (#189) a step is judged once enough NEW settled bets came in (the same minimum the judge always needed), not on a date
                 early = more > 0 and age < FAL["judge_max"]   # (a step nobody could check in two weeks is still judged then: never silently kept)
-                if lr.get("decay"):
+                if lr.get("decay") and not loose_step:      # (#197) only a tightening keeps the old week-long watch: a decay mark can never make a loosening wait
                     early = age < FAL["week"]                # a fading-edge step keeps its old week-long watch, then the normal judge (it is a tightening: not paced)
                 brake_since = False
                 if early and loose_step and rec in AP_NEEDS_QUIET:   # (#196) the leagues-left-out and budget put-backs too
@@ -29240,7 +29279,7 @@ def _fal_apply(s, plan, now):
             else:
                 lev = {"band": ev["band"], "gain": ev["gain"], "hold_n": ev["hold_n"],
                        "hold": ev["hold"], "lb": a["lb"], "from": a["from"], "to": a["to"],
-                       "borrow": bool(a.get("borrow")), **({"via": ev["via"], "chal": cf} if cf else {}), **({"decay": True} if ev.get("decay") else {})}
+                       "borrow": bool(a.get("borrow")), **({"via": ev["via"], "chal": cf} if cf else {}), **({"decay": True} if ev.get("decay") and a.get("dir") == "tighter" else {})}
             say("step", key, f"{_fal_change(key, a['dir'], a['to'])}: {why}", ev=lev)
             for _d in ("tighter", "looser"):
                 L["chalthin"].pop(_chal_tkey(key, _d), None)
@@ -29253,7 +29292,7 @@ def _fal_apply(s, plan, now):
             _ap_stamp_step(L, now, a["dir"] != "tighter")
             L["last"][rec] = {"key": key, "from": a["from"], "to": a["to"], "at": round(now),
                               "judged": (rec in FAL_RISKY or rec in ("timing", "excl", "pbudget")) and not _ap_looser(rec, a["from"], to),   # a tightening is never undone by the weekly review (a skipped window stops producing bets, so there is nothing to judge it on)
-                              **({"borrow": True} if a.get("borrow") else {}), **({"decay": True} if ev.get("decay") else {})}
+                              **({"borrow": True} if a.get("borrow") else {}), **({"decay": True} if ev.get("decay") and a.get("dir") == "tighter" else {})}
             L["change"] = {"rec": rec, "key": key, "from": a["from"], "to": a["to"], "at": round(now), "kind": "step"}
         elif lr and not lr.get("judged") and lr.get("key") == key:
             if a["do"] == "revert" and abs(_fal_cur(vals, key) - lr["to"]) < 1e-9 \
