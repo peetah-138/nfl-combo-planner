@@ -15,7 +15,8 @@ function todayStrip(d,open){const t=d.today,f=d.fa_today;
   bar=`<span class="tdbar" aria-hidden="true"><i style="transform:scaleX(${fr.toFixed(3)})"></i></span>`;
   fa=`<span class="tdfa">${f.state==='off'?'Full auto is off':`Full auto ${f.state==='wait'?'is waiting':'is running'} · ${f.bought||0} bought today`}</span>`;}
  const sw=(()=>{try{return typeof Streak!=='undefined'?Streak.words(d):''}catch(e){return ''}})();
- return `<button type="button" class="tdy" onclick="tdyGo()" aria-label="Today.${sw?' '+sw+'.':''} Tap for the day's results.">
+ const bw=(()=>{try{return typeof Record!=='undefined'?Record.words(d):''}catch(e){return ''}})();
+ return `<button type="button" class="tdy" onclick="tdyGo()" aria-label="Today.${sw?' '+sw+'.':''}${bw?' '+bw+'.':''} Tap for the day's results.">
   <span class="tdh"><span class="tdl">Today</span>${head}${typeof Streak!=='undefined'?(()=>{try{return Streak.chip(d)}catch(e){return ''}})():''}<span class="tdg" aria-hidden="true">›</span></span>
   <span class="tds"><span><b>${n}</b> settled${bits?` <small>${bits}</small>`:''}</span><span><b>${open}</b> open</span>${sp}${typeof Record!=='undefined'?(()=>{try{return Record.chip(d)}catch(e){return ''}})():''}</span>${bar}${fa}</button>`;}
 function tdyGo(){hap('selection');S.rv='day';S.rday=null;go('results');}

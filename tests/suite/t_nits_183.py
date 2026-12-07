@@ -23,8 +23,8 @@ ok("1 celebHold/celebWait: none, holds, never shortened, expires", r.stdout.stri
 ok("1 streak, clean sheet and win toasts take the hold",
    "celebHold(TOAST_DELAY+5000)" in rd("streak.js") and "celebHold(TOAST_DELAY+5000)" in rd("clean.js") and "celebHold(5000)" in rd("cheer.js"))
 mo = rd("moments.js")
-ok("1 a score toast waits for the hold, other toasts do not",
-   "celebWait()" in mo and "ev.kind==='score'&&typeof celebWait" in mo and "setTimeout(()=>{if(!document.hidden)tt();},w+250)" in mo)
+ok("1 a score toast waits for the hold (at most SCORE_WAIT_MS, #194), other toasts wait for the whole slot",
+   "celebWait()" in mo and "scoreWait()" in mo and "score=ev.kind==='score'" in mo and "},w+250)" in mo)
 
 # ---- (2) no notifier: once per loop per process
 spec = importlib.util.spec_from_file_location("W", "wtest/combo_watcher.py")

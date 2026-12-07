@@ -182,6 +182,9 @@ function toast(m,ms,tone,onTap){if(S.rsAt&&Date.now()-S.rsAt<1800&&tone!=='good'
 /* (#183) One toast slot: a celebration (win, Clean sheet, streak) holds it for its wait plus its showing, and a score toast arriving inside that window waits its turn. */
 function celebHold(ms){S.celebUntil=Math.max(S.celebUntil||0,Date.now()+ms);}
 function celebWait(){return Math.max(0,Math.max(S.celebUntil||0,S.dayUntil||0)-Date.now());}   // dayUntil: the winning-day toast's own reservation (delight.js)
+/* A live score toast is only worth showing while it is fresh: it waits behind a celebration for at most SCORE_WAIT_MS, and if the slot is still held after that it is dropped (the score is on the Live page anyway). */
+const SCORE_WAIT_MS=6000;
+function scoreWait(){return Math.min(celebWait(),SCORE_WAIT_MS);}
 setInterval(toastCheck,1000);
 ['touchend','scroll','visibilitychange','focus','pageshow'].forEach(ev=>addEventListener(ev,toastCheck,{passive:true,capture:true}));
 addEventListener('pointerdown',e=>{const t=$('#toast');if(t&&t.classList.contains('on')&&!(t.classList.contains('tap')&&t.contains(e.target))&&Date.now()-(t._at||0)>700)toastHide();},{capture:true,passive:true});

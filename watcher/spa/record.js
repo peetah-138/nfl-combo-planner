@@ -7,7 +7,7 @@
    says so once a day, after the win, Clean sheet and streak toasts have had their turn (a third step of the same wait), through
    the single toast slot (celebHold); a phone's first look or a reload onto a day that is already the best stays silent. No dollar
    amount is shown, stored or logged: memory is the calendar day only (localStorage cw_best, in try/catch). Motion: one small pop
-   on the tag when it appears, transform and opacity only, never with reduced motion; the words show anyway.
+   on the tag when it appears (its words are also in the Today button's spoken label), transform and opacity only, never with reduced motion; the words show anyway.
    The pure parts are exported on Record and exact-value tested by t_record.py. */
 const Record=(()=>{
 const LOOK=7,MIN_PRIOR=2,TOAST_DELAY=15900,DAY=/^\d{4}-\d\d-\d\d$/;   // three steps of the 5300 ms wait: win, Clean sheet, streak, then this
@@ -38,6 +38,8 @@ function now(d){if(!d||d.error||!d.today)return {day:'',on:false,known:false};co
  return {day:today,known:!!(S.res&&!S.res.error&&S.res.day_today===today),on:best({by,today,pl:d.today.pl,n:(+d.today.won||0)+(+d.today.cashed||0)+(+d.today.lost||0)})};}
 /* the tag inside the Today strip's second line */
 function chip(d){return now(d).on?`<span class="tdb" aria-label="Best day in the last ${LOOK} days">${tagText()}</span>`:'';}
+/* the tag in words, for the Today button's spoken label ('' when today is not the best day): the button's own label hides the tag's, so a screen reader would never hear it */
+function words(d){return now(d).on?'Best day in the last '+LOOK+' days':'';}
 let memo=null,prev=null,shown=null;   // per-page-load memory: days toasted (kept even when storage is blocked), the last picture seen, the tag as last drawn
 function check(){if(S.view!=='live'||!S.liveNet||document.hidden)return;const d=S.live,s=now(d);if(!s.day)return;
  const el=document.querySelector('.tdy .tdb');
@@ -55,7 +57,12 @@ function check(){if(S.view!=='live'||!S.liveNet||document.hidden)return;const d=
  memo=(memo||[]).concat(s.day);
  try{if(typeof celebHold==='function')celebHold(TOAST_DELAY+5000);}catch(e){}   // a score toast waits until this one has been read
  setTimeout(()=>{if(document.hidden||S.view!=='live')return;try{if(typeof toast==='function')toast(p.fire.text,5000,'good');}catch(e){}},TOAST_DELAY);}
+/* will the best-day toast fire for this picture? The same step check() makes, read only: delight.js asks so the winning-day words are skipped when this one is coming */
+function willToast(d){const s=now(d);if(!s.known||!s.on||!prev||prev.day!==s.day||prev.on!==false)return false;
+ let seen=null;try{seen=JSON.parse(lget('cw_best')||'null');}catch(e){}
+ if(!Array.isArray(seen))seen=[];
+ return !seen.includes(s.day)&&!(memo&&memo.includes(s.day));}
 function install(){if(typeof todayFx==='function'){const o=todayFx;todayFx=function(){const r=o.apply(this,arguments);try{check();}catch(e){}return r;};}}
 try{if(typeof document!=='undefined'&&typeof S!=='undefined'&&typeof todayFx==='function')install();}catch(e){}
-return {best,plan,chip,tagText,LOOK,MIN_PRIOR,TOAST_DELAY};})();
+return {best,plan,chip,words,willToast,tagText,LOOK,MIN_PRIOR,TOAST_DELAY};})();
 if(typeof module!=='undefined'&&module.exports)module.exports=Record;

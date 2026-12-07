@@ -16,7 +16,7 @@ const GAP_MS=90000,PL_MIN=0.004,COUNT_MS=420,SHOW_MS=5000,COUNT_KEYS=/^h:(kalshi
 /* is the day newly in the green? prev/cur are the Today profit in dollars from two consecutive Live fetches */
 function dayPlan(o){o=o||{};if(o.prev==null||o.cur==null)return null;const p=+o.prev,c=+o.cur;
  if(!Number.isFinite(p)||!Number.isFinite(c))return null;
- if(o.hidden||o.reduce)return null;
+ if(o.hidden)return null;   // reduced motion keeps the words (the toast and the tag); only the motion (confetti, glow) is dropped by the caller
  if(o.prevAt==null||o.now<o.prevAt||o.now-o.prevAt>GAP_MS)return null;   // not two consecutive pictures
  if(!(p<=PL_MIN)||!(c>PL_MIN))return null;                                // only a crossing into profit
  if(!(o.n>0))return null;                                                 // something actually finished today
@@ -73,17 +73,20 @@ function dayMoment(prev,d,won0){const t=d&&d.today,pt=prev&&prev.today,now=Date.
  const day=new Date().toDateString();
  const plan=dayPlan({prev:pt.pl,cur:t.pl,n:(+t.won||0)+(+t.cashed||0)+(+t.lost||0),prevAt:pAt,now,hidden:document.hidden,reduce:reduceNow(),seenDay:lget('cw_dayup'),day});
  if(!plan)return;lset('cw_dayup',day);
+ let bestOn=false;try{bestOn=typeof Record!=='undefined'&&Record.willToast(d);}catch(e){}   // today is also the best day in a week and that toast is coming: it says the bigger thing, so the winning-day words are skipped (the glow and the confetti stay)
  const wonNow=Object.keys(S.momSeen||{}).filter(k=>k[0]==='w').length>won0;   // a big win moment already celebrated on this fetch: no second burst
  D.glowAt=now;D.glowTxt=plan.text;glowPaint();
- if(!wonNow&&typeof Motion4!=='undefined')Motion4.confetti(20,{});   // confetti only: a background refresh gives no haptic (celebrate() would)
+ if(!wonNow&&!reduceNow()&&typeof Motion4!=='undefined')Motion4.confetti(20,{});   // confetti only: a background refresh gives no haptic (celebrate() would)
  if(wonNow)celebHold(SHOW_MS);   // a win toast went up a moment ago on this same fetch (#192): it holds the slot too
+ if(bestOn)return;
  const w=celebWait();S.dayUntil=Math.max(S.dayUntil||0,Date.now()+w+SHOW_MS);   // a score toast arriving later waits behind this one (kept apart from celebUntil so this toast can tell its own hold from the others')
  if(w>0)setTimeout(()=>dayToast(plan.text,0),w);else dayToast(plan.text,0);}
 /* (#192) The SPA has one toast slot. The winning-day toast waits until the win, streak and Clean sheet toasts (they hold it with celebHold) have been read, and if one of
    them takes the hold later than this one was queued, it waits again: never swallowed, never swallowing. The words are fixed text, no count-up. */
-function dayToast(text,tries){const extra=Math.max(0,(S.celebUntil||0)-Date.now());   // another celebration (win, streak, Clean sheet) still holds the slot, or took it after this was queued
+function dayToast(text,tries){if(S.view!=='live')return;   // only the Live page: Results, Games and Settings have their own things on screen
+ const extra=Math.max(0,(S.celebUntil||0)-Date.now());   // another celebration (win, streak, Clean sheet) still holds the slot, or took it after this was queued
  if(extra>100&&tries<8){S.dayUntil=Math.max(S.dayUntil||0,Date.now()+extra+SHOW_MS);setTimeout(()=>dayToast(text,tries+1),extra);return;}
- if(document.hidden)return;toast(text,SHOW_MS,'good');}
+ if(document.hidden||S.view!=='live')return;toast(text,SHOW_MS,'good');}
 function glowPaint(){if(!D.glowAt||Date.now()-D.glowAt>1800){return;}const h=document.querySelector('#main .kpis.hero');if(!h||h.classList.contains('dlglow'))return;
  h.style.setProperty('--dlel',(Date.now()-D.glowAt)+'ms');h.classList.add('dlglow');}
 function lessonCheck(v){const L=v&&v.lessons;if(!L||L.err||!Array.isArray(L.log))return;
