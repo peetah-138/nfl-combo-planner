@@ -108,12 +108,24 @@ class BudgetExceeded(RuntimeError):
     pass
 
 
+class AllowlistRedirect(urllib.request.HTTPRedirectHandler):
+    """urllib follows redirects on its own; this re-runs Client.allowed() on every hop so a redirect can never leave the public allowlist."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if not Client.allowed(urllib.parse.urljoin(req.full_url, newurl)):
+            raise urllib.error.HTTPError(req.full_url, code, "redirect refused (not on the public allowlist)", headers, fp)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+SAFE_OPENER = urllib.request.build_opener(AllowlistRedirect())
+
+
 class Client:
     """GET-only client with a hard request budget. opener(request, timeout) -> response; injectable for tests."""
 
     def __init__(self, gap=0.4, opener=None, sleep=time.sleep, clock=time.time, tries=4, budget=MAX_REQUESTS):
         self.gap, self.sleep, self.clock, self.tries, self.budget = gap, sleep, clock, tries, budget
-        self.opener = opener or (lambda req, timeout: urllib.request.urlopen(req, timeout=timeout))
+        self.opener = opener or (lambda req, timeout: SAFE_OPENER.open(req, timeout=timeout))
         self.last = 0.0
         self.calls = 0
         self.retries = 0

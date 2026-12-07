@@ -30817,7 +30817,11 @@ def _aps_lossguards(now, cautious):
         v = ecg_cached(now)                       # fresh only (ECG['ttl']): a verdict older than that counts for nothing, here as in the sell path
         lgs = ", ".join(f"{league_label(lg)} from {x['floor'] * 100:g}%" for lg, x in sorted(((v or {}).get("leagues") or {}).items())
                         if _ecg_num(x.get("floor")) and x["floor"] < ECG["hi"] - 1e-9)
-        if v is None:
+        age = now - float(ECG_CACHE.get("at") or 0)
+        if v is None and ECG_CACHE.get("v") is not None and age > ECG["ttl"]:
+            early = (f"Early-cut check: no fresh look, because the early-cut evidence is stale (last refreshed about {int(age // 3600)} hours ago), "
+                     "so every league's 'not before' number is back at 50% of the game or later until it refreshes.")
+        elif v is None:
             early = "Early-cut check: no fresh look yet, so every league's 'not before' number stays at 50% of the game or later."
         elif v.get("verdict") == "QUALIFIES" and lgs:
             early = f"Early-cut check: each league's own record backs acting earlier in {lgs}; every other league stays at 50% or later."
