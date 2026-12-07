@@ -63,3 +63,13 @@ Why these numbers (nothing new was invented, they come from constants already in
 The 28-day ease-back of a stale borrowed bar (`FAL["stale"]`), the 14-day thin-league revert (`FAL["judge_max"]`), the edge-decay cooldown (`EDGE_DECAY["cool"]`), the Undo hold (`AP_HOLD`, 14 days), the weekly exit-knob stepper (`knob_tune`), and the weekly sale-bar, loss-cut and line-edge steppers. The Settings text in `watcher/spa/knobs.js` ("Waits its turn: one step a week per league") describes the exit-knob stepper and is unchanged.
 
 Tests: `t_autopilot_evidence_pacing.py` (new), and the autopilot tests that encoded the old calendar were updated (`t_autopilot_fast`, `t_auto_ride`, `t_autopilot_explore_floor*`, `t_autopilot_loosen_pin`, `t_autopilot_sbwin`, `t_autopilot_stake`, `t_autopilot_share`, `t_autopilot_sim`, `t_followups_792_793`, `t_one_per_combo_pin`; `t_autopilot_daily_skip` removed, its idea is now the pacing test).
+
+
+## Money-review fixes (second pass)
+
+- Pace gates LOOSENING only; a tightening is never paced.
+- A loosening is never marked "kept" early. The early put-back (3 or more changed bets, net negative) stays, because it tightens. "Kept" needs `ap_pace_n` fresh bets after the step (the judge_max age limit still applies). If the soft brake fired after a risky-setting loosening, it is put back at once (why "brake"), because a watched setting otherwise blocks even the brake's tightening.
+- Only one loosening at a time: a loosening waits while another setting's last step is an unjudged loosening. At most one loosening per plan, and at most `AP_LOOSE_DAY_MAX` (2) in a rolling 24 hours, counted separately from `AP_DAY_MAX`. Tightenings are exempt. Put-backs that loosen go through the 24-hour valve too.
+- Fail closed: a moved setting with no readable last-step time (`_ap_since_ok`) never loosens, a damaged `since` is not replaced with an empty one for a loosening, and a plan action with no `pace` snapshot is refused at the write unless it tightens.
+- After a loosening was put back for losing, that setting waits twice the pace before it loosens again (`_ap_pace_need`).
+- Status wording no longer says "one step a week"; it says a step needs enough new settled bets.

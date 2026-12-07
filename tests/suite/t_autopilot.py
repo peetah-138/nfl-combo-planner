@@ -195,7 +195,7 @@ tick(NOW)
 ok("tightening is still allowed while cautious", vals() == {"bar:nba": 0.5})
 # a tightened value that wants to loosen (evidence says the bar is too tight) waits while cautious
 reset(); seed_bar()
-E._fa_update(lambda s: s.update(lessons={"vals": {"bar:nba": 2.0}}))
+E._fa_update(lambda s: s.update(lessons={"vals": {"bar:nba": 2.0}, "since": {"bar:nba": NOW - 30 * DAY}}))
 E.store_x("delete from league_shadow_q", ())
 for i in range(80):                                      # the band the +2 bar blocks wins: looser would pay
     E.store_x("insert into league_shadow_q values(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
@@ -250,7 +250,7 @@ ok("hook fails closed on unreadable state", E.ap_brake_cautious({"caution": "x"}
 
 def seed_loosen():
     reset(); seed_bar()
-    E._fa_update(lambda s: s.update(lessons={"vals": {"bar:nba": 2.0}}))
+    E._fa_update(lambda s: s.update(lessons={"vals": {"bar:nba": 2.0}, "since": {"bar:nba": NOW - 30 * DAY}}))
     E.store_x("delete from league_shadow_q", ())
     for i in range(80):
         E.store_x("insert into league_shadow_q values(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",

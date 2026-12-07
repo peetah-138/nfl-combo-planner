@@ -528,6 +528,7 @@ class Run:
         if o.get("loosen"):                              # start tightened, with a brake that has been quiet for 40 days
             lv = o["loosen"] if isinstance(o["loosen"], dict) else LOOSEN_VALS
             E._fa_update(lambda s: s["lessons"].setdefault("vals", {}).update(lv))
+            E._fa_update(lambda s: s["lessons"].setdefault("since", {}).update({k: round(clock_of(-60, 0)) for k in lv}))   # (#189) a loosening needs a readable last-step time
         self.start_vals = dict((E.fa_state().get("lessons") or {}).get("vals") or {})
         self.w.vals = dict(self.start_vals)               # (the seeded, tightened numbers are the starting point, not a change)
         if o.get("master_off"):

@@ -211,3 +211,63 @@ ok("table: spending settings wait for max(20, their own minimum sample)",
 ok("table: no setting needs fewer than the floor", all(E.ap_pace_n(r) >= 20 for r in E.FAL_RECS))
 ok("calendar: the weekly knobs are gone", not any(hasattr(E, n) for n in ("AP_WEEK_MAX", "_ap_watch_secs", "AP_DAILY", "FAL_FAST")))
 ok("policy: the #265 lock is untouched", callable(E._lg265_loosen_ok))
+
+# 9. (money review) a loosening is judged only after its OWN pace of fresh bets, never after 3 winners
+def loosened_once(extra_rows=0, win=True):
+    fresh_loose(); tick(NOW + 3600)
+    at = lessons()["last"]["bar"]["at"]
+    for i in range(extra_rows):
+        row(8000 + i, "nba", at + 60 * (i + 1), True, win=win)
+    E.store_x("update league_shadow_q set pct=0.957 where pct=0.951", ())
+    return at
+
+
+at = loosened_once(3)
+tick(NOW + 7200)
+ok("judge: 3 winning bets after a loosening do NOT mark it kept", lessons()["last"]["bar"].get("judged") is not True and vals() == {"bar:nba": 0.5})
+ok("judge: the card still says it is watching, and for how many bets", "waiting for" in plan_note())
+at = loosened_once(5, win=False)
+tick(NOW + 7200)
+ok("judge: a loosening whose first bets lose is still put back early (tightening is safe)", vals() == {"bar:nba": 1.0} or vals() == {})
+
+# 10. one loosening at a time, and at most AP_LOOSE_DAY_MAX in 24 hours
+def other_loose():
+    for frm, to in ((2, 1), (1, 2)):
+        if E._ap_looser("sbev", frm, to):
+            return {"sbev": {"key": "sbev:nba", "from": frm, "to": to, "at": round(NOW - 100), "judged": False}}
+fresh_loose(); E._fa_update(lambda s: s["lessons"].update(last=other_loose())); tick(NOW + 3600)
+ok("one-at-a-time: another setting's unjudged loosening blocks this one", vals() == {"bar:nba": 1.0})
+ok("one-at-a-time: the helper agrees (and a judged one does not block)", E._ap_loose_busy({"last": other_loose()}, "bar") is True
+   and E._ap_loose_busy({"last": {"sbev": {**other_loose()["sbev"], "judged": True}}}, "bar") is False)
+ok("one-at-a-time: an unreadable record fails closed", E._ap_loose_busy({"last": "x"}, "bar") is True)
+fresh_loose(); E._fa_update(lambda s: s["lessons"].update(loosenlog=[round(NOW + 100), round(NOW + 200)])); tick(NOW + 3600)
+ok("loosen cap: two loosenings already in 24h -> no third", vals() == {"bar:nba": 1.0} and E.AP_LOOSE_DAY_MAX == 2)
+ok("loosen cap: an unreadable stamp list reads as 'unknown' and loosens nothing", E._ap_loose_n({"loosenlog": "x"}, NOW) is None)
+
+# 11. a missing last-step time fails closed; a missing pace snapshot fails closed at the write
+fresh_loose(); E._fa_update(lambda s: s["lessons"]["since"].pop("bar:nba")); tick(NOW + 3600)
+ok("since-missing: a moved setting with no last-step time is never loosened (it would read the whole history as new)", vals() == {"bar:nba": 1.0})
+ok("since-missing: the helper", E._ap_since_ok({"vals": {"k": 1}, "since": {}}, "k") is False and E._ap_since_ok({"vals": {}, "since": {}}, "k") is True
+   and E._ap_since_ok({"vals": {"k": 1}, "since": "x"}, "k") is False)
+fresh_loose()
+pl = E._fal_plan(E.fa_state(), NOW + 3600)
+for a in pl["actions"]:
+    a.pop("pace", None)
+E._fa_update(lambda s: E._fal_apply(s, pl, NOW + 3600))
+ok("pace-missing: a loosening with no pace snapshot is refused at the write", vals() == {"bar:nba": 1.0})
+
+# 12. a frozen setting takes no tightening step; the master switch blocks everything
+reset(); seed(); E.ap_freeze("bar:nba", True); tick(NOW)
+ok("frozen: a losing band does not tighten a frozen setting", vals().get("bar:nba") is None)
+fresh_loose(); E.fa_lessons_set(False); tick(NOW + 3600)
+ok("master off: nothing loosens", vals() == {"bar:nba": 1.0})
+
+# 13. the pace of the spending settings, share and open (40 / 25), and the partner rule
+L0 = {"vals": {}, "since": {}, "last": {}}
+ok("pace: share needs 40 fresh bets, open 25, bar 20", E.ap_pace_n("share") == 40 and E.ap_pace_n("open") == 25 and E.ap_pace_n("bar") == 20)
+ok("pace: share at 30 fresh bets still needs 10 more; at 40 it needs none",
+   E._ap_pace_need("share", L0, "share:nba") - 30 == 10 and E._ap_pace_need("share", L0, "share:nba") - 40 == 0)
+ok("pace: open at 20 needs 5 more", E._ap_pace_need("open", L0, "open_slots") - 20 == 5)
+Lr = {"last": {"bar": {"key": "bar:nba", "from": 1.0, "to": 0.5, "at": 1, "judged": True, "reverted": True, "why": "lost"}}}
+ok("lost revert: after a loosening was put back for losing, that setting waits TWICE the pace", E._ap_pace_need("bar", Lr, "bar:nba") == 2 * E.ap_pace_n("bar")
+   and E._ap_pace_need("bar", Lr, "bar:nhl") == E.ap_pace_n("bar"))

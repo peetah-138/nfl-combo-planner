@@ -26712,6 +26712,7 @@ EDGE_DECAY = {"recs": ("bar", "sbev", "sbwin"), "recent": 14 * 86400, "min_recen
 # profitable-period rules for bet size and cap share, the outer bounds, one step size, Undo / Freeze / the master switch, and the
 # #265 policy lock on the exit-knob stepper. A global safety valve replaces the weekly count: at most AP_DAY_MAX steps in any rolling
 # AP_DAY_SECS across all settings (a loosening past the cap waits; a tightening or a put-back is never held back by it).
+AP_LOOSE_DAY_MAX = 2                                         # (#189, money review) of those, at most this many may be LOOSENINGS (more spend) in a rolling 24 hours, whichever settings they are
 AP_DAY_MAX = 6                                               # (#189) the most autopilot steps (any setting, either way) in a rolling 24 hours; configurable
 AP_DAY_SECS = 86400
 # (#189) New settled bets a setting needs after its own last step before it may step again. Data-driven, from numbers already in the code:
@@ -27807,6 +27808,79 @@ def _ap_day_full(a, L, now, planned=0):
     return n is None or n + planned >= AP_DAY_MAX
 
 
+def _ap_since_ok(L, key):
+    """(#189) False when `key` has moved off its start value (it has a saved value) but its last-step time is missing or unreadable, or the
+    saved step times themselves can't be read. A loosening then waits (fails closed): a missing time must never read as 'never stepped, count
+    the whole history as new'. A setting that never moved is fine. Never raises."""
+    try:
+        since, vals = L.get("since"), L.get("vals")
+        if (since is not None and not isinstance(since, dict)) or (vals is not None and not isinstance(vals, dict)):
+            return False
+        if key not in (vals or {}):
+            return True
+        t = (since or {}).get(key)
+        return isinstance(t, (int, float)) and not isinstance(t, bool) and math.isfinite(t) and t > 0
+    except Exception:
+        return False
+
+
+def _ap_pace_need(rec, L, key):
+    """(#189) The new settled bets `rec` needs before it may LOOSEN again: ap_pace_n, doubled right after a loosening that was put back for
+    losing (it was wrong once, so it must show twice as much before the same kind of step is tried again). Never raises."""
+    n = ap_pace_n(rec)
+    try:
+        lr = (L.get("last") or {}).get(rec)
+        if isinstance(lr, dict) and lr.get("key") == key and lr.get("reverted") and lr.get("why") == "lost" \
+                and _ap_looser(rec, lr["from"], lr["to"]):
+            return 2 * n
+    except Exception:
+        pass
+    return n
+
+
+def _ap_loose_busy(L, rec):
+    """(#189, money review) True when ANOTHER setting's last step is a loosening that has not been judged yet (only one loosening at a time,
+    so a loss is never mixed up between two settings), or the saved record can't be read (fails closed). A tightening is never held by it."""
+    try:
+        last = L.get("last")
+        if last is not None and not isinstance(last, dict):
+            return True
+        for r, lr in (last or {}).items():
+            if r == rec or r not in AP_REG or not isinstance(lr, dict):
+                continue
+            if not lr.get("judged") and not lr.get("reverted") and _ap_looser(r, lr["from"], lr["to"]):
+                return True
+        return False
+    except Exception:
+        return True
+
+
+def _ap_loose_n(L, now):
+    """(#189, money review) Loosening steps (and put-backs that loosen) in the last AP_DAY_SECS, from their own stamps (`loosenlog`) plus the
+    per-setting last steps, so a state saved before the stamps existed still counts. None when it can't be read (the caller loosens nothing)."""
+    try:
+        log = L.get("loosenlog")
+        log = [] if log is None else log
+        last = L.get("last")
+        last = {} if last is None else last
+        if not isinstance(log, list) or not isinstance(last, dict):
+            return None
+        for t in log:
+            if isinstance(t, bool) or not isinstance(t, (int, float)) or not math.isfinite(t):
+                return None
+        cut = now - AP_DAY_SECS
+        logged = {float(t) for t in log}
+        n = sum(1 for t in log if float(t) > cut)
+        for r, lr in last.items():
+            if r in AP_REG and isinstance(lr, dict) and _ap_looser(r, lr["from"], lr["to"]):
+                at = float(lr.get("at") or 0)
+                if at > cut and at not in logged:
+                    n += 1
+        return n
+    except Exception:
+        return None
+
+
 def _ap_partner_busy(o, steps, fresh_rec, status, actions):
     """(#189) True when a setting that must not move together with another is still 'settling': it stepped and has not yet collected its own
     AP_PACE_N new settled bets (so its effect could still be mixed up with a second change), it has a step in this very plan, or its
@@ -27822,8 +27896,14 @@ def _ap_partner_busy(o, steps, fresh_rec, status, actions):
     return n is None or n < ap_pace_n(o)
 
 
-def _ap_stamp_step(L, now):
-    """(#189) Record one step in the rolling-24h log (inside _fa_update). Keeps two days of stamps, never more than 200."""
+def _ap_stamp_step(L, now, loosen=False):
+    """(#189) Record one step in the rolling-24h log (inside _fa_update); a loosening is stamped in its own log too. Keeps two days of stamps, never more than 200."""
+    if loosen:
+        ll = L.get("loosenlog")
+        if not isinstance(ll, list) or any(isinstance(t, bool) or not isinstance(t, (int, float)) or not math.isfinite(t) for t in ll):
+            ll = []                                          # unreadable stamps are replaced (the per-setting last steps still count in _ap_loose_n)
+        ll.append(round(now))
+        L["loosenlog"] = [t for t in ll if t > now - 2 * AP_DAY_SECS][-100:]
     log = L.get("stepslog")
     if not isinstance(log, list) or any(isinstance(t, bool) or not isinstance(t, (int, float)) or not math.isfinite(t) for t in log):
         log = []                                             # unreadable stamps are replaced (the per-setting times still count in _ap_day_n)
@@ -28295,6 +28375,7 @@ def _fal_plan(st, now):
             continue
         starved_keys = []
         pace_waits = []                                      # (#189) per key, the settled bets still missing before it may step again
+        since_bad_keys = []                                  # (#189) keys that moved off their start but have no readable last-step time
         unreadable = []                                      # leagues whose rows could not be read this look (held, fail closed)
         try:
             by, passes = spec["load"](rec, now)
@@ -28306,13 +28387,19 @@ def _fal_plan(st, now):
             if lr and not lr.get("judged"):                  # the last step is judged before anything new
                 age = now - float(lr["at"])
                 lrows = by.get(lr["key"], [])
-                # (#189) a step is judged once enough NEW settled bets came in: a LOOSENING (more spend) is put back after KNOB_HOLD_MIN, since
-                # putting it back only tightens; a TIGHTENING that would be put back (a loosening) waits for the setting's full ap_pace_n sample
-                need = KNOB_HOLD_MIN if _ap_looser(rec, lr["from"], lr["to"]) else ap_pace_n(rec)
-                more = need - _ap_fresh_n(rec, lrows, float(lr["at"]))
+                # (#189) a step is judged once enough NEW settled bets came in (the setting's full ap_pace_n sample). A LOOSENING (more spend)
+                # that is losing is put back EARLY, after KNOB_HOLD_MIN changed bets, since putting it back only tightens; it is never marked
+                # 'kept' before the full sample, and if the brake has stepped in since it was taken it is put back at once (why 'brake').
+                loose_step = _ap_looser(rec, lr["from"], lr["to"])
+                more = ap_pace_n(rec) - _ap_fresh_n(rec, lrows, float(lr["at"]))
                 if any((r.get("k") or 0) > float(lr["at"]) and not (isinstance(r.get("d"), (int, float)) and not isinstance(r.get("d"), bool) and math.isfinite(r["d"])) for r in lrows):
                     more = 0                                 # an unreadable result after the step is judged now (it reverts: fail closed), never waited on   # (#189) a step is judged once enough NEW settled bets came in (the same minimum the judge always needed), not on a date
-                if more > 0 and age < FAL["judge_max"]:         # (a step nobody could check in two weeks is still judged then: never silently kept)
+                early = more > 0 and age < FAL["judge_max"]   # (a step nobody could check in two weeks is still judged then: never silently kept)
+                brake_since = False
+                if early and loose_step and rec in FAL_RISKY:
+                    qlast = _ap_quiet(st, now)[1]
+                    brake_since = qlast is not None and qlast > float(lr["at"])   # the brake stepped in after this loosening: put it back now
+                if early and not (loose_step and (brake_since or any((r.get("k") or 0) > float(lr["at"]) for r in lrows))):
                     s["note"] = "watching its last step: " + _ap_wait_words(more)
                     if not lr.get("borrow"):
                         continue
@@ -28325,6 +28412,8 @@ def _fal_plan(st, now):
                     held = abs(_fal_cur(vals, lr["key"]) - lr["to"]) < 1e-9
                     if not math.isfinite(net) or any(not math.isfinite(d) for _, d, _ in ds):
                         bad, net = "unreadable", 0.0               # a NaN result is never "kept": back to the prior setting
+                    elif brake_since:
+                        bad, net = "brake", round(net, 2)          # (#189) the brake fired since this loosening: back to the tighter value now
                     elif len(post) >= KNOB_HOLD_MIN and net < -KNOB_EPS:
                         bad, net = "lost", round(net, 2)
                     elif len(post) < KNOB_HOLD_MIN and age >= FAL["judge_max"]:
@@ -28334,10 +28423,15 @@ def _fal_plan(st, now):
                     if bad and held:
                         if cautious and _ap_looser(rec, lr["to"], lr["from"]):
                             s["note"] = "the brake is cautious: nothing loosens"
+                        elif _ap_looser(rec, lr["to"], lr["from"]) and _ap_day_full({"dir": "looser"}, L, now, sum(1 for x in actions if x["do"] in ("step", "revert"))):
+                            s["note"] = "waits: the 24-hour step limit is used up (a put-back that loosens is not a tightening)"
                         else:
-                            actions.append({"do": "revert", "rec": rec, "key": lr["key"], "net": net, "n": len(post), "why": bad})
+                            actions.append({"do": "revert", "rec": rec, "key": lr["key"], "net": net, "n": len(post), "why": bad,
+                                            "loose": _ap_looser(rec, lr["to"], lr["from"])})
                     elif bad:
                         pass
+                    elif early:
+                        s["note"] = "watching its last step: " + _ap_wait_words(more)   # (#189) a loosening is never 'kept' on a handful of bets
                     elif len(post) >= KNOB_HOLD_MIN:
                         actions.append({"do": "kept", "rec": rec, "key": lr["key"], "net": net, "n": len(post)})
                     else:
@@ -28363,11 +28457,15 @@ def _fal_plan(st, now):
                 rs, cur = by.get(rkey, []), _fal_cur(vals, rkey)
                 mv = dict(_fal_moves(rec, cur, rs, passes))
                 s["n"] = facts["n30"]
-                more = ap_pace_n(rec) - _ap_fresh_n(rec, rs, float(since.get(rkey) or 0)) if since.get(rkey) else 0
+                more = _ap_pace_need(rec, L, rkey) - _ap_fresh_n(rec, rs, float(since.get(rkey) or 0)) if since.get(rkey) else 0
+                if not _ap_since_ok(L, rkey):
+                    since_bad_keys.append(rkey)
                 if facts["tighten"] and "tighter" in mv:     # tighten fast: one step, no bootstrap
                     cands.append({"do": "step", "rec": rec, "key": rkey, "from": cur, "to": mv["tighter"], "dir": "tighter",
                                   "ev": {"band": facts["n30"], "gain": facts["net30"], "hold_n": 0, "hold": 0.0,
                                          "why": facts["tighten"]}, "lb": 0.0, "borrow": False, "stale": False})
+                elif "looser" in mv and _ap_since_ok(L, rkey) is False:
+                    pass                                      # (#189) its last-step time can't be read: no loosening (the note says so)
                 elif "looser" in mv and not cautious and not _ap_held(L, rkey, now) and facts["loosen_ok"] and more > 0 \
                         and not _fal_slow(L, rkey, rs, now, rec):
                     pace_waits.append(more)                       # (#189) the evidence pace: loosening waits for its new settled bets, not a date
@@ -28401,15 +28499,18 @@ def _fal_plan(st, now):
                 if starved:
                     sk = {"rec": rec, "key": key, "share": skip_share, "borrow": borrow, "dropped": False}
                     starved_keys.append(sk)
-                more_k = ap_pace_n(rec) - _ap_fresh_n(rec, ers, float(since.get(key) or 0)) if since.get(key) else 0
+                more_k = _ap_pace_need(rec, L, key) - _ap_fresh_n(rec, ers, float(since.get(key) or 0)) if since.get(key) else 0
                 paced = more_k > 0                           # (#189) evidence pacing: a setting that already stepped needs its own new settled bets first
                 if paced:
                     pace_waits.append(more_k)
+                since_bad = not _ap_since_ok(L, key)         # (#189) moved off its start with no readable last-step time: nothing loosens
+                if since_bad:
+                    since_bad_keys.append(key)
                 for dirn, new in _fal_moves(rec, _fal_cur(vals, key), rs, passes):
                     if rec == "open" and new > _ap_open_base(st):
                         continue                             # (#145) never above Pete's saved number
-                    if dirn == "looser" and (cautious or held):
-                        continue                             # brake priority, or held after Pete's Undo: nothing loosens
+                    if dirn == "looser" and (cautious or held or since_bad):
+                        continue                             # brake priority, or held after Pete's Undo, or its last-step time can't be read: nothing loosens
                     if rec in FAL_SLOW and dirn == "looser" and _fal_slow(L, key, rs, now, rec):
                         continue                             # (#145) tighten fast, loosen slow
                     if rec == "share" and dirn == "looser" and not _share_clv_ok(rs):
@@ -28455,7 +28556,9 @@ def _fal_plan(st, now):
             s["pass"] = bool(cands)
             if not cands:
                 s["note"] = ("waiting for the paper check to back it" if any(v["rec"] == rec for v in vetoes)
-                             else _ap_wait_words(min(pace_waits[pw0:])) if len(pace_waits) > pw0 else "no clear lesson yet")
+                             else _ap_wait_words(min(pace_waits[pw0:])) if len(pace_waits) > pw0
+                             else "holding: the time of its last step can't be read, so it takes no loosening step" if since_bad_keys
+                             else "no clear lesson yet")
             else:
                 pending.append((rec, max(cands, key=lambda c: c["lb"])))
             if starved_keys:
@@ -28472,8 +28575,14 @@ def _fal_plan(st, now):
         busy = [o for o in AP_EXCL.get(rec, ()) if _ap_partner_busy(o, steps, fresh_rec, status, actions)] if not _ap_brake_tighten(a) else []
         if busy:                                             # (#633) the soft brake's tightening never waits behind a partner's step
             s["note"] = "waits: " + ", ".join(FAL_NAMES[o].lower() for o in busy) + " just moved; these never move together (each needs its own new settled bets first)"
+        elif a["dir"] != "tighter" and (_ap_loose_busy(L, rec) or any(x["do"] == "step" and x["dir"] != "tighter" for x in actions)):
+            s["note"] = "waits: only one loosening at a time, and another one is still being checked"
+        elif a["dir"] != "tighter" and ((_ap_loose_n(L, now) is None) or _ap_loose_n(L, now) + sum(1 for x in actions if x["do"] == "revert" and x.get("loose")) >= AP_LOOSE_DAY_MAX):
+            s["note"] = (f"waits: {AP_LOOSE_DAY_MAX} loosenings already happened in the last 24 hours" if _ap_loose_n(L, now) is not None
+                         else "waits: its record of recent loosenings can't be read, so nothing loosens")
         elif _ap_day_full(a, L, now, sum(1 for x in actions if x["do"] in ("step", "revert"))):
-            s["note"] = f"waits: {AP_DAY_MAX} settings already changed in the last 24 hours"
+            s["note"] = (f"waits: {AP_DAY_MAX} settings already changed in the last 24 hours" if _ap_day_n(L, now) is not None
+                         else "waits: its record of recent steps can't be read, so nothing loosens")
         elif _timing_cap_hit(vals, a):
             s["note"] = f"waits: autopilot never skips more than {FAL_TIMING['max_skipped']} of the 4 buy windows by itself"
         else:
@@ -28560,6 +28669,7 @@ def _fal_apply(s, plan, now):
     if err:
         return
     L = s.setdefault("lessons", {})
+    since_read = L.get("since") is None or isinstance(L.get("since"), dict)   # (#189) a damaged `since` is not quietly replaced for a loosening decision
     _ap_stamp(s, now)
     for k in ("vals", "steps", "since", "last", "status", "frozen", "holds", "nochg", "src"):
         if not isinstance(L.get(k), dict):
@@ -28641,9 +28751,15 @@ def _fal_apply(s, plan, now):
             if (a.get("ev") or {}).get("decay") and (not _edge_decay_on(s) or _ap_held(L, key, now)):
                 continue                                     # a fading-edge step is judged again right before it is saved: switch turned off or setting held since the look
             pace = a.get("pace")
+            if not isinstance(pace, dict) and a["dir"] != "tighter":
+                continue                                     # (#189) a loosening with no snapshot of what the look saw fails closed (a tightening needs none)
             if isinstance(pace, dict) and any(abs(float(L["steps"].get(o) or 0) - float(t or 0)) > 1e-9 for o, t in pace.items()
                                               if o == rec or not _ap_brake_tighten(a)):
                 continue                                     # (#189) this setting, or a partner, stepped since the look: the new-bets count it was judged on is stale
+            if a["dir"] != "tighter" and (not since_read or not _ap_since_ok(L, key)):
+                continue                                     # (#189) its last-step time can't be read (or is missing): nothing loosens
+            if a["dir"] != "tighter" and (_ap_loose_busy(L, rec) or (_ap_loose_n(L, now) is None or _ap_loose_n(L, now) >= AP_LOOSE_DAY_MAX)):
+                continue                                     # (#189, money review) one loosening at a time, and at most AP_LOOSE_DAY_MAX in 24 hours
             if _ap_day_full(a, L, now):
                 continue                                     # (#189) the global safety valve: at most AP_DAY_MAX steps in 24 hours; a tightening is never held back by it
             if _timing_cap_hit(vals, a):
@@ -28658,7 +28774,7 @@ def _fal_apply(s, plan, now):
                     ev={"stale": True, "borrow": True, "from": a["from"], "to": a["to"]})
                 _fal_set(L, rec, key, a["to"])
                 L["steps"][rec], L["since"][key] = round(now), round(now)
-                _ap_stamp_step(L, now)
+                _ap_stamp_step(L, now, True)
                 L["last"][rec] = {"key": key, "from": a["from"], "to": a["to"], "at": round(now), "judged": True}   # judged: the ease-back sticks
                 L["change"] = {"rec": rec, "key": key, "from": a["from"], "to": a["to"], "at": round(now), "kind": "step"}
                 continue
@@ -28740,18 +28856,20 @@ def _fal_apply(s, plan, now):
             else:
                 L["src"][key] = "borrow"
             L["steps"][rec], L["since"][key] = round(now), round(now)
-            _ap_stamp_step(L, now)
+            _ap_stamp_step(L, now, a["dir"] != "tighter")
             L["last"][rec] = {"key": key, "from": a["from"], "to": a["to"], "at": round(now),
                               "judged": (rec in FAL_RISKY or rec == "timing") and not _ap_looser(rec, a["from"], to),   # a tightening is never undone by the weekly review (a skipped window stops producing bets, so there is nothing to judge it on)
                               **({"borrow": True} if a.get("borrow") else {}), **({"decay": True} if ev.get("decay") else {})}
             L["change"] = {"rec": rec, "key": key, "from": a["from"], "to": a["to"], "at": round(now), "kind": "step"}
         elif lr and not lr.get("judged") and lr.get("key") == key:
             if a["do"] == "revert" and abs(_fal_cur(vals, key) - lr["to"]) < 1e-9 \
-                    and ap_clamp(rec, lr["from"]) is not None and not (cautious and _ap_looser(rec, lr["to"], lr["from"])):
+                    and ap_clamp(rec, lr["from"]) is not None and not (cautious and _ap_looser(rec, lr["to"], lr["from"])) \
+                    and not (_ap_looser(rec, lr["to"], lr["from"]) and _ap_day_full({"dir": "looser"}, L, now)):   # (#189) a put-back that loosens is not a tightening: the valve holds it
                 why = (("the " + str(a["n"]) + " bets that change affected did worse than before since the step." if rec == "ride"
                         else "the " + str(a["n"]) + " bets that change affected lost $" + format(-a["net"], ".2f") + " after fees since the step.")
                        if a.get("why", "lost") == "lost" else
                        "its results could not be read." if a.get("why") == "unreadable" else
+                       "the soft brake stepped in after this change, so it is put back at once." if a.get("why") == "brake" else
                        "too few bets came in over two weeks to show it helped.")
                 back = f" to {_fal_val_text(rec, lr['from'])}" if rec in ("game", "share") + FAL_RISKY else " where it was"
                 say("revert", key, f"Put the {_fal_name(key)} back{back}: " + why,
@@ -28759,8 +28877,8 @@ def _fal_apply(s, plan, now):
                         else {"net": a["net"], "n": a["n"], "why": a.get("why", "lost"), "from": lr["to"], "to": lr["from"]}))
                 _fal_set(L, rec, key, ap_clamp(rec, lr["from"]))
                 L["steps"][rec], L["since"][key] = round(now), round(now)
-                _ap_stamp_step(L, now)
-                lr.update(judged=True, reverted=True)
+                _ap_stamp_step(L, now, _ap_looser(rec, lr["to"], lr["from"]))
+                lr.update(judged=True, reverted=True, why=a.get("why", "lost"))
                 if lr.get("decay"):                          # a fading-edge step the normal judge undid: no new one on this setting for 28 days
                     L.setdefault("holds", {})[key] = round(now + 2 * AP_HOLD)
                 L["change"] = {"rec": rec, "key": key, "from": lr["to"], "to": lr["from"], "at": round(now), "kind": "revert"}
@@ -30183,7 +30301,7 @@ def fal_learned_week(L, kst, now):
             x = stat.get(rec) if isinstance(stat.get(rec), dict) else {}
             if x.get("pass") and not lines:
                 nxt.append(f"{FAL_NAMES[rec][:1].upper()}{FAL_NAMES[rec][1:]} has a clear lesson and waits for its turn "
-                           "(one small step a week, inside your limits).")
+                           "(it steps once enough new settled bets have come in, inside your limits).")
         return {"lines": lines, "next": nxt[:3],
                 "idle": None if lines else ("No changes this week." if nxt else "No changes this week: there is not enough evidence yet.")}
     except Exception:
@@ -30438,7 +30556,7 @@ def ap_status_view(st, now=None, prog=None):
             bits = [f"{counts[k]} {w}" for k, w in (("moving", "moving"), ("waiting", "waiting for data"), ("held", "held"),
                                                     ("frozen", "frozen"), ("steady", "steady"), ("unknown", "unknown")) if counts[k]]
             head = ("Autopilot is on. " + (", ".join(bits) + "." if bits else "No settings to report yet.")
-                    + " Each setting takes at most one small step a week, inside your limits.")
+                    + " Each setting takes a small step only once enough new settled bets have come in, inside your limits.")
         brake = (prog.get("brake") or "The brake is paused.") if prog.get("brake") else (
             "The brake is being careful: nothing loosens, and it may still tighten." if cautious else "The brake is calm: nothing is held back by it.")
         return {"headline": head, "brake": brake, "cautious": cautious, "on": bool(on), "rows": rows, "counts": counts,

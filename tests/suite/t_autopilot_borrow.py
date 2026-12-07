@@ -103,7 +103,7 @@ E.AP_REG["bar"]["load"] = lambda rec, now: E._fal_load(rec, now)
 
 # two-way: borrowed bar above the start eases back when the group's evidence says looser would pay
 reset(); seed(rich_win=True)
-E._fa_update(lambda s: s.update(lessons={"vals": {"bar:nhl": 1.0}, "src": {"bar:nhl": "borrow"}, "frozen": {"bar:nba": True}}))
+E._fa_update(lambda s: s.update(lessons={"vals": {"bar:nhl": 1.0}, "src": {"bar:nhl": "borrow"}, "since": {"bar:nhl": round(NOW - 30 * DAY)}, "frozen": {"bar:nba": True}}))
 tick(NOW)
 ok("a borrowed bar eases back one step when the group's evidence supports looser", vals() == {"bar:nhl": 0.5})
 ok("the registry range stays 0 to 5, step 0.5", E.AP_REG["bar"]["bounds"] == {"lo": 0.0, "hi": 5.0, "step": 0.5})

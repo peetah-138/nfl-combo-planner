@@ -203,7 +203,8 @@ ok("the plan says why it waits", "never move together" in plan["status"]["stake"
 reset(); seed(pls=(2, -4, -4, 1))
 plan = E._fal_plan(E.fa_state(), NOW)
 acts = [a["rec"] for a in plan["actions"] if a["do"] == "step"]
-ok("never stake and cap use together in one plan, and at most two settings", not ({"stake", "capuse"} <= set(acts)) and len(acts) <= E.AP_DAY_MAX)
+ok("never stake and cap use together in one plan, and no more than the 24-hour step valve allows", not ({"stake", "capuse"} <= set(acts)) and len(acts) <= E.AP_DAY_MAX)
+ok("at most one LOOSENING in any one plan (money review)", len([a for a in plan["actions"] if a["do"] == "step" and a["dir"] != "tighter"]) <= 1)
 # (#189) the global safety valve, behaviourally: with AP_DAY_MAX steps in the last 24 hours a loosening is refused, a tightening still goes ahead
 FULL = [round(NOW - 3600)] * E.AP_DAY_MAX
 reset(); seed(); learned("stake_mult", 0.9); E._fa_update(lambda s: s["lessons"].update(stepslog=list(FULL)))

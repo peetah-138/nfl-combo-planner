@@ -1681,7 +1681,7 @@ switch are on. No new automatic money movement: the daily cap, bankroll and dail
 
 **Tighten fast, loosen slow**
 
-- (#189) Evidence pacing, no calendar: a setting steps again after `ap_pace_n(rec)` NEW settled bets since its own last step (20; open 25; budget share, bet size, cap use 40) plus the shared gate on that fresh window; the card says "waiting for N more settled bets". `AP_DAY_MAX` (6) caps steps per rolling 24h across settings (loosening only; `stepslog`). See docs/changes/189-evidence-pacing.md.
+- (#189) Evidence pacing, no calendar: a setting steps again after `ap_pace_n(rec)` NEW settled bets since its own last step (20; open 25; budget share, bet size, cap use 40) plus the shared gate on that fresh window; the card says "waiting for N more settled bets". `AP_DAY_MAX` (6) caps steps per rolling 24h across settings (loosening only; `stepslog`). See docs/changes/189-evidence-pacing.md. Money review: pace gates loosening only; a loosening is judged "kept" only after its own pace of fresh bets (early put-back for 3+ losing changed bets stays; a brake after a risky loosening reverts it at once); one loosening at a time, one per plan, at most `AP_LOOSE_DAY_MAX` (2) per rolling 24h; a missing `since` or `pace` snapshot fails closed for a loosening; a lost loosening waits 2x the pace (`_ap_pace_need`).
 - No loosening while the soft brake is cautious, or the setting is held (Undo hold, 14 days) or frozen, or the 24h valve is full or unreadable.
 - Fail closed: unreadable data, a malformed or out-of-range saved value means no step, and the limit falls back to Pete's number.
 
