@@ -36,6 +36,10 @@ function countPlan(o){o=o||{};if(!COUNT_KEYS.test(String(o.key||'')))return fals
  if(String(o.text==null?'':o.text).indexOf('$')>=0)return false;   // owner rule: a dollar amount never counts up; its exact text stays from the first frame
  if(o.counted||o.hadPrev||o.still||o.reduce||o.hidden||!o.fresh)return false;
  return Number.isFinite(+o.v)&&Math.abs(+o.v)>=0.01;}
+/* is a win just seen the first one of this calendar day? before = the Live picture from just before it ({today:{won,...},day_today}); day = today's day; seenDay = the day already
+   marked this page load. True only when that picture was today's own and showed no win yet, and not already used: the toast then says so. Words only, no money. */
+function firstWinPlan(before,day,seenDay){const t=before&&!before.error&&before.today;if(!t||(+t.won||0)!==0)return false;
+ if(typeof day!=='string'||!day||(before.day_today&&before.day_today!==day)||seenDay===day)return false;return true;}
 const ease=k=>1-Math.pow(1-k,3);
 function countAt(v,k){return v*ease(Math.max(0,Math.min(1,k)));}
 // ---- page wiring (browser only)
@@ -95,5 +99,5 @@ function heroCount(pre){if(!pre||!pre.length)return;const hid=document.hidden,re
   if(!el.getAttribute('aria-label')&&el.parentElement&&!el.closest('[aria-label]'))el.setAttribute('aria-label',fin);   // the real figure, for a screen reader, from the first frame
   const t0=performance.now();const step=t=>{if(!el.isConnected)return;const k=Math.min(1,(t-t0)/COUNT_MS);el.textContent=k<1?pre2+fmtNum(countAt(v,k),f):(el.dataset.v!=null&&Number.isFinite(parseFloat(el.dataset.v))&&parseFloat(el.dataset.v)!==v?pre2+fmtNum(parseFloat(el.dataset.v),f):fin);if(k<1)requestAnimationFrame(step);};requestAnimationFrame(step);});}
 try{if(typeof document!=='undefined'&&typeof S!=='undefined'&&typeof renderLive==='function')install();}catch(e){}
-return {dayPlan,lessonPlan,countPlan,countAt,dayMoment,COUNT_MS,GAP_MS,SEEN_MAX};})();
+return {dayPlan,firstWinPlan,lessonPlan,countPlan,countAt,dayMoment,COUNT_MS,GAP_MS,SEEN_MAX};})();
 if(typeof module!=='undefined'&&module.exports)module.exports=Delight;
