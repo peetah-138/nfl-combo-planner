@@ -250,6 +250,31 @@ fake["bal_err"] = http(429); quiet(E.fetch_account, 60, True)
 E.ACCT_CACHE["value"] = None
 ok("6n (via __setitem__) value write drops it", E.ACCT_PARTIAL["bets"] is None)
 
+# 6o) (#178) clearing the whole cache drops the record too, and counts as a write
+reset(); fake["bal_err"] = http(429); quiet(E.fetch_account, 60, True)
+ok("6o (setup) kept", E.acct_partial_bets() is not None)
+w0 = E.ACCT_WRITES["n"]
+E.ACCT_CACHE.clear()
+ok("6p ACCT_CACHE.clear() drops the record and counts a write", E.ACCT_PARTIAL["bets"] is None and E.acct_partial_bets() is None
+   and E.ACCT_WRITES["n"] == w0 + 1 and cap() == "unknown")
+E.ACCT_CACHE.update(at=0, value=None)
+
+# 6q) (#960 N1, #178) a buy stamps the cache in the gap between the check and the record: the record is dropped again.
+# The write lands BEFORE the record is saved (so the write's own clear has nothing to drop); only the second counter
+# check inside _fetch_account can catch it.
+reset(); fake["bal_err"] = http(429)
+_real_record = E.acct_partial_record
+def _record_after_buy(*a, **k):
+    E.ACCT_CACHE["at"] = 0                                # money moved in the gap
+    return _real_record(*a, **k)                          # ...then the (now stale) record is saved
+E.acct_partial_record = _record_after_buy
+try:
+    r = quiet(E.fetch_account, 60, True)
+finally:
+    E.acct_partial_record = _real_record
+ok("6q a buy in the check-to-record gap: nothing kept, the read still fails, the cap fails closed",
+   E.ACCT_PARTIAL["bets"] is None and E.acct_partial_bets() is None and r[0] is None and cap() == "unknown")
+
 # 7) never used by a balance consumer: sizing still fails closed when the balance is unreadable
 reset(); fake["bal_err"] = http(429); quiet(E.fetch_account, 60, True)
 E.SIZING_FILE = os.path.join(tempfile.mkdtemp(), "sizing.json")
