@@ -27,6 +27,20 @@ def row(pg):
                        "sw:r.querySelectorAll('.hsw').length,tab:(r.querySelector('.gtab.on')||{}).dataset.tab};})()")
 
 
+def settle(pg, quiet=5, timeout=6.0):
+    """Poll the tab row's scrollLeft until it is unchanged for `quiet` samples in a row (a drag's momentum glide, or a smooth
+    scroll, has ended), bounded by `timeout`. Replaces fixed sleeps, which were too short on a slow CI runner (#184).
+    Returns the settled row() (or the last one seen)."""
+    end, last, same = time.time() + timeout, None, 0
+    while True:
+        r = row(pg)
+        same = same + 1 if last is not None and abs(r["sl"] - last) < .5 else 0
+        last = r["sl"]
+        if same >= quiet or time.time() > end:
+            return r
+        time.sleep(.1)
+
+
 def run_touch(ctx, pg, label):
     probs = []
     state["g"] = game()
@@ -43,8 +57,8 @@ def run_touch(ctx, pg, label):
     if r0["sw"]:
         probs.append(label + ": %d haptic switches sit on the tab row; on iOS each one grabs a sideways drag" % r0["sw"])
     cdp = ctx.new_cdp_session(pg)
-    drag(cdp, r0["x"] + r0["w"] - 30, r0["x"] + 40, r0["y"]); time.sleep(.3)
-    r1 = row(pg)
+    drag(cdp, r0["x"] + r0["w"] - 30, r0["x"] + 40, r0["y"])
+    r1 = settle(pg)
     print(label, "after a drag left:", r1)
     if r1["sl"] < r0["sl"] + 40:
         probs.append(label + ": a sideways drag on the tab row didn't scroll it (%s -> %s)" % (r0["sl"], r1["sl"]))
@@ -53,12 +67,10 @@ def run_touch(ctx, pg, label):
     if not pg.evaluate("document.querySelector('#modal').classList.contains('on')"):
         return probs + [label + ": the drag closed the game page"]
     # a live redraw later: the row stays where the finger left it (it used to snap back to the chosen tab)
-    time.sleep(.7)
     state["g"] = game(chance=.31)
     if not redraw(pg):
         probs.append(label + ": the game page didn't redraw")
-    time.sleep(.6)
-    r2 = row(pg)
+    r2 = settle(pg)
     print(label, "after a redraw:", r2)
     if abs(r2["sl"] - r1["sl"]) > 2:
         probs.append(label + ": a redraw moved the scrolled tab row (%s -> %s): it snaps back to the chosen tab" % (r1["sl"], r2["sl"]))
@@ -66,14 +78,25 @@ def run_touch(ctx, pg, label):
     pg.evaluate("window.__mark=document.querySelector('#sheet .board2')")
     cdp.send("Input.dispatchTouchEvent", {"type": "touchStart", "touchPoints": [{"x": r2["x"] + 100, "y": r2["y"]}]})
     state["g"] = game(chance=.36)
-    pg.evaluate("S.gameSig=null;drawGame()"); time.sleep(1.0)
+    pg.evaluate("S.gameSig=null;drawGame()")
+    # the redraw is held while a finger is down; give it time to (wrongly) happen, polling rather than one fixed sleep
+    held_end = time.time() + 1.0
+    while time.time() < held_end and pg.evaluate("document.querySelector('#sheet .board2')===window.__mark"):
+        time.sleep(.1)
     if not pg.evaluate("document.querySelector('#sheet .board2')===window.__mark"):
         probs.append(label + ": the page redrew (replacing the tab row) while a finger was on the row")
     cdp.send("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []})
     if not until(pg, "document.querySelector('#sheet .board2')&&document.querySelector('#sheet .board2')!==window.__mark", 4):
         probs.append(label + ": the held redraw never came after the finger lifted")
+    settle(pg)   # the held redraw has landed; let the row stop moving before looking for a tab to tap
     # a tap on a tab still opens it (and the row brings a half-hidden chosen tab into view)
-    k = pg.evaluate("(()=>{const r=document.querySelector('#sheet .gtabs'),b=r.getBoundingClientRect();for(const t of r.querySelectorAll('.gtab:not(.on)')){const a=t.getBoundingClientRect();if(a.left>=b.left&&a.right<=b.right)return t.dataset.tab;}return null;})()")
+    find = ("(()=>{const r=document.querySelector('#sheet .gtabs'),b=r.getBoundingClientRect();for(const t of r.querySelectorAll('.gtab:not(.on)')){const a=t.getBoundingClientRect();if(a.left>=b.left&&a.right<=b.right)return t.dataset.tab;}return null;})()")
+    k = None
+    for _ in range(30):   # bounded poll: the row may still be settling on a slow runner
+        k = pg.evaluate(find)
+        if k:
+            break
+        time.sleep(.1)
     if not k:
         probs.append(label + ": no whole tab in view to tap")
     else:
