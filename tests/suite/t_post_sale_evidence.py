@@ -90,6 +90,13 @@ for i in range(E.PSE["max_combos"] + 10):
     lrow(CB + str(i))
 vm = {"combos": [{"t": CB + str(i), "group": "cashed", "legs": legs()} for i in range(E.PSE["max_combos"] + 10)], "singles": []}
 ok("(A) bounded: at most PSE['max_combos'] combos at once", E.pse_pass(vm, now) == E.PSE["max_combos"])
+fresh()
+for i in range(E.PSE["max_combos"] + 1):
+    lrow(CB + str(i))
+settled = {"combos": [{"t": CB + str(i), "group": "cashed", "legs": legs(res="yes", res2="yes")} for i in range(E.PSE["max_combos"])], "singles": []}
+E.pse_pass(settled, now)
+ok("(A) the combo cap is 'at once': after 40 settle, a 41st new combo is still recorded",
+   len(E.PSE_STATE["n"]) == 0 and E.pse_pass(cview(t=CB + str(E.PSE["max_combos"])), now + 1) == 1)
 fresh(); lrow(CB)
 E.pse_pass(cview(), now)
 ok("(A) bounded by age: nothing once the first sample is older than PSE['age']", E.pse_pass(cview(), now + E.PSE["age"] + 100) == 0)
@@ -219,6 +226,12 @@ ok("(B) a single's decision is the same with combo state present or not", a1[0] 
 E.save_json(E.LCS_FILE, {"v": {"nba|combo": 1}})
 ok("(B) combo pool on but the single pool off: a single is NOT held", review(kind="single")[0] is False)
 
+# the 90% stand-down for combos (hold-only: late, or an unreadable clock, means the cut goes ahead)
+E.save_json(E.LCS_FILE, {"v": {"nba|combo": 1}})
+ok("(B) combo, 90% played: stands down, the cut goes ahead", review(sc=dict(live, frac=0.10, detail="Q4 4:48"))[0] is False)
+ok("(B) combo, just before the stand-down: still held", review(sc=dict(live, frac=0.12, detail="Q4 5:45"))[0] is True)
+ok("(B) combo, unreadable clock: no hold", review(sc=dict(live, frac=None))[0] is False)
+
 # ================================================================ (B) the evidence: its own pool
 win80 = lambda i: 1 if i % 5 else 0
 
@@ -232,14 +245,14 @@ def seed(n, prefix, out=win80, lg="nba", post_rows=True):
         lsale(tk, ts + 60, 0.3)
         if post_rows:
             lgj = [{"tk": T, "side": "yes", "q": 0.12, "res": "", "frac": 0.05}, {"tk": T2, "side": "yes", "q": 0.9, "res": "", "frac": 0.5}]
-            E.store_x("insert into combo_post_sale values(?,?,?,?,?)", (ts + 900, tk, 0.9, 0, json.dumps(lgj)))
+            E.store_x("insert into combo_post_sale values(?,?,?,?,?)", (ts + 900, tk, 0.108, 0, json.dumps(lgj)))
 
 
 fresh(); seed(2, "Z")
 rs = E._lcs_rows(now)
 sp = E._lcs_sale_per({"ts": 0, "ticker": "x", "kind": "combo", "offer": 0.3, "cost": 5.0, "pays": 10, "frac": 1.0, "chance": 0.1, "live": None, "disc": None})
 ok("(B) a cut combo is scored in its own pool 'nba|combo', one per game", len(rs) == 2 and all(r["lg"] == "nba|combo" for r in rs))
-ok("(B) d = discounted, haircut late hold minus the real sale", abs(rs[0]["d"] - (round(HC * D * 0.9, 4) - sp)) < 1e-9)
+ok("(B) d = discounted, haircut late hold minus the real sale", abs(rs[0]["d"] - (round(HC * D * 0.108, 4) - sp)) < 1e-9)
 fresh(); seed(3, "Y", post_rows=False)
 ok("(B) cut combos with no post-sale record are not counted", E._lcs_rows(now) == [])
 fresh(); seed(1, "X", lg="mix")

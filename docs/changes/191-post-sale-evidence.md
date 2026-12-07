@@ -15,6 +15,8 @@ Bounds: one row per 180 s per combo, 120 rows a combo, 40 combos at once, 3 days
 - Live: `lcs_review` now blocks for kind combo too, only when `guard_ok` (the guards already cleared the cut) and `lcs_acts(lg, "combo")`. `auto_sell_now` only ever sets `cut_ready[t] = False` from it: hold-only, it can never create or speed a sale. Same 90% stand-down as singles. The Let it ride replay (`_RidePasses._hold`) follows the same rule for combos, always a subset of the cut moments.
 - Controls: Settings line names "NBA combos"; the one Undo and the one Freeze cover both pools (`lcs_undo` per key, 14-day hold; `lcs_view` adds `combo_leagues`); the Autopilot log, held note and push say "NBA combos".
 
+- Decision change for review: #950 made `_lcs_rows` skip held (`acted=1`) combo rows; they now count toward the combo pool only (singles unchanged), and `t_loss_cut_state.py`'s assertion on an old held-combo row changed to expect one row in `nba|combo`. Old held combos predate #942's late stand-down, so they can tilt the new pool until they age out of the 120-day window.
+
 ## Not included
 
 - (C) automatic evidence unlock replacing the manual `lg265_loosen_ok` marker for sl_prog, sl_drop, sl_checks, sl_span, sl_gap (`_lg265_loosen_ok`, the weekly stepper's loosen gating, the registered bounds of those knobs, `MORE_PROG_MIN`): needs a loosening judge and a hard outer floor design across several live loss-guard paths, and combo evidence has to exist first.

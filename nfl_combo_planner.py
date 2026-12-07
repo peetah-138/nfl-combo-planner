@@ -35993,6 +35993,14 @@ def _pse_frac(tk, side, now):
     return None
 
 
+def _pse_done(t):
+    """A combo that needs no more rows: remembered in `done` and dropped from the live counters, so PSE['max_combos'] bounds the combos
+    being recorded AT ONCE (not every combo this process ever saw) and the counters cannot grow without end."""
+    PSE_STATE["done"].add(t)
+    for k in ("n", "first", "at"):
+        PSE_STATE[k].pop(t, None)
+
+
 def pse_sample(v, now):
     """(combo chance or None, lost 0/1, legs JSON) for one cashed combo's view row. A settled-yes leg counts 1, a settled-no leg 0
     (and `lost`), an open leg its live chance (else its stored chance); any open leg with no chance = no combo chance (None)."""
@@ -36032,7 +36040,7 @@ def pse_pass(view, now=None):
                 got = (store_rows("select count(*) n, min(ts) f from combo_post_sale where combo=?", (t,)) or [{}])[0]
                 PSE_STATE["n"][t], PSE_STATE["first"][t] = int(got.get("n") or 0), float(got.get("f") or now)
             if PSE_STATE["n"][t] >= PSE["per_combo"] or now - PSE_STATE["first"][t] > PSE["age"]:
-                PSE_STATE["done"].add(t)
+                _pse_done(t)
                 continue
             PSE_STATE["at"][t] = now
             q, lost, legs = pse_sample(v, now)
@@ -36040,7 +36048,7 @@ def pse_pass(view, now=None):
                 PSE_STATE["n"][t] += 1
                 wrote += 1
             if all(l.get("res") for l in v["legs"]):
-                PSE_STATE["done"].add(t)                    # every leg settled: nothing more to learn from it
+                _pse_done(t)                                # every leg settled: nothing more to learn from it
         if now - PSE_STATE["prune"] >= PSE["prune_every"]:
             PSE_STATE["prune"] = now
             pse_prune(now)
