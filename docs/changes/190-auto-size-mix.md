@@ -20,7 +20,7 @@ Oldest-70% pick, newest-30% agree, net of fees, bootstrap lower bound above zero
 - not frozen, not held after an Undo, master switch on.
 
 ## Pacing
-By new settled results, not the calendar: a setting waits for 20 NEW settled results on its own key since its last move (`pace_k`), on top of the existing one-week floor.
+By new settled results, not the calendar: a setting waits for 20 NEW settled results on its OWN key (other leagues' results never count) since its last move (`pace_k`), on top of the existing one-week floor.
 
 ## Outer limits never written or exceeded
 Bankroll, daily cap, loss limit, streak limit, max open bets, Pause and the master switch are not touched. Unreadable saved state fails closed (the engine approves nothing). `_fal_apply` re-checks quiet/brake, freeze, the fence and the value range immediately before saving.
@@ -29,8 +29,8 @@ Bankroll, daily cap, loss limit, streak limit, max open bets, Pause and the mast
 All four cover both records. The autopilot log has plain wording ("Left NBA out of full auto's buys", "Put NBA bets back into full auto's buys"). The card's learned list shows them.
 
 ## Things to know
-- Base stake is NOT new: the `stake` record already learns it. 
-- The quarter-Kelly cap is not applied here. It could only cap `stake` increases above 1.0; left as the lead's call.
+- Base stake is NOT new: the `stake` record already learns it (0.5x to 1.5x).
+- Quarter-Kelly cap: an increase of the existing `stake` record above Pete's size (the record reaches 1.5x) is refused unless the typical bet at the new size, as a share of Pete's bankroll (read only), is at most a quarter of the Kelly fraction measured on full auto's own settled bets (win rate, average win and loss per dollar after fees). Unreadable bankroll or evidence, too few bets, or a Kelly fraction at or below zero means no increase. Coming back up to Pete's own size is never blocked. Checked when the step is planned; the write step does not re-read the bets.
 - The budget share is structurally weak: it only moves when a replay bet flips, so it stays inert while Pete's budget is well above what the daily cap lets through, and it overlaps with `capuse`.
 - No pacing re-check inside `_fal_apply` (the look checks it; apply re-checks week floor, quiet, fence, range).
 - `watcher/combo_watcher.py` and `watcher/spa/fullauto.js` are generic over records: no change needed.

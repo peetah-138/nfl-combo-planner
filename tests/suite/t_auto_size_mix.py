@@ -175,7 +175,7 @@ P2 = dict(leagues=("nba", "mlb"), stake=3.0, pls={"nba": (-3.0,) * 4, "mlb": (20
 _pk = E.FAL_EXCL["pace_k"]; E.FAL_EXCL["pace_k"] = 60      # more than the ~32 results of this past week: the week passed but the pace has not
 reset(); seed(days=22, first=1, **P2); learned({}, extra={"since": {"excl:nba": NOW - 8 * DAY}})
 tick(); E.FAL_EXCL["pace_k"] = _pk
-ok("a week passed but no new results since the last move: it waits", vals() == {} and not steps())
+ok("a week passed but no new results since the last move: it waits", vals() == {} and not steps() and "waits for 60 new settled results" in ((lessons().get("status") or {}).get("excl") or {}).get("note", ""))
 reset(); seed(days=22, first=1, **P2); learned({}, extra={"since": {"excl:nba": NOW - 8 * DAY}})
 ok("the same, with 20+ new results: it steps", stepped() and vals() == {"excl:nba": 1})
 
@@ -350,3 +350,43 @@ reset(); seed(); tick()
 fv = E.fal_view(E.fa_state())
 ok("the card view builds with the two records", isinstance(fv, dict) and any(r.get("rec") == "excl" or "excl" in json.dumps(fv.get("recs") or fv)[:200000] for r in [{}]))
 ok("drift groups: both are known (no card crash)", E.AP_DRIFT_REC_GROUP["excl"] == "picky" and E.AP_DRIFT_REC_GROUP["pbudget"] == "spend")
+
+# 13. pacing counts the key's OWN results, never other leagues' (so "shadow first" is true for each league)
+reset(); seed(days=22, first=1, leagues=("nba", "mlb", "nfl"), stake=2.0, pls={"nba": (-2.0,) * 4, "mlb": (3.0,) * 4, "nfl": (3.0,) * 4})
+by, _ = E._excl_load(NOW); mine = by["excl:nba"]; every = [r for k in by for r in by[k]]
+since3 = NOW - 3 * DAY
+ok("(setup) the league has under 20 new results while all leagues together have more than 20",
+   sum(1 for r in mine if r["k"] > since3) < 20 and sum(1 for r in every if r["k"] > since3) > 20)
+ok("other leagues' new results never satisfy a league's pace", E._fal_paced({"since": {"excl:nba": since3}}, "excl:nba", mine, "excl") is True)
+E.AP_REG.pop("pbudget"); learned({"excl:nba": 1}, extra={"since": {"excl:nba": since3}})
+E._fa_update(lambda s: s["lessons"].update(cq={"first": NOW - 40 * DAY, "last": 0}))
+tick()
+ok("a left-out league is not put back until its OWN 20 new results are in", vals() == {"excl:nba": 1})
+E.AP_REG.clear(); E.AP_REG.update(ALL)
+
+# 14. quarter-Kelly cap on a bet-size increase above Pete's size (the stake record, read-only on the bankroll)
+kr = [{"k": NOW - i * 3600, "d": 4.5 if i % 10 < 7 else -5.0, "s": 5.0, "m": 1.0, "day": "d"} for i in range(40)]   # 70% wins paying 0.9 per dollar: Kelly 0.367
+ok("quarter-Kelly: a small increase on a big bankroll passes", E._stake_kelly_ok(kr, 1.05, {"bank": 300.0}) is True)
+ok("quarter-Kelly: an increase that puts more than a quarter of Kelly of the bankroll on one bet is refused", E._stake_kelly_ok(kr, 1.5, {"bank": 30.0}) is False)
+ok("quarter-Kelly: unreadable bankroll, no losses, a losing record or too few bets refuses",
+   E._stake_kelly_ok(kr, 1.05, {}) is False and E._stake_kelly_ok(kr, 1.05, {"bank": "x"}) is False and E._stake_kelly_ok(kr, 1.05, {"bank": 0}) is False
+   and E._stake_kelly_ok([r for r in kr if r["d"] > 0], 1.05, {"bank": 300.0}) is False
+   and E._stake_kelly_ok([dict(r, d=-1.0 if r["d"] > 0 else -5.0) for r in kr], 1.05, {"bank": 300.0}) is False
+   and E._stake_kelly_ok(kr[:5], 1.05, {"bank": 300.0}) is False and E._stake_kelly_ok([{"k": 1}] * 20, 1.05, {"bank": 300.0}) is False)
+src = open("wahome/engine.py").read()
+ok("the cap sits on the bet-size step (only above Pete's size, so winning back to his size is never blocked)",
+   'rec != "stake" or mv["looser"] <= FAL_START["stake"] + 1e-9 or _stake_kelly_ok(rs, mv["looser"], st)' in src)
+
+# 15. the buy pass fails closed, not open, when the guard cannot be built
+i = src.index("guard = FaShareGuard(st, v[\"cap\"], _panel_day(real.get(\"at\"))")
+seg = src[i:i + 900]
+ok("live pass: a guard that cannot be built (corrupt value, unreadable budget) ends the pass with nothing approved, never guard=None",
+   "except Exception as err:" in seg and "return None" in seg.split("except Exception as err:")[1][:200] and "guard = None" not in seg)
+reset(); E.CFG["panel_budget"] = 0
+try:
+    E.FaShareGuard(E.fa_state(), 30.0, "d", NOW, budget=0.0); built = True
+except Exception:
+    built = False
+ok("nothing learned: an unreadable budget still builds a no-op guard (this feature adds no new way to block all buying)", built)
+E.CFG["panel_budget"] = BUDGET0
+

@@ -27617,6 +27617,30 @@ def _stake_load(now):
     return ({"stake_mult": rows} if rows else {}), _RiskScale()
 
 
+def _stake_kelly_ok(rs, new, st):
+    """(#190) Quarter-Kelly cap on a bet-size INCREASE: the typical bet at the new multiple, as a share of Pete's bankroll, must not
+    exceed a quarter of the Kelly fraction measured on full auto's own settled bets (win rate, and average win and loss per dollar
+    staked, after fees). Reads the bankroll, never writes it. Anything unreadable, no wins or losses, or a Kelly fraction at or below
+    zero = False (no increase)."""
+    try:
+        rows = [r for r in rs if float(r["s"]) > 0 and float(r["m"]) > 0]
+        wins = [float(r["d"]) / float(r["s"]) for r in rows if float(r["d"]) > 0]
+        loss = [-float(r["d"]) / float(r["s"]) for r in rows if float(r["d"]) < 0]
+        bank = float(st.get("bank"))
+        if len(rows) < 10 or not wins or not loss or not math.isfinite(bank) or bank <= 0 or not math.isfinite(float(new)) or float(new) <= 0:
+            return False
+        p, w, l = len(wins) / len(rows), sum(wins) / len(wins), sum(loss) / len(loss)
+        if w <= 0 or l <= 0:
+            return False
+        kelly = p - (1 - p) * l / w
+        if not math.isfinite(kelly) or kelly <= 0:
+            return False
+        base = sum(float(r["s"]) / float(r["m"]) for r in rows) / len(rows)
+        return base * float(new) / bank <= 0.25 * kelly + 1e-12
+    except Exception:
+        return False
+
+
 def _capuse_passes(rs, v):
     """Replay of the practice bets in order under a cap use `v`: a bet passes while its day's running total stays inside v of the daily cap."""
     run, out = defaultdict(float), []
@@ -28452,7 +28476,8 @@ def _fal_plan(st, now):
                                   "ev": {"band": facts["n30"], "gain": facts["net30"], "hold_n": 0, "hold": 0.0,
                                          "why": facts["tighten"]}, "lb": 0.0, "borrow": False, "stale": False})
                 elif "looser" in mv and not cautious and not _ap_held(L, rkey, now) and facts["loosen_ok"] \
-                        and not _fal_slow(L, rkey, rs, now, rec):   # loosen slow: a quiet month, a profitable month, the shared gate
+                        and not _fal_slow(L, rkey, rs, now, rec) \
+                        and (rec != "stake" or mv["looser"] <= FAL_START["stake"] + 1e-9 or _stake_kelly_ok(rs, mv["looser"], st)):   # (#190) quarter-Kelly cap above Pete's size. loosen slow: a quiet month, a profitable month, the shared gate
                     ok, ev, lb = ap_gate(rec, rkey, rs, passes, cur, mv["looser"], since.get(rkey) or 0)
                     if ok:
                         ok, ev = _chal_check(rec, rkey, "looser", cur, mv["looser"], ev, now, st, vetoes, L)
@@ -28491,7 +28516,7 @@ def _fal_plan(st, now):
                     if rec in AP_NEEDS_QUIET and dirn == "looser" and not _ap_quiet(st, now)[0]:
                         continue                             # (#190) putting a league back / giving budget back needs the brake quiet for two weeks
                     if rec in FAL_PACED and _fal_paced(L, key, rs, rec):
-                        s["note"] = f"waits for {FAL_PACED[rec]['pace_k']} new settled results on this setting"
+                        s["paced"] = f"waits for {FAL_PACED[rec]['pace_k']} new settled results on this setting"
                         continue                             # (#190) paced by new settled results, not the calendar
                     if rec in ("share", "excl", "pbudget") and dirn == "looser" and not _share_clv_ok(rs):
                         continue                             # (#145 step 6) a share is only given back on readable, non-negative closing-line value
@@ -28531,8 +28556,9 @@ def _fal_plan(st, now):
                         cands.append(f)
             explored.extend(k for k in starved_keys if k["dropped"])   # (r162 nit) the log keeps 30 lines: a floor that blocked nothing writes none
             s["pass"] = bool(cands)
+            paced_note = s.pop("paced", None)
             if not cands:
-                s["note"] = "waiting for the paper check to back it" if any(v["rec"] == rec for v in vetoes) else "no clear lesson yet"
+                s["note"] = "waiting for the paper check to back it" if any(v["rec"] == rec for v in vetoes) else (paced_note or "no clear lesson yet")
             elif now - float(steps.get(rec) or 0) < FAL["week"]:
                 fast = [c for c in cands if rec != "ride" and c["dir"] == "tighter" and not c.get("stale") and c["lb"] > 0 and c["ev"].get("via") != "clv" and not c["ev"].get("decay")   # (edge decay never steps twice in a week)
                         and now - float(steps.get(rec) or 0) >= FAL_FAST["tight_day"]]
