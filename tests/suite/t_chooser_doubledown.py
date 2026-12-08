@@ -77,6 +77,8 @@ ok("decide: exactly the 5-cent margin is a tie and a tie holds", E.chooser_dd_de
 ok("decide: just over the margin acts", E.chooser_dd_decide(dict(H_INP, ask_c=44.9))["action"] == "DOUBLE_DOWN")
 ok("decide: a price that is cheaper than holding but not worth its price after fees holds", E.chooser_dd_decide(dict(H_INP, q=0.3, cost_c=90.0, ask_c=60.0))["action"] == "HOLD")
 dn = E.chooser_dd_decide(dict(H_INP, q=0.3, cost_c=90.0, ask_c=60.0))
+ok("decide: a value of exactly zero after fees holds even when it beats holding by far", E.chooser_dd_decide(dict(H_INP, q=0.5, lam=0.0, cost_c=90.0, ask_c=50.0))["action"] == "HOLD"
+   and E.chooser_dd_decide(dict(H_INP, q=0.5, lam=0.0, cost_c=90.0, ask_c=49.9))["action"] == "DOUBLE_DOWN")
 ok("decide: ... because its own value is not positive", dn["ev"]["DOUBLE_DOWN"] is not None and dn["ev"]["DOUBLE_DOWN"] <= 0)
 for nm, kw in (("no price", {"ask_c": None}), ("a price of zero", {"ask_c": 0.0}), ("a price of a hundred", {"ask_c": 100.0}), ("a text price", {"ask_c": "x"}),
                ("no chance", {"q": None}), ("no risk scale", {"lam": None}), ("no cost", {"cost_c": None}), ("a stale score", {"score": "no", "score_why": "stale"}),
@@ -127,6 +129,12 @@ E.store_rows = lambda *a, **k: (_ for _ in ()).throw(RuntimeError("db down"))
 E.chooser_live_refresh(NOW + 9000, force=True)
 E.store_rows = real_rows
 ok("refresh: a failed read clears the double-down gate too (fails closed)", not E.chooser_live_gate("nba", NOW + 9000, "DOUBLE_DOWN")[0])
+E.store_x("delete from chooser_shadow")
+for i in range(40):                                             # a thin but real-looking live edge (t about 2.6): passes the plain bar, not the strict one
+    E.store_x(INSR, (1000.0 + 86400.0 * (i % 4) + i, "T%d" % i, "combo", "yes", "nhl", "DOUBLE_DOWN", "HOLD", 10.0 + (13.0 if i % 2 else -13.0), 1))
+E.CH_LIVE.update(at=0.0, by={}, act={}, ran=0.0)
+E.chooser_live_refresh(NOW, force=True)
+ok("refresh: a thin edge (t under 3) is not live for double down", not E.chooser_live_gate("nhl", NOW, "DOUBLE_DOWN")[0])
 E.store_x("delete from chooser_shadow")
 SKIP = {"on": False}
 E.chooser_live_refresh(NOW, force=True)
@@ -187,13 +195,13 @@ E.combo_contradiction = lambda legs: None
 E.combo_cutoff = lambda code, n, legs: 0.5
 ACCT = {"rows": [{"ticker": T, "status": "pending", "pays": 20.0}]}
 E.fetch_account = lambda **k: (list(ACCT["rows"]), 300.0, None)
-FAIR = {"v": (0.77, 0.78), "why": None}
+FAIR = {"v": (0.77, 0.78), "why": None, "nolive": False, "badpays": False}
 
 
 def fake_live_fair(legs, now=None):
     if FAIR["why"]:
         return None, FAIR["why"]
-    return [dict(l, fair=f, p=0.5, bid=0.49, live=True, live_how="x") for l, f in zip(legs, FAIR["v"])], None
+    return [dict(l, fair=f, p=0.5, bid=0.49, live=not FAIR["nolive"], live_how="x") for l, f in zip(legs, FAIR["v"])], None
 
 
 E.combo_live_fair = fake_live_fair
@@ -213,6 +221,8 @@ SENT, QUOTES, ACCEPTS, CLOCK = [], [], [], {"q": 40.0}     # the fake Kalshi: pr
 def fake_get_offer(i, amount=None, check_cap=True):
     stake = float(amount)
     pays = round(stake / (CLOCK["q"] / 100.0), 2)
+    if FAIR["badpays"]:
+        pays = "unreadable"
     QUOTES.append(stake)
     SENT.append(("quote", stake))
     E.CTX["offers"][1] = {"rfq": "R1", "quote": "Q1", "pays": pays, "market": QUOTE_MARKET["m"], "price": CLOCK["q"] / 100.0, "stake": stake, "p": 0.6,
@@ -272,11 +282,12 @@ def world(item=None, ledger=True, hedged=False, picks_gate=GATE_OK, fa_on=True):
     if os.path.exists(E.SELL_LOG):
         os.remove(E.SELL_LOG)
     E.CH_BUF["rows"].clear(); E.CH_BUF["seen"].clear()
-    CLOCK["q"] = 40.0; QUOTE_MARKET["m"] = T; ACC_RES["v"] = {"ok": True}; FAIR["why"] = None; FAIR["v"] = (0.77, 0.78)
+    CLOCK["q"] = 40.0; QUOTE_MARKET["m"] = T; ACC_RES["v"] = {"ok": True}; FAIR.update(why=None, v=(0.77, 0.78), nolive=False, badpays=False)
     ACCT["rows"] = [{"ticker": T, "status": "pending", "pays": 20.0}]
     SC["sc"] = live; BOOK.clear(); BOOK.update(bid=0.60, ask=0.62)
     E.MINE["hold"] = {T: dict(h)}
     E.CFG.update(chooser_doubledown=True, chooser_shadow=True, auto_sell=True)
+    E.MINE["all_games"] = {"g1": [{"ticker": L1, "p": 0.62}], "g2": [{"ticker": L2, "p": 0.63}]}
     E.save_json(SF, {})
     gate(picks_gate)
     E.refusal_take(); E.unread_take()
@@ -300,7 +311,7 @@ def log_text():
 # ---- 4. the shadow rows (record-only, behind the evidence switch alone)
 world()
 E.CFG["chooser_doubledown"] = False
-ok("shadow: the estimated ask is the open picks' board prices multiplied plus a pad", abs(E._chooser_dd_ask(h) - (100 * 0.62 * 0.63 + E.DD["pad_c"])) < 1e-6)
+ok("shadow: the estimated ask is the open picks' board prices multiplied plus a pad", abs(E._chooser_dd_ask(h) - (100 * 0.62 * 0.63 + 1.0)) < 1e-6)
 ok("shadow: an unknown board price means no estimate", E._chooser_dd_ask(dict(h, need=[(("yes", "KXNBAGAME-26NOV19ZZZYYY-ZZZ"), "x")])) is None)
 n_ = E.chooser_dd_shadow(T, h, NOW)
 rows = [r for r in E.CH_BUF["rows"] if r.get("would_do") == "DOUBLE_DOWN"]
@@ -313,6 +324,8 @@ E.save_json(E.HEDGES, {T: {"n": 5.0}})
 ok("shadow: a hedged combo records nothing", E.chooser_dd_shadow(T, h, NOW) == 0)
 E.save_json(E.HEDGES, {})
 BOOK_P = E.MINE["all_games"]
+E.MINE["all_games"] = {}
+ok("shadow: an unknown board price records nothing, never a made-up one", E.chooser_dd_shadow(T, h, NOW) == 0 and not E.CH_BUF["rows"])
 E.MINE["all_games"] = {"g1": [{"ticker": L1, "p": 0.99}], "g2": [{"ticker": L2, "p": 0.99}]}
 ok("shadow: when buying more would not beat holding nothing is recorded", E.chooser_dd_shadow(T, h, NOW) == 0)
 E.MINE["all_games"] = BOOK_P
@@ -412,7 +425,8 @@ GUARDS = [
     ("cannot trade", lambda: setattr(E, "can_trade", lambda: False)),
     ("daily cap", lambda: setattr(E, "auto_cap_reached", lambda: True)),
     ("manual selling", lambda: setattr(E, "manual_selling", lambda t: True)),
-    ("sell unsure", lambda: setattr(E, "rfq_unsure", lambda *a, **k: True)),
+    ("sell unsure", lambda: setattr(E, "rfq_unsure", lambda ticker=None, kind="buy", legs=None: kind == "sell")),
+    ("buy unsure", lambda: setattr(E, "rfq_unsure", lambda ticker=None, kind="buy", legs=None: kind == "buy")),
     ("hedge unsure", lambda: setattr(E, "hedge_unsure", lambda t: True)),
     ("being sold now", lambda: E.MINE["selling"].add(T)),
     ("hedged", lambda: E.save_json(E.HEDGES, {T: {"n": 5.0}})),
@@ -431,15 +445,24 @@ GUARDS = [
     ("the source is a full-slate item", lambda: E.panel_tx(day, "real", lambda cur, s: (dict(cur, items=[dict(cur["items"][0], fullslate=True)]), "approved"))),
     ("the source is not a combo", lambda: E.panel_tx(day, "real", lambda cur, s: (dict(cur, items=[dict(cur["items"][0], kind="single")]), "approved"))),
     ("a pick already won (fewer legs open)", lambda: E.MINE["hold"].update({T: dict(h, need=h["need"][:1], left=1)})),
+    ("two bought items for the market", lambda: E.panel_tx(day, "real", lambda cur, s: (dict(cur, items=cur["items"] + [dict(cur["items"][0], id="src2")]), "approved"))),
+    ("the source is itself a double down", lambda: E.panel_tx(day, "real", lambda cur, s: (dict(cur, items=[dict(cur["items"][0], origin="doubledown")]), "approved"))),
+    ("the source picks are not the ones open", lambda: E.panel_tx(day, "real", lambda cur, s: (dict(cur, items=[dict(cur["items"][0], legs=[cur["items"][0]["legs"][0], dict(cur["items"][0]["legs"][1], ticker="KXNBAGAME-26NOV19DENPHX-DEN")])]), "approved"))),
+    ("the board price moved up so it no longer beats holding", lambda: E.MINE.update(all_games={"g1": [{"ticker": L1, "p": 0.99}], "g2": [{"ticker": L2, "p": 0.99}]})),
+    ("a pick not priced on its live chance", lambda: FAIR.update(nolive=True)),
+    ("a fresh chance of one", lambda: FAIR.update(v=(1.0, 1.0))),
+    ("a share limit refuses", lambda: setattr(E, "FaShareGuard", type("G", (), {"__init__": lambda self, *a, **k: None, "why": lambda self, item, s: "game"}))),
+    ("the share guard cannot be read", lambda: setattr(E, "FaShareGuard", type("G", (), {"__init__": lambda self, *a, **k: (_ for _ in ()).throw(RuntimeError("x"))}))),
+    ("the quote cannot be read", lambda: FAIR.update(badpays=True)),
     ("the quote is for a different market", lambda: QUOTE_MARKET.update(m="KXMVE-OTHER")),
 ]
 for nm, setup in GUARDS:
     saved = {k: getattr(E, k) for k in ("hands_off", "trading_paused", "can_trade", "auto_cap_reached", "manual_selling", "rfq_unsure", "hedge_unsure",
-                                         "restriction_holding", "hold_refusal", "fs_frozen", "resting_sells")}
+                                         "restriction_holding", "hold_refusal", "fs_frozen", "resting_sells", "rfq_unsure", "FaShareGuard")}
     world(); setup()
     pick, res, out = attempt()
     quiet = nm in ("quote for a different market",)
-    if nm == "the quote is for a different market":
+    if nm in ("the quote is for a different market", "the quote cannot be read"):
         ok("guard: %s: the quote is refused and nothing is bought" % nm, not orders() and E.load_json(E.DOUBLED, {}).get(T, {}).get("state") in ("refused", "trying"))
     else:
         ok("guard: %s: no quote and no order" % nm, not orders() and not QUOTES and not SENT, SENT)
@@ -555,6 +578,15 @@ o_no, c_no, outs_no = chain("gate no", lambda: gate(GATE_NO))
 ok("chain: with the switch off the outcome is identical to the gate failing (no sales either)", c_off == c_no and json.dumps(outs_off, default=str) == json.dumps(outs_no, default=str))
 o_tw, _, _ = chain("twice", passes=2)
 ok("chain: two passes in a row: still exactly one double down", len(o_tw) == 1)
+
+ok("chain: no sale goes out on top of a double down in the same pass", c_on == [] and len(o_on) == 1, c_on)
+HC = []
+real_hp, real_ha = E.chooser_hedge_pick, E.chooser_hedge_act
+E.chooser_hedge_pick = lambda t, h: {"league": "nba", "gain_c": 9.0}
+E.chooser_hedge_act = lambda t, h, hp, out: HC.append(t)
+o_hd, c_hd, _ = chain("hedge picked")
+E.chooser_hedge_pick, E.chooser_hedge_act = real_hp, real_ha
+ok("chain: when a hedge is picked the hedge goes first and no double down is asked for", HC == [T] and o_hd == [], (HC, o_hd))
 
 # ---- 9. no dollar text anywhere in what DD sends to the phone or the log, and the view
 ok("view: switch on, learning: counts only", (lambda v: v["on"] and "$" not in v["text"] and "learning" in v["text"] or "live" in v["text"])(E.chooser_dd_view()))
