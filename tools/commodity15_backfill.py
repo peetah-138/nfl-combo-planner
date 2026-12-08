@@ -64,6 +64,9 @@ def get(path, params, cache_dir, gap, state):
         except (OSError, ValueError):
             pass
     for attempt in range(6):
+        if state.get("req", 0) >= state.get("max", float("inf")):
+            return None                                 # --max-requests reached: no further network request is made
+        state["req"] = state.get("req", 0) + 1          # --max-requests counts real network requests (cache hits and retries: retries count)
         wait = state["next"] - time.time()
         if wait > 0:
             time.sleep(wait)
@@ -193,7 +196,7 @@ def main(argv=None):
     ap.add_argument("--gap", type=float, default=0.15, help="seconds between requests")
     ap.add_argument("--max-requests", type=int, default=20000)
     a = ap.parse_args(argv)
-    state = {"next": 0.0}
+    state = {"next": 0.0, "max": a.max_requests}
     cache = a.cache or os.path.join(os.path.dirname(os.path.abspath(a.out)), "cache")
     found = discover(get("/series", {"category": CATEGORIES[0]}, cache if not a.list else None, a.gap, state))
     if not found:
@@ -214,7 +217,6 @@ def main(argv=None):
     con = sqlite3.connect(a.out)
     for s in DDL:
         con.execute(s)
-    total = 0
     for t in names:
         ms = settled_markets(t, a.days, cache, a.gap, state)
         done = 0
@@ -224,9 +226,11 @@ def main(argv=None):
                 continue
             if con.execute("select 1 from c15_result where ticker=?", (m["ticker"],)).fetchone():
                 continue
-            d = get(f"/series/{t}/markets/{m['ticker']}/candlesticks",
+            d = get(f"/series/{urllib.parse.quote(t, safe='')}/markets/{urllib.parse.quote(m['ticker'], safe='')}/candlesticks",
                     {"start_ts": int(rr[3]), "end_ts": int(rr[4]), "period_interval": 1}, cache, a.gap, state)
             if d is None:
+                if state.get("req", 0) >= a.max_requests:
+                    break
                 continue
             rows = candle_rows(t, m, d.get("candlesticks", []))
             if rows:
@@ -234,14 +238,13 @@ def main(argv=None):
                                 "strike,tin,tleft) values(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", rows)
                 con.execute("insert or replace into c15_result values(?,?,?,?,?,?,?,?,?)", rr)
                 done += 1
-            total += 1
             if done % 50 == 0:
                 con.commit()
-            if total >= a.max_requests:
+            if state.get("req", 0) >= a.max_requests:
                 break
         con.commit()
         print(f"BACKFILL series={t} windows={done} of {len(ms)} listed 429s={state.get('429', 0)}")
-        if total >= a.max_requests:
+        if state.get("req", 0) >= a.max_requests:
             print("stopped at --max-requests; rerun resumes from the cache")
             break
     con.close()

@@ -516,6 +516,33 @@ def j_backfill():
     ok("J result columns match the engine", er == br, (er, br))
     ok("J the seed lists agree", tuple(BF.SEED) == tuple(E.C15["seed"]) and BF.CATEGORIES == E.C15["categories"])
     ok("J the report's entry window, floor and fee match what the docs say", (R.ENTRY_LO, R.ENTRY_HI, R.FLOOR) == (240.0, 720.0, 0.05))
+    # post-176: tickers are percent-encoded whole into the URL path, and --max-requests counts real requests (not windows)
+    import io, json as _json
+    seen = []
+    class _R(io.BytesIO):
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+    def fake_open(req, timeout=0):
+        seen.append(req.full_url)
+        u = req.full_url
+        return _R(_json.dumps({"candlesticks": []}).encode())
+    real_open = BF.urllib.request.urlopen
+    BF.urllib.request.urlopen = fake_open
+    try:
+        td = tempfile.mkdtemp()
+        st = {"next": 0.0, "max": 2}
+        BF.get("/series/KXGOLD15M/markets/" + BF.urllib.parse.quote("KX/A?b#c", safe="") + "/candlesticks", {}, None, 0, st)
+        ok("J a ticker with / ? # stays one encoded path segment in the URL", seen and "/markets/KX%2FA%3Fb%23c/candlesticks" in seen[-1], seen)
+        import unittest.mock as _m
+        with _m.patch.object(BF, "settled_markets", lambda *a, **k: [{"ticker": f"KX/A?b#{i}", "event_ticker": "E", "open_time": "2026-12-08T14:45:00Z",
+                 "close_time": "2026-12-08T15:00:00Z", "result": "yes", "floor_strike": 1, "expiration_value": "2"} for i in range(5)]):
+            del seen[:]
+            BF.main(["--series", "KXGOLD15M", "--out", os.path.join(td, "o.db"), "--cache", os.path.join(td, "c"), "--gap", "0", "--max-requests", "3"])
+        cand = [u for u in seen if "candlesticks" in u]
+        ok("J --max-requests counts real requests: the series read plus candle reads stop at 3", len(seen) == 3 and len(cand) == 2, seen)
+        ok("J candle URLs encode each ticker", all("%2F" in u and "%3F" in u for u in cand), cand)
+    finally:
+        BF.urllib.request.urlopen = real_open
 
 
 section("A", a_discovery); section("B", b_plan); section("C", c_write); section("D", d_run); section("E", e_resolve)
