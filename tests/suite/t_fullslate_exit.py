@@ -414,6 +414,21 @@ E.MINE["hold"] = {PLAIN: dict(hold(3), p=0.9)}
 ok("H an ordinary combo is not iced", E.fs_iced(PLAIN) is False)
 E.RESTING_SELLS_OK, E.AUTOSELL, E.tp_ladder = _rs, _asl, _tpl
 
+# (#173) the Live screen still tracks the run-up high of a frozen ticket, and shows the policy reason once
+E.MINE["peak"] = {}; E.MINE["hold"] = {FSM: hold(3)}
+E.peak_note(FSM, E.MINE["hold"][FSM])
+ok("H peak_note records the run-up high with no text", E.MINE["peak"].get(FSM, 0) > 0)
+_v = [{"t": FSM, "group": "pending", "live": False, "p": 0.3, "pays": 1000}]
+E.MINE["peak"] = {}; E.MINE["cash"] = {}; E.MINE["hold"] = {FSM: dict(hold(3), hold=10.0)}
+try:
+    E.live_view({}, _v, {"acts": {}}, None, 0)
+except Exception as _e:
+    _lv_err = repr(_e)
+ok("H live_view of a frozen ticket updates MINE['peak']", E.MINE["peak"].get(FSM, 0) > 0, (E.MINE["peak"], E.fs_frozen(E.MINE["hold"]), E.store_rows("select market,state,week from fullslate_claim"), globals().get('_lv_err')))
+_LJ = open(os.path.join(os.path.abspath("wtest"), "spa", "live.js"), encoding="utf-8").read()
+ok("H the full-slate policy reason is not shown twice on the Live card", "c.why!==whyShown(c)" in _LJ)
+ok("H the skip reason has no raw exception text", "failed before any order (" not in SRC)
+
 # the text shown to people
 E.CFG["fullslate"] = True
 text = E.fullslate_view()["text"]
@@ -445,9 +460,11 @@ E.store_x("insert into fullslate_rec values(?,?,?,?,?,?,?,?,?,?,?)", (_now, _wk,
 ok("G tries used up: a final 'No full slate this week: <reason>'", _txt().startswith("No full slate this week: Kalshi offered 90% of fair") and "waiting" not in _txt(), _txt())
 E.store_x("delete from fullslate_claim")
 E.store_x("update fullslate_rec set why='a game is about to start or has started, so nothing was bought'")
-ok("G games kicked off, no claim: final no-full-slate state", _txt().startswith("No full slate this week: a game is about to start"), _txt())
+E.FS_POOL["nfl"] = (time.time(), {"legs": []})            # (#173) plenty of games still ahead: it is NOT final, it says not bought yet and why
+ok("G a game about to start but 6+ games still ahead: 'not bought yet (reason)', not 'No full slate'", _txt().startswith("Full-slate combo: not bought yet (a game is about to start") and "No full slate" not in _txt(), _txt())
+E.FS_POOL["nfl"] = (time.time(), None)                   # fewer than 6 games left ahead: final
+ok("G games kicked off, no claim: fewer than 6 ahead: final no-full-slate state", _txt().startswith("No full slate this week: a game is about to start"), _txt())
 E.store_x("delete from fullslate_rec")
-E.FS_POOL["nfl"] = (time.time(), None)
 ok("G fewer than 6 usable games / no room: says that, not 'waiting to price'", "fewer than 6 games" in _txt() and "waiting" not in _txt(), _txt())
 E.FS_POOL.pop("nfl", None)
 _claim("bought", market="KXWIN")

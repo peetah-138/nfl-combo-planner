@@ -24,3 +24,5 @@ movement. No dollar amounts anywhere in this note.
 18. Standing-sell paths (`autosell_pass`, `retarget_one`, `place_take_profit`) skip a frozen full-slate ticket. They are dead today (`RESTING_SELLS_OK` is False), so nothing changes.
 
 **Skipped:** none.
+
+**Added after release 174 (display and text only):** the Settings line says "No full slate this week" only when the tries are used up or fewer than 6 games remain ahead (otherwise "not bought yet (reason)"); the Live card shows the full-slate policy reason once; the Settings skip reason for a failure before any order is a fixed plain sentence (the raw error goes to the log only); the `fs_claim_week_over` docstring says it ends Wednesday 00:00 Pacific; the Live screen keeps tracking the run-up high of a frozen ticket (`peak_note`). Item 16 now relies on release 174's `fs_claim_week_over` alone (the extra timer was dropped as redundant). The optional restart-mid-purchase change was not made.

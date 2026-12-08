@@ -7140,6 +7140,20 @@ def exit_policy(s, prm):
     return {"sell": False, "reason": None, "threshold": 0.0, "floor": floor2}
 
 
+def peak_note(t, h):
+    """(#173) Record the run-up high of combo `t` (the steady estimate, the same number take_profit_reason tracks) with no decision and no
+    text. The Live screen calls it for a frozen ticket so the run-up lock is not blind to a high it made while frozen. Never raises."""
+    try:
+        if not h or h.get("left", 1) <= 0 or not h.get("pays"):
+            return
+        live = any(lv for _, lv, _ in h.get("legs_left") or [])
+        est = kalshi_discount(live) * h["p"] * h["pays"]
+        peak = MINE.setdefault("peak", {})
+        peak[t] = max(peak.get(t, 0.0), est)
+    except Exception:
+        pass
+
+
 def take_profit_reason(t, h, cut_ok=False):
     """Whether Pete's profit rules say sell this combo now: "take profit" when the offer reaches his
     take-profit % of the payout, or "lock in" when, after a big run-up, it has fallen 20% from its
@@ -9467,6 +9481,7 @@ def live_view(mine, views, plan, chance_one, balance):
             v["hold_ce"] = v["threshold"] = v["smart_at"] = v["lock_at"] = v["moment"] = v["nudge"] = v["hedge"] = None
             v["thr_over"] = v["smart_over"] = v["hedge_dismissed"] = False
             v["smart_txt"] = v["smart_chip"] = v["smart_state"] = v["smart_profit"] = v["loss_chip"] = ""
+            peak_note(t, h)                        # (#173) still track the run-up high, so the lock is not blind if it is unfrozen later
             continue
         try:                                       # the reasoning, in numbers and one sentence
             W = max(CFG["bankroll"], 1) + MINE.get("locked", 0)
@@ -27419,8 +27434,8 @@ def _fullslate_pass(paused, may_trade, now, log):
         try:                                              # no market saved yet means no order can have been sent: back to idle, not "check"
             m = store_rows_strict("select market from fullslate_claim where week=? and league=?", (wk, code))
             if m is not None and len(m) == 1 and not m[0]["market"]:
-                ok, note = False, f"failed before any order ({type(err).__name__}: {err})"
-                log("full-slate combo: failed before the order was placed, nothing bought:", type(err).__name__)
+                ok, note = False, "something went wrong before any order was placed, so nothing was bought; it will try again"
+                log("full-slate combo: failed before the order was placed, nothing bought:", f"{type(err).__name__}: {err}")
         except Exception:
             pass                                          # unreadable: stay "check" (fail closed)
     refusal_take()
@@ -27790,6 +27805,8 @@ def fullslate_view():
                               (FS["code"], wk))
             why = (last[0]["why"] or "").strip() if last else ""
             held0 = MINE.get("hold") or {}
+            gp = FS_POOL.get(FS["code"])                  # (#173) "no full slate this week" only when fewer than min_legs games are left ahead
+            few_ahead = bool(gp and time.time() - gp[0] <= FS["pool_age"] and not gp[1])
             if r and (r["week"] == wk or (r["state"] == "bought" and r["market"] in held0)):   # a held ticket stays shown past the Tuesday roll
                 n, m = r["n_games"], r["total"]
                 if r["state"] == "check" or (r["state"] == "buying" and time.time() - (r["ts"] or 0) > 300):
@@ -27807,12 +27824,13 @@ def fullslate_view():
                         text = f"Full-slate combo: covers {n} of {m} games, still alive."
                 elif r["state"] == "buying":
                     text = f"Full-slate combo: covers {n} of {m} games, being bought now."
-                elif (r["tries"] or 0) >= FS["tries"] or "start" in why:
+                elif (r["tries"] or 0) >= FS["tries"] or ("start" in why and few_ahead):
                     text = "No full slate this week: " + (why or "the tries ran out") + "."
                 elif fa_state()["on"]:
-                    text = f"Full-slate combo: covers {n} of {m} games, not bought yet (waiting for a price worth paying)."
+                    text = (f"Full-slate combo: covers {n} of {m} games, not bought yet ({why})." if why
+                            else f"Full-slate combo: covers {n} of {m} games, not bought yet (waiting for a price worth paying).")
             elif fa_state()["on"]:
-                if "start" in why:
+                if "start" in why and few_ahead:
                     text = "No full slate this week: " + why + "."
                 elif why:
                     text = "Full-slate combo: not bought yet (" + why + ")."
