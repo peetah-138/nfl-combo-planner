@@ -391,6 +391,7 @@ E.store_x("update fullslate_claim set market=?, state='bought', week=?", (FSM, E
 # (#173) the once-an-hour line when the history file is missing or erroring: no amounts, once per hour
 import io as _io, contextlib as _cl
 E.MINE.pop("fs_unk_db_told", None)
+_here0 = E.HERE; E.HERE = tempfile.mkdtemp()             # the hour's stamp file lives in HERE: keep this test's out of the shared one
 _db = E.STORE["db"]; E.STORE["db"] = None
 _buf = _io.StringIO()
 with _cl.redirect_stdout(_buf):
@@ -398,6 +399,7 @@ with _cl.redirect_stdout(_buf):
 E.STORE["db"] = _db
 _lines = [l for l in _buf.getvalue().splitlines() if "can't tell which held tickets" in l]
 ok("E a missing history file logs one line an hour, no amounts", len(_lines) == 1 and "$" not in _lines[0], _lines)
+E.HERE = _here0
 E.CFG["fullslate"] = True
 
 # (#173) the standing-sell paths (dead while RESTING_SELLS_OK is False) skip an iced ticket too
@@ -536,6 +538,57 @@ _h = {"KXPLAIN": {"need": [((None, "t%d" % i), 0) for i in range(8)], "p": .01}}
 E.fs_claim_week_over = lambda w, now=None: True
 ok("H an ordinary many-leg combo is not frozen once the week is over", "KXPLAIN" not in E.fs_frozen(_h)[1])
 E.fs_claim_week_over = _real_wo
+E.store_x("delete from fullslate_claim")
+
+# ---- J. a purchase in progress (market-less 'buying', only seconds old) is not a lost one
+_t0 = time.time()
+E.store_x("delete from panel")
+_claim("buying", market=None, ts=_t0 - 30)
+ok("J a market-less buying claim 30 s old (the buy in progress): not unknown", not E.fs_identity({})[1])
+_claim("buying", market=None, ts=_t0 - 200)
+ok("J ...the same claim 200 s old (past the grace, before the 300 s check): unknown (fail closed)", E.fs_identity({})[1])
+_claim("buying", market=None, ts=_t0 + 600)
+ok("J ...a claim stamped in the future (clock trouble): unknown (fail closed)", E.fs_identity({})[1])
+_claim("check", market=None, ts=_t0 - 30)
+ok("J a market-less CHECK claim, even 30 s old, inside its week: unknown", E.fs_identity({})[1])
+_claim("bought", market=None, ts=_t0 - 30)
+ok("J a market-less BOUGHT claim 30 s old: unknown", E.fs_identity({})[1])
+_claim("buying", market=FSM, ts=_t0 - 30)
+_k, _u = E.fs_identity({FSM: hold(3)})
+ok("J a buying claim WITH a market: known and still frozen, as before", _k == {FSM} and not _u and FSM in E.fs_frozen({FSM: hold(3, q=0.2)})[1])
+_claim("buying", market=None, ts=_t0 - 30)
+ok("J no freeze for a young market-less buying claim: a long shot is not frozen", FSM not in E.fs_frozen({FSM: hold(3, q=0.2)})[1])
+_real_rows = E.store_rows_strict
+E.store_rows_strict = lambda *a, **k: 1 / 0
+ok("J a database error still fails closed", E.fs_identity({FSM: hold(3)})[1])
+E.store_rows_strict = _real_rows
+_db = E.STORE["db"]; E.STORE["db"] = None
+ok("J no history file still fails closed", E.fs_identity({FSM: hold(3)})[1])
+E.STORE["db"] = _db
+# the 'unknown' line: at most once an hour, from any number of calls
+_real_here = E.HERE
+E.HERE = tempfile.mkdtemp()
+E.MINE.pop("fs_unk_told", None)
+_claim("check", market=None, ts=_t0 - 30)
+_buf = _io.StringIO()
+with _cl.redirect_stdout(_buf):
+    for _ in range(5):
+        E.fs_identity({})
+_lines = [l for l in _buf.getvalue().splitlines() if "market is unknown" in l]
+ok("J the unknown line prints once for five calls, no amounts", len(_lines) == 1 and "$" not in _lines[0], _lines)
+E.MINE.pop("fs_unk_told", None)                         # a second process has its own MINE: the stamp file still holds the hour
+_buf = _io.StringIO()
+with _cl.redirect_stdout(_buf):
+    E.fs_identity({})
+ok("J ...and a fresh in-memory state (another process) does not print it again within the hour", "market is unknown" not in _buf.getvalue())
+for _f in os.listdir(E.HERE):
+    os.utime(os.path.join(E.HERE, _f), (_t0 - 7200, _t0 - 7200))
+E.MINE.pop("fs_unk_told", None)
+_buf = _io.StringIO()
+with _cl.redirect_stdout(_buf):
+    E.fs_identity({})
+ok("J ...but it prints again after an hour", "market is unknown" in _buf.getvalue())
+E.HERE = _real_here
 E.store_x("delete from fullslate_claim")
 
 # the wiring in the source

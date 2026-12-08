@@ -24,3 +24,6 @@ watcher/.spa-new-*/
 watcher/spa.old/
 watcher/spa/.version
 engine.py.prev
+
+# hourly "told" stamps for the full-slate identity lines (shared by the watcher and the browser app)
+.fs_*_told.stamp

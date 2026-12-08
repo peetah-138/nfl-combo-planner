@@ -27096,7 +27096,7 @@ def _full_auto_pass(paused=False, may_trade=True, now=None, log=print):
 #   gate can tune FSX later. No dollars in any text it shows.
 FS = {"max_legs": 16, "min_legs": 6, "share": 0.35, "min_edge": 0.01, "tries": 24, "retry": 1800, "pool_age": 120,
       "keep": 150 * 86400, "max_rows": 20000, "code": "nfl", "note_gap": 300, "kick_margin": 300, "longshot": 0.05,
-      "identity_days": 30, "refresh_gap": 120, "edge_leg": 0.0025, "edge_max": 0.05, "freeze_p": 0.15}
+      "identity_days": 30, "buy_grace": 120, "refresh_gap": 120, "edge_leg": 0.0025, "edge_max": 0.05, "freeze_p": 0.15}
 FS_POOL = {}              # league code -> (when, plan) from panel_collect (the Mac's own, never the Pi's)
 # The exit policy's numbers (all bounded by fs_params; none a calendar). One rule, measured (tools/fullslate_exit_sim.py): holding is
 # worth V = (chance of winning every game still open) x (the payout). A sale is only worth it when what it NETS (after the selling fee)
@@ -27510,12 +27510,41 @@ def fs_exit_decision(s, prm=None):
                             f"{margin * 100:.0f}% margin for the model being wrong; lock in the profit.", line)
 
 
+_FS_TOLD_LOCK = threading.Lock()
+
+
+def _fs_told_hourly(key):
+    """True at most once an hour for this key, across threads (one lock) AND across the watcher and the browser-app process (each has its own
+    MINE, which is why the same line once printed twice within seconds): a stamp file's mtime in HERE carries the hour between them. If the file
+    can't be used the in-process hour still holds. Never raises."""
+    try:
+        with _FS_TOLD_LOCK:
+            now = time.time()
+            if MINE.get(key, 0) >= now - 3600:
+                return False
+            stamp = os.path.join(HERE, "." + key + ".stamp")
+            try:
+                if os.path.getmtime(stamp) >= now - 3600:
+                    MINE[key] = os.path.getmtime(stamp)
+                    return False
+            except OSError:
+                pass
+            MINE[key] = now
+            try:
+                with open(stamp, "w") as f:
+                    f.write(str(now))
+            except OSError:
+                pass
+            return True
+    except Exception:
+        return False
+
+
 def _fs_unknown_note(why):
     """(#173) One line an hour, no amounts, when full-slate identity can't be settled because the history file is missing or erroring (so
     automatic sales of long-shot combos are paused and the person can see why). Never raises."""
     try:
-        if MINE.get("fs_unk_db_told", 0) < time.time() - 3600:
-            MINE["fs_unk_db_told"] = time.time()
+        if _fs_told_hourly("fs_unk_db_told"):
             print(f"full-slate combo: can't tell which held tickets are full-slate ({why}); automatic sales of long-shot and many-leg combos are paused")
     except Exception:
         pass
@@ -27548,7 +27577,8 @@ def fs_identity(hold=None):
         hold = MINE.get("hold") if hold is None else hold
         sets = {t: frozenset(tk for (_, tk), _ in (h.get("need") or [])) for t, h in (hold or {}).items()}
         since = time.time() - FS["identity_days"] * 86400
-        claims = store_rows_strict("select id, market, state, week from fullslate_claim where state in ('buying','bought','check') and ts > ?", (since,))
+        claims = store_rows_strict("select id, market, state, week, ts from fullslate_claim where state in ('buying','bought','check') and ts > ?", (since,))
+        now_ = time.time()
         claims = [r for r in claims if r["market"] or not fs_claim_week_over(r["week"])]    # no market saved: in doubt only until its own week ends
         items = {}
         try:                                              # the panel's copy: a second witness, and the leg sets for a claim that lost its market
@@ -27570,9 +27600,14 @@ def fs_identity(hold=None):
             if hit:
                 known.update(hit)
             else:
+                # A market-less claim in 'buying' that is only seconds old is the purchase in progress, not a lost one: fs_record_identity
+                # saves the market strictly BEFORE any order can be accepted (and buys nothing if it can't), so with no market yet no order
+                # can exist. It is not "unknown". Fail closed still holds: _fullslate_pass turns 'buying' older than 300 s into 'check' (which
+                # freezes), and between FS['buy_grace'] and that it is unknown too. 'check', 'bought' and every claim WITH a market are untouched.
+                if r["state"] == "buying" and 0 <= now_ - (r["ts"] or 0) < FS["buy_grace"]:
+                    continue
                 unknown = True
-                if MINE.get("fs_unk_told", 0) < time.time() - 3600:
-                    MINE["fs_unk_told"] = time.time()
+                if _fs_told_hourly("fs_unk_told"):
                     print("full-slate combo: a held ticket's market is unknown; automatic sales of long-shot and many-leg combos are paused")
         return known, unknown
     except Exception:
