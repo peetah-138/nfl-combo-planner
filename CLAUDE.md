@@ -3217,12 +3217,16 @@ ignored, gate dedupe removed), `t_chooser_report.py`.
   `chooser_doubledown` (default False, strict read, registered in CFG, SHARED_KEYS, WATCHER_SYNCED, watcher SYNCED/SET_KEYS and a settings.js
   row; needs `chooser_shadow`, Auto cash-out and Full auto) and its own strict per-league gate: `DD_MIN_N` 30 settled episodes, t >= 3, 3+ days,
   train and holdout gaining, bootstrap low > 0, read under 6h, fail closed, `live=1` rows of `DOUBLE_DOWN` only (`chooser_gate_rows` counts
-  them only when that action is asked for). `chooser_dd_decide` is pure (HOLD unless value after fees > 0 AND beats HOLD by the 5-cent margin;
-  a tie holds). Record-only rows from `chooser_cycle` (`chooser_dd_shadow`, behind `chooser_shadow`; ask estimated from board prices + 1c).
+  them only when that action is asked for). `chooser_dd_decide` is pure and FORWARD-looking (sunk cost never enters: HOLD unless one more contract's risk-adjusted
+  value less its all-in price after fees is MORE than the 5-cent margin and q >= `DD["min_q"]`; a tie holds). Shadow/acted rows carry `rule_v`
+  (`DD["rule_v"]`, 2): the gate reads only the current version. Record-only rows from `chooser_cycle` (`chooser_dd_shadow`, behind
+  `chooser_shadow`, skipped for already-doubled combos); the ask is board product x `dd_buy_ratio` (median of real all-in buy quotes, learned in
+  `_buy_panel_bet` via `dd_note_buy_ratio`, file `combo_buyratio.json`; default 1.12 plus the Kalshi fee until 8 quotes) plus a pad. Scoring is
+  settlement-only (ignores early-sale fees).
   `chooser_dd_act`: one try, marker `combo_doubled.json` written BEFORE the order (unreadable = done), a `real#dd` panel bet in Full auto's
   own book, never above the original stake, never on hedged / full-slate / frozen / pending-sell combos, counts toward every Full auto limit,
-  re-judged on the real quote in `chooser_dd_quote_gate`. Results `doubled` / `double check` / `double failed` (not in `SALE_RESULTS`, counted by
-  `sold_today`). No dollars anywhere. Tests: `t_chooser_doubledown.py`.
+  re-judged on the real quote in `chooser_dd_quote_gate`. Results `doubled` / `double check` / `double failed` (not in `SALE_RESULTS`, NOT in the shared
+  `sold_today` cap: own cap `DD["day_cap"]` via `dd_today()`). No dollars anywhere. Tests: `t_chooser_doubledown.py`.
 - **209: Spectacular pass (issue 172), display only.**
 - **Spectacular review fixes (display only).** The leg-progress strip now replaces the per-leg dots in the row title on 3+ leg combos (`.trow:has(>.spx-prog) .sweat` is hidden), so there is one picture of leg progress and one colour meaning; the leg-landed glow is a soft radial glow kept near the strip, the score pulse is a uniform small grow, a strip redrawn mid-animation resumes (negative delay from elapsed time), hover lift also shows on keyboard focus, the Sold/Bought check mark draws under reduced motion, `html.nomo` and `data-motion=off`, and the Autopilot practice label reads "Ranking practice run".
 

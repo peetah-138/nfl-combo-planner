@@ -12,6 +12,8 @@ E.SMART_FILE = os.path.join(E.HERE, "smart.json"); E.SMART_CACHE["at"] = 0
 E.SELL_LOG = os.path.join(E.HERE, "sells.jsonl"); E.PREGAME = os.path.join(E.HERE, "pregame.json")
 E.LCS_FILE = os.path.join(E.HERE, "combo_losscut_state.json")
 E.DOUBLED = os.path.join(E.HERE, "combo_doubled.json")
+E.BUYRATIO_FILE = os.path.join(E.HERE, "combo_buyratio.json")
+E.save_json(E.BUYRATIO_FILE, {"live": [1.0] * 10, "pre": [1.0] * 10})      # the learned all-in buy ratio: exactly the fair product (the fixtures below price at the board)
 E.HEDGES = os.path.join(E.HERE, "hedges.json")
 SF = os.path.join(E.HERE, "saved.json")
 E.MAIN_SAVED = SF
@@ -70,16 +72,22 @@ os.remove(SF)
 # ---- 2. the pure decision
 H_INP = {"kind": "combo", "league": "nba", "kinds": ["win", "win"], "q": 0.6, "lam": 0.2, "cost_c": 50.0, "bid_c": None, "slip": None,
          "hedge_c": None, "legs_left": 2, "live": True, "score": "fresh", "score_why": ""}
+H0 = dict(H_INP, lam=0.0)                                       # no risk haircut: the value of one more contract is exactly 100 x q
 d = E.chooser_dd_decide(dict(H_INP, ask_c=40.0))
-ok("decide: a price well under what was paid, still worth buying: DOUBLE_DOWN", d["action"] == "DOUBLE_DOWN" and d["ev"]["DOUBLE_DOWN"] > 0 and d["ev"]["DOUBLE_DOWN"] - d["ev"]["HOLD"] > 5)
+ok("decide: a price well under the value: DOUBLE_DOWN, and the value is the gain over not buying", d["action"] == "DOUBLE_DOWN" and d["ev"]["DOUBLE_DOWN"] > 5)
 ok("decide: the reason is plain words with no dollar sign", "$" not in d["reason"] and "cents" in d["reason"])
-ok("decide: exactly the 5-cent margin is a tie and a tie holds", E.chooser_dd_decide(dict(H_INP, ask_c=45.0))["action"] == "HOLD")
-ok("decide: just over the margin acts", E.chooser_dd_decide(dict(H_INP, ask_c=44.9))["action"] == "DOUBLE_DOWN")
-ok("decide: a price that is cheaper than holding but not worth its price after fees holds", E.chooser_dd_decide(dict(H_INP, q=0.3, cost_c=90.0, ask_c=60.0))["action"] == "HOLD")
+ok("decide: exactly the 5-cent margin is a tie and a tie holds", E.chooser_dd_decide(dict(H0, ask_c=55.0))["action"] == "HOLD")
+ok("decide: just over the margin acts", E.chooser_dd_decide(dict(H0, ask_c=54.9))["action"] == "DOUBLE_DOWN")
+ok("decide: the price went UP since the buy but one more is still worth it: DOUBLE_DOWN", E.chooser_dd_decide(dict(H0, cost_c=30.0, ask_c=40.0))["action"] == "DOUBLE_DOWN")
+ok("decide: the price is far BELOW what was paid but one more is worth no more than the margin: HOLD (no averaging down on sunk cost)",
+   E.chooser_dd_decide(dict(H0, cost_c=90.0, ask_c=57.0))["action"] == "HOLD" and E.chooser_dd_decide(dict(H0, cost_c=90.0, ask_c=55.0))["action"] == "HOLD")
+ok("decide: what was paid never changes the decision", len({E.chooser_dd_decide(dict(H0, cost_c=c, ask_c=40.0))["action"] for c in (5.0, 30.0, 50.0, 90.0)}) == 1
+   and len({E.chooser_dd_decide(dict(H0, cost_c=c, ask_c=40.0))["ev"]["DOUBLE_DOWN"] for c in (5.0, 30.0, 50.0, 90.0)}) == 1)
+ok("decide: a chance under the floor holds even when the price is tiny", E.chooser_dd_decide(dict(H0, q=0.08, ask_c=1.0))["action"] == "HOLD" and E.chooser_dd_decide(dict(H0, q=0.10, ask_c=1.0))["action"] == "DOUBLE_DOWN")
 dn = E.chooser_dd_decide(dict(H_INP, q=0.3, cost_c=90.0, ask_c=60.0))
-ok("decide: a value of exactly zero after fees holds even when it beats holding by far", E.chooser_dd_decide(dict(H_INP, q=0.5, lam=0.0, cost_c=90.0, ask_c=50.0))["action"] == "HOLD"
-   and E.chooser_dd_decide(dict(H_INP, q=0.5, lam=0.0, cost_c=90.0, ask_c=49.9))["action"] == "DOUBLE_DOWN")
-ok("decide: ... because its own value is not positive", dn["ev"]["DOUBLE_DOWN"] is not None and dn["ev"]["DOUBLE_DOWN"] <= 0)
+ok("decide: a price over the value holds", dn["action"] == "HOLD" and dn["ev"]["DOUBLE_DOWN"] is not None and dn["ev"]["DOUBLE_DOWN"] <= 0)
+ok("decide: a value of exactly zero after fees holds", E.chooser_dd_decide(dict(H0, q=0.5, ask_c=50.0))["action"] == "HOLD")
+ok("decide: the value is the risk-adjusted chance less the price", abs(E.chooser_dd_decide(dict(H_INP, ask_c=40.0))["ev"]["DOUBLE_DOWN"] - (100 * (0.6 - 0.2 * (0.24 ** 0.5)) - 40.0)) < 0.01)
 for nm, kw in (("no price", {"ask_c": None}), ("a price of zero", {"ask_c": 0.0}), ("a price of a hundred", {"ask_c": 100.0}), ("a text price", {"ask_c": "x"}),
                ("no chance", {"q": None}), ("no risk scale", {"lam": None}), ("no cost", {"cost_c": None}), ("a stale score", {"score": "no", "score_why": "stale"}),
                ("a spread leg", {"kinds": ["win", "spread"]}), ("an unknown league", {"league": None}), ("a negative scale", {"lam": -1.0})):
@@ -90,8 +98,9 @@ ok("decide: junk never raises", all(E.chooser_dd_decide(x)["action"] == "HOLD" f
 ok("decide: a doubled chance (q over 1) holds", E.chooser_dd_decide(dict(H_INP, q=1.5, ask_c=40.0))["action"] == "HOLD")
 
 # ---- 3. the evidence gate: only this action's own rows, strict bar
-def mk(i, g, act="DOUBLE_DOWN", acted=0, tk=None, lg="nba", day=None):
-    return {"ts": 1000.0 + (i if day is None else day * 86400 + i), "ticker": tk or "G%d" % i, "league": lg, "would_do": act, "rules_did": "HOLD", "gain_c": g, "acted": acted}
+def mk(i, g, act="DOUBLE_DOWN", acted=0, tk=None, lg="nba", day=None, rv=None):
+    return {"ts": 1000.0 + (i if day is None else day * 86400 + i), "ticker": tk or "G%d" % i, "league": lg, "would_do": act, "rules_did": "HOLD", "gain_c": g, "acted": acted,
+            "rule_v": E.DD["rule_v"] if rv is None else rv or None}
 
 
 STRICT = dict(t_bar=E.KNOB_EVIDENCE_STRICT["se"], min_n=E.DD_MIN_N)
@@ -110,7 +119,7 @@ ok("gate rows: real double downs that lost to not buying pull a good record back
 
 E._chooser_table()
 E.store_x("delete from chooser_shadow")
-INSR = "insert into chooser_shadow (ts, ticker, kind, side, league, would_do, rules_did, gain_c, live, scored, q) values (?,?,?,?,?,?,?,?,?,1,0.5)"
+INSR = "insert into chooser_shadow (ts, ticker, kind, side, league, would_do, rules_did, gain_c, live, scored, q, rule_v) values (?,?,?,?,?,?,?,?,?,1,0.5,%d)" % E.DD["rule_v"]
 for i in range(30):
     day = 86400.0 * (i % 4)
     E.store_x(INSR, (1000.0 + day + i, "D%d" % i, "combo", "yes", "nba", "DOUBLE_DOWN", "HOLD", 10.0 + (1.0 if i % 2 else -1.0), 1))     # live=1: counts
@@ -135,6 +144,17 @@ for i in range(40):                                             # a thin but rea
 E.CH_LIVE.update(at=0.0, by={}, act={}, ran=0.0)
 E.chooser_live_refresh(NOW, force=True)
 ok("refresh: a thin edge (t under 3) is not live for double down", not E.chooser_live_gate("nhl", NOW, "DOUBLE_DOWN")[0])
+E.store_x("delete from chooser_shadow")
+for i in range(40):                                             # a clear record recorded under the OLD rule (no version) or an older one: never evidence
+    for lg, rv in (("old", "null"), ("v1", "1")):
+        E.store_x(INSR.replace("q, rule_v) values (?,?,?,?,?,?,?,?,?,1,0.5,%d)" % E.DD["rule_v"], "q, rule_v) values (?,?,?,?,?,?,?,?,?,1,0.5,%s)" % rv),
+                  (1000.0 + 86400.0 * (i % 4) + i, "O%s%d" % (lg, i), "combo", "yes", lg, "DOUBLE_DOWN", "HOLD", 10.0 + (1.0 if i % 2 else -1.0), 1))
+E.CH_LIVE.update(at=0.0, by={}, act={}, ran=0.0)
+E.chooser_live_refresh(NOW, force=True)
+ok("refresh: a clear record under the old rule (no version, or version 1) is not live", not E.chooser_live_gate("old", NOW, "DOUBLE_DOWN")[0] and not E.chooser_live_gate("v1", NOW, "DOUBLE_DOWN")[0])
+ok("gate rows: only rows of the current rule version count", E.chooser_gate_rows([mk(i, 10.0 + (1 if i % 2 else -1), day=i % 4, rv=1) for i in range(40)], group="nba", action="DOUBLE_DOWN", min_days=3, **STRICT)["verdict"] != "QUALIFIES"
+   and E.chooser_gate_rows([mk(i, 10.0 + (1 if i % 2 else -1), day=i % 4, rv=0) for i in range(40)], group="nba", action="DOUBLE_DOWN", min_days=3, **STRICT)["verdict"] != "QUALIFIES"
+   and E.chooser_gate_rows([mk(i, 10.0 + (1 if i % 2 else -1), day=i % 4) for i in range(40)], group="nba", action="DOUBLE_DOWN", min_days=3, **STRICT)["verdict"] == "QUALIFIES")
 E.store_x("delete from chooser_shadow")
 SKIP = {"on": False}
 E.chooser_live_refresh(NOW, force=True)
@@ -402,7 +422,7 @@ ok("act: Full auto's own book holds the new stake", f"{day}|dd:{T}:{day}" in (E.
 lg = log_text()
 ok("act: logged as a per-game double down with the price and no dollar text", '"why": "chooser double down"' in lg and '"result": "doubled"' in lg and "$" not in lg and '"paid_c"' in lg)
 ok("act: the phone line is plain words with no dollar sign or digits for money", out and all("$" not in o_ and not any(c.isdigit() for c in o_) for o_ in out), out)
-ok("act: its evidence row is recorded as acted on the real price paid", any(r.get("would_do") == "DOUBLE_DOWN" and r.get("acted") == 1 and abs(r["rules_val_c"] - 40.0) < 0.01 for r in E.CH_BUF["rows"]), E.CH_BUF["rows"])
+ok("act: its evidence row is recorded as acted on the real price paid", any(r.get("would_do") == "DOUBLE_DOWN" and r.get("acted") == 1 and abs(r["rules_val_c"] - 40.0) < 0.01 and r.get("rule_v") == E.DD["rule_v"] for r in E.CH_BUF["rows"]), E.CH_BUF["rows"])
 ok("act: the result strings are not sale results (no sale log, no daily sale count)", "doubled" not in E.SALE_RESULTS and "double check" not in E.SALE_RESULTS and "double failed" not in E.SALE_RESULTS)
 E.sold_today = REAL_ST = E.sold_today
 pick2, res2, out2 = attempt()
@@ -542,7 +562,8 @@ ok("limits: a huge room still buys at most the original stake", ACCEPTS and max(
 SRC = func_src("auto_sell_now")
 ok("wiring: the sell chain asks for a double down only when no hedge was picked", "dd = chooser_dd_pick(t, h)" in SRC and "chooser_dd_act(t, h, dd, out)" in SRC)
 ok("wiring: the quote gate for a double down sits in the panel buy", "chooser_dd_quote_gate(c, q) if c.get(\"doubledown\")" in func_src("_buy_panel_bet"))
-ok("wiring: the sell-log counts the double-down results for the daily cap", '"result": "doubled"' in func_src("sold_today") and '"result": "double check"' in func_src("sold_today"))
+ok("wiring: the shared automatic-sale cap does NOT count double-down results; the double down has its own small cap", '"doubled"' not in func_src("sold_today") and '"double check"' not in func_src("sold_today")
+   and '"result": "doubled"' in func_src("dd_today") and "dd_today() >= DD[\"day_cap\"]" in func_src("chooser_dd_act"))
 ok("wiring: a hedged, frozen, backup-copy or pending-sell combo is also skipped inside the act", all(x in func_src("chooser_dd_act") for x in ("_chooser_hedged(t)", "_chooser_gate_skip()", "resting_sells()", "ROLE_BACKUP")))
 
 # the whole chain, switch OFF vs a passing gate and a double-down winner: no extra order, and the same result as with the gate failing
@@ -578,6 +599,108 @@ o_no, c_no, outs_no = chain("gate no", lambda: gate(GATE_NO))
 ok("chain: with the switch off the outcome is identical to the gate failing (no sales either)", c_off == c_no and json.dumps(outs_off, default=str) == json.dumps(outs_no, default=str))
 o_tw, _, _ = chain("twice", passes=2)
 ok("chain: two passes in a row: still exactly one double down", len(o_tw) == 1)
+# D87: the asked stamp: a second pass inside the throttle never even asks the act again
+ACT_CALLS = []
+ACCT_ROWS0 = list(ACCT["rows"])
+REAL_ACT = E.chooser_dd_act
+E.chooser_dd_act = lambda *a_, **k_: (ACT_CALLS.append(1), REAL_ACT(*a_, **k_))[1]
+chain("stamp", lambda: ACCT.update(rows=[]), passes=2)
+ACCT.update(rows=ACCT_ROWS0)
+E.chooser_dd_act = REAL_ACT
+ok("chain: the asked stamp keeps a second pass inside the throttle from asking the double down again", len(ACT_CALLS) == 1, ACT_CALLS)
+
+# the new pieces of the review fixes
+BR = E.BUYRATIO_FILE
+def br_set(live):
+    E.save_json(BR, {"live": live, "pre": []})
+ok("buy ratio: the default markup is a real markup over the fair product", E.DD["ratio_default"] >= 1.05)
+br_set([])
+ok("buy ratio: with no quotes learned the conservative default markup is used and it is not learned", E.dd_buy_ratio(True) == (E.DD["ratio_default"], False))
+br_set([1.3] * (E.DD["ratio_min_n"] - 1))
+ok("buy ratio: one quote short of the minimum is still the default", E.dd_buy_ratio(True) == (E.DD["ratio_default"], False))
+br_set([1.3] * E.DD["ratio_min_n"])
+ok("buy ratio: at the minimum the median of the real quotes is used", E.dd_buy_ratio(True) == (1.3, True))
+br_set([1.0, 1.1, 1.2, 1.3, 1.4, 5.0, 5.0, 5.0, 5.0])
+ok("buy ratio: it is the median, not the mean or the max", E.dd_buy_ratio(True) == (1.4, True))
+br_set([0.9] * 10)
+ok("buy ratio: a learned ratio under the fair product is floored at 1.0", E.dd_buy_ratio(True) == (1.0, True))
+E.save_json(BR, {"live": ["x", None] + [1.3] * 3, "pre": [1.5] * 10})
+ok("buy ratio: junk entries are ignored and the pre-game list is not the live one", E.dd_buy_ratio(True) == (E.DD["ratio_default"], False) and E.dd_buy_ratio(False) == (1.5, True))
+open(BR, "w").write("not json")
+ok("buy ratio: an unreadable file is the default, never an error", E.dd_buy_ratio(True) == (E.DD["ratio_default"], False))
+os.remove(BR)
+E.dd_note_buy_ratio(60.0, 50.0, True); E.dd_note_buy_ratio(1.0, 50.0, True); E.dd_note_buy_ratio(500.0, 50.0, False); E.dd_note_buy_ratio(None, 50.0, True); E.dd_note_buy_ratio(0, 0, True)
+d_ = E.load_json(BR, {})
+ok("buy ratio: a real quote is noted by its all-in price over fair (clamped), junk is ignored, nothing raises", d_.get("live") == [1.2, 0.8] and d_.get("pre") == [3.0], d_)
+ok("buy ratio: the old pre-existing per-leg-count ratio function is untouched", "def note_buy_ratio(n_legs, ratio):" in ENG and "def est_quote_ratio(n_legs):" in ENG and ENG.count("def note_buy_ratio(") == 1)
+ok("buy ratio: the panel buy notes every real quote before the gate", "dd_note_buy_ratio(" in func_src("_buy_panel_bet") and func_src("_buy_panel_bet").index("dd_note_buy_ratio(") < func_src("_buy_panel_bet").index("chooser_dd_quote_gate(c, q)"))
+
+# the unlearned ask carries the default markup AND the Kalshi fee and the pad; the learned one does not add the fee a second time
+world()
+br_set([])
+pr_ = 0.62 * 0.63
+base_ = min(0.99, pr_ * E.DD["ratio_default"])
+ok("ask: unlearned = fair product x default markup + fee + pad", abs(E._chooser_dd_ask(h) - (100 * base_ + 100 * E.single_fee(base_) + E.DD["pad_c"])) < 1e-6, E._chooser_dd_ask(h))
+br_set([1.2] * 10)
+ok("ask: learned = fair product x learned ratio + pad, with no second fee", abs(E._chooser_dd_ask(h) - (100 * pr_ * 1.2 + E.DD["pad_c"])) < 1e-6, E._chooser_dd_ask(h))
+br_set([1.0] * 10)
+
+# a combo already doubled is not even recorded as a would-have row
+E.CFG["chooser_doubledown"] = False
+E.CH_BUF["seen"].clear(); E.CH_BUF["rows"].clear()
+E.doubled_claim(T)
+ok("shadow: a combo that was already doubled records nothing", E.chooser_dd_shadow(T, h, NOW) == 0 and not E.CH_BUF["rows"])
+E._DOUBLED_MEM.clear()
+try:
+    os.remove(E.DOUBLED)
+except OSError:
+    pass
+E.CH_BUF["seen"].clear(); E.CH_BUF["rows"].clear()
+ok("shadow: the rows carry the rule version", E.chooser_dd_shadow(T, h, NOW) == 1 and all(r.get("rule_v") == E.DD["rule_v"] for r in E.CH_BUF["rows"] if r.get("would_do") == "DOUBLE_DOWN"), E.CH_BUF["rows"])
+E.CFG["chooser_doubledown"] = True
+
+# the double down's own small daily cap (the shared sale cap is not touched)
+E.sold_today = REAL_ST
+for lines_, want in (([], 0), ([json.dumps({"result": "doubled", "when": E.dt.date.today().isoformat()})], 1),
+                     ([json.dumps({"result": "doubled", "when": "2001-01-01"})], 0), ([json.dumps({"result": "sold", "when": E.dt.date.today().isoformat()})], 0)):
+    open(E.SELL_LOG, "w").write("\n".join(lines_) + ("\n" if lines_ else ""))
+    ok("cap: dd_today counts only today's double-down lines (%r)" % lines_[:1], E.dd_today() == want, E.dd_today())
+world()
+open(E.SELL_LOG, "w").write("".join(json.dumps({"result": "double check", "when": E.dt.date.today().isoformat()}) + "\n" for _ in range(E.DD["day_cap"])))
+pick, res, out = attempt()
+ok("cap: with the double down's own daily cap used, no double down and no quote", not orders() and not QUOTES and res is False)
+world()
+open(E.SELL_LOG, "w").write("".join(json.dumps({"result": "sold", "when": E.dt.date.today().isoformat()}) + "\n" for _ in range(3)))
+pick, res, out = attempt()
+ok("cap: sales used up elsewhere (below the shared cap) do not stop a double down", len(orders()) == 1, res)
+
+# D22 and D17: these two guards sit BEFORE the account is read (Full auto's own check would also catch them, much later)
+FETCHES = []
+REAL_FA = E.fetch_account
+E.fetch_account = lambda **k: (FETCHES.append(1), REAL_FA(**k))[1]
+world()
+REAL_CT = E.can_trade
+E.can_trade = lambda: False
+attempt()
+E.can_trade = REAL_CT
+ok("guard: when trading is not allowed the act stops before the account is even read (D22)", not FETCHES and not orders(), FETCHES)
+world()
+E.doubled_claim(T)
+FETCHES.clear()
+attempt()
+ok("guard: an existing marker stops the act before the account is even read, not only at the claim (D17)", not FETCHES and not orders(), FETCHES)
+E.fetch_account = REAL_FA
+
+# the panel claim: a double down already on the book is never put on a second time
+world()
+pick, res, out = attempt()
+ok("claim: the first try buys", len(orders()) == 1)
+world()
+E.panel_tx(day, "real#dd", lambda cur, s: ({"at": NOW, "items": [{"id": f"dd:{T}:{day}", "state": "buying", "kind": "combo"}], "budget": 100.0}, "approved"))
+E._DOUBLED_MEM.clear()
+pick, res, out = attempt()
+ok("claim: an item with this id already on the book stops it with no order", not orders() and res is False, (res, orders()))
+
 
 ok("chain: no sale goes out on top of a double down in the same pass", c_on == [] and len(o_on) == 1, c_on)
 HC = []
