@@ -201,7 +201,7 @@ wrote = E.rs_flush(now)
 ok("E the flush writes what was queued, and leaves nothing queued", wrote == len(queued) and not E.RS_BUF["rows"])
 t2 = next(r for r in queued if r["kind"] == "combo" and r["n"] == 2)
 E.store_x("insert into bets(combo, first_seen, cost, pays, legs, sports, status, p_first) values(?,?,?,?,?,?,?,?)",
-          ("bought1", now - 3 * 86400 + 120, 5.0, 40.0, json.dumps(t2["tickers"]), "nhl", "pending", 0.1))
+          ("bought1", now - 3 * 86400 + 120, 5.0, 40.0, json.dumps(list(reversed(t2["tickers"]))), "nhl", "pending", 0.1))   # (#173) stored in another order: still the same bet
 res = {t: "yes" for t in t2["tickers"]}
 E._market_results = lambda tk, failed=None: {t: res.get(t, "no") for t in tk if t in res or t.endswith("-B") or t.endswith("-A")}
 E.rs_tick(now)

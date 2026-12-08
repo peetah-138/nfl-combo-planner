@@ -2784,12 +2784,6 @@ def shadow_loop(odds, notifier=None, every=600):
         except Exception as err:
             log("panel skipped:", type(err).__name__, err)
         smart_buy_universe(odds)                          # (#137) paper scoring of every priced market, OUTSIDE odds.lock
-        try:                                              # the smart-sell scorecard (#115): read-only, OUTSIDE odds.lock
-            n_out = odds.engine().sale_outcomes()         # (public Kalshi reads; itself at most every 10 minutes)
-            if n_out:
-                log(f"smart-sell scorecard: {n_out} sold bet(s) now know what holding would have paid")
-        except Exception as err:
-            log("smart-sell scorecard skipped:", type(err).__name__, err)
         try:                                              # self-tuning (#228), OUTSIDE odds.lock: brake every 30 min,
             lines, pushes = odds.engine().knob_pass(tune=False)   # brake etc; the weekly stepper has its own thread below
             for m in lines:                               # combo_knobs.json + knob_shadow. With 'Let smart sell tune
@@ -2799,6 +2793,12 @@ def shadow_loop(odds, notifier=None, every=600):
             knob_tune_kick(odds, log)                     # the weekly stepper: own thread, never waited for (its clock can reach 8 min)
         except Exception as err:
             log("self-tuning test skipped:", type(err).__name__, err)
+        try:                                              # the smart-sell scorecard (#115): read-only, OUTSIDE odds.lock; (#173) AFTER the self-tuning pass, since its record-only ticks can add minutes of network time
+            n_out = odds.engine().sale_outcomes()         # (public Kalshi reads; itself at most every 10 minutes)
+            if n_out:
+                log(f"smart-sell scorecard: {n_out} sold bet(s) now know what holding would have paid")
+        except Exception as err:
+            log("smart-sell scorecard skipped:", type(err).__name__, err)
         try:                                              # Learning health (read-only): one plain push per issue a day
             odds.engine().learner_health_pass(notifier.add if notifier else None)
         except Exception as err:

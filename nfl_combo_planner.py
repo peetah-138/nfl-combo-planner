@@ -38400,7 +38400,7 @@ def shadow_flush(now=None):
 # never under odds.lock. `own_hit_rate` reads only a cache that pass refreshes. Switch: CFG["rank_shadow"] (default on).
 # The combo taker fee is UNVERIFIED (assumed the single-order formula at the pay multiple), so it is flagged in the report.
 RS = {"on": True, "gap": 600, "buf_max": 400, "max_rows": 60000, "days": 90, "follow_days": 4, "k": 20.0, "min_n": 5,
-      "buy_window": 36 * 3600, "refresh": 1800, "floor": 0.001, "ceil": 0.999, "edges": (3.0, 6.0, 12.0, 25.0)}
+      "buy_window": 36 * 3600, "refresh": 1800, "own_days": 120, "floor": 0.001, "ceil": 0.999, "edges": (3.0, 6.0, 12.0, 25.0)}
 RS_BUF = {"rows": [], "seen": {}, "lock": threading.Lock(), "ddl": None}
 RS_OWN = {"at": 0.0, "cells": {}}                        # {(kind, n_legs, bucket, league): (hit_clusters, clusters)}, read-only for the note
 
@@ -38570,16 +38570,20 @@ def rs_own_refresh(now=None):
                 clu.setdefault((cell, game), []).append(1.0 if hit else 0.0)
             except Exception:
                 pass
-        for r in store_rows("select legs, cost, pays, status from bets where status in ('won','lost') and cost > 0 and pays > 0") or []:
+        cut = now - RS["own_days"] * 86400                 # (#173) a time window, not a scan of every bet / paper row / close ever
+        for r in store_rows("select legs, cost, pays, status from bets where status in ('won','lost') and cost > 0 and pays > 0 "
+                            "and (settled > ? or settled is null)", (cut,)) or []:
             t = json.loads(r["legs"] or "[]")
             if t:
                 vote("combo" if len(t) > 1 else "single", t, r["pays"] / r["cost"], r["status"] == "won", t[0].rsplit("-", 1)[0])
-        for r in store_rows("select bet, kind, price, pays, outcome from sb_paper where outcome is not null and source != 'backfill'") or []:
+        for r in store_rows("select bet, kind, price, pays, outcome from sb_paper where outcome is not null and source != 'backfill' "
+                            "and (ts > ? or ts is null)", (cut,)) or []:
             t = json.loads(r["bet"] or "[]")
             if t and r["pays"] and r["price"]:
                 vote(r["kind"] if r["kind"] in ("single", "line", "combo") else "single", t, r["pays"] / SB_STAKE,
                      (r["outcome"] or 0) > 0, t[0].rsplit("-", 1)[0])
-        for r in store_rows("select ticker, price, outcome from closes where outcome in ('yes','no') and price > 0") or []:
+        for r in store_rows("select ticker, price, outcome from closes where outcome in ('yes','no') and price > 0 "
+                            "and (kick > ? or kick is null)", (cut,)) or []:
             vote("single", [r["ticker"]], 1.0 / r["price"], r["outcome"] == "yes", r["ticker"].rsplit("-", 1)[0])
         cells = {}
         for (cell, _g), v in clu.items():
@@ -38626,8 +38630,17 @@ def rs_tick(now=None):
             net = None if hit < 0 else (r["pay_mult"] if hit else 0.0) - 1.0 - (r["fee_in"] or 0.0)
             bought = 0
             if len(legs[r["id"]]) > 1:
-                b = store_rows("select 1 from bets where legs=? and first_seen between ? and ? limit 1",
-                               (json.dumps(legs[r["id"]]), r["ts"] - 60, r["ts"] + RS["buy_window"]))
+                # (#173) the same legs as a SET (a stored list in another order still matches), over the first_seen window (indexed)
+                mine = set(legs[r["id"]])
+                b = []
+                for x in store_rows("select legs from bets where first_seen between ? and ?",
+                                    (r["ts"] - 60, r["ts"] + RS["buy_window"])) or []:
+                    try:
+                        if set(json.loads(x["legs"] or "[]")) == mine:
+                            b = [x]
+                            break
+                    except (TypeError, ValueError):
+                        continue
             else:
                 b = store_rows("select 1 from ledger where ticker=? and opened between ? and ? limit 1",
                                (legs[r["id"]][0], r["ts"] - 60, r["ts"] + RS["buy_window"]))
@@ -41714,6 +41727,7 @@ create table if not exists refused_quotes(ts real, source text, sport text, n in
   allowed_leg_misses int, hours real);
 create table if not exists bets(combo text primary key, first_seen real, cost real, pays real, legs text,
   sports text, status text, back real, settled real, p_first real);
+create index if not exists bets_first_seen on bets(first_seen);
 create table if not exists events(ts real, kind text, combo text, text text);
 create table if not exists plays(ts real, ticker text, me int, opp int, detail text);
 create table if not exists fairs(ts real, ticker text, fair real, price real);
