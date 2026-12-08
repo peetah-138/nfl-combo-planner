@@ -3220,8 +3220,8 @@ ignored, gate dedupe removed), `t_chooser_report.py`.
   them only when that action is asked for). `chooser_dd_decide` is pure and FORWARD-looking (sunk cost never enters: HOLD unless one more contract's risk-adjusted
   value less its all-in price after fees is MORE than the 5-cent margin and q >= `DD["min_q"]`; a tie holds). Shadow/acted rows carry `rule_v`
   (`DD["rule_v"]`, 2): the gate reads only the current version. Record-only rows from `chooser_cycle` (`chooser_dd_shadow`, behind
-  `chooser_shadow`, skipped for already-doubled combos); the ask is board product x `dd_buy_ratio` (median of real all-in buy quotes, learned in
-  `_buy_panel_bet` via `dd_note_buy_ratio`, file `combo_buyratio.json`; default 1.12 plus the Kalshi fee until 8 quotes) plus a pad. Scoring is
+  `chooser_shadow`, skipped for already-doubled combos); the ask is the board-price product x `dd_buy_ratio` (median of ALL real quotes from the existing
+  `combo_buy_ratio.json`, which `get_offer` fills before the cut-off check; same board base as `_chooser_board_price`; default 1.12 until 8 quotes) plus the Kalshi fee and a pad. Scoring is
   settlement-only (ignores early-sale fees).
   `chooser_dd_act`: one try, marker `combo_doubled.json` written BEFORE the order (unreadable = done), a `real#dd` panel bet in Full auto's
   own book, never above the original stake, never on hedged / full-slate / frozen / pending-sell combos, counts toward every Full auto limit,

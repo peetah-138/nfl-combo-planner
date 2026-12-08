@@ -25442,11 +25442,6 @@ def _buy_panel_bet(c):
                 return False, (f"Kalshi offered {q['pct']:.0%} of fair, too far over to trust: the chance it was "
                                "priced on is probably wrong"), {}
             return False, f"Kalshi offered {q['pct']:.0%} of fair, under the {cut:.0%} cut-off", {}
-        try:                                             # learn what a real all-in buy quote costs over the legs' fair product (never affects the buy)
-            dd_note_buy_ratio(100.0 * float(c["stake"]) / float(q["pays"]), 100.0 * math.prod(float(l["fair"]) for l in c["legs"]),
-                           any(l.get("live") for l in c["legs"]))
-        except Exception:
-            pass
         why = fs_quote_gate(c, q) if c.get("fullslate") else chooser_dd_quote_gate(c, q) if c.get("doubledown") else _sb_quote_under_fair(c, q.get("pct"))   # full-slate / double down: their own EV gate on the real quote
         if why:
             o = CTX["offers"].pop(1, None)                # nothing was accepted: drop the quote request, a clean skip
@@ -39919,7 +39914,6 @@ DOUBLED = os.path.join(HERE, "combo_doubled.json")    # combo market -> {"at", "
 _DOUBLED_MEM = sys.modules.setdefault("_combo_doubled_mem", type(sys)("_combo_doubled_mem")).__dict__.setdefault("d", set())
 DD = {"pad_c": 1.0, "rule_v": 2, "min_q": 0.10, "ratio_default": 1.12, "ratio_min_n": 8, "day_cap": 2}
 # rule_v 2 = the forward-value rule (buying beats NOT buying) priced at a realistic all-in ask; rows recorded under any older rule are never read by the gate
-BUYRATIO_FILE = os.path.join(HERE, "combo_buyratio.json")   # what Kalshi's real all-in BUY quotes cost vs the legs' fair product (buy-side twin of the discount file)
 DD_LAST = {}                                          # combo market -> {"price_c", "ev"} from the real quote, for the acted row
 
 
@@ -39977,35 +39971,26 @@ def doubled_set(t, state):
         console_note(f"double down marker: {type(err).__name__}")      # the marker already exists ('trying'): still never retried
 
 
-def dd_note_buy_ratio(price_c, fair_c, live):
-    """Remember how a real all-in BUY quote (fee and RFQ markup included) compared with the product of the legs' fair chances. Never raises."""
+def dd_buy_ratio(n_legs):
+    """(multiple, learned): what Kalshi's real combo quotes cost as a multiple of the product of the legs' board prices, from `combo_buy_ratio.json`
+    (`note_buy_ratio`, written by `get_offer` for EVERY readable quote, before the cut-off is looked at, against the same board prices
+    `_chooser_board_price` reads; stored as quote payout over board payout, so the multiple is its inverse). The median for this many picks
+    is used with at least DD["ratio_min_n"] quotes, never under 1.0. Fewer, or an unreadable file: the conservative default markup (learned
+    False). Never raises."""
     try:
-        if not (_chn(price_c) and _chn(fair_c) and price_c > 0 and fair_c > 0):
-            return
-        d = load_json(BUYRATIO_FILE, {})
-        d = d if isinstance(d, dict) else {}
-        key = "live" if live else "pre"
-        d[key] = (list(d.get(key) or []) + [round(min(max(price_c / fair_c, 0.8), 3.0), 4)])[-60:]
-        save_json(BUYRATIO_FILE, d)
-    except Exception:
-        pass
-
-
-def dd_buy_ratio(live=True):
-    """(ratio, learned): the median all-in buy price as a multiple of the legs' fair product, from your own real quotes (last 60), never under 1.0.
-    Fewer than DD["ratio_min_n"] quotes, or an unreadable file: the conservative default markup (learned False). Never raises."""
-    try:
-        d = load_json(BUYRATIO_FILE, {})
-        xs = sorted(float(x) for x in ((d if isinstance(d, dict) else {}).get("live" if live else "pre") or []) if _chn(x))
+        d = load_json(BUY_RATIO, {})
+        xs = sorted(float(x) for x in ((d if isinstance(d, dict) else {}).get(str(min(int(n_legs), 8))) or []) if _chn(x) and x > 0)
         if len(xs) < DD["ratio_min_n"]:
             return DD["ratio_default"], False
-        return max(1.0, xs[len(xs) // 2]), True
+        return max(1.0, 1.0 / xs[len(xs) // 2]), True
     except Exception:
         return DD["ratio_default"], False
 
 
 def dd_today():
-    """Double-down tries made by this device today (its own small cap; they never use the shared automatic-sale cap's slots)."""
+    """Double-down lines logged today by this device: bought ("doubled") and outcome-unknown ("double check") only. A refused or failed try is NOT
+    counted here (it is still one try per combo through the marker). Its own small cap; it never uses the shared automatic-sale cap's slots. Same
+    calendar day as `sold_today`."""
     today = dt.date.today().isoformat()
     try:
         with open(SELL_LOG, encoding="utf-8") as f:
@@ -40050,8 +40035,8 @@ def chooser_dd_decide(combo, ctx=None):
 
 def _chooser_dd_ask(h):
     """An ESTIMATE of the all-in price in cents of one more contract: the board prices of the picks still open, multiplied, times the learned
-    multiple of what Kalshi's real all-in buy quotes cost over that fair product (`dd_buy_ratio`: fee and RFQ markup included; a conservative
-    default until enough real quotes are known, plus Kalshi's own fee then), plus a small pad. None when any price is unknown. (The live buy
+    multiple of what Kalshi's real combo quotes cost over that same board product (`dd_buy_ratio`: every readable quote, RFQ markup included; a
+    conservative default until enough are known), plus Kalshi's own fee and a small pad. None when any price is unknown. (The live buy
     never uses this: it re-checks the real quote.)"""
     try:
         prod = 1.0
@@ -40062,9 +40047,9 @@ def _chooser_dd_ask(h):
             prod *= p
         if not h.get("need"):
             return None
-        ratio, learned = dd_buy_ratio(True)
+        ratio, _ = dd_buy_ratio(len(h["need"]))
         base = min(0.99, prod * ratio)
-        return min(99.0, 100.0 * base + (0.0 if learned else 100.0 * single_fee(base)) + DD["pad_c"])
+        return min(99.0, 100.0 * base + 100.0 * single_fee(base) + DD["pad_c"])      # the quotes are priced before Kalshi's fee: always add it
     except Exception:
         return None
 

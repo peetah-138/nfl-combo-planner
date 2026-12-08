@@ -12,8 +12,8 @@ E.SMART_FILE = os.path.join(E.HERE, "smart.json"); E.SMART_CACHE["at"] = 0
 E.SELL_LOG = os.path.join(E.HERE, "sells.jsonl"); E.PREGAME = os.path.join(E.HERE, "pregame.json")
 E.LCS_FILE = os.path.join(E.HERE, "combo_losscut_state.json")
 E.DOUBLED = os.path.join(E.HERE, "combo_doubled.json")
-E.BUYRATIO_FILE = os.path.join(E.HERE, "combo_buyratio.json")
-E.save_json(E.BUYRATIO_FILE, {"live": [1.0] * 10, "pre": [1.0] * 10})      # the learned all-in buy ratio: exactly the fair product (the fixtures below price at the board)
+E.BUY_RATIO = os.path.join(E.HERE, "combo_buy_ratio.json")
+E.save_json(E.BUY_RATIO, {str(k): [1.0] * 10 for k in range(1, 9)})      # learned: quote payout equals board payout, so the fixtures below price at the board plus the fee
 E.HEDGES = os.path.join(E.HERE, "hedges.json")
 SF = os.path.join(E.HERE, "saved.json")
 E.MAIN_SAVED = SF
@@ -331,7 +331,7 @@ def log_text():
 # ---- 4. the shadow rows (record-only, behind the evidence switch alone)
 world()
 E.CFG["chooser_doubledown"] = False
-ok("shadow: the estimated ask is the open picks' board prices multiplied plus a pad", abs(E._chooser_dd_ask(h) - (100 * 0.62 * 0.63 + 1.0)) < 1e-6)
+ok("shadow: the estimated ask is the open picks' board prices multiplied plus a pad", abs(E._chooser_dd_ask(h) - (100 * 0.62 * 0.63 * 1.0 + 100 * E.single_fee(0.62 * 0.63) + 1.0)) < 1e-6)
 ok("shadow: an unknown board price means no estimate", E._chooser_dd_ask(dict(h, need=[(("yes", "KXNBAGAME-26NOV19ZZZYYY-ZZZ"), "x")])) is None)
 n_ = E.chooser_dd_shadow(T, h, NOW)
 rows = [r for r in E.CH_BUF["rows"] if r.get("would_do") == "DOUBLE_DOWN"]
@@ -490,6 +490,16 @@ for nm, setup in GUARDS:
         setattr(E, k, v)
     E.MINE["selling"].discard(T)
 
+# the score guard on its own: even when the decision and the inputs would say yes, a game not in play on a fresh score stops the act (D37)
+world(); SC["sc"] = dict(live, state="pre")
+R_DEC, R_INP = E.chooser_dd_decide, E._chooser_inputs
+E.chooser_dd_decide = lambda c, ctx=None: {"action": "DOUBLE_DOWN", "ev": {"HOLD": 0.0, "DOUBLE_DOWN": 50.0}, "reason": "x", "inputs": {}}
+E._chooser_inputs = lambda t_, h_, now_: dict(R_INP(t_, h_, now_), live=True)
+pick, res, out = attempt()
+E.chooser_dd_decide, E._chooser_inputs = R_DEC, R_INP
+ok("guard: a game not in play stops the act on its own, whatever the decision says", not orders() and not QUOTES, SENT)
+world()
+
 # the quote gate
 world(); CLOCK["q"] = 47.0                  # the real price is now close to what was paid: buying more no longer beats holding
 pick, res, out = attempt()
@@ -610,40 +620,51 @@ E.chooser_dd_act = REAL_ACT
 ok("chain: the asked stamp keeps a second pass inside the throttle from asking the double down again", len(ACT_CALLS) == 1, ACT_CALLS)
 
 # the new pieces of the review fixes
-BR = E.BUYRATIO_FILE
-def br_set(live):
-    E.save_json(BR, {"live": live, "pre": []})
-ok("buy ratio: the default markup is a real markup over the fair product", E.DD["ratio_default"] >= 1.05)
+BR = E.BUY_RATIO
+def br_set(vals, n=2):
+    E.save_json(BR, {str(n): vals})
 br_set([])
-ok("buy ratio: with no quotes learned the conservative default markup is used and it is not learned", E.dd_buy_ratio(True) == (E.DD["ratio_default"], False))
-br_set([1.3] * (E.DD["ratio_min_n"] - 1))
-ok("buy ratio: one quote short of the minimum is still the default", E.dd_buy_ratio(True) == (E.DD["ratio_default"], False))
-br_set([1.3] * E.DD["ratio_min_n"])
-ok("buy ratio: at the minimum the median of the real quotes is used", E.dd_buy_ratio(True) == (1.3, True))
-br_set([1.0, 1.1, 1.2, 1.3, 1.4, 5.0, 5.0, 5.0, 5.0])
-ok("buy ratio: it is the median, not the mean or the max", E.dd_buy_ratio(True) == (1.4, True))
-br_set([0.9] * 10)
-ok("buy ratio: a learned ratio under the fair product is floored at 1.0", E.dd_buy_ratio(True) == (1.0, True))
-E.save_json(BR, {"live": ["x", None] + [1.3] * 3, "pre": [1.5] * 10})
-ok("buy ratio: junk entries are ignored and the pre-game list is not the live one", E.dd_buy_ratio(True) == (E.DD["ratio_default"], False) and E.dd_buy_ratio(False) == (1.5, True))
+ok("buy ratio: the default markup is a real markup over the board product", E.DD["ratio_default"] >= 1.05)
+ok("buy ratio: with no quotes learned the conservative default markup is used and it is not learned", E.dd_buy_ratio(2) == (E.DD["ratio_default"], False))
+br_set([0.8] * (E.DD["ratio_min_n"] - 1))
+ok("buy ratio: one quote short of the minimum is still the default", E.dd_buy_ratio(2) == (E.DD["ratio_default"], False))
+br_set([0.8] * E.DD["ratio_min_n"])
+ok("buy ratio: at the minimum the median of the real quotes is used, as a price multiple (the inverse of payout over board payout)", E.dd_buy_ratio(2) == (1.25, True), E.dd_buy_ratio(2))
+br_set([0.5, 0.6, 0.7, 0.8, 0.9, 0.2, 0.2, 0.2, 0.2])
+ok("buy ratio: it is the median, not the mean or the extremes", E.dd_buy_ratio(2) == (2.0, True), E.dd_buy_ratio(2))
+br_set([1.3] * 10)
+ok("buy ratio: quotes cheaper than the board are floored at a multiple of 1.0", E.dd_buy_ratio(2) == (1.0, True))
+br_set(["x", None, -1, 0, -2] + [0.8] * 6)
+ok("buy ratio: junk entries are ignored (and three real quotes are too few)", E.dd_buy_ratio(2) == (E.DD["ratio_default"], False))
+br_set([0.8] * 10, n=3)
+ok("buy ratio: it is kept per number of picks, and never pooled", E.dd_buy_ratio(2) == (E.DD["ratio_default"], False) and E.dd_buy_ratio(3) == (1.25, True) and E.dd_buy_ratio(30) == (E.DD["ratio_default"], False))
 open(BR, "w").write("not json")
-ok("buy ratio: an unreadable file is the default, never an error", E.dd_buy_ratio(True) == (E.DD["ratio_default"], False))
+ok("buy ratio: an unreadable file is the default, never an error", E.dd_buy_ratio(2) == (E.DD["ratio_default"], False))
 os.remove(BR)
-E.dd_note_buy_ratio(60.0, 50.0, True); E.dd_note_buy_ratio(1.0, 50.0, True); E.dd_note_buy_ratio(500.0, 50.0, False); E.dd_note_buy_ratio(None, 50.0, True); E.dd_note_buy_ratio(0, 0, True)
-d_ = E.load_json(BR, {})
-ok("buy ratio: a real quote is noted by its all-in price over fair (clamped), junk is ignored, nothing raises", d_.get("live") == [1.2, 0.8] and d_.get("pre") == [3.0], d_)
-ok("buy ratio: the old pre-existing per-leg-count ratio function is untouched", "def note_buy_ratio(n_legs, ratio):" in ENG and "def est_quote_ratio(n_legs):" in ENG and ENG.count("def note_buy_ratio(") == 1)
-ok("buy ratio: the panel buy notes every real quote before the gate", "dd_note_buy_ratio(" in func_src("_buy_panel_bet") and func_src("_buy_panel_bet").index("dd_note_buy_ratio(") < func_src("_buy_panel_bet").index("chooser_dd_quote_gate(c, q)"))
-
-# the unlearned ask carries the default markup AND the Kalshi fee and the pad; the learned one does not add the fee a second time
+ok("buy ratio: the old method's file is never read", "combo_buyratio" not in ENG and "dd_note_buy_ratio" not in ENG and "BUYRATIO_FILE" not in ENG)
+GO_ = func_src("get_offer")
+ok("buy ratio: get_offer learns from EVERY readable quote, before the cut-off or fair price is looked at", "note_buy_ratio(len(c[\"legs\"]), pays / (c[\"kalshi\"] * scale))" in GO_
+   and GO_.index("note_buy_ratio(") < GO_.index("ok = fair_pay is not None and pays >= minimum") and GO_.index("note_buy_ratio(") < GO_.index('why = "under"') and '    if c.get("kalshi"):\n        note_buy_ratio(' in GO_)
+ok("buy ratio: nothing the panel buy does after the quote can stop it being learned", "note_buy_ratio" not in func_src("_buy_panel_bet") and "note_buy_ratio" not in func_src("chooser_dd_act"))
+# a quote Kalshi priced far over the board (refused at the cut-off) still moves the learned ratio: the real function, fed a refused-sized quote
+E.save_json(BR, {})
+for _ in range(E.DD["ratio_min_n"]):
+    E.note_buy_ratio(2, 0.70)                                   # what get_offer stores for a quote whose payout is 70 percent of the board's: far under any cut-off
+ok("buy ratio: quotes that would be refused at the cut-off are what the ratio is made of", E.dd_buy_ratio(2)[1] and E.dd_buy_ratio(2)[0] > 1.4, E.dd_buy_ratio(2))
+# the same base on both sides: learned from payout over (stake / product of the legs' board prices), applied to the product of the board prices
+stake_, prods_ = 10.0, 0.62 * 0.63
+E.save_json(BR, {})
+for _ in range(E.DD["ratio_min_n"]):
+    pays_q = stake_ / (prods_ * 1.3)                            # Kalshi's quote: 1.3 times the board product
+    E.note_buy_ratio(2, pays_q / (stake_ / prods_))             # exactly what get_offer computes
 world()
-br_set([])
-pr_ = 0.62 * 0.63
+ok("ask: learning and applying share a base: a quote 1.3 times the board product gives an ask of the board product x 1.3 + the fee + the pad",
+   abs(E._chooser_dd_ask(h) - (100 * prods_ * 1.3 + 100 * E.single_fee(prods_ * 1.3) + E.DD["pad_c"])) < 0.05, E._chooser_dd_ask(h))
+br_set([], 2)
+pr_ = prods_
 base_ = min(0.99, pr_ * E.DD["ratio_default"])
-ok("ask: unlearned = fair product x default markup + fee + pad", abs(E._chooser_dd_ask(h) - (100 * base_ + 100 * E.single_fee(base_) + E.DD["pad_c"])) < 1e-6, E._chooser_dd_ask(h))
-br_set([1.2] * 10)
-ok("ask: learned = fair product x learned ratio + pad, with no second fee", abs(E._chooser_dd_ask(h) - (100 * pr_ * 1.2 + E.DD["pad_c"])) < 1e-6, E._chooser_dd_ask(h))
-br_set([1.0] * 10)
+ok("ask: unlearned = board product x default markup + fee + pad", abs(E._chooser_dd_ask(h) - (100 * base_ + 100 * E.single_fee(base_) + E.DD["pad_c"])) < 1e-6, E._chooser_dd_ask(h))
+E.save_json(BR, {str(k): [1.0] * 10 for k in range(1, 9)})
 
 # a combo already doubled is not even recorded as a would-have row
 E.CFG["chooser_doubledown"] = False
