@@ -346,3 +346,94 @@ d_ = json.load(open(KF)); d_["lg265_loosen_ok"] = False; E.save_json(KF, d_); re
 okc, msg = E.ap_undo(now + 10)
 E.lg_marker = real
 ok("a force-off set between the check and the save: the Undo does not loosen", okc is False and E.knob_state()["groups"]["nba"]["lv"]["sl_drop"] == 0.20)
+
+# ---- 19. Pete's own "Reset to start" is never reverted (release 172 review): a reset entry is skipped in the history walk
+def checks_group(hist, lv=3):
+    return {"nba": {"lv": {"sl_checks": lv}, "lat": {"sl_checks": now - 100}, "v": {"sl_checks": lv}, "hist": hist}}
+
+
+reset_line = {"at": int(now - 100), "knob": "sl_checks", "from": 4, "to": 3, "live": True, "reset": True}
+ok("reset entry skipped: a reset 4 -> 3 at the start is not loosened, plan is None",
+   E.lg_revert_plan(checks_group([reset_line])["nba"], "sl_checks", 3) is None)
+ok("normal loosening step 4 -> 3 is still reverted to 4",
+   E.lg_revert_plan(checks_group([step("sl_checks", 4, 3, True)])["nba"], "sl_checks", 3) == (4, [step("sl_checks", 4, 3, True)], False)
+   or E.lg_revert_plan(checks_group([step("sl_checks", 4, 3, True)])["nba"], "sl_checks", 3)[0] == 4)
+put_file(checks_group([reset_line]), marker=False)
+before = json.load(open(KF))["groups"]["nba"]["lv"]["sl_checks"]
+E.knob_pass(now + 10); E2.knob_pass(now + 11)
+after = json.load(open(KF))["groups"]["nba"]
+ok("reset, then loosening turned off: Pete's reset value is left alone by the force-off pass",
+   before == 3 and after["lv"]["sl_checks"] == 3 and not any(h.get("forced_off") for h in after["hist"]) and E._lg_clamp("sl_checks", 3, after) == 3)
+reset()
+
+# ---- 20. the history walk is a run of adjacent loosening steps: a brake or a non-loosening latest step ends it (release 172 money review)
+def hs(knob, frm, to, **kw):
+    return dict({"at": int(now - 900), "knob": knob, "from": frm, "to": to, "live": True}, **kw)
+
+
+brake_line = {"at": int(now - 800), "knob": "*", "brake": True, "live": True}
+histA = [hs("sl_prog", 0.50, 0.55), hs("sl_prog", 0.55, 0.50), brake_line, brake_line, hs("sl_prog", 0.50, 0.45)]
+planA = E.lg_revert_plan({"hist": histA}, "sl_prog", 0.45)
+ok("scenario A (brake between steps): 0.45 goes back to 0.50, not to the older 0.55", planA is not None and planA[0] == 0.50)
+histA2 = [hs("sl_prog", 0.45, 0.50), brake_line, hs("sl_prog", 0.50, 0.45)]
+ok("a brake ends the walk: an older step behind it is not linked", len(E.lg_revert_plan({"hist": histA2}, "sl_prog", 0.45)[1]) == 1)
+histB = [hs("sl_drop", 0.35, 0.30), hs("sl_drop", 0.25, 0.30)]
+ok("scenario B (latest step tightened 0.25 -> 0.30): an older 0.35 -> 0.30 loosening is not linked, guard 0.30 is just looser than start? no, stays",
+   E.lg_revert_plan({"hist": histB}, "sl_drop", 0.30) is None or E.lg_revert_plan({"hist": histB}, "sl_drop", 0.30)[0] != 0.35)
+histB2 = [hs("sl_drop", 0.35, 0.30), hs("sl_drop", 0.20, 0.30)]
+ok("a latest step that is not a loosening ends the walk (older 0.35 -> 0.30 never moves the guard to 0.35)",
+   (E.lg_revert_plan({"hist": histB2}, "sl_drop", 0.30) or (None,))[0] != 0.35)
+ok("entries of other guards and undone entries are skipped, not stops",
+   E.lg_revert_plan({"hist": [hs("sl_checks", 4, 3), hs("sl_prog", 0.50, 0.45, undone=True), hs("sl_prog", 0.50, 0.45)]}, "sl_prog", 0.45)[0] == 0.50)
+# idempotent: applying the plan, then planning again from the new value with the revert line appended, is a no-op
+planC = E.lg_revert_plan({"hist": [hs("sl_gap", 240, 270), hs("sl_gap", 270, 300)]}, "sl_gap", 300)
+ok("scenario C: sl_gap 300 goes back to 240 in one pass (chain of two)", planC[0] == 240 and len(planC[1]) == 2)
+ok("a second pass from the reverted value is a no-op",
+   E.lg_revert_plan({"hist": [hs("sl_gap", 240, 270, undone=True), hs("sl_gap", 270, 300, undone=True),
+                              hs("sl_gap", 300, 240, revert=True)]}, "sl_gap", 240) is None)
+
+# randomized property: the plan never loosens, and re-planning after applying it (steps marked undone, revert line added) changes nothing
+import random
+rng = random.Random(172)
+okr, n_rev = True, 0
+for _ in range(1500):
+    name = rng.choice(["sl_prog", "sl_drop", "sl_checks", "sl_span", "sl_gap"])
+    st = K[name]["start"]
+    vals = {"sl_prog": [0.35, 0.40, 0.45, 0.50, 0.55, 0.60], "sl_drop": [0.10, 0.15, 0.20, 0.25, 0.30, 0.35],
+            "sl_checks": [3, 4, 5, 6], "sl_span": [180, 210, 240, 300, 360], "sl_gap": [120, 180, 240, 300, 360]}[name]
+    hist, c = [], rng.choice(vals)
+    for _s in range(rng.randint(0, 9)):
+        r = rng.random()
+        if r < 0.15:
+            hist.append(dict(brake_line)); c = st
+        elif r < 0.25:
+            hist.append(hs(name, c, st, reset=True)); c = st
+        else:
+            n = rng.choice(vals)
+            hist.append(hs(name, c, n, undone=rng.random() < 0.1)); c = n
+    p1 = E.lg_revert_plan({"hist": hist}, name, c)
+    if p1 is None:
+        continue
+    n_rev += 1
+    tgt, chain, _cl = p1
+    if E.knob_loosens(name, c, tgt) or tgt == c:
+        okr = False
+    for h in chain:
+        h["undone"] = True
+    hist2 = hist + [hs(name, c, tgt, revert=True)]
+    if E.lg_revert_plan({"hist": hist2}, name, tgt) is not None:
+        okr = False
+ok("1500 random histories: the plan is always stricter and a second pass is a no-op (%d reverts planned)" % n_rev, okr and n_rev > 50)
+
+# ---- 21. two loosened guards in one league, history at the 12-line cap: the first revert's new line pushes out the only line that made the
+#          second guard loosened. Every plan is made first, so nothing raises and the other revert is still saved.
+fill = [{"at": int(now - 3000 + i), "knob": "sl_checks", "from": 4, "to": 5, "live": False} for i in range(9)]
+cap_hist = [step("sl_span", 210, 180, True, now - 4000)] + fill + [step("sl_prog", 0.50, 0.45, True, now - 2000), step("sl_prog", 0.45, 0.40, True, now - 1000)]
+put_file({"nba": {"lv": {"sl_span": 180, "sl_prog": 0.40}, "lat": {"sl_span": now - 4000, "sl_prog": now - 1000},
+                  "v": {"sl_span": 180, "sl_prog": 0.40}, "hist": cap_hist}}, marker=False)
+ok("cap scenario setup: history is exactly 12 lines", len(cap_hist) == 12)
+said = E.lg_force_off_pass(now + 10)
+g_ = json.load(open(KF))["groups"]["nba"]
+ok("history at the 12-line cap: the pass does not raise and saves the sl_prog revert (0.40 back to 0.50)", g_["lv"]["sl_prog"] == 0.50 and len(said) >= 1)
+ok("history at the 12-line cap: a second pass is a no-op", E.lg_force_off_pass(now + 20) == [] and json.load(open(KF))["groups"]["nba"] == g_)
+reset()

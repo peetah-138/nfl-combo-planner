@@ -63,6 +63,16 @@ ok("control: a setting that really moved still says it is no longer where autopi
 E.ECG_CACHE.update(at=now, v={"verdict": "FAILS", "n": 7, "need": 20, "leagues": {"nba": {"floor": 0.5, "by": {0.45: {"verdict": "STALE", "n": 30, "need": 20, "fresh": "LOSING"}}}}})
 early = E._aps_lossguards(now, False)["early"]
 ok("a LOSING window is named in plain words in the early-cut line", "average a loss" in early and "LOSING" not in early)
+ok("a stale window with a losing recent run leads with the older record backing acting earlier",
+   early.startswith("Early-cut check: The older record backs acting earlier, but in at least one league") and "so cutting early stays at 50% or later." in early)
+ok("...and drops the old wording and the generic 'do not back' sentence", "so that holds it back" not in early and "do not back acting early" not in early)
+ok("...in plain English: no dollar sign, no raw word LOSING or STALE", "$" not in early and "LOSING" not in early and "STALE" not in early)
+E.ECG_CACHE.update(at=now, v={"verdict": "FAILS", "n": 7, "need": 20, "leagues": {"nba": {"floor": 0.5, "by": {
+    0.45: {"verdict": "FAILS", "n": 30, "need": 20}, 0.40: {"verdict": "STALE", "n": 30, "need": 20, "fresh": "LOSING"}}}}})
+early = E._aps_lossguards(now, False)["early"]
+ok("an older window that is itself against keeps the plain sentence, then adds the losing-run one",
+   "do not back acting early" in early and "The older record backs" not in early and early.endswith("so cutting early stays at 50% or later."))
+E.ECG_CACHE.update(at=now, v={"verdict": "FAILS", "n": 7, "need": 20, "leagues": {"nba": {"floor": 0.5, "by": {0.45: {"verdict": "STALE", "n": 30, "need": 20, "fresh": "LOSING"}}}}})
 E.ECG_CACHE.update(at=now, v={"verdict": "FAILS", "n": 7, "need": 20, "leagues": {"nba": {"floor": 0.5, "by": {0.45: {"verdict": "FAILS", "n": 30, "need": 20}}}}})
 ok("no LOSING window: the line has no such sentence", "average a loss" not in E._aps_lossguards(now, False)["early"])
 

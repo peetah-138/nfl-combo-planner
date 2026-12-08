@@ -1,4 +1,4 @@
-# 204: rank shadow (#172), record-only
+# 205: rank shadow (#172), record-only
 
 The suspicion: combos are chosen on Kalshi's price against the books' prices (`value_combos` ranks by pct = prod(fair/p) x maker ratio,
 `core_combos` cuts by `combo_cutoff`, `choose_panel` is greedy by expected dollars), not on how likely they are to PROFIT. The combo fee and the
