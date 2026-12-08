@@ -3477,6 +3477,12 @@ and the sale bar's evidence queries leave chooser cuts out.
 **Not done here.** Full-slate and frozen tickets are excluded as in PR B. No double down. The chooser's HOLD verdict still never vetoes a
 rule. A hedge whose fill is unknown leaves no acted row (see Hedge outcomes); the combo is still handed off.
 
+**Review follow-ups (release 176, `docs/changes/219-review-followups-176.md`).** An error AFTER a per-game hedge order was sent is never
+swallowed: the bet is marked for a look, a "hedge check" is logged (it counts toward the daily cap) and the phone is told, no dollars
+(`_chooser_hedge_unknown`). The per-game hedge drops a stale cash-out price first, and neither it nor a double down starts past the pass
+budget. Only the watcher (not the web app) writes `slate_alloc`. Not done, on purpose: Full auto's spend room does not yet count hedge
+spending, and no daily-cap slot is reserved for protective sales (stop-loss, cut, hedge).
+
 Tests: `tests/suite/t_chooser_cuthedge.py` (per-action gates, the strict HEDGE bar, the refresh, the picks, the CUT recheck, the live CUT
 path with every trading call faked, the HEDGE order with each guard checked on its own, a cancelled first accept not retried, record-only
 rows off, a gate not passed, a gate older than 6 hours, a frozen ticket, an armed loss rule, a league live for SELL only, acted rows, the

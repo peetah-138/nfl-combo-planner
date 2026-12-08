@@ -518,7 +518,7 @@ for q10 in range(400, 480, 2):
 ok("quote gate: some quotes buy (the sweep found a boundary)", best is not None and best < 47.0, best)
 world(); CLOCK["q"] = best
 attempt()
-ok("quote gate: the price kept for the evidence row is the all-in price (quote + Kalshi's fee)", any(r.get("acted") == 1 and abs(r["rules_val_c"] - (best + 100.0 * E.single_fee(best / 100.0))) < 0.01 for r in E.CH_BUF["rows"]), E.CH_BUF["rows"][-1:])
+ok("quote gate: the price kept for the evidence row is the all-in price (quote + Kalshi's fee)", any(r.get("acted") == 1 and abs(r["rules_val_c"] - (best + 100.0 * E.single_fee(best / 100.0, round(float(QUOTES[-1]) / (best / 100.0), 2)))) < 0.01 for r in E.CH_BUF["rows"]), E.CH_BUF["rows"][-1:])
 inp_ = dict(E._chooser_inputs(T, E.MINE["hold"][T], NOW), q=0.77 * 0.78)
 edge_only = [q10 / 10.0 for q10 in range(int(best * 10) + 1, 480)
              if E.chooser_dd_decide(dict(inp_, ask_c=q10 / 10.0), {"edge_c": E.CHOOSER["edge_c"]})["action"] == "DOUBLE_DOWN"
@@ -763,7 +763,7 @@ E.chooser_hedge_pick, E.chooser_hedge_act = real_hp, real_ha
 ok("chain: when a hedge is picked the hedge goes first and no double down is asked for", HC == [T] and o_hd == [], (HC, o_hd))
 
 # ---- 9. no dollar text anywhere in what DD sends to the phone or the log, and the view
-ok("view: switch on, learning: counts only", (lambda v: v["on"] and "$" not in v["text"] and "learning" in v["text"] or "live" in v["text"])(E.chooser_dd_view()))
+ok("view: switch on, learning: counts only", (lambda v: v["on"] and "$" not in v["text"] and "learning" in v["text"] or "buying more" in v["text"])(E.chooser_dd_view()))
 world(); E.CH_LIVE.update(act={"CUT": {}, "HEDGE": {}, "DOUBLE_DOWN": {"nba": {"verdict": "QUALIFIES", "n": 40, "need": 30}}})
 E.chooser_live_refresh = lambda *a, **k: 0
 ok("view: a live league is named", "NBA" in E.chooser_dd_view()["text"] and "$" not in E.chooser_dd_view()["text"])

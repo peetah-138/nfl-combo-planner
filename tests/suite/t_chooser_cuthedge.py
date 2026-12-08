@@ -615,6 +615,8 @@ def real_hedge_run(tag, send, save_fails=False):
     return open(E.SELL_LOG, encoding="utf-8").read() if os.path.exists(E.SELL_LOG) else ""
 sends = []
 def send_full(*a, **k):
+    if a and a[0] == "DELETE":     # (review follow-up) the stale cash-out request is cancelled first: not an order
+        return {}
     sends.append(a); return {"fill_count": "20"}
 lg_full = real_hedge_run("real full fill", send_full)
 def acted_hedge_rows():
@@ -627,6 +629,8 @@ ok("real hedge: a fill whose save failed is logged hedged (never 'hedge failed')
    len(sends) == 1 and '"result": "hedged"' in lg_ns and '"result": "hedge failed"' not in lg_ns and REAL_SOLD_TODAY() >= 1)
 ok("real hedge: a fill whose save failed still writes its acted HEDGE row", len(acted_hedge_rows()) == 1)
 def send_unknown(*a, **k):
+    if a and a[0] == "DELETE":     # (review follow-up) the stale cash-out request is cancelled first: not an order
+        return {}
     sends.append(a); raise TimeoutError("no answer")
 sends.clear()
 lg_unk = real_hedge_run("real unknown outcome", send_unknown)
@@ -636,10 +640,26 @@ ok("real hedge: an unknown outcome counts toward the daily cap", REAL_SOLD_TODAY
 ok("real hedge: an unknown outcome writes NO acted row", not acted_hedge_rows())
 ok("real hedge: the combo is handed off afterwards (hedge_unsure)", E.hedge_unsure("C1"))
 def send_none(*a, **k):
+    if a and a[0] == "DELETE":     # (review follow-up) the stale cash-out request is cancelled first: not an order
+        return {}
     sends.append(a); return {"fill_count": "0"}
 sends.clear()
 lg_none = real_hedge_run("real no fill", send_none)
 ok("real hedge: no fill logs hedge failed and no hedge", len(sends) == 1 and '"result": "hedge failed"' in lg_none and '"result": "hedged"' not in lg_none)
+# (review follow-up) an error AFTER the order went out is an unknown outcome: handed off, logged as a 'hedge check' (counts toward the cap), never silent
+_real_ld = E.log_decision
+def _ld_boom(rec):
+    if rec.get("result") == "hedged":
+        raise OSError("log full")
+    return _real_ld(rec)
+E.log_decision = _ld_boom
+sends.clear()
+try:
+    lg_err = real_hedge_run("fill then a logging error", send_full)
+finally:
+    E.log_decision = _real_ld
+ok("real hedge: an error after a filled order is logged as a hedge check, one order, no retry", len(sends) == 1 and '"result": "hedge check"' in lg_err and "$" not in lg_err)
+ok("real hedge: an error after a filled order hands the combo off", E.hedge_unsure("C1"))
 HG["fill"] = 0.5
 scenario("hedge partial fill", price=OFFH)
 HG.pop("fill")
@@ -770,15 +790,15 @@ ok("the next-rules-action lookups exclude chooser cuts", ENGSRC.count("'chooser 
 # ---- the view: counts and league names only
 gate(mkgate(cut="QUALIFIES", hedge="COLLECTING"))
 v = E.chooser_cuthedge_view()
-ok("view: cut live, hedge learning, plain words", v["on"] and "cut live in NBA" in v["text"] and "hedge learning" in v["text"])
+ok("view: cut live, hedge learning, plain words", v["on"] and "cut in NBA" in v["text"] and "hedge: still learning" in v["text"])
 gate(mkgate(cut="COLLECTING", hedge="COLLECTING"))
 v = E.chooser_cuthedge_view()
-ok("view: all learning, with counts", v["on"] and "cut learning" in v["text"] and "hedge learning" in v["text"] and " of 20" in v["text"] and " of 30" in v["text"])
+ok("view: all learning, with counts", v["on"] and "cut: still learning" in v["text"] and "hedge: still learning" in v["text"] and " of the 20" in v["text"] and " of the 30" in v["text"])
 E.CFG["chooser_cuthedge"] = False
 ok("view: switch off says off", E.chooser_cuthedge_view()["on"] is False and "off" in E.chooser_cuthedge_view()["text"])
 E.CFG["chooser_cuthedge"] = True
 E.CFG["chooser_shadow"] = False
-ok("view: record-only rows off is said plainly", "record-only rows" in E.chooser_cuthedge_view()["text"])
+ok("view: record-only rows off is said plainly", "score-keeping" in E.chooser_cuthedge_view()["text"])
 E.CFG["chooser_shadow"] = True
 FA["on"] = False
 ok("view: Full auto off is said plainly", "Full auto is off" in E.chooser_cuthedge_view()["text"])

@@ -398,7 +398,7 @@ _buf = _io.StringIO()
 with _cl.redirect_stdout(_buf):
     E.fs_identity({FSM: _h8}); E.fs_identity({FSM: _h8})
 E.STORE["db"] = _db
-_lines = [l for l in _buf.getvalue().splitlines() if "can't tell which held tickets" in l]
+_lines = [l for l in _buf.getvalue().splitlines() if "can't tell which of your bets belong to the full-slate" in l]
 ok("E a missing history file logs one line an hour, no amounts", len(_lines) == 1 and "$" not in _lines[0], _lines)
 E.HERE = _here0
 E.CFG["fullslate"] = True

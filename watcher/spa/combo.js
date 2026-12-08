@@ -1,4 +1,6 @@
 // ---------------- combo detail
+/* plain words for the reason an automatic try was made (the raw chooser labels never reach the screen) */
+var ATT_WHY={'chooser sell':'Auto-sold early','chooser cut':'Cut a loss','chooser hedge':'Hedged','chooser double down':'Bought more'};
 async function openCombo(t){S.gameOpen=null;S.ideaOpen=null;S.comboOpen=t;pushOpen('Combo');
  const [r]=await Promise.all([api('/app/api/combo?t='+encodeURIComponent(t)).catch(()=>null),pushWait()]);if(S.comboOpen!==t)return;const c=r&&r.combo;
  if(!c){closedFill(t,'Combo');return;}
@@ -23,7 +25,7 @@ async function closedFill(t,title){const r=await api('/app/api/closed?t='+encode
  if(!r.found){pushFill('<h3>We can\'t find that bet</h3><p>It isn\'t live and the Mac has no record of it.</p>',title);return false;}
  const pl=r.pl,win=pl!=null&&pl>0,tag=pl==null?'':win?'good':pl<0?'bad':'';
  const picks=(r.picks||[]).map(p=>`<div class="lg"><div><b>${esc(p.name||'')}</b></div><span class="mark ${p.res==='yes'?'yes':p.res==='no'?'no':''}">${p.res==='yes'?'won':p.res==='no'?'lost':''}</span></div>`).join('');
- const at=(r.attempts||[]).map(a=>`<div class="srow"><div class="l"><b>${esc(a.when||'')} · ${esc(a.result||'')}${a.why?' · '+esc(a.why):''}</b>${a.note?`<small>${esc(a.note)}</small>`:''}${(a.tries||[]).map((x,i)=>`<small>Try ${i+1}: ${x.offer!=null?money(x.offer):''} ${esc(x.quote||'')}${x.error?' ('+esc(x.error)+')':''}</small>`).join('')}</div></div>`).join('');
+ const at=(r.attempts||[]).map(a=>`<div class="srow"><div class="l"><b>${esc(a.when||'')} · ${esc(a.result||'')}${a.why?' · '+esc(ATT_WHY[a.why]||a.why):''}</b>${a.note?`<small>${esc(a.note)}</small>`:''}${(a.tries||[]).map((x,i)=>`<small>Try ${i+1}: ${x.offer!=null?money(x.offer):''} ${esc(x.quote||'')}${x.error?' ('+esc(x.error)+')':''}</small>`).join('')}</div></div>`).join('');
  const lg=(r.sports||[]).map(x=>SPN[x]||x.toUpperCase()).join(' · ')||'Closed bet',big=esc(r.label||(r.kind==='combo'?'Combo':'Single bet')),pc=r.pl_pct;
  pushFill(`<div class="ccard ${tag}"><div class="cc-lg">${(r.sports||[]).map(x=>ICON[x]||'').join('')} ${esc(lg)}</div>
   ${r.game?`<div class="cc-gm">${esc(r.game)}</div>`:''}
