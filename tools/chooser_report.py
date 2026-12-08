@@ -1,0 +1,167 @@
+#!/usr/bin/env python3
+"""Per-combo action chooser, record-only: would the chooser's pick (hold / sell / hedge / cut) have beaten what the rules did?
+
+Reads the `chooser_shadow`, `chooser_edge` and `chooser_exposure` tables the engine fills while it watches (PR A: nothing here or in the
+engine acts on them). Opens the history file read-only (`mode=ro`), changes nothing, makes no network request. Output is counts, cents per
+contract of payout (after fees) and percents only, never a dollar amount.
+
+Only rows where the chooser and the rules DISAGREE count toward the gate, and only the FIRST such row of each bet (one bet is one episode;
+its later ten-minute rows are near copies and would inflate t). The oldest 70% train, the newest 30% hold out; QUALIFIES needs 20+ episodes
+(10+ train, 3+ holdout), both slices gaining, t >= 2 and a bootstrap low end above 0 cents. Anything unreadable is COLLECTING.
+
+Usage: python3 tools/chooser_report.py [--db ~/combowatch/combo_history.db] [--min-n 20]
+Ends with RESULT lines: chooser_counts, chooser_gain, chooser_verdict (COLLECTING | QUALIFIES | FAILS).
+"""
+import argparse
+import math
+import os
+import pathlib
+import random
+import sqlite3
+import statistics
+import sys
+import zlib
+
+ACTIONS = ("HOLD", "SELL", "HEDGE", "CUT")
+MIN_N, TRAIN_MIN, HOLD_MIN, T_BAR, HOLDOUT, BOOT_N, BOOT_PCT = 20, 10, 3, 2.0, 0.30, 1000, 0.05
+
+
+def load(db_path):
+    """(shadow rows, edge rows, exposure rows) as dicts. A missing table is an empty list; a damaged file raises sqlite3.Error."""
+    uri = pathlib.Path(os.path.expanduser(db_path)).absolute().as_uri() + "?mode=ro"
+    con = sqlite3.connect(uri, uri=True)
+    con.row_factory = sqlite3.Row
+    try:
+        have = {r[0] for r in con.execute("select name from sqlite_master where type='table'")}
+        return tuple([dict(r) for r in con.execute("select * from %s order by ts" % t)] if t in have else []
+                     for t in ("chooser_shadow", "chooser_edge", "chooser_exposure"))
+    finally:
+        con.close()
+
+
+def _num(x):
+    if isinstance(x, bool) or not isinstance(x, (int, float)):
+        return None
+    return float(x) if math.isfinite(x) else None
+
+
+def low_end(xs, seed, n=BOOT_N):
+    """5th percentile of a seeded bootstrap of the mean (deterministic, same as the engine's); -inf with fewer than 2 values."""
+    xs = [x for x in xs if math.isfinite(x)]
+    if len(xs) < 2:
+        return -math.inf
+    rng = random.Random(zlib.crc32(seed.encode()))
+    k = len(xs)
+    means = sorted(sum(rng.choices(xs, k=k)) / k for _ in range(n))
+    return means[int(BOOT_PCT * (n - 1))]
+
+
+def gate(rows, group=None, min_n=MIN_N):
+    """Pure, standalone twin of the engine's chooser_gate_rows. Returns a dict (cents per contract) with `verdict`."""
+    out = {"verdict": "COLLECTING", "n": 0, "train_n": 0, "hold_n": 0, "agree": 0, "mean": None, "train_mean": None,
+           "hold_mean": None, "t": None, "boot_low": None, "by": {}}
+    first, agree = {}, 0
+    for r in sorted([r for r in rows if isinstance(r, dict)], key=lambda r: _num(r.get("ts")) or 0.0):
+        g, ts = _num(r.get("gain_c")), _num(r.get("ts"))
+        if g is None or ts is None or (group and group != "all" and (r.get("league") or "?") != group):
+            continue
+        if r.get("would_do") not in ACTIONS or r.get("rules_did") not in ACTIONS:
+            continue
+        if r["would_do"] == r["rules_did"]:
+            agree += 1
+            continue
+        first.setdefault(r.get("ticker"), (ts, g, r.get("league") or "?", r["would_do"]))
+    out["agree"] = agree
+    xs = sorted(first.values())
+    n = len(xs)
+    cut = min(int(n * (1 - HOLDOUT)), max(n - 1, 0)) if n else 0
+    train, hold = [x[1] for x in xs[:cut]], [x[1] for x in xs[cut:]]
+    out.update(n=n, train_n=len(train), hold_n=len(hold), mean=(sum(x[1] for x in xs) / n) if n else None,
+               train_mean=(sum(train) / len(train)) if train else None, hold_mean=(sum(hold) / len(hold)) if hold else None)
+    for _, g, lg, act in xs:
+        out["by"].setdefault((lg, act), []).append(g)
+    if len(train) >= 2:
+        sd, m = statistics.stdev(train), sum(train) / len(train)
+        out["t"] = (m / (sd / math.sqrt(len(train)))) if sd > 0 else (math.inf if m > 0 else -math.inf if m < 0 else 0.0)
+    if n >= 2:
+        out["boot_low"] = low_end([x[1] for x in xs], "chooser|%s" % group)
+    if n < min_n or len(hold) < HOLD_MIN or len(train) < TRAIN_MIN:
+        return out
+    checks = (out["train_mean"] > 0, out["t"] is not None and out["t"] >= T_BAR, out["hold_mean"] > 0,
+              out["boot_low"] is not None and out["boot_low"] > 0)
+    out["verdict"] = "QUALIFIES" if all(checks) else "FAILS"
+    return out
+
+
+def _c(v):
+    return "n/a" if v is None or not math.isfinite(v) else "%+.1f" % v
+
+
+def _rv(v):
+    return "na" if v is None or not math.isfinite(v) else "%.2f" % v
+
+
+def render(rows, edges, expos, min_n=MIN_N):
+    g = gate(rows, None, min_n)
+    scored = [r for r in rows if r.get("scored") == 1]
+    unscored = [r for r in scored if _num(r.get("gain_c")) is None]
+    acts = {a: sum(1 for r in rows if r.get("would_do") == a) for a in ACTIONS}
+    did = {a: sum(1 for r in rows if r.get("rules_did") == a) for a in ACTIONS}
+    disagree = sum(1 for r in rows if r.get("would_do") != r.get("rules_did"))
+    e_open = [_num(e.get("edge_c")) for e in edges]
+    e_open = [x for x in e_open if x is not None]
+    e_pos = [e for e in edges if (_num(e.get("edge_c")) or 0) > 0 and _num(e.get("gain_c")) is not None]
+    L = ["== per-combo action chooser (record-only; cents per contract of payout, after fees; pooled over every league, for information only) ==",
+         "  rows: %d (scored %d, scored but a value unknown %d); chooser would: %s" % (
+             len(rows), len(scored), len(unscored), ", ".join("%s %d" % (a, acts[a]) for a in ACTIONS)),
+         "  the rules did: %s; the two disagreed on %d rows" % (", ".join("%s %d" % (a, did[a]) for a in ACTIONS), disagree),
+         "  disagreeing bets with a result (first row of each bet): %d (agreeing scored rows left out: %d)" % (g["n"], g["agree"])]
+    if g["n"]:
+        L.append("  chooser minus rules: %s cents per contract on average, bootstrap low end %s cents" % (_c(g["mean"]), _c(g["boot_low"])))
+        L.append("    oldest 70%% (%d): %s cents, t %s;   newest 30%% (%d): %s cents" % (
+            g["train_n"], _c(g["train_mean"]), "n/a" if g["t"] is None else ("%.2f" % g["t"] if math.isfinite(g["t"]) else "inf"),
+            g["hold_n"], _c(g["hold_mean"])))
+        for (lg, act) in sorted(g["by"]):
+            v = g["by"][(lg, act)]
+            L.append("    %s, chooser wanted %s: %d bets, %s cents on average" % (lg, act, len(v), _c(sum(v) / len(v))))
+    else:
+        L.append("  no disagreeing bets with a result yet")
+    L.append("  verdict: %s (needs %d bets, 10+ in the oldest 70%%, 3+ in the newest 30%%, both gaining, t >= 2, bootstrap low end > 0)"
+             % (g["verdict"], min_n))
+    L.append("== more value than the ask (the model's chance minus the board price minus the fee; observation only, nothing buys) ==")
+    L.append("  notes: %d, with edge above 0: %d, mean edge %s cents; of the %d above 0 with a result, realized %s cents on average" % (
+        len(edges), sum(1 for x in e_open if x > 0), _c(sum(e_open) / len(e_open) if e_open else None), len(e_pos),
+        _c(sum(e["gain_c"] for e in e_pos) / len(e_pos) if e_pos else None)))
+    L.append("== exposure snapshots (shares of the open stake, no amounts) ==")
+    if expos:
+        last = expos[-1]
+        L.append("  snapshots: %d; latest: %s open, %s live, top pick %s%%, top game %s%%, combos sharing a pick %s, at risk %s%% of bankroll" % (
+            len(expos), last.get("n_open"), last.get("n_live"), _rv(_num(last.get("top_leg_pct"))), _rv(_num(last.get("top_game_pct"))),
+            last.get("shared_combos"), _rv(_num(last.get("at_risk_pct")))))
+    else:
+        L.append("  none yet")
+    L.append("RESULT chooser_counts rows=%d scored=%d unscored=%d hold=%d sell=%d hedge=%d cut=%d disagree=%d edge_notes=%d edge_pos=%d exposure=%d"
+             % (len(rows), len(scored), len(unscored), acts["HOLD"], acts["SELL"], acts["HEDGE"], acts["CUT"], disagree, len(edges),
+                sum(1 for x in e_open if x > 0), len(expos)))
+    L.append("RESULT chooser_gain n=%d agree=%d mean_cents=%s boot_low_cents=%s train_cents=%s hold_cents=%s"
+             % (g["n"], g["agree"], _rv(g["mean"]), _rv(g["boot_low"]), _rv(g["train_mean"]), _rv(g["hold_mean"])))
+    L.append("RESULT chooser_verdict %s" % g["verdict"])
+    return "\n".join(L)
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("--db", default="~/combowatch/combo_history.db")
+    ap.add_argument("--min-n", type=int, default=MIN_N)
+    a = ap.parse_args(argv)
+    try:
+        rows, edges, expos = load(a.db)
+    except sqlite3.Error as e:
+        print("could not read the history file (read-only): %s" % e)
+        return 1
+    print(render(rows, edges, expos, max(1, a.min_n)))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
