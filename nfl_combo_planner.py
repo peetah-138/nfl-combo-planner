@@ -13,7 +13,7 @@ from urllib.parse import quote, unquote
 import requests
 
 SEED = None  # leave as is
-VERSION = "2026.12.08.173"
+VERSION = "2026.12.08.174"
 UPDATE_URL = "https://raw.githubusercontent.com/peetah-138/nfl-combo-planner/main"   # new versions (your GitHub repo)
 
 # Starting values. The settings screen changes these for you and remembers them.
@@ -72,6 +72,7 @@ CFG = {
     "hedge_shadow": True,     # (#172) measure-only: record every weighed hedge's full detail and, once the pick settles, what hedging vs selling would have paid. Changes no sale or hedge. False = the old thin row only
     "combo_sell_fee": True,   # combo cost floor nets Kalshi's selling fee (#382/#383). ASSUMES the combo sell fee = the single taker fee: UNCONFIRMED. False = judge the gross offer (old way)
     "loss_cut_default": True,   # the cautious starting loss cut (12.5% win chance, combos) for a league with no record of its own; off = the old "never until a league's own record turns it on". Every loss guard still applies
+    "fullslate": True,   # kill switch: the Full-slate combo (one small week-long combo, one leg per game) and its own sell-to-lock-profit policy; off = nothing bought and nothing sold automatically for it (a held full-slate ticket is only held); the held-ticket identity freeze (fs_frozen) applies whatever the switch says
     "loss_cut_state": True,   # kill switch: the state-aware loss-cut veto (#924/#926); off = no rows and no veto, exactly the old loss cut
     "chooser_shadow": True,   # kill switch: the per-combo action chooser's record-only rows (PR A); off = no rows, nothing else changes
     "ride_auto": True,   # kill switch: full auto may nudge the Let it ride setting league by league (never past one notch of your slider; off = exactly your slider)
@@ -289,7 +290,7 @@ PRIMARY_SPORTS = ("nfl", "nba", "nhl", "ncaaf")        # on the sport picker; th
 def sport_rule(ticker, key, default):
     """A betting rule for the sport this pick is in (e.g. soccer's draw-aware thresholds)."""
     return (LEAGUES.get(ticker_sport(ticker)) or LG()).get(key, default)
-SHARED_KEYS = ("kalshi_key_id", "odds_key", "bankroll", "auto_cash", "cash_every", "ride", "tp_follow", "tp_auto", "tp_ladder", "watcher_code", "auto_sell", "auto_cap", "flex_sell", "flex_learn", "flex_backstop", "auto_hedge", "hedge_cap", "prefer_hedge", "size_auto", "notify_value", "notify_price", "notify_cash", "notify_news", "killer_mode", "maker_mode", "hub_ui", "refresh_secs", "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "panel_live", "line_model", "tp_v2", "panel_rank_dollars", "idea_bar_strict", "smart_buy_gate", "ideas_shown", "knobs_live", "learned_guards", "mkt_hold", "stop_loss_mode", "overlap_guard", "overlap_n", "overlap_pct", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "chooser_shadow", "ride_auto")
+SHARED_KEYS = ("fullslate", "kalshi_key_id", "odds_key", "bankroll", "auto_cash", "cash_every", "ride", "tp_follow", "tp_auto", "tp_ladder", "watcher_code", "auto_sell", "auto_cap", "flex_sell", "flex_learn", "flex_backstop", "auto_hedge", "hedge_cap", "prefer_hedge", "size_auto", "notify_value", "notify_price", "notify_cash", "notify_news", "killer_mode", "maker_mode", "hub_ui", "refresh_secs", "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "panel_live", "line_model", "tp_v2", "panel_rank_dollars", "idea_bar_strict", "smart_buy_gate", "ideas_shown", "knobs_live", "learned_guards", "mkt_hold", "stop_loss_mode", "overlap_guard", "overlap_n", "overlap_pct", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "chooser_shadow", "ride_auto")
 
 
 def next_league():
@@ -7410,13 +7411,17 @@ def auto_sell_now(plan):
     try:
         cands = [(t, f, "plan") for t, f in sorted(plan["acts"].items(), key=lambda x: -x[1]) if f]
         asked = MINE.setdefault("tp_asked", {})
-        cands = [c for c in cands if not hands_off(c[0])]
+        fs_t, fs_ice = fs_frozen(MINE.get("hold"))        # full-slate combos (whatever the kill switch says; their own exit policy fs_cand) and, when
+        #                                                   identity can't be read, every long shot: none of them gets a plan / loss-cut / profit-rule / hedge sale
+        cands = [c for c in cands if not hands_off(c[0]) and c[0] not in fs_ice]
         break_watch_held()                                # break episodes for the judge (watch-only, #228 PR5)
         mode = sl_mode()                                  # Settings › Selling at a loss (#228 PR5)
         sl_ready = {}                                     # the stop-loss switch: only once every guard holds
         for t, h in list(MINE["hold"].items()):
             if mode == "allow" or sl_allowed([tk for (_, tk), _ in h.get("need") or []]):
                 sl_ready[t] = stop_loss_check(t, h)[0]
+        for t in fs_ice:
+            sl_ready[t] = False                           # never a stop-loss sale on a full-slate combo
         MINE["sl_ready"] = dict(sl_ready)                 # a read-only copy for the card (#227)
         real_ask_prune(set(MINE["hold"]))                 # #227: drop ask history of combos no longer held
         cut_ready = {}                                    # the learned loss cut: the same guards, counted apart
@@ -7438,7 +7443,16 @@ def auto_sell_now(plan):
                             note_cut_held(t, h.get("label", t), "cut loss", LCS_GUARD, note=say)
                     except Exception:
                         pass
+        for t in fs_ice:
+            cut_ready[t] = False                          # nor a learned loss cut
         for t, h in list(MINE["hold"].items()):          # Pete's profit rules, on every live combo
+            if t in fs_ice:
+                got = fs_cand(t, h) if (t in fs_t and not hands_off(t)) else None
+                if got and time.time() - asked.get(t, 0) >= 90:
+                    asked[t] = time.time()
+                    cands.append((t, got[1], got[0]))
+                    MINE.setdefault("fs_min", {})[t] = got[2]
+                continue
             if any(c[0] == t for c in cands) or hands_off(t):
                 continue
             why, floor = take_profit_reason(t, h, cut_ready.get(t, False))
@@ -7466,11 +7480,13 @@ def auto_sell_now(plan):
                 if not h.get("won_some"):
                     continue
                 thr = wait_threshold(t)
+            elif why == "full slate":
+                thr = (MINE.get("fs_min") or {}).get(t) or 0.01
             else:
                 thr = take_profit_reason(t, h, cut_ready.get(t, False))[1]
                 if not thr:
                     continue
-            slip = knob_auto_slip([tk for (_, tk), _ in h.get("need") or []]) if why != "plan" else AUTO_CASH_SLIP
+            slip = (1.0 if why == "full slate" else knob_auto_slip([tk for (_, tk), _ in h.get("need") or []]) if why != "plan" else AUTO_CASH_SLIP)
             held_why = combo_wait_why(t, h, f, thr * (1.0 if why == "plan" else slip), kind=why)
             if held_why:
                 continue                                  # buyers backed out: waiting for the game or price to change
@@ -7558,6 +7574,12 @@ def auto_sell_now(plan):
                                f"{h['label']} qualifies too: open the planner to cash it out yourself.")
                 continue
             net, fee_note = combo_sale_net_info(o)        # #382/#383: below cost AFTER the selling fee (switch combo_sell_fee)
+            if why == "full slate":            # EVERY full-slate sale is re-decided on the real offer (never conditional on a mode flag)
+                fs_ok, fs_say, fs_f = fs_recheck(t, h, o)   # the policy decides again on the REAL net bid (stale score / one-sided book / floor all re-checked)
+                if not fs_ok or o.get("frac", 1.0) > fs_f + 1e-6:
+                    log_decision({"combo": h.get("label", t), "ticker": t, "why": why, "kind": "combo", "result": "skipped",
+                                  "note": (fs_say if not fs_ok else "the price now supports a smaller sale; asked again next round")})
+                    continue
             rec["net"] = round(net, 2)                    # log net next to gross (rec["offer"])
             if fee_note:
                 rec["fee_note"] = fee_note                # fee model off, or no contracts: judged on the gross offer
@@ -7568,7 +7590,7 @@ def auto_sell_now(plan):
                 # (#312) a below-cost sale is still never made here. But a hedge that locks in at least the combo's cost is
                 # not a loss, so it is weighed first (every hedge guard unchanged); anything else is skipped as before.
                 hg0 = hedge_for(t) if (CFG.get("hedge_before_loss_skip", True) and CFG.get("auto_hedge") and not clock
-                                       and not restriction_holding("buy")) else None
+                                       and not restriction_holding("buy") and t not in fs_ice) else None
                 if not (hg0 and hg0.get("n") and hg0["locked"] >= h["cost"] - 0.005):
                     log_decision(dict(rec, result="skipped", why="below what you paid"))
                     continue
@@ -7577,7 +7599,7 @@ def auto_sell_now(plan):
                 rec["sl_mode"] = mode
                 if not gross_below:
                     rec["fee_loss"] = True                    # review of release 507: gross at/above cost, net under it: a small loss after fees, said honestly
-            hg = hedge_for(t) if CFG.get("auto_hedge") and not clock and not restriction_holding("buy") else None   # a hedge is a buy (#134)
+            hg = hedge_for(t) if CFG.get("auto_hedge") and not clock and not restriction_holding("buy") and t not in fs_ice else None   # a hedge is a buy (#134); never on a full-slate combo (no new money beyond its stake)
             whole = o["offer"] / max(o.get("frac", 1.0), 0.01)
             tks_ = [tk for (_, tk), _ in h.get("need") or []]
             better = hedge_beats(hg, whole, tks_) if hg and hg.get("n") else False
@@ -7655,7 +7677,10 @@ def auto_sell_now(plan):
                 continue
             try:
                 _CASH_CTX.auto = True                     # up to 10 tries, short pauses, one more ask (Pete, 2026-11-23)
+                _CASH_CTX.fs = why == "full slate"        # a full-slate sale: ONE try on the offer fs_recheck just approved, no retries, no Flexible price
                 _CASH_CTX.line = thr * (1.0 if why == "plan" else slip) * o.get("frac", 1.0) or None   # retries' bar
+                if _CASH_CTX.fs:
+                    _CASH_CTX.line = fs_gross_line(thr * o.get("frac", 1.0), o.get("contracts"))   # the policy's line is NET of the fee; the offer is gross
                 _CASH_CTX.cost_floor = None if cutting else h["cost"] * o.get("frac", 1.0)
                 _CASH_CTX.cutting = cutting
                 _CASH_CTX.first_offer = first_offer if cutting else None   # #396: EVERY loss-cut round keeps 97% of the episode's FIRST offer
@@ -7663,8 +7688,11 @@ def auto_sell_now(plan):
             finally:
                 _CASH_CTX.auto, _CASH_CTX.line, _CASH_CTX.cost_floor, _CASH_CTX.cutting = False, None, None, False
                 _CASH_CTX.first_offer = None
+                _CASH_CTX.fs = False
             info = CASH_LAST.pop(t, None) or {}
             result = "sold" if msg.startswith("✅") else "check" if msg.startswith("⚠️") else "failed"
+            if why == "full slate":
+                fs_sale_note(t, result, o.get("frac", 1.0))
             stop = info.get("stop") or {"sold": "sold", "check": "unknown"}.get(result, "")
             bkey = ("combo", round(f, 3))
             prev = COMBO_WAIT.get(t) or {}
@@ -9365,6 +9393,10 @@ def live_view(mine, views, plan, chance_one, balance):
     """Everything Combo Hub's Live screen shows, as plain data."""
     import time
     acts = (plan or {}).get("acts") or {}
+    try:                                       # full-slate tickets (and, when identity is unclear, the frozen long shots): display only
+        fs_known, fs_froz = fs_frozen(MINE.get("hold"))
+    except Exception:
+        fs_known, fs_froz = set(), set()
     for v in views:
         t = v["t"]
         h = MINE["hold"].get(t)
@@ -9389,6 +9421,13 @@ def live_view(mine, views, plan, chance_one, balance):
         v["offer_age"] = round(time.time() - o.get("at", 0)) if o.get("at") else None
         f = acts.get(t) or 0
         v["verdict"] = "sell" if f == 1 else "half" if f == 0.5 else "hold"
+        if t in fs_froz:                           # full-slate policy, not Pete's profit rules: no take-profit line, nudge or hedge here
+            v["fullslate"] = t in fs_known
+            v["verdict"], v["why"] = "hold", fs_live_why(t, t in fs_known)
+            v["hold_ce"] = v["threshold"] = v["smart_at"] = v["lock_at"] = v["moment"] = v["nudge"] = v["hedge"] = None
+            v["thr_over"] = v["smart_over"] = v["hedge_dismissed"] = False
+            v["smart_txt"] = v["smart_chip"] = v["smart_state"] = v["smart_profit"] = v["loss_chip"] = ""
+            continue
         try:                                       # the reasoning, in numbers and one sentence
             W = max(CFG["bankroll"], 1) + MINE.get("locked", 0)
             v["hold_ce"] = round(single_value(h["p"], h["pays"], W), 2)
@@ -11999,7 +12038,7 @@ def autosell_pass():
 # ---- the Raspberry Pi watcher (see watcher/combo_watcher.py) ----
 NTFY = "https://ntfy.sh"
 WATCHER_SYNCED = ("bankroll", "ride", "tp_follow", "tp_auto", "tp_ladder", "refresh_secs", "auto_sell", "auto_cap",
-                  "flex_sell", "flex_learn", "flex_backstop", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "chooser_shadow", "ride_auto", "learned_guards", "mkt_hold",
+                  "flex_sell", "flex_learn", "flex_backstop", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "fullslate", "chooser_shadow", "ride_auto", "learned_guards", "mkt_hold",
                   "auto_hedge", "hedge_cap", "prefer_hedge", "notify_value", "notify_price", "notify_cash", "notify_news",
                   "killer_mode", "maker_mode", "accept_pct", "size_min", "size_max", "budget", "include_live", "live_min",
                   "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "panel_live", "line_model",
@@ -13040,7 +13079,8 @@ def _accept_with_retries(ticker, o, h, label, frac, agreed, floor=None):
     after AUTO_CASH_BUDGET seconds. An unknown outcome always stops (rule 8).
     What happened is left in CASH_LAST[ticker] for the decision log."""
     auto = bool(getattr(_CASH_CTX, "auto", False))
-    retries = AUTO_CASH_RETRIES if auto else CASH_RETRIES
+    fs = auto and bool(getattr(_CASH_CTX, "fs", False))   # a full-slate sale: the first offer only (fs_recheck approved exactly that one); a new offer is a new decision
+    retries = 0 if fs else AUTO_CASH_RETRIES if auto else CASH_RETRIES
     line = getattr(_CASH_CTX, "line", None) if auto else None   # auto: the smart-sell line that justified the sale
     cost_floor = getattr(_CASH_CTX, "cost_floor", None) if auto else None   # auto, profit-taking: never below cost
     user_floor = floor           # a floor passed on purpose (the cost line is not one under Flexible)
@@ -13091,7 +13131,7 @@ def _accept_with_retries(ticker, o, h, label, frac, agreed, floor=None):
             old_floor = None if floor is None else floor - 0.005 + (o["offer"] - net_)   # that same floor on the gross offer (net_ >= floor - 0.005)
             fx = flex_decide(ticker, h, o["offer"], o.get("frac") or frac, bar, user_floor, cutting, agreed=agreed,
                              old_floor=old_floor, cost_floor=None if cutting else cost_floor, net=net_) \
-                if flex_on() else None      # Flexible sell price: this moment, not the first offer (fails closed to `bar`)
+                if flex_on() and not fs else None   # Flexible sell price: this moment, not the first offer (fails closed to `bar`; never for a full-slate sale)
             if fx is not None:
                 info["flex"] = {k: fx[k] for k in ("mode", "why", "ok", "old", "fair", "wait", "backstop") if k in fx}
                 flex_shadow_log(ticker, fx, attempt, agreed, auto, getattr(_CASH_CTX, "cutting", False))
@@ -16415,6 +16455,7 @@ def settings_page(all_games, days, counts):
                         + ride_auto_html()
                         + switch("loss_cut_state", "Hold back a loss cut when the game model says a comeback is realistic")
                         + lcs_html()
+                        + switch("fullslate", "Full-slate NFL combo (one small long-shot bet across the week's NFL games)")
                         + switch("auto_sell", "Auto cash-out at my Let it ride level")
                         + slider("auto_cap", "Auto cash-outs a day, at most", 1, AUTO_CAP_MAX + 1, 1, "",
                                  names=[str(i) for i in range(AUTO_CAP_MAX + 1)] + ["Unlimited"])
@@ -23763,6 +23804,12 @@ def panel_collect(book_snap, code, log=print):
             for x in two:
                 x["fair"] = round(x["fair"] * k, 4)
     fun["live"] = len(live)
+    if code == FS["code"]:                             # the full-slate plan (built only; the Mac's pass decides whether to buy)
+        try:
+            FS_POOL[code] = (time.time(), fullslate_make(pre_games, code, total=len(every)) if fs_on() else None)
+        except Exception as err:
+            FS_POOL.pop(code, None)
+            log(f"full-slate plan {code}:", type(err).__name__, err)
     cands = []
     singles = single_candidates(games, live_ok=set(live))
     fun["sides"] = sum(1 for sd in games.values() for x in sd if not x.get("tie") and (x.get("src") or x.get("live")))
@@ -25245,7 +25292,7 @@ def _buy_panel_bet(c):
                 return False, (f"Kalshi offered {q['pct']:.0%} of fair, too far over to trust: the chance it was "
                                "priced on is probably wrong"), {}
             return False, f"Kalshi offered {q['pct']:.0%} of fair, under the {cut:.0%} cut-off", {}
-        why = _sb_quote_under_fair(c, q.get("pct"))      # #142 leak 1: quoted under fair needs a likely exit too
+        why = fs_quote_gate(c, q) if c.get("fullslate") else _sb_quote_under_fair(c, q.get("pct"))   # full-slate: its own EV gate on the real quote
         if why:
             o = CTX["offers"].pop(1, None)                # nothing was accepted: drop the quote request, a clean skip
             if o:
@@ -25255,6 +25302,16 @@ def _buy_panel_bet(c):
                     pass
             return False, why, {}
         market = (CTX["offers"].get(1) or {}).get("market")
+        if c.get("fullslate"):                           # right before the order: every game still ahead, and the market written down FIRST
+            why = fs_kick_why(c["legs"]) or fs_record_identity(c, market)
+            if why:
+                o = CTX["offers"].pop(1, None)
+                if o:
+                    try:
+                        kalshi_send("DELETE", f"/communications/rfqs/{o['rfq']}")
+                    except Exception:
+                        pass
+                return False, why, {}
         r = accept_offer(1, skip_cap=True)               # the panel's own budget was checked when it was built
         if r.get("check"):                               # it may have gone through: "check", never retried
             return None, r["error"], {"market": market}
@@ -26946,6 +27003,754 @@ def _full_auto_pass(paused=False, may_trade=True, now=None, log=print):
         ok, msg = panel_add(ids, "extra", stakes=own or None)
     log(f"full auto {'approved' if status == 'draft' else 'added'} {len(ids)}: {msg}")
     return {"ok": ok, "ids": ids, "msg": msg}
+
+
+# ---------------------------------------------------------------- Full-slate combo (one small bet on every game of the week)
+# Pete (2026-12): "a single bet on a full slate of the week's games on nfl ... go live immediately ... really well thought out,
+# especially when it comes to deciding to sell early to lock in profit". ONE NFL combo a week with one leg per game (the likelier
+# side of each, ranked on the calibrated chance), bought through the same claim-before-buy path and the same real Kalshi quote as
+# every panel combo, sold by its OWN exit policy (fs_exit_decision) built on the existing exit stack.
+#   Kill switch: Settings key `fullslate` (default ON). Off = nothing is built or bought for it and no held ticket is sold automatically; the held-ticket identity
+#   freeze (fs_frozen) applies whatever the switch says. The Pi never trades. Full auto must be ON (the outer limits are Pete's), and fa_check must have no blocker:
+#   Pause, the daily cap, open-bet limit, bankroll, loss limit, streak brake, and the caution cut all bind it; so do FaShareGuard
+#   and the loss room (the same _fa_sized / _fa_loss_fit clamps as every full-auto bet).
+#   Leg cap: Kalshi declares NO leg cap (size_max 0) on the NFL no-miss collections, so the cap is the engine's own ceiling
+#   FS["max_legs"]; a slate over it keeps the best-ranked games and says "covers N of M games".
+#   Never buys when the model chance times the real quote's payout is not positive: pct (share of fair) must be over 100% + the edge (1% at 6 legs, +0.25% per extra leg, at most 5%).
+#   Exit evidence: fullslate_rec (plan vs bought) and fullslate_exit (every decision + what happened after) are WRITE-ONLY here
+#   (no buy, size or sell reads them back except fs_exit_settle, which only fills the outcome column), so the existing evidence
+#   gate can tune FSX later. No dollars in any text it shows.
+FS = {"max_legs": 16, "min_legs": 6, "share": 0.35, "min_edge": 0.01, "tries": 24, "retry": 1800, "pool_age": 120,
+      "keep": 150 * 86400, "max_rows": 20000, "code": "nfl", "note_gap": 300, "kick_margin": 300, "longshot": 0.05,
+      "identity_days": 30, "refresh_gap": 120, "edge_leg": 0.0025, "edge_max": 0.05, "freeze_p": 0.15}
+FS_POOL = {}              # league code -> (when, plan) from panel_collect (the Mac's own, never the Pi's)
+# The exit policy's numbers (all bounded by fs_params; none a calendar). One rule, measured (tools/fullslate_exit_sim.py): holding is
+# worth V = (chance of winning every game still open) x (the payout). A sale is only worth it when what it NETS (after the selling fee)
+# is over V by more than the model could be wrong by: the chance of each open game may be off by err_leg, and that compounds over the
+# games left, so the margin is err_leg x games_left (more with games in play, which carry more error), never under min_margin and never
+# over max_margin. Selling cheaper than that gives up expected money (Kalshi's real bids sit well under fair value), so it is never done:
+# no "bank the stake" tranche, no risk-aversion discount and no hedge (a hedge is a new purchase), all of which the simulation showed cost
+# money against simply holding. It only ever locks a PROFIT (net bid over cost by min_gain), and only once half the games are won.
+FSX = {"err_leg": 0.01, "err_lo": 0.005, "err_hi": 0.05, "min_margin": 0.03, "max_margin": 0.15, "late_legs": 3, "early_won": 0.5,
+       "live_load": 0.25, "min_gain": 0.02, "gap": 300, "ask_gap": 600}
+
+
+def fs_on():
+    """The kill switch, read from the shared settings file too. Anything unreadable: OFF (fail closed)."""
+    try:
+        return bool(shared_flag("fullslate"))
+    except Exception:
+        return False
+
+
+def _fs_key_for(week_end):
+    return (dt.datetime.fromtimestamp(week_end, PACIFIC) - dt.timedelta(days=1)).date().isoformat()
+
+
+def fs_week_key(now=None):
+    """The NFL week a moment falls in: the Monday date that ends it ('2026-12-14'). Display and logs only: the plan's own claim key comes
+    from its games' kickoffs (fullslate_make), so a Monday's slate can never be keyed to the wrong week."""
+    return _fs_key_for(_nfl_week_end(now))
+
+
+def fs_params(prm=None):
+    p = dict(FSX)
+    p.update({k: v for k, v in (prm or {}).items() if k in FSX})
+    p["err_leg"] = min(max(float(p["err_leg"]), p["err_lo"]), p["err_hi"])      # the one model-error number: bounded
+    p["min_margin"] = max(float(p["min_margin"]), FS["min_edge"])               # never a sale margin under the buy gate's own edge
+    p["max_margin"] = max(float(p["max_margin"]), p["min_margin"])
+    return p
+
+
+def fullslate_make(games, code="nfl", now=None, total=None, cap=None):
+    """The full-slate plan from the week's games (each game's two sides carry fair = the CALIBRATED chance, p = the ask, bid, src).
+    One leg per game: the likelier side. A game is skipped (and why is kept) when it has started, a side has no price or sportsbook
+    line (stale lines arrive with src None), or the book is one-sided (no bid on a side). The rest are ranked on the calibrated
+    chance, best first, and kept up to the leg cap. Returns None when fewer than FS["min_legs"] games qualify, else
+    {"code","week","legs","covers","total","capped","cap","skipped","chance","fair_mult","label"}. `total` = every game of the week (started
+    ones too) for the honest "covers N of M"."""
+    now = now or time.time()
+    cap = int(cap or FS["max_legs"])
+    rows, skipped = [], []
+    for e, sd in (games or {}).items():
+        two = [s for s in sd if not s.get("tie")]
+        name = (two[0].get("game") if two else None) or e
+        if len(two) != 2:
+            skipped.append((name, "not a two-sided game"))
+        elif any(started(s) for s in two):
+            skipped.append((name, "already started"))
+        elif not all(s.get("fair") and s.get("p") and s.get("src") for s in two):
+            skipped.append((name, "no fresh price or sportsbook line"))
+        elif any(not ((s.get("bid") or 0) > 0 and float(s["p"]) < 1) for s in two):
+            skipped.append((name, "one-sided book"))          # a real bid AND a real ask (under 100c) on both sides, or it is not priced
+        elif any(not _kick_ts(s) for s in two):
+            skipped.append((name, "no known kickoff time"))
+        else:
+            best = max(two, key=lambda s: s["fair"])
+            rows.append(best)
+    wk_end = None
+    if rows:                                              # the week is the one the EARLIEST open game kicks off in, never the clock's
+        wk_end = _nfl_week_end(min(_kick_ts(s) for s in rows))
+        for s in [s for s in rows if _kick_ts(s) >= wk_end]:
+            skipped.append((s.get("game") or s.get("event"), "kicks off in another week"))
+        rows = [s for s in rows if _kick_ts(s) < wk_end]
+    rows.sort(key=lambda s: -s["fair"])
+    kept = rows[:cap]
+    for s in rows[cap:]:
+        skipped.append((s.get("game") or s.get("event"), "over the leg cap"))
+    m = max(int(total or 0), len(games or {}))
+    if len(kept) < FS["min_legs"]:
+        return None
+    kept.sort(key=lambda s: _kick_ts(s) or 0)
+    chance = math.prod(s["fair"] for s in kept)
+    ks = [k for k in (_kick_ts(s) for s in kept) if k]
+    return {"code": code, "week": _fs_key_for(wk_end), "week_end": wk_end, "legs": kept, "covers": len(kept), "total": m, "capped": len(rows) > cap, "cap": cap,
+            "skipped": skipped, "chance": chance, "fair_mult": 1 / chance, "first_kick": min(ks) if ks else None,
+            "label": f"covers {len(kept)} of {m} games"}
+
+
+def fs_fit(plan, rules):
+    """The plan inside what Kalshi accepts in one combo (combo_rules: games allowed, most picks, fewest picks): games Kalshi doesn't list
+    together are dropped, then the best-ranked games up to the declared cap (none declared = the engine's own ceiling). None when
+    too few are left or the rules can't be read (fail closed)."""
+    try:
+        allowed, most, least = rules
+        cap = min(int(most or 99), FS["max_legs"])
+        legs = sorted((l for l in plan["legs"] if l["event"] in allowed), key=lambda l: -l["fair"])[:cap]
+        if len(legs) < max(int(least or 2), FS["min_legs"]):
+            return None
+        if len(legs) == len(plan["legs"]):
+            return dict(plan, cap=cap)
+        legs.sort(key=lambda s: _kick_ts(s) or 0)
+        chance = math.prod(s["fair"] for s in legs)
+        return dict(plan, legs=legs, covers=len(legs), capped=True, cap=cap, chance=chance, fair_mult=1 / chance,
+                    label=f"covers {len(legs)} of {plan['total']} games")
+    except Exception:
+        return None
+
+
+def _fs_tables():
+    if STORE.get("fs_ok"):
+        return True
+    ok = store_x("create table if not exists fullslate_claim(week text, league text, state text, id text, tries integer, next_at real, "
+                 "ts real, market text, n_games integer, total integer, primary key(week, league))") is not None
+    ok = store_x("create table if not exists fullslate_rec(ts real, week text, league text, kind text, n_games integer, total integer, "
+                 "capped integer, chance real, pct real, edge real, why text)") is not None and ok
+    ok = store_x("create table if not exists fullslate_exit(ts real, week text, ticker text, state text, action text, frac real, "
+                 "n_won integer, n_total integer, q_left real, bid_vs_cost real, bid_vs_value real, reason text, out text)") is not None and ok
+    ok = store_x("create index if not exists fullslate_exit_t on fullslate_exit(ticker)") is not None and ok
+    STORE["fs_ok"] = bool(ok)
+    return bool(ok)
+
+
+def fs_shadow(kind, plan, now, pct=None, why=""):
+    """Plan vs bought, one row each (write-only; never raises). kind: 'plan', 'bought' or 'skipped'."""
+    try:
+        if not (STORE.get("db") and _fs_tables()):
+            return
+        edge = None if pct is None else round(pct - 1.0, 4)
+        _shadow_insert("fullslate_rec", [(now, plan["week"], plan["code"], kind, plan["covers"], plan["total"], int(plan["capped"]),
+                                             round(plan["chance"], 6), pct, edge, (why or "")[:200])], "full-slate shadow")
+        _shadow_prune("fullslate_rec", 150, FS["max_rows"], now)
+    except Exception as err:
+        console_note(f"full-slate shadow: {type(err).__name__}: {err}")
+
+
+def fs_item(plan, stake, now):
+    """The plan as a panel combo item (so the cap, open-bet count, bankroll, streak and the scoreboard all see it like any combo)."""
+    legs = plan["legs"]
+    it = _cand("combo", plan["code"], legs, plan["chance"], 0.0, f"Full-slate combo: {plan['label']}.",
+               pct=None, fair_mult=round(plan["fair_mult"], 3), fullslate=True, fs_covers=plan["covers"], fs_total=plan["total"],
+               origin="fullslate")
+    it.update(id=f"fullslate:{plan['code']}:{plan['week']}", stake=round(float(stake), 2), at=int(now), chance=round(plan["chance"], 8))
+    return it
+
+
+def fs_edge_needed(n_legs):
+    """The edge the real quote must show: the base edge plus a little per leg beyond the fewest (model error is about 1% a leg), capped."""
+    try:
+        extra = max(0, int(n_legs) - FS["min_legs"]) * FS["edge_leg"]
+    except (TypeError, ValueError):
+        extra = FS["edge_max"]
+    return min(FS["edge_max"], FS["min_edge"] + extra)
+
+
+def fs_quote_gate(c, q):
+    """The EV gate on Kalshi's REAL quote: None when model chance x payout (all-in; the quote's price already includes the fee) beats the
+    stake by at least FS["min_edge"], else the reason it is skipped. Anything unreadable is a skip (fail closed)."""
+    try:
+        chance = math.prod(float(l["fair"]) for l in c["legs"])
+        pays, stake = float(q["pays"]), float(c["stake"])
+        if not (math.isfinite(chance) and math.isfinite(pays) and stake > 0 and 0 < chance < 1):
+            return "the quote couldn't be read, so nothing was bought"
+        edge = chance * pays / stake - 1
+        need = fs_edge_needed(len(c["legs"]))
+        if edge < need - 1e-12:
+            return (f"Kalshi offered {edge * 100 + 100:.0f}% of fair for all {len(c['legs'])} games, "
+                    "so the full-slate combo isn't worth buying at this price")
+        return None
+    except Exception:
+        return "the quote couldn't be read, so nothing was bought"
+
+
+def fs_kick_why(legs, now=None):
+    """None when every game is still ahead by FS["kick_margin"] seconds AND its kickoff time is known, else the reason nothing is bought.
+    An unknown kickoff is a refusal (fail closed): this runs right before the claim and again right before the order is accepted."""
+    now = now or time.time()
+    try:
+        if not legs:
+            return "no games to cover, so nothing was bought"
+        for l in legs:
+            k = _kick_ts(l)
+            if not k:
+                return "a game's kickoff time isn't known, so nothing was bought"
+            if k < now + FS["kick_margin"] or started(l):
+                return "a game is about to start or has started, so nothing was bought"
+        return None
+    except Exception:
+        return "the kickoff times couldn't be read, so nothing was bought"
+
+
+def fs_record_identity(c, market):
+    """Before the order is accepted: which Kalshi market this full-slate combo will be, written to its claim row (and the panel item) so a
+    crash after the order can never leave a held ticket nobody recognises. None when written, else the reason nothing is bought."""
+    try:
+        _, code, wk = str(c["id"]).split(":", 2)
+        if not market:
+            return "Kalshi's market for the combo couldn't be read, so nothing was bought"
+        store_x_strict("update fullslate_claim set market=? where week=? and league=?", (market, wk, code))
+        r = store_rows_strict("select market from fullslate_claim where week=? and league=?", (wk, code))
+        if not r or r[0]["market"] != market:
+            return "the combo's market couldn't be saved first, so nothing was bought"
+        try:
+            _set_items(_panel_day(), "real#fs", {c["id"]: {"market": market}})
+        except Exception:
+            pass                                          # the claim row is the record; the panel item is a second copy
+        return None
+    except Exception:
+        return "the combo's market couldn't be saved first, so nothing was bought"
+
+
+def fs_refresh_due(now=None):
+    """True when the watcher should rebuild the plan from fresh prices (the plan is older than half its life, there is something to buy and
+    the retry gap is over); at most once per FS['refresh_gap']. Never raises."""
+    try:
+        now = now or time.time()
+        if not fs_on() or now - MINE.get("fs_refresh_at", 0) < FS["refresh_gap"]:
+            return False
+        got = FS_POOL.get(FS["code"])
+        if got and got[1] and now - got[0] < FS["pool_age"] / 2:
+            return False
+        if not (STORE.get("db") and _fs_tables()) or not fa_state()["on"]:
+            return False
+        wk = got[1]["week"] if got and got[1] else None
+        if wk:
+            r = store_rows_strict("select state, tries, next_at from fullslate_claim where week=? and league=?", (wk, FS["code"]))
+            if r and (r[0]["state"] in ("buying", "bought", "check") or r[0]["tries"] >= FS["tries"] or r[0]["next_at"] > now):
+                return False
+        MINE["fs_refresh_at"] = now
+        return True
+    except Exception:
+        return False
+
+
+def fullslate_pass(paused=False, may_trade=True, now=None, log=print):
+    """Once a minute from the watcher, just before the panel buys. Serialised with full auto (same lock, so two passes can't both read the
+    same room). Returns a message when it bought, else None. Fail closed: any doubt buys nothing."""
+    if not fs_on() or not may_trade or not can_trade():
+        return None
+    if time.time() - MINE.get("fs_settle_at", 0) > 600:
+        MINE["fs_settle_at"] = time.time()
+        fs_exit_settle()
+    with _FA_LOCK:
+        try:
+            return _fullslate_pass(paused, may_trade, now, log)
+        except Exception as err:
+            log("full-slate combo:", type(err).__name__, err)
+            return None
+
+
+def _fullslate_pass(paused, may_trade, now, log):
+    now = now or time.time()
+    code = FS["code"]
+    got = FS_POOL.get(code)
+    if not got or now - got[0] > FS["pool_age"] or not got[1]:
+        return None
+    plan = got[1]
+    st = fa_state()
+    if not st["on"] or not STORE.get("db") or not _fs_tables():
+        return None
+    wk = plan["week"]                                     # from the games' own kickoffs (fullslate_make), never the clock's week
+    r0 = store_rows_strict("select state, tries, next_at, ts from fullslate_claim where week=? and league=?", (wk, code))
+    if r0 and r0[0]["state"] == "buying" and now - (r0[0]["ts"] or now) > 300:      # the Mac stopped mid-purchase: unknown, told, never retried
+        _set_items(_panel_day(r0[0]["ts"]), "real#fs", {f"fullslate:{code}:{wk}": {"state": "check", "note": "the Mac stopped mid-purchase; check Kalshi"}})
+        store_x("update fullslate_claim set state='check' where week=? and league=?", (wk, code))
+        return "Full-slate combo: not sure it was bought (the Mac restarted mid-purchase). Check Kalshi; it won't be bought again."
+    if r0 and (r0[0]["state"] in ("buying", "bought", "check") or r0[0]["tries"] >= FS["tries"] or r0[0]["next_at"] > now):
+        return None                                       # one per week per league; an unknown outcome is never retried
+    v = fa_check(st, paused=paused, may_trade=may_trade, now=now, read_positions=True)
+    if v["blockers"]:
+        return None
+    held, words = hold_refusal("buy", strict=True)
+    if held:
+        return None
+    plan = fs_fit(plan, combo_rules(sorted({l["event"] for l in plan["legs"]})))      # what Kalshi really accepts in one combo
+    if not plan:
+        return None
+    base = sizing_base()[0]
+    if base is None:
+        return None
+    caut = v["caution"]
+    loss_room = _fa_loss_room(v)
+    day = _panel_day(now)
+    riding = sum(float(c.get("stake") or 0) for c in day_items(day) if c.get("state") in PANEL_LIVE)
+    budget = float(CFG.get("panel_budget", PANEL["budget"])) - riding
+    try:                                                  # the smallest share of all: never above the panel's own smallest bet
+        normal = min(PANEL_OWN_MIN, _size(dict(fs_item(plan, PANEL_OWN_MIN, now), pct=1.0), base))
+    except Exception:
+        normal = PANEL_OWN_MIN
+    s = _fa_sized(normal, _fa_knob(caut["level"], "size"), ap_stake_mult(st, caut["level"]), v["room"], v["free"], loss_room, budget)
+    s = _fa_loss_fit(s, loss_room)
+    s = min(s, normal)                                    # the smallest share: never grown past its own small size
+    if s < PANEL_OWN_MIN or s > v["room"] + 0.01 or s > v["free"] + 0.01 or s > budget + 0.01:
+        fs_shadow("skipped", plan, now, why="no room under today's limits")
+        return None
+    item = fs_item(plan, s, now)
+    if fal_on(st):
+        try:
+            g = FaShareGuard(st, cap=v["cap"], day=day, now=now, budget=float(CFG.get("panel_budget", PANEL["budget"])))
+        except Exception as err:
+            log("full-slate combo: shares unreadable, nothing bought:", type(err).__name__, err)
+            return None
+        why_g = g.why(item, s)
+        if why_g:
+            fs_shadow("skipped", plan, now, why=f"autopilot's {why_g} limit")
+            return None
+    kick_why = fs_kick_why(plan["legs"], now)             # every game still ahead by a margin, and its kickoff KNOWN, right before the claim
+    if kick_why:
+        fs_shadow("skipped", plan, now, why=kick_why)
+        return None
+    fs_shadow("plan", plan, now)
+    claimed = {}
+
+    def claim(cur, status):
+        db = STORE["db"]
+        r = db.execute("select state, tries, next_at from fullslate_claim where week=? and league=?", (wk, code)).fetchone()
+        if r and (r["state"] in ("buying", "bought", "check") or r["tries"] >= FS["tries"] or r["next_at"] > now):
+            return None
+        if r:
+            db.execute("update fullslate_claim set state='buying', tries=tries+1, ts=?, id=?, n_games=?, total=? where week=? and league=?",
+                       (now, item["id"], plan["covers"], plan["total"], wk, code))
+        else:
+            db.execute("insert into fullslate_claim values(?,?,?,?,?,?,?,?,?,?)", (wk, code, "buying", item["id"], 1, 0, now, None, plan["covers"], plan["total"]))
+        cur = cur or {"at": now, "items": [], "budget": float(CFG.get("panel_budget", PANEL["budget"]))}
+        cur["items"] = [i for i in cur["items"] if i.get("id") != item["id"]] + [dict(item, state="buying", buy_started=now)]
+        claimed["ok"] = True
+        return cur, "approved"
+    panel_tx(day, "real#fs", claim)
+    if not claimed:
+        return None
+    _fa_update(lambda x: x["bets"].update({f"{day}|{item['id']}": s}))   # only after the claim held (a lost claim leaves no trace in the shares)
+    refusal_take()
+    unread_take()
+    try:
+        ok, note, d = _buy_panel_bet(dict(item, state="buying"))
+    except Exception as err:
+        ok, note, d = None, f"{type(err).__name__}: {err}", {}
+        try:                                              # no market saved yet means no order can have been sent: back to idle, not "check"
+            m = store_rows_strict("select market from fullslate_claim where week=? and league=?", (wk, code))
+            if m is not None and len(m) == 1 and not m[0]["market"]:
+                ok, note = False, f"failed before any order ({type(err).__name__}: {err})"
+                log("full-slate combo: failed before the order was placed, nothing bought:", type(err).__name__)
+        except Exception:
+            pass                                          # unreadable: stay "check" (fail closed)
+    refusal_take()
+    d = d or {}
+    unread_take()
+    if ok is False:                                       # nothing was bought: back to waiting (a bounded number of tries), never "check"
+        state, cl = "skipped", "idle"
+    elif ok:
+        state, cl = "bought", "bought"
+    else:
+        state, cl = "check", "check"                      # unknown outcome: marked, told, never retried (rule 8)
+    try:
+        _set_items(day, "real#fs", {item["id"]: dict(d, state=state, note=note, at=int(time.time()))})
+    finally:
+        store_x("update fullslate_claim set state=?, next_at=?, market=coalesce(?, market) where week=? and league=?",
+                (cl, now + (FS["retry"] if cl == "idle" else 0), d.get("market"), wk, code))
+    fs_shadow("bought" if ok else "skipped", plan, now, pct=d.get("pct"), why="" if ok else str(note)[:200])
+    if ok:
+        return (f"Full-slate combo bought: {plan['label']}" + (f" (the best {plan['covers']} of {plan['total']} games)" if plan["capped"] else "") + ".")
+    if ok is None:
+        return f"Full-slate combo: not sure it was bought, check Kalshi. It won't be bought again. ({note})"
+    return None
+
+
+# ---- the exit policy
+def fs_exit_decision(s, prm=None):
+    """Pure. One evaluation of a held full-slate combo. s: n_total, q (win chance of every leg still open), live_n (how many of those games are
+    in play), cost, pays (the whole payout), bid_net (what the whole position would net now, after the selling fee), fresh (every in-play
+    game on a fresh score), two_sided (every open leg's book has a real bid and an ask under 100c).
+    Returns {"action": hold|sell, "frac": share to sell (0..1; always the whole position), "state", "reason" (plain English, no dollars),
+    "min_bid": the net bid it would sell at (whole position; set whenever the guards pass), "v": the fair value of what is left, "margin": the
+    model-error margin asked over it}.
+    Sell only when the net bid is at least v x (1 + margin) (see FSX), the net bid is over cost, under half the games being won is "far too
+    early", and every guard holds. States are for the words and the log: ALIVE_EARLY (under half won, more than late_legs left) | MIDWAY |
+    LATE (late_legs or fewer left) | FINAL (one game left and it is live)."""
+    p = fs_params(prm)
+    try:
+        q = [float(x) for x in s["q"]]
+        n_total, cost, pays, bid = int(s["n_total"]), float(s["cost"]), float(s["pays"]), float(s["bid_net"])
+        live_n = int(s.get("live_n") or 0)
+        if not q or not all(0 < x <= 1 for x in q) or not all(math.isfinite(x) for x in (cost, pays, bid)) or cost <= 0 or pays <= 0:
+            raise ValueError
+    except (KeyError, TypeError, ValueError):
+        return {"action": "hold", "frac": 0.0, "state": "UNKNOWN", "reason": "Holding: the numbers needed to price it can't be read right now.", "min_bid": None, "v": None, "margin": None}
+    r = len(q)
+    won = max(0, n_total - r)
+    v = math.prod(q) * pays
+    margin = min(p["max_margin"], max(p["min_margin"], p["err_leg"] * r * (1 + p["live_load"] * live_n)))
+    need = v * (1 + margin)
+    final = r == 1 and live_n == 1
+    state = "FINAL" if final else "LATE" if r <= p["late_legs"] else "ALIVE_EARLY" if won < p["early_won"] * n_total else "MIDWAY"
+
+    def out(action, frac, reason, min_bid=None):
+        return {"action": action, "frac": round(frac, 3), "state": state, "reason": reason, "min_bid": min_bid, "v": v, "margin": margin}
+    hold = lambda why, mb=None: out("hold", 0.0, why, mb)
+    if not s.get("fresh"):
+        return hold("Holding: a game in play has no fresh score, so it won't sell on a stale picture.")
+    if not s.get("two_sided"):
+        return hold("Holding: the market for a game still to play is one-sided, so a price isn't trustworthy.")
+    if not bid > 0:
+        return hold("Holding: nobody is bidding for it right now.")
+    done = f"{won} of {n_total} games won"
+    if state == "ALIVE_EARLY":
+        return hold(f"Holding: only {done}, far too early to sell.")
+    floor = cost * (1 + p["min_gain"])
+    line = max(need, floor)                               # the net bid it would sell at: over what holding is worth, and over what it cost
+    if bid < line:
+        if bid < floor:                                   # this policy locks PROFIT: it never sells for a loss (the loss-cut stack is not used)
+            return hold(f"Holding: {done}, but the bid isn't above what it cost, and this combo is only sold to lock in a gain.", line)
+        return hold(f"Holding: {done}, and the bid is under what holding is worth plus a {margin * 100:.0f}% safety margin.", line)
+    return out("sell", 1.0, f"Selling all: {done}, and the bid is {(bid / v - 1) * 100:.0f}% over what holding is worth, more than the "
+                            f"{margin * 100:.0f}% margin for the model being wrong; lock in the profit.", line)
+
+
+def fs_claim_week_over(week, now=None):
+    """True once a claim's week is over (the Tuesday after its Monday week key, Pacific). A claim with no market saved can only have been
+    an order that never reached Kalshi or one that did before its week ended; after that it no longer puts held combos in doubt. Never raises
+    (an unreadable week key is NOT over: fail closed)."""
+    try:
+        end = dt.datetime.combine(dt.date.fromisoformat(str(week)) + dt.timedelta(days=2), dt.time(0, 0), tzinfo=PACIFIC)
+        return (now or time.time()) > end.timestamp()
+    except Exception:
+        return False
+
+
+def fs_identity(hold=None):
+    """(known, unknown): which held combo tickets are full-slate combos, whatever the kill switch says (switching it off must never turn a
+    full-slate ticket into an ordinary long-shot the loss cut can dump). Read from the claim row's market, else the panel item's market, else
+    the item's own leg set matched against what is held. `unknown` is True when that could not be settled (a database error, or a claim
+    that is bought or unclear and matches nothing held): then long-shot tickets are not sold automatically at all (fs_frozen). Never raises."""
+    known, unknown = set(), False
+    try:
+        if not STORE.get("db"):
+            return known, True                            # no history file (phone fallback, failed open): can't tell, so fail closed
+        if not _fs_tables():
+            return known, True
+        hold = MINE.get("hold") if hold is None else hold
+        sets = {t: frozenset(tk for (_, tk), _ in (h.get("need") or [])) for t, h in (hold or {}).items()}
+        since = time.time() - FS["identity_days"] * 86400
+        claims = store_rows_strict("select id, market, state, week from fullslate_claim where state in ('buying','bought','check') and ts > ?", (since,))
+        claims = [r for r in claims if r["market"] or not fs_claim_week_over(r["week"])]    # no market saved: in doubt only until its own week ends
+        items = {}
+        try:                                              # the panel's copy: a second witness, and the leg sets for a claim that lost its market
+            for r in store_rows_strict("select body from panel where mode='real#fs'"):
+                for c in json.loads(r["body"]).get("items", []):
+                    if c.get("id"):
+                        items[c["id"]] = c
+        except Exception:
+            unknown = unknown or any(not r["market"] for r in claims)    # unreadable: only a claim that needs it is in doubt
+        for c in items.values():
+            if c.get("market") and c.get("state") in ("buying", "bought", "check"):
+                known.add(c["market"])
+        for r in claims:
+            if r["market"]:
+                known.add(r["market"])
+                continue
+            legs = frozenset(l.get("ticker") for l in (items.get(r["id"]) or {}).get("legs", []) if l.get("ticker"))
+            hit = [t for t, ss in sets.items() if legs and ss == legs]
+            if hit:
+                known.update(hit)
+            else:
+                unknown = True
+                if MINE.get("fs_unk_told", 0) < time.time() - 3600:
+                    MINE["fs_unk_told"] = time.time()
+                    print("full-slate combo: a held ticket's market is unknown; automatic sales of long-shot and many-leg combos are paused")
+        return known, unknown
+    except Exception:
+        return known, True
+
+
+def fs_frozen(hold=None):
+    """(full-slate tickets, tickets automation must not sell): the second adds every long-shot held combo when identity is unknown
+    (fail closed: a 1%-ish ticket we cannot place is more likely a full-slate combo than a loss worth cutting)."""
+    known, unknown = fs_identity(hold)
+    frozen = set(known)
+    if unknown:
+        for t, h in ((MINE.get("hold") if hold is None else hold) or {}).items():
+            try:
+                if t in known:
+                    continue
+                legs = len(h.get("need") or [])
+                if legs >= FS["min_legs"] or float(h.get("p")) <= max(FS["longshot"], FS["freeze_p"]):
+                    frozen.add(t)
+            except (TypeError, ValueError):
+                frozen.add(t)
+    return known, frozen
+
+
+def fs_tickers():
+    """Combo tickers bought as full-slate combos, whatever the kill switch says. Never raises."""
+    return fs_identity()[0]
+
+
+def _fs_inputs(t, h, o=None):
+    """The decision's inputs read from the live hold `h` (and a real offer `o` when one is in hand), or None when the position can't be
+    read. The bid is the REAL offer net of the selling fee when `o` is given, else the estimate (never sells on it)."""
+    left = h.get("legs_left") or []
+    need = h.get("need") or []
+    if not left or not h.get("pays") or not h.get("cost"):
+        return None
+    row = (store_rows("select n_games from fullslate_claim where market=?", (t,)) or [None])[0]
+    n_total = int(row["n_games"]) if row else 0
+    if n_total < len(left):
+        return None
+    fresh, two, live_n = True, True, 0
+    for (side, tk), _ in need:
+        sc = leg_score({"ticker": tk, "side": side})
+        if sc and sc.get("state") == "in":
+            live_n += 1
+            if not fresh_live_score(tk, side, None)[0]:
+                fresh = False
+        elif sc and sc.get("state") == "post":
+            fresh = False                                 # decided, not settled yet: wait for the result
+        b = book_depth(tk, max_age=60)
+        if (not b or not (b.get("bid") or 0) > 0 or (b.get("ask") is not None and b["ask"] >= 1)
+                or (not b.get("ask") and b["bid"] < 0.95)):   # a real bid, and an ask under 100c (a near-certain leg may have none)
+            two = False
+    if o is not None:
+        net = combo_sale_net_info(o)[0] / max(o.get("frac", 1.0), 0.01)
+    else:
+        net = kalshi_discount(live_n > 0) * h["p"] * h["pays"]
+    return {"n_total": n_total, "q": [c for c, _, _ in left], "live_n": live_n, "cost": h["cost"], "pays": h["pays"],
+            "bid_net": net, "fresh": fresh, "two_sided": two}
+
+
+def fs_log_exit(t, h, s, d, now):
+    """Every decision and (later) what happened (write-only; never raises). One row per combo per FS['note_gap'] seconds unless the action
+    changes. Ratios only: no dollars."""
+    try:
+        if not (STORE.get("db") and _fs_tables()):
+            return
+        r = store_rows_strict("select ts, state, action from fullslate_exit where ticker=? and state!='SALE' order by ts desc limit 1", (t,))
+        if r and (r[0]["state"], r[0]["action"]) == (d["state"], d["action"]) and now - r[0]["ts"] < FS["note_gap"]:
+            return                                        # the same thing was noted a moment ago (kept in the database: a restart repeats nothing)
+        n_total = s["n_total"]
+        _shadow_insert("fullslate_exit", [(now, fs_week_key(now), t, d["state"], d["action"], d["frac"], max(0, n_total - len(s["q"])), n_total,
+                                           round(math.prod(s["q"]), 5), round(s["bid_net"] / s["cost"], 4),
+                                           round(s["bid_net"] / d["v"], 4) if d.get("v") else None, d["reason"][:200], None)], "full-slate exit")
+        _shadow_prune("fullslate_exit", 150, FS["max_rows"], now)
+    except Exception as err:
+        console_note(f"full-slate exit log: {type(err).__name__}: {err}")
+
+
+def fs_exit_settle(now=None):
+    """Fill the outcome of logged exit decisions once the combo's legs are all decided: 'won', 'lost' (what holding to the end would have
+    done, the counterfactual of every sale). Touches only the `out` column. Never raises."""
+    try:
+        if not (STORE.get("db") and _fs_tables()):
+            return
+        rows = store_rows("select distinct ticker from fullslate_exit where out is null limit 20")
+        for r in rows:
+            c = store_rows("select id from fullslate_claim where market=?", (r["ticker"],))
+            tks = _fs_leg_tickers(c[0]["id"]) if c else []
+            res = fetch_results(tks) if tks else {}
+            if "no" in res.values() or (tks and len(res) == len(tks)):
+                store_x("update fullslate_exit set out=? where ticker=?", ("lost" if "no" in res.values() else "won", r["ticker"]))
+    except Exception as err:
+        console_note(f"full-slate exit settle: {type(err).__name__}: {err}")
+
+
+def _fs_leg_tickers(item_id):
+    for r in store_rows("select body from panel where mode='real#fs'") or []:
+        for c in json.loads(r["body"]).get("items", []):
+            if c.get("id") == item_id:
+                return [l["ticker"] for l in c.get("legs", [])]
+    return []
+
+
+def fs_probe(s, d0):
+    """When the estimate says hold, the net bid at which the policy WOULD sell (d0's min_bid), decided again at that bid: so a REAL offer can be
+    asked for (Kalshi's estimate is its cautious usual discount; a real bid can be better). Only a real offer ever sells (fs_recheck decides
+    again on it). Judged on the policy's own numbers, never loosened here. Never raises."""
+    try:
+        mb = d0.get("min_bid")
+        if not mb:
+            return d0
+        d = fs_exit_decision(dict(s, bid_net=mb))
+        return dict(d, min_bid=mb) if d["action"] == "sell" and d["frac"] > 0 else d0
+    except Exception:
+        return d0
+
+
+def fs_gross_line(net_whole, contracts):
+    """The least GROSS offer that still nets `net_whole` after the selling fee (the policy's line is net; offers are gross). None when it
+    can't be worked out (no line is then used: the sale already passed fs_recheck on the real net)."""
+    try:
+        n, net = float(contracts), float(net_whole)
+        if not (n > 0 and net > 0 and math.isfinite(n) and math.isfinite(net)):
+            return None
+        g = net
+        for _ in range(4):
+            g = net + n * single_fee(min(max(g / n, 0.0), 1.0), n)
+        return g
+    except Exception:
+        return None
+
+
+def fs_last_sale(t):
+    """When the last sale (or unclear one) of this combo was tried, from the database so a restart doesn't reset the gap; 0 when none.
+    Unreadable = now (fail closed: no new sale try while the history can't be read)."""
+    try:
+        r = store_rows_strict("select max(ts) as ts from fullslate_exit where ticker=? and state='SALE' and action in ('sold','check')", (t,))
+        return float(r[0]["ts"] or 0) if r else 0.0
+    except Exception:
+        return time.time()
+
+
+def fs_cand(t, h, cut_ok=False):
+    """Called in place of Pete's profit rules for a full-slate combo: (reason tag, fraction to sell, least whole-combo offer) or None.
+    The estimate may START a try; only a real offer sells (fs_recheck decides again on it)."""
+    now = time.time()
+    if not fs_on():
+        return None                                       # switch off: held tickets are only held, never sold by automation
+    s = _fs_inputs(t, h)
+    if not s:
+        return None
+    d = fs_exit_decision(s)
+    fs_log_exit(t, h, s, d, now)
+    probed = False
+    if d["action"] == "hold":
+        d = fs_probe(s, d)                                # the estimate is Kalshi's cautious usual discount; a real bid can be better: ask for one
+        probed = d["action"] == "sell"
+    MINE.setdefault("fs_why", {})[t] = d["reason"]
+    MINE.setdefault("fs_mode", {})[t] = d["action"]
+    if d["action"] != "sell" or d["frac"] <= 0:
+        return None
+    if now - fs_last_sale(t) < FSX["gap"]:
+        return None                                       # after a sale (or an unclear one) the next try waits for the market to settle
+    if probed:                                            # a real offer is asked for on a hope, not on the estimate: at most once per ask_gap
+        ask = MINE.setdefault("fs_ask", {})
+        if now - ask.get(t, 0) < FSX["ask_gap"]:
+            return None
+        ask[t] = now
+    return ("full slate", 1.0, max(d["min_bid"] or 0.0, 0.01))
+
+
+def fs_recheck(t, h, o):
+    """The money-path guard on the REAL offer (after the fee): decide again with the real net bid; returns (ok, reason, frac)."""
+    s = _fs_inputs(t, h, o)
+    if not s:
+        return False, "the position couldn't be read", 0.0
+    d = fs_exit_decision(s)
+    fs_log_exit(t, h, s, d, time.time())
+    if d["action"] != "sell" or d["frac"] <= 0:
+        return False, d["reason"], 0.0
+    MINE.setdefault("fs_why", {})[t] = d["reason"]
+    return True, d["reason"], d["frac"]
+
+
+def fs_sale_note(t, result, frac, now=None):
+    """What happened to a sale this policy asked for (write-only evidence; never raises). A sale spaces the next ask out."""
+    try:
+        now = now or time.time()
+        if STORE.get("db") and _fs_tables():
+            _shadow_insert("fullslate_exit", [(now, fs_week_key(now), t, "SALE", result, round(float(frac), 3), None, None, None, None, None,
+                                               (MINE.get("fs_why") or {}).get(t, "")[:200], None)], "full-slate exit")
+    except Exception as err:
+        console_note(f"full-slate sale note: {type(err).__name__}: {err}")
+
+
+def fs_live_why(t, known=True):
+    """The one plain sentence the Live card shows for a full-slate ticket (display only; the policy's own reason when it has one). No dollars."""
+    r = (MINE.get("fs_why") or {}).get(t)
+    if r:
+        return str(r)[:200]
+    if not known:
+        return "Held: this looks like a long-shot combo and its identity isn't certain, so it is not sold automatically."
+    return ("Holding to the end unless a real offer beats what holding is worth by a safety margin; "
+            "it is only sold whole, and only for a profit once at least half the games are won.")
+
+
+def fullslate_view():
+    """The read-only Settings line: {"on", "text"}. Says why there is no full slate when there is none. No dollars. Never raises."""
+    off = {"on": False, "text": ""}
+    try:
+        froze = ""
+        try:                                              # an active freeze is told once here, in plain words, whatever the switch says
+            if fs_identity()[1]:
+                froze = (" Automatic selling of long shots is paused because a full-slate purchase could not be confirmed"
+                         " (it ends when that week is over, or when the combo is found).")
+        except Exception:
+            pass
+        if not fs_on():
+            return {"on": False, "text": froze.strip()}
+        text = "Full-slate combo: waiting for this week's games to price."
+        if not fa_state()["on"]:
+            text = "Full-slate combo: Full auto is off, so it won't buy this week."
+        wk = fs_week_key()
+        if STORE.get("db") and _fs_tables():
+            rows = store_rows("select * from fullslate_claim where league=? order by ts desc limit 1", (FS["code"],))
+            r = rows[0] if rows else None
+            last = store_rows("select kind, why from fullslate_rec where league=? and week=? and kind='skipped' order by ts desc limit 1",
+                              (FS["code"], wk))
+            why = (last[0]["why"] or "").strip() if last else ""
+            held0 = MINE.get("hold") or {}
+            if r and (r["week"] == wk or (r["state"] == "bought" and r["market"] in held0)):   # a held ticket stays shown past the Tuesday roll
+                n, m = r["n_games"], r["total"]
+                if r["state"] == "check" or (r["state"] == "buying" and time.time() - (r["ts"] or 0) > 300):
+                    text = "Full-slate combo: not sure it was bought, check Kalshi."
+                elif r["state"] == "bought":
+                    held = MINE.get("hold") or {}
+                    if r["market"] and r["market"] not in held:
+                        res = store_rows("select out from fullslate_exit where ticker=? and out is not null order by ts desc limit 1", (r["market"],))
+                        out = res[0]["out"] if res else None
+                        text = (f"Full-slate combo: won all {n}!" if out == "won" and not store_rows(
+                                    "select 1 from fullslate_exit where ticker=? and state='SALE' and action='sold' limit 1", (r["market"],))
+                                else f"Full-slate combo: covers {n} of {m} games, lost." if out == "lost"
+                                else f"Full-slate combo: covers {n} of {m} games, sold or settled.")
+                    else:
+                        text = f"Full-slate combo: covers {n} of {m} games, still alive."
+                elif r["state"] == "buying":
+                    text = f"Full-slate combo: covers {n} of {m} games, being bought now."
+                elif (r["tries"] or 0) >= FS["tries"] or "start" in why:
+                    text = "No full slate this week: " + (why or "the tries ran out") + "."
+                elif fa_state()["on"]:
+                    text = f"Full-slate combo: covers {n} of {m} games, not bought yet (waiting for a price worth paying)."
+            elif fa_state()["on"]:
+                if "start" in why:
+                    text = "No full slate this week: " + why + "."
+                elif why:
+                    text = "Full-slate combo: not bought yet (" + why + ")."
+                else:
+                    got = FS_POOL.get(FS["code"])
+                    if got and time.time() - got[0] <= FS["pool_age"] and not got[1]:
+                        text = (f"Full-slate combo: not bought; fewer than {FS['min_legs']} games are priced and still ahead of "
+                                "kickoff, or the limits for today leave no room.")
+        return {"on": True, "text": text + froze}
+    except Exception:
+        return off
 
 
 # ---------------------------------------------------------------- full auto learns from the paper books (#144)
