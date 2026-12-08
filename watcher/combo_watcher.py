@@ -4200,7 +4200,8 @@ def webapp_main():
                              "fa": fa_tickers()})
 
     CLOSED_WHY = {"smart": "smart sell took the profit", "take profit": "took the profit", "lock in": "locked in a profit",
-                  "checkpoint": "checkpoint sale", "cut loss": "cut the loss", "stop loss": "stop-loss"}
+                  "checkpoint": "checkpoint sale", "cut loss": "cut the loss", "stop loss": "stop-loss",
+                  "chooser sell": "sold early (per-game decision)", "chooser cut": "cut the loss (per-game decision)"}
 
     CLOSED_CACHE = {}      # (#407) ticker -> (when, answer): one closed-bet page costs one account read and one log scan
     CLOSED_TTL, CLOSED_TTL_MISS, CLOSED_CACHE_MAX = 20, 4, 64   # seconds kept (a miss only briefly: a bet just closed shows up soon)
