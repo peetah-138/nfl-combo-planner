@@ -1,5 +1,5 @@
 # CHECK: group=engine
-# The full-slate combo's EXIT policy (issue #204). A pure decision (fs_exit_decision) from the legs still open, their win chances, the
+# The full-slate combo's EXIT policy (issue #210). A pure decision (fs_exit_decision) from the legs still open, their win chances, the
 # net-of-fee bid, how many games are in play, a fresh score and a two-sided book. ONE rule, measured by tools/fullslate_exit_sim.py: sell
 # the whole thing only when the net bid is above what holding is worth by the model-error margin AND above what it cost. Covered here:
 #   A  scenario tables (early hold, midway, late, final game live, stale score, one-sided book, nobody bids, under cost)
@@ -349,6 +349,22 @@ known, unknown = E.fs_identity({FSM: hold(3)})
 ok("E a database error: nothing known, identity unknown (fail closed), no crash", not known and unknown)
 t_fz, ice = E.fs_frozen({FSM: hold(3, q=0.2)})
 ok("E ...and the long shot is frozen", FSM in ice)
+_h8 = hold(3, q=0.43)                                       # a ticket priced about 8%
+ok("E the test ticket is priced about 8%", 0.06 < _h8["p"] < 0.10, _h8["p"])
+t_fz, ice = E.fs_frozen({FSM: _h8, PLAIN: dict(hold(3), p=0.9)})
+ok("E a DB error freezes a ticket priced about 8% (over the long-shot line, under the loss-cut line)", FSM in ice and PLAIN not in ice, ice)
+ok("E ...and any held combo with the full-slate's leg count while identity is unknown", E.fs_frozen({FSM: dict(hold(7), p=0.5)})[1] == {FSM})
+HEDGED = []
+_ph = E.place_hedge; E.place_hedge = lambda *a, **k: HEDGED.append(a) or {}
+L = run(0.5, ticker=FSM, q=0.43)
+ok("E with identity unknown, an ~8% ticket is not cut by the ordinary loss cut", not ACC, ACC)
+ok("E ...and no auto-hedge buy is placed for it", not HEDGED, HEDGED)
+E.place_hedge = _ph
+_db = E.STORE["db"]; E.STORE["db"] = None
+known, unknown = E.fs_identity({FSM: _h8})
+ok("E no history database at all: identity is unknown (fail closed), not 'nothing was ever bought'", not known and unknown)
+ok("E ...so the ~8% ticket is frozen then too", FSM in E.fs_frozen({FSM: _h8})[1])
+E.STORE["db"] = _db
 E.store_rows_strict = real_rows
 E.store_x("update fullslate_claim set market=?", (FSM,))
 known, unknown = E.fs_identity({FSM: hold(3)})
@@ -376,6 +392,6 @@ ok("G the watcher rebuilds the plan from fresh prices when it is due, before the
 ok("G the watcher runs the pass with its own may_trade and logs failures", "H.fullslate_pass(paused=" in WS and "may_trade=H.can_trade()" in WS)
 ok("G the Settings screen shows the switch and the plain line", "tgl('fullslate'" in JS and "fsLine" in JS)
 ok("G the loss cut, plan and profit rules are skipped for a full-slate ticket", "c[0] not in fs_ice" in SRC and "sl_ready[t] = False" in SRC and "cut_ready[t] = False" in SRC)
-ok("G the full-slate sale is rechecked on the REAL net bid before it sells", 'fs_recheck(t, h, o)' in SRC and '"full slate" and (MINE.get("fs_mode")' in SRC)
+ok("G the full-slate sale is rechecked on the REAL net bid before it sells", 'fs_recheck(t, h, o)' in SRC and 'if why == "full slate":' in SRC and 'fs_mode") or {}).get(t) == "sell"' not in SRC)
 ok("G the code names no dollar amounts in its log text", "$" not in "".join(re.findall(r'"(Holding[^"]*|Selling[^"]*|Hedging[^"]*)"', FN)))
 ok("G the exit policy has no hedge in it at all", "hedge" not in FN.lower())

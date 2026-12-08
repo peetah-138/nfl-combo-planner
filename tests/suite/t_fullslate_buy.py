@@ -1,5 +1,5 @@
 # CHECK: group=engine
-# The full-slate combo's BUY side (issue #204): one NFL combo with one leg per game of the week, bought through the same claim-before-buy
+# The full-slate combo's BUY side (issue #210): one NFL combo with one leg per game of the week, bought through the same claim-before-buy
 # path as every panel bet. Covers the plan (best side per game on the calibrated chance, skip rules, the leg cap and the honest
 # "covers N of M games"), the EV gate on Kalshi's real quote (a price that is not worth paying is never bought), and every limit
 # (kill switch, the Pi, Pause, daily cap, open-bet count, one per week, an unknown outcome never retried, a restart mid-purchase).
@@ -293,3 +293,11 @@ ok("L the kickoff check and the identity write sit before accept_offer", a_ < sr
 b_ = src.index('panel_tx(day, "real#fs", claim)')
 ok("L full auto's share book is updated only after the claim held", b_ < src.index("_fa_update(lambda x: x[\"bets\"].update", b_) and "if not claimed:\n        return None\n    _fa_update" in src)
 ok("L the panel refresh helper exists and answers yes/no", E.fs_refresh_due() in (True, False))
+
+# the edge the real quote must show grows with the number of games (model error is about 1% a leg)
+ok("L the needed edge is the base edge at the fewest legs and grows per extra leg, capped",
+   E.fs_edge_needed(E.FS["min_legs"]) == E.FS["min_edge"] and E.fs_edge_needed(14) > E.fs_edge_needed(8) > E.FS["min_edge"] and E.fs_edge_needed(500) == E.FS["edge_max"])
+_pl = E.fullslate_make(slate(14), now=NOW); _c = E.fs_item(_pl, 2.0, NOW); _fp = 2.0 / _pl["chance"]
+_need = E.fs_edge_needed(14)
+ok("L at 14 games a quote only 1.5% over fair is refused, one over the scaled edge is allowed",
+   E.fs_quote_gate(_c, {"pays": _fp * 1.015}) is not None and E.fs_quote_gate(_c, {"pays": _fp * (1 + _need + 0.002)}) is None)

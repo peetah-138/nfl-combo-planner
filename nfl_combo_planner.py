@@ -7574,7 +7574,7 @@ def auto_sell_now(plan):
                                f"{h['label']} qualifies too: open the planner to cash it out yourself.")
                 continue
             net, fee_note = combo_sale_net_info(o)        # #382/#383: below cost AFTER the selling fee (switch combo_sell_fee)
-            if why == "full slate" and (MINE.get("fs_mode") or {}).get(t) == "sell":
+            if why == "full slate":            # EVERY full-slate sale is re-decided on the real offer (never conditional on a mode flag)
                 fs_ok, fs_say, fs_f = fs_recheck(t, h, o)   # the policy decides again on the REAL net bid (stale score / one-sided book / floor all re-checked)
                 if not fs_ok or o.get("frac", 1.0) > fs_f + 1e-6:
                     log_decision({"combo": h.get("label", t), "ticker": t, "why": why, "kind": "combo", "result": "skipped",
@@ -27011,7 +27011,7 @@ def _full_auto_pass(paused=False, may_trade=True, now=None, log=print):
 #   gate can tune FSX later. No dollars in any text it shows.
 FS = {"max_legs": 16, "min_legs": 6, "share": 0.35, "min_edge": 0.01, "tries": 24, "retry": 1800, "pool_age": 120,
       "keep": 150 * 86400, "max_rows": 20000, "code": "nfl", "note_gap": 300, "kick_margin": 300, "longshot": 0.05,
-      "identity_days": 14, "refresh_gap": 120}
+      "identity_days": 30, "refresh_gap": 120, "edge_leg": 0.0025, "edge_max": 0.05, "freeze_p": 0.15}
 FS_POOL = {}              # league code -> (when, plan) from panel_collect (the Mac's own, never the Pi's)
 # The exit policy's numbers (all bounded by fs_params; none a calendar). One rule, measured (tools/fullslate_exit_sim.py): holding is
 # worth V = (chance of winning every game still open) x (the payout). A sale is only worth it when what it NETS (after the selling fee)
@@ -27155,6 +27155,15 @@ def fs_item(plan, stake, now):
     return it
 
 
+def fs_edge_needed(n_legs):
+    """The edge the real quote must show: the base edge plus a little per leg beyond the fewest (model error is about 1% a leg), capped."""
+    try:
+        extra = max(0, int(n_legs) - FS["min_legs"]) * FS["edge_leg"]
+    except (TypeError, ValueError):
+        extra = FS["edge_max"]
+    return min(FS["edge_max"], FS["min_edge"] + extra)
+
+
 def fs_quote_gate(c, q):
     """The EV gate on Kalshi's REAL quote: None when model chance x payout (all-in; the quote's price already includes the fee) beats the
     stake by at least FS["min_edge"], else the reason it is skipped. Anything unreadable is a skip (fail closed)."""
@@ -27164,7 +27173,8 @@ def fs_quote_gate(c, q):
         if not (math.isfinite(chance) and math.isfinite(pays) and stake > 0 and 0 < chance < 1):
             return "the quote couldn't be read, so nothing was bought"
         edge = chance * pays / stake - 1
-        if edge < FS["min_edge"] - 1e-12:
+        need = fs_edge_needed(len(c["legs"]))
+        if edge < need - 1e-12:
             return (f"Kalshi's price is {edge * 100 + 100:.0f}% of the model's fair value for all {len(c['legs'])} games, "
                     "so the full-slate combo isn't worth buying at this price")
         return None
@@ -27222,7 +27232,6 @@ def fs_refresh_due(now=None):
             return False
         if not (STORE.get("db") and _fs_tables()) or not fa_state()["on"]:
             return False
-        r = store_rows_strict("select state, tries, next_at from fullslate_claim where league=? order by ts desc limit 1", (FS["code"],))
         wk = got[1]["week"] if got and got[1] else None
         if wk:
             r = store_rows_strict("select state, tries, next_at from fullslate_claim where week=? and league=?", (wk, FS["code"]))
@@ -27417,7 +27426,7 @@ def fs_identity(hold=None):
     known, unknown = set(), False
     try:
         if not STORE.get("db"):
-            return known, False                           # no history file: no claim was ever written here
+            return known, True                            # no history file (phone fallback, failed open): can't tell, so fail closed
         if not _fs_tables():
             return known, True
         hold = MINE.get("hold") if hold is None else hold
@@ -27445,6 +27454,9 @@ def fs_identity(hold=None):
                 known.update(hit)
             else:
                 unknown = True
+                if MINE.get("fs_unk_told", 0) < time.time() - 3600:
+                    MINE["fs_unk_told"] = time.time()
+                    print("full-slate combo: a held ticket's market is unknown; automatic sales of long-shot and many-leg combos are paused")
         return known, unknown
     except Exception:
         return known, True
@@ -27458,7 +27470,10 @@ def fs_frozen(hold=None):
     if unknown:
         for t, h in ((MINE.get("hold") if hold is None else hold) or {}).items():
             try:
-                if t not in known and float(h.get("p")) < FS["longshot"]:
+                if t in known:
+                    continue
+                legs = len(h.get("need") or [])
+                if legs >= FS["min_legs"] or float(h.get("p")) <= max(FS["longshot"], FS["freeze_p"]):
                     frozen.add(t)
             except (TypeError, ValueError):
                 frozen.add(t)
