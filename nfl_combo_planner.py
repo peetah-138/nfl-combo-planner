@@ -38992,6 +38992,9 @@ CHOOSER = {"edge_c": 5.0,        # a non-HOLD action must beat HOLD by MORE than
            "min_n": 20, "train_min": 10, "hold_min": 3, "t_bar": 2.0, "holdout": 0.30, "boot_n": 1000, "boot_pct": 0.05}
 CH_BUF = {"rows": [], "edge": [], "expo": [], "seen": {}, "xseen": 0.0, "lock": threading.Lock(), "ddl": None}
 CH_ACTIONS = ("HOLD", "SELL", "HEDGE", "CUT")
+# (#221) Why an edge note was NOT written, counted in memory only (never stored, never read by any decision). `cycle` = since the last hourly note.
+CH_SKIP = {"cycle": {}, "total": {}, "noted": 0.0}
+CH_SKIP_REASONS = ("q_missing", "price_missing", "price_out_of_range", "singles_stale", "self_sell_list", "single_not_live_or_pre")
 
 
 def chooser_on():
@@ -39169,12 +39172,42 @@ def _chooser_board_price(tk, side):
     return None
 
 
+def _chooser_skip(reason, n=1):
+    """(#221) Count one skipped edge note by reason. Memory only, never raises, changes no decision."""
+    try:
+        for k in ("cycle", "total"):
+            CH_SKIP[k][reason] = CH_SKIP[k].get(reason, 0) + n
+    except Exception:
+        pass
+
+
+def chooser_skip_stats():
+    """(#221) A copy of the skip counters: {"cycle": since the last hourly note, "total": since start}. Counts only."""
+    return {k: dict(CH_SKIP[k]) for k in ("cycle", "total")}
+
+
+def _chooser_skip_note(now, every=3600):
+    """(#221) One console line at most once an hour listing the skip counts since the last line (nothing printed when there are none)."""
+    try:
+        if now - CH_SKIP["noted"] < every:
+            return
+        CH_SKIP["noted"] = now
+        c, CH_SKIP["cycle"] = CH_SKIP["cycle"], {}
+        if c:
+            console_note("chooser: edge notes skipped in the last hour: " + ", ".join("%s %d" % (k, c[k]) for k in sorted(c)))
+    except Exception:
+        pass
+
+
 def _chooser_edge_rows(t, kind, league, legs, now):
     """`more value than the ask` notes: for each open pick, the model's chance minus the board price minus the buying fee (cents per
     contract). Observation only: nothing here ever buys."""
     for side, tk, q, price in legs:
         q, price = _chn(q), _chn(price)
         if q is None or price is None or not 0.0 < price < 1.0 or not _chooser_due(("e", t, tk), now):
+            if not _chooser_due(("e", t, tk), now):
+                continue                                # (#221) just written inside the gap: normal, not counted
+            _chooser_skip("q_missing" if q is None else "price_missing" if price is None else "price_out_of_range")
             continue
         fee = single_fee(price)
         _chooser_put("edge", {"ts": now, "ticker": t, "leg": tk, "side": side or "yes", "kind": kind, "league": league,
@@ -39228,6 +39261,7 @@ def chooser_cycle(now=None):
             _chooser_exposure(holds, now)
         except Exception as err:
             console_note(f"chooser: {type(err).__name__}: {err}")
+        _chooser_skip_note(now)
         return n
     except Exception:
         return 0
@@ -39236,7 +39270,10 @@ def chooser_cycle(now=None):
 def chooser_cycle_singles(now=None):
     """The same for single bets, once per pass, after `smart_sell_singles`. Never raises."""
     try:
-        if not chooser_on() or ROLE_BACKUP or time.time() - SINGLES["at"] > SINGLES_SELL_AGE:
+        if not chooser_on() or ROLE_BACKUP:
+            return 0
+        if time.time() - SINGLES["at"] > SINGLES_SELL_AGE:
+            _chooser_skip("singles_stale")               # (#221) the whole singles pass is skipped: one count per pass
             return 0
         now = now or time.time()
         n = 0
@@ -39244,6 +39281,7 @@ def chooser_cycle_singles(now=None):
         for x in list(SINGLES["items"]):
             try:
                 if x.get("state") not in ("live", "pre") or (bool(x["t"]) and x["t"] in mine):
+                    _chooser_skip("single_not_live_or_pre" if x.get("state") not in ("live", "pre") else "self_sell_list")   # (#221)
                     continue
                 if _chooser_due(("r", x["t"]), now):
                     n += _chooser_put("rows", _chooser_row(x["t"], x.get("side"), _chooser_inputs_single(x, now), "HOLD", now), ("r", x["t"]), now)
@@ -39252,6 +39290,7 @@ def chooser_cycle_singles(now=None):
                 _chooser_edge_rows(x["t"], "single", league_key(x["t"]), [(x.get("side"), x["t"], x.get("chance"), ask)], now)
             except Exception as err:
                 console_note(f"chooser: {type(err).__name__}: {err}")
+        _chooser_skip_note(now)
         return n
     except Exception:
         return 0
