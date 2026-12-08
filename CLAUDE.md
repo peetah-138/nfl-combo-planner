@@ -224,7 +224,7 @@ Real money is involved. Pete uses it daily.
   repeated 2026-11-20: "Release on your own"):** that session may release whenever there is enough green in develop,
   without asking each time. All other gates still apply: code review and security review on the release diff, green
   checks, matching versions, screenshots to Pete for visual changes, no new automatic money movement without his opt-in.
-- **Version numbers** are unchanged: `YYYY.MM.DD.N`, currently `2026.12.07.172`. Each release bumps N (N keeps
+- **Version numbers** are unchanged: `YYYY.MM.DD.N`, currently `2026.12.08.173`. Each release bumps N (N keeps
   counting up, it isn't reset) in all three places, which must match: `VERSION` in
   `nfl_combo_planner.py`, `WATCHER_VERSION` in `watcher/combo_watcher.py`, and `version.txt`. Only the release PR
   bumps it; feature PRs don't.
@@ -2916,6 +2916,276 @@ window. Run it by hand, never from the app loops.
   **Tests:** `tests/suite/t_tempdead_report.py` (fee, bracket and lock rules, the standard-time day in winter and summer, the IEM parser,
 entry rows with the risk zone, price limits, quote age and wrong locks, bootstrap by day, verdict logic, network allowlist and redirects,
 retry/budget, paging stop, a full faked run with a rerun from cache), each rule paired with a mutant that must be caught. No network.
+
+**Release 173: record-only measurement and display (no new automatic money movement): hedge outcomes (#1009), parity-lock report (#1010), release 172 review nits (#1011), rank shadow (#1013), weekly football slate plan shadow and report (#1014), per-combo action chooser shadow (#1015), refused cash-out offer recorder (#1016), and the spectacular visual pass (#1017).** Nothing new is bought, sold or hedged; no sizes, prices or settings change. Every new recorder is write-only into memory then a table, swallows its own errors, and has a kill switch. The open PR #1018 (live full-slate combo) is NOT in this release.
+
+- **Hedge outcomes: measure only (issue #172, PR 1).**
+
+
+Nothing here changes a sale or a hedge. It starts collecting the evidence a later change would need to judge whether hedging a
+combo's last pick beats cashing it out.
+
+- `hedge_seen` (one row per combo per 10 minutes, as before) gets extra columns, added in place to an older table and safe to
+  repeat: the last pick's ticker and side, the hedge's contracts, the combo's payout, the hedge's ask, the hedge book's spread, a
+  `blocked_by` tag and `leg_out`. Hedges that were weighed and then held back are recorded too. `blocked_by` is `none` (went
+  through), `worse` (did not beat the cash-out), `guard`, `cap`, `stale`, `break` or `confirm`.
+- `hedge_tick` (run with the other record-only settle passes) fills `leg_out` (1 the pick won, 0 it lost, -1 void or never settled in
+  5 days) from Kalshi's public market results, the same way the early-cut shadow does.
+- `hedge_gate_rows(rows, group, since, strict)` is a pure, read-only gate like `ecg_gate_rows`: on settled rows it compares what the
+  hedge would have paid with selling at the whole cash-out offer, both net of fees (the sale's fee is the single-market fee, the same
+  unconfirmed assumption as `combo_sale_net_info`). Verdict COLLECTING, QUALIFIES or FAILS: older 70% picks, the newest 30% must
+  agree, positive mean, t of 2 (3 strict), bootstrap low end above 0. One row per combo (its earliest). Anything unreadable,
+  unsettled or junk keeps it COLLECTING.
+- "What full auto is doing" (Settings, More detail) gets one plain "Hedge check" line with the verdict, in counts only (no dollars).
+- Switch `hedge_shadow` (default on) turns all of it off: the thin old row is then written exactly as before. Every failure is
+  swallowed; nothing sleeps, and no sale or hedge waits on it.
+- Check: `tests/suite/t_hedge_outcomes.py`.
+
+- **Parity-lock report (issue #172).**
+
+
+`tools/parity_report.py` is an offline, hand-run command that asks one question about Kalshi's crypto and index families (BTC, ETH,
+S&P 500, Nasdaq-100): do the "above" ladders (KXBTCD, KXETHD, KXINXU, KXNASDAQ100U) and the range brackets (KXBTC, KXETH, KXINX,
+KXNASDAQ100) ever disagree by more than the fees, for long enough to act on? P(above K1) - P(above K2) should equal the range bracket
+between them, and the brackets of one event should sum to about 1. It changes no trading code, places no order, reads no account and
+never starts the app.
+
+**Two modes.** `--record` polls the public market list every few minutes (default 300 s, never under 60 s) into a local sqlite file
+outside the repo (`~/dev/research/parity/parity.sqlite`; a path inside the repo is refused), bounded by `--max-requests` (hard cap, default
+400) and `--duration-min`. The market list carries best bid, best ask and the size at each, so no per-market orderbook calls are needed.
+`--report` reads the file and prints the verdict; `--estimate` prints the request count and sends nothing.
+
+**Lock kinds** (events pair when the ladder and range series share the event suffix and the same close time):
+
+- `ladder_mono`: buy YES above a and NO above b (a < b); pays at least 100.
+- `twin`: the same edge in both families (an "or above" tail, or a "below" tail); YES/NO combinations pay exactly 100.
+- `bracket_diff`: YES bracket + YES above b + NO above a pays 100; the mirror (three opposite sides) pays 200.
+- `range_sum`: all brackets of an event, all YES (pays 100) or all NO (pays 100 x (n - 1)).
+
+**Money rules.** A YES leg costs the YES ask; a NO leg costs 100 minus the YES bid. Fee per leg is 100 x 0.07 x P x (1 - P) cents, on
+ALL legs. gross = payoff - cost, net = gross - fees; a break is net > 0, i.e. a gross gap larger than every leg's fee. **Executable** means
+every leg's market has a two-sided book (bid > 0, ask < 100) with size >= 1 on both sides; anything else is a paper break, counted apart
+and never in the verdict.
+
+**Episodes.** An episode is the first sighting of an executable break (the key was not a break in the previous round of that family).
+It persisted if the same break is still there in the next consecutive round (gap <= 900 s); captured net is that next round's net if so,
+and 0 if not (no look-ahead, nothing is traded on a vanished break). No usable next round (last round, a gap, the family missing) is
+censored and counted. `lasted` is first to last consecutive sighting (a lower bound).
+
+**Pre-registered.** H1: executable parity breaks (net > 0 after all leg fees) persist at least one polling interval, and trading the next
+snapshot's price nets a positive amount per break on average. H2 (counter): breaks vanish inside an interval or never clear the fees.
+Only H1 gets a verdict. **PROVE** = >= 14 observed UTC days (a day needs >= 12 rounds) AND >= 50 episodes AND >= 30 persisted AND the 5th
+percentile of the whole-day bootstrap (seeded) of mean captured net cents > 0. **KILL** = >= 14 days AND >= 200 rounds AND fewer than 5
+persisted episodes. Everything else, and any incomplete recording, is INCONCLUSIVE. Episodes are clustered by UTC day. Counts and cents
+only, no dollars. The last line is a paste-able `RESULT: parity verdict=... episodes=... persisted=... days=... rounds=...
+mean_captured_net_c=... p5_c=... p95_c=... median_lasted_s=... paper_sightings=... complete=yes|no`.
+
+**Daily-max is not measured.** No open daily-max series exists on Kalshi's public list for these families, so the "ladder versus
+daily-max" comparison in the issue is out of scope here; only the ladder, bracket and twin-edge identities are tested.
+
+**Gate for any later live use** (a decision for Pete, never acted on here): the PROVE thresholds above plus Pete's explicit go-ahead; any
+live step starts as a tiny smoke test only. This report changes nothing.
+
+**Safety (copied from `cryptofair_report` and `tempdead_report`).** GET only; the allowlist is the single path
+`https://api.elections.kalshi.com/trade-api/v2/markets`, re-checked on every redirect; a polite gap (0.5 s) between requests, Retry-After
+honoured, doubling back-off, a hard request budget, a stop after 3 give-ups (INCOMPLETE). Data goes to a sqlite file outside the repo.
+Run it by hand, never from the app loops.
+
+**Live smoke.** One real round: 376 BTC rows (36 with a two-sided book) and 599 ETH rows (20), zero locks, as expected for efficient,
+thin books.
+
+**Tests:** `tests/suite/t_parity_report.py` (fee, strike edges, parsing, hand-worked numbers for every lock kind with all legs' fees, the
+executable-book rule, episodes (persisted, not, censored, gap, family missing), bootstrap and verdict thresholds, sqlite store and the
+repo-path refusal, allowlist and redirects, retry/Retry-After/budget, a full faked recording, isolation), each key rule paired with a
+mutant that must be caught. No network.
+
+- **Release 172 review nits (no behaviour change to money decisions).**
+
+
+- `tools/cryptofair_report.py` and `tools/tempdead_report.py` now read each HTTP answer with a hard cap of 50 MB
+  (`MAX_BODY_BYTES`), both the raw bytes and the unzipped result (a small gzip file that unpacks to something huge is refused too). An
+  oversize answer stops with a plain error ("answer too big ... refused") and is not retried. A damaged or cut-off gzip answer is still
+  retried like any other transport error.
+- Answers of the wrong shape (a list where an object is expected, a non-JSON page, `markets` or `candlesticks` that is not a list, a
+  candle entry that is not an object, and for Coinbase an object or non-list rows) now give a clear `RuntimeError` naming what was
+  expected, instead of an `AttributeError`. The runs already treat that as "the data source would not answer" and report the run as
+  incomplete. Empty answers still mean "nothing".
+- `tools/parity_report.py` (open PR #1010) is untouched here.
+- `watcher/spa/record.js`: the comment on `willToast` wrongly said `check()` runs before the question on a normal Live refresh. It
+  does not: delight.js asks from `liveMoments`, which runs before render, and `check()` runs after `todayFx`. Comment only.
+- Early-cut status line: when the "does not back acting early" verdict comes only from a stale older window with a losing recent run
+  (no older window fails on its own), the line now leads with "The older record backs acting earlier, but in at least one league the
+  few newer results since its last change are too few for a verdict but average a loss, so cutting early stays at 50% or later." When an
+  older window also fails by itself, the plain sentence stays and the losing-run sentence is added, ending "so cutting early stays at
+  50% or later" (was "so that holds it back"). Plain English, no dollar figures. Floors and the sell path are unchanged.
+- Tests: `t_cryptofair_report.py`, `t_tempdead_report.py` (size cap, gzip bomb, wrong shapes), `t_cleanup172.py` (wording).
+
+- **205: rank shadow (#172), record-only.**
+
+The suspicion: combos are chosen on Kalshi's price against the books' prices (`value_combos` ranks by pct = prod(fair/p) x maker ratio,
+`core_combos` cuts by `combo_cutoff`, `choose_panel` is greedy by expected dollars), not on how likely they are to PROFIT. The combo fee and the
+book spread are not in the ranking, and there is no combo-level calibration by bet type, leg count or odds bucket. This PR measures it. It
+changes nothing live.
+
+**What it records.**
+- `rank_shadow` table (history DB): one row per straight and combo candidate per ~10 minutes (`RS["gap"]`): day, game, candidate id, kind,
+  leg count, league (mix), odds bucket (`rs_bucket`: <3x, 3-6x, 6-12x, 12-25x, 25x+), `price_edge_rank` (today's order, by pct) and
+  `cal_ev_rank` (by calibrated EV) within that pass, `chance_books` (product of the legs' un-calibrated `fair_book`), `chance_cal`,
+  `chance_model` (the panel's own calibrated chance), `own_n`, pct, pay multiple, `ev_per_dollar_cal` = chance_cal x M - 1 - fee,
+  `fee_in` = FEE_RATE x (1 - 1/M) (the combo taker fee is UNVERIFIED: the single-order formula at the pay multiple), `spread_est` (1 - prod(bid/ask),
+  empty when a bid is unknown, never invented), the leg tickers, and after settlement `bought`, `hit` (1/0, -1 void), `net_per_dollar`.
+- `own_hit_rate(kind, n_legs, odds_bucket, league, prior=)`: our own settled hit rate shrunk toward the books' chance:
+  (hits + 20 x prior) / (games + 20). Counts are one vote per GAME (a game's bets are averaged), from `bets`, `closes` and `sb_paper`. Fewer than
+  5 games or an unknown cell = the books' chance, never zero (clipped to 0.1%..99.9%); no prior and no data = unknown (None).
+- `rank_shadow(code, cands, games)` is called from `panel_collect` right after the `core_combos` loop, in its own try/except. Write-only into an
+  in-memory buffer (`RS_BUF`): no database, no network, nothing sleeps under `odds.lock`; it builds new dicts and never touches a candidate or a
+  leg. `own_hit_rate` reads only the cache (`RS_OWN`) that the follow-up pass refreshes. Slate and two-week NFL combos are appended later in
+  `panel_collect` and are not recorded.
+- Written and scored by the copy that queued the rows: `sale_outcomes` (odds copy H) calls `rs_tick` (flush, cache refresh, settlement from
+  Kalshi's public results: any losing leg settles a combo as lost at once, all yes is a hit, void stays void, `bought` = a bet/position on the same
+  legs opened within 36 hours); `shadow_flush` (E/A) calls `rs_flush`. Caps: buffer 400 rows, table 60000 rows / 90 days.
+- Kill switch: `CFG["rank_shadow"]` (default on); registered in `FAL_NOT_WIRED` as measurement only.
+- `rank_gate_rows(rows)`: pure, for a later go-live (known calibrated chance, at least 5 own games, EV minus spread above 2 cents). Nothing calls it.
+
+**Scoring: `tools/rank_shadow_report.py`.**
+Read-only (`mode=ro`), counts, cents per $1 and percent only, no dollar figures. Per price-edge decile, per calibrated-EV decile and per odds
+bucket: rows, hit rate vs the books' chance and the calibrated chance, realized net after fee vs predicted. Then the head-to-head: the top 30% by
+price edge vs the top 30% by calibrated EV (do the sets differ, which earned more) and a day-clustered bootstrap verdict on the oldest 70% and
+newest 30%: PROVE needs at least 2 standard errors ahead in both parts, KILL needs 2 behind in the newest; everything else, or fewer than 10 days
+in a part, is INCONCLUSIVE. Ends with `RESULT rank_shadow_verdict ...`.
+
+**Tests.**
+`tests/suite/t_rank_shadow.py` (live candidates and the chooser's picks and stakes byte-identical with the switch on, off and broken; failure
+swallowed; caps; once per 10 minutes; fallbacks; settlement; nothing reads the table; the gate is not wired; mutants) and
+`tests/suite/t_rank_shadow_report.py` (verdict logic, no dollars, read-only open, mutants).
+
+- **Refused-offer measurement (issue #172).**
+
+
+MEASURE ONLY: no behaviour change, no money movement. Prod logs showed auto cash-outs ("take a profit") ending with
+`stop='offer too low'`: the first accepted offer was backed out by Kalshi (the quote expired), the bot asked for a fresh offer, and
+the retry check refused it because it was 4-16% under the smart-sell bar; in 4 of 4 cases the offer later got worse. Before touching that
+bar there has to be evidence, so this records every refusal and what happened next.
+
+- **Recorder (`rfo_note`)**: at the `offer too low` stop in `_accept_with_retries` one row is queued in memory (no database call, no
+  network, one short lock; never raises; at most one per combo per `RFO["gap"]` = 120 s; `RFO["on"]` is the kill switch). `rfo_flush`
+  writes it (from `shadow_flush`, and from `rfo_tick`), prunes by age (90 days) and row cap (5000). Table `refused_offer`: `ts`,
+  `ticker`, `league`, `purpose` (take a profit / cut a loss / tap), `auto`, `rnd` (round), `ratio_bar` (offer / smart-sell bar),
+  `ratio_floor` (net offer / cost floor), `offer_share` (offer per contract of payout, a 0-1 number, not money), `p_start` (win chance
+  when the round began), `p_now` (Flexible's chance at the refusal, when it ran), `p_trend` (the difference), `first_fail` (the first
+  accept's status) and `fail_note` (Kalshi's words with every number scrubbed). **No dollar amounts or balances are stored or printed.**
+- **Filler (`rfo_tick`)**, run from `sale_outcomes` (the existing sale follow-up pass, `ecs_tick`'s neighbour): once a window has closed
+  it fills `b5`/`b15`/`b30` (best later real offer in the `offers` table over the refused one; -1 = none recorded) and `l30` (the last
+  one at 30 minutes), `sold_later` (the combo was sold by another path, from `sell_log`) and `outcome` (won / lost / void from Kalshi's
+  public market result, at most 100 markets a pass; `unknown` after 5 days with no result).
+- **Gate (`refused_offer_gate_rows`)**: the shared KNOB_EVIDENCE bar via `knob_evidence`, one row for all and one per league. Per row the
+  gain is `1 - l30` on a unit stake, so it asks whether taking the refused offer beat waiting. QUALIFIES = refusing is costing money on
+  this evidence (a later PR may use it to loosen the retry bar); it changes nothing by itself and nothing reads it yet.
+- **Report**: `tools/refused_offer_report.py --db <history db>` (read-only, `mode=ro`): counts, median ratio to the bar, share improved vs
+  worsened, share sold later, won/lost, and the gate rows (`RESULT refused_offer_counts`, `refused_offer_gate_rows`, `refused_offer_verdict`).
+- **Never touches** Pause, caps, rule 8, the retry check itself (the `low = ...` line is unchanged), or any sell/buy decision. Test:
+  `t_refused_offer.py` (table, recorder through a real faked round, same result with the recorder off or broken, filler, gate parity with the
+  report, report on an empty db).
+
+- **Weekly football slate plan (shadow, measure only).**
+
+
+Pete's ask: for football, one full slate each week that full auto does its absolute best to put together, then watches in real time
+for hold, sell and double down. Singles (including spreads and totals) and the smaller combos still count. This first piece only
+measures. It changes nothing that is bought, ranked or sized.
+
+**What it records.** Each panel pass, `slate_build` (NFL Thursday to Monday, college football Thursday to Saturday, each its own
+week) lines up every bet the live panel already priced: singles, spreads, totals, small 2-3 pick combos and bigger combos. Every
+game gets a stated decision, either the planned bet(s) or "skip: no edge". A game with nothing worth betting is never padded. Bets
+that share a game or a pick sit in one cluster. Two rankings are stored: price against price, and calibrated chance of a profit.
+The calibrated chance is used (not an open PR's hit rate). Rows go to a new `slate_plan` table through an in-memory buffer; any
+error is swallowed, nothing touches the network or the database on the buy or sell path, and nothing sleeps under the odds lock.
+Switch: `slate_plan` in settings (default on); off writes nothing. Row and age caps keep the table small.
+
+**The full-slate combo (NFL only).** One combo, one leg per game of the week, the best side of each ranked on calibrated chance.
+Its own bet type, `full` (label "Full-slate combo"), recorded and scored separately. It fails closed: a week with a game already
+under way is frozen, and a game that is stale, unpriced or without a quote means the row is "skip: N of M games not priced, so no
+full slate", never padded or forced. Leg cap: Kalshi states no leg limit on the standard multi-game collections (stated size 0),
+so the plan uses a conservative cap of 16 legs, lowered if a collection states a smaller size. A full NFL week is about 16 games, so
+it normally fits; over the cap it keeps the best games by calibrated chance and says "partial: best 16 of 20 games". The 3-8 leg
+"1MISS" collection is skipped as unsafe. When it later goes live it should have the smallest stake share and the strictest bar.
+
+**The report.** `tools/slate_report.py` is read-only (sqlite `mode=ro`, no network) and prints counts and percents only, no dollars.
+At settlement it compares the shadow slate to the real buys, net of fees, clustered by game, per league and per bet type, with
+"covered N of M games", which mix did best, and a paste-able RESULT line. Gate: oldest 70% of clusters must be above zero, newest
+30% must agree, the bootstrap low end above zero, at least 40 clusters; otherwise COLLECTING or INCONCLUSIVE (KILL when the high
+end is below zero). Only whole-league lines and the full-slate line get a verdict; per-type lines are exploratory. The full-slate
+combo uses a stricter 1st-percentile low end, at least 40 weeks, and a hit rate at least equal to the model's own chance. It prints
+the leg cap and the model chance to win as a percent.
+
+**Limits.** College football covers only the games the panel pass reads. No screen was added: `slate_plan_lines` exists for a
+later plain-English view. Tests: `tests/suite/t_slate_plan.py`, `tests/suite/t_slate_report.py`.
+
+- **Per-combo action chooser, record only (issue #172, PR A).**
+
+
+The Let-it-ride setting is a global dial. Full auto should instead pick, bet by bet, the best of HOLD / SELL / HEDGE / CUT. This PR only
+RECORDS what that chooser would do, next to what the current rules actually did, and scores both at settlement. Nothing that sells,
+hedges or buys reads any of it: with the switch on or off the live decisions are byte-identical (`t_chooser_shadow.py` runs the real
+`auto_sell_now` three ways, on / off / every chooser call raising, with every trading call faked, and compares the calls, the sell log and
+the whole `MINE` state).
+
+- **`combo_decide(combo, ctx)`** (pure): returns the action, the value of each action in cents per contract of payout after fees (`None` when
+  that action is not available, never 0), a plain-English reason and the inputs used. HOLD = `100*(q - lam*sqrt(q(1-q))) - cost` with the
+  existing `ride_lam` x `smart_params` x `swing_lambda` scale. SELL / CUT = the net bid (`combo_sale_net_info`; singles net of `single_fee`) x
+  the learned slip (`knob_auto_slip`, never above 1) minus cost; labelled CUT when the bid is under cost. HEDGE = `hedge_for` locked per
+  contract x `KNOB_HAIRCUT["hedge"]`, only when the same eligibility the live hedge uses holds (`hedge_lock_cost`, `hedge_cap_now`,
+  `hedge_beats` against a real sale offer). A non-HOLD action must beat HOLD by more than `CHOOSER["edge_c"]` (5 cents per contract); a tie
+  goes to HOLD. Doubling down is never decided.
+- **Fails closed to HOLD** on: a missing score, a stale feed for a live game (`SL_FEED_AGE`), an unknown league (`LCS_NOLG`), any spread / total
+  / other leg, no chance, no cost, smart sell off or "Ride it out" (no scale). Unknown inputs are never read as zero.
+- **Context builders** (`_chooser_inputs`, `_chooser_inputs_single`) read memory only: `fresh_offer`, the cached book, `hedge_for`, scores
+  already fetched. They never call anything that mutates, fetches or logs (`stop_loss_check`, `hedge_guard`, `fresh_live_score`, ...).
+- **Rows** go to `chooser_shadow` (one per bet per `CHOOSER["gap"]` = 10 minutes), queued in `CH_BUF` in memory (no database or network call on
+  the sell path, nothing sleeps under `odds.lock`) and written by `chooser_flush` from the sale follow-up pass (`sale_outcomes`) AND the
+  watcher copy's `shadow_flush` (that copy runs `auto_sell_now`; the other copy resolves). Queue cap 400, table cap 20000 rows / 90 days.
+  Own try/except at every hook. Kill switch Settings key `chooser_shadow` (default on; in `SHARED_KEYS`, the watcher's synced keys and
+  `WATCHER_SYNCED`). Off = no rows at all.
+- **What the rules did** (`rules_did`): `log_decision` calls `chooser_did_note(rec)`; a sale writes a forced row (SELL, or CUT for a loss cut)
+  and a hedge writes HEDGE, valued from the record when it is sane (else unknown); every other held bet's periodic row says HOLD. The
+  periodic hook (`chooser_cycle`, `chooser_cycle_singles`) runs after the candidate loop and `smart_sell_singles` in `auto_sell_now`, in its own
+  try/except, so it never eats the pass's cash-out budget. Deviation from "beside the `lcs_review` calls": singles use their own function over
+  `SINGLES["items"]` because `smart_sell_singles` has many early exits.
+- **Settlement** (`chooser_resolve`, from `sale_outcomes`, the only part that uses the network): fills `out` from Kalshi's public results and
+  scores what the rules did and what the chooser would have done, both in cents per contract of payout after fees; `gain_c` = chooser minus
+  rules. HOLD uses the settled result, or the late-game value from `_lcs_held_late_combo` when a combo's post-sale record has one. A value
+  that is not known leaves the row unscored (never 0); void is unscored.
+- **Also recorded:** `chooser_edge` (model chance minus board price minus buying fee per open leg, cents per contract, with the realized
+  result; the board price is the Build page's price for that side, a proxy for the ask) and `chooser_exposure` (one snapshot per 10 minutes:
+  open and live counts, top leg and top game as a percent of the open stake, combos sharing a leg, at-risk as a percent of bankroll).
+  Counts and percents only; no table has a dollar column.
+- **`chooser_gate_rows`** (pure; `tools/chooser_report.py` is its read-only twin, held equal by a parity test): only rows where the chooser and
+  the rules disagree, only the FIRST such row of each bet (an episode, so near-copy rows cannot inflate t), oldest 70% train / newest 30% hold
+  out, 20+ episodes (10+ train, 3+ holdout), both slices gaining, t >= 2, bootstrap low end > 0. Verdict COLLECTING / QUALIFIES / FAILS; anything
+  unreadable is COLLECTING. Nothing consumes the verdict yet. The "Chooser check" status line is skipped (no such pattern on develop).
+- Report: `python3 tools/chooser_report.py [--db ...]` ends with `RESULT chooser_counts`, `RESULT chooser_gain`, `RESULT chooser_verdict`.
+
+Tests: `t_chooser_shadow.py` (decisions per scenario, ties to HOLD, fail-closed inputs, no dollars, byte-identical live behaviour, failures
+swallowed, flush/prune/caps, settlement scoring, gate, and mutants: margin removed, None as 0, spread check dropped, tie to action, kill switch
+ignored, gate dedupe removed), `t_chooser_report.py`.
+
+- **209: Spectacular pass (issue 172), display only.**
+- **Spectacular review fixes (display only).** The leg-progress strip now replaces the per-leg dots in the row title on 3+ leg combos (`.trow:has(>.spx-prog) .sweat` is hidden), so there is one picture of leg progress and one colour meaning; the leg-landed glow is a soft radial glow kept near the strip, the score pulse is a uniform small grow, a strip redrawn mid-animation resumes (negative delay from elapsed time), hover lift also shows on keyboard focus, the Sold/Bought check mark draws under reduced motion, `html.nomo` and `data-motion=off`, and the Autopilot practice label reads "Ranking practice run".
+
+Nothing here reads or changes a price, bet, cap, Pause, setting or rule. No dollar amount ever counts up.
+
+- **Leg-progress strip** (`watcher/spa/spectacular.js` + `.css`). A thin strip along the bottom edge of every waiting combo with 3 or more
+  legs: one segment per leg (bucketed to 24 for a huge slate), green won, red lost, amber under way, grey waiting. Absolutely positioned,
+  so no row moves. Ticks in once on first sight; a segment springs and glows when a leg lands.
+- **Live-score pulse.** One soft ring on a leg chip whose score really changed between two pictures (6 per paint at most).
+- **Sold / Bought lock-in.** A profitable sale sends two rings from the check and a soft green halo; a loss or flat close stays sober.
+- **Depth and hover lift.** A 1 px top-edge light on cards (dark and light), and a 2 px spring lift on tappable cards for a mouse only.
+- **Vector app icon.** `/icon.svg` (same mark as the PNG), listed in the web manifest next to the PNG, linked in `index.html`, and drawn
+  in the boot splash mark so it is crisp on any screen.
+- **Safety.** All effects are gated on `Motion.ok({live:true,stale})` (reduced motion, `data-motion=off`, a hidden tab and a stale feed give
+  the final state with no animation) and claimed with `Motion.claim`. Keyframes animate transform and opacity only; nothing loops.
+- **Tests.** `tests/suite/t_spectacular.py` (pure logic under node, static checks) and `tests/suite/test_spectacular_ui.py` (page test:
+  strip, no layout shift, landed-leg spring, score pulse, Sold rings, reduced-motion path, hover, no count-up).
 
 ### Selling: smart sell everywhere
 - Smart sell runs on **every bet**: combos, singles, spreads, totals — the app's and ones Pete places on Kalshi

@@ -22,10 +22,10 @@ ENGINE = os.path.join(HOME, "engine.py")
 CONF = os.path.join(HOME, "watcher.json")
 REPO = "https://raw.githubusercontent.com/peetah-138/nfl-combo-planner/main/"
 NTFY = os.environ.get("COMBOWATCH_NTFY", "https://ntfy.sh")
-WATCHER_VERSION = "2026.12.07.172"
+WATCHER_VERSION = "2026.12.08.173"
 
 # Settings the phone may change on the watcher. Keys and anything else are never accepted.
-SYNCED = ("take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "bankroll", "ride", "tp_follow", "tp_auto", "tp_ladder", "refresh_secs", "auto_sell", "auto_cap", "flex_sell", "flex_learn", "flex_backstop", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "ride_auto", "learned_guards", "mkt_hold",
+SYNCED = ("take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "bankroll", "ride", "tp_follow", "tp_auto", "tp_ladder", "refresh_secs", "auto_sell", "auto_cap", "flex_sell", "flex_learn", "flex_backstop", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "chooser_shadow", "ride_auto", "learned_guards", "mkt_hold",
           "auto_hedge", "hedge_cap", "prefer_hedge", "notify_value", "notify_price", "notify_cash", "notify_news",
           "killer_mode", "maker_mode", "accept_pct", "size_min", "size_max", "budget", "include_live", "live_min", "panel_live",
           "line_model", "panel_rank_dollars", "idea_bar_strict", "stop_loss_mode")
@@ -1997,7 +1997,13 @@ NOT_FOUND_HTML = ("<!doctype html><html lang='en'><meta charset='utf-8'>"
 
 MANIFEST = json.dumps({"name": "Combo Hub", "short_name": "Combo Hub", "start_url": "/", "scope": "/", "display": "standalone",
                        "background_color": "#0b0d12", "theme_color": "#0b0d12",
-                       "icons": [{"src": "/icon.png", "sizes": "180x180", "type": "image/png"}]})
+                       "icons": [{"src": "/icon.png", "sizes": "180x180", "type": "image/png"},
+                                 {"src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any"}]})
+# The same app icon as a vector (display only): crisp on any screen density; the PNG above stays for the home-screen icon and push badges.
+ICON_SVG = ("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 180 180'><defs><linearGradient id='g' x1='0' y1='1' x2='1' y2='0'>"
+            "<stop offset='0' stop-color='#b04bff'/><stop offset='.55' stop-color='#7a5cff'/><stop offset='1' stop-color='#2f8cff'/>"
+            "</linearGradient></defs><rect width='180' height='180' fill='url(#g)'/>"
+            "<path d='M52 104 L73 83 L94 101 L128 62' fill='none' stroke='#fff' stroke-width='13' stroke-linecap='round' stroke-linejoin='round'/></svg>")
 
 
 def ensure_crypto():
@@ -4558,7 +4564,7 @@ def webapp_main():
                 "prefer_hedge", "hedge_cap", "notify_value", "notify_price", "notify_cash", "notify_news", "killer_mode",
                 "maker_mode", "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "panel_live", "line_model",
                 "panel_rank_dollars", "idea_bar_strict", "smart_buy_gate", "ideas_shown", "knobs_live", "learned_guards", "mkt_hold", "stop_loss_mode",
-                "overlap_guard", "overlap_n", "overlap_pct", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "ride_auto")
+                "overlap_guard", "overlap_n", "overlap_pct", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "chooser_shadow", "ride_auto")
 
     def send_synced():
         """Settings the Mac's watcher uses go to it signed, exactly like a save on the phone."""
@@ -6736,10 +6742,11 @@ def start_hub(conf, E, odds=None):
             u = urlparse(self.path)
             if u.path == LOG_PATH:                              # dev Mac log reading (read-only, redacted)
                 return log_route(self, conf, E)
-            if web and u.path in ("/sw.js", "/manifest.webmanifest", "/icon.png", "/apple-touch-icon.png"):
+            if web and u.path in ("/sw.js", "/manifest.webmanifest", "/icon.png", "/icon.svg", "/apple-touch-icon.png"):
                 import base64
                 body, ctype = ((SW_JS.replace("@@VER@@", WATCHER_VERSION).encode(), "text/javascript") if u.path == "/sw.js" else
                                (MANIFEST.encode(), "application/manifest+json") if u.path.endswith("webmanifest") else
+                               (ICON_SVG.encode(), "image/svg+xml") if u.path == "/icon.svg" else
                                (base64.b64decode(ICON_PNG), "image/png"))
                 self.send_response(200)
                 self.send_header("Content-Type", ctype)
