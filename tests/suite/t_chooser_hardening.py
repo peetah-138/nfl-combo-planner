@@ -289,13 +289,13 @@ E.CFG["x"] = True
 ok("other switches: a null falls back to the saved default, as before", E.shared_flag("x") is True)
 open(SF, "w").write("{not json")
 E.CFG.update(chooser_live=True)
-ok("an unreadable settings file: the strict switch never raises", E.shared_flag("chooser_live", strict=True) in (True, False))
+ok("an unreadable settings file: the strict switch never raises and reads the saved default", E.shared_flag("chooser_live", strict=True) is True)
 E.save_json(SF, ["a", "list"])
 ok("a settings file that is not a dict: strict reads the saved default, never raises", E.shared_flag("chooser_live", strict=True) is True)
 os.remove(SF)
 
 # ---- 6. the full-slate failure log keeps no raw exception text
-e1 = E._short_err(ValueError("order 12345 for 9.99 dollars failed " + "x" * 200))
+e1 = E._short_err(ValueError("order 12345 failed at 999 " + "x" * 200))
 ok("log: type name plus a short message with the digits stripped", e1.startswith("ValueError: ") and not any(c.isdigit() for c in e1) and len(e1.split(": ", 1)[1]) <= 80)
 ok("log: an empty message gives the type name only", E._short_err(KeyError()) == "KeyError" or E._short_err(KeyError()).startswith("KeyError"))
 ok("log: a message of only digits gives the type name only", E._short_err(RuntimeError("12345")) == "RuntimeError")
