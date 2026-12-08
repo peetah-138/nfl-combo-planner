@@ -304,7 +304,9 @@ def i_nits():
 def g_resolve():
     reset(E); g = mkgames(E, 6)
     build(E, g, [single(E, g, 0), combo(E, g, [1, 2]), single(E, g, 3)])
-    E.store_x("update slate_plan set kick=? where planned=1", (NOW - 86400,))
+    # The resolver ages rows against the real clock (it closes out anything older than void_days), so "yesterday" must be
+    # real-clock yesterday. NOW - 86400 is a fixed 2026-12-01 and fell outside the window once the real date passed ~12-08.
+    E.store_x("update slate_plan set kick=? where planned=1", (__import__('time').time() - 86400,))
     ids = {r["bet_type"]: r["tickers"] for r in E.store_rows("select bet_type, tickers from slate_plan where planned=1 and bet_type in ('single','small')")}
     res = {t: "yes" for t in ids["small"].split()}
     one = ids["single"].split()[0]
