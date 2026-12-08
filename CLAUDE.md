@@ -224,7 +224,7 @@ Real money is involved. Pete uses it daily.
   repeated 2026-11-20: "Release on your own"):** that session may release whenever there is enough green in develop,
   without asking each time. All other gates still apply: code review and security review on the release diff, green
   checks, matching versions, screenshots to Pete for visual changes, no new automatic money movement without his opt-in.
-- **Version numbers** are unchanged: `YYYY.MM.DD.N`, currently `2026.12.07.171`. Each release bumps N (N keeps
+- **Version numbers** are unchanged: `YYYY.MM.DD.N`, currently `2026.12.07.172`. Each release bumps N (N keeps
   counting up, it isn't reset) in all three places, which must match: `VERSION` in
   `nfl_combo_planner.py`, `WATCHER_VERSION` in `watcher/combo_watcher.py`, and `version.txt`. Only the release PR
   bumps it; feature PRs don't.
@@ -2771,6 +2771,151 @@ No money number, price, decision, setting or request changes; nothing fetches or
 - **Bet-size cache and more follow-ups (#995, issue #197; MONEY-GATE, only more careful, faster or clearer).** `_lgu_trial_state` returns `'bad'` (still blocks, fails closed, shows the unreadable note) for a trial start more than a day in the future instead of treating it as open; up to a day ahead is an ordinary open trial. `_stake_kelly_cap_cached` keeps the Kelly re-measure answer for `STAKE_CAP_TTL` (60 s) on the live clock only, keyed on the saved Kelly numbers, the multiple, Pete's saved bankroll and how many bet sizes are recorded, and is emptied on every `panel_tx` write made by the same engine copy; the key also holds `_panel_sig()` (row count, the panel's max `ts` which is only its creation time, and the total body length of the saved panel rows; the total body length is what detects a settlement, since settling adds result, pl and fill fields), so a bet settled by ANOTHER engine copy changes the key and the next ask re-measures (the answer can only be lower or equal); the generation check and the store run under `_STAKE_CAP_LOCK`; a call given a time always measures. The re-measure is taken on the whole window and again on only the bets after the saved numbers' time (the last 14 days when unreadable) and takes the LOWER of the two (at least 10 recent bets with a win and a loss, else Pete's start size). In `_fal_plan` the week-long watch for a "decay" step applies only to a tightening, and a decay mark is only written on a tightening. Tests: `tests/suite/t_followups_197.py` (new), one changed line in `t_auto_mix_followups.py`.
 - **Early-cut and loss-cut records reach the database from the engine copy that queued them (#996, issue #198; MONEY-GATE: the learned early-cut verdict now reaches the live sell path).** The watcher loads engine copies `E` (live loop, loss checks, sells), `H` (odds engine; the only place `sale_outcomes` ran) and `A` (web app). `_ecs_note` and `_lcs_note` queue into the queuing copy's `ECS_BUF` / `LCS_BUF`, but the writers (`ecs_tick`, `lcs_flush` via `lcs_resolve`) ran only in `H`, so `early_cut_shadow` and `loss_cut_state` stayed empty, and `ecg_gate()` filled only `H`'s `ECG_CACHE` while the sell path (`more_prog_floor`, `ecg_cached`, smart-sell-more B) reads `E`'s: the progress floor was stuck at 50%. Fix: `shadow_flush(now)` run by new watcher thread `shadow_flush_loop` (every 30 s, own thread, never the live loop, never under `odds.lock`, no network) on `E` in `main()` and on `A` in `webapp_main()`; it writes the rows this copy queued (`ecs_flush`, split out of `ecs_tick`; `lcs_flush`) and refreshes this copy's verdict (`ecg_gate`) when older than 30 minutes (verdict good for `ECG["ttl"]`, 6 h). It does not fill results (`leg_out`, `out`): `H`'s pass does. Errors are swallowed; an unreadable table is the UNREADABLE verdict (every floor back to 50%). No double inserts: each row is queued in exactly one copy and leaves the queue when a flush takes it; `lcs_flush`'s fallback insert runs only when the first failed; `SELLDEC`, the momentum shadow, `price_flush` and `_bp_flush` have no cross-copy gap. Now live: (1) the early-cut loosening of #193, governed by the LENIENT bar of `ecg_gate_rows` (at least 20 settled would-cut rows, t 2.0, bootstrap low end above 5%, replay beats holding after fees), not the strict bar the weekly stepper (`ecg_unlock_gate`) uses; a league that qualifies may step the progress floor 45, 40, 35% (never under 35%), only for a modelled win pick with a fresh two-sided narrow book where the live rule says cut (`early_cut_live`), and only down to a value the stepper wrote (`lv`); everything else stays 50%. (2) Clamp: a saved smart-table (legacy) `sl_prog` is never below `SL_DEFAULT["prog"]` (50%) in `stoploss_params` (the bet's own key, the sport, then "all"), `_knob_own_live` and `_knob_sl`; only a stepper-written step may go under 50%. (3) `loss_cut_state` now fills from E, so the evidence-gated loss-cut veto (#171: `lcs_tick` / `_lcs_rows`) and the Let-it-ride replay input (`lcs_replay_rows`) go live per league once enough settled rows exist (tables start empty, so nothing changes until then); their guards are unchanged (shared evidence gate, one row per pool and game, kill switch, freeze, brake, never on the Pi). Tests: `t_two_copy_flush171.py` (two engine copies on one database; flush wiring asserted by parsing the watcher, mutant-checked; the `leg_fracs` insert branch; legacy `sl_prog` 40% stays 50% in both knob-switch states).
 - **Small review nits from #995 and #996 (#997, issue #199; only more careful, display, comment and test changes).** Every clear of the bet-size cache goes through `_stake_cap_clear`, which bumps a generation counter; a measure notes the generation first and stores its answer only if unchanged, so a measure that read bets just before a settlement cannot store an older, larger multiple after `panel_tx` cleared the cache (callers without `odds.lock` such as `full_auto_view` and `fa_today_view`). A comment records that `panel_restart`'s raw write deliberately leaves the cache alone. The Selling page (`smart_summary`) shows a legacy smart-table `sl_prog` as at least 50% (`_sl_prog_shown`: a null, text, bool or non-finite value shows the default, so one bad entry cannot blank the list), and `_knob_seed` never seeds the stepper below 50%. Shadow inserts were left as they are (`executemany` not worth the risk).
+
+**Release 172: stricter early-cut verdict (#999), toast coordination (#1002), force-off puts a loosened loss guard back (#1001), small cleanups (#1004), and two measure-only research tools: crypto fair value (#1003) and observed-high lock (#1005).** Nothing new is bought; no sizes or prices change.
+
+- **Early-cut floor: a loosening cannot ride a stale lenient verdict (#999, issue #200; MONEY-GATE, only more careful).** **The gap.** The live early-cut verdict (`ecg_gate`, read by `more_prog_floor` on the sell path) uses the lenient bar (20 results, t of 2, 5% bootstrap) over the
+whole record. The strict bar (30 results, t of 3, 2.5% bootstrap, only results since the league's last step) runs only in the weekly stepper. So a floor below 50%
+could keep standing on an older lenient pass after the results since the league's last self-tuning step had turned against it. (A floor below 50% still needs the
+stepper-written `lv` value: `more_prog_floor` only ever raises the clock, never below `lv`.)
+  **The fix.** `ecg_gate` now reads each league's last step from `combo_knobs.json`: the loss-cut clock's own (`lat["sl_prog"]`), else the league's last step of any kind
+(`lstep_at`), else none (the whole record). A window that qualifies on the lenient bar only counts while the results since that step do not turn against it. The window
+goes STALE (and the floor stops above it) when those newer results FAIL the lenient bar, or when there are too few for a verdict (under 20) but at least `hold_min` (3)
+of them and they average a loss or nothing. A small window that is winning, or has only 1-2 results, does not block: the record the stepper already judged stands until
+fresh results contradict it. No clock or calendar: only results decide. A stale window only stops the floor at the window above it (a stale 40% window leaves 45%).
+When every window is stale the overall verdict is a verdict against it (FAILS), not COLLECTING.
+  **Fail closed.** A damaged `combo_knobs.json` (not valid JSON, or not a JSON object, or empty) makes the whole verdict UNREADABLE, so every floor is 50%; before, it read as
+"no step yet" and the lenient verdict stood. A missing file still means no step yet. An unreadable table is UNREADABLE as before.
+  **Post-sale recorder.** `pse_pass` used to clear its whole `done` set past 2000 entries, so combos it had finished could start recording again. `done` is now an ordered
+dict and the oldest entries are evicted one by one.
+  **Tests.** `t_early_cut_strict200.py` (stale pass drops the floor, agreeing fresh results keep it, small losing / winning / tiny windows, stale 40% stops at 45%, anchor on sl_prog's own step, damaged and missing knob file, no recorded step unchanged) and a
+case in `t_post_sale_evidence.py`. Each was mutant-checked (check disabled, since-window ignored, small-window rule removed or loosened, FAILS label, anchor order, damaged-file check, eviction turned back into a reset).
+
+- **Force-off also puts an already-loosened loss guard back (#1001, issue #201; MONEY-GATE, only more careful).** Pete's force-off (`lg265_loosen_ok` false in `combo_knobs.json`) used to stop only NEW loosening. Since the loss guards can loosen live
+(#193), it now also takes back a guard that already loosened.
+  What it reverts: the five loss guards (`sl_prog`, `sl_drop`, `sl_checks`, `sl_span`, `sl_gap`), per group (league, sport, "all"), when the
+group's own live value (`lv`) is loosened. Loosened means looser than the registry's start (e.g. `sl_prog` under 50%, `sl_drop` under 20 pts),
+or the end of a live, not-undone loosening step in the group's history (e.g. `sl_checks` 5 -> 4: still stricter than the start, but a loosening).
+Each goes back to its value from before the loosening (the history is walked back through every kept step that led there; a value with no value
+of its own before is written as the start), and never past the registry's start: a gap in the history, or a result that still reads looser than the
+start, goes to the start itself (`sl_prog` back to 50%). Tighter-than-start values, the hedge / smart-sell knobs and everything else are untouched.
+  How: `lg_force_off_pass` (called first in `knob_pass`, the watcher's loop) writes through `_knob_save` (the same locked read-modify-write the
+stepper, brake and Undo use) with the Undo path's bookkeeping: the group's value, its test value, last-step time (the next step waits for new
+bets), the loosening steps marked undone (and `forced_off`), the watched `lgu` trial closed (`done: "forced_off"`), plus one history line
+("<league> <setting>: back to X from Y. You turned loosening off, so the looser number was taken back."), which is what the Autopilot log and
+status view show (`ap_knob_entries`). No dollars in it. No calendar, clock or evidence gate.
+  The revert leaves the group's `lat` stamp (when the value was set) exactly as it was. In `_knob_own_live` the stamp decides whether the group's own
+value or the smart table's is in use, so keeping it means the revert can never swap a stricter smart-table number for the looser start: the
+value in use only ever goes up (stricter), never down. Closing the watched trial (`done: "forced_off"`) also releases the cross-system hold
+that an open loosening trial put on other loosenings.
+  Safety: fail closed. Only an explicit false does anything (no marker, true, a non-yes/no value or a damaged file do nothing in the write pass; a damaged file
+is already treated as "no values" there). On the READ path a damaged file or a non-yes/no marker counts as off (fail closed), so the clamp applies. The marker is re-checked inside the lock, so a stale decision never reverts after Pete turned loosening back
+on. Idempotent (a second run finds nothing loosened and writes nothing). The two engine copies (watcher and web app) each read the same file and
+write only under its lock; racing runs produce exactly one revert. It can only tighten (`lg_revert_plan` always returns a stricter value). The
+backup (Pi) role never writes. The stepper's own save is skipped for a group the revert changed (its group signature changes, as with Undo).
+  Immediate on the read path: while the force-off holds, `_knob_own_live` returns the pre-loosening value (`_lg_clamp`, force-off re-read at most
+every 5 s; a knob-file save resets that cache only in the copy that wrote it, the other copy catches up within 5 s) for a loosened loss guard in BOTH engine copies, so the web app stops acting on the looser number at once,
+before the watcher writes the revert. Undo can never loosen past the force-off (`_ap_undo_knob` refuses, checked again inside the file lock; the revert line is not offered for Undo),
+and the status view no longer lists a loosened league while it is on.
+  Tests: `t_forceoff_revert201.py` (explicit-false only, chains, prev_own, start clamp, all five guards, tighter values untouched, locked re-check,
+read-path clamp in both copies, Undo guard, `knob_pass` wiring, status view, racing copies and threads, backup role, a randomized never-loosens
+property). Mutant-checked: removing the locked re-check, the read clamp, the Undo guard, the start clamp, the undone marks, the trial close or
+the `knob_pass` call each fails a test.
+
+- **Toast coordination: celebrations say what is coming (#1002, issue #201; screen only, no money path).** `Record.willToast` (record.js) used to guess whether the best-day toast would show by re-running its own step check. That
+guess was wrong once the check had already run (the step is then no longer "not best -> best", so the winning-day words
+showed next to the best-day toast), and wrong when the toast would be dropped at its turn (page left Live or hidden).
+  Now a small registry in `moments.js` (`intentReg(id, ms)`, `intentHas(id)`, `intentDone(id)`, kept in `S.intents`) lets a
+celebration register that a toast is coming when it schedules it and clear it when it has shown or been dropped. Every
+intent also expires by itself, so a toast that never fires cannot answer "yes" for ever. `Record.check` registers
+`'best'` when it schedules the toast (safety-net expiry `TOAST_DELAY + 5000`) and clears it at the toast's turn.
+`Record.willToast` returns true for a registered intent, false when the page is hidden or not on Live, else the old read-only
+step check. `delight.js` is unchanged: it still asks `willToast` and skips the winning-day words when the best-day toast is coming.
+  Slot rules are unchanged: an urgent `alert` toast never waits; other non-score toasts re-check the slot up to 6 times, then
+drop silently; a score toast waits at most `SCORE_WAIT_MS`; no dollar amount is ever counted up. No celebration was removed:
+the best-day toast, the winning-day toast, confetti and glow all still happen; only the wrong "both at once" case is gone.
+  Test: `tests/suite/test_toast_coord_201.py` (registry, `willToast` with and without an intent and off Live, end to end shown
+and dropped). Mutant-checked: ignoring the intent, dropping the view guard, never clearing, never registering and no expiry
+each fail it.
+
+- **Small cleanups from the #999 / #1001 reviews (no new money behaviour) (#1004, issue #172; words and bookkeeping only).** Undo of a loosening step, refused at the locked re-check because Pete turned loosening off in the gap, now says so plainly ("it would loosen a loss guard, and loosening is turned off") instead of "no longer where autopilot left it". The early-cut status line now has plain words for the small "too few results but losing" window (`fresh: "LOSING"`): it is named in the Autopilot status view when the overall verdict is against acting early. The step-log line for a force-off revert that was not taken back no longer appends an empty string. `lg_force_off_pass` no longer creates an empty `lat` record for a group that had none.
+
+- **Crypto fair-value report (#1003, issue #172; offline measure-only tool).** `tools/cryptofair_report.py` is an offline, hand-run command that asks one question: does a plain Black-Scholes fair price for
+Kalshi's hourly/daily Bitcoin and Ether "above X" markets (KXBTCD, KXETHD) beat the ask by enough to pay the taker fee? It changes
+no trading code, places no order, reads no account and never starts the app.
+  **How it measures.** For every settled market of the last 120 days it takes entry snapshots 60, 30, 10 and 5 minutes before close.
+Spot is the Coinbase Exchange 1-minute close; vol is the stdev of 1-minute log returns over the prior 60 minutes (`--vol-window
+1440` for the 24h variant); fair = N(d2), zero drift, d2 = (ln(spot/strike) - s^2/2) / s with s = vol x sqrt(minutes left).
+Strikes within 0.05% of spot are dropped. The quote is Kalshi's bid/ask candle (YES ask; NO ask = 1 - YES bid), net return per
+contract = payoff - ask - 0.07 x ask x (1 - ask) (the same smooth fee as `nonsports_shadow_report.py`).
+  **Pre-registered, before any data was looked at.** H1: buying the side where model fair beats the ask by >= 5 cents nets a
+positive return per contract after the fee. H2 (counter): the market is efficient, net <= 0. Only H1 gets a verdict: PROVE =
+>= 60 Eastern-time days AND >= 300 contracts AND the 5th percentile of the whole-day bootstrap (`day_bootstrap`, 2000 resamples,
+seeded) of mean net cents > 0; KILL = same sample AND the 95th percentile < 0; everything else, and any cut-short download,
+INCONCLUSIVE. Edge buckets (3/5/10 cents), minutes to expiry, BTC vs ETH, YES vs NO and the calibration table (model vs realized
+by decile) print counts and averages only. The last line is a paste-able `RESULT: cryptofair verdict=... contracts=... days=...
+mean_net_c=... p5_c=... p95_c=...`. Cents per contract only; no dollar amounts, balances or tickers.
+  **Gate for any later live use** (a decision for Pete, never acted on here): 60+ days, >= 300 contracts at the 5-cent edge, a
+positive lower (5th percentile) bootstrap bound, and Pete's explicit go-ahead.
+  **Safety (copied from flscan).** Public GETs only; the allowlist is per host (`api.elections.kalshi.com` market and candle paths,
+`api.exchange.coinbase.com` BTC-USD/ETH-USD candles) and is re-checked on every redirect. A gap between requests, Retry-After
+honoured, doubling back-off, a hard `--max-requests` budget (default 15000), a stop after 3 give-ups (INCOMPLETE, no PROVE or
+KILL). Answers cache to `~/dev/research/cryptofair` (outside the repo), so reruns resume. `--estimate` prints the request count and
+sends nothing. Run it by hand, never from the app loops. To save requests, strikes more than 5% from spot (>10 sigma at 60 minutes,
+asks near 1c or 99c) skip the Kalshi candle download.
+  **Caveats to read the output with.** (1) Kalshi settles on the CF Benchmarks BRTI, a 60-second multi-venue average; spot here is
+Coinbase alone, so there is a basis that blurs strikes near spot. (2) Hourly candles are coarse: at the 30/10/5-minute snapshots
+the last completed candle can be up to an hour old, and a stale ask could not have been hit; that flatters H1 when the model has
+fresher information than the quote. The report prints the median quote age and a fresh-quote (<= 15 min) count. `--candle-minutes
+1` uses minute candles for a fair test at many more requests. (3) Contracts are market x snapshot entries and are correlated
+inside a day, which is why whole days are resampled. (4) Taker fee is the smooth formula; the real fee rounds up per order.
+  **Tests:** `tests/suite/t_cryptofair_report.py` (fee and N(d2) math, vol, entry rows, bootstrap by day, verdict logic, network
+allowlist, retry/budget, full faked run), each rule paired with a mutant that must be caught. No network.
+
+- **Observed-high lock report (#1005, issue #172; offline measure-only tool).** `tools/tempdead_report.py` is an offline, hand-run command that asks one question about Kalshi's daily high-temperature markets
+(KXHIGH*): by mid/late afternoon the day's high is largely fixed, so does the market still sell the sure side cheaply? It changes no
+trading code, places no order, reads no account and never starts the app. It does not duplicate the weather tools already in the repo:
+`wxtail_report` tests the cheap tail brackets from the settled history alone, and `weather_edge_backtest` tests a forecast model against
+the day-before price. This one uses what has already happened that day (the running maximum), not a forecast.
+  **How it measures.** For about 8 cities (NYC, CHI, MIA, AUS, LAX, DEN, PHL, HOU) over the last 150 days, and for each local hour from
+15:00 to 22:00: the observed max is the highest airport reading (Iowa Environmental Mesonet ASOS archive, keyless; routine and special
+reports) over the climate day, rounded half up to whole degrees F. A bracket is **ruled out** once that max is above the bracket's top,
+and an "or above" bracket is **hit** once the max is at or above its bottom. The tool takes the last hourly Kalshi bid/ask candle at or
+before the entry and buys the sure side at its ask: NO on a ruled-out bracket (NO ask = 1 - YES bid) only if its YES bid is at least 4
+cents (above 3), YES on a hit bracket only if its YES ask is at most 96 cents (below 97). It settles each entry on the real market
+result, net of the taker fee 0.07 x P x (1 - P) (the same smooth fee as the other reports). Brackets within 1 F of the observed max (the
+rounding risk zone, gap under 2 whole degrees from the bracket edge) are left out of H1 and printed as their own count.
+  **The settlement window.** Settlement is the NWS Daily Climate Report in whole degrees F over the local standard-time day, which is
+midnight to midnight standard time, i.e. 1am to 1am during daylight saving. `lst_start()` builds that window (the January offset of the
+city's zone), entries use wall-clock hours (`entry_ts`). METARs are tenths of a degree converted from Celsius, so the whole-degree report
+and the METAR-derived max can differ by 1 F; hourly METARs also miss between-report peaks, which can only understate the max (a lock built
+on it stays true). The risk the other way, a preliminary high that the final report lowers (Kalshi may delay settlement until the final
+report), is why the 1 F zone is excluded and why every bracket that settled against its lock is counted (`settled_against_lock`).
+  **Pre-registered, before any data was looked at.** H1: buying the locked side nets a positive return per contract after the fee. H2
+(counter): the market already prices the lock, net <= 0. Only H1 gets a verdict: PROVE = >= 60 local days AND >= 300 contracts AND the 5th
+percentile of the whole-day bootstrap (`day_bootstrap`, 2000 resamples, seeded) of mean net cents > 0; KILL = same sample AND the 95th
+percentile < 0; everything else, and any cut-short download, INCONCLUSIVE. Contracts are bracket x hour entries and are heavily
+correlated inside a day, which is why whole local days are resampled. Everything else (side, local hour, city, the 1 F risk zone, first
+hour per bracket) prints counts and averages only. The last line is a paste-able `RESULT: tempdead verdict=... contracts=... days=...
+mean_net_c=... p5_c=... p95_c=... against_lock=... median_quote_age_min=... fresh_contracts=... complete=...`. Cents per contract, counts
+and fractions only; no dollar amounts, balances or tickers.
+  **Stale quotes flatter H1.** Hourly candles can be old: the last completed candle at or before the entry is used (up to 2 hours old,
+`--max-quote-age-min`), and a stale quote could not have been hit. The sure side was usually dearer later in the day, so a stale-quote
+win overstates what anybody could have bought. The report prints the median quote age and the count of fresh (<= 15 minute) contracts;
+read the fresh line before believing a PROVE.
+  **Gate for any later live use** (a decision for Pete, never acted on here): 60+ days, >= 300 contracts, a positive lower (5th percentile)
+bound, a fresh-quote subset that still points the same way, and Pete's explicit go-ahead. A PROVE here would be a reason to start a
+forward shadow that logs depth at the touch, not a reason to trade.
+  **Safety (copied from `cryptofair_report`).** Public GETs only: Kalshi market and candle paths and `mesonet.agron.iastate.edu`
+`/cgi-bin/request/asos.py`; per-host exact-path allowlist, re-checked on every redirect. A gap between requests (0.4 s), Retry-After
+honoured, doubling back-off, a hard `--max-requests` budget (default 6000), a stop after 3 give-ups (INCOMPLETE, no PROVE or KILL).
+Answers cache to `~/dev/research/tempdead` (outside the repo), so reruns resume. `--estimate` prints the request count and sends nothing.
+To save requests the Kalshi candle download is skipped for brackets that the observed max never locks (decided from observations only,
+never from the result), and the historical market list, which is newest first and ignores a date filter, stops paging once it passes the
+window. Run it by hand, never from the app loops.
+  **Tests:** `tests/suite/t_tempdead_report.py` (fee, bracket and lock rules, the standard-time day in winter and summer, the IEM parser,
+entry rows with the risk zone, price limits, quote age and wrong locks, bootstrap by day, verdict logic, network allowlist and redirects,
+retry/budget, paging stop, a full faked run with a rerun from cache), each rule paired with a mutant that must be caught. No network.
 
 ### Selling: smart sell everywhere
 - Smart sell runs on **every bet**: combos, singles, spreads, totals — the app's and ones Pete places on Kalshi
