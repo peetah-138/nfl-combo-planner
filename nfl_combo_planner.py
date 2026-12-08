@@ -35428,10 +35428,15 @@ def lg_force_off_pass(now=None):
         def put(d):
             if d.get(LGU_FORCE_OFF_MARKER) is not False:          # re-checked under the lock: only an explicit false reverts
                 return
-            for g, name, cur in lg_loose_values(d):
+            # every plan is made BEFORE anything changes: a revert's own history line can push the oldest line out of the 12-line cap, and that
+            # line may be the only step that made another guard of the same league count as loosened (its plan would then be None)
+            plans = [(g, name, cur, lg_revert_plan(d["groups"][g], name, cur)) for g, name, cur in lg_loose_values(d)]
+            for g, name, cur, plan in plans:
+                if not plan:
+                    continue
                 e = d["groups"][g]
                 k = KNOB_BY[name]
-                target, chain, clamped = lg_revert_plan(e, name, cur)
+                target, chain, clamped = plan
                 lv = e["lv"]
                 lat = e["lat"] if isinstance(e.get("lat"), dict) else {}
                 lv[name] = target                                   # the value goes back; its stamp (`lat`) is left exactly as it was, so the revert

@@ -424,3 +424,16 @@ for _ in range(1500):
     if E.lg_revert_plan({"hist": hist2}, name, tgt) is not None:
         okr = False
 ok("1500 random histories: the plan is always stricter and a second pass is a no-op (%d reverts planned)" % n_rev, okr and n_rev > 50)
+
+# ---- 21. two loosened guards in one league, history at the 12-line cap: the first revert's new line pushes out the only line that made the
+#          second guard loosened. Every plan is made first, so nothing raises and the other revert is still saved.
+fill = [{"at": int(now - 3000 + i), "knob": "sl_checks", "from": 4, "to": 5, "live": False} for i in range(9)]
+cap_hist = [step("sl_span", 210, 180, True, now - 4000)] + fill + [step("sl_prog", 0.50, 0.45, True, now - 2000), step("sl_prog", 0.45, 0.40, True, now - 1000)]
+put_file({"nba": {"lv": {"sl_span": 180, "sl_prog": 0.40}, "lat": {"sl_span": now - 4000, "sl_prog": now - 1000},
+                  "v": {"sl_span": 180, "sl_prog": 0.40}, "hist": cap_hist}}, marker=False)
+ok("cap scenario setup: history is exactly 12 lines", len(cap_hist) == 12)
+said = E.lg_force_off_pass(now + 10)
+g_ = json.load(open(KF))["groups"]["nba"]
+ok("history at the 12-line cap: the pass does not raise and saves the sl_prog revert (0.40 back to 0.50)", g_["lv"]["sl_prog"] == 0.50 and len(said) >= 1)
+ok("history at the 12-line cap: a second pass is a no-op", E.lg_force_off_pass(now + 20) == [] and json.load(open(KF))["groups"]["nba"] == g_)
+reset()
