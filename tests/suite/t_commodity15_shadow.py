@@ -524,7 +524,6 @@ def j_backfill():
         def __exit__(self, *a): return False
     def fake_open(req, timeout=0):
         seen.append(req.full_url)
-        u = req.full_url
         return _R(_json.dumps({"candlesticks": []}).encode())
     real_open = BF.urllib.request.urlopen
     BF.urllib.request.urlopen = fake_open
