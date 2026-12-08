@@ -37,6 +37,7 @@ CFG = {
     "sig_shadow": True,   # record the early-exit test's shadow tables (write-only, nothing reads them); false = off
     "polymarket_shadow": True,   # record-only Kalshi vs Polymarket price log (public read-only data; nothing decides from it); false = off
     "nonsports_shadow": True,   # paper-only Bitcoin daily / weekly gas ladder log (public Kalshi prices + settled result; no orders, nothing decides from it); false = off
+    "commodity15_shadow": True,   # measure-only 15-minute commodity (gold, silver, oil...) up/down price log (public Kalshi prices + settled result; no orders, nothing decides from it); false = off
     "broad_shadow": True,   # watch-all recorder (bp_* tables): price paths + signals for every market already fetched; write-only; false = off
     "wp_shadow": True,    # (#483) record ESPN win chance beside Kalshi and our model (write-only, nothing reads it); false = off
     "wp_hist": True,      # (#483) keep ESPN's win-chance history and betting line for followed games (rate-limited GETs); false = off
@@ -28087,6 +28088,7 @@ FAL_NOT_WIRED = (
     ("Prop practice run", "it has no pass mark yet, and no full-auto number depends on it"),
     ("Bitcoin daily ladder practice run", "paper only: it has no pass mark yet, and no full-auto number depends on it"),
     ("Weekly gas practice run", "paper only: it has no pass mark yet, and no full-auto number depends on it"),
+    ("15-minute commodity practice run", "measure only: it has no pass mark yet, and no full-auto number depends on it"),
     ("Market-odds weighting", "it already steers long-shot ideas on its own; no full-auto number depends on it"))
 
 
@@ -43109,6 +43111,241 @@ def nss_resolve(now=None, limit=60):
         return n
     except Exception as err:
         console_note(f"nonsports shadow resolve: {type(err).__name__}")
+        return 0
+
+
+# ================================================================ 15-minute commodity window shadow (measure only, record only)
+# Kalshi lists 15-minute "up or down" markets on commodities (gold, silver, WTI, Brent, natural gas, copper, platinum, palladium,
+# coffee): one market per series per window, YES = "the price at the window's end is at least the price at its start". Pete's idea
+# to MEASURE: does the up or the down side drift to about 20 cents mid-window, and would a buy there plus a resting sell collect
+# more than the fee and the spread cost? This block only RECORDS public market data (no key, no account, no order, no stake) into
+# `c15_snap` (a snapshot every ~15 s while a window is open) and `c15_result` (the settled answer). NOTHING decides from them:
+# only tools/commodity15_report.py (read-only) and the resolver below read the tables. A measured edge could only ever become live
+# later through the shared evidence gate plus an Opus review. Every failure is swallowed; an outage costs rows, never anything
+# else. Prices are fractions of 1. The series list is DISCOVERED (Kalshi's /series, category Commodities, frequency fifteen_min,
+# hourly), with C15["seed"] only as the fallback when that read fails.
+C15 = {"every": 15,              # seconds between reads of one series (one small /markets request each: one open market)
+       "disc_every": 3600, "categories": ("Commodities",),
+       "keep_days": 21, "max_rows": 800_000, "prune_every": 600, "resolve_every": 600, "gap": 0.25,
+       "seed": ("KXGOLD15M", "KXSILVER15M", "KXWTI15M", "KXBRENT15M", "KXNATGAS15M", "KXCOPPER15M", "KXPLATINUM15M",
+                "KXPALLADIUM15M", "KXCOFFEE15M"),
+       "series": {}, "info": {}, "disc_at": 0.0, "last": {}, "pause_until": 0.0, "errs": 0, "pruned": 0.0, "tbl": None}
+
+
+def _c15_on():
+    """The kill switch, read from the shared settings file too, so a saved false stops every engine."""
+    try:
+        return bool(shared_flag("commodity15_shadow"))
+    except Exception:
+        return bool(CFG.get("commodity15_shadow", True))
+
+
+def _c15_tables():
+    db = STORE.get("db")
+    if db is None or C15["tbl"] is db:
+        return db is not None
+    ok = store_x("create table if not exists c15_snap(id integer primary key, ts real, series text, ticker text, event text, "
+                 "open_ts real, close_ts real, yes_bid real, yes_ask real, no_bid real, no_ask real, last real, vol real, "
+                 "strike real, tin real, tleft real)") is not None
+    ok = store_x("create index if not exists c15_snap_t on c15_snap(ticker, ts)") is not None and ok
+    ok = store_x("create index if not exists c15_snap_ts on c15_snap(ts)") is not None and ok
+    ok = store_x("create table if not exists c15_result(ticker text primary key, series text, event text, open_ts real, "
+                 "close_ts real, strike real, final_value real, result integer, ts real)") is not None and ok
+    ok = store_x("create index if not exists c15_result_close on c15_result(close_ts)") is not None and ok
+    if ok:
+        C15["tbl"] = db
+    return ok
+
+
+def c15_parse_series(payload, categories=None):
+    """Pure: {ticker: info} of the 15-minute series in a Kalshi /series answer (frequency fifteen_min, a listed category, not a
+    TEST series). Never raises."""
+    out = {}
+    try:
+        cats = tuple(categories or C15["categories"])
+        for s in (payload or {}).get("series", []) or []:
+            try:
+                t = str(s.get("ticker") or "")
+                if not t or s.get("frequency") != "fifteen_min" or s.get("category") not in cats or t.endswith("TEST"):
+                    continue
+                out[t] = {"title": str(s.get("title") or "")[:60], "category": s.get("category"),
+                          "fee_type": s.get("fee_type"), "fee_multiplier": s.get("fee_multiplier")}
+            except AttributeError:
+                continue
+    except Exception:
+        return {}
+    return out
+
+
+def c15_discover(now=None):
+    """Re-read the series list (at most hourly; one small public request). A failed read keeps what was found before, or the seed."""
+    now = now or time.time()
+    if C15["series"] and now - C15["disc_at"] < C15["disc_every"]:
+        return C15["series"]
+    C15["disc_at"] = now
+    found = {}
+    for cat in C15["categories"]:
+        try:
+            r = requests.get(f"{KALSHI}/series", params={"category": cat}, timeout=20)
+            r.raise_for_status()
+            found.update(c15_parse_series(r.json(), (cat,)))
+        except Exception as err:
+            console_note(f"commodity15 discover: {type(err).__name__}")
+    if found:
+        C15["series"], C15["info"] = dict(found), found
+    elif not C15["series"]:
+        C15["series"] = {t: {} for t in C15["seed"]}
+    return C15["series"]
+
+
+def c15_plan(markets, series, now=None):
+    """Pure: one row dict per OPEN window market of `series` (open_time <= now < close_time) with at least one readable price.
+    Never fetches, never raises. tin = seconds into the window, tleft = seconds to the close."""
+    out = []
+    try:
+        now = now or time.time()
+        for m in markets or []:
+            try:
+                t = str(m.get("ticker") or "")
+                if not t.startswith(series) or (m.get("status") or "open").lower() not in ("open", "active"):
+                    continue
+                o, c = _iso_dt(m.get("open_time")), _iso_dt(m.get("close_time"))
+                if o is None or c is None:
+                    continue
+                ots, cts = o.timestamp(), c.timestamp()
+                if not (ots <= now < cts):
+                    continue
+                yb, ya = _nss_px(m, "yes_bid"), _nss_px(m, "yes_ask")
+                nb, na = _nss_px(m, "no_bid"), _nss_px(m, "no_ask")
+                if yb is not None and ya is not None and yb > ya + 1e-9:
+                    continue                                   # a crossed book is bad data: no row
+                last = _nss_px(m, "last_price")
+                if yb is None and ya is None and last is None:
+                    continue
+                try:
+                    vol = float(m.get("volume_fp"))
+                    vol = vol if math.isfinite(vol) else None
+                except (TypeError, ValueError):
+                    vol = None
+                try:
+                    strike = float(m.get("floor_strike"))
+                    strike = strike if math.isfinite(strike) else None
+                except (TypeError, ValueError):
+                    strike = None
+                out.append({"series": series, "ticker": t, "event": str(m.get("event_ticker") or t.rsplit("-", 1)[0]),
+                            "open_ts": ots, "close_ts": cts, "yes_bid": yb, "yes_ask": ya, "no_bid": nb, "no_ask": na,
+                            "last": last, "vol": vol, "strike": strike, "tin": round(now - ots, 1), "tleft": round(cts - now, 1)})
+            except Exception:
+                continue
+    except Exception as err:
+        console_note(f"commodity15 plan: {type(err).__name__}")
+        return []
+    return out
+
+
+def c15_write(plan, now=None):
+    """Store the plan's rows; prune by age and row count (at most every C15['prune_every'] s). Returns rows written; never raises."""
+    try:
+        if not plan or not STORE.get("db") or not _c15_on() or not _c15_tables():
+            return 0
+        now = now or time.time()
+        rows = [(now, r["series"], r["ticker"], r["event"], r["open_ts"], r["close_ts"], r["yes_bid"], r["yes_ask"], r["no_bid"],
+                 r["no_ask"], r["last"], r["vol"], r["strike"], r["tin"], r["tleft"]) for r in plan]
+        with _SLOCK:
+            db = STORE["db"]
+            db.execute("begin")
+            try:
+                db.executemany("insert into c15_snap(ts, series, ticker, event, open_ts, close_ts, yes_bid, yes_ask, no_bid, no_ask, "
+                               "last, vol, strike, tin, tleft) values(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", rows)
+                if now - C15["pruned"] >= C15["prune_every"]:
+                    C15["pruned"] = now
+                    db.execute("delete from c15_snap where ts < ?", (now - C15["keep_days"] * 86400,))
+                    db.execute("delete from c15_snap where id <= (select max(id) from c15_snap) - ?", (C15["max_rows"],))
+                    db.execute("delete from c15_result where close_ts < ?", (now - C15["keep_days"] * 86400,))
+                db.execute("commit")
+            except Exception:
+                db.execute("rollback")
+                raise
+        return len(rows)
+    except Exception as err:
+        console_note(f"commodity15 write: {type(err).__name__}")
+        return 0
+
+
+def c15_run(now=None):
+    """One pass: discover the series (hourly), then for each series whose own 15 s clock is due read its open market (no lock, no
+    account) and store a snapshot. Returns rows written; never raises. Kill switch off = no request, no row. Skips the whole pass
+    while the account reads are cooling down from a 429, and backs off (1, 2, 4 ... 5 minutes) after a failed read."""
+    n = 0
+    try:
+        wall = now is None
+        now = now or time.time()
+        if not _c15_on() or not STORE.get("db") or not _c15_tables():
+            return 0          # no history file to write to: make no request at all
+        if shadow_cooling() or now < C15["pause_until"]:
+            return 0
+        shadow_jitter()       # one random wait per pass, no lock held
+        if shadow_cooling():
+            return 0
+        series = c15_discover(now)
+        for s in sorted(series):
+            try:
+                if now - C15["last"].get(s, 0.0) < C15["every"]:
+                    continue
+                C15["last"][s] = now
+                got = fetch_series_raw(s)                      # fails fast on a 429 (no pause); no lock held
+                t = time.time() if wall else now
+                n += c15_write(c15_plan(got, s, t), t)
+                C15["errs"] = 0
+            except Exception as err:
+                C15["errs"] += 1
+                C15["pause_until"] = now + min(300, 60 * 2 ** (C15["errs"] - 1))
+                console_note(f"commodity15 {s}: {type(err).__name__}")
+                break                                          # a refused read: stop this pass, rest, try again later
+            _shadow_sleep(C15["gap"] if wall else 0)
+    except Exception as err:
+        console_note(f"commodity15: {type(err).__name__}")
+    return n
+
+
+def c15_resolve(now=None, limit=100):
+    """Record Kalshi's settled answer (and its final value) for windows that have closed. A window still unsettled after 3 days is
+    marked -1 (ignored by the report). Public /markets read only; never raises."""
+    try:
+        if not _c15_on() or not STORE.get("db") or not _c15_tables() or shadow_cooling():
+            return 0
+        now = now or time.time()
+        todo = store_rows("select ticker, series, event, open_ts, close_ts, strike from c15_snap s where close_ts < ? and not exists "
+                          "(select 1 from c15_result r where r.ticker = s.ticker) group by ticker order by close_ts limit ?",
+                          (now - 120, limit))
+        n = 0
+        for i in range(0, len(todo), 50):
+            chunk = todo[i:i + 50]
+            shadow_jitter()
+            try:
+                r = requests.get(f"{KALSHI}/markets", params={"tickers": ",".join(x["ticker"] for x in chunk)}, timeout=20)
+                r.raise_for_status()
+                got = {m.get("ticker"): m for m in r.json().get("markets", [])}
+            except Exception as err:
+                console_note(f"commodity15 resolve: {type(err).__name__}")
+                break
+            for x in chunk:
+                m = got.get(x["ticker"]) or {}
+                res = m.get("result")
+                void = res not in ("yes", "no") and x["close_ts"] < now - 3 * 86400
+                if res in ("yes", "no") or void:
+                    try:
+                        fv = float(m.get("expiration_value"))
+                        fv = fv if math.isfinite(fv) else None
+                    except (TypeError, ValueError):
+                        fv = None
+                    store_x("insert or replace into c15_result(ticker, series, event, open_ts, close_ts, strike, final_value, result, ts) "
+                            "values(?,?,?,?,?,?,?,?,?)", (x["ticker"], x["series"], x["event"], x["open_ts"], x["close_ts"],
+                                                          x["strike"], fv, (1 if res == "yes" else 0) if res in ("yes", "no") else -1, now))
+                    n += 1
+        return n
+    except Exception as err:
+        console_note(f"commodity15 resolve: {type(err).__name__}")
         return 0
 
 

@@ -5808,6 +5808,27 @@ def ns_shadow_loop(odds, every=120):
         time.sleep(every)
 
 
+def c15_shadow_loop(odds, every=15):
+    """Measure only: note Kalshi's public 15-minute commodity up/down prices every ~15 s while a window is open, then the settled
+    answer (engine `c15_*`). Public market reads only, no lock held, no account, no order. Every failure is swallowed: nothing here
+    can touch a decision, an order or a page. Nothing but tools/commodity15_report.py reads what it writes."""
+    time.sleep(230)
+    last_resolve = 0
+    while True:
+        try:
+            H = odds.engine()
+            if hasattr(H, "c15_run") and H.shared_flag("commodity15_shadow"):
+                n = H.c15_run()
+                if n:
+                    log(f"commodity15 shadow: recorded {n} snapshot(s)")
+                if time.time() - last_resolve > 600:
+                    last_resolve = time.time()
+                    H.c15_resolve()
+        except Exception as err:
+            log("commodity15 shadow skipped:", type(err).__name__)
+        time.sleep(every)
+
+
 # ---------------------------------------------------------------- dev Mac log reading (issue #377, docs/LOG_ACCESS.md)
 # A read-only, redacted tail of this Mac's logs for the dev Mac, over Tailscale only. Off until Pete turns on
 # Settings › This Mac › "Let the dev Mac read logs" on this Mac itself, which makes a read-only code (only its SHA-256
@@ -6930,6 +6951,7 @@ def main():
         threading.Thread(target=accuracy_loop, args=(odds,), daemon=True, name="accuracy").start()
         threading.Thread(target=pm_shadow_loop, args=(odds,), daemon=True, name="pmshadow").start()
         threading.Thread(target=ns_shadow_loop, args=(odds,), daemon=True, name="nsshadow").start()
+        threading.Thread(target=c15_shadow_loop, args=(odds,), daemon=True, name="c15shadow").start()
         if conf.get("webapp", True):
             start_webapp()
     if not backup:                                     # the Ready-to-promote scoreboard and its one-time push (#541)
