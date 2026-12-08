@@ -1,7 +1,7 @@
 # CHECK: group=engine
 """#910 follow-up: direct tests for the guards a reviewer could remove without a test noticing. Each has a plain control
 that shows the all-picks-must-hit behaviour the guard switches off, so removing the guard fails a check. No network."""
-import os, tempfile, importlib.util
+import os, tempfile, importlib.util, datetime
 os.environ["COMBOWATCH_HOME"] = os.path.abspath("wahome")
 spec = importlib.util.spec_from_file_location("E", "wahome/engine.py"); E = importlib.util.module_from_spec(spec); spec.loader.exec_module(E)
 E.store_open(os.path.join(tempfile.mkdtemp(), "h.db")); E.HERE = tempfile.mkdtemp()
@@ -9,6 +9,9 @@ E.console_note = lambda *a, **k: None
 ok = lambda n, c: print(("PASS " if c else "FAIL ") + n)
 
 A, B = "KXNFLGAME-26NOV22BUFKC-KC", "KXNFLGAME-26NOV22DALNYG-DAL"
+# edge_stats only reads accounts whose week is inside its 150-day lookback of the REAL clock, so the week must come from the
+# real clock too (a fixed "2026-11-22" aged out in April 2027).
+WEEK = (datetime.date.today() - datetime.timedelta(days=3)).isoformat()
 LEGS = [{"ticker": A, "event": A.rsplit("-", 1)[0], "side": "yes"}, {"ticker": B, "event": B.rsplit("-", 1)[0], "side": "yes"}]
 
 # ---- edge_stats games_say: a flagged cashed combo is not scored won/lost from its picks ----
@@ -18,7 +21,7 @@ E.fetch_results = lambda t: {A: "yes", B: "yes"}
 
 def cashed(t, **extra):
     return {"ticker": t, "legs": [dict(l) for l in LEGS], "cost": 3.0, "pays": 10.0, "full_pays": 10.0, "status": "cashed",
-            "back": 5.0, "week": "2026-11-22", "lg": "nfl", **extra}
+            "back": 5.0, "week": WEEK, "lg": "nfl", **extra}
 
 
 plain = E.edge_stats([cashed("KXMVE-P")])
