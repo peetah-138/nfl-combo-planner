@@ -3170,6 +3170,7 @@ swallowed, flush/prune/caps, settlement scoring, gate, and mutants: margin remov
 ignored, gate dedupe removed), `t_chooser_report.py`.
 
 - **209: Spectacular pass (issue 172), display only.**
+- **Spectacular review fixes (display only).** The leg-progress strip now replaces the per-leg dots in the row title on 3+ leg combos (`.trow:has(>.spx-prog) .sweat` is hidden), so there is one picture of leg progress and one colour meaning; the leg-landed glow is a soft radial glow kept near the strip, the score pulse is a uniform small grow, a strip redrawn mid-animation resumes (negative delay from elapsed time), hover lift also shows on keyboard focus, the Sold/Bought check mark draws under reduced motion, `html.nomo` and `data-motion=off`, and the Autopilot practice label reads "Ranking practice run".
 
 Nothing here reads or changes a price, bet, cap, Pause, setting or rule. No dollar amount ever counts up.
 

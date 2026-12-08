@@ -27064,7 +27064,7 @@ FAL_NOT_WIRED = (
     ("Combo practice trader", "display only; it has no pass mark yet"),
     ("Signal practice run", "it has no pass mark yet, and no full-auto number depends on it"),
     ("Broad practice run", "it has no pass mark yet, and no full-auto number depends on it"),
-    ("Rank shadow practice run", "paper only: it has no pass mark yet, and no full-auto number depends on it"),
+    ("Ranking practice run", "paper only: it has no pass mark yet, and no full-auto number depends on it"),
     ("Slate practice run", "it has no pass mark yet, and no full-auto number depends on it"),
     ("Prop practice run", "it has no pass mark yet, and no full-auto number depends on it"),
     ("Bitcoin daily ladder practice run", "paper only: it has no pass mark yet, and no full-auto number depends on it"),

@@ -55,3 +55,9 @@ ok("manifest lists both new files before delight", m["css"].index("spectacular.c
 w = open(os.path.join(HERE, "combo_watcher.py"), encoding="utf-8").read(); idx = rd("index.html")
 ok("a vector app icon is served, listed in the manifest (png kept) and linked", 'u.path == "/icon.svg"' in w and '"/icon.svg", "sizes": "any"' in w and '"/icon.png", "sizes": "180x180"' in w
    and 'rel="icon" type="image/svg+xml" href="/icon.svg"' in idx)
+ok("a row with the strip hides the title dots (one picture of leg progress)", ".trow:has(>.spx-prog) .sweat{display:none}" in css)
+ok("hover lift also shows on keyboard focus", ".gt:focus-visible" in css and ".card[onclick]:focus-visible" in css)
+ok("a redrawn strip resumes (negative delay from elapsed time), glow and pulse stay small",
+   "--e" in js and "var(--e,0ms)" in css and "scale(1.12)" in css and "scale(1.2,1.8)" in css)
+ok("the Sold/Bought check mark shows under reduced motion and the no-motion modes",
+   re.search(r"prefers-reduced-motion:reduce\)\{\.okcard circle,\.okcard path\{stroke-dashoffset:0\}", css) is not None and "html.nomo .okcard circle" in css and "[data-motion=off] .okcard path{stroke-dashoffset:0}" in css)
