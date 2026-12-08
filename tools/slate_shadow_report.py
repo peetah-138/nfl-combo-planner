@@ -86,10 +86,20 @@ def league_block(rows, lg, boot):
         types[r["bet_type"]] = types.get(r["bet_type"], 0) + 1
     both = [r for r in picked if r.get("bought") == 1]
     diff = None if gs["mean"] is None or ga["mean"] is None else gs["mean"] - ga["mean"]
+    feed = feed_verdict(gs, ga, diff)
     return {"league": lg, "weeks": len(summ), "rows": len(bets), "picked": len(picked), "bought": len(bought), "both": len(both),
-            "games": games, "covered": cov, "types": types, "share": mean(shares), "shadow": gs, "actual": ga, "diff": diff,
+            "games": games, "covered": cov, "types": types, "share": mean(shares), "shadow": gs, "actual": ga, "diff": diff, "feed": feed,
             "settled_shadow": gs["rows"], "settled_actual": ga["rows"],
             "picks_per_week": (len(picked) / len(summ)) if summ else None}
+
+
+def feed_verdict(gs, ga, diff):
+    """The slate PR 3 readiness gate (same rule as the app's `salloc_gate_rows`): QUALIFIES only when the shadow slate PASSES the gate (at
+    least 40 clusters, oldest 70% and newest 30% above zero, bootstrap low end above zero), the actual buys also have at least 40
+    clusters, and the shadow beat them. Enough clusters and not passing = FAILS; anything less = COLLECTING. Judges only."""
+    if gs["clusters"] < SR.MIN_CLUSTERS or ga["clusters"] < SR.MIN_CLUSTERS or diff is None or gs["verdict"] == "COLLECTING":
+        return "COLLECTING"
+    return "QUALIFIES" if gs["verdict"] == "PROVE" and diff > 0 else "FAILS"
 
 
 def analyse(rows, boot=2000):
@@ -124,6 +134,8 @@ def render(res):
                    f"bought={L['bought']} both={L['both']} covered={cov} shadow_c={c1(s['mean'])} actual_c={c1(a['mean'])} "
                    f"diff_c={c1(L['diff'])} settled_shadow={L['settled_shadow']} settled_actual={L['settled_actual']} "
                    f"avg_share_pct={'n/a' if L['share'] is None else '%.1f' % L['share']} verdict={s['verdict']}")
+        out.append(f"  RESULT slate_alloc_feed league={L['league']} verdict={L['feed']} shadow_clusters={s['clusters']} "
+                   f"actual_clusters={a['clusters']} need={SR.MIN_CLUSTERS} (readiness only: nothing is bought from the slate yet)")
         verdicts.append(f"{L['league']}={s['verdict']}")
         out.append("")
     out.append("RESULT slate_alloc " + " ".join(verdicts or ["COLLECTING"]) +
