@@ -135,6 +135,21 @@ def render(rows, edges, expos, min_n=MIN_N):
     L.append("  notes: %d, with edge above 0: %d, mean edge %s cents; of the %d above 0 with a result, realized %s cents on average" % (
         len(edges), sum(1 for x in e_open if x > 0), _c(sum(e_open) / len(e_open) if e_open else None), len(e_pos),
         _c(sum(e["gain_c"] for e in e_pos) / len(e_pos) if e_pos else None)))
+    if not edges:
+        L.append("  why no edge rows: none were ever written. A note needs the model's chance AND a board price strictly between 0 and 1 for a "
+                 "pick; %d of %d shadow rows say there was nothing to compare with and %d of %d have no score for a pick still to play "
+                 "(the engine counts each skip by reason in memory and prints it hourly: 'chooser: edge notes skipped')." % (
+                     sum(1 for r in rows if "no real offer" in str(r.get("reason") or "")), len(rows),
+                     sum(1 for r in rows if "no score" in str(r.get("reason") or "")), len(rows)))
+    L.append("== shadow rows by reason x live (1 = a game in play) ==")
+    by = {}
+    for r in rows:
+        k = (str(r.get("reason") or "(none)"), "live" if r.get("live") else "not live")
+        by[k] = by.get(k, 0) + 1
+    for (why, lv), n in sorted(by.items(), key=lambda kv: (-kv[1], kv[0])):
+        L.append("  %5d  %-9s %s" % (n, lv, why))
+    if not by:
+        L.append("  none yet")
     L.append("== exposure snapshots (shares of the open stake, no amounts) ==")
     if expos:
         last = expos[-1]
