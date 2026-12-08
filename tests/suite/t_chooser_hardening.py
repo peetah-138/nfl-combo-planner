@@ -3,7 +3,7 @@
 # takes an offer under what the model says the combo is worth (pick and recheck), full-slate and frozen tickets never reach any gate,
 # SELL, CUT and HEDGE evidence must span 3+ different local dates, the money switches read a malformed value as OFF, and the full-slate
 # failure log keeps no raw exception text. No dollar amounts.
-import os, io, json, time, tempfile, importlib.util, contextlib
+import os, json, time, tempfile, importlib.util
 spec = importlib.util.spec_from_file_location("E", "wahome/engine.py"); E = importlib.util.module_from_spec(spec); spec.loader.exec_module(E)
 E.store_open(os.path.join(tempfile.mkdtemp(), "h.db")); E.HERE = tempfile.mkdtemp()
 E.SMART_FILE = os.path.join(E.HERE, "smart.json"); E.SMART_CACHE["at"] = 0
