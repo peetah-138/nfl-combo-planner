@@ -44,7 +44,6 @@ round-half-up of the highest reading. Design and how to read it: docs/changes/20
 """
 import argparse
 import bisect
-import gzip
 import json
 import math
 import random
@@ -96,6 +95,7 @@ MIN_CONTRACTS = 300
 NBOOT = 2000
 MAX_REQUESTS = 6000
 MAX_GIVEUPS = 3
+MAX_BODY_BYTES = 50_000_000       # one answer, raw and unzipped, is never read past this
 MAX_QUOTE_AGE_S = 2 * 3600        # a candle older than this at the entry is not used
 FRESH_AGE_S = 900                 # the "fresh quote" sensitivity subset (counts only)
 
@@ -126,6 +126,39 @@ class AllowlistRedirect(urllib.request.HTTPRedirectHandler):
 
 
 SAFE_OPENER = urllib.request.build_opener(AllowlistRedirect())
+
+
+
+def _read_body(resp):
+    """Body text of one response, never holding more than MAX_BODY_BYTES (the raw read AND the unzipped result). Too big = RuntimeError."""
+    limit = MAX_BODY_BYTES
+    raw = resp.read(limit + 1)
+    if len(raw) > limit:
+        raise RuntimeError(f"answer too big (over {limit // 1_000_000} MB), refused")
+    if resp.headers.get("Content-Encoding") == "gzip":
+        d = zlib.decompressobj(16 + zlib.MAX_WBITS)
+        try:
+            raw = d.decompress(raw, limit + 1)
+        except zlib.error:
+            raise OSError("bad gzip answer")
+        if len(raw) > limit or d.unconsumed_tail:
+            raise RuntimeError(f"answer too big once unzipped (over {limit // 1_000_000} MB), refused")
+        if not d.eof:
+            raise OSError("cut-off gzip answer")
+    return raw.decode()
+
+
+def json_of(txt, empty, kind, what):
+    """Parse an answer as JSON of the expected shape (dict or list); an empty answer is `empty`. Anything else = RuntimeError with a plain message."""
+    if not txt:
+        return empty
+    try:
+        data = json.loads(txt)
+    except ValueError:
+        raise RuntimeError(f"{what}: answer was not JSON")
+    if not isinstance(data, kind):
+        raise RuntimeError(f"{what}: expected a JSON {'object' if kind is dict else 'list'}, got {type(data).__name__}")
+    return data
 
 
 class Client:
@@ -159,10 +192,7 @@ class Client:
             req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept-Encoding": "gzip"})
             try:
                 resp = self.opener(req, 45)
-                body = resp.read()
-                if resp.headers.get("Content-Encoding") == "gzip":
-                    body = gzip.decompress(body)
-                return body.decode()
+                return _read_body(resp)
             except urllib.error.HTTPError as e:
                 if e.code == 404:
                     return None
@@ -218,8 +248,10 @@ def _pages(client, path, params, stop_before=None):
         if cur:
             q["cursor"] = cur
         txt = client.get(f"{KALSHI}{path}?{urllib.parse.urlencode(q)}")
-        d = json.loads(txt) if txt else {}
+        d = json_of(txt, {}, dict, "market list")
         page = d.get("markets", [])
+        if not isinstance(page, list):
+            raise RuntimeError("market list: 'markets' is not a list")
         out += page
         cur = d.get("cursor")
         if not cur:
@@ -275,7 +307,12 @@ def bracket(m):
 def parse_candles(txt):
     """[{t, ac, bc}] ascending by end time: YES ask close and YES bid close as dollars (None if absent)."""
     out = []
-    for c in (json.loads(txt) if txt else {}).get("candlesticks", []):
+    rows = json_of(txt, {}, dict, "candles").get("candlesticks", [])
+    if not isinstance(rows, list):
+        raise RuntimeError("candles: 'candlesticks' is not a list")
+    for c in rows:
+        if not isinstance(c, dict):
+            raise RuntimeError("candles: an entry is not an object")
         def px(side):
             v = c.get(side) or {}
             v = v.get("close_dollars", v.get("close"))

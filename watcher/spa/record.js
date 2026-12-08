@@ -60,7 +60,7 @@ function check(){if(S.view!=='live'||!S.liveNet||document.hidden)return;const d=
  setTimeout(()=>{try{if(typeof intentDone==='function')intentDone('best');}catch(e){}
   if(document.hidden||S.view!=='live')return;try{if(typeof toast==='function')toast(p.fire.text,5000,'good');}catch(e){}},TOAST_DELAY);}
 /* will the best-day toast fire for this picture? The same step check() makes, read only: delight.js asks so the winning-day words are skipped when this one is coming */
-function willToast(d){try{if(typeof intentHas==='function'&&intentHas('best'))return true;}catch(e){}   // (#201) check() already scheduled it (it ran before this question): the step it saw is no longer "not best -> best", but the toast is on its way
+function willToast(d){try{if(typeof intentHas==='function'&&intentHas('best'))return true;}catch(e){}   // (#201) if check() has already scheduled it, the step it saw is no longer "not best -> best" but the toast is on its way. This is not the normal Live refresh order: there delight.js asks from liveMoments, which runs before render, so check() (called after todayFx) has not run yet and the step test below answers
  if(document.hidden||S.view!=='live')return false;   // (#201) it would be dropped at its turn, so it is not coming: the winning-day words may show
  const s=now(d);if(!s.known||!s.on||!prev||prev.day!==s.day||prev.on!==false)return false;
  let seen=null;try{seen=JSON.parse(lget('cw_best')||'null');}catch(e){}
