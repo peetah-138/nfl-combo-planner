@@ -15,4 +15,4 @@ ok("the below_cost knob's description covers the retry rules and the Flexible se
 ok("the 97% guard on a loss cut is still in the code (decision logic unchanged)",
    "line = max(line, flex_fallback_bar(ticker, h, agreed, frac))" in src and "base = CASH_SLIP * agreed" in src and E.CASH_SLIP == 0.97)
 ok("a profit-taking sale's retry floor is still its cost",
-   'None if cutting else h["cost"] * o.get("frac", 1.0)' in src)
+   'None if (cutting or why == "chooser cut") else h["cost"] * o.get("frac", 1.0)' in src)
