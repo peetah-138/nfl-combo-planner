@@ -373,6 +373,33 @@ E.CFG["fullslate"] = False
 known, unknown = E.fs_identity({FSM: hold(3)})
 ok("E ...whatever the switch says", known == {FSM} and not unknown)
 E.CFG["fullslate"] = True
+# (#173) control: the SAME ~8% ticket, identity known (not a full-slate combo), IS cut or hedged by the ordinary rules; so the freeze above is what held it
+ACC.clear(); HEDGED.clear()
+_ph = E.place_hedge; E.place_hedge = lambda *a, **k: HEDGED.append(a) or {}
+L = run(335, ticker=PLAIN, q=0.43)
+E.place_hedge = _ph
+ok("E control: with identity known the same ~8% ticket (an ordinary combo) is cut or hedged", bool(ACC) or bool(HEDGED), (ACC, HEDGED))
+# (#173) a market-less buying/check claim from long ago stops freezing once the week is over; a fresh one still does (fail closed)
+E.store_x("update fullslate_claim set market=NULL, state='check'")
+E.store_x("delete from panel")
+known, unknown = E.fs_identity({FSM: hold(11)})
+ok("E a fresh market-less claim still fails closed", unknown)
+_old = time.time() - 6 * 86400
+E.store_x("update fullslate_claim set ts=?", (_old,))
+known, unknown = E.fs_identity({FSM: hold(11)})
+ok("E a market-less claim older than the week's games no longer freezes (state: %s)" % [r["state"] for r in E.store_rows("select state from fullslate_claim")], not unknown, (known, unknown))
+E.store_x("update fullslate_claim set market=?", (FSM,))
+# (#173) the once-an-hour line when the history file is missing or erroring: no amounts, once per hour
+import io as _io, contextlib as _cl
+E.MINE.pop("fs_unk_db_told", None)
+_db = E.STORE["db"]; E.STORE["db"] = None
+_buf = _io.StringIO()
+with _cl.redirect_stdout(_buf):
+    E.fs_identity({FSM: _h8}); E.fs_identity({FSM: _h8})
+E.STORE["db"] = _db
+_lines = [l for l in _buf.getvalue().splitlines() if "can't tell which held tickets" in l]
+ok("E a missing history file logs one line an hour, no amounts", len(_lines) == 1 and "$" not in _lines[0], _lines)
+E.CFG["fullslate"] = True
 
 # the text shown to people
 E.CFG["fullslate"] = True

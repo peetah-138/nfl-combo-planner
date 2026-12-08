@@ -27051,7 +27051,7 @@ def _full_auto_pass(paused=False, may_trade=True, now=None, log=print):
 #   gate can tune FSX later. No dollars in any text it shows.
 FS = {"max_legs": 16, "min_legs": 6, "share": 0.35, "min_edge": 0.01, "tries": 24, "retry": 1800, "pool_age": 120,
       "keep": 150 * 86400, "max_rows": 20000, "code": "nfl", "note_gap": 300, "kick_margin": 300, "longshot": 0.05,
-      "identity_days": 30, "refresh_gap": 120, "edge_leg": 0.0025, "edge_max": 0.05, "freeze_p": 0.15}
+      "identity_days": 30, "unmarked_days": 4, "refresh_gap": 120, "edge_leg": 0.0025, "edge_max": 0.05, "freeze_p": 0.15}
 FS_POOL = {}              # league code -> (when, plan) from panel_collect (the Mac's own, never the Pi's)
 # The exit policy's numbers (all bounded by fs_params; none a calendar). One rule, measured (tools/fullslate_exit_sim.py): holding is
 # worth V = (chance of winning every game still open) x (the payout). A sale is only worth it when what it NETS (after the selling fee)
@@ -27206,7 +27206,7 @@ def fs_edge_needed(n_legs):
 
 def fs_quote_gate(c, q):
     """The EV gate on Kalshi's REAL quote: None when model chance x payout (all-in; the quote's price already includes the fee) beats the
-    stake by at least FS["min_edge"], else the reason it is skipped. Anything unreadable is a skip (fail closed)."""
+    stake by at least fs_edge_needed(n) (n = the legs in the combo), else the reason it is skipped. Anything unreadable is a skip (fail closed)."""
     try:
         chance = math.prod(float(l["fair"]) for l in c["legs"])
         pays, stake = float(q["pays"]), float(c["stake"])
@@ -27458,6 +27458,17 @@ def fs_exit_decision(s, prm=None):
                             f"{margin * 100:.0f}% margin for the model being wrong; lock in the profit.", line)
 
 
+def _fs_unknown_note(why):
+    """(#173) One line an hour, no amounts, when full-slate identity can't be settled because the history file is missing or erroring (so
+    automatic sales of long-shot combos are paused and the person can see why). Never raises."""
+    try:
+        if MINE.get("fs_unk_db_told", 0) < time.time() - 3600:
+            MINE["fs_unk_db_told"] = time.time()
+            print(f"full-slate combo: can't tell which held tickets are full-slate ({why}); automatic sales of long-shot and many-leg combos are paused")
+    except Exception:
+        pass
+
+
 def fs_identity(hold=None):
     """(known, unknown): which held combo tickets are full-slate combos, whatever the kill switch says (switching it off must never turn a
     full-slate ticket into an ordinary long-shot the loss cut can dump). Read from the claim row's market, else the panel item's market, else
@@ -27466,13 +27477,15 @@ def fs_identity(hold=None):
     known, unknown = set(), False
     try:
         if not STORE.get("db"):
+            _fs_unknown_note("the history file is missing")
             return known, True                            # no history file (phone fallback, failed open): can't tell, so fail closed
         if not _fs_tables():
+            _fs_unknown_note("the history file can't be read")
             return known, True
         hold = MINE.get("hold") if hold is None else hold
         sets = {t: frozenset(tk for (_, tk), _ in (h.get("need") or [])) for t, h in (hold or {}).items()}
         since = time.time() - FS["identity_days"] * 86400
-        claims = store_rows_strict("select id, market, state from fullslate_claim where state in ('buying','bought','check') and ts > ?", (since,))
+        claims = store_rows_strict("select id, market, state, ts from fullslate_claim where state in ('buying','bought','check') and ts > ?", (since,))
         items = {}
         try:                                              # the panel's copy: a second witness, and the leg sets for a claim that lost its market
             for r in store_rows_strict("select body from panel where mode='real#fs'"):
@@ -27492,6 +27505,8 @@ def fs_identity(hold=None):
             hit = [t for t, ss in sets.items() if legs and ss == legs]
             if hit:
                 known.update(hit)
+            elif r["state"] in ("buying", "check") and (r["ts"] or 0) < time.time() - FS["unmarked_days"] * 86400:
+                continue                                  # (#173) a market-less buying/check claim older than the week's games can't be a live ticket: stop freezing on it
             else:
                 unknown = True
                 if MINE.get("fs_unk_told", 0) < time.time() - 3600:
@@ -27499,6 +27514,7 @@ def fs_identity(hold=None):
                     print("full-slate combo: a held ticket's market is unknown; automatic sales of long-shot and many-leg combos are paused")
         return known, unknown
     except Exception:
+        _fs_unknown_note("reading the history file failed")
         return known, True
 
 
