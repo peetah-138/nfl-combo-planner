@@ -30,6 +30,7 @@ CFG = {
     "include_live": True, # mid-day: allow games already in progress (with safety screens)
     "prop_shadow": True,  # record player-prop prices a pass already read (paper only, write-only); false = off
     "slate_shadow": True, # record slate-concentration aggregates (write-only, nothing reads them); false = off
+    "slate_alloc": True,  # (slate PR 2) record the shadow weekly slate allocation (measure only: never buys, sizes, ranks or filters); false = off
     "slate_plan": True,   # (#172) record the weekly football slate plan (measure only: never buys, ranks or sizes); false = off
     "rank_shadow": True,  # (#172) record-only rank shadow: price-edge rank vs calibrated-EV rank for every candidate (write-only, nothing reads it); false = off
     "mom_shadow": True,   # record the momentum-exit shadow (what a drop-based rule WOULD do; write-only, never sells); false = off
@@ -292,7 +293,7 @@ PRIMARY_SPORTS = ("nfl", "nba", "nhl", "ncaaf")        # on the sport picker; th
 def sport_rule(ticker, key, default):
     """A betting rule for the sport this pick is in (e.g. soccer's draw-aware thresholds)."""
     return (LEAGUES.get(ticker_sport(ticker)) or LG()).get(key, default)
-SHARED_KEYS = ("fullslate", "kalshi_key_id", "odds_key", "bankroll", "auto_cash", "cash_every", "ride", "tp_follow", "tp_auto", "tp_ladder", "watcher_code", "auto_sell", "auto_cap", "flex_sell", "flex_learn", "flex_backstop", "auto_hedge", "hedge_cap", "prefer_hedge", "size_auto", "notify_value", "notify_price", "notify_cash", "notify_news", "killer_mode", "maker_mode", "hub_ui", "refresh_secs", "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "panel_live", "line_model", "tp_v2", "panel_rank_dollars", "idea_bar_strict", "smart_buy_gate", "ideas_shown", "knobs_live", "learned_guards", "mkt_hold", "stop_loss_mode", "overlap_guard", "overlap_n", "overlap_pct", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "chooser_shadow", "chooser_live", "chooser_cuthedge", "ride_auto")
+SHARED_KEYS = ("fullslate", "kalshi_key_id", "odds_key", "bankroll", "auto_cash", "cash_every", "ride", "tp_follow", "tp_auto", "tp_ladder", "watcher_code", "auto_sell", "auto_cap", "flex_sell", "flex_learn", "flex_backstop", "auto_hedge", "hedge_cap", "prefer_hedge", "size_auto", "notify_value", "notify_price", "notify_cash", "notify_news", "killer_mode", "maker_mode", "hub_ui", "refresh_secs", "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "panel_live", "line_model", "tp_v2", "panel_rank_dollars", "idea_bar_strict", "smart_buy_gate", "ideas_shown", "knobs_live", "learned_guards", "mkt_hold", "stop_loss_mode", "overlap_guard", "overlap_n", "overlap_pct", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "chooser_shadow", "slate_alloc", "chooser_live", "chooser_cuthedge", "ride_auto")
 
 
 def next_league():
@@ -12153,7 +12154,7 @@ def autosell_pass():
 # ---- the Raspberry Pi watcher (see watcher/combo_watcher.py) ----
 NTFY = "https://ntfy.sh"
 WATCHER_SYNCED = ("bankroll", "ride", "tp_follow", "tp_auto", "tp_ladder", "refresh_secs", "auto_sell", "auto_cap",
-                  "flex_sell", "flex_learn", "flex_backstop", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "fullslate", "chooser_shadow", "chooser_live", "chooser_cuthedge", "ride_auto", "learned_guards", "mkt_hold",
+                  "flex_sell", "flex_learn", "flex_backstop", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "fullslate", "chooser_shadow", "slate_alloc", "chooser_live", "chooser_cuthedge", "ride_auto", "learned_guards", "mkt_hold",
                   "auto_hedge", "hedge_cap", "prefer_hedge", "notify_value", "notify_price", "notify_cash", "notify_news",
                   "killer_mode", "maker_mode", "accept_pct", "size_min", "size_max", "budget", "include_live", "live_min",
                   "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "panel_live", "line_model",
@@ -28042,6 +28043,7 @@ FAL_NOT_WIRED = (
     ("Broad practice run", "it has no pass mark yet, and no full-auto number depends on it"),
     ("Ranking practice run", "paper only: it has no pass mark yet, and no full-auto number depends on it"),
     ("Slate practice run", "it has no pass mark yet, and no full-auto number depends on it"),
+    ("Slate allocation practice run", "paper only: it has no pass mark yet, and no full-auto number depends on it"),
     ("Prop practice run", "it has no pass mark yet, and no full-auto number depends on it"),
     ("Bitcoin daily ladder practice run", "paper only: it has no pass mark yet, and no full-auto number depends on it"),
     ("Weekly gas practice run", "paper only: it has no pass mark yet, and no full-auto number depends on it"),
@@ -46530,6 +46532,7 @@ def _slate_flush(now, force=False):
         if now - SLATE_PLAN["prune"] > 6 * 3600:
             SLATE_PLAN["prune"] = now
             _shadow_prune("slate_plan", SLATE_PLAN["keep_days"], SLATE_PLAN["cap"], now)
+        salloc_flush(now, held)                           # slate PR 2: the shadow allocator, record only, never raises
         return len(rows)
     except Exception as err:
         try:
@@ -46638,6 +46641,264 @@ def slate_plan_lines(code="nfl", wk=None):
         return out
     except Exception:
         return []
+
+
+# ---- slate PR 2: the shadow weekly slate ALLOCATOR (measure only). Takes the slate plan rows that `slate_build` already holds
+# in memory and works out which of them it WOULD buy for the week: every game covered where a bet clears the bar, a mix of
+# bet types (never one type past half the slots), at most Pete's open-bet limit, each bet's share of its kickoff day's spend
+# cap (percent only, never dollars; the full-slate combo gets the smallest), ranked on our OWN settled results (own_hit_rate,
+# the rank shadow's cache) rather than the books' price. It records the shadow slate and which bets were really bought to
+# `slate_alloc` so the allocation report tool (tools/slate_*report.py) can compare them once results are in. RECORD ONLY: nothing here buys, sizes,
+# ranks or filters a real bet, choose_panel and FaShareGuard never read it, it runs from the follow-up flush (never under
+# odds.lock, no network), swallows every error, and a game under way is frozen. Switch: "slate_alloc" (default on).
+SALLOC = {"on": True, "keep_days": 45, "cap": 8000, "max_share": 25.0, "full_share": 3.0, "per_game": 2, "type_half": 0.5,
+          "buf": {}, "loaded": False, "prune": 0.0}
+SALLOC_COLS = ("wk", "league", "key", "ts", "bet_type", "n_legs", "games", "tickers", "kick", "kick_day", "picked", "reason",
+               "rank", "covers", "ev_c", "chance", "cost", "own_n", "share_pct", "games_n", "covered_n", "picks_n", "types_n",
+               "bought", "won")
+_SAKEEP = tuple(c for c in SALLOC_COLS if c not in ("ts", "bought", "won"))
+_SALLOCK = threading.Lock()                      # only ever held for in-memory work
+
+
+def salloc_on():
+    try:
+        return bool(shared_flag("slate_alloc")) and bool(CFG.get("slate_plan", SLATE_PLAN["on"]))
+    except Exception:
+        return False
+
+
+def _salloc_tables():
+    store_x("create table if not exists slate_alloc(wk text, league text, key text, ts real, bet_type text, n_legs int, games text, "
+            "tickers text, kick real, kick_day text, picked int, reason text, rank int, covers int, ev_c real, chance real, "
+            "cost real, own_n int, share_pct real, games_n int, covered_n int, picks_n int, types_n int, bought int, won int, "
+            "primary key(wk, league, key))")
+    store_x("create index if not exists slate_alloc_ts on slate_alloc(ts)")
+
+
+def salloc_ev(code, r):
+    """(own-results EV in cents per contract after fees, own settled count, own hit rate) for one slate plan row. Cost is the
+    fee-included price of a contract that pays 1, so EV = (hit rate - cost) x 100. Reads only the rank shadow's cache."""
+    cost = float(r.get("cost") or 0)
+    if not 0 < cost < 1:
+        return None, 0, None
+    bt = r.get("bet_type")
+    kind = "single" if bt == "single" else "line" if bt in ("spread", "total") else "combo"
+    rate, n = own_hit_rate(kind, int(r.get("n_legs") or 1), rs_bucket(1.0 / cost), code, prior=float(r.get("chance") or 0) or None)
+    return (None if rate is None else round((rate - cost) * 100.0, 4)), int(n or 0), rate
+
+
+def _salloc_limits():
+    """(open-bet slots, share-of-the-day factor) from Pete's saved limits and the confidence level. Read-only."""
+    try:
+        st = fa_state()
+        lvl = int((st.get("caution") or {}).get("level") or 0)
+        return max(1, int(st.get("max_open") or FA["max_open"])), float(_fa_knob(lvl, "cap"))
+    except Exception:
+        return int(FA["max_open"]), 1.0
+
+
+def salloc_pick(code, rows, slots, capf, now):
+    """PURE (never changes `rows`). The shadow slate for ONE week of ONE league from its plan rows (copies). Returns
+    (alloc rows, summary dict). Order of work: price every row on own-results EV; keep only positive EV; first cover each game
+    in kickoff order with its best bet, then fill the remaining slots best-EV first; no bet type past half the slots and no
+    game in more than `per_game` picked bets; the full-slate combo goes last and only into a spare slot; shares are a Kelly-style
+    weight split inside each kickoff day, capped per bet, the whole day at most `capf` of the day's cap."""
+    cs, universe = [], {}
+    for r in rows:
+        if r.get("bet_type") == "none":
+            universe[r["game"]] = r
+            continue
+        gs = (r.get("games") or "").split()
+        for g in gs:
+            universe.setdefault(g, None)
+        if not r.get("planned") or (r.get("kick") or 0) <= now or not r.get("tickers"):
+            continue
+        ev, n, rate = salloc_ev(code, r)
+        cs.append({"r": r, "ev": ev, "n": n, "rate": rate, "gs": gs, "full": r["bet_type"] == "full",
+                   "day": dt.datetime.fromtimestamp(r["kick"], PACIFIC).date().isoformat()})
+    cs.sort(key=lambda c: (-(c["ev"] if c["ev"] is not None else -1e9), c["r"]["key"]))
+    ok_ = [c for c in cs if c["ev"] is not None and c["ev"] > 0]
+    type_cap = max(2, math.ceil(slots * SALLOC["type_half"]))
+    picked, tcount, gcount = [], Counter(), Counter()
+
+    def can(c):
+        return (len(picked) < slots and tcount[c["r"]["bet_type"]] < type_cap and c not in picked
+                and all(gcount[g] < SALLOC["per_game"] for g in c["gs"]))
+
+    def take(c, why):
+        picked.append(c)
+        c["why"] = why
+        tcount[c["r"]["bet_type"]] += 1
+        for g in c["gs"]:
+            gcount[g] += 1
+    games = sorted((g for g in universe), key=lambda g: (_kick_ts({"event": g}) or 9e12, g))
+    covered = set()
+    plain = [c for c in ok_ if not c["full"]]
+    for g in games:                                              # pass 1: coverage, kickoff order, best bet that includes the game
+        if g in covered:
+            continue
+        for c in plain:
+            if g in c["gs"] and can(c):
+                take(c, "covers a game")
+                covered.update(c["gs"])
+                break
+    for c in plain:                                              # pass 2: fill by own EV, mix and per-game limits apply
+        if can(c):
+            take(c, "best remaining own-results EV")
+            covered.update(c["gs"])
+    for c in ok_:
+        if c["full"] and can(c):
+            take(c, "full slate, smallest share")
+    sel = {id(c) for c in picked}
+    w = {}
+    for c in picked:                                             # Kelly-style weight: (hit rate - cost) / (1 - cost)
+        cost = float(c["r"]["cost"])
+        w[id(c)] = max(1e-6, ((c["rate"] or 0) - cost) / (1 - cost))
+    day_w = defaultdict(float)
+    for c in picked:
+        day_w[c["day"]] += w[id(c)]
+    out = []
+    for i, c in enumerate(sorted(picked, key=lambda c: (-c["ev"], c["r"]["key"])), 1):
+        c["rank"] = i
+    for c in cs:
+        r = c["r"]
+        pk = id(c) in sel
+        cap_s = SALLOC["full_share"] if c["full"] else SALLOC["max_share"]
+        share = round(min(cap_s, 100.0 * capf * w[id(c)] / day_w[c["day"]]), 2) if pk else None
+        reason = (c["why"] if pk else "skip: no positive own-results EV" if c["ev"] is None or c["ev"] <= 0
+                  else "skip: no open-bet slot, mix or per-game room")
+        out.append({"wk": r["wk"], "league": code, "key": r["key"], "bet_type": r["bet_type"], "n_legs": r["n_legs"],
+                    "games": r["games"], "tickers": r["tickers"], "kick": r["kick"], "kick_day": c["day"], "picked": int(pk),
+                    "reason": reason, "rank": c.get("rank") if pk else None, "covers": len(c["gs"]) if pk else 0,
+                    "ev_c": c["ev"], "chance": r.get("chance"), "cost": r.get("cost"), "own_n": c["n"], "share_pct": share})
+    types = len({c["r"]["bet_type"] for c in picked})
+    summ = {"games_n": len(universe), "covered_n": len(covered & set(universe)), "picks_n": len(picked), "types_n": types}
+    return out, summ
+
+
+def _salloc_run(now, held=None):
+    """Recompute every league's shadow slate from the slate plan buffer into the allocator buffer. Never raises."""
+    try:
+        with _SPLOCK:
+            plan = [dict(r) for r in SLATE_PLAN["buf"].values()]
+        slots, capf = _salloc_limits()
+        new = {}
+        for code in SLATE_WINDOWS:
+            for wk in {r["wk"] for r in plan if r["league"] == code}:
+                rows = [r for r in plan if r["league"] == code and r["wk"] == wk]
+                if not any((r.get("kick") or 0) > now for r in rows):
+                    continue                                   # every game under way or over: frozen as last written
+                got, summ = salloc_pick(code, rows, slots, capf, now)
+                for a in got:
+                    new[(wk, code, a["key"])] = dict(a, **summ)
+                kicks = [r["kick"] for r in rows if r.get("kick")]
+                new[(wk, code, "sum:" + wk)] = dict(summ, wk=wk, league=code, key="sum:" + wk, bet_type="summary", n_legs=0,
+                                                    games="", tickers="", kick=min(kicks) if kicks else None, kick_day=None,
+                                                    picked=0, reason="week summary", rank=None, covers=0, ev_c=None, chance=None,
+                                                    cost=None, own_n=0, share_pct=None)
+        with _SALLOCK:
+            buf = SALLOC["buf"]
+            for k, old in list(buf.items()):                   # an old row nobody offers now (before kickoff) is no longer picked
+                if k not in new and (old.get("kick") or 0) > now and old.get("picked"):
+                    buf[k] = dict(old, picked=0, reason="skip: no longer offered", rank=None, share_pct=None, ts=now, _d=1)
+            for k, r in new.items():
+                old = buf.get(k)
+                if old and (old.get("kick") or 0) <= now:
+                    continue                                   # a game under way is frozen
+                if old:
+                    r["bought"], r["won"] = old.get("bought"), old.get("won")
+                    if all(old.get(c) == r.get(c) for c in _SAKEEP):
+                        continue
+                buf[k] = dict({c: None for c in SALLOC_COLS}, **r, ts=now, _d=1)
+            if len(buf) > SALLOC["cap"]:
+                for k in sorted(buf, key=lambda k: buf[k]["ts"] or 0)[:len(buf) - SALLOC["cap"]]:
+                    del buf[k]
+            pidx = {(x["wk"], x["league"], x["key"]): x for x in plan}
+            for k, r in buf.items():                           # what was really bought / how it ended (only ever 0 -> 1, null -> result)
+                p = pidx.get(k) if r.get("bet_type") != "summary" else None
+                b = 1 if held is not None and r.get("tickers") and frozenset(r["tickers"].split()) in held else 0
+                if b and not r.get("bought"):
+                    r["bought"], r["_b"] = 1, 1
+                if p and p.get("won") in (0, 1) and r.get("won") is None:
+                    r["won"], r["_b"] = p["won"], 1
+        return True
+    except Exception as err:
+        try:
+            console_note(f"slate alloc: {type(err).__name__}: {err}")
+        except Exception:
+            pass
+        return False
+
+
+def _salloc_load(now):
+    if SALLOC["loaded"] or not STORE.get("db"):
+        return
+    SALLOC["loaded"] = True
+    _salloc_tables()
+    rows = store_rows("select * from slate_alloc where kick > ?", (now - 3 * 86400,)) or []
+    with _SALLOCK:
+        for r in rows:
+            r = {c: r.get(c) if hasattr(r, "get") else r[c] for c in SALLOC_COLS}
+            SALLOC["buf"].setdefault((r["wk"], r["league"], r["key"]), r)
+
+
+def salloc_flush(now, held=None):
+    """From `_slate_flush`: recompute, then write the changed rows. Two processes (the Mac's watcher and the browser app) may
+    both write: the table is created if missing, rows are upserts, and a row whose game has kicked off is never overwritten
+    (only `bought` and `won` can still change, and only 0 -> 1 / null -> result). Never raises."""
+    try:
+        if not salloc_on() or not STORE.get("db"):
+            return 0
+        _salloc_load(now)
+        _salloc_run(now, held)
+        with _SALLOCK:
+            rows = [r for r in SALLOC["buf"].values() if r.get("_d")]
+            late = [r for r in SALLOC["buf"].values() if r.get("_b") and not r.get("_d")]
+            snap = [(tuple(r.get(c) for c in SALLOC_COLS), r) for r in rows]
+            snap_b = [(r["bought"], r["won"], r["wk"], r["league"], r["key"]) for r in late]
+            for r in rows + late:
+                r.pop("_d", None)
+                r.pop("_b", None)
+        if not snap and not snap_b:
+            return 0
+        _salloc_tables()
+        db = STORE.get("db")
+        sets = ", ".join(f"{c}=excluded.{c}" for c in SALLOC_COLS if c not in ("wk", "league", "key", "bought", "won"))
+        with _SLOCK:
+            own = not db.in_transaction
+            try:
+                if own:
+                    db.execute("begin")
+                if snap:
+                    db.executemany(f"insert into slate_alloc({','.join(SALLOC_COLS)}) values({','.join('?' * len(SALLOC_COLS))}) "
+                                   f"on conflict(wk, league, key) do update set {sets}, "
+                                   "bought=max(coalesce(slate_alloc.bought, 0), coalesce(excluded.bought, 0)), "
+                                   "won=coalesce(slate_alloc.won, excluded.won) "
+                                   "where coalesce(slate_alloc.kick, 0) > ?", [v + (now,) for v, _ in snap])
+                    db.executemany("update slate_alloc set bought=max(coalesce(bought, 0), coalesce(?, 0)), won=coalesce(won, ?) "
+                                   "where wk=? and league=? and key=?", [(r["bought"], r["won"], r["wk"], r["league"], r["key"]) for _, r in snap])
+                if snap_b:
+                    db.executemany("update slate_alloc set bought=max(coalesce(bought, 0), coalesce(?, 0)), won=coalesce(won, ?) "
+                                   "where wk=? and league=? and key=?", snap_b)
+                if own:
+                    db.execute("commit")
+            except Exception as err:
+                if own and db.in_transaction:
+                    try:
+                        db.execute("rollback")
+                    except Exception:
+                        pass
+                console_note(f"slate alloc: {type(err).__name__}: {err}")
+        if now - SALLOC["prune"] > 6 * 3600:
+            SALLOC["prune"] = now
+            _shadow_prune("slate_alloc", SALLOC["keep_days"], SALLOC["cap"], now)
+        return len(snap) + len(snap_b)
+    except Exception as err:
+        try:
+            console_note(f"slate alloc: {type(err).__name__}: {err}")
+        except Exception:
+            pass
+        return 0
 
 
 # ---- paper shadows, part 1 (#323 step 2, #332): player-prop price recorder and slate-concentration recorder. Same

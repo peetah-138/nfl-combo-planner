@@ -3121,6 +3121,16 @@ the leg cap and the model chance to win as a percent.
 **Limits.** College football covers only the games the panel pass reads. No screen was added: `slate_plan_lines` exists for a
 later plain-English view. Tests: `tests/suite/t_slate_plan.py`, `tests/suite/t_slate_report.py`.
 
+- **Shadow weekly slate allocation, record only (slate PR 2, issue #172).** `salloc_flush` runs from the plan flush (follow-up pass,
+  never under `odds.lock`, no network) and works out which plan bets it WOULD buy for the week: every game covered in kickoff order where
+  a bet has positive own-results EV (`own_hit_rate`, cents per contract after fees), then the best remaining by EV, no bet type past half
+  the slots, at most 2 picked bets per game, at most Pete's open-bet limit, each bet a percent share of its kickoff day's cap (25% max,
+  the full slate 3%, the day scaled by the confidence cap knob; never dollars). Rows go to `slate_alloc` (created on demand, upserts,
+  frozen once the game kicks off, `bought` only 0 to 1, `won` copied once) so both processes can write. Switch `slate_alloc` (default
+  on, needs `slate_plan`), listed in `FAL_NOT_WIRED`; every error is swallowed. It never places, sizes, ranks or filters a real bet:
+  `choose_panel` and `FaShareGuard` are byte-identical with it on, off or broken. `tools/slate_shadow_report.py` (read-only) prints RESULT
+  lines comparing the shadow slate with what was actually bought. Tests: `tests/suite/t_slate_alloc.py`. Details: `docs/changes/215-slate-shadow-allocation.md`.
+
 - **Per-combo action chooser, record only (issue #172, PR A).**
 
 
