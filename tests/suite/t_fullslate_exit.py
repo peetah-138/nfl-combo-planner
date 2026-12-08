@@ -298,7 +298,7 @@ ok("D gross line: nets the wanted amount after the fee", abs((lambda g: g - 1000
 ok("D gross line: unreadable inputs give no line, never a crash", all(E.fs_gross_line(*a) is None for a in ((0, 10), (10, 0), (None, 5), (float("nan"), 3))))
 SRC2 = SRC
 ok("D retries are zero and the Flexible price is off for a full-slate sale (source)", "retries = 0 if one else AUTO_CASH_RETRIES" in SRC2 and "if flex_on() and not one else None" in SRC2
-   and '_CASH_CTX.one = why in ("full slate", "chooser sell")' in SRC2)
+   and '_CASH_CTX.one = why in ("full slate", "chooser sell", "chooser cut")' in SRC2)
 
 # the loss cut / stop-loss never touch a full-slate ticket: a deep drop in its chance still sells nothing
 E.CFG["loss_cut_default"] = True

@@ -76,6 +76,7 @@ CFG = {
     "fullslate": True,   # kill switch: the Full-slate combo (one small week-long combo, one leg per game) and its own sell-to-lock-profit policy; off = nothing bought and nothing sold automatically for it (a held full-slate ticket is only held); the held-ticket identity freeze (fs_frozen) applies whatever the switch says
     "loss_cut_state": True,   # kill switch: the state-aware loss-cut veto (#924/#926); off = no rows and no veto, exactly the old loss cut
     "chooser_shadow": True,   # kill switch: the per-combo action chooser's record-only rows (PR A); off = no rows, nothing else changes
+    "chooser_cuthedge": True,   # kill switch (PR C): per-game CUT and HEDGE decisions go live in Full auto, each only in a league whose own record for THAT action passed the gate; off = those two stay record-only
     "chooser_live": True,   # kill switch (PR B): per-game SELL decisions go live in Full auto, ONLY in a league whose own shadow record has passed the evidence gate; off = shadow only, exactly as PR A
     "ride_auto": True,   # kill switch: full auto may nudge the Let it ride setting league by league (never past one notch of your slider; off = exactly your slider)
     "smart_sell": True,   # auto cash-out: weighs the offer against the risk of holding, by sport (on top of take profit)
@@ -292,7 +293,7 @@ PRIMARY_SPORTS = ("nfl", "nba", "nhl", "ncaaf")        # on the sport picker; th
 def sport_rule(ticker, key, default):
     """A betting rule for the sport this pick is in (e.g. soccer's draw-aware thresholds)."""
     return (LEAGUES.get(ticker_sport(ticker)) or LG()).get(key, default)
-SHARED_KEYS = ("fullslate", "kalshi_key_id", "odds_key", "bankroll", "auto_cash", "cash_every", "ride", "tp_follow", "tp_auto", "tp_ladder", "watcher_code", "auto_sell", "auto_cap", "flex_sell", "flex_learn", "flex_backstop", "auto_hedge", "hedge_cap", "prefer_hedge", "size_auto", "notify_value", "notify_price", "notify_cash", "notify_news", "killer_mode", "maker_mode", "hub_ui", "refresh_secs", "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "panel_live", "line_model", "tp_v2", "panel_rank_dollars", "idea_bar_strict", "smart_buy_gate", "ideas_shown", "knobs_live", "learned_guards", "mkt_hold", "stop_loss_mode", "overlap_guard", "overlap_n", "overlap_pct", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "chooser_shadow", "slate_alloc", "chooser_live", "ride_auto")
+SHARED_KEYS = ("fullslate", "kalshi_key_id", "odds_key", "bankroll", "auto_cash", "cash_every", "ride", "tp_follow", "tp_auto", "tp_ladder", "watcher_code", "auto_sell", "auto_cap", "flex_sell", "flex_learn", "flex_backstop", "auto_hedge", "hedge_cap", "prefer_hedge", "size_auto", "notify_value", "notify_price", "notify_cash", "notify_news", "killer_mode", "maker_mode", "hub_ui", "refresh_secs", "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "panel_live", "line_model", "tp_v2", "panel_rank_dollars", "idea_bar_strict", "smart_buy_gate", "ideas_shown", "knobs_live", "learned_guards", "mkt_hold", "stop_loss_mode", "overlap_guard", "overlap_n", "overlap_pct", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "chooser_shadow", "slate_alloc", "chooser_live", "chooser_cuthedge", "ride_auto")
 
 
 def next_league():
@@ -5959,7 +5960,8 @@ def sold_today():
     today = dt.date.today().isoformat()
     try:
         with open(SELL_LOG, encoding="utf-8") as f:
-            return sum(1 for x in f if ('"result": "sold"' in x or '"result": "hedged"' in x or '"result": "check"' in x)
+            return sum(1 for x in f if ('"result": "sold"' in x or '"result": "hedged"' in x or '"result": "check"' in x
+                           or '"result": "hedge check"' in x)
                        and f'"when": "{today}' in x)     # a "check" sale may have gone through: it counts
     except OSError:
         return 0
@@ -7481,12 +7483,14 @@ def auto_sell_now(plan):
         MINE["sl_ready"] = dict(sl_ready)                 # a read-only copy for the card (#227)
         real_ask_prune(set(MINE["hold"]))                 # #227: drop ask history of combos no longer held
         cut_ready = {}                                    # the learned loss cut: the same guards, counted apart
+        cut_trig = {}                                     # (PR C) the learned loss cut's trigger is on (ready or held back): the per-game chooser never cuts on top of it
         if CFG.get("smart_sell", True) and ride_lam() is not None:
             for t, h in list(MINE["hold"].items()):
                 loss = smart_params([tk for (_, tk), _ in h.get("need") or []])["loss"]
                 if not loss:
                     continue
                 trig = any(lv for _, lv, _ in h.get("legs_left") or []) and h["p"] <= loss
+                cut_trig[t] = bool(trig)
                 cut_ready[t], gw = stop_loss_check(t, h, also=trig, key="cut:" + t)
                 if trig and not cut_ready[t]:
                     note_cut_held(t, h.get("label", t), "cut loss", gw)
@@ -7522,6 +7526,20 @@ def auto_sell_now(plan):
                     cands.append((t, 1.0, "chooser sell"))
                     MINE.setdefault("ch_line", {})[t] = pick["line"]
                     MINE.setdefault("ch_pick", {})[t] = pick
+                elif not (sl_ready.get(t) or cut_ready.get(t) or cut_trig.get(t)):
+                    # (chooser PR C) the per-game CUT and HEDGE, each only where this league's own record for THAT action passed its gate, and never
+                    # where a loss rule is ready or triggered (sl_ready, cut_ready, cut_trig); a failed try waits for a change like any sale (combo_wait_why)
+                    pick = chooser_cut_pick(t, h)
+                    if pick:
+                        asked[t] = time.time()
+                        cands.append((t, 1.0, "chooser cut"))
+                        MINE.setdefault("ch_line", {})[t] = pick["line"]
+                        MINE.setdefault("ch_pick", {})[t] = pick
+                    else:
+                        hp = chooser_hedge_pick(t, h)
+                        if hp:
+                            asked[t] = time.time()
+                            chooser_hedge_act(t, h, hp, out)          # one order or nothing; never a sale on top of it this pass
         for t, f, why in cands:
             if time.time() - began > AUTO_CASH_BUDGET:
                 break                                     # one pass stays short: the rest wait for the next check
@@ -7545,7 +7563,7 @@ def auto_sell_now(plan):
                 thr = wait_threshold(t)
             elif why == "full slate":
                 thr = (MINE.get("fs_min") or {}).get(t) or 0.01
-            elif why == "chooser sell":
+            elif why in ("chooser sell", "chooser cut"):
                 thr = (MINE.get("ch_line") or {}).get(t) or 0     # the gross offer at which selling still beats holding by the margin
                 if not thr:
                     continue
@@ -7553,7 +7571,7 @@ def auto_sell_now(plan):
                 thr = take_profit_reason(t, h, cut_ready.get(t, False))[1]
                 if not thr:
                     continue
-            slip = (1.0 if why in ("full slate", "chooser sell") else knob_auto_slip([tk for (_, tk), _ in h.get("need") or []]) if why != "plan" else AUTO_CASH_SLIP)
+            slip = (1.0 if why in ("full slate", "chooser sell", "chooser cut") else knob_auto_slip([tk for (_, tk), _ in h.get("need") or []]) if why != "plan" else AUTO_CASH_SLIP)
             held_why = combo_wait_why(t, h, f, thr * (1.0 if why == "plan" else slip), kind=why)
             if held_why:
                 continue                                  # buyers backed out: waiting for the game or price to change
@@ -7618,7 +7636,7 @@ def auto_sell_now(plan):
                    "picks_left": [round(c, 3) for c, _, _ in h.get("legs_left") or []],
                    "frac": round(o.get("frac", 1.0), 3), "kind": "combo", "side": "yes",
                    "live": any(lv for _, lv, _ in h.get("legs_left") or [])}
-            if why == "chooser sell":                 # cents per contract only, no dollars
+            if why in ("chooser sell", "chooser cut"):    # cents per contract only, no dollars
                 _pk = (MINE.get("ch_pick") or {}).get(t) or {}
                 rec["chooser"] = {"league": _pk.get("league"), "gain_c": _pk.get("gain_c")}
             if why == "cut loss":                     # loss-cut firing record: legs, win chance, offer vs cost (re-measured later)
@@ -7650,8 +7668,8 @@ def auto_sell_now(plan):
                     log_decision({"combo": h.get("label", t), "ticker": t, "why": why, "kind": "combo", "result": "skipped",
                                   "note": (fs_say if not fs_ok else "the price now supports a smaller sale; asked again next round")})
                     continue
-            if why == "chooser sell":          # the same last word as the full slate: decided again on the REAL offer, every guard re-read
-                ch_ok, ch_say = chooser_recheck(t, h, o)
+            if why in ("chooser sell", "chooser cut"):    # the same last word as the full slate: decided again on the REAL offer, every guard re-read
+                ch_ok, ch_say = chooser_recheck(t, h, o, "CUT" if why == "chooser cut" else "SELL")
                 if not ch_ok:
                     log_decision(dict(rec, result="skipped", note="per-game sell decision: " + ch_say))
                     continue
@@ -7660,21 +7678,21 @@ def auto_sell_now(plan):
                 rec["fee_note"] = fee_note                # fee model off, or no contracts: judged on the gross offer
             gross_below = o["offer"] < h["cost"] * o.get("frac", 1.0) - 0.005
             below = net < h["cost"] * o.get("frac", 1.0) - 0.005
-            below_skip = below and why != "cut loss" and not sl_ready.get(t)
+            below_skip = below and why not in ("cut loss", "chooser cut") and not sl_ready.get(t)
             if below_skip:
                 # (#312) a below-cost sale is still never made here. But a hedge that locks in at least the combo's cost is
                 # not a loss, so it is weighed first (every hedge guard unchanged); anything else is skipped as before.
                 hg0 = hedge_for(t) if (CFG.get("hedge_before_loss_skip", True) and CFG.get("auto_hedge") and not clock
-                                       and not restriction_holding("buy") and t not in fs_ice and why != "chooser sell") else None
+                                       and not restriction_holding("buy") and t not in fs_ice and why not in ("chooser sell", "chooser cut")) else None
                 if not (hg0 and hg0.get("n") and hg0["locked"] >= h["cost"] - 0.005):
                     log_decision(dict(rec, result="skipped", why="below what you paid"))
                     continue
-            if below and why != "cut loss" and not below_skip:   # a guarded stop-loss sale (a below-cost hedge-only path is not one: no stop_loss tag) (gross below cost, or only the fee puts it below)
+            if below and why not in ("cut loss", "chooser cut") and not below_skip:   # a guarded stop-loss sale (a below-cost hedge-only path is not one: no stop_loss tag) (gross below cost, or only the fee puts it below)
                 rec["stop_loss"] = True
                 rec["sl_mode"] = mode
                 if not gross_below:
                     rec["fee_loss"] = True                    # review of release 507: gross at/above cost, net under it: a small loss after fees, said honestly
-            hg = hedge_for(t) if CFG.get("auto_hedge") and not clock and not restriction_holding("buy") and t not in fs_ice and why != "chooser sell" else None   # a hedge is a buy (#134); never on a full-slate combo (no new money beyond its stake)
+            hg = hedge_for(t) if CFG.get("auto_hedge") and not clock and not restriction_holding("buy") and t not in fs_ice and why not in ("chooser sell", "chooser cut") else None   # a hedge is a buy (#134); never on a full-slate combo (no new money beyond its stake)
             whole = o["offer"] / max(o.get("frac", 1.0), 0.01)
             tks_ = [tk for (_, tk), _ in h.get("need") or []]
             better = hedge_beats(hg, whole, tks_) if hg and hg.get("n") else False
@@ -7733,7 +7751,7 @@ def auto_sell_now(plan):
             # cost is taking a profit and never takes a fresh offer below cost; a loss cut (the learned cut or a guarded
             # stop-loss, already below cost) may go below cost, down to the line, and not under 97% of its first offer.
             cutting = gross_below and (why == "cut loss" or bool(rec.get("stop_loss")))   # a sale above gross cost is never a loss cut
-            rec["purpose"] = "cut a loss" if cutting or rec.get("fee_loss") else "take a profit"
+            rec["purpose"] = "chooser cut" if why == "chooser cut" else "cut a loss" if cutting or rec.get("fee_loss") else "take a profit"   # (PR C) a per-game cut is its own purpose: it never counts as the learned loss cut
             if clock:
                 rec["clock_retry"] = COMBO_WAIT[t].get("clock_n")
                 if not cutting or why != "cut loss":         # #396: the clock is for loss cuts only (a profit reason, even a stop-loss on one, waits for a change)
@@ -7753,11 +7771,11 @@ def auto_sell_now(plan):
             try:
                 _CASH_CTX.auto = True                     # up to 10 tries, short pauses, one more ask (Pete, 2026-11-23)
                 _CASH_CTX.fs = why == "full slate"        # a full-slate sale: ONE try on the offer fs_recheck just approved, no retries, no Flexible price
-                _CASH_CTX.one = why in ("full slate", "chooser sell")   # a per-game chooser sale: the same single try on the offer chooser_recheck approved (a new offer is a new decision)
+                _CASH_CTX.one = why in ("full slate", "chooser sell", "chooser cut")   # a per-game chooser sale: the same single try on the offer chooser_recheck approved (a new offer is a new decision)
                 _CASH_CTX.line = thr * (1.0 if why == "plan" else slip) * o.get("frac", 1.0) or None   # retries' bar
                 if _CASH_CTX.fs:
                     _CASH_CTX.line = fs_gross_line(thr * o.get("frac", 1.0), o.get("contracts"))   # the policy's line is NET of the fee; the offer is gross
-                _CASH_CTX.cost_floor = None if cutting else h["cost"] * o.get("frac", 1.0)
+                _CASH_CTX.cost_floor = None if (cutting or why == "chooser cut") else h["cost"] * o.get("frac", 1.0)   # a per-game cut is below cost by design
                 _CASH_CTX.cutting = cutting
                 _CASH_CTX.first_offer = first_offer if cutting else None   # #396: EVERY loss-cut round keeps 97% of the episode's FIRST offer
                 msg = accept_cash(t)
@@ -7804,7 +7822,8 @@ def auto_sell_now(plan):
                     "smart": "🤖 Took the profit: locking it in now beats the risk of holding. ",
                     "checkpoint": "🤖 Checkpoint: the early games came through, so it took the profit before the next ones. ",
                     "cut loss": "🤖 Cut a loss: in this league, selling a bet this far behind has done better than holding. ",
-                    "chooser sell": "🤖 Sold: for this bet, selling now beats holding by more than the safety margin, and this league's own record backs it. "}.get(
+                    "chooser sell": "🤖 Sold: for this bet, selling now beats holding by more than the safety margin, and this league's own record backs it. ",
+                    "chooser cut": "🤖 Cut a loss: for this bet, cutting it now beats holding by more than the safety margin, and this league's own record backs it. "}.get(
                 why, "🤖 Auto cash-out (Let it ride: " + ride_level()[0] + "). ")
             if rec.get("fee_loss"):
                 lead = ("🤖 Stop-loss: the offer was a little above what you paid, but after Kalshi's selling fee it came to "
@@ -9862,6 +9881,9 @@ def hedge_unknown(err):
     return order_outcome(err) == "unknown"
 
 
+_HEDGE_FILLED = {}      # ticker -> contracts the last place_hedge call saw filled (set before the save, so a failed save still shows it)
+
+
 def place_hedge(ticker, hg=None, auto=False):
     """Buy the other side of the last pick's game, at today's price or not at all (fills now or
     cancels). Runs after you confirm, or from guarded auto-hedge with `hg` priced on a fresh order book.
@@ -9869,6 +9891,7 @@ def place_hedge(ticker, hg=None, auto=False):
     Returns a message."""
     import uuid
     h = MINE["hold"].get(ticker) or {}
+    _HEDGE_FILLED.pop(ticker, None)
     if hedge_unsure(ticker):                          # an earlier hedge here may have filled (or wasn't saved): never again
         return (f"⚠️ An earlier hedge on {h.get('label', 'this combo')} had no clear answer or couldn't be saved, so "
                 "nothing was bought. Check Kalshi first.")
@@ -9900,6 +9923,7 @@ def place_hedge(ticker, hg=None, auto=False):
     ACCT_CACHE["at"] = 0
     if filled <= 0:
         return f"No one was selling {hg['name']} at {hg['price'] * 100:.0f}¢ just now. Nothing was bought."
+    _HEDGE_FILLED[ticker] = filled                      # what Kalshi says filled, whether or not the save below works (the chooser's own row reads it)
     try:
         hedges_update(ticker, n=round(hg["done"] + filled, 2), ticker=hg["ticker"], name=hg["name"])
     except Exception as err:                            # bought, but not remembered: hands off this combo until checked
@@ -12136,7 +12160,7 @@ def autosell_pass():
 # ---- the Raspberry Pi watcher (see watcher/combo_watcher.py) ----
 NTFY = "https://ntfy.sh"
 WATCHER_SYNCED = ("bankroll", "ride", "tp_follow", "tp_auto", "tp_ladder", "refresh_secs", "auto_sell", "auto_cap",
-                  "flex_sell", "flex_learn", "flex_backstop", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "fullslate", "chooser_shadow", "slate_alloc", "chooser_live", "ride_auto", "learned_guards", "mkt_hold",
+                  "flex_sell", "flex_learn", "flex_backstop", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "fullslate", "chooser_shadow", "slate_alloc", "chooser_live", "chooser_cuthedge", "ride_auto", "learned_guards", "mkt_hold",
                   "auto_hedge", "hedge_cap", "prefer_hedge", "notify_value", "notify_price", "notify_cash", "notify_news",
                   "killer_mode", "maker_mode", "accept_pct", "size_min", "size_max", "budget", "include_live", "live_min",
                   "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "panel_live", "line_model",
@@ -16556,6 +16580,8 @@ def settings_page(all_games, days, counts):
                         + switch("fullslate", "Full-slate NFL combo (one small long-shot bet across the week's NFL games)")
                         + switch("chooser_live", "Per-game sell decisions in Full auto (only in leagues whose own record has beaten the old rules)")
                         + f"<div class='srow'><div class='muted'>{html.escape(chooser_live_view().get('text') or '')}</div></div>"
+                        + switch("chooser_cuthedge", "Per-game cut and hedge decisions in Full auto (only in leagues whose own record for that action has beaten the old rules)")
+                        + f"<div class='srow'><div class='muted'>{html.escape(chooser_cuthedge_view().get('text') or '')}</div></div>"
                         + switch("auto_sell", "Auto cash-out at my Let it ride level")
                         + slider("auto_cap", "Auto cash-outs a day, at most", 1, AUTO_CAP_MAX + 1, 1, "",
                                  names=[str(i) for i in range(AUTO_CAP_MAX + 1)] + ["Unlimited"])
@@ -39163,9 +39189,9 @@ def chooser_did_note(rec):
             if off and pays and 0 < off <= pays * 1.001:
                 net = combo_sale_net_info({"offer": off, "contracts": pays})[0] if inp.get("kind") == "combo" else off - pays * single_fee(off / pays, pays)
                 val = 100.0 * net / pays
-        if res == "sold" and rec.get("why") == "chooser sell":
-            row = _chooser_row(t, side, inp, "HOLD", now, val)    # the rules, left alone, HELD (the chooser acts only when the profit rules gave nothing); val = the real net per contract, scored at settlement against holding
-            row.update(would_do="SELL", acted=1)
+        if (res == "sold" and rec.get("why") in ("chooser sell", "chooser cut")) or (res == "hedged" and rec.get("why") == "chooser hedge"):
+            row = _chooser_row(t, side, inp, "HOLD", now, val)    # the rules, left alone, HELD (the chooser acts only when the rules gave nothing); val = the real net per contract (a hedge: what it locked in), scored at settlement against holding
+            row.update(would_do={"chooser sell": "SELL", "chooser cut": "CUT", "chooser hedge": "HEDGE"}[rec["why"]], acted=1)   # (PR C) one acted row per live action: a CUT or HEDGE loss reaches ITS gate
         else:
             row = _chooser_row(t, side, inp, act, now, val)
         _chooser_put("rows", row, ("r", t), now, force=True)
@@ -39314,12 +39340,15 @@ def chooser_tick(now=None):
         pass
 
 
-def chooser_gate_rows(rows, group=None, since=0.0):
+def chooser_gate_rows(rows, group=None, since=0.0, action=None, t_bar=None, min_n=None):
     """PURE. The shared evidence gate (as ecg_gate_rows) on scored chooser_shadow rows: does what the chooser WOULD do beat what the
     rules did, in cents per contract after fees? Only rows where the two DISAGREE count, and only the FIRST such row of each bet (one
     bet is one episode: ten-minute rows of the same bet are near copies and would inflate t). Oldest 70% train, newest 30% hold out.
-    Verdict COLLECTING | QUALIFIES | FAILS, and anything unreadable is COLLECTING (fails closed: only QUALIFIES may ever unlock)."""
-    out = {"verdict": "COLLECTING", "n": 0, "train_n": 0, "hold_n": 0, "need": CHOOSER["min_n"], "group": group, "agree": 0,
+    Verdict COLLECTING | QUALIFIES | FAILS, and anything unreadable is COLLECTING (fails closed: only QUALIFIES may ever unlock).
+    (PR C) `action` counts only rows where the chooser said THAT action; `t_bar` and `min_n` raise the bar (HEDGE). None of the three = PR A/B exactly."""
+    t_bar = CHOOSER["t_bar"] if t_bar is None else t_bar
+    min_n = CHOOSER["min_n"] if min_n is None else min_n
+    out = {"verdict": "COLLECTING", "n": 0, "train_n": 0, "hold_n": 0, "need": min_n, "group": group, "agree": 0,
            "mean": None, "train_mean": None, "hold_mean": None, "t": None, "boot_low": None}
     try:
         first, agree = {}, 0
@@ -39328,6 +39357,8 @@ def chooser_gate_rows(rows, group=None, since=0.0):
             if g is None or ts is None or ts < since or (group and group != "all" and (r.get("league") or "?") != group):
                 continue
             if r.get("would_do") not in CH_ACTIONS or r.get("rules_did") not in CH_ACTIONS:
+                continue
+            if action and r["would_do"] != action:
                 continue
             if r["would_do"] == r["rules_did"]:
                 agree += 1
@@ -39348,9 +39379,9 @@ def chooser_gate_rows(rows, group=None, since=0.0):
             out["t"] = (m / (sd / math.sqrt(len(train)))) if sd > 0 else (math.inf if m > 0 else -math.inf if m < 0 else 0.0)
         if n >= 2:
             out["boot_low"] = _ecg_boot_low([g for _, g in xs], f"chooser|{group}", CHOOSER["boot_pct"])
-        if n < CHOOSER["min_n"] or len(hold) < CHOOSER["hold_min"] or len(train) < CHOOSER["train_min"]:
+        if n < min_n or len(hold) < CHOOSER["hold_min"] or len(train) < CHOOSER["train_min"]:
             return out
-        checks = (out["train_mean"] > 0, out["t"] is not None and out["t"] >= CHOOSER["t_bar"], out["hold_mean"] > 0,
+        checks = (out["train_mean"] > 0, out["t"] is not None and out["t"] >= t_bar, out["hold_mean"] > 0,
                   out["boot_low"] is not None and out["boot_low"] > 0)
         out["verdict"] = "QUALIFIES" if all(checks) else "FAILS"
         return out
@@ -39370,13 +39401,22 @@ def chooser_gate_rows(rows, group=None, since=0.0):
 # book on every open leg, the real net bid, a profit after the fee) as the last word. No hedge, cut or double down comes from here.
 # Kill switch: Settings key `chooser_live` (default on = evidence-gated live). Off = shadow only, exactly PR A.
 CHOOSER.update({"live_ttl": 6 * 3600, "live_gap": 600, "live_rows": 5000})
-CH_LIVE = {"at": 0.0, "by": {}, "ran": 0.0}
+CH_LIVE = {"at": 0.0, "by": {}, "ran": 0.0, "act": {"CUT": {}, "HEDGE": {}}}   # "by" = SELL (PR B); "act" = the CUT and HEDGE gates (PR C)
 
 
 def chooser_live_on():
-    """The kill switch (Settings key `chooser_live`, default on), read from the shared settings file too. Unreadable: off (fail closed)."""
+    """The kill switch (Settings key `chooser_live`, default on), read from the shared settings file too. A settings file that cannot be read falls back to the saved default (on): the evidence gate and `chooser_on` are what fail closed."""
     try:
         return bool(shared_flag("chooser_live")) and chooser_on()    # no evidence recording (chooser_shadow off) = no live selling: a sale must leave its acted row
+    except Exception:
+        return False
+
+
+def chooser_cuthedge_on():
+    """(PR C) The kill switch for the live CUT and HEDGE (Settings key `chooser_cuthedge`, default on), shared across processes. Needs the
+    evidence rows on too (a live action must leave its acted row). A settings file that cannot be read falls back to the saved default (on): the gates fail closed."""
+    try:
+        return bool(shared_flag("chooser_cuthedge")) and chooser_on()
     except Exception:
         return False
 
@@ -39390,30 +39430,44 @@ def chooser_live_refresh(now=None, force=False):
             return sum(1 for v in CH_LIVE["by"].values() if v.get("verdict") == "QUALIFIES")
         CH_LIVE["ran"] = now
         if not STORE.get("db") or not _chooser_table():
-            CH_LIVE["by"] = {}
+            CH_LIVE["by"], CH_LIVE["act"] = {}, {"CUT": {}, "HEDGE": {}}
             return 0
-        rows = store_rows("select ts, ticker, league, would_do, rules_did, gain_c, acted from chooser_shadow where scored=1 and kind='combo' "
-                          "and would_do='SELL' and live=1 and gain_c is not null order by ts desc limit ?", (CHOOSER["live_rows"],))
+        sql = ("select ts, ticker, league, would_do, rules_did, gain_c, acted from chooser_shadow where scored=1 and kind='combo' "
+               "and would_do=? and live=1 and gain_c is not null order by ts desc limit ?")
+        rows = store_rows(sql, ("SELL", CHOOSER["live_rows"]))
         by = {}
         for lg in sorted({(r["league"] or "") for r in rows if r["league"]}):
             g = chooser_gate_rows(rows, group=lg)
             by[lg] = {"verdict": g["verdict"], "n": g["n"], "need": g["need"], "hold_n": g["hold_n"]}
-        CH_LIVE["by"], CH_LIVE["at"] = by, now
+        act = {}
+        for a in ("CUT", "HEDGE"):       # (PR C) each action has its OWN record; HEDGE adds exposure, so it needs more episodes and t >= 3
+            ar = store_rows(sql, (a, CHOOSER["live_rows"]))
+            kw = {"t_bar": KNOB_EVIDENCE_STRICT["se"], "min_n": HEDGE_MIN_N} if a == "HEDGE" else {}
+            act[a] = {}
+            for lg in sorted({(r["league"] or "") for r in ar if r["league"]}):
+                g = chooser_gate_rows(ar, group=lg, action=a, **kw)
+                act[a][lg] = {"verdict": g["verdict"], "n": g["n"], "need": g["need"], "hold_n": g["hold_n"]}
+        CH_LIVE["by"], CH_LIVE["act"], CH_LIVE["at"] = by, act, now
         return sum(1 for v in by.values() if v["verdict"] == "QUALIFIES")
     except Exception:
-        CH_LIVE["by"] = {}
+        CH_LIVE["by"], CH_LIVE["act"] = {}, {"CUT": {}, "HEDGE": {}}
         return 0
 
 
-def chooser_live_gate(league, now=None):
-    """(passed, why) from memory only: has this league's own 'chooser_sell' record passed the evidence gate (and is that read recent)?"""
+def chooser_live_gate(league, now=None, action="SELL"):
+    """(passed, why) from memory only: has this league's own record for THIS action (SELL, CUT or HEDGE) passed the evidence gate (and is that read recent)?"""
     try:
         now = now or time.time()
         if not isinstance(league, str) or not league or league in LCS_NOLG:
             return False, "league not known"
         if now - CH_LIVE["at"] > CHOOSER["live_ttl"]:
             return False, "no recent evidence read"
-        v = CH_LIVE["by"].get(league)
+        if action == "SELL":
+            v = CH_LIVE["by"].get(league)
+        elif action in ("CUT", "HEDGE"):
+            v = (CH_LIVE.get("act") or {}).get(action, {}).get(league)
+        else:
+            return False, "unknown action"
         if not v or v.get("verdict") != "QUALIFIES":
             return False, "still learning"
         return True, "passed"
@@ -39459,8 +39513,8 @@ def chooser_live_pick(t, h, now=None):
             return None
         now = now or time.time()
         tks = [tk for (_, tk), _ in h.get("need") or []]
-        if not tks or not chooser_live_gate(bet_key(tks), now)[0] or not _chooser_full_auto():
-            return None
+        if not tks or not chooser_live_gate(bet_key(tks), now)[0] or not _chooser_full_auto() or _chooser_hedged(t):
+            return None      # (PR C) a combo that already has a hedge is never sold on a chooser verdict
         inp = _chooser_inputs(t, h, now)
         if not inp.get("live"):
             return None
@@ -39475,17 +39529,168 @@ def chooser_live_pick(t, h, now=None):
         return None
 
 
-def chooser_recheck(t, h, o):
-    """The last word on the REAL offer, as `fs_recheck` is for the full slate: (ok, plain reason). Every guard is re-read here: the switch,
-    Full auto, the league's gate, the whole position (no partial sale), a real young offer, a game in play on a fresh score, a two-sided book on
-    every open leg, SELL still beating HOLD by the margin on the real net bid, and a profit after the fee. Anything unreadable: no sale."""
+def _chooser_hedged(t):
+    """True when this combo already has any hedge (or an unknown one) on record. Unreadable: True (fail closed). A hedged combo is left to
+    the rules: neither a chooser cut nor a second chooser hedge goes on top of it."""
     try:
-        if not chooser_live_on() or ROLE_BACKUP or not _chooser_full_auto():
-            return False, "the per-game sell decision is off"
+        e = load_json(HEDGES, {}).get(t) or {}
+        return bool(_chn(e.get("n")) or e.get("check") or hedge_unsure(t))
+    except Exception:
+        return True
+
+
+def chooser_cut_pick(t, h, now=None):
+    """(PR C) Reads memory only. {"line", "league", "gain_c"} when this held combo should be CUT by the per-game chooser right now: the CUT
+    switch on, Full auto on, this league's own CUT record passed the gate, a game in play, a real fresh offer under what was paid, CUT beats
+    HOLD by the margin, and no hedge on it. Else None. The caller leaves it alone where the existing loss rules act. Never raises."""
+    try:
+        if not chooser_cuthedge_on() or ROLE_BACKUP or not h:
+            return None
+        now = now or time.time()
+        tks = [tk for (_, tk), _ in h.get("need") or []]
+        if not tks or not chooser_live_gate(bet_key(tks), now, "CUT")[0] or not _chooser_full_auto() or _chooser_hedged(t):
+            return None
+        inp = _chooser_inputs(t, h, now)
+        if not inp.get("live"):
+            return None
+        dec = combo_decide(inp, {"edge_c": CHOOSER["edge_c"]})
+        if dec["action"] != "CUT":
+            return None
+        line = _chooser_sell_line(inp, h)
+        if line is None:
+            return None
+        return {"line": line, "league": inp["league"], "gain_c": round(dec["ev"]["CUT"] - dec["ev"]["HOLD"], 1)}
+    except Exception:
+        return None
+
+
+def chooser_hedge_pick(t, h, now=None):
+    """(PR C) Reads memory only. {"league", "gain_c"} when the per-game chooser would HEDGE this held combo right now: the switch on, Full
+    auto on, this league's own HEDGE record passed the STRICT gate (more episodes, t >= 3), a game in play, no hedge on it yet, HEDGE beats
+    HOLD by the margin. Else None. Never raises."""
+    try:
+        if not chooser_cuthedge_on() or ROLE_BACKUP or not h:
+            return None
+        now = now or time.time()
+        tks = [tk for (_, tk), _ in h.get("need") or []]
+        if not tks or not chooser_live_gate(bet_key(tks), now, "HEDGE")[0] or not _chooser_full_auto() or _chooser_hedged(t):
+            return None
+        inp = _chooser_inputs(t, h, now)
+        if not inp.get("live"):
+            return None
+        dec = combo_decide(inp, {"edge_c": CHOOSER["edge_c"]})
+        if dec["action"] != "HEDGE":
+            return None
+        return {"league": inp["league"], "gain_c": round(dec["ev"]["HEDGE"] - dec["ev"]["HOLD"], 1)}
+    except Exception:
+        return None
+
+
+def chooser_hedge_act(t, h, pick, out):
+    """(PR C) Buys the hedge for a combo the chooser picked: ONE immediate-or-cancel order, never retried, only when EVERY guard is re-read
+    right now: the switch, Full auto, this league's strict HEDGE gate, hands-off, Pause, the daily cap, no cash-out or hedge already
+    running, Kalshi accepting orders, the existing hedge guards (fresh score, 3+ confirmations), a fresh two-sided price on the hedge side, a
+    two-sided book on the pick still to play, never more than the original stake and the hedge cap, Full auto's own limits (not braked,
+    room left today, an open slot), the whole position still held, no hedge yet, and HEDGE still beating HOLD by the margin on that fresh
+    price. Writes the acted evidence row (through log_decision). True when an order went out. Never raises. No dollar text is logged."""
+    lab = h.get("label", t)
+    try:
+        tks = [tk for (_, tk), _ in h.get("need") or []]
+
+        def skip(why, quiet=False):
+            if not quiet:
+                log_decision({"combo": lab, "ticker": t, "kind": "combo", "why": "chooser hedge", "result": "skipped", "note": "per-game hedge decision: " + why})
+            return False
+        if not chooser_cuthedge_on() or ROLE_BACKUP or not _chooser_full_auto():
+            return skip("the per-game decision is off", True)
+        if not tks or not chooser_live_gate(bet_key(tks), None, "HEDGE")[0]:
+            return skip("this league's hedge evidence has not passed", True)
+        if (manual_selling(t) or hedge_unsure(t) or rfq_unsure(t, "sell") or t in MINE.get("selling", set()) or hands_off(t)
+                or trading_paused() or not can_trade() or auto_cap_reached() or not CFG.get("auto_hedge")
+                or restriction_holding("buy") or hold_refusal("buy", strict=True)[0]):
+            return skip("something else is working on this bet, or buying is paused or capped", True)
+        if _chooser_hedged(t):
+            return skip("already hedged", True)
+        pays = _chn(h.get("pays"))
+        hg0 = hedge_for(t)
+        if not pays or pays <= 0 or not hg0 or not hg0.get("n"):
+            return skip("no hedge is available")
+        ready, why = hedge_guard(t, h, hg0)               # the existing guards: fresh score, not at a break, 3+ checks over 3+ minutes
+        if not ready:
+            return skip(why, why == "waiting to confirm")
+        hg, why = hedge_fresh(t, h, 0.0)                  # a fresh two-sided price on the hedge side; the cap; locks in what was paid
+        if hg is None:
+            return skip(why)
+        if abs(hg["n"] - pays) > 0.011 or hg["done"] > 0:
+            return skip("the hedge would not cover the whole position")
+        if hg["cost"] > h["cost"] + 0.005 or hg["cost"] > hedge_cap_now():
+            return skip("the hedge would cost more than the original bet or the hedge cap")
+        live_n = 0
+        for (side, tk), _ in h.get("need") or []:
+            sc = leg_score({"ticker": tk, "side": side})
+            if not sc or sc.get("state") != "in":
+                return skip("no game in play")
+            live_n += 1
+            b = book_depth(tk, max_age=60)
+            if not b or not (b.get("bid") or 0) > 0 or b.get("ask") is None or b["ask"] >= 1:
+                return skip("the market for the game still to play is one-sided")
+        if live_n < 1:
+            return skip("no game in play")
+        try:                                              # Full auto's own outer limits: on, not braked, money room today, an open slot
+            fc = fa_check(paused=trading_paused())
+            if (not fc.get("on") or fc.get("brake") or fc.get("room") is None or fc["room"] < hg["cost"]
+                    or fc.get("free") is None or fc["free"] < hg["cost"] or (fc.get("slots") or 0) < 1):
+                return skip("Full auto's own limits do not leave room for a hedge")
+        except Exception:
+            return skip("Full auto's limits could not be read")
+        acct = fetch_account(max_age=0, every_league=True)[0]
+        a = {x["ticker"]: x for x in (acct or [])}.get(t)
+        if not a or a.get("status") != "pending" or abs(a.get("pays", 0) - pays) > 0.011:
+            return skip("the whole position could not be confirmed")
+        inp = _chooser_inputs(t, h, time.time())
+        inp["hedge_c"] = 100.0 * hg["locked"] / pays * KNOB_HAIRCUT["hedge"]    # the same value, from the fresh price
+        dec = combo_decide(inp, {"edge_c": CHOOSER["edge_c"]})
+        if dec["action"] != "HEDGE":
+            return skip(dec["reason"][:140])
+        msg = place_hedge(t, hg=hg, auto=True)             # one IOC order: a partial fill is not topped up, an unknown result is marked 'check'
+        ok, unsure = msg.startswith("✅"), msg.startswith("⚠️")
+        fill = max(0.0, min(_chn(_HEDGE_FILLED.pop(t, 0.0)) or 0.0, hg["n"])) if ok else 0.0   # place_hedge's own count of what Kalshi filled (set even when saving it failed)
+        share = fill / hg["n"] if hg["n"] else 0.0
+        rec = {"combo": lab, "ticker": t, "kind": "combo", "side": "yes", "why": "chooser hedge", "chance": round(h["p"], 4), "pays": h["pays"],
+               "picks_left": [round(c, 3) for c, _, _ in h.get("legs_left") or []], "live": True,
+               "chooser": {"league": pick.get("league"), "gain_c": pick.get("gain_c")},
+               "note": "per-game hedge decision, one order, " + ("filled" if ok else "outcome unknown, marked for a look" if unsure else "not filled")}
+        if ok and fill > 0:
+            rec.update(result="hedged", hedge_cost=round(hg["cost"] * share, 2), locked=round(hg["locked"] * share, 2))
+        elif ok or unsure:     # a check-mark with no count, or an unknown outcome: a buy may have happened, so it counts toward the cap and hands off the combo; NO acted row (the fill is not known)
+            rec["result"] = "hedge check"
+        else:
+            rec["result"] = "hedge failed"
+        log_decision(rec)
+        if ok and fill > 0:
+            out.append("🤖 Auto-hedge (per-game decision): bought the other side of %s." % lab)
+        return True
+    except Exception as err:
+        console_note(f"chooser hedge: {type(err).__name__}: {err}")
+        return False
+
+
+def chooser_recheck(t, h, o, action="SELL"):
+    """The last word on the REAL offer, as `fs_recheck` is for the full slate: (ok, plain reason). Every guard is re-read here: the switch,
+    Full auto, the league's gate for THIS action, the whole position (no partial sale), a real young offer, a game in play on a fresh score, a
+    two-sided book on every open leg, the action (SELL, or CUT for a sale under what was paid) still beating HOLD by the margin on the real
+    net bid, and for SELL a profit after the fee. Anything unreadable: no sale."""
+    try:
+        if action not in ("SELL", "CUT"):
+            return False, "unknown action"
+        if not (chooser_cuthedge_on() if action == "CUT" else chooser_live_on()) or ROLE_BACKUP or not _chooser_full_auto():
+            return False, "the per-game %s decision is off" % action.lower()
         need = h.get("need") or []
         tks = [tk for (_, tk), _ in need]
-        if not tks or not chooser_live_gate(bet_key(tks))[0]:
+        if not tks or not chooser_live_gate(bet_key(tks), None, action)[0]:
             return False, "this league's evidence has not passed"
+        if _chooser_hedged(t):
+            return False, "the bet is hedged already"
         pays, n = _chn(h.get("pays")), _chn(o.get("contracts"))
         if not pays or pays <= 0 or not n or abs(n - pays) > 0.011 or o.get("frac", 1.0) < 0.999:
             return False, "only the whole bet is sold this way"
@@ -39510,10 +39715,12 @@ def chooser_recheck(t, h, o):
         net = combo_sale_net_info(o)[0]
         inp["bid_c"], inp["slip"] = 100.0 * net / n, knob_auto_slip(tks)
         dec = combo_decide(inp, {"edge_c": CHOOSER["edge_c"]})
-        if dec["action"] != "SELL":
+        if dec["action"] != action:
             return False, dec["reason"][:140]
-        if net < h["cost"] - 0.005:
+        if action == "SELL" and net < h["cost"] - 0.005:
             return False, "the sale would be under what was paid"
+        if action == "CUT" and net >= h["cost"] - 0.005:
+            return False, "the sale is not under what was paid"
         return True, dec["reason"][:160]
     except Exception:
         return False, "could not be re-checked"
@@ -39538,6 +39745,30 @@ def chooser_live_view():
         need = best["need"] if best else CHOOSER["min_n"]
         return {"on": True, "text": "Per-game sell decisions: learning (%d of the %d settled comparisons needed in the furthest league; nothing is sold from it yet).%s"
                 % (min(best["n"] if best else 0, need), need, tail)}
+    except Exception:
+        return {"on": False, "text": ""}
+
+
+def chooser_cuthedge_view():
+    """(PR C) The read-only Settings line for the live CUT and HEDGE: {"on", "text"}. Counts and league names only, no dollars. Never raises."""
+    try:
+        if not chooser_cuthedge_on():
+            if shared_flag("chooser_cuthedge") and not chooser_on():
+                return {"on": False, "text": "Per-game cut and hedge decisions: off, they need record-only rows on (they are the evidence)."}
+            return {"on": False, "text": "Per-game cut and hedge decisions: off (learning is still recorded)."}
+        chooser_live_refresh()
+        parts, learn = [], []
+        for a, word in (("CUT", "cut"), ("HEDGE", "hedge")):
+            by = (CH_LIVE.get("act") or {}).get(a) or {}
+            live = sorted(lg for lg, v in by.items() if v.get("verdict") == "QUALIFIES")
+            if live:
+                parts.append("%s live in %s" % (word, ", ".join(lg.upper() for lg in live)))
+            else:
+                best = max(by.values(), key=lambda v: v["n"]) if by else None
+                need = best["need"] if best else (HEDGE_MIN_N if a == "HEDGE" else CHOOSER["min_n"])
+                learn.append("%s learning (%d of %d settled comparisons in the furthest league)" % (word, min(best["n"] if best else 0, need), need))
+        tail = "" if _chooser_full_auto() else " Full auto is off, so nothing is done from it."
+        return {"on": True, "text": "Per-game cut and hedge decisions: %s.%s" % ("; ".join(parts + learn), tail)}
     except Exception:
         return {"on": False, "text": ""}
 
@@ -40476,7 +40707,7 @@ SBAR_START = 0.0                                   # every past sale passes: no 
 SALEBAR_LIVE = True                                # Pete's opt-in (#720): the bar may skip a Smart Sell sale. False = record only
 SBAR_TAG = "sale_bar"                              # the declined-sales reason tag of the bar's OWN skips (attributable evidence)
 SBAR_SKIP_WHY = "sale bar"                         # the why on the logged skip; the margin follows as "m=0.4512" (read back by `_sbar_declined_rows`)
-SBAR_PROTECTIVE = ("cut loss", "take profit", "lock in", "plan")   # protective / chosen exits: the bar never blocks these, and their sales are not its evidence
+SBAR_PROTECTIVE = ("cut loss", "take profit", "lock in", "plan", "chooser cut")   # protective / chosen exits: the bar never blocks these, and their sales are not its evidence
 
 
 def _sbar_state():
@@ -40517,7 +40748,7 @@ def _sbar_rows(now):
     out = []
     for r in store_rows("select ts, ticker, kind, offer, cost, pays, frac, chance, live, ask, disc, outcome, held from "
                         "sell_log where result='sold' and done is not null "
-                        "and coalesce(why,'') not in ('cut loss','take profit','lock in','plan') "
+                        "and coalesce(why,'') not in ('cut loss','take profit','lock in','plan','chooser cut') "
                         "and ts > ? order by ts", (now - SBAR["days"] * 86400,)):
         try:
             if r.get("outcome") in (None, "void") or r.get("held") is None:
@@ -40550,7 +40781,7 @@ def _sbar_declined_rows(now):
         raise RuntimeError("sell_decline table unavailable")
     cut = now - SBAR["days"] * 86400
     sold = {r["ticker"] for r in store_rows_strict("select distinct ticker from sell_log where result='sold' and "
-                                                 "coalesce(why,'') not in ('cut loss','take profit','lock in','plan') and ts > ?", (cut,))}
+                                                 "coalesce(why,'') not in ('cut loss','take profit','lock in','plan','chooser cut') and ts > ?", (cut,))}
     out, seen = [], set()
     for r in store_rows_strict("select ts, ticker, side, kind, offer, cost, pays, frac, chance, why, outcome, held_payout, delta "
                                "from sell_decline where tag=? and outcome in ('won','lost') and ts > ? order by ts", (SBAR_TAG, cut)):

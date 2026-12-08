@@ -46,6 +46,9 @@ function fsLine(){const a=S.set&&S.set.fullslate;if(!a||!a.text)return '';
 /* (chooser_live) the read-only line under the per-game sell switch: learning or live, with counts. No amounts. */
 function chLine(){const a=S.set&&S.set.chooser_live;if(!a||!a.text)return '';
  return `<div class="srow" id="chline"><div class="l"><small>${esc(a.text)}</small></div></div>`;}
+/* (chooser_cuthedge) the read-only line under the per-game cut and hedge switch. No amounts. */
+function chchLine(){const a=S.set&&S.set.chooser_cuthedge;if(!a||!a.text)return '';
+ return `<div class="srow" id="chchline"><div class="l"><small>${esc(a.text)}</small></div></div>`;}
 /* (#926) the line under the loss-cut switch: where the hold-back stands in plain words, with Undo and Freeze (or Resume). Own taps, own action. */
 function lcsLine(){const a=S.set&&S.set.loss_cut_state;if(!a||!a.on)return '';
  return `<div class="srow" id="lcsline"><div class="l"><small>${esc(a.text)}</small></div><div class="acts">${a.frozen?`<button class="btn" aria-label="Resume loss-cut hold-back" onclick="lcsAct(this,'resume')">Resume</button>`:(a.can_undo?`<button class="btn" aria-label="Undo loss-cut hold-back" onclick="lcsAct(this,'undo')">Undo</button>`:'')+`<button class="btn" aria-label="Freeze loss-cut hold-back" onclick="lcsAct(this,'freeze')">Freeze</button>`}</div></div>`;}
@@ -175,6 +178,8 @@ function renderSettings(){const m=$('#main');const d=S.set;if(!d){m.innerHTML=(S
    +fsLine()
    +tgl('chooser_live','Per-game sell decisions (Full auto)','On, and only when Full auto is on: for each bet you hold, the Mac compares selling now with holding on its own numbers and sells only when selling wins by a safety margin. It is learning first: it only sells in a league after that league\'s own past comparisons (what it would have done against what the old rules did) have clearly beaten the old rules, and it goes back to learning by itself if they stop doing so. It uses the normal selling path, so Pause, your daily limit, a fresh score, a real two-sided price and a profit after fees all still apply. It never buys, hedges or doubles down. Off: it only keeps score, and your Let it ride slider works as before.')
    +chLine()
+   +tgl('chooser_cuthedge','Per-game cut and hedge decisions (Full auto)','On, and only when Full auto is on: for each bet you hold with a game in play, the Mac compares cutting the loss now, or buying the other side to lock a result, with simply holding, on its own numbers. It acts only in a league where that exact action\'s own past comparisons have clearly beaten the old rules (the hedge is held to a stricter bar), and it goes back to learning by itself if they stop doing so. A cut is one try at a fresh offer, no retries. A hedge is one order, never larger than the original bet, and it respects your limits, Pause and your daily cap. Off: it only keeps score.')
+   +chchLine()
    +tgl('lock_trail','Lock in a run-up','After the offer reaches 60% of the payout, sell if it drops 20% from its high, while still a profit',!v.auto_sell)
    +slRow(!v.auto_sell)
    +tgl('learned_guards','Let the selling guards learn','On: the score-age limit and the break rule above start where they are and move in small steps, only after at least 20 comparable cases (40 for the break rule), only when selling did better after fees than waiting, within a fixed band, and back toward the start after a losing streak. Needs the smart-sell self-tuning switch (Settings › Money) to be on. Pause, the one-tap Sell and the daily limit never change. Off: they stay fixed.',!v.auto_sell||!v.knobs_live,!v.auto_sell?'turn on Auto cash-out first.':'turn on self-tuning (Settings › Money) first.')
