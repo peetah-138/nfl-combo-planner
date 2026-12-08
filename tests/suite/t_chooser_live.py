@@ -75,13 +75,14 @@ gate(dict(GATE_OK, by={"nba": {"verdict": "FAILS", "n": 30, "need": 20, "hold_n"
 ok("gate: a verdict that failed is not live", E.chooser_live_gate("nba")[0] is False)
 
 # the refresh reads scored rows from the database and uses the shared gate
+DAY_STEP = 30000.0     # (hardening) the live gate needs episodes on 3+ different local dates: 30 rows 8 hours apart
 E.store_x("delete from chooser_shadow") if E._chooser_table() else None
 for i in range(30):
     E.store_x("insert into chooser_shadow (ts, ticker, kind, side, league, would_do, rules_did, gain_c, live, scored) values (?,?,?,?,?,?,?,?,1,1)",
-              (1000.0 + i, "T%d" % i, "combo", "yes", "nba", "SELL", "HOLD", 10.0 + (1.0 if i % 2 else -1.0)))
+              (1000.0 + i * DAY_STEP, "T%d" % i, "combo", "yes", "nba", "SELL", "HOLD", 10.0 + (1.0 if i % 2 else -1.0)))
 for i in range(30):
     E.store_x("insert into chooser_shadow (ts, ticker, kind, side, league, would_do, rules_did, gain_c, live, scored) values (?,?,?,?,?,?,?,?,1,1)",
-              (1000.0 + i, "N%d" % i, "combo", "yes", "nfl", "SELL", "HOLD", -3.0))
+              (1000.0 + i * DAY_STEP, "N%d" % i, "combo", "yes", "nfl", "SELL", "HOLD", -3.0))
 E.CH_LIVE.update(at=0.0, by={}, ran=0.0)
 n_live = E.chooser_live_refresh(NOW, force=True)
 ok("refresh: the league with a clear record passes, the losing one does not", n_live == 1 and E.chooser_live_gate("nba", NOW)[0] and not E.chooser_live_gate("nfl", NOW)[0])
@@ -304,7 +305,7 @@ m = mutate("chooser_live_pick", "or not _chooser_full_auto()", "")
 FA["on"] = False
 ok("mutant: Full-auto check dropped is caught", m("C1", h, NOW) is not None and E.chooser_live_pick("C1", h, NOW) is None)
 FA["on"] = True
-m = mutate("chooser_live_refresh", "chooser_gate_rows(rows, group=lg)", "{\"verdict\": \"QUALIFIES\", \"n\": 99, \"need\": 20, \"hold_n\": 9}")
+m = mutate("chooser_live_refresh", "chooser_gate_rows(rows, group=lg, skip=skip, min_days=CHOOSER[\"live_days\"])", "{\"verdict\": \"QUALIFIES\", \"n\": 99, \"need\": 20, \"hold_n\": 9}")
 E.CH_LIVE.update(at=0.0, by={}, ran=0.0)
 m(NOW, force=True)
 ok("mutant: a refresh that skips the gate is caught", E.chooser_live_gate("nfl", NOW)[0] is True)
@@ -420,9 +421,9 @@ ok("gate: real live sales that beat holding keep it qualified", E.chooser_gate_r
 E.store_x("delete from chooser_shadow")
 INSR = "insert into chooser_shadow (ts, ticker, kind, side, league, would_do, rules_did, gain_c, live, scored) values (?,?,?,?,?,?,?,?,?,1)"
 for i in range(30):
-    E.store_x(INSR, (1000.0 + i, "P%d" % i, "combo", "yes", "nhl", "SELL", "HOLD", 10.0 + (1.0 if i % 2 else -1.0), 0))     # pregame: never sellable
-    E.store_x(INSR, (1000.0 + i, "H%d" % i, "combo", "yes", "mls", "HOLD", "SELL", 10.0 + (1.0 if i % 2 else -1.0), 1))    # the chooser would HOLD
-    E.store_x(INSR, (1000.0 + i, "L%d" % i, "combo", "yes", "nba", "SELL", "HOLD", 10.0 + (1.0 if i % 2 else -1.0), 1))    # in play: counts
+    E.store_x(INSR, (1000.0 + i * 30000.0, "P%d" % i, "combo", "yes", "nhl", "SELL", "HOLD", 10.0 + (1.0 if i % 2 else -1.0), 0))     # pregame: never sellable
+    E.store_x(INSR, (1000.0 + i * 30000.0, "H%d" % i, "combo", "yes", "mls", "HOLD", "SELL", 10.0 + (1.0 if i % 2 else -1.0), 1))    # the chooser would HOLD
+    E.store_x(INSR, (1000.0 + i * 30000.0, "L%d" % i, "combo", "yes", "nba", "SELL", "HOLD", 10.0 + (1.0 if i % 2 else -1.0), 1))    # in play: counts
 E.CH_LIVE.update(at=0.0, by={}, ran=0.0)
 E.chooser_live_refresh(NOW, force=True)
 ok("refresh: pregame rows never count (live selling only fires in play)", not E.chooser_live_gate("nhl", NOW)[0] and E.chooser_live_gate("nba", NOW)[0])

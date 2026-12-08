@@ -24127,10 +24127,26 @@ PANEL_AHEAD_FLOOR = 0.55   # the panel's chance of finishing the day ahead stays
 PANEL_AHEAD_GIVE = 0.10    # ...and never more than this far under the best chance the bets could reach together
 
 
-def shared_flag(key, default=True):
+def _strict_on(v):
+    """True only for True, the text 'true' (any case) or the number 1; anything else (the text 'false', 0, an empty value, a list, nothing) is OFF."""
+    if v is True:
+        return True
+    if isinstance(v, str):
+        return v.strip().lower() == "true"
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and v == 1
+
+
+def shared_flag(key, default=True, strict=False):
     """A Settings switch read from the shared settings file too (like live_panel_on), so the Mac's engines and the
-    web app agree without waiting for a reload."""
-    v = load_json(MAIN_SAVED, {}).get(key) if os.path.exists(MAIN_SAVED) else None
+    web app agree without waiting for a reload.
+    `strict` (the money switches: per-game sell/cut/hedge, full slate, slate allocation, the chooser's record rows): a value that is
+    present but not a clean on (True, 'true', 1) reads OFF, so a malformed file can never turn a money feature on; a key that is MISSING
+    still falls back to the saved default (CFG, then `default`), read the same strict way. Other switches keep the plain bool() read."""
+    d = load_json(MAIN_SAVED, {}) if os.path.exists(MAIN_SAVED) else {}
+    if strict:
+        d = d if isinstance(d, dict) else {}
+        return _strict_on(d[key]) if key in d else _strict_on(CFG.get(key, default))
+    v = d.get(key) if isinstance(d, dict) else None
     return bool(CFG.get(key, default) if v is None else v)
 
 
@@ -27164,7 +27180,7 @@ FSX = {"err_leg": 0.01, "err_lo": 0.005, "err_hi": 0.05, "min_margin": 0.03, "ma
 def fs_on():
     """The kill switch, read from the shared settings file too. Anything unreadable: OFF (fail closed)."""
     try:
-        return bool(shared_flag("fullslate"))
+        return bool(shared_flag("fullslate", strict=True))
     except Exception:
         return False
 
@@ -27487,7 +27503,7 @@ def _fullslate_pass(paused, may_trade, now, log):
             m = store_rows_strict("select market from fullslate_claim where week=? and league=?", (wk, code))
             if m is not None and len(m) == 1 and not m[0]["market"]:
                 ok, note = False, "something went wrong before any order was placed, so nothing was bought; it will try again"
-                log("full-slate combo: failed before the order was placed, nothing bought:", f"{type(err).__name__}: {err}")
+                log("full-slate combo: failed before the order was placed, nothing bought:", _short_err(err))
         except Exception:
             pass                                          # unreadable: stay "check" (fail closed)
     refusal_take()
@@ -27665,6 +27681,16 @@ def fs_identity(hold=None):
     except Exception:
         _fs_unknown_note("reading the history file failed")
         return known, True
+
+
+def _short_err(err):
+    """The exception's type name and a short, digit-free message (at most 80 characters) for a log line: the full text of an error from
+    an order or an account call can carry amounts, ids or keys. Never raises."""
+    try:
+        msg = re.sub(r"\d+", "", str(err))[:80].strip()
+        return type(err).__name__ + (": " + msg if msg else "")
+    except Exception:
+        return "error"
 
 
 def fs_frozen(hold=None):
@@ -38905,7 +38931,7 @@ CH_ACTIONS = ("HOLD", "SELL", "HEDGE", "CUT")
 def chooser_on():
     """The kill switch (Settings key `chooser_shadow`, default on), read from the shared settings file too. Off = no rows at all."""
     try:
-        return bool(shared_flag("chooser_shadow"))
+        return bool(shared_flag("chooser_shadow", strict=True))
     except Exception:
         return False
 
@@ -39340,16 +39366,21 @@ def chooser_tick(now=None):
         pass
 
 
-def chooser_gate_rows(rows, group=None, since=0.0, action=None, t_bar=None, min_n=None):
+def chooser_gate_rows(rows, group=None, since=0.0, action=None, t_bar=None, min_n=None, skip=None, loss_bars=None, min_days=0):
     """PURE. The shared evidence gate (as ecg_gate_rows) on scored chooser_shadow rows: does what the chooser WOULD do beat what the
     rules did, in cents per contract after fees? Only rows where the two DISAGREE count, and only the FIRST such row of each bet (one
     bet is one episode: ten-minute rows of the same bet are near copies and would inflate t). Oldest 70% train, newest 30% hold out.
     Verdict COLLECTING | QUALIFIES | FAILS, and anything unreadable is COLLECTING (fails closed: only QUALIFIES may ever unlock).
-    (PR C) `action` counts only rows where the chooser said THAT action; `t_bar` and `min_n` raise the bar (HEDGE). None of the three = PR A/B exactly."""
+    (PR C) `action` counts only rows where the chooser said THAT action; `t_bar` and `min_n` raise the bar (HEDGE). None of the three = PR A/B exactly.
+    (hardening) Three more, all off by default (= PR A/B/C exactly): `skip` = tickets that never count (full-slate and frozen tickets, which
+    live action never touches); `loss_bars` = {league: the share at or under which the rules' own loss cut acts}, so a CUT row where the
+    loss rule was already ready or triggered is dropped (the live CUT never acts there, so it must not be measured there; a CUT row with no
+    chance recorded, or a league with no bar given, is dropped too; a REAL acted row is never dropped); `min_days` = the episodes must
+    start on at least that many different local dates (twenty combos on one Sunday's games are one piece of evidence, not twenty)."""
     t_bar = CHOOSER["t_bar"] if t_bar is None else t_bar
     min_n = CHOOSER["min_n"] if min_n is None else min_n
     out = {"verdict": "COLLECTING", "n": 0, "train_n": 0, "hold_n": 0, "need": min_n, "group": group, "agree": 0,
-           "mean": None, "train_mean": None, "hold_mean": None, "t": None, "boot_low": None}
+           "mean": None, "train_mean": None, "hold_mean": None, "t": None, "boot_low": None, "days": 0, "need_days": min_days}
     try:
         first, agree = {}, 0
         for r in sorted([r for r in rows if isinstance(r, dict)], key=lambda r: _chn(r.get("ts")) or 0.0):
@@ -39360,6 +39391,12 @@ def chooser_gate_rows(rows, group=None, since=0.0, action=None, t_bar=None, min_
                 continue
             if action and r["would_do"] != action:
                 continue
+            if skip and r.get("ticker") in skip:
+                continue
+            if loss_bars is not None and r["would_do"] == "CUT" and not r.get("acted"):
+                bar, q = loss_bars.get(r.get("league") or "?"), _chn(r.get("q"))
+                if bar is None or q is None or q <= bar:
+                    continue
             if r["would_do"] == r["rules_did"]:
                 agree += 1
                 continue
@@ -39370,6 +39407,7 @@ def chooser_gate_rows(rows, group=None, since=0.0, action=None, t_bar=None, min_
         out["agree"] = agree
         xs = sorted(first.values())
         n = len(xs)
+        out["days"] = len({dt.datetime.fromtimestamp(ts_).date() for ts_, _ in xs})
         cut = min(int(n * (1 - CHOOSER["holdout"])), max(n - 1, 0)) if n else 0
         train, hold = [g for _, g in xs[:cut]], [g for _, g in xs[cut:]]
         out.update(n=n, train_n=len(train), hold_n=len(hold), mean=(sum(xs and [g for _, g in xs]) / n) if n else None,
@@ -39379,7 +39417,7 @@ def chooser_gate_rows(rows, group=None, since=0.0, action=None, t_bar=None, min_
             out["t"] = (m / (sd / math.sqrt(len(train)))) if sd > 0 else (math.inf if m > 0 else -math.inf if m < 0 else 0.0)
         if n >= 2:
             out["boot_low"] = _ecg_boot_low([g for _, g in xs], f"chooser|{group}", CHOOSER["boot_pct"])
-        if n < min_n or len(hold) < CHOOSER["hold_min"] or len(train) < CHOOSER["train_min"]:
+        if n < min_n or len(hold) < CHOOSER["hold_min"] or len(train) < CHOOSER["train_min"] or out["days"] < min_days:
             return out
         checks = (out["train_mean"] > 0, out["t"] is not None and out["t"] >= t_bar, out["hold_mean"] > 0,
                   out["boot_low"] is not None and out["boot_low"] > 0)
@@ -39400,14 +39438,14 @@ def chooser_gate_rows(rows, group=None, since=0.0, action=None, t_bar=None, min_
 # offer, the account check, the retries and Flexible price are all the existing ones, with `chooser_recheck` (fresh score, in play, a two-sided
 # book on every open leg, the real net bid, a profit after the fee) as the last word. No hedge, cut or double down comes from here.
 # Kill switch: Settings key `chooser_live` (default on = evidence-gated live). Off = shadow only, exactly PR A.
-CHOOSER.update({"live_ttl": 6 * 3600, "live_gap": 600, "live_rows": 5000})
+CHOOSER.update({"live_ttl": 6 * 3600, "live_gap": 600, "live_rows": 5000, "live_days": 3})   # live_days: the episodes behind a live gate must start on 3+ different local dates
 CH_LIVE = {"at": 0.0, "by": {}, "ran": 0.0, "act": {"CUT": {}, "HEDGE": {}}}   # "by" = SELL (PR B); "act" = the CUT and HEDGE gates (PR C)
 
 
 def chooser_live_on():
     """The kill switch (Settings key `chooser_live`, default on), read from the shared settings file too. A settings file that cannot be read falls back to the saved default (on): the evidence gate and `chooser_on` are what fail closed."""
     try:
-        return bool(shared_flag("chooser_live")) and chooser_on()    # no evidence recording (chooser_shadow off) = no live selling: a sale must leave its acted row
+        return bool(shared_flag("chooser_live", strict=True)) and chooser_on()    # no evidence recording (chooser_shadow off) = no live selling: a sale must leave its acted row
     except Exception:
         return False
 
@@ -39416,9 +39454,38 @@ def chooser_cuthedge_on():
     """(PR C) The kill switch for the live CUT and HEDGE (Settings key `chooser_cuthedge`, default on), shared across processes. Needs the
     evidence rows on too (a live action must leave its acted row). A settings file that cannot be read falls back to the saved default (on): the gates fail closed."""
     try:
-        return bool(shared_flag("chooser_cuthedge")) and chooser_on()
+        return bool(shared_flag("chooser_cuthedge", strict=True)) and chooser_on()
     except Exception:
         return False
+
+
+def _chooser_loss_bar(lg):
+    """The highest share of winning at or under which the rules' own loss cut could act for this league (the learned cut-off, or the cautious
+    default while that switch is on). The live CUT never acts at or under it, so a CUT row there is not measured. An unreadable answer is 1.0
+    (every unacted CUT row of the league is dropped: nothing qualifies). The learned cut is never borrowed, so only the league's own record counts."""
+    try:
+        bars = [LOSS_CUT_DEFAULT] if CFG.get("loss_cut_default", True) else []
+        if knob_switch_on():
+            v, _ = knob_live_value("smart_loss", lg, [lg], knob_state_cached(), smart_table(), time.time())
+        else:
+            e = smart_table().get(lg) or {}
+            v = e.get("loss") if (e.get("n") or 0) >= SMART_MIN_N else None
+        if _chn(v) is not None:
+            bars.append(float(v))
+        return max(bars) if bars else 0.0
+    except Exception:
+        return 1.0
+
+
+def _chooser_gate_skip():
+    """Every ticket bought as a full-slate combo, ever (its claim rows, any state) plus the held ones automation must not sell (fs_frozen).
+    Live action never touches them, so the gates never measure them. Raises when unreadable (the refresh then leaves nothing live)."""
+    known, frozen = fs_frozen()
+    skip = set(known) | set(frozen)
+    if _fs_tables():
+        rows = store_rows_strict("select market from fullslate_claim where market is not null and market != ''")
+        skip |= {r["market"] for r in rows}
+    return skip
 
 
 def chooser_live_refresh(now=None, force=False):
@@ -39432,12 +39499,13 @@ def chooser_live_refresh(now=None, force=False):
         if not STORE.get("db") or not _chooser_table():
             CH_LIVE["by"], CH_LIVE["act"] = {}, {"CUT": {}, "HEDGE": {}}
             return 0
-        sql = ("select ts, ticker, league, would_do, rules_did, gain_c, acted from chooser_shadow where scored=1 and kind='combo' "
+        skip = _chooser_gate_skip()
+        sql = ("select ts, ticker, league, would_do, rules_did, gain_c, acted, q from chooser_shadow where scored=1 and kind='combo' "
                "and would_do=? and live=1 and gain_c is not null order by ts desc limit ?")
         rows = store_rows(sql, ("SELL", CHOOSER["live_rows"]))
         by = {}
         for lg in sorted({(r["league"] or "") for r in rows if r["league"]}):
-            g = chooser_gate_rows(rows, group=lg)
+            g = chooser_gate_rows(rows, group=lg, skip=skip, min_days=CHOOSER["live_days"])
             by[lg] = {"verdict": g["verdict"], "n": g["n"], "need": g["need"], "hold_n": g["hold_n"]}
         act = {}
         for a in ("CUT", "HEDGE"):       # (PR C) each action has its OWN record; HEDGE adds exposure, so it needs more episodes and t >= 3
@@ -39445,7 +39513,9 @@ def chooser_live_refresh(now=None, force=False):
             kw = {"t_bar": KNOB_EVIDENCE_STRICT["se"], "min_n": HEDGE_MIN_N} if a == "HEDGE" else {}
             act[a] = {}
             for lg in sorted({(r["league"] or "") for r in ar if r["league"]}):
-                g = chooser_gate_rows(ar, group=lg, action=a, **kw)
+                if a == "CUT":
+                    kw["loss_bars"] = {lg: _chooser_loss_bar(lg)}
+                g = chooser_gate_rows(ar, group=lg, action=a, skip=skip, min_days=CHOOSER["live_days"], **kw)
                 act[a][lg] = {"verdict": g["verdict"], "n": g["n"], "need": g["need"], "hold_n": g["hold_n"]}
         CH_LIVE["by"], CH_LIVE["act"], CH_LIVE["at"] = by, act, now
         return sum(1 for v in by.values() if v["verdict"] == "QUALIFIES")
@@ -39504,6 +39574,20 @@ def _chooser_sell_line(inp, h):
         return None
 
 
+def _chooser_cut_floor(h):
+    """The least gross whole-combo offer (dollars) a chooser CUT may take: what the model says the combo is worth right now (its chance
+    x the payout), after the typical live offer discount and the combo haircut, the same way the full slate values its position.
+    HOLD's own value can be negative for a long shot with a high risk scale, which would leave the sell line at nothing, so the CUT
+    never goes under this. None when the chance or payout is unknown (no cut). Pure."""
+    try:
+        q, pays = _chn(h.get("p")), _chn(h.get("pays"))
+        if q is None or not 0.0 <= q <= 1.0 or not pays or pays <= 0:
+            return None
+        return round(kalshi_discount(True) * q * pays * KNOB_HAIRCUT["combo"], 2)
+    except Exception:
+        return None
+
+
 def chooser_live_pick(t, h, now=None):
     """Reads memory only. {"line": the least gross whole-combo offer, "league", "gain_c"} when this held combo should be sold by the per-game
     chooser right now (switch on, Full auto on, the league's gate passed, a game in play, a real fresh offer, SELL beats HOLD by the margin);
@@ -39556,10 +39640,10 @@ def chooser_cut_pick(t, h, now=None):
         dec = combo_decide(inp, {"edge_c": CHOOSER["edge_c"]})
         if dec["action"] != "CUT":
             return None
-        line = _chooser_sell_line(inp, h)
-        if line is None:
+        line, floor = _chooser_sell_line(inp, h), _chooser_cut_floor(h)
+        if line is None or floor is None:
             return None
-        return {"line": line, "league": inp["league"], "gain_c": round(dec["ev"]["CUT"] - dec["ev"]["HOLD"], 1)}
+        return {"line": max(line, floor), "league": inp["league"], "gain_c": round(dec["ev"]["CUT"] - dec["ev"]["HOLD"], 1)}
     except Exception:
         return None
 
@@ -39721,6 +39805,10 @@ def chooser_recheck(t, h, o, action="SELL"):
             return False, "the sale would be under what was paid"
         if action == "CUT" and net >= h["cost"] - 0.005:
             return False, "the sale is not under what was paid"
+        if action == "CUT":
+            floor = _chooser_cut_floor(h)
+            if floor is None or not _chn(o.get("offer")) or o["offer"] < floor - 0.005:
+                return False, "the offer is under what the model says the combo is worth"
         return True, dec["reason"][:160]
     except Exception:
         return False, "could not be re-checked"
@@ -39730,7 +39818,7 @@ def chooser_live_view():
     """The read-only Settings line: {"on", "text"}. Counts only, no dollars. Never raises."""
     try:
         if not chooser_live_on():
-            if shared_flag("chooser_live") and not chooser_on():
+            if shared_flag("chooser_live", strict=True) and not chooser_on():
                 return {"on": False, "text": "Per-game sell decisions: off, live selling needs record-only rows on (they are the evidence)."}
             return {"on": False, "text": "Per-game sell decisions: off (learning is still recorded)."}
         chooser_live_refresh()
@@ -39753,7 +39841,7 @@ def chooser_cuthedge_view():
     """(PR C) The read-only Settings line for the live CUT and HEDGE: {"on", "text"}. Counts and league names only, no dollars. Never raises."""
     try:
         if not chooser_cuthedge_on():
-            if shared_flag("chooser_cuthedge") and not chooser_on():
+            if shared_flag("chooser_cuthedge", strict=True) and not chooser_on():
                 return {"on": False, "text": "Per-game cut and hedge decisions: off, they need record-only rows on (they are the evidence)."}
             return {"on": False, "text": "Per-game cut and hedge decisions: off (learning is still recorded)."}
         chooser_live_refresh()
@@ -46668,7 +46756,7 @@ _SALLOCK = threading.Lock()                      # only ever held for in-memory 
 
 def salloc_on():
     try:
-        return bool(shared_flag("slate_alloc")) and bool(CFG.get("slate_plan", SLATE_PLAN["on"]))
+        return bool(shared_flag("slate_alloc", strict=True)) and bool(CFG.get("slate_plan", SLATE_PLAN["on"]))
     except Exception:
         return False
 

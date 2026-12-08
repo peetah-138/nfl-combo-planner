@@ -136,13 +136,13 @@ ok("rows: live acted CUT rows that did worse than holding fall out", E.chooser_g
 # the refresh reads each action's own live=1 rows
 E._chooser_table()
 E.store_x("delete from chooser_shadow")
-INSR = "insert into chooser_shadow (ts, ticker, kind, side, league, would_do, rules_did, gain_c, live, scored) values (?,?,?,?,?,?,?,?,?,1)"
+INSR = "insert into chooser_shadow (ts, ticker, kind, side, league, would_do, rules_did, gain_c, live, scored, q) values (?,?,?,?,?,?,?,?,?,1,0.5)"
 for i in range(30):
-    E.store_x(INSR, (1000.0 + i, "K%d" % i, "combo", "yes", "nba", "CUT", "HOLD", 10.0 + (1.0 if i % 2 else -1.0), 1))      # cut record: good
-    E.store_x(INSR, (1000.0 + i, "Q%d" % i, "combo", "yes", "nfl", "CUT", "HOLD", 10.0 + (1.0 if i % 2 else -1.0), 0))     # pregame: never counts
-    E.store_x(INSR, (1000.0 + i, "X%d" % i, "combo", "yes", "mls", "CUT", "HOLD", -9.0, 1))                                # losing cuts
+    E.store_x(INSR, (1000.0 + i * 30000.0, "K%d" % i, "combo", "yes", "nba", "CUT", "HOLD", 10.0 + (1.0 if i % 2 else -1.0), 1))      # cut record: good
+    E.store_x(INSR, (1000.0 + i * 30000.0, "Q%d" % i, "combo", "yes", "nfl", "CUT", "HOLD", 10.0 + (1.0 if i % 2 else -1.0), 0))     # pregame: never counts
+    E.store_x(INSR, (1000.0 + i * 30000.0, "X%d" % i, "combo", "yes", "mls", "CUT", "HOLD", -9.0, 1))                                # losing cuts
 for i in range(25):
-    E.store_x(INSR, (1000.0 + i, "Y%d" % i, "combo", "yes", "nba", "HEDGE", "HOLD", 10.0 + (1.0 if i % 2 else -1.0), 1))   # hedge: not enough for strict
+    E.store_x(INSR, (1000.0 + i * 30000.0, "Y%d" % i, "combo", "yes", "nba", "HEDGE", "HOLD", 10.0 + (1.0 if i % 2 else -1.0), 1))   # hedge: not enough for strict
 E.CH_LIVE.update(at=0.0, by={}, act={}, ran=0.0)
 E.chooser_live_refresh(NOW, force=True)
 ok("refresh: a league with a clear cut record is live for CUT", E.chooser_live_gate("nba", NOW, "CUT")[0])
@@ -150,7 +150,7 @@ ok("refresh: pregame rows and losing cuts do not count", not E.chooser_live_gate
 ok("refresh: the same league is NOT live for HEDGE on the strict bar", not E.chooser_live_gate("nba", NOW, "HEDGE")[0])
 # the strict bar's t alone: enough episodes (40, over the 30 minimum) and a t between 2 and 3: passes the plain bar, still learning on the strict one
 for i in range(40):
-    E.store_x(INSR, (1000.0 + i, "Z%d" % i, "combo", "yes", "nhl", "HEDGE", "HOLD", 5.0 + (10.0 if i % 2 else -10.0), 1))
+    E.store_x(INSR, (1000.0 + i * 30000.0, "Z%d" % i, "combo", "yes", "nhl", "HEDGE", "HOLD", 5.0 + (10.0 if i % 2 else -10.0), 1))
 E.CH_LIVE.update(at=0.0, by={}, act={}, ran=0.0)
 E.chooser_live_refresh(NOW, force=True)
 r_thin = E.chooser_gate_rows(hed2, group="nba", action="HEDGE")
@@ -158,7 +158,7 @@ ok("refresh strict: the thin-edge fixture really has 2 < t < 3 with 40 episodes"
 ok("refresh strict: 40 hedge episodes with t between 2 and 3 are NOT live for HEDGE (the t bar alone)", not E.chooser_live_gate("nhl", NOW, "HEDGE")[0])
 ok("refresh: with no SELL rows the league is not live for SELL", not E.chooser_live_gate("nba", NOW, "SELL")[0])
 for i in range(25, 45):
-    E.store_x(INSR, (1000.0 + i, "Y%d" % i, "combo", "yes", "nba", "HEDGE", "HOLD", 10.0 + (1.0 if i % 2 else -1.0), 1))
+    E.store_x(INSR, (1000.0 + i * 30000.0, "Y%d" % i, "combo", "yes", "nba", "HEDGE", "HOLD", 10.0 + (1.0 if i % 2 else -1.0), 1))
 E.CH_LIVE.update(at=0.0, by={}, act={}, ran=0.0)
 E.chooser_live_refresh(NOW, force=True)
 ok("refresh: enough hedge episodes with a clear edge: live for HEDGE", E.chooser_live_gate("nba", NOW, "HEDGE")[0])
