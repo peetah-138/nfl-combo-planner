@@ -97,6 +97,7 @@ CALLS = []
 
 def reset_hedges():
     E.save_json(HEDGES_F, {})
+    E._HEDGE_UNSURE_MEM.clear(); E._HEDGE_FILLED.clear()
 
 
 # ---- the gate per action
@@ -147,6 +148,14 @@ E.chooser_live_refresh(NOW, force=True)
 ok("refresh: a league with a clear cut record is live for CUT", E.chooser_live_gate("nba", NOW, "CUT")[0])
 ok("refresh: pregame rows and losing cuts do not count", not E.chooser_live_gate("nfl", NOW, "CUT")[0] and not E.chooser_live_gate("mls", NOW, "CUT")[0])
 ok("refresh: the same league is NOT live for HEDGE on the strict bar", not E.chooser_live_gate("nba", NOW, "HEDGE")[0])
+# the strict bar's t alone: enough episodes (40, over the 30 minimum) and a t between 2 and 3: passes the plain bar, still learning on the strict one
+for i in range(40):
+    E.store_x(INSR, (1000.0 + i, "Z%d" % i, "combo", "yes", "nhl", "HEDGE", "HOLD", 5.0 + (10.0 if i % 2 else -10.0), 1))
+E.CH_LIVE.update(at=0.0, by={}, act={}, ran=0.0)
+E.chooser_live_refresh(NOW, force=True)
+r_thin = E.chooser_gate_rows(hed2, group="nba", action="HEDGE")
+ok("refresh strict: the thin-edge fixture really has 2 < t < 3 with 40 episodes", 2.0 < (r_thin.get("t") or r_thin.get("hold_t") or 0) < 3.0 or print(r_thin))
+ok("refresh strict: 40 hedge episodes with t between 2 and 3 are NOT live for HEDGE (the t bar alone)", not E.chooser_live_gate("nhl", NOW, "HEDGE")[0])
 ok("refresh: with no SELL rows the league is not live for SELL", not E.chooser_live_gate("nba", NOW, "SELL")[0])
 for i in range(25, 45):
     E.store_x(INSR, (1000.0 + i, "Y%d" % i, "combo", "yes", "nba", "HEDGE", "HOLD", 10.0 + (1.0 if i % 2 else -1.0), 1))
@@ -166,6 +175,18 @@ pk = E.chooser_cut_pick("C1", hl, NOW)
 ok("cut pick: a losing combo with a real offer under what was paid: a pick with a line", pk is not None and 0 < pk["line"] <= 8.0 and pk["league"] == "nba" and pk["gain_c"] > 5.0)
 ok("cut pick: the hedge pick is nothing when no hedge is on offer", E.chooser_hedge_pick("C1", hl, NOW) is None)
 ok("cut pick: the SELL pick does not take a loss verdict", E.chooser_live_pick("C1", hl, NOW) is None)
+# a chooser SALE never goes on top of a hedge (PR C review): same pick, with and without a hedge on record
+E.CFG["chooser_live"] = True
+OFF["o"] = offer_for(14.0, NOW)
+ok("sell pick: a profitable combo with a good bid and no hedge is picked", E.chooser_live_pick("C1", hl, NOW) is not None)
+for lab_, hv_ in (("a hedge on record", {"n": 5.0}), ("a hedge marked for a look", {"check": 1})):
+    E.save_json(HEDGES_F, {"C1": hv_})
+    ok("sell pick: %s means no chooser sale" % lab_, E.chooser_live_pick("C1", hl, NOW) is None)
+    ok("sell recheck: %s means no chooser sale" % lab_, E.chooser_recheck("C1", hl, offer_for(14.0, NOW), "SELL")[0] is False)
+reset_hedges()
+OFF["o"] = offer_for(14.0, NOW)
+ok("sell recheck: with no hedge the same sale passes", E.chooser_recheck("C1", hl, offer_for(14.0, NOW), "SELL")[0] is True)
+OFF["o"] = None
 OFF["o"] = offer_for(0.2, NOW)
 ok("cut pick: an offer so low that holding wins is a hold", E.chooser_cut_pick("C1", hl, NOW) is None)
 OFF["o"] = None
@@ -286,6 +307,7 @@ E.time.time = time.time
 REAL_ACCEPT = E.accept_cash
 ON_OFFER = {"fn": None}
 E.fetch_account = lambda **k: ((ON_OFFER["fn"] or (lambda: None))(), ([{"ticker": "C1", "status": "pending", "pays": 20}], None))[1]
+REAL_SOLD_TODAY = E.sold_today
 E.sold_today = lambda: 0
 E.smart_sell_singles = lambda: []
 ACC = {"ctx": []}
@@ -298,9 +320,11 @@ def fake_hedge(t, hg=None, auto=False):
         e = E.load_json(HEDGES_F, {})
         e[t] = {"n": (e.get(t) or {}).get("n", 0) + hg["n"] * HG.get("fill", 1.0)}
         E.save_json(HEDGES_F, e)
+        E._HEDGE_FILLED[t] = hg["n"] * HG.get("fill", 1.0)
     return HG.get("msg", "✅ hedged")
 
 
+REAL_PH = E.place_hedge
 E.place_hedge = fake_hedge
 E.kalshi_send = lambda *a, **k: (CALLS.append(("send",)), {})[1]
 E.get_cash_offer = lambda t, f=1.0: (CALLS.append(("offer", t, f)), dict(OFF["o"] or offer_for(8.0, E.time.time()), at=E.time.time()))[1]
@@ -567,11 +591,55 @@ scenario("hedge unsure", price=OFFH)
 HG.pop("msg"); HG.pop("fill")
 lg_un = open(E.SELL_LOG, encoding="utf-8").read() if os.path.exists(E.SELL_LOG) else ""
 ok("live hedge: an unknown outcome is marked for a look, not retried", len([c for c in CALLS if c[0] == "hedge"]) == 1 and '"result": "hedge check"' in lg_un)
-HG["msg"] = "⚠️ unsure"; HG["fill"] = 1.0
-scenario("hedge unsure but filled", price=OFFH)
+HG["msg"] = "✅ hedged"; HG["fill"] = 0.0     # a check-mark but no count of what filled (a failed save): never "hedge failed"
+scenario("hedge no count", price=OFFH)
 HG.pop("msg"); HG.pop("fill")
-lg_uf = open(E.SELL_LOG, encoding="utf-8").read() if os.path.exists(E.SELL_LOG) else ""
-ok("live hedge: an unsure order that the hedge file shows filled still logs a hedge (so its acted row reaches the gate)", len([c for c in CALLS if c[0] == "hedge"]) == 1 and '"result": "hedged"' in lg_uf)
+lg_nc = open(E.SELL_LOG, encoding="utf-8").read() if os.path.exists(E.SELL_LOG) else ""
+ok("live hedge: a check-mark with no fill count is logged as a check, not as failed", '"result": "hedge check"' in lg_nc and '"result": "hedge failed"' not in lg_nc and len([c for c in CALLS if c[0] == "hedge"]) == 1)
+# ---- the REAL place_hedge (only Kalshi's reply and the save are faked): what the chooser logs for each real outcome
+def real_hedge_run(tag, send, save_fails=False):
+    real_send, real_upd = E.kalshi_send, E.hedges_update
+    E.CH_BUF["rows"].clear()
+    E.place_hedge = REAL_PH
+    E.kalshi_send = send
+    if save_fails:
+        def bad(*a, **k): raise OSError("disk full")
+        E.hedges_update = bad
+    HG["hg"] = dict(HGD, price=0.4, fee=0.1, name="the other team")
+    try:
+        with contextlib.redirect_stdout(io.StringIO()):
+            scenario(tag, price=OFFH)
+    finally:
+        E.place_hedge, E.kalshi_send, E.hedges_update = fake_hedge, real_send, real_upd
+        HG["hg"] = dict(HGD)
+    return open(E.SELL_LOG, encoding="utf-8").read() if os.path.exists(E.SELL_LOG) else ""
+sends = []
+def send_full(*a, **k):
+    sends.append(a); return {"fill_count": "20"}
+lg_full = real_hedge_run("real full fill", send_full)
+def acted_hedge_rows():
+    return [r for r in E.CH_BUF["rows"] if r.get("acted") and r.get("would_do") == "HEDGE"]
+ok("real hedge: a full fill writes one acted HEDGE row", len(acted_hedge_rows()) == 1 or print("rows", E.CH_BUF["rows"]))
+ok("real hedge: a full fill logs hedged", len(sends) == 1 and '"result": "hedged"' in lg_full and '"result": "hedge failed"' not in lg_full)
+sends.clear()
+lg_ns = real_hedge_run("real fill, save fails", send_full, save_fails=True)
+ok("real hedge: a fill whose save failed is logged hedged (never 'hedge failed'), one order, counted by the daily cap",
+   len(sends) == 1 and '"result": "hedged"' in lg_ns and '"result": "hedge failed"' not in lg_ns and REAL_SOLD_TODAY() >= 1)
+ok("real hedge: a fill whose save failed still writes its acted HEDGE row", len(acted_hedge_rows()) == 1)
+def send_unknown(*a, **k):
+    sends.append(a); raise TimeoutError("no answer")
+sends.clear()
+lg_unk = real_hedge_run("real unknown outcome", send_unknown)
+ok("real hedge: an unknown outcome logs 'hedge check' (not failed, not hedged), one order, no retry", len(sends) == 1
+   and '"result": "hedge check"' in lg_unk and '"result": "hedge failed"' not in lg_unk and '"result": "hedged"' not in lg_unk)
+ok("real hedge: an unknown outcome counts toward the daily cap", REAL_SOLD_TODAY() >= 1)
+ok("real hedge: an unknown outcome writes NO acted row", not acted_hedge_rows())
+ok("real hedge: the combo is handed off afterwards (hedge_unsure)", E.hedge_unsure("C1"))
+def send_none(*a, **k):
+    sends.append(a); return {"fill_count": "0"}
+sends.clear()
+lg_none = real_hedge_run("real no fill", send_none)
+ok("real hedge: no fill logs hedge failed and no hedge", len(sends) == 1 and '"result": "hedge failed"' in lg_none and '"result": "hedged"' not in lg_none)
 HG["fill"] = 0.5
 scenario("hedge partial fill", price=OFFH)
 HG.pop("fill")

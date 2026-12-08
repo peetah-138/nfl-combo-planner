@@ -3197,12 +3197,12 @@ ignored, gate dedupe removed), `t_chooser_report.py`.
   `chooser_live_refresh` fills `CH_LIVE["by"]` (SELL) and `CH_LIVE["act"]` (CUT, HEDGE; in-play `live=1` rows of that action; HEDGE on the strict
   bar, `KNOB_EVIDENCE_STRICT` t >= 3 and `HEDGE_MIN_N`); `chooser_live_gate(league, now, action)` fails closed on an unknown action or a read over 6
   hours old. Kill switch `chooser_cuthedge` (default on, registered like `chooser_live`; needs `chooser_shadow` on too, `chooser_cuthedge_on`).
-  CUT: `chooser_cut_pick` in the profit-rules loop of `auto_sell_now`, only where no loss rule is ready, armed or held back
+  CUT: `chooser_cut_pick` in the profit-rules loop of `auto_sell_now`, only where no loss rule is ready or triggered
   (`sl_ready`/`cut_ready`/`cut_trig`) and the combo has no hedge; why = "chooser cut"; `chooser_recheck(..., "CUT")` on the real offer; ONE try,
   no cost floor, no Flexible price (`_CASH_CTX.one`); purpose "chooser cut" (never the learned loss cut). HEDGE: `chooser_hedge_pick` then
   `chooser_hedge_act` places ONE `place_hedge` order after re-reading every guard (strict gate, hedge guards, fresh two-sided price, whole position,
   never over the original stake or hedge cap, `fa_check` not braked with room, free money and a slot, daily cap, hands-off, Pause, fresh verdict).
-  Every live action writes an `acted=1` row (rules HOLD, real value) through `chooser_did_note`. Full-slate and frozen tickets excluded. Test:
+  Every live fill writes an `acted=1` row (rules HOLD, real value) through `chooser_did_note`; an unknown or count-less hedge logs "hedge check" (counts toward the cap via `sold_today`, no acted row). `place_hedge` exposes its own fill in `_HEDGE_FILLED`. A hedged combo is never sold, cut or hedged again by the chooser (`_chooser_hedged`). Full-slate and frozen tickets excluded. Test:
   `t_chooser_cuthedge.py`.
 
 - **209: Spectacular pass (issue 172), display only.**

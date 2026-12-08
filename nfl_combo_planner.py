@@ -5960,7 +5960,8 @@ def sold_today():
     today = dt.date.today().isoformat()
     try:
         with open(SELL_LOG, encoding="utf-8") as f:
-            return sum(1 for x in f if ('"result": "sold"' in x or '"result": "hedged"' in x or '"result": "check"' in x)
+            return sum(1 for x in f if ('"result": "sold"' in x or '"result": "hedged"' in x or '"result": "check"' in x
+                           or '"result": "hedge check"' in x)
                        and f'"when": "{today}' in x)     # a "check" sale may have gone through: it counts
     except OSError:
         return 0
@@ -7527,7 +7528,7 @@ def auto_sell_now(plan):
                     MINE.setdefault("ch_pick", {})[t] = pick
                 elif not (sl_ready.get(t) or cut_ready.get(t) or cut_trig.get(t)):
                     # (chooser PR C) the per-game CUT and HEDGE, each only where this league's own record for THAT action passed its gate, and never
-                    # where a loss rule is armed (ready or held back); a failed try waits for a change like any sale (combo_wait_why)
+                    # where a loss rule is ready or triggered (sl_ready, cut_ready, cut_trig); a failed try waits for a change like any sale (combo_wait_why)
                     pick = chooser_cut_pick(t, h)
                     if pick:
                         asked[t] = time.time()
@@ -9880,6 +9881,9 @@ def hedge_unknown(err):
     return order_outcome(err) == "unknown"
 
 
+_HEDGE_FILLED = {}      # ticker -> contracts the last place_hedge call saw filled (set before the save, so a failed save still shows it)
+
+
 def place_hedge(ticker, hg=None, auto=False):
     """Buy the other side of the last pick's game, at today's price or not at all (fills now or
     cancels). Runs after you confirm, or from guarded auto-hedge with `hg` priced on a fresh order book.
@@ -9887,6 +9891,7 @@ def place_hedge(ticker, hg=None, auto=False):
     Returns a message."""
     import uuid
     h = MINE["hold"].get(ticker) or {}
+    _HEDGE_FILLED.pop(ticker, None)
     if hedge_unsure(ticker):                          # an earlier hedge here may have filled (or wasn't saved): never again
         return (f"⚠️ An earlier hedge on {h.get('label', 'this combo')} had no clear answer or couldn't be saved, so "
                 "nothing was bought. Check Kalshi first.")
@@ -9918,6 +9923,7 @@ def place_hedge(ticker, hg=None, auto=False):
     ACCT_CACHE["at"] = 0
     if filled <= 0:
         return f"No one was selling {hg['name']} at {hg['price'] * 100:.0f}¢ just now. Nothing was bought."
+    _HEDGE_FILLED[ticker] = filled                      # what Kalshi says filled, whether or not the save below works (the chooser's own row reads it)
     try:
         hedges_update(ticker, n=round(hg["done"] + filled, 2), ticker=hg["ticker"], name=hg["name"])
     except Exception as err:                            # bought, but not remembered: hands off this combo until checked
@@ -39399,7 +39405,7 @@ CH_LIVE = {"at": 0.0, "by": {}, "ran": 0.0, "act": {"CUT": {}, "HEDGE": {}}}   #
 
 
 def chooser_live_on():
-    """The kill switch (Settings key `chooser_live`, default on), read from the shared settings file too. Unreadable: off (fail closed)."""
+    """The kill switch (Settings key `chooser_live`, default on), read from the shared settings file too. A settings file that cannot be read falls back to the saved default (on): the evidence gate and `chooser_on` are what fail closed."""
     try:
         return bool(shared_flag("chooser_live")) and chooser_on()    # no evidence recording (chooser_shadow off) = no live selling: a sale must leave its acted row
     except Exception:
@@ -39408,7 +39414,7 @@ def chooser_live_on():
 
 def chooser_cuthedge_on():
     """(PR C) The kill switch for the live CUT and HEDGE (Settings key `chooser_cuthedge`, default on), shared across processes. Needs the
-    evidence rows on too (a live action must leave its acted row). Unreadable: off (fail closed)."""
+    evidence rows on too (a live action must leave its acted row). A settings file that cannot be read falls back to the saved default (on): the gates fail closed."""
     try:
         return bool(shared_flag("chooser_cuthedge")) and chooser_on()
     except Exception:
@@ -39507,8 +39513,8 @@ def chooser_live_pick(t, h, now=None):
             return None
         now = now or time.time()
         tks = [tk for (_, tk), _ in h.get("need") or []]
-        if not tks or not chooser_live_gate(bet_key(tks), now)[0] or not _chooser_full_auto():
-            return None
+        if not tks or not chooser_live_gate(bet_key(tks), now)[0] or not _chooser_full_auto() or _chooser_hedged(t):
+            return None      # (PR C) a combo that already has a hedge is never sold on a chooser verdict
         inp = _chooser_inputs(t, h, now)
         if not inp.get("live"):
             return None
@@ -39646,22 +39652,22 @@ def chooser_hedge_act(t, h, pick, out):
         dec = combo_decide(inp, {"edge_c": CHOOSER["edge_c"]})
         if dec["action"] != "HEDGE":
             return skip(dec["reason"][:140])
-        before = _chn((load_json(HEDGES, {}).get(t) or {}).get("n")) or 0.0
         msg = place_hedge(t, hg=hg, auto=True)             # one IOC order: a partial fill is not topped up, an unknown result is marked 'check'
         ok, unsure = msg.startswith("✅"), msg.startswith("⚠️")
-        after = _chn((load_json(HEDGES, {}).get(t) or {}).get("n")) or 0.0
-        fill = max(0.0, min(after - before, hg["n"]))
+        fill = max(0.0, min(_chn(_HEDGE_FILLED.pop(t, 0.0)) or 0.0, hg["n"])) if ok else 0.0   # place_hedge's own count of what Kalshi filled (set even when saving it failed)
         share = fill / hg["n"] if hg["n"] else 0.0
         rec = {"combo": lab, "ticker": t, "kind": "combo", "side": "yes", "why": "chooser hedge", "chance": round(h["p"], 4), "pays": h["pays"],
                "picks_left": [round(c, 3) for c, _, _ in h.get("legs_left") or []], "live": True,
                "chooser": {"league": pick.get("league"), "gain_c": pick.get("gain_c")},
                "note": "per-game hedge decision, one order, " + ("filled" if ok else "outcome unknown, marked for a look" if unsure else "not filled")}
-        if (ok or unsure) and fill > 0:      # the hedge file's count is the truth: an unsure order that really filled still leaves its acted row
+        if ok and fill > 0:
             rec.update(result="hedged", hedge_cost=round(hg["cost"] * share, 2), locked=round(hg["locked"] * share, 2))
+        elif ok or unsure:     # a check-mark with no count, or an unknown outcome: a buy may have happened, so it counts toward the cap and hands off the combo; NO acted row (the fill is not known)
+            rec["result"] = "hedge check"
         else:
-            rec["result"] = "hedge check" if unsure else "hedge failed"
+            rec["result"] = "hedge failed"
         log_decision(rec)
-        if (ok or unsure) and fill > 0:
+        if ok and fill > 0:
             out.append("🤖 Auto-hedge (per-game decision): bought the other side of %s." % lab)
         return True
     except Exception as err:
@@ -39683,7 +39689,7 @@ def chooser_recheck(t, h, o, action="SELL"):
         tks = [tk for (_, tk), _ in need]
         if not tks or not chooser_live_gate(bet_key(tks), None, action)[0]:
             return False, "this league's evidence has not passed"
-        if action == "CUT" and _chooser_hedged(t):
+        if _chooser_hedged(t):
             return False, "the bet is hedged already"
         pays, n = _chn(h.get("pays")), _chn(o.get("contracts"))
         if not pays or pays <= 0 or not n or abs(n - pays) > 0.011 or o.get("frac", 1.0) < 0.999:
