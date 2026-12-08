@@ -39654,12 +39654,12 @@ def chooser_hedge_act(t, h, pick, out):
                "picks_left": [round(c, 3) for c, _, _ in h.get("legs_left") or []], "live": True,
                "chooser": {"league": pick.get("league"), "gain_c": pick.get("gain_c")},
                "note": "per-game hedge decision, one order, " + ("filled" if ok else "outcome unknown, marked for a look" if unsure else "not filled")}
-        if ok and fill > 0:
+        if (ok or unsure) and fill > 0:      # the hedge file's count is the truth: an unsure order that really filled still leaves its acted row
             rec.update(result="hedged", hedge_cost=round(hg["cost"] * share, 2), locked=round(hg["locked"] * share, 2))
         else:
             rec["result"] = "hedge check" if unsure else "hedge failed"
         log_decision(rec)
-        if ok and fill > 0:
+        if (ok or unsure) and fill > 0:
             out.append("🤖 Auto-hedge (per-game decision): bought the other side of %s." % lab)
         return True
     except Exception as err:

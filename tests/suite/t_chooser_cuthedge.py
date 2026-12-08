@@ -567,6 +567,11 @@ scenario("hedge unsure", price=OFFH)
 HG.pop("msg"); HG.pop("fill")
 lg_un = open(E.SELL_LOG, encoding="utf-8").read() if os.path.exists(E.SELL_LOG) else ""
 ok("live hedge: an unknown outcome is marked for a look, not retried", len([c for c in CALLS if c[0] == "hedge"]) == 1 and '"result": "hedge check"' in lg_un)
+HG["msg"] = "⚠️ unsure"; HG["fill"] = 1.0
+scenario("hedge unsure but filled", price=OFFH)
+HG.pop("msg"); HG.pop("fill")
+lg_uf = open(E.SELL_LOG, encoding="utf-8").read() if os.path.exists(E.SELL_LOG) else ""
+ok("live hedge: an unsure order that the hedge file shows filled still logs a hedge (so its acted row reaches the gate)", len([c for c in CALLS if c[0] == "hedge"]) == 1 and '"result": "hedged"' in lg_uf)
 HG["fill"] = 0.5
 scenario("hedge partial fill", price=OFFH)
 HG.pop("fill")
