@@ -3183,6 +3183,18 @@ ignored, gate dedupe removed), `t_chooser_report.py`.
   `rules_val_c`; `chooser_resolve` scores it against the held outcome and `chooser_gate_rows` lets it replace the bet's model row. The gate
   reads in-play (`live=1`) SELL rows only. Test: `t_chooser_live.py`.
 
+- **Per-combo action chooser, CUT and HEDGE go live (issue #172, PR C; docs/changes/214).** Same shape as PR B, one evidence record PER ACTION:
+  `chooser_live_refresh` fills `CH_LIVE["by"]` (SELL) and `CH_LIVE["act"]` (CUT, HEDGE; in-play `live=1` rows of that action; HEDGE on the strict
+  bar, `KNOB_EVIDENCE_STRICT` t >= 3 and `HEDGE_MIN_N`); `chooser_live_gate(league, now, action)` fails closed on an unknown action or a read over 6
+  hours old. Kill switch `chooser_cuthedge` (default on, registered like `chooser_live`; needs `chooser_shadow` on too, `chooser_cuthedge_on`).
+  CUT: `chooser_cut_pick` in the profit-rules loop of `auto_sell_now`, only where no loss rule is ready, armed or held back
+  (`sl_ready`/`cut_ready`/`cut_trig`) and the combo has no hedge; why = "chooser cut"; `chooser_recheck(..., "CUT")` on the real offer; ONE try,
+  no cost floor, no Flexible price (`_CASH_CTX.one`); purpose "chooser cut" (never the learned loss cut). HEDGE: `chooser_hedge_pick` then
+  `chooser_hedge_act` places ONE `place_hedge` order after re-reading every guard (strict gate, hedge guards, fresh two-sided price, whole position,
+  never over the original stake or hedge cap, `fa_check` not braked with room, free money and a slot, daily cap, hands-off, Pause, fresh verdict).
+  Every live action writes an `acted=1` row (rules HOLD, real value) through `chooser_did_note`. Full-slate and frozen tickets excluded. Test:
+  `t_chooser_cuthedge.py`.
+
 - **209: Spectacular pass (issue 172), display only.**
 - **Spectacular review fixes (display only).** The leg-progress strip now replaces the per-leg dots in the row title on 3+ leg combos (`.trow:has(>.spx-prog) .sweat` is hidden), so there is one picture of leg progress and one colour meaning; the leg-landed glow is a soft radial glow kept near the strip, the score pulse is a uniform small grow, a strip redrawn mid-animation resumes (negative delay from elapsed time), hover lift also shows on keyboard focus, the Sold/Bought check mark draws under reduced motion, `html.nomo` and `data-motion=off`, and the Autopilot practice label reads "Ranking practice run".
 
