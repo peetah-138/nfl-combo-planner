@@ -70,7 +70,10 @@ def gate(rows, group=None, min_n=MIN_N):
         if r["would_do"] == r["rules_did"]:
             agree += 1
             continue
-        first.setdefault(r.get("ticker"), (ts, g, r.get("league") or "?", r["would_do"]))
+        if r.get("acted"):     # a real live chooser sale replaces the bet's earlier model-valued row (as the engine's gate does)
+            first[r.get("ticker")] = (ts, g, r.get("league") or "?", r["would_do"])
+        else:
+            first.setdefault(r.get("ticker"), (ts, g, r.get("league") or "?", r["would_do"]))
     out["agree"] = agree
     xs = sorted(first.values())
     n = len(xs)

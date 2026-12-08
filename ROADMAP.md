@@ -119,7 +119,7 @@ Items are grouped by what they're waiting on: **you (Pete)**, **data**, or **jus
 ## 3. Ready to build (suggested order)
 
 - **Next after 174 (all measure-first, each needs its own evidence gate and an Opus money review before any go-live):**
-  - Per-combo action chooser: PR A (record only) shipped in 173. PR B lets full auto act on it only once `chooser_gate_rows` QUALIFIES; then PR C and PR D (the later hold / sell / hedge / cut steps, each behind its own switch).
+  - Per-combo action chooser: PR A (record only) shipped in 173. PR B (SELL goes live per league once `chooser_gate_rows` QUALIFIES, behind the `chooser_live` switch) is built and awaiting Opus review; then PR C and PR D (the later hold / sell / hedge / cut steps, each behind its own switch).
   - Weekly football slate: the shadow plan shipped in 173 and the live full-slate combo shipped in 174 (PR 1: one smallest-share stake per week, full auto only, fail-closed, behind the `fullslate` switch). PR 2 to PR 4 follow: further slate management and a plain-English slate view (`slate_plan_lines`).
   - Full-slate exit policy (shipped in 174): sell the whole position only when a real net-of-fee bid beats holding by a margin, never early, no hedging. Honest expectation: the whole ticket wins about 0.3% of weeks, so most weeks it loses its small stake and the policy will usually hold. Watch `fullslate_exit` evidence before changing it.
   - Rank shadow: `tools/rank_shadow_report.py` verdict first (PROVE needs 2 standard errors ahead in both parts); then a gated go-live of calibrated-EV ranking (`rank_gate_rows`), never before the report proves it.
