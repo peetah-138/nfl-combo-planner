@@ -11,7 +11,7 @@
    final state with no animation), claimed with Motion.claim, transform and opacity only, 6 pulses per paint at most.
    The pure parts are exported on Spectacular and exact-value tested by t_spectacular.py under node. */
 const Spectacular=(()=>{
-const MAX_SEG=24,MIN_LEGS=3,STAG_MS=28,MAX_PULSE=6,SEEN_MAX=80;
+const MAX_SEG=24,MIN_LEGS=3,STAG_MS=28,MAX_PULSE=6,MAX_REVEAL=6,SEEN_MAX=80;   // MAX_REVEAL (#173): at most this many combos play the tick-in on one paint (a long slate lands calmly)
 // ---- pure parts
 /* one leg's state word: won, lost, live (under way), or idle (waiting) */
 function legState(l){l=l||{};return l.res==='yes'?'won':l.res==='no'?'lost':l.state==='live'?'live':'idle';}
@@ -46,11 +46,12 @@ function strip(words,plan,go,el_ms){const el=document.createElement('i');el.clas
  return el;}
 function dress(){const m=document.getElementById('main'),d=S.live;if(!m||!d||d.error||S.view!=='live')return;
  const go=typeof Motion!=='undefined'&&Motion.ok({live:true,stale:stale()}),by={};(d.combos||[]).forEach(c=>{by[c.t]=c;});
- let pulses=0;
+ let pulses=0,revealed=0;
  m.querySelectorAll('.trow[data-key^="c:"]').forEach(r=>{const c=by[r.dataset.t];if(!c)return;
   const old=r.querySelector(':scope>.spx-prog');if(old)old.remove();
   if(c.group==='pending'){const words=segPlan(c.legs);
    if(words.length){const plan=diffPlan(seg.get(c.t),words);if(go)remember(seg,c.t,words);
+    if(plan.reveal){if(revealed>=MAX_REVEAL)plan.reveal=false;else revealed++;}   // the rest draw in their final state
     /* the Live screen rebuilds its rows on every paint, so an animation still running when the next paint lands is carried over to it */
     const b=born.get(c.t),now=Date.now(),ela=b&&now-b.t<HOLD_MS?now-b.t:0;   // elapsed: the redrawn strip resumes where the old one was (negative delay)
     if(b&&now-b.t<HOLD_MS){plan.reveal=plan.reveal||b.rev;b.hits.forEach(i=>{if(i<words.length&&!plan.hits.includes(i))plan.hits.push(i);});}
@@ -62,5 +63,5 @@ function dress(){const m=document.getElementById('main'),d=S.live;if(!m||!d||d.e
 function install(){if(typeof renderLive!=='function')return;const o=renderLive;
  renderLive=function(){const r=o.apply(this,arguments);try{dress();}catch(e){}return r;};}
 try{if(typeof document!=='undefined'&&typeof S!=='undefined'&&typeof renderLive==='function')install();}catch(e){}
-return {legState,segPlan,diffPlan,tickDelays,scoreOf,scoreChanged,MAX_SEG,MIN_LEGS,STAG_MS,MAX_PULSE};})();
+return {legState,segPlan,diffPlan,tickDelays,scoreOf,scoreChanged,MAX_SEG,MIN_LEGS,STAG_MS,MAX_PULSE,MAX_REVEAL};})();
 if(typeof module!=='undefined'&&module.exports)module.exports=Spectacular;

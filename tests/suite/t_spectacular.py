@@ -57,6 +57,10 @@ ok("a vector app icon is served, listed in the manifest (png kept) and linked", 
    and 'rel="icon" type="image/svg+xml" href="/icon.svg"' in idx)
 ok("a row with the strip hides the title dots (one picture of leg progress)", ".trow:has(>.spx-prog) .sweat{display:none}" in css)
 ok("hover lift also shows on keyboard focus", ".gt:focus-visible" in css and ".card[onclick]:focus-visible" in css)
+hv = css[css.index("@media (hover:hover)"):]; hv = hv[:hv.index("\n}\n")]
+ok("(#173) the keyboard focus lift sits outside the hover query", ".gt:focus-visible" not in hv and ".gt:focus-visible,.card[onclick]:focus-visible" in css)
+jsrc = open(os.path.join(SPA, "spectacular.js"), encoding="utf-8").read()
+ok("(#173) the tick-in plays for at most 6 combos a paint", "MAX_REVEAL=6" in jsrc and "revealed>=MAX_REVEAL" in jsrc)
 ok("a redrawn strip resumes (negative delay from elapsed time), glow and pulse stay small",
    "--e" in js and "var(--e,0ms)" in css and "scale(1.12)" in css and "scale(1.2,1.8)" in css)
 ok("the Sold/Bought check mark shows under reduced motion and the no-motion modes",
