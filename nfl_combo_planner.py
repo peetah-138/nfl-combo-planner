@@ -9580,6 +9580,10 @@ def live_view(mine, views, plan, chance_one, balance):
                                                             sell_top(h["pays"]))
         except Exception:
             v["threshold"], v["thr_over"] = None, False
+        try:                                       # display only: may the app sell this bet at all? (full-slate/frozen tickets never reach here: they `continue` above)
+            v["auto_sells"] = bool(CFG.get("auto_sell") and not hands_off(t) and not trading_paused() and not ROLE_BACKUP)
+        except Exception:
+            v["auto_sells"] = False
         try:                                       # (review follow-up) the per-game sale is live for this combo's league: the card must not say nothing will sell below the rules' line
             tks = [tk for (_, tk), _ in h.get("need") or []]
             v["ch_sell"] = bool(tks and CFG.get("auto_sell") and not hands_off(t) and not trading_paused() and chooser_live_on() and not ROLE_BACKUP and _chooser_full_auto() and chooser_live_gate(bet_key(tks), None)[0])

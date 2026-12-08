@@ -49,7 +49,7 @@ def combo(ch_sell, threshold):
     return {"t": T, "i": 24, "label": "Combo 24", "group": "pending", "kind": "waiting", "sports": ["nfl"],
             "p": .4, "pays": 30.0, "cost": 5.0, "back": 0, "live": True, "hold_value": 10.0, "won_some": True,
             "offer": 9.0, "offer_real": True, "offer_live": None, "fair_value": 10.0, "overpay": None, "offer_age": None,
-            "verdict": "hold", "why": "", "threshold": threshold, "thr_over": False, "ch_sell": ch_sell, "moment": None, "hedge": None,
+            "verdict": "hold", "why": "", "threshold": threshold, "thr_over": False, "ch_sell": ch_sell, "auto_sells": True, "moment": None, "hedge": None,
             "nudge": None, "self": False, "own": False, "legs": [leg(0, "yes"), leg(1)]}
 
 
