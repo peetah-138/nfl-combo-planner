@@ -47,6 +47,8 @@ function fsLine(){const a=S.set&&S.set.fullslate;if(!a||!a.text)return '';
 function chLine(){const a=S.set&&S.set.chooser_live;if(!a||!a.text)return '';
  return `<div class="srow" id="chline"><div class="l"><small>${esc(a.text)}</small></div></div>`;}
 /* (chooser_cuthedge) the read-only line under the per-game cut and hedge switch. No amounts. */
+function chddLine(){const a=S.set&&S.set.chooser_doubledown;if(!a||!a.text)return '';
+ return `<div class="srow" id="chddline"><div class="l"><small>${esc(a.text)}</small></div></div>`;}
 function chchLine(){const a=S.set&&S.set.chooser_cuthedge;if(!a||!a.text)return '';
  return `<div class="srow" id="chchline"><div class="l"><small>${esc(a.text)}</small></div></div>`;}
 /* (#926) the line under the loss-cut switch: where the hold-back stands in plain words, with Undo and Freeze (or Resume). Own taps, own action. */
@@ -180,6 +182,8 @@ function renderSettings(){const m=$('#main');const d=S.set;if(!d){m.innerHTML=(S
    +chLine()
    +tgl('chooser_cuthedge','Per-game cut and hedge decisions (Full auto)','On, and only when Full auto and Auto cash-out are on: for each bet you hold with a game in play, the Mac compares cutting the loss now, or buying the other side to lock a result, with simply holding, on its own numbers. It acts only in a league where that exact action\'s own past comparisons have clearly beaten the old rules (the hedge is held to a stricter bar), and it goes back to learning by itself if they stop doing so. A cut is one try at a fresh offer, no retries. A hedge is one order, never larger than the original bet, and it respects your limits, Pause and your daily cap. A hedge also needs \'Hedge instead when it locks in more\' on. Off: it only keeps score.',!v.auto_sell,'turn on Auto cash-out first.')
    +chchLine()
+   +tgl('chooser_doubledown','Per-game double down (Full auto)','Off until you turn it on, and only when Full auto and Auto cash-out are on. For a bet you hold with every pick still to play, the Mac can buy more of the same bet, once, when one more is worth more than its price on its own numbers. It acts only in a league where that exact action\'s own past results have clearly beaten not buying (the strictest bar), and it goes back to learning by itself if they stop doing so. What was already paid for the bet does not count: it only asks whether one more is worth its price from here. One order, never larger than the original bet, never twice on the same bet, and it counts against your spending room, open-bet limit, loss limit, Pause and hands-off, with its own small daily limit. Off: it only keeps score.',!v.auto_sell,'turn on Auto cash-out first.')
+   +chddLine()
    +tgl('lock_trail','Lock in a run-up','After the offer reaches 60% of the payout, sell if it drops 20% from its high, while still a profit',!v.auto_sell)
    +slRow(!v.auto_sell)
    +tgl('learned_guards','Let the selling guards learn','On: the score-age limit and the break rule above start where they are and move in small steps, only after at least 20 comparable cases (40 for the break rule), only when selling did better after fees than waiting, within a fixed band, and back toward the start after a losing streak. Needs the smart-sell self-tuning switch (Settings › Money) to be on. Pause, the one-tap Sell and the daily limit never change. Off: they stay fixed.',!v.auto_sell||!v.knobs_live,!v.auto_sell?'turn on Auto cash-out first.':'turn on self-tuning (Settings › Money) first.')

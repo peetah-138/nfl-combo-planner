@@ -77,6 +77,7 @@ CFG = {
     "loss_cut_state": True,   # kill switch: the state-aware loss-cut veto (#924/#926); off = no rows and no veto, exactly the old loss cut
     "chooser_shadow": True,   # kill switch: the per-combo action chooser's record-only rows (PR A); off = no rows, nothing else changes
     "chooser_cuthedge": True,   # kill switch (PR C): per-game CUT and HEDGE decisions go live in Full auto, each only in a league whose own record for THAT action passed the gate; off = those two stay record-only
+    "chooser_doubledown": False,   # OFF by default (PR D): per-game DOUBLE DOWN (buy more of a combo already held) in Full auto, each league only where its own record for that action passed the strict gate; off = it only keeps score
     "chooser_live": True,   # kill switch (PR B): per-game SELL decisions go live in Full auto, ONLY in a league whose own shadow record has passed the evidence gate; off = shadow only, exactly as PR A
     "ride_auto": True,   # kill switch: full auto may nudge the Let it ride setting league by league (never past one notch of your slider; off = exactly your slider)
     "smart_sell": True,   # auto cash-out: weighs the offer against the risk of holding, by sport (on top of take profit)
@@ -293,7 +294,7 @@ PRIMARY_SPORTS = ("nfl", "nba", "nhl", "ncaaf")        # on the sport picker; th
 def sport_rule(ticker, key, default):
     """A betting rule for the sport this pick is in (e.g. soccer's draw-aware thresholds)."""
     return (LEAGUES.get(ticker_sport(ticker)) or LG()).get(key, default)
-SHARED_KEYS = ("fullslate", "kalshi_key_id", "odds_key", "bankroll", "auto_cash", "cash_every", "ride", "tp_follow", "tp_auto", "tp_ladder", "watcher_code", "auto_sell", "auto_cap", "flex_sell", "flex_learn", "flex_backstop", "auto_hedge", "hedge_cap", "prefer_hedge", "size_auto", "notify_value", "notify_price", "notify_cash", "notify_news", "killer_mode", "maker_mode", "hub_ui", "refresh_secs", "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "panel_live", "line_model", "tp_v2", "panel_rank_dollars", "idea_bar_strict", "smart_buy_gate", "ideas_shown", "knobs_live", "learned_guards", "mkt_hold", "stop_loss_mode", "overlap_guard", "overlap_n", "overlap_pct", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "chooser_shadow", "slate_alloc", "chooser_live", "chooser_cuthedge", "ride_auto")
+SHARED_KEYS = ("fullslate", "kalshi_key_id", "odds_key", "bankroll", "auto_cash", "cash_every", "ride", "tp_follow", "tp_auto", "tp_ladder", "watcher_code", "auto_sell", "auto_cap", "flex_sell", "flex_learn", "flex_backstop", "auto_hedge", "hedge_cap", "prefer_hedge", "size_auto", "notify_value", "notify_price", "notify_cash", "notify_news", "killer_mode", "maker_mode", "hub_ui", "refresh_secs", "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "panel_live", "line_model", "tp_v2", "panel_rank_dollars", "idea_bar_strict", "smart_buy_gate", "ideas_shown", "knobs_live", "learned_guards", "mkt_hold", "stop_loss_mode", "overlap_guard", "overlap_n", "overlap_pct", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "chooser_shadow", "slate_alloc", "chooser_live", "chooser_cuthedge", "chooser_doubledown", "ride_auto")
 
 
 def next_league():
@@ -7540,6 +7541,11 @@ def auto_sell_now(plan):
                         if hp:
                             asked[t] = time.time()
                             chooser_hedge_act(t, h, hp, out)          # one order or nothing; never a sale on top of it this pass
+                        else:
+                            dd = chooser_dd_pick(t, h)            # (chooser PR D) DOUBLE DOWN: off by default, its own switch, its own strict gate
+                            if dd:
+                                asked[t] = time.time()
+                                chooser_dd_act(t, h, dd, out)     # one try or nothing; never a sale on top of it this pass
         for t, f, why in cands:
             if time.time() - began > AUTO_CASH_BUDGET:
                 break                                     # one pass stays short: the rest wait for the next check
@@ -12160,7 +12166,7 @@ def autosell_pass():
 # ---- the Raspberry Pi watcher (see watcher/combo_watcher.py) ----
 NTFY = "https://ntfy.sh"
 WATCHER_SYNCED = ("bankroll", "ride", "tp_follow", "tp_auto", "tp_ladder", "refresh_secs", "auto_sell", "auto_cap",
-                  "flex_sell", "flex_learn", "flex_backstop", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "fullslate", "chooser_shadow", "slate_alloc", "chooser_live", "chooser_cuthedge", "ride_auto", "learned_guards", "mkt_hold",
+                  "flex_sell", "flex_learn", "flex_backstop", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "fullslate", "chooser_shadow", "slate_alloc", "chooser_live", "chooser_cuthedge", "chooser_doubledown", "ride_auto", "learned_guards", "mkt_hold",
                   "auto_hedge", "hedge_cap", "prefer_hedge", "notify_value", "notify_price", "notify_cash", "notify_news",
                   "killer_mode", "maker_mode", "accept_pct", "size_min", "size_max", "budget", "include_live", "live_min",
                   "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "panel_live", "line_model",
@@ -16582,6 +16588,8 @@ def settings_page(all_games, days, counts):
                         + f"<div class='srow'><div class='muted'>{html.escape(chooser_live_view().get('text') or '')}</div></div>"
                         + switch("chooser_cuthedge", "Per-game cut and hedge decisions in Full auto (only in leagues whose own record for that action has beaten the old rules)")
                         + f"<div class='srow'><div class='muted'>{html.escape(chooser_cuthedge_view().get('text') or '')}</div></div>"
+                        + switch("chooser_doubledown", "Per-game double down in Full auto (off until you turn it on; needs Full auto and Auto cash-out; only in leagues whose own record for it has clearly beaten holding)")
+                        + f"<div class='srow'><div class='muted'>{html.escape(chooser_dd_view().get('text') or '')}</div></div>"
                         + switch("auto_sell", "Auto cash-out at my Let it ride level")
                         + slider("auto_cap", "Auto cash-outs a day, at most", 1, AUTO_CAP_MAX + 1, 1, "",
                                  names=[str(i) for i in range(AUTO_CAP_MAX + 1)] + ["Unlimited"])
@@ -25434,7 +25442,7 @@ def _buy_panel_bet(c):
                 return False, (f"Kalshi offered {q['pct']:.0%} of fair, too far over to trust: the chance it was "
                                "priced on is probably wrong"), {}
             return False, f"Kalshi offered {q['pct']:.0%} of fair, under the {cut:.0%} cut-off", {}
-        why = fs_quote_gate(c, q) if c.get("fullslate") else _sb_quote_under_fair(c, q.get("pct"))   # full-slate: its own EV gate on the real quote
+        why = fs_quote_gate(c, q) if c.get("fullslate") else chooser_dd_quote_gate(c, q) if c.get("doubledown") else _sb_quote_under_fair(c, q.get("pct"))   # full-slate / double down: their own EV gate on the real quote
         if why:
             o = CTX["offers"].pop(1, None)                # nothing was accepted: drop the quote request, a clean skip
             if o:
@@ -39151,6 +39159,7 @@ def chooser_cycle(now=None):
             try:
                 if _chooser_due(("r", t), now):
                     n += _chooser_put("rows", _chooser_row(t, "yes", _chooser_inputs(t, h, now), "HOLD", now), ("r", t), now)
+                n += chooser_dd_shadow(t, h, now)          # (PR D) record-only: where DOUBLE_DOWN would have beaten holding
                 if any(_chooser_due(("e", t, tk), now) for (_, tk), _ in h.get("need") or []):
                     need = [(s or "yes", tk) for (s, tk), _ in h.get("need") or []]
                     lg = bet_key([tk for _, tk in need]) if need else ""
@@ -39196,9 +39205,18 @@ def chooser_did_note(rec):
     Never raises, never a network or database call."""
     try:
         res = rec.get("result")
-        if res not in ("sold", "hedged") or not chooser_on() or ROLE_BACKUP:
+        if res not in ("sold", "hedged", "doubled") or not chooser_on() or ROLE_BACKUP:
             return
         t, now = rec.get("ticker"), time.time()
+        if res == "doubled":                           # (PR D) a real double down: one acted row, scored on the real price paid against not buying
+            h = (MINE.get("hold") or {}).get(t)
+            paid = _chn(rec.get("paid_c"))
+            if not h or paid is None or rec.get("why") != "chooser double down":
+                return
+            row = _chooser_row(t, "yes", dict(_chooser_inputs(t, h, now), ask_c=paid), "HOLD", now, paid)
+            row.update(would_do="DOUBLE_DOWN", acted=1, ev_dd=_chn(rec.get("ev_dd")), rule_v=DD["rule_v"])
+            _chooser_put("rows", row, ("dd", t), now, force=True)
+            return
         h = (MINE.get("hold") or {}).get(t)
         if h:
             inp, side, pays = _chooser_inputs(t, h, now), "yes", _chn(h.get("pays"))
@@ -39234,9 +39252,13 @@ def _chooser_table():
     ok = store_x("create table if not exists chooser_shadow(id integer primary key autoincrement, ts real, ticker text, kind text, "
                  "side text, league text, would_do text, rules_did text, reason text, q real, lam real, cost_c real, bid_c real, "
                  "slip real, hedge_c real, legs_left integer, live integer, ev_hold real, ev_sell real, ev_hedge real, ev_cut real, "
-                 "rules_val_c real, out integer, held_c real, rules_c real, chooser_c real, gain_c real, scored integer, acted integer)") is not None
+                 "rules_val_c real, out integer, held_c real, rules_c real, chooser_c real, gain_c real, scored integer, acted integer, ev_dd real, rule_v integer)") is not None
     if ok and not any(c.get("name") == "acted" for c in store_rows("pragma table_info(chooser_shadow)")):
         ok = store_x("alter table chooser_shadow add column acted integer") is not None     # (PR B) older databases: 1 = a live chooser sale
+    if ok and not any(c.get("name") == "ev_dd" for c in store_rows("pragma table_info(chooser_shadow)")):
+        ok = store_x("alter table chooser_shadow add column ev_dd real") is not None        # (PR D) older databases: a double-down row's value per contract
+    if ok and not any(c.get("name") == "rule_v" for c in store_rows("pragma table_info(chooser_shadow)")):
+        ok = store_x("alter table chooser_shadow add column rule_v integer") is not None    # (PR D) the double-down rule version: older rows are never read by its gate
     ok = store_x("create table if not exists chooser_edge(id integer primary key autoincrement, ts real, ticker text, leg text, "
                  "side text, kind text, league text, q real, ask_c real, fee_c real, edge_c real, out integer, gain_c real)") is not None and ok
     ok = store_x("create table if not exists chooser_exposure(id integer primary key autoincrement, ts real, n_open integer, "
@@ -39250,7 +39272,7 @@ def _chooser_table():
 
 
 _CH_COLS = {"chooser_shadow": ("ts", "ticker", "kind", "side", "league", "would_do", "rules_did", "reason", "q", "lam", "cost_c", "bid_c",
-                               "slip", "hedge_c", "legs_left", "live", "ev_hold", "ev_sell", "ev_hedge", "ev_cut", "rules_val_c", "acted"),
+                               "slip", "hedge_c", "legs_left", "live", "ev_hold", "ev_sell", "ev_hedge", "ev_cut", "rules_val_c", "acted", "ev_dd", "rule_v"),
             "chooser_edge": ("ts", "ticker", "leg", "side", "kind", "league", "q", "ask_c", "fee_c", "edge_c"),
             "chooser_exposure": ("ts", "n_open", "n_live", "top_leg_pct", "top_game_pct", "shared_combos", "at_risk_pct")}
 
@@ -39344,6 +39366,9 @@ def chooser_resolve(now=None):
                 chooser_c = _chooser_value(r, r["would_do"], held)
                 if r.get("acted"):             # (PR B) a live chooser sale: what it REALLY got (the net of the fee), against holding
                     chooser_c, rules_c = r["rules_val_c"], held
+                if r["would_do"] == "DOUBLE_DOWN":     # (PR D) one more contract bought at the price in rules_val_c (the real price paid for an acted row, else the estimate) against not buying it
+                    ask = _chn(r["rules_val_c"])
+                    chooser_c, rules_c = (100.0 * o - ask, 0.0) if ask is not None else (None, None)
                 if rules_c is not None and chooser_c is not None:
                     gain = chooser_c - rules_c
             store_x("update chooser_shadow set out=?, held_c=?, rules_c=?, chooser_c=?, gain_c=?, scored=1 where id=?",
@@ -39387,10 +39412,14 @@ def chooser_gate_rows(rows, group=None, since=0.0, action=None, t_bar=None, min_
             g, ts = _chn(r.get("gain_c")), _chn(r.get("ts"))
             if g is None or ts is None or ts < since or (group and group != "all" and (r.get("league") or "?") != group):
                 continue
-            if r.get("would_do") not in CH_ACTIONS or r.get("rules_did") not in CH_ACTIONS:
-                continue
+            if r.get("rules_did") not in CH_ACTIONS or (r.get("would_do") not in CH_ACTIONS and not (action == "DOUBLE_DOWN" and r.get("would_do") == "DOUBLE_DOWN")):
+                continue                   # (PR D) a DOUBLE_DOWN row counts ONLY when its own action is asked for: no other gate ever sees one
             if action and r["would_do"] != action:
                 continue
+            if r["would_do"] == "DOUBLE_DOWN" and (_chn(r.get("rule_v")) or 0) < DD["rule_v"]:
+                continue                   # (PR D) a double-down row recorded under an older rule (or with no version) is never evidence
+            if r["would_do"] == "DOUBLE_DOWN" and not r.get("live"):
+                continue                   # (PR D) only rows from a game IN PLAY ("live" = in play, not the live-money flag) count: the act never runs pre-game
             if skip and r.get("ticker") in skip:
                 continue
             if loss_bars is not None and r["would_do"] == "CUT" and not r.get("acted"):
@@ -39439,7 +39468,8 @@ def chooser_gate_rows(rows, group=None, since=0.0, action=None, t_bar=None, min_
 # book on every open leg, the real net bid, a profit after the fee) as the last word. No hedge, cut or double down comes from here.
 # Kill switch: Settings key `chooser_live` (default on = evidence-gated live). Off = shadow only, exactly PR A.
 CHOOSER.update({"live_ttl": 6 * 3600, "live_gap": 600, "live_rows": 5000, "live_days": 3})   # live_days: the episodes behind a live gate must start on 3+ different local dates
-CH_LIVE = {"at": 0.0, "by": {}, "ran": 0.0, "act": {"CUT": {}, "HEDGE": {}}}   # "by" = SELL (PR B); "act" = the CUT and HEDGE gates (PR C)
+CH_LIVE = {"at": 0.0, "by": {}, "ran": 0.0, "act": {"CUT": {}, "HEDGE": {}, "DOUBLE_DOWN": {}}}   # "by" = SELL (PR B); "act" = the CUT, HEDGE and DOUBLE_DOWN gates (PR C, D)
+DD_MIN_N = 30                                         # (PR D) the strict bar: 30 settled episodes, t >= 3, 3+ different days, like the live hedge
 
 
 def chooser_live_on():
@@ -39497,10 +39527,10 @@ def chooser_live_refresh(now=None, force=False):
             return sum(1 for v in CH_LIVE["by"].values() if v.get("verdict") == "QUALIFIES")
         CH_LIVE["ran"] = now
         if not STORE.get("db") or not _chooser_table():
-            CH_LIVE["by"], CH_LIVE["act"] = {}, {"CUT": {}, "HEDGE": {}}
+            CH_LIVE["by"], CH_LIVE["act"] = {}, {"CUT": {}, "HEDGE": {}, "DOUBLE_DOWN": {}}
             return 0
         skip = _chooser_gate_skip()
-        sql = ("select ts, ticker, league, would_do, rules_did, gain_c, acted, q from chooser_shadow where scored=1 and kind='combo' "
+        sql = ("select ts, ticker, league, would_do, rules_did, gain_c, acted, q, rule_v, live from chooser_shadow where scored=1 and kind='combo' "
                "and would_do=? and live=1 and gain_c is not null order by ts desc limit ?")
         rows = store_rows(sql, ("SELL", CHOOSER["live_rows"]))
         by = {}
@@ -39508,9 +39538,9 @@ def chooser_live_refresh(now=None, force=False):
             g = chooser_gate_rows(rows, group=lg, skip=skip, min_days=CHOOSER["live_days"])
             by[lg] = {"verdict": g["verdict"], "n": g["n"], "need": g["need"], "hold_n": g["hold_n"]}
         act = {}
-        for a in ("CUT", "HEDGE"):       # (PR C) each action has its OWN record; HEDGE adds exposure, so it needs more episodes and t >= 3
+        for a in ("CUT", "HEDGE", "DOUBLE_DOWN"):       # (PR C) each action has its OWN record; HEDGE and DOUBLE_DOWN add exposure, so they need more episodes and t >= 3
             ar = store_rows(sql, (a, CHOOSER["live_rows"]))
-            kw = {"t_bar": KNOB_EVIDENCE_STRICT["se"], "min_n": HEDGE_MIN_N} if a == "HEDGE" else {}
+            kw = {"t_bar": KNOB_EVIDENCE_STRICT["se"], "min_n": HEDGE_MIN_N if a == "HEDGE" else DD_MIN_N} if a in ("HEDGE", "DOUBLE_DOWN") else {}
             act[a] = {}
             for lg in sorted({(r["league"] or "") for r in ar if r["league"]}):
                 if a == "CUT":
@@ -39520,7 +39550,7 @@ def chooser_live_refresh(now=None, force=False):
         CH_LIVE["by"], CH_LIVE["act"], CH_LIVE["at"] = by, act, now
         return sum(1 for v in by.values() if v["verdict"] == "QUALIFIES")
     except Exception:
-        CH_LIVE["by"], CH_LIVE["act"] = {}, {"CUT": {}, "HEDGE": {}}
+        CH_LIVE["by"], CH_LIVE["act"] = {}, {"CUT": {}, "HEDGE": {}, "DOUBLE_DOWN": {}}
         return 0
 
 
@@ -39534,7 +39564,7 @@ def chooser_live_gate(league, now=None, action="SELL"):
             return False, "no recent evidence read"
         if action == "SELL":
             v = CH_LIVE["by"].get(league)
-        elif action in ("CUT", "HEDGE"):
+        elif action in ("CUT", "HEDGE", "DOUBLE_DOWN"):
             v = (CH_LIVE.get("act") or {}).get(action, {}).get(league)
         else:
             return False, "unknown action"
@@ -39868,6 +39898,410 @@ def chooser_cuthedge_view():
         if not CFG.get("auto_hedge"):
             tail += " A hedge waits for 'Hedge instead when it locks in more' to be on."
         return {"on": True, "text": "Per-game cut and hedge decisions: %s.%s" % ("; ".join(parts + learn), tail)}
+    except Exception:
+        return {"on": False, "text": ""}
+
+
+# ---- (the per-combo action chooser, PR D) DOUBLE DOWN: buy MORE of a combo already held, as one more per-combo chooser action.
+# OFF BY DEFAULT behind its OWN switch (Settings key `chooser_doubledown`, default False; nothing turns it on by itself). It adds exposure, so
+# it has its own strict evidence gate per league (DD_MIN_N settled episodes, t >= 3, 3+ different days, train AND holdout gaining, bootstrap
+# low end > 0, the read no older than 6 hours, fail closed) read ONLY from live=1 rows of THIS action; a real double down writes an acted row
+# scored on the real price paid against not buying. Shadow rows (would_do = DOUBLE_DOWN) are recorded from `chooser_cycle` behind `chooser_shadow`
+# alone, so the evidence builds while the switch is off; their ask is an ESTIMATE (the open picks' board prices), the live buy re-checks the
+# REAL Kalshi quote. Safety: it counts toward Full auto's room, spend, open-bet count, daily cap, loss limit, brake, Pause, hands-off and
+# outer limits (it is a `real#dd` panel bet); ONE try, never retried, never above the original stake, never more than once per combo (the
+# `combo_doubled.json` marker is written BEFORE the order and an unreadable marker means "already done"); never on a hedged, full-slate,
+# frozen or pending-sell combo; and its own value must be positive after fees AND beat HOLD by the margin on the real quote.
+DOUBLED = os.path.join(HERE, "combo_doubled.json")    # combo market -> {"at", "state": trying|bought|check|refused}; written before any order
+_DOUBLED_MEM = sys.modules.setdefault("_combo_doubled_mem", type(sys)("_combo_doubled_mem")).__dict__.setdefault("d", set())
+DD = {"pad_c": 1.0, "rule_v": 3, "min_q": 0.10, "ratio_default": 1.12, "ratio_min_n": 8, "day_cap": 2}
+# rule_v 3 = the forward-value rule (buying beats NOT buying) priced at a realistic all-in ask, recorded only for a game in play (the act needs one), quote gate with the fee; rows recorded under any older rule are never read by the gate
+DD_LAST = {}                                          # combo market -> {"price_c", "ev"} from the real quote, for the acted row
+
+
+def chooser_dd_on():
+    """The DOUBLE_DOWN switch (Settings key `chooser_doubledown`, default OFF, strict read: a malformed value is OFF). Needs the evidence rows on too."""
+    try:
+        return bool(shared_flag("chooser_doubledown", strict=True)) and chooser_on()
+    except Exception:
+        return False
+
+
+def doubled_read():
+    """The marker file as a dict. A missing file is {}; one that exists but cannot be read (or is not a dict) RAISES, and the caller reads that as "done"."""
+    try:
+        with open(DOUBLED, encoding="utf-8") as f:
+            d = json.load(f)
+    except FileNotFoundError:
+        return {}
+    if not isinstance(d, dict):
+        raise ValueError("combo_doubled.json is not a dict")
+    return d
+
+
+def doubled_seen(t):
+    """True when this combo was ever doubled (or tried). Unreadable: True (fail closed)."""
+    try:
+        return t in _DOUBLED_MEM or t in doubled_read()
+    except Exception:
+        return True
+
+
+def doubled_claim(t):
+    """Writes the marker BEFORE any order: True when this process got it (first and only try), False when it was already there or cannot be
+    written or read (fail closed). The memory copy is set first, so a failed write still blocks a second try in this process."""
+    try:
+        with file_lock(DOUBLED):
+            d = doubled_read()
+            if t in d or t in _DOUBLED_MEM:
+                return False
+            _DOUBLED_MEM.add(t)
+            d[t] = {"at": int(time.time()), "state": "trying"}
+            save_json(DOUBLED, d, strict=True)
+        return True
+    except Exception:
+        return False
+
+
+def doubled_set(t, state):
+    try:
+        with file_lock(DOUBLED):
+            d = doubled_read()
+            d[t] = dict(d.get(t) or {"at": int(time.time())}, state=state)
+            save_json(DOUBLED, d, strict=True)
+    except Exception as err:
+        console_note(f"double down marker: {type(err).__name__}")      # the marker already exists ('trying'): still never retried
+
+
+def dd_buy_ratio(n_legs):
+    """(multiple, learned): what Kalshi's real combo quotes cost as a multiple of the product of the legs' board prices, from `combo_buy_ratio.json`
+    (`note_buy_ratio`, written by `get_offer` for EVERY readable quote, before the cut-off is looked at, against the same board prices
+    `_chooser_board_price` reads; stored as quote payout over board payout, so the multiple is its inverse). The median for this many picks
+    is used with at least DD["ratio_min_n"] quotes, never under 1.0. Fewer, or an unreadable file: the conservative default markup (learned
+    False). Never raises."""
+    try:
+        d = load_json(BUY_RATIO, {})
+        xs = sorted(float(x) for x in ((d if isinstance(d, dict) else {}).get(str(min(int(n_legs), 8))) or []) if _chn(x) and x > 0)
+        if len(xs) < DD["ratio_min_n"]:
+            return DD["ratio_default"], False
+        return max(1.0, 1.0 / xs[(len(xs) - 1) // 2]), True
+    except Exception:
+        return DD["ratio_default"], False
+
+
+def dd_today():
+    """Double-down lines logged today by this device: bought ("doubled") and outcome-unknown ("double check") only. A refused or failed try is NOT
+    counted here (it is still one try per combo through the marker). Its own small cap; it never uses the shared automatic-sale cap's slots. Same
+    calendar day as `sold_today`."""
+    today = dt.date.today().isoformat()
+    try:
+        with open(SELL_LOG, encoding="utf-8") as f:
+            return sum(1 for x in f if ('"result": "doubled"' in x or '"result": "double check"' in x) and f'"when": "{today}' in x)
+    except OSError:
+        return 0
+
+
+def chooser_dd_decide(combo, ctx=None):
+    """PURE. {"action": HOLD|DOUBLE_DOWN, "ev": {"HOLD", "DOUBLE_DOWN": cents per contract after fees}, "reason", "inputs"}. `combo` is the same facts as
+    `combo_decide` plus `ask_c`, the ALL-IN price in cents of one more contract (the real quote's price, fee included). The rule is FORWARD
+    looking: what was paid for the contracts already held is sunk and never enters it. DOUBLE_DOWN only when the combo's own chooser decision is
+    HOLD (nothing else beats it), the chance is at least DD["min_q"], and the value of ONE MORE contract at the current price (risk-adjusted
+    chance x payout, less the all-in price) beats NOT buying it (worth nothing) by MORE than the margin; a tie or anything unknown is HOLD."""
+    ctx = ctx if isinstance(ctx, dict) else {}
+    combo = combo if isinstance(combo, dict) else {}
+    edge = _chn(ctx.get("edge_c"))
+    edge = CHOOSER["edge_c"] if edge is None else edge
+    base = combo_decide(combo, {"edge_c": edge})
+    ev = {"HOLD": base["ev"]["HOLD"], "DOUBLE_DOWN": None}
+
+    def hold(why):
+        return {"action": "HOLD", "ev": ev, "reason": why, "inputs": base["inputs"]}
+    try:
+        if ev["HOLD"] is None:
+            return hold(base["reason"])
+        if base["action"] != "HOLD":
+            return hold("holding: another action beats holding")
+        q, lam, ask = _chn(combo.get("q")), _chn(combo.get("lam")), _chn(combo.get("ask_c"))
+        if ask is None or not 0.0 < ask < 100.0:
+            return hold("holding: no price to add more at is known")
+        ev["DOUBLE_DOWN"] = round(100.0 * (q - lam * math.sqrt(max(q * (1.0 - q), 0.0))) - ask, 3)
+        if q < DD["min_q"]:
+            return hold("holding: the chance is too small to buy more")
+        if ev["DOUBLE_DOWN"] <= edge:
+            return hold("holding: one more contract is not worth more than %.0f cents per contract above its price after fees" % edge)
+        return {"action": "DOUBLE_DOWN", "ev": ev, "inputs": base["inputs"],
+                "reason": "one more contract is worth %.1f cents per contract above its price after fees" % ev["DOUBLE_DOWN"]}
+    except Exception as err:
+        return hold("holding: could not work it out (%s)" % type(err).__name__)
+
+
+def _chooser_dd_ask(h):
+    """An ESTIMATE of the all-in price in cents of one more contract: the board prices of the picks still open, multiplied, times the learned
+    multiple of what Kalshi's real combo quotes cost over that same board product (`dd_buy_ratio`: every readable quote, RFQ markup included; a
+    conservative default until enough are known), plus Kalshi's own fee and a small pad. None when any price is unknown. (The live buy
+    never uses this: it re-checks the real quote.)"""
+    try:
+        prod = 1.0
+        for (side, tk), _ in h.get("need") or []:
+            p = _chooser_board_price(tk, side or "yes")
+            if p is None:
+                return None
+            prod *= p
+        if not h.get("need"):
+            return None
+        ratio, _ = dd_buy_ratio(len(h["need"]))
+        base = min(0.99, prod * ratio)
+        return min(99.0, 100.0 * base + 100.0 * single_fee(base) + DD["pad_c"])      # the quotes are priced before Kalshi's fee: always add it
+    except Exception:
+        return None
+
+
+def chooser_dd_shadow(t, h, now):
+    """Record-only (behind `chooser_shadow` through `chooser_cycle`, never behind the double-down switch): one row, at most every ten minutes, for a
+    held combo (never one already doubled) where DOUBLE_DOWN would have beaten not buying on the estimated all-in ask. Never raises. 1 when a row was queued."""
+    try:
+        if not _chooser_due(("dd", t), now) or _chooser_hedged(t) or doubled_seen(t):
+            return 0
+        ask = _chooser_dd_ask(h)
+        if ask is None:
+            return 0
+        inp = dict(_chooser_inputs(t, h, now), ask_c=ask)
+        if not inp.get("live"):
+            return 0                      # "live" here = a game IN PLAY (not the live-money flag): the act only runs in play, so a pre-game row is never evidence for it
+        dec = chooser_dd_decide(inp, {"edge_c": CHOOSER["edge_c"]})
+        if dec["action"] != "DOUBLE_DOWN":
+            return 0
+        row = _chooser_row(t, "yes", inp, "HOLD", now, ask)
+        row.update(would_do="DOUBLE_DOWN", reason=dec["reason"][:160], ev_dd=dec["ev"]["DOUBLE_DOWN"], rule_v=DD["rule_v"])
+        return _chooser_put("rows", row, ("dd", t), now)
+    except Exception:
+        return 0
+
+
+def chooser_dd_pick(t, h, now=None):
+    """Reads memory only (plus the marker file). {"league", "gain_c"} when the per-game chooser would DOUBLE DOWN on this held combo right now: the
+    switch on, Full auto on, Auto cash-out on, this league's own strict DOUBLE_DOWN gate passed, a game in play, no hedge, never doubled before,
+    and one more contract beats NOT buying by the margin on the estimated all-in ask. Else None. Never raises."""
+    try:
+        if not chooser_dd_on() or ROLE_BACKUP or not h or not CFG.get("auto_sell"):
+            return None
+        now = now or time.time()
+        tks = [tk for (_, tk), _ in h.get("need") or []]
+        if not tks or not chooser_live_gate(bet_key(tks), now, "DOUBLE_DOWN")[0] or not _chooser_full_auto() or _chooser_hedged(t) or doubled_seen(t):
+            return None
+        inp = _chooser_inputs(t, h, now)
+        ask = _chooser_dd_ask(h)
+        if not inp.get("live") or ask is None:
+            return None
+        dec = chooser_dd_decide(dict(inp, ask_c=ask), {"edge_c": CHOOSER["edge_c"]})
+        if dec["action"] != "DOUBLE_DOWN":
+            return None
+        return {"league": inp["league"], "gain_c": round(dec["ev"]["DOUBLE_DOWN"], 1)}
+    except Exception:
+        return None
+
+
+def _dd_source(t, h, now):
+    """(day, the Full-auto panel bet this held combo came from). Strict: the panel must be readable, exactly ONE bought ordinary combo item has this
+    market, Full auto's own ledger holds it, it is not a full-slate or double-down item, and its legs are exactly the picks still open (so no
+    pick has been won yet). Anything else: None."""
+    rows = store_rows_strict("select day, body from panel where day>=? and (mode='real' or mode like 'real#%')", (_panel_day(now - 14 * 86400),))
+    hits = [(r["day"], c) for r in rows for c in json.loads(r["body"]).get("items", [])
+            if c.get("market") == t and c.get("state") == "bought"]
+    if len(hits) != 1:
+        return None
+    day, c = hits[0]
+    if c.get("kind") != "combo" or c.get("fullslate") or c.get("origin") in ("fullslate", "doubledown") or c.get("result") or not c.get("legs"):
+        return None
+    if f"{day}|{c.get('id')}" not in (fa_state().get("bets") or {}):
+        return None
+    if {l.get("ticker") for l in c["legs"]} != {tk for (_, tk), _ in h.get("need") or []} or not _chn(c.get("stake")) or c["stake"] <= 0:
+        return None
+    return day, c
+
+
+def chooser_dd_quote_gate(c, q):
+    """The gate on Kalshi's REAL quote (called from `_buy_panel_bet` for a double down): None when the quote is for the market already held AND, at the
+    real all-in price per contract (stake / payout) and the fresh chance, one more contract is still worth more than the margin above its price
+    after fees (the quote's own price is before Kalshi's fee, so the fee is added to it first); else the plain reason nothing is bought. Anything unreadable is a refusal."""
+    try:
+        pays, stake, t = float(q["pays"]), float(c["stake"]), c.get("dd_t")
+        mk = (CTX["offers"].get(1) or {}).get("market")
+        if not t or not mk or mk != t:
+            return "the quote is not for the combo already held, so nothing was bought"
+        if not (math.isfinite(pays) and pays > 0 and math.isfinite(stake) and stake > 0):
+            return "the quote couldn't be read, so nothing was bought"
+        price_c = 100.0 * stake / pays
+        price_c += 100.0 * single_fee(price_c / 100.0)         # the quote is priced before Kalshi's fee: the all-in price adds it (as the ask estimate does)
+        chance = math.prod(float(l["fair"]) for l in c["legs"])
+        dec = chooser_dd_decide(dict(c["dd_inp"], q=chance, ask_c=price_c), {"edge_c": CHOOSER["edge_c"]})
+        if dec["action"] != "DOUBLE_DOWN":
+            return "at Kalshi's real price buying more is no longer worth enough, so nothing was bought"
+        DD_LAST[t] = {"price_c": round(price_c, 3), "ev": dec["ev"]["DOUBLE_DOWN"]}
+        return None
+    except Exception:
+        return "the quote couldn't be read, so nothing was bought"
+
+
+def chooser_dd_act(t, h, pick, out):
+    """Buys more of a held combo the chooser picked: ONE try, never retried, only when EVERY guard is re-read right now: the switch, Full auto, Auto
+    cash-out, this league's strict gate, hands-off, Pause, the daily cap, nothing else working on the bet (a sale, a hedge, a pending sell,
+    an unknown outcome), Kalshi accepting orders, not hedged / full-slate / frozen, never doubled before (the marker is written BEFORE the order),
+    the whole position still held, a fresh score and a two-sided book on every pick, Full auto's own limits (room, free, open slots, brake, loss
+    limit, budget, shares), a stake never above the original and DOUBLE_DOWN still beating HOLD on Kalshi's REAL quote. The new bet is a `real#dd`
+    panel bet, so everything that counts Full auto's bets counts it. True when an order was tried. Never raises. No dollar text goes anywhere."""
+    lab = h.get("label", t)
+    try:
+        tks = [tk for (_, tk), _ in h.get("need") or []]
+
+        def skip(why, quiet=False):
+            if not quiet:
+                log_decision({"combo": lab, "ticker": t, "kind": "combo", "why": "chooser double down", "result": "skipped", "note": "per-game double down: " + why})
+            return False
+        now = time.time()
+        if not chooser_dd_on() or ROLE_BACKUP or not _chooser_full_auto() or not CFG.get("auto_sell"):
+            return skip("the per-game double down is off", True)
+        if not tks or not chooser_live_gate(bet_key(tks), None, "DOUBLE_DOWN")[0]:
+            return skip("this league's double-down evidence has not passed", True)
+        if (manual_selling(t) or hedge_unsure(t) or rfq_unsure(t, "sell") or rfq_unsure(t, "buy") or t in MINE.get("selling", set()) or hands_off(t)
+                or trading_paused() or not can_trade() or auto_cap_reached() or dd_today() >= DD["day_cap"] or restriction_holding("buy") or hold_refusal("buy", strict=True)[0]):
+            return skip("something else is working on this bet, or buying is paused or capped", True)
+        if _chooser_hedged(t):
+            return skip("already hedged", True)
+        if doubled_seen(t):
+            return skip("already doubled down once", True)
+        if t in _chooser_gate_skip():
+            return skip("a full-slate or frozen combo is never doubled", True)
+        if t in resting_sells():
+            return skip("a sell order is waiting on it", True)
+        pays = _chn(h.get("pays"))
+        if not pays or pays <= 0:
+            return skip("the position is not known")
+        acct = fetch_account(max_age=0, every_league=True)[0]
+        a = {x["ticker"]: x for x in (acct or [])}.get(t)
+        if not a or a.get("status") != "pending" or abs(a.get("pays", 0) - pays) > 0.011:
+            return skip("the whole position could not be confirmed")
+        src = _dd_source(t, h, now)
+        if not src:
+            return skip("it was not a plain Full auto bet whose picks are all still open")
+        sday, item0 = src
+        for (side, tk), _ in h.get("need") or []:
+            sc = leg_score({"ticker": tk, "side": side})
+            if not sc or sc.get("state") != "in" or not fresh_live_score(tk, side, None)[0]:
+                return skip("a game is not in play on a fresh score")
+            b = book_depth(tk, max_age=60)
+            if not b or not (b.get("bid") or 0) > 0 or b.get("ask") is None or b["ask"] >= 1:
+                return skip("the market for a pick still to play is one-sided")
+        inp = _chooser_inputs(t, h, now)
+        ask = _chooser_dd_ask(h)
+        dec = chooser_dd_decide(dict(inp, ask_c=ask), {"edge_c": CHOOSER["edge_c"]}) if ask is not None else {"action": "HOLD", "reason": "no price"}
+        if not inp.get("live") or dec["action"] != "DOUBLE_DOWN":
+            return skip(dec["reason"][:140])
+        legs, why = combo_live_fair(item0["legs"], now)
+        if legs is None:
+            return skip(why[:140])
+        if not all(l.get("live") for l in legs):
+            return skip("a pick's game is not priced on its live chance")
+        st = fa_state()
+        v = fa_check(st, paused=trading_paused(), may_trade=can_trade(), now=now, read_positions=True)
+        if v["blockers"]:
+            return skip("Full auto's own limits do not leave room for it", True)
+        day = _panel_day(now)
+        caut = v["caution"]
+        loss_room = _fa_loss_room(v)
+        riding = sum(float(c.get("stake") or 0) for c in day_items(day) if c.get("state") in PANEL_LIVE)
+        budget = float(CFG.get("panel_budget", PANEL["budget"])) - riding
+        normal = float(item0["stake"])                    # never above the original stake
+        s = _fa_sized(normal, _fa_knob(caut["level"], "size"), ap_stake_mult(st, caut["level"]), v["room"], v["free"], loss_room, budget)
+        s = min(_fa_loss_fit(s, loss_room), normal)
+        if s < PANEL_OWN_MIN or s > v["room"] + 0.01 or s > v["free"] + 0.01 or s > budget + 0.01:
+            return skip("Full auto's limits leave no room for it")
+        chance = math.prod(float(l["fair"]) for l in legs)
+        if not 0.0 < chance < 1.0:
+            return skip("the chance could not be worked out")
+        item = _cand("combo", item0.get("code"), legs, chance, 0.0, "Double down on a combo already held.", pct=None,
+                     fair_mult=round(1.0 / chance, 3), origin="doubledown", doubledown=True, dd_t=t, dd_inp=dict(inp))
+        item.update(id=f"dd:{t}:{day}", stake=round(s, 2), at=int(now), chance=round(chance, 8), live=False)
+        if fal_on(st):
+            try:
+                g = FaShareGuard(st, cap=v["cap"], day=day, now=now, budget=float(CFG.get("panel_budget", PANEL["budget"])))
+            except Exception:
+                return skip("Full auto's shares could not be read")
+            why_g = g.why(item, s)
+            if why_g:
+                return skip("autopilot's %s limit" % why_g)
+        if not doubled_claim(t):                         # the ONE try: from here on this combo is never doubled again, whatever happens
+            return skip("already doubled down once", True)
+
+        claimed = {}
+
+        def claim(cur, status):
+            if any(i.get("id") == item["id"] and i.get("state") in ("buying", "bought", "check") for i in (cur or {}).get("items", [])):
+                return None                              # this double down is already on the book: never a second one
+            cur = cur or {"at": now, "items": [], "budget": float(CFG.get("panel_budget", PANEL["budget"]))}
+            cur["items"] = [i for i in cur["items"] if i.get("id") != item["id"]] + [dict(item, state="buying", buy_started=now)]
+            claimed["ok"] = True
+            return cur, "approved"
+        panel_tx(day, "real#dd", claim)
+        if not claimed:
+            return skip("the double down was already on the book", True)
+        _fa_update(lambda x: x["bets"].update({f"{day}|{item['id']}": s}))
+        refusal_take()
+        unread_take()
+        DD_LAST.pop(t, None)
+        try:
+            ok, note, d = _buy_panel_bet(dict(item, state="buying"))
+        except Exception as err:
+            ok, note, d = None, f"{type(err).__name__}: {err}", {}
+        refusal_take()
+        unread_take()
+        d = d or {}
+        state = "skipped" if ok is False else "bought" if ok else "check"
+        try:
+            _set_items(day, "real#dd", {item["id"]: dict(d, state=state, note=note, at=int(time.time()))})
+        finally:
+            doubled_set(t, {"skipped": "refused", "bought": "bought", "check": "check"}[state])
+        last = DD_LAST.pop(t, None) or {}
+        rec = {"combo": lab, "ticker": t, "kind": "combo", "side": "yes", "why": "chooser double down", "chance": round(h["p"], 4),
+               "picks_left": [round(c, 3) for c, _, _ in h.get("legs_left") or []], "live": True,
+               "chooser": {"league": pick.get("league"), "gain_c": pick.get("gain_c")},
+               "note": "per-game double down, one try, " + ("bought" if ok else "outcome unknown, marked for a look" if ok is None else "not bought")}
+        if ok:
+            rec.update(result="doubled", paid_c=last.get("price_c") or (round(100.0 * s / d["pays"], 3) if _chn(d.get("pays")) else None), ev_dd=last.get("ev"))
+        elif ok is None:
+            rec["result"] = "double check"
+        else:
+            rec["result"] = "double failed"
+        log_decision(rec)
+        if ok:
+            out.append("🤖 Double down (per-game decision): bought more of %s." % lab)
+        elif ok is None:
+            out.append("🤖 Double down (per-game decision): not sure the extra buy on %s went through. It won't be tried again; please look in Kalshi." % lab)
+        return True
+    except Exception as err:
+        console_note(f"chooser double down: {type(err).__name__}: {err}")
+        return False
+
+
+def chooser_dd_view():
+    """The read-only Settings line for the live DOUBLE_DOWN: {"on", "text"}. Counts and league names only, no dollars. Never raises."""
+    try:
+        if not chooser_dd_on():
+            if shared_flag("chooser_doubledown", strict=True) and not chooser_on():
+                return {"on": False, "text": "Per-game double down: off, it needs record-only rows on (they are the evidence)."}
+            return {"on": False, "text": "Per-game double down: off (learning is still recorded)."}
+        chooser_live_refresh()
+        by = (CH_LIVE.get("act") or {}).get("DOUBLE_DOWN") or {}
+        live = sorted(lg for lg, v in by.items() if v.get("verdict") == "QUALIFIES")
+        tail = "" if _chooser_full_auto() else " Full auto is off, so nothing is bought from it."
+        if not CFG.get("auto_sell"):
+            tail += " Auto cash-out is off, so nothing is bought from it."
+        if live:
+            return {"on": True, "text": "Per-game double down: live in %s (their own record beats holding).%s" % (", ".join(lg.upper() for lg in live), tail)}
+        best = max(by.values(), key=lambda v: v["n"]) if by else None
+        need = best["need"] if best else DD_MIN_N
+        return {"on": True, "text": "Per-game double down: learning (%d of the %d settled comparisons needed in the furthest league; nothing is bought from it yet).%s"
+                % (min(best["n"] if best else 0, need), need, tail)}
     except Exception:
         return {"on": False, "text": ""}
 
