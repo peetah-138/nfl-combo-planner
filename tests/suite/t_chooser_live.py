@@ -278,7 +278,7 @@ v = E.chooser_live_view()
 ok("view: learning, with counts and plain words", v["on"] and "learning" in v["text"].lower() and "4 of the 20" in v["text"])
 gate(GATE_OK)
 v = E.chooser_live_view()
-ok("view: live in a qualified league", "live in NBA" in v["text"])
+ok("view: live in a qualified league", "selling in NBA" in v["text"])
 E.CFG["chooser_live"] = False
 ok("view: switch off says off", E.chooser_live_view()["on"] is False and "off" in E.chooser_live_view()["text"])
 E.CFG["chooser_live"] = True
@@ -443,7 +443,7 @@ ok("record-only rows off: the recheck refuses too", E.chooser_recheck("C1", h, o
 accS, _, _ = scenario("shadow off")
 ok("record-only rows off with a qualified league: no sale", accS == [])
 vS = E.chooser_live_view()
-ok("record-only rows off: the Settings line says why", vS["on"] is False and "record-only rows" in vS["text"])
+ok("record-only rows off: the Settings line says why", vS["on"] is False and "score-keeping" in vS["text"])
 E.CFG["chooser_shadow"] = True
 accS2, _, _ = scenario("shadow on")
 ok("record-only rows back on: the sale works again", len(accS2) == 1)
