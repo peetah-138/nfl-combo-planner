@@ -31278,9 +31278,13 @@ def _aps_lossguards(now, cautious):
             early = f"Early-cut check: each league's own record backs acting earlier in {lgs}; every other league stays at 50% or later."
         elif v.get("verdict") == "FAILS":
             early = f"Early-cut check: {v.get('n')} games where it would have cut early, and they do not back acting early, so the earliest point in a game it may cut a loss stays at 50% or later."
-            if any(w.get("fresh") == "LOSING" for x in (v.get("leagues") or {}).values() if isinstance(x, dict)
-                   for w in (x.get("by") or {}).values() if isinstance(w, dict)):
-                early += " " + ECG_FRESH_SAY["LOSING"]
+            wins = [w for x in (v.get("leagues") or {}).values() if isinstance(x, dict)
+                    for w in (x.get("by") or {}).values() if isinstance(w, dict)]
+            if any(w.get("fresh") == "LOSING" for w in wins):
+                if any(w.get("verdict") == "FAILS" for w in wins):
+                    early += " " + ECG_FRESH_SAY["LOSING"]       # an older window also fails on its own: keep the plain sentence and add this one
+                else:                                            # the only thing against is the stale window with a losing recent run: say that first
+                    early = "Early-cut check: " + ECG_FRESH_SAY["LOSING_ONLY"]
         elif v.get("verdict") == "UNREADABLE":
             early = "Early-cut check: its record can't be read, so the earliest point in a game it may cut a loss stays at 50% or later."
         else:
@@ -37762,7 +37766,8 @@ def ecg_gate(now=None):
     return out
 
 
-ECG_FRESH_SAY = {"LOSING": "In at least one league the few newer results since its last change are too few for a verdict but average a loss, so that holds it back."}
+ECG_FRESH_SAY = {"LOSING": "In at least one league the few newer results since its last change are too few for a verdict but average a loss, so cutting early stays at 50% or later.",
+                 "LOSING_ONLY": "The older record backs acting earlier, but in at least one league the few newer results since its last change are too few for a verdict but average a loss, so cutting early stays at 50% or later."}
 
 
 def ecg_cached(now=None):
