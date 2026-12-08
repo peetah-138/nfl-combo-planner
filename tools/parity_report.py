@@ -52,7 +52,6 @@ Kalshi (the max series are monthly and yearly, with other windows), so it is not
 Design and how to read it: docs/changes/204-parity-report.md.
 """
 import argparse
-import gzip
 import json
 import math
 import random
@@ -154,6 +153,28 @@ class AllowlistRedirect(urllib.request.HTTPRedirectHandler):
 SAFE_OPENER = urllib.request.build_opener(AllowlistRedirect())
 
 
+MAX_BODY_BYTES = 50_000_000       # one answer, raw and unzipped, is never read past this (#173; same as cryptofair_report)
+
+
+def _read_body(resp):
+    """Body text of one response, never holding more than MAX_BODY_BYTES (the raw read AND the unzipped result). Too big = RuntimeError."""
+    limit = MAX_BODY_BYTES
+    raw = resp.read(limit + 1)
+    if len(raw) > limit:
+        raise RuntimeError(f"answer too big (over {limit // 1_000_000} MB), refused")
+    if resp.headers.get("Content-Encoding") == "gzip":
+        d = zlib.decompressobj(16 + zlib.MAX_WBITS)
+        try:
+            raw = d.decompress(raw, limit + 1)
+        except zlib.error:
+            raise OSError("bad gzip answer")
+        if len(raw) > limit or d.unconsumed_tail:
+            raise RuntimeError(f"answer too big once unzipped (over {limit // 1_000_000} MB), refused")
+        if not d.eof:
+            raise OSError("cut-off gzip answer")
+    return raw.decode()
+
+
 class Client:
     """GET-only client with a hard request budget. opener(request, timeout) -> response; injectable for tests."""
 
@@ -185,10 +206,7 @@ class Client:
             req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept-Encoding": "gzip"})
             try:
                 resp = self.opener(req, 45)
-                body = resp.read()
-                if resp.headers.get("Content-Encoding") == "gzip":
-                    body = gzip.decompress(body)
-                return body.decode()
+                return _read_body(resp)
             except urllib.error.HTTPError as e:
                 if e.code == 404:
                     return None

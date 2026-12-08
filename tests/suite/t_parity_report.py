@@ -242,8 +242,8 @@ def store_checks():
 
 
 class Resp:
-    def __init__(self, body): self.body, self.headers = body.encode(), {}
-    def read(self): return self.body
+    def __init__(self, body, headers=None): self.body, self.headers = (body if isinstance(body, bytes) else body.encode()), headers or {}
+    def read(self, n=-1): return self.body if n is None or n < 0 else self.body[:n]
 
 
 def http_err(url, code, retry_after=None):
@@ -314,6 +314,21 @@ def network():
     except RuntimeError:
         gave = True
     ok("endless 429: gives up after exactly 4 tries", gave and n2[0] == 4, n2[0])
+    # (#173) a body cap: a huge raw answer or a gzip bomb is refused, a normal gzip answer still reads
+    import gzip as _gz
+    small_cap = T.MAX_BODY_BYTES
+    T.MAX_BODY_BYTES = 1000
+    try:
+        for nm_, body_, hd_ in (("a huge raw answer", b"x" * 5000, {}), ("a gzip bomb", _gz.compress(b"0" * 100000), {"Content-Encoding": "gzip"})):
+            try:
+                T.Client(gap=0, opener=lambda r, t, b=body_, h=hd_: Resp(b, h), sleep=lambda s: None).get(T.KALSHI + "/markets"); refused = False
+            except RuntimeError as e_:
+                refused = "too big" in str(e_)
+            ok(nm_ + " is refused, not read", refused)
+        got_ = T.Client(gap=0, opener=lambda r, t: Resp(_gz.compress(b'{"a": 1}'), {"Content-Encoding": "gzip"}), sleep=lambda s: None).get(T.KALSHI + "/markets")
+        ok("a normal gzip answer still reads", got_ == '{"a": 1}')
+    finally:
+        T.MAX_BODY_BYTES = small_cap
     cl = T.Client(gap=0, opener=lambda r, t: Resp("{}"), sleep=lambda s: None, budget=2)
     cl.get(T.KALSHI + "/markets"); cl.get(T.KALSHI + "/markets")
     try:
