@@ -37749,6 +37749,13 @@ def chooser_resolve(now=None):
                     held = held if late is None else 100.0 * float(late)
                 rules_c = r["rules_val_c"] if r["rules_did"] in ("SELL", "CUT", "HEDGE") and r["rules_val_c"] is not None else \
                     (_chooser_value(r, r["rules_did"], held) if r["rules_did"] == "HOLD" else None)
+                if r["rules_did"] == "HOLD":
+                    # the rules held at this moment but may have sold or hedged LATER: that is what they really got (never the settled
+                    # result), and a later action whose value is unknown leaves the row unscored
+                    nxt = store_rows("select rules_val_c from chooser_shadow where ticker=? and ts>? and rules_did in ('SELL','CUT','HEDGE') "
+                                     "order by ts limit 1", (r["ticker"], r["ts"]))
+                    if nxt:
+                        rules_c = nxt[0]["rules_val_c"]
                 chooser_c = _chooser_value(r, r["would_do"], held)
                 if rules_c is not None and chooser_c is not None:
                     gain = chooser_c - rules_c

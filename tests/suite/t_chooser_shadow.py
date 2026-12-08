@@ -295,9 +295,14 @@ E.store_x("insert into chooser_shadow(ts,ticker,kind,side,league,would_do,rules_
           (T0, "W3", "single", "yes", "nba", "SELL", "HOLD", 40.0, 10.0, None, None, None, None))
 E.store_x("insert into chooser_shadow(ts,ticker,kind,side,league,would_do,rules_did,cost_c,ev_hold,ev_sell,ev_hedge,ev_cut,rules_val_c) values(?,?,?,?,?,?,?,?,?,?,?,?,?)",
           (T0, "W4", "single", "yes", "nba", "SELL", "HOLD", 40.0, 10.0, 30.0, None, None, None))
+INS = "insert into chooser_shadow(ts,ticker,kind,side,league,would_do,rules_did,cost_c,ev_hold,ev_sell,ev_hedge,ev_cut,rules_val_c) values(?,?,?,?,?,?,?,?,?,?,?,?,?)"
+E.store_x(INS, (T0, "W5", "single", "yes", "nba", "SELL", "HOLD", 40.0, 10.0, 30.0, None, None, None))
+E.store_x(INS, (T0 + 100, "W5", "single", "yes", "nba", "HOLD", "CUT", 40.0, 10.0, None, None, -20.0, 18.0))
+E.store_x(INS, (T0, "W6", "single", "yes", "nba", "SELL", "HOLD", 40.0, 10.0, 30.0, None, None, None))
+E.store_x(INS, (T0 + 100, "W6", "single", "yes", "nba", "HOLD", "SELL", 40.0, 10.0, None, None, None, None))
 E.store_x("insert into chooser_edge(ts,ticker,leg,side,kind,league,q,ask_c,fee_c,edge_c) values(?,?,?,?,?,?,?,?,?,?)", (T0, "W1", "W1", "yes", "single", "nba", 0.6, 50.0, 1.7, 8.3))
 E.CH_BUF["ddl"] = None
-E._market_results = lambda tks, failed=None: {"W1": "no", "W2": "yes", "W3": "yes", "W4": "void"}
+E._market_results = lambda tks, failed=None: {"W1": "no", "W2": "yes", "W3": "yes", "W4": "void", "W5": "no", "W6": "no"}
 with contextlib.redirect_stdout(io.StringIO()):
     nres = E.chooser_resolve(NOW)
 rows = {r["ticker"]: r for r in E.store_rows("select * from chooser_shadow")}
@@ -306,6 +311,9 @@ ok("sold when the pick then lost: the chooser (SELL, 70 after fees) beat the rul
 ok("cut when the pick then won: the chooser (hold, 100) beat the rules' realized 18 by 82 cents", rows["W2"]["out"] == 1 and abs(rows["W2"]["gain_c"] - 82.0) < 1e-9)
 ok("a value that was never known is left unscored, not zero", rows["W3"]["gain_c"] is None and rows["W3"]["chooser_c"] is None)
 ok("a void result is not scored", rows["W4"]["out"] == -1 and rows["W4"]["gain_c"] is None)
+first5 = E.store_rows("select * from chooser_shadow where ticker='W5' order by ts")[0]
+ok("a hold row is scored by what the rules later got when they sold, not by the settled result", abs(first5["rules_c"] - 18.0) < 1e-9 and abs(first5["gain_c"] - 52.0) < 1e-9)
+ok("...and when that later sale's value is unknown the row stays unscored (not 0)", E.store_rows("select gain_c, rules_c from chooser_shadow where ticker='W6' order by ts")[0]["gain_c"] is None)
 ed = E.store_rows("select * from chooser_edge")[0]
 ok("the edge note gets its outcome: the pick lost, so buying at the ask lost the price and fee", ed["out"] == 0 and abs(ed["gain_c"] - (-51.7)) < 1e-9)
 n_again = E.chooser_resolve(NOW)
