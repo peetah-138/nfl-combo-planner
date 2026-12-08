@@ -1,7 +1,7 @@
 # CHECK: group=engine
 # (#221) Chooser edge diagnostics, measure only: skip counters by reason, an hourly console line, no change to any edge row, and the
 # report's "why no edge rows" line and reason x live table. Every call is faked.
-import os, io, tempfile, importlib.util, contextlib, sqlite3
+import os, tempfile, importlib.util
 os.environ["COMBOWATCH_HOME"] = os.path.abspath("wahome")
 ok = lambda n, c: print(("PASS " if c else "FAIL ") + n)
 spec = importlib.util.spec_from_file_location("E", "wahome/engine.py"); E = importlib.util.module_from_spec(spec); spec.loader.exec_module(E)
