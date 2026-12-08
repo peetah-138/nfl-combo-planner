@@ -216,9 +216,18 @@ def boom(c):
     BUYS.append(c); raise RuntimeError("socket died")
 E._buy_panel_bet = boom
 E.fullslate_pass(now=time.time())
-ok("H an exception mid-buy is an unknown outcome: check, never retried", states() == ["check"])
+ok("H an exception BEFORE any market was saved: nothing could have been sent, so the claim is not stuck as check", states() == ["idle"], states())
+reset()
+def boom2(c):
+    BUYS.append(c)
+    E.store_x("update fullslate_claim set market='KXMVE-FSX'")
+    raise RuntimeError("socket died after the market was saved")
+E._buy_panel_bet = boom2
+E.fullslate_pass(now=time.time())
+ok("H an exception AFTER the market was saved is an unknown outcome: check, never retried", states() == ["check"])
+n0 = len(BUYS)
 E.fullslate_pass(now=later(5000))
-ok("H ...even much later", len(BUYS) == 1)
+ok("H ...even much later", len(BUYS) == n0)
 
 # a restart mid-purchase
 reset()

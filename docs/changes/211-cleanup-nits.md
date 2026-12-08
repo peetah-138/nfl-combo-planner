@@ -19,7 +19,7 @@ movement. No dollar amounts anywhere in this note.
 13. The tick-in animation plays for at most 6 combos a paint; the keyboard focus lift now works outside the hover media query.
 14. `t_fullslate_exit` has a control: the same roughly 8% ticket is sold when it is an ordinary combo with known identity.
 15. The `fs_quote_gate` docstring names `fs_edge_needed(n)`.
-16. `fs_identity` ignores a market-less buying/check claim older than `FS["unmarked_days"]` (4 days, past the week's games). While fresh it still fails closed.
+16. A market-less buying/check claim stops freezing once its own week is over: this is release 174's `fs_claim_week_over` rule (no second timer added). While the week is live it still fails closed.
 17. `fs_identity` prints one line an hour (no amounts) when identity is unknown because the history file is missing or erroring.
 18. Standing-sell paths (`autosell_pass`, `retarget_one`, `place_take_profit`) skip a frozen full-slate ticket. They are dead today (`RESTING_SELLS_OK` is False), so nothing changes.
 
