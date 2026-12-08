@@ -13,7 +13,7 @@ from urllib.parse import quote, unquote
 import requests
 
 SEED = None  # leave as is
-VERSION = "2026.12.07.171"
+VERSION = "2026.12.07.172"
 UPDATE_URL = "https://raw.githubusercontent.com/peetah-138/nfl-combo-planner/main"   # new versions (your GitHub repo)
 
 # Starting values. The settings screen changes these for you and remembers them.
@@ -35365,10 +35365,15 @@ def lg_revert_plan(e, name, cur):
     hist = [h for h in (e.get("hist") or []) if isinstance(h, dict)] if isinstance(e, dict) else []
     c, chain = cur, []
     for h in reversed(hist):                                    # the steps that led here, newest first
-        if h.get("knob") == name and h.get("live") and not h.get("undone") and not h.get("brake") and h.get("to") == c \
-                and _knob_valid(name, h.get("from")) and knob_loosens(name, h.get("from"), c):
+        if h.get("brake"):                                      # a brake pinned the guard: nothing older led to this value
+            break
+        if h.get("knob") != name or not h.get("live") or h.get("undone") or h.get("reset"):
+            continue                                            # other guards, Pete's own Reset to start, steps already taken back
+        if h.get("to") == c and _knob_valid(name, h.get("from")) and knob_loosens(name, h.get("from"), c):
             chain.append(h)
             c = h["from"]
+            continue
+        break                                                   # the latest step is not a loosening onto this value: the run ends
     clamped = knob_loosens(name, k["start"], c)                 # a gap in the history: never stop short of the start
     if not chain and not clamped:
         return None
@@ -35423,10 +35428,15 @@ def lg_force_off_pass(now=None):
         def put(d):
             if d.get(LGU_FORCE_OFF_MARKER) is not False:          # re-checked under the lock: only an explicit false reverts
                 return
-            for g, name, cur in lg_loose_values(d):
+            # every plan is made BEFORE anything changes: a revert's own history line can push the oldest line out of the 12-line cap, and that
+            # line may be the only step that made another guard of the same league count as loosened (its plan would then be None)
+            plans = [(g, name, cur, lg_revert_plan(d["groups"][g], name, cur)) for g, name, cur in lg_loose_values(d)]
+            for g, name, cur, plan in plans:
+                if not plan:
+                    continue
                 e = d["groups"][g]
                 k = KNOB_BY[name]
-                target, chain, clamped = lg_revert_plan(e, name, cur)
+                target, chain, clamped = plan
                 lv = e["lv"]
                 lat = e["lat"] if isinstance(e.get("lat"), dict) else {}
                 lv[name] = target                                   # the value goes back; its stamp (`lat`) is left exactly as it was, so the revert
