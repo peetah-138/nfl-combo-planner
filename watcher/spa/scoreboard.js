@@ -78,7 +78,7 @@ function pbBreak(p){const t=S.pbt,by=p.by||{},say=p.say||{};
  return `<div class="pbb"><h3 style="margin:18px 0 8px;font-size:15px">What's making money</h3>${tabs}<div class="pbbody ${S.pbJust==='pbt'?'antab':''}"><div class="m" style="font-size:12.5px;margin:4px 0 10px;line-height:1.45">${ex}</div>${body}</div></div>`;}
 /* What's working › Selling: each automatic sale against what holding would have paid, per league and reason (#115). */
 function scoreCard(sc){if(!sc||!sc.total)return '';const t=sc.total,m=sc.mine||{},rd=sc.rode||{};
- const WHY={smart:'Smart sell','lock in':'Locked in a run-up','take profit':'Take profit',checkpoint:'Checkpoint','cut loss':'Cut a loss',plan:'Cash-out plan','chooser sell':'Auto-sold early','chooser cut':'Cut a loss','chooser hedge':'Hedged','chooser double down':'Bought more','full slate':'Full-slate combo'};
+ const WHY={smart:'Smart sell','lock in':'Locked in a run-up','take profit':'Take profit',checkpoint:'Checkpoint','cut loss':'Cut a loss',plan:'Cash-out plan','chooser sell':'Auto-sold early','chooser cut':'Cut a loss (per game)','chooser hedge':'Hedged','chooser double down':'Bought more','full slate':'Full-slate combo'};
  const rows=(sc.rows||[]).map(x=>[`<b>${esc(x.name)}</b> <span class="m">${esc(WHY[x.why]||x.why)}</span>${x.few&&x.done?' <span class="few">too few to trust</span>':''}`,
   `${x.n}${x.n>x.done?` <span class="m">(${x.n-x.done} waiting)</span>`:''}`,x.done?money(x.sold):'—',x.done?money(x.held):'—',x.done?`<b class="${x.gain>=0?'up':'down'}">${smoney(x.gain)}</b>`:'—',x.done?`${x.early} · ${x.right}`:'—']);
  const head=['League and reason','Sales','Sold for','Holding paid','Selling gained','Too early · right'];
