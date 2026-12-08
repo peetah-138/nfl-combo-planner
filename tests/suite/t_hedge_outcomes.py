@@ -54,13 +54,14 @@ def reset():
     sent.clear(); sold.clear(); logs.clear()
     E.MINE["sl_streak"] = {}; E.MINE["cut_told"] = {}
     E.save_json(E.HEDGES, {})
-    E.HEDGE_SEEN.clear(); E.HEDGE_BOOK.clear()
+    E.HEDGE_SEEN.clear(); E.HEDGE_BOOK.clear(); E.HEDGE_BUF["ops"].clear()
     E._hedge_table()
     E.store_x("delete from hedge_seen")
     BOOK["b"] = {"bid": 0.29, "ask": 0.3, "spread": 0.01}
 
 
 def rows():
+    E.hedge_flush()                       # (#173) the note/tag only queue; the flush writes them off the sale path
     return E.store_rows("select * from hedge_seen order by ts")
 
 
@@ -128,8 +129,21 @@ ok("running it again changes nothing", E._hedge_table() and [c["name"] for c in 
 ok("the old row survives", len(E.store_rows("select * from hedge_seen where ticker='OLD'")) == 1)
 E.HEDGE_SEEN.clear(); E.HEDGE_DDL.update(db=None, new=False)
 E.hedge_seen_note("C1", h, {"locked": 13.7, "cost": 6.3, "n": 20, "price": 0.3}, 13.0)
+ok("(#173) the note only queues: no row until the flush", not E.store_rows("select * from hedge_seen where ticker='C1'"))
+E.hedge_flush()
 ok("a new row still lands on the migrated table", E.store_rows("select * from hedge_seen where ticker='C1'")[0]["leg"] == T)
-E.STORE["db"] = real_db; E.HEDGE_DDL.update(db=None, new=False)
+# (#173) an ALTER that failed is NOT cached as ready: the next try (after the 5-minute gap) adds the columns
+E.STORE["db"] = None; E.store_open(db2 + "b")
+E.store_x("create table hedge_seen(ts real, ticker text, league text, whole real, locked real, hcost real, cost real, cap real, prefer int, ok int)")
+E.HEDGE_DDL.clear(); E.HEDGE_DDL.update(db=None, new=False)
+real_add = E._add_column
+E._add_column = lambda *a, **k: None
+ok("a failed ALTER still leaves the thin table usable", E._hedge_table() and not E.HEDGE_DDL["new"])
+ok("a failed ALTER is not cached as ready", E.HEDGE_DDL["db"] is None)
+E._add_column = real_add
+E.HEDGE_DDL["try_at"] = 0
+ok("the ALTER is retried and then sticks", E._hedge_table() and E.HEDGE_DDL["new"] and E.HEDGE_DDL["db"] is E.STORE["db"])
+E.STORE["db"] = real_db; E.HEDGE_DDL.clear(); E.HEDGE_DDL.update(db=None, new=False)
 
 # ---- (4) the result resolver
 E.store_x("create table if not exists hedge_seen(ts real, ticker text, league text, whole real, locked real, hcost real, cost real, cap real, prefer int, ok int)")
