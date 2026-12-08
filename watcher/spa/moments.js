@@ -25,6 +25,15 @@ function isBig(c){const p=(+c.pays||0)-(+c.cost||0);return p>=50||(p>=15&&c.cost
 function winMoment(c,before){S.momSeen=S.momSeen||{};if(S.momSeen['w:'+c.t])return;S.momSeen['w:'+c.t]=1;
  let first='';try{const day=typeof pacToday==='function'?pacToday():'';if(typeof Delight!=='undefined'&&Delight.firstWinPlan(before,day,S.fwDay)){S.fwDay=day;first=' · first win today';}}catch(e){}
  if(isBig(c))bigWin(c);else{celebrate();try{if(typeof celebHold==='function')celebHold(5000);}catch(e){}toast(`${momName(c)} won · +${money((c.pays||0)-(c.cost||0))}${first}`,5000,'good');}}
+/* (#201) Toast intent registry. A celebration that means to toast later (the best-day toast waits ~16 s behind the win, Clean sheet and
+   streak toasts) registers that intent here the moment it is scheduled and clears it when the toast has shown or been dropped, so another
+   module (delight.js asking Record.willToast) can ask what is really coming instead of guessing from its own copy of the rules. Display
+   only; it reads and sets nothing but this in-page map (S.intents: id -> expiry time). An intent always expires by itself (ms), so a
+   toast that never fires (page hidden, view changed, an error) can not hold the answer "yes" for ever. The slot rules are unchanged:
+   celebHold / celebWait still decide when a toast may show, an urgent alert never waits, other lines re-check 6 times then drop. */
+function intentReg(id,ms){S.intents=S.intents||{};S.intents[id]=Date.now()+Math.max(0,+ms||0);}
+function intentHas(id){const t=(S.intents||{})[id];if(!t)return false;if(t>Date.now())return true;delete S.intents[id];return false;}
+function intentDone(id){if(S.intents)delete S.intents[id];}
 /* What changed between two loads of Live while the page was open: a combo that won, one that was cashed out, and
    any sale smart sell made by itself (singles included, from its log). */
 function liveMoments(prev,d){if(!d||d.error)return;S.momSeen=S.momSeen||{};const was={};((prev&&prev.combos)||[]).forEach(c=>was[c.t]=c.group);

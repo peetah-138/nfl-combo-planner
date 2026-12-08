@@ -13,7 +13,7 @@ from urllib.parse import quote, unquote
 import requests
 
 SEED = None  # leave as is
-VERSION = "2026.12.07.171"
+VERSION = "2026.12.07.172"
 UPDATE_URL = "https://raw.githubusercontent.com/peetah-138/nfl-combo-planner/main"   # new versions (your GitHub repo)
 
 # Starting values. The settings screen changes these for you and remembers them.
@@ -29841,9 +29841,15 @@ def _ap_undo_knob(kx, now):
         return False, "Nothing to undo: that setting is no longer where autopilot left it."
     if knob_loosens(name, to, frm) and ap_brake_cautious(fa_state()):
         return False, "Can't undo that: it would loosen a setting while the brake is cautious."
+    lg_loosen = name in KNOB_LOSS_GUARDS and knob_loosens(name, to, frm)
+    if lg_loosen and lg_marker()[0] in ("off", "bad"):   # (#201) Undo never loosens past the force-off
+        return False, "Can't undo that: it would loosen a loss guard, and loosening is turned off."
     done = {}
 
     def go(d):
+        if lg_loosen and LGU_FORCE_OFF_MARKER in d and d[LGU_FORCE_OFF_MARKER] is not True:
+            done["off"] = True                                  # (#201) re-checked under the lock: a force-off set in the gap stops this Undo too
+            return
         e = d["groups"].get(g)
         lv = e.get("lv") if isinstance(e, dict) and isinstance(e.get("lv"), dict) else None
         hh = next((x for x in (e.get("hist") or []) if isinstance(x, dict) and x.get("at") == h.get("at")
@@ -29866,6 +29872,8 @@ def _ap_undo_knob(kx, now):
     try:
         _knob_save(go)
         if not done.get("ok"):
+            if done.get("off"):
+                return False, "Can't undo that: it would loosen a loss guard, and loosening is turned off."
             return False, "Nothing to undo: that setting is no longer where autopilot left it."
         u = k["unit"]
         txt = (f"Autopilot: you undid {league_label(g)} {k['label']}: {knob_say(u, to)} → {knob_say(u, frm)}. "
@@ -30648,7 +30656,7 @@ def _sell_since_note(h):
     """The note for a Smart Sell step, from the full-auto result ap_knob_entries already shows on it (all full-auto bets since,
     not only the ones the step touched, and it says so)."""
     try:
-        if not isinstance(h, dict) or h.get("brake") or h.get("undone"):
+        if not isinstance(h, dict) or h.get("brake") or h.get("undone") or h.get("forced_off"):
             return None
         fa = h.get("fa") if isinstance(h.get("fa"), dict) else None
         if not fa:
@@ -31025,6 +31033,9 @@ def _aps_lossguards(now, cautious):
             early = f"Early-cut check: each league's own record backs acting earlier in {lgs}; every other league stays at 50% or later."
         elif v.get("verdict") == "FAILS":
             early = f"Early-cut check: {v.get('n')} games where it would have cut early, and they do not back acting early, so the earliest point in a game it may cut a loss stays at 50% or later."
+            if any(w.get("fresh") == "LOSING" for x in (v.get("leagues") or {}).values() if isinstance(x, dict)
+                   for w in (x.get("by") or {}).values() if isinstance(w, dict)):
+                early += " " + ECG_FRESH_SAY["LOSING"]
         elif v.get("verdict") == "UNREADABLE":
             early = "Early-cut check: its record can't be read, so the earliest point in a game it may cut a loss stays at 50% or later."
         else:
@@ -31049,7 +31060,7 @@ def _aps_lossguards(now, cautious):
             lv = e.get("lv") if isinstance(e, dict) and isinstance(e.get("lv"), dict) else {}
             for name in KNOB_LOSS_GUARDS:
                 cur = lv.get(name)
-                if name in lv and _knob_valid(name, cur) and not isinstance(cur, bool) and knob_loosens(name, KNOB_BY[name]["start"], cur):
+                if mk not in ("off", "bad") and name in lv and _knob_valid(name, cur) and not isinstance(cur, bool) and knob_loosens(name, KNOB_BY[name]["start"], cur):
                     frozen = f"knob:{name}" in ctl.get("frozen", ())
                     rows.append({"league": league_label(g), "name": KNOB_BY[name]["label"], "state": "frozen" if frozen else "moving",
                                  "text": f"{league_label(g)}: " + lg_loosen_say(name, KNOB_BY[name]["start"], cur) + (" (paused by you)" if frozen else "")})
@@ -34562,6 +34573,7 @@ def _knob_save(fn):
         if load_json(KNOBS_FILE, None) != json.loads(json.dumps(d)):
             raise OSError("self-tuning state not saved: " + os.path.basename(KNOBS_FILE))
     KNOB_STATE_CACHE["d"] = None                      # this process's live sellers see the change at once
+    LG_FORCE["at"] = -1e9                             # (#201) ...and so does Pete's force-off
     _RIDE_LIVE["at"] = 0.0                            # (ride_auto) the ride risk weight reads the knobs too: live at once, not after the 30 s cache
     return out
 
@@ -34626,7 +34638,7 @@ def _knob_own_live(name, g, st, smart):
     fs = KNOB_SL_FIELD.get(name)
     if fs and (se.get("sl_n") or 0) >= SL_MIN_N and se.get("sl_prog") is not None:
         if mine and float(lat.get(name) or 0) >= float(se.get("sl_at") or 0):
-            return True, lv[name]
+            return True, _lg_clamp(name, lv[name], e)
         try:
             sv = float(se.get("sl_" + fs, SL_DEFAULT[fs]))
         except (TypeError, ValueError):
@@ -34640,7 +34652,7 @@ def _knob_own_live(name, g, st, smart):
         sv = se.get(fld, SMART_DEFAULT[fld])
         return True, (sv if _knob_valid(name, sv) else KNOB_BY[name]["start"])   # a damaged file: the start
     if mine:
-        return True, lv[name]
+        return True, _lg_clamp(name, lv[name], e)     # (#201) Pete's force-off: a loosened loss guard reads as its start
     return False, None
 
 
@@ -35325,6 +35337,138 @@ def lg_trial_verdict(back, at):
     return ("revert" if gain > KNOB_EPS else "keep"), len(fresh), gain
 
 
+LG_FORCE = {"at": -1e9, "off": False}            # (#201) Pete's force-off as the live sell path sees it, re-read at most every 5 s
+
+
+def lg_force_off_now():
+    """(#201) True when Pete's force-off holds (marker false, or present but not a clear yes: fail closed), read from the saved numbers file
+    itself at most every 5 seconds (each engine copy reads the same file). A damaged file counts as off too, but then every value in it is
+    already ignored. Never raises."""
+    t = time.monotonic()
+    if t - LG_FORCE["at"] > 5:
+        try:
+            off = lg_marker()[0] in ("off", "bad")
+        except Exception:
+            off = True
+        LG_FORCE.update(at=t, off=off)
+    return bool(LG_FORCE["off"])
+
+
+def lg_revert_plan(e, name, cur):
+    """(#201) Pure. How one loss guard's own live value `cur` goes back when Pete's force-off holds: (target, chain, clamped), or None when
+    `cur` is not a loosened value. It counts as loosened when it is looser than the registry's start, or when the group's step history shows
+    a live, not-undone loosening step that ended on it (a guard that loosened back toward its start from a tightened value, e.g. sl_checks
+    5 -> 4, is loosened too). `chain` is the run of such steps (newest first) that led to `cur`; `target` is the value from before the oldest
+    of them, and never looser than the start (a gap in the history, or a value that still reads looser than the start, goes to the start
+    itself: `clamped`). The target is always stricter than `cur`: this can only ever tighten."""
+    k = KNOB_BY[name]
+    hist = [h for h in (e.get("hist") or []) if isinstance(h, dict)] if isinstance(e, dict) else []
+    c, chain = cur, []
+    for h in reversed(hist):                                    # the steps that led here, newest first
+        if h.get("brake"):                                      # a brake pinned the guard: nothing older led to this value
+            break
+        if h.get("knob") != name or not h.get("live") or h.get("undone") or h.get("reset"):
+            continue                                            # other guards, Pete's own Reset to start, steps already taken back
+        if h.get("to") == c and _knob_valid(name, h.get("from")) and knob_loosens(name, h.get("from"), c):
+            chain.append(h)
+            c = h["from"]
+            continue
+        break                                                   # the latest step is not a loosening onto this value: the run ends
+    clamped = knob_loosens(name, k["start"], c)                 # a gap in the history: never stop short of the start
+    if not chain and not clamped:
+        return None
+    return (k["start"] if clamped else c), chain, clamped
+
+
+def _lg_clamp(name, v, e=None):
+    """(#201) A loss guard's self-tuned value as the live sell path may use it: while Pete's force-off holds, a value that lg_revert_plan says is
+    loosened reads as the value it goes back to (so a guard that loosened before the force-off stops acting loosened at once, in both engine
+    copies, before lg_force_off_pass has written the revert). Other values and every other knob pass through unchanged. Never loosens."""
+    try:
+        if name in KNOB_LOSS_GUARDS and isinstance(v, (int, float)) and not isinstance(v, bool) and lg_force_off_now():
+            plan = lg_revert_plan(e, name, v)
+            return plan[0] if plan else v
+    except Exception:
+        try:
+            return knob_stricter_of(name, v, KNOB_BY[name]["start"]) if name in KNOB_LOSS_GUARDS and _knob_valid(name, v) else v
+        except Exception:
+            return v
+    return v
+
+
+def lg_loose_values(st):
+    """(#201) [(group, knob, value)]: every loss guard whose own live value (`lv`) lg_revert_plan says is loosened. Pure; odd entries skipped."""
+    out = []
+    groups = st.get("groups") if isinstance(st, dict) and isinstance(st.get("groups"), dict) else {}
+    for g, e in groups.items():
+        lv = e.get("lv") if isinstance(e, dict) and isinstance(e.get("lv"), dict) else {}
+        for name in KNOB_LOSS_GUARDS:
+            cur = lv.get(name)
+            if name in lv and _knob_valid(name, cur) and not isinstance(cur, bool) and lg_revert_plan(e, name, cur):
+                out.append((g, name, cur))
+    return out
+
+
+def lg_force_off_pass(now=None):
+    """(#201) Pete's force-off also puts an already-loosened loss guard back. While `lg265_loosen_ok` is false in combo_knobs.json, every loss
+    guard (sl_prog, sl_drop, sl_checks, sl_span, sl_gap) whose own value is looser than its start goes back to the value from before it
+    loosened (walking the group's step history back through the live, not-undone loosening steps that led to it), and never past the registry's
+    start: a value that still reads looser than the start after that goes to the start itself. It is the Undo path's bookkeeping (the group's
+    value, its test value, its last-step time, its history marked undone, the watched trial closed) plus a plain-words history line, so the
+    status view says what happened. Fail closed and never loosens: only an explicit false does anything (a damaged file, a non-yes value or a
+    true does nothing here; the live path ignores the loose values in those cases anyway); written under the file's lock, re-checked inside it
+    (the other engine copy may have got there first or Pete may have turned it back on); idempotent (a second run finds nothing looser than the
+    start and writes nothing). No clock and no evidence needed. Returns the plain-words lines; never raises."""
+    try:
+        if ROLE_BACKUP or lg_marker()[0] != "off" or not lg_loose_values(knob_state()):
+            return []
+        now = time.time() if now is None else now
+        said = []
+
+        def put(d):
+            if d.get(LGU_FORCE_OFF_MARKER) is not False:          # re-checked under the lock: only an explicit false reverts
+                return
+            # every plan is made BEFORE anything changes: a revert's own history line can push the oldest line out of the 12-line cap, and that
+            # line may be the only step that made another guard of the same league count as loosened (its plan would then be None)
+            plans = [(g, name, cur, lg_revert_plan(d["groups"][g], name, cur)) for g, name, cur in lg_loose_values(d)]
+            for g, name, cur, plan in plans:
+                if not plan:
+                    continue
+                e = d["groups"][g]
+                k = KNOB_BY[name]
+                target, chain, clamped = plan
+                lv = e["lv"]
+                lat = e["lat"] if isinstance(e.get("lat"), dict) else {}
+                lv[name] = target                                   # the value goes back; its stamp (`lat`) is left exactly as it was, so the revert
+                                                                    # can never change which of lv / the smart table is in use (and so never loosen)
+                if isinstance(e.get("v"), dict):
+                    e["v"][name] = target
+                else:
+                    e["v"] = {name: target}
+                if isinstance(e.get("why"), dict):
+                    e["why"].pop(name, None)
+                for h in chain:
+                    h["undone"], h["forced_off"] = True, True
+                tr = e.get("lgu")
+                if isinstance(tr, dict) and not tr.get("done") and tr.get("knob") == name:
+                    e["lgu"] = dict(tr, done="forced_off")
+                u = k["unit"]
+                why = "You turned loosening off, so the looser number was taken back."
+                e["lstep_at"] = now
+                if lat:                                             # never make an empty `lat` for a group that had none
+                    e["lat"] = lat
+                e["hist"] = (list(e.get("hist") or []) + [{"at": int(now), "knob": name, "from": cur, "to": target, "live": True,
+                                                           "revert": True, "forced_off": True, "why": why}])[-12:]
+                said.append(f"{league_label(g)} {k['label']}: back to {knob_say(u, target)} from {knob_say(u, cur)}. {why}")
+
+        _knob_save(put)
+        LG_FORCE["at"] = -1e9
+        return said
+    except Exception as err:
+        print("loss-guard force-off:", type(err).__name__, err)
+        return []
+
+
 def ecg_unlock_gate(run, g, to, since):
     """The STRICT early-cut verdict for ONE group's step to `to` (window [to, 50%), results newer than the group's last step). `run` is the
     weekly run's scratch dict (the rows are read once). Never raises; unreadable rows = UNREADABLE."""
@@ -35725,7 +35869,7 @@ def ap_knob_review(e, g, rows, cur, cache, now, deadline):
     by the same replay (fees included), and keep it on the history entry (`fa`: bets, net dollars). Nothing is moved or
     undone by it. No full-auto bets (or too few, or unreadable) = no review, and the card keeps the all-bets evidence."""
     todo = [h for h in (e.get("hist") or []) if isinstance(h, dict) and h.get("live") and not h.get("brake")
-            and not h.get("undone") and "fa" not in h and h.get("knob") in KNOB_BY
+            and not h.get("undone") and not h.get("forced_off") and "fa" not in h and h.get("knob") in KNOB_BY
             and now - float(h.get("at") or now) >= AP_KNOB_REVIEW_AFTER]
     if not todo:
         return
@@ -35777,7 +35921,10 @@ def ap_knob_entries(kst):
                         elif h.get("why"):
                             txt += " Why: " + str(h["why"]).split(": ", 1)[-1][:300]
                         fa = h.get("fa") if isinstance(h.get("fa"), dict) else None
-                        if h.get("undone"):
+                        if h.get("forced_off"):
+                            if h.get("undone"):
+                                txt += " Taken back when you turned loosening off."
+                        elif h.get("undone"):
                             txt += " You undid this."
                         elif fa:
                             txt += f" On {fa['n']} full-auto bets since: {_ap_money(fa['net'])} after fees."
@@ -35797,7 +35944,7 @@ def ap_knob_last(kst):
     best = None
     for x in ap_knob_entries(kst):
         h = x["h"]
-        if h.get("brake") or h.get("undone") or "prev_own" not in h or h.get("knob") not in KNOB_BY:
+        if h.get("brake") or h.get("undone") or h.get("forced_off") or "prev_own" not in h or h.get("knob") not in KNOB_BY:
             continue
         if best is None or x["at"] > best["at"]:
             best = x
@@ -36601,7 +36748,8 @@ def knob_pass(now=None, tune=True):
     try:
         pushes = knob_brake_pass(now)
         feed_resolve(now)                             # close score-age episodes that have waited long enough
-        steps = knob_tune(now) if tune else []
+        steps = lg_force_off_pass(now)                # (#201) Pete's force-off puts an already-loosened loss guard back (never loosens)
+        steps = steps + (knob_tune(now) if tune else [])
         steps = list(steps) + sell_bar_tick(now)      # the sale bar (#720): small steps; only writes its own file, never sells
         steps = list(steps) + lcs_tick(now)           # the state-aware loss cut's gate: its own file only, never sells
         with LCS_BUF["lock"]:
@@ -37311,17 +37459,42 @@ def ecg_load_rows():
 def ecg_gate(now=None):
     """The early-cut evidence PER LEAGUE, from the saved shadow rows, remembered in memory for the sell path (which never reads the
     database): {"verdict": overall, "n", "leagues": {league: {"floor": the lowest played share its record backs, "by": {lo: gate}}}}.
-    A league's floor steps down 45 -> 40 -> 35% only while each window [lo, 50%) QUALIFIES for THAT league. Never raises; an unreadable
-    table is UNREADABLE (every floor back to 50%)."""
+    A league's floor steps down 45 -> 40 -> 35% only while each window [lo, 50%) QUALIFIES for THAT league AND the results since that
+    league's last step of its loss-cut clock (else its last step) do not turn against it (#200: a loosening cannot ride a stale lenient verdict):
+    that window turns STALE when those newer results FAIL the lenient bar, or when there are too few for a verdict (under min_n) but at least
+    hold_min of them and they average a loss. Never raises; an unreadable table or a damaged self-tuning file is UNREADABLE (every floor
+    back to 50%); a missing self-tuning file means no step yet (the whole record)."""
     now = now or time.time()
     try:
         rows = ecg_load_rows()
+        if os.path.exists(KNOBS_FILE):                # (#200) a damaged self-tuning file must fail closed (load_json would read it as "no step yet")
+            with open(KNOBS_FILE, encoding="utf-8") as f:
+                if not isinstance(json.load(f), dict):
+                    raise ValueError("self-tuning state is not an object")
+        groups = knob_state().get("groups") or {}     # (#200) each league's last step: the live verdict must also hold on results SINCE it
         leagues, best_n, fails = {}, 0, False
         for lg in sorted({r.get("league") for r in rows if r.get("league")}):
             by, floor = {}, ECG["hi"]
+            e = groups.get(lg)
+            lat = e.get("lat") if isinstance(e, dict) and isinstance(e.get("lat"), dict) else {}
+            since = 0.0                               # the loss-cut clock's OWN last step, else the league's last step of any kind, else the whole record
+            for sv in (lat.get("sl_prog"), e.get("lstep_at") if isinstance(e, dict) else None):
+                if _ecg_num(sv) and sv > 0:
+                    since = float(sv)
+                    break
             for lo in ECG["levels"]:
                 gt = ecg_gate_rows(rows, lo=lo, group=lg)
                 by[lo] = {k: gt[k] for k in ("verdict", "n", "need")}
+                if gt["verdict"] == "QUALIFIES":      # (#200) a lenient pass cannot ride on older results: the ones since the last step must not turn against it
+                    fg = ecg_gate_rows(rows, lo=lo, group=lg, since=since)
+                    fv = fg["verdict"]
+                    if fv == "COLLECTING" and fg["n"] >= ECG["hold_min"]:   # too few for a verdict, but a small window that is losing still blocks
+                        xs = [g for _, g, _ in _ecg_replay(rows, lo, None, lg, since)]
+                        if xs and sum(xs) / len(xs) <= 0:
+                            fv = "LOSING"
+                    by[lo]["fresh"] = fv
+                    if fv in ("FAILS", "LOSING"):
+                        by[lo]["verdict"] = "STALE"
             for lo in ECG["levels"]:                # contiguous: each step down needs its own window to qualify
                 if by[lo]["verdict"] != "QUALIFIES":
                     break
@@ -37329,7 +37502,7 @@ def ecg_gate(now=None):
             leagues[lg] = {"floor": floor, "by": by}
             top = by[ECG["levels"][0]]
             best_n = max(best_n, top["n"])
-            fails = fails or top["verdict"] == "FAILS"
+            fails = fails or top["verdict"] in ("FAILS", "STALE")   # a STALE top window is a verdict against, not "still collecting"
         anyq = any(x["floor"] < ECG["hi"] for x in leagues.values())
         out = {"verdict": "QUALIFIES" if anyq else "FAILS" if fails else "COLLECTING", "n": best_n, "need": ECG["min_n"],
                "leagues": leagues}
@@ -37337,6 +37510,9 @@ def ecg_gate(now=None):
         out = {"verdict": "UNREADABLE", "n": 0, "need": ECG["min_n"], "err": type(err).__name__, "leagues": {}}
     ECG_CACHE.update(at=now, v=out)
     return out
+
+
+ECG_FRESH_SAY = {"LOSING": "In at least one league the few newer results since its last change are too few for a verdict but average a loss, so that holds it back."}
 
 
 def ecg_cached(now=None):
@@ -37449,7 +37625,7 @@ LCS_COMBO_HELD_FROM = 1796601600      # 2026-12-07 00:00 UTC, after #942's stand
 PSE = {"every": 180, "per_combo": 1440, "max_combos": 40, "age": 3 * 86400, "max_rows": 60000, "cands": 120, "cand_days": 5,
        "prune_every": 3600}
 PSE["keep"] = (LCS["days"] * 86400) + AP_HOLD + 7 * 86400     # longer than the evidence's lookback plus a Pete Undo's hold, or the weekly step could lose its data
-PSE_STATE = {"ddl": None, "cands": (0.0, frozenset()), "n": {}, "first": {}, "at": {}, "done": set(), "prune": 0.0}
+PSE_STATE = {"ddl": None, "cands": (0.0, frozenset()), "n": {}, "first": {}, "at": {}, "done": {}, "prune": 0.0}
 
 
 def _pse_table():
@@ -37501,7 +37677,9 @@ def _pse_frac(tk, side, now):
 def _pse_done(t):
     """A combo that needs no more rows: remembered in `done` and dropped from the live counters, so PSE['max_combos'] bounds the combos
     being recorded AT ONCE (not every combo this process ever saw) and the counters cannot grow without end."""
-    PSE_STATE["done"].add(t)
+    d = PSE_STATE["done"]
+    d.pop(t, None)
+    d[t] = None                                       # insertion order = age: the oldest is evicted first (#200)
     for k in ("n", "first", "at"):
         PSE_STATE[k].pop(t, None)
 
@@ -37570,8 +37748,9 @@ def pse_pass(view, now=None):
         if now - PSE_STATE["prune"] >= PSE["prune_every"]:
             PSE_STATE["prune"] = now
             pse_prune(now)
-        if len(PSE_STATE["done"]) > 2000:
-            PSE_STATE["done"].clear()
+        d = PSE_STATE["done"]
+        while len(d) > 2000:                        # (#200) evict the oldest, never forget them all at once (a forgotten combo would start recording again)
+            d.pop(next(iter(d)))
         return wrote
     except Exception:
         return 0
