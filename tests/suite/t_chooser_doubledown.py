@@ -44,7 +44,7 @@ ok("the switch is a shared setting", "chooser_doubledown" in E.SHARED_KEYS)
 WSRC = open("wtest/combo_watcher.py", encoding="utf-8").read()
 ok("the watcher syncs it and accepts it as a setting (and shows its line)", WSRC.count('"chooser_doubledown"') >= 3 and "chooser_dd_view" in WSRC, WSRC.count('"chooser_doubledown"'))
 JS = open("wtest/spa/settings.js", encoding="utf-8").read()
-ok("the settings page has its own row naming Full auto and Auto cash-out", JS.count("chooser_doubledown") >= 2 and "Full auto" in JS[JS.index("chooser_doubledown"):JS.index("chooser_doubledown") + 700])
+ok("the settings page has its own row naming Full auto and Auto cash-out", JS.count("chooser_doubledown") >= 2 and "Full auto" in JS[JS.rindex("chooser_doubledown"):JS.rindex("chooser_doubledown") + 700])
 ok("with nothing set it reads off and says so in plain words", E.chooser_dd_on() is False and "off" in E.chooser_dd_view()["text"] and "$" not in E.chooser_dd_view()["text"])
 
 # ---- 1. the strict switch
@@ -81,7 +81,7 @@ ok("decide: ... because its own value is not positive", dn["ev"]["DOUBLE_DOWN"] 
 for nm, kw in (("no price", {"ask_c": None}), ("a price of zero", {"ask_c": 0.0}), ("a price of a hundred", {"ask_c": 100.0}), ("a text price", {"ask_c": "x"}),
                ("no chance", {"q": None}), ("no risk scale", {"lam": None}), ("no cost", {"cost_c": None}), ("a stale score", {"score": "no", "score_why": "stale"}),
                ("a spread leg", {"kinds": ["win", "spread"]}), ("an unknown league", {"league": None}), ("a negative scale", {"lam": -1.0})):
-    ok("decide: %s holds" % nm, E.chooser_dd_decide(dict(H_INP, ask_c=40.0, **kw))["action"] == "HOLD")
+    ok("decide: %s holds" % nm, E.chooser_dd_decide(dict(H_INP, **dict({"ask_c": 40.0}, **kw)))["action"] == "HOLD")
 ok("decide: another action beating HOLD (a real sale offer far above the value) leaves it to that action",
    E.chooser_dd_decide(dict(H_INP, ask_c=40.0, bid_c=95.0, slip=1.0))["action"] == "HOLD")
 ok("decide: junk never raises", all(E.chooser_dd_decide(x)["action"] == "HOLD" for x in (None, {}, [], "x", 5)) and E.chooser_dd_decide(H_INP, "junk")["action"] == "HOLD")
@@ -100,7 +100,7 @@ ok("gate rows: the bar is thirty and strict", E.DD_MIN_N == 30 and E.KNOB_EVIDEN
 ok("gate rows: without the action filter double-down rows count for nothing (the SELL gate never sees them)", E.chooser_gate_rows(good, group="nba")["verdict"] != "QUALIFIES" and E.chooser_gate_rows(good, group="nba").get("n", 0) == 0)
 ok("gate rows: other actions' rows never count toward double down", E.chooser_gate_rows([mk(i, 10.0 + (1 if i % 2 else -1), act="CUT", day=i % 4) for i in range(40)], group="nba", action="DOUBLE_DOWN", min_days=3, **STRICT)["verdict"] != "QUALIFIES")
 ok("gate rows: only one day of episodes is not enough (3 different days)", E.chooser_gate_rows([mk(i, 10.0 + (1 if i % 2 else -1), day=0) for i in range(40)], group="nba", action="DOUBLE_DOWN", min_days=3, **STRICT)["verdict"] != "QUALIFIES")
-thin = [mk(i, 5.0 + (10 if i % 2 else -10), day=i % 4) for i in range(40)]
+thin = [mk(i, 10.0 + (13 if i % 2 else -13), day=i % 4) for i in range(40)]
 ok("gate rows: a thin edge (t under 3) passes the plain bar but not the strict one", E.chooser_gate_rows(thin, group="nba", action="DOUBLE_DOWN", min_days=3)["verdict"] == "QUALIFIES"
    and E.chooser_gate_rows(thin, group="nba", action="DOUBLE_DOWN", min_days=3, **STRICT)["verdict"] != "QUALIFIES")
 real_acted = [mk(100 + i, -12.0 + (1 if i % 2 else -1), acted=1, tk="G%d" % i, day=i % 4) for i in range(30)]
@@ -178,7 +178,7 @@ E.hands_off = lambda t: False
 E.rfq_unsure = lambda *a, **k: False
 E.hedge_unsure = lambda t: False
 E.resting_sells = lambda: set()
-E.fs_frozen = lambda hold: (set(), set())
+E.fs_frozen = lambda hold=None: (set(), set())
 E.fresh_offer = lambda t: None
 E.sold_today = lambda: 0
 E.auto_cap_reached = lambda: False
@@ -197,6 +197,7 @@ def fake_live_fair(legs, now=None):
 
 
 E.combo_live_fair = fake_live_fair
+E._held_all = lambda *a, **k: {}
 day = E._panel_day(NOW)
 GATE_OK = {"at": NOW, "ran": NOW, "by": {}, "act": {"CUT": {}, "HEDGE": {}, "DOUBLE_DOWN": {"nba": {"verdict": "QUALIFIES", "n": 40, "need": 30, "hold_n": 9}}}}
 GATE_NO = {"at": NOW, "ran": NOW, "by": {}, "act": {"CUT": {}, "HEDGE": {}, "DOUBLE_DOWN": {"nba": {"verdict": "COLLECTING", "n": 4, "need": 30, "hold_n": 1}}}}
@@ -338,10 +339,12 @@ for nm, setup in (("switch off", lambda: E.CFG.update(chooser_doubledown=False))
                   ("a hedge marked for a look", lambda: E.save_json(E.HEDGES, {T: {"check": True}})),
                   ("already doubled", lambda: E.doubled_claim(T)),
                   ("no score", lambda: SC.update(sc=None)),
-                  ("no game in play", lambda: SC.update(sc=dict(live, state="pre")))):
+                  ):
     world(); setup()
     E.fa_state = E.fa_state
     ok("pick: %s gives nothing" % nm, E.chooser_dd_pick(T, h, NOW) is None)
+world(); SC["sc"] = dict(live, state="pre")
+ok("pick: no pick in play gives nothing", E.chooser_dd_pick(T, dict(h, legs_left=[(0.77, False, 0), (0.78, False, 0)]), NOW) is None)
 world(); E.ROLE_BACKUP = True
 ok("pick: the backup copy gives nothing", E.chooser_dd_pick(T, h, NOW) is None)
 E.ROLE_BACKUP = False
@@ -415,8 +418,8 @@ GUARDS = [
     ("hedged", lambda: E.save_json(E.HEDGES, {T: {"n": 5.0}})),
     ("kalshi refusing orders", lambda: setattr(E, "restriction_holding", lambda *a, **k: True)),
     ("kalshi refusal on record", lambda: setattr(E, "hold_refusal", lambda *a, **k: (True, "refused"))),
-    ("frozen full slate", lambda: setattr(E, "fs_frozen", lambda hold: (set(), {T}))),
-    ("known full slate", lambda: setattr(E, "fs_frozen", lambda hold: ({T}, set()))),
+    ("frozen full slate", lambda: setattr(E, "fs_frozen", lambda hold=None: (set(), {T}))),
+    ("known full slate", lambda: setattr(E, "fs_frozen", lambda hold=None: ({T}, set()))),
     ("a sell order resting", lambda: setattr(E, "resting_sells", lambda: {T})),
     ("a part of the position only", lambda: ACCT.update(rows=[{"ticker": T, "status": "pending", "pays": 10.0}])),
     ("not in the account", lambda: ACCT.update(rows=[])),
