@@ -667,6 +667,19 @@ def act(hold=None, pk=None, setup=None, teardown=None):
     return r, len([c for c in CALLS if c[0] == "hedge"]), out
 r_, n_, out_ = act()
 ok("hedge order: everything clear: exactly one order and a plain note with no dollar sign", r_ is True and n_ == 1 and out_ and all("$" not in x for x in out_))
+HG["fill"] = 0.5
+r_p, n_p, out_p = act()
+HG.pop("fill", None)
+ok("hedge order: a partial fill says it bought part of the other side", n_p == 1 and any("bought part of the other side of" in x for x in out_p))
+HG["fill"] = 0
+r_k, n_k, out_k = act()
+ok("hedge order: a check-mark with no fill count sends a not-sure phone message", n_k == 1 and any("not sure the hedge on" in x and "look in Kalshi" in x for x in out_k))
+HG["msg"] = "⚠️ unsure"
+r_u, n_u, out_u = act()
+HG["msg"] = "✅ hedged"; HG.pop("fill", None)
+ok("hedge order: an unknown outcome sends a not-sure phone message and no 'bought' text", n_u == 1 and any("not sure the hedge on" in x for x in out_u) and not any("bought" in x for x in out_u))
+r_f, n_f, out_f = act()
+ok("hedge order: a full fill still says bought the other side", any("bought the other side of" in x for x in out_f) and not any("part of" in x or "not sure" in x for x in out_f))
 tests_ = [
     ("its own switch off", lambda: E.CFG.__setitem__("chooser_cuthedge", False), None),
     ("record-only rows off", lambda: E.CFG.__setitem__("chooser_shadow", False), None),
@@ -770,6 +783,13 @@ E.CFG["chooser_shadow"] = True
 FA["on"] = False
 ok("view: Full auto off is said plainly", "Full auto is off" in E.chooser_cuthedge_view()["text"])
 FA["on"] = True
+E.CFG["auto_sell"] = False
+ok("view: Auto cash-out off is said plainly", "Auto cash-out is off, so nothing is sold from it." in E.chooser_cuthedge_view()["text"])
+E.CFG["auto_sell"] = True
+E.CFG["auto_hedge"] = False
+ok("view: Hedge instead off says the hedge waits", "A hedge waits for 'Hedge instead when it locks in more' to be on." in E.chooser_cuthedge_view()["text"])
+E.CFG["auto_hedge"] = True
+ok("view: both on adds neither line", "Auto cash-out is off" not in E.chooser_cuthedge_view()["text"] and "waits for" not in E.chooser_cuthedge_view()["text"])
 vv = []
 for g_ in (GATE_ALL, mkgate(cut="COLLECTING")):
     gate(g_); vv.append(E.chooser_cuthedge_view()["text"])

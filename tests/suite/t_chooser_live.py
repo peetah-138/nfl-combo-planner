@@ -284,6 +284,10 @@ E.CFG["chooser_live"] = True
 FA["on"] = False
 ok("view: Full auto off is said plainly", "Full auto is off" in E.chooser_live_view()["text"])
 FA["on"] = True
+E.CFG["auto_sell"] = False
+ok("view: Auto cash-out off is said plainly", "Auto cash-out is off, so nothing is sold from it." in E.chooser_live_view()["text"])
+E.CFG["auto_sell"] = True
+ok("view: Auto cash-out on adds no such line", "Auto cash-out is off" not in E.chooser_live_view()["text"])
 ok("view: no dollar sign anywhere", all("$" not in E.chooser_live_view()["text"] for g_ in (GATE_OK, GATE_NO) if gate(g_) is None))
 
 # ---- the switch is registered everywhere the fullslate switch is
