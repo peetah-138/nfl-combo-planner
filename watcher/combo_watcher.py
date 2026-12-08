@@ -1997,7 +1997,13 @@ NOT_FOUND_HTML = ("<!doctype html><html lang='en'><meta charset='utf-8'>"
 
 MANIFEST = json.dumps({"name": "Combo Hub", "short_name": "Combo Hub", "start_url": "/", "scope": "/", "display": "standalone",
                        "background_color": "#0b0d12", "theme_color": "#0b0d12",
-                       "icons": [{"src": "/icon.png", "sizes": "180x180", "type": "image/png"}]})
+                       "icons": [{"src": "/icon.png", "sizes": "180x180", "type": "image/png"},
+                                 {"src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any"}]})
+# The same app icon as a vector (display only): crisp on any screen density; the PNG above stays for the home-screen icon and push badges.
+ICON_SVG = ("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 180 180'><defs><linearGradient id='g' x1='0' y1='1' x2='1' y2='0'>"
+            "<stop offset='0' stop-color='#b04bff'/><stop offset='.55' stop-color='#7a5cff'/><stop offset='1' stop-color='#2f8cff'/>"
+            "</linearGradient></defs><rect width='180' height='180' fill='url(#g)'/>"
+            "<path d='M52 104 L73 83 L94 101 L128 62' fill='none' stroke='#fff' stroke-width='13' stroke-linecap='round' stroke-linejoin='round'/></svg>")
 
 
 def ensure_crypto():
@@ -6742,10 +6748,11 @@ def start_hub(conf, E, odds=None):
             u = urlparse(self.path)
             if u.path == LOG_PATH:                              # dev Mac log reading (read-only, redacted)
                 return log_route(self, conf, E)
-            if web and u.path in ("/sw.js", "/manifest.webmanifest", "/icon.png", "/apple-touch-icon.png"):
+            if web and u.path in ("/sw.js", "/manifest.webmanifest", "/icon.png", "/icon.svg", "/apple-touch-icon.png"):
                 import base64
                 body, ctype = ((SW_JS.replace("@@VER@@", WATCHER_VERSION).encode(), "text/javascript") if u.path == "/sw.js" else
                                (MANIFEST.encode(), "application/manifest+json") if u.path.endswith("webmanifest") else
+                               (ICON_SVG.encode(), "image/svg+xml") if u.path == "/icon.svg" else
                                (base64.b64decode(ICON_PNG), "image/png"))
                 self.send_response(200)
                 self.send_header("Content-Type", ctype)
