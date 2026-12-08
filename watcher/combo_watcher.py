@@ -4624,9 +4624,11 @@ def webapp_main():
                         A.sl_sync(A.CFG, {k: v})
                         continue
                     if k == "stop_loss":                # an older page's on/off may only make it stricter
-                        if "stop_loss_mode" not in vals:
-                            A.sl_sync(A.CFG, {k: bool(v)})
+                        if "stop_loss_mode" not in vals and isinstance(v, bool):   # real true/false only (post-176): "false" or 0 is ignored, never read as on
+                            A.sl_sync(A.CFG, {k: v})
                         continue
+                    if isinstance(cur, bool) and not isinstance(v, bool):
+                        continue                        # post-176: an on/off setting takes only a real JSON true/false; "false", "0", 1, None are ignored (bool("false") was True)
                     try:
                         v = bool(v) if isinstance(cur, bool) else int(round(float(v))) if isinstance(cur, int) \
                             else float(v) if isinstance(cur, float) else None

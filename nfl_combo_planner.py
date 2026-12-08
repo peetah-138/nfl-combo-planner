@@ -7491,6 +7491,7 @@ def auto_sell_now(plan):
     began = time.time()
     try:
         cands = [(t, f, "plan") for t, f in sorted(plan["acts"].items(), key=lambda x: -x[1]) if f]
+        dd_later = []                                     # combos whose double down is tried after every sale path (post-176 follow-up)
         asked = MINE.setdefault("tp_asked", {})
         fs_t, fs_ice = fs_frozen(MINE.get("hold"))        # full-slate combos (whatever the kill switch says; their own exit policy fs_cand) and, when
         #                                                   identity can't be read, every long shot: none of them gets a plan / loss-cut / profit-rule / hedge sale
@@ -7567,10 +7568,7 @@ def auto_sell_now(plan):
                             asked[t] = time.time()
                             chooser_hedge_act(t, h, hp, out)          # one order or nothing; never a sale on top of it this pass
                         else:
-                            dd = chooser_dd_pick(t, h)            # (chooser PR D) DOUBLE DOWN: off by default, its own switch, its own strict gate
-                            if dd:
-                                asked[t] = time.time()
-                                chooser_dd_act(t, h, dd, out)     # one try or nothing; never a sale on top of it this pass
+                            dd_later.append(t)                    # (chooser PR D, post-176) DOUBLE DOWN is slow (fresh prices, an order): it runs AFTER the sale loop below, so it can never use up the pass budget before a protective sale
         for t, f, why in cands:
             if time.time() - began > AUTO_CASH_BUDGET:
                 break                                     # one pass stays short: the rest wait for the next check
@@ -7877,6 +7875,19 @@ def auto_sell_now(plan):
             chooser_cycle_singles()
         except Exception as err:
             print("chooser:", type(err).__name__, err)
+        for t in dd_later:                        # (post-176) the per-game DOUBLE DOWN pass, last: every sale above already had its turn and the budget
+            try:
+                if time.time() - began > AUTO_CASH_BUDGET:
+                    break                         # over budget: it waits for the next check, nothing marked as asked (same as before)
+                h = MINE["hold"].get(t)
+                if not h or hands_off(t) or time.time() - asked.get(t, 0) < 90:
+                    continue
+                dd = chooser_dd_pick(t, h)        # off by default, its own switch, its own strict gate (unchanged)
+                if dd:
+                    asked[t] = time.time()
+                    chooser_dd_act(t, h, dd, out)     # one try or nothing, the one-try marker is written inside before the order (unchanged)
+            except Exception as err:
+                print("chooser double down:", type(err).__name__, err)
     finally:
         MINE["busy"] = False
     return out
@@ -39736,6 +39747,8 @@ def chooser_hedge_pick(t, h, now=None):
         tks = [tk for (_, tk), _ in h.get("need") or []]
         if not tks or not chooser_live_gate(bet_key(tks), now, "HEDGE")[0] or not _chooser_full_auto() or _chooser_hedged(t):
             return None
+        if doubled_seen(t):       # (post-176) no chooser hedge on a combo that was doubled: the bought-more contracts share the market, and the hedge size and P/L records do not cover them (fail closed)
+            return None
         inp = _chooser_inputs(t, h, now)
         if not inp.get("live"):
             return None
@@ -39773,6 +39786,8 @@ def chooser_hedge_act(t, h, pick, out):
             return skip("something else is working on this bet, or buying is paused or capped", True)
         if _chooser_hedged(t):
             return skip("already hedged", True)
+        if doubled_seen(t):       # (post-176) same block as the pick, re-read at act time; unreadable counts as doubled
+            return skip("this combo was doubled down", True)
         pays = _chn(h.get("pays"))
         hg0 = hedge_for(t)
         if not pays or pays <= 0 or not hg0 or not hg0.get("n"):
