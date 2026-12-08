@@ -7,7 +7,7 @@
 .card,.gt,.ccard{box-shadow:var(--elev-1),inset 0 1px 0 var(--spx-edge)}
 @media (hover:hover) and (pointer:fine){
  .gt,.card[onclick],.ccard,.dcard{transition:translate var(--dur-2) var(--spring),box-shadow var(--dur-2) var(--ease)}
- .gt:hover,.card[onclick]:hover,.ccard:hover,.dcard:hover{translate:0 -2px;box-shadow:var(--spx-lift),inset 0 1px 0 var(--spx-edge)}
+ .gt:hover,.card[onclick]:hover,.ccard:hover,.dcard:hover,.gt:focus-visible,.card[onclick]:focus-visible,.ccard:focus-visible,.dcard:focus-visible{translate:0 -2px;box-shadow:var(--spx-lift),inset 0 1px 0 var(--spx-edge)}
  .gt:active,.card[onclick]:active,.ccard:active,.dcard:active{translate:0 0;box-shadow:var(--elev-1),inset 0 1px 0 var(--spx-edge);transition-duration:60ms}
 }
 
@@ -18,17 +18,20 @@
 .spx-prog .s.won{background:var(--yes)}
 .spx-prog .s.lost{background:var(--no);opacity:.85}
 .spx-prog .s.live{background:color-mix(in srgb,var(--live) 70%,transparent)}
-.spx-prog.rev .s{animation:spxtick 360ms var(--spring) var(--d,0ms) both}
+.spx-prog.rev .s{animation:spxtick 360ms var(--spring) calc(var(--d,0ms) - var(--e,0ms)) both}
 @keyframes spxtick{from{transform:scaleY(.15);opacity:0}55%{opacity:1}to{transform:none;opacity:1}}
-.spx-prog .s.hit{animation:spxhit 900ms var(--spring) both}
-.spx-prog .s.hit::after{content:"";position:absolute;inset:-3px -2px;border-radius:3px;background:var(--yes);opacity:0;animation:spxglow 900ms var(--ease) both}
-@keyframes spxhit{0%{transform:scaleY(.4) scaleX(.7)}40%{transform:scaleY(2.4) scaleX(1.15)}100%{transform:none}}
-@keyframes spxglow{0%{opacity:.75;transform:scale(1)}100%{opacity:0;transform:scale(1.6,2.6)}}
+.spx-prog .s.hit{animation:spxhit 900ms var(--spring) calc(0ms - var(--e,0ms)) both}
+.spx-prog .s.hit::after{content:"";position:absolute;inset:-3px -2px 0;border-radius:3px;transform-origin:50% 100%;background:radial-gradient(ellipse at 50% 100%,var(--yes),transparent 72%);opacity:0;animation:spxglow 900ms var(--ease) calc(0ms - var(--e,0ms)) both}
+@keyframes spxhit{0%{transform:scaleY(.4) scaleX(.7)}40%{transform:scaleY(1.8) scaleX(1.15)}100%{transform:none}}
+@keyframes spxglow{0%{opacity:.75;transform:scale(1)}100%{opacity:0;transform:scale(1.2,1.8)}}
+
+/* the strip replaces the per-leg dots in the row title (one picture of leg progress, one colour meaning) */
+.trow:has(>.spx-prog) .sweat{display:none}
 
 /* ---- 3. live-score pulse: one soft ring on a leg chip whose score just changed ---- */
 .leg.spxp{position:relative}
 .leg.spxp::after{content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;box-shadow:0 0 0 2px var(--live);opacity:0;animation:spxpulse 800ms var(--ease) both}
-@keyframes spxpulse{0%{transform:scale(1);opacity:.8}100%{transform:scale(1.5,1.9);opacity:0}}
+@keyframes spxpulse{0%{transform:scale(1);opacity:.8}100%{transform:scale(1.12);opacity:0}}
 
 /* ---- 4. lock-in: a good Sold or Bought sheet sends two rings out from the check; a profitable sale also gets a soft green halo ---- */
 .okcard:not(.bad):not(.okloss):not(.okflat){position:relative}
@@ -53,3 +56,6 @@ body::after{background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2
 :root[data-motion=off] .gt,:root[data-motion=off] .card[onclick],:root[data-motion=off] .ccard,:root[data-motion=off] .dcard{transition:none!important}
 :root[data-motion=off] .gt:hover,:root[data-motion=off] .card[onclick]:hover,:root[data-motion=off] .ccard:hover,:root[data-motion=off] .dcard:hover{translate:none}
 html.mhide .spx-prog.rev .s,html.mhide .spx-prog .s.hit,html.mhide .leg.spxp::after,html.mhide .okcard::after{animation-play-state:paused}
+/* reduced motion and the no-motion modes: the Sold/Bought sheet's check mark must still be drawn (its draw-in animation is off) */
+@media (prefers-reduced-motion:reduce){.okcard circle,.okcard path{stroke-dashoffset:0}}
+html.nomo .okcard circle,html.nomo .okcard path,:root[data-motion=off] .okcard circle,:root[data-motion=off] .okcard path{stroke-dashoffset:0}

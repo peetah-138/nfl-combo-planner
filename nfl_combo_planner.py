@@ -13,7 +13,7 @@ from urllib.parse import quote, unquote
 import requests
 
 SEED = None  # leave as is
-VERSION = "2026.12.07.172"
+VERSION = "2026.12.08.173"
 UPDATE_URL = "https://raw.githubusercontent.com/peetah-138/nfl-combo-planner/main"   # new versions (your GitHub repo)
 
 # Starting values. The settings screen changes these for you and remembers them.
@@ -27781,7 +27781,7 @@ FAL_NOT_WIRED = (
     ("Combo practice trader", "display only; it has no pass mark yet"),
     ("Signal practice run", "it has no pass mark yet, and no full-auto number depends on it"),
     ("Broad practice run", "it has no pass mark yet, and no full-auto number depends on it"),
-    ("Rank shadow practice run", "paper only: it has no pass mark yet, and no full-auto number depends on it"),
+    ("Ranking practice run", "paper only: it has no pass mark yet, and no full-auto number depends on it"),
     ("Slate practice run", "it has no pass mark yet, and no full-auto number depends on it"),
     ("Prop practice run", "it has no pass mark yet, and no full-auto number depends on it"),
     ("Bitcoin daily ladder practice run", "paper only: it has no pass mark yet, and no full-auto number depends on it"),
