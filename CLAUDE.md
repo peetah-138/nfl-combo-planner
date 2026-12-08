@@ -2798,7 +2798,7 @@ group's own live value (`lv`) is loosened. Loosened means looser than the regist
 or the end of a live, not-undone loosening step in the group's history (e.g. `sl_checks` 5 -> 4: still stricter than the start, but a loosening).
 Each goes back to its value from before the loosening (the history is walked back through every kept step that led there; a value with no value
 of its own before is written as the start), and never past the registry's start: a gap in the history, or a result that still reads looser than the
-start, goes to the start itself (`sl_prog` back to 50%). Tighter-than-start values, the hedge / smart-sell knobs and everything else are untouched.
+start, goes to the start itself (`sl_prog` back to 50%). The history walk only follows steps that are adjacent: it skips other guards' steps, undone steps and Pete's own Reset to start lines (a reset is never reverted), ends at any brake line, and ends at the first live step of the guard that is not a loosening onto the current value (so a tightening in between, or a brake, never links an older loosening). The revert is therefore idempotent and never goes back further than the value before the loosening run. Tighter-than-start values, the hedge / smart-sell knobs and everything else are untouched.
   How: `lg_force_off_pass` (called first in `knob_pass`, the watcher's loop) writes through `_knob_save` (the same locked read-modify-write the
 stepper, brake and Undo use) with the Undo path's bookkeeping: the group's value, its test value, last-step time (the next step waits for new
 bets), the loosening steps marked undone (and `forced_off`), the watched `lgu` trial closed (`done: "forced_off"`), plus one history line

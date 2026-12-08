@@ -35365,10 +35365,15 @@ def lg_revert_plan(e, name, cur):
     hist = [h for h in (e.get("hist") or []) if isinstance(h, dict)] if isinstance(e, dict) else []
     c, chain = cur, []
     for h in reversed(hist):                                    # the steps that led here, newest first
-        if h.get("knob") == name and h.get("live") and not h.get("undone") and not h.get("brake") and h.get("to") == c \
-                and _knob_valid(name, h.get("from")) and knob_loosens(name, h.get("from"), c):
+        if h.get("brake"):                                      # a brake pinned the guard: nothing older led to this value
+            break
+        if h.get("knob") != name or not h.get("live") or h.get("undone") or h.get("reset"):
+            continue                                            # other guards, Pete's own Reset to start, steps already taken back
+        if h.get("to") == c and _knob_valid(name, h.get("from")) and knob_loosens(name, h.get("from"), c):
             chain.append(h)
             c = h["from"]
+            continue
+        break                                                   # the latest step is not a loosening onto this value: the run ends
     clamped = knob_loosens(name, k["start"], c)                 # a gap in the history: never stop short of the start
     if not chain and not clamped:
         return None
