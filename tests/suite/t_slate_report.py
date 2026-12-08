@@ -89,6 +89,13 @@ def C():
         ok("C opened read-only", False)
     except sqlite3.Error:
         ok("C opened read-only", True)
+    odd = os.path.join(TMP, "odd dir #1?"); os.makedirs(odd, exist_ok=True)       # (#173) a path with a space, '#' and '?' still opens (URI-encoded)
+    op = os.path.join(odd, "h.db"); c_ = sqlite3.connect(op); c_.execute("create table slate_plan(wk text)"); c_.commit(); c_.close()
+    try:
+        R.connect(op).execute("select * from slate_plan").fetchall(); odd_ok = True
+    except sqlite3.Error:
+        odd_ok = False
+    ok("C a database path with a space, # and ? opens read-only", odd_ok)
     q = os.path.join(TMP, "none.db"); sqlite3.connect(q).close()
     rc, out = run(q)
     ok("C a log with no table reports COLLECTING", rc == 0 and "COLLECTING" in out)

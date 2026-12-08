@@ -297,7 +297,8 @@ E.accept_cash = real_accept_cash
 ok("D gross line: nets the wanted amount after the fee", abs((lambda g: g - 1000 * E.single_fee(min(g / 1000, 1.0), 1000))(E.fs_gross_line(300.0, 1000)) - 300.0) < 0.05)
 ok("D gross line: unreadable inputs give no line, never a crash", all(E.fs_gross_line(*a) is None for a in ((0, 10), (10, 0), (None, 5), (float("nan"), 3))))
 SRC2 = SRC
-ok("D retries are zero and the Flexible price is off for a full-slate sale (source)", "retries = 0 if fs else AUTO_CASH_RETRIES" in SRC2 and "if flex_on() and not fs else None" in SRC2)
+ok("D retries are zero and the Flexible price is off for a full-slate sale (source)", "retries = 0 if one else AUTO_CASH_RETRIES" in SRC2 and "if flex_on() and not one else None" in SRC2
+   and '_CASH_CTX.one = why in ("full slate", "chooser sell", "chooser cut")' in SRC2)
 
 # the loss cut / stop-loss never touch a full-slate ticket: a deep drop in its chance still sells nothing
 E.CFG["loss_cut_default"] = True
@@ -373,6 +374,63 @@ E.CFG["fullslate"] = False
 known, unknown = E.fs_identity({FSM: hold(3)})
 ok("E ...whatever the switch says", known == {FSM} and not unknown)
 E.CFG["fullslate"] = True
+# (#173) control: the SAME ~8% ticket, identity known (not a full-slate combo), IS cut or hedged by the ordinary rules; so the freeze above is what held it
+ACC.clear(); HEDGED.clear()
+_ph = E.place_hedge; E.place_hedge = lambda *a, **k: HEDGED.append(a) or {}
+L = run(335, ticker=PLAIN, q=0.43)
+E.place_hedge = _ph
+ok("E control: with identity known the same ~8% ticket (an ordinary combo) is cut or hedged", bool(ACC) or bool(HEDGED), (ACC, HEDGED))
+# (#173) a market-less buying/check claim from long ago stops freezing once the week is over; a fresh one still does (fail closed)
+E.store_x("update fullslate_claim set market=NULL, state='check'")
+E.store_x("delete from panel")
+known, unknown = E.fs_identity({FSM: hold(11)})
+ok("E a fresh market-less claim still fails closed", unknown)
+E.store_x("update fullslate_claim set week='2000-01-04'")
+known, unknown = E.fs_identity({FSM: hold(11)})
+ok("E a market-less claim older than the week's games no longer freezes (state: %s)" % [r["state"] for r in E.store_rows("select state from fullslate_claim")], not unknown, (known, unknown))
+E.store_x("update fullslate_claim set market=?, state='bought', week=?", (FSM, E.fs_week_key()))
+# (#173) the once-an-hour line when the history file is missing or erroring: no amounts, once per hour
+import io as _io, contextlib as _cl
+E.MINE.pop("fs_unk_db_told", None)
+_here0 = E.HERE; E.HERE = tempfile.mkdtemp()             # the hour's stamp file lives in HERE: keep this test's out of the shared one
+_db = E.STORE["db"]; E.STORE["db"] = None
+_buf = _io.StringIO()
+with _cl.redirect_stdout(_buf):
+    E.fs_identity({FSM: _h8}); E.fs_identity({FSM: _h8})
+E.STORE["db"] = _db
+_lines = [l for l in _buf.getvalue().splitlines() if "can't tell which held tickets" in l]
+ok("E a missing history file logs one line an hour, no amounts", len(_lines) == 1 and "$" not in _lines[0], _lines)
+E.HERE = _here0
+E.CFG["fullslate"] = True
+
+# (#173) the standing-sell paths (dead while RESTING_SELLS_OK is False) skip an iced ticket too
+_rs, _asl, _posts, _tpl = E.RESTING_SELLS_OK, E.AUTOSELL, [], E.tp_ladder
+E.RESTING_SELLS_OK = True; E.AUTOSELL = True; E.post_sell = lambda *a, **k: _posts.append(a) or None
+E.tp_ladder = lambda *a, **k: ([(3, 900.0)], "")
+E.MINE["hold"] = {FSM: hold(3)}
+E.CFG["fullslate"] = True
+msg = E.place_take_profit(FSM, 10, 4.0)
+ok("H a full-slate ticket is given no standing sell", not _posts and "full-slate" in msg and "$" not in msg, (msg, _posts))
+E.cancel_take_profit = lambda *a, **k: None
+ok("H a full-slate ticket's resting ladder is not moved", E.retarget_one(FSM, [{"order_id": "o1", "remaining_count_fp": "10.00", "yes_price_dollars": "0.9"}], 4.0, 10.0) is None and not _posts)
+E.MINE["hold"] = {PLAIN: dict(hold(3), p=0.9)}
+ok("H an ordinary combo is not iced", E.fs_iced(PLAIN) is False)
+E.RESTING_SELLS_OK, E.AUTOSELL, E.tp_ladder = _rs, _asl, _tpl
+
+# (#173) the Live screen still tracks the run-up high of a frozen ticket, and shows the policy reason once
+E.MINE["peak"] = {}; E.MINE["hold"] = {FSM: hold(3)}
+E.peak_note(FSM, E.MINE["hold"][FSM])
+ok("H peak_note records the run-up high with no text", E.MINE["peak"].get(FSM, 0) > 0)
+_v = [{"t": FSM, "group": "pending", "live": False, "p": 0.3, "pays": 1000}]
+E.MINE["peak"] = {}; E.MINE["cash"] = {}; E.MINE["hold"] = {FSM: dict(hold(3), hold=10.0)}
+try:
+    E.live_view({}, _v, {"acts": {}}, None, 0)
+except Exception as _e:
+    _lv_err = repr(_e)
+ok("H live_view of a frozen ticket updates MINE['peak']", E.MINE["peak"].get(FSM, 0) > 0, (E.MINE["peak"], E.fs_frozen(E.MINE["hold"]), E.store_rows("select market,state,week from fullslate_claim"), globals().get('_lv_err')))
+_LJ = open(os.path.join(os.path.abspath("wtest"), "spa", "live.js"), encoding="utf-8").read()
+ok("H the full-slate policy reason is not shown twice on the Live card", "c.why!==whyShown(c)" in _LJ)
+ok("H the skip reason has no raw exception text", "failed before any order (" not in SRC)
 
 # the text shown to people
 E.CFG["fullslate"] = True
@@ -405,9 +463,11 @@ E.store_x("insert into fullslate_rec values(?,?,?,?,?,?,?,?,?,?,?)", (_now, _wk,
 ok("G tries used up: a final 'No full slate this week: <reason>'", _txt().startswith("No full slate this week: Kalshi offered 90% of fair") and "waiting" not in _txt(), _txt())
 E.store_x("delete from fullslate_claim")
 E.store_x("update fullslate_rec set why='a game is about to start or has started, so nothing was bought'")
-ok("G games kicked off, no claim: final no-full-slate state", _txt().startswith("No full slate this week: a game is about to start"), _txt())
+E.FS_POOL["nfl"] = (time.time(), {"legs": []})            # (#173) plenty of games still ahead: it is NOT final, it says not bought yet and why
+ok("G a game about to start but 6+ games still ahead: 'not bought yet (reason)', not 'No full slate'", _txt().startswith("Full-slate combo: not bought yet (a game is about to start") and "No full slate" not in _txt(), _txt())
+E.FS_POOL["nfl"] = (time.time(), None)                   # fewer than 6 games left ahead: final
+ok("G games kicked off, no claim: fewer than 6 ahead: final no-full-slate state", _txt().startswith("No full slate this week: a game is about to start"), _txt())
 E.store_x("delete from fullslate_rec")
-E.FS_POOL["nfl"] = (time.time(), None)
 ok("G fewer than 6 usable games / no room: says that, not 'waiting to price'", "fewer than 6 games" in _txt() and "waiting" not in _txt(), _txt())
 E.FS_POOL.pop("nfl", None)
 _claim("bought", market="KXWIN")
@@ -479,6 +539,57 @@ _h = {"KXPLAIN": {"need": [((None, "t%d" % i), 0) for i in range(8)], "p": .01}}
 E.fs_claim_week_over = lambda w, now=None: True
 ok("H an ordinary many-leg combo is not frozen once the week is over", "KXPLAIN" not in E.fs_frozen(_h)[1])
 E.fs_claim_week_over = _real_wo
+E.store_x("delete from fullslate_claim")
+
+# ---- J. a purchase in progress (market-less 'buying', only seconds old) is not a lost one
+_t0 = time.time()
+E.store_x("delete from panel")
+_claim("buying", market=None, ts=_t0 - 30)
+ok("J a market-less buying claim 30 s old (the buy in progress): not unknown", not E.fs_identity({})[1])
+_claim("buying", market=None, ts=_t0 - 200)
+ok("J ...the same claim 200 s old (past the grace, before the 300 s check): unknown (fail closed)", E.fs_identity({})[1])
+_claim("buying", market=None, ts=_t0 + 600)
+ok("J ...a claim stamped in the future (clock trouble): unknown (fail closed)", E.fs_identity({})[1])
+_claim("check", market=None, ts=_t0 - 30)
+ok("J a market-less CHECK claim, even 30 s old, inside its week: unknown", E.fs_identity({})[1])
+_claim("bought", market=None, ts=_t0 - 30)
+ok("J a market-less BOUGHT claim 30 s old: unknown", E.fs_identity({})[1])
+_claim("buying", market=FSM, ts=_t0 - 30)
+_k, _u = E.fs_identity({FSM: hold(3)})
+ok("J a buying claim WITH a market: known and still frozen, as before", _k == {FSM} and not _u and FSM in E.fs_frozen({FSM: hold(3, q=0.2)})[1])
+_claim("buying", market=None, ts=_t0 - 30)
+ok("J no freeze for a young market-less buying claim: a long shot is not frozen", FSM not in E.fs_frozen({FSM: hold(3, q=0.2)})[1])
+_real_rows = E.store_rows_strict
+E.store_rows_strict = lambda *a, **k: 1 / 0
+ok("J a database error still fails closed", E.fs_identity({FSM: hold(3)})[1])
+E.store_rows_strict = _real_rows
+_db = E.STORE["db"]; E.STORE["db"] = None
+ok("J no history file still fails closed", E.fs_identity({FSM: hold(3)})[1])
+E.STORE["db"] = _db
+# the 'unknown' line: at most once an hour, from any number of calls
+_real_here = E.HERE
+E.HERE = tempfile.mkdtemp()
+E.MINE.pop("fs_unk_told", None)
+_claim("check", market=None, ts=_t0 - 30)
+_buf = _io.StringIO()
+with _cl.redirect_stdout(_buf):
+    for _ in range(5):
+        E.fs_identity({})
+_lines = [l for l in _buf.getvalue().splitlines() if "market is unknown" in l]
+ok("J the unknown line prints once for five calls, no amounts", len(_lines) == 1 and "$" not in _lines[0], _lines)
+E.MINE.pop("fs_unk_told", None)                         # a second process has its own MINE: the stamp file still holds the hour
+_buf = _io.StringIO()
+with _cl.redirect_stdout(_buf):
+    E.fs_identity({})
+ok("J ...and a fresh in-memory state (another process) does not print it again within the hour", "market is unknown" not in _buf.getvalue())
+for _f in os.listdir(E.HERE):
+    os.utime(os.path.join(E.HERE, _f), (_t0 - 7200, _t0 - 7200))
+E.MINE.pop("fs_unk_told", None)
+_buf = _io.StringIO()
+with _cl.redirect_stdout(_buf):
+    E.fs_identity({})
+ok("J ...but it prints again after an hour", "market is unknown" in _buf.getvalue())
+E.HERE = _real_here
 E.store_x("delete from fullslate_claim")
 
 # the wiring in the source

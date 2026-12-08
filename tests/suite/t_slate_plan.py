@@ -81,7 +81,9 @@ def combo(M, g, idx, fair=0.62, pct=1.05):
 
 def build(M, g, cands, now=None):
     CUR[0] = now or NOW
-    return M.slate_build("nfl", None, cands, g, now=now or NOW)
+    n = M.slate_build("nfl", None, cands, g, now=now or NOW)
+    M._slate_flush(now or NOW)                    # (#173) the write moved out of the panel pass (shadow_flush / the follow-up pass do it)
+    return n
 
 
 def rows(M):
@@ -271,8 +273,32 @@ def f_buys():
     a, b = src.index("# ---- weekly football slate plan"), src.index("# ---- paper shadows, part 1")
     outside = src[:a] + "\n" + src[b:]
     out = [ln.strip()[:90] for ln in outside.splitlines() if re.search(r"slate_plan|SLATE_PLAN|slate_build|slate_resolve|_splan_|_slate_(week|slot|type|cost|cal|calf|full|rows|merge|flush|load|bought_sets)\\b", ln)]
-    ok("F nothing outside its block mentions it except the hook, the switch and the resolver list (3 lines)", len(out) == 3, out)
+    ok("F nothing outside its block mentions it except the hook, the switch, the resolver list and the shadow_flush call (4 lines)", len(out) == 4, out)
     ok("F nothing in the buy, sell or sizing path reads the table", not re.search(r"from slate_plan|slate_plan_lines|SLATE_PLAN\[", outside))
+
+
+def i_nits():
+    """(#173) the flush is not part of slate_build; an upsert never wipes a settled `won`; a never-settled old row is closed out."""
+    reset(E); g = mkgames(E, 6)
+    CUR[0] = NOW
+    E.slate_build("nfl", None, [single(E, g, 0), combo(E, g, [1, 2])], g, now=NOW)
+    ok("I slate_build alone writes nothing to the database", E.store_rows("select count(*) n from slate_plan")[0]["n"] == 0)
+    E._slate_flush(NOW)
+    n0 = E.store_rows("select count(*) n from slate_plan")[0]["n"]
+    ok("I the flush writes the buffered rows", n0 == len(E.SLATE_PLAN["buf"]) and n0 >= 2)
+    E.store_x("update slate_plan set won=1, bought=1 where planned=1 and bet_type='single'")
+    for r in E.SLATE_PLAN["buf"].values():                     # a stale buffer copy (won not yet known) with the game kicked off
+        r["_d"] = 1; r["kick"] = NOW - 3600; r["bought"] = 0
+    E.SLATE_PLAN["flushed"] = 0.0
+    E._slate_flush(NOW + 1)
+    got = E.store_rows("select won, bought from slate_plan where planned=1 and bet_type='single'")
+    ok("I a stale buffer row never wipes won or un-buys after kickoff", got and all(r["won"] == 1 and r["bought"] == 1 for r in got), got)
+    E.store_x("update slate_plan set won=null where planned=1")
+    E.store_x("update slate_plan set kick=? where planned=1", (__import__('time').time() - 30 * 86400,))
+    E.fetch_results = lambda ts: {}
+    E.slate_resolve()
+    ok("I a planned row that never settles is closed out as -1 after the void window",
+       not E.store_rows("select 1 from slate_plan where planned=1 and won is null"))
 
 
 def g_resolve():
@@ -353,5 +379,5 @@ def h_mutants():
             ok(f"H mutant '{name}' is caught (it broke the engine)", True)
 
 
-for nm, fn in (("A", a_mixed), ("B", b_full), ("C", c_refresh), ("D", d_store), ("E", e_safe), ("F", f_buys), ("G", g_resolve), ("H", h_mutants)):
+for nm, fn in (("A", a_mixed), ("B", b_full), ("C", c_refresh), ("D", d_store), ("E", e_safe), ("F", f_buys), ("G", g_resolve), ("H", h_mutants), ("I", i_nits)):
     section(nm, fn)

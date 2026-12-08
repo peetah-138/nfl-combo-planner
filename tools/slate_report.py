@@ -29,6 +29,7 @@ import argparse
 import json
 import math
 import os
+import pathlib
 import random
 import re
 import sqlite3
@@ -44,7 +45,8 @@ MIN_TYPE_ROWS = 20                         # a bet type needs this many settled 
 
 
 def connect(db_path):
-    return sqlite3.connect("file:%s?mode=ro" % os.path.abspath(os.path.expanduser(db_path)), uri=True)
+    uri = pathlib.Path(os.path.expanduser(db_path)).absolute().as_uri() + "?mode=ro"   # (#173) percent-encodes spaces, '?' and '#' in the path
+    return sqlite3.connect(uri, uri=True)
 
 
 def load(db_path):

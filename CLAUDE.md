@@ -224,7 +224,7 @@ Real money is involved. Pete uses it daily.
   repeated 2026-11-20: "Release on your own"):** that session may release whenever there is enough green in develop,
   without asking each time. All other gates still apply: code review and security review on the release diff, green
   checks, matching versions, screenshots to Pete for visual changes, no new automatic money movement without his opt-in.
-- **Version numbers** are unchanged: `YYYY.MM.DD.N`, currently `2026.12.08.174`. Each release bumps N (N keeps
+- **Version numbers** are unchanged: `YYYY.MM.DD.N`, currently `2026.12.08.175`. Each release bumps N (N keeps
   counting up, it isn't reset) in all three places, which must match: `VERSION` in
   `nfl_combo_planner.py`, `WATCHER_VERSION` in `watcher/combo_watcher.py`, and `version.txt`. Only the release PR
   bumps it; feature PRs don't.
@@ -3121,6 +3121,16 @@ the leg cap and the model chance to win as a percent.
 **Limits.** College football covers only the games the panel pass reads. No screen was added: `slate_plan_lines` exists for a
 later plain-English view. Tests: `tests/suite/t_slate_plan.py`, `tests/suite/t_slate_report.py`.
 
+- **Shadow weekly slate allocation, record only (slate PR 2, issue #172).** `salloc_flush` runs from the plan flush (follow-up pass,
+  never under `odds.lock`, no network) and works out which plan bets it WOULD buy for the week: every game covered in kickoff order where
+  a bet has positive own-results EV (`own_hit_rate`, cents per contract after fees), then the best remaining by EV, no bet type past half
+  the slots, at most 2 picked bets per game, at most Pete's open-bet limit, each bet a percent share of its kickoff day's cap (25% max,
+  the full slate 3%, the day scaled by the confidence cap knob; never dollars). Rows go to `slate_alloc` (created on demand, upserts,
+  frozen once the game kicks off, `bought` only 0 to 1, `won` copied once) so both processes can write. Switch `slate_alloc` (default
+  on, needs `slate_plan`), listed in `FAL_NOT_WIRED`; every error is swallowed. It never places, sizes, ranks or filters a real bet:
+  `choose_panel` and `FaShareGuard` are byte-identical with it on, off or broken. `tools/slate_shadow_report.py` (read-only) prints RESULT
+  lines comparing the shadow slate with what was actually bought. Tests: `tests/suite/t_slate_alloc.py`. Details: `docs/changes/215-slate-shadow-allocation.md`.
+
 - **Per-combo action chooser, record only (issue #172, PR A).**
 
 
@@ -3168,6 +3178,32 @@ the whole `MINE` state).
 Tests: `t_chooser_shadow.py` (decisions per scenario, ties to HOLD, fail-closed inputs, no dollars, byte-identical live behaviour, failures
 swallowed, flush/prune/caps, settlement scoring, gate, and mutants: margin removed, None as 0, spread check dropped, tie to action, kill switch
 ignored, gate dedupe removed), `t_chooser_report.py`.
+
+- **Per-combo action chooser, SELL goes live (issue #172, PR B; docs/changes/213).** In Full auto only, an ordinary held combo (never a
+  `fs_frozen` / `fs_ice` ticket) is sold when `combo_decide` says SELL (beats HOLD by more than 5 cents per contract, ties hold) AND that
+  league's own `chooser_gate_rows` verdict is QUALIFIES (`chooser_live_refresh` fills `CH_LIVE` off the sell path from `chooser_tick` and
+  `shadow_flush`; `chooser_live_gate` reads memory only, fails closed on no read / a read older than `CHOOSER["live_ttl"]` / unknown league).
+  `chooser_live_pick` runs in the profit-rules loop of `auto_sell_now` (only when `take_profit_reason` gave nothing), adds the candidate
+  why = "chooser sell" with its gross line, and the existing candidate loop does the rest (Pause, cap, hands-off, sale bar, real-ask gate,
+  retries, Flexible price) after `chooser_recheck` (kill switch, Full auto, gate, whole position, real young offer, two-sided book and fresh
+  score on every open leg, SELL still winning on the real net bid, profit only). No hedge from this why. Kill switch `chooser_live` (default
+  on, registered like `fullslate`); `chooser_live_view` is the Settings line (counts only). Gate not passed = byte-identical to PR A. HOLD
+  never vetoes the rules' own smart sell (the evidence is SELL-vs-HOLD only). A chooser sale gets ONE try and no Flexible price
+  (`_CASH_CTX.one`; `fs` stays for the full slate's gross-line swap). Its `chooser_shadow` row says the rules HELD, `acted=1`, real net in
+  `rules_val_c`; `chooser_resolve` scores it against the held outcome and `chooser_gate_rows` lets it replace the bet's model row. The gate
+  reads in-play (`live=1`) SELL rows only. Test: `t_chooser_live.py`.
+
+- **Per-combo action chooser, CUT and HEDGE go live (issue #172, PR C; docs/changes/214).** Same shape as PR B, one evidence record PER ACTION:
+  `chooser_live_refresh` fills `CH_LIVE["by"]` (SELL) and `CH_LIVE["act"]` (CUT, HEDGE; in-play `live=1` rows of that action; HEDGE on the strict
+  bar, `KNOB_EVIDENCE_STRICT` t >= 3 and `HEDGE_MIN_N`); `chooser_live_gate(league, now, action)` fails closed on an unknown action or a read over 6
+  hours old. Kill switch `chooser_cuthedge` (default on, registered like `chooser_live`; needs `chooser_shadow` on too, `chooser_cuthedge_on`).
+  CUT: `chooser_cut_pick` in the profit-rules loop of `auto_sell_now`, only where no loss rule is ready or triggered
+  (`sl_ready`/`cut_ready`/`cut_trig`) and the combo has no hedge; why = "chooser cut"; `chooser_recheck(..., "CUT")` on the real offer; ONE try,
+  no cost floor, no Flexible price (`_CASH_CTX.one`); purpose "chooser cut" (never the learned loss cut). HEDGE: `chooser_hedge_pick` then
+  `chooser_hedge_act` places ONE `place_hedge` order after re-reading every guard (strict gate, hedge guards, fresh two-sided price, whole position,
+  never over the original stake or hedge cap, `fa_check` not braked with room, free money and a slot, daily cap, hands-off, Pause, fresh verdict).
+  Every live fill writes an `acted=1` row (rules HOLD, real value) through `chooser_did_note`; an unknown or count-less hedge logs "hedge check" (counts toward the cap via `sold_today`, no acted row). `place_hedge` exposes its own fill in `_HEDGE_FILLED`. A hedged combo is never sold, cut or hedged again by the chooser (`_chooser_hedged`). Full-slate and frozen tickets excluded. Test:
+  `t_chooser_cuthedge.py`.
 
 - **209: Spectacular pass (issue 172), display only.**
 - **Spectacular review fixes (display only).** The leg-progress strip now replaces the per-leg dots in the row title on 3+ leg combos (`.trow:has(>.spx-prog) .sweat` is hidden), so there is one picture of leg progress and one colour meaning; the leg-landed glow is a soft radial glow kept near the strip, the score pulse is a uniform small grow, a strip redrawn mid-animation resumes (negative delay from elapsed time), hover lift also shows on keyboard focus, the Sold/Bought check mark draws under reduced motion, `html.nomo` and `data-motion=off`, and the Autopilot practice label reads "Ranking practice run".
@@ -3247,6 +3283,226 @@ counts against the panel budget; the salebar can block a sale.
 **Tests.** `t_fullslate_buy.py` (leg cap, skips, one-sided books, Monday cross-week, kickoff refusal, identity before order, stake,
 caps, Pause, Pi, one per week, fail-closed, kill switch) and `t_fullslate_exit.py` (scenario tables, random-state invariants, mutants,
 the real `auto_sell_now` path, retries 0 and the grossed-up line, identity failures, no hedging, no dollars in any text).
+
+**Release 175: per-league live SELL, CUT and HEDGE decisions (chooser PR B and PR C), the shadow slate allocation, and two small fixes (#1022, #1024, #1025, #1026, #1027).** The new automatic money movement is the per-combo action chooser acting in Full auto, per league, only where that league's own settled record for that action has passed an evidence gate. Three actions, each with its own gate and its own record: SELL (`chooser_live`, default on; the ordinary gate), CUT, a sale under what was paid, and HEDGE (both behind `chooser_cuthedge`, default on; CUT on the ordinary gate and HEDGE on the strict gate, at least 30 settled comparisons and t >= 3, because a hedge adds exposure). Both switches also need the record-only rows switch `chooser_shadow` on, and the Mac only (never the backup copy). A league with too little evidence, a stale read (older than 6 hours) or a failed read does nothing, so most leagues do nothing at first; a league whose live results fall behind holding drops back to learning by itself. No double down (that is PR D, off by default, strict gate, Opus review). The slate allocator (`slate_alloc`, default on) is measure only: it records which bets it would buy for the week and moves nothing. The two smaller changes: release 174's review nits and a fix so a full-slate buy no longer briefly pauses automatic sales. Switches this release adds or turns on, default state: `chooser_live` ON (evidence-gated), `chooser_cuthedge` ON (evidence-gated), `slate_alloc` ON (record only), with `chooser_shadow` already ON from release 173.
+
+### Cleanup of small follow-ups (issue #173)
+
+**Section:** Behind the scenes (record-keeping, efficiency, safety). No change to what is bought or sold, and no new automatic money
+movement. No dollar amounts anywhere in this note.
+
+**Done**
+1. Hedge "seen" records are queued and written by the watcher's flush, not inline (`hedge_seen_note`, `hedge_seen_tag`, `hedge_flush`).
+2. The slate plan write moved off `odds.lock`: `slate_build` only fills the buffer; `_slate_flush` writes it from `shadow_flush` and `sale_outcomes`.
+3. `sale_outcomes` now runs after `knob_pass` in the watcher loop (reordered only; no time budget was added).
+4. `rs_own_refresh` reads only the last `RS["own_days"]` (120) days.
+5. The chooser reads the self-sell set once per cycle.
+6. A failed `ALTER` in the hedge table is retried every five minutes instead of being given up on.
+7. `slate_resolve` marks plan rows that never settled and are over `SLATE_PLAN["void_days"]` (7) days old as `won=-1`.
+8. `_slate_flush` is an upsert that keeps `won` and a `bought` flag of 1 (kickoff no longer wipes it).
+9. The rank-shadow "bought" match compares legs as a set and `bets(first_seen)` has an index.
+10. `tools/parity_report.py` caps the body size and the unzipped size of every answer (same cap as `cryptofair_report`).
+11. `tools/slate_report.py` opens the log with a read-only URI (paths with spaces, `#`, `?` work).
+12. The chooser byte-identical test now compares the globals as well and covers the fresh-offer and hedge paths.
+13. The tick-in animation plays for at most 6 combos a paint; the keyboard focus lift now works outside the hover media query.
+14. `t_fullslate_exit` has a control: the same roughly 8% ticket is sold when it is an ordinary combo with known identity.
+15. The `fs_quote_gate` docstring names `fs_edge_needed(n)`.
+16. A market-less buying/check claim stops freezing once its own week is over: this is release 174's `fs_claim_week_over` rule (no second timer added). While the week is live it still fails closed.
+17. `fs_identity` prints one line an hour (no amounts) when identity is unknown because the history file is missing or erroring.
+18. Standing-sell paths (`autosell_pass`, `retarget_one`, `place_take_profit`) skip a frozen full-slate ticket. They are dead today (`RESTING_SELLS_OK` is False), so nothing changes.
+
+**Skipped:** none.
+
+**Added after release 174 (display and text only):** the Settings line says "No full slate this week" only when the tries are used up or fewer than 6 games remain ahead (otherwise "not bought yet (reason)"); the Live card shows the full-slate policy reason once; the Settings skip reason for a failure before any order is a fixed plain sentence (the raw error goes to the log only); the `fs_claim_week_over` docstring says it ends Wednesday 00:00 Pacific; the Live screen keeps tracking the run-up high of a frozen ticket (`peak_note`). Item 16 now relies on release 174's `fs_claim_week_over` alone (the extra timer was dropped as redundant). The optional restart-mid-purchase change was not made.
+
+### Full-slate buy no longer pauses automatic sales for a moment
+
+**Section:** Behind the scenes (safety). No change to what is bought, and no new automatic money movement. No dollar amounts anywhere in
+this note.
+
+**What was wrong.** Each full-slate buy attempt first marks its claim as "buying", then saves the combo's Kalshi market, then sends the
+order. In the seconds between the first step and the second, the claim had no market, and `fs_identity` read that as "a held ticket's market
+is unknown". Automatic sales of long-shot and many-leg combos paused briefly on every attempt (every 30 minutes while the price was under
+the cut-off), and the log line told the person so.
+
+**Fix.** A market-less claim in state "buying" that is under 120 seconds old (`FS["buy_grace"]`) no longer counts as unknown. This is safe
+because the market is saved strictly before any order can be accepted (`fs_record_identity`; if it can't be saved nothing is bought), so a
+claim with no market cannot have an order yet. `_fullslate_pass` still turns a "buying" claim older than 300 seconds into "check" (fail
+closed, unchanged); between 120 and 300 seconds it counts as unknown. An age that is missing or in the future is also unknown.
+
+**Not changed.** "check" and "bought" claims, claims that have a market, and the no-history-file and database-error paths freeze exactly as
+before.
+
+**The line printed twice.** The once-an-hour throttle lived in `MINE`, which is per process, and the watcher and the browser-app process
+each have their own, so each printed once. The throttle (`_fs_told_hourly`) now takes a lock and also keeps a small stamp file next to the
+engine, so both processes share the hour. It covers both the "market is unknown" line and the "can't tell which held tickets" line.
+
+### Per-game sell decisions go live in Full auto (chooser PR B)
+
+**Section:** Selling (Full auto). This is a money-gate change: it can sell a held combo on its own. No dollar amounts anywhere in this note.
+
+**What it does.** In Full auto, for an ordinary held combo (not the full-slate ticket), the chooser's SELL verdict now sells, through the
+existing automatic cash-out path, but only when ALL of these hold:
+1. The Settings switch "Per-game sell decisions (Full auto)" is on (default on, meaning evidence-gated live) and this is not the backup Mac. Live selling also needs the record-only rows switch (`chooser_shadow`) on: with no evidence recording a sale could leave no row, so `chooser_live_on` fails closed and the Settings line says so.
+2. Full auto is on. Manual mode is unchanged and still uses the Let it ride slider.
+3. The combo's league has passed the evidence gate for the 'chooser_sell' action (see below), read from memory.
+4. A game is in play, a fresh score is read, and a real, fresh, whole-position cash-out offer is already known.
+5. Selling beats holding by more than the existing 5 cents per contract margin (a tie holds), on the net-of-fee bid and the learned slip.
+6. At the moment of the sale `chooser_recheck` re-reads everything on the REAL offer: switch, Full auto, the league gate, the whole position,
+   a young real offer, every open leg has a two-sided book, a fresh live score, SELL still wins by the margin, and the net is not under what
+   was paid (a profit only; never routed as a loss cut).
+
+Then the normal path takes over: hands-off, Pause, the daily cap, the sale bar, the real-ask gate and the account check. These sales get
+ONE try on the offer `chooser_recheck` just approved, and no Flexible price: the normal retries would re-read only Pause, automatic selling
+and the account, not the switch, Full auto, the gate, a fresh score or SELL-still-wins, so a backed-out first accept could otherwise sell on
+a fresh, worse offer. A new offer is a new decision on the next round. The single-try marker is its own flag (`_CASH_CTX.one`), set for
+the full slate and for "chooser sell"; the full slate's gross-line swap still keys on the full slate alone. Hedging is switched off for
+these sales. No double down, cut or hedge comes from this change.
+
+**The evidence gate.** `chooser_live_refresh` runs off the sell path (from `chooser_tick` and the watcher copy's `shadow_flush`, at most
+every 10 minutes). It reads the scored `chooser_shadow` rows where the chooser said SELL AND a game was in play (`live=1`: live selling only fires in play, so a
+pregame row is not evidence for it), and runs the shared `chooser_gate_rows` per league
+(one row per bet, oldest 70% train / newest 30% holdout, 20+ settled comparisons, both slices gaining, t >= 2, bootstrap low end > 0). The
+league must QUALIFY on its own record. A read older than `CHOOSER["live_ttl"]` (6 hours; a freshness rule, not a calendar limit), a
+database that cannot be read, an unknown league or any other verdict means NOT live. A league that later FAILS drops back to learning by
+itself.
+
+**What a live sale writes (evidence integrity).** `log_decision` calls `chooser_did_note` for every sale. For the chooser's own sale
+(why = "chooser sell") the row says the rules HELD (true by construction: the chooser only acts when `take_profit_reason` gave nothing) with
+the REAL net per contract, would_do SELL, and `acted=1` (a new column, added to older databases by an ALTER). `chooser_resolve` scores an
+acted row as the real net against the settled or late held value, and the "next rules action" lookup (which matches only SELL, CUT and
+HEDGE rows) no longer picks the chooser's own sale up. `chooser_gate_rows` counts the acted row as the bet's row (it replaces the earlier
+model-valued row of the same bet), so live losses reach the gate: a league whose live sales do worse than holding falls out of QUALIFIES.
+The HOLD value in every row is the model's, which uses `ride_lam` (the Let it ride setting); each row records `lam` so reports can separate
+them.
+
+**Known limit.** The gate is read again every 10 minutes on a growing record, and its holdout is the newest 30% of that record, so it is
+not a fixed, untouched holdout: repeated looks can pass a league by chance. The holdout minimum is unchanged (3) to keep PR A's recorded
+behaviour byte-identical; the live sales' own results now feed the same gate and pull a league back out if they do worse. A fixed holdout
+or a larger minimum is a candidate for a later PR.
+
+**Until the gate passes the run is exactly as before (PR A):** shadow rows only. The chooser's inputs are not even built unless the gate
+has passed, and nothing is written to the sell state unless a pick is made.
+
+**Settings.** One switch (`chooser_live`, default on) registered like the full-slate switch (`CFG`, `SHARED_KEYS`, `WATCHER_SYNCED`, the
+watcher `SYNCED` and `SET_KEYS`, the web Settings page and the older Settings page) and a read-only line, for example "Per-game sell
+decisions: learning (4 of the 20 settled comparisons needed in the furthest league; nothing is sold from it yet)" or "live in NBA". Counts
+only.
+
+**Deviations from the brief (for the reviewer).**
+- The chooser's HOLD verdict does not veto the rules' own smart sell. The evidence only covers SELL against HOLD, so the slider's influence
+  is replaced only by ADDING verdict-driven sales where the gate passed. The slider still shapes the risk scale inside the HOLD value.
+- The pick needs an already-fresh real offer in memory and does not itself ask Kalshi for one. The normal sell path may request an offer if
+  the cached one has aged out; `chooser_recheck` (including the backup-copy check) then judges that real offer before anything is sold.
+- The gate is per league, not global.
+
+Tests: `tests/suite/t_chooser_live.py` (gate and freshness, refresh from the database, the pick, the recheck, the live path with every
+trading call faked: one sale through accept, gate not passed, kill switch off, manual mode, ties, one-sided and stale books, a price under
+what was paid, a frozen full-slate ticket, Pause, the daily cap; the view; mutants; and the review fixes: a cancelled first accept is not
+retried, no Flexible price, a hold value that rose before the sale, no hedge with auto-hedge on, Full auto and the backup copy re-read in
+the recheck, a live sale scored against holding, a league falling out of QUALIFIES on losing live sales, pregame and HOLD rows ignored). `t_chooser_shadow.py` still proves the PR A runs are
+byte-identical.
+
+### Per-game cut and hedge decisions go live in Full auto (chooser PR C)
+
+**Section:** Selling and hedging (Full auto). This is a money-gate change: it can sell a held combo below what was paid, and it can buy a
+hedge, on its own. No dollar amounts anywhere in this note.
+
+**What it does.** PR B let the chooser's SELL verdict act. PR C does the same for its CUT (a sale under what was paid) and HEDGE verdicts,
+each behind its own evidence record, so a league can be live for SELL and still learning for CUT or HEDGE. Settings switch "Per-game cut
+and hedge decisions (Full auto)" (`chooser_cuthedge`, default on, meaning evidence-gated live; registered everywhere `chooser_live` is: the
+shared keys, the watcher's synced and settable keys, the settings payload, both Settings pages). It also needs the record-only rows switch
+(`chooser_shadow`): every live action must leave an evidence row, so with no recording nothing acts (fails closed, and the Settings line
+says why).
+
+**The evidence gate, per action.** `chooser_live_refresh` now reads each action's own scored in-play rows (`live=1`, the chooser said that
+action) and runs the shared `chooser_gate_rows` per league: SELL as in PR B; CUT on the same bar; HEDGE on the strict bar (at least 30
+settled comparisons and t >= 3, `KNOB_EVIDENCE_STRICT`), because a hedge adds exposure. Results sit in `CH_LIVE["by"]` (SELL) and
+`CH_LIVE["act"]` (CUT, HEDGE). `chooser_live_gate(league, now, action)` reads memory only and fails closed on no read, a read older than 6
+hours, an unknown league or action, or any verdict but QUALIFIES. The default arguments of the gate function are byte-identical to PR B.
+
+**CUT.** `chooser_cut_pick` (memory only) wants: the switch, Full auto, not the backup copy, the league's CUT gate, a game in play, no hedge
+on the combo, `combo_decide` saying CUT (the bid is under what was paid and cutting beats holding by more than 5 cents per contract, a
+tie holds) and a gross line. It is asked only in the profit-rules loop of `auto_sell_now` and only where NO existing loss rule is
+involved: a stop-loss or learned loss cut that is ready or has triggered (`sl_ready`, `cut_ready`, `cut_trig`; a loss rule that is only configured but not triggered does not block it) keeps the combo, so there
+is never a double act. The 90-second ask throttle and the selling mark apply as for any sale. The candidate (why = "chooser cut") then goes
+through the normal path after `chooser_recheck(..., "CUT")` re-reads everything on the real offer: switch, Full auto, the CUT gate, no
+hedge, the whole position, a young real offer, a fresh score and a two-sided book on every open leg, CUT still beating HOLD by the margin on
+the real net bid, and the net really under what was paid. Like PR B it gets ONE try and no Flexible price (`_CASH_CTX.one`), and it is not
+turned into a guarded stop-loss tag. Its purpose is "chooser cut", so it never counts as the learned loss cut, and it is listed as a
+protective exit for the sale bar.
+
+**HEDGE.** `chooser_hedge_pick` is the same shape on the HEDGE gate. `chooser_hedge_act` then places ONE immediate-or-cancel order
+through `place_hedge` (never retried, a partial fill is not topped up, an unknown result is marked for a look) only after re-reading every
+guard: the switch, Full auto, the strict HEDGE gate, hands-off, Pause, the daily cap, no cash-out or hedge already running, Kalshi
+accepting orders, buying not restricted, the auto-hedge setting, no hedge yet, the existing hedge guards (fresh score, 3 or more
+confirmations), a fresh two-sided price on the hedge side, the hedge covering the whole position, never costing more than the original
+bet nor the hedge cap, a game in play with a two-sided book, Full auto's own limits (not braked, money room today, free money, an open
+slot), the whole position confirmed on the account, and HEDGE still beating HOLD by the margin on the fresh price. The daily cap counts a
+hedge (`sold_today` already counted "hedged" results). A combo with any hedge on record (or an unknown hedge) is left to the rules: no second chooser hedge, no chooser cut and no chooser sale on top of a hedge (`_chooser_hedged`, in the picks and in `chooser_recheck`).
+
+**What a live action writes (evidence integrity).** `chooser_did_note` writes, for each of "chooser sell", "chooser cut" and "chooser
+hedge", a row saying the rules HELD, with the chooser's own action as would_do, `acted=1` and the real value per contract (the real net
+for a sale, what the hedge locks in for a hedge). It replaces the bet's earlier model row in the gate, so real losses reach the gate of
+THAT action: a league whose live cuts or hedges do worse than holding falls out of QUALIFIES for it alone. The next-rules-action lookups
+and the sale bar's evidence queries leave chooser cuts out.
+
+**Hedge outcomes.** `place_hedge` now exposes the count Kalshi says filled (`_HEDGE_FILLED`, set before the save, so a failed save still shows it). The chooser logs result "hedged" (with the acted row, valued on the filled share) only for a check-mark with a fill count. A check-mark with no count, or an unknown outcome (the order may or may not have filled), logs "hedge check": it counts toward the daily cap (`sold_today` now counts "hedge check") and hands the combo off, but writes NO acted row, because the fill is not known. A refusal or no fill is "hedge failed". The existing guarded auto-hedge already logged "hedge check"; it now also counts toward the cap, a small tightening (an unsure automatic hedge uses up one of the day's slots, as an unsure sale already did).
+
+**Settings switch note.** An unreadable settings file falls back to the saved default (on); the evidence gate and `chooser_on` are what fail closed.
+
+**Not done here.** Full-slate and frozen tickets are excluded as in PR B. No double down. The chooser's HOLD verdict still never vetoes a
+rule. A hedge whose fill is unknown leaves no acted row (see Hedge outcomes); the combo is still handed off.
+
+Tests: `tests/suite/t_chooser_cuthedge.py` (per-action gates, the strict HEDGE bar, the refresh, the picks, the CUT recheck, the live CUT
+path with every trading call faked, the HEDGE order with each guard checked on its own, a cancelled first accept not retried, record-only
+rows off, a gate not passed, a gate older than 6 hours, a frozen ticket, an armed loss rule, a league live for SELL only, acted rows, the
+Settings line, the switch registered everywhere). Mutation script run: every mutant caught.
+
+### Shadow weekly slate allocation (slate PR 2, measure only)
+
+**Section:** Behind the scenes (measurement). Nothing is bought, sized, ranked or filtered from it, and no automatic money movement
+changes. No dollar amounts anywhere in this note, the table or the report.
+
+**What it does.** Each time the plan flush runs (`_slate_flush`, the follow-up pass, never under `odds.lock`, no network, no database
+read on the buy path), `salloc_flush` takes the weekly slate plan rows that `slate_build` already holds in memory and works out which of
+them it WOULD buy for the week, per league and week (`salloc_pick`, pure, never changes its input):
+
+- Price every row on our own settled results (`own_hit_rate` and `rs_bucket`, the rank shadow's cache): EV in cents per contract after
+  fees = (own hit rate - cost) x 100, where cost already has the fee in. Only bets with EV above zero can be picked. Nothing is padded:
+  a game with no positive bet stays a stated skip (the week summary says "covered 5 of 6").
+- Coverage first: games in kickoff order, each gets its best positive bet. Then the remaining open-bet slots are filled best EV first.
+  The full-slate combo goes last, only into a spare slot.
+- Diversification: no bet type past half the slots (never fewer than 2), no game in more than 2 picked bets.
+- Limits: the number of picks is at most Pete's open-bet limit (`fa_state` max_open); each bet's size is a plain share (percent) of its
+  kickoff day's spend cap, a Kelly-style weight inside the day, at most 25% for one bet (3% for the full slate), the day's total at most
+  the confidence level's cap factor (`_fa_knob`). Shares are percents only, never dollars. The learned FaShareGuard shares are not
+  applied (the real guard still decides real buys).
+
+**What it records.** A new table `slate_alloc` (one row per week, league and plan key; picked or not with the reason, rank, games
+covered, EV, own settled count, share, plus a `sum:<week>` summary row with games / covered / picks / types). It is created on demand
+(`create table if not exists`), rows are upserts, and a row whose game has kicked off is frozen in memory and in the database
+(`where kick > now`). `bought` goes 0 to 1 only (from the same held-ticket sets the plan flush uses) and `won` is copied once from the
+plan, so the browser-app process and the watcher can both write without duplicates or overwrites. The summary row's kick is the first
+kickoff of the week, so its coverage counts are as of the first game.
+
+**Fail closed.** Switch `slate_alloc` (default on; registered in CFG / DEFAULTS, `SHARED_KEYS`, `WATCHER_SYNCED`, both watcher synced
+lists and `FAL_NOT_WIRED` as "paper only, no pass mark yet"); it also needs `slate_plan` on. Off writes nothing and creates no table.
+Every error is swallowed with a console note; a broken allocator never stops the plan flush's own rows. Row and age caps (8000 rows,
+45 days) keep the table small; memory is capped too.
+
+**The report.** `tools/slate_shadow_report.py` is read-only (sqlite `mode=ro`, no network). It compares the shadow slate with what was
+actually bought, per league and clustered by game, in cents per contract after fees, with coverage and picks per bet type, and uses
+`slate_report.py`'s gate (at least 40 clusters, oldest 70% above zero, newest 30% agree, bootstrap low end above zero; fewer is
+COLLECTING). Output is RESULT lines (`RESULT slate_alloc league=... covered=A/B shadow_c=... actual_c=... diff_c=... verdict=...`).
+
+**Proof it cannot move a real bet.** `choose_panel` and `FaShareGuard` outputs are byte-identical with the shadow on, off and broken, and
+the candidates are untouched (`t_slate_alloc.py` D). Source scans show nothing outside the block, except the one call in the plan flush
+and the settings lists, mentions the allocator, and the block has no network, sleep, order or sizing call (E). Mutants (no EV filter, no
+type cap, no slot limit, no freeze, no share cap, no coverage pass, mutated input, switch ignored, own results ignored, bought flips
+back, result overwritten) are caught (G).
+
+**Tests.** `tests/suite/t_slate_alloc.py`, plus the existing `t_slate_plan.py` and `t_slate_report.py` still pass unchanged.
 
 ### Selling: smart sell everywhere
 - Smart sell runs on **every bet**: combos, singles, spreads, totals — the app's and ones Pete places on Kalshi

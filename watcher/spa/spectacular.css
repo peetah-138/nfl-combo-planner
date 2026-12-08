@@ -7,9 +7,11 @@
 .card,.gt,.ccard{box-shadow:var(--elev-1),inset 0 1px 0 var(--spx-edge)}
 @media (hover:hover) and (pointer:fine){
  .gt,.card[onclick],.ccard,.dcard{transition:translate var(--dur-2) var(--spring),box-shadow var(--dur-2) var(--ease)}
- .gt:hover,.card[onclick]:hover,.ccard:hover,.dcard:hover,.gt:focus-visible,.card[onclick]:focus-visible,.ccard:focus-visible,.dcard:focus-visible{translate:0 -2px;box-shadow:var(--spx-lift),inset 0 1px 0 var(--spx-edge)}
+ .gt:hover,.card[onclick]:hover,.ccard:hover,.dcard:hover{translate:0 -2px;box-shadow:var(--spx-lift),inset 0 1px 0 var(--spx-edge)}
  .gt:active,.card[onclick]:active,.ccard:active,.dcard:active{translate:0 0;box-shadow:var(--elev-1),inset 0 1px 0 var(--spx-edge);transition-duration:60ms}
 }
+/* (#173) the keyboard focus lift is outside the hover query: a keyboard user on a touch-first or hybrid device gets it too */
+.gt:focus-visible,.card[onclick]:focus-visible,.ccard:focus-visible,.dcard:focus-visible{translate:0 -2px;box-shadow:var(--spx-lift),inset 0 1px 0 var(--spx-edge)}
 
 /* ---- 2. leg-progress strip: bottom edge of a waiting combo, one segment per leg; moves nothing (absolute) ---- */
 .trow[data-key^="c:"]{position:relative}
@@ -49,12 +51,12 @@ body::after{background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2
  .spx-prog.rev .s,.spx-prog .s.hit,.spx-prog .s.hit::after,.leg.spxp::after,.okcard::before,.okcard::after{animation:none!important}
  .spx-prog .s.hit::after,.leg.spxp::after,.okcard:not(.bad)::after,.okcard.sold::before{opacity:0!important;display:none}
  .gt,.card[onclick],.ccard,.dcard{transition:none!important}
- .gt:hover,.card[onclick]:hover,.ccard:hover,.dcard:hover{translate:none}
+ .gt:hover,.card[onclick]:hover,.ccard:hover,.dcard:hover,.gt:focus-visible,.card[onclick]:focus-visible,.ccard:focus-visible,.dcard:focus-visible{translate:none}
 }
 :root[data-motion=off] .spx-prog.rev .s,:root[data-motion=off] .spx-prog .s.hit,:root[data-motion=off] .spx-prog .s.hit::after,:root[data-motion=off] .leg.spxp::after,:root[data-motion=off] .okcard::before,:root[data-motion=off] .okcard::after{animation:none!important;opacity:0}
 :root[data-motion=off] .spx-prog .s,:root[data-motion=off] .spx-prog .s.won,:root[data-motion=off] .spx-prog .s.lost{opacity:1}
 :root[data-motion=off] .gt,:root[data-motion=off] .card[onclick],:root[data-motion=off] .ccard,:root[data-motion=off] .dcard{transition:none!important}
-:root[data-motion=off] .gt:hover,:root[data-motion=off] .card[onclick]:hover,:root[data-motion=off] .ccard:hover,:root[data-motion=off] .dcard:hover{translate:none}
+:root[data-motion=off] .gt:hover,:root[data-motion=off] .card[onclick]:hover,:root[data-motion=off] .ccard:hover,:root[data-motion=off] .dcard:hover,:root[data-motion=off] .gt:focus-visible,:root[data-motion=off] .card[onclick]:focus-visible,:root[data-motion=off] .ccard:focus-visible,:root[data-motion=off] .dcard:focus-visible{translate:none}
 html.mhide .spx-prog.rev .s,html.mhide .spx-prog .s.hit,html.mhide .leg.spxp::after,html.mhide .okcard::after{animation-play-state:paused}
 /* reduced motion and the no-motion modes: the Sold/Bought sheet's check mark must still be drawn (its draw-in animation is off) */
 @media (prefers-reduced-motion:reduce){.okcard circle,.okcard path{stroke-dashoffset:0}}
