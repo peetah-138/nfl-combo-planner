@@ -22,7 +22,9 @@ CLOSED = {
          "picks": [{"name": "Lakers", "res": "yes", "t": "a"}, {"name": "not Celtics", "res": None, "t": "b"}],
          "attempts": [{"when": "2026-11-22 15:11", "result": "held", "why": "smart", "note": "Buyer backed out", "offer": 3.5,
                        "tries": [{"offer": 3.5, "quote": "cancelled", "error": "buyer backed out"}]},
-                      {"when": "2026-11-22 15:12", "result": "sold", "why": "smart", "note": "✅ Combo 5 cashed out for about $3.61: +$1.42 profit (paid $2.19).", "offer": 3.61, "tries": []}],
+                      {"when": "2026-11-22 15:12", "result": "sold", "why": "smart", "note": "✅ Combo 5 cashed out for about $3.61: +$1.42 profit (paid $2.19).", "offer": 3.61, "tries": []},
+                      {"when": "2026-11-22 15:13", "result": "double failed", "why": "chooser double down", "note": "refused", "tries": []},
+                      {"when": "2026-11-22 15:14", "result": "skipped", "why": "chooser cut", "note": "no offer", "tries": []}],
          "chart": {"offers": [{"ts": 1 + i * 600, "p": .3, "hold": 2.0 + i * .1, "offer": 2.0 + i * .12, "real_offer": None, "verdict": "hold"} for i in range(8)], "ticks": {}}},
     TS: {"found": True, "t": TS, "kind": "single", "label": "Over 157.5 points", "game": "Duke at North Carolina: Total Points", "status": "lost",
          "cost": 9.6, "back": 0.0, "pl": -9.6, "pl_pct": -100.0, "stamp": "LOST", "sports": ["ncaamb"], "pays": 16, "closed": "", "why": "Settled: a pick lost", "picks": [{"name": "Over 157.5 points", "res": "no", "t": TS}],
@@ -86,6 +88,9 @@ with sync_playwright() as pw:
         check(f"{scheme}: shows paid, sold-for, why and when", all(x in txt for x in ("$2.19", "$3.61", "took the profit", "Sun Nov 22", "+64.84%", "SOLD EARLY", "72% chance", "COST", "PROFIT")))
         check(f"{scheme}: lists the picks", "Lakers" in txt and "not Celtics" in txt)
         check(f"{scheme}: lists the auto-sell attempts incl. the back-out", "buyer backed out" in txt and "cashed out for about $3.61" in txt)
+        lt = txt.lower()
+        check(f"{scheme}: a failed or skipped per-game try uses plain neutral words", "not bought" in lt and "buy more (per game)" in lt and "not done" in lt and "loss cut (per game)" in lt
+              and "double failed" not in lt and "bought more" not in lt and "auto-sold early" not in lt)
         check(f"{scheme}: no sideways scroll", not p.evaluate("document.documentElement.scrollWidth>innerWidth+1"))
         if SHOTS:
             p.wait_for_timeout(700); p.screenshot(path=os.path.join(SHOTS, f"closed_combo_{scheme}.png"))

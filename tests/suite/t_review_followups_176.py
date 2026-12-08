@@ -138,8 +138,19 @@ ok("UX the Live card data carries ch_sell and the page words it", '"ch_sell"' in
 js_s = open(os.path.join(ROOT, "watcher/spa/scoreboard.js"), encoding="utf-8").read()
 js_c = open(os.path.join(ROOT, "watcher/spa/combo.js"), encoding="utf-8").read()
 ok("UX scoreboard and combo detail use plain words for the chooser labels",
-   all(w in js_s for w in ("'chooser sell':'Auto-sold early'", "'chooser cut':'Cut a loss'", "'chooser hedge':'Hedged'"))
-   and all(w in js_c for w in ("'chooser sell':'Auto-sold early'", "'chooser hedge':'Hedged'", "ATT_WHY[a.why]")))
+   all(w in js_s for w in ("'chooser sell':'Auto-sold early'", "'chooser cut':'Cut a loss (per game)'", "'chooser hedge':'Hedged'"))
+   and all(w in js_c for w in ("'chooser sell':'Early sale (per game)'", "'chooser hedge':'Hedge (per game)'", "'chooser double down':'Buy more (per game)'", "ATT_WHY[a.why]", "ATT_RES[a.result]"))
+   and "'double failed':'Not bought'" in js_c and "'skipped':'Not done'" in js_c)
+
+# 9b. a trim keeps the double-down results so dd_today cannot under-count
+import json as _json
+_lines = [_json.dumps({"result": "doubled", "when": "2026-01-01 10:00", "ticker": "X"}), _json.dumps({"result": "double check", "when": "2026-01-01 10:01", "ticker": "Y"}),
+          _json.dumps({"result": "double failed", "when": "2026-01-01 10:02", "ticker": "Z"})] + [_json.dumps({"result": "skipped", "when": "2026-01-01", "ticker": "S%d" % i}) for i in range(E.SELL_KEEP + 50)]
+open(E.SELL_LOG, "w", encoding="utf-8").write("\n".join(_lines) + "\n")
+E._trim_sell_log()
+_kept = open(E.SELL_LOG, encoding="utf-8").read()
+ok("#1031 a trim keeps doubled, double check and double failed lines", all('"result": "%s"' % r in _kept for r in ("doubled", "double check", "double failed")) and _kept.count('"skipped"') == E.SELL_KEEP)
+os.remove(E.SELL_LOG)
 
 # 10. the gate's skip set takes acted rows too
 rows = [{"ticker": "SKIP-1", "ts": NOW - 100 * i, "gain_c": 5.0, "league": "nba", "rules_did": "HOLD", "would_do": "SELL", "acted": 1} for i in range(1, 4)]

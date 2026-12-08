@@ -13,7 +13,7 @@ from urllib.parse import quote, unquote
 import requests
 
 SEED = None  # leave as is
-VERSION = "2026.12.08.175"
+VERSION = "2026.12.08.176"
 UPDATE_URL = "https://raw.githubusercontent.com/peetah-138/nfl-combo-planner/main"   # new versions (your GitHub repo)
 
 # Starting values. The settings screen changes these for you and remembers them.
@@ -5833,6 +5833,7 @@ SELL_LOG = os.path.join(HERE, "combo_autosell_log.jsonl")   # every automatic ca
 
 
 SELL_TOLD = {}             # ticker -> (result, why, offer band) of the last skip logged (no 12-second repeats, #115)
+TRIM_ALSO_KEEP = ("doubled", "double check", "double failed")   # double-down results: kept through a trim so dd_today cannot under-count (not sales)
 SELL_KEEP = 3000          # other decision lines kept in the file; sales, hedges and "check"s are never trimmed
 SALE_RESULTS = ("sold", "hedged", "check", "failed", "hedge check", "hedge failed")
 
@@ -5883,7 +5884,7 @@ def _trim_sell_log():
         lines = f.readlines()
     keep, other = [], 0
     for line in reversed(lines):
-        sale = any(f'"result": "{r}"' in line for r in SALE_RESULTS)
+        sale = any(f'"result": "{r}"' in line for r in SALE_RESULTS + TRIM_ALSO_KEEP)
         if sale or other < SELL_KEEP:
             keep.append(line)
             other += not sale
@@ -9570,7 +9571,7 @@ def live_view(mine, views, plan, chance_one, balance):
             v["threshold"], v["thr_over"] = None, False
         try:                                       # (review follow-up) the per-game sale is live for this combo's league: the card must not say nothing will sell below the rules' line
             tks = [tk for (_, tk), _ in h.get("need") or []]
-            v["ch_sell"] = bool(tks and chooser_live_on() and not ROLE_BACKUP and _chooser_full_auto() and chooser_live_gate(bet_key(tks), None)[0])
+            v["ch_sell"] = bool(tks and CFG.get("auto_sell") and not hands_off(t) and not trading_paused() and chooser_live_on() and not ROLE_BACKUP and _chooser_full_auto() and chooser_live_gate(bet_key(tks), None)[0])
         except Exception:
             v["ch_sell"] = False
         try:                                       # the REAL smart-sell line and why it isn't selling (display only)
@@ -39840,7 +39841,7 @@ def chooser_hedge_act(t, h, pick, out):
             out.append("🤖 Auto-hedge (decided per game): not sure the hedge on %s went through. Nothing more will be done on this bet until it's checked; please look in Kalshi." % lab)
         return True
     except Exception as err:
-        console_note(f"chooser hedge: {type(err).__name__}: {err}")
+        console_note(f"chooser hedge: {_short_err(err)}")
         if sent:
             _chooser_hedge_unknown(t, lab, out)   # (review follow-up) an error after the order may have gone out is never swallowed
             return True
@@ -39854,13 +39855,13 @@ def _chooser_hedge_unknown(t, lab, out):
     try:
         hedges_update(t, check=True, note="per-game hedge: an error after the order was sent")
     except Exception as err:
-        console_note(f"chooser hedge: could not mark {t} for a look: {type(err).__name__}: {err}")
+        console_note(f"chooser hedge: could not mark {t} for a look: {_short_err(err)}")
         _HEDGE_UNSURE_MEM[t] = {"check": True}
     try:
         log_decision({"combo": lab, "ticker": t, "kind": "combo", "side": "yes", "why": "chooser hedge", "result": "hedge check",
                       "note": "per-game hedge, one order, outcome unknown after an error, marked for a look"})
     except Exception as err:
-        console_note(f"chooser hedge: could not log the unknown outcome: {type(err).__name__}: {err}")
+        console_note(f"chooser hedge: could not log the unknown outcome: {_short_err(err)}")
     msg = "🤖 Auto-hedge (decided per game): not sure the hedge on %s went through. Nothing more will be done on this bet until it's checked; please look in Kalshi." % lab
     out.append(msg)                                   # `out` is what auto_sell_now returns: the phone messages, sent once by the caller
 
@@ -40246,7 +40247,7 @@ def chooser_dd_act(t, h, pick, out):
 
         def skip(why, quiet=False):
             if not quiet:
-                log_decision({"combo": lab, "ticker": t, "kind": "combo", "why": "chooser double down", "result": "skipped", "note": "per-game double down: " + why})
+                log_decision({"combo": lab, "ticker": t, "kind": "combo", "why": "chooser double down", "result": "skipped", "note": "per-game double down: " + fs_why_plain(why)})
             return False
         now = time.time()
         if not chooser_dd_on() or ROLE_BACKUP or not _chooser_full_auto() or not CFG.get("auto_sell"):
@@ -40342,7 +40343,7 @@ def chooser_dd_act(t, h, pick, out):
         try:
             ok, note, d = _buy_panel_bet(dict(item, state="buying"))
         except Exception as err:
-            ok, note, d = None, f"{type(err).__name__}: {err}", {}
+            ok, note, d = None, _short_err(err), {}
         refusal_take()
         unread_take()
         d = d or {}
@@ -40369,7 +40370,7 @@ def chooser_dd_act(t, h, pick, out):
             out.append("🤖 Double down (decided per game): not sure the extra buy on %s went through. It won't be tried again; please look in Kalshi." % lab)
         return True
     except Exception as err:
-        console_note(f"chooser double down: {type(err).__name__}: {err}")
+        console_note(f"chooser double down: {_short_err(err)}")
         return False
 
 
