@@ -77,10 +77,10 @@ ok("gate: a verdict that failed is not live", E.chooser_live_gate("nba")[0] is F
 # the refresh reads scored rows from the database and uses the shared gate
 E.store_x("delete from chooser_shadow") if E._chooser_table() else None
 for i in range(30):
-    E.store_x("insert into chooser_shadow (ts, ticker, kind, side, league, would_do, rules_did, gain_c, scored) values (?,?,?,?,?,?,?,?,1)",
+    E.store_x("insert into chooser_shadow (ts, ticker, kind, side, league, would_do, rules_did, gain_c, live, scored) values (?,?,?,?,?,?,?,?,1,1)",
               (1000.0 + i, "T%d" % i, "combo", "yes", "nba", "SELL", "HOLD", 10.0 + (1.0 if i % 2 else -1.0)))
 for i in range(30):
-    E.store_x("insert into chooser_shadow (ts, ticker, kind, side, league, would_do, rules_did, gain_c, scored) values (?,?,?,?,?,?,?,?,1)",
+    E.store_x("insert into chooser_shadow (ts, ticker, kind, side, league, would_do, rules_did, gain_c, live, scored) values (?,?,?,?,?,?,?,?,1,1)",
               (1000.0 + i, "N%d" % i, "combo", "yes", "nfl", "SELL", "HOLD", -3.0))
 E.CH_LIVE.update(at=0.0, by={}, ran=0.0)
 n_live = E.chooser_live_refresh(NOW, force=True)
@@ -164,9 +164,11 @@ ok("recheck: a broken input never raises", E.chooser_recheck("C1", None, None)[0
 E.time.time = time.time
 
 # ---- the live path: auto_sell_now with every trading call faked
+REAL_ACCEPT = E.accept_cash
 calls = []
 E.can_trade = lambda: True
-E.fetch_account = lambda **k: ([{"ticker": "C1", "status": "pending", "pays": 20}], None)
+ON_OFFER = {"fn": None}
+E.fetch_account = lambda **k: ((ON_OFFER["fn"] or (lambda: None))(), ([{"ticker": "C1", "status": "pending", "pays": 20}], None))[1]   # the account read just before the recheck: where "something moves" is simulated
 E.sold_today = lambda: 0
 E.smart_sell_singles = lambda: []
 E.accept_cash = lambda t, floor=None: (calls.append(("accept", t, floor)), "✅ sold")[1]
@@ -181,7 +183,7 @@ plan = {"acts": {}}
 real_time_time = time.time
 
 
-def scenario(tag, hold=None, price=14.0, passes=1, step=100):
+def scenario(tag, hold=None, price=14.0, passes=1, step=100, on_offer=None):
     """Several passes over one combo; returns (accepts, everything the live side did as text)."""
     calls.clear(); E.COMBO_WAIT.clear()
     RUN["n"] += 1
@@ -198,6 +200,7 @@ def scenario(tag, hold=None, price=14.0, passes=1, step=100):
             E.SCORES_BY["nba"]["at"] = t0 + k * step
             E.CH_LIVE["at"] = t0 + k * step
             OFF["o"] = offer_for(price, t0 + k * step)
+            ON_OFFER["fn"] = on_offer
             E.MINE["cash"] = {"C1": dict(OFF["o"])}
             E.MINE["hold"] = {"C1": dict(hold or h)}
             with contextlib.redirect_stdout(io.StringIO()):
@@ -308,3 +311,119 @@ ok("mutant: a refresh that skips the gate is caught", E.chooser_live_gate("nfl",
 E.CH_LIVE.update(at=0.0, by={}, ran=0.0)
 E.chooser_live_refresh(NOW, force=True)
 ok("real refresh keeps the losing league off", E.chooser_live_gate("nfl", NOW)[0] is False)
+
+# ---- review fixes (PR #1025): ONE try and no Flexible price; a changed hold value; no hedge; Full auto and profit re-read in the recheck
+E.CFG["chooser_live"] = True; FA["on"] = True; gate(GATE_OK)
+# M7: the real offer is re-judged against HOLD. Between the pick and the sale the hold value rises (the score swings), so the line
+# the pick used is stale; only SELL-still-wins on the real offer stops the sale.
+def swing():
+    E.MINE["hold"]["C1"]["p"] = 0.95
+accM7, txtM7, logM7 = scenario("hold value rose", on_offer=swing)
+ok("review: the hold value rose between the pick and the sale: no sale (SELL must still win on the real offer)", accM7 == [] and "per-game sell decision" in logM7)
+# M11: no hedge on a chooser sale, even with auto-hedge on and a hedge that looks better
+HEDGE_CALLS = []
+real_hf, real_hb, real_hs = E.hedge_for, E.hedge_beats, E.hedge_seen_note
+E.hedge_for = lambda t, price=None: {"n": 20, "locked": 10.5, "cost": 2.0}
+E.hedge_beats = lambda *a, **k: True
+E.hedge_seen_note = lambda t, h_, hg, whole: (HEDGE_CALLS.append(t), None)[1]      # only the sell path's own hedge look reaches this
+E.CFG["auto_hedge"] = True
+accM11, _, _ = scenario("hedge on")
+E.CFG["auto_hedge"] = False; E.hedge_for, E.hedge_beats, E.hedge_seen_note = real_hf, real_hb, real_hs
+ok("review: auto-hedge on: a chooser sale never looks for or places a hedge", len(accM11) == 1 and HEDGE_CALLS == []
+   and not [c for c in calls if c[0] in ("hedge", "send")])
+# M10: Full auto re-read in the recheck itself
+FA["on"] = False
+ok("review: recheck alone: Full auto switched off meanwhile: no", E.chooser_recheck("C1", h, offer_for(14.0, NOW))[0] is False)
+FA["on"] = True
+# the backup copy never sells
+E.ROLE_BACKUP = True
+ok("review: recheck on the backup copy: no", E.chooser_recheck("C1", h, offer_for(14.0, NOW))[0] is False)
+E.ROLE_BACKUP = False
+# M2: the recheck's profit check, with the stop-loss READY (so the normal below-cost skip would not stop it)
+E.CFG["stop_loss"] = True
+real_slc = E.stop_loss_check
+E.stop_loss_check = lambda *a, **k: (True, "")
+accM2, _, _ = scenario("under cost, stop-loss ready", hold=dict(h, cost=15.0), price=14.0)
+ok("review: under what was paid with the stop-loss ready: a chooser sale still never happens", accM2 == [])
+E.stop_loss_check = real_slc; E.CFG["stop_loss"] = False
+dq = E.combo_decide
+E.combo_decide = lambda inp, *a, **k: dict(dq(inp, *a, **k), action="SELL", reason="forced")   # even a SELL verdict on a sub-cost net is refused
+ok("review: recheck refuses a sub-cost net even when the verdict says SELL", E.chooser_recheck("C1", dict(h, cost=15.0), offer_for(14.0, NOW))[0] is False)
+E.combo_decide = dq
+
+# item 1: ONE try, no Flexible price (the retries re-read neither the gate, Full auto, a fresh score nor SELL-still-wins)
+real_flex_on, real_flex_dec = E.flex_on, E.flex_decide
+FLEX = []
+E.flex_on = lambda: True
+E.flex_decide = lambda *a, **k: (FLEX.append(1), real_flex_dec(*a, **k))[1]
+ACC1 = []
+E.accept_cash = REAL_ACCEPT
+E.accept_once = lambda o, t=None: (ACC1.append(o["offer"]), "cancelled")[1]    # the buyer backs out every time
+E._cash_pause = lambda s: None
+E.fetch_account = lambda **k: ([{"ticker": "C1", "status": "pending", "pays": 20}], 300.0, None)
+OFFERS = [11.0, 10.2, 10.1]                                                      # worse and worse fresh offers, still over cost
+real_goff = E.get_cash_offer
+E.get_cash_offer = lambda t, f=1.0: (calls.append(("offer", t, f)),
+                                       dict(offer_for(OFFERS.pop(0) if OFFERS else 10.0, E.time.time()), at=E.time.time()))[1]
+accR, _, logR = scenario("cancelled")
+ok("one try: a cancelled first accept is not retried on a fresh worse offer", len(ACC1) <= 1 and '"result": "sold"' not in logR)
+ok("one try: no Flexible price on a chooser sale", FLEX == [])
+ok("one try: the single-try marker is cleared afterwards", E._CASH_CTX.one is False)
+m_awr = mutate("_accept_with_retries", 'one = auto and bool(getattr(_CASH_CTX, "one", False))', "one = False")
+ACC1.clear(); OFFERS[:] = [11.0, 10.2, 10.1]
+E._accept_with_retries = m_awr
+try:
+    scenario("cancelled mutant")
+finally:
+    E._accept_with_retries = mutate("_accept_with_retries", "if False:", "if False:") if False else E._accept_with_retries
+ok("one try: mutant that allows retries is caught", len(ACC1) > 1)
+E.flex_on, E.flex_decide, E.get_cash_offer = real_flex_on, real_flex_dec, real_goff
+E.accept_cash = lambda t, floor=None: (calls.append(("accept", t, floor)), "\u2705 sold")[1]
+
+# item 2: a live sale is recorded as "the rules HELD" with the REAL net, and scored against the held outcome
+E.CH_BUF["rows"].clear()
+E.MINE["hold"] = {"C1": dict(h)}
+SC["sc"] = live
+E.chooser_did_note({"result": "sold", "ticker": "C1", "why": "chooser sell", "offer": 14.0, "purpose": "take profit"})
+rw = E.CH_BUF["rows"][-1] if E.CH_BUF["rows"] else {}
+net_c = 100.0 * E.combo_sale_net_info({"offer": 14.0, "contracts": 20})[0] / 20
+ok("live row: the rules are recorded as HOLD, the chooser as SELL, tagged as a live sale", rw.get("rules_did") == "HOLD" and rw.get("would_do") == "SELL" and rw.get("acted") == 1)
+ok("live row: the value is the real net per contract", abs((rw.get("rules_val_c") or -999) - net_c) < 1e-6)
+E.CH_BUF["rows"].clear()
+E.chooser_did_note({"result": "sold", "ticker": "C1", "why": "loss cut", "offer": 14.0, "purpose": "cut a loss"})
+ok("an ordinary sale is still recorded as before (rules acted, not tagged live)", E.CH_BUF["rows"][-1]["rules_did"] == "CUT" and not E.CH_BUF["rows"][-1].get("acted"))
+E.store_x("delete from chooser_shadow"); E.CH_BUF["rows"].clear()
+rwA = dict(rw, ticker="LV1", ts=NOW - 3 * 86400); rwB = dict(rw, ticker="LV2", ts=NOW - 3 * 86400)
+for r_ in (rwA, rwB):
+    r_["id"] = None
+    cols_ = E._CH_COLS["chooser_shadow"]
+    E.store_x("insert into chooser_shadow(%s) values(%s)" % (",".join(cols_), ",".join("?" * len(cols_))), tuple(r_.get(c) for c in cols_))
+E.CH_BUF["ddl"] = None
+E._market_results = lambda tks, failed=None: {"LV1": "no", "LV2": "yes"}
+with contextlib.redirect_stdout(io.StringIO()):
+    E.chooser_resolve(NOW)
+rr = {r["ticker"]: r for r in E.store_rows("select * from chooser_shadow")}
+ok("resolved live sale, the pick then LOST: gain = real net minus the held outcome (0)", abs(rr["LV1"]["gain_c"] - net_c) < 1e-6 and rr["LV1"]["held_c"] == 0.0)
+ok("resolved live sale, the pick then WON: a negative gain = real net minus holding to the end", rr["LV2"]["gain_c"] < 0 and abs(rr["LV2"]["gain_c"] - (net_c - 100.0 * (1 - E.single_fee(1.0, 20) * 0))) < 5.0)
+ok("a live sale is never scored against an earlier row's 'next rules action'", rr["LV1"]["rules_c"] == rr["LV1"]["held_c"])
+# a league whose live sales do worse than holding falls out of QUALIFIES
+def mk(i, acted, g, tk=None):
+    return {"ts": 1000.0 + i, "ticker": tk or "G%d" % i, "league": "nba", "would_do": "SELL", "rules_did": "HOLD", "gain_c": g, "acted": acted}
+good = [mk(i, 0, 10.0 + (1 if i % 2 else -1)) for i in range(30)]
+ok("gate: modelled rows alone qualify", E.chooser_gate_rows(good, group="nba")["verdict"] == "QUALIFIES")
+worse = good + [dict(mk(100 + i, 1, -12.0 + (1 if i % 2 else -1), tk="G%d" % i)) for i in range(30)]
+ok("gate: the same bets with real live sales that did worse than holding fall out of QUALIFIES", E.chooser_gate_rows(worse, group="nba")["verdict"] != "QUALIFIES")
+better = good + [dict(mk(100 + i, 1, 14.0 + (1 if i % 2 else -1), tk="G%d" % i)) for i in range(30)]
+ok("gate: real live sales that beat holding keep it qualified", E.chooser_gate_rows(better, group="nba")["verdict"] == "QUALIFIES")
+
+# item 3 and M9: the refresh reads in-play SELL rows only
+E.store_x("delete from chooser_shadow")
+INSR = "insert into chooser_shadow (ts, ticker, kind, side, league, would_do, rules_did, gain_c, live, scored) values (?,?,?,?,?,?,?,?,?,1)"
+for i in range(30):
+    E.store_x(INSR, (1000.0 + i, "P%d" % i, "combo", "yes", "nhl", "SELL", "HOLD", 10.0 + (1.0 if i % 2 else -1.0), 0))     # pregame: never sellable
+    E.store_x(INSR, (1000.0 + i, "H%d" % i, "combo", "yes", "mls", "HOLD", "SELL", 10.0 + (1.0 if i % 2 else -1.0), 1))    # the chooser would HOLD
+    E.store_x(INSR, (1000.0 + i, "L%d" % i, "combo", "yes", "nba", "SELL", "HOLD", 10.0 + (1.0 if i % 2 else -1.0), 1))    # in play: counts
+E.CH_LIVE.update(at=0.0, by={}, ran=0.0)
+E.chooser_live_refresh(NOW, force=True)
+ok("refresh: pregame rows never count (live selling only fires in play)", not E.chooser_live_gate("nhl", NOW)[0] and E.chooser_live_gate("nba", NOW)[0])
+ok("refresh: only rows where the chooser would SELL count", not E.chooser_live_gate("mls", NOW)[0])

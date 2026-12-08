@@ -7752,6 +7752,7 @@ def auto_sell_now(plan):
             try:
                 _CASH_CTX.auto = True                     # up to 10 tries, short pauses, one more ask (Pete, 2026-11-23)
                 _CASH_CTX.fs = why == "full slate"        # a full-slate sale: ONE try on the offer fs_recheck just approved, no retries, no Flexible price
+                _CASH_CTX.one = why in ("full slate", "chooser sell")   # a per-game chooser sale: the same single try on the offer chooser_recheck approved (a new offer is a new decision)
                 _CASH_CTX.line = thr * (1.0 if why == "plan" else slip) * o.get("frac", 1.0) or None   # retries' bar
                 if _CASH_CTX.fs:
                     _CASH_CTX.line = fs_gross_line(thr * o.get("frac", 1.0), o.get("contracts"))   # the policy's line is NET of the fee; the offer is gross
@@ -7763,6 +7764,7 @@ def auto_sell_now(plan):
                 _CASH_CTX.auto, _CASH_CTX.line, _CASH_CTX.cost_floor, _CASH_CTX.cutting = False, None, None, False
                 _CASH_CTX.first_offer = None
                 _CASH_CTX.fs = False
+                _CASH_CTX.one = False
             info = CASH_LAST.pop(t, None) or {}
             result = "sold" if msg.startswith("✅") else "check" if msg.startswith("⚠️") else "failed"
             if why == "full slate":
@@ -13174,8 +13176,8 @@ def _accept_with_retries(ticker, o, h, label, frac, agreed, floor=None):
     after AUTO_CASH_BUDGET seconds. An unknown outcome always stops (rule 8).
     What happened is left in CASH_LAST[ticker] for the decision log."""
     auto = bool(getattr(_CASH_CTX, "auto", False))
-    fs = auto and bool(getattr(_CASH_CTX, "fs", False))   # a full-slate sale: the first offer only (fs_recheck approved exactly that one); a new offer is a new decision
-    retries = 0 if fs else AUTO_CASH_RETRIES if auto else CASH_RETRIES
+    one = auto and bool(getattr(_CASH_CTX, "one", False))   # a full-slate sale (fs_recheck approved exactly that one offer) AND a per-game chooser sale (chooser_recheck did): the first offer only, no Flexible price; a new offer is a new decision
+    retries = 0 if one else AUTO_CASH_RETRIES if auto else CASH_RETRIES
     line = getattr(_CASH_CTX, "line", None) if auto else None   # auto: the smart-sell line that justified the sale
     cost_floor = getattr(_CASH_CTX, "cost_floor", None) if auto else None   # auto, profit-taking: never below cost
     user_floor = floor           # a floor passed on purpose (the cost line is not one under Flexible)
@@ -13226,7 +13228,7 @@ def _accept_with_retries(ticker, o, h, label, frac, agreed, floor=None):
             old_floor = None if floor is None else floor - 0.005 + (o["offer"] - net_)   # that same floor on the gross offer (net_ >= floor - 0.005)
             fx = flex_decide(ticker, h, o["offer"], o.get("frac") or frac, bar, user_floor, cutting, agreed=agreed,
                              old_floor=old_floor, cost_floor=None if cutting else cost_floor, net=net_) \
-                if flex_on() and not fs else None   # Flexible sell price: this moment, not the first offer (fails closed to `bar`; never for a full-slate sale)
+                if flex_on() and not one else None   # Flexible sell price: this moment, not the first offer (fails closed to `bar`; never for a full-slate sale)
             if fx is not None:
                 info["flex"] = {k: fx[k] for k in ("mode", "why", "ok", "old", "fair", "wait", "backstop") if k in fx}
                 flex_shadow_log(ticker, fx, attempt, agreed, auto, getattr(_CASH_CTX, "cutting", False))
@@ -38978,7 +38980,7 @@ def _chooser_row(t, side, inp, rules_did, now, rules_val_c=None):
          "would_do": dec["action"], "rules_did": rules_did, "reason": dec["reason"][:160], "q": _chn(inp.get("q")),
          "lam": _chn(inp.get("lam")), "cost_c": _chn(inp.get("cost_c")), "bid_c": _chn(inp.get("bid_c")), "slip": _chn(inp.get("slip")),
          "hedge_c": _chn(inp.get("hedge_c")), "legs_left": inp.get("legs_left"), "live": int(bool(inp.get("live"))),
-         "ev_hold": ev["HOLD"], "ev_sell": ev["SELL"], "ev_hedge": ev["HEDGE"], "ev_cut": ev["CUT"], "rules_val_c": _chn(rules_val_c)}
+         "ev_hold": ev["HOLD"], "ev_sell": ev["SELL"], "ev_hedge": ev["HEDGE"], "ev_cut": ev["CUT"], "rules_val_c": _chn(rules_val_c), "acted": 0}
     return r
 
 
@@ -39124,7 +39126,12 @@ def chooser_did_note(rec):
             if off and pays and 0 < off <= pays * 1.001:
                 net = combo_sale_net_info({"offer": off, "contracts": pays})[0] if inp.get("kind") == "combo" else off - pays * single_fee(off / pays, pays)
                 val = 100.0 * net / pays
-        _chooser_put("rows", _chooser_row(t, side, inp, act, now, val), ("r", t), now, force=True)
+        if res == "sold" and rec.get("why") == "chooser sell":
+            row = _chooser_row(t, side, inp, "HOLD", now, val)    # the rules, left alone, HELD (the chooser acts only when the profit rules gave nothing); val = the real net per contract, scored at settlement against holding
+            row.update(would_do="SELL", acted=1)
+        else:
+            row = _chooser_row(t, side, inp, act, now, val)
+        _chooser_put("rows", row, ("r", t), now, force=True)
     except Exception:
         pass
 
@@ -39138,7 +39145,9 @@ def _chooser_table():
     ok = store_x("create table if not exists chooser_shadow(id integer primary key autoincrement, ts real, ticker text, kind text, "
                  "side text, league text, would_do text, rules_did text, reason text, q real, lam real, cost_c real, bid_c real, "
                  "slip real, hedge_c real, legs_left integer, live integer, ev_hold real, ev_sell real, ev_hedge real, ev_cut real, "
-                 "rules_val_c real, out integer, held_c real, rules_c real, chooser_c real, gain_c real, scored integer)") is not None
+                 "rules_val_c real, out integer, held_c real, rules_c real, chooser_c real, gain_c real, scored integer, acted integer)") is not None
+    if ok and not any(c.get("name") == "acted" for c in store_rows("pragma table_info(chooser_shadow)")):
+        ok = store_x("alter table chooser_shadow add column acted integer") is not None     # (PR B) older databases: 1 = a live chooser sale
     ok = store_x("create table if not exists chooser_edge(id integer primary key autoincrement, ts real, ticker text, leg text, "
                  "side text, kind text, league text, q real, ask_c real, fee_c real, edge_c real, out integer, gain_c real)") is not None and ok
     ok = store_x("create table if not exists chooser_exposure(id integer primary key autoincrement, ts real, n_open integer, "
@@ -39152,7 +39161,7 @@ def _chooser_table():
 
 
 _CH_COLS = {"chooser_shadow": ("ts", "ticker", "kind", "side", "league", "would_do", "rules_did", "reason", "q", "lam", "cost_c", "bid_c",
-                               "slip", "hedge_c", "legs_left", "live", "ev_hold", "ev_sell", "ev_hedge", "ev_cut", "rules_val_c"),
+                               "slip", "hedge_c", "legs_left", "live", "ev_hold", "ev_sell", "ev_hedge", "ev_cut", "rules_val_c", "acted"),
             "chooser_edge": ("ts", "ticker", "leg", "side", "kind", "league", "q", "ask_c", "fee_c", "edge_c"),
             "chooser_exposure": ("ts", "n_open", "n_live", "top_leg_pct", "top_game_pct", "shared_combos", "at_risk_pct")}
 
@@ -39244,6 +39253,8 @@ def chooser_resolve(now=None):
                     if nxt:
                         rules_c = nxt[0]["rules_val_c"]
                 chooser_c = _chooser_value(r, r["would_do"], held)
+                if r.get("acted"):             # (PR B) a live chooser sale: what it REALLY got (the net of the fee), against holding
+                    chooser_c, rules_c = r["rules_val_c"], held
                 if rules_c is not None and chooser_c is not None:
                     gain = chooser_c - rules_c
             store_x("update chooser_shadow set out=?, held_c=?, rules_c=?, chooser_c=?, gain_c=?, scored=1 where id=?",
@@ -39284,7 +39295,10 @@ def chooser_gate_rows(rows, group=None, since=0.0):
             if r["would_do"] == r["rules_did"]:
                 agree += 1
                 continue
-            first.setdefault(r.get("ticker"), (ts, g))
+            if r.get("acted"):             # (PR B) a real live sale replaces the bet's earlier model-valued row: real losses must reach the gate
+                first[r.get("ticker")] = (ts, g)
+            else:
+                first.setdefault(r.get("ticker"), (ts, g))
         out["agree"] = agree
         xs = sorted(first.values())
         n = len(xs)
@@ -39341,8 +39355,8 @@ def chooser_live_refresh(now=None, force=False):
         if not STORE.get("db") or not _chooser_table():
             CH_LIVE["by"] = {}
             return 0
-        rows = store_rows("select ts, ticker, league, would_do, rules_did, gain_c from chooser_shadow where scored=1 and kind='combo' "
-                          "and would_do='SELL' and gain_c is not null order by ts desc limit ?", (CHOOSER["live_rows"],))
+        rows = store_rows("select ts, ticker, league, would_do, rules_did, gain_c, acted from chooser_shadow where scored=1 and kind='combo' "
+                          "and would_do='SELL' and live=1 and gain_c is not null order by ts desc limit ?", (CHOOSER["live_rows"],))
         by = {}
         for lg in sorted({(r["league"] or "") for r in rows if r["league"]}):
             g = chooser_gate_rows(rows, group=lg)
@@ -39429,7 +39443,7 @@ def chooser_recheck(t, h, o):
     Full auto, the league's gate, the whole position (no partial sale), a real young offer, a game in play on a fresh score, a two-sided book on
     every open leg, SELL still beating HOLD by the margin on the real net bid, and a profit after the fee. Anything unreadable: no sale."""
     try:
-        if not chooser_live_on() or not _chooser_full_auto():
+        if not chooser_live_on() or ROLE_BACKUP or not _chooser_full_auto():
             return False, "the per-game sell decision is off"
         need = h.get("need") or []
         tks = [tk for (_, tk), _ in need]

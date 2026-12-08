@@ -3178,7 +3178,10 @@ ignored, gate dedupe removed), `t_chooser_report.py`.
   retries, Flexible price) after `chooser_recheck` (kill switch, Full auto, gate, whole position, real young offer, two-sided book and fresh
   score on every open leg, SELL still winning on the real net bid, profit only). No hedge from this why. Kill switch `chooser_live` (default
   on, registered like `fullslate`); `chooser_live_view` is the Settings line (counts only). Gate not passed = byte-identical to PR A. HOLD
-  never vetoes the rules' own smart sell (the evidence is SELL-vs-HOLD only). Test: `t_chooser_live.py`.
+  never vetoes the rules' own smart sell (the evidence is SELL-vs-HOLD only). A chooser sale gets ONE try and no Flexible price
+  (`_CASH_CTX.one`; `fs` stays for the full slate's gross-line swap). Its `chooser_shadow` row says the rules HELD, `acted=1`, real net in
+  `rules_val_c`; `chooser_resolve` scores it against the held outcome and `chooser_gate_rows` lets it replace the bet's model row. The gate
+  reads in-play (`live=1`) SELL rows only. Test: `t_chooser_live.py`.
 
 - **209: Spectacular pass (issue 172), display only.**
 - **Spectacular review fixes (display only).** The leg-progress strip now replaces the per-leg dots in the row title on 3+ leg combos (`.trow:has(>.spx-prog) .sweat` is hidden), so there is one picture of leg progress and one colour meaning; the leg-landed glow is a soft radial glow kept near the strip, the score pulse is a uniform small grow, a strip redrawn mid-animation resumes (negative delay from elapsed time), hover lift also shows on keyboard focus, the Sold/Bought check mark draws under reduced motion, `html.nomo` and `data-motion=off`, and the Autopilot practice label reads "Ranking practice run".
