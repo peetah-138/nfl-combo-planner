@@ -67,6 +67,7 @@ CFG = {
                           # (the app also learns a loss cut per league, see smart_tune; this switch is separate)
     "hedge_before_loss_skip": True,   # (#312) auto cash-out weighs a hedge that locks in at least the cost before skipping a below-cost sale
     "live_bar_learn": True,           # (#287) learn (paper only) the in-play single green bar per league from live_fairs
+    "hedge_shadow": True,     # (#172) measure-only: record every weighed hedge's full detail and, once the pick settles, what hedging vs selling would have paid. Changes no sale or hedge. False = the old thin row only
     "combo_sell_fee": True,   # combo cost floor nets Kalshi's selling fee (#382/#383). ASSUMES the combo sell fee = the single taker fee: UNCONFIRMED. False = judge the gross offer (old way)
     "loss_cut_default": True,   # the cautious starting loss cut (12.5% win chance, combos) for a league with no record of its own; off = the old "never until a league's own record turns it on". Every loss guard still applies
     "loss_cut_state": True,   # kill switch: the state-aware loss-cut veto (#924/#926); off = no rows and no veto, exactly the old loss cut
@@ -6612,6 +6613,7 @@ def hedge_fresh(t, h, whole):
     still beats the cash-out, fits the cap and locks in at least the combo's cost, else (None, why not)."""
     hg = hedge_for(t)
     bk = book_depth(hg["ticker"], max_age=0) if hg and hg.get("n") else None
+    hedge_book_note(t, bk)                            # (#172) record-only: the fresh ask and spread for the measurement row
     if not bk or not bk.get("ask"):
         return None, "no fresh price for the hedge"
     if bk.get("spread") is None or bk["spread"] > HEDGE_GAP + 1e-9:
@@ -6642,42 +6644,251 @@ HEDGE_MIN_N = 30                                   # recorded hedge decisions a 
 HEDGE_SEEN = {}                                    # ticker -> when last recorded (one row per combo per 10 minutes)
 
 
+HEDGE_NEW_COLS = (("leg", "text"), ("leg_side", "text"), ("hn", "real"), ("payout", "real"), ("hask", "real"), ("hspread", "real"),
+                  ("blocked_by", "text"), ("leg_out", "integer"))   # (#172) the measurement columns, added to an older table in place
+HEDGE_DDL = {"db": None, "new": False}             # the history database whose hedge_seen table is ready, and whether it has the new columns
+HEDGE_BOOK = {}                                    # combo ticker -> the fresh ask/spread hedge_fresh read (record-only; consumed by the tag)
+HEDGE_BLOCKS = ("none", "worse", "guard", "cap", "stale", "break", "confirm")
+
+
+def hedge_shadow_on():
+    return bool(CFG.get("hedge_shadow", True))
+
+
+def _hedge_table():
+    """Makes sure `hedge_seen` exists WITH the measurement columns (an older table gets them added, idempotent; a failure to add
+    them leaves the old thin row working). True when the table is usable. Never raises."""
+    try:
+        db = STORE.get("db")
+        if db is None:
+            return False
+        if HEDGE_DDL["db"] is db:
+            return True
+        store_x("create table if not exists hedge_seen(ts real, ticker text, league text, whole real, locked real, "
+                "hcost real, cost real, cap real, prefer int, ok int)")
+        store_x("create index if not exists hedge_seen_t on hedge_seen(ts)")
+        have = {c.get("name") for c in (store_rows("pragma table_info(hedge_seen)") or [])}
+        if not have:
+            return False
+        for name, typ in HEDGE_NEW_COLS:
+            if name not in have:
+                _add_column("hedge_seen", name, typ)
+        have = {c.get("name") for c in (store_rows("pragma table_info(hedge_seen)") or [])}
+        HEDGE_DDL["new"] = all(n in have for n, _ in HEDGE_NEW_COLS)
+        HEDGE_DDL["db"] = db
+        STORE["hseen_ok"] = True
+        return True
+    except Exception:
+        return False
+
+
+def _hnum(x, nd=4):
+    try:
+        x = float(x)
+    except (TypeError, ValueError):
+        return None
+    return round(x, nd) if math.isfinite(x) else None
+
+
+def hedge_block_reason(why):
+    """Pure. Maps the guards' / fresh re-read's plain-English reason to the short tag stored with the row."""
+    w = str(why or "")
+    if w == "waiting to confirm":
+        return "confirm"
+    if w == "halftime or a break":
+        return "break"
+    if "cap" in w:
+        return "cap"
+    if w == "score feed stale" or w.startswith("no fresh price") or "order book too thin" in w:
+        return "stale"
+    return "guard"
+
+
+def hedge_book_note(t, bk):
+    try:
+        if hedge_shadow_on() and isinstance(bk, dict):
+            HEDGE_BOOK[t] = {"ask": _hnum(bk.get("ask")), "spread": _hnum(bk.get("spread"))}
+            if len(HEDGE_BOOK) > 500:
+                HEDGE_BOOK.clear()
+    except Exception:
+        pass
+
+
 def hedge_seen_note(t, h, hg, whole):
     """The hedge judge's evidence (#228 PR6, watch-only, never raises, never fetches): each time auto cash-out weighs
     a hedge against a due sale, what the hedge would cost and lock in, the whole cash-out offer, the combo's cost, your
     cap and 'Prefer hedging', and whether the last game was in play on a fresh score and not at a break (the guards a
-    hedge can never skip). One row per combo per 10 minutes, in `hedge_seen`."""
+    hedge can never skip). One row per combo per 10 minutes, in `hedge_seen`. With `hedge_shadow` on (#172) the row also
+    carries the pick (ticker and side), the contracts, the combo's payout, the hedge's ask and a `blocked_by` tag
+    (`hedge_seen_tag` sets it once the guards have spoken), and `leg_out` is filled when the pick settles. Returns the row's
+    timestamp when a row was written (None otherwise)."""
     try:
         now = time.time()
         if not STORE.get("db") or now - HEDGE_SEEN.get(t, 0) < 600:
-            return
+            return None
         HEDGE_SEEN[t] = now
         if len(HEDGE_SEEN) > 2000:
             HEDGE_SEEN.clear()
         need = h.get("need") or []
         ok = False
+        leg = leg_side = None
         if len(need) == 1:
             (side, tk), _ = need[0]
+            leg, leg_side = tk, side
             sc, _ = fresh_live_score(tk, side, now)
             ok = sc is not None and not at_break(sc)
         try:
             cap = float(CFG.get("hedge_cap", 100))
         except (TypeError, ValueError):
             cap = 100.0
-        if not STORE.get("hseen_ok"):
-            store_x("create table if not exists hedge_seen(ts real, ticker text, league text, whole real, locked real, "
-                    "hcost real, cost real, cap real, prefer int, ok int)")
-            store_x("create index if not exists hedge_seen_t on hedge_seen(ts)")
-            STORE["hseen_ok"] = bool(store_rows("select name from sqlite_master where type='table' and name='hedge_seen'"))
-        store_x("insert into hedge_seen(ts, ticker, league, whole, locked, hcost, cost, cap, prefer, ok) "
-                "values(?,?,?,?,?,?,?,?,?,?)",
-                (now, t, _knob_sale_league(t, {}), round(whole, 2), round(float(hg["locked"]), 2),
-                 round(float(hg["cost"]), 2), round(float(h.get("cost") or 0), 2), cap,
-                 int(bool(CFG.get("prefer_hedge", True))), int(ok)))
+        if not _hedge_table():
+            return None
+        base = (now, t, _knob_sale_league(t, {}), round(whole, 2), round(float(hg["locked"]), 2),
+                round(float(hg["cost"]), 2), round(float(h.get("cost") or 0), 2), cap,
+                int(bool(CFG.get("prefer_hedge", True))), int(ok))
+        if hedge_shadow_on() and HEDGE_DDL["new"]:
+            store_x("insert into hedge_seen(ts, ticker, league, whole, locked, hcost, cost, cap, prefer, ok, "
+                    "leg, leg_side, hn, payout, hask, hspread, blocked_by) values(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    base + (leg, leg_side, _hnum(hg.get("n")), _hnum(h.get("pays")), _hnum(hg.get("price")), None, "none"))
+        else:
+            store_x("insert into hedge_seen(ts, ticker, league, whole, locked, hcost, cost, cap, prefer, ok) "
+                    "values(?,?,?,?,?,?,?,?,?,?)", base)
+        return now
     except Exception as err:
         if time.time() - BRK_ERR["hedge"] > 600:
             BRK_ERR["hedge"] = time.time()
             print("hedge record:", type(err).__name__, err)
+        return None
+
+
+def hedge_seen_tag(t, ts, reason):
+    """Record-only: sets `blocked_by` on the row `hedge_seen_note` just wrote for combo `t` (and the fresh ask/spread when the
+    fresh re-read happened). Never raises; no-op when the shadow is off, no row was written or the table has no new columns."""
+    try:
+        book = HEDGE_BOOK.pop(t, None)
+        if ts is None or not hedge_shadow_on() or not HEDGE_DDL["new"] or HEDGE_DDL["db"] is not STORE.get("db"):
+            return
+        if reason not in HEDGE_BLOCKS:
+            reason = "guard"
+        store_x("update hedge_seen set blocked_by=? where ts=? and ticker=?", (reason, ts, t))
+        if book:
+            store_x("update hedge_seen set hask=coalesce(?, hask), hspread=? where ts=? and ticker=?",
+                    (book.get("ask"), book.get("spread"), ts, t))
+    except Exception:
+        pass
+
+
+def hedge_tick(now=None):
+    """Follow-up pass, record-only (called with the other settle passes): fills `leg_out` (did the pick win: 1/0, -1 void or never
+    settled) from Kalshi's public market results, as `ecs_tick` does for the early-cut rows. At most 100 markets a pass. Never raises."""
+    try:
+        if not hedge_shadow_on() or not STORE.get("db") or not _hedge_table() or not HEDGE_DDL["new"]:
+            return 0
+        now = now or time.time()
+        todo = store_rows("select rowid id, ts, leg, leg_side from hedge_seen where leg_out is null and leg is not null "
+                          "and ts > ? and ts < ? order by ts limit 300", (now - 30 * 86400, now - 600)) or []
+        want = list(dict.fromkeys(r["leg"] for r in todo))[:100]
+        try:
+            res = _market_results(want) if want else {}
+        except Exception:
+            res, todo = {}, []
+        done = 0
+        for r in todo:
+            got = res.get(r["leg"])
+            if got is None:
+                if now - r["ts"] <= ECS["follow_days"] * 86400:
+                    continue
+                o = -1
+            else:
+                o = -1 if got == "void" else int(got == (r["leg_side"] or "yes"))
+            store_x("update hedge_seen set leg_out=? where rowid=? and leg_out is null", (o, r["id"]))
+            done += 1
+        return done
+    except Exception:
+        return 0
+
+
+def _hedge_gain(r):
+    """Pure. What hedging paid minus what selling at the whole offer paid, for one settled hedge row, net of fees; None for any row
+    that cannot be judged (missing/void outcome, NaN, nonsense numbers). Hedge arm: the pick wins -> the combo's payout, loses -> the hedge's
+    contracts at $1, less the combo's cost and the hedge's cost (its buy fee is already in it). Sale arm: the whole offer less the selling
+    fee (the single-market fee on the combo's contracts, the same assumption as `combo_sale_net_info`) less the combo's cost."""
+    try:
+        lo = r.get("leg_out")
+        if isinstance(lo, bool) or lo not in (0, 1):
+            return None
+        v = [r.get(k) for k in ("cost", "payout", "hcost", "hn", "whole")]
+        if any(isinstance(x, bool) or not isinstance(x, (int, float)) or not math.isfinite(x) for x in v):
+            return None
+        cost, payout, hcost, hn, whole = (float(x) for x in v)
+        if cost <= 0 or payout <= 0 or hn <= 0 or hcost < 0 or whole < 0:
+            return None
+        sale = whole - payout * single_fee(min(max(whole / payout, 0.0), 1.0), payout) - cost
+        hedge = (payout if lo == 1 else hn) - cost - hcost
+        g = hedge - sale
+        return g if math.isfinite(g) else None
+    except Exception:
+        return None
+
+
+def hedge_gate_rows(rows, group=None, since=0.0, strict=False):
+    """Pure, read-only. The evidence gate on hedge_seen rows for one league (`group`, None = all): did hedging beat selling at the whole offer,
+    net of fees, on the settled rows? {"verdict": COLLECTING | QUALIFIES | FAILS, "n", "train_n", "hold_n", "need", ...}. The older 70% is
+    the training set and the newest 30% must agree; mean positive, t at the bar (3 strict), bootstrap low end above 0. One row per combo (its
+    earliest), so one hedge weighed ten times never counts ten times. Fails closed: anything unreadable, unsettled or junk is COLLECTING."""
+    try:
+        pick = {}
+        for r in rows if isinstance(rows, (list, tuple)) else []:
+            if not isinstance(r, dict) or (group is not None and r.get("league") != group):
+                continue
+            ts, tk = r.get("ts"), r.get("ticker")
+            if isinstance(ts, bool) or not isinstance(ts, (int, float)) or not math.isfinite(ts) or ts < (since or 0.0) or not tk:
+                continue
+            if tk not in pick or ts < pick[tk][0]:
+                pick[tk] = (ts, r)
+        xs = []
+        for ts, r in sorted(pick.values(), key=lambda x: x[0]):
+            g = _hedge_gain(r)
+            if g is not None:
+                xs.append((ts, g))
+        n = len(xs)
+        cut = min(int(n * (1 - ECG["holdout"])), max(n - 1, 0)) if n else 0
+        train, hold = [g for _, g in xs[:cut]], [g for _, g in xs[cut:]]
+        need = ECG["strict_min_n"] if strict else ECG["min_n"]
+        t_bar = ECG["strict_t_bar"] if strict else ECG["t_bar"]
+        out = {"n": n, "train_n": len(train), "hold_n": len(hold), "need": need, "group": group,
+               "train_mean": (sum(train) / len(train)) if train else None, "hold_mean": (sum(hold) / len(hold)) if hold else None,
+               "t": None, "boot_low": None, "verdict": "COLLECTING"}
+        if len(train) >= 2:
+            sd = statistics.stdev(train)
+            m = sum(train) / len(train)
+            out["t"] = (m / (sd / math.sqrt(len(train)))) if sd > 0 else (math.inf if m > 0 else -math.inf if m < 0 else 0.0)
+        if n >= 2:
+            out["boot_low"] = _ecg_boot_low([g for _, g in xs], f"hedge|{group}", ECG["strict_boot_pct"] if strict else None)
+        if n < need or len(hold) < ECG["hold_min"] or len(train) < ECG["train_min"]:
+            return out
+        checks = (out["train_mean"] > 0, out["t"] is not None and out["t"] >= t_bar, out["hold_mean"] > 0,
+                  out["boot_low"] is not None and out["boot_low"] > 0)
+        out["verdict"] = "QUALIFIES" if all(checks) else "FAILS"
+        return out
+    except Exception:
+        return {"n": 0, "train_n": 0, "hold_n": 0, "need": ECG["min_n"], "group": group, "train_mean": None, "hold_mean": None,
+                "t": None, "boot_low": None, "verdict": "COLLECTING"}
+
+
+def hedge_load_rows():
+    """The saved hedge_seen rows with the measurement columns (raises when the history database is missing or unreadable; a missing
+    table, or one without the new columns yet, is no rows)."""
+    if not STORE.get("db"):
+        raise OSError("no history database")
+    cols = {c.get("name") for c in (store_rows("pragma table_info(hedge_seen)") or [])}
+    if not all(n in cols for n, _ in HEDGE_NEW_COLS):
+        return []
+    return store_rows("select ts, ticker, league, whole, hcost, cost, hn, payout, blocked_by, leg_out from hedge_seen "
+                      "where leg is not null order by ts")
+
+
+HEDGE_GATE_CACHE = {"at": 0.0, "v": None}
 
 
 def break_watch_held():
@@ -7363,13 +7574,17 @@ def auto_sell_now(plan):
             whole = o["offer"] / max(o.get("frac", 1.0), 0.01)
             tks_ = [tk for (_, tk), _ in h.get("need") or []]
             better = hedge_beats(hg, whole, tks_) if hg and hg.get("n") else False
+            seen = None
             if hg and hg.get("n"):
-                hedge_seen_note(t, h, hg, whole)          # the hedge judge's evidence (watch-only, #228 PR6)
+                seen = hedge_seen_note(t, h, hg, whole)   # the hedge judge's evidence (watch-only, #228 PR6)
+                if not better:
+                    hedge_seen_tag(t, seen, "worse")      # (#172) record-only measurement tag
             if better:
                 cap_ = hedge_cap_now()
                 if hg["cost"] > cap_:
                     rec["hedge_skipped"] = f"hedge would cost {money(hg['cost'])}, over the {money(cap_)} cap"
                     better = False
+                    hedge_seen_tag(t, seen, "cap")
             if better:
                 ready, gw = hedge_guard(t, h, hg)
                 if ready:
@@ -7378,6 +7593,7 @@ def auto_sell_now(plan):
                     if ready and below_skip and hg["locked"] < h["cost"] - 0.005:
                         hg, gw, ready = None, "wouldn't lock in what you paid at the fresh price", False   # (#312)
                 if not ready:
+                    hedge_seen_tag(t, seen, hedge_block_reason(gw))   # (#172) record-only measurement tag
                     if gw == "waiting to confirm":
                         continue                # the sale waits while the hedge is confirmed (3+ checks, 3+ minutes)
                     note_cut_held(t, h["label"], why, gw, hedge=True)
@@ -7390,6 +7606,7 @@ def auto_sell_now(plan):
                 else:
                     if t in MINE["cash"]:
                         drop_cash(t)            # not selling: release the cash-out request
+                    hedge_seen_tag(t, seen, "none")           # (#172) record-only: it went through (adds the fresh ask and spread)
                     msg = place_hedge(t, hg=hg, auto=True)
                     ok = msg.startswith("✅")
                     unsure = msg.startswith("⚠️")
@@ -31012,6 +31229,34 @@ def _aps_losscut(now):
         return {"state": "unknown", "need": need, "text": "I can't read the loss-cut hold-back just now, so I am not guessing.", "leagues": []}
 
 
+def _aps_hedge(now=None):
+    """The hedge measurement's verdict as one plain-English line for 'What full auto is doing'. Words and counts only (no dollars). Reads the
+    saved rows (cached 5 minutes); nothing that trades reads this. Unreadable -> says so, as still collecting."""
+    now = time.time() if now is None else now
+    need = ECG["min_n"]
+    try:
+        if not hedge_shadow_on():
+            return {"state": "off", "verdict": None, "n": 0, "need": need, "text": "The hedge check is switched off, so it is not taking notes."}
+        c = HEDGE_GATE_CACHE
+        if c["v"] is None or now - c["at"] > 300:
+            try:
+                c["v"] = hedge_gate_rows(hedge_load_rows())
+            except Exception:
+                c["v"] = {"verdict": "COLLECTING", "n": 0, "need": need, "unreadable": True}
+            c["at"] = now
+        g = c["v"]
+        n, v = int(g.get("n") or 0), g.get("verdict")
+        if g.get("unreadable"):
+            return {"state": "waiting", "verdict": "COLLECTING", "n": 0, "need": need, "text": "Hedge check: I can't read its notes just now, so I am not guessing. It changes nothing."}
+        if v == "QUALIFIES":
+            return {"state": "steady", "verdict": v, "n": n, "need": need, "text": f"Hedge check: over {n} settled hedge spots, hedging beat selling after fees and the newest ones agree. It is only a measurement so far: nothing changes by itself."}
+        if v == "FAILS":
+            return {"state": "steady", "verdict": v, "n": n, "need": need, "text": f"Hedge check: over {n} settled hedge spots, hedging did not clearly beat selling after fees, so nothing would change. It is only a measurement."}
+        return {"state": "waiting", "verdict": "COLLECTING", "n": n, "need": need, "text": f"Hedge check: watching only. {n} of the {g.get('need') or need} settled hedge spots it needs so far. It changes nothing."}
+    except Exception:
+        return {"state": "unknown", "verdict": "COLLECTING", "n": 0, "need": need, "text": "Hedge check: I can't read it just now, so I am not guessing."}
+
+
 def _aps_lossguards(now, cautious):
     """(#193) The five loss guards' self-loosening in plain words: whether it may loosen right now (and what holds it), the early-cut
     evidence behind going under 50% of the game, and every league where a guard has already loosened. Read-only; unknown on any error."""
@@ -31096,13 +31341,14 @@ def ap_status_view(st, now=None, prog=None):
         brake = (prog.get("brake") or "The brake is paused.") if prog.get("brake") else (
             "The brake is being careful: nothing loosens, and it may still tighten." if cautious else "The brake is calm: nothing is held back by it.")
         return {"headline": head, "brake": brake, "cautious": cautious, "on": bool(on), "rows": rows, "counts": counts,
-                "ride": _aps_ride(st, now), "losscut": _aps_losscut(now), "lossguards": _aps_lossguards(now, cautious), "err": None}
+                "ride": _aps_ride(st, now), "losscut": _aps_losscut(now), "lossguards": _aps_lossguards(now, cautious), "hedge": _aps_hedge(now), "err": None}
     except Exception as err:
         console_note("autopilot status: " + repr(err))
         return {"headline": "I can't work out what full auto is doing just now, so I am not guessing.", "brake": "", "cautious": True, "on": False,
                 "rows": [], "counts": {}, "ride": {"state": "unknown", "text": "", "leagues": []},
                 "losscut": {"state": "unknown", "need": LCS["min_n"], "text": "", "leagues": []},
-                "lossguards": {"state": "unknown", "text": "", "early": "", "leagues": []}, "err": "unknown"}
+                "lossguards": {"state": "unknown", "text": "", "early": "", "leagues": []},
+                "hedge": {"state": "unknown", "verdict": "COLLECTING", "n": 0, "need": ECG["min_n"], "text": ""}, "err": "unknown"}
 
 
 def ap_status_lines(status):
@@ -31115,6 +31361,9 @@ def ap_status_lines(status):
         lg = status.get("lossguards") or {}
         out += ["[Loss guards] " + str(lg.get("text") or ""), "[Loss guards] " + str(lg.get("early") or "")]
         out += ["[Loss guards] " + x["text"] for x in lg.get("leagues") or []]
+        hd = status.get("hedge") or {}
+        if hd.get("text"):
+            out.append("[Hedge check] " + str(hd["text"]))
         return out
     except Exception:
         return ["Unknown: the status could not be read."]
@@ -32266,6 +32515,7 @@ def sale_outcomes(now=None, every=600):
             n += 1
     n += sell_decline_settle(now)                 # record-only: what holding paid vs each declined offer
     n += lcs_resolve(now)                         # record-only: the state-aware loss cut's shadow rows (flush, then their results)
+    hedge_tick(now)                               # (#172) record-only: did each weighed hedge's pick win (hedge_seen.leg_out); never raises
     ecs_tick(now)                                 # (#188) record-only: the early-cut shadow rows (flush, then their results); never raises, adds nothing to n
     if n:
         BOARD["at"] = 0
