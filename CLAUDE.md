@@ -3187,7 +3187,7 @@ Nothing here reads or changes a price, bet, cap, Pause, setting or rule. No doll
 - **Tests.** `tests/suite/t_spectacular.py` (pure logic under node, static checks) and `tests/suite/test_spectacular_ui.py` (page test:
   strip, no layout shift, landed-leg spring, score pulse, Sold rings, reduced-motion path, hover, no count-up).
 
-**Release 174: the live NFL full-slate combo with a net-of-fee exit policy (#1018, issue #210).** The only new automatic money movement is the Pete-requested live NFL full-slate combo: one smallest-share stake per week, full auto only, fail-closed, gated by the `fullslate` switch, the daily cap, Pause and the outer limits. No other bet type, size, price or setting changes.
+**Release 174: the live NFL full-slate combo with a net-of-fee exit policy (#1018, issue #210).** The only new automatic money movement is the Pete-requested live NFL full-slate combo: one smallest-share stake per week, full auto only, fail-closed, gated by the `fullslate` switch, the daily cap, Pause and the outer limits. No other bet type, size, price or setting changes. The `fullslate` switch ships ON but only acts when Full auto is on; it is a new automatic buy and sell path. The ticket holds one max-open-bets slot until it settles. The switch off stops buying and stops automatic sales for it (a held ticket is only held), but the held-ticket identity freeze (`fs_frozen`) applies whatever the switch says: it does not mean "everything else works exactly as before". A claim with no market saved counts as unknown only until its own week ends (`fs_claim_week_over`), and an exception before the market was saved puts the claim back to idle rather than "check"; a claim with a market saved keeps the full `identity_days` window. Display: the Live card for a full-slate ticket shows a "Full-slate combo" badge and the policy's own reason instead of take-profit, smart-sell, nudge or hedge text; the Settings line (`fullslate_view`) says plainly when Full auto is off, the outcome is unknown, the week is over with no purchase (with the skip reason), or a freeze is active, and says "won all N!" for a winning ticket.
 
 ### Full-slate combo and its exit policy (issue #210)
 
@@ -3201,7 +3201,7 @@ sportsbook line (stale), a side has no bid or an ask of 100c (one-sided), or its
 usable games means no bet. Leg cap: Kalshi declares no cap on the NFL combo collections, so the engine ceiling `FS["max_legs"]` = 16
 applies, trimmed further by any cap `combo_rules` reports (`fs_fit`). When games are dropped it is labelled "covers N of M games". It reuses
 the real RFQ quote and the existing claim-before-buy path (`_buy_panel_bet`; an unknown outcome becomes "check", never retried, rule 8). It
-never buys unless model chance x payout after fees is positive, and the real quote must be at least 1% over fair (`fs_quote_gate`).
+never buys unless model chance x payout after fees is positive, and the real quote must be at least 1% over fair at 6 legs, plus 0.25% per extra leg (3% at 14 legs, at most 5%) (`fs_quote_gate`, `fs_edge_needed`).
 Full auto must be on.
 - **Week key from the games.** The one-per-week claim key is the Monday ending the week of the EARLIEST open game's kickoff, never the
   clock's week; any game kicking off after that week ends is dropped. A Monday-night slate can never be claimed under the wrong week.
