@@ -30,6 +30,7 @@ CFG = {
     "include_live": True, # mid-day: allow games already in progress (with safety screens)
     "prop_shadow": True,  # record player-prop prices a pass already read (paper only, write-only); false = off
     "slate_shadow": True, # record slate-concentration aggregates (write-only, nothing reads them); false = off
+    "rank_shadow": True,  # (#172) record-only rank shadow: price-edge rank vs calibrated-EV rank for every candidate (write-only, nothing reads it); false = off
     "mom_shadow": True,   # record the momentum-exit shadow (what a drop-based rule WOULD do; write-only, never sells); false = off
     "sig_shadow": True,   # record the early-exit test's shadow tables (write-only, nothing reads them); false = off
     "polymarket_shadow": True,   # record-only Kalshi vs Polymarket price log (public read-only data; nothing decides from it); false = off
@@ -23585,6 +23586,10 @@ def panel_collect(book_snap, code, log=print):
                            "Every pick is priced under its real chance, so the combo should pay more than it's worth.",
                            pct=round(c["_pct"], 4), fair_mult=round(1 / math.prod(l["fair"] for l in c["legs"]), 3),
                            **({"core": True} if c.get("core") else {})))
+    try:                                               # (#172) rank shadow: both orders side by side; write-only, own try, never raises
+        rank_shadow(code, cands, games)
+    except Exception:
+        pass
     if code == "nfl":
         for pct, chance, legs, ups in slate_combos(pre_games, code):
             fun["combos_built"] += 1
@@ -26829,6 +26834,7 @@ FAL_NOT_WIRED = (
     ("Combo practice trader", "display only; it has no pass mark yet"),
     ("Signal practice run", "it has no pass mark yet, and no full-auto number depends on it"),
     ("Broad practice run", "it has no pass mark yet, and no full-auto number depends on it"),
+    ("Rank shadow practice run", "paper only: it has no pass mark yet, and no full-auto number depends on it"),
     ("Slate practice run", "it has no pass mark yet, and no full-auto number depends on it"),
     ("Prop practice run", "it has no pass mark yet, and no full-auto number depends on it"),
     ("Bitcoin daily ladder practice run", "paper only: it has no pass mark yet, and no full-auto number depends on it"),
@@ -32266,6 +32272,7 @@ def sale_outcomes(now=None, every=600):
             n += 1
     n += sell_decline_settle(now)                 # record-only: what holding paid vs each declined offer
     n += lcs_resolve(now)                         # record-only: the state-aware loss cut's shadow rows (flush, then their results)
+    rs_tick(now)                                  # (#172) record-only: the rank shadow rows (flush, own-rate cache, then their results)
     ecs_tick(now)                                 # (#188) record-only: the early-cut shadow rows (flush, then their results); never raises, adds nothing to n
     if n:
         BOARD["at"] = 0
@@ -37315,11 +37322,283 @@ def shadow_flush(now=None):
             n += ecs_flush(now)
         if LCS_BUF["rows"]:
             n += lcs_flush(now)
+        if RS_BUF["rows"]:
+            n += rs_flush(now)
         if now - float(ECG_CACHE.get("at") or 0) > 1800:
             ecg_gate(now)
     except Exception:
         pass
     return n
+
+
+# ---- (#172) the RANK SHADOW: record-only. Today a combo is ranked on Kalshi's price against the books' prices (pct = prod(fair/p) x the
+# maker ratio), not on how likely it is to PROFIT. This writes, for every candidate the panel built, both orders side by side: the
+# price-edge rank (what the panel uses) and a calibrated-EV rank (the chance our own settled results support, shrunk toward the books'
+# chance, times the pay multiple, less the combo taker fee and the book spread). tools/rank_shadow_report.py scores them once the games are
+# over. NOTHING reads these rows to decide anything: panel_collect's candidates, the choose_panel order, the sizing and the orders are
+# identical with the switch on, off or broken (a test holds that). The note itself touches no network, file or database: it appends to
+# an in-memory buffer; the buffer is written and scored by the follow-up pass (`sale_outcomes` on the odds copy, `shadow_flush` on E/A),
+# never under odds.lock. `own_hit_rate` reads only a cache that pass refreshes. Switch: CFG["rank_shadow"] (default on).
+# The combo taker fee is UNVERIFIED (assumed the single-order formula at the pay multiple), so it is flagged in the report.
+RS = {"on": True, "gap": 600, "buf_max": 400, "max_rows": 60000, "days": 90, "follow_days": 4, "k": 20.0, "min_n": 5,
+      "buy_window": 36 * 3600, "refresh": 1800, "floor": 0.001, "ceil": 0.999, "edges": (3.0, 6.0, 12.0, 25.0)}
+RS_BUF = {"rows": [], "seen": {}, "lock": threading.Lock(), "ddl": None}
+RS_OWN = {"at": 0.0, "cells": {}}                        # {(kind, n_legs, bucket, league): (hit_clusters, clusters)}, read-only for the note
+
+
+def rs_bucket(mult):
+    """Odds bucket of a pay multiple (pays per $1 staked): '<3x', '3-6x', '6-12x', '12-25x', '25x+'. Unknown = '?'."""
+    try:
+        m = float(mult)
+        if not math.isfinite(m) or m <= 0:
+            return "?"
+        e = RS["edges"]
+        if m < e[0]:
+            return "<%gx" % e[0]
+        for lo, hi in zip(e, e[1:]):
+            if m < hi:
+                return "%g-%gx" % (lo, hi)
+        return "%gx+" % e[-1]
+    except Exception:
+        return "?"
+
+
+def own_hit_rate(kind, n_legs, odds_bucket, league, prior=None, cells=None):
+    """(rate, n): our own settled hit rate for this kind / leg count / odds bucket / league, shrunk toward the books' chance (`prior`):
+    rate = (hits + k x prior) / (clusters + k). n = game-clustered settled count. Unknown or fewer than RS['min_n'] clusters = the
+    books' chance with that n (never zero: clipped to [floor, ceil]); no prior and no data = (None, 0). Reads only the cache the
+    follow-up pass keeps (no database, no network); never raises."""
+    try:
+        cell = (cells if cells is not None else RS_OWN["cells"]).get((kind, int(n_legs), odds_bucket, league))
+        n = int(cell[1]) if cell else 0
+        pr = None if prior is None or not math.isfinite(float(prior)) else float(prior)
+        if pr is None and cell and n:
+            pr = cell[0] / n
+        if pr is None:
+            return None, n
+        pr = min(RS["ceil"], max(RS["floor"], pr))
+        if not cell or n < RS["min_n"]:
+            return pr, n
+        rate = (float(cell[0]) + RS["k"] * pr) / (n + RS["k"])
+        return min(RS["ceil"], max(RS["floor"], rate)), n
+    except Exception:
+        return (prior if isinstance(prior, (int, float)) and prior and prior > 0 else None), 0
+
+
+def rank_shadow(code, cands, games=None, now=None):
+    """Queues one rank-shadow row per straight and combo candidate (once per candidate per RS['gap']). In-memory only, never mutates a
+    candidate or a leg (new dicts), never raises, returns the rows queued. `games` ({event: [side, ...]}) gives each leg's un-calibrated
+    book fair (`fair_book`) and bid; without them the leg's calibrated `fair` stands in and the spread is left empty (never invented)."""
+    try:
+        if not RS["on"] or not CFG.get("rank_shadow", True) or ROLE_BACKUP or not cands:
+            return 0
+        now = now or time.time()
+        side = {}
+        for sd in (games or {}).values():
+            for x in sd or ():
+                if isinstance(x, dict) and x.get("ticker"):
+                    side[x["ticker"]] = x
+        rows = []
+        for c in cands:
+            if c.get("kind") not in ("combo", "single", "line") or not c.get("legs"):
+                continue
+            legs = c["legs"]
+            fair_c = [float(l["fair"]) for l in legs if l.get("fair")]
+            px = [float(l["p"]) for l in legs if l.get("p")]
+            if len(fair_c) != len(legs) or len(px) != len(legs):
+                continue
+            fb = [float((side.get(l["ticker"]) or {}).get("fair_book") or l["fair"]) for l in legs]
+            mult = None                                    # pays per $1 staked, from the candidate's own numbers
+            if c.get("pct") and c.get("fair_mult"):
+                mult = float(c["pct"]) * float(c["fair_mult"])
+            elif c.get("price"):
+                mult = 1.0 / float(c["price"])
+            if not mult or mult <= 1 or not math.isfinite(mult):
+                continue
+            pct = float(c["pct"]) if c.get("pct") else (math.prod(fair_c) * mult)
+            ch_books = math.prod(fb)
+            bk = rs_bucket(mult)
+            lgs = sorted({league_key(l["ticker"]) or code for l in legs})
+            league = "+".join(lgs)
+            ch_cal, own_n = own_hit_rate(c["kind"], len(legs), bk, league if len(lgs) == 1 else lgs[0], prior=ch_books)
+            fee_in = FEE_RATE * (1.0 - 1.0 / mult)
+            bids = [(side.get(l["ticker"]) or {}).get("bid") for l in legs]
+            spread = round(1.0 - math.prod(float(b) / float(p) for b, p in zip(bids, px)), 4) if all(bids) else None
+            ev_cal = None if ch_cal is None else ch_cal * mult - 1.0 - fee_in
+            rows.append({"cand": c["id"], "kind": c["kind"], "n": len(legs), "league": league, "bucket": bk, "pct": pct,
+                         "ch_books": ch_books, "ch_cal": ch_cal, "ch_model": float(c.get("chance") or 0) or None, "own_n": own_n,
+                         "mult": mult, "fee": fee_in, "ev_cal": ev_cal, "spread": spread,
+                         "tickers": sorted(l["ticker"] for l in legs),
+                         "game": str(legs[0].get("event") or legs[0]["ticker"].rsplit("-", 1)[0])})
+        if not rows:
+            return 0
+        by_pct = sorted(rows, key=lambda r: -r["pct"])
+        by_ev = sorted(rows, key=lambda r: (r["ev_cal"] is None, -(r["ev_cal"] or 0.0)))
+        for i, r in enumerate(by_pct):
+            r["rank_p"] = i + 1
+        for i, r in enumerate(by_ev):
+            r["rank_e"] = i + 1
+        out = []
+        with RS_BUF["lock"]:
+            if len(RS_BUF["seen"]) > 4000:
+                RS_BUF["seen"].clear()
+            for r in rows:
+                if now - RS_BUF["seen"].get(r["cand"], 0) < RS["gap"]:
+                    continue
+                RS_BUF["seen"][r["cand"]] = now
+                r.update(ts=now, code=code, total=len(rows))
+                out.append(r)
+            RS_BUF["rows"].extend(out)
+            del RS_BUF["rows"][:-RS["buf_max"]]
+        return len(out)
+    except Exception:
+        return 0
+
+
+def _rs_table():
+    db = STORE.get("db")
+    if db is None:
+        return False
+    if RS_BUF["ddl"] is db:
+        return True
+    ok = store_x("create table if not exists rank_shadow(id integer primary key autoincrement, ts real, day text, game text, cand_id text, "
+                 "kind text, n_legs integer, league text, odds_bucket text, price_edge_rank integer, cal_ev_rank integer, n_cands integer, "
+                 "chance_books real, chance_cal real, chance_model real, own_n integer, pct real, pay_mult real, ev_per_dollar_cal real, "
+                 "fee_in real, spread_est real, tickers text, bought integer, hit integer, net_per_dollar real, done real)") is not None
+    ok = store_x("create index if not exists rank_shadow_ts on rank_shadow(ts)") is not None and ok
+    if ok:
+        RS_BUF["ddl"] = db
+    return ok
+
+
+def rs_flush(now=None):
+    """Writes THIS engine copy's queued rank-shadow rows (each leaves the queue the moment it is taken), then prunes by age and row cap.
+    No network. Returns the rows written; never raises."""
+    try:
+        if not STORE.get("db") or not _rs_table():
+            return 0
+        now = now or time.time()
+        with RS_BUF["lock"]:
+            rows, RS_BUF["rows"] = RS_BUF["rows"], []
+        for r in rows:
+            store_x("insert into rank_shadow(ts, day, game, cand_id, kind, n_legs, league, odds_bucket, price_edge_rank, cal_ev_rank, "
+                    "n_cands, chance_books, chance_cal, chance_model, own_n, pct, pay_mult, ev_per_dollar_cal, fee_in, spread_est, tickers) "
+                    "values(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    (r["ts"], time.strftime("%Y-%m-%d", time.gmtime(r["ts"])), r["game"], r["cand"], r["kind"], r["n"], r["league"],
+                     r["bucket"], r["rank_p"], r["rank_e"], r["total"], r["ch_books"], r["ch_cal"], r["ch_model"], r["own_n"], r["pct"],
+                     r["mult"], r["ev_cal"], r["fee"], r["spread"], json.dumps(r["tickers"])))
+        store_x("delete from rank_shadow where ts < ?", (now - RS["days"] * 86400,))
+        n = (store_rows("select count(*) n from rank_shadow") or [{"n": 0}])[0]["n"]
+        if n > RS["max_rows"]:
+            store_x("delete from rank_shadow where id in (select id from rank_shadow order by ts limit ?)", (n - RS["max_rows"],))
+        return len(rows)
+    except Exception:
+        return 0
+
+
+def rs_own_refresh(now=None):
+    """Rebuilds the cache own_hit_rate reads: our settled bets (combos from `bets`, straights from `closes`, paper rows from `sb_paper`),
+    one vote per game (a game's bets are averaged, so a game with five bets counts once). Off the buy path; never raises."""
+    try:
+        if not STORE.get("db"):
+            return 0
+        now = now or time.time()
+        clu = {}                                           # (cell, game) -> [hit, 1] votes
+
+        def vote(kind, tickers, mult, hit, game):
+            try:
+                cell = (kind, len(tickers), rs_bucket(mult), league_key(tickers[0]) or "?")
+                clu.setdefault((cell, game), []).append(1.0 if hit else 0.0)
+            except Exception:
+                pass
+        for r in store_rows("select legs, cost, pays, status from bets where status in ('won','lost') and cost > 0 and pays > 0") or []:
+            t = json.loads(r["legs"] or "[]")
+            if t:
+                vote("combo" if len(t) > 1 else "single", t, r["pays"] / r["cost"], r["status"] == "won", t[0].rsplit("-", 1)[0])
+        for r in store_rows("select bet, kind, price, pays, outcome from sb_paper where outcome is not null and source != 'backfill'") or []:
+            t = json.loads(r["bet"] or "[]")
+            if t and r["pays"] and r["price"]:
+                vote(r["kind"] if r["kind"] in ("single", "line", "combo") else "single", t, r["pays"] / SB_STAKE,
+                     (r["outcome"] or 0) > 0, t[0].rsplit("-", 1)[0])
+        for r in store_rows("select ticker, price, outcome from closes where outcome in ('yes','no') and price > 0") or []:
+            vote("single", [r["ticker"]], 1.0 / r["price"], r["outcome"] == "yes", r["ticker"].rsplit("-", 1)[0])
+        cells = {}
+        for (cell, _g), v in clu.items():
+            h, n = cells.get(cell, (0.0, 0))
+            cells[cell] = (h + sum(v) / len(v), n + 1)
+        RS_OWN["cells"], RS_OWN["at"] = cells, now
+        return len(cells)
+    except Exception:
+        return 0
+
+
+def rs_tick(now=None):
+    """Follow-up pass, record-only: writes the queued rows, refreshes the own-rate cache, and fills each finished row's outcome from Kalshi's
+    public market results: hit (1 / 0, -1 void), whether it was bought (a bet or position on the same legs opened within the window), and the
+    realized net per $1 staked after the fee. A leg that lost settles the combo as lost at once. Never raises; trades nothing."""
+    try:
+        if not STORE.get("db") or not _rs_table():
+            return 0
+        now = now or time.time()
+        written = rs_flush(now)
+        if now - RS_OWN["at"] > RS["refresh"]:
+            rs_own_refresh(now)
+        todo = store_rows("select id, ts, tickers, pay_mult, fee_in from rank_shadow where hit is null and ts > ? and ts < ? "
+                          "order by ts limit 400", (now - 30 * 86400, now - 600)) or []
+        legs = {r["id"]: json.loads(r["tickers"] or "[]") for r in todo}
+        want = list(dict.fromkeys(t for v in legs.values() for t in v))[:150]
+        try:
+            res = _market_results(want) if want else {}
+        except Exception:
+            return written
+        done = 0
+        for r in todo:
+            got = [res.get(t) for t in legs[r["id"]]]
+            if "no" in got:
+                hit = 0
+            elif all(g == "yes" for g in got):
+                hit = 1
+            elif all(g is not None for g in got):
+                hit = -1
+            elif now - r["ts"] > RS["follow_days"] * 86400:
+                hit = -1
+            else:
+                continue
+            net = None if hit < 0 else (r["pay_mult"] if hit else 0.0) - 1.0 - (r["fee_in"] or 0.0)
+            bought = 0
+            if len(legs[r["id"]]) > 1:
+                b = store_rows("select 1 from bets where legs=? and first_seen between ? and ? limit 1",
+                               (json.dumps(legs[r["id"]]), r["ts"] - 60, r["ts"] + RS["buy_window"]))
+            else:
+                b = store_rows("select 1 from ledger where ticker=? and opened between ? and ? limit 1",
+                               (legs[r["id"]][0], r["ts"] - 60, r["ts"] + RS["buy_window"]))
+            bought = 1 if b else 0
+            store_x("update rank_shadow set hit=?, net_per_dollar=?, bought=?, done=? where id=? and hit is null",
+                    (hit, None if net is None else round(net, 4), bought, now, r["id"]))
+            done += 1
+        return written + done
+    except Exception:
+        return 0
+
+
+def rank_gate_rows(rows, min_ev=0.02, min_n=RS["min_n"], top=None):
+    """PURE (for a later go-live; nothing in the engine calls it). From rank-shadow candidate dicts (`ev_per_dollar_cal`, `own_n`, `spread_est`,
+    `chance_cal`) returns the ones a calibrated-EV chooser would keep, best first: a known calibrated chance, at least `min_n` own settled games
+    behind it, and an EV (already net of the fee) that also clears the book spread by `min_ev`. Anything unknown is dropped (fails closed).
+    Does not touch its input."""
+    keep = []
+    for r in rows or ():
+        try:
+            ev, n, ch = r.get("ev_per_dollar_cal"), r.get("own_n"), r.get("chance_cal")
+            if ev is None or ch is None or not n or n < min_n or not math.isfinite(float(ev)):
+                continue
+            if float(ev) - float(r.get("spread_est") or 0.0) < min_ev:
+                continue
+            keep.append(dict(r))
+        except Exception:
+            continue
+    keep.sort(key=lambda r: -float(r["ev_per_dollar_cal"]))
+    return keep[:top] if top else keep
 
 
 # ---- (#193) the early-cut evidence gate IN the engine: the same replay and the same gate shape tools/early_cut_report.py prints (a
