@@ -1,4 +1,4 @@
-# 204: Spectacular pass (issue 172), display only
+# 209: Spectacular pass (issue 172), display only
 
 Nothing here reads or changes a price, bet, cap, Pause, setting or rule. No dollar amount ever counts up.
 
