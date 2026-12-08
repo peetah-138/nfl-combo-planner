@@ -4,7 +4,7 @@
 
 **What it does.** In Full auto, for an ordinary held combo (not the full-slate ticket), the chooser's SELL verdict now sells, through the
 existing automatic cash-out path, but only when ALL of these hold:
-1. The Settings switch "Per-game sell decisions (Full auto)" is on (default on, meaning evidence-gated live) and this is not the backup Mac.
+1. The Settings switch "Per-game sell decisions (Full auto)" is on (default on, meaning evidence-gated live) and this is not the backup Mac. Live selling also needs the record-only rows switch (`chooser_shadow`) on: with no evidence recording a sale could leave no row, so `chooser_live_on` fails closed and the Settings line says so.
 2. Full auto is on. Manual mode is unchanged and still uses the Let it ride slider.
 3. The combo's league has passed the evidence gate for the 'chooser_sell' action (see below), read from memory.
 4. A game is in play, a fresh score is read, and a real, fresh, whole-position cash-out offer is already known.

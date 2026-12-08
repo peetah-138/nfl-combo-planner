@@ -39339,7 +39339,7 @@ CH_LIVE = {"at": 0.0, "by": {}, "ran": 0.0}
 def chooser_live_on():
     """The kill switch (Settings key `chooser_live`, default on), read from the shared settings file too. Unreadable: off (fail closed)."""
     try:
-        return bool(shared_flag("chooser_live"))
+        return bool(shared_flag("chooser_live")) and chooser_on()    # no evidence recording (chooser_shadow off) = no live selling: a sale must leave its acted row
     except Exception:
         return False
 
@@ -39486,6 +39486,8 @@ def chooser_live_view():
     """The read-only Settings line: {"on", "text"}. Counts only, no dollars. Never raises."""
     try:
         if not chooser_live_on():
+            if shared_flag("chooser_live") and not chooser_on():
+                return {"on": False, "text": "Per-game sell decisions: off, live selling needs record-only rows on (they are the evidence)."}
             return {"on": False, "text": "Per-game sell decisions: off (learning is still recorded)."}
         chooser_live_refresh()
         by = CH_LIVE["by"]

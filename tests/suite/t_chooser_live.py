@@ -427,3 +427,18 @@ E.CH_LIVE.update(at=0.0, by={}, ran=0.0)
 E.chooser_live_refresh(NOW, force=True)
 ok("refresh: pregame rows never count (live selling only fires in play)", not E.chooser_live_gate("nhl", NOW)[0] and E.chooser_live_gate("nba", NOW)[0])
 ok("refresh: only rows where the chooser would SELL count", not E.chooser_live_gate("mls", NOW)[0])
+
+# ---- delta review: no evidence recording means no live selling
+E.CFG["chooser_live"] = True; E.CFG["chooser_shadow"] = True; FA["on"] = True; gate(GATE_OK); E.ROLE_BACKUP = False
+SC["sc"] = live; E.SCORES_BY["nba"]["at"] = NOW; OFF["o"] = offer_for(14.0, NOW)
+ok("record-only rows on: a pick is made (unchanged)", E.chooser_live_pick("C1", h, NOW) is not None)
+E.CFG["chooser_shadow"] = False
+ok("record-only rows off with a qualified league: no pick", E.chooser_live_pick("C1", h, NOW) is None)
+ok("record-only rows off: the recheck refuses too", E.chooser_recheck("C1", h, offer_for(14.0, NOW))[0] is False)
+accS, _, _ = scenario("shadow off")
+ok("record-only rows off with a qualified league: no sale", accS == [])
+vS = E.chooser_live_view()
+ok("record-only rows off: the Settings line says why", vS["on"] is False and "record-only rows" in vS["text"])
+E.CFG["chooser_shadow"] = True
+accS2, _, _ = scenario("shadow on")
+ok("record-only rows back on: the sale works again", len(accS2) == 1)
