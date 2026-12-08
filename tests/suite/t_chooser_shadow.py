@@ -396,7 +396,8 @@ calls, logs = [], []
 real_time_time = time.time
 E.can_trade = lambda: True
 E.get_cash_offer = lambda t, f=1.0: (calls.append(("offer", t, f)), {"offer": 2.5, "frac": 1.0, "rfq": "x", "contracts": 20, "at": E.time.time()})[1]
-E.fresh_offer = lambda t: None
+FRESH = {"o": None}
+E.fresh_offer = lambda t: FRESH["o"]         # (#173) None by default; the "fresh" and "hedge" variants below give it a real offer
 E.fetch_account = lambda **k: ([{"ticker": "C1", "status": "pending", "pays": 20}], None)
 E.sold_today = lambda: 0
 E.smart_sell_singles = lambda: []
@@ -459,8 +460,12 @@ def scenario(chooser_mode):
         for rc in recs:
             rc.pop("when", None)
         logtxt = json.dumps(rel(recs, t0), sort_keys=True)
-    return json.dumps({"outs": outs, "calls": calls, "log": logtxt, "mine": rel(json.loads(json.dumps(E.MINE, sort_keys=True, default=str)), t0)},
-                      sort_keys=True, default=str)
+    gl = {n_: rel(json.loads(json.dumps(getattr(E, n_), sort_keys=True, default=str)), t0)    # (#173) the other module state the live path could touch
+          for n_ in ("COMBO_WAIT", "HEDGE_SEEN", "HEDGE_BOOK", "HEDGE_DDL")}
+    gl["SINGLES"] = {k_: E.SINGLES.get(k_) for k_ in ("items", "mk")}   # (its `at` is a clock that differs by run)
+    gl["CFG"] = {k_: v_ for k_, v_ in E.CFG.items() if k_ != "chooser_shadow"}   # the switch itself differs by mode
+    return json.dumps({"outs": outs, "calls": calls, "log": logtxt, "mine": rel(json.loads(json.dumps(E.MINE, sort_keys=True, default=str)), t0),
+                       "globals": gl}, sort_keys=True, default=str)
 
 
 on_run = scenario("on"); rows_on = len(E.CH_BUF["rows"]); acts_on = [r["rules_did"] for r in E.CH_BUF["rows"]]
@@ -472,6 +477,22 @@ ok("the combo was actually sold in the scenario (so the comparison covers a real
 ok("live behaviour is byte-identical with the chooser on and off", on_run == off_run)
 ok("...and with every chooser call raising", on_run == raise_run)
 ok("with it on, rows were recorded (so the on-run really ran the recorder); with it off, none", rows_on >= 1 and rows_off == 0)
+# (#173) the same comparison with a REAL fresh offer (the recorder's fresh_offer path) and with a hedge available (its hedge_for path)
+FRESH["o"] = {"offer": 2.5, "frac": 1.0, "rfq": "x", "contracts": 20, "at": NOW}
+fr_on = scenario("on"); fr_rows = len(E.CH_BUF["rows"]); fr_off = scenario("off"); fr_boom = scenario("raising")
+ok("a real fresh offer: byte-identical with the chooser on, off and raising", fr_on == fr_off == fr_boom)
+ok("a real fresh offer: the recorder read it (rows recorded)", fr_rows >= 1)
+real_hf, real_ah = E.hedge_for, E.CFG.get("auto_hedge")
+E.CFG["auto_hedge"] = True
+E.hedge_for = lambda t, price=None: {"n": 20, "locked": 14.0, "cost": 6.0, "price": 0.3, "ticker": T, "side": "no", "need": []}
+real_ph = E.place_hedge; E.place_hedge = lambda *a, **k: (calls.append(("hedge",) + tuple(str(x) for x in a)), "❌ faked")[1]
+real_bd = E.book_depth; E.book_depth = lambda tk, max_age=60: {"bid": 0.29, "ask": 0.3, "spread": 0.01}
+hg_on = scenario("on"); hg_rows = list(E.CH_BUF["rows"]); hg_off = scenario("off"); hg_boom = scenario("raising")
+E.hedge_for, E.CFG["auto_hedge"], E.book_depth, E.place_hedge = real_hf, real_ah, real_bd, real_ph
+FRESH["o"] = None
+ok("a hedge available: byte-identical with the chooser on, off and raising", hg_on == hg_off == hg_boom)
+ok("a hedge available: the recorder priced the hedge", any(r.get("hedge_c") is not None for r in hg_rows))
+
 ok("the rules' sale shows as what the rules did", "SELL" in acts_on or "CUT" in acts_on)
 ok("the recorder made no trading call of its own", all(c[0] in ("offer", "accept") for c in json.loads(on_run)["calls"]))
 
@@ -480,3 +501,15 @@ src_cycle = func_src("chooser_cycle") + func_src("chooser_cycle_singles") + func
 ok("the sell-path recorder has no network, database or sleep call in its source", not any(w_ in src_cycle for w_ in ("requests.", "store_x", "store_rows", "time.sleep", "get_cash_offer", "fetch_account", "stop_loss_check", "hedge_guard", "hedge_fresh", "log_decision(", "fresh_live_score", "real_ask_gate")))
 ok("the sale follow-up pass calls the chooser's tick and the watcher copy's flush does too", "chooser_tick(now)" in func_src("sale_outcomes") and "chooser_flush(now)" in func_src("shadow_flush"))
 ok("the kill switch is registered in the settings defaults and the shared lists", "chooser_shadow" in E.CFG and "chooser_shadow" in E.SHARED_KEYS)
+
+# (#173) the single-bet cycle reads the "I'll sell it" file once per cycle, not once per single
+_reads = []
+_real_sss, _real_items, _real_at = E.self_sell_set, E.SINGLES["items"], E.SINGLES["at"]
+E.self_sell_set = lambda: (_reads.append(1), {"KXNBAGAME-26NOV19LALBOS-BOS"})[1]
+E.SINGLES["items"] = [{"t": "KXNBAGAME-26NOV19LALBOS-%s" % k_, "side": "yes", "state": "pre", "chance": 0.5, "n": 5, "cost": 1.0}
+                      for k_ in ("LAL", "BOS", "X1", "X2")]
+E.SINGLES["at"] = real_time_time()
+E.CFG["chooser_shadow"] = True
+E.chooser_cycle_singles()
+E.self_sell_set, E.SINGLES["items"], E.SINGLES["at"] = _real_sss, _real_items, _real_at
+ok("the single-bet cycle reads the self-sell file once per cycle (not once per single)", len(_reads) == 1)
