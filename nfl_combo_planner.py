@@ -11934,12 +11934,23 @@ def post_sell(ticker, n, per):
 
 
 @in_scope("sell")
+def fs_iced(t, hold=None):
+    """(#173) True when automation must not sell ticket `t` (a full-slate combo, or a long-shot while identity is unknown). Fails closed:
+    anything unreadable counts as iced. Only reached by the standing-sell paths below, which are off while RESTING_SELLS_OK is False."""
+    try:
+        return t in fs_frozen(hold)[1]
+    except Exception:
+        return True
+
+
 def place_take_profit(ticker, contracts, cost, p=None, steps=None):
     """Put standing sell orders on Kalshi (a ladder in thirds, or one) at the wait-one-more-game
     price. Kalshi keeps them working with your phone closed; each fills only if a buyer pays it."""
     if not RESTING_SELLS_OK:
         return ("Kalshi now only takes sell orders that fill at once, so standing auto-sell orders are off for now. "
                 "Smart sell and auto cash-out still sell for you while you watch.")
+    if fs_iced(ticker):                    # (#173) a full-slate ticket is never given a standing sell (its own exit policy decides)
+        return "No auto-sell for a full-slate combo: its own exit policy decides when to sell."
     n = math.floor(contracts * 100 + 1e-6) / 100
     if n < 1:
         return "Auto-sell needs at least 1 contract."
@@ -11978,6 +11989,8 @@ def retarget_one(t, orders, cost_full, pays_full, p=None):
     moved_at = MINE.setdefault("tp_moved", {})
     if not orders or not RESTING_SELLS_OK or time.time() - moved_at.get(t, 0) < 60:
         return None                         # can't put a standing sell back (V2): leave the old ladder as it is
+    if fs_iced(t):
+        return None                         # (#173) a full-slate ticket's ladder is not moved by this path
     cur = order_steps(orders)
     left = round(sum(k for k, _ in cur), 2) or pays_full
     cost = cost_full * left / max(pays_full, 1e-9)
@@ -12046,8 +12059,14 @@ def autosell_pass():
     acct, _, _ = fetch_account(every_league=True, **({"urgent": True} if sell_read_urgent() else {}))   # (r160) a take-profit read is not skipped by a cooldown
     resting = resting_sells()
     done = []
+    try:
+        ice = fs_frozen(MINE.get("hold"))[1]          # (#173) full-slate tickets (and long shots while identity is unknown) are never auto-sold here
+    except Exception:
+        return []
     for a in acct or []:
         t = a["ticker"]
+        if t in ice:
+            continue
         if a["status"] != "pending" or MINE.get("busy") or t in MINE.get("selling", set()) or hands_off(t) or manual_selling(t):
             continue                       # (#400) manual_selling: Pete's own Cash out tap has this bet right now
         here = t in (MINE.get("hold") or {}) and MINE.get("patterns")

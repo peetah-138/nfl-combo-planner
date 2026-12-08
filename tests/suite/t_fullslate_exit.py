@@ -401,6 +401,20 @@ _lines = [l for l in _buf.getvalue().splitlines() if "can't tell which held tick
 ok("E a missing history file logs one line an hour, no amounts", len(_lines) == 1 and "$" not in _lines[0], _lines)
 E.CFG["fullslate"] = True
 
+# (#173) the standing-sell paths (dead while RESTING_SELLS_OK is False) skip an iced ticket too
+_rs, _asl, _posts, _tpl = E.RESTING_SELLS_OK, E.AUTOSELL, [], E.tp_ladder
+E.RESTING_SELLS_OK = True; E.AUTOSELL = True; E.post_sell = lambda *a, **k: _posts.append(a) or None
+E.tp_ladder = lambda *a, **k: ([(3, 900.0)], "")
+E.MINE["hold"] = {FSM: hold(3)}
+E.CFG["fullslate"] = True
+msg = E.place_take_profit(FSM, 10, 4.0)
+ok("H a full-slate ticket is given no standing sell", not _posts and "full-slate" in msg and "$" not in msg, (msg, _posts))
+E.cancel_take_profit = lambda *a, **k: None
+ok("H a full-slate ticket's resting ladder is not moved", E.retarget_one(FSM, [{"order_id": "o1", "remaining_count_fp": "10.00", "yes_price_dollars": "0.9"}], 4.0, 10.0) is None and not _posts)
+E.MINE["hold"] = {PLAIN: dict(hold(3), p=0.9)}
+ok("H an ordinary combo is not iced", E.fs_iced(PLAIN) is False)
+E.RESTING_SELLS_OK, E.AUTOSELL, E.tp_ladder = _rs, _asl, _tpl
+
 # the text shown to people
 E.CFG["fullslate"] = True
 text = E.fullslate_view()["text"]
