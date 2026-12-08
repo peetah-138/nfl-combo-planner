@@ -40177,7 +40177,7 @@ def chooser_dd_act(t, h, pick, out):
             return skip("the chance could not be worked out")
         item = _cand("combo", item0.get("code"), legs, chance, 0.0, "Double down on a combo already held.", pct=None,
                      fair_mult=round(1.0 / chance, 3), origin="doubledown", doubledown=True, dd_t=t, dd_inp=dict(inp))
-        item.update(id=f"dd:{t}:{day}", stake=round(s, 2), at=int(now), chance=round(chance, 8))
+        item.update(id=f"dd:{t}:{day}", stake=round(s, 2), at=int(now), chance=round(chance, 8), live=False)
         if fal_on(st):
             try:
                 g = FaShareGuard(st, cap=v["cap"], day=day, now=now, budget=float(CFG.get("panel_budget", PANEL["budget"])))

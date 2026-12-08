@@ -110,7 +110,7 @@ def render(rows, edges, expos, min_n=MIN_N):
     unscored = [r for r in scored if _num(r.get("gain_c")) is None]
     acts = {a: sum(1 for r in rows if r.get("would_do") == a) for a in ACTIONS}
     did = {a: sum(1 for r in rows if r.get("rules_did") == a) for a in ACTIONS}
-    disagree = sum(1 for r in rows if r.get("would_do") != r.get("rules_did"))
+    disagree = sum(1 for r in rows if r.get("would_do") in ACTIONS and r.get("would_do") != r.get("rules_did"))
     e_open = [_num(e.get("edge_c")) for e in edges]
     e_open = [x for x in e_open if x is not None]
     e_pos = [e for e in edges if (_num(e.get("edge_c")) or 0) > 0 and _num(e.get("gain_c")) is not None]
