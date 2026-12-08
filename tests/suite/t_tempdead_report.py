@@ -76,7 +76,7 @@ def time_checks():
 
 class Resp:
     def __init__(self, body): self.body, self.headers = body.encode(), {}
-    def read(self): return self.body
+    def read(self, n=-1): return self.body
 
 
 def http_err(url, code, retry_after=None):
@@ -395,6 +395,78 @@ def isolation():
     ok("every zone name loads", all(ZoneInfo(v[2]) for v in T.CITIES.values()))
 
 
+class BigResp:
+    """A response of `size` bytes (optionally gzip-packed); read(n) hands out at most n bytes, like a socket."""
+    def __init__(self, raw, gz=False):
+        import gzip as _gz
+        self.body = _gz.compress(raw) if gz else raw
+        self.headers = {"Content-Encoding": "gzip"} if gz else {}
+    def read(self, n=-1): return self.body if n is None or n < 0 else self.body[:n]
+
+
+def body_limits():
+    M = T
+    lim = M.MAX_BODY_BYTES
+    ok("body cap is about 50 MB", 40_000_000 <= lim <= 60_000_000, lim)
+    small = M.Client(gap=0, opener=lambda r, t: BigResp(b'{"markets": []}'), sleep=lambda s: None)
+    ok("a small plain answer is returned whole", small.get(M.KALSHI + "/markets") == '{"markets": []}')
+    smallgz = M.Client(gap=0, opener=lambda r, t: BigResp(b'{"markets": []}', gz=True), sleep=lambda s: None)
+    ok("a small gzip answer is unpacked", smallgz.get(M.KALSHI + "/markets") == '{"markets": []}')
+    real = M.MAX_BODY_BYTES
+    try:
+        M.MAX_BODY_BYTES = 1000
+        for label, resp in (("plain", BigResp(b"x" * 5000)), ("gzip, big only once unzipped", BigResp(b"x" * 500_000, gz=True))):
+            n = [0]
+            def op(r, t, resp=resp):
+                n[0] += 1; return resp
+            cl = M.Client(gap=0, opener=op, sleep=lambda s: None)
+            try:
+                cl.get(M.KALSHI + "/markets"); msg = None
+            except RuntimeError as e:
+                msg = str(e)
+            ok(f"over-size answer ({label}) stops with a clear error, no retry", msg is not None and "too big" in msg and n[0] == 1, msg)
+        ok("an answer exactly at the cap is accepted", M.Client(gap=0, opener=lambda r, t: BigResp(b" " * 1000), sleep=lambda s: None).get(M.KALSHI + "/markets") == " " * 1000)
+    finally:
+        M.MAX_BODY_BYTES = real
+    # the read itself is bounded: a source that would hand out far more than the cap is only asked for cap + 1 bytes
+    asked = []
+    class Spy:
+        headers = {}
+        def read(self, n=-1): asked.append(n); return b"{}"
+    M.Client(gap=0, opener=lambda r, t: Spy(), sleep=lambda s: None).get(M.KALSHI + "/markets")
+    ok("the socket read is limited to cap + 1 bytes", asked == [lim + 1], asked)
+    bad_gz = type("R", (), {"headers": {"Content-Encoding": "gzip"}, "read": lambda self, n=-1: b"not gzip at all"})()
+    cl = M.Client(gap=0, opener=lambda r, t: bad_gz, sleep=lambda s: None, tries=2)
+    try:
+        cl.get(M.KALSHI + "/markets"); got = None
+    except RuntimeError as e:
+        got = str(e)
+    ok("a damaged gzip answer is retried then gives up plainly", got == "gave up after retries" and cl.calls == 2, (got, cl.calls))
+
+
+def wrong_shape():
+    M = T
+    def cl(txt):
+        return M.Client(gap=0, opener=lambda r, t: Resp(txt), sleep=lambda s: None)
+    def raises(fn):
+        try:
+            fn(); return None
+        except RuntimeError as e:
+            return str(e)
+        except Exception as e:
+            return "WRONG TYPE " + type(e).__name__
+    for label, txt in (("a list", "[1, 2]"), ("a number", "7"), ("null", "null"), ("not JSON", "<html>oops</html>")):
+        m1 = raises(lambda: M._pages(cl(txt), "/markets", {}))
+        m2 = raises(lambda: M.parse_candles(txt))
+        ok(f"market list of the wrong shape ({label}): plain error, no AttributeError", m1 is not None and not m1.startswith("WRONG TYPE") and "market list" in m1, m1)
+        ok(f"candles of the wrong shape ({label}): plain error, no AttributeError", m2 is not None and not m2.startswith("WRONG TYPE") and "candles" in m2, m2)
+    ok("markets that is not a list: plain error", "not a list" in (raises(lambda: M._pages(cl('{"markets": {"a": 1}}'), "/markets", {})) or ""))
+    ok("candlesticks that is not a list: plain error", "not a list" in (raises(lambda: M.parse_candles('{"candlesticks": 5}')) or ""))
+    ok("a candle entry that is not an object: plain error", "not an object" in (raises(lambda: M.parse_candles('{"candlesticks": [1]}')) or ""))
+    ok("empty answers still mean empty", M._pages(cl(""), "/markets", {}) == [] and M.parse_candles("") == [] and M.parse_candles("{}") == [])
+
+
+
 for n, fn in (("math", math_checks), ("bracket", bracket_checks), ("time", time_checks), ("obs", obs_parser), ("entries", entry_rows), ("stats", stats_checks),
-              ("verdict", verdict_checks), ("network", network), ("runs", runs), ("isolation", isolation)):
+              ("verdict", verdict_checks), ("network", network), ("runs", runs), ("isolation", isolation), ("body limits", body_limits), ("wrong shape", wrong_shape)):
     section(n, fn)
