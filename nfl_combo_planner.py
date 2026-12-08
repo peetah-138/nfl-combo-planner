@@ -13093,6 +13093,7 @@ def _accept_with_retries(ticker, o, h, label, frac, agreed, floor=None):
                 MINE["cash"][ticker] = o              # floor: a profit-taking sale: not below cost (unless Flexible judges waiting worse)
                 why = "new"
                 info["stop"], info["low_offer"] = "offer too low", round(o["offer"], 2)
+                rfo_note(ticker, o, bar, floor, net_, fx, h, attempt, info, auto)   # (#172) record-only: ratios, never raises, no network
                 break
         if attempt and auto:
             # The web app is another process: Pete may have tapped Cash out on this combo during the round. Look at the
@@ -32530,6 +32531,7 @@ def sale_outcomes(now=None, every=600):
     rs_tick(now)                                  # (#172) record-only: the rank shadow rows (flush, own-rate cache, then their results)
     hedge_tick(now)                               # (#172) record-only: did each weighed hedge's pick win (hedge_seen.leg_out); never raises
     ecs_tick(now)                                 # (#188) record-only: the early-cut shadow rows (flush, then their results); never raises, adds nothing to n
+    rfo_tick(now)                                 # (#172) record-only: refused-offer rows (flush, then what the offer did next); never raises, adds nothing to n
     if n:
         BOARD["at"] = 0
         ANALYTICS["at"] = 0
@@ -37590,6 +37592,8 @@ def shadow_flush(now=None):
             n += lcs_flush(now)
         if RS_BUF["rows"]:
             n += rs_flush(now)
+        if RFO_BUF["rows"]:
+            n += rfo_flush(now)
         if now - float(ECG_CACHE.get("at") or 0) > 1800:
             ecg_gate(now)
     except Exception:
@@ -38304,6 +38308,191 @@ def pse_prune(now=None):
             store_x("delete from combo_post_sale where rowid in (select rowid from combo_post_sale order by ts limit ?)", (n - PSE["max_rows"],))
     except Exception:
         pass
+
+
+# ---- (#172) refused offers: MEASURE ONLY. An auto cash-out round whose retry offer is judged too low ("offer too low") leaves one compact
+# row here, then a follow-up pass fills what that offer did next and how the combo ended, so a future change to the retry bar rests on
+# evidence, not a hard cutoff. Nothing here changes a sell decision, moves money or reads a result back into the sell path. NO dollar
+# amounts or balances are stored: ratios (offer / smart-sell bar, net offer / cost floor) and `offer_share`, the offer as a share of the
+# payout (a number between 0 and 1, the same for any stake). The row is queued in memory on the sell path (no database call, no network,
+# one short lock) and written by `rfo_flush` from `shadow_flush` / `rfo_tick` (the sale follow-up pass, `sale_outcomes`).
+RFO = {"on": True, "gap": 120, "buf_max": 200, "max_rows": 5000, "days": 90, "follow_days": 5, "wins": (5, 15, 30), "grace": 150,
+       "gate_min_n": 20}
+RFO_BUF = {"rows": [], "seen": {}, "lock": threading.Lock(), "ddl": None}
+RFO_COLS = ("ts", "ticker", "league", "purpose", "auto", "rnd", "ratio_bar", "ratio_floor", "offer_share", "p_start", "p_now", "p_trend",
+            "first_fail", "fail_note")
+
+
+def _rfo_table():
+    db = STORE.get("db")
+    if db is None:
+        return False
+    if RFO_BUF["ddl"] is db:
+        return True
+    ok = store_x("create table if not exists refused_offer(id integer primary key autoincrement, ts real, ticker text, league text, "
+                 "purpose text, auto integer, rnd integer, ratio_bar real, ratio_floor real, offer_share real, p_start real, "
+                 "p_now real, p_trend real, first_fail text, fail_note text, b5 real, b15 real, b30 real, l30 real, "
+                 "sold_later integer, outcome text, done real)") is not None
+    ok = store_x("create index if not exists refused_offer_ts on refused_offer(ts)") is not None and ok
+    if ok:
+        RFO_BUF["ddl"] = db
+    return ok
+
+
+def _rfo_num(x, nd=4):
+    try:
+        x = float(x)
+        return round(x, nd) if math.isfinite(x) else None
+    except (TypeError, ValueError):
+        return None
+
+
+def _rfo_league(t):
+    """The combo's league key (or "mix"), the same grouping the sell-decline summary uses. Never raises."""
+    try:
+        toks = [tk for (_, tk), _ in ((MINE.get("hold") or {}).get(t) or {}).get("need") or []]
+        return bet_key(toks) if toks else "mix"
+    except Exception:
+        return "other"
+
+
+def rfo_note(ticker, o, bar, floor, net, fx, h, attempt, info, auto):
+    """Queues one refused-offer row (ratios only). At most one per combo per RFO['gap'] seconds. Never raises, no I/O, trades nothing."""
+    try:
+        if not RFO["on"] or not ticker or not isinstance(o, dict):
+            return
+        offer = float(o.get("offer") or 0)
+        if not offer > 0:
+            return
+        now = time.time()
+        n = float(o.get("contracts") or 0)
+        p_now = _rfo_num((fx or {}).get("p_now"))
+        p_start = _rfo_num((h or {}).get("p")) if isinstance(h, dict) else None
+        tries = (info or {}).get("tries") or []
+        first = tries[0] if tries else {}
+        purpose = ("cut a loss" if getattr(_CASH_CTX, "cutting", False) else "take a profit") if auto else "tap"
+        row = {"ts": now, "ticker": ticker, "league": _rfo_league(ticker), "purpose": purpose, "auto": int(bool(auto)),
+               "rnd": int(attempt),
+               "ratio_bar": _rfo_num(offer / float(bar)) if bar and float(bar) > 0 else None,
+               "ratio_floor": _rfo_num(float(net) / float(floor)) if floor and float(floor) > 0 and net is not None else None,
+               "offer_share": _rfo_num(offer / n) if n > 0 else None, "p_start": p_start, "p_now": p_now,
+               "p_trend": _rfo_num(p_now - p_start) if p_now is not None and p_start is not None else None,
+               "first_fail": str(first.get("quote") or "")[:20],
+               "fail_note": re.sub(r"[\d$.,]+", "#", str(first.get("error") or ""))[:60]}      # Kalshi's words with every number scrubbed
+        with RFO_BUF["lock"]:
+            if now - RFO_BUF["seen"].get(ticker, 0) < RFO["gap"]:
+                return
+            if len(RFO_BUF["seen"]) > 2000:
+                RFO_BUF["seen"].clear()
+            RFO_BUF["seen"][ticker] = now
+            RFO_BUF["rows"].append(row)
+            del RFO_BUF["rows"][:-RFO["buf_max"]]
+    except Exception:
+        pass
+
+
+def rfo_flush(now=None):
+    """Writes THIS engine copy's queued refused-offer rows (a row leaves the queue the moment it is taken), prunes by age and row cap.
+    No network. Returns the rows written; never raises."""
+    try:
+        if not STORE.get("db") or not _rfo_table():
+            return 0
+        now = now or time.time()
+        with RFO_BUF["lock"]:
+            rows, RFO_BUF["rows"] = RFO_BUF["rows"], []
+        for r in rows:
+            store_x("insert into refused_offer(%s) values(%s)" % (",".join(RFO_COLS), ",".join("?" * len(RFO_COLS))),
+                    tuple(r.get(c) for c in RFO_COLS))
+        store_x("delete from refused_offer where ts < ?", (now - RFO["days"] * 86400,))
+        n = (store_rows("select count(*) n from refused_offer") or [{"n": 0}])[0]["n"]
+        if n > RFO["max_rows"]:
+            store_x("delete from refused_offer where id in (select id from refused_offer order by ts limit ?)", (n - RFO["max_rows"],))
+        return len(rows)
+    except Exception:
+        return 0
+
+
+def _rfo_follow(r, now):
+    """(best, last) later-offer ratios for one row and window set, from the `offers` table the Live refresh writes (real offers only).
+    Returns {col: value}: the ratio of the best real offer seen in the window to the refused one (b5/b15/b30), l30 = the last real offer
+    in the 30-minute window over the refused one; -1.0 = the window closed with no real offer recorded. Windows still open are left out."""
+    out = {}
+    base = float(r.get("offer_share") or 0)
+    for w, col in zip(RFO["wins"], ("b5", "b15", "b30")):
+        if r.get(col) is not None or r["ts"] + w * 60 + RFO["grace"] > now:
+            continue
+        got = store_rows("select ts, offer, pays from offers where combo=? and ts > ? and ts <= ? and real_offer=1 and pays > 0 "
+                         "order by ts", (r["ticker"], r["ts"], r["ts"] + w * 60)) or []
+        shares = [float(g["offer"] or 0) / float(g["pays"]) for g in got]
+        out[col] = _rfo_num(max(shares) / base) if shares and base > 0 else -1.0
+        if col == "b30":
+            out["l30"] = _rfo_num(shares[-1] / base) if shares and base > 0 else -1.0
+    return out
+
+
+def rfo_tick(now=None):
+    """Follow-up pass, record-only (runs in `sale_outcomes`): writes the queued rows, then fills, for rows whose windows have closed, the
+    best later offer over the refused one at 5/15/30 minutes (b5/b15/b30) and the last one at 30 (l30), whether the combo was sold later
+    by another path (sold_later), and how it ended (outcome won/lost/void, 'unknown' after RFO['follow_days'] with no result) from Kalshi's
+    public market results (at most 100 markets). Never raises; trades nothing."""
+    try:
+        if not STORE.get("db") or not _rfo_table():
+            return 0
+        now = now or time.time()
+        written = rfo_flush(now)
+        todo = store_rows("select id, ts, ticker, offer_share, b5, b15, b30, l30, sold_later, outcome from refused_offer "
+                          "where outcome is null and ts > ? and ts < ? order by ts limit 300", (now - 30 * 86400, now - 60)) or []
+        done = 0
+        for r in todo:
+            upd = _rfo_follow(r, now)
+            if not r.get("sold_later") and (store_rows("select 1 from sell_log where ticker=? and result='sold' and ts > ? limit 1",
+                                                       (r["ticker"], r["ts"])) or []):
+                store_x("update refused_offer set sold_later=1 where id=?", (r["id"],))
+                done += 1
+            for col, val in upd.items():
+                store_x("update refused_offer set %s=? where id=? and %s is null" % (col, col), (val, r["id"]))
+                done += 1
+        want = list(dict.fromkeys(r["ticker"] for r in todo if now - r["ts"] > 600))[:100]
+        try:
+            res = _market_results(want) if want else {}
+        except Exception:
+            res = {}
+        for r in todo:
+            got = res.get(r["ticker"])
+            if got is None and now - r["ts"] <= RFO["follow_days"] * 86400:
+                continue
+            if got is None and r["ts"] + 30 * 60 + RFO["grace"] > now:
+                continue
+            oc = "unknown" if got is None else "void" if got == "void" else "won" if got == "yes" else "lost"
+            store_x("update refused_offer set outcome=?, done=?, sold_later=coalesce(sold_later, 0) where id=? and outcome is null",
+                    (oc, now, r["id"]))
+            done += 1
+        return written + done
+    except Exception:
+        return 0
+
+
+def refused_offer_gate_rows(rows, min_n=None):
+    """Pure. The shared evidence gate (KNOB_EVIDENCE, `knob_evidence`) on refused-offer rows, one gate row for everyone ("all") and one per
+    league: {"group", "n", "verdict": COLLECTING | QUALIFIES | FAILS, ...}. The question the gate asks: would TAKING the refused offer have
+    beaten waiting? Per row the gain is 1 - l30 (the last real offer 30 minutes later over the refused one: above 0 = the offer got worse,
+    so taking it was better), on a unit stake, so the bar's '2% of stake' reads as 'the later offer was on average 2% worse'. QUALIFIES means
+    the refusal rule is costing money on that evidence (a later change may loosen it); it changes nothing by itself. Rows with no real
+    later offer (l30 missing or -1) are not scored."""
+    need = min_n if min_n is not None else RFO["gate_min_n"]
+    groups = [("all", None)] + [(lg, lg) for lg in sorted({r.get("league") for r in rows if r.get("league")})]
+    out = []
+    for name, lg in groups:
+        ds = [(r.get("ts") or 0, 1.0 - float(r["l30"]), 1.0) for r in rows
+              if (lg is None or r.get("league") == lg) and r.get("l30") is not None and float(r["l30"]) >= 0]
+        ev = knob_evidence(ds, len(ds), 0)
+        row = {"group": name, "n": len(ds), "need": need, "band": ev["band"], "share": ev["share"], "t": ev["t"], "hold_n": ev["hold_n"],
+               "hold": ev["hold"], "checks": ev["checks"]}
+        row["verdict"] = "COLLECTING" if len(ds) < need or not ev["checks"]["band"] or ev["hold_n"] < KNOB_HOLD_MIN else \
+            ("QUALIFIES" if ev["ok"] else "FAILS")
+        out.append(row)
+    return out
+
 
 
 def _lcs_held_late_combo(r, out, disc=None):
