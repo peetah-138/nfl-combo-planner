@@ -40,7 +40,7 @@ const reduceNow=()=>{try{return matchMedia('(prefers-reduced-motion: reduce)').m
 const stale=()=>{try{return typeof lvStale==='function'?lvStale():true;}catch(e){return true;}};
 const HOLD_MS=1300,seg=new Map(),sc=new Map(),born=new Map();   // per page load: combo -> segment words last drawn; leg -> score text last seen (never stored)
 function remember(m,k,v){m.delete(k);m.set(k,v);while(m.size>SEEN_MAX*4)m.delete(m.keys().next().value);}
-function strip(words,plan,go){const el=document.createElement('i');el.className='spx-prog'+(go&&plan.reveal?' rev':'');el.setAttribute('aria-hidden','true');
+function strip(words,plan,go,el_ms){const el=document.createElement('i');el.className='spx-prog'+(go&&plan.reveal?' rev':'');el.setAttribute('aria-hidden','true');if(el_ms>0)el.style.setProperty('--e',Math.round(el_ms)+'ms');
  const d=tickDelays(words.length);
  words.forEach((w,i)=>{const b=document.createElement('b');b.className='s '+w+(go&&plan.hits.includes(i)?' hit':'');b.style.setProperty('--d',d[i]+'ms');el.appendChild(b);});
  return el;}
@@ -52,10 +52,10 @@ function dress(){const m=document.getElementById('main'),d=S.live;if(!m||!d||d.e
   if(c.group==='pending'){const words=segPlan(c.legs);
    if(words.length){const plan=diffPlan(seg.get(c.t),words);if(go)remember(seg,c.t,words);
     /* the Live screen rebuilds its rows on every paint, so an animation still running when the next paint lands is carried over to it */
-    const b=born.get(c.t),now=Date.now();
+    const b=born.get(c.t),now=Date.now(),ela=b&&now-b.t<HOLD_MS?now-b.t:0;   // elapsed: the redrawn strip resumes where the old one was (negative delay)
     if(b&&now-b.t<HOLD_MS){plan.reveal=plan.reveal||b.rev;b.hits.forEach(i=>{if(i<words.length&&!plan.hits.includes(i))plan.hits.push(i);});}
     if(plan.reveal||plan.hits.length)born.set(c.t,{t:b&&now-b.t<HOLD_MS?b.t:now,rev:plan.reveal,hits:plan.hits.slice()});else born.delete(c.t);
-    r.appendChild(strip(words,plan,go));}}
+    r.appendChild(strip(words,plan,go,ela));}}
   r.querySelectorAll('.leg[data-lk]').forEach(e=>{const k=c.t+'|'+e.dataset.lk,was=sc.get(k),now=e.textContent;remember(sc,k,now);
    if(go&&pulses<MAX_PULSE&&scoreChanged(was,now)&&!/\b(lvhit|lvmiss|chl)\b/.test(e.className)&&Motion.claim(e,'spx',1000)){
     pulses++;e.classList.add('spxp');setTimeout(()=>{try{e.classList.remove('spxp');}catch(x){}},900);}});});}

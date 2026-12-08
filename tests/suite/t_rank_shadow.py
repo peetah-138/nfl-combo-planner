@@ -237,7 +237,7 @@ lo, hi = src.index("def _rs_table"), src.index("def rank_gate_rows")
 outside = src[:lo] + src[hi:]
 ok("F nothing outside the recorder reads rank_shadow", "from rank_shadow" not in outside and "join rank_shadow" not in outside)
 ok("F rank_gate_rows has no call site in the engine", src.count("rank_gate_rows(") == 1)
-ok("F the switch is a known setting, default on, and listed as measurement-only", E.DEFAULTS.get("rank_shadow") is True and any("Rank shadow" in n for n, w in E.FAL_NOT_WIRED))
+ok("F the switch is a known setting, default on, and listed as measurement-only", E.DEFAULTS.get("rank_shadow") is True and any("Ranking practice run" in n for n, w in E.FAL_NOT_WIRED))
 ok("F the panel hook is guarded by its own try", "rank_shadow(code, cands, games)\n    except Exception:\n        pass" in src)
 
 # ---- G. rank_gate_rows is pure and fails closed
