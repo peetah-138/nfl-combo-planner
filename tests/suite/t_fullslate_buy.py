@@ -49,7 +49,7 @@ def slate(n=12, **kw):
 
 
 # ---- A. the plan
-p = E.fullslate_build(slate(12), now=NOW)
+p = E.fullslate_make(slate(12), now=NOW)
 ok("A 12 clean games make one plan, all covered", p and p["covers"] == 12 and p["total"] == 12 and not p["capped"] and p["label"] == "covers 12 of 12 games")
 ok("A one leg per game, the likelier side of each", p and len({l["event"] for l in p["legs"]}) == 12 and all(l["fair"] >= 0.5 for l in p["legs"]))
 ok("A the plan's chance is the product of the legs' calibrated chances", p and abs(p["chance"] - math.prod(l["fair"] for l in p["legs"])) < 1e-12)
@@ -64,23 +64,23 @@ g[evs[1]][0]["p"] = None                                     # unpriced
 g[evs[2]][1]["bid"] = None                                   # one-sided book
 E.KICKOFF[evs[3]] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(NOW - 3600))   # already started
 g[evs[4]] = g[evs[4]][:1]                                    # only one side listed
-p = E.fullslate_build(g, now=NOW, total=12)
+p = E.fullslate_make(g, now=NOW, total=12)
 why = dict(p["skipped"]) if p else {}
 ok("A stale, unpriced, one-sided, started and half-listed games are each left out", p and p["covers"] == 7 and len(p["skipped"]) == 5, p and p["skipped"])
 ok("A and the honest label says 7 of 12", p and p["label"] == "covers 7 of 12 games", p and p["label"])
 ok("A each skip has a plain reason", set(why.values()) == {"no fresh price or sportsbook line", "one-sided book", "already started", "not a two-sided game"}, why)
-ok("A too few clean games: no plan at all", E.fullslate_build(slate(5), now=NOW) is None)
-ok("A nothing and junk: no plan, no error", E.fullslate_build({}, now=NOW) is None and E.fullslate_build(None, now=NOW) is None)
+ok("A too few clean games: no plan at all", E.fullslate_make(slate(5), now=NOW) is None)
+ok("A nothing and junk: no plan, no error", E.fullslate_make({}, now=NOW) is None and E.fullslate_make(None, now=NOW) is None)
 
 g = {}
 for i in range(20):
     e, s = game(i, fair=0.52 + i * 0.02); g[e] = s
-p = E.fullslate_build(g, now=NOW)
+p = E.fullslate_make(g, now=NOW)
 ok("A over the cap: exactly the cap, labelled 'covers 16 of 20 games'", p and p["covers"] == E.FS["max_legs"] and p["total"] == 20 and p["capped"] and p["label"] == "covers 16 of 20 games", p and p["label"])
 kept = {l["event"] for l in p["legs"]}
 cut = [e for e in g if e not in kept]
 ok("A the games left out are the four least likely", len(cut) == 4 and max(max(s["fair"] for s in g[e]) for e in cut) <= min(l["fair"] for l in p["legs"]))
-ok("A a smaller cap is honoured", E.fullslate_build(g, now=NOW, cap=8)["covers"] == 8)
+ok("A a smaller cap is honoured", E.fullslate_make(g, now=NOW, cap=8)["covers"] == 8)
 fit = E.fs_fit(p, (kept, 10, 2))
 ok("A Kalshi's own cap (10) trims to the best 10", fit and fit["covers"] == 10 and fit["label"] == "covers 10 of 20 games" and fit["capped"], fit and fit["label"])
 ok("A a game Kalshi doesn't list together is dropped", E.fs_fit(p, (set(list(kept)[:8]), 99, 2))["covers"] == 8)
@@ -89,7 +89,7 @@ ok("A unreadable rules: no plan (fail closed)", E.fs_fit(p, None) is None and E.
 
 
 # ---- B. the EV gate on the real quote
-pl = E.fullslate_build(slate(10), now=NOW)
+pl = E.fullslate_make(slate(10), now=NOW)
 c = E.fs_item(pl, 2.0, NOW)
 fair_pays = 2.0 / pl["chance"]                               # a quote at 100% of fair value
 ok("B a quote at 99% of fair is refused with a plain reason", "worth buying" in (E.fs_quote_gate(c, {"pays": fair_pays * 0.99}) or ""))
@@ -112,7 +112,7 @@ E._buy_panel_bet = fake_buy
 
 
 def reset():
-    for t in ("panel", "fullslate_claim", "fullslate_plan", "fullslate_exit"):
+    for t in ("panel", "fullslate_claim", "fullslate_rec", "fullslate_exit"):
         E.store_x(f"drop table if exists {t}", ())
     E.STORE["panel_ok"] = False; E.STORE["fs_ok"] = False
     E._panel_table()
@@ -128,7 +128,7 @@ def reset():
     OUTCOME["v"] = (True, "bought", {"market": "KXMVE-FS1", "pct": 1.04, "pays": 400.0})
     E._buy_panel_bet = fake_buy
     E.FS_POOL.clear()
-    E.FS_POOL["nfl"] = (time.time(), E.fullslate_build(slate(12), now=NOW))
+    E.FS_POOL["nfl"] = (time.time(), E.fullslate_make(slate(12), now=NOW))
     E.combo_rules = lambda evs: (set(evs), 99, 2)
 
 
@@ -162,7 +162,7 @@ ok("C that is smaller than a normal combo's stake (the panel's own bet share)", 
 ok("C it is booked in its own panel row (real#fs), state bought", [i["state"] for i in fs_items()] == ["bought"])
 ok("C the claim row says bought, one per week and league", states() == ["bought"])
 ok("C full auto's own book holds its stake (so FaShareGuard sees it)", any(k.endswith("|" + b.get("id", "?")) for k in E.fa_state().get("bets", {})))
-ok("C plan and bought shadow rows are both written", {r["kind"] for r in rows("select kind from fullslate_plan")} >= {"plan", "bought"})
+ok("C plan and bought shadow rows are both written", {r["kind"] for r in rows("select kind from fullslate_rec")} >= {"plan", "bought"})
 n = len(BUYS)
 for k in range(3):
     E.fullslate_pass(now=later(1000 * (k + 1)))
@@ -190,7 +190,7 @@ ok("E Kalshi lists none of the games together: nothing bought", E.fullslate_pass
 
 # the daily cap and the open-bet limit
 reset(); E.fa_set(True, limits={"cap": 2, "max_open": 10, "day_loss": 100})
-ok("F a daily cap too small for its stake: nothing bought, a skip recorded", E.fullslate_pass(now=time.time()) is None and not BUYS and any(r["kind"] == "skipped" for r in rows("select kind from fullslate_plan")))
+ok("F a daily cap too small for its stake: nothing bought, a skip recorded", E.fullslate_pass(now=time.time()) is None and not BUYS and any(r["kind"] == "skipped" for r in rows("select kind from fullslate_rec")))
 day = E._panel_day(time.time())
 reset(); E.fa_set(True, limits={"cap": 30, "max_open": 1, "day_loss": 100})
 E.panel_tx(day, "real", lambda cur, s: ({"at": time.time(), "items": [{"id": "x1", "state": "bought", "stake": 3.0, "legs": [], "kind": "single"}], "budget": 100.0}, "approved"))

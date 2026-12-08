@@ -60,7 +60,7 @@ const FA_ST={moving:'Moving',waiting:'Waiting for data',held:'Held',frozen:'Froz
 function faStatus(T){if(!T)return '';const st=k=>FA_ST[k]||'Unknown',onw=k=>k==='moving'?'On':st(k),   // the loss-cut hold-back is either on in a league or not: "On", not "Moving"
  li=(r,w)=>`<li style="overflow-wrap:anywhere"><span class="tag fast ${esc(r.state)}">${esc((w||st)(r.state))}</span> <b>${esc(r.name||r.league||'')}</b><br><span class="m">${esc(r.text||'')}</span></li>`,
  rows=T.rows||[],act=rows.filter(r=>['moving','held','frozen','unknown'].includes(r.state)),rest=rows.filter(r=>!['moving','held','frozen','unknown'].includes(r.state)),
- R=T.ride||{},C=T.losscut||{},G=T.lossguards||{};
+ R=T.ride||{},C=T.losscut||{},G=T.lossguards||{},H=T.hedge||{};
  return `<div class="m fastat" style="font-size:12.5px;margin:8px 0"><b>What full auto is doing</b>
   <div class="m" style="font-size:12.5px;margin-top:4px;overflow-wrap:anywhere">${esc(T.headline||'Unknown: I could not read this just now.')}</div>
   ${T.brake?`<div class="m" style="font-size:12px;overflow-wrap:anywhere">${esc(T.brake)}</div>`:''}
@@ -71,7 +71,8 @@ function faStatus(T){if(!T)return '';const st=k=>FA_ST[k]||'Unknown',onw=k=>k===
   <div class="m" style="font-size:12px;margin-top:6px"><span class="tag fast ${esc(C.state||'unknown')}">${esc(onw(C.state))}</span> <b>Loss-cut hold-back</b> <span class="m">(needs ${esc(String(C.need==null?20:C.need))} games per league where it would have held a cut back)</span><br><span class="m" style="overflow-wrap:anywhere">${esc(C.text||'')}</span>
    ${(C.leagues||[]).length?`<ul class="fab fastl">${C.leagues.map(r=>li(r,onw)).join('')}</ul>`:''}</div>
   ${G.text?`<div class="m" style="font-size:12px;margin-top:6px"><span class="tag fast ${esc(G.state||'unknown')}">${esc(st(G.state))}</span> <b>Loss guards</b><br><span class="m" style="overflow-wrap:anywhere">${esc(G.text)}</span>${G.early?`<br><span class="m" style="overflow-wrap:anywhere">${esc(G.early)}</span>`:''}
-   ${(G.leagues||[]).length?`<ul class="fab fastl">${G.leagues.map(r=>li(r)).join('')}</ul>`:''}</div>`:''}</details></div>`;}
+   ${(G.leagues||[]).length?`<ul class="fab fastl">${G.leagues.map(r=>li(r)).join('')}</ul>`:''}</div>`:''}
+  ${H.text?`<div class="m" style="font-size:12px;margin-top:6px"><span class="tag fast ${esc(H.state||'unknown')}">${esc(st(H.state))}</span> <b>Hedge check</b><br><span class="m" style="overflow-wrap:anywhere">${esc(H.text)}</span></div>`:''}</details></div>`;}
 /* (#758) "What it learned this week": one plain line per setting (its value now, the last change with the dollars behind it, or
    "no change yet: X of Y bets needed") and how careful the brake is. Display only: the lines come built from the engine (fal_progress). */
 /* "What I learned this week": one plain line per autopilot or Smart Sell step of the last 7 days (what changed, from and to, why, what the

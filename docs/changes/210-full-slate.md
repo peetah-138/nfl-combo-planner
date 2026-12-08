@@ -1,4 +1,4 @@
-# Full-slate combo and its exit policy (issue #204)
+# Full-slate combo and its exit policy (issue #210)
 
 **Section:** Buying (panel combos) and Selling
 
@@ -6,7 +6,7 @@ Pete asked for "a single bet on a full slate of the week's games on NFL" that go
 lock in profit. This ships as its own bet type, "Full-slate combo", behind the kill switch `CFG["fullslate"]` (default ON, Mac only; the Pi
 never trades). Settings shows one read-only line: "Full-slate combo: covers N of M games, still alive / sold or settled / lost" (no money).
 
-**The bet (`fullslate_build`, `fullslate_pass`, `fs_fit`, `fs_quote_gate`).** One combo per NFL week, one leg per game, the likelier side
+**The bet (`fullslate_make`, `fullslate_pass`, `fs_fit`, `fs_quote_gate`).** One combo per NFL week, one leg per game, the likelier side
 by calibrated chance (`calib_fair`), ranked best first. A game is skipped (and why is kept) when it has started, a side is unpriced or has no
 sportsbook line (stale), or the book is one-sided. Fewer than `FS["min_legs"]` (6) usable games means no bet. Leg cap: Kalshi declares no
 cap on the NFL combo collections (`size_max` is 0/undeclared), so the engine ceiling `FS["max_legs"]` = 16 applies, trimmed further by any cap
@@ -16,7 +16,7 @@ never buys unless model chance x payout after fees is positive, and the real quo
 it skips and says why. Full auto must be on. Stake: `FS["share"]` (0.35) of the normal base share, so smaller than any normal combo, at
 most ONE per week per league (`fullslate_claim`, claimed before buying). It books as panel mode `real#fs`, so the daily cap, max open
 bets, bankroll, loss limit, streak brake, Pause and FaShareGuard count it as one unit; `game_exposure` reads only the "real" row so the
-ticket (which touches every game) does not starve other bets. Shadow rows go to `fullslate_plan` (plan versus bought, write-only).
+ticket (which touches every game) does not starve other bets. Shadow rows go to `fullslate_rec` (plan versus bought, write-only).
 
 **The exit policy (`fs_exit_decision`, pure; `fs_cand`, `fs_probe`, `fs_recheck` in `auto_sell_now`).** Decided per evaluation, per ticket (no
 global let-it-ride). It sells only to LOCK PROFIT (never below cost; the loss-cut, stop-loss and plan rules skip this ticket). Inputs: legs

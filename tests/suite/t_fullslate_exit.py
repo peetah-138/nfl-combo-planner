@@ -167,7 +167,7 @@ MUT = {
     "risk number unbounded": ('p["lam"] = min(max(float(p["lam"]), p["lam_lo"]), p["lam_hi"])', 'p["lam"] = float(p["lam"])'),
     "late sells nothing": ("f = max(1.0 if state == \"LATE\" else 0.5, bank_f)", "f = max(0.0, bank_f)"),
 }
-FSRC = SRC[SRC.index("def fs_params"):SRC.index("def fullslate_build")] + FN
+FSRC = SRC[SRC.index("def fs_params"):SRC.index("def fullslate_make")] + FN
 for name, (old, new) in MUT.items():
     src = FN if "p[\"lam\"]" not in old else FSRC
     if src.count(old) != 1:
