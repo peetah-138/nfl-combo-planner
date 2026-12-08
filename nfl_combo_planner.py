@@ -30,6 +30,7 @@ CFG = {
     "include_live": True, # mid-day: allow games already in progress (with safety screens)
     "prop_shadow": True,  # record player-prop prices a pass already read (paper only, write-only); false = off
     "slate_shadow": True, # record slate-concentration aggregates (write-only, nothing reads them); false = off
+    "slate_plan": True,   # (#172) record the weekly football slate plan (measure only: never buys, ranks or sizes); false = off
     "rank_shadow": True,  # (#172) record-only rank shadow: price-edge rank vs calibrated-EV rank for every candidate (write-only, nothing reads it); false = off
     "mom_shadow": True,   # record the momentum-exit shadow (what a drop-based rule WOULD do; write-only, never sells); false = off
     "sig_shadow": True,   # record the early-exit test's shadow tables (write-only, nothing reads them); false = off
@@ -13102,6 +13103,7 @@ def _accept_with_retries(ticker, o, h, label, frac, agreed, floor=None):
                 MINE["cash"][ticker] = o              # floor: a profit-taking sale: not below cost (unless Flexible judges waiting worse)
                 why = "new"
                 info["stop"], info["low_offer"] = "offer too low", round(o["offer"], 2)
+                rfo_note(ticker, o, bar, floor, net_, fx, h, attempt, info, auto)   # (#172) record-only: ratios, never raises, no network
                 break
         if attempt and auto:
             # The web app is another process: Pete may have tapped Cash out on this combo during the round. Look at the
@@ -22480,7 +22482,7 @@ def resolve_closes(limit=150):
         resolve_line_fairs(limit)
     except Exception:
         pass
-    for fn in (mkt_resolve, carry_resolve, skip_close_fill, sale_backfill):   # (#341) the paper tests; (learning data) skip closes, sale results
+    for fn in (mkt_resolve, carry_resolve, skip_close_fill, sale_backfill, slate_resolve):   # (#341) the paper tests; (learning data) skip closes, sale results
         try:
             fn()
         except Exception as err:
@@ -23859,6 +23861,7 @@ def panel_collect(book_snap, code, log=print):
     signal_shadow(code, games, lc_all)                 # early-exit test: write-only recorder, never raises
     broad_shadow(code, every, lc_all)                  # watch-all recorder: write-only, no fetch, never raises
     slate_shadow(code, cands)                          # (#332) slate concentration aggregates: write-only, never raises
+    slate_build(code, None, cands, every)              # (#172) weekly football slate plan: measure only, never raises
     signal_events(code, games)                         # news + game-context recorder: write-only, never raises
     try:                                               # (#483) the live games the panel screened out, with the reason
         scr = {e: (every[e], w) for e, w in (LIVE_WHY.get(code) or {}).items() if e in every}
@@ -32539,6 +32542,7 @@ def sale_outcomes(now=None, every=600):
     rs_tick(now)                                  # (#172) record-only: the rank shadow rows (flush, own-rate cache, then their results)
     hedge_tick(now)                               # (#172) record-only: did each weighed hedge's pick win (hedge_seen.leg_out); never raises
     ecs_tick(now)                                 # (#188) record-only: the early-cut shadow rows (flush, then their results); never raises, adds nothing to n
+    rfo_tick(now)                                 # (#172) record-only: refused-offer rows (flush, then what the offer did next); never raises, adds nothing to n
     if n:
         BOARD["at"] = 0
         ANALYTICS["at"] = 0
@@ -37601,6 +37605,8 @@ def shadow_flush(now=None):
             n += rs_flush(now)
         if CH_BUF["rows"] or CH_BUF["edge"] or CH_BUF["expo"]:
             n += chooser_flush(now)
+        if RFO_BUF["rows"]:
+            n += rfo_flush(now)
         if now - float(ECG_CACHE.get("at") or 0) > 1800:
             ecg_gate(now)
     except Exception:
@@ -38797,6 +38803,191 @@ def pse_prune(now=None):
             store_x("delete from combo_post_sale where rowid in (select rowid from combo_post_sale order by ts limit ?)", (n - PSE["max_rows"],))
     except Exception:
         pass
+
+
+# ---- (#172) refused offers: MEASURE ONLY. An auto cash-out round whose retry offer is judged too low ("offer too low") leaves one compact
+# row here, then a follow-up pass fills what that offer did next and how the combo ended, so a future change to the retry bar rests on
+# evidence, not a hard cutoff. Nothing here changes a sell decision, moves money or reads a result back into the sell path. NO dollar
+# amounts or balances are stored: ratios (offer / smart-sell bar, net offer / cost floor) and `offer_share`, the offer as a share of the
+# payout (a number between 0 and 1, the same for any stake). The row is queued in memory on the sell path (no database call, no network,
+# one short lock) and written by `rfo_flush` from `shadow_flush` / `rfo_tick` (the sale follow-up pass, `sale_outcomes`).
+RFO = {"on": True, "gap": 120, "buf_max": 200, "max_rows": 5000, "days": 90, "follow_days": 5, "wins": (5, 15, 30), "grace": 150,
+       "gate_min_n": 20}
+RFO_BUF = {"rows": [], "seen": {}, "lock": threading.Lock(), "ddl": None}
+RFO_COLS = ("ts", "ticker", "league", "purpose", "auto", "rnd", "ratio_bar", "ratio_floor", "offer_share", "p_start", "p_now", "p_trend",
+            "first_fail", "fail_note")
+
+
+def _rfo_table():
+    db = STORE.get("db")
+    if db is None:
+        return False
+    if RFO_BUF["ddl"] is db:
+        return True
+    ok = store_x("create table if not exists refused_offer(id integer primary key autoincrement, ts real, ticker text, league text, "
+                 "purpose text, auto integer, rnd integer, ratio_bar real, ratio_floor real, offer_share real, p_start real, "
+                 "p_now real, p_trend real, first_fail text, fail_note text, b5 real, b15 real, b30 real, l30 real, "
+                 "sold_later integer, outcome text, done real)") is not None
+    ok = store_x("create index if not exists refused_offer_ts on refused_offer(ts)") is not None and ok
+    if ok:
+        RFO_BUF["ddl"] = db
+    return ok
+
+
+def _rfo_num(x, nd=4):
+    try:
+        x = float(x)
+        return round(x, nd) if math.isfinite(x) else None
+    except (TypeError, ValueError):
+        return None
+
+
+def _rfo_league(t):
+    """The combo's league key (or "mix"), the same grouping the sell-decline summary uses. Never raises."""
+    try:
+        toks = [tk for (_, tk), _ in ((MINE.get("hold") or {}).get(t) or {}).get("need") or []]
+        return bet_key(toks) if toks else "mix"
+    except Exception:
+        return "other"
+
+
+def rfo_note(ticker, o, bar, floor, net, fx, h, attempt, info, auto):
+    """Queues one refused-offer row (ratios only). At most one per combo per RFO['gap'] seconds. Never raises, no I/O, trades nothing."""
+    try:
+        if not RFO["on"] or not ticker or not isinstance(o, dict):
+            return
+        offer = float(o.get("offer") or 0)
+        if not offer > 0:
+            return
+        now = time.time()
+        n = float(o.get("contracts") or 0)
+        p_now = _rfo_num((fx or {}).get("p_now"))
+        p_start = _rfo_num((h or {}).get("p")) if isinstance(h, dict) else None
+        tries = (info or {}).get("tries") or []
+        first = tries[0] if tries else {}
+        purpose = ("cut a loss" if getattr(_CASH_CTX, "cutting", False) else "take a profit") if auto else "tap"
+        row = {"ts": now, "ticker": ticker, "league": _rfo_league(ticker), "purpose": purpose, "auto": int(bool(auto)),
+               "rnd": int(attempt),
+               "ratio_bar": _rfo_num(offer / float(bar)) if bar and float(bar) > 0 else None,
+               "ratio_floor": _rfo_num(float(net) / float(floor)) if floor and float(floor) > 0 and net is not None else None,
+               "offer_share": _rfo_num(offer / n) if n > 0 else None, "p_start": p_start, "p_now": p_now,
+               "p_trend": _rfo_num(p_now - p_start) if p_now is not None and p_start is not None else None,
+               "first_fail": str(first.get("quote") or "")[:20],
+               "fail_note": re.sub(r"[\d$.,]+", "#", str(first.get("error") or ""))[:60]}      # Kalshi's words with every number scrubbed
+        with RFO_BUF["lock"]:
+            if now - RFO_BUF["seen"].get(ticker, 0) < RFO["gap"]:
+                return
+            if len(RFO_BUF["seen"]) > 2000:
+                RFO_BUF["seen"].clear()
+            RFO_BUF["seen"][ticker] = now
+            RFO_BUF["rows"].append(row)
+            del RFO_BUF["rows"][:-RFO["buf_max"]]
+    except Exception:
+        pass
+
+
+def rfo_flush(now=None):
+    """Writes THIS engine copy's queued refused-offer rows (a row leaves the queue the moment it is taken), prunes by age and row cap.
+    No network. Returns the rows written; never raises."""
+    try:
+        if not STORE.get("db") or not _rfo_table():
+            return 0
+        now = now or time.time()
+        with RFO_BUF["lock"]:
+            rows, RFO_BUF["rows"] = RFO_BUF["rows"], []
+        for r in rows:
+            store_x("insert into refused_offer(%s) values(%s)" % (",".join(RFO_COLS), ",".join("?" * len(RFO_COLS))),
+                    tuple(r.get(c) for c in RFO_COLS))
+        store_x("delete from refused_offer where ts < ?", (now - RFO["days"] * 86400,))
+        n = (store_rows("select count(*) n from refused_offer") or [{"n": 0}])[0]["n"]
+        if n > RFO["max_rows"]:
+            store_x("delete from refused_offer where id in (select id from refused_offer order by ts limit ?)", (n - RFO["max_rows"],))
+        return len(rows)
+    except Exception:
+        return 0
+
+
+def _rfo_follow(r, now):
+    """(best, last) later-offer ratios for one row and window set, from the `offers` table the Live refresh writes (real offers only).
+    Returns {col: value}: the ratio of the best real offer seen in the window to the refused one (b5/b15/b30), l30 = the last real offer
+    in the 30-minute window over the refused one; -1.0 = the window closed with no real offer recorded. Windows still open are left out."""
+    out = {}
+    base = float(r.get("offer_share") or 0)
+    for w, col in zip(RFO["wins"], ("b5", "b15", "b30")):
+        if r.get(col) is not None or r["ts"] + w * 60 + RFO["grace"] > now:
+            continue
+        got = store_rows("select ts, offer, pays from offers where combo=? and ts > ? and ts <= ? and real_offer=1 and pays > 0 "
+                         "order by ts", (r["ticker"], r["ts"], r["ts"] + w * 60)) or []
+        shares = [float(g["offer"] or 0) / float(g["pays"]) for g in got]
+        out[col] = _rfo_num(max(shares) / base) if shares and base > 0 else -1.0
+        if col == "b30":
+            out["l30"] = _rfo_num(shares[-1] / base) if shares and base > 0 else -1.0
+    return out
+
+
+def rfo_tick(now=None):
+    """Follow-up pass, record-only (runs in `sale_outcomes`): writes the queued rows, then fills, for rows whose windows have closed, the
+    best later offer over the refused one at 5/15/30 minutes (b5/b15/b30) and the last one at 30 (l30), whether the combo was sold later
+    by another path (sold_later), and how it ended (outcome won/lost/void, 'unknown' after RFO['follow_days'] with no result) from Kalshi's
+    public market results (at most 100 markets). Never raises; trades nothing."""
+    try:
+        if not STORE.get("db") or not _rfo_table():
+            return 0
+        now = now or time.time()
+        written = rfo_flush(now)
+        todo = store_rows("select id, ts, ticker, offer_share, b5, b15, b30, l30, sold_later, outcome from refused_offer "
+                          "where outcome is null and ts > ? and ts < ? order by ts limit 300", (now - 30 * 86400, now - 60)) or []
+        done = 0
+        for r in todo:
+            upd = _rfo_follow(r, now)
+            if not r.get("sold_later") and (store_rows("select 1 from sell_log where ticker=? and result='sold' and ts > ? limit 1",
+                                                       (r["ticker"], r["ts"])) or []):
+                store_x("update refused_offer set sold_later=1 where id=?", (r["id"],))
+                done += 1
+            for col, val in upd.items():
+                store_x("update refused_offer set %s=? where id=? and %s is null" % (col, col), (val, r["id"]))
+                done += 1
+        want = list(dict.fromkeys(r["ticker"] for r in todo if now - r["ts"] > 600))[:100]
+        try:
+            res = _market_results(want) if want else {}
+        except Exception:
+            res = {}
+        for r in todo:
+            got = res.get(r["ticker"])
+            if got is None and now - r["ts"] <= RFO["follow_days"] * 86400:
+                continue
+            if got is None and r["ts"] + 30 * 60 + RFO["grace"] > now:
+                continue
+            oc = "unknown" if got is None else "void" if got == "void" else "won" if got == "yes" else "lost"
+            store_x("update refused_offer set outcome=?, done=?, sold_later=coalesce(sold_later, 0) where id=? and outcome is null",
+                    (oc, now, r["id"]))
+            done += 1
+        return written + done
+    except Exception:
+        return 0
+
+
+def refused_offer_gate_rows(rows, min_n=None):
+    """Pure. The shared evidence gate (KNOB_EVIDENCE, `knob_evidence`) on refused-offer rows, one gate row for everyone ("all") and one per
+    league: {"group", "n", "verdict": COLLECTING | QUALIFIES | FAILS, ...}. The question the gate asks: would TAKING the refused offer have
+    beaten waiting? Per row the gain is 1 - l30 (the last real offer 30 minutes later over the refused one: above 0 = the offer got worse,
+    so taking it was better), on a unit stake, so the bar's '2% of stake' reads as 'the later offer was on average 2% worse'. QUALIFIES means
+    the refusal rule is costing money on that evidence (a later change may loosen it); it changes nothing by itself. Rows with no real
+    later offer (l30 missing or -1) are not scored."""
+    need = min_n if min_n is not None else RFO["gate_min_n"]
+    groups = [("all", None)] + [(lg, lg) for lg in sorted({r.get("league") for r in rows if r.get("league")})]
+    out = []
+    for name, lg in groups:
+        ds = [(r.get("ts") or 0, 1.0 - float(r["l30"]), 1.0) for r in rows
+              if (lg is None or r.get("league") == lg) and r.get("l30") is not None and float(r["l30"]) >= 0]
+        ev = knob_evidence(ds, len(ds), 0)
+        row = {"group": name, "n": len(ds), "need": need, "band": ev["band"], "share": ev["share"], "t": ev["t"], "hold_n": ev["hold_n"],
+               "hold": ev["hold"], "checks": ev["checks"]}
+        row["verdict"] = "COLLECTING" if len(ds) < need or not ev["checks"]["band"] or ev["hold_n"] < KNOB_HOLD_MIN else \
+            ("QUALIFIES" if ev["ok"] else "FAILS")
+        out.append(row)
+    return out
+
 
 
 def _lcs_held_late_combo(r, out, disc=None):
@@ -44614,6 +44805,424 @@ def signal_events(code, games, now=None):
 
 
 # ---- end signal events
+
+# ---- weekly football slate plan (issue #172 PR 1, MEASURE ONLY): a shadow of "one full slate each week". For NFL
+# (Thursday to Monday) and college football (Thursday to Saturday) it writes, per game, what the panel's candidates say
+# the bet(s) would be (singles, spreads, totals, small 2-3 pick combos, larger combos) or "skip: no edge", never padded;
+# NFL also gets ONE full-slate combo (a leg per game, best side each). It reads only what the panel pass already holds in
+# memory (the candidates, the games, the account caches) and changes nothing it is handed. Nothing buys, sizes or ranks
+# from it: it is never read by a decision, has no network on the buy or sell path (its only request is the settled-result
+# lookup in the history loop, beside the closes one), never sleeps, keeps rows in a memory buffer written every few
+# minutes, and every entry point swallows its own errors. Switch: "slate_plan" (default on; false = off). tools/slate_report.py
+# scores it offline against the real buys.
+SLATE_PLAN = {"on": True, "every": 240, "keep_days": 45, "cap": 6000, "buf_cap": 3000, "buf": {}, "gone": set(),
+              "flushed": 0.0, "loaded": set(), "prune": 0.0, "labels": {}, "full_max": 16, "coll_max": None}
+SLATE_WINDOWS = {"nfl": 5, "ncaaf": 3}           # days from Thursday: NFL Thursday-Monday, college Thursday-Saturday
+SLATE_COLS = ("wk", "league", "key", "ts", "game", "games", "bet_type", "n_legs", "planned", "skip_reason", "rank_price",
+              "rank_cal", "cluster", "slot", "bought", "chance", "cost", "ret", "kick", "tickers", "exp_n", "slot_n", "won",
+              "label")
+_SPLOCK = threading.Lock()                       # only ever held for in-memory work
+
+
+def _splan_tables():
+    store_x("create table if not exists slate_plan(wk text, league text, key text, ts real, game text, games text, "
+            "bet_type text, n_legs int, planned int, skip_reason text, rank_price int, rank_cal int, cluster text, "
+            "slot text, bought int, chance real, cost real, ret real, kick real, tickers text, exp_n int, slot_n int, "
+            "won int, label text, primary key(wk, league, key))")
+    store_x("create index if not exists slate_plan_ts on slate_plan(ts)")
+
+
+def _slate_week(code, kick):
+    """Week key (the Thursday's date, Pacific) when a kickoff falls in the league's window, else None."""
+    try:
+        n = SLATE_WINDOWS.get(code)
+        if not n or not kick:
+            return None
+        d = dt.datetime.fromtimestamp(float(kick), PACIFIC).date()
+        back = (d.weekday() - 3) % 7
+        return (d - dt.timedelta(days=back)).isoformat() if back < n else None
+    except Exception:
+        return None
+
+
+def _slate_slot(kick):
+    t = dt.datetime.fromtimestamp(kick, PACIFIC)
+    return f"{t.date().isoformat()}-{t.hour // 3}"
+
+
+def _slate_type(c):
+    n = len(c.get("legs") or ())
+    if c.get("kind") == "combo":
+        return "small" if n <= 3 else "large"
+    t = str((c["legs"][0] or {}).get("ticker") or "").upper()
+    return "spread" if "SPREAD-" in t else "total" if "TOTAL-" in t else "single"
+
+
+def _slate_cost(c):
+    """Cost per $1 of payout, fee included (what the bet is priced at), or None when it can't be read."""
+    if c.get("kind") == "combo":
+        pays = float(c.get("pct") or 0) * float(c.get("fair_mult") or 0)
+        return 1.0 / pays if pays > 1 else None
+    p = float((c["legs"][0] or {}).get("p") or 0)
+    return p + single_fee(p) if 0 < p < 1 else None
+
+
+def _slate_cal(c):
+    """The chance of finishing ahead used for the calibrated order: our own hit rate when a later change adds one,
+    else the calibrated fair chance the candidate already carries."""
+    v = c.get("own_hit_rate")
+    return float(v) if isinstance(v, (int, float)) and 0 < v < 1 else float(c.get("chance") or 0)
+
+
+def _slate_calf(code, side):
+    """A side's calibrated chance (never above the books' own), else the books' chance."""
+    f = float(side.get("fair") or 0)
+    try:
+        return min(f, float(calib_fair(code, f, side.get("ticker"))))
+    except Exception:
+        return f
+
+
+def _slate_full(games, now, cap):
+    """{week: row dict} for the one full-slate NFL combo: one leg per game of the week's window, the best calibrated side
+    of each, every game priced. Fails closed: a week with a game under way is left alone (its row freezes), and one with
+    an unpriced or stale game, a missing quote estimate or no legs gets a not-planned row saying why. When Kalshi's cap
+    on legs is below the games in the week, the best-ranked `cap` games are kept (the row says so)."""
+    by = defaultdict(list)
+    for e, sd in games.items():
+        k = _kick_ts(sd[0]) if sd else None
+        wk = _slate_week("nfl", k)
+        if wk:
+            by[wk].append((k, e, sd))
+    out = {}
+    for wk, gs in by.items():
+        if any(k <= now or any(started(x) for x in sd) for k, _, sd in gs):
+            continue
+        gs.sort(key=lambda t: (t[0], t[1]))
+        base = {"wk": wk, "league": "nfl", "key": "full:" + wk, "ts": now, "game": gs[0][1], "bet_type": "full",
+                "planned": 0, "cluster": "FULL:" + wk, "kick": gs[0][0], "slot": _slate_slot(gs[0][0]),
+                "label": "Full-slate combo", "games": " ".join(e for _, e, _ in gs), "n_legs": len(gs)}
+        legs, bad = [], 0
+        for k, e, sd in gs:
+            two = [s for s in sd if not s.get("tie")]
+            if len(two) != 2 or not all(s.get("fair") and s.get("p") and s.get("src") and not s.get("stale_line") for s in two):
+                bad += 1
+                continue
+            best = max(two, key=lambda s: _slate_calf("nfl", s))
+            legs.append(dict(best, cal=_slate_calf("nfl", best)))
+        if bad or not legs:
+            out[wk] = dict(base, skip_reason=f"skip: {bad or len(gs)} of {len(gs)} games not priced, so no full slate")
+            continue
+        legs.sort(key=lambda s: -s["cal"])
+        hi = min(int(SLATE_PLAN["full_max"]), int(SLATE_PLAN["coll_max"] or SLATE_PLAN["full_max"]))
+        chosen, note = legs[:hi], ""
+        if len(legs) > hi:
+            note = f"partial: best {hi} of {len(legs)} games"
+        chance = math.prod(l["cal"] for l in chosen)
+        row = dict(base, n_legs=len(chosen), chance=round(chance, 6), games=" ".join(l["event"] for l in chosen),
+                   tickers=" ".join(l["ticker"] for l in chosen))
+        try:
+            pq = predict_quote({"legs": chosen, "fair": 1 / chance, "kalshi": 1 / math.prod(l["p"] for l in chosen)})
+        except Exception:
+            pq = None
+        pct = (pq or {}).get("pct")
+        if not pct or chance <= 0 or chance / pct >= 1:
+            out[wk] = dict(row, skip_reason="skip: no usable combo quote estimate, so not planned")
+            continue
+        out[wk] = dict(row, planned=1, skip_reason=note, cost=round(chance / pct, 6), ret=round(pct - 1, 4))
+    return out
+
+
+def _slate_rows(code, window, cands, games, now):
+    """The plan rows (dicts) for one league from the candidates and the games, pure in-memory."""
+    items, universe = [], {}
+    for e, sd in (games or {}).items():
+        k = _kick_ts(sd[0]) if sd else None
+        wk = _slate_week(code, k)
+        if wk and (window is None or wk == window):
+            universe[e] = (wk, k, sd)
+            for x in sd:
+                if x.get("game"):
+                    SLATE_PLAN["labels"][e] = x["game"]
+                    break
+    for c in cands or ():
+        try:
+            if not isinstance(c, dict) or c.get("live") or c.get("kind") == "early" or not c.get("legs"):
+                continue
+            evs = sorted({e for e in _events_of(c) if e})
+            kick = c.get("kick")
+            cost = _slate_cost(c)
+            wk = _slate_week(code, kick)
+            if not evs or not kick or kick <= now or cost is None or not wk or (window is not None and wk != window):
+                continue
+            lead = min(evs, key=lambda e: (_kick_ts({"event": e}) or 9e12, e))
+            items.append({"wk": wk, "league": code, "key": c["id"], "game": lead, "games": " ".join(evs), "_evs": evs,
+                          "bet_type": _slate_type(c), "n_legs": len(c["legs"]), "planned": 1, "skip_reason": "",
+                          "chance": round(_slate_cal(c), 6), "cost": round(cost, 6), "ret": round(float(c.get("ret") or 0), 4),
+                          "kick": kick, "slot": _slate_slot(kick), "tickers": " ".join(l["ticker"] for l in c["legs"]),
+                          "label": (c.get("game") or "") if len(c["legs"]) == 1 else f"{len(c['legs'])}-pick combo"})
+        except Exception:
+            continue                                          # one malformed candidate never loses the pass
+    parent = {}
+
+    def find(x):
+        while parent.setdefault(x, x) != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+    for it in items:
+        find(it["_evs"][0])
+        for e in it["_evs"][1:]:
+            parent[find(e)] = find(it["_evs"][0])
+    comp = defaultdict(list)
+    for e in list(parent):
+        comp[find(e)].append(e)
+    name = {r: min(v) for r, v in comp.items()}
+    slot_n = Counter((it["wk"], it["slot"]) for it in items)
+    try:
+        exp = game_exposure() or {}
+    except Exception:
+        exp = {}
+    by_wk = defaultdict(list)
+    for it in items:
+        it["cluster"] = name[find(it["_evs"][0])]
+        it["slot_n"] = slot_n[(it["wk"], it["slot"])]
+        it["exp_n"] = int((exp.get(it["game"]) or {}).get("n") or 0)
+        by_wk[it["wk"]].append(it)
+    for lst in by_wk.values():
+        for i, it in enumerate(sorted(lst, key=lambda t: (-t["ret"], t["key"])), 1):
+            it["rank_price"] = i
+        for i, it in enumerate(sorted(lst, key=lambda t: (-t["chance"], t["key"])), 1):
+            it["rank_cal"] = i
+    touched = {e for it in items for e in it["_evs"]}
+    for b in SLATE_PLAN["buf"].values():                      # a game already holding a planned bet is not a skip
+        if b["league"] == code and b["planned"] and b["bet_type"] != "full":
+            touched.update((b["games"] or "").split())
+    rows = list(items)
+    for e, (wk, k, sd) in universe.items():
+        if e in touched:
+            continue
+        why = ("skip: already under way" if any(started(x) for x in sd) or (k and k <= now)
+               else "skip: no line to price it" if not any(x.get("src") for x in sd if not x.get("tie"))
+               else "skip: no edge")
+        rows.append({"wk": wk, "league": code, "key": "skip:" + e, "game": e, "games": e, "bet_type": "none", "n_legs": 0,
+                     "planned": 0, "skip_reason": why, "kick": k, "slot": _slate_slot(k) if k else None, "cluster": e,
+                     "label": SLATE_PLAN["labels"].get(e, ""), "exp_n": int((exp.get(e) or {}).get("n") or 0)})
+    if code == "nfl" and window is None:
+        rows += list(_slate_full(games or {}, now, SLATE_PLAN["full_max"]).values())
+    full = {c: None for c in SLATE_COLS}
+    for r in rows:
+        r.pop("_evs", None)
+        for k, v in full.items():
+            r.setdefault(k, v)
+        r["ts"], r["bought"], r["won"] = now, 0, None
+    return rows
+
+
+_SLATE_KEEP = tuple(c for c in SLATE_COLS if c not in ("ts", "bought", "won"))
+
+
+def _slate_merge(code, new, now):
+    """New rows into the memory buffer. A game under way is frozen. A bet planned earlier that this pass no longer plans
+    (a line moved) is demoted to 'dropped'; a skip row for a game that now has a bet goes. Returns rows changed."""
+    changed = 0
+    with _SPLOCK:
+        buf = SLATE_PLAN["buf"]
+        nk = {(r["wk"], code, r["key"]): r for r in new}
+        for k, old in list(buf.items()):
+            if old["league"] != code or k in nk or (old["kick"] or 0) <= now:
+                continue
+            if old["bet_type"] == "none":
+                del buf[k]
+                SLATE_PLAN["gone"].add(k)
+                changed += 1
+            elif old["planned"]:
+                buf[k] = dict(old, planned=0, skip_reason="dropped: no longer clears the bar", ts=now, _d=1)
+                changed += 1
+        for k, r in nk.items():
+            old = buf.get(k)
+            if old and (old["kick"] or 0) <= now:
+                continue
+            if old:
+                r["bought"], r["won"] = old["bought"], old["won"]
+                if all(old.get(c) == r.get(c) for c in _SLATE_KEEP):
+                    continue
+            buf[k] = dict(r, _d=1)
+            changed += 1
+        if len(buf) > SLATE_PLAN["buf_cap"]:
+            for k in sorted(buf, key=lambda k: buf[k]["ts"])[:len(buf) - SLATE_PLAN["buf_cap"]]:
+                del buf[k]
+    return changed
+
+
+def _slate_bought_sets(wks):
+    """The ticker sets Pete (or full auto) really holds: this week's panel bets and the open singles last read."""
+    out = set()
+    days = set()
+    for wk in wks:
+        d0 = dt.date.fromisoformat(wk)
+        days.update((d0 + dt.timedelta(days=i)).isoformat() for i in range(7))
+    for d in days:
+        for c in day_items(d):
+            if c.get("state") in ("bought", "buying", "check"):
+                out.add(frozenset(l.get("ticker") for l in c.get("legs") or [] if l.get("ticker")))
+    try:
+        out.update(frozenset([x["t"]]) for x in _overlap_singles() if x.get("t"))
+    except Exception:
+        pass
+    return out
+
+
+def _slate_flush(now, force=False):
+    """Write the changed buffer rows (at most every `every` seconds), refresh the bought flag, prune. Never raises."""
+    try:
+        if not STORE.get("db") or (not force and now - SLATE_PLAN["flushed"] < SLATE_PLAN["every"]):
+            return 0
+        SLATE_PLAN["flushed"] = now
+        with _SPLOCK:
+            wks = {r["wk"] for r in SLATE_PLAN["buf"].values()}
+        try:
+            held = _slate_bought_sets(wks)
+        except Exception:
+            held = None                                   # unreadable: the flag stays as it was, never guessed
+        with _SPLOCK:
+            buf = SLATE_PLAN["buf"]
+            if held is not None:
+                for r in buf.values():
+                    b = 1 if r["planned"] and r["tickers"] and frozenset(r["tickers"].split()) in held else 0
+                    if b != r["bought"]:
+                        r["bought"], r["_d"] = b, 1
+            rows = [tuple(r.get(c) for c in SLATE_COLS) for r in buf.values() if r.get("_d")]
+            for r in buf.values():
+                r.pop("_d", None)
+            gone, SLATE_PLAN["gone"] = list(SLATE_PLAN["gone"]), set()
+        _splan_tables()
+        db = STORE.get("db")
+        with _SLOCK:
+            own = not db.in_transaction
+            try:
+                if own:
+                    db.execute("begin")
+                for wk, lg, key in gone:
+                    db.execute("delete from slate_plan where wk=? and league=? and key=?", (wk, lg, key))
+                if rows:
+                    db.executemany(f"insert or replace into slate_plan values({','.join('?' * len(SLATE_COLS))})", rows)
+                if own:
+                    db.execute("commit")
+            except Exception as err:
+                if own and db.in_transaction:
+                    try:
+                        db.execute("rollback")
+                    except Exception:
+                        pass
+                console_note(f"slate plan: {type(err).__name__}: {err}")
+        if now - SLATE_PLAN["prune"] > 6 * 3600:
+            SLATE_PLAN["prune"] = now
+            _shadow_prune("slate_plan", SLATE_PLAN["keep_days"], SLATE_PLAN["cap"], now)
+        return len(rows)
+    except Exception as err:
+        try:
+            console_note(f"slate plan: {type(err).__name__}: {err}")
+        except Exception:
+            pass
+        return 0
+
+
+def _slate_load(code, now):
+    """Once per league and run: the league's recent rows from history into the buffer (after a restart)."""
+    if code in SLATE_PLAN["loaded"] or not STORE.get("db"):
+        return
+    SLATE_PLAN["loaded"].add(code)
+    _splan_tables()
+    rows = store_rows("select * from slate_plan where league=? and kick > ?", (code, now - 3 * 86400)) or []
+    with _SPLOCK:
+        for r in rows:
+            r = {c: r.get(c) if hasattr(r, "get") else r[c] for c in SLATE_COLS}
+            SLATE_PLAN["buf"].setdefault((r["wk"], code, r["key"]), r)
+
+
+def slate_build(code, window=None, cands=None, games=None, now=None):
+    """Build and refresh the shadow slate for one football league. `window` = a week key (the Thursday's date) or None for
+    every week the games fall in; `cands` default to the panel pool; `games` = every game the pass read (started ones
+    too). One call per panel pass; the memory buffer is written at most every few minutes. Returns rows changed. Never
+    raises, never changes what it is handed, never fetches."""
+    try:
+        if code not in SLATE_WINDOWS or not CFG.get("slate_plan", SLATE_PLAN["on"]):
+            return 0
+        now = now or time.time()
+        if cands is None:
+            cands = (PANEL_POOL.get(code) or (0, []))[1]
+        _slate_load(code, now)
+        n = _slate_merge(code, _slate_rows(code, window, cands, games or {}, now), now)
+        _slate_flush(now)
+        return n
+    except Exception as err:
+        try:
+            console_note(f"slate plan: {type(err).__name__}: {err}")
+        except Exception:
+            pass
+        return 0
+
+
+def slate_resolve(limit=60):
+    """Settled results for planned slate rows whose games are over (history loop, beside the closes lookup): won = every
+    pick yes, lost = any pick no; unsettled rows wait. Never raises."""
+    try:
+        if not STORE.get("db") or not CFG.get("slate_plan", SLATE_PLAN["on"]):
+            return 0
+        _splan_tables()
+        rows = store_rows("select wk, league, key, tickers from slate_plan where planned=1 and won is null and kick < ? "
+                          "order by kick limit ?", (time.time() - 4 * 3600, limit)) or []
+        res = fetch_results(sorted({t for r in rows for t in (r["tickers"] or "").split()})) if rows else {}
+        n = 0
+        for r in rows:
+            got = [res.get(t) for t in (r["tickers"] or "").split()]
+            won = 0 if "no" in got else 1 if got and all(g == "yes" for g in got) else None
+            if won is not None:
+                store_x("update slate_plan set won=? where wk=? and league=? and key=?", (won, r["wk"], r["league"], r["key"]))
+                with _SPLOCK:
+                    b = SLATE_PLAN["buf"].get((r["wk"], r["league"], r["key"]))
+                    if b:
+                        b["won"] = won
+                n += 1
+        return n
+    except Exception as err:
+        try:
+            console_note(f"slate resolve: {type(err).__name__}: {err}")
+        except Exception:
+            pass
+        return 0
+
+
+def slate_plan_lines(code="nfl", wk=None):
+    """Plain-English lines for "This week's slate": every game with its planned bets or why it is skipped, then the
+    full-slate combo when there is one. Percent chances only, no money. From memory, never raises."""
+    try:
+        with _SPLOCK:
+            rows = [dict(r) for r in SLATE_PLAN["buf"].values() if r["league"] == code]
+        wk = wk or max((r["wk"] for r in rows), default=None)
+        rows = [r for r in rows if r["wk"] == wk]
+        word = {"single": "single", "spread": "spread", "total": "total", "small": "small combo", "large": "big combo"}
+        out, games = [], {}
+        for r in rows:
+            if r["bet_type"] != "full":
+                for e in (r["games"] or "").split():
+                    games.setdefault(e, []).append(r)
+        for e in sorted(games, key=lambda e: (_kick_ts({"event": e}) or 9e12, e)):
+            lab = SLATE_PLAN["labels"].get(e) or e
+            plan = [f"{word.get(r['bet_type'], r['bet_type'])} ({round((r['chance'] or 0) * 100)}% chance)"
+                    for r in games[e] if r["planned"]]
+            why = next((r["skip_reason"] for r in games[e] if not r["planned"] and r["bet_type"] == "none"), "")
+            out.append(f"{lab}: " + (("planned " + ", ".join(plan)) if plan else why or "skip: no edge"))
+        for r in rows:
+            if r["bet_type"] == "full":
+                out.append("Full-slate combo: " + (f"{r['n_legs']} picks, {(r['chance'] or 0) * 100:.2f}% chance to win"
+                                                   + (f" ({r['skip_reason']})" if r["skip_reason"] else "")
+                                                   if r["planned"] else r["skip_reason"] or "not planned"))
+        return out
+    except Exception:
+        return []
+
 
 # ---- paper shadows, part 1 (#323 step 2, #332): player-prop price recorder and slate-concentration recorder. Same
 # pattern as signal_shadow: bounded, errors swallowed, off the trading path, append-only, NEVER read by any decision
