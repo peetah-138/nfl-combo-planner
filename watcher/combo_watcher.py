@@ -2050,6 +2050,8 @@ def panel_loop(odds, conf, every=60):
                 except Exception as err:                  # never lets it hold back bets he already approved
                     log("full auto:", type(err).__name__, err)
                 try:                                      # the one full-slate combo of the week (kill switch: Settings, default on; Mac only)
+                    if H.fs_refresh_due():                # its plan is only trusted for a couple of minutes: rebuild from fresh prices
+                        H.panel_collect(odds.get(H.FS["code"], ""), H.FS["code"], log=log)
                     msg = H.fullslate_pass(paused=bool(conf.get("paused")), may_trade=H.can_trade(), log=log)
                     if msg:
                         log(msg)

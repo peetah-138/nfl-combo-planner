@@ -29,7 +29,7 @@ KICK = NOW + 4 * 3600
 
 ok("the kill switch exists and is ON by default", E.DEFAULTS.get("fullslate") is True and E.CFG.get("fullslate") is True)
 ok("the leg ceiling is a plain number and the minimum is smaller", 6 <= E.FS["min_legs"] < E.FS["max_legs"] <= 20)
-ok("its stake share is smaller than a normal combo's (share of the base under 1)", 0 < E.FS["share"] < 1)
+ok("the plan is only trusted for a couple of minutes, and kickoffs need a margin", 0 < E.FS["pool_age"] <= 120 and E.FS["kick_margin"] >= 120)
 
 
 def game(i, fair=0.60, bid=0.55, ask=0.58, src="book", kick=None):
@@ -156,9 +156,7 @@ ok("C a clean slate buys exactly once, through the buy path", len(BUYS) == 1 and
 b = BUYS[0] if BUYS else {}
 ok("C the bet is the plan: a full-slate combo of 12 legs", b.get("fullslate") and len(b.get("legs", [])) == 12)
 base = E.sizing_base()[0]
-normal = max(E.PANEL_OWN_MIN, round(E.FS["share"] * E.PANEL["max_bet_share"] * base, 2))
-ok("C its stake is the small fixed share, never above it", 0 < b.get("stake", 0) <= normal + 0.001, (b.get("stake"), normal))
-ok("C that is smaller than a normal combo's stake (the panel's own bet share)", normal <= max(E.PANEL_OWN_MIN, round(E.PANEL["max_bet_share"] * base, 2)))
+ok("C its stake is the panel's own smallest bet (the smallest share of all), never more", b.get("stake") == E.PANEL_OWN_MIN, (b.get("stake"), E.PANEL_OWN_MIN))
 ok("C it is booked in its own panel row (real#fs), state bought", [i["state"] for i in fs_items()] == ["bought"])
 ok("C the claim row says bought, one per week and league", states() == ["bought"])
 ok("C full auto's own book holds its stake (so FaShareGuard sees it)", any(k.endswith("|" + b.get("id", "?")) for k in E.fa_state().get("bets", {})))
@@ -189,8 +187,7 @@ reset(); E.combo_rules = lambda evs: (set(), 99, 2)
 ok("E Kalshi lists none of the games together: nothing bought", E.fullslate_pass(now=time.time()) is None and not BUYS)
 
 # the daily cap and the open-bet limit
-reset(); E.fa_set(True, limits={"cap": 2, "max_open": 10, "day_loss": 100})
-ok("F a daily cap too small for its stake: nothing bought, a skip recorded", E.fullslate_pass(now=time.time()) is None and not BUYS and any(r["kind"] == "skipped" for r in rows("select kind from fullslate_rec")))
+ok("F the lowest cap Pete can set is exactly the stake: the smallest share fits", E.FA_LIMITS["cap"][0] >= E.PANEL_OWN_MIN)
 day = E._panel_day(time.time())
 reset(); E.fa_set(True, limits={"cap": 30, "max_open": 1, "day_loss": 100})
 E.panel_tx(day, "real", lambda cur, s: ({"at": time.time(), "items": [{"id": "x1", "state": "bought", "stake": 3.0, "legs": [], "kind": "single"}], "budget": 100.0}, "approved"))
@@ -244,3 +241,55 @@ src = open("wahome/engine.py", encoding="utf-8").read()
 ok("K the buy path routes full-slate bets to the EV gate on the real quote", 'fs_quote_gate(c, q) if c.get("fullslate") else _sb_quote_under_fair' in src)
 ok("K the Pi can never reach the buy: needs can_trade and the watcher's may_trade", "if not fs_on() or not may_trade or not can_trade():" in src)
 ok("K a plan is only published when the switch is on", "if fs_on() else None)" in src)
+
+# ---- L. the money-review fixes
+# a Monday-night slate: the claim key comes from the games' own kickoffs, and a game in the NEXT week is never mixed in
+mon = (_dt.datetime.now(E.PACIFIC) + _dt.timedelta(days=(0 - _dt.datetime.now(E.PACIFIC).weekday()) % 7 + 7)).replace(hour=17, minute=0, second=0, microsecond=0)
+g = {}
+for i in range(10):
+    e, s = game(i, fair=0.56 + i * 0.01, kick=(mon - _dt.timedelta(hours=40 - i)).timestamp())
+    g[e] = s
+e, s = game(10, fair=0.7, kick=(mon + _dt.timedelta(days=3)).timestamp()); g[e] = s          # next Thursday
+e, s = game(11, fair=0.6, kick=mon.timestamp()); g[e] = s                                      # Monday night itself
+pm = E.fullslate_make(g, now=(mon - _dt.timedelta(days=5)).timestamp())
+ok("L Monday cross-week: the key is the Monday the earliest game ends in, and next week's game is dropped",
+   pm and pm["week"] == mon.date().isoformat() and pm["covers"] == 11 and any("another week" in w for _, w in pm["skipped"]), pm and (pm["week"], pm["covers"], pm["skipped"]))
+ok("L the Monday-night game itself is in this week's slate", pm and any(abs(_k - mon.timestamp()) < 1 for _k in (E._kick_ts(l) for l in pm["legs"])))
+ok("L a Monday-night game gets the same key whether the clock reads Monday or the week before",
+   pm and E.fullslate_make(g, now=mon.timestamp() - 3600)["week"] == pm["week"])
+
+# a one-sided book (no bid, or an ask of 100c) is not priced
+g1 = slate(12); ev1 = list(g1)
+g1[ev1[0]][0]["bid"] = 0
+g1[ev1[1]][1]["p"] = 1.0
+p1 = E.fullslate_make(g1, now=NOW, total=12)
+ok("L a side with bid 0 or ask 100c: that game is left out as one-sided", p1 and p1["covers"] == 10 and [w for _, w in p1["skipped"]].count("one-sided book") == 2, p1 and p1["skipped"])
+
+# the kickoff check: right before the claim, and an unknown kickoff is a refusal
+reset(); pp = E.FS_POOL["nfl"][1]
+ok("L fs_kick_why: all games ahead and known: no reason", E.fs_kick_why(pp["legs"], NOW) is None)
+E.KICKOFF[pp["legs"][0]["event"]] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(NOW + 30))
+ok("L a game about to start (inside the margin): refused", E.fs_kick_why(pp["legs"], NOW) is not None)
+E.fullslate_pass(now=time.time())
+ok("L the pass buys nothing when a game is about to start, and records why", not BUYS and any(r["kind"] == "skipped" for r in rows("select kind from fullslate_rec")))
+E.KICKOFF.pop(pp["legs"][0]["event"], None)
+ok("L an unknown kickoff time is a refusal (fail closed)", E.fs_kick_why(pp["legs"], NOW) is not None and E.fs_kick_why([], NOW) is not None)
+reset()
+ok("L the stake is the panel's own smallest bet", E.fullslate_pass(now=time.time()) and BUYS and BUYS[0]["stake"] == E.PANEL_OWN_MIN)
+
+# identity written BEFORE the order: no market, no order
+reset(); wk = E.FS_POOL["nfl"][1]["week"]; E._fs_tables()
+E.store_x("insert into fullslate_claim values(?,?,?,?,?,?,?,?,?,?)", (wk, "nfl", "buying", f"fullslate:nfl:{wk}", 1, 0, time.time(), None, 12, 12))
+cid = {"id": f"fullslate:nfl:{wk}"}
+ok("L no market from Kalshi: refused, nothing written", E.fs_record_identity(cid, None) is not None)
+ok("L a market is written to the claim row before the order", E.fs_record_identity(cid, "KXMVE-ZZ") is None and rows("select market from fullslate_claim")[0]["market"] == "KXMVE-ZZ")
+ok("L ...and the ticket is then recognised as the full slate's", "KXMVE-ZZ" in E.fs_tickers())
+ok("L a junk id is refused, never raised", E.fs_record_identity({"id": "junk"}, "KXMVE-Q") is not None)
+
+# source order: kickoff + identity before accept_offer; the shares are only touched after the claim held
+src = open("wahome/engine.py", encoding="utf-8").read()
+a_ = src.index("why = fs_kick_why(c[\"legs\"]) or fs_record_identity(c, market)")
+ok("L the kickoff check and the identity write sit before accept_offer", a_ < src.index("r = accept_offer(1, skip_cap=True)", a_) and src.index("r = accept_offer(1, skip_cap=True)", a_) - a_ < 1500)
+b_ = src.index('panel_tx(day, "real#fs", claim)')
+ok("L full auto's share book is updated only after the claim held", b_ < src.index("_fa_update(lambda x: x[\"bets\"].update", b_) and "if not claimed:\n        return None\n    _fa_update" in src)
+ok("L the panel refresh helper exists and answers yes/no", E.fs_refresh_due() in (True, False))
