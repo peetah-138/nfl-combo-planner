@@ -38934,9 +38934,10 @@ def chooser_cycle_singles(now=None):
             return 0
         now = now or time.time()
         n = 0
+        mine = self_sell_set()                       # (#173) one file read per cycle, not one per single (`hands_off` is `t in self_sell_set()`)
         for x in list(SINGLES["items"]):
             try:
-                if x.get("state") not in ("live", "pre") or hands_off(x["t"]):
+                if x.get("state") not in ("live", "pre") or (bool(x["t"]) and x["t"] in mine):
                     continue
                 if _chooser_due(("r", x["t"]), now):
                     n += _chooser_put("rows", _chooser_row(x["t"], x.get("side"), _chooser_inputs_single(x, now), "HOLD", now), ("r", x["t"]), now)
