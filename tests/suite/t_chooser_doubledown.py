@@ -98,8 +98,8 @@ ok("decide: junk never raises", all(E.chooser_dd_decide(x)["action"] == "HOLD" f
 ok("decide: a doubled chance (q over 1) holds", E.chooser_dd_decide(dict(H_INP, q=1.5, ask_c=40.0))["action"] == "HOLD")
 
 # ---- 3. the evidence gate: only this action's own rows, strict bar
-def mk(i, g, act="DOUBLE_DOWN", acted=0, tk=None, lg="nba", day=None, rv=None):
-    return {"ts": 1000.0 + (i if day is None else day * 86400 + i), "ticker": tk or "G%d" % i, "league": lg, "would_do": act, "rules_did": "HOLD", "gain_c": g, "acted": acted,
+def mk(i, g, act="DOUBLE_DOWN", acted=0, tk=None, lg="nba", day=None, rv=None, live=1):
+    return {"ts": 1000.0 + (i if day is None else day * 86400 + i), "ticker": tk or "G%d" % i, "league": lg, "would_do": act, "rules_did": "HOLD", "gain_c": g, "acted": acted, "live": live,
             "rule_v": E.DD["rule_v"] if rv is None else rv or None}
 
 
@@ -422,7 +422,7 @@ ok("act: Full auto's own book holds the new stake", f"{day}|dd:{T}:{day}" in (E.
 lg = log_text()
 ok("act: logged as a per-game double down with the price and no dollar text", '"why": "chooser double down"' in lg and '"result": "doubled"' in lg and "$" not in lg and '"paid_c"' in lg)
 ok("act: the phone line is plain words with no dollar sign or digits for money", out and all("$" not in o_ and not any(c.isdigit() for c in o_) for o_ in out), out)
-ok("act: its evidence row is recorded as acted on the real price paid", any(r.get("would_do") == "DOUBLE_DOWN" and r.get("acted") == 1 and abs(r["rules_val_c"] - 40.0) < 0.01 and r.get("rule_v") == E.DD["rule_v"] for r in E.CH_BUF["rows"]), E.CH_BUF["rows"])
+ok("act: its evidence row is recorded as acted on the real price paid", any(r.get("would_do") == "DOUBLE_DOWN" and r.get("acted") == 1 and abs(r["rules_val_c"] - (40.0 + 100.0 * E.single_fee(0.40))) < 0.01 and r.get("rule_v") == E.DD["rule_v"] for r in E.CH_BUF["rows"]), E.CH_BUF["rows"])
 ok("act: the result strings are not sale results (no sale log, no daily sale count)", "doubled" not in E.SALE_RESULTS and "double check" not in E.SALE_RESULTS and "double failed" not in E.SALE_RESULTS)
 E.sold_today = REAL_ST = E.sold_today
 pick2, res2, out2 = attempt()
@@ -508,6 +508,25 @@ ok("quote gate: ... and it still counts as the one try (the marker stays, no ret
 ok("quote gate: a refusal leaves a plain 'double failed' line with no dollars", '"result": "double failed"' in log_text() and "$" not in log_text())
 pick, res, out = attempt()
 ok("quote gate: asked again: nothing at all", len(QUOTES) == 1 and not orders())
+# the quote is priced BEFORE Kalshi's fee: the gate adds it. Find the dearest quote that still buys, and one that clears the margin only without the fee.
+best = None
+for q10 in range(400, 480, 2):
+    world(); CLOCK["q"] = q10 / 10.0
+    attempt()
+    if orders():
+        best = q10 / 10.0
+ok("quote gate: some quotes buy (the sweep found a boundary)", best is not None and best < 47.0, best)
+world(); CLOCK["q"] = best
+attempt()
+ok("quote gate: the price kept for the evidence row is the all-in price (quote + Kalshi's fee)", any(r.get("acted") == 1 and abs(r["rules_val_c"] - (best + 100.0 * E.single_fee(best / 100.0))) < 0.01 for r in E.CH_BUF["rows"]), E.CH_BUF["rows"][-1:])
+inp_ = dict(E._chooser_inputs(T, E.MINE["hold"][T], NOW), q=0.77 * 0.78)
+edge_only = [q10 / 10.0 for q10 in range(int(best * 10) + 1, 480)
+             if E.chooser_dd_decide(dict(inp_, ask_c=q10 / 10.0), {"edge_c": E.CHOOSER["edge_c"]})["action"] == "DOUBLE_DOWN"
+             and E.chooser_dd_decide(dict(inp_, ask_c=q10 / 10.0 + 100.0 * E.single_fee(q10 / 1000.0)), {"edge_c": E.CHOOSER["edge_c"]})["action"] != "DOUBLE_DOWN"]
+ok("quote gate: there are quotes that clear the margin only WITHOUT the fee", bool(edge_only), best)
+world(); CLOCK["q"] = edge_only[0]
+attempt()
+ok("quote gate: a quote that clears the margin only without the fee buys nothing", not orders() and E.load_json(E.DOUBLED, {}).get(T, {}).get("state") == "refused", edge_only[:2])
 world(); CLOCK["q"] = 95.0
 attempt()
 ok("quote gate: a price over what holding is worth buys nothing", not orders())
@@ -628,6 +647,8 @@ ok("buy ratio: the default markup is a real markup over the board product", E.DD
 ok("buy ratio: with no quotes learned the conservative default markup is used and it is not learned", E.dd_buy_ratio(2) == (E.DD["ratio_default"], False))
 br_set([0.8] * (E.DD["ratio_min_n"] - 1))
 ok("buy ratio: one quote short of the minimum is still the default", E.dd_buy_ratio(2) == (E.DD["ratio_default"], False))
+br_set([0.5] * 4 + [0.8] * 4)
+ok("buy ratio: an even count takes the CHEAPER payout (the dearer price multiple), the conservative middle", E.dd_buy_ratio(2) == (2.0, True), E.dd_buy_ratio(2))
 br_set([0.8] * E.DD["ratio_min_n"])
 ok("buy ratio: at the minimum the median of the real quotes is used, as a price multiple (the inverse of payout over board payout)", E.dd_buy_ratio(2) == (1.25, True), E.dd_buy_ratio(2))
 br_set([0.5, 0.6, 0.7, 0.8, 0.9, 0.2, 0.2, 0.2, 0.2])
@@ -678,6 +699,15 @@ except OSError:
     pass
 E.CH_BUF["seen"].clear(); E.CH_BUF["rows"].clear()
 ok("shadow: the rows carry the rule version", E.chooser_dd_shadow(T, h, NOW) == 1 and all(r.get("rule_v") == E.DD["rule_v"] for r in E.CH_BUF["rows"] if r.get("would_do") == "DOUBLE_DOWN"), E.CH_BUF["rows"])
+_ri = E._chooser_inputs
+E._chooser_inputs = lambda t_, h_, now_: dict(_ri(t_, h_, now_), live=False)
+E.CH_BUF["seen"].clear(); E.CH_BUF["rows"].clear()
+ok("shadow: a game not in play records nothing (the act only runs in play)", E.chooser_dd_shadow(T, h, NOW) == 0 and not E.CH_BUF["rows"])
+E._chooser_inputs = _ri
+ok("shadow: the rule version moved to 3 (rows recorded before the in-play rule are never evidence)", E.DD["rule_v"] >= 3)
+ok("gate rows: a double-down row not from a game in play never counts", E.chooser_gate_rows([mk(i, 10.0 + (1 if i % 2 else -1), day=i % 4, live=0) for i in range(40)], group="nba", action="DOUBLE_DOWN", min_days=3, **STRICT)["verdict"] != "QUALIFIES"
+   and E.chooser_gate_rows([mk(i, 10.0 + (1 if i % 2 else -1), day=i % 4) for i in range(40)], group="nba", action="DOUBLE_DOWN", min_days=3, **STRICT)["verdict"] == "QUALIFIES")
+ok("gate rows: the refresh reads the in-play column", "rule_v, live from chooser_shadow" in ENG)
 E.CFG["chooser_doubledown"] = True
 
 # the double down's own small daily cap (the shared sale cap is not touched)

@@ -3219,7 +3219,7 @@ ignored, gate dedupe removed), `t_chooser_report.py`.
   train and holdout gaining, bootstrap low > 0, read under 6h, fail closed, `live=1` rows of `DOUBLE_DOWN` only (`chooser_gate_rows` counts
   them only when that action is asked for). `chooser_dd_decide` is pure and FORWARD-looking (sunk cost never enters: HOLD unless one more contract's risk-adjusted
   value less its all-in price after fees is MORE than the 5-cent margin and q >= `DD["min_q"]`; a tie holds). Shadow/acted rows carry `rule_v`
-  (`DD["rule_v"]`, 2): the gate reads only the current version. Record-only rows from `chooser_cycle` (`chooser_dd_shadow`, behind
+  (`DD["rule_v"]`, 3; in-play rows only, quote gate adds Kalshi's fee to the pre-fee quote): the gate reads only the current version. Record-only rows from `chooser_cycle` (`chooser_dd_shadow`, behind
   `chooser_shadow`, skipped for already-doubled combos); the ask is the board-price product x `dd_buy_ratio` (median of ALL real quotes from the existing
   `combo_buy_ratio.json`, which `get_offer` fills before the cut-off check; same board base as `_chooser_board_price`; default 1.12 until 8 quotes) plus the Kalshi fee and a pad. Scoring is
   settlement-only (ignores early-sale fees).

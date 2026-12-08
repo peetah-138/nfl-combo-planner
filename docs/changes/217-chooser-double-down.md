@@ -22,16 +22,16 @@ leaves nothing live). Real double downs write an acted row scored on the price a
 record back under the bar. Double-down rows are never seen by the SELL, CUT or HEDGE gates (`chooser_gate_rows` only counts them when its
 own action is asked for), and theirs never read those.
 
-**Rule version.** Rows carry `rule_v` (now 2, `DD["rule_v"]`). The gate (`chooser_gate_rows`, so also the live refresh) reads only
+**Rule version.** Rows carry `rule_v` (now 3, `DD["rule_v"]`). The gate (`chooser_gate_rows`, so also the live refresh) reads only
 `DOUBLE_DOWN` rows of the current version; rows with no version or an older one (recorded under the first, averaging-down rule, or at an
-unrealistic price) are never evidence. The database column is added to older databases on start.
+unrealistic price, or before the in-play rule and the quote-fee fix) are never evidence. Only rows from a game IN PLAY count ("live" on a row means in play, not the live-money flag): the shadow records nothing pre-game, the act only runs in play, and the gate and the live refresh skip any double-down row that is not in play. The database column is added to older databases on start.
 
 **Record-only rows.** `chooser_cycle` records a `DOUBLE_DOWN` row (behind `chooser_shadow`, not behind the new switch) for a held, unhedged
 combo that has not already been doubled, whose estimated ALL-IN price would pass the rule above. Once per ten-minute gap per combo. The
 estimate (`_chooser_dd_ask`) is the open picks' board prices multiplied (the same board prices the quote ratio is measured against), times a
 multiple, plus Kalshi's own fee and a small pad. The multiple is learned from the existing quote record (`combo_buy_ratio.json`, written by
 `get_offer` through `note_buy_ratio` for EVERY readable quote, before the cut-off is looked at, so expensive quotes that were refused count
-too): the median of what real quotes cost over the board product, for the same number of picks, never under 1.0, used once at least 8
+too): the median of what real quotes cost over the board product, for the same number of picks, never under 1.0 (with an even count, the middle that gives the HIGHER price multiple), used once at least 8
 quotes are known. With fewer it fails toward collecting: a conservative default markup of 12 percent. The fee is always added (the quotes
 are priced before it), so a row is only recorded when the bet still looks good at a pessimistic price. Nothing learned by the first version of
 this record (`combo_buyratio.json`) is read. Scored later as one more contract bought at that price against not buying it
@@ -51,7 +51,7 @@ not buying), but early-sale fees are not in the record.
   all still open.
 - Needs a fresh score and a two-sided book on every open pick, live prices for every pick, and the fresh chance.
 - Judged again on Kalshi's REAL quote inside the buy (`chooser_dd_quote_gate`): the quote must be for the market already held, and at the
-  real all-in price (fee and markup included) its forward value must still be more than the margin. Otherwise nothing is bought and the quote is
+  real all-in price (the quote is priced before Kalshi's fee, so the fee is added to it; the added fee is also what the evidence row records) its forward value must still be more than the margin. Otherwise nothing is bought and the quote is
   dropped. The try still counts as used.
 - Checked again at the moment of the order: the marker, `can_trade`, the cap and the guards all sit before the account is read, and the
   panel claim refuses an item already on the book (checked, not assumed).
@@ -68,5 +68,5 @@ goes on top of a sale or a hedge in the same pass.
 
 **Tests.** `t_chooser_doubledown.py` (new): registration, the strict switch, the pure decision (price up but still worth it buys; price below what was paid but not worth it holds; margin, tie, zero value, chance floor, sunk cost never changes the answer), the rule version, the learned buy ratio and the all-in ask, the own daily limit, the gate, scoring,
 shadow rows, every guard through a fake Kalshi with zero orders, the one-try marker, the quote gate, the full order path, order of events,
-Full auto limits, and the sell pass with the switch off (zero orders, identical to a failing gate). A mutation script (117 mutants) breaks
+Full auto limits, and the sell pass with the switch off (zero orders, identical to a failing gate). A mutation script (123 mutants) breaks
 each rule in turn; every mutant is caught, none dropped (the act-time marker, `can_trade` and asked-stamp guards are pinned by their own tests).

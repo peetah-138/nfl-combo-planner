@@ -39418,6 +39418,8 @@ def chooser_gate_rows(rows, group=None, since=0.0, action=None, t_bar=None, min_
                 continue
             if r["would_do"] == "DOUBLE_DOWN" and (_chn(r.get("rule_v")) or 0) < DD["rule_v"]:
                 continue                   # (PR D) a double-down row recorded under an older rule (or with no version) is never evidence
+            if r["would_do"] == "DOUBLE_DOWN" and not r.get("live"):
+                continue                   # (PR D) only rows from a game IN PLAY ("live" = in play, not the live-money flag) count: the act never runs pre-game
             if skip and r.get("ticker") in skip:
                 continue
             if loss_bars is not None and r["would_do"] == "CUT" and not r.get("acted"):
@@ -39528,7 +39530,7 @@ def chooser_live_refresh(now=None, force=False):
             CH_LIVE["by"], CH_LIVE["act"] = {}, {"CUT": {}, "HEDGE": {}, "DOUBLE_DOWN": {}}
             return 0
         skip = _chooser_gate_skip()
-        sql = ("select ts, ticker, league, would_do, rules_did, gain_c, acted, q, rule_v from chooser_shadow where scored=1 and kind='combo' "
+        sql = ("select ts, ticker, league, would_do, rules_did, gain_c, acted, q, rule_v, live from chooser_shadow where scored=1 and kind='combo' "
                "and would_do=? and live=1 and gain_c is not null order by ts desc limit ?")
         rows = store_rows(sql, ("SELL", CHOOSER["live_rows"]))
         by = {}
@@ -39912,8 +39914,8 @@ def chooser_cuthedge_view():
 # frozen or pending-sell combo; and its own value must be positive after fees AND beat HOLD by the margin on the real quote.
 DOUBLED = os.path.join(HERE, "combo_doubled.json")    # combo market -> {"at", "state": trying|bought|check|refused}; written before any order
 _DOUBLED_MEM = sys.modules.setdefault("_combo_doubled_mem", type(sys)("_combo_doubled_mem")).__dict__.setdefault("d", set())
-DD = {"pad_c": 1.0, "rule_v": 2, "min_q": 0.10, "ratio_default": 1.12, "ratio_min_n": 8, "day_cap": 2}
-# rule_v 2 = the forward-value rule (buying beats NOT buying) priced at a realistic all-in ask; rows recorded under any older rule are never read by the gate
+DD = {"pad_c": 1.0, "rule_v": 3, "min_q": 0.10, "ratio_default": 1.12, "ratio_min_n": 8, "day_cap": 2}
+# rule_v 3 = the forward-value rule (buying beats NOT buying) priced at a realistic all-in ask, recorded only for a game in play (the act needs one), quote gate with the fee; rows recorded under any older rule are never read by the gate
 DD_LAST = {}                                          # combo market -> {"price_c", "ev"} from the real quote, for the acted row
 
 
@@ -39982,7 +39984,7 @@ def dd_buy_ratio(n_legs):
         xs = sorted(float(x) for x in ((d if isinstance(d, dict) else {}).get(str(min(int(n_legs), 8))) or []) if _chn(x) and x > 0)
         if len(xs) < DD["ratio_min_n"]:
             return DD["ratio_default"], False
-        return max(1.0, 1.0 / xs[len(xs) // 2]), True
+        return max(1.0, 1.0 / xs[(len(xs) - 1) // 2]), True
     except Exception:
         return DD["ratio_default"], False
 
@@ -40064,6 +40066,8 @@ def chooser_dd_shadow(t, h, now):
         if ask is None:
             return 0
         inp = dict(_chooser_inputs(t, h, now), ask_c=ask)
+        if not inp.get("live"):
+            return 0                      # "live" here = a game IN PLAY (not the live-money flag): the act only runs in play, so a pre-game row is never evidence for it
         dec = chooser_dd_decide(inp, {"edge_c": CHOOSER["edge_c"]})
         if dec["action"] != "DOUBLE_DOWN":
             return 0
@@ -40119,7 +40123,7 @@ def _dd_source(t, h, now):
 def chooser_dd_quote_gate(c, q):
     """The gate on Kalshi's REAL quote (called from `_buy_panel_bet` for a double down): None when the quote is for the market already held AND, at the
     real all-in price per contract (stake / payout) and the fresh chance, one more contract is still worth more than the margin above its price
-    after fees; else the plain reason nothing is bought. Anything unreadable is a refusal."""
+    after fees (the quote's own price is before Kalshi's fee, so the fee is added to it first); else the plain reason nothing is bought. Anything unreadable is a refusal."""
     try:
         pays, stake, t = float(q["pays"]), float(c["stake"]), c.get("dd_t")
         mk = (CTX["offers"].get(1) or {}).get("market")
@@ -40128,6 +40132,7 @@ def chooser_dd_quote_gate(c, q):
         if not (math.isfinite(pays) and pays > 0 and math.isfinite(stake) and stake > 0):
             return "the quote couldn't be read, so nothing was bought"
         price_c = 100.0 * stake / pays
+        price_c += 100.0 * single_fee(price_c / 100.0)         # the quote is priced before Kalshi's fee: the all-in price adds it (as the ask estimate does)
         chance = math.prod(float(l["fair"]) for l in c["legs"])
         dec = chooser_dd_decide(dict(c["dd_inp"], q=chance, ask_c=price_c), {"edge_c": CHOOSER["edge_c"]})
         if dec["action"] != "DOUBLE_DOWN":
