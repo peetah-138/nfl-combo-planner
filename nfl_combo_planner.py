@@ -6891,34 +6891,6 @@ def hedge_load_rows():
 HEDGE_GATE_CACHE = {"at": 0.0, "v": None}
 
 
-def _aps_hedge(now=None):
-    """The hedge measurement's verdict as one plain-English line for 'What full auto is doing'. Words and counts only (no dollars). Reads the
-    saved rows (cached 5 minutes); nothing that trades reads this. Unreadable -> says so, as still collecting."""
-    now = time.time() if now is None else now
-    need = ECG["min_n"]
-    try:
-        if not hedge_shadow_on():
-            return {"state": "off", "verdict": None, "n": 0, "need": need, "text": "The hedge check is switched off, so it is not taking notes."}
-        c = HEDGE_GATE_CACHE
-        if c["v"] is None or now - c["at"] > 300:
-            try:
-                c["v"] = hedge_gate_rows(hedge_load_rows())
-            except Exception:
-                c["v"] = {"verdict": "COLLECTING", "n": 0, "need": need, "unreadable": True}
-            c["at"] = now
-        g = c["v"]
-        n, v = int(g.get("n") or 0), g.get("verdict")
-        if g.get("unreadable"):
-            return {"state": "waiting", "verdict": "COLLECTING", "n": 0, "need": need, "text": "Hedge check: I can't read its notes just now, so I am not guessing. It changes nothing."}
-        if v == "QUALIFIES":
-            return {"state": "steady", "verdict": v, "n": n, "need": need, "text": f"Hedge check: over {n} settled hedge spots, hedging beat selling after fees and the newest ones agree. It is only a measurement so far: nothing changes by itself."}
-        if v == "FAILS":
-            return {"state": "steady", "verdict": v, "n": n, "need": need, "text": f"Hedge check: over {n} settled hedge spots, hedging did not clearly beat selling after fees, so nothing would change. It is only a measurement."}
-        return {"state": "waiting", "verdict": "COLLECTING", "n": n, "need": need, "text": f"Hedge check: watching only. {n} of the {g.get('need') or need} settled hedge spots it needs so far. It changes nothing."}
-    except Exception:
-        return {"state": "unknown", "verdict": "COLLECTING", "n": 0, "need": need, "text": "Hedge check: I can't read it just now, so I am not guessing."}
-
-
 def break_watch_held():
     """Break episodes for every live pick of the combos you hold (watch-only, from cached scores and prices)."""
     try:
@@ -31255,6 +31227,34 @@ def _aps_losscut(now):
                 "text": head + ("" if out else " No league has been looked at yet."), "leagues": out}
     except Exception:
         return {"state": "unknown", "need": need, "text": "I can't read the loss-cut hold-back just now, so I am not guessing.", "leagues": []}
+
+
+def _aps_hedge(now=None):
+    """The hedge measurement's verdict as one plain-English line for 'What full auto is doing'. Words and counts only (no dollars). Reads the
+    saved rows (cached 5 minutes); nothing that trades reads this. Unreadable -> says so, as still collecting."""
+    now = time.time() if now is None else now
+    need = ECG["min_n"]
+    try:
+        if not hedge_shadow_on():
+            return {"state": "off", "verdict": None, "n": 0, "need": need, "text": "The hedge check is switched off, so it is not taking notes."}
+        c = HEDGE_GATE_CACHE
+        if c["v"] is None or now - c["at"] > 300:
+            try:
+                c["v"] = hedge_gate_rows(hedge_load_rows())
+            except Exception:
+                c["v"] = {"verdict": "COLLECTING", "n": 0, "need": need, "unreadable": True}
+            c["at"] = now
+        g = c["v"]
+        n, v = int(g.get("n") or 0), g.get("verdict")
+        if g.get("unreadable"):
+            return {"state": "waiting", "verdict": "COLLECTING", "n": 0, "need": need, "text": "Hedge check: I can't read its notes just now, so I am not guessing. It changes nothing."}
+        if v == "QUALIFIES":
+            return {"state": "steady", "verdict": v, "n": n, "need": need, "text": f"Hedge check: over {n} settled hedge spots, hedging beat selling after fees and the newest ones agree. It is only a measurement so far: nothing changes by itself."}
+        if v == "FAILS":
+            return {"state": "steady", "verdict": v, "n": n, "need": need, "text": f"Hedge check: over {n} settled hedge spots, hedging did not clearly beat selling after fees, so nothing would change. It is only a measurement."}
+        return {"state": "waiting", "verdict": "COLLECTING", "n": n, "need": need, "text": f"Hedge check: watching only. {n} of the {g.get('need') or need} settled hedge spots it needs so far. It changes nothing."}
+    except Exception:
+        return {"state": "unknown", "verdict": "COLLECTING", "n": 0, "need": need, "text": "Hedge check: I can't read it just now, so I am not guessing."}
 
 
 def _aps_lossguards(now, cautious):
