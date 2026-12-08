@@ -220,7 +220,7 @@ except Exception:
     ok("a failing kill-switch read never escapes", False)
 E.chooser_on = real_on
 ok("the real kill switch reads the setting", (E.CFG.__setitem__("chooser_shadow", False), E.chooser_on())[1] is False and (E.CFG.__setitem__("chooser_shadow", True), E.chooser_on())[1] is True)
-mon = mutate("chooser_on", "return bool(shared_flag(\"chooser_shadow\"))", "return True")
+mon = mutate("chooser_on", "return bool(shared_flag(\"chooser_shadow\", strict=True))", "return True")
 E.CFG["chooser_shadow"] = False
 E.chooser_on = mon
 ok("mutant: a kill switch that is ignored is caught", E.chooser_cycle(NOW) >= 1 and real_on() is False)

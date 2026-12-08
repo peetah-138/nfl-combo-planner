@@ -136,13 +136,13 @@ ok("rows: live acted CUT rows that did worse than holding fall out", E.chooser_g
 # the refresh reads each action's own live=1 rows
 E._chooser_table()
 E.store_x("delete from chooser_shadow")
-INSR = "insert into chooser_shadow (ts, ticker, kind, side, league, would_do, rules_did, gain_c, live, scored) values (?,?,?,?,?,?,?,?,?,1)"
+INSR = "insert into chooser_shadow (ts, ticker, kind, side, league, would_do, rules_did, gain_c, live, scored, q) values (?,?,?,?,?,?,?,?,?,1,0.5)"
 for i in range(30):
-    E.store_x(INSR, (1000.0 + i, "K%d" % i, "combo", "yes", "nba", "CUT", "HOLD", 10.0 + (1.0 if i % 2 else -1.0), 1))      # cut record: good
-    E.store_x(INSR, (1000.0 + i, "Q%d" % i, "combo", "yes", "nfl", "CUT", "HOLD", 10.0 + (1.0 if i % 2 else -1.0), 0))     # pregame: never counts
-    E.store_x(INSR, (1000.0 + i, "X%d" % i, "combo", "yes", "mls", "CUT", "HOLD", -9.0, 1))                                # losing cuts
+    E.store_x(INSR, (1000.0 + i * 30000.0, "K%d" % i, "combo", "yes", "nba", "CUT", "HOLD", 10.0 + (1.0 if i % 2 else -1.0), 1))      # cut record: good
+    E.store_x(INSR, (1000.0 + i * 30000.0, "Q%d" % i, "combo", "yes", "nfl", "CUT", "HOLD", 10.0 + (1.0 if i % 2 else -1.0), 0))     # pregame: never counts
+    E.store_x(INSR, (1000.0 + i * 30000.0, "X%d" % i, "combo", "yes", "mls", "CUT", "HOLD", -9.0, 1))                                # losing cuts
 for i in range(25):
-    E.store_x(INSR, (1000.0 + i, "Y%d" % i, "combo", "yes", "nba", "HEDGE", "HOLD", 10.0 + (1.0 if i % 2 else -1.0), 1))   # hedge: not enough for strict
+    E.store_x(INSR, (1000.0 + i * 30000.0, "Y%d" % i, "combo", "yes", "nba", "HEDGE", "HOLD", 10.0 + (1.0 if i % 2 else -1.0), 1))   # hedge: not enough for strict
 E.CH_LIVE.update(at=0.0, by={}, act={}, ran=0.0)
 E.chooser_live_refresh(NOW, force=True)
 ok("refresh: a league with a clear cut record is live for CUT", E.chooser_live_gate("nba", NOW, "CUT")[0])
@@ -150,7 +150,7 @@ ok("refresh: pregame rows and losing cuts do not count", not E.chooser_live_gate
 ok("refresh: the same league is NOT live for HEDGE on the strict bar", not E.chooser_live_gate("nba", NOW, "HEDGE")[0])
 # the strict bar's t alone: enough episodes (40, over the 30 minimum) and a t between 2 and 3: passes the plain bar, still learning on the strict one
 for i in range(40):
-    E.store_x(INSR, (1000.0 + i, "Z%d" % i, "combo", "yes", "nhl", "HEDGE", "HOLD", 5.0 + (10.0 if i % 2 else -10.0), 1))
+    E.store_x(INSR, (1000.0 + i * 30000.0, "Z%d" % i, "combo", "yes", "nhl", "HEDGE", "HOLD", 5.0 + (10.0 if i % 2 else -10.0), 1))
 E.CH_LIVE.update(at=0.0, by={}, act={}, ran=0.0)
 E.chooser_live_refresh(NOW, force=True)
 r_thin = E.chooser_gate_rows(hed2, group="nba", action="HEDGE")
@@ -158,7 +158,7 @@ ok("refresh strict: the thin-edge fixture really has 2 < t < 3 with 40 episodes"
 ok("refresh strict: 40 hedge episodes with t between 2 and 3 are NOT live for HEDGE (the t bar alone)", not E.chooser_live_gate("nhl", NOW, "HEDGE")[0])
 ok("refresh: with no SELL rows the league is not live for SELL", not E.chooser_live_gate("nba", NOW, "SELL")[0])
 for i in range(25, 45):
-    E.store_x(INSR, (1000.0 + i, "Y%d" % i, "combo", "yes", "nba", "HEDGE", "HOLD", 10.0 + (1.0 if i % 2 else -1.0), 1))
+    E.store_x(INSR, (1000.0 + i * 30000.0, "Y%d" % i, "combo", "yes", "nba", "HEDGE", "HOLD", 10.0 + (1.0 if i % 2 else -1.0), 1))
 E.CH_LIVE.update(at=0.0, by={}, act={}, ran=0.0)
 E.chooser_live_refresh(NOW, force=True)
 ok("refresh: enough hedge episodes with a clear edge: live for HEDGE", E.chooser_live_gate("nba", NOW, "HEDGE")[0])
@@ -615,6 +615,8 @@ def real_hedge_run(tag, send, save_fails=False):
     return open(E.SELL_LOG, encoding="utf-8").read() if os.path.exists(E.SELL_LOG) else ""
 sends = []
 def send_full(*a, **k):
+    if a and a[0] == "DELETE":     # (review follow-up) the stale cash-out request is cancelled first: not an order
+        return {}
     sends.append(a); return {"fill_count": "20"}
 lg_full = real_hedge_run("real full fill", send_full)
 def acted_hedge_rows():
@@ -627,6 +629,8 @@ ok("real hedge: a fill whose save failed is logged hedged (never 'hedge failed')
    len(sends) == 1 and '"result": "hedged"' in lg_ns and '"result": "hedge failed"' not in lg_ns and REAL_SOLD_TODAY() >= 1)
 ok("real hedge: a fill whose save failed still writes its acted HEDGE row", len(acted_hedge_rows()) == 1)
 def send_unknown(*a, **k):
+    if a and a[0] == "DELETE":     # (review follow-up) the stale cash-out request is cancelled first: not an order
+        return {}
     sends.append(a); raise TimeoutError("no answer")
 sends.clear()
 lg_unk = real_hedge_run("real unknown outcome", send_unknown)
@@ -636,10 +640,26 @@ ok("real hedge: an unknown outcome counts toward the daily cap", REAL_SOLD_TODAY
 ok("real hedge: an unknown outcome writes NO acted row", not acted_hedge_rows())
 ok("real hedge: the combo is handed off afterwards (hedge_unsure)", E.hedge_unsure("C1"))
 def send_none(*a, **k):
+    if a and a[0] == "DELETE":     # (review follow-up) the stale cash-out request is cancelled first: not an order
+        return {}
     sends.append(a); return {"fill_count": "0"}
 sends.clear()
 lg_none = real_hedge_run("real no fill", send_none)
 ok("real hedge: no fill logs hedge failed and no hedge", len(sends) == 1 and '"result": "hedge failed"' in lg_none and '"result": "hedged"' not in lg_none)
+# (review follow-up) an error AFTER the order went out is an unknown outcome: handed off, logged as a 'hedge check' (counts toward the cap), never silent
+_real_ld = E.log_decision
+def _ld_boom(rec):
+    if rec.get("result") == "hedged":
+        raise OSError("log full")
+    return _real_ld(rec)
+E.log_decision = _ld_boom
+sends.clear()
+try:
+    lg_err = real_hedge_run("fill then a logging error", send_full)
+finally:
+    E.log_decision = _real_ld
+ok("real hedge: an error after a filled order is logged as a hedge check, one order, no retry", len(sends) == 1 and '"result": "hedge check"' in lg_err and "$" not in lg_err)
+ok("real hedge: an error after a filled order hands the combo off", E.hedge_unsure("C1"))
 HG["fill"] = 0.5
 scenario("hedge partial fill", price=OFFH)
 HG.pop("fill")
@@ -770,15 +790,15 @@ ok("the next-rules-action lookups exclude chooser cuts", ENGSRC.count("'chooser 
 # ---- the view: counts and league names only
 gate(mkgate(cut="QUALIFIES", hedge="COLLECTING"))
 v = E.chooser_cuthedge_view()
-ok("view: cut live, hedge learning, plain words", v["on"] and "cut live in NBA" in v["text"] and "hedge learning" in v["text"])
+ok("view: cut live, hedge learning, plain words", v["on"] and "cut in NBA" in v["text"] and "hedge: still learning" in v["text"])
 gate(mkgate(cut="COLLECTING", hedge="COLLECTING"))
 v = E.chooser_cuthedge_view()
-ok("view: all learning, with counts", v["on"] and "cut learning" in v["text"] and "hedge learning" in v["text"] and " of 20" in v["text"] and " of 30" in v["text"])
+ok("view: all learning, with counts", v["on"] and "cut: still learning" in v["text"] and "hedge: still learning" in v["text"] and " of the 20" in v["text"] and " of the 30" in v["text"])
 E.CFG["chooser_cuthedge"] = False
 ok("view: switch off says off", E.chooser_cuthedge_view()["on"] is False and "off" in E.chooser_cuthedge_view()["text"])
 E.CFG["chooser_cuthedge"] = True
 E.CFG["chooser_shadow"] = False
-ok("view: record-only rows off is said plainly", "record-only rows" in E.chooser_cuthedge_view()["text"])
+ok("view: record-only rows off is said plainly", "score-keeping" in E.chooser_cuthedge_view()["text"])
 E.CFG["chooser_shadow"] = True
 FA["on"] = False
 ok("view: Full auto off is said plainly", "Full auto is off" in E.chooser_cuthedge_view()["text"])

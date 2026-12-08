@@ -247,7 +247,7 @@ ok("J six passes at the same moment buy once", len(BUYS) == 1, len(BUYS))
 
 # wiring, read from the engine's own text
 src = open("wahome/engine.py", encoding="utf-8").read()
-ok("K the buy path routes full-slate bets to the EV gate on the real quote", 'fs_quote_gate(c, q) if c.get("fullslate") else _sb_quote_under_fair' in src)
+ok("K the buy path routes full-slate bets to the EV gate on the real quote", 'fs_quote_gate(c, q) if c.get("fullslate") else chooser_dd_quote_gate(c, q) if c.get("doubledown") else _sb_quote_under_fair' in src)
 ok("K the Pi can never reach the buy: needs can_trade and the watcher's may_trade", "if not fs_on() or not may_trade or not can_trade():" in src)
 ok("K a plan is only published when the switch is on", "if fs_on() else None)" in src)
 
