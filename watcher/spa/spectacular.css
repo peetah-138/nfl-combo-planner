@@ -1,0 +1,55 @@
+/* Spectacular pass (issue #172, display only). Transform and opacity only in every keyframe; every effect plays once.
+   Reduced motion, data-motion=off and a hidden tab (html.mhide) all show the final state with no animation. Loaded just before delight.css. */
+
+/* ---- 1. depth: a one-pixel top-edge light and a soft lift on tappable cards (light and dark share the tokens) ---- */
+:root{--spx-edge:rgba(255,255,255,.06);--spx-lift:0 10px 28px rgba(0,0,0,.34),0 2px 6px rgba(0,0,0,.22)}
+@media (prefers-color-scheme:light){:root{--spx-edge:rgba(255,255,255,.95);--spx-lift:0 10px 28px rgba(16,24,40,.13),0 2px 6px rgba(16,24,40,.08)}}
+.card,.gt,.ccard{box-shadow:var(--elev-1),inset 0 1px 0 var(--spx-edge)}
+@media (hover:hover) and (pointer:fine){
+ .gt,.card[onclick],.ccard,.dcard{transition:translate var(--dur-2) var(--spring),box-shadow var(--dur-2) var(--ease)}
+ .gt:hover,.card[onclick]:hover,.ccard:hover,.dcard:hover{translate:0 -2px;box-shadow:var(--spx-lift),inset 0 1px 0 var(--spx-edge)}
+ .gt:active,.card[onclick]:active,.ccard:active,.dcard:active{translate:0 0;box-shadow:var(--elev-1),inset 0 1px 0 var(--spx-edge);transition-duration:60ms}
+}
+
+/* ---- 2. leg-progress strip: bottom edge of a waiting combo, one segment per leg; moves nothing (absolute) ---- */
+.trow[data-key^="c:"]{position:relative}
+.spx-prog{position:absolute;left:14px;right:14px;bottom:0;height:3px;display:flex;gap:2px;pointer-events:none;z-index:1}
+.spx-prog .s{position:relative;flex:1 1 0;min-width:0;height:100%;border-radius:2px;background:var(--line);transform-origin:50% 100%}
+.spx-prog .s.won{background:var(--yes)}
+.spx-prog .s.lost{background:var(--no);opacity:.85}
+.spx-prog .s.live{background:color-mix(in srgb,var(--live) 70%,transparent)}
+.spx-prog.rev .s{animation:spxtick 360ms var(--spring) var(--d,0ms) both}
+@keyframes spxtick{from{transform:scaleY(.15);opacity:0}55%{opacity:1}to{transform:none;opacity:1}}
+.spx-prog .s.hit{animation:spxhit 900ms var(--spring) both}
+.spx-prog .s.hit::after{content:"";position:absolute;inset:-3px -2px;border-radius:3px;background:var(--yes);opacity:0;animation:spxglow 900ms var(--ease) both}
+@keyframes spxhit{0%{transform:scaleY(.4) scaleX(.7)}40%{transform:scaleY(2.4) scaleX(1.15)}100%{transform:none}}
+@keyframes spxglow{0%{opacity:.75;transform:scale(1)}100%{opacity:0;transform:scale(1.6,2.6)}}
+
+/* ---- 3. live-score pulse: one soft ring on a leg chip whose score just changed ---- */
+.leg.spxp{position:relative}
+.leg.spxp::after{content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;box-shadow:0 0 0 2px var(--live);opacity:0;animation:spxpulse 800ms var(--ease) both}
+@keyframes spxpulse{0%{transform:scale(1);opacity:.8}100%{transform:scale(1.5,1.9);opacity:0}}
+
+/* ---- 4. lock-in: a good Sold or Bought sheet sends two rings out from the check; a profitable sale also gets a soft green halo ---- */
+.okcard:not(.bad):not(.okloss):not(.okflat){position:relative}
+.okcard:not(.bad):not(.okloss):not(.okflat)::after{content:"";position:absolute;left:50%;top:14px;width:84px;height:84px;margin-left:-42px;border-radius:50%;
+ border:2px solid var(--yes);opacity:0;pointer-events:none;animation:spxring 900ms var(--out) 520ms 2 both}
+.okcard.sold:not(.okloss):not(.okflat)::before{content:"";position:absolute;left:50%;top:-34px;width:280px;height:280px;margin-left:-140px;border-radius:50%;pointer-events:none;
+ background:radial-gradient(circle,color-mix(in srgb,var(--yes) 24%,transparent),transparent 66%);opacity:0;animation:spxhalo 1400ms var(--out) 420ms both}
+@keyframes spxring{0%{transform:scale(1);opacity:.7}100%{transform:scale(2.4);opacity:0}}
+@keyframes spxhalo{0%{transform:scale(.55);opacity:0}35%{opacity:1}100%{transform:scale(1);opacity:.55}}
+
+/* ---- 5. the boot mark carries the real app glyph (vector, so it is crisp at any pixel density) ---- */
+body::after{background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 180 180'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='1' x2='1' y2='0'%3E%3Cstop offset='0' stop-color='%23b04bff'/%3E%3Cstop offset='.55' stop-color='%237a5cff'/%3E%3Cstop offset='1' stop-color='%232f8cff'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='180' height='180' fill='url(%23g)'/%3E%3Cpath d='M52 104 L73 83 L94 101 L128 62' fill='none' stroke='%23fff' stroke-width='13' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center/100% 100% no-repeat}
+
+@media (prefers-reduced-motion:reduce){
+ .spx-prog.rev .s,.spx-prog .s.hit,.spx-prog .s.hit::after,.leg.spxp::after,.okcard::before,.okcard::after{animation:none!important}
+ .spx-prog .s.hit::after,.leg.spxp::after,.okcard:not(.bad)::after,.okcard.sold::before{opacity:0!important;display:none}
+ .gt,.card[onclick],.ccard,.dcard{transition:none!important}
+ .gt:hover,.card[onclick]:hover,.ccard:hover,.dcard:hover{translate:none}
+}
+:root[data-motion=off] .spx-prog.rev .s,:root[data-motion=off] .spx-prog .s.hit,:root[data-motion=off] .spx-prog .s.hit::after,:root[data-motion=off] .leg.spxp::after,:root[data-motion=off] .okcard::before,:root[data-motion=off] .okcard::after{animation:none!important;opacity:0}
+:root[data-motion=off] .spx-prog .s,:root[data-motion=off] .spx-prog .s.won,:root[data-motion=off] .spx-prog .s.lost{opacity:1}
+:root[data-motion=off] .gt,:root[data-motion=off] .card[onclick],:root[data-motion=off] .ccard,:root[data-motion=off] .dcard{transition:none!important}
+:root[data-motion=off] .gt:hover,:root[data-motion=off] .card[onclick]:hover,:root[data-motion=off] .ccard:hover,:root[data-motion=off] .dcard:hover{translate:none}
+html.mhide .spx-prog.rev .s,html.mhide .spx-prog .s.hit,html.mhide .leg.spxp::after,html.mhide .okcard::after{animation-play-state:paused}

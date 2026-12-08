@@ -40,6 +40,7 @@
     "motion9.css",
     "today.css",
     "cheer.css",
+    "spectacular.css",
     "delight.css"
   ],
   "js": [
@@ -88,6 +89,7 @@
     "motion_results.js",
     "motion9.js",
     "cheer.js",
+    "spectacular.js",
     "delight.js",
     "boot.js"
   ],
