@@ -39668,7 +39668,12 @@ def chooser_hedge_act(t, h, pick, out):
             rec["result"] = "hedge failed"
         log_decision(rec)
         if ok and fill > 0:
-            out.append("🤖 Auto-hedge (per-game decision): bought the other side of %s." % lab)
+            if fill + 0.01 < hg["n"]:
+                out.append("🤖 Auto-hedge (per-game decision): bought part of the other side of %s." % lab)
+            else:
+                out.append("🤖 Auto-hedge (per-game decision): bought the other side of %s." % lab)
+        elif unsure or ok:
+            out.append("🤖 Auto-hedge (per-game decision): not sure the hedge on %s went through. Nothing more will be done on this bet until it's checked; please look in Kalshi." % lab)
         return True
     except Exception as err:
         console_note(f"chooser hedge: {type(err).__name__}: {err}")
@@ -39737,6 +39742,8 @@ def chooser_live_view():
         by = CH_LIVE["by"]
         live = sorted(lg for lg, v in by.items() if v.get("verdict") == "QUALIFIES")
         tail = "" if _chooser_full_auto() else " Full auto is off, so nothing is sold from it."
+        if not CFG.get("auto_sell"):
+            tail += " Auto cash-out is off, so nothing is sold from it."
         if live:
             others = [v["n"] for lg, v in by.items() if lg not in live]
             return {"on": True, "text": "Per-game sell decisions: live in %s (their own record beats the old rules); learning in the rest%s.%s"
@@ -39768,6 +39775,10 @@ def chooser_cuthedge_view():
                 need = best["need"] if best else (HEDGE_MIN_N if a == "HEDGE" else CHOOSER["min_n"])
                 learn.append("%s learning (%d of %d settled comparisons in the furthest league)" % (word, min(best["n"] if best else 0, need), need))
         tail = "" if _chooser_full_auto() else " Full auto is off, so nothing is done from it."
+        if not CFG.get("auto_sell"):
+            tail += " Auto cash-out is off, so nothing is sold from it."
+        if not CFG.get("auto_hedge"):
+            tail += " A hedge waits for 'Hedge instead when it locks in more' to be on."
         return {"on": True, "text": "Per-game cut and hedge decisions: %s.%s" % ("; ".join(parts + learn), tail)}
     except Exception:
         return {"on": False, "text": ""}
