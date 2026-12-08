@@ -380,10 +380,106 @@ text = E.fullslate_view()["text"]
 ok("F the Settings line says covers N of M and its state, no dollars", re.match(r"Full-slate combo: covers 14 of 14 games, (still alive|sold or settled|lost)\.", text) is not None and "$" not in text, text)
 E.store_x("update fullslate_claim set state='buying'")
 ok("F while being bought it says so", "being bought now" in E.fullslate_view()["text"])
+_fa = E.fa_state; E.fa_state = lambda *a, **k: {"on": True}
 E.store_x("update fullslate_claim set state='idle'")
 ok("F waiting: says not bought yet, no dollars", "not bought yet" in E.fullslate_view()["text"] and "$" not in E.fullslate_view()["text"])
 E.store_x("delete from fullslate_claim")
 ok("F nothing yet: says waiting for the week's games", "waiting" in E.fullslate_view()["text"])
+
+# ---- G. the Settings line tells the truth in every state (no dollars anywhere)
+_wk = E.fs_week_key(); _now = time.time()
+def _claim(state, tries=1, market=None, ts=None, week=None):
+    E.store_x("delete from fullslate_claim")
+    E.store_x("insert into fullslate_claim values(?,?,?,?,?,?,?,?,?,?)", (week or _wk, "nfl", state, "fullslate:nfl:x", tries, 0, ts or _now, market, 12, 14))
+def _txt(): return E.fullslate_view()["text"]
+E.fa_state = lambda *a, **k: {"on": False}
+E.store_x("delete from fullslate_claim")
+ok("G full auto off: says it won't buy, not 'waiting to price'", "Full auto is off, so it won't buy this week" in _txt() and "waiting" not in _txt(), _txt())
+E.fa_state = lambda *a, **k: {"on": True}
+_claim("check")
+ok("G unknown outcome: not sure it was bought, check Kalshi (never 'still alive')", "not sure it was bought, check Kalshi" in _txt() and "alive" not in _txt(), _txt())
+_claim("buying", ts=_now - 1000)
+ok("G a purchase stuck 'being bought' after a restart says not sure", "not sure it was bought" in _txt(), _txt())
+_claim("idle", tries=E.FS["tries"])
+E.store_x("insert into fullslate_rec values(?,?,?,?,?,?,?,?,?,?,?)", (_now, _wk, "nfl", "skipped", 12, 14, 0, .01, .9, -.1, "Kalshi offered 90% of fair for all 12 games, so it isn't worth buying"))
+ok("G tries used up: a final 'No full slate this week: <reason>'", _txt().startswith("No full slate this week: Kalshi offered 90% of fair") and "waiting" not in _txt(), _txt())
+E.store_x("delete from fullslate_claim")
+E.store_x("update fullslate_rec set why='a game is about to start or has started, so nothing was bought'")
+ok("G games kicked off, no claim: final no-full-slate state", _txt().startswith("No full slate this week: a game is about to start"), _txt())
+E.store_x("delete from fullslate_rec")
+E.FS_POOL["nfl"] = (time.time(), None)
+ok("G fewer than 6 usable games / no room: says that, not 'waiting to price'", "fewer than 6 games" in _txt() and "waiting" not in _txt(), _txt())
+E.FS_POOL.pop("nfl", None)
+_claim("bought", market="KXWIN")
+E.store_x("insert into fullslate_exit values(?,?,?,?,?,?,?,?,?,?,?,?,?)", (_now, _wk, "KXWIN", "HOLD", "hold", 0, 14, 14, 0, 0, 0, "", "won"))
+E.MINE["hold"] = {}
+ok("G a winning ticket says won all N", _txt() == "Full-slate combo: won all 12!", _txt())
+E.store_x("update fullslate_exit set out='lost'")
+ok("G a losing ticket says lost", "lost" in _txt() and "won" not in _txt(), _txt())
+E.store_x("update fullslate_exit set out=null")
+ok("G sold or settled otherwise", "sold or settled" in _txt(), _txt())
+_claim("bought", market="KXWIN", week="2000-01-04")
+E.MINE["hold"] = {"KXWIN": {"need": []}}
+ok("G a held ticket stays shown past the Tuesday roll", "still alive" in _txt(), _txt())
+E.MINE["hold"] = {}
+E.fa_state = _fa
+E.store_x("delete from fullslate_exit")
+
+# ---- I. the Live card for a full-slate ticket shows the policy, never take-profit / nudge / hedge
+def _lv(fs_known, fs_froz):
+    t = "KXMVE-FSLIVE"
+    legs = [{"res": None, "live": .6, "ticker": "KXNFLGAME-%d-X" % i, "side": "yes", "name": "A", "opp": "B", "sport": "nfl", "state": "live",
+             "score": "", "sc": None, "starts": "", "phase": "", "note": "", "short": "", "chance": .6} for i in range(15)]
+    E.MINE["hold"] = {t: {"label": "Full-slate", "p": .004, "pays": 1000.0, "cost": 4.0, "hold": 4.0, "left": 15, "won_some": True}}
+    E.MINE["cash"] = {}; E.MINE["locked"] = 0
+    E.MINE["fs_why"] = {t: "Holding: 9 of 14 games won, and the bid is under what holding is worth plus a 6% safety margin."}
+    old = E.fs_frozen; E.fs_frozen = lambda h=None: (fs_known, fs_froz)
+    try:
+        v = {"t": t, "group": "pending", "p": .004, "pays": 1000.0, "cost": 4.0, "live": True, "legs": legs}
+        E.live_view([], [v], {"acts": {t: 1}}, .004, 100.0)
+    finally:
+        E.fs_frozen = old
+    return v, t
+v, t = _lv({"KXMVE-FSLIVE"}, {"KXMVE-FSLIVE"})
+ok("I full-slate card: flagged, held, shows the policy's own reason", v.get("fullslate") is True and v["verdict"] == "hold" and v["why"].startswith("Holding: 9 of 14"), v.get("why"))
+ok("I ...no take-profit line, smart text, moment, nudge or hedge", not v["threshold"] and not v["smart_txt"] and not v["moment"] and not v["nudge"] and not v["hedge"] and not v["smart_at"] and not v["lock_at"])
+ok("I ...no dollar sign in the reason", "$" not in v["why"])
+v, t = _lv(set(), {"KXMVE-FSLIVE"})
+ok("I a frozen (identity unknown) ticket is treated the same but not badged", v.get("fullslate") is False and v["verdict"] == "hold" and not v["hedge"], v.get("why"))
+E.MINE["fs_why"] = {}
+ok("I an unknown-identity ticket's reason says so, no dollars", "isn't certain" in E.fs_live_why("x", False) and "$" not in E.fs_live_why("x", False))
+v, t = _lv(set(), set())
+ok("I an ordinary combo still gets the ordinary fields", "fullslate" not in v and "smart_txt" in v)
+_LJ = open("wtest/spa/live.js", encoding="utf-8").read()
+_SJ = open("wtest/spa/settings.js", encoding="utf-8").read()
+_BJ = open("wtest/spa/build.js", encoding="utf-8").read()
+_CSS = open("wtest/spa/spectacular.css", encoding="utf-8").read()
+ok("I the Live row carries a Full-slate combo badge and the policy reason", "Full-slate combo</span>" in _LJ and "c.fullslate!==undefined&&c.why" in _LJ)
+ok("I 16 legs fit a phone: the leg strip segments can shrink", "min-width:0" in _CSS.split(".spx-prog .s")[1].split("}")[0])
+ok("I the switch label and help are unified and honest", "Full-slate NFL combo (one small long-shot bet across the week" in _SJ and "only when Full auto is on" in _SJ and "1 week in 300" in _SJ and "pieces" not in _SJ.split("tgl('fullslate'")[1].split("\n")[0] and "once a week per league" not in _SJ)
+ok("I a full-slate build item hides '% expected before fees'", "c.fullslate?''" in _BJ)
+
+# ---- H. the identity freeze ends with its own week when no market was ever saved
+E.store_x("delete from fullslate_claim")
+E.store_x("insert into fullslate_claim values(?,?,?,?,?,?,?,?,?,?)", ("2026-12-14", "nfl", "check", "fullslate:nfl:2026-12-14", 1, 0, _now, None, 12, 14))
+ok("H week_over: false before Tuesday", not E.fs_claim_week_over("2026-12-14", now=E.dt.datetime(2026, 12, 14, 20, tzinfo=E.PACIFIC).timestamp()))
+ok("H week_over: true after the week ends", E.fs_claim_week_over("2026-12-14", now=E.dt.datetime(2026, 12, 16, 1, tzinfo=E.PACIFIC).timestamp()))
+ok("H week_over: an unreadable week key is NOT over (fail closed)", not E.fs_claim_week_over("garbage"))
+_real_wo = E.fs_claim_week_over
+E.fs_claim_week_over = lambda w, now=None: False
+ok("H a market-less check claim inside its week: unknown", E.fs_identity({})[1])
+ok("H ...and the view says automatic selling is paused", "paused" in _txt())
+E.fs_claim_week_over = lambda w, now=None: True
+ok("H the same claim after its week: no longer unknown", not E.fs_identity({})[1])
+E.store_x("update fullslate_claim set market='KXM'")
+ok("H a claim WITH a market keeps the full window (known, not dropped)", "KXM" in E.fs_identity({})[0])
+E.fs_claim_week_over = _real_wo
+E.store_x("update fullslate_claim set market=null, ts=?", (_now,))
+_h = {"KXPLAIN": {"need": [((None, "t%d" % i), 0) for i in range(8)], "p": .01}}
+E.fs_claim_week_over = lambda w, now=None: True
+ok("H an ordinary many-leg combo is not frozen once the week is over", "KXPLAIN" not in E.fs_frozen(_h)[1])
+E.fs_claim_week_over = _real_wo
+E.store_x("delete from fullslate_claim")
 
 # the wiring in the source
 WS = open("wtest/combo_watcher.py", encoding="utf-8").read()
