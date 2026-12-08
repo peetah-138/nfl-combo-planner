@@ -2,7 +2,7 @@
 # Review follow-ups (release 175/176 reviews, PRs 1029 and 1031): safe column adds, a stale cash-out price dropped before a per-game hedge,
 # hedge/double-down held back past the pass budget, an error after a sent hedge is never silent, chooser memory pruned, one writer for the
 # shadow allocation, a stable key in the allocator, double-down fees, a non-dict settings file, plain wording. No dollar amounts.
-import os, json, time, tempfile, io, re, contextlib, importlib.util
+import os, time, tempfile, io, re, contextlib, importlib.util
 spec = importlib.util.spec_from_file_location("E", "wahome/engine.py"); E = importlib.util.module_from_spec(spec); spec.loader.exec_module(E)
 E.store_open(os.path.join(tempfile.mkdtemp(), "h.db")); E.HERE = tempfile.mkdtemp()
 E.SELL_LOG = os.path.join(E.HERE, "sells.jsonl")
