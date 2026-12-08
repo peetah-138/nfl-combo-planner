@@ -3205,6 +3205,14 @@ ignored, gate dedupe removed), `t_chooser_report.py`.
   Every live fill writes an `acted=1` row (rules HOLD, real value) through `chooser_did_note`; an unknown or count-less hedge logs "hedge check" (counts toward the cap via `sold_today`, no acted row). `place_hedge` exposes its own fill in `_HEDGE_FILLED`. A hedged combo is never sold, cut or hedged again by the chooser (`_chooser_hedged`). Full-slate and frozen tickets excluded. Test:
   `t_chooser_cuthedge.py`.
 
+
+- **Chooser gate hardening (docs/changes/216).** Six review items on the live chooser: the CUT record drops rows where the league's loss cut-off
+  already applied (`_chooser_loss_bar`, q <= bar, never acted rows); a CUT line and recheck never go under `_chooser_cut_floor` (live discount x
+  chance x payout x combo haircut; no floor, no cut); full-slate and frozen tickets are skipped by every gate (`_chooser_gate_skip`, fails
+  closed); SELL, CUT and HEDGE need 3+ distinct local dates (`min_days`, `CHOOSER["live_days"]`; the shared gate default stays 0);
+  `shared_flag(key, strict=True)` reads a malformed money switch as OFF (only true, "true", 1 are ON); the full-slate failure log uses
+  `_short_err`. Chooser actions share the daily automatic-sale cap, and only HEDGE checks Full auto's brake, room and slots. Test:
+  `t_chooser_hardening.py`.
 - **209: Spectacular pass (issue 172), display only.**
 - **Spectacular review fixes (display only).** The leg-progress strip now replaces the per-leg dots in the row title on 3+ leg combos (`.trow:has(>.spx-prog) .sweat` is hidden), so there is one picture of leg progress and one colour meaning; the leg-landed glow is a soft radial glow kept near the strip, the score pulse is a uniform small grow, a strip redrawn mid-animation resumes (negative delay from elapsed time), hover lift also shows on keyboard focus, the Sold/Bought check mark draws under reduced motion, `html.nomo` and `data-motion=off`, and the Autopilot practice label reads "Ranking practice run".
 

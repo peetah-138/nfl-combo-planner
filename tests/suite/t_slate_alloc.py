@@ -333,7 +333,7 @@ MUT = (
     ("no share cap", 'round(min(cap_s, 100.0 * capf * w[id(c)] / day_w[c["day"]]), 2)', 'round(100.0 * capf * w[id(c)] / day_w[c["day"]], 2)'),
     ("no coverage pass", "for g in games:   ", "for g in ():   "),
     ("input mutated", '    cost = float(r.get("cost") or 0)\n    if not 0 < cost < 1:', '    cost = float(r.get("cost") or 0)\n    r["chance"] = 0.99\n    if not 0 < cost < 1:'),
-    ("switch ignored", 'return bool(shared_flag("slate_alloc")) and', "return True and"),
+    ("switch ignored", 'return bool(shared_flag("slate_alloc", strict=True)) and', "return True and"),
     ("own results ignored", 'own_hit_rate(kind, int(r.get("n_legs") or 1), rs_bucket(1.0 / cost), code, prior=float(r.get("chance") or 0) or None)',
      '(float(r.get("chance") or 0), 0)'),
     ("per-game limit off", 'all(gcount[g] < SALLOC["per_game"] for g in c["gs"]))', "True)"),
