@@ -444,7 +444,7 @@ ok("no double act: a stop-loss that is ready: the chooser cut stays out (the rul
 E.stop_loss_check = real_slc; E.CFG["stop_loss"] = False
 src_asn = ENG[ENG.index("\ndef auto_sell_now("):]
 src_asn = src_asn[:src_asn.index("\n\n\ndef ", 10)]
-ok("no double act: the pick is only asked where no loss rule is ready, armed or held back", "elif not (sl_ready.get(t) or cut_ready.get(t) or cut_trig.get(t)):" in src_asn)
+ok("no double act: the pick is only asked where no loss rule is ready, armed or held back", "elif not loss_block:" in src_asn and "loss_block = bool(sl_ready.get(t) or ((cut_ready.get(t) or cut_trig.get(t)) and not gd_sell))" in src_asn)
 ok("no double act: the 90 second ask throttle and the selling mark gate the pick", "time.time() - asked.get(t, 0) >= 90" in src_asn and 'MINE.get("selling", set())' in src_asn)
 
 # cancelled first accept is not retried

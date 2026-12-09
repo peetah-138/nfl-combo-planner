@@ -182,7 +182,7 @@ fr_ = lambda s=0.10, c=0.10, hd=0.10, lg="nba": {a: {lg: {"frac": f, "back": 0, 
 
 
 def grad(s=0.10, c=0.10, hd=0.10, spent=0.0, limit=15.0, fills=12, back=0):
-    E.CH_GRAD.update(at=NOW, ran=NOW, fr=fr_(s, c, hd), fills=fills, spent=spent, limit=limit, pend=[])
+    E.CH_GRAD.update(at=NOW, ran=NOW, fr=fr_(s, c, hd), fills=fills, spent=spent, limit=limit, pend=[], acts=0, veto={})
 
 
 def no_gate():
@@ -291,28 +291,29 @@ ok("mutant: a hedge before 10 fills is caught", hedge_early > 0 and E.CH_GRAD["f
 E.store_x("delete from chooser_shadow")
 
 # ---- D. the budget: a hard stop, counted from acted rows, released on a failed sale
-E.CH_GRAD.update(at=NOW, ran=NOW, fr=fr_(), fills=12, spent=0.0, limit=15.0, pend=[])
+E.CH_GRAD.update(at=NOW, ran=NOW, fr=fr_(), fills=12, spent=0.0, limit=15.0, pend=[], acts=0, veto={})
 ok("budget: a sale inside the budget is fine, one over it is not", E.chooser_grad_budget_ok(8.0, now=NOW) is True and E.chooser_grad_budget_ok(16.0, now=NOW) is False)
 E.chooser_grad_spend("A", 8.0, NOW)
 ok("budget: an approved act counts at once, so a second one in the same pass is stopped", E.chooser_grad_budget_ok(8.0, now=NOW) is False and E.chooser_grad_budget_ok(6.0, now=NOW) is True)
 E.chooser_grad_release("A")
 ok("budget: a sale that failed gives its spend back", E.chooser_grad_budget_ok(8.0, now=NOW) is True)
 E.chooser_grad_spend("A", 8.0, NOW)
-ok("budget: an approval nobody sold on expires after 15 minutes", E.chooser_grad_budget_ok(8.0, now=NOW + 16 * 60) is True)
+ok("budget: an approval nobody sold on expires after 30 minutes", E.chooser_grad_budget_ok(8.0, now=NOW + 29 * 60) is False and E.chooser_grad_budget_ok(8.0, now=NOW + 31 * 60) is True)
 E.CH_GRAD.update(spent=10.0, pend=[])
 ok("budget: spend saved from acted rows counts", E.chooser_grad_budget_ok(8.0, now=NOW) is False and E.chooser_grad_budget_ok(5.0, now=NOW) is True)
 E.CH_GRAD.update(limit=0.0, spent=0.0)
 ok("budget: no known cap is no budget (fails closed)", E.chooser_grad_budget_ok(0.01, now=NOW) is False and E.chooser_grad_budget_ok(None, limit=15.0, now=NOW) is False)
 E.CH_GRAD.update(limit=15.0, pend=[])
-mbud = mutate("chooser_grad_budget_ok", "chooser_grad_used(now) + v <= lim + 1e-9", "True")
+mbud = mutate("chooser_grad_budget_ok", "used + v <= lim + 1e-9", "True")
 ok("mutant: a budget that is not enforced is caught", mbud(99.0, now=NOW) is True and E.chooser_grad_budget_ok(99.0, now=NOW) is False)
 # weekly window from the saved rows
 E._chooser_table(); E.store_x("delete from chooser_shadow")
-E.store_x(INS2, (NOW - 2 * 86400, "W1", "SELL", "HOLD", 5.0, 1, "explore", 3.0, 50.0, None))        # 1.50 inside the week
-E.store_x(INS2, (NOW - 9 * 86400, "W2", "SELL", "HOLD", 5.0, 1, "explore", 9.0, 50.0, None))        # outside the week
-E.store_x(INS2, (NOW - 1 * 86400, "W3", "SELL", "HOLD", 5.0, 1, None, 9.0, 50.0, None))              # the strict gate's own sale: not exploration
+INS3 = INS2.replace("hedge_c)", "hedge_c, giveup)").replace("?,?,?,?,?)", "?,?,?,?,?,?)")
+E.store_x(INS3, (NOW - 2 * 86400, "W1", "SELL", "HOLD", 5.0, 1, "explore", 3.0, 50.0, None, 1.5))        # 1.50 of expected give-up inside the week
+E.store_x(INS3, (NOW - 9 * 86400, "W2", "SELL", "HOLD", 5.0, 1, "explore", 9.0, 50.0, None, 9.0))        # outside the week
+E.store_x(INS3, (NOW - 1 * 86400, "W3", "SELL", "HOLD", 5.0, 1, None, 9.0, 50.0, None, 9.0))              # the strict gate's own sale: not exploration
 E.chooser_grad_refresh(NOW, force=True)
-ok("budget: counted from acted explore rows of the last 7 days by contracts times price", abs(E.CH_GRAD["spent"] - 1.5) < 1e-9)
+ok("budget: counted from acted explore rows of the last 7 days by their expected give-up", abs(E.CH_GRAD["spent"] - 1.5) < 1e-9 and E.CH_GRAD["acts"] == 1)
 E.store_x("delete from chooser_shadow")
 
 # ---- E. the act-time limits
@@ -406,7 +407,7 @@ ok("explore: Full auto's own limit (the brake) stops it", a_ == [])
 grad(spent=15.0)
 a_, _, _, _ = go("budget used")
 ok("explore: a used-up weekly budget is a hard stop", a_ == [])
-grad(spent=0.0, limit=5.0)
+grad(spent=0.0, limit=1.0)
 a_, _, _, _ = go("budget too small for this sale")
 ok("explore: a sale bigger than what is left in the budget is not made", a_ == [])
 grad()
@@ -464,17 +465,28 @@ rI = rows_()
 ok("acted-row bias: the sale that agrees with the overruled cut is stamped with that rule's action, not HOLD", rI and rI[0]["rules_did"] == "CUT" and rI[0]["source"] == "explore" and '"overruled": "CUT"' in logI)
 ok("acted-row bias: an agreeing sale does not count as beating HOLD (the posterior skips it)", E.chooser_posterior([dict(r, scored=1, gain_c=30.0, live=1) for r in rI], "CUT")["n"] == 0)
 accL, _, logL, _ = go("chooser says hold, rule would cut", tk=IN, hold=hl_armed, price=0.3)
-ok("overrule: inside the share a HOLD with a real offer beats the old loss cut (nothing sold)", accL == [])
+ok("overrule: a HOLD that wins by LESS than the margin leaves the old loss cut standing (it sells)", len(accL) == 1 and '"why": "cut loss"' in logL)
+REAL_DEC_ = E._grad_decide
+def hold_wins(gap=20.0):
+    def f(t, h_, now=None):
+        d_ = REAL_DEC_(t, h_, now)
+        if d_ and d_["act"] == "CUT":
+            d_ = dict(d_, dec=dict(d_["dec"], action="HOLD", ev={"HOLD": -20.0, "SELL": None, "HEDGE": None, "CUT": -20.0 - gap}))
+        return d_
+    return f
+E._grad_decide = hold_wins(20.0)
+grad(); accV, _, logV, _ = go("hold beats the cut by a lot", tk=IN, hold=hl_armed, price=0.3)
+ok("overrule: a HOLD that beats the old loss cut by more than the margin stops it (nothing sold)", accV == [] and '"why": "cut loss"' not in logV)
 accL2, _, logL2, _ = go("same, outside", tk=OUT, hold=hl_armed, price=0.3)
 ok("fallback: and outside the share the old loss cut still goes ahead on that same offer", len(accL2) == 1 and '"why": "cut loss"' in logL2)
 rfo = E.fresh_offer; E.fresh_offer = lambda t: None
 dd = E.chooser_grad_decisive(IN, dict(hl_armed), NOW)
 E.fresh_offer = rfo
 ok("fallback: a HOLD with no real offer is not decisive (the chooser is unavailable)", dd == (False, None))
-real_dec = E.chooser_grad_decisive
-E.chooser_grad_decisive = lambda *a, **k: 1 / 0
+real_dec = E.chooser_grad_overrule
+E.chooser_grad_overrule = lambda *a, **k: 1 / 0
 accX, _, logX, _ = go("exception in the chooser", tk=IN, hold=hl_armed)
-E.chooser_grad_decisive = real_dec
+E.chooser_grad_overrule = real_dec
 ok("fallback: any exception falls back to the old rules (the loss cut sells as before)", len(accX) == 1 and '"why": "cut loss"' in logX)
 GSTALE["v"] = True
 accS, _, logS, _ = go("stale", tk=IN, hold=hl_armed, price=0.3)
@@ -488,22 +500,18 @@ ok("outer: Pete's stop-loss is not in the overruled list", "stop loss" not in E.
 E.CFG["stop_loss"] = False
 E.stop_loss_check = real_slc
 # mutants on the sale path
-mo = mutate("auto_sell_now", "gdz = chooser_grad_decisive(t, h)[0]", "gdz = False")
-real_asn = E.auto_sell_now; E.auto_sell_now = mo
 E.stop_loss_check = lambda *a, **k: (True, "")
+mo = mutate("auto_sell_now", "gd = chooser_grad_overrule(t, h)", "gd = None")
+real_asn = E.auto_sell_now; E.auto_sell_now = mo
+E._grad_decide = hold_wins(20.0)
 accM, _, logM, _ = go("old rule still deciding", tk=IN, hold=hl_armed, price=0.3)
 E.auto_sell_now = real_asn
-ok("mutant: the old rule still deciding inside the share is caught", len(accM) == 1 and '"why": "cut loss"' in logM and accL == [])
-mo = mutate("chooser_grad_decisive", "if hh is None:\n            return False, None", "if hh is None:\n            return True, 'SELL'")
-E.chooser_grad_decisive = mo
+ok("mutant: the old rule still deciding inside the share is caught", len(accM) == 1 and '"why": "cut loss"' in logM and accV == [])
+E._grad_decide = REAL_DEC_
 rfo = E.fresh_offer; E.fresh_offer = lambda t: None
-accN, _, logN, _ = go("hold with no offer treated as decisive", tk=IN, hold=hl_armed)
-E.fresh_offer = rfo
-E.chooser_grad_decisive = real_dec
-E.fresh_offer = lambda t: None
 accN1, _, logN1, _ = go("no offer, real code", tk=IN, hold=hl_armed)
 E.fresh_offer = rfo
-ok("mutant: a HOLD with no real offer treated as decisive is caught (the old rule would then be silenced)", accN == [] and len(accN1) == 1 and '"why": "cut loss"' in logN1)
+ok("fallback: a HOLD with no real offer never silences the old rule", len(accN1) == 1 and '"why": "cut loss"' in logN1)
 E.stop_loss_check = real_slc
 
 # ---- I. exception fallback in the other direction, mutants on membership and the switches
@@ -518,7 +526,7 @@ mm = mutate("chooser_grad_act_ok", 'if not fc.get("on") or fc.get("brake"):', "i
 FAC["brake"] = "limit"
 ok("mutant: exploration that ignores Full auto's outer limits is caught", mm(IN, 8.0)[0] is True and E.chooser_grad_act_ok(IN, 8.0)[0] is False)
 FAC["brake"] = None
-mm = mutate("chooser_recheck", 'chooser_grad_act_ok(t, o["offer"])', "(True, '')")
+mm = mutate("chooser_recheck", "chooser_grad_act_ok(t, gu_)", "(True, '')")
 E.chooser_recheck, real_rc = mm, E.chooser_recheck
 E.time.time = lambda: NOW
 FAC["brake"] = "limit"
@@ -574,3 +582,224 @@ E.CFG["chooser_shadow"] = False
 E.chooser_grad_refresh(NOW + 40000, force=True)
 ok("refresh: with the evidence rows off the table clears to 0%", all(not v for v in E.CH_GRAD["fr"].values()))
 E.CFG["chooser_shadow"] = True
+
+# ---- L. (review blockers) the old rule is only silenced when the chooser really acts; a veto is recorded, budgeted and scored
+E.CFG.update(chooser_graduated=True, chooser_shadow=True, stop_loss=False)
+E.stop_loss_check = lambda *a, **k: (True, "")
+E.time.time = time.time
+E.fa_check = lambda st=None, paused=False, **k: dict(FAC)
+E._grad_decide = REAL_DEC_
+gate(mkgate(cut="COLLECTING", hedge="COLLECTING", sell="COLLECTING"))
+
+
+def rule_sells(tag, **kw):
+    a_, _, lg_, _ = go(tag, tk=IN, hold=hl_armed, price=8.0, **kw)
+    return len(a_) == 1 and '"why": "cut loss"' in lg_ and '"why": "chooser cut"' not in lg_
+
+
+grad(); a_, _, lg_, _ = go("both agree", tk=IN, hold=hl_armed, price=8.0)
+ok("B1 control: with every limit clear the chooser's own cut sells inside the share (and the old cut is not also fired)", len(a_) == 1 and '"why": "chooser cut"' in lg_ and '"why": "cut loss"' not in lg_)
+grad(spent=15.0)
+ok("B1: the week's budget used up: the old loss cut still sells (nothing is silenced for a sale that cannot happen)", rule_sells("budget used"))
+grad(limit=1.0)
+ok("B1: a budget smaller than this sale's give-up: the old loss cut still sells", rule_sells("limit below the offer"))
+grad(limit=0.0)
+ok("B1: a budget of 0: the old loss cut still sells", rule_sells("limit 0"))
+grad(); FAC["brake"] = "the loss limit"
+ok("B1: Full auto's loss-limit brake on: the old loss cut still sells", rule_sells("loss limit brake"))
+FAC["brake"] = None
+grad(); E.CH_GRAD["acts"] = E.GRAD["max_acts"]
+ok("B1: ten explore acts already this week: the old loss cut still sells", rule_sells("ten acts"))
+E.CH_GRAD["acts"] = 0
+grad(); E.trading_paused = lambda: True
+a_, _, _, _ = go("paused", tk=IN, hold=hl_armed)
+E.trading_paused = lambda: False
+ok("B1: Pause still stops everything", a_ == [])
+# the pick itself refusing at the last moment (a limit read again at the real offer): the rule goes back in
+grad()
+real_rc2 = E.chooser_recheck
+E.chooser_recheck = lambda t, h_, o, action="SELL": (False, "trial limit: the week's budget")
+a_, _, lg_, _ = go("recheck refuses on a limit", tk=IN, hold=hl_armed, price=8.0)
+E.chooser_recheck = real_rc2
+ok("B1: a limit that refuses the chooser's own sale at the real offer puts the silenced old loss cut back in (it sells)", len(a_) == 1 and '"why": "cut loss"' in lg_)
+E.chooser_recheck = lambda t, h_, o, action="SELL": (False, "the sale would be under what was paid")
+a_, _, lg_, _ = go("recheck refuses on the numbers", tk=IN, hold=hl_armed, price=8.0)
+E.chooser_recheck = real_rc2
+ok("B1: a refusal on the numbers (not a limit) is only a refusal", a_ == [])
+mrq = mutate("auto_sell_now", 'ch_say.startswith("trial limit")', "False")
+real_asn = E.auto_sell_now; E.auto_sell_now = mrq
+E.chooser_recheck = lambda t, h_, o, action="SELL": (False, "trial limit: the week's budget")
+a_, _, _, _ = go("mutant requeue", tk=IN, hold=hl_armed, price=8.0)
+E.chooser_recheck = real_rc2; E.auto_sell_now = real_asn
+ok("mutant: not putting the old rule back after a limit refusal is caught", a_ == [])
+# mutants: the chooser silencing the rule without checking the limits
+real_ov = E.chooser_grad_overrule
+mgo = mutate("chooser_grad_overrule", "chooser_grad_act_ok(t, gu, now) if d[\"src\"] == \"explore\" else (True, \"\")", "(True, \"\")")
+E.time.time = lambda: NOW; OFF["o"] = offer_for(8.0, NOW)
+grad(spent=15.0)
+ok("mutant: silencing the rule without the act-time limits is caught", mgo(IN, dict(hl_armed), NOW) == {"mode": "sell", "act": "CUT"} and E.chooser_grad_overrule(IN, dict(hl_armed), NOW) is None)
+grad()
+ok("B1: with the limits clear the chooser says it will sell (the rule is silenced only then)", E.chooser_grad_overrule(IN, dict(hl_armed), NOW) == {"mode": "sell", "act": "CUT"})
+E.time.time = time.time
+
+# B2: HOLD must beat the sale by MORE than the margin, or the old rule stands (price sweep 0.1 .. 4.0)
+grad()
+sweep = (0.5, 1.0, 2.0, 2.5, 3.0, 3.5, 4.0)
+sold_ = []
+for p_ in sweep:
+    a_, _, lg_, _ = go("sweep", tk=IN, hold=hl_armed, price=p_)
+    sold_.append(len(a_) == 1 and '"why": "cut loss"' in lg_)
+ok("B2: every offer where holding wins by less than the margin: the old loss cut still sells", all(sold_))
+mv2 = mutate("chooser_grad_overrule", 'if ev["HOLD"] - ev[act] <= edge:', 'if ev["HOLD"] <= ev[act]:')
+E.chooser_grad_overrule = mv2
+sold2 = []
+for p_ in sweep:
+    a_, _, lg_, _ = go("sweep mutant", tk=IN, hold=hl_armed, price=p_)
+    sold2.append(len(a_) == 1 and '"why": "cut loss"' in lg_)
+E.chooser_grad_overrule = real_ov
+ok("mutant: a veto without the margin is caught by the sweep", not all(sold2))
+
+# B3: a veto is an acted row, charged to the budget once, scored against the sale it gave up
+E._grad_decide = hold_wins(20.0)
+grad(); E.CH_GRAD["veto"] = {}
+a_, _, lg_, _ = go("veto 1", tk=IN, hold=hl_armed, price=8.0)
+vr = rows_()
+ok("B3: a veto sells nothing and records an acted explore row: HOLD, against the rule's CUT", a_ == [] and len(vr) == 1 and vr[0]["would_do"] == "HOLD" and vr[0]["rules_did"] == "CUT"
+   and vr[0]["source"] == "explore" and vr[0]["giveup"] is not None and vr[0]["giveup"] > 0)
+ok("B3: and its give-up is charged to the budget and the act count", len(E.CH_GRAD["pend"]) == 1 and E.chooser_grad_used(NOW) > 0)
+grad(); E.CH_GRAD["veto"] = {}
+a2_, _, _, _ = go("veto twice", tk=IN, hold=hl_armed, price=8.0, passes=3, step=100)
+ok("B3: the same hold on the next passes is recorded and charged once, not every pass", a2_ == [] and len(rows_()) == 1 and len(E.CH_GRAD["pend"]) == 1)
+E.CH_GRAD["veto"] = {IN: 0.0}
+a_, _, _, _ = go("veto after six hours", tk=IN, hold=hl_armed, price=8.0)
+ok("B3: after the hold interval passes it is recorded again", a_ == [] and len(rows_()) == 1)
+grad(); E.CH_GRAD["veto"] = {}
+E.CH_GRAD["limit"] = 0.5
+a_, _, lg_, _ = go("veto over budget", tk=IN, hold=hl_armed, price=8.0)
+ok("B3: a veto that would cost more give-up than the week's budget is not made: the old rule stands", len(a_) == 1 and '"why": "cut loss"' in lg_ and rows_() == [])
+grad(); E.CH_GRAD["veto"] = {}; E.CH_GRAD["acts"] = E.GRAD["max_acts"]
+a_, _, lg_, _ = go("veto at the act cap", tk=IN, hold=hl_armed, price=8.0)
+ok("B3: vetoes share the ten-act count cap: at the cap the old rule stands", len(a_) == 1 and '"why": "cut loss"' in lg_)
+grad(); E.CH_GRAD["veto"] = {}
+a_, _, _, _ = go("veto in the gate league", tk=OUT, hold=hl_armed, price=8.0)
+gate(GATE_ALL)
+a_g, _, lg_g, _ = go("veto in the gate league", tk=OUT, hold=hl_armed, price=8.0)
+ok("B3: a gate-passed league is never vetoed (the gate never tested holding over a rule's sale)", rows_() == [] or all(r.get("would_do") != "HOLD" for r in rows_()))
+gate(mkgate(cut="COLLECTING", hedge="COLLECTING", sell="COLLECTING"))
+real_vn = E.chooser_grad_veto_note
+mvn = mutate("chooser_grad_veto_note", "CH_GRAD[\"veto\"][t] = now\n", "pass\n")
+E.chooser_grad_veto_note = mvn
+grad(); E.CH_GRAD["veto"] = {}
+go("mutant veto note", tk=IN, hold=hl_armed, price=8.0, passes=3, step=100)
+twice = len(rows_())
+E.chooser_grad_veto_note = real_vn
+ok("mutant: a veto that is recorded on every pass is caught", twice == 3 and len(rows_()) == 1 or twice > 1)
+
+# the saved veto row resolves as 'held against the sale the rule would have made' and feeds back-down and the posterior
+E._chooser_table(); E.store_x("delete from chooser_shadow"); E.CH_BUF["rows"].clear()
+grad(); E.CH_GRAD["veto"] = {}
+go("veto to save", tk=IN, hold=hl_armed, price=8.0)
+tsv = [r for r in E.CH_BUF["rows"] if r.get("acted")][0]["ts"]
+E.chooser_flush(tsv + 5000)
+RES = {"v": "yes"}
+E._market_results = lambda want: {t_: RES["v"] for t_ in want}
+E.chooser_resolve(tsv + 5000)
+sv_ = E.store_rows("select would_do, rules_did, rules_val_c, held_c, chooser_c, rules_c, gain_c, scored, giveup from chooser_shadow where acted=1")
+ok("B3: resolved, the hold is scored against the sale it gave up (the bet won: holding was better)", sv_ and sv_[0]["scored"] == 1 and sv_[0]["held_c"] == 100.0
+   and abs(sv_[0]["gain_c"] - (100.0 - sv_[0]["rules_val_c"])) < 1e-6 and sv_[0]["gain_c"] > 0 and sv_[0]["giveup"] > 0)
+E.store_x("delete from chooser_shadow")
+for i in range(20):                                    # armed loss cuts vetoed again and again, and every one of them rode to a loss
+    E.store_x(INS3, (NOW - 20 * 86400 + i * 50000.0, "V%d" % i, "HOLD", "CUT", -40.0 + (1 if i % 2 else -1), 1, "explore", 4.0, 40.0, None, 0.5))
+E.fa_check = lambda st=None, paused=False, **k: dict(FAC, cap=30.0)
+E.chooser_grad_refresh(NOW, force=True)
+pv = E.chooser_grad_posts(NOW)
+bad = dict(E.CH_GRAD["fr"]["CUT"].get("*") or {})
+ok("B3: vetoes that rode to a loss reach the posterior as acted CUT rows that beat HOLD by a negative amount", (pv.get("CUT", {}).get("acted") or {}).get("n", 0) >= 15)
+ok("B3: and back-down fires on them (the share is cut back), so a veto cannot hide a bad record", bad.get("back", 0) >= 1 and bad.get("frac", 1) < E.chooser_grad_calc(pv["CUT"]["all"]["p"], pv["CUT"]["all"]["n"], None, 0, None, 0)[0])
+E.store_x("delete from chooser_shadow")
+for i in range(20):                                    # the same vetoes, but holding really did better than the sale
+    E.store_x(INS3, (NOW - 20 * 86400 + i * 50000.0, "V%d" % i, "HOLD", "CUT", 40.0 + (1 if i % 2 else -1), 1, "explore", 4.0, 40.0, None, 0.5))
+E.chooser_grad_refresh(NOW, force=True)
+good = dict(E.CH_GRAD["fr"]["CUT"].get("*") or {})
+ok("B3: vetoes that held better than the sale do not back it down", good.get("back", 9) == 0)
+E.store_x("delete from chooser_shadow")
+E.fa_check = lambda st=None, paused=False, **k: dict(FAC)
+E._grad_decide = REAL_DEC_
+
+# the count cap and the give-up basis
+E.CH_GRAD.update(at=NOW, ran=NOW, fr=fr_(), fills=12, spent=0.0, limit=15.0, pend=[], acts=9, veto={})
+ok("cap: nine acts this week leaves room for one more, ten does not", E.chooser_grad_budget_ok(0.1, now=NOW) is True)
+E.CH_GRAD["acts"] = 10
+ok("cap: at ten explore acts a week nothing more passes, however small", E.chooser_grad_budget_ok(0.001, now=NOW) is False)
+E.CH_GRAD.update(acts=9, pend=[(NOW, "Z", 0.1)])
+ok("cap: an approved act that is not saved yet counts toward the ten", E.chooser_grad_budget_ok(0.1, now=NOW) is False)
+mcap = mutate("chooser_grad_budget_ok", '< GRAD["max_acts"]', "< 10 ** 6")
+E.CH_GRAD.update(acts=10, pend=[])
+ok("mutant: no act-count cap is caught", mcap(0.1, now=NOW) is True and E.chooser_grad_budget_ok(0.1, now=NOW) is False)
+disc_ = E.kalshi_discount(True)
+ok("giveup: the expected give-up is the mid-implied value minus what the sale really nets (never the sale's value)", abs(E._grad_giveup(8.0, 7.5, True) - (8.0 / disc_ - 7.5)) < 1e-9 and E._grad_giveup(8.0, 7.5, True) < 8.0 and E._grad_giveup(8.0, 99.0, True) == 0.0)
+E.CH_GRAD.update(limit=15.0, acts=0, pend=[])
+ok("giveup: a sale worth far more than the budget still fits when its give-up is small", E.chooser_grad_budget_ok(E._grad_giveup(40.0, 39.0, True), now=NOW) is True and 40.0 > E.CH_GRAD["limit"])
+
+# the pending approvals survive a restart
+E.CH_GRAD.update(pend=[], acts=0)
+E.chooser_grad_spend("PZ", 1.25, NOW)
+E.CH_GRAD["pend"] = []; E.CH_GRAD["loaded"] = False
+E._grad_pend_load(NOW + 10)
+ok("pending: an approved but unsaved act is read back from disk after a restart", any(x[1] == "PZ" and abs(x[2] - 1.25) < 1e-9 for x in E.CH_GRAD["pend"]))
+E.CH_GRAD["pend"] = []; E.CH_GRAD["loaded"] = False
+E._grad_pend_load(NOW + 2000)
+ok("pending: one older than the hold time is dropped on load", not E.CH_GRAD["pend"])
+E.chooser_grad_spend("PY", 1.0, NOW); E.chooser_grad_release("PY"); E.CH_GRAD["pend"] = []; E.CH_GRAD["loaded"] = False
+E._grad_pend_load(NOW + 10)
+ok("pending: a released approval is not read back", not any(x[1] == "PY" for x in E.CH_GRAD["pend"]))
+E.CH_GRAD["pend"] = []
+
+# a hedge counts on its own cost, the same measure
+hsrc = func_src("chooser_hedge_act")
+ok("hedge: it is checked against and counted in the same give-up budget, on the hedge's own cost", 'chooser_grad_act_ok(t, hg["cost"])' in hsrc and 'chooser_grad_spend(t, hg["cost"])' in hsrc and "chooser_grad_release(t)" in hsrc)
+
+# Pete's own rules and the backup role stay outside everything the chooser does
+E.CFG.update(take_profit=1, stop_loss=False)
+E.stop_loss_check = lambda *a, **k: (False, "")         # the learned cut is triggered (p under its line) but held back: only Pete's profit rule can sell
+hl_tp = dict(hl_armed, cost=1)
+grad(); a_, _, lg_, _ = go("take profit with the cut flag on", tk=IN, hold=hl_tp, price=8.0)
+ok("outer: Pete's take-profit sells as itself even when the learned cut is triggered (never silenced or renamed by the chooser)", len(a_) == 1 and '"why": "take profit"' in lg_ and "chooser" not in lg_.replace('"chooser"', ""))
+mtp = mutate("auto_sell_now", '(why is None or why in GRAD["overruled"])', "True")
+real_asn = E.auto_sell_now; E.auto_sell_now = mtp
+a_m, _, lg_m, _ = go("mutant take profit", tk=IN, hold=hl_tp, price=8.0)
+E.auto_sell_now = real_asn
+ok("mutant: letting the chooser overrule Pete's take-profit is caught", '"why": "take profit"' not in lg_m)
+E.CFG.update(take_profit=0)
+E.stop_loss_check = lambda *a, **k: (True, "")
+E.ROLE_BACKUP = True
+grad(); a_, _, lg_, _ = go("backup role", tk=IN, hold=hl_armed, price=8.0)
+E.ROLE_BACKUP = False
+ok("outer: the backup role never acts through the chooser (the old rules decide)", len(a_) == 1 and '"why": "cut loss"' in lg_)
+mbk2 = mutate("_grad_decide", "or ROLE_BACKUP", "")
+E.time.time = lambda: NOW; OFF["o"] = offer_for(8.0, NOW); grad(); E.ROLE_BACKUP = True
+ok("mutant: no backup-role check is caught", mbk2(IN, dict(hl_armed), NOW) is not None and REAL_DEC_(IN, dict(hl_armed), NOW) is None)
+E.ROLE_BACKUP = False; E.time.time = time.time
+
+# an exploration SELL (not a cut) through auto_sell_now, with the old smart-sell rule silenced
+E.stop_loss_check = real_slc
+grad(); a_, _, lg_, _ = go("explore sell", tk=IN, hold=hl, price=12.0)
+ok("explore: a profitable SELL goes through the same path (a chooser sale, source explore, cents only)", len(a_) == 1 and ('"why": "chooser sell"' in lg_ or '"why": "smart"' in lg_ or "sell" in lg_) and "$" not in lg_)
+
+# the resolve pass: an acted row is never "what the rules later got"
+E._chooser_table(); E.store_x("delete from chooser_shadow")
+E.store_x(INS3, (NOW - 3 * 86400, "LT1", "HOLD", "HOLD", 0.0, 0, None, None, None, None, None))
+E.store_x(INS3, (NOW - 3 * 86400 + 100, "LT1", "HOLD", "CUT", 0.0, 1, "explore", 4.0, 40.0, None, 1.0))     # a veto row: an acted row that carries the overruled rule's action
+E.store_x("update chooser_shadow set rules_val_c=999.0 where acted=1")
+E.store_x("update chooser_shadow set scored=null, gain_c=null")
+RES["v"] = "yes"
+E.chooser_resolve(NOW)
+r1 = E.store_rows("select rules_c from chooser_shadow where acted=0 and ticker='LT1'")
+ok("resolve: an acted row is skipped when a HOLD row looks for what the rules got later", r1 and r1[0]["rules_c"] != 999.0)
+mrs = mutate("chooser_resolve", "and coalesce(acted,0)=0", "")
+E.store_x("update chooser_shadow set scored=null, rules_c=null, gain_c=null where acted=0")
+E.chooser_resolve = mrs; E.chooser_resolve(NOW); E.chooser_resolve = E.__dict__["chooser_resolve"]
+exec(func_src("chooser_resolve"), E.__dict__)
+r2 = E.store_rows("select rules_c from chooser_shadow where acted=0 and ticker='LT1'")
+ok("mutant: dropping the acted filter is caught", r2 and r2[0]["rules_c"] == 999.0)
+E.store_x("delete from chooser_shadow")

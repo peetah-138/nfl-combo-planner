@@ -7557,41 +7557,56 @@ def auto_sell_now(plan):
             if any(c[0] == t for c in cands) or hands_off(t):
                 continue
             why, floor = take_profit_reason(t, h, cut_ready.get(t, False))
-            ov_rule, gdz = None, False
+            ov_rule, gd, orig_why = None, None, why
             if (why in GRAD["overruled"] or cut_trig.get(t) or cut_ready.get(t)) and chooser_graduated_on():
-                try:                                      # (graduated live) inside the exploration share (100% where the strict gate passed) the chooser's own numbers decide
-                    gdz = chooser_grad_decisive(t, h)[0]  # the fixed smart-sell (EXIT_Q_MIN) and the learned/default loss cut only when it has no real numbers or the position is outside the share
+                try:                                      # (graduated live) the chooser decides inside its share only when ITS limits and numbers pass right now; otherwise the fixed rule stands
+                    gd = chooser_grad_overrule(t, h)
                 except Exception:
-                    gdz = False                           # any error: the old rule path decides, exactly as before
-                if gdz and (why is None or why in GRAD["overruled"]):
+                    gd = None                             # any error: the old rule path decides, exactly as before
+                if gd and (why is None or why in GRAD["overruled"]):
                     if why:
                         ov_rule = "CUT" if why == "cut loss" else "SELL"
-                    why = None
-                    cut_ready[t] = cut_trig[t] = False    # the fixed learned/default loss cut yields to the chooser's own numbers here; Pete's stop-loss (sl_ready) never does
+                    if gd["mode"] == "veto" and not (ov_rule and chooser_grad_veto_note(t, h, ov_rule, gd)):
+                        gd = None                         # a hold needs a rule sale to overrule and a recorded, budgeted row; else the rule stands
+                    if gd:
+                        why = None                        # Pete's stop-loss (sl_ready) never yields; the learned/default cut flags stay as they are
+                else:
+                    gd = None
+            gd_sell = bool(gd and gd["mode"] == "sell")
+            loss_block = bool(sl_ready.get(t) or ((cut_ready.get(t) or cut_trig.get(t)) and not gd_sell))
             if why and time.time() - asked.get(t, 0) >= 90:
                 asked[t] = time.time()
                 cands.append((t, 1.0, why))
+            elif gd and gd["mode"] == "veto":
+                continue                                  # held on purpose (recorded): no sale, no hedge, no double down on top of it this pass
             elif not why and time.time() - asked.get(t, 0) >= 90:
                 pick = chooser_live_pick(t, h)            # (chooser PR B) the per-game SELL, only where this league's evidence gate passed (memory only)
+                picked = False
                 if pick:
+                    picked = True
                     asked[t] = time.time()
                     cands.append((t, 1.0, "chooser sell"))
                     MINE.setdefault("ch_line", {})[t] = pick["line"]
                     if ov_rule:
                         pick["overruled"] = ov_rule       # the rule the chooser overruled: stamped on its evidence row so an agreeing sale is not scored as beating HOLD
+                    if gd_sell and orig_why:
+                        pick["orig_why"] = orig_why       # the rule it silenced: put back if a limit refuses the chooser's own sale at the last check
                     MINE.setdefault("ch_pick", {})[t] = pick
-                elif not (sl_ready.get(t) or cut_ready.get(t) or cut_trig.get(t)):
+                elif not loss_block:
                     # (chooser PR C) the per-game CUT and HEDGE, each only where this league's own record for THAT action passed its gate, and never
-                    # where a loss rule is ready or triggered (sl_ready, cut_ready, cut_trig); a failed try waits for a change like any sale (combo_wait_why)
+                    # where a loss rule is ready or triggered (sl_ready, cut_ready, cut_trig) unless the chooser itself is the one selling; a failed try waits for a change like any sale (combo_wait_why)
                     pick = chooser_cut_pick(t, h)
                     if pick:
+                        picked = True
                         asked[t] = time.time()
                         cands.append((t, 1.0, "chooser cut"))
                         MINE.setdefault("ch_line", {})[t] = pick["line"]
                         if ov_rule:
                             pick["overruled"] = ov_rule
+                        if gd_sell and orig_why:
+                            pick["orig_why"] = orig_why
                         MINE.setdefault("ch_pick", {})[t] = pick
-                    else:
+                    elif not gd_sell:
                         if time.time() - began > AUTO_CASH_BUDGET:
                             continue                      # (review follow-up) a hedge or double down is slow (fresh prices, an order): past the pass budget it waits for the next check, nothing marked as asked
                         hp = chooser_hedge_pick(t, h)
@@ -7601,6 +7616,9 @@ def auto_sell_now(plan):
                         else:
                             ask_later.append(t)               # (design 178) nobody has a real price on it yet: chooser_ask_run may ask for one (queue only, nothing is marked)
                             dd_later.append(t)                    # (chooser PR D, post-176) DOUBLE DOWN is slow (fresh prices, an order): it runs AFTER the sale loop below, so it can never use up the pass budget before a protective sale
+                if gd_sell and not picked and orig_why:
+                    asked[t] = time.time()                # the chooser could not make its own sale after all (a limit, a race): the fixed rule it silenced is put back, fail closed
+                    cands.append((t, 1.0, orig_why))
         chooser_ask_run(ask_later, cands, asked, began)   # (design 178) at most one real ask; a SELL/CUT that the REAL price confirms joins cands, judged by the unchanged loop below
         for t, f, why in cands:
             if time.time() - began > AUTO_CASH_BUDGET:
@@ -7734,6 +7752,9 @@ def auto_sell_now(plan):
                 ch_ok, ch_say = chooser_recheck(t, h, o, "CUT" if why == "chooser cut" else "SELL")
                 if not ch_ok:
                     log_decision(dict(rec, result="skipped", note="per-game sell decision: " + ch_say))
+                    _ow = ((MINE.get("ch_pick") or {}).get(t) or {}).get("orig_why")
+                    if _ow and ch_say.startswith("trial limit") and not any(c_[0] == t and c_[2] == _ow for c_ in cands):
+                        cands.append((t, 1.0, _ow))       # a limit refused the chooser's own sale at the last check: the fixed rule it silenced goes back in (fail closed)
                     continue
             rec["net"] = round(net, 2)                    # log net next to gross (rec["offer"])
             if fee_note:
@@ -39712,7 +39733,12 @@ def chooser_did_note(rec):
             row = _chooser_row(t, side, inp, _ov, now, val)    # the rules, left alone, HELD (the chooser acts only when the rules gave nothing, or inside the exploration share the rule it overruled); val = the real net per contract (a hedge: what it locked in), scored at settlement against holding
             row.update(would_do={"chooser sell": "SELL", "chooser cut": "CUT", "chooser hedge": "HEDGE"}[rec["why"]], acted=1)   # (PR C) one acted row per live action: a CUT or HEDGE loss reaches ITS gate
             if _chx.get("source") == "explore":
-                row.update(source="explore", contracts=pays)                  # (graduated live) separable from the strict gate's own sales, and its spend counted
+                try:
+                    _d = _chn(rec.get("disc")) or kalshi_discount(bool(rec.get("live")))
+                    _gu = max(0.0, off / _d - val * pays / 100.0) if (off and val is not None and pays and _d) else None
+                except Exception:
+                    _gu = None
+                row.update(source="explore", contracts=pays, giveup=_gu if res != "hedged" else _chn(rec.get("hedge_cost")))   # (graduated live) separable from the strict gate's own sales; its expected give-up counted against the budget
         else:
             row = _chooser_row(t, side, inp, act, now, val)
         _chooser_put("rows", row, ("r", t), now, force=True)
@@ -39735,7 +39761,7 @@ def _chooser_table():
                  "side text, league text, would_do text, rules_did text, reason text, q real, lam real, cost_c real, bid_c real, "
                  "slip real, hedge_c real, legs_left integer, live integer, ev_hold real, ev_sell real, ev_hedge real, ev_cut real, "
                  "rules_val_c real, out integer, held_c real, rules_c real, chooser_c real, gain_c real, scored integer, acted integer, ev_dd real, rule_v integer, bid_src text, "
-                 "late_c real, gain_late_c real, source text, contracts real)") is not None
+                 "late_c real, gain_late_c real, source text, contracts real, giveup real)") is not None
     if ok and not any(c.get("name") == "acted" for c in store_rows("pragma table_info(chooser_shadow)")):
         ok = _add_column("chooser_shadow", "acted", "integer") is not None     # (PR B) older databases: 1 = a live chooser sale
     if ok and not any(c.get("name") == "ev_dd" for c in store_rows("pragma table_info(chooser_shadow)")):
@@ -39747,7 +39773,7 @@ def _chooser_table():
     for col_ in ("late_c", "gain_late_c"):                                     # (graduated PR 1) older databases: the late-game scoring, record only
         if ok and not any(c.get("name") == col_ for c in store_rows("pragma table_info(chooser_shadow)")):
             ok = _add_column("chooser_shadow", col_, "real") is not None
-    for col_, typ_ in (("source", "text"), ("contracts", "real")):             # (graduated live) 'explore' marks a sale made inside the exploration share; contracts feeds its budget
+    for col_, typ_ in (("source", "text"), ("contracts", "real"), ("giveup", "real")):             # (graduated live) 'explore' marks a sale made inside the exploration share; contracts feeds its budget
         if ok and not any(c.get("name") == col_ for c in store_rows("pragma table_info(chooser_shadow)")):
             ok = _add_column("chooser_shadow", col_, typ_) is not None
     ok = store_x("create table if not exists chooser_edge(id integer primary key autoincrement, ts real, ticker text, leg text, "
@@ -39763,7 +39789,7 @@ def _chooser_table():
 
 
 _CH_COLS = {"chooser_shadow": ("ts", "ticker", "kind", "side", "league", "would_do", "rules_did", "reason", "q", "lam", "cost_c", "bid_c",
-                               "slip", "hedge_c", "legs_left", "live", "ev_hold", "ev_sell", "ev_hedge", "ev_cut", "rules_val_c", "acted", "ev_dd", "rule_v", "bid_src", "source", "contracts"),
+                               "slip", "hedge_c", "legs_left", "live", "ev_hold", "ev_sell", "ev_hedge", "ev_cut", "rules_val_c", "acted", "ev_dd", "rule_v", "bid_src", "source", "contracts", "giveup"),
             "chooser_edge": ("ts", "ticker", "leg", "side", "kind", "league", "q", "ask_c", "fee_c", "edge_c"),
             "chooser_exposure": ("ts", "n_open", "n_live", "top_leg_pct", "top_game_pct", "shared_combos", "at_risk_pct")}
 
@@ -39834,7 +39860,9 @@ def chooser_gain_late(r, o, late_c):
         else:
             rules_c = _chooser_value(r, "HOLD", hold)
     chooser_c = _chooser_value(r, r["would_do"], hold)
-    if r.get("acted"):
+    if r.get("acted") and r["would_do"] == "HOLD":          # (graduated live) a hold that overruled a rule's sale: the sale the rule would have made against holding
+        rules_c = _chn(r["rules_val_c"])
+    elif r.get("acted"):
         chooser_c = r["rules_val_c"]
     if r["would_do"] == "DOUBLE_DOWN":
         ask = _chn(r["rules_val_c"])
@@ -39892,7 +39920,9 @@ def chooser_resolve(now=None):
                     if nxt:
                         rules_c = nxt[0]["rules_val_c"]
                 chooser_c = _chooser_value(r, r["would_do"], held)
-                if r.get("acted"):             # (PR B) a live chooser sale: what it REALLY got (the net of the fee), against holding
+                if r.get("acted") and r["would_do"] == "HOLD":     # (graduated live) a hold that overruled a rule's sale: held against the sale the rule would have made
+                    chooser_c, rules_c = held, r["rules_val_c"]
+                elif r.get("acted"):           # (PR B) a live chooser sale: what it REALLY got (the net of the fee), against holding
                     chooser_c, rules_c = r["rules_val_c"], held
                 if r["would_do"] == "DOUBLE_DOWN":     # (PR D) one more contract bought at the price in rules_val_c (the real price paid for an acted row, else the estimate) against not buying it
                     ask = _chn(r["rules_val_c"])
@@ -40287,7 +40317,15 @@ def chooser_grad_posts(now=None):
             ar = store_rows("select ts, ticker, league, would_do, rules_did, gain_c, gain_late_c, acted, rule_v, live, source from chooser_shadow where scored=1 "
                             "and kind='combo' and live=1 and (gain_c is not null or gain_late_c is not null) and would_do=? order by ts desc limit ?",
                             (a, CHOOSER["live_rows"]))
+            vt = store_rows("select ts, ticker, league, would_do, rules_did, gain_c, gain_late_c, acted, rule_v, live, source from chooser_shadow where scored=1 "
+                            "and kind='combo' and live=1 and (gain_c is not null or gain_late_c is not null) and acted=1 and source='explore' and would_do='HOLD' "
+                            "and rules_did=? order by ts desc limit ?", (a, CHOOSER["live_rows"])) or []
             ex = [r for r in ar if r.get("acted") and r.get("source") == "explore"]
+            for r in vt:                                   # a hold that overruled a rule's sale. Two honest readings of the same row:
+                g, gl = r.get("gain_c"), r.get("gain_late_c")                       # (the hold's gain over the sale it gave up)
+                ar.append(dict(r, would_do=a, rules_did="HOLD", acted=1, source="explore",       # the pooled evidence on "does this sale beat HOLD": the same row, negated
+                               gain_c=None if g is None else -g, gain_late_c=None if gl is None else -gl))
+                ex.append(dict(r, would_do=a, rules_did="HOLD", acted=1, source="explore"))     # back-down: what the chooser's own decision (the hold) got against the rule's sale, un-negated
             allp = chooser_posterior(ar, a, skip=skip)
             lgs = {lg: chooser_posterior(ar, a, league=lg, skip=skip) for lg in sorted({(r.get("league") or "") for r in ar if r.get("league")})}
             out[a] = {"all": allp, "lg": lgs, "acted": chooser_posterior(ex, a, skip=skip, fill_gap=False)}
@@ -40485,9 +40523,9 @@ def card_reason(line, loss=False):
 # outer limits, and an exploration budget (15% of the effective daily cap per rolling week, counted from acted rows, a hard stop). The slice is halved while
 # the real exploration fills look clearly worse than holding, and recovers by itself. Kill switch: Settings key `chooser_graduated` (default on).
 GRAD = {"salt": "chooser-explore-v1", "start": 0.10, "span": 0.40, "cap_pre": 0.50, "n_full": 40, "zero_below": 0.02, "ttl": 6 * 3600, "gap": 600,
-        "budget_pct": 0.15, "week": 7 * 86400, "pend_ttl": 900, "hedge_fills": 10, "back_p": 0.2, "back_n": 15, "gap_mult": 2.0, "q_w": 0.5,
+        "budget_pct": 0.15, "week": 7 * 86400, "pend_ttl": 1800, "max_acts": 10, "veto_hold": 6 * 3600, "hedge_fills": 10, "back_p": 0.2, "back_n": 15, "gap_mult": 2.0, "q_w": 0.5,
         "every": 3600.0, "overruled": ("smart", "checkpoint", "cut loss")}
-CH_GRAD = {"at": 0.0, "ran": 0.0, "fr": {"SELL": {}, "CUT": {}, "HEDGE": {}}, "fills": 0, "spent": 0.0, "limit": 0.0, "pend": [], "note": 0.0}
+CH_GRAD = {"at": 0.0, "ran": 0.0, "fr": {"SELL": {}, "CUT": {}, "HEDGE": {}}, "fills": 0, "spent": 0.0, "limit": 0.0, "pend": [], "note": 0.0, "acts": 0, "veto": {}, "loaded": False}
 
 
 def chooser_graduated_on():
@@ -40541,8 +40579,10 @@ def chooser_grad_refresh(now=None, force=False):
             return
         posts = chooser_grad_posts(now)
         fills = (store_rows("select count(*) n from chooser_shadow where acted=1 and would_do in ('SELL','CUT')") or [{"n": 0}])[0]["n"] or 0
-        spent = (store_rows("select coalesce(sum(contracts * case when would_do='HEDGE' then hedge_c else bid_c end), 0) / 100.0 s from chooser_shadow "
-                            "where acted=1 and source='explore' and ts>=?", (now - GRAD["week"],)) or [{"s": 0.0}])[0]["s"] or 0.0
+        sp_ = (store_rows("select coalesce(sum(coalesce(giveup, 0)), 0) s, count(*) n from chooser_shadow "
+                          "where acted=1 and source='explore' and ts>=?", (now - GRAD["week"],)) or [{"s": 0.0, "n": 0}])[0]   # the expected give-up of each explore act (sale or veto), not the sale value
+        spent, acts = sp_["s"] or 0.0, int(sp_["n"] or 0)
+        _grad_pend_load(now)
         fc = fa_check(paused=trading_paused())
         limit = GRAD["budget_pct"] * float(fc.get("cap") or 0.0)
         fr = {"SELL": {}, "CUT": {}, "HEDGE": {}}
@@ -40557,7 +40597,7 @@ def chooser_grad_refresh(now=None, force=False):
                 if a == "HEDGE" and fills < GRAD["hedge_fills"]:
                     f = 0.0                              # a hedge adds exposure: it waits for at least 10 real SELL/CUT fills
                 fr[a][lg] = {"frac": f, "p": pst.get("p"), "n": pst.get("n"), "back": k}
-        CH_GRAD.update(fr=fr, fills=int(fills), spent=float(spent), limit=float(limit), at=now)
+        CH_GRAD.update(fr=fr, fills=int(fills), spent=float(spent), acts=acts, limit=float(limit), at=now)
     except Exception:
         CH_GRAD.update(at=0.0, fr={"SELL": {}, "CUT": {}, "HEDGE": {}})
 
@@ -40605,19 +40645,48 @@ def _chooser_allowed(t, league, now, action):
     return False, ""
 
 
+GRAD_PEND = os.path.join(HERE, "chooser_grad_pend.json")   # approved exploration acts not yet saved as rows: survives a restart (t -> [ts, give-up])
+
+
+def _grad_pend_save():
+    try:
+        save_json(GRAD_PEND, {x[1]: [x[0], x[2]] for x in CH_GRAD["pend"]})
+    except Exception:
+        pass
+
+
+def _grad_pend_load(now):
+    """Once per run (from the hourly refresh): approvals written by an earlier run that are still young are counted again (their rows may not have been saved)."""
+    try:
+        if CH_GRAD["loaded"]:
+            return
+        CH_GRAD["loaded"] = True
+        have = {x[1] for x in CH_GRAD["pend"]}
+        for t, v in (load_json(GRAD_PEND, {}) or {}).items():
+            if t not in have and isinstance(v, list) and len(v) == 2 and now - float(v[0]) < GRAD["pend_ttl"]:
+                CH_GRAD["pend"].append((float(v[0]), t, float(v[1])))
+    except Exception:
+        pass
+
+
 def chooser_grad_used(now=None):
-    """The week's exploration spend so far in dollars (internal only, never shown): the saved acted rows plus what was approved since the last read."""
+    """The week's exploration give-up so far in dollars (internal only, never shown): the saved acted rows plus what was approved since the last read."""
     now = now or time.time()
     CH_GRAD["pend"] = [x for x in CH_GRAD["pend"] if now - x[0] < GRAD["pend_ttl"]]
     return float(CH_GRAD["spent"]) + sum(x[2] for x in CH_GRAD["pend"])
 
 
 def chooser_grad_budget_ok(value, limit=None, now=None):
-    """True while the week's exploration spend plus this act stays within the budget (15% of the effective daily cap). Hard stop. Unknown: False."""
+    """True while the week's exploration give-up plus this act stays within the budget (15% of the effective daily cap) AND the week's explore acts
+    (sales and holds that overruled a rule) are under GRAD["max_acts"]. `value` is the act's expected give-up vs holding in dollars (see `_grad_giveup`).
+    Hard stop. Unknown: False."""
     try:
         lim = CH_GRAD["limit"] if limit is None else limit
         v = _chn(value)
-        return v is not None and v >= 0 and lim > 0 and chooser_grad_used(now) + v <= lim + 1e-9
+        now = now or time.time()
+        used = chooser_grad_used(now)
+        return (v is not None and v >= 0 and lim > 0 and used + v <= lim + 1e-9
+                and int(CH_GRAD["acts"]) + len(CH_GRAD["pend"]) < GRAD["max_acts"])
     except Exception:
         return False
 
@@ -40626,11 +40695,26 @@ def chooser_grad_spend(t, value, now=None):
     """Counts an approved exploration act in memory at once (rows flush later), so several acts in one pass cannot overshoot."""
     CH_GRAD["pend"] = [x for x in CH_GRAD["pend"] if x[1] != t]
     CH_GRAD["pend"].append((now or time.time(), t, float(value)))
+    _grad_pend_save()
 
 
 def chooser_grad_release(t):
     """A sale that did not go through gives its approved spend back."""
     CH_GRAD["pend"] = [x for x in CH_GRAD["pend"] if x[1] != t]
+    _grad_pend_save()
+
+
+def _grad_giveup(whole, net, live):
+    """PURE. The expected give-up of selling at the real bid instead of holding at the market's own mid, in DOLLARS (internal, never shown):
+    the mid-implied value of the whole position (the offer divided by the usual live discount) minus what the sale really nets after the fee, so
+    mid - bid + fee. Never negative. None when unknown. This, not the sale value, is what the exploration budget spends."""
+    try:
+        w, n, d = _chn(whole), _chn(net), kalshi_discount(bool(live))
+        if w is None or n is None or not d or d <= 0:
+            return None
+        return max(0.0, w / d - n)
+    except Exception:
+        return None
 
 
 def _grad_shrunk(t, h):
@@ -40652,34 +40736,107 @@ def _grad_shrunk(t, h):
         return None, None
 
 
-def chooser_grad_decisive(t, h, now=None):
-    """(decisive, action): True when this position is in the slice and the chooser has real numbers for HOLD and for a sale (a fresh score, a game in
-    play, a real offer): then its verdict, not the old fixed rule, decides. A HOLD with no real offer or an unknown input is NOT decisive (the chooser
-    is unavailable and the old rule keeps the say). Memory only; never raises."""
+def _grad_whole_giveup(h, whole):
+    """The expected give-up (dollars) of selling the whole position `h` at the gross whole offer `whole`; None when unknown (the budget then refuses)."""
+    try:
+        pays = _chn(h.get("pays"))
+        net = combo_sale_net_info({"offer": whole, "contracts": pays})[0]
+        return _grad_giveup(whole, net, any(lv for _, lv, _ in h.get("legs_left") or []))
+    except Exception:
+        return None
+
+
+def _grad_decide(t, h, now=None):
+    """The chooser's own read of one held combo on SHRUNK numbers: {"act": SELL|CUT, "src": gate|explore, "dec": combo_decide's answer, "whole": the gross whole offer,
+    "giveup": expected give-up in dollars} when the position is in the live share and the chooser has real numbers for HOLD and for a sale (fresh score, game
+    in play, a real offer); else None. Memory only; never raises."""
     try:
         if not chooser_graduated_on() or ROLE_BACKUP or not h or not _chooser_full_auto():
-            return False, None
+            return None
         now = now or time.time()
         tks = [tk for (_, tk), _ in h.get("need") or []]
         if not tks or _chooser_hedged(t):
-            return False, None
+            return None
         lg = bet_key(tks)
-        hh, _ = _grad_shrunk(t, h)
+        hh, whole = _grad_shrunk(t, h)
         if hh is None:
-            return False, None
+            return None
         inp = _chooser_inputs(t, hh, now)
         if not inp.get("live"):
-            return False, None
-        ev = combo_decide(inp, {"edge_c": CHOOSER["edge_c"]})["ev"]
+            return None
+        dec = combo_decide(inp, {"edge_c": CHOOSER["edge_c"]})
+        ev = dec["ev"]
         act = "SELL" if ev.get("SELL") is not None else "CUT" if ev.get("CUT") is not None else None
         if act is None or ev.get("HOLD") is None:
-            return False, None
+            return None
         if not (chooser_live_on() if act == "SELL" else chooser_cuthedge_on()):
-            return False, None
+            return None
         ok, src = _chooser_allowed(t, lg, now, act)
-        return (bool(ok), act if ok else None)
+        if not ok:
+            return None
+        return {"act": act, "src": src, "dec": dec, "whole": whole, "giveup": _grad_whole_giveup(h, whole)}
     except Exception:
-        return False, None
+        return None
+
+
+def chooser_grad_decisive(t, h, now=None):
+    """(decisive, action): True when this position is in the slice and the chooser has real numbers for HOLD and for a sale (a fresh score, a game in
+    play, a real offer). A HOLD with no real offer or an unknown input is NOT decisive (the chooser is unavailable and the old rule keeps the say).
+    This alone does NOT silence a fixed rule: see `chooser_grad_overrule`. Memory only; never raises."""
+    d = _grad_decide(t, h, now)
+    return (True, d["act"]) if d else (False, None)
+
+
+def chooser_grad_overrule(t, h, now=None):
+    """What the chooser does about a fixed rule that wants to sell this position right now: None (the rule stands: fail-closed fallback), or
+    {"mode": "sell", "act"} (the chooser itself sells, and every act-time limit and the budget pass NOW) or {"mode": "veto", "act", "giveup", "inp"}
+    (explore only: holding beats the rule's sale by MORE than the edge, and the week's budget has room; the strict gate never tested holding over a rule's
+    sale, so a gate league is never vetoed). A verdict inside the edge band, a limit that does not pass, or any unknown leaves the rule in force."""
+    try:
+        now = now or time.time()
+        d = _grad_decide(t, h, now)
+        if not d:
+            return None
+        dec, act, edge = d["dec"], d["act"], CHOOSER["edge_c"]
+        gu = d["giveup"]
+        if gu is None:
+            return None
+        if dec["action"] == act:
+            ok, _ = chooser_grad_act_ok(t, gu, now) if d["src"] == "explore" else (True, "")
+            return {"mode": "sell", "act": act} if ok else None
+        if d["src"] != "explore" or dec["action"] != "HOLD":
+            return None
+        ev = dec["ev"]
+        if ev["HOLD"] - ev[act] <= edge:                # holding must beat the rule's own sale by more than the margin, or the rule stands
+            return None
+        if (t not in CH_GRAD["veto"] or now - CH_GRAD["veto"][t] >= GRAD["veto_hold"]) and not chooser_grad_budget_ok(gu, now=now):
+            return None                                 # a NEW veto needs room in the week's budget; one already charged stays
+        return {"mode": "veto", "act": act, "giveup": gu, "ev": dict(ev)}
+    except Exception:
+        return None
+
+
+def chooser_grad_veto_note(t, h, ov_rule, ov, now=None):
+    """Records a hold that overruled a fixed sale rule, once per position per GRAD["veto_hold"] (and charges its expected give-up to the same budget):
+    an ACTED exploration row, would_do HOLD, rules_did = the overruled rule's action, with that sale's real net value. It is scored against holding like
+    any acted row and reaches back-down and the posterior (see `chooser_grad_posts`). Never raises; returns True when the hold stands."""
+    try:
+        now = now or time.time()
+        last = CH_GRAD["veto"].get(t)
+        if last is not None and now - last < GRAD["veto_hold"]:
+            return True
+        hh, _ = _grad_shrunk(t, h)
+        if hh is None:
+            return False
+        inp = _chooser_inputs(t, hh, now)
+        row = _chooser_row(t, "yes", inp, ov_rule, now, inp.get("bid_c"))
+        row.update(would_do="HOLD", acted=1, source="explore", contracts=_chn(h.get("pays")), giveup=ov.get("giveup"))
+        _chooser_put("rows", row, ("veto", t), now, force=True)
+        CH_GRAD["veto"][t] = now
+        chooser_grad_spend(t, ov.get("giveup") or 0.0, now)
+        return True
+    except Exception:
+        return False
 
 
 def chooser_grad_act_ok(t, o_value, now=None):
@@ -40817,7 +40974,7 @@ def chooser_live_pick(t, h, now=None):
         if not ok:
             return None
         hh, whole = (h, None) if src == "gate" else _grad_shrunk(t, h)   # an exploration decision never runs on the unshrunk model chance
-        if hh is None or (src == "explore" and not chooser_grad_budget_ok(whole, now=now)):
+        if hh is None or (src == "explore" and not chooser_grad_budget_ok(_grad_whole_giveup(h, whole), now=now)):
             return None
         inp = _chooser_inputs(t, hh, now)
         if not inp.get("live"):
@@ -40858,7 +41015,7 @@ def chooser_cut_pick(t, h, now=None):
         if not ok:
             return None
         hh, whole = (h, None) if src == "gate" else _grad_shrunk(t, h)
-        if hh is None or (src == "explore" and not chooser_grad_budget_ok(whole, now=now)):
+        if hh is None or (src == "explore" and not chooser_grad_budget_ok(_grad_whole_giveup(h, whole), now=now)):
             return None
         inp = _chooser_inputs(t, hh, now)
         if not inp.get("live"):
@@ -41123,9 +41280,10 @@ def chooser_hedge_act(t, h, pick, out):
         except Exception:
             return skip("Full auto's limits could not be read")
         if src_ == "explore":                              # (graduated live) the hedge's cost counts toward the week's trial budget, a hard stop
-            g_ok, g_why = chooser_grad_act_ok(t, hg["cost"])
+            g_ok, g_why = chooser_grad_act_ok(t, hg["cost"])      # one basis for a hedge: its cost is its give-up, checked and counted the same way
             if not g_ok:
                 return skip("trial limit: " + g_why)
+            chooser_grad_spend(t, hg["cost"])
         acct = fetch_account(max_age=0, every_league=True)[0]
         a = {x["ticker"]: x for x in (acct or [])}.get(t)
         if not a or a.get("status") != "pending" or abs(a.get("pays", 0) - pays) > 0.011:
@@ -41156,6 +41314,8 @@ def chooser_hedge_act(t, h, pick, out):
         else:
             rec["result"] = "hedge failed"
         log_decision(rec)
+        if src_ == "explore" and not (ok and fill > 0 or unsure):
+            chooser_grad_release(t)                        # no order went out: the approved spend goes back
         if ok and fill > 0:
             if fill + 0.01 < hg["n"]:
                 out.append("🤖 Auto-hedge (decided per game): bought part of the other side of %s." % lab)
@@ -41236,7 +41396,8 @@ def chooser_recheck(t, h, o, action="SELL"):
                 return False, "no market price to check the chance against"
             q_mkt = max(0.0, min(1.0, o["offer"] / max(o.get("frac", 1.0), 0.01) / (pays * disc_)))
             hh = dict(h, p=GRAD["q_w"] * q_ + (1.0 - GRAD["q_w"]) * q_mkt)
-            g_ok, g_why = chooser_grad_act_ok(t, o["offer"])      # Pause, today's cap, Full auto's limits and the week's budget, re-read right now
+            gu_ = _grad_giveup(o["offer"] / max(o.get("frac", 1.0), 0.01), combo_sale_net_info(o)[0] / max(o.get("frac", 1.0), 0.01), live_)
+            g_ok, g_why = chooser_grad_act_ok(t, gu_)             # Pause, today's cap, Full auto's limits and the week's budget (expected give-up), re-read right now
             if not g_ok:
                 return False, "trial limit: " + g_why
         inp = _chooser_inputs(t, hh, time.time())
@@ -41254,7 +41415,7 @@ def chooser_recheck(t, h, o, action="SELL"):
             if floor is None or not _chn(o.get("offer")) or o["offer"] < floor - 0.005:
                 return False, "the offer is under what the model says the combo is worth"
         if src_ == "explore":
-            chooser_grad_spend(t, o["offer"])         # counted now: several approvals in one pass cannot overshoot the budget
+            chooser_grad_spend(t, gu_)                # counted now: several approvals in one pass cannot overshoot the budget
         return True, dec["reason"][:160]
     except Exception:
         return False, "could not be re-checked"
