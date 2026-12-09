@@ -48286,7 +48286,7 @@ SM_BUF = {"rows": [], "lock": threading.Lock(), "ddl": None}
 SM_ACTIONS = ("SELL", "CUT", "HEDGE", "DOUBLE_DOWN")
 SM_COLS = ("ts", "ticker", "kind", "wk", "slate_lg", "league", "key", "bet_type", "games", "would_do", "q", "cost_c", "bid_c", "ev_hold",
            "ev_sell", "ev_hedge", "ev_cut", "live", "rule_v", "picked", "rank", "share_pct", "games_n", "covered_n", "picks_n")
-SM_ADD = ()          # later PRs: (column, type) pairs added to an older database with `_add_column` after the table check, as chooser_shadow does
+SM_ADD = (("rules_did", "text"), ("acted", "integer"), ("rules_c", "real"))   # filled at scoring from the chooser's own row; added to an older table with `_add_column`
 
 
 def slate_manage_on():
@@ -48320,10 +48320,10 @@ def slate_manage_note(row):
     """Called from `_chooser_put` for each queued chooser row. Queues a `slate_manage_shadow` row when the bet is a held slate piece.
     Never raises, never waits, no database, no network."""
     try:
-        if not slate_manage_on() or not isinstance(row, dict) or row.get("would_do") not in ("HOLD",) + SM_ACTIONS:
+        if not isinstance(row, dict) or row.get("would_do") not in ("HOLD",) + SM_ACTIONS:
             return 0
-        sal = _sm_piece(row.get("ticker"))
-        if not sal:
+        sal = _sm_piece(row.get("ticker"))        # memory only: most rows are not slate pieces, so the settings read below runs for few rows
+        if not sal or not slate_manage_on():
             return 0
         r = {c: row.get(c) for c in SM_COLS if c in row}
         r.update(wk=sal.get("wk"), slate_lg=sal.get("league"), key=sal.get("key"), bet_type=sal.get("bet_type"), games=sal.get("games"),
@@ -48385,24 +48385,25 @@ def slate_manage_flush(now=None):
 
 def slate_manage_resolve(now=None):
     """Scores the recorded rows from the chooser_shadow row they copied (same ticker, time and action), once THAT row is scored. No market
-    request: chooser_resolve already read the result. gain_c = what the chooser's action earned minus what holding earned (cents per contract
-    of payout, after fees); a double down is scored on one more contract bought against not buying. An unknown value leaves gain_c empty.
-    Database only, off every sell path. Never raises."""
+    request: chooser_resolve already read the result. gain_c is the chooser row's own gain_c, so the baseline is what the rules REALLY got
+    (a hold that was sold later is scored at that sale, `nxt` in chooser_resolve), a real chooser sale against holding, and a double down
+    against not buying: the same numbers `chooser_live_gate` reads. The chooser row's rules_did, acted and rules_c are kept beside it. An unknown
+    value leaves gain_c empty. A row whose chooser row never gets scored (pruned, or never made) is given up after the chooser's own follow-up
+    window (scored = 0: never joined again, never counted). Database only, off every sell path. Never raises."""
     try:
         if not slate_manage_on() or not STORE.get("db") or not _sm_table() or not _chooser_table():
             return 0
-        rows = store_rows("select s.id, s.would_do, c.out, c.held_c, c.chooser_c, c.gain_c from slate_manage_shadow s join chooser_shadow c "
-                          "on c.ticker = s.ticker and c.ts = s.ts and c.would_do = s.would_do and c.rules_did = 'HOLD' "
-                          "where s.scored is null and c.scored = 1 limit 400")
+        now = now or time.time()
+        cut = now - (CHOOSER["follow_days"] + 3) * 86400
+        rows = store_rows("select s.id, c.out, c.held_c, c.chooser_c, c.gain_c, c.rules_did, c.acted, c.rules_c from slate_manage_shadow s join chooser_shadow c "
+                          "on c.ticker = s.ticker and c.ts = s.ts and c.would_do = s.would_do "
+                          "where s.scored is null and s.ts > ? and c.scored = 1 order by s.ts limit 400", (cut,))
         n = 0
         for r in rows or []:
-            held, ch, g = _chn(r["held_c"]), _chn(r["chooser_c"]), None
-            if r["would_do"] == "DOUBLE_DOWN":
-                g = _chn(r["gain_c"])
-            elif held is not None and ch is not None:
-                g = ch - held
-            store_x("update slate_manage_shadow set out=?, held_c=?, chooser_c=?, gain_c=?, scored=1 where id=?", (r["out"], held, ch, g, r["id"]))
+            store_x("update slate_manage_shadow set out=?, held_c=?, chooser_c=?, gain_c=?, rules_did=?, acted=?, rules_c=?, scored=1 where id=?",
+                    (r["out"], _chn(r["held_c"]), _chn(r["chooser_c"]), _chn(r["gain_c"]), r["rules_did"], r["acted"], _chn(r["rules_c"]), r["id"]))
             n += 1
+        store_x("update slate_manage_shadow set scored=0 where scored is null and ts <= ?", (cut,))
         return n
     except Exception:
         return 0
@@ -48412,7 +48413,8 @@ def slate_manage_gate_rows(rows, league, action, skip=None, loss_bars=None):
     """PURE. The chooser's evidence gate (`chooser_gate_rows`, unchanged) on the scored slate rows of ONE league and ONE action, held to
     the same bar the live gate uses for that action (hedge and double down: t >= 3 and 30 episodes; 3+ different days for all). `skip`
     (full-slate and frozen tickets) must be given: without it the answer is COLLECTING (fail closed). Only rows from a game in play count.
-    CUT: unacted loss-cut rows are dropped where the rules' own loss cut would act; with no `loss_bars` every such row is dropped."""
+    CUT: unacted loss-cut rows are dropped where the rules' own loss cut would act; with no `loss_bars` every such row is dropped.
+    Rows carry the chooser row's rules_did and acted (as `chooser_live_refresh` reads them); a row without them never counts."""
     out = {"verdict": "COLLECTING", "n": 0, "need": CHOOSER["min_n"], "days": 0, "need_days": CHOOSER["live_days"], "group": league, "action": action}
     try:
         if skip is None or action not in SM_ACTIONS:
@@ -48422,7 +48424,7 @@ def slate_manage_gate_rows(rows, league, action, skip=None, loss_bars=None):
             kw = {"t_bar": KNOB_EVIDENCE_STRICT["se"], "min_n": HEDGE_MIN_N if action == "HEDGE" else DD_MIN_N}
         if action == "CUT":
             kw["loss_bars"] = {league: 1.0} if loss_bars is None else loss_bars
-        g = chooser_gate_rows([dict(r, rules_did="HOLD", acted=0) for r in rows if isinstance(r, dict) and r.get("live")],
+        g = chooser_gate_rows([r for r in rows if isinstance(r, dict) and r.get("live")],
                               group=league, action=action, skip=skip, min_days=CHOOSER["live_days"], **kw)
         return {"verdict": g["verdict"], "n": g["n"], "need": g["need"], "days": g["days"], "need_days": g["need_days"], "group": league,
                 "action": action, "mean": g["mean"], "boot_low": g["boot_low"]}
@@ -48440,8 +48442,8 @@ def slate_manage_gate_all(now=None):
             return hit[1]
         out = {}
         if STORE.get("db") and store_rows("select 1 from sqlite_master where type='table' and name='slate_manage_shadow'"):
-            rows = [dict(r) for r in (store_rows("select ts, ticker, league, would_do, gain_c, q, rule_v, live from slate_manage_shadow where scored=1 "
-                                                 "and gain_c is not null and live=1 order by ts desc limit ?", (SLATE_MANAGE["rows_max"],)) or [])]
+            rows = [dict(r) for r in (store_rows("select ts, ticker, league, would_do, rules_did, gain_c, acted, q, rule_v, live from slate_manage_shadow where scored=1 "
+                                                 "and kind='combo' and gain_c is not null and live=1 order by ts desc limit ?", (SLATE_MANAGE["rows_max"],)) or [])]
             skip = _chooser_gate_skip()
             for lg in sorted({r["league"] for r in rows if r.get("league")}):
                 for a in SM_ACTIONS:
