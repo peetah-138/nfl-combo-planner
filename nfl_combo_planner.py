@@ -40019,6 +40019,15 @@ def chooser_did_note(rec):
         pass
 
 
+def _lqs_add_columns():
+    """(H4, #253) The shadow columns on chooser_shadow, nullable. True only when all seven exist; False never stops the chooser's own rows."""
+    good = True
+    for col_, typ_ in (("lqs_mid", "real"), ("lqs_state", "real"), ("lqs_stack", "real"), ("lqs_d", "real"), ("lqs_t", "real"), ("lqs_poss", "integer"), ("lqs_v", "text")):
+        if not any(c.get("name") == col_ for c in store_rows("pragma table_info(chooser_shadow)")):
+            good = (_add_column("chooser_shadow", col_, typ_, quiet=True) is not None) and good
+    return good
+
+
 def _chooser_table():
     db = STORE.get("db")
     if db is None:
@@ -40044,11 +40053,7 @@ def _chooser_table():
     for col_, typ_ in (("source", "text"), ("contracts", "real"), ("giveup", "real")):             # (graduated live) 'explore' marks a sale made inside the exploration share; contracts feeds its budget
         if ok and not any(c.get("name") == col_ for c in store_rows("pragma table_info(chooser_shadow)")):
             ok = _add_column("chooser_shadow", col_, typ_) is not None
-    lq_ = True                                                                 # (H4, #253) shadow columns: a failed add never blocks the chooser's own rows
-    for col_, typ_ in (("lqs_mid", "real"), ("lqs_state", "real"), ("lqs_stack", "real"), ("lqs_d", "real"), ("lqs_t", "real"), ("lqs_poss", "integer"), ("lqs_v", "text")):
-        if ok and not any(c.get("name") == col_ for c in store_rows("pragma table_info(chooser_shadow)")):
-            lq_ = (_add_column("chooser_shadow", col_, typ_, quiet=True) is not None) and lq_
-    CH_BUF["lqs_cols"] = bool(ok and lq_)
+    CH_BUF["lqs_cols"] = bool(ok and _lqs_add_columns())                      # (H4, #253) a failed add never blocks the chooser's own rows
     ok = store_x("create table if not exists chooser_edge(id integer primary key autoincrement, ts real, ticker text, leg text, "
                  "side text, kind text, league text, q real, ask_c real, fee_c real, edge_c real, out integer, gain_c real)") is not None and ok
     ok = store_x("create table if not exists chooser_exposure(id integer primary key autoincrement, ts real, n_open integer, "

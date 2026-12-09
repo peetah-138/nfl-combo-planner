@@ -176,21 +176,21 @@ def t_gate():
     ok("a calibrated model that clearly beats a noisy mid PASSES", g["verdict"] == "PASS" and g["diff"] < 0 and g["hi"] < 0, g["reasons"], g["diff"], g["hi"])
     ok("it reports the sizes and both scores", g["states"] == 6000 and g["games"] == 150 and g["brier_model"] < g["brier_mid"])
     g = E.lqs_gate(gate_rows(150, 10, truth, truth, random.Random(12)))
-    ok("equal to the mid is a FAIL (it has to beat it, not tie)", g["verdict"] == "FAIL" and any("does not beat the mid" in r for r in g["reasons"]))
+    ok("equal to the mid is a fail (it has to beat it, not tie)", g["verdict"] == "FAIL" and any("does not beat the mid" in r for r in g["reasons"]))
     g = E.lqs_gate(gate_rows(150, 10, truth, noisy, random.Random(13)))
-    ok("worse than the mid is a FAIL", g["verdict"] == "FAIL" and g["diff"] > 0)
+    ok("worse than the mid is a fail", g["verdict"] == "FAIL" and g["diff"] > 0)
     g = E.lqs_gate(gate_rows(99, 11, noisy, truth, random.Random(14)))
-    ok("99 games is a FAIL even with 1,089 states", g["verdict"] == "FAIL" and any("only 99 games" in r for r in g["reasons"]))
+    ok("99 games is a fail even with 1,089 states", g["verdict"] == "FAIL" and any("only 99 games" in r for r in g["reasons"]))
     g = E.lqs_gate(gate_rows(150, 6, noisy, truth, random.Random(15)))
-    ok("900 states is a FAIL even with 150 games", g["verdict"] == "FAIL" and any("only 900 game-states" in r for r in g["reasons"]))
+    ok("900 states is a fail even with 150 games", g["verdict"] == "FAIL" and any("only 900 game-states" in r for r in g["reasons"]))
     g = E.lqs_gate(gate_rows(100, 10, noisy, truth, random.Random(16)))
     ok("exactly 100 games and 1,000 states is enough size", not any("only" in r for r in g["reasons"]))
     shifted = lambda p, y, r: min(0.999, max(0.001, p + 0.05)) if 0.2 < p < 0.8 else p
     g = E.lqs_gate(gate_rows(150, 10, noisy, shifted, random.Random(17)))
-    ok("a model that beats the mid but is 5 points off in the middle deciles FAILS on calibration",
+    ok("a model that beats the mid but is 5 points off in the middle deciles fails on calibration",
        g["verdict"] == "FAIL" and any("deciles are off" in r for r in g["reasons"]), g["reasons"])
     g = E.lqs_gate([])
-    ok("empty input is a FAIL, not a crash", g["verdict"] == "FAIL" and g["states"] == 0)
+    ok("empty input is a fail, not a crash", g["verdict"] == "FAIL" and g["states"] == 0)
     g = E.lqs_gate([{"game": "a", "y": 1, "mid": None, "p": 0.5}, {"game": "a", "y": None, "mid": 0.5, "p": 0.5}])
     ok("rows missing a number are ignored", g["states"] == 0)
     d, lo, hi = E.lqs_boot_diff({"a": (2, 0.1, 0.5), "b": (2, 0.1, 0.6), "c": (2, 0.2, 0.7)})
@@ -254,7 +254,7 @@ def t_report():
     text = "\n".join(buf)
     ok("read-only: both files are byte-identical afterwards", (sha(p), sha(h)) == before)
     ok("it printed a verdict line per league", "RESULT stack_verdict league=nba" in text and verdicts.get("nba") in ("PASS", "FAIL"))
-    ok("with a mid that is already the truth the stack FAILS (small sample and nothing to add)", verdicts["nba"] == "FAIL")
+    ok("with a mid that is already the truth the stack fails (small sample and nothing to add)", verdicts["nba"] == "FAIL")
     ok("the verdict lines carry a plain reason", re.search(r"stack_verdict league=nba FAIL reasons=\S", text) is not None)
     ok("per-bucket and per-decile lines are printed", "stack_bucket league=nba" in text and "stack_calibration league=nba decile=" in text)
     ok("the Brier numbers are printed for mid, state and stack", re.search(r"brier_mid=\d\.\d+ brier_state=\d\.\d+ brier_stack=\d\.\d+", text) is not None)
@@ -273,7 +273,7 @@ def t_report():
     one = os.path.join(TMP, "one.db"); build_ticks(one, n_games=6, per_day=6)
     b5 = []
     v5 = RP.run_ticks(E, one, h, b5.append)
-    ok("one game day: no out-of-sample rows, FAIL with the reason", v5.get("nba") == "FAIL" and any("no out-of-sample rows" in l for l in b5))
+    ok("one game day: no out-of-sample rows, fail with the reason", v5.get("nba") == "FAIL" and any("no out-of-sample rows" in l for l in b5))
 
 
 def t_report_pass():
