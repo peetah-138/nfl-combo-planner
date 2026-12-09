@@ -39756,7 +39756,7 @@ def chooser_tick(now=None):
         pass
 
 
-CH_FIXED = {"pct": 30, "salt": "chooser-fixed-holdout-v1"}   # (#236) 30 of every 100 bets are the FIXED holdout, chosen once by a hash of the bet's own id
+CH_FIXED = {"pct": 30, "salt": "chooser-fixed-holdout-v1", "day_salt": "chooser-fixed-holdout-day-v1", "hold_days": 2, "se_mult": 1.0, "day_cutover_s": 6 * 3600}   # (#236) 30 of every 100 bets are the FIXED holdout, chosen once by a hash of the bet's own id
 
 
 def chooser_fixed_bucket(ticker):
@@ -39769,6 +39769,54 @@ def chooser_fixed_bucket(ticker):
         return int(hashlib.sha256((CH_FIXED["salt"] + "|" + ticker).encode("utf-8")).hexdigest()[:12], 16) % 100
     except Exception:
         return None
+
+
+def chooser_day_key(league, ts):
+    """PURE. The game day a bet belongs to for the second fixed split: the league plus the calendar date, in FIXED US Eastern time with a 6 a.m.
+    cutover (so a late Sunday or Monday night game stays on one day), of the bet's FIRST disagreeing row (the rows record no separate game date
+    or event). Fixed zone, so the verdict never depends on the machine's time zone. None when either is unusable."""
+    try:
+        if not isinstance(league, str) or not league.strip() or isinstance(ts, bool) or not isinstance(ts, (int, float)) or not math.isfinite(ts):
+            return None
+        return league.strip() + "|" + _chooser_day_date(ts).isoformat()
+    except Exception:
+        return None
+
+
+def _chooser_day_date(ts):
+    """PURE. The game-day date of an epoch time: US Eastern (daylight saving included; plain UTC-5 if no zone data) minus a 6 hour cutover."""
+    try:
+        from zoneinfo import ZoneInfo
+        zone = ZoneInfo("America/New_York")
+    except Exception:
+        zone = dt.timezone(dt.timedelta(hours=-5))
+    return (dt.datetime.fromtimestamp(ts - CH_FIXED["day_cutover_s"], tz=zone)).date()
+
+
+def chooser_day_bucket(league, ts):
+    """PURE. 0..99 from a stable hash (sha256, own salt) of league + local game date, so a whole game day is entirely train or entirely
+    holdout; None when the day cannot be told (that bet is left out of both sides)."""
+    try:
+        k = chooser_day_key(league, ts)
+        return None if k is None else int(hashlib.sha256((CH_FIXED["day_salt"] + "|" + k).encode("utf-8")).hexdigest()[:12], 16) % 100
+    except Exception:
+        return None
+
+
+def chooser_day_split(first, where):
+    """PURE. `first` = {ticker: (ts, gain)}, `where` = {ticker: league}. Returns (train gains, holdout gains, holdout day keys, unassigned
+    count): every bet of one league-day lands on the same side, so same-day combos (correlated, not independent) never sit on both."""
+    train, hold, days, none = [], [], set(), 0
+    for tk, (ts, g) in first.items():
+        b = chooser_day_bucket(where.get(tk), ts)
+        if b is None:
+            none += 1
+        elif b < CH_FIXED["pct"]:
+            hold.append(g)
+            days.add(chooser_day_key(where.get(tk), ts))
+        else:
+            train.append(g)
+    return train, hold, days, none
 
 
 def chooser_fixed_split(first):
@@ -39801,9 +39849,10 @@ def chooser_gate_rows(rows, group=None, since=0.0, action=None, t_bar=None, min_
     min_n = CHOOSER["min_n"] if min_n is None else min_n
     out = {"verdict": "COLLECTING", "n": 0, "train_n": 0, "hold_n": 0, "need": min_n, "group": group, "agree": 0,
            "mean": None, "train_mean": None, "hold_mean": None, "t": None, "boot_low": None, "days": 0, "need_days": min_days,
-           "fx_train_n": 0, "fx_hold_n": 0, "fx_none": 0, "fx_train_mean": None, "fx_hold_mean": None, "fx_t": None}
+           "fx_train_n": 0, "fx_hold_n": 0, "fx_none": 0, "fx_train_mean": None, "fx_hold_mean": None, "fx_t": None,
+           "dy_train_n": 0, "dy_hold_n": 0, "dy_hold_days": 0, "dy_none": 0, "dy_train_mean": None, "dy_hold_mean": None, "dy_hold_se": None, "dy_t": None}
     try:
-        first, agree = {}, 0
+        first, agree, where, dts = {}, 0, {}, {}
         for r in sorted([r for r in rows if isinstance(r, dict)], key=lambda r: _chn(r.get("ts")) or 0.0):
             g, ts = _chn(r.get("gain_c")), _chn(r.get("ts"))
             if g is None or ts is None or ts < since or (group and group != "all" and (r.get("league") or "?") != group):
@@ -39825,6 +39874,8 @@ def chooser_gate_rows(rows, group=None, since=0.0, action=None, t_bar=None, min_
             if r["would_do"] == r["rules_did"]:
                 agree += 1
                 continue
+            dts.setdefault(r.get("ticker"), ts)      # (#238) a bet's game day and league come from its FIRST disagreeing row; a later sale never moves them
+            where.setdefault(r.get("ticker"), r.get("league"))
             if r.get("acted"):             # (PR B) a real live sale replaces the bet's earlier model-valued row: real losses must reach the gate
                 first[r.get("ticker")] = (ts, g)
             else:
@@ -39859,7 +39910,24 @@ def chooser_gate_rows(rows, group=None, since=0.0, action=None, t_bar=None, min_
         if len(fho) < CHOOSER["hold_min"] or len(ftr) < CHOOSER["train_min"]:
             return out                               # the fixed holdout is too small to say anything: fail closed
         fchecks = (out["fx_train_mean"] > 0, out["fx_t"] is not None and out["fx_t"] >= t_bar, out["fx_hold_mean"] > 0)
-        out["verdict"] = "QUALIFIES" if all(fchecks) else "FAILS"
+        if not all(fchecks):
+            out["verdict"] = "FAILS"
+            return out
+        # (#238) the bet-by-id holdout above is kept as it was (so this can only tighten); a pass also needs a holdout split by GAME DAY, since
+        # combos on the same day's games are correlated and a per-bet split put them on both sides.
+        out["verdict"] = "COLLECTING"
+        dtr, dho, ddays, out["dy_none"] = chooser_day_split({tk: (dts.get(tk), v[1]) for tk, v in first.items()}, where)
+        out.update(dy_train_n=len(dtr), dy_hold_n=len(dho), dy_hold_days=len(ddays), dy_train_mean=(sum(dtr) / len(dtr)) if dtr else None,
+                   dy_hold_mean=(sum(dho) / len(dho)) if dho else None)
+        if len(dtr) >= 2:
+            dsd, dm = statistics.stdev(dtr), sum(dtr) / len(dtr)
+            out["dy_t"] = (dm / (dsd / math.sqrt(len(dtr)))) if dsd > 0 else (math.inf if dm > 0 else -math.inf if dm < 0 else 0.0)
+        if len(dho) < CHOOSER["hold_min"] or len(dtr) < CHOOSER["train_min"] or len(ddays) < CH_FIXED["hold_days"]:
+            return out                               # too few holdout bets or game days to say anything: fail closed
+        out["dy_hold_se"] = statistics.stdev(dho) / math.sqrt(len(dho))
+        dchecks = (out["dy_train_mean"] > 0, out["dy_t"] is not None and out["dy_t"] >= t_bar, out["dy_hold_mean"] > 0,
+                   out["dy_hold_mean"] >= CH_FIXED["se_mult"] * out["dy_hold_se"])
+        out["verdict"] = "QUALIFIES" if all(dchecks) else "FAILS"
         return out
     except Exception:
         out["verdict"] = "COLLECTING"
@@ -39946,7 +40014,8 @@ def chooser_live_refresh(now=None, force=False):
         for lg in sorted({(r["league"] or "") for r in rows if r["league"]}):
             g = chooser_gate_rows(rows, group=lg, skip=skip, min_days=CHOOSER["live_days"])
             by[lg] = {"verdict": g["verdict"], "n": g["n"], "need": g["need"], "hold_n": g["hold_n"], "fx_train_n": g.get("fx_train_n", 0),
-                      "fx_hold_n": g.get("fx_hold_n", 0), "fx_hold_mean": g.get("fx_hold_mean")}
+                      "fx_hold_n": g.get("fx_hold_n", 0), "fx_hold_mean": g.get("fx_hold_mean"),
+                      "dy_hold_n": g.get("dy_hold_n", 0), "dy_hold_days": g.get("dy_hold_days", 0)}
         act = {}
         for a in ("CUT", "HEDGE", "DOUBLE_DOWN"):       # (PR C) each action has its OWN record; HEDGE and DOUBLE_DOWN add exposure, so they need more episodes and t >= 3
             ar = store_rows(sql, (a, CHOOSER["live_rows"]))
@@ -39957,7 +40026,8 @@ def chooser_live_refresh(now=None, force=False):
                     kw["loss_bars"] = {lg: _chooser_loss_bar(lg)}
                 g = chooser_gate_rows(ar, group=lg, action=a, skip=skip, min_days=CHOOSER["live_days"], **kw)
                 act[a][lg] = {"verdict": g["verdict"], "n": g["n"], "need": g["need"], "hold_n": g["hold_n"], "fx_train_n": g.get("fx_train_n", 0),
-                              "fx_hold_n": g.get("fx_hold_n", 0), "fx_hold_mean": g.get("fx_hold_mean")}
+                              "fx_hold_n": g.get("fx_hold_n", 0), "fx_hold_mean": g.get("fx_hold_mean"),
+                      "dy_hold_n": g.get("dy_hold_n", 0), "dy_hold_days": g.get("dy_hold_days", 0)}
         CH_LIVE["by"], CH_LIVE["act"], CH_LIVE["at"] = by, act, now
         return sum(1 for v in by.values() if v["verdict"] == "QUALIFIES")
     except Exception:
@@ -39975,9 +40045,9 @@ def chooser_gate_line(by, act):
     for name, d in [("SELL", by or {})] + [(a, (act or {}).get(a) or {}) for a in ("CUT", "HEDGE", "DOUBLE_DOWN")]:
         for lg, v in sorted(d.items()):
             m = v.get("fx_hold_mean")
-            parts.append("%s %s %s %s/%s fixed train %s hold %s hold_c %s" % (
+            parts.append("%s %s %s %s/%s fixed train %s hold %s hold_c %s by-day hold %s over %s days" % (
                 lg, name, v.get("verdict"), v.get("n"), v.get("need"), v.get("fx_train_n", 0), v.get("fx_hold_n", 0),
-                "n/a" if m is None else "%+.1f" % m))
+                "n/a" if m is None else "%+.1f" % m, v.get("dy_hold_n", 0), v.get("dy_hold_days", 0)))
     return "chooser_gate: " + ("; ".join(parts) if parts else "no scored in-play rows yet (COLLECTING)")
 
 

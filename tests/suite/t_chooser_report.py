@@ -15,10 +15,10 @@ con.execute("create table chooser_edge(id integer primary key, ts real, ticker t
 con.execute("create table chooser_exposure(id integer primary key, ts real, n_open integer, n_live integer, top_leg_pct real, top_game_pct real, shared_combos integer, at_risk_pct real)")
 for i in range(30):
     con.execute("insert into chooser_shadow(ts,ticker,kind,side,league,would_do,rules_did,gain_c,scored,out) values(?,?,?,?,?,?,?,?,?,?)",
-                (1000 + i, "T%d" % i, "combo", "yes", "nba", "SELL", "HOLD", 10.0 + (1.0 if i % 2 else -1.0), 1, 0))
+                (1000 + i * 40000, "T%d" % i, "combo", "yes", "nba", "SELL", "HOLD", 10.0 + (1.0 if i % 2 else -1.0), 1, 0))
 con.execute("insert into chooser_shadow(ts,ticker,kind,side,league,would_do,rules_did,gain_c,scored,out) values(?,?,?,?,?,?,?,?,?,?)", (2000, "A1", "combo", "yes", "nba", "HOLD", "HOLD", 0.0, 1, 1))
 con.execute("insert into chooser_shadow(ts,ticker,kind,side,league,would_do,rules_did,gain_c,scored,out) values(?,?,?,?,?,?,?,?,?,?)", (2001, "U1", "combo", "yes", "nba", "SELL", "HOLD", None, 1, 1))
-con.execute("update chooser_shadow set bid_src='probe' where ts in (1000,1001,1002)")   # three scored rows whose bid came from the evidence probe
+con.execute("update chooser_shadow set bid_src='probe' where ticker in ('T0','T1','T2')")   # three scored rows whose bid came from the evidence probe
 con.execute("insert into chooser_edge(ts,ticker,leg,side,kind,league,q,ask_c,fee_c,edge_c,out,gain_c) values(1,'T','L','yes','combo','nba',0.6,50,1.7,8.3,1,48.3)")
 con.execute("insert into chooser_exposure(ts,n_open,n_live,top_leg_pct,top_game_pct,shared_combos,at_risk_pct) values(1,5,2,40.0,50.0,2,12.5)")
 con.commit(); con.close()
