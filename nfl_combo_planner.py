@@ -13,7 +13,7 @@ from urllib.parse import quote, unquote
 import requests
 
 SEED = None  # leave as is
-VERSION = "2026.12.08.176"
+VERSION = "2026.12.08.177"
 UPDATE_URL = "https://raw.githubusercontent.com/peetah-138/nfl-combo-planner/main"   # new versions (your GitHub repo)
 
 # Starting values. The settings screen changes these for you and remembers them.
@@ -77,7 +77,9 @@ CFG = {
     "fullslate": True,   # kill switch: the Full-slate combo (one small week-long combo, one leg per game) and its own sell-to-lock-profit policy; off = nothing bought and nothing sold automatically for it (a held full-slate ticket is only held); the held-ticket identity freeze (fs_frozen) applies whatever the switch says
     "loss_cut_state": True,   # kill switch: the state-aware loss-cut veto (#924/#926); off = no rows and no veto, exactly the old loss cut
     "chooser_shadow": True,   # kill switch: the per-combo action chooser's record-only rows (PR A); off = no rows, nothing else changes
+    "chooser_offer_probe": True,   # kill switch: a held combo in play may ask Kalshi for ONE evidence-only price now and then (never sold on, never accepted) so the chooser can record a bid; off = rows without a bid, as before
     "chooser_cuthedge": True,   # kill switch (PR C): per-game CUT and HEDGE decisions go live in Full auto, each only in a league whose own record for THAT action passed the gate; off = those two stay record-only
+    "slate_feed": False,   # OFF by default (slate PR 3b): the live weekly-slate feed in Full auto may REORDER and RESIZE bets the panel already approved, only in a league whose slate gate says QUALIFIES; it can never add a bet or lift a cap. Read strictly (only True, "true" or 1 is on). Off = byte-identical to before
     "chooser_doubledown": False,   # OFF by default (PR D): per-game DOUBLE DOWN (buy more of a combo already held) in Full auto, each league only where its own record for that action passed the strict gate; off = it only keeps score
     "chooser_live": True,   # kill switch (PR B): per-game SELL decisions go live in Full auto, ONLY in a league whose own shadow record has passed the evidence gate; off = shadow only, exactly as PR A
     "ride_auto": True,   # kill switch: full auto may nudge the Let it ride setting league by league (never past one notch of your slider; off = exactly your slider)
@@ -295,7 +297,7 @@ PRIMARY_SPORTS = ("nfl", "nba", "nhl", "ncaaf")        # on the sport picker; th
 def sport_rule(ticker, key, default):
     """A betting rule for the sport this pick is in (e.g. soccer's draw-aware thresholds)."""
     return (LEAGUES.get(ticker_sport(ticker)) or LG()).get(key, default)
-SHARED_KEYS = ("fullslate", "kalshi_key_id", "odds_key", "bankroll", "auto_cash", "cash_every", "ride", "tp_follow", "tp_auto", "tp_ladder", "watcher_code", "auto_sell", "auto_cap", "flex_sell", "flex_learn", "flex_backstop", "auto_hedge", "hedge_cap", "prefer_hedge", "size_auto", "notify_value", "notify_price", "notify_cash", "notify_news", "killer_mode", "maker_mode", "hub_ui", "refresh_secs", "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "panel_live", "line_model", "tp_v2", "panel_rank_dollars", "idea_bar_strict", "smart_buy_gate", "ideas_shown", "knobs_live", "learned_guards", "mkt_hold", "stop_loss_mode", "overlap_guard", "overlap_n", "overlap_pct", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "chooser_shadow", "slate_alloc", "chooser_live", "chooser_cuthedge", "chooser_doubledown", "ride_auto")
+SHARED_KEYS = ("fullslate", "kalshi_key_id", "odds_key", "bankroll", "auto_cash", "cash_every", "ride", "tp_follow", "tp_auto", "tp_ladder", "watcher_code", "auto_sell", "auto_cap", "flex_sell", "flex_learn", "flex_backstop", "auto_hedge", "hedge_cap", "prefer_hedge", "size_auto", "notify_value", "notify_price", "notify_cash", "notify_news", "killer_mode", "maker_mode", "hub_ui", "refresh_secs", "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "panel_live", "line_model", "tp_v2", "panel_rank_dollars", "idea_bar_strict", "smart_buy_gate", "ideas_shown", "knobs_live", "learned_guards", "mkt_hold", "stop_loss_mode", "overlap_guard", "overlap_n", "overlap_pct", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "chooser_live", "chooser_cuthedge", "chooser_doubledown", "slate_feed", "ride_auto")
 
 
 def next_league():
@@ -7244,7 +7246,7 @@ def stop_loss_chip(t, h):
         tks = [tk for (_, tk), _ in h.get("need") or []]
         loss = smart_params(tks)["loss"]
         if not loss:
-            return pre + "off (this league hasn't earned it yet)"
+            return pre + "off (this league has not earned automatic loss cuts yet)"
         paused = " (Pause is on, nothing sells)" if any(s == "paused" for s, _ in blk) else ""
         prog = stoploss_params(tks)["prog"]
         played = []
@@ -7472,6 +7474,10 @@ def chooser_line_prune(live):
             if d:
                 for t in [x for x in d if x not in live]:
                     d.pop(t, None)
+        for k in ("offer", "at"):
+            d = (MINE.get("ch_probe") or {}).get(k)
+            for gone in [x for x in (d or {}) if x not in live]:
+                d.pop(gone, None)
     except Exception as err:
         console_note(f"chooser prune: {type(err).__name__}: {err}")
 
@@ -7491,6 +7497,7 @@ def auto_sell_now(plan):
     began = time.time()
     try:
         cands = [(t, f, "plan") for t, f in sorted(plan["acts"].items(), key=lambda x: -x[1]) if f]
+        dd_later = []                                     # combos whose double down is tried after every sale path (post-176 follow-up)
         asked = MINE.setdefault("tp_asked", {})
         fs_t, fs_ice = fs_frozen(MINE.get("hold"))        # full-slate combos (whatever the kill switch says; their own exit policy fs_cand) and, when
         #                                                   identity can't be read, every long shot: none of them gets a plan / loss-cut / profit-rule / hedge sale
@@ -7567,10 +7574,7 @@ def auto_sell_now(plan):
                             asked[t] = time.time()
                             chooser_hedge_act(t, h, hp, out)          # one order or nothing; never a sale on top of it this pass
                         else:
-                            dd = chooser_dd_pick(t, h)            # (chooser PR D) DOUBLE DOWN: off by default, its own switch, its own strict gate
-                            if dd:
-                                asked[t] = time.time()
-                                chooser_dd_act(t, h, dd, out)     # one try or nothing; never a sale on top of it this pass
+                            dd_later.append(t)                    # (chooser PR D, post-176) DOUBLE DOWN is slow (fresh prices, an order): it runs AFTER the sale loop below, so it can never use up the pass budget before a protective sale
         for t, f, why in cands:
             if time.time() - began > AUTO_CASH_BUDGET:
                 break                                     # one pass stays short: the rest wait for the next check
@@ -7873,10 +7877,24 @@ def auto_sell_now(plan):
         except Exception as err:
             print("smart sell (singles):", type(err).__name__, err)
         try:                                      # record-only (chooser PR A): after every sale path, so it never eats the pass's budget
+            chooser_offer_probe(began=began)      # its evidence offer first, so the row chooser_cycle writes next carries the bid
             chooser_cycle()
             chooser_cycle_singles()
         except Exception as err:
             print("chooser:", type(err).__name__, err)
+        for t in dd_later:                        # (post-176) the per-game DOUBLE DOWN pass, last: every sale above already had its turn and the budget
+            try:
+                if time.time() - began > AUTO_CASH_BUDGET:
+                    break                         # over budget: it waits for the next check, nothing marked as asked (same as before)
+                h = MINE["hold"].get(t)
+                if not h or hands_off(t) or time.time() - asked.get(t, 0) < 90:
+                    continue
+                dd = chooser_dd_pick(t, h)        # off by default, its own switch, its own strict gate (unchanged)
+                if dd:
+                    asked[t] = time.time()
+                    chooser_dd_act(t, h, dd, out)     # one try or nothing, the one-try marker is written inside before the order (unchanged)
+            except Exception as err:
+                print("chooser double down:", type(err).__name__, err)
     finally:
         MINE["busy"] = False
     return out
@@ -9569,11 +9587,16 @@ def live_view(mine, views, plan, chance_one, balance):
                                                             sell_top(h["pays"]))
         except Exception:
             v["threshold"], v["thr_over"] = None, False
+        try:                                       # display only: may the app sell this bet at all? (full-slate/frozen tickets never reach here: they `continue` above)
+            v["auto_sells"] = bool(CFG.get("auto_sell") and not hands_off(t) and not trading_paused() and not ROLE_BACKUP)
+        except Exception:
+            v["auto_sells"] = False
         try:                                       # (review follow-up) the per-game sale is live for this combo's league: the card must not say nothing will sell below the rules' line
             tks = [tk for (_, tk), _ in h.get("need") or []]
             v["ch_sell"] = bool(tks and CFG.get("auto_sell") and not hands_off(t) and not trading_paused() and chooser_live_on() and not ROLE_BACKUP and _chooser_full_auto() and chooser_live_gate(bet_key(tks), None)[0])
         except Exception:
             v["ch_sell"] = False
+        v.update(card_verdict(t, h))               # display only: what the per-combo chooser would do, in words (reads memory, never raises)
         try:                                       # the REAL smart-sell line and why it isn't selling (display only)
             v.update(smart_trigger(t, h))
         except Exception:
@@ -12196,7 +12219,7 @@ def autosell_pass():
 # ---- the Raspberry Pi watcher (see watcher/combo_watcher.py) ----
 NTFY = "https://ntfy.sh"
 WATCHER_SYNCED = ("bankroll", "ride", "tp_follow", "tp_auto", "tp_ladder", "refresh_secs", "auto_sell", "auto_cap",
-                  "flex_sell", "flex_learn", "flex_backstop", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "fullslate", "chooser_shadow", "slate_alloc", "chooser_live", "chooser_cuthedge", "chooser_doubledown", "ride_auto", "learned_guards", "mkt_hold",
+                  "flex_sell", "flex_learn", "flex_backstop", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "fullslate", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "chooser_live", "chooser_cuthedge", "chooser_doubledown", "slate_feed", "ride_auto", "learned_guards", "mkt_hold",
                   "auto_hedge", "hedge_cap", "prefer_hedge", "notify_value", "notify_price", "notify_cash", "notify_news",
                   "killer_mode", "maker_mode", "accept_pct", "size_min", "size_max", "budget", "include_live", "live_min",
                   "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "panel_live", "line_model",
@@ -12702,8 +12725,12 @@ def clear_my_rfqs(ticker):
 
 
 @in_scope("sell")
-def get_cash_offer(ticker, frac=1.0):
-    """Ask Kalshi what it will pay for the contracts you hold (or half). Nothing is sold here."""
+def get_cash_offer(ticker, frac=1.0, probe=False):
+    """Ask Kalshi what it will pay for the contracts you hold (or half). Nothing is sold here.
+    `probe` (the chooser's evidence probe, chooser_offer_probe): the same request and quote poll, but it never touches an
+    existing request (it aborts when ANY open request of yours is on this market), never writes the offer anywhere the
+    sell paths read (MINE["cash"]) and never teaches the learned discount (note_discount); its own request is withdrawn in a
+    finally on every way out (an answer, no answer, a refusal, any error), so no quote stays open once it returns (the withdraw itself can fail: then Kalshi lets it lapse). It never accepts anything either way."""
     import time
     h = MINE["hold"].get(ticker)
     if not h:
@@ -12711,14 +12738,25 @@ def get_cash_offer(ticker, frac=1.0):
     n = math.floor(h["pays"] * frac * 100 + 1e-6) / 100   # never offer more than you hold
     if n < 0.01:
         return {"error": "Nothing left to cash out on this combo.", "at": time.time()}
-    drop_cash(ticker)
-    clear_my_rfqs(ticker)
+    if probe:
+        _REFUSAL.scope = "probe"   # its own refusal scope (the decorator puts the old one back): a probe's refusal never starts a sell hold
+        try:                       # any open request of yours on this market (a tap, the phone, another copy): leave it all alone
+            mine = (kalshi_send("GET", "/communications/rfqs",
+                                params={"market_ticker": ticker, "status": "open", "user_filter": "self"}) or {}).get("rfqs") or []
+        except Exception:
+            return {"error": "probe skipped: could not read your open requests", "probe": True, "at": time.time()}
+        if mine:
+            return {"error": "probe skipped: a request of yours is already open on this combo", "probe": True, "at": time.time()}
+    else:
+        drop_cash(ticker)
+        clear_my_rfqs(ticker)
+    rfq = None
     try:
         rfq = kalshi_send("POST", "/communications/rfqs",
                           {"market_ticker": ticker, "contracts_fp": f"{n:.2f}",
                            "rest_remainder": False, "replace_existing": False})["id"]
         best, start = None, time.time()
-        while time.time() - start < 20:
+        while time.time() - start < (CH_PROBE["poll"] if probe else 20):
             time.sleep(1.5)
             quotes = kalshi_send("GET", "/communications/quotes",
                                  params={"rfq_id": rfq, "rfq_user_filter": "self"}).get("quotes", [])
@@ -12728,8 +12766,26 @@ def get_cash_offer(ticker, frac=1.0):
                 price = float(q["yes_bid_dollars"])        # they buy your YES at this price
                 if 0 < price < 1 and (best is None or price > best[0]):
                     best = (price, q)
-            if best and time.time() - start > 5:
+            if best and time.time() - start > (CH_PROBE["settle"] if probe else 5):
                 break
+        if not best:
+            if not probe:
+                try:
+                    kalshi_send("DELETE", f"/communications/rfqs/{rfq}")
+                except Exception:
+                    pass
+            return {"error": "No cash-out offers came in. Try again in a minute, or check the Kalshi app.",
+                    "at": time.time()}
+        price, q = best
+        if probe:
+            return {"rfq": rfq, "quote": q["id"], "price": price, "contracts": n, "offer": round(n * price, 2),
+                    "frac": frac, "at": time.time(), "probe": True}
+        try:
+            note_discount(price, h["p"], any(live for _, live, _ in h.get("legs_left") or []))
+        except Exception:
+            pass
+        return {"rfq": rfq, "quote": q["id"], "price": price, "contracts": n, "offer": round(n * price, 2),
+                "frac": frac, "at": time.time()}
     except PermissionError as err:                  # Kalshi's own words, in full (#134)
         return {"error": f"The cash-out request wasn't accepted. {err}", "at": time.time()}
     except KalshiRefused as err:
@@ -12737,20 +12793,21 @@ def get_cash_offer(ticker, frac=1.0):
     except (RuntimeError, requests.RequestException, KeyError) as err:
         return {"error": f"Couldn't get an offer just now ({str(err)[:90]}). Try again, or cash out in the Kalshi app.",
                 "at": time.time()}
-    if not best:
+    except Exception as err:                        # a probe never raises and never leaves its request open (a None body, a bad price)
+        if not probe:
+            raise
+        return {"error": f"probe failed ({type(err).__name__})", "probe": True, "at": time.time()}
+    finally:
+        _withdraw_probe_rfq(probe, rfq)             # probe only: the request it opened is withdrawn on EVERY way out
+
+
+def _withdraw_probe_rfq(probe, rfq):
+    """Probe mode only: delete the request the probe itself opened (never anything else). Never raises."""
+    if probe and rfq:
         try:
             kalshi_send("DELETE", f"/communications/rfqs/{rfq}")
         except Exception:
             pass
-        return {"error": "No cash-out offers came in. Try again in a minute, or check the Kalshi app.",
-                "at": time.time()}
-    price, q = best
-    try:
-        note_discount(price, h["p"], any(live for _, live, _ in h.get("legs_left") or []))
-    except Exception:
-        pass
-    return {"rfq": rfq, "quote": q["id"], "price": price, "contracts": n, "offer": round(n * price, 2),
-            "frac": frac, "at": time.time()}
 
 
 CASH_RETRIES = 3          # if the buyer backs out, try this many fresh offers (your own Cash out tap)
@@ -14510,6 +14567,8 @@ def note_refusal(status, code, msg, what="other", scope=None):
     """Remember a definite Kalshi refusal (nothing was placed): for this thread, and, when it is a region or account
     restriction, in the state file. Never raises. Returns True for a restriction."""
     try:
+        if (scope or _say_scope()) == "probe":
+            return False                                   # the chooser's evidence probe: never a restriction hold, never Pete's tap words
         restricted, scope = is_restriction(status, code, msg), scope or _say_scope()
         if restricted or what != "other":                  # a stray 404 on a read or a cancel isn't news to Pete
             _REFUSAL.last = {"msg": (msg or "")[:600], "code": code, "status": int(status or 0), "restricted": restricted,
@@ -16614,10 +16673,12 @@ def settings_page(all_games, days, counts):
                         + switch("loss_cut_state", "Hold back a loss cut when the game model says a comeback is realistic")
                         + lcs_html()
                         + switch("fullslate", "Full-slate NFL combo (one small long-shot bet across the week's NFL games)")
+                        + switch("chooser_offer_probe", "Let per-game decisions ask Kalshi for a price (practice only, never sells)")
                         + switch("chooser_live", "Per-game sell decisions in Full auto (only in leagues whose own record has beaten the old rules)")
                         + f"<div class='srow'><div class='muted'>{html.escape(chooser_live_view().get('text') or '')}</div></div>"
                         + switch("chooser_cuthedge", "Per-game cut and hedge decisions in Full auto (only in leagues whose own record for that action has beaten the old rules)")
                         + f"<div class='srow'><div class='muted'>{html.escape(chooser_cuthedge_view().get('text') or '')}</div></div>"
+                        + switch("slate_feed", "Weekly slate feed in Full auto (off until you turn it on; only reorders and resizes bets the panel already approved, only in leagues whose practice slate has clearly beaten what was really bought)")
                         + switch("chooser_doubledown", "Per-game double down in Full auto (off until you turn it on; needs Full auto and Auto cash-out; only in leagues whose own record for it has clearly beaten holding)")
                         + f"<div class='srow'><div class='muted'>{html.escape(chooser_dd_view().get('text') or '')}</div></div>"
                         + switch("auto_sell", "Auto cash-out at my Let it ride level")
@@ -27116,25 +27177,36 @@ def _full_auto_pass(paused=False, may_trade=True, now=None, log=print):
     except (KeyError, TypeError, ValueError) as err:
         log("full auto loss room unreadable: nothing approved:", type(err).__name__, err)
         return None
-    taken = 0.0
+    taken, notes = 0.0, []
+    feed = {}                                            # (slate PR 3b) OFF unless Pete turned `slate_feed` on AND the league's slate gate says QUALIFIES: only reorders / resizes the bets above
+    items_orig = list(items)                             # (slate PR 3b) the normal order, for the feed-off comparison below
+    if slate_feed_on():
+        items, feed = slate_feed_apply(st, v, items, real, paused, may_trade, now, log, level=caut["level"], mult=mult)
     for c in items:
         normal = float(c.get("stake") or 0)
         left = max(0.0, loss_room - taken)               # (#632) what this pass has not yet taken of the loss room
         s = _fa_sized(normal, _fa_knob(caut["level"], "size"), mult, room, free, left, budget - riding - taken)   # cautious: smaller bets
         s = _fa_loss_fit(s, left)                        # (#632) at ANY size (normal or grown) a bet never passes the loss room: trimmed to it, or left out
         why_g = guard.why(c, s) if guard else None
+        fd = feed.get(c["id"])
+        if fd:                                            # (slate PR 3b) `s` above is exactly what the feed-off pass would use here: the feed may only swap it for its own size when that passes every check too
+            fd["off"] = s
+            if not why_g and abs(fd["n"] - normal) > 0.004:
+                s2 = _fa_loss_fit(_fa_sized(fd["n"], _fa_knob(caut["level"], "size"), mult, room, free, left, budget - riding - taken), left)
+                w2 = guard.why(c, s2) if guard else None
+                if w2 or not (s2 >= PANEL_OWN_MIN and s2 <= room + 0.01 and s2 <= free + 0.01):
+                    fd["fell_back"] = True                # the slate's size would not pass a check: it stays at the feed-off size
+                else:
+                    s = s2
         if why_g:
-            _skipl_bet(c, real.get("at"), ("autopilot left this league or bet type out (a weak record)" if why_g == "excluded" else
-                                           "over the share of your daily panel budget autopilot allows" if why_g == "budget" else
-                                           "over its league's or bet type's share of the day's cap"),
-                       {"share": dict(guard.sh), "left_out": sorted(guard.ex), "budget_share": guard.pb}, now=now)
+            notes.append(slate_feed_guard_note(c, guard, why_g))   # (written after the feed decision below, so a bet that is bought never shows as skipped)
             continue                                      # (#145 step 6) over its league's / bet type's share of the day's cap: left out, not an open-slot skip
         if s >= PANEL_OWN_MIN and s <= room + 0.01 and s <= free + 0.01 and len(ids) >= slots:
             skipped.append(c)                             # (#145) it fit everything except the open-bet limit
         if s < PANEL_OWN_MIN or s > room + 0.01 or s > free + 0.01 or len(ids) >= slots:
             why0 = ("stake under the minimum" if s < PANEL_OWN_MIN else "stake over the room left today" if s > room + 0.01
                     else "stake over the free bankroll" if s > free + 0.01 else "open-bet limit was full")
-            _skipl_bet(c, real.get("at"), why0, {"min": PANEL_OWN_MIN, "open_slots": slots}, now=now)
+            notes.append((c, why0, {"min": PANEL_OWN_MIN, "open_slots": slots}))
             continue
         ids.append(c["id"])
         if guard:
@@ -27142,11 +27214,50 @@ def _full_auto_pass(paused=False, may_trade=True, now=None, log=print):
         if abs(s - normal) > 0.005:
             own[c["id"]] = s                              # smaller (brake or autopilot) or, within every clamp, larger than the panel's own size
         room, free, taken = room - s, free - s, taken + s
+    dropped, off, byid_ = False, None, {}
+    if feed and ids:                                     # (slate PR 3b) the feed may never make this pass spend more than the same pass with the feed off
+        try:
+            guard2 = FaShareGuard(st, cap=v["cap"], day=_panel_day(real.get("at")), now=now, budget=budget) if fal_on(st) else None
+            off = slate_feed_off_pass(guard2, items_orig, v, caut, mult, loss_room, budget, riding, slots)
+            sk = slate_feed_skip_set(st, now)
+            byid_ = {c["id"]: c for c in items_orig}
+            gone = lambda i: timing_bucket(byid_[i].get("kick"), now, bool(byid_[i].get("live")))[0] in sk   # the timing skip / CLV veto, worked out without side effects
+            tot_on = sum(own.get(i, float(byid_[i].get("stake") or 0)) for i in ids if not gone(i))
+            tot_off = sum(off["own"].get(i, float(byid_[i].get("stake") or 0)) for i in off["ids"] if not gone(i))
+            if tot_on > tot_off + 1e-9:
+                dropped = True
+                ids, own, skipped, room, free, notes = off["ids"], off["own"], off["skipped"], off["room"], off["free"], off["notes"]
+                for f_ in feed.values():
+                    f_["reverted"] = f_["pass_dropped"] = True
+                log("Slate feed: the slate's order and sizes would have spent more than the normal pass, so this pass ran as normal.")
+        except Exception as err:                         # cannot prove it spends no more: buy nothing this pass (fail closed)
+            log("Slate feed: could not compare with the normal pass, nothing approved this pass:", type(err).__name__)
+            slate_feed_done(feed, [], {}, _panel_day(real.get("at")), now, log)
+            return None
+    for c_, why_, extra_ in notes:                       # the skip notes of the pass that is really run (the feed's, or the normal one when the feed was dropped)
+        _skipl_bet(c_, real.get("at"), why_, extra_, now=now)
     if not ids:
+        slate_feed_done(feed, [], {}, _panel_day(real.get("at")), now, log)
         return None
     day = _panel_day(real.get("at"))
     ids = fa_timing_skip(st, items, ids, own, now, log, day)   # (#145 step 8) skip-only: drop chosen bets in a proven-losing buy window
     ids = fa_clv_veto(st, items, ids, own, now, log, day)   # (CLV veto) skip-only: drop chosen bets in a buy window that lost to the closing line
+    if feed and not dropped and off is not None:        # the veto can fail open (its write or its numbers fail): compare again with the windows really skipped
+        try:
+            sk2 = timing_skip_windows(st) | set(CLV_RUN.get("used") or ())
+            gone2 = lambda i: timing_bucket(byid_[i].get("kick"), now, bool(byid_[i].get("live")))[0] in sk2
+            on2 = sum(own.get(i, float(byid_[i].get("stake") or 0)) for i in ids if not gone2(i))
+            off2 = sum(off["own"].get(i, float(byid_[i].get("stake") or 0)) for i in off["ids"] if not gone2(i))
+            if on2 > off2 + 1e-9:
+                log("Slate feed: after the timing and closing-price checks the slate's bets would cost more than the normal pass, nothing approved this pass.")
+                slate_feed_done(feed, [], {}, day, now, log)
+                return None
+        except Exception as err:
+            log("Slate feed: could not re-check against the normal pass, nothing approved this pass:", type(err).__name__)
+            slate_feed_done(feed, [], {}, day, now, log)
+            return None
+    if feed and not dropped:
+        slate_feed_cap(feed, ids, own)                   # (slate PR 3b) after every skip: the feed's bets never cost more than the same bets with the feed off
     sw = timing_skip_windows(st)
     if sw and skipped:                                    # a bet in a skipped window is not an open-slot skip (it was never going to be bought)
         skipped = [c for c in skipped if timing_bucket(c.get("kick"), now, bool(c.get("live")))[0] not in sw]
@@ -27155,8 +27266,10 @@ def _full_auto_pass(paused=False, may_trade=True, now=None, log=print):
         if cv:
             skipped = [c for c in skipped if timing_bucket(c.get("kick"), now, bool(c.get("live")))[0] not in cv]
     if not ids:
+        slate_feed_done(feed, [], {}, day, now, log)
         return None
     book = {c["id"]: own.get(c["id"], float(c.get("stake") or 0)) for c in items if c["id"] in ids}
+    slate_feed_done(feed, ids, book, day, now, log)       # (slate PR 3b) every feed decision, in plain English, to slate_feed_log
     def _book(s):
         s["bets"].update({f"{day}|{i}": a for i, a in book.items()})   # written BEFORE approving
         rat = {}                                          # (#145 step 7) each bet's REAL size against its normal size (the brake's own cut taken out), so a clamp that shrank it is counted
@@ -27164,6 +27277,9 @@ def _full_auto_pass(paused=False, may_trade=True, now=None, log=print):
         for c in items:
             if c["id"] in book:
                 n0 = float(c.get("stake") or 0)
+                fdx = feed.get(c["id"])
+                if fdx and abs(fdx["n"] - n0) > 0.004 and not fdx.get("fell_back") and not fdx.get("reverted"):
+                    continue                              # (slate PR 3b) a size the feed chose is not autopilot's own: keep it out of the stake-learning record
                 r0 = book[c["id"]] / (n0 * f0) if n0 > 0 and f0 > 0 else 1.0
                 if math.isfinite(r0) and r0 > 0 and abs(r0 - 1.0) > 1e-9:
                     rat[f"{day}|{c['id']}"] = round(r0, 4)
@@ -28129,7 +28245,7 @@ FAL_NOT_WIRED = (
     ("Broad practice run", "it has no pass mark yet, and no full-auto number depends on it"),
     ("Ranking practice run", "paper only: it has no pass mark yet, and no full-auto number depends on it"),
     ("Slate practice run", "it has no pass mark yet, and no full-auto number depends on it"),
-    ("Slate allocation practice run", "paper only: it has no pass mark yet, and no full-auto number depends on it"),
+    ("Slate allocation practice run", "paper only: its pass mark is measured and reported, but nothing reads it and no full-auto number depends on it"),
     ("Prop practice run", "it has no pass mark yet, and no full-auto number depends on it"),
     ("Bitcoin daily ladder practice run", "paper only: it has no pass mark yet, and no full-auto number depends on it"),
     ("Weekly gas practice run", "paper only: it has no pass mark yet, and no full-auto number depends on it"),
@@ -38981,6 +39097,9 @@ CHOOSER = {"edge_c": 5.0,        # a non-HOLD action must beat HOLD by MORE than
            "min_n": 20, "train_min": 10, "hold_min": 3, "t_bar": 2.0, "holdout": 0.30, "boot_n": 1000, "boot_pct": 0.05}
 CH_BUF = {"rows": [], "edge": [], "expo": [], "seen": {}, "xseen": 0.0, "lock": threading.Lock(), "ddl": None}
 CH_ACTIONS = ("HOLD", "SELL", "HEDGE", "CUT")
+# (#221) Why an edge note was NOT written, counted in memory only (never stored, never read by any decision). `cycle` = since the last hourly note.
+CH_SKIP = {"cycle": {}, "total": {}, "noted": 0.0}
+CH_SKIP_REASONS = ("q_missing", "price_missing", "price_out_of_range", "singles_stale", "self_sell_list", "single_not_live_or_pre")
 
 
 def chooser_on():
@@ -39049,8 +39168,8 @@ def combo_decide(combo, ctx=None):
         word = {"SELL": "selling now", "CUT": "cutting the loss now", "HEDGE": "hedging"}[best]
         return {"action": best, "ev": ev, "inputs": inp,
                 "reason": "%s beats holding by %.1f cents per contract after fees" % (word, best_ev - ev["HOLD"])}
-    except Exception as err:
-        return hold("holding: could not work it out (%s)" % type(err).__name__)
+    except Exception:
+        return hold("holding: could not read this one right now")
 
 
 def _chooser_score(legs, now):
@@ -39067,8 +39186,10 @@ def _chooser_score(legs, now):
     return "fresh", ""
 
 
-def _chooser_inputs(t, h, now=None):
-    """The facts `combo_decide` needs for one held combo, read from memory only (never a fetch, a file write, a confirm counter or a log)."""
+def _chooser_inputs(t, h, now=None, probe_ok=False):
+    """The facts `combo_decide` needs for one held combo, read from memory only (never a fetch, a file write, a confirm counter or a log).
+    `probe_ok` (only the record-only chooser_cycle passes it): when no real sell offer is held, a fresh chooser-probe offer fills bid_c and
+    slip so the row carries evidence. Every decision path (live sell, cut, hedge, double down) keeps the default and sees real offers only."""
     now = now or time.time()
     need = [(s or "yes", tk) for (s, tk), _ in h.get("need") or []]
     tks = [tk for _, tk in need]
@@ -39082,6 +39203,10 @@ def _chooser_inputs(t, h, now=None):
         inp["lam"] = swing_lambda(h)[0] * smart_params(tks)["lam"] * rl
     whole = None
     o = fresh_offer(t)
+    if not o and probe_ok:
+        o = probe_offer(t, now)
+        if o:
+            inp["bid_src"] = "probe"                     # the row says its bid came from the evidence probe, not a real offer
     n = _chn((o or {}).get("contracts"))
     if o and o.get("rfq") != "estimate" and _chn(o.get("offer")) and n and n > 0:
         inp["bid_c"] = 100.0 * combo_sale_net_info(o)[0] / n
@@ -39124,7 +39249,7 @@ def _chooser_row(t, side, inp, rules_did, now, rules_val_c=None):
          "would_do": dec["action"], "rules_did": rules_did, "reason": dec["reason"][:160], "q": _chn(inp.get("q")),
          "lam": _chn(inp.get("lam")), "cost_c": _chn(inp.get("cost_c")), "bid_c": _chn(inp.get("bid_c")), "slip": _chn(inp.get("slip")),
          "hedge_c": _chn(inp.get("hedge_c")), "legs_left": inp.get("legs_left"), "live": int(bool(inp.get("live"))),
-         "ev_hold": ev["HOLD"], "ev_sell": ev["SELL"], "ev_hedge": ev["HEDGE"], "ev_cut": ev["CUT"], "rules_val_c": _chn(rules_val_c), "acted": 0}
+         "ev_hold": ev["HOLD"], "ev_sell": ev["SELL"], "ev_hedge": ev["HEDGE"], "ev_cut": ev["CUT"], "rules_val_c": _chn(rules_val_c), "acted": 0, "bid_src": inp.get("bid_src")}
     return r
 
 
@@ -39158,12 +39283,42 @@ def _chooser_board_price(tk, side):
     return None
 
 
+def _chooser_skip(reason, n=1):
+    """(#221) Count one skipped edge note by reason. Memory only, never raises, changes no decision."""
+    try:
+        for k in ("cycle", "total"):
+            CH_SKIP[k][reason] = CH_SKIP[k].get(reason, 0) + n
+    except Exception:
+        pass
+
+
+def chooser_skip_stats():
+    """(#221) A copy of the skip counters: {"cycle": since the last hourly note, "total": since start}. Counts only."""
+    return {k: dict(CH_SKIP[k]) for k in ("cycle", "total")}
+
+
+def _chooser_skip_note(now, every=3600):
+    """(#221) One console line at most once an hour listing the skip counts since the last line (nothing printed when there are none)."""
+    try:
+        if now - CH_SKIP["noted"] < every:
+            return
+        CH_SKIP["noted"] = now
+        c, CH_SKIP["cycle"] = CH_SKIP["cycle"], {}
+        if c:
+            console_note("chooser: edge notes skipped in the last hour: " + ", ".join("%s %d" % (k, c[k]) for k in sorted(c)))
+    except Exception:
+        pass
+
+
 def _chooser_edge_rows(t, kind, league, legs, now):
     """`more value than the ask` notes: for each open pick, the model's chance minus the board price minus the buying fee (cents per
     contract). Observation only: nothing here ever buys."""
     for side, tk, q, price in legs:
         q, price = _chn(q), _chn(price)
         if q is None or price is None or not 0.0 < price < 1.0 or not _chooser_due(("e", t, tk), now):
+            if not _chooser_due(("e", t, tk), now):
+                continue                                # (#221) just written inside the gap: normal, not counted
+            _chooser_skip("q_missing" if q is None else "price_missing" if price is None else "price_out_of_range")
             continue
         fee = single_fee(price)
         _chooser_put("edge", {"ts": now, "ticker": t, "leg": tk, "side": side or "yes", "kind": kind, "league": league,
@@ -39205,7 +39360,7 @@ def chooser_cycle(now=None):
         for t, h in holds:
             try:
                 if _chooser_due(("r", t), now):
-                    n += _chooser_put("rows", _chooser_row(t, "yes", _chooser_inputs(t, h, now), "HOLD", now), ("r", t), now)
+                    n += _chooser_put("rows", _chooser_row(t, "yes", _chooser_inputs(t, h, now, probe_ok=True), "HOLD", now), ("r", t), now)
                 n += chooser_dd_shadow(t, h, now)          # (PR D) record-only: where DOUBLE_DOWN would have beaten holding
                 if any(_chooser_due(("e", t, tk), now) for (_, tk), _ in h.get("need") or []):
                     need = [(s or "yes", tk) for (s, tk), _ in h.get("need") or []]
@@ -39217,15 +39372,140 @@ def chooser_cycle(now=None):
             _chooser_exposure(holds, now)
         except Exception as err:
             console_note(f"chooser: {type(err).__name__}: {err}")
+        _chooser_skip_note(now)
         return n
     except Exception:
+        return 0
+
+
+# ---- the chooser's evidence probe -----------------------------------------------------------------------------------------
+# A combo whose win chance sits far under the old smart-sell bar never gets a real offer asked for, so the chooser's rows had no
+# bid and could only say HOLD (nothing could ever be scored). The probe asks Kalshi for ONE price now and then on a held combo in
+# play, only so a row can carry a real bid. Kalshi's request flow (verified, docs.kalshi.com): creating a request is a WRITE that
+# market makers can see, and it counts in the same write bucket as orders ("creating an RFQ can cost more for accounts that create
+# a large number of RFQs and rarely accept a quote"), so it is NOT a pure read; it commits nothing (a price only turns into a trade
+# when the requester calls accept, which the probe never does), and the probe withdraws its request straight after reading.
+# The offer is kept in MINE["ch_probe"], never in MINE["cash"], so Sell now, the plan, the nudge and every sale loop never see it.
+CH_PROBE = {"gap": 600,         # one probe per combo per 10 minutes (the chooser's own row gap)
+            "per_pass": 1,      # one request per auto cash-out pass (each can block up to ~20 s)
+            "hour_all": 6,      # probes an hour, all combos together
+            "poll": 8,          # seconds a probe waits for quotes (a real ask waits 20)
+            "settle": 3,        # ...and stops early once it has a price and this many seconds have passed
+            "reserve_all": 20,  # ...and only while the shared real-offer budget (REAL_ASK_HOUR_ALL) still has this many asks to spare
+            "reserve_combo": 5, # ...and this many of a combo's own hourly real-offer asks
+            "min_left": 40,     # ...and only while this many seconds of the pass's AUTO_CASH_BUDGET remain
+            "life": 120}        # a probe offer feeds a row for this many seconds only
+
+
+def chooser_probe_on():
+    """The kill switch `chooser_offer_probe` (default on, read from the shared settings file), needs the chooser itself on."""
+    try:
+        return bool(shared_flag("chooser_offer_probe", strict=True)) and chooser_on()
+    except Exception:
+        return False
+
+
+def probe_offer(t, now=None):
+    """A fresh chooser-probe offer for combo `t` (a dict shaped like a real offer), or None. Memory only; used only by the record-only rows."""
+    try:
+        now = time.time() if now is None else now
+        e = ((MINE.get("ch_probe") or {}).get("offer") or {}).get(t)
+        o = (e or {}).get("o")
+        if o and o.get("offer") and o.get("rfq") and o.get("rfq") != "estimate" and 0 <= now - e["at"] <= CH_PROBE["life"] and t in MINE["hold"]:
+            return o
+    except Exception:
+        pass
+    return None
+
+
+def _probe_candidates(now):
+    """Held combos in play that may be probed now, least recently probed first. Memory and files only, no request."""
+    out = []
+    st = MINE.get("ch_probe") or {}
+    selling = MINE.get("selling") or set()
+    try:
+        fs_t, fs_ice = fs_frozen(MINE.get("hold"))
+    except Exception:
+        return []
+    for t, h in list((MINE.get("hold") or {}).items()):
+        try:
+            if not any(lv for _, lv, _ in h.get("legs_left") or []) or not h.get("need"):
+                continue                                     # the game must be in play
+            if t in fs_t or t in fs_ice or hands_off(t) or manual_selling(t) or t in selling:
+                continue
+            if not _chooser_due(("r", t), now) or now - (st.get("at") or {}).get(t, 0) < CH_PROBE["gap"]:
+                continue
+            if rfq_unsure(t, "sell") or hedge_unsure(t):
+                continue
+            o = (MINE.get("cash") or {}).get(t)
+            if o and o.get("rfq") and o["rfq"] != "estimate":
+                continue                                     # a real offer is held (or a tap is mid-confirm): never disturb it
+            if fresh_offer(t):
+                continue                                     # a real fresh offer already feeds the row
+            out.append((st.get("at", {}).get(t, 0), t))
+        except Exception:
+            continue
+    return [t for _, t in sorted(out)]
+
+
+def chooser_offer_probe(now=None, began=None):
+    """Once per auto cash-out pass, BEFORE chooser_cycle: ask Kalshi for one evidence-only price on one due held combo in play.
+    It records the answer in MINE["ch_probe"] and nothing else (no sale, no accept, no MINE["cash"], no discount learning). Skips
+    on: switch off, backup, Pause, cooldown after a 429, an unreadable state, too little pass budget, or any rate limit here or in
+    the shared real-offer throttle. Returns the number of requests made (0 or 1). Never raises."""
+    try:
+        now = time.time() if now is None else now
+        if not chooser_probe_on() or role_backup() or ROLE_BACKUP or trading_paused() or not can_trade():
+            return 0
+        if acct_cooldown_left() > 0 or restriction_holding("sell"):
+            return 0                                         # Kalshi told the account to slow down: no extra requests
+        if hub_up() and not has_kalshi_key():
+            return 0                                         # a hub-routed request would carry the default "buy" refusal scope on this device: leave it to the Mac
+        if began is not None and AUTO_CASH_BUDGET - (now - began) < CH_PROBE["min_left"]:
+            return 0
+        st = MINE.setdefault("ch_probe", {"offer": {}, "at": {}, "all": []})
+        st["all"] = [x for x in st["all"] if now - x < 3600]
+        if len(st["all"]) >= CH_PROBE["hour_all"]:
+            return 0
+        sent = 0
+        for t in _probe_candidates(now):
+            if sent >= CH_PROBE["per_pass"]:
+                break
+            ok, _ = real_ask_gate(t, now)                    # the existing throttle: switch, one a minute per combo, hourly caps, back-off
+            if not ok:
+                continue
+            asks = MINE.get("real_asks") or {}
+            if (len([x for x in asks.get("all") or [] if now - x < 3600]) > REAL_ASK_HOUR_ALL - CH_PROBE["reserve_all"]
+                    or len([x for x in (asks.get("by") or {}).get(t, []) if now - x < 3600]) > REAL_ASK_HOUR_COMBO - CH_PROBE["reserve_combo"]):
+                continue                                     # real sale asks keep their headroom
+            MINE.setdefault("real_asks", {"by": {}, "all": []})["all"].append(now)   # counts in the account-wide hourly cap, but NEVER in by[t]: that would delay a real stop-loss / lock-in ask on this combo
+            st["at"][t] = now
+            st["all"].append(now)
+            sent += 1
+            o = get_cash_offer(t, probe=True)
+            if o and o.get("offer") and o.get("probe"):
+                st["offer"][t] = {"o": o, "at": time.time()}
+                st["quotes"] = st.get("quotes", 0) + 1
+            else:
+                st["offer"].pop(t, None)
+            try:                                             # counts and cents only: probes vs quotes, never a balance
+                console_note(f"chooser probe: {len(st['all'])} probes this hour ({st.get('quotes', 0)} quoted since start), this one "
+                             + (f"quoted {round(100 * o['price'])}c" if o and o.get("offer") else "got no quote"))
+            except Exception:
+                pass
+        return sent
+    except Exception as err:
+        console_note(f"chooser probe: {type(err).__name__}: {err}")
         return 0
 
 
 def chooser_cycle_singles(now=None):
     """The same for single bets, once per pass, after `smart_sell_singles`. Never raises."""
     try:
-        if not chooser_on() or ROLE_BACKUP or time.time() - SINGLES["at"] > SINGLES_SELL_AGE:
+        if not chooser_on() or ROLE_BACKUP:
+            return 0
+        if time.time() - SINGLES["at"] > SINGLES_SELL_AGE:
+            _chooser_skip("singles_stale")               # (#221) the whole singles pass is skipped: one count per pass
             return 0
         now = now or time.time()
         n = 0
@@ -39233,6 +39513,7 @@ def chooser_cycle_singles(now=None):
         for x in list(SINGLES["items"]):
             try:
                 if x.get("state") not in ("live", "pre") or (bool(x["t"]) and x["t"] in mine):
+                    _chooser_skip("single_not_live_or_pre" if x.get("state") not in ("live", "pre") else "self_sell_list")   # (#221)
                     continue
                 if _chooser_due(("r", x["t"]), now):
                     n += _chooser_put("rows", _chooser_row(x["t"], x.get("side"), _chooser_inputs_single(x, now), "HOLD", now), ("r", x["t"]), now)
@@ -39241,6 +39522,7 @@ def chooser_cycle_singles(now=None):
                 _chooser_edge_rows(x["t"], "single", league_key(x["t"]), [(x.get("side"), x["t"], x.get("chance"), ask)], now)
             except Exception as err:
                 console_note(f"chooser: {type(err).__name__}: {err}")
+        _chooser_skip_note(now)
         return n
     except Exception:
         return 0
@@ -39299,13 +39581,15 @@ def _chooser_table():
     ok = store_x("create table if not exists chooser_shadow(id integer primary key autoincrement, ts real, ticker text, kind text, "
                  "side text, league text, would_do text, rules_did text, reason text, q real, lam real, cost_c real, bid_c real, "
                  "slip real, hedge_c real, legs_left integer, live integer, ev_hold real, ev_sell real, ev_hedge real, ev_cut real, "
-                 "rules_val_c real, out integer, held_c real, rules_c real, chooser_c real, gain_c real, scored integer, acted integer, ev_dd real, rule_v integer)") is not None
+                 "rules_val_c real, out integer, held_c real, rules_c real, chooser_c real, gain_c real, scored integer, acted integer, ev_dd real, rule_v integer, bid_src text)") is not None
     if ok and not any(c.get("name") == "acted" for c in store_rows("pragma table_info(chooser_shadow)")):
         ok = _add_column("chooser_shadow", "acted", "integer") is not None     # (PR B) older databases: 1 = a live chooser sale
     if ok and not any(c.get("name") == "ev_dd" for c in store_rows("pragma table_info(chooser_shadow)")):
         ok = _add_column("chooser_shadow", "ev_dd", "real") is not None        # (PR D) older databases: a double-down row's value per contract
     if ok and not any(c.get("name") == "rule_v" for c in store_rows("pragma table_info(chooser_shadow)")):
         ok = _add_column("chooser_shadow", "rule_v", "integer") is not None    # (PR D) the double-down rule version: older rows are never read by its gate
+    if ok and not any(c.get("name") == "bid_src" for c in store_rows("pragma table_info(chooser_shadow)")):
+        ok = _add_column("chooser_shadow", "bid_src", "text") is not None      # (#227) "probe" when the bid came from the evidence probe; NULL otherwise
     ok = store_x("create table if not exists chooser_edge(id integer primary key autoincrement, ts real, ticker text, leg text, "
                  "side text, kind text, league text, q real, ask_c real, fee_c real, edge_c real, out integer, gain_c real)") is not None and ok
     ok = store_x("create table if not exists chooser_exposure(id integer primary key autoincrement, ts real, n_open integer, "
@@ -39319,7 +39603,7 @@ def _chooser_table():
 
 
 _CH_COLS = {"chooser_shadow": ("ts", "ticker", "kind", "side", "league", "would_do", "rules_did", "reason", "q", "lam", "cost_c", "bid_c",
-                               "slip", "hedge_c", "legs_left", "live", "ev_hold", "ev_sell", "ev_hedge", "ev_cut", "rules_val_c", "acted", "ev_dd", "rule_v"),
+                               "slip", "hedge_c", "legs_left", "live", "ev_hold", "ev_sell", "ev_hedge", "ev_cut", "rules_val_c", "acted", "ev_dd", "rule_v", "bid_src"),
             "chooser_edge": ("ts", "ticker", "leg", "side", "kind", "league", "q", "ask_c", "fee_c", "edge_c"),
             "chooser_exposure": ("ts", "n_open", "n_live", "top_leg_pct", "top_game_pct", "shared_combos", "at_risk_pct")}
 
@@ -39622,6 +39906,25 @@ def chooser_live_gate(league, now=None, action="SELL"):
         return False, "unreadable"
 
 
+def card_verdict(t, h):
+    """DISPLAY ONLY. What the per-combo chooser (`combo_decide`) says about one held combo that is in play, for the Live card:
+    {"ch_verdict": "hold"|"sell"|"cut"|"hedge"|"" (not in play or unreadable), "ch_reason": its plain words, "ch_gate": the league has earned
+    live selling for that action}. Reads memory only (no fetch, no write, no counter, no log) and never raises. It changes no order, gate or price."""
+    out = {"ch_verdict": "", "ch_reason": "", "ch_gate": False}
+    try:
+        inp = _chooser_inputs(t, h)
+        if not inp.get("live"):
+            return out
+        d = combo_decide(inp)
+        act = str(d.get("action") or "HOLD")
+        out["ch_verdict"], out["ch_reason"] = act.lower(), str(d.get("reason") or "")
+        if act != "HOLD":
+            out["ch_gate"] = bool(chooser_live_gate(inp.get("league"), None, act)[0])
+    except Exception:
+        return {"ch_verdict": "", "ch_reason": "", "ch_gate": False}
+    return out
+
+
 def _chooser_full_auto():
     try:
         return bool(fa_state().get("on"))
@@ -39736,6 +40039,8 @@ def chooser_hedge_pick(t, h, now=None):
         tks = [tk for (_, tk), _ in h.get("need") or []]
         if not tks or not chooser_live_gate(bet_key(tks), now, "HEDGE")[0] or not _chooser_full_auto() or _chooser_hedged(t):
             return None
+        if doubled_seen(t):       # (post-176) no chooser hedge on a combo that was doubled: the bought-more contracts share the market, and the hedge size and P/L records do not cover them (fail closed)
+            return None
         inp = _chooser_inputs(t, h, now)
         if not inp.get("live"):
             return None
@@ -39773,6 +40078,8 @@ def chooser_hedge_act(t, h, pick, out):
             return skip("something else is working on this bet, or buying is paused or capped", True)
         if _chooser_hedged(t):
             return skip("already hedged", True)
+        if doubled_seen(t):       # (post-176) same block as the pick, re-read at act time; unreadable counts as doubled
+            return skip("this combo was doubled down", True)
         pays = _chn(h.get("pays"))
         hg0 = hedge_for(t)
         if not pays or pays <= 0 or not hg0 or not hg0.get("n"):
@@ -40109,8 +40416,8 @@ def chooser_dd_decide(combo, ctx=None):
             return hold("holding: one more contract is not worth more than %.0f cents per contract above its price after fees" % edge)
         return {"action": "DOUBLE_DOWN", "ev": ev, "inputs": base["inputs"],
                 "reason": "one more contract is worth %.1f cents per contract above its price after fees" % ev["DOUBLE_DOWN"]}
-    except Exception as err:
-        return hold("holding: could not work it out (%s)" % type(err).__name__)
+    except Exception:
+        return hold("holding: could not read this one right now")
 
 
 def _chooser_dd_ask(h):
@@ -47685,6 +47992,7 @@ def _salloc_run(now, held=None):
                     r["bought"], r["_b"] = 1, 1
                 if p and p.get("won") in (0, 1) and r.get("won") is None:
                     r["won"], r["_b"] = p["won"], 1
+            SALLOC["ran"] = now                                # (slate PR 3b) when these numbers were last worked out; the live feed refuses stale ones
         return True
     except Exception as err:
         try:
@@ -47727,6 +48035,7 @@ def salloc_flush(now, held=None):
             for r in rows + late:
                 r.pop("_d", None)
                 r.pop("_b", None)
+        salloc_gate_note(now)                 # slate PR 3: one console line every few hours, read only
         if not snap and not snap_b:
             return 0
         _salloc_tables()
@@ -47767,6 +48076,414 @@ def salloc_flush(now, held=None):
         except Exception:
             pass
         return 0
+
+
+# ---- Slate PR 3 (measure only): the evidence gate for feeding the allocated slate to the live buyers. The roadmap says the live feed of
+# choose_panel / FaShareGuard may happen only after the shadow slate beats what was actually bought, with at least 40 game-clusters. This
+# block ONLY computes that verdict (the same numbers as the shadow allocation report tool) and says it in plain words. Nothing reads it to buy,
+# size, rank or filter: the live feed itself is a separate, not yet built, money-reviewed step. Read-only, no network, never raises.
+SALLOC_GATE = {"min_clusters": 40, "holdout": 0.30, "boot": 2000, "q": 0.05, "ttl": 3600.0, "note_every": 6 * 3600.0, "noted": 0.0,
+               "cache": {}}
+
+
+def _salloc_cents(r):
+    """Cents per contract after fees for one settled alloc row (a win pays 100 - cost, a loss is -cost); None when unreadable."""
+    try:
+        cost, won = r.get("cost"), r.get("won")
+        if isinstance(cost, bool) or won not in (0, 1) or not isinstance(cost, (int, float)) or not 0 < cost < 1:
+            return None
+        return 100.0 * ((1.0 - cost) if won == 1 else -cost)
+    except Exception:
+        return None
+
+
+def _salloc_clusters(rows):
+    """[(first kick, [cents, ...])], one per real game (a bet and a spread or total on the same game are one cluster)."""
+    cl = {}
+    for r in rows:
+        v = _salloc_cents(r)
+        if v is None:
+            continue
+        g = re.sub(r"(SPREAD|TOTAL)-", "GAME-", (r.get("games") or "").split(" ")[0])
+        e = cl.setdefault((r.get("wk"), g or r.get("key")), [r.get("kick") or 0.0, []])
+        e[0] = min(e[0], r.get("kick") or e[0])
+        e[1].append(v)
+    return list(cl.values())
+
+
+def _salloc_boot(groups, seed):
+    """(mean, low, high) of the pooled mean over whole clusters; the same deterministic draw as the report. None when empty."""
+    cl = [g for g in groups if g]
+    n = sum(len(g) for g in cl)
+    if not cl or not n:
+        return None
+    mean = sum(sum(g) for g in cl) / n
+    if len(cl) < 2:
+        return mean, -math.inf, math.inf
+    rng = random.Random(zlib.crc32(seed.encode()))
+    sums = [(sum(g), len(g)) for g in cl]
+    means = sorted(sum(x for x, _ in pk) / sum(m for _, m in pk)
+                   for pk in (rng.choices(sums, k=len(sums)) for _ in range(SALLOC_GATE["boot"])))
+    q = SALLOC_GATE["q"]
+    return mean, means[int(q * (SALLOC_GATE["boot"] - 1))], means[int((1 - q) * (SALLOC_GATE["boot"] - 1))]
+
+
+def _salloc_side(groups, seed):
+    gs = sorted((g for g in groups if g[1]), key=lambda g: g[0])
+    n = len(gs)
+    out = {"clusters": n, "mean": None, "train": None, "hold": None, "low": None}
+    if not n:
+        return out
+    pooled = lambda part: (sum(sum(g[1]) for g in part) / sum(len(g[1]) for g in part)) if part else None
+    cut = max(1, min(n - 1, int(n * (1 - SALLOC_GATE["holdout"])))) if n > 1 else 1
+    out["train"], out["hold"] = pooled(gs[:cut]), pooled(gs[cut:])
+    b = _salloc_boot([g[1] for g in gs], seed)
+    if b:
+        out["mean"], out["low"] = b[0], b[1]
+    return out
+
+
+def salloc_gate_rows(rows, league):
+    """Pure, read-only. The evidence gate for ONE league on slate_alloc rows: QUALIFIES only when the shadow slate has at least 40 settled
+    game-clusters, its older 70% and newest 30% are both above zero, the bootstrap low end (5th percentile over whole clusters) is above
+    zero, the actual buys also have at least 40 clusters, and the shadow slate beat them. FAILS when it has enough clusters and does not
+    pass. Anything fewer, missing or unreadable is COLLECTING (fails closed: never QUALIFIES on bad input)."""
+    out = {"league": league, "verdict": "COLLECTING", "shadow_n": 0, "actual_n": 0, "need": SALLOC_GATE["min_clusters"],
+           "shadow_c": None, "actual_c": None, "diff_c": None}
+    try:
+        mine = [r for r in rows if isinstance(r, dict) and r.get("league") == league and r.get("bet_type") not in (None, "summary")]
+        sh = _salloc_side(_salloc_clusters([r for r in mine if r.get("picked") == 1]), "alloc-shadow-" + league)
+        ac = _salloc_side(_salloc_clusters([r for r in mine if r.get("bought") == 1]), "alloc-actual-" + league)
+        out.update(shadow_n=sh["clusters"], actual_n=ac["clusters"], shadow_c=sh["mean"], actual_c=ac["mean"])
+        if sh["mean"] is not None and ac["mean"] is not None:
+            out["diff_c"] = sh["mean"] - ac["mean"]
+        need = SALLOC_GATE["min_clusters"]
+        if sh["clusters"] < need or ac["clusters"] < need or None in (sh["train"], sh["hold"], sh["low"], out["diff_c"]):
+            return out
+        ok_ = sh["train"] > 0 and sh["hold"] > 0 and sh["low"] > 0 and out["diff_c"] > 0
+        out["verdict"] = "QUALIFIES" if ok_ else "FAILS"
+        return out
+    except Exception:
+        return {"league": league, "verdict": "COLLECTING", "shadow_n": 0, "actual_n": 0, "need": SALLOC_GATE["min_clusters"],
+                "shadow_c": None, "actual_c": None, "diff_c": None}
+
+
+def salloc_gate(league="nfl", now=None, fresh=False):
+    """The gate verdict for a league from the saved slate_alloc rows (cached an hour). Never raises; a missing table or any error is
+    COLLECTING. Reads the history file only; nothing is written."""
+    now = time.time() if now is None else now
+    try:
+        hit = SALLOC_GATE["cache"].get(league)
+        if hit and not fresh and now - hit[0] < SALLOC_GATE["ttl"]:
+            return hit[1]
+        rows = []
+        if STORE.get("db") and store_rows("select 1 from sqlite_master where type='table' and name='slate_alloc'"):
+            rows = [dict(r) for r in (store_rows("select league, wk, key, bet_type, games, kick, picked, bought, cost, won from slate_alloc "
+                                                 "where won is not null") or [])]
+        v = salloc_gate_rows(rows, league)
+        SALLOC_GATE["cache"][league] = (now, v)
+        return v
+    except Exception:
+        return {"league": league, "verdict": "COLLECTING", "shadow_n": 0, "actual_n": 0, "need": SALLOC_GATE["min_clusters"],
+                "shadow_c": None, "actual_c": None, "diff_c": None}
+
+
+def salloc_gate_line(v):
+    """One plain-English, count-only line for the gate verdict (no dollars)."""
+    n = v.get("shadow_n") or 0
+    if v.get("verdict") == "QUALIFIES":
+        return (f"Weekly slate ({v.get('league')}): the practice slate beat what was really bought over {n} games. "
+                "It is only measured; nothing is bought from it yet.")
+    if v.get("verdict") == "FAILS":
+        return f"Weekly slate ({v.get('league')}): the practice slate has not beaten what was really bought ({n} games). Nothing changes."
+    return f"Weekly slate ({v.get('league')}): still collecting results ({n} of {v.get('need')} games). Nothing changes."
+
+
+def salloc_gate_note(now):
+    """From salloc_flush, at most every few hours: one console line per league. Never raises, writes nothing."""
+    try:
+        if now - SALLOC_GATE["noted"] < SALLOC_GATE["note_every"]:
+            return
+        SALLOC_GATE["noted"] = now
+        for code in SLATE_WINDOWS:
+            console_note("slate alloc: " + salloc_gate_line(salloc_gate(code, now)))
+    except Exception:
+        pass
+
+
+# ---- slate PR 3b: the LIVE weekly-slate feed (Full auto, Mac only). Switch: "slate_feed" (default OFF, read strictly: only True,
+# "true" or 1 is on). It sits INSIDE `_full_auto_pass`, after the candidates are fixed, and does only two things to the bets
+# the panel already approved (`choose_panel` picked them, the learned filters kept them): put the ones the practice slate ranks
+# first earlier in the buying order, and nudge a bet's size (never under half or over 1.25x its normal size, and the total of
+# the nudged sizes never above the total of their normal sizes). It adds NO bet and removes NO bet. Every check that decides
+# whether a bet may be bought (the FaShareGuard, the daily cap, the bankroll, the open-bet limit, the loss room, the minimum
+# stake, the panel budget, Pause, the brake) still runs on the resized bet exactly as before, and a resized bet that fails any
+# of them is judged again at its normal size, as if the feed were off. It acts only in a league whose slate gate (salloc_gate)
+# says QUALIFIES right now, only on numbers saved by the practice-run flush in the last 15 minutes, and any error means no change.
+# Every decision is written to `slate_feed_log` (plain English reasons) so the report can audit it.
+SLATE_FEED = {"stale": 900.0, "lo": 0.5, "hi": 1.25, "note_every": 1800.0, "noted": {}}
+
+
+def slate_feed_on():
+    """The switch, strictly: only a clean on (True, 'true', 1) is on; missing, malformed or unreadable is OFF."""
+    try:
+        return bool(shared_flag("slate_feed", default=False, strict=True))
+    except Exception:
+        return False
+
+
+def _slate_feed_table():
+    store_x("create table if not exists slate_feed_log(ts real, day text, league text, bet text, action text, reason text, "
+            "normal real, fed real, slate_rank int, share_pct real, pos_from int, pos_to int, verdict text)")
+    store_x("create index if not exists slate_feed_log_ts on slate_feed_log(ts)")
+
+
+def _slate_feed_log(rows, console=None):
+    """Write decision rows (dicts) and say each in plain English on the console. Never raises, never blocks a buy."""
+    try:
+        _slate_feed_table()
+        for r in rows:
+            store_x("insert into slate_feed_log(ts, day, league, bet, action, reason, normal, fed, slate_rank, share_pct, pos_from, "
+                    "pos_to, verdict) values(?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    (r.get("ts"), r.get("day"), r.get("league"), r.get("bet"), r.get("action"), r.get("reason"), r.get("normal"),
+                     r.get("fed"), r.get("rank"), r.get("share"), r.get("pos_from"), r.get("pos_to"), r.get("verdict")))
+            if console:
+                console("slate feed: " + str(r.get("reason")))
+    except Exception:
+        pass
+
+
+def slate_feed_refusal(st, v, paused, may_trade, now, level=None, mult=None):
+    """None when the feed may look at this pass, else the plain-English reason it does not. Fails closed on anything odd."""
+    try:
+        if not slate_feed_on():
+            return "the slate feed switch is off"
+        if role_backup() or ROLE_BACKUP:
+            return "this is the backup copy, which never trades"
+        if not may_trade or not can_trade():
+            return "this computer cannot place orders"
+        if paused or (TRADING_PAUSED and TRADING_PAUSED()) or trading_paused():
+            return "Pause is on"
+        if not isinstance(st, dict) or st.get("on") is not True:
+            return "Full auto is not on"
+        if not isinstance(v, dict) or v.get("blockers") or v.get("brake"):
+            return "Full auto is held back by a limit or a brake"
+        if level != 0 or isinstance(level, bool):
+            return "the caution brake is on (the feed only resizes at full normal sizing)"
+        if isinstance(mult, bool) or not isinstance(mult, (int, float)) or mult != 1:
+            return "autopilot is sizing bets away from normal (the feed only resizes at normal sizing)"
+        if not salloc_on():
+            return "the practice slate is not being recorded"
+        ran = SALLOC.get("ran")
+        if not isinstance(ran, (int, float)) or not math.isfinite(ran) or not 0 <= now - ran <= SLATE_FEED["stale"]:
+            return "the practice slate numbers are missing or older than 15 minutes"
+        return None
+    except Exception as err:
+        return f"the feed could not check itself ({type(err).__name__})"
+
+
+def _slate_feed_picked(now):
+    """{(league, frozenset of tickers): row copy} of the practice slate's picked, not-yet-started bets. Lowest rank wins a tie."""
+    out = {}
+    with _SALLOCK:
+        rows = [dict(r) for r in SALLOC["buf"].values()]
+    for r in rows:
+        if r.get("picked") != 1 or r.get("bet_type") in (None, "summary") or not r.get("tickers"):
+            continue
+        try:
+            rank, share, kick = int(r["rank"]), float(r["share_pct"]), float(r["kick"])
+        except (TypeError, ValueError, KeyError):
+            continue
+        if not (math.isfinite(share) and share > 0 and kick > now):
+            continue
+        k = (r.get("league"), frozenset(r["tickers"].split()))
+        if k not in out or rank < out[k]["rank"]:
+            out[k] = dict(r, rank=rank, share_pct=share)
+    return out
+
+
+def slate_feed_apply(st, v, items, real, paused, may_trade, now, log=print, level=None, mult=None):
+    """(items, feed). `items` come back as the SAME objects (a new list only if the order changed), never more, never fewer.
+    `feed` maps a bet's id to {"n": size to try, "rank", "share", "league", "from", "to"}; empty when the feed does nothing.
+    Never raises: any problem returns the original list untouched."""
+    day = None
+    try:
+        day = _panel_day(real.get("at"))
+        why = slate_feed_refusal(st, v, paused, may_trade, now, level, mult)
+        if why:
+            if why != "the slate feed switch is off" and now - SLATE_FEED["noted"].get(why, -1e9) >= SLATE_FEED["note_every"]:
+                SLATE_FEED["noted"][why] = now
+                _slate_feed_log([{"ts": now, "day": day, "action": "not_used", "reason": f"Slate feed not used this pass: {why}.",
+                                  "verdict": None}], log)
+            return items, {}
+        picked = _slate_feed_picked(now)
+        if not picked:
+            return items, {}
+        verdicts, match = {}, {}
+        for i, c in enumerate(items):
+            tks = [l.get("ticker") for l in c.get("legs") or [] if l.get("ticker")]
+            lg = bet_key(tks) if tks else "mix"
+            row = picked.get((lg, frozenset(tks)))
+            if not row:
+                continue
+            if lg not in verdicts:
+                verdicts[lg] = salloc_gate(lg, now).get("verdict")
+                if verdicts[lg] != "QUALIFIES" and now - SLATE_FEED["noted"].get("v:" + lg, -1e9) >= SLATE_FEED["note_every"]:
+                    SLATE_FEED["noted"]["v:" + lg] = now
+                    _slate_feed_log([{"ts": now, "day": day, "league": lg, "action": "not_used", "verdict": verdicts[lg],
+                                      "reason": f"Slate feed not used for {league_label(lg)}: its practice slate has not yet clearly "
+                                                f"beaten what was really bought (verdict: {str(verdicts[lg]).lower()})."}], log)
+            if verdicts[lg] == "QUALIFIES":
+                match[i] = (row, lg)
+        if not match:
+            return items, {}
+        pos = sorted(match)                                            # the places the matched bets already held: only they trade places
+        idx = sorted(match, key=lambda i: (match[i][0]["rank"], match[i][0]["league"], i))
+        order = list(range(len(items)))
+        for p_, i in zip(pos, idx):
+            order[p_] = i
+        new_pos = {i: p_ for p_, i in zip(pos, idx)}
+        mean_share = sum(match[i][0]["share_pct"] for i in idx) / len(idx)
+        norms = {i: float(items[i].get("stake") or 0) for i in idx}
+        fed = {}
+        for i in idx:
+            n0 = norms[i]
+            f = min(max(match[i][0]["share_pct"] / mean_share, SLATE_FEED["lo"]), SLATE_FEED["hi"]) if mean_share > 0 else 1.0
+            fed[i] = max(min(PANEL_OWN_MIN, n0), min(math.floor(n0 * f * 100 + 1e-9) / 100, OWN_MAX, n0 * SLATE_FEED["hi"])) if n0 > 0 else n0
+        if sum(fed.values()) > sum(norms.values()) + 1e-9:             # never more money in total than the normal sizes
+            r_ = sum(norms.values()) / sum(fed.values())
+            fed = {i: min(norms[i], max(PANEL_OWN_MIN, norms[i] * SLATE_FEED["lo"], math.floor(x * r_ * 100 + 1e-9) / 100)) if norms[i] > 0 else norms[i]
+                   for i, x in fed.items()}
+        if sum(fed.values()) > sum(norms.values()) + 1e-9 or any(
+                not math.isfinite(x) or x < min(PANEL_OWN_MIN, norms[i]) - 1e-9 or x > OWN_MAX + 1e-9 or x > norms[i] * SLATE_FEED["hi"] + 1e-9 for i, x in fed.items()):
+            fed = dict(norms)                                          # cannot prove it stays inside: no resize at all
+        feed = {items[i]["id"]: {"n": fed[i], "rank": match[i][0]["rank"], "share": match[i][0]["share_pct"], "league": match[i][1],
+                                 "from": i, "to": new_pos[i], "normal": norms[i]} for i in idx}
+        out = [items[i] for i in order] if order != list(range(len(items))) else items
+        return out, feed
+    except Exception as err:
+        try:
+            _slate_feed_log([{"ts": now, "day": day, "action": "not_used",
+                              "reason": f"Slate feed not used this pass: it hit a problem ({type(err).__name__}) and changed nothing."}], log)
+        except Exception:
+            pass
+        return items, {}
+
+
+def slate_feed_cap(feed, ids, own):
+    """After every skip (open-bet slots, timing, CLV veto): the feed's bets in `ids` must not add up to more than what the SAME bets would have
+    cost with the feed off (`off`, worked out in the pass). If they do, every bet the feed grew goes back to its feed-off size (this only
+    ever shrinks). Anything odd puts every feed bet back to its feed-off size. Never raises."""
+    try:
+        mine = [(b, f) for b, f in feed.items() if b in set(ids)]
+        cur = lambda b, f: own.get(b, f["normal"])
+        def back(b, f):
+            f["reverted"] = True
+            if abs(f["off"] - f["normal"]) > 0.005:
+                own[b] = f["off"]
+            else:
+                own.pop(b, None)
+        if sum(cur(b, f) for b, f in mine) > sum(f["off"] for b, f in mine) + 1e-9:
+            for b, f in mine:
+                if cur(b, f) > f["off"] + 0.004:
+                    back(b, f)
+        if sum(cur(b, f) for b, f in mine) > sum(f["off"] for b, f in mine) + 1e-9:
+            for b, f in mine:
+                back(b, f)
+    except Exception:
+        for b, f in feed.items():
+            if b in set(ids) and isinstance(f.get("off"), (int, float)):
+                f["reverted"] = True
+                if abs(f["off"] - f["normal"]) > 0.005:
+                    own[b] = f["off"]
+                else:
+                    own.pop(b, None)
+
+
+def slate_feed_skip_set(st, now):
+    """The buy windows the timing skip and the CLV veto are dropping right now, worked out the way fa_clv_veto does it but WITHOUT writing
+    anything (used only to compare the feed pass with the normal pass; it may refresh the CLV_RUN cache that fa_clv_veto also reads).
+    Raises if it cannot be read."""
+    tw = set(timing_skip_windows(st))
+    cv = set(clv_veto_windows(st, now))
+    order = [b for b in (CLV_RUN.get("ord") or []) if b in cv] + sorted(b for b in cv if b not in (CLV_RUN.get("ord") or []))
+    return tw | set(learner_window_cap(tw, order))
+
+
+def slate_feed_off_pass(guard, items0, v, caut, mult, loss_room, budget, riding, slots):
+    """A dry run of the buy loop exactly as it runs with the feed off (`guard` is a fresh, untouched share guard or None): the ORIGINAL order, normal sizes, a fresh share guard, the same room,
+    bankroll, loss room, panel budget and open-bet slot checks. Writes nothing. Returns ids, own (size overrides), skipped, room and free."""
+    room, free = v["room"], v["free"]
+    ids, own, skipped, taken, notes = [], {}, [], 0.0, []
+    for c in items0:
+        normal = float(c.get("stake") or 0)
+        left = max(0.0, loss_room - taken)
+        s = _fa_loss_fit(_fa_sized(normal, _fa_knob(caut["level"], "size"), mult, room, free, left, budget - riding - taken), left)
+        wg = guard.why(c, s) if guard else None
+        if wg:
+            notes.append(slate_feed_guard_note(c, guard, wg))
+            continue
+        if s >= PANEL_OWN_MIN and s <= room + 0.01 and s <= free + 0.01 and len(ids) >= slots:
+            skipped.append(c)
+        if s < PANEL_OWN_MIN or s > room + 0.01 or s > free + 0.01 or len(ids) >= slots:
+            notes.append((c, ("stake under the minimum" if s < PANEL_OWN_MIN else "stake over the room left today" if s > room + 0.01
+                              else "stake over the free bankroll" if s > free + 0.01 else "open-bet limit was full"),
+                          {"min": PANEL_OWN_MIN, "open_slots": slots}))
+            continue
+        ids.append(c["id"])
+        if guard:
+            guard.take(c, s)
+        if abs(s - normal) > 0.005:
+            own[c["id"]] = s
+        room, free, taken = room - s, free - s, taken + s
+    return {"ids": ids, "own": own, "skipped": skipped, "room": room, "free": free, "notes": notes}
+
+
+def slate_feed_guard_note(c, guard, why_g):
+    """The skip note for a bet the share guard left out: (bet, plain-English reason, numbers)."""
+    return (c, ("autopilot left this league or bet type out (a weak record)" if why_g == "excluded" else
+                "over the share of your daily panel budget autopilot allows" if why_g == "budget" else
+                "over its league's or bet type's share of the day's cap"),
+            {"share": dict(guard.sh), "left_out": sorted(guard.ex), "budget_share": guard.pb})
+
+
+def slate_feed_done(feed, ids, book, day, now, log=print):
+    """Write what the feed did to each bet it looked at, once the pass has settled on what to buy. Never raises."""
+    try:
+        if not feed:
+            return
+        chosen, rows = set(ids or ()), []
+        for bid, f in feed.items():
+            took = bid in chosen
+            sized = abs(f["n"] - f["normal"]) > 0.004
+            bought_at = (book or {}).get(bid)
+            if f.get("pass_dropped"):
+                reason = (f"Slate feed: {bid} (slate rank {f['rank']}) - the slate's order and sizes would have spent more than the normal pass, "
+                          "so this whole pass ran as normal.")
+                act = "size_dropped"
+            elif f.get("reverted") and took:
+                reason = (f"Slate feed: {bid} was put back to its normal ${bought_at:.2f} so the day's spend is no higher than with the feed off "
+                          f"(slate rank {f['rank']}).")
+                act = "size_dropped"
+            elif f.get("fell_back"):
+                reason = (f"Slate feed: {bid} was slated at ${f['n']:.2f} but that size would not pass a normal check, so it was judged "
+                          f"at its normal ${f['normal']:.2f} instead (slate rank {f['rank']}).")
+                act = "size_dropped"
+            elif took:
+                moved = f["to"] != f["from"]
+                reason = (f"Slate feed: {bid} (slate rank {f['rank']}, {f['share']:.1f}% of the day) approved at ${bought_at:.2f}"
+                          + (f", {'bigger' if f['n'] > f['normal'] else 'smaller'} than its normal ${f['normal']:.2f}" if sized else "")
+                          + (f", moved from place {f['from'] + 1} to {f['to'] + 1}" if moved else "") + ".")
+                act = "approved"
+            else:
+                reason = (f"Slate feed: {bid} (slate rank {f['rank']}) was left to the normal checks and was not approved this pass.")
+                act = "left_to_checks"
+            rows.append({"ts": now, "day": day, "league": f["league"], "bet": bid, "action": act, "reason": reason, "normal": f["normal"],
+                         "fed": f["n"], "rank": f["rank"], "share": f["share"], "pos_from": f["from"], "pos_to": f["to"],
+                         "verdict": "QUALIFIES"})
+        _slate_feed_log(rows, log)
+    except Exception:
+        pass
 
 
 # ---- paper shadows, part 1 (#323 step 2, #332): player-prop price recorder and slate-concentration recorder. Same

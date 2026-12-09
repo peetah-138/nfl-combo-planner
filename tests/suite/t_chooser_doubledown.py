@@ -762,6 +762,57 @@ o_hd, c_hd, _ = chain("hedge picked")
 E.chooser_hedge_pick, E.chooser_hedge_act = real_hp, real_ha
 ok("chain: when a hedge is picked the hedge goes first and no double down is asked for", HC == [T] and o_hd == [], (HC, o_hd))
 
+# post-176 follow-up: the double-down pass runs AFTER the sale loop, so a slow double down can never use up the pass budget before a protective sale.
+# T2 is a second held combo with a plan sale ready (a won pick and a fresh offer above the bar); T is the one the double down would act on. The act is
+# wrapped so that it jumps the engine's clock past the pass budget (as a slow fresh-price read plus an order would).
+T2 = "KXMVE-DD2"
+SKEW = {"s": 0.0}
+
+
+class _SkewTime:
+    def __getattr__(self, k):
+        return getattr(time, k)
+
+    def time(self):
+        return time.time() + SKEW["s"]
+
+
+def sale_then_dd(tag, dd_first_budget=True):
+    SKEW["s"] = 0.0
+    world()
+    E.MINE["hold"][T2] = dict(h, won_some=True, left=1, p=0.9, label="Second combo")
+    ACCT["rows"] = ACCT["rows"] + [{"ticker": T2, "status": "pending", "pays": 20.0}]
+    E.fresh_offer = lambda t: {"offer": 19.5, "frac": 1.0, "rfq": "x", "contracts": 20, "at": time.time()} if t == T2 else None
+    E.wait_threshold = lambda t: 1.0
+    ORDER = []
+    real_act, real_acc, real_tt_ = E.chooser_dd_act, E.accept_cash, E.time
+    def slow_act(t, h_, pick, out):
+        ORDER.append("dd")
+        SKEW["s"] += E.AUTO_CASH_BUDGET + 5          # the double down took longer than the whole pass budget
+        return real_act(t, h_, pick, out)
+    def acc(t, floor=None):
+        ORDER.append("sale:" + t)
+        return "\u2705 sold"
+    E.chooser_dd_act, E.accept_cash, E.time = slow_act, acc, _SkewTime()
+    try:
+        for k_ in ("peak", "tp_asked", "sl_streak", "cut_told", "sl_ready", "combo_fail_told", "ch_line", "ch_pick"):
+            E.MINE[k_] = {}
+        E.COMBO_WAIT.clear()
+        E.MINE["cash"] = {T2: {"offer": 19.5, "frac": 1.0, "rfq": "x", "contracts": 20, "at": time.time()}}
+        with contextlib.redirect_stdout(io.StringIO()):
+            E.auto_sell_now({"acts": {T2: 1.0}})
+    finally:
+        E.chooser_dd_act, E.accept_cash, E.time = real_act, real_acc, real_tt_
+        E.fresh_offer = lambda t: None
+        SKEW["s"] = 0.0
+    return ORDER
+
+
+ORD = sale_then_dd("sale and dd")
+ok("order: the protective sale is processed, and the double down is tried only after it", ORD[:1] == ["sale:" + T2] and ORD[1:] == ["dd"], ORD)
+ok("order: the double-down pass is a separate step after the sale loop in the source", SRC.index("dd_later.append(t)") < SRC.index("for t, f, why in cands:") < SRC.index("for t in dd_later:"))
+SKEW["s"] = 0.0
+
 # ---- 9. no dollar text anywhere in what DD sends to the phone or the log, and the view
 ok("view: switch on, learning: counts only", (lambda v: v["on"] and "$" not in v["text"] and "learning" in v["text"] or "buying more" in v["text"])(E.chooser_dd_view()))
 world(); E.CH_LIVE.update(act={"CUT": {}, "HEDGE": {}, "DOUBLE_DOWN": {"nba": {"verdict": "QUALIFIES", "n": 40, "need": 30}}})

@@ -196,9 +196,21 @@ function ssChip(x){if(autoOff()&&!x.self)return '';   /* one shared note says it
  return `<button class="ss${x.self?' me':''}" data-t="${esc(x.t)}" onclick="event.stopPropagation();selfSell(this.dataset.t,${!x.self})">${x.self?'✋ I\'ll sell it':'🤖 Smart sell'+hint}</button>`;}
 async function selfSell(t,mine){hap();const d=S.live;for(const x of [...(d.singles||[]),...(d.combos||[])])if(x.t===t)x.self=mine;renderLive();
  const r=await api('/app/api/act',{a:'selfsell',t,on:mine}).catch(()=>({ok:false}));toast(r.msg||'Couldn\'t reach the Mac.',3500);if(!r.ok){for(const x of [...(d.singles||[]),...(d.combos||[])])if(x.t===t)x.self=!mine;renderLive();}}
-function ssLines(x){if(x.self||autoOff()||!(x.smart_profit||x.loss_chip))return '';   /* Smart sell: its two jobs, one block (display only) */
+function smartCheckLine(x){   /* Smart check: what the per-combo chooser says, in plain words (display only; '' when it has no say) */
+ const v=x.ch_verdict,r=String(x.ch_reason||'');if(!v||x.self)return '';
+ if(v==='hold'){if(/^holding: nothing else beats/.test(r))return 'Smart check: holding for now — selling would not beat holding by enough';
+  if(/^holding: no real offer/.test(r))return 'Smart check: no buyer offer to compare yet';
+  if(/could not (work it out|read this one)/.test(r))return 'Smart check: holding \u2014 couldn\'t read this one right now';
+  return r?'Smart check: '+r.replace(/^holding:\s*/,''):'';}
+ const w={sell:['sell','selling'],cut:['cut the loss','cutting losses'],hedge:['hedge','hedging']}[v];if(!w)return '';
+ if(!x.ch_gate)return `Smart check would ${w[0]}, but this league has not earned live ${w[1]} yet`;
+ if(x.auto_sells===false)return `Smart check says ${w[0]} now, but the app is not selling this one for you right now`;
+ if(v==='sell'&&!x.ch_sell)return 'Smart check says selling looks better, but per-game selling is turned off';
+ return `Smart check: ${w[0]==='sell'?'selling':w[0]==='hedge'?'hedging':'cutting the loss'} now looks better than holding`;}
+function ssLines(x){const chk=smartCheckLine(x);if(x.self||autoOff()||!(x.smart_profit||x.loss_chip||chk))return '';   /* Smart sell: its two jobs, one block (display only) */
  const ln=t=>{const i=t.indexOf(':');return `<span><b>${esc(t.slice(0,i+1))}</b>${esc(t.slice(i+1))}</span>`;};
- return `<div class="sslines">${[x.smart_profit,x.loss_chip].filter(Boolean).map(ln).join('')}</div>`;}
+ const old=t=>{const i=t.indexOf(':');return `<span class="old"><b>Old rule${i>0?' ('+esc(t.slice(0,i).toLowerCase())+')':''}:</b> ${esc(i>0?t.slice(i+1).trim():t)}</span>`;};   /* the fixed-line text, secondary once the chooser has spoken */
+ return `<div class="sslines">${chk?`<span class="chk">${esc(chk)}</span>`:''}${[x.smart_profit,x.loss_chip].filter(Boolean).map(chk?old:ln).join('')}</div>`;}
 function rowSingle(x){const st=x.res?(x.res==='yes'?'<span class="tag good">Won</span>':'<span class="tag bad">Lost</span>'):x.state==='live'||x.on?'<span class="tag live">Live</span>':x.state==='over'?'<span class="tag">Settling</span>':x.phase==='probably_over'||x.phase==='over'?'<span class="tag">Waiting on Kalshi</span>':'';
  const line=x.how||x.score||x.note||(x.starts?'starts '+x.starts:'');
  const cls=/^(Covering|On track|Winning)/.test(x.how||'')?'up':/^(Not|Losing)/.test(x.how||'')?'down':'';
@@ -220,7 +232,7 @@ function rowLive(c){const [vc,vt]=verdictOf(c);const open=S.open[c.t];
    <div class="who"><b>${ICON[l.sport]||''} ${esc(betPlain(l))}</b> <span>${l.matchup?betWhere(l)+' · ':l.opp?'vs '+esc(l.opp)+' · ':''}${esc(l.score||(!l.res&&l.note)||l.starts||(l.res==='yes'?'won':l.res==='no'?'lost':''))}</span>${l.url?` <a href="${esc(l.url)}" target="_blank" onclick="event.stopPropagation()">game ↗</a>`:''}</div>
    <b>${l.res?'':pct(l.live!=null?l.live:l.chance)}${l.live!=null&&!l.res?' <span class="m" style="font-weight:500;font-size:11px">live</span>':''}</b></div>`).join('')}
    ${whyShown(c)&&c.group==='pending'?`<div class="why">${esc(whyShown(c))}</div>`:''}
-   ${c.group==='pending'?`<div class="acts"><span class="s">${c.offer_real?`Kalshi offers <b>${lm(c.offer)}</b> · holding is worth about ${lm(c.hold_ce!=null?c.hold_ce:c.hold_value)}${c.ch_sell?(c.threshold?` · sells once the offer reaches ${cents(c.threshold)}, or the Mac may sell early if selling now beats holding`:' · the Mac may still sell early if selling now beats holding'):c.threshold?` · sells once the offer reaches ${cents(c.threshold)}`:c.thr_over?' · no offer can beat waiting':''}`:'Ask Kalshi what it will pay for this combo right now.'}${c.smart_txt&&!c.self&&S.live.auto_sell!==false?`<br>${esc(c.smart_txt)}`:''}${c.fullslate!==undefined&&c.why&&c.why!==whyShown(c)?`<br>${esc(c.why)}`:''}${c.lock_at&&!c.self&&S.live.auto_sell!==false?` Protects a profit once the offer has reached ${cents(c.lock_at)}.`:''}</span>
+   ${c.group==='pending'?`<div class="acts"><span class="s">${c.offer_real?`Kalshi offers <b>${lm(c.offer)}</b> · holding is worth about ${lm(c.hold_ce!=null?c.hold_ce:c.hold_value)}${c.ch_sell&&c.auto_sells&&c.fullslate===undefined?(c.threshold?` · sells once the offer reaches ${cents(c.threshold)}, or the Mac may sell early if selling now beats holding`:' · the Mac may still sell early if selling now beats holding'):c.threshold?(c.auto_sells&&c.fullslate===undefined?` · sells once the offer reaches ${cents(c.threshold)}`:` · your sell line is ${cents(c.threshold)}, but the app is not selling this one for you right now`):c.thr_over?' · no offer can beat waiting':''}`:'Ask Kalshi what it will pay for this combo right now.'}${c.smart_txt&&!c.self&&S.live.auto_sell!==false?`<br>${esc(c.smart_txt)}`:''}${c.fullslate!==undefined&&c.why&&c.why!==whyShown(c)?`<br>${esc(c.why)}`:''}${c.lock_at&&!c.self&&S.live.auto_sell!==false?` Protects a profit once the offer has reached ${cents(c.lock_at)}.`:''}</span>
     <button class="btn ghost" data-t="${esc(c.t)}" onclick="event.stopPropagation();openCombo(this.dataset.t)">Details</button>
     ${c.hedge&&!c.hedge.done?`<button class="btn" data-t="${esc(c.t)}" onclick="event.stopPropagation();hedge(this.dataset.t)">Hedge ${esc(short(c.hedge.name))} · ${lm(c.hedge.cost)}</button>`:''}
     <button class="btn askb" ${S.busy[c.t]?'disabled':''} data-t="${esc(c.t)}" onclick="event.stopPropagation();ask(this.dataset.t)">${S.busy[c.t]?'<i class="bsk" aria-hidden="true"></i> Asking…':c.offer_real?'New offer':'Get cash-out offer'}</button>

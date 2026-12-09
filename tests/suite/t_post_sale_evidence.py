@@ -347,8 +347,9 @@ for i in range(30):
     lrow("KXMVEO%d" % i, ts=E.LCS_COMBO_HELD_FROM - 86400 * 5 + i * 60, game="OG%d" % i, acted=1, out=1 if i % 5 else 0, cutval=0.15)
 ok("(B) old held-combo rows (before the combo veto's deploy date) feed no combo evidence", [r for r in E._lcs_rows(now) if r["lg"] == "nba|combo"] == [])
 fresh()
+# just after the veto's deploy date, but never older than the real-clock lookback (a fixed HELD_FROM + 1h aged out of it)
 for i in range(3):
-    lrow("KXMVEN%d" % i, ts=E.LCS_COMBO_HELD_FROM + 3600 + i * 60, game="NG%d" % i, acted=1, out=1, cutval=0.15)
+    lrow("KXMVEN%d" % i, ts=max(E.LCS_COMBO_HELD_FROM, now - 86400) + 3600 + i * 60, game="NG%d" % i, acted=1, out=1, cutval=0.15)
 ok("(B) held-combo rows after it do count", len([r for r in E._lcs_rows(now) if r["lg"] == "nba|combo"]) == 3)
 fresh({"v": {"nba|combo": 1}, "step_at": {"nba|combo": now - 86400 * 2}, "next": 0})
 for i in range(E.KNOB_HOLD_MIN):
