@@ -19,6 +19,11 @@ waiting. QUALIFIES = refusing is costing money on this evidence; FAILS = it is n
 gate is held by a test.
 
 Ends with RESULT lines: refused_offer_counts, refused_offer_gate_rows (one per group), refused_offer_verdict (the "all" group).
+
+Stage 1 shadow (refused-offer tolerance, issue 179): each row also records whether a retry bar 2%, 4% or 8% lower would have taken the
+offer (would_2 / would_4 / would_8: 1 yes, 0 no, null = Kalshi's sale restriction was holding), net of the fee/cost floors. Scored by l30 on
+the STRICT bar (se 3.0). RESULT lines: refused_tol_counts (per tolerance), refused_tol_gate_rows (per tolerance and group, with `cents` =
+mean cents per contract of payout the offer lost by 30 minutes), refused_tol_verdict (per tolerance, "all"). Nothing sells differently.
 """
 import argparse
 import math
@@ -29,8 +34,10 @@ import statistics
 import sys
 
 KNOB_EVIDENCE = {"band_n": 10, "gain": 0.02, "se": 2.0, "new": 20, "holdout": 0.30}     # copy of the engine's shared bar
+KNOB_EVIDENCE_STRICT = dict(KNOB_EVIDENCE, se=3.0)     # copy of the engine's strict bar (a sell-side money path)
 KNOB_HOLD_MIN, KNOB_EPS = 3, 0.005
 GATE_MIN_N = 20
+TOLS = ((0.02, "would_2"), (0.04, "would_4"), (0.08, "would_8"))     # the shadow tolerances (engine RFO["tols"] / RFO_WOULD_COLS)
 
 
 def load(db_path):
@@ -47,9 +54,9 @@ def load(db_path):
         con.close()
 
 
-def _knob_evidence(ds):
-    """The engine's knob_evidence on (ts, gain, stake) triples, plain bar."""
-    ev = KNOB_EVIDENCE
+def _knob_evidence(ds, ev=None):
+    """The engine's knob_evidence on (ts, gain, stake) triples (plain bar unless `ev` is given)."""
+    ev = ev or KNOB_EVIDENCE
     after = sorted(ds, key=lambda x: x[0] or 0)
     cut = int(len(after) * (1 - ev["holdout"])) if after else 0
     cut = min(cut, max(len(after) - 1, 0))
@@ -84,6 +91,28 @@ def gate_rows(rows, min_n=GATE_MIN_N):
         row["verdict"] = "COLLECTING" if len(ds) < min_n or not ev["checks"]["band"] or ev["hold_n"] < KNOB_HOLD_MIN else \
             ("QUALIFIES" if ev["ok"] else "FAILS")
         out.append(row)
+    return out
+
+
+def tol_gate_rows(rows, min_n=GATE_MIN_N):
+    """Same shape and logic as the engine's refused_tol_gate_rows (STRICT bar, se 3.0): for each shadow tolerance, "all" and each league,
+    over the rows a tolerance would have taken (would_N = 1) that have a later real offer (l30 >= 0). `cents` = mean cents per contract of
+    payout those offers lost by the 30-minute mark (a share of payout, never an account amount)."""
+    groups = [("all", None)] + [(lg, lg) for lg in sorted({r.get("league") for r in rows if r.get("league")})]
+    out = []
+    for t, col in TOLS:
+        for name, lg in groups:
+            sel = [r for r in rows if (lg is None or r.get("league") == lg) and r.get(col) == 1
+                   and r.get("l30") is not None and float(r["l30"]) >= 0]
+            ds = [(r.get("ts") or 0, 1.0 - float(r["l30"]), 1.0) for r in sel]
+            ev = _knob_evidence(ds, KNOB_EVIDENCE_STRICT)
+            cents = [float(r["offer_share"]) * (1.0 - float(r["l30"])) * 100.0 for r in sel if r.get("offer_share") is not None]
+            row = {"group": name, "tol": t, "n": len(ds), "need": min_n, "band": ev["band"], "share": ev["share"], "t": ev["t"],
+                   "hold_n": ev["hold_n"], "hold": ev["hold"], "checks": ev["checks"],
+                   "cents": round(sum(cents) / len(cents), 2) if cents else None}
+            row["verdict"] = "COLLECTING" if len(ds) < min_n or not ev["checks"]["band"] or ev["hold_n"] < KNOB_HOLD_MIN else \
+                ("QUALIFIES" if ev["ok"] else "FAILS")
+            out.append(row)
     return out
 
 
@@ -147,6 +176,23 @@ def main(argv=None):
         print("RESULT refused_offer_gate_rows group=%s verdict=%s n=%d need=%d share=%s t=%s hold_n=%d"
               % (g["group"], g["verdict"], g["n"], g["need"], g["share"], g["t"], g["hold_n"]))
     print("RESULT refused_offer_verdict %s" % gates[0]["verdict"])
+    # Stage 1 shadow: would a retry bar 2 / 4 / 8% lower have taken the refused offer? Scored by the later l30 offer, strict bar (se 3.0).
+    tg = tol_gate_rows(rows)
+    took = {t: sum(1 for r in rows if r.get(col) == 1) for t, col in TOLS}
+    held = sum(1 for r in rows if r.get("would_2") is None and "would_2" in r)
+    print("Shadow tolerance (records only, nothing is sold differently): rows with no restriction note %d of %d" % (len(rows) - held, len(rows)))
+    for g in tg:
+        print("  tol %d%% %-8s %-10s would-take n=%d/%d cents=%s share=%s t=%s hold_n=%d"
+              % (round(g["tol"] * 100), g["group"], g["verdict"], g["n"], g["need"], fmt(g["cents"]), g["share"], g["t"], g["hold_n"]))
+    for t, col in TOLS:
+        print("RESULT refused_tol_counts tol=%d%% would_take=%d scored=%d restricted=%d"
+              % (round(t * 100), took[t], next(g["n"] for g in tg if g["tol"] == t and g["group"] == "all"),
+                 sum(1 for r in rows if col in r and r.get(col) is None)))
+    for g in tg:
+        print("RESULT refused_tol_gate_rows tol=%d%% group=%s verdict=%s n=%d need=%d cents=%s share=%s t=%s hold_n=%d"
+              % (round(g["tol"] * 100), g["group"], g["verdict"], g["n"], g["need"], fmt(g["cents"]), g["share"], g["t"], g["hold_n"]))
+    for t, col in TOLS:
+        print("RESULT refused_tol_verdict tol=%d%% %s" % (round(t * 100), next(g["verdict"] for g in tg if g["tol"] == t and g["group"] == "all")))
     return 0
 
 

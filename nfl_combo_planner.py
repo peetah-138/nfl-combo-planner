@@ -41413,10 +41413,11 @@ def pse_prune(now=None):
 # payout (a number between 0 and 1, the same for any stake). The row is queued in memory on the sell path (no database call, no network,
 # one short lock) and written by `rfo_flush` from `shadow_flush` / `rfo_tick` (the sale follow-up pass, `sale_outcomes`).
 RFO = {"on": True, "gap": 120, "buf_max": 200, "max_rows": 5000, "days": 90, "follow_days": 5, "wins": (5, 15, 30), "grace": 150,
-       "gate_min_n": 20}
+       "gate_min_n": 20, "tols": (0.02, 0.04, 0.08), "note_every": 3600.0, "noted": 0.0}
 RFO_BUF = {"rows": [], "seen": {}, "lock": threading.Lock(), "ddl": None}
 RFO_COLS = ("ts", "ticker", "league", "purpose", "auto", "rnd", "ratio_bar", "ratio_floor", "offer_share", "p_start", "p_now", "p_trend",
-            "first_fail", "fail_note")
+            "first_fail", "fail_note", "would_2", "would_4", "would_8")
+RFO_WOULD_COLS = ("would_2", "would_4", "would_8")      # (Stage 1, shadow) 1 = a tolerance of 2% / 4% / 8% under the bar would have taken this offer, 0 = not, null = unknown or a restriction
 
 
 def _rfo_table():
@@ -41428,8 +41429,13 @@ def _rfo_table():
     ok = store_x("create table if not exists refused_offer(id integer primary key autoincrement, ts real, ticker text, league text, "
                  "purpose text, auto integer, rnd integer, ratio_bar real, ratio_floor real, offer_share real, p_start real, "
                  "p_now real, p_trend real, first_fail text, fail_note text, b5 real, b15 real, b30 real, l30 real, "
-                 "sold_later integer, outcome text, done real)") is not None
+                 "sold_later integer, outcome text, done real, would_2 integer, would_4 integer, would_8 integer)") is not None
     ok = store_x("create index if not exists refused_offer_ts on refused_offer(ts)") is not None and ok
+    if ok:                                                  # a file made before the shadow columns existed: add them (once per open file)
+        have = {r.get("name") for r in store_rows("pragma table_info(refused_offer)")}
+        for c in RFO_WOULD_COLS:
+            if c not in have and _add_column("refused_offer", c, "integer") is None:
+                ok = False
     if ok:
         RFO_BUF["ddl"] = db
     return ok
@@ -41450,6 +41456,29 @@ def _rfo_league(t):
         return bet_key(toks) if toks else "mix"
     except Exception:
         return "other"
+
+
+def rfo_would(offer, bar, net, floor, auto, one, fx, held, tols=None):
+    """Pure. (Stage 1, shadow: records, never decides.) For each tolerance t: would a retry bar lowered by t (offer >= bar * (1 - t)) have
+    taken this refused offer? {t: 1 | 0 | None}. 0 whenever tolerance could never apply: not an automatic sale (a tap), a one-try chooser /
+    full-slate sale (`one`), Flexible's own verdict (mode "flex": its wait line, backstop and cost check are a decision tolerance must not
+    override), a net-of-fee floor (the cost floor on a profit sale, `floor`: net >= floor - 0.005, as the real check) the offer fails, or an
+    unreadable number. None (unknown, not scored) while Kalshi's sale restriction is holding: that is not a price refusal."""
+    out = {}
+    for t in (RFO["tols"] if tols is None else tols):
+        try:
+            if held:
+                out[t] = None
+                continue
+            if not auto or one or (fx is not None and fx.get("mode") == "flex"):
+                out[t] = 0
+                continue
+            offer_, bar_ = float(offer), float(bar)
+            floor_ok = floor is None or (net is not None and float(net) >= float(floor) - 0.005)
+            out[t] = int(bool(bar_ > 0 and offer_ > 0 and math.isfinite(offer_) and offer_ >= bar_ * (1.0 - t) - 1e-9 and floor_ok))
+        except Exception:
+            out[t] = 0
+    return out
 
 
 def rfo_note(ticker, o, bar, floor, net, fx, h, attempt, info, auto):
@@ -41475,6 +41504,12 @@ def rfo_note(ticker, o, bar, floor, net, fx, h, attempt, info, auto):
                "p_trend": _rfo_num(p_now - p_start) if p_now is not None and p_start is not None else None,
                "first_fail": str(first.get("quote") or "")[:20],
                "fail_note": re.sub(r"[\d$.,]+", "#", str(first.get("error") or ""))[:60]}      # Kalshi's words with every number scrubbed
+        try:                                              # (Stage 1, shadow) would a tolerance of 2 / 4 / 8% have taken it? isolated: a failure leaves the row without them
+            held = bool(restriction_holding("sell"))
+            w = rfo_would(offer, bar, net, floor, auto, auto and bool(getattr(_CASH_CTX, "one", False)), fx, held)
+            row.update(dict(zip(RFO_WOULD_COLS, (w.get(t) for t in RFO["tols"]))))
+        except Exception:
+            pass
         with RFO_BUF["lock"]:
             if now - RFO_BUF["seen"].get(ticker, 0) < RFO["gap"]:
                 return
@@ -41563,6 +41598,7 @@ def rfo_tick(now=None):
             store_x("update refused_offer set outcome=?, done=?, sold_later=coalesce(sold_later, 0) where id=? and outcome is null",
                     (oc, now, r["id"]))
             done += 1
+        rfo_gate_note(now)
         return written + done
     except Exception:
         return 0
@@ -41588,6 +41624,53 @@ def refused_offer_gate_rows(rows, min_n=None):
             ("QUALIFIES" if ev["ok"] else "FAILS")
         out.append(row)
     return out
+
+
+def refused_tol_gate_rows(rows, min_n=None):
+    """Pure. (Stage 1, shadow.) The STRICT evidence gate (KNOB_EVIDENCE_STRICT, se 3.0: this is a sell-side money question) for each shadow
+    tolerance t in RFO["tols"], for everyone ("all") and per league: {"group", "tol", "n", "cents", "verdict", ...}. Only rows where
+    tolerance t WOULD have taken the offer (would_N = 1) and a later real offer exists (l30 >= 0) are scored; the gain is 1 - l30 on a unit
+    stake, as in `refused_offer_gate_rows`. `cents` = the mean cents per contract of payout those would-take offers lost by the 30-minute
+    mark (offer_share * (1 - l30) * 100; a share of payout, never an account amount). Nothing reads this to change a sale (a later,
+    separate, money-reviewed step); QUALIFIES here only means the evidence would support looking."""
+    need = min_n if min_n is not None else RFO["gate_min_n"]
+    groups = [("all", None)] + [(lg, lg) for lg in sorted({r.get("league") for r in rows if r.get("league")})]
+    out = []
+    for t, col in zip(RFO["tols"], RFO_WOULD_COLS):
+        for name, lg in groups:
+            sel = [r for r in rows if (lg is None or r.get("league") == lg) and r.get(col) == 1
+                   and r.get("l30") is not None and float(r["l30"]) >= 0]
+            ds = [(r.get("ts") or 0, 1.0 - float(r["l30"]), 1.0) for r in sel]
+            ev = knob_evidence(ds, len(ds), 0, KNOB_EVIDENCE_STRICT)
+            cents = [float(r["offer_share"]) * (1.0 - float(r["l30"])) * 100.0 for r in sel if r.get("offer_share") is not None]
+            row = {"group": name, "tol": t, "n": len(ds), "need": need, "band": ev["band"], "share": ev["share"], "t": ev["t"],
+                   "hold_n": ev["hold_n"], "hold": ev["hold"], "checks": ev["checks"],
+                   "cents": round(sum(cents) / len(cents), 2) if cents else None}
+            row["verdict"] = "COLLECTING" if len(ds) < need or not ev["checks"]["band"] or ev["hold_n"] < KNOB_HOLD_MIN else \
+                ("QUALIFIES" if ev["ok"] else "FAILS")
+            out.append(row)
+    return out
+
+
+def rfo_gate_note(now):
+    """From `rfo_tick`, at most hourly: ONE console line of counts only (rows, scored, per tolerance: how many would-take rows are scored and
+    the 'all' verdict, plus the leagues that qualify). No amounts or balances. Reads the history file only. Never raises."""
+    try:
+        if not RFO["on"] or now - RFO["noted"] < RFO["note_every"]:
+            return
+        RFO["noted"] = now
+        rows = store_rows("select ts, league, offer_share, l30, would_2, would_4, would_8 from refused_offer") or []
+        g = refused_tol_gate_rows(rows)
+        parts = []
+        for t in RFO["tols"]:
+            gt = [x for x in g if x["tol"] == t]
+            allr = gt[0]
+            q = [x["group"] for x in gt[1:] if x["verdict"] == "QUALIFIES"]
+            parts.append("%d%% n=%d %s%s" % (round(t * 100), allr["n"], allr["verdict"], (" (qualifies: %s)" % ",".join(q)) if q else ""))
+        console_note("low-offer tolerance (shadow, records only): rows=%d scored=%d; %s"
+                     % (len(rows), sum(1 for r in rows if r.get("l30") is not None and float(r["l30"]) >= 0), "; ".join(parts)))
+    except Exception:
+        pass
 
 
 
