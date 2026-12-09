@@ -39746,6 +39746,7 @@ def chooser_tick(now=None):
         pass
     try:
         chooser_live_refresh(now)                 # (PR B) the per-league gate for the live SELL, off the sell path; fail closed
+        chooser_gate_note(now)                    # (#236) the hourly count-only line, fixed holdout counts included
     except Exception:
         pass
     try:
@@ -39753,6 +39754,36 @@ def chooser_tick(now=None):
         slate_manage_gate_note(now or time.time())    # ...and the hourly count-only gate line
     except Exception:
         pass
+
+
+CH_FIXED = {"pct": 30, "salt": "chooser-fixed-holdout-v1"}   # (#236) 30 of every 100 bets are the FIXED holdout, chosen once by a hash of the bet's own id
+
+
+def chooser_fixed_bucket(ticker):
+    """PURE. The bet's fixed bucket 0..99 from a stable hash of its id (sha256, so the same on every run, process and machine), or None when the
+    bet has no usable id (an id-less bet is never assigned: it can be neither train nor holdout). Depends on nothing but the id, so a later
+    row, a pruned row or a different window never moves a bet from one side to the other."""
+    try:
+        if not isinstance(ticker, str) or not ticker.strip():
+            return None
+        return int(hashlib.sha256((CH_FIXED["salt"] + "|" + ticker).encode("utf-8")).hexdigest()[:12], 16) % 100
+    except Exception:
+        return None
+
+
+def chooser_fixed_split(first):
+    """PURE. `first` = {ticker: (ts, gain)}. Returns (train gains, holdout gains, unassigned count): a bet is holdout when its bucket is under
+    CH_FIXED["pct"], train otherwise; a bet with no id is left out of both."""
+    train, hold, none = [], [], 0
+    for tk, (_, g) in first.items():
+        b = chooser_fixed_bucket(tk)
+        if b is None:
+            none += 1
+        elif b < CH_FIXED["pct"]:
+            hold.append(g)
+        else:
+            train.append(g)
+    return train, hold, none
 
 
 def chooser_gate_rows(rows, group=None, since=0.0, action=None, t_bar=None, min_n=None, skip=None, loss_bars=None, min_days=0):
@@ -39769,7 +39800,8 @@ def chooser_gate_rows(rows, group=None, since=0.0, action=None, t_bar=None, min_
     t_bar = CHOOSER["t_bar"] if t_bar is None else t_bar
     min_n = CHOOSER["min_n"] if min_n is None else min_n
     out = {"verdict": "COLLECTING", "n": 0, "train_n": 0, "hold_n": 0, "need": min_n, "group": group, "agree": 0,
-           "mean": None, "train_mean": None, "hold_mean": None, "t": None, "boot_low": None, "days": 0, "need_days": min_days}
+           "mean": None, "train_mean": None, "hold_mean": None, "t": None, "boot_low": None, "days": 0, "need_days": min_days,
+           "fx_train_n": 0, "fx_hold_n": 0, "fx_none": 0, "fx_train_mean": None, "fx_hold_mean": None, "fx_t": None}
     try:
         first, agree = {}, 0
         for r in sorted([r for r in rows if isinstance(r, dict)], key=lambda r: _chn(r.get("ts")) or 0.0):
@@ -39814,7 +39846,20 @@ def chooser_gate_rows(rows, group=None, since=0.0, action=None, t_bar=None, min_
             return out
         checks = (out["train_mean"] > 0, out["t"] is not None and out["t"] >= t_bar, out["hold_mean"] > 0,
                   out["boot_low"] is not None and out["boot_low"] > 0)
-        out["verdict"] = "QUALIFIES" if all(checks) else "FAILS"
+        if not all(checks):
+            out["verdict"] = "FAILS"                 # the rolling-window rule is kept as it was, and is still necessary: the fixed rule only ADDS conditions
+            return out
+        out["verdict"] = "COLLECTING"                # (#236) from here a pass needs the fixed holdout too; anything short or unreadable stays COLLECTING
+        ftr, fho, out["fx_none"] = chooser_fixed_split(first)
+        out.update(fx_train_n=len(ftr), fx_hold_n=len(fho), fx_train_mean=(sum(ftr) / len(ftr)) if ftr else None,
+                   fx_hold_mean=(sum(fho) / len(fho)) if fho else None)
+        if len(ftr) >= 2:
+            fsd, fm = statistics.stdev(ftr), sum(ftr) / len(ftr)
+            out["fx_t"] = (fm / (fsd / math.sqrt(len(ftr)))) if fsd > 0 else (math.inf if fm > 0 else -math.inf if fm < 0 else 0.0)
+        if len(fho) < CHOOSER["hold_min"] or len(ftr) < CHOOSER["train_min"]:
+            return out                               # the fixed holdout is too small to say anything: fail closed
+        fchecks = (out["fx_train_mean"] > 0, out["fx_t"] is not None and out["fx_t"] >= t_bar, out["fx_hold_mean"] > 0)
+        out["verdict"] = "QUALIFIES" if all(fchecks) else "FAILS"
         return out
     except Exception:
         out["verdict"] = "COLLECTING"
@@ -39900,7 +39945,8 @@ def chooser_live_refresh(now=None, force=False):
         by = {}
         for lg in sorted({(r["league"] or "") for r in rows if r["league"]}):
             g = chooser_gate_rows(rows, group=lg, skip=skip, min_days=CHOOSER["live_days"])
-            by[lg] = {"verdict": g["verdict"], "n": g["n"], "need": g["need"], "hold_n": g["hold_n"]}
+            by[lg] = {"verdict": g["verdict"], "n": g["n"], "need": g["need"], "hold_n": g["hold_n"], "fx_train_n": g.get("fx_train_n", 0),
+                      "fx_hold_n": g.get("fx_hold_n", 0), "fx_hold_mean": g.get("fx_hold_mean")}
         act = {}
         for a in ("CUT", "HEDGE", "DOUBLE_DOWN"):       # (PR C) each action has its OWN record; HEDGE and DOUBLE_DOWN add exposure, so they need more episodes and t >= 3
             ar = store_rows(sql, (a, CHOOSER["live_rows"]))
@@ -39910,12 +39956,41 @@ def chooser_live_refresh(now=None, force=False):
                 if a == "CUT":
                     kw["loss_bars"] = {lg: _chooser_loss_bar(lg)}
                 g = chooser_gate_rows(ar, group=lg, action=a, skip=skip, min_days=CHOOSER["live_days"], **kw)
-                act[a][lg] = {"verdict": g["verdict"], "n": g["n"], "need": g["need"], "hold_n": g["hold_n"]}
+                act[a][lg] = {"verdict": g["verdict"], "n": g["n"], "need": g["need"], "hold_n": g["hold_n"], "fx_train_n": g.get("fx_train_n", 0),
+                              "fx_hold_n": g.get("fx_hold_n", 0), "fx_hold_mean": g.get("fx_hold_mean")}
         CH_LIVE["by"], CH_LIVE["act"], CH_LIVE["at"] = by, act, now
         return sum(1 for v in by.values() if v["verdict"] == "QUALIFIES")
     except Exception:
         CH_LIVE["by"], CH_LIVE["act"] = {}, {"CUT": {}, "HEDGE": {}, "DOUBLE_DOWN": {}}
         return 0
+
+
+CH_GATE_NOTE = {"at": 0.0, "every": 3600.0}
+
+
+def chooser_gate_line(by, act):
+    """PURE. One count-and-cents line: per league and action, the verdict, episodes, and the FIXED holdout's train / holdout counts and the
+    holdout's mean cents per contract. No balances, no dollar amounts."""
+    parts = []
+    for name, d in [("SELL", by or {})] + [(a, (act or {}).get(a) or {}) for a in ("CUT", "HEDGE", "DOUBLE_DOWN")]:
+        for lg, v in sorted(d.items()):
+            m = v.get("fx_hold_mean")
+            parts.append("%s %s %s %s/%s fixed train %s hold %s hold_c %s" % (
+                lg, name, v.get("verdict"), v.get("n"), v.get("need"), v.get("fx_train_n", 0), v.get("fx_hold_n", 0),
+                "n/a" if m is None else "%+.1f" % m))
+    return "chooser_gate: " + ("; ".join(parts) if parts else "no scored in-play rows yet (COLLECTING)")
+
+
+def chooser_gate_note(now=None):
+    """At most hourly, from `chooser_live_refresh`'s callers: the console line above. Memory only. Never raises."""
+    try:
+        now = now or time.time()
+        if now - CH_GATE_NOTE["at"] < CH_GATE_NOTE["every"] or not CH_LIVE.get("at"):
+            return
+        CH_GATE_NOTE["at"] = now
+        console_note(chooser_gate_line(CH_LIVE.get("by"), CH_LIVE.get("act")))
+    except Exception:
+        pass
 
 
 def chooser_live_gate(league, now=None, action="SELL"):

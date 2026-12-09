@@ -3918,7 +3918,8 @@ them.
 **Known limit.** The gate is read again every 10 minutes on a growing record, and its holdout is the newest 30% of that record, so it is
 not a fixed, untouched holdout: repeated looks can pass a league by chance. The holdout minimum is unchanged (3) to keep PR A's recorded
 behaviour byte-identical; the live sales' own results now feed the same gate and pull a league back out if they do worse. A fixed holdout
-or a larger minimum is a candidate for a later PR.
+was added in change 236 (see `docs/changes/236-chooser-fixed-holdout.md`): a bet is holdout or train once, by a hash of its id, and a pass needs both the
+rolling rule and the fixed rule. A larger minimum is still a candidate for a later PR.
 
 **Until the gate passes the run is exactly as before (PR A):** shadow rows only. The chooser's inputs are not even built unless the gate
 has passed, and nothing is written to the sell state unless a pick is made.
