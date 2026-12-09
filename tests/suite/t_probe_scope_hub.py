@@ -154,6 +154,28 @@ def suite(tag):
     reset(); seed_buy_rfq()
     send_as("probe", "POST", "/portfolio/orders")
     R["probe_on_orders_success_as_buy"] = SEEN == ["buy"]
+    # 7c. the probe's quote poll is honored (GET only); the real-trade paths under rfqs never are
+    QUOTES = "/communications/quotes"
+    ACCEPT = RFQ + "/abc/quotes/def/accept"
+    reset(); send_as("probe", "GET", QUOTES)
+    R["quotes_get_honored"] = SEEN == ["probe"] and SENT == [("GET", QUOTES, True)]
+    reset(); STATE["status"] = 403; send_as("probe", "GET", QUOTES)
+    R["quotes_get_refusal_no_block"] = block() is None
+    reset(); send_as("probe", "POST", QUOTES)
+    R["quotes_post_not_honored"] = SEEN == ["buy"]
+    reset(); send_as("probe", "GET", RFQ + "/abc")
+    R["rfq_get_by_id_honored"] = SEEN == ["probe"]
+    reset(); STATE["status"] = 403
+    send_as("probe", "PUT", ACCEPT)
+    R["accept_not_honored_refusal"] = SEEN == ["buy"] and (block() or {}).get("buy", {}).get("active") is True
+    reset(); seed_buy_rfq(); send_as("probe", "PUT", ACCEPT)
+    R["accept_not_honored_success"] = SEEN == ["buy"]
+    reset(); send_as("probe", "GET", RFQ + "/abc/quotes")
+    R["rfq_subpath_not_honored"] = SEEN == ["buy"]
+    reset(); send_as("probe", "DELETE", RFQ)
+    R["delete_bare_rfqs_not_honored"] = SEEN == ["buy"]
+    reset(); send_as("probe", "GET", RFQ + "/..")
+    R["dotdot_id_not_honored"] = SEEN == ["buy"]
     # 8. the direct guards: a probe-scope note or clear never touches the file
     reset(); E._restrict_note("buy", 403, "forbidden", WORDS, "rfq")
     d = block(); d["probe"] = dict(d["buy"]); E.save_json(E.RESTRICT_FILE, d)
@@ -194,7 +216,13 @@ MUT = [
     ("hub forgets to restore the scope", W, WSRC, "hub_kalshi_send", "send = E.in_scope(\"probe\")(send)",
      "send = (lambda f: (lambda *a: (setattr(E._REFUSAL, 'scope', 'probe'), f(*a))[1]))(send)"),
     ("clear has no probe guard", E, ENG, "restriction_clear", 'if scope == "probe":\n        return', "if False:\n        return"),
-    ("hub honors probe on any path", W, WSRC, "hub_kalshi_send", ' and path.startswith("/communications/rfqs")', ""),
+    ("hub honors probe on any path", W, WSRC, "hub_kalshi_send", 'rx and rx.fullmatch(path)', "True"),
+    ("hub honors probe on any rfqs-prefixed path (accept)", W, WSRC, "hub_kalshi_send", "rx and rx.fullmatch(path)",
+     'path.startswith("/communications/rfqs")'),
+    ("hub drops the quotes poll", W, WSRC, "hub_kalshi_send", "rx and rx.fullmatch(path)",
+     'rx and rx.fullmatch(path) and "quotes" not in path'),
+    ("hub honors probe on any method", W, WSRC, "hub_kalshi_send", "rx = PROBE_HUB.get(method)",
+     "rx = PROBE_HUB.get('GET')"),
     ("hub always probe (buy refusals lost)", W, WSRC, "hub_kalshi_send", 'if req.get("scope") == "probe" and', "if True or"),
 ]
 for name, mod, src, fn, old, new in MUT:
