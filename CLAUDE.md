@@ -3482,6 +3482,175 @@ Follow-up to #245. The longer `smart_txt` sentence on the Live card ("Smart sell
 
 Display text only; no decision, threshold, gate or sell/cut/hedge/buy/size code changed. Left alone on purpose: the internal log/table text from `mom_why_not` (never on a card) and Settings' description of the 12.5% starting loss cut (it describes the real setting). Tests: `t_mom_shadow.py`.
 
+### Clean-ups after release 180 (#1081, #250)
+
+**Section:** the per-game chooser's trial budget, the history bootstrap tool, card and Settings wording
+
+Small, behaviour-preserving fixes found in review of release 180. No decision, gate or threshold changes, and no version bump.
+
+- **Future-dated stamps.** The saved trial-budget file (`chooser_grad_pend.json`) accepted a veto stamp (and a pending approval) dated in the future, which
+  would never age out. A veto stamp is now accepted only when it is at or before now. A future-dated pending approval is kept as of now (it fails closed).
+- **History bootstrap tool.** `tools/hist_bootstrap.py` drops the `Authorization` header when a redirect moves to a different host, so a key meant for one
+  host is never handed to another. A same-host redirect keeps it; the allowlist check is unchanged.
+- **Wording.** After the "Take profit:" / "Loss cut:" labels the backup sentence reads lower-case ("the backup rule is in charge ..."). The spend line says
+  "cautious" to match the card ("cautious 50% x autopilot 80%"). "N of 10 trial acts" is "N of 10 trial actions" (the count includes holds that overruled a sale and hedges). The double space in the per-game
+  selling Settings sentence is gone. The College / NFL switch buttons no longer say "showing" twice (the pressed state already says which is on).
+- **Trial budget list.** The in-memory list of approved-but-unsaved trial acts is now guarded by a lock (the sell pass, the tick and web threads all touch
+  it). The refresh reads the week's rows once and swaps the new total in and drops the saved acts' pending entries together (a trade is never counted zero times). A saved row clears only a pending entry of the same kind (hold / sale), so one trade is not counted twice for up to 30 minutes.
+- **One Full auto read per candidate loop.** The sell pass's per-combo scan read all saved bets once per explore candidate (through `fa_check`). It now
+  reads once per loop (same thread, at most 30 seconds, and fresh again after a hedge order). The answers are the same.
+- **Test gap from #1073.** `t_autopilot_stake.py` now covers the self-heal after the brake ends: the episode closes, a damaged stamp number is zeroed, and
+  the next brake is a new episode that can tighten once.
+- **Tests.** `t_post180_cleanups.py` (new), `t_hist_bootstrap.py` (redirect), `t_autopilot_stake.py`, `t_chooser_graduated_live.py` (wording).
+
+### Live state recorder (#1082, #251; measure only)
+
+**Section:** "Fair prices and data" (next to the price recorder and the signal-events recorder); status line in the full-auto card's health rows.
+
+**What it is.** A second-by-second, MEASURE-ONLY recorder so the live model (the `live_q_stack`, H4) can learn from per-game-state history
+instead of waiting on a few bets a day. For every game in play that we hold a position in or that the engine already watches, it writes
+Kalshi's best bid / ask / mid for the relevant markets about once a second, and ESPN's game state (both scores, period, clock, possession)
+only when something changed. It writes its OWN file, `live_ticks.db` (WAL, `.gitignore`d by `*.db*` and an explicit line), tables
+`lt_quote`, `lt_game` and `lt_meta`. Nothing reads these tables to decide a buy, sale, size, cap or brake.
+
+**Where it lives.** One block in `nfl_combo_planner.py` (functions `lr_*`, state `LR` / `LR_ST`, status `live_recorder_view`), started once by
+the watcher (`E.lr_start()`, not on the Pi) on two daemon threads: a collector (`lr_tick`, once a second) and a writer (`lr_flush`, every 2 s).
+`tools/live_ticks_report.py` reads the file read-only: rows per league and game, gaps in each market's record, drop rate.
+
+**Never on the sell or buy path (the review checklist).**
+- Own threads, own bounded queue (20 000 rows, drop-oldest, a drop counter), own SQLite connection. It never opens or writes the history
+  file, and takes none of the money locks (`_SQ`, `_SLOCK`, `SELL_LOG_LOCK`, ...). `t_live_recorder.py` holds all of them and shows the
+  recorder still finishes, and checks the block's source names none of them and none of the order, hedge or price-cache functions.
+- Every exception is swallowed and counted (`errors`); a database that cannot be opened means the recorder is silently off (retried every
+  5 minutes); a failed batch is dropped and counted, never retried forever.
+- It does no ESPN call (it reads the `SCORES_BY` cache the live loop already fills) and writes nothing into `PRICE_SEEN`, `BOOK_DEPTH` or any
+  other engine cache, so a sale's price checks cannot be touched by it.
+
+**Targets.** `lr_targets`: markets in `PRICE_WATCH` (what the engine already watches: held singles, the panel and the shadows) plus held singles
+in the cached account read (`ACCT_POS`, peeked, never fetched), only where the game is in play (cached ESPN state, or the kickoff window when none is
+cached). Capped at 30 games and 200 markets (see 252), nearest to now first. Held combos are covered through their legs when the legs are watched.
+
+**Kalshi rate rules.** There is no websocket client in the engine (signed websocket plus a new dependency was out of scope), so the source is
+Kalshi's public batch order-book read (`GET /markets/orderbooks`, up to 100 markets a call), at most one call every 2 s and 30 a minute (about 5%
+of a basic read allowance), skipped entirely while the shared account cooldown (`acct_cooldown_left`) is on, with its own back-off on any reply that is not OK (5 s doubling
+to 120 s; see 252). It never starts the shared cooldown, so it can never slow anything else. Between polls it reads the engine's own
+`PRICE_SEEN` when that is under 15 s old (no call). A websocket source can replace `LR["fetch"]` later without touching the rest.
+
+**What is written.** A quote row when bid or ask changed, plus a heartbeat every 10 s so a quiet market still shows no gap (the report counts a
+gap as over 20 s). A state row only when a score, the period or clock, or possession changed (teams ordered by abbreviation so a game reads
+the same from either side). Prices are 0..1 probabilities; no dollar amounts are stored or shown anywhere.
+
+**Retention.** `keep_days` = 30 and a `max_mb` = 400 size cap on used pages (oldest fifth of each table goes until under), checked hourly, with
+a passive WAL checkpoint.
+
+**Setting.** `live_recorder`, default ON, strict read (a malformed value reads OFF): `CFG` defaults, `SHARED_KEYS`, `WATCHER_SYNCED`, the
+watcher's `SYNCED` and `SET_KEYS`. The Settings page row was added in 252. Off writes nothing: rows already queued are discarded.
+The Pi (alerts-only backup) never runs it.
+
+**Status line.** `live_recorder_view()` (read from the recorder's own `lt_meta`, so the web app's process sees the watcher's recorder) adds
+`recorder` to `full_auto_view`, shown by `faRecorder` in `fullauto.js` under the Learning health row: "Live recorder: N rows/min, N dropped,
+last write N s ago." (or "off" / "waiting"). No dollars.
+
+**Tests.** `t_live_recorder.py`: queue overflow drops the oldest and counts, exceptions never propagate, retention and size cap, WAL and
+`executemany` batches, change-only ESPN rows, switch off writes nothing, the Pi never starts it, cooldown skip, 429 back-off, per-minute
+budget, no write into the engine's caches, the sell-path source and lock checks, the status line, the report tool, and registration in every
+key list.
+
+### Live recorder data quality (#1083, #252; measure only)
+
+Follow-up to 251. The recorder is still measure-only: it takes no money lock, writes nothing into the price caches (PRICE_SEEN, BOOK_DEPTH,
+PRICE_WATCH), never starts the shared cooldown, and changes no decision or threshold.
+
+#### What changed
+
+1. **Team matching.** ESPN scores are now found through the engine's own matcher (`leg_score`: team code, league tables and aliases, the ESPN
+   `@ABBR` key, the pick's own day), not a substring test on the ticker. GS/GSW, NY/NYK, NO/NOP, SA/SAS, UTAH/UTA, WSH/WAS (basketball), LA/LAK,
+   NJ/NJD, TB/TBL (hockey), WSH/WAS, JAX, LAR (football) and college picks now get state rows; NO inside NOV or LA inside LAL no longer
+   matches the wrong game. A total or spread market (no team in its name) uses the two team codes written in the event name.
+2. **Possession.** Read from both team entries of the game. `poss` is the team that has the ball, `none` (football, nobody has it) or `unknown`
+   (no possession data, e.g. basketball). New column `poss_side` (`home` / `away` / `none` / `unknown`). Existing files get the column added on
+   open.
+3. **Market count.** Up to 200 markets are tracked; Kalshi takes 100 per call, so they are read in rotating chunks of at most 100, one chunk per
+   poll. The call rate is unchanged (one call per 2 s, 30 a minute at most), so every market is reached every other poll or so.
+4. **Held combos.** The legs of a held combo are recorded (each leg's own quote); the combo's own market is not. Legs come from the legs file the
+   engine already keeps, read-only and at most once a minute; a combo whose legs are not cached yet is skipped until they are. The recorder never
+   calls the engine's leg reader (it can fetch and mark combos for review).
+5. **Switch off writes nothing.** No rows and no status numbers; queued rows are thrown away. The hourly 30-day retention still runs when off, and
+   never creates a file that does not exist.
+6. **Error replies.** Any reply that is not OK (400, 401, 403, 404 as well as 429 and 5xx) backs off 5 s doubling to 120 s and adds to an error
+   counter, now shown in the status line ("N errors").
+7. **Settings page.** New switch "Record live games so the Mac can learn from them" next to the other automatic features.
+8. **Tests.** The real threads are started and stopped (`lr_stop`, the recorder can be started again); the real HTTP function is run against a
+   local stub server for 200, 400, 401, 403, 404, 429 and 5xx on the batch and single reads.
+
+#### Coverage: watcher engine vs hub engine
+
+The watcher process holds two engine copies, E (the live loop that trades and fills ACCT_POS, PRICE_WATCH and SCORES_BY) and H (the shadow /
+standing-orders copy), and the web app (Combo Hub) is a separate process with its own engine whose account reads go through the hub into E. The
+recorder is started only in E (`E.lr_start()`, not on the Pi). H and the hub's engine do not run it and their caches are not recorded. All
+copies read the same legs file next to the engine, so held combos are covered only through legs already in that file (the combo's own market is
+never recorded; a combo whose legs are not cached yet is skipped until they are).
+
+#### Data
+
+`lt_game` gains `poss_side text`. `tools/live_ticks_report.py` is unaffected. No dollar amounts are recorded or shown.
+
+### live_q_stack: per-game-state win-chance model (#1084, #253; shadow only)
+
+Nothing here drives a buy, sale, size or veto. The model's number is written next to Kalshi's mid in the chooser's shadow rows and read only by an offline report.
+
+#### What it is
+
+A small regularised logistic model per league family (basketball, football, hockey, other), fitted on game state:
+
+- z = lead / (sd * sqrt(time left)), capped at +-8, with the lead taken from the pick's team's side.
+- possession (+1 pick's team has the ball, -1 the opponent, 0 neither or unknown).
+- the Kalshi mid, as a log-odds input, for the stacked variant.
+
+`state` is the model from the game state alone. `stack` is the model with the mid as an input, ridge-pulled toward "weight 1 on the mid, everything else 0", so with no evidence it equals the mid. League intercept and z-weight offsets are shrunk toward the pooled fit, so a thin league cannot swing it. The pure functions (`lqs_*`) live in the engine file because the updater ships specific files; the report loads a throwaway engine copy, so there is one copy of the maths.
+
+#### The gate (per league)
+
+PASS only if all hold on out-of-sample rows: 1,000+ game-states from 100+ games; Brier below the mid's, with the 95% range (whole games resampled) entirely below 0; every decile with 20+ states within 2 points of observed. Anything else is FAIL, with the reasons printed.
+
+#### The report: `tools/live_q_stack_report.py`
+
+Offline and read-only. `--ticks` (live_ticks.db) is the only source with the mid next to the state, so it is the only one the gate reads. Games are placed by the day of their first state row and cut into forward-chaining folds: each fold is fitted on earlier days only and scored on the next block, so no game is in both and the future never trains the past. `--history-db` supplies who won (wp_outcome); without it a winner is read from a game's last state only if that state is final, otherwise the game is dropped and counted. `--cache` runs the state model against the base rate on hist_bootstrap data (latest season held out); that data has no mid and no date, so it is never a test against the mid. Output is probabilities, counts and verdicts only.
+
+#### The shadow hook
+
+`lqs_hook(ticker, side, inp)` is called once from `_chooser_row` (inside a try/except that ignores any error), for a live single win pick with a fresh score and a two-sided book. It reads the in-memory score cache and the cached book only, takes no lock, does no I/O, and returns seven values: `lqs_mid`, `lqs_state`, `lqs_stack`, `lqs_d` (lead), `lqs_t` (time left), `lqs_poss`, `lqs_v` (version). Defaults (state weights, stack mix 0.2) are untuned placeholders.
+
+New nullable columns on `chooser_shadow` are added by the existing `_add_column` loop in `_chooser_table`; if they cannot be added the chooser keeps writing its old row (`chooser_flush` only includes them when they exist). Old rows stay NULL.
+
+#### Honest expectation
+
+The market mid currently beats our models, so the expected verdict is FAIL for every league until the recorder has gathered enough games. A FAIL is a result, not a bug. Nothing should consume these columns until a league passes and an isolation review says so.
+
+#### Tests
+
+`tests/suite/t_live_q_stack.py`: model maths, calibration, no leakage across the time split, the gate verdict (size, tie, worse, miscalibrated), the report on a synthetic live_ticks.db (read-only, no tickers or dates printed), hook exception-safety and decision parity (on, off, raising), and old-database migration including a failed column add.
+
+### Clean-ups 2 after release 180 (#1085, #254)
+
+**Section:** the per-game chooser's trial budget, the H4 live_q_stack shadow columns and report
+
+Small, behaviour-preserving fixes from review. No decision, gate or threshold changes, and no version bump.
+
+- **Trial budget count under the lock.** `chooser_grad_budget_ok` read the saved act count and the unsaved approvals outside `GRAD_LOCK`, so a refresh landing
+  between the two reads could pair an old count with already-flushed approvals. A new helper, `chooser_grad_count`, returns both together under the lock.
+- **Failed read fails closed.** `chooser_grad_refresh` read the week's rows with `store_rows`, which returns an empty list on a failed read, so a database hiccup
+  published zero spend and zero acts and opened the budget. It now uses `store_rows_strict`; on a read error the refresh keeps the previous spend, act count
+  and limit (the slice is still switched off for that pass, as before) and the next good read recovers.
+- **H4 spread by family.** EuroLeague is in the basketball family. The shadow hook returns nothing for the `other` family (soccer, tennis, UFC) instead of
+  using a spread of 1.0 that was never fitted.
+- **Failed shadow-column add is told once.** `_lqs_add_columns` adds quietly; it now prints one console note per pass when an add fails.
+- **Report join.** `tools/live_q_stack_report.py` opens its files with `Path.as_uri()` plus `?mode=ro`, joins a market to its game by the event's two team codes
+  read exactly (engine event reader and aliases) instead of a substring test, and `events_not_joined` now counts events with no market that found a game.
+- **Guard.** `t_review_followups_176.py` also checks that `_lqs_add_columns` adds every column through `_add_column`.
+- **Tests.** `t_post180_cleanups.py` (count helper, failed read keeps totals), `t_live_q_stack.py` (families, hook for the other family, one note, flush after a failed add lands
+  the old insert, exact join, the vacuous flush check replaced), `t_review_followups_176.py`.
+
 ### Post-178 cleanups (issue #232)
 
 
