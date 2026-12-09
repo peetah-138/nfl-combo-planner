@@ -1,0 +1,37 @@
+/* This week's slate (slate.js). Tokens only; both themes come from the tokens. Only transform and opacity animate, and only as one-shot
+   entrances: the shared reduced-motion block and the motion kill switch (motion_base.css) turn them off, and this file repeats the rule. */
+.sv-c{display:block;width:100%;text-align:left;font:inherit;color:inherit;background:var(--panel);border:1px solid var(--line);border-radius:var(--r);padding:var(--s3) var(--s4);margin:0 0 var(--s3);cursor:pointer;box-shadow:var(--elev-1);animation:sv-in var(--dur-3) var(--out) both}
+.sv-c:active{transform:scale(.985)}
+.sv-c span{display:block}.sv-h{display:flex!important;align-items:baseline;gap:var(--s2)}
+.sv-l{font-size:var(--t-xs);font-weight:800;letter-spacing:.06em;text-transform:uppercase;color:var(--mute)}
+.sv-g{margin-left:auto;color:var(--mute);font-size:var(--t-lg)}
+.sv-s{margin-top:var(--s1);font-size:var(--t-md);font-weight:600;color:var(--ink);line-height:1.35}
+.sv-ate{padding-bottom:var(--s5)}
+.sv-head{margin:0 0 var(--s4)}.sv-kick{font-size:var(--t-xs);font-weight:800;letter-spacing:.06em;text-transform:uppercase;color:var(--mute)}
+.sv-sum{margin:var(--s1) 0 0;font-size:var(--t-xl);line-height:1.2;letter-spacing:-.02em}
+.sv-stale{margin:0 0 var(--s3);padding:var(--s2) var(--s3);border-radius:var(--r-sm);background:var(--livebg);color:var(--live);font-weight:600}
+.sv-list{display:flex;flex-direction:column;gap:var(--s2)}
+.sv-row{background:var(--panel);border:1px solid var(--line);border-radius:var(--r);padding:var(--s3) var(--s4);box-shadow:var(--elev-1);min-width:0;animation:sv-rise var(--dur-3) var(--out) both;animation-delay:calc(min(var(--i,0),8)*40ms)}
+.sv-row.tap{cursor:pointer}.sv-row.tap:active{transform:scale(.985)}
+.sv-t{display:flex;align-items:baseline;justify-content:space-between;gap:var(--s3);min-width:0}
+.sv-team{font-size:var(--t-md);font-weight:700;min-width:0;overflow-wrap:anywhere}
+.sv-st{flex:none;display:inline-flex;align-items:center;gap:6px;font-size:var(--t-sm);font-weight:700;color:var(--sub);text-align:right}
+.sv-st i{width:8px;height:8px;border-radius:50%;background:var(--mute);flex:none}
+.sv-st.hold,.sv-st.won{color:var(--yes)}.sv-st.hold i,.sv-st.won i{background:var(--yes)}
+.sv-st.live,.sv-st.wait{color:var(--live)}.sv-st.live i,.sv-st.wait i{background:var(--live)}
+.sv-st.lost{color:var(--no)}.sv-st.lost i{background:var(--no)}
+.sv-st.sold{color:var(--acc)}.sv-st.sold i{background:var(--acc)}
+.sv-when{margin-top:2px;font-size:var(--t-sm);color:var(--mute)}
+.sv-ps{margin-top:var(--s2);display:flex;flex-direction:column;gap:var(--s1);border-top:1px solid var(--line);padding-top:var(--s2)}
+.sv-p{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px var(--s3);font:inherit;color:inherit;text-align:left;background:none;border:0;padding:0;min-width:0}
+button.slp{min-height:var(--hit);padding:var(--s1) 0;width:100%}
+.sv-pn{font-size:var(--t-base);font-weight:600}.sv-pn small{font-weight:500;color:var(--mute);font-size:var(--t-sm)}
+.sv-pw{font-size:var(--t-sm);font-weight:700;color:var(--sub);margin-left:auto}
+.sv-pw.hold,.sv-pw.won{color:var(--yes)}.sv-pw.live,.sv-pw.wait{color:var(--live)}.sv-pw.lost{color:var(--no)}.sv-pw.sold{color:var(--acc)}
+.sv-pd{flex-basis:100%;font-size:var(--t-sm);color:var(--sub);line-height:1.4}.sv-pd.slong{color:var(--mute)}
+.sv-sec{margin:var(--s5) 0 var(--s2);font-size:var(--t-lg)}
+.sv-row.st-skip{background:transparent;box-shadow:none}.sv-row.st-skip .sv-team{color:var(--sub);font-weight:600}
+.sv-foot{margin-top:var(--s4);font-size:var(--t-sm);line-height:1.45}
+@keyframes sv-rise{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+@keyframes sv-in{from{opacity:.55;transform:translateY(6px)}to{opacity:1;transform:none}}
+@media (prefers-reduced-motion:reduce){.sv-c,.sv-row{animation:none}.sv-c:active,.sv-row.tap:active{transform:none}}

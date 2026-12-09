@@ -81,6 +81,7 @@ function _renderLive(){const d=S.live;const m=$('#main');
  m.innerHTML=`<div class="grid"><div>
  ${heroLive(d,pend,sOpen,sumW,sumS,dl)}
  ${todayStrip(d,pend.length+sOpen.length)}
+ ${typeof slateEntry==='function'?slateEntry():''}
 
  ${recapCard()}${momentBar(cs)}${doNow(d,cs)}
  ${autoNote(pend.length+sOpen.length)}
