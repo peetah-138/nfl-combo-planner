@@ -224,7 +224,7 @@ Real money is involved. Pete uses it daily.
   repeated 2026-11-20: "Release on your own"):** that session may release whenever there is enough green in develop,
   without asking each time. All other gates still apply: code review and security review on the release diff, green
   checks, matching versions, screenshots to Pete for visual changes, no new automatic money movement without his opt-in.
-- **Version numbers** are unchanged: `YYYY.MM.DD.N`, currently `2026.12.08.176`. Each release bumps N (N keeps
+- **Version numbers** are unchanged: `YYYY.MM.DD.N`, currently `2026.12.08.177`. Each release bumps N (N keeps
   counting up, it isn't reset) in all three places, which must match: `VERSION` in
   `nfl_combo_planner.py`, `WATCHER_VERSION` in `watcher/combo_watcher.py`, and `version.txt`. Only the release PR
   bumps it; feature PRs don't.
@@ -3306,6 +3306,246 @@ counts against the panel budget; the salebar can block a sale.
 **Tests.** `t_fullslate_buy.py` (leg cap, skips, one-sided books, Monday cross-week, kickoff refusal, identity before order, stake,
 caps, Pause, Pi, one per week, fail-closed, kill switch) and `t_fullslate_exit.py` (scenario tables, random-state invariants, mutants,
 the real `auto_sell_now` path, retries 0 and the grossed-up line, identity failures, no hedging, no dollars in any text).
+
+**Release 177: double-down ordering and hedge block, chooser diagnostics, a measure-only slate evidence gate, a slate feed switch that is OFF by default, a display-only "Smart check" card line, and a record-only chooser offer probe that is ON by default (#1037 to #1045).** What turns on by itself: the chooser offer probe (`chooser_offer_probe`, default ON, needs `chooser_shadow`): up to 6 RFQ creations an hour, never accepted, own refusal scope, rows carry the new nullable `bid_src` column of `chooser_shadow`; the display changes (Live card wording, Smart check line); the diagnostics counters and report lines; the slate evidence gate (counts only); the double-down-after-sales order and the rule that a doubled combo is never hedged by the chooser (both only tighten). What stays OFF: the weekly slate feed (`slate_feed`, default OFF; it also needs the league's `salloc_gate` to read QUALIFIES, Full auto on, Mac only, not paused), and double down (`chooser_doubledown`, still OFF). No new automatic buying or selling by default.
+
+### Review follow-ups after release 176 (#1037, #220)
+
+Six small follow-ups from the release 176 reviews. None changes a gate, a cap or a switch.
+
+- **Double down runs after the sales.** In `auto_sell_now` the per-game double-down is no longer tried inside the chooser loop. The combos are
+  collected (`dd_later`) and `chooser_dd_pick` / `chooser_dd_act` run in a pass AFTER the sale loop and the chooser cycle, so a double down can
+  never use up the pass time budget (`AUTO_CASH_BUDGET`) before a protective sale has had its turn. Over budget the pass just stops; nothing is
+  marked as asked, so the next check tries again. The pick, all its gates and caps, the 90 second throttle and the one-try marker
+  (`doubled_claim`, written inside the act before the order) are unchanged. Test: `t_chooser_doubledown.py` (a sale is processed even when the
+  double down would have eaten the budget; it fails against the old order).
+- **Settings save: real booleans only.** `api_settings` in `watcher/combo_watcher.py` ignores a value for an on/off setting unless it is a real
+  JSON `true` / `false` (a string such as "false" or "0", a number, null, a list are ignored, never coerced). `stop_loss` follows the same rule.
+  The settings page already sends real booleans. Test: `test_post176_ui.py`.
+- **Commodity backfill tool.** `tools/commodity15_backfill.py` percent-encodes the series and market ticker whole (`quote(..., safe="")`) in
+  request paths, and `--max-requests` now counts real network requests (cache hits are free, retries count), not windows; once reached no
+  further request is made and the run says so (a rerun resumes from the cache). Test: `t_commodity15_shadow.py` section J.
+- **Review tests turned into scenarios.** N2 (a stale cash-out price is dropped before a per-game hedge order is sent) now runs
+  `chooser_hedge_act` with every guard open and checks the price is gone when the order goes out; the double-down fee at the Kalshi quote
+  now runs `chooser_dd_quote_gate` and checks the all-in price it hands the decision. N6 and the fallback paid price were already behaviour
+  tests. Still source-order only: N3 (hedge and double down do not start past the pass budget) and N4's order marker, which need the whole
+  `auto_sell_now` pass with a fake clock and every sale path stubbed. Test: `t_review_followups_176.py`.
+- **Pages.** `test_post176_ui.py` covers the Live card's "may still sell early" wording (only when the per-game sale is on) and the Settings
+  double-down line (`chddline`).
+- **Double down and a later hedge.** The chooser no longer hedges a combo that was doubled down (`chooser_hedge_pick` and `chooser_hedge_act`
+  both check `doubled_seen`; unreadable counts as doubled, so it fails closed). Test: `t_review_followups_176.py`.
+
+**Known limitation (documented, not fixed): shared-market accounting after a double down.** A double down buys more contracts of the SAME
+market, so the original bet and the extra contracts share one position. The per-bet records (the original bet and its `real#dd` item) cannot
+split that position, so they fall back to held-to-the-end profit and loss rather than a per-order figure. Only the chooser hedge after a double
+down is blocked (above); the older rule-based hedge and the chooser cut are not, and neither is affected by this note. A full fix needs the
+position split by order, which is a larger change.
+
+### Chooser edge diagnostics (#1039, #221; measure only)
+
+Measure only. On the Air, `chooser_shadow` had rows (all not live: no real offer or hedge to compare with, or no score for a pick still to
+play) while `chooser_edge` had none, and nothing said why. `_chooser_edge_rows` and `chooser_cycle_singles` skipped silently.
+
+- **Skip counters.** `CH_SKIP` (memory only, never stored, never read by a decision) counts each skipped edge note by reason: `q_missing`,
+  `price_missing`, `price_out_of_range`, `singles_stale` (the whole singles pass, once per pass), `self_sell_list`, `single_not_live_or_pre`.
+  A leg still inside its ten-minute gap is normal and not counted. For combos the board price helper returns None for both missing and
+  out-of-range, so those land under `price_missing`. `chooser_skip_stats()` returns a copy.
+- **One console line an hour at most:** `chooser: edge notes skipped in the last hour: ...`, only when something was skipped.
+- **`tools/chooser_report.py`:** a "why no edge rows" line when `chooser_edge` is empty, and a "shadow rows by reason x live" table.
+- No change to any order, price, gate or setting. No new network call, table, or money movement.
+
+Test: `t_chooser_edge_diag.py`.
+
+### Live card only says the app may sell when it can (#1040, #222; display only)
+
+Display only. The Live card said "sells once the offer reaches ..." for any bet with a sell line, even when Auto cash-out was off,
+the bet was set to "I'll sell it", trading was paused, or it was a full-slate or frozen ticket (which the rules never sell early).
+
+- **New flag.** `live_view` adds `auto_sells` per bet: Auto cash-out on, not hands-off, not paused, not a backup Mac. Full-slate and
+  frozen tickets return before it is set, so they read as false.
+- **Card wording.** "sells once the offer reaches X" and "the Mac may sell early if selling now beats holding" show only when
+  `auto_sells` is true and the ticket is not full-slate/frozen. Otherwise the card says "your sell line is X, but the app is not
+  selling this one for you right now". With no sell line and no auto sale, no sell words at all.
+- No change to any order, price, gate or setting.
+
+Test: `test_live_may_sell.py` (and `test_post176_ui.py` now sends `auto_sells`).
+
+### Test date-dependence audit (#1038, #1041, #223; test only)
+
+Test-only. `t_slate_plan` started failing on 2026-12-08 because a fixed `NOW` was mixed with the real clock (fixed in #1038). This
+audits the rest of `tests/suite` for the same class: a hard-coded date or timestamp compared, inside the engine, against
+`time.time()` / `date.today()` or a real-clock window (void days, retention caps, lookbacks).
+
+**How it was audited.** The engine tests were run with the Python clock moved forward by 0, 10, 40, 100, 250 and 400 days (a
+start-up shim patching `time.time`, `datetime.now/today/utcnow`, `time.localtime/strftime` and file mtimes, so child processes move
+too). A test that passes today and fails at +N days is date-fragile. Failures that only came from the shim (a test back-dating a file
+with `os.utime`, or comparing a real file mtime with a shifted clock) were not counted. The page tests were run at 0, +40 and +250
+days the same way; the browser clock is not shifted, so only server-side failures were read.
+
+**Found date-fragile and fixed (test-only):**
+- `t_leg_misses_guards.py`: the cashed combo's `week` was the fixed `2026-11-22`, but `edge_stats` only reads weeks inside its 150-day
+  lookback of the real clock, so the check failed from about 2027-04-21. The week now comes from the real clock.
+- `t_post_sale_evidence.py` (B): "held-combo rows after it do count" seeded rows at `LCS_COMBO_HELD_FROM + 3600` (a fixed
+  2026-12-07), which falls out of the loss-cut lookback (`LCS["days"]`) once real time passes it (failed at +250 days). The rows are
+  now placed just after the deploy date but never older than a day before the real clock.
+
+**Looked at and fine:** `t_oddscredits.py` (a fixed `T0`, but every engine call is handed `now=` explicitly), `t_slate_alloc.py`
+and `t_slate_plan.py` (fixed `NOW` and `2026-12-*` kickoffs, but resolved with the real clock only where #1038 fixed it), and the
+`flscan` / `macro` / `polygap` / `tempdead` / `wxtail` report tests (fixed `now=` is passed in; the disk-cache ttl compares real file
+times with the real clock).
+
+No engine code, version number, setting or money path changed.
+
+### Weekly slate PR 3: the evidence gate for the live feed (#1042, #224; measure only)
+
+Measure only. No order, size, price, rank or filter changes, and no new automatic money movement.
+
+The roadmap's slate PR 3 is "live feeding of `choose_panel` and the `FaShareGuard` money gate with the allocated slate, only after the
+shadow slate beats the actual buys with at least 40 clusters". That feed itself would move money, so it is NOT in this PR. This PR ships
+only its precondition: the gate that says, in the app and in the report, whether that evidence exists yet.
+
+- **`salloc_gate_rows(rows, league)`** (pure, in the `slate_alloc` block): QUALIFIES only when the shadow slate has at least 40 settled
+  game-clusters, its older 70% and newest 30% are both above zero, the bootstrap low end (5th percentile over whole clusters) is above
+  zero, the actual buys also have at least 40 clusters, and the shadow slate's cents per contract beat the actual buys. Enough clusters
+  and not passing is FAILS; anything fewer, missing or unreadable is COLLECTING (fails closed: junk input never qualifies).
+  Same clusters, same deterministic bootstrap and same numbers as `tools/slate_shadow_report.py`.
+- **`salloc_gate(league)`**: reads the saved settled `slate_alloc` rows (history file only, cached an hour, a missing table or any
+  error is COLLECTING; writes nothing). **`salloc_gate_note`**: one plain console line per league every 6 hours from `salloc_flush`
+  (watcher process only, counts only).
+- **Report:** `tools/slate_shadow_report.py` prints `RESULT slate_alloc_feed league=... verdict=COLLECTING|QUALIFIES|FAILS
+  shadow_clusters=... actual_clusters=... need=40` per league (same rule, counts only, no dollars).
+- **No new setting.** Nothing reads the verdict to buy, size, rank or filter; `choose_panel`, `FaShareGuard`, `panel_collect` and the
+  full-slate buy and exit code never mention it (source scans). The `Slate allocation practice run` entry in `FAL_NOT_WIRED` now says
+  its pass mark is measured but nothing reads it.
+- Live prices already reach the slate: `slate_build` runs every panel pass on the live candidates, and `salloc_pick` re-runs on every
+  flush, so the shadow allocation is re-evaluated on current prices; a game under way is frozen as before.
+
+**Follow-up (not in this PR, money-moving, needs its own Opus money review):** the live feed itself, behind a new default-off switch
+(`slate_feed`), a QUALIFIES verdict for that league (strict read, fails closed), Pause, the master switch, the daily cap, the bankroll
+and max-open-bet limits, undo/freeze, Mac only, full auto only; it may only reorder or resize bets `choose_panel` already approves, never
+add a bet that the existing guards refuse. Then PR 4 (live re-pricing and double down) and the plain-English slate view.
+
+Tests: `t_slate_feed_gate.py` (gate bars, app/report agreement, database read, live decisions byte-identical with the gate forced to
+QUALIFIES / FAILS / broken, source scans, mutants). `t_slate_alloc.py`, `t_slate_plan.py`, `t_slate_report.py` pass unchanged.
+
+### Weekly slate PR 3b: the live feed switch, OFF by default (#1043, #225)
+
+A new switch, **`slate_feed`** ("Weekly slate feed (Full auto)" in Settings), **OFF by default** and read strictly (only `true`, `"true"`
+or `1` is on). A key that is present in the shared settings file but junk reads as off; a missing key, or an unreadable shared file,
+falls back to the saved setting, which is itself read strictly (so junk there is off too). With it off, Full auto behaves byte for byte as before.
+
+## What it may do
+Inside `_full_auto_pass`, after the candidates are fixed (`choose_panel` approved them, the learned filters kept them), the feed may:
+1. **Reorder** them: bets the practice slate ranked first are tried first, so when the open-bet limit or the cap runs out, the slate's
+   favourites get the slots.
+2. **Resize** them, but only at full normal sizing: the feed does nothing at all while the caution brake is above level 0 or the autopilot
+   stake multiple is not exactly 1. Each bet is tried at its normal size times (its slate share / the average share), clamped to 0.5x to
+   1.25x, never below the $2 minimum (or the bet's own normal size if that is already lower), rounded down to the cent, never above the
+   single-bet maximum. The total of the resized bets is never above the total of their normal sizes (otherwise no resize at all).
+
+Reordering only swaps the places the slate's bets already held; bets the slate does not know stay exactly where they were.
+
+It never adds a bet, never removes one, and never touches the chooser, the share guard, the cap, or any limit.
+
+## When it acts (all must hold, otherwise nothing changes)
+- the switch is on (strict); Mac only (not the backup copy, and `can_trade`); Full auto is on; not paused (watcher Pause or the app's
+  Pause); no blocker or brake from `fa_check` (daily cap, bankroll, open bets, loss and streak limits, unreadable positions);
+- the bet's league has `salloc_gate(league) == QUALIFIES` right now (per league; COLLECTING, FAILS, a junk verdict or a raising gate = left alone);
+- the practice-slate numbers were last worked out within 15 minutes (`SALLOC["ran"]`, stamped by `_salloc_run`), the slate row is picked, has
+  a finite positive share, and its game has not started;
+- any error inside the feed returns the original list untouched.
+
+## What still decides, unchanged
+The resized bet goes through the same `_fa_sized`, `_fa_loss_fit`, `FaShareGuard.why`, daily cap, room, free bankroll, minimum stake,
+panel budget, open-bet slots, timing skip, CLV veto, and `panel_approve`/`panel_add` as any bet. The bet is first judged at its feed-off size, so the
+feed can never rescue a bet the share guard refuses at its normal size (a bet refused there stays refused). If the slate's size would be
+refused or would not fit room, bankroll or the loss room, that bet is judged again at its **normal size**, exactly as with the feed off.
+**Spend never above the feed-off pass:** whenever the feed is active, the pass also dry-runs the same loop with the feed off (original order,
+normal sizes, a fresh share guard, the same room, free bankroll, loss room, panel budget and open-bet slot checks) and works out, without
+writing anything, which bets the timing skip and CLV veto would drop. If the feed pass would spend more than that, the feed is dropped for
+this pass (the normal bets and sizes are used) and the reason is logged (`size_dropped`, "this whole pass ran as normal"). If the comparison
+cannot be made, nothing is approved that pass. So reordering or resizing can never raise the spend, including by freeing room or an open-bet
+slot that the normal pass would not have had. After the real timing skip and CLV veto the comparison is made again with the windows that were really skipped (the veto fails open when its write or its numbers fail); if the feed's bets would then cost more, nothing is approved that pass. The skip notes in the skip log are written only after the decision, for the pass that really runs, so a bought bet is never noted as skipped. The feed-off dry run may refresh the CLV_RUN cache that the veto also reads. A last safety cap (grown bets back to their feed-off size) stays as a second check.
+Bets whose size the feed chose are not written into autopilot's stake record (`sizes`), so the feed never pollutes what autopilot learns about stakes. The stake override
+(`own`) is still compared against the panel's own stake.
+
+## Audit trail
+Every decision is a row in the new `slate_feed_log` table (and a plain console line): `approved` (with place moved from/to, normal and
+slate size, slate rank and share), `left_to_checks`, `size_dropped` (the slate's size was put back to normal), and `not_used` with the reason (a league that has not qualified, a
+stale slate, Pause, brake, caution above 0, autopilot multiple not 1...; refusals are written at most once per 30 minutes per reason). A failing log write never stops a pass.
+
+## Interpretations to confirm in review
+- "master switch" = Full auto on (`st["on"] is True`). "Undo/freeze": the feed is not an autopilot-tuned setting, so there is nothing to
+  undo or freeze; the switch itself is the off button.
+- 15-minute staleness, 0.5x to 1.25x size band are new constants (`SLATE_FEED`).
+
+Registered like `chooser_doubledown`: CFG default off, `SHARED_KEYS`, `WATCHER_SYNCED`, phone Settings switch, watcher `SYNCED` and set
+list, web app `settings.js` row. No version bump.
+
+Tests: `t_slate_feed_live.py` (strict parsing, off = byte-identical, QUALIFIES only, refusals, caps and guards still bind, size fallback,
+log rows, source scans, 11 mutants). `t_slate_feed_gate.py` source scans re-scoped to the gate block.
+
+### Live card shows what the per-combo chooser says: Smart check (#1044, #226; display only)
+
+The Live card showed only the old fixed-line text ("Take profit: waiting, win chance 21% is below the 50% needed", "Loss cut: off (this league hasn't earned it yet)") and the HOLD badge, so it looked as if full auto still ran on fixed lines. The per-combo chooser (`combo_decide`) decides for every combo, but its answer was never shown.
+
+- **New `card_verdict(t, h)`** (engine, next to `chooser_live_gate`): for a held combo that is in play, runs `combo_decide(_chooser_inputs(t, h))` and returns `ch_verdict` (`hold`/`sell`/`cut`/`hedge`, or empty when not in play or unreadable), `ch_reason` (its plain words) and `ch_gate` (the league has passed the evidence gate for that action). Memory only: no fetch, no write, no counter, no log; wrapped so it never raises. `live_view` adds the three fields to each card (full-slate and frozen tickets do not get them).
+- **Card (`watcher/spa/live.js`, `smartCheckLine` and `ssLines`).** A "Smart check:" line leads the smart-sell block: "holding for now — selling would not beat holding by enough", "no buyer offer to compare yet", the chooser's own reason otherwise. If the chooser would sell/cut/hedge but the league has not qualified: "Smart check would sell, but this league has not earned live selling yet". Qualified but the app is not selling this one: says so. The old rule lines stay underneath, smaller, each labelled "Old rule:". With no verdict (pregame, unreadable) the card is unchanged.
+- No change to any order, gate, price, setting or selling behaviour. No dollar amounts of the account; only cents per contract.
+
+Tests: `t_card_verdict.py` (engine), `test_card_verdict_line.py` (page).
+
+### The chooser gets a real price to compare with: offer probe (#1045, #227; record only, default ON)
+
+Record only. Nothing is sold, accepted, sized or priced differently by this change.
+
+**The problem.** The per-combo chooser only gets a bid when a real Kalshi offer is on hand, and a real offer is only asked for when the
+combo's estimate clears the old smart-sell bar. A combo at about a 21% win chance never clears it, so every row said "holding: no real offer
+or hedge to compare with", the chooser could never say SELL or CUT, no row could ever be scored, and no league could qualify.
+
+**The fix.** `chooser_offer_probe` runs once per auto cash-out pass, just before `chooser_cycle`, and asks Kalshi for ONE price on ONE held
+combo that is in play and due for a row. The answer fills `bid_c` and `slip` on that row (`_chooser_inputs(..., probe_ok=True)`, passed only by
+the record-only `chooser_cycle`), so `chooser_resolve` can score it once the game settles. `rules_did` stays HOLD: the old rules never saw it.
+
+**Is a request a pure read? No.** Verified in the code and in Kalshi's docs (create-RFQ and rate-limit pages):
+- Creating a request is a write that market makers can see, and it is in the same write bucket as orders. Kalshi notes that creating a
+  request "can cost more for accounts that create a large number of RFQs and rarely accept a quote", which is why the probe is throttled hard.
+- It commits Pete to nothing: a price becomes a trade only when the requester calls accept, which the probe never does. The probe also
+  withdraws its own request in a `finally` on every way out (a price, no price, a refusal, any error), so nothing is left open for a maker
+  to fill. The withdraw itself is a request and can fail (a dropped connection): then the request simply lapses on Kalshi's side, and the
+  probe's open-request read keeps later probes off that market until it does.
+- **Tap race.** If Pete taps Cash out while a probe's request is open (a few seconds), his tap deletes every open request on that market
+  (including the probe's) and sends its own; the probe's later withdraw is then a harmless 404. A probe never runs while a tap is mid-sale,
+  and it aborts if ANY request of Pete's is already open. Kalshi allows one open request per market, so a second would be refused anyway.
+- A probe's refusal (even a region-looking 403) has its own refusal scope: it never starts the account-wide sell hold that blocks automatic
+  sales, never shows Pete a failed-tap message and never clears a real hold.
+- The normal `get_cash_offer` first deletes every open request of Pete's on that market and teaches the learned discount. Probe mode
+  (`get_cash_offer(t, probe=True)`) does neither: it reads Pete's open requests and aborts without sending anything if any exist, never
+  writes the offer to `MINE["cash"]` and never calls `note_discount`.
+
+**Where the offer lives.** `MINE["ch_probe"]`, never `MINE["cash"]`, so Sell now, the plan, the nudge and every sale loop cannot see it.
+Only the record-only cycle reads it. The live pickers (`chooser_live_pick`, `chooser_cut_pick`, `chooser_hedge_pick`) and `chooser_recheck`
+are unchanged and still see real offers only. The per-league gates (`chooser_live_gate`, `chooser_cut_gate`, the hedge gate), the daily
+cap, Pause, hands-off and Auto cash-out are untouched.
+
+**Limits (`CH_PROBE`).** One probe per combo per 10 minutes, one per pass, 6 an hour in all; it also checks the existing `real_ask_gate`
+(switch, one a minute per combo, hourly caps, back-off) and counts itself in the account-wide hourly list (`real_asks["all"]`) but NEVER in
+the combo's own ask history (`real_asks["by"][t]`), so a probe can never delay a real stop-loss or lock-in ask on that combo. It waits whenever real sale asks have
+used all but 20 of the hour's 60 (or all but 5 of a combo's 20), so real sale asks keep their room. It skips when the pass has under 40 s
+of budget left, during a 429 cooldown or a restriction, on Pause, on the backup copy, for hands-off, tap-in-progress, in-sale, unsure,
+frozen full-slate and not-in-play combos, and when a real offer is already held for the combo.
+Worst case with N in-play combos: min(N / 10 min, 1 per pass, 6 an hour) probes, each about 5 to 6 requests (open-request read, create,
+2 to 4 quote reads over an 8 s poll that stops once it has a price and 3 s have passed, delete), so at most about 36 extra requests an hour.
+
+**Switch.** `chooser_offer_probe` (Settings, default on, strict shared read, needs `chooser_shadow`). Off = rows without a bid, as before.
+
+**Evidence tag.** Rows carry `bid_src` (nullable, additive column): "probe" when the bid came from the probe, NULL for a real offer, so gate
+analysis can tell the two kinds of evidence apart. The console logs each probe with its count this hour and the price in cents (no balances).
+
+**Tests.** `tests/suite/t_chooser_offer_probe.py`, with mutants for each guard.
+
+**Follow-up (not here):** once a league qualifies, the live SELL/CUT pickers still need a real offer on hand; letting a probe nominate a
+combo for the existing re-ask-and-recheck path is a separate, Opus-reviewed change.
 
 **Release 176: chooser gate hardening, a double down that is OFF by default, a measure-only 15-minute commodity recorder, and review follow-ups (#1029, #1031, #1032, #1033).** The hardening takes effect at once and mostly tightens the live SELL, CUT and HEDGE gates (in some leagues, dropping rows that were never comparable may let a league qualify that failed before; it still has to pass the full gate): CUT evidence rows that the loss rules would have handled anyway are dropped, a CUT never takes an offer under its floor, full-slate and frozen tickets are left out of every gate, each action needs episodes on at least 3 different days, and the money switches (`chooser_shadow`, `chooser_live`, `chooser_cuthedge`, `fullslate`, `slate_alloc`) read a malformed value as OFF. The new per-game DOUBLE DOWN (`chooser_doubledown`) is OFF by default and nothing turns it on by itself; it needs the strict gate, Full auto and the record-only rows. The 15-minute commodity recorder (`commodity15_shadow`) defaults ON but only records public market prices (about 32 small public requests a minute from a new watcher thread) and places no order. Switches this release adds or changes, default state: `chooser_doubledown` OFF, `commodity15_shadow` ON (record only); `chooser_live`, `chooser_cuthedge`, `chooser_shadow`, `fullslate` and `slate_alloc` unchanged in default but now strict-read.
 

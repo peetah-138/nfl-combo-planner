@@ -200,14 +200,16 @@ function smartCheckLine(x){   /* Smart check: what the per-combo chooser says, i
  const v=x.ch_verdict,r=String(x.ch_reason||'');if(!v||x.self)return '';
  if(v==='hold'){if(/^holding: nothing else beats/.test(r))return 'Smart check: holding for now — selling would not beat holding by enough';
   if(/^holding: no real offer/.test(r))return 'Smart check: no buyer offer to compare yet';
-  return r?'Smart check: '+r:'';}
+  if(/could not (work it out|read this one)/.test(r))return 'Smart check: holding \u2014 couldn\'t read this one right now';
+  return r?'Smart check: '+r.replace(/^holding:\s*/,''):'';}
  const w={sell:['sell','selling'],cut:['cut the loss','cutting losses'],hedge:['hedge','hedging']}[v];if(!w)return '';
  if(!x.ch_gate)return `Smart check would ${w[0]}, but this league has not earned live ${w[1]} yet`;
  if(x.auto_sells===false)return `Smart check says ${w[0]} now, but the app is not selling this one for you right now`;
- return r?'Smart check: '+r:'';}
+ if(v==='sell'&&!x.ch_sell)return 'Smart check says selling looks better, but per-game selling is turned off';
+ return `Smart check: ${w[0]==='sell'?'selling':w[0]==='hedge'?'hedging':'cutting the loss'} now looks better than holding`;}
 function ssLines(x){const chk=smartCheckLine(x);if(x.self||autoOff()||!(x.smart_profit||x.loss_chip||chk))return '';   /* Smart sell: its two jobs, one block (display only) */
  const ln=t=>{const i=t.indexOf(':');return `<span><b>${esc(t.slice(0,i+1))}</b>${esc(t.slice(i+1))}</span>`;};
- const old=t=>`<span class="old"><b>Old rule:</b> ${esc(t)}</span>`;   /* the fixed-line text, secondary once the chooser has spoken */
+ const old=t=>{const i=t.indexOf(':');return `<span class="old"><b>Old rule${i>0?' ('+esc(t.slice(0,i).toLowerCase())+')':''}:</b> ${esc(i>0?t.slice(i+1).trim():t)}</span>`;};   /* the fixed-line text, secondary once the chooser has spoken */
  return `<div class="sslines">${chk?`<span class="chk">${esc(chk)}</span>`:''}${[x.smart_profit,x.loss_chip].filter(Boolean).map(chk?old:ln).join('')}</div>`;}
 function rowSingle(x){const st=x.res?(x.res==='yes'?'<span class="tag good">Won</span>':'<span class="tag bad">Lost</span>'):x.state==='live'||x.on?'<span class="tag live">Live</span>':x.state==='over'?'<span class="tag">Settling</span>':x.phase==='probably_over'||x.phase==='over'?'<span class="tag">Waiting on Kalshi</span>':'';
  const line=x.how||x.score||x.note||(x.starts?'starts '+x.starts:'');

@@ -52,3 +52,4 @@ body = ENG[ENG.index("\ndef card_verdict("):ENG.index("\n\n\n", ENG.index("\ndef
 ok("reads memory only: no fetch, no write, no order call", not any(w in body for w in ("http", "requests", "open(", "save_json", "sell_combo", "place", "post(", "put(")))
 ok("the Live view calls it once per card", ENG.count("v.update(card_verdict(t, h))") == 1)
 print("ALL OK")
+ok("the could-not-work-it-out hold never carries a Python exception name", "could not work it out" not in ENG and ENG.count('hold("holding: could not read this one right now")') >= 2)
