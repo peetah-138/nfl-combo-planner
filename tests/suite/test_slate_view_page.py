@@ -65,12 +65,17 @@ EMPTY = {"ok": False, "league": "nfl", "week": None, "week_label": "", "summary"
 LIVE = {"at": time.time(), "balance": 0, "combos": [], "today": {}, "singles": [], "auto_sell": True, "riding": 0, "staked": 0, "chance_one": 0,
         "best": 0, "cash_now": 0, "hold_value": 0, "locked": 0, "week_pl": 0.0, "games": [], "risk": None, "todo": [],
         "fresh": {"now": time.time(), "built": time.time() - 2, "scores": 0, "fast": True}}
-state = {"v": VIEW, "hits": 0}
+CGAMES = [grow(0, "Ohio St at Michigan", "hold", "Holding", [piece("Michigan to win", "hold", "Holding", "Waiting for kickoff", 64, "KXNCAAFGAME-26DEC05OSUMICH-MICH", "single")], "Sat 9:00 AM"),
+          grow(1, "Utah at BYU", "skip", "Skipped (no good price)", [], "Sat 12:30 PM")]
+CVIEW = {"ok": True, "league": "ncaaf", "week": "2026-12-03", "week_label": "Week of Dec 5",
+         "summary": "We have bets on 1 of 2 games, 1 held.", "counts": {}, "games": CGAMES, "age_min": 3, "stale": False, "full": None}
+CEMPTY = dict(EMPTY, league="ncaaf")
+state = {"v": VIEW, "c": CEMPTY, "hits": 0}
 
 
 def slate_route(r):
     state["hits"] += 1
-    v = state["v"]
+    v = state["c"] if "lg=ncaaf" in r.request.url else state["v"]
     if v == "err":
         return r.fulfill(status=500, content_type="application/json", body="{}")
     r.fulfill(status=200, content_type="application/json", body=json.dumps(v))
@@ -159,6 +164,80 @@ with sync_playwright() as pw:
     check("the open page says it did not load, plainly", "didn't load" in pg.evaluate(TXT) and "$" not in pg.evaluate(TXT))
     check("no page errors on failure", not errs)
     pg.context.close()
+
+    state["v"], state["c"] = VIEW, CVIEW
+    pg, errs = fresh(br)
+    until(pg, "!!document.querySelector('.sv-c')", 20)
+    pg.click(".sv-c"); until(pg, "!!document.querySelector('.sv-row')", 10)
+    sw = pg.evaluate("[...document.querySelectorAll('#modal .sv-sb')].map(b=>({t:b.innerText.trim(),p:b.getAttribute('aria-pressed'),a:b.getAttribute('aria-label'),h:b.getBoundingClientRect().height,w:b.getBoundingClientRect().width}))")
+    check("the switch has NFL and College buttons, NFL showing first", [b["t"] for b in sw] == ["NFL", "College"] and [b["p"] for b in sw] == ["true", "false"])
+    check("the switch buttons are at least 44px tall and wide with plain labels", all(b["h"] >= 44 and b["w"] >= 44 and b["a"] for b in sw))
+    check("the switch sits in a labelled group", pg.evaluate("!!document.querySelector('#modal .sv-sw[role=group][aria-label]')"))
+    pg.click("#modal .sv-sb:nth-child(2)")
+    until(pg, "/Ohio St at Michigan/.test(document.querySelector('#modal').innerText)", 8)
+    ctxt = pg.evaluate(TXT)
+    check("College shows its own games", "Ohio St at Michigan" in ctxt and "Bills at Jets" not in ctxt)
+    check("College uses the same plain sentence", "We have bets on 1 of 2 games" in pg.evaluate("document.querySelector('.sv-sum').innerText"))
+    check("College labels the page College", pg.evaluate("document.querySelector('.sv-kick').innerText").lower().startswith("college"))
+    check("College has no full-slate combo and no dollars", pg.evaluate("!document.querySelector('.sv-full')") and "$" not in ctxt)
+    check("the picked button is marked pressed", pg.evaluate("document.querySelectorAll('#modal .sv-sb')[1].getAttribute('aria-pressed')") == "true")
+    check("College rows still animate in", pg.evaluate("getComputedStyle(document.querySelector('.sv-row')).animationName") == "sv-rise")
+    check("no sideways scroll with College showing", pg.evaluate("document.documentElement.scrollWidth<=window.innerWidth+1"))
+    pg.click("#modal .sv-sb:nth-child(1)")
+    until(pg, "/Bills at Jets/.test(document.querySelector('#modal').innerText)", 8)
+    check("switching back shows the NFL again", "Bills at Jets" in pg.evaluate(TXT) and pg.evaluate("document.querySelector('.sv-kick').innerText").lower().startswith("nfl"))
+    check("no page errors with the switch", not errs)
+    pg.context.close()
+
+    state["v"], state["c"] = VIEW, CEMPTY
+    pg, errs = fresh(br)
+    until(pg, "!!document.querySelector('.sv-c')", 20)
+    pg.click(".sv-c"); until(pg, "!!document.querySelector('.sv-row')", 10)
+    pg.click("#modal .sv-sb:nth-child(2)")
+    until(pg, "/Nothing planned yet/.test(document.querySelector('#modal').innerText)", 8)
+    check("College with no games says so in words, switch still there", "Nothing planned yet" in pg.evaluate(TXT) and pg.evaluate("document.querySelectorAll('#modal .sv-sb').length") == 2)
+    pg.context.close()
+
+    state["v"], state["c"] = VIEW, dict(CVIEW, stale=True, age_min=95)
+    pg, errs = fresh(br)
+    until(pg, "!!document.querySelector('.sv-c')", 20)
+    pg.click(".sv-c"); until(pg, "!!document.querySelector('.sv-row')", 10)
+    pg.click("#modal .sv-sb:nth-child(2)")
+    until(pg, "/Prices are old/.test(document.querySelector('#modal').innerText)", 8)
+    check("College old prices show the plain banner", "Prices are old, last checked 2 hours ago." in pg.evaluate(TXT))
+    pg.context.close()
+
+    state["v"], state["c"] = VIEW, "err"
+    pg, errs = fresh(br)
+    until(pg, "!!document.querySelector('.sv-c')", 20)
+    pg.click(".sv-c"); until(pg, "!!document.querySelector('.sv-row')", 10)
+    pg.click("#modal .sv-sb:nth-child(2)")
+    until(pg, "/didn.t load/.test(document.querySelector('#modal').innerText)", 8)
+    check("College failing says it did not load, with a way to retry", "didn't load" in pg.evaluate(TXT) and pg.evaluate("!!document.querySelector('#modal .btn.acc')"))
+    state["c"] = CVIEW
+    pg.click("#modal .btn.acc")
+    until(pg, "/Ohio St at Michigan/.test(document.querySelector('#modal').innerText)", 8)
+    check("retry brings the College games back", "Ohio St at Michigan" in pg.evaluate(TXT))
+    check("no page errors on a College failure", not errs)
+    pg.context.close()
+
+    state["v"], state["c"] = EMPTY, CVIEW
+    pg, errs = fresh(br)
+    until(pg, "!!document.querySelector('.sv-c')", 20)
+    check("no NFL slate but a college one: the card shows College", "college" in pg.evaluate("document.querySelector('.sv-c').innerText").lower() and "1 of 2 games" in pg.evaluate("document.querySelector('.sv-c').innerText"))
+    pg.click(".sv-c"); until(pg, "!!document.querySelector('.sv-row')", 10)
+    check("the page opens on College", pg.evaluate("document.querySelectorAll('#modal .sv-sb')[1].getAttribute('aria-pressed')") == "true" and "Ohio St at Michigan" in pg.evaluate(TXT))
+    pg.context.close()
+
+    state["v"], state["c"] = VIEW, CVIEW
+    pg, errs = fresh(br, reduce=True)
+    until(pg, "!!document.querySelector('.sv-c')", 20)
+    pg.click(".sv-c"); until(pg, "!!document.querySelector('.sv-row')", 10)
+    pg.click("#modal .sv-sb:nth-child(2)"); until(pg, "/Ohio St at Michigan/.test(document.querySelector('#modal').innerText)", 8)
+    check("reduced motion: the switch and the swapped page do not animate",
+          pg.evaluate("getComputedStyle(document.querySelector('.sv-row')).animationName") == "none" and pg.evaluate("getComputedStyle(document.querySelector('.sv-body')).animationName") == "none")
+    pg.context.close()
+    state["v"], state["c"] = VIEW, CEMPTY
     br.close()
 print("FAILED:" if fails else "ALL OK", fails)
 if fails:
