@@ -78,6 +78,7 @@ CFG = {
     "loss_cut_state": True,   # kill switch: the state-aware loss-cut veto (#924/#926); off = no rows and no veto, exactly the old loss cut
     "chooser_shadow": True,   # kill switch: the per-combo action chooser's record-only rows (PR A); off = no rows, nothing else changes
     "chooser_cuthedge": True,   # kill switch (PR C): per-game CUT and HEDGE decisions go live in Full auto, each only in a league whose own record for THAT action passed the gate; off = those two stay record-only
+    "slate_feed": False,   # OFF by default (slate PR 3b): the live weekly-slate feed in Full auto may REORDER and RESIZE bets the panel already approved, only in a league whose slate gate says QUALIFIES; it can never add a bet or lift a cap. Read strictly (only True, "true" or 1 is on). Off = byte-identical to before
     "chooser_doubledown": False,   # OFF by default (PR D): per-game DOUBLE DOWN (buy more of a combo already held) in Full auto, each league only where its own record for that action passed the strict gate; off = it only keeps score
     "chooser_live": True,   # kill switch (PR B): per-game SELL decisions go live in Full auto, ONLY in a league whose own shadow record has passed the evidence gate; off = shadow only, exactly as PR A
     "ride_auto": True,   # kill switch: full auto may nudge the Let it ride setting league by league (never past one notch of your slider; off = exactly your slider)
@@ -295,7 +296,7 @@ PRIMARY_SPORTS = ("nfl", "nba", "nhl", "ncaaf")        # on the sport picker; th
 def sport_rule(ticker, key, default):
     """A betting rule for the sport this pick is in (e.g. soccer's draw-aware thresholds)."""
     return (LEAGUES.get(ticker_sport(ticker)) or LG()).get(key, default)
-SHARED_KEYS = ("fullslate", "kalshi_key_id", "odds_key", "bankroll", "auto_cash", "cash_every", "ride", "tp_follow", "tp_auto", "tp_ladder", "watcher_code", "auto_sell", "auto_cap", "flex_sell", "flex_learn", "flex_backstop", "auto_hedge", "hedge_cap", "prefer_hedge", "size_auto", "notify_value", "notify_price", "notify_cash", "notify_news", "killer_mode", "maker_mode", "hub_ui", "refresh_secs", "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "panel_live", "line_model", "tp_v2", "panel_rank_dollars", "idea_bar_strict", "smart_buy_gate", "ideas_shown", "knobs_live", "learned_guards", "mkt_hold", "stop_loss_mode", "overlap_guard", "overlap_n", "overlap_pct", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "chooser_shadow", "slate_alloc", "chooser_live", "chooser_cuthedge", "chooser_doubledown", "ride_auto")
+SHARED_KEYS = ("fullslate", "kalshi_key_id", "odds_key", "bankroll", "auto_cash", "cash_every", "ride", "tp_follow", "tp_auto", "tp_ladder", "watcher_code", "auto_sell", "auto_cap", "flex_sell", "flex_learn", "flex_backstop", "auto_hedge", "hedge_cap", "prefer_hedge", "size_auto", "notify_value", "notify_price", "notify_cash", "notify_news", "killer_mode", "maker_mode", "hub_ui", "refresh_secs", "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "panel_live", "line_model", "tp_v2", "panel_rank_dollars", "idea_bar_strict", "smart_buy_gate", "ideas_shown", "knobs_live", "learned_guards", "mkt_hold", "stop_loss_mode", "overlap_guard", "overlap_n", "overlap_pct", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "chooser_shadow", "slate_alloc", "chooser_live", "chooser_cuthedge", "chooser_doubledown", "slate_feed", "ride_auto")
 
 
 def next_league():
@@ -12212,7 +12213,7 @@ def autosell_pass():
 # ---- the Raspberry Pi watcher (see watcher/combo_watcher.py) ----
 NTFY = "https://ntfy.sh"
 WATCHER_SYNCED = ("bankroll", "ride", "tp_follow", "tp_auto", "tp_ladder", "refresh_secs", "auto_sell", "auto_cap",
-                  "flex_sell", "flex_learn", "flex_backstop", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "fullslate", "chooser_shadow", "slate_alloc", "chooser_live", "chooser_cuthedge", "chooser_doubledown", "ride_auto", "learned_guards", "mkt_hold",
+                  "flex_sell", "flex_learn", "flex_backstop", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "fullslate", "chooser_shadow", "slate_alloc", "chooser_live", "chooser_cuthedge", "chooser_doubledown", "slate_feed", "ride_auto", "learned_guards", "mkt_hold",
                   "auto_hedge", "hedge_cap", "prefer_hedge", "notify_value", "notify_price", "notify_cash", "notify_news",
                   "killer_mode", "maker_mode", "accept_pct", "size_min", "size_max", "budget", "include_live", "live_min",
                   "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "panel_live", "line_model",
@@ -16634,6 +16635,7 @@ def settings_page(all_games, days, counts):
                         + f"<div class='srow'><div class='muted'>{html.escape(chooser_live_view().get('text') or '')}</div></div>"
                         + switch("chooser_cuthedge", "Per-game cut and hedge decisions in Full auto (only in leagues whose own record for that action has beaten the old rules)")
                         + f"<div class='srow'><div class='muted'>{html.escape(chooser_cuthedge_view().get('text') or '')}</div></div>"
+                        + switch("slate_feed", "Weekly slate feed in Full auto (off until you turn it on; only reorders and resizes bets the panel already approved, only in leagues whose practice slate has clearly beaten what was really bought)")
                         + switch("chooser_doubledown", "Per-game double down in Full auto (off until you turn it on; needs Full auto and Auto cash-out; only in leagues whose own record for it has clearly beaten holding)")
                         + f"<div class='srow'><div class='muted'>{html.escape(chooser_dd_view().get('text') or '')}</div></div>"
                         + switch("auto_sell", "Auto cash-out at my Let it ride level")
@@ -27132,25 +27134,36 @@ def _full_auto_pass(paused=False, may_trade=True, now=None, log=print):
     except (KeyError, TypeError, ValueError) as err:
         log("full auto loss room unreadable: nothing approved:", type(err).__name__, err)
         return None
-    taken = 0.0
+    taken, notes = 0.0, []
+    feed = {}                                            # (slate PR 3b) OFF unless Pete turned `slate_feed` on AND the league's slate gate says QUALIFIES: only reorders / resizes the bets above
+    items_orig = list(items)                             # (slate PR 3b) the normal order, for the feed-off comparison below
+    if slate_feed_on():
+        items, feed = slate_feed_apply(st, v, items, real, paused, may_trade, now, log, level=caut["level"], mult=mult)
     for c in items:
         normal = float(c.get("stake") or 0)
         left = max(0.0, loss_room - taken)               # (#632) what this pass has not yet taken of the loss room
         s = _fa_sized(normal, _fa_knob(caut["level"], "size"), mult, room, free, left, budget - riding - taken)   # cautious: smaller bets
         s = _fa_loss_fit(s, left)                        # (#632) at ANY size (normal or grown) a bet never passes the loss room: trimmed to it, or left out
         why_g = guard.why(c, s) if guard else None
+        fd = feed.get(c["id"])
+        if fd:                                            # (slate PR 3b) `s` above is exactly what the feed-off pass would use here: the feed may only swap it for its own size when that passes every check too
+            fd["off"] = s
+            if not why_g and abs(fd["n"] - normal) > 0.004:
+                s2 = _fa_loss_fit(_fa_sized(fd["n"], _fa_knob(caut["level"], "size"), mult, room, free, left, budget - riding - taken), left)
+                w2 = guard.why(c, s2) if guard else None
+                if w2 or not (s2 >= PANEL_OWN_MIN and s2 <= room + 0.01 and s2 <= free + 0.01):
+                    fd["fell_back"] = True                # the slate's size would not pass a check: it stays at the feed-off size
+                else:
+                    s = s2
         if why_g:
-            _skipl_bet(c, real.get("at"), ("autopilot left this league or bet type out (a weak record)" if why_g == "excluded" else
-                                           "over the share of your daily panel budget autopilot allows" if why_g == "budget" else
-                                           "over its league's or bet type's share of the day's cap"),
-                       {"share": dict(guard.sh), "left_out": sorted(guard.ex), "budget_share": guard.pb}, now=now)
+            notes.append(slate_feed_guard_note(c, guard, why_g))   # (written after the feed decision below, so a bet that is bought never shows as skipped)
             continue                                      # (#145 step 6) over its league's / bet type's share of the day's cap: left out, not an open-slot skip
         if s >= PANEL_OWN_MIN and s <= room + 0.01 and s <= free + 0.01 and len(ids) >= slots:
             skipped.append(c)                             # (#145) it fit everything except the open-bet limit
         if s < PANEL_OWN_MIN or s > room + 0.01 or s > free + 0.01 or len(ids) >= slots:
             why0 = ("stake under the minimum" if s < PANEL_OWN_MIN else "stake over the room left today" if s > room + 0.01
                     else "stake over the free bankroll" if s > free + 0.01 else "open-bet limit was full")
-            _skipl_bet(c, real.get("at"), why0, {"min": PANEL_OWN_MIN, "open_slots": slots}, now=now)
+            notes.append((c, why0, {"min": PANEL_OWN_MIN, "open_slots": slots}))
             continue
         ids.append(c["id"])
         if guard:
@@ -27158,11 +27171,50 @@ def _full_auto_pass(paused=False, may_trade=True, now=None, log=print):
         if abs(s - normal) > 0.005:
             own[c["id"]] = s                              # smaller (brake or autopilot) or, within every clamp, larger than the panel's own size
         room, free, taken = room - s, free - s, taken + s
+    dropped, off, byid_ = False, None, {}
+    if feed and ids:                                     # (slate PR 3b) the feed may never make this pass spend more than the same pass with the feed off
+        try:
+            guard2 = FaShareGuard(st, cap=v["cap"], day=_panel_day(real.get("at")), now=now, budget=budget) if fal_on(st) else None
+            off = slate_feed_off_pass(guard2, items_orig, v, caut, mult, loss_room, budget, riding, slots)
+            sk = slate_feed_skip_set(st, now)
+            byid_ = {c["id"]: c for c in items_orig}
+            gone = lambda i: timing_bucket(byid_[i].get("kick"), now, bool(byid_[i].get("live")))[0] in sk   # the timing skip / CLV veto, worked out without side effects
+            tot_on = sum(own.get(i, float(byid_[i].get("stake") or 0)) for i in ids if not gone(i))
+            tot_off = sum(off["own"].get(i, float(byid_[i].get("stake") or 0)) for i in off["ids"] if not gone(i))
+            if tot_on > tot_off + 1e-9:
+                dropped = True
+                ids, own, skipped, room, free, notes = off["ids"], off["own"], off["skipped"], off["room"], off["free"], off["notes"]
+                for f_ in feed.values():
+                    f_["reverted"] = f_["pass_dropped"] = True
+                log("Slate feed: the slate's order and sizes would have spent more than the normal pass, so this pass ran as normal.")
+        except Exception as err:                         # cannot prove it spends no more: buy nothing this pass (fail closed)
+            log("Slate feed: could not compare with the normal pass, nothing approved this pass:", type(err).__name__)
+            slate_feed_done(feed, [], {}, _panel_day(real.get("at")), now, log)
+            return None
+    for c_, why_, extra_ in notes:                       # the skip notes of the pass that is really run (the feed's, or the normal one when the feed was dropped)
+        _skipl_bet(c_, real.get("at"), why_, extra_, now=now)
     if not ids:
+        slate_feed_done(feed, [], {}, _panel_day(real.get("at")), now, log)
         return None
     day = _panel_day(real.get("at"))
     ids = fa_timing_skip(st, items, ids, own, now, log, day)   # (#145 step 8) skip-only: drop chosen bets in a proven-losing buy window
     ids = fa_clv_veto(st, items, ids, own, now, log, day)   # (CLV veto) skip-only: drop chosen bets in a buy window that lost to the closing line
+    if feed and not dropped and off is not None:        # the veto can fail open (its write or its numbers fail): compare again with the windows really skipped
+        try:
+            sk2 = timing_skip_windows(st) | set(CLV_RUN.get("used") or ())
+            gone2 = lambda i: timing_bucket(byid_[i].get("kick"), now, bool(byid_[i].get("live")))[0] in sk2
+            on2 = sum(own.get(i, float(byid_[i].get("stake") or 0)) for i in ids if not gone2(i))
+            off2 = sum(off["own"].get(i, float(byid_[i].get("stake") or 0)) for i in off["ids"] if not gone2(i))
+            if on2 > off2 + 1e-9:
+                log("Slate feed: after the timing and closing-price checks the slate's bets would cost more than the normal pass, nothing approved this pass.")
+                slate_feed_done(feed, [], {}, day, now, log)
+                return None
+        except Exception as err:
+            log("Slate feed: could not re-check against the normal pass, nothing approved this pass:", type(err).__name__)
+            slate_feed_done(feed, [], {}, day, now, log)
+            return None
+    if feed and not dropped:
+        slate_feed_cap(feed, ids, own)                   # (slate PR 3b) after every skip: the feed's bets never cost more than the same bets with the feed off
     sw = timing_skip_windows(st)
     if sw and skipped:                                    # a bet in a skipped window is not an open-slot skip (it was never going to be bought)
         skipped = [c for c in skipped if timing_bucket(c.get("kick"), now, bool(c.get("live")))[0] not in sw]
@@ -27171,8 +27223,10 @@ def _full_auto_pass(paused=False, may_trade=True, now=None, log=print):
         if cv:
             skipped = [c for c in skipped if timing_bucket(c.get("kick"), now, bool(c.get("live")))[0] not in cv]
     if not ids:
+        slate_feed_done(feed, [], {}, day, now, log)
         return None
     book = {c["id"]: own.get(c["id"], float(c.get("stake") or 0)) for c in items if c["id"] in ids}
+    slate_feed_done(feed, ids, book, day, now, log)       # (slate PR 3b) every feed decision, in plain English, to slate_feed_log
     def _book(s):
         s["bets"].update({f"{day}|{i}": a for i, a in book.items()})   # written BEFORE approving
         rat = {}                                          # (#145 step 7) each bet's REAL size against its normal size (the brake's own cut taken out), so a clamp that shrank it is counted
@@ -27180,6 +27234,9 @@ def _full_auto_pass(paused=False, may_trade=True, now=None, log=print):
         for c in items:
             if c["id"] in book:
                 n0 = float(c.get("stake") or 0)
+                fdx = feed.get(c["id"])
+                if fdx and abs(fdx["n"] - n0) > 0.004 and not fdx.get("fell_back") and not fdx.get("reverted"):
+                    continue                              # (slate PR 3b) a size the feed chose is not autopilot's own: keep it out of the stake-learning record
                 r0 = book[c["id"]] / (n0 * f0) if n0 > 0 and f0 > 0 else 1.0
                 if math.isfinite(r0) and r0 > 0 and abs(r0 - 1.0) > 1e-9:
                     rat[f"{day}|{c['id']}"] = round(r0, 4)
@@ -47763,6 +47820,7 @@ def _salloc_run(now, held=None):
                     r["bought"], r["_b"] = 1, 1
                 if p and p.get("won") in (0, 1) and r.get("won") is None:
                     r["won"], r["_b"] = p["won"], 1
+            SALLOC["ran"] = now                                # (slate PR 3b) when these numbers were last worked out; the live feed refuses stale ones
         return True
     except Exception as err:
         try:
@@ -47977,6 +48035,281 @@ def salloc_gate_note(now):
         SALLOC_GATE["noted"] = now
         for code in SLATE_WINDOWS:
             console_note("slate alloc: " + salloc_gate_line(salloc_gate(code, now)))
+    except Exception:
+        pass
+
+
+# ---- slate PR 3b: the LIVE weekly-slate feed (Full auto, Mac only). Switch: "slate_feed" (default OFF, read strictly: only True,
+# "true" or 1 is on). It sits INSIDE `_full_auto_pass`, after the candidates are fixed, and does only two things to the bets
+# the panel already approved (`choose_panel` picked them, the learned filters kept them): put the ones the practice slate ranks
+# first earlier in the buying order, and nudge a bet's size (never under half or over 1.25x its normal size, and the total of
+# the nudged sizes never above the total of their normal sizes). It adds NO bet and removes NO bet. Every check that decides
+# whether a bet may be bought (the FaShareGuard, the daily cap, the bankroll, the open-bet limit, the loss room, the minimum
+# stake, the panel budget, Pause, the brake) still runs on the resized bet exactly as before, and a resized bet that fails any
+# of them is judged again at its normal size, as if the feed were off. It acts only in a league whose slate gate (salloc_gate)
+# says QUALIFIES right now, only on numbers saved by the practice-run flush in the last 15 minutes, and any error means no change.
+# Every decision is written to `slate_feed_log` (plain English reasons) so the report can audit it.
+SLATE_FEED = {"stale": 900.0, "lo": 0.5, "hi": 1.25, "note_every": 1800.0, "noted": {}}
+
+
+def slate_feed_on():
+    """The switch, strictly: only a clean on (True, 'true', 1) is on; missing, malformed or unreadable is OFF."""
+    try:
+        return bool(shared_flag("slate_feed", default=False, strict=True))
+    except Exception:
+        return False
+
+
+def _slate_feed_table():
+    store_x("create table if not exists slate_feed_log(ts real, day text, league text, bet text, action text, reason text, "
+            "normal real, fed real, slate_rank int, share_pct real, pos_from int, pos_to int, verdict text)")
+    store_x("create index if not exists slate_feed_log_ts on slate_feed_log(ts)")
+
+
+def _slate_feed_log(rows, console=None):
+    """Write decision rows (dicts) and say each in plain English on the console. Never raises, never blocks a buy."""
+    try:
+        _slate_feed_table()
+        for r in rows:
+            store_x("insert into slate_feed_log(ts, day, league, bet, action, reason, normal, fed, slate_rank, share_pct, pos_from, "
+                    "pos_to, verdict) values(?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    (r.get("ts"), r.get("day"), r.get("league"), r.get("bet"), r.get("action"), r.get("reason"), r.get("normal"),
+                     r.get("fed"), r.get("rank"), r.get("share"), r.get("pos_from"), r.get("pos_to"), r.get("verdict")))
+            if console:
+                console("slate feed: " + str(r.get("reason")))
+    except Exception:
+        pass
+
+
+def slate_feed_refusal(st, v, paused, may_trade, now, level=None, mult=None):
+    """None when the feed may look at this pass, else the plain-English reason it does not. Fails closed on anything odd."""
+    try:
+        if not slate_feed_on():
+            return "the slate feed switch is off"
+        if role_backup() or ROLE_BACKUP:
+            return "this is the backup copy, which never trades"
+        if not may_trade or not can_trade():
+            return "this computer cannot place orders"
+        if paused or (TRADING_PAUSED and TRADING_PAUSED()) or trading_paused():
+            return "Pause is on"
+        if not isinstance(st, dict) or st.get("on") is not True:
+            return "Full auto is not on"
+        if not isinstance(v, dict) or v.get("blockers") or v.get("brake"):
+            return "Full auto is held back by a limit or a brake"
+        if level != 0 or isinstance(level, bool):
+            return "the caution brake is on (the feed only resizes at full normal sizing)"
+        if isinstance(mult, bool) or not isinstance(mult, (int, float)) or mult != 1:
+            return "autopilot is sizing bets away from normal (the feed only resizes at normal sizing)"
+        if not salloc_on():
+            return "the practice slate is not being recorded"
+        ran = SALLOC.get("ran")
+        if not isinstance(ran, (int, float)) or not math.isfinite(ran) or not 0 <= now - ran <= SLATE_FEED["stale"]:
+            return "the practice slate numbers are missing or older than 15 minutes"
+        return None
+    except Exception as err:
+        return f"the feed could not check itself ({type(err).__name__})"
+
+
+def _slate_feed_picked(now):
+    """{(league, frozenset of tickers): row copy} of the practice slate's picked, not-yet-started bets. Lowest rank wins a tie."""
+    out = {}
+    with _SALLOCK:
+        rows = [dict(r) for r in SALLOC["buf"].values()]
+    for r in rows:
+        if r.get("picked") != 1 or r.get("bet_type") in (None, "summary") or not r.get("tickers"):
+            continue
+        try:
+            rank, share, kick = int(r["rank"]), float(r["share_pct"]), float(r["kick"])
+        except (TypeError, ValueError, KeyError):
+            continue
+        if not (math.isfinite(share) and share > 0 and kick > now):
+            continue
+        k = (r.get("league"), frozenset(r["tickers"].split()))
+        if k not in out or rank < out[k]["rank"]:
+            out[k] = dict(r, rank=rank, share_pct=share)
+    return out
+
+
+def slate_feed_apply(st, v, items, real, paused, may_trade, now, log=print, level=None, mult=None):
+    """(items, feed). `items` come back as the SAME objects (a new list only if the order changed), never more, never fewer.
+    `feed` maps a bet's id to {"n": size to try, "rank", "share", "league", "from", "to"}; empty when the feed does nothing.
+    Never raises: any problem returns the original list untouched."""
+    day = None
+    try:
+        day = _panel_day(real.get("at"))
+        why = slate_feed_refusal(st, v, paused, may_trade, now, level, mult)
+        if why:
+            if why != "the slate feed switch is off" and now - SLATE_FEED["noted"].get(why, -1e9) >= SLATE_FEED["note_every"]:
+                SLATE_FEED["noted"][why] = now
+                _slate_feed_log([{"ts": now, "day": day, "action": "not_used", "reason": f"Slate feed not used this pass: {why}.",
+                                  "verdict": None}], log)
+            return items, {}
+        picked = _slate_feed_picked(now)
+        if not picked:
+            return items, {}
+        verdicts, match = {}, {}
+        for i, c in enumerate(items):
+            tks = [l.get("ticker") for l in c.get("legs") or [] if l.get("ticker")]
+            lg = bet_key(tks) if tks else "mix"
+            row = picked.get((lg, frozenset(tks)))
+            if not row:
+                continue
+            if lg not in verdicts:
+                verdicts[lg] = salloc_gate(lg, now).get("verdict")
+                if verdicts[lg] != "QUALIFIES" and now - SLATE_FEED["noted"].get("v:" + lg, -1e9) >= SLATE_FEED["note_every"]:
+                    SLATE_FEED["noted"]["v:" + lg] = now
+                    _slate_feed_log([{"ts": now, "day": day, "league": lg, "action": "not_used", "verdict": verdicts[lg],
+                                      "reason": f"Slate feed not used for {league_label(lg)}: its practice slate has not yet clearly "
+                                                f"beaten what was really bought (verdict: {str(verdicts[lg]).lower()})."}], log)
+            if verdicts[lg] == "QUALIFIES":
+                match[i] = (row, lg)
+        if not match:
+            return items, {}
+        pos = sorted(match)                                            # the places the matched bets already held: only they trade places
+        idx = sorted(match, key=lambda i: (match[i][0]["rank"], match[i][0]["league"], i))
+        order = list(range(len(items)))
+        for p_, i in zip(pos, idx):
+            order[p_] = i
+        new_pos = {i: p_ for p_, i in zip(pos, idx)}
+        mean_share = sum(match[i][0]["share_pct"] for i in idx) / len(idx)
+        norms = {i: float(items[i].get("stake") or 0) for i in idx}
+        fed = {}
+        for i in idx:
+            n0 = norms[i]
+            f = min(max(match[i][0]["share_pct"] / mean_share, SLATE_FEED["lo"]), SLATE_FEED["hi"]) if mean_share > 0 else 1.0
+            fed[i] = max(min(PANEL_OWN_MIN, n0), min(math.floor(n0 * f * 100 + 1e-9) / 100, OWN_MAX, n0 * SLATE_FEED["hi"])) if n0 > 0 else n0
+        if sum(fed.values()) > sum(norms.values()) + 1e-9:             # never more money in total than the normal sizes
+            r_ = sum(norms.values()) / sum(fed.values())
+            fed = {i: min(norms[i], max(PANEL_OWN_MIN, norms[i] * SLATE_FEED["lo"], math.floor(x * r_ * 100 + 1e-9) / 100)) if norms[i] > 0 else norms[i]
+                   for i, x in fed.items()}
+        if sum(fed.values()) > sum(norms.values()) + 1e-9 or any(
+                not math.isfinite(x) or x < min(PANEL_OWN_MIN, norms[i]) - 1e-9 or x > OWN_MAX + 1e-9 or x > norms[i] * SLATE_FEED["hi"] + 1e-9 for i, x in fed.items()):
+            fed = dict(norms)                                          # cannot prove it stays inside: no resize at all
+        feed = {items[i]["id"]: {"n": fed[i], "rank": match[i][0]["rank"], "share": match[i][0]["share_pct"], "league": match[i][1],
+                                 "from": i, "to": new_pos[i], "normal": norms[i]} for i in idx}
+        out = [items[i] for i in order] if order != list(range(len(items))) else items
+        return out, feed
+    except Exception as err:
+        try:
+            _slate_feed_log([{"ts": now, "day": day, "action": "not_used",
+                              "reason": f"Slate feed not used this pass: it hit a problem ({type(err).__name__}) and changed nothing."}], log)
+        except Exception:
+            pass
+        return items, {}
+
+
+def slate_feed_cap(feed, ids, own):
+    """After every skip (open-bet slots, timing, CLV veto): the feed's bets in `ids` must not add up to more than what the SAME bets would have
+    cost with the feed off (`off`, worked out in the pass). If they do, every bet the feed grew goes back to its feed-off size (this only
+    ever shrinks). Anything odd puts every feed bet back to its feed-off size. Never raises."""
+    try:
+        mine = [(b, f) for b, f in feed.items() if b in set(ids)]
+        cur = lambda b, f: own.get(b, f["normal"])
+        def back(b, f):
+            f["reverted"] = True
+            if abs(f["off"] - f["normal"]) > 0.005:
+                own[b] = f["off"]
+            else:
+                own.pop(b, None)
+        if sum(cur(b, f) for b, f in mine) > sum(f["off"] for b, f in mine) + 1e-9:
+            for b, f in mine:
+                if cur(b, f) > f["off"] + 0.004:
+                    back(b, f)
+        if sum(cur(b, f) for b, f in mine) > sum(f["off"] for b, f in mine) + 1e-9:
+            for b, f in mine:
+                back(b, f)
+    except Exception:
+        for b, f in feed.items():
+            if b in set(ids) and isinstance(f.get("off"), (int, float)):
+                f["reverted"] = True
+                if abs(f["off"] - f["normal"]) > 0.005:
+                    own[b] = f["off"]
+                else:
+                    own.pop(b, None)
+
+
+def slate_feed_skip_set(st, now):
+    """The buy windows the timing skip and the CLV veto are dropping right now, worked out the way fa_clv_veto does it but WITHOUT writing
+    anything (used only to compare the feed pass with the normal pass; it may refresh the CLV_RUN cache that fa_clv_veto also reads).
+    Raises if it cannot be read."""
+    tw = set(timing_skip_windows(st))
+    cv = set(clv_veto_windows(st, now))
+    order = [b for b in (CLV_RUN.get("ord") or []) if b in cv] + sorted(b for b in cv if b not in (CLV_RUN.get("ord") or []))
+    return tw | set(learner_window_cap(tw, order))
+
+
+def slate_feed_off_pass(guard, items0, v, caut, mult, loss_room, budget, riding, slots):
+    """A dry run of the buy loop exactly as it runs with the feed off (`guard` is a fresh, untouched share guard or None): the ORIGINAL order, normal sizes, a fresh share guard, the same room,
+    bankroll, loss room, panel budget and open-bet slot checks. Writes nothing. Returns ids, own (size overrides), skipped, room and free."""
+    room, free = v["room"], v["free"]
+    ids, own, skipped, taken, notes = [], {}, [], 0.0, []
+    for c in items0:
+        normal = float(c.get("stake") or 0)
+        left = max(0.0, loss_room - taken)
+        s = _fa_loss_fit(_fa_sized(normal, _fa_knob(caut["level"], "size"), mult, room, free, left, budget - riding - taken), left)
+        wg = guard.why(c, s) if guard else None
+        if wg:
+            notes.append(slate_feed_guard_note(c, guard, wg))
+            continue
+        if s >= PANEL_OWN_MIN and s <= room + 0.01 and s <= free + 0.01 and len(ids) >= slots:
+            skipped.append(c)
+        if s < PANEL_OWN_MIN or s > room + 0.01 or s > free + 0.01 or len(ids) >= slots:
+            notes.append((c, ("stake under the minimum" if s < PANEL_OWN_MIN else "stake over the room left today" if s > room + 0.01
+                              else "stake over the free bankroll" if s > free + 0.01 else "open-bet limit was full"),
+                          {"min": PANEL_OWN_MIN, "open_slots": slots}))
+            continue
+        ids.append(c["id"])
+        if guard:
+            guard.take(c, s)
+        if abs(s - normal) > 0.005:
+            own[c["id"]] = s
+        room, free, taken = room - s, free - s, taken + s
+    return {"ids": ids, "own": own, "skipped": skipped, "room": room, "free": free, "notes": notes}
+
+
+def slate_feed_guard_note(c, guard, why_g):
+    """The skip note for a bet the share guard left out: (bet, plain-English reason, numbers)."""
+    return (c, ("autopilot left this league or bet type out (a weak record)" if why_g == "excluded" else
+                "over the share of your daily panel budget autopilot allows" if why_g == "budget" else
+                "over its league's or bet type's share of the day's cap"),
+            {"share": dict(guard.sh), "left_out": sorted(guard.ex), "budget_share": guard.pb})
+
+
+def slate_feed_done(feed, ids, book, day, now, log=print):
+    """Write what the feed did to each bet it looked at, once the pass has settled on what to buy. Never raises."""
+    try:
+        if not feed:
+            return
+        chosen, rows = set(ids or ()), []
+        for bid, f in feed.items():
+            took = bid in chosen
+            sized = abs(f["n"] - f["normal"]) > 0.004
+            bought_at = (book or {}).get(bid)
+            if f.get("pass_dropped"):
+                reason = (f"Slate feed: {bid} (slate rank {f['rank']}) - the slate's order and sizes would have spent more than the normal pass, "
+                          "so this whole pass ran as normal.")
+                act = "size_dropped"
+            elif f.get("reverted") and took:
+                reason = (f"Slate feed: {bid} was put back to its normal ${bought_at:.2f} so the day's spend is no higher than with the feed off "
+                          f"(slate rank {f['rank']}).")
+                act = "size_dropped"
+            elif f.get("fell_back"):
+                reason = (f"Slate feed: {bid} was slated at ${f['n']:.2f} but that size would not pass a normal check, so it was judged "
+                          f"at its normal ${f['normal']:.2f} instead (slate rank {f['rank']}).")
+                act = "size_dropped"
+            elif took:
+                moved = f["to"] != f["from"]
+                reason = (f"Slate feed: {bid} (slate rank {f['rank']}, {f['share']:.1f}% of the day) approved at ${bought_at:.2f}"
+                          + (f", {'bigger' if f['n'] > f['normal'] else 'smaller'} than its normal ${f['normal']:.2f}" if sized else "")
+                          + (f", moved from place {f['from'] + 1} to {f['to'] + 1}" if moved else "") + ".")
+                act = "approved"
+            else:
+                reason = (f"Slate feed: {bid} (slate rank {f['rank']}) was left to the normal checks and was not approved this pass.")
+                act = "left_to_checks"
+            rows.append({"ts": now, "day": day, "league": f["league"], "bet": bid, "action": act, "reason": reason, "normal": f["normal"],
+                         "fed": f["n"], "rank": f["rank"], "share": f["share"], "pos_from": f["from"], "pos_to": f["to"],
+                         "verdict": "QUALIFIES"})
+        _slate_feed_log(rows, log)
     except Exception:
         pass
 
