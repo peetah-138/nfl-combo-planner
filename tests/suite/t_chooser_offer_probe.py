@@ -281,6 +281,20 @@ os.path.exists(E.RESTRICT_FILE) and os.remove(E.RESTRICT_FILE)
 E._signed = REAL_SIGNED; E.kalshi_send = fake_send; E.restriction_holding = lambda scope="buy": None
 E._REFUSAL.scope = None
 
+# a device that routes through the Mac hub (no key of its own) never probes: its refusals would carry the default buy scope here
+_hu, _hk = E.hub_up, E.has_kalshi_key
+E.hub_up = lambda: True; E.has_kalshi_key = lambda: False
+fresh_state(); E.chooser_offer_probe(time.time())
+ok("hub: no key of its own and the hub up: no request at all", LOG == [])
+E.has_kalshi_key = lambda: True
+fresh_state(); E.chooser_offer_probe(time.time())
+ok("hub: with a key of its own the probe still runs", len(posts()) == 1)
+E.has_kalshi_key = lambda: False
+m = mutate("chooser_offer_probe", "if hub_up() and not has_kalshi_key():", "if False:")
+fresh_state(); real_p = E.chooser_offer_probe; E.chooser_offer_probe = m; E.chooser_offer_probe(time.time()); E.chooser_offer_probe = real_p
+ok("mutant: probing through the hub without a key is caught", len(posts()) == 1)
+E.hub_up, E.has_kalshi_key = _hu, _hk
+
 # ---- 5. skips
 def skipped(label, setup, mutant=None):
     fresh_state(); setup(); E.chooser_offer_probe(time.time())

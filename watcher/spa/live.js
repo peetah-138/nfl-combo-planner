@@ -196,9 +196,19 @@ function ssChip(x){if(autoOff()&&!x.self)return '';   /* one shared note says it
  return `<button class="ss${x.self?' me':''}" data-t="${esc(x.t)}" onclick="event.stopPropagation();selfSell(this.dataset.t,${!x.self})">${x.self?'✋ I\'ll sell it':'🤖 Smart sell'+hint}</button>`;}
 async function selfSell(t,mine){hap();const d=S.live;for(const x of [...(d.singles||[]),...(d.combos||[])])if(x.t===t)x.self=mine;renderLive();
  const r=await api('/app/api/act',{a:'selfsell',t,on:mine}).catch(()=>({ok:false}));toast(r.msg||'Couldn\'t reach the Mac.',3500);if(!r.ok){for(const x of [...(d.singles||[]),...(d.combos||[])])if(x.t===t)x.self=!mine;renderLive();}}
-function ssLines(x){if(x.self||autoOff()||!(x.smart_profit||x.loss_chip))return '';   /* Smart sell: its two jobs, one block (display only) */
+function smartCheckLine(x){   /* Smart check: what the per-combo chooser says, in plain words (display only; '' when it has no say) */
+ const v=x.ch_verdict,r=String(x.ch_reason||'');if(!v||x.self)return '';
+ if(v==='hold'){if(/^holding: nothing else beats/.test(r))return 'Smart check: holding for now — selling would not beat holding by enough';
+  if(/^holding: no real offer/.test(r))return 'Smart check: no buyer offer to compare yet';
+  return r?'Smart check: '+r:'';}
+ const w={sell:['sell','selling'],cut:['cut the loss','cutting losses'],hedge:['hedge','hedging']}[v];if(!w)return '';
+ if(!x.ch_gate)return `Smart check would ${w[0]}, but this league has not earned live ${w[1]} yet`;
+ if(x.auto_sells===false)return `Smart check says ${w[0]} now, but the app is not selling this one for you right now`;
+ return r?'Smart check: '+r:'';}
+function ssLines(x){const chk=smartCheckLine(x);if(x.self||autoOff()||!(x.smart_profit||x.loss_chip||chk))return '';   /* Smart sell: its two jobs, one block (display only) */
  const ln=t=>{const i=t.indexOf(':');return `<span><b>${esc(t.slice(0,i+1))}</b>${esc(t.slice(i+1))}</span>`;};
- return `<div class="sslines">${[x.smart_profit,x.loss_chip].filter(Boolean).map(ln).join('')}</div>`;}
+ const old=t=>`<span class="old"><b>Old rule:</b> ${esc(t)}</span>`;   /* the fixed-line text, secondary once the chooser has spoken */
+ return `<div class="sslines">${chk?`<span class="chk">${esc(chk)}</span>`:''}${[x.smart_profit,x.loss_chip].filter(Boolean).map(chk?old:ln).join('')}</div>`;}
 function rowSingle(x){const st=x.res?(x.res==='yes'?'<span class="tag good">Won</span>':'<span class="tag bad">Lost</span>'):x.state==='live'||x.on?'<span class="tag live">Live</span>':x.state==='over'?'<span class="tag">Settling</span>':x.phase==='probably_over'||x.phase==='over'?'<span class="tag">Waiting on Kalshi</span>':'';
  const line=x.how||x.score||x.note||(x.starts?'starts '+x.starts:'');
  const cls=/^(Covering|On track|Winning)/.test(x.how||'')?'up':/^(Not|Losing)/.test(x.how||'')?'down':'';
