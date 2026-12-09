@@ -3207,6 +3207,25 @@ ignored, gate dedupe removed), `t_chooser_report.py`.
   `t_chooser_cuthedge.py`.
 
 
+- **Graduated live chooser: the chooser acts from day one on a small, capped share (PR #1078; see docs/changes/248-chooser-graduated-live.md).** This
+  SUPERSEDES the older "the chooser acts only where the gate passes" wording above for SELL and CUT (HEDGE joins after 10 real fills). Switch
+  `chooser_graduated` (default ON; `SHARED_KEYS`, the watcher's synced keys and both Settings lists, strict read: a malformed value is OFF; needs
+  `chooser_shadow`). `chooser_live_fraction(league, action)` is the share of positions the chooser decides: 100% where the old strict
+  `chooser_live_gate` passes (so the chooser then also overrules smart-sell there), otherwise 10% to start plus an evidence term from the pooled
+  `chooser_posterior` (P(beats HOLD) and n, refreshed hourly off the sell path by `chooser_grad_refresh` into `CH_GRAD`), capped at 50% without the
+  gate. Membership is per position: sha256 of salt `chooser-explore-v1` and the position id, so one in at 10% stays in at 20% and the Mac and the Pi
+  agree. `_chooser_allowed(t, league, now, action)` returns (ok, "gate" or "explore") and replaces the bare gate in the three pickers,
+  `chooser_recheck`, `chooser_hedge_act` and `chooser_ask_nominee`. Inside the share the chooser's own EV (5 cent edge) decides; the fixed
+  `EXIT_Q_MIN` smart/checkpoint sell and the learned/default loss cut (`GRAD["overruled"]`) are only the fail-closed fallback for positions outside
+  the share, a stale or unreadable share, any exception, or a HOLD with no real offer (`chooser_grad_overrule` returns None). Pete's own rules (stop-loss
+  `sl_ready`, plan cash-out, full slate, take-profit, lock-in) are outer limits and are never overruled. An exploration decision NEVER runs on the
+  unshrunk model chance: `_grad_shrunk` pulls it halfway to what the real offer implies (today the Kalshi mid beats our win-chance models, so any edge
+  must come from price, state, fees and variance), and no real offer means no decision. HARD BUDGET on the EXPECTED GIVE-UP (mid-implied hold value minus real net after fee, not the sale value): 15% of the effective daily cap per week, plus at most 10 explore acts per week, under the existing per-act limits (`chooser_grad_budget_ok`, pending approvals persist to `chooser_grad_pend.json`, re-read at act time with Pause, the daily cap, Full auto's brake and the loss limit by `chooser_grad_act_ok`; a failed sale gives its approval back). The old rule is silenced ONLY when the chooser demonstrably acts: any budget, limit or recheck refusal puts the rule back. A veto of a rule SELL/CUT needs HOLD to beat it by more than the 5 cent edge, explore share only, and writes an acted explore row (`would_do=HOLD`, `rules_did=<rule>`) once per position per 6h so back-down and the posterior see it. Gate-passed leagues go to 100% and the chooser also overrules smart-sell there. BACK-DOWN: real acted exploration rows with P(beats HOLD) < 0.2 over 15+ episodes, or a fill gap (model value minus what fills got) over twice the 5 cent edge across 15+ pairs, halve the
+  share (again at 30+ and 60+); under 2% reads as 0, the only path to zero, and it recovers by itself as the evidence does (stateless, no stored off
+  switch). HEDGE share is 0 until 10 real SELL/CUT fills. Double-down is untouched. Acted rows carry `source='explore'` and `contracts` (new columns);
+  a sale that agrees with an overruled rule is stamped with that rule's action in `rules_did` (not HOLD) so it is never scored as beating HOLD.
+  Console line and Settings text (`chooser_grad_line`, `chooser_why_lines`) show counts and percents only. Test: `t_chooser_graduated_live.py`.
+
 - **Chooser gate hardening (see the Release 176 section).** Six review items on the live chooser: the CUT record drops rows where the league's loss cut-off
   already applied (`_chooser_loss_bar`, q <= bar, never acted rows); a CUT line and recheck never go under `_chooser_cut_floor` (live discount x
   chance x payout x combo haircut; no floor, no cut); full-slate and frozen tickets are skipped by every gate (`_chooser_gate_skip`, fails

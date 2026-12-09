@@ -431,9 +431,11 @@ accC, _, logC, _ = scenario("hold value rose", on_offer=swing)
 ok("live cut: the hold value rose between the pick and the sale: no sale", accC == [])
 # no double act with the loss rules: a combo already low enough for the learned loss cut is the rule's alone, even with the gates passed
 E.CFG["auto_hedge"] = True
+E.CFG["chooser_graduated"] = False                   # (graduated live) with it ON the chooser's own numbers overrule the fixed loss cut in its share: t_chooser_graduated_live.py tests that
 accE, _, logE, _ = scenario("armed loss cut", hold=hl_armed)
 ok("no double act: a combo where the learned loss cut is armed gets no chooser cut and no chooser hedge", accE == [] and 'chooser' not in logE and not [c for c in CALLS if c[0] == "hedge"])
 E.CFG["auto_hedge"] = False
+E.CFG["chooser_graduated"] = True
 E.CFG.update(stop_loss=True)
 real_slc = E.stop_loss_check
 E.stop_loss_check = lambda *a, **k: (True, "")
@@ -442,7 +444,7 @@ ok("no double act: a stop-loss that is ready: the chooser cut stays out (the rul
 E.stop_loss_check = real_slc; E.CFG["stop_loss"] = False
 src_asn = ENG[ENG.index("\ndef auto_sell_now("):]
 src_asn = src_asn[:src_asn.index("\n\n\ndef ", 10)]
-ok("no double act: the pick is only asked where no loss rule is ready, armed or held back", "elif not (sl_ready.get(t) or cut_ready.get(t) or cut_trig.get(t)):" in src_asn)
+ok("no double act: the pick is only asked where no loss rule is ready, armed or held back", "elif not loss_block:" in src_asn and "loss_block = bool(sl_ready.get(t) or ((cut_ready.get(t) or cut_trig.get(t)) and not gd_sell))" in src_asn)
 ok("no double act: the 90 second ask throttle and the selling mark gate the pick", "time.time() - asked.get(t, 0) >= 90" in src_asn and 'MINE.get("selling", set())' in src_asn)
 
 # cancelled first accept is not retried
