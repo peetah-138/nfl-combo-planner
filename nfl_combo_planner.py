@@ -13,7 +13,7 @@ from urllib.parse import quote, unquote
 import requests
 
 SEED = None  # leave as is
-VERSION = "2026.12.08.176"
+VERSION = "2026.12.08.177"
 UPDATE_URL = "https://raw.githubusercontent.com/peetah-138/nfl-combo-planner/main"   # new versions (your GitHub repo)
 
 # Starting values. The settings screen changes these for you and remembers them.
@@ -7246,7 +7246,7 @@ def stop_loss_chip(t, h):
         tks = [tk for (_, tk), _ in h.get("need") or []]
         loss = smart_params(tks)["loss"]
         if not loss:
-            return pre + "off (this league hasn't earned it yet)"
+            return pre + "off (this league has not earned automatic loss cuts yet)"
         paused = " (Pause is on, nothing sells)" if any(s == "paused" for s, _ in blk) else ""
         prog = stoploss_params(tks)["prog"]
         played = []
@@ -16673,7 +16673,7 @@ def settings_page(all_games, days, counts):
                         + switch("loss_cut_state", "Hold back a loss cut when the game model says a comeback is realistic")
                         + lcs_html()
                         + switch("fullslate", "Full-slate NFL combo (one small long-shot bet across the week's NFL games)")
-                        + switch("chooser_offer_probe", "Let the per-game chooser ask Kalshi for a price on a combo in play, only to keep score (nothing is ever sold or accepted from it)")
+                        + switch("chooser_offer_probe", "Let per-game decisions ask Kalshi for a price (practice only, never sells)")
                         + switch("chooser_live", "Per-game sell decisions in Full auto (only in leagues whose own record has beaten the old rules)")
                         + f"<div class='srow'><div class='muted'>{html.escape(chooser_live_view().get('text') or '')}</div></div>"
                         + switch("chooser_cuthedge", "Per-game cut and hedge decisions in Full auto (only in leagues whose own record for that action has beaten the old rules)")
@@ -39168,8 +39168,8 @@ def combo_decide(combo, ctx=None):
         word = {"SELL": "selling now", "CUT": "cutting the loss now", "HEDGE": "hedging"}[best]
         return {"action": best, "ev": ev, "inputs": inp,
                 "reason": "%s beats holding by %.1f cents per contract after fees" % (word, best_ev - ev["HOLD"])}
-    except Exception as err:
-        return hold("holding: could not work it out (%s)" % type(err).__name__)
+    except Exception:
+        return hold("holding: could not read this one right now")
 
 
 def _chooser_score(legs, now):
@@ -40416,8 +40416,8 @@ def chooser_dd_decide(combo, ctx=None):
             return hold("holding: one more contract is not worth more than %.0f cents per contract above its price after fees" % edge)
         return {"action": "DOUBLE_DOWN", "ev": ev, "inputs": base["inputs"],
                 "reason": "one more contract is worth %.1f cents per contract above its price after fees" % ev["DOUBLE_DOWN"]}
-    except Exception as err:
-        return hold("holding: could not work it out (%s)" % type(err).__name__)
+    except Exception:
+        return hold("holding: could not read this one right now")
 
 
 def _chooser_dd_ask(h):
