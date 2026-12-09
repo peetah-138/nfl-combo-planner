@@ -25,11 +25,13 @@ PRICE_WATCH), never starts the shared cooldown, and changes no decision or thres
 8. **Tests.** The real threads are started and stopped (`lr_stop`, the recorder can be started again); the real HTTP function is run against a
    local stub server for 200, 400, 401, 403, 404, 429 and 5xx on the batch and single reads.
 
-## Coverage: watcher engine vs web-app engine
+## Coverage: watcher engine vs hub engine
 
-The watcher process loads one engine (the one that trades and fills ACCT_POS, PRICE_WATCH and SCORES_BY) and starts the recorder there. The web
-app inside the watcher runs its own engine copy with its own caches; it does not run the recorder and its caches are not recorded. So coverage is
-the watcher engine's view: held singles, watched markets, and held combos only through legs present in the legs file. Not on the Pi.
+The watcher process holds two engine copies, E (the live loop that trades and fills ACCT_POS, PRICE_WATCH and SCORES_BY) and H (the shadow /
+standing-orders copy), and the web app (Combo Hub) is a separate process with its own engine whose account reads go through the hub into E. The
+recorder is started only in E (`E.lr_start()`, not on the Pi). H and the hub's engine do not run it and their caches are not recorded. All
+copies read the same legs file next to the engine, so held combos are covered only through legs already in that file (the combo's own market is
+never recorded; a combo whose legs are not cached yet is skipped until they are).
 
 ## Data
 

@@ -2,7 +2,7 @@
 # The live state recorder (H3, measure-only): bounded drop-oldest queue, every exception swallowed and counted, retention and size cap,
 # change-only ESPN rows, the master switch (off = nothing written), the Kalshi rate rules (account cooldown skips it, 429 backs it off,
 # a per-minute budget), no write into the engine's price caches, and that it never touches the sell path (no money lock named, none
-# taken: it finishes while the sale locks are held). No network: the book read is faked.
+# taken: it finishes while the sale locks are held). No outside network: the book read is faked (the HTTP status tests use a stub server on 127.0.0.1).
 import os, re, time, tempfile, threading, sqlite3, json, importlib.util
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 os.environ["COMBOWATCH_HOME"] = os.path.abspath("wahome")
@@ -293,9 +293,14 @@ fresh(); espn("nfl", PHI, DAL, day=E.ticker_day(TF), ball=None, poss="", sit=Tru
 ok("football, nobody has the ball: 'none', not 'unknown'", state_rows(TF, "nfl")[0][9:12:2] == ("none", "none"))
 fresh(); game(5, 4)
 ok("basketball (no possession data): 'unknown'", state_rows(T1, "nba")[0][9:12:2] == ("unknown", "unknown"))
-fresh(); espn("nfl", PHI, DAL, day=E.ticker_day(TF), ball="b", poss="DAL", sit=True); E.lr_tick(NOW)
+fresh(); espn("nfl", PHI, DAL, day=E.ticker_day(TF), ball="b", poss="DAL", sit=True)
+first = state_rows(TF, "nfl")
+same = state_rows(TF, "nfl")
 espn("nfl", PHI, DAL, day=E.ticker_day(TF), ball="a", poss="PHI", sit=True)
-ok("a change of possession alone writes a new state row", len(state_rows(TF, "nfl")) == 1)
+flip = state_rows(TF, "nfl")
+ok("a change of possession alone writes a new state row (and an identical read writes none)", len(first) == 1 and same == [] and len(flip) == 1 and flip[0][9] == "PHI")
+fresh(); espn("nfl", ("WSH", "Washington Commanders"), ("JAX", "Jacksonville Jaguars"), day=E.ticker_day("KXNFLTOTAL-26NOV19WASJAX-45"), me=7, opp=3)
+ok("a football total (event says WAS, ESPN says WSH) finds the game through the alias table", len(state_rows("KXNFLTOTAL-26NOV19WASJAX-45", "nfl")) == 1)
 fresh(); db = E.lr_db(); db.execute("drop table lt_game"); db.execute("create table lt_game(ts real, league text, game text, team_a text, team_b text, score_a int, score_b int, period text, clock text, poss text, frac real)")
 E.LR_ST["db"].close(); E.LR_ST["db"] = None; E.lr_db()
 ok("a file made by the first version gets the new column added", "poss_side" in [c[1] for c in E.LR_ST["db"].execute("pragma table_info(lt_game)")])
