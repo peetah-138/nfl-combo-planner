@@ -48786,11 +48786,9 @@ def hold_veto_on():
 def hold_veto_rule(rec):
     """PURE. "smart sell" | "loss cut" | None: which old rule made this sale (None for take profit, lock in, plan, full slate and the chooser's own)."""
     try:
-        if not isinstance(rec, dict) or rec.get("why") in ("chooser sell", "chooser cut"):
-            return None
-        if rec.get("why") == "cut loss" or rec.get("purpose") == "cut a loss":
-            return "loss cut"
-        return HV_RULES.get(rec.get("why"))
+        if not isinstance(rec, dict) or rec.get("why") not in HV_RULES:
+            return None                        # purpose "cut a loss" is also set on guarded stop-loss sales of take profit / lock in / plan: only the rule's own why counts
+        return HV_RULES[rec.get("why")]
     except Exception:
         return None
 

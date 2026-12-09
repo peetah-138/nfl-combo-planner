@@ -116,8 +116,16 @@ def A():
     ok("A18 a single bet's rule sale is recorded with kind single", (lambda rs: len(rs) == 1 and rs[0]["kind"] == "single")(
         (E.SINGLES["items"].append({"t": "SG1", "side": "yes", "n": 10.0}), did(sale(t="SG1", kind="single"), inp(kind="single")))[1]))
     E.SINGLES["items"].clear()
-    ok("A19 hold_veto_rule: pure mapping", E.hold_veto_rule({"why": "smart"}) == "smart sell" and E.hold_veto_rule({"why": "x", "purpose": "cut a loss"}) == "loss cut"
+    ok("A19 hold_veto_rule: pure mapping (only the rule's own why counts; purpose never relabels)", E.hold_veto_rule({"why": "smart"}) == "smart sell"
+       and E.hold_veto_rule({"why": "cut loss"}) == "loss cut" and E.hold_veto_rule({"why": "x", "purpose": "cut a loss"}) is None
+       and E.hold_veto_rule({"why": "smart", "purpose": "cut a loss"}) == "smart sell" and E.hold_veto_rule({"why": "checkpoint", "purpose": "cut a loss"}) == "smart sell"
        and E.hold_veto_rule({"why": "chooser cut", "purpose": "cut a loss"}) is None and E.hold_veto_rule(None) is None)
+    reset()
+    ok("A20 take profit / lock in / plan / full slate sales with purpose 'cut a loss' (a guarded stop-loss sale) record nothing",
+       all(did(sale(why=w, purpose="cut a loss")) == [] for w in ("take profit", "lock in", "plan", "full slate")))
+    reset()
+    ok("A21 a smart sell with purpose 'cut a loss' is recorded as a smart sell (CUT), not a loss cut", (lambda r: len(r) == 1 and r[0]["rule"] == "smart sell" and r[0]["rules_did"] == "CUT")(
+        did(sale(why="smart", purpose="cut a loss"), inp(bid=20.0))))
 
 
 def B():
@@ -443,7 +451,7 @@ def H():
 
     def t3():
         reset(); return did(sale(why="chooser sell")) == [] and E.hold_veto_rule({"why": "chooser cut", "purpose": "cut a loss"}) is None
-    ok("H3 mutant: recording the chooser's own sale is caught", t3() and not run_mut("hold_veto_rule", 'rec.get("why") in ("chooser sell", "chooser cut")', "False", t3))
+    ok("H3 the chooser's own sale or cut is never labelled a rule sale", t3())
 
     def t4():
         reset(); E._hv_table(); E.HV_BUF["rows"].append(vrow("S1", NOW)); E.hold_veto_flush(NOW + 1)
@@ -470,6 +478,11 @@ def H():
     ok("H9 mutant: gate at the plain t bar is caught (a spread that passes t_bar but not the strict bar exists)", sd is not None and run_mut(
         "hold_veto_gate_rows", 't_bar=KNOB_EVIDENCE_STRICT["se"]', 't_bar=CHOOSER["t_bar"]',
         lambda: E.hold_veto_gate_rows(spread(sd), "nfl", set())["verdict"] == "QUALIFIES") is True, sd)
+
+    def t16():
+        return E.hold_veto_rule({"why": "smart", "purpose": "cut a loss"}) == "smart sell" and E.hold_veto_rule({"why": "lock in", "purpose": "cut a loss"}) is None
+    ok("H16 mutant: relabelling by purpose (a guarded stop-loss sale counted as a loss cut) is caught", t16() and not run_mut(
+        "hold_veto_rule", 'return HV_RULES[rec.get("why")]', 'return "loss cut" if rec.get("purpose") == "cut a loss" else HV_RULES[rec.get("why")]', t16))
 
     def t10():
         reset()
