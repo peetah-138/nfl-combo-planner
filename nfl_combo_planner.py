@@ -7753,8 +7753,8 @@ def auto_sell_now(plan):
                 if not ch_ok:
                     log_decision(dict(rec, result="skipped", note="per-game sell decision: " + ch_say))
                     _ow = ((MINE.get("ch_pick") or {}).get(t) or {}).get("orig_why")
-                    if _ow and ch_say.startswith("trial limit") and not any(c_[0] == t and c_[2] == _ow for c_ in cands):
-                        cands.append((t, 1.0, _ow))       # a limit refused the chooser's own sale at the last check: the fixed rule it silenced goes back in (fail closed)
+                    if _ow and not any(c_[0] == t and c_[2] == _ow for c_ in cands):
+                        cands.append((t, 1.0, _ow))       # the chooser's own sale was refused at the last check for ANY reason: the fixed rule it silenced goes back in (fail closed)
                     continue
             rec["net"] = round(net, 2)                    # log net next to gross (rec["offer"])
             if fee_note:
@@ -40650,7 +40650,9 @@ GRAD_PEND = os.path.join(HERE, "chooser_grad_pend.json")   # approved exploratio
 
 def _grad_pend_save():
     try:
-        save_json(GRAD_PEND, {x[1]: [x[0], x[2]] for x in CH_GRAD["pend"]})
+        d = {x[1]: [x[0], x[2]] for x in CH_GRAD["pend"]}
+        d.update({"veto|" + t: [v, 0.0] for t, v in (CH_GRAD.get("veto") or {}).items() if time.time() - v < GRAD["veto_hold"]})   # the once-per-6h veto stamps survive a restart
+        save_json(GRAD_PEND, d)
     except Exception:
         pass
 
@@ -40663,7 +40665,9 @@ def _grad_pend_load(now):
         CH_GRAD["loaded"] = True
         have = {x[1] for x in CH_GRAD["pend"]}
         for t, v in (load_json(GRAD_PEND, {}) or {}).items():
-            if t not in have and isinstance(v, list) and len(v) == 2 and now - float(v[0]) < GRAD["pend_ttl"]:
+            if t.startswith("veto|") and isinstance(v, list) and v and now - float(v[0]) < GRAD["veto_hold"]:
+                CH_GRAD["veto"].setdefault(t[5:], float(v[0]))
+            elif t not in have and isinstance(v, list) and len(v) == 2 and now - float(v[0]) < GRAD["pend_ttl"]:
                 CH_GRAD["pend"].append((float(v[0]), t, float(v[1])))
     except Exception:
         pass
@@ -40691,10 +40695,12 @@ def chooser_grad_budget_ok(value, limit=None, now=None):
         return False
 
 
-def chooser_grad_spend(t, value, now=None):
-    """Counts an approved exploration act in memory at once (rows flush later), so several acts in one pass cannot overshoot."""
-    CH_GRAD["pend"] = [x for x in CH_GRAD["pend"] if x[1] != t]
-    CH_GRAD["pend"].append((now or time.time(), t, float(value)))
+def chooser_grad_spend(t, value, now=None, kind=""):
+    """Counts an approved exploration act in memory at once (rows flush later), so several acts in one pass cannot overshoot. A veto's charge is kept
+    under its own key (`t|veto`), so a later sale's spend or release on the same position never drops it."""
+    k = t + "|" + kind if kind else t
+    CH_GRAD["pend"] = [x for x in CH_GRAD["pend"] if x[1] != k]
+    CH_GRAD["pend"].append((now or time.time(), k, float(value)))
     _grad_pend_save()
 
 
@@ -40822,6 +40828,7 @@ def chooser_grad_veto_note(t, h, ov_rule, ov, now=None):
     any acted row and reaches back-down and the posterior (see `chooser_grad_posts`). Never raises; returns True when the hold stands."""
     try:
         now = now or time.time()
+        _grad_pend_load(now)
         last = CH_GRAD["veto"].get(t)
         if last is not None and now - last < GRAD["veto_hold"]:
             return True
@@ -40833,7 +40840,7 @@ def chooser_grad_veto_note(t, h, ov_rule, ov, now=None):
         row.update(would_do="HOLD", acted=1, source="explore", contracts=_chn(h.get("pays")), giveup=ov.get("giveup"))
         _chooser_put("rows", row, ("veto", t), now, force=True)
         CH_GRAD["veto"][t] = now
-        chooser_grad_spend(t, ov.get("giveup") or 0.0, now)
+        chooser_grad_spend(t, ov.get("giveup") or 0.0, now, kind="veto")      # (saves the stamp too)
         return True
     except Exception:
         return False

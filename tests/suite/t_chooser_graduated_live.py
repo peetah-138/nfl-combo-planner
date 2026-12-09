@@ -622,16 +622,21 @@ E.chooser_recheck = lambda t, h_, o, action="SELL": (False, "trial limit: the we
 a_, _, lg_, _ = go("recheck refuses on a limit", tk=IN, hold=hl_armed, price=8.0)
 E.chooser_recheck = real_rc2
 ok("B1: a limit that refuses the chooser's own sale at the real offer puts the silenced old loss cut back in (it sells)", len(a_) == 1 and '"why": "cut loss"' in lg_)
-E.chooser_recheck = lambda t, h_, o, action="SELL": (False, "the sale would be under what was paid")
-a_, _, lg_, _ = go("recheck refuses on the numbers", tk=IN, hold=hl_armed, price=8.0)
-E.chooser_recheck = real_rc2
-ok("B1: a refusal on the numbers (not a limit) is only a refusal", a_ == [])
-mrq = mutate("auto_sell_now", 'ch_say.startswith("trial limit")', "False")
+a_o, _, lg_o, _ = go("recheck baseline outside the share", tk=OUT, hold=hl_armed, price=8.0)
+ok("B1: baseline: the old loss cut sells a position outside the share", len(a_o) == 1 and '"why": "cut loss"' in lg_o)
+for why_ in ("the market for a game still to play is one-sided", "a score is not fresh", "the offer is under what the model says the combo is worth",
+             "the sale would be under what was paid", "no fresh real offer", "could not be re-checked", "this league's evidence has not passed", "trial limit: the week's budget"):
+    grad()
+    E.chooser_recheck = lambda t, h_, o, action="SELL", w_=why_: (False, w_)
+    a_, _, lg_, _ = go("recheck refuses: " + why_, tk=IN, hold=hl_armed, price=8.0)
+    E.chooser_recheck = real_rc2
+    ok("B1: a chooser sale refused at the last check (%s) puts the old loss cut back: IN sells exactly as OUT" % why_, len(a_) == len(a_o) == 1 and '"why": "cut loss"' in lg_)
+mrq = mutate("auto_sell_now", "if _ow and not any", "if False and not any")
 real_asn = E.auto_sell_now; E.auto_sell_now = mrq
-E.chooser_recheck = lambda t, h_, o, action="SELL": (False, "trial limit: the week's budget")
+E.chooser_recheck = lambda t, h_, o, action="SELL": (False, "the market for a game still to play is one-sided")
 a_, _, _, _ = go("mutant requeue", tk=IN, hold=hl_armed, price=8.0)
 E.chooser_recheck = real_rc2; E.auto_sell_now = real_asn
-ok("mutant: not putting the old rule back after a limit refusal is caught", a_ == [])
+ok("mutant: not putting the old rule back after a refusal is caught", a_ == [])
 # mutants: the chooser silencing the rule without checking the limits
 real_ov = E.chooser_grad_overrule
 mgo = mutate("chooser_grad_overrule", "chooser_grad_act_ok(t, gu, now) if d[\"src\"] == \"explore\" else (True, \"\")", "(True, \"\")")
@@ -804,3 +809,38 @@ exec(func_src("chooser_resolve"), E.__dict__)
 r2 = E.store_rows("select rules_c from chooser_shadow where acted=0 and ticker='LT1'")
 ok("mutant: dropping the acted filter is caught", r2 and r2[0]["rules_c"] == 999.0)
 E.store_x("delete from chooser_shadow")
+
+# ---- M. delta review: no veto without a rule sale, the veto row's sign, and the veto stamp/charge bookkeeping
+grad(); E.CH_GRAD.update(pend=[], veto={}, acts=0)
+real_ov2 = E.chooser_grad_overrule
+E.chooser_grad_overrule = lambda t, h_, now=None: {"mode": "veto", "act": "CUT", "giveup": 1.0, "ev": {}}
+E.CH_BUF["rows"].clear()
+a_, _, _, _ = go("veto with no rule sale", tk=IN, hold=hl_armed, price=0.1)
+ok("M: a veto never happens when no rule would sell (no row, no charge)", not any(r.get("would_do") == "HOLD" and r.get("acted") for r in E.CH_BUF["rows"]) and not E.CH_GRAD["pend"] and E.CH_GRAD["veto"] == {})
+mnv = mutate("auto_sell_now", "not (ov_rule and chooser_grad_veto_note(t, h, ov_rule, gd))", 'not chooser_grad_veto_note(t, h, ov_rule or "CUT", gd)')
+real_asn = E.auto_sell_now; E.auto_sell_now = mnv
+E.CH_BUF["rows"].clear(); E.CH_GRAD.update(pend=[], veto={})
+go("mutant veto no rule", tk=IN, hold=hl_armed, price=0.1)
+E.auto_sell_now = real_asn
+ok("mutant: a veto with no rule sale to overrule is caught", any(r.get("would_do") == "HOLD" and r.get("acted") for r in E.CH_BUF["rows"]))
+E.chooser_grad_overrule = real_ov2
+# the sign of the pooled value of a veto row: a hold that lost reads as the sale having beaten HOLD
+E.store_x("delete from chooser_shadow")
+for i in range(20):
+    E.store_x(INS3, (NOW - 20 * 86400 + i * 50000.0, "V%d" % i, "HOLD", "CUT", -40.0 + (1 if i % 2 else -1), 1, "explore", 4.0, 40.0, None, 0.5))
+pv_ok = E.chooser_grad_posts(NOW)["CUT"]["all"]["mean"]
+msg = mutate("chooser_grad_posts", "gain_c=None if g is None else -g,", "gain_c=None if g is None else g,")
+real_gp = E.chooser_grad_posts; E.chooser_grad_posts = msg
+pv_mut = E.chooser_grad_posts(NOW)["CUT"]["all"]["mean"]
+E.chooser_grad_posts = real_gp
+ok("M: a veto row that held worse than the sale counts as the sale beating HOLD (positive), and flipping the sign is caught", pv_ok > 0 and pv_mut < 0)
+E.store_x("delete from chooser_shadow")
+# a veto's pending charge is its own: a later sale spend and release on the same position never drops it, and the 6h stamp survives a restart
+E.CH_GRAD.update(pend=[], veto={}, loaded=False)
+E.chooser_grad_spend("Z1", 2.0, NOW, kind="veto"); E.chooser_grad_spend("Z1", 3.0, NOW); E.chooser_grad_release("Z1")
+ok("M: releasing a sale's spend keeps the same position's veto charge", [x[1] for x in E.CH_GRAD["pend"]] == ["Z1|veto"])
+E.CH_GRAD["veto"]["Z1"] = NOW; E._grad_pend_save()
+E.CH_GRAD.update(pend=[], veto={}, loaded=False); E._grad_pend_load(NOW + 600)
+ok("M: after a restart the veto stamp and its charge are read back (no duplicate veto row)", E.CH_GRAD["veto"].get("Z1") == NOW and [x[1] for x in E.CH_GRAD["pend"]] == ["Z1|veto"])
+E.CH_GRAD.update(pend=[], veto={}, loaded=False); E._grad_pend_load(NOW + 7 * 3600)
+ok("M: a stamp older than six hours is not carried over", "Z1" not in E.CH_GRAD["veto"])
