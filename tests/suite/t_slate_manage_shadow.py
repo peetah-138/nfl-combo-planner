@@ -214,7 +214,7 @@ def Ec():
     ok("E5 two days only is COLLECTING (3+ days)", G(gate_rows(25, days=2), "nfl", "SELL", set())["verdict"] == "COLLECTING")
     ok("E6 rows from a game not in play never count", G(gate_rows(25, live=0), "nfl", "SELL", set())["verdict"] == "COLLECTING")
     ok("E7 another league's rows do not count", G(gate_rows(25, league="nba"), "nfl", "SELL", set())["verdict"] == "COLLECTING")
-    ok("E8 losing episodes FAIL", G(gate_rows(25, base=-10.0), "nfl", "SELL", set())["verdict"] == "FAILS")
+    ok("E8 losing episodes are rejected", G(gate_rows(25, base=-10.0), "nfl", "SELL", set())["verdict"] == "FAILS")
     ok("E9 hedge needs 30 episodes, not 20", G(gate_rows(25, "HEDGE"), "nfl", "HEDGE", set())["verdict"] == "COLLECTING"
        and G(gate_rows(32, "HEDGE"), "nfl", "HEDGE", set())["verdict"] == "QUALIFIES")
     ok("E10 double down needs 30 episodes too", G(gate_rows(25, "DOUBLE_DOWN"), "nfl", "DOUBLE_DOWN", set())["verdict"] == "COLLECTING"
@@ -296,7 +296,7 @@ def report():
     ok("R9 the report makes no network request and never writes", not any(w in src for w in ("urllib", "requests", "socket", "http.client", "insert into", "update ", "delete from")))
 
 
-BEGIN, END = "# ---- slate PR 4a:", "# ---- slate PR 3b:"
+BEGIN, END = "# ---- slate PR 4a:", "# ---- Slate PR 3 (measure only)"
 
 
 def scan(src):
