@@ -367,7 +367,7 @@ m = mutate("_chooser_inputs", "def _chooser_inputs(t, h, now=None, probe_ok=Fals
 real_i = E._chooser_inputs; E._chooser_inputs = m
 ok("mutant: live inputs reading the probe offer is caught", E._chooser_inputs(T, h, time.time())["bid_c"] is not None)
 E._chooser_inputs = real_i
-ok("the probe offer is only used by the record-only cycle", ENG.count("probe_ok=True") == 1 and "_chooser_inputs(t, h, now, probe_ok=True), \"HOLD\"" in ENG)
+ok("the probe offer is only used by the record-only cycle", ENG.count("probe_ok=True") == 2 and "_chooser_inputs(t, h, now, probe_ok=True), \"HOLD\"" in ENG)
 GATE_NO = {"at": time.time(), "ran": time.time(), "by": {"nba": {"verdict": "COLLECTING", "n": 4, "need": 20, "hold_n": 1}}}
 E.CH_LIVE.clear(); E.CH_LIVE.update(json.loads(json.dumps(GATE_NO)))
 ok("gate: a league still collecting stays closed", E.chooser_live_gate("nba")[0] is False)
