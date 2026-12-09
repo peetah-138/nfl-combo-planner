@@ -39117,7 +39117,7 @@ CHOOSER = {"edge_c": 5.0,        # a non-HOLD action must beat HOLD by MORE than
 CH_BUF = {"rows": [], "edge": [], "expo": [], "seen": {}, "xseen": 0.0, "lock": threading.Lock(), "ddl": None}
 CH_ACTIONS = ("HOLD", "SELL", "HEDGE", "CUT")
 # (#221) Why an edge note was NOT written, counted in memory only (never stored, never read by any decision). `cycle` = since the last hourly note.
-CH_SKIP = {"cycle": {}, "total": {}, "noted": 0.0}
+CH_SKIP = {"cycle": {}, "total": {}, "noted": 0.0, "pm_tk": None}   # pm_tk: the first leg ticker with no board price since the last hourly note (ticker only)
 CH_SKIP_REASONS = ("q_missing", "price_missing", "price_out_of_range", "singles_stale", "self_sell_list", "single_not_live_or_pre")
 
 
@@ -39316,6 +39316,26 @@ def _chooser_skip(reason, n=1):
         pass
 
 
+def _chooser_skip_seen(key, now):
+    """Stamp a leg that wrote no row as seen (same pruning as `_chooser_put`) so its skip is counted once per CHOOSER["gap"]. Never raises."""
+    try:
+        with CH_BUF["lock"]:
+            if len(CH_BUF["seen"]) > 4000:
+                CH_BUF["seen"].clear()
+            CH_BUF["seen"][key] = now
+    except Exception:
+        pass
+
+
+def _chooser_skip_ticker(tk):
+    """Remember the first priceless leg's ticker (only a ticker, never an amount) for the hourly line. Never raises."""
+    try:
+        if not CH_SKIP.get("pm_tk"):
+            CH_SKIP["pm_tk"] = str(tk)[:60]
+    except Exception:
+        pass
+
+
 def chooser_skip_stats():
     """(#221) A copy of the skip counters: {"cycle": since the last hourly note, "total": since start}. Counts only."""
     return {k: dict(CH_SKIP[k]) for k in ("cycle", "total")}
@@ -39328,8 +39348,10 @@ def _chooser_skip_note(now, every=3600):
             return
         CH_SKIP["noted"] = now
         c, CH_SKIP["cycle"] = CH_SKIP["cycle"], {}
+        tk, CH_SKIP["pm_tk"] = CH_SKIP.get("pm_tk"), None
         if c:
-            console_note("chooser: edge notes skipped in the last hour: " + ", ".join("%s %d" % (k, c[k]) for k in sorted(c)))
+            console_note("chooser: edge notes skipped in the last hour: " + ", ".join("%s %d" % (k, c[k]) for k in sorted(c))
+                         + (f" (first leg with no board price: {tk})" if tk and c.get("price_missing") else ""))
     except Exception:
         pass
 
@@ -39343,6 +39365,9 @@ def _chooser_edge_rows(t, kind, league, legs, now):
             if not _chooser_due(("e", t, tk), now):
                 continue                                # (#221) just written inside the gap: normal, not counted
             _chooser_skip("q_missing" if q is None else "price_missing" if price is None else "price_out_of_range")
+            _chooser_skip_seen(("e", t, tk), now)       # count a priceless leg once per gap, not on every pass (observation only; no row, no decision)
+            if price is None:
+                _chooser_skip_ticker(tk)
             continue
         fee = single_fee(price)
         _chooser_put("edge", {"ts": now, "ticker": t, "leg": tk, "side": side or "yes", "kind": kind, "league": league,
