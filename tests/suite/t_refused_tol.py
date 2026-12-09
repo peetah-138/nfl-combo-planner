@@ -153,7 +153,7 @@ noisy = [row(i, 1 - rng.gauss(0.05, 0.12)) for i in range(40)]      # t is about
 plain = E.knob_evidence([(r["ts"], 1.0 - r["l30"], 1.0) for r in noisy], 40, 0)
 ok("test data: clears the plain bar but not the strict one", plain["ok"] and 2.0 <= plain["t"] < 3.0)
 gn = E.refused_tol_gate_rows(noisy)
-ok("strict gate (se 3.0): FAILS where the plain gate would have qualified", gn[0]["group"] == "all" and gn[0]["tol"] == 0.02 and gn[0]["verdict"] == "FAILS")
+ok("strict gate (se 3.0): does not qualify where the plain gate would have qualified", gn[0]["group"] == "all" and gn[0]["tol"] == 0.02 and gn[0]["verdict"] == "FAILS")
 clean = [row(i, 0.85 + (0.01 if i % 2 else -0.01)) for i in range(30)]
 gc = E.refused_tol_gate_rows(clean)
 ok("a clean 15% worse-later record qualifies at every tolerance", [x["verdict"] for x in gc if x["group"] == "all"] == ["QUALIFIES"] * 3)
@@ -168,7 +168,7 @@ tiered = [row(i, 0.9, w=(0, 0, 1)) for i in range(30)]
 gt = E.refused_tol_gate_rows(tiered)
 ok("only rows a tolerance would take are scored for it", [x["n"] for x in gt if x["group"] == "all"] == [0, 0, 30])
 ok("a restricted row (null) is never scored", all(x["n"] == 0 for x in E.refused_tol_gate_rows([row(i, 0.8, w=(None, None, None)) for i in range(30)])))
-ok("a worse-than-bar-loser record (the later offers improved) FAILS", [x["verdict"] for x in E.refused_tol_gate_rows([row(i, 1.2 + (0.01 if i % 2 else -0.01)) for i in range(30)]) if x["group"] == "all"] == ["FAILS"] * 3)
+ok("a worse-than-bar-loser record (the later offers improved) does not qualify", [x["verdict"] for x in E.refused_tol_gate_rows([row(i, 1.2 + (0.01 if i % 2 else -0.01)) for i in range(30)]) if x["group"] == "all"] == ["FAILS"] * 3)
 strict_mut = mutant(E.refused_tol_gate_rows, "KNOB_EVIDENCE_STRICT", "KNOB_EVIDENCE")
 ok("mutant caught: the strict bar swapped for the plain one", strict_mut(noisy)[0]["verdict"] != gn[0]["verdict"])
 nwould = mutant(E.refused_tol_gate_rows, "r.get(col) == 1", "True")
