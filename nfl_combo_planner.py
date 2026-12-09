@@ -13,7 +13,7 @@ from urllib.parse import quote, unquote
 import requests
 
 SEED = None  # leave as is
-VERSION = "2026.12.09.179"
+VERSION = "2026.12.09.180"
 UPDATE_URL = "https://raw.githubusercontent.com/peetah-138/nfl-combo-planner/main"   # new versions (your GitHub repo)
 
 # Starting values. The settings screen changes these for you and remembers them.
@@ -7557,7 +7557,7 @@ def auto_sell_now(plan):
                 continue
             why, floor = take_profit_reason(t, h, cut_ready.get(t, False))
             ov_rule, gd, orig_why = None, None, why
-            if (why in GRAD["overruled"] or cut_trig.get(t) or cut_ready.get(t)) and chooser_graduated_on():
+            if (why in GRAD["overruled"] or cut_trig.get(t) or cut_ready.get(t)) and chooser_graduated_on() and not sl_ready.get(t):   # Pete's stop-loss (sl_ready) is never overruled, neither by a chooser sale nor by a hold veto: the rule stands
                 try:                                      # (graduated live) the chooser decides inside its share only when ITS limits and numbers pass right now; otherwise the fixed rule stands
                     gd = chooser_grad_overrule(t, h)
                 except Exception:
@@ -7568,7 +7568,7 @@ def auto_sell_now(plan):
                     if gd["mode"] == "veto" and not (ov_rule and chooser_grad_veto_note(t, h, ov_rule, gd)):
                         gd = None                         # a hold needs a rule sale to overrule and a recorded, budgeted row; else the rule stands
                     if gd:
-                        why = None                        # Pete's stop-loss (sl_ready) never yields; the learned/default cut flags stay as they are
+                        why = None                        # (sl_ready never gets here: the whole overrule is skipped for it) the learned/default cut flags stay as they are
                 else:
                     gd = None
             gd_sell = bool(gd and gd["mode"] == "sell")
@@ -40664,10 +40664,15 @@ def _grad_pend_load(now):
         CH_GRAD["loaded"] = True
         have = {x[1] for x in CH_GRAD["pend"]}
         for t, v in (load_json(GRAD_PEND, {}) or {}).items():
-            if t.startswith("veto|") and isinstance(v, list) and v and now - float(v[0]) < GRAD["veto_hold"]:
-                CH_GRAD["veto"].setdefault(t[5:], float(v[0]))
-            elif t not in have and isinstance(v, list) and len(v) == 2 and now - float(v[0]) < GRAD["pend_ttl"]:
-                CH_GRAD["pend"].append((float(v[0]), t, float(v[1])))
+            try:                                           # one bad entry never costs the good ones
+                if t.startswith("veto|") and isinstance(v, list) and v and now - float(v[0]) < GRAD["veto_hold"]:
+                    CH_GRAD["veto"].setdefault(t[5:], float(v[0]))
+                elif t not in have and isinstance(v, list) and len(v) == 2 and now - float(v[0]) < GRAD["pend_ttl"]:
+                    amt = float(v[1])
+                    if amt == amt and amt != float("inf"):
+                        CH_GRAD["pend"].append((float(v[0]), t, max(0.0, amt)))
+            except Exception:
+                continue
     except Exception:
         pass
 
@@ -40814,6 +40819,8 @@ def chooser_grad_overrule(t, h, now=None):
         ev = dec["ev"]
         if ev["HOLD"] - ev[act] <= edge:                # holding must beat the rule's own sale by more than the margin, or the rule stands
             return None
+        if not chooser_grad_act_ok(t, gu, now, budget=False)[0]:
+            return None                                 # a hold stands only while Pause is off, Full auto is on and not braked, and the loss limit and daily cap allow (unreadable: the rule stands)
         if (t not in CH_GRAD["veto"] or now - CH_GRAD["veto"][t] >= GRAD["veto_hold"]) and not chooser_grad_budget_ok(gu, now=now):
             return None                                 # a NEW veto needs room in the week's budget; one already charged stays
         return {"mode": "veto", "act": act, "giveup": gu, "ev": dict(ev)}
@@ -40845,7 +40852,7 @@ def chooser_grad_veto_note(t, h, ov_rule, ov, now=None):
         return False
 
 
-def chooser_grad_act_ok(t, o_value, now=None):
+def chooser_grad_act_ok(t, o_value, now=None, budget=True):
     """(ok, why) at act time, re-read right now for an exploration act: Pause, the daily cap, Full auto's own outer limits (on, not braked, the loss limit), and
     the week's budget with this act counted. Anything unreadable refuses."""
     try:
@@ -40854,7 +40861,7 @@ def chooser_grad_act_ok(t, o_value, now=None):
         fc = fa_check(paused=trading_paused())
         if not fc.get("on") or fc.get("brake"):
             return False, "Full auto's own limits are holding it back"
-        if not chooser_grad_budget_ok(o_value, GRAD["budget_pct"] * float(fc.get("cap") or 0.0), now):
+        if budget and not chooser_grad_budget_ok(o_value, GRAD["budget_pct"] * float(fc.get("cap") or 0.0), now):
             return False, "this week's trial budget is used up"
         return True, ""
     except Exception:
