@@ -39834,7 +39834,7 @@ def _chooser_day_date(ts):
 
 
 def chooser_day_bucket(league, ts):
-    """PURE. 0..99 from a stable hash (sha256, own salt) of league + local game date, so a whole game day is entirely train or entirely
+    """PURE. 0..99 from a stable hash (sha256, own salt) of league + fixed US Eastern game day (6 a.m. cutover), so a whole game day is entirely train or entirely
     holdout; None when the day cannot be told (that bet is left out of both sides)."""
     try:
         k = chooser_day_key(league, ts)
@@ -49461,6 +49461,20 @@ def _slate_wk_key(code, kick):
         return None
 
 
+def _slate_week_now(code, now, weeks=()):
+    """The week key the slate screen shows right now. NFL: fs_week_key (Monday night is still this week, the next week from Tuesday).
+    College football (Thursday to Saturday games): its own Thursday, then the same Tuesday roll as the NFL, so Sunday and Monday still show
+    the weekend's results and Tuesday on shows the coming Thursday. If that week has no rows but the other one does, the other is used.
+    Display only. Pure."""
+    if code == "nfl":
+        return fs_week_key(now)
+    d = dt.datetime.fromtimestamp(now, PACIFIC).date()
+    back = (d.weekday() - 3) % 7                          # days since Thursday
+    last, nxt = (d - dt.timedelta(days=back)).isoformat(), (d + dt.timedelta(days=(7 - back) % 7 or 7)).isoformat()
+    order = (last, nxt) if back < 5 else (nxt, last)
+    return next((k for k in order if k in weeks), order[0])
+
+
 def _slate_when(ts):
     try:
         t = dt.datetime.fromtimestamp(float(ts), PACIFIC)
@@ -49505,7 +49519,6 @@ def slate_view(code="nfl", now=None):
         except (TypeError, ValueError):
             now = time.time()
         empty["league"] = code
-        wk_now = fs_week_key(now) if code == "nfl" else _slate_week(code, now)
         with _SPLOCK:
             plan = [dict(r) for r in SLATE_PLAN["buf"].values() if r.get("league") == code and r.get("kick")]
             labels = dict(SLATE_PLAN["labels"])
@@ -49513,6 +49526,7 @@ def slate_view(code="nfl", now=None):
         for r in plan:
             r["_wk"] = _slate_wk_key(code, r["kick"])
         weeks = {r["_wk"] for r in plan if r["_wk"]}
+        wk_now = _slate_week_now(code, now, weeks)
         wk = wk_now if wk_now in weeks else None
         if wk is None:
             return empty
