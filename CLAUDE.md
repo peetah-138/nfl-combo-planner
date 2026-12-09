@@ -3207,7 +3207,7 @@ ignored, gate dedupe removed), `t_chooser_report.py`.
   `t_chooser_cuthedge.py`.
 
 
-- **Graduated live chooser: the chooser acts from day one on a small, capped share (PR #248; see docs/changes/248-chooser-graduated-live.md).** This
+- **Graduated live chooser: the chooser acts from day one on a small, capped share (PR #1078; see docs/changes/248-chooser-graduated-live.md).** This
   SUPERSEDES the older "the chooser acts only where the gate passes" wording above for SELL and CUT (HEDGE joins after 10 real fills). Switch
   `chooser_graduated` (default ON; `SHARED_KEYS`, the watcher's synced keys and both Settings lists, strict read: a malformed value is OFF; needs
   `chooser_shadow`). `chooser_live_fraction(league, action)` is the share of positions the chooser decides: 100% where the old strict
@@ -3223,7 +3223,7 @@ ignored, gate dedupe removed), `t_chooser_report.py`.
   must come from price, state, fees and variance), and no real offer means no decision. HARD BUDGET: exploration spend (contracts times price of
   acted `source='explore'` rows, last 7 days, plus approvals not yet saved) never exceeds 15% of the effective daily cap per week
   (`chooser_grad_budget_ok`, re-read at act time with Pause, the daily cap and Full auto's brake by `chooser_grad_act_ok`; a failed sale gives its
-  approval back). BACK-DOWN: real acted exploration rows with P(beats HOLD) < 0.2 over 15+ episodes, or a fill gap over twice the edge, halve the
+  approval back). BACK-DOWN: real acted exploration rows with P(beats HOLD) < 0.2 over 15+ episodes, or a fill gap (model value minus what fills got) over twice the 5 cent edge across 15+ pairs, halve the
   share (again at 30+ and 60+); under 2% reads as 0, the only path to zero, and it recovers by itself as the evidence does (stateless, no stored off
   switch). HEDGE share is 0 until 10 real SELL/CUT fills. Double-down is untouched. Acted rows carry `source='explore'` and `contracts` (new columns);
   a sale that agrees with an overruled rule is stamped with that rule's action in `rules_did` (not HOLD) so it is never scored as beating HOLD.

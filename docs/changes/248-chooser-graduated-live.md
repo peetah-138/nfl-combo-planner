@@ -16,7 +16,7 @@ Today the Kalshi mid beats our win-chance models. An exploration decision never 
 ## Budget and back-down
 
 - Hard weekly budget: exploration spend (contracts times price of acted `source='explore'` rows, plus approvals not yet saved) never exceeds 15% of the effective daily cap. At the default $30 cap that is about $4.50 per week, which allows very few explore sales. It is re-read at act time with Pause, the daily cap, Full auto's brake and loss limit.
-- Back-down: acted exploration rows with P(beats HOLD) < 0.2 over 15+ episodes, or a clearly large fill gap, halve the share (again at 30+ and 60+). Under 2% reads as 0: the only path to zero, and it recovers on its own as evidence does. No stored off switch.
+- Back-down: acted exploration rows with P(beats HOLD) < 0.2 over 15+ episodes, or a fill gap (model value minus what fills got) over twice the 5 cent edge across 15+ pairs, halve the share (again at 30+ and 60+). Under 2% reads as 0: the only path to zero, and it recovers on its own as evidence does. No stored off switch.
 
 ## What stays untouched (outer limits)
 
