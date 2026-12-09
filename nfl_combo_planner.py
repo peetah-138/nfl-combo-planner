@@ -40613,6 +40613,27 @@ def _chooser_off_text(name, flag):
     return "%s: off, and not keeping score right now (score-keeping is switched off)." % name
 
 
+def chooser_why_lines(by, word):
+    """PURE. (#243) The plain 'why not acting yet' sentence per league for ONE action, from the gate's own counts. Counts only, no dollars, no
+    balances. A league that has passed gets no line (the main line already says it is acting). Display only: it changes no gate, bar or order."""
+    out = []
+    try:
+        for lg, v in sorted((by or {}).items()):
+            if not isinstance(v, dict) or v.get("verdict") == "QUALIFIES":
+                continue
+            n, need = int(v.get("n") or 0), int(v.get("need") or 0)
+            if v.get("verdict") == "FAILS":
+                why = "tested, and it did not beat the old rules, so it stays off"
+            elif n < need:
+                why = "still collecting evidence (%d of %d comparisons)" % (n, need)
+            else:
+                why = "has %d comparisons, still waiting on the extra checks (separate days and a held-back test)" % n
+            out.append("%s check for %s: %s." % (word, str(lg).upper(), why))
+    except Exception:
+        return []
+    return out
+
+
 def chooser_live_view():
     """The read-only Settings line: {"on", "text"}. Counts only, no dollars. Never raises."""
     try:
@@ -40624,6 +40645,7 @@ def chooser_live_view():
         tail = "" if _chooser_full_auto() else " Full auto is off, so nothing is sold from it."
         if not CFG.get("auto_sell"):
             tail += " Auto cash-out is off, so nothing is sold from it."
+        tail += "".join(" " + x for x in chooser_why_lines(by, "Sell"))
         if live:
             others = [v["n"] for lg, v in by.items() if lg not in live]
             return {"on": True, "text": "Per-game selling: selling in %s, where its own results have beaten the old rules; still learning in the rest%s.%s"
@@ -40657,6 +40679,8 @@ def chooser_cuthedge_view():
             tail += " Auto cash-out is off, so nothing is sold from it."
         if not CFG.get("auto_hedge"):
             tail += " A hedge waits for 'Hedge instead when it locks in more' to be on."
+        for a, word in (("CUT", "Cut"), ("HEDGE", "Hedge")):
+            tail += "".join(" " + x for x in chooser_why_lines((CH_LIVE.get("act") or {}).get(a) or {}, word))
         return {"on": True, "text": "Per-game cutting and hedging: %s.%s" % ("; ".join(parts + learn), tail)}
     except Exception:
         return {"on": False, "text": ""}
