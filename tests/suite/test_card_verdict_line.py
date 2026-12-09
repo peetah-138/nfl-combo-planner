@@ -79,7 +79,7 @@ with sync_playwright() as pw:
 
     r = lines(combo("hold", "holding: nothing else beats holding by more than 5 cents per contract"))
     check("holding: plain main line", r and r["main"] == "Smart check: holding for now \u2014 selling would not beat holding by enough")
-    check("holding: old rules kept, labelled, secondary", r and len(r["old"]) == 2 and all(o.startswith("Old rule") for o in r["old"]) and r["old"][0].startswith("Old rule (take profit):") and "Take profit" not in r["old"][0] and "waiting" in r["old"][0])
+    check("holding: old rules kept, labelled, secondary", r and len(r["old"]) == 2 and all(o.startswith("Old rule") for o in r["old"]) and r["old"][0].startswith("Old rule (take profit):") and "Take profit" not in r["old"][0] and "backup rule" in r["old"][0])
     check("holding: main line comes before the old rules", r and r["all"].index("Smart check") < r["all"].index("Old rule"))
     r = lines(combo("hold", "holding: no real offer or hedge to compare with"))
     check("no buyer offer: honest line", r and r["main"] == "Smart check: no buyer offer to compare yet")
