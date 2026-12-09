@@ -23,7 +23,8 @@ E.save_json(E.GRAD_PEND, {"veto|FUT": [NOW + 3 * 86400, 0.0], "veto|OLD": [NOW -
 E._grad_pend_load(NOW)
 ok("future veto stamp is not accepted", "FUT" not in E.CH_GRAD["veto"])
 ok("a past veto stamp inside the hold is accepted", abs(E.CH_GRAD["veto"].get("OLD", 0) - (NOW - 3600)) < 1e-6)
-ok("a future-dated pending approval is not accepted, a young one is", [x[1] for x in E.CH_GRAD["pend"]] == ["YNG"])
+ok("a future-dated pending approval is kept as of now (a skewed clock fails closed), a young one is kept",
+   [x[1] for x in sorted(E.CH_GRAD["pend"], key=lambda x: x[1])] == ["FUTP", "YNG"] and all(abs(x[0] - w) < 1e-3 for x, w in zip(sorted(E.CH_GRAD["pend"], key=lambda x: x[1]), (NOW, NOW - 60))))
 fresh()
 E.save_json(E.GRAD_PEND, {"veto|EDGE": [NOW, 0.0]})
 E._grad_pend_load(NOW)
@@ -40,7 +41,7 @@ ok("the other card lines are unchanged", E.card_reason(E.CARD_LINES["hold"]) == 
 ok("the full backup line is unchanged for a standalone line", E.CARD_BACKUP_LINE.startswith("The backup rule"))
 ok("spend line says cautious, not brake", E._fa_spend_line(1, 0.6, 0.81) == "Daily cap at 30% of yours (cautious 50% x autopilot 60%); bets at 40% size.")
 rows = E.chooser_why_lines({"nba": {"verdict": "COLLECTING", "n": 4, "need": 20, "frac": 0.1, "used": 0.2, "back": 0}}, "Sell")
-ok("trial acts line says sales or cuts", bool(rows) and "of 10 trial sales or cuts)" in rows[0] and "trial acts" not in rows[0])
+ok("trial line says actions (it counts vetoes and hedges too)", bool(rows) and "of 10 trial actions)" in rows[0] and "trial acts)" not in rows[0])
 E.CFG.update(chooser_live=True, chooser_shadow=True, chooser_graduated=False)
 _real = (E.chooser_live_refresh, E.chooser_grad_refresh)
 E.chooser_live_refresh = lambda *a, **k: None
@@ -79,7 +80,7 @@ ok("8 threads spending and releasing: no error and nothing lost or doubled", not
 # 4. a saved trade is not counted twice
 fresh()
 E.CH_GRAD["pend"] = [(NOW - 100, "A", 1.0), (NOW - 90, "B|veto", 2.0), (NOW - 80, "C", 3.0), (NOW - 10, "A", 4.0)]
-E._grad_pend_flushed([{"ticker": "A", "ts": NOW - 95}, {"ticker": "B", "ts": NOW - 90}, {"ticker": "Z", "ts": NOW}])
+E._grad_pend_flushed([{"ticker": "A", "ts": NOW - 95}, {"ticker": "B", "ts": NOW - 90, "would_do": "HOLD"}, {"ticker": "Z", "ts": NOW}])
 ok("approvals whose rows are saved drop out; a later approval of the same position and unrelated ones stay",
    sorted((x[1], x[2]) for x in E.CH_GRAD["pend"]) == [("A", 4.0), ("C", 3.0)])
 E.CH_GRAD.update(spent=5.0)
@@ -91,8 +92,8 @@ fresh()
 E.CFG.update(chooser_graduated=True)
 E._chooser_table = lambda: True
 E.STORE["db"] = True
-saved = [{"ticker": "S1", "ts": NOW - 20}]
-E.store_rows = lambda q, p=(): saved if "select ticker, ts" in q else ([{"s": 2.5, "n": 1}] if "sum(" in q else [{"n": 0}])
+saved = [{"ticker": "S1", "ts": NOW - 20, "giveup": 2.5, "would_do": "SELL"}]
+E.store_rows = lambda q, p=(): saved if "select ticker, ts" in q else [{"n": 0}]
 E.chooser_grad_posts = lambda now: {}
 E.fa_check = lambda **k: {"cap": 10.0}
 E.trading_paused = lambda: False
@@ -101,6 +102,40 @@ E.CH_GRAD["pend"] = [(NOW - 30, "S1", 2.5)]
 E.CH_GRAD["loaded"] = True
 E.chooser_grad_refresh(NOW, force=True)
 ok("refresh: the saved row's own pending entry is dropped, so the total is not doubled", E.CH_GRAD["pend"] == [] and abs(E.chooser_grad_used(NOW) - 2.5) < 1e-9)
+
+# kind-aware: a hold (veto) row clears only a veto key, a sale row only a plain key
+fresh()
+E.CH_GRAD["pend"] = [(NOW - 50, "K", 1.0), (NOW - 50, "K|veto", 2.0)]
+E._grad_pend_flushed([{"ticker": "K", "ts": NOW - 40, "would_do": "HOLD"}])
+ok("a hold row clears only the veto approval", [x[1] for x in E.CH_GRAD["pend"]] == ["K"])
+E.CH_GRAD["pend"] = [(NOW - 50, "K", 1.0), (NOW - 50, "K|veto", 2.0)]
+E._grad_pend_flushed([{"ticker": "K", "ts": NOW - 40, "would_do": "HEDGE"}])
+ok("a hedge row clears only the plain approval", [x[1] for x in E.CH_GRAD["pend"]] == ["K|veto"])
+# interleaving: a row saved between two reads never leaves a trade counted zero times, and the pending entry stays visible during the refresh
+fresh()
+E.CH_GRAD["pend"] = [(NOW - 30, "S2", 3.0)]
+E.CH_GRAD["loaded"] = True
+E.CH_GRAD.update(spent=0.0, acts=0, ran=0.0)
+reads = []
+seen = []
+def _rows(q, p=()):
+    if "select ticker, ts" in q:
+        reads.append(1)
+        seen.append(("during", list(E.CH_GRAD["pend"]), E.chooser_grad_used(NOW)))   # the refresh is mid-way: the pending entry still counts
+        return [] if len(reads) == 1 else [{"ticker": "S2", "ts": NOW - 20, "giveup": 3.0, "would_do": "SELL"}]
+    return [{"n": 0}]
+E.store_rows = _rows
+E.chooser_grad_refresh(NOW, force=True)
+ok("one select only (the total and the flush set come from the same rows)", len(reads) == 1)
+ok("mid-refresh the pending entry still counts once", seen and abs(seen[0][2] - 3.0) < 1e-9)
+ok("a row the select did not see leaves its pending entry (counted once, never zero)", [x[1] for x in E.CH_GRAD["pend"]] == ["S2"] and abs(E.chooser_grad_used(NOW) - 3.0) < 1e-9)
+E.CH_GRAD.update(ran=0.0)
+E.chooser_grad_refresh(NOW + 1, force=True)
+ok("the next refresh sees the saved row: total moves in and the entry goes together, once", E.CH_GRAD["pend"] == [] and abs(E.chooser_grad_used(NOW + 1) - 3.0) < 1e-9)
+# the candidate loop's switch is cleared even if the loop raises
+src = open(E.__file__).read()
+i = src.index("_fa_pass_begin()  "); j = src.index("_fa_pass_end()", i)
+ok("auto_sell_now clears the candidate-loop read in a finally", "finally:" in src[j - 60:j])
 
 # 5. one Full auto read per candidate loop, same answers
 calls = []

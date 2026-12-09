@@ -7546,83 +7546,85 @@ def auto_sell_now(plan):
         for t in fs_ice:
             cut_ready[t] = False                          # nor a learned loss cut
         _fa_pass_begin()                                  # one read of Full auto's state for this whole candidate loop, not one per candidate
-        for t, h in list(MINE["hold"].items()):          # Pete's profit rules, on every live combo
-            if t in fs_ice:
-                got = fs_cand(t, h) if (t in fs_t and not hands_off(t)) else None
-                if got and time.time() - asked.get(t, 0) >= 90:
+        try:
+            for t, h in list(MINE["hold"].items()):          # Pete's profit rules, on every live combo
+                if t in fs_ice:
+                    got = fs_cand(t, h) if (t in fs_t and not hands_off(t)) else None
+                    if got and time.time() - asked.get(t, 0) >= 90:
+                        asked[t] = time.time()
+                        cands.append((t, got[1], got[0]))
+                        MINE.setdefault("fs_min", {})[t] = got[2]
+                    continue
+                if any(c[0] == t for c in cands) or hands_off(t):
+                    continue
+                why, floor = take_profit_reason(t, h, cut_ready.get(t, False))
+                ov_rule, gd, orig_why = None, None, why
+                if (why in GRAD["overruled"] or cut_trig.get(t) or cut_ready.get(t)) and chooser_graduated_on() and not sl_ready.get(t):   # Pete's stop-loss (sl_ready) is never overruled, neither by a chooser sale nor by a hold veto: the rule stands
+                    try:                                      # (graduated live) the chooser decides inside its share only when ITS limits and numbers pass right now; otherwise the fixed rule stands
+                        gd = chooser_grad_overrule(t, h)
+                    except Exception:
+                        gd = None                             # any error: the old rule path decides, exactly as before
+                    if gd and (why is None or why in GRAD["overruled"]):
+                        if why:
+                            ov_rule = "CUT" if why == "cut loss" else "SELL"
+                        if gd["mode"] == "veto" and not (ov_rule and chooser_grad_veto_note(t, h, ov_rule, gd)):
+                            gd = None                         # a hold needs a rule sale to overrule and a recorded, budgeted row; else the rule stands
+                        if gd:
+                            why = None                        # (sl_ready never gets here: the whole overrule is skipped for it) the learned/default cut flags stay as they are
+                    else:
+                        gd = None
+                gd_sell = bool(gd and gd["mode"] == "sell")
+                loss_block = bool(sl_ready.get(t) or ((cut_ready.get(t) or cut_trig.get(t)) and not gd_sell))
+                if why and time.time() - asked.get(t, 0) >= 90:
                     asked[t] = time.time()
-                    cands.append((t, got[1], got[0]))
-                    MINE.setdefault("fs_min", {})[t] = got[2]
-                continue
-            if any(c[0] == t for c in cands) or hands_off(t):
-                continue
-            why, floor = take_profit_reason(t, h, cut_ready.get(t, False))
-            ov_rule, gd, orig_why = None, None, why
-            if (why in GRAD["overruled"] or cut_trig.get(t) or cut_ready.get(t)) and chooser_graduated_on() and not sl_ready.get(t):   # Pete's stop-loss (sl_ready) is never overruled, neither by a chooser sale nor by a hold veto: the rule stands
-                try:                                      # (graduated live) the chooser decides inside its share only when ITS limits and numbers pass right now; otherwise the fixed rule stands
-                    gd = chooser_grad_overrule(t, h)
-                except Exception:
-                    gd = None                             # any error: the old rule path decides, exactly as before
-                if gd and (why is None or why in GRAD["overruled"]):
-                    if why:
-                        ov_rule = "CUT" if why == "cut loss" else "SELL"
-                    if gd["mode"] == "veto" and not (ov_rule and chooser_grad_veto_note(t, h, ov_rule, gd)):
-                        gd = None                         # a hold needs a rule sale to overrule and a recorded, budgeted row; else the rule stands
-                    if gd:
-                        why = None                        # (sl_ready never gets here: the whole overrule is skipped for it) the learned/default cut flags stay as they are
-                else:
-                    gd = None
-            gd_sell = bool(gd and gd["mode"] == "sell")
-            loss_block = bool(sl_ready.get(t) or ((cut_ready.get(t) or cut_trig.get(t)) and not gd_sell))
-            if why and time.time() - asked.get(t, 0) >= 90:
-                asked[t] = time.time()
-                cands.append((t, 1.0, why))
-            elif gd and gd["mode"] == "veto":
-                continue                                  # held on purpose (recorded): no sale, no hedge, no double down on top of it this pass
-            elif not why and time.time() - asked.get(t, 0) >= 90:
-                pick = chooser_live_pick(t, h)            # (chooser PR B) the per-game SELL, only where this league's evidence gate passed (memory only)
-                picked = False
-                if pick:
-                    picked = True
-                    asked[t] = time.time()
-                    cands.append((t, 1.0, "chooser sell"))
-                    MINE.setdefault("ch_line", {})[t] = pick["line"]
-                    if ov_rule:
-                        pick["overruled"] = ov_rule       # the rule the chooser overruled: stamped on its evidence row so an agreeing sale is not scored as beating HOLD
-                    if gd_sell and orig_why:
-                        pick["orig_why"] = orig_why       # the rule it silenced: put back if a limit refuses the chooser's own sale at the last check
-                    MINE.setdefault("ch_pick", {})[t] = pick
-                elif not loss_block:
-                    # (chooser PR C) the per-game CUT and HEDGE, each only where this league's own record for THAT action passed its gate, and never
-                    # where a loss rule is ready or triggered (sl_ready, cut_ready, cut_trig) unless the chooser itself is the one selling; a failed try waits for a change like any sale (combo_wait_why)
-                    pick = chooser_cut_pick(t, h)
+                    cands.append((t, 1.0, why))
+                elif gd and gd["mode"] == "veto":
+                    continue                                  # held on purpose (recorded): no sale, no hedge, no double down on top of it this pass
+                elif not why and time.time() - asked.get(t, 0) >= 90:
+                    pick = chooser_live_pick(t, h)            # (chooser PR B) the per-game SELL, only where this league's evidence gate passed (memory only)
+                    picked = False
                     if pick:
                         picked = True
                         asked[t] = time.time()
-                        cands.append((t, 1.0, "chooser cut"))
+                        cands.append((t, 1.0, "chooser sell"))
                         MINE.setdefault("ch_line", {})[t] = pick["line"]
                         if ov_rule:
-                            pick["overruled"] = ov_rule
+                            pick["overruled"] = ov_rule       # the rule the chooser overruled: stamped on its evidence row so an agreeing sale is not scored as beating HOLD
                         if gd_sell and orig_why:
-                            pick["orig_why"] = orig_why
+                            pick["orig_why"] = orig_why       # the rule it silenced: put back if a limit refuses the chooser's own sale at the last check
                         MINE.setdefault("ch_pick", {})[t] = pick
-                    elif not gd_sell:
-                        if time.time() - began > AUTO_CASH_BUDGET:
-                            continue                      # (review follow-up) a hedge or double down is slow (fresh prices, an order): past the pass budget it waits for the next check, nothing marked as asked
-                        hp = chooser_hedge_pick(t, h)
-                        if hp:
+                    elif not loss_block:
+                        # (chooser PR C) the per-game CUT and HEDGE, each only where this league's own record for THAT action passed its gate, and never
+                        # where a loss rule is ready or triggered (sl_ready, cut_ready, cut_trig) unless the chooser itself is the one selling; a failed try waits for a change like any sale (combo_wait_why)
+                        pick = chooser_cut_pick(t, h)
+                        if pick:
+                            picked = True
                             asked[t] = time.time()
-                            try:
-                                chooser_hedge_act(t, h, hp, out)          # one order or nothing; never a sale on top of it this pass
-                            finally:
-                                FA_PASS["fc"] = None                  # a hedge may have bought: the next candidate reads Full auto's state fresh
-                        else:
-                            ask_later.append(t)               # (design 178) nobody has a real price on it yet: chooser_ask_run may ask for one (queue only, nothing is marked)
-                            dd_later.append(t)                    # (chooser PR D, post-176) DOUBLE DOWN is slow (fresh prices, an order): it runs AFTER the sale loop below, so it can never use up the pass budget before a protective sale
-                if gd_sell and not picked and orig_why:
-                    asked[t] = time.time()                # the chooser could not make its own sale after all (a limit, a race): the fixed rule it silenced is put back, fail closed
-                    cands.append((t, 1.0, orig_why))
-        _fa_pass_end()
+                            cands.append((t, 1.0, "chooser cut"))
+                            MINE.setdefault("ch_line", {})[t] = pick["line"]
+                            if ov_rule:
+                                pick["overruled"] = ov_rule
+                            if gd_sell and orig_why:
+                                pick["orig_why"] = orig_why
+                            MINE.setdefault("ch_pick", {})[t] = pick
+                        elif not gd_sell:
+                            if time.time() - began > AUTO_CASH_BUDGET:
+                                continue                      # (review follow-up) a hedge or double down is slow (fresh prices, an order): past the pass budget it waits for the next check, nothing marked as asked
+                            hp = chooser_hedge_pick(t, h)
+                            if hp:
+                                asked[t] = time.time()
+                                try:
+                                    chooser_hedge_act(t, h, hp, out)          # one order or nothing; never a sale on top of it this pass
+                                finally:
+                                    FA_PASS["fc"] = None                  # a hedge may have bought: the next candidate reads Full auto's state fresh
+                            else:
+                                ask_later.append(t)               # (design 178) nobody has a real price on it yet: chooser_ask_run may ask for one (queue only, nothing is marked)
+                                dd_later.append(t)                    # (chooser PR D, post-176) DOUBLE DOWN is slow (fresh prices, an order): it runs AFTER the sale loop below, so it can never use up the pass budget before a protective sale
+                    if gd_sell and not picked and orig_why:
+                        asked[t] = time.time()                # the chooser could not make its own sale after all (a limit, a race): the fixed rule it silenced is put back, fail closed
+                        cands.append((t, 1.0, orig_why))
+        finally:
+            _fa_pass_end()                               # never left on if the loop raises
         chooser_ask_run(ask_later, cands, asked, began)   # (design 178) at most one real ask; a SELL/CUT that the REAL price confirms joins cands, judged by the unchanged loop below
         for t, f, why in cands:
             if time.time() - began > AUTO_CASH_BUDGET:
@@ -40585,11 +40587,17 @@ def chooser_grad_refresh(now=None, force=False):
             return
         posts = chooser_grad_posts(now)
         fills = (store_rows("select count(*) n from chooser_shadow where acted=1 and would_do in ('SELL','CUT')") or [{"n": 0}])[0]["n"] or 0
-        sp_ = (store_rows("select coalesce(sum(coalesce(giveup, 0)), 0) s, count(*) n from chooser_shadow "
-                          "where acted=1 and source='explore' and ts>=?", (now - GRAD["week"],)) or [{"s": 0.0, "n": 0}])[0]   # the expected give-up of each explore act (sale or veto), not the sale value
-        spent, acts = sp_["s"] or 0.0, int(sp_["n"] or 0)
+        sx = store_rows("select ticker, ts, giveup, would_do from chooser_shadow where acted=1 and source='explore' and ts>=?", (now - GRAD["week"],)) or []   # ONE read: the total and the flush set come from the same rows
+        spent, acts = 0.0, len(sx)
+        for r in sx:
+            try:
+                spent += float(r.get("giveup") or 0.0)      # the expected give-up of each explore act (sale or veto), not the sale value
+            except Exception:
+                pass
         _grad_pend_load(now)
-        _grad_pend_flushed(store_rows("select ticker, ts from chooser_shadow where acted=1 and source='explore' and ts>=?", (now - GRAD["week"],)))
+        with GRAD_LOCK:                                      # the new total and the dropped approvals appear together: a trade is never seen zero times (briefly twice is fine)
+            CH_GRAD.update(spent=float(spent), acts=acts)
+            _grad_pend_flushed(sx)
         fc = fa_check(paused=trading_paused())
         limit = GRAD["budget_pct"] * float(fc.get("cap") or 0.0)
         fr = {"SELL": {}, "CUT": {}, "HEDGE": {}}
@@ -40675,11 +40683,11 @@ def _grad_pend_load(now):
             try:                                           # one bad entry never costs the good ones
                 if t.startswith("veto|") and isinstance(v, list) and v and 0 <= now - float(v[0]) < GRAD["veto_hold"]:      # a stamp dated in the future is not accepted
                     CH_GRAD["veto"].setdefault(t[5:], float(v[0]))
-                elif t not in have and isinstance(v, list) and len(v) == 2 and 0 <= now - float(v[0]) < GRAD["pend_ttl"]:
+                elif not t.startswith("veto|") and t not in have and isinstance(v, list) and len(v) == 2 and now - float(v[0]) < GRAD["pend_ttl"]:   # (a future-dated approval is kept as of now: a skewed clock counts it, never drops it)
                     amt = float(v[1])
                     if amt == amt and amt != float("inf"):
                         with GRAD_LOCK:
-                            CH_GRAD["pend"].append((float(v[0]), t, max(0.0, amt)))
+                            CH_GRAD["pend"].append((min(float(v[0]), now), t, max(0.0, amt)))
             except Exception:
                 continue
     except Exception:
@@ -40688,15 +40696,17 @@ def _grad_pend_load(now):
 
 def _grad_pend_flushed(saved):
     """An approval counted in memory is dropped once its acted row is saved (that row is in the week's spend already), so one trade is never counted
-    twice. `saved` = [{"ticker", "ts"}] of saved acted explore rows. A row matches an approval of the same position (the key's part before "|")
-    written at or after it was approved; a later approval of the same position is not matched by an earlier row."""
+    twice. `saved` = [{"ticker", "ts", "would_do"}] of saved acted explore rows. A row matches an approval of the same position (the key's part before "|")
+    and kind (a hold row clears only a "|veto" key, a sale or hedge row only a plain key), written at or after it was approved; a later approval of
+    the same position is not matched by an earlier row."""
     try:
         last = {}
         for r in saved or []:
             if r.get("ticker") is not None and r.get("ts") is not None:
-                last[r["ticker"]] = max(last.get(r["ticker"], 0.0), float(r["ts"]))
+                k = (r["ticker"], r.get("would_do") == "HOLD")
+                last[k] = max(last.get(k, 0.0), float(r["ts"]))
         with GRAD_LOCK:
-            keep = [x for x in CH_GRAD["pend"] if last.get(x[1].split("|", 1)[0], -1.0) < x[0] - 1e-6]
+            keep = [x for x in CH_GRAD["pend"] if last.get((x[1].split("|", 1)[0], x[1].endswith("|veto")), -1.0) < x[0] - 1e-6]
             if len(keep) != len(CH_GRAD["pend"]):
                 CH_GRAD["pend"] = keep
                 _grad_pend_save()
@@ -40887,7 +40897,8 @@ FA_PASS = {"on": False, "fc": None, "key": None, "th": None, "at": 0.0}   # one 
 
 def _fa_pass_begin():
     """Starts the sell pass's candidate loop: until `_fa_pass_end`, the act-time check below reads Full auto's state once instead of once per candidate
-    (it reads every saved bet each time). Nothing is bought or recorded inside that loop, so the answer is the same for each candidate."""
+    (it reads every saved bet each time). A hedge inside the loop may buy (it clears the remembered answer) and a veto may be recorded; neither moves
+    the limits this check reads, so the answer is the same for each candidate."""
     FA_PASS.update(on=True, fc=None, key=None, th=threading.get_ident(), at=time.time())
 
 
@@ -40947,7 +40958,7 @@ def chooser_grad_line():
         parts.append("%s %d%% (back-down x%d)" % (a, round(100 * float(v.get("frac") or 0)), int(v.get("back") or 0)))
     lim = CH_GRAD["limit"]
     used = ("%d%%" % round(100 * chooser_grad_used() / lim)) if lim and lim > 0 else "n/a"
-    return "chooser_graduated: share of positions decided by the chooser: %s; trial budget used %s this week; %d of %d trial sales or cuts this week; %d real SELL/CUT fills" % (
+    return "chooser_graduated: share of positions decided by the chooser: %s; trial budget used %s this week; %d of %d trial actions this week; %d real SELL/CUT fills" % (
         ", ".join(parts), used, int(CH_GRAD.get("acts") or 0) + len(CH_GRAD.get("pend") or []), GRAD["max_acts"], CH_GRAD["fills"])
 
 
@@ -41516,7 +41527,7 @@ def chooser_why_lines(by, word):
             if v.get("frac") is not None:                          # (graduated live) the share of its positions the chooser decides, and the week's trial budget used: percent only
                 gtxt = " For %s it decides about %d%% of positions as a small, capped trial" % (str(lg).upper(), round(100 * float(v["frac"])))
                 if v.get("used") is not None:
-                    gtxt += " (trial budget used this week: %d%%; %d of %d trial sales or cuts)" % (round(100 * float(v["used"])), int(CH_GRAD.get("acts") or 0) + len(CH_GRAD.get("pend") or []), GRAD["max_acts"])
+                    gtxt += " (trial budget used this week: %d%%; %d of %d trial actions)" % (round(100 * float(v["used"])), int(CH_GRAD.get("acts") or 0) + len(CH_GRAD.get("pend") or []), GRAD["max_acts"])
                 gtxt += ", cut back because the trial sales have not beaten holding yet." if v.get("back") else "."
             out.append("%s check for %s: %s.%s" % (word, str(lg).upper(), why, gtxt))
     except Exception:
