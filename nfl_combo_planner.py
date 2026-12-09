@@ -13,7 +13,7 @@ from urllib.parse import quote, unquote
 import requests
 
 SEED = None  # leave as is
-VERSION = "2026.12.08.177"
+VERSION = "2026.12.08.178"
 UPDATE_URL = "https://raw.githubusercontent.com/peetah-138/nfl-combo-planner/main"   # new versions (your GitHub repo)
 
 # Starting values. The settings screen changes these for you and remembers them.
@@ -79,6 +79,7 @@ CFG = {
     "chooser_shadow": True,   # kill switch: the per-combo action chooser's record-only rows (PR A); off = no rows, nothing else changes
     "chooser_offer_probe": True,   # kill switch: a held combo in play may ask Kalshi for ONE evidence-only price now and then (never sold on, never accepted) so the chooser can record a bid; off = rows without a bid, as before
     "chooser_cuthedge": True,   # kill switch (PR C): per-game CUT and HEDGE decisions go live in Full auto, each only in a league whose own record for THAT action passed the gate; off = those two stay record-only
+    "chooser_ask_nominate": True,   # kill switch: when a held combo's saved practice price says selling, cutting or hedging would beat holding, in a league whose own record for that exact action already passed its gate, auto cash-out may ask Kalshi for ONE real price on it (never sells on the practice price; the real price is judged again from scratch). Off = asks only when the old rules reach a bar, exactly as before
     "slate_feed": False,   # OFF by default (slate PR 3b): the live weekly-slate feed in Full auto may REORDER and RESIZE bets the panel already approved, only in a league whose slate gate says QUALIFIES; it can never add a bet or lift a cap. Read strictly (only True, "true" or 1 is on). Off = byte-identical to before
     "chooser_doubledown": False,   # OFF by default (PR D): per-game DOUBLE DOWN (buy more of a combo already held) in Full auto, each league only where its own record for that action passed the strict gate; off = it only keeps score
     "chooser_live": True,   # kill switch (PR B): per-game SELL decisions go live in Full auto, ONLY in a league whose own shadow record has passed the evidence gate; off = shadow only, exactly as PR A
@@ -297,7 +298,7 @@ PRIMARY_SPORTS = ("nfl", "nba", "nhl", "ncaaf")        # on the sport picker; th
 def sport_rule(ticker, key, default):
     """A betting rule for the sport this pick is in (e.g. soccer's draw-aware thresholds)."""
     return (LEAGUES.get(ticker_sport(ticker)) or LG()).get(key, default)
-SHARED_KEYS = ("fullslate", "kalshi_key_id", "odds_key", "bankroll", "auto_cash", "cash_every", "ride", "tp_follow", "tp_auto", "tp_ladder", "watcher_code", "auto_sell", "auto_cap", "flex_sell", "flex_learn", "flex_backstop", "auto_hedge", "hedge_cap", "prefer_hedge", "size_auto", "notify_value", "notify_price", "notify_cash", "notify_news", "killer_mode", "maker_mode", "hub_ui", "refresh_secs", "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "panel_live", "line_model", "tp_v2", "panel_rank_dollars", "idea_bar_strict", "smart_buy_gate", "ideas_shown", "knobs_live", "learned_guards", "mkt_hold", "stop_loss_mode", "overlap_guard", "overlap_n", "overlap_pct", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "chooser_live", "chooser_cuthedge", "chooser_doubledown", "slate_feed", "ride_auto")
+SHARED_KEYS = ("fullslate", "kalshi_key_id", "odds_key", "bankroll", "auto_cash", "cash_every", "ride", "tp_follow", "tp_auto", "tp_ladder", "watcher_code", "auto_sell", "auto_cap", "flex_sell", "flex_learn", "flex_backstop", "auto_hedge", "hedge_cap", "prefer_hedge", "size_auto", "notify_value", "notify_price", "notify_cash", "notify_news", "killer_mode", "maker_mode", "hub_ui", "refresh_secs", "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "panel_live", "line_model", "tp_v2", "panel_rank_dollars", "idea_bar_strict", "smart_buy_gate", "ideas_shown", "knobs_live", "learned_guards", "mkt_hold", "stop_loss_mode", "overlap_guard", "overlap_n", "overlap_pct", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "slate_feed", "ride_auto")
 
 
 def next_league():
@@ -7459,6 +7460,11 @@ def real_ask_prune(live):
         for k in ("by", "low"):
             for t in [x for x in (st.get(k) or {}) if x not in live]:
                 st[k].pop(t, None)
+    own = MINE.get("ch_asks")
+    if own:
+        for k in ("by", "low"):
+            for t in [x for x in (own.get(k) or {}) if x not in live]:
+                own[k].pop(t, None)
     told = MINE.get("real_ask_told")
     if told:
         for t in [x for x in told if x not in live]:
@@ -7497,6 +7503,7 @@ def auto_sell_now(plan):
     began = time.time()
     try:
         cands = [(t, f, "plan") for t, f in sorted(plan["acts"].items(), key=lambda x: -x[1]) if f]
+        ask_later = []                                    # (design 178) held combos with no real price whose practice price might justify ONE real ask
         dd_later = []                                     # combos whose double down is tried after every sale path (post-176 follow-up)
         asked = MINE.setdefault("tp_asked", {})
         fs_t, fs_ice = fs_frozen(MINE.get("hold"))        # full-slate combos (whatever the kill switch says; their own exit policy fs_cand) and, when
@@ -7574,7 +7581,9 @@ def auto_sell_now(plan):
                             asked[t] = time.time()
                             chooser_hedge_act(t, h, hp, out)          # one order or nothing; never a sale on top of it this pass
                         else:
+                            ask_later.append(t)               # (design 178) nobody has a real price on it yet: chooser_ask_run may ask for one (queue only, nothing is marked)
                             dd_later.append(t)                    # (chooser PR D, post-176) DOUBLE DOWN is slow (fresh prices, an order): it runs AFTER the sale loop below, so it can never use up the pass budget before a protective sale
+        chooser_ask_run(ask_later, cands, asked, began)   # (design 178) at most one real ask; a SELL/CUT that the REAL price confirms joins cands, judged by the unchanged loop below
         for t, f, why in cands:
             if time.time() - began > AUTO_CASH_BUDGET:
                 break                                     # one pass stays short: the rest wait for the next check
@@ -8099,8 +8108,8 @@ def single_value(p, pays, W):
 def fresh_offer(t):
     import time
     o = MINE["cash"].get(t)
-    if o and o.get("offer") and o.get("rfq") and time.time() - o["at"] <= offer_life() and t in MINE["hold"]:
-        return o
+    if o and o.get("offer") and o.get("rfq") and not o.get("probe") and time.time() - o["at"] <= offer_life() and t in MINE["hold"]:
+        return o      # (design 178) a chooser practice price (probe flag) is never a real offer, even if one were ever stored here by mistake
     return None
 
 
@@ -9596,6 +9605,10 @@ def live_view(mine, views, plan, chance_one, balance):
             v["ch_sell"] = bool(tks and CFG.get("auto_sell") and not hands_off(t) and not trading_paused() and chooser_live_on() and not ROLE_BACKUP and _chooser_full_auto() and chooser_live_gate(bet_key(tks), None)[0])
         except Exception:
             v["ch_sell"] = False
+        try:                                       # display only: the per-game CUT / HEDGE switch is on and Full auto is on (the card must not promise a cut or hedge the switch forbids)
+            v["ch_cuthedge"] = bool(chooser_cuthedge_on() and not ROLE_BACKUP and _chooser_full_auto())
+        except Exception:
+            v["ch_cuthedge"] = False
         v.update(card_verdict(t, h))               # display only: what the per-combo chooser would do, in words (reads memory, never raises)
         try:                                       # the REAL smart-sell line and why it isn't selling (display only)
             v.update(smart_trigger(t, h))
@@ -12219,7 +12232,7 @@ def autosell_pass():
 # ---- the Raspberry Pi watcher (see watcher/combo_watcher.py) ----
 NTFY = "https://ntfy.sh"
 WATCHER_SYNCED = ("bankroll", "ride", "tp_follow", "tp_auto", "tp_ladder", "refresh_secs", "auto_sell", "auto_cap",
-                  "flex_sell", "flex_learn", "flex_backstop", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "fullslate", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "chooser_live", "chooser_cuthedge", "chooser_doubledown", "slate_feed", "ride_auto", "learned_guards", "mkt_hold",
+                  "flex_sell", "flex_learn", "flex_backstop", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "fullslate", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "slate_feed", "ride_auto", "learned_guards", "mkt_hold",
                   "auto_hedge", "hedge_cap", "prefer_hedge", "notify_value", "notify_price", "notify_cash", "notify_news",
                   "killer_mode", "maker_mode", "accept_pct", "size_min", "size_max", "budget", "include_live", "live_min",
                   "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "panel_live", "line_model",
@@ -12371,8 +12384,10 @@ requests = _HubRequests(_requests)
 
 
 def hub_kalshi(method, path, body=None, params=None):
-    """Have the Mac sign and send one Kalshi request with its key."""
-    got = hub_call("kalshi", timeout=40, method=method, path=path, body=body, params=params or {})
+    """Have the Mac sign and send one Kalshi request with its key. The caller's refusal scope rides along ('scope'): the
+    Mac runs the request on its own thread, where the scope would default to 'buy', so a chooser probe's refusal or success
+    would count as a real buy's. An older Mac ignores the field."""
+    got = hub_call("kalshi", timeout=40, method=method, path=path, body=body, params=params or {}, scope=_say_scope())
     if got is None:
         if method == "GET":
             raise _requests.ConnectionError("Your Mac stopped answering.")
@@ -14613,6 +14628,8 @@ def _restrict_note(scope, status, code, msg, what):
 
 def restriction_clear(scope, what):
     """Kalshi took a request of the same kind: the restriction is over. Never raises."""
+    if scope == "probe":
+        return                                             # the chooser's evidence probe never clears a real restriction
     try:
         with RESTRICT_LOCK:
             d = load_json(RESTRICT_FILE, {})
@@ -16676,6 +16693,7 @@ def settings_page(all_games, days, counts):
                         + switch("chooser_offer_probe", "Let per-game decisions ask Kalshi for a price (practice only, never sells)")
                         + switch("chooser_live", "Per-game sell decisions in Full auto (only in leagues whose own record has beaten the old rules)")
                         + f"<div class='srow'><div class='muted'>{html.escape(chooser_live_view().get('text') or '')}</div></div>"
+                        + switch("chooser_ask_nominate", "Ask Kalshi for a real price when your saved practice price says selling, cutting losses or hedging beats holding (only in leagues whose own record has beaten the old rules; it never sells on the practice price)")
                         + switch("chooser_cuthedge", "Per-game cut and hedge decisions in Full auto (only in leagues whose own record for that action has beaten the old rules)")
                         + f"<div class='srow'><div class='muted'>{html.escape(chooser_cuthedge_view().get('text') or '')}</div></div>"
                         + switch("slate_feed", "Weekly slate feed in Full auto (off until you turn it on; only reorders and resizes bets the panel already approved, only in leagues whose practice slate has clearly beaten what was really bought)")
@@ -28245,7 +28263,7 @@ FAL_NOT_WIRED = (
     ("Broad practice run", "it has no pass mark yet, and no full-auto number depends on it"),
     ("Ranking practice run", "paper only: it has no pass mark yet, and no full-auto number depends on it"),
     ("Slate practice run", "it has no pass mark yet, and no full-auto number depends on it"),
-    ("Slate allocation practice run", "paper only: its pass mark is measured and reported, but nothing reads it and no full-auto number depends on it"),
+    ("Slate allocation practice run", "paper only: its pass mark is measured and reported, but nothing reads it unless the slate feed switch (slate_feed, off by default) is on, and then only in a league whose slate gate says QUALIFIES; otherwise no full-auto number depends on it"),
     ("Prop practice run", "it has no pass mark yet, and no full-auto number depends on it"),
     ("Bitcoin daily ladder practice run", "paper only: it has no pass mark yet, and no full-auto number depends on it"),
     ("Weekly gas practice run", "paper only: it has no pass mark yet, and no full-auto number depends on it"),
@@ -39188,7 +39206,7 @@ def _chooser_score(legs, now):
 
 def _chooser_inputs(t, h, now=None, probe_ok=False):
     """The facts `combo_decide` needs for one held combo, read from memory only (never a fetch, a file write, a confirm counter or a log).
-    `probe_ok` (only the record-only chooser_cycle passes it): when no real sell offer is held, a fresh chooser-probe offer fills bid_c and
+    `probe_ok` (only the record-only chooser_cycle and the ask nominee chooser_ask_nominee pass it): when no real sell offer is held, a fresh chooser-probe offer fills bid_c and
     slip so the row carries evidence. Every decision path (live sell, cut, hedge, double down) keeps the default and sees real offers only."""
     now = now or time.time()
     need = [(s or "yes", tk) for (s, tk), _ in h.get("need") or []]
@@ -40052,6 +40070,161 @@ def chooser_hedge_pick(t, h, now=None):
         return None
 
 
+CH_ASK = {"per_pass": 1,        # (design 178) at most one nominated real ask per auto cash-out pass (it can block ~20 s)
+          "min_left": 60,       # ...and only while this many seconds of the pass's AUTO_CASH_BUDGET remain
+          "reserve_all": 15,    # ...and only while the account-wide hourly real asks are under REAL_ASK_HOUR_ALL minus this (old-rule asks keep 15 of 60)
+          "reserve_combo": 5}   # ...and the combo's own hourly real asks under REAL_ASK_HOUR_COMBO minus this (old-rule asks keep 5 of 20)
+
+
+def chooser_ask_on():
+    """The kill switch `chooser_ask_nominate` (default on, strict shared read), needs the chooser's own rows on. Unreadable: off."""
+    try:
+        return bool(shared_flag("chooser_ask_nominate", strict=True)) and chooser_on()
+    except Exception:
+        return False
+
+
+def chooser_ask_nominee(t, h, now=None):
+    """(design 178) PURE, memory only. {"action", "league", "gain_c"} when the saved PRACTICE price on this held combo says SELL, CUT or HEDGE would
+    beat HOLD by more than the margin AND this league's own record for that exact action passed its gate (and its own switch is on), Full auto is
+    on, and the combo is not hedged (nor doubled, for HEDGE). Else None (fails closed on anything unreadable). It only says 'worth asking Kalshi':
+    it sells, accepts, writes and logs nothing, and its practice price (`inp`) is thrown away here, never stored anywhere a sale path reads."""
+    try:
+        if not chooser_ask_on() or ROLE_BACKUP or not h or t not in (MINE.get("hold") or {}):
+            return None
+        now = now if isinstance(now, (int, float)) and not isinstance(now, bool) else time.time()
+        tks = [tk for (_, tk), _ in h.get("need") or []]
+        if not tks or not _chooser_full_auto() or _chooser_hedged(t):
+            return None
+        league = bet_key(tks)
+        inp = _chooser_inputs(t, h, now, probe_ok=True)
+        if not inp.get("live") or inp.get("bid_src") != "probe" or _chn(inp.get("bid_c")) is None:
+            return None                                   # only a held practice price makes a nomination (a real price already ran the real pickers)
+        dec = combo_decide(inp, {"edge_c": CHOOSER["edge_c"]})
+        action = dec.get("action")
+        if action not in ("SELL", "CUT", "HEDGE"):
+            return None
+        if not (chooser_live_on() if action == "SELL" else chooser_cuthedge_on()):
+            return None
+        if not chooser_live_gate(league, now, action)[0]:
+            return None
+        if action == "HEDGE" and doubled_seen(t):
+            return None
+        ev = dec.get("ev") or {}
+        a_ev, h_ev = _chn(ev.get(action)), _chn(ev.get("HOLD"))
+        if a_ev is None or h_ev is None or not a_ev - h_ev > CHOOSER["edge_c"]:
+            return None                                   # a tie or an unreadable number is HOLD
+        return {"action": action, "league": league, "gain_c": round(a_ev - h_ev, 1)}
+    except Exception:
+        return None
+
+
+def chooser_ask_gate(t, now):
+    """(design 178, review) The throttle for a nominated ask. It READS the shared history but never changes it: the combo's own old-rule history
+    (MINE["real_asks"]["by"][t], "low"[t]) is left to the old rules, so a nomination can never delay or back off a take-profit, lock-in or
+    stop-loss ask. Its own per-combo list and back-off live in MINE["ch_asks"]. Returns (ok, why). Unreadable state refuses."""
+    try:
+        if not CFG.get("real_offer_ask", True):
+            return False, "asking Kalshi for a real offer is switched off in Settings"
+        sh = MINE.get("real_asks") or {}
+        own = MINE.setdefault("ch_asks", {"by": {}, "low": {}})
+        allx = [x for x in sh.get("all") or [] if now - x < 3600]
+        old = [x for x in (sh.get("by") or {}).get(t, []) if now - x < 3600]
+        mine = [x for x in own["by"].get(t, []) if now - x < 3600]
+        own["by"][t] = mine
+        if not mine:
+            own["low"].pop(t, None)
+        if old and now - max(old) < REAL_ASK_GAP:
+            return False, "an old rule asked on this combo a moment ago"
+        wait = min(REAL_ASK_GAP * 2 ** min(int(own["low"].get(t, 0)), 10), REAL_ASK_BACKOFF_MAX)
+        if mine and now - max(mine) < wait:
+            return False, "waiting between nominated asks on this combo"
+        if len(allx) >= REAL_ASK_HOUR_ALL - CH_ASK["reserve_all"]:
+            return False, "the hourly ask budget keeps a reserve for the old rules"
+        if len(old) + len(mine) >= REAL_ASK_HOUR_COMBO - CH_ASK["reserve_combo"]:
+            return False, "this combo's hourly ask budget keeps a reserve for the old rules"
+        return True, ""
+    except Exception:
+        return False, "request history unreadable"
+
+
+def chooser_ask_note(t, now):
+    """A nominated ask went out: it counts toward the account-wide hourly total and its OWN per-combo list, never the old rules' by[t]."""
+    MINE.setdefault("real_asks", {"by": {}, "all": []}).setdefault("all", []).append(now)
+    MINE.setdefault("ch_asks", {"by": {}, "low": {}})["by"].setdefault(t, []).append(now)
+
+
+def chooser_ask_result(t, cleared):
+    """A real price that confirmed resets the nominated back-off, one that did not (or none) doubles it. Only the nominated back-off moves."""
+    low = MINE.setdefault("ch_asks", {"by": {}, "low": {}}).setdefault("low", {})
+    low[t] = 0 if cleared else min(int(low.get(t, 0)) + 1, 10)
+
+
+def chooser_ask_run(queue, cands, asked, began, now=None):
+    """(design 178) The one place a nominee may cost a real Kalshi request. At most CH_ASK["per_pass"] ask per auto cash-out pass, for a combo in
+    `queue` (held, no real price, the old rules' own slot `asked` free for 90 s, not already in `cands`), only while Pause, the backup role, the 429
+    cooldown, a sell refusal, a hub-routed device and the pass budget allow, and only inside its own ask throttle (`chooser_ask_gate`, which reads but never changes the old rules' history; never
+    exempt) with CH_ASK's reserve left for the old rules. The request is the normal one (`get_cash_offer`, no probe), so the answer is a REAL
+    offer in MINE["cash"] like any old ask. A real price that makes the SAME action's real picker say yes joins `cands` for a SELL or CUT (the
+    unchanged sale loop then runs chooser_recheck, the sale bar, the daily cap and the fail-closed account read); a HEDGE is left for the next
+    pass's existing hedge branch (one pass later, nothing is placed here). Returns the number of asks made. Never raises, never writes `asked`
+    unless a sale joins `cands`, never lets a practice price into MINE["cash"]."""
+    sent = 0
+    try:
+        now = time.time() if now is None else now
+        if cands:
+            return 0                                      # a sale is already queued (stop-loss, lock-in, cut, take-profit, full slate): a request that can block ~20 s never goes ahead of it
+        if not queue or not chooser_ask_on() or role_backup() or ROLE_BACKUP or trading_paused() or not can_trade():
+            return 0
+        if acct_cooldown_left() > 0 or restriction_holding("sell"):
+            return 0                                      # Kalshi told the account to slow down: no extra requests
+        if hub_up() and not has_kalshi_key():
+            return 0                                      # a hub-routed request would carry the default "buy" refusal scope on this device
+        if AUTO_CASH_BUDGET - (now - began) < CH_ASK["min_left"]:
+            return 0
+        taken = {c[0] for c in cands}
+        for t in list(queue):
+            if sent >= CH_ASK["per_pass"]:
+                break
+            h = MINE["hold"].get(t)
+            if (not h or t in taken or hands_off(t) or manual_selling(t) or t in (MINE.get("selling") or set())
+                    or rfq_unsure(t, "sell") or hedge_unsure(t) or now - asked.get(t, 0) < 90):
+                continue
+            o0 = (MINE.get("cash") or {}).get(t)
+            if o0 and o0.get("rfq") and o0.get("rfq") != "estimate":
+                continue                                  # a real offer is held (or a tap is mid-confirm): never disturb it
+            nom = chooser_ask_nominee(t, h, now)
+            if not nom:
+                continue
+            if trading_paused() or acct_cooldown_left() > 0:
+                return sent                               # re-read right before the request
+            ok, _ = chooser_ask_gate(t, now)
+            if not ok:
+                continue
+            chooser_ask_note(t, now)
+            sent += 1
+            o = get_cash_offer(t, 1.0)                    # the normal request (probe off): its answer is a REAL offer
+            MINE["cash"][t] = o
+            pick = None
+            if isinstance(o, dict) and o.get("offer") and not o.get("probe"):
+                picker = {"SELL": chooser_live_pick, "CUT": chooser_cut_pick, "HEDGE": chooser_hedge_pick}[nom["action"]]
+                pick = picker(t, h)                       # the REAL price, judged from scratch by the same pure picker the old path uses
+            chooser_ask_result(t, bool(pick))
+            log_decision({"combo": h.get("label", t), "ticker": t, "why": "chooser ask", "kind": "combo", "result": "asked",
+                          "note": "REAL OFFER asked (the saved practice price said %s would beat holding): %s (amounts not logged), %s"
+                                  % (nom["action"].lower(), "an offer" if (isinstance(o, dict) and o.get("offer")) else "no offer",
+                                     "the real price confirms it" if pick else "the real price does not, so nothing is sold"),
+                          "chooser": {"league": nom["league"], "action": nom["action"], "gain_c": nom["gain_c"]}})
+            if pick and nom["action"] in ("SELL", "CUT"):
+                asked[t] = time.time()                    # same as the old path: a combo that joins the sale loop is not queued again for 90 s
+                cands.append((t, 1.0, "chooser sell" if nom["action"] == "SELL" else "chooser cut"))
+                MINE.setdefault("ch_line", {})[t] = pick["line"]
+                MINE.setdefault("ch_pick", {})[t] = pick
+    except Exception as err:
+        console_note(f"chooser ask: {type(err).__name__}: {err}")
+    return sent
+
+
 def chooser_hedge_act(t, h, pick, out):
     """(PR C) Buys the hedge for a combo the chooser picked: ONE immediate-or-cancel order, never retried, only when EVERY guard is re-read
     right now: the switch, Full auto, this league's strict HEDGE gate, hands-off, Pause, the daily cap, no cash-out or hedge already
@@ -40192,8 +40365,8 @@ def chooser_recheck(t, h, o, action="SELL"):
         pays, n = _chn(h.get("pays")), _chn(o.get("contracts"))
         if not pays or pays <= 0 or not n or abs(n - pays) > 0.011 or o.get("frac", 1.0) < 0.999:
             return False, "only the whole bet is sold this way"
-        if o.get("rfq") in (None, "estimate") or time.time() - o.get("at", 0) > offer_life():
-            return False, "no fresh real offer"
+        if o.get("rfq") in (None, "estimate") or o.get("probe") or time.time() - o.get("at", 0) > offer_life():
+            return False, "no fresh real offer"       # (design 178) a practice price (probe flag) is never a real offer
         live_n = 0
         for (side, tk), _ in need:
             sc = leg_score({"ticker": tk, "side": side})

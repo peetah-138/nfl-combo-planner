@@ -22,10 +22,10 @@ ENGINE = os.path.join(HOME, "engine.py")
 CONF = os.path.join(HOME, "watcher.json")
 REPO = "https://raw.githubusercontent.com/peetah-138/nfl-combo-planner/main/"
 NTFY = os.environ.get("COMBOWATCH_NTFY", "https://ntfy.sh")
-WATCHER_VERSION = "2026.12.08.177"
+WATCHER_VERSION = "2026.12.08.178"
 
 # Settings the phone may change on the watcher. Keys and anything else are never accepted.
-SYNCED = ("fullslate", "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "bankroll", "ride", "tp_follow", "tp_auto", "tp_ladder", "refresh_secs", "auto_sell", "auto_cap", "flex_sell", "flex_learn", "flex_backstop", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "chooser_live", "chooser_cuthedge", "chooser_doubledown", "slate_feed", "ride_auto", "learned_guards", "mkt_hold",
+SYNCED = ("fullslate", "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "bankroll", "ride", "tp_follow", "tp_auto", "tp_ladder", "refresh_secs", "auto_sell", "auto_cap", "flex_sell", "flex_learn", "flex_backstop", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "slate_feed", "ride_auto", "learned_guards", "mkt_hold",
           "auto_hedge", "hedge_cap", "prefer_hedge", "notify_value", "notify_price", "notify_cash", "notify_news",
           "killer_mode", "maker_mode", "accept_pct", "size_min", "size_max", "budget", "include_live", "live_min", "panel_live",
           "line_model", "panel_rank_dollars", "idea_bar_strict", "stop_loss_mode")
@@ -4573,7 +4573,7 @@ def webapp_main():
                 "prefer_hedge", "hedge_cap", "notify_value", "notify_price", "notify_cash", "notify_news", "killer_mode",
                 "maker_mode", "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "panel_live", "line_model",
                 "panel_rank_dollars", "idea_bar_strict", "smart_buy_gate", "ideas_shown", "knobs_live", "learned_guards", "mkt_hold", "stop_loss_mode",
-                "overlap_guard", "overlap_n", "overlap_pct", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "fullslate", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "chooser_live", "chooser_cuthedge", "chooser_doubledown", "slate_feed", "ride_auto")
+                "overlap_guard", "overlap_n", "overlap_pct", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "fullslate", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "slate_feed", "ride_auto")
 
     def send_synced():
         """Settings the Mac's watcher uses go to it signed, exactly like a save on the phone."""
@@ -6517,6 +6517,26 @@ def log_route(handler, conf, E):
     return send(200, body)
 
 
+PROBE_HUB = {"GET": re.compile(r"/communications/(rfqs(/" + _ID + r")?|quotes)"),
+             "POST": re.compile(r"/communications/rfqs"),
+             "DELETE": re.compile(r"/communications/rfqs/" + _ID)}
+
+
+def hub_kalshi_send(E, req):
+    """Run one forwarded Kalshi request. The phone's refusal scope rides in req['scope']; only 'probe' (the chooser's
+    evidence probe) is honored: this request thread would otherwise default to 'buy', so a probe's refusal could start a real
+    buy hold and its success could clear a real restriction. Honored only for the probe's own requests: POST or GET on
+    /communications/rfqs, GET or DELETE on /communications/rfqs/<id> (no further segments, so never the PUT .../accept that
+    really trades), and GET /communications/quotes. Anything else runs in the default scope. The scope is put back afterwards.
+    No scope: exactly as before."""
+    method, path = str(req.get("method", "GET")).upper(), str(req.get("path", ""))
+    send = E.kalshi_send
+    rx = PROBE_HUB.get(method)
+    if req.get("scope") == "probe" and rx and rx.fullmatch(path):
+        send = E.in_scope("probe")(send)
+    return send(method, path, req.get("body"), req.get("params") or None)
+
+
 def start_hub(conf, E, odds=None):
     """Serve the phone over Tailscale (or your home network). Every request must be sealed with the
     pairing secret, recent, and not a replay; anything else gets a bare 403."""
@@ -6585,7 +6605,7 @@ def start_hub(conf, E, odds=None):
             if method != "GET":
                 log("phone order:" if "/accept" in path or path.endswith("/orders") else "phone request:", method, path)
             try:
-                return {"json": E.kalshi_send(method, path, req.get("body"), req.get("params") or None)}
+                return {"json": hub_kalshi_send(E, req)}
             except PermissionError as err:
                 return {"err": "perm", "msg": str(err)}
             except (RuntimeError, ValueError, OSError, requests.RequestException) as err:
