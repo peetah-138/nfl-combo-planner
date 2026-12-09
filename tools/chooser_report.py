@@ -158,6 +158,10 @@ def render(rows, edges, expos, min_n=MIN_N):
             last.get("shared_combos"), _rv(_num(last.get("at_risk_pct")))))
     else:
         L.append("  none yet")
+    probe = sum(1 for r in scored if r.get("bid_src") == "probe")
+    L.append("  scored rows by where the bid came from: probe quote %d, real offer or older row %d (gate evidence from probe quotes: %s%%)" % (
+        probe, len(scored) - probe, "n/a" if not scored else "%.0f" % (100.0 * probe / len(scored))))
+    L.append("RESULT chooser_bid_src scored=%d probe=%d real=%d" % (len(scored), probe, len(scored) - probe))
     L.append("RESULT chooser_counts rows=%d scored=%d unscored=%d hold=%d sell=%d hedge=%d cut=%d disagree=%d edge_notes=%d edge_pos=%d exposure=%d"
              % (len(rows), len(scored), len(unscored), acts["HOLD"], acts["SELL"], acts["HEDGE"], acts["CUT"], disagree, len(edges),
                 sum(1 for x in e_open if x > 0), len(expos)))
