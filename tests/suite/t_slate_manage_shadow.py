@@ -219,14 +219,14 @@ def D():
     E.CFG["slate_manage"] = True
 
 
-def gate_rows(n, action="SELL", league="nfl", days=4, base=10.0, live=1, prefix="G"):
+def gate_rows(n, action="SELL", league="nfl", days=20, base=10.0, live=1, prefix="G"):
     return [{"ts": NOW + (i % days) * DAY + i, "ticker": "%s%s%d" % (prefix, action, i), "league": league, "would_do": action, "gain_c": base + (i % 5),
              "q": 0.4, "rule_v": E.DD["rule_v"], "live": live, "rules_did": "HOLD", "acted": 0} for i in range(n)]
 
 
 def Ec():
     G = E.slate_manage_gate_rows
-    ok("E1 25 clean sell episodes over 4 days QUALIFY", G(gate_rows(25), "nfl", "SELL", set())["verdict"] == "QUALIFIES")
+    ok("E1 25 clean sell episodes over 20 days QUALIFY (#238: the by-day holdout needs 2+ holdout days)", G(gate_rows(25), "nfl", "SELL", set())["verdict"] == "QUALIFIES")
     ok("E2 19 episodes are still COLLECTING", G(gate_rows(19), "nfl", "SELL", set())["verdict"] == "COLLECTING")
     ok("E3 no skip set given = COLLECTING (fails closed)", G(gate_rows(25), "nfl", "SELL", None)["verdict"] == "COLLECTING")
     rs = gate_rows(25)
@@ -299,7 +299,7 @@ def report():
     con.execute("insert into panel values('real#fs', ?)", ('{"items": [{"id": "x", "market": "T1", "state": "bought"}]}',))
     for i in range(26):
         con.execute("insert into slate_manage_shadow(ts,ticker,league,slate_lg,would_do,gain_c,scored,live,games,games_n,covered_n,q,rules_did,acted) values(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                    (NOW + (i % 4) * DAY + i, "FS0" if i == 0 else "T%d" % i, "nfl", "nfl", "SELL", 10.0 + (i % 5), 1, 1, "EV%d" % (i % 3), 14, 9, 0.4, "HOLD", 0))
+                    (NOW + (i % 30) * DAY + i, "FS0" if i == 0 else "T%d" % i, "nfl", "nfl", "SELL", 10.0 + (i % 5), 1, 1, "EV%d" % (i % 3), 14, 9, 0.4, "HOLD", 0))
     con.execute("insert into slate_manage_shadow(ts,ticker,league,would_do,gain_c,scored,live,rules_did,acted) values(1,'H','nfl','HOLD',0,1,1,'HOLD',0)")
     con.commit(); con.close()
     before = open(p, "rb").read()
