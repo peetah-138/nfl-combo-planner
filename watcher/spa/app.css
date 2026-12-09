@@ -326,3 +326,4 @@ input.stake{width:72px;border:1px solid var(--line);background:var(--panel2);col
 @keyframes stIn{from{opacity:0;transform:translateY(-4px)}to{opacity:1;transform:none}}
 @keyframes stOut{from{opacity:1;transform:none}to{opacity:0;transform:translateY(-4px)}}
 @media (prefers-reduced-motion:reduce){.stalenote,.stalenote.out{animation:none}}
+.sslines .chk{font-weight:600;color:var(--ink)}.sslines .old,.sslines .old b{font-size:calc(var(--t-sm) - 1px);opacity:.7;font-weight:500}

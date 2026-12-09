@@ -9589,6 +9589,7 @@ def live_view(mine, views, plan, chance_one, balance):
             v["ch_sell"] = bool(tks and CFG.get("auto_sell") and not hands_off(t) and not trading_paused() and chooser_live_on() and not ROLE_BACKUP and _chooser_full_auto() and chooser_live_gate(bet_key(tks), None)[0])
         except Exception:
             v["ch_sell"] = False
+        v.update(card_verdict(t, h))               # display only: what the per-combo chooser would do, in words (reads memory, never raises)
         try:                                       # the REAL smart-sell line and why it isn't selling (display only)
             v.update(smart_trigger(t, h))
         except Exception:
@@ -39674,6 +39675,25 @@ def chooser_live_gate(league, now=None, action="SELL"):
         return True, "passed"
     except Exception:
         return False, "unreadable"
+
+
+def card_verdict(t, h):
+    """DISPLAY ONLY. What the per-combo chooser (`combo_decide`) says about one held combo that is in play, for the Live card:
+    {"ch_verdict": "hold"|"sell"|"cut"|"hedge"|"" (not in play or unreadable), "ch_reason": its plain words, "ch_gate": the league has earned
+    live selling for that action}. Reads memory only (no fetch, no write, no counter, no log) and never raises. It changes no order, gate or price."""
+    out = {"ch_verdict": "", "ch_reason": "", "ch_gate": False}
+    try:
+        inp = _chooser_inputs(t, h)
+        if not inp.get("live"):
+            return out
+        d = combo_decide(inp)
+        act = str(d.get("action") or "HOLD")
+        out["ch_verdict"], out["ch_reason"] = act.lower(), str(d.get("reason") or "")
+        if act != "HOLD":
+            out["ch_gate"] = bool(chooser_live_gate(inp.get("league"), None, act)[0])
+    except Exception:
+        return {"ch_verdict": "", "ch_reason": "", "ch_gate": False}
+    return out
 
 
 def _chooser_full_auto():
