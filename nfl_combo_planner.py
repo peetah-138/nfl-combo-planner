@@ -27176,7 +27176,7 @@ def _full_auto_pass(paused=False, may_trade=True, now=None, log=print):
     dropped = False
     if feed and ids:                                     # (slate PR 3b) the feed may never make this pass spend more than the same pass with the feed off
         try:
-            guard2 = FaShareGuard(st, v["cap"], _panel_day(real.get("at")), now, budget=budget) if fal_on(st) else None
+            guard2 = FaShareGuard(st, cap=v["cap"], day=_panel_day(real.get("at")), now=now, budget=budget) if fal_on(st) else None
             off = slate_feed_off_pass(guard2, items_orig, v, caut, mult, loss_room, budget, riding, slots)
             sk = slate_feed_skip_set(st, now)
             byid_ = {c["id"]: c for c in items_orig}
