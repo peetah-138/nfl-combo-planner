@@ -27133,7 +27133,7 @@ def _full_auto_pass(paused=False, may_trade=True, now=None, log=print):
     except (KeyError, TypeError, ValueError) as err:
         log("full auto loss room unreadable: nothing approved:", type(err).__name__, err)
         return None
-    taken = 0.0
+    taken, notes = 0.0, []
     feed = {}                                            # (slate PR 3b) OFF unless Pete turned `slate_feed` on AND the league's slate gate says QUALIFIES: only reorders / resizes the bets above
     items_orig = list(items)                             # (slate PR 3b) the normal order, for the feed-off comparison below
     if slate_feed_on():
@@ -27155,17 +27155,14 @@ def _full_auto_pass(paused=False, may_trade=True, now=None, log=print):
                 else:
                     s = s2
         if why_g:
-            _skipl_bet(c, real.get("at"), ("autopilot left this league or bet type out (a weak record)" if why_g == "excluded" else
-                                           "over the share of your daily panel budget autopilot allows" if why_g == "budget" else
-                                           "over its league's or bet type's share of the day's cap"),
-                       {"share": dict(guard.sh), "left_out": sorted(guard.ex), "budget_share": guard.pb}, now=now)
+            notes.append(slate_feed_guard_note(c, guard, why_g))   # (written after the feed decision below, so a bet that is bought never shows as skipped)
             continue                                      # (#145 step 6) over its league's / bet type's share of the day's cap: left out, not an open-slot skip
         if s >= PANEL_OWN_MIN and s <= room + 0.01 and s <= free + 0.01 and len(ids) >= slots:
             skipped.append(c)                             # (#145) it fit everything except the open-bet limit
         if s < PANEL_OWN_MIN or s > room + 0.01 or s > free + 0.01 or len(ids) >= slots:
             why0 = ("stake under the minimum" if s < PANEL_OWN_MIN else "stake over the room left today" if s > room + 0.01
                     else "stake over the free bankroll" if s > free + 0.01 else "open-bet limit was full")
-            _skipl_bet(c, real.get("at"), why0, {"min": PANEL_OWN_MIN, "open_slots": slots}, now=now)
+            notes.append((c, why0, {"min": PANEL_OWN_MIN, "open_slots": slots}))
             continue
         ids.append(c["id"])
         if guard:
@@ -27173,7 +27170,7 @@ def _full_auto_pass(paused=False, may_trade=True, now=None, log=print):
         if abs(s - normal) > 0.005:
             own[c["id"]] = s                              # smaller (brake or autopilot) or, within every clamp, larger than the panel's own size
         room, free, taken = room - s, free - s, taken + s
-    dropped = False
+    dropped, off, byid_ = False, None, {}
     if feed and ids:                                     # (slate PR 3b) the feed may never make this pass spend more than the same pass with the feed off
         try:
             guard2 = FaShareGuard(st, cap=v["cap"], day=_panel_day(real.get("at")), now=now, budget=budget) if fal_on(st) else None
@@ -27185,7 +27182,7 @@ def _full_auto_pass(paused=False, may_trade=True, now=None, log=print):
             tot_off = sum(off["own"].get(i, float(byid_[i].get("stake") or 0)) for i in off["ids"] if not gone(i))
             if tot_on > tot_off + 1e-9:
                 dropped = True
-                ids, own, skipped, room, free = off["ids"], off["own"], off["skipped"], off["room"], off["free"]
+                ids, own, skipped, room, free, notes = off["ids"], off["own"], off["skipped"], off["room"], off["free"], off["notes"]
                 for f_ in feed.values():
                     f_["reverted"] = f_["pass_dropped"] = True
                 log("Slate feed: the slate's order and sizes would have spent more than the normal pass, so this pass ran as normal.")
@@ -27193,12 +27190,28 @@ def _full_auto_pass(paused=False, may_trade=True, now=None, log=print):
             log("Slate feed: could not compare with the normal pass, nothing approved this pass:", type(err).__name__)
             slate_feed_done(feed, [], {}, _panel_day(real.get("at")), now, log)
             return None
+    for c_, why_, extra_ in notes:                       # the skip notes of the pass that is really run (the feed's, or the normal one when the feed was dropped)
+        _skipl_bet(c_, real.get("at"), why_, extra_, now=now)
     if not ids:
         slate_feed_done(feed, [], {}, _panel_day(real.get("at")), now, log)
         return None
     day = _panel_day(real.get("at"))
     ids = fa_timing_skip(st, items, ids, own, now, log, day)   # (#145 step 8) skip-only: drop chosen bets in a proven-losing buy window
     ids = fa_clv_veto(st, items, ids, own, now, log, day)   # (CLV veto) skip-only: drop chosen bets in a buy window that lost to the closing line
+    if feed and not dropped and off is not None:        # the veto can fail open (its write or its numbers fail): compare again with the windows really skipped
+        try:
+            sk2 = timing_skip_windows(st) | set(CLV_RUN.get("used") or ())
+            gone2 = lambda i: timing_bucket(byid_[i].get("kick"), now, bool(byid_[i].get("live")))[0] in sk2
+            on2 = sum(own.get(i, float(byid_[i].get("stake") or 0)) for i in ids if not gone2(i))
+            off2 = sum(off["own"].get(i, float(byid_[i].get("stake") or 0)) for i in off["ids"] if not gone2(i))
+            if on2 > off2 + 1e-9:
+                log("Slate feed: after the timing and closing-price checks the slate's bets would cost more than the normal pass, nothing approved this pass.")
+                slate_feed_done(feed, [], {}, day, now, log)
+                return None
+        except Exception as err:
+            log("Slate feed: could not re-check against the normal pass, nothing approved this pass:", type(err).__name__)
+            slate_feed_done(feed, [], {}, day, now, log)
+            return None
     if feed and not dropped:
         slate_feed_cap(feed, ids, own)                   # (slate PR 3b) after every skip: the feed's bets never cost more than the same bets with the feed off
     sw = timing_skip_windows(st)
@@ -48197,7 +48210,8 @@ def slate_feed_cap(feed, ids, own):
 
 def slate_feed_skip_set(st, now):
     """The buy windows the timing skip and the CLV veto are dropping right now, worked out the way fa_clv_veto does it but WITHOUT writing
-    anything (used only to compare the feed pass with the normal pass). Raises if it cannot be read."""
+    anything (used only to compare the feed pass with the normal pass; it may refresh the CLV_RUN cache that fa_clv_veto also reads).
+    Raises if it cannot be read."""
     tw = set(timing_skip_windows(st))
     cv = set(clv_veto_windows(st, now))
     order = [b for b in (CLV_RUN.get("ord") or []) if b in cv] + sorted(b for b in cv if b not in (CLV_RUN.get("ord") or []))
@@ -48208,16 +48222,21 @@ def slate_feed_off_pass(guard, items0, v, caut, mult, loss_room, budget, riding,
     """A dry run of the buy loop exactly as it runs with the feed off (`guard` is a fresh, untouched share guard or None): the ORIGINAL order, normal sizes, a fresh share guard, the same room,
     bankroll, loss room, panel budget and open-bet slot checks. Writes nothing. Returns ids, own (size overrides), skipped, room and free."""
     room, free = v["room"], v["free"]
-    ids, own, skipped, taken = [], {}, [], 0.0
+    ids, own, skipped, taken, notes = [], {}, [], 0.0, []
     for c in items0:
         normal = float(c.get("stake") or 0)
         left = max(0.0, loss_room - taken)
         s = _fa_loss_fit(_fa_sized(normal, _fa_knob(caut["level"], "size"), mult, room, free, left, budget - riding - taken), left)
-        if guard and guard.why(c, s):
+        wg = guard.why(c, s) if guard else None
+        if wg:
+            notes.append(slate_feed_guard_note(c, guard, wg))
             continue
         if s >= PANEL_OWN_MIN and s <= room + 0.01 and s <= free + 0.01 and len(ids) >= slots:
             skipped.append(c)
         if s < PANEL_OWN_MIN or s > room + 0.01 or s > free + 0.01 or len(ids) >= slots:
+            notes.append((c, ("stake under the minimum" if s < PANEL_OWN_MIN else "stake over the room left today" if s > room + 0.01
+                              else "stake over the free bankroll" if s > free + 0.01 else "open-bet limit was full"),
+                          {"min": PANEL_OWN_MIN, "open_slots": slots}))
             continue
         ids.append(c["id"])
         if guard:
@@ -48225,7 +48244,15 @@ def slate_feed_off_pass(guard, items0, v, caut, mult, loss_room, budget, riding,
         if abs(s - normal) > 0.005:
             own[c["id"]] = s
         room, free, taken = room - s, free - s, taken + s
-    return {"ids": ids, "own": own, "skipped": skipped, "room": room, "free": free}
+    return {"ids": ids, "own": own, "skipped": skipped, "room": room, "free": free, "notes": notes}
+
+
+def slate_feed_guard_note(c, guard, why_g):
+    """The skip note for a bet the share guard left out: (bet, plain-English reason, numbers)."""
+    return (c, ("autopilot left this league or bet type out (a weak record)" if why_g == "excluded" else
+                "over the share of your daily panel budget autopilot allows" if why_g == "budget" else
+                "over its league's or bet type's share of the day's cap"),
+            {"share": dict(guard.sh), "left_out": sorted(guard.ex), "budget_share": guard.pb})
 
 
 def slate_feed_done(feed, ids, book, day, now, log=print):

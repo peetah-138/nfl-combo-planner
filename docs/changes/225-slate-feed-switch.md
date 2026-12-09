@@ -37,7 +37,7 @@ normal sizes, a fresh share guard, the same room, free bankroll, loss room, pane
 writing anything, which bets the timing skip and CLV veto would drop. If the feed pass would spend more than that, the feed is dropped for
 this pass (the normal bets and sizes are used) and the reason is logged (`size_dropped`, "this whole pass ran as normal"). If the comparison
 cannot be made, nothing is approved that pass. So reordering or resizing can never raise the spend, including by freeing room or an open-bet
-slot that the normal pass would not have had. A last safety cap (grown bets back to their feed-off size) stays as a second check.
+slot that the normal pass would not have had. After the real timing skip and CLV veto the comparison is made again with the windows that were really skipped (the veto fails open when its write or its numbers fail); if the feed's bets would then cost more, nothing is approved that pass. The skip notes in the skip log are written only after the decision, for the pass that really runs, so a bought bet is never noted as skipped. The feed-off dry run may refresh the CLV_RUN cache that the veto also reads. A last safety cap (grown bets back to their feed-off size) stays as a second check.
 Bets whose size the feed chose are not written into autopilot's stake record (`sizes`), so the feed never pollutes what autopilot learns about stakes. The stake override
 (`own`) is still compared against the panel's own stake.
 

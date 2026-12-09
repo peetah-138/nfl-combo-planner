@@ -350,6 +350,58 @@ def e2_spend_never_above_off():
     ok("E2 repro A: with the feed the pass runs as normal (same bets and sizes)", on[1] == off[1], (on[1], off[1]))
     ok("E2 the drop is written in plain English", any("ran as normal" in (r.get("reason") or "") for r in logrows(E)), logrows(E))
 
+def setkicks(M, kicks):
+    p = M.panel_get("real")
+    for c, k in zip(p["items"], kicks):
+        c["kick"] = k
+    M.panel_tx(M._panel_day(p["at"]), "real", lambda cur, st: (p, "draft"))
+
+
+def clv_scene(M, flag, fail_write):
+    """3 bets 10/2/10, open-bet limit 2, bets 2 and 3 in a window the CLV veto vetoes, slate ranks 0/2/1; the veto's write may fail."""
+    world(M, n=3, stakes=(10, 2, 10), max_open=2)
+    near = now + 9 * 3600
+    setkicks(M, [now + 9000, near, near])
+    slate(M, [0, 2, 1], [5, 5, 5])
+    w = M.timing_bucket(near, time.time(), False)[0]
+    real_w, real_rec = M.clv_veto_windows, M.timing_skip_record_many
+    M.clv_veto_windows = lambda st, now=None: {w}
+    M.CLV_RUN["ord"] = [w]
+    if fail_write:
+        def boom(rows):
+            raise RuntimeError("db write failed")
+        M.timing_skip_record_many = boom
+    try:
+        return run(M, flag)
+    finally:
+        M.clv_veto_windows, M.timing_skip_record_many = real_w, real_rec
+        M.CLV_RUN["ord"] = []
+        M.CLV_RUN["used"] = set()
+        try:
+            M.store_x("delete from timing_skips", ())          # the veto notes its bets as skipped for the day: clear them for the next scene
+        except Exception:
+            pass
+
+
+def e3_veto_fails_open():
+    off = clv_scene(E, False, True)
+    on = clv_scene(E, True, True)
+    ok(f"E3 the closing-price veto's write fails: the feed's spend ({sum(on[1].values()):.2f}) is not above the feed-off spend ({sum(off[1].values()):.2f})",
+       sum(on[1].values()) <= sum(off[1].values()) + 1e-6, (on[1], off[1]))
+    off = clv_scene(E, False, False)
+    on = clv_scene(E, True, False)
+    ok("E3 the veto works: the feed's spend is not above the feed-off spend", sum(on[1].values()) <= sum(off[1].values()) + 1e-6, (on[1], off[1]))
+    # the skip notes follow the pass that really ran: a bought bet is never noted as skipped
+    noted = []
+    real_n = E._skipl_bet
+    E._skipl_bet = lambda c, at, why, setval=None, now=None: noted.append(c["id"])
+    try:
+        world(E, n=3, stakes=(10, 10, 10), cap=15); slate(E, [0, 1, 2], [1, 9, 9])
+        got = run(E, True)
+    finally:
+        E._skipl_bet = real_n
+    ok("E3 a bet that is bought is never written as skipped (the feed was dropped, the normal pass ran)", got[0] and not (set(got[0]["ids"]) & set(noted)), (got[0], noted))
+
 
 def f_log():
     world(E, stakes=(10, 10, 10, 10), max_open=2); slate(E, [4, 3, 2, 1], [1, 1, 1, 9])
@@ -525,6 +577,7 @@ def g_source():
 
 
 MUT = (
+    ("no re-check after the closing-price veto", 'if on2 > off2 + 1e-9:', 'if False:'),
     ("no comparison with the feed-off pass", 'if tot_on > tot_off + 1e-9:', 'if False:'),
     ("no $2 floor on shrunk sizes", 'max(min(PANEL_OWN_MIN, n0), min(math.floor(n0 * f * 100 + 1e-9) / 100, OWN_MAX, n0 * SLATE_FEED["hi"]))', 'min(math.floor(n0 * f * 100 + 1e-9) / 100, OWN_MAX, n0 * SLATE_FEED["hi"])'),
     ("the caution brake ignored", 'if level != 0 or isinstance(level, bool):', 'if False:'),
@@ -633,6 +686,9 @@ def battery(M):
     world(M, n=3, stakes=(10, 10, 10), cap=15); slate(M, [0, 1, 2], [1, 9, 9])
     n_ = run(M, True)
     out["repro_A_spend"] = sum(n_[1].values()) <= sum(o_[1].values()) + 1e-6
+    o_ = clv_scene(M, False, True)
+    n_ = clv_scene(M, True, True)
+    out["repro_clv_fails_open"] = sum(n_[1].values()) <= sum(o_[1].values()) + 1e-6
     world(M, n=3, stakes=(2, 10, 10), max_open=2); slate(M, [2, 1, 0], [5, 5, 5])
     o_ = run(M, False)
     world(M, n=3, stakes=(2, 10, 10), max_open=2); slate(M, [2, 1, 0], [5, 5, 5])
@@ -684,5 +740,5 @@ def g_mutants():
             ok(f"G mutant '{name}' is caught (it broke the engine)", True)
 
 
-for nm, fn in (("A", a_switch), ("B", b_off_identical), ("C", c_on), ("D", d_only_when_qualifies), ("E", e_never_adds_or_lifts), ("E2", e2_spend_never_above_off), ("F", f_log), ("H", h_money_review), ("G", g_source), ("G2", g_mutants)):
+for nm, fn in (("A", a_switch), ("B", b_off_identical), ("C", c_on), ("D", d_only_when_qualifies), ("E", e_never_adds_or_lifts), ("E2", e2_spend_never_above_off), ("E3", e3_veto_fails_open), ("F", f_log), ("H", h_money_review), ("G", g_source), ("G2", g_mutants)):
     section(nm, fn)
