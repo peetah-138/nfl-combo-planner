@@ -3,7 +3,8 @@
 # change-only ESPN rows, the master switch (off = nothing written), the Kalshi rate rules (account cooldown skips it, 429 backs it off,
 # a per-minute budget), no write into the engine's price caches, and that it never touches the sell path (no money lock named, none
 # taken: it finishes while the sale locks are held). No network: the book read is faked.
-import os, re, time, tempfile, threading, sqlite3, importlib.util
+import os, re, time, tempfile, threading, sqlite3, json, importlib.util
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 os.environ["COMBOWATCH_HOME"] = os.path.abspath("wahome")
 spec = importlib.util.spec_from_file_location("E", "wahome/engine.py"); E = importlib.util.module_from_spec(spec); spec.loader.exec_module(E)
 ok = lambda n, c: print(("PASS " if c else "FAIL ") + n)
@@ -13,7 +14,7 @@ NOW = time.time()
 T1, T2 = "KXNBAGAME-26NOV19LALBOS-LAL", "KXNBAGAME-26NOV19LALBOS-BOS"
 FLAG = {"on": True}
 E.shared_flag = lambda key, default=True, strict=False: FLAG["on"]
-E.leg_score = lambda l: {"state": "in"}
+REAL_LEG = E.leg_score                      # the engine's own team matcher: the recorder must use it (no stub for the happy path)
 E.acct_cooldown_left = lambda now=None: COOL["v"]
 COOL = {"v": 0.0}
 CALLS = []
@@ -35,15 +36,30 @@ def fresh(name="r.db"):
                 keep_days=30, max_mb=400, stale=15.0, heartbeat=10.0)
     E.LR_ST.update(q=None, drops=0, errors=0, rows=0, last_write=0.0, wrote=[], last_q={}, game_sig={}, poll_at=0.0, calls=[],
                    back_until=0.0, fails=0, flag=(0.0, False), db=None, db_fail_at=0.0, prune_at=0.0, meta_at=0.0, view=(0.0, None))
+    E.LR_ST.update(rr=0, legs=(0.0, None, {})); E.LR.update(chunk=100, max_tickers=200, legs_every=60.0, prune_every=3600.0)
+    E.leg_score = REAL_LEG; E.LEGS_CACHE = os.path.join(TMP, "no_legs.json")
     FLAG["on"] = True; COOL["v"] = 0.0; CALLS.clear()
     E.PRICE_WATCH.clear(); E.PRICE_SEEN.clear(); E.SCORES_BY.clear(); E.ACCT_POS.update(at=0, items=[])
     E.PRICE_WATCH[T1] = (NOW + 9999, NOW - 600); E.PRICE_WATCH[T2] = (NOW + 9999, NOW - 600)
 
 
+def espn(code, a, b, day=None, gid="401", me=0, opp=0, detail="5:32 - 2nd Quarter", state="in", ball=None, poss=None, sit=None, home="a"):
+    """A game as fetch_scores builds it: one entry per team, filed under the full name, norm_team(name) and '@ABBR'. a / b = (ESPN abbr,
+    full name). ball = 'a' / 'b' / None; poss = ESPN's possAbbr (football situation); sit = whether a football situation was sent."""
+    day = day or E.ticker_day(T1)
+    out = {}
+    for (x, xn), (y, yn), mine, theirs, side in (((a), (b), me, opp, "a"), ((b), (a), opp, me, "b")):
+        g = {"game": gid, "state": state, "abbr": x, "opp_abbr": y, "opp_name": yn, "me": mine, "opp": theirs, "detail": detail,
+             "ball": ball == side, "frac": 0.4, "day": day, "home": home == side, "sport": code}
+        if sit:
+            g["situation"] = {"possAbbr": poss or "", "possession": ball == side}
+        for k in {xn, E.norm_team(xn), "@" + x.upper()}:
+            out.setdefault(k, []).append(g)
+    E.SCORES_BY[code] = {"at": time.time(), "by": out}
+
+
 def game(me, opp, detail="5:32 - 2nd Quarter", ball=False):
-    g = {"game": "401", "state": "in", "abbr": "LAL", "opp_abbr": "BOS", "me": me, "opp": opp, "detail": detail, "ball": ball, "frac": 0.4}
-    h = dict(g, abbr="BOS", opp_abbr="LAL", me=opp, opp=me, ball=False)
-    E.SCORES_BY["nba"] = {"at": time.time(), "by": {"Lakers": [g], "Celtics": [h]}}
+    espn("nba", ("LAL", "Los Angeles Lakers"), ("BOS", "Boston Celtics"), me=me, opp=opp, detail=detail, ball="a" if ball else None)
 
 
 def rows(sql):
@@ -70,7 +86,7 @@ try:
     ok("a failing score read: tick returns, nothing raised", n == 0)
 except Exception:
     ok("a failing score read: tick returns, nothing raised", False)
-E.leg_score = lambda l: {"state": "in"}
+E.leg_score = REAL_LEG
 fresh(); E.LR["fetch"] = lambda tks: (_ for _ in ()).throw(RuntimeError("kalshi down"))
 try:
     E.lr_tick(NOW); r = True
@@ -114,8 +130,8 @@ game(53, 48, "5:20 - 2nd Quarter", ball=True)
 ok("possession change: one new state row", E.lr_tick(NOW + 12) == 1)
 E.lr_flush(NOW + 13)
 r = rows("select team_a, team_b, score_a, score_b, period, clock, poss from lt_game order by ts")
-ok("state rows hold teams, scores, period, clock, possession", len(r) == 4 and r[0] == ("BOS", "LAL", 48, 50, "2nd Quarter", "5:32", "") and r[3][6] == "LAL")
-fresh(); game(50, 48); E.SCORES_BY["nba"]["by"]["Lakers"][0]["state"] = "post"; E.SCORES_BY["nba"]["by"]["Celtics"][0]["state"] = "post"
+ok("state rows hold teams, scores, period, clock, possession (unknown in basketball)", len(r) == 4 and r[0] == ("BOS", "LAL", 48, 50, "2nd Quarter", "5:32", "unknown") and r[3][6] == "LAL")
+fresh(); espn("nba", ("LAL", "Los Angeles Lakers"), ("BOS", "Boston Celtics"), me=50, opp=48, state="post")
 ok("a finished game gets no state row", len(E.lr_game_rows({T1: "nba"}, NOW)) == 0)
 
 # ---- 5. the master switch: off = nothing written
@@ -152,7 +168,7 @@ ok("in a back-off the engine's own fresh price is used (no call)", [r[1] for r i
 fresh(); db = E.lr_db()
 old, new = NOW - 40 * 86400, NOW - 3600
 db.executemany(E._LR_INS["q"], [(old, T1, "nba", "e", .4, .44, .42, "book"), (new, T1, "nba", "e", .4, .44, .42, "book")])
-db.executemany(E._LR_INS["g"], [(old, "nba", "401", "BOS", "LAL", 1, 2, "p", "c", "", .1), (new, "nba", "401", "BOS", "LAL", 1, 2, "p", "c", "", .1)])
+db.executemany(E._LR_INS["g"], [(old, "nba", "401", "BOS", "LAL", 1, 2, "p", "c", "", .1, "unknown"), (new, "nba", "401", "BOS", "LAL", 1, 2, "p", "c", "", .1, "unknown")])
 ok("prune: old rows go, recent stay", E.lr_prune(NOW) == 2 and rows("select count(*) from lt_quote")[0][0] == 1 and rows("select count(*) from lt_game")[0][0] == 1)
 fresh(); db = E.lr_db()
 db.execute("begin"); db.executemany(E._LR_INS["q"], [(NOW - i, T1, "nba", "e", .4, .44, .42, "book") for i in range(60000)]); db.execute("commit")
@@ -183,7 +199,8 @@ BLOCK = ENG[i:j]
 CODE = "\n".join(l for l in BLOCK.splitlines() if not l.lstrip().startswith("#"))
 for bad in ("_SQ", "_SLOCK", "SELL_LOG_LOCK", "STORE", "kalshi_send", "_signed", "_order_create", "_order_cancel", "auto_sell", "place_",
             "hedge", "store_x", "store_rows", "panel_tx", "BOOK_DEPTH", "_book_keep", "books_batch", "book_depth", "price_seen_book",
-            "acct_cooldown_start", "acct_cooldown_clear", "SELL_", "RESTRICT_LOCK"):
+            "acct_cooldown_start", "acct_cooldown_clear", "SELL_", "RESTRICT_LOCK", "combo_legs", "fetch_legs_parallel", "save_json",
+            "UNKNOWN_MISSES", "UNKNOWN_READ"):
     ok(f"recorder source never mentions {bad}", bad not in CODE)
 ok("recorder source never writes PRICE_SEEN / PRICE_WATCH", not re.search(r"PRICE_(SEEN|WATCH)\s*(\[[^\]]*\]\s*=[^=]|\.(update|pop|clear|setdefault))", CODE))
 fresh(); game(50, 48); done = {}
@@ -216,6 +233,204 @@ W = open("wtest/combo_watcher.py").read()
 def tup(src, name):
     m = re.search(r"^\s*" + name + r"\s*=\s*\((.*?)\)\s*$", src, re.S | re.M)
     return set(re.findall(r'"([a-z_0-9]+)"', m.group(1))) if m else set()
+ok("the web app's settings page has the switch, in plain words, no dollar amounts", re.search(r"tgl\('live_recorder','[^']*','[^']*'", open(os.path.join(os.environ.get("REPO", "."), "watcher/spa/settings.js"), encoding="utf-8").read()) is not None
+   and "$" not in re.search(r"tgl\('live_recorder'.*", open(os.path.join(os.environ.get("REPO", "."), "watcher/spa/settings.js"), encoding="utf-8").read()).group(0))
 ok("live_recorder in SHARED_KEYS and WATCHER_SYNCED", "live_recorder" in E.SHARED_KEYS and "live_recorder" in E.WATCHER_SYNCED)
 ok("live_recorder in the watcher's SYNCED and SET_KEYS", "live_recorder" in tup(W, "SYNCED") and "live_recorder" in tup(W, "SET_KEYS"))
 ok("the watcher starts it only off the Pi", "E.lr_start()" in W and re.search(r"if not backup:\s*\n\s*E\.lr_start\(\)", W) is not None)
+
+# ---- 11. team-code matching: the engine's own matcher (leg_score), not a substring test on the ticker
+def state_rows(ticker, code):
+    return E.lr_game_rows({ticker: code}, NOW)
+
+CASES = [   # (league, ticker, (ESPN abbr, full name) of the ticker's team, the other team, what the case proves)
+    ("nba", "KXNBAGAME-26NOV19GSWNYK-GSW", ("GS", "Golden State Warriors"), ("NY", "New York Knicks"), "GS / GSW"),
+    ("nba", "KXNBAGAME-26NOV19GSWNYK-NYK", ("NY", "New York Knicks"), ("GS", "Golden State Warriors"), "NY / NYK"),
+    ("nba", "KXNBAGAME-26NOV19NOPSAS-NOP", ("NO", "New Orleans Pelicans"), ("SA", "San Antonio Spurs"), "NO / NOP"),
+    ("nba", "KXNBAGAME-26NOV19NOPSAS-SAS", ("SA", "San Antonio Spurs"), ("NO", "New Orleans Pelicans"), "SA / SAS"),
+    ("nba", "KXNBAGAME-26NOV19UTAWAS-UTA", ("UTAH", "Utah Jazz"), ("WSH", "Washington Wizards"), "UTAH / UTA"),
+    ("nba", "KXNBAGAME-26NOV19UTAWAS-WAS", ("WSH", "Washington Wizards"), ("UTAH", "Utah Jazz"), "WSH / WAS"),
+    ("nhl", "KXNHLGAME-26NOV19LAKNJD-LAK", ("LA", "Los Angeles Kings"), ("NJ", "New Jersey Devils"), "LA / LAK"),
+    ("nhl", "KXNHLGAME-26NOV19LAKNJD-NJD", ("NJ", "New Jersey Devils"), ("LA", "Los Angeles Kings"), "NJ / NJD"),
+    ("nhl", "KXNHLGAME-26NOV19TBLSJS-TBL", ("TB", "Tampa Bay Lightning"), ("SJ", "San Jose Sharks"), "TB / TBL"),
+    ("nhl", "KXNHLGAME-26NOV19UTAVGK-UTA", ("UTAH", "Utah Mammoth"), ("VGK", "Vegas Golden Knights"), "UTAH / UTA (hockey)"),
+    ("nfl", "KXNFLGAME-26NOV19WASJAX-WAS", ("WSH", "Washington Commanders"), ("JAX", "Jacksonville Jaguars"), "WSH / WAS (football)"),
+    ("nfl", "KXNFLGAME-26NOV19WASJAX-JAX", ("JAX", "Jacksonville Jaguars"), ("WSH", "Washington Commanders"), "JAX"),
+    ("nfl", "KXNFLGAME-26NOV19LARSEA-LAR", ("LAR", "Los Angeles Rams"), ("SEA", "Seattle Seahawks"), "LAR / LA (football)"),
+]
+for lg, tk, a, b, why in CASES:
+    fresh(); espn(lg, a, b, day=E.ticker_day(tk), me=7, opp=3)
+    r = state_rows(tk, lg)
+    ok(f"{lg} {why}: the game gets a state row", len(r) == 1 and sorted((r[0][3], r[0][4])) == sorted((a[0], b[0])) and {r[0][5], r[0][6]} == {7, 3})
+fresh(); E.PICK_NAME["KXNCAAMBGAME-26NOV19DUKEUNC-DUKE"] = "Duke"
+espn("ncaamb", ("DUKE", "Duke Blue Devils"), ("UNC", "North Carolina Tar Heels"), day=E.ticker_day("KXNCAAMBGAME-26NOV19DUKEUNC-DUKE"), me=40, opp=38)
+E.SCORES_BY["ncaamb"]["by"].setdefault("duke", []).extend(E.SCORES_BY["ncaamb"]["by"]["@DUKE"])
+ok("college: a pick named by Kalshi (Duke) finds ESPN's Duke Blue Devils game", len(state_rows("KXNCAAMBGAME-26NOV19DUKEUNC-DUKE", "ncaamb")) == 1)
+fresh(); espn("ncaamb", ("UNC", "North Carolina Tar Heels"), ("DUKE", "Duke Blue Devils"), day=E.ticker_day("KXNCAAMBGAME-26NOV19DUKEUNC-UNC"))
+ok("college: no name known, the ESPN abbreviation itself (@UNC) still finds the game", len(state_rows("KXNCAAMBGAME-26NOV19DUKEUNC-UNC", "ncaamb")) == 1)
+fresh(); espn("nba", ("GS", "Golden State Warriors"), ("NY", "New York Knicks"), day=E.ticker_day("KXNBATOTAL-26NOV19GSWNYK-220"))
+ok("a total (no team in the market name) finds the game from the two team codes in the event", len(state_rows("KXNBATOTAL-26NOV19GSWNYK-220", "nba")) == 1)
+E.LR_ST["game_sig"].clear()
+ok("a spread (GSW5) finds the game too", len(state_rows("KXNBASPREAD-26NOV19GSWNYK-GSW5", "nba")) == 1)
+E.LR_ST["game_sig"].clear()
+ok("two markets of one game give ONE state row", len(E.lr_game_rows({"KXNBATOTAL-26NOV19GSWNYK-220": "nba", "KXNBAGAME-26NOV19GSWNYK-GSW": "nba"}, NOW)) == 1)
+fresh(); espn("nba", ("NO", "Nowhere Nomads"), ("LA", "Lakeside Lions"), day=E.ticker_day(T1), me=9, opp=9)
+ok("no substring false match: NO inside NOV and LA inside LAL do not pull in another game", state_rows(T1, "nba") == [])
+fresh(); espn("nba", ("LAL", "Los Angeles Lakers"), ("BOS", "Boston Celtics"), day=E.ticker_day(T1) .replace(day=18))
+ok("another night's game is never used (the pick's own day only)", state_rows(T1, "nba") == [])
+
+# ---- 12. possession: from both team entries, and 'none' / 'unknown' are different things
+PHI, DAL = ("PHI", "Philadelphia Eagles"), ("DAL", "Dallas Cowboys")
+TF = "KXNFLGAME-26NOV19PHIDAL-PHI"; TF2 = "KXNFLGAME-26NOV19PHIDAL-DAL"
+fresh(); espn("nfl", PHI, DAL, day=E.ticker_day(TF), ball="b", poss="DAL", sit=True, home="a", detail="9:10 - 3rd Quarter")
+r = state_rows(TF, "nfl")
+ok("the ball is with the OTHER team than the market's: recorded as that team, away", r[0][9] == "DAL" and r[0][11] == "away")
+fresh(); espn("nfl", PHI, DAL, day=E.ticker_day(TF), ball="b", poss="DAL", sit=True, home="a")
+ok("same answer from the other team's market", state_rows(TF2, "nfl")[0][9:12:2] == ("DAL", "away"))
+fresh(); espn("nfl", PHI, DAL, day=E.ticker_day(TF), ball="a", poss="PHI", sit=True, home="a")
+ok("the market's own team has it: that team, home", state_rows(TF, "nfl")[0][9:12:2] == ("PHI", "home"))
+fresh(); espn("nfl", PHI, DAL, day=E.ticker_day(TF), ball=None, poss="", sit=True)
+ok("football, nobody has the ball: 'none', not 'unknown'", state_rows(TF, "nfl")[0][9:12:2] == ("none", "none"))
+fresh(); game(5, 4)
+ok("basketball (no possession data): 'unknown'", state_rows(T1, "nba")[0][9:12:2] == ("unknown", "unknown"))
+fresh(); espn("nfl", PHI, DAL, day=E.ticker_day(TF), ball="b", poss="DAL", sit=True); E.lr_tick(NOW)
+espn("nfl", PHI, DAL, day=E.ticker_day(TF), ball="a", poss="PHI", sit=True)
+ok("a change of possession alone writes a new state row", len(state_rows(TF, "nfl")) == 1)
+fresh(); db = E.lr_db(); db.execute("drop table lt_game"); db.execute("create table lt_game(ts real, league text, game text, team_a text, team_b text, score_a int, score_b int, period text, clock text, poss text, frac real)")
+E.LR_ST["db"].close(); E.LR_ST["db"] = None; E.lr_db()
+ok("a file made by the first version gets the new column added", "poss_side" in [c[1] for c in E.LR_ST["db"].execute("pragma table_info(lt_game)")])
+
+# ---- 13. combo legs: a held combo is recorded through its legs, from the cached legs file only
+fresh(); game(50, 48)
+LEG_B = "KXNBAGAME-26NOV19LALBOS-BOS"
+lf = os.path.join(TMP, "legs.json"); open(lf, "w").write(json.dumps({"KXMVECROSS-AAA": [{"ticker": T1, "event": "KXNBAGAME-26NOV19LALBOS", "side": "yes"},
+                                                                                          {"ticker": "KXNBAGAME-26NOV20DENPHX-DEN", "event": "e", "side": "no"}],
+                                                                  "_misses": {"KXMVECROSS-AAA": 0}, "KXMVEBAD-1": "junk"}))
+E.LEGS_CACHE = lf; E.PRICE_WATCH.clear(); E.ACCT_POS.update(at=NOW, items=[{"ticker": "KXMVECROSS-AAA", "position": 3}, {"ticker": "KXMVEBAD-1", "position": 1}])
+REAL_COMBO_LEGS = E.combo_legs
+E.combo_legs = lambda *a, **k: (_ for _ in ()).throw(AssertionError("the recorder must never call the engine's leg reader"))
+E.requests_get_backup = E.requests.get; E.requests.get = lambda *a, **k: (_ for _ in ()).throw(AssertionError("no network for the legs"))
+before = open(lf).read()
+t = E.lr_targets(NOW)
+ok("a held combo: its in-play leg is a target, the leg in a game not in play is not, the combo's own market is not", list(t) == [T1])
+ok("a combo whose legs are not in the file, and a junk entry, are skipped quietly", E.LR_ST["errors"] == 0)
+ok("the legs file is only read, never changed", open(lf).read() == before)
+E.lr_tick(NOW)
+ok("the leg's quote is recorded like any market's", any(r[1] == T1 for k, r in E.LR_ST["q"] if k == "q") and CALLS and CALLS[0] == [T1])
+open(lf, "w").write(json.dumps({"KXMVECROSS-AAA": [{"ticker": LEG_B}]}))
+ok("the legs file is not re-read inside its throttle", list(E.lr_targets(NOW + 10)) == [T1])
+ok("it is re-read after the throttle, and picks up the new leg", list(E.lr_targets(NOW + 100)) == [LEG_B])
+E.requests.get = E.requests_get_backup
+E.combo_legs = REAL_COMBO_LEGS
+
+# ---- 14. more tickers than one Kalshi call can take: rotating chunks of 100, every ticker reached, same call rate
+fresh(); E.LR["poll_every"] = 0.0; E.LR["calls_per_min"] = 30
+many = [f"KXNBAGAME-26NOV19AAA{i:03d}BBB-X{i:03d}" for i in range(180)]
+seen, n = set(), 0
+for i in range(4):
+    got = E.lr_poll(many, NOW + i)
+    n += 1
+    seen |= set(got)
+ok("180 tickers: no call is longer than 100", CALLS and max(len(c) for c in CALLS) <= 100 and len(CALLS) == 4)
+ok("180 tickers: every one is reached within two polls", seen == set(many) and set(CALLS[0]) | set(CALLS[1]) == set(many))
+fresh(); E.LR["poll_every"] = 0.0
+for i in range(300):
+    E.lr_poll(many, NOW + i * 0.1)
+ok("the per-minute budget still holds with chunks", len(CALLS) == 30)
+fresh(); E.PRICE_WATCH.clear()
+for g in range(26):
+    for k in range(10):
+        E.PRICE_WATCH[f"KXNBAGAME-26NOV19G{g:02d}HHH-T{k}"] = (NOW + 9999, NOW - 600)
+t = E.lr_targets(NOW)
+ok("the target list is capped (200 markets) and within 30 games", len(t) == 200 and len({x.rsplit("-", 1)[0] for x in t}) <= 30)
+
+# ---- 15. switch off writes NOTHING (no rows, no status numbers); hourly retention still runs; file never created
+fresh(); game(50, 48); E.lr_tick(NOW); E.lr_flush(NOW + 1); E.lr_meta(NOW + 1, True)
+snap = (rows("select * from lt_meta order by k"), rows("select count(*) from lt_quote")[0][0], rows("select count(*) from lt_game")[0][0])
+FLAG["on"] = False; E.LR_ST["flag"] = (0.0, False); E.LR_ST["meta_at"] = 0.0
+E.lr_enqueue("q", (NOW + 5, T1, "nba", "e", .4, .44, .42, "book"))
+for i in range(3):
+    E.lr_flush(NOW + 20 + i * 15)
+ok("switch off: a later flush leaves the status numbers exactly as they were", rows("select * from lt_meta order by k") == snap[0])
+ok("switch off: no row of either kind is written, the queue is thrown away", (rows("select count(*) from lt_quote")[0][0], rows("select count(*) from lt_game")[0][0]) == snap[1:] and not E.LR_ST["q"])
+E.LR_ST["db"].execute(E._LR_INS["q"], (NOW - 40 * 86400, T1, "nba", "e", .4, .44, .42, "book")); E.LR_ST["prune_at"] = 0.0
+E.lr_flush(NOW + 100)
+ok("switch off: the hourly retention still runs (the 40-day-old row goes)", rows("select count(*) from lt_quote where ts < %f" % (NOW - 30 * 86400))[0][0] == 0)
+ok("switch off: retention left the rest and the status numbers alone", rows("select count(*) from lt_quote")[0][0] == snap[1] and rows("select * from lt_meta order by k") == snap[0])
+fresh(); FLAG["on"] = False; E.lr_enqueue("q", (NOW, T1, "nba", "e", .4, .44, .42, "book")); E.lr_flush(NOW); E.lr_flush(NOW + 4000)
+ok("switch off from the start: no file is ever created", not os.path.exists(E.LR["file"]) and not os.path.exists(E.LR["file"] + "-wal"))
+fresh(); FLAG["on"] = True; E.lr_enqueue("q", (NOW, T1, "nba", "e", .4, .44, .42, "book")); E.LR_ST["prune_at"] = 0.0
+ok("switch on with an idle queue: the status numbers are still saved", E.lr_flush(NOW) == 1 and rows("select count(*) from lt_meta")[0][0] > 0)
+
+# ---- 16. the real threads: they run, record, and stop (and can be started again)
+fresh(); game(50, 48); old = (E.LR["tick"], E.LR["write_every"]); E.LR.update(tick=0.05, write_every=0.05)
+ok("start: returns True off the Pi", E.lr_start() is True)
+alive = [t.is_alive() for t in E.LR["threads"]]; names = sorted(t.name for t in E.LR["threads"])
+ok("two daemon threads, both alive", alive == [True, True] and names == ["live-rec-collect", "live-rec-write"] and all(t.daemon for t in E.LR["threads"]))
+ok("a second start does not start more", E.lr_start() is True and len(E.LR["threads"]) == 2 and threading.active_count() < 40)
+end = time.time() + 8; n_q = 0
+while time.time() < end and n_q == 0:
+    time.sleep(0.1)
+    try:
+        n_q = rows("select count(*) from lt_quote")[0][0] + rows("select count(*) from lt_game")[0][0]
+    except Exception:
+        n_q = 0
+ok("the running threads collect and write real rows to the file", n_q > 0 and len(CALLS) >= 1)
+ok("stop: both threads finish promptly", E.lr_stop(5) is True and not any(t.is_alive() for t in E.LR["threads"]))
+n1 = rows("select count(*) from lt_quote")[0][0]; time.sleep(0.4)
+ok("after stop nothing more is written", rows("select count(*) from lt_quote")[0][0] == n1)
+ok("it can be started again after a stop, and stopped", E.lr_start() is True and all(t.is_alive() for t in E.LR["threads"]) and E.lr_stop(5) is True)
+E.LR.update(tick=old[0], write_every=old[1])
+
+# ---- 17. the REAL HTTP function against a local stub server: every kind of reply
+HITS, MODE = [], {"code": 200}
+BOOK = {"orderbook_fp": {"yes_dollars": [["0.38", "5"], ["0.40", "10"]], "no_dollars": [["0.50", "5"], ["0.56", "10"]]}}
+class Stub(BaseHTTPRequestHandler):
+    def do_GET(self):
+        HITS.append(self.path)
+        code = MODE["code"]
+        if code == 200:
+            if "/orderbooks" in self.path:
+                body = {"orderbooks": [dict(BOOK, ticker=T1), dict(BOOK, ticker=T2), dict(BOOK, ticker="KXOTHER-1")]}
+            else:
+                body = BOOK
+        else:
+            body = {"error": "x"}
+        raw = json.dumps(body).encode()
+        self.send_response(code); self.send_header("Content-Type", "application/json"); self.send_header("Content-Length", str(len(raw))); self.end_headers()
+        self.wfile.write(raw)
+    def log_message(self, *a): pass
+def rd(d):
+    return {k: tuple(round(x, 4) for x in v) for k, v in d.items()}
+srv = ThreadingHTTPServer(("127.0.0.1", 0), Stub); threading.Thread(target=srv.serve_forever, daemon=True).start()
+REAL_KALSHI = E.KALSHI; E.KALSHI = f"http://127.0.0.1:{srv.server_address[1]}"
+try:
+    fresh(); E.LR["fetch"] = None
+    got = E._lr_get_books([T1, T2])
+    ok("200 on the batch read: bid / ask parsed, only the asked-for tickers kept", rd(got) == {T1: (0.4, 0.44), T2: (0.4, 0.44)} and "/markets/orderbooks" in HITS[-1] and HITS[-1].count("tickers=") == 2)
+    got = E._lr_get_books([T1])
+    ok("200 on the one-market read: parsed", rd(got) == {T1: (0.4, 0.44)} and HITS[-1].startswith(f"/markets/{T1}/orderbook"))
+    for code in (400, 401, 403, 404, 429, 500, 502, 503):
+        MODE["code"] = code
+        for tks, nm in (([T1, T2], "batch"), ([T1], "single")):
+            try:
+                E._lr_get_books(tks); r = "returned"
+            except RuntimeError as err:
+                r = str(err)
+            ok(f"{code} on the {nm} read raises (never read as 'no prices')", r == f"status {code}")
+    for code in (400, 401, 403, 404, 429, 500):
+        fresh(); E.LR["fetch"] = None; MODE["code"] = code; E.ACCT_COOL["until"] = 0.0; HITS.clear()
+        got = E.lr_poll([T1, T2], NOW)
+        ok(f"{code}: the poll returns nothing, counts an error, backs off 5 s", got == {} and E.LR_ST["errors"] == 1 and E.LR_ST["fails"] == 1 and E.LR_ST["back_until"] == NOW + 5)
+        E.lr_poll([T1, T2], NOW + 2.5); E.lr_poll([T1, T2], NOW + 4)
+        ok(f"{code}: no call inside the back-off, and the shared account cooldown is never started", len(HITS) == 1 and E.ACCT_COOL["until"] == 0.0)
+        E.lr_poll([T1, T2], NOW + 6)
+        ok(f"{code}: it tries again after the back-off and the back-off doubles", len(HITS) == 2 and E.LR_ST["fails"] == 2 and E.LR_ST["back_until"] == NOW + 6 + 10)
+    fresh(); E.LR["fetch"] = None; MODE["code"] = 404; E.lr_poll([T1, T2], NOW)
+    E.lr_enqueue("q", (NOW, T1, "nba", "e", .4, .44, .42, "book")); E.lr_flush(NOW); E.lr_meta(NOW, True); E.LR_ST["view"] = (0.0, None)
+    ln = E.live_recorder_view(NOW)["line"]
+    ok("the status line shows the error count", "1 errors" in ln and "$" not in ln)
+    fresh(); E.LR["fetch"] = None; MODE["code"] = 200; HITS.clear()
+    ok("a good reply after errors clears the failure streak", rd(E.lr_poll([T1, T2], NOW)) == {T1: (0.4, 0.44), T2: (0.4, 0.44)} and E.LR_ST["fails"] == 0)
+finally:
+    E.KALSHI = REAL_KALSHI; srv.shutdown()
