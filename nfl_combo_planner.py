@@ -48092,7 +48092,7 @@ def slate_feed_apply(st, v, items, real, paused, may_trade, now, log=print):
                     SLATE_FEED["noted"]["v:" + lg] = now
                     _slate_feed_log([{"ts": now, "day": day, "league": lg, "action": "not_used", "verdict": verdicts[lg],
                                       "reason": f"Slate feed not used for {league_label(lg)}: its practice slate has not yet clearly "
-                                                f"beaten what was really bought (verdict {verdicts[lg]})."}], log)
+                                                f"beaten what was really bought (verdict: {str(verdicts[lg]).lower()})."}], log)
             if verdicts[lg] == "QUALIFIES":
                 match[i] = (row, lg)
         if not match:

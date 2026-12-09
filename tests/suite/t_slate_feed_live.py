@@ -9,7 +9,7 @@
 #  E  it can never add a bet (a slate row with no panel bet buys nothing) nor raise a cap (cap, open-bet limit, share guard, loss room)
 #  F  every decision is logged in plain English; the feed's size is dropped when it would fail a check
 #  G  source scans and mutants (each guard removed from the feed is caught)
-import os, re, json, time, tempfile, importlib.util, traceback, copy
+import os, re, time, tempfile, importlib.util, traceback, copy
 os.environ["COMBOWATCH_HOME"] = os.path.abspath("wahome")
 REPO = os.environ.get("REPO") or os.path.abspath("../..")
 ok = lambda n, c, *why: print(("PASS " if c else "FAIL ") + n + ("" if c or not why else f" {why}"))
@@ -214,7 +214,7 @@ def c_on():
 def d_only_when_qualifies():
     st = (10, 10, 10, 10)
     base = baseline(E, stakes=st, max_open=2)
-    for name, setup in (("a league that FAILS the gate", lambda: GATE.update(v="FAILS")),
+    for name, setup in (("a league that fails the gate", lambda: GATE.update(v="FAILS")),
                         ("a league still COLLECTING", lambda: GATE.update(v="COLLECTING")),
                         ("a gate that raises", lambda: GATE.update(v="boom")),
                         ("a junk verdict", lambda: GATE.update(v="qualifies")),
@@ -231,7 +231,6 @@ def d_only_when_qualifies():
     }
     for name, f in cases.items():
         world(E, stakes=st, max_open=2); slate(E, [4, 3, 2, 1], [1, 1, 1, 9])
-        reasons = []
         f(E)
         v = E.fa_check(E.fa_state(), now=time.time())
         E.CFG["slate_feed"] = True
@@ -313,7 +312,7 @@ def e_never_adds_or_lifts():
     world(E, stakes=(10, 10, 10, 10), n=4); slate(E, [1, 2, 3, 4], [9, 5, 3, 1])
     E._fa_update(lambda s: s.update(lessons={"vals": {"excl:nfl": 1.0}}))
     got_off = run(E, False)
-    ok("E a league autopilot left out stays left out with the feed on (same as off)", got_on[0] == got_off[0] == None or (got_on[0] and got_off[0] and got_on[0]["ids"] == got_off[0]["ids"]), (got_on[0], got_off[0]))
+    ok("E a league autopilot left out stays left out with the feed on (same as off)", got_on[0] is None and got_off[0] is None or (got_on[0] and got_off[0] and got_on[0]["ids"] == got_off[0]["ids"]), (got_on[0], got_off[0]))
     world(E, stakes=(10, 10, 10, 10), n=4, cap=40); slate(E, [4, 3, 2, 1], [1, 1, 1, 9])
     E._fa_update(lambda s: s.update(lessons={"vals": {"share:nfl": 0.30}}))
     on = run(E, True)
@@ -332,9 +331,8 @@ def e_never_adds_or_lifts():
 def f_log():
     world(E, stakes=(10, 10, 10, 10), max_open=2); slate(E, [4, 3, 2, 1], [1, 1, 1, 9])
     lines = []
-    real = E.full_auto_pass
     E.CFG["slate_feed"] = True
-    res = E.full_auto_pass(now=time.time(), log=lambda *a: lines.append(" ".join(str(x) for x in a)))
+    E.full_auto_pass(now=time.time(), log=lambda *a: lines.append(" ".join(str(x) for x in a)))
     rows = logrows(E)
     acts = [r["action"] for r in rows]
     ok("F every bet the feed looked at has a row: approved or left to the normal checks", acts.count("approved") == 2 and acts.count("left_to_checks") == 2, acts)
@@ -351,7 +349,7 @@ def f_log():
     world(E, stakes=(10, 10, 10, 10)); slate(E, [4, 3, 2, 1], [1, 1, 1, 9])
     run(E, True)
     rows = logrows(E)
-    ok("F a league that has not qualified is logged with its verdict", len(rows) == 1 and "COLLECTING" in rows[0]["reason"] and rows[0]["verdict"] == "COLLECTING", [r["reason"] for r in rows])
+    ok("F a league that has not qualified is logged with its verdict", len(rows) == 1 and "collecting" in rows[0]["reason"] and rows[0]["verdict"] == "COLLECTING", [r["reason"] for r in rows])
     GATE["v"] = "QUALIFIES"
     # a failing log never stops a buy
     world(E, stakes=(10, 10, 10, 10), max_open=2); slate(E, [4, 3, 2, 1], [1, 1, 1, 9])
