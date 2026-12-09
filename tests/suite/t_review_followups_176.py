@@ -31,10 +31,10 @@ def mutate(name, old, new):
 
 # 1. N1: the chooser table's column adds go through _add_column, on an old table too
 src = func_src("_chooser_table")
-ok("N1 acted, ev_dd, rule_v and bid_src are added with _add_column", src.count('_add_column("chooser_shadow"') == 4 and "alter table chooser_shadow" not in src)
+ok("N1 acted, ev_dd, rule_v, bid_src and the late-scoring columns are added with _add_column", src.count('_add_column("chooser_shadow"') == 5 and "alter table chooser_shadow" not in src)
 E.store_x("drop table if exists chooser_shadow"); E.CH_BUF["ddl"] = None
 E.store_x("create table chooser_shadow(id integer primary key autoincrement, ts real, ticker text)")
-ok("N1 an old table gets the added columns", E._chooser_table() is True and {"acted", "ev_dd", "rule_v", "bid_src"} <= {c["name"] for c in E.store_rows("pragma table_info(chooser_shadow)")})
+ok("N1 an old table gets the added columns", E._chooser_table() is True and {"acted", "ev_dd", "rule_v", "bid_src", "late_c", "gain_late_c"} <= {c["name"] for c in E.store_rows("pragma table_info(chooser_shadow)")})
 
 # 2. N2 / N3 / N4: the per-game hedge path (source order, with mutants on the pieces that carry the behaviour)
 hs = func_src("chooser_hedge_act")
