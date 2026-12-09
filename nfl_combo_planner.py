@@ -30,6 +30,7 @@ CFG = {
     "include_live": True, # mid-day: allow games already in progress (with safety screens)
     "prop_shadow": True,  # record player-prop prices a pass already read (paper only, write-only); false = off
     "slate_shadow": True, # record slate-concentration aggregates (write-only, nothing reads them); false = off
+    "hold_veto": True,    # (hold-veto PR 1) record where the old rules sold but the chooser says holding beats the sale by the 5c margin (write-only; nothing reads it but the report); false = off
     "slate_manage": True, # (slate PR 4a) record how the chooser would manage each held slate piece (write-only; nothing reads it but the report); false = off
     "slate_alloc": True,  # (slate PR 2) record the shadow weekly slate allocation (measure only: never buys, sizes, ranks or filters); false = off
     "slate_plan": True,   # (#172) record the weekly football slate plan (measure only: never buys, ranks or sizes); false = off
@@ -299,7 +300,7 @@ PRIMARY_SPORTS = ("nfl", "nba", "nhl", "ncaaf")        # on the sport picker; th
 def sport_rule(ticker, key, default):
     """A betting rule for the sport this pick is in (e.g. soccer's draw-aware thresholds)."""
     return (LEAGUES.get(ticker_sport(ticker)) or LG()).get(key, default)
-SHARED_KEYS = ("fullslate", "kalshi_key_id", "odds_key", "bankroll", "auto_cash", "cash_every", "ride", "tp_follow", "tp_auto", "tp_ladder", "watcher_code", "auto_sell", "auto_cap", "flex_sell", "flex_learn", "flex_backstop", "auto_hedge", "hedge_cap", "prefer_hedge", "size_auto", "notify_value", "notify_price", "notify_cash", "notify_news", "killer_mode", "maker_mode", "hub_ui", "refresh_secs", "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "panel_live", "line_model", "tp_v2", "panel_rank_dollars", "idea_bar_strict", "smart_buy_gate", "ideas_shown", "knobs_live", "learned_guards", "mkt_hold", "stop_loss_mode", "overlap_guard", "overlap_n", "overlap_pct", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "slate_feed", "ride_auto")
+SHARED_KEYS = ("fullslate", "kalshi_key_id", "odds_key", "bankroll", "auto_cash", "cash_every", "ride", "tp_follow", "tp_auto", "tp_ladder", "watcher_code", "auto_sell", "auto_cap", "flex_sell", "flex_learn", "flex_backstop", "auto_hedge", "hedge_cap", "prefer_hedge", "size_auto", "notify_value", "notify_price", "notify_cash", "notify_news", "killer_mode", "maker_mode", "hub_ui", "refresh_secs", "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "panel_live", "line_model", "tp_v2", "panel_rank_dollars", "idea_bar_strict", "smart_buy_gate", "ideas_shown", "knobs_live", "learned_guards", "mkt_hold", "stop_loss_mode", "overlap_guard", "overlap_n", "overlap_pct", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "slate_feed", "ride_auto")
 
 
 def next_league():
@@ -12233,7 +12234,7 @@ def autosell_pass():
 # ---- the Raspberry Pi watcher (see watcher/combo_watcher.py) ----
 NTFY = "https://ntfy.sh"
 WATCHER_SYNCED = ("bankroll", "ride", "tp_follow", "tp_auto", "tp_ladder", "refresh_secs", "auto_sell", "auto_cap",
-                  "flex_sell", "flex_learn", "flex_backstop", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "fullslate", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "slate_feed", "ride_auto", "learned_guards", "mkt_hold",
+                  "flex_sell", "flex_learn", "flex_backstop", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "fullslate", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "slate_feed", "ride_auto", "learned_guards", "mkt_hold",
                   "auto_hedge", "hedge_cap", "prefer_hedge", "notify_value", "notify_price", "notify_cash", "notify_news",
                   "killer_mode", "maker_mode", "accept_pct", "size_min", "size_max", "budget", "include_live", "live_min",
                   "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "panel_live", "line_model",
@@ -39592,6 +39593,11 @@ def chooser_did_note(rec):
         else:
             row = _chooser_row(t, side, inp, act, now, val)
         _chooser_put("rows", row, ("r", t), now, force=True)
+        if res == "sold":
+            try:
+                hold_veto_note(row, rec)           # (hold-veto PR 1) record-only: this rule sale against holding; the sale already went out and nothing reads this back
+            except Exception:
+                pass
     except Exception:
         pass
 
@@ -39636,6 +39642,10 @@ def chooser_flush(now=None):
     """Writes the waiting rows in one pass (own try/except), then prunes by age and row cap. Never raises."""
     try:
         slate_manage_flush(now)                  # (slate PR 4a) its own try inside; the chooser's rows below never depend on it
+    except Exception:
+        pass
+    try:
+        hold_veto_flush(now)                     # (hold-veto PR 1) its own try inside; the chooser's rows below never depend on it
     except Exception:
         pass
     try:
@@ -39752,6 +39762,11 @@ def chooser_tick(now=None):
     try:
         slate_manage_resolve(now)                 # (slate PR 4a) copy the scored result onto the slate rows; database only
         slate_manage_gate_note(now or time.time())    # ...and the hourly count-only gate line
+    except Exception:
+        pass
+    try:
+        hold_veto_resolve(now)                    # (hold-veto PR 1) copy the scored result onto the hold-veto rows; database only
+        hold_veto_gate_note(now or time.time())   # ...and its hourly count-only gate line
     except Exception:
         pass
 
@@ -48732,6 +48747,223 @@ def slate_manage_gate_note(now):
             q = (store_rows("select count(*) n, sum(case when scored=1 then 1 else 0 end) s from slate_manage_shadow") or [{}])[0]
             rec = (int(q.get("n") or 0), int(q.get("s") or 0))
         console_note(slate_manage_gate_line(slate_manage_gate_all(now), rec))
+    except Exception:
+        pass
+
+
+# ---- hold-veto PR 1 (MEASURE FIRST, RECORD ONLY): where the OLD RULES sold (a smart sell or a loss cut) but the chooser's own numbers said HOLDING
+# was worth more than that sale by more than the chooser's 5 cent margin. Today a chooser HOLD never vetoes a rule sale ("HOLD never vetoes the
+# rules' own smart sell") and the state-aware loss-cut veto (#924) is a separate, narrower rule. This block only COUNTS what a hold-veto would have
+# done, so a later PR can decide on evidence whether to let the chooser's HOLD stop such a sale. NOTHING here stops, delays or changes a sale.
+# Where the row comes from: `chooser_did_note` (called by `log_decision` AFTER a rule sale already went out) hands the chooser's row for that sale to
+# `hold_veto_note`, which queues a `hold_veto_shadow` row in a memory buffer when ev_hold beats the sale's ev (sell, or cut when the bid was under
+# cost) by MORE than CHOOSER["edge_c"]. `chooser_flush` writes the buffer; `hold_veto_resolve` (from `chooser_tick`) fills the result by joining the
+# chooser_shadow row it copied (no market request): held_c = what holding earned (the settled result), sold_c = what the sale really netted (after
+# fees), gain_c = held_c - sold_c, cents per contract of payout. A sale whose net or whose hold value is unknown stays unscored, never zero.
+# Only completed rule sales are recorded (a refused or failed attempt has no sale price to score). The gate is `chooser_gate_rows` unchanged (one
+# episode per bet, 70/30 train/holdout, the fixed by-bet and by-game-day holdouts, bootstrap low end above 0) per league, at the strict bar
+# (30 episodes, t >= 3, 3+ days) because letting a hold stop a sale is a loosening step. The only readers of the table are the report tool, the hourly
+# `hold_veto_gate` console line and the gate helper below: NO sell, cut, hedge, buy or sizing function reads it (a source-scan test locks that).
+# The recorder swallows every error, makes no database call, no network call and no sleep; its one lock guards only its own buffer.
+# Kill switch: Settings key `hold_veto` (shared_flag, default on; needs `chooser_shadow` on too). It only affects recording. Off = no rows.
+HOLD_VETO = {"keep_days": 120, "cap": 20000, "buf_max": 400, "note_every": 3600.0, "noted": 0.0, "rows_max": 5000, "ttl": 3600.0, "min_n": 30,
+             "cache": {}}
+HV_BUF = {"rows": [], "lock": threading.Lock(), "ddl": None}
+HV_COLS = ("ts", "ticker", "kind", "league", "rule", "rules_did", "q", "cost_c", "bid_c", "live", "ev_hold", "ev_sell", "ev_cut", "ev_hedge",
+           "margin_c", "would_veto")
+HV_ADD = (("out", "integer"), ("held_c", "real"), ("sold_c", "real"), ("gain_c", "real"), ("scored", "integer"))   # filled at scoring; added to an older table with `_add_column`
+HV_RULES = {"smart": "smart sell", "checkpoint": "smart sell", "cut loss": "loss cut"}
+
+
+def hold_veto_on():
+    """The recording switch (Settings key `hold_veto`, default on), read from the shared settings file too; needs the chooser's own rows on."""
+    try:
+        return bool(shared_flag("hold_veto", strict=True)) and chooser_on()
+    except Exception:
+        return False
+
+
+def hold_veto_rule(rec):
+    """PURE. "smart sell" | "loss cut" | None: which old rule made this sale (None for take profit, lock in, plan, full slate and the chooser's own)."""
+    try:
+        if not isinstance(rec, dict) or rec.get("why") in ("chooser sell", "chooser cut"):
+            return None
+        if rec.get("why") == "cut loss" or rec.get("purpose") == "cut a loss":
+            return "loss cut"
+        return HV_RULES.get(rec.get("why"))
+    except Exception:
+        return None
+
+
+def hold_veto_row(row, rec, edge=None):
+    """PURE. The `hold_veto_shadow` row for one rule sale, or None. `row` = the chooser's row for that sale (`_chooser_row`), `rec` = the sale
+    record. A row needs a known rule, rules_did SELL or CUT, a known ev for HOLD and for the sale, and HOLD ahead by MORE than the margin."""
+    try:
+        rule = hold_veto_rule(rec)
+        if rule is None or not isinstance(row, dict) or row.get("acted") or row.get("rules_did") not in ("SELL", "CUT"):
+            return None
+        edge = CHOOSER["edge_c"] if _chn(edge) is None else _chn(edge)
+        hold = _chn(row.get("ev_hold"))
+        sale = _chn(row.get("ev_cut")) if _chn(row.get("ev_cut")) is not None else _chn(row.get("ev_sell"))
+        if hold is None or sale is None or not hold - sale > edge:
+            return None
+        r = {c: row.get(c) for c in HV_COLS if c in row}
+        r.update(rule=rule, margin_c=round(hold - sale, 3), would_veto=1)
+        return r
+    except Exception:
+        return None
+
+
+def hold_veto_note(row, rec):
+    """Called from `chooser_did_note` for each rule sale's chooser row. Queues a row when a hold-veto would have applied. Never raises, never
+    waits on anything but its own buffer, no database, no network."""
+    try:
+        r = hold_veto_row(row, rec)
+        if r is None or not hold_veto_on():
+            return 0
+        with HV_BUF["lock"]:
+            HV_BUF["rows"].append(r)
+            del HV_BUF["rows"][:-HOLD_VETO["buf_max"]]
+        return 1
+    except Exception:
+        return 0
+
+
+def _hv_table():
+    db = STORE.get("db")
+    if db is None:
+        return False
+    if HV_BUF["ddl"] is db:
+        return True
+    ok = store_x("create table if not exists hold_veto_shadow(id integer primary key autoincrement, ts real, ticker text, kind text, league text, "
+                 "rule text, rules_did text, q real, cost_c real, bid_c real, live integer, ev_hold real, ev_sell real, ev_cut real, ev_hedge real, "
+                 "margin_c real, would_veto integer, out integer, held_c real, sold_c real, gain_c real, scored integer)") is not None
+    for col, typ in HV_ADD:
+        if ok and not any(c.get("name") == col for c in store_rows("pragma table_info(hold_veto_shadow)")):
+            ok = _add_column("hold_veto_shadow", col, typ) is not None
+    ok = store_x("create index if not exists hold_veto_shadow_ts on hold_veto_shadow(ts)") is not None and ok
+    ok = store_x("create index if not exists hold_veto_shadow_t on hold_veto_shadow(ticker)") is not None and ok
+    if ok:
+        HV_BUF["ddl"] = db
+    return ok
+
+
+def hold_veto_flush(now=None):
+    """Writes the waiting rows (own try/except), then prunes by age and row cap. Called from `chooser_flush`. Never raises."""
+    try:
+        with HV_BUF["lock"]:
+            batch, HV_BUF["rows"] = HV_BUF["rows"], []
+        if not batch:
+            return 0
+        try:
+            have = _hv_table()
+        except Exception:
+            have = False
+        if not have:
+            with HV_BUF["lock"]:
+                HV_BUF["rows"] = (batch + HV_BUF["rows"])[-HOLD_VETO["buf_max"]:]
+            return 0
+        now = now or time.time()
+        n = 0
+        for r in batch:
+            if store_x("insert into hold_veto_shadow(%s) values(%s)" % (",".join(HV_COLS), ",".join("?" * len(HV_COLS))),
+                       tuple(r.get(c) for c in HV_COLS)) is not None:
+                n += 1
+        store_x("delete from hold_veto_shadow where ts < ?", (now - HOLD_VETO["keep_days"] * 86400,))
+        cnt = (store_rows("select count(*) n from hold_veto_shadow") or [{"n": 0}])[0]["n"]
+        if cnt > HOLD_VETO["cap"]:
+            store_x("delete from hold_veto_shadow where id in (select id from hold_veto_shadow order by ts limit ?)", (cnt - HOLD_VETO["cap"],))
+        return n
+    except Exception:
+        return 0
+
+
+def hold_veto_resolve(now=None):
+    """Scores the recorded rows from the chooser_shadow row they copied (same ticker, time and rules_did), once THAT row is scored. No market
+    request: chooser_resolve already read the result. held_c = what holding earned (its `held_c`), sold_c = what the rule's sale really netted after
+    fees (its `rules_c`), gain_c = held_c - sold_c in cents per contract of payout. A value that is unknown leaves gain_c empty (never 0). A row whose
+    chooser row never gets scored is given up after the chooser's own follow-up window (scored = 0: never counted). Database only, off every sell
+    path. Never raises."""
+    try:
+        if not hold_veto_on() or not STORE.get("db") or not _hv_table() or not _chooser_table():
+            return 0
+        now = now or time.time()
+        cut = now - (CHOOSER["follow_days"] + 3) * 86400
+        rows = store_rows("select s.id, c.out, c.held_c, c.rules_c from hold_veto_shadow s join chooser_shadow c "
+                          "on c.ticker = s.ticker and c.ts = s.ts and c.rules_did = s.rules_did "
+                          "where s.scored is null and s.ts > ? and c.scored = 1 order by s.ts limit 400", (cut,))
+        n = 0
+        for r in rows or []:
+            held, sold = _chn(r["held_c"]), _chn(r["rules_c"])
+            store_x("update hold_veto_shadow set out=?, held_c=?, sold_c=?, gain_c=?, scored=1 where id=?",
+                    (r["out"], held, sold, None if held is None or sold is None else held - sold, r["id"]))
+            n += 1
+        store_x("update hold_veto_shadow set scored=0 where scored is null and ts <= ?", (cut,))
+        return n
+    except Exception:
+        return 0
+
+
+def hold_veto_gate_rows(rows, league, skip=None):
+    """PURE. The chooser's evidence gate (`chooser_gate_rows`, unchanged) on the scored hold-veto rows of ONE league: does HOLDING beat what the
+    rules sold for, in cents per contract after fees? The strict bar (t >= 3, 30 episodes: letting a hold stop a sale is a loosening step), 3+
+    different days, one episode per bet, the fixed by-bet and by-game-day holdouts. Only sales made in play count. `skip` (full-slate and frozen
+    tickets) must be given: without it the answer is COLLECTING (fail closed). Anything unreadable is COLLECTING."""
+    out = {"verdict": "COLLECTING", "n": 0, "need": HOLD_VETO["min_n"], "days": 0, "need_days": CHOOSER["live_days"], "group": league}
+    try:
+        if skip is None:
+            return out
+        shaped = [{"ts": r.get("ts"), "ticker": r.get("ticker"), "league": r.get("league"), "would_do": "HOLD", "rules_did": r.get("rules_did"),
+                   "gain_c": r.get("gain_c"), "live": r.get("live"), "acted": 0}
+                  for r in rows if isinstance(r, dict) and r.get("live") and r.get("would_veto")]
+        g = chooser_gate_rows(shaped, group=league, action="HOLD", t_bar=KNOB_EVIDENCE_STRICT["se"], min_n=HOLD_VETO["min_n"], skip=skip,
+                              min_days=CHOOSER["live_days"])
+        return {"verdict": g["verdict"], "n": g["n"], "need": g["need"], "days": g["days"], "need_days": g["need_days"], "group": league,
+                "mean": g["mean"], "boot_low": g["boot_low"], "hold_n": g.get("hold_n", 0), "dy_hold_n": g.get("dy_hold_n", 0),
+                "dy_hold_days": g.get("dy_hold_days", 0)}
+    except Exception:
+        return out
+
+
+def hold_veto_gate_all(now=None):
+    """{league: verdict dict} from the saved scored rows (cached an hour). Reads the history file; writes nothing; any error is an empty
+    answer (COLLECTING everywhere)."""
+    now = time.time() if now is None else now
+    try:
+        hit = HOLD_VETO["cache"].get("all")
+        if hit and now - hit[0] < HOLD_VETO["ttl"]:
+            return hit[1]
+        out = {}
+        if STORE.get("db") and store_rows("select 1 from sqlite_master where type='table' and name='hold_veto_shadow'"):
+            rows = [dict(r) for r in (store_rows("select ts, ticker, league, rules_did, gain_c, live, would_veto from hold_veto_shadow where scored=1 "
+                                                 "and gain_c is not null and live=1 and would_veto=1 order by ts desc limit ?", (HOLD_VETO["rows_max"],)) or [])]
+            skip = _chooser_gate_skip()
+            for lg in sorted({r["league"] for r in rows if r.get("league")}):
+                out[lg] = hold_veto_gate_rows(rows, lg, skip)
+        HOLD_VETO["cache"]["all"] = (now, out)
+        return out
+    except Exception:
+        return {}
+
+
+def hold_veto_gate_line(v, rec=None):
+    """One count-and-cents line (no dollars, no balances): rows recorded / scored, then each league with its verdict and episodes."""
+    parts = ["%s %s %s/%s%s" % (lg, d["verdict"], d["n"], d["need"], "" if d.get("mean") is None else " mean_c %+.1f" % d["mean"])
+             for lg, d in sorted(v.items())]
+    return "hold_veto_gate: " + ("rows %d scored %d; " % rec if rec else "") + ("; ".join(parts) if parts else "no scored hold-veto rows yet (COLLECTING)")
+
+
+def hold_veto_gate_note(now):
+    """From `chooser_tick`, at most hourly: the hold_veto_gate console line. Reads the history file only. Never raises."""
+    try:
+        if not hold_veto_on() or now - HOLD_VETO["noted"] < HOLD_VETO["note_every"]:
+            return
+        HOLD_VETO["noted"] = now
+        rec = None
+        if STORE.get("db") and _hv_table():
+            q = (store_rows("select count(*) n, sum(case when scored=1 then 1 else 0 end) s from hold_veto_shadow") or [{}])[0]
+            rec = (int(q.get("n") or 0), int(q.get("s") or 0))
+        console_note(hold_veto_gate_line(hold_veto_gate_all(now), rec))
     except Exception:
         pass
 
