@@ -39387,6 +39387,267 @@ def _chooser_inputs_single(x, now=None):
     return inp
 
 
+# ---- live_q_stack (H4, issue #253): a per-game-state win chance, stacked with the live Kalshi mid. SHADOW ONLY ---------------------------------------
+# Nothing here decides a buy, sale, size, hedge or veto, and no gate reads it yet. `lqs_hook` copies two numbers beside the mid into the
+# chooser_shadow row that is already being built, so a later gate can use real rows. The functions are pure arithmetic (no I/O, no clock, no lock);
+# the fit, the out-of-sample split and the verdict live in tools/live_q_stack_report.py and are exercised by t_live_q_stack.py.
+# Model, per league family (football / basketball / hockey / other), all from the point of view of the team the pick needs:
+#   z = lead / (sd * sqrt(max(t, eps)))   lead in points or goals, t = share of regulation still to play (1 at the start, 0 at the end)
+#   state model  logit p = w_z*z + w_poss*poss + b          (poss +1 the pick's team has the ball, -1 the other team, 0 unknown or nobody)
+#   stack model  logit p = a*logit(mid) + w_z*z + w_poss*poss + b, ridge-pulled toward (a=1, rest 0) so with no evidence it IS the mid
+# League offsets (intercept and z weight) are fitted on top of the family's pooled weights and shrunk toward 0 by a ridge, so a league with
+# little data stays on the pooled fit.
+LQS = {"v": "v0", "eps": 0.02, "z_cap": 8.0, "sd": {"football": 13.5, "basketball": 11.0, "hockey": 2.3, "other": 1.0},
+       "family": {"nfl": "football", "ncaaf": "football", "nba": "basketball", "ncaamb": "basketball", "ncaawb": "basketball",
+                  "nhl": "hockey", "ahl": "hockey"},
+       "state_w": (1.7, 0.2, 0.0),                 # untuned starting point for the shadow row: ~ the normal curve (1.7 = logistic stand-in for it); poss weight below
+       "poss_w": {"football": 0.2, "basketball": 0.0, "hockey": 0.0, "other": 0.0},
+       "stack_mix": 0.20,                          # untuned starting point for the shadow row: 80% mid + 20% state (in log-odds); NOT a claim it helps
+       "ridge": 1.0, "lam_league": 20.0, "boot": 500,
+       "gate": {"min_states": 1000, "min_games": 100, "cal_pts": 0.02, "cal_min_n": 20, "bins": 10}}
+LQS_EPS = 1e-3
+
+
+def lqs_family(league):
+    return LQS["family"].get(str(league or "").lower(), "other")
+
+
+def lqs_clip(p):
+    return min(max(float(p), LQS_EPS), 1.0 - LQS_EPS)
+
+
+def lqs_logit(p):
+    p = lqs_clip(p)
+    return math.log(p / (1.0 - p))
+
+
+def lqs_sigmoid(z):
+    if z >= 0:
+        return 1.0 / (1.0 + math.exp(-z))
+    e = math.exp(z)
+    return e / (1.0 + e)
+
+
+def lqs_z(family, lead, t):
+    """The lead scaled by how much of the game is left: lead / (sd * sqrt(t)), t floored so the last seconds stay finite, capped at +-z_cap."""
+    sd = LQS["sd"].get(family) or LQS["sd"]["other"]
+    z = float(lead) / (sd * math.sqrt(max(float(t), LQS["eps"])))
+    return max(-LQS["z_cap"], min(LQS["z_cap"], z))
+
+
+def lqs_row_x(family, lead, t, poss, mid=None):
+    """Feature list [logit(mid) (stack only), z, poss, 1]. A missing mid means the state model (no mid column)."""
+    x = [lqs_z(family, lead, t), float(poss), 1.0]
+    return x if mid is None else [lqs_logit(mid)] + x
+
+
+def lqs_predict(fit, league, lead, t, poss, mid=None):
+    """Chance the pick's team wins from a fitted model (`lqs_fit_family`), with the league's own shrunk offsets when it has them."""
+    fam = lqs_family(league)
+    w = fit["w"]
+    x = lqs_row_x(fam, lead, t, poss, mid if fit["use_mid"] else None)
+    z = sum(a * b for a, b in zip(w, x))
+    off = (fit.get("off") or {}).get(str(league or "").lower())
+    if off:
+        zi = 1 if fit["use_mid"] else 0
+        z += off[0] + off[1] * x[zi]            # intercept offset + z-weight offset
+    return lqs_sigmoid(z)
+
+
+def lqs_solve(a, b):
+    n = len(b)
+    m = [row[:] + [b[i]] for i, row in enumerate(a)]
+    for c in range(n):
+        p = max(range(c, n), key=lambda r: abs(m[r][c]))
+        if abs(m[p][c]) < 1e-12:
+            return None
+        m[c], m[p] = m[p], m[c]
+        for r in range(c + 1, n):
+            f = m[r][c] / m[c][c]
+            for k in range(c, n + 1):
+                m[r][k] -= f * m[c][k]
+    x = [0.0] * n
+    for i in range(n - 1, -1, -1):
+        x[i] = (m[i][n] - sum(m[i][k] * x[k] for k in range(i + 1, n))) / m[i][i]
+    return x
+
+
+def lqs_fit(xs, ys, ridge, prior, offsets=None, iters=25):
+    """Logistic weights by Newton's method with a per-weight ridge pulled toward `prior`. `offsets` = a fixed logit added to each row (used for
+    the league offsets). None for fewer than 5 rows or one outcome only. Pure python."""
+    n = len(xs)
+    if n < 5 or len({round(y) for y in ys}) < 2:
+        return None
+    d = len(xs[0])
+    w = list(prior)
+    off = offsets or [0.0] * n
+    for _ in range(iters):
+        g, h = [0.0] * d, [[0.0] * d for _ in range(d)]
+        for x, y, o in zip(xs, ys, off):
+            p = lqs_sigmoid(o + sum(a * b for a, b in zip(w, x)))
+            s = max(p * (1.0 - p), 1e-6)
+            for i in range(d):
+                g[i] += (p - y) * x[i]
+                for j in range(i, d):
+                    h[i][j] += s * x[i] * x[j]
+        for i in range(d):
+            g[i] += ridge[i] * (w[i] - prior[i])
+            h[i][i] += ridge[i] + 1e-9
+            for j in range(i):
+                h[i][j] = h[j][i]
+        step = lqs_solve(h, g)
+        if step is None:
+            return None
+        w = [a - b for a, b in zip(w, step)]
+        if max(abs(s) for s in step) < 1e-7:
+            break
+    return w
+
+
+def lqs_fit_family(rows, use_mid, ridge=None, lam_league=None):
+    """One family's model from rows {league, lead, t, poss, y, mid}: pooled weights over every league, then per league an intercept and
+    z-weight offset shrunk toward 0 (ridge `lam_league`). {"w", "off", "use_mid", "n"} or None. The prior: the stack starts AT the mid
+    (a=1, nothing else); the state model starts at the normal-curve weight."""
+    ridge = LQS["ridge"] if ridge is None else ridge
+    lam = LQS["lam_league"] if lam_league is None else lam_league
+    rows = [r for r in rows if r.get("y") in (0, 1, 0.0, 1.0) and (not use_mid or r.get("mid") is not None)]
+    if not rows:
+        return None
+    fam = lqs_family(rows[0]["league"])
+    xs = [lqs_row_x(fam, r["lead"], r["t"], r["poss"], r["mid"] if use_mid else None) for r in rows]
+    ys = [float(r["y"]) for r in rows]
+    prior = [1.0, 0.0, 0.0, 0.0] if use_mid else [LQS["state_w"][0], LQS["poss_w"].get(fam, 0.0), 0.0]
+    rg = [ridge, ridge, ridge, 0.0] if use_mid else [ridge, ridge, 0.0]
+    w = lqs_fit(xs, ys, rg, prior)
+    if w is None:
+        return None
+    off = {}
+    zi = 1 if use_mid else 0
+    for lg in sorted({str(r["league"]).lower() for r in rows}):
+        idx = [i for i, r in enumerate(rows) if str(r["league"]).lower() == lg]
+        base = [sum(a * b for a, b in zip(w, xs[i])) for i in idx]
+        o = lqs_fit([[1.0, xs[i][zi]] for i in idx], [ys[i] for i in idx], [0.0 + lam, lam], [0.0, 0.0], offsets=base)
+        if o is not None:
+            off[lg] = o
+    return {"w": w, "off": off, "use_mid": bool(use_mid), "n": len(rows)}
+
+
+def lqs_state_p(family, lead, t, poss, w=None):
+    """The starting-point state chance (no fit): the normal curve of the lead, plus a small possession tilt in football."""
+    w = w or (LQS["state_w"][0], LQS["poss_w"].get(family, 0.0), 0.0)
+    return lqs_sigmoid(w[0] * lqs_z(family, lead, t) + w[1] * float(poss) + w[2])
+
+
+def lqs_stack_p(mid, state_p, mix=None):
+    """The starting-point stack (no fit): (1 - mix) of the mid's log-odds plus mix of the state chance's. mix 0 = the mid itself."""
+    mix = LQS["stack_mix"] if mix is None else mix
+    return lqs_sigmoid((1.0 - mix) * lqs_logit(mid) + mix * lqs_logit(state_p))
+
+
+def lqs_brier(ps, ys):
+    return sum((lqs_clip(p) - y) ** 2 for p, y in zip(ps, ys)) / len(ys) if ys else None
+
+
+def lqs_logloss(ps, ys):
+    return sum(-math.log(lqs_clip(p) if y else 1.0 - lqs_clip(p)) for p, y in zip(ps, ys)) / len(ys) if ys else None
+
+
+def lqs_calibration(ps, ys, bins=None):
+    """Per decile of the predicted chance: {bin, n, mean_pred, observed, gap}. gap = observed - mean_pred, in probability (0.02 = 2 points)."""
+    bins = bins or LQS["gate"]["bins"]
+    cells = {}
+    for p, y in zip(ps, ys):
+        c = cells.setdefault(min(int(lqs_clip(p) * bins), bins - 1), [0, 0.0, 0.0])
+        c[0] += 1
+        c[1] += p
+        c[2] += y
+    return [{"bin": b, "n": c[0], "mean_pred": c[1] / c[0], "observed": c[2] / c[0], "gap": c[2] / c[0] - c[1] / c[0]} for b, c in sorted(cells.items())]
+
+
+def lqs_boot_diff(per_game, boot=None, seed=3):
+    """per_game = {game: (n, sq_err_model, sq_err_mid)} -> (diff, low, high): Brier(model) - Brier(mid) with a 95% range that resamples whole
+    games. NEGATIVE = the model beat the mid. (diff, None, None) with fewer than 2 games."""
+    games = list(per_game.values())
+
+    def stat(gs):
+        n = sum(g[0] for g in gs)
+        return (sum(g[1] for g in gs) - sum(g[2] for g in gs)) / n if n else None
+    pt = stat(games)
+    if pt is None or len(games) < 2:
+        return pt, None, None
+    rng = random.Random(seed)
+    vals = sorted(v for v in (stat([games[i] for i in rng.choices(range(len(games)), k=len(games))]) for _ in range(boot or LQS["boot"])) if v is not None)
+    if len(vals) < 20:
+        return pt, None, None
+    return pt, vals[int(0.025 * (len(vals) - 1))], vals[int(round(0.975 * (len(vals) - 1)))]
+
+
+def lqs_gate(rows):
+    """The model gate for ONE league on out-of-sample rows {game, y, mid, p} (p = the model's chance, mid = Kalshi's). Passes only when ALL hold:
+    1,000+ game-states from 100+ games, the model's Brier below the mid's with the 95% range (whole games resampled) entirely below 0, and every
+    decile with `cal_min_n`+ states within 2 points of what happened. Returns {"verdict": "PASS"|"FAIL", "reasons": [...], "states", "games",
+    "brier_model", "brier_mid", "logloss_model", "logloss_mid", "diff", "lo", "hi", "calibration"}. Never raises on empty input."""
+    g = LQS["gate"]
+    rows = [r for r in rows if r.get("p") is not None and r.get("mid") is not None and r.get("y") in (0, 1, 0.0, 1.0)]
+    ys = [float(r["y"]) for r in rows]
+    per = {}
+    for r in rows:
+        e = per.setdefault(r["game"], [0, 0.0, 0.0])
+        e[0] += 1
+        e[1] += (lqs_clip(r["p"]) - r["y"]) ** 2
+        e[2] += (lqs_clip(r["mid"]) - r["y"]) ** 2
+    out = {"states": len(rows), "games": len(per), "reasons": [], "brier_model": lqs_brier([r["p"] for r in rows], ys),
+           "brier_mid": lqs_brier([r["mid"] for r in rows], ys), "logloss_model": lqs_logloss([r["p"] for r in rows], ys),
+           "logloss_mid": lqs_logloss([r["mid"] for r in rows], ys), "diff": None, "lo": None, "hi": None,
+           "calibration": lqs_calibration([r["p"] for r in rows], ys, g["bins"]) if rows else []}
+    if len(rows) < g["min_states"]:
+        out["reasons"].append("only %d game-states, need %d" % (len(rows), g["min_states"]))
+    if len(per) < g["min_games"]:
+        out["reasons"].append("only %d games, need %d" % (len(per), g["min_games"]))
+    if per:
+        out["diff"], out["lo"], out["hi"] = lqs_boot_diff(per)
+        if out["diff"] is None or out["hi"] is None or not out["hi"] < 0:
+            out["reasons"].append("does not beat the mid on Brier (diff %s, range top %s; needs the whole range below 0)"
+                                  % ("n/a" if out["diff"] is None else "%.4f" % out["diff"], "n/a" if out["hi"] is None else "%.4f" % out["hi"]))
+    bad = [c for c in out["calibration"] if c["n"] >= g["cal_min_n"] and abs(c["gap"]) > g["cal_pts"]]
+    if bad:
+        out["reasons"].append("%d of %d deciles are off by more than %d points" % (len(bad), len(out["calibration"]), round(g["cal_pts"] * 100)))
+    if not rows:
+        out["reasons"].append("no rows")
+    out["verdict"] = "PASS" if not out["reasons"] else "FAIL"
+    return out
+
+
+def lqs_hook(t, side, inp):
+    """(SHADOW ONLY) The columns copied into one chooser_shadow row: {lqs_mid, lqs_state, lqs_stack, lqs_d, lqs_t, lqs_poss, lqs_v}, or {} when
+    this is not a live single win pick with a fresh score and a two-sided book. Memory reads and arithmetic only (no fetch, lock, file or log),
+    never raises (any error returns {}), and nothing reads the result back: it cannot change a decision."""
+    try:
+        if inp.get("kind") != "single" or not inp.get("live") or inp.get("score") != "fresh" or _bet_kind(t) != "win":
+            return {}
+        sd = side or "yes"
+        leg = _score_leg(t, "win", sd, ticker_sport(t) or "")
+        sc = leg_score(leg)
+        if not sc or sc.get("state") != "in" or sc.get("frac") is None:
+            return {}
+        mk = SINGLES["mk"].get(t) or {}
+        bid, ask = dollars(mk, f"{sd}_bid"), dollars(mk, f"{sd}_ask")
+        if not bid or not ask or not 0.0 < bid <= ask < 1.0:
+            return {}
+        mid = (bid + ask) / 2.0
+        code = ticker_sport(t) or ""
+        fam = lqs_family(code)
+        lead = int(sc.get("me") or 0) - int(sc.get("opp") or 0)
+        frac = min(max(float(sc["frac"]), 0.0), 1.0)
+        who = lr_possession(code, sc)[0]                       # the recorder's own reader: dict lookups in the cached scores, no call
+        poss = 1 if who == str(sc.get("abbr") or "").upper() else -1 if who == str(sc.get("opp_abbr") or "").upper() else 0
+        st = lqs_state_p(fam, lead, frac, poss)
+        return {"lqs_mid": round(mid, 4), "lqs_state": round(st, 4), "lqs_stack": round(lqs_stack_p(mid, st), 4), "lqs_d": lead,
+                "lqs_t": round(frac, 4), "lqs_poss": poss, "lqs_v": LQS["v"]}
+    except Exception:
+        return {}
+
+
 def _chooser_row(t, side, inp, rules_did, now, rules_val_c=None):
     dec = combo_decide(inp, {"edge_c": CHOOSER["edge_c"]})
     ev = dec["ev"]
@@ -39395,6 +39656,10 @@ def _chooser_row(t, side, inp, rules_did, now, rules_val_c=None):
          "lam": _chn(inp.get("lam")), "cost_c": _chn(inp.get("cost_c")), "bid_c": _chn(inp.get("bid_c")), "slip": _chn(inp.get("slip")),
          "hedge_c": _chn(inp.get("hedge_c")), "legs_left": inp.get("legs_left"), "live": int(bool(inp.get("live"))),
          "ev_hold": ev["HOLD"], "ev_sell": ev["SELL"], "ev_hedge": ev["HEDGE"], "ev_cut": ev["CUT"], "rules_val_c": _chn(rules_val_c), "acted": 0, "bid_src": inp.get("bid_src")}
+    try:
+        r.update(lqs_hook(t, side, inp))         # (H4, #253) SHADOW ONLY: the live_q_stack estimate beside the mid; memory reads, never raises, nothing reads it back
+    except Exception:
+        pass
     return r
 
 
@@ -39761,6 +40026,15 @@ def chooser_did_note(rec):
         pass
 
 
+def _lqs_add_columns():
+    """(H4, #253) The shadow columns on chooser_shadow, nullable. True only when all seven exist; False never stops the chooser's own rows."""
+    good = True
+    for col_, typ_ in (("lqs_mid", "real"), ("lqs_state", "real"), ("lqs_stack", "real"), ("lqs_d", "real"), ("lqs_t", "real"), ("lqs_poss", "integer"), ("lqs_v", "text")):
+        if not any(c.get("name") == col_ for c in store_rows("pragma table_info(chooser_shadow)")):
+            good = (_add_column("chooser_shadow", col_, typ_, quiet=True) is not None) and good
+    return good
+
+
 def _chooser_table():
     db = STORE.get("db")
     if db is None:
@@ -39786,6 +40060,7 @@ def _chooser_table():
     for col_, typ_ in (("source", "text"), ("contracts", "real"), ("giveup", "real")):             # (graduated live) 'explore' marks a sale made inside the exploration share; contracts feeds its budget
         if ok and not any(c.get("name") == col_ for c in store_rows("pragma table_info(chooser_shadow)")):
             ok = _add_column("chooser_shadow", col_, typ_) is not None
+    CH_BUF["lqs_cols"] = bool(ok and _lqs_add_columns())                      # (H4, #253) a failed add never blocks the chooser's own rows
     ok = store_x("create table if not exists chooser_edge(id integer primary key autoincrement, ts real, ticker text, leg text, "
                  "side text, kind text, league text, q real, ask_c real, fee_c real, edge_c real, out integer, gain_c real)") is not None and ok
     ok = store_x("create table if not exists chooser_exposure(id integer primary key autoincrement, ts real, n_open integer, "
@@ -39798,6 +40073,7 @@ def _chooser_table():
     return ok
 
 
+_LQS_COLS = ("lqs_mid", "lqs_state", "lqs_stack", "lqs_d", "lqs_t", "lqs_poss", "lqs_v")
 _CH_COLS = {"chooser_shadow": ("ts", "ticker", "kind", "side", "league", "would_do", "rules_did", "reason", "q", "lam", "cost_c", "bid_c",
                                "slip", "hedge_c", "legs_left", "live", "ev_hold", "ev_sell", "ev_hedge", "ev_cut", "rules_val_c", "acted", "ev_dd", "rule_v", "bid_src", "source", "contracts", "giveup"),
             "chooser_edge": ("ts", "ticker", "leg", "side", "kind", "league", "q", "ask_c", "fee_c", "edge_c"),
@@ -39830,6 +40106,8 @@ def chooser_flush(now=None):
         n = 0
         for tb, rows in batch.items():
             cols = _CH_COLS[tb]
+            if tb == "chooser_shadow" and CH_BUF.get("lqs_cols"):
+                cols = cols + _LQS_COLS                        # (H4, #253) only when the shadow columns exist; otherwise the old row, unchanged
             for r in rows:
                 if store_x("insert into %s(%s) values(%s)" % (tb, ",".join(cols), ",".join("?" * len(cols))), tuple(r.get(c) for c in cols)) is not None:
                     n += 1
