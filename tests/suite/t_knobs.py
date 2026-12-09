@@ -151,7 +151,9 @@ LIVE_OK = ["knob_auto_slip", "knob_exit_prm", "knob_shadow", "knob_shadow_view",
            # and its replay reuses the knob replay's bets and config. It only proposes a per-league multiplier inside Pete's slider fence.
            "KNOB_PRODUCT", "_knob_blocked", "_knob_items", "_knob_market", "_knob_replay_cfg",
            # (#193) the status view lists the loss guards that loosened (display only: names the five guards, reads the saved record)
-           "KNOB_LOSS_GUARDS"]
+           "KNOB_LOSS_GUARDS",
+           # (slate PR 4a) the record-only slate gate reuses the chooser gate's strict hedge / double down t bar (reporting only, no money path)
+           "KNOB_EVIDENCE_STRICT"]
 LIVE_OK = sorted(LIVE_OK)
 ok("outside the registry only analytics and, from PR3, smart sell's exit numbers (behind the switch) read it"
    + (f" {uses}" if uses != LIVE_OK else ""), uses == LIVE_OK)

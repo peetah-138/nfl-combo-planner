@@ -39,6 +39,7 @@
     "motion_results.css",
     "motion9.css",
     "today.css",
+    "slate.css",
     "cheer.css",
     "spectacular.css",
     "delight.css"
@@ -57,6 +58,7 @@
     "streak.js",
     "clean.js",
     "record.js",
+    "slate.js",
     "scoreboard.js",
     "knobs.js",
     "access.js",

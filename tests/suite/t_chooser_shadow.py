@@ -331,7 +331,7 @@ G = E.chooser_gate_rows
 
 
 def grow(i, gain, did="HOLD", wd="SELL", lg="nba", tk=None):
-    return {"ts": 1000.0 + i, "ticker": tk or "T%d" % i, "league": lg, "would_do": wd, "rules_did": did, "gain_c": gain}
+    return {"ts": 1000.0 + i * 40000.0, "ticker": tk or "T%d" % i, "league": lg, "would_do": wd, "rules_did": did, "gain_c": gain}
 
 
 good = [grow(i, 10.0 + (1.0 if i % 2 else -1.0)) for i in range(30)]
@@ -348,7 +348,7 @@ dup = [grow(i, 10.0 + (1.0 if i % 2 else -1.0), tk="T%d" % (i // 3)) for i in ra
 ok("one bet is one episode: its ten-minute copies count once", G(dup)["n"] == 20)
 ok("bad rows (not dicts, no action) never raise and never count", G(good + ["x", None, {"gain_c": 5.0}, grow(500, 5.0, wd="DOUBLE")])["n"] == 30)
 ok("a league filter limits the gate", G(good + [grow(600 + i, -9.0, lg="nfl") for i in range(30)], group="nba")["n"] == 30)
-ok("the since filter limits the gate", G(good, since=1000.0 + 20)["n"] == 10)
+ok("the since filter limits the gate", G(good, since=1000.0 + 20 * 40000.0)["n"] == 10)
 real_cut = E.CHOOSER["min_n"]
 ok("garbage rows fail closed to collecting", G(None)["verdict"] == "COLLECTING" and G([1, 2, 3])["verdict"] == "COLLECTING")
 m = mutate("chooser_gate_rows", "first.setdefault(r.get(\"ticker\"), (ts, g))", "first[(r.get(\"ticker\"), ts)] = (ts, g)")

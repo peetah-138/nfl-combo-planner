@@ -413,7 +413,7 @@ ok("resolved live sale, the pick then WON: a negative gain = real net minus hold
 ok("a live sale is never scored against an earlier row's 'next rules action'", rr["LV1"]["rules_c"] == rr["LV1"]["held_c"])
 # a league whose live sales do worse than holding falls out of QUALIFIES
 def mk(i, acted, g, tk=None):
-    return {"ts": 1000.0 + i, "ticker": tk or "G%d" % i, "league": "nba", "would_do": "SELL", "rules_did": "HOLD", "gain_c": g, "acted": acted}
+    return {"ts": 1000.0 + i * 40000.0, "ticker": tk or "G%d" % i, "league": "nba", "would_do": "SELL", "rules_did": "HOLD", "gain_c": g, "acted": acted}
 good = [mk(i, 0, 10.0 + (1 if i % 2 else -1)) for i in range(30)]
 ok("gate: modelled rows alone qualify", E.chooser_gate_rows(good, group="nba")["verdict"] == "QUALIFIES")
 worse = good + [dict(mk(100 + i, 1, -12.0 + (1 if i % 2 else -1), tk="G%d" % i)) for i in range(30)]

@@ -121,7 +121,7 @@ ok("gate: a cache with no per-action record is not live for CUT or HEDGE (but SE
 
 # ---- the evidence gate pieces
 def mk(i, would, g, acted=0, tk=None, lg="nba"):
-    return {"ts": 1000.0 + i, "ticker": tk or "G%d" % i, "league": lg, "would_do": would, "rules_did": "HOLD", "gain_c": g, "acted": acted}
+    return {"ts": 1000.0 + i * 50000.0, "ticker": tk or "G%d" % i, "league": lg, "would_do": would, "rules_did": "HOLD", "gain_c": g, "acted": acted}
 cuts = [mk(i, "CUT", 10.0 + (1 if i % 2 else -1)) for i in range(30)]
 ok("rows: the action filter counts only that action", E.chooser_gate_rows(cuts + [mk(100 + i, "SELL", -50.0) for i in range(30)], group="nba", action="CUT")["verdict"] == "QUALIFIES")
 ok("rows: without the filter the other action's losses count (PR B shape unchanged)", E.chooser_gate_rows(cuts + [mk(100 + i, "SELL", -50.0) for i in range(30)], group="nba")["verdict"] != "QUALIFIES")

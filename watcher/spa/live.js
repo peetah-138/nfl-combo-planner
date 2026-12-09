@@ -81,6 +81,7 @@ function _renderLive(){const d=S.live;const m=$('#main');
  m.innerHTML=`<div class="grid"><div>
  ${heroLive(d,pend,sOpen,sumW,sumS,dl)}
  ${todayStrip(d,pend.length+sOpen.length)}
+ ${typeof slateEntry==='function'?slateEntry():''}
 
  ${recapCard()}${momentBar(cs)}${doNow(d,cs)}
  ${autoNote(pend.length+sOpen.length)}
@@ -206,7 +207,7 @@ function smartCheckLine(x){   /* Smart check: what the per-combo chooser says, i
  if(!x.ch_gate)return `Smart check would ${w[0]}, but this league has not earned live ${w[1]} yet`;
  if(x.auto_sells===false)return `Smart check says ${w[0]} now, but the app is not selling this one for you right now`;
  if(v==='sell'&&!x.ch_sell)return 'Smart check says selling looks better, but per-game selling is turned off';
- if((v==='cut'||v==='hedge')&&x.ch_cuthedge===false)return `Smart check says ${w[0]==='hedge'?'hedging':'cutting the loss'} looks better, but per-game cutting/hedging is turned off`;
+ if((v==='cut'||v==='hedge')&&x.ch_cuthedge===false)return `Smart check says ${w[0]==='hedge'?'hedging':'cutting the loss'} looks better, but per-game cut and hedge decisions are turned off`;
  return `Smart check: ${w[0]==='sell'?'selling':w[0]==='hedge'?'hedging':'cutting the loss'} now looks better than holding`;}
 function ssLines(x){const chk=smartCheckLine(x);if(x.self||autoOff()||!(x.smart_profit||x.loss_chip||chk))return '';   /* Smart sell: its two jobs, one block (display only) */
  const ln=t=>{const i=t.indexOf(':');return `<span><b>${esc(t.slice(0,i+1))}</b>${esc(t.slice(i+1))}</span>`;};
