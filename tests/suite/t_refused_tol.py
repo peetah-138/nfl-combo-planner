@@ -218,7 +218,7 @@ E.console_note = lambda m, *a, **k: lines.append(str(m))
 E.RFO["noted"] = 0.0
 E.rfo_gate_note(now); E.rfo_gate_note(now + 60); E.rfo_gate_note(now + 3601)
 ok("one line, then one more an hour later", len(lines) == 2)
-ok("the line is counts and verdicts only", lines[0].startswith("refused-offer tolerance (shadow, records only): rows=30 scored=30;") and "2% n=30 QUALIFIES" in lines[0]
+ok("the line is counts and verdicts only", lines[0].startswith("low-offer tolerance (shadow, records only): rows=30 scored=30;") and "2% n=30 QUALIFIES" in lines[0]
    and "nba" in lines[0] and "$" not in lines[0] and not re.search(r"\d+\.\d\d", lines[0]))
 E.RFO["on"] = False; E.RFO["noted"] = 0.0; lines.clear(); E.rfo_gate_note(now + 99999)
 E.RFO["on"] = True

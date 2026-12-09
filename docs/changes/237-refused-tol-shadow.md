@@ -19,7 +19,7 @@ would have done.
 - **Report**: `tools/refused_offer_report.py` adds `RESULT refused_tol_counts` (per tolerance: would_take, scored, restricted),
   `RESULT refused_tol_gate_rows` (per tolerance and group: verdict, n, cents, share, t) and `RESULT refused_tol_verdict` (per tolerance,
   "all"). Counts, cents and verdicts only; it also reads a file from before the columns existed (COLLECTING).
-- **Console**: `rfo_gate_note`, at most hourly from `rfo_tick`: one counts-only line, "refused-offer tolerance (shadow, records only):
+- **Console**: `rfo_gate_note`, at most hourly from `rfo_tick`: one counts-only line, "low-offer tolerance (shadow, records only):
   rows=.. scored=..; 2% n=.. COLLECTING; ...", plus the leagues that qualify.
 - **Never touches**: `_accept_with_retries` and its `low` line (byte-identical), any live sale, Pause, caps, rule 8, Flexible. The recorder
   stays exception-isolated (a failure in the shadow step leaves the row without the shadow answers and the round unchanged). A source scan

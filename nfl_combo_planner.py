@@ -41592,7 +41592,7 @@ def rfo_gate_note(now):
             allr = gt[0]
             q = [x["group"] for x in gt[1:] if x["verdict"] == "QUALIFIES"]
             parts.append("%d%% n=%d %s%s" % (round(t * 100), allr["n"], allr["verdict"], (" (qualifies: %s)" % ",".join(q)) if q else ""))
-        console_note("refused-offer tolerance (shadow, records only): rows=%d scored=%d; %s"
+        console_note("low-offer tolerance (shadow, records only): rows=%d scored=%d; %s"
                      % (len(rows), sum(1 for r in rows if r.get("l30") is not None and float(r["l30"]) >= 0), "; ".join(parts)))
     except Exception:
         pass
