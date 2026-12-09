@@ -683,8 +683,8 @@ ok("and a look after that reads it without raising", E._ap_risk(E.fa_state(), []
 
 # 13. the effective-spend line: the cap part is exactly cap / usual cap
 ok("spend line: daily cap and bet size, percentages only",
-   E._fa_spend_line(1, 0.6, 0.81) == "Daily cap at 30% of yours (cautious 50% x autopilot 60%); bets at 40% size.")
-ok("spend line: only the cap parts below 100% are listed", E._fa_spend_line(0, 0.8, 1.0) == "Daily cap at 80% of yours (autopilot 80%).")
+   E._fa_spend_line(1, 0.6, 0.81) == "Daily cap at 30% of yours (cut back after recent losses and autopilot is trimming it); bets at 40% size.")
+ok("spend line: only the cap parts below 100% are listed", E._fa_spend_line(0, 0.8, 1.0) == "Daily cap at 80% of yours (autopilot is trimming it).")
 ok("spend line: bet size alone", E._fa_spend_line(0, 1.0, 0.9) == "Bets at 90% size.")
 ok("spend line: nothing to say at 100%", E._fa_spend_line(0, 1.0, 1.0) is None and E._fa_spend_line(0, 1.0, float("nan")) is None)
 ok("spend line: no dollar sign", "$" not in E._fa_spend_line(2, 0.5, 0.5))
