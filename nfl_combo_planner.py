@@ -28144,7 +28144,7 @@ FAL_NOT_WIRED = (
     ("Broad practice run", "it has no pass mark yet, and no full-auto number depends on it"),
     ("Ranking practice run", "paper only: it has no pass mark yet, and no full-auto number depends on it"),
     ("Slate practice run", "it has no pass mark yet, and no full-auto number depends on it"),
-    ("Slate allocation practice run", "paper only: it has no pass mark yet, and no full-auto number depends on it"),
+    ("Slate allocation practice run", "paper only: its pass mark is measured and reported, but nothing reads it and no full-auto number depends on it"),
     ("Prop practice run", "it has no pass mark yet, and no full-auto number depends on it"),
     ("Bitcoin daily ladder practice run", "paper only: it has no pass mark yet, and no full-auto number depends on it"),
     ("Weekly gas practice run", "paper only: it has no pass mark yet, and no full-auto number depends on it"),
@@ -47785,6 +47785,7 @@ def salloc_flush(now, held=None):
             for r in rows + late:
                 r.pop("_d", None)
                 r.pop("_b", None)
+        salloc_gate_note(now)                 # slate PR 3: one console line every few hours, read only
         if not snap and not snap_b:
             return 0
         _salloc_tables()
@@ -47825,6 +47826,139 @@ def salloc_flush(now, held=None):
         except Exception:
             pass
         return 0
+
+
+# ---- Slate PR 3 (measure only): the evidence gate for feeding the allocated slate to the live buyers. The roadmap says the live feed of
+# choose_panel / FaShareGuard may happen only after the shadow slate beats what was actually bought, with at least 40 game-clusters. This
+# block ONLY computes that verdict (the same numbers as the shadow allocation report tool) and says it in plain words. Nothing reads it to buy,
+# size, rank or filter: the live feed itself is a separate, not yet built, money-reviewed step. Read-only, no network, never raises.
+SALLOC_GATE = {"min_clusters": 40, "holdout": 0.30, "boot": 2000, "q": 0.05, "ttl": 3600.0, "note_every": 6 * 3600.0, "noted": 0.0,
+               "cache": {}}
+
+
+def _salloc_cents(r):
+    """Cents per contract after fees for one settled alloc row (a win pays 100 - cost, a loss is -cost); None when unreadable."""
+    try:
+        cost, won = r.get("cost"), r.get("won")
+        if isinstance(cost, bool) or won not in (0, 1) or not isinstance(cost, (int, float)) or not 0 < cost < 1:
+            return None
+        return 100.0 * ((1.0 - cost) if won == 1 else -cost)
+    except Exception:
+        return None
+
+
+def _salloc_clusters(rows):
+    """[(first kick, [cents, ...])], one per real game (a bet and a spread or total on the same game are one cluster)."""
+    cl = {}
+    for r in rows:
+        v = _salloc_cents(r)
+        if v is None:
+            continue
+        g = re.sub(r"(SPREAD|TOTAL)-", "GAME-", (r.get("games") or "").split(" ")[0])
+        e = cl.setdefault((r.get("wk"), g or r.get("key")), [r.get("kick") or 0.0, []])
+        e[0] = min(e[0], r.get("kick") or e[0])
+        e[1].append(v)
+    return list(cl.values())
+
+
+def _salloc_boot(groups, seed):
+    """(mean, low, high) of the pooled mean over whole clusters; the same deterministic draw as the report. None when empty."""
+    cl = [g for g in groups if g]
+    n = sum(len(g) for g in cl)
+    if not cl or not n:
+        return None
+    mean = sum(sum(g) for g in cl) / n
+    if len(cl) < 2:
+        return mean, -math.inf, math.inf
+    rng = random.Random(zlib.crc32(seed.encode()))
+    sums = [(sum(g), len(g)) for g in cl]
+    means = sorted(sum(x for x, _ in pk) / sum(m for _, m in pk)
+                   for pk in (rng.choices(sums, k=len(sums)) for _ in range(SALLOC_GATE["boot"])))
+    q = SALLOC_GATE["q"]
+    return mean, means[int(q * (SALLOC_GATE["boot"] - 1))], means[int((1 - q) * (SALLOC_GATE["boot"] - 1))]
+
+
+def _salloc_side(groups, seed):
+    gs = sorted((g for g in groups if g[1]), key=lambda g: g[0])
+    n = len(gs)
+    out = {"clusters": n, "mean": None, "train": None, "hold": None, "low": None}
+    if not n:
+        return out
+    pooled = lambda part: (sum(sum(g[1]) for g in part) / sum(len(g[1]) for g in part)) if part else None
+    cut = max(1, min(n - 1, int(n * (1 - SALLOC_GATE["holdout"])))) if n > 1 else 1
+    out["train"], out["hold"] = pooled(gs[:cut]), pooled(gs[cut:])
+    b = _salloc_boot([g[1] for g in gs], seed)
+    if b:
+        out["mean"], out["low"] = b[0], b[1]
+    return out
+
+
+def salloc_gate_rows(rows, league):
+    """Pure, read-only. The evidence gate for ONE league on slate_alloc rows: QUALIFIES only when the shadow slate has at least 40 settled
+    game-clusters, its older 70% and newest 30% are both above zero, the bootstrap low end (5th percentile over whole clusters) is above
+    zero, the actual buys also have at least 40 clusters, and the shadow slate beat them. FAILS when it has enough clusters and does not
+    pass. Anything fewer, missing or unreadable is COLLECTING (fails closed: never QUALIFIES on bad input)."""
+    out = {"league": league, "verdict": "COLLECTING", "shadow_n": 0, "actual_n": 0, "need": SALLOC_GATE["min_clusters"],
+           "shadow_c": None, "actual_c": None, "diff_c": None}
+    try:
+        mine = [r for r in rows if isinstance(r, dict) and r.get("league") == league and r.get("bet_type") not in (None, "summary")]
+        sh = _salloc_side(_salloc_clusters([r for r in mine if r.get("picked") == 1]), "alloc-shadow-" + league)
+        ac = _salloc_side(_salloc_clusters([r for r in mine if r.get("bought") == 1]), "alloc-actual-" + league)
+        out.update(shadow_n=sh["clusters"], actual_n=ac["clusters"], shadow_c=sh["mean"], actual_c=ac["mean"])
+        if sh["mean"] is not None and ac["mean"] is not None:
+            out["diff_c"] = sh["mean"] - ac["mean"]
+        need = SALLOC_GATE["min_clusters"]
+        if sh["clusters"] < need or ac["clusters"] < need or None in (sh["train"], sh["hold"], sh["low"], out["diff_c"]):
+            return out
+        ok_ = sh["train"] > 0 and sh["hold"] > 0 and sh["low"] > 0 and out["diff_c"] > 0
+        out["verdict"] = "QUALIFIES" if ok_ else "FAILS"
+        return out
+    except Exception:
+        return {"league": league, "verdict": "COLLECTING", "shadow_n": 0, "actual_n": 0, "need": SALLOC_GATE["min_clusters"],
+                "shadow_c": None, "actual_c": None, "diff_c": None}
+
+
+def salloc_gate(league="nfl", now=None, fresh=False):
+    """The gate verdict for a league from the saved slate_alloc rows (cached an hour). Never raises; a missing table or any error is
+    COLLECTING. Reads the history file only; nothing is written."""
+    now = time.time() if now is None else now
+    try:
+        hit = SALLOC_GATE["cache"].get(league)
+        if hit and not fresh and now - hit[0] < SALLOC_GATE["ttl"]:
+            return hit[1]
+        rows = []
+        if STORE.get("db") and store_rows("select 1 from sqlite_master where type='table' and name='slate_alloc'"):
+            rows = [dict(r) for r in (store_rows("select league, wk, key, bet_type, games, kick, picked, bought, cost, won from slate_alloc "
+                                                 "where won is not null") or [])]
+        v = salloc_gate_rows(rows, league)
+        SALLOC_GATE["cache"][league] = (now, v)
+        return v
+    except Exception:
+        return {"league": league, "verdict": "COLLECTING", "shadow_n": 0, "actual_n": 0, "need": SALLOC_GATE["min_clusters"],
+                "shadow_c": None, "actual_c": None, "diff_c": None}
+
+
+def salloc_gate_line(v):
+    """One plain-English, count-only line for the gate verdict (no dollars)."""
+    n = v.get("shadow_n") or 0
+    if v.get("verdict") == "QUALIFIES":
+        return (f"Weekly slate ({v.get('league')}): the practice slate beat what was really bought over {n} games. "
+                "It is only measured; nothing is bought from it yet.")
+    if v.get("verdict") == "FAILS":
+        return f"Weekly slate ({v.get('league')}): the practice slate has not beaten what was really bought ({n} games). Nothing changes."
+    return f"Weekly slate ({v.get('league')}): still collecting results ({n} of {v.get('need')} games). Nothing changes."
+
+
+def salloc_gate_note(now):
+    """From salloc_flush, at most every few hours: one console line per league. Never raises, writes nothing."""
+    try:
+        if now - SALLOC_GATE["noted"] < SALLOC_GATE["note_every"]:
+            return
+        SALLOC_GATE["noted"] = now
+        for code in SLATE_WINDOWS:
+            console_note("slate alloc: " + salloc_gate_line(salloc_gate(code, now)))
+    except Exception:
+        pass
 
 
 # ---- paper shadows, part 1 (#323 step 2, #332): player-prop price recorder and slate-concentration recorder. Same
