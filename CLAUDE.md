@@ -3207,7 +3207,7 @@ ignored, gate dedupe removed), `t_chooser_report.py`.
   `t_chooser_cuthedge.py`.
 
 
-- **Graduated live chooser: the chooser acts from day one on a small, capped share (PR #1078; see docs/changes/248-chooser-graduated-live.md).** This
+- **Graduated live chooser: the chooser acts from day one on a small, capped share (PR #1078, #248).** This
   SUPERSEDES the older "the chooser acts only where the gate passes" wording above for SELL and CUT (HEDGE joins after 10 real fills). Switch
   `chooser_graduated` (default ON; `SHARED_KEYS`, the watcher's synced keys and both Settings lists, strict read: a malformed value is OFF; needs
   `chooser_shadow`). `chooser_live_fraction(league, action)` is the share of positions the chooser decides: 100% where the old strict
@@ -3329,6 +3329,158 @@ the real `auto_sell_now` path, retries 0 and the grossed-up line, identity failu
 **Release 178: the chooser may ask Kalshi for one real price, the probe refusal scope kept through the hub, Smart check cut/hedge wording, and a `bid_src` split in the chooser report (#1048 to #1051).** What turns on by itself: the ask-nominate switch (`chooser_ask_nominate`, default ON) but it is inert until a league's own gate QUALIFIES for that exact action (sell, cut or hedge) and Full auto is on; it asks for a REAL Kalshi price only (one request per pass at most, inside the existing hourly caps with a reserve for the old rules) and never sells on a practice price (the real offer goes through the unchanged sale loop and its rechecks). Also on: the probe refusal scope now survives the hub hop (a probe refusal can no longer write a real buy hold or clear a real restriction note), the Smart check card wording respects the per-game cut/hedge switch, and `tools/chooser_report.py` splits scored rows by `bid_src`. What stays OFF: the weekly slate feed (`slate_feed`), double down (`chooser_doubledown`), and live per-game sell/cut/hedge in every league until its own gate qualifies. No new automatic buying or selling by default.
 
 **Release 179: the "This week's slate" screen, record-only slate and refused-offer shadows, a stricter chooser gate, and cleanups (changes 232 to 240).** What turns on by itself: the display-only slate screen on the Live tab (reads memory only; buys, sells and sizes nothing); two record-only measurements, `slate_manage_shadow` (default on, writes a table, no money code reads it) and the refused-offer tolerance shadow (extra columns on `refused_offer`, nothing reads them live); and stricter chooser go-live gates (a fixed holdout by bet id, then a holdout split by game day with a 2-day minimum and a standard-error bar), which can only stop a league from qualifying for per-game sell, cut, hedge, double down or the slate shadow gate, never newly qualify one. Also on: the once-per-gap `price_missing` counter and the plainer cut/hedge and slate-practice wording. What stays OFF: the weekly slate feed (`slate_feed`), double down (`chooser_doubledown`), and any live refused-offer tolerance (Stage 2 does not exist yet). No new automatic buying or selling, and no sale changes.
+
+### Hold-veto, Stage 1: record only (#1069, #241)
+
+Record and report only; nothing reads it live and no sale changes. Today the rules' smart sell and loss cut go out even when the chooser's own
+numbers say holding is worth more ("HOLD never vetoes the rules' own smart sell"; the loss-cut veto #924 is a narrower, separate rule). This
+PR only counts what a hold-veto WOULD have done, so a later PR (Stage 2) can decide on evidence. Stage 2 (actually vetoing) is a separate PR.
+
+- **What is recorded (`hold_veto_shadow`)**: when a rule sale (smart sell, checkpoint, or loss cut) has gone out and the chooser's ev for HOLD
+  beats the sale's ev (sell, or cut when the bid was under cost) by MORE than `CHOOSER["edge_c"]` (5c), one row: league, kind, the rule that
+  fired, the chooser's ev per action in cents, the margin, `would_veto = 1`. Take profit, lock in, plan, full-slate and the chooser's own
+  sales, any sale whose `why` is not smart / checkpoint / cut loss (a `purpose` of "cut a loss" alone never counts), hedges, acted rows and unknown values are never recorded.
+- **Where it hooks**: `chooser_did_note` (already called AFTER the sale, memory only apart from `hold_veto_on()`, which re-reads the shared settings JSON once on that post-sale thread) hands its row to `hold_veto_note`, which appends to a
+  memory buffer under its own lock. `chooser_flush` writes it (`hold_veto_flush`, own try/except, `_add_column` migration), `chooser_tick`
+  settles it and prints the hourly line. The sell path is untouched.
+- **Settling (`hold_veto_resolve`)**: joins the `chooser_shadow` row it copied (same ticker, ts and rules_did) once that row is scored; no
+  market request. `gain_c = held_c - sold_c` in cents per contract of payout, net of fees (held = the settled result, sold = what the sale
+  really netted). An unknown value leaves gain empty, never 0; a row that never matches is given up (scored 0) after the chooser's follow-up window.
+- **Gate (`hold_veto_gate_rows`)**: the shared `chooser_gate_rows` unchanged, per league, at the strict bar: 30+ episodes, t >= 3
+  (`KNOB_EVIDENCE_STRICT["se"]`), 3+ days, bootstrap low end above 0, the fixed by-bet and by-game-day holdouts, in-play sales only, full-slate
+  and frozen tickets skipped (no skip set = COLLECTING). Hourly console line `hold_veto_gate: ...` (counts and cents only).
+- **Pooling**: smart sell and loss cut are pooled per league in the verdict (the report also prints per-rule lines, exploratory only). Stage 2 will want a per-rule verdict before any veto.
+- **Switch**: Settings key `hold_veto` (strict shared flag, default on, also needs `chooser_shadow`). It only affects recording. Registered in
+  the CFG defaults, `SHARED_KEYS`, `WATCHER_SYNCED` and the watcher's two key lists. No settings-page toggle (same as `slate_manage`).
+- **Report**: `tools/hold_veto_report.py` (read-only) prints counts, by-rule lines, and `RESULT hold_veto_counts`, `RESULT hold_veto_gain`,
+  `RESULT hold_veto_verdict`.
+- **Isolation**: the recorder swallows every error, makes no database or network call, no sleep, and no lock of the sale path. A source scan
+  checks no sell, cut, hedge, buy or sizing function names the table or the recorder, and that the block has no network, sleep or sale lock.
+
+**Tests:** `tests/suite/t_hold_veto_shadow.py` (recorder, isolation, table, scoring, gate, console line, report, source scans, mutants).
+
+### Slate screen: college football view (#1071, #242; display only)
+
+Display only. The "This week's slate" page now has a simple NFL / College switch (two 44px buttons in a labelled group, the picked one
+`aria-pressed`). College shows the same plain page for the college football week: "We have bets on X of Y games", a status word per
+game, the same stale banner ("Prices are old, last checked ..."), the same empty state and a Try again button when it fails to load.
+No full-slate combo for college (the engine has none), no dollars, no balances. The entry card on Live shows the last picked league and
+falls back to the other one when that one has no slate; when it is College the card says so.
+
+- Engine: `slate_view("ncaaf")` already existed; the week it shows now comes from `_slate_week_now`. College plays Thursday to Saturday, so
+  the old rule (the current Thursday only) showed "nothing planned" from Sunday to Wednesday. Now Thursday to Monday shows that
+  Thursday's week, and from Tuesday it rolls to the coming Thursday's week (same Tuesday roll as the NFL); if the preferred week has no
+  rows the other one is used. NFL keeps `fs_week_key` unchanged.
+- Phone app: `slate.js` loads both leagues (`/app/api/slate?lg=nfl|ncaaf`, already cached 10 s per league); `slatePick` swaps the page
+  body in place; entrance animation is transform and opacity only and off for reduced motion (`slate.css`).
+- Doc nit (#1065): the `chooser_day_bucket` docstring now says fixed US Eastern game day with the 6 a.m. cutover, not "local game date".
+- Nothing here touches buying, selling, hedging, sizing or any gate; `t_slate_view.py` still scans that only the endpoint reads `slate_view`.
+
+**Tests:** `t_slate_view.py` (new section G: college week, Tuesday roll, no NFL leakage, no full-slate, no dollars) and
+`test_slate_view_page.py` (switch, tap sizes, College page, empty, stale, failure and retry, card fallback, reduced motion).
+
+### Chooser Settings text says why it is not acting yet (#1072, #243; display only)
+
+Display only. The prod console showed `nba SELL COLLECTING 1/20`, `nhl SELL COLLECTING 1/20` and CUT COLLECTING. This PR checked whether the
+gate undercounts and found it does not; it adds the plain-English reason to the Settings text.
+
+- **Counting audit (no change).** `chooser_gate_rows` counts, per league and action, only scored in-play rows where the chooser said THAT
+  action and the rules did something else, the FIRST such row per bet. Rows where the two agree have a gain of 0 by construction (nothing to
+  compare) and would only pad n and shrink the spread, inflating t. Rows where the chooser said HOLD while the rules sold are evidence about
+  HOLD, which is its own gate (`hold_veto_gate_rows`, #241), not about SELL. Later rows of one bet are near copies and would inflate t. So
+  none of those is valid extra evidence for the SELL, CUT or HEDGE gate, and no bar was loosened: 20 settled, 3 days, train/holdout, fixed
+  holdout by bet and by game day, t >= 2, bootstrap low end > 0, HEDGE 30 / t >= 3, 6h freshness are all untouched. The 1/20 is thin data:
+  the chooser rarely says SELL or CUT in play against a rule that held.
+- **New (`chooser_why_lines`, pure).** One sentence per league and action that has not passed, built from the gate's own counts:
+  "Sell check for NBA: still collecting evidence (1 of 20 comparisons)." Enough comparisons but not through yet says it is waiting on the
+  extra checks (separate days and a held-back test); a failed verdict says it was tested and stays off. A passed league gets no line. Counts
+  only, no dollars, no balances.
+- **Where.** Appended to `chooser_live_view` (SELL) and `chooser_cuthedge_view` (CUT, HEDGE). Existing wording is unchanged.
+- **Test.** `t_chooser_why_not_yet.py`: the helper per state, three mutants, the view text, and that agreeing / other-action / repeat rows still
+  do not count. No gate code changed, so the frozen #236 oracle comparison is not needed.
+
+### Graduated chooser: late-value scoring and pooled posterior (#1075, #244; record and measure only)
+
+Nothing live changes. No sell, cut, hedge, buy or size decision reads anything added here, and `chooser_live_gate` is untouched.
+
+#### What was added
+
+1. Lower-variance scoring, recorded only. `chooser_resolve` now also saves `late_c` (the combo's late-game value, from `_lcs_held_late_combo`) and `gain_late_c` (the chooser-minus-rules gain with HOLD valued at that late value) beside the old 0/1 settlement gain. `gain_late_c` also removes the acted-row bias: for a bet the chooser really sold, the rules side is a later rule sale of the same bet when there was one, not "held". `gain_c` is deliberately unchanged because the live gates read it. Two new columns, added with the idempotent `_add_column` guard.
+2. `chooser_posterior(rows, action)`: a pure function next to the gate. Normal-normal model in cents per contract after fees, prior 0 +/- 10c (the old rule as baseline, never centred on the edge), pooled mean plus league offsets shrunk with tau 5c, a league's own data used only when its offset is more than 2 sd from the pool, same-day bets of a league clustered (`chooser_day_key`) with a variance inflation, unacted rows lowered by the fill gap measured on acted rows. Returns P(action beats HOLD), mean, sd and n.
+3. An hourly console line (`chooser_post: ...`) from `chooser_tick`: counts, cents and probabilities only.
+4. `tools/chooser_pooled_report.py` (read-only): pooled vs per-league counts and shrunk estimates, and a per-action outcome breakdown for acted and counterfactual rows: locked a profit, shrank a loss, sold into a win (upside given up), cut a position that then won, held into a loss a sale would have reduced; each with counts and cents, plus log growth (mean of log(1 + return on the stake)) and the worst loss beside the mean. Counts and cents only.
+
+#### Proof
+
+`t_chooser_graduated.py` and additions to `t_chooser_shadow.py`: posterior maths, source scan that the live gate and every sale path never mention the posterior, console line, report, and mutants (late value omitted, no clustering, prior centred on the edge, fill gap ignored, acted-row bias, classifier mutants).
+
+### Plain wording on the bet card (#1074, #245; display only)
+
+The Live card no longer shows the fixed-rule percent bars ("Take profit: waiting, win chance 21% is below the 50% needed",
+"Loss cut: armed at 15% win chance", "waiting, offer $1.00 is below the $6.50 it sells at"). `chooser_card_line(t, h)` builds one
+plain sentence from `card_verdict`: "Holding: selling now would give up more than it locks in", "Selling: locking in a profit beats
+waiting", "Cutting: what is left is worth less than the offer", "Hedging: a small side bet protects more than it costs". When the
+smarter check has not earned that live action in the league, the fixed backup rule is the one deciding and the line says so:
+"The backup rule is in charge while the smarter check is still learning". `card_reason` trims the label so the line sits after
+"Take profit: " / "Loss cut: ". `_smart_trigger` and `stop_loss_chip` use it for the waiting / armed chips.
+
+Display text only: no decision, threshold, gate or sell / cut / hedge / buy / size code changed; the fixed rules decide exactly as
+before. The longer `smart_txt` sentence is unchanged. Tests: `t_mom_shadow.py` (card line cases, chips), `test_lossline_ui.py`,
+`test_card_verdict_line.py`.
+
+### Live win-chance report and history bootstrap tools (#1076, #246; offline tools only)
+
+Two read-only, offline tools. No engine, watcher, settings or live behavior changes; nothing in the app reads their output. Purpose: judge the
+in-game win-chance model on GAME data (thousands of game states) instead of 5-10 bets a day.
+
+- **`tools/live_q_report.py`** scores the Kalshi mid, the model, ESPN, the engine's blend and a stacked blend (logistic on the logits of mid,
+  model and ESPN, fitted leave-one-game-day-out with a ridge pull toward equal weights) from `wp_shadow` + `wp_outcome`, ESPN alone from
+  `wp_hist` (~237k plays), and the mid from the local Kalshi candle cache (`~/dev/research/kalshi-history`, if present). Per sport and
+  time-left bucket: Brier, log loss, a 10-bin calibration table, and the Brier difference vs the mid with a bootstrap 95% range that resamples
+  whole games (`diff = source - mid`, negative = the source beat the mid). Also the in-game exit cost (half-spread + fee) in cents. Groups under
+  20 games are hidden. Output is `RESULT` lines of cents, probabilities and counts only: no tickers, dates, balances or dollar amounts.
+  Sources: `--db FILE` (opened read-only), `--source db` (the Air DB reader pattern of `tools/read_prod_logs.py`: SELECT-only, rowid paging,
+  1000 rows a request, 2.1 s pause = 30 requests a minute, loaded into an in-memory sqlite so the code path equals `--db`), `--candles [DIR]`.
+  Candle time-left is measured to market close (hindsight), so it is a report bucket only.
+- **`tools/hist_bootstrap.py`** downloads public play-by-play once (`fetch`), then fits a per-sport logistic win chance on margin x time left
+  (a hinge spline) plus the sport's extras (football possession and field position, NHL power play and shots, basketball scoring pace) with a
+  leave-one-season-out test (`fit`), and writes `live_q_coef.json` plus a calibration table. Pure python, no numpy. Sources: nflverse CSV
+  releases (NFL), api-web.nhle.com (NHL), ESPN's public site API (NBA, men's college basketball), CollegeFootballData (NCAAF; key from the
+  `CFBD_API_KEY` environment variable only, skipped with a message if absent). A host and path allowlist, one request a second, a generic
+  user agent, a disk cache in `~/dev/research/game-history/` (outside the repo, never redistributed; credit nflverse, CC-BY 4.0). A source
+  that is unreachable or refused prints a `SKIPPED` line and the rest still runs. Nothing is fetched at import or by `fit`.
+- Foul counts are not in the free feeds, so the basketball extra is scoring pace only.
+
+**Tests:** `tests/suite/t_live_q_report.py` and `tests/suite/t_hist_bootstrap.py` (tiny fixtures, injected fake network and clock, no real
+requests). Mutants checked by hand, all killed: the stack trains on the held-out day, the stack drops the mid (weight fixed at 0), the Brier
+difference sign flipped, the fit trains on the held-out season, the throttle removed, the allowlist bypassed.
+
+### Full auto's soft brake tightens once per episode (#1073, #247)
+
+Pete's complaint: full auto "pumps the brakes really quickly" (the spend dial fell from 95% to 65% in days, three steps in 6.5 hours).
+
+- **Cause.** While the soft brake sat at any level, the quiet record stamped "the brake was up just now" on every pass, and a bet-size or
+  cap-use look read any stamp newer than the setting's last step as "the brake stepped in this week". So every look after a step saw a newer
+  stamp and stepped 5 points again, with no new settled bets, and a tightening is exempt from the pace and the daily step cap.
+- **Fix (tightening only; spends more than before, never less than the brake's own cuts).** A separate episode stamp (`lessons.cq.ep`) is written
+  only when a cautious episode begins or the level gets deeper (the hard brake counts as the deepest), never on every pass. The brake tightens a
+  setting at most once per episode stamp, and a setting that stepped less than 24 hours ago, or (inside the brake week) has fewer than a pace
+  of new settled bets since (`ap_pace_n`), waits, unless the level went deeper (new evidence). New losses still tighten through the existing
+  losing-month rule. An older save with no stamp yet behaves as before until the next pass writes one; an episode already running is adopted at
+  its own start, not as fresh evidence.
+- **Unchanged.** Loosening rules, the soft brake's own trigger and recovery, the `quiet` record (still uses the every-pass stamp), the floors
+  (50% cap use, 25% brake), Pete's outer limits, Pause, the daily cap, fail-closed reads. Full auto is never switched off.
+- **Card.** The Full auto card shows one line when spending is cut, split as fa_check applies it: for example
+  "Daily cap at 30% of yours (brake 50% x autopilot 60%); bets at 81% size." The cap percent is exactly cap / usual cap; bet size is the brake's
+  size cut x autopilot's bet size. Percentages only.
+- **Tests.** `t_autopilot_stake.py` section 12 and 13: the repro (8 looks under a held brake: one step each, was a staircase to the floors),
+  stamp rules, the 24 hour and new-bets gates with mutants, deeper level and new losses still tighten, the spend line.
+
+### Plain smart-sell sentence, no fixed bars (#1077, #249; display only)
+
+Follow-up to #245. The longer `smart_txt` sentence on the Live card ("Smart sell won't sell while the win chance is 38%, under 50%. It also needs an offer of $7.50+.") now reads "Smart sell is not selling right now: <plain reason>", using `chooser_card_line` / `card_reason`. When the fixed backup rule is the one deciding, it says "the backup rule is in charge while the smarter check is still learning", with no percent. `smart_at`, `smart_over`, the chips and every decision are unchanged.
+
+Display text only; no decision, threshold, gate or sell/cut/hedge/buy/size code changed. Left alone on purpose: the internal log/table text from `mom_why_not` (never on a card) and Settings' description of the 12.5% starting loss cut (it describes the real setting). Tests: `t_mom_shadow.py`.
 
 ### Post-178 cleanups (issue #232)
 
