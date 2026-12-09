@@ -26972,7 +26972,7 @@ def _fa_candidates(st, real, now, caut, log, quiet=False):
         return None
     if fal_on(st):                                        # (#144) skip-only: what the learned numbers say to leave out
         try:
-            items, held = fal_filter(items, st, now)
+            items, held = fal_filter(items, st, now, act=not quiet)
         except Exception as err:                          # a malformed value or any error: approve nothing this pass
             log("full auto lessons: nothing approved:", type(err).__name__, err)
             return None
@@ -30359,6 +30359,7 @@ def _fal_plan(st, now):
         console_note("autopilot clv (decay): " + repr(e4))
     pending = []                                             # (rec, chosen step): arbitrated after every record has looked
     explored = []                                            # keys held at the exploration floor this look (for the log line)
+    kg_in = {}                                               # (graduated) {rec: (by, passes)} for the four per-bet bars
     fresh_rec = {}                                           # (#189) per setting: new settled bets since its last step (missing = unreadable, fails closed)
     for rec, spec in AP_REG.items():
         s = {"n": None, "min": spec["min_n"](rec), "pass": False, "at": round(now), "note": ""}
@@ -30375,6 +30376,8 @@ def _fal_plan(st, now):
         unreadable = []                                      # leagues whose rows could not be read this look (held, fail closed)
         try:
             by, passes = spec["load"](rec, now)
+            if rec in KG["recs"]:
+                kg_in[rec] = (by, passes)                    # (graduated) the look reads each record once; the share is worked out from the same rows
             s["n"] = sum(len(v) for v in by.values())
             fresh_rec[rec] = _ap_fresh_n(rec, sorted((r for v in by.values() for r in v), key=lambda r: r.get("k") or 0),
                                          float(steps.get(rec) or 0))   # (#189) new settled bets since this setting's last step (its partners read this)
@@ -30597,7 +30600,12 @@ def _fal_plan(st, now):
                 a = dict(a, ctx=_skipf_both_sides(now))      # read here, outside the file lock; only used in the log line
             a = dict(a, pace={o: float(steps.get(o) or 0) for o in (rec,) + tuple(AP_EXCL.get(rec, ()))})   # (#189) what the look saw: apply re-checks it
             actions.append(a)
-    return {"actions": actions, "status": status, "nochange": nochange, "clv": clv_state, "vetoes": vetoes, "explore": explored}
+    grad = {"rows": [], "entries": {}, "live": False}
+    try:
+        grad = kg_compute(st, vals, kg_in, L, now)
+    except Exception as e5:
+        console_note("knob graduated: " + type(e5).__name__)   # unreadable = no share (the old rule decides), nothing else changes
+    return {"actions": actions, "status": status, "nochange": nochange, "clv": clv_state, "vetoes": vetoes, "explore": explored, "grad": grad}
 
 
 def _explore_words(e):
@@ -30918,6 +30926,11 @@ def _fal_apply(s, plan, now):
                                   f"after fees.") if a["n"] else f"Kept the {_fal_name(key)} change: too few bets since to tell.",
                     ev={"n": a["n"]} if rec == "ride" else {"net": a["net"], "n": a["n"]})
                 lr["judged"] = True
+    try:
+        _kg_save(L, plan.get("grad"), s, now)                # (graduated) after any step above: an entry for a value that just moved is dropped
+    except Exception as err:
+        L["grad"] = {}
+        console_note("knob graduated save: " + type(err).__name__)
     L["status"] = status
     L["checked"] = round(now)
     if isinstance(plan.get("clv"), dict):
@@ -30951,6 +30964,7 @@ def fal_tick(st, now, log=print):
     except Exception as err:                                 # any error at all: no step
         log("full auto autopilot: no change:", type(err).__name__, err)
         return False
+    kg_record(plan.get("grad"), now)                         # (graduated) shadow rows: the share each setting would get; counts and percents only
     ap_chal_pass(st, now)                                    # paper challengers: record only, never raises; only the veto-only step confirm (ap_chal_confirm) reads the rows
     try:                                                     # (step 8) propose only: a note for the card, nothing reads it to act
         tp = ap_timing_proposal(st, now)
@@ -31175,14 +31189,17 @@ def _chal_veto_words(info):
     return "the paper check could not be read"
 
 
-def fal_filter(items, st, now):
+def fal_filter(items, st, now, act=True):
     """(kept, held_back): `items` minus what the learned numbers say to leave out, same order, same stakes. Skip-only: it
     never adds or resizes a bet. At the start values it returns the items untouched without reading anything. An item
-    whose check can't be made is left out (fail closed). Raises ValueError for a malformed saved value."""
+    whose check can't be made is left out (fail closed). Raises ValueError for a malformed saved value. (Graduated knobs) a small
+    saved share of bets is also judged at the one-step-tighter value of the four per-bet bars (kg_entries; skip-only, `act` False
+    = a preview that counts nothing)."""
     vals, err = _fal_vals(st)
     if err:
         raise ValueError(err)
-    if not (vals["bar"] or vals["sbev"] or vals["skipfilter"] or vals["sbwin"] or vals["game"] < FAL_START["game"] - 1e-9):
+    grad = kg_entries(st, now)
+    if not (vals["bar"] or vals["sbev"] or vals["skipfilter"] or vals["sbwin"] or grad or vals["game"] < FAL_START["game"] - 1e-9):
         return list(items), []
     ex = None
     if vals["game"] < FAL_START["game"] - 1e-9:              # strict read of every open bet and order: unreadable = none pass
@@ -31216,6 +31233,12 @@ def fal_filter(items, st, now):
                 if not have:
                     sim, have = _sb_sim(c, now), True
                 ok = bool(sim) and (sim.get("route") != "hold" or _sbwin_pass(sim.get("win"), wlv))
+            if ok and grad:                                  # (graduated) kept by the saved values: a small share is judged one step tighter; a hit only ever skips it
+                hit, sim, have = _kg_flip(grad, lg, c, now, sim, have, act)
+                if hit:
+                    ok = False
+                    if act:
+                        _kg_act_row(hit[0], hit[1], c, now)
             if ok and ex is not None:
                 games = {overlap_key(l.get("event") or "", l.get("ticker") or "") for l in c.get("legs") or []} - {""}
                 s = float(c.get("stake") or 0)
@@ -31229,6 +31252,310 @@ def fal_filter(items, st, now):
             ok = False
         (kept if ok else held).append(c)
     return kept, held
+
+
+# ---------------------------------------------------------------- graduated knobs (the chooser's scheme, for the skip-only bars)
+# Release 180 moved the chooser from all-or-nothing to a live FRACTION that starts small, rises on pooled posterior evidence, is capped by a
+# small weekly exploration budget and falls back to the old rule when evidence is missing. This is the same idea for the four per-bet,
+# skip-only autopilot settings: the combo bar, the Smart Buy bar, the skip-filter bar and the hold-bet win-chance bar. The strict gate
+# (ap_gate: older 70% picks the step, newest 30% must agree, bootstrap low end above 0, paper confirm) is UNCHANGED and still moves the
+# saved value. In between, a small share of bets is judged at the ONE-step-tighter value (exactly the neighbour _fal_moves gives, fenced by
+# ap_clamp) while the saved value stays where it is. Tightening only: the explore value skips MORE bets, never adds, enlarges or loosens
+# anything, so it needs no loosen guard. Everything else (game limit, open bets, shares, sizes, ride, timing, leagues left out, panel
+# budget, the weekly exit-knob stepper) keeps its strict gate. Fraction = 0 (the old rule) whenever the evidence is thin, the
+# posterior is not clearly positive, the setting is frozen, being watched after a step, near the explore floor, or anything can't be read.
+# The look runs off the buy path (fal_tick); the buy path only reads the saved fraction (fal_filter). Kill switch: AP_SWITCHES["knob_grad"].
+KG = {"recs": ("bar", "sbev", "skipfilter", "sbwin"), "min_n": 6, "min_days": 4, "start": 0.05, "span": 0.20, "cap": 0.25, "n_full": 20,
+      "p_min": 0.55, "zero_below": 0.02, "tau": 0.10, "sd_floor": 0.20, "pool_k": 10, "hold_share": 0.30, "key_week": 12, "week_total": 40,
+      "ttl": 12 * 3600, "week": 7 * 86400, "keep_days": 60, "max_rows": 20000, "salt": "knob-explore-v1", "seen_max": 5000}
+KG_LOCK = threading.Lock()
+KG_RUN = {"stamp": None, "used": {}, "total": 0, "seen": set(), "tables": False}
+
+
+def _kg_on(st):
+    """The kill switch: `knob_grad` in the saved full-auto file. Only an explicit False turns it off; missing or unreadable means on."""
+    try:
+        return not (isinstance(st, dict) and st.get("knob_grad") is False)
+    except Exception:
+        return True
+
+
+def _kg_tables():
+    store_x("create table if not exists knob_grad(day text, rec text, key text, at real, cur real, cand real, n int, days int, post real, p real, "
+            "pool_n int, pool_post real, frac real, back int, live int, left int, note text, primary key(day, rec, key))")
+    store_x("create table if not exists knob_grad_act(at real, day text, rec text, key text, cid text, frm real, tov real, primary key(rec, key, cid))")
+    KG_RUN["tables"] = True
+
+
+def kg_bucket(rec, key, cid):
+    """PURE. The bet's stable place in [0, 1): sha256 of the salt, setting, key and bet id (never Python's per-process hash), so a bet in the
+    5% slice is still in at 10%. None when there is no usable id."""
+    try:
+        if not isinstance(cid, str) or not cid.strip():
+            return None
+        return int(hashlib.sha256(f"{KG['salt']}|{rec}|{key}|{cid}".encode("utf-8")).hexdigest()[:12], 16) / float(16 ** 12)
+    except Exception:
+        return None
+
+
+def kg_calc(p, n_days, hold_mean):
+    """PURE. (fraction, back-down halvings): 0 unless there are KG['min_days'] days of changed bets and P(the tighter value gains) is at least
+    KG['p_min']. Then KG['start'] plus up to KG['span'] as P rises over 0.5 and the days grow to KG['n_full'], never above KG['cap']. BACK-DOWN: when the
+    newest 30% of days lost, the fraction is halved. Under KG['zero_below'] reads as 0 (the only path to zero besides thin or negative evidence)."""
+    try:
+        if p is None or not math.isfinite(p) or int(n_days) < KG["min_days"] or p < KG["p_min"]:
+            return 0.0, 0
+        evid = max(0.0, (p - 0.5) / 0.5) * min(1.0, int(n_days) / float(KG["n_full"]))
+        f = min(KG["cap"], KG["start"] + KG["span"] * evid)
+        k = 1 if (hold_mean is not None and math.isfinite(hold_mean) and hold_mean < 0) else 0
+        f = f / (2.0 ** k)
+        return (0.0 if f < KG["zero_below"] else round(f, 4)), k
+    except Exception:
+        return 0.0, 0
+
+
+def _kg_post(xs, mu0=0.0):
+    """PURE. Normal-normal posterior for the mean return-on-stake gain of the tighter value, from one return per bet-day, shrunk toward the
+    pooled prior `mu0`. (mean, sd, P(mean > 0)). The spread never reads lower than KG['sd_floor'], so a few similar days can't look certain."""
+    n = len(xs)
+    m = sum(xs) / n
+    var = sum((x - m) ** 2 for x in xs) / (n - 1) if n > 1 else 0.0
+    s2 = max(var, KG["sd_floor"] ** 2)
+    t2 = KG["tau"] ** 2
+    prec = 1.0 / t2 + n / s2
+    mu = (mu0 / t2 + n * m / s2) / prec
+    sd = prec ** -0.5
+    return mu, sd, 0.5 * (1.0 + math.erf(mu / (sd * math.sqrt(2.0))))
+
+
+def _kg_days(ds):
+    """[(when, gain as a share of the stake on that day's changed bets, n bets)] oldest first, one per panel day (bets on one day move together, so
+    a day is one piece of evidence). Bets the move didn't change, and bets with no stake, don't count. Raises on a non-finite number (fail closed)."""
+    days = {}
+    for k, d, s in ds:
+        if not (math.isfinite(d) and math.isfinite(s)):
+            raise ValueError("knob graduated: unreadable")
+        if abs(d) <= KNOB_EPS or s <= 0:
+            continue
+        a = days.setdefault(_panel_day(k), [0.0, 0.0, 0, 0.0])
+        a[0] += d
+        a[1] += s
+        a[2] += 1
+        a[3] = max(a[3], k or 0)
+    return sorted((a[3], a[0] / a[1], a[2]) for a in days.values())
+
+
+def _kg_used(now):
+    """({key: acts in the last week}, total) from the saved act rows, or None when unreadable (the caller then gives no budget: fail closed)."""
+    try:
+        _kg_tables()                                         # (the look only: never the buy path) so a first look finds the table
+        rows = store_rows_strict("select key, count(*) c from knob_grad_act where at>=? group by key", (now - KG["week"],))
+        u = {r["key"]: int(r["c"]) for r in rows}
+        return u, sum(u.values())
+    except Exception:
+        return None
+
+
+def kg_compute(st, vals, loaded, L, now):
+    """{'rows': [shadow rows], 'entries': {key: entry}, 'live': switch} from what this look already read. `loaded` = {rec: (by, passes)}.
+    Read-only; one key's unreadable data only drops that key. Raises nothing the caller must handle."""
+    live = _kg_on(st)
+    rows, entries = [], {}
+    used = _kg_used(now)
+    last = L.get("last") if isinstance(L.get("last"), dict) else {}
+    for rec, (by, passes) in loaded.items():
+        per = {}
+        for key, rs in by.items():
+            row = {"rec": rec, "key": key, "n": 0, "days": 0, "post": None, "p": None, "pool_n": 0, "pool_post": None, "frac": 0.0, "back": 0, "left": 0, "cur": None, "cand": None}
+            rows.append(row)
+            try:
+                cur = _fal_cur(vals, key)
+                row["cur"] = float(cur)
+                to = dict(_fal_moves(rec, cur, rs, passes)).get("tighter")
+                to = ap_clamp(rec, to) if to is not None else None
+                if to is None or (to - cur) * AP_REG[rec]["sign"] <= 1e-9:
+                    row["note"] = "no tighter step"
+                    continue
+                row["cand"] = float(to)
+                if _ap_frozen(L, key):
+                    row["note"] = "paused by you"
+                    continue
+                lr = last.get(rec) if isinstance(last.get(rec), dict) else None
+                if lr and not lr.get("judged") and lr.get("key") == key:
+                    row["note"] = "watching its last step"
+                    continue
+                if ap_starved(rec, rs, passes, to)[0]:
+                    row["note"] = "at the explore floor"
+                    continue
+                cl = _kg_days(_fal_ds(rs, passes, cur, to))
+                row["n"], row["days"] = sum(c[2] for c in cl), len(cl)
+                per[key] = (row, cur, to, cl)
+            except Exception as err:
+                row["note"] = "unreadable (" + type(err).__name__ + ")"
+        for key, (row, cur, to, cl) in per.items():
+            try:
+                xs = [c[1] for c in cl]
+                others = [c[1] for k2, v in per.items() if k2 != key for c in v[3]]
+                pn = len(others)
+                mu0 = (sum(others) / pn) * pn / (pn + KG["pool_k"]) if pn else 0.0
+                row["pool_n"], row["pool_post"] = pn, round(mu0, 4)
+                if not xs or row["n"] < KG["min_n"] or len(xs) < KG["min_days"]:
+                    row["note"] = "too few changed bets yet"
+                    continue
+                mu, sd, p = _kg_post(xs, mu0)
+                row["post"], row["p"] = round(mu, 4), round(p, 4)
+                h = max(1, int(round(KG["hold_share"] * len(cl))))
+                hold = sum(c[1] for c in cl[-h:]) / h
+                f, back = kg_calc(p, len(xs), hold)
+                row["back"] = back
+                if f <= 0:
+                    row["note"] = "evidence not clear enough"
+                    continue
+                if used is None:
+                    row["note"] = "budget unreadable"
+                    continue
+                left = min(KG["key_week"] - used[0].get(key, 0), KG["week_total"] - used[1])
+                row["left"] = max(0, left)
+                if left <= 0:
+                    row["note"] = "weekly budget used"
+                    continue
+                row["frac"] = f
+                row["note"] = "live" if live else "shadow (switch off)"
+                if live and (rec != "sbwin" or _sbwin_on(st)):
+                    entries[key] = {"rec": rec, "from": float(cur), "to": float(to), "frac": f, "at": int(now), "left": int(left),
+                                    "tleft": int(KG["week_total"] - used[1]), "p": row["p"], "n": row["n"]}
+            except Exception as err:
+                row["note"] = "unreadable (" + type(err).__name__ + ")"
+                row["frac"] = 0.0
+    return {"rows": rows, "entries": entries, "live": live}
+
+
+def kg_record(g, now):
+    """Shadow rows: one per setting and key per day (the day's last look wins), no money amounts. Bounded by days and rows. Never raises."""
+    try:
+        if not isinstance(g, dict) or not g.get("rows") or not STORE.get("db"):
+            return 0
+        _kg_tables()
+        day = _panel_day(now)
+        out = [(day, r["rec"], r["key"], now, r["cur"], r["cand"], int(r["n"]), int(r["days"]), r["post"], r["p"], int(r["pool_n"]), r["pool_post"],
+                float(r["frac"]), int(r["back"]), 1 if g.get("live") else 0, int(r["left"]), str(r.get("note") or "")) for r in g["rows"]]
+        _sb_insert(out, "insert or replace into knob_grad values(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", raise_=True)
+        store_x("delete from knob_grad where day < ?", (_panel_day(now - KG["keep_days"] * 86400),))
+        store_x("delete from knob_grad_act where at < ?", (now - KG["keep_days"] * 86400,))
+        cnt = (store_rows("select count(*) c from knob_grad") or [{"c": 0}])[0]["c"]
+        if cnt > KG["max_rows"]:
+            store_x("delete from knob_grad where rowid in (select rowid from knob_grad order by day, rowid limit ?)", (cnt - KG["max_rows"],))
+        return len(out)
+    except Exception as err:
+        console_note("knob graduated record: " + type(err).__name__)
+        return 0
+
+
+def _kg_save(L, g, s, now):
+    """Inside _fal_apply: keep only the entries still valid against the saved values (a step since the look drops its entry), and only while the
+    switch is on and the setting isn't frozen. Replaces the whole `grad` dict, so an empty look clears it."""
+    ents = {}
+    if _kg_on(s) and isinstance(g, dict) and g.get("live"):
+        for key, e in (g.get("entries") or {}).items():
+            rec, _lg = _fal_split(key)
+            cur = L["vals"].get(key, FAL_START[rec])
+            if rec in KG["recs"] and abs(float(cur) - float(e["from"])) < 1e-9 and not _ap_frozen(L, key):
+                ents[key] = e
+    L["grad"] = ents
+
+
+def kg_entries(st, now):
+    """{(rec, league): entry} the buy path may apply right now: the switch on, autopilot on, the entry fresh, the saved value still the one the look
+    saw, the explore value one tighter step and inside the bounds, the setting not frozen. Memory-and-file only; anything doubtful drops that entry."""
+    try:
+        if not _kg_on(st) or not fal_on(st):
+            return {}
+        L = st.get("lessons")
+        G = L.get("grad") if isinstance(L, dict) else None
+        if not isinstance(G, dict) or not G:
+            return {}
+        vals, err = _fal_vals(st)
+        if err:
+            return {}
+        out = {}
+        for key, e in G.items():
+            try:
+                rec, lg = _fal_split(key)
+                if rec not in KG["recs"] or (rec == "sbwin" and not _sbwin_on(st)) or _ap_frozen(L, key):
+                    continue
+                fr, a, b, at = float(e["frac"]), float(e["from"]), float(e["to"]), float(e["at"])
+                if not (0.0 < fr <= KG["cap"] + 1e-9) or not (0.0 <= now - at <= KG["ttl"]) or not all(map(math.isfinite, (fr, a, b, at))):
+                    continue
+                if abs(a - _fal_cur(vals, key)) > 1e-9 or ap_clamp(rec, b) is None or abs(ap_clamp(rec, b) - b) > 1e-9 or (b - a) * AP_REG[rec]["sign"] <= 1e-9:
+                    continue
+                out[(rec, lg)] = {"key": key, "rec": rec, "frac": fr, "from": a, "to": b, "at": at, "left": int(e.get("left") or 0), "tleft": int(e.get("tleft") or 0)}
+            except Exception:
+                continue
+        return out
+    except Exception:
+        return {}
+
+
+def _kg_take(e, cid, commit=True):
+    """True when this bet may be judged at the explore value: it was already (same bet, same week), or the key's and the week's budget still has room.
+    With commit False nothing is counted (a preview)."""
+    with KG_LOCK:
+        if KG_RUN["stamp"] != e["at"]:
+            KG_RUN.update(stamp=e["at"], used={}, total=0, seen=set())
+        k = (e["key"], cid)
+        if k in KG_RUN["seen"]:
+            return True
+        if KG_RUN["used"].get(e["key"], 0) >= e["left"] or KG_RUN["total"] >= e["tleft"] or len(KG_RUN["seen"]) >= KG["seen_max"]:
+            return False
+        if commit:
+            KG_RUN["used"][e["key"]] = KG_RUN["used"].get(e["key"], 0) + 1
+            KG_RUN["total"] += 1
+            KG_RUN["seen"].add(k)
+        return True
+
+
+def _kg_rule_ok(rec, v, c, now, sim, have):
+    """(passes at value v, sim, have): the same tests fal_filter makes, at the explore value. Raises when it can't tell (the caller keeps the old answer)."""
+    if rec == "bar":
+        if c.get("kind") != "combo":
+            return True, sim, have
+        return float(c.get("pct") or 0) >= combo_cutoff(c["code"], len(c["legs"]), c["legs"]) + v / 100 - 1e-9, sim, have
+    if not have:
+        sim, have = _sb_sim(c, now), True
+    if rec in ("sbev", "skipfilter"):
+        return bool(sim) and sim.get("ev") is not None and _sb_pass(sim["ev"], int(v)), sim, have
+    return bool(sim) and (sim.get("route") != "hold" or _sbwin_pass(sim.get("win"), int(v))), sim, have
+
+
+def _kg_flip(grad, lg, c, now, sim, have, act):
+    """(rec, entry) when this bet, which the saved values keep, is in the explore slice of a setting and fails at its one-step-tighter value
+    and the budget has room; else None. (sim, have) are passed back so Smart Buy's replay is made once per bet. Never raises: any doubt = no flip."""
+    for rec in KG["recs"]:
+        e = grad.get((rec, lg))
+        if e is None:
+            continue
+        try:
+            cid = c.get("id")
+            b = kg_bucket(rec, e["key"], cid)
+            if b is None or b >= e["frac"]:
+                continue
+            good, sim, have = _kg_rule_ok(rec, e["to"], c, now, sim, have)
+            if good or not _kg_take(e, cid, commit=act):
+                continue
+            return (rec, e), sim, have
+        except Exception:
+            continue
+    return None, sim, have
+
+
+def _kg_act_row(rec, e, c, now):
+    """One saved row per bet decided differently (counts only), written from the buy pass; best effort, the skip stands without it."""
+    try:
+        if not KG_RUN["tables"]:
+            _kg_tables()
+        store_x("insert or ignore into knob_grad_act values(?,?,?,?,?,?,?)", (now, _panel_day(now), rec, e["key"], str(c.get("id")), e["from"], e["to"]))
+    except Exception:
+        pass
 
 
 def fa_lessons_set(on):
@@ -31262,6 +31589,10 @@ AP_SWITCHES = {
                    "text": "When a bar's recent bets keep losing after fees while its older ones did better, full auto tightens it one step on less evidence.",
                    "off": "Fading-edge tightening is off. This makes full auto less cautious: it can stay looser after results worsen, until the normal weekly evidence says otherwise.",
                    "on": "Fading-edge tightening is on again; full auto may tighten a bar one step when its recent results fade."},
+    "knob_grad": {"name": "Graduated tightening",
+                  "text": "Before a bar's evidence clears the full gate, full auto may judge a small share of bets one step tighter when the pooled evidence leans that way.",
+                  "off": "Graduated tightening is off. Bars now move only through the full evidence gate; no share of bets is judged one step tighter in between.",
+                  "on": "Graduated tightening is on again; full auto may try the next bar on a small share of bets while the evidence builds."},
 }
 
 

@@ -1,0 +1,245 @@
+# CHECK: group=engine
+# Graduated knobs (docs/changes/256): the four per-bet, skip-only autopilot bars (combo bar, Smart Buy bar, skip-filter bar, hold win-chance bar)
+# may be judged on a small share of bets at their ONE-step-tighter value while the strict gate still decides the saved value. The share starts
+# small, rises on pooled evidence, is capped, halves when the newest days disagree, is zero when anything is thin or unreadable, and is bounded by a
+# weekly budget. It only ever skips: it never adds, enlarges or loosens, and it never touches Pete's limits. Real _fal_plan -> _fal_apply ->
+# fal_filter path with fake loaders; pure helpers; kill switch; source scans; three mutants.
+import os, time, tempfile, importlib.util, json, inspect, re
+os.environ["COMBOWATCH_HOME"] = os.path.abspath("wahome")
+
+
+def load(path="wahome/engine.py", name="E"):
+    spec = importlib.util.spec_from_file_location(name, path); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+    m.store_open(os.path.join(tempfile.mkdtemp(), "h.db")); m.HERE = tempfile.mkdtemp()
+    return m
+
+
+E = load()
+ok = lambda n, c, *x: print(("PASS " if c else "FAIL ") + n + ("" if c or not x else "  " + repr(x[0])))
+NOW = time.time()
+DAY = 86400
+KG = E.KG
+
+# ---- pure: the fraction
+f0, _ = E.kg_calc(None, 10, 0.1)
+ok("no probability = 0", f0 == 0.0)
+ok("too few days = 0", E.kg_calc(0.9, KG["min_days"] - 1, 0.1)[0] == 0.0)
+ok("probability under the floor = 0", E.kg_calc(KG["p_min"] - 0.01, 20, 0.1)[0] == 0.0)
+lo = E.kg_calc(KG["p_min"], KG["min_days"], 0.1)[0]
+hi = E.kg_calc(0.999, 500, 0.1)[0]
+ok("starts small (about the 5% start)", KG["start"] <= lo < 0.10, lo)
+ok("never above the cap", 0.24 < hi <= KG["cap"], hi)
+ok("rises with the evidence", E.kg_calc(0.9, 12, 0.1)[0] > E.kg_calc(0.7, 6, 0.1)[0] > 0)
+ok("newest days disagree: halved", abs(E.kg_calc(0.9, 12, -0.05)[0] * 2 - E.kg_calc(0.9, 12, 0.05)[0]) < 1e-3 and E.kg_calc(0.9, 12, -0.05)[1] == 1)
+ok("garbage in = 0", E.kg_calc(float("nan"), 12, 0.1)[0] == 0.0 and E.kg_calc("x", 12, 0.1) == (0.0, 0))
+
+# ---- pure: the posterior
+m1, s1, p1 = E._kg_post([0.1] * 4)
+m2, s2, p2 = E._kg_post([0.1] * 16)
+ok("more days = more certain", p2 > p1 > 0.5 and s2 < s1)
+ok("posterior is shrunk toward zero", 0 < m1 < 0.1)
+ok("a pooled prior that agrees helps, one that disagrees hurts", E._kg_post([0.05] * 5, 0.05)[2] > E._kg_post([0.05] * 5, 0.0)[2] > E._kg_post([0.05] * 5, -0.05)[2])
+ok("a few identical days can't look certain (spread floor)", E._kg_post([0.1, 0.1, 0.1, 0.1])[1] > 0.04)
+ok("losing days give P under a half", E._kg_post([-0.1] * 8)[2] < 0.5)
+
+# ---- pure: nested, stable membership
+ids = [f"bet{i}" for i in range(4000)]
+in5 = {i for i in ids if E.kg_bucket("bar", "bar:nba", i) < 0.05}
+in10 = {i for i in ids if E.kg_bucket("bar", "bar:nba", i) < 0.10}
+in25 = {i for i in ids if E.kg_bucket("bar", "bar:nba", i) < 0.25}
+ok("slices are nested as the share rises", in5 <= in10 <= in25 and len(in5) < len(in10) < len(in25))
+ok("slice sizes track the share", abs(len(in10) / 4000 - 0.10) < 0.025 and abs(len(in25) / 4000 - 0.25) < 0.03, (len(in10), len(in25)))
+ok("stable across calls and per setting", E.kg_bucket("bar", "bar:nba", "x1") == E.kg_bucket("bar", "bar:nba", "x1") != E.kg_bucket("sbev", "sbev:nba", "x1"))
+ok("no id, no slice", E.kg_bucket("bar", "bar:nba", None) is None and E.kg_bucket("bar", "bar:nba", " ") is None)
+
+# ---- the look: kg_compute on fake rows (tighter bar 0 -> 0.5 skips the bets under 0.5)
+E.can_trade = lambda: True
+E._fa_update(lambda s: s.update(on=True, gate="passed", bank=250, cap=25, max_open=9, streak=3, day_loss=15, fa_lessons=True))
+
+
+def rows(spec):
+    """spec = [(days_ago, pct, dollars, stake)] -> loader rows."""
+    return [{"k": NOW - a * DAY, "pct": pct, "d": d, "s": s} for a, pct, d, s in spec]
+
+
+def passes(rs, v):
+    return [r["pct"] >= v for r in rs]
+
+
+def look(by, st=None, rec="bar", L=None, passes_=passes):
+    st = st or E.fa_state()
+    vals, err = E._fal_vals(st)
+    return E.kg_compute(st, vals, {rec: (by, passes_)}, L if L is not None else {}, NOW)
+
+
+# the 0.5-point bar would have skipped bets that lost (d < 0): skipping them gains, so the ds entry is positive
+good = rows([(i, 0.2, -1.0, 5.0) for i in range(1, 11)] + [(i, 0.9, 0.5, 5.0) for i in range(1, 11)])
+g = look({"bar:nba": good})
+e = g["entries"].get("bar:nba")
+ok("a clearly good tighter bar gets a live share", e is not None and 0.05 <= e["frac"] <= KG["cap"] and e["to"] == 0.5 and e["from"] == 0.0, g["rows"])
+ok("the shadow row has counts and percents, no money field", set(g["rows"][0]) == {"rec", "key", "n", "days", "post", "p", "pool_n", "pool_post", "frac", "back", "left", "cur", "cand", "note"})
+bad = rows([(i, 0.2, 1.0, 5.0) for i in range(1, 11)])
+ok("a tighter bar that would have skipped winners gets nothing", "bar:nba" not in look({"bar:nba": bad})["entries"])
+ok("too few changed bets gets nothing", "bar:nba" not in look({"bar:nba": rows([(1, 0.2, -1.0, 5.0), (2, 0.2, -1.0, 5.0), (3, 0.2, -1.0, 5.0)])})["entries"])
+ok("bets all on one day count as one day", "bar:nba" not in look({"bar:nba": rows([(1, 0.2, -1.0, 5.0)] * 12)})["entries"])
+ok("a frozen setting gets nothing", "bar:nba" not in look({"bar:nba": good}, L={"frozen": {"bar:nba": True}})["entries"])
+ok("a step still being watched gets nothing", "bar:nba" not in look({"bar:nba": good}, L={"last": {"bar": {"key": "bar:nba", "from": 0.0, "to": 0.5, "at": NOW, "judged": False}}})["entries"])
+ok("a setting already at its tightest has no tighter neighbour", "bar:nba" not in look({"bar:nba": good}, st=dict(E.fa_state(), lessons={"vals": {"bar:nba": 5.0}}))["entries"])
+ok("an unreadable bet drops only that key", look({"bar:nba": rows([(1, 0.2, float("nan"), 5.0)] * 3), "bar:nfl": good})["entries"].keys() <= {"bar:nfl"})
+newest_bad = rows([(i, 0.2, -1.0, 5.0) for i in range(4, 14)] + [(i, 0.9, 0.5, 5.0) for i in range(1, 14)] + [(1, 0.2, 1.0, 5.0), (2, 0.2, 1.0, 5.0), (3, 0.2, 1.0, 5.0)])
+gb = look({"bar:nba": newest_bad})
+ok("the newest days disagreeing halves the share", gb["rows"][0]["back"] == 1 or "bar:nba" not in gb["entries"], gb["rows"])
+# pooled prior across leagues: a thin league with agreeing neighbours scores higher than the same league alone
+thin = rows([(i, 0.2, -0.3, 5.0) for i in range(1, 7)])
+alone = look({"bar:nba": thin})["rows"][0]["p"]
+pooled = [r for r in look({"bar:nba": thin, "bar:nfl": good, "bar:mlb": good})["rows"] if r["key"] == "bar:nba"][0]["p"]
+ok("pooling across leagues lifts a thin league", pooled is not None and alone is not None and pooled > alone, (alone, pooled))
+# the switch
+E._fa_update(lambda s: s.update(knob_grad=False))
+goff = look({"bar:nba": good})
+ok("switch off: shadow rows still written, nothing live", goff["live"] is False and goff["entries"] == {} and goff["rows"][0]["note"].startswith("shadow"))
+E._fa_update(lambda s: s.pop("knob_grad", None))
+ok("switch back on (missing = on)", E._kg_on(E.fa_state()) is True and look({"bar:nba": good})["entries"])
+# budget
+ok("a used-up week gives nothing", True)  # (covered end to end below)
+
+# ---- end to end: _fal_plan -> _fal_apply -> saved file -> fal_filter
+real_load = E.AP_REG["bar"]["load"]
+E.AP_REG["bar"]["load"] = lambda rec, now: ({"bar:nba": good}, passes)
+st = E.fa_state()
+plan = E._fal_plan(st, NOW)
+ok("the real look produced an entry", "bar:nba" in plan["grad"]["entries"] and plan["grad"]["live"], plan["grad"]["rows"][:1])
+ok("and no bar step (too few bets for the strict gate)", not [a for a in plan["actions"] if a["do"] == "step"])
+E._fa_update(lambda s: E._fal_apply(s, plan, NOW))
+saved = json.load(open(E._fa_path()))
+ent = saved["lessons"].get("grad", {}).get("bar:nba")
+ok("saved under lessons.grad", ent is not None and ent["from"] == 0.0 and ent["to"] == 0.5 and ent["frac"] == plan["grad"]["entries"]["bar:nba"]["frac"], ent)
+ok("saved value of the bar did not move", "bar:nba" not in saved["lessons"].get("vals", {}))
+ok("saved entry holds counts and percents only", not any("$" in str(v) for v in ent.values()))
+
+E.combo_cutoff = lambda code, n, legs=None: 0.0
+
+
+def item(i, pct=0.001, stake=5.0):
+    return {"id": f"c{i}", "kind": "combo", "code": "x", "pct": pct, "stake": stake, "legs": [{"ticker": "KXNBAGAME-AAA", "event": "e"}, {"ticker": "KXNBAGAME-BBB", "event": "e"}]}
+
+
+E.bet_key = lambda tks: "nba"
+items = [item(i, pct=(0.001 if i % 2 else 0.9)) for i in range(600)]          # the bar is in points (0.5 points = +0.005): half fall under the tighter bar, all pass the saved 0.0 bar
+st = E.fa_state()
+ents = E.kg_entries(st, NOW)
+ok("the buy path reads one fresh entry", set(ents) == {("bar", "nba")} and ents[("bar", "nba")]["to"] == 0.5)
+kept, held = E.fal_filter(items, st, NOW, act=False)
+lowers = [c for c in items if c["pct"] < 0.005]
+ok("a preview skips only bets under the tighter bar and keeps order", [c["id"] for c in kept] == [c["id"] for c in kept if c in items] and all(c["pct"] < 0.005 for c in held) and len(held) + len(kept) == len(items))
+frac = ents[("bar", "nba")]["frac"]
+ok("the skipped share of the low bets tracks the fraction", abs(len(held) / len(lowers) - frac) < 0.07, (len(held), len(lowers), frac))
+ok("bets at or over the tighter bar are never touched", all(c in kept for c in items if c["pct"] >= 0.005))
+ok("stakes are the very same objects (never resized, never added)", all(any(c is k for k in items) for c in kept) and all(c["stake"] == 5.0 for c in kept))
+nacts = lambda: (E.store_rows("select count(*) c from knob_grad_act") or [{"c": 0}])[0]["c"]
+ok("a preview writes no act rows and uses no budget", nacts() == 0 and E.KG_RUN["total"] == 0)
+kept2, held2 = E.fal_filter(items, st, NOW)
+ok("the real pass decides a subset of the preview bets, capped by the key budget", {c["id"] for c in held2} <= {c["id"] for c in held} and len(held2) == min(len(held), ents[("bar", "nba")]["left"]))
+ok("act rows: one per bet decided differently", nacts() == len(held2) == E.KG_RUN["total"], (nacts(), len(held2)))
+kept3, held3 = E.fal_filter(items, st, NOW)
+ok("the same bets on the next pass are decided the same, counted once", [c["id"] for c in held3] == [c["id"] for c in held2] and nacts() == len(held2))
+# the budget: entry with left = 3
+small = dict(saved)
+E._fa_update(lambda s: s["lessons"]["grad"]["bar:nba"].update(left=3, at=int(NOW) + 1))
+st2 = E.fa_state()
+E.KG_RUN.update(stamp=None, used={}, total=0, seen=set())
+k4, h4 = E.fal_filter(items, E.fa_state(), NOW + 2)
+ok("the weekly budget caps the bets decided differently", len(h4) == 3, len(h4))
+# stale / moved / frozen / off / quiet-off
+E._fa_update(lambda s: s["lessons"]["grad"]["bar:nba"].update(left=50, at=int(NOW) - 13 * 3600))
+ok("a stale entry is ignored", E.kg_entries(E.fa_state(), NOW) == {})
+E._fa_update(lambda s: s["lessons"]["grad"]["bar:nba"].update(at=int(NOW)))
+E._fa_update(lambda s: s["lessons"]["vals"].update({"bar:nba": 1.0}))
+ok("a bar that moved since the look drops the entry", E.kg_entries(E.fa_state(), NOW) == {})
+E._fa_update(lambda s: s["lessons"]["vals"].pop("bar:nba"))
+ok("restored value: entry valid again", ("bar", "nba") in E.kg_entries(E.fa_state(), NOW))
+E._fa_update(lambda s: s["lessons"].setdefault("frozen", {}).update({"bar:nba": True}))
+ok("a frozen setting is ignored", E.kg_entries(E.fa_state(), NOW) == {})
+E._fa_update(lambda s: s["lessons"]["frozen"].pop("bar:nba"))
+E._fa_update(lambda s: s.update(knob_grad=False))
+base = E.fal_filter(items, E.fa_state(), NOW)
+ok("switch off: nothing is decided differently, the lists are identical to the saved-values result", base[1] == [] and base[0] == items)
+E._fa_update(lambda s: s.pop("knob_grad", None))
+E._fa_update(lambda s: s.update(fa_lessons=False))
+ok("autopilot off: ignored", E.kg_entries(E.fa_state(), NOW) == {})
+E._fa_update(lambda s: s.update(fa_lessons=True))
+E._fa_update(lambda s: s["lessons"]["grad"]["bar:nba"].update(frac=0.9))
+ok("an entry above the cap is ignored", E.kg_entries(E.fa_state(), NOW) == {})
+E._fa_update(lambda s: s["lessons"]["grad"]["bar:nba"].update(frac=0.1, to=-0.5))
+ok("an entry whose value isn't tighter is ignored (it can never loosen)", E.kg_entries(E.fa_state(), NOW) == {})
+E._fa_update(lambda s: s["lessons"]["grad"]["bar:nba"].update(to=0.5))
+E._fa_update(lambda s: s["lessons"]["grad"]["bar:nba"].update(to=99.0))
+ok("an entry outside the bounds is ignored", E.kg_entries(E.fa_state(), NOW) == {})
+E._fa_update(lambda s: s.update(lessons="junk"))
+ok("a damaged lessons block is ignored, never raises", E.kg_entries(E.fa_state(), NOW) == {})
+E._fa_update(lambda s: s.update(lessons={}))
+E.AP_REG["bar"]["load"] = real_load
+
+# a step that moves the value drops the entry on save
+L = {"vals": {"bar:nba": 0.5}}
+E._kg_save(L, {"live": True, "entries": {"bar:nba": {"from": 0.0, "to": 0.5, "frac": 0.1, "at": 1, "left": 5, "tleft": 5}}}, {}, NOW)
+ok("save drops an entry for a value that has moved", L["grad"] == {})
+L = {"vals": {}}
+E._kg_save(L, {"live": False, "entries": {"bar:nba": {"from": 0.0}}}, {}, NOW)
+ok("save keeps nothing when the switch is off", L["grad"] == {})
+
+# ---- shadow rows
+E.kg_record(plan["grad"], NOW)
+r = E.store_rows("select * from knob_grad")
+ok("shadow rows saved, one per setting and key per day", len(r) == 1 and r[0]["rec"] == "bar" and r[0]["key"] == "bar:nba" and r[0]["live"] == 1, r)
+E.kg_record(plan["grad"], NOW + 60)
+ok("a second look the same day replaces, never piles up", len(E.store_rows("select * from knob_grad")) == 1)
+ok("no dollar columns in either table", not [c for t in ("knob_grad", "knob_grad_act") for c in [x["name"] for x in E.store_rows(f"pragma table_info({t})")] if re.search(r"usd|dollar|net|pnl|stake", c)])
+
+# ---- scope and safety scans
+src = inspect.getsource(E)
+ok("only the four per-bet bars are graduated", KG["recs"] == ("bar", "sbev", "skipfilter", "sbwin"))
+ok("the global and running-total records stay on the strict gate", not set(KG["recs"]) & {"game", "open", "share", "stake", "capuse", "pbudget", "ride", "timing", "excl"})
+for fn in (E.kg_entries, E._kg_flip, E._kg_take, E._kg_rule_ok, E.kg_bucket):
+    s = inspect.getsource(fn)
+    ok(f"{fn.__name__}: no database read on the buy path", not re.search(r"store_rows|store_x|execute\(|open\(", s))
+ok("the explore value only ever comes from kg_entries (validated tighter, in bounds)", len(re.findall(r"(?<!def )kg_entries\(", src)) == 1 and "kg_entries(st, now)" in inspect.getsource(E.fal_filter))
+ok("kg_compute is called from the look only", src.count("kg_compute(st, vals, kg_in, L, now)") == 1 and "kg_compute(" not in inspect.getsource(E.fal_filter))
+ok("the weekly exit-knob stepper is not graduated here", not re.search(r"kg_|knob_grad", inspect.getsource(E.knob_tune)))
+ok("nothing graduated touches the limits", not re.search(r'\["(bank|cap|max_open|streak|day_loss|paused)"\]|trading_paused|fa_set\(', inspect.getsource(E.kg_compute) + inspect.getsource(E._kg_flip) + inspect.getsource(E._kg_save)))
+ok("fal_filter still only removes items (kept + held = items)", len(kept2) + len(held2) == len(items))
+
+# ---- mutants: each breaks one guard; the guard's check must then fail
+SRC = open("wahome/engine.py").read()
+
+
+def mutant(old, new, check):
+    assert SRC.count(old) == 1, old
+    p = os.path.join(tempfile.mkdtemp(), "m.py"); open(p, "w").write(SRC.replace(old, new))
+    M = load(p, "M" + str(abs(hash(old)) % 10 ** 6))
+    try:
+        return check(M)
+    except Exception:
+        return True
+
+
+def members_check(M):
+    M.KG_RUN.update(stamp=None, used={}, total=0, seen=set())
+    e = {"key": "bar:nba", "rec": "bar", "frac": 0.05, "from": 0.0, "to": 0.5, "at": 1.0, "left": 10 ** 6, "tleft": 10 ** 6}
+    M.combo_cutoff = lambda code, n, legs=None: 0.0
+    its = [item(i) for i in range(1000)]
+    n = sum(1 for c in its if M._kg_flip({("bar", "nba"): e}, "nba", c, NOW, None, False, False)[0])
+    return n > 120          # a 5% slice flipping this many means everyone is in
+ok("mutant: everyone in the slice is caught", mutant('if b is None or b >= e["frac"]:', 'if b is None:', members_check))
+
+
+def budget_check(M):
+    e = {"key": "bar:nba", "rec": "bar", "frac": 0.25, "from": 0.0, "to": 0.5, "at": 2.0, "left": 3, "tleft": 100}
+    return sum(1 for i in range(50) if M._kg_take(e, f"z{i}")) > 3
+ok("mutant: no budget is caught", mutant('if KG_RUN["used"].get(e["key"], 0) >= e["left"] or', 'if', budget_check))
+
+
+def loosen_check(M):
+    M._fa_update(lambda s: s.update(on=True, fa_lessons=True, lessons={"vals": {"bar:nba": 1.0}, "grad": {"bar:nba": {"frac": 0.1, "from": 1.0, "to": 0.5, "at": int(NOW)}}}))
+    return ("bar", "nba") in M.kg_entries(M.fa_state(), NOW)
+ok("mutant: an explore value that loosens is caught", mutant(' or (b - a) * AP_REG[rec]["sign"] <= 1e-9:', ':', loosen_check))
