@@ -9,7 +9,7 @@
 - **Fix.** `hub_kalshi` sends the caller's scope as an optional `scope` field. The hub handler (`hub_kalshi_send` in `combo_watcher.py`)
   runs the request under the `probe` scope when that is what arrived, and puts the scope back afterwards. `restriction_clear` does nothing for the
   `probe` scope (`note_refusal` already ignored it).
-- **Unchanged.** Only `probe` is acted on by the hub; real buy and sell requests, and a payload with no `scope` (an older phone), behave
+- **Unchanged.** Only `probe` is acted on by the hub, and only on `/communications/rfqs` paths (create, delete); real buy and sell requests, and a payload with no `scope` (an older phone), behave
   exactly as before. The `hub_up() and not has_kalshi_key()` guard in the probe stays. No order, price, size or gate changes.
 - **Test:** new `t_probe_scope_hub.py` (payload, hub scope and restore, probe refusal on create and delete writes no hold, probe success
   keeps a buy note, buy refusals and clears as before, no-scope payload as before, six mutants).

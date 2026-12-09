@@ -54,7 +54,17 @@ def fake_hub_call(op, timeout=10, **kw):
     return out["r"]
 
 
+def fake_order_create(body):
+    """The V2 order adapter (orders never go through _signed here): records the scope it ran under; a refusal is noted as the real one is."""
+    SEEN.append(E._say_scope())
+    if STATE["status"] >= 400:
+        E.note_refusal(STATE["status"], "forbidden", WORDS, "order")
+        raise E.KalshiRefused("refused", STATE["status"], "forbidden")
+    return {}
+
+
 E._signed = fake_signed
+E._order_create = fake_order_create
 E.hub_call = fake_hub_call
 E.hub_up = lambda: not getattr(SIDE, "hub", False)      # the phone sees the hub; the Mac itself has none
 E.role_backup = lambda: False
@@ -137,6 +147,13 @@ def suite(tag):
     except Exception:
         pass
     R["scope_restored_after_refusal"] = E._REFUSAL.scope is None
+    # 7b. a probe scope is honored only on the rfqs paths: on an order path it runs (and is recorded) as a real buy
+    reset(); STATE["status"] = 403
+    err = send_as("probe", "POST", "/portfolio/orders")
+    R["probe_on_orders_not_honored"] = SEEN == ["buy"] and (block() or {}).get("buy", {}).get("active") is True
+    reset(); seed_buy_rfq()
+    send_as("probe", "POST", "/portfolio/orders")
+    R["probe_on_orders_success_as_buy"] = SEEN == ["buy"]
     # 8. the direct guards: a probe-scope note or clear never touches the file
     reset(); E._restrict_note("buy", 403, "forbidden", WORDS, "rfq")
     d = block(); d["probe"] = dict(d["buy"]); E.save_json(E.RESTRICT_FILE, d)
@@ -173,11 +190,12 @@ def mutate(mod, src, name, old, new):
 
 MUT = [
     ("phone drops the scope field", E, ENG, "hub_kalshi", ", scope=_say_scope())", ")"),
-    ("hub ignores the scope", W, WSRC, "hub_kalshi_send", 'if req.get("scope") == "probe":', "if False:"),
+    ("hub ignores the scope", W, WSRC, "hub_kalshi_send", 'if req.get("scope") == "probe" and', "if False and"),
     ("hub forgets to restore the scope", W, WSRC, "hub_kalshi_send", "send = E.in_scope(\"probe\")(send)",
      "send = (lambda f: (lambda *a: (setattr(E._REFUSAL, 'scope', 'probe'), f(*a))[1]))(send)"),
     ("clear has no probe guard", E, ENG, "restriction_clear", 'if scope == "probe":\n        return', "if False:\n        return"),
-    ("hub always probe (buy refusals lost)", W, WSRC, "hub_kalshi_send", 'if req.get("scope") == "probe":', "if True:"),
+    ("hub honors probe on any path", W, WSRC, "hub_kalshi_send", ' and path.startswith("/communications/rfqs")', ""),
+    ("hub always probe (buy refusals lost)", W, WSRC, "hub_kalshi_send", 'if req.get("scope") == "probe" and', "if True or"),
 ]
 for name, mod, src, fn, old, new in MUT:
     bad = [k for k, v in mutate(mod, src, fn, old, new).items() if not v]
