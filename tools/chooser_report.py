@@ -7,7 +7,7 @@ contract of payout (after fees) and percents only, never a dollar amount.
 
 Only rows where the chooser and the rules DISAGREE count toward the gate, and only the FIRST such row of each bet (one bet is one episode;
 its later ten-minute rows are near copies and would inflate t). The oldest 70% train, the newest 30% hold out; QUALIFIES needs 20+ episodes
-(10+ train, 3+ holdout), both slices gaining, t >= 2 and a bootstrap low end above 0 cents. Anything unreadable is COLLECTING.
+(10+ train, 3+ holdout), both slices gaining, t >= 2 and a bootstrap low end above 0 cents, AND the same on a FIXED holdout (a bet is holdout or train once, by a hash of its id). Anything unreadable is COLLECTING.
 
 Usage: python3 tools/chooser_report.py [--db ~/combowatch/combo_history.db] [--min-n 20]
 Ends with RESULT lines: chooser_counts, chooser_gain, chooser_verdict (COLLECTING | QUALIFIES | FAILS).
@@ -21,9 +21,18 @@ import sqlite3
 import statistics
 import sys
 import zlib
+import hashlib
 
 ACTIONS = ("HOLD", "SELL", "HEDGE", "CUT")
 MIN_N, TRAIN_MIN, HOLD_MIN, T_BAR, HOLDOUT, BOOT_N, BOOT_PCT = 20, 10, 3, 2.0, 0.30, 1000, 0.05
+FIXED_PCT, FIXED_SALT = 30, "chooser-fixed-holdout-v1"     # (#236) twin of the engine's CH_FIXED: 30 of every 100 bets, by a hash of the bet's id
+
+
+def fixed_bucket(ticker):
+    """Twin of the engine's chooser_fixed_bucket: 0..99 from sha256 of the id, None for a bet with no usable id."""
+    if not isinstance(ticker, str) or not ticker.strip():
+        return None
+    return int(hashlib.sha256((FIXED_SALT + "|" + ticker).encode("utf-8")).hexdigest()[:12], 16) % 100
 
 
 def load(db_path):
@@ -59,7 +68,8 @@ def low_end(xs, seed, n=BOOT_N):
 def gate(rows, group=None, min_n=MIN_N):
     """Pure, standalone twin of the engine's chooser_gate_rows. Returns a dict (cents per contract) with `verdict`."""
     out = {"verdict": "COLLECTING", "n": 0, "train_n": 0, "hold_n": 0, "agree": 0, "mean": None, "train_mean": None,
-           "hold_mean": None, "t": None, "boot_low": None, "by": {}}
+           "hold_mean": None, "t": None, "boot_low": None, "by": {}, "fx_train_n": 0, "fx_hold_n": 0, "fx_none": 0,
+           "fx_train_mean": None, "fx_hold_mean": None, "fx_t": None}
     first, agree = {}, 0
     for r in sorted([r for r in rows if isinstance(r, dict)], key=lambda r: _num(r.get("ts")) or 0.0):
         g, ts = _num(r.get("gain_c")), _num(r.get("ts"))
@@ -92,7 +102,28 @@ def gate(rows, group=None, min_n=MIN_N):
         return out
     checks = (out["train_mean"] > 0, out["t"] is not None and out["t"] >= T_BAR, out["hold_mean"] > 0,
               out["boot_low"] is not None and out["boot_low"] > 0)
-    out["verdict"] = "QUALIFIES" if all(checks) else "FAILS"
+    if not all(checks):
+        out["verdict"] = "FAILS"
+        return out
+    out["verdict"] = "COLLECTING"       # (#236) a pass also needs the FIXED holdout (assigned once by the bet's id hash); too small stays COLLECTING
+    ftr, fho = [], []
+    for tk, x in first.items():
+        b = fixed_bucket(tk)
+        if b is None:
+            out["fx_none"] += 1
+        elif b < FIXED_PCT:
+            fho.append(x[1])
+        else:
+            ftr.append(x[1])
+    out.update(fx_train_n=len(ftr), fx_hold_n=len(fho), fx_train_mean=(sum(ftr) / len(ftr)) if ftr else None,
+               fx_hold_mean=(sum(fho) / len(fho)) if fho else None)
+    if len(ftr) >= 2:
+        fsd, fm = statistics.stdev(ftr), sum(ftr) / len(ftr)
+        out["fx_t"] = (fm / (fsd / math.sqrt(len(ftr)))) if fsd > 0 else (math.inf if fm > 0 else -math.inf if fm < 0 else 0.0)
+    if len(fho) < HOLD_MIN or len(ftr) < TRAIN_MIN:
+        return out
+    fchecks = (out["fx_train_mean"] > 0, out["fx_t"] is not None and out["fx_t"] >= T_BAR, out["fx_hold_mean"] > 0)
+    out["verdict"] = "QUALIFIES" if all(fchecks) else "FAILS"
     return out
 
 
@@ -127,6 +158,8 @@ def render(rows, edges, expos, min_n=MIN_N):
         for (lg, act) in sorted(g["by"]):
             v = g["by"][(lg, act)]
             L.append("    %s, chooser wanted %s: %d bets, %s cents on average" % (lg, act, len(v), _c(sum(v) / len(v))))
+        L.append("    fixed holdout (30%% of bets by a hash of the bet id, never moves): train %d bets %s cents;  holdout %d bets %s cents;  no id (left out) %d" % (
+            g["fx_train_n"], _c(g["fx_train_mean"]), g["fx_hold_n"], _c(g["fx_hold_mean"]), g["fx_none"]))
     else:
         L.append("  no disagreeing bets with a result yet")
     L.append("  verdict: %s (needs %d bets, 10+ in the oldest 70%%, 3+ in the newest 30%%, both gaining, t >= 2, bootstrap low end > 0)"
