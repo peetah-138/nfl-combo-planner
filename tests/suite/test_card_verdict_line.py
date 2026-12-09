@@ -41,14 +41,14 @@ def leg(i, res=None):
             "score": "", "sc": None, "src": "", "starts": "Sun 9:30 AM", "sport": "nfl", "side": "yes", "url": ""}
 
 
-def combo(verdict="", reason="", gate=False, auto_sells=True, self_sell=False):
+def combo(verdict="", reason="", gate=False, auto_sells=True, self_sell=False, ch_sell=True):
     return {"t": T, "i": 24, "label": "Combo 24", "group": "pending", "kind": "waiting", "sports": ["nfl"],
             "p": .4, "pays": 30.0, "cost": 5.0, "back": 0, "live": True, "hold_value": 10.0, "won_some": True,
             "offer": 9.0, "offer_real": True, "offer_live": None, "fair_value": 10.0, "overpay": None, "offer_age": None,
-            "verdict": "hold", "why": "", "threshold": 14.0, "thr_over": False, "ch_sell": False, "auto_sells": auto_sells,
+            "verdict": "hold", "why": "", "threshold": 14.0, "thr_over": False, "ch_sell": ch_sell, "auto_sells": auto_sells,
             "ch_verdict": verdict, "ch_reason": reason, "ch_gate": gate, "smart_txt": "",
             "smart_profit": "Take profit: waiting, win chance 21% is below the 50% needed",
-            "loss_chip": "Loss cut: off (this league hasn't earned it yet)", "moment": None, "hedge": None,
+            "loss_chip": "Loss cut: off (this league has not earned automatic loss cuts yet)", "moment": None, "hedge": None,
             "nudge": None, "self": self_sell, "own": False, "legs": [leg(0, "yes"), leg(1)]}
 
 
@@ -79,18 +79,24 @@ with sync_playwright() as pw:
 
     r = lines(combo("hold", "holding: nothing else beats holding by more than 5 cents per contract"))
     check("holding: plain main line", r and r["main"] == "Smart check: holding for now \u2014 selling would not beat holding by enough")
-    check("holding: old rules kept, labelled, secondary", r and len(r["old"]) == 2 and all(o.startswith("Old rule:") for o in r["old"]) and "Take profit:" in r["old"][0] and "waiting" in r["old"][0])
+    check("holding: old rules kept, labelled, secondary", r and len(r["old"]) == 2 and all(o.startswith("Old rule") for o in r["old"]) and r["old"][0].startswith("Old rule (take profit):") and "Take profit" not in r["old"][0] and "waiting" in r["old"][0])
     check("holding: main line comes before the old rules", r and r["all"].index("Smart check") < r["all"].index("Old rule"))
     r = lines(combo("hold", "holding: no real offer or hedge to compare with"))
     check("no buyer offer: honest line", r and r["main"] == "Smart check: no buyer offer to compare yet")
     r = lines(combo("hold", "holding: the score feed is stale"))
-    check("another hold reason: shown as given", r and r["main"] == "Smart check: holding: the score feed is stale")
+    check("another hold reason: shown as given", r and r["main"] == "Smart check: the score feed is stale")
+    r = lines(combo("hold", "holding: could not work it out (KeyError)"))
+    check("error: no exception name, plain words", r and r["main"] == "Smart check: holding \u2014 couldn't read this one right now" and "KeyError" not in r["all"])
+    r = lines(combo("hold", "holding: could not read this one right now"))
+    check("error (new server text): same plain words", r and r["main"] == "Smart check: holding \u2014 couldn't read this one right now")
     r = lines(combo("sell", "selling now beats holding by 9.0 cents per contract after fees", gate=False))
     check("would sell, league not qualified", r and r["main"] == "Smart check would sell, but this league has not earned live selling yet")
     r = lines(combo("cut", "x", gate=False))
     check("would cut, league not qualified", r and "would cut the loss" in r["main"] and "live cutting losses" in r["main"])
     r = lines(combo("sell", "selling now beats holding by 9.0 cents per contract after fees", gate=True))
-    check("would sell, qualified: the chooser's words", r and r["main"] == "Smart check: selling now beats holding by 9.0 cents per contract after fees")
+    check("would sell, qualified: the chooser's words", r and r["main"] == "Smart check: selling now looks better than holding" and "cents" not in r["main"])
+    r = lines(combo("sell", "selling now beats holding by 9.0 cents per contract after fees", gate=True, ch_sell=False))
+    check("qualified but per-game selling is off: no sale promised", r and r["main"] == "Smart check says selling looks better, but per-game selling is turned off")
     r = lines(combo("sell", "x", gate=True, auto_sells=False))
     check("qualified but the app is not selling this one", r and "not selling this one for you right now" in r["main"])
     r = lines(combo(""))

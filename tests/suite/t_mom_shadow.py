@@ -355,7 +355,7 @@ def k_loss_chip():
         cfg(None)
         v = E.smart_trigger(T, h)
         ok("K take profit says the live chance and the bar", v["smart_profit"] == "Take profit: waiting, win chance 11% is below the 50% needed", v)
-        ok("K loss cut off: this league hasn't earned it", v["loss_chip"] == "Loss cut: off (this league hasn't earned it yet)", v)
+        ok("K loss cut off: this league hasn't earned it", v["loss_chip"] == "Loss cut: off (this league has not earned automatic loss cuts yet)", v)
         cfg(0.2, played=0.2)
         ok("K loss cut waits for half the game", E.smart_trigger(T, h)["loss_chip"] == "Loss cut: waiting for half the game", E.smart_trigger(T, h))
         cfg(0.2, played=0.7)
