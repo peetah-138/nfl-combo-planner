@@ -26863,7 +26863,8 @@ def _fa_spend_line(level, cap_use, stake_mult):
             tot = 1.0
             for _n, v in cap:
                 tot *= v
-            out.append(f"Daily cap at {round(tot * 100)}% of yours (" + " x ".join(f"{n} {round(v * 100)}%" for n, v in cap) + ")")
+            why = {"cautious": "cut back after recent losses", "autopilot": "autopilot is trimming it"}
+            out.append(f"Daily cap at {round(tot * 100)}% of yours (" + " and ".join(why.get(n, n) for n, _v in cap) + ")")
         if abs(size - 1.0) > 1e-9:
             out.append(f"bets at {round(size * 100)}% size")
         return (("; ".join(out))[0].upper() + ("; ".join(out))[1:] + ".") if out else None
@@ -48594,10 +48595,11 @@ def price_prune(now=None):
 #    a malformed value reads OFF); the Pi (alerts-only backup) never runs it. No dollar amounts anywhere: prices are 0..1 probabilities.
 LR = {"tick": 1.0, "poll_every": 2.0, "heartbeat": 10.0, "calls_per_min": 30, "q_max": 20000, "write_every": 2.0, "batch": 2000,
       "max_games": 30, "max_tickers": 200, "chunk": 100, "pre_secs": 600, "legs_every": 60.0, "stale": 15.0, "keep_days": 30, "max_mb": 400, "prune_every": 3600.0,
-      "back_base": 5.0, "back_max": 120.0, "flag_every": 5.0, "file": None, "fetch": None, "threads": [], "stop": None}
+      "back_base": 5.0, "back_max": 120.0, "flag_every": 5.0, "trouble_window": 600.0, "trouble_n": 20, "file": None, "fetch": None, "threads": [], "stop": None}
 LR_ST = {"q": None, "lock": threading.Lock(), "drops": 0, "errors": 0, "rows": 0, "last_write": 0.0, "wrote": [], "last_q": {},
          "game_sig": {}, "poll_at": 0.0, "calls": [], "back_until": 0.0, "fails": 0, "flag": (0.0, False), "db": None,
-         "db_fail_at": 0.0, "prune_at": 0.0, "meta_at": 0.0, "view": (0.0, None), "ready": False, "rr": 0, "legs": (0.0, None, {})}
+         "db_fail_at": 0.0, "prune_at": 0.0, "meta_at": 0.0, "view": (0.0, None), "ready": False, "rr": 0, "legs": (0.0, None, {}),
+         "err_by": {}, "slow": 0, "bad_hist": [], "target_at": 0.0}
 
 
 def lr_path():
@@ -48633,11 +48635,23 @@ def lr_enqueue(kind, row):
                 del q[:over]
                 LR_ST["drops"] += over
     except Exception:
-        LR_ST["errors"] += 1
+        lr_err("enqueue")
 
 
 def lr_err(where=""):
+    """Count one recorder error and remember WHERE it happened in a small dict (at most 20 places), so the report tool can say which."""
     LR_ST["errors"] += 1
+    try:
+        by = LR_ST.setdefault("err_by", {})
+        w = re.sub(r"[^a-z0-9_]", "", str(where or "other").lower())[:24] or "other"
+        if w in by or len(by) < 20:
+            by[w] = by.get(w, 0) + 1
+    except Exception:
+        pass
+
+
+class LrSlowDown(RuntimeError):
+    """Kalshi answered 429 (slow down). A polite refusal, not a fault: the recorder stands down but does not count an error."""
 
 
 def lr_legs_peek(now):
@@ -48735,13 +48749,17 @@ def _lr_get_books(tickers):
         return f(tickers)
     out = {}
     if len(tickers) == 1:
-        r = requests.get(f"{KALSHI}/markets/{tickers[0]}/orderbook", timeout=8)
+        r = requests.get(f"{KALSHI}/markets/{quote(tickers[0], safe='')}/orderbook", timeout=8)
+        if r.status_code == 429:
+            raise LrSlowDown("status 429")
         if not r.ok:
             raise RuntimeError(f"status {r.status_code}")
         i = book_info(r.json())
         out[tickers[0]] = (i.get("bid"), i.get("ask"))
         return out
     r = requests.get(f"{KALSHI}/markets/orderbooks", params={"tickers": list(tickers)}, timeout=8)
+    if r.status_code == 429:
+        raise LrSlowDown("status 429")
     if not r.ok:
         raise RuntimeError(f"status {r.status_code}")
     for row in r.json().get("orderbooks") or []:
@@ -48774,10 +48792,13 @@ def lr_poll(tickers, now):
         LR_ST["fails"] = 0
         LR_ST["rr"] += 1
         return got or {}
-    except Exception:
+    except Exception as e:
         LR_ST["fails"] = min(LR_ST["fails"] + 1, 8)
         LR_ST["back_until"] = now + min(LR["back_base"] * 2 ** (LR_ST["fails"] - 1), LR["back_max"])
-        LR_ST["errors"] += 1
+        if isinstance(e, LrSlowDown) or str(e) == "status 429":
+            LR_ST["slow"] = LR_ST.get("slow", 0) + 1       # Kalshi said slow down: it stands down on its own back-off, and this is not an error
+        else:
+            lr_err("poll")
         return {}
 
 
@@ -48925,6 +48946,7 @@ def lr_tick(now=None):
         targets = lr_targets(now)
         if not targets:
             return 0
+        LR_ST["target_at"] = now
         n = 0
         for r in lr_quote_rows(targets, lr_poll(list(targets), now), now):
             lr_enqueue("q", r)
@@ -48962,6 +48984,12 @@ def lr_db():
         if "poss_side" not in {r[1] for r in db.execute("pragma table_info(lt_game)").fetchall()}:
             db.execute("alter table lt_game add column poss_side text")      # a file made by the first version
         LR_ST["db"] = db
+        for sfx in ("", "-wal", "-shm"):                 # the file holds game history: owner only (best effort)
+            try:
+                if os.path.exists(lr_path() + sfx):
+                    os.chmod(lr_path() + sfx, 0o600)
+            except Exception:
+                pass
         return db
     except Exception:
         LR_ST["db_fail_at"] = time.time()
@@ -49045,15 +49073,25 @@ def lr_meta(now, force=False):
             return
         LR_ST["meta_at"] = now
         per_min = float(sum(n for t, n in LR_ST["wrote"] if now - t < 60))
+        cum = float(LR_ST["drops"] + LR_ST["errors"])
+        hist = LR_ST.get("bad_hist") or [(now - 1.0, 0.0)]            # (time, errors + drops so far); the recent count is the growth inside the window
+        hist = [h for h in hist if now - h[0] <= LR["trouble_window"]] + [(now, cum)]
+        LR_ST["bad_hist"] = hist
+        base = hist[0][1]
         vals = {"at": now, "rows_min": per_min, "drops": float(LR_ST["drops"]), "errors": float(LR_ST["errors"]),
-                "rows": float(LR_ST["rows"]), "last_write": float(LR_ST["last_write"])}
+                "rows": float(LR_ST["rows"]), "bad_recent": max(0.0, cum - base), "slow": float(LR_ST.get("slow", 0)),
+                "target_at": float(LR_ST.get("target_at", 0.0))}
+        if LR_ST["last_write"]:                              # a restart must not overwrite the last real save with zero
+            vals["last_write"] = float(LR_ST["last_write"])
+        for w, n in (LR_ST.get("err_by") or {}).items():
+            vals["err_" + w] = float(n)
         db.executemany("insert or replace into lt_meta(k, v) values(?,?)", list(vals.items()))
     except Exception:
         lr_err("meta")
 
 
 def lr_prune(now=None):
-    """Retention: rows older than `keep_days` go, then, while the live pages exceed `max_mb`, the oldest fifth of each table. Never raises."""
+    """Retention: rows older than `keep_days` go, then, while the live pages exceed `max_mb`, the oldest fifth of the larger table only. Never raises."""
     try:
         now = time.time() if now is None else now
         LR_ST["prune_at"] = now
@@ -49068,9 +49106,9 @@ def lr_prune(now=None):
             pages = db.execute("pragma page_count").fetchone()[0] - db.execute("pragma freelist_count").fetchone()[0]
             if pages * db.execute("pragma page_size").fetchone()[0] <= LR["max_mb"] * 1048576:
                 break
-            for tb in ("lt_quote", "lt_game"):
-                gone += db.execute(f"delete from {tb} where rowid in (select rowid from {tb} order by ts limit "
-                                   f"max(1, (select count(*) from {tb}) / 5))").rowcount or 0
+            tb = max(("lt_quote", "lt_game"), key=lambda t: db.execute(f"select count(*) from {t}").fetchone()[0])   # only the big table
+            gone += db.execute(f"delete from {tb} where rowid in (select rowid from {tb} order by ts limit "
+                               f"max(1, (select count(*) from {tb}) / 5))").rowcount or 0
         try:
             db.execute("pragma wal_checkpoint(passive)")
         except Exception:
@@ -49131,37 +49169,78 @@ def lr_stop(wait=5.0):
         return False
 
 
+def _lr_ago(secs):
+    """'a few seconds ago', '40 seconds ago', '5 minutes ago', '3 hours ago', '2 days ago'."""
+    s_ = max(0, int(secs))
+    if s_ < 10:
+        return "a few seconds ago"
+    if s_ < 60:
+        return f"{s_} seconds ago"
+    for unit, n in (("day", 86400), ("hour", 3600), ("minute", 60)):
+        if s_ >= n:
+            k = s_ // n
+            return f"{k} {unit}{'' if k == 1 else 's'} ago"
+    return "a few seconds ago"
+
+
+def lr_ro_uri(path):
+    """A read-only SQLite URI for a file path (percent-encoded, so spaces and '?' in a folder name are safe)."""
+    from pathlib import Path
+    return Path(os.path.abspath(path)).as_uri() + "?mode=ro"
+
+
 def live_recorder_view(now=None, max_age=10):
-    """The status line for the health view: {'on', 'line', 'rows_min', 'drops', 'age'} read from the recorder's own file (so the web
-    app's process sees the watcher's recorder). Rows a minute, drops and seconds since the last write; no money. Never raises."""
+    """The status line for the health view: {'on', 'hide', 'state', 'line', ...} read from the recorder's own file (so the web app's
+    process sees the watcher's recorder). Plain English only; no money. 'hide' is true when the switch is off (nothing worth showing).
+    Trouble is judged on RECENT errors and drops (`trouble_window`), never the lifetime total, and Kalshi's slow-down replies never count.
+    Never raises."""
     now = time.time() if now is None else now
     try:
         at, v = LR_ST["view"]
         if v is not None and 0 <= now - at < max_age:
             return v
-        if not lr_on(now):
-            v = {"on": False, "line": "Live recorder: off."}
+        flag = bool(shared_flag("live_recorder", strict=True))
+        if not flag:
+            v = {"on": False, "hide": True, "state": "off", "line": "Live recorder: off."}
+        elif ROLE_BACKUP:
+            v = {"on": False, "hide": False, "state": "pi", "line": "Recorder runs on the main Mac only."}
         else:
             import sqlite3
             p = lr_path()
             m = {}
             if os.path.exists(p):
-                db = sqlite3.connect(f"file:{p}?mode=ro", uri=True, timeout=2)
+                db = sqlite3.connect(lr_ro_uri(p), uri=True, timeout=2)
                 try:
                     m = dict(db.execute("select k, v from lt_meta").fetchall())
                 finally:
                     db.close()
-            if not m or now - m.get("at", 0) > 180:
-                v = {"on": True, "line": "Live recorder: waiting (nothing in play, or not running)."}
+            seen = m.get("at", 0)
+            lw = m.get("last_write", 0) or 0
+            age = max(0, int(now - lw)) if lw else None
+            base = {"on": True, "hide": False, "age": age, "rows_min": int(m.get("rows_min", 0)), "drops": int(m.get("drops", 0)),
+                    "errors": int(m.get("errors", 0))}
+            if not m or not seen:
+                v = dict(base, state="none", line="No game recorded yet.")
+            elif now - seen > 180:
+                mid_game = m.get("target_at", 0) and seen - m.get("target_at", 0) < 120 and now - seen < 6 * 3600
+                if mid_game:
+                    v = dict(base, state="stopped", line="Recorder stopped saving; check the Mac.")
+                elif lw:
+                    v = dict(base, state="idle", line=f"Recorder is on; no game is being recorded right now (last saved {_lr_ago(now - lw)}).")
+                else:
+                    v = dict(base, state="none", line="No game recorded yet.")
+            elif m.get("bad_recent", 0) >= LR["trouble_n"]:
+                v = dict(base, state="trouble", line="Recorder is having trouble saving; it will keep retrying.")
+            elif lw and now - lw <= 60:
+                v = dict(base, state="recording", line=f"Recording live games (last saved {_lr_ago(now - lw)}).")
+            elif lw:
+                v = dict(base, state="idle", line=f"Recorder is on; no game is being recorded right now (last saved {_lr_ago(now - lw)}).")
             else:
-                age = max(0, int(now - m.get("last_write", 0))) if m.get("last_write") else None
-                v = {"on": True, "rows_min": int(m.get("rows_min", 0)), "drops": int(m.get("drops", 0)), "errors": int(m.get("errors", 0)),
-                     "age": age, "line": f"Live recorder: {int(m.get('rows_min', 0))} rows/min, {int(m.get('drops', 0))} dropped, {int(m.get('errors', 0))} errors, last write "
-                                         + (f"{age} s ago." if age is not None else "never.")}
+                v = dict(base, state="none", line="No game recorded yet.")
         LR_ST["view"] = (now, v)
         return v
     except Exception:
-        return {"on": None, "line": "Live recorder: status not available."}
+        return {"on": None, "hide": False, "state": "unknown", "line": "Live recorder: status not available."}
 
 
 # ---- signal events (news + game context recorder, write-only): PETE chose to RECORD two signal families and test them
