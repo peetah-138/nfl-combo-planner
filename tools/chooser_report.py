@@ -7,7 +7,7 @@ contract of payout (after fees) and percents only, never a dollar amount.
 
 Only rows where the chooser and the rules DISAGREE count toward the gate, and only the FIRST such row of each bet (one bet is one episode;
 its later ten-minute rows are near copies and would inflate t). The oldest 70% train, the newest 30% hold out; QUALIFIES needs 20+ episodes
-(10+ train, 3+ holdout), both slices gaining, t >= 2 and a bootstrap low end above 0 cents, AND the same on a FIXED holdout (a bet is holdout or train once, by a hash of its id). Anything unreadable is COLLECTING.
+(10+ train, 3+ holdout), both slices gaining, t >= 2 and a bootstrap low end above 0 cents, AND the same on a FIXED holdout (a bet is holdout or train once, by a hash of its id), AND on a second fixed holdout split by game day (league plus local date, so a whole day is train or holdout; 2+ holdout days, holdout mean at least one standard error above 0). Anything unreadable is COLLECTING.
 
 Usage: python3 tools/chooser_report.py [--db ~/combowatch/combo_history.db] [--min-n 20]
 Ends with RESULT lines: chooser_counts, chooser_gain, chooser_verdict (COLLECTING | QUALIFIES | FAILS).
@@ -22,9 +22,11 @@ import statistics
 import sys
 import zlib
 import hashlib
+import datetime as dt
 
 ACTIONS = ("HOLD", "SELL", "HEDGE", "CUT")
 MIN_N, TRAIN_MIN, HOLD_MIN, T_BAR, HOLDOUT, BOOT_N, BOOT_PCT = 20, 10, 3, 2.0, 0.30, 1000, 0.05
+DAY_SALT, HOLD_DAYS, SE_MULT = "chooser-fixed-holdout-day-v1", 2, 1.0     # (#238) twin of the engine's day split
 FIXED_PCT, FIXED_SALT = 30, "chooser-fixed-holdout-v1"     # (#236) twin of the engine's CH_FIXED: 30 of every 100 bets, by a hash of the bet's id
 
 
@@ -65,11 +67,27 @@ def low_end(xs, seed, n=BOOT_N):
     return means[int(BOOT_PCT * (n - 1))]
 
 
+def day_key(league, ts):
+    """Twin of the engine's chooser_day_key: league plus the local calendar date of the bet's first disagreeing row; None when unusable."""
+    try:
+        if not isinstance(league, str) or not league.strip() or isinstance(ts, bool) or not isinstance(ts, (int, float)) or not math.isfinite(ts):
+            return None
+        return league.strip() + "|" + dt.datetime.fromtimestamp(ts).date().isoformat()
+    except Exception:
+        return None
+
+
+def day_bucket(league, ts):
+    k = day_key(league, ts)
+    return None if k is None else int(hashlib.sha256((DAY_SALT + "|" + k).encode("utf-8")).hexdigest()[:12], 16) % 100
+
+
 def gate(rows, group=None, min_n=MIN_N):
     """Pure, standalone twin of the engine's chooser_gate_rows. Returns a dict (cents per contract) with `verdict`."""
     out = {"verdict": "COLLECTING", "n": 0, "train_n": 0, "hold_n": 0, "agree": 0, "mean": None, "train_mean": None,
            "hold_mean": None, "t": None, "boot_low": None, "by": {}, "fx_train_n": 0, "fx_hold_n": 0, "fx_none": 0,
-           "fx_train_mean": None, "fx_hold_mean": None, "fx_t": None}
+           "fx_train_mean": None, "fx_hold_mean": None, "fx_t": None,
+           "dy_train_n": 0, "dy_hold_n": 0, "dy_hold_days": 0, "dy_none": 0, "dy_hold_mean": None}
     first, agree = {}, 0
     for r in sorted([r for r in rows if isinstance(r, dict)], key=lambda r: _num(r.get("ts")) or 0.0):
         g, ts = _num(r.get("gain_c")), _num(r.get("ts"))
@@ -123,7 +141,27 @@ def gate(rows, group=None, min_n=MIN_N):
     if len(fho) < HOLD_MIN or len(ftr) < TRAIN_MIN:
         return out
     fchecks = (out["fx_train_mean"] > 0, out["fx_t"] is not None and out["fx_t"] >= T_BAR, out["fx_hold_mean"] > 0)
-    out["verdict"] = "QUALIFIES" if all(fchecks) else "FAILS"
+    if not all(fchecks):
+        out["verdict"] = "FAILS"
+        return out
+    out["verdict"] = "COLLECTING"       # (#238) and a pass also needs the by-game-day holdout (a whole league-day is train or holdout)
+    dtr, dho, ddays = [], [], set()
+    for tk, x in first.items():
+        b = day_bucket(x[2], x[0])
+        if b is None:
+            out["dy_none"] += 1
+        elif b < FIXED_PCT:
+            dho.append(x[1])
+            ddays.add(day_key(x[2], x[0]))
+        else:
+            dtr.append(x[1])
+    out.update(dy_train_n=len(dtr), dy_hold_n=len(dho), dy_hold_days=len(ddays), dy_hold_mean=(sum(dho) / len(dho)) if dho else None)
+    if len(dho) < HOLD_MIN or len(dtr) < TRAIN_MIN or len(ddays) < HOLD_DAYS:
+        return out
+    dsd, dm = statistics.stdev(dtr), sum(dtr) / len(dtr)
+    dt_ = (dm / (dsd / math.sqrt(len(dtr)))) if dsd > 0 else (math.inf if dm > 0 else -math.inf if dm < 0 else 0.0)
+    hm, hse = sum(dho) / len(dho), statistics.stdev(dho) / math.sqrt(len(dho))
+    out["verdict"] = "QUALIFIES" if (dm > 0 and dt_ >= T_BAR and hm > 0 and hm >= SE_MULT * hse) else "FAILS"
     return out
 
 
@@ -160,6 +198,8 @@ def render(rows, edges, expos, min_n=MIN_N):
             L.append("    %s, chooser wanted %s: %d bets, %s cents on average" % (lg, act, len(v), _c(sum(v) / len(v))))
         L.append("    fixed holdout (30%% of bets by a hash of the bet id, never moves): train %d bets %s cents;  holdout %d bets %s cents;  no id (left out) %d" % (
             g["fx_train_n"], _c(g["fx_train_mean"]), g["fx_hold_n"], _c(g["fx_hold_mean"]), g["fx_none"]))
+        L.append("    by game day (a whole league-day is train or holdout): train %d bets;  holdout %d bets over %d days, %s cents;  no day (left out) %d" % (
+            g["dy_train_n"], g["dy_hold_n"], g["dy_hold_days"], _c(g["dy_hold_mean"]), g["dy_none"]))
     else:
         L.append("  no disagreeing bets with a result yet")
     L.append("  verdict: %s (needs %d bets, 10+ in the oldest 70%%, 3+ in the newest 30%%, both gaining, t >= 2, bootstrap low end > 0)"

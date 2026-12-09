@@ -99,12 +99,12 @@ ok("decide: a doubled chance (q over 1) holds", E.chooser_dd_decide(dict(H_INP, 
 
 # ---- 3. the evidence gate: only this action's own rows, strict bar
 def mk(i, g, act="DOUBLE_DOWN", acted=0, tk=None, lg="nba", day=None, rv=None, live=1):
-    return {"ts": 1000.0 + (i if day is None else day * 86400 + i), "ticker": tk or "G%d" % i, "league": lg, "would_do": act, "rules_did": "HOLD", "gain_c": g, "acted": acted, "live": live,
+    return {"ts": 1000.0 + (i * 40000.0 if day is None else day * 86400 + i), "ticker": tk or "G%d" % i, "league": lg, "would_do": act, "rules_did": "HOLD", "gain_c": g, "acted": acted, "live": live,
             "rule_v": E.DD["rule_v"] if rv is None else rv or None}
 
 
 STRICT = dict(t_bar=E.KNOB_EVIDENCE_STRICT["se"], min_n=E.DD_MIN_N)
-good = [mk(i, 10.0 + (1 if i % 2 else -1), day=i % 4) for i in range(30)]
+good = [mk(i, 10.0 + (1 if i % 2 else -1), day=i % 12) for i in range(30)]
 ok("gate rows: 30 clear double-down episodes pass the strict bar", E.chooser_gate_rows(good, group="nba", action="DOUBLE_DOWN", min_days=3, **STRICT)["verdict"] == "QUALIFIES")
 ok("gate rows: 29 do not (30 settled episodes minimum)", E.chooser_gate_rows(good[:29], group="nba", action="DOUBLE_DOWN", min_days=3, **STRICT)["verdict"] != "QUALIFIES")
 ok("gate rows: the bar is thirty and strict", E.DD_MIN_N == 30 and E.KNOB_EVIDENCE_STRICT["se"] >= 3.0)
@@ -114,14 +114,14 @@ ok("gate rows: only one day of episodes is not enough (3 different days)", E.cho
 thin = [mk(i, 10.0 + (13 if i % 2 else -13), day=i % 4) for i in range(40)]
 ok("gate rows: a thin edge (t under 3) passes the plain bar but not the strict one", E.chooser_gate_rows(thin, group="nba", action="DOUBLE_DOWN", min_days=3)["verdict"] == "QUALIFIES"
    and E.chooser_gate_rows(thin, group="nba", action="DOUBLE_DOWN", min_days=3, **STRICT)["verdict"] != "QUALIFIES")
-real_acted = [mk(100 + i, -12.0 + (1 if i % 2 else -1), acted=1, tk="G%d" % i, day=i % 4) for i in range(30)]
+real_acted = [mk(100 + i, -12.0 + (1 if i % 2 else -1), acted=1, tk="G%d" % i, day=i % 12) for i in range(30)]
 ok("gate rows: real double downs that lost to not buying pull a good record back under the bar", E.chooser_gate_rows(good + real_acted, group="nba", action="DOUBLE_DOWN", min_days=3, **STRICT)["verdict"] != "QUALIFIES")
 
 E._chooser_table()
 E.store_x("delete from chooser_shadow")
 INSR = "insert into chooser_shadow (ts, ticker, kind, side, league, would_do, rules_did, gain_c, live, scored, q, rule_v) values (?,?,?,?,?,?,?,?,?,1,0.5,%d)" % E.DD["rule_v"]
 for i in range(30):
-    day = 86400.0 * (i % 4)
+    day = 86400.0 * (i % 12)
     E.store_x(INSR, (1000.0 + day + i, "D%d" % i, "combo", "yes", "nba", "DOUBLE_DOWN", "HOLD", 10.0 + (1.0 if i % 2 else -1.0), 1))     # live=1: counts
     E.store_x(INSR, (1000.0 + day + i, "P%d" % i, "combo", "yes", "nfl", "DOUBLE_DOWN", "HOLD", 10.0 + (1.0 if i % 2 else -1.0), 0))     # pregame: never
     E.store_x(INSR, (1000.0 + day + i, "S%d" % i, "combo", "yes", "mls", "SELL", "HOLD", 10.0 + (1.0 if i % 2 else -1.0), 1))            # sell rows: not DD
@@ -140,7 +140,7 @@ E.store_rows = real_rows
 ok("refresh: a failed read clears the double-down gate too (fails closed)", not E.chooser_live_gate("nba", NOW + 9000, "DOUBLE_DOWN")[0])
 E.store_x("delete from chooser_shadow")
 for i in range(40):                                             # a thin but real-looking live edge (t about 2.6): passes the plain bar, not the strict one
-    E.store_x(INSR, (1000.0 + 86400.0 * (i % 4) + i, "T%d" % i, "combo", "yes", "nhl", "DOUBLE_DOWN", "HOLD", 10.0 + (13.0 if i % 2 else -13.0), 1))
+    E.store_x(INSR, (1000.0 + 86400.0 * (i % 12) + i, "T%d" % i, "combo", "yes", "nhl", "DOUBLE_DOWN", "HOLD", 10.0 + (13.0 if i % 2 else -13.0), 1))
 E.CH_LIVE.update(at=0.0, by={}, act={}, ran=0.0)
 E.chooser_live_refresh(NOW, force=True)
 ok("refresh: a thin edge (t under 3) is not live for double down", not E.chooser_live_gate("nhl", NOW, "DOUBLE_DOWN")[0])
@@ -148,7 +148,7 @@ E.store_x("delete from chooser_shadow")
 for i in range(40):                                             # a clear record recorded under the OLD rule (no version) or an older one: never evidence
     for lg, rv in (("old", "null"), ("v1", "1")):
         E.store_x(INSR.replace("q, rule_v) values (?,?,?,?,?,?,?,?,?,1,0.5,%d)" % E.DD["rule_v"], "q, rule_v) values (?,?,?,?,?,?,?,?,?,1,0.5,%s)" % rv),
-                  (1000.0 + 86400.0 * (i % 4) + i, "O%s%d" % (lg, i), "combo", "yes", lg, "DOUBLE_DOWN", "HOLD", 10.0 + (1.0 if i % 2 else -1.0), 1))
+                  (1000.0 + 86400.0 * (i % 12) + i, "O%s%d" % (lg, i), "combo", "yes", lg, "DOUBLE_DOWN", "HOLD", 10.0 + (1.0 if i % 2 else -1.0), 1))
 E.CH_LIVE.update(at=0.0, by={}, act={}, ran=0.0)
 E.chooser_live_refresh(NOW, force=True)
 ok("refresh: a clear record under the old rule (no version, or version 1) is not live", not E.chooser_live_gate("old", NOW, "DOUBLE_DOWN")[0] and not E.chooser_live_gate("v1", NOW, "DOUBLE_DOWN")[0])

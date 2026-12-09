@@ -10,6 +10,8 @@ ENG = open("wahome/engine.py", encoding="utf-8").read()
 rspec = importlib.util.spec_from_file_location("R", os.path.join(os.environ["REPO"], "tools", "chooser_report.py"))
 R = importlib.util.module_from_spec(rspec); rspec.loader.exec_module(R)
 G = E.chooser_gate_rows
+exec(open("chooser_gate_frozen_236.py", encoding="utf-8").read(), E.__dict__)     # (#238) the rule as it stood before the by-day holdout: frozen_gate_rows
+FZ = E.frozen_gate_rows
 
 
 def func_src(name):
@@ -98,12 +100,12 @@ for trial in range(300):
     checked += 1
     if g["verdict"] == "QUALIFIES":
         qual += 1
-        if not (g["train_mean"] > 0 and g["hold_mean"] > 0 and g["t"] >= 2.0 and g["boot_low"] > 0 and g["n"] >= 20):
-            loose_seen += 1
+        if not (g["train_mean"] > 0 and g["hold_mean"] > 0 and g["t"] >= 2.0 and g["boot_low"] > 0 and g["n"] >= 20) or FZ(rs)["verdict"] != "QUALIFIES":
+            loose_seen += 1             # (#238) a QUALIFIES must also be a QUALIFIES under the frozen pre-change rule
     r_ = R.gate(rs)
     if r_["verdict"] != g["verdict"]:
         tight += 1
-ok("C1 over 300 random records, every QUALIFIES also passes every old rule check (never looser)", loose_seen == 0 and qual > 10)
+ok("C1 over 300 random records, every QUALIFIES also passes every old rule check and the frozen pre-change rule (never looser)", loose_seen == 0 and qual > 10)
 ok("C2 over the same records the report tool's twin gives the same verdict as the engine", tight == 0)
 ok("C3 a record the old rule fails is a fail under the new rule too (the old failure is kept)", G([grow(i, 6.0 if i % 2 else -5.0) for i in range(30)])["verdict"] == "FAILS")
 ok("C4 the minimum episodes, days and bars are unchanged (20 needed, 19 collecting)", G(steady(19))["verdict"] == "COLLECTING" and G(steady(19))["need"] == 20)

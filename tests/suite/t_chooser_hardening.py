@@ -199,12 +199,12 @@ E.fs_frozen = lambda hold=None: (set(), set())
 # ---- 4. evidence on 3+ different local dates, for SELL, CUT and HEDGE
 one_day = [{"ts": BASE + i * 60, "ticker": "D%d" % i, "league": "nba", "would_do": "SELL", "rules_did": "HOLD", "gain_c": good(i)} for i in range(30)]
 two_days = [dict(r, ts=BASE + (i % 2) * DAY) for i, r in enumerate(one_day)]
-three_days = [dict(r, ts=BASE + (i % 3) * DAY + i) for i, r in enumerate(one_day)]
-ok("days: the default gate is unchanged (one Sunday still qualifies)", G(one_day, group="nba")["verdict"] == "QUALIFIES")
+three_days = [dict(r, ts=BASE + (i % 12) * DAY + i) for i, r in enumerate(one_day)]     # (#238) the by-day holdout needs 2+ holdout days, so a record that passes spans many dates
+ok("days: one Sunday no longer qualifies even by default (#238: a whole game day is one side of the holdout split, so there is no holdout)", G(one_day, group="nba")["verdict"] == "COLLECTING")
 g1 = G(one_day, group="nba", min_days=3)
 ok("days: 30 episodes on one date do not qualify and say 1 day", g1["verdict"] == "COLLECTING" and g1["days"] == 1 and g1["need_days"] == 3)
 ok("days: two dates are not enough", G(two_days, group="nba", min_days=3)["verdict"] == "COLLECTING")
-ok("days: three dates qualify", G(three_days, group="nba", min_days=3)["verdict"] == "QUALIFIES" and G(three_days, group="nba", min_days=3)["days"] == 3)
+ok("days: twelve dates qualify", G(three_days, group="nba", min_days=3)["verdict"] == "QUALIFIES" and G(three_days, group="nba", min_days=3)["days"] == 12)
 ok("days: the date is the episode's FIRST row (copies on later days do not add days)",
    G(one_day + [dict(r, ts=r["ts"] + (1 + i % 5) * DAY) for i, r in enumerate(one_day)], group="nba", min_days=3)["days"] == 1)
 ok("days: the live floor is 3", E.CHOOSER["live_days"] == 3)
