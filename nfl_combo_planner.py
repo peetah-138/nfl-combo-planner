@@ -30,6 +30,7 @@ CFG = {
     "include_live": True, # mid-day: allow games already in progress (with safety screens)
     "prop_shadow": True,  # record player-prop prices a pass already read (paper only, write-only); false = off
     "slate_shadow": True, # record slate-concentration aggregates (write-only, nothing reads them); false = off
+    "slate_manage": True, # (slate PR 4a) record how the chooser would manage each held slate piece (write-only; nothing reads it but the report); false = off
     "slate_alloc": True,  # (slate PR 2) record the shadow weekly slate allocation (measure only: never buys, sizes, ranks or filters); false = off
     "slate_plan": True,   # (#172) record the weekly football slate plan (measure only: never buys, ranks or sizes); false = off
     "rank_shadow": True,  # (#172) record-only rank shadow: price-edge rank vs calibrated-EV rank for every candidate (write-only, nothing reads it); false = off
@@ -298,7 +299,7 @@ PRIMARY_SPORTS = ("nfl", "nba", "nhl", "ncaaf")        # on the sport picker; th
 def sport_rule(ticker, key, default):
     """A betting rule for the sport this pick is in (e.g. soccer's draw-aware thresholds)."""
     return (LEAGUES.get(ticker_sport(ticker)) or LG()).get(key, default)
-SHARED_KEYS = ("fullslate", "kalshi_key_id", "odds_key", "bankroll", "auto_cash", "cash_every", "ride", "tp_follow", "tp_auto", "tp_ladder", "watcher_code", "auto_sell", "auto_cap", "flex_sell", "flex_learn", "flex_backstop", "auto_hedge", "hedge_cap", "prefer_hedge", "size_auto", "notify_value", "notify_price", "notify_cash", "notify_news", "killer_mode", "maker_mode", "hub_ui", "refresh_secs", "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "panel_live", "line_model", "tp_v2", "panel_rank_dollars", "idea_bar_strict", "smart_buy_gate", "ideas_shown", "knobs_live", "learned_guards", "mkt_hold", "stop_loss_mode", "overlap_guard", "overlap_n", "overlap_pct", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "slate_feed", "ride_auto")
+SHARED_KEYS = ("fullslate", "kalshi_key_id", "odds_key", "bankroll", "auto_cash", "cash_every", "ride", "tp_follow", "tp_auto", "tp_ladder", "watcher_code", "auto_sell", "auto_cap", "flex_sell", "flex_learn", "flex_backstop", "auto_hedge", "hedge_cap", "prefer_hedge", "size_auto", "notify_value", "notify_price", "notify_cash", "notify_news", "killer_mode", "maker_mode", "hub_ui", "refresh_secs", "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "panel_live", "line_model", "tp_v2", "panel_rank_dollars", "idea_bar_strict", "smart_buy_gate", "ideas_shown", "knobs_live", "learned_guards", "mkt_hold", "stop_loss_mode", "overlap_guard", "overlap_n", "overlap_pct", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "slate_feed", "ride_auto")
 
 
 def next_league():
@@ -12232,7 +12233,7 @@ def autosell_pass():
 # ---- the Raspberry Pi watcher (see watcher/combo_watcher.py) ----
 NTFY = "https://ntfy.sh"
 WATCHER_SYNCED = ("bankroll", "ride", "tp_follow", "tp_auto", "tp_ladder", "refresh_secs", "auto_sell", "auto_cap",
-                  "flex_sell", "flex_learn", "flex_backstop", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "fullslate", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "slate_feed", "ride_auto", "learned_guards", "mkt_hold",
+                  "flex_sell", "flex_learn", "flex_backstop", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "fullslate", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "slate_feed", "ride_auto", "learned_guards", "mkt_hold",
                   "auto_hedge", "hedge_cap", "prefer_hedge", "notify_value", "notify_price", "notify_cash", "notify_news",
                   "killer_mode", "maker_mode", "accept_pct", "size_min", "size_max", "budget", "include_live", "live_min",
                   "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "panel_live", "line_model",
@@ -39282,6 +39283,11 @@ def _chooser_put(kind, row, key, now, force=False):
             CH_BUF["seen"][key] = now
             CH_BUF[kind].append(row)
             del CH_BUF[kind][:-CHOOSER[{"rows": "buf_max", "edge": "edge_buf_max", "expo": "expo_buf_max"}[kind]]]
+        if kind == "rows" and not force:
+            try:
+                slate_manage_note(row)           # (slate PR 4a) record-only copy for a held slate piece; isolated: a failure here changes nothing
+            except Exception:
+                pass
         return 1
     except Exception:
         return 0
@@ -39629,6 +39635,10 @@ _CH_COLS = {"chooser_shadow": ("ts", "ticker", "kind", "side", "league", "would_
 def chooser_flush(now=None):
     """Writes the waiting rows in one pass (own try/except), then prunes by age and row cap. Never raises."""
     try:
+        slate_manage_flush(now)                  # (slate PR 4a) its own try inside; the chooser's rows below never depend on it
+    except Exception:
+        pass
+    try:
         with CH_BUF["lock"]:
             batch = {"chooser_shadow": CH_BUF["rows"], "chooser_edge": CH_BUF["edge"], "chooser_exposure": CH_BUF["expo"]}
             CH_BUF["rows"], CH_BUF["edge"], CH_BUF["expo"] = [], [], []
@@ -39736,6 +39746,11 @@ def chooser_tick(now=None):
         pass
     try:
         chooser_live_refresh(now)                 # (PR B) the per-league gate for the live SELL, off the sell path; fail closed
+    except Exception:
+        pass
+    try:
+        slate_manage_resolve(now)                 # (slate PR 4a) copy the scored result onto the slate rows; database only
+        slate_manage_gate_note(now or time.time())    # ...and the hourly count-only gate line
     except Exception:
         pass
 
@@ -48380,6 +48395,211 @@ def salloc_gate_note(now):
         SALLOC_GATE["noted"] = now
         for code in SLATE_WINDOWS:
             console_note("slate alloc: " + salloc_gate_line(salloc_gate(code, now)))
+    except Exception:
+        pass
+
+
+# ---- slate PR 4a: the SHADOW record of how the per-combo chooser would manage each held slate piece (RECORD ONLY, measure first).
+# Every time the chooser queues one of its own rows (`_chooser_put`, not the forced rows a real sale or hedge writes) for a held bet that
+# is a piece of this week's slate (a bought row in the slate allocator's memory), `slate_manage_note` copies that row's numbers plus the
+# slate's view of the piece (its rank, its share of the day, how many games the week has left uncovered) into a memory buffer. The
+# chooser's own flush (`chooser_flush`) writes the buffer to `slate_manage_shadow`; `chooser_tick` fills in the result from the
+# chooser_shadow row it already scored (no new market request: the settled result is read from our own table) as "what the chooser's
+# action earned against holding, cents per contract after fees". NOTHING that buys, sells, hedges, doubles, sizes or ranks reads this
+# table: the only readers are the report tool, the hourly `slate_manage_gate` console line and the gate helper below. The recorder
+# swallows every error, takes no lock that anything waits on (a busy allocator lock means "skip this row"), makes no database call,
+# no network call and no sleep. The gate reuses `chooser_gate_rows` and the live gate's own bars (strict hedge / double-down, 3+
+# days, full-slate and frozen tickets skipped, unacted loss-cut rows dropped): it adds no looser path.
+# Kill switch: Settings key `slate_manage` (shared_flag, default on; needs `chooser_shadow` on too). Off = no rows, nothing else changes.
+SLATE_MANAGE = {"keep_days": 90, "cap": 20000, "buf_max": 400, "note_every": 3600.0, "noted": 0.0, "rows_max": 5000, "ttl": 3600.0,
+                "cache": {}}
+SM_BUF = {"rows": [], "lock": threading.Lock(), "ddl": None}
+SM_ACTIONS = ("SELL", "CUT", "HEDGE", "DOUBLE_DOWN")
+SM_COLS = ("ts", "ticker", "kind", "wk", "slate_lg", "league", "key", "bet_type", "games", "would_do", "q", "cost_c", "bid_c", "ev_hold",
+           "ev_sell", "ev_hedge", "ev_cut", "live", "rule_v", "picked", "rank", "share_pct", "games_n", "covered_n", "picks_n")
+SM_ADD = ()          # later PRs: (column, type) pairs added to an older database with `_add_column` after the table check, as chooser_shadow does
+
+
+def slate_manage_on():
+    """The kill switch (Settings key `slate_manage`, default on), read from the shared settings file too; needs the chooser's own rows on."""
+    try:
+        return bool(shared_flag("slate_manage", strict=True)) and chooser_on()
+    except Exception:
+        return False
+
+
+def _sm_piece(t):
+    """The slate allocator's memory row for held bet `t` (a bought piece of a slate week), or None. Memory only; never blocks."""
+    h = (MINE.get("hold") or {}).get(t)
+    tks = {tk for (_, tk), _ in (h.get("need") or [])} if h else {t}
+    if not tks:
+        return None
+    if not _SALLOCK.acquire(blocking=False):
+        return None                                      # the allocator is mid-write: skip this row rather than wait
+    try:
+        best = None
+        for r in SALLOC["buf"].values():
+            if r.get("bought") == 1 and r.get("bet_type") != "summary" and r.get("tickers") and set(r["tickers"].split()) == tks:
+                if best is None or (r.get("ts") or 0) > (best.get("ts") or 0):
+                    best = r
+        return dict(best) if best else None
+    finally:
+        _SALLOCK.release()
+
+
+def slate_manage_note(row):
+    """Called from `_chooser_put` for each queued chooser row. Queues a `slate_manage_shadow` row when the bet is a held slate piece.
+    Never raises, never waits, no database, no network."""
+    try:
+        if not slate_manage_on() or not isinstance(row, dict) or row.get("would_do") not in ("HOLD",) + SM_ACTIONS:
+            return 0
+        sal = _sm_piece(row.get("ticker"))
+        if not sal:
+            return 0
+        r = {c: row.get(c) for c in SM_COLS if c in row}
+        r.update(wk=sal.get("wk"), slate_lg=sal.get("league"), key=sal.get("key"), bet_type=sal.get("bet_type"), games=sal.get("games"),
+                 picked=sal.get("picked"), rank=sal.get("rank"), share_pct=sal.get("share_pct"), games_n=sal.get("games_n"),
+                 covered_n=sal.get("covered_n"), picks_n=sal.get("picks_n"))
+        with SM_BUF["lock"]:
+            SM_BUF["rows"].append(r)
+            del SM_BUF["rows"][:-SLATE_MANAGE["buf_max"]]
+        return 1
+    except Exception:
+        return 0
+
+
+def _sm_table():
+    db = STORE.get("db")
+    if db is None:
+        return False
+    if SM_BUF["ddl"] is db:
+        return True
+    ok = store_x("create table if not exists slate_manage_shadow(id integer primary key autoincrement, ts real, ticker text, kind text, wk text, "
+                 "slate_lg text, league text, key text, bet_type text, games text, would_do text, q real, cost_c real, bid_c real, ev_hold real, "
+                 "ev_sell real, ev_hedge real, ev_cut real, live integer, rule_v integer, picked integer, rank integer, share_pct real, "
+                 "games_n integer, covered_n integer, picks_n integer, out integer, held_c real, chooser_c real, gain_c real, scored integer)") is not None
+    for col, typ in SM_ADD:
+        if ok and not any(c.get("name") == col for c in store_rows("pragma table_info(slate_manage_shadow)")):
+            ok = _add_column("slate_manage_shadow", col, typ) is not None
+    ok = store_x("create index if not exists slate_manage_shadow_ts on slate_manage_shadow(ts)") is not None and ok
+    ok = store_x("create index if not exists slate_manage_shadow_t on slate_manage_shadow(ticker)") is not None and ok
+    if ok:
+        SM_BUF["ddl"] = db
+    return ok
+
+
+def slate_manage_flush(now=None):
+    """Writes the waiting rows (own try/except), then prunes by age and row cap. Called from `chooser_flush`. Never raises."""
+    try:
+        with SM_BUF["lock"]:
+            batch, SM_BUF["rows"] = SM_BUF["rows"], []
+        if not batch:
+            return 0
+        if not _sm_table():
+            with SM_BUF["lock"]:
+                SM_BUF["rows"] = (batch + SM_BUF["rows"])[-SLATE_MANAGE["buf_max"]:]
+            return 0
+        now = now or time.time()
+        n = 0
+        for r in batch:
+            if store_x("insert into slate_manage_shadow(%s) values(%s)" % (",".join(SM_COLS), ",".join("?" * len(SM_COLS))),
+                       tuple(r.get(c) for c in SM_COLS)) is not None:
+                n += 1
+        store_x("delete from slate_manage_shadow where ts < ?", (now - SLATE_MANAGE["keep_days"] * 86400,))
+        cnt = (store_rows("select count(*) n from slate_manage_shadow") or [{"n": 0}])[0]["n"]
+        if cnt > SLATE_MANAGE["cap"]:
+            store_x("delete from slate_manage_shadow where id in (select id from slate_manage_shadow order by ts limit ?)", (cnt - SLATE_MANAGE["cap"],))
+        return n
+    except Exception:
+        return 0
+
+
+def slate_manage_resolve(now=None):
+    """Scores the recorded rows from the chooser_shadow row they copied (same ticker, time and action), once THAT row is scored. No market
+    request: chooser_resolve already read the result. gain_c = what the chooser's action earned minus what holding earned (cents per contract
+    of payout, after fees); a double down is scored on one more contract bought against not buying. An unknown value leaves gain_c empty.
+    Database only, off every sell path. Never raises."""
+    try:
+        if not slate_manage_on() or not STORE.get("db") or not _sm_table() or not _chooser_table():
+            return 0
+        rows = store_rows("select s.id, s.would_do, c.out, c.held_c, c.chooser_c, c.gain_c from slate_manage_shadow s join chooser_shadow c "
+                          "on c.ticker = s.ticker and c.ts = s.ts and c.would_do = s.would_do and c.rules_did = 'HOLD' "
+                          "where s.scored is null and c.scored = 1 limit 400")
+        n = 0
+        for r in rows or []:
+            held, ch, g = _chn(r["held_c"]), _chn(r["chooser_c"]), None
+            if r["would_do"] == "DOUBLE_DOWN":
+                g = _chn(r["gain_c"])
+            elif held is not None and ch is not None:
+                g = ch - held
+            store_x("update slate_manage_shadow set out=?, held_c=?, chooser_c=?, gain_c=?, scored=1 where id=?", (r["out"], held, ch, g, r["id"]))
+            n += 1
+        return n
+    except Exception:
+        return 0
+
+
+def slate_manage_gate_rows(rows, league, action, skip=None, loss_bars=None):
+    """PURE. The chooser's evidence gate (`chooser_gate_rows`, unchanged) on the scored slate rows of ONE league and ONE action, held to
+    the same bar the live gate uses for that action (hedge and double down: t >= 3 and 30 episodes; 3+ different days for all). `skip`
+    (full-slate and frozen tickets) must be given: without it the answer is COLLECTING (fail closed). Only rows from a game in play count.
+    CUT: unacted loss-cut rows are dropped where the rules' own loss cut would act; with no `loss_bars` every such row is dropped."""
+    out = {"verdict": "COLLECTING", "n": 0, "need": CHOOSER["min_n"], "days": 0, "need_days": CHOOSER["live_days"], "group": league, "action": action}
+    try:
+        if skip is None or action not in SM_ACTIONS:
+            return out
+        kw = {}
+        if action in ("HEDGE", "DOUBLE_DOWN"):
+            kw = {"t_bar": KNOB_EVIDENCE_STRICT["se"], "min_n": HEDGE_MIN_N if action == "HEDGE" else DD_MIN_N}
+        if action == "CUT":
+            kw["loss_bars"] = {league: 1.0} if loss_bars is None else loss_bars
+        g = chooser_gate_rows([dict(r, rules_did="HOLD", acted=0) for r in rows if isinstance(r, dict) and r.get("live")],
+                              group=league, action=action, skip=skip, min_days=CHOOSER["live_days"], **kw)
+        return {"verdict": g["verdict"], "n": g["n"], "need": g["need"], "days": g["days"], "need_days": g["need_days"], "group": league,
+                "action": action, "mean": g["mean"], "boot_low": g["boot_low"]}
+    except Exception:
+        return out
+
+
+def slate_manage_gate_all(now=None):
+    """{(league, action): verdict dict} from the saved scored rows (cached an hour). Reads the history file; writes nothing; any
+    error is an empty answer (COLLECTING everywhere)."""
+    now = time.time() if now is None else now
+    try:
+        hit = SLATE_MANAGE["cache"].get("all")
+        if hit and now - hit[0] < SLATE_MANAGE["ttl"]:
+            return hit[1]
+        out = {}
+        if STORE.get("db") and store_rows("select 1 from sqlite_master where type='table' and name='slate_manage_shadow'"):
+            rows = [dict(r) for r in (store_rows("select ts, ticker, league, would_do, gain_c, q, rule_v, live from slate_manage_shadow where scored=1 "
+                                                 "and gain_c is not null and live=1 order by ts desc limit ?", (SLATE_MANAGE["rows_max"],)) or [])]
+            skip = _chooser_gate_skip()
+            for lg in sorted({r["league"] for r in rows if r.get("league")}):
+                for a in SM_ACTIONS:
+                    out[(lg, a)] = slate_manage_gate_rows(rows, lg, a, skip, {lg: _chooser_loss_bar(lg)} if a == "CUT" else None)
+        SLATE_MANAGE["cache"]["all"] = (now, out)
+        return out
+    except Exception:
+        return {}
+
+
+def slate_manage_gate_line(v, rec=None):
+    """One count-only line (no dollars, no balances): rows recorded / scored, then each league and action with its verdict and episodes."""
+    parts = ["%s %s %s %d/%d" % (lg, a, d["verdict"], d["n"], d["need"]) for (lg, a), d in sorted(v.items())]
+    return "slate_manage_gate: " + ("rows %d scored %d; " % rec if rec else "") + ("; ".join(parts) if parts else "no scored slate rows yet (COLLECTING)")
+
+
+def slate_manage_gate_note(now):
+    """From `chooser_tick`, at most hourly: the slate_manage_gate console line. Reads the history file only. Never raises."""
+    try:
+        if not slate_manage_on() or now - SLATE_MANAGE["noted"] < SLATE_MANAGE["note_every"]:
+            return
+        SLATE_MANAGE["noted"] = now
+        rec = None
+        if STORE.get("db") and _sm_table():
+            q = (store_rows("select count(*) n, sum(case when scored=1 then 1 else 0 end) s from slate_manage_shadow") or [{}])[0]
+            rec = (int(q.get("n") or 0), int(q.get("s") or 0))
+        console_note(slate_manage_gate_line(slate_manage_gate_all(now), rec))
     except Exception:
         pass
 
