@@ -99,7 +99,7 @@ ok("C1 over 250 random records, every QUALIFIES is also a QUALIFIES under the fr
 ok("C2 the rule really tightens: some records the frozen rule passed no longer pass", tighter > 0 and qual_old > qual_new)
 ok("C3 the report tool's twin gives the engine's verdict on every record", twin_diff == 0)
 # the failures of the old rule are kept too
-ok("C4 a record the frozen rule FAILS is not QUALIFIES now", all(G(rs)["verdict"] != "QUALIFIES" for rs in [rand_record(random.Random(900 + k), 900 + k) for k in range(60)] if FZ(rs)["verdict"] == "FAILS"))
+ok("C4 a record the frozen rule rejects is not QUALIFIES now", all(G(rs)["verdict"] != "QUALIFIES" for rs in [rand_record(random.Random(900 + k), 900 + k) for k in range(60)] if FZ(rs)["verdict"] == "FAILS"))
 ok("C5 unreadable input is still COLLECTING", G(None)["verdict"] == "COLLECTING" and G("x")["verdict"] == "COLLECTING")
 
 # ---- D. the holdout needs 2+ distinct days (and the bet minimum)

@@ -140,7 +140,7 @@ E.store_rows = real_rows
 ok("refresh: a failed read clears the double-down gate too (fails closed)", not E.chooser_live_gate("nba", NOW + 9000, "DOUBLE_DOWN")[0])
 E.store_x("delete from chooser_shadow")
 for i in range(40):                                             # a thin but real-looking live edge (t about 2.6): passes the plain bar, not the strict one
-    E.store_x(INSR, (1000.0 + 86400.0 * (i % 12) + i, "T%d" % i, "combo", "yes", "nhl", "DOUBLE_DOWN", "HOLD", 10.0 + (13.0 if i % 2 else -13.0), 1))
+    E.store_x(INSR, (1000.0 + 86400.0 * (i % 12) + i, "T%d" % i, "combo", "yes", "nhl", "DOUBLE_DOWN", "HOLD", 10.0 + (25.0 if i % 2 else -25.0), 1))
 E.CH_LIVE.update(at=0.0, by={}, act={}, ran=0.0)
 E.chooser_live_refresh(NOW, force=True)
 ok("refresh: a thin edge (t under 3) is not live for double down", not E.chooser_live_gate("nhl", NOW, "DOUBLE_DOWN")[0])
