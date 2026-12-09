@@ -112,6 +112,26 @@ def b_errors_degrade():
     ok("B fit with no cache prints how to fetch instead of crashing", any("SKIPPED" in l and "fetch" in l for l in out), out)
 
 
+def g_redirect_drops_key():
+    import urllib.request as UR
+    g = HB.Guard()
+    req = UR.Request("https://api.collegefootballdata.com/games?year=2022", headers={"Authorization": "Bearer SECRETKEY123", "User-Agent": "x"})
+    def hdrs(r): return {k.lower() for k in list(r.headers) + list(r.unredirected_hdrs)}
+    other = g.redirect_request(req, None, 302, "Found", {}, "https://objects.githubusercontent.com/abc")
+    ok("G a redirect to another host drops the Authorization header", other is not None and "authorization" not in hdrs(other) and "user-agent" in hdrs(other), hdrs(other))
+    same = g.redirect_request(req, None, 302, "Found", {}, "https://api.collegefootballdata.com/plays?year=2022")
+    ok("G a redirect that stays on the same host keeps it", same is not None and "authorization" in hdrs(same))
+    req2 = UR.Request("https://api.collegefootballdata.com/games")
+    req2.add_unredirected_header("Authorization", "Bearer SECRETKEY123")
+    o2 = g.redirect_request(req2, None, 302, "Found", {}, "https://objects.githubusercontent.com/abc")
+    ok("G an unredirected Authorization header is dropped on a host change too", o2 is not None and "authorization" not in hdrs(o2))
+    try:
+        g.redirect_request(req, None, 302, "Found", {}, "https://evil.example.com/x")
+        ok("G a redirect off the allowlist is still refused", False)
+    except HB.Unavailable:
+        ok("G a redirect off the allowlist is still refused", True)
+
+
 def c_parsers():
     buf = io.StringIO()
     wr = csv.writer(buf)
@@ -202,5 +222,5 @@ def f_output_location_and_nhl_nba():
 
 
 for n, f in (("a", a_allowlist_throttle_cache), ("b", b_errors_degrade), ("c", c_parsers), ("d", d_fit_known_answer_and_calibration),
-             ("e", e_no_season_leak), ("f", f_output_location_and_nhl_nba)):
+             ("e", e_no_season_leak), ("f", f_output_location_and_nhl_nba), ("g", g_redirect_drops_key)):
     section(n, f)

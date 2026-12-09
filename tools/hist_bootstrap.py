@@ -76,7 +76,11 @@ class Guard(urllib.request.HTTPRedirectHandler):
 
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         allowed(newurl, redirect=True)
-        return super().redirect_request(req, fp, code, msg, headers, newurl)
+        new = super().redirect_request(req, fp, code, msg, headers, newurl)
+        if new is not None and urllib.parse.urlsplit(newurl).hostname != urllib.parse.urlsplit(req.full_url).hostname:
+            for h in [k for k in list(new.headers) + list(new.unredirected_hdrs) if k.lower() == "authorization"]:
+                new.remove_header(h)               # a key meant for one host is never handed to another
+        return new
 
 
 def allowed(url, redirect=False):

@@ -20,6 +20,7 @@ function faCard(v,full){if(!v)return '';const on=!!v.on,m=x=>'$'+(+x||0).toFixed
   ${on&&!br&&v.loss_room!=null&&v.loss_room<(v.loss_room_min||2)?`<div class="m" style="font-size:12.5px;margin:2px 0 6px">Taking a breather: under ${m(v.loss_room_min||2)} of today's loss room is left, so it adds no new bets until one settles or tomorrow starts.</div>`:''}
   <div class="mini">Bankroll free<b>${m(v.free)} <span class="m" style="font-weight:500">of ${m(v.bank)}</span></b></div>
   ${faHealth(v)}
+  ${faRecorder(v)}
   ${faLessons(v,on,full)}
   <div class="m" style="font-size:12px;margin-top:6px">${esc(gate)}${on&&v.gate==='overridden'?' You turned it on by overriding the gate.':''} It buys with the same checks as Smart Buy, respects Pause, and exits use smart sell and the loss cut.</div>
   ${full?`<div class="fal"><label>Daily cap<input class="txt" type="text" inputmode="decimal" id="fa_cap" value="${v.limits.cap}"></label><label>Open bets<input class="txt" type="text" inputmode="numeric" id="fa_max_open" value="${v.limits.max_open}"></label><label>Go cautious after losses in a row<input class="txt" type="text" inputmode="numeric" id="fa_streak" value="${v.limits.streak}"></label><label>Daily loss limit<input class="txt" type="text" inputmode="decimal" id="fa_day_loss" value="${v.limits.day_loss}"></label></div>
@@ -123,6 +124,8 @@ function faSet(b,on,o){o=o||{};const lim={};if(o.limits)for(const k of ['cap','m
   toast(r.msg,5000);btnState(b,!!r.ok);setTimeout(()=>load(S.view),600)}).catch(()=>btnState(b,false));};
  if(on&&!o.limits&&!o.reset&&!confirm('Turn full auto on? It will approve and buy bets on its own, inside your limits, until you turn it off.'))return;
  return send(false);}
+/* Live recorder (H3): one quiet status line, read-only: rows a minute, drops, seconds since the last write. No money. */
+function faRecorder(v){const r=v&&v.recorder;if(!r||!r.line)return '';return `<div class="m" id="fa_recorder_line" style="font-size:12.5px;margin:2px 0 6px">${esc(r.line)}</div>`;}
 /* Learning health: a calm, read-only row. Green when everything that learns is writing on schedule; amber with the first reason otherwise; plain grey "Not checked" when the check itself could not run. */
 function faHealth(v){const h=v&&v.learning;if(!h)return '';const unread=h.ok==null||h.unread,ok=!unread&&h.ok!==false;   // unread = the check itself failed: neutral, never a green OK
  const line=String(h.line||''),extra=(h.issues||[]).slice(1),n=(h.issues||[]).length||+h.n||0,more=!ok&&!unread&&n>1&&!/more\)/.test(line)?` (and ${n-1} more)`:'';   // (#795) the "(and N more)" shows on screen again, and the other problems can be opened

@@ -666,9 +666,24 @@ ok("a damaged stamp number is repaired by the next pass (no stuck look)", isinst
 reset(); E._fa_update(lambda s: s.update(brake={"kind": "streak"})); stamp(NOW)
 ok("an adopted hard brake with no start time is stamped now (it can tighten once)", cq().get("ep") == round(NOW))
 
+# the self-heal once the brake ends (#1073 test gap): the episode flag clears, a damaged stamp number is zeroed (not stuck), and the NEXT brake is a new episode
+reset(); episode(level=2, ep=NOW - 7200, kind="new"); stamp(NOW)
+ok("while the brake is up the episode stays open at its level", cq().get("epi") is True and cq().get("lvl") == 2 and abs(cq().get("ep") - (NOW - 7200)) < 1)
+E._fa_update(lambda s: s.update(caution={"level": 0, "base_at": NOW, "since": 0, "why": ""}))
+stamp(NOW + 600)
+ok("the brake ends: the episode closes (flag off, level 0) and its stamp time is kept", cq().get("epi") is False and cq().get("lvl") == 0 and abs(cq().get("ep") - (NOW - 7200)) < 1)
+E._fa_update(lambda s: s.update(caution={"level": 1, "base_at": NOW, "since": NOW + 1200, "why": "x"}))
+stamp(NOW + 1300)
+ok("a brake after that is a NEW episode with a fresh stamp (it can tighten once)", cq().get("epi") is True and cq().get("epk") == "new" and cq().get("ep") == round(NOW + 1300) and cq().get("lvl") == 1)
+ok("and that new episode counts as fresh evidence for a tighten", E._ap_risk(E.fa_state(), [], NOW + 1400, NOW + 500)["tighten"] == "brake")
+reset(); E._fa_update(lambda s: (s.update(caution={"level": 0, "base_at": NOW, "since": 0, "why": ""}), s["lessons"].setdefault("cq", {}).update(epi=True, ep="x", lvl="y", epk="new")))
+stamp(NOW)
+ok("a damaged stamp with no brake heals to zero and closes the episode (not stuck on garbage)", cq().get("ep") == 0 and cq().get("lvl") == 0 and cq().get("epi") is False)
+ok("and a look after that reads it without raising", E._ap_risk(E.fa_state(), [], NOW, 0)["tighten"] is None)
+
 # 13. the effective-spend line: the cap part is exactly cap / usual cap
 ok("spend line: daily cap and bet size, percentages only",
-   E._fa_spend_line(1, 0.6, 0.81) == "Daily cap at 30% of yours (brake 50% x autopilot 60%); bets at 40% size.")
+   E._fa_spend_line(1, 0.6, 0.81) == "Daily cap at 30% of yours (cautious 50% x autopilot 60%); bets at 40% size.")
 ok("spend line: only the cap parts below 100% are listed", E._fa_spend_line(0, 0.8, 1.0) == "Daily cap at 80% of yours (autopilot 80%).")
 ok("spend line: bet size alone", E._fa_spend_line(0, 1.0, 0.9) == "Bets at 90% size.")
 ok("spend line: nothing to say at 100%", E._fa_spend_line(0, 1.0, 1.0) is None and E._fa_spend_line(0, 1.0, float("nan")) is None)

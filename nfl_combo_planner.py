@@ -13,7 +13,7 @@ from urllib.parse import quote, unquote
 import requests
 
 SEED = None  # leave as is
-VERSION = "2026.12.09.180"
+VERSION = "2026.12.09.181"
 UPDATE_URL = "https://raw.githubusercontent.com/peetah-138/nfl-combo-planner/main"   # new versions (your GitHub repo)
 
 # Starting values. The settings screen changes these for you and remembers them.
@@ -86,6 +86,7 @@ CFG = {
     "slate_feed": False,   # OFF by default (slate PR 3b): the live weekly-slate feed in Full auto may REORDER and RESIZE bets the panel already approved, only in a league whose slate gate says QUALIFIES; it can never add a bet or lift a cap. Read strictly (only True, "true" or 1 is on). Off = byte-identical to before
     "chooser_doubledown": False,   # OFF by default (PR D): per-game DOUBLE DOWN (buy more of a combo already held) in Full auto, each league only where its own record for that action passed the strict gate; off = it only keeps score
     "chooser_live": True,   # kill switch (PR B): per-game SELL decisions go live in Full auto, ONLY in a league whose own shadow record has passed the evidence gate; off = shadow only, exactly as PR A
+    "live_recorder": True,   # master switch: the ~1 s live data recorder (H3, measure-only, own database file, off the sell path); off = nothing recorded, nothing else changes
     "ride_auto": True,   # kill switch: full auto may nudge the Let it ride setting league by league (never past one notch of your slider; off = exactly your slider)
     "smart_sell": True,   # auto cash-out: weighs the offer against the risk of holding, by sport (on top of take profit)
     "exit_cap_shadow": False,   # #375 paper test: log what a capped profit floor WOULD do on favorites; sells nothing, default OFF
@@ -301,7 +302,7 @@ PRIMARY_SPORTS = ("nfl", "nba", "nhl", "ncaaf")        # on the sport picker; th
 def sport_rule(ticker, key, default):
     """A betting rule for the sport this pick is in (e.g. soccer's draw-aware thresholds)."""
     return (LEAGUES.get(ticker_sport(ticker)) or LG()).get(key, default)
-SHARED_KEYS = ("fullslate", "kalshi_key_id", "odds_key", "bankroll", "auto_cash", "cash_every", "ride", "tp_follow", "tp_auto", "tp_ladder", "watcher_code", "auto_sell", "auto_cap", "flex_sell", "flex_learn", "flex_backstop", "auto_hedge", "hedge_cap", "prefer_hedge", "size_auto", "notify_value", "notify_price", "notify_cash", "notify_news", "killer_mode", "maker_mode", "hub_ui", "refresh_secs", "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "panel_live", "line_model", "tp_v2", "panel_rank_dollars", "idea_bar_strict", "smart_buy_gate", "ideas_shown", "knobs_live", "learned_guards", "mkt_hold", "stop_loss_mode", "overlap_guard", "overlap_n", "overlap_pct", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto")
+SHARED_KEYS = ("fullslate", "kalshi_key_id", "odds_key", "bankroll", "auto_cash", "cash_every", "ride", "tp_follow", "tp_auto", "tp_ladder", "watcher_code", "auto_sell", "auto_cap", "flex_sell", "flex_learn", "flex_backstop", "auto_hedge", "hedge_cap", "prefer_hedge", "size_auto", "notify_value", "notify_price", "notify_cash", "notify_news", "killer_mode", "maker_mode", "hub_ui", "refresh_secs", "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "panel_live", "line_model", "tp_v2", "panel_rank_dollars", "idea_bar_strict", "smart_buy_gate", "ideas_shown", "knobs_live", "learned_guards", "mkt_hold", "stop_loss_mode", "overlap_guard", "overlap_n", "overlap_pct", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder")
 
 
 def next_league():
@@ -7545,79 +7546,86 @@ def auto_sell_now(plan):
                         pass
         for t in fs_ice:
             cut_ready[t] = False                          # nor a learned loss cut
-        for t, h in list(MINE["hold"].items()):          # Pete's profit rules, on every live combo
-            if t in fs_ice:
-                got = fs_cand(t, h) if (t in fs_t and not hands_off(t)) else None
-                if got and time.time() - asked.get(t, 0) >= 90:
+        _fa_pass_begin()                                  # one read of Full auto's state for this whole candidate loop, not one per candidate
+        try:
+            for t, h in list(MINE["hold"].items()):          # Pete's profit rules, on every live combo
+                if t in fs_ice:
+                    got = fs_cand(t, h) if (t in fs_t and not hands_off(t)) else None
+                    if got and time.time() - asked.get(t, 0) >= 90:
+                        asked[t] = time.time()
+                        cands.append((t, got[1], got[0]))
+                        MINE.setdefault("fs_min", {})[t] = got[2]
+                    continue
+                if any(c[0] == t for c in cands) or hands_off(t):
+                    continue
+                why, floor = take_profit_reason(t, h, cut_ready.get(t, False))
+                ov_rule, gd, orig_why = None, None, why
+                if (why in GRAD["overruled"] or cut_trig.get(t) or cut_ready.get(t)) and chooser_graduated_on() and not sl_ready.get(t):   # Pete's stop-loss (sl_ready) is never overruled, neither by a chooser sale nor by a hold veto: the rule stands
+                    try:                                      # (graduated live) the chooser decides inside its share only when ITS limits and numbers pass right now; otherwise the fixed rule stands
+                        gd = chooser_grad_overrule(t, h)
+                    except Exception:
+                        gd = None                             # any error: the old rule path decides, exactly as before
+                    if gd and (why is None or why in GRAD["overruled"]):
+                        if why:
+                            ov_rule = "CUT" if why == "cut loss" else "SELL"
+                        if gd["mode"] == "veto" and not (ov_rule and chooser_grad_veto_note(t, h, ov_rule, gd)):
+                            gd = None                         # a hold needs a rule sale to overrule and a recorded, budgeted row; else the rule stands
+                        if gd:
+                            why = None                        # (sl_ready never gets here: the whole overrule is skipped for it) the learned/default cut flags stay as they are
+                    else:
+                        gd = None
+                gd_sell = bool(gd and gd["mode"] == "sell")
+                loss_block = bool(sl_ready.get(t) or ((cut_ready.get(t) or cut_trig.get(t)) and not gd_sell))
+                if why and time.time() - asked.get(t, 0) >= 90:
                     asked[t] = time.time()
-                    cands.append((t, got[1], got[0]))
-                    MINE.setdefault("fs_min", {})[t] = got[2]
-                continue
-            if any(c[0] == t for c in cands) or hands_off(t):
-                continue
-            why, floor = take_profit_reason(t, h, cut_ready.get(t, False))
-            ov_rule, gd, orig_why = None, None, why
-            if (why in GRAD["overruled"] or cut_trig.get(t) or cut_ready.get(t)) and chooser_graduated_on() and not sl_ready.get(t):   # Pete's stop-loss (sl_ready) is never overruled, neither by a chooser sale nor by a hold veto: the rule stands
-                try:                                      # (graduated live) the chooser decides inside its share only when ITS limits and numbers pass right now; otherwise the fixed rule stands
-                    gd = chooser_grad_overrule(t, h)
-                except Exception:
-                    gd = None                             # any error: the old rule path decides, exactly as before
-                if gd and (why is None or why in GRAD["overruled"]):
-                    if why:
-                        ov_rule = "CUT" if why == "cut loss" else "SELL"
-                    if gd["mode"] == "veto" and not (ov_rule and chooser_grad_veto_note(t, h, ov_rule, gd)):
-                        gd = None                         # a hold needs a rule sale to overrule and a recorded, budgeted row; else the rule stands
-                    if gd:
-                        why = None                        # (sl_ready never gets here: the whole overrule is skipped for it) the learned/default cut flags stay as they are
-                else:
-                    gd = None
-            gd_sell = bool(gd and gd["mode"] == "sell")
-            loss_block = bool(sl_ready.get(t) or ((cut_ready.get(t) or cut_trig.get(t)) and not gd_sell))
-            if why and time.time() - asked.get(t, 0) >= 90:
-                asked[t] = time.time()
-                cands.append((t, 1.0, why))
-            elif gd and gd["mode"] == "veto":
-                continue                                  # held on purpose (recorded): no sale, no hedge, no double down on top of it this pass
-            elif not why and time.time() - asked.get(t, 0) >= 90:
-                pick = chooser_live_pick(t, h)            # (chooser PR B) the per-game SELL, only where this league's evidence gate passed (memory only)
-                picked = False
-                if pick:
-                    picked = True
-                    asked[t] = time.time()
-                    cands.append((t, 1.0, "chooser sell"))
-                    MINE.setdefault("ch_line", {})[t] = pick["line"]
-                    if ov_rule:
-                        pick["overruled"] = ov_rule       # the rule the chooser overruled: stamped on its evidence row so an agreeing sale is not scored as beating HOLD
-                    if gd_sell and orig_why:
-                        pick["orig_why"] = orig_why       # the rule it silenced: put back if a limit refuses the chooser's own sale at the last check
-                    MINE.setdefault("ch_pick", {})[t] = pick
-                elif not loss_block:
-                    # (chooser PR C) the per-game CUT and HEDGE, each only where this league's own record for THAT action passed its gate, and never
-                    # where a loss rule is ready or triggered (sl_ready, cut_ready, cut_trig) unless the chooser itself is the one selling; a failed try waits for a change like any sale (combo_wait_why)
-                    pick = chooser_cut_pick(t, h)
+                    cands.append((t, 1.0, why))
+                elif gd and gd["mode"] == "veto":
+                    continue                                  # held on purpose (recorded): no sale, no hedge, no double down on top of it this pass
+                elif not why and time.time() - asked.get(t, 0) >= 90:
+                    pick = chooser_live_pick(t, h)            # (chooser PR B) the per-game SELL, only where this league's evidence gate passed (memory only)
+                    picked = False
                     if pick:
                         picked = True
                         asked[t] = time.time()
-                        cands.append((t, 1.0, "chooser cut"))
+                        cands.append((t, 1.0, "chooser sell"))
                         MINE.setdefault("ch_line", {})[t] = pick["line"]
                         if ov_rule:
-                            pick["overruled"] = ov_rule
+                            pick["overruled"] = ov_rule       # the rule the chooser overruled: stamped on its evidence row so an agreeing sale is not scored as beating HOLD
                         if gd_sell and orig_why:
-                            pick["orig_why"] = orig_why
+                            pick["orig_why"] = orig_why       # the rule it silenced: put back if a limit refuses the chooser's own sale at the last check
                         MINE.setdefault("ch_pick", {})[t] = pick
-                    elif not gd_sell:
-                        if time.time() - began > AUTO_CASH_BUDGET:
-                            continue                      # (review follow-up) a hedge or double down is slow (fresh prices, an order): past the pass budget it waits for the next check, nothing marked as asked
-                        hp = chooser_hedge_pick(t, h)
-                        if hp:
+                    elif not loss_block:
+                        # (chooser PR C) the per-game CUT and HEDGE, each only where this league's own record for THAT action passed its gate, and never
+                        # where a loss rule is ready or triggered (sl_ready, cut_ready, cut_trig) unless the chooser itself is the one selling; a failed try waits for a change like any sale (combo_wait_why)
+                        pick = chooser_cut_pick(t, h)
+                        if pick:
+                            picked = True
                             asked[t] = time.time()
-                            chooser_hedge_act(t, h, hp, out)          # one order or nothing; never a sale on top of it this pass
-                        else:
-                            ask_later.append(t)               # (design 178) nobody has a real price on it yet: chooser_ask_run may ask for one (queue only, nothing is marked)
-                            dd_later.append(t)                    # (chooser PR D, post-176) DOUBLE DOWN is slow (fresh prices, an order): it runs AFTER the sale loop below, so it can never use up the pass budget before a protective sale
-                if gd_sell and not picked and orig_why:
-                    asked[t] = time.time()                # the chooser could not make its own sale after all (a limit, a race): the fixed rule it silenced is put back, fail closed
-                    cands.append((t, 1.0, orig_why))
+                            cands.append((t, 1.0, "chooser cut"))
+                            MINE.setdefault("ch_line", {})[t] = pick["line"]
+                            if ov_rule:
+                                pick["overruled"] = ov_rule
+                            if gd_sell and orig_why:
+                                pick["orig_why"] = orig_why
+                            MINE.setdefault("ch_pick", {})[t] = pick
+                        elif not gd_sell:
+                            if time.time() - began > AUTO_CASH_BUDGET:
+                                continue                      # (review follow-up) a hedge or double down is slow (fresh prices, an order): past the pass budget it waits for the next check, nothing marked as asked
+                            hp = chooser_hedge_pick(t, h)
+                            if hp:
+                                asked[t] = time.time()
+                                try:
+                                    chooser_hedge_act(t, h, hp, out)          # one order or nothing; never a sale on top of it this pass
+                                finally:
+                                    FA_PASS["fc"] = None                  # a hedge may have bought: the next candidate reads Full auto's state fresh
+                            else:
+                                ask_later.append(t)               # (design 178) nobody has a real price on it yet: chooser_ask_run may ask for one (queue only, nothing is marked)
+                                dd_later.append(t)                    # (chooser PR D, post-176) DOUBLE DOWN is slow (fresh prices, an order): it runs AFTER the sale loop below, so it can never use up the pass budget before a protective sale
+                    if gd_sell and not picked and orig_why:
+                        asked[t] = time.time()                # the chooser could not make its own sale after all (a limit, a race): the fixed rule it silenced is put back, fail closed
+                        cands.append((t, 1.0, orig_why))
+        finally:
+            _fa_pass_end()                               # never left on if the loop raises
         chooser_ask_run(ask_later, cands, asked, began)   # (design 178) at most one real ask; a SELL/CUT that the REAL price confirms joins cands, judged by the unchanged loop below
         for t, f, why in cands:
             if time.time() - began > AUTO_CASH_BUDGET:
@@ -11016,6 +11024,7 @@ def fetch_scores(max_age=None, code=None):
                         "state": state, "detail": detail, "start": ev.get("date") or "",
                         "tbd": comp.get("timeValid") is False,      # ESPN: date known, kick-off time not yet
                         "ball": str(sit.get("possession", "")) == str(me.get("id") or tm.get("id")),
+                        "home": (me.get("homeAway") == "home") if me.get("homeAway") else None,   # (H3) read only by the live recorder
                         "redzone": bool(sit.get("isRedZone")), "sport": code,
                         "game": ev.get("id"), "day": espn_day(ev.get("date")),
                         "wp": _wp(prob, me.get("homeAway")) if state == "in" else None,
@@ -11130,6 +11139,7 @@ def _fetch_feed_scores(code, sp, got):
                 info = {"frac": _frac_left(code, st, n_per, state), "me": goals, "opp": ogoals,
                         "abbr": abbr, "opp_abbr": oabbr, "opp_name": oname, "state": state, "detail": detail,
                         "start": start, "ball": False, "redzone": False, "sport": code,
+                        "home": pre == "Home",
                         "game": g.get("ID"), "day": day, "wp": None,
                         "brk": state == "in" and str(g.get("Intermission") or "0") == "1"}
                 keys = {name, norm_team(name), norm_team(g.get(pre + "City") or ""),
@@ -12272,7 +12282,7 @@ def autosell_pass():
 # ---- the Raspberry Pi watcher (see watcher/combo_watcher.py) ----
 NTFY = "https://ntfy.sh"
 WATCHER_SYNCED = ("bankroll", "ride", "tp_follow", "tp_auto", "tp_ladder", "refresh_secs", "auto_sell", "auto_cap",
-                  "flex_sell", "flex_learn", "flex_backstop", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "fullslate", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "learned_guards", "mkt_hold",
+                  "flex_sell", "flex_learn", "flex_backstop", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "fullslate", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "learned_guards", "mkt_hold",
                   "auto_hedge", "hedge_cap", "prefer_hedge", "notify_value", "notify_price", "notify_cash", "notify_news",
                   "killer_mode", "maker_mode", "accept_pct", "size_min", "size_max", "budget", "include_live", "live_min",
                   "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "panel_live", "line_model",
@@ -26844,7 +26854,7 @@ def _fa_spend_line(level, cap_use, stake_mult):
     cap cut x autopilot's cap share (so its percent is exactly cap / cap_normal), and BET SIZE is the brake's size cut x autopilot's bet
     size. Percentages only (no dollars). None when none is below 100%. Never raises."""
     try:
-        cap = [(n, float(v)) for n, v in (("brake", _fa_knob(level, "cap") if level else 1.0), ("autopilot", cap_use)) if abs(float(v) - 1.0) > 1e-9]
+        cap = [(n, float(v)) for n, v in (("cautious", _fa_knob(level, "cap") if level else 1.0), ("autopilot", cap_use)) if abs(float(v) - 1.0) > 1e-9]
         size = float(_fa_knob(level, "size") if level else 1.0) * float(stake_mult)
         if not all(math.isfinite(v) for _n, v in cap) or not math.isfinite(size):
             return None
@@ -26875,6 +26885,7 @@ def full_auto_view(paused=False, may_trade=True):
         if st["on"] and lessons["active"] and lessons["err"]:
             v["blockers"].append(lessons["err"])
         v["learning"] = learner_health_view()            # read-only "Learning health" row; decides nothing
+        v["recorder"] = live_recorder_view()             # read-only status line of the live recorder (H3); no money
         v.update({"lessons": lessons, "limits": {k: st[k] for k in FA_LIMITS}, "history": (st.get("history") or [])[-3:],
                   "paper": st.get("paper"), "on_at": st.get("on_at"), "ok": True})
         try:
@@ -39376,6 +39387,269 @@ def _chooser_inputs_single(x, now=None):
     return inp
 
 
+# ---- live_q_stack (H4, issue #253): a per-game-state win chance, stacked with the live Kalshi mid. SHADOW ONLY ---------------------------------------
+# Nothing here decides a buy, sale, size, hedge or veto, and no gate reads it yet. `lqs_hook` copies two numbers beside the mid into the
+# chooser_shadow row that is already being built, so a later gate can use real rows. The functions are pure arithmetic (no I/O, no clock, no lock);
+# the fit, the out-of-sample split and the verdict live in tools/live_q_stack_report.py and are exercised by t_live_q_stack.py.
+# Model, per league family (football / basketball / hockey / other), all from the point of view of the team the pick needs:
+#   z = lead / (sd * sqrt(max(t, eps)))   lead in points or goals, t = share of regulation still to play (1 at the start, 0 at the end)
+#   state model  logit p = w_z*z + w_poss*poss + b          (poss +1 the pick's team has the ball, -1 the other team, 0 unknown or nobody)
+#   stack model  logit p = a*logit(mid) + w_z*z + w_poss*poss + b, ridge-pulled toward (a=1, rest 0) so with no evidence it IS the mid
+# League offsets (intercept and z weight) are fitted on top of the family's pooled weights and shrunk toward 0 by a ridge, so a league with
+# little data stays on the pooled fit.
+LQS = {"v": "v0", "eps": 0.02, "z_cap": 8.0, "sd": {"football": 13.5, "basketball": 11.0, "hockey": 2.3, "other": 1.0},
+       "family": {"nfl": "football", "ncaaf": "football", "nba": "basketball", "ncaamb": "basketball", "ncaawb": "basketball", "euroleague": "basketball",
+                  "nhl": "hockey", "ahl": "hockey"},
+       "state_w": (1.7, 0.2, 0.0),                 # untuned starting point for the shadow row: ~ the normal curve (1.7 = logistic stand-in for it); poss weight below
+       "poss_w": {"football": 0.2, "basketball": 0.0, "hockey": 0.0, "other": 0.0},
+       "stack_mix": 0.20,                          # untuned starting point for the shadow row: 80% mid + 20% state (in log-odds); NOT a claim it helps
+       "ridge": 1.0, "lam_league": 20.0, "boot": 500,
+       "gate": {"min_states": 1000, "min_games": 100, "cal_pts": 0.02, "cal_min_n": 20, "bins": 10}}
+LQS_EPS = 1e-3
+
+
+def lqs_family(league):
+    return LQS["family"].get(str(league or "").lower(), "other")
+
+
+def lqs_clip(p):
+    return min(max(float(p), LQS_EPS), 1.0 - LQS_EPS)
+
+
+def lqs_logit(p):
+    p = lqs_clip(p)
+    return math.log(p / (1.0 - p))
+
+
+def lqs_sigmoid(z):
+    if z >= 0:
+        return 1.0 / (1.0 + math.exp(-z))
+    e = math.exp(z)
+    return e / (1.0 + e)
+
+
+def lqs_z(family, lead, t):
+    """The lead scaled by how much of the game is left: lead / (sd * sqrt(t)), t floored so the last seconds stay finite, capped at +-z_cap."""
+    sd = LQS["sd"].get(family) or LQS["sd"]["other"]
+    z = float(lead) / (sd * math.sqrt(max(float(t), LQS["eps"])))
+    return max(-LQS["z_cap"], min(LQS["z_cap"], z))
+
+
+def lqs_row_x(family, lead, t, poss, mid=None):
+    """Feature list [logit(mid) (stack only), z, poss, 1]. A missing mid means the state model (no mid column)."""
+    x = [lqs_z(family, lead, t), float(poss), 1.0]
+    return x if mid is None else [lqs_logit(mid)] + x
+
+
+def lqs_predict(fit, league, lead, t, poss, mid=None):
+    """Chance the pick's team wins from a fitted model (`lqs_fit_family`), with the league's own shrunk offsets when it has them."""
+    fam = lqs_family(league)
+    w = fit["w"]
+    x = lqs_row_x(fam, lead, t, poss, mid if fit["use_mid"] else None)
+    z = sum(a * b for a, b in zip(w, x))
+    off = (fit.get("off") or {}).get(str(league or "").lower())
+    if off:
+        zi = 1 if fit["use_mid"] else 0
+        z += off[0] + off[1] * x[zi]            # intercept offset + z-weight offset
+    return lqs_sigmoid(z)
+
+
+def lqs_solve(a, b):
+    n = len(b)
+    m = [row[:] + [b[i]] for i, row in enumerate(a)]
+    for c in range(n):
+        p = max(range(c, n), key=lambda r: abs(m[r][c]))
+        if abs(m[p][c]) < 1e-12:
+            return None
+        m[c], m[p] = m[p], m[c]
+        for r in range(c + 1, n):
+            f = m[r][c] / m[c][c]
+            for k in range(c, n + 1):
+                m[r][k] -= f * m[c][k]
+    x = [0.0] * n
+    for i in range(n - 1, -1, -1):
+        x[i] = (m[i][n] - sum(m[i][k] * x[k] for k in range(i + 1, n))) / m[i][i]
+    return x
+
+
+def lqs_fit(xs, ys, ridge, prior, offsets=None, iters=25):
+    """Logistic weights by Newton's method with a per-weight ridge pulled toward `prior`. `offsets` = a fixed logit added to each row (used for
+    the league offsets). None for fewer than 5 rows or one outcome only. Pure python."""
+    n = len(xs)
+    if n < 5 or len({round(y) for y in ys}) < 2:
+        return None
+    d = len(xs[0])
+    w = list(prior)
+    off = offsets or [0.0] * n
+    for _ in range(iters):
+        g, h = [0.0] * d, [[0.0] * d for _ in range(d)]
+        for x, y, o in zip(xs, ys, off):
+            p = lqs_sigmoid(o + sum(a * b for a, b in zip(w, x)))
+            s = max(p * (1.0 - p), 1e-6)
+            for i in range(d):
+                g[i] += (p - y) * x[i]
+                for j in range(i, d):
+                    h[i][j] += s * x[i] * x[j]
+        for i in range(d):
+            g[i] += ridge[i] * (w[i] - prior[i])
+            h[i][i] += ridge[i] + 1e-9
+            for j in range(i):
+                h[i][j] = h[j][i]
+        step = lqs_solve(h, g)
+        if step is None:
+            return None
+        w = [a - b for a, b in zip(w, step)]
+        if max(abs(s) for s in step) < 1e-7:
+            break
+    return w
+
+
+def lqs_fit_family(rows, use_mid, ridge=None, lam_league=None):
+    """One family's model from rows {league, lead, t, poss, y, mid}: pooled weights over every league, then per league an intercept and
+    z-weight offset shrunk toward 0 (ridge `lam_league`). {"w", "off", "use_mid", "n"} or None. The prior: the stack starts AT the mid
+    (a=1, nothing else); the state model starts at the normal-curve weight."""
+    ridge = LQS["ridge"] if ridge is None else ridge
+    lam = LQS["lam_league"] if lam_league is None else lam_league
+    rows = [r for r in rows if r.get("y") in (0, 1, 0.0, 1.0) and (not use_mid or r.get("mid") is not None)]
+    if not rows:
+        return None
+    fam = lqs_family(rows[0]["league"])
+    xs = [lqs_row_x(fam, r["lead"], r["t"], r["poss"], r["mid"] if use_mid else None) for r in rows]
+    ys = [float(r["y"]) for r in rows]
+    prior = [1.0, 0.0, 0.0, 0.0] if use_mid else [LQS["state_w"][0], LQS["poss_w"].get(fam, 0.0), 0.0]
+    rg = [ridge, ridge, ridge, 0.0] if use_mid else [ridge, ridge, 0.0]
+    w = lqs_fit(xs, ys, rg, prior)
+    if w is None:
+        return None
+    off = {}
+    zi = 1 if use_mid else 0
+    for lg in sorted({str(r["league"]).lower() for r in rows}):
+        idx = [i for i, r in enumerate(rows) if str(r["league"]).lower() == lg]
+        base = [sum(a * b for a, b in zip(w, xs[i])) for i in idx]
+        o = lqs_fit([[1.0, xs[i][zi]] for i in idx], [ys[i] for i in idx], [0.0 + lam, lam], [0.0, 0.0], offsets=base)
+        if o is not None:
+            off[lg] = o
+    return {"w": w, "off": off, "use_mid": bool(use_mid), "n": len(rows)}
+
+
+def lqs_state_p(family, lead, t, poss, w=None):
+    """The starting-point state chance (no fit): the normal curve of the lead, plus a small possession tilt in football."""
+    w = w or (LQS["state_w"][0], LQS["poss_w"].get(family, 0.0), 0.0)
+    return lqs_sigmoid(w[0] * lqs_z(family, lead, t) + w[1] * float(poss) + w[2])
+
+
+def lqs_stack_p(mid, state_p, mix=None):
+    """The starting-point stack (no fit): (1 - mix) of the mid's log-odds plus mix of the state chance's. mix 0 = the mid itself."""
+    mix = LQS["stack_mix"] if mix is None else mix
+    return lqs_sigmoid((1.0 - mix) * lqs_logit(mid) + mix * lqs_logit(state_p))
+
+
+def lqs_brier(ps, ys):
+    return sum((lqs_clip(p) - y) ** 2 for p, y in zip(ps, ys)) / len(ys) if ys else None
+
+
+def lqs_logloss(ps, ys):
+    return sum(-math.log(lqs_clip(p) if y else 1.0 - lqs_clip(p)) for p, y in zip(ps, ys)) / len(ys) if ys else None
+
+
+def lqs_calibration(ps, ys, bins=None):
+    """Per decile of the predicted chance: {bin, n, mean_pred, observed, gap}. gap = observed - mean_pred, in probability (0.02 = 2 points)."""
+    bins = bins or LQS["gate"]["bins"]
+    cells = {}
+    for p, y in zip(ps, ys):
+        c = cells.setdefault(min(int(lqs_clip(p) * bins), bins - 1), [0, 0.0, 0.0])
+        c[0] += 1
+        c[1] += p
+        c[2] += y
+    return [{"bin": b, "n": c[0], "mean_pred": c[1] / c[0], "observed": c[2] / c[0], "gap": c[2] / c[0] - c[1] / c[0]} for b, c in sorted(cells.items())]
+
+
+def lqs_boot_diff(per_game, boot=None, seed=3):
+    """per_game = {game: (n, sq_err_model, sq_err_mid)} -> (diff, low, high): Brier(model) - Brier(mid) with a 95% range that resamples whole
+    games. NEGATIVE = the model beat the mid. (diff, None, None) with fewer than 2 games."""
+    games = list(per_game.values())
+
+    def stat(gs):
+        n = sum(g[0] for g in gs)
+        return (sum(g[1] for g in gs) - sum(g[2] for g in gs)) / n if n else None
+    pt = stat(games)
+    if pt is None or len(games) < 2:
+        return pt, None, None
+    rng = random.Random(seed)
+    vals = sorted(v for v in (stat([games[i] for i in rng.choices(range(len(games)), k=len(games))]) for _ in range(boot or LQS["boot"])) if v is not None)
+    if len(vals) < 20:
+        return pt, None, None
+    return pt, vals[int(0.025 * (len(vals) - 1))], vals[int(round(0.975 * (len(vals) - 1)))]
+
+
+def lqs_gate(rows):
+    """The model gate for ONE league on out-of-sample rows {game, y, mid, p} (p = the model's chance, mid = Kalshi's). Passes only when ALL hold:
+    1,000+ game-states from 100+ games, the model's Brier below the mid's with the 95% range (whole games resampled) entirely below 0, and every
+    decile with `cal_min_n`+ states within 2 points of what happened. Returns {"verdict": "PASS"|"FAIL", "reasons": [...], "states", "games",
+    "brier_model", "brier_mid", "logloss_model", "logloss_mid", "diff", "lo", "hi", "calibration"}. Never raises on empty input."""
+    g = LQS["gate"]
+    rows = [r for r in rows if r.get("p") is not None and r.get("mid") is not None and r.get("y") in (0, 1, 0.0, 1.0)]
+    ys = [float(r["y"]) for r in rows]
+    per = {}
+    for r in rows:
+        e = per.setdefault(r["game"], [0, 0.0, 0.0])
+        e[0] += 1
+        e[1] += (lqs_clip(r["p"]) - r["y"]) ** 2
+        e[2] += (lqs_clip(r["mid"]) - r["y"]) ** 2
+    out = {"states": len(rows), "games": len(per), "reasons": [], "brier_model": lqs_brier([r["p"] for r in rows], ys),
+           "brier_mid": lqs_brier([r["mid"] for r in rows], ys), "logloss_model": lqs_logloss([r["p"] for r in rows], ys),
+           "logloss_mid": lqs_logloss([r["mid"] for r in rows], ys), "diff": None, "lo": None, "hi": None,
+           "calibration": lqs_calibration([r["p"] for r in rows], ys, g["bins"]) if rows else []}
+    if len(rows) < g["min_states"]:
+        out["reasons"].append("only %d game-states, need %d" % (len(rows), g["min_states"]))
+    if len(per) < g["min_games"]:
+        out["reasons"].append("only %d games, need %d" % (len(per), g["min_games"]))
+    if per:
+        out["diff"], out["lo"], out["hi"] = lqs_boot_diff(per)
+        if out["diff"] is None or out["hi"] is None or not out["hi"] < 0:
+            out["reasons"].append("does not beat the mid on Brier (diff %s, range top %s; needs the whole range below 0)"
+                                  % ("n/a" if out["diff"] is None else "%.4f" % out["diff"], "n/a" if out["hi"] is None else "%.4f" % out["hi"]))
+    bad = [c for c in out["calibration"] if c["n"] >= g["cal_min_n"] and abs(c["gap"]) > g["cal_pts"]]
+    if bad:
+        out["reasons"].append("%d of %d deciles are off by more than %d points" % (len(bad), len(out["calibration"]), round(g["cal_pts"] * 100)))
+    if not rows:
+        out["reasons"].append("no rows")
+    out["verdict"] = "PASS" if not out["reasons"] else "FAIL"
+    return out
+
+
+def lqs_hook(t, side, inp):
+    """(SHADOW ONLY) The columns copied into one chooser_shadow row: {lqs_mid, lqs_state, lqs_stack, lqs_d, lqs_t, lqs_poss, lqs_v}, or {} when
+    this is not a live single win pick with a fresh score and a two-sided book. Memory reads and arithmetic only (no fetch, lock, file or log),
+    never raises (any error returns {}), and nothing reads the result back: it cannot change a decision."""
+    try:
+        if inp.get("kind") != "single" or not inp.get("live") or inp.get("score") != "fresh" or _bet_kind(t) != "win":
+            return {}
+        sd = side or "yes"
+        leg = _score_leg(t, "win", sd, ticker_sport(t) or "")
+        sc = leg_score(leg)
+        if not sc or sc.get("state") != "in" or sc.get("frac") is None:
+            return {}
+        mk = SINGLES["mk"].get(t) or {}
+        bid, ask = dollars(mk, f"{sd}_bid"), dollars(mk, f"{sd}_ask")
+        if not bid or not ask or not 0.0 < bid <= ask < 1.0:
+            return {}
+        mid = (bid + ask) / 2.0
+        code = ticker_sport(t) or ""
+        fam = lqs_family(code)
+        if fam == "other":                                     # soccer, tennis, UFC: no fitted scale (sd 1.0 would be made up), so no shadow numbers
+            return {}
+        lead = int(sc.get("me") or 0) - int(sc.get("opp") or 0)
+        frac = min(max(float(sc["frac"]), 0.0), 1.0)
+        who = lr_possession(code, sc)[0]                       # the recorder's own reader: dict lookups in the cached scores, no call
+        poss = 1 if who == str(sc.get("abbr") or "").upper() else -1 if who == str(sc.get("opp_abbr") or "").upper() else 0
+        st = lqs_state_p(fam, lead, frac, poss)
+        return {"lqs_mid": round(mid, 4), "lqs_state": round(st, 4), "lqs_stack": round(lqs_stack_p(mid, st), 4), "lqs_d": lead,
+                "lqs_t": round(frac, 4), "lqs_poss": poss, "lqs_v": LQS["v"]}
+    except Exception:
+        return {}
+
+
 def _chooser_row(t, side, inp, rules_did, now, rules_val_c=None):
     dec = combo_decide(inp, {"edge_c": CHOOSER["edge_c"]})
     ev = dec["ev"]
@@ -39384,6 +39658,10 @@ def _chooser_row(t, side, inp, rules_did, now, rules_val_c=None):
          "lam": _chn(inp.get("lam")), "cost_c": _chn(inp.get("cost_c")), "bid_c": _chn(inp.get("bid_c")), "slip": _chn(inp.get("slip")),
          "hedge_c": _chn(inp.get("hedge_c")), "legs_left": inp.get("legs_left"), "live": int(bool(inp.get("live"))),
          "ev_hold": ev["HOLD"], "ev_sell": ev["SELL"], "ev_hedge": ev["HEDGE"], "ev_cut": ev["CUT"], "rules_val_c": _chn(rules_val_c), "acted": 0, "bid_src": inp.get("bid_src")}
+    try:
+        r.update(lqs_hook(t, side, inp))         # (H4, #253) SHADOW ONLY: the live_q_stack estimate beside the mid; memory reads, never raises, nothing reads it back
+    except Exception:
+        pass
     return r
 
 
@@ -39750,6 +40028,18 @@ def chooser_did_note(rec):
         pass
 
 
+def _lqs_add_columns():
+    """(H4, #253) The shadow columns on chooser_shadow, nullable. True only when all seven exist; False never stops the chooser's own rows."""
+    good = True
+    for col_, typ_ in (("lqs_mid", "real"), ("lqs_state", "real"), ("lqs_stack", "real"), ("lqs_d", "real"), ("lqs_t", "real"), ("lqs_poss", "integer"), ("lqs_v", "text")):
+        if not any(c.get("name") == col_ for c in store_rows("pragma table_info(chooser_shadow)")):
+            if _add_column("chooser_shadow", col_, typ_, quiet=True) is None:
+                if good:                                         # ONE note per pass (quiet=True hides the add's own error line)
+                    console_note(f"live_q_stack: could not add chooser_shadow.{col_}; the shadow columns stay off")
+                good = False
+    return good
+
+
 def _chooser_table():
     db = STORE.get("db")
     if db is None:
@@ -39775,6 +40065,7 @@ def _chooser_table():
     for col_, typ_ in (("source", "text"), ("contracts", "real"), ("giveup", "real")):             # (graduated live) 'explore' marks a sale made inside the exploration share; contracts feeds its budget
         if ok and not any(c.get("name") == col_ for c in store_rows("pragma table_info(chooser_shadow)")):
             ok = _add_column("chooser_shadow", col_, typ_) is not None
+    CH_BUF["lqs_cols"] = bool(ok and _lqs_add_columns())                      # (H4, #253) a failed add never blocks the chooser's own rows
     ok = store_x("create table if not exists chooser_edge(id integer primary key autoincrement, ts real, ticker text, leg text, "
                  "side text, kind text, league text, q real, ask_c real, fee_c real, edge_c real, out integer, gain_c real)") is not None and ok
     ok = store_x("create table if not exists chooser_exposure(id integer primary key autoincrement, ts real, n_open integer, "
@@ -39787,6 +40078,7 @@ def _chooser_table():
     return ok
 
 
+_LQS_COLS = ("lqs_mid", "lqs_state", "lqs_stack", "lqs_d", "lqs_t", "lqs_poss", "lqs_v")
 _CH_COLS = {"chooser_shadow": ("ts", "ticker", "kind", "side", "league", "would_do", "rules_did", "reason", "q", "lam", "cost_c", "bid_c",
                                "slip", "hedge_c", "legs_left", "live", "ev_hold", "ev_sell", "ev_hedge", "ev_cut", "rules_val_c", "acted", "ev_dd", "rule_v", "bid_src", "source", "contracts", "giveup"),
             "chooser_edge": ("ts", "ticker", "leg", "side", "kind", "league", "q", "ask_c", "fee_c", "edge_c"),
@@ -39819,6 +40111,8 @@ def chooser_flush(now=None):
         n = 0
         for tb, rows in batch.items():
             cols = _CH_COLS[tb]
+            if tb == "chooser_shadow" and CH_BUF.get("lqs_cols"):
+                cols = cols + _LQS_COLS                        # (H4, #253) only when the shadow columns exist; otherwise the old row, unchanged
             for r in rows:
                 if store_x("insert into %s(%s) values(%s)" % (tb, ",".join(cols), ",".join("?" * len(cols))), tuple(r.get(c) for c in cols)) is not None:
                     n += 1
@@ -40508,8 +40802,9 @@ def card_reason(line, loss=False):
     """DISPLAY ONLY. The part of a chooser_card_line after its "Holding:" style label, to sit after the card's own "Take profit: " /
     "Loss cut: " label. A sell line is not a loss-cut reason, so the loss label shows the backup sentence for it."""
     if loss and line.startswith("Selling:"):
-        return CARD_BACKUP_LINE
-    return line.split(": ", 1)[1] if ": " in line else line
+        line = CARD_BACKUP_LINE
+    r = line.split(": ", 1)[1] if ": " in line else line
+    return r[0].lower() + r[1:] if r.startswith("The backup rule") else r      # sits after a "Take profit: " / "Loss cut: " label: no capital mid-line
 
 
 # ---- (graduated live) The per-game chooser stops waiting for a slow per-league bet-count gate. From day one it decides a small, capped, per-position
@@ -40524,6 +40819,7 @@ def card_reason(line, loss=False):
 GRAD = {"salt": "chooser-explore-v1", "start": 0.10, "span": 0.40, "cap_pre": 0.50, "n_full": 40, "zero_below": 0.02, "ttl": 6 * 3600, "gap": 600,
         "budget_pct": 0.15, "week": 7 * 86400, "pend_ttl": 1800, "max_acts": 10, "veto_hold": 6 * 3600, "hedge_fills": 10, "back_p": 0.2, "back_n": 15, "gap_mult": 2.0, "q_w": 0.5,
         "every": 3600.0, "overruled": ("smart", "checkpoint", "cut loss")}
+GRAD_LOCK = threading.RLock()     # guards CH_GRAD["pend"]: the sell pass, the tick's refresh and the web threads all replace or add to it
 CH_GRAD = {"at": 0.0, "ran": 0.0, "fr": {"SELL": {}, "CUT": {}, "HEDGE": {}}, "fills": 0, "spent": 0.0, "limit": 0.0, "pend": [], "note": 0.0, "acts": 0, "veto": {}, "loaded": False}
 
 
@@ -40577,11 +40873,18 @@ def chooser_grad_refresh(now=None, force=False):
             CH_GRAD.update(at=0.0, fr={"SELL": {}, "CUT": {}, "HEDGE": {}})
             return
         posts = chooser_grad_posts(now)
-        fills = (store_rows("select count(*) n from chooser_shadow where acted=1 and would_do in ('SELL','CUT')") or [{"n": 0}])[0]["n"] or 0
-        sp_ = (store_rows("select coalesce(sum(coalesce(giveup, 0)), 0) s, count(*) n from chooser_shadow "
-                          "where acted=1 and source='explore' and ts>=?", (now - GRAD["week"],)) or [{"s": 0.0, "n": 0}])[0]   # the expected give-up of each explore act (sale or veto), not the sale value
-        spent, acts = sp_["s"] or 0.0, int(sp_["n"] or 0)
+        fills = (store_rows_strict("select count(*) n from chooser_shadow where acted=1 and would_do in ('SELL','CUT')") or [{"n": 0}])[0]["n"] or 0   # strict: a failed read raises, so the old totals stay (fail closed) rather than publishing zero spend and opening the budget
+        sx = store_rows_strict("select ticker, ts, giveup, would_do from chooser_shadow where acted=1 and source='explore' and ts>=?", (now - GRAD["week"],)) or []   # ONE read: the total and the flush set come from the same rows
+        spent, acts = 0.0, len(sx)
+        for r in sx:
+            try:
+                spent += float(r.get("giveup") or 0.0)      # the expected give-up of each explore act (sale or veto), not the sale value
+            except Exception:
+                pass
         _grad_pend_load(now)
+        with GRAD_LOCK:                                      # the new total and the dropped approvals appear together: a trade is never seen zero times (briefly twice is fine)
+            CH_GRAD.update(spent=float(spent), acts=acts)
+            _grad_pend_flushed(sx)
         fc = fa_check(paused=trading_paused())
         limit = GRAD["budget_pct"] * float(fc.get("cap") or 0.0)
         fr = {"SELL": {}, "CUT": {}, "HEDGE": {}}
@@ -40598,7 +40901,7 @@ def chooser_grad_refresh(now=None, force=False):
                 fr[a][lg] = {"frac": f, "p": pst.get("p"), "n": pst.get("n"), "back": k}
         CH_GRAD.update(fr=fr, fills=int(fills), spent=float(spent), acts=acts, limit=float(limit), at=now)
     except Exception:
-        CH_GRAD.update(at=0.0, fr={"SELL": {}, "CUT": {}, "HEDGE": {}})
+        CH_GRAD.update(at=0.0, fr={"SELL": {}, "CUT": {}, "HEDGE": {}})   # spent / acts / limit are deliberately NOT touched: a failed read keeps the last good totals
 
 
 def chooser_live_fraction(league, action, now=None):
@@ -40665,14 +40968,35 @@ def _grad_pend_load(now):
         have = {x[1] for x in CH_GRAD["pend"]}
         for t, v in (load_json(GRAD_PEND, {}) or {}).items():
             try:                                           # one bad entry never costs the good ones
-                if t.startswith("veto|") and isinstance(v, list) and v and now - float(v[0]) < GRAD["veto_hold"]:
+                if t.startswith("veto|") and isinstance(v, list) and v and 0 <= now - float(v[0]) < GRAD["veto_hold"]:      # a stamp dated in the future is not accepted
                     CH_GRAD["veto"].setdefault(t[5:], float(v[0]))
-                elif t not in have and isinstance(v, list) and len(v) == 2 and now - float(v[0]) < GRAD["pend_ttl"]:
+                elif not t.startswith("veto|") and t not in have and isinstance(v, list) and len(v) == 2 and now - float(v[0]) < GRAD["pend_ttl"]:   # (a future-dated approval is kept as of now: a skewed clock counts it, never drops it)
                     amt = float(v[1])
                     if amt == amt and amt != float("inf"):
-                        CH_GRAD["pend"].append((float(v[0]), t, max(0.0, amt)))
+                        with GRAD_LOCK:
+                            CH_GRAD["pend"].append((min(float(v[0]), now), t, max(0.0, amt)))
             except Exception:
                 continue
+    except Exception:
+        pass
+
+
+def _grad_pend_flushed(saved):
+    """An approval counted in memory is dropped once its acted row is saved (that row is in the week's spend already), so one trade is never counted
+    twice. `saved` = [{"ticker", "ts", "would_do"}] of saved acted explore rows. A row matches an approval of the same position (the key's part before "|")
+    and kind (a hold row clears only a "|veto" key, a sale or hedge row only a plain key), written at or after it was approved; a later approval of
+    the same position is not matched by an earlier row."""
+    try:
+        last = {}
+        for r in saved or []:
+            if r.get("ticker") is not None and r.get("ts") is not None:
+                k = (r["ticker"], r.get("would_do") == "HOLD")
+                last[k] = max(last.get(k, 0.0), float(r["ts"]))
+        with GRAD_LOCK:
+            keep = [x for x in CH_GRAD["pend"] if last.get((x[1].split("|", 1)[0], x[1].endswith("|veto")), -1.0) < x[0] - 1e-6]
+            if len(keep) != len(CH_GRAD["pend"]):
+                CH_GRAD["pend"] = keep
+                _grad_pend_save()
     except Exception:
         pass
 
@@ -40680,8 +41004,18 @@ def _grad_pend_load(now):
 def chooser_grad_used(now=None):
     """The week's exploration give-up so far in dollars (internal only, never shown): the saved acted rows plus what was approved since the last read."""
     now = now or time.time()
-    CH_GRAD["pend"] = [x for x in CH_GRAD["pend"] if now - x[0] < GRAD["pend_ttl"]]
-    return float(CH_GRAD["spent"]) + sum(x[2] for x in CH_GRAD["pend"])
+    with GRAD_LOCK:
+        CH_GRAD["pend"] = [x for x in CH_GRAD["pend"] if now - x[0] < GRAD["pend_ttl"]]
+        return float(CH_GRAD["spent"]) + sum(x[2] for x in CH_GRAD["pend"])
+
+
+def chooser_grad_count(now=None):
+    """Explore acts this week: the saved acted rows plus approvals not yet saved, read together under GRAD_LOCK so a refresh cannot pair an old count
+    with the flushed approvals."""
+    now = now or time.time()
+    with GRAD_LOCK:
+        CH_GRAD["pend"] = [x for x in CH_GRAD["pend"] if now - x[0] < GRAD["pend_ttl"]]
+        return int(CH_GRAD["acts"]) + len(CH_GRAD["pend"])
 
 
 def chooser_grad_budget_ok(value, limit=None, now=None):
@@ -40694,7 +41028,7 @@ def chooser_grad_budget_ok(value, limit=None, now=None):
         now = now or time.time()
         used = chooser_grad_used(now)
         return (v is not None and v >= 0 and lim > 0 and used + v <= lim + 1e-9
-                and int(CH_GRAD["acts"]) + len(CH_GRAD["pend"]) < GRAD["max_acts"])
+                and chooser_grad_count(now) < GRAD["max_acts"])
     except Exception:
         return False
 
@@ -40703,15 +41037,17 @@ def chooser_grad_spend(t, value, now=None, kind=""):
     """Counts an approved exploration act in memory at once (rows flush later), so several acts in one pass cannot overshoot. A veto's charge is kept
     under its own key (`t|veto`), so a later sale's spend or release on the same position never drops it."""
     k = t + "|" + kind if kind else t
-    CH_GRAD["pend"] = [x for x in CH_GRAD["pend"] if x[1] != k]
-    CH_GRAD["pend"].append((now or time.time(), k, float(value)))
-    _grad_pend_save()
+    with GRAD_LOCK:
+        CH_GRAD["pend"] = [x for x in CH_GRAD["pend"] if x[1] != k]
+        CH_GRAD["pend"].append((now or time.time(), k, float(value)))
+        _grad_pend_save()
 
 
 def chooser_grad_release(t):
     """A sale that did not go through gives its approved spend back."""
-    CH_GRAD["pend"] = [x for x in CH_GRAD["pend"] if x[1] != t]
-    _grad_pend_save()
+    with GRAD_LOCK:
+        CH_GRAD["pend"] = [x for x in CH_GRAD["pend"] if x[1] != t]
+        _grad_pend_save()
 
 
 def _grad_giveup(whole, net, live):
@@ -40852,13 +41188,37 @@ def chooser_grad_veto_note(t, h, ov_rule, ov, now=None):
         return False
 
 
+FA_PASS = {"on": False, "fc": None, "key": None, "th": None, "at": 0.0}   # one fa_check per sell pass's candidate loop (see `_fa_pass_begin`)
+
+
+def _fa_pass_begin():
+    """Starts the sell pass's candidate loop: until `_fa_pass_end`, the act-time check below reads Full auto's state once instead of once per candidate
+    (it reads every saved bet each time). A hedge inside the loop may buy (it clears the remembered answer) and a veto may be recorded; neither moves
+    the limits this check reads, so the answer is the same for each candidate."""
+    FA_PASS.update(on=True, fc=None, key=None, th=threading.get_ident(), at=time.time())
+
+
+def _fa_pass_end():
+    FA_PASS.update(on=False, fc=None, key=None, th=None)
+
+
+def _fa_check_pass(paused):
+    """`fa_check(paused=paused)`, remembered for the candidate loop that began it (same thread, same Pause value, at most 30 seconds); otherwise fresh."""
+    p = FA_PASS
+    if p["on"] and p["th"] == threading.get_ident() and time.time() - p["at"] < 30:
+        if p["fc"] is None or p["key"] != bool(paused):
+            p["fc"], p["key"] = fa_check(paused=paused), bool(paused)
+        return p["fc"]
+    return fa_check(paused=paused)
+
+
 def chooser_grad_act_ok(t, o_value, now=None, budget=True):
     """(ok, why) at act time, re-read right now for an exploration act: Pause, the daily cap, Full auto's own outer limits (on, not braked, the loss limit), and
     the week's budget with this act counted. Anything unreadable refuses."""
     try:
         if trading_paused() or auto_cap_reached():
             return False, "paused or at today's cap"
-        fc = fa_check(paused=trading_paused())
+        fc = _fa_check_pass(trading_paused())
         if not fc.get("on") or fc.get("brake"):
             return False, "Full auto's own limits are holding it back"
         if budget and not chooser_grad_budget_ok(o_value, GRAD["budget_pct"] * float(fc.get("cap") or 0.0), now):
@@ -40894,7 +41254,7 @@ def chooser_grad_line():
         parts.append("%s %d%% (back-down x%d)" % (a, round(100 * float(v.get("frac") or 0)), int(v.get("back") or 0)))
     lim = CH_GRAD["limit"]
     used = ("%d%%" % round(100 * chooser_grad_used() / lim)) if lim and lim > 0 else "n/a"
-    return "chooser_graduated: share of positions decided by the chooser: %s; trial budget used %s this week; %d of %d trial acts this week; %d real SELL/CUT fills" % (
+    return "chooser_graduated: share of positions decided by the chooser: %s; trial budget used %s this week; %d of %d trial actions this week; %d real SELL/CUT fills" % (
         ", ".join(parts), used, int(CH_GRAD.get("acts") or 0) + len(CH_GRAD.get("pend") or []), GRAD["max_acts"], CH_GRAD["fills"])
 
 
@@ -41463,7 +41823,7 @@ def chooser_why_lines(by, word):
             if v.get("frac") is not None:                          # (graduated live) the share of its positions the chooser decides, and the week's trial budget used: percent only
                 gtxt = " For %s it decides about %d%% of positions as a small, capped trial" % (str(lg).upper(), round(100 * float(v["frac"])))
                 if v.get("used") is not None:
-                    gtxt += " (trial budget used this week: %d%%; %d of %d trial acts)" % (round(100 * float(v["used"])), int(CH_GRAD.get("acts") or 0) + len(CH_GRAD.get("pend") or []), GRAD["max_acts"])
+                    gtxt += " (trial budget used this week: %d%%; %d of %d trial actions)" % (round(100 * float(v["used"])), int(CH_GRAD.get("acts") or 0) + len(CH_GRAD.get("pend") or []), GRAD["max_acts"])
                 gtxt += ", cut back because the trial sales have not beaten holding yet." if v.get("back") else "."
             out.append("%s check for %s: %s.%s" % (word, str(lg).upper(), why, gtxt))
     except Exception:
@@ -41490,7 +41850,7 @@ def chooser_live_view():
                     % (", ".join(lg.upper() for lg in live), (" (%d finished bets compared so far)" % sum(others)) if others else "", tail)}
         best = max(by.values(), key=lambda v: v["n"]) if by else None
         need = best["need"] if best else CHOOSER["min_n"]
-        return {"on": True, "text": "Per-game selling: still learning (%d of the %d finished bets it needs to compare, in the league furthest along). %s%s"
+        return {"on": True, "text": "Per-game selling: still learning (%d of the %d finished bets it needs to compare, in the league furthest along).%s%s"
                 % (min(best["n"] if best else 0, need), need,
                    " It is deciding a small, capped share of positions as a trial." if chooser_graduated_on() else " Nothing is sold from it yet.", tail)}
     except Exception:
@@ -48213,6 +48573,595 @@ def price_prune(now=None):
             k = min(n - cap, 5000)
             store_x(f"delete from {tbl} where rowid in (select rowid from {tbl} order by ts limit ?)", (k,))
             n -= k
+
+
+# ---- live state recorder (H3): MEASURE-ONLY. About once a second it writes what the engine already knows about games in play
+# (Kalshi best bid / ask / mid for the markets we hold or consider; ESPN score, period, clock, possession, only when one changes) to
+# its OWN SQLite file (live_ticks.db, WAL, git-ignored), so the live model can learn from per-game-state history instead of waiting on a few
+# bets a day. NOTHING reads these tables to decide a buy, sale, size, cap or brake. Hard rules, each with a test (t_live_recorder.py):
+#  - never on the sell/buy path: its own two daemon threads (collector, writer), its own database connection, its own bounded queue
+#    (drop-oldest + a drop counter); it takes none of the money locks (_SQ, _SLOCK, SELL_LOG_LOCK...) and never writes the history file;
+#  - every exception is swallowed and counted (`errors`); a database that cannot be opened = the recorder is silently off (fail closed);
+#  - ESPN: reads the SCORES_BY cache only (zero ESPN calls), written only when the game state changes;
+#  - Kalshi: ONE public batch order-book read (GET /markets/orderbooks, at most 100 tickers: a longer list is read in rotating chunks of
+#    100, one chunk a poll) every `poll_every` seconds at most, never more than `calls_per_min`, skipped entirely while the account
+#    cooldown (acct_cooldown_left) is on, and its own back-off on any reply that is not OK (429, 5xx, 400, 401, 403, 404...: 5 s
+#    doubling to 120 s, counted in `errors`). It never starts the shared cooldown and never writes the engine's price caches (PRICE_SEEN / BOOK_DEPTH), so a
+#    sale's price checks cannot be affected. Between polls it reads PRICE_SEEN (no call). There is no Kalshi websocket client in the engine
+#    (and none is added: signed websocket + a new dependency), so REST polling at this gentle rate is the source; `LR["fetch"]` is the seam;
+#  - quotes are written when bid/ask changed, plus a heartbeat every `heartbeat` seconds so a quiet market still shows no gap;
+#  - retention: `keep_days` and a `max_mb` size cap (oldest rows go first). Master switch `live_recorder` (default on, strict read:
+#    a malformed value reads OFF); the Pi (alerts-only backup) never runs it. No dollar amounts anywhere: prices are 0..1 probabilities.
+LR = {"tick": 1.0, "poll_every": 2.0, "heartbeat": 10.0, "calls_per_min": 30, "q_max": 20000, "write_every": 2.0, "batch": 2000,
+      "max_games": 30, "max_tickers": 200, "chunk": 100, "pre_secs": 600, "legs_every": 60.0, "stale": 15.0, "keep_days": 30, "max_mb": 400, "prune_every": 3600.0,
+      "back_base": 5.0, "back_max": 120.0, "flag_every": 5.0, "file": None, "fetch": None, "threads": [], "stop": None}
+LR_ST = {"q": None, "lock": threading.Lock(), "drops": 0, "errors": 0, "rows": 0, "last_write": 0.0, "wrote": [], "last_q": {},
+         "game_sig": {}, "poll_at": 0.0, "calls": [], "back_until": 0.0, "fails": 0, "flag": (0.0, False), "db": None,
+         "db_fail_at": 0.0, "prune_at": 0.0, "meta_at": 0.0, "view": (0.0, None), "ready": False, "rr": 0, "legs": (0.0, None, {})}
+
+
+def lr_path():
+    return LR["file"] or os.path.join(HERE, "live_ticks.db")
+
+
+def lr_on(now=None):
+    """The master switch, strict (malformed = off), read at most every `flag_every` seconds. Off on the Pi. Never raises."""
+    try:
+        if ROLE_BACKUP:
+            return False
+        now = time.time() if now is None else now
+        at, v = LR_ST["flag"]
+        if 0 <= now - at < LR["flag_every"]:
+            return v
+        v = bool(shared_flag("live_recorder", strict=True))
+        LR_ST["flag"] = (now, v)
+        return v
+    except Exception:
+        return False
+
+
+def lr_enqueue(kind, row):
+    """Bounded queue, drop-oldest. Never raises, never blocks beyond its own tiny lock."""
+    try:
+        with LR_ST["lock"]:
+            q = LR_ST["q"]
+            if q is None:
+                q = LR_ST["q"] = []
+            q.append((kind, row))
+            over = len(q) - LR["q_max"]
+            if over > 0:
+                del q[:over]
+                LR_ST["drops"] += over
+    except Exception:
+        LR_ST["errors"] += 1
+
+
+def lr_err(where=""):
+    LR_ST["errors"] += 1
+
+
+def lr_legs_peek(now):
+    """{combo ticker: [leg dicts]} from the legs file the engine already keeps, READ-ONLY and at most every `legs_every` seconds (and
+    only re-parsed when the file changed). Never a Kalshi call, never a write, never the engine's own leg reader (which can fetch and
+    marks combos for review): a combo whose legs are not in the file yet is simply not recorded until they are. Never raises."""
+    try:
+        at, mt, got = LR_ST["legs"]
+        if at and now - at < LR["legs_every"]:
+            return got
+        try:
+            m = os.path.getmtime(LEGS_CACHE)
+        except OSError:
+            m = None
+        if m is not None and m != mt:
+            raw = load_json(LEGS_CACHE, {})
+            got = ({k: v for k, v in raw.items() if isinstance(v, list) and not str(k).startswith("_")}
+                   if isinstance(raw, dict) else {})
+        LR_ST["legs"] = (now, m, got)
+        return got
+    except Exception:
+        lr_err("legs")
+        return {}
+
+
+def lr_targets(now):
+    """{ticker: league} for the games in play we hold or consider: PRICE_WATCH (what the engine already watches) plus the held
+    singles in the cached account read (ACCT_POS, peeked, never fetched), plus the legs of held combos (from the cached legs file;
+    the combo's own market is not recorded, its legs are). A game counts as in play on its cached ESPN state, or
+    on its kickoff window when no state is cached. Capped (games, tickers); nearest-to-now first. Reads caches only."""
+    cand = {}
+    for t, w in list(PRICE_WATCH.items()):
+        try:
+            if w[0] >= now:
+                cand[t] = w[1]
+        except Exception:
+            continue
+    held_combos = []
+    for p in list(ACCT_POS.get("items") or []):
+        try:
+            t = p.get("ticker") or p.get("market_ticker")
+            n = float(p.get("position_fp") or p.get("position") or 0)
+            if t and abs(n) > 0.005:
+                if is_combo(t):
+                    held_combos.append(t)
+                else:
+                    cand.setdefault(t, None)
+        except Exception:
+            continue
+    if held_combos:                                          # a held combo is recorded through its legs (each leg's own market quote)
+        legs = lr_legs_peek(now)
+        for c in held_combos:
+            for l in legs.get(c) or ():
+                try:
+                    lt = l.get("ticker")
+                    if lt and not is_combo(lt):
+                        cand.setdefault(lt, None)
+                except Exception:
+                    continue
+    out, games = [], {}
+    for t, kick in cand.items():
+        try:
+            code = ticker_sport(t)
+            if not code or is_combo(t):
+                continue
+            sc = leg_score({"ticker": t, "side": "yes"})
+            st = (sc or {}).get("state")
+            if st == "in":
+                pass
+            elif sc is None and kick and kick - LR["pre_secs"] <= now <= kick + ((SPORTS.get(code) or {}).get("hours") or 3.5) * 3600:
+                pass
+            else:
+                continue
+            out.append((abs((kick or now) - now), t, code, "-".join(t.split("-")[:2])))
+        except Exception:
+            continue
+    out.sort()
+    res = {}
+    for _, t, code, ev in out:
+        if ev not in games and len(games) >= LR["max_games"]:
+            continue
+        if len(res) >= LR["max_tickers"]:
+            break
+        games[ev] = code
+        res[t] = code
+    return res
+
+
+def _lr_get_books(tickers):
+    """One public batch order-book read, parsed with the pure book_info. {ticker: (bid, ask)}. Raises on ANY reply that is not OK
+    (429, 5xx, but also 400 / 401 / 403 / 404...), so the caller backs off and counts it: an unexplained refusal is never read as
+    'no prices' and never hammered."""
+    f = LR["fetch"]
+    if f is not None:
+        return f(tickers)
+    out = {}
+    if len(tickers) == 1:
+        r = requests.get(f"{KALSHI}/markets/{tickers[0]}/orderbook", timeout=8)
+        if not r.ok:
+            raise RuntimeError(f"status {r.status_code}")
+        i = book_info(r.json())
+        out[tickers[0]] = (i.get("bid"), i.get("ask"))
+        return out
+    r = requests.get(f"{KALSHI}/markets/orderbooks", params={"tickers": list(tickers)}, timeout=8)
+    if not r.ok:
+        raise RuntimeError(f"status {r.status_code}")
+    for row in r.json().get("orderbooks") or []:
+        t = row.get("ticker")
+        if t in tickers:
+            i = book_info(row)
+            out[t] = (i.get("bid"), i.get("ask"))
+    return out
+
+
+def lr_poll(tickers, now):
+    """Maybe read the books. Returns {ticker: (bid, ask)} (empty when it did not, or could not). Honors the shared account cooldown
+    (skip entirely), its own back-off and the per-minute budget. A list longer than `chunk` (100, Kalshi's limit) is read in rotating
+    chunks, one chunk a poll, so every ticker is reached and the call rate does not change."""
+    if not tickers or acct_cooldown_left() > 0:
+        return {}
+    if now < LR_ST["back_until"] or now - LR_ST["poll_at"] < LR["poll_every"]:
+        return {}
+    calls = LR_ST["calls"] = [c for c in LR_ST["calls"] if now - c < 60]
+    if len(calls) >= LR["calls_per_min"]:
+        return {}
+    size = max(1, min(int(LR["chunk"]), 100))
+    allt = list(tickers)
+    parts = [allt[i:i + size] for i in range(0, len(allt), size)]
+    tks = parts[LR_ST["rr"] % len(parts)]
+    LR_ST["poll_at"] = now
+    calls.append(now)
+    try:
+        got = _lr_get_books(tks)
+        LR_ST["fails"] = 0
+        LR_ST["rr"] += 1
+        return got or {}
+    except Exception:
+        LR_ST["fails"] = min(LR_ST["fails"] + 1, 8)
+        LR_ST["back_until"] = now + min(LR["back_base"] * 2 ** (LR_ST["fails"] - 1), LR["back_max"])
+        LR_ST["errors"] += 1
+        return {}
+
+
+def lr_quote_rows(targets, polled, now):
+    """Rows for tickers whose bid/ask changed, or whose last row is `heartbeat` old. Source: this tick's poll, else the engine's
+    PRICE_SEEN when it is fresher than `stale` seconds (no call)."""
+    rows = []
+    for t, code in targets.items():
+        try:
+            if t in polled:
+                bid, ask = polled[t]
+                src, at = "book", now
+            else:
+                seen = PRICE_SEEN.get(t)
+                if not seen or now - seen[0] > LR["stale"]:
+                    continue
+                at, bid, ask, src = seen[0], seen[1], seen[2], "seen"
+            if bid is None and ask is None:
+                continue
+            last = LR_ST["last_q"].get(t)
+            if last and (last[1], last[2]) == (bid, ask) and now - last[0] < LR["heartbeat"]:
+                continue
+            if last and src == "seen" and at <= last[3]:
+                continue
+            mid = round((bid + ask) / 2, 4) if bid is not None and ask is not None else None
+            rows.append((round(now, 3), t, code, "-".join(t.split("-")[:2]), bid, ask, mid, src))
+            LR_ST["last_q"][t] = (now, bid, ask, at)
+        except Exception:
+            LR_ST["errors"] += 1
+    if len(LR_ST["last_q"]) > 5000:
+        LR_ST["last_q"].clear()
+    return rows
+
+
+_LR_CLOCK = re.compile(r"^\s*(\d{1,2}:\d{2}(?:\.\d+)?|\d+\.\d)\s*-\s*(.+?)\s*$")
+_LR_EVENT = re.compile(r"^\d{2}[A-Z]{3}\d{2}(?:\d{4})?([A-Z]{4,14})$")
+
+
+def lr_event_of(t):
+    return "-".join(str(t).split("-")[:2]).upper()
+
+
+def lr_game_of(tickers, code):
+    """The live game record (the engine's own score entry, from the SCORES_BY cache) for the markets of ONE event, found the way the
+    engine finds a pick's game: `leg_score` (team code -> team name through the league tables, the ESPN `@ABBR` key, the pick's own day).
+    A market with no team in its name (a total, a spread) borrows the event's other markets, then tries the two team codes written in the
+    event name. Never a substring test on the event text (that read NO inside NOV and LA inside LAL, and missed GS/GSW, NY/NYK)."""
+    for t in tickers:
+        try:
+            sc = leg_score({"ticker": t, "side": "yes"})
+        except Exception:
+            LR_ST["errors"] += 1
+            continue
+        if sc:
+            return sc
+    try:
+        t0 = tickers[0]
+        pre, ev = "-".join(t0.split("-")[:1]), t0.split("-")[1] if t0.count("-") >= 1 else ""
+        m = _LR_EVENT.match(ev.upper())
+        if not m:
+            return None
+        tail, teams = m.group(1), sport_teams(code)
+        for i in range(2, len(tail) - 1):
+            x, y = tail[:i], tail[i:]
+            if teams and not (x in teams and y in teams):
+                continue
+            for me, other in ((x, y), (y, x)):
+                for alias in (me,) + tuple(NFL_ALIAS.get(me, ())) + tuple(AHL_ALIAS.get(me, ())):
+                    sc = leg_score({"ticker": f"{pre}-{ev}-{alias}", "side": "yes"})
+                    if sc and (teams or str(sc.get("opp_abbr") or "").upper() in (other,) + tuple(NFL_ALIAS.get(other, ()))
+                               + tuple(AHL_ALIAS.get(other, ()))):
+                        return sc
+    except Exception:
+        LR_ST["errors"] += 1
+    return None
+
+
+def lr_possession(code, sc):
+    """Who has the ball, from BOTH team entries of the game: (team abbreviation | 'none' | 'unknown', 'home' | 'away' | 'none' | 'unknown').
+    'none' = ESPN sent the football situation and nobody has the ball (kickoff, between drives); 'unknown' = no possession data for
+    this sport or this moment (basketball, hockey, no situation sent). Home / away comes from ESPN's own marker; 'unknown' when absent."""
+    abbr, oabbr = str(sc.get("abbr") or "").upper(), str(sc.get("opp_abbr") or "").upper()
+    by = (SCORES_BY.get(code) or {}).get("by") or {}
+    opp = next((g for g in (by.get("@" + oabbr) or ()) if g.get("game") == sc.get("game")), None) \
+        or next((g for g in (by.get(sc.get("opp_name") or "") or ()) if g.get("game") == sc.get("game")), None) or {}
+    sit = sc.get("situation") if isinstance(sc.get("situation"), dict) else (opp.get("situation") if isinstance(opp.get("situation"), dict) else None)
+    if sc.get("ball"):
+        who = abbr
+    elif opp.get("ball"):
+        who = oabbr
+    elif sit:
+        who = str(sit.get("possAbbr") or "").upper() or "none"
+    else:
+        return "unknown", "unknown"
+    if who == "none":
+        return "none", "none"
+    home = {abbr: sc.get("home"), oabbr: opp.get("home") if "home" in opp else (None if sc.get("home") is None else not sc.get("home"))}.get(who)
+    return who[:8], ("unknown" if home is None else "home" if home else "away")
+
+
+def lr_game_rows(targets, now):
+    """ESPN state rows from the SCORES_BY cache (no ESPN call), only for games in play that one of the targets is on, and only when
+    score, period / clock or possession changed. Teams are ordered by abbreviation so the two aliases of a game read the same."""
+    events = {}
+    for t, code in targets.items():
+        events.setdefault((code, lr_event_of(t)), []).append(t)
+    rows, done = [], set()
+    for (code, _ev), tks in events.items():
+        try:
+            g = lr_game_of(tks, code)
+            gid = (g or {}).get("game")
+            if not g or not gid or (code, gid) in done or g.get("state") != "in":
+                continue
+            done.add((code, gid))
+            a, b = (g.get("abbr") or "").upper(), (g.get("opp_abbr") or "").upper()
+            if not a or not b:
+                continue
+            me, opp = int(g.get("me") or 0), int(g.get("opp") or 0)
+            if a > b:
+                a, b, me, opp = b, a, opp, me
+            detail = str(g.get("detail") or "")[:60]
+            m = _LR_CLOCK.match(detail)
+            clock, period = (m.group(1), m.group(2)) if m else ("", detail)
+            poss, side = lr_possession(code, g)
+            sig = (a, b, me, opp, period, clock, poss, side)
+            if LR_ST["game_sig"].get((code, gid)) == sig:
+                continue
+            LR_ST["game_sig"][(code, gid)] = sig
+            frac = g.get("frac")
+            rows.append((round(now, 3), code, str(gid), a, b, me, opp, period, clock, poss,
+                         round(float(frac), 4) if isinstance(frac, (int, float)) and not isinstance(frac, bool) else None, side))
+        except Exception:
+            LR_ST["errors"] += 1
+    if len(LR_ST["game_sig"]) > 2000:
+        LR_ST["game_sig"].clear()
+    return rows
+
+
+def lr_tick(now=None):
+    """One collection pass (about once a second): queue this second's rows. Returns the number queued. Never raises."""
+    try:
+        now = time.time() if now is None else now
+        if not lr_on(now):
+            return 0
+        targets = lr_targets(now)
+        if not targets:
+            return 0
+        n = 0
+        for r in lr_quote_rows(targets, lr_poll(list(targets), now), now):
+            lr_enqueue("q", r)
+            n += 1
+        for r in lr_game_rows(targets, now):
+            lr_enqueue("g", r)
+            n += 1
+        return n
+    except Exception:
+        lr_err("tick")
+        return 0
+
+
+LR_SCHEMA = ("create table if not exists lt_quote(ts real, ticker text, league text, game text, bid real, ask real, mid real, src text);"
+             "create index if not exists lt_quote_t on lt_quote(ts);"
+             "create table if not exists lt_game(ts real, league text, game text, team_a text, team_b text, score_a int, score_b int, "
+             "period text, clock text, poss text, frac real, poss_side text);"
+             "create index if not exists lt_game_t on lt_game(ts);"
+             "create table if not exists lt_meta(k text primary key, v real);")
+
+
+def lr_db():
+    """The recorder's OWN connection (never the history file's). None when it cannot be opened (retried every 5 minutes)."""
+    import sqlite3
+    if LR_ST["db"] is not None:
+        return LR_ST["db"]
+    if time.time() - LR_ST["db_fail_at"] < 300:
+        return None
+    try:
+        db = sqlite3.connect(lr_path(), timeout=3, check_same_thread=False, isolation_level=None)
+        db.execute("pragma journal_mode=wal")
+        db.execute("pragma busy_timeout=3000")
+        db.execute("pragma synchronous=normal")
+        db.executescript(LR_SCHEMA)
+        if "poss_side" not in {r[1] for r in db.execute("pragma table_info(lt_game)").fetchall()}:
+            db.execute("alter table lt_game add column poss_side text")      # a file made by the first version
+        LR_ST["db"] = db
+        return db
+    except Exception:
+        LR_ST["db_fail_at"] = time.time()
+        lr_err("open")
+        return None
+
+
+_LR_INS = {"q": "insert into lt_quote(ts, ticker, league, game, bid, ask, mid, src) values(?,?,?,?,?,?,?,?)",
+           "g": "insert into lt_game(ts, league, game, team_a, team_b, score_a, score_b, period, clock, poss, frac, poss_side) "
+                "values(?,?,?,?,?,?,?,?,?,?,?,?)"}
+
+
+def lr_housekeep(now):
+    """Hourly retention. Runs whether the switch is on or off (old rows still go); it never CREATES the file, so a recorder that was never
+    on leaves nothing behind."""
+    if now - LR_ST["prune_at"] < LR["prune_every"]:
+        return
+    if LR_ST["db"] is None and not os.path.exists(lr_path()):
+        LR_ST["prune_at"] = now
+        return
+    lr_prune(now)
+
+
+def lr_flush(now=None):
+    """Write the queued rows in batches with executemany (one transaction a batch). Returns rows written. Never raises. A row that
+    cannot be written is dropped and counted, never retried forever. Switch off: the queue is thrown away and NOTHING is written (no rows,
+    no status numbers); only the hourly retention still runs."""
+    try:
+        now = time.time() if now is None else now
+        with LR_ST["lock"]:
+            q, LR_ST["q"] = LR_ST["q"] or [], []
+        if not lr_on(now):                                  # switched off (possibly with rows queued): discarded, not written
+            lr_housekeep(now)
+            return 0
+        if not q:
+            lr_meta(now)
+            lr_housekeep(now)
+            return 0
+        db = lr_db()
+        if db is None:
+            LR_ST["drops"] += len(q)
+            return 0
+        wrote = 0
+        for i in range(0, len(q), LR["batch"]):
+            chunk = q[i:i + LR["batch"]]
+            try:
+                db.execute("begin")
+                for kind in ("q", "g"):
+                    rows = [r for k, r in chunk if k == kind]
+                    if rows:
+                        db.executemany(_LR_INS[kind], rows)
+                db.execute("commit")
+                wrote += len(chunk)
+            except Exception:
+                lr_err("write")
+                LR_ST["drops"] += len(chunk)
+                try:
+                    if db.in_transaction:
+                        db.execute("rollback")
+                except Exception:
+                    pass
+        if wrote:
+            LR_ST["rows"] += wrote
+            LR_ST["last_write"] = now
+            LR_ST["wrote"] = [w for w in LR_ST["wrote"] if now - w[0] < 60] + [(now, wrote)]
+        lr_meta(now)
+        lr_housekeep(now)
+        return wrote
+    except Exception:
+        lr_err("flush")
+        return 0
+
+
+def lr_meta(now, force=False):
+    """The few numbers the status line shows, saved in the recorder's own file so the web app's process can read them."""
+    try:
+        if not force and now - LR_ST["meta_at"] < 10:
+            return
+        db = LR_ST["db"]
+        if db is None:
+            return
+        LR_ST["meta_at"] = now
+        per_min = float(sum(n for t, n in LR_ST["wrote"] if now - t < 60))
+        vals = {"at": now, "rows_min": per_min, "drops": float(LR_ST["drops"]), "errors": float(LR_ST["errors"]),
+                "rows": float(LR_ST["rows"]), "last_write": float(LR_ST["last_write"])}
+        db.executemany("insert or replace into lt_meta(k, v) values(?,?)", list(vals.items()))
+    except Exception:
+        lr_err("meta")
+
+
+def lr_prune(now=None):
+    """Retention: rows older than `keep_days` go, then, while the live pages exceed `max_mb`, the oldest fifth of each table. Never raises."""
+    try:
+        now = time.time() if now is None else now
+        LR_ST["prune_at"] = now
+        db = lr_db()
+        if db is None:
+            return 0
+        cut = now - LR["keep_days"] * 86400
+        gone = 0
+        for tb in ("lt_quote", "lt_game"):
+            gone += db.execute(f"delete from {tb} where ts < ?", (cut,)).rowcount or 0
+        for _ in range(25):
+            pages = db.execute("pragma page_count").fetchone()[0] - db.execute("pragma freelist_count").fetchone()[0]
+            if pages * db.execute("pragma page_size").fetchone()[0] <= LR["max_mb"] * 1048576:
+                break
+            for tb in ("lt_quote", "lt_game"):
+                gone += db.execute(f"delete from {tb} where rowid in (select rowid from {tb} order by ts limit "
+                                   f"max(1, (select count(*) from {tb}) / 5))").rowcount or 0
+        try:
+            db.execute("pragma wal_checkpoint(passive)")
+        except Exception:
+            pass
+        return gone
+    except Exception:
+        lr_err("prune")
+        return 0
+
+
+def lr_collect_loop(stop):
+    while not stop.is_set():
+        try:
+            lr_tick()
+        except Exception:
+            lr_err("loop")
+        stop.wait(LR["tick"])
+
+
+def lr_write_loop(stop):
+    while not stop.is_set():
+        try:
+            lr_flush()
+        except Exception:
+            lr_err("loop")
+        stop.wait(LR["write_every"])
+
+
+def lr_start():
+    """Start the two daemon threads once (collector, writer). Not on the Pi. Never raises; returns True when running."""
+    try:
+        if ROLE_BACKUP:
+            return False
+        if any(t.is_alive() for t in LR["threads"]):
+            return True
+        stop = LR["stop"] = threading.Event()
+        LR["threads"] = [threading.Thread(target=lr_collect_loop, args=(stop,), daemon=True, name="live-rec-collect"),
+                         threading.Thread(target=lr_write_loop, args=(stop,), daemon=True, name="live-rec-write")]
+        for t in LR["threads"]:
+            t.start()
+        return True
+    except Exception:
+        lr_err("start")
+        return False
+
+
+def lr_stop(wait=5.0):
+    """Ask both threads to finish and wait for them. True when both are gone. The recorder can be started again afterwards."""
+    try:
+        if LR["stop"] is not None:
+            LR["stop"].set()
+        end = time.time() + wait
+        for t in LR["threads"]:
+            t.join(max(0.0, end - time.time()))
+        return not any(t.is_alive() for t in LR["threads"])
+    except Exception:
+        lr_err("stop")
+        return False
+
+
+def live_recorder_view(now=None, max_age=10):
+    """The status line for the health view: {'on', 'line', 'rows_min', 'drops', 'age'} read from the recorder's own file (so the web
+    app's process sees the watcher's recorder). Rows a minute, drops and seconds since the last write; no money. Never raises."""
+    now = time.time() if now is None else now
+    try:
+        at, v = LR_ST["view"]
+        if v is not None and 0 <= now - at < max_age:
+            return v
+        if not lr_on(now):
+            v = {"on": False, "line": "Live recorder: off."}
+        else:
+            import sqlite3
+            p = lr_path()
+            m = {}
+            if os.path.exists(p):
+                db = sqlite3.connect(f"file:{p}?mode=ro", uri=True, timeout=2)
+                try:
+                    m = dict(db.execute("select k, v from lt_meta").fetchall())
+                finally:
+                    db.close()
+            if not m or now - m.get("at", 0) > 180:
+                v = {"on": True, "line": "Live recorder: waiting (nothing in play, or not running)."}
+            else:
+                age = max(0, int(now - m.get("last_write", 0))) if m.get("last_write") else None
+                v = {"on": True, "rows_min": int(m.get("rows_min", 0)), "drops": int(m.get("drops", 0)), "errors": int(m.get("errors", 0)),
+                     "age": age, "line": f"Live recorder: {int(m.get('rows_min', 0))} rows/min, {int(m.get('drops', 0))} dropped, {int(m.get('errors', 0))} errors, last write "
+                                         + (f"{age} s ago." if age is not None else "never.")}
+        LR_ST["view"] = (now, v)
+        return v
+    except Exception:
+        return {"on": None, "line": "Live recorder: status not available."}
 
 
 # ---- signal events (news + game context recorder, write-only): PETE chose to RECORD two signal families and test them

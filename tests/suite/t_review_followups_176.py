@@ -32,6 +32,9 @@ def mutate(name, old, new):
 # 1. N1: the chooser table's column adds go through _add_column, on an old table too
 src = func_src("_chooser_table")
 ok("N1 acted, ev_dd, rule_v, bid_src, the late-scoring columns and the explore source/contracts columns are added with _add_column", src.count('_add_column("chooser_shadow') == 6 and "alter table chooser_shadow" not in src)
+lsrc = func_src("_lqs_add_columns")      # (cleanups 2) the H4 shadow columns are added by _lqs_add_columns, also through _add_column
+ok("N1 every chooser_shadow column add goes through _add_column, the H4 ones in _lqs_add_columns too", lsrc.count('_add_column("chooser_shadow"') == 1 and "alter table" not in lsrc.lower()
+   and ENG.lower().count("alter table chooser_shadow") == 0 and "_lqs_add_columns()" in src)
 E.store_x("drop table if exists chooser_shadow"); E.CH_BUF["ddl"] = None
 E.store_x("create table chooser_shadow(id integer primary key autoincrement, ts real, ticker text)")
 ok("N1 an old table gets the added columns", E._chooser_table() is True and {"acted", "ev_dd", "rule_v", "bid_src", "late_c", "gain_late_c"} <= {c["name"] for c in E.store_rows("pragma table_info(chooser_shadow)")})
@@ -97,7 +100,7 @@ finally:
 ok("N4 an error after the order was sent goes to the unknown-outcome handler", "sent = True" in hs and "_chooser_hedge_unknown(t, lab, out)" in hs
    and hs.index("sent = True") < hs.index("place_hedge(t, hg=hg, auto=True)"))
 asn = func_src("auto_sell_now")
-ok("N3 hedge and double down do not start past the pass budget", asn.index("AUTO_CASH_BUDGET:\n                            continue") < asn.index("chooser_hedge_pick(t, h)"))
+ok("N3 hedge and double down do not start past the pass budget", asn.index("AUTO_CASH_BUDGET:\n                                continue") < asn.index("chooser_hedge_pick(t, h)"))
 out = []
 E.MINE.setdefault("hold", {})
 unk = {}
