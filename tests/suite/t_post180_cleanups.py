@@ -93,7 +93,7 @@ E.CFG.update(chooser_graduated=True)
 E._chooser_table = lambda: True
 E.STORE["db"] = True
 saved = [{"ticker": "S1", "ts": NOW - 20, "giveup": 2.5, "would_do": "SELL"}]
-E.store_rows = lambda q, p=(): saved if "select ticker, ts" in q else [{"n": 0}]
+E.store_rows = E.store_rows_strict = lambda q, p=(): saved if "select ticker, ts" in q else [{"n": 0}]
 E.chooser_grad_posts = lambda now: {}
 E.fa_check = lambda **k: {"cap": 10.0}
 E.trading_paused = lambda: False
@@ -124,7 +124,7 @@ def _rows(q, p=()):
         seen.append(("during", list(E.CH_GRAD["pend"]), E.chooser_grad_used(NOW)))   # the refresh is mid-way: the pending entry still counts
         return [] if len(reads) == 1 else [{"ticker": "S2", "ts": NOW - 20, "giveup": 3.0, "would_do": "SELL"}]
     return [{"n": 0}]
-E.store_rows = _rows
+E.store_rows = E.store_rows_strict = _rows
 E.chooser_grad_refresh(NOW, force=True)
 ok("one select only (the total and the flush set come from the same rows)", len(reads) == 1)
 ok("mid-refresh the pending entry still counts once", seen and abs(seen[0][2] - 3.0) < 1e-9)
@@ -169,3 +169,33 @@ b = ENG.index("_fa_pass_begin()", i)
 ok("the sell pass opens and closes the candidate loop around the per-combo scan",
    b < ENG.index('for t, h in list(MINE["hold"].items()):', b) < ENG.index("_fa_pass_end()", b) < ENG.index("chooser_ask_run(ask_later", b)
    and ENG.index("_fa_pass_end()", b) - ENG.index('for t, h in list(MINE["hold"].items()):', b) < 12000)
+
+
+# ---- post-180 cleanups 2 (docs/changes/254): the count is read under the lock, and a failed read keeps the old totals (fails closed)
+fresh()
+E.CH_GRAD.update(spent=0.0, acts=3, limit=100.0, ran=0.0, at=0.0)
+E.CH_GRAD["pend"] = [(NOW - 10, "C1", 1.0), (NOW - 5, "C2", 1.0)]
+ok("the act count is the saved acts plus the unsaved approvals", E.chooser_grad_count(NOW) == 5)
+ok("the count is computed under GRAD_LOCK", "GRAD_LOCK" in E.chooser_grad_count.__code__.co_names)
+ok("the budget check reads the count through the helper, not the bare fields", "chooser_grad_count(now)" in ENG[ENG.index("def chooser_grad_budget_ok("):ENG.index("def chooser_grad_spend(")]
+   and 'CH_GRAD["acts"]' not in ENG[ENG.index("def chooser_grad_budget_ok("):ENG.index("def chooser_grad_spend(")])
+E.CH_GRAD["pend"] = [(NOW - 10, "C%d" % i, 0.0) for i in range(7)]
+ok("3 saved + 7 unsaved is 10 acts: the cap stops the next one", E.chooser_grad_budget_ok(0.0, limit=100.0, now=NOW) is False)
+E.CH_GRAD["pend"] = [(NOW - 10, "C%d" % i, 0.0) for i in range(6)]
+ok("3 saved + 6 unsaved is 9 acts: one more fits", E.chooser_grad_budget_ok(0.0, limit=100.0, now=NOW) is True)
+
+# a failed read of the saved rows: the old totals stay, the slice is switched off (so the old rules decide); a good read afterwards recovers
+fresh()
+E.CH_GRAD.update(spent=7.5, acts=4, limit=9.0, ran=0.0, at=NOW, fills=12)
+def _boom(q, p=()):
+    raise RuntimeError("db gone")
+E.store_rows = E.store_rows_strict = _boom
+E.chooser_grad_refresh(NOW, force=True)
+ok("a failed read keeps the previous spend and act count", abs(E.CH_GRAD["spent"] - 7.5) < 1e-9 and E.CH_GRAD["acts"] == 4 and abs(E.CH_GRAD["limit"] - 9.0) < 1e-9)
+ok("a failed read does not open the budget", E.chooser_grad_budget_ok(2.0, limit=9.0, now=NOW) is False and E.chooser_grad_budget_ok(1.0, limit=9.0, now=NOW) is True)
+ok("a failed read switches the slice off, as before", E.CH_GRAD["at"] == 0.0 and E.CH_GRAD["fr"] == {"SELL": {}, "CUT": {}, "HEDGE": {}})
+ok("the refresh reads through store_rows_strict", "store_rows_strict(" in ENG[ENG.index("def chooser_grad_refresh("):ENG.index("def chooser_live_fraction(")]
+   and "store_rows(" not in ENG[ENG.index("def chooser_grad_refresh("):ENG.index("def chooser_live_fraction(")])
+E.store_rows = E.store_rows_strict = lambda q, p=(): [] if "select ticker, ts" in q else [{"n": 0}]
+E.chooser_grad_refresh(NOW + 1, force=True)
+ok("a good read of no rows is a real zero (it recovers)", E.CH_GRAD["spent"] == 0.0 and E.CH_GRAD["acts"] == 0)
