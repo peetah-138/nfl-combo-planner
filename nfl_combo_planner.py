@@ -9596,6 +9596,10 @@ def live_view(mine, views, plan, chance_one, balance):
             v["ch_sell"] = bool(tks and CFG.get("auto_sell") and not hands_off(t) and not trading_paused() and chooser_live_on() and not ROLE_BACKUP and _chooser_full_auto() and chooser_live_gate(bet_key(tks), None)[0])
         except Exception:
             v["ch_sell"] = False
+        try:                                       # display only: the per-game CUT / HEDGE switch is on and Full auto is on (the card must not promise a cut or hedge the switch forbids)
+            v["ch_cuthedge"] = bool(chooser_cuthedge_on() and not ROLE_BACKUP and _chooser_full_auto())
+        except Exception:
+            v["ch_cuthedge"] = False
         v.update(card_verdict(t, h))               # display only: what the per-combo chooser would do, in words (reads memory, never raises)
         try:                                       # the REAL smart-sell line and why it isn't selling (display only)
             v.update(smart_trigger(t, h))
@@ -28245,7 +28249,7 @@ FAL_NOT_WIRED = (
     ("Broad practice run", "it has no pass mark yet, and no full-auto number depends on it"),
     ("Ranking practice run", "paper only: it has no pass mark yet, and no full-auto number depends on it"),
     ("Slate practice run", "it has no pass mark yet, and no full-auto number depends on it"),
-    ("Slate allocation practice run", "paper only: its pass mark is measured and reported, but nothing reads it and no full-auto number depends on it"),
+    ("Slate allocation practice run", "paper only: its pass mark is measured and reported, but nothing reads it unless the slate feed switch (slate_feed, off by default) is on, and then only in a league whose slate gate says QUALIFIES; otherwise no full-auto number depends on it"),
     ("Prop practice run", "it has no pass mark yet, and no full-auto number depends on it"),
     ("Bitcoin daily ladder practice run", "paper only: it has no pass mark yet, and no full-auto number depends on it"),
     ("Weekly gas practice run", "paper only: it has no pass mark yet, and no full-auto number depends on it"),

@@ -10,7 +10,7 @@ d = tempfile.mkdtemp(); p = os.path.join(d, "h.db")
 con = sqlite3.connect(p)
 con.execute("create table chooser_shadow(id integer primary key, ts real, ticker text, kind text, side text, league text, would_do text, rules_did text, "
             "reason text, q real, lam real, cost_c real, bid_c real, slip real, hedge_c real, legs_left integer, live integer, ev_hold real, ev_sell real, "
-            "ev_hedge real, ev_cut real, rules_val_c real, out integer, held_c real, rules_c real, chooser_c real, gain_c real, scored integer)")
+            "ev_hedge real, ev_cut real, rules_val_c real, out integer, held_c real, rules_c real, chooser_c real, gain_c real, scored integer, bid_src text)")
 con.execute("create table chooser_edge(id integer primary key, ts real, ticker text, leg text, side text, kind text, league text, q real, ask_c real, fee_c real, edge_c real, out integer, gain_c real)")
 con.execute("create table chooser_exposure(id integer primary key, ts real, n_open integer, n_live integer, top_leg_pct real, top_game_pct real, shared_combos integer, at_risk_pct real)")
 for i in range(30):
@@ -18,6 +18,7 @@ for i in range(30):
                 (1000 + i, "T%d" % i, "combo", "yes", "nba", "SELL", "HOLD", 10.0 + (1.0 if i % 2 else -1.0), 1, 0))
 con.execute("insert into chooser_shadow(ts,ticker,kind,side,league,would_do,rules_did,gain_c,scored,out) values(?,?,?,?,?,?,?,?,?,?)", (2000, "A1", "combo", "yes", "nba", "HOLD", "HOLD", 0.0, 1, 1))
 con.execute("insert into chooser_shadow(ts,ticker,kind,side,league,would_do,rules_did,gain_c,scored,out) values(?,?,?,?,?,?,?,?,?,?)", (2001, "U1", "combo", "yes", "nba", "SELL", "HOLD", None, 1, 1))
+con.execute("update chooser_shadow set bid_src='probe' where ts in (1000,1001,1002)")   # three scored rows whose bid came from the evidence probe
 con.execute("insert into chooser_edge(ts,ticker,leg,side,kind,league,q,ask_c,fee_c,edge_c,out,gain_c) values(1,'T','L','yes','combo','nba',0.6,50,1.7,8.3,1,48.3)")
 con.execute("insert into chooser_exposure(ts,n_open,n_live,top_leg_pct,top_game_pct,shared_combos,at_risk_pct) values(1,5,2,40.0,50.0,2,12.5)")
 con.commit(); con.close()
@@ -28,6 +29,7 @@ with contextlib.redirect_stdout(buf):
 out = buf.getvalue()
 ok("main exits 0 and prints the three RESULT lines", rc == 0 and all(("RESULT " + k) in out for k in ("chooser_counts", "chooser_gain", "chooser_verdict")))
 ok("the counts line has the rows and what the chooser would do", "RESULT chooser_counts rows=32 scored=32 unscored=1 " in out and "sell=31" in out)
+ok("the split by bid source: scored rows with a probe bid vs the rest, as its own RESULT line", "RESULT chooser_bid_src scored=32 probe=3 real=29" in out and "probe quote 3, real offer or older row 29" in out)
 ok("verdict QUALIFIES on 30 clean disagreeing bets", "RESULT chooser_verdict QUALIFIES" in out)
 ok("agreeing rows and unscored rows are reported but not in the gate", "RESULT chooser_gain n=30 agree=1 " in out)
 ok("no dollar sign anywhere", "$" not in out)

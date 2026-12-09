@@ -41,11 +41,11 @@ def leg(i, res=None):
             "score": "", "sc": None, "src": "", "starts": "Sun 9:30 AM", "sport": "nfl", "side": "yes", "url": ""}
 
 
-def combo(verdict="", reason="", gate=False, auto_sells=True, self_sell=False, ch_sell=True):
+def combo(verdict="", reason="", gate=False, auto_sells=True, self_sell=False, ch_sell=True, ch_cuthedge=True):
     return {"t": T, "i": 24, "label": "Combo 24", "group": "pending", "kind": "waiting", "sports": ["nfl"],
             "p": .4, "pays": 30.0, "cost": 5.0, "back": 0, "live": True, "hold_value": 10.0, "won_some": True,
             "offer": 9.0, "offer_real": True, "offer_live": None, "fair_value": 10.0, "overpay": None, "offer_age": None,
-            "verdict": "hold", "why": "", "threshold": 14.0, "thr_over": False, "ch_sell": ch_sell, "auto_sells": auto_sells,
+            "verdict": "hold", "why": "", "threshold": 14.0, "thr_over": False, "ch_sell": ch_sell, "ch_cuthedge": ch_cuthedge, "auto_sells": auto_sells,
             "ch_verdict": verdict, "ch_reason": reason, "ch_gate": gate, "smart_txt": "",
             "smart_profit": "Take profit: waiting, win chance 21% is below the 50% needed",
             "loss_chip": "Loss cut: off (this league has not earned automatic loss cuts yet)", "moment": None, "hedge": None,
@@ -97,6 +97,12 @@ with sync_playwright() as pw:
     check("would sell, qualified: the chooser's words", r and r["main"] == "Smart check: selling now looks better than holding" and "cents" not in r["main"])
     r = lines(combo("sell", "selling now beats holding by 9.0 cents per contract after fees", gate=True, ch_sell=False))
     check("qualified but per-game selling is off: no sale promised", r and r["main"] == "Smart check says selling looks better, but per-game selling is turned off")
+    r = lines(combo("cut", "x", gate=True, ch_cuthedge=False))
+    check("qualified cut but per-game cutting/hedging is off: no cut promised", r and r["main"] == "Smart check says cutting the loss looks better, but per-game cutting/hedging is turned off")
+    r = lines(combo("hedge", "x", gate=True, ch_cuthedge=False))
+    check("qualified hedge but per-game cutting/hedging is off: no hedge promised", r and r["main"] == "Smart check says hedging looks better, but per-game cutting/hedging is turned off")
+    r = lines(combo("cut", "x", gate=True, ch_cuthedge=True))
+    check("qualified cut with the switch on: the chooser's words", r and r["main"] == "Smart check: cutting the loss now looks better than holding")
     r = lines(combo("sell", "x", gate=True, auto_sells=False))
     check("qualified but the app is not selling this one", r and "not selling this one for you right now" in r["main"])
     r = lines(combo(""))
