@@ -17,9 +17,9 @@ Tightening only, one step, on a share of bets. Each is a skip-only filter that a
 
 - **Share:** nothing below 4 look days, 6 changed bets and 55% chance the step helps. Then 5% rising to a 25% cap with the evidence. Halved when the newest 30% of days lost. Under 2% reads as 0.
 - **Evidence:** a normal-normal posterior on return per stake per day, pooled with the same bar in the other leagues (prior mean shrunk by 10 days), over the bets the step would change.
-- **Budget:** at most 12 bets per setting and 40 in total per week decided differently (a count, no dollars). A bet is counted once; a restart resets only the in-memory count against the saved act rows.
+- **Budget:** at most 12 bets per setting and 40 in total per week decided differently (a count, no dollars). A bet is counted once. The week's count comes from the saved act rows, and a look always runs before the first buy pass after a restart, so a restart cannot reset the budget.
 - **Membership:** a stable hash of the bet id, nested as the share rises, so a bet's answer does not flip from pass to pass.
-- **Fail closed:** any doubt (stale entry over 12 hours, saved value moved, frozen, step still being watched, unreadable evidence or budget, an error) means the old rule decides.
+- **Fail closed:** any doubt (stale entry over 12 hours, saved value moved, frozen, held for the 2 weeks after Pete's undo or the 28 days after an evidence revert, step still being watched, unreadable evidence or budget, an error) means the old rule decides. A look that fails clears the saved shares at once.
 
 ## What does not change
 

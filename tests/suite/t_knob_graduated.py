@@ -94,6 +94,14 @@ thin = rows([(i, 0.2, -0.3, 5.0) for i in range(1, 7)])
 alone = look({"bar:nba": thin})["rows"][0]["p"]
 pooled = [r for r in look({"bar:nba": thin, "bar:nfl": good, "bar:mlb": good})["rows"] if r["key"] == "bar:nba"][0]["p"]
 ok("pooling across leagues lifts a thin league", pooled is not None and alone is not None and pooled > alone, (alone, pooled))
+# a hold after Pete's undo or an evidence revert: the same wait the strict gate keeps
+gh_ = look({"bar:nba": good}, L={"holds": {"bar:nba": NOW + DAY}})
+ok("held after an undo or a revert (14 or 28 days): no entry, noted", "bar:nba" not in gh_["entries"] and gh_["rows"][0]["note"].startswith("held"), gh_["rows"][0])
+ok("a hold that has ended no longer blocks", "bar:nba" in look({"bar:nba": good}, L={"holds": {"bar:nba": NOW - 1}})["entries"])
+ok("a damaged hold record blocks (fail closed)", "bar:nba" not in look({"bar:nba": good}, L={"holds": {"bar:nba": "x"}})["entries"])
+Lh = {"vals": {}, "holds": {"bar:nba": NOW + DAY}}
+E._kg_save(Lh, {"live": True, "entries": {"bar:nba": {"from": 0.0, "to": 0.5, "frac": 0.1, "at": 1, "left": 5, "tleft": 5}}}, {}, NOW)
+ok("save drops an entry for a held key", Lh["grad"] == {})
 # the switch
 E._fa_update(lambda s: s.update(knob_grad=False))
 goff = look({"bar:nba": good})
@@ -105,7 +113,7 @@ E.kg_record({"rows": [], "entries": {}, "live": False}, NOW)      # makes the ta
 for i in range(12):
     E.store_x("insert into knob_grad_act values(?,?,?,?,?,?,?)", (NOW - 3600, "d", "bar", "bar:nba", f"old{i}", 0.0, 0.5))
 gused = look({"bar:nba": good})
-ok("a key's weekly budget used up (from the saved act rows, so a restart can't reset it): no entry", "bar:nba" not in gused["entries"] and "budget" in gused["rows"][0]["note"], gused["rows"][0])
+ok("a key's weekly budget used up (from the saved act rows; a look always runs before the first buy pass after a restart, so a restart can't reset it): no entry", "bar:nba" not in gused["entries"] and "budget" in gused["rows"][0]["note"], gused["rows"][0])
 E.store_x("delete from knob_grad_act")
 for i in range(40):
     E.store_x("insert into knob_grad_act values(?,?,?,?,?,?,?)", (NOW - 3600, "d", "sbev", "sbev:other", f"o{i}", 0, 1))
@@ -161,7 +169,7 @@ ok("the same bets on the next pass are decided the same, counted once", [c["id"]
 small = dict(saved)
 E._fa_update(lambda s: s["lessons"]["grad"]["bar:nba"].update(left=3, at=int(NOW) + 1))
 st2 = E.fa_state()
-E.KG_RUN.update(stamp=None, used={}, total=0, seen=set())
+E.KG_RUN.update(stamp=None, used={}, total=0, seen=set(), wrote=set())
 k4, h4 = E.fal_filter(items, E.fa_state(), NOW + 2)
 ok("the weekly budget caps the bets decided differently", len(h4) == 3, len(h4))
 # stale / moved / frozen / off / quiet-off
@@ -175,6 +183,9 @@ ok("restored value: entry valid again", ("bar", "nba") in E.kg_entries(E.fa_stat
 E._fa_update(lambda s: s["lessons"].setdefault("frozen", {}).update({"bar:nba": True}))
 ok("a frozen setting is ignored", E.kg_entries(E.fa_state(), NOW) == {})
 E._fa_update(lambda s: s["lessons"]["frozen"].pop("bar:nba"))
+E._fa_update(lambda s: s["lessons"].setdefault("holds", {}).update({"bar:nba": NOW + DAY}))
+ok("a held setting is ignored on the buy path", E.kg_entries(E.fa_state(), NOW) == {})
+E._fa_update(lambda s: s["lessons"]["holds"].pop("bar:nba"))
 E._fa_update(lambda s: s.update(knob_grad=False))
 base = E.fal_filter(items, E.fa_state(), NOW)
 ok("switch off: nothing is decided differently, the lists are identical to the saved-values result", base[1] == [] and base[0] == items)
@@ -238,7 +249,7 @@ def mutant(old, new, check):
 
 
 def members_check(M):
-    M.KG_RUN.update(stamp=None, used={}, total=0, seen=set())
+    M.KG_RUN.update(stamp=None, used={}, total=0, seen=set(), wrote=set())
     e = {"key": "bar:nba", "rec": "bar", "frac": 0.05, "from": 0.0, "to": 0.5, "at": 1.0, "left": 10 ** 6, "tleft": 10 ** 6}
     M.combo_cutoff = lambda code, n, legs=None: 0.0
     its = [item(i) for i in range(1000)]
@@ -260,3 +271,28 @@ def loosen_check(M):
     return ("bar", "nba") in M.kg_entries(M.fa_state(), NOW)
 ok("control: the unmutated engine passes the loosen check", loosen_check(E) is False)
 ok("mutant: an explore value that loosens is caught", mutant(' or (b - a) * AP_REG[rec]["sign"] <= 1e-9:', ':', loosen_check))
+
+
+def held_check(M):
+    M._fa_update(lambda s: s.update(on=True, fa_lessons=True, lessons={"vals": {}, "holds": {"bar:nba": NOW + DAY}, "grad": {"bar:nba": {"frac": 0.1, "from": 0.0, "to": 0.5, "at": int(NOW)}}}))
+    return ("bar", "nba") in M.kg_entries(M.fa_state(), NOW)
+ok("control: the unmutated engine ignores a held setting", held_check(E) is False)
+ok("mutant: a held setting still graduating is caught", mutant('or _ap_frozen(L, key) or _ap_held(L, key, now):\n                    continue\n                fr, a, b, at', 'or _ap_frozen(L, key):\n                    continue\n                fr, a, b, at', held_check))
+
+
+def look_hold_check(M):
+    st = M.fa_state(); vals, _ = M._fal_vals(st)
+    g = M.kg_compute(st, vals, {"bar": ({"bar:nba": good}, passes)}, {"holds": {"bar:nba": NOW + DAY}}, NOW)
+    return "bar:nba" in g["entries"]
+ok("control: the unmutated look honours a hold", look_hold_check(E) is False)
+ok("mutant: a look that ignores a hold is caught", mutant('if _ap_held(L, key, now):                    # after Pete', 'if False:                    # after Pete', look_hold_check))
+
+# a look that fails clears the saved shares at once (the old rule decides), not after the 12 hour life
+E._fa_update(lambda s: s.update(on=True, fa_lessons=True, lessons={"vals": {}, "grad": {"bar:nba": {"frac": 0.1, "from": 0.0, "to": 0.5, "at": int(NOW), "left": 5, "tleft": 5}}}))
+ok("setup: an entry is live", ("bar", "nba") in E.kg_entries(E.fa_state(), NOW))
+_real_plan = E._fal_plan
+E._fal_plan = lambda st, now: (_ for _ in ()).throw(RuntimeError("boom"))
+E.FAL_RUN["at"] = 0
+E.fal_tick(E.fa_state(), NOW, log=lambda *a: None)
+E._fal_plan = _real_plan
+ok("a failed look leaves no live share", E.kg_entries(E.fa_state(), NOW) == {} and not E.fa_state()["lessons"].get("grad"))

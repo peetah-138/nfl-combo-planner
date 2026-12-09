@@ -30963,6 +30963,11 @@ def fal_tick(st, now, log=print):
         plan = _fal_plan(st, now)
     except Exception as err:                                 # any error at all: no step
         log("full auto autopilot: no change:", type(err).__name__, err)
+        try:                                                 # (graduated) a look that failed leaves no live share behind (the old rule decides)
+            if (st.get("lessons") or {}).get("grad"):
+                _fa_update(lambda s: s["lessons"].pop("grad", None) if isinstance(s.get("lessons"), dict) else None)
+        except Exception:
+            pass
         return False
     kg_record(plan.get("grad"), now)                         # (graduated) shadow rows: the share each setting would get; counts and percents only
     ap_chal_pass(st, now)                                    # paper challengers: record only, never raises; only the veto-only step confirm (ap_chal_confirm) reads the rows
@@ -31270,7 +31275,7 @@ KG = {"recs": ("bar", "sbev", "skipfilter", "sbwin"), "min_n": 6, "min_days": 4,
       "p_min": 0.55, "zero_below": 0.02, "tau": 0.10, "sd_floor": 0.20, "pool_k": 10, "hold_share": 0.30, "key_week": 12, "week_total": 40,
       "ttl": 12 * 3600, "week": 7 * 86400, "keep_days": 60, "max_rows": 20000, "salt": "knob-explore-v1", "seen_max": 5000}
 KG_LOCK = threading.Lock()
-KG_RUN = {"stamp": None, "used": {}, "total": 0, "seen": set(), "tables": False}
+KG_RUN = {"stamp": None, "used": {}, "total": 0, "seen": set(), "wrote": set(), "tables": False}
 
 
 def _kg_on(st):
@@ -31381,6 +31386,9 @@ def kg_compute(st, vals, loaded, L, now):
                 if _ap_frozen(L, key):
                     row["note"] = "paused by you"
                     continue
+                if _ap_held(L, key, now):                    # after Pete's undo or an evidence revert the strict gate waits out its hold; so does this
+                    row["note"] = "held after undo/revert"
+                    continue
                 lr = last.get(rec) if isinstance(last.get(rec), dict) else None
                 if lr and not lr.get("judged") and lr.get("key") == key:
                     row["note"] = "watching its last step"
@@ -31460,7 +31468,7 @@ def _kg_save(L, g, s, now):
         for key, e in (g.get("entries") or {}).items():
             rec, _lg = _fal_split(key)
             cur = L["vals"].get(key, FAL_START[rec])
-            if rec in KG["recs"] and abs(float(cur) - float(e["from"])) < 1e-9 and not _ap_frozen(L, key):
+            if rec in KG["recs"] and abs(float(cur) - float(e["from"])) < 1e-9 and not _ap_frozen(L, key) and not _ap_held(L, key, now):
                 ents[key] = e
     L["grad"] = ents
 
@@ -31482,7 +31490,7 @@ def kg_entries(st, now):
         for key, e in G.items():
             try:
                 rec, lg = _fal_split(key)
-                if rec not in KG["recs"] or (rec == "sbwin" and not _sbwin_on(st)) or _ap_frozen(L, key):
+                if rec not in KG["recs"] or (rec == "sbwin" and not _sbwin_on(st)) or _ap_frozen(L, key) or _ap_held(L, key, now):
                     continue
                 fr, a, b, at = float(e["frac"]), float(e["from"]), float(e["to"]), float(e["at"])
                 if not (0.0 < fr <= KG["cap"] + 1e-9) or not (0.0 <= now - at <= KG["ttl"]) or not all(map(math.isfinite, (fr, a, b, at))):
@@ -31503,7 +31511,7 @@ def _kg_take(e, cid, commit=True, pv=None):
     it stops at the same budget the real pass would."""
     with KG_LOCK:
         if KG_RUN["stamp"] != e["at"]:
-            KG_RUN.update(stamp=e["at"], used={}, total=0, seen=set())
+            KG_RUN.update(stamp=e["at"], used={}, total=0, seen=set(), wrote=set())
         k = (e["key"], cid)
         if k in KG_RUN["seen"]:
             return True
@@ -31562,9 +31570,14 @@ def _kg_flip(grad, lg, c, now, sim, have, act, pv=None):
 def _kg_act_row(rec, e, c, now):
     """One saved row per bet decided differently (counts only), written from the buy pass; best effort, the skip stands without it."""
     try:
+        wk = (e["key"], str(c.get("id")))
+        if wk in KG_RUN["wrote"]:                            # already saved on an earlier pass: no second write
+            return
         if not KG_RUN["tables"]:
             _kg_tables()
         store_x("insert or ignore into knob_grad_act values(?,?,?,?,?,?,?)", (now, _panel_day(now), rec, e["key"], str(c.get("id")), e["from"], e["to"]))
+        if len(KG_RUN["wrote"]) < KG["seen_max"]:
+            KG_RUN["wrote"].add(wk)
     except Exception:
         pass
 
