@@ -7,7 +7,7 @@
 #  B  the app and the report agree (same clusters, same bootstrap, same verdict)
 #  C  the database read: missing table, unsettled rows, cache, read only
 #  D  live decisions byte-identical with the gate forced to QUALIFIES, to FAILS and broken; one console line per interval
-#  E  source scans: nothing on the buy path mentions it, no network / order / write in the block, no switch that could feed it
+#  E  source scans: nothing on the buy path mentions it, no network / order / write in the block, the live-feed switch is off by default
 #  F  mutants (no cluster floor, no hold-out bar, no bootstrap bar, no beat-the-actual bar, actual floor ignored) are caught
 import os, re, copy, json, tempfile, sqlite3, importlib.util, traceback, datetime as dt, io, contextlib
 os.environ["COMBOWATCH_HOME"] = os.path.abspath("wahome")
@@ -178,8 +178,8 @@ def d_live():
 
 def e_source():
     src = open("wahome/engine.py").read()
-    lo, hi = src.index("SALLOC_GATE = {"), src.index("# ---- paper shadows, part 1")
-    block, outside = src[lo:hi], src[:lo] + src[hi:]
+    lo, hi = src.index("SALLOC_GATE = {"), src.index("# ---- slate PR 3b")       # the live feed (its own test, t_slate_feed_live) sits after the gate
+    block, outside = src[lo:hi], src[:lo] + src[src.index("# ---- paper shadows, part 1"):]
     ok("E the block has no network, sleep, order, sizing or write call",
        not any(w in block for w in ("requests.", "urlopen", "time.sleep", "kalshi_send", "buy_single", "choose_panel(", "FaShareGuard(", "_fa_update", "save_json(", "store_x(", "insert ", "update ", "delete ")))
     refs = [ln.strip()[:80] for ln in outside.splitlines() if re.search(r"salloc_gate|SALLOC_GATE|salloc_feed", ln)]
@@ -189,7 +189,7 @@ def e_source():
         ok(f"E {fn} never mentions the slate gate", m is not None and "salloc" not in m.group(0))
     i = src.index("class FaShareGuard")
     ok("E FaShareGuard never mentions the slate gate", "salloc" not in src[i:i + 6000].split("\n\n\n")[0])
-    ok("E no new setting exists that could feed the slate live", "slate_feed" not in src and E.CFG.get("slate_feed") is None)
+    ok("E the setting that feeds the slate live exists, and is OFF by default (t_slate_feed_live tests it)", E.CFG.get("slate_feed") is False)
 
 
 MUT = (
