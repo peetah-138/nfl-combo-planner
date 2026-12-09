@@ -120,7 +120,7 @@ def put_probe(t, x, age=5):
 def fresh(held=None, price=None, gt=None, ptick=None):
     """Clean state: held combos, no real offer, an optional practice price on C1, the all-QUALIFIES gate, switches on."""
     E.MINE["hold"] = held if held is not None else {"C1": dict(hl)}
-    E.MINE["cash"] = {}; E.MINE["selling"] = set(); E.MINE.pop("ch_probe", None); E.MINE.pop("real_asks", None)
+    E.MINE["cash"] = {}; E.MINE["selling"] = set(); E.MINE.pop("ch_probe", None); E.MINE.pop("real_asks", None); E.MINE.pop("ch_asks", None)
     E.MINE["tp_asked"] = {}
     for k_ in ("ch_line", "ch_pick"):
         E.MINE[k_] = {}
@@ -348,7 +348,7 @@ ok("run SELL: one real request goes out, the normal kind (no practice flag)", n 
 ok("run SELL: the real price is what sits in the cash store, and it is not a practice price", E.MINE["cash"]["C1"].get("rfq") == "R1" and not E.MINE["cash"]["C1"].get("probe"))
 ok("run SELL: a real price that confirms it joins the sale loop as a per-game sell with its line and pick", cands == [("C1", 1.0, "chooser sell")]
    and E.MINE["ch_line"]["C1"] > 0 and E.MINE["ch_pick"]["C1"]["league"] == "nba")
-ok("run SELL: the ask is counted in the shared ask history (per combo and in all)", len(E.MINE["real_asks"]["by"]["C1"]) == 1 and len(E.MINE["real_asks"]["all"]) == 1)
+ok("run SELL: the ask counts in the account-wide hourly total and its OWN per-combo list, never the old rules' per-combo history", len(E.MINE["ch_asks"]["by"]["C1"]) == 1 and len(E.MINE["real_asks"]["all"]) == 1 and "C1" not in E.MINE["real_asks"].get("by", {}))
 lg = asks_logged()
 ok("run SELL: logged in cents and ratios only, no dollar sign, no balance", len(lg) == 1 and lg[0]["why"] == "chooser ask" and "$" not in json.dumps(lg) and lg[0]["chooser"]["gain_c"] > 0)
 ready(price=CUT_P, real=CUT_P - 1.0)
@@ -362,14 +362,14 @@ ok("run HEDGE: the real offer is kept for that next pass", E.MINE["cash"]["C1"].
 ready(real=0.3)
 n, cands, asked = RUN()
 ok("run: the real price is far under the practice price: asked once, nothing queued, asked[t] untouched", n == 1 and cands == [] and asked == {})
-ok("run: ...and the back-off grows (the same doubling the old asks get)", E.MINE["real_asks"]["low"]["C1"] == 1)
+ok("run: ...and the back-off grows (the same doubling the old asks get)", E.MINE["ch_asks"]["low"]["C1"] == 1 and "C1" not in E.MINE["real_asks"].get("low", {}))
 ready()
 n, cands, asked = RUN()
-ok("run: a real price that confirms resets the back-off", E.MINE["real_asks"].get("low", {}).get("C1", 0) == 0)
+ok("run: a real price that confirms resets the back-off", E.MINE["ch_asks"]["low"].get("C1", 0) == 0)
 ready(real=None)
 n, cands, asked = RUN()
 ok("run: an ask that fails (an error answer): no sale queued, asked[t] untouched, back-off grows, no raise",
-   n == 1 and cands == [] and asked == {} and E.MINE["real_asks"]["low"]["C1"] == 1 and E.fresh_offer("C1") is None)
+   n == 1 and cands == [] and asked == {} and E.MINE["ch_asks"]["low"]["C1"] == 1 and E.fresh_offer("C1") is None)
 ready(real=None); REAL_ANSWER["o"] = {"error": "x", "at": time.time(), "offer": "bad"}
 n, cands, asked = RUN()
 ok("run: an answer whose offer is not a number: nothing queued", n == 1 and cands == [])
@@ -430,7 +430,7 @@ ok("throttle: one request per combo per minute: asked 30 s ago, no request", n =
 ready(); E.MINE["real_asks"] = {"by": {"C1": [time.time() - 90]}, "all": [time.time() - 90]}
 n, _, _ = RUN()
 ok("throttle: asked 90 s ago: the request goes out", n == 1)
-m = mutate("chooser_ask_run", "ok, _ = real_ask_gate(t, now, exempt=False)", "ok = True")
+m = mutate("chooser_ask_run", "ok, _ = chooser_ask_gate(t, now)", "ok = True")
 ready(); E.MINE["real_asks"] = {"by": {"C1": [time.time() - 30]}, "all": [time.time() - 30]}
 E.chooser_ask_run = m; n, _, _ = RUN(); E.chooser_ask_run = real_run
 ok("mutant: skipping the shared throttle is caught", n == 1)
@@ -451,9 +451,9 @@ ready(); E.MINE["real_asks"] = {"by": {}, "all": [time.time() - 5 * i for i in r
 ok("reserve: an exempt (lock-in / stop-loss) ask is still open at that point (they keep priority)", E.real_ask_gate("C1", time.time(), exempt=True)[0] and E.real_ask_gate("C1", time.time())[0])
 for lab, old, new, st_ in (("all-combos reserve", '>= REAL_ASK_HOUR_ALL - CH_ASK["reserve_all"]', ">= 10 ** 9", lambda: {"by": {}, "all": [time.time() - 5 * i for i in range(45)]}),
                            ("per-combo reserve", '>= REAL_ASK_HOUR_COMBO - CH_ASK["reserve_combo"]', ">= 10 ** 9", lambda: {"by": {"C1": [time.time() - 100 - 10 * i for i in range(15)]}, "all": []})):
-    mm = mutate("chooser_ask_run", old, new)
+    mm = mutate("chooser_ask_gate", old, new)
     ready(); E.MINE["real_asks"] = st_()
-    E.chooser_ask_run = mm; n, _, _ = RUN(); E.chooser_ask_run = real_run
+    real_g0 = E.chooser_ask_gate; E.chooser_ask_gate = mm; n, _, _ = RUN(); E.chooser_ask_gate = real_g0
     ok("mutant: removing the %s is caught" % lab, n == 1)
 # the old probe's own reserve is unchanged (they do not stack beyond the shared hourly cap)
 ok("probes keep their own reserve of 20 and 5 (unchanged)", E.CH_PROBE["reserve_all"] == 20 and E.CH_PROBE["reserve_combo"] == 5)
@@ -478,9 +478,9 @@ for lab, old, new, cfg in (("the 429 cooldown", "if acct_cooldown_left() > 0 or 
     began_ = time.time() - (100 if cfg is None else 0)
     E.chooser_ask_run = mm; n, _, _ = RUN(began=began_); E.chooser_ask_run = real_run
     ok("mutant: dropping %s is caught" % lab, n == 1)
-mm = mutate("chooser_ask_run", "real_ask_note(t, now)", "pass")
+mm = mutate("chooser_ask_run", "chooser_ask_note(t, now)", "pass")
 ready(); E.chooser_ask_run = mm; RUN(); E.chooser_ask_run = real_run
-ok("mutant: not noting the ask in the shared history is caught", "real_asks" not in E.MINE or not E.MINE["real_asks"].get("all"))
+ok("mutant: not noting the ask is caught", not E.MINE.get("real_asks", {}).get("all") and not any((E.MINE.get("ch_asks", {}).get("by") or {}).values()))
 mm = mutate("chooser_ask_run", "            sent += 1\n            o = get_cash_offer", "            sent += 1\n            asked[t] = now\n            o = get_cash_offer")
 ready(real=0.3); E.chooser_ask_run = mm; n, cands, asked = RUN(); E.chooser_ask_run = real_run
 ok("mutant: writing the old rule's slot on every ask is caught (a failed ask leaves it alone)", "C1" in asked)
@@ -640,4 +640,58 @@ ok("e2e: the old 90 s slot taken: no nominated request", CALLS == [] and ACC == 
 outs, recs = e2e(SELL_P, SELL_P + 1.0, setup=lambda: E.MINE["real_asks"].update(all=[]) if "real_asks" in E.MINE else None)
 ok("e2e: asked[t] is written only by a combo that joins the sale loop (checked above); the sale loop is the old one", ACC == [("C1", None)])
 E.chooser_offer_probe = real_cd2
+
+# ---- review fixes: no queued sale is ever pushed back, and a nomination never slows an old-rule ask on the same combo
+ready(held={"C1": dict(hl), "C2": dict(hl2)}); put_probe("C2", SELL_P)
+n, cands, asked = RUN(queue=("C1",), cands=[("C2", 1.0, "stop loss")])
+ok("queued sale: a stop-loss already in cands: no nominated ask at all", n == 0 and CALLS == [] and cands == [("C2", 1.0, "stop loss")])
+for why_ in ("lock in", "chooser cut", "full slate", "take profit"):
+    ready(); n, _, _ = RUN(cands=[("C2", 1.0, why_)])
+    ok("queued sale: %s already queued: no nominated ask" % why_, n == 0 and CALLS == [])
+ready(); n, _, _ = RUN(cands=[])
+ok("queued sale: nothing queued: the ask goes out", n == 1)
+mm = mutate("chooser_ask_run", "        if cands:\n            return 0", "        if False:\n            return 0")
+ready(); E.chooser_ask_run = mm; n, _, _ = RUN(cands=[("C2", 1.0, "stop loss")]); E.chooser_ask_run = real_run
+ok("mutant: asking while a sale is queued is caught", n == 1)
+# a failed nomination leaves the old rules' history and back-off alone
+ready(real=0.3)
+RUN()
+st_ = E.MINE.get("real_asks") or {}
+ok("old rules untouched: a failed nomination adds nothing to the old per-combo history or back-off", "C1" not in (st_.get("by") or {}) and "C1" not in (st_.get("low") or {}))
+now_ = time.time()
+ok("old rules untouched: a take-profit ask on that combo is not delayed (gate open)", E.real_ask_gate("C1", now_)[0])
+ok("old rules untouched: a stop-loss / lock-in ask on that combo is not delayed (exempt gate open)", E.real_ask_gate("C1", now_, exempt=True)[0])
+for i_ in range(6):
+    ready(real=0.3); E.MINE["ch_asks"] = {"by": {}, "low": {}}
+    RUN()
+    E.MINE["ch_asks"]["by"]["C1"] = []
+ready(real=0.3)
+for i_ in range(6):
+    E.MINE["ch_asks"] = {"by": {}, "low": {"C1": i_}}; CALLS.clear(); RUN(); E.MINE["real_asks"].get("by", {}).pop("C1", None)
+ok("old rules untouched: six failed nominations in a row still leave the take-profit gate open and its back-off at zero", E.real_ask_gate("C1", time.time())[0] and not (E.MINE["real_asks"].get("low") or {}).get("C1"))
+for lab, old_, new_ in (("noting in the old per-combo history", "chooser_ask_note(t, now)", 'real_ask_note(t, now)'),
+                        ("the old back-off", "chooser_ask_result(t, bool(pick))", "real_ask_result(t, bool(pick))")):
+    mm = mutate("chooser_ask_run", old_, new_)
+    ready(real=0.3); E.chooser_ask_run = mm; RUN(); E.chooser_ask_run = real_run; low_ = (E.MINE["real_asks"].get("low") or {}).get("C1", 0)
+    ok("mutant: %s is caught (the old rules' ask is then delayed)" % lab, low_ > 0 or not E.real_ask_gate("C1", time.time(), exempt=True)[0])
+# its own throttle
+ready(); E.MINE["ch_asks"] = {"by": {"C1": [time.time() - 30]}, "low": {}}
+n, _, _ = RUN()
+ok("own throttle: a nominated ask 30 s ago: no new one", n == 0 and CALLS == [])
+ready(); E.MINE["ch_asks"] = {"by": {"C1": [time.time() - 90]}, "low": {"C1": 3}}
+n, _, _ = RUN()
+ok("own back-off: three misses wait 480 s: a nominated ask 90 s ago is refused", n == 0 and CALLS == [])
+ready(); E.MINE["ch_asks"] = {"by": {"C1": [time.time() - 700]}, "low": {"C1": 3}}
+n, _, _ = RUN()
+ok("own back-off: asked 700 s ago: goes out", n == 1)
+ready(); E.MINE["ch_asks"] = {"by": {"C1": [time.time() - 100 - 10 * i for i in range(15)]}, "low": {}}
+n, _, _ = RUN()
+ok("own per-combo budget: 15 nominated asks this hour: no more (5 stay for the old rules)", n == 0 and CALLS == [])
+ready(); E.MINE["real_asks"] = {"by": {"C1": [time.time() - 30]}, "all": [time.time() - 30]}
+n, _, _ = RUN()
+ok("an old rule asked this combo 30 s ago: no nominated ask on top of it", n == 0 and CALLS == [])
+mm = mutate("chooser_ask_gate", "if mine and now - max(mine) < wait:", "if False:")
+ready(); E.MINE["ch_asks"] = {"by": {"C1": [time.time() - 30]}, "low": {}}
+real_g = E.chooser_ask_gate; E.chooser_ask_gate = mm; n, _, _ = RUN(); E.chooser_ask_gate = real_g
+ok("mutant: no own throttle is caught", n == 1)
 print("done")

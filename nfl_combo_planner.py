@@ -7460,6 +7460,11 @@ def real_ask_prune(live):
         for k in ("by", "low"):
             for t in [x for x in (st.get(k) or {}) if x not in live]:
                 st[k].pop(t, None)
+    own = MINE.get("ch_asks")
+    if own:
+        for k in ("by", "low"):
+            for t in [x for x in (own.get(k) or {}) if x not in live]:
+                own[k].pop(t, None)
     told = MINE.get("real_ask_told")
     if told:
         for t in [x for x in told if x not in live]:
@@ -16680,7 +16685,7 @@ def settings_page(all_games, days, counts):
                         + switch("chooser_offer_probe", "Let per-game decisions ask Kalshi for a price (practice only, never sells)")
                         + switch("chooser_live", "Per-game sell decisions in Full auto (only in leagues whose own record has beaten the old rules)")
                         + f"<div class='srow'><div class='muted'>{html.escape(chooser_live_view().get('text') or '')}</div></div>"
-                        + switch("chooser_ask_nominate", "Ask Kalshi for a real price when your saved practice price says selling beats holding (only in leagues whose own record has beaten the old rules; it never sells on the practice price)")
+                        + switch("chooser_ask_nominate", "Ask Kalshi for a real price when your saved practice price says selling, cutting losses or hedging beats holding (only in leagues whose own record has beaten the old rules; it never sells on the practice price)")
                         + switch("chooser_cuthedge", "Per-game cut and hedge decisions in Full auto (only in leagues whose own record for that action has beaten the old rules)")
                         + f"<div class='srow'><div class='muted'>{html.escape(chooser_cuthedge_view().get('text') or '')}</div></div>"
                         + switch("slate_feed", "Weekly slate feed in Full auto (off until you turn it on; only reorders and resizes bets the panel already approved, only in leagues whose practice slate has clearly beaten what was really bought)")
@@ -40106,10 +40111,51 @@ def chooser_ask_nominee(t, h, now=None):
         return None
 
 
+def chooser_ask_gate(t, now):
+    """(design 178, review) The throttle for a nominated ask. It READS the shared history but never changes it: the combo's own old-rule history
+    (MINE["real_asks"]["by"][t], "low"[t]) is left to the old rules, so a nomination can never delay or back off a take-profit, lock-in or
+    stop-loss ask. Its own per-combo list and back-off live in MINE["ch_asks"]. Returns (ok, why). Unreadable state refuses."""
+    try:
+        if not CFG.get("real_offer_ask", True):
+            return False, "asking Kalshi for a real offer is switched off in Settings"
+        sh = MINE.get("real_asks") or {}
+        own = MINE.setdefault("ch_asks", {"by": {}, "low": {}})
+        allx = [x for x in sh.get("all") or [] if now - x < 3600]
+        old = [x for x in (sh.get("by") or {}).get(t, []) if now - x < 3600]
+        mine = [x for x in own["by"].get(t, []) if now - x < 3600]
+        own["by"][t] = mine
+        if not mine:
+            own["low"].pop(t, None)
+        if old and now - max(old) < REAL_ASK_GAP:
+            return False, "an old rule asked on this combo a moment ago"
+        wait = min(REAL_ASK_GAP * 2 ** min(int(own["low"].get(t, 0)), 10), REAL_ASK_BACKOFF_MAX)
+        if mine and now - max(mine) < wait:
+            return False, "waiting between nominated asks on this combo"
+        if len(allx) >= REAL_ASK_HOUR_ALL - CH_ASK["reserve_all"]:
+            return False, "the hourly ask budget keeps a reserve for the old rules"
+        if len(old) + len(mine) >= REAL_ASK_HOUR_COMBO - CH_ASK["reserve_combo"]:
+            return False, "this combo's hourly ask budget keeps a reserve for the old rules"
+        return True, ""
+    except Exception:
+        return False, "request history unreadable"
+
+
+def chooser_ask_note(t, now):
+    """A nominated ask went out: it counts toward the account-wide hourly total and its OWN per-combo list, never the old rules' by[t]."""
+    MINE.setdefault("real_asks", {"by": {}, "all": []}).setdefault("all", []).append(now)
+    MINE.setdefault("ch_asks", {"by": {}, "low": {}})["by"].setdefault(t, []).append(now)
+
+
+def chooser_ask_result(t, cleared):
+    """A real price that confirmed resets the nominated back-off, one that did not (or none) doubles it. Only the nominated back-off moves."""
+    low = MINE.setdefault("ch_asks", {"by": {}, "low": {}}).setdefault("low", {})
+    low[t] = 0 if cleared else min(int(low.get(t, 0)) + 1, 10)
+
+
 def chooser_ask_run(queue, cands, asked, began, now=None):
     """(design 178) The one place a nominee may cost a real Kalshi request. At most CH_ASK["per_pass"] ask per auto cash-out pass, for a combo in
     `queue` (held, no real price, the old rules' own slot `asked` free for 90 s, not already in `cands`), only while Pause, the backup role, the 429
-    cooldown, a sell refusal, a hub-routed device and the pass budget allow, and only inside the shared ask throttle (`real_ask_gate`, never
+    cooldown, a sell refusal, a hub-routed device and the pass budget allow, and only inside its own ask throttle (`chooser_ask_gate`, which reads but never changes the old rules' history; never
     exempt) with CH_ASK's reserve left for the old rules. The request is the normal one (`get_cash_offer`, no probe), so the answer is a REAL
     offer in MINE["cash"] like any old ask. A real price that makes the SAME action's real picker say yes joins `cands` for a SELL or CUT (the
     unchanged sale loop then runs chooser_recheck, the sale bar, the daily cap and the fail-closed account read); a HEDGE is left for the next
@@ -40118,6 +40164,8 @@ def chooser_ask_run(queue, cands, asked, began, now=None):
     sent = 0
     try:
         now = time.time() if now is None else now
+        if cands:
+            return 0                                      # a sale is already queued (stop-loss, lock-in, cut, take-profit, full slate): a request that can block ~20 s never goes ahead of it
         if not queue or not chooser_ask_on() or role_backup() or ROLE_BACKUP or trading_paused() or not can_trade():
             return 0
         if acct_cooldown_left() > 0 or restriction_holding("sell"):
@@ -40142,14 +40190,10 @@ def chooser_ask_run(queue, cands, asked, began, now=None):
                 continue
             if trading_paused() or acct_cooldown_left() > 0:
                 return sent                               # re-read right before the request
-            ok, _ = real_ask_gate(t, now, exempt=False)
+            ok, _ = chooser_ask_gate(t, now)
             if not ok:
                 continue
-            st = MINE.get("real_asks") or {}
-            if (len([x for x in st.get("all") or [] if now - x < 3600]) >= REAL_ASK_HOUR_ALL - CH_ASK["reserve_all"]
-                    or len([x for x in (st.get("by") or {}).get(t, []) if now - x < 3600]) >= REAL_ASK_HOUR_COMBO - CH_ASK["reserve_combo"]):
-                continue                                  # the old rules' asks keep their headroom
-            real_ask_note(t, now)
+            chooser_ask_note(t, now)
             sent += 1
             o = get_cash_offer(t, 1.0)                    # the normal request (probe off): its answer is a REAL offer
             MINE["cash"][t] = o
@@ -40157,7 +40201,7 @@ def chooser_ask_run(queue, cands, asked, began, now=None):
             if isinstance(o, dict) and o.get("offer") and not o.get("probe"):
                 picker = {"SELL": chooser_live_pick, "CUT": chooser_cut_pick, "HEDGE": chooser_hedge_pick}[nom["action"]]
                 pick = picker(t, h)                       # the REAL price, judged from scratch by the same pure picker the old path uses
-            real_ask_result(t, bool(pick))
+            chooser_ask_result(t, bool(pick))
             log_decision({"combo": h.get("label", t), "ticker": t, "why": "chooser ask", "kind": "combo", "result": "asked",
                           "note": "REAL OFFER asked (the saved practice price said %s would beat holding): %s (amounts not logged), %s"
                                   % (nom["action"].lower(), "an offer" if (isinstance(o, dict) and o.get("offer")) else "no offer",
