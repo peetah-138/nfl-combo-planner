@@ -52,11 +52,11 @@ def a_gate():
     ok("A under 40 shadow clusters is COLLECTING", G(mk(n_shadow=39), "nfl")["verdict"] == "COLLECTING")
     ok("A exactly 40 clusters each is enough", G(mk(40, 40), "nfl")["verdict"] == "QUALIFIES")
     ok("A under 40 actual clusters is COLLECTING (nothing to compare with)", G(mk(n_actual=39), "nfl")["verdict"] == "COLLECTING")
-    ok("A a shadow slate that loses has the clusters and FAILS", G(mk(shadow_win=lambda i: i % 4 == 0), "nfl")["verdict"] == "FAILS")
-    ok("A a thin edge that the bootstrap low end does not clear FAILS (even though both halves are positive)",
+    ok("A a shadow slate that loses has the clusters and is turned down", G(mk(shadow_win=lambda i: i % 4 == 0), "nfl")["verdict"] == "FAILS")
+    ok("A a thin edge that the bootstrap low end does not clear is turned down (even though both halves are positive)",
        G(mk(shadow_win=lambda i: (i * 27) // 50 != ((i + 1) * 27) // 50, actual_win=lambda i: 0), "nfl")["verdict"] == "FAILS")
-    ok("A a shadow slate that merely ties the real buys FAILS (must beat them)", G(mk(shadow_win=lambda i: i % 3 == 0), "nfl")["verdict"] == "FAILS")
-    ok("A positive overall but newest 30% negative FAILS (hold-out must agree)",
+    ok("A a shadow slate that merely ties the real buys is turned down (must beat them)", G(mk(shadow_win=lambda i: i % 3 == 0), "nfl")["verdict"] == "FAILS")
+    ok("A positive overall but newest 30% negative is turned down (hold-out must agree)",
        G(mk(shadow_win=lambda i: 1 if i < 35 else 0, actual_win=lambda i: 0), "nfl")["verdict"] == "FAILS")
     ok("A wrong league sees nothing", G(mk(), "ncaaf")["verdict"] == "COLLECTING")
     ok("A unsettled, odd-cost and summary rows count for nothing",
@@ -84,7 +84,7 @@ def b_report():
     for name, rows in cases.items():
         app = E.salloc_gate_rows(rows, "nfl")
         rep = R.analyse(rows, 2000)["leagues"][0]
-        ok(f"B {name}: the report's feed verdict equals the app's ({app['verdict']})", rep["feed"] == app["verdict"], rep["feed"], app["verdict"])
+        ok(f"B {name}: the report's feed verdict equals the app's ({app['verdict'].lower()})", rep["feed"] == app["verdict"], rep["feed"], app["verdict"])
         if app["shadow_c"] is not None and rep["shadow"]["mean"] is not None:
             ok(f"B {name}: same mean cents per contract", abs(app["shadow_c"] - rep["shadow"]["mean"]) < 1e-9)
     tmp = tempfile.mkdtemp(); p = os.path.join(tmp, "h.db"); c = sqlite3.connect(p)
@@ -155,7 +155,7 @@ def d_live():
         finally:
             E.salloc_gate_rows = real
     base = run(None)
-    ok("D choose_panel and FaShareGuard are byte-identical with the gate QUALIFIES, FAILS, COLLECTING and broken",
+    ok("D choose_panel and FaShareGuard are byte-identical with the gate QUALIFIES, turned down, COLLECTING and broken",
        all(run(v) == base for v in ("QUALIFIES", "FAILS", "COLLECTING", "boom")) and len(base["panel"]) > 20)
     E.SALLOC_GATE["noted"] = 0.0; seen = []
     real = E.console_note; E.console_note = lambda m: seen.append(m)

@@ -47830,7 +47830,7 @@ def salloc_flush(now, held=None):
 
 # ---- Slate PR 3 (measure only): the evidence gate for feeding the allocated slate to the live buyers. The roadmap says the live feed of
 # choose_panel / FaShareGuard may happen only after the shadow slate beats what was actually bought, with at least 40 game-clusters. This
-# block ONLY computes that verdict (the same numbers as tools/slate_shadow_report.py) and says it in plain words. Nothing reads it to buy,
+# block ONLY computes that verdict (the same numbers as the shadow allocation report tool) and says it in plain words. Nothing reads it to buy,
 # size, rank or filter: the live feed itself is a separate, not yet built, money-reviewed step. Read-only, no network, never raises.
 SALLOC_GATE = {"min_clusters": 40, "holdout": 0.30, "boot": 2000, "q": 0.05, "ttl": 3600.0, "note_every": 6 * 3600.0, "noted": 0.0,
                "cache": {}}
