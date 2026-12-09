@@ -11017,6 +11017,7 @@ def fetch_scores(max_age=None, code=None):
                         "state": state, "detail": detail, "start": ev.get("date") or "",
                         "tbd": comp.get("timeValid") is False,      # ESPN: date known, kick-off time not yet
                         "ball": str(sit.get("possession", "")) == str(me.get("id") or tm.get("id")),
+                        "home": (me.get("homeAway") == "home") if me.get("homeAway") else None,   # (H3) read only by the live recorder
                         "redzone": bool(sit.get("isRedZone")), "sport": code,
                         "game": ev.get("id"), "day": espn_day(ev.get("date")),
                         "wp": _wp(prob, me.get("homeAway")) if state == "in" else None,
@@ -11131,6 +11132,7 @@ def _fetch_feed_scores(code, sp, got):
                 info = {"frac": _frac_left(code, st, n_per, state), "me": goals, "opp": ogoals,
                         "abbr": abbr, "opp_abbr": oabbr, "opp_name": oname, "state": state, "detail": detail,
                         "start": start, "ball": False, "redzone": False, "sport": code,
+                        "home": pre == "Home",
                         "game": g.get("ID"), "day": day, "wp": None,
                         "brk": state == "in" and str(g.get("Intermission") or "0") == "1"}
                 keys = {name, norm_team(name), norm_team(g.get(pre + "City") or ""),
@@ -48225,20 +48227,21 @@ def price_prune(now=None):
 #    (drop-oldest + a drop counter); it takes none of the money locks (_SQ, _SLOCK, SELL_LOG_LOCK...) and never writes the history file;
 #  - every exception is swallowed and counted (`errors`); a database that cannot be opened = the recorder is silently off (fail closed);
 #  - ESPN: reads the SCORES_BY cache only (zero ESPN calls), written only when the game state changes;
-#  - Kalshi: ONE public batch order-book read (GET /markets/orderbooks, up to 100 tickers) every `poll_every` seconds at most, never more
-#    than `calls_per_min`, skipped entirely while the account cooldown (acct_cooldown_left) is on, and its own 429/5xx back-off (5 s
-#    doubling to 120 s). It never starts the shared cooldown and never writes the engine's price caches (PRICE_SEEN / BOOK_DEPTH), so a
+#  - Kalshi: ONE public batch order-book read (GET /markets/orderbooks, at most 100 tickers: a longer list is read in rotating chunks of
+#    100, one chunk a poll) every `poll_every` seconds at most, never more than `calls_per_min`, skipped entirely while the account
+#    cooldown (acct_cooldown_left) is on, and its own back-off on any reply that is not OK (429, 5xx, 400, 401, 403, 404...: 5 s
+#    doubling to 120 s, counted in `errors`). It never starts the shared cooldown and never writes the engine's price caches (PRICE_SEEN / BOOK_DEPTH), so a
 #    sale's price checks cannot be affected. Between polls it reads PRICE_SEEN (no call). There is no Kalshi websocket client in the engine
 #    (and none is added: signed websocket + a new dependency), so REST polling at this gentle rate is the source; `LR["fetch"]` is the seam;
 #  - quotes are written when bid/ask changed, plus a heartbeat every `heartbeat` seconds so a quiet market still shows no gap;
 #  - retention: `keep_days` and a `max_mb` size cap (oldest rows go first). Master switch `live_recorder` (default on, strict read:
 #    a malformed value reads OFF); the Pi (alerts-only backup) never runs it. No dollar amounts anywhere: prices are 0..1 probabilities.
 LR = {"tick": 1.0, "poll_every": 2.0, "heartbeat": 10.0, "calls_per_min": 30, "q_max": 20000, "write_every": 2.0, "batch": 2000,
-      "max_games": 30, "max_tickers": 120, "pre_secs": 600, "stale": 15.0, "keep_days": 30, "max_mb": 400, "prune_every": 3600.0,
-      "back_base": 5.0, "back_max": 120.0, "flag_every": 5.0, "file": None, "fetch": None, "threads": []}
+      "max_games": 30, "max_tickers": 200, "chunk": 100, "pre_secs": 600, "legs_every": 60.0, "stale": 15.0, "keep_days": 30, "max_mb": 400, "prune_every": 3600.0,
+      "back_base": 5.0, "back_max": 120.0, "flag_every": 5.0, "file": None, "fetch": None, "threads": [], "stop": None}
 LR_ST = {"q": None, "lock": threading.Lock(), "drops": 0, "errors": 0, "rows": 0, "last_write": 0.0, "wrote": [], "last_q": {},
          "game_sig": {}, "poll_at": 0.0, "calls": [], "back_until": 0.0, "fails": 0, "flag": (0.0, False), "db": None,
-         "db_fail_at": 0.0, "prune_at": 0.0, "meta_at": 0.0, "view": (0.0, None), "ready": False}
+         "db_fail_at": 0.0, "prune_at": 0.0, "meta_at": 0.0, "view": (0.0, None), "ready": False, "rr": 0, "legs": (0.0, None, {})}
 
 
 def lr_path():
@@ -48281,9 +48284,33 @@ def lr_err(where=""):
     LR_ST["errors"] += 1
 
 
+def lr_legs_peek(now):
+    """{combo ticker: [leg dicts]} from the legs file the engine already keeps, READ-ONLY and at most every `legs_every` seconds (and
+    only re-parsed when the file changed). Never a Kalshi call, never a write, never the engine's own leg reader (which can fetch and
+    marks combos for review): a combo whose legs are not in the file yet is simply not recorded until they are. Never raises."""
+    try:
+        at, mt, got = LR_ST["legs"]
+        if at and now - at < LR["legs_every"]:
+            return got
+        try:
+            m = os.path.getmtime(LEGS_CACHE)
+        except OSError:
+            m = None
+        if m is not None and m != mt:
+            raw = load_json(LEGS_CACHE, {})
+            got = ({k: v for k, v in raw.items() if isinstance(v, list) and not str(k).startswith("_")}
+                   if isinstance(raw, dict) else {})
+        LR_ST["legs"] = (now, m, got)
+        return got
+    except Exception:
+        lr_err("legs")
+        return {}
+
+
 def lr_targets(now):
     """{ticker: league} for the games in play we hold or consider: PRICE_WATCH (what the engine already watches) plus the held
-    singles in the cached account read (ACCT_POS, peeked, never fetched). A game counts as in play on its cached ESPN state, or
+    singles in the cached account read (ACCT_POS, peeked, never fetched), plus the legs of held combos (from the cached legs file;
+    the combo's own market is not recorded, its legs are). A game counts as in play on its cached ESPN state, or
     on its kickoff window when no state is cached. Capped (games, tickers); nearest-to-now first. Reads caches only."""
     cand = {}
     for t, w in list(PRICE_WATCH.items()):
@@ -48292,14 +48319,28 @@ def lr_targets(now):
                 cand[t] = w[1]
         except Exception:
             continue
+    held_combos = []
     for p in list(ACCT_POS.get("items") or []):
         try:
             t = p.get("ticker") or p.get("market_ticker")
             n = float(p.get("position_fp") or p.get("position") or 0)
-            if t and not is_combo(t) and abs(n) > 0.005:
-                cand.setdefault(t, None)
+            if t and abs(n) > 0.005:
+                if is_combo(t):
+                    held_combos.append(t)
+                else:
+                    cand.setdefault(t, None)
         except Exception:
             continue
+    if held_combos:                                          # a held combo is recorded through its legs (each leg's own market quote)
+        legs = lr_legs_peek(now)
+        for c in held_combos:
+            for l in legs.get(c) or ():
+                try:
+                    lt = l.get("ticker")
+                    if lt and not is_combo(lt):
+                        cand.setdefault(lt, None)
+                except Exception:
+                    continue
     out, games = [], {}
     for t, kick in cand.items():
         try:
@@ -48330,24 +48371,23 @@ def lr_targets(now):
 
 
 def _lr_get_books(tickers):
-    """One public batch order-book read, parsed with the pure book_info. {ticker: (bid, ask)}; raises on a bad status."""
+    """One public batch order-book read, parsed with the pure book_info. {ticker: (bid, ask)}. Raises on ANY reply that is not OK
+    (429, 5xx, but also 400 / 401 / 403 / 404...), so the caller backs off and counts it: an unexplained refusal is never read as
+    'no prices' and never hammered."""
     f = LR["fetch"]
     if f is not None:
         return f(tickers)
     out = {}
     if len(tickers) == 1:
         r = requests.get(f"{KALSHI}/markets/{tickers[0]}/orderbook", timeout=8)
-        if r.status_code == 429 or r.status_code >= 500:
+        if not r.ok:
             raise RuntimeError(f"status {r.status_code}")
-        if r.ok:
-            i = book_info(r.json())
-            out[tickers[0]] = (i.get("bid"), i.get("ask"))
+        i = book_info(r.json())
+        out[tickers[0]] = (i.get("bid"), i.get("ask"))
         return out
     r = requests.get(f"{KALSHI}/markets/orderbooks", params={"tickers": list(tickers)}, timeout=8)
-    if r.status_code == 429 or r.status_code >= 500:
-        raise RuntimeError(f"status {r.status_code}")
     if not r.ok:
-        return out
+        raise RuntimeError(f"status {r.status_code}")
     for row in r.json().get("orderbooks") or []:
         t = row.get("ticker")
         if t in tickers:
@@ -48358,20 +48398,25 @@ def _lr_get_books(tickers):
 
 def lr_poll(tickers, now):
     """Maybe read the books. Returns {ticker: (bid, ask)} (empty when it did not, or could not). Honors the shared account cooldown
-    (skip entirely), its own back-off and the per-minute budget."""
+    (skip entirely), its own back-off and the per-minute budget. A list longer than `chunk` (100, Kalshi's limit) is read in rotating
+    chunks, one chunk a poll, so every ticker is reached and the call rate does not change."""
     if not tickers or acct_cooldown_left() > 0:
         return {}
     if now < LR_ST["back_until"] or now - LR_ST["poll_at"] < LR["poll_every"]:
         return {}
     calls = LR_ST["calls"] = [c for c in LR_ST["calls"] if now - c < 60]
-    tks = list(tickers)[:100]
     if len(calls) >= LR["calls_per_min"]:
         return {}
+    size = max(1, min(int(LR["chunk"]), 100))
+    allt = list(tickers)
+    parts = [allt[i:i + size] for i in range(0, len(allt), size)]
+    tks = parts[LR_ST["rr"] % len(parts)]
     LR_ST["poll_at"] = now
     calls.append(now)
     try:
         got = _lr_get_books(tks)
         LR_ST["fails"] = 0
+        LR_ST["rr"] += 1
         return got or {}
     except Exception:
         LR_ST["fails"] = min(LR_ST["fails"] + 1, 8)
@@ -48412,47 +48457,104 @@ def lr_quote_rows(targets, polled, now):
 
 
 _LR_CLOCK = re.compile(r"^\s*(\d{1,2}:\d{2}(?:\.\d+)?|\d+\.\d)\s*-\s*(.+?)\s*$")
+_LR_EVENT = re.compile(r"^\d{2}[A-Z]{3}\d{2}(?:\d{4})?([A-Z]{4,14})$")
+
+
+def lr_event_of(t):
+    return "-".join(str(t).split("-")[:2]).upper()
+
+
+def lr_game_of(tickers, code):
+    """The live game record (the engine's own score entry, from the SCORES_BY cache) for the markets of ONE event, found the way the
+    engine finds a pick's game: `leg_score` (team code -> team name through the league tables, the ESPN `@ABBR` key, the pick's own day).
+    A market with no team in its name (a total, a spread) borrows the event's other markets, then tries the two team codes written in the
+    event name. Never a substring test on the event text (that read NO inside NOV and LA inside LAL, and missed GS/GSW, NY/NYK)."""
+    for t in tickers:
+        try:
+            sc = leg_score({"ticker": t, "side": "yes"})
+        except Exception:
+            LR_ST["errors"] += 1
+            continue
+        if sc:
+            return sc
+    try:
+        t0 = tickers[0]
+        pre, ev = "-".join(t0.split("-")[:1]), t0.split("-")[1] if t0.count("-") >= 1 else ""
+        m = _LR_EVENT.match(ev.upper())
+        if not m:
+            return None
+        tail, teams = m.group(1), sport_teams(code)
+        for i in range(2, len(tail) - 1):
+            x, y = tail[:i], tail[i:]
+            if teams and not (x in teams and y in teams):
+                continue
+            for me, other in ((x, y), (y, x)):
+                for alias in (me,) + tuple(NFL_ALIAS.get(me, ())) + tuple(AHL_ALIAS.get(me, ())):
+                    sc = leg_score({"ticker": f"{pre}-{ev}-{alias}", "side": "yes"})
+                    if sc and (teams or str(sc.get("opp_abbr") or "").upper() in (other,) + tuple(NFL_ALIAS.get(other, ()))
+                               + tuple(AHL_ALIAS.get(other, ()))):
+                        return sc
+    except Exception:
+        LR_ST["errors"] += 1
+    return None
+
+
+def lr_possession(code, sc):
+    """Who has the ball, from BOTH team entries of the game: (team abbreviation | 'none' | 'unknown', 'home' | 'away' | 'none' | 'unknown').
+    'none' = ESPN sent the football situation and nobody has the ball (kickoff, between drives); 'unknown' = no possession data for
+    this sport or this moment (basketball, hockey, no situation sent). Home / away comes from ESPN's own marker; 'unknown' when absent."""
+    abbr, oabbr = str(sc.get("abbr") or "").upper(), str(sc.get("opp_abbr") or "").upper()
+    by = (SCORES_BY.get(code) or {}).get("by") or {}
+    opp = next((g for g in (by.get("@" + oabbr) or ()) if g.get("game") == sc.get("game")), None) \
+        or next((g for g in (by.get(sc.get("opp_name") or "") or ()) if g.get("game") == sc.get("game")), None) or {}
+    sit = sc.get("situation") if isinstance(sc.get("situation"), dict) else (opp.get("situation") if isinstance(opp.get("situation"), dict) else None)
+    if sc.get("ball"):
+        who = abbr
+    elif opp.get("ball"):
+        who = oabbr
+    elif sit:
+        who = str(sit.get("possAbbr") or "").upper() or "none"
+    else:
+        return "unknown", "unknown"
+    if who == "none":
+        return "none", "none"
+    home = {abbr: sc.get("home"), oabbr: opp.get("home") if "home" in opp else (None if sc.get("home") is None else not sc.get("home"))}.get(who)
+    return who[:8], ("unknown" if home is None else "home" if home else "away")
 
 
 def lr_game_rows(targets, now):
     """ESPN state rows from the SCORES_BY cache (no ESPN call), only for games in play that one of the targets is on, and only when
     score, period / clock or possession changed. Teams are ordered by abbreviation so the two aliases of a game read the same."""
-    wanted = {}
+    events = {}
     for t, code in targets.items():
-        wanted.setdefault(code, []).append("-".join(t.split("-")[:2]).upper())
+        events.setdefault((code, lr_event_of(t)), []).append(t)
     rows, done = [], set()
-    for code, evs in wanted.items():
-        by = (SCORES_BY.get(code) or {}).get("by") or {}
-        for infos in list(by.values()):
-            for g in infos or ():
-                try:
-                    gid = g.get("game")
-                    if not gid or (code, gid) in done or g.get("state") != "in":
-                        continue
-                    a, b = (g.get("abbr") or "").upper(), (g.get("opp_abbr") or "").upper()
-                    if not a or not b or not any(a in e and b in e for e in evs):
-                        continue
-                    done.add((code, gid))
-                    me, opp = int(g.get("me") or 0), int(g.get("opp") or 0)
-                    if a > b:
-                        a, b, me, opp = b, a, opp, me
-                    detail = str(g.get("detail") or "")[:60]
-                    m = _LR_CLOCK.match(detail)
-                    clock, period = (m.group(1), m.group(2)) if m else ("", detail)
-                    sit = g.get("situation") or {}
-                    poss = (sit.get("possAbbr") or "") if isinstance(sit, dict) else ""
-                    if not poss and g.get("ball"):
-                        poss = (g.get("abbr") or "").upper()
-                    poss = str(poss)[:8]
-                    sig = (a, b, me, opp, period, clock, poss)
-                    if LR_ST["game_sig"].get((code, gid)) == sig:
-                        continue
-                    LR_ST["game_sig"][(code, gid)] = sig
-                    frac = g.get("frac")
-                    rows.append((round(now, 3), code, str(gid), a, b, me, opp, period, clock, poss,
-                                 round(float(frac), 4) if isinstance(frac, (int, float)) and not isinstance(frac, bool) else None))
-                except Exception:
-                    LR_ST["errors"] += 1
+    for (code, _ev), tks in events.items():
+        try:
+            g = lr_game_of(tks, code)
+            gid = (g or {}).get("game")
+            if not g or not gid or (code, gid) in done or g.get("state") != "in":
+                continue
+            done.add((code, gid))
+            a, b = (g.get("abbr") or "").upper(), (g.get("opp_abbr") or "").upper()
+            if not a or not b:
+                continue
+            me, opp = int(g.get("me") or 0), int(g.get("opp") or 0)
+            if a > b:
+                a, b, me, opp = b, a, opp, me
+            detail = str(g.get("detail") or "")[:60]
+            m = _LR_CLOCK.match(detail)
+            clock, period = (m.group(1), m.group(2)) if m else ("", detail)
+            poss, side = lr_possession(code, g)
+            sig = (a, b, me, opp, period, clock, poss, side)
+            if LR_ST["game_sig"].get((code, gid)) == sig:
+                continue
+            LR_ST["game_sig"][(code, gid)] = sig
+            frac = g.get("frac")
+            rows.append((round(now, 3), code, str(gid), a, b, me, opp, period, clock, poss,
+                         round(float(frac), 4) if isinstance(frac, (int, float)) and not isinstance(frac, bool) else None, side))
+        except Exception:
+            LR_ST["errors"] += 1
     if len(LR_ST["game_sig"]) > 2000:
         LR_ST["game_sig"].clear()
     return rows
@@ -48483,7 +48585,7 @@ def lr_tick(now=None):
 LR_SCHEMA = ("create table if not exists lt_quote(ts real, ticker text, league text, game text, bid real, ask real, mid real, src text);"
              "create index if not exists lt_quote_t on lt_quote(ts);"
              "create table if not exists lt_game(ts real, league text, game text, team_a text, team_b text, score_a int, score_b int, "
-             "period text, clock text, poss text, frac real);"
+             "period text, clock text, poss text, frac real, poss_side text);"
              "create index if not exists lt_game_t on lt_game(ts);"
              "create table if not exists lt_meta(k text primary key, v real);")
 
@@ -48501,6 +48603,8 @@ def lr_db():
         db.execute("pragma busy_timeout=3000")
         db.execute("pragma synchronous=normal")
         db.executescript(LR_SCHEMA)
+        if "poss_side" not in {r[1] for r in db.execute("pragma table_info(lt_game)").fetchall()}:
+            db.execute("alter table lt_game add column poss_side text")      # a file made by the first version
         LR_ST["db"] = db
         return db
     except Exception:
@@ -48510,20 +48614,35 @@ def lr_db():
 
 
 _LR_INS = {"q": "insert into lt_quote(ts, ticker, league, game, bid, ask, mid, src) values(?,?,?,?,?,?,?,?)",
-           "g": "insert into lt_game(ts, league, game, team_a, team_b, score_a, score_b, period, clock, poss, frac) values(?,?,?,?,?,?,?,?,?,?,?)"}
+           "g": "insert into lt_game(ts, league, game, team_a, team_b, score_a, score_b, period, clock, poss, frac, poss_side) "
+                "values(?,?,?,?,?,?,?,?,?,?,?,?)"}
+
+
+def lr_housekeep(now):
+    """Hourly retention. Runs whether the switch is on or off (old rows still go); it never CREATES the file, so a recorder that was never
+    on leaves nothing behind."""
+    if now - LR_ST["prune_at"] < LR["prune_every"]:
+        return
+    if LR_ST["db"] is None and not os.path.exists(lr_path()):
+        LR_ST["prune_at"] = now
+        return
+    lr_prune(now)
 
 
 def lr_flush(now=None):
     """Write the queued rows in batches with executemany (one transaction a batch). Returns rows written. Never raises. A row that
-    cannot be written is dropped and counted, never retried forever."""
+    cannot be written is dropped and counted, never retried forever. Switch off: the queue is thrown away and NOTHING is written (no rows,
+    no status numbers); only the hourly retention still runs."""
     try:
         now = time.time() if now is None else now
         with LR_ST["lock"]:
             q, LR_ST["q"] = LR_ST["q"] or [], []
+        if not lr_on(now):                                  # switched off (possibly with rows queued): discarded, not written
+            lr_housekeep(now)
+            return 0
         if not q:
             lr_meta(now)
-            return 0
-        if not lr_on(now):                                  # switched off while rows were queued: they are discarded, not written
+            lr_housekeep(now)
             return 0
         db = lr_db()
         if db is None:
@@ -48553,8 +48672,7 @@ def lr_flush(now=None):
             LR_ST["last_write"] = now
             LR_ST["wrote"] = [w for w in LR_ST["wrote"] if now - w[0] < 60] + [(now, wrote)]
         lr_meta(now)
-        if now - LR_ST["prune_at"] >= LR["prune_every"]:
-            lr_prune(now)
+        lr_housekeep(now)
         return wrote
     except Exception:
         lr_err("flush")
@@ -48607,22 +48725,22 @@ def lr_prune(now=None):
         return 0
 
 
-def lr_collect_loop():
-    while True:
+def lr_collect_loop(stop):
+    while not stop.is_set():
         try:
             lr_tick()
         except Exception:
             lr_err("loop")
-        time.sleep(LR["tick"])
+        stop.wait(LR["tick"])
 
 
-def lr_write_loop():
-    while True:
+def lr_write_loop(stop):
+    while not stop.is_set():
         try:
             lr_flush()
         except Exception:
             lr_err("loop")
-        time.sleep(LR["write_every"])
+        stop.wait(LR["write_every"])
 
 
 def lr_start():
@@ -48632,13 +48750,28 @@ def lr_start():
             return False
         if any(t.is_alive() for t in LR["threads"]):
             return True
-        LR["threads"] = [threading.Thread(target=lr_collect_loop, daemon=True, name="live-rec-collect"),
-                         threading.Thread(target=lr_write_loop, daemon=True, name="live-rec-write")]
+        stop = LR["stop"] = threading.Event()
+        LR["threads"] = [threading.Thread(target=lr_collect_loop, args=(stop,), daemon=True, name="live-rec-collect"),
+                         threading.Thread(target=lr_write_loop, args=(stop,), daemon=True, name="live-rec-write")]
         for t in LR["threads"]:
             t.start()
         return True
     except Exception:
         lr_err("start")
+        return False
+
+
+def lr_stop(wait=5.0):
+    """Ask both threads to finish and wait for them. True when both are gone. The recorder can be started again afterwards."""
+    try:
+        if LR["stop"] is not None:
+            LR["stop"].set()
+        end = time.time() + wait
+        for t in LR["threads"]:
+            t.join(max(0.0, end - time.time()))
+        return not any(t.is_alive() for t in LR["threads"])
+    except Exception:
+        lr_err("stop")
         return False
 
 
@@ -48667,7 +48800,7 @@ def live_recorder_view(now=None, max_age=10):
             else:
                 age = max(0, int(now - m.get("last_write", 0))) if m.get("last_write") else None
                 v = {"on": True, "rows_min": int(m.get("rows_min", 0)), "drops": int(m.get("drops", 0)), "errors": int(m.get("errors", 0)),
-                     "age": age, "line": f"Live recorder: {int(m.get('rows_min', 0))} rows/min, {int(m.get('drops', 0))} dropped, last write "
+                     "age": age, "line": f"Live recorder: {int(m.get('rows_min', 0))} rows/min, {int(m.get('drops', 0))} dropped, {int(m.get('errors', 0))} errors, last write "
                                          + (f"{age} s ago." if age is not None else "never.")}
         LR_ST["view"] = (now, v)
         return v

@@ -23,12 +23,12 @@ the watcher (`E.lr_start()`, not on the Pi) on two daemon threads: a collector (
 
 **Targets.** `lr_targets`: markets in `PRICE_WATCH` (what the engine already watches: held singles, the panel and the shadows) plus held singles
 in the cached account read (`ACCT_POS`, peeked, never fetched), only where the game is in play (cached ESPN state, or the kickoff window when none is
-cached). Capped at 30 games and 120 markets, nearest to now first. Held combos are covered through their legs when the legs are watched.
+cached). Capped at 30 games and 200 markets (see 252), nearest to now first. Held combos are covered through their legs when the legs are watched.
 
 **Kalshi rate rules.** There is no websocket client in the engine (signed websocket plus a new dependency was out of scope), so the source is
 Kalshi's public batch order-book read (`GET /markets/orderbooks`, up to 100 markets a call), at most one call every 2 s and 30 a minute (about 5%
-of a basic read allowance), skipped entirely while the shared account cooldown (`acct_cooldown_left`) is on, with its own back-off on a 429 or a
-5xx (5 s doubling to 120 s). It never starts the shared cooldown, so it can never slow anything else. Between polls it reads the engine's own
+of a basic read allowance), skipped entirely while the shared account cooldown (`acct_cooldown_left`) is on, with its own back-off on any reply that is not OK (5 s doubling
+to 120 s; see 252). It never starts the shared cooldown, so it can never slow anything else. Between polls it reads the engine's own
 `PRICE_SEEN` when that is under 15 s old (no call). A websocket source can replace `LR["fetch"]` later without touching the rest.
 
 **What is written.** A quote row when bid or ask changed, plus a heartbeat every 10 s so a quiet market still shows no gap (the report counts a
@@ -39,7 +39,7 @@ the same from either side). Prices are 0..1 probabilities; no dollar amounts are
 a passive WAL checkpoint.
 
 **Setting.** `live_recorder`, default ON, strict read (a malformed value reads OFF): `CFG` defaults, `SHARED_KEYS`, `WATCHER_SYNCED`, the
-watcher's `SYNCED` and `SET_KEYS`. No Settings-page row (same as `chooser_shadow`). Off writes nothing: rows already queued are discarded.
+watcher's `SYNCED` and `SET_KEYS`. The Settings page row was added in 252. Off writes nothing: rows already queued are discarded.
 The Pi (alerts-only backup) never runs it.
 
 **Status line.** `live_recorder_view()` (read from the recorder's own `lt_meta`, so the web app's process sees the watcher's recorder) adds
