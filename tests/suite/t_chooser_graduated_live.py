@@ -844,3 +844,42 @@ E.CH_GRAD.update(pend=[], veto={}, loaded=False); E._grad_pend_load(NOW + 600)
 ok("M: after a restart the veto stamp and its charge are read back (no duplicate veto row)", E.CH_GRAD["veto"].get("Z1") == NOW and [x[1] for x in E.CH_GRAD["pend"]] == ["Z1|veto"])
 E.CH_GRAD.update(pend=[], veto={}, loaded=False); E._grad_pend_load(NOW + 7 * 3600)
 ok("M: a stamp older than six hours is not carried over", "Z1" not in E.CH_GRAD["veto"])
+
+# ---- N. release review: a hold veto never overrides Pete's stop-loss, needs Full auto's act-time limits, and the pending file is read defensively
+E._grad_decide = hold_wins(20.0)
+real_slc, real_slm = E.stop_loss_check, E.sl_mode
+grad(); E.CH_GRAD.update(veto={}, pend=[], acts=0); E.CH_BUF["rows"].clear()
+E.stop_loss_check = lambda *a, **k: (True, ""); E.sl_mode = lambda: "allow"      # Pete's stop-loss allows and every guard holds: sl_ready is True
+a_, _, lg_, _ = go("veto vs stop-loss", tk=IN, hold=hl_armed, price=8.0)
+ok("N: Pete's stop-loss sells even when a hold would beat the sale (the rule stands, no veto row)", len(a_) == 1 and not any(r.get("would_do") == "HOLD" and r.get("acted") for r in E.CH_BUF["rows"]))
+msl = mutate("auto_sell_now", "and chooser_graduated_on() and not sl_ready.get(t):", "and chooser_graduated_on():")
+real_asn = E.auto_sell_now; E.auto_sell_now = msl
+grad(); E.CH_GRAD.update(veto={}, pend=[], acts=0)
+a_m, _, _, _ = go("mutant veto vs stop-loss", tk=IN, hold=hl_armed, price=8.0)
+E.auto_sell_now = real_asn
+ok("mutant: letting a veto override the stop-loss is caught (the stop-loss sale is skipped)", a_m == [])
+E.stop_loss_check, E.sl_mode = real_slc, real_slm
+# act-time limits: a hold cannot stand while Full auto is braked or off (the old rule path is then whatever it is for any position outside the share)
+real_fa = E.fa_check
+E.time.time = lambda: NOW; OFF["o"] = offer_for(8.0, NOW)
+grad(); E.CH_GRAD.update(veto={}, pend=[], acts=0)
+ok("N: baseline: with Full auto healthy the hold stands (a veto)", (E.chooser_grad_overrule(IN, dict(hl_armed), NOW) or {}).get("mode") == "veto")
+for nm_, fac_ in (("braked", dict(FAC, brake="loss limit")), ("off", dict(FAC, on=False))):
+    E.fa_check = lambda st=None, paused=False, f_=fac_, **k: dict(f_)
+    ok("N: with Full auto %s the hold does not stand (the rule is left alone)" % nm_, E.chooser_grad_overrule(IN, dict(hl_armed), NOW) is None)
+    a_, _, _, _ = go("veto while Full auto " + nm_, tk=IN, hold=hl_armed, price=8.0)
+    a_oo, _, _, _ = go("baseline outside while Full auto " + nm_, tk=OUT, hold=hl_armed, price=8.0)
+    ok("N: and no veto row is written (%s)" % nm_, not any(r.get("would_do") == "HOLD" and r.get("acted") for r in E.CH_BUF["rows"]) and len(a_) == len(a_oo))
+mva = mutate("chooser_grad_overrule", "if not chooser_grad_act_ok(t, gu, now, budget=False)[0]:", "if False:")
+E.fa_check = lambda st=None, paused=False, **k: dict(FAC, brake="loss limit")
+E.time.time = lambda: NOW
+ok("mutant: a veto that skips the act-time limits is caught", (mva(IN, dict(hl_armed), NOW) or {}).get("mode") == "veto")
+E.fa_check = real_fa; E.time.time = time.time
+E._grad_decide = REAL_DEC_
+# the pending file: one bad entry never costs the good ones, and a negative amount reads as zero
+E.CH_GRAD.update(pend=[], veto={}, loaded=False)
+E.save_json(E.GRAD_PEND, {"BAD1": "x", "BAD2": [NOW, "oops"], "NEG": [NOW, -5.0], "OK": [NOW, 2.0], "NAN": [NOW, float("nan")]})
+E._grad_pend_load(NOW + 10)
+got_ = {x[1]: x[2] for x in E.CH_GRAD["pend"]}
+ok("N: a bad pending entry is skipped alone, a negative amount reads as zero", got_.get("OK") == 2.0 and got_.get("NEG") == 0.0 and "BAD1" not in got_ and "BAD2" not in got_ and "NAN" not in got_)
+E.CH_GRAD.update(pend=[], veto={}, loaded=False)
