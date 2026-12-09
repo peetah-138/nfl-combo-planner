@@ -6517,14 +6517,22 @@ def log_route(handler, conf, E):
     return send(200, body)
 
 
+PROBE_HUB = {"GET": re.compile(r"/communications/(rfqs(/" + _ID + r")?|quotes)"),
+             "POST": re.compile(r"/communications/rfqs"),
+             "DELETE": re.compile(r"/communications/rfqs/" + _ID)}
+
+
 def hub_kalshi_send(E, req):
     """Run one forwarded Kalshi request. The phone's refusal scope rides in req['scope']; only 'probe' (the chooser's
     evidence probe) is honored: this request thread would otherwise default to 'buy', so a probe's refusal could start a real
-    buy hold and its success could clear a real restriction. Honored only on /communications/rfqs paths; any other path runs in
-    the default scope. The scope is put back afterwards. No scope: exactly as before."""
+    buy hold and its success could clear a real restriction. Honored only for the probe's own requests: POST or GET on
+    /communications/rfqs, GET or DELETE on /communications/rfqs/<id> (no further segments, so never the PUT .../accept that
+    really trades), and GET /communications/quotes. Anything else runs in the default scope. The scope is put back afterwards.
+    No scope: exactly as before."""
     method, path = str(req.get("method", "GET")).upper(), str(req.get("path", ""))
     send = E.kalshi_send
-    if req.get("scope") == "probe" and path.startswith("/communications/rfqs"):   # only the probe's own request (create, delete)
+    rx = PROBE_HUB.get(method)
+    if req.get("scope") == "probe" and rx and rx.fullmatch(path):
         send = E.in_scope("probe")(send)
     return send(method, path, req.get("body"), req.get("params") or None)
 
