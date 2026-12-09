@@ -597,10 +597,11 @@ def brake_case(since, ep, kind="new", pls=(4, 3, -2, 4)):
     reset(); seed(pls=pls); learned("stake_mult", 1.0, since=since); learned("cap_use", 1.0, since=since); episode(ep=ep, kind=kind)
     tick(NOW)
     return vals().get("stake_mult") == 0.95 or vals().get("cap_use") == 0.95   # bet size and cap use take turns (one per plan)
-ok("gate: this setting stepped 2 hours ago, the brake is new since: it waits", not brake_case(NOW - 2 * 3600, NOW - 3600))
+ok("gate: a NEW brake episode after a step 2 hours ago still tightens at once (the old code did)", brake_case(NOW - 2 * 3600, NOW - 3600))
+ok("gate: a not-new (adopted) episode right after a step waits", not brake_case(NOW - 2 * 3600, NOW - 3600, kind="adopt"))
 ok("gate mutant: the same with 10 days since its last step and plenty of new bets: it tightens one step", brake_case(NOW - 10 * DAY, NOW - 3600))
-ok("gate: 2 days since its last step but fewer new bets than a pace: it waits", not brake_case(NOW - 2 * DAY, NOW - 3600))
-ok("gate mutant: a DEEPER level overrides the 24-hour and new-bets wait", brake_case(NOW - 2 * 3600, NOW - 3600, kind="deeper"))
+ok("gate: 2 days since its last step but fewer new bets than a pace, episode not new: it waits", not brake_case(NOW - 2 * DAY, NOW - 3600, kind="adopt"))
+ok("gate: a DEEPER level overrides the 24-hour and new-bets wait", brake_case(NOW - 2 * 3600, NOW - 3600, kind="deeper"))
 ok("gate: the episode began BEFORE the last step (already acted on): nothing", not brake_case(NOW - 10 * DAY, NOW - 11 * DAY))
 ok("gate: an episode older than a week does not tighten", not brake_case(NOW - 20 * DAY, NOW - 9 * DAY))
 
@@ -609,7 +610,7 @@ reset(); seed(pls=(2, -4, -4, 1)); learned("stake_mult", 1.0, since=NOW - 10 * D
 tick(NOW)
 ok("new losses since the last step still tighten one step (the brake episode was already acted on)", vals().get("stake_mult") == 0.95
    and not any("soft brake" in e.get("text", "") for e in steps_of("stake", "stake_mult")))
-reset(); seed(pls=(2, -4, -4, 1)); learned("stake_mult", 1.0, since=NOW - 2 * 3600); episode(ep=NOW - 3600)
+reset(); seed(pls=(2, -4, -4, 1)); learned("stake_mult", 1.0, since=NOW - 2 * 3600); episode(ep=NOW - 3600, kind="adopt")
 tick(NOW)
 ok("losses with a step 2 hours ago and no new bets since: nothing more (it needs new evidence)", vals().get("stake_mult") == 1.0)
 
@@ -623,15 +624,60 @@ except ValueError:
     bad = True
 ok("an unreadable episode stamp raises, so the look takes no step", bad)
 
-# 13. the effective-spend line
-ok("spend line: brake x autopilot x bet size, percentages only",
-   E._fa_spend_line(1, 0.65, 0.81) == "Spending at 26% of your cap because: loss streak brake (50%) x autopilot (65%) x bet size (81%)")
-ok("spend line: only the parts below 100% are listed", E._fa_spend_line(0, 0.8, 1.0) == "Spending at 80% of your cap because: autopilot (80%)")
+# 12b. mutant killers and the loosen-then-brake cases
+def risk(since, ep, kind, n_new, hard=False, now=NOW):
+    """_ap_risk straight: `n_new` settled bets since `since`, an episode stamped at `ep`."""
+    reset(); episode(ep=ep, kind=kind)
+    if hard:
+        E._fa_update(lambda s: s.update(brake={"kind": "streak"}))
+    rows = [{"k": since + 60 + i, "d": 1.0} for i in range(n_new)]
+    return E._ap_risk(E.fa_state(), rows, now, since)["tighten"]
+pn = E.ap_pace_n("stake")
+ok("mutant: episode older than the last step, plenty of new bets, a stale `ep`: no tighten", risk(NOW - 3 * DAY, NOW - 4 * DAY, "adopt", pn + 5) is None)
+ok("mutant: stepped 2 hours ago with a pace of new bets inside 2 hours, episode not new: no tighten (the 24-hour clause)",
+   risk(NOW - 2 * 3600, NOW - 3600, "adopt", 0) is None)
+reset(); episode(ep=NOW - 3600, kind="adopt")
+ok("mutant: a pace of bets inside 2 hours, still under 24 hours since the step, episode not new: no tighten",
+   E._ap_risk(E.fa_state(), [{"k": NOW - 2 * 3600 + 60 + i, "d": 1.0} for i in range(pn + 2)], NOW, NOW - 2 * 3600)["tighten"] is None)
+ok("loosen at T, a NEW soft brake 10 minutes later, 1 new bet: tightens at the next look", risk(NOW - 3000, NOW - 2400, "new", 1) == "brake")
+ok("loosen at T, the HARD brake 10 minutes later: tightens at the next look", risk(NOW - 3000, NOW - 2400, "new", 1, hard=True) == "brake")
+ok("and a day later, and 6 days later, the same unacted episode still tightens (within the week)", risk(NOW - 3000, NOW - 2400, "new", 1, now=NOW + DAY) == "brake"
+   and risk(NOW - 3000, NOW - 2400, "new", 1, now=NOW + 6 * DAY) == "brake")
+ok("no second tighten in the same episode: after the step (since = now) the same stamp says nothing", risk(NOW, NOW - 2400, "new", 40, now=NOW + 3600) is None)
+# end to end: loosen, then a new soft brake, then many looks: exactly one tighten per setting
+reset(); seed(); learned("stake_mult", 1.0, since=NOW - 3000); learned("cap_use", 1.0, since=NOW - 3000)
+E._fa_update(lambda s: s.update(caution={"level": 1, "base_at": NOW, "since": NOW - 2400, "why": "x"}, lessons={**s["lessons"], "cq": {**s["lessons"].get("cq", {}), "epi": False, "lvl": 0}}))
+stamp(NOW - 2400)
+looks(8, t0=NOW)
+ok("loosen then a new soft brake: each setting tightens once across 8 looks, then stops", len(steps_of("stake", "stake_mult")) <= 1 and len(steps_of("capuse", "cap_use")) <= 1
+   and (vals().get("stake_mult"), vals().get("cap_use")) == (0.95, 0.95))
+# the ratchet repro leans on the stamp: with every-pass stamps (the old `last`), more steps would happen
+reset(); seed(); learned("stake_mult", 1.0); episode(ep=NOW - 3 * DAY, kind="new")
+E._fa_update(lambda s: s["lessons"]["cq"].update(last=NOW))
+E._fa_update(lambda s: s["lessons"].update(since={**s["lessons"]["since"], "stake_mult": NOW - 2 * DAY}))
+tick(NOW)
+ok("repro: an old episode stamp does not tighten even though `last` is fresh on every pass", vals().get("stake_mult") == 1.0)
+
+# a damaged stamp number heals; an adopted hard brake can tighten once
+reset(); E._fa_update(lambda s: (s.update(caution={"level": 1, "base_at": NOW, "since": NOW - DAY, "why": "x"}), s["lessons"].setdefault("cq", {}).update(epi=True, ep="x", lvl="y", epk="new")))
+stamp(NOW)
+ok("a damaged stamp number is repaired by the next pass (no stuck look)", isinstance(cq()["ep"], int) and isinstance(cq()["lvl"], int)
+   and E._ap_risk(E.fa_state(), [], NOW, 0)["tighten"] in ("brake", None))
+reset(); E._fa_update(lambda s: s.update(brake={"kind": "streak"})); stamp(NOW)
+ok("an adopted hard brake with no start time is stamped now (it can tighten once)", cq().get("ep") == round(NOW))
+
+# 13. the effective-spend line: the cap part is exactly cap / usual cap
+ok("spend line: daily cap and bet size, percentages only",
+   E._fa_spend_line(1, 0.6, 0.81) == "Daily cap at 30% of yours (brake 50% x autopilot 60%); bets at 40% size.")
+ok("spend line: only the cap parts below 100% are listed", E._fa_spend_line(0, 0.8, 1.0) == "Daily cap at 80% of yours (autopilot 80%).")
+ok("spend line: bet size alone", E._fa_spend_line(0, 1.0, 0.9) == "Bets at 90% size.")
 ok("spend line: nothing to say at 100%", E._fa_spend_line(0, 1.0, 1.0) is None and E._fa_spend_line(0, 1.0, float("nan")) is None)
 ok("spend line: no dollar sign", "$" not in E._fa_spend_line(2, 0.5, 0.5))
-reset(); learned("cap_use", 0.6); cautious(1)
-v = E.fa_check(E.fa_state()); sm = v["stake_mult"]
-ok("spend line comes from the same numbers as the effective cap (cap / usual cap = the brake's share x autopilot's)",
-   v["spend_line"] and v["cap"] == round(v["cap_normal"] * 0.5 * 0.6, 2) and v["spend_line"].startswith(f"Spending at {round(0.5 * 0.6 * sm * 100)}% of your cap because: loss streak brake (50%) x autopilot (60%)"))
+for lv, cu in ((0, 0.65), (1, 0.6), (2, 0.5)):
+    reset(); learned("cap_use", cu)
+    if lv:
+        cautious(lv)
+    v = E.fa_check(E.fa_state()); pct = round(v["cap"] / v["cap_normal"] * 100)
+    ok(f"spend line (level {lv}): the cap percent equals cap_eff / cap", v["spend_line"] and f"Daily cap at {pct}% of yours" in v["spend_line"])
 reset(); v = E.fa_check(E.fa_state())
 ok("spend line is empty when nothing is cutting spend", v["spend_line"] is None)

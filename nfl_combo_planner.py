@@ -26801,18 +26801,23 @@ def fa_check(st=None, paused=False, may_trade=True, now=None, read_positions=Fal
 
 
 def _fa_spend_line(level, cap_use, stake_mult):
-    """(#242) One plain line on how much of Pete's cap full auto really spends: the brake's cut x autopilot's cap share x bet size, the same
-    three numbers fa_check multiplies for the cap. Percentages only (no dollars). None when none of them is below 100%. Never raises."""
+    """(#247) One plain line on how full auto's spending is cut, split the way fa_check applies it: the DAILY CAP is Pete's cap x the brake's
+    cap cut x autopilot's cap share (so its percent is exactly cap / cap_normal), and BET SIZE is the brake's size cut x autopilot's bet
+    size. Percentages only (no dollars). None when none is below 100%. Never raises."""
     try:
-        parts = [("loss streak brake", _fa_knob(level, "cap") if level else 1.0), ("autopilot", cap_use), ("bet size", stake_mult)]
-        parts = [(n, float(v)) for n, v in parts if math.isfinite(float(v)) and abs(float(v) - 1.0) > 1e-9]
-        tot = 1.0
-        for _n, v in parts:
-            tot *= v
-        if not parts or tot >= 1 - 1e-9:
+        cap = [(n, float(v)) for n, v in (("brake", _fa_knob(level, "cap") if level else 1.0), ("autopilot", cap_use)) if abs(float(v) - 1.0) > 1e-9]
+        size = float(_fa_knob(level, "size") if level else 1.0) * float(stake_mult)
+        if not all(math.isfinite(v) for _n, v in cap) or not math.isfinite(size):
             return None
-        return (f"Spending at {round(tot * 100)}% of your cap because: "
-                + " x ".join(f"{n} ({round(v * 100)}%)" for n, v in parts))
+        out = []
+        if cap:
+            tot = 1.0
+            for _n, v in cap:
+                tot *= v
+            out.append(f"Daily cap at {round(tot * 100)}% of yours (" + " x ".join(f"{n} {round(v * 100)}%" for n, v in cap) + ")")
+        if abs(size - 1.0) > 1e-9:
+            out.append(f"bets at {round(size * 100)}% size")
+        return (("; ".join(out))[0].upper() + ("; ".join(out))[1:] + ".") if out else None
     except Exception:
         return None
 
@@ -29396,15 +29401,19 @@ def _ap_stamp(s, now):
     lv = c.get("level", 0) if isinstance(c, dict) else 1
     if ap_brake_cautious(s, now) or not isinstance(lv, (int, float)) or lv > 0:
         cq["last"] = round(now)
-    # (#242) the brake's TIGHTEN evidence is its own stamp, written only when a cautious episode begins or gets deeper, never on every
+    # (#247) the brake's TIGHTEN evidence is its own stamp, written only when a cautious episode begins or gets deeper, never on every
     # pass: `last` above moves every pass (it is the 'was it quiet' record), and tightening on it stepped bet size / cap use down on EVERY look.
     lvl = _ap_brake_level(s, now)
+    for k in ("ep", "lvl"):                                  # a damaged stamp number heals here (like `last`), instead of blocking every look
+        v = cq.get(k)
+        if k in cq and (isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v)):
+            cq[k] = round(now) if k == "ep" and lvl > 0 else 0
     if lvl <= 0:
         cq["epi"], cq["lvl"] = False, 0
     elif "epi" not in cq:                                    # first stamp (or an older save) while cautious: adopt the episode at its own start, no fresh evidence
         sn = c.get("since") if isinstance(c, dict) else 0
         cq["epi"], cq["lvl"], cq["epk"] = True, lvl, "adopt"
-        cq["ep"] = round(min(float(sn), now)) if isinstance(sn, (int, float)) and not isinstance(sn, bool) and math.isfinite(sn) and sn > 0 else 0
+        cq["ep"] = round(min(float(sn), now)) if isinstance(sn, (int, float)) and not isinstance(sn, bool) and math.isfinite(sn) and sn > 0 else round(now)   # no start time to adopt (e.g. the hard brake): now, so it can tighten once
     elif not cq.get("epi"):                                  # a NEW episode
         cq["epi"], cq["lvl"], cq["ep"], cq["epk"] = True, lvl, round(now), "new"
     elif lvl > (cq.get("lvl") if isinstance(cq.get("lvl"), (int, float)) else 0):   # a DEEPER level: new evidence
@@ -29415,7 +29424,7 @@ def _ap_stamp(s, now):
 
 
 def _ap_brake_level(st, now):
-    """(#242) How deep the full-auto brake is right now: 0 = not cautious, the soft brake's level (an unreadable one reads 1), 100 = the hard brake."""
+    """(#247) How deep the full-auto brake is right now: 0 = not cautious, the soft brake's level (an unreadable one reads 1), 100 = the hard brake."""
     try:
         if not ap_brake_cautious(st, now):
             return 0
@@ -29430,7 +29439,7 @@ def _ap_brake_level(st, now):
 
 
 def _ap_brake_ep(st, last):
-    """(#242) (when the brake's tighten evidence last appeared, whether it was a deeper level). Reads the episode stamp (_ap_stamp); a save
+    """(#247) (when the brake's tighten evidence last appeared, whether it was a deeper level). Reads the episode stamp (_ap_stamp); a save
     with no stamp yet falls back to `last` (the old behaviour) until the next pass writes one. Raises on a number that isn't finite."""
     L = st.get("lessons") if isinstance(st.get("lessons"), dict) else {}
     cq = L.get("cq") if isinstance(L.get("cq"), dict) else {}
@@ -29439,7 +29448,7 @@ def _ap_brake_ep(st, last):
     ep = cq.get("ep", 0)
     if isinstance(ep, bool) or not isinstance(ep, (int, float)) or not math.isfinite(ep):
         raise ValueError("the brake's episode stamp can't be read")
-    return float(ep), cq.get("epk") == "deeper"
+    return float(ep), cq.get("epk") in ("new", "deeper")
 
 
 def _ap_risk(st, rows, now, since, pace_n=None):
@@ -29458,10 +29467,10 @@ def _ap_risk(st, rows, now, since, pace_n=None):
         raise ValueError("the brake's record can't be read")   # no step in either direction, and no false 'the brake stepped in' line
     cautious = ap_brake_cautious(st, now)
     tight = None
-    ep, deeper = _ap_brake_ep(st, last)
-    # (#242) a brake tighten is ONE step per episode (the episode stamp, not the every-pass `last`), and a setting that stepped less than a day
-    # ago, or (within the brake week) has fewer than a pace of new settled bets since, waits, unless the brake went DEEPER since (new evidence). New losses still tighten ('loss').
-    held = bool(since) and not deeper and (now - since < 86400 or (pace_n is not None and now - since < FAL_RISK["brake_week"] and len(post) < pace_n))
+    ep, fresh = _ap_brake_ep(st, last)
+    # (#247) a brake tighten is ONE step per episode (the episode stamp, not the every-pass `last`), and a setting that stepped less than a day
+    # ago, or (within the brake week) has fewer than a pace of new settled bets since, waits, unless the brake is NEW or went DEEPER since that step (fresh evidence; `ep > since` already makes it once per episode). New losses still tighten ('loss').
+    held = bool(since) and not fresh and (now - since < 86400 or (pace_n is not None and now - since < FAL_RISK["brake_week"] and len(post) < pace_n))
     if ep > since and now - ep <= FAL_RISK["brake_week"] and not held:
         tight = "brake"
     if tight is None and len(last30) >= FAL_RISK["tight_min_n"] and net30 < 0 and len(post) >= FAL_RISK["tight_min_n"] and netp < 0:

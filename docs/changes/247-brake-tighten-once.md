@@ -15,7 +15,8 @@ Pete's complaint: full auto "pumps the brakes really quickly" (the spend dial fe
   its own start, not as fresh evidence.
 - **Unchanged.** Loosening rules, the soft brake's own trigger and recovery, the `quiet` record (still uses the every-pass stamp), the floors
   (50% cap use, 25% brake), Pete's outer limits, Pause, the daily cap, fail-closed reads. Full auto is never switched off.
-- **Card.** The Full auto card shows one line when spending is cut, from the same three numbers the effective cap multiplies: for example
-  "Spending at 26% of your cap because: loss streak brake (50%) x autopilot (65%) x bet size (81%)". Percentages only.
+- **Card.** The Full auto card shows one line when spending is cut, split as fa_check applies it: for example
+  "Daily cap at 30% of yours (brake 50% x autopilot 60%); bets at 81% size." The cap percent is exactly cap / usual cap; bet size is the brake's
+  size cut x autopilot's bet size. Percentages only.
 - **Tests.** `t_autopilot_stake.py` section 12 and 13: the repro (8 looks under a held brake: one step each, was a staircase to the floors),
   stamp rules, the 24 hour and new-bets gates with mutants, deeper level and new losses still tighten, the spend line.
