@@ -27135,6 +27135,7 @@ def _full_auto_pass(paused=False, may_trade=True, now=None, log=print):
         return None
     taken = 0.0
     feed = {}                                            # (slate PR 3b) OFF unless Pete turned `slate_feed` on AND the league's slate gate says QUALIFIES: only reorders / resizes the bets above
+    items_orig = list(items)                             # (slate PR 3b) the normal order, for the feed-off comparison below
     if slate_feed_on():
         items, feed = slate_feed_apply(st, v, items, real, paused, may_trade, now, log, level=caut["level"], mult=mult)
     for c in items:
@@ -27172,13 +27173,33 @@ def _full_auto_pass(paused=False, may_trade=True, now=None, log=print):
         if abs(s - normal) > 0.005:
             own[c["id"]] = s                              # smaller (brake or autopilot) or, within every clamp, larger than the panel's own size
         room, free, taken = room - s, free - s, taken + s
+    dropped = False
+    if feed and ids:                                     # (slate PR 3b) the feed may never make this pass spend more than the same pass with the feed off
+        try:
+            guard2 = FaShareGuard(st, v["cap"], _panel_day(real.get("at")), now, budget=budget) if fal_on(st) else None
+            off = slate_feed_off_pass(guard2, items_orig, v, caut, mult, loss_room, budget, riding, slots)
+            sk = slate_feed_skip_set(st, now)
+            byid_ = {c["id"]: c for c in items_orig}
+            gone = lambda i: timing_bucket(byid_[i].get("kick"), now, bool(byid_[i].get("live")))[0] in sk   # the timing skip / CLV veto, worked out without side effects
+            tot_on = sum(own.get(i, float(byid_[i].get("stake") or 0)) for i in ids if not gone(i))
+            tot_off = sum(off["own"].get(i, float(byid_[i].get("stake") or 0)) for i in off["ids"] if not gone(i))
+            if tot_on > tot_off + 1e-9:
+                dropped = True
+                ids, own, skipped, room, free = off["ids"], off["own"], off["skipped"], off["room"], off["free"]
+                for f_ in feed.values():
+                    f_["reverted"] = f_["pass_dropped"] = True
+                log("Slate feed: the slate's order and sizes would have spent more than the normal pass, so this pass ran as normal.")
+        except Exception as err:                         # cannot prove it spends no more: buy nothing this pass (fail closed)
+            log("Slate feed: could not compare with the normal pass, nothing approved this pass:", type(err).__name__)
+            slate_feed_done(feed, [], {}, _panel_day(real.get("at")), now, log)
+            return None
     if not ids:
         slate_feed_done(feed, [], {}, _panel_day(real.get("at")), now, log)
         return None
     day = _panel_day(real.get("at"))
     ids = fa_timing_skip(st, items, ids, own, now, log, day)   # (#145 step 8) skip-only: drop chosen bets in a proven-losing buy window
     ids = fa_clv_veto(st, items, ids, own, now, log, day)   # (CLV veto) skip-only: drop chosen bets in a buy window that lost to the closing line
-    if feed:
+    if feed and not dropped:
         slate_feed_cap(feed, ids, own)                   # (slate PR 3b) after every skip: the feed's bets never cost more than the same bets with the feed off
     sw = timing_skip_windows(st)
     if sw and skipped:                                    # a bet in a skipped window is not an open-slot skip (it was never going to be bought)
@@ -48174,6 +48195,39 @@ def slate_feed_cap(feed, ids, own):
                     own.pop(b, None)
 
 
+def slate_feed_skip_set(st, now):
+    """The buy windows the timing skip and the CLV veto are dropping right now, worked out the way fa_clv_veto does it but WITHOUT writing
+    anything (used only to compare the feed pass with the normal pass). Raises if it cannot be read."""
+    tw = set(timing_skip_windows(st))
+    cv = set(clv_veto_windows(st, now))
+    order = [b for b in (CLV_RUN.get("ord") or []) if b in cv] + sorted(b for b in cv if b not in (CLV_RUN.get("ord") or []))
+    return tw | set(learner_window_cap(tw, order))
+
+
+def slate_feed_off_pass(guard, items0, v, caut, mult, loss_room, budget, riding, slots):
+    """A dry run of the buy loop exactly as it runs with the feed off (`guard` is a fresh, untouched share guard or None): the ORIGINAL order, normal sizes, a fresh share guard, the same room,
+    bankroll, loss room, panel budget and open-bet slot checks. Writes nothing. Returns ids, own (size overrides), skipped, room and free."""
+    room, free = v["room"], v["free"]
+    ids, own, skipped, taken = [], {}, [], 0.0
+    for c in items0:
+        normal = float(c.get("stake") or 0)
+        left = max(0.0, loss_room - taken)
+        s = _fa_loss_fit(_fa_sized(normal, _fa_knob(caut["level"], "size"), mult, room, free, left, budget - riding - taken), left)
+        if guard and guard.why(c, s):
+            continue
+        if s >= PANEL_OWN_MIN and s <= room + 0.01 and s <= free + 0.01 and len(ids) >= slots:
+            skipped.append(c)
+        if s < PANEL_OWN_MIN or s > room + 0.01 or s > free + 0.01 or len(ids) >= slots:
+            continue
+        ids.append(c["id"])
+        if guard:
+            guard.take(c, s)
+        if abs(s - normal) > 0.005:
+            own[c["id"]] = s
+        room, free, taken = room - s, free - s, taken + s
+    return {"ids": ids, "own": own, "skipped": skipped, "room": room, "free": free}
+
+
 def slate_feed_done(feed, ids, book, day, now, log=print):
     """Write what the feed did to each bet it looked at, once the pass has settled on what to buy. Never raises."""
     try:
@@ -48184,7 +48238,11 @@ def slate_feed_done(feed, ids, book, day, now, log=print):
             took = bid in chosen
             sized = abs(f["n"] - f["normal"]) > 0.004
             bought_at = (book or {}).get(bid)
-            if f.get("reverted") and took:
+            if f.get("pass_dropped"):
+                reason = (f"Slate feed: {bid} (slate rank {f['rank']}) - the slate's order and sizes would have spent more than the normal pass, "
+                          "so this whole pass ran as normal.")
+                act = "size_dropped"
+            elif f.get("reverted") and took:
                 reason = (f"Slate feed: {bid} was put back to its normal ${bought_at:.2f} so the day's spend is no higher than with the feed off "
                           f"(slate rank {f['rank']}).")
                 act = "size_dropped"

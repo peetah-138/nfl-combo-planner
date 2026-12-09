@@ -328,6 +328,29 @@ def e_never_adds_or_lifts():
     ok("E the loss limit still binds (stakes at risk never pass what is left before the day's loss limit)", sum(on[1].values()) <= sum(off[1].values()) + 1e-6, (on[1], off[1]))
 
 
+def e2_spend_never_above_off():
+    """Opus delta review: the feed's total spend for the pass is never above what the same pass spends with the feed off."""
+    scen = [("A daily cap 15, stakes 10/10/10, shares 1/9/9, no reorder", dict(n=3, stakes=(10, 10, 10), cap=15), [0, 1, 2], [1, 9, 9]),
+            ("B open-bet limit 2, stakes 2/10/10, reversed ranks, equal shares", dict(n=3, stakes=(2, 10, 10), max_open=2), [2, 1, 0], [5, 5, 5]),
+            ("C cap 25, four bets, skewed shares", dict(n=4, stakes=(10, 10, 10, 10), cap=25), [0, 1, 2, 3], [0.5, 9, 9, 9]),
+            ("D open-bet limit 2, four bets, reordered, skewed", dict(n=4, stakes=(3, 10, 10, 10), max_open=2), [3, 2, 1, 0], [9, 1, 5, 5]),
+            ("E loose limits, skewed shares", dict(n=4, stakes=(10, 10, 10, 10)), [0, 1, 2, 3], [1, 2, 3, 9])]
+    for name, kw, ranks, shares in scen:
+        world(E, **kw); slate(E, ranks, shares)
+        off = run(E, False)
+        world(E, **kw); slate(E, ranks, shares)
+        on = run(E, True)
+        t_off, t_on = sum(off[1].values()), sum(on[1].values())
+        ok(f"E2 {name}: spend with the feed ({t_on:.2f}) is not above spend with it off ({t_off:.2f})", t_on <= t_off + 1e-6, (on[1], off[1]))
+    world(E, n=3, stakes=(10, 10, 10), cap=15); slate(E, [0, 1, 2], [1, 9, 9])
+    off = run(E, False)
+    ok("E2 repro A: the feed off spends 10 and buys one bet", abs(sum(off[1].values()) - 10) < 1e-6, off[1])
+    world(E, n=3, stakes=(10, 10, 10), cap=15); slate(E, [0, 1, 2], [1, 9, 9])
+    on = run(E, True)
+    ok("E2 repro A: with the feed the pass runs as normal (same bets and sizes)", on[1] == off[1], (on[1], off[1]))
+    ok("E2 the drop is written in plain English", any("ran as normal" in (r.get("reason") or "") for r in logrows(E)), logrows(E))
+
+
 def f_log():
     world(E, stakes=(10, 10, 10, 10), max_open=2); slate(E, [4, 3, 2, 1], [1, 1, 1, 9])
     lines = []
@@ -495,13 +518,14 @@ def g_source():
     ok("G FaShareGuard never mentions the slate feed", "slate_feed" not in src[i:i + 6000].split("\n\n\n")[0])
     m = re.search(r"^def _full_auto_pass\(.*?(?=^def )", src, re.S | re.M)
     refs = [ln.strip() for ln in m.group(0).splitlines() if "slate_feed" in ln or "salloc" in ln]
-    ok("G the buy pass mentions the feed in exactly its four places (call, size, fallback, done x3 logged)", 3 <= len(refs) <= 9, refs)
+    ok("G the buy pass mentions the feed in only its known places (call, size, fallback, comparison with the feed-off pass, done, cap)", 3 <= len(refs) <= 16, refs)
     ok("G the pass calls the feed only when the strict switch reads ON", "if slate_feed_on():\n        items, feed = slate_feed_apply(" in m.group(0))
+    ok("G the comparison with the feed-off pass is in the buy pass", "slate_feed_off_pass(" in m.group(0) and "tot_on > tot_off" in m.group(0))
     ok("G a slate bet's size goes through the same _fa_sized and _fa_loss_fit and the guard", "_fa_sized(fd[\"n\"]" in m.group(0) and "_fa_loss_fit(s, left)" in m.group(0) and "guard.why(c, s)" in m.group(0))
 
 
 MUT = (
-    ("no final cap on the feed's total", '        slate_feed_cap(feed, ids, own)                   # (slate PR 3b)', '        pass                   # (slate PR 3b)'),
+    ("no comparison with the feed-off pass", 'if tot_on > tot_off + 1e-9:', 'if False:'),
     ("no $2 floor on shrunk sizes", 'max(min(PANEL_OWN_MIN, n0), min(math.floor(n0 * f * 100 + 1e-9) / 100, OWN_MAX, n0 * SLATE_FEED["hi"]))', 'min(math.floor(n0 * f * 100 + 1e-9) / 100, OWN_MAX, n0 * SLATE_FEED["hi"])'),
     ("the caution brake ignored", 'if level != 0 or isinstance(level, bool):', 'if False:'),
     ("the autopilot multiple ignored", 'if isinstance(mult, bool) or not isinstance(mult, (int, float)) or mult != 1:', 'if False:'),
@@ -604,6 +628,16 @@ def battery(M):
     own = {"a": 12.5}
     M.slate_feed_cap({"a": {"normal": 10.0, "off": 10.0, "n": 12.5}, "b": {"normal": 10.0, "off": 10.0, "n": 5.0}}, ["a"], own)
     out["cap_reverts"] = "a" not in own
+    world(M, n=3, stakes=(10, 10, 10), cap=15); slate(M, [0, 1, 2], [1, 9, 9])
+    o_ = run(M, False)
+    world(M, n=3, stakes=(10, 10, 10), cap=15); slate(M, [0, 1, 2], [1, 9, 9])
+    n_ = run(M, True)
+    out["repro_A_spend"] = sum(n_[1].values()) <= sum(o_[1].values()) + 1e-6
+    world(M, n=3, stakes=(2, 10, 10), max_open=2); slate(M, [2, 1, 0], [5, 5, 5])
+    o_ = run(M, False)
+    world(M, n=3, stakes=(2, 10, 10), max_open=2); slate(M, [2, 1, 0], [5, 5, 5])
+    n_ = run(M, True)
+    out["repro_B_spend"] = sum(n_[1].values()) <= sum(o_[1].values()) + 1e-6
     real_m = M.ap_stake_mult
     M.ap_stake_mult = lambda st_, lv: 1.5
     try:
@@ -650,5 +684,5 @@ def g_mutants():
             ok(f"G mutant '{name}' is caught (it broke the engine)", True)
 
 
-for nm, fn in (("A", a_switch), ("B", b_off_identical), ("C", c_on), ("D", d_only_when_qualifies), ("E", e_never_adds_or_lifts), ("F", f_log), ("H", h_money_review), ("G", g_source), ("G2", g_mutants)):
+for nm, fn in (("A", a_switch), ("B", b_off_identical), ("C", c_on), ("D", d_only_when_qualifies), ("E", e_never_adds_or_lifts), ("E2", e2_spend_never_above_off), ("F", f_log), ("H", h_money_review), ("G", g_source), ("G2", g_mutants)):
     section(nm, fn)

@@ -32,10 +32,12 @@ The resized bet goes through the same `_fa_sized`, `_fa_loss_fit`, `FaShareGuard
 panel budget, open-bet slots, timing skip, CLV veto, and `panel_approve`/`panel_add` as any bet. The bet is first judged at its feed-off size, so the
 feed can never rescue a bet the share guard refuses at its normal size (a bet refused there stays refused). If the slate's size would be
 refused or would not fit room, bankroll or the loss room, that bet is judged again at its **normal size**, exactly as with the feed off.
-**Final total cap:** after the timing skip and CLV veto, if the feed's bought bets cost more than the same bets would at their feed-off
-sizes (for example a shrunk later bet was dropped, or fell back), the grown ones are put back to their feed-off sizes. The feed can
-therefore only ever shrink the pass total, never raise it. Note: reordering can change which bets win limited open-bet slots; the total
-is compared against those same bets' feed-off sizes.
+**Spend never above the feed-off pass:** whenever the feed is active, the pass also dry-runs the same loop with the feed off (original order,
+normal sizes, a fresh share guard, the same room, free bankroll, loss room, panel budget and open-bet slot checks) and works out, without
+writing anything, which bets the timing skip and CLV veto would drop. If the feed pass would spend more than that, the feed is dropped for
+this pass (the normal bets and sizes are used) and the reason is logged (`size_dropped`, "this whole pass ran as normal"). If the comparison
+cannot be made, nothing is approved that pass. So reordering or resizing can never raise the spend, including by freeing room or an open-bet
+slot that the normal pass would not have had. A last safety cap (grown bets back to their feed-off size) stays as a second check.
 Bets whose size the feed chose are not written into autopilot's stake record (`sizes`), so the feed never pollutes what autopilot learns about stakes. The stake override
 (`own`) is still compared against the panel's own stake.
 
