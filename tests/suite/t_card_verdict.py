@@ -1,7 +1,7 @@
 # CHECK: group=engine
 # (card verdict) `card_verdict` shows what the per-combo chooser says on the Live card. DISPLAY ONLY: it reads memory, never raises, and changes
 # nothing (no order, gate, price, setting, counter or log). Not in play: no verdict. No dollar amounts anywhere.
-import os, io, time, tempfile, importlib.util, contextlib
+import os, time, tempfile, importlib.util
 os.environ["COMBOWATCH_HOME"] = os.path.abspath("wahome")
 spec = importlib.util.spec_from_file_location("E", "wahome/engine.py"); E = importlib.util.module_from_spec(spec); spec.loader.exec_module(E)
 E.store_open(os.path.join(tempfile.mkdtemp(), "h.db")); E.HERE = tempfile.mkdtemp()
