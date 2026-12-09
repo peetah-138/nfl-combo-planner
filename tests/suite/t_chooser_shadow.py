@@ -326,6 +326,88 @@ E._market_results = lambda tks, failed=None: (_ for _ in ()).throw(RuntimeError(
 ok("a network failure never escapes", E.chooser_resolve(NOW) == 0)
 ok("the sale follow-up pass's tick never raises and adds nothing to the count", E.chooser_tick(NOW) is None)
 
+# ---- (graduated PR 1, record only) the late-game scoring next to the 0/1 settlement gain, and the acted-row bias
+E.store_x("delete from chooser_shadow"); reset()
+INSG = ("insert into chooser_shadow(ts,ticker,kind,side,league,would_do,rules_did,cost_c,ev_hold,ev_sell,rules_val_c,acted) "
+        "values(?,?,?,?,?,?,?,?,?,?,?,?)")
+E.store_x(INSG, (T0, "L1", "combo", "yes", "nfl", "SELL", "HOLD", 40.0, 10.0, 30.0, None, None))        # chooser: sell for 70 gross; the combo ends lost, late value 30
+E.store_x(INSG, (T0, "L2", "single", "yes", "nfl", "SELL", "HOLD", 40.0, 10.0, 30.0, None, None))       # a single has no late value
+E.store_x(INSG, (T0, "L3", "combo", "yes", "nfl", "SELL", "HOLD", 40.0, 10.0, 30.0, 60.0, 1))           # the chooser REALLY sold (60 net) ...
+E.store_x(INSG, (T0 + 600, "L3", "combo", "yes", "nfl", "HOLD", "SELL", 40.0, 10.0, None, 20.0, None))   # ... but the rules sold the same bet LATER for 20
+E.store_x(INSG, (T0, "L4", "combo", "yes", "nfl", "SELL", "HOLD", 40.0, 10.0, 30.0, 60.0, 1))           # a real sale and no later rule sale: the rules held, so their side is the late value
+E.store_x(INSG, (T0, "L5", "combo", "yes", "nfl", "SELL", "HOLD", 40.0, 10.0, None, None, None))        # chooser value unknown: stays unscored in BOTH gains
+E.CH_BUF["ddl"] = None
+E._market_results = lambda tks, failed=None: {"L1": "no", "L2": "no", "L3": "no", "L4": "no", "L5": "no"}
+real_late = E._lcs_held_late_combo
+E._lcs_held_late_combo = lambda r, out, disc=None: 0.30
+with contextlib.redirect_stdout(io.StringIO()):
+    E.chooser_resolve(NOW)
+E._lcs_held_late_combo = real_late
+lr = {}
+for r_ in E.store_rows("select * from chooser_shadow order by ts"):
+    lr.setdefault(r_["ticker"], r_)
+ok("L1 a combo records its late-game value next to the old gain: late_c 30 cents and the gain with holding valued there (70 - 30 = 40, not the 0/1 70)",
+   abs(lr["L1"]["late_c"] - 30.0) < 1e-9 and abs(lr["L1"]["gain_late_c"] - 40.0) < 1e-9)
+ok("L2 the old gain_c is untouched by the new fields (live gates read it)", abs(lr["L1"]["gain_c"] - 40.0) < 1e-9 and lr["L2"]["gain_c"] is not None and abs(lr["L2"]["gain_c"] - 70.0) < 1e-9)
+ok("L3 a single has no late value: both new fields empty, never 0", lr["L2"]["late_c"] is None and lr["L2"]["gain_late_c"] is None)
+ok("L4 the acted row: the rules' side is their LATER sale (20), so the gain is 60 - 20 = 40 (the old gain_c keeps 60 - 30 = 30)",
+   abs(lr["L3"]["gain_late_c"] - 40.0) < 1e-9 and abs(lr["L3"]["gain_c"] - 30.0) < 1e-9)
+ok("L5 an acted row with no later rule sale: the rules held, so the gain is 60 - 30 = 30", abs(lr["L4"]["gain_late_c"] - 30.0) < 1e-9)
+ok("L6 an unknown chooser value leaves gain_late_c empty (never 0)", lr["L5"]["gain_late_c"] is None and lr["L5"]["late_c"] is not None)
+ok("L7 no new field is a dollar field", not any(w_ in c for c in ("late_c", "gain_late_c") for w_ in ("usd", "dollar", "amount", "profit", "stake")))
+
+
+def late_case(fn_name, old, new, tk, want_bad):
+    """Runs the L1-style / L3-style fixture with one mutated function; True when the mutant is caught (the answer is no longer the right one)."""
+    real_fn = getattr(E, fn_name)
+    setattr(E, fn_name, mutate(fn_name, old, new))
+    try:
+        E.store_x("delete from chooser_shadow"); E.CH_BUF["ddl"] = None
+        E.store_x(INSG, (T0, "L1", "combo", "yes", "nfl", "SELL", "HOLD", 40.0, 10.0, 30.0, None, None))
+        E.store_x(INSG, (T0, "L3", "combo", "yes", "nfl", "SELL", "HOLD", 40.0, 10.0, 30.0, 60.0, 1))
+        E.store_x(INSG, (T0 + 600, "L3", "combo", "yes", "nfl", "HOLD", "SELL", 40.0, 10.0, None, 20.0, None))
+        E._market_results = lambda tks, failed=None: {"L1": "no", "L3": "no"}
+        E._lcs_held_late_combo = lambda r, out, disc=None: 0.30
+        with contextlib.redirect_stdout(io.StringIO()):
+            E.chooser_resolve(NOW)
+        v = E.store_rows("select gain_late_c from chooser_shadow where ticker=? order by ts limit 1", (tk,))[0]["gain_late_c"]
+        return v is None or abs(v - want_bad) > 1e-9
+    finally:
+        E._lcs_held_late_combo = real_late
+        setattr(E, fn_name, real_fn)
+
+
+ok("L8 mutant: the late value left out (holding valued at the 0/1 result) is caught", late_case("chooser_gain_late", "hold = _chn(late_c)", "hold = 100.0 * o", "L1", 40.0))
+ok("L9 mutant: the acted row's later rule sale ignored (rules assumed to hold) is caught",
+   late_case("chooser_gain_late", "        if nxt:\n            rules_c = nxt[0][\"rules_val_c\"]\n", "        if False:\n            rules_c = None\n", "L3", 40.0))
+real_res = E.chooser_resolve
+E.chooser_resolve = mutate("chooser_resolve", '(o, held, rules_c, chooser_c, gain, late_c, gain_late, r["id"])', '(o, held, rules_c, chooser_c, gain_late, late_c, gain_late, r["id"])')
+try:
+    E.store_x("delete from chooser_shadow"); E.CH_BUF["ddl"] = None
+    E.store_x(INSG, (T0, "L3", "combo", "yes", "nfl", "SELL", "HOLD", 40.0, 10.0, 30.0, 60.0, 1))
+    E.store_x(INSG, (T0 + 600, "L3", "combo", "yes", "nfl", "HOLD", "SELL", 40.0, 10.0, None, 20.0, None))
+    E._market_results = lambda tks, failed=None: {"L3": "no"}
+    E._lcs_held_late_combo = lambda r, out, disc=None: 0.30
+    with contextlib.redirect_stdout(io.StringIO()):
+        E.chooser_resolve(NOW)
+    mut_gain = E.store_rows("select gain_c from chooser_shadow where ticker='L3' order by ts limit 1")[0]["gain_c"]
+finally:
+    E._lcs_held_late_combo = real_late
+    E.chooser_resolve = real_res
+ok("L10 mutant: the late gain written over the old gain_c changes it (30 becomes 40), so the real run's 30 above is the check", abs(mut_gain - 40.0) < 1e-9)
+# the migration is idempotent and keeps the rows
+E.store_x("drop table chooser_shadow")
+E.store_x("create table chooser_shadow(id integer primary key autoincrement, ts real, ticker text, kind text, side text, league text, would_do text, rules_did text, "
+          "reason text, q real, lam real, cost_c real, bid_c real, slip real, hedge_c real, legs_left integer, live integer, ev_hold real, ev_sell real, "
+          "ev_hedge real, ev_cut real, rules_val_c real, out integer, held_c real, rules_c real, chooser_c real, gain_c real, scored integer)")
+E.store_x("insert into chooser_shadow(ts,ticker) values(1,'OLDROW')")
+E.CH_BUF["ddl"] = None
+t1 = E._chooser_table(); E.CH_BUF["ddl"] = None; t2 = E._chooser_table()
+names = [r_["name"] for r_ in E.store_rows("pragma table_info(chooser_shadow)")]
+ok("L11 an older table gets both columns once, twice over is harmless, and the old row stays", t1 and t2 and names.count("late_c") == 1 and names.count("gain_late_c") == 1
+   and E.store_rows("select ticker from chooser_shadow")[0]["ticker"] == "OLDROW")
+E.store_x("delete from chooser_shadow"); reset()
+
 # ---- the gate (pure)
 G = E.chooser_gate_rows
 

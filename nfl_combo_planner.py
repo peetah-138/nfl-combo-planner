@@ -39636,7 +39636,8 @@ def _chooser_table():
     ok = store_x("create table if not exists chooser_shadow(id integer primary key autoincrement, ts real, ticker text, kind text, "
                  "side text, league text, would_do text, rules_did text, reason text, q real, lam real, cost_c real, bid_c real, "
                  "slip real, hedge_c real, legs_left integer, live integer, ev_hold real, ev_sell real, ev_hedge real, ev_cut real, "
-                 "rules_val_c real, out integer, held_c real, rules_c real, chooser_c real, gain_c real, scored integer, acted integer, ev_dd real, rule_v integer, bid_src text)") is not None
+                 "rules_val_c real, out integer, held_c real, rules_c real, chooser_c real, gain_c real, scored integer, acted integer, ev_dd real, rule_v integer, bid_src text, "
+                 "late_c real, gain_late_c real)") is not None
     if ok and not any(c.get("name") == "acted" for c in store_rows("pragma table_info(chooser_shadow)")):
         ok = _add_column("chooser_shadow", "acted", "integer") is not None     # (PR B) older databases: 1 = a live chooser sale
     if ok and not any(c.get("name") == "ev_dd" for c in store_rows("pragma table_info(chooser_shadow)")):
@@ -39645,6 +39646,9 @@ def _chooser_table():
         ok = _add_column("chooser_shadow", "rule_v", "integer") is not None    # (PR D) the double-down rule version: older rows are never read by its gate
     if ok and not any(c.get("name") == "bid_src" for c in store_rows("pragma table_info(chooser_shadow)")):
         ok = _add_column("chooser_shadow", "bid_src", "text") is not None      # (#227) "probe" when the bid came from the evidence probe; NULL otherwise
+    for col_ in ("late_c", "gain_late_c"):                                     # (graduated PR 1) older databases: the late-game scoring, record only
+        if ok and not any(c.get("name") == col_ for c in store_rows("pragma table_info(chooser_shadow)")):
+            ok = _add_column("chooser_shadow", col_, "real") is not None
     ok = store_x("create table if not exists chooser_edge(id integer primary key autoincrement, ts real, ticker text, leg text, "
                  "side text, kind text, league text, q real, ask_c real, fee_c real, edge_c real, out integer, gain_c real)") is not None and ok
     ok = store_x("create table if not exists chooser_exposure(id integer primary key autoincrement, ts real, n_open integer, "
@@ -39710,6 +39714,34 @@ def _chooser_value(r, act, held):
     return None if ev is None or cost is None else ev + cost
 
 
+def chooser_gain_late(r, o, late_c):
+    """(graduated PR 1, RECORD ONLY) The chooser-minus-rules gain in cents per contract of payout after fees with HOLD valued at the combo's
+    LATE-GAME value `late_c` (a lower-variance number than the 0/1 settlement) and the acted-row bias removed: for a row where the chooser
+    really sold, the rules' side is what the rules would really have got, which is a LATER rule sale of the same bet when there was one
+    (its recorded value) and holding (`late_c`) only when there was none; `gain_c` keeps the old scoring untouched, because the live gates read it.
+    None when there is no late value, or any value needed is unknown (never zero). The row `r` needs rules_did, would_do, rules_val_c, the ev
+    columns, cost_c, acted, ticker and ts. A later rule sale is looked up in the database (this runs from `chooser_resolve`, never a sale path)."""
+    hold = _chn(late_c)
+    if hold is None or o is None or o < 0:
+        return None
+    rules_c = r["rules_val_c"] if r["rules_did"] in ("SELL", "CUT", "HEDGE") and r["rules_val_c"] is not None else None
+    if r["rules_did"] == "HOLD" or r.get("acted"):
+        nxt = store_rows("select rules_val_c from chooser_shadow where ticker=? and ts>? and rules_did in ('SELL','CUT','HEDGE') "
+                         "and coalesce(acted,0)=0 order by ts limit 1", (r["ticker"], r["ts"]))
+        if nxt:
+            rules_c = nxt[0]["rules_val_c"]
+        else:
+            rules_c = _chooser_value(r, "HOLD", hold)
+    chooser_c = _chooser_value(r, r["would_do"], hold)
+    if r.get("acted"):
+        chooser_c = r["rules_val_c"]
+    if r["would_do"] == "DOUBLE_DOWN":
+        ask = _chn(r["rules_val_c"])
+        chooser_c, rules_c = (hold - ask, 0.0) if ask is not None else (None, None)
+    rules_c, chooser_c = _chn(rules_c), _chn(chooser_c)
+    return None if rules_c is None or chooser_c is None else chooser_c - rules_c
+
+
 def chooser_resolve(now=None):
     """Fills `out` (the bet won: 1/0, -1 void or never settled) from Kalshi's public results (at most 200 markets a pass), then scores
     each settled row both ways: what the rules did and what the chooser would have done (`gain_c` = chooser minus rules). Holding is
@@ -39742,12 +39774,13 @@ def chooser_resolve(now=None):
             if got is None and not stale:
                 continue
             o = -1 if got is None or got == "void" else int(got == (r["side"] or "yes"))
-            held = rules_c = chooser_c = gain = None
+            held = rules_c = chooser_c = gain = late_c = gain_late = None
             if o >= 0:
                 held = 100.0 * o
                 if r["kind"] == "combo":
                     late = _lcs_held_late_combo({"kind": "combo", "leg": r["ticker"], "ticker": r["ticker"], "ts": r["ts"]}, float(o), None)
                     held = held if late is None else 100.0 * float(late)
+                    late_c = None if late is None else 100.0 * float(late)    # (graduated PR 1) the late-game value, recorded on its own: never the 0/1 result
                 rules_c = r["rules_val_c"] if r["rules_did"] in ("SELL", "CUT", "HEDGE") and r["rules_val_c"] is not None else \
                     (_chooser_value(r, r["rules_did"], held) if r["rules_did"] == "HOLD" else None)
                 if r["rules_did"] == "HOLD":
@@ -39765,8 +39798,12 @@ def chooser_resolve(now=None):
                     chooser_c, rules_c = (100.0 * o - ask, 0.0) if ask is not None else (None, None)
                 if rules_c is not None and chooser_c is not None:
                     gain = chooser_c - rules_c
-            store_x("update chooser_shadow set out=?, held_c=?, rules_c=?, chooser_c=?, gain_c=?, scored=1 where id=?",
-                    (o, held, rules_c, chooser_c, gain, r["id"]))
+                try:
+                    gain_late = chooser_gain_late(r, o, late_c)          # (graduated PR 1) record only: nothing reads gain_late_c to act
+                except Exception:
+                    gain_late = None
+            store_x("update chooser_shadow set out=?, held_c=?, rules_c=?, chooser_c=?, gain_c=?, scored=1, late_c=?, gain_late_c=? where id=?",
+                    (o, held, rules_c, chooser_c, gain, late_c, gain_late, r["id"]))
             n += 1
         return n
     except Exception:
@@ -39782,6 +39819,10 @@ def chooser_tick(now=None):
     try:
         chooser_live_refresh(now)                 # (PR B) the per-league gate for the live SELL, off the sell path; fail closed
         chooser_gate_note(now)                    # (#236) the hourly count-only line, fixed holdout counts included
+    except Exception:
+        pass
+    try:
+        chooser_post_note(now)                    # (graduated PR 2) the hourly pooled-posterior line: measure only, nothing live reads it
     except Exception:
         pass
     try:
@@ -39972,6 +40013,162 @@ def chooser_gate_rows(rows, group=None, since=0.0, action=None, t_bar=None, min_
     except Exception:
         out["verdict"] = "COLLECTING"
         return out
+
+
+# ---- graduated chooser, PR 2 (MEASURE ONLY, PURE): the pooled posterior. `chooser_posterior` answers "how likely is it that this action beats
+# HOLD net of fees, and by how much?" from the scored rows of ALL leagues pooled, with each league's own offset shrunk toward the pool. NOTHING
+# reads it to sell, cut, hedge, buy or size: `chooser_live_gate` and every action path are untouched and must never call it (a source scan in
+# t_chooser_graduated.py holds the line). Only the console line below and tools/chooser_pooled_report.py show its numbers: counts, cents and
+# probabilities, never dollars or balances. The model (a normal-normal one, all in cents per contract of payout after fees): a bet's gain is
+# N(theta, s^2); theta = mu + a league offset; mu ~ N(0, 10c) (zero, the OLD RULE as the baseline: the prior is never centred on the edge we hope
+# for); offsets ~ N(0, tau = 5c); same-day bets of one league are one cluster (`chooser_day_key`) whose correlation inflates their variance;
+# model-valued (unacted) rows are lowered by the fill gap measured on the rows where the chooser really acted.
+CH_POST = {"prior_sd": 10.0, "tau": 5.0, "rho": 0.25, "offset_sd": 2.0, "sd_prior": 45.0, "sd_k": 3.0, "gap_min": 3, "gap_k": 5.0,
+           "every": 3600.0, "at": 0.0, "last": {}}
+CH_POST_ACTIONS = ("SELL", "CUT", "HEDGE", "DOUBLE_DOWN")
+
+
+def _chp_phi(z):
+    return 0.5 * (1.0 + math.erf(z / math.sqrt(2.0)))
+
+
+def chooser_posterior(rows, action, league=None, skip=None, since=0.0, cluster=True, fill_gap=True, prior_mean=0.0):
+    """PURE. Cents per contract after fees, no dollars. `rows` = scored chooser_shadow dicts (ts, ticker, league, would_do, rules_did,
+    gain_c, gain_late_c, acted, rule_v, live). One episode per bet and action: its FIRST row where the chooser said `action` and the rules did
+    something else (a real acted row replaces it), valued by the late-game gain (`gain_late_c`) when there is one, else `gain_c`. Returns
+    {"p": P(the action beats HOLD net of fees), "mean", "sd", "n" (episodes), "clusters", "fill_gap_c", "fill_n", "source" ("pool" |
+    "league" | "prior"), "league", "leagues": {league: {n, clusters, raw_mean, mean, sd, z, own}}}. `league` asks for that league: its OWN
+    data is used only when its offset from the pool of the OTHER leagues is more than CH_POST["offset_sd"] standard deviations; otherwise it
+    gets the pooled answer. No episodes = the prior (p 0.5). `cluster`, `fill_gap` and `prior_mean` exist only so the tests can switch each
+    safeguard off. Never raises; anything unreadable is the prior."""
+    P = CH_POST
+    out = {"p": 0.5, "mean": prior_mean, "sd": P["prior_sd"], "n": 0, "clusters": 0, "fill_gap_c": 0.0, "fill_n": 0, "source": "prior",
+           "league": league, "leagues": {}}
+    try:
+        first, model_first, acted_v = {}, {}, {}
+        for r in sorted([r for r in rows if isinstance(r, dict)], key=lambda r: _chn(r.get("ts")) or 0.0):
+            g = _chn(r.get("gain_late_c"))
+            g = _chn(r.get("gain_c")) if g is None else g
+            ts = _chn(r.get("ts"))
+            if g is None or ts is None or ts < since or r.get("would_do") != action or r.get("rules_did") not in CH_ACTIONS or r["would_do"] == r["rules_did"]:
+                continue
+            if action == "DOUBLE_DOWN" and ((_chn(r.get("rule_v")) or 0) < DD["rule_v"] or not r.get("live")):
+                continue
+            tk = r.get("ticker")
+            if skip and tk in skip:
+                continue
+            if r.get("acted"):
+                acted_v[tk] = g
+                first[tk] = (ts, g, r.get("league") or "?", True, first.get(tk, (ts,))[0])
+            elif tk not in first:
+                first[tk] = (ts, g, r.get("league") or "?", False, ts)
+                model_first[tk] = g
+        gaps = [model_first[t] - acted_v[t] for t in acted_v if t in model_first]
+        gap = 0.0
+        if fill_gap and len(gaps) >= P["gap_min"]:
+            gap = (sum(gaps) / len(gaps)) * len(gaps) / (len(gaps) + P["gap_k"])     # shrunk: a few pairs move it only a little
+        out["fill_gap_c"], out["fill_n"] = gap, len(gaps)
+        eps = []                                       # (league, cluster key, value, first-row ts)
+        for tk, (ts, g, lg, was_acted, t0) in first.items():
+            eps.append((lg, chooser_day_key(lg, t0) or ("bet|" + str(tk)), g if was_acted else g - gap))
+        n = len(eps)
+        out["n"] = n
+        if n == 0:
+            return out
+        xs = [e[2] for e in eps]
+        sd = statistics.stdev(xs) if n >= 2 else 0.0
+        s2 = (P["sd_k"] * P["sd_prior"] ** 2 + (n - 1) * sd * sd) / (P["sd_k"] + n - 1)     # few bets: leaned toward a wide, honest spread
+        by = {}
+        for i_, (lg, key, x) in enumerate(eps):
+            by.setdefault(lg, {}).setdefault(key if cluster else i_, []).append(x)       # cluster=False (tests only): every bet its own
+        stats = {}
+        for lg, cl in by.items():
+            W = S = 0.0
+            for xs_c in cl.values():
+                m = len(xs_c)
+                w = m / (s2 * (1.0 + (m - 1) * P["rho"])) if cluster else m / s2
+                W += w
+                S += w * (sum(xs_c) / m)
+            stats[lg] = {"n": sum(len(v) for v in cl.values()), "clusters": len(cl), "m": S / W, "v": 1.0 / W}
+        out["clusters"] = sum(v["clusters"] for v in stats.values())
+        tau2, pv = P["tau"] ** 2, P["prior_sd"] ** 2
+
+        def pool(names):
+            prec = 1.0 / pv
+            num = prior_mean / pv
+            for lg in names:
+                wl = 1.0 / (stats[lg]["v"] + tau2)
+                prec += wl
+                num += wl * stats[lg]["m"]
+            return num / prec, 1.0 / prec
+
+        mu, mv = pool(list(stats))
+        for lg, st_ in stats.items():
+            mu_o, mv_o = pool([x for x in stats if x != lg])
+            z = (st_["m"] - mu_o) / math.sqrt(st_["v"] + mv_o + tau2)
+            B = (1.0 / tau2) / (1.0 / st_["v"] + 1.0 / tau2)
+            own = abs(z) > P["offset_sd"]
+            sh_m = (1.0 - B) * st_["m"] + B * mu
+            sh_v = (1.0 - B) * st_["v"] + B * B * mv
+            out["leagues"][lg] = {"n": st_["n"], "clusters": st_["clusters"], "raw_mean": st_["m"], "mean": sh_m,
+                                  "sd": math.sqrt(sh_v), "z": z, "own": own}
+        if league is not None and league in out["leagues"] and out["leagues"][league]["own"]:
+            pick, out["source"] = out["leagues"][league], "league"
+        else:
+            pick, out["source"] = {"mean": mu, "sd": math.sqrt(mv)}, "pool"
+        out["mean"], out["sd"] = pick["mean"], pick["sd"]
+        out["p"] = _chp_phi(out["mean"] / out["sd"]) if out["sd"] > 0 else 0.5
+        return out
+    except Exception:
+        return {"p": 0.5, "mean": prior_mean, "sd": P["prior_sd"], "n": 0, "clusters": 0, "fill_gap_c": 0.0, "fill_n": 0, "source": "prior",
+                "league": league, "leagues": {}}
+
+
+def chooser_post_line(post):
+    """PURE. One count / cents / probability line from {action: chooser_posterior result}: per action the pooled answer (episodes, clusters,
+    mean +/- sd in cents, the chance the action beats HOLD) and each league's shrunk mean. No dollars, no balances."""
+    parts = []
+    for a in CH_POST_ACTIONS:
+        d = (post or {}).get(a)
+        if not d or not d.get("n"):
+            continue
+        lgs = ", ".join("%s %d %+.1f%s" % (lg, v["n"], v["mean"], "*" if v["own"] else "") for lg, v in sorted(d["leagues"].items()))
+        parts.append("%s pooled n %d (%d days) %+.1f +/- %.1f c, P(beats HOLD) %.2f, fill gap %+.1f c over %d [%s]" % (
+            a, d["n"], d["clusters"], d["mean"], d["sd"], d["p"], d["fill_gap_c"], d["fill_n"], lgs))
+    return "chooser_post: " + ("; ".join(parts) if parts else "no scored in-play rows yet (prior only)")
+
+
+def chooser_post_all(now=None):
+    """The posterior per action from the saved scored rows (database read, so only ever from the hourly tick and the report, never a sale path).
+    Returns {action: chooser_posterior result} ({} when unreadable). Never raises."""
+    try:
+        if not STORE.get("db") or not _chooser_table():
+            return {}
+        skip = _chooser_gate_skip()
+        rows = store_rows("select ts, ticker, league, would_do, rules_did, gain_c, gain_late_c, acted, rule_v, live from chooser_shadow where scored=1 "
+                          "and kind='combo' and live=1 and (gain_c is not null or gain_late_c is not null) and would_do=? order by ts desc limit ?",
+                          ("SELL", CHOOSER["live_rows"]))
+        out = {"SELL": chooser_posterior(rows, "SELL", skip=skip)}
+        for a in CH_POST_ACTIONS[1:]:
+            ar = store_rows("select ts, ticker, league, would_do, rules_did, gain_c, gain_late_c, acted, rule_v, live from chooser_shadow where scored=1 "
+                            "and kind='combo' and live=1 and (gain_c is not null or gain_late_c is not null) and would_do=? order by ts desc limit ?",
+                            (a, CHOOSER["live_rows"]))
+            out[a] = chooser_posterior(ar, a, skip=skip)
+        return out
+    except Exception:
+        return {}
+
+
+def chooser_post_note(now=None):
+    """At most hourly, from `chooser_tick`: the console line above. Database read, off every sale path, never raises."""
+    try:
+        now = now or time.time()
+        if now - CH_POST["at"] < CH_POST["every"]:
+            return
+        CH_POST["at"] = now
+        console_note(chooser_post_line(chooser_post_all(now)))
+    except Exception:
+        pass
 
 
 # ---- the per-combo action chooser, PR B: the SELL verdict goes LIVE for an ordinary held combo in Full auto, and ONLY in a league whose own
