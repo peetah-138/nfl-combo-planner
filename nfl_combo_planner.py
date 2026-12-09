@@ -7336,8 +7336,7 @@ def _smart_trigger(t, h):
             (" Only " + " and ".join(others) + " can sell it." if others else " It won't sell this combo.") + stop
         out["smart_chip"] = stop_chip or "bar is above any offer"
     elif q < q_min:
-        out["smart_txt"] = f"Smart sell won't sell while the win chance is {q:.0%}, under {q_min:.0%}." + \
-            (f" It also needs an offer of ${at:.2f}+." if at else "") + stop
+        out["smart_txt"] = "Smart sell is not selling right now: " + card_reason(chooser_card_line(t, h))[0].lower() + card_reason(chooser_card_line(t, h))[1:] + "." + stop
         out["smart_chip"] = stop_chip or card_reason(chooser_card_line(t, h))
     elif not ro and not CFG.get("real_offer_ask", True):
         out["smart_txt"] = "Smart sell won't ask Kalshi for a real offer (switched off in Settings); it only sells on a real offer that is already in." + stop
