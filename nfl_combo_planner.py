@@ -26773,6 +26773,7 @@ def fa_check(st=None, paused=False, may_trade=True, now=None, read_positions=Fal
     except (KeyError, TypeError, ValueError):
         out["loss_room"] = None
     out["loss_room_min"] = PANEL_OWN_MIN
+    out["spend_line"] = _fa_spend_line(caut["level"], cap_use, stake_mult)
     b = []
     if paused or (TRADING_PAUSED and TRADING_PAUSED()):
         b.append("Pause is on. Nothing new is approved or bought until you turn Pause off.")
@@ -26797,6 +26798,28 @@ def fa_check(st=None, paused=False, may_trade=True, now=None, read_positions=Fal
             b.append("Couldn't read your Kalshi positions just now, so it buys nothing until it can.")
     out["blockers"] = b
     return out
+
+
+def _fa_spend_line(level, cap_use, stake_mult):
+    """(#247) One plain line on how full auto's spending is cut, split the way fa_check applies it: the DAILY CAP is Pete's cap x the brake's
+    cap cut x autopilot's cap share (so its percent is exactly cap / cap_normal), and BET SIZE is the brake's size cut x autopilot's bet
+    size. Percentages only (no dollars). None when none is below 100%. Never raises."""
+    try:
+        cap = [(n, float(v)) for n, v in (("brake", _fa_knob(level, "cap") if level else 1.0), ("autopilot", cap_use)) if abs(float(v) - 1.0) > 1e-9]
+        size = float(_fa_knob(level, "size") if level else 1.0) * float(stake_mult)
+        if not all(math.isfinite(v) for _n, v in cap) or not math.isfinite(size):
+            return None
+        out = []
+        if cap:
+            tot = 1.0
+            for _n, v in cap:
+                tot *= v
+            out.append(f"Daily cap at {round(tot * 100)}% of yours (" + " x ".join(f"{n} {round(v * 100)}%" for n, v in cap) + ")")
+        if abs(size - 1.0) > 1e-9:
+            out.append(f"bets at {round(size * 100)}% size")
+        return (("; ".join(out))[0].upper() + ("; ".join(out))[1:] + ".") if out else None
+    except Exception:
+        return None
 
 
 def full_auto_view(paused=False, may_trade=True):
@@ -29378,10 +29401,57 @@ def _ap_stamp(s, now):
     lv = c.get("level", 0) if isinstance(c, dict) else 1
     if ap_brake_cautious(s, now) or not isinstance(lv, (int, float)) or lv > 0:
         cq["last"] = round(now)
+    # (#247) the brake's TIGHTEN evidence is its own stamp, written only when a cautious episode begins or gets deeper, never on every
+    # pass: `last` above moves every pass (it is the 'was it quiet' record), and tightening on it stepped bet size / cap use down on EVERY look.
+    lvl = _ap_brake_level(s, now)
+    for k in ("ep", "lvl"):                                  # a damaged stamp number heals here (like `last`), instead of blocking every look
+        v = cq.get(k)
+        if k in cq and (isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v)):
+            cq[k] = round(now) if k == "ep" and lvl > 0 else 0
+    if lvl <= 0:
+        cq["epi"], cq["lvl"] = False, 0
+    elif "epi" not in cq:                                    # first stamp (or an older save) while cautious: adopt the episode at its own start, no fresh evidence
+        sn = c.get("since") if isinstance(c, dict) else 0
+        cq["epi"], cq["lvl"], cq["epk"] = True, lvl, "adopt"
+        cq["ep"] = round(min(float(sn), now)) if isinstance(sn, (int, float)) and not isinstance(sn, bool) and math.isfinite(sn) and sn > 0 else round(now)   # no start time to adopt (e.g. the hard brake): now, so it can tighten once
+    elif not cq.get("epi"):                                  # a NEW episode
+        cq["epi"], cq["lvl"], cq["ep"], cq["epk"] = True, lvl, round(now), "new"
+    elif lvl > (cq.get("lvl") if isinstance(cq.get("lvl"), (int, float)) else 0):   # a DEEPER level: new evidence
+        cq["lvl"], cq["ep"], cq["epk"] = lvl, round(now), "deeper"
+    elif lvl < cq.get("lvl", 0):                             # eased up a notch: a later deepening counts again, but this is not evidence
+        cq["lvl"] = lvl
     L["cq"] = cq
 
 
-def _ap_risk(st, rows, now, since):
+def _ap_brake_level(st, now):
+    """(#247) How deep the full-auto brake is right now: 0 = not cautious, the soft brake's level (an unreadable one reads 1), 100 = the hard brake."""
+    try:
+        if not ap_brake_cautious(st, now):
+            return 0
+        b = st.get("brake") if isinstance(st, dict) else None
+        if isinstance(b, dict) and b.get("kind") and not (b.get("kind") == "day" and b.get("day") and b.get("day") != _panel_day(now)):
+            return 100
+        c = st.get("caution") if isinstance(st, dict) else None
+        lv = c.get("level") if isinstance(c, dict) else None
+        return int(lv) if isinstance(lv, (int, float)) and not isinstance(lv, bool) and math.isfinite(lv) and lv >= 1 else 1
+    except Exception:
+        return 1
+
+
+def _ap_brake_ep(st, last):
+    """(#247) (when the brake's tighten evidence last appeared, whether it was a deeper level). Reads the episode stamp (_ap_stamp); a save
+    with no stamp yet falls back to `last` (the old behaviour) until the next pass writes one. Raises on a number that isn't finite."""
+    L = st.get("lessons") if isinstance(st.get("lessons"), dict) else {}
+    cq = L.get("cq") if isinstance(L.get("cq"), dict) else {}
+    if "epi" not in cq:
+        return float(last), False
+    ep = cq.get("ep", 0)
+    if isinstance(ep, bool) or not isinstance(ep, (int, float)) or not math.isfinite(ep):
+        raise ValueError("the brake's episode stamp can't be read")
+    return float(ep), cq.get("epk") in ("new", "deeper")
+
+
+def _ap_risk(st, rows, now, since, pace_n=None):
     """The facts a bet-size or cap-use step is judged on, from full auto's own settled bets (`rows`) and the brake's record:
     n30 / net30 (the last 30 days after fees), `loosen_ok`, and `tighten` (None, 'brake' or 'loss'). `since` is when this setting
     last moved: a brake week or a loss only counts again if it is NEW since then. Raises on a number that isn't finite."""
@@ -29397,9 +29467,13 @@ def _ap_risk(st, rows, now, since):
         raise ValueError("the brake's record can't be read")   # no step in either direction, and no false 'the brake stepped in' line
     cautious = ap_brake_cautious(st, now)
     tight = None
-    if last > since and now - last <= FAL_RISK["brake_week"]:
+    ep, fresh = _ap_brake_ep(st, last)
+    # (#247) a brake tighten is ONE step per episode (the episode stamp, not the every-pass `last`), and a setting that stepped less than a day
+    # ago, or (within the brake week) has fewer than a pace of new settled bets since, waits, unless the brake is NEW or went DEEPER since that step (fresh evidence; `ep > since` already makes it once per episode). New losses still tighten ('loss').
+    held = bool(since) and not fresh and (now - since < 86400 or (pace_n is not None and now - since < FAL_RISK["brake_week"] and len(post) < pace_n))
+    if ep > since and now - ep <= FAL_RISK["brake_week"] and not held:
         tight = "brake"
-    elif len(last30) >= FAL_RISK["tight_min_n"] and net30 < 0 and len(post) >= FAL_RISK["tight_min_n"] and netp < 0:
+    if tight is None and len(last30) >= FAL_RISK["tight_min_n"] and net30 < 0 and len(post) >= FAL_RISK["tight_min_n"] and netp < 0:
         tight = "loss"
     return {"n30": len(last30), "net30": net30, "quiet": quiet, "last": last, "tighten": tight,
             "loosen_ok": bool(quiet and not cautious and len(last30) >= FAL_RISK["net_min_n"] and net30 > 0)}
@@ -30326,7 +30400,7 @@ def _fal_plan(st, now):
                         real_err = e2
                 if real_err is not None:
                     raise real_err                           # unreadable: no step, in either direction
-                facts = _ap_risk(st, real, now, since.get(rkey) or 0)
+                facts = _ap_risk(st, real, now, since.get(rkey) or 0, ap_pace_n(rec))
                 rs, cur = by.get(rkey, []), _fal_cur(vals, rkey)
                 mv = dict(_fal_moves(rec, cur, rs, passes))
                 s["n"] = facts["n30"]
@@ -39875,7 +39949,7 @@ def _chooser_day_date(ts):
 
 
 def chooser_day_bucket(league, ts):
-    """PURE. 0..99 from a stable hash (sha256, own salt) of league + local game date, so a whole game day is entirely train or entirely
+    """PURE. 0..99 from a stable hash (sha256, own salt) of league + fixed US Eastern game day (6 a.m. cutover), so a whole game day is entirely train or entirely
     holdout; None when the day cannot be told (that bet is left out of both sides)."""
     try:
         k = chooser_day_key(league, ts)
@@ -40810,6 +40884,27 @@ def _chooser_off_text(name, flag):
     return "%s: off, and not keeping score right now (score-keeping is switched off)." % name
 
 
+def chooser_why_lines(by, word):
+    """PURE. (#243) The plain 'why not acting yet' sentence per league for ONE action, from the gate's own counts. Counts only, no dollars, no
+    balances. A league that has passed gets no line (the main line already says it is acting). Display only: it changes no gate, bar or order."""
+    out = []
+    try:
+        for lg, v in sorted((by or {}).items()):
+            if not isinstance(v, dict) or v.get("verdict") == "QUALIFIES":
+                continue
+            n, need = int(v.get("n") or 0), int(v.get("need") or 0)
+            if v.get("verdict") == "FAILS":
+                why = "tested, and it did not beat the old rules, so it stays off"
+            elif n < need:
+                why = "still collecting evidence (%d of %d comparisons)" % (n, need)
+            else:
+                why = "has %d comparisons, still waiting on the extra checks (separate days and a held-back test)" % n
+            out.append("%s check for %s: %s." % (word, str(lg).upper(), why))
+    except Exception:
+        return []
+    return out
+
+
 def chooser_live_view():
     """The read-only Settings line: {"on", "text"}. Counts only, no dollars. Never raises."""
     try:
@@ -40821,6 +40916,7 @@ def chooser_live_view():
         tail = "" if _chooser_full_auto() else " Full auto is off, so nothing is sold from it."
         if not CFG.get("auto_sell"):
             tail += " Auto cash-out is off, so nothing is sold from it."
+        tail += "".join(" " + x for x in chooser_why_lines(by, "Sell"))
         if live:
             others = [v["n"] for lg, v in by.items() if lg not in live]
             return {"on": True, "text": "Per-game selling: selling in %s, where its own results have beaten the old rules; still learning in the rest%s.%s"
@@ -40854,6 +40950,8 @@ def chooser_cuthedge_view():
             tail += " Auto cash-out is off, so nothing is sold from it."
         if not CFG.get("auto_hedge"):
             tail += " A hedge waits for 'Hedge instead when it locks in more' to be on."
+        for a, word in (("CUT", "Cut"), ("HEDGE", "Hedge")):
+            tail += "".join(" " + x for x in chooser_why_lines((CH_LIVE.get("act") or {}).get(a) or {}, word))
         return {"on": True, "text": "Per-game cutting and hedging: %s.%s" % ("; ".join(parts + learn), tail)}
     except Exception:
         return {"on": False, "text": ""}
@@ -49658,6 +49756,20 @@ def _slate_wk_key(code, kick):
         return None
 
 
+def _slate_week_now(code, now, weeks=()):
+    """The week key the slate screen shows right now. NFL: fs_week_key (Monday night is still this week, the next week from Tuesday).
+    College football (Thursday to Saturday games): its own Thursday, then the same Tuesday roll as the NFL, so Sunday and Monday still show
+    the weekend's results and Tuesday on shows the coming Thursday. If that week has no rows but the other one does, the other is used.
+    Display only. Pure."""
+    if code == "nfl":
+        return fs_week_key(now)
+    d = dt.datetime.fromtimestamp(now, PACIFIC).date()
+    back = (d.weekday() - 3) % 7                          # days since Thursday
+    last, nxt = (d - dt.timedelta(days=back)).isoformat(), (d + dt.timedelta(days=(7 - back) % 7 or 7)).isoformat()
+    order = (last, nxt) if back < 5 else (nxt, last)
+    return next((k for k in order if k in weeks), order[0])
+
+
 def _slate_when(ts):
     try:
         t = dt.datetime.fromtimestamp(float(ts), PACIFIC)
@@ -49702,7 +49814,6 @@ def slate_view(code="nfl", now=None):
         except (TypeError, ValueError):
             now = time.time()
         empty["league"] = code
-        wk_now = fs_week_key(now) if code == "nfl" else _slate_week(code, now)
         with _SPLOCK:
             plan = [dict(r) for r in SLATE_PLAN["buf"].values() if r.get("league") == code and r.get("kick")]
             labels = dict(SLATE_PLAN["labels"])
@@ -49710,6 +49821,7 @@ def slate_view(code="nfl", now=None):
         for r in plan:
             r["_wk"] = _slate_wk_key(code, r["kick"])
         weeks = {r["_wk"] for r in plan if r["_wk"]}
+        wk_now = _slate_week_now(code, now, weeks)
         wk = wk_now if wk_now in weeks else None
         if wk is None:
             return empty
