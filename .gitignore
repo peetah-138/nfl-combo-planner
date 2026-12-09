@@ -29,3 +29,6 @@ engine.py.prev
 .fs_*_told.stamp
 
 chooser_grad_pend.json
+
+# the live state recorder (H3) file
+live_ticks.db*
