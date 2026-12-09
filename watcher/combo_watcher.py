@@ -6517,6 +6517,17 @@ def log_route(handler, conf, E):
     return send(200, body)
 
 
+def hub_kalshi_send(E, req):
+    """Run one forwarded Kalshi request. The phone's refusal scope rides in req['scope']; only 'probe' (the chooser's
+    evidence probe) is honored: this request thread would otherwise default to 'buy', so a probe's refusal could start a real
+    buy hold and its success could clear a real restriction. The scope is put back afterwards. No scope: exactly as before."""
+    method, path = str(req.get("method", "GET")).upper(), str(req.get("path", ""))
+    send = E.kalshi_send
+    if req.get("scope") == "probe":
+        send = E.in_scope("probe")(send)
+    return send(method, path, req.get("body"), req.get("params") or None)
+
+
 def start_hub(conf, E, odds=None):
     """Serve the phone over Tailscale (or your home network). Every request must be sealed with the
     pairing secret, recent, and not a replay; anything else gets a bare 403."""
@@ -6585,7 +6596,7 @@ def start_hub(conf, E, odds=None):
             if method != "GET":
                 log("phone order:" if "/accept" in path or path.endswith("/orders") else "phone request:", method, path)
             try:
-                return {"json": E.kalshi_send(method, path, req.get("body"), req.get("params") or None)}
+                return {"json": hub_kalshi_send(E, req)}
             except PermissionError as err:
                 return {"err": "perm", "msg": str(err)}
             except (RuntimeError, ValueError, OSError, requests.RequestException) as err:

@@ -12375,8 +12375,10 @@ requests = _HubRequests(_requests)
 
 
 def hub_kalshi(method, path, body=None, params=None):
-    """Have the Mac sign and send one Kalshi request with its key."""
-    got = hub_call("kalshi", timeout=40, method=method, path=path, body=body, params=params or {})
+    """Have the Mac sign and send one Kalshi request with its key. The caller's refusal scope rides along ('scope'): the
+    Mac runs the request on its own thread, where the scope would default to 'buy', so a chooser probe's refusal or success
+    would count as a real buy's. An older Mac ignores the field."""
+    got = hub_call("kalshi", timeout=40, method=method, path=path, body=body, params=params or {}, scope=_say_scope())
     if got is None:
         if method == "GET":
             raise _requests.ConnectionError("Your Mac stopped answering.")
@@ -14617,6 +14619,8 @@ def _restrict_note(scope, status, code, msg, what):
 
 def restriction_clear(scope, what):
     """Kalshi took a request of the same kind: the restriction is over. Never raises."""
+    if scope == "probe":
+        return                                             # the chooser's evidence probe never clears a real restriction
     try:
         with RESTRICT_LOCK:
             d = load_json(RESTRICT_FILE, {})
