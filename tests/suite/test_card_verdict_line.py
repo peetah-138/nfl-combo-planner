@@ -47,7 +47,7 @@ def combo(verdict="", reason="", gate=False, auto_sells=True, self_sell=False, c
             "offer": 9.0, "offer_real": True, "offer_live": None, "fair_value": 10.0, "overpay": None, "offer_age": None,
             "verdict": "hold", "why": "", "threshold": 14.0, "thr_over": False, "ch_sell": ch_sell, "ch_cuthedge": ch_cuthedge, "auto_sells": auto_sells,
             "ch_verdict": verdict, "ch_reason": reason, "ch_gate": gate, "smart_txt": "",
-            "smart_profit": "Take profit: waiting, win chance 21% is below the 50% needed",
+            "smart_profit": "Take profit: The backup rule is in charge while the smarter check is still learning",
             "loss_chip": "Loss cut: off (this league has not earned automatic loss cuts yet)", "moment": None, "hedge": None,
             "nudge": None, "self": self_sell, "own": False, "legs": [leg(0, "yes"), leg(1)]}
 
@@ -79,7 +79,7 @@ with sync_playwright() as pw:
 
     r = lines(combo("hold", "holding: nothing else beats holding by more than 5 cents per contract"))
     check("holding: plain main line", r and r["main"] == "Smart check: holding for now \u2014 selling would not beat holding by enough")
-    check("holding: old rules kept, labelled, secondary", r and len(r["old"]) == 2 and all(o.startswith("Old rule") for o in r["old"]) and r["old"][0].startswith("Old rule (take profit):") and "Take profit" not in r["old"][0] and "waiting" in r["old"][0])
+    check("holding: old rules kept, labelled, secondary", r and len(r["old"]) == 2 and all(o.startswith("Old rule") for o in r["old"]) and r["old"][0].startswith("Old rule (take profit):") and "Take profit" not in r["old"][0] and "backup rule" in r["old"][0])
     check("holding: main line comes before the old rules", r and r["all"].index("Smart check") < r["all"].index("Old rule"))
     r = lines(combo("hold", "holding: no real offer or hedge to compare with"))
     check("no buyer offer: honest line", r and r["main"] == "Smart check: no buyer offer to compare yet")
