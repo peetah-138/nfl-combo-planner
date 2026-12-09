@@ -205,7 +205,7 @@ def f_card():
     h = mk(0.38)
     before = dict(E.MINE["peak"])
     v = E.smart_trigger(T, h)
-    ok("F low win chance: the text says it won't sell and the chip does not promise a sale", "won't sell while the win chance is 38%, under 50%" in v["smart_txt"] and v["smart_chip"] == 'selling now would give up more than it locks in' and "%" not in v["smart_chip"] and v["smart_state"] == "", v)
+    ok("F low win chance: the text says it won't sell and the chip does not promise a sale", v["smart_txt"] == "Smart sell is not selling right now: selling now would give up more than it locks in." and "%" not in v["smart_txt"] and v["smart_chip"] == 'selling now would give up more than it locks in' and "%" not in v["smart_chip"] and v["smart_state"] == "", v)
     ok("F it touches no peak", E.MINE["peak"] == before)
     saved_cv = E.card_verdict
     try:
