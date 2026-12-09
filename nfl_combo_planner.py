@@ -77,6 +77,7 @@ CFG = {
     "fullslate": True,   # kill switch: the Full-slate combo (one small week-long combo, one leg per game) and its own sell-to-lock-profit policy; off = nothing bought and nothing sold automatically for it (a held full-slate ticket is only held); the held-ticket identity freeze (fs_frozen) applies whatever the switch says
     "loss_cut_state": True,   # kill switch: the state-aware loss-cut veto (#924/#926); off = no rows and no veto, exactly the old loss cut
     "chooser_shadow": True,   # kill switch: the per-combo action chooser's record-only rows (PR A); off = no rows, nothing else changes
+    "chooser_offer_probe": True,   # kill switch: a held combo in play may ask Kalshi for ONE evidence-only price now and then (never sold on, never accepted) so the chooser can record a bid; off = rows without a bid, as before
     "chooser_cuthedge": True,   # kill switch (PR C): per-game CUT and HEDGE decisions go live in Full auto, each only in a league whose own record for THAT action passed the gate; off = those two stay record-only
     "slate_feed": False,   # OFF by default (slate PR 3b): the live weekly-slate feed in Full auto may REORDER and RESIZE bets the panel already approved, only in a league whose slate gate says QUALIFIES; it can never add a bet or lift a cap. Read strictly (only True, "true" or 1 is on). Off = byte-identical to before
     "chooser_doubledown": False,   # OFF by default (PR D): per-game DOUBLE DOWN (buy more of a combo already held) in Full auto, each league only where its own record for that action passed the strict gate; off = it only keeps score
@@ -296,7 +297,7 @@ PRIMARY_SPORTS = ("nfl", "nba", "nhl", "ncaaf")        # on the sport picker; th
 def sport_rule(ticker, key, default):
     """A betting rule for the sport this pick is in (e.g. soccer's draw-aware thresholds)."""
     return (LEAGUES.get(ticker_sport(ticker)) or LG()).get(key, default)
-SHARED_KEYS = ("fullslate", "kalshi_key_id", "odds_key", "bankroll", "auto_cash", "cash_every", "ride", "tp_follow", "tp_auto", "tp_ladder", "watcher_code", "auto_sell", "auto_cap", "flex_sell", "flex_learn", "flex_backstop", "auto_hedge", "hedge_cap", "prefer_hedge", "size_auto", "notify_value", "notify_price", "notify_cash", "notify_news", "killer_mode", "maker_mode", "hub_ui", "refresh_secs", "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "panel_live", "line_model", "tp_v2", "panel_rank_dollars", "idea_bar_strict", "smart_buy_gate", "ideas_shown", "knobs_live", "learned_guards", "mkt_hold", "stop_loss_mode", "overlap_guard", "overlap_n", "overlap_pct", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "chooser_shadow", "slate_alloc", "chooser_live", "chooser_cuthedge", "chooser_doubledown", "slate_feed", "ride_auto")
+SHARED_KEYS = ("fullslate", "kalshi_key_id", "odds_key", "bankroll", "auto_cash", "cash_every", "ride", "tp_follow", "tp_auto", "tp_ladder", "watcher_code", "auto_sell", "auto_cap", "flex_sell", "flex_learn", "flex_backstop", "auto_hedge", "hedge_cap", "prefer_hedge", "size_auto", "notify_value", "notify_price", "notify_cash", "notify_news", "killer_mode", "maker_mode", "hub_ui", "refresh_secs", "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "panel_live", "line_model", "tp_v2", "panel_rank_dollars", "idea_bar_strict", "smart_buy_gate", "ideas_shown", "knobs_live", "learned_guards", "mkt_hold", "stop_loss_mode", "overlap_guard", "overlap_n", "overlap_pct", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "chooser_live", "chooser_cuthedge", "chooser_doubledown", "slate_feed", "ride_auto")
 
 
 def next_league():
@@ -7473,6 +7474,10 @@ def chooser_line_prune(live):
             if d:
                 for t in [x for x in d if x not in live]:
                     d.pop(t, None)
+        for k in ("offer", "at"):
+            d = (MINE.get("ch_probe") or {}).get(k)
+            for gone in [x for x in (d or {}) if x not in live]:
+                d.pop(gone, None)
     except Exception as err:
         console_note(f"chooser prune: {type(err).__name__}: {err}")
 
@@ -7872,6 +7877,7 @@ def auto_sell_now(plan):
         except Exception as err:
             print("smart sell (singles):", type(err).__name__, err)
         try:                                      # record-only (chooser PR A): after every sale path, so it never eats the pass's budget
+            chooser_offer_probe(began=began)      # its evidence offer first, so the row chooser_cycle writes next carries the bid
             chooser_cycle()
             chooser_cycle_singles()
         except Exception as err:
@@ -12213,7 +12219,7 @@ def autosell_pass():
 # ---- the Raspberry Pi watcher (see watcher/combo_watcher.py) ----
 NTFY = "https://ntfy.sh"
 WATCHER_SYNCED = ("bankroll", "ride", "tp_follow", "tp_auto", "tp_ladder", "refresh_secs", "auto_sell", "auto_cap",
-                  "flex_sell", "flex_learn", "flex_backstop", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "fullslate", "chooser_shadow", "slate_alloc", "chooser_live", "chooser_cuthedge", "chooser_doubledown", "slate_feed", "ride_auto", "learned_guards", "mkt_hold",
+                  "flex_sell", "flex_learn", "flex_backstop", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "fullslate", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "chooser_live", "chooser_cuthedge", "chooser_doubledown", "slate_feed", "ride_auto", "learned_guards", "mkt_hold",
                   "auto_hedge", "hedge_cap", "prefer_hedge", "notify_value", "notify_price", "notify_cash", "notify_news",
                   "killer_mode", "maker_mode", "accept_pct", "size_min", "size_max", "budget", "include_live", "live_min",
                   "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "panel_live", "line_model",
@@ -12719,8 +12725,12 @@ def clear_my_rfqs(ticker):
 
 
 @in_scope("sell")
-def get_cash_offer(ticker, frac=1.0):
-    """Ask Kalshi what it will pay for the contracts you hold (or half). Nothing is sold here."""
+def get_cash_offer(ticker, frac=1.0, probe=False):
+    """Ask Kalshi what it will pay for the contracts you hold (or half). Nothing is sold here.
+    `probe` (the chooser's evidence probe, chooser_offer_probe): the same request and quote poll, but it never touches an
+    existing request (it aborts when ANY open request of yours is on this market), never writes the offer anywhere the
+    sell paths read (MINE["cash"]) and never teaches the learned discount (note_discount); its own request is withdrawn in a
+    finally on every way out (an answer, no answer, a refusal, any error), so no quote stays open once it returns (the withdraw itself can fail: then Kalshi lets it lapse). It never accepts anything either way."""
     import time
     h = MINE["hold"].get(ticker)
     if not h:
@@ -12728,14 +12738,25 @@ def get_cash_offer(ticker, frac=1.0):
     n = math.floor(h["pays"] * frac * 100 + 1e-6) / 100   # never offer more than you hold
     if n < 0.01:
         return {"error": "Nothing left to cash out on this combo.", "at": time.time()}
-    drop_cash(ticker)
-    clear_my_rfqs(ticker)
+    if probe:
+        _REFUSAL.scope = "probe"   # its own refusal scope (the decorator puts the old one back): a probe's refusal never starts a sell hold
+        try:                       # any open request of yours on this market (a tap, the phone, another copy): leave it all alone
+            mine = (kalshi_send("GET", "/communications/rfqs",
+                                params={"market_ticker": ticker, "status": "open", "user_filter": "self"}) or {}).get("rfqs") or []
+        except Exception:
+            return {"error": "probe skipped: could not read your open requests", "probe": True, "at": time.time()}
+        if mine:
+            return {"error": "probe skipped: a request of yours is already open on this combo", "probe": True, "at": time.time()}
+    else:
+        drop_cash(ticker)
+        clear_my_rfqs(ticker)
+    rfq = None
     try:
         rfq = kalshi_send("POST", "/communications/rfqs",
                           {"market_ticker": ticker, "contracts_fp": f"{n:.2f}",
                            "rest_remainder": False, "replace_existing": False})["id"]
         best, start = None, time.time()
-        while time.time() - start < 20:
+        while time.time() - start < (CH_PROBE["poll"] if probe else 20):
             time.sleep(1.5)
             quotes = kalshi_send("GET", "/communications/quotes",
                                  params={"rfq_id": rfq, "rfq_user_filter": "self"}).get("quotes", [])
@@ -12745,8 +12766,26 @@ def get_cash_offer(ticker, frac=1.0):
                 price = float(q["yes_bid_dollars"])        # they buy your YES at this price
                 if 0 < price < 1 and (best is None or price > best[0]):
                     best = (price, q)
-            if best and time.time() - start > 5:
+            if best and time.time() - start > (CH_PROBE["settle"] if probe else 5):
                 break
+        if not best:
+            if not probe:
+                try:
+                    kalshi_send("DELETE", f"/communications/rfqs/{rfq}")
+                except Exception:
+                    pass
+            return {"error": "No cash-out offers came in. Try again in a minute, or check the Kalshi app.",
+                    "at": time.time()}
+        price, q = best
+        if probe:
+            return {"rfq": rfq, "quote": q["id"], "price": price, "contracts": n, "offer": round(n * price, 2),
+                    "frac": frac, "at": time.time(), "probe": True}
+        try:
+            note_discount(price, h["p"], any(live for _, live, _ in h.get("legs_left") or []))
+        except Exception:
+            pass
+        return {"rfq": rfq, "quote": q["id"], "price": price, "contracts": n, "offer": round(n * price, 2),
+                "frac": frac, "at": time.time()}
     except PermissionError as err:                  # Kalshi's own words, in full (#134)
         return {"error": f"The cash-out request wasn't accepted. {err}", "at": time.time()}
     except KalshiRefused as err:
@@ -12754,20 +12793,21 @@ def get_cash_offer(ticker, frac=1.0):
     except (RuntimeError, requests.RequestException, KeyError) as err:
         return {"error": f"Couldn't get an offer just now ({str(err)[:90]}). Try again, or cash out in the Kalshi app.",
                 "at": time.time()}
-    if not best:
+    except Exception as err:                        # a probe never raises and never leaves its request open (a None body, a bad price)
+        if not probe:
+            raise
+        return {"error": f"probe failed ({type(err).__name__})", "probe": True, "at": time.time()}
+    finally:
+        _withdraw_probe_rfq(probe, rfq)             # probe only: the request it opened is withdrawn on EVERY way out
+
+
+def _withdraw_probe_rfq(probe, rfq):
+    """Probe mode only: delete the request the probe itself opened (never anything else). Never raises."""
+    if probe and rfq:
         try:
             kalshi_send("DELETE", f"/communications/rfqs/{rfq}")
         except Exception:
             pass
-        return {"error": "No cash-out offers came in. Try again in a minute, or check the Kalshi app.",
-                "at": time.time()}
-    price, q = best
-    try:
-        note_discount(price, h["p"], any(live for _, live, _ in h.get("legs_left") or []))
-    except Exception:
-        pass
-    return {"rfq": rfq, "quote": q["id"], "price": price, "contracts": n, "offer": round(n * price, 2),
-            "frac": frac, "at": time.time()}
 
 
 CASH_RETRIES = 3          # if the buyer backs out, try this many fresh offers (your own Cash out tap)
@@ -14527,6 +14567,8 @@ def note_refusal(status, code, msg, what="other", scope=None):
     """Remember a definite Kalshi refusal (nothing was placed): for this thread, and, when it is a region or account
     restriction, in the state file. Never raises. Returns True for a restriction."""
     try:
+        if (scope or _say_scope()) == "probe":
+            return False                                   # the chooser's evidence probe: never a restriction hold, never Pete's tap words
         restricted, scope = is_restriction(status, code, msg), scope or _say_scope()
         if restricted or what != "other":                  # a stray 404 on a read or a cancel isn't news to Pete
             _REFUSAL.last = {"msg": (msg or "")[:600], "code": code, "status": int(status or 0), "restricted": restricted,
@@ -16631,6 +16673,7 @@ def settings_page(all_games, days, counts):
                         + switch("loss_cut_state", "Hold back a loss cut when the game model says a comeback is realistic")
                         + lcs_html()
                         + switch("fullslate", "Full-slate NFL combo (one small long-shot bet across the week's NFL games)")
+                        + switch("chooser_offer_probe", "Let the per-game chooser ask Kalshi for a price on a combo in play, only to keep score (nothing is ever sold or accepted from it)")
                         + switch("chooser_live", "Per-game sell decisions in Full auto (only in leagues whose own record has beaten the old rules)")
                         + f"<div class='srow'><div class='muted'>{html.escape(chooser_live_view().get('text') or '')}</div></div>"
                         + switch("chooser_cuthedge", "Per-game cut and hedge decisions in Full auto (only in leagues whose own record for that action has beaten the old rules)")
@@ -39143,8 +39186,10 @@ def _chooser_score(legs, now):
     return "fresh", ""
 
 
-def _chooser_inputs(t, h, now=None):
-    """The facts `combo_decide` needs for one held combo, read from memory only (never a fetch, a file write, a confirm counter or a log)."""
+def _chooser_inputs(t, h, now=None, probe_ok=False):
+    """The facts `combo_decide` needs for one held combo, read from memory only (never a fetch, a file write, a confirm counter or a log).
+    `probe_ok` (only the record-only chooser_cycle passes it): when no real sell offer is held, a fresh chooser-probe offer fills bid_c and
+    slip so the row carries evidence. Every decision path (live sell, cut, hedge, double down) keeps the default and sees real offers only."""
     now = now or time.time()
     need = [(s or "yes", tk) for (s, tk), _ in h.get("need") or []]
     tks = [tk for _, tk in need]
@@ -39158,6 +39203,10 @@ def _chooser_inputs(t, h, now=None):
         inp["lam"] = swing_lambda(h)[0] * smart_params(tks)["lam"] * rl
     whole = None
     o = fresh_offer(t)
+    if not o and probe_ok:
+        o = probe_offer(t, now)
+        if o:
+            inp["bid_src"] = "probe"                     # the row says its bid came from the evidence probe, not a real offer
     n = _chn((o or {}).get("contracts"))
     if o and o.get("rfq") != "estimate" and _chn(o.get("offer")) and n and n > 0:
         inp["bid_c"] = 100.0 * combo_sale_net_info(o)[0] / n
@@ -39200,7 +39249,7 @@ def _chooser_row(t, side, inp, rules_did, now, rules_val_c=None):
          "would_do": dec["action"], "rules_did": rules_did, "reason": dec["reason"][:160], "q": _chn(inp.get("q")),
          "lam": _chn(inp.get("lam")), "cost_c": _chn(inp.get("cost_c")), "bid_c": _chn(inp.get("bid_c")), "slip": _chn(inp.get("slip")),
          "hedge_c": _chn(inp.get("hedge_c")), "legs_left": inp.get("legs_left"), "live": int(bool(inp.get("live"))),
-         "ev_hold": ev["HOLD"], "ev_sell": ev["SELL"], "ev_hedge": ev["HEDGE"], "ev_cut": ev["CUT"], "rules_val_c": _chn(rules_val_c), "acted": 0}
+         "ev_hold": ev["HOLD"], "ev_sell": ev["SELL"], "ev_hedge": ev["HEDGE"], "ev_cut": ev["CUT"], "rules_val_c": _chn(rules_val_c), "acted": 0, "bid_src": inp.get("bid_src")}
     return r
 
 
@@ -39311,7 +39360,7 @@ def chooser_cycle(now=None):
         for t, h in holds:
             try:
                 if _chooser_due(("r", t), now):
-                    n += _chooser_put("rows", _chooser_row(t, "yes", _chooser_inputs(t, h, now), "HOLD", now), ("r", t), now)
+                    n += _chooser_put("rows", _chooser_row(t, "yes", _chooser_inputs(t, h, now, probe_ok=True), "HOLD", now), ("r", t), now)
                 n += chooser_dd_shadow(t, h, now)          # (PR D) record-only: where DOUBLE_DOWN would have beaten holding
                 if any(_chooser_due(("e", t, tk), now) for (_, tk), _ in h.get("need") or []):
                     need = [(s or "yes", tk) for (s, tk), _ in h.get("need") or []]
@@ -39326,6 +39375,127 @@ def chooser_cycle(now=None):
         _chooser_skip_note(now)
         return n
     except Exception:
+        return 0
+
+
+# ---- the chooser's evidence probe -----------------------------------------------------------------------------------------
+# A combo whose win chance sits far under the old smart-sell bar never gets a real offer asked for, so the chooser's rows had no
+# bid and could only say HOLD (nothing could ever be scored). The probe asks Kalshi for ONE price now and then on a held combo in
+# play, only so a row can carry a real bid. Kalshi's request flow (verified, docs.kalshi.com): creating a request is a WRITE that
+# market makers can see, and it counts in the same write bucket as orders ("creating an RFQ can cost more for accounts that create
+# a large number of RFQs and rarely accept a quote"), so it is NOT a pure read; it commits nothing (a price only turns into a trade
+# when the requester calls accept, which the probe never does), and the probe withdraws its request straight after reading.
+# The offer is kept in MINE["ch_probe"], never in MINE["cash"], so Sell now, the plan, the nudge and every sale loop never see it.
+CH_PROBE = {"gap": 600,         # one probe per combo per 10 minutes (the chooser's own row gap)
+            "per_pass": 1,      # one request per auto cash-out pass (each can block up to ~20 s)
+            "hour_all": 6,      # probes an hour, all combos together
+            "poll": 8,          # seconds a probe waits for quotes (a real ask waits 20)
+            "settle": 3,        # ...and stops early once it has a price and this many seconds have passed
+            "reserve_all": 20,  # ...and only while the shared real-offer budget (REAL_ASK_HOUR_ALL) still has this many asks to spare
+            "reserve_combo": 5, # ...and this many of a combo's own hourly real-offer asks
+            "min_left": 40,     # ...and only while this many seconds of the pass's AUTO_CASH_BUDGET remain
+            "life": 120}        # a probe offer feeds a row for this many seconds only
+
+
+def chooser_probe_on():
+    """The kill switch `chooser_offer_probe` (default on, read from the shared settings file), needs the chooser itself on."""
+    try:
+        return bool(shared_flag("chooser_offer_probe", strict=True)) and chooser_on()
+    except Exception:
+        return False
+
+
+def probe_offer(t, now=None):
+    """A fresh chooser-probe offer for combo `t` (a dict shaped like a real offer), or None. Memory only; used only by the record-only rows."""
+    try:
+        now = time.time() if now is None else now
+        e = ((MINE.get("ch_probe") or {}).get("offer") or {}).get(t)
+        o = (e or {}).get("o")
+        if o and o.get("offer") and o.get("rfq") and o.get("rfq") != "estimate" and 0 <= now - e["at"] <= CH_PROBE["life"] and t in MINE["hold"]:
+            return o
+    except Exception:
+        pass
+    return None
+
+
+def _probe_candidates(now):
+    """Held combos in play that may be probed now, least recently probed first. Memory and files only, no request."""
+    out = []
+    st = MINE.get("ch_probe") or {}
+    selling = MINE.get("selling") or set()
+    try:
+        fs_t, fs_ice = fs_frozen(MINE.get("hold"))
+    except Exception:
+        return []
+    for t, h in list((MINE.get("hold") or {}).items()):
+        try:
+            if not any(lv for _, lv, _ in h.get("legs_left") or []) or not h.get("need"):
+                continue                                     # the game must be in play
+            if t in fs_t or t in fs_ice or hands_off(t) or manual_selling(t) or t in selling:
+                continue
+            if not _chooser_due(("r", t), now) or now - (st.get("at") or {}).get(t, 0) < CH_PROBE["gap"]:
+                continue
+            if rfq_unsure(t, "sell") or hedge_unsure(t):
+                continue
+            o = (MINE.get("cash") or {}).get(t)
+            if o and o.get("rfq") and o["rfq"] != "estimate":
+                continue                                     # a real offer is held (or a tap is mid-confirm): never disturb it
+            if fresh_offer(t):
+                continue                                     # a real fresh offer already feeds the row
+            out.append((st.get("at", {}).get(t, 0), t))
+        except Exception:
+            continue
+    return [t for _, t in sorted(out)]
+
+
+def chooser_offer_probe(now=None, began=None):
+    """Once per auto cash-out pass, BEFORE chooser_cycle: ask Kalshi for one evidence-only price on one due held combo in play.
+    It records the answer in MINE["ch_probe"] and nothing else (no sale, no accept, no MINE["cash"], no discount learning). Skips
+    on: switch off, backup, Pause, cooldown after a 429, an unreadable state, too little pass budget, or any rate limit here or in
+    the shared real-offer throttle. Returns the number of requests made (0 or 1). Never raises."""
+    try:
+        now = time.time() if now is None else now
+        if not chooser_probe_on() or role_backup() or ROLE_BACKUP or trading_paused() or not can_trade():
+            return 0
+        if acct_cooldown_left() > 0 or restriction_holding("sell"):
+            return 0                                         # Kalshi told the account to slow down: no extra requests
+        if hub_up() and not has_kalshi_key():
+            return 0                                         # a hub-routed request would carry the default "buy" refusal scope on this device: leave it to the Mac
+        if began is not None and AUTO_CASH_BUDGET - (now - began) < CH_PROBE["min_left"]:
+            return 0
+        st = MINE.setdefault("ch_probe", {"offer": {}, "at": {}, "all": []})
+        st["all"] = [x for x in st["all"] if now - x < 3600]
+        if len(st["all"]) >= CH_PROBE["hour_all"]:
+            return 0
+        sent = 0
+        for t in _probe_candidates(now):
+            if sent >= CH_PROBE["per_pass"]:
+                break
+            ok, _ = real_ask_gate(t, now)                    # the existing throttle: switch, one a minute per combo, hourly caps, back-off
+            if not ok:
+                continue
+            asks = MINE.get("real_asks") or {}
+            if (len([x for x in asks.get("all") or [] if now - x < 3600]) > REAL_ASK_HOUR_ALL - CH_PROBE["reserve_all"]
+                    or len([x for x in (asks.get("by") or {}).get(t, []) if now - x < 3600]) > REAL_ASK_HOUR_COMBO - CH_PROBE["reserve_combo"]):
+                continue                                     # real sale asks keep their headroom
+            MINE.setdefault("real_asks", {"by": {}, "all": []})["all"].append(now)   # counts in the account-wide hourly cap, but NEVER in by[t]: that would delay a real stop-loss / lock-in ask on this combo
+            st["at"][t] = now
+            st["all"].append(now)
+            sent += 1
+            o = get_cash_offer(t, probe=True)
+            if o and o.get("offer") and o.get("probe"):
+                st["offer"][t] = {"o": o, "at": time.time()}
+                st["quotes"] = st.get("quotes", 0) + 1
+            else:
+                st["offer"].pop(t, None)
+            try:                                             # counts and cents only: probes vs quotes, never a balance
+                console_note(f"chooser probe: {len(st['all'])} probes this hour ({st.get('quotes', 0)} quoted since start), this one "
+                             + (f"quoted {round(100 * o['price'])}c" if o and o.get("offer") else "got no quote"))
+            except Exception:
+                pass
+        return sent
+    except Exception as err:
+        console_note(f"chooser probe: {type(err).__name__}: {err}")
         return 0
 
 
@@ -39411,13 +39581,15 @@ def _chooser_table():
     ok = store_x("create table if not exists chooser_shadow(id integer primary key autoincrement, ts real, ticker text, kind text, "
                  "side text, league text, would_do text, rules_did text, reason text, q real, lam real, cost_c real, bid_c real, "
                  "slip real, hedge_c real, legs_left integer, live integer, ev_hold real, ev_sell real, ev_hedge real, ev_cut real, "
-                 "rules_val_c real, out integer, held_c real, rules_c real, chooser_c real, gain_c real, scored integer, acted integer, ev_dd real, rule_v integer)") is not None
+                 "rules_val_c real, out integer, held_c real, rules_c real, chooser_c real, gain_c real, scored integer, acted integer, ev_dd real, rule_v integer, bid_src text)") is not None
     if ok and not any(c.get("name") == "acted" for c in store_rows("pragma table_info(chooser_shadow)")):
         ok = _add_column("chooser_shadow", "acted", "integer") is not None     # (PR B) older databases: 1 = a live chooser sale
     if ok and not any(c.get("name") == "ev_dd" for c in store_rows("pragma table_info(chooser_shadow)")):
         ok = _add_column("chooser_shadow", "ev_dd", "real") is not None        # (PR D) older databases: a double-down row's value per contract
     if ok and not any(c.get("name") == "rule_v" for c in store_rows("pragma table_info(chooser_shadow)")):
         ok = _add_column("chooser_shadow", "rule_v", "integer") is not None    # (PR D) the double-down rule version: older rows are never read by its gate
+    if ok and not any(c.get("name") == "bid_src" for c in store_rows("pragma table_info(chooser_shadow)")):
+        ok = _add_column("chooser_shadow", "bid_src", "text") is not None      # (#227) "probe" when the bid came from the evidence probe; NULL otherwise
     ok = store_x("create table if not exists chooser_edge(id integer primary key autoincrement, ts real, ticker text, leg text, "
                  "side text, kind text, league text, q real, ask_c real, fee_c real, edge_c real, out integer, gain_c real)") is not None and ok
     ok = store_x("create table if not exists chooser_exposure(id integer primary key autoincrement, ts real, n_open integer, "
@@ -39431,7 +39603,7 @@ def _chooser_table():
 
 
 _CH_COLS = {"chooser_shadow": ("ts", "ticker", "kind", "side", "league", "would_do", "rules_did", "reason", "q", "lam", "cost_c", "bid_c",
-                               "slip", "hedge_c", "legs_left", "live", "ev_hold", "ev_sell", "ev_hedge", "ev_cut", "rules_val_c", "acted", "ev_dd", "rule_v"),
+                               "slip", "hedge_c", "legs_left", "live", "ev_hold", "ev_sell", "ev_hedge", "ev_cut", "rules_val_c", "acted", "ev_dd", "rule_v", "bid_src"),
             "chooser_edge": ("ts", "ticker", "leg", "side", "kind", "league", "q", "ask_c", "fee_c", "edge_c"),
             "chooser_exposure": ("ts", "n_open", "n_live", "top_leg_pct", "top_game_pct", "shared_combos", "at_risk_pct")}
 
