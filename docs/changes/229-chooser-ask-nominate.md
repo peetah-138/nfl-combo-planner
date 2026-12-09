@@ -1,4 +1,4 @@
-# Per-game verdicts may ask Kalshi for one real price (issue 228, design 178)
+# Per-game verdicts may ask Kalshi for one real price (issue 229, design 178)
 
 **Section:** Selling (per-game chooser)
 
