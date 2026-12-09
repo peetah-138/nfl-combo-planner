@@ -74,6 +74,7 @@ def fake_send(method, path, body=None, params=None):
     if method == "DELETE":
         return {}
     raise AssertionError("unexpected Kalshi call %s %s" % (method, path))
+REAL_SEND, REAL_RH, REAL_SIGNED = E.kalshi_send, E.restriction_holding, E._signed
 E.kalshi_send = fake_send
 DISC = []
 E.note_discount = lambda *a, **k: DISC.append(a)
@@ -82,7 +83,7 @@ E.restriction_holding = lambda scope="buy": None
 
 def fresh_state(held=None):
     LOG.clear(); PETE.clear(); DISC.clear(); FAIL["post"] = None; PAUSED["on"] = False
-    E.ROLE_BACKUP = False
+    E.ROLE_BACKUP = False; E._REFUSAL.scope = None
     E.MINE["hold"] = held if held is not None else {T: dict(H)}
     E.MINE["cash"] = {}; E.MINE["selling"] = set()
     E.MINE.pop("ch_probe", None); E.MINE.pop("real_asks", None)
@@ -116,7 +117,7 @@ ok("probe: it never teaches the learned discount", DISC == [])
 ok("probe: plan/acts_price and the other readers of the cash store see nothing", not E.MINE["cash"])
 
 # mutants of the above
-m = mutate("get_cash_offer", "    if probe:\n        try:", "    if False:\n        try:")
+m = mutate("get_cash_offer", "    if probe:\n        _REFUSAL", "    if False:\n        _REFUSAL")
 fresh_state(); PETE.append({"id": "PETE1", "market_ticker": T})
 E.get_cash_offer, real_g = m, E.get_cash_offer
 E.get_cash_offer(T, probe=True)
@@ -126,7 +127,7 @@ m = mutate("_withdraw_probe_rfq", "if probe and rfq:", "if False:")
 fresh_state(); real_w = E._withdraw_probe_rfq; E._withdraw_probe_rfq = m
 E.chooser_offer_probe(time.time()); E._withdraw_probe_rfq = real_w
 ok("mutant: leaving the request open is caught", ("DELETE", "/communications/rfqs/R1") not in LOG)
-m = mutate("get_cash_offer", "    if probe:\n        _withdraw_probe_rfq(True, rfq)", "    if False:\n        _withdraw_probe_rfq(True, rfq)")
+m = mutate("get_cash_offer", "        price, q = best\n        if probe:", "        price, q = best\n        if False:")
 fresh_state(); E.get_cash_offer, real_g = m, E.get_cash_offer
 E.get_cash_offer(T, probe=True); E.get_cash_offer = real_g
 ok("mutant: probe mode learning the discount again is caught", len(DISC) == 1)
@@ -183,7 +184,13 @@ real_p = E.chooser_offer_probe; E.chooser_offer_probe = m; E.chooser_offer_probe
 ok("mutant: ignoring the real-ask headroom is caught", len(posts()) == 1)
 fresh_state(); E.chooser_offer_probe(time.time())
 asks = E.MINE["real_asks"]
-ok("the probe counts in the shared real-offer history (so the shared caps see it)", len(asks["all"]) == 1 and len(asks["by"][T]) == 1)
+ok("the probe counts in the account-wide hourly budget but NOT against the combo's own ask history", len(asks["all"]) == 1 and not asks["by"].get(T))
+fresh_state(); E.chooser_offer_probe(time.time()); adv(2)
+ok("a stop-loss / lock-in real ask on that combo, right after a probe, is not delayed (exempt gate is open)", E.real_ask_gate(T, time.time(), exempt=True)[0] is True)
+ok("...and neither is an ordinary real ask on it", E.real_ask_gate(T, time.time())[0] is True)
+m = mutate("chooser_offer_probe", 'MINE.setdefault("real_asks", {"by": {}, "all": []})["all"].append(now)', "real_ask_note(t, now)")
+fresh_state(); real_p = E.chooser_offer_probe; E.chooser_offer_probe = m; E.chooser_offer_probe(time.time()); adv(2); E.chooser_offer_probe = real_p
+ok("mutant: the probe writing the combo's own ask history again (delaying a stop-loss ask) is caught", E.real_ask_gate(T, time.time(), exempt=True)[0] is False)
 fresh_state(); E.CFG["real_offer_ask"] = False; E.chooser_offer_probe(time.time()); E.CFG["real_offer_ask"] = True
 ok("the Settings switch for real-offer requests turns the probe off too", LOG == [])
 fresh_state(); E.chooser_offer_probe(time.time(), began=time.time() - 100)
@@ -206,6 +213,73 @@ ok("a refused request (429) records no offer, deletes nothing of anybody's and d
    and not any(m == "DELETE" for m, p in LOG))
 fresh_state(); E.restriction_holding = lambda scope="buy": {"holding": True}; E.chooser_offer_probe(time.time()); E.restriction_holding = lambda scope="buy": None
 ok("a restriction being waited out: no request", LOG == [])
+
+# ---- 4b. the request is withdrawn on EVERY way out; a probe refusal never starts a sell hold
+def quotes_raise(exc):
+    def f(method, path, body=None, params=None):
+        if method == "GET" and path == "/communications/quotes":
+            raise exc
+        return fake_send(method, path, body, params)
+    return f
+class _R:
+    def __init__(self, st, body): self.status_code, self._b, self.ok, self.content, self.text = st, body, st < 400, b"x", json.dumps(body)
+    def json(self): return self._b
+for label, exc in (("a missing body (AttributeError)", AttributeError("'NoneType' has no attribute 'get'")), ("a malformed price (ValueError)", ValueError("bad price")),
+                   ("an unexpected error", ZeroDivisionError("x"))):
+    fresh_state(); E.kalshi_send = quotes_raise(exc)
+    try:
+        o = E.get_cash_offer(T, probe=True); raised = False
+    except Exception:
+        o, raised = None, True
+    E.kalshi_send = fake_send
+    ok("withdraw: %s while polling: no raise, an error answer, and its request is still withdrawn" % label,
+       not raised and o and o.get("error") and ("DELETE", "/communications/rfqs/R1") in LOG)
+m = mutate("get_cash_offer", "        _withdraw_probe_rfq(probe, rfq)", "        pass")
+fresh_state(); E.kalshi_send = quotes_raise(AttributeError("x")); real_g = E.get_cash_offer; E.get_cash_offer = m
+E.get_cash_offer(T, probe=True); E.get_cash_offer = real_g; E.kalshi_send = fake_send
+ok("mutant: no withdraw in a finally (a failure leaves the request open) is caught", ("DELETE", "/communications/rfqs/R1") not in LOG)
+fresh_state(); E.kalshi_send = quotes_raise(AttributeError("x")); E.chooser_offer_probe(time.time()); E.kalshi_send = fake_send
+ok("withdraw: the chooser pass survives and records no offer", E.probe_offer(T) is None)
+fresh_state(); E.get_cash_offer(T)
+ok("the normal request still leaves its offer open for the accept (no finally withdraw outside probe mode)", ("DELETE", "/communications/rfqs/R1") not in LOG)
+fresh_state(); E.kalshi_send = quotes_raise(AttributeError("x"))
+try:
+    E.get_cash_offer(T); nr = False
+except AttributeError:
+    nr = True
+E.kalshi_send = fake_send
+ok("the normal request is not softened: an unexpected error still surfaces", nr)
+
+# a probe's refusal (a region-looking 403) must not start the account-wide sell hold
+E.RESTRICT_FILE = os.path.join(E.HERE, "block.json"); E.restriction_holding = REAL_RH
+def refusing(path_post, st=403, msg="Trading is not allowed from your region"):
+    def f(method, path, body=None, params=None):
+        LOG.append((method, path))
+        return _R(st, {"error": {"code": "forbidden", "message": msg}}) if (method, path) == ("POST", path_post) else _R(200, {"rfqs": [], "quotes": [], "id": "R1"})
+    return f
+E._signed = lambda method, path, body=None, params=None, timeout=20: refusing("/communications/rfqs")(method, path, body, params)
+E.kalshi_send = REAL_SEND
+fresh_state(); E.restriction_holding = REAL_RH
+o = E.get_cash_offer(T, probe=True)
+ok("refusal: a probe's region-looking refusal answers with an error and starts NO sell hold", o.get("error") and not E.restriction_holding("sell") and not E.restriction_holding("buy"))
+ok("scope: the refusal scope is put back after a probe (the refusal above)", getattr(E._REFUSAL, "scope", None) in (None, ""))
+ok("refusal: ...and leaves no note in the state file", not os.path.exists(E.RESTRICT_FILE) or not (E.load_json(E.RESTRICT_FILE, {}) or {}).get("sell"))
+fresh_state(); E.restriction_holding = REAL_RH
+o2 = E.get_cash_offer(T)
+ok("refusal: the same refusal on a real cash-out request still starts the sell hold (unchanged)", E.restriction_holding("sell") is not None)
+os.path.exists(E.RESTRICT_FILE) and os.remove(E.RESTRICT_FILE)
+m = mutate("note_refusal", '        if (scope or _say_scope()) == "probe":\n            return False', '        if False:\n            return False')
+fresh_state(); E.restriction_holding = REAL_RH; real_n = E.note_refusal; E.note_refusal = m
+E.get_cash_offer(T, probe=True); E.note_refusal = real_n
+ok("mutant: a probe refusal recorded as a restriction again is caught", bool(E.load_json(E.RESTRICT_FILE, {}).get("probe") or E.restriction_holding("sell")))
+os.path.exists(E.RESTRICT_FILE) and os.remove(E.RESTRICT_FILE)
+m = mutate("get_cash_offer", '        _REFUSAL.scope = "probe"', '        _REFUSAL.scope = "sell"')
+fresh_state(); E.restriction_holding = REAL_RH; real_g = E.get_cash_offer; E.get_cash_offer = m
+E.get_cash_offer(T, probe=True); E.get_cash_offer = real_g
+ok("mutant: the probe not using its own refusal scope is caught", E.restriction_holding("sell") is not None)
+os.path.exists(E.RESTRICT_FILE) and os.remove(E.RESTRICT_FILE)
+E._signed = REAL_SIGNED; E.kalshi_send = fake_send; E.restriction_holding = lambda scope="buy": None
+E._REFUSAL.scope = None
 
 # ---- 5. skips
 def skipped(label, setup, mutant=None):
@@ -244,6 +318,12 @@ fresh_state(); E.chooser_offer_probe(time.time()); now = time.time()
 E.chooser_cycle(now)
 row = E.CH_BUF["rows"][0]
 ok("row: carries the probe's net bid per contract and the learned slip", row["bid_c"] is not None and 0 < row["bid_c"] <= 12.0 and row["slip"] is not None)
+ok("row: it is tagged bid_src=probe", row["bid_src"] == "probe")
+_real_fo = E.fresh_offer; fresh_state(); E.fresh_offer = lambda t, *a, **k: {"offer": 3.0, "rfq": "REAL", "at": time.time(), "contracts": 20, "frac": 1.0}
+rowr = E._chooser_row(T, "yes", E._chooser_inputs(T, E.MINE["hold"][T], time.time(), probe_ok=True), "HOLD", time.time())
+E.fresh_offer = _real_fo
+ok("row: a real offer's row is not tagged probe", rowr["bid_src"] is None)
+ok("limits: at most 6 probes an hour and an 8 s quote poll", E.CH_PROBE["hour_all"] == 6 and E.CH_PROBE["poll"] == 8)
 ok("row: rules_did stays HOLD (the old rules never saw the probe) and would_do is a real action", row["rules_did"] == "HOLD" and row["would_do"] in E.CH_ACTIONS)
 fresh_state(); E.chooser_cycle(time.time())
 ok("row: without a probe the bid is unknown (None), never zero", E.CH_BUF["rows"][0]["bid_c"] is None)

@@ -12727,8 +12727,8 @@ def get_cash_offer(ticker, frac=1.0, probe=False):
     """Ask Kalshi what it will pay for the contracts you hold (or half). Nothing is sold here.
     `probe` (the chooser's evidence probe, chooser_offer_probe): the same request and quote poll, but it never touches an
     existing request (it aborts when ANY open request of yours is on this market), never writes the offer anywhere the
-    sell paths read (MINE["cash"]) and never teaches the learned discount (note_discount); its own request is always
-    withdrawn before it returns, so no quote stays open. It never accepts anything either way."""
+    sell paths read (MINE["cash"]) and never teaches the learned discount (note_discount); its own request is withdrawn in a
+    finally on every way out (an answer, no answer, a refusal, any error), so no quote stays open once it returns (the withdraw itself can fail: then Kalshi lets it lapse). It never accepts anything either way."""
     import time
     h = MINE["hold"].get(ticker)
     if not h:
@@ -12737,6 +12737,7 @@ def get_cash_offer(ticker, frac=1.0, probe=False):
     if n < 0.01:
         return {"error": "Nothing left to cash out on this combo.", "at": time.time()}
     if probe:
+        _REFUSAL.scope = "probe"   # its own refusal scope (the decorator puts the old one back): a probe's refusal never starts a sell hold
         try:                       # any open request of yours on this market (a tap, the phone, another copy): leave it all alone
             mine = (kalshi_send("GET", "/communications/rfqs",
                                 params={"market_ticker": ticker, "status": "open", "user_filter": "self"}) or {}).get("rfqs") or []
@@ -12753,7 +12754,7 @@ def get_cash_offer(ticker, frac=1.0, probe=False):
                           {"market_ticker": ticker, "contracts_fp": f"{n:.2f}",
                            "rest_remainder": False, "replace_existing": False})["id"]
         best, start = None, time.time()
-        while time.time() - start < 20:
+        while time.time() - start < (CH_PROBE["poll"] if probe else 20):
             time.sleep(1.5)
             quotes = kalshi_send("GET", "/communications/quotes",
                                  params={"rfq_id": rfq, "rfq_user_filter": "self"}).get("quotes", [])
@@ -12763,36 +12764,39 @@ def get_cash_offer(ticker, frac=1.0, probe=False):
                 price = float(q["yes_bid_dollars"])        # they buy your YES at this price
                 if 0 < price < 1 and (best is None or price > best[0]):
                     best = (price, q)
-            if best and time.time() - start > 5:
+            if best and time.time() - start > (CH_PROBE["settle"] if probe else 5):
                 break
-    except PermissionError as err:                  # Kalshi's own words, in full (#134)
-        _withdraw_probe_rfq(probe, rfq)
-        return {"error": f"The cash-out request wasn't accepted. {err}", "at": time.time()}
-    except KalshiRefused as err:
-        _withdraw_probe_rfq(probe, rfq)
-        return {"error": f"Kalshi turned down the cash-out request. {err.plain}", "at": time.time()}
-    except (RuntimeError, requests.RequestException, KeyError) as err:
-        _withdraw_probe_rfq(probe, rfq)
-        return {"error": f"Couldn't get an offer just now ({str(err)[:90]}). Try again, or cash out in the Kalshi app.",
-                "at": time.time()}
-    if not best:
+        if not best:
+            if not probe:
+                try:
+                    kalshi_send("DELETE", f"/communications/rfqs/{rfq}")
+                except Exception:
+                    pass
+            return {"error": "No cash-out offers came in. Try again in a minute, or check the Kalshi app.",
+                    "at": time.time()}
+        price, q = best
+        if probe:
+            return {"rfq": rfq, "quote": q["id"], "price": price, "contracts": n, "offer": round(n * price, 2),
+                    "frac": frac, "at": time.time(), "probe": True}
         try:
-            kalshi_send("DELETE", f"/communications/rfqs/{rfq}")
+            note_discount(price, h["p"], any(live for _, live, _ in h.get("legs_left") or []))
         except Exception:
             pass
-        return {"error": "No cash-out offers came in. Try again in a minute, or check the Kalshi app.",
-                "at": time.time()}
-    price, q = best
-    if probe:
-        _withdraw_probe_rfq(True, rfq)              # nothing is left open for a market maker to fill
         return {"rfq": rfq, "quote": q["id"], "price": price, "contracts": n, "offer": round(n * price, 2),
-                "frac": frac, "at": time.time(), "probe": True}
-    try:
-        note_discount(price, h["p"], any(live for _, live, _ in h.get("legs_left") or []))
-    except Exception:
-        pass
-    return {"rfq": rfq, "quote": q["id"], "price": price, "contracts": n, "offer": round(n * price, 2),
-            "frac": frac, "at": time.time()}
+                "frac": frac, "at": time.time()}
+    except PermissionError as err:                  # Kalshi's own words, in full (#134)
+        return {"error": f"The cash-out request wasn't accepted. {err}", "at": time.time()}
+    except KalshiRefused as err:
+        return {"error": f"Kalshi turned down the cash-out request. {err.plain}", "at": time.time()}
+    except (RuntimeError, requests.RequestException, KeyError) as err:
+        return {"error": f"Couldn't get an offer just now ({str(err)[:90]}). Try again, or cash out in the Kalshi app.",
+                "at": time.time()}
+    except Exception as err:                        # a probe never raises and never leaves its request open (a None body, a bad price)
+        if not probe:
+            raise
+        return {"error": f"probe failed ({type(err).__name__})", "probe": True, "at": time.time()}
+    finally:
+        _withdraw_probe_rfq(probe, rfq)             # probe only: the request it opened is withdrawn on EVERY way out
 
 
 def _withdraw_probe_rfq(probe, rfq):
@@ -14561,6 +14565,8 @@ def note_refusal(status, code, msg, what="other", scope=None):
     """Remember a definite Kalshi refusal (nothing was placed): for this thread, and, when it is a region or account
     restriction, in the state file. Never raises. Returns True for a restriction."""
     try:
+        if (scope or _say_scope()) == "probe":
+            return False                                   # the chooser's evidence probe: never a restriction hold, never Pete's tap words
         restricted, scope = is_restriction(status, code, msg), scope or _say_scope()
         if restricted or what != "other":                  # a stray 404 on a read or a cancel isn't news to Pete
             _REFUSAL.last = {"msg": (msg or "")[:600], "code": code, "status": int(status or 0), "restricted": restricted,
@@ -39138,7 +39144,11 @@ def _chooser_inputs(t, h, now=None, probe_ok=False):
     if rl is not None:
         inp["lam"] = swing_lambda(h)[0] * smart_params(tks)["lam"] * rl
     whole = None
-    o = fresh_offer(t) or (probe_offer(t, now) if probe_ok else None)
+    o = fresh_offer(t)
+    if not o and probe_ok:
+        o = probe_offer(t, now)
+        if o:
+            inp["bid_src"] = "probe"                     # the row says its bid came from the evidence probe, not a real offer
     n = _chn((o or {}).get("contracts"))
     if o and o.get("rfq") != "estimate" and _chn(o.get("offer")) and n and n > 0:
         inp["bid_c"] = 100.0 * combo_sale_net_info(o)[0] / n
@@ -39181,7 +39191,7 @@ def _chooser_row(t, side, inp, rules_did, now, rules_val_c=None):
          "would_do": dec["action"], "rules_did": rules_did, "reason": dec["reason"][:160], "q": _chn(inp.get("q")),
          "lam": _chn(inp.get("lam")), "cost_c": _chn(inp.get("cost_c")), "bid_c": _chn(inp.get("bid_c")), "slip": _chn(inp.get("slip")),
          "hedge_c": _chn(inp.get("hedge_c")), "legs_left": inp.get("legs_left"), "live": int(bool(inp.get("live"))),
-         "ev_hold": ev["HOLD"], "ev_sell": ev["SELL"], "ev_hedge": ev["HEDGE"], "ev_cut": ev["CUT"], "rules_val_c": _chn(rules_val_c), "acted": 0}
+         "ev_hold": ev["HOLD"], "ev_sell": ev["SELL"], "ev_hedge": ev["HEDGE"], "ev_cut": ev["CUT"], "rules_val_c": _chn(rules_val_c), "acted": 0, "bid_src": inp.get("bid_src")}
     return r
 
 
@@ -39320,7 +39330,9 @@ def chooser_cycle(now=None):
 # The offer is kept in MINE["ch_probe"], never in MINE["cash"], so Sell now, the plan, the nudge and every sale loop never see it.
 CH_PROBE = {"gap": 600,         # one probe per combo per 10 minutes (the chooser's own row gap)
             "per_pass": 1,      # one request per auto cash-out pass (each can block up to ~20 s)
-            "hour_all": 15,     # probes an hour, all combos together
+            "hour_all": 6,      # probes an hour, all combos together
+            "poll": 8,          # seconds a probe waits for quotes (a real ask waits 20)
+            "settle": 3,        # ...and stops early once it has a price and this many seconds have passed
             "reserve_all": 20,  # ...and only while the shared real-offer budget (REAL_ASK_HOUR_ALL) still has this many asks to spare
             "reserve_combo": 5, # ...and this many of a combo's own hourly real-offer asks
             "min_left": 40,     # ...and only while this many seconds of the pass's AUTO_CASH_BUDGET remain
@@ -39406,15 +39418,21 @@ def chooser_offer_probe(now=None, began=None):
             if (len([x for x in asks.get("all") or [] if now - x < 3600]) > REAL_ASK_HOUR_ALL - CH_PROBE["reserve_all"]
                     or len([x for x in (asks.get("by") or {}).get(t, []) if now - x < 3600]) > REAL_ASK_HOUR_COMBO - CH_PROBE["reserve_combo"]):
                 continue                                     # real sale asks keep their headroom
-            real_ask_note(t, now)                            # counts in the shared hourly caps like any request (failures too)
+            MINE.setdefault("real_asks", {"by": {}, "all": []})["all"].append(now)   # counts in the account-wide hourly cap, but NEVER in by[t]: that would delay a real stop-loss / lock-in ask on this combo
             st["at"][t] = now
             st["all"].append(now)
             sent += 1
             o = get_cash_offer(t, probe=True)
             if o and o.get("offer") and o.get("probe"):
                 st["offer"][t] = {"o": o, "at": time.time()}
+                st["quotes"] = st.get("quotes", 0) + 1
             else:
                 st["offer"].pop(t, None)
+            try:                                             # counts and cents only: probes vs quotes, never a balance
+                console_note(f"chooser probe: {len(st['all'])} probes this hour ({st.get('quotes', 0)} quoted since start), this one "
+                             + (f"quoted {round(100 * o['price'])}c" if o and o.get("offer") else "got no quote"))
+            except Exception:
+                pass
         return sent
     except Exception as err:
         console_note(f"chooser probe: {type(err).__name__}: {err}")
@@ -39503,13 +39521,15 @@ def _chooser_table():
     ok = store_x("create table if not exists chooser_shadow(id integer primary key autoincrement, ts real, ticker text, kind text, "
                  "side text, league text, would_do text, rules_did text, reason text, q real, lam real, cost_c real, bid_c real, "
                  "slip real, hedge_c real, legs_left integer, live integer, ev_hold real, ev_sell real, ev_hedge real, ev_cut real, "
-                 "rules_val_c real, out integer, held_c real, rules_c real, chooser_c real, gain_c real, scored integer, acted integer, ev_dd real, rule_v integer)") is not None
+                 "rules_val_c real, out integer, held_c real, rules_c real, chooser_c real, gain_c real, scored integer, acted integer, ev_dd real, rule_v integer, bid_src text)") is not None
     if ok and not any(c.get("name") == "acted" for c in store_rows("pragma table_info(chooser_shadow)")):
         ok = _add_column("chooser_shadow", "acted", "integer") is not None     # (PR B) older databases: 1 = a live chooser sale
     if ok and not any(c.get("name") == "ev_dd" for c in store_rows("pragma table_info(chooser_shadow)")):
         ok = _add_column("chooser_shadow", "ev_dd", "real") is not None        # (PR D) older databases: a double-down row's value per contract
     if ok and not any(c.get("name") == "rule_v" for c in store_rows("pragma table_info(chooser_shadow)")):
         ok = _add_column("chooser_shadow", "rule_v", "integer") is not None    # (PR D) the double-down rule version: older rows are never read by its gate
+    if ok and not any(c.get("name") == "bid_src" for c in store_rows("pragma table_info(chooser_shadow)")):
+        ok = _add_column("chooser_shadow", "bid_src", "text") is not None      # (#226) "probe" when the bid came from the evidence probe; NULL otherwise
     ok = store_x("create table if not exists chooser_edge(id integer primary key autoincrement, ts real, ticker text, leg text, "
                  "side text, kind text, league text, q real, ask_c real, fee_c real, edge_c real, out integer, gain_c real)") is not None and ok
     ok = store_x("create table if not exists chooser_exposure(id integer primary key autoincrement, ts real, n_open integer, "
@@ -39523,7 +39543,7 @@ def _chooser_table():
 
 
 _CH_COLS = {"chooser_shadow": ("ts", "ticker", "kind", "side", "league", "would_do", "rules_did", "reason", "q", "lam", "cost_c", "bid_c",
-                               "slip", "hedge_c", "legs_left", "live", "ev_hold", "ev_sell", "ev_hedge", "ev_cut", "rules_val_c", "acted", "ev_dd", "rule_v"),
+                               "slip", "hedge_c", "legs_left", "live", "ev_hold", "ev_sell", "ev_hedge", "ev_cut", "rules_val_c", "acted", "ev_dd", "rule_v", "bid_src"),
             "chooser_edge": ("ts", "ticker", "leg", "side", "kind", "league", "q", "ask_c", "fee_c", "edge_c"),
             "chooser_exposure": ("ts", "n_open", "n_live", "top_leg_pct", "top_game_pct", "shared_combos", "at_risk_pct")}
 
