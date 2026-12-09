@@ -28263,7 +28263,7 @@ FAL_NOT_WIRED = (
     ("Broad practice run", "it has no pass mark yet, and no full-auto number depends on it"),
     ("Ranking practice run", "paper only: it has no pass mark yet, and no full-auto number depends on it"),
     ("Slate practice run", "it has no pass mark yet, and no full-auto number depends on it"),
-    ("Slate allocation practice run", "paper only: its pass mark is measured and reported, but nothing reads it unless the slate feed switch (slate_feed, off by default) is on, and then only in a league whose slate gate says QUALIFIES; otherwise no full-auto number depends on it"),
+    ("Slate allocation practice run", "paper only: its pass mark is measured and reported, but nothing uses it unless the Weekly slate feed switch (off by default) is on, and then only in a league whose practice slate has clearly beaten what was really bought; otherwise no full-auto number depends on it"),
     ("Prop practice run", "it has no pass mark yet, and no full-auto number depends on it"),
     ("Bitcoin daily ladder practice run", "paper only: it has no pass mark yet, and no full-auto number depends on it"),
     ("Weekly gas practice run", "paper only: it has no pass mark yet, and no full-auto number depends on it"),
@@ -40120,7 +40120,7 @@ def chooser_ask_nominee(t, h, now=None):
 
 
 def chooser_ask_gate(t, now):
-    """(design 178, review) The throttle for a nominated ask. It READS the shared history but never changes it: the combo's own old-rule history
+    """(design 178, review) The throttle for a nominated ask. It READS the shared history and only drops entries older than an hour from the account-wide list (as the old gate does): the combo's own old-rule history
     (MINE["real_asks"]["by"][t], "low"[t]) is left to the old rules, so a nomination can never delay or back off a take-profit, lock-in or
     stop-loss ask. Its own per-combo list and back-off live in MINE["ch_asks"]. Returns (ok, why). Unreadable state refuses."""
     try:
@@ -40129,6 +40129,8 @@ def chooser_ask_gate(t, now):
         sh = MINE.get("real_asks") or {}
         own = MINE.setdefault("ch_asks", {"by": {}, "low": {}})
         allx = [x for x in sh.get("all") or [] if now - x < 3600]
+        if isinstance(sh.get("all"), list):
+            sh["all"] = allx                              # same as the old gate: save the list with the hour-old entries dropped (no decision changes)
         old = [x for x in (sh.get("by") or {}).get(t, []) if now - x < 3600]
         mine = [x for x in own["by"].get(t, []) if now - x < 3600]
         own["by"][t] = mine
