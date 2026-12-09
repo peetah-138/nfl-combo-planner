@@ -431,9 +431,11 @@ accC, _, logC, _ = scenario("hold value rose", on_offer=swing)
 ok("live cut: the hold value rose between the pick and the sale: no sale", accC == [])
 # no double act with the loss rules: a combo already low enough for the learned loss cut is the rule's alone, even with the gates passed
 E.CFG["auto_hedge"] = True
+E.CFG["chooser_graduated"] = False                   # (graduated live) with it ON the chooser's own numbers overrule the fixed loss cut in its share: t_chooser_graduated_live.py tests that
 accE, _, logE, _ = scenario("armed loss cut", hold=hl_armed)
 ok("no double act: a combo where the learned loss cut is armed gets no chooser cut and no chooser hedge", accE == [] and 'chooser' not in logE and not [c for c in CALLS if c[0] == "hedge"])
 E.CFG["auto_hedge"] = False
+E.CFG["chooser_graduated"] = True
 E.CFG.update(stop_loss=True)
 real_slc = E.stop_loss_check
 E.stop_loss_check = lambda *a, **k: (True, "")
