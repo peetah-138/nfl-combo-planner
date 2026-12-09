@@ -179,15 +179,86 @@ ok("the report's strict gate equals the engine's (noisy, clean, mixed, tiered)",
 ok("the report's strict bar is the engine's", R.KNOB_EVIDENCE_STRICT == E.KNOB_EVIDENCE_STRICT and R.KNOB_EVIDENCE_STRICT["se"] == 3.0
    and tuple(R.TOLS) == tuple(zip(E.RFO["tols"], E.RFO_WOULD_COLS)))
 
+
+# ---- (follow-up) the gate is a LOOSENING bar: 30+ scored rows AND a bootstrap lower bound above 0, one tolerance picked per group
+ok("29 clean rows: COLLECTING; 30: QUALIFIES (the bar is ECG's strict_min_n)", E.RFO["tol_min_n"] == E.ECG["strict_min_n"] == R.TOL_MIN_N == 30
+   and E.refused_tol_gate_rows(clean[:29])[0]["verdict"] == "COLLECTING" and E.refused_tol_gate_rows(clean)[0]["verdict"] == "QUALIFIES")
+boot_fail = [row(i, 1.0 - x) for i, x in enumerate([0.15 + (0.01 if j % 2 else -0.01) for j in range(21)] + [-1.0] * 4 + [0.95] * 5)]
+bev = E.knob_evidence([(r["ts"], 1.0 - r["l30"], 1.0) for r in boot_fail], 30, 0, E.KNOB_EVIDENCE_STRICT)
+gb = E.refused_tol_gate_rows(boot_fail)
+ok("test data: passes the strict shared gate but its bootstrap range includes zero", bev["ok"] and gb[0]["boot_low"] is not None and gb[0]["boot_low"] <= 0)
+ok("a bootstrap range that includes zero does not qualify, at any tolerance", [x["verdict"] for x in gb if x["group"] == "all"] == ["FAILS"] * 3)
+ok("a QUALIFIES row carries its bootstrap low end, above 0", all(x["boot_low"] > 0 and x["checks"]["bootstrap"] for x in E.refused_tol_gate_rows(clean) if x["verdict"] == "QUALIFIES"))
+m_boot = mutant(E.refused_tol_gate_rows, 'if ev["ok"] and boot > 0 else', 'if ev["ok"] else')
+ok("mutant caught: the bootstrap check dropped", m_boot(boot_fail)[0]["verdict"] == "QUALIFIES")
+m_n = mutant(E.refused_tol_gate_rows, 'RFO["tol_min_n"]', 'RFO["gate_min_n"]')
+ok("mutant caught: the 20-row floor instead of 30", m_n(clean[:24])[0]["verdict"] == "QUALIFIES" and E.refused_tol_gate_rows(clean[:24])[0]["verdict"] == "COLLECTING")
+m_corr = mutant(E.refused_tol_gate_rows, 'GUARD_BOOT["pct"] / len(RFO["tols"])', 'GUARD_BOOT["pct"]')
+ok("the 3-tolerance correction reads the bootstrap at a lower percentile than a single test would",
+   E._guard_bootstrap([(1, x, 1.0) for x in range(-5, 20)], None, "s", pct=E.GUARD_BOOT["pct"] / 3) <= E._guard_bootstrap([(1, x, 1.0) for x in range(-5, 20)], None, "s")
+   and "len(RFO" in inspect.getsource(E.refused_tol_gate_rows) and callable(m_corr))
+# the pick: smallest qualifying tolerance only
+def G(v2, v4, v8, grp="all"):
+    return [{"group": grp, "tol": t, "verdict": v} for t, v in zip((0.02, 0.04, 0.08), (v2, v4, v8))]
+def pick_battery(f):
+    return all([f(G("QUALIFIES", "QUALIFIES", "QUALIFIES")) == {"all": 0.02}, f(G("FAILS", "QUALIFIES", "QUALIFIES")) == {"all": 0.04},
+                f(G("FAILS", "FAILS", "QUALIFIES")) == {"all": 0.08}, f(G("COLLECTING", "FAILS", "FAILS")) == {"all": None},
+                f(G("FAILS", "FAILS", "QUALIFIES", "nba") + G("COLLECTING", "COLLECTING", "COLLECTING")) == {"nba": 0.08, "all": None},
+                f([]) == {} and f(None) == {}, f([{"group": "x", "tol": "junk", "verdict": "QUALIFIES"}]) == {"x": None}])
+ok("pick: the smallest tolerance that qualifies, per group, fail closed", pick_battery(E.refused_tol_pick) and pick_battery(R.tol_pick))
+ok("mutant caught: picks the largest qualifying tolerance", not pick_battery(mutant(E.refused_tol_pick, "float(g[\"tol\"]) < out[grp]", "float(g[\"tol\"]) > out[grp]")))
+ok("mutant caught: a tolerance that did not qualify can be picked", not pick_battery(mutant(E.refused_tol_pick, 'g.get("verdict") == "QUALIFIES"', 'g.get("verdict") != "x"')))
+ok("report parity incl. bootstrap and the pick (boot_fail, clean, noisy)",
+   all(R.tol_gate_rows(d) == E.refused_tol_gate_rows(d) for d in (boot_fail, clean, noisy, mixed)) and R.GUARD_BOOT == E.GUARD_BOOT
+   and R.tol_pick(R.tol_gate_rows(mixed)) == E.refused_tol_pick(E.refused_tol_gate_rows(mixed)))
+
+# ---- (follow-up) the shadow marker: shadow_ok = 1 only when the step completed
+fresh()
+state["offer"] = 8.9
+run(); q = last_row()
+ok("a completed shadow step marks the row shadow_ok = 1", q["shadow_ok"] == 1)
+E.restriction_holding = lambda scope="buy": {"holding": True} if scope == "sell" else None
+run(); q = last_row()
+ok("a restricted row: answers null, shadow_ok = 1 (so the report may call it restricted)", q["shadow_ok"] == 1 and q["would_2"] is None)
+E.restriction_holding = lambda scope="buy": None
+E.rfo_would = lambda *a, **k: 1 / 0
+run(); q = last_row()
+E.rfo_would = real
+ok("a failed shadow step: shadow_ok = 0 and no answers, never read as restricted", q["shadow_ok"] == 0 and q.get("would_2") is None)
+ok("flush writes shadow_ok", (E.rfo_flush(now) or 1) and sorted(x["shadow_ok"] for x in E.store_rows("select shadow_ok from refused_offer")) == [0, 1, 1])
+ok("the migration adds shadow_ok to an older file", "shadow_ok" in cols)
+
+# ---- (follow-up) a failing column migration notes once, pauses, and retries after the gap
+E.store_x("drop table refused_offer"); E.store_x("create table refused_offer(id integer primary key autoincrement, ts real, ticker text, league text)")
+E.RFO_BUF["ddl"] = None; E.RFO_BUF["mig_db"] = None; E.RFO_BUF["mig_at"] = 0.0
+notes = []; real_note = E.console_note; E.console_note = lambda m, *a, **k: notes.append(str(m))
+real_add = E._add_column; calls = []
+E._add_column = lambda t, c, ty, quiet=False: calls.append(c)            # None = failed
+res_ = [E._rfo_table() for _ in range(6)]
+ok("a failing migration: the table stays unusable, ONE console note, and no retry inside the gap", res_ == [False] * 6 and len(notes) == 1 and len(calls) == len(set(calls)) == 4)
+E.RFO_BUF["mig_at"] -= E.RFO["mig_retry"] + 1
+E._rfo_table()
+ok("after the gap it tries again, still one note", len(calls) == 8 and len(notes) == 1)
+E._add_column = real_add; E.RFO_BUF["mig_at"] -= E.RFO["mig_retry"] + 1
+ok("a migration that then works recovers", E._rfo_table() is True and E.RFO_BUF["mig_db"] is None)
+E.console_note = real_note
+ok("rfo_note's docstring tells the truth about its one small file read", "no I/O" not in E.rfo_note.__doc__ and "restriction file" in E.rfo_note.__doc__)
+E.store_x("drop table refused_offer"); E.RFO_BUF["ddl"] = None
+fresh()
+
 # ---- the report on a file
 d = tempfile.mkdtemp(); p = os.path.join(d, "h.db")
 con = sqlite3.connect(p)
 con.execute("create table refused_offer(id integer primary key, ts real, ticker text, league text, purpose text, auto integer, rnd integer, ratio_bar real, "
             "ratio_floor real, offer_share real, p_start real, p_now real, p_trend real, first_fail text, fail_note text, b5 real, b15 real, b30 real, "
-            "l30 real, sold_later integer, outcome text, done real, would_2 integer, would_4 integer, would_8 integer)")
-for i in range(30):
-    con.execute("insert into refused_offer(ts,ticker,league,purpose,auto,rnd,ratio_bar,ratio_floor,offer_share,l30,would_2,would_4,would_8) values(?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                (1000 + i, "T%d" % i, "nba", "take a profit", 1, 1, 0.97, 1.2, 0.8, 0.85 + (0.01 if i % 2 else -0.01), 1, 1, 1 if i < 25 else None))
+            "l30 real, sold_later integer, outcome text, done real, would_2 integer, would_4 integer, would_8 integer, shadow_ok integer)")
+for i in range(40):
+    con.execute("insert into refused_offer(ts,ticker,league,purpose,auto,rnd,ratio_bar,ratio_floor,offer_share,l30,would_2,would_4,would_8,shadow_ok) values(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                (1000 + i, "T%d" % i, "nba", "take a profit", 1, 1, 0.97, 1.2, 0.8, 0.85 + (0.01 if i % 2 else -0.01), 1, 1, 1 if i < 32 else None, 1))
+for i in range(3):      # rows from before the marker: shadow_ok null, no answers
+    con.execute("insert into refused_offer(ts,ticker,league,l30,shadow_ok) values(?,?,?,?,null)", (900 + i, "O%d" % i, "nba", 0.9))
+for i in range(2):      # the shadow step failed on these: shadow_ok 0, no answers
+    con.execute("insert into refused_offer(ts,ticker,league,l30,shadow_ok) values(?,?,?,?,0)", (950 + i, "F%d" % i, "nba", 0.9))
 con.commit(); con.close()
 before = open(p, "rb").read()
 buf = io.StringIO()
@@ -195,10 +266,13 @@ with contextlib.redirect_stdout(buf):
     rc = R.main(["--db", p])
 out = buf.getvalue()
 res = [l for l in out.splitlines() if l.startswith("RESULT refused_tol")]
-ok("main prints the tolerance RESULT lines (counts, cents, verdict)", rc == 0 and any(l.startswith("RESULT refused_tol_counts tol=2% would_take=30 scored=30") for l in res)
-   and any("RESULT refused_tol_gate_rows tol=8% group=nba verdict=QUALIFIES n=25" in l and "cents=12.0" in l for l in res)
+ok("main prints the tolerance RESULT lines (counts, cents, verdict)", rc == 0 and any(l.startswith("RESULT refused_tol_counts tol=2% would_take=40 scored=40") for l in res)
+   and any("RESULT refused_tol_gate_rows tol=8% group=nba verdict=QUALIFIES n=32" in l and "cents=12.0" in l and "boot_low=" in l for l in res)
+   and "RESULT refused_tol_pick group=all tol=2%" in out
    and "RESULT refused_tol_verdict tol=4% QUALIFIES" in out)
-ok("restricted rows show in the counts and the old RESULT lines are still there", "restricted=5" in out and "RESULT refused_offer_verdict" in out)
+ok("restricted counts only marked rows (shadow_ok = 1): 8 held; the 3 older and 2 failed rows are named apart, not 'restricted'",
+   "restricted=8 unmarked=3 shadow_failed=2" in out and "RESULT refused_offer_verdict" in out)
+ok("the old RESULT lines are still there", "RESULT refused_offer_verdict" in out and "RESULT refused_offer_counts" in out)
 ok("no dollar sign, no balance word in the report", "$" not in out and "balance" not in out.lower())
 ok("the file is untouched (read-only)", open(p, "rb").read() == before)
 p2 = os.path.join(d, "old.db"); c2 = sqlite3.connect(p2)
@@ -206,7 +280,8 @@ c2.execute("create table refused_offer(id integer primary key, ts real, ticker t
 buf = io.StringIO()
 with contextlib.redirect_stdout(buf):
     rc = R.main(["--db", p2])
-ok("an old file with no shadow columns: COLLECTING, exit 0", rc == 0 and "RESULT refused_tol_verdict tol=2% COLLECTING" in buf.getvalue())
+ok("an old file with no shadow columns: COLLECTING, exit 0, nothing restricted", rc == 0 and "RESULT refused_tol_verdict tol=2% COLLECTING" in buf.getvalue()
+   and "restricted=0" in buf.getvalue())
 
 # ---- the counts-only hourly console line
 E.store_x("delete from refused_offer")
@@ -240,7 +315,7 @@ def owners(pattern):
         if re.search(pattern, line):
             got.add(cur)
     return got
-ALLOWED = {"rfo_would", "rfo_note", "_rfo_table", "refused_tol_gate_rows", "rfo_gate_note", "rfo_tick", None}   # None = the module-level column constants
+ALLOWED = {"rfo_would", "rfo_note", "_rfo_table", "refused_tol_gate_rows", "refused_tol_pick", "rfo_gate_note", "rfo_tick", None}   # None = the module-level column constants
 hits = owners(r"would_[248]\b|RFO_WOULD_COLS|refused_tol_gate_rows|rfo_would\b|rfo_gate_note")
 ok("the shadow columns and gate are read only inside the recorder / gate / note functions (readers: %s)" % ",".join(sorted(str(x) for x in hits)),
    hits <= ALLOWED)
