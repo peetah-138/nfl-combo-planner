@@ -224,7 +224,7 @@ Real money is involved. Pete uses it daily.
   repeated 2026-11-20: "Release on your own"):** that session may release whenever there is enough green in develop,
   without asking each time. All other gates still apply: code review and security review on the release diff, green
   checks, matching versions, screenshots to Pete for visual changes, no new automatic money movement without his opt-in.
-- **Version numbers** are unchanged: `YYYY.MM.DD.N`, currently `2026.12.08.178`. Each release bumps N (N keeps
+- **Version numbers** are unchanged: `YYYY.MM.DD.N`, currently `2026.12.09.179`. Each release bumps N (N keeps
   counting up, it isn't reset) in all three places, which must match: `VERSION` in
   `nfl_combo_planner.py`, `WATCHER_VERSION` in `watcher/combo_watcher.py`, and `version.txt`. Only the release PR
   bumps it; feature PRs don't.
@@ -3308,6 +3308,172 @@ caps, Pause, Pi, one per week, fail-closed, kill switch) and `t_fullslate_exit.p
 the real `auto_sell_now` path, retries 0 and the grossed-up line, identity failures, no hedging, no dollars in any text).
 
 **Release 178: the chooser may ask Kalshi for one real price, the probe refusal scope kept through the hub, Smart check cut/hedge wording, and a `bid_src` split in the chooser report (#1048 to #1051).** What turns on by itself: the ask-nominate switch (`chooser_ask_nominate`, default ON) but it is inert until a league's own gate QUALIFIES for that exact action (sell, cut or hedge) and Full auto is on; it asks for a REAL Kalshi price only (one request per pass at most, inside the existing hourly caps with a reserve for the old rules) and never sells on a practice price (the real offer goes through the unchanged sale loop and its rechecks). Also on: the probe refusal scope now survives the hub hop (a probe refusal can no longer write a real buy hold or clear a real restriction note), the Smart check card wording respects the per-game cut/hedge switch, and `tools/chooser_report.py` splits scored rows by `bid_src`. What stays OFF: the weekly slate feed (`slate_feed`), double down (`chooser_doubledown`), and live per-game sell/cut/hedge in every league until its own gate qualifies. No new automatic buying or selling by default.
+
+**Release 179: the "This week's slate" screen, record-only slate and refused-offer shadows, a stricter chooser gate, and cleanups (changes 232 to 240).** What turns on by itself: the display-only slate screen on the Live tab (reads memory only; buys, sells and sizes nothing); two record-only measurements, `slate_manage_shadow` (default on, writes a table, no money code reads it) and the refused-offer tolerance shadow (extra columns on `refused_offer`, nothing reads them live); and stricter chooser go-live gates (a fixed holdout by bet id, then a holdout split by game day with a 2-day minimum and a standard-error bar), which can only stop a league from qualifying for per-game sell, cut, hedge, double down or the slate shadow gate, never newly qualify one. Also on: the once-per-gap `price_missing` counter and the plainer cut/hedge and slate-practice wording. What stays OFF: the weekly slate feed (`slate_feed`), double down (`chooser_doubledown`), and any live refused-offer tolerance (Stage 2 does not exist yet). No new automatic buying or selling, and no sale changes.
+
+### Post-178 cleanups (issue #232)
+
+
+Small cleanup after release 178. Wording and one housekeeping change only; no order, price, cap or switch is touched.
+
+- `smartCheckLine` (`watcher/spa/live.js`): the cut/hedge line now ends "but per-game cut and hedge decisions are turned off", matching the
+  Settings switch name (`chooser_cuthedge`, "Per-game cut and hedge decisions"). Display only. `test_card_verdict_line.py` updated.
+- `FAL_NOT_WIRED` (`nfl_combo_planner.py`): the slate allocation practice run reason is plain English (no `slate_feed` key, no "slate gate
+  says QUALIFIES"). Text only.
+- `chooser_ask_gate`: now saves the account-wide ask list with entries older than an hour dropped, exactly as the old gate does. It never
+  touches the combo's old-rule list (`by[t]`, `low[t]`). No decision changes; the list just stops carrying expired entries until the next ask.
+- Known, unchanged: nominated asks are counted in the account-wide hourly total and in their own per-combo list (`ch_asks`), not in the old
+  rules' per-combo list, so one combo can see up to 15 nominated plus 20 old-rule asks an hour. Left as designed.
+
+
+### This week's slate, a plain-English screen (issue #179)
+
+
+A display-only screen that shows the football week at a glance. On the Live tab, under the Today strip, a card reads "This week's slate" with one
+sentence such as "14 of 16 games covered, 9 held, 3 waiting, 1 sold." Tapping it opens a pushed page with one row per game in kickoff order. Each
+row has a plain status word: Holding, Waiting to buy, Skipped (and the reason in plain words, e.g. "no good price"), Sold, Won, Lost or Under
+way. A row opens the existing combo card (a single opens the game card). Pieces that are held show the Smart check wording from `card_verdict`
+("holding for now", "selling looks better than holding", ...). The full-slate combo sits at the bottom and is described in words as a long shot.
+There are no dollar amounts or balances anywhere; chances are whole percents. If the prices are more than 20 minutes old, a plain banner says so.
+
+Where it lives:
+- Engine: `slate_view(code="nfl", now=None)` in `nfl_combo_planner.py`, with `slate_status_word`, `slate_skip_words` and `_slate_held`. It reads
+  only memory: the slate plan rows (`SLATE_PLAN`), the allocator flags (`SALLOC`) and the held positions (`MINE["hold"]`, `SINGLES`). It never
+  fetches, writes, buys or sells, and never raises (bad input gives an honest empty view). The week is `fs_week_key(now)`, so Monday night still
+  belongs to this week and the next week's rows never show.
+- Endpoint: `GET /app/api/slate?lg=nfl` in `watcher/combo_watcher.py` (`api_slate`, cached for 10 seconds).
+- Phone app: `watcher/spa/slate.js` and `slate.css` (both in `MANIFEST.json`), and `slateEntry()` called from `_renderLive`. Entrance
+  animations use transform and opacity only and are off for reduced motion.
+
+Nothing in any buy, sell, sizing or Pause path calls `slate_view`; `t_slate_view.py` scans the source to keep it that way.
+
+Tests: `t_slate_view.py` (every state, words, week boundaries, no `$`, bad input, display-only scan) and `test_slate_view_page.py` (entry card,
+rows, order, empty and stale cases, combo card opens, phone width in both themes, reduced motion).
+
+
+### Slate manage shadow (slate PR 4a, record only)
+
+
+Measure first: before any slate-aware selling, the planner now records how the per-combo chooser (`combo_decide`) would manage each held slate piece, and scores that against simply holding. Nothing here buys, sells, hedges or changes any number.
+
+- Recorder: `slate_manage_note`, called from `_chooser_put` after the chooser's own lock is released and inside its own try/except. For a normal (not forced) chooser row on a ticker that is a bought piece in the slate allocator's buffer (`SALLOC["buf"]`), it queues a copy with the slate's view (week, league, key, bet type, rank, share, games, covered, picks) in `SM_BUF`. The allocator lock is taken non-blocking (busy means skip). No database, network or sleep in that path, and no new Kalshi requests.
+- Table `slate_manage_shadow` (created on demand, nullable columns, older tables get later columns through `_add_column`). Written by `slate_manage_flush` (called from `chooser_flush`, isolated), pruned by age and a row cap.
+- Scoring: `slate_manage_resolve` (from `chooser_tick`, isolated) joins to the already-scored `chooser_shadow` row: gain = the chooser's action value minus holding; double down uses its own gain. No market results are fetched.
+- Gate: `slate_manage_gate_rows` wraps the existing `chooser_gate_rows` with the same bars (one episode per ticker, 70/30 split, bootstrap; hedge and double down use the strict t bar and 30 episodes; 3+ days; full-slate/frozen skip set required, in-play rows only). No looser path; a missing skip set means COLLECTING.
+- Console: an hourly counts-only `slate_manage_gate:` line (no dollars or balances).
+- Report: `tools/slate_manage_report.py [--db FILE]` (read-only) prints by league and action, per game, and `RESULT slate_manage_counts / slate_manage_gain / slate_manage_verdict` lines.
+- Switch: `slate_manage` (default on, shared key, needs `chooser_shadow`). Off writes nothing.
+- Isolation: no money code reads the table (source-scan test); a failing recorder never changes `_chooser_put`, `chooser_flush` or a chooser row.
+- Tests: `t_slate_manage_shadow.py` (with mutants for the recorder's exception isolation and for a money path reading the table); `t_knobs.py` allowlists `KNOB_EVIDENCE_STRICT` for the gate.
+
+
+### Slate manage shadow follow-ups (still record only)
+
+
+Review notes on slate PR 4a (`slate_manage_shadow`). Nothing here buys, sells, hedges or changes any number; no money code reads the table.
+
+- Gate baseline: a slate row is now scored with the chooser row's own `gain_c`, so the baseline is what the rules really got (including a later rules sale, `nxt` in `chooser_resolve`), a real chooser sale against holding, and a double down against not buying. The chooser row's `rules_did`, `acted` and `rules_c` are copied onto the slate row (new columns, added to an older table by `_add_column`) and handed to `chooser_gate_rows` as they are: nothing is forced to HOLD or unacted. The saved-rows gate query keeps `kind='combo'` like `chooser_live_refresh`. Rows scored before this change have no `rules_did` and never count.
+- Re-join: `slate_manage_resolve` only joins rows newer than the chooser's follow-up window (`follow_days` + 3 days) and the chooser row no longer has to be `rules_did = 'HOLD'`. A row still unscored past that window (its chooser row was pruned or never made) is stamped `scored = 0`: never joined again, never counted.
+- Report: the skip set now also takes the panel's full-slate items and the engine's `fs_frozen`, as the engine's `_chooser_gate_skip` does (offline there are no held tickets, so frozen adds nothing the claims did not already name).
+- Recorder: the settings read (`slate_manage` switch) now happens only after a row is known to be a held slate piece, so most chooser rows cost no settings read.
+- Tests: `t_slate_manage_shadow.py` gains D9-D14, E14b/c and mutants H6 (reworded), H11 (give-up stamp) and H12 (combo filter); earlier mutants kept.
+
+
+### Chooser gate: a fixed holdout
+
+
+The chooser's per-league evidence gate (`chooser_gate_rows`, read by `chooser_live_refresh` into `chooser_live_gate`, and by `slate_manage_gate_rows`) split its episodes into oldest 70% train and newest 30% holdout on a growing record that is re-read every 10 minutes. So today's holdout became tomorrow's train, and repeated looks could pass a league by chance. This change adds a FIXED holdout. It can only make the gate stricter.
+
+- Assignment: `chooser_fixed_bucket(ticker)` = sha256 of a fixed salt plus the bet's id, mod 100. Buckets 0-29 are the holdout, 30-99 the train. It depends on the id alone, so it is the same on every run, process and machine and never moves when rows are added, pruned or re-ordered. A bet with no usable id (missing, empty, blank, not text) has no bucket: it is neither train nor holdout (counted as `fx_none`) and cannot pad either side.
+- Verdict: the old rolling-window rule is kept exactly as it was and is still required (it can still return COLLECTING or FAILS exactly as before). Only when it would QUALIFY does the fixed rule run: 10+ fixed-train bets and 3+ fixed-holdout bets, fixed-train mean > 0, fixed-train t >= the action's bar (2; 3 for HEDGE and DOUBLE_DOWN), fixed-holdout mean > 0. Fixed holdout too small = COLLECTING (fail closed); fixed rule fails = FAILS. Everything else (20+ / 30+ episodes, 3+ days, bootstrap low end > 0, one episode per bet, action and skip filters) is unchanged. QUALIFIES under the new rule therefore implies QUALIFIES under the old.
+- Live behaviour: unchanged in any league that does not qualify (it did not before and still does not). A league that qualified only because of how the rolling split fell, or whose bets in the fixed holdout lose or are too few, stops qualifying (SELL, CUT, HEDGE, DOUBLE_DOWN, and the slate shadow gate). No league can newly qualify.
+- Visibility: `chooser_live_refresh` keeps `fx_train_n`, `fx_hold_n` and `fx_hold_mean` beside each verdict; `chooser_tick` writes an hourly `chooser_gate:` console line (per league and action: verdict, episodes, fixed train and holdout counts, holdout mean cents per contract; counts and cents only). `tools/chooser_report.py` has the twin gate and prints a "fixed holdout" line (counts and cents, no balances).
+- Tests: `t_chooser_fixed_holdout.py` (stable assignment across reruns, order, new and pruned rows; no leakage; never looser over 300 random records and the report twin; fail closed; rows missing an id; refresh and console line; mutants).
+
+
+### Refused-offer tolerance, Stage 1: shadow record (issue #179)
+
+
+Stage 1 of three. RECORD ONLY: it changes no sale. Auto cash-out refuses a retry offer that is under the smart-sell bar ("offer too low");
+in 4 of 4 prod cases the offer later got worse. Before the bar is ever loosened, each refusal now also records what a small tolerance
+would have done.
+
+- **Rule (`rfo_would`, pure)**: for t in `RFO["tols"]` = 2%, 4%, 8%, would a bar lowered by t (offer >= bar * (1 - t)) have taken the
+  refused offer? Stored on the same `refused_offer` row as `would_2` / `would_4` / `would_8` (1 yes, 0 no, null unknown). 0 whenever a
+  tolerance could never apply: a tap, a one-try chooser / full-slate sale (`_CASH_CTX.one`), Flexible's own verdict (mode "flex": its wait
+  line, backstop and cost check stand), or the net-of-fee floor (the cost floor on a profit sale: net >= floor - 0.005, the real check) fails.
+  null (not scored) while Kalshi's sale restriction is holding (`restriction_holding("sell")`): a restriction is not a price refusal.
+  Columns are added to an existing history file by `_rfo_table` (once per open file). Ratios and 0/1 only; no dollars or balances.
+- **Gate (`refused_tol_gate_rows`, pure)**: for each tolerance, "all" and per league, only rows that tolerance would have taken and that
+  have a later real offer (`l30 >= 0`), gain = 1 - l30, through `knob_evidence` with the STRICT bar `KNOB_EVIDENCE_STRICT` (se 3.0: a
+  sell-side money question). Also `cents` = mean cents per contract of payout those offers lost by 30 minutes (a share of payout, not an
+  account amount). QUALIFIES only means the evidence would support looking; nothing reads it.
+- **Report**: `tools/refused_offer_report.py` adds `RESULT refused_tol_counts` (per tolerance: would_take, scored, restricted),
+  `RESULT refused_tol_gate_rows` (per tolerance and group: verdict, n, cents, share, t) and `RESULT refused_tol_verdict` (per tolerance,
+  "all"). Counts, cents and verdicts only; it also reads a file from before the columns existed (COLLECTING).
+- **Console**: `rfo_gate_note`, at most hourly from `rfo_tick`: one counts-only line, "low-offer tolerance (shadow, records only):
+  rows=.. scored=..; 2% n=.. COLLECTING; ...", plus the leagues that qualify.
+- **Never touches**: `_accept_with_retries` and its `low` line (byte-identical), any live sale, Pause, caps, rule 8, Flexible. The recorder
+  stays exception-isolated (a failure in the shadow step leaves the row without the shadow answers and the round unchanged). A source scan
+  proves only the recorder, gate, report and note functions read the new columns.
+- **Next**: Stage 2 (live tolerance, per league, off by default, Opus money review) only after a league QUALIFIES on the strict gate.
+
+Tests: `t_refused_tol.py` (rule battery with 9 mutants, a real faked round identical with the shadow on / broken / off, restriction, tap,
+cost floor, column migration, strict vs plain gate, per-league isolation, report parity and RESULT lines, console line, source scan);
+`t_refused_offer.py` unchanged and green.
+
+
+### Chooser gate: the fixed holdout is split by game day
+
+
+Change 236 gave the chooser's per-league evidence gate a fixed holdout, but it dealt each BET to train or holdout by a hash of its ticker. Combos on the same day's games are correlated (one bad Sunday hurts all of them), so a per-bet split put correlated bets on both sides and the holdout was not independent of the train. The holdout also needed only "mean above 0 on as few as 3 bets", re-read every 10 minutes. This change fixes both and can only make the gate stricter.
+
+- Assignment by day: `chooser_day_bucket(league, ts)` = sha256 of a fixed salt plus the league plus the calendar date of the bet's FIRST disagreeing row in fixed US Eastern time with a 6 a.m. cutover (so late Sunday and Monday night games stay on one day), mod 100. Buckets 0-29 are holdout, 30-99 train. A whole league-day is entirely train or entirely holdout. The rows record no separate game date or event (only the row's time), so the row's Eastern date is the day. The zone is fixed, so the verdict never depends on the machine's time zone, and a later live sale of the bet never moves its day or league (only the first row decides). The gate's older `days` count still uses the machine's local date, unchanged. A bet whose league or time cannot be read is left out of both sides (`dy_none`).
+- Holdout minimum in days: the by-day holdout needs 2 or more distinct holdout days as well as the bet minimum (3 bets; the train needs 10). Fewer is COLLECTING (fail closed), never a pass.
+- Holdout bar: with the by-day train mean above 0 and t at or over the action's bar (2; 3 for HEDGE and DOUBLE_DOWN), the by-day holdout mean must be above 0 AND at least 1.0 standard error (standard deviation over the square root of its bets), so a holdout that is only positive inside its own noise no longer passes. A holdout with no spread and a positive mean passes.
+- Never looser: every earlier check is kept exactly as it was, including the change 236 per-ticker fixed holdout. The by-day rule only runs once all of them would pass, and adds conditions. A QUALIFIES now is therefore always a QUALIFIES under the rule as it stood before this change.
+- Live behaviour: unchanged in any league that did not qualify. A league that qualified only because its holdout was one or two game days, or was positive only within its noise, stops qualifying (SELL, CUT, HEDGE, DOUBLE_DOWN and the slate shadow gate). No league can newly qualify. Verdict still COLLECTING | QUALIFIES | FAILS; anything unreadable is COLLECTING.
+- Visibility: the gate result and `chooser_live_refresh` carry `dy_hold_n` and `dy_hold_days` (and `dy_train_n`, `dy_hold_mean`, `dy_hold_se`, `dy_t`); the hourly `chooser_gate:` console line adds "by-day hold N over D days" per league and action. Counts and cents only. `tools/chooser_report.py` has the twin rule and prints a "by game day" line.
+- Tests: `t_chooser_holdout_by_day.py` (the day assignment and its report twin; no league-day on both sides; never looser than a FROZEN copy of the rule before this change, `tests/suite/chooser_gate_frozen_236.py`, over random records; the 2-day minimum; the standard-error bar; `chooser_tick` really calls `chooser_gate_note`; mutants incl. a loosened rule caught by the frozen comparison). `t_chooser_fixed_holdout.py` C1 now also compares to the frozen rule.
+
+
+### Refused-offer tolerance, Stage 1 follow-ups (issue #179, after #1063)
+
+
+Record and report only; nothing reads it live and no sale changes. Fixes from the Opus review of #1063.
+
+- **Loosening-grade gate (`refused_tol_gate_rows`)**: a tolerance is a loosening step, so it is held to ECG's and the knob loss guards'
+  bar, not the plain one: at least `RFO["tol_min_n"]` = 30 scored rows (= `ECG["strict_min_n"]`) AND the seeded bootstrap lower bound
+  (`_guard_bootstrap`) above 0, on top of the strict se 3.0 gate. Three tolerances are looked at per league, so the bootstrap is read at
+  `GUARD_BOOT["pct"] / 3`. Each row carries `boot_low` (None when unreadable, never QUALIFIES). Fail closed.
+- **`refused_tol_pick` (pure)**: per group, the SMALLEST tolerance whose own gate QUALIFIES, never a larger one because it scores better;
+  None when none does. The report prints it as `RESULT refused_tol_pick group=.. tol=..`. The report's `tol_gate_rows` / `tol_pick` mirror
+  the engine's (parity test).
+- **Honest `restricted=`**: new `shadow_ok` column on `refused_offer` (added by `_rfo_table` migration): 1 only when the shadow step
+  completed, 0 when it failed. The report counts a row as restricted only when `shadow_ok = 1` and the answer is null; rows from before
+  the marker (null) are `unmarked=`, failed ones `shadow_failed=`.
+- **Migration failure**: a failed column add is no longer re-tried and re-noted every pass. `_rfo_table` notes ONCE per open file
+  (`_add_column(.., quiet=True)`), stays unusable (fail closed: nothing written), and retries after `RFO["mig_retry"]` (6 hours).
+- `rfo_note` docstring: it does one small read of Kalshi's restriction file (not "no I/O").
+
+Tests: `t_refused_tol.py` (30-row floor, bootstrap-includes-zero data that passes the shared gate yet fails, the 3-tolerance correction,
+pick battery, shadow marker on ok / restricted / failed, report counts with older and failed rows, migration note-once and retry, parity;
+mutants for each).
+
+
+### Chooser: count a priceless leg once per gap (diagnostics only)
+
+
+- A leg with no board price never wrote an edge row, so it stayed "due" and `price_missing` was counted on EVERY auto cash-out pass (the
+  hourly console line showed thousands instead of a handful). `_chooser_edge_rows` now stamps the leg as seen (`_chooser_skip_seen`, same
+  4000-entry pruning as `_chooser_put`) when it counts a skip, so each skip is counted once per `CHOOSER["gap"]`. The single-bet path goes
+  through the same function, so it is fixed too.
+- The hourly line adds `(first leg with no board price: <ticker>)` when `price_missing` was counted (ticker only, never an amount).
+- Observation only: no edge row is written for these legs, no decision, sale, hedge or cap reads any of it.
+
+Tests: `t_chooser_price_missing_once.py` (count per gap equals the number of priceless legs over hundreds of passes; q_missing and
+out-of-range too; no row written; hourly ticker line once an hour; pruning). Removing the seen-stamp makes the count explode.
+
 
 ### Post-177 follow-ups (#1049, #228; display, report and wording only)
 
