@@ -224,7 +224,7 @@ Real money is involved. Pete uses it daily.
   repeated 2026-11-20: "Release on your own"):** that session may release whenever there is enough green in develop,
   without asking each time. All other gates still apply: code review and security review on the release diff, green
   checks, matching versions, screenshots to Pete for visual changes, no new automatic money movement without his opt-in.
-- **Version numbers** are unchanged: `YYYY.MM.DD.N`, currently `2026.12.08.177`. Each release bumps N (N keeps
+- **Version numbers** are unchanged: `YYYY.MM.DD.N`, currently `2026.12.08.178`. Each release bumps N (N keeps
   counting up, it isn't reset) in all three places, which must match: `VERSION` in
   `nfl_combo_planner.py`, `WATCHER_VERSION` in `watcher/combo_watcher.py`, and `version.txt`. Only the release PR
   bumps it; feature PRs don't.
@@ -3306,6 +3306,63 @@ counts against the panel budget; the salebar can block a sale.
 **Tests.** `t_fullslate_buy.py` (leg cap, skips, one-sided books, Monday cross-week, kickoff refusal, identity before order, stake,
 caps, Pause, Pi, one per week, fail-closed, kill switch) and `t_fullslate_exit.py` (scenario tables, random-state invariants, mutants,
 the real `auto_sell_now` path, retries 0 and the grossed-up line, identity failures, no hedging, no dollars in any text).
+
+**Release 178: the chooser may ask Kalshi for one real price, the probe refusal scope kept through the hub, Smart check cut/hedge wording, and a `bid_src` split in the chooser report (#1048 to #1051).** What turns on by itself: the ask-nominate switch (`chooser_ask_nominate`, default ON) but it is inert until a league's own gate QUALIFIES for that exact action (sell, cut or hedge) and Full auto is on; it asks for a REAL Kalshi price only (one request per pass at most, inside the existing hourly caps with a reserve for the old rules) and never sells on a practice price (the real offer goes through the unchanged sale loop and its rechecks). Also on: the probe refusal scope now survives the hub hop (a probe refusal can no longer write a real buy hold or clear a real restriction note), the Smart check card wording respects the per-game cut/hedge switch, and `tools/chooser_report.py` splits scored rows by `bid_src`. What stays OFF: the weekly slate feed (`slate_feed`), double down (`chooser_doubledown`), and live per-game sell/cut/hedge in every league until its own gate qualifies. No new automatic buying or selling by default.
+
+### Post-177 follow-ups (#1049, #228; display, report and wording only)
+
+- **Smart check respects the per-game cut/hedge switch.** `live_view` now carries `ch_cuthedge` next to `ch_sell`: true only when
+  `chooser_cuthedge_on()` (the `chooser_cuthedge` switch, shared across processes) is on, this copy is not the backup and Full auto is on.
+  `smartCheckLine` in `watcher/spa/live.js` says "Smart check says cutting the loss / hedging looks better, but per-game
+  cutting/hedging is turned off" when it is `false` (an older payload without the field keeps the old wording). Display only: no order,
+  gate, price or switch changes.
+- **`tools/chooser_report.py` splits scored rows by `bid_src`**: "probe quote" rows (the bid came from the offer probe) versus real offers
+  and older rows, as a text line and `RESULT chooser_bid_src scored= probe= real=`. Read-only, counts and percents only.
+- **`FAL_NOT_WIRED` wording** for the slate allocation practice run no longer says nothing reads its pass mark: with `slate_feed` on, the
+  feed reads it (only in a league whose slate gate says QUALIFIES).
+- **Test:** `t_card_verdict.py` (the "ALL OK" line is now last; new `ch_cuthedge` check), `test_card_verdict_line.py` (cut and hedge with the
+  switch off and on), `t_chooser_report.py` (the split).
+
+
+### Per-game verdicts may ask Kalshi for one real price (#1048, #229, design 178; MONEY-GATE, Opus money-reviewed)
+
+The per-game chooser (sell, cut, hedge) used to act only on a REAL Kalshi offer, and a real offer only existed after an old rule (take-profit, stop-loss, lock-in) had already asked for one. So a league whose own record had passed its gate still could not act until an old rule happened to ask. Now a held combo with no real offer may cost ONE real request when its saved practice price (the record-only probe, `MINE["ch_probe"]`) says SELL, CUT or HEDGE would beat holding by MORE than the chooser margin (`CHOOSER["edge_c"]`, a tie is HOLD).
+
+- `chooser_ask_nominee(t, h, now)`: pure, memory only. Returns `{"action","league","gain_c"}` or None. Needs the new switch, the per-action switch (`chooser_live` for SELL, `chooser_cuthedge` for CUT/HEDGE), Full auto, not the backup role, not hedged, no doubled-down combo for HEDGE, and `chooser_live_gate(league, now, action)` QUALIFIES for that exact action. It is the only caller besides `chooser_cycle` allowed to read the practice price (`probe_ok=True`). It sells, accepts and records nothing; any error is None.
+- `chooser_ask_run(queue, cands, asked, began)`: runs once per auto cash-out pass, after the old rules queued theirs and before the sale loop. At most `CH_ASK["per_pass"]`=1 request per pass, only with 60 s or more of the pass budget left, and never during Pause, the backup role, the 429 cooldown, a sell refusal, or a hub-routed device without a key. It skips combos the old rules own (already in `cands`, `asked[t]` within 90 s), hands-off, a tap in progress, an unknown cash-out or hedge outcome, and any combo already holding a real offer. It runs only when NO sale is already queued this pass (a request can block about 20 s, so it never goes ahead of a stop-loss, lock-in, cut, take-profit or full-slate sale). It goes through its own `chooser_ask_gate`, which only READS the shared history: a nominated ask counts in the account-wide hourly total and in its own per-combo list and back-off (`MINE["ch_asks"]`), never in the old rules' per-combo history or back-off, so it can never delay a take-profit, lock-in or stop-loss ask. Same 60 s gap, and a reserve for the old rules: nominated asks stop at 45 of 60 hourly and 15 of 20 per combo (`CH_ASK` reserve 15 / 5), counting the old rules' asks on that combo. The request is the normal `get_cash_offer(t, 1.0)` (probe off), so its answer is a REAL offer.
+- The real price is judged from scratch by the same picker the old path uses. SELL and CUT that it confirms join `cands` as "chooser sell" / "chooser cut" and the UNCHANGED sale loop runs `chooser_recheck`, the sale bar, the daily cap, the net-price check and the fail-closed account read. HEDGE is left for the next pass's existing hedge branch (its own guards), nothing is placed in the ask pass. `asked[t]` is written only when a sale joins `cands`; the back-off grows through `real_ask_result` when the real price does not confirm.
+- Leak guards: `fresh_offer` and `chooser_recheck` now explicitly refuse any offer carrying `probe`; a practice price is never written to `MINE["cash"]`. Tests pin that `probe_ok=True` appears only in `chooser_cycle` and the nominee.
+- New switch `chooser_ask_nominate`, default ON, strict, shared Mac/web (SHARED_KEYS, WATCHER_SYNCED, watcher SYNCED and web key list, planner Settings, web Settings). It does nothing unless that league's own gate QUALIFIED for the action. Off gives exactly the old behaviour. Logs ("chooser ask") carry cents and ratios only.
+- The probes keep their own reserve (20 / 5); the nominated asks share the same hourly caps, so probes plus nominations stop at 45 of 60 and the old rules always keep 15.
+
+Tests: `t_chooser_ask_nominate.py` (nominee cases, run cases, caps, reserve, source pins, end to end through `auto_sell_now`, and mutants for every guard); `t_chooser_offer_probe.py` pin updated from one to two `probe_ok=True` sites.
+
+
+### Probe refusal scope survives the hub hop (#1050, #230; safety fix)
+
+- **Problem.** The chooser's evidence probe sets its refusal scope to `probe` only on the calling thread. When that device sends through
+  the Mac hub, the hub ran the request on its own request thread, where the scope defaults to `buy`. A restriction-worded refusal on a
+  probe's request could write a real buy hold (`combo_kalshi_block.json`), and a probe's successful request could clear a real buy/rfq
+  restriction note early.
+- **Fix.** `hub_kalshi` sends the caller's scope as an optional `scope` field. The hub handler (`hub_kalshi_send` in `combo_watcher.py`)
+  runs the request under the `probe` scope when that is what arrived, and puts the scope back afterwards. `restriction_clear` does nothing for the
+  `probe` scope (`note_refusal` already ignored it).
+- **Unchanged.** Only `probe` is acted on by the hub, and only on `/communications/rfqs` paths (create, delete); real buy and sell requests, and a payload with no `scope` (an older phone), behave
+  exactly as before. The `hub_up() and not has_kalshi_key()` guard in the probe stays. No order, price, size or gate changes.
+- **Test:** new `t_probe_scope_hub.py` (payload, hub scope and restore, probe refusal on create and delete writes no hold, probe success
+  keeps a buy note, buy refusals and clears as before, no-scope payload as before, six mutants).
+
+
+### Probe scope through the hub: the quote poll and a tighter path check (#1051, #231)
+
+- **Quote poll.** #1050's path check dropped the probe's `GET /communications/quotes` poll, so a refusal on it ran under the hub's default
+  `buy` scope again. The hub now honors the `probe` scope there (GET only).
+- **Tighter check.** The probe scope is honored only for the probe's own requests: POST or GET on exactly `/communications/rfqs`, GET or
+  DELETE on `/communications/rfqs/<id>` (no further segments), and GET `/communications/quotes`. The `PUT .../accept` (the one request under
+  rfqs that really trades), `/portfolio/orders` and everything else run in the default scope exactly as before.
+- **No other change.** No order, price, size or gate logic; a payload with no scope behaves as before.
+- **Test:** `t_probe_scope_hub.py` (quotes GET honored, accept / orders / sub-paths / other methods / `..` ids not honored, four new mutants).
+
 
 **Release 177: double-down ordering and hedge block, chooser diagnostics, a measure-only slate evidence gate, a slate feed switch that is OFF by default, a display-only "Smart check" card line, and a record-only chooser offer probe that is ON by default (#1037 to #1045).** What turns on by itself: the chooser offer probe (`chooser_offer_probe`, default ON, needs `chooser_shadow`): up to 6 RFQ creations an hour, never accepted, own refusal scope, rows carry the new nullable `bid_src` column of `chooser_shadow`; the display changes (Live card wording, Smart check line); the diagnostics counters and report lines; the slate evidence gate (counts only); the double-down-after-sales order and the rule that a doubled combo is never hedged by the chooser (both only tighten). What stays OFF: the weekly slate feed (`slate_feed`, default OFF; it also needs the league's `salloc_gate` to read QUALIFIES, Full auto on, Mac only, not paused), and double down (`chooser_doubledown`, still OFF). No new automatic buying or selling by default.
 
