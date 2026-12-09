@@ -9,7 +9,7 @@ Each row is one chooser verdict (HOLD / SELL / CUT / HEDGE / DOUBLE_DOWN) for a 
 settlement the row is scored "what the chooser's action earned minus what holding earned", net of fees. The gate is the ENGINE's own
 `chooser_gate_rows` (loaded from a throwaway copy of nfl_combo_planner.py beside tools/, so there is one copy of the rules), run per league
 and per action at the same bar the live gate uses (hedge and double down stricter: t >= 3 and 30 episodes), 3+ different days, one episode
-per bet, oldest 70% train / newest 30% hold out. Full-slate tickets (read from `fullslate_claim`) never count; unacted loss-cut rows are all
+per bet, oldest 70% train / newest 30% hold out. Full-slate tickets (read from `fullslate_claim`, the panel's full-slate items and the engine's `fs_frozen`) never count; unacted loss-cut rows are all
 dropped here (fail closed: the app's own gate line uses the live loss-cut bar). Anything unreadable is COLLECTING.
 The per-game lines are exploratory counts and averages (a game is a cluster), never a verdict.
 
@@ -20,6 +20,7 @@ import argparse
 import contextlib
 import importlib.util
 import io
+import json
 import math
 import os
 import pathlib
@@ -70,6 +71,14 @@ def load(db_path):
         have = {r[0] for r in con.execute("select name from sqlite_master where type='table'")}
         rows = [dict(r) for r in con.execute("select * from slate_manage_shadow order by ts")] if "slate_manage_shadow" in have else []
         fs = {r[0] for r in con.execute("select market from fullslate_claim where market is not null and market != ''")} if "fullslate_claim" in have else set()
+        if "panel" in have:                          # the engine's second witness for a full-slate ticket (`fs_identity` reads it too)
+            try:
+                for r in con.execute("select body from panel where mode='real#fs'"):
+                    for c in json.loads(r[0]).get("items", []):
+                        if c.get("market") and c.get("state") in ("buying", "bought", "check"):
+                            fs.add(c["market"])
+            except (sqlite3.Error, ValueError, TypeError, AttributeError):
+                pass
         return rows, fs
     finally:
         con.close()
@@ -149,6 +158,11 @@ def main(argv=None):
         print("could not load the engine's gate: %s" % e)
         return 1
     try:
+        try:                                         # the engine's own skip set adds the held tickets automation must not sell; offline the engine copy holds nothing, so this is the same call, never a guess
+            known, frozen = E.fs_frozen()
+            fs = set(fs) | set(known) | set(frozen)
+        except Exception:
+            pass
         print(render(E, rows, fs))
     finally:
         cleanup()

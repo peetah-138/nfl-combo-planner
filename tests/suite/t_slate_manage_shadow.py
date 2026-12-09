@@ -5,7 +5,8 @@
 #  B  isolation: a recorder that raises (note, piece lookup, flush, table) never changes `_chooser_put`, `chooser_flush` or the chooser's rows;
 #     a busy allocator lock means skip, never wait
 #  C  the table: created on demand, idempotent, an older table gets a later column, flush writes, prune by age
-#  D  scoring from the chooser_shadow row (no market request): action minus holding, double down on its own, unscored stays unscored
+#  D  scoring from the chooser_shadow row (no market request): its own gain against what the rules REALLY got (a later rules sale too), double down
+#     on its own, unscored stays unscored; a row that never matches is given up after the follow-up window (scored 0)
 #  E  the gate: the chooser's `chooser_gate_rows` per league and action, strict bars for hedge / double down, 3+ days, skip set required, in-play only
 #  F  the console line and the report: counts and cents only, RESULT lines, read-only, missing table
 #  G  source scans: nothing but the recorder's own functions touches the table; no network, sleep or odds.lock inside the block
@@ -166,10 +167,10 @@ def C():
     ok("C9 buffer is capped", all(len(E.SM_BUF["rows"]) <= E.SLATE_MANAGE["buf_max"] for _ in [0]))
 
 
-def put_scored(t, would, ts, out, held, chooser_c, gain, scored=1, rules_did="HOLD"):
+def put_scored(t, would, ts, out, held, chooser_c, gain, scored=1, rules_did="HOLD", rules_c=None, acted=0):
     E._chooser_table()
-    E.store_x("insert into chooser_shadow(ts,ticker,kind,side,league,would_do,rules_did,out,held_c,chooser_c,gain_c,scored) values(?,?,?,?,?,?,?,?,?,?,?,?)",
-              (ts, t, "combo", "yes", "nfl", would, rules_did, out, held, chooser_c, gain, scored))
+    E.store_x("insert into chooser_shadow(ts,ticker,kind,side,league,would_do,rules_did,out,held_c,rules_c,chooser_c,gain_c,scored,acted) values(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+              (ts, t, "combo", "yes", "nfl", would, rules_did, out, held, rules_c, chooser_c, gain, scored, acted))
 
 
 def D():
@@ -193,6 +194,25 @@ def D():
     ok("D5 a chooser row not yet scored leaves the slate row unscored", g["U1"]["scored"] is None and g["U1"]["gain_c"] is None)
     ok("D6 an unknown action value is scored with no gain, never zero", g["X1"]["scored"] == 1 and g["X1"]["gain_c"] is None)
     ok("D7 five rows scored, none twice", n == 5 and E.slate_manage_resolve(NOW + 200) == 0)
+    # follow-ups: score against what the rules really got, not against holding
+    for t, w, ts in (("N1", "SELL", NOW + 20), ("N2", "SELL", NOW + 21), ("N3", "SELL", NOW + 22), ("P1", "SELL", NOW + 23)):
+        E.SM_BUF["rows"].append(dict(crow(t, w, ts, rules_did="HOLD"), wk="w", slate_lg="nfl", games="G"))
+    E.slate_manage_flush(NOW + 30)
+    put_scored("N1", "SELL", NOW + 20, 1, 100.0, 60.0, 35.0, rules_c=25.0)             # the rules sold later for 25; holding would have paid 100
+    put_scored("N2", "SELL", NOW + 21, 1, 100.0, 60.0, -40.0, rules_did="SELL", rules_c=100.0)   # the rules also sold at that moment
+    put_scored("N3", "SELL", NOW + 22, 1, 100.0, 80.0, -20.0, rules_c=100.0, acted=1)  # a real chooser sale
+    E.slate_manage_resolve(NOW + 100)
+    g = {r["ticker"]: r for r in E.store_rows("select * from slate_manage_shadow")}
+    ok("D9 the baseline is the rules' real outcome (a later sale), not holding", g["N1"]["gain_c"] == 35.0 and g["N1"]["rules_c"] == 25.0 and g["N1"]["rules_did"] == "HOLD")
+    ok("D10 a row where the rules also acted is scored too (rules_did kept)", g["N2"]["scored"] == 1 and g["N2"]["rules_did"] == "SELL" and g["N2"]["gain_c"] == -40.0)
+    ok("D11 a real chooser sale keeps acted", g["N3"]["acted"] == 1 and g["N3"]["gain_c"] == -20.0)
+    ok("D12 a row with no chooser row yet stays waiting inside the window", g["P1"]["scored"] is None)
+    E.slate_manage_resolve(NOW + (E.CHOOSER["follow_days"] + 3) * 86400 + 100)
+    g = {r["ticker"]: r for r in E.store_rows("select * from slate_manage_shadow")}
+    ok("D13 past the follow-up window an unmatched row is given up (scored 0) and no longer joined", g["P1"]["scored"] == 0 and g["P1"]["gain_c"] is None)
+    put_scored("P1", "SELL", NOW + 23, 1, 100.0, 60.0, -40.0, rules_c=100.0)
+    E.slate_manage_resolve(NOW + (E.CHOOSER["follow_days"] + 3) * 86400 + 200)
+    ok("D14 a given-up row is never rescored", E.store_rows("select scored from slate_manage_shadow where ticker='P1'")[0]["scored"] == 0)
     E.CFG["slate_manage"] = False
     E.store_x("update slate_manage_shadow set scored=null where ticker='S1'")
     ok("D8 switch off: the resolve step does nothing", E.slate_manage_resolve(NOW + 300) == 0)
@@ -201,7 +221,7 @@ def D():
 
 def gate_rows(n, action="SELL", league="nfl", days=4, base=10.0, live=1, prefix="G"):
     return [{"ts": NOW + (i % days) * DAY + i, "ticker": "%s%s%d" % (prefix, action, i), "league": league, "would_do": action, "gain_c": base + (i % 5),
-             "q": 0.4, "rule_v": E.DD["rule_v"], "live": live} for i in range(n)]
+             "q": 0.4, "rule_v": E.DD["rule_v"], "live": live, "rules_did": "HOLD", "acted": 0} for i in range(n)]
 
 
 def Ec():
@@ -224,8 +244,12 @@ def Ec():
     ok("E13 an action the gate does not know is COLLECTING", G(gate_rows(25), "nfl", "BUY", set())["verdict"] == "COLLECTING")
     ok("E14 the same verdict as the chooser's own gate on the same rows (no looser path)",
        all(G(gate_rows(n, "SELL", days=d), "nfl", "SELL", set())["verdict"] ==
-           E.chooser_gate_rows([dict(r, rules_did="HOLD", acted=0) for r in gate_rows(n, "SELL", days=d)], group="nfl", action="SELL", skip=set(), min_days=E.CHOOSER["live_days"])["verdict"]
+           E.chooser_gate_rows(gate_rows(n, "SELL", days=d), group="nfl", action="SELL", skip=set(), min_days=E.CHOOSER["live_days"])["verdict"]
            for n in (10, 19, 20, 25) for d in (1, 2, 3, 4)))
+    ok("E14b rows without the chooser's rules_did never count (nothing forced)", G([dict(r, rules_did=None) for r in gate_rows(25)], "nfl", "SELL", set())["verdict"] == "COLLECTING")
+    ok("E14c a real acted sale replaces the earlier modelled row of the bet (acted kept, not forced to 0)",
+       G([dict(r, ticker="ONE", gain_c=-50.0 if i == 0 else 10.0, acted=1 if i == 1 else 0) for i, r in enumerate(gate_rows(2))] + gate_rows(24, prefix="Z"), "nfl", "SELL", set())["mean"]
+       > G([dict(r, ticker="ONE", gain_c=-50.0 if i == 0 else 10.0) for i, r in enumerate(gate_rows(2))] + gate_rows(24, prefix="Z"), "nfl", "SELL", set())["mean"])
     ok("E15 unreadable input is COLLECTING", G([None, 5, {"gain_c": "x"}], "nfl", "SELL", set())["verdict"] == "COLLECTING")
     # the saved-rows path and the console line
     reset()
@@ -233,8 +257,11 @@ def Ec():
     E.SLATE_MANAGE["cache"].clear()
     for r in gate_rows(25):
         E.SM_BUF["rows"].append(dict(r, kind="combo", wk="w", slate_lg="nfl", games="G"))
+    for r in gate_rows(30, prefix="K"):
+        E.SM_BUF["rows"].append(dict(r, kind="bet", wk="w", slate_lg="nfl", games="G"))      # not a combo: the live gate's own query leaves these out
     E.slate_manage_flush(NOW + 5 * DAY)
-    E.store_x("update slate_manage_shadow set scored=1, out=1, held_c=0, chooser_c=10+id%5, gain_c=10+id%5")
+    E.store_x("update slate_manage_shadow set scored=1, out=1, held_c=0, chooser_c=10+id%5, gain_c=10+id%5, rules_did='HOLD', acted=0")
+    E.store_x("update slate_manage_shadow set gain_c=-50 where kind='bet'")
     E._chooser_gate_skip = lambda: set()
     E._chooser_loss_bar = lambda lg: 0.1
     v = E.slate_manage_gate_all(NOW + 6 * DAY)
@@ -265,13 +292,15 @@ def report():
     con = sqlite3.connect(p)
     con.execute("create table slate_manage_shadow(id integer primary key, ts real, ticker text, kind text, wk text, slate_lg text, league text, key text, bet_type text, "
                 "games text, would_do text, q real, cost_c real, bid_c real, ev_hold real, ev_sell real, ev_hedge real, ev_cut real, live integer, rule_v integer, picked integer, "
-                "rank integer, share_pct real, games_n integer, covered_n integer, picks_n integer, out integer, held_c real, chooser_c real, gain_c real, scored integer)")
+                "rank integer, share_pct real, games_n integer, covered_n integer, picks_n integer, out integer, held_c real, chooser_c real, gain_c real, scored integer, rules_did text, acted integer, rules_c real)")
     con.execute("create table fullslate_claim(market text)")
     con.execute("insert into fullslate_claim values('FS0')")
+    con.execute("create table panel(mode text, body text)")
+    con.execute("insert into panel values('real#fs', ?)", ('{"items": [{"id": "x", "market": "T1", "state": "bought"}]}',))
     for i in range(26):
-        con.execute("insert into slate_manage_shadow(ts,ticker,league,slate_lg,would_do,gain_c,scored,live,games,games_n,covered_n,q) values(?,?,?,?,?,?,?,?,?,?,?,?)",
-                    (NOW + (i % 4) * DAY + i, "FS0" if i == 0 else "T%d" % i, "nfl", "nfl", "SELL", 10.0 + (i % 5), 1, 1, "EV%d" % (i % 3), 14, 9, 0.4))
-    con.execute("insert into slate_manage_shadow(ts,ticker,league,would_do,gain_c,scored,live) values(1,'H','nfl','HOLD',0,1,1)")
+        con.execute("insert into slate_manage_shadow(ts,ticker,league,slate_lg,would_do,gain_c,scored,live,games,games_n,covered_n,q,rules_did,acted) values(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    (NOW + (i % 4) * DAY + i, "FS0" if i == 0 else "T%d" % i, "nfl", "nfl", "SELL", 10.0 + (i % 5), 1, 1, "EV%d" % (i % 3), 14, 9, 0.4, "HOLD", 0))
+    con.execute("insert into slate_manage_shadow(ts,ticker,league,would_do,gain_c,scored,live,rules_did,acted) values(1,'H','nfl','HOLD',0,1,1,'HOLD',0)")
     con.commit(); con.close()
     before = open(p, "rb").read()
     buf = io.StringIO()
@@ -280,7 +309,7 @@ def report():
     out = buf.getvalue()
     ok("R1 exits 0 and prints the three RESULT lines", rc == 0 and all(("RESULT slate_manage_" + k) in out for k in ("counts", "gain", "verdict")), out[-400:])
     ok("R2 counts line has the rows and what the chooser said", "RESULT slate_manage_counts rows=27 scored=27 valued=27 hold=1 sell=26" in out)
-    ok("R3 the full-slate ticker is skipped: 25 episodes, QUALIFIES", "RESULT slate_manage_gain episodes=25 " in out and "RESULT slate_manage_verdict QUALIFIES" in out, out)
+    ok("R3 the full-slate ticker and the panel full-slate market are skipped: 24 episodes, QUALIFIES", "RESULT slate_manage_gain episodes=24 " in out and "RESULT slate_manage_verdict QUALIFIES" in out, out)
     ok("R4 per-game lines are present and exploratory", "== by game" in out and "nfl EV0:" in out)
     ok("R5 no dollar sign, no balance word", "$" not in out and "balance" not in out.lower())
     ok("R6 the file is untouched (read-only)", open(p, "rb").read() == before)
@@ -388,7 +417,23 @@ def H():
         reset(); E._sm_table(); E.SM_BUF["rows"].append(dict(crow("S1", "SELL", NOW), wk="w", slate_lg="nfl", games="G")); E.slate_manage_flush(NOW + 1)
         put_scored("S1", "SELL", NOW, 0, 0.0, 70.0, 70.0); E.slate_manage_resolve(NOW + 9)
         return E.store_rows("select gain_c from slate_manage_shadow")[0]["gain_c"] == 70.0
-    ok("H6 mutant: gain = holding minus action is caught", t6() and not run_mut("slate_manage_resolve", "g = ch - held", "g = held - ch", t6))
+    ok("H6 mutant: gain = holding minus action is caught", t6() and not run_mut("slate_manage_resolve", '_chn(r["chooser_c"]), _chn(r["gain_c"]),', '_chn(r["chooser_c"]), -_chn(r["gain_c"]),', t6))
+    # 11 the give-up stamp removed: an unmatched row is joined forever
+    def t11():
+        reset(); E._sm_table(); E.SM_BUF["rows"].append(dict(crow("S1", "SELL", NOW), wk="w", slate_lg="nfl", games="G")); E.slate_manage_flush(NOW + 1)
+        E.slate_manage_resolve(NOW + 30 * 86400)
+        return E.store_rows("select scored from slate_manage_shadow")[0]["scored"] == 0
+    ok("H11 mutant: no give-up stamp is caught", t11() and not run_mut("slate_manage_resolve", "set scored=0 where scored is null and ts <= ?", "set scored=null where scored is null and ts <= ?", t11))
+    # 12 the gate's saved-rows query without the combo filter
+    def t12():
+        reset(); E._sm_table(); E.SLATE_MANAGE["cache"].clear()
+        for r in gate_rows(30):
+            E.SM_BUF["rows"].append(dict(r, kind="bet", wk="w", slate_lg="nfl", games="G"))
+        E.slate_manage_flush(NOW + 5 * DAY)
+        E.store_x("update slate_manage_shadow set scored=1, gain_c=10+id%5, rules_did='HOLD', acted=0")
+        E._chooser_gate_skip = lambda: set(); E._chooser_loss_bar = lambda lg: 0.1
+        return E.slate_manage_gate_all(NOW + 6 * DAY) == {}
+    ok("H12 mutant: gate rows not limited to combos is caught", t12() and not run_mut("slate_manage_gate_all", "and kind='combo' and gain_c", "and gain_c", t12))
     # 7 switch ignored
     def t7():
         reset(); E.CFG["slate_manage"] = False
