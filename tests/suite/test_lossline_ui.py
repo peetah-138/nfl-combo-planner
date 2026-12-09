@@ -37,11 +37,11 @@ def card(i, label, p, profit, loss, chip):
             "self": False, "own": False, "legs": [LEG], "smart_txt": "x", "smart_at": 7.0, "smart_over": False,
             "smart_chip": chip, "smart_state": "", "smart_profit": profit, "loss_chip": loss}
 CARDS = [
-    card(1, "Celtics and Knicks", .11, "Take profit: waiting, win chance 11% is below the 50% needed", "Loss cut: off (this league has not earned automatic loss cuts yet)", "waiting, win chance 11% is below the 50% needed"),
-    card(2, "Lakers and Suns", .38, "Take profit: waiting, win chance 38% is below the 50% needed", "Loss cut: waiting for half the game", "waiting, win chance 38% is below the 50% needed"),
-    card(3, "Bucks and Heat", .7, "Take profit: waiting, offer $4.10 is below the $7.00 it sells at", "Loss cut: armed at 20% win chance", "waiting, offer $4.10 is below the $7.00 it sells at"),
+    card(1, "Celtics and Knicks", .11, "Take profit: The backup rule is in charge while the smarter check is still learning", "Loss cut: off (this league has not earned automatic loss cuts yet)", "The backup rule is in charge while the smarter check is still learning"),
+    card(2, "Lakers and Suns", .38, "Take profit: The backup rule is in charge while the smarter check is still learning", "Loss cut: waiting for half the game", "The backup rule is in charge while the smarter check is still learning"),
+    card(3, "Bucks and Heat", .7, "Take profit: The backup rule is in charge while the smarter check is still learning", "Loss cut: The backup rule is in charge while the smarter check is still learning", "The backup rule is in charge while the smarter check is still learning"),
     card(4, "Nets and Jazz", .15, "Take profit: off (Auto cash-out is off in Settings)", "Loss cut: off (Auto cash-out is off in Settings)", ""),
-    card(5, "Kings and Hawks", .3, "Take profit: won't sell now (paused)", "Loss cut: armed at 20% win chance (Pause is on, nothing sells)", "won't sell now (paused)"),
+    card(5, "Kings and Hawks", .3, "Take profit: won't sell now (paused)", "Loss cut: The backup rule is in charge while the smarter check is still learning (Pause is on, nothing sells)", "won't sell now (paused)"),
 ]
 with sync_playwright() as pw:
     br = pw.chromium.launch()
@@ -57,7 +57,7 @@ with sync_playwright() as pw:
         print(scheme, blocks, btns)
         if len(blocks) != 5 or not all("Take profit:" in b and "Loss cut:" in b for b in blocks):
             bad(f"{scheme}: every pending combo shows both Smart sell lines ({blocks})")
-        if "this league has not earned automatic loss cuts yet" not in blocks[0] or "waiting for half the game" not in blocks[1] or "armed at 20%" not in blocks[2]:
+        if "this league has not earned automatic loss cuts yet" not in blocks[0] or "waiting for half the game" not in blocks[1] or "backup rule is in charge" not in blocks[2]:
             bad(f"{scheme}: loss states are wrong ({blocks})")
         if any("win chance" in b or "needs" in b for b in btns) or not all(b.strip().endswith("Smart sell") for b in btns):
             bad(f"{scheme}: the Smart sell button is just the name once the two lines exist ({btns})")

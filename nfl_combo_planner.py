@@ -7260,7 +7260,7 @@ def stop_loss_chip(t, h):
                 played.append(pl)
         if played and max(played) < prog:
             return pre + ("waiting for half the game" if abs(prog - 0.5) < 0.005 else f"waiting for {prog:.0%} of the game") + paused
-        return pre + f"armed at {loss:.0%} win chance" + paused
+        return pre + card_reason(chooser_card_line(t, h), loss=True) + paused
     except Exception:
         return ""
 
@@ -7338,7 +7338,7 @@ def _smart_trigger(t, h):
     elif q < q_min:
         out["smart_txt"] = f"Smart sell won't sell while the win chance is {q:.0%}, under {q_min:.0%}." + \
             (f" It also needs an offer of ${at:.2f}+." if at else "") + stop
-        out["smart_chip"] = stop_chip or f"waiting, win chance {q:.0%} is below the {q_min:.0%} needed"
+        out["smart_chip"] = stop_chip or card_reason(chooser_card_line(t, h))
     elif not ro and not CFG.get("real_offer_ask", True):
         out["smart_txt"] = "Smart sell won't ask Kalshi for a real offer (switched off in Settings); it only sells on a real offer that is already in." + stop
         out["smart_chip"] = stop_chip or "won't ask Kalshi (switched off)"
@@ -7352,7 +7352,7 @@ def _smart_trigger(t, h):
         out["smart_chip"] = stop_chip or (f"will ask Kalshi once the estimate reaches ${at:.2f}" if at else "will ask Kalshi for a real offer")
     elif at and ro < at:
         out["smart_txt"] = f"Smart sell sells once the offer reaches ${at:.2f}; it is ${ro:.2f} now." + stop
-        out["smart_chip"] = stop_chip or f"waiting, offer ${ro:.2f} is below the ${at:.2f} it sells at"
+        out["smart_chip"] = stop_chip or card_reason(chooser_card_line(t, h))
     else:
         out["smart_state"] = "reached" if other else "go"
         out["smart_txt"] = (f"The offer (${ro:.2f}) is at smart sell's bar" + (f" (${at:.2f})" if at else "") + \
@@ -40122,6 +40122,35 @@ def chooser_live_gate(league, now=None, action="SELL"):
         return True, "passed"
     except Exception:
         return False, "unreadable"
+
+
+CARD_BACKUP_LINE = "The backup rule is in charge while the smarter check is still learning"
+CARD_LINES = {"hold": "Holding: selling now would give up more than it locks in",
+              "sell": "Selling: locking in a profit beats waiting",
+              "cut": "Cutting: what is left is worth less than the offer",
+              "hedge": "Hedging: a small side bet protects more than it costs"}
+
+
+def chooser_card_line(t, h):
+    """DISPLAY ONLY. One plain sentence for the Live card saying what is being decided for this bet and why, no percent bars and no dollars.
+    From `card_verdict`: the chooser's own words when it says hold, or when it says sell / cut / hedge and this league has earned that live
+    action. Otherwise the fixed backup rules are the ones deciding, and the line says so (CARD_BACKUP_LINE). Reads memory only, never raises."""
+    try:
+        v = card_verdict(t, h)
+        k = v.get("ch_verdict") or ""
+        if k == "hold" or (k in CARD_LINES and v.get("ch_gate")):
+            return CARD_LINES[k]
+    except Exception:
+        pass
+    return CARD_BACKUP_LINE
+
+
+def card_reason(line, loss=False):
+    """DISPLAY ONLY. The part of a chooser_card_line after its "Holding:" style label, to sit after the card's own "Take profit: " /
+    "Loss cut: " label. A sell line is not a loss-cut reason, so the loss label shows the backup sentence for it."""
+    if loss and line.startswith("Selling:"):
+        return CARD_BACKUP_LINE
+    return line.split(": ", 1)[1] if ": " in line else line
 
 
 def card_verdict(t, h):

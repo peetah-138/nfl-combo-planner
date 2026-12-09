@@ -47,7 +47,7 @@ def combo(verdict="", reason="", gate=False, auto_sells=True, self_sell=False, c
             "offer": 9.0, "offer_real": True, "offer_live": None, "fair_value": 10.0, "overpay": None, "offer_age": None,
             "verdict": "hold", "why": "", "threshold": 14.0, "thr_over": False, "ch_sell": ch_sell, "ch_cuthedge": ch_cuthedge, "auto_sells": auto_sells,
             "ch_verdict": verdict, "ch_reason": reason, "ch_gate": gate, "smart_txt": "",
-            "smart_profit": "Take profit: waiting, win chance 21% is below the 50% needed",
+            "smart_profit": "Take profit: The backup rule is in charge while the smarter check is still learning",
             "loss_chip": "Loss cut: off (this league has not earned automatic loss cuts yet)", "moment": None, "hedge": None,
             "nudge": None, "self": self_sell, "own": False, "legs": [leg(0, "yes"), leg(1)]}
 
