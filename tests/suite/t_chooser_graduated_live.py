@@ -554,12 +554,12 @@ E.CFG["auto_hedge"] = False
 E.time.time = time.time
 
 # ---- K. what Pete sees: percents and counts only
-E.CH_GRAD.update(at=NOW, fr=fr_(0.10, 0.05, 0.0), spent=3.0, limit=15.0, pend=[], fills=7)
+E.CH_GRAD.update(at=NOW, fr=fr_(0.10, 0.05, 0.0), spent=3.0, limit=15.0, pend=[], fills=7, acts=3)
 line = E.chooser_grad_line()
-ok("console: a plain count-and-percent line, no dollars", "SELL 10%" in line and "CUT 5%" in line and "20%" in line and "7 real" in line and "$" not in line)
+ok("console: a plain count-and-percent line, no dollars", "SELL 10%" in line and "CUT 5%" in line and "20%" in line and "3 of 10 trial acts" in line and "7 real" in line and "$" not in line)
 by = E.chooser_grad_by("SELL", {"nba": {"verdict": "COLLECTING", "n": 4, "need": 20}})
 tx = " ".join(E.chooser_why_lines(by, "Sell"))
-ok("settings: the live share and the budget used show in percent, no dollars", "about 10% of positions" in tx and "trial budget used this week: 20%" in tx and "$" not in tx and "Sell check for NBA: still collecting evidence (4 of 20 comparisons)." in tx)
+ok("settings: the live share and the budget used show in percent, no dollars", "about 10% of positions" in tx and "trial budget used this week: 20%; 3 of 10 trial acts" in tx and "$" not in tx and "Sell check for NBA: still collecting evidence (4 of 20 comparisons)." in tx)
 E.CH_GRAD["fr"]["SELL"]["nba"]["back"] = 2
 by = E.chooser_grad_by("SELL", {"nba": {"verdict": "COLLECTING", "n": 4, "need": 20}})
 ok("settings: a backed-down share says so", "cut back" in " ".join(E.chooser_why_lines(by, "Sell")))
@@ -763,6 +763,7 @@ ok("hedge: it is checked against and counted in the same give-up budget, on the 
 E.CFG.update(take_profit=1, stop_loss=False)
 E.stop_loss_check = lambda *a, **k: (False, "")         # the learned cut is triggered (p under its line) but held back: only Pete's profit rule can sell
 hl_tp = dict(hl_armed, cost=1)
+ok("outer: the learned cut really is triggered in the take-profit scenario (so the test covers it)", any(lv for _, lv, _ in hl_tp.get("legs_left") or []) and hl_tp["p"] <= E.smart_params([tk for (_, tk), _ in hl_tp.get("need") or []])["loss"] > 0)
 grad(); a_, _, lg_, _ = go("take profit with the cut flag on", tk=IN, hold=hl_tp, price=8.0)
 ok("outer: Pete's take-profit sells as itself even when the learned cut is triggered (never silenced or renamed by the chooser)", len(a_) == 1 and '"why": "take profit"' in lg_ and "chooser" not in lg_.replace('"chooser"', ""))
 mtp = mutate("auto_sell_now", '(why is None or why in GRAD["overruled"])', "True")

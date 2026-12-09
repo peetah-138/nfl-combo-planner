@@ -40881,8 +40881,8 @@ def chooser_grad_line():
         parts.append("%s %d%% (back-down x%d)" % (a, round(100 * float(v.get("frac") or 0)), int(v.get("back") or 0)))
     lim = CH_GRAD["limit"]
     used = ("%d%%" % round(100 * chooser_grad_used() / lim)) if lim and lim > 0 else "n/a"
-    return "chooser_graduated: share of positions decided by the chooser: %s; trial budget used %s this week; %d real SELL/CUT fills" % (
-        ", ".join(parts), used, CH_GRAD["fills"])
+    return "chooser_graduated: share of positions decided by the chooser: %s; trial budget used %s this week; %d of %d trial acts this week; %d real SELL/CUT fills" % (
+        ", ".join(parts), used, int(CH_GRAD.get("acts") or 0) + len(CH_GRAD.get("pend") or []), GRAD["max_acts"], CH_GRAD["fills"])
 
 
 def chooser_grad_note(now=None):
@@ -41450,7 +41450,7 @@ def chooser_why_lines(by, word):
             if v.get("frac") is not None:                          # (graduated live) the share of its positions the chooser decides, and the week's trial budget used: percent only
                 gtxt = " For %s it decides about %d%% of positions as a small, capped trial" % (str(lg).upper(), round(100 * float(v["frac"])))
                 if v.get("used") is not None:
-                    gtxt += " (trial budget used this week: %d%%)" % round(100 * float(v["used"]))
+                    gtxt += " (trial budget used this week: %d%%; %d of %d trial acts)" % (round(100 * float(v["used"])), int(CH_GRAD.get("acts") or 0) + len(CH_GRAD.get("pend") or []), GRAD["max_acts"])
                 gtxt += ", cut back because the trial sales have not beaten holding yet." if v.get("back") else "."
             out.append("%s check for %s: %s.%s" % (word, str(lg).upper(), why, gtxt))
     except Exception:
