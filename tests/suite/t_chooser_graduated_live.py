@@ -556,10 +556,10 @@ E.time.time = time.time
 # ---- K. what Pete sees: percents and counts only
 E.CH_GRAD.update(at=NOW, fr=fr_(0.10, 0.05, 0.0), spent=3.0, limit=15.0, pend=[], fills=7, acts=3)
 line = E.chooser_grad_line()
-ok("console: a plain count-and-percent line, no dollars", "SELL 10%" in line and "CUT 5%" in line and "20%" in line and "3 of 10 trial acts" in line and "7 real" in line and "$" not in line)
+ok("console: a plain count-and-percent line, no dollars", "SELL 10%" in line and "CUT 5%" in line and "20%" in line and "3 of 10 trial sales or cuts" in line and "7 real" in line and "$" not in line)
 by = E.chooser_grad_by("SELL", {"nba": {"verdict": "COLLECTING", "n": 4, "need": 20}})
 tx = " ".join(E.chooser_why_lines(by, "Sell"))
-ok("settings: the live share and the budget used show in percent, no dollars", "about 10% of positions" in tx and "trial budget used this week: 20%; 3 of 10 trial acts" in tx and "$" not in tx and "Sell check for NBA: still collecting evidence (4 of 20 comparisons)." in tx)
+ok("settings: the live share and the budget used show in percent, no dollars", "about 10% of positions" in tx and "trial budget used this week: 20%; 3 of 10 trial sales or cuts" in tx and "$" not in tx and "Sell check for NBA: still collecting evidence (4 of 20 comparisons)." in tx)
 E.CH_GRAD["fr"]["SELL"]["nba"]["back"] = 2
 by = E.chooser_grad_by("SELL", {"nba": {"verdict": "COLLECTING", "n": 4, "need": 20}})
 ok("settings: a backed-down share says so", "cut back" in " ".join(E.chooser_why_lines(by, "Sell")))

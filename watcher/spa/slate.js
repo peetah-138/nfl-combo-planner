@@ -48,7 +48,7 @@ function slateHtml(d,lg){lg=lg||'nfl';const nm=svName(lg);
   <div class="sv-list">${d.games.map((g,i)=>svRow(g,i)).join('')}</div>${svFull(d.full,Math.min(d.games.length,8))}
   <p class="m sv-foot">This page only shows what the app is already doing. Nothing here buys or sells. Chances are our own estimates.</p></div>`;}
 /* the NFL / College switch: two 44px buttons, the picked one marked for screen readers; the body below swaps in place */
-function svSwitch(lg){return `<div class="sv-sw" role="group" aria-label="Choose a league">${SLATE_LG.map(([k,n])=>`<button type="button" class="sv-sb${k===lg?' on':''}" aria-pressed="${k===lg}" aria-label="${k==='ncaaf'?'College football':'NFL'}${k===lg?', showing':''}" onclick="slatePick('${k}')">${n}</button>`).join('')}</div>`;}
+function svSwitch(lg){return `<div class="sv-sw" role="group" aria-label="Choose a league">${SLATE_LG.map(([k,n])=>`<button type="button" class="sv-sb${k===lg?' on':''}" aria-pressed="${k===lg}" aria-label="${k==='ncaaf'?'College football':'NFL'}" onclick="slatePick('${k}')">${n}</button>`).join('')}</div>`;}
 function svPage(lg,inner){return svSwitch(lg)+`<div class="sv-body" id="svBody" role="region" aria-live="polite" aria-label="${svName(lg)} slate">${inner}</div>`;}
 async function slatePick(lg,force){if(!SLATE_LG.some(x=>x[0]===lg))return;const same=S.slateLg===lg;S.slateLg=lg;S.slates=S.slates||{};const m=$('#modal');if(!m||!m.classList.contains('on'))return;
  if(!same||force)hap('light');

@@ -7545,6 +7545,7 @@ def auto_sell_now(plan):
                         pass
         for t in fs_ice:
             cut_ready[t] = False                          # nor a learned loss cut
+        _fa_pass_begin()                                  # one read of Full auto's state for this whole candidate loop, not one per candidate
         for t, h in list(MINE["hold"].items()):          # Pete's profit rules, on every live combo
             if t in fs_ice:
                 got = fs_cand(t, h) if (t in fs_t and not hands_off(t)) else None
@@ -7611,13 +7612,17 @@ def auto_sell_now(plan):
                         hp = chooser_hedge_pick(t, h)
                         if hp:
                             asked[t] = time.time()
-                            chooser_hedge_act(t, h, hp, out)          # one order or nothing; never a sale on top of it this pass
+                            try:
+                                chooser_hedge_act(t, h, hp, out)          # one order or nothing; never a sale on top of it this pass
+                            finally:
+                                FA_PASS["fc"] = None                  # a hedge may have bought: the next candidate reads Full auto's state fresh
                         else:
                             ask_later.append(t)               # (design 178) nobody has a real price on it yet: chooser_ask_run may ask for one (queue only, nothing is marked)
                             dd_later.append(t)                    # (chooser PR D, post-176) DOUBLE DOWN is slow (fresh prices, an order): it runs AFTER the sale loop below, so it can never use up the pass budget before a protective sale
                 if gd_sell and not picked and orig_why:
                     asked[t] = time.time()                # the chooser could not make its own sale after all (a limit, a race): the fixed rule it silenced is put back, fail closed
                     cands.append((t, 1.0, orig_why))
+        _fa_pass_end()
         chooser_ask_run(ask_later, cands, asked, began)   # (design 178) at most one real ask; a SELL/CUT that the REAL price confirms joins cands, judged by the unchanged loop below
         for t, f, why in cands:
             if time.time() - began > AUTO_CASH_BUDGET:
@@ -26844,7 +26849,7 @@ def _fa_spend_line(level, cap_use, stake_mult):
     cap cut x autopilot's cap share (so its percent is exactly cap / cap_normal), and BET SIZE is the brake's size cut x autopilot's bet
     size. Percentages only (no dollars). None when none is below 100%. Never raises."""
     try:
-        cap = [(n, float(v)) for n, v in (("brake", _fa_knob(level, "cap") if level else 1.0), ("autopilot", cap_use)) if abs(float(v) - 1.0) > 1e-9]
+        cap = [(n, float(v)) for n, v in (("cautious", _fa_knob(level, "cap") if level else 1.0), ("autopilot", cap_use)) if abs(float(v) - 1.0) > 1e-9]
         size = float(_fa_knob(level, "size") if level else 1.0) * float(stake_mult)
         if not all(math.isfinite(v) for _n, v in cap) or not math.isfinite(size):
             return None
@@ -40508,8 +40513,9 @@ def card_reason(line, loss=False):
     """DISPLAY ONLY. The part of a chooser_card_line after its "Holding:" style label, to sit after the card's own "Take profit: " /
     "Loss cut: " label. A sell line is not a loss-cut reason, so the loss label shows the backup sentence for it."""
     if loss and line.startswith("Selling:"):
-        return CARD_BACKUP_LINE
-    return line.split(": ", 1)[1] if ": " in line else line
+        line = CARD_BACKUP_LINE
+    r = line.split(": ", 1)[1] if ": " in line else line
+    return r[0].lower() + r[1:] if r.startswith("The backup rule") else r      # sits after a "Take profit: " / "Loss cut: " label: no capital mid-line
 
 
 # ---- (graduated live) The per-game chooser stops waiting for a slow per-league bet-count gate. From day one it decides a small, capped, per-position
@@ -40524,6 +40530,7 @@ def card_reason(line, loss=False):
 GRAD = {"salt": "chooser-explore-v1", "start": 0.10, "span": 0.40, "cap_pre": 0.50, "n_full": 40, "zero_below": 0.02, "ttl": 6 * 3600, "gap": 600,
         "budget_pct": 0.15, "week": 7 * 86400, "pend_ttl": 1800, "max_acts": 10, "veto_hold": 6 * 3600, "hedge_fills": 10, "back_p": 0.2, "back_n": 15, "gap_mult": 2.0, "q_w": 0.5,
         "every": 3600.0, "overruled": ("smart", "checkpoint", "cut loss")}
+GRAD_LOCK = threading.RLock()     # guards CH_GRAD["pend"]: the sell pass, the tick's refresh and the web threads all replace or add to it
 CH_GRAD = {"at": 0.0, "ran": 0.0, "fr": {"SELL": {}, "CUT": {}, "HEDGE": {}}, "fills": 0, "spent": 0.0, "limit": 0.0, "pend": [], "note": 0.0, "acts": 0, "veto": {}, "loaded": False}
 
 
@@ -40582,6 +40589,7 @@ def chooser_grad_refresh(now=None, force=False):
                           "where acted=1 and source='explore' and ts>=?", (now - GRAD["week"],)) or [{"s": 0.0, "n": 0}])[0]   # the expected give-up of each explore act (sale or veto), not the sale value
         spent, acts = sp_["s"] or 0.0, int(sp_["n"] or 0)
         _grad_pend_load(now)
+        _grad_pend_flushed(store_rows("select ticker, ts from chooser_shadow where acted=1 and source='explore' and ts>=?", (now - GRAD["week"],)))
         fc = fa_check(paused=trading_paused())
         limit = GRAD["budget_pct"] * float(fc.get("cap") or 0.0)
         fr = {"SELL": {}, "CUT": {}, "HEDGE": {}}
@@ -40665,14 +40673,33 @@ def _grad_pend_load(now):
         have = {x[1] for x in CH_GRAD["pend"]}
         for t, v in (load_json(GRAD_PEND, {}) or {}).items():
             try:                                           # one bad entry never costs the good ones
-                if t.startswith("veto|") and isinstance(v, list) and v and now - float(v[0]) < GRAD["veto_hold"]:
+                if t.startswith("veto|") and isinstance(v, list) and v and 0 <= now - float(v[0]) < GRAD["veto_hold"]:      # a stamp dated in the future is not accepted
                     CH_GRAD["veto"].setdefault(t[5:], float(v[0]))
-                elif t not in have and isinstance(v, list) and len(v) == 2 and now - float(v[0]) < GRAD["pend_ttl"]:
+                elif t not in have and isinstance(v, list) and len(v) == 2 and 0 <= now - float(v[0]) < GRAD["pend_ttl"]:
                     amt = float(v[1])
                     if amt == amt and amt != float("inf"):
-                        CH_GRAD["pend"].append((float(v[0]), t, max(0.0, amt)))
+                        with GRAD_LOCK:
+                            CH_GRAD["pend"].append((float(v[0]), t, max(0.0, amt)))
             except Exception:
                 continue
+    except Exception:
+        pass
+
+
+def _grad_pend_flushed(saved):
+    """An approval counted in memory is dropped once its acted row is saved (that row is in the week's spend already), so one trade is never counted
+    twice. `saved` = [{"ticker", "ts"}] of saved acted explore rows. A row matches an approval of the same position (the key's part before "|")
+    written at or after it was approved; a later approval of the same position is not matched by an earlier row."""
+    try:
+        last = {}
+        for r in saved or []:
+            if r.get("ticker") is not None and r.get("ts") is not None:
+                last[r["ticker"]] = max(last.get(r["ticker"], 0.0), float(r["ts"]))
+        with GRAD_LOCK:
+            keep = [x for x in CH_GRAD["pend"] if last.get(x[1].split("|", 1)[0], -1.0) < x[0] - 1e-6]
+            if len(keep) != len(CH_GRAD["pend"]):
+                CH_GRAD["pend"] = keep
+                _grad_pend_save()
     except Exception:
         pass
 
@@ -40680,8 +40707,9 @@ def _grad_pend_load(now):
 def chooser_grad_used(now=None):
     """The week's exploration give-up so far in dollars (internal only, never shown): the saved acted rows plus what was approved since the last read."""
     now = now or time.time()
-    CH_GRAD["pend"] = [x for x in CH_GRAD["pend"] if now - x[0] < GRAD["pend_ttl"]]
-    return float(CH_GRAD["spent"]) + sum(x[2] for x in CH_GRAD["pend"])
+    with GRAD_LOCK:
+        CH_GRAD["pend"] = [x for x in CH_GRAD["pend"] if now - x[0] < GRAD["pend_ttl"]]
+        return float(CH_GRAD["spent"]) + sum(x[2] for x in CH_GRAD["pend"])
 
 
 def chooser_grad_budget_ok(value, limit=None, now=None):
@@ -40703,15 +40731,17 @@ def chooser_grad_spend(t, value, now=None, kind=""):
     """Counts an approved exploration act in memory at once (rows flush later), so several acts in one pass cannot overshoot. A veto's charge is kept
     under its own key (`t|veto`), so a later sale's spend or release on the same position never drops it."""
     k = t + "|" + kind if kind else t
-    CH_GRAD["pend"] = [x for x in CH_GRAD["pend"] if x[1] != k]
-    CH_GRAD["pend"].append((now or time.time(), k, float(value)))
-    _grad_pend_save()
+    with GRAD_LOCK:
+        CH_GRAD["pend"] = [x for x in CH_GRAD["pend"] if x[1] != k]
+        CH_GRAD["pend"].append((now or time.time(), k, float(value)))
+        _grad_pend_save()
 
 
 def chooser_grad_release(t):
     """A sale that did not go through gives its approved spend back."""
-    CH_GRAD["pend"] = [x for x in CH_GRAD["pend"] if x[1] != t]
-    _grad_pend_save()
+    with GRAD_LOCK:
+        CH_GRAD["pend"] = [x for x in CH_GRAD["pend"] if x[1] != t]
+        _grad_pend_save()
 
 
 def _grad_giveup(whole, net, live):
@@ -40852,13 +40882,36 @@ def chooser_grad_veto_note(t, h, ov_rule, ov, now=None):
         return False
 
 
+FA_PASS = {"on": False, "fc": None, "key": None, "th": None, "at": 0.0}   # one fa_check per sell pass's candidate loop (see `_fa_pass_begin`)
+
+
+def _fa_pass_begin():
+    """Starts the sell pass's candidate loop: until `_fa_pass_end`, the act-time check below reads Full auto's state once instead of once per candidate
+    (it reads every saved bet each time). Nothing is bought or recorded inside that loop, so the answer is the same for each candidate."""
+    FA_PASS.update(on=True, fc=None, key=None, th=threading.get_ident(), at=time.time())
+
+
+def _fa_pass_end():
+    FA_PASS.update(on=False, fc=None, key=None, th=None)
+
+
+def _fa_check_pass(paused):
+    """`fa_check(paused=paused)`, remembered for the candidate loop that began it (same thread, same Pause value, at most 30 seconds); otherwise fresh."""
+    p = FA_PASS
+    if p["on"] and p["th"] == threading.get_ident() and time.time() - p["at"] < 30:
+        if p["fc"] is None or p["key"] != bool(paused):
+            p["fc"], p["key"] = fa_check(paused=paused), bool(paused)
+        return p["fc"]
+    return fa_check(paused=paused)
+
+
 def chooser_grad_act_ok(t, o_value, now=None, budget=True):
     """(ok, why) at act time, re-read right now for an exploration act: Pause, the daily cap, Full auto's own outer limits (on, not braked, the loss limit), and
     the week's budget with this act counted. Anything unreadable refuses."""
     try:
         if trading_paused() or auto_cap_reached():
             return False, "paused or at today's cap"
-        fc = fa_check(paused=trading_paused())
+        fc = _fa_check_pass(trading_paused())
         if not fc.get("on") or fc.get("brake"):
             return False, "Full auto's own limits are holding it back"
         if budget and not chooser_grad_budget_ok(o_value, GRAD["budget_pct"] * float(fc.get("cap") or 0.0), now):
@@ -40894,7 +40947,7 @@ def chooser_grad_line():
         parts.append("%s %d%% (back-down x%d)" % (a, round(100 * float(v.get("frac") or 0)), int(v.get("back") or 0)))
     lim = CH_GRAD["limit"]
     used = ("%d%%" % round(100 * chooser_grad_used() / lim)) if lim and lim > 0 else "n/a"
-    return "chooser_graduated: share of positions decided by the chooser: %s; trial budget used %s this week; %d of %d trial acts this week; %d real SELL/CUT fills" % (
+    return "chooser_graduated: share of positions decided by the chooser: %s; trial budget used %s this week; %d of %d trial sales or cuts this week; %d real SELL/CUT fills" % (
         ", ".join(parts), used, int(CH_GRAD.get("acts") or 0) + len(CH_GRAD.get("pend") or []), GRAD["max_acts"], CH_GRAD["fills"])
 
 
@@ -41463,7 +41516,7 @@ def chooser_why_lines(by, word):
             if v.get("frac") is not None:                          # (graduated live) the share of its positions the chooser decides, and the week's trial budget used: percent only
                 gtxt = " For %s it decides about %d%% of positions as a small, capped trial" % (str(lg).upper(), round(100 * float(v["frac"])))
                 if v.get("used") is not None:
-                    gtxt += " (trial budget used this week: %d%%; %d of %d trial acts)" % (round(100 * float(v["used"])), int(CH_GRAD.get("acts") or 0) + len(CH_GRAD.get("pend") or []), GRAD["max_acts"])
+                    gtxt += " (trial budget used this week: %d%%; %d of %d trial sales or cuts)" % (round(100 * float(v["used"])), int(CH_GRAD.get("acts") or 0) + len(CH_GRAD.get("pend") or []), GRAD["max_acts"])
                 gtxt += ", cut back because the trial sales have not beaten holding yet." if v.get("back") else "."
             out.append("%s check for %s: %s.%s" % (word, str(lg).upper(), why, gtxt))
     except Exception:
@@ -41490,7 +41543,7 @@ def chooser_live_view():
                     % (", ".join(lg.upper() for lg in live), (" (%d finished bets compared so far)" % sum(others)) if others else "", tail)}
         best = max(by.values(), key=lambda v: v["n"]) if by else None
         need = best["need"] if best else CHOOSER["min_n"]
-        return {"on": True, "text": "Per-game selling: still learning (%d of the %d finished bets it needs to compare, in the league furthest along). %s%s"
+        return {"on": True, "text": "Per-game selling: still learning (%d of the %d finished bets it needs to compare, in the league furthest along).%s%s"
                 % (min(best["n"] if best else 0, need), need,
                    " It is deciding a small, capped share of positions as a trial." if chooser_graduated_on() else " Nothing is sold from it yet.", tail)}
     except Exception:
