@@ -39168,7 +39168,7 @@ def combo_decide(combo, ctx=None):
         word = {"SELL": "selling now", "CUT": "cutting the loss now", "HEDGE": "hedging"}[best]
         return {"action": best, "ev": ev, "inputs": inp,
                 "reason": "%s beats holding by %.1f cents per contract after fees" % (word, best_ev - ev["HOLD"])}
-    except Exception as err:
+    except Exception:
         return hold("holding: could not read this one right now")
 
 
@@ -40416,7 +40416,7 @@ def chooser_dd_decide(combo, ctx=None):
             return hold("holding: one more contract is not worth more than %.0f cents per contract above its price after fees" % edge)
         return {"action": "DOUBLE_DOWN", "ev": ev, "inputs": base["inputs"],
                 "reason": "one more contract is worth %.1f cents per contract above its price after fees" % ev["DOUBLE_DOWN"]}
-    except Exception as err:
+    except Exception:
         return hold("holding: could not read this one right now")
 
 
