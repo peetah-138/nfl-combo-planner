@@ -31199,6 +31199,7 @@ def fal_filter(items, st, now, act=True):
     if err:
         raise ValueError(err)
     grad = kg_entries(st, now)
+    pv = {"used": {}, "total": 0, "seen": set()}          # a preview keeps its own count for this call (nothing is saved)
     if not (vals["bar"] or vals["sbev"] or vals["skipfilter"] or vals["sbwin"] or grad or vals["game"] < FAL_START["game"] - 1e-9):
         return list(items), []
     ex = None
@@ -31234,7 +31235,7 @@ def fal_filter(items, st, now, act=True):
                     sim, have = _sb_sim(c, now), True
                 ok = bool(sim) and (sim.get("route") != "hold" or _sbwin_pass(sim.get("win"), wlv))
             if ok and grad:                                  # (graduated) kept by the saved values: a small share is judged one step tighter; a hit only ever skips it
-                hit, sim, have = _kg_flip(grad, lg, c, now, sim, have, act)
+                hit, sim, have = _kg_flip(grad, lg, c, now, sim, have, act, pv)
                 if hit:
                     ok = False
                     if act:
@@ -31496,21 +31497,31 @@ def kg_entries(st, now):
         return {}
 
 
-def _kg_take(e, cid, commit=True):
+def _kg_take(e, cid, commit=True, pv=None):
     """True when this bet may be judged at the explore value: it was already (same bet, same week), or the key's and the week's budget still has room.
-    With commit False nothing is counted (a preview)."""
+    With commit False nothing is counted in KG_RUN (a preview); the preview keeps its own count in pv for the one call, seeded from the live one, so
+    it stops at the same budget the real pass would."""
     with KG_LOCK:
         if KG_RUN["stamp"] != e["at"]:
             KG_RUN.update(stamp=e["at"], used={}, total=0, seen=set())
         k = (e["key"], cid)
         if k in KG_RUN["seen"]:
             return True
-        if KG_RUN["used"].get(e["key"], 0) >= e["left"] or KG_RUN["total"] >= e["tleft"] or len(KG_RUN["seen"]) >= KG["seen_max"]:
+        used, total, seen = KG_RUN["used"].get(e["key"], 0), KG_RUN["total"], len(KG_RUN["seen"])
+        if not commit and pv is not None:
+            if k in pv["seen"]:
+                return True
+            used, total, seen = used + pv["used"].get(e["key"], 0), total + pv["total"], seen + len(pv["seen"])
+        if used >= e["left"] or total >= e["tleft"] or seen >= KG["seen_max"]:
             return False
         if commit:
             KG_RUN["used"][e["key"]] = KG_RUN["used"].get(e["key"], 0) + 1
             KG_RUN["total"] += 1
             KG_RUN["seen"].add(k)
+        elif pv is not None:
+            pv["used"][e["key"]] = pv["used"].get(e["key"], 0) + 1
+            pv["total"] += 1
+            pv["seen"].add(k)
         return True
 
 
@@ -31527,7 +31538,7 @@ def _kg_rule_ok(rec, v, c, now, sim, have):
     return bool(sim) and (sim.get("route") != "hold" or _sbwin_pass(sim.get("win"), int(v))), sim, have
 
 
-def _kg_flip(grad, lg, c, now, sim, have, act):
+def _kg_flip(grad, lg, c, now, sim, have, act, pv=None):
     """(rec, entry) when this bet, which the saved values keep, is in the explore slice of a setting and fails at its one-step-tighter value
     and the budget has room; else None. (sim, have) are passed back so Smart Buy's replay is made once per bet. Never raises: any doubt = no flip."""
     for rec in KG["recs"]:
@@ -31540,7 +31551,7 @@ def _kg_flip(grad, lg, c, now, sim, have, act):
             if b is None or b >= e["frac"]:
                 continue
             good, sim, have = _kg_rule_ok(rec, e["to"], c, now, sim, have)
-            if good or not _kg_take(e, cid, commit=act):
+            if good or not _kg_take(e, cid, commit=act, pv=pv):
                 continue
             return (rec, e), sim, have
         except Exception:

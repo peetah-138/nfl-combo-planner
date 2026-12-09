@@ -101,7 +101,20 @@ ok("switch off: shadow rows still written, nothing live", goff["live"] is False 
 E._fa_update(lambda s: s.pop("knob_grad", None))
 ok("switch back on (missing = on)", E._kg_on(E.fa_state()) is True and look({"bar:nba": good})["entries"])
 # budget
-ok("a used-up week gives nothing", True)  # (covered end to end below)
+E.kg_record({"rows": [], "entries": {}, "live": False}, NOW)      # makes the tables
+for i in range(12):
+    E.store_x("insert into knob_grad_act values(?,?,?,?,?,?,?)", (NOW - 3600, "d", "bar", "bar:nba", f"old{i}", 0.0, 0.5))
+gused = look({"bar:nba": good})
+ok("a key's weekly budget used up (from the saved act rows, so a restart can't reset it): no entry", "bar:nba" not in gused["entries"] and "budget" in gused["rows"][0]["note"], gused["rows"][0])
+E.store_x("delete from knob_grad_act")
+for i in range(40):
+    E.store_x("insert into knob_grad_act values(?,?,?,?,?,?,?)", (NOW - 3600, "d", "sbev", "sbev:other", f"o{i}", 0, 1))
+gtot = look({"bar:nba": good})
+ok("the week's total budget used up by other keys: no entry", "bar:nba" not in gtot["entries"] and "budget" in gtot["rows"][0]["note"], gtot["rows"][0])
+E.store_x("insert into knob_grad_act values(?,?,?,?,?,?,?)", (NOW - 9 * DAY, "d", "bar", "bar:nba", "ancient", 0.0, 0.5))
+E.store_x("delete from knob_grad_act where key='sbev:other'")
+ok("acts older than a week don't count", "bar:nba" in look({"bar:nba": good})["entries"])
+E.store_x("delete from knob_grad_act")
 
 # ---- end to end: _fal_plan -> _fal_apply -> saved file -> fal_filter
 real_load = E.AP_REG["bar"]["load"]
@@ -133,13 +146,14 @@ kept, held = E.fal_filter(items, st, NOW, act=False)
 lowers = [c for c in items if c["pct"] < 0.005]
 ok("a preview skips only bets under the tighter bar and keeps order", [c["id"] for c in kept] == [c["id"] for c in kept if c in items] and all(c["pct"] < 0.005 for c in held) and len(held) + len(kept) == len(items))
 frac = ents[("bar", "nba")]["frac"]
-ok("the skipped share of the low bets tracks the fraction", abs(len(held) / len(lowers) - frac) < 0.07, (len(held), len(lowers), frac))
+ok("the preview stops at the key budget like the real pass", len(held) <= ents[("bar", "nba")]["left"], len(held))
+ok("the skipped share of the low bets tracks the fraction (budget aside)", abs(len(held) / len(lowers) - frac) < 0.07 or len(held) == ents[("bar", "nba")]["left"], (len(held), len(lowers), frac))
 ok("bets at or over the tighter bar are never touched", all(c in kept for c in items if c["pct"] >= 0.005))
 ok("stakes are the very same objects (never resized, never added)", all(any(c is k for k in items) for c in kept) and all(c["stake"] == 5.0 for c in kept))
 nacts = lambda: (E.store_rows("select count(*) c from knob_grad_act") or [{"c": 0}])[0]["c"]
 ok("a preview writes no act rows and uses no budget", nacts() == 0 and E.KG_RUN["total"] == 0)
 kept2, held2 = E.fal_filter(items, st, NOW)
-ok("the real pass decides a subset of the preview bets, capped by the key budget", {c["id"] for c in held2} <= {c["id"] for c in held} and len(held2) == min(len(held), ents[("bar", "nba")]["left"]))
+ok("on a fresh count the real pass decides exactly the preview's bets", [c["id"] for c in held2] == [c["id"] for c in held] and len(held2) == min(len(lowers), ents[("bar", "nba")]["left"]))
 ok("act rows: one per bet decided differently", nacts() == len(held2) == E.KG_RUN["total"], (nacts(), len(held2)))
 kept3, held3 = E.fal_filter(items, st, NOW)
 ok("the same bets on the next pass are decided the same, counted once", [c["id"] for c in held3] == [c["id"] for c in held2] and nacts() == len(held2))
@@ -230,16 +244,19 @@ def members_check(M):
     its = [item(i) for i in range(1000)]
     n = sum(1 for c in its if M._kg_flip({("bar", "nba"): e}, "nba", c, NOW, None, False, False)[0])
     return n > 120          # a 5% slice flipping this many means everyone is in
+ok("control: the unmutated engine passes the slice check", members_check(E) is False)
 ok("mutant: everyone in the slice is caught", mutant('if b is None or b >= e["frac"]:', 'if b is None:', members_check))
 
 
 def budget_check(M):
     e = {"key": "bar:nba", "rec": "bar", "frac": 0.25, "from": 0.0, "to": 0.5, "at": 2.0, "left": 3, "tleft": 100}
     return sum(1 for i in range(50) if M._kg_take(e, f"z{i}")) > 3
-ok("mutant: no budget is caught", mutant('if KG_RUN["used"].get(e["key"], 0) >= e["left"] or', 'if', budget_check))
+ok("control: the unmutated engine passes the budget check", budget_check(E) is False)
+ok("mutant: no budget is caught", mutant('if used >= e["left"] or total >= e["tleft"] or seen >= KG["seen_max"]:', 'if False:', budget_check))
 
 
 def loosen_check(M):
     M._fa_update(lambda s: s.update(on=True, fa_lessons=True, lessons={"vals": {"bar:nba": 1.0}, "grad": {"bar:nba": {"frac": 0.1, "from": 1.0, "to": 0.5, "at": int(NOW)}}}))
     return ("bar", "nba") in M.kg_entries(M.fa_state(), NOW)
+ok("control: the unmutated engine passes the loosen check", loosen_check(E) is False)
 ok("mutant: an explore value that loosens is caught", mutant(' or (b - a) * AP_REG[rec]["sign"] <= 1e-9:', ':', loosen_check))
