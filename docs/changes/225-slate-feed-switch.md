@@ -3,15 +3,19 @@
 **Section:** Full auto (money path, needs an Opus money review before merge)
 
 A new switch, **`slate_feed`** ("Weekly slate feed (Full auto)" in Settings), **OFF by default** and read strictly (only `true`, `"true"`
-or `1` is on; missing, malformed or unreadable is off). With it off, Full auto behaves byte for byte as before.
+or `1` is on). A key that is present in the shared settings file but junk reads as off; a missing key, or an unreadable shared file,
+falls back to the saved setting, which is itself read strictly (so junk there is off too). With it off, Full auto behaves byte for byte as before.
 
 ## What it may do
 Inside `_full_auto_pass`, after the candidates are fixed (`choose_panel` approved them, the learned filters kept them), the feed may:
 1. **Reorder** them: bets the practice slate ranked first are tried first, so when the open-bet limit or the cap runs out, the slate's
    favourites get the slots.
-2. **Resize** them: each bet is tried at its normal size times (its slate share / the average share), clamped to 0.5x to 1.25x, rounded
-   down to the cent, never above the single-bet maximum, and the total of the resized bets never above the total of their normal sizes
-   (otherwise no resize at all).
+2. **Resize** them, but only at full normal sizing: the feed does nothing at all while the caution brake is above level 0 or the autopilot
+   stake multiple is not exactly 1. Each bet is tried at its normal size times (its slate share / the average share), clamped to 0.5x to
+   1.25x, never below the $2 minimum (or the bet's own normal size if that is already lower), rounded down to the cent, never above the
+   single-bet maximum. The total of the resized bets is never above the total of their normal sizes (otherwise no resize at all).
+
+Reordering only swaps the places the slate's bets already held; bets the slate does not know stay exactly where they were.
 
 It never adds a bet, never removes one, and never touches the chooser, the share guard, the cap, or any limit.
 
@@ -25,14 +29,20 @@ It never adds a bet, never removes one, and never touches the chooser, the share
 
 ## What still decides, unchanged
 The resized bet goes through the same `_fa_sized`, `_fa_loss_fit`, `FaShareGuard.why`, daily cap, room, free bankroll, minimum stake,
-panel budget, open-bet slots, timing skip, CLV veto, and `panel_approve`/`panel_add` as any bet. If the slate's size would be refused or
-would not fit room or bankroll, that bet is judged again at its **normal size**, exactly as with the feed off. The stake override
+panel budget, open-bet slots, timing skip, CLV veto, and `panel_approve`/`panel_add` as any bet. The bet is first judged at its feed-off size, so the
+feed can never rescue a bet the share guard refuses at its normal size (a bet refused there stays refused). If the slate's size would be
+refused or would not fit room, bankroll or the loss room, that bet is judged again at its **normal size**, exactly as with the feed off.
+**Final total cap:** after the timing skip and CLV veto, if the feed's bought bets cost more than the same bets would at their feed-off
+sizes (for example a shrunk later bet was dropped, or fell back), the grown ones are put back to their feed-off sizes. The feed can
+therefore only ever shrink the pass total, never raise it. Note: reordering can change which bets win limited open-bet slots; the total
+is compared against those same bets' feed-off sizes.
+Bets whose size the feed chose are not written into autopilot's stake record (`sizes`), so the feed never pollutes what autopilot learns about stakes. The stake override
 (`own`) is still compared against the panel's own stake.
 
 ## Audit trail
 Every decision is a row in the new `slate_feed_log` table (and a plain console line): `approved` (with place moved from/to, normal and
-slate size, slate rank and share), `left_to_checks`, `size_dropped`, and `not_used` with the reason (a league that has not qualified, a
-stale slate, Pause, brake...; refusals are written at most once per 30 minutes per reason). A failing log write never stops a pass.
+slate size, slate rank and share), `left_to_checks`, `size_dropped` (the slate's size was put back to normal), and `not_used` with the reason (a league that has not qualified, a
+stale slate, Pause, brake, caution above 0, autopilot multiple not 1...; refusals are written at most once per 30 minutes per reason). A failing log write never stops a pass.
 
 ## Interpretations to confirm in review
 - "master switch" = Full auto on (`st["on"] is True`). "Undo/freeze": the feed is not an autopilot-tuned setting, so there is nothing to

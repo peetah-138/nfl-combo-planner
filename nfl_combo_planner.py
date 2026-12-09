@@ -27136,18 +27136,23 @@ def _full_auto_pass(paused=False, may_trade=True, now=None, log=print):
     taken = 0.0
     feed = {}                                            # (slate PR 3b) OFF unless Pete turned `slate_feed` on AND the league's slate gate says QUALIFIES: only reorders / resizes the bets above
     if slate_feed_on():
-        items, feed = slate_feed_apply(st, v, items, real, paused, may_trade, now, log)
+        items, feed = slate_feed_apply(st, v, items, real, paused, may_trade, now, log, level=caut["level"], mult=mult)
     for c in items:
         normal = float(c.get("stake") or 0)
         left = max(0.0, loss_room - taken)               # (#632) what this pass has not yet taken of the loss room
-        fd = feed.get(c["id"])
-        s = _fa_sized(fd["n"] if fd else normal, _fa_knob(caut["level"], "size"), mult, room, free, left, budget - riding - taken)   # cautious: smaller bets
+        s = _fa_sized(normal, _fa_knob(caut["level"], "size"), mult, room, free, left, budget - riding - taken)   # cautious: smaller bets
         s = _fa_loss_fit(s, left)                        # (#632) at ANY size (normal or grown) a bet never passes the loss room: trimmed to it, or left out
         why_g = guard.why(c, s) if guard else None
-        if fd and abs(fd["n"] - normal) > 0.004 and (why_g or not (s >= PANEL_OWN_MIN and s <= room + 0.01 and s <= free + 0.01)):
-            fd["fell_back"] = True                        # (slate PR 3b) the slate's size would not pass a check: judged at its normal size, exactly as with the feed off
-            s = _fa_loss_fit(_fa_sized(normal, _fa_knob(caut["level"], "size"), mult, room, free, left, budget - riding - taken), left)
-            why_g = guard.why(c, s) if guard else None
+        fd = feed.get(c["id"])
+        if fd:                                            # (slate PR 3b) `s` above is exactly what the feed-off pass would use here: the feed may only swap it for its own size when that passes every check too
+            fd["off"] = s
+            if not why_g and abs(fd["n"] - normal) > 0.004:
+                s2 = _fa_loss_fit(_fa_sized(fd["n"], _fa_knob(caut["level"], "size"), mult, room, free, left, budget - riding - taken), left)
+                w2 = guard.why(c, s2) if guard else None
+                if w2 or not (s2 >= PANEL_OWN_MIN and s2 <= room + 0.01 and s2 <= free + 0.01):
+                    fd["fell_back"] = True                # the slate's size would not pass a check: it stays at the feed-off size
+                else:
+                    s = s2
         if why_g:
             _skipl_bet(c, real.get("at"), ("autopilot left this league or bet type out (a weak record)" if why_g == "excluded" else
                                            "over the share of your daily panel budget autopilot allows" if why_g == "budget" else
@@ -27173,6 +27178,8 @@ def _full_auto_pass(paused=False, may_trade=True, now=None, log=print):
     day = _panel_day(real.get("at"))
     ids = fa_timing_skip(st, items, ids, own, now, log, day)   # (#145 step 8) skip-only: drop chosen bets in a proven-losing buy window
     ids = fa_clv_veto(st, items, ids, own, now, log, day)   # (CLV veto) skip-only: drop chosen bets in a buy window that lost to the closing line
+    if feed:
+        slate_feed_cap(feed, ids, own)                   # (slate PR 3b) after every skip: the feed's bets never cost more than the same bets with the feed off
     sw = timing_skip_windows(st)
     if sw and skipped:                                    # a bet in a skipped window is not an open-slot skip (it was never going to be bought)
         skipped = [c for c in skipped if timing_bucket(c.get("kick"), now, bool(c.get("live")))[0] not in sw]
@@ -27192,6 +27199,9 @@ def _full_auto_pass(paused=False, may_trade=True, now=None, log=print):
         for c in items:
             if c["id"] in book:
                 n0 = float(c.get("stake") or 0)
+                fdx = feed.get(c["id"])
+                if fdx and abs(fdx["n"] - n0) > 0.004 and not fdx.get("fell_back") and not fdx.get("reverted"):
+                    continue                              # (slate PR 3b) a size the feed chose is not autopilot's own: keep it out of the stake-learning record
                 r0 = book[c["id"]] / (n0 * f0) if n0 > 0 and f0 > 0 else 1.0
                 if math.isfinite(r0) and r0 > 0 and abs(r0 - 1.0) > 1e-9:
                     rat[f"{day}|{c['id']}"] = round(r0, 4)
@@ -48017,7 +48027,7 @@ def _slate_feed_log(rows, console=None):
         pass
 
 
-def slate_feed_refusal(st, v, paused, may_trade, now):
+def slate_feed_refusal(st, v, paused, may_trade, now, level=None, mult=None):
     """None when the feed may look at this pass, else the plain-English reason it does not. Fails closed on anything odd."""
     try:
         if not slate_feed_on():
@@ -48032,6 +48042,10 @@ def slate_feed_refusal(st, v, paused, may_trade, now):
             return "Full auto is not on"
         if not isinstance(v, dict) or v.get("blockers") or v.get("brake"):
             return "Full auto is held back by a limit or a brake"
+        if level != 0 or isinstance(level, bool):
+            return "the caution brake is on (the feed only resizes at full normal sizing)"
+        if isinstance(mult, bool) or not isinstance(mult, (int, float)) or mult != 1:
+            return "autopilot is sizing bets away from normal (the feed only resizes at normal sizing)"
         if not salloc_on():
             return "the practice slate is not being recorded"
         ran = SALLOC.get("ran")
@@ -48062,14 +48076,14 @@ def _slate_feed_picked(now):
     return out
 
 
-def slate_feed_apply(st, v, items, real, paused, may_trade, now, log=print):
+def slate_feed_apply(st, v, items, real, paused, may_trade, now, log=print, level=None, mult=None):
     """(items, feed). `items` come back as the SAME objects (a new list only if the order changed), never more, never fewer.
     `feed` maps a bet's id to {"n": size to try, "rank", "share", "league", "from", "to"}; empty when the feed does nothing.
     Never raises: any problem returns the original list untouched."""
     day = None
     try:
         day = _panel_day(real.get("at"))
-        why = slate_feed_refusal(st, v, paused, may_trade, now)
+        why = slate_feed_refusal(st, v, paused, may_trade, now, level, mult)
         if why:
             if why != "the slate feed switch is off" and now - SLATE_FEED["noted"].get(why, -1e9) >= SLATE_FEED["note_every"]:
                 SLATE_FEED["noted"][why] = now
@@ -48097,23 +48111,25 @@ def slate_feed_apply(st, v, items, real, paused, may_trade, now, log=print):
                 match[i] = (row, lg)
         if not match:
             return items, {}
+        pos = sorted(match)                                            # the places the matched bets already held: only they trade places
         idx = sorted(match, key=lambda i: (match[i][0]["rank"], match[i][0]["league"], i))
-        rest = [i for i in range(len(items)) if i not in match]
-        order = idx + rest
-        new_pos = {i: p for p, i in enumerate(order)}
+        order = list(range(len(items)))
+        for p_, i in zip(pos, idx):
+            order[p_] = i
+        new_pos = {i: p_ for p_, i in zip(pos, idx)}
         mean_share = sum(match[i][0]["share_pct"] for i in idx) / len(idx)
         norms = {i: float(items[i].get("stake") or 0) for i in idx}
         fed = {}
         for i in idx:
             n0 = norms[i]
             f = min(max(match[i][0]["share_pct"] / mean_share, SLATE_FEED["lo"]), SLATE_FEED["hi"]) if mean_share > 0 else 1.0
-            fed[i] = min(math.floor(n0 * f * 100 + 1e-9) / 100, OWN_MAX, n0 * SLATE_FEED["hi"]) if n0 > 0 else n0
+            fed[i] = max(min(PANEL_OWN_MIN, n0), min(math.floor(n0 * f * 100 + 1e-9) / 100, OWN_MAX, n0 * SLATE_FEED["hi"])) if n0 > 0 else n0
         if sum(fed.values()) > sum(norms.values()) + 1e-9:             # never more money in total than the normal sizes
             r_ = sum(norms.values()) / sum(fed.values())
             fed = {i: min(norms[i], max(PANEL_OWN_MIN, norms[i] * SLATE_FEED["lo"], math.floor(x * r_ * 100 + 1e-9) / 100)) if norms[i] > 0 else norms[i]
                    for i, x in fed.items()}
         if sum(fed.values()) > sum(norms.values()) + 1e-9 or any(
-                not math.isfinite(x) or x < 0 or x > OWN_MAX + 1e-9 or x > norms[i] * SLATE_FEED["hi"] + 1e-9 for i, x in fed.items()):
+                not math.isfinite(x) or x < min(PANEL_OWN_MIN, norms[i]) - 1e-9 or x > OWN_MAX + 1e-9 or x > norms[i] * SLATE_FEED["hi"] + 1e-9 for i, x in fed.items()):
             fed = dict(norms)                                          # cannot prove it stays inside: no resize at all
         feed = {items[i]["id"]: {"n": fed[i], "rank": match[i][0]["rank"], "share": match[i][0]["share_pct"], "league": match[i][1],
                                  "from": i, "to": new_pos[i], "normal": norms[i]} for i in idx}
@@ -48128,6 +48144,36 @@ def slate_feed_apply(st, v, items, real, paused, may_trade, now, log=print):
         return items, {}
 
 
+def slate_feed_cap(feed, ids, own):
+    """After every skip (open-bet slots, timing, CLV veto): the feed's bets in `ids` must not add up to more than what the SAME bets would have
+    cost with the feed off (`off`, worked out in the pass). If they do, every bet the feed grew goes back to its feed-off size (this only
+    ever shrinks). Anything odd puts every feed bet back to its feed-off size. Never raises."""
+    try:
+        mine = [(b, f) for b, f in feed.items() if b in set(ids)]
+        cur = lambda b, f: own.get(b, f["normal"])
+        def back(b, f):
+            f["reverted"] = True
+            if abs(f["off"] - f["normal"]) > 0.005:
+                own[b] = f["off"]
+            else:
+                own.pop(b, None)
+        if sum(cur(b, f) for b, f in mine) > sum(f["off"] for b, f in mine) + 1e-9:
+            for b, f in mine:
+                if cur(b, f) > f["off"] + 0.004:
+                    back(b, f)
+        if sum(cur(b, f) for b, f in mine) > sum(f["off"] for b, f in mine) + 1e-9:
+            for b, f in mine:
+                back(b, f)
+    except Exception:
+        for b, f in feed.items():
+            if b in set(ids) and isinstance(f.get("off"), (int, float)):
+                f["reverted"] = True
+                if abs(f["off"] - f["normal"]) > 0.005:
+                    own[b] = f["off"]
+                else:
+                    own.pop(b, None)
+
+
 def slate_feed_done(feed, ids, book, day, now, log=print):
     """Write what the feed did to each bet it looked at, once the pass has settled on what to buy. Never raises."""
     try:
@@ -48138,7 +48184,11 @@ def slate_feed_done(feed, ids, book, day, now, log=print):
             took = bid in chosen
             sized = abs(f["n"] - f["normal"]) > 0.004
             bought_at = (book or {}).get(bid)
-            if f.get("fell_back"):
+            if f.get("reverted") and took:
+                reason = (f"Slate feed: {bid} was put back to its normal ${bought_at:.2f} so the day's spend is no higher than with the feed off "
+                          f"(slate rank {f['rank']}).")
+                act = "size_dropped"
+            elif f.get("fell_back"):
                 reason = (f"Slate feed: {bid} was slated at ${f['n']:.2f} but that size would not pass a normal check, so it was judged "
                           f"at its normal ${f['normal']:.2f} instead (slate rank {f['rank']}).")
                 act = "size_dropped"
