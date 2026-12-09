@@ -3,7 +3,9 @@
 # both sides. Now a whole league-day is entirely train or entirely holdout, the holdout needs 2+ distinct days (and the bet minimum), and its mean
 # must be at least one standard error above 0. TIGHTENING ONLY: every QUALIFIES must also be a QUALIFIES under a frozen copy of the rule as it was
 # before this change. Also: chooser_tick really calls chooser_gate_note, the report twin, and mutants. No balances, no dollar amounts.
-import os, tempfile, importlib.util, random, hashlib, datetime as dt
+import os, time, tempfile, importlib.util, random, hashlib, datetime as dt
+from zoneinfo import ZoneInfo
+NY = ZoneInfo("America/New_York")
 spec = importlib.util.spec_from_file_location("E", "wahome/engine.py"); E = importlib.util.module_from_spec(spec); spec.loader.exec_module(E)
 E.store_open(os.path.join(tempfile.mkdtemp(), "d.db"))
 ok = lambda n, c: print(("PASS " if c else "FAIL ") + n)
@@ -32,12 +34,12 @@ def mutate(name, old, new):
 
 BASE = 1.7e9
 DAY0 = dt.date(2026, 3, 1)
-def ts_at(day, hour):                              # a time on LOCAL calendar day `day` (so the tests do not depend on the machine's time zone)
-    return dt.datetime.combine(DAY0 + dt.timedelta(days=int(day)), dt.time(0)).timestamp() + hour * 3600.0
+def ts_at(day, hour):                              # a time on game day `day` (US Eastern, 6 a.m. cutover): 06:00 Eastern plus `hour` hours, so it never depends on the machine's zone
+    return dt.datetime.combine(DAY0 + dt.timedelta(days=int(day)), dt.time(6), tzinfo=NY).timestamp() + hour * 3600.0
 def row(day, hour, gain, tk, lg="nba", did="HOLD", wd="SELL", acted=0):
     return {"ts": ts_at(day, hour), "ticker": tk, "league": lg, "would_do": wd, "rules_did": did, "gain_c": gain, "acted": acted}
 
-def local_date(ts): return dt.datetime.fromtimestamp(ts).date()
+def local_date(ts): return dt.datetime.fromtimestamp(ts - 6 * 3600.0, tz=NY).date()     # (the game day: Eastern minus 6 hours)
 def is_hold_day(lg, day): return E.chooser_day_bucket(lg, ts_at(day, 12)) < 30
 hold_days_ = [d for d in range(200) if is_hold_day("nba", d)]
 train_days_ = [d for d in range(200) if not is_hold_day("nba", d)]
@@ -192,3 +194,42 @@ ok("H6 mutant: holdout days never counted is caught", m({"a": (t0, 1.0)}, {"a": 
 m = mutate("chooser_day_split", "            hold.append(g)\n            days.add", "            hold.append(g)\n            train.append(g)\n            days.add")
 hot = {"a": (ts_at(hold_days_[0], 1), 1.0)}
 ok("H7 mutant: a bet counted on both sides is caught", len(m(hot, {"a": "nba"})[0]) == 1 and E.chooser_day_split(hot, {"a": "nba"})[0] == [])
+
+
+# ---- I. the game day never depends on the machine's time zone, and a later sale never moves a bet's day
+def with_tz(z, fn):
+    old = os.environ.get("TZ")
+    os.environ["TZ"] = z; time.tzset()
+    try:
+        return fn()
+    finally:
+        if old is None:
+            os.environ.pop("TZ", None)
+        else:
+            os.environ["TZ"] = old
+        time.tzset()
+rng_i = random.Random(404)
+recs = [rs2] + [rand_record(rng_i, 9000 + k) for k in range(25)]
+def shape(g): return tuple(g[k] for k in ("verdict", "dy_train_n", "dy_hold_n", "dy_hold_days", "dy_none", "dy_train_mean", "dy_hold_mean", "dy_hold_se", "dy_t"))
+base_shapes = [shape(G(r)) for r in recs]
+same_all = True
+for z in ("UTC", "America/Los_Angeles", "Asia/Tokyo", "Pacific/Auckland"):
+    same_all = same_all and with_tz(z, lambda: [shape(G(r)) for r in recs] == base_shapes and [E.chooser_day_key("nba", ts_at(d, h)) for d in range(40) for h in (0, 12, 23)] == [
+        "nba|" + local_date(ts_at(d, h)).isoformat() for d in range(40) for h in (0, 12, 23)])
+ok("I1 the verdict and every by-day number are identical under UTC, Los Angeles, Tokyo and Auckland clocks", same_all and any(sh[3] > 0 for sh in base_shapes))
+ok("I2 the report twin gives the same day key and bucket in every zone", all(with_tz(z, lambda: all(R.day_key("nfl", ts_at(d, 3)) == E.chooser_day_key("nfl", ts_at(d, 3)) and R.day_bucket("nfl", ts_at(d, 3)) == E.chooser_day_bucket("nfl", ts_at(d, 3)) for d in range(40)))
+   for z in ("UTC", "Asia/Tokyo", "America/Los_Angeles")))
+at = lambda y, m, d, hh, mm: dt.datetime(y, m, d, hh, mm, tzinfo=NY).timestamp()
+ok("I3 the cutover is 6 a.m. Eastern: 5:59 is still the day before, 6:01 is the new day; a Sunday night game finishing at 1 a.m. stays on Sunday",
+   E.chooser_day_key("nfl", at(2026, 11, 9, 5, 59)) == "nfl|2026-11-08" and E.chooser_day_key("nfl", at(2026, 11, 9, 6, 1)) == "nfl|2026-11-09"
+   and E.chooser_day_key("nfl", at(2026, 11, 8, 20, 20)) == E.chooser_day_key("nfl", at(2026, 11, 9, 1, 0)) and E.chooser_day_key("nfl", at(2026, 3, 8, 12, 0)) == "nfl|2026-03-08")
+sale = [dict(r, ts=r["ts"] + 3 * 86400.0, acted=1) for r in rs2]
+gb, gs = G(rs2), G(rs2 + sale)
+ok("I4 a later live sale of a bet does not move its day, league or side (day numbers identical)", shape(gb)[1:5] == shape(gs)[1:5] and gb["dy_hold_n"] > 0 and gs["verdict"] == gb["verdict"])
+# the sale also must not overwrite the league
+mixed = [dict(r) for r in rs2] + [dict(r, ts=r["ts"] + 3 * 86400.0, acted=1, league="zzz") for r in rs2]
+ok("I5 a sale row carrying another league does not move the bet's league", shape(G(mixed))[1:5] == shape(gb)[1:5])
+m = mutate("chooser_gate_rows", 'dts.setdefault(r.get("ticker"), ts)', 'dts[r.get("ticker")] = ts')
+ok("I6 mutant: the day overwritten by a sale is caught", shape(m(rs2 + sale))[1:5] != shape(gb)[1:5] or shape(m(rs2 + sale))[4] != shape(gb)[4] or m(rs2 + sale)["dy_hold_days"] != gb["dy_hold_days"])
+m = mutate("_chooser_day_date", 'ts - CH_FIXED["day_cutover_s"]', 'ts')
+ok("I7 mutant: no cutover is caught", E.chooser_day_key("nfl", at(2026, 11, 9, 1, 0)) == "nfl|2026-11-08" and m(at(2026, 11, 9, 1, 0)).isoformat() == "2026-11-09")

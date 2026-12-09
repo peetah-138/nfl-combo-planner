@@ -3920,9 +3920,9 @@ not a fixed, untouched holdout: repeated looks can pass a league by chance. The 
 behaviour byte-identical; the live sales' own results now feed the same gate and pull a league back out if they do worse. A fixed holdout
 was added in change 236 (see `docs/changes/236-chooser-fixed-holdout.md`): a bet is holdout or train once, by a hash of its id, and a pass needs both the
 rolling rule and the fixed rule. That split was per bet, so combos on the same game day (which win and lose together) landed on both sides. Change 238
-(`docs/changes/238-chooser-holdout-by-day.md`) adds a second fixed holdout split by league and local game day, so a whole day is train or holdout; it needs
+(`docs/changes/238-chooser-holdout-by-day.md`) adds a second fixed holdout split by league and game day (fixed US Eastern time, 6 a.m. cutover), so a whole day is train or holdout; it needs
 2 or more holdout days as well as 3 holdout bets, and a holdout mean at least one standard error above 0. Still tightening only, and a pass still
-needs every earlier check. The game day is the local date of the bet's first disagreeing row (the rows record no separate game date), and the gate is
+needs every earlier check. The game day is the Eastern date of the bet's first disagreeing row, never moved by a later sale and never dependent on the machine's time zone (the rows record no separate game date), and the gate is
 still re-read every 10 minutes, so repeated looks are not eliminated, only made harder to pass by chance.
 
 **Until the gate passes the run is exactly as before (PR A):** shadow rows only. The chooser's inputs are not even built unless the gate

@@ -39756,7 +39756,7 @@ def chooser_tick(now=None):
         pass
 
 
-CH_FIXED = {"pct": 30, "salt": "chooser-fixed-holdout-v1", "day_salt": "chooser-fixed-holdout-day-v1", "hold_days": 2, "se_mult": 1.0}   # (#236) 30 of every 100 bets are the FIXED holdout, chosen once by a hash of the bet's own id
+CH_FIXED = {"pct": 30, "salt": "chooser-fixed-holdout-v1", "day_salt": "chooser-fixed-holdout-day-v1", "hold_days": 2, "se_mult": 1.0, "day_cutover_s": 6 * 3600}   # (#236) 30 of every 100 bets are the FIXED holdout, chosen once by a hash of the bet's own id
 
 
 def chooser_fixed_bucket(ticker):
@@ -39772,15 +39772,25 @@ def chooser_fixed_bucket(ticker):
 
 
 def chooser_day_key(league, ts):
-    """PURE. The game day a bet belongs to for the second fixed split: the league plus the LOCAL calendar date of the bet's first disagreeing
-    row (the rows record no separate game date or event, so the row's own local date is the day, the same date `days` already counts). None
-    when either is unusable."""
+    """PURE. The game day a bet belongs to for the second fixed split: the league plus the calendar date, in FIXED US Eastern time with a 6 a.m.
+    cutover (so a late Sunday or Monday night game stays on one day), of the bet's FIRST disagreeing row (the rows record no separate game date
+    or event). Fixed zone, so the verdict never depends on the machine's time zone. None when either is unusable."""
     try:
         if not isinstance(league, str) or not league.strip() or isinstance(ts, bool) or not isinstance(ts, (int, float)) or not math.isfinite(ts):
             return None
-        return league.strip() + "|" + dt.datetime.fromtimestamp(ts).date().isoformat()
+        return league.strip() + "|" + _chooser_day_date(ts).isoformat()
     except Exception:
         return None
+
+
+def _chooser_day_date(ts):
+    """PURE. The game-day date of an epoch time: US Eastern (daylight saving included; plain UTC-5 if no zone data) minus a 6 hour cutover."""
+    try:
+        from zoneinfo import ZoneInfo
+        zone = ZoneInfo("America/New_York")
+    except Exception:
+        zone = dt.timezone(dt.timedelta(hours=-5))
+    return (dt.datetime.fromtimestamp(ts - CH_FIXED["day_cutover_s"], tz=zone)).date()
 
 
 def chooser_day_bucket(league, ts):
@@ -39842,7 +39852,7 @@ def chooser_gate_rows(rows, group=None, since=0.0, action=None, t_bar=None, min_
            "fx_train_n": 0, "fx_hold_n": 0, "fx_none": 0, "fx_train_mean": None, "fx_hold_mean": None, "fx_t": None,
            "dy_train_n": 0, "dy_hold_n": 0, "dy_hold_days": 0, "dy_none": 0, "dy_train_mean": None, "dy_hold_mean": None, "dy_hold_se": None, "dy_t": None}
     try:
-        first, agree, where = {}, 0, {}
+        first, agree, where, dts = {}, 0, {}, {}
         for r in sorted([r for r in rows if isinstance(r, dict)], key=lambda r: _chn(r.get("ts")) or 0.0):
             g, ts = _chn(r.get("gain_c")), _chn(r.get("ts"))
             if g is None or ts is None or ts < since or (group and group != "all" and (r.get("league") or "?") != group):
@@ -39864,11 +39874,11 @@ def chooser_gate_rows(rows, group=None, since=0.0, action=None, t_bar=None, min_
             if r["would_do"] == r["rules_did"]:
                 agree += 1
                 continue
+            dts.setdefault(r.get("ticker"), ts)      # (#238) a bet's game day and league come from its FIRST disagreeing row; a later sale never moves them
+            where.setdefault(r.get("ticker"), r.get("league"))
             if r.get("acted"):             # (PR B) a real live sale replaces the bet's earlier model-valued row: real losses must reach the gate
                 first[r.get("ticker")] = (ts, g)
-                where[r.get("ticker")] = r.get("league")
             else:
-                where.setdefault(r.get("ticker"), r.get("league"))
                 first.setdefault(r.get("ticker"), (ts, g))
         out["agree"] = agree
         xs = sorted(first.values())
@@ -39906,7 +39916,7 @@ def chooser_gate_rows(rows, group=None, since=0.0, action=None, t_bar=None, min_
         # (#238) the bet-by-id holdout above is kept as it was (so this can only tighten); a pass also needs a holdout split by GAME DAY, since
         # combos on the same day's games are correlated and a per-bet split put them on both sides.
         out["verdict"] = "COLLECTING"
-        dtr, dho, ddays, out["dy_none"] = chooser_day_split(first, where)
+        dtr, dho, ddays, out["dy_none"] = chooser_day_split({tk: (dts.get(tk), v[1]) for tk, v in first.items()}, where)
         out.update(dy_train_n=len(dtr), dy_hold_n=len(dho), dy_hold_days=len(ddays), dy_train_mean=(sum(dtr) / len(dtr)) if dtr else None,
                    dy_hold_mean=(sum(dho) / len(dho)) if dho else None)
         if len(dtr) >= 2:

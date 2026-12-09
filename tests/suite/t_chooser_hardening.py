@@ -207,6 +207,11 @@ ok("days: two dates are not enough", G(two_days, group="nba", min_days=3)["verdi
 ok("days: twelve dates qualify", G(three_days, group="nba", min_days=3)["verdict"] == "QUALIFIES" and G(three_days, group="nba", min_days=3)["days"] == 12)
 ok("days: the date is the episode's FIRST row (copies on later days do not add days)",
    G(one_day + [dict(r, ts=r["ts"] + (1 + i % 5) * DAY) for i, r in enumerate(one_day)], group="nba", min_days=3)["days"] == 1)
+exact3 = [dict(r, ts=BASE + (i % 3) * DAY + i) for i, r in enumerate(one_day)]
+exact2 = [dict(r, ts=BASE + (i % 2) * DAY + i) for i, r in enumerate(one_day)]
+ok("days: the min_days=3 boundary is exact: 3 dates count as 3 and meet the floor, 2 dates count as 2 and do not",
+   G(exact3, group="nba", min_days=3)["days"] == 3 and G(exact2, group="nba", min_days=3)["days"] == 2 and G(exact2, group="nba", min_days=3)["verdict"] == "COLLECTING"
+   and G(exact3, group="nba", min_days=4)["verdict"] == "COLLECTING")
 ok("days: the live floor is 3", E.CHOOSER["live_days"] == 3)
 for act, lg, n in (("SELL", "nba", 30), ("CUT", "nba", 30), ("HEDGE", "nba", 40)):
     clear(); fill(act, lg, n, 60.0)

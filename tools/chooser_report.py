@@ -26,7 +26,7 @@ import datetime as dt
 
 ACTIONS = ("HOLD", "SELL", "HEDGE", "CUT")
 MIN_N, TRAIN_MIN, HOLD_MIN, T_BAR, HOLDOUT, BOOT_N, BOOT_PCT = 20, 10, 3, 2.0, 0.30, 1000, 0.05
-DAY_SALT, HOLD_DAYS, SE_MULT = "chooser-fixed-holdout-day-v1", 2, 1.0     # (#238) twin of the engine's day split
+DAY_SALT, HOLD_DAYS, SE_MULT, DAY_CUTOVER_S = "chooser-fixed-holdout-day-v1", 2, 1.0, 6 * 3600     # (#238) twin of the engine's day split
 FIXED_PCT, FIXED_SALT = 30, "chooser-fixed-holdout-v1"     # (#236) twin of the engine's CH_FIXED: 30 of every 100 bets, by a hash of the bet's id
 
 
@@ -68,11 +68,16 @@ def low_end(xs, seed, n=BOOT_N):
 
 
 def day_key(league, ts):
-    """Twin of the engine's chooser_day_key: league plus the local calendar date of the bet's first disagreeing row; None when unusable."""
+    """Twin of the engine's chooser_day_key: league plus the US Eastern calendar date (6 a.m. cutover) of the bet's first disagreeing row; None when unusable."""
     try:
         if not isinstance(league, str) or not league.strip() or isinstance(ts, bool) or not isinstance(ts, (int, float)) or not math.isfinite(ts):
             return None
-        return league.strip() + "|" + dt.datetime.fromtimestamp(ts).date().isoformat()
+        try:
+            from zoneinfo import ZoneInfo
+            zone = ZoneInfo("America/New_York")
+        except Exception:
+            zone = dt.timezone(dt.timedelta(hours=-5))
+        return league.strip() + "|" + dt.datetime.fromtimestamp(ts - DAY_CUTOVER_S, tz=zone).date().isoformat()
     except Exception:
         return None
 
@@ -88,7 +93,7 @@ def gate(rows, group=None, min_n=MIN_N):
            "hold_mean": None, "t": None, "boot_low": None, "by": {}, "fx_train_n": 0, "fx_hold_n": 0, "fx_none": 0,
            "fx_train_mean": None, "fx_hold_mean": None, "fx_t": None,
            "dy_train_n": 0, "dy_hold_n": 0, "dy_hold_days": 0, "dy_none": 0, "dy_hold_mean": None}
-    first, agree = {}, 0
+    first, agree, dayat = {}, 0, {}
     for r in sorted([r for r in rows if isinstance(r, dict)], key=lambda r: _num(r.get("ts")) or 0.0):
         g, ts = _num(r.get("gain_c")), _num(r.get("ts"))
         if g is None or ts is None or (group and group != "all" and (r.get("league") or "?") != group):
@@ -98,6 +103,7 @@ def gate(rows, group=None, min_n=MIN_N):
         if r["would_do"] == r["rules_did"]:
             agree += 1
             continue
+        dayat.setdefault(r.get("ticker"), (ts, r.get("league")))     # (#238) game day and league from the FIRST disagreeing row; a sale never moves them
         if r.get("acted"):     # a real live chooser sale replaces the bet's earlier model-valued row (as the engine's gate does)
             first[r.get("ticker")] = (ts, g, r.get("league") or "?", r["would_do"])
         else:
@@ -146,15 +152,19 @@ def gate(rows, group=None, min_n=MIN_N):
         return out
     out["verdict"] = "COLLECTING"       # (#238) and a pass also needs the by-game-day holdout (a whole league-day is train or holdout)
     dtr, dho, ddays = [], [], set()
-    for tk, x in first.items():
-        b = day_bucket(x[2], x[0])
-        if b is None:
-            out["dy_none"] += 1
-        elif b < FIXED_PCT:
-            dho.append(x[1])
-            ddays.add(day_key(x[2], x[0]))
-        else:
-            dtr.append(x[1])
+    try:
+        for tk, x in first.items():
+            dts_, dlg = dayat.get(tk, (None, None))
+            b = day_bucket(dlg, dts_)
+            if b is None:
+                out["dy_none"] += 1        # no league (or no time): left out of both sides, as in the engine
+            elif b < FIXED_PCT:
+                dho.append(x[1])
+                ddays.add(day_key(dlg, dts_))
+            else:
+                dtr.append(x[1])
+    except Exception:
+        return out                         # fail closed: COLLECTING
     out.update(dy_train_n=len(dtr), dy_hold_n=len(dho), dy_hold_days=len(ddays), dy_hold_mean=(sum(dho) / len(dho)) if dho else None)
     if len(dho) < HOLD_MIN or len(dtr) < TRAIN_MIN or len(ddays) < HOLD_DAYS:
         return out
