@@ -165,6 +165,7 @@ with sync_playwright() as pw:
     check("no page errors on failure", not errs)
     pg.context.close()
 
+    state["v"], state["c"] = VIEW, CVIEW
     pg, errs = fresh(br)
     until(pg, "!!document.querySelector('.sv-c')", 20)
     pg.click(".sv-c"); until(pg, "!!document.querySelector('.sv-row')", 10)
@@ -188,7 +189,7 @@ with sync_playwright() as pw:
     check("no page errors with the switch", not errs)
     pg.context.close()
 
-    state["c"] = CEMPTY
+    state["v"], state["c"] = VIEW, CEMPTY
     pg, errs = fresh(br)
     until(pg, "!!document.querySelector('.sv-c')", 20)
     pg.click(".sv-c"); until(pg, "!!document.querySelector('.sv-row')", 10)
@@ -197,7 +198,7 @@ with sync_playwright() as pw:
     check("College with no games says so in words, switch still there", "Nothing planned yet" in pg.evaluate(TXT) and pg.evaluate("document.querySelectorAll('#modal .sv-sb').length") == 2)
     pg.context.close()
 
-    state["c"] = dict(CVIEW, stale=True, age_min=95)
+    state["v"], state["c"] = VIEW, dict(CVIEW, stale=True, age_min=95)
     pg, errs = fresh(br)
     until(pg, "!!document.querySelector('.sv-c')", 20)
     pg.click(".sv-c"); until(pg, "!!document.querySelector('.sv-row')", 10)
@@ -206,7 +207,7 @@ with sync_playwright() as pw:
     check("College old prices show the plain banner", "Prices are old, last checked 2 hours ago." in pg.evaluate(TXT))
     pg.context.close()
 
-    state["c"] = "err"
+    state["v"], state["c"] = VIEW, "err"
     pg, errs = fresh(br)
     until(pg, "!!document.querySelector('.sv-c')", 20)
     pg.click(".sv-c"); until(pg, "!!document.querySelector('.sv-row')", 10)
