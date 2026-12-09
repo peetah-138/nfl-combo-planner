@@ -6,6 +6,7 @@
 #  C  week boundaries (fs_week_key is the oracle): Monday night is still this week, next week's rows never show
 #  D  no dollar sign anywhere, no jargon, whole-percent chances only
 #  E  bad input never raises; a corrupt buffer gives an honest empty view
+#  G  college football (ncaaf): its own Thursday-Saturday week, Tuesday roll, no full-slate combo, no leakage from the NFL rows
 #  F  display only: nothing but the endpoint reads slate_view, and calling it changes no state
 import os, re, json, copy, tempfile, importlib.util, traceback, datetime as dt
 os.environ["COMBOWATCH_HOME"] = os.path.abspath("wahome")
@@ -175,6 +176,57 @@ def E():
     reset()
 
 
+CE = lambda i: f"KXNCAAFGAME-26DEC0{5 if i else 4}C{i:02d}XX"
+CTK = lambda i: f"{CE(i)}-H{i}"
+FRI, SAT = utc(2026, 12, 5, 1, 0), utc(2026, 12, 6, 0, 0)               # Friday 5pm and Saturday 4pm Pacific
+
+
+def crow(key, bt, i, kick, **kw):
+    r = dict.fromkeys(M.SLATE_COLS)
+    r.update(wk=kw.pop("wk", "2026-12-03"), league="ncaaf", key=key, ts=NOW, game=CE(i), games=CE(i), bet_type=bt, n_legs=1, planned=kw.pop("planned", 1),
+             skip_reason=kw.pop("skip", ""), bought=kw.pop("bought", 0), won=kw.pop("won", None), chance=0.62, kick=kick, tickers=CTK(i) if bt != "none" else "", label="x")
+    r.update(kw)
+    M.SLATE_PLAN["buf"][(r["wk"], "ncaaf", key)] = r
+    return r
+
+
+def G():
+    reset()
+    for i, k in enumerate((FRI, SAT, SAT)):
+        M.KICKOFF[CE(i)] = dt.datetime.fromtimestamp(k, dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        M.SLATE_PLAN["labels"][CE(i)] = f"CAway{i} at CHome{i}"
+        M.PICK_NAME[CTK(i)] = f"CHome{i}"
+    crow("c0", "single", 0, FRI)
+    crow("c1", "single", 1, SAT, bought=1, won=1)
+    crow("c2", "none", 2, SAT, planned=0, skip="skip: no edge")
+    row("s1", "single", [EV(1)], [TK(1)], SUN)                                # an NFL row in the same buffer must not show for college
+    M.SINGLES["items"] = [{"t": CTK(0), "state": "open"}]
+    v = M.slate_view("ncaaf", NOW)                                            # Wednesday: the coming Thursday's week
+    es = [g["e"] for g in v["games"]]
+    ok("G college shows its own games in kickoff order, no NFL leakage", v["ok"] and v["league"] == "ncaaf" and es == [CE(0), CE(1), CE(2)], es)
+    ok("G college week is the Thursday's date", v["week"] == "2026-12-03", v["week"])
+    ok("G college uses the same plain sentence", v["summary"].startswith("We have bets on 2 of 3 games") and v["summary"].endswith("."), v["summary"])
+    ok("G college has no full-slate combo", v["full"] is None)
+    ok("G college states read like the NFL's", game(v, CE(0))["state"] in ("hold", "wait") and game(v, CE(1))["state"] == "won" and game(v, CE(2))["state"] == "skip"
+       and game(v, CE(2))["word"] == "Skipped (no good price)", [(g["state"], g["word"]) for g in v["games"]])
+    ok("G a held college single opens the game card", game(v, CE(0))["open"] == {"kind": "single", "t": CTK(0)}, game(v, CE(0))["open"])
+    ok("G the NFL view is unchanged by college rows", [g["e"] for g in M.slate_view("nfl", NOW)["games"]] == [EV(1)])
+    sat_eve = M.slate_view("ncaaf", utc(2026, 12, 6, 4, 0))                   # Saturday 8pm Pacific
+    ok("G Saturday night still shows the week", sat_eve["ok"] and sat_eve["week"] == v["week"], sat_eve["week"])
+    for lbl, t in (("Sunday", utc(2026, 12, 6, 20, 0)), ("Monday", utc(2026, 12, 7, 20, 0))):
+        ok(f"G {lbl} still shows the weekend's results", M.slate_view("ncaaf", t)["week"] == v["week"], M.slate_view("ncaaf", t)["week"])
+    ok("G Tuesday has no rows for the coming week, so it shows the week just played", M.slate_view("ncaaf", utc(2026, 12, 8, 20, 0))["week"] == v["week"])
+    crow("n0", "single", 0, utc(2026, 12, 11, 2, 0), wk="2026-12-10")
+    M.KICKOFF[CE(0)] = "2026-12-11T02:00:00Z"
+    tue = M.slate_view("ncaaf", utc(2026, 12, 8, 20, 0))
+    ok("G Tuesday rolls to the coming Thursday's week once it has rows", tue["week"] == "2026-12-10", tue["week"])
+    ok("G a week with no rows is honest", M.slate_view("ncaaf", utc(2026, 11, 1))["ok"] is False and "No slate" in M.slate_view("ncaaf", utc(2026, 11, 1))["summary"])
+    blob = json.dumps(v)
+    ok("G no dollar sign or money fields in the college view", "$" not in blob and '"cost"' not in blob and '"ret"' not in blob, blob[:120])
+    ok("G an unknown league still falls back to an honest empty view", M.slate_view("nba", NOW)["ok"] is False)
+    reset()
+
+
 def F():
     reset()
     row("s1", "single", [EV(1)], [TK(1)], SUN)
@@ -208,5 +260,5 @@ def F():
     ok("F the function body never fetches or writes", not re.search(r"\b(store_x|store_w|requests\.|urlopen|http_get|kalshi_\w+\(|place_order|sell_|buy_)", body), re.findall(r"\b(store_x|requests\.|urlopen)", body))
 
 
-for n, f in (("A", A), ("B", B), ("C", C), ("D", D), ("E", E), ("F", F)):
+for n, f in (("A", A), ("B", B), ("C", C), ("D", D), ("E", E), ("G", G), ("F", F)):
     section(n, f)

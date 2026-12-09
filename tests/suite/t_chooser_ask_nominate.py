@@ -486,11 +486,11 @@ ready(real=0.3); E.chooser_ask_run = mm; n, cands, asked = RUN(); E.chooser_ask_
 ok("mutant: writing the old rule's slot on every ask is caught (a failed ask leaves it alone)", "C1" in asked)
 
 # ---- nominee mutants
-mm = mutate("chooser_ask_nominee", "if not chooser_live_gate(league, now, action)[0]:\n            return None", "if False:\n            return None")
+mm = mutate("chooser_ask_nominee", "if not _chooser_allowed(t, league, now, action)[0]:\n            return None", "if False:\n            return None")
 fresh(price=SELL_P, gt=mkgate(sell="COLLECTING")); real_nm = E.chooser_ask_nominee; E.chooser_ask_nominee = mm
 r_ = N(); E.chooser_ask_nominee = real_nm
 ok("mutant: dropping the league gate is caught", r_ is not None)
-mm = mutate("chooser_ask_nominee", "chooser_live_gate(league, now, action)[0]", 'chooser_live_gate(league, now, "SELL")[0]')
+mm = mutate("chooser_ask_nominee", "_chooser_allowed(t, league, now, action)[0]", '_chooser_allowed(t, league, now, "SELL")[0]')
 fresh(price=CUT_P, gt=mkgate(sell="QUALIFIES", cut="COLLECTING")); E.chooser_ask_nominee = mm
 r_ = N(); E.chooser_ask_nominee = real_nm
 ok("mutant: checking the SELL gate for a CUT verdict is caught", r_ is not None)

@@ -205,8 +205,19 @@ def f_card():
     h = mk(0.38)
     before = dict(E.MINE["peak"])
     v = E.smart_trigger(T, h)
-    ok("F low win chance: the text says it won't sell and the chip does not promise a sale", "won't sell while the win chance is 38%, under 50%" in v["smart_txt"] and v["smart_chip"] == "waiting, win chance 38% is below the 50% needed" and v["smart_state"] == "", v)
+    ok("F low win chance: the text says it won't sell and the chip does not promise a sale", v["smart_txt"] == "Smart sell is not selling right now: selling now would give up more than it locks in." and "%" not in v["smart_txt"] and v["smart_chip"] == 'selling now would give up more than it locks in' and "%" not in v["smart_chip"] and v["smart_state"] == "", v)
     ok("F it touches no peak", E.MINE["peak"] == before)
+    saved_cv = E.card_verdict
+    try:
+        for ver, gate, want in (("hold", False, "Holding: selling now would give up more than it locks in"), ("sell", True, "Selling: locking in a profit beats waiting"),
+                                ("cut", True, "Cutting: what is left is worth less than the offer"), ("hedge", True, "Hedging: a small side bet protects more than it costs"),
+                                ("sell", False, E.CARD_BACKUP_LINE), ("", False, E.CARD_BACKUP_LINE)):
+            E.card_verdict = lambda t, h, ver=ver, gate=gate: {"ch_verdict": ver, "ch_reason": "", "ch_gate": gate}
+            ok("F card line for %s (gate %s)" % (ver or "no verdict", gate), E.chooser_card_line(T, h) == want, E.chooser_card_line(T, h))
+        E.card_verdict = lambda t, h: 1 / 0
+        ok("F card line never raises: the backup sentence", E.chooser_card_line(T, h) == E.CARD_BACKUP_LINE)
+    finally:
+        E.card_verdict = saved_cv
     h = mk(0.7)
     v = E.smart_trigger(T, h)
     ok("F no real offer: text and chip say a real Kalshi offer of the bar is needed", "ask Kalshi for a real offer once the estimate reaches $" in v["smart_txt"] and v["smart_chip"].startswith("will ask Kalshi") and v["smart_chip"].endswith(chr(36)+"%.2f" % v["smart_at"]), v)
@@ -216,7 +227,7 @@ def f_card():
     ok("F lock-in is said in plain words", "Lock in arms" not in v["smart_txt"] and (v["lock_at"] is None or isinstance(v["lock_at"], float)))
     h = mk(0.7, offer=1.0)
     v = E.smart_trigger(T, h)
-    ok("F an offer under the bar is just reported", v["smart_state"] == "" and "it is $1.00 now" in v["smart_txt"] and v["smart_chip"].startswith("waiting, offer $1.00 is below the $"), v)
+    ok("F an offer under the bar is just reported", v["smart_state"] == "" and "it is $1.00 now" in v["smart_txt"] and v["smart_chip"] == 'selling now would give up more than it locks in' and "$" not in v["smart_chip"], v)
     for name, kw, word in (("Pause", {"paused": True}, "paused"), ("the daily limit", {"cap": True}, "daily limit used")):
         setup_trade(**kw); h = mk(0.7, offer=9.0)
         v = E.smart_trigger(T, h)
@@ -354,12 +365,12 @@ def k_loss_chip():
         setup_trade(); h = mk(0.11)
         cfg(None)
         v = E.smart_trigger(T, h)
-        ok("K take profit says the live chance and the bar", v["smart_profit"] == "Take profit: waiting, win chance 11% is below the 50% needed", v)
+        ok("K take profit says who is deciding, in plain words", v["smart_profit"] == "Take profit: selling now would give up more than it locks in" and "%" not in v["smart_profit"], v)
         ok("K loss cut off: this league hasn't earned it", v["loss_chip"] == "Loss cut: off (this league has not earned automatic loss cuts yet)", v)
         cfg(0.2, played=0.2)
         ok("K loss cut waits for half the game", E.smart_trigger(T, h)["loss_chip"] == "Loss cut: waiting for half the game", E.smart_trigger(T, h))
         cfg(0.2, played=0.7)
-        ok("K loss cut armed at its win chance", E.smart_trigger(T, h)["loss_chip"] == "Loss cut: armed at 20% win chance")
+        ok("K loss cut armed: plain words, no percent bar", E.smart_trigger(T, h)["loss_chip"] == "Loss cut: selling now would give up more than it locks in" and "%" not in E.smart_trigger(T, h)["loss_chip"])
         cfg(0.2, prog=0.6, played=0.3)
         ok("K a learned game share is named", E.smart_trigger(T, h)["loss_chip"] == "Loss cut: waiting for 60% of the game")
         cfg(0.2, played=0.7); setup_trade(paused=True)
@@ -373,7 +384,7 @@ def k_loss_chip():
         ok("K Smart sell off: the loss line says so", "Smart sell is off" in E.smart_trigger(T, mk(0.7))["loss_chip"])
         E.CFG["smart_sell"] = True
         setup_trade(); v = E.smart_trigger(T, mk(0.7, offer=1.0))
-        ok("K the offer, not the chance, is what is short", v["smart_profit"].startswith("Take profit: waiting, offer $1.00 is below the $"), v)
+        ok("K the offer, not the chance, is what is short", v["smart_profit"] == "Take profit: selling now would give up more than it locks in" and "$" not in v["smart_profit"], v)
         ok("K nothing else changed: no peak or sell state", v["smart_state"] == "")
         js = open(os.path.join(REPO, "watcher", "spa", "live.js")).read()
         ok("K the card shows both lines under one Smart sell block", "ssLines" in js and "x.smart_profit" in js and "x.loss_chip" in js and "ssChip(c)+ssLines(c)" in js)
