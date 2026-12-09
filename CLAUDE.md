@@ -4084,9 +4084,9 @@ them.
 **Known limit.** The gate is read again every 10 minutes on a growing record, and its holdout is the newest 30% of that record, so it is
 not a fixed, untouched holdout: repeated looks can pass a league by chance. The holdout minimum is unchanged (3) to keep PR A's recorded
 behaviour byte-identical; the live sales' own results now feed the same gate and pull a league back out if they do worse. A fixed holdout
-was added in change 236 (see `docs/changes/236-chooser-fixed-holdout.md`): a bet is holdout or train once, by a hash of its id, and a pass needs both the
+was added in change 236 (see the Release 179 section "Chooser gate: a fixed holdout"): a bet is holdout or train once, by a hash of its id, and a pass needs both the
 rolling rule and the fixed rule. That split was per bet, so combos on the same game day (which win and lose together) landed on both sides. Change 238
-(`docs/changes/238-chooser-holdout-by-day.md`) adds a second fixed holdout split by league and game day (fixed US Eastern time, 6 a.m. cutover), so a whole day is train or holdout; it needs
+(see "Chooser gate: the fixed holdout is split by game day" in the Release 179 sections) adds a second fixed holdout split by league and game day (fixed US Eastern time, 6 a.m. cutover), so a whole day is train or holdout; it needs
 2 or more holdout days as well as 3 holdout bets, and a holdout mean at least one standard error above 0. Still tightening only, and a pass still
 needs every earlier check. The game day is the Eastern date of the bet's first disagreeing row, never moved by a later sale and never dependent on the machine's time zone (the rows record no separate game date), and the gate is
 still re-read every 10 minutes, so repeated looks are not eliminated, only made harder to pass by chance.
@@ -4236,7 +4236,7 @@ back, result overwritten) are caught (G).
   `max(q·P − λ·P·√(q(1−q)), floor × cost)`, q ≥ 0.5 (`EXIT_Q_MIN`; never lowered by self-tuning since #306); λ from the sport's swing and time left (×1.3 at a slate
   checkpoint); lock-in after a big run-up drops 20%; take-profit % optional (default off — the old 75% default was
   migrated off). There is **no 80% floor** (removed at Pete's request).
-- **Cautious default loss cut (Pete, option A; `docs/changes/loss-cut-default.md`).** The learned "cut loss" in
+- **Cautious default loss cut (Pete, option A).** The learned "cut loss" in
   `exit_policy` is ON from day one at a **12.5% win chance for every league's COMBOS** (`LOSS_CUT_DEFAULT`; `smart_params`
   adds `loss` + `loss_src: "default"` when the league has no own value; singles never get it). EVERY existing guard is
   unchanged (`stop_loss_leg`: fresh score, not halftime, at least half the game, pick under 50% and 20+ points under
@@ -4663,7 +4663,7 @@ back, result overwritten) are caught (G).
   `t_safety.py`, `t_tune.py`/`t_replaypolicy.py` (smart_tune with the switch off), `test_knobshadow_ui.py` (both cards),
   `test_knobs_ui.py`, `test_analytics.py` (the Settings switch, on by default, saves both ways).
 - **Self-tuning: the brake on expectation, real offers in the judge, the slip split (issue #228, PR4).**
-  Builds on PR3 (`docs/changes/228-pr3-exit-live.md`). Same switch (`knobs_live`, on by default; **off = byte-identical**:
+  Builds on PR3. Same switch (`knobs_live`, on by default; **off = byte-identical**:
   every exit decision and every automatic sale's slip are exactly as before this PR). Pause, can_trade / the Pi, rule 8,
   caps failing closed, fresh score/price age, in play and a real fresh offer before any sale are untouched.
   - **The brake, Pete's two rulings (2026-11-22, #284).**

@@ -24,7 +24,7 @@
 .sv-when{margin-top:2px;font-size:var(--t-sm);color:var(--mute)}
 .sv-ps{margin-top:var(--s2);display:flex;flex-direction:column;gap:var(--s1);border-top:1px solid var(--line);padding-top:var(--s2)}
 .sv-p{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px var(--s3);font:inherit;color:inherit;text-align:left;background:none;border:0;padding:0;min-width:0}
-button.slp{min-height:var(--hit);padding:var(--s1) 0;width:100%}
+button.sv-p.tap{min-height:44px;padding:var(--s1) 0;width:100%;cursor:pointer}button.sv-p.tap:active{transform:scale(.985)}
 .sv-pn{font-size:var(--t-base);font-weight:600}.sv-pn small{font-weight:500;color:var(--mute);font-size:var(--t-sm)}
 .sv-pw{font-size:var(--t-sm);font-weight:700;color:var(--sub);margin-left:auto}
 .sv-pw.hold,.sv-pw.won{color:var(--yes)}.sv-pw.live,.sv-pw.wait{color:var(--live)}.sv-pw.lost{color:var(--no)}.sv-pw.sold{color:var(--acc)}
@@ -34,4 +34,4 @@ button.slp{min-height:var(--hit);padding:var(--s1) 0;width:100%}
 .sv-foot{margin-top:var(--s4);font-size:var(--t-sm);line-height:1.45}
 @keyframes sv-rise{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
 @keyframes sv-in{from{opacity:.55;transform:translateY(6px)}to{opacity:1;transform:none}}
-@media (prefers-reduced-motion:reduce){.sv-c,.sv-row{animation:none}.sv-c:active,.sv-row.tap:active{transform:none}}
+@media (prefers-reduced-motion:reduce){.sv-c,.sv-row{animation:none}.sv-c:active,.sv-row.tap:active,button.sv-p.tap:active{transform:none}}

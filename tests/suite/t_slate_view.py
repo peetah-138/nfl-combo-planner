@@ -78,7 +78,7 @@ def A():
     ok("A sold: bought, not held, unresolved, before kickoff", st.get(EV(4)) == "sold", st)
     ok("A skip: plain reason, never the word edge", st.get(EV(5)) == "skip" and "edge" not in game(v, EV(5))["word"].lower() and "Skipped" in game(v, EV(5))["word"], game(v, EV(5))["word"])
     ok("A one row per game, in kickoff order", [g["e"] for g in v["games"]] == [EV(i) for i in range(6)], [g["e"] for g in v["games"]])
-    ok("A summary is one plain sentence with counts", v["summary"].startswith("5 of 6 games covered") and v["summary"].endswith("."), v["summary"])
+    ok("A summary is one plain sentence with counts", v["summary"].startswith("We have bets on 5 of 6 games") and v["summary"].endswith("."), v["summary"])
     ok("A game labels come from the plan", game(v, EV(1))["label"] == "Away1 at Home1")
     h = M.slate_view("nfl", NOW)                                              # Wednesday: nothing started
     ok("A holding before kickoff", game(h, EV(0))["state"] in ("wait", "hold"))
