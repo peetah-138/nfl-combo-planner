@@ -13,7 +13,7 @@ from urllib.parse import quote, unquote
 import requests
 
 SEED = None  # leave as is
-VERSION = "2026.12.08.178"
+VERSION = "2026.12.09.179"
 UPDATE_URL = "https://raw.githubusercontent.com/peetah-138/nfl-combo-planner/main"   # new versions (your GitHub repo)
 
 # Starting values. The settings screen changes these for you and remembers them.
@@ -28264,7 +28264,7 @@ FAL_NOT_WIRED = (
     ("Broad practice run", "it has no pass mark yet, and no full-auto number depends on it"),
     ("Ranking practice run", "paper only: it has no pass mark yet, and no full-auto number depends on it"),
     ("Slate practice run", "it has no pass mark yet, and no full-auto number depends on it"),
-    ("Slate allocation practice run", "paper only: its pass mark is measured and reported, but nothing uses it unless the Weekly slate feed switch (off by default) is on, and then only in a league whose practice slate has clearly beaten what was really bought; otherwise no full-auto number depends on it"),
+    ("Slate allocation practice run", "paper only: nothing uses it unless the Weekly slate feed switch (off by default) is on, and then only in a league whose practice slate has clearly beaten what was really bought"),
     ("Prop practice run", "it has no pass mark yet, and no full-auto number depends on it"),
     ("Bitcoin daily ladder practice run", "paper only: it has no pass mark yet, and no full-auto number depends on it"),
     ("Weekly gas practice run", "paper only: it has no pass mark yet, and no full-auto number depends on it"),
@@ -49368,7 +49368,7 @@ def slate_view(code="nfl", now=None):
         for p in {id(p): p for g in out_games for p in g["pieces"]}.values():
             counts[p["state"]] = counts.get(p["state"], 0) + 1
         out_games.sort(key=lambda g: (g["kick"] or 9e12, g["e"]))
-        bits = [f"{counts['covered']} of {counts['games']} games covered"]
+        bits = [f"We have bets on {counts['covered']} of {counts['games']} games"]
         for k, w in (("hold", "held"), ("live", "under way"), ("wait", "waiting"), ("sold", "sold"), ("won", "won"), ("lost", "lost")):
             if counts[k]:
                 bits.append(f"{counts[k]} {w}")

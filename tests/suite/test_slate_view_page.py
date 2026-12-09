@@ -56,7 +56,7 @@ GAMES = [
     grow(6, "Dolphins at Pats", "live", "Under way", [piece("Dolphins to win", "live", "Under way", "Game under way", 44)]),
 ]
 VIEW = {"ok": True, "league": "nfl", "week": "2026-12-07", "week_label": "Week of Dec 3",
-        "summary": "6 of 7 games covered, 1 held, 1 waiting, 1 sold, 1 won, 1 lost, 1 under way.",
+        "summary": "We have bets on 6 of 7 games, 1 held, 1 waiting, 1 sold, 1 won, 1 lost, 1 under way.",
         "counts": {}, "games": GAMES, "age_min": 3, "stale": False,
         "full": {"state": "wait", "word": "Waiting to buy", "covers": 7, "total": 7, "alive": None, "won_legs": None, "doing": "Waiting for the games to be priced.",
                  "open": None, "long_shot": "A long shot: it only wins if every game it covers goes our way, so most weeks it does not."}}
@@ -93,7 +93,7 @@ with sync_playwright() as pw:
     br = pw.chromium.launch()
     pg, errs = fresh(br)
     until(pg, "!!document.querySelector('.sv-c')", 20)
-    check("the entry card shows on Live with the plain sentence", pg.evaluate("(document.querySelector('.sv-c')||{}).innerText||''").find("6 of 7 games covered") >= 0)
+    check("the entry card shows on Live with the plain sentence", pg.evaluate("(document.querySelector('.sv-c')||{}).innerText||''").find("We have bets on 6 of 7 games") >= 0)
     check("the card says what it is", "this week's slate" in pg.evaluate("((document.querySelector('.sv-c')||{}).textContent||'').toLowerCase()"))
     check("the entry card is a button", pg.evaluate("(document.querySelector('.sv-c')||{}).tagName") == "BUTTON")
     pg.click(".sv-c")
@@ -102,7 +102,7 @@ with sync_playwright() as pw:
     check("one row per game", len(rows) == 7)
     check("rows keep kickoff order as sent", [r["t"] for r in rows] == [g["label"] for g in GAMES])
     check("each row shows its plain status word", [r["w"] for r in rows] == [g["word"] for g in GAMES])
-    check("the summary sentence is the page headline", "6 of 7 games covered" in pg.evaluate("document.querySelector('.sv-sum').innerText"))
+    check("the summary sentence is the page headline", "We have bets on 6 of 7 games" in pg.evaluate("document.querySelector('.sv-sum').innerText"))
     check("the per-piece doing-now wording shows", "Smart check: holding for now" in pg.evaluate(TXT))
     check("the chance shows as a whole percent", "58% chance" in pg.evaluate(TXT))
     check("the full-slate combo sits at the bottom, in words, as a long shot",
