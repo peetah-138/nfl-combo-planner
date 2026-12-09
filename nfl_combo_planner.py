@@ -39398,7 +39398,7 @@ def _chooser_inputs_single(x, now=None):
 # League offsets (intercept and z weight) are fitted on top of the family's pooled weights and shrunk toward 0 by a ridge, so a league with
 # little data stays on the pooled fit.
 LQS = {"v": "v0", "eps": 0.02, "z_cap": 8.0, "sd": {"football": 13.5, "basketball": 11.0, "hockey": 2.3, "other": 1.0},
-       "family": {"nfl": "football", "ncaaf": "football", "nba": "basketball", "ncaamb": "basketball", "ncaawb": "basketball",
+       "family": {"nfl": "football", "ncaaf": "football", "nba": "basketball", "ncaamb": "basketball", "ncaawb": "basketball", "euroleague": "basketball",
                   "nhl": "hockey", "ahl": "hockey"},
        "state_w": (1.7, 0.2, 0.0),                 # untuned starting point for the shadow row: ~ the normal curve (1.7 = logistic stand-in for it); poss weight below
        "poss_w": {"football": 0.2, "basketball": 0.0, "hockey": 0.0, "other": 0.0},
@@ -39637,6 +39637,8 @@ def lqs_hook(t, side, inp):
         mid = (bid + ask) / 2.0
         code = ticker_sport(t) or ""
         fam = lqs_family(code)
+        if fam == "other":                                     # soccer, tennis, UFC: no fitted scale (sd 1.0 would be made up), so no shadow numbers
+            return {}
         lead = int(sc.get("me") or 0) - int(sc.get("opp") or 0)
         frac = min(max(float(sc["frac"]), 0.0), 1.0)
         who = lr_possession(code, sc)[0]                       # the recorder's own reader: dict lookups in the cached scores, no call
@@ -40031,7 +40033,10 @@ def _lqs_add_columns():
     good = True
     for col_, typ_ in (("lqs_mid", "real"), ("lqs_state", "real"), ("lqs_stack", "real"), ("lqs_d", "real"), ("lqs_t", "real"), ("lqs_poss", "integer"), ("lqs_v", "text")):
         if not any(c.get("name") == col_ for c in store_rows("pragma table_info(chooser_shadow)")):
-            good = (_add_column("chooser_shadow", col_, typ_, quiet=True) is not None) and good
+            if _add_column("chooser_shadow", col_, typ_, quiet=True) is None:
+                if good:                                         # ONE note per pass (quiet=True hides the add's own error line)
+                    console_note(f"live_q_stack: could not add chooser_shadow.{col_}; the shadow columns stay off")
+                good = False
     return good
 
 
@@ -40868,8 +40873,8 @@ def chooser_grad_refresh(now=None, force=False):
             CH_GRAD.update(at=0.0, fr={"SELL": {}, "CUT": {}, "HEDGE": {}})
             return
         posts = chooser_grad_posts(now)
-        fills = (store_rows("select count(*) n from chooser_shadow where acted=1 and would_do in ('SELL','CUT')") or [{"n": 0}])[0]["n"] or 0
-        sx = store_rows("select ticker, ts, giveup, would_do from chooser_shadow where acted=1 and source='explore' and ts>=?", (now - GRAD["week"],)) or []   # ONE read: the total and the flush set come from the same rows
+        fills = (store_rows_strict("select count(*) n from chooser_shadow where acted=1 and would_do in ('SELL','CUT')") or [{"n": 0}])[0]["n"] or 0   # strict: a failed read raises, so the old totals stay (fail closed) rather than publishing zero spend and opening the budget
+        sx = store_rows_strict("select ticker, ts, giveup, would_do from chooser_shadow where acted=1 and source='explore' and ts>=?", (now - GRAD["week"],)) or []   # ONE read: the total and the flush set come from the same rows
         spent, acts = 0.0, len(sx)
         for r in sx:
             try:
@@ -40896,7 +40901,7 @@ def chooser_grad_refresh(now=None, force=False):
                 fr[a][lg] = {"frac": f, "p": pst.get("p"), "n": pst.get("n"), "back": k}
         CH_GRAD.update(fr=fr, fills=int(fills), spent=float(spent), acts=acts, limit=float(limit), at=now)
     except Exception:
-        CH_GRAD.update(at=0.0, fr={"SELL": {}, "CUT": {}, "HEDGE": {}})
+        CH_GRAD.update(at=0.0, fr={"SELL": {}, "CUT": {}, "HEDGE": {}})   # spent / acts / limit are deliberately NOT touched: a failed read keeps the last good totals
 
 
 def chooser_live_fraction(league, action, now=None):
@@ -41004,6 +41009,15 @@ def chooser_grad_used(now=None):
         return float(CH_GRAD["spent"]) + sum(x[2] for x in CH_GRAD["pend"])
 
 
+def chooser_grad_count(now=None):
+    """Explore acts this week: the saved acted rows plus approvals not yet saved, read together under GRAD_LOCK so a refresh cannot pair an old count
+    with the flushed approvals."""
+    now = now or time.time()
+    with GRAD_LOCK:
+        CH_GRAD["pend"] = [x for x in CH_GRAD["pend"] if now - x[0] < GRAD["pend_ttl"]]
+        return int(CH_GRAD["acts"]) + len(CH_GRAD["pend"])
+
+
 def chooser_grad_budget_ok(value, limit=None, now=None):
     """True while the week's exploration give-up plus this act stays within the budget (15% of the effective daily cap) AND the week's explore acts
     (sales and holds that overruled a rule) are under GRAD["max_acts"]. `value` is the act's expected give-up vs holding in dollars (see `_grad_giveup`).
@@ -41014,7 +41028,7 @@ def chooser_grad_budget_ok(value, limit=None, now=None):
         now = now or time.time()
         used = chooser_grad_used(now)
         return (v is not None and v >= 0 and lim > 0 and used + v <= lim + 1e-9
-                and int(CH_GRAD["acts"]) + len(CH_GRAD["pend"]) < GRAD["max_acts"])
+                and chooser_grad_count(now) < GRAD["max_acts"])
     except Exception:
         return False
 

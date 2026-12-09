@@ -74,6 +74,17 @@ def time_folds(game_day, folds=FOLDS):
 
 
 # ---------------------------------------------------------------- loading live ticks
+def event_has_teams(E, ev, a, b):
+    """True when the event name's two team codes are exactly team `a` and team `b` (either order, an engine alias allowed for each). Never a
+    substring test (that read LA inside LAL and NO inside NOV). `ev` is the recorder's event (`KXNBAGAME-26NOV19LALBOS`, or just the last part)."""
+    m = E._LR_EVENT.match(str(ev).upper().rsplit("-", 1)[-1])
+    if not m:
+        return False
+    tail = m.group(1)
+    names = lambda c: (c,) + tuple(E.NFL_ALIAS.get(c, ())) + tuple(E.AHL_ALIAS.get(c, ()))
+    return any(tail in (x + y, y + x) for x in names(a) for y in names(b))
+
+
 def need(db, table, cols):
     have = {r[1] for r in db.execute("pragma table_info(%s)" % table).fetchall()}
     if not have:
@@ -86,7 +97,7 @@ def load_outcomes(path):
     """{ticker: 1/0} from wp_outcome in the history db (read-only), or {} with a reason."""
     if not path or not os.path.exists(path):
         return {}, "no history db"
-    db = sqlite3.connect("file:%s?mode=ro" % path, uri=True, timeout=3)
+    db = sqlite3.connect(Path(os.path.expanduser(path)).absolute().as_uri() + "?mode=ro", uri=True, timeout=3)
     try:
         why = need(db, "wp_outcome", ["ticker", "outcome"])
         if why:
@@ -96,12 +107,14 @@ def load_outcomes(path):
         db.close()
 
 
-def load_ticks(path, outcomes=None):
+def load_ticks(path, outcomes=None, E=None):  # E = the engine module (for its event reader and team aliases)
     """(rows, counts, why). A row: league, game, day, lead, t, poss, mid, y (the pick's team won). One market per game (the one with most
     quotes), the lead and possession from that team's view, the mid = its latest quote at or before the state row and under MAX_QUOTE_AGE_S old."""
     if not path or not os.path.exists(path):
         return None, None, "no live_ticks file"
-    db = sqlite3.connect("file:%s?mode=ro" % path, uri=True, timeout=3)
+    if E is None:
+        raise ValueError("load_ticks needs the engine module (E)")
+    db = sqlite3.connect(Path(os.path.expanduser(path)).absolute().as_uri() + "?mode=ro", uri=True, timeout=3)
     try:
         why = need(db, "lt_quote", ["ts", "ticker", "league", "game", "mid"]) or need(
             db, "lt_game", ["ts", "league", "game", "team_a", "team_b", "score_a", "score_b", "poss", "frac"])
@@ -122,20 +135,22 @@ def load_ticks(path, outcomes=None):
     cnt = {"markets": len(quotes), "unmapped": 0, "no_outcome": 0, "games": 0, "outcome_from_last_state": 0}
     # the market of an event -> the state game that shares the two team codes and overlaps in time (the most overlap wins)
     best = {}
+    matched = set()                            # events with at least one market that found its game
     for (lg, ev, tail, tk), qs in quotes.items():
         for (lg2, gid), ss in states.items():
             if lg2 != lg:
                 continue
             a, b = ss[0][1], ss[0][2]
-            if tail not in (a, b) or a not in ev or b not in ev:
+            if tail not in (a, b) or not event_has_teams(E, ev, a, b):
                 continue
             lo, hi = max(qs[0][0], ss[0][0]), min(qs[-1][0], ss[-1][0])
             if hi <= lo:
                 continue
+            matched.add((lg, ev))
             k = (lg, gid)
             if k not in best or len(qs) > best[k][0]:
                 best[k] = (len(qs), tk, tail, qs)
-    cnt["unmapped"] = len({(lg, ev) for (lg, ev, _t, _k) in quotes}) - len(best)
+    cnt["unmapped"] = len({(lg, ev) for (lg, ev, _t, _k) in quotes} - matched)
     rows = []
     for (lg, gid), (_n, tk, tail, qs) in best.items():
         ss = states[(lg, gid)]
@@ -213,7 +228,7 @@ def run_ticks(E, path, history_db, say):
     outcomes, why_o = load_outcomes(history_db)
     if history_db and why_o:
         say("RESULT stack_source ticks note=history outcomes unavailable (%s); winners read from the last state of each game" % why_o)
-    rows, cnt, why = load_ticks(path, outcomes)
+    rows, cnt, why = load_ticks(path, outcomes, E)
     if why:
         say("RESULT stack_source ticks SKIPPED %s" % why)
         return {}

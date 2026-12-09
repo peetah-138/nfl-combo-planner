@@ -212,9 +212,8 @@ def build_ticks(path, league="nba", n_games=60, per_day=6, mid_is_truth=True, se
     for g in range(n_games):
         day = g // per_day
         t0 = base_ts + day * 86400 + (g % per_day) * 3600
-        a, b = "AAA", "BBB"
-        ev = "26NOV%02dAAABBB" % (day + 1) if g % per_day == 0 else "26NOV%02dAAABBB%d" % (day + 1, g)   # one event string per game
-        ev = "26NOV%02d%s%s%d" % (day + 1, a, b, g)
+        a, b = "A" + chr(65 + g // 26 % 26) + chr(65 + g % 26), "B" + chr(65 + g // 26 % 26) + chr(65 + g % 26)   # exact team codes, unique per game
+        ev = "26NOV%02d%s%s" % (day + 1, a, b)
         gid = "game%d" % g
         lead0 = rnd.gauss(0, 6)
         sa = sb = 0
@@ -291,6 +290,22 @@ def t_report_pass():
     ok("and the verdict is whatever the gate says (PASS needs calibration too)", v["nba"] in ("PASS", "FAIL"))
 
 
+def t_join():
+    """(cleanups 2) the live-ticks join reads the event's two team codes exactly, never as a substring."""
+    ok("an exact pair joins, in either order", RP.event_has_teams(E, "KXNBAGAME-26NOV19LALBOS", "LAL", "BOS") and RP.event_has_teams(E, "26NOV19LALBOS", "BOS", "LAL"))
+    ok("LA is not inside LAL, and NO is not inside NOV", not RP.event_has_teams(E, "KXNBAGAME-26NOV19LALBOS", "LA", "BOS") and not RP.event_has_teams(E, "KXNBAGAME-26NOV19LALBOS", "NO", "LAL"))
+    ok("a different pair of teams does not join", not RP.event_has_teams(E, "KXNBAGAME-26NOV19LALBOS", "LAL", "MIA"))
+    ok("an event name that is not a game does not join", not RP.event_has_teams(E, "garbage", "LAL", "BOS"))
+    p = os.path.join(TMP, "lt_join.db")
+    build_ticks(p, n_games=12, per_day=6)
+    db = sqlite3.connect(p)
+    db.execute("insert into lt_quote values(1800000000.0,'KXNBAGAME-26NOV01ZZZYYY-ZZZ','nba','26NOV01ZZZYYY',0.4,0.6,0.5,'book')")   # an event with no recorded game
+    db.commit(); db.close()
+    rows, cnt, why = RP.load_ticks(p, None, E)
+    ok("an event with no game state is counted as not joined, once", why is None and cnt["unmapped"] == 1, cnt)
+    ok("the joined games are all counted", cnt["games"] + cnt["no_outcome"] == 12, cnt)
+
+
 def t_hist():
     cache = os.path.join(TMP, "cache")
     import gzip, json
@@ -356,6 +371,13 @@ def t_hook():
     espn(("LAL", "Los Angeles Lakers"), ("BOS", "Boston Celtics"), 60, 50, state="pre")
     ok("a game not in play gives nothing", E.lqs_hook(T, "yes", single_inp()) == {})
     espn(("LAL", "Los Angeles Lakers"), ("BOS", "Boston Celtics"), 60, 50, ball="a")
+    ok("EuroLeague uses the basketball spread; soccer, tennis and UFC are the other family", E.lqs_family("euroleague") == "basketball"
+       and all(E.lqs_family(c) == "other" for c in ("epl", "atp", "ufc", "mls", "unknown", "", None)))
+    E.SINGLES["mk"][T] = {"yes_bid_dollars": "0.70", "yes_ask_dollars": "0.74"}
+    real_ts = E.ticker_sport
+    E.ticker_sport = lambda t: "epl"
+    ok("a pick in the other family gets no shadow numbers (never a made-up spread of 1.0)", E.lqs_hook(T, "yes", single_inp()) == {})
+    E.ticker_sport = real_ts
     ok("the team with the ball reads +1", E.lqs_hook(T, "yes", single_inp())["lqs_poss"] == 1)
     espn(("LAL", "Los Angeles Lakers"), ("BOS", "Boston Celtics"), 60, 50, ball="b")
     ok("the other team's ball reads -1", E.lqs_hook(T, "yes", single_inp())["lqs_poss"] == -1)
@@ -431,7 +453,6 @@ def t_migration():
     n = E.chooser_flush(NOW)
     got = E.store_rows("select lqs_mid, lqs_state, lqs_stack, lqs_d, lqs_t, lqs_poss, lqs_v from chooser_shadow where ticker=?", (T,))
     ok("flush writes the shadow columns", n >= 1 and len(got) == 1 and abs(got[0]["lqs_mid"] - 0.72) < 1e-9 and got[0]["lqs_v"] == E.LQS["v"], got)
-    ok("flush writes a row with no shadow values (a combo) with NULLs", True)
     E.CH_BUF["rows"] = []
     E._chooser_put("rows", E._chooser_row(T, "yes", single_inp(kind="combo"), "HOLD", NOW + 1), ("r2", T), NOW + 1, force=True)
     E.chooser_flush(NOW + 1)
@@ -447,8 +468,33 @@ def t_migration():
     r1 = E._chooser_table()
     E._add_column = real_add
     ok("when only the shadow columns cannot be added the chooser table is still usable", r1 is True and E.CH_BUF.get("lqs_cols") is False, r1, E.CH_BUF.get("lqs_cols"))
+    # (cleanups 2) the failed add is told once on the console, and a flush with the shadow columns off still lands the row
+    full = os.path.join(TMP, "old3.db")                  # a full old-shape table, so the old insert can work
+    con = sqlite3.connect(full)
+    con.execute("create table chooser_shadow(id integer primary key autoincrement, ts real, ticker text, kind text, side text, league text, would_do text, "
+                "rules_did text, reason text, q real, lam real, cost_c real, bid_c real, slip real, hedge_c real, legs_left integer, live integer, "
+                "ev_hold real, ev_sell real, ev_hedge real, ev_cut real, rules_val_c real, out integer, held_c real, rules_c real, chooser_c real, "
+                "gain_c real, scored integer, acted integer, ev_dd real, rule_v integer, bid_src text, late_c real, gain_late_c real, source text, "
+                "contracts real, giveup real)")
+    con.commit(); con.close()
+    E.STORE["db"].close(); E.STORE["db"] = None
+    E.store_open(full)
+    notes = []
+    real_note = E.console_note
+    E.console_note = notes.append
+    E._add_column = lambda tb, col, typ, quiet=False: None if col.startswith("lqs_") else real_add(tb, col, typ, quiet)
+    E.CH_BUF["ddl"] = None
+    E._chooser_table()
+    E._add_column = real_add
+    E.console_note = real_note
+    ok("a failed shadow-column add prints exactly one note", len([n for n in notes if "live_q_stack" in n]) == 1, notes)
+    E.CH_BUF["rows"] = []; E.CH_BUF["seen"].clear()
+    ok("the failed add left the shadow columns off", E.CH_BUF.get("lqs_cols") is False and not any(c["name"].startswith("lqs_") for c in E.store_rows("pragma table_info(chooser_shadow)")))
+    E._chooser_put("rows", {"ts": NOW + 5, "ticker": "FLUSHOFF", "lqs_mid": 0.5, "lqs_v": "v0"}, ("r", "FLUSHOFF"), NOW + 5, force=True)
+    E.chooser_flush(NOW + 5)
+    ok("flush after a failed add: the old insert (without the shadow columns) still lands", E.store_rows("select count(*) n from chooser_shadow where ticker='FLUSHOFF'")[0]["n"] == 1)
 
 
 for n, f in (("math", t_math), ("calibration", t_calibration), ("fit", t_fit), ("split", t_split), ("gate", t_gate), ("report", t_report),
-             ("report_pass", t_report_pass), ("hist", t_hist), ("hook", t_hook), ("migration", t_migration)):
+             ("report_pass", t_report_pass), ("join", t_join), ("hist", t_hist), ("hook", t_hook), ("migration", t_migration)):
     section(n, f)
