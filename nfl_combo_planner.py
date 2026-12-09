@@ -48881,6 +48881,239 @@ def slate_feed_done(feed, ids, book, day, now, log=print):
         pass
 
 
+# ---- "This week's slate" phone screen (DISPLAY ONLY). `slate_view` joins what the app already holds in memory: the slate plan rows
+# (slate_plan_lines' source), the allocator's bought/result flags, the combos and single bets held right now, and the Smart check
+# (card_verdict) and full-slate sentence for the "doing now" words. It reads memory and the held positions only: it never fetches,
+# never writes (no table, no counter, no log), never sizes, ranks or filters a real bet, and no buy or sell code calls it.
+# The text carries percent chances only: no balances, no dollar amounts. Every status word comes from `slate_status_word`.
+SLATE_WORDS = {"live": "Under way", "hold": "Holding", "wait": "Waiting to buy", "won": "Won", "lost": "Lost", "sold": "Sold",
+               "skip": "Skipped"}
+_SLATE_RANK = ("live", "hold", "wait", "won", "sold", "lost", "skip")      # a game with several pieces shows the first state any piece is in
+_SLATE_SKIP = (("no edge", "no good price"), ("no line", "no price to check it against"), ("under way", "it had already started"),
+               ("already started", "it had already started"), ("dropped", "the price moved"), ("not priced", "no price yet"),
+               ("one-sided", "no one to trade with"), ("no fresh price", "no fresh price"))
+_SLATE_KIND = {"single": "Winner pick", "spread": "Spread", "total": "Total points", "small": "Small combo", "large": "Big combo"}
+
+
+def slate_skip_words(why):
+    """A plan row's skip reason in plain words ('no good price'), never the raw label. Pure."""
+    w = str(why or "").lower()
+    for key, plain in _SLATE_SKIP:
+        if key in w:
+            return plain
+    return "not a good enough price"
+
+
+def slate_status_word(state, verdict="", why=""):
+    """The one place a piece's or game's state becomes the words on screen. `state`: live, hold, wait, won, lost, sold, skip (anything else
+    reads as skipped). `verdict` is card_verdict's ch_verdict for a held piece. Returns {"state", "word", "doing"}: `word` is the status
+    word ('Skipped (no good price)' carries its reason), `doing` what is being done now in plain words ('' when there is nothing to say). Pure."""
+    st = state if state in SLATE_WORDS else "skip"
+    word = SLATE_WORDS[st]
+    if st == "skip":
+        word = f"Skipped ({slate_skip_words(why)})"
+    doing = ""
+    v = str(verdict or "").lower()
+    if st in ("hold", "live"):
+        doing = {"hold": "Smart check: holding for now", "sell": "Smart check: selling looks better than holding",
+                 "cut": "Smart check: cutting the loss looks better than holding",
+                 "hedge": "Smart check: hedging looks better than holding"}.get(v, "Waiting for kickoff" if st == "hold" else "Game under way")
+    elif st == "wait":
+        doing = "Will buy when the price is right"
+    elif st == "sold":
+        doing = "Sold before the game ended"
+    return {"state": st, "word": word, "doing": doing}
+
+
+def _slate_ev(ticker):
+    """A market ticker's game code ('KXNFLGAME-26DEC06DENKC'); a spread or total belongs to its game. '' when unreadable. Pure."""
+    try:
+        return re.sub(r"(SPREAD|TOTAL)-", "GAME-", str(ticker or "").rsplit("-", 1)[0])
+    except Exception:
+        return ""
+
+
+def _slate_wk_key(code, kick):
+    """The week a kickoff belongs to: for football the Monday that ends it (fs_week_key's rule), else the plan's own window key. Pure."""
+    try:
+        if code == "nfl":
+            return _fs_key_for(_nfl_week_end(float(kick)))
+        return _slate_week(code, kick)
+    except Exception:
+        return None
+
+
+def _slate_when(ts):
+    try:
+        t = dt.datetime.fromtimestamp(float(ts), PACIFIC)
+        return f"{t.strftime('%a')} {t.hour % 12 or 12}:{t.minute:02d} {'AM' if t.hour < 12 else 'PM'}"
+    except Exception:
+        return ""
+
+
+def _slate_held(now):
+    """[(frozenset of tickers still needed, ticker, hold dict | None, kind)] for every held combo and open single. Memory only."""
+    out = []
+    for t, h in list((MINE.get("hold") or {}).items()):
+        try:
+            need = frozenset(tk for (_, tk), _n in (h.get("need") or []))
+            if need:
+                out.append((need, t, h, "combo"))
+        except Exception:
+            continue
+    for x in list((SINGLES.get("items") or [])):
+        try:
+            if x.get("t") and x.get("state") != "done":
+                out.append((frozenset([x["t"]]), x["t"], None, "single"))
+        except Exception:
+            continue
+    return out
+
+
+def slate_view(code="nfl", now=None):
+    """DISPLAY ONLY: the week's slate for the phone screen. {"ok", "league", "week", "week_label", "summary", "counts", "games": [...],
+    "full": {...} | None, "age_min", "stale"}. One row per game in kickoff order; each carries its pieces (what we hold or plan on it),
+    a plain status word and what is being done now. Memory and held positions only; never fetches, never writes, never raises
+    (bad input gives an empty, honest view). No dollar amounts or balances: chances are whole percents."""
+    empty = {"ok": False, "league": str(code or ""), "week": None, "week_label": "", "summary": "No slate planned for this week yet.",
+             "counts": {"games": 0, "covered": 0, "hold": 0, "wait": 0, "sold": 0, "won": 0, "lost": 0, "live": 0, "skip": 0},
+             "games": [], "full": None, "age_min": None, "stale": False}
+    try:
+        code = code if code in SLATE_WINDOWS else "nfl" if code in (None, "") else None
+        if code is None:
+            return empty
+        try:
+            now = float(now) if now is not None else time.time()
+        except (TypeError, ValueError):
+            now = time.time()
+        empty["league"] = code
+        wk_now = fs_week_key(now) if code == "nfl" else _slate_week(code, now)
+        with _SPLOCK:
+            plan = [dict(r) for r in SLATE_PLAN["buf"].values() if r.get("league") == code and r.get("kick")]
+            labels = dict(SLATE_PLAN["labels"])
+        alloc = {k: dict(v) for k, v in list(SALLOC["buf"].items()) if k[1] == code}   # a plain snapshot: this view never takes the allocator's lock
+        for r in plan:
+            r["_wk"] = _slate_wk_key(code, r["kick"])
+        weeks = {r["_wk"] for r in plan if r["_wk"]}
+        wk = wk_now if wk_now in weeks else None
+        if wk is None:
+            return empty
+        rows = [r for r in plan if r["_wk"] == wk]
+        held = _slate_held(now)
+        try:
+            fs_known = fs_identity()[0]
+        except Exception:
+            fs_known = set()
+        games, full_row = {}, None
+        for r in rows:
+            if r["bet_type"] == "full":
+                full_row = r
+                continue
+            for e in (r.get("games") or "").split():
+                games.setdefault(e, {"e": e, "pieces": [], "skip": ""})
+        used = set()
+        for r in sorted(rows, key=lambda r: (r["kick"] or 9e12, r["key"])):
+            if r["bet_type"] in ("full", "none"):
+                if r["bet_type"] == "none" and r["game"] in games:
+                    games[r["game"]]["skip"] = r.get("skip_reason") or "skip: no edge"
+                continue
+            tks = frozenset((r.get("tickers") or "").split())
+            a = alloc.get((r["wk"], code, r["key"])) or {}
+            match = [x for x in held if x[0] and x[0] <= tks and x[1] not in used and x[1] not in fs_known]
+            match.sort(key=lambda x: (x[0] != tks, -len(x[0])))
+            hit = match[0] if match else None
+            started_ = (r.get("kick") or 9e12) <= now
+            if hit:
+                used.add(hit[1])
+                st, verdict = ("live" if started_ else "hold"), ""
+                if hit[2] is not None:
+                    try:
+                        verdict = card_verdict(hit[1], hit[2]).get("ch_verdict", "")
+                    except Exception:
+                        verdict = ""
+            else:
+                verdict = ""
+                won = r.get("won") if r.get("won") in (0, 1) else a.get("won")
+                bought = bool(r.get("bought") or a.get("bought"))
+                if bought and won == 1:
+                    st = "won"
+                elif bought and won == 0:
+                    st = "lost"
+                elif bought:
+                    st = "live" if started_ else "sold"
+                elif r["planned"] and not started_:
+                    st = "wait"
+                else:
+                    st = "skip"
+            sw = slate_status_word(st, verdict, r.get("skip_reason"))
+            n_legs = int(r.get("n_legs") or len(tks) or 1)
+            first = sorted(tks)[0] if tks else ""
+            name = _SLATE_KIND.get(r["bet_type"], "Bet")
+            if r["bet_type"] in ("single", "spread", "total") and first:
+                pick = PICK_NAME.get(first) or ""
+                if pick:
+                    name = f"{pick} to win" if r["bet_type"] == "single" else f"{pick} spread" if r["bet_type"] == "spread" else f"Total points ({pick})"
+            elif n_legs > 1:
+                name = f"{n_legs}-pick combo"
+            piece = {"name": name, "state": sw["state"], "word": sw["word"], "doing": sw["doing"], "verdict": verdict,
+                     "chance": round(float(r["chance"]) * 100) if r.get("chance") is not None and st in ("wait", "hold", "live") else None,
+                     "open": {"kind": hit[3], "t": hit[1]} if hit else None, "legs": n_legs}
+            for e in (r.get("games") or "").split():
+                if e in games:
+                    games[e]["pieces"].append(piece)
+        out_games, counts = [], {"games": 0, "covered": 0, "hold": 0, "wait": 0, "sold": 0, "won": 0, "lost": 0, "live": 0, "skip": 0}
+        for e, g in games.items():
+            ps = g["pieces"]
+            live_pieces = [p for p in ps if p["state"] != "skip"]
+            states = [p["state"] for p in ps]
+            top = next((s for s in _SLATE_RANK if s in states), "skip")
+            if not live_pieces:
+                top = "skip"
+            sw = slate_status_word(top, "", g["skip"] or next((r.get("skip_reason") for r in rows if r["game"] == e and r["bet_type"] == "none"), "")
+                                   or "skip: no edge")
+            kick = _kick_ts({"event": e}) or next((r["kick"] for r in rows if e in (r.get("games") or "").split()), None)
+            opens = [p["open"] for p in ps if p["open"]]
+            out_games.append({"e": e, "label": labels.get(e) or e, "kick": kick, "when": _slate_when(kick) if kick else "",
+                              "state": top, "word": sw["word"], "pieces": ps if live_pieces else [], "open": opens[0] if opens else None})
+            counts["games"] += 1
+            counts["covered"] += 1 if live_pieces else 0
+        for p in {id(p): p for g in out_games for p in g["pieces"]}.values():
+            counts[p["state"]] = counts.get(p["state"], 0) + 1
+        out_games.sort(key=lambda g: (g["kick"] or 9e12, g["e"]))
+        bits = [f"{counts['covered']} of {counts['games']} games covered"]
+        for k, w in (("hold", "held"), ("live", "under way"), ("wait", "waiting"), ("sold", "sold"), ("won", "won"), ("lost", "lost")):
+            if counts[k]:
+                bits.append(f"{counts[k]} {w}")
+        first_kick = min((g["kick"] for g in out_games if g["kick"]), default=None)
+        full = None
+        if full_row:
+            fk = next(((h[1], h[2]) for h in held if h[1] in fs_known and h[3] == "combo"), None)
+            n_all = len((full_row.get("games") or "").split())
+            fst = "hold" if fk else "wait" if full_row["planned"] and (full_row["kick"] or 0) > now else "skip"
+            if not fk and full_row.get("won") in (0, 1):
+                fst = "won" if full_row["won"] == 1 else "lost"
+            sw = slate_status_word(fst, "", full_row.get("skip_reason"))
+            doing = ""
+            try:
+                doing = re.sub(r"^(No full slate this week|Full-slate combo):?\s*", "", fullslate_view().get("text") or "").strip()
+                doing = doing[:1].upper() + doing[1:] if doing else ""
+            except Exception:
+                doing = ""
+            alive = len(fk[1].get("need") or []) if fk and fk[1] else None
+            full = {"state": fst, "word": sw["word"], "covers": int(full_row.get("n_legs") or n_all), "total": counts["games"],
+                    "alive": alive, "won_legs": (int(full_row.get("n_legs") or n_all) - alive) if alive is not None else None,
+                    "doing": doing, "open": {"kind": "combo", "t": fk[0]} if fk else None,
+                    "long_shot": "A long shot: it only wins if every game it covers goes our way, so most weeks it does not."}
+        pool = (PANEL_POOL.get(code) or (0, []))[0]
+        age = round((now - pool) / 60.0) if pool else None
+        return {"ok": True, "league": code, "week": wk,
+                "week_label": "Week of " + dt.datetime.fromtimestamp(first_kick, PACIFIC).strftime("%b %-d") if first_kick else "",
+                "summary": ", ".join(bits) + ".", "counts": counts, "games": out_games, "full": full,
+                "age_min": age, "stale": bool(age is not None and age > 20)}
+    except Exception:
+        return empty
+
+
 # ---- paper shadows, part 1 (#323 step 2, #332): player-prop price recorder and slate-concentration recorder. Same
 # pattern as signal_shadow: bounded, errors swallowed, off the trading path, append-only, NEVER read by any decision
 # (a test fails if the engine mentions the tables outside this block). Neither adds a Kalshi or Odds API request:

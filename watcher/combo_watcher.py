@@ -4514,6 +4514,19 @@ def webapp_main():
             A.klive_log_once("gamedetail", t or "warm", err)
             return {"ok": False}
 
+    SLATE_CACHE = {}
+
+    def api_slate(lg):
+        """Read-only "This week's slate" (A.slate_view): memory and held positions only, nothing fetched, bought or sold. Kept 10 seconds per league."""
+        lg = lg if lg in ("nfl", "ncaaf") else "nfl"
+        now = time.time()
+        hit = SLATE_CACHE.get(lg)
+        if hit and now - hit[0] < 10:
+            return hit[1]
+        out = jsonable(A.slate_view(lg))
+        SLATE_CACHE[lg] = (now, out)
+        return out
+
     def api_games():
         d = api_live() or {}
         games = d.get("games") or []
@@ -5352,6 +5365,8 @@ def webapp_main():
                         out = api_game_warm(q.get("t") or "")
                     elif path == "/app/api/games":
                         out = api_games()
+                    elif path == "/app/api/slate":
+                        out = api_slate(q.get("lg") or "nfl")
                     elif path == "/app/api/ver":            # read-only: the running version (a parked page checks it, #150)
                         out = {"ok": True, "ver": str(getattr(A, "VERSION", "") or "")}
                     elif path == "/app/api/pulse":          # read-only: the hero chart's Week range (pulse keeps 30 days)
