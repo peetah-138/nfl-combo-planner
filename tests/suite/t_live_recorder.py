@@ -36,7 +36,7 @@ def fresh(name="r.db"):
                 keep_days=30, max_mb=400, stale=15.0, heartbeat=10.0)
     E.LR_ST.update(q=None, drops=0, errors=0, rows=0, last_write=0.0, wrote=[], last_q={}, game_sig={}, poll_at=0.0, calls=[],
                    back_until=0.0, fails=0, flag=(0.0, False), db=None, db_fail_at=0.0, prune_at=0.0, meta_at=0.0, view=(0.0, None), err_by={}, slow=0, bad_hist=[], target_at=0.0)
-    E.LR_ST.update(rr=0, cur=0, vac_at=0.0, http=None, legs=(0.0, None, {})); E.LR.update(chunk=100, max_tickers=200, legs_every=60.0, prune_every=3600.0)
+    E.LR_ST.update(rr=0, cur=0, curu=0, held=None, cat=(0.0, {}), vac_at=0.0, http=None, legs=(0.0, None, {})); E.LR.update(chunk=100, max_tickers=200, legs_every=60.0, prune_every=3600.0)
     E.leg_score = REAL_LEG; E.LEGS_CACHE = os.path.join(TMP, "no_legs.json")
     FLAG["on"] = True; COOL["v"] = 0.0; CALLS.clear()
     E.PRICE_WATCH.clear(); E.PRICE_SEEN.clear(); E.SCORES_BY.clear(); E.ACCT_POS.update(at=0, items=[])
@@ -167,11 +167,11 @@ ok("in a back-off the engine's own fresh price is used (no call)", [r[1] for r i
 # ---- 7. retention and size cap
 fresh(); db = E.lr_db()
 old, new = NOW - 40 * 86400, NOW - 3600
-db.executemany(E._LR_INS["q"], [(old, T1, "nba", "e", .4, .44, .42, "book"), (new, T1, "nba", "e", .4, .44, .42, "book")])
+db.executemany(E._LR_INS["q"], [(old, T1, "nba", "e", .4, .44, .42, "book", None, None, None), (new, T1, "nba", "e", .4, .44, .42, "book", None, None, None)])
 db.executemany(E._LR_INS["g"], [(old, "nba", "401", "BOS", "LAL", 1, 2, "p", "c", "", .1, "unknown"), (new, "nba", "401", "BOS", "LAL", 1, 2, "p", "c", "", .1, "unknown")])
 ok("prune: old rows go, recent stay", E.lr_prune(NOW) == 2 and rows("select count(*) from lt_quote")[0][0] == 1 and rows("select count(*) from lt_game")[0][0] == 1)
 fresh(); db = E.lr_db()
-db.execute("begin"); db.executemany(E._LR_INS["q"], [(NOW - i, T1, "nba", "e", .4, .44, .42, "book") for i in range(60000)]); db.execute("commit")
+db.execute("begin"); db.executemany(E._LR_INS["q"], [(NOW - i, T1, "nba", "e", .4, .44, .42, "book", None, None, None) for i in range(60000)]); db.execute("commit")
 E.LR["max_mb"] = 0.5
 E.lr_prune(NOW)
 pg = (db.execute("pragma page_count").fetchone()[0] - db.execute("pragma freelist_count").fetchone()[0]) * db.execute("pragma page_size").fetchone()[0]
@@ -224,7 +224,7 @@ ok("status line: plain English, recording, no jargon, no dollar amounts", v["on"
 fa = E.full_auto_view() if hasattr(E, "full_auto_view") else {}
 ok("the health view carries the recorder line", "recorder" in fa and "$" not in str(fa.get("recorder")))
 spec2 = importlib.util.spec_from_file_location("rep", os.path.join(os.environ.get("REPO", "."), "tools", "live_ticks_report.py")); rep = importlib.util.module_from_spec(spec2); spec2.loader.exec_module(rep)
-E.LR_ST["db"].execute(E._LR_INS["q"], (NOW + 100, T1, "nba", "LAL", .4, .44, .42, "book"))
+E.LR_ST["db"].execute(E._LR_INS["q"], (NOW + 100, T1, "nba", "LAL", .4, .44, .42, "book", None, None, None))
 r = rep.report(E.LR["file"], gap=20)
 ok("report: counts per league and game, a gap found, drop rate", r["quotes"]["nba"] and r["states"]["nba"] and r["gap_count"] >= 1 and 0 <= r["drop_rate"] < 1)
 ok("report CLI runs", rep.main([E.LR["file"]]) == 0)
@@ -358,7 +358,7 @@ for i in range(3):
     E.lr_flush(NOW + 20 + i * 15)
 ok("switch off: a later flush leaves the status numbers exactly as they were", rows("select * from lt_meta order by k") == snap[0])
 ok("switch off: no row of either kind is written, the queue is thrown away", (rows("select count(*) from lt_quote")[0][0], rows("select count(*) from lt_game")[0][0]) == snap[1:] and not E.LR_ST["q"])
-E.LR_ST["db"].execute(E._LR_INS["q"], (NOW - 40 * 86400, T1, "nba", "e", .4, .44, .42, "book")); E.LR_ST["prune_at"] = 0.0
+E.LR_ST["db"].execute(E._LR_INS["q"], (NOW - 40 * 86400, T1, "nba", "e", .4, .44, .42, "book", None, None, None)); E.LR_ST["prune_at"] = 0.0
 E.lr_flush(NOW + 100)
 ok("switch off: the hourly retention still runs (the 40-day-old row goes)", rows("select count(*) from lt_quote where ts < %f" % (NOW - 30 * 86400))[0][0] == 0)
 ok("switch off: retention left the rest and the status numbers alone", rows("select count(*) from lt_quote")[0][0] == snap[1] and rows("select * from lt_meta order by k") == snap[0])
@@ -406,7 +406,7 @@ class Stub(BaseHTTPRequestHandler):
         self.wfile.write(raw)
     def log_message(self, *a): pass
 def rd(d):
-    return {k: tuple(round(x, 4) for x in v) for k, v in d.items()}
+    return {k: tuple(round(x, 4) for x in v[:2]) for k, v in d.items()}   # bid, ask (the sizes are checked where they are parsed)
 srv = ThreadingHTTPServer(("127.0.0.1", 0), Stub); threading.Thread(target=srv.serve_forever, daemon=True).start()
 REAL_KALSHI = E.KALSHI; E.KALSHI = f"http://127.0.0.1:{srv.server_address[1]}"
 try:
@@ -481,7 +481,7 @@ fresh(); E.lr_db()
 ok("the recorder file is owner-only (0600)", (os.stat(E.LR["file"]).st_mode & 0o777) == 0o600)
 ok("read-only URI is a percent-encoded file URI", E.lr_ro_uri("/tmp/a b/x?.db") == "file:///tmp/a%20b/x%3F.db?mode=ro")
 fresh(); db = E.lr_db()
-db.execute("begin"); db.executemany(E._LR_INS["q"], [(NOW - i, T1, "nba", "e", .4, .44, .42, "book") for i in range(60000)])
+db.execute("begin"); db.executemany(E._LR_INS["q"], [(NOW - i, T1, "nba", "e", .4, .44, .42, "book", None, None, None) for i in range(60000)])
 db.executemany(E._LR_INS["g"], [(NOW - i, "nba", "401", "BOS", "LAL", 1, 2, "p", "c", "", .1, "unknown") for i in range(20)]); db.execute("commit")
 E.LR["max_mb"] = 0.5; E.lr_prune(NOW)
 ok("size cap thins only the large table", rows("select count(*) from lt_game")[0][0] == 20 and rows("select count(*) from lt_quote")[0][0] < 60000)
@@ -495,3 +495,168 @@ try:
 finally:
     E.requests.Session.get = REQ
 ok("single-market URL quotes the ticker", seen_urls and "KX%2FODD%3FT%231/orderbook" in seen_urls[0])
+
+# ---- 15. depth columns and the held flag: a file made before them is migrated in place, old rows stay NULL
+fresh()
+old_db = sqlite3.connect(E.LR["file"], isolation_level=None)
+old_db.executescript("create table lt_quote(ts real, ticker text, league text, game text, bid real, ask real, mid real, src text);"
+                     "create index lt_quote_t on lt_quote(ts);"
+                     "create table lt_game(ts real, league text, game text, team_a text, team_b text, score_a int, score_b int, period text, clock text, poss text, frac real);")
+old_db.execute("insert into lt_quote values(?,?,?,?,?,?,?,?)", (NOW - 5, T1, "nba", "e", .4, .44, .42, "book")); old_db.close()
+E.lr_db()
+cols = [c[1] for c in E.LR_ST["db"].execute("pragma table_info(lt_quote)")]
+ok("migration: the old file gains bid_sz, ask_sz and held", {"bid_sz", "ask_sz", "held"} <= set(cols))
+ok("migration: the old row is kept, its new fields are NULL", rows("select bid, ask, bid_sz, ask_sz, held from lt_quote") == [(.4, .44, None, None, None)])
+E.LR_ST["db"].close(); E.LR_ST["db"] = None; E.lr_db()
+ok("migration is repeatable (a second open adds nothing, raises nothing)", [c[1] for c in E.LR_ST["db"].execute("pragma table_info(lt_quote)")] == cols and E.LR_ST["errors"] == 0)
+E.lr_enqueue("q", (NOW, T1, "nba", "e", .41, .45, .43, "book", 120.0, 30.0, 1)); E.lr_enqueue("q", (NOW + 1, T1, "nba", "e", .41, .45, .43, "book"))
+E.lr_flush(NOW + 2)
+ok("new rows write the depth and held fields; an old-shape 8-field row still writes (NULLs)", rows("select bid_sz, ask_sz, held from lt_quote where ts > %f order by ts" % (NOW - 1)) == [(120.0, 30.0, 1), (None, None, None)])
+fresh(); E.lr_db()
+ok("a new file has the columns from the start", {"bid_sz", "ask_sz", "held"} <= {c[1] for c in E.LR_ST["db"].execute("pragma table_info(lt_quote)")})
+
+# ---- 16. depth parsing: top-of-book size on both sides, either book format, from the engine's own parsers
+bk = {"orderbook_fp": {"yes_dollars": [["0.40", "120.00"], ["0.42", "30.00"]], "no_dollars": [["0.55", "77.00"], ["0.56", "15.00"]]}}
+b, a, bs, asz = E._lr_sizes(bk)
+ok("depth: bid, ask and the size at each best price", (round(b, 4), round(a, 4), bs, asz) == (0.42, 0.44, 30.0, 15.0))
+b, a, bs, asz = E._lr_sizes({"orderbook": {"yes": [[40, 120], [42, 30]], "no": [[55, 77], [56, 15]]}})
+ok("depth: the old whole-cent book reads the same", (round(b, 4), round(a, 4), bs, asz) == (0.42, 0.44, 30.0, 15.0))
+b, a, bs, asz = E._lr_sizes({"orderbook_fp": {"yes_dollars": [["0.42", "30.00"]], "no_dollars": []}})
+ok("depth: a one-sided book has no ask and no ask size (NULL, never zero)", (round(b, 4), a, bs, asz) == (0.42, None, 30.0, None))
+ok("depth: an empty or odd book is all None and never raises", E._lr_sizes({}) == (None, None, None, None) and E._lr_sizes(None) == (None, None, None, None))
+fresh(); game(50, 48); E.LR["fetch"] = lambda tks: {T1: (0.40, 0.44, 90.0, 25.0), T2: (0.56, 0.60)}
+E.lr_tick(NOW); E.lr_flush(NOW + 1)
+ok("a 4-field read records depth; a 2-field read (older seam) records NULL depth", rows("select ticker, bid_sz, ask_sz from lt_quote order by ticker") == sorted([(T1, 90.0, 25.0), (T2, None, None)]))
+fresh(); E.PRICE_SEEN[T1] = (NOW - 2, 0.30, 0.33, 44.0); E.LR_ST["held"] = {T1}
+r = E.lr_quote_rows({T1: "nba"}, {}, NOW)[0]
+ok("a quote taken from the engine's own seen price carries its ask size, no bid size", r[8:] == (None, 44.0, 1) and r[7] == "seen")
+
+# ---- 17. unheld in-play games: one main market each, bounded, stable, flagged held = 0, nothing written outside the recorder
+TD = E.dt.date.today().strftime("%y%b%d").upper()
+def tk(series, teams, side, day=None): return f"{series}-{day or TD}{teams}-{side}"
+U_NBA, U_NFL, U_NHL = tk("KXNBAGAME", "DENPHX", "DEN"), tk("KXNFLGAME", "KCDAL", "DAL"), tk("KXNHLGAME", "BOSTOR", "BOS")
+PRE = tk("KXNBAGAME", "CHIUTA", "CHI")
+def add_game(code, a, b, tkr, **kw):
+    """One more game in the score cache next to the ones already there (espn() alone replaces a whole league)."""
+    prev = {k: list(v) for k, v in ((E.SCORES_BY.get(code) or {}).get("by") or {}).items()}
+    espn(code, a, b, day=E.ticker_day(tkr), **kw)
+    for k, v in E.SCORES_BY[code]["by"].items():
+        prev.setdefault(k, []).extend(v)
+    E.SCORES_BY[code]["by"] = prev
+def unheld_world(reverse=False):
+    """Held / watched LAL-BOS in play, plus: NBA DEN-PHX, NFL KC-DAL and NHL BOS-TOR in play (several tickers each: both teams, spread, total), an NBA game
+    not started, a game with no score cached, a stale price, a game a week away, a league the recorder does not widen to, a combo."""
+    fresh(); game(50, 48)
+    add_game("nba", ("DEN", "Denver Nuggets"), ("PHX", "Phoenix Suns"), U_NBA, me=10, opp=9, gid="n2")
+    add_game("nfl", ("KC", "Kansas City Chiefs"), ("DAL", "Dallas Cowboys"), U_NFL, me=3, opp=0, gid="f1")
+    add_game("nhl", ("BOS", "Boston Bruins"), ("TOR", "Toronto Maple Leafs"), U_NHL, me=1, opp=1, gid="h1")
+    add_game("nba", ("CHI", "Chicago Bulls"), ("UTA", "Utah Jazz"), PRE, state="pre", gid="n3")
+    week = (E.dt.date.today() + E.dt.timedelta(days=6)).strftime("%y%b%d").upper()
+    items = [U_NBA, tk("KXNBAGAME", "DENPHX", "PHX"), tk("KXNBASPREAD", "DENPHX", "DEN5"), tk("KXNBATOTAL", "DENPHX", "220"),
+             tk("KXNFLSPREAD", "KCDAL", "KC3"), tk("KXNFLTOTAL", "KCDAL", "45"), U_NFL, tk("KXNFLGAME", "KCDAL", "KC"), U_NHL,
+             tk("KXNBAGAME", "MIAATL", "MIA"), PRE, tk("KXNBAGAME", "DENPHX", "DEN", week), tk("KXEUROLEAGUEGAME", "AAABBB", "AAA"), tk("KXMVECROSS", "XXXYYY", "Q")]
+    for t in (items[::-1] if reverse else items):
+        E.PRICE_SEEN[t] = (NOW - 5, .5, .52, 10.0)
+    E.PRICE_SEEN[tk("KXNBAGAME", "STALEX", "STA")] = (NOW - 99999, .5, .52, 1.0)
+unheld_world()
+seen_before, watch_before, depth_before = dict(E.PRICE_SEEN), dict(E.PRICE_WATCH), dict(E.BOOK_DEPTH)
+t1 = E.lr_targets(NOW)
+ok("held / watched markets are targets first, flagged held", sorted(list(t1)[:2]) == sorted([T1, T2]) and E.LR_ST["held"] == {T1, T2})
+ok("unheld in-play games get ONE main market each: the moneyline (smallest ticker), not spread, total, the other team", set(t1) - {T1, T2} == {U_NBA, U_NFL, U_NHL})
+ok("not in play, no score, stale, a week away, another league, a combo: none of them is a target", PRE not in t1 and not any(k in t1 for k in ("MIAATL", "STALEX", "AAABBB", "XXXYYY")) and len(t1) == 5)
+ok("the catalog and the targets wrote nothing into the engine's caches", (E.PRICE_SEEN, E.PRICE_WATCH, E.BOOK_DEPTH) == (seen_before, watch_before, depth_before))
+unheld_world(reverse=True)
+ok("stable: the same targets in the same order whatever order the engine saw the markets in", list(E.lr_targets(NOW)) == list(t1))
+unheld_world(); E.LR["unheld_games"] = 2
+t2 = E.lr_targets(NOW)
+ok("bounded: at most unheld_games unheld games, the earliest by name first", [t for t in t2 if t not in (T1, T2)] == sorted([U_NBA, U_NFL, U_NHL], key=lambda x: ("nba|nfl|nhl".index(E.ticker_sport(x)), x))[:2])
+E.LR["unheld_games"] = 10
+unheld_world(); E.LR["max_games"] = 3
+ok("the game cap counts the held game first (it has two markets), then two more games", len(E.lr_targets(NOW)) == 4 and T1 in E.lr_targets(NOW) and T2 in E.lr_targets(NOW))
+E.LR["max_games"] = 30
+unheld_world(); E.LR["max_tickers"] = 3
+ok("the ticker cap holds (held first, then unheld)", list(E.lr_targets(NOW)) == sorted([T1, T2]) + [min(U_NBA, U_NFL, U_NHL, key=lambda x: ("nba", "nfl", "nhl").index(E.ticker_sport(x)))])
+E.LR["max_tickers"] = 200
+unheld_world(); E.PRICE_WATCH[U_NBA] = (NOW + 9999, NOW - 600)
+ok("a market of that game that we watch is held (flag 1), and the game is not added a second time", {t: (t in E.LR_ST["held"]) for t in E.lr_targets(NOW)}[U_NBA] and tk("KXNBAGAME", "DENPHX", "PHX") not in E.lr_targets(NOW))
+unheld_world(); CALLS.clear()
+E.lr_tick(NOW); E.lr_flush(NOW + 1)
+r = rows("select ticker, held from lt_quote order by ticker")
+ok("rows carry the flag: held / watched 1, unheld 0", dict(r) == {T1: 1, T2: 1, U_NBA: 0, U_NFL: 0, U_NHL: 0})
+ok("the unheld games' state rows are recorded too", {x[0] for x in rows("select game from lt_game")} >= {"KXNBAGAME-" + TD + "DENPHX"} or len(rows("select game from lt_game")) >= 3)
+ok("one Kalshi call covered held and unheld together", len(CALLS) == 1 and CALLS[0][:2] == sorted([T1, T2]) and len(CALLS[0]) == 5)
+unheld_world(); CALLS.clear(); FLAG["on"] = False; E.LR_ST["flag"] = (0.0, False); E.lr_tick(NOW)
+ok("switch off: no unheld market is read either", not CALLS)
+unheld_world(); CALLS.clear(); FLAG["on"] = True; E.LR_ST["flag"] = (0.0, False); COOL["v"] = 9.0; E.lr_tick(NOW)
+ok("account cooldown: no call for unheld markets either", not CALLS)
+COOL["v"] = 0.0
+
+# ---- 18. held-first priority and fair rotation of the rest
+fresh(); E.LR["poll_every"] = 0.0
+held = [f"KXNBAGAME-26NOV19AAA{i:03d}BBB-H{i:03d}" for i in range(40)]; rest = [f"KXNBAGAME-26NOV19CCC{i:03d}DDD-U{i:03d}" for i in range(160)]
+E.LR_ST["held"] = set(held); reached = set()
+for i in range(3):
+    got = E.lr_poll(held + rest, NOW + i); reached |= set(got)
+ok("held first: every call starts with all 40 held markets, then unheld ones, 100 in all", all(c[:40] == sorted(held) and len(c) == 100 for c in CALLS) and len(CALLS) == 3)
+ok("the unheld markets rotate through the leftover room (all 160 reached in 3 calls of 60)", reached == set(held) | set(rest))
+fresh(); E.LR["poll_every"] = 0.0; held = [f"KXNBAGAME-26NOV19AAA{i:03d}BBB-H{i:03d}" for i in range(150)]
+E.LR_ST["held"] = set(held); got1 = E.lr_poll(held + rest, NOW); got2 = E.lr_poll(held + rest, NOW + 1)
+ok("more held than one call takes: held rotate and no unheld market is read", set(got1) | set(got2) == set(held) and not (set(got1) | set(got2)) & set(rest) and len(CALLS[0]) == 100)
+fresh(); E.LR["poll_every"] = 0.0; E.LR["fetch"] = lambda tks: (_ for _ in ()).throw(RuntimeError("down")); E.LR_ST["held"] = {held[0]}
+E.lr_poll([held[0]] + rest, NOW)
+ok("a failed call does not move the unheld cursor", E.LR_ST["curu"] == 0)
+
+# ---- 19. the budget: never more than 30 calls a minute, one call per 2 s, whatever the target count
+fresh(); E.LR["fetch"] = None; clock = {"t": NOW}; stamps = []
+E.LR["fetch"] = lambda tks: (stamps.append(clock["t"]), CALLS.append(list(tks)), {t: (0.4, 0.44, 5.0, 6.0) for t in tks})[2]
+E.LR_ST["held"] = set(held[:30]); many = held[:30] + rest + [f"KXNHLGAME-26NOV19EEE{i:03d}FFF-V{i:03d}" for i in range(300)]
+for s_ in range(0, 600):                                           # ten minutes, a tick every second, 460 targets
+    clock["t"] = NOW + s_; E.lr_poll(many, clock["t"])
+gaps = [b - a for a, b in zip(stamps, stamps[1:])]
+ok("one call per 2 seconds, at most 30 in any 60 seconds, with 490 targets", gaps and min(gaps) >= 2.0 and max(sum(1 for x in stamps if lo <= x < lo + 60) for lo in range(0, 600)) <= 30 and len(CALLS) <= 301)
+ok("every call is at most 100 tickers and starts with the held ones", all(len(c) <= 100 and c[:30] == sorted(held[:30]) for c in CALLS))
+fresh(); E.LR["poll_every"] = 0.0; E.LR["calls_per_min"] = 30; E.LR_ST["held"] = set(held[:30])
+for s_ in range(120):
+    E.lr_poll(many, NOW + s_ * 0.1)
+ok("with the poll gap removed, the per-minute budget alone caps it at 30 within one minute", len(CALLS) == 30)
+fresh(); COOL["v"] = 5.0; E.LR_ST["held"] = set(held[:30])
+for s_ in range(60):
+    E.lr_poll(many, NOW + s_ * 3)
+ok("account cooldown: zero calls however many targets", not CALLS)
+COOL["v"] = 0.0
+
+# ---- 20. the sell / buy path is never touched: no money function, lock or cache is reached from the widened recorder
+unheld_world(); CALLS.clear()
+HOT = [n for n in ("kalshi_send", "auto_sell_now", "auto_sell_blockers", "place_order", "sell_position", "buy_position", "book_depth", "_book_keep", "price_seen_book",
+                   "price_seen_markets", "price_watch", "acct_cooldown_start", "combo_legs") if hasattr(E, n)]
+SAVED = {n: getattr(E, n) for n in HOT}
+for n in HOT:
+    setattr(E, n, lambda *a, **k: (_ for _ in ()).throw(AssertionError("the recorder reached " + n)))
+locks = [getattr(E, n) for n in ("_SQ", "_SLOCK", "SELL_LOG_LOCK") if hasattr(getattr(E, n, None), "acquire")]
+for l in locks: l.acquire()
+try:
+    E.LR["fetch"] = fake_fetch
+    n_q = E.lr_tick(NOW); E.lr_flush(NOW + 1); done_ok = True
+except Exception:
+    done_ok = False; n_q = -1
+finally:
+    for l in locks: l.release()
+    for n, f in SAVED.items(): setattr(E, n, f)
+ok("a full widened tick and flush finishes with every sale lock held, without calling any money or price-cache function, no errors", done_ok and n_q > 0 and E.LR_ST["errors"] == 0 and E.ACCT_COOL["until"] == 0.0)
+ok("the widened code is inside the scanned recorder block (so section 9's never-mentions list covers it)", all(n in BLOCK for n in ("def lr_unheld_targets", "def lr_unheld_catalog", "def _lr_sizes")))
+fresh()
+
+# ---- 21. the report tool: held vs unheld, depth coverage, and an old file with neither column
+unheld_world(); CALLS.clear(); E.lr_tick(NOW); E.lr_flush(NOW + 1)
+r = rep.report(E.LR["file"])
+ok("report: held / watched and unheld quote rows and games are counted apart", r["held"]["held"] == {"rows": 2, "games": 1} and r["held"]["unheld"] == {"rows": 3, "games": 3} and r["held"]["unknown"] == {"rows": 0, "games": 0})
+ok("report: rows with depth are counted (none here: the faked read has no sizes)", r["depth_rows"] == 0)
+E.lr_enqueue("q", (NOW + 2, T1, "nba", "KXNBAGAME-26NOV19LALBOS", .4, .44, .42, "book", 50.0, 20.0, 1)); E.lr_flush(NOW + 3)
+ok("report: depth rows counted once the columns are filled", rep.report(E.LR["file"])["depth_rows"] == 1)
+oldf = os.path.join(TMP, "old_report.db"); od = sqlite3.connect(oldf)
+od.executescript("create table lt_quote(ts real, ticker text, league text, game text, bid real, ask real, mid real, src text);"
+                 "create table lt_game(ts real, league text, game text, team_a text, team_b text, score_a int, score_b int, period text, clock text, poss text, frac real);")
+od.execute("insert into lt_quote values(1,'T','nba','g',.4,.44,.42,'book')"); od.commit(); od.close()
+r = rep.report(oldf)
+ok("report: a file from before the columns reports its rows as unknown, no depth, no crash", r["held"]["unknown"] == {"rows": 1, "games": 1} and r["depth_rows"] == 0 and rep.main([oldf]) == 0)
+fresh()
