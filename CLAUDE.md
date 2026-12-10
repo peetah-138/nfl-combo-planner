@@ -3862,6 +3862,28 @@ No new automatic money movement: nothing here buys, sells or changes a setting.
 - **Yesterday recap counts real cash only.** The card sums what each bet really made (`panel_pl`: Kalshi's ledger, early sales, fees, part fills), not the game result held to the end. A break-even bet is neither up nor down. A combo bought a day or more earlier that settles yesterday is counted once, on its own panel day. A combo win whose payout was only modeled (no recorded payout and no ledger match) is not cash: it is left out of the total, the up/down counts, best and worst, and the card says "N still settling".
 - Tests: `tests/suite/t_live_entry_trade.py` (state stays `skipped`, new note, page label), `tests/suite/t_recap_real_pl.py`.
 
+### Post-187 recap polish (display only)
+
+- The amber "Not sure, check Kalshi" tag (`.tag.warn`) now has its own rule in `watcher/spa/app.css` using `--livebg` / `--live`; light mode uses `#92400e` text for contrast (about 6:1). Before, only the old server page had the rule (the SPA base `.tag` was amber by luck, but low contrast in light mode). CLAUDE.md already says amber, which is now true.
+- Yesterday card: when every bet is still settling it shows "N bets still settling" with no P/L number. The 8am push says "N still settling" in that case instead of staying silent, and adds the settling count when some bets did settle.
+- Summary pieces ("6 up ·", "1 down ·", "1 still settling") are each nowrap, so a separator cannot dangle alone on a phone.
+- Yesterday P/L is plain text, no count-up tween (standing rule: dollar amounts never count up).
+- The streak in `recap()` now skips modeled combo wins (no recorded payout, no ledger match), matching the total.
+- Not changed: a combo bought on an earlier panel day that settles yesterday is counted on its panel day (known gap).
+- Other dollar figures that still carry `data-num` (the shared roller already skips the count for dollar text via `Motion.isMoney`, only a flash plays; not changed here): moments.js sold sheet amount, results.js P/L and best, scoreboard.js P/L, sell_single.js "You'd get", build.js (`ps:`, `pn:ev/lo/hi`, `bf:`), stake.js, combo.js (`do:` offer), live.js (`h:dl`, change `$` pieces).
+
+### Post-187 S2 follow-ups (#1119; MONEY-GATE: tightening only, no new buying)
+
+All five changes only make S2 (in-game live entry trading) more conservative or safer. Nothing new is bought or sold, no switch turns on, and no dollar balances are shown or logged.
+
+1. **Stuck 'check' with a position held.** A check trade whose order was never found, while a position sits on the market, no longer holds an S2 slot until the game settles. Each pass whose order list was actually read (a failed read, or another path working the market, never counts) and still shows no order adds one to `chk_n`. After `chk_reads` (5) such reads AND `chk_wait` (15 minutes) since the order was sent, the trade becomes `unclear`: panel item `skipped` with the "Not sure" note, stake kept in the loss and spend counts, never sold, never resent, never adopted from the position alone, left out of the tally. If the order turns up first it is resolved from its own fill count as before. Not changed: a check trade for a sale in doubt (`sell_at`) still waits as before.
+2. **Unclear stake and the spend cap.** `fa_check` now adds `ltt_unclear_spend` (the same sum as `ltt_unclear_loss`: today's unclear entries that filled nothing) to `spent`, so the daily spend cap keeps counting it. An unreadable S2 file counts as the whole cap (no spending room).
+3. **Partial sale and the cap.** Decision: keep the conservative rule. A partial sale never frees budget; the whole original stake stays in `spent` (the panel item keeps its original stake). There is no evidence yet that returning part of it is safe, so it is pinned by a test through `fa_check` instead of changed.
+4. **`ltt_save` temp file.** Created with `O_EXCL | O_NOFOLLOW` at 0600. A stale or planted temp name is unlinked (the name only, never its target) and created fresh.
+5. **Release 185 leftovers.** `ltt_migrate_unclear` runs once per process (and again if a read failed): an `unclear` trade that filled nothing whose panel item is still `check` gets the item set to `skipped` with the "Not sure" note. It touches nothing else, so it is idempotent and can only free a slot and stop a double count.
+
+Tests: `tests/suite/t_live_entry_trade.py` section 16, through the real `ltt_pass`, `ltt_save` and `fa_check`.
+
 ### Post-183 review follow-ups (#1104; shadow, recorder and label code only)
 No new automatic money movement. Everything here is in the live recorder, the in-game entry shadow and the skip-learning labels.
 
