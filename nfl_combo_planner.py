@@ -7069,13 +7069,19 @@ def recap(day=None):
     day = day or (dt.datetime.now(PACIFIC) - dt.timedelta(days=1)).date().isoformat()
     out = {"day": day, "bets": [], "pl": 0.0, "won": 0, "lost": 0}
     p = {"items": day_items(day)}
+    out["settling"] = 0
     for c in p["items"]:
         if c.get("result"):
+            if c["kind"] == "combo" and c["result"] == "won" and c.get("pl_real") is None and not c.get("pays"):
+                out["settling"] += 1                   # a win whose payout was only modeled (no recorded payout, no ledger match): not cash yet
+                continue
             out["bets"].append({"what": bet_text(c), "kind": c["kind"],
-                                "pl": c["pl"], "chance": c["chance"]})
+                                "pl": panel_pl(c), "chance": c.get("chance")})   # what Kalshi really paid (sales, fees, part fills), as the panel's record does
     if STORE["db"]:
         start = dt.datetime.fromisoformat(day).replace(tzinfo=PACIFIC).timestamp()
-        mine = {c.get("market") for c in (p or {}).get("items", []) if c.get("market")}
+        since = (dt.date.fromisoformat(day) - dt.timedelta(days=10)).isoformat()   # a combo bought a day or two earlier can settle yesterday: it is counted on its panel day, not again here
+        mine = {c.get("market") for r in store_rows("select body from panel where day >= ? and (mode='real' or mode like 'real#%')", (since,))
+                for c in json.loads(r["body"]).get("items", []) if c.get("market")}
         for r in store_rows("select combo, cost, pays, back, status, legs from bets where settled >= ? and settled < ?",
                             (start, start + 86400)):
             if r["combo"] in mine:
@@ -7085,7 +7091,7 @@ def recap(day=None):
                                 "pl": round((got or 0) - r["cost"], 2), "status": r["status"]})
     out["pl"] = round(sum(b["pl"] for b in out["bets"]), 2)
     out["won"] = sum(1 for b in out["bets"] if b["pl"] > 0)
-    out["lost"] = sum(1 for b in out["bets"] if b["pl"] <= 0)
+    out["lost"] = sum(1 for b in out["bets"] if b["pl"] < 0)                    # a break-even bet is neither up nor down
     if out["bets"]:
         out["best"] = max(out["bets"], key=lambda b: b["pl"])
         out["worst"] = min(out["bets"], key=lambda b: b["pl"])
@@ -7096,7 +7102,7 @@ def recap(day=None):
     streak, d = 0, dt.date.fromisoformat(day)
     for _ in range(30):                                # days up in a row, ending yesterday
         q = day_items(d.isoformat())
-        pl = sum(c.get("pl") or 0 for c in q if c.get("result"))
+        pl = sum(panel_pl(c) or 0 for c in q if c.get("result"))
         if not q or pl <= 0:
             break
         streak += 1
