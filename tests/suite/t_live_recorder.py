@@ -13,7 +13,7 @@ TMP = tempfile.mkdtemp()
 NOW = time.time()
 T1, T2 = "KXNBAGAME-26NOV19LALBOS-LAL", "KXNBAGAME-26NOV19LALBOS-BOS"
 FLAG = {"on": True}
-E.shared_flag = lambda key, default=True, strict=False: FLAG["on"]
+E.shared_flag = lambda key, default=True, strict=False: FLAG["on"] and key != "live_recorder_ws"   # the websocket source has its own test (t_live_recorder_ws.py)
 REAL_LEG = E.leg_score                      # the engine's own team matcher: the recorder must use it (no stub for the happy path)
 E.acct_cooldown_left = lambda now=None: COOL["v"]
 COOL = {"v": 0.0}
