@@ -184,6 +184,8 @@ main.enter{animation:pgin var(--dur-2) var(--ease)}   /* calm tab switch: a shor
 .g{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:1px 10px;padding:10px 0;border-top:1px solid var(--line)}.g:first-of-type{border-top:0;padding-top:2px}
 .g .t{font-weight:600}.g .x{color:var(--sub);font-size:var(--t-sm)}.g .e{grid-row:span 2;align-self:center;text-align:right;font-size:var(--t-sm);color:var(--sub)}.g .e b{display:block;color:var(--ink);font-size:var(--t-base)}
 .tag{font-size:var(--t-xs);font-weight:800;padding:2px 6px;border-radius:var(--r-xs);background:var(--livebg);color:var(--live);margin-left:6px;vertical-align:1px;letter-spacing:.03em}
+.tag.warn{background:var(--livebg);color:var(--live)}@media (prefers-color-scheme:light){.tag.warn{color:#92400e}}
+.recap .rcsum span{white-space:nowrap}
 .mini{display:flex;justify-content:space-between;padding:6px 0;color:var(--sub)}.mini b{color:var(--ink)}
 .empty{padding:40px 20px;text-align:center;color:var(--sub)}.empty b{display:block;color:var(--ink);font-size:var(--t-lg);margin-bottom:4px}
 .skel{background:var(--panel2);border-radius:var(--r-sm)}   /* the sweep is a transform in motion6.css (.skel::after) */

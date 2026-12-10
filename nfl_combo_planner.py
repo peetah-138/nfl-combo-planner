@@ -7102,7 +7102,8 @@ def recap(day=None):
     streak, d = 0, dt.date.fromisoformat(day)
     for _ in range(30):                                # days up in a row, ending yesterday
         q = day_items(d.isoformat())
-        pl = sum(panel_pl(c) or 0 for c in q if c.get("result"))
+        pl = sum(panel_pl(c) or 0 for c in q if c.get("result")
+                 and not (c["kind"] == "combo" and c["result"] == "won" and c.get("pl_real") is None and not c.get("pays")))   # cash only, as in the total above: a modeled win is not a day up
         if not q or pl <= 0:
             break
         streak += 1

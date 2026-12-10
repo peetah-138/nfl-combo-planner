@@ -2067,8 +2067,11 @@ def panel_loop(odds, conf, every=60):
                     r = H.recap()
                     if r.get("bets"):
                         out.append(f"☀️ Yesterday: {'+' if r['pl'] >= 0 else '−'}${abs(r['pl']):.2f} · {r['won']} up, {r['lost']} down"
+                                   + (f", {r['settling']} still settling" if r.get("settling") else "")
                                    + (f" · 🔥 {r['streak']} days up in a row" if r.get("streak", 0) > 1 else "")
                                    + (f". Best: {r['best']['what']}." if r.get("best") and r["best"]["pl"] > 0 else "."))
+                    elif r.get("settling"):               # every bet still settling: no P/L to state, so say only that
+                        out.append(f"☀️ Yesterday: {r['settling']} bet{'' if r['settling'] == 1 else 's'} still settling. The result shows once Kalshi confirms.")
             for m in out:
                 log(m)
                 push(conf, m, click=trade_link(H, m))

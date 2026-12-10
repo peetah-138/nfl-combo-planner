@@ -228,6 +228,14 @@ with sync_playwright() as pw:
         if not sk[4] or not sk[4]["hot"] or sk[4]["dots"] != 4 or "4 days up" not in sk[4]["t"]: bad(f"{tag}: a 4-day streak isn't shown: {sk[4]}")
         if not sk[1] or sk[1]["hot"] or "1 day up" not in sk[1]["t"]: bad(f"{tag}: one good day isn't a gentle note: {sk[1]}")
         if sk[0]: bad(f"{tag}: a down day shows a streak note: {sk[0]}")
+        # Yesterday card: P/L is static text (never a count-up), every piece of the summary line stays whole, and a day where
+        # every bet is still settling shows the card with a calm line and no P/L number
+        pg.evaluate(f"S.recap={base},streak:0,settling:1,lost:1}};renderLive()"); time.sleep(.2)
+        rc = pg.evaluate("(()=>{const c=document.querySelector('.recap');if(!c)return null;const b=c.querySelector('b[class]');return {num:!!c.querySelector('[data-num]'),sum:[...c.querySelectorAll('.rcsum span')].map(x=>x.textContent),nw:[...c.querySelectorAll('.rcsum span')].every(x=>getComputedStyle(x).whiteSpace==='nowrap'),pl:!!b}})()")
+        if not rc or rc["num"] or not rc["nw"] or rc["sum"] != ["1 up ·", "1 down ·", "1 still settling"]: bad(f"{tag}: Yesterday summary/count-up: {rc}")
+        pg.evaluate("S.recap={day:'2026-11-18',bets:[],pl:0,won:0,lost:0,settling:3,streak:0};renderLive()"); time.sleep(.2)
+        rs = pg.evaluate("(()=>{const c=document.querySelector('.recap');return c?{t:c.textContent.replace(/\\s+/g,' '),pl:!!c.querySelector('b.up,b.down')}:null})()")
+        if not rs or rs["pl"] or "3 bets still settling" not in rs["t"]: bad(f"{tag}: all-settling Yesterday card: {rs}")
         pg.evaluate("S.recap=null;renderLive()")
 
         # ---- phone: the header tucks in on scroll; pull to refresh works on every tab
