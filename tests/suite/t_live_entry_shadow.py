@@ -3,7 +3,7 @@
 # net cents match the offline S0 study; every money function is replaced by a stub that raises (none is reached) and the only request is the
 # settled-result read; no money lock (it finishes while they are held); PRICE_SEEN / BOOK_DEPTH untouched; the switch, the Pi, account
 # cooldown, a busy or broken file; retention; the state-aware exits; the gate; the hourly line; the report tool (read-only).
-import os, re, ast, time, random, sqlite3, hashlib, tempfile, threading, traceback, importlib.util
+import os, re, ast, json, time, random, sqlite3, hashlib, tempfile, threading, traceback, importlib.util
 os.environ["COMBOWATCH_HOME"] = os.path.abspath("wahome")
 spec = importlib.util.spec_from_file_location("E", "wahome/engine.py"); E = importlib.util.module_from_spec(spec); spec.loader.exec_module(E)
 REPO = os.environ.get("REPO") or os.path.abspath("../..")
@@ -232,7 +232,20 @@ def main_replay():
     out = []
     LE.run_shadow(os.path.join(TMP, "none.db"), out.append, engine=E)
     ok("no shadow rows reads COLLECTING", "COLLECTING" in out[0])
-    ok("the log reader can read the table (it lives in the history file)", q("select count(*) n from live_entry_shadow")[0]["n"] > 0)
+    # the dev Mac's read-only log window (source=db) serves this table, every column unmasked
+    home = tempfile.mkdtemp()
+    ws = importlib.util.spec_from_file_location("W", "wtest/combo_watcher.py")
+    W = importlib.util.module_from_spec(ws)
+    ws.loader.exec_module(W)
+    src, dst = sqlite3.connect(HIST), sqlite3.connect(os.path.join(home, W.LOG_DB_FILE))
+    src.backup(dst)
+    src.close()
+    dst.close()
+    got = json.loads(W.log_db_answer({}, E, {"table": "live_entry_shadow", "limit": "5"}, home=home))
+    first = dict(zip(got["columns"], got["rows"][0])) if got.get("rows") else {}
+    ok("the log reader's source=db returns the table", set(E.LTE_COLS) | set(E._LTE_LATER) <= set(got.get("columns", [])) and first.get("league") == "nba"
+       and first.get("thesis") and first.get("ticker") == TA, str(got)[:300])
+    ok("no column of it is masked as a credential", not [c for c in got.get("columns", []) if W._RX_SECRETCOL.search(c)])
 
 
 section("replay", main_replay)
@@ -432,7 +445,7 @@ def wiring():
     js = open("wtest/spa/settings.js", encoding="utf-8").read()
     m = re.search(r"tgl\('live_entry_shadow'.*", js)
     ok("there is a plain-words switch in Settings", m and "never buys or sells" in m.group(0) and "$" not in m.group(0))
-    block = ENG[ENG.index("# ---- in-game trading S1"):ENG.index("# ---- Slate PR 3 (measure only)")]
+    block = ENG[ENG.index("# ---- in-game trading S1"):ENG.index("# ---- end in-game trading S1")]
     names = {n.id for n in ast.walk(ast.parse(block)) if isinstance(n, ast.Name)}
     banned = set(MONEY) | {"_SLOCK", "_SQ", "SELL_LOG_LOCK", "PRICE_SEEN", "BOOK_DEPTH", "KALSHI", "requests"}
     ok("the block names no money function, money lock or price cache", not names & banned, names & banned)

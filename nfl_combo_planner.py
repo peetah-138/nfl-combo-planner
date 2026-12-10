@@ -50333,6 +50333,709 @@ def signal_events(code, games, now=None):
 
 # ---- end signal events
 
+# ---- in-game trading S1 (docs/design/in_game_trading.md): SHADOW ONLY. Logs "would enter now" in-game signals and what each would have netted.
+# NOTHING here places, cancels or sizes an order, and nothing that buys, sells, hedges, sizes or ranks reads the table or the gate below.
+# Input: the live recorder's own file (live_ticks.db), opened READ-ONLY, plus the score cache already in memory. No order book request of its own.
+# The only Kalshi request is the settled-result lookup: one public read of at most 50 markets, at most every 30 minutes. The whole pass is skipped
+# while the account is cooling down. Output: table `live_entry_shadow` in the history file through ITS OWN connection with a short busy timeout:
+# it takes none of the money locks and not the history lock (a busy file means "try again next pass"). Never writes PRICE_SEEN or BOOK_DEPTH.
+# Own daemon thread (`lte_start`, from the watcher; never on the Pi). Every error is swallowed and counted.
+# The triggers are the offline S0 study's (tools/live_entry_report.py; tests/suite/t_live_entry_shadow.py holds the two to the same answers),
+# on win markets only. Exit plan (design section 3, rule_v 1): E1 sells after 120 s, E2 when the price is back where it was before the jump or
+# after 300 s; both at once if the other side of the position scores; a missing bid means hold until there is one, else settlement.
+# E3 holds to settlement (no shrunk hold value exists yet, so there is no early E3 exit and `edge_c` stays empty).
+# Kill switch: Settings key `live_entry_shadow` (default on, read strictly).
+LTE = {"every": 2.0, "resolve_every": 15.0, "settle_every": 1800.0, "settle_batch": 50, "settle_after": 3 * 3600.0, "note_every": 3600.0,
+       "keep_days": 90, "cap": 60000, "buf_max": 500, "warm": 900.0, "state_warm": 6 * 3600.0, "fresh": 30.0, "latency": 10.0,
+       "max_wait": 20.0, "max_stale": 30.0, "slip": 0.01, "read_max": 20000, "resolve_max": 300, "give_up": 3600.0, "void_days": 7,
+       "rule_v": 1, "salt": "lte-explore-v1", "bucket_s": 60, "flag_every": 5.0, "busy_ms": 500, "ttl": 3600.0,
+       "e1_hold": 120.0, "e2_hold": 300.0, "e2_jumps": (0.03, 0.05, 0.08), "e2_windows": (10.0, 30.0), "e2_quiet": 60.0,
+       "e3_buckets": ((0.05, 0.15), (0.15, 0.30), (0.30, 0.50), (0.50, 0.70), (0.70, 0.85), (0.85, 0.97)), "e3_max": 4, "e3_spacing": 120.0,
+       # the gate (design 5.3), same numbers as the S0 study
+       "train_share": 0.6, "min_train": 20, "min_games": 40, "min_signals": 150, "min_days": 5, "refute_n": 200, "boots": 500, "tiny_f": 0.02,
+       "threads": [], "stop": None}
+LTE_ST = {}
+LTE_COLS = ("ts", "ticker", "league", "game", "team", "strategy", "variant", "side", "rule_v", "lag_s", "thesis", "bid_c", "ask_c", "spread_c",
+            "bid_sz", "ask_sz", "cost_rt_c", "edge_c", "bucket", "lead", "frac", "period", "clock", "poss", "held", "horizon_s", "target_c",
+            "g_fresh", "g_inplay", "g_nobreak", "g_twosided", "g_spread")
+_LTE_TYPES = {"ts": "real", "ticker": "text", "league": "text", "game": "text", "team": "text", "strategy": "text", "variant": "text",
+              "thesis": "text", "period": "text", "clock": "text", "poss": "text", "exit_why": "text"}
+_LTE_LATER = ("fill_ts", "fill_c", "exit_ts", "exit_c", "exit_why", "net_c", "settle_y", "settle_net_c", "scored")
+
+
+def lte_reset():
+    """Forget everything held in memory (start, and the tests)."""
+    LTE_ST.clear()
+    LTE_ST.update(events={}, games={}, last={}, count={}, cur_q=None, cur_g=None, tick_at=0.0, buf=[], flag=(0.0, False), ddl=None, errors=0,
+                  err_by={}, signals=0, cooled=0, resolve_at=0.0, settle_at=0.0, noted=0.0, cache={})
+
+
+lte_reset()
+
+
+def lte_err(where):
+    try:
+        LTE_ST["errors"] += 1
+        LTE_ST["err_by"][where] = LTE_ST["err_by"].get(where, 0) + 1
+    except Exception:
+        pass
+
+
+def lte_on(now=None):
+    """The switch, strict (malformed = off), read at most every few seconds. Off on the Pi. Never raises."""
+    try:
+        if ROLE_BACKUP:
+            return False
+        now = time.time() if now is None else now
+        at, v = LTE_ST["flag"]
+        if 0 <= now - at < LTE["flag_every"]:
+            return v
+        v = bool(shared_flag("live_entry_shadow", strict=True))
+        LTE_ST["flag"] = (now, v)
+        return v
+    except Exception:
+        return False
+
+
+def _lte_fee(p):
+    """Per contract, 0..1 units, no per-order rounding (the same as the S0 study)."""
+    return FEE_RATE * p * (1.0 - p)
+
+
+def _lte_px(v):
+    return float(v) if isinstance(v, (int, float)) and 0.0 <= v <= 1.0 else None
+
+
+def _lte_side(side, bid, ask):
+    """(bid, ask) for the side we would buy: side -1 buys NO, whose book is the YES book mirrored."""
+    if side > 0:
+        return bid, ask
+    return (None if ask is None else 1.0 - ask), (None if bid is None else 1.0 - bid)
+
+
+def lte_bucket(ticker, ts):
+    """0..1 from the market and the signal's minute, salt lte-explore-v1 (design S2 item 3): a later live share is a subset of what was recorded."""
+    key = "%s|%s|%d" % (LTE["salt"], ticker, int(ts // LTE["bucket_s"]))
+    return int(hashlib.sha256(key.encode()).hexdigest()[:12], 16) / 16 ** 12
+
+
+def _lte_series():
+    return {"ts": [], "bid": [], "ask": [], "bsz": [], "asz": [], "held": []}
+
+
+def _lte_mid_at(s, t):
+    i = bisect.bisect_right(s["ts"], t) - 1
+    while i >= 0:
+        if s["bid"][i] is not None and s["ask"][i] is not None:
+            return (s["bid"][i] + s["ask"][i]) / 2.0
+        i -= 1
+    return None
+
+
+def _lte_join(league, ev, ts):
+    """The game key (league, id) whose two team codes are written in the event name, and whose state rows are near `ts`; else None."""
+    m = _LR_EVENT.match(ev.rsplit("-", 1)[-1])
+    if not m:
+        return None
+    best = None
+    for key, g in LTE_ST["games"].items():
+        if key[0] != league or m.group(1) not in (g["a"] + g["b"], g["b"] + g["a"]):
+            continue
+        gap = abs(ts - g["rows"][-1][0])
+        if gap <= LTE["state_warm"] and (best is None or gap < best[0]):
+            best = (gap, key)
+    return best[1] if best else None
+
+
+def _lte_guards(league, gid, bid, ask, now):
+    """Which of the live guards would have held. Memory only (never `fresh_live_score`: that one can reach the order book)."""
+    sc = None
+    try:
+        for games in ((SCORES_BY.get(league) or {}).get("by") or {}).values():
+            sc = next((x for x in games if str(x.get("game")) == str(gid)), None)
+            if sc:
+                break
+        fresh = int(score_age(league, now) <= SL_FEED_AGE)
+    except Exception:
+        sc, fresh = None, 0
+    two = bid is not None and ask is not None and 0.0 < bid <= ask < 1.0
+    return {"g_fresh": fresh, "g_inplay": int(bool(sc) and sc.get("state") == "in"), "g_nobreak": int(bool(sc) and not at_break(sc)),
+            "g_twosided": int(two), "g_spread": int(two and ask - bid <= LIVE_SPREAD + 1e-9)}
+
+
+def _lte_signal(e, ticker, strategy, variant, side, t, now, thesis, horizon=None, target=None):
+    """Queue one would-enter row, priced from the newest book row we have (what was really available). Old triggers (replayed history) are dropped."""
+    if not 0.0 <= now - t <= LTE["fresh"]:
+        return
+    g, s = LTE_ST["games"][e["game"]], e["series"][ticker]
+    team = ticker.rsplit("-", 1)[-1].upper()
+    recent = now - s["ts"][-1] <= LTE["max_stale"]
+    yb, ya = (s["bid"][-1], s["ask"][-1]) if recent else (None, None)
+    bid, ask = _lte_side(side, yb, ya)
+    bsz, asz = (s["bsz"][-1], s["asz"][-1]) if side > 0 else (s["asz"][-1], s["bsz"][-1])
+    st = g["rows"][max(0, bisect.bisect_right([r[0] for r in g["rows"]], t) - 1)]
+    _ts, sa, sb, period, clock, poss, frac = st
+    lead = None
+    if sa is not None and sb is not None:
+        lead = ((sa - sb) if team == g["a"] else (sb - sa)) * side
+    holder = str(poss or "").upper()
+    if holder in (g["a"], g["b"]):
+        poss = "us" if (holder == team) == (side > 0) else "them"
+    cost = None
+    if bid is not None and ask is not None:
+        cost = round((ask - bid + _lte_fee(ask) + _lte_fee(bid) + LTE["slip"]) * 100.0, 2)
+    row = {"ts": round(t, 3), "ticker": ticker, "league": e["game"][0], "game": e["game"][1], "team": team, "strategy": strategy,
+           "variant": variant, "side": side, "rule_v": LTE["rule_v"], "lag_s": round(now - t, 2), "thesis": thesis,
+           "bid_c": None if bid is None else round(bid * 100.0, 2), "ask_c": None if ask is None else round(ask * 100.0, 2),
+           "spread_c": None if bid is None or ask is None else round((ask - bid) * 100.0, 2), "bid_sz": bsz if recent else None,
+           "ask_sz": asz if recent else None, "cost_rt_c": cost, "edge_c": None, "bucket": round(lte_bucket(ticker, t), 6), "lead": lead,
+           "frac": frac, "period": period, "clock": clock, "poss": poss, "held": s["held"][-1], "horizon_s": horizon,
+           "target_c": None if target is None else round(target * 100.0, 2)}
+    row.update(_lte_guards(e["game"][0], e["game"][1], bid, ask, now))
+    LTE_ST["buf"].append(row)
+    del LTE_ST["buf"][:-LTE["buf_max"]]
+    LTE_ST["signals"] += 1
+
+
+def _lte_e1(key, prev, cur, now):
+    """A score change where exactly one side scored: follow the scorer, or fade it."""
+    if None in (prev[1], prev[2], cur[1], cur[2]):
+        return
+    da, db_ = cur[1] - prev[1], cur[2] - prev[2]
+    if (da > 0) == (db_ > 0) or da < 0 or db_ < 0:
+        return
+    g = LTE_ST["games"][key]
+    scorer, size = g["a"] if da > 0 else g["b"], "1" if max(da, db_) == 1 else "2+"
+    for e in LTE_ST["events"].values():
+        if e["game"] != key or not e["main"]:
+            continue
+        follow = 1 if e["main"].rsplit("-", 1)[-1].upper() == scorer else -1
+        for name, side, why in (("follow", follow, "buy the side that just scored before the price catches up"),
+                                ("fade", -follow, "buy against the side that just scored, the price overreacts")):
+            _lte_signal(e, e["main"], "E1", "%s:%s" % (name, size), side, cur[0], now,
+                        "score change of %s points: %s; sell after %d s, at once if the other side scores" % (size, why, LTE["e1_hold"]),
+                        horizon=LTE["e1_hold"])
+
+
+def _lte_e2_e3(e, ticker, ts, now):
+    """The triggers read at one new book row of the event's main market. Uses only rows at or before `ts`."""
+    s, g = e["series"][ticker], LTE_ST["games"][e["game"]]
+    i = len(s["ts"]) - 1
+    bid, ask = s["bid"][i], s["ask"][i]
+    times = [r[0] for r in g["rows"]]
+    if bid is not None and ask is not None:
+        mid = (bid + ask) / 2.0
+        for jump in LTE["e2_jumps"]:
+            for window in LTE["e2_windows"]:
+                variant = "jump%d:%ds" % (round(jump * 100), window)
+                k = (ticker, "E2", variant)
+                if ts - LTE_ST["last"].get(k, -1e18) < LTE["e2_quiet"]:
+                    continue
+                before = _lte_mid_at(s, ts - window)
+                if before is None or abs(mid - before) < jump:
+                    continue
+                j = bisect.bisect_left(times, ts - max(20.0, window))
+                if j < len(times) and times[j] <= ts:
+                    continue                                  # the score feed moved too: an event, not an unexplained jump
+                LTE_ST["last"][k] = ts
+                side = -1 if mid > before else 1
+                _lte_signal(e, ticker, "E2", variant, side, ts, now,
+                            "the price jumped %d cents in %d s with no change on the scoreboard: bet it comes back; sell when it does, after %d s, or at once if the other side scores"
+                            % (round(abs(mid - before) * 100), window, LTE["e2_hold"]),
+                            horizon=LTE["e2_hold"], target=before if side > 0 else 1.0 - before)
+    if ask is None or not times or not times[0] <= ts <= times[-1] + 600.0:
+        return
+    for lo, hi in LTE["e3_buckets"]:
+        variant = "ask%d-%d" % (round(lo * 100), round(hi * 100))
+        k = (ticker, "E3", variant)
+        if lo <= ask < hi and ts - LTE_ST["last"].get(k, -1e18) >= LTE["e3_spacing"] and LTE_ST["count"].get(k, 0) < LTE["e3_max"]:
+            LTE_ST["last"][k] = ts
+            LTE_ST["count"][k] = LTE_ST["count"].get(k, 0) + 1
+            _lte_signal(e, ticker, "E3", variant, 1, ts, now, "in play with the ask in this price band: buy and hold to settlement")
+
+
+def _lte_ro(path):
+    import sqlite3
+    return sqlite3.connect(lr_ro_uri(path), uri=True, timeout=0.5)
+
+
+def lte_db():
+    """Our OWN connection to the history file (never the shared one, never its lock), with the table made. None when the file is not open yet
+    or is busy. The caller closes it."""
+    import sqlite3
+    path = STORE.get("path")
+    if not path:
+        return None
+    db = None
+    try:
+        db = sqlite3.connect(path, timeout=LTE["busy_ms"] / 1000.0, isolation_level=None)
+        db.row_factory = sqlite3.Row
+        if LTE_ST["ddl"] != path:
+            db.execute("create table if not exists live_entry_shadow(id integer primary key autoincrement, %s)"
+                       % ", ".join("%s %s" % (c, _LTE_TYPES.get(c, "real")) for c in LTE_COLS + _LTE_LATER))
+            db.execute("create unique index if not exists live_entry_shadow_k on live_entry_shadow(ticker, strategy, variant, ts)")
+            db.execute("create index if not exists live_entry_shadow_ts on live_entry_shadow(ts)")
+            db.execute("create index if not exists live_entry_shadow_open on live_entry_shadow(scored, ts)")
+            LTE_ST["ddl"] = path
+        return db
+    except Exception:
+        lte_err("db")
+        if db is not None:
+            db.close()
+        return None
+
+
+def lte_flush(now=None):
+    """Writes the waiting rows in one short transaction, then prunes by age and row cap. A busy file keeps the rows (bounded) for next time."""
+    batch, LTE_ST["buf"] = LTE_ST["buf"], []
+    if not batch:
+        return 0
+    db = None
+    try:
+        db = lte_db()
+        if db is None:
+            LTE_ST["buf"] = (batch + LTE_ST["buf"])[-LTE["buf_max"]:]
+            return 0
+        now = time.time() if now is None else now
+        db.execute("begin immediate")
+        db.executemany("insert or ignore into live_entry_shadow(%s) values(%s)" % (",".join(LTE_COLS), ",".join("?" * len(LTE_COLS))),
+                       [tuple(r.get(c) for c in LTE_COLS) for r in batch])
+        db.execute("delete from live_entry_shadow where ts < ?", (now - LTE["keep_days"] * 86400,))
+        over = db.execute("select count(*) from live_entry_shadow").fetchone()[0] - LTE["cap"]
+        if over > 0:
+            db.execute("delete from live_entry_shadow where id in (select id from live_entry_shadow order by ts limit ?)", (over,))
+        db.execute("commit")
+        return len(batch)
+    except Exception:
+        lte_err("flush")
+        LTE_ST["buf"] = (batch + LTE_ST["buf"])[-LTE["buf_max"]:]
+        return 0
+    finally:
+        if db is not None:
+            db.close()                                    # an unfinished transaction is rolled back
+
+
+def _lte_seed(now):
+    """After a restart: what was already logged, so the E3 limit and the quiet periods carry over."""
+    db = lte_db()
+    if db is None:
+        return
+    try:
+        for r in db.execute("select ticker, strategy, variant, count(*) n, max(ts) t from live_entry_shadow where ts > ? group by 1, 2, 3",
+                            (now - LTE["state_warm"],)):
+            LTE_ST["last"][(r["ticker"], r["strategy"], r["variant"])] = r["t"]
+            LTE_ST["count"][(r["ticker"], r["strategy"], r["variant"])] = r["n"]
+    finally:
+        db.close()
+
+
+def lte_tick(now=None):
+    """One pass: read the recorder's new rows (read-only), spot triggers, write them. Returns the rows written. Never raises."""
+    try:
+        now = time.time() if now is None else now
+        if not lte_on(now):
+            return 0
+        if acct_cooldown_left() > 0:
+            LTE_ST["cooled"] += 1
+            return 0
+        path = lr_path()
+        if not os.path.exists(path):
+            return 0
+        if LTE_ST["cur_q"] is None or now - LTE_ST["tick_at"] > LTE["warm"]:
+            LTE_ST.update(events={}, games={}, last={}, count={}, cur_q=now - LTE["warm"], cur_g=now - LTE["state_warm"])
+            _lte_seed(now)
+        LTE_ST["tick_at"] = now
+        db = _lte_ro(path)
+        try:
+            states = db.execute("select ts, league, game, team_a, team_b, score_a, score_b, period, clock, poss, frac from lt_game "
+                                "where ts > ? and ts <= ? order by ts limit ?", (LTE_ST["cur_g"], now, LTE["read_max"])).fetchall()
+            quotes = []
+            if len(states) < LTE["read_max"]:             # still catching up on the scoreboard: do not judge prices against half of it
+                quotes = db.execute("select ts, ticker, league, game, bid, ask, bid_sz, ask_sz, held from lt_quote "
+                                    "where ts > ? and ts <= ? order by ts limit ?", (LTE_ST["cur_q"] - 5.0, now, LTE["read_max"])).fetchall()
+        finally:
+            db.close()
+        scored = []
+        for ts, lg, gid, a, b, sa, sb, period, clock, poss, frac in states:
+            LTE_ST["cur_g"] = max(LTE_ST["cur_g"], ts)
+            key = (lg, str(gid))
+            g = LTE_ST["games"].setdefault(key, {"a": str(a).upper(), "b": str(b).upper(), "rows": []})
+            row = (ts, sa, sb, period, clock, poss, frac)
+            if g["rows"]:
+                scored.append((key, g["rows"][-1], row))
+            g["rows"].append(row)
+            del g["rows"][:-2000]
+        for ts, tk, lg, ev, bid, ask, bsz, asz, held in quotes:
+            try:
+                tk, ev = str(tk), str(ev).upper()
+                if tk.count("-") < 2:
+                    continue
+                e = LTE_ST["events"].setdefault((lg, ev), {"series": {}, "game": None, "main": None, "at": ts})
+                s = e["series"].setdefault(tk, _lte_series())
+                if s["ts"] and ts <= s["ts"][-1]:
+                    continue                              # the overlap re-read
+                for k, v in (("ts", ts), ("bid", _lte_px(bid)), ("ask", _lte_px(ask)), ("bsz", bsz), ("asz", asz), ("held", held)):
+                    s[k].append(v)
+                if len(s["ts"]) > 2000:
+                    for v in s.values():
+                        del v[:500]
+                e["at"] = ts
+                LTE_ST["cur_q"] = max(LTE_ST["cur_q"], ts)
+                if e["game"] not in LTE_ST["games"]:
+                    e["game"], e["main"] = _lte_join(lg, ev, ts), None
+                if e["game"] and not e["main"]:
+                    g = LTE_ST["games"][e["game"]]
+                    mine = [t for t in e["series"] if t.rsplit("-", 1)[-1].upper() in (g["a"], g["b"])]   # win markets only
+                    if mine:
+                        e["main"] = max(mine, key=lambda t: (len(e["series"][t]["ts"]), t))
+                if tk == e["main"]:
+                    _lte_e2_e3(e, tk, ts, now)
+            except Exception:
+                lte_err("quote")
+        for key, prev, cur in scored:
+            try:
+                _lte_e1(key, prev, cur, now)
+            except Exception:
+                lte_err("score")
+        for k in [k for k, e in LTE_ST["events"].items() if now - e["at"] > 3600.0]:
+            del LTE_ST["events"][k]
+        for k in [k for k, g in LTE_ST["games"].items() if now - g["rows"][-1][0] > LTE["state_warm"]]:
+            del LTE_ST["games"][k]
+        return lte_flush(now)
+    except Exception:
+        lte_err("tick")
+        return 0
+
+
+def lte_outcome(row, quotes, states, now):
+    """PURE. What to write on one open row, from the recorder rows after it. `quotes` [(ts, yes bid, yes ask)], `states`
+    [(ts, team_a, team_b, score_a, score_b)], both time ordered. {} = nothing known yet. scored 0 = never tradable (void).
+    Entry: the first ask at or after signal + max(10 s, how late we saw it), plus 1 cent slippage and the fee. Exit: the bid, after its fee."""
+    side, out = int(row["side"]), {}
+    lat = max(LTE["latency"], float(row.get("lag_s") or 0.0))
+    times = [q[0] for q in quotes]
+    fill_ts, fill = row.get("fill_ts"), None if row.get("fill_c") is None else row["fill_c"] / 100.0
+    if fill is None:
+        t = row["ts"] + lat
+        i = bisect.bisect_left(times, t)
+        while i < len(quotes) and times[i] - t <= LTE["max_wait"]:
+            p = _lte_side(side, quotes[i][1], quotes[i][2])[1]
+            if p is not None and 0.0 < p < 1.0:
+                fill_ts, fill = times[i], p
+                break
+            i += 1
+        if fill is None:
+            return {"scored": 0, "exit_why": "no_fill"} if now > t + LTE["max_wait"] + 60.0 else {}
+        out = {"fill_ts": fill_ts, "fill_c": round(fill * 100.0, 3)}
+    if row["strategy"] == "E3":
+        return out                                         # held to settlement (lte_settle scores it)
+    end, why = fill_ts + float(row["horizon_s"]), "time"
+    prev = None
+    for ts, a, b, sa, sb in states:
+        if sa is None or sb is None:
+            continue
+        if prev is not None and ts > row["ts"]:
+            ours_is_a = (str(row["team"]) == str(a).upper()) == (side > 0)
+            against = sb - prev[1] if ours_is_a else sa - prev[0]
+            if against > 0:
+                t = max(fill_ts, ts + LTE["latency"])
+                if t < end:
+                    end, why = t, "scored_against"
+                break
+        prev = (sa, sb)
+    if row.get("target_c") is not None:
+        for ts, yb, ya in quotes:
+            if ts > end:
+                break
+            b, a = _lte_side(side, yb, ya)
+            if ts > fill_ts and b is not None and a is not None and (a + b) * 50.0 >= row["target_c"] - 1e-6:
+                end, why = ts, "reverted"
+                break
+    if end > now or (now <= end + 60.0 and not (times and times[-1] >= end)):
+        return out                                         # not there yet (the recorder writes a few seconds behind)
+    j = bisect.bisect_right(times, end) - 1
+    bid = _lte_side(side, quotes[j][1], quotes[j][2])[0] if j >= 0 and end - times[j] <= LTE["max_stale"] else None
+    at = end
+    if bid is None:                                        # thin or one-sided book: hold until someone bids
+        for ts, yb, ya in quotes[j + 1:]:
+            b = _lte_side(side, yb, ya)[0]
+            if ts > end and b is not None and b > 0:
+                bid, at, why = b, ts, why + "+waited"
+                break
+    if bid is None:
+        return out                                         # still holding; settlement scores it if no bid ever comes
+    cost = fill + _lte_fee(fill) + LTE["slip"]
+    out.update(exit_ts=at, exit_c=round(bid * 100.0, 3), exit_why=why, net_c=round((bid - _lte_fee(bid) - cost) * 100.0, 3), scored=1)
+    return out
+
+
+def _lte_set(db, rid, fields):
+    db.execute("update live_entry_shadow set %s where id=?" % ", ".join("%s=?" % k for k in fields), tuple(fields.values()) + (rid,))
+
+
+def lte_resolve(now=None):
+    """Fills entry and planned exit on open rows from the recorder file (read-only). Returns rows updated. Never raises."""
+    db = rec = None
+    try:
+        now = time.time() if now is None else now
+        if not lte_on(now) or acct_cooldown_left() > 0 or not os.path.exists(lr_path()):
+            return 0
+        db = lte_db()
+        if db is None:
+            return 0
+        rows = [dict(r) for r in db.execute(
+            "select * from live_entry_shadow where scored is null and ts < ? and (fill_c is null or strategy != 'E3') "
+            "order by (exit_why is null) desc, ts desc limit ?", (now - LTE["latency"], LTE["resolve_max"]))]
+        if not rows:
+            return 0
+        rec = _lte_ro(lr_path())
+        updates = []
+        for r in rows:
+            span = max(float(r["lag_s"] or 0.0), LTE["latency"]) + LTE["max_wait"] + float(r["horizon_s"] or 0.0) + LTE["give_up"]
+            quotes = rec.execute("select ts, bid, ask from lt_quote where ts >= ? and ts <= ? and ticker = ? order by ts",
+                                 (r["ts"] - 1.0, min(now, r["ts"] + span), r["ticker"])).fetchall()
+            quotes = [(t, _lte_px(b), _lte_px(a)) for t, b, a in quotes]
+            states = rec.execute("select ts, team_a, team_b, score_a, score_b from lt_game where ts >= ? and ts <= ? and league = ? and game = ? order by ts",
+                                 (r["ts"] - LTE["state_warm"], r["ts"] + float(r["horizon_s"] or 0.0) + 120.0, r["league"], r["game"])).fetchall()
+            u = lte_outcome(r, quotes, states, now)
+            if u:
+                updates.append((r["id"], u))
+        db.execute("begin immediate")
+        for rid, u in updates:
+            _lte_set(db, rid, u)
+        db.execute("commit")
+        return len(updates)
+    except Exception:
+        lte_err("resolve")
+        return 0
+    finally:
+        for c in (rec, db):
+            if c is not None:
+                c.close()
+
+
+def lte_settle(now=None):
+    """Who won: ONE public Kalshi read of at most 50 markets, at most every 30 minutes (the ESPN recorder's saved results are its own).
+    Scores the rows held to settlement and records what holding would have paid on every other. Gives up (void) after a week. Never raises."""
+    db = None
+    try:
+        now = time.time() if now is None else now
+        if not lte_on(now) or acct_cooldown_left() > 0 or now - LTE_ST["settle_at"] < LTE["settle_every"]:
+            return 0
+        db = lte_db()
+        if db is None:
+            return 0
+        LTE_ST["settle_at"] = now
+        old = now - LTE["void_days"] * 86400
+        want = [r[0] for r in db.execute("select ticker from live_entry_shadow where settle_y is null and ts > ? and ts < ? group by ticker order by max(ts) desc limit 500",
+                                         (old, now - LTE["settle_after"]))]
+        res = _market_results(want[:LTE["settle_batch"]]) if want else {}
+        n = 0
+        db.execute("begin immediate")
+        for tk, outcome in res.items():
+            if outcome not in ("yes", "no", "void"):
+                continue
+            for r in db.execute("select id, side, fill_c, strategy, scored from live_entry_shadow where ticker = ? and settle_y is null", (tk,)).fetchall():
+                if outcome == "void":
+                    u = {"settle_y": -1}
+                    if r["scored"] is None:
+                        u.update(scored=0, exit_why="void")
+                else:
+                    y = int(outcome == "yes") if r["side"] > 0 else int(outcome == "no")
+                    u = {"settle_y": y}
+                    if r["fill_c"] is not None:
+                        p = r["fill_c"] / 100.0
+                        net = round((y - p - _lte_fee(p) - LTE["slip"]) * 100.0, 3)
+                        u["settle_net_c"] = net
+                        if r["scored"] is None:            # held to the end: E3 by plan, E1 / E2 because nobody ever bid
+                            u.update(net_c=net, scored=1, exit_why="settled" if r["strategy"] == "E3" else "held_to_settle")
+                _lte_set(db, r["id"], u)
+                n += 1
+        db.execute("update live_entry_shadow set scored = 0, exit_why = 'gave_up' where scored is null and ts <= ?", (old,))
+        db.execute("commit")
+        return n
+    except Exception:
+        lte_err("settle")
+        return 0
+    finally:
+        if db is not None:
+            db.close()
+
+
+def _lte_boot(vals, rng):
+    """vals [(game, value)] -> (mean, low, high), resampling whole games."""
+    per = {}
+    for g, v in vals:
+        a = per.setdefault(g, [0.0, 0])
+        a[0] += v
+        a[1] += 1
+    items = list(per.values())
+    if not items:
+        return None, None, None
+    ms = []
+    for _ in range(LTE["boots"]):
+        s = n = 0
+        for x in rng.choices(items, k=len(items)):
+            s += x[0]
+            n += x[1]
+        ms.append(s / n)
+    ms.sort()
+    return (sum(x[0] for x in items) / sum(x[1] for x in items), ms[int(0.025 * (len(ms) - 1))], ms[int(math.ceil(0.975 * (len(ms) - 1)))])
+
+
+def lte_usable(r):
+    """A row a live trade could have been: scored with a result, and every live guard held when it fired."""
+    return r.get("scored") == 1 and r.get("net_c") is not None and all(r.get(k) == 1 for k in ("g_fresh", "g_inplay", "g_nobreak", "g_twosided", "g_spread"))
+
+
+def lte_gate_rows(rows, league, strategy):
+    """PURE. The success criteria of design 5.3 on the shadow rows of ONE league and strategy: COLLECTING / PASS / FAIL / REFUTED.
+    The variant is chosen on the earlier ~60% of days and judged once on the rest. NOT covered here (the rows cannot show them): the shifted-time
+    null, the latency grid and the lead/lag audit. Those come from the offline study, so a PASS here is never enough on its own."""
+    out = {"verdict": "COLLECTING", "league": league, "strategy": strategy, "variant": None, "n": 0, "games": 0, "days": 0}
+    try:
+        mine = [r for r in rows if r.get("league") == league and r.get("strategy") == strategy and r.get("rule_v") == LTE["rule_v"] and lte_usable(r)]
+        day = lambda r: int((r["ts"] - 5 * 3600) // 86400)
+        days = sorted({day(r) for r in mine})
+        if len(days) < 2:
+            out.update(n=len(mine), games=len({r["game"] for r in mine}), days=len(days))
+            return out
+        k = min(len(days) - 1, max(1, int(math.ceil(len(days) * LTE["train_share"]))))
+        train_days = set(days[:k])
+        best = None
+        for v in sorted({r["variant"] for r in mine}):
+            tr = [r["net_c"] for r in mine if r["variant"] == v and day(r) in train_days]
+            if len(tr) >= LTE["min_train"] and (best is None or sum(tr) / len(tr) > best[0]):
+                best = (sum(tr) / len(tr), v)
+        if best is None:
+            return out
+        ho = [r for r in mine if r["variant"] == best[1] and day(r) not in train_days]
+        out.update(variant=best[1], n=len(ho), games=len({r["game"] for r in ho}), days=len({day(r) for r in ho}))
+        if out["games"] < LTE["min_games"] or out["n"] < LTE["min_signals"] or out["days"] < LTE["min_days"]:
+            return out
+        rng = random.Random(7)
+        mean, lo, hi = _lte_boot([(r["game"], r["net_c"]) for r in ho], rng)
+        growth = _lte_boot([(r["game"], math.log(max(1e-9, 1.0 + LTE["tiny_f"] * (r["net_c"] / 100.0) / (r["fill_c"] / 100.0 + _lte_fee(r["fill_c"] / 100.0) + LTE["slip"]))))
+                            for r in ho], rng)
+        held = [r["settle_net_c"] for r in ho if r.get("settle_net_c") is not None]
+
+        def without_best(key):
+            tot = {}
+            for r in ho:
+                tot[key(r)] = tot.get(key(r), 0.0) + r["net_c"]
+            top = max(tot, key=tot.get)
+            rest = [r["net_c"] for r in ho if key(r) != top]
+            return bool(rest) and sum(rest) > 0
+
+        crit = {"bootstrap_lower_above_zero": lo > 0,
+                "beats_hold_to_settle_or_mid": mean > 0 if strategy == "E3" else bool(held) and mean > sum(held) / len(held),
+                "train_and_holdout_positive": best[0] > 0 and mean > 0 and mean >= 0.5 * best[0],
+                "log_growth_lower_above_zero": growth[1] > 0,
+                "not_one_game_or_day": without_best(lambda r: r["game"]) and without_best(day)}
+        verdict = "PASS" if all(crit.values()) else "REFUTED" if hi <= 0 and len(ho) >= LTE["refute_n"] else "FAIL"
+        out.update(verdict=verdict, mean_c=mean, lo_c=lo, hi_c=hi, train_c=best[0], failed=[k for k, v in crit.items() if not v])
+        return out
+    except Exception:
+        return dict(out, verdict="COLLECTING")
+
+
+_LTE_GATE_SQL = ("select ts, league, game, strategy, variant, rule_v, scored, net_c, fill_c, settle_net_c, g_fresh, g_inplay, g_nobreak, "
+                 "g_twosided, g_spread from live_entry_shadow")
+
+
+def lte_gate(league, strategy, now=None):
+    """The verdict from the saved rows, cached an hour. Read-only; any trouble = COLLECTING (fail closed). NOTHING calls this to trade."""
+    now = time.time() if now is None else now
+    shut = {"verdict": "COLLECTING", "league": league, "strategy": strategy, "variant": None, "n": 0, "games": 0, "days": 0}
+    try:
+        hit = LTE_ST["cache"].get((league, strategy))
+        if hit and 0 <= now - hit[0] < LTE["ttl"]:
+            return hit[1]
+        db = _lte_ro(STORE["path"])
+        try:
+            cur = db.execute(_LTE_GATE_SQL + " where league = ? and strategy = ?", (league, strategy))
+            names = [d[0] for d in cur.description]
+            out = lte_gate_rows([dict(zip(names, r)) for r in cur.fetchall()], league, strategy)
+        finally:
+            db.close()
+        LTE_ST["cache"][(league, strategy)] = (now, out)
+        return out
+    except Exception:
+        return shut
+
+
+def lte_note(now=None):
+    """At most hourly, one console line: counts, mean cents per contract after fees and the verdicts. No tickers, no dollars. Never raises."""
+    db = None
+    try:
+        now = time.time() if now is None else now
+        if not lte_on(now) or now - LTE_ST["noted"] < LTE["note_every"]:
+            return None
+        db = lte_db()
+        if db is None:
+            return None
+        LTE_ST["noted"] = now
+        t = db.execute("select count(*), sum(scored = 1), sum(scored is null), sum(scored = 0) from live_entry_shadow").fetchone()
+        parts = []
+        for r in db.execute("select league, strategy, count(*) n, count(distinct game) g, sum(scored = 1) s, avg(case when scored = 1 then net_c end) net "
+                            "from live_entry_shadow group by 1, 2 order by 1, 2").fetchall():
+            parts.append("%s %s signals %d games %d scored %d net_c %s %s" % (r["league"], r["strategy"], r["n"], r["g"], r["s"] or 0,
+                         "n/a" if r["net"] is None else "%+.2f" % r["net"], lte_gate(r["league"], r["strategy"], now)["verdict"]))
+        line = ("live_entry_shadow: shadow only; rows %d scored %d open %d void %d errors %d cooldown_skips %d; "
+                % (t[0], t[1] or 0, t[2] or 0, t[3] or 0, LTE_ST["errors"], LTE_ST["cooled"]) + ("; ".join(parts) or "no signals yet"))
+        console_note(line)
+        return line
+    except Exception:
+        lte_err("note")
+        return None
+    finally:
+        if db is not None:
+            db.close()
+
+
+def lte_loop(stop):
+    while not stop.is_set():
+        try:
+            now = time.time()
+            lte_tick(now)
+            if now - LTE_ST["resolve_at"] >= LTE["resolve_every"]:
+                LTE_ST["resolve_at"] = now
+                lte_resolve(now)
+                lte_settle(now)
+                lte_note(now)
+        except Exception:
+            lte_err("loop")
+        stop.wait(LTE["every"])
+
+
+def lte_start():
+    """Start the one daemon thread. Not on the Pi. Never raises; returns True when running."""
+    try:
+        if ROLE_BACKUP:
+            return False
+        if any(t.is_alive() for t in LTE["threads"]):
+            return True
+        stop = LTE["stop"] = threading.Event()
+        LTE["threads"] = [threading.Thread(target=lte_loop, args=(stop,), daemon=True, name="live-entry-shadow")]
+        LTE["threads"][0].start()
+        return True
+    except Exception:
+        lte_err("start")
+        return False
+
+
+def lte_stop(wait=5.0):
+    try:
+        if LTE["stop"] is not None:
+            LTE["stop"].set()
+        for t in LTE["threads"]:
+            t.join(wait)
+        return not any(t.is_alive() for t in LTE["threads"])
+    except Exception:
+        return False
+# ---- end in-game trading S1
+
+
 # ---- weekly football slate plan (issue #172 PR 1, MEASURE ONLY): a shadow of "one full slate each week". For NFL
 # (Thursday to Monday) and college football (Thursday to Saturday) it writes, per game, what the panel's candidates say
 # the bet(s) would be (singles, spreads, totals, small 2-3 pick combos, larger combos) or "skip: no edge", never padded;
@@ -51453,715 +52156,6 @@ def hold_veto_gate_note(now):
         console_note(hold_veto_gate_line(hold_veto_gate_all(now), rec))
     except Exception:
         pass
-
-
-# ---- in-game trading S1 (docs/design/in_game_trading.md): SHADOW ONLY. Logs "would enter now" in-game signals and what each would have netted.
-# NOTHING here places, cancels or sizes an order, and nothing that buys, sells, hedges, sizes or ranks reads the table or the gate below.
-# Input: the live recorder's own file (live_ticks.db), opened READ-ONLY, plus the score cache already in memory. No order book request of its own.
-# The only Kalshi request is the settled-result lookup: one public read of at most 50 markets, at most every 30 minutes. The whole pass is skipped
-# while the account is cooling down. Output: table `live_entry_shadow` in the history file through ITS OWN connection with a short busy timeout:
-# it takes none of the money locks and not the history lock (a busy file means "try again next pass"). Never writes PRICE_SEEN or BOOK_DEPTH.
-# Own daemon thread (`lte_start`, from the watcher; never on the Pi). Every error is swallowed and counted.
-# The triggers are the offline S0 study's (tools/live_entry_report.py; tests/suite/t_live_entry_shadow.py holds the two to the same answers),
-# on win markets only. Exit plan (design section 3, rule_v 1): E1 sells after 120 s, E2 when the price is back where it was before the jump or
-# after 300 s; both at once if the other side of the position scores; a missing bid means hold until there is one, else settlement.
-# E3 holds to settlement (no shrunk hold value exists yet, so there is no early E3 exit and `edge_c` stays empty).
-# Kill switch: Settings key `live_entry_shadow` (default on, read strictly).
-LTE = {"every": 2.0, "resolve_every": 15.0, "settle_every": 1800.0, "settle_batch": 50, "settle_after": 3 * 3600.0, "note_every": 3600.0,
-       "keep_days": 90, "cap": 60000, "buf_max": 500, "warm": 900.0, "state_warm": 6 * 3600.0, "fresh": 30.0, "latency": 10.0,
-       "max_wait": 20.0, "max_stale": 30.0, "slip": 0.01, "read_max": 20000, "resolve_max": 300, "give_up": 3600.0, "void_days": 7,
-       "rule_v": 1, "salt": "lte-explore-v1", "bucket_s": 60, "flag_every": 5.0, "busy_ms": 500, "ttl": 3600.0,
-       "e1_hold": 120.0, "e2_hold": 300.0, "e2_jumps": (0.03, 0.05, 0.08), "e2_windows": (10.0, 30.0), "e2_quiet": 60.0,
-       "e3_buckets": ((0.05, 0.15), (0.15, 0.30), (0.30, 0.50), (0.50, 0.70), (0.70, 0.85), (0.85, 0.97)), "e3_max": 4, "e3_spacing": 120.0,
-       # the gate (design 5.3), same numbers as the S0 study
-       "train_share": 0.6, "min_train": 20, "min_games": 40, "min_signals": 150, "min_days": 5, "refute_n": 200, "boots": 500, "tiny_f": 0.02,
-       "threads": [], "stop": None}
-LTE_ST = {}
-LTE_COLS = ("ts", "ticker", "league", "game", "team", "strategy", "variant", "side", "rule_v", "lag_s", "thesis", "bid_c", "ask_c", "spread_c",
-            "bid_sz", "ask_sz", "cost_rt_c", "edge_c", "bucket", "lead", "frac", "period", "clock", "poss", "held", "horizon_s", "target_c",
-            "g_fresh", "g_inplay", "g_nobreak", "g_twosided", "g_spread")
-_LTE_TYPES = {"ts": "real", "ticker": "text", "league": "text", "game": "text", "team": "text", "strategy": "text", "variant": "text",
-              "thesis": "text", "period": "text", "clock": "text", "poss": "text", "exit_why": "text"}
-_LTE_LATER = ("fill_ts", "fill_c", "exit_ts", "exit_c", "exit_why", "net_c", "settle_y", "settle_net_c", "scored")
-
-
-def lte_reset():
-    """Forget everything held in memory (start, and the tests)."""
-    LTE_ST.clear()
-    LTE_ST.update(events={}, games={}, last={}, count={}, cur_q=None, cur_g=None, tick_at=0.0, buf=[], flag=(0.0, False), ddl=None, errors=0,
-                  err_by={}, signals=0, cooled=0, resolve_at=0.0, settle_at=0.0, noted=0.0, cache={})
-
-
-lte_reset()
-
-
-def lte_err(where):
-    try:
-        LTE_ST["errors"] += 1
-        LTE_ST["err_by"][where] = LTE_ST["err_by"].get(where, 0) + 1
-    except Exception:
-        pass
-
-
-def lte_on(now=None):
-    """The switch, strict (malformed = off), read at most every few seconds. Off on the Pi. Never raises."""
-    try:
-        if ROLE_BACKUP:
-            return False
-        now = time.time() if now is None else now
-        at, v = LTE_ST["flag"]
-        if 0 <= now - at < LTE["flag_every"]:
-            return v
-        v = bool(shared_flag("live_entry_shadow", strict=True))
-        LTE_ST["flag"] = (now, v)
-        return v
-    except Exception:
-        return False
-
-
-def _lte_fee(p):
-    """Per contract, 0..1 units, no per-order rounding (the same as the S0 study)."""
-    return FEE_RATE * p * (1.0 - p)
-
-
-def _lte_px(v):
-    return float(v) if isinstance(v, (int, float)) and 0.0 <= v <= 1.0 else None
-
-
-def _lte_side(side, bid, ask):
-    """(bid, ask) for the side we would buy: side -1 buys NO, whose book is the YES book mirrored."""
-    if side > 0:
-        return bid, ask
-    return (None if ask is None else 1.0 - ask), (None if bid is None else 1.0 - bid)
-
-
-def lte_bucket(ticker, ts):
-    """0..1 from the market and the signal's minute, salt lte-explore-v1 (design S2 item 3): a later live share is a subset of what was recorded."""
-    key = "%s|%s|%d" % (LTE["salt"], ticker, int(ts // LTE["bucket_s"]))
-    return int(hashlib.sha256(key.encode()).hexdigest()[:12], 16) / 16 ** 12
-
-
-def _lte_series():
-    return {"ts": [], "bid": [], "ask": [], "bsz": [], "asz": [], "held": []}
-
-
-def _lte_mid_at(s, t):
-    i = bisect.bisect_right(s["ts"], t) - 1
-    while i >= 0:
-        if s["bid"][i] is not None and s["ask"][i] is not None:
-            return (s["bid"][i] + s["ask"][i]) / 2.0
-        i -= 1
-    return None
-
-
-def _lte_join(league, ev, ts):
-    """The game key (league, id) whose two team codes are written in the event name, and whose state rows are near `ts`; else None."""
-    m = _LR_EVENT.match(ev.rsplit("-", 1)[-1])
-    if not m:
-        return None
-    best = None
-    for key, g in LTE_ST["games"].items():
-        if key[0] != league or m.group(1) not in (g["a"] + g["b"], g["b"] + g["a"]):
-            continue
-        gap = abs(ts - g["rows"][-1][0])
-        if gap <= LTE["state_warm"] and (best is None or gap < best[0]):
-            best = (gap, key)
-    return best[1] if best else None
-
-
-def _lte_guards(league, gid, bid, ask, now):
-    """Which of the live guards would have held. Memory only (never `fresh_live_score`: that one can reach the order book)."""
-    sc = None
-    try:
-        for games in ((SCORES_BY.get(league) or {}).get("by") or {}).values():
-            sc = next((x for x in games if str(x.get("game")) == str(gid)), None)
-            if sc:
-                break
-        fresh = int(score_age(league, now) <= SL_FEED_AGE)
-    except Exception:
-        sc, fresh = None, 0
-    two = bid is not None and ask is not None and 0.0 < bid <= ask < 1.0
-    return {"g_fresh": fresh, "g_inplay": int(bool(sc) and sc.get("state") == "in"), "g_nobreak": int(bool(sc) and not at_break(sc)),
-            "g_twosided": int(two), "g_spread": int(two and ask - bid <= LIVE_SPREAD + 1e-9)}
-
-
-def _lte_signal(e, ticker, strategy, variant, side, t, now, thesis, horizon=None, target=None):
-    """Queue one would-enter row, priced from the newest book row we have (what was really available). Old triggers (replayed history) are dropped."""
-    if not 0.0 <= now - t <= LTE["fresh"]:
-        return
-    g, s = LTE_ST["games"][e["game"]], e["series"][ticker]
-    team = ticker.rsplit("-", 1)[-1].upper()
-    recent = now - s["ts"][-1] <= LTE["max_stale"]
-    yb, ya = (s["bid"][-1], s["ask"][-1]) if recent else (None, None)
-    bid, ask = _lte_side(side, yb, ya)
-    bsz, asz = (s["bsz"][-1], s["asz"][-1]) if side > 0 else (s["asz"][-1], s["bsz"][-1])
-    st = g["rows"][max(0, bisect.bisect_right([r[0] for r in g["rows"]], t) - 1)]
-    _ts, sa, sb, period, clock, poss, frac = st
-    lead = None
-    if sa is not None and sb is not None:
-        lead = ((sa - sb) if team == g["a"] else (sb - sa)) * side
-    holder = str(poss or "").upper()
-    if holder in (g["a"], g["b"]):
-        poss = "us" if (holder == team) == (side > 0) else "them"
-    cost = None
-    if bid is not None and ask is not None:
-        cost = round((ask - bid + _lte_fee(ask) + _lte_fee(bid) + LTE["slip"]) * 100.0, 2)
-    row = {"ts": round(t, 3), "ticker": ticker, "league": e["game"][0], "game": e["game"][1], "team": team, "strategy": strategy,
-           "variant": variant, "side": side, "rule_v": LTE["rule_v"], "lag_s": round(now - t, 2), "thesis": thesis,
-           "bid_c": None if bid is None else round(bid * 100.0, 2), "ask_c": None if ask is None else round(ask * 100.0, 2),
-           "spread_c": None if bid is None or ask is None else round((ask - bid) * 100.0, 2), "bid_sz": bsz if recent else None,
-           "ask_sz": asz if recent else None, "cost_rt_c": cost, "edge_c": None, "bucket": round(lte_bucket(ticker, t), 6), "lead": lead,
-           "frac": frac, "period": period, "clock": clock, "poss": poss, "held": s["held"][-1], "horizon_s": horizon,
-           "target_c": None if target is None else round(target * 100.0, 2)}
-    row.update(_lte_guards(e["game"][0], e["game"][1], bid, ask, now))
-    LTE_ST["buf"].append(row)
-    del LTE_ST["buf"][:-LTE["buf_max"]]
-    LTE_ST["signals"] += 1
-
-
-def _lte_e1(key, prev, cur, now):
-    """A score change where exactly one side scored: follow the scorer, or fade it."""
-    if None in (prev[1], prev[2], cur[1], cur[2]):
-        return
-    da, db_ = cur[1] - prev[1], cur[2] - prev[2]
-    if (da > 0) == (db_ > 0) or da < 0 or db_ < 0:
-        return
-    g = LTE_ST["games"][key]
-    scorer, size = g["a"] if da > 0 else g["b"], "1" if max(da, db_) == 1 else "2+"
-    for e in LTE_ST["events"].values():
-        if e["game"] != key or not e["main"]:
-            continue
-        follow = 1 if e["main"].rsplit("-", 1)[-1].upper() == scorer else -1
-        for name, side, why in (("follow", follow, "buy the side that just scored before the price catches up"),
-                                ("fade", -follow, "buy against the side that just scored, the price overreacts")):
-            _lte_signal(e, e["main"], "E1", "%s:%s" % (name, size), side, cur[0], now,
-                        "score change of %s points: %s; sell after %d s, at once if the other side scores" % (size, why, LTE["e1_hold"]),
-                        horizon=LTE["e1_hold"])
-
-
-def _lte_e2_e3(e, ticker, ts, now):
-    """The triggers read at one new book row of the event's main market. Uses only rows at or before `ts`."""
-    s, g = e["series"][ticker], LTE_ST["games"][e["game"]]
-    i = len(s["ts"]) - 1
-    bid, ask = s["bid"][i], s["ask"][i]
-    times = [r[0] for r in g["rows"]]
-    if bid is not None and ask is not None:
-        mid = (bid + ask) / 2.0
-        for jump in LTE["e2_jumps"]:
-            for window in LTE["e2_windows"]:
-                variant = "jump%d:%ds" % (round(jump * 100), window)
-                k = (ticker, "E2", variant)
-                if ts - LTE_ST["last"].get(k, -1e18) < LTE["e2_quiet"]:
-                    continue
-                before = _lte_mid_at(s, ts - window)
-                if before is None or abs(mid - before) < jump:
-                    continue
-                j = bisect.bisect_left(times, ts - max(20.0, window))
-                if j < len(times) and times[j] <= ts:
-                    continue                                  # the score feed moved too: an event, not an unexplained jump
-                LTE_ST["last"][k] = ts
-                side = -1 if mid > before else 1
-                _lte_signal(e, ticker, "E2", variant, side, ts, now,
-                            "the price jumped %d cents in %d s with no change on the scoreboard: bet it comes back; sell when it does, after %d s, or at once if the other side scores"
-                            % (round(abs(mid - before) * 100), window, LTE["e2_hold"]),
-                            horizon=LTE["e2_hold"], target=before if side > 0 else 1.0 - before)
-    if ask is None or not times or not times[0] <= ts <= times[-1] + 600.0:
-        return
-    for lo, hi in LTE["e3_buckets"]:
-        variant = "ask%d-%d" % (round(lo * 100), round(hi * 100))
-        k = (ticker, "E3", variant)
-        if lo <= ask < hi and ts - LTE_ST["last"].get(k, -1e18) >= LTE["e3_spacing"] and LTE_ST["count"].get(k, 0) < LTE["e3_max"]:
-            LTE_ST["last"][k] = ts
-            LTE_ST["count"][k] = LTE_ST["count"].get(k, 0) + 1
-            _lte_signal(e, ticker, "E3", variant, 1, ts, now, "in play with the ask in this price band: buy and hold to settlement")
-
-
-def _lte_ro(path):
-    import sqlite3
-    return sqlite3.connect(lr_ro_uri(path), uri=True, timeout=0.5)
-
-
-def lte_db():
-    """Our OWN connection to the history file (never the shared one, never its lock), with the table made. None when the file is not open yet
-    or is busy. The caller closes it."""
-    import sqlite3
-    path = STORE.get("path")
-    if not path:
-        return None
-    db = None
-    try:
-        db = sqlite3.connect(path, timeout=LTE["busy_ms"] / 1000.0, isolation_level=None)
-        db.row_factory = sqlite3.Row
-        if LTE_ST["ddl"] != path:
-            db.execute("create table if not exists live_entry_shadow(id integer primary key autoincrement, %s)"
-                       % ", ".join("%s %s" % (c, _LTE_TYPES.get(c, "real")) for c in LTE_COLS + _LTE_LATER))
-            db.execute("create unique index if not exists live_entry_shadow_k on live_entry_shadow(ticker, strategy, variant, ts)")
-            db.execute("create index if not exists live_entry_shadow_ts on live_entry_shadow(ts)")
-            db.execute("create index if not exists live_entry_shadow_open on live_entry_shadow(scored, ts)")
-            LTE_ST["ddl"] = path
-        return db
-    except Exception:
-        lte_err("db")
-        if db is not None:
-            db.close()
-        return None
-
-
-def lte_flush(now=None):
-    """Writes the waiting rows in one short transaction, then prunes by age and row cap. A busy file keeps the rows (bounded) for next time."""
-    batch, LTE_ST["buf"] = LTE_ST["buf"], []
-    if not batch:
-        return 0
-    db = None
-    try:
-        db = lte_db()
-        if db is None:
-            LTE_ST["buf"] = (batch + LTE_ST["buf"])[-LTE["buf_max"]:]
-            return 0
-        now = time.time() if now is None else now
-        db.execute("begin immediate")
-        db.executemany("insert or ignore into live_entry_shadow(%s) values(%s)" % (",".join(LTE_COLS), ",".join("?" * len(LTE_COLS))),
-                       [tuple(r.get(c) for c in LTE_COLS) for r in batch])
-        db.execute("delete from live_entry_shadow where ts < ?", (now - LTE["keep_days"] * 86400,))
-        over = db.execute("select count(*) from live_entry_shadow").fetchone()[0] - LTE["cap"]
-        if over > 0:
-            db.execute("delete from live_entry_shadow where id in (select id from live_entry_shadow order by ts limit ?)", (over,))
-        db.execute("commit")
-        return len(batch)
-    except Exception:
-        lte_err("flush")
-        LTE_ST["buf"] = (batch + LTE_ST["buf"])[-LTE["buf_max"]:]
-        return 0
-    finally:
-        if db is not None:
-            db.close()                                    # an unfinished transaction is rolled back
-
-
-def _lte_seed(now):
-    """After a restart: what was already logged, so the E3 limit and the quiet periods carry over."""
-    db = lte_db()
-    if db is None:
-        return
-    try:
-        for r in db.execute("select ticker, strategy, variant, count(*) n, max(ts) t from live_entry_shadow where ts > ? group by 1, 2, 3",
-                            (now - LTE["state_warm"],)):
-            LTE_ST["last"][(r["ticker"], r["strategy"], r["variant"])] = r["t"]
-            LTE_ST["count"][(r["ticker"], r["strategy"], r["variant"])] = r["n"]
-    finally:
-        db.close()
-
-
-def lte_tick(now=None):
-    """One pass: read the recorder's new rows (read-only), spot triggers, write them. Returns the rows written. Never raises."""
-    try:
-        now = time.time() if now is None else now
-        if not lte_on(now):
-            return 0
-        if acct_cooldown_left() > 0:
-            LTE_ST["cooled"] += 1
-            return 0
-        path = lr_path()
-        if not os.path.exists(path):
-            return 0
-        if LTE_ST["cur_q"] is None or now - LTE_ST["tick_at"] > LTE["warm"]:
-            LTE_ST.update(events={}, games={}, last={}, count={}, cur_q=now - LTE["warm"], cur_g=now - LTE["state_warm"])
-            _lte_seed(now)
-        LTE_ST["tick_at"] = now
-        db = _lte_ro(path)
-        try:
-            states = db.execute("select ts, league, game, team_a, team_b, score_a, score_b, period, clock, poss, frac from lt_game "
-                                "where ts > ? and ts <= ? order by ts limit ?", (LTE_ST["cur_g"], now, LTE["read_max"])).fetchall()
-            quotes = []
-            if len(states) < LTE["read_max"]:             # still catching up on the scoreboard: do not judge prices against half of it
-                quotes = db.execute("select ts, ticker, league, game, bid, ask, bid_sz, ask_sz, held from lt_quote "
-                                    "where ts > ? and ts <= ? order by ts limit ?", (LTE_ST["cur_q"] - 5.0, now, LTE["read_max"])).fetchall()
-        finally:
-            db.close()
-        scored = []
-        for ts, lg, gid, a, b, sa, sb, period, clock, poss, frac in states:
-            LTE_ST["cur_g"] = max(LTE_ST["cur_g"], ts)
-            key = (lg, str(gid))
-            g = LTE_ST["games"].setdefault(key, {"a": str(a).upper(), "b": str(b).upper(), "rows": []})
-            row = (ts, sa, sb, period, clock, poss, frac)
-            if g["rows"]:
-                scored.append((key, g["rows"][-1], row))
-            g["rows"].append(row)
-            del g["rows"][:-2000]
-        for ts, tk, lg, ev, bid, ask, bsz, asz, held in quotes:
-            try:
-                tk, ev = str(tk), str(ev).upper()
-                if tk.count("-") < 2:
-                    continue
-                e = LTE_ST["events"].setdefault((lg, ev), {"series": {}, "game": None, "main": None, "at": ts})
-                s = e["series"].setdefault(tk, _lte_series())
-                if s["ts"] and ts <= s["ts"][-1]:
-                    continue                              # the overlap re-read
-                for k, v in (("ts", ts), ("bid", _lte_px(bid)), ("ask", _lte_px(ask)), ("bsz", bsz), ("asz", asz), ("held", held)):
-                    s[k].append(v)
-                if len(s["ts"]) > 2000:
-                    for v in s.values():
-                        del v[:500]
-                e["at"] = ts
-                LTE_ST["cur_q"] = max(LTE_ST["cur_q"], ts)
-                if e["game"] not in LTE_ST["games"]:
-                    e["game"], e["main"] = _lte_join(lg, ev, ts), None
-                if e["game"] and not e["main"]:
-                    g = LTE_ST["games"][e["game"]]
-                    mine = [t for t in e["series"] if t.rsplit("-", 1)[-1].upper() in (g["a"], g["b"])]   # win markets only
-                    if mine:
-                        e["main"] = max(mine, key=lambda t: (len(e["series"][t]["ts"]), t))
-                if tk == e["main"]:
-                    _lte_e2_e3(e, tk, ts, now)
-            except Exception:
-                lte_err("quote")
-        for key, prev, cur in scored:
-            try:
-                _lte_e1(key, prev, cur, now)
-            except Exception:
-                lte_err("score")
-        for k in [k for k, e in LTE_ST["events"].items() if now - e["at"] > 3600.0]:
-            del LTE_ST["events"][k]
-        for k in [k for k, g in LTE_ST["games"].items() if now - g["rows"][-1][0] > LTE["state_warm"]]:
-            del LTE_ST["games"][k]
-        return lte_flush(now)
-    except Exception:
-        lte_err("tick")
-        return 0
-
-
-def lte_outcome(row, quotes, states, now):
-    """PURE. What to write on one open row, from the recorder rows after it. `quotes` [(ts, yes bid, yes ask)], `states`
-    [(ts, team_a, team_b, score_a, score_b)], both time ordered. {} = nothing known yet. scored 0 = never tradable (void).
-    Entry: the first ask at or after signal + max(10 s, how late we saw it), plus 1 cent slippage and the fee. Exit: the bid, after its fee."""
-    side, out = int(row["side"]), {}
-    lat = max(LTE["latency"], float(row.get("lag_s") or 0.0))
-    times = [q[0] for q in quotes]
-    fill_ts, fill = row.get("fill_ts"), None if row.get("fill_c") is None else row["fill_c"] / 100.0
-    if fill is None:
-        t = row["ts"] + lat
-        i = bisect.bisect_left(times, t)
-        while i < len(quotes) and times[i] - t <= LTE["max_wait"]:
-            p = _lte_side(side, quotes[i][1], quotes[i][2])[1]
-            if p is not None and 0.0 < p < 1.0:
-                fill_ts, fill = times[i], p
-                break
-            i += 1
-        if fill is None:
-            return {"scored": 0, "exit_why": "no_fill"} if now > t + LTE["max_wait"] + 60.0 else {}
-        out = {"fill_ts": fill_ts, "fill_c": round(fill * 100.0, 3)}
-    if row["strategy"] == "E3":
-        return out                                         # held to settlement (lte_settle scores it)
-    end, why = fill_ts + float(row["horizon_s"]), "time"
-    prev = None
-    for ts, a, b, sa, sb in states:
-        if sa is None or sb is None:
-            continue
-        if prev is not None and ts > row["ts"]:
-            ours_is_a = (str(row["team"]) == str(a).upper()) == (side > 0)
-            against = sb - prev[1] if ours_is_a else sa - prev[0]
-            if against > 0:
-                t = max(fill_ts, ts + LTE["latency"])
-                if t < end:
-                    end, why = t, "scored_against"
-                break
-        prev = (sa, sb)
-    if row.get("target_c") is not None:
-        for ts, yb, ya in quotes:
-            if ts > end:
-                break
-            b, a = _lte_side(side, yb, ya)
-            if ts > fill_ts and b is not None and a is not None and (a + b) * 50.0 >= row["target_c"] - 1e-6:
-                end, why = ts, "reverted"
-                break
-    if end > now or (now <= end + 60.0 and not (times and times[-1] >= end)):
-        return out                                         # not there yet (the recorder writes a few seconds behind)
-    j = bisect.bisect_right(times, end) - 1
-    bid = _lte_side(side, quotes[j][1], quotes[j][2])[0] if j >= 0 and end - times[j] <= LTE["max_stale"] else None
-    at = end
-    if bid is None:                                        # thin or one-sided book: hold until someone bids
-        for ts, yb, ya in quotes[j + 1:]:
-            b = _lte_side(side, yb, ya)[0]
-            if ts > end and b is not None and b > 0:
-                bid, at, why = b, ts, why + "+waited"
-                break
-    if bid is None:
-        return out                                         # still holding; settlement scores it if no bid ever comes
-    cost = fill + _lte_fee(fill) + LTE["slip"]
-    out.update(exit_ts=at, exit_c=round(bid * 100.0, 3), exit_why=why, net_c=round((bid - _lte_fee(bid) - cost) * 100.0, 3), scored=1)
-    return out
-
-
-def _lte_set(db, rid, fields):
-    db.execute("update live_entry_shadow set %s where id=?" % ", ".join("%s=?" % k for k in fields), tuple(fields.values()) + (rid,))
-
-
-def lte_resolve(now=None):
-    """Fills entry and planned exit on open rows from the recorder file (read-only). Returns rows updated. Never raises."""
-    db = rec = None
-    try:
-        now = time.time() if now is None else now
-        if not lte_on(now) or acct_cooldown_left() > 0 or not os.path.exists(lr_path()):
-            return 0
-        db = lte_db()
-        if db is None:
-            return 0
-        rows = [dict(r) for r in db.execute(
-            "select * from live_entry_shadow where scored is null and ts < ? and (fill_c is null or strategy != 'E3') "
-            "order by (exit_why is null) desc, ts desc limit ?", (now - LTE["latency"], LTE["resolve_max"]))]
-        if not rows:
-            return 0
-        rec = _lte_ro(lr_path())
-        updates = []
-        for r in rows:
-            span = max(float(r["lag_s"] or 0.0), LTE["latency"]) + LTE["max_wait"] + float(r["horizon_s"] or 0.0) + LTE["give_up"]
-            quotes = rec.execute("select ts, bid, ask from lt_quote where ts >= ? and ts <= ? and ticker = ? order by ts",
-                                 (r["ts"] - 1.0, min(now, r["ts"] + span), r["ticker"])).fetchall()
-            quotes = [(t, _lte_px(b), _lte_px(a)) for t, b, a in quotes]
-            states = rec.execute("select ts, team_a, team_b, score_a, score_b from lt_game where ts >= ? and ts <= ? and league = ? and game = ? order by ts",
-                                 (r["ts"] - LTE["state_warm"], r["ts"] + float(r["horizon_s"] or 0.0) + 120.0, r["league"], r["game"])).fetchall()
-            u = lte_outcome(r, quotes, states, now)
-            if u:
-                updates.append((r["id"], u))
-        db.execute("begin immediate")
-        for rid, u in updates:
-            _lte_set(db, rid, u)
-        db.execute("commit")
-        return len(updates)
-    except Exception:
-        lte_err("resolve")
-        return 0
-    finally:
-        for c in (rec, db):
-            if c is not None:
-                c.close()
-
-
-def lte_settle(now=None):
-    """Who won: from the saved results (`wp_outcome`) first, else ONE public Kalshi read of at most 50 markets, at most every 30 minutes.
-    Scores the rows held to settlement and records what holding would have paid on every other. Gives up (void) after a week. Never raises."""
-    db = None
-    try:
-        now = time.time() if now is None else now
-        if not lte_on(now) or acct_cooldown_left() > 0 or now - LTE_ST["settle_at"] < LTE["settle_every"]:
-            return 0
-        db = lte_db()
-        if db is None:
-            return 0
-        LTE_ST["settle_at"] = now
-        old = now - LTE["void_days"] * 86400
-        want = [r[0] for r in db.execute("select ticker from live_entry_shadow where settle_y is null and ts > ? and ts < ? group by ticker order by max(ts) desc limit 500",
-                                         (old, now - LTE["settle_after"]))]
-        res = {}
-        if want and db.execute("select 1 from sqlite_master where type='table' and name='wp_outcome'").fetchone():
-            for i in range(0, len(want), 100):
-                part = want[i:i + 100]
-                res.update(db.execute("select ticker, outcome from wp_outcome where ticker in (%s)" % ",".join("?" * len(part)), part).fetchall())
-        ask = [t for t in want if t not in res][:LTE["settle_batch"]]
-        if ask:
-            res.update(_market_results(ask))
-        n = 0
-        db.execute("begin immediate")
-        for tk, outcome in res.items():
-            if outcome not in ("yes", "no", "void"):
-                continue
-            for r in db.execute("select id, side, fill_c, strategy, scored from live_entry_shadow where ticker = ? and settle_y is null", (tk,)).fetchall():
-                if outcome == "void":
-                    u = {"settle_y": -1}
-                    if r["scored"] is None:
-                        u.update(scored=0, exit_why="void")
-                else:
-                    y = int(outcome == "yes") if r["side"] > 0 else int(outcome == "no")
-                    u = {"settle_y": y}
-                    if r["fill_c"] is not None:
-                        p = r["fill_c"] / 100.0
-                        net = round((y - p - _lte_fee(p) - LTE["slip"]) * 100.0, 3)
-                        u["settle_net_c"] = net
-                        if r["scored"] is None:            # held to the end: E3 by plan, E1 / E2 because nobody ever bid
-                            u.update(net_c=net, scored=1, exit_why="settled" if r["strategy"] == "E3" else "held_to_settle")
-                _lte_set(db, r["id"], u)
-                n += 1
-        db.execute("update live_entry_shadow set scored = 0, exit_why = 'gave_up' where scored is null and ts <= ?", (old,))
-        db.execute("commit")
-        return n
-    except Exception:
-        lte_err("settle")
-        return 0
-    finally:
-        if db is not None:
-            db.close()
-
-
-def _lte_boot(vals, rng):
-    """vals [(game, value)] -> (mean, low, high), resampling whole games."""
-    per = {}
-    for g, v in vals:
-        a = per.setdefault(g, [0.0, 0])
-        a[0] += v
-        a[1] += 1
-    items = list(per.values())
-    if not items:
-        return None, None, None
-    ms = []
-    for _ in range(LTE["boots"]):
-        s = n = 0
-        for x in rng.choices(items, k=len(items)):
-            s += x[0]
-            n += x[1]
-        ms.append(s / n)
-    ms.sort()
-    return (sum(x[0] for x in items) / sum(x[1] for x in items), ms[int(0.025 * (len(ms) - 1))], ms[int(math.ceil(0.975 * (len(ms) - 1)))])
-
-
-def lte_usable(r):
-    """A row a live trade could have been: scored with a result, and every live guard held when it fired."""
-    return r.get("scored") == 1 and r.get("net_c") is not None and all(r.get(k) == 1 for k in ("g_fresh", "g_inplay", "g_nobreak", "g_twosided", "g_spread"))
-
-
-def lte_gate_rows(rows, league, strategy):
-    """PURE. The success criteria of design 5.3 on the shadow rows of ONE league and strategy: COLLECTING / PASS / FAIL / REFUTED.
-    The variant is chosen on the earlier ~60% of days and judged once on the rest. NOT covered here (the rows cannot show them): the shifted-time
-    null, the latency grid and the lead/lag audit. Those come from the offline study, so a PASS here is never enough on its own."""
-    out = {"verdict": "COLLECTING", "league": league, "strategy": strategy, "variant": None, "n": 0, "games": 0, "days": 0}
-    try:
-        mine = [r for r in rows if r.get("league") == league and r.get("strategy") == strategy and r.get("rule_v") == LTE["rule_v"] and lte_usable(r)]
-        day = lambda r: int((r["ts"] - 5 * 3600) // 86400)
-        days = sorted({day(r) for r in mine})
-        if len(days) < 2:
-            out.update(n=len(mine), games=len({r["game"] for r in mine}), days=len(days))
-            return out
-        k = min(len(days) - 1, max(1, int(math.ceil(len(days) * LTE["train_share"]))))
-        train_days = set(days[:k])
-        best = None
-        for v in sorted({r["variant"] for r in mine}):
-            tr = [r["net_c"] for r in mine if r["variant"] == v and day(r) in train_days]
-            if len(tr) >= LTE["min_train"] and (best is None or sum(tr) / len(tr) > best[0]):
-                best = (sum(tr) / len(tr), v)
-        if best is None:
-            return out
-        ho = [r for r in mine if r["variant"] == best[1] and day(r) not in train_days]
-        out.update(variant=best[1], n=len(ho), games=len({r["game"] for r in ho}), days=len({day(r) for r in ho}))
-        if out["games"] < LTE["min_games"] or out["n"] < LTE["min_signals"] or out["days"] < LTE["min_days"]:
-            return out
-        rng = random.Random(7)
-        mean, lo, hi = _lte_boot([(r["game"], r["net_c"]) for r in ho], rng)
-        growth = _lte_boot([(r["game"], math.log(max(1e-9, 1.0 + LTE["tiny_f"] * (r["net_c"] / 100.0) / (r["fill_c"] / 100.0 + _lte_fee(r["fill_c"] / 100.0) + LTE["slip"]))))
-                            for r in ho], rng)
-        held = [r["settle_net_c"] for r in ho if r.get("settle_net_c") is not None]
-
-        def without_best(key):
-            tot = {}
-            for r in ho:
-                tot[key(r)] = tot.get(key(r), 0.0) + r["net_c"]
-            top = max(tot, key=tot.get)
-            rest = [r["net_c"] for r in ho if key(r) != top]
-            return bool(rest) and sum(rest) > 0
-
-        crit = {"bootstrap_lower_above_zero": lo > 0,
-                "beats_hold_to_settle_or_mid": mean > 0 if strategy == "E3" else bool(held) and mean > sum(held) / len(held),
-                "train_and_holdout_positive": best[0] > 0 and mean > 0 and mean >= 0.5 * best[0],
-                "log_growth_lower_above_zero": growth[1] > 0,
-                "not_one_game_or_day": without_best(lambda r: r["game"]) and without_best(day)}
-        verdict = "PASS" if all(crit.values()) else "REFUTED" if hi <= 0 and len(ho) >= LTE["refute_n"] else "FAIL"
-        out.update(verdict=verdict, mean_c=mean, lo_c=lo, hi_c=hi, train_c=best[0], failed=[k for k, v in crit.items() if not v])
-        return out
-    except Exception:
-        return dict(out, verdict="COLLECTING")
-
-
-_LTE_GATE_SQL = ("select ts, league, game, strategy, variant, rule_v, scored, net_c, fill_c, settle_net_c, g_fresh, g_inplay, g_nobreak, "
-                 "g_twosided, g_spread from live_entry_shadow")
-
-
-def lte_gate(league, strategy, now=None):
-    """The verdict from the saved rows, cached an hour. Read-only; any trouble = COLLECTING (fail closed). NOTHING calls this to trade."""
-    now = time.time() if now is None else now
-    shut = {"verdict": "COLLECTING", "league": league, "strategy": strategy, "variant": None, "n": 0, "games": 0, "days": 0}
-    try:
-        hit = LTE_ST["cache"].get((league, strategy))
-        if hit and 0 <= now - hit[0] < LTE["ttl"]:
-            return hit[1]
-        db = _lte_ro(STORE["path"])
-        try:
-            cur = db.execute(_LTE_GATE_SQL + " where league = ? and strategy = ?", (league, strategy))
-            names = [d[0] for d in cur.description]
-            out = lte_gate_rows([dict(zip(names, r)) for r in cur.fetchall()], league, strategy)
-        finally:
-            db.close()
-        LTE_ST["cache"][(league, strategy)] = (now, out)
-        return out
-    except Exception:
-        return shut
-
-
-def lte_note(now=None):
-    """At most hourly, one console line: counts, mean cents per contract after fees and the verdicts. No tickers, no dollars. Never raises."""
-    db = None
-    try:
-        now = time.time() if now is None else now
-        if not lte_on(now) or now - LTE_ST["noted"] < LTE["note_every"]:
-            return None
-        db = lte_db()
-        if db is None:
-            return None
-        LTE_ST["noted"] = now
-        t = db.execute("select count(*), sum(scored = 1), sum(scored is null), sum(scored = 0) from live_entry_shadow").fetchone()
-        parts = []
-        for r in db.execute("select league, strategy, count(*) n, count(distinct game) g, sum(scored = 1) s, avg(case when scored = 1 then net_c end) net "
-                            "from live_entry_shadow group by 1, 2 order by 1, 2").fetchall():
-            parts.append("%s %s signals %d games %d scored %d net_c %s %s" % (r["league"], r["strategy"], r["n"], r["g"], r["s"] or 0,
-                         "n/a" if r["net"] is None else "%+.2f" % r["net"], lte_gate(r["league"], r["strategy"], now)["verdict"]))
-        line = ("live_entry_shadow: shadow only; rows %d scored %d open %d void %d errors %d cooldown_skips %d; "
-                % (t[0], t[1] or 0, t[2] or 0, t[3] or 0, LTE_ST["errors"], LTE_ST["cooled"]) + ("; ".join(parts) or "no signals yet"))
-        console_note(line)
-        return line
-    except Exception:
-        lte_err("note")
-        return None
-    finally:
-        if db is not None:
-            db.close()
-
-
-def lte_loop(stop):
-    while not stop.is_set():
-        try:
-            now = time.time()
-            lte_tick(now)
-            if now - LTE_ST["resolve_at"] >= LTE["resolve_every"]:
-                LTE_ST["resolve_at"] = now
-                lte_resolve(now)
-                lte_settle(now)
-                lte_note(now)
-        except Exception:
-            lte_err("loop")
-        stop.wait(LTE["every"])
-
-
-def lte_start():
-    """Start the one daemon thread. Not on the Pi. Never raises; returns True when running."""
-    try:
-        if ROLE_BACKUP:
-            return False
-        if any(t.is_alive() for t in LTE["threads"]):
-            return True
-        stop = LTE["stop"] = threading.Event()
-        LTE["threads"] = [threading.Thread(target=lte_loop, args=(stop,), daemon=True, name="live-entry-shadow")]
-        LTE["threads"][0].start()
-        return True
-    except Exception:
-        lte_err("start")
-        return False
-
-
-def lte_stop(wait=5.0):
-    try:
-        if LTE["stop"] is not None:
-            LTE["stop"].set()
-        for t in LTE["threads"]:
-            t.join(wait)
-        return not any(t.is_alive() for t in LTE["threads"])
-    except Exception:
-        return False
 
 
 # ---- Slate PR 3 (measure only): the evidence gate for feeding the allocated slate to the live buyers. The roadmap says the live feed of

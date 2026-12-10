@@ -167,7 +167,7 @@ Depth at the touch (a small additive recorder change: the book call already retu
 **As built (shipped, shadow only).** The `lte_*` block in the engine, its own thread started by the watcher beside the recorder (never inside it, never on the Pi), writing `live_entry_shadow` in `combo_history.db` through its own connection. Rule version 1, where the text above left room:
 * Triggers are S0's, on win markets only: E1 `follow`/`fade` by scoring size; E2 every jump and window of the S0 grid; E3 every S0 price band. Every variant is logged and the gate picks one on the earlier ~60% of days.
 * Entry is the first ask 10 s after the signal (later if we saw it later) plus 1 cent. Exits: E1 after 120 s; E2 at the pre-jump price or after 300 s; both 10 s after the other side scores; no bid means hold until there is one, else settlement. E3 holds to settlement: there is no shrunk hold value for a single yet, so no early E3 exit and `edge_c` is empty. S2 item 4 needs that number first.
-* It reads only the recorder's file and the score cache. The one extra request is the settled result: one public read of at most 50 markets, at most every 30 minutes, after saved results (`wp_outcome`) are used. The whole pass is skipped during an account cooldown.
+* It reads only the recorder's file and the score cache. The one extra request is the settled result: one public read of at most 50 markets, at most every 30 minutes. The whole pass is skipped during an account cooldown.
 * `lte_gate` covers the 5.3 criteria the rows can show. The shifted-time null, latency grid and lead/lag audit stay in the offline study, so S2 must require BOTH to pass. Nothing calls the gate to trade.
 
 ### S2: live graduated tiny slice (ships ON, kill switch, starts small)
