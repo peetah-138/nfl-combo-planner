@@ -39,3 +39,16 @@ r2 = E.recap(PUT)
 ok("modeled-payout win is not in the total", r2["pl"] == round(7 - 4 + 5.5, 2))
 ok("it is counted as still settling, not up or down", r2["settling"] == 1 and r2["won"] == 2 and r2["lost"] == 1)
 ok("best and worst use confirmed rows only", r2["best"]["pl"] == 7 and r2["worst"]["pl"] == -4)
+
+# the streak counts cash only, like the total: a day whose only "win" is a modeled payout is not a day up
+SD = "2026-03-20"; SP = "2026-03-19"
+put(SP, "real", [item("S1", 3, kind="combo", market="MKTS1", pl_real=3.0)])
+put(SD, "real", [item("S2", 3, pl_real=3.0), item("S3", 40, kind="combo", market="MKTS3"), item("S4", -1, kind="combo", market="MKTS4")])
+r3 = E.recap(SD)
+ok("streak ignores a modeled win (day is -1 plus 3 cash, still up here)", r3["streak"] == 2 and r3["pl"] == 2.0)
+put("2026-03-22", "real", [item("S5", 40, kind="combo", market="MKTS5"), item("S6", -1, kind="combo", market="MKTS6", pl_real=-1.0)])
+r4 = E.recap("2026-03-22")
+ok("a day that is only a modeled win plus a cash loss is not up", r4["pl"] == -1.0 and r4["streak"] == 0)
+put("2026-03-24", "real", [item("S7", 40, kind="combo", market="MKTS7")])
+r5 = E.recap("2026-03-24")
+ok("every bet still settling: no rows, no P/L, settling counted, no streak", r5["bets"] == [] and r5["settling"] == 1 and r5["pl"] == 0 and r5["streak"] == 0)
