@@ -7068,8 +7068,12 @@ def recap(day=None):
     day = day or (dt.datetime.now(PACIFIC) - dt.timedelta(days=1)).date().isoformat()
     out = {"day": day, "bets": [], "pl": 0.0, "won": 0, "lost": 0}
     p = {"items": day_items(day)}
+    out["settling"] = 0
     for c in p["items"]:
         if c.get("result"):
+            if c["kind"] == "combo" and c["result"] == "won" and c.get("pl_real") is None and not c.get("pays"):
+                out["settling"] += 1                   # a win whose payout was only modeled (no recorded payout, no ledger match): not cash yet
+                continue
             out["bets"].append({"what": bet_text(c), "kind": c["kind"],
                                 "pl": panel_pl(c), "chance": c.get("chance")})   # what Kalshi really paid (sales, fees, part fills), as the panel's record does
     if STORE["db"]:

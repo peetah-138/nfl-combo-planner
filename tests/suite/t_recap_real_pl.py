@@ -31,3 +31,11 @@ ok("sold-early bet counts its real loss, not the full stake", -1.0 in pls and -5
 ok("each bet once: 3 other panel rows + one unlisted combo, no twins", len(r["bets"]) == 5 and sum(1 for b in r["bets"] if b["what"].startswith("Combo (")) == 1)
 ok("total is the sum of the rows", abs(r["pl"] - round(sum(pls), 2)) < 1e-9 and r["pl"] == round(-1 + 4 + 0 - 3 + 3, 2))
 ok("break-even is neither up nor down", r["won"] == 2 and r["lost"] == 2)
+# a combo win with only a modeled payout (no recorded payout, no ledger match) is not cash: left out and counted as settling
+PUT = "2026-03-12"
+put(PUT, "real", [item("W1", 7, kind="combo", market="MKTW1", pays=10), item("W2", 50, kind="combo", market="MKTW2"),
+                  item("W3", -4, kind="combo", market="MKTW3"), item("W4", 6, kind="combo", market="MKTW4", pl_real=5.5)])
+r2 = E.recap(PUT)
+ok("modeled-payout win is not in the total", r2["pl"] == round(7 - 4 + 5.5, 2))
+ok("it is counted as still settling, not up or down", r2["settling"] == 1 and r2["won"] == 2 and r2["lost"] == 1)
+ok("best and worst use confirmed rows only", r2["best"]["pl"] == 7 and r2["worst"]["pl"] == -4)
