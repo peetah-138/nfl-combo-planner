@@ -48981,11 +48981,12 @@ def price_prune(now=None):
 #    a malformed value reads OFF); the Pi (alerts-only backup) never runs it. No dollar amounts anywhere: prices are 0..1 probabilities.
 LR = {"tick": 1.0, "poll_every": 2.0, "heartbeat": 10.0, "calls_per_min": 30, "q_max": 20000, "write_every": 2.0, "batch": 2000,
       "max_games": 30, "max_tickers": 200, "chunk": 100, "pre_secs": 600, "legs_every": 60.0, "stale": 15.0, "keep_days": 30, "max_mb": 400, "prune_every": 3600.0, "vacuum_every": 21600.0, "vacuum_min_mb": 64, "vacuum_margin": 1 << 30,
-      "back_base": 5.0, "back_max": 120.0, "flag_every": 5.0, "trouble_window": 600.0, "trouble_n": 20, "file": None, "fetch": None, "threads": [], "stop": None}
+      "back_base": 5.0, "back_max": 120.0, "flag_every": 5.0, "trouble_window": 600.0, "trouble_n": 20,
+      "unheld_leagues": ("nfl", "nba", "nhl", "ncaaf", "ncaamb", "ncaawb"), "unheld_games": 10, "unheld_every": 30.0, "catalog_age": 3600.0, "file": None, "fetch": None, "threads": [], "stop": None}
 LR_ST = {"q": None, "lock": threading.Lock(), "drops": 0, "errors": 0, "rows": 0, "last_write": 0.0, "wrote": [], "last_q": {},
          "game_sig": {}, "poll_at": 0.0, "calls": [], "back_until": 0.0, "fails": 0, "flag": (0.0, False), "db": None,
          "db_fail_at": 0.0, "prune_at": 0.0, "meta_at": 0.0, "view": (0.0, None), "ready": False, "rr": 0, "cur": 0, "vac_at": 0.0, "vacuums": 0, "legs": (0.0, None, {}),
-         "err_by": {}, "slow": 0, "bad_hist": [], "target_at": 0.0, "perm": False}
+         "err_by": {}, "slow": 0, "bad_hist": [], "target_at": 0.0, "held": None, "curu": 0, "cat": (0.0, {}), "perm": False}
 
 
 def lr_path():
@@ -49123,7 +49124,67 @@ def lr_targets(now):
             break
         games[ev] = code
         res[t] = code
+    LR_ST["held"] = set(res)                                  # held or watched: polled first, flagged held=1 in the quote rows
+    try:
+        for t, code in lr_unheld_targets(now, games, len(res)):
+            res[t] = code
+    except Exception:
+        lr_err("unheld")
     return res
+
+
+def lr_unheld_catalog(now):
+    """{league|game: ticker}: for each game of a league we trade, dated within a day of now, the ONE main market (moneyline first, else spread,
+    else total; the smallest ticker inside that series), read from the engine's own PRICE_SEEN (prices it already fetched; read only, no
+    call, nothing written). Rebuilt at most every `unheld_every` seconds. Never raises."""
+    try:
+        at, cat = LR_ST.get("cat") or (0.0, {})
+        if at and 0 <= now - at < LR["unheld_every"]:
+            return cat
+        day0, best = dt.date.fromtimestamp(now), {}
+        for t, seen in list(PRICE_SEEN.items()):
+            try:
+                if now - seen[0] > LR["catalog_age"] or ticker_sport(t) not in LR["unheld_leagues"] or is_combo(t):
+                    continue
+                d = ticker_day(t)
+                if d is None or abs((d - day0).days) > 1:
+                    continue
+                head = t.split("-")[0]
+                k = (next((i for i, w in enumerate(("GAME", "SPREAD", "TOTAL")) if head.endswith(w)), 3), t)
+                gk = ticker_sport(t) + "|" + t.split("-")[1]          # one game, whatever the series (moneyline, spread, total)
+                if gk not in best or k < best[gk]:
+                    best[gk] = k
+            except Exception:
+                continue
+        cat = {gk: k[1] for gk, k in best.items()}
+        LR_ST["cat"] = (now, cat)
+        return cat
+    except Exception:
+        lr_err("catalog")
+        return {}
+
+
+def lr_unheld_targets(now, games, n_have):
+    """[(ticker, league)] for games IN PLAY (ESPN state 'in', no kickoff guess) that we do not hold or watch: one main market each, in a stable
+    order (by game name, so a game keeps its slot until it ends), at most `unheld_games` games and never past the game / ticker caps the held
+    ones already count against. These are sampled with held = 0 so a later analysis can tell them from the biased held / watched samples."""
+    out = []
+    mine = {c + "|" + e.split("-")[1] for e, c in games.items() if "-" in e}     # games we already record through a held / watched market
+    for gk, t in sorted(lr_unheld_catalog(now).items()):
+        if len(out) >= LR["unheld_games"] or len(games) >= LR["max_games"] or n_have + len(out) >= LR["max_tickers"]:
+            break
+        if gk in mine:
+            continue
+        try:
+            sc = leg_score({"ticker": t, "side": "yes"})
+            if (sc or {}).get("state") != "in":
+                continue
+        except Exception:
+            continue
+        code = ticker_sport(t)
+        games["-".join(t.split("-")[:2])] = code
+        out.append((t, code))
+    return out
 
 
 def _lr_get_books(tickers):
@@ -49159,6 +49220,17 @@ def _lr_http_reset():
         pass
 
 
+def _lr_sizes(payload):
+    """(bid, ask, bid size, ask size) from one order book answer, using the engine's own pure parsers (book_info for the prices and the
+    ask size; the same key choice for the bid side's size). A side with no price has no size (None). Contracts, not dollars."""
+    i = book_info(payload)
+    books = [(book_levels(ob, "yes"), book_levels(ob, "no"))
+             for ob in ((payload.get(k) if isinstance(payload, dict) else None) for k in ("orderbook_fp", "orderbook"))]
+    yes, _ = next((b for b in books if b[0] and b[1]), None) or next((b for b in books if b[0] or b[1]), ([], []))
+    bid, ask = i.get("bid"), i.get("ask")
+    return (bid, ask, yes[-1][1] if yes and bid is not None else None, i.get("ask_size") if ask is not None and i.get("ask_size") else None)
+
+
 def _lr_get_books_http(tickers, out):
     get = _lr_http().get
     if len(tickers) == 1:
@@ -49167,8 +49239,7 @@ def _lr_get_books_http(tickers, out):
             raise LrSlowDown("status 429")
         if not r.ok:
             raise RuntimeError(f"status {r.status_code}")
-        i = book_info(r.json())
-        out[tickers[0]] = (i.get("bid"), i.get("ask"))
+        out[tickers[0]] = _lr_sizes(r.json())
         return out
     r = get(f"{KALSHI}/markets/orderbooks", params={"tickers": list(tickers)}, timeout=8)
     if r.status_code == 429:
@@ -49178,8 +49249,7 @@ def _lr_get_books_http(tickers, out):
     for row in r.json().get("orderbooks") or []:
         t = row.get("ticker")
         if t in tickers:
-            i = book_info(row)
-            out[t] = (i.get("bid"), i.get("ask"))
+            out[t] = _lr_sizes(row)
     return out
 
 
@@ -49195,17 +49265,25 @@ def lr_poll(tickers, now):
     if len(calls) >= LR["calls_per_min"]:
         return {}
     size = max(1, min(int(LR["chunk"]), 100))
+    held = LR_ST.get("held") or ()
     allt = sorted(set(tickers))                            # a stable order, so the cursor means the same thing on every poll
-    n = len(allt)
-    start = int(LR_ST.get("cur") or 0) % n
-    tks = (allt + allt)[start:start + min(size, n)]       # a cursor into the list, wrapping: every ticker is reached within ceil(n / size) good polls even as the list grows or shrinks
+    hs = [t for t in allt if t in held]                    # held / watched markets come first, every poll; the unheld ones only fill what is left of the call
+    us = [t for t in allt if t not in held]
+    if len(hs) >= size or not hs:                          # one pool: all held (they rotate, no unheld market is read) or no held at all (everything rotates)
+        pool, ckey, lead = (hs if hs else us), "cur", []
+    else:
+        pool, ckey, lead = us, "curu", hs                  # the held markets lead every call; the unheld ones rotate through the slots left over
+    start = int(LR_ST.get(ckey) or 0) % max(len(pool), 1)
+    room = size - len(lead)
+    take = (pool + pool)[start:start + min(room, len(pool))]   # a cursor into the list, wrapping: every ticker is reached within ceil(n / size) good polls even as the list grows or shrinks
+    tks = lead + take
     LR_ST["poll_at"] = now
     calls.append(now)
     try:
         got = _lr_get_books(tks)
         LR_ST["fails"] = 0
         LR_ST["rr"] += 1
-        LR_ST["cur"] = (start + len(tks)) % n             # moves on only after a good read: a failed chunk is tried again
+        LR_ST[ckey] = (start + len(take)) % max(len(pool), 1)   # moves on only after a good read: a failed chunk is tried again
         return got or {}
     except Exception as e:
         LR_ST["fails"] = min(LR_ST["fails"] + 1, 8)
@@ -49224,13 +49302,15 @@ def lr_quote_rows(targets, polled, now):
     for t, code in targets.items():
         try:
             if t in polled:
-                bid, ask = polled[t]
+                v = polled[t]
+                bid, ask, bsz, asz = v[0], v[1], (v[2] if len(v) > 2 else None), (v[3] if len(v) > 3 else None)
                 src, at = "book", now
             else:
                 seen = PRICE_SEEN.get(t)
                 if not seen or now - seen[0] > LR["stale"]:
                     continue
                 at, bid, ask, src = seen[0], seen[1], seen[2], "seen"
+                bsz, asz = None, (seen[3] if len(seen) > 3 else None)
             if bid is None and ask is None:
                 continue
             last = LR_ST["last_q"].get(t)
@@ -49239,7 +49319,8 @@ def lr_quote_rows(targets, polled, now):
             if last and src == "seen" and at <= last[3]:
                 continue
             mid = round((bid + ask) / 2, 4) if bid is not None and ask is not None else None
-            rows.append((round(now, 3), t, code, "-".join(t.split("-")[:2]), bid, ask, mid, src))
+            held = LR_ST.get("held")
+            rows.append((round(now, 3), t, code, "-".join(t.split("-")[:2]), bid, ask, mid, src, bsz, asz, None if held is None else int(t in held)))
             LR_ST["last_q"][t] = (now, bid, ask, at)
         except Exception:
             LR_ST["errors"] += 1
@@ -49380,7 +49461,8 @@ def lr_tick(now=None):
         return 0
 
 
-LR_SCHEMA = ("create table if not exists lt_quote(ts real, ticker text, league text, game text, bid real, ask real, mid real, src text);"
+LR_SCHEMA = ("create table if not exists lt_quote(ts real, ticker text, league text, game text, bid real, ask real, mid real, src text, "
+             "bid_sz real, ask_sz real, held int);"
              "create index if not exists lt_quote_t on lt_quote(ts);"
              "create table if not exists lt_game(ts real, league text, game text, team_a text, team_b text, score_a int, score_b int, "
              "period text, clock text, poss text, frac real, poss_side text);"
@@ -49410,6 +49492,14 @@ def lr_db():
         db.executescript(LR_SCHEMA)
         if "poss_side" not in {r[1] for r in db.execute("pragma table_info(lt_game)").fetchall()}:
             db.execute("alter table lt_game add column poss_side text")      # a file made by the first version
+        have = {r[1] for r in db.execute("pragma table_info(lt_quote)").fetchall()}
+        for col, typ in (("bid_sz", "real"), ("ask_sz", "real"), ("held", "int")):   # a file made before depth and the held flag: nullable columns, old rows stay NULL
+            if col not in have:
+                try:
+                    db.execute(f"alter table lt_quote add column {col} {typ}")
+                except sqlite3.OperationalError:
+                    if col not in {r[1] for r in db.execute("pragma table_info(lt_quote)").fetchall()}:
+                        raise
         LR_ST["db"] = db
         lr_chmod()                                       # belt and braces for a file an older version made
         return db
@@ -49437,7 +49527,7 @@ def lr_chmod():
     return good
 
 
-_LR_INS = {"q": "insert into lt_quote(ts, ticker, league, game, bid, ask, mid, src) values(?,?,?,?,?,?,?,?)",
+_LR_INS = {"q": "insert into lt_quote(ts, ticker, league, game, bid, ask, mid, src, bid_sz, ask_sz, held) values(?,?,?,?,?,?,?,?,?,?,?)",
            "g": "insert into lt_game(ts, league, game, team_a, team_b, score_a, score_b, period, clock, poss, frac, poss_side) "
                 "values(?,?,?,?,?,?,?,?,?,?,?,?)"}
 
@@ -49478,7 +49568,7 @@ def lr_flush(now=None):
             try:
                 db.execute("begin")
                 for kind in ("q", "g"):
-                    rows = [r for k, r in chunk if k == kind]
+                    rows = [(tuple(r) + (None,) * (11 - len(r)) if kind == "q" and len(r) < 11 else r) for k, r in chunk if k == kind]   # an older 8-field quote row gets NULL depth and held
                     if rows:
                         db.executemany(_LR_INS[kind], rows)
                 db.execute("commit")

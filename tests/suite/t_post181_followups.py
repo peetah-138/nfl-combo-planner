@@ -111,7 +111,7 @@ ok("the recorder is started after the history try's except, in its own try", bef
 
 # trimming the file: an old file is converted once, a new file trims in slices, and neither runs on a small file or too often
 def fill(db):
-    db.execute("begin"); db.executemany("insert into lt_quote values(?,?,?,?,?,?,?,?)", [(i, "T%d" % i, "nba", "g", .4, .44, .42, "book" + "x" * 80) for i in range(60000)]); db.execute("commit")
+    db.execute("begin"); db.executemany("insert into lt_quote(ts, ticker, league, game, bid, ask, mid, src) values(?,?,?,?,?,?,?,?)", [(i, "T%d" % i, "nba", "g", .4, .44, .42, "book" + "x" * 80) for i in range(60000)]); db.execute("commit")
     db.execute("delete from lt_quote"); return db
 def filled(path):
     db = sqlite3.connect(path, isolation_level=None)
@@ -137,7 +137,7 @@ for kind in ("old", "new"):
     ok("%s file: freed pages are handed back (file shrinks well below its peak)" % kind, did is True and os.path.getsize(p) < big * 0.2 and E.LR_ST["vacuums"] == 1 and db.execute("pragma auto_vacuum").fetchone()[0] == 2)
     ok("%s file: not again inside the interval" % kind, E.lr_vacuum(db, NOW + 60) is False)
     db.close(); E.LR_ST["db"] = None
-p = os.path.join(TMP, "v_small.db"); db = filled(p); db.execute("insert into lt_quote values(1,'a','b','c',.1,.2,.15,'d')"); E.LR["vacuum_min_mb"] = 10 ** 6
+p = os.path.join(TMP, "v_small.db"); db = filled(p); db.execute("insert into lt_quote(ts, ticker, league, game, bid, ask, mid, src) values(1,'a','b','c',.1,.2,.15,'d')"); E.LR["vacuum_min_mb"] = 10 ** 6
 E.LR_ST["vac_at"] = 0.0
 ok("a file with little free space is left alone", E.lr_vacuum(db, NOW) is False); db.close()
 E.LR.update(LRV)
