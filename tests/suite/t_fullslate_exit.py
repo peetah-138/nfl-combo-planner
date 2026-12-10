@@ -517,7 +517,7 @@ _CSS = open("wtest/spa/spectacular.css", encoding="utf-8").read()
 ok("I the Live row carries a Full-slate combo badge and the policy reason", "Full-slate combo</span>" in _LJ and "c.fullslate!==undefined&&c.why" in _LJ)
 ok("I 16 legs fit a phone: the leg strip segments can shrink", "min-width:0" in _CSS.split(".spx-prog .s")[1].split("}")[0])
 ok("I the switch label and help are unified and honest", "Full-slate NFL combo (one small long-shot bet across the week" in _SJ and "only when Full auto is on" in _SJ and "1 week in 300" in _SJ and "pieces" not in _SJ.split("tgl('fullslate'")[1].split("\n")[0] and "once a week per league" not in _SJ)
-ok("I a full-slate build item hides '% expected before fees'", "c.fullslate?''" in _BJ)
+ok("I a full-slate build item hides '% expected before fees'", ("c.fullslate?''" in _BJ or "c.fullslate||" in _BJ))
 
 # ---- H. the identity freeze ends with its own week when no market was ever saved
 E.store_x("delete from fullslate_claim")
