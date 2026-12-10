@@ -26825,6 +26825,7 @@ def fa_check(st=None, paused=False, may_trade=True, now=None, read_positions=Fal
     cap_use = ap_cap_use(st)                              # (#145 step 7) autopilot's share of Pete's cap (1 = all of it); only ever lowers it
     stake_mult = ap_stake_mult(st, caut["level"])
     cap_eff = round(st["cap"] * _fa_knob(caut["level"], "cap") * cap_use, 2)
+    spent = round(spent + ltt_unclear_spend(day, cap_eff), 2)   # an unclear S2 entry left the open states, but its stake still counts toward the spend cap (unreadable S2 file: no room)
     mo = ap_open_limit(st)                                # (#145) Pete's open-bet number, or what autopilot moved it to (8 to 20)
     out = {"on": st["on"], "gate": st.get("gate"), "day": day, "spent": spent, "open_stake": open_stake, "extra_loss": extra_loss, "cap": cap_eff, "cap_normal": st["cap"], "cap_use": cap_use, "stake_mult": stake_mult, "caution": caut, "open": open_n,
            "max_open": mo, "max_open_set": st["max_open"], "bank": st["bank"], "free": free, "pl": pl, "streak": run,
@@ -54672,7 +54673,7 @@ LTT = {"every": 5.0, "flag_every": 5.0, "rest_secs": 45.0, "margin_c": 3.0, "tic
        "market_max": 2, "game_max": 3, "spend_pct": 0.10, "spend_hard": 0.25, "open_pct": 0.20, "week_pct": 0.10, "week_max": 25, "week": 7 * 86400.0,
        "stake_pct": 0.01, "stake_max": 5.0, "stale_up_c": 2, "stale_down_c": 3, "stop_c": 15.0, "retry_s": 30.0, "min_n": 20, "min_games": 3,
        "back_n": 30, "strict_n": 200, "strict_games": 30, "strict_p": 0.95, "salt": "lte-explore-v1", "keep_days": 14, "ev_ttl": 120.0,
-       "doubt_wait": 6 * 3600.0, "scan_tries": 3, "file": None, "threads": [], "stop": None}
+       "doubt_wait": 6 * 3600.0, "chk_reads": 5, "chk_wait": 900.0, "scan_tries": 3, "file": None, "threads": [], "stop": None}
 LTT_ST = {"flag": (0.0, False), "ev": {}, "holds": {}, "errors": 0, "err_by": {}, "last": 0.0, "bad_logged": False, "pend": {}}
 LTT_LOCK = threading.Lock()          # guards ONLY the small state file's read-change-write; never held across a Kalshi call
 LTT_FILE = os.path.join(HERE, "combo_live_trade.json")
@@ -54758,10 +54759,15 @@ def ltt_load():
 
 
 def ltt_save(path, data, strict=True):
-    """All-at-once write (temp file, then swap) of a file only the owner can read (0600 from the start; chmod too in case the temp name existed)."""
+    """All-at-once write (temp file, then swap) of a file only the owner can read (created fresh with O_EXCL | O_NOFOLLOW at 0600; chmod too)."""
     tmp = "%s.%d.%d.tmp" % (path, os.getpid(), threading.get_ident())
     try:
-        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)     # a brand-new file only: never written through a planted link or reused
+        try:
+            fd = os.open(tmp, flags, 0o600)
+        except FileExistsError:
+            os.unlink(tmp)                                # a stale temp (a crash) or a planted link: remove the NAME (never its target), then create fresh
+            fd = os.open(tmp, flags, 0o600)
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             json.dump(data, f)
             f.flush()
@@ -54928,13 +54934,22 @@ def ltt_size(stake, price_c):
 
 def ltt_unclear_loss(day, fallback):
     """Dollars of today's live entries left 'unclear' with nothing known filled (their panel item is no longer open, so Full auto's open
-    stake no longer sees them): added to Full auto's extra_loss so the loss room still counts the whole stake. Tighten-only. An unreadable
-    state file returns `fallback` (the whole daily limit: no loss room), never 0."""
+    stake no longer sees them): added to Full auto's extra_loss so the loss room still counts the whole stake, and (ltt_unclear_spend, same sum) to
+    its daily spend. Tighten-only. An unreadable state file returns `fallback` (the whole daily limit: no loss room), never 0."""
     try:
         return round(sum(float(t.get("stake0") or t.get("stake") or 0) for t in ltt_load()["trades"].values()
                          if t.get("state") == "unclear" and t.get("day") == day and int(t.get("filled") or 0) < 1), 2)
     except Exception:
         ltt_err("unclear-loss")
+        return float(fallback)
+
+
+def ltt_unclear_spend(day, fallback):
+    """The same dollars as ltt_unclear_loss, for Full auto's daily SPEND cap (an unclear trade's panel item left the open states, so `spent` no
+    longer saw it). An unreadable state file returns `fallback` (the whole cap: no spending room), never 0."""
+    try:
+        return ltt_unclear_loss(day, fallback)
+    except Exception:
         return float(fallback)
 
 
@@ -55323,6 +55338,17 @@ def ltt_reconcile(now):
                         # not found AND nothing held on the ticker. A position on it keeps this in 'check' (never adopted from the position alone, never resent).
                         ltt_gone(tid, tr, "no order was found for it", now)
                         continue
+                    elif now - float(tr.get("posted_at") or 0) > 120:
+                        # not found and a position IS held on the ticker (maybe another path's): never adopted, never resent. It does not hold an S2 slot
+                        # forever: each pass whose order list was READ (a failed read or hands-off `continue`s above, never counting) and still shows no
+                        # order adds one; after LTT chk_reads of them AND chk_wait seconds in, it becomes 'unclear' (never sold, never guessed at)
+                        reads = int(tr.get("chk_n") or 0) + 1
+                        if reads >= LTT["chk_reads"] and now - float(tr.get("posted_at") or 0) > LTT["chk_wait"]:
+                            _set_items(tr["day"], "real#lt", {tid: {"state": "skipped", "note": "Not sure this bought. Check Kalshi; its cost still counts toward today's loss limit.", "at": int(now)}})
+                            ltt_set(tid, state="unclear", chk_n=reads, note="no order of ours was ever found and a position sits on the market; left out of the tally")
+                        else:
+                            ltt_set(tid, chk_n=reads)
+                        continue
                 if oid and not hands_off(tk):
                     try:
                         status, f = ltt_order_state(oid)
@@ -55365,6 +55391,31 @@ def ltt_reconcile(now):
                 ltt_gone(tid, tr, "the sale in doubt seems to have gone through (nothing held)", now, doubt=True)
         except Exception:
             ltt_err("reconcile")
+
+
+def ltt_migrate_unclear(now):
+    """One-time sweep per run (idempotent, tighter-only). Release 185 left some trades 'unclear' with their panel item still 'check', which kept an open
+    slot and counted the stake twice (open stake plus the unclear loss). Such an item becomes 'skipped' with the same 'Not sure' note the new path
+    writes. Only an item exactly in 'check' for an unclear trade that filled nothing is touched; anything unreadable is left and tried again next pass."""
+    if LTT_ST.get("mig_done"):
+        return
+    clean = True
+    try:
+        todo = [(k, t) for k, t in ltt_load()["trades"].items() if t.get("state") == "unclear" and int(t.get("filled") or 0) < 1]
+    except Exception:
+        return
+    for tid, tr in todo:
+        try:
+            it = ltt_panel_item(tr["day"], tid)
+            if it is None:
+                continue                                  # absent (or unreadable, counted by ltt_panel_item): nothing to change
+            if it.get("state") == "check":
+                _set_items(tr["day"], "real#lt", {tid: {"state": "skipped", "note": "Not sure this bought. Check Kalshi; its cost still counts toward today's loss limit.", "at": int(now)}})
+        except Exception:
+            ltt_err("migrate")
+            clean = False
+    if clean:
+        LTT_ST["mig_done"] = True
 
 
 def ltt_set(tid, **ch):
@@ -55629,6 +55680,7 @@ def ltt_pass(now=None):
                     ltt_to_check(tid, "the app stopped before the sale's outcome was known")
             except Exception:
                 ltt_err("manage")
+        ltt_migrate_unclear(now)
         ltt_reconcile(now)
         n = ltt_scan(now) if ltt_on(now) else 0
         ltt_prune(now)
