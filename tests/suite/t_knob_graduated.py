@@ -285,7 +285,7 @@ def look_hold_check(M):
     g = M.kg_compute(st, vals, {"bar": ({"bar:nba": good}, passes)}, {"holds": {"bar:nba": NOW + DAY}}, NOW)
     return "bar:nba" in g["entries"]
 ok("control: the unmutated look honours a hold", look_hold_check(E) is False)
-ok("mutant: a look that ignores a hold is caught", mutant('if _ap_held(L, key, now):                    # after Pete', 'if False:                    # after Pete', look_hold_check))
+ok("mutant: a look that ignores a hold is caught", mutant('if _ap_held(L, key, now):                    # (the strict gate only', 'if False:                    # (the strict gate only', look_hold_check))
 
 # a look that fails clears the saved shares at once (the old rule decides), not after the 12 hour life
 E._fa_update(lambda s: s.update(on=True, fa_lessons=True, lessons={"vals": {}, "grad": {"bar:nba": {"frac": 0.1, "from": 0.0, "to": 0.5, "at": int(NOW), "left": 5, "tleft": 5}}}))
@@ -296,3 +296,42 @@ E.FAL_RUN["at"] = 0
 E.fal_tick(E.fa_state(), NOW, log=lambda *a: None)
 E._fal_plan = _real_plan
 ok("a failed look leaves no live share", E.kg_entries(E.fa_state(), NOW) == {} and not E.fa_state()["lessons"].get("grad"))
+
+
+# a failed look must not repair-and-save a damaged saved file (rule #665): a damaged caution record stays as it is, and the share still stops at once
+def damaged_clear_check(M):
+    M._fa_update(lambda s: s.update(on=True, fa_lessons=True, lessons={"vals": {}, "grad": {"bar:nba": {"frac": 0.1, "from": 0.0, "to": 0.5, "at": int(NOW), "left": 5, "tleft": 5}}}))
+    raw = json.load(open(M._fa_path())); raw["caution"] = "junk"; json.dump(raw, open(M._fa_path(), "w"))
+    st = M.fa_state()                                   # (read before the failure, as the tick's caller does)
+    M.KG_RUN["failed"] = 0.0
+    real = M._fal_plan
+    M._fal_plan = lambda st_, now: (_ for _ in ()).throw(RuntimeError("boom"))
+    M.FAL_RUN["at"] = 0
+    try:
+        M.fal_tick(st, NOW, log=lambda *a: None)
+    finally:
+        M._fal_plan = real
+    after = json.load(open(M._fa_path()))
+    return after.get("caution") != "junk"               # True = the damaged record was overwritten (bad)
+ok("control: a failed look leaves a damaged caution record alone", damaged_clear_check(E) is False)
+ok("a failed look stops the share at once even when the file can't be written", E.kg_entries(E.fa_state(), NOW) == {})
+ok("mutant: a failed-look clear that repairs the file is caught", mutant('''                    raw, _why = _ap_raw_fa()                 # #665: a damaged saved file (e.g. the caution record) is never repaired-and-saved by this
+                    if raw is None:
+                        raise _ApRefuse("unreadable")        # nothing written; the memory flag above already stops the shares
+''', '', damaged_clear_check))
+E.KG_RUN["failed"] = 0.0
+
+
+def wrote_check(M):
+    M._fa_update(lambda s: s.update(on=True, fa_lessons=True))
+    e = {"key": "bar:nba", "rec": "bar", "frac": 0.1, "from": 0.0, "to": 0.5, "at": 7.0, "left": 5, "tleft": 5}
+    M.KG_RUN.update(stamp=None, used={}, total=0, seen=set(), wrote=set())
+    real = M.store_x
+    M.store_x = lambda *a, **k: None                    # a write that fails
+    try:
+        M._kg_act_row("bar", e, {"id": "w1"}, NOW)
+    finally:
+        M.store_x = real
+    return ("bar:nba", "w1") in M.KG_RUN["wrote"]       # True = marked written though it was not (bad)
+ok("control: a failed act-row write is not marked written", wrote_check(E) is False)
+ok("mutant: marking written without a saved row is caught", mutant('if done is not None and len(KG_RUN["wrote"])', 'if len(KG_RUN["wrote"])', wrote_check))

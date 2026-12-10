@@ -30963,9 +30963,16 @@ def fal_tick(st, now, log=print):
         plan = _fal_plan(st, now)
     except Exception as err:                                 # any error at all: no step
         log("full auto autopilot: no change:", type(err).__name__, err)
-        try:                                                 # (graduated) a look that failed leaves no live share behind (the old rule decides)
+        KG_RUN["failed"] = now                               # (graduated) shares from before this failed look stop at once, even if the file can't be written
+        try:
             if (st.get("lessons") or {}).get("grad"):
-                _fa_update(lambda s: s["lessons"].pop("grad", None) if isinstance(s.get("lessons"), dict) else None)
+                def _kg_clear(s):
+                    raw, _why = _ap_raw_fa()                 # #665: a damaged saved file (e.g. the caution record) is never repaired-and-saved by this
+                    if raw is None:
+                        raise _ApRefuse("unreadable")        # nothing written; the memory flag above already stops the shares
+                    if isinstance(s.get("lessons"), dict):
+                        s["lessons"].pop("grad", None)
+                _fa_update(_kg_clear)
         except Exception:
             pass
         return False
@@ -31275,7 +31282,7 @@ KG = {"recs": ("bar", "sbev", "skipfilter", "sbwin"), "min_n": 6, "min_days": 4,
       "p_min": 0.55, "zero_below": 0.02, "tau": 0.10, "sd_floor": 0.20, "pool_k": 10, "hold_share": 0.30, "key_week": 12, "week_total": 40,
       "ttl": 12 * 3600, "week": 7 * 86400, "keep_days": 60, "max_rows": 20000, "salt": "knob-explore-v1", "seen_max": 5000}
 KG_LOCK = threading.Lock()
-KG_RUN = {"stamp": None, "used": {}, "total": 0, "seen": set(), "wrote": set(), "tables": False}
+KG_RUN = {"stamp": None, "used": {}, "total": 0, "seen": set(), "wrote": set(), "failed": 0.0, "tables": False}
 
 
 def _kg_on(st):
@@ -31386,7 +31393,7 @@ def kg_compute(st, vals, loaded, L, now):
                 if _ap_frozen(L, key):
                     row["note"] = "paused by you"
                     continue
-                if _ap_held(L, key, now):                    # after Pete's undo or an evidence revert the strict gate waits out its hold; so does this
+                if _ap_held(L, key, now):                    # (the strict gate only blocks LOOSENING during a hold; graduated is stricter, so it waits out the hold too)
                     row["note"] = "held after undo/revert"
                     continue
                 lr = last.get(rec) if isinstance(last.get(rec), dict) else None
@@ -31493,6 +31500,8 @@ def kg_entries(st, now):
                 if rec not in KG["recs"] or (rec == "sbwin" and not _sbwin_on(st)) or _ap_frozen(L, key) or _ap_held(L, key, now):
                     continue
                 fr, a, b, at = float(e["frac"]), float(e["from"]), float(e["to"]), float(e["at"])
+                if at <= KG_RUN["failed"]:                   # a later look failed: this share is from before it
+                    continue
                 if not (0.0 < fr <= KG["cap"] + 1e-9) or not (0.0 <= now - at <= KG["ttl"]) or not all(map(math.isfinite, (fr, a, b, at))):
                     continue
                 if abs(a - _fal_cur(vals, key)) > 1e-9 or ap_clamp(rec, b) is None or abs(ap_clamp(rec, b) - b) > 1e-9 or (b - a) * AP_REG[rec]["sign"] <= 1e-9:
@@ -31575,8 +31584,8 @@ def _kg_act_row(rec, e, c, now):
             return
         if not KG_RUN["tables"]:
             _kg_tables()
-        store_x("insert or ignore into knob_grad_act values(?,?,?,?,?,?,?)", (now, _panel_day(now), rec, e["key"], str(c.get("id")), e["from"], e["to"]))
-        if len(KG_RUN["wrote"]) < KG["seen_max"]:
+        done = store_x("insert or ignore into knob_grad_act values(?,?,?,?,?,?,?)", (now, _panel_day(now), rec, e["key"], str(c.get("id")), e["from"], e["to"]))
+        if done is not None and len(KG_RUN["wrote"]) < KG["seen_max"]:         # only a saved row counts as written (a failed write is tried again)
             KG_RUN["wrote"].add(wk)
     except Exception:
         pass
