@@ -3617,6 +3617,10 @@ PASS only if all hold on out-of-sample rows: 1,000+ game-states from 100+ games;
 
 Offline and read-only. `--ticks` (live_ticks.db) is the only source with the mid next to the state, so it is the only one the gate reads. Games are placed by the day of their first state row and cut into forward-chaining folds: each fold is fitted on earlier days only and scored on the next block, so no game is in both and the future never trains the past. `--history-db` supplies who won (wp_outcome); without it a winner is read from a game's last state only if that state is final, otherwise the game is dropped and counted. `--cache` runs the state model against the base rate on hist_bootstrap data (latest season held out); that data has no mid and no date, so it is never a test against the mid. Output is probabilities, counts and verdicts only.
 
+#### In-game trading S0: `tools/live_entry_report.py` (measure only)
+
+Design in `docs/design/in_game_trading.md`. Offline and read-only (`?mode=ro` on `live_ticks.db` and `combo_history.db`; no network, no writes); prints `RESULT` lines in cents, percents and counts only (no tickers, dates or dollars). It changes no engine code, setting, order, size or cap. It computes the lead/lag audit (does the book move before our score feed), E1 and E2 event studies with a latency grid, E3 calibration by price bucket and the E3 buy-and-hold strategy, the round-trip cost table (gap + both fees + 1 cent), E5 counts, and a per-league, per-strategy verdict. The verdict is `COLLECTING` until the holdout has 40+ games on 5+ days and 150+ signals. `PASS` needs, on the holdout at 10 s latency and 1 cent slippage: the game-bootstrap lower end above zero and above a shifted-trigger null, positive on train and holdout (holdout at least half of train), positive log-growth, positive across the latency grid, and still positive without the best game or best day. The cell is chosen on the earlier days only. A PASS only earns a shadow recorder (S1); it never switches anything on. Test: `tests/suite/t_live_entry_report.py` (synthetic DB with a planted edge that passes and a fair league that fails).
+
 #### The shadow hook
 
 `lqs_hook(ticker, side, inp)` is called once from `_chooser_row` (inside a try/except that ignores any error), for a live single win pick with a fresh score and a two-sided book. It reads the in-memory score cache and the cached book only, takes no lock, does no I/O, and returns seven values: `lqs_mid`, `lqs_state`, `lqs_stack`, `lqs_d` (lead), `lqs_t` (time left), `lqs_poss`, `lqs_v` (version). Defaults (state weights, stack mix 0.2) are untuned placeholders.
@@ -3636,13 +3640,13 @@ The market mid currently beats our models, so the expected verdict is FAIL for e
 
 Wording and small safety fixes from the release 181 reviews. No behaviour or threshold change to anything that buys or sells, and no version bump.
 
-- **Recorder status line in plain English.** "Recording live games (last saved a few seconds ago).", "Recorder is on; no game is being recorded right now (last saved 2 days ago).",
-  and "Recorder is having trouble saving; it will keep retrying." Times use seconds, minutes, hours or days. Trouble is judged on the last 10 minutes of errors and drops
+- **Recorder status line in plain English.** "Live recorder: recording live games (last saved a few seconds ago).", "Live recorder: on; no game is being recorded right now (last saved 2 days ago).",
+  and "Live recorder: having trouble saving; it will keep retrying." Times use seconds, minutes, hours or days. Trouble is judged on the last 10 minutes of errors and drops
   (the recorder saves a running count), not the lifetime total, and Kalshi's slow-down (429) replies never count.
-- **"Waiting" split three ways.** Nothing ever saved: "No game recorded yet." Stopped while a game was in play: "Recorder stopped saving; check the Mac." The Pi: "Recorder runs on the main Mac only."
+- **"Waiting" split three ways.** Nothing ever saved: "Live recorder: no game recorded yet." Stopped while a game was in play: "Live recorder: stopped saving; check the Mac." The Pi: "Live recorder: runs on the main Mac only."
 - **Hidden when off.** The full-auto card no longer shows "Live recorder: off."
 - **Settings text** says it asks Kalshi for public prices about every 2 seconds, with a hard limit of 30 a minute, records games you hold a bet in or the app is watching, and slows down or stops when Kalshi asks.
-- **Spend line** reads like "Daily cap at 30% of yours (cut back after recent losses and autopilot is trimming it)", no "x" arithmetic.
+- **Spend line** reads like "Daily cap at 30% of yours (cut back after recent losses, and trimmed by autopilot)", no "x" arithmetic.
 - **Trial actions** wording is left as is: the count mixes sales, cuts and hedges and is not split by kind, so "trial sales" would not be accurate.
 - **Nits.** `live_ticks.db` (and its WAL files) set to owner-only after opening, best effort. The status view and `tools/live_ticks_report.py` open the file through `Path.as_uri()` plus `?mode=ro`.
   The single-market order-book URL quotes the ticker. The size cap thins only the larger table. On a 429 the recorder stands down on its own back-off even if the account cooldown is not running,

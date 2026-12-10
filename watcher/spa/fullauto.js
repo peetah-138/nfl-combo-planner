@@ -66,6 +66,7 @@ function faStatus(T){if(!T)return '';const st=k=>FA_ST[k]||'Unknown',onw=k=>k===
  return `<div class="m fastat" style="font-size:12.5px;margin:8px 0"><b>What full auto is doing</b>
   <div class="m" style="font-size:12.5px;margin-top:4px;overflow-wrap:anywhere">${esc(T.headline||'Unknown: I could not read this just now.')}</div>
   ${T.brake?`<div class="m" style="font-size:12px;overflow-wrap:anywhere">${esc(T.brake)}</div>`:''}
+  ${(T.gradskip&&T.gradskip.n>0&&T.gradskip.text)?`<div class="m" id="fa_gradskip" style="font-size:12px;overflow-wrap:anywhere">${esc(T.gradskip.text)}</div>`:''}
   ${act.length?`<ul class="fab fastl">${act.map(r=>li(r)).join('')}</ul>`:''}
   ${rest.length?`<details class="m" style="font-size:12px"><summary data-hsw="0" style="min-height:44px;display:flex;align-items:center;cursor:pointer">Waiting or steady (${rest.length})</summary><ul class="fab fastl">${rest.map(r=>li(r)).join('')}</ul></details>`:''}
   <details class="m fastmore" style="font-size:12px;margin-top:4px"><summary data-hsw="0" style="min-height:44px;display:flex;align-items:center;cursor:pointer"><b>More detail</b></summary>
