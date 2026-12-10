@@ -3847,6 +3847,13 @@ Small fixes from the release 185 review. No new automatic money movement: nothin
 - **Wording.** "could not be recorded, so nothing was bought" when the marker could not be written.
 - Tests: `tests/suite/t_live_entry_trade.py`, section 15 (each money-path check fails on the old code).
 
+### Post-186 display fixes: unclear S2 tag and the Yesterday recap card (#1114, #1115; display only)
+No new automatic money movement: nothing here buys, sells or changes a setting.
+
+- **Unclear S2 trade tag.** A live-entry trade that goes `unclear` (order over, no fill count after 10 minutes) used to show a red "Skipped" tag. It now shows an amber "Not sure, check Kalshi" tag, the popup title says the same, and the note reads "Not sure this bought. Check Kalshi; its cost still counts toward today's loss limit." The panel state is still `skipped` (Full auto's slot logic and all accounting unchanged). `watcher/spa/build.js` keys the label off the note text (`/^Not sure this bought/`); the item is not offered the "reprice" tap. Wording fix: the unclear stake stays in the loss room, but the Full auto daily spend cap no longer counts it.
+- **Yesterday recap counts real cash only.** The card sums what each bet really made (`panel_pl`: Kalshi's ledger, early sales, fees, part fills), not the game result held to the end. A break-even bet is neither up nor down. A combo bought a day or more earlier that settles yesterday is counted once, on its own panel day. A combo win whose payout was only modeled (no recorded payout and no ledger match) is not cash: it is left out of the total, the up/down counts, best and worst, and the card says "N still settling".
+- Tests: `tests/suite/t_live_entry_trade.py` (state stays `skipped`, new note, page label), `tests/suite/t_recap_real_pl.py`.
+
 ### Post-183 review follow-ups (#1104; shadow, recorder and label code only)
 No new automatic money movement. Everything here is in the live recorder, the in-game entry shadow and the skip-learning labels.
 
