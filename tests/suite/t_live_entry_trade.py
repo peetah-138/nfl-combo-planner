@@ -355,7 +355,9 @@ ok("...not retried inside the wait", len(BR["sells"]) == 1)
 F["paused"] = True; BR["sell_err"] = None; E.ltt_pass(NOW + 600)
 ok("Pause: no sale either", len(BR["sells"]) == 1)
 F["paused"] = False; F["held"] = []; E.ltt_pass(NOW + 700)
-ok("a position that is gone elsewhere is not sold again and waits for the settle pass to grade it", trade(tid)["state"] == "gone" and len(BR["sells"]) == 1)
+ok("one empty positions read is not enough to drop a held trade (grace)", trade(tid)["state"] == "held")
+E.ltt_pass(NOW + 710)
+ok("a position that is gone elsewhere is not sold again and waits for the settle pass to grade it", trade(tid)["state"] == "gone" and len(BR["sells"]) == 1 and pitem(tid)["state"] == "bought")
 tid = held(horizon_s=300.0, ref_c=60.0, held_at=NOW); F["flag"] = False; E.LTT_ST["flag"] = (0.0, False)
 E.ltt_pass(NOW + 400)
 ok("kill switch off: an open position keeps its planned exit", len(BR["sells"]) == 1 and trade(tid)["state"] == "closed")
@@ -378,9 +380,28 @@ tid = held(horizon_s=None, ref_c=None, held_at=NOW)
 set_items("2025-10-09", "real#lt", {tid: {"result": "lost", "pl": -1.2}})
 E.ltt_pass(NOW + 30)
 ok("a trade graded by the settle pass is closed with its real P/L and counted in the own tally", trade(tid)["state"] == "closed" and trade(tid)["pl"] == -1.2 and E.ltt_load()["tally"][LEAGUE + "|" + STRAT]["net_c"] == -120.0)
-tid = entered(); E.ltt_set(tid, state="check", posted_at=NOW); F["held"] = [{"ticker": MK, "n": 1}]
+# a 'check' entry is resolved only from OUR order's real fill, never from a position that merely exists on the ticker
+tid = entered(); E.ltt_set(tid, state="check"); F["held"] = [{"ticker": MK, "n": 10}]
+E.ltt_pass(NOW + 30); E.ltt_pass(NOW + 40)
+ok("foreign position while our order is still in doubt (resting, no fill): not adopted, never sold", trade(tid)["state"] == "check" and not BR["sells"])
+E.ltt_set(tid, order_id="zz-unknown")
+E.ltt_pass(NOW + 50)
+ok("order unfindable: not adopted and not sold", trade(tid)["state"] == "check" and not BR["sells"])
+E.ltt_set(tid, order_id="o1", n=4)
+BR["orders"]["o1"]["status"] = "canceled"; BR["fill"]["o1"] = 1
+E.ltt_pass(NOW + 60)
+ok("order lookup shows a partial fill: adopts only that count (not the 10 on the account)", trade(tid)["state"] == "held" and trade(tid)["filled"] == 1 and pitem(tid)["filled"] == 1 and pitem(tid).get("stake"))
+E.ltt_set(tid, horizon_s=1.0, ref_c=None, held_at=NOW)
+E.ltt_pass(NOW + 100)
+ok("...and the exit sells only our 1 contract", len(BR["sells"]) == 1 and BR["sells"][0][2] == 1)
+tid = entered(); E.ltt_set(tid, state="check", filled=0); BR["orders"]["o1"]["status"] = "canceled"; F["held"] = [{"ticker": MK, "n": 10}]
 E.ltt_pass(NOW + 30)
-ok("a 'check' trade is resolved from the strict read when the position shows up", trade(tid)["state"] in ("held", "closed") and trade(tid)["filled"] >= 1)
+ok("order in doubt that filled nothing: skipped, a foreign position on the ticker is left alone", trade(tid)["state"] == "skipped" and not BR["sells"])
+# a doubtful sale that then settles is graded by the settle pass (the item goes back to 'bought')
+tid = held(horizon_s=300.0, ref_c=60.0, held_at=NOW); BR["sell_err"] = "check: Timeout"
+E.ltt_pass(NOW + 400); BR["sell_err"] = None; F["held"] = []
+E.ltt_pass(NOW + 410)
+ok("a doubtful sale whose position is gone becomes 'gone' with a gradable panel item", trade(tid)["state"] == "gone" and pitem(tid)["state"] == "bought")
 # marker save failure after the panel claim cleans up the panel item
 reset(); seed()
 real_mut = E.ltt_mut

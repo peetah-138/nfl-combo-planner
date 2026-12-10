@@ -55026,8 +55026,14 @@ def ltt_enter(row, now=None):
                 ltt_err("marker-clean")
             return "skip: could not save the marker"
         if trading_paused() or not ltt_on(time.time()):          # the last look before the order
-            ltt_mut(lambda s: s["trades"][tid].update(state="skipped", note="Pause or the switch changed"))
-            _set_items(day, "real#lt", {tid: {"state": "skipped", "note": "Pause or the switch changed", "at": int(now)}})
+            try:
+                ltt_mut(lambda s: s["trades"][tid].update(state="skipped", note="Pause or the switch changed"))
+            except Exception:
+                ltt_err("last-look")
+            try:
+                _set_items(day, "real#lt", {tid: {"state": "skipped", "note": "Pause or the switch changed", "at": int(now)}})
+            except Exception:
+                ltt_err("last-look-panel")
             return "skip: Pause or the switch changed"
         refusal_take()
         unread_take()
@@ -55089,6 +55095,14 @@ def ltt_panel_item(day, tid):
     return got.get("it")
 
 
+def ltt_gone(tid, tr, note, now):
+    """No longer held: park it, and make sure its panel item is one the settle pass grades (state 'bought') so the real P/L reaches the tally."""
+    ltt_set(tid, state="gone", note=note)
+    if int(tr.get("filled") or 0) >= 1:
+        p = tr["entry_c"] / 100.0
+        _set_items(tr["day"], "real#lt", {tid: {"state": "bought", "filled": int(tr["filled"]), "price": p, "paid": p, "stake": tr.get("stake"), "bought_at": int(tr.get("held_at") or now)}})
+
+
 def ltt_reconcile(now):
     """Settle the books on trades the exit manager did not close itself: graded by panel_settle (pl / pl_real, including a sale by smart sell or the
     stop loss), a vanished position, or a 'check' resolved by the strict positions read. Feeds the own tally and the live-loss counts."""
@@ -55111,15 +55125,41 @@ def ltt_reconcile(now):
             if held is None:
                 continue
             q = held.get(tr["ticker"], 0)
-            if tr["state"] == "check" and q >= 1 and not tr.get("sell_at"):          # an entry in doubt that shows up as a position (never a sale in doubt)
-                n = int(q)
-                p = tr["entry_c"] / 100.0
-                ltt_set(tid, state="held", filled=n, held_at=tr.get("held_at") or now, stake=round(n * p + single_fee(p, n), 2))
-                _set_items(tr["day"], "real#lt", {tid: {"state": "bought", "filled": n, "price": p, "paid": p, "bought_at": int(now)}})
-            elif tr["state"] in ("held", "check") and q < 1 and now - float(tr.get("posted_at") or 0) > 600 and tr["state"] == "held":
-                ltt_set(tid, state="gone", note="no longer held; waiting for the settle pass to grade it")
-            elif tr["state"] == "check" and q < 1 and now - float(tr.get("posted_at") or 0) > 900 and not any(h[1] == tr["ticker"] for h in _held_all()):
-                ltt_set(tid, state="gone", note="nothing held and nothing waiting")
+            tk = tr["ticker"]
+            if tr["state"] == "check" and not tr.get("sell_at"):
+                # An entry in doubt: resolved ONLY from our own order's real fill count, never from "some position exists on the ticker"
+                # (it may be another path's bet). No order id or an unreadable order = stay 'check' (never adopted, never sold).
+                oid = tr.get("order_id")
+                if oid and not hands_off(tk):
+                    try:
+                        status, f = _maker_status(oid)
+                    except Exception:
+                        continue
+                    final = status in ("canceled", "cancelled", "expired", "executed")
+                    n = int(min(math.floor(f + 1e-9), tr["n"], q))
+                    if n >= 1 and (final or f >= tr["n"] - 1e-9):
+                        p = tr["entry_c"] / 100.0
+                        cost = round(n * p + single_fee(p, n), 2)
+                        ltt_set(tid, state="held", filled=n, held_at=tr.get("held_at") or now, stake=cost)
+                        _set_items(tr["day"], "real#lt", {tid: {"state": "bought", "filled": n, "price": p, "paid": p, "stake": cost, "bought_at": int(now)}})
+                        continue
+                    if final and f < 1:
+                        ltt_set(tid, state="skipped", filled=0, note="the order in doubt filled nothing")
+                        _set_items(tr["day"], "real#lt", {tid: {"state": "skipped", "note": "the order in doubt filled nothing", "at": int(now)}})
+                        continue
+                if q < 1 and now - float(tr.get("posted_at") or 0) > 900 and not any(h[1] == tk for h in _held_all()):
+                    ltt_gone(tid, tr, "nothing held and nothing waiting", now)
+            elif tr["state"] == "held":
+                if q >= 1:
+                    if tr.get("miss"):
+                        ltt_set(tid, miss=0)
+                else:
+                    miss = int(tr.get("miss") or 0) + 1                     # a short grace: a lagging positions read must not drop the planned exit
+                    ltt_set(tid, miss=miss)
+                    if miss >= 2 and now - float(tr.get("held_at") or 0) > 30:
+                        ltt_gone(tid, tr, "no longer held; waiting for the settle pass to grade it", now)
+            elif tr["state"] == "check" and tr.get("sell_at") and q < 1:
+                ltt_gone(tid, tr, "the sale in doubt went through (nothing held)", now)
         except Exception:
             ltt_err("reconcile")
 
@@ -55246,8 +55286,7 @@ def ltt_manage_held(tid, now):
     except Exception:
         return                                              # unreadable: stay held, look again next pass (never 'closed' on a guess)
     if qty < 1:
-        ltt_set(tid, state="gone", note="no longer held (sold elsewhere or settled); the settle pass grades it")
-        return
+        return                                              # not held (yet?): ltt_reconcile decides after a short grace
     n = int(min(qty, tr["filled"]))
     ltt_set(tid, state="selling", sell_at=now, exit_at=now, exit_why=why)          # the marker BEFORE the order
     sold, err = sell_single_now(tk, "yes", n, bid_c / 100.0)
