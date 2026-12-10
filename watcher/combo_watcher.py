@@ -22,10 +22,10 @@ ENGINE = os.path.join(HOME, "engine.py")
 CONF = os.path.join(HOME, "watcher.json")
 REPO = "https://raw.githubusercontent.com/peetah-138/nfl-combo-planner/main/"
 NTFY = os.environ.get("COMBOWATCH_NTFY", "https://ntfy.sh")
-WATCHER_VERSION = "2026.12.09.182"
+WATCHER_VERSION = "2026.12.09.183"
 
 # Settings the phone may change on the watcher. Keys and anything else are never accepted.
-SYNCED = ("fullslate", "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "bankroll", "ride", "tp_follow", "tp_auto", "tp_ladder", "refresh_secs", "auto_sell", "auto_cap", "flex_sell", "flex_learn", "flex_backstop", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "learned_guards", "mkt_hold",
+SYNCED = ("fullslate", "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "bankroll", "ride", "tp_follow", "tp_auto", "tp_ladder", "refresh_secs", "auto_sell", "auto_cap", "flex_sell", "flex_learn", "flex_backstop", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_entry_shadow", "learned_guards", "mkt_hold",
           "auto_hedge", "hedge_cap", "prefer_hedge", "notify_value", "notify_price", "notify_cash", "notify_news",
           "killer_mode", "maker_mode", "accept_pct", "size_min", "size_max", "budget", "include_live", "live_min", "panel_live",
           "line_model", "panel_rank_dollars", "idea_bar_strict", "stop_loss_mode")
@@ -4586,7 +4586,7 @@ def webapp_main():
                 "prefer_hedge", "hedge_cap", "notify_value", "notify_price", "notify_cash", "notify_news", "killer_mode",
                 "maker_mode", "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "panel_live", "line_model",
                 "panel_rank_dollars", "idea_bar_strict", "smart_buy_gate", "ideas_shown", "knobs_live", "learned_guards", "mkt_hold", "stop_loss_mode",
-                "overlap_guard", "overlap_n", "overlap_pct", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "fullslate", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder")
+                "overlap_guard", "overlap_n", "overlap_pct", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "fullslate", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_entry_shadow")
 
     def send_synced():
         """Settings the Mac's watcher uses go to it signed, exactly like a save on the phone."""
@@ -5195,7 +5195,7 @@ def webapp_main():
                 ok, msg = A.fa_lessons_set(d.get("on") is True)
                 log("full auto lessons", "ON" if d.get("on") is True and ok else "OFF" if ok else "refused", "from the app")
                 return jsonable({"ok": ok, "msg": msg, "full_auto": A.full_auto_view(paused=paused_now(), may_trade=A.can_trade())})
-            if a == "full_auto_switch":             # a learning safety switch (chal_confirm / sbwin / clv_veto / edge_decay): own tap, key and bool checked by the engine
+            if a == "full_auto_switch":             # a learning safety switch (chal_confirm / sbwin / clv_veto / edge_decay / knob_grad): own tap, key and bool checked by the engine
                 key = d.get("key") if isinstance(d.get("key"), str) else ""
                 ok, msg = A.ap_switch_set(key, d.get("on") if isinstance(d.get("on"), bool) else None)
                 log("full auto switch", key[:20], "ON" if d.get("on") is True and ok else "OFF" if ok else "refused", "from the app")
@@ -6983,6 +6983,10 @@ def main():
             E.lr_start()                              # (H3) the measure-only live recorder: own threads, own file, off the sell path; started on its own, so a history failure above never stops it
         except Exception as err:
             log("live recorder off:", type(err).__name__, err)
+        try:
+            E.lte_start()                             # (S1) the shadow-only live-entry signal log: one low-priority thread, own file, reads the recorder's file, never trades
+        except Exception as err:
+            log("live entry shadow off:", type(err).__name__, err)
     if conf.get("hub", sys.platform == "darwin"):      # the Mac hub; a Pi only if asked
         odds = HubOdds()
         start_hub(conf, E, odds)

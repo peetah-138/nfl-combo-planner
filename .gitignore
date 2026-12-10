@@ -32,3 +32,4 @@ chooser_grad_pend.json
 
 # the live state recorder (H3) file
 live_ticks.db*
+live_entry_shadow.db*

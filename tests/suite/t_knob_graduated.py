@@ -165,6 +165,24 @@ ok("on a fresh count the real pass decides exactly the preview's bets", [c["id"]
 ok("act rows: one per bet decided differently", nacts() == len(held2) == E.KG_RUN["total"], (nacts(), len(held2)))
 kept3, held3 = E.fal_filter(items, st, NOW)
 ok("the same bets on the next pass are decided the same, counted once", [c["id"] for c in held3] == [c["id"] for c in held2] and nacts() == len(held2))
+hits = set()
+kept5, held5 = E.fal_filter(items, st, NOW, hits=hits)
+ok("fal_filter reports the ids only the graduated share left out (so the skip record can say so)", hits == {c["id"] for c in held5} and len(hits) == len(held2) > 0, (len(hits), len(held2)))
+hp = set()
+E.fal_filter(items, st, NOW, act=False, hits=hp)
+ok("a preview reports them too and still counts nothing", hp == hits and nacts() == len(held2))
+ok("the skip record names a graduated skip distinctly", '"graduated tightening" if c.get("id") in gh else "autopilot filter' in inspect.getsource(E._fa_candidates))
+gs = E._aps_gradskip(E.fa_state(), NOW)
+ok("status line counts this week's graduated skips, words and a count only", gs["n"] == nacts() > 0 and gs["text"] == f"Graduated tightening left out {gs['n']} bets this week." and "$" not in gs["text"], gs)
+_dup = E.store_rows("select * from knob_grad_act limit 1")[0]
+E.store_x("insert into knob_grad_act values(?,?,?,?,?,?,?)", (_dup["at"], _dup["day"], _dup["rec"], "other_setting", _dup["cid"], _dup["frm"], _dup["tov"]))
+ok("a bet skipped under two settings is counted once", nacts() == len(held2) + 1 and E._aps_gradskip(E.fa_state(), NOW)["n"] == len(held2))
+E.store_x("delete from knob_grad_act where key=?", ("other_setting",))
+ok("the status line is in the engine's status view and the card", "gradskip" in inspect.getsource(E.ap_status_view) and "gradskip" in open("wtest/spa/fullauto.js").read())
+E._fa_update(lambda s: s.update(knob_grad=False))
+ok("the status line is hidden when the switch is off", E._aps_gradskip(E.fa_state(), NOW) == {"n": 0, "text": ""})
+E._fa_update(lambda s: s.pop("knob_grad", None))
+ok("the status line is hidden with nothing skipped this week", E._aps_gradskip(E.fa_state(), NOW + 30 * DAY) == {"n": 0, "text": ""})
 # the budget: entry with left = 3
 small = dict(saved)
 E._fa_update(lambda s: s["lessons"]["grad"]["bar:nba"].update(left=3, at=int(NOW) + 1))
@@ -233,6 +251,33 @@ ok("kg_compute is called from the look only", src.count("kg_compute(st, vals, kg
 ok("the weekly exit-knob stepper is not graduated here", not re.search(r"kg_|knob_grad", inspect.getsource(E.knob_tune)))
 ok("nothing graduated touches the limits", not re.search(r'\["(bank|cap|max_open|streak|day_loss|paused)"\]|trading_paused|fa_set\(', inspect.getsource(E.kg_compute) + inspect.getsource(E._kg_flip) + inspect.getsource(E._kg_save)))
 ok("fal_filter still only removes items (kept + held = items)", len(kept2) + len(held2) == len(items))
+
+# ---- payoff-scaled spread floor, and the skipped-win-and-loss requirement (post-182 review)
+ok("floor: even money keeps the plain floor", E._kg_floor(1.0) == KG["sd_floor"] and E._kg_floor(None) == KG["sd_floor"] and E._kg_floor(float("nan")) == KG["sd_floor"] and E._kg_floor(-3) == KG["sd_floor"])
+ok("floor: rises with the payoff (about 1 / price) and is bounded", E._kg_floor(4.0) > E._kg_floor(2.0) > KG["sd_floor"] and abs(E._kg_floor(4.0) - 0.5) < 1e-9 and E._kg_floor(50.0) == KG["sd_floor_max"])
+ok("a wider floor makes the same days less certain", E._kg_post([0.5] * 6, 0.0, 0.5)[2] < E._kg_post([0.5] * 6)[2] and E._kg_post([0.5] * 6, 0.0, 0.1) == E._kg_post([0.5] * 6))
+E.store_x("delete from knob_grad_act")
+# longshot days: every skipped bet lost, 4 straight days, then many days
+longshot = lambda nd: rows([(i, 0.2, -5.0, 5.0) for i in range(1, nd + 1)] * 2 + [(i, 0.9, 20.0, 5.0) for i in range(1, nd + 1)])
+for nd in (4, 14):
+    gl = look({"bar:nba": longshot(nd)})
+    fr = gl["entries"].get("bar:nba", {}).get("frac", 0.0)
+    ok(f"{nd} straight losing longshot days: the share never goes above the 5% start", fr <= KG["start"] + 1e-9 and gl["rows"][0]["frac"] <= KG["start"] + 1e-9, gl["rows"])
+ok("... and the shadow row says why", "start share only" in look({"bar:nba": longshot(14)})["rows"][0]["note"])
+# the same record with one skipped bet that won: both observed, the share may grow past the start
+mixed = longshot(14) + rows([(3, 0.2, 5.0, 5.0)])
+gm = look({"bar:nba": mixed})
+ok("once a skipped bet has won as well as lost, the share can rise above the start", gm["entries"].get("bar:nba", {}).get("frac", 0.0) > KG["start"], gm["rows"])
+ok("... never above the cap", gm["entries"].get("bar:nba", {}).get("frac", 0.0) <= KG["cap"])
+# store failure: tables are not marked ready
+_sx = E.store_x
+E.KG_RUN["tables"] = False
+E.store_x = lambda *a, **k: None
+E._kg_tables()
+failed_flag = E.KG_RUN["tables"]
+E.store_x = _sx
+E._kg_tables()
+ok("_kg_tables does not mark the tables ready when a create failed, and does when they worked", failed_flag is False and E.KG_RUN["tables"] is True)
 
 # ---- mutants: each breaks one guard; the guard's check must then fail
 SRC = open("wahome/engine.py").read()

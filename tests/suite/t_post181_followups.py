@@ -18,7 +18,6 @@ FC = {"v": {"on": True, "brake": None, "cap": 10.0}}
 E.fa_check = lambda **k: (calls.append(k), dict(FC["v"]))[1]
 E.auto_cap_reached = lambda: False
 E.CH_GRAD.update(limit=10.0, pend=[], spent=0.0, acts=0)
-E._fa_pass_begin()
 r1 = E.chooser_grad_act_ok("T1", 0.5, NOW)
 FC["v"] = {"on": True, "brake": {"kind": "day"}, "cap": 10.0}
 r2 = E.chooser_grad_act_ok("T2", 0.5, NOW)
@@ -28,11 +27,12 @@ FC["v"] = {"on": False, "brake": None, "cap": 10.0}
 r4 = E.chooser_grad_act_ok("T4", 0.5, NOW, budget=False)
 ok("the veto's check (no budget) reads fresh too: brake off -> on state change is seen", r3[0] is False and r4[0] is False and len(calls) == 4)
 FC["v"] = {"on": True, "brake": None, "cap": 10.0}
-E._fa_pass_end()
+del calls[:]
+E.fa_check = lambda **k: (calls.append(k), dict(FC["v"]))[1]
+r5 = E.chooser_grad_act_ok("T5", 0.5, NOW); r6 = E.chooser_grad_act_ok("T6", 0.5, NOW)
+ok("two consecutive act-time checks each do a fresh fa_check, with Pause passed through", r5[0] is True and r6[0] is True and len(calls) == 2 and all(c == {"paused": False} for c in calls))
 E.fa_check = lambda **k: (_ for _ in ()).throw(RuntimeError("unreadable"))
-E._fa_pass_begin(); E.FA_PASS.update(fc={"on": True, "brake": None, "cap": 10.0}, key=False)
-ok("an unreadable Full auto state refuses even with a good remembered copy (fails closed)", E.chooser_grad_act_ok("T5", 0.5, NOW)[0] is False)
-E._fa_pass_end()
+ok("an unreadable Full auto state refuses (fails closed)", E.chooser_grad_act_ok("T7", 0.5, NOW) == (False, "the trial limits could not be read"))
 
 # 2. the displayed trial counts use the budget's own count
 E.CH_GRAD.update(acts=3, spent=0.0, limit=100.0, fills=0)
@@ -111,7 +111,7 @@ ok("the recorder is started after the history try's except, in its own try", bef
 
 # trimming the file: an old file is converted once, a new file trims in slices, and neither runs on a small file or too often
 def fill(db):
-    db.execute("begin"); db.executemany("insert into lt_quote values(?,?,?,?,?,?,?,?)", [(i, "T%d" % i, "nba", "g", .4, .44, .42, "book" + "x" * 80) for i in range(60000)]); db.execute("commit")
+    db.execute("begin"); db.executemany("insert into lt_quote(ts, ticker, league, game, bid, ask, mid, src) values(?,?,?,?,?,?,?,?)", [(i, "T%d" % i, "nba", "g", .4, .44, .42, "book" + "x" * 80) for i in range(60000)]); db.execute("commit")
     db.execute("delete from lt_quote"); return db
 def filled(path):
     db = sqlite3.connect(path, isolation_level=None)
@@ -119,7 +119,7 @@ def filled(path):
                      "create table lt_game(ts real, league text, game text, team_a text, team_b text, score_a int, score_b int, period text, clock text, poss text, frac real, poss_side text);")
     return fill(db)
 LRV = dict(E.LR)
-E.LR.update(vacuum_every=21600.0, vacuum_min_mb=1)
+E.LR.update(vacuum_every=21600.0, vacuum_min_mb=1, vacuum_margin=0)
 for kind in ("old", "new"):
     p = os.path.join(TMP, "v_%s.db" % kind)
     if kind == "new":
@@ -137,13 +137,19 @@ for kind in ("old", "new"):
     ok("%s file: freed pages are handed back (file shrinks well below its peak)" % kind, did is True and os.path.getsize(p) < big * 0.2 and E.LR_ST["vacuums"] == 1 and db.execute("pragma auto_vacuum").fetchone()[0] == 2)
     ok("%s file: not again inside the interval" % kind, E.lr_vacuum(db, NOW + 60) is False)
     db.close(); E.LR_ST["db"] = None
-p = os.path.join(TMP, "v_small.db"); db = filled(p); db.execute("insert into lt_quote values(1,'a','b','c',.1,.2,.15,'d')"); E.LR["vacuum_min_mb"] = 10 ** 6
+p = os.path.join(TMP, "v_small.db"); db = filled(p); db.execute("insert into lt_quote(ts, ticker, league, game, bid, ask, mid, src) values(1,'a','b','c',.1,.2,.15,'d')"); E.LR["vacuum_min_mb"] = 10 ** 6
 E.LR_ST["vac_at"] = 0.0
 ok("a file with little free space is left alone", E.lr_vacuum(db, NOW) is False); db.close()
 E.LR.update(LRV)
 E.LR_ST["http"] = E.requests.Session(); E.LR["threads"] = []
 ok("lr_stop closes the recorder's session", E.lr_stop(1) is True and E.LR_ST["http"] is None)
-ok("the free-disk margin for the one-time VACUUM is 2x the file", "total * page * 2:" in ENG)
+ok("the free-disk margin for the one-time VACUUM is 2x the file plus a fixed 1 GB", "total * page * 2 + LR[\"vacuum_margin\"]:" in ENG and E.LR["vacuum_margin"] == 1 << 30)
+_free = E.shutil.disk_usage
+E.shutil.disk_usage = lambda p: type("U", (), {"free": 3 * (1 << 20) + (1 << 29)})()          # more than 2x a small file, but under the extra 1 GB
+E.LR.update(vacuum_every=21600.0, vacuum_min_mb=1, vacuum_margin=1 << 30)
+pm = os.path.join(TMP, "v_margin.db"); dbm = filled(pm); E.LR_ST["vac_at"] = 0.0
+ok("an old-format file is not converted when the free disk is under 2x plus the 1 GB margin", E.lr_vacuum(dbm, NOW) is False and dbm.execute("pragma auto_vacuum").fetchone()[0] != 2)
+E.shutil.disk_usage = _free; dbm.close()
 ok("the trim runs only from the prune (the writer's hourly housekeeping), not from the collector or any sell code", ENG.count("lr_vacuum(") == 2 and "lr_vacuum(db, now)" in ENG[ENG.index("def lr_prune("):ENG.index("def lr_vacuum(")])
 ok("the new recorder code names no money lock and never touches the price caches or the shared cooldown",
    not re.search(r"PRICE_SEEN\[|BOOK_DEPTH\[|ACCT_COOL\[|_cool_start|SELL_LOCK", ENG[ENG.index("def lr_vacuum("):ENG.index("def lr_collect_loop(")]))

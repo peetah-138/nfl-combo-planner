@@ -231,7 +231,7 @@ def build_ticks(path, league="nba", n_games=60, per_day=6, mid_is_truth=True, se
         tk = "KXNBAGAME-%s-%s" % (ev, a)
         out[tk] = "yes" if win else "no"
         for ts, t, sa_, sb_, mid in rows:
-            db.execute("insert into lt_quote values(?,?,?,?,?,?,?,?)", (ts, tk, league, ev.upper(), mid - 0.01, mid + 0.01, mid, "book"))
+            db.execute("insert into lt_quote(ts, ticker, league, game, bid, ask, mid, src) values(?,?,?,?,?,?,?,?)", (ts, tk, league, ev.upper(), mid - 0.01, mid + 0.01, mid, "book"))
             db.execute("insert into lt_game values(?,?,?,?,?,?,?,?,?,?,?,?)", (ts + 0.5, league, gid, a, b, sa_ + int(lead0 / 3) if False else sa_, sb_, "Q2", "5:00", "none", t, "none"))
         # the recorded final state (so a winner can be read from the last state when no outcome table is given)
     db.commit()
@@ -299,7 +299,7 @@ def t_join():
     p = os.path.join(TMP, "lt_join.db")
     build_ticks(p, n_games=12, per_day=6)
     db = sqlite3.connect(p)
-    db.execute("insert into lt_quote values(1800000000.0,'KXNBAGAME-26NOV01ZZZYYY-ZZZ','nba','26NOV01ZZZYYY',0.4,0.6,0.5,'book')")   # an event with no recorded game
+    db.execute("insert into lt_quote(ts, ticker, league, game, bid, ask, mid, src) values(1800000000.0,'KXNBAGAME-26NOV01ZZZYYY-ZZZ','nba','26NOV01ZZZYYY',0.4,0.6,0.5,'book')")   # an event with no recorded game
     db.commit(); db.close()
     rows, cnt, why = RP.load_ticks(p, None, E)
     ok("an event with no game state is counted as not joined, once", why is None and cnt["unmapped"] == 1, cnt)
