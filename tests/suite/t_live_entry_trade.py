@@ -650,6 +650,55 @@ PANEL[("2025-10-09", "real#lt")] = {"at": NOW, "items": [{"id": "gg", "state": "
 E.ltt_gone("gg", trade("gg"), "nothing held", NOW)
 ok("a doubtful sale gone after a partial sale keeps the ORIGINAL stake on the panel item", pitem("gg")["stake"] == 1.0)
 
+# ---- 15. post-185 follow-ups
+# (1) not found after the wait, but a position sits on the ticker: stays 'check' (not adopted, not resent, not sold)
+r, tid = lost_entry(); BR["orders"].clear(); F["held"] = [{"ticker": MK, "n": 10}]
+E.ltt_pass(NOW + 300)
+ok("no order found after the wait but a position is held on the ticker: stays 'check'", trade(tid)["state"] == "check" and pitem(tid)["state"] == "check" and not trade(tid).get("filled") and len(BR["posts"]) == 1 and not BR["sells"])
+F["held"] = []
+E.ltt_pass(NOW + 310)
+ok("...and once nothing is held it is skipped as before", trade(tid)["state"] == "skipped" and pitem(tid)["state"] == "skipped")
+
+# (2) check -> unclear frees the panel's open slot, and the stake still counts in loss_today
+tid = entered(); BR["nofill"] = True; BR["fill"]["o1"] = trade(tid)["n"]; BR["orders"]["o1"]["status"] = "executed"
+E.ltt_pass(NOW + 12)
+E.ltt_pass(NOW + 700)
+ok("unclear: the panel item is out of the open states (frees Full auto's slot)", trade(tid)["state"] == "unclear" and pitem(tid)["state"] not in E.PANEL_LIVE)
+ok("...it is not graded or sold, and its stake still counts as a loss today", not BR["sells"] and counts()["loss_today"] > 0)
+E.ltt_pass(NOW + 800)
+ok("...and it stays unclear on later passes", trade(tid)["state"] == "unclear" and pitem(tid)["state"] not in E.PANEL_LIVE)
+
+# (3) an error after an order may have gone out: no second candidate in the same pass
+reset(); seed(); MK_B = member_market2()
+for m_ in (MK, MK_B):
+    add_row(NOW - 3, m_, game="GX" + m_)
+E.LTT_ST["holds"] = {(m_, STRAT): {"first": NOW - 20, "last": NOW - 10, "n": E.LTT["tick_need"] - 1} for m_ in (MK, MK_B)}
+calls = []
+real_enter = E.ltt_enter
+E.ltt_enter = lambda row, now=None: (calls.append(row["market"]), "skip: error")[1]
+E.ltt_scan(NOW)
+E.ltt_enter = real_enter
+ok("after 'skip: error' the scan stops (one candidate tried)", len(calls) == 1)
+reset(); seed()
+for m_ in (MK, MK_B):
+    add_row(NOW - 3, m_, game="GX" + m_)
+E.LTT_ST["holds"] = {(m_, STRAT): {"first": NOW - 20, "last": NOW - 10, "n": E.LTT["tick_need"] - 1} for m_ in (MK, MK_B)}
+calls = []
+E.ltt_enter = lambda row, now=None: (calls.append(row["market"]), "skip: a floor failed")[1]
+E.ltt_scan(NOW)
+E.ltt_enter = real_enter
+ok("a plain floor skip still lets the next candidate look", len(calls) == 2)
+
+# (4) prune drops unclear trades older than 30 days, keeps younger ones
+reset(); seed()
+for k_, age_ in (("u_old", 31), ("u_new", 20)):
+    E.ltt_mut(lambda s_, k_=k_, age_=age_: s_["trades"].__setitem__(k_, dict(id=k_, ticker=MK, game="g", league=LEAGUE, strategy=STRAT, day="2025-10-09", state="unclear", filled=0, stake=1.0, posted_at=NOW - age_ * 86400)))
+E.ltt_prune(NOW)
+ok("prune: unclear older than 30 days is dropped, a younger one kept", "u_old" not in E.ltt_load()["trades"] and "u_new" in E.ltt_load()["trades"])
+
+# (5) plain words when the marker could not be written
+ok("no 'marker' wording in what the panel shows", "could not save the marker" not in ENG and "could not be recorded, so nothing was bought" in ENG)
+
 # ---- 10. source scans
 a = ENG.index("# ---- in-game trading S2 (live_entry_trade)")
 blk = "\n".join(l for l in ENG[a:].splitlines() if not l.strip().startswith("#"))
