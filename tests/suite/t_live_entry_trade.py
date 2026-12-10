@@ -633,6 +633,23 @@ reset(); E.ltt_mut(lambda s_: None); E.ltt_mut(lambda s_: None)
 E.ltt_save = real_save; E.console_note = real_note
 ok("a failing .bak write is logged once", len([m for m in msgs if "backup copy" in m]) == 1)
 
+
+# 14. partial sale then our own sale of the rest: the first part counts once; gone keeps the original panel stake
+for first_pl, label in ((-0.4, "losing"), (0.6, "profitable")):
+    tid = held(horizon_s=300.0, ref_c=60.0, held_at=NOW)
+    E.ltt_set(tid, filled=2, n=2, stake=0.5, stake0=1.0, pl_acc=first_pl)
+    set_items("2025-10-09", "real#lt", {tid: {"filled": 2, "stake": 1.0, "pl_acc": first_pl}})
+    F["held"] = [{"ticker": MK, "n": 2}]
+    E.ltt_pass(NOW + 400)
+    it_, t_ = pitem(tid), trade(tid)
+    ok("partial then full sale (%s first part): the item's P/L equals the trade's, once" % label, t_["state"] == "closed" and abs(E.panel_pl(it_) - t_["pl"]) < 1e-9)
+    ok("...and Full auto's loss count sees it once (%s first part)" % label, abs(E._fa_extra_loss([("2025-10-09", it_, False)]) - (max(0.0, -t_["pl"]))) < 1e-9)
+reset(); seed()
+E.ltt_mut(lambda s_: s_["trades"].__setitem__("gg", dict(id="gg", ticker=MK, game="g", league=LEAGUE, strategy=STRAT, day="2025-10-09", state="check", filled=2, n=4, stake=0.5, stake0=1.0, entry_c=40.0, posted_at=NOW - 2000)))
+PANEL[("2025-10-09", "real#lt")] = {"at": NOW, "items": [{"id": "gg", "state": "check"}]}
+E.ltt_gone("gg", trade("gg"), "nothing held", NOW)
+ok("a doubtful sale gone after a partial sale keeps the ORIGINAL stake on the panel item", pitem("gg")["stake"] == 1.0)
+
 # ---- 10. source scans
 a = ENG.index("# ---- in-game trading S2 (live_entry_trade)")
 blk = "\n".join(l for l in ENG[a:].splitlines() if not l.strip().startswith("#"))

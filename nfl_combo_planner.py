@@ -55246,7 +55246,7 @@ def ltt_gone(tid, tr, note, now, doubt=False):
     if int(tr.get("filled") or 0) >= 1:
         ltt_set(tid, state="gone", note=note, doubt=bool(doubt))
         p = tr["entry_c"] / 100.0
-        _set_items(tr["day"], "real#lt", {tid: {"state": "bought", "filled": int(tr["filled"]), "price": p, "paid": p, "stake": tr.get("stake"), "bought_at": int(tr.get("held_at") or now)}})
+        _set_items(tr["day"], "real#lt", {tid: {"state": "bought", "filled": int(tr["filled"]), "price": p, "paid": p, "stake": tr.get("stake0") or tr.get("stake"), "bought_at": int(tr.get("held_at") or now)}})
     else:
         ltt_set(tid, state="skipped", filled=0, note=note)
         _set_items(tr["day"], "real#lt", {tid: {"state": "skipped", "note": note, "at": int(now)}})
@@ -55491,7 +55491,7 @@ def ltt_manage_held(tid, now):
     pl = round(sold * p - single_fee(p, sold) - share * float(tr["stake"]), 2) + float(tr.get("pl_acc") or 0.0)
     if sold >= n:
         ltt_set(tid, state="closed", pl=round(pl, 2), exit_c=bid_c)
-        _set_items(tr["day"], "real#lt", {tid: {"result": "won" if pl > 0 else "lost", "pl": round(pl, 2), "sold_at": int(now)}})
+        _set_items(tr["day"], "real#lt", {tid: {"result": "won" if pl > 0 else "lost", "pl": round(pl, 2), "pl_acc": 0, "sold_at": int(now)}})
         ltt_tally_add(tr, pl)
     else:
         rest, rest_stake = n - sold, round(float(tr["stake"]) * (1 - share), 2)
