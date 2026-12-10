@@ -153,7 +153,10 @@ LIVE_OK = ["knob_auto_slip", "knob_exit_prm", "knob_shadow", "knob_shadow_view",
            # (#193) the status view lists the loss guards that loosened (display only: names the five guards, reads the saved record)
            "KNOB_LOSS_GUARDS",
            # (slate PR 4a) the record-only slate gate reuses the chooser gate's strict hedge / double down t bar (reporting only, no money path)
-           "KNOB_EVIDENCE_STRICT"]
+           "KNOB_EVIDENCE_STRICT",
+           # (graduated knobs, docs/changes/256) the kill-switch key and the two shadow table names of the graduated tightening of the four per-bet bars;
+           # strings only: it never touches the exit-knob registry or knob_tune
+           "knob_grad", "knob_grad_act"]
 LIVE_OK = sorted(LIVE_OK)
 ok("outside the registry only analytics and, from PR3, smart sell's exit numbers (behind the switch) read it"
    + (f" {uses}" if uses != LIVE_OK else ""), uses == LIVE_OK)
