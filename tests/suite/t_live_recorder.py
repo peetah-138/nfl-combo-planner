@@ -36,6 +36,7 @@ def fresh(name="r.db"):
                 keep_days=30, max_mb=400, stale=15.0, heartbeat=10.0)
     E.LR_ST.update(q=None, drops=0, errors=0, rows=0, last_write=0.0, wrote=[], last_q={}, game_sig={}, poll_at=0.0, calls=[],
                    back_until=0.0, fails=0, flag=(0.0, False), db=None, db_fail_at=0.0, prune_at=0.0, meta_at=0.0, view=(0.0, None), err_by={}, slow=0, bad_hist=[], target_at=0.0)
+    E.LR_ST.update(log_at=0.0, log_state=None, log_rows=0, held_games=0, unheld_games=0)
     E.LR_ST.update(rr=0, cur=0, curu=0, held=None, cat=(0.0, {}), vac_at=0.0, http=None, legs=(0.0, None, {})); E.LR.update(chunk=100, max_tickers=200, legs_every=60.0, prune_every=3600.0)
     E.leg_score = REAL_LEG; E.LEGS_CACHE = os.path.join(TMP, "no_legs.json")
     FLAG["on"] = True; COOL["v"] = 0.0; CALLS.clear()
@@ -672,4 +673,69 @@ od.executescript("create table lt_quote(ts real, ticker text, league text, game 
 od.execute("insert into lt_quote values(1,'T','nba','g',.4,.44,.42,'book')"); od.commit(); od.close()
 r = rep.report(oldf)
 ok("report: a file from before the columns reports its rows as unknown, no depth, no crash", r["held"]["unknown"] == {"rows": 1, "games": 1} and r["depth_rows"] == 0 and rep.main([oldf]) == 0)
+fresh()
+
+# ---- 22. the status log line (visibility only): format, 5-minute throttle on a fake clock, never raises, no money functions
+import io, contextlib
+def capture(f, *a, **k):
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        r = f(*a, **k)
+    return r, buf.getvalue().splitlines()
+fresh(); unheld_world(); E.lr_tick(NOW); E.lr_flush(NOW + 1)
+t0 = NOW + 2
+line, out = capture(E.lr_log_status, t0)
+ok("status log: the first call writes exactly one line", len(out) == 1 and out[0] == "live recorder: " + line)
+ok("status log: format is text then rows_last_5m / drops / errors / held_games / unheld_games / db_mb", bool(re.fullmatch(
+    r"live recorder: .+ rows_last_5m=\d+ drops=\d+ errors=\d+ held_games=\d+ unheld_games=\d+ db_mb=\d+", out[0])))
+ok("status log: held and unheld game counts come from the targets (1 held game, 3 unheld in the faked world)", " held_games=1 " in out[0] and " unheld_games=3 " in out[0])
+ok("status log: no dollar sign anywhere", "$" not in out[0])
+_, o2 = capture(E.lr_log_status, t0 + 60); _, o3 = capture(E.lr_log_status, t0 + 299)
+ok("status log: nothing more inside 5 minutes", o2 == [] and o3 == [])
+E.lr_enqueue("q", (NOW + 5, T1, "nba", "KXNBAGAME-26NOV19LALBOS", .4, .44, .42, "book", None, None, 1)); E.lr_flush(t0 + 100)
+l2, o4 = capture(E.lr_log_status, t0 + 301)
+ok("status log: one more line after 5 minutes, rows_last_5m counts only the rows since the last line", len(o4) == 1 and " rows_last_5m=1 " in o4[0])
+_, o5 = capture(E.lr_log_status, t0 + 302)
+ok("status log: throttled again right after", o5 == [])
+FLAG["on"] = False; E.LR_ST["flag"] = (0.0, False)
+_, o6 = capture(E.lr_log_status, t0 + 700); _, o7 = capture(E.lr_log_status, t0 + 1400)
+ok("status log: switched off logs one line, then nothing while off", len(o6) == 1 and "switched off" in o6[0] and o7 == [])
+FLAG["on"] = True; E.LR_ST["flag"] = (0.0, False)
+_, o8 = capture(E.lr_log_status, t0 + 2000)
+ok("status log: switched back on logs a line straight away", len(o8) == 1 and "rows_last_5m=" in o8[0])
+fresh(); FLAG["on"] = False
+_, o9 = capture(E.lr_log_status, NOW)
+ok("status log: a recorder that is off from the start logs nothing", o9 == [])
+fresh()
+SAVED_LOG = {n: getattr(E, n) for n in ("live_recorder_view", "lr_db_mb", "lr_on")}
+E.live_recorder_view = lambda *a, **k: (_ for _ in ()).throw(RuntimeError("boom")); E.lr_db_mb = lambda: (_ for _ in ()).throw(RuntimeError("boom"))
+E.LR_ST["drops"] = "bad"; E.LR_ST["rows"] = None
+try:
+    r, o = capture(E.lr_log_status, NOW, True); raised = False
+except Exception:
+    raised = True; r = o = None
+ok("status log: bad state and a failing view never raise", not raised)
+for n, f in SAVED_LOG.items(): setattr(E, n, f)
+fresh()
+CALLED = []
+SAVED_M = {n: getattr(E, n) for n in ("kalshi_send", "acct_cooldown_start", "save_json") if hasattr(E, n)}
+for n in SAVED_M: setattr(E, n, lambda *a, _n=n, **k: CALLED.append(_n))
+locks = [E._SQ["sell"], E._SQ["buy"], E._SQ["lock"], E._SLOCK, E.SELL_LOG_LOCK]
+for l in locks: l.acquire()
+try:
+    _, oo = capture(E.lr_log_status, NOW, True); fin = True
+except Exception:
+    fin = False; oo = []
+finally:
+    for l in locks: l.release()
+    for n, f in SAVED_M.items(): setattr(E, n, f)
+ok("status log: finishes with every sale lock held and calls no money / network function", fin and len(oo) == 1 and CALLED == [])
+ok("status log: the new code sits inside the scanned recorder block", all(n in BLOCK for n in ("def lr_log_status", "def lr_status_text", "def lr_db_mb")))
+fresh()
+# start / stop log one line each, from the recorder's own threads (no new thread)
+E.LR["fetch"] = fake_fetch
+_, os_ = capture(E.lr_start); started = any(t.is_alive() for t in E.LR["threads"])
+nthreads = len(E.LR["threads"])
+_, oe = capture(E.lr_stop)
+ok("status log: start and stop each log one line and no third thread is added", started and nthreads == 2 and any("started" in x for x in os_) and any("stopped" in x for x in oe))
 fresh()
