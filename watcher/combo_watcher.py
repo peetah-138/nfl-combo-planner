@@ -5195,7 +5195,7 @@ def webapp_main():
                 ok, msg = A.fa_lessons_set(d.get("on") is True)
                 log("full auto lessons", "ON" if d.get("on") is True and ok else "OFF" if ok else "refused", "from the app")
                 return jsonable({"ok": ok, "msg": msg, "full_auto": A.full_auto_view(paused=paused_now(), may_trade=A.can_trade())})
-            if a == "full_auto_switch":             # a learning safety switch (chal_confirm / sbwin / clv_veto / edge_decay): own tap, key and bool checked by the engine
+            if a == "full_auto_switch":             # a learning safety switch (chal_confirm / sbwin / clv_veto / edge_decay / knob_grad): own tap, key and bool checked by the engine
                 key = d.get("key") if isinstance(d.get("key"), str) else ""
                 ok, msg = A.ap_switch_set(key, d.get("on") if isinstance(d.get("on"), bool) else None)
                 log("full auto switch", key[:20], "ON" if d.get("on") is True and ok else "OFF" if ok else "refused", "from the app")

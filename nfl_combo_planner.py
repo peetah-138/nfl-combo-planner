@@ -26863,8 +26863,8 @@ def _fa_spend_line(level, cap_use, stake_mult):
             tot = 1.0
             for _n, v in cap:
                 tot *= v
-            why = {"cautious": "cut back after recent losses", "autopilot": "autopilot is trimming it"}
-            out.append(f"Daily cap at {round(tot * 100)}% of yours (" + " and ".join(why.get(n, n) for n, _v in cap) + ")")
+            why = {"cautious": "cut back after recent losses", "autopilot": "trimmed by autopilot"}
+            out.append(f"Daily cap at {round(tot * 100)}% of yours (" + ", and ".join(why.get(n, n) for n, _v in cap) + ")")
         if abs(size - 1.0) > 1e-9:
             out.append(f"bets at {round(size * 100)}% size")
         return (("; ".join(out))[0].upper() + ("; ".join(out))[1:] + ".") if out else None
@@ -26972,7 +26972,8 @@ def _fa_candidates(st, real, now, caut, log, quiet=False):
         return None
     if fal_on(st):                                        # (#144) skip-only: what the learned numbers say to leave out
         try:
-            items, held = fal_filter(items, st, now, act=not quiet)
+            gh = set()                                    # ids only the graduated share left out
+            items, held = fal_filter(items, st, now, act=not quiet, hits=gh)
         except Exception as err:                          # a malformed value or any error: approve nothing this pass
             log("full auto lessons: nothing approved:", type(err).__name__, err)
             return None
@@ -26981,7 +26982,7 @@ def _fa_candidates(st, real, now, caut, log, quiet=False):
                 fv = _fal_vals(st)[0] or {}
                 for c in held:
                     lg0 = bet_key([l.get("ticker") for l in c.get("legs") or [] if l.get("ticker")]) or "mix"
-                    _skipl_bet(c, real.get("at"), "autopilot filter (bar / smart buy level / skip-filter level / hold win-chance bar / game limit)",
+                    _skipl_bet(c, real.get("at"), "graduated tightening" if c.get("id") in gh else "autopilot filter (bar / smart buy level / skip-filter level / hold win-chance bar / game limit)",
                                {"league": lg0, "bar": (fv.get("bar") or {}).get(lg0, 0.0), "sbev": (fv.get("sbev") or {}).get(lg0, 0),
                                 "skipfilter": (fv.get("skipfilter") or {}).get(lg0, 0), "sbwin": (fv.get("sbwin") or {}).get(lg0, 0), "game": fv.get("game")}, now=now)
         except Exception:
@@ -31201,12 +31202,13 @@ def _chal_veto_words(info):
     return "the paper check could not be read"
 
 
-def fal_filter(items, st, now, act=True):
+def fal_filter(items, st, now, act=True, hits=None):
     """(kept, held_back): `items` minus what the learned numbers say to leave out, same order, same stakes. Skip-only: it
     never adds or resizes a bet. At the start values it returns the items untouched without reading anything. An item
     whose check can't be made is left out (fail closed). Raises ValueError for a malformed saved value. (Graduated knobs) a small
     saved share of bets is also judged at the one-step-tighter value of the four per-bet bars (kg_entries; skip-only, `act` False
-    = a preview that counts nothing)."""
+    = a preview that counts nothing). `hits`, when a set is passed, gets the id of every bet that only the graduated share left out
+    (so the skip record can say so)."""
     vals, err = _fal_vals(st)
     if err:
         raise ValueError(err)
@@ -31250,6 +31252,8 @@ def fal_filter(items, st, now, act=True):
                 hit, sim, have = _kg_flip(grad, lg, c, now, sim, have, act, pv)
                 if hit:
                     ok = False
+                    if hits is not None:
+                        hits.add(c.get("id"))
                     if act:
                         _kg_act_row(hit[0], hit[1], c, now)
             if ok and ex is not None:
@@ -31279,7 +31283,7 @@ def fal_filter(items, st, now, act=True):
 # posterior is not clearly positive, the setting is frozen, being watched after a step, near the explore floor, or anything can't be read.
 # The look runs off the buy path (fal_tick); the buy path only reads the saved fraction (fal_filter). Kill switch: AP_SWITCHES["knob_grad"].
 KG = {"recs": ("bar", "sbev", "skipfilter", "sbwin"), "min_n": 6, "min_days": 4, "start": 0.05, "span": 0.20, "cap": 0.25, "n_full": 20,
-      "p_min": 0.55, "zero_below": 0.02, "tau": 0.10, "sd_floor": 0.20, "pool_k": 10, "hold_share": 0.30, "key_week": 12, "week_total": 40,
+      "p_min": 0.55, "zero_below": 0.02, "tau": 0.10, "sd_floor": 0.20, "sd_floor_max": 0.60, "pool_k": 10, "hold_share": 0.30, "key_week": 12, "week_total": 40,
       "ttl": 12 * 3600, "week": 7 * 86400, "keep_days": 60, "max_rows": 20000, "salt": "knob-explore-v1", "seen_max": 5000}
 KG_LOCK = threading.Lock()
 KG_RUN = {"stamp": None, "used": {}, "total": 0, "seen": set(), "wrote": set(), "failed": 0.0, "tables": False}
@@ -31294,10 +31298,10 @@ def _kg_on(st):
 
 
 def _kg_tables():
-    store_x("create table if not exists knob_grad(day text, rec text, key text, at real, cur real, cand real, n int, days int, post real, p real, "
-            "pool_n int, pool_post real, frac real, back int, live int, left int, note text, primary key(day, rec, key))")
-    store_x("create table if not exists knob_grad_act(at real, day text, rec text, key text, cid text, frm real, tov real, primary key(rec, key, cid))")
-    KG_RUN["tables"] = True
+    a = store_x("create table if not exists knob_grad(day text, rec text, key text, at real, cur real, cand real, n int, days int, post real, p real, "
+                "pool_n int, pool_post real, frac real, back int, live int, left int, note text, primary key(day, rec, key))")
+    b = store_x("create table if not exists knob_grad_act(at real, day text, rec text, key text, cid text, frm real, tov real, primary key(rec, key, cid))")
+    KG_RUN["tables"] = a is not None and b is not None       # a failed create (store_x answers None) is tried again next time, never marked done
 
 
 def kg_bucket(rec, key, cid):
@@ -31327,13 +31331,31 @@ def kg_calc(p, n_days, hold_mean):
         return 0.0, 0
 
 
-def _kg_post(xs, mu0=0.0):
+def _kg_floor(wmax):
+    """PURE. The per-day spread floor: KG['sd_floor'] (0.20 of the stake) for even-money bets, rising with the biggest payoff a skipped bet really
+    showed (wmax = its win as a share of its stake, so 1 + wmax is about 1 / price) to at most KG['sd_floor_max']. A longshot day is swingy, so
+    four straight losing days of them can't look certain. No payoff seen (None, nan, negative) = the plain floor."""
+    try:
+        w = float(wmax)
+        if not math.isfinite(w) or w <= 0:
+            return KG["sd_floor"]
+        return min(KG["sd_floor_max"], max(KG["sd_floor"], 0.10 * (1.0 + w)))
+    except Exception:
+        return KG["sd_floor"]
+
+
+def _kg_post(xs, mu0=0.0, floor=None):
     """PURE. Normal-normal posterior for the mean return-on-stake gain of the tighter value, from one return per bet-day, shrunk toward the
-    pooled prior `mu0`. (mean, sd, P(mean > 0)). The spread never reads lower than KG['sd_floor'], so a few similar days can't look certain."""
+    pooled prior `mu0`. (mean, sd, P(mean > 0)). The spread never reads lower than `floor` (default KG['sd_floor']; kg_compute passes the
+    payoff-scaled one from _kg_floor), so a few similar days can't look certain."""
     n = len(xs)
     m = sum(xs) / n
     var = sum((x - m) ** 2 for x in xs) / (n - 1) if n > 1 else 0.0
-    s2 = max(var, KG["sd_floor"] ** 2)
+    try:
+        fl = max(KG["sd_floor"], float(floor)) if floor is not None and math.isfinite(float(floor)) else KG["sd_floor"]
+    except Exception:
+        fl = KG["sd_floor"]
+    s2 = max(var, fl ** 2)
     t2 = KG["tau"] ** 2
     prec = 1.0 / t2 + n / s2
     mu = (mu0 / t2 + n * m / s2) / prec
@@ -31403,12 +31425,22 @@ def kg_compute(st, vals, loaded, L, now):
                 if ap_starved(rec, rs, passes, to)[0]:
                     row["note"] = "at the explore floor"
                     continue
-                cl = _kg_days(_fal_ds(rs, passes, cur, to))
+                ds = _fal_ds(rs, passes, cur, to)
+                cl = _kg_days(ds)
                 row["n"], row["days"] = sum(c[2] for c in cl), len(cl)
-                per[key] = (row, cur, to, cl)
+                won = lost = 0                               # skipped bets that would have won / lost, and the biggest win as a share of its stake
+                wmax = 0.0
+                for _k, d_, s_ in ds:
+                    if abs(d_) > KNOB_EPS and s_ > 0:
+                        if d_ > 0:
+                            lost += 1
+                        else:
+                            won += 1
+                            wmax = max(wmax, -d_ / s_)
+                per[key] = (row, cur, to, cl, won, lost, wmax)
             except Exception as err:
                 row["note"] = "unreadable (" + type(err).__name__ + ")"
-        for key, (row, cur, to, cl) in per.items():
+        for key, (row, cur, to, cl, won, lost, wmax) in per.items():
             try:
                 xs = [c[1] for c in cl]
                 others = [c[1] for k2, v in per.items() if k2 != key for c in v[3]]
@@ -31418,7 +31450,7 @@ def kg_compute(st, vals, loaded, L, now):
                 if not xs or row["n"] < KG["min_n"] or len(xs) < KG["min_days"]:
                     row["note"] = "too few changed bets yet"
                     continue
-                mu, sd, p = _kg_post(xs, mu0)
+                mu, sd, p = _kg_post(xs, mu0, _kg_floor(wmax))
                 row["post"], row["p"] = round(mu, 4), round(p, 4)
                 h = max(1, int(round(KG["hold_share"] * len(cl))))
                 hold = sum(c[1] for c in cl[-h:]) / h
@@ -31427,6 +31459,9 @@ def kg_compute(st, vals, loaded, L, now):
                 if f <= 0:
                     row["note"] = "evidence not clear enough"
                     continue
+                thin_obs = won < 1 or lost < 1               # above the start share only once the skipped bets have shown both a win and a loss (all losses can't tell a longshot from a bad bet)
+                if thin_obs and f > KG["start"]:
+                    f = KG["start"]
                 if used is None:
                     row["note"] = "budget unreadable"
                     continue
@@ -31436,7 +31471,7 @@ def kg_compute(st, vals, loaded, L, now):
                     row["note"] = "weekly budget used"
                     continue
                 row["frac"] = f
-                row["note"] = "live" if live else "shadow (switch off)"
+                row["note"] = ("live" if live else "shadow (switch off)") + (", start share only (no skipped win and loss yet)" if thin_obs else "")
                 if live and (rec != "sbwin" or _sbwin_on(st)):
                     entries[key] = {"rec": rec, "from": float(cur), "to": float(to), "frac": f, "at": int(now), "left": int(left),
                                     "tleft": int(KG["week_total"] - used[1]), "p": row["p"], "n": row["n"]}
@@ -31623,9 +31658,9 @@ AP_SWITCHES = {
                    "off": "Fading-edge tightening is off. This makes full auto less cautious: it can stay looser after results worsen, until the normal weekly evidence says otherwise.",
                    "on": "Fading-edge tightening is on again; full auto may tighten a bar one step when its recent results fade."},
     "knob_grad": {"name": "Graduated tightening",
-                  "text": "Before a bar's evidence clears the full gate, full auto may judge a small share of bets one step tighter when the pooled evidence leans that way.",
-                  "off": "Graduated tightening is off. Bars now move only through the full evidence gate; no share of bets is judged one step tighter in between.",
-                  "on": "Graduated tightening is on again; full auto may try the next bar on a small share of bets while the evidence builds."},
+                  "text": "While the evidence is still building, full auto may skip a small share of bets (at most 1 in 4) that a slightly stricter bar would skip.",
+                  "off": "Graduated tightening is off. This makes full auto less cautious: it will no longer skip a small share of bets that a slightly stricter bar would skip while the evidence builds, and bars move only through the full evidence gate.",
+                  "on": "Graduated tightening is on again; full auto may skip a small share of bets that a slightly stricter bar would skip while the evidence builds."},
 }
 
 
@@ -33027,6 +33062,21 @@ def _aps_lossguards(now, cautious):
         return {"state": "unknown", "text": "I can't read the loss guards just now, so I am not guessing.", "early": "", "leagues": []}
 
 
+def _aps_gradskip(st, now):
+    """{n, text}: how many bets graduated tightening left out in the last 7 days, as one plain line. A count only (no dollars, no statistics).
+    Empty (n 0, no text) when the switch is off, when none were left out, or when the count can't be read. Never raises."""
+    try:
+        if not _kg_on(st) or not STORE.get("db"):
+            return {"n": 0, "text": ""}
+        rows = store_rows_strict("select count(*) c from knob_grad_act where at>=?", (now - KG["week"],))
+        n = int(rows[0]["c"]) if rows else 0
+        if n <= 0:
+            return {"n": 0, "text": ""}
+        return {"n": n, "text": f"Graduated tightening left out {n} bet{'' if n == 1 else 's'} this week."}
+    except Exception:
+        return {"n": 0, "text": ""}
+
+
 def ap_status_view(st, now=None, prog=None):
     """{headline, brake, rows: [{key, name, state, text, more, at, dir}], counts, ride, losscut, err}: what full auto is doing, setting
     by setting, in plain words. Read-only; never raises; anything unreadable is 'unknown'."""
@@ -33054,14 +33104,15 @@ def ap_status_view(st, now=None, prog=None):
         brake = (prog.get("brake") or "The brake is paused.") if prog.get("brake") else (
             "The brake is being careful: nothing loosens, and it may still tighten." if cautious else "The brake is calm: nothing is held back by it.")
         return {"headline": head, "brake": brake, "cautious": cautious, "on": bool(on), "rows": rows, "counts": counts,
-                "ride": _aps_ride(st, now), "losscut": _aps_losscut(now), "lossguards": _aps_lossguards(now, cautious), "hedge": _aps_hedge(now), "err": None}
+                "ride": _aps_ride(st, now), "losscut": _aps_losscut(now), "lossguards": _aps_lossguards(now, cautious), "hedge": _aps_hedge(now),
+                "gradskip": _aps_gradskip(st, now), "err": None}
     except Exception as err:
         console_note("autopilot status: " + repr(err))
         return {"headline": "I can't work out what full auto is doing just now, so I am not guessing.", "brake": "", "cautious": True, "on": False,
                 "rows": [], "counts": {}, "ride": {"state": "unknown", "text": "", "leagues": []},
                 "losscut": {"state": "unknown", "need": LCS["min_n"], "text": "", "leagues": []},
                 "lossguards": {"state": "unknown", "text": "", "early": "", "leagues": []},
-                "hedge": {"state": "unknown", "verdict": "COLLECTING", "n": 0, "need": ECG["min_n"], "text": ""}, "err": "unknown"}
+                "hedge": {"state": "unknown", "verdict": "COLLECTING", "n": 0, "need": ECG["min_n"], "text": ""}, "gradskip": {"n": 0, "text": ""}, "err": "unknown"}
 
 
 def ap_status_lines(status):
@@ -33069,6 +33120,8 @@ def ap_status_lines(status):
     try:
         out = [status["headline"], status["brake"]]
         out += [f"[{APS_LABELS.get(r['state'], 'Unknown')}] {r['name']}: {r['text']}" for r in status["rows"]]
+        if (status.get("gradskip") or {}).get("text"):
+            out.append("[Graduated tightening] " + status["gradskip"]["text"])
         out += ["[Let it ride] " + status["ride"]["text"], "[Loss cut hold-back] " + status["losscut"]["text"]]
         out += ["[Loss cut hold-back] " + x["text"] for x in status["losscut"]["leagues"]]
         lg = status.get("lossguards") or {}
@@ -48959,12 +49012,12 @@ def price_prune(now=None):
 #  - retention: `keep_days` and a `max_mb` size cap (oldest rows go first). Master switch `live_recorder` (default on, strict read:
 #    a malformed value reads OFF); the Pi (alerts-only backup) never runs it. No dollar amounts anywhere: prices are 0..1 probabilities.
 LR = {"tick": 1.0, "poll_every": 2.0, "heartbeat": 10.0, "calls_per_min": 30, "q_max": 20000, "write_every": 2.0, "batch": 2000,
-      "max_games": 30, "max_tickers": 200, "chunk": 100, "pre_secs": 600, "legs_every": 60.0, "stale": 15.0, "keep_days": 30, "max_mb": 400, "prune_every": 3600.0, "vacuum_every": 21600.0, "vacuum_min_mb": 64,
+      "max_games": 30, "max_tickers": 200, "chunk": 100, "pre_secs": 600, "legs_every": 60.0, "stale": 15.0, "keep_days": 30, "max_mb": 400, "prune_every": 3600.0, "vacuum_every": 21600.0, "vacuum_min_mb": 64, "vacuum_margin": 1 << 30,
       "back_base": 5.0, "back_max": 120.0, "flag_every": 5.0, "trouble_window": 600.0, "trouble_n": 20, "file": None, "fetch": None, "threads": [], "stop": None}
 LR_ST = {"q": None, "lock": threading.Lock(), "drops": 0, "errors": 0, "rows": 0, "last_write": 0.0, "wrote": [], "last_q": {},
          "game_sig": {}, "poll_at": 0.0, "calls": [], "back_until": 0.0, "fails": 0, "flag": (0.0, False), "db": None,
          "db_fail_at": 0.0, "prune_at": 0.0, "meta_at": 0.0, "view": (0.0, None), "ready": False, "rr": 0, "cur": 0, "vac_at": 0.0, "vacuums": 0, "legs": (0.0, None, {}),
-         "err_by": {}, "slow": 0, "bad_hist": [], "target_at": 0.0}
+         "err_by": {}, "slow": 0, "bad_hist": [], "target_at": 0.0, "perm": False}
 
 
 def lr_path():
@@ -49374,7 +49427,12 @@ def lr_db():
         return LR_ST["db"]
     if time.time() - LR_ST["db_fail_at"] < 300:
         return None
+    old_mask = None
     try:
+        try:
+            old_mask = os.umask(0o077)                    # files created by this connect (the main file, then the -wal and -shm) are owner-only from their first byte: no window
+        except Exception:
+            old_mask = None
         db = sqlite3.connect(lr_path(), timeout=3, check_same_thread=False, isolation_level=None)
         db.execute("pragma auto_vacuum=incremental")      # BEFORE journal_mode=wal (after it the setting is a no-op) and before any table: a new file can hand freed pages back in slices (an old one is converted once by lr_vacuum)
         db.execute("pragma journal_mode=wal")
@@ -49385,17 +49443,30 @@ def lr_db():
         if "poss_side" not in {r[1] for r in db.execute("pragma table_info(lt_game)").fetchall()}:
             db.execute("alter table lt_game add column poss_side text")      # a file made by the first version
         LR_ST["db"] = db
-        for sfx in ("", "-wal", "-shm"):                 # the file holds game history: owner only (best effort)
-            try:
-                if os.path.exists(lr_path() + sfx):
-                    os.chmod(lr_path() + sfx, 0o600)
-            except Exception:
-                pass
+        lr_chmod()                                       # belt and braces for a file an older version made
         return db
     except Exception:
         LR_ST["db_fail_at"] = time.time()
         lr_err("open")
         return None
+    finally:
+        if old_mask is not None:
+            try:
+                os.umask(old_mask)
+            except Exception:
+                pass
+
+
+def lr_chmod():
+    """The file holds game history: owner only (best effort), the main file and its -wal and -shm. True when all that exist were set."""
+    good = True
+    for sfx in ("", "-wal", "-shm"):
+        try:
+            if os.path.exists(lr_path() + sfx):
+                os.chmod(lr_path() + sfx, 0o600)
+        except Exception:
+            good = False
+    return good
 
 
 _LR_INS = {"q": "insert into lt_quote(ts, ticker, league, game, bid, ask, mid, src) values(?,?,?,?,?,?,?,?)",
@@ -49453,6 +49524,8 @@ def lr_flush(now=None):
                 except Exception:
                     pass
         if wrote:
+            if not LR_ST.get("perm"):                       # after the first write the -wal and -shm surely exist: owner only (also covers a umask that could not be set)
+                LR_ST["perm"] = lr_chmod()
             LR_ST["rows"] += wrote
             LR_ST["last_write"] = now
             LR_ST["wrote"] = [w for w in LR_ST["wrote"] if now - w[0] < 60] + [(now, wrote)]
@@ -49525,7 +49598,7 @@ def lr_vacuum(db, now):
     """Hands freed pages back to the disk so live_ticks.db does not sit at its peak size after a prune. Low frequency (at most once per `vacuum_every`),
     only when the free pages are at least `vacuum_min_mb` AND a quarter of the file, and only from the writer thread's hourly housekeeping (never the
     collector or the sell path: a busy file just makes the writer wait, and the bounded queue drops oldest). A file made with incremental auto-vacuum is
-    trimmed in slices; an older file is converted ONCE with a full VACUUM (needs spare disk about the file's size, else skipped). Never raises."""
+    trimmed in slices; an older file is converted ONCE with a full VACUUM (needs spare disk of twice the file's size plus a fixed 1 GB, else skipped). Never raises."""
     try:
         if now - LR_ST["vac_at"] < LR["vacuum_every"]:
             return False
@@ -49540,7 +49613,7 @@ def lr_vacuum(db, now):
                     break
                 db.execute("pragma incremental_vacuum(5000)").fetchall()
         else:
-            if shutil.disk_usage(os.path.dirname(os.path.abspath(lr_path()))).free < total * page * 2:
+            if shutil.disk_usage(os.path.dirname(os.path.abspath(lr_path()))).free < total * page * 2 + LR["vacuum_margin"]:   # twice the file plus a fixed margin, so a full VACUUM never fills the disk
                 return False
             db.execute("pragma auto_vacuum=incremental")
             db.execute("vacuum")
@@ -49642,7 +49715,7 @@ def live_recorder_view(now=None, max_age=10):
         if not flag:
             v = {"on": False, "hide": True, "state": "off", "line": "Live recorder: off."}
         elif ROLE_BACKUP:
-            v = {"on": False, "hide": False, "state": "pi", "line": "Recorder runs on the main Mac only."}
+            v = {"on": False, "hide": False, "state": "pi", "line": "Live recorder: runs on the main Mac only."}
         else:
             import sqlite3
             p = lr_path()
@@ -49659,23 +49732,23 @@ def live_recorder_view(now=None, max_age=10):
             base = {"on": True, "hide": False, "age": age, "rows_min": int(m.get("rows_min", 0)), "drops": int(m.get("drops", 0)),
                     "errors": int(m.get("errors", 0))}
             if not m or not seen:
-                v = dict(base, state="none", line="No game recorded yet.")
+                v = dict(base, state="none", line="Live recorder: no game recorded yet.")
             elif now - seen > 180:
                 mid_game = m.get("target_at", 0) and seen - m.get("target_at", 0) < 120 and now - seen < 6 * 3600
                 if mid_game:
-                    v = dict(base, state="stopped", line="Recorder stopped saving; check the Mac.")
+                    v = dict(base, state="stopped", line="Live recorder: stopped saving; check the Mac.")
                 elif lw:
-                    v = dict(base, state="idle", line=f"Recorder is on; no game is being recorded right now (last saved {_lr_ago(now - lw)}).")
+                    v = dict(base, state="idle", line=f"Live recorder: on; no game is being recorded right now (last saved {_lr_ago(now - lw)}).")
                 else:
-                    v = dict(base, state="none", line="No game recorded yet.")
+                    v = dict(base, state="none", line="Live recorder: no game recorded yet.")
             elif m.get("bad_recent", 0) >= LR["trouble_n"]:
-                v = dict(base, state="trouble", line="Recorder is having trouble saving; it will keep retrying.")
+                v = dict(base, state="trouble", line="Live recorder: having trouble saving; it will keep retrying.")
             elif lw and now - lw <= 60:
-                v = dict(base, state="recording", line=f"Recording live games (last saved {_lr_ago(now - lw)}).")
+                v = dict(base, state="recording", line=f"Live recorder: recording live games (last saved {_lr_ago(now - lw)}).")
             elif lw:
-                v = dict(base, state="idle", line=f"Recorder is on; no game is being recorded right now (last saved {_lr_ago(now - lw)}).")
+                v = dict(base, state="idle", line=f"Live recorder: on; no game is being recorded right now (last saved {_lr_ago(now - lw)}).")
             else:
-                v = dict(base, state="none", line="No game recorded yet.")
+                v = dict(base, state="none", line="Live recorder: no game recorded yet.")
         LR_ST["view"] = (now, v)
         return v
     except Exception:
