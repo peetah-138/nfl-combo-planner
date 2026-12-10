@@ -26806,6 +26806,7 @@ def fa_check(st=None, paused=False, may_trade=True, now=None, read_positions=Fal
         run += 1
     loss_today = round(sum(panel_pl(c) or 0 for d, c in settled if d == day), 2)
     extra_loss = _fa_extra_loss([(d, c, f"{d}|{c.get('id')}" in mine) for d, c in live if d == day and c.get("result")])
+    extra_loss = round(extra_loss + ltt_unclear_loss(day, st["day_loss"]), 2)   # an unclear live entry left the open states; its stake is still counted
     brake = st.get("brake") if isinstance(st.get("brake"), dict) else None
     legacy = bool(brake and brake.get("kind") == "streak")   # an older version's streak pause: now it is caution, never a stop
     if brake and (brake.get("kind") != "day" or brake.get("day") != day):
@@ -54917,6 +54918,18 @@ def ltt_size(stake, price_c):
     return (n, round(n * p + single_fee(p, n), 2)) if n > 0 else (0, 0.0)
 
 
+def ltt_unclear_loss(day, fallback):
+    """Dollars of today's live entries left 'unclear' with nothing known filled (their panel item is no longer open, so Full auto's open
+    stake no longer sees them): added to Full auto's extra_loss so the loss room still counts the whole stake. Tighten-only. An unreadable
+    state file returns `fallback` (the whole daily limit: no loss room), never 0."""
+    try:
+        return round(sum(float(t.get("stake0") or t.get("stake") or 0) for t in ltt_load()["trades"].values()
+                         if t.get("state") == "unclear" and t.get("day") == day and int(t.get("filled") or 0) < 1), 2)
+    except Exception:
+        ltt_err("unclear-loss")
+        return float(fallback)
+
+
 def ltt_counts(d, day, now, ticker=None, game=None):
     """PURE. Today's trade counts, spend and open numbers from the state: {market, game, spent, open, open_stake, week_n, week_spent, loss_today}."""
     out = {"market": 0, "game": 0, "spent": 0.0, "open": 0, "open_stake": 0.0, "week_n": 0, "week_spent": 0.0, "loss_today": 0.0}
@@ -55152,10 +55165,10 @@ def ltt_enter(row, now=None):
         except Exception:
             ltt_err("marker")
             try:
-                _set_items(day, "real#lt", {tid: {"state": "skipped", "note": "could not save the marker", "at": int(now)}})
+                _set_items(day, "real#lt", {tid: {"state": "skipped", "note": "could not be recorded, so nothing was bought", "at": int(now)}})
             except Exception:
                 ltt_err("marker-clean")
-            return "skip: could not save the marker"
+            return "skip: could not be recorded, so nothing was bought"
         if trading_paused() or not ltt_on(time.time()):          # the last look before the order
             try:
                 ltt_mut(lambda s: s["trades"][tid].update(state="skipped", note="Pause or the switch changed"))
@@ -55298,7 +55311,8 @@ def ltt_reconcile(now):
                         oid = found.get("order_id") or found.get("id")
                         if oid:
                             ltt_set(tid, order_id=oid)
-                    elif now - float(tr.get("posted_at") or 0) > 120:
+                    elif now - float(tr.get("posted_at") or 0) > 120 and q < 1:
+                        # not found AND nothing held on the ticker. A position on it keeps this in 'check' (never adopted from the position alone, never resent).
                         ltt_gone(tid, tr, "no order was found for it", now)
                         continue
                 if oid and not hands_off(tk):
@@ -55311,6 +55325,9 @@ def ltt_reconcile(now):
                         if final:
                             if now - float(tr.get("posted_at") or 0) > 600:
                                 # over for 10+ minutes and still no fill count: stop holding the open slot. 'unclear' (never sold, never guessed at).
+                                # the panel item leaves the open states first (a failed write leaves the trade 'check', retried next pass), so Full auto's open
+                                # slot is freed; the stake still counts in loss_today through the trade record
+                                _set_items(tr["day"], "real#lt", {tid: {"state": "skipped", "note": "unclear; check Kalshi", "at": int(now)}})
                                 ltt_set(tid, state="unclear", note="the order is over but Kalshi gave no fill count; left out of the tally")
                             continue                    # Kalshi says it is over but gave no fill count: unknown, stays 'check'
                         f = 0.0
@@ -55544,6 +55561,8 @@ def ltt_scan(now):
             if res in ("entered", "check"):               # an order went out (or may have): that is THE one try this pass
                 tried += 1
                 break
+            if res == "skip: error":                      # an error after an order may have gone out: no second candidate this pass
+                break
             if looks >= LTT["scan_tries"]:                # a candidate that fails its floors does not burn the pass: the next one gets its look
                 break
         except Exception:
@@ -55557,7 +55576,8 @@ def ltt_prune(now):
     try:
         cut = now - LTT["keep_days"] * 86400
         d = ltt_load()
-        gone = [k for k, t in d["trades"].items() if t.get("state") in ("closed", "skipped", "gone") and float(t.get("posted_at") or 0) < cut]
+        gone = [k for k, t in d["trades"].items() if t.get("state") in ("closed", "skipped", "gone") and float(t.get("posted_at") or 0) < cut
+                or t.get("state") == "unclear" and float(t.get("posted_at") or 0) < now - 30 * 86400]   # unclear ones are kept longer (30 days)
         if gone:
             ltt_mut(lambda s: [s["trades"].pop(k, None) for k in gone])
     except Exception:
