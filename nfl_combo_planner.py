@@ -49376,10 +49376,11 @@ def lr_db():
         return None
     try:
         db = sqlite3.connect(lr_path(), timeout=3, check_same_thread=False, isolation_level=None)
+        db.execute("pragma auto_vacuum=incremental")      # BEFORE journal_mode=wal (after it the setting is a no-op) and before any table: a new file can hand freed pages back in slices (an old one is converted once by lr_vacuum)
         db.execute("pragma journal_mode=wal")
+        db.execute("pragma journal_size_limit=67108864")  # a WAL that a failed checkpoint left big is cut back to 64 MB at the next checkpoint
         db.execute("pragma busy_timeout=3000")
         db.execute("pragma synchronous=normal")
-        db.execute("pragma auto_vacuum=incremental")      # takes effect only on a file with no tables yet: a new file can hand freed pages back in slices (an old one is converted once by lr_vacuum)
         db.executescript(LR_SCHEMA)
         if "poss_side" not in {r[1] for r in db.execute("pragma table_info(lt_game)").fetchall()}:
             db.execute("alter table lt_game add column poss_side text")      # a file made by the first version
@@ -49539,7 +49540,7 @@ def lr_vacuum(db, now):
                     break
                 db.execute("pragma incremental_vacuum(5000)").fetchall()
         else:
-            if shutil.disk_usage(os.path.dirname(os.path.abspath(lr_path()))).free < total * page * 1.2:
+            if shutil.disk_usage(os.path.dirname(os.path.abspath(lr_path()))).free < total * page * 2:
                 return False
             db.execute("pragma auto_vacuum=incremental")
             db.execute("vacuum")
@@ -49598,7 +49599,10 @@ def lr_stop(wait=5.0):
         end = time.time() + wait
         for t in LR["threads"]:
             t.join(max(0.0, end - time.time()))
-        return not any(t.is_alive() for t in LR["threads"])
+        gone = not any(t.is_alive() for t in LR["threads"])
+        if gone:
+            _lr_http_reset()                                # the kept-alive connection goes with the threads
+        return gone
     except Exception:
         lr_err("stop")
         return False

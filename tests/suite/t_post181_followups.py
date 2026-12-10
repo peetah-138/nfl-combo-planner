@@ -110,29 +110,40 @@ before = W[:i]
 ok("the recorder is started after the history try's except, in its own try", before.rindex('log("history off:"') < i and re.search(r"if not backup:\s*\n\s*try:\s*\n\s*E\.lr_start\(\)", W) is not None)
 
 # trimming the file: an old file is converted once, a new file trims in slices, and neither runs on a small file or too often
+def fill(db):
+    db.execute("begin"); db.executemany("insert into lt_quote values(?,?,?,?,?,?,?,?)", [(i, "T%d" % i, "nba", "g", .4, .44, .42, "book" + "x" * 80) for i in range(60000)]); db.execute("commit")
+    db.execute("delete from lt_quote"); return db
 def filled(path):
     db = sqlite3.connect(path, isolation_level=None)
     db.executescript("create table lt_quote(ts real, ticker text, league text, game text, bid real, ask real, mid real, src text);"
                      "create table lt_game(ts real, league text, game text, team_a text, team_b text, score_a int, score_b int, period text, clock text, poss text, frac real, poss_side text);")
-    db.execute("begin"); db.executemany("insert into lt_quote values(?,?,?,?,?,?,?,?)", [(i, "T%d" % i, "nba", "g", .4, .44, .42, "book" + "x" * 80) for i in range(60000)]); db.execute("commit")
-    db.execute("delete from lt_quote"); return db
+    return fill(db)
 LRV = dict(E.LR)
 E.LR.update(vacuum_every=21600.0, vacuum_min_mb=1)
 for kind in ("old", "new"):
     p = os.path.join(TMP, "v_%s.db" % kind)
     if kind == "new":
-        c = sqlite3.connect(p); c.execute("pragma auto_vacuum=incremental"); c.close()
-    db = filled(p); big = os.path.getsize(p)
+        E.LR["file"] = p; E.LR_ST.update(db=None, db_fail_at=0.0)
+        db = E.lr_db()                                  # the recorder's own open: it must make the file incremental, and cap the WAL
+        ok("a file the recorder creates is incremental auto-vacuum, in WAL, with a WAL size limit", db is not None and db.execute("pragma auto_vacuum").fetchone()[0] == 2
+           and db.execute("pragma journal_mode").fetchone()[0] == "wal" and db.execute("pragma journal_size_limit").fetchone()[0] == 67108864)
+        db = fill(db)
+    else:
+        db = filled(p)
+    big = os.path.getsize(p)
     E.LR_ST.update(vac_at=0.0, vacuums=0)
     did = E.lr_vacuum(db, NOW)
     db.execute("pragma wal_checkpoint(truncate)")
     ok("%s file: freed pages are handed back (file shrinks well below its peak)" % kind, did is True and os.path.getsize(p) < big * 0.2 and E.LR_ST["vacuums"] == 1 and db.execute("pragma auto_vacuum").fetchone()[0] == 2)
     ok("%s file: not again inside the interval" % kind, E.lr_vacuum(db, NOW + 60) is False)
-    db.close()
+    db.close(); E.LR_ST["db"] = None
 p = os.path.join(TMP, "v_small.db"); db = filled(p); db.execute("insert into lt_quote values(1,'a','b','c',.1,.2,.15,'d')"); E.LR["vacuum_min_mb"] = 10 ** 6
 E.LR_ST["vac_at"] = 0.0
 ok("a file with little free space is left alone", E.lr_vacuum(db, NOW) is False); db.close()
 E.LR.update(LRV)
+E.LR_ST["http"] = E.requests.Session(); E.LR["threads"] = []
+ok("lr_stop closes the recorder's session", E.lr_stop(1) is True and E.LR_ST["http"] is None)
+ok("the free-disk margin for the one-time VACUUM is 2x the file", "total * page * 2:" in ENG)
 ok("the trim runs only from the prune (the writer's hourly housekeeping), not from the collector or any sell code", ENG.count("lr_vacuum(") == 2 and "lr_vacuum(db, now)" in ENG[ENG.index("def lr_prune("):ENG.index("def lr_vacuum(")])
 ok("the new recorder code names no money lock and never touches the price caches or the shared cooldown",
    not re.search(r"PRICE_SEEN\[|BOOK_DEPTH\[|ACCT_COOL\[|_cool_start|SELL_LOCK", ENG[ENG.index("def lr_vacuum("):ENG.index("def lr_collect_loop(")]))
