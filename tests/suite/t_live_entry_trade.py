@@ -29,7 +29,7 @@ def reset():
     V.clear(); V.update(blockers=[], cap=100.0, room=50.0, free=500.0, slots=6, max_open=10, day_loss=20.0, loss_today=0.0, open_stake=0.0, extra_loss=0.0)
     F.clear(); F.update(paused=False, can=True, cool=0, cap=False, restr=False, hold=False, unsure=False, hands=False, manual=False, resting=set(),
                         fa_on=True, score={"state": "in", "me": 50, "opp": 48, "detail": "Q3 5:00"}, why="", brk=False, book={"bid": 0.38, "ask": 0.41},
-                        held=[], opp=None, flag=True)
+                        held=[], opp=None, flag=True, unreadable=False)
 
 
 def kalshi_send(method, path, body=None, params=None):
@@ -101,7 +101,12 @@ def install(E):
     E.leg_score = lambda l: dict(F["score"]) if F["score"] else None
     E.at_break = lambda sc: F["brk"]
     E.book_depth = lambda tk, max_age=60: dict(F["book"]) if F["book"] else None
-    E.fetch_account = lambda max_age=60, every_league=False, urgent=False, flight_wait=45: (list(F["held"]), None)
+    def positions():
+        if F.get("unreadable"):
+            raise RuntimeError("positions unreadable")
+        return [{"ticker": h["ticker"], "position_fp": str(h.get("n", 10))} for h in F["held"]]
+    E._positions_strict = positions
+    E._held_all = lambda: [(E.overlap_key("", h["ticker"]), h["ticker"], "yes", "hold") for h in positions()]
     E.opposite_side_refusal = lambda tk, side="yes": F["opp"]
     E.log_decision = lambda rec: LOG.append(rec)
     E.refusal_take = lambda: None
@@ -226,7 +231,7 @@ CASES = [("kill switch off", dict(flag=False)), ("Pause", dict(paused=True)), ("
          ("hands off", dict(hands=True)), ("manual sale", dict(manual=True)), ("resting sell", dict(resting={MK})), ("Full auto off", dict(fa_on=False)),
          ("no fresh score", dict(score=None)), ("game not in play", dict(score={"state": "post", "me": 1, "opp": 1})), ("at a break", dict(brk=True)),
          ("no book", dict(book=None)), ("one-sided book", dict(book={"bid": 0, "ask": 0.41})), ("wide spread", dict(book={"bid": 0.30, "ask": 0.41})),
-         ("crossed book", dict(book={"bid": 0.41, "ask": 0.41})), ("already holding", dict(held=[{"ticker": MK}])), ("opposite side held", dict(opp="the other side is held")),
+         ("crossed book", dict(book={"bid": 0.41, "ask": 0.41})), ("already holding", dict(held=[{"ticker": MK}])), ("positions unreadable", dict(unreadable=True)), ("opposite side held", dict(opp="the other side is held")),
          ("Full auto blockers", dict(V={"blockers": ["the cap is used up"]})), ("last open slot", dict(V={"slots": 1})), ("room under the minimum", dict(V={"room": 1.0})),
          ("bankroll free too low", dict(V={"free": 1.0})), ("daily loss room gone", dict(V={"loss_today": -19.0, "open_stake": 0.5})), ("loss room unreadable", dict(V={"day_loss": float("nan")})),
          ("fa_check missing a key", dict(V={"cap": None}))]
@@ -247,7 +252,7 @@ def with_trades(n, **ch):
     reset(); seed()
     def f(s):
         for i in range(n):
-            s["trades"]["t%d" % i] = dict(dict(id="t%d" % i, ticker=MK, game="-".join(MK.split("-")[:2]), league=LEAGUE, strategy=STRAT, day="2025-10-09", state="closed", filled=1,
+            s["trades"]["t%d" % i] = dict(dict(id="t%d" % i, ticker=MK, game=E.overlap_key("", MK), league=LEAGUE, strategy=STRAT, day="2025-10-09", state="closed", filled=1,
                                               stake=1.0, pl=0.5, posted_at=NOW - 100), **ch)
     E.ltt_mut(f)
     return E.ltt_enter(ROW(), NOW)
@@ -350,10 +355,42 @@ ok("...not retried inside the wait", len(BR["sells"]) == 1)
 F["paused"] = True; BR["sell_err"] = None; E.ltt_pass(NOW + 600)
 ok("Pause: no sale either", len(BR["sells"]) == 1)
 F["paused"] = False; F["held"] = []; E.ltt_pass(NOW + 700)
-ok("a position that is gone elsewhere is closed without a sale", trade(tid)["state"] == "closed" and len(BR["sells"]) == 1)
+ok("a position that is gone elsewhere is not sold again and waits for the settle pass to grade it", trade(tid)["state"] == "gone" and len(BR["sells"]) == 1)
 tid = held(horizon_s=300.0, ref_c=60.0, held_at=NOW); F["flag"] = False; E.LTT_ST["flag"] = (0.0, False)
 E.ltt_pass(NOW + 400)
 ok("kill switch off: an open position keeps its planned exit", len(BR["sells"]) == 1 and trade(tid)["state"] == "closed")
+
+
+# ---- 8b. B1: the strict singles read. exit sells a held single; unreadable = no entry and stays held; reconcile feeds the tally
+tid = held(horizon_s=300.0, ref_c=60.0, held_at=NOW)
+F["unreadable"] = True
+E.ltt_pass(NOW + 400)
+ok("unreadable positions: the exit does not sell and the trade is NOT marked closed (looks again next pass)", not BR["sells"] and trade(tid)["state"] == "held")
+F["unreadable"] = False
+E.ltt_pass(NOW + 440)
+ok("readable again: a held single actually sells", len(BR["sells"]) == 1 and trade(tid)["state"] == "closed")
+reset(); seed(); F["held"] = [{"ticker": MK}]
+ok("a second entry on a held market is refused", E.ltt_enter(ROW(), NOW).startswith("skip") and not BR["posts"])
+reset(); seed(); F["unreadable"] = True
+ok("unreadable positions: no entry, nothing marked", E.ltt_enter(ROW(), NOW) == "skip: the account's positions could not be read" and not PANEL and not BR["posts"])
+# reconcile: graded by the settle pass (also a sale by smart sell / stop loss) reaches the live tally and loss counts
+tid = held(horizon_s=None, ref_c=None, held_at=NOW)
+set_items("2025-10-09", "real#lt", {tid: {"result": "lost", "pl": -1.2}})
+E.ltt_pass(NOW + 30)
+ok("a trade graded by the settle pass is closed with its real P/L and counted in the own tally", trade(tid)["state"] == "closed" and trade(tid)["pl"] == -1.2 and E.ltt_load()["tally"][LEAGUE + "|" + STRAT]["net_c"] == -120.0)
+tid = entered(); E.ltt_set(tid, state="check", posted_at=NOW); F["held"] = [{"ticker": MK, "n": 1}]
+E.ltt_pass(NOW + 30)
+ok("a 'check' trade is resolved from the strict read when the position shows up", trade(tid)["state"] in ("held", "closed") and trade(tid)["filled"] >= 1)
+# marker save failure after the panel claim cleans up the panel item
+reset(); seed()
+real_mut = E.ltt_mut
+def boom(fn):
+    raise OSError("disk")
+E.ltt_mut = boom
+r = E.ltt_enter(ROW(), NOW)
+E.ltt_mut = real_mut
+it = PANEL.get(("2025-10-09", "real#lt"), {}).get("items", [{}])[0]
+ok("a failed marker save does not leave a 'buying' item and places no order", r.startswith("skip") and it.get("state") == "skipped" and not BR["posts"])
 
 # ---- 9. the scan: needs 2 agreeing reads a few seconds apart, one try per pass
 reset(); seed(); add_row(NOW - 3, MK)
@@ -380,13 +417,19 @@ ok("entries are YES-only and resting; exits are IOC through sell_single_now", '"
 
 # ---- 11. mutation tests: weaken each limit in the engine source and the matching case must then WRONGLY place an order (so the test really guards it)
 SRC = ENG[:ENG.index("# ---- in-game trading S2 (live_entry_trade)")]
-MUTS = [("daily cap", 'if auto_cap_reached():\n            return None, "the daily cap is reached"', 'if False:\n            return None, "the daily cap is reached"', dict(cap=True)),
+MUTS = [("daily cap flag", 'if auto_cap_reached():\n            return None, "the daily cap is reached"', 'if False:\n            return None, "the daily cap is reached"', dict(cap=True)),
+        ("room under the cap", 'if stake > float(v["room"]) + 1e-9 or', "if False or", dict(V={"room": 3.0, "cap": 1000.0})),
+        ("live spend share", "if stake > room_live + 1e-9 or stake > week_room + 1e-9:", "if False:", "spend"),
+        ("weekly budget", 'if c["week_n"] >= LTT["week_max"]:', "if False:", "week"),
+        ("open share", 'if c["open"] >= max(1, int(LTT["open_pct"] * v["max_open"])):', "if False:", "open"),
+        ("min evidence n", 'ev["n"] < LTT["min_n"] or', "False or", "thin"),
+        ("unreadable positions", "        except Exception:\n            return \"skip: the account's positions could not be read\"", "        except Exception:\n            pass", dict(unreadable=True)),
         ("last open slot", 'if v["slots"] < 2:', 'if False:', dict(V={"slots": 1})),
         ("loss room", "or stake > loss_room + 1e-9 or _fa_loss_fit(stake, loss_room) < stake - 1e-9", "", dict(V={"day_loss": 20.0, "loss_today": -19.5, "open_stake": 0.0})),
         ("bankroll floor", "or stake > free_lt + 1e-9", "", dict(V={"free": 0.5})),
         ("per-market cap", 'if c["market"] >= LTT["market_max"]:', 'if False:', None),
         ("kill switch", 'v = bool(shared_flag("live_entry_trade", strict=True))', "v = True", dict(flag=False)),
-        ("Pause", "if trading_paused()", "if False", dict(paused=True)),
+        ("Pause (floor and last look)", "trading_paused()", "False", dict(paused=True)),
         ("fresh score", "fresh_live_score(", "(lambda *a, **k: ({'state': 'in', 'me': 1, 'opp': 1}, ''))(", dict(score=None))]
 E_real = E
 for name, old, new_, mods in MUTS:
@@ -396,7 +439,7 @@ for name, old, new_, mods in MUTS:
     head, tail = ENG[:i0], ENG[i0:]
     if old not in tail:
         ok("mutation target in S2 block: " + name, False); continue
-    msrc = head + tail.replace(old, new_, 1)
+    msrc = head + tail.replace(old, new_, -1 if old == 'trading_paused()' else 1)
     path = os.path.join(TMP, "mut_%s.py" % name.replace(" ", "_"))
     open(path, "w").write(msrc)
     sp = importlib.util.spec_from_file_location("Em", path); Em = importlib.util.module_from_spec(sp); sp.loader.exec_module(Em)
@@ -404,10 +447,17 @@ for name, old, new_, mods in MUTS:
     E = Em
     try:
         reset(); seed()
-        if mods is None:
+        if isinstance(mods, str):
+            def f(s):
+                for i in range(2 if mods != 'week' else 25):
+                    s['trades']['m%d' % i] = dict(id='m%d' % i, ticker='O%d' % i, game='OG%d' % i, league=LEAGUE, strategy=STRAT, day='2025-10-09' if mods != 'week' else '2025-10-05', state='held' if mods == 'open' else 'closed', filled=1, stake=(5.0 if mods == 'spend' else 0.1), pl=0.1, posted_at=NOW - 100)
+            if mods == 'thin':
+                seed(n=10)
+            E.ltt_mut(f); r = E.ltt_enter(ROW(), NOW)
+        elif mods is None:
             def f(s):
                 for i in range(2):
-                    s["trades"]["m%d" % i] = dict(id="m%d" % i, ticker=MK, game="-".join(MK.split("-")[:2]), league=LEAGUE, strategy=STRAT, day="2025-10-09", state="closed", filled=1, stake=1.0, pl=0.5, posted_at=NOW - 100)
+                    s["trades"]["m%d" % i] = dict(id="m%d" % i, ticker=MK, game=E.overlap_key("", MK), league=LEAGUE, strategy=STRAT, day="2025-10-09", state="closed", filled=1, stake=1.0, pl=0.5, posted_at=NOW - 100)
             E.ltt_mut(f); r = E.ltt_enter(ROW(), NOW)
         else:
             for k, v in mods.items():

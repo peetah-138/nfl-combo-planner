@@ -54837,7 +54837,7 @@ def ltt_counts(d, day, now, ticker=None, game=None):
     out = {"market": 0, "game": 0, "spent": 0.0, "open": 0, "open_stake": 0.0, "week_n": 0, "week_spent": 0.0, "loss_today": 0.0}
     for tr in d["trades"].values():
         live = tr.get("state") in ("resting", "held", "check", "posting")
-        used = live or tr.get("state") == "closed"
+        used = live or tr.get("state") in ("closed", "gone")
         if tr.get("state") == "closed" and (tr.get("filled") or 0) <= 0:
             used = False
         if not used:
@@ -54883,7 +54883,7 @@ def ltt_floors(tk, now, d=None):
             return None, "Full auto's own limits leave no room"
         d = d if d is not None else ltt_load()
         day = _panel_day(now)
-        game = "-".join(str(tk).split("-")[:2])
+        game = overlap_key("", tk) or "-".join(str(tk).split("-")[:2])
         c = ltt_counts(d, day, now, tk, game)
         cap = float(v["cap"])
         if c["market"] >= LTT["market_max"]:
@@ -54986,9 +54986,11 @@ def ltt_enter(row, now=None):
         if n < 1 or cost < 1.0:
             return "skip: too small for one contract"
         # one more full read of the account's own positions: never add to a market already held, or with an order resting
-        acct = fetch_account(max_age=0, every_league=True)[0]
-        if any(x.get("ticker") == tk for x in (acct or [])):
-            return "skip: already holding this market"
+        try:
+            if any(h[1] == tk for h in _held_all()):           # strict: positions AND waiting orders; raises when unreadable
+                return "skip: already holding this market"
+        except Exception:
+            return "skip: the account's positions could not be read"
         opp = opposite_side_refusal(tk, "yes")
         if opp:
             return "skip: " + str(opp)
@@ -55014,7 +55016,19 @@ def ltt_enter(row, now=None):
         panel_tx(day, "real#lt", claim)          # the marker on the panel: it counts toward the cap, open bets and loss room from now on
         if not claimed:
             return "skip: already on the book"
-        ltt_mut(lambda s: s["trades"].__setitem__(tid, tr))     # the marker in our own file, BEFORE the order
+        try:
+            ltt_mut(lambda s: s["trades"].__setitem__(tid, tr))     # the marker in our own file, BEFORE the order
+        except Exception:
+            ltt_err("marker")
+            try:
+                _set_items(day, "real#lt", {tid: {"state": "skipped", "note": "could not save the marker", "at": int(now)}})
+            except Exception:
+                ltt_err("marker-clean")
+            return "skip: could not save the marker"
+        if trading_paused() or not ltt_on(time.time()):          # the last look before the order
+            ltt_mut(lambda s: s["trades"][tid].update(state="skipped", note="Pause or the switch changed"))
+            _set_items(day, "real#lt", {tid: {"state": "skipped", "note": "Pause or the switch changed", "at": int(now)}})
+            return "skip: Pause or the switch changed"
         refusal_take()
         unread_take()
         state, oid, filled, words = "resting", None, 0.0, None
@@ -55045,6 +55059,69 @@ def ltt_enter(row, now=None):
         ltt_err("enter")
         console_note("live entry trade: %s" % _short_err(err))
         return "skip: error"
+
+
+def ltt_positions():
+    """{ticker: contracts held} for every straight YES holding, read now and STRICT: raises when the account can't be read (never 'nothing held')."""
+    out = {}
+    for pos in _positions_strict():
+        t = pos.get("ticker") or pos.get("market_ticker")
+        n = float(pos.get("position_fp") or pos.get("position") or 0)
+        if t and n > 0.005:
+            out[t] = n
+    return out
+
+
+def ltt_panel_item(day, tid):
+    """A copy of the trade's panel item (None when absent or unreadable)."""
+    got = {}
+
+    def fn(cur, st):
+        for it in (cur or {}).get("items", []):
+            if it.get("id") == tid:
+                got["it"] = dict(it)
+        return None
+    try:
+        panel_tx(day, "real#lt", fn)
+    except Exception:
+        ltt_err("panel-read")
+        return None
+    return got.get("it")
+
+
+def ltt_reconcile(now):
+    """Settle the books on trades the exit manager did not close itself: graded by panel_settle (pl / pl_real, including a sale by smart sell or the
+    stop loss), a vanished position, or a 'check' resolved by the strict positions read. Feeds the own tally and the live-loss counts."""
+    d = ltt_load()
+    todo = {k: t for k, t in d["trades"].items() if t.get("state") in ("held", "check", "gone")}
+    if not todo:
+        return
+    try:
+        held = ltt_positions()
+    except Exception:
+        held = None                                   # unreadable: only the panel's own grading is used this pass
+    for tid, tr in todo.items():
+        try:
+            it = ltt_panel_item(tr["day"], tid)
+            if it and it.get("result") in ("won", "lost") and panel_pl(it) is not None:
+                pl = round(float(panel_pl(it)), 2)
+                ltt_set(tid, state="closed", pl=pl, note="graded by the settle pass")
+                ltt_tally_add(tr, pl)
+                continue
+            if held is None:
+                continue
+            q = held.get(tr["ticker"], 0)
+            if tr["state"] == "check" and q >= 1 and not tr.get("sell_at"):          # an entry in doubt that shows up as a position (never a sale in doubt)
+                n = int(q)
+                p = tr["entry_c"] / 100.0
+                ltt_set(tid, state="held", filled=n, held_at=tr.get("held_at") or now, stake=round(n * p + single_fee(p, n), 2))
+                _set_items(tr["day"], "real#lt", {tid: {"state": "bought", "filled": n, "price": p, "paid": p, "bought_at": int(now)}})
+            elif tr["state"] in ("held", "check") and q < 1 and now - float(tr.get("posted_at") or 0) > 600 and tr["state"] == "held":
+                ltt_set(tid, state="gone", note="no longer held; waiting for the settle pass to grade it")
+            elif tr["state"] == "check" and q < 1 and now - float(tr.get("posted_at") or 0) > 900 and not any(h[1] == tr["ticker"] for h in _held_all()):
+                ltt_set(tid, state="gone", note="nothing held and nothing waiting")
+        except Exception:
+            ltt_err("reconcile")
 
 
 def ltt_set(tid, **ch):
@@ -55164,11 +55241,14 @@ def ltt_manage_held(tid, now):
     act, why = ltt_exit_decide(tr, bid_c, snap, now)
     if act != "sell":
         return
-    acct = fetch_account(max_age=0, every_league=True)[0]
-    if not any(x.get("ticker") == tk for x in (acct or [])):
-        ltt_set(tid, state="closed", note="no longer held (sold elsewhere or settled)")
+    try:
+        qty = ltt_positions().get(tk, 0)
+    except Exception:
+        return                                              # unreadable: stay held, look again next pass (never 'closed' on a guess)
+    if qty < 1:
+        ltt_set(tid, state="gone", note="no longer held (sold elsewhere or settled); the settle pass grades it")
         return
-    n = int(tr["filled"])
+    n = int(min(qty, tr["filled"]))
     ltt_set(tid, state="selling", sell_at=now, exit_at=now, exit_why=why)          # the marker BEFORE the order
     sold, err = sell_single_now(tk, "yes", n, bid_c / 100.0)
     refusal_take()
@@ -55239,7 +55319,7 @@ def ltt_prune(now):
     try:
         cut = now - LTT["keep_days"] * 86400
         d = ltt_load()
-        gone = [k for k, t in d["trades"].items() if t.get("state") in ("closed", "skipped") and float(t.get("posted_at") or 0) < cut]
+        gone = [k for k, t in d["trades"].items() if t.get("state") in ("closed", "skipped", "gone") and float(t.get("posted_at") or 0) < cut]
         if gone:
             ltt_mut(lambda s: [s["trades"].pop(k, None) for k in gone])
     except Exception:
@@ -55265,6 +55345,7 @@ def ltt_pass(now=None):
                     ltt_to_check(tid, "the app stopped before the sale's outcome was known")
             except Exception:
                 ltt_err("manage")
+        ltt_reconcile(now)
         n = ltt_scan(now) if ltt_on(now) else 0
         ltt_prune(now)
         LTT_ST["last"] = now
