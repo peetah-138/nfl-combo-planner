@@ -491,7 +491,7 @@ BR["sell_part"] = 1
 E.ltt_pass(NOW + 400)
 t_ = trade(tid)
 ok("partial sale: still held with the rest, the original stake kept, the P/L so far carried", t_["state"] == "held" and t_["filled"] == 3 and t_["stake0"] == 2.0 and t_["stake"] < 2.0 and "pl_acc" in t_)
-ok("partial sale: the panel item now covers only the contracts left (settle grades those)", pitem(tid)["filled"] == 3 and abs(pitem(tid)["stake"] - t_["stake"]) < 1e-9)
+ok("partial sale: the panel item covers only the contracts left but keeps the ORIGINAL stake (Full auto gets no cap or loss room back)", pitem(tid)["filled"] == 3 and pitem(tid)["stake"] == 2.0 and pitem(tid)["pl_acc"] == t_["pl_acc"])
 ok("partial sale: today's spent counts at the ORIGINAL stake (no budget comes back)", abs(counts()["spent"] - spent0) < 1e-9)
 BR["sell_part"] = None
 set_items("2025-10-09", "real#lt", {tid: {"result": "lost", "pl": -0.5}})
@@ -606,6 +606,32 @@ reset(); seed(); E.ltt_enter(ROW(), NOW)
 why_t = pitem(list(E.ltt_load()["trades"])[0])["why"]
 ok("panel item why is plain English (no cent buckets, no gate talk)", why_t and "NOT" not in why_t and "gate" not in why_t and "cent" not in why_t.lower() and "bucket" not in why_t.lower())
 ok("status notes are plain", "graded by the settle pass" not in ENG and "the order in doubt filled nothing" not in ENG)
+
+
+# 13. review round: a partial sale's loss and an unclear trade count against the loss limit
+reset(); seed()
+E.ltt_mut(lambda s_: s_["trades"].__setitem__("pp", dict(id="pp", ticker=MK, game="g", league=LEAGUE, strategy=STRAT, day="2025-10-09", state="held", filled=2, n=4, stake=0.5, stake0=1.0, pl_acc=-0.4, posted_at=NOW)))
+ok("a partial sale's loss counts in S2's loss_today while the rest is still held", abs(counts()["loss_today"] - 0.4) < 1e-9)
+ok("...and the original stake still counts as spent", abs(counts()["spent"] - 1.0) < 1e-9)
+settled_item = {"stake": 1.0, "pl": -0.5, "pl_acc": -0.4, "result": "lost", "id": "pp"}
+ok("Full auto's loss room sees the sold part too (panel_pl adds it)", abs(E.panel_pl(settled_item) - (-0.9)) < 1e-9 and abs(E._fa_extra_loss([("2025-10-09", settled_item, False)]) - 0.9) < 1e-9)
+ok("...a Kalshi fills record is NOT double counted", E.panel_pl(dict(settled_item, pl_real=-0.7)) == -0.7)
+E.ltt_set("pp", state="unclear")
+ok("an unclear trade counts as a full loss of its stake in loss_today", abs(counts()["loss_today"] - 1.0) < 1e-9)
+# a stuck check whose order is over with no fill count frees the slot (never sells)
+tid = entered(); BR["nofill"] = True; BR["fill"]["o1"] = trade(tid)["n"]; BR["orders"]["o1"]["status"] = "executed"
+E.ltt_pass(NOW + 12)
+ok("check with an order that is over and no fill count: still check at first", trade(tid)["state"] == "check")
+E.ltt_pass(NOW + 700)
+ok("...after 10 minutes it is 'unclear' (slot released), nothing sold", trade(tid)["state"] == "unclear" and not BR["sells"] and counts()["open"] == 0)
+# the backup copy failing is reported once
+msgs = []
+real_note = E.console_note; E.console_note = lambda m, *a, **k: msgs.append(m)
+real_save = E.ltt_save
+E.ltt_save = lambda path, data, strict=True: (real_save(path, data, strict) if str(path).endswith(".bak") is False else False)
+reset(); E.ltt_mut(lambda s_: None); E.ltt_mut(lambda s_: None)
+E.ltt_save = real_save; E.console_note = real_note
+ok("a failing .bak write is logged once", len([m for m in msgs if "backup copy" in m]) == 1)
 
 # ---- 10. source scans
 a = ENG.index("# ---- in-game trading S2 (live_entry_trade)")

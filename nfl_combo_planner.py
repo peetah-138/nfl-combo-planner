@@ -26405,7 +26405,15 @@ def _panel_fill_pl(c):
 def panel_pl(c):
     """A settled panel bet's profit as it really happened: Kalshi's record when matched (pl_real), else held to the end."""
     v = c.get("pl_real")
-    return c.get("pl") if v is None else v
+    if v is not None:
+        return v
+    pl = c.get("pl")
+    if pl is not None and c.get("pl_acc"):
+        try:
+            return round(float(pl) + float(c["pl_acc"]), 2)   # live-entry partial sale: the part sold earlier (a fills record already holds it)
+        except (TypeError, ValueError):
+            return pl
+    return pl
 
 
 def panel_record():
@@ -54723,7 +54731,7 @@ def ltt_load():
         if b is not None:
             if not LTT_ST.get("bad_logged"):
                 LTT_ST["bad_logged"] = True
-                console_note("live entry trade: the state file could not be read; using its last good copy")
+                console_note("live entry trade: WARNING the state file could not be read; using its last good copy (it may be a little older than the file)")
             d = b
         elif bad is not None:
             if not LTT_ST.get("bad_logged"):
@@ -54754,6 +54762,7 @@ def ltt_save(path, data, strict=True):
         except OSError:
             pass
         os.replace(tmp, path)
+        return True
     except (OSError, TypeError, ValueError) as err:
         try:
             os.remove(tmp)
@@ -54762,6 +54771,7 @@ def ltt_save(path, data, strict=True):
         if strict:
             print("MONEY STATE NOT SAVED: %s: %s: %s" % (os.path.basename(str(path)), type(err).__name__, err), flush=True)
             raise
+        return False
 
 
 def ltt_mut(fn):
@@ -54771,7 +54781,11 @@ def ltt_mut(fn):
         d = ltt_load()
         r = fn(d)
         ltt_save(ltt_path(), d, strict=True)
-        ltt_save(ltt_path() + ".bak", d, strict=False)
+        if ltt_save(ltt_path() + ".bak", d, strict=False):
+            LTT_ST["bak_logged"] = False
+        elif not LTT_ST.get("bak_logged"):
+            LTT_ST["bak_logged"] = True
+            console_note("live entry trade: the backup copy of the state file could not be written (the main file is fine)")
         return r
 
 
@@ -54920,6 +54934,10 @@ def ltt_counts(d, day, now, ticker=None, game=None):
             out["game"] += int(game is not None and tr.get("game") == game)
             if tr.get("state") == "closed" and (tr.get("pl") or 0) < 0:
                 out["loss_today"] += -float(tr["pl"])
+            elif tr.get("state") == "unclear":
+                out["loss_today"] += spent                                   # result unknown: the whole stake is assumed lost (like _fa_extra_loss)
+            elif live or tr.get("state") == "gone":
+                out["loss_today"] += max(0.0, -float(tr.get("pl_acc") or 0))  # a partial sale's loss counts at once, not only when the rest settles
         if now - float(tr.get("posted_at") or 0) <= LTT["week"]:
             out["week_n"] += 1
             out["week_spent"] += spent
@@ -55259,9 +55277,7 @@ def ltt_reconcile(now):
                     elif now - seen > LTT["doubt_wait"]:
                         ltt_set(tid, state="unclear", note="the sale was never confirmed and Kalshi's fill record did not match; left out of the tally")
                     continue
-                pl = round(float(panel_pl(it)), 2)
-                if it.get("pl_src") != "fills":
-                    pl = round(pl + float(tr.get("pl_acc") or 0.0), 2)      # the part already sold earlier; a fills record already holds it
+                pl = round(float(panel_pl(it)), 2)                          # panel_pl already adds the part sold earlier (pl_acc) unless a fills record holds it
                 ltt_set(tid, state="closed", pl=pl, note="settled with the game")
                 ltt_tally_add(tr, pl)
                 continue
@@ -55293,6 +55309,9 @@ def ltt_reconcile(now):
                     final = status in ("canceled", "cancelled", "expired", "executed")
                     if f is None:
                         if final:
+                            if now - float(tr.get("posted_at") or 0) > 600:
+                                # over for 10+ minutes and still no fill count: stop holding the open slot. 'unclear' (never sold, never guessed at).
+                                ltt_set(tid, state="unclear", note="the order is over but Kalshi gave no fill count; left out of the tally")
                             continue                    # Kalshi says it is over but gave no fill count: unknown, stays 'check'
                         f = 0.0
                     n = int(min(math.floor(f + 1e-9), tr["n"], q))
@@ -55480,7 +55499,9 @@ def ltt_manage_held(tid, now):
         # carried in pl_acc, and the ORIGINAL stake stays on file (stake0) so the budget caps never see the spent money come back
         ltt_set(tid, state="held", filled=rest, stake=rest_stake, stake0=tr.get("stake0") or tr["stake"], pl_acc=round(pl, 2))
         try:
-            _set_items(tr["day"], "real#lt", {tid: {"filled": rest, "stake": rest_stake}})
+            # settle grades the contracts left (filled); the panel stake stays at the ORIGINAL so Full auto's cap and loss room never get money back,
+            # and pl_acc (what the sale made or lost) rides on the item so panel_pl counts it when the rest settles
+            _set_items(tr["day"], "real#lt", {tid: {"filled": rest, "pl_acc": round(pl, 2)}})
         except Exception:
             ltt_err("partial-panel")
     log_decision({"combo": tk, "ticker": tk, "kind": "single", "side": "yes", "why": "live entry trade", "live": True, "result": "live exited",
