@@ -224,7 +224,7 @@ Real money is involved. Pete uses it daily.
   repeated 2026-11-20: "Release on your own"):** that session may release whenever there is enough green in develop,
   without asking each time. All other gates still apply: code review and security review on the release diff, green
   checks, matching versions, screenshots to Pete for visual changes, no new automatic money movement without his opt-in.
-- **Version numbers** are unchanged: `YYYY.MM.DD.N`, currently `2026.12.10.184`. Each release bumps N (N keeps
+- **Version numbers** are unchanged: `YYYY.MM.DD.N`, currently `2026.12.10.185`. Each release bumps N (N keeps
   counting up, it isn't reset) in all three places, which must match: `VERSION` in
   `nfl_combo_planner.py`, `WATCHER_VERSION` in `watcher/combo_watcher.py`, and `version.txt`. Only the release PR
   bumps it; feature PRs don't.
@@ -3807,7 +3807,7 @@ S2 is the live slice of in-game entries. It ships ENABLED behind its own kill sw
 
 **Resting entries.** Pete's direction is to prefer resting limit buys at or near the bid, with cancel-on-stale and a fill timeout. That is the separate decision section 2.3 of `docs/design/in_game_trading.md` said was needed ("taker only; resting needs a separate decision"). So entries are a GTC limit buy at the bid (bid+1 if the spread is 3c or more), with a 45 s timeout and an exchange-side expiry as a backstop. The edge is judged on taker costs, so a cheaper fill is a bonus. The order is cancelled when it times out, the switch goes off, Pause is on, the score or book goes stale or one-sided, or the price moves away. Whatever filled (including a partial fill) is the position. Exits are one-try IOC sells through `sell_single_now`; V2 refuses resting reduce-only orders.
 
-**Safety floors (all re-read at order time, each fails closed with zero orders):** the kill switch; Pause; `can_trade`; account cooldown; the daily cap; a Kalshi buy restriction; another path working on the market (unknown-outcome block, hands off, manual sale, resting sell); Full auto on; Full auto's own blockers (`fa_check`); room under the cap; never the last open slot; a live share of the open-bet limit (20%); a live share of the daily cap (10%); a weekly exploration budget (10% of the daily cap, at most 25 entries); at most 2 entries per market and 3 per game per day; the stake against the loss room, the open-bet limit and the daily loss limit; our own bankroll floor (free minus open live stakes minus today's live losses, because Full auto's `free` ignores non-ledger items); a fresh score, game in play, not at a break, a two-sided book inside `LIVE_SPREAD`; not already holding the market or its opposite side. No money lock is held across a network call: `LTT_LOCK` guards only the small state file read-modify-write.
+**Safety floors (all re-read at order time, each fails closed with zero orders):** the kill switch; Pause; `can_trade`; account cooldown; today's automatic cash-out limit (`auto_cap_reached`, a count of automatic cash-outs, not the spending cap); a Kalshi buy restriction; another path working on the market (unknown-outcome block, hands off, manual sale, resting sell); Full auto on; Full auto's own blockers (`fa_check`); room under the cap; never the last open slot; a live share of the open-bet limit (20%); a live share of the daily cap (10%); a weekly exploration budget (10% of the daily cap, at most 25 entries); at most 2 entries per market and 3 per game per day; the stake against the loss room, the open-bet limit and the daily loss limit; our own bankroll floor (free minus open live stakes minus today's live losses, because Full auto's `free` ignores non-ledger items); a fresh score, game in play, not at a break, a two-sided book inside `LIVE_SPREAD`; not already holding the market or its opposite side. No money lock is held across a network call: `LTT_LOCK` guards only the small state file read-modify-write.
 
 **Accounting.** Live trades are `real#lt` panel items outside the Full auto ledger. They count toward the cap, max open bets and the daily loss limit (through `_fa_extra_loss`), but NOT the global loss-streak brake, which they must not trip. Their own tally per league and strategy lives in `combo_live_trade.json` and backs the live fraction down. A marker is written before every order; an unclear outcome (post, cancel or sale) becomes `check` and is never resent; a `posting` marker found after a restart becomes `check`. Switch off: no new orders, resting entries taken down, an open position keeps its exit. Pause blocks every order, exits included.
 
@@ -3817,6 +3817,25 @@ S2 is the live slice of in-game entries. It ships ENABLED behind its own kill sw
 
 
 Positions are read with the strict singles read (`_held_all`, `_positions_strict`): an unreadable account means no entry, and an exit leaves the trade held and looks again next pass. `ltt_reconcile` closes trades graded by the settle pass (including ones closed by smart sell or the stop loss) and resolves `check` trades from the strict read, so the live tally and bankroll floor see real P/L.
+
+### Post-184 review follow-ups for live entry trading (S2) (#1108; MONEY, Opus money-reviewed over 3 rounds)
+Fixes from the release 184 reviews. Money-path items first. No dollar amounts are logged or shown.
+
+- **State file wipe.** If `combo_live_trade.json` exists but cannot be read, the pass falls back to its last good copy (`.bak`). If both are unreadable, the pass does nothing (no entries, no sales, no save) and says so once. A missing file is still a fresh start.
+- **Owner-only file.** The state file and its backup are written 0600.
+- **Partial sales.** After a partial sale the panel item shrinks to the contracts left, so settle grades only those; the profit already made is carried into the tally; the panel stake stays at the original and the sold part's result rides on the item (`pl_acc`, added by `panel_pl`), so Full auto's cap and daily loss room get nothing back and a partial sale's loss counts at once (also in S2's `loss_today`).
+- **Doubtful sale that later shows nothing held.** Not graded as held to the end. Kalshi's own fill record is used if it matches; otherwise the trade is marked unclear and left out of the tally.
+- **Unclear trades** count as a full stake lost in `loss_today` (still out of the tally). A check whose order is over with no fill count for 10 minutes becomes unclear and frees its slot (never sold). A failing backup write is logged once.
+- **Nothing filled and gone.** The panel item becomes skipped, not check.
+- **Unknown buy with no order id.** Looked up by our client order id; a filled order is adopted at its real fill count (capped by the trade and by what is held), an unfilled one is closed as skipped. An unreadable list stays check.
+- **Executed order with no fill count.** Treated as unknown (stays check), also at entry finish.
+- **Write after the order is sent.** If it fails, the order id is kept in memory and on the panel item and the trade falls back to check with the id.
+- **Cap floor label.** The floor tests the automatic cash-out count, and is now named that. Trades being sold count as open. A candidate that keeps failing no longer uses up the pass; the next one is tried.
+- **Exit sell size.** Capped at the contracts this trade owns, not other live trades on the same market.
+- **Wording.** Plain-English settings text, the switch can be turned off while Practice is off, plain panel reasons, no "+0% expected".
+- **Docs.** ROADMAP now names the lines the code really writes.
+
+Tests: `t_live_entry_trade.py` section 12 (each money-path item fails without its fix).
 
 ### Post-183 review follow-ups (#1104; shadow, recorder and label code only)
 No new automatic money movement. Everything here is in the live recorder, the in-game entry shadow and the skip-learning labels.

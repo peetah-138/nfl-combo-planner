@@ -13,7 +13,7 @@ from urllib.parse import quote, unquote
 import requests
 
 SEED = None  # leave as is
-VERSION = "2026.12.10.184"
+VERSION = "2026.12.10.185"
 UPDATE_URL = "https://raw.githubusercontent.com/peetah-138/nfl-combo-planner/main"   # new versions (your GitHub repo)
 
 # Starting values. The settings screen changes these for you and remembers them.
@@ -26405,7 +26405,15 @@ def _panel_fill_pl(c):
 def panel_pl(c):
     """A settled panel bet's profit as it really happened: Kalshi's record when matched (pl_real), else held to the end."""
     v = c.get("pl_real")
-    return c.get("pl") if v is None else v
+    if v is not None:
+        return v
+    pl = c.get("pl")
+    if pl is not None and c.get("pl_acc"):
+        try:
+            return round(float(pl) + float(c["pl_acc"]), 2)   # live-entry partial sale: the part sold earlier (a fills record already holds it)
+        except (TypeError, ValueError):
+            return pl
+    return pl
 
 
 def panel_record():
@@ -54655,8 +54663,8 @@ LTT = {"every": 5.0, "flag_every": 5.0, "rest_secs": 45.0, "margin_c": 3.0, "tic
        "market_max": 2, "game_max": 3, "spend_pct": 0.10, "spend_hard": 0.25, "open_pct": 0.20, "week_pct": 0.10, "week_max": 25, "week": 7 * 86400.0,
        "stake_pct": 0.01, "stake_max": 5.0, "stale_up_c": 2, "stale_down_c": 3, "stop_c": 15.0, "retry_s": 30.0, "min_n": 20, "min_games": 3,
        "back_n": 30, "strict_n": 200, "strict_games": 30, "strict_p": 0.95, "salt": "lte-explore-v1", "keep_days": 14, "ev_ttl": 120.0,
-       "file": None, "threads": [], "stop": None}
-LTT_ST = {"flag": (0.0, False), "ev": {}, "holds": {}, "errors": 0, "err_by": {}, "last": 0.0}
+       "doubt_wait": 6 * 3600.0, "scan_tries": 3, "file": None, "threads": [], "stop": None}
+LTT_ST = {"flag": (0.0, False), "ev": {}, "holds": {}, "errors": 0, "err_by": {}, "last": 0.0, "bad_logged": False, "pend": {}}
 LTT_LOCK = threading.Lock()          # guards ONLY the small state file's read-change-write; never held across a Kalshi call
 LTT_FILE = os.path.join(HERE, "combo_live_trade.json")
 
@@ -54686,21 +54694,98 @@ def ltt_path():
     return LTT["file"] or LTT_FILE
 
 
+class LttStateUnreadable(RuntimeError):
+    """The state file EXISTS but can't be read or parsed (and neither can its backup). Never treated as an empty file: an empty dict saved over it
+    would erase the held and waiting trades, their planned exits and the tally."""
+
+
+def ltt_read(path):
+    """One state file: its dict, None when the file does not exist, raises LttStateUnreadable when it exists but can't be read or is not an object."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            d = json.load(f)
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError) as err:
+        raise LttStateUnreadable("%s: %s" % (os.path.basename(path), type(err).__name__))
+    if not isinstance(d, dict):
+        raise LttStateUnreadable("%s: not an object" % os.path.basename(path))
+    return d
+
+
 def ltt_load():
-    d = load_json(ltt_path(), {})
-    d = d if isinstance(d, dict) else {}
+    """The state. A missing file (and no backup) is a fresh start. A file that exists but can't be read falls back to its .bak (the last good write);
+    if that can't be read either this RAISES LttStateUnreadable (fail closed: the caller skips, nothing is saved, nothing new is entered)."""
+    path = ltt_path()
+    try:
+        d = ltt_read(path)
+        bad = None
+    except LttStateUnreadable as err:
+        d, bad = None, err
+    if d is None:
+        try:
+            b = ltt_read(path + ".bak")
+        except LttStateUnreadable as err2:
+            b = None
+            bad = bad or err2
+        if b is not None:
+            if not LTT_ST.get("bad_logged"):
+                LTT_ST["bad_logged"] = True
+                console_note("live entry trade: WARNING the state file could not be read; using its last good copy (it may be a little older than the file)")
+            d = b
+        elif bad is not None:
+            if not LTT_ST.get("bad_logged"):
+                LTT_ST["bad_logged"] = True
+                console_note("live entry trade: the state file exists but can't be read; skipping until it can (nothing new is entered)")
+            raise bad
+        else:
+            d = {}
+    else:
+        LTT_ST["bad_logged"] = False
     for k in ("trades", "tally"):
         if not isinstance(d.get(k), dict):
             d[k] = {}
     return d
 
 
+def ltt_save(path, data, strict=True):
+    """All-at-once write (temp file, then swap) of a file only the owner can read (0600 from the start; chmod too in case the temp name existed)."""
+    tmp = "%s.%d.%d.tmp" % (path, os.getpid(), threading.get_ident())
+    try:
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(data, f)
+            f.flush()
+            os.fsync(f.fileno())
+        try:
+            os.chmod(tmp, 0o600)
+        except OSError:
+            pass
+        os.replace(tmp, path)
+        return True
+    except (OSError, TypeError, ValueError) as err:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+        if strict:
+            print("MONEY STATE NOT SAVED: %s: %s: %s" % (os.path.basename(str(path)), type(err).__name__, err), flush=True)
+            raise
+        return False
+
+
 def ltt_mut(fn):
-    """Read-change-write the small state file under LTT_LOCK (no network inside fn). Raises on a failed write: the caller then sends nothing."""
+    """Read-change-write the small state file under LTT_LOCK (no network inside fn). Raises on a failed write (or an unreadable file): the caller then
+    sends nothing. The last good write is also kept as a .bak, the fallback when the main file is damaged."""
     with LTT_LOCK:
         d = ltt_load()
         r = fn(d)
-        save_json(ltt_path(), d, strict=True)
+        ltt_save(ltt_path(), d, strict=True)
+        if ltt_save(ltt_path() + ".bak", d, strict=False):
+            LTT_ST["bak_logged"] = False
+        elif not LTT_ST.get("bak_logged"):
+            LTT_ST["bak_logged"] = True
+            console_note("live entry trade: the backup copy of the state file could not be written (the main file is fine)")
         return r
 
 
@@ -54836,21 +54921,26 @@ def ltt_counts(d, day, now, ticker=None, game=None):
     """PURE. Today's trade counts, spend and open numbers from the state: {market, game, spent, open, open_stake, week_n, week_spent, loss_today}."""
     out = {"market": 0, "game": 0, "spent": 0.0, "open": 0, "open_stake": 0.0, "week_n": 0, "week_spent": 0.0, "loss_today": 0.0}
     for tr in d["trades"].values():
-        live = tr.get("state") in ("resting", "held", "check", "posting")
-        used = live or tr.get("state") in ("closed", "gone")
+        live = tr.get("state") in ("resting", "held", "check", "posting", "selling")
+        used = live or tr.get("state") in ("closed", "gone", "unclear")
         if tr.get("state") == "closed" and (tr.get("filled") or 0) <= 0:
             used = False
         if not used:
             continue
+        spent = float(tr.get("stake0") or tr.get("stake") or 0)      # a partial sale never frees budget: the original stake counts
         if tr.get("day") == day:
-            out["spent"] += float(tr.get("stake") or 0)
+            out["spent"] += spent
             out["market"] += int(tr.get("ticker") == ticker)
             out["game"] += int(game is not None and tr.get("game") == game)
             if tr.get("state") == "closed" and (tr.get("pl") or 0) < 0:
                 out["loss_today"] += -float(tr["pl"])
+            elif tr.get("state") == "unclear":
+                out["loss_today"] += spent                                   # result unknown: the whole stake is assumed lost (like _fa_extra_loss)
+            elif live or tr.get("state") == "gone":
+                out["loss_today"] += max(0.0, -float(tr.get("pl_acc") or 0))  # a partial sale's loss counts at once, not only when the rest settles
         if now - float(tr.get("posted_at") or 0) <= LTT["week"]:
             out["week_n"] += 1
-            out["week_spent"] += float(tr.get("stake") or 0)
+            out["week_spent"] += spent
         if live:
             out["open"] += 1
             out["open_stake"] += float(tr.get("stake") or 0)
@@ -54869,8 +54959,8 @@ def ltt_floors(tk, now, d=None):
             return None, "this computer can't place orders"
         if acct_cooldown_left() > 0:
             return None, "Kalshi's account cooldown is running"
-        if auto_cap_reached():
-            return None, "the daily cap is reached"
+        if auto_cap_reached():          # this tests the AUTO CASH-OUT count for today, not the spending cap (Full auto's own limits below do that)
+            return None, "today's automatic cash-out limit is used up"
         if restriction_holding("buy") or hold_refusal("buy", strict=True)[0]:
             return None, "Kalshi is not taking buys right now"
         if order_unsure(tk) or hands_off(tk) or manual_selling(tk) or tk in (MINE.get("selling") or set()) or tk in resting_sells():
@@ -54952,6 +55042,47 @@ def ltt_post_buy(tk, n, price_c, expire_ts, coid):
     return (kalshi_send("POST", "/portfolio/orders", body) or {}).get("order") or {}
 
 
+def ltt_order_state(oid):
+    """(status, filled) of one of our orders from Kalshi. `filled` is None when the answer carries NO fill count at all (never read as zero)."""
+    o = (kalshi_send("GET", "/portfolio/orders/%s" % oid) or {}).get("order") or {}
+    raw = o.get("fill_count_fp")
+    if raw in (None, ""):
+        raw = o.get("fill_count")
+    try:
+        filled = None if raw in (None, "") else float(raw)
+    except (TypeError, ValueError):
+        filled = None
+    return str(o.get("status") or "").lower(), filled
+
+
+def ltt_find_order(tk, coid):
+    """Our order for this client order id among the market's orders (any status), or None when it is not there. RAISES when the list can't be read."""
+    cursor = None
+    for _ in range(ORDER_PAGES_MAX):
+        params = {"ticker": tk, "limit": 200}
+        if cursor:
+            params["cursor"] = cursor
+        data = kalshi_send("GET", "/portfolio/orders", params=params)
+        if not isinstance(data, dict):
+            raise ValueError("orders answer isn't readable")
+        for o in data.get("orders") or []:
+            if str(o.get("client_order_id") or "") == str(coid):
+                return o
+        cursor = data.get("cursor")
+        if not cursor:
+            return None
+    raise ValueError("too many orders to look through")
+
+
+def ltt_item_why(strat):
+    """Plain words for the panel item (no cent buckets, no gate talk)."""
+    if str(strat).startswith("E2"):
+        return "A small live try: a sharp price move with no change in the score often drifts partway back. Sold if the score changes or time runs out."
+    if str(strat).startswith("E4"):
+        return "A small live try: our game model puts the win chance above the price. Held unless the price rises past that value or the model changes its mind."
+    return "A small live try: prices like this one have tended to cover their costs in the practice notes. Held to the end unless a better price shows up."
+
+
 def ltt_enter(row, now=None):
     """ONE try at one entry; every floor re-read now, the marker written BEFORE the order. Returns a short result word for the caller/tests:
     'entered' (a resting order is on), 'check' (unclear, never resent) or 'skip: <why>'. Never raises."""
@@ -55002,7 +55133,7 @@ def ltt_enter(row, now=None):
               "invalidation": row.get("invalidation"), "ref_c": row.get("ref_c"), "hold_c": hold_c, "entry_c": float(price_c), "n": n, "filled": 0, "stake": cost,
               "state": "posting", "coid": coid, "order_id": None, "posted_at": now, "expires_at": now + LTT["rest_secs"], "snap": [sc.get("me"), sc.get("opp")]}
         item = {"id": tid, "kind": "single", "code": ticker_sport(tk) or "", "icon": "", "legs": [{"ticker": tk, "event": game, "pick": "yes", "p": price_c / 100.0, "fair": (hold_c or price_c) / 100.0}],
-                "league": league_tag(ticker_sport(tk) or "", tk), "chance": round((hold_c or price_c) / 100.0, 4), "ret": 0.0, "why": str(row.get("thesis") or "")[:160],
+                "league": league_tag(ticker_sport(tk) or "", tk), "chance": round((hold_c or price_c) / 100.0, 4), "ret": 0.0, "why": ltt_item_why(strat),
                 "kick": None, "last": None, "game": game, "live": True, "origin": "livetrade", "stake": cost, "at": int(now), "price": price_c / 100.0}
         claimed = {}
 
@@ -55052,7 +55183,20 @@ def ltt_enter(row, now=None):
         refusal_take()
         unread_take()
         ACCT_CACHE["at"] = 0
-        ltt_mut(lambda s: s["trades"][tid].update(state=state, order_id=oid, filled=filled, note=words))
+        try:
+            ltt_mut(lambda s: s["trades"][tid].update(state=state, order_id=oid, filled=filled, note=words))
+        except Exception:
+            # The write failed AFTER the order went out: keep the order id (in memory, retried at the top of every pass, and on the panel item) and
+            # fall back to 'check' with the id, so the order is looked up and adopted or closed from Kalshi's own record. Never resent.
+            ltt_err("post-marker")
+            if state == "resting":
+                state = "check"
+            if oid:
+                LTT_ST["pend"][tid] = {"state": state, "order_id": oid, "filled": filled, "note": words}
+                try:
+                    _set_items(day, "real#lt", {tid: {"order_id": oid}})
+                except Exception:
+                    ltt_err("post-marker-panel")
         if state == "skipped":
             _set_items(day, "real#lt", {tid: {"state": "skipped", "note": words, "at": int(time.time())}})
         elif state == "check":
@@ -55095,17 +55239,23 @@ def ltt_panel_item(day, tid):
     return got.get("it")
 
 
-def ltt_gone(tid, tr, note, now):
-    """No longer held: park it, and make sure its panel item is one the settle pass grades (state 'bought') so the real P/L reaches the tally."""
-    ltt_set(tid, state="gone", note=note)
+def ltt_gone(tid, tr, note, now, doubt=False):
+    """No longer held. Filled contracts: park it, and make sure its panel item is one the settle pass grades (state 'bought', on the contracts still
+    ours) so the real P/L reaches the tally. `doubt`: a sale whose outcome was never confirmed; its real price is only trusted from Kalshi's own
+    fill record (see ltt_reconcile). Filled nothing: the trade and its panel item are 'skipped' (that frees Full auto's open slot), never left 'check'."""
     if int(tr.get("filled") or 0) >= 1:
+        ltt_set(tid, state="gone", note=note, doubt=bool(doubt))
         p = tr["entry_c"] / 100.0
-        _set_items(tr["day"], "real#lt", {tid: {"state": "bought", "filled": int(tr["filled"]), "price": p, "paid": p, "stake": tr.get("stake"), "bought_at": int(tr.get("held_at") or now)}})
+        _set_items(tr["day"], "real#lt", {tid: {"state": "bought", "filled": int(tr["filled"]), "price": p, "paid": p, "stake": tr.get("stake0") or tr.get("stake"), "bought_at": int(tr.get("held_at") or now)}})
+    else:
+        ltt_set(tid, state="skipped", filled=0, note=note)
+        _set_items(tr["day"], "real#lt", {tid: {"state": "skipped", "note": note, "at": int(now)}})
 
 
 def ltt_reconcile(now):
     """Settle the books on trades the exit manager did not close itself: graded by panel_settle (pl / pl_real, including a sale by smart sell or the
-    stop loss), a vanished position, or a 'check' resolved by the strict positions read. Feeds the own tally and the live-loss counts."""
+    stop loss), a vanished position, or a 'check' resolved by the strict positions read and our own order's record. Feeds the own tally and the
+    live-loss counts."""
     d = ltt_load()
     todo = {k: t for k, t in d["trades"].items() if t.get("state") in ("held", "check", "gone")}
     if not todo:
@@ -55118,8 +55268,17 @@ def ltt_reconcile(now):
         try:
             it = ltt_panel_item(tr["day"], tid)
             if it and it.get("result") in ("won", "lost") and panel_pl(it) is not None:
-                pl = round(float(panel_pl(it)), 2)
-                ltt_set(tid, state="closed", pl=pl, note="graded by the settle pass")
+                if tr.get("doubt") and it.get("pl_src") != "fills":
+                    # A sale in doubt later went gone: the item's P/L says "held to the end at the buy price", which is wrong if it sold. Only
+                    # Kalshi's own fill record (pl_src 'fills') is trusted. Give the ledger time to arrive, then mark it unclear and leave it OUT of the tally.
+                    seen = float(tr.get("doubt_seen") or 0)
+                    if not seen:
+                        ltt_set(tid, doubt_seen=now)
+                    elif now - seen > LTT["doubt_wait"]:
+                        ltt_set(tid, state="unclear", note="the sale was never confirmed and Kalshi's fill record did not match; left out of the tally")
+                    continue
+                pl = round(float(panel_pl(it)), 2)                          # panel_pl already adds the part sold earlier (pl_acc) unless a fills record holds it
+                ltt_set(tid, state="closed", pl=pl, note="settled with the game")
                 ltt_tally_add(tr, pl)
                 continue
             if held is None:
@@ -55128,24 +55287,43 @@ def ltt_reconcile(now):
             tk = tr["ticker"]
             if tr["state"] == "check" and not tr.get("sell_at"):
                 # An entry in doubt: resolved ONLY from our own order's real fill count, never from "some position exists on the ticker"
-                # (it may be another path's bet). No order id or an unreadable order = stay 'check' (never adopted, never sold).
+                # (it may be another path's bet). No order id: look the order up by our client order id. An unreadable order = stay 'check'.
                 oid = tr.get("order_id")
+                if not oid and tr.get("coid") and not hands_off(tk):
+                    try:
+                        found = ltt_find_order(tk, tr["coid"])
+                    except Exception:
+                        continue
+                    if found:
+                        oid = found.get("order_id") or found.get("id")
+                        if oid:
+                            ltt_set(tid, order_id=oid)
+                    elif now - float(tr.get("posted_at") or 0) > 120:
+                        ltt_gone(tid, tr, "no order was found for it", now)
+                        continue
                 if oid and not hands_off(tk):
                     try:
-                        status, f = _maker_status(oid)
+                        status, f = ltt_order_state(oid)
                     except Exception:
                         continue
                     final = status in ("canceled", "cancelled", "expired", "executed")
+                    if f is None:
+                        if final:
+                            if now - float(tr.get("posted_at") or 0) > 600:
+                                # over for 10+ minutes and still no fill count: stop holding the open slot. 'unclear' (never sold, never guessed at).
+                                ltt_set(tid, state="unclear", note="the order is over but Kalshi gave no fill count; left out of the tally")
+                            continue                    # Kalshi says it is over but gave no fill count: unknown, stays 'check'
+                        f = 0.0
                     n = int(min(math.floor(f + 1e-9), tr["n"], q))
                     if n >= 1 and (final or f >= tr["n"] - 1e-9):
                         p = tr["entry_c"] / 100.0
                         cost = round(n * p + single_fee(p, n), 2)
-                        ltt_set(tid, state="held", filled=n, held_at=tr.get("held_at") or now, stake=cost)
+                        ltt_set(tid, state="held", filled=n, held_at=tr.get("held_at") or now, stake=cost, stake0=cost)
                         _set_items(tr["day"], "real#lt", {tid: {"state": "bought", "filled": n, "price": p, "paid": p, "stake": cost, "bought_at": int(now)}})
                         continue
                     if final and f < 1:
-                        ltt_set(tid, state="skipped", filled=0, note="the order in doubt filled nothing")
-                        _set_items(tr["day"], "real#lt", {tid: {"state": "skipped", "note": "the order in doubt filled nothing", "at": int(now)}})
+                        ltt_set(tid, state="skipped", filled=0, note="the buy we were unsure about did not fill")
+                        _set_items(tr["day"], "real#lt", {tid: {"state": "skipped", "note": "the buy we were unsure about did not fill", "at": int(now)}})
                         continue
                 if q < 1 and now - float(tr.get("posted_at") or 0) > 900 and not any(h[1] == tk for h in _held_all()):
                     ltt_gone(tid, tr, "nothing held and nothing waiting", now)
@@ -55157,9 +55335,9 @@ def ltt_reconcile(now):
                     miss = int(tr.get("miss") or 0) + 1                     # a short grace: a lagging positions read must not drop the planned exit
                     ltt_set(tid, miss=miss)
                     if miss >= 2 and now - float(tr.get("held_at") or 0) > 30:
-                        ltt_gone(tid, tr, "no longer held; waiting for the settle pass to grade it", now)
+                        ltt_gone(tid, tr, "no longer held; waiting for the game to settle", now)
             elif tr["state"] == "check" and tr.get("sell_at") and q < 1:
-                ltt_gone(tid, tr, "the sale in doubt went through (nothing held)", now)
+                ltt_gone(tid, tr, "the sale in doubt seems to have gone through (nothing held)", now, doubt=True)
         except Exception:
             ltt_err("reconcile")
 
@@ -55188,6 +55366,9 @@ def ltt_finish_entry(tid, filled, now):
     tr = ltt_load()["trades"].get(tid)
     if not tr:
         return
+    if filled is None:                                  # the order is over but its answer had no fill count: unknown, never "filled nothing"
+        ltt_to_check(tid, "the order is over but Kalshi gave no fill count")
+        return
     n = int(math.floor(filled + 1e-9))
     if n < 1:
         ltt_set(tid, state="skipped", filled=0, note="not filled")
@@ -55197,7 +55378,7 @@ def ltt_finish_entry(tid, filled, now):
         return
     p = tr["entry_c"] / 100.0
     cost = round(n * p + single_fee(p, n), 2)
-    ltt_set(tid, state="held", filled=n, stake=cost, held_at=now)
+    ltt_set(tid, state="held", filled=n, stake=cost, stake0=cost, held_at=now)
     _set_items(tr["day"], "real#lt", {tid: {"state": "bought", "filled": n, "price": p, "paid": p, "stake": cost, "bought_at": int(now), "at": int(now)}})
 
 
@@ -55209,14 +55390,15 @@ def ltt_manage_resting(tid, now):
         return
     tk, oid = tr["ticker"], tr["order_id"]
     try:
-        status, filled = _maker_status(oid)
+        status, filled = ltt_order_state(oid)
     except Exception:
         if now >= tr["expires_at"] + 60:
             ltt_to_check(tid, "the resting buy's state could not be read")
         return
-    if status in ("canceled", "cancelled", "expired", "executed") or filled >= tr["n"] - 1e-9:
-        ltt_finish_entry(tid, filled, now)
+    if status in ("canceled", "cancelled", "expired", "executed") or (filled is not None and filled >= tr["n"] - 1e-9):
+        ltt_finish_entry(tid, filled, now)               # a finished order with no fill count is 'check', not zero
         return
+    filled = 0.0 if filled is None else filled
     why = None
     if now >= tr["expires_at"]:
         why = "fill timeout"
@@ -55241,11 +55423,11 @@ def ltt_manage_resting(tid, now):
             ltt_to_check(tid, "the cancel's outcome is unknown")
             return
     try:
-        status, filled = _maker_status(oid)
+        status, filled = ltt_order_state(oid)
     except Exception:
         ltt_to_check(tid, "the order's final state could not be read after the cancel")
         return
-    if status not in ("canceled", "cancelled", "expired", "executed") and filled < tr["n"] - 1e-9:
+    if status not in ("canceled", "cancelled", "expired", "executed") and (filled is None or filled < tr["n"] - 1e-9):
         return                                          # not confirmed down yet: look again next pass (the exchange-side expiry is the backstop)
     ltt_finish_entry(tid, filled, now)
 
@@ -55287,7 +55469,11 @@ def ltt_manage_held(tid, now):
         return                                              # unreadable: stay held, look again next pass (never 'closed' on a guess)
     if qty < 1:
         return                                              # not held (yet?): ltt_reconcile decides after a short grace
-    n = int(min(qty, tr["filled"]))
+    # only OUR contracts: what is left of this trade (a partial sale already came off), and never contracts another live trade on the market owns
+    others = sum(int(t.get("filled") or 0) for k, t in ltt_load()["trades"].items() if k != tid and t.get("ticker") == tk and t.get("state") in ("held", "selling", "check"))
+    n = int(min(qty - others, int(tr.get("filled") or 0)))
+    if n < 1:
+        return
     ltt_set(tid, state="selling", sell_at=now, exit_at=now, exit_why=why)          # the marker BEFORE the order
     sold, err = sell_single_now(tk, "yes", n, bid_c / 100.0)
     refusal_take()
@@ -55295,19 +55481,29 @@ def ltt_manage_held(tid, now):
     if err and str(err).startswith("check:"):
         ltt_to_check(tid, "the sale's outcome is unknown")
         return
-    sold = int(math.floor(float(sold or 0) + 1e-9))
+    sold = min(int(math.floor(float(sold or 0) + 1e-9)), n)
     if sold < 1:
         ltt_set(tid, state="held")                                               # a definite refusal: nothing sold, may look again after retry_s
         return
     p = bid_c / 100.0
-    share = min(1.0, sold / float(n))
+    own = max(int(tr.get("filled") or 0), 1)
+    share = 1.0 if sold >= n else min(1.0, sold / float(own))      # the stake belongs to ALL our contracts, not just the n sold this time
     pl = round(sold * p - single_fee(p, sold) - share * float(tr["stake"]), 2) + float(tr.get("pl_acc") or 0.0)
     if sold >= n:
         ltt_set(tid, state="closed", pl=round(pl, 2), exit_c=bid_c)
-        _set_items(tr["day"], "real#lt", {tid: {"result": "won" if pl > 0 else "lost", "pl": round(pl, 2), "sold_at": int(now)}})
+        _set_items(tr["day"], "real#lt", {tid: {"result": "won" if pl > 0 else "lost", "pl": round(pl, 2), "pl_acc": 0, "sold_at": int(now)}})
         ltt_tally_add(tr, pl)
     else:
-        ltt_set(tid, state="held", filled=n - sold, stake=round(float(tr["stake"]) * (1 - share), 2), pl_acc=round(pl, 2))
+        rest, rest_stake = n - sold, round(float(tr["stake"]) * (1 - share), 2)
+        # a partial sale: the rest is the position. Its panel item shrinks to match (so the settle pass grades only what is left), the P/L so far is
+        # carried in pl_acc, and the ORIGINAL stake stays on file (stake0) so the budget caps never see the spent money come back
+        ltt_set(tid, state="held", filled=rest, stake=rest_stake, stake0=tr.get("stake0") or tr["stake"], pl_acc=round(pl, 2))
+        try:
+            # settle grades the contracts left (filled); the panel stake stays at the ORIGINAL so Full auto's cap and loss room never get money back,
+            # and pl_acc (what the sale made or lost) rides on the item so panel_pl counts it when the rest settles
+            _set_items(tr["day"], "real#lt", {tid: {"filled": rest, "pl_acc": round(pl, 2)}})
+        except Exception:
+            ltt_err("partial-panel")
     log_decision({"combo": tk, "ticker": tk, "kind": "single", "side": "yes", "why": "live entry trade", "live": True, "result": "live exited",
                   "note": "%s: %s" % (tr["strategy"], why)})
 
@@ -55316,7 +55512,7 @@ def ltt_scan(now):
     """Nominations -> at most ONE entry try per pass, and only on the 2nd read a few seconds after the 1st that still agrees on a fresh book."""
     if trading_paused():
         return 0
-    seen, tried = set(), 0
+    seen, tried, looks = set(), 0, 0
     for row in ltt_nominees(now):
         key = (row["market"], row["strategy"])
         if key in seen:
@@ -55343,9 +55539,12 @@ def ltt_scan(now):
             if h["n"] < LTT["tick_need"]:
                 continue
             LTT_ST["holds"].pop(key, None)
-            ltt_enter(row, now)
-            tried += 1
-            if tried >= 1:
+            res = ltt_enter(row, now)
+            looks += 1
+            if res in ("entered", "check"):               # an order went out (or may have): that is THE one try this pass
+                tried += 1
+                break
+            if looks >= LTT["scan_tries"]:                # a candidate that fails its floors does not burn the pass: the next one gets its look
                 break
         except Exception:
             ltt_err("scan")
@@ -55365,12 +55564,30 @@ def ltt_prune(now):
         ltt_err("prune")
 
 
+def ltt_flush_pend():
+    """Write the state of an order that went out while the state file could not be written (kept in memory), once the file can be written again."""
+    for tid, ch in list(LTT_ST["pend"].items()):
+        try:
+            def f(s, tid=tid, ch=ch):
+                if tid in s["trades"] and s["trades"][tid].get("state") in ("posting", "resting"):
+                    s["trades"][tid].update(state=ch["state"], order_id=ch["order_id"], filled=ch["filled"], note=ch["note"])
+            ltt_mut(f)
+            LTT_ST["pend"].pop(tid, None)
+        except Exception:
+            ltt_err("flush-pend")
+            return
+
+
 def ltt_pass(now=None):
     """One round: manage every open trade (resting entries, held positions, stuck markers), then look for a new entry when the switch is on.
     Never raises. Returns the number of entry tries."""
     now = time.time() if now is None else now
     try:
-        d = ltt_load()
+        ltt_flush_pend()
+        try:
+            d = ltt_load()
+        except LttStateUnreadable:
+            return 0                                      # the state file exists but can't be read (and its backup neither): skip the pass, nothing entered
         for tid, tr in list(d["trades"].items()):
             try:
                 st = tr.get("state")

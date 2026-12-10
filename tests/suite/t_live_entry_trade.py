@@ -14,7 +14,7 @@ NOW = 1_760_000_000.0
 LEAGUE = "nba"
 STRAT = "E3_ask_30_50"
 ISO = {"on": True}
-BR = {"posts": [], "orders": {}, "cancels": [], "sells": [], "fill": {}, "unknown_cancel": False, "unknown_post": False, "sell_err": None}
+BR = {"posts": [], "orders": {}, "cancels": [], "sells": [], "fill": {}, "unknown_cancel": False, "unknown_post": False, "sell_err": None, "nofill": False, "sell_part": None, "list_err": False, "hide_coid": False, "lost_reply": False}
 PANEL = {}
 LOG = []
 V = {}
@@ -22,10 +22,10 @@ F = {}
 
 
 def reset():
-    BR.update(posts=[], orders={}, cancels=[], sells=[], fill={}, unknown_cancel=False, unknown_post=False, sell_err=None)
+    BR.update(posts=[], orders={}, cancels=[], sells=[], fill={}, unknown_cancel=False, unknown_post=False, sell_err=None, nofill=False, sell_part=None, list_err=False, hide_coid=False, lost_reply=False)
     PANEL.clear(); LOG.clear()
     E.LTT.update(file=os.path.join(TMP, "lt_%d.json" % int(time.time() * 1e6)))
-    E.LTT_ST.update(flag=(0.0, False), ev={}, holds={}, errors=0, err_by={}, last=0.0)
+    E.LTT_ST.update(flag=(0.0, False), ev={}, holds={}, errors=0, err_by={}, last=0.0, bad_logged=False, pend={})
     V.clear(); V.update(blockers=[], cap=100.0, room=50.0, free=500.0, slots=6, max_open=10, day_loss=20.0, loss_today=0.0, open_stake=0.0, extra_loss=0.0)
     F.clear(); F.update(paused=False, can=True, cool=0, cap=False, restr=False, hold=False, unsure=False, hands=False, manual=False, resting=set(),
                         fa_on=True, score={"state": "in", "me": 50, "opp": 48, "detail": "Q3 5:00"}, why="", brk=False, book={"bid": 0.38, "ask": 0.41},
@@ -38,7 +38,9 @@ def kalshi_send(method, path, body=None, params=None):
             raise E.OrderUnknown("Timeout")
         BR["posts"].append(dict(body))
         oid = "o%d" % len(BR["posts"])
-        BR["orders"][oid] = {"n": body["count"], "status": "resting", "tk": body["ticker"]}
+        BR["orders"][oid] = {"n": body["count"], "status": "resting", "tk": body["ticker"], "coid": body.get("client_order_id")}
+        if BR["lost_reply"]:
+            raise E.OrderUnknown("Timeout")                     # the order went out; the answer was lost
         return {"order": {"order_id": oid, "fill_count_fp": "0", "remaining_count_fp": str(body["count"]), "status": "resting"}}
     if method == "DELETE":
         if BR["unknown_cancel"]:
@@ -48,6 +50,19 @@ def kalshi_send(method, path, body=None, params=None):
         if BR["orders"][oid]["status"] == "resting":
             BR["orders"][oid]["status"] = "canceled"
         return {}
+    if method == "GET" and path.startswith("/portfolio/orders/"):
+        oid = path.rsplit("/", 1)[-1]
+        if oid not in BR["orders"]:
+            raise RuntimeError("order not found")
+        st, f = maker_status(oid)
+        o = {"order_id": oid, "status": st}
+        if not (BR["nofill"] and st != "resting"):
+            o["fill_count_fp"] = "%.2f" % f
+        return {"order": o}
+    if method == "GET" and path == "/portfolio/orders":
+        if BR["list_err"]:
+            raise RuntimeError("orders unreadable")
+        return {"orders": [{"order_id": k, "client_order_id": (None if BR["hide_coid"] else v["coid"]), "ticker": v["tk"]} for k, v in BR["orders"].items() if v["tk"] == (params or {}).get("ticker")], "cursor": ""}
     raise AssertionError("unexpected call " + method + " " + path)
 
 
@@ -78,6 +93,8 @@ def sell_now(t, side, n, price, coid=None):
     BR["sells"].append((t, side, n, price))
     if BR["sell_err"]:
         return 0, BR["sell_err"]
+    if BR["sell_part"] is not None:
+        return min(n, BR["sell_part"]), None
     return n, None
 
 
@@ -227,7 +244,7 @@ ok("logged as live entered, no dollar sign", LOG and LOG[-1]["result"] == "live 
 
 # ---- 4. every floor fails closed: zero orders
 CASES = [("kill switch off", dict(flag=False)), ("Pause", dict(paused=True)), ("can't trade", dict(can=False)), ("account cooldown", dict(cool=30)),
-         ("daily cap reached", dict(cap=True)), ("buy restriction", dict(restr=True)), ("hold refusal", dict(hold=True)), ("unknown-outcome block", dict(unsure=True)),
+         ("auto cash-out limit reached", dict(cap=True)), ("buy restriction", dict(restr=True)), ("hold refusal", dict(hold=True)), ("unknown-outcome block", dict(unsure=True)),
          ("hands off", dict(hands=True)), ("manual sale", dict(manual=True)), ("resting sell", dict(resting={MK})), ("Full auto off", dict(fa_on=False)),
          ("no fresh score", dict(score=None)), ("game not in play", dict(score={"state": "post", "me": 1, "opp": 1})), ("at a break", dict(brk=True)),
          ("no book", dict(book=None)), ("one-sided book", dict(book={"bid": 0, "ask": 0.41})), ("wide spread", dict(book={"bid": 0.30, "ask": 0.41})),
@@ -426,6 +443,213 @@ ok("the second agreeing read, spaced apart, enters once", len(BR["posts"]) == 1)
 E.ltt_pass(NOW + 10)
 ok("the same market is not entered again while one is resting/held", len(BR["posts"]) == 1)
 
+
+# ---- 12. post-184 follow-ups (the money-path ones fail without their fix)
+def member_market2():
+    for i in range(500, 2000):
+        m = "KXNBAGAME-26OCT09EEE%dFFF-EEE%d" % (i, i)
+        if E.ltt_bucket(m + "|" + STRAT) < 0.08 and m != MK:
+            return m
+MK2 = member_market2()
+def tally_n(): return E.ltt_load()["tally"].get(LEAGUE + "|" + STRAT, {}).get("n", 0)
+def counts(): return E.ltt_counts(E.ltt_load(), "2025-10-09", NOW + 100)
+
+# 1. an unreadable state file is never an empty one
+tid = held(horizon_s=300.0, ref_c=60.0, held_at=NOW)
+good_txt = open(E.ltt_path()).read()
+open(E.ltt_path(), "w").write("{ not json")
+os.remove(E.ltt_path() + ".bak")
+n_sells, n_posts = len(BR["sells"]), len(BR["posts"])
+E.ltt_pass(NOW + 400)
+ok("state file unreadable and no backup: the pass does nothing (no sale, no order)", len(BR["sells"]) == n_sells and len(BR["posts"]) == n_posts)
+ok("...and the file is NOT overwritten with an empty state", open(E.ltt_path()).read() == "{ not json")
+ok("...an entry try is refused too", E.ltt_enter(ROW(), NOW + 401).startswith("skip") and len(BR["posts"]) == n_posts and open(E.ltt_path()).read() == "{ not json")
+try:
+    E.ltt_mut(lambda s_: None); wiped = True
+except Exception:
+    wiped = False
+ok("...and ltt_mut refuses to save over it", not wiped and open(E.ltt_path()).read() == "{ not json")
+open(E.ltt_path(), "w").write(good_txt); open(E.ltt_path() + ".bak", "w").write(good_txt)
+open(E.ltt_path(), "w").write("[1, 2]")
+ok("a file that is not an object falls back to the last good copy", tid in E.ltt_load()["trades"])
+ok("...and a good write afterwards heals the main file", (E.ltt_set(tid, note="x"), tid in E.ltt_load()["trades"] and isinstance(__import__("json").load(open(E.ltt_path())), dict))[1])
+reset()
+ok("a missing file (first run) is a fresh empty state", E.ltt_load()["trades"] == {})
+
+# 2. the state file is owner-only, even when the old one was wider
+reset(); open(E.ltt_path(), "w").write("{}"); os.chmod(E.ltt_path(), 0o644)
+E.ltt_mut(lambda s_: s_["trades"].__setitem__("p", dict(id="p", state="closed")))
+ok("combo_live_trade.json is written 0600 (and its backup)", (os.stat(E.ltt_path()).st_mode & 0o777) == 0o600 and (os.stat(E.ltt_path() + ".bak").st_mode & 0o777) == 0o600)
+
+# 3 + 4. a partial sale: the panel item shrinks to what is left, the P/L so far is carried, the budget does not come back
+tid = held(horizon_s=300.0, ref_c=60.0, held_at=NOW)
+E.ltt_set(tid, filled=4, n=4, stake=2.0, stake0=None)
+set_items("2025-10-09", "real#lt", {tid: {"filled": 4, "stake": 2.0}})
+F["held"] = [{"ticker": MK, "n": 4}]
+spent0 = counts()["spent"]
+BR["sell_part"] = 1
+E.ltt_pass(NOW + 400)
+t_ = trade(tid)
+ok("partial sale: still held with the rest, the original stake kept, the P/L so far carried", t_["state"] == "held" and t_["filled"] == 3 and t_["stake0"] == 2.0 and t_["stake"] < 2.0 and "pl_acc" in t_)
+ok("partial sale: the panel item covers only the contracts left but keeps the ORIGINAL stake (Full auto gets no cap or loss room back)", pitem(tid)["filled"] == 3 and pitem(tid)["stake"] == 2.0 and pitem(tid)["pl_acc"] == t_["pl_acc"])
+ok("partial sale: today's spent counts at the ORIGINAL stake (no budget comes back)", abs(counts()["spent"] - spent0) < 1e-9)
+BR["sell_part"] = None
+set_items("2025-10-09", "real#lt", {tid: {"result": "lost", "pl": -0.5}})
+E.ltt_reconcile(NOW + 500)
+ok("graded later: the tally gets the remaining contracts' result PLUS what the partial sale made", trade(tid)["state"] == "closed" and abs(trade(tid)["pl"] - (-0.5 + t_["pl_acc"])) < 0.011)
+
+# 3b. a doubtful sale that later goes gone is not graded as held-to-the-end at the buy price
+tid = held(horizon_s=300.0, ref_c=60.0, held_at=NOW); BR["sell_err"] = "check: Timeout"
+E.ltt_pass(NOW + 400); BR["sell_err"] = None; F["held"] = []
+tally0 = tally_n()
+E.ltt_pass(NOW + 410)
+ok("doubtful sale gone: kept as 'gone' with the doubt noted", trade(tid)["state"] == "gone" and trade(tid).get("doubt") is True)
+set_items("2025-10-09", "real#lt", {tid: {"result": "won", "pl": 1.5}})       # the settle pass's guess: held to the end at the buy price
+E.ltt_pass(NOW + 420)
+ok("...its held-to-the-end grade is NOT trusted into the tally", trade(tid)["state"] == "gone" and tally_n() == tally0)
+E.ltt_pass(NOW + 420 + E.LTT["doubt_wait"] + 10)
+ok("...no Kalshi fill record arrives: it is marked unclear and stays out of the tally", trade(tid)["state"] == "unclear" and tally_n() == tally0)
+ok("...an unclear trade's stake still counts against the budget", counts()["spent"] > 0 and trade(tid)["state"] == "unclear")
+tid = held(horizon_s=300.0, ref_c=60.0, held_at=NOW); BR["sell_err"] = "check: Timeout"
+E.ltt_pass(NOW + 400); BR["sell_err"] = None; F["held"] = []; E.ltt_pass(NOW + 410)
+set_items("2025-10-09", "real#lt", {tid: {"result": "won", "pl": 1.5, "pl_real": 0.4, "pl_src": "fills"}})
+E.ltt_pass(NOW + 420)
+ok("...with Kalshi's own fill record it is graded at that real number", trade(tid)["state"] == "closed" and trade(tid)["pl"] == 0.4)
+
+# 5. gone with nothing filled frees the slot
+reset(); seed()
+E.ltt_mut(lambda s_: s_["trades"].__setitem__("g", dict(id="g", ticker=MK, game="g", league=LEAGUE, strategy=STRAT, day="2025-10-09", state="check", filled=0, entry_c=40.0, n=2, stake=0.9, posted_at=NOW - 2000)))
+PANEL[("2025-10-09", "real#lt")] = {"at": NOW, "items": [{"id": "g", "state": "check"}]}
+E.ltt_gone("g", trade("g"), "nothing held and nothing waiting", NOW)
+ok("gone on a trade that filled nothing: the panel item is 'skipped', not 'check'", PANEL[("2025-10-09", "real#lt")]["items"][0]["state"] == "skipped" and trade("g")["state"] == "skipped")
+
+# 6. an unknown buy with no order id: found by client order id
+def lost_entry():
+    reset(); seed(); BR["lost_reply"] = True
+    r = E.ltt_enter(ROW(), NOW)
+    BR["lost_reply"] = False
+    return r, list(E.ltt_load()["trades"])[0]
+r, tid = lost_entry()
+ok("a lost reply: 'check' with no order id, one order out there", r == "check" and trade(tid)["state"] == "check" and not trade(tid).get("order_id") and len(BR["posts"]) == 1)
+BR["fill"]["o1"] = 2; BR["orders"]["o1"]["status"] = "canceled"; F["held"] = [{"ticker": MK, "n": 10}]
+E.ltt_pass(NOW + 30)
+ok("found by client order id: adopted at OUR fill count (not the 10 on the account)", trade(tid)["state"] == "held" and trade(tid)["filled"] == min(2, trade(tid)["n"]) and trade(tid)["order_id"] == "o1" and len(BR["posts"]) == 1)
+r, tid = lost_entry(); BR["orders"]["o1"]["status"] = "canceled"; F["held"] = []
+E.ltt_pass(NOW + 30)
+ok("found by client order id and it filled nothing: closed as skipped (frees the slot)", trade(tid)["state"] == "skipped" and pitem(tid)["state"] == "skipped")
+r, tid = lost_entry(); BR["orders"].clear(); F["held"] = []
+E.ltt_pass(NOW + 30)
+ok("no order found yet (too soon to say): stays 'check'", trade(tid)["state"] == "check")
+E.ltt_pass(NOW + 300)
+ok("no order found after the wait: skipped, not left in doubt", trade(tid)["state"] == "skipped" and pitem(tid)["state"] == "skipped")
+r, tid = lost_entry(); BR["list_err"] = True; F["held"] = []
+E.ltt_pass(NOW + 300)
+ok("the orders list can't be read: stays 'check' (never guessed)", trade(tid)["state"] == "check")
+
+# 7. an executed order with no fill count is unknown, not zero
+tid = entered(); BR["nofill"] = True; BR["fill"]["o1"] = trade(tid)["n"]
+E.ltt_pass(NOW + 12)
+ok("executed with no fill count: 'check', not skipped", trade(tid)["state"] == "check" and pitem(tid)["state"] == "check")
+F["held"] = [{"ticker": MK, "n": 10}]
+E.ltt_pass(NOW + 30)
+ok("...and the check pass does not turn it into a zero fill either", trade(tid)["state"] == "check" and not BR["sells"])
+BR["nofill"] = False
+E.ltt_pass(NOW + 60)
+ok("...once Kalshi gives the count it is adopted", trade(tid)["state"] == "held")
+ok("ltt_finish_entry itself treats a missing count as unknown", (E.ltt_set(tid, state="resting"), E.ltt_finish_entry(tid, None, NOW), trade(tid)["state"])[2] == "check")
+
+# 8. the write right after the order fails: the order id is kept and the trade falls back to check-with-id
+reset(); seed()
+calls = {"n": 0}
+real_mut = E.ltt_mut
+def flaky(fn):
+    calls["n"] += 1
+    if calls["n"] == 2:
+        raise OSError("disk full")
+    return real_mut(fn)
+E.ltt_mut = flaky
+r = E.ltt_enter(ROW(), NOW)
+E.ltt_mut = real_mut
+tid = list(E.ltt_load()["trades"])[0]
+ok("order out, post-order write failed: reported 'check', one order, id kept in memory and on the panel item", r == "check" and len(BR["posts"]) == 1 and E.LTT_ST["pend"].get(tid, {}).get("order_id") == "o1" and pitem(tid)["state"] == "check" and pitem(tid).get("order_id") == "o1")
+E.ltt_pass(NOW + 10)
+ok("the next pass writes it down: check WITH the order id, nothing resent", trade(tid)["state"] == "check" and trade(tid)["order_id"] == "o1" and not E.LTT_ST["pend"] and len(BR["posts"]) == 1)
+BR["fill"]["o1"] = 1; BR["orders"]["o1"]["status"] = "canceled"; F["held"] = [{"ticker": MK, "n": 10}]
+E.ltt_pass(NOW + 30)
+ok("...and the order's own record then decides (adopted at its fill)", trade(tid)["state"] == "held" and trade(tid)["filled"] == 1)
+
+# 9. floor label, 'selling' is open, a failing top candidate does not burn the pass
+r_, why_ = (reset(), seed(), F.update(cap=True), E.ltt_floors(MK, NOW))[3]
+ok("the auto cash-out floor says what it tests", r_ is None and "cash-out" in why_ and "daily cap" not in why_)
+ok("cap: a trade being sold counts as open", with_trades(2, ticker="O1", game="OG", state="selling").startswith("skip") and not BR["posts"])
+reset(); seed(); add_row(NOW - 3, MK2); add_row(NOW - 2, MK)
+F["held"] = [{"ticker": MK}]                                # the newest candidate always fails on "already holding"
+E.ltt_pass(NOW); E.ltt_pass(NOW + 5)
+ok("a candidate that fails its floors does not use up the pass: the next one is entered", len(BR["posts"]) == 1 and BR["posts"][0]["ticker"] == MK2)
+
+# 10. the sell never counts contracts another live trade on the same market owns
+tid = held(horizon_s=300.0, ref_c=60.0, held_at=NOW)
+E.ltt_set(tid, filled=2, n=2, stake=0.9)
+E.ltt_mut(lambda s_: s_["trades"].__setitem__("other", dict(id="other", ticker=MK, game="g", league=LEAGUE, strategy=STRAT, day="2025-10-09", state="held", filled=3, stake=1.2, posted_at=NOW)))
+F["held"] = [{"ticker": MK, "n": 4}]
+E.ltt_pass(NOW + 400)
+ok("exit sells only this trade's share of what the account holds", len(BR["sells"]) == 1 and BR["sells"][0][2] == 1)
+
+# 11. wording
+js = open(os.path.join(REPO, "watcher/spa/settings.js"), encoding="utf-8").read()
+row = re.search(r"tgl\('live_entry_trade'.*", js).group(0)
+ok("settings: plain words (waiting buy, early weak sign, price moves away, buys nothing new)", all(x in row for x in ("a waiting buy order", "an early, weak sign", "if the price moves away", "buys nothing new while Pause is on")) and "resting" not in row and "goes stale" not in row)
+ok("settings: the switch can still be turned OFF when Practice is off (disabled only for turning on)", "!v.live_entry_shadow&&!v.live_entry_trade" in row)
+bj = open(os.path.join(REPO, "watcher/spa/build.js"), encoding="utf-8").read()
+ok("panel: a live-entry item with no expected return shows no '+0% expected'", "c.origin==='livetrade'&&!(+c.ret>0)" in bj)
+reset(); seed(); E.ltt_enter(ROW(), NOW)
+why_t = pitem(list(E.ltt_load()["trades"])[0])["why"]
+ok("panel item why is plain English (no cent buckets, no gate talk)", why_t and "NOT" not in why_t and "gate" not in why_t and "cent" not in why_t.lower() and "bucket" not in why_t.lower())
+ok("status notes are plain", "graded by the settle pass" not in ENG and "the order in doubt filled nothing" not in ENG)
+
+
+# 13. review round: a partial sale's loss and an unclear trade count against the loss limit
+reset(); seed()
+E.ltt_mut(lambda s_: s_["trades"].__setitem__("pp", dict(id="pp", ticker=MK, game="g", league=LEAGUE, strategy=STRAT, day="2025-10-09", state="held", filled=2, n=4, stake=0.5, stake0=1.0, pl_acc=-0.4, posted_at=NOW)))
+ok("a partial sale's loss counts in S2's loss_today while the rest is still held", abs(counts()["loss_today"] - 0.4) < 1e-9)
+ok("...and the original stake still counts as spent", abs(counts()["spent"] - 1.0) < 1e-9)
+settled_item = {"stake": 1.0, "pl": -0.5, "pl_acc": -0.4, "result": "lost", "id": "pp"}
+ok("Full auto's loss room sees the sold part too (panel_pl adds it)", abs(E.panel_pl(settled_item) - (-0.9)) < 1e-9 and abs(E._fa_extra_loss([("2025-10-09", settled_item, False)]) - 0.9) < 1e-9)
+ok("...a Kalshi fills record is NOT double counted", E.panel_pl(dict(settled_item, pl_real=-0.7)) == -0.7)
+E.ltt_set("pp", state="unclear")
+ok("an unclear trade counts as a full loss of its stake in loss_today", abs(counts()["loss_today"] - 1.0) < 1e-9)
+# a stuck check whose order is over with no fill count frees the slot (never sells)
+tid = entered(); BR["nofill"] = True; BR["fill"]["o1"] = trade(tid)["n"]; BR["orders"]["o1"]["status"] = "executed"
+E.ltt_pass(NOW + 12)
+ok("check with an order that is over and no fill count: still check at first", trade(tid)["state"] == "check")
+E.ltt_pass(NOW + 700)
+ok("...after 10 minutes it is 'unclear' (slot released), nothing sold", trade(tid)["state"] == "unclear" and not BR["sells"] and counts()["open"] == 0)
+# the backup copy failing is reported once
+msgs = []
+real_note = E.console_note; E.console_note = lambda m, *a, **k: msgs.append(m)
+real_save = E.ltt_save
+E.ltt_save = lambda path, data, strict=True: (real_save(path, data, strict) if str(path).endswith(".bak") is False else False)
+reset(); E.ltt_mut(lambda s_: None); E.ltt_mut(lambda s_: None)
+E.ltt_save = real_save; E.console_note = real_note
+ok("a failing .bak write is logged once", len([m for m in msgs if "backup copy" in m]) == 1)
+
+
+# 14. partial sale then our own sale of the rest: the first part counts once; gone keeps the original panel stake
+for first_pl, label in ((-0.4, "losing"), (0.6, "profitable")):
+    tid = held(horizon_s=300.0, ref_c=60.0, held_at=NOW)
+    E.ltt_set(tid, filled=2, n=2, stake=0.5, stake0=1.0, pl_acc=first_pl)
+    set_items("2025-10-09", "real#lt", {tid: {"filled": 2, "stake": 1.0, "pl_acc": first_pl}})
+    F["held"] = [{"ticker": MK, "n": 2}]
+    E.ltt_pass(NOW + 400)
+    it_, t_ = pitem(tid), trade(tid)
+    ok("partial then full sale (%s first part): the item's P/L equals the trade's, once" % label, t_["state"] == "closed" and abs(E.panel_pl(it_) - t_["pl"]) < 1e-9)
+    ok("...and Full auto's loss count sees it once (%s first part)" % label, abs(E._fa_extra_loss([("2025-10-09", it_, False)]) - (max(0.0, -t_["pl"]))) < 1e-9)
+reset(); seed()
+E.ltt_mut(lambda s_: s_["trades"].__setitem__("gg", dict(id="gg", ticker=MK, game="g", league=LEAGUE, strategy=STRAT, day="2025-10-09", state="check", filled=2, n=4, stake=0.5, stake0=1.0, entry_c=40.0, posted_at=NOW - 2000)))
+PANEL[("2025-10-09", "real#lt")] = {"at": NOW, "items": [{"id": "gg", "state": "check"}]}
+E.ltt_gone("gg", trade("gg"), "nothing held", NOW)
+ok("a doubtful sale gone after a partial sale keeps the ORIGINAL stake on the panel item", pitem("gg")["stake"] == 1.0)
+
 # ---- 10. source scans
 a = ENG.index("# ---- in-game trading S2 (live_entry_trade)")
 blk = "\n".join(l for l in ENG[a:].splitlines() if not l.strip().startswith("#"))
@@ -438,7 +662,7 @@ ok("entries are YES-only and resting; exits are IOC through sell_single_now", '"
 
 # ---- 11. mutation tests: weaken each limit in the engine source and the matching case must then WRONGLY place an order (so the test really guards it)
 SRC = ENG[:ENG.index("# ---- in-game trading S2 (live_entry_trade)")]
-MUTS = [("daily cap flag", 'if auto_cap_reached():\n            return None, "the daily cap is reached"', 'if False:\n            return None, "the daily cap is reached"', dict(cap=True)),
+MUTS = [("auto cash-out limit flag", 'if auto_cap_reached():', 'if False:', dict(cap=True)),
         ("room under the cap", 'if stake > float(v["room"]) + 1e-9 or', "if False or", dict(V={"room": 3.0, "cap": 1000.0})),
         ("live spend share", "if stake > room_live + 1e-9 or stake > week_room + 1e-9:", "if False:", "spend"),
         ("weekly budget", 'if c["week_n"] >= LTT["week_max"]:', "if False:", "week"),
