@@ -3534,7 +3534,7 @@ cached). Capped at 30 games and 200 markets (see 252), nearest to now first. Hel
 Kalshi's public batch order-book read (`GET /markets/orderbooks`, up to 100 markets a call), at most one call every 2 s and 30 a minute (about 5%
 of a basic read allowance), skipped entirely while the shared account cooldown (`acct_cooldown_left`) is on, with its own back-off on any reply that is not OK (5 s doubling
 to 120 s; see 252). It never starts the shared cooldown, so it can never slow anything else. Between polls it reads the engine's own
-`PRICE_SEEN` when that is under 15 s old (no call). A websocket source can replace `LR["fetch"]` later without touching the rest.
+`PRICE_SEEN` when that is under 15 s old (no call). An optional websocket source now sits in front of it (`live_recorder_ws`, default OFF; see "Recorder websocket source" below), and falls back to this REST read on any trouble.
 
 **What is written.** A quote row when bid or ask changed, plus a heartbeat every 10 s so a quiet market still shows no gap (the report counts a
 gap as over 20 s). A state row only when a score, the period or clock, or possession changed (teams ordered by abbreviation so a game reads
@@ -3555,6 +3555,14 @@ last write N s ago." (or "off" / "waiting"). No dollars.
 `executemany` batches, change-only ESPN rows, switch off writes nothing, the Pi never starts it, cooldown skip, 429 back-off, per-minute
 budget, no write into the engine's caches, the sell-path source and lock checks, the status line, the report tool, and registration in every
 key list.
+
+### Recorder websocket source (optional, default OFF; measure only)
+
+**Why it is off.** Pete asked for a data point every second. Kalshi's websocket needs API-key headers on the handshake even for the channels that carry only public market data (docs.kalshi.com/websockets/websocket-connection). Rule: no key is ever put in the recorder, so it never connects to Kalshi's websocket. The whole stack (books, reconnect, bounds, fallback) is built and tested against a fake feed; the default transport (`_lr_ws_default_connect`) refuses with `LrWsAuth` and the recorder stays on REST. To use it later a transport must be plugged into `LR["ws_connect"]` by an explicit decision (it needs a signed handshake).
+
+**How it works.** `lr_poll` asks `lr_ws_poll` first (websocket books for the tickers a live feed covers, src `ws`), then the unchanged REST poll for the rest. Switch `live_recorder_ws` (strict, default OFF; `DEFAULTS`, `SHARED_KEYS`, `WATCHER_SYNCED`, the watcher's `SYNCED` and `SET_KEYS`; no Settings row because it cannot connect). Read-only: only `subscribe` / `update_subscription` on `orderbook_delta` are ever sent. Bounds: at most 200 subscribed markets, 60 price levels a side, frames over 256 KB dropped, 20 commands a minute; bad frames are counted and skipped (25 in a row drops the feed); a sequence gap or 45 s of silence drops the feed and reconnects; failures back off 5 s doubling to 300 s. A dropped feed forgets every book, so a stale book is never served. Rows go through `lr_quote_rows` (change-only plus the 10 s heartbeat, at most one row per ticker per second), so the 400 MB cap and 30-day retention hold. Reader thread `live-rec-ws` starts only when a transport is plugged in and the switch is on. No money lock, no engine cache, no order or key name (source scan). The Pi never runs it.
+
+**Status line.** `live_recorder_view()["ws"]` is `off` / `needs_key` / `fallback` / `live`; the sentence "Book source: ..." is added to the line only when the switch is on and the reader has reported a state. Test: `t_live_recorder_ws.py`.
 
 ### Live recorder data quality (#1083, #252; measure only)
 

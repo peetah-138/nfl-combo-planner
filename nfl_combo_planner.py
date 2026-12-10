@@ -88,6 +88,7 @@ CFG = {
     "chooser_live": True,   # kill switch (PR B): per-game SELL decisions go live in Full auto, ONLY in a league whose own shadow record has passed the evidence gate; off = shadow only, exactly as PR A
     "live_entry_trade": True,    # kill switch (in-game trading S2): small graduated live entries (resting buys) from the S1 shadow record; off = no new order and any resting entry is taken down
     "live_entry_shadow": True,   # kill switch (in-game trading S1): log would-enter signals with realised outcomes into its own file; shadow only, never buys or sells, no Kalshi call
+    "live_recorder_ws": False,   # optional websocket book source for the recorder (default OFF: Kalshi's websocket needs a signed key handshake even for public channels, so it is never connected; the stack is tested with a fake feed). Off = REST polling only
     "live_recorder": True,   # master switch: the ~1 s live data recorder (H3, measure-only, own database file, off the sell path); off = nothing recorded, nothing else changes
     "ride_auto": True,   # kill switch: full auto may nudge the Let it ride setting league by league (never past one notch of your slider; off = exactly your slider)
     "smart_sell": True,   # auto cash-out: weighs the offer against the risk of holding, by sport (on top of take profit)
@@ -304,7 +305,7 @@ PRIMARY_SPORTS = ("nfl", "nba", "nhl", "ncaaf")        # on the sport picker; th
 def sport_rule(ticker, key, default):
     """A betting rule for the sport this pick is in (e.g. soccer's draw-aware thresholds)."""
     return (LEAGUES.get(ticker_sport(ticker)) or LG()).get(key, default)
-SHARED_KEYS = ("fullslate", "kalshi_key_id", "odds_key", "bankroll", "auto_cash", "cash_every", "ride", "tp_follow", "tp_auto", "tp_ladder", "watcher_code", "auto_sell", "auto_cap", "flex_sell", "flex_learn", "flex_backstop", "auto_hedge", "hedge_cap", "prefer_hedge", "size_auto", "notify_value", "notify_price", "notify_cash", "notify_news", "killer_mode", "maker_mode", "hub_ui", "refresh_secs", "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "panel_live", "line_model", "tp_v2", "panel_rank_dollars", "idea_bar_strict", "smart_buy_gate", "ideas_shown", "knobs_live", "learned_guards", "mkt_hold", "stop_loss_mode", "overlap_guard", "overlap_n", "overlap_pct", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_entry_shadow", "live_entry_trade")
+SHARED_KEYS = ("fullslate", "kalshi_key_id", "odds_key", "bankroll", "auto_cash", "cash_every", "ride", "tp_follow", "tp_auto", "tp_ladder", "watcher_code", "auto_sell", "auto_cap", "flex_sell", "flex_learn", "flex_backstop", "auto_hedge", "hedge_cap", "prefer_hedge", "size_auto", "notify_value", "notify_price", "notify_cash", "notify_news", "killer_mode", "maker_mode", "hub_ui", "refresh_secs", "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "panel_live", "line_model", "tp_v2", "panel_rank_dollars", "idea_bar_strict", "smart_buy_gate", "ideas_shown", "knobs_live", "learned_guards", "mkt_hold", "stop_loss_mode", "overlap_guard", "overlap_n", "overlap_pct", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade")
 
 
 def next_league():
@@ -12285,7 +12286,7 @@ def autosell_pass():
 # ---- the Raspberry Pi watcher (see watcher/combo_watcher.py) ----
 NTFY = "https://ntfy.sh"
 WATCHER_SYNCED = ("bankroll", "ride", "tp_follow", "tp_auto", "tp_ladder", "refresh_secs", "auto_sell", "auto_cap",
-                  "flex_sell", "flex_learn", "flex_backstop", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "fullslate", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_entry_shadow", "live_entry_trade", "learned_guards", "mkt_hold",
+                  "flex_sell", "flex_learn", "flex_backstop", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "fullslate", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "learned_guards", "mkt_hold",
                   "auto_hedge", "hedge_cap", "prefer_hedge", "notify_value", "notify_price", "notify_cash", "notify_news",
                   "killer_mode", "maker_mode", "accept_pct", "size_min", "size_max", "budget", "include_live", "live_min",
                   "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "panel_live", "line_model",
@@ -49581,8 +49582,9 @@ def lte_stop(wait=5.0):
 #    100, one chunk a poll) every `poll_every` seconds at most, never more than `calls_per_min`, skipped entirely while the account
 #    cooldown (acct_cooldown_left) is on, and its own back-off on any reply that is not OK (429, 5xx, 400, 401, 403, 404...: 5 s
 #    doubling to 120 s, counted in `errors`). It never starts the shared cooldown and never writes the engine's price caches (PRICE_SEEN / BOOK_DEPTH), so a
-#    sale's price checks cannot be affected. Between polls it reads PRICE_SEEN (no call). There is no Kalshi websocket client in the engine
-#    (and none is added: signed websocket + a new dependency), so REST polling at this gentle rate is the source; `LR["fetch"]` is the seam;
+#    sale's price checks cannot be affected. Between polls it reads PRICE_SEEN (no call). Kalshi's websocket needs a signed key handshake even for
+#    its public channels, so the recorder never connects to it (see the optional `live_recorder_ws` source below, default OFF, tested with a fake feed);
+#    REST polling at this gentle rate is the source; `LR["fetch"]` is the seam;
 #  - quotes are written when bid/ask changed, plus a heartbeat every `heartbeat` seconds so a quiet market still shows no gap;
 #  - retention: `keep_days` and a `max_mb` size cap (oldest rows go first). Master switch `live_recorder` (default on, strict read:
 #    a malformed value reads OFF); the Pi (alerts-only backup) never runs it. No dollar amounts anywhere: prices are 0..1 probabilities.
@@ -49864,7 +49866,23 @@ def _lr_get_books_http(tickers, out):
 
 
 def lr_poll(tickers, now):
-    """Maybe read the books. Returns {ticker: (bid, ask)} (empty when it did not, or could not). Honors the shared account cooldown
+    """The recorder's book source. Websocket first (only when `live_recorder_ws` is on AND a feed is live: see lr_ws_poll), then the
+    unchanged REST polling for every ticker the websocket did not cover. With the switch off, or any websocket trouble, this is exactly the
+    REST read it always was. Never raises."""
+    got = {}
+    try:
+        got = lr_ws_poll(tickers, now) or {}
+    except Exception:
+        lr_err("ws")
+        got = {}
+    rest = [t for t in tickers if t not in got]
+    if rest:
+        got.update(_lr_poll_rest(rest, now) or {})
+    return got
+
+
+def _lr_poll_rest(tickers, now):
+    """Maybe read the books over REST. Returns {ticker: (bid, ask)} (empty when it did not, or could not). Honors the shared account cooldown
     (skip entirely), its own back-off and the per-minute budget. A list longer than `chunk` (100, Kalshi's limit) is read in rotating
     chunks, one chunk a poll, so every ticker is reached and the call rate does not change."""
     if not tickers or acct_cooldown_left() > 0:
@@ -49905,6 +49923,320 @@ def lr_poll(tickers, now):
         return {}
 
 
+# ---- optional websocket book source for the recorder (measure only; default OFF: `live_recorder_ws`).
+# Kalshi's websocket needs API-key headers on the HANDSHAKE, even for the channels that carry only public market data
+# (docs.kalshi.com/websockets/websocket-connection), so the recorder never connects to it: it holds no key and signs nothing. The default
+# transport (`_lr_ws_default_connect`) refuses with LrWsAuth and the recorder stays on REST polling. Everything behind the transport is
+# real and tested against a fake feed: `LR["ws_connect"]` is the one place a transport plugs in (an object with send(str), recv(timeout)
+# -> str | None, close()). Rules: read-only (the only commands ever sent are subscribe / update_subscription on the orderbook_delta
+# channel; no order path, no key); bounded memory (<= ws_max_subs books, <= ws_levels price levels a side, frames over ws_frame_max are
+# dropped); malformed frames are counted and skipped; a sequence gap, an idle feed or a run of bad frames drops the connection and
+# reconnects with a 5 s doubling back-off (<= 300 s); at most ws_cmds_per_min commands a minute; a ticker with no live websocket book
+# is simply handed to the REST poll, so any trouble falls back to the existing REST budget. Rows still go through lr_quote_rows (change-only
+# plus heartbeat), so the 400 MB cap, the 30-day retention and the one-row-per-ticker-per-tick bound hold. No money lock, no engine cache.
+LR.update(ws_url="wss://api.elections.kalshi.com/trade-api/ws/v2", ws_max_subs=200, ws_cmds_per_min=20, ws_frame_max=262144, ws_levels=60,
+          ws_idle=45.0, ws_back_base=5.0, ws_back_max=300.0, ws_frames_per_step=500, ws_bad_run=25, ws_recv=0.25, ws_flag_every=5.0, ws_connect=None)
+LR_WS = {"lock": threading.Lock(), "conn": None, "books": {}, "want": (), "subbed": set(), "sid": None, "seq": None, "state": "off",
+         "fails": 0, "back_until": 0.0, "last_frame": 0.0, "cmds": [], "frames": 0, "bad": 0, "bad_run": 0, "resyncs": 0, "reconnects": 0,
+         "served": 0, "flag": (0.0, False), "thread": None, "cid": 0, "log_state": None}
+
+
+class LrWsAuth(RuntimeError):
+    """The only transport available needs a signed Kalshi handshake. Not a fault: the recorder stays on REST and does not count an error."""
+
+
+def _lr_ws_default_connect(url):
+    raise LrWsAuth("Kalshi's websocket needs a signed key handshake even for public data; not used")
+
+
+def lr_ws_on(now=None):
+    """The switch `live_recorder_ws` (default OFF, strict) and the recorder's own switch. Never on the Pi. Never raises."""
+    try:
+        if ROLE_BACKUP or not lr_on(now):
+            return False
+        now = time.time() if now is None else now
+        at, v = LR_WS["flag"]
+        if 0 <= now - at < LR["ws_flag_every"]:
+            return v
+        v = bool(shared_flag("live_recorder_ws", default=False, strict=True))
+        LR_WS["flag"] = (now, v)
+        return v
+    except Exception:
+        return False
+
+
+def _lr_px(x):
+    """A dollar string like '0.5400' as a 0..1 probability (4 places), or None when it is not a finite number in [0, 1]."""
+    try:
+        f = float(x)
+    except Exception:
+        return None
+    return round(f, 4) if 0.0 <= f <= 1.0 else None
+
+
+def _lr_sz(x):
+    try:
+        f = float(x)
+    except Exception:
+        return None
+    return f if f == f and abs(f) < 1e12 else None
+
+
+def lr_ws_top(book):
+    """(bid, ask, bid_size, ask_size) from one side-by-side book {'yes': {price: size}, 'no': {price: size}}: the best yes bid, and the ask
+    is 1 minus the best no bid (a no bid at X is a yes ask at 1 - X). A side with no level has no price. Sizes are contracts."""
+    yes = [p for p, z in book.get("yes", {}).items() if z > 0]
+    no = [p for p, z in book.get("no", {}).items() if z > 0]
+    by = max(yes) if yes else None
+    bn = max(no) if no else None
+    return (by, round(1.0 - bn, 4) if bn is not None else None, book["yes"][by] if by is not None else None,
+            book["no"][bn] if bn is not None else None)
+
+
+def lr_ws_apply(raw, now):
+    """Apply ONE text frame to the books. Returns 'snap', 'delta', 'ctl' (subscribed / ok / error / other), 'gap' (sequence gap: the
+    caller must reconnect) or 'bad' (malformed or oversize: counted, skipped). Never raises."""
+    try:
+        if not isinstance(raw, (str, bytes)) or len(raw) > LR["ws_frame_max"]:
+            return "bad"
+        m = json.loads(raw)
+        if not isinstance(m, dict):
+            return "bad"
+        typ = m.get("type")
+        msg = m.get("msg")
+        if typ == "subscribed":
+            sid = (msg or {}).get("sid") if isinstance(msg, dict) else None
+            if isinstance(sid, int) and (msg or {}).get("channel") == "orderbook_delta":
+                LR_WS["sid"], LR_WS["seq"] = sid, None
+            return "ctl"
+        if typ in ("ok", "error", "unsubscribed", "ping", "pong"):
+            return "ctl"
+        if typ not in ("orderbook_snapshot", "orderbook_delta") or not isinstance(msg, dict):
+            return "bad" if typ is None or not isinstance(msg, dict) else "ctl"
+        t = msg.get("market_ticker")
+        sid, seq = m.get("sid"), m.get("seq")
+        if not isinstance(t, str) or not isinstance(seq, int) or isinstance(seq, bool):
+            return "bad"
+        with LR_WS["lock"]:
+            if t not in LR_WS["subbed"]:
+                return "ctl"                                   # a market we did not ask for: ignored, never stored
+            last = LR_WS["seq"]
+            if typ == "orderbook_delta" and last is not None and seq != last + 1:
+                return "gap"
+            if typ == "orderbook_snapshot":
+                book = {}
+                for side, key in (("yes", "yes_dollars_fp"), ("no", "no_dollars_fp")):
+                    lv = msg.get(key) or []
+                    if not isinstance(lv, list):
+                        return "bad"
+                    d = {}
+                    for row in lv[:2000]:                      # a hard cap on rows parsed; the best ws_levels are kept below, whatever the order
+                        p, z = (_lr_px(row[0]), _lr_sz(row[1])) if isinstance(row, (list, tuple)) and len(row) >= 2 else (None, None)
+                        if p is None or z is None:
+                            return "bad"
+                        if z > 0:
+                            d[p] = z
+                    book[side] = dict(sorted(d.items(), reverse=True)[:LR["ws_levels"]])   # best levels only: bounded
+                book["at"] = now
+                LR_WS["books"][t] = book
+                kind = "snap"
+            else:
+                book = LR_WS["books"].get(t)
+                side, p, dz = msg.get("side"), _lr_px(msg.get("price_dollars")), _lr_sz(msg.get("delta_fp"))
+                if side not in ("yes", "no") or p is None or dz is None:
+                    return "bad"
+                if book is None:
+                    return "ctl"                                # a delta before its snapshot: nothing to apply it to
+                z = book[side].get(p, 0.0) + dz
+                if z > 0:
+                    book[side][p] = z
+                    if len(book[side]) > LR["ws_levels"]:
+                        book[side].pop(min(book[side]))         # drop the worst level: bounded
+                else:
+                    book[side].pop(p, None)
+                book["at"] = now
+                kind = "delta"
+            if isinstance(sid, int) and LR_WS["sid"] in (None, sid):
+                LR_WS["seq"] = seq
+        return kind
+    except Exception:
+        return "bad"
+
+
+def lr_ws_cmd(conn, now, cmd, params):
+    """Send one read-only command (subscribe / update_subscription) within the per-minute command budget. True when sent."""
+    LR_WS["cmds"] = [c for c in LR_WS["cmds"] if now - c < 60]
+    if len(LR_WS["cmds"]) >= LR["ws_cmds_per_min"]:
+        return False
+    if cmd not in ("subscribe", "update_subscription"):
+        return False                                           # nothing else can ever be sent: no order, no key, no trading command
+    LR_WS["cid"] += 1
+    conn.send(json.dumps({"id": LR_WS["cid"], "cmd": cmd, "params": params}))
+    LR_WS["cmds"].append(now)
+    return True
+
+
+def lr_ws_sync(conn, now):
+    """Make the subscription match the wanted tickers (add / delete), inside the command budget. Never raises past the caller's guard."""
+    with LR_WS["lock"]:
+        want, have = set(LR_WS["want"]), set(LR_WS["subbed"])
+    add, drop = sorted(want - have), sorted(have - want)
+    if LR_WS["sid"] is None:
+        if add and lr_ws_cmd(conn, now, "subscribe", {"channels": ["orderbook_delta"], "market_tickers": add}):
+            with LR_WS["lock"]:
+                LR_WS["subbed"] |= set(add)
+        return
+    if add and lr_ws_cmd(conn, now, "update_subscription", {"sids": [LR_WS["sid"]], "market_tickers": add, "action": "add_markets"}):
+        with LR_WS["lock"]:
+            LR_WS["subbed"] |= set(add)
+    if drop and lr_ws_cmd(conn, now, "update_subscription", {"sids": [LR_WS["sid"]], "market_tickers": drop, "action": "delete_markets"}):
+        with LR_WS["lock"]:
+            LR_WS["subbed"] -= set(drop)
+            for t in drop:
+                LR_WS["books"].pop(t, None)
+
+
+def lr_ws_drop(now, why, fail=True):
+    """Close the connection, forget every book (a stale book is never served) and back off. `why` is only for the log."""
+    c, LR_WS["conn"] = LR_WS["conn"], None
+    try:
+        if c is not None:
+            c.close()
+    except Exception:
+        pass
+    with LR_WS["lock"]:
+        LR_WS["books"].clear(); LR_WS["subbed"].clear(); LR_WS["sid"] = LR_WS["seq"] = None
+    LR_WS["cmds"] = []
+    if fail:
+        LR_WS["fails"] = min(LR_WS["fails"] + 1, 12)
+    LR_WS["back_until"] = now + min(LR["ws_back_base"] * 2 ** max(LR_WS["fails"] - 1, 0), LR["ws_back_max"])
+    LR_WS["state"] = "fallback"
+
+
+def lr_ws_step(now=None):
+    """One pass of the websocket reader (the reader thread calls it in a loop; tests call it directly): connect when due, keep the
+    subscription in step with the wanted tickers, read at most `ws_frames_per_step` frames. Any failure drops the connection and backs off.
+    Returns the number of frames applied. Never raises."""
+    try:
+        now = time.time() if now is None else now
+        if not lr_ws_on(now):
+            if LR_WS["conn"] is not None:
+                lr_ws_drop(now, "off", fail=False)
+            LR_WS["state"] = "off"
+            return 0
+        if LR_WS["conn"] is None:
+            if now < LR_WS["back_until"] or not LR_WS["want"]:
+                return 0
+            factory = LR["ws_connect"] or _lr_ws_default_connect
+            try:
+                LR_WS["conn"] = factory(LR["ws_url"])
+            except LrWsAuth:
+                LR_WS["state"] = "needs_key"
+                LR_WS["back_until"] = now + LR["ws_back_max"]    # a refusal we know about is asked again only every few minutes
+                return 0
+            except Exception:
+                lr_err("ws_connect")
+                lr_ws_drop(now, "connect")
+                return 0
+            LR_WS["reconnects"] += 1
+            LR_WS["last_frame"] = now
+            LR_WS["state"] = "connecting"
+        conn, n = LR_WS["conn"], 0
+        try:
+            lr_ws_sync(conn, now)
+            for _ in range(int(LR["ws_frames_per_step"])):
+                raw = conn.recv(LR["ws_recv"])
+                if raw is None:
+                    break
+                LR_WS["last_frame"] = now
+                r = lr_ws_apply(raw, now)
+                if r == "bad":
+                    LR_WS["bad"] += 1; LR_WS["bad_run"] += 1
+                    if LR_WS["bad_run"] >= LR["ws_bad_run"]:
+                        lr_err("ws_bad")
+                        lr_ws_drop(now, "bad frames")
+                        return n
+                    continue
+                LR_WS["bad_run"] = 0
+                if r == "gap":
+                    LR_WS["resyncs"] += 1
+                    lr_ws_drop(now, "sequence gap", fail=False)
+                    return n
+                LR_WS["frames"] += 1; n += 1
+            if now - LR_WS["last_frame"] > LR["ws_idle"]:
+                lr_ws_drop(now, "idle", fail=False)
+                return n
+            LR_WS["fails"] = 0 if n else LR_WS["fails"]
+            if LR_WS["sid"] is not None and LR_WS["books"]:
+                LR_WS["state"] = "live"
+        except Exception:
+            lr_err("ws")
+            lr_ws_drop(now, "read")
+        return n
+    except Exception:
+        lr_err("ws")
+        return 0
+
+
+def lr_ws_poll(tickers, now):
+    """{ticker: (bid, ask, bid_size, ask_size, 'ws')} for the tickers a LIVE websocket book covers (empty when the switch is off, the
+    feed is not live, or a ticker has no snapshot yet: those go to the REST poll). Also tells the reader which tickers to follow (held
+    first, at most `ws_max_subs`) and starts the reader thread once. Reads books under the lock and copies; never blocks on the network."""
+    try:
+        if not lr_ws_on(now):
+            LR_WS["state"] = "off"
+            return {}
+        held = LR_ST.get("held") or ()
+        want = tuple(sorted(set(tickers), key=lambda t: (t not in held, t))[:int(LR["ws_max_subs"])])
+        LR_WS["want"] = want
+        if LR["ws_connect"] is None:                           # no transport plugged in: nothing to start (the default one only refuses)
+            LR_WS["state"] = "needs_key"
+            return {}
+        lr_ws_ensure()
+        if LR_WS["state"] != "live":
+            return {}
+        out = {}
+        with LR_WS["lock"]:
+            for t in want:
+                b = LR_WS["books"].get(t)
+                if b is not None and t in LR_WS["subbed"]:
+                    bid, ask, bz, az = lr_ws_top(b)
+                    if bid is not None or ask is not None:
+                        out[t] = (bid, ask, bz, az, "ws")
+        LR_WS["served"] += len(out)
+        return out
+    except Exception:
+        lr_err("ws")
+        return {}
+
+
+def lr_ws_loop(stop):
+    while not stop.is_set():
+        try:
+            lr_ws_step()
+        except Exception:
+            lr_err("ws")
+        if LR_WS["conn"] is None:
+            stop.wait(1.0)                                     # nothing to read: do not spin
+
+
+def lr_ws_ensure():
+    """Start the reader thread once, only while the websocket switch is on; lr_stop joins it with the other two. Never raises."""
+    try:
+        t = LR_WS["thread"]
+        if (t is not None and t.is_alive()) or LR["stop"] is None or LR["stop"].is_set():
+            return
+        t = LR_WS["thread"] = threading.Thread(target=lr_ws_loop, args=(LR["stop"],), daemon=True, name="live-rec-ws")
+        LR["threads"] = [x for x in LR["threads"] if x.name != "live-rec-ws"] + [t]
+        t.start()
+    except Exception:
+        lr_err("ws")
+
+
+def lr_ws_state_code():
+    return {"off": 0, "needs_key": 1, "fallback": 2, "connecting": 2, "live": 3}.get(LR_WS["state"], 0)
+
+
 def lr_quote_rows(targets, polled, now):
     """Rows for tickers whose bid/ask changed, or whose last row is `heartbeat` old. Source: this tick's poll, else the engine's
     PRICE_SEEN when it is fresher than `stale` seconds (no call)."""
@@ -49914,7 +50246,7 @@ def lr_quote_rows(targets, polled, now):
             if t in polled:
                 v = polled[t]
                 bid, ask, bsz, asz = v[0], v[1], (v[2] if len(v) > 2 else None), (v[3] if len(v) > 3 else None)
-                src, at = "book", now
+                src, at = (v[4] if len(v) > 4 and v[4] in ("book", "ws") else "book"), now
             else:
                 seen = PRICE_SEEN.get(t)
                 if not seen or now - seen[0] > LR["stale"]:
@@ -50212,7 +50544,8 @@ def lr_meta(now, force=False):
         base = hist[0][1]
         vals = {"at": now, "rows_min": per_min, "drops": float(LR_ST["drops"]), "errors": float(LR_ST["errors"]),
                 "rows": float(LR_ST["rows"]), "bad_recent": max(0.0, cum - base), "slow": float(LR_ST.get("slow", 0)),
-                "target_at": float(LR_ST.get("target_at", 0.0))}
+                "target_at": float(LR_ST.get("target_at", 0.0)), "ws_state": float(lr_ws_state_code()), "ws_frames": float(LR_WS["frames"]),
+                "ws_bad": float(LR_WS["bad"]), "ws_resyncs": float(LR_WS["resyncs"]), "ws_served": float(LR_WS["served"])}
         if LR_ST["last_write"]:                              # a restart must not overwrite the last real save with zero
             vals["last_write"] = float(LR_ST["last_write"])
         for w, n in (LR_ST.get("err_by") or {}).items():
@@ -50393,6 +50726,7 @@ def lr_stop(wait=5.0):
         if gone:
             LR_ST["log_state"] = None                       # a restart logs its first line again
             _lr_http_reset()                                # the kept-alive connection goes with the threads
+            lr_ws_drop(time.time(), "stop", fail=False)     # and so does the websocket reader's connection and its books
         return gone
     except Exception:
         lr_err("stop")
@@ -50419,6 +50753,24 @@ def lr_ro_uri(path):
     return Path(os.path.abspath(path)).as_uri() + "?mode=ro"
 
 
+def _lr_ws_view(v, m, flag):
+    """Add the websocket source's status field `ws` ('off' | 'needs_key' | 'fallback' | 'live') to the recorder's status dict, read from the
+    recorder's own lt_meta (so the web app's process sees the watcher's reader). The sentence is added to the line only when the websocket
+    switch is on, so with it off (the default) the line is exactly what it was. Never raises."""
+    try:
+        on = bool(flag) and bool(shared_flag("live_recorder_ws", default=False, strict=True))
+        code = int(m.get("ws_state", 0)) if on else 0
+        name = {0: "off", 1: "needs_key", 2: "fallback", 3: "live"}.get(code, "off")
+        v = dict(v, ws=name if on else "off")
+        if code and not v.get("hide") and v.get("state") in ("recording", "idle", "none", "trouble"):
+            say = {"off": "off", "needs_key": "Kalshi's live feed needs a key, so it is not used; polling instead",
+                   "fallback": "live feed not connected; polling instead", "live": "live feed on"}[name]
+            v["line"] = v["line"].rstrip(".") + f" Book source: {say}."
+        return v
+    except Exception:
+        return v
+
+
 def live_recorder_view(now=None, max_age=10):
     """The status line for the health view: {'on', 'hide', 'state', 'line', ...} read from the recorder's own file (so the web app's
     process sees the watcher's recorder). Plain English only; no money. 'hide' is true when the switch is off (nothing worth showing).
@@ -50430,6 +50782,7 @@ def live_recorder_view(now=None, max_age=10):
         if v is not None and 0 <= now - at < max_age:
             return v
         flag = bool(shared_flag("live_recorder", strict=True))
+        m = {}
         if not flag:
             v = {"on": False, "hide": True, "state": "off", "line": "Live recorder: off."}
         elif ROLE_BACKUP:
@@ -50437,7 +50790,6 @@ def live_recorder_view(now=None, max_age=10):
         else:
             import sqlite3
             p = lr_path()
-            m = {}
             if os.path.exists(p):
                 db = sqlite3.connect(lr_ro_uri(p), uri=True, timeout=2)
                 try:
@@ -50467,6 +50819,7 @@ def live_recorder_view(now=None, max_age=10):
                 v = dict(base, state="idle", line=f"Live recorder: on; no game is being recorded right now (last saved {_lr_ago(now - lw)}).")
             else:
                 v = dict(base, state="none", line="Live recorder: no game recorded yet.")
+        v = _lr_ws_view(v, m, flag)
         LR_ST["view"] = (now, v)
         return v
     except Exception:
