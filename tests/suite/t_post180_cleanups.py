@@ -132,23 +132,14 @@ ok("a row the select did not see leaves its pending entry (counted once, never z
 E.CH_GRAD.update(ran=0.0)
 E.chooser_grad_refresh(NOW + 1, force=True)
 ok("the next refresh sees the saved row: total moves in and the entry goes together, once", E.CH_GRAD["pend"] == [] and abs(E.chooser_grad_used(NOW + 1) - 3.0) < 1e-9)
-# the candidate loop's switch is cleared even if the loop raises
-src = open(E.__file__).read()
-i = src.index("_fa_pass_begin()  "); j = src.index("_fa_pass_end()", i)
-ok("auto_sell_now clears the candidate-loop read in a finally", "finally:" in src[j - 60:j])
-
-# 5. one Full auto read per candidate loop, same answers
+# 5. the act-time check reads Full auto fresh for every candidate (the per-pass cache this section once tested was removed, docs/changes/fa-pass-dead-cache-cleanup)
 calls = []
 FC = {"v": {"on": True, "brake": None, "cap": 10.0}}
 E.fa_check = lambda **k: (calls.append(k), dict(FC["v"]))[1]
 E.auto_cap_reached = lambda: False
 fresh(); E.CH_GRAD.update(limit=10.0)
 r_plain = [E.chooser_grad_act_ok("T%d" % i, 0.5, NOW) for i in range(5)]
-ok("outside a pass: one read per candidate (unchanged)", len(calls) == 5)
-del calls[:]
-E._fa_pass_begin()
-r_pass = [E.chooser_grad_act_ok("T%d" % i, 0.5, NOW) for i in range(5)]
-ok("inside the candidate loop the act-time check still reads fresh (post-181: on / brake never come from a remembered copy), the same answers", len(calls) == 5 and r_pass == r_plain)
+ok("one Full auto read per candidate", len(calls) == 5)
 del calls[:]
 FC["v"] = {"on": True, "brake": {"kind": "day"}, "cap": 10.0}
 ok("a brake that landed mid-loop is seen by the very next candidate", E.chooser_grad_act_ok("T9", 0.5, NOW)[0] is False and len(calls) == 1)
@@ -156,19 +147,9 @@ res = []
 FC["v"] = {"on": True, "brake": None, "cap": 10.0}
 t = threading.Thread(target=lambda: res.append(E.chooser_grad_act_ok("TX", 0.5, NOW)))
 n0 = len(calls); t.start(); t.join()
-ok("another thread never reads the pass's copy", len(calls) == n0 + 1 and res[0][0] is True)
-E._fa_pass_end(); del calls[:]
-E.chooser_grad_act_ok("T1", 0.5, NOW); E.chooser_grad_act_ok("T2", 0.5, NOW)
-ok("after the loop ends every candidate reads fresh again", len(calls) == 2)
-E._fa_pass_begin(); E.FA_PASS["at"] = time.time() - 60; del calls[:]
-E.chooser_grad_act_ok("T1", 0.5, NOW); E.chooser_grad_act_ok("T2", 0.5, NOW)
-ok("a pass left open (an error) stops being trusted after 30 seconds", len(calls) == 2)
-E._fa_pass_end()
-i = ENG.index("def auto_sell_now(")
-b = ENG.index("_fa_pass_begin()", i)
-ok("the sell pass opens and closes the candidate loop around the per-combo scan",
-   b < ENG.index('for t, h in list(MINE["hold"].items()):', b) < ENG.index("_fa_pass_end()", b) < ENG.index("chooser_ask_run(ask_later", b)
-   and ENG.index("_fa_pass_end()", b) - ENG.index('for t, h in list(MINE["hold"].items()):', b) < 12000)
+ok("another thread reads fresh too", len(calls) == n0 + 1 and res[0][0] is True)
+ok("the dead per-pass cache is gone", not any(x in ENG for x in ("FA_PASS", "_fa_pass_begin", "_fa_pass_end", "_fa_check_pass")))
+ok("auto_sell_now no longer wraps its candidate loop in a try / finally for it", "_fa_pass" not in ENG[ENG.index("def auto_sell_now("):ENG.index("def auto_sell_now(") + 40000])
 
 
 # ---- post-180 cleanups 2 (docs/changes/254): the count is read under the lock, and a failed read keeps the old totals (fails closed)

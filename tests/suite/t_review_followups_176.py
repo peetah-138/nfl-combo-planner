@@ -100,7 +100,7 @@ finally:
 ok("N4 an error after the order was sent goes to the unknown-outcome handler", "sent = True" in hs and "_chooser_hedge_unknown(t, lab, out)" in hs
    and hs.index("sent = True") < hs.index("place_hedge(t, hg=hg, auto=True)"))
 asn = func_src("auto_sell_now")
-ok("N3 hedge and double down do not start past the pass budget", asn.index("AUTO_CASH_BUDGET:\n                                continue") < asn.index("chooser_hedge_pick(t, h)"))
+ok("N3 hedge and double down do not start past the pass budget", asn.index("AUTO_CASH_BUDGET:\n                            continue") < asn.index("chooser_hedge_pick(t, h)"))
 out = []
 E.MINE.setdefault("hold", {})
 unk = {}
