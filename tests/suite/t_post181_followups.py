@@ -119,7 +119,7 @@ def filled(path):
                      "create table lt_game(ts real, league text, game text, team_a text, team_b text, score_a int, score_b int, period text, clock text, poss text, frac real, poss_side text);")
     return fill(db)
 LRV = dict(E.LR)
-E.LR.update(vacuum_every=21600.0, vacuum_min_mb=1)
+E.LR.update(vacuum_every=21600.0, vacuum_min_mb=1, vacuum_margin=0)
 for kind in ("old", "new"):
     p = os.path.join(TMP, "v_%s.db" % kind)
     if kind == "new":
@@ -143,7 +143,13 @@ ok("a file with little free space is left alone", E.lr_vacuum(db, NOW) is False)
 E.LR.update(LRV)
 E.LR_ST["http"] = E.requests.Session(); E.LR["threads"] = []
 ok("lr_stop closes the recorder's session", E.lr_stop(1) is True and E.LR_ST["http"] is None)
-ok("the free-disk margin for the one-time VACUUM is 2x the file", "total * page * 2:" in ENG)
+ok("the free-disk margin for the one-time VACUUM is 2x the file plus a fixed 1 GB", "total * page * 2 + LR[\"vacuum_margin\"]:" in ENG and E.LR["vacuum_margin"] == 1 << 30)
+_free = E.shutil.disk_usage
+E.shutil.disk_usage = lambda p: type("U", (), {"free": 3 * (1 << 20) + (1 << 29)})()          # more than 2x a small file, but under the extra 1 GB
+E.LR.update(vacuum_every=21600.0, vacuum_min_mb=1, vacuum_margin=1 << 30)
+pm = os.path.join(TMP, "v_margin.db"); dbm = filled(pm); E.LR_ST["vac_at"] = 0.0
+ok("an old-format file is not converted when the free disk is under 2x plus the 1 GB margin", E.lr_vacuum(dbm, NOW) is False and dbm.execute("pragma auto_vacuum").fetchone()[0] != 2)
+E.shutil.disk_usage = _free; dbm.close()
 ok("the trim runs only from the prune (the writer's hourly housekeeping), not from the collector or any sell code", ENG.count("lr_vacuum(") == 2 and "lr_vacuum(db, now)" in ENG[ENG.index("def lr_prune("):ENG.index("def lr_vacuum(")])
 ok("the new recorder code names no money lock and never touches the price caches or the shared cooldown",
    not re.search(r"PRICE_SEEN\[|BOOK_DEPTH\[|ACCT_COOL\[|_cool_start|SELL_LOCK", ENG[ENG.index("def lr_vacuum("):ENG.index("def lr_collect_loop(")]))
