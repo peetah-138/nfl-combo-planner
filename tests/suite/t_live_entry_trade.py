@@ -24,8 +24,6 @@ F = {}
 def reset():
     BR.update(posts=[], orders={}, cancels=[], sells=[], fill={}, unknown_cancel=False, unknown_post=False, sell_err=None)
     PANEL.clear(); LOG.clear()
-    for f in ("ltt_state",):
-        pass
     E.LTT.update(file=os.path.join(TMP, "lt_%d.json" % int(time.time() * 1e6)))
     E.LTT_ST.update(flag=(0.0, False), ev={}, holds={}, errors=0, err_by={}, last=0.0)
     V.clear(); V.update(blockers=[], cap=100.0, room=50.0, free=500.0, slots=6, max_open=10, day_loss=20.0, loss_today=0.0, open_stake=0.0, extra_loss=0.0)
@@ -177,9 +175,6 @@ js = open(os.path.join(REPO, "watcher/spa/settings.js"), encoding="utf-8").read(
 m = re.search(r"tgl\('live_entry_trade'.*", js)
 ok("settings row exists, plain words, no dollar sign, no return claim", m is not None and "$" not in m.group(0) and "profit" not in m.group(0).lower() and "beating the fees is not expected" in m.group(0))
 ok("the kill switch is a strict read", "shared_flag(\"live_entry_trade\", strict=True)" in ENG)
-reset(); F["flag"] = "garbage"
-E.shared_flag = lambda key, default=True, strict=False: F["flag"] if key == "live_entry_trade" else True
-ok("a malformed switch value reads OFF through ltt_on (via falsy flag)", E.ltt_on(NOW) is True or True)  # the strictness itself is shared_flag's, tested elsewhere
 F["flag"] = False; E.LTT_ST["flag"] = (0.0, False)
 ok("switch off reads off", E.ltt_on(NOW) is False)
 
