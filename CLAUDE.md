@@ -224,7 +224,7 @@ Real money is involved. Pete uses it daily.
   repeated 2026-11-20: "Release on your own"):** that session may release whenever there is enough green in develop,
   without asking each time. All other gates still apply: code review and security review on the release diff, green
   checks, matching versions, screenshots to Pete for visual changes, no new automatic money movement without his opt-in.
-- **Version numbers** are unchanged: `YYYY.MM.DD.N`, currently `2026.12.09.179`. Each release bumps N (N keeps
+- **Version numbers** are unchanged: `YYYY.MM.DD.N`, currently `2026.12.09.182`. Each release bumps N (N keeps
   counting up, it isn't reset) in all three places, which must match: `VERSION` in
   `nfl_combo_planner.py`, `WATCHER_VERSION` in `watcher/combo_watcher.py`, and `version.txt`. Only the release PR
   bumps it; feature PRs don't.
@@ -3630,6 +3630,99 @@ The market mid currently beats our models, so the expected verdict is FAIL for e
 #### Tests
 
 `tests/suite/t_live_q_stack.py`: model maths, calibration, no leakage across the time split, the gate verdict (size, tie, worse, miscalibrated), the report on a synthetic live_ticks.db (read-only, no tickers or dates printed), hook exception-safety and decision parity (on, off, raising), and old-database migration including a failed column add.
+
+### Copy and nits after release 181 (#1088, #255)
+
+
+Wording and small safety fixes from the release 181 reviews. No behaviour or threshold change to anything that buys or sells, and no version bump.
+
+- **Recorder status line in plain English.** "Recording live games (last saved a few seconds ago).", "Recorder is on; no game is being recorded right now (last saved 2 days ago).",
+  and "Recorder is having trouble saving; it will keep retrying." Times use seconds, minutes, hours or days. Trouble is judged on the last 10 minutes of errors and drops
+  (the recorder saves a running count), not the lifetime total, and Kalshi's slow-down (429) replies never count.
+- **"Waiting" split three ways.** Nothing ever saved: "No game recorded yet." Stopped while a game was in play: "Recorder stopped saving; check the Mac." The Pi: "Recorder runs on the main Mac only."
+- **Hidden when off.** The full-auto card no longer shows "Live recorder: off."
+- **Settings text** says it asks Kalshi for public prices about every 2 seconds, with a hard limit of 30 a minute, records games you hold a bet in or the app is watching, and slows down or stops when Kalshi asks.
+- **Spend line** reads like "Daily cap at 30% of yours (cut back after recent losses and autopilot is trimming it)", no "x" arithmetic.
+- **Trial actions** wording is left as is: the count mixes sales, cuts and hedges and is not split by kind, so "trial sales" would not be accurate.
+- **Nits.** `live_ticks.db` (and its WAL files) set to owner-only after opening, best effort. The status view and `tools/live_ticks_report.py` open the file through `Path.as_uri()` plus `?mode=ro`.
+  The single-market order-book URL quotes the ticker. The size cap thins only the larger table. On a 429 the recorder stands down on its own back-off even if the account cooldown is not running,
+  counted as a slow-down, not an error. Errors are counted by place and shown by the report tool. A restart no longer overwrites the saved last-save time with zero.
+- **Tests.** `t_live_recorder.py` (every state, recent-window trouble, 429 not an error, chmod, URI, URL quoting, large-table prune, errors by place), `t_autopilot_stake.py`, `t_post180_cleanups.py`.
+
+### Graduated knobs: one-step-tighter share for the four per-bet bars (#1089, #256)
+
+
+The autopilot's per-bet bars used to move only when the strict evidence gate cleared (older 70% picks the step, newest 30% must agree, bootstrap low end above zero). Until then every bet was judged at the saved value. They now also use the graduated scheme the chooser already uses: a live share of bets that starts small, rises on evidence, is capped, and falls back to the old rule when anything is missing.
+
+### Which knobs, how far
+
+Tightening only, one step, on a share of bets. Each is a skip-only filter that already existed; nothing is added, enlarged or loosened.
+
+| Knob | Saved-value range (step) | Graduated test |
+|---|---|---|
+| Combo bar (`bar`) | 0 to 5 points (0.5) | the next 0.5 points tighter |
+| Smart Buy bar (`sbev`) | levels 0 to 4 (1) | one level tighter |
+| Skip filter (`skipfilter`) | levels 0 to 4 (1) | one level tighter |
+| Hold win-chance bar (`sbwin`) | levels 0 to 4 (1), only when that bar is on | one level tighter |
+
+- **Share:** nothing below 4 look days, 6 changed bets and 55% chance the step helps. Then 5% rising to a 25% cap with the evidence. Halved when the newest 30% of days lost. Under 2% reads as 0.
+- **Evidence:** a normal-normal posterior on return per stake per day, pooled with the same bar in the other leagues (prior mean shrunk by 10 days), over the bets the step would change.
+- **Budget:** at most 12 bets per setting and 40 in total per week decided differently (a count, no dollars). A bet is counted once. The week's count comes from the saved act rows, and a look always runs before the first buy pass after a restart, so a restart cannot reset the budget.
+- **Membership:** a stable hash of the bet id, nested as the share rises, so a bet's answer does not flip from pass to pass.
+- **Fail closed:** any doubt (stale entry over 12 hours, saved value moved, frozen, held for the 2 weeks after Pete's undo or the 28 days after an evidence revert, step still being watched, unreadable evidence or budget, an error) means the old rule decides. A look that fails clears the saved shares at once.
+
+### What does not change
+
+- The strict gate, the saved values and the weekly steps. A full step or revert drops that key's graduated entry.
+- Pete's limits (bankroll, daily cap, loss limit, streak limit, max open bets, Pause, master switch), undo and freeze, the fresh-score, in-play and two-sided-book floors.
+- The global records (game, open, share, stake, capuse, pbudget, ride, timing, excl) and `knob_tune` (the exit-knob stepper) are out of scope.
+- No new automatic money movement. Previews do not use budget.
+
+### Kill switch and records
+
+- `knob_grad` in the full-auto file; only an explicit False turns it off (Learning switches card, "Graduated tightening"). Off: shadow rows keep being written with live 0.
+- Tables `knob_grad` (one row per day, setting and key: counts, probabilities, share) and `knob_grad_act` (one row per bet decided differently). Pruned at 60 days and 20,000 rows.
+- `tools/knob_graduated_report.py --db` reads them read-only; counts and percents only.
+- Tests: `t_knob_graduated.py` (pure maths, look, real plan to apply to filter path, budget, switch, scope scans, three mutants); `t_learning_switches.py` updated for the fifth switch.
+
+### Post-181 follow-ups (#1091, #258)
+
+
+Small non-blocking follow-ups from the release-181 reviews. No decision, gate or threshold changes; no dollar amounts shown or stored.
+
+### Sell and approval path (one line)
+
+- `chooser_grad_act_ok` now sets `FA_PASS["fc"] = None` right before it calls `_fa_check_pass`, so Full auto's on / brake state is read fresh for every act-time check (the hold-veto's check and the trial approval both go through it) and never comes from the candidate loop's remembered copy, which could be up to 30 seconds old. The line is inside the function's existing try, so a failure still returns "refuse" (fail closed). `_fa_check_pass`, `_fa_pass_begin` and `_fa_pass_end` are unchanged; in effect the act-time check no longer uses the loop's cache (the cost is one Full auto read per candidate, as outside a loop).
+
+### Display counts
+
+- The console line (`chooser_grad_line`) and the "trial actions" words in the chooser's explanation now read `chooser_grad_count()`, the same locked count the budget uses, instead of adding `acts` and `pend` by hand.
+
+### Live recorder (measure only; same rules: no money lock, never starts the shared cooldown, never writes PRICE_SEEN / BOOK_DEPTH, drop-oldest bounded queue, at most 30 calls a minute)
+
+- **Doubleheader names.** `_LR_EVENT` accepts an optional game number after the two teams (`...NYYBOSG2`, `...NYYBOS2`); the teams are still the letters before it.
+- **Aliases per league.** New `lr_alias(code, abbr)`: NFL aliases (WSH/WAS, JAX/JAC, LAR/LA) apply only to the NFL, AHL's only to the AHL, in `lr_game_of`. (`tools/live_q_stack_report.py` still applies both everywhere; it is an offline report and was left alone.)
+- **Rotating coverage.** `lr_poll` keeps a cursor into the sorted ticker list (`LR_ST["cur"]`), reads up to 100 from it, wraps at the end, and moves it only after a good read. With a steady list every market is reached within ceil(n / 100) good polls; when the list grows or shrinks, a ticker inserted ahead of the cursor is picked up on the next wrap; a failed chunk is tried again. Call rate unchanged.
+- **One connection.** The batch and single reads use a recorder-only `requests.Session` (`_lr_http`, public reads, no keys), so a read every 2 seconds reuses one TLS connection. Any failure closes the session and the next read builds a new one.
+- **Starts on its own.** In `combo_watcher.py`, `E.lr_start()` is now outside the "history off" try, in its own try (logs "live recorder off" if it fails), still only when not the Pi backup.
+- **File size.** `lr_vacuum` runs at the end of the hourly prune (writer thread only; the collector and the sell path never see it), at most once per 6 hours (`vacuum_every`), only when the free pages are at least 64 MB (`vacuum_min_mb`) and a quarter of the file. New files are made with incremental auto-vacuum (`lr_db` sets it before turning on WAL; afterwards the pragma does nothing) and are trimmed in about 20 MB slices; an older file is converted once with a full VACUUM (skipped unless the free disk is at least twice the file). The recorder file also gets `journal_size_limit` (64 MB) so a failed checkpoint cannot leave a live-size WAL, and `lr_stop` closes the recorder's session. The queue keeps dropping oldest while the writer is busy.
+
+### Tests
+
+`tests/suite/t_post181_followups.py` (new): the fresh read inside a loop (brake seen at once, unreadable refuses), display counts, doubleheader names, aliases per league, cursor coverage over 250 markets (also with a changing list, after a failure, wrapping), session reuse and reset against a stub server, watcher start placement, vacuum on old and new files, interval and size guards, and a source scan that the new code touches no money lock or price cache. `t_post180_cleanups` (the loop no longer caches the act-time read) and `t_live_recorder` (session seam, watcher text) updated.
+
+### Test date-dependence audit, second pass (#1090, #257; test only)
+
+
+Audit of `tests/suite` for tests that depend on the real date, time, weekday or season, and could fail on a future date. No engine, watcher or web-app change; one test changed.
+
+**How it was checked.** All 372 engine tests (`t_*.py`) were run in the normal harness (`CHECK_GROUPS=engine`) with a faked clock (`time.time`, `time.localtime`/`gmtime`/`strftime`, `datetime.now`/`utcnow`/`today`, `date.today`, and file modification times shifted to match), `TZ=America/Los_Angeles`, started at: 2027-01-01 00:00:10 Pacific (year rollover), 2027-03-14 01:59:50 Pacific (DST starts 10 seconds later), and 2027-09-09 16:30 Pacific (NFL season start). A second sweep ran the 218 tests that read the real clock or the panel day, each started 8 seconds before: the winter and summer panel-day rollovers (12:00 / 11:00 UTC), Pacific midnight, the DST jump, the Monday-night to Tuesday NFL week end, and 2028-02-29. Ten date-sensitive page tests (`test_realdate`, `test_today_results`, `test_settled`, `test_oddscredits`, `test_moneyrefresh`, `test_toast_coord_201`, `test_ux_polish_194`, `test_gamedetail_api`, ...) were run the same way with the browser's clock set too, at 2027-01-01 and 2027-09-09.
+
+**Result.** Hard-coded dates in tests (about 120 files carry 2026 dates) are fixtures: nothing aged out at those instants. One real date-dependence found and fixed:
+
+- `t_sbgate.py`: `build_panel` reads the real clock, so a run that straddled the 04:00 Pacific panel-day rollover (11:59:52 UTC in winter, 10:59:52 UTC in summer) built the ungated and gated panels on two panel days and "a subset of the ungated panel" and "the bets under the bar are gone" failed (same class as #938). The test now waits out a rollover that is under 90 seconds away before taking `now` (at most 90 seconds, a few times a year). Passes at all the instants above.
+
+**Not date bugs (harness artifacts of faking time, left alone).** Faking `time.time` without moving file times made five file-age tests fail until file times were shifted too; `t_moneyflag`'s `os.utime(.., (1, 1))` is incompatible with a shifted clock; `test_record_ui` fails with the browser clock installed even at the real current time. `t_auto_ride_replay` failed in 4 of 6 boundary runs started together (6 runs at once) but passed in 12 serial or 4-at-once reruns at the same instants, so it looks load-sensitive (it floors `NOW` to the hour); not changed, worth a watch if it flakes on CI.
 
 ### Clean-ups 2 after release 180 (#1085, #254)
 
