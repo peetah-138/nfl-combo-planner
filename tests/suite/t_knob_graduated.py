@@ -279,6 +279,29 @@ E.store_x = _sx
 E._kg_tables()
 ok("_kg_tables does not mark the tables ready when a create failed, and does when they worked", failed_flag is False and E.KG_RUN["tables"] is True)
 
+# ---- post-183 follow-ups: a bet with no id never lands in `hits`; one skip record a day when both filters left the same bet out
+noid = [dict(item(i, pct=0.001), id=(None if i % 2 else "")) for i in range(300)]
+hn = set()
+_flip = E._kg_flip
+E._kg_flip = lambda *a, **k: (("bar", {"key": "bar:nba"}), None, False)      # every bet is a graduated hit
+try:
+    kn, hd = E.fal_filter(noid + [item(7001)], st, NOW, act=False, hits=hn)
+finally:
+    E._kg_flip = _flip
+ok("hits never holds a missing or empty id", None not in hn and "" not in hn, hn)
+ok("(same call) every bet was left out, and a bet with an id is still reported", len(hd) == 301 and hn == {"c7001"}, hn)
+ok("the hits guard is in the source", 'c.get("id") not in (None, "")' in inspect.getsource(E.fal_filter))
+_c = item(9001)
+E.store_x("delete from skip_learn")
+E.SKIPL["seen"].clear()
+E._skipl_bet(_c, NOW, "graduated tightening", {"league": "nba"}, now=NOW)
+E._skipl_bet(_c, NOW, "autopilot filter (bar / smart buy level / skip-filter level / hold win-chance bar / game limit)", {"league": "nba"}, now=NOW)
+_r = E.store_rows("select * from skip_learn where src='fa_filter'")
+ok("a bet left out by the graduated share AND the regular filter the same day is logged once, first reason stands", len(_r) == 1 and _r[0]["why"] == "graduated tightening", _r)
+E.SKIPL["seen"].clear()
+E._skipl_bet(_c, NOW, "something else entirely", {}, now=NOW)
+ok("a different kind of skip for that bet is still its own record", len(E.store_rows("select * from skip_learn where src='fa_filter'")) == 2)
+
 # ---- mutants: each breaks one guard; the guard's check must then fail
 SRC = open("wahome/engine.py").read()
 
