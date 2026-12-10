@@ -49531,11 +49531,11 @@ def lte_stop(wait=5.0):
 LR = {"tick": 1.0, "poll_every": 2.0, "heartbeat": 10.0, "calls_per_min": 30, "q_max": 20000, "write_every": 2.0, "batch": 2000,
       "max_games": 30, "max_tickers": 200, "chunk": 100, "pre_secs": 600, "legs_every": 60.0, "stale": 15.0, "keep_days": 30, "max_mb": 400, "prune_every": 3600.0, "vacuum_every": 21600.0, "vacuum_min_mb": 64, "vacuum_margin": 1 << 30,
       "back_base": 5.0, "back_max": 120.0, "flag_every": 5.0, "trouble_window": 600.0, "trouble_n": 20,
-      "unheld_leagues": ("nfl", "nba", "nhl", "ncaaf", "ncaamb", "ncaawb"), "unheld_games": 10, "unheld_every": 30.0, "catalog_age": 3600.0, "file": None, "fetch": None, "threads": [], "stop": None}
+      "unheld_leagues": ("nfl", "nba", "nhl", "ncaaf", "ncaamb", "ncaawb"), "unheld_games": 10, "unheld_every": 30.0, "catalog_age": 3600.0, "log_every": 300.0, "file": None, "fetch": None, "threads": [], "stop": None}
 LR_ST = {"q": None, "lock": threading.Lock(), "drops": 0, "errors": 0, "rows": 0, "last_write": 0.0, "wrote": [], "last_q": {},
          "game_sig": {}, "poll_at": 0.0, "calls": [], "back_until": 0.0, "fails": 0, "flag": (0.0, False), "db": None,
          "db_fail_at": 0.0, "prune_at": 0.0, "meta_at": 0.0, "view": (0.0, None), "ready": False, "rr": 0, "cur": 0, "vac_at": 0.0, "vacuums": 0, "legs": (0.0, None, {}),
-         "err_by": {}, "slow": 0, "bad_hist": [], "target_at": 0.0, "held": None, "curu": 0, "cat": (0.0, {}), "perm": False}
+         "err_by": {}, "slow": 0, "bad_hist": [], "target_at": 0.0, "held": None, "curu": 0, "cat": (0.0, {}), "perm": False, "log_at": 0.0, "log_state": None, "log_rows": 0, "held_games": 0, "unheld_games": 0}
 
 
 def lr_path():
@@ -49674,9 +49674,12 @@ def lr_targets(now):
         games[ev] = code
         res[t] = code
     LR_ST["held"] = set(res)                                  # held or watched: polled first, flagged held=1 in the quote rows
+    LR_ST["held_games"] = len(games)                          # for the 5-minute status log line only
     try:
-        for t, code in lr_unheld_targets(now, games, len(res)):
+        extra = lr_unheld_targets(now, games, len(res))
+        for t, code in extra:
             res[t] = code
+        LR_ST["unheld_games"] = len({"-".join(t.split("-")[:2]) for t, _ in extra})
     except Exception:
         lr_err("unheld")
     return res
@@ -50235,6 +50238,62 @@ def lr_vacuum(db, now):
         return False
 
 
+def lr_log(text):
+    """One plain line in the engine's log (stdout). Never raises."""
+    try:
+        print("live recorder: " + text, flush=True)
+    except Exception:
+        pass
+
+
+def lr_status_text():
+    """The recorder's plain-English status without the 'Live recorder:' lead and the final period. Never raises."""
+    try:
+        line = str((live_recorder_view() or {}).get("line") or "status not available")
+        if line.lower().startswith("live recorder:"):
+            line = line[len("live recorder:"):]
+        return line.strip().rstrip(".") or "status not available"
+    except Exception:
+        return "status not available"
+
+
+def lr_db_mb():
+    """Size of the recorder's file with its -wal and -shm, in whole MB (0 when missing). Never raises."""
+    try:
+        p = lr_path()
+        return int(sum(os.path.getsize(p + x) for x in ("", "-wal", "-shm") if os.path.exists(p + x)) / 1048576)
+    except Exception:
+        return 0
+
+
+def lr_log_status(now=None, force=False):
+    """The visibility line: one log line every `log_every` seconds while the recorder is on, one when it turns on and one when the
+    switch turns it off. Called from the writer thread (no thread of its own). Reads the recorder's own counters only: no Kalshi
+    call, no money path, no lock but its own. Returns the line written or None. Never raises."""
+    try:
+        now = time.time() if now is None else now
+        on = bool(lr_on(now))
+        was = LR_ST["log_state"]
+        LR_ST["log_state"] = on
+        if not on:
+            if was:
+                lr_log("switched off; nothing is being recorded")
+                return "off"
+            return None
+        if not force and was and 0 <= now - LR_ST["log_at"] < LR["log_every"]:
+            return None
+        rows = int(LR_ST["rows"])
+        last = LR_ST["log_at"]
+        n = max(0, rows - int(LR_ST["log_rows"])) if last else 0
+        LR_ST["log_at"], LR_ST["log_rows"] = now, rows
+        line = (f"{lr_status_text()} rows_last_5m={n} drops={int(LR_ST['drops'])} errors={int(LR_ST['errors'])} "
+                f"held_games={int(LR_ST['held_games'])} unheld_games={int(LR_ST['unheld_games'])} db_mb={lr_db_mb()}")
+        lr_log(line)
+        return line
+    except Exception:
+        return None
+
+
 def lr_collect_loop(stop):
     while not stop.is_set():
         try:
@@ -50250,6 +50309,7 @@ def lr_write_loop(stop):
             lr_flush()
         except Exception:
             lr_err("loop")
+        lr_log_status()
         stop.wait(LR["write_every"])
 
 
@@ -50265,6 +50325,7 @@ def lr_start():
                          threading.Thread(target=lr_write_loop, args=(stop,), daemon=True, name="live-rec-write")]
         for t in LR["threads"]:
             t.start()
+        lr_log("started")
         return True
     except Exception:
         lr_err("start")
@@ -50280,7 +50341,9 @@ def lr_stop(wait=5.0):
         for t in LR["threads"]:
             t.join(max(0.0, end - time.time()))
         gone = not any(t.is_alive() for t in LR["threads"])
+        lr_log("stopped" if gone else "stop requested; a thread is still finishing")
         if gone:
+            LR_ST["log_state"] = None                       # a restart logs its first line again
             _lr_http_reset()                                # the kept-alive connection goes with the threads
         return gone
     except Exception:
