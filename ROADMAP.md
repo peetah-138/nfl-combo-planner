@@ -82,6 +82,9 @@ Items are grouped by what they're waiting on: **you (Pete)**, **data**, or **jus
 - **Learned selling guards, follow-ups:** make the flex-sell 85% backstop learned too (smart sell more's old fixed 50% floor is now
   per-league evidence through `more_prog_floor`, #193), once #479 has records to learn from.
 
+### In-game trading (design: docs/design/in_game_trading.md; S0 report shipped, nothing trades)
+- Run `python3 tools/live_entry_report.py` as the recorder gathers games. It prints COLLECTING until a league has 40+ holdout games on 5+ days and 150+ signals; a PASS only earns a shadow recorder (S1), never a live order. S1 and S2 are separate, reviewed PRs.
+
 ### Panel pipeline, long shots and in-play (issue #341, #348)
 - **Long shots:** confirm Kalshi's fee on combo (RFQ) trades and set `LONGSHOT["fee_rate"]`; tune the leg band
   (65-80%) and the 7% hit floor from `longshot_log`, and learn a long shot's route (hold vs cash out) from its record
