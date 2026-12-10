@@ -39,7 +39,7 @@ ok("the backup sentence sits lower-case after the label", E.card_reason(E.CARD_B
 ok("a sell line under the loss label shows the lower-case backup sentence", E.card_reason(E.CARD_LINES["sell"], loss=True).startswith("the backup rule"))
 ok("the other card lines are unchanged", E.card_reason(E.CARD_LINES["hold"]) == "selling now would give up more than it locks in")
 ok("the full backup line is unchanged for a standalone line", E.CARD_BACKUP_LINE.startswith("The backup rule"))
-ok("spend line says cautious, not brake", E._fa_spend_line(1, 0.6, 0.81) == "Daily cap at 30% of yours (cautious 50% x autopilot 60%); bets at 40% size.")
+ok("spend line says cautious, not brake", E._fa_spend_line(1, 0.6, 0.81) == "Daily cap at 30% of yours (cut back after recent losses and autopilot is trimming it); bets at 40% size.")
 rows = E.chooser_why_lines({"nba": {"verdict": "COLLECTING", "n": 4, "need": 20, "frac": 0.1, "used": 0.2, "back": 0}}, "Sell")
 ok("trial line says actions (it counts vetoes and hedges too)", bool(rows) and "of 10 trial actions)" in rows[0] and "trial acts)" not in rows[0])
 E.CFG.update(chooser_live=True, chooser_shadow=True, chooser_graduated=False)
@@ -148,10 +148,10 @@ ok("outside a pass: one read per candidate (unchanged)", len(calls) == 5)
 del calls[:]
 E._fa_pass_begin()
 r_pass = [E.chooser_grad_act_ok("T%d" % i, 0.5, NOW) for i in range(5)]
-ok("inside the candidate loop: one read for five candidates, the same answers", len(calls) == 1 and r_pass == r_plain)
+ok("inside the candidate loop the act-time check still reads fresh (post-181: on / brake never come from a remembered copy), the same answers", len(calls) == 5 and r_pass == r_plain)
+del calls[:]
 FC["v"] = {"on": True, "brake": {"kind": "day"}, "cap": 10.0}
-E.FA_PASS["fc"] = None                          # (what a hedge does after it may have bought)
-ok("after a hedge the next candidate reads fresh", E.chooser_grad_act_ok("T9", 0.5, NOW)[0] is False and len(calls) == 2)
+ok("a brake that landed mid-loop is seen by the very next candidate", E.chooser_grad_act_ok("T9", 0.5, NOW)[0] is False and len(calls) == 1)
 res = []
 FC["v"] = {"on": True, "brake": None, "cap": 10.0}
 t = threading.Thread(target=lambda: res.append(E.chooser_grad_act_ok("TX", 0.5, NOW)))

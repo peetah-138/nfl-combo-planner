@@ -11,6 +11,12 @@ E.DISCOUNT_FILE = os.path.join(E.HERE, "disc.json")
 E.leg_score = lambda l: None
 E.SMART_CACHE.update(at=time.time() + 1e6, d={})
 ok = lambda n, c: print(("PASS " if c else "FAIL ") + n)
+# The panel day rolls over at 04:00 Pacific (12:00 UTC in winter, 11:00 UTC in summer). build_panel reads the real clock too, so a run
+# that straddled a rollover built the ungated and gated panels on two panel days and the subset checks failed by chance (found by a
+# faked-clock run at 11:59:52 UTC). The pool times must stay near the real clock, so instead of snapping `now`, wait out the rollover
+# when it is under 90 s away (at most that long, about twice a year of runs).
+while E._panel_day(time.time() + 90) != E._panel_day(time.time()):
+    time.sleep(2)
 now = time.time()
 
 

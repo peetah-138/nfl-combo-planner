@@ -14,13 +14,14 @@ LIM = ("bank", "cap", "max_open", "streak", "day_loss")
 E._fa_update(lambda s: s.update(on=True, gate="passed", bank=250, cap=25, max_open=9, streak=3, day_loss=15))
 before = {k: E.fa_state()[k] for k in LIM}
 
-ok("default: all four read ON", all(x["on"] for x in E.ap_switch_states()) and [x["key"] for x in E.ap_switch_states()] == ["chal_confirm", "sbwin", "clv_veto", "edge_decay"])
+ok("default: all five read ON", all(x["on"] for x in E.ap_switch_states()) and [x["key"] for x in E.ap_switch_states()] == ["chal_confirm", "sbwin", "clv_veto", "edge_decay", "knob_grad"])
 ok("each switch has a name and one sentence", all(x["name"] and x["text"].endswith(".") for x in E.ap_switch_states()))
 
 for key, setter, consumer in (("chal_confirm", E.chal_confirm_set, lambda: E._chal_on(E.fa_state())),
                               ("sbwin", E.sbwin_set, lambda: E._sbwin_on(E.fa_state())),
                               ("clv_veto", E.clv_veto_set, lambda: E.clv_veto_on(E.fa_state())),
-                              ("edge_decay", E.edge_decay_set, lambda: E._edge_decay_on(E.fa_state()))):
+                              ("edge_decay", E.edge_decay_set, lambda: E._edge_decay_on(E.fa_state())),
+                              ("knob_grad", lambda on: E.ap_switch_set("knob_grad", on), lambda: E._kg_on(E.fa_state()))):
     n0 = len(E.fa_state().get("lessons", {}).get("log", []))
     good, msg = setter(False)
     ok(key + ": off writes an explicit False", good and raw().get(key) is False, raw().get(key))
@@ -58,7 +59,7 @@ ok("log stays capped", len(E.fa_state()["lessons"]["log"]) <= E.FAL["log"])
 
 # fal_view carries the switches
 v = E.fal_view(E.fa_state())
-ok("fal_view has the switches list", isinstance(v.get("switches"), list) and len(v["switches"]) == 4, v.get("switches"))
+ok("fal_view has the switches list", isinstance(v.get("switches"), list) and len(v["switches"]) == 5, v.get("switches"))
 ok("switch rows carry no dollar text", "$" not in json.dumps(v["switches"]))
 
 # a broken file reads as ON and fails closed on write

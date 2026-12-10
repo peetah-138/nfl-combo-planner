@@ -13,7 +13,7 @@ from urllib.parse import quote, unquote
 import requests
 
 SEED = None  # leave as is
-VERSION = "2026.12.09.181"
+VERSION = "2026.12.09.182"
 UPDATE_URL = "https://raw.githubusercontent.com/peetah-138/nfl-combo-planner/main"   # new versions (your GitHub repo)
 
 # Starting values. The settings screen changes these for you and remembers them.
@@ -26863,7 +26863,8 @@ def _fa_spend_line(level, cap_use, stake_mult):
             tot = 1.0
             for _n, v in cap:
                 tot *= v
-            out.append(f"Daily cap at {round(tot * 100)}% of yours (" + " x ".join(f"{n} {round(v * 100)}%" for n, v in cap) + ")")
+            why = {"cautious": "cut back after recent losses", "autopilot": "autopilot is trimming it"}
+            out.append(f"Daily cap at {round(tot * 100)}% of yours (" + " and ".join(why.get(n, n) for n, _v in cap) + ")")
         if abs(size - 1.0) > 1e-9:
             out.append(f"bets at {round(size * 100)}% size")
         return (("; ".join(out))[0].upper() + ("; ".join(out))[1:] + ".") if out else None
@@ -26971,7 +26972,7 @@ def _fa_candidates(st, real, now, caut, log, quiet=False):
         return None
     if fal_on(st):                                        # (#144) skip-only: what the learned numbers say to leave out
         try:
-            items, held = fal_filter(items, st, now)
+            items, held = fal_filter(items, st, now, act=not quiet)
         except Exception as err:                          # a malformed value or any error: approve nothing this pass
             log("full auto lessons: nothing approved:", type(err).__name__, err)
             return None
@@ -30358,6 +30359,7 @@ def _fal_plan(st, now):
         console_note("autopilot clv (decay): " + repr(e4))
     pending = []                                             # (rec, chosen step): arbitrated after every record has looked
     explored = []                                            # keys held at the exploration floor this look (for the log line)
+    kg_in = {}                                               # (graduated) {rec: (by, passes)} for the four per-bet bars
     fresh_rec = {}                                           # (#189) per setting: new settled bets since its last step (missing = unreadable, fails closed)
     for rec, spec in AP_REG.items():
         s = {"n": None, "min": spec["min_n"](rec), "pass": False, "at": round(now), "note": ""}
@@ -30374,6 +30376,8 @@ def _fal_plan(st, now):
         unreadable = []                                      # leagues whose rows could not be read this look (held, fail closed)
         try:
             by, passes = spec["load"](rec, now)
+            if rec in KG["recs"]:
+                kg_in[rec] = (by, passes)                    # (graduated) the look reads each record once; the share is worked out from the same rows
             s["n"] = sum(len(v) for v in by.values())
             fresh_rec[rec] = _ap_fresh_n(rec, sorted((r for v in by.values() for r in v), key=lambda r: r.get("k") or 0),
                                          float(steps.get(rec) or 0))   # (#189) new settled bets since this setting's last step (its partners read this)
@@ -30596,7 +30600,12 @@ def _fal_plan(st, now):
                 a = dict(a, ctx=_skipf_both_sides(now))      # read here, outside the file lock; only used in the log line
             a = dict(a, pace={o: float(steps.get(o) or 0) for o in (rec,) + tuple(AP_EXCL.get(rec, ()))})   # (#189) what the look saw: apply re-checks it
             actions.append(a)
-    return {"actions": actions, "status": status, "nochange": nochange, "clv": clv_state, "vetoes": vetoes, "explore": explored}
+    grad = {"rows": [], "entries": {}, "live": False}
+    try:
+        grad = kg_compute(st, vals, kg_in, L, now)
+    except Exception as e5:
+        console_note("knob graduated: " + type(e5).__name__)   # unreadable = no share (the old rule decides), nothing else changes
+    return {"actions": actions, "status": status, "nochange": nochange, "clv": clv_state, "vetoes": vetoes, "explore": explored, "grad": grad}
 
 
 def _explore_words(e):
@@ -30917,6 +30926,11 @@ def _fal_apply(s, plan, now):
                                   f"after fees.") if a["n"] else f"Kept the {_fal_name(key)} change: too few bets since to tell.",
                     ev={"n": a["n"]} if rec == "ride" else {"net": a["net"], "n": a["n"]})
                 lr["judged"] = True
+    try:
+        _kg_save(L, plan.get("grad"), s, now)                # (graduated) after any step above: an entry for a value that just moved is dropped
+    except Exception as err:
+        L["grad"] = {}
+        console_note("knob graduated save: " + type(err).__name__)
     L["status"] = status
     L["checked"] = round(now)
     if isinstance(plan.get("clv"), dict):
@@ -30949,7 +30963,20 @@ def fal_tick(st, now, log=print):
         plan = _fal_plan(st, now)
     except Exception as err:                                 # any error at all: no step
         log("full auto autopilot: no change:", type(err).__name__, err)
+        KG_RUN["failed"] = now                               # (graduated) shares from before this failed look stop at once, even if the file can't be written
+        try:
+            if (st.get("lessons") or {}).get("grad"):
+                def _kg_clear(s):
+                    raw, _why = _ap_raw_fa()                 # #665: a damaged saved file (e.g. the caution record) is never repaired-and-saved by this
+                    if raw is None:
+                        raise _ApRefuse("unreadable")        # nothing written; the memory flag above already stops the shares
+                    if isinstance(s.get("lessons"), dict):
+                        s["lessons"].pop("grad", None)
+                _fa_update(_kg_clear)
+        except Exception:
+            pass
         return False
+    kg_record(plan.get("grad"), now)                         # (graduated) shadow rows: the share each setting would get; counts and percents only
     ap_chal_pass(st, now)                                    # paper challengers: record only, never raises; only the veto-only step confirm (ap_chal_confirm) reads the rows
     try:                                                     # (step 8) propose only: a note for the card, nothing reads it to act
         tp = ap_timing_proposal(st, now)
@@ -31174,14 +31201,18 @@ def _chal_veto_words(info):
     return "the paper check could not be read"
 
 
-def fal_filter(items, st, now):
+def fal_filter(items, st, now, act=True):
     """(kept, held_back): `items` minus what the learned numbers say to leave out, same order, same stakes. Skip-only: it
     never adds or resizes a bet. At the start values it returns the items untouched without reading anything. An item
-    whose check can't be made is left out (fail closed). Raises ValueError for a malformed saved value."""
+    whose check can't be made is left out (fail closed). Raises ValueError for a malformed saved value. (Graduated knobs) a small
+    saved share of bets is also judged at the one-step-tighter value of the four per-bet bars (kg_entries; skip-only, `act` False
+    = a preview that counts nothing)."""
     vals, err = _fal_vals(st)
     if err:
         raise ValueError(err)
-    if not (vals["bar"] or vals["sbev"] or vals["skipfilter"] or vals["sbwin"] or vals["game"] < FAL_START["game"] - 1e-9):
+    grad = kg_entries(st, now)
+    pv = {"used": {}, "total": 0, "seen": set()}          # a preview keeps its own count for this call (nothing is saved)
+    if not (vals["bar"] or vals["sbev"] or vals["skipfilter"] or vals["sbwin"] or grad or vals["game"] < FAL_START["game"] - 1e-9):
         return list(items), []
     ex = None
     if vals["game"] < FAL_START["game"] - 1e-9:              # strict read of every open bet and order: unreadable = none pass
@@ -31215,6 +31246,12 @@ def fal_filter(items, st, now):
                 if not have:
                     sim, have = _sb_sim(c, now), True
                 ok = bool(sim) and (sim.get("route") != "hold" or _sbwin_pass(sim.get("win"), wlv))
+            if ok and grad:                                  # (graduated) kept by the saved values: a small share is judged one step tighter; a hit only ever skips it
+                hit, sim, have = _kg_flip(grad, lg, c, now, sim, have, act, pv)
+                if hit:
+                    ok = False
+                    if act:
+                        _kg_act_row(hit[0], hit[1], c, now)
             if ok and ex is not None:
                 games = {overlap_key(l.get("event") or "", l.get("ticker") or "") for l in c.get("legs") or []} - {""}
                 s = float(c.get("stake") or 0)
@@ -31228,6 +31265,330 @@ def fal_filter(items, st, now):
             ok = False
         (kept if ok else held).append(c)
     return kept, held
+
+
+# ---------------------------------------------------------------- graduated knobs (the chooser's scheme, for the skip-only bars)
+# Release 180 moved the chooser from all-or-nothing to a live FRACTION that starts small, rises on pooled posterior evidence, is capped by a
+# small weekly exploration budget and falls back to the old rule when evidence is missing. This is the same idea for the four per-bet,
+# skip-only autopilot settings: the combo bar, the Smart Buy bar, the skip-filter bar and the hold-bet win-chance bar. The strict gate
+# (ap_gate: older 70% picks the step, newest 30% must agree, bootstrap low end above 0, paper confirm) is UNCHANGED and still moves the
+# saved value. In between, a small share of bets is judged at the ONE-step-tighter value (exactly the neighbour _fal_moves gives, fenced by
+# ap_clamp) while the saved value stays where it is. Tightening only: the explore value skips MORE bets, never adds, enlarges or loosens
+# anything, so it needs no loosen guard. Everything else (game limit, open bets, shares, sizes, ride, timing, leagues left out, panel
+# budget, the weekly exit-knob stepper) keeps its strict gate. Fraction = 0 (the old rule) whenever the evidence is thin, the
+# posterior is not clearly positive, the setting is frozen, being watched after a step, near the explore floor, or anything can't be read.
+# The look runs off the buy path (fal_tick); the buy path only reads the saved fraction (fal_filter). Kill switch: AP_SWITCHES["knob_grad"].
+KG = {"recs": ("bar", "sbev", "skipfilter", "sbwin"), "min_n": 6, "min_days": 4, "start": 0.05, "span": 0.20, "cap": 0.25, "n_full": 20,
+      "p_min": 0.55, "zero_below": 0.02, "tau": 0.10, "sd_floor": 0.20, "pool_k": 10, "hold_share": 0.30, "key_week": 12, "week_total": 40,
+      "ttl": 12 * 3600, "week": 7 * 86400, "keep_days": 60, "max_rows": 20000, "salt": "knob-explore-v1", "seen_max": 5000}
+KG_LOCK = threading.Lock()
+KG_RUN = {"stamp": None, "used": {}, "total": 0, "seen": set(), "wrote": set(), "failed": 0.0, "tables": False}
+
+
+def _kg_on(st):
+    """The kill switch: `knob_grad` in the saved full-auto file. Only an explicit False turns it off; missing or unreadable means on."""
+    try:
+        return not (isinstance(st, dict) and st.get("knob_grad") is False)
+    except Exception:
+        return True
+
+
+def _kg_tables():
+    store_x("create table if not exists knob_grad(day text, rec text, key text, at real, cur real, cand real, n int, days int, post real, p real, "
+            "pool_n int, pool_post real, frac real, back int, live int, left int, note text, primary key(day, rec, key))")
+    store_x("create table if not exists knob_grad_act(at real, day text, rec text, key text, cid text, frm real, tov real, primary key(rec, key, cid))")
+    KG_RUN["tables"] = True
+
+
+def kg_bucket(rec, key, cid):
+    """PURE. The bet's stable place in [0, 1): sha256 of the salt, setting, key and bet id (never Python's per-process hash), so a bet in the
+    5% slice is still in at 10%. None when there is no usable id."""
+    try:
+        if not isinstance(cid, str) or not cid.strip():
+            return None
+        return int(hashlib.sha256(f"{KG['salt']}|{rec}|{key}|{cid}".encode("utf-8")).hexdigest()[:12], 16) / float(16 ** 12)
+    except Exception:
+        return None
+
+
+def kg_calc(p, n_days, hold_mean):
+    """PURE. (fraction, back-down halvings): 0 unless there are KG['min_days'] days of changed bets and P(the tighter value gains) is at least
+    KG['p_min']. Then KG['start'] plus up to KG['span'] as P rises over 0.5 and the days grow to KG['n_full'], never above KG['cap']. BACK-DOWN: when the
+    newest 30% of days lost, the fraction is halved. Under KG['zero_below'] reads as 0 (the only path to zero besides thin or negative evidence)."""
+    try:
+        if p is None or not math.isfinite(p) or int(n_days) < KG["min_days"] or p < KG["p_min"]:
+            return 0.0, 0
+        evid = max(0.0, (p - 0.5) / 0.5) * min(1.0, int(n_days) / float(KG["n_full"]))
+        f = min(KG["cap"], KG["start"] + KG["span"] * evid)
+        k = 1 if (hold_mean is not None and math.isfinite(hold_mean) and hold_mean < 0) else 0
+        f = f / (2.0 ** k)
+        return (0.0 if f < KG["zero_below"] else round(f, 4)), k
+    except Exception:
+        return 0.0, 0
+
+
+def _kg_post(xs, mu0=0.0):
+    """PURE. Normal-normal posterior for the mean return-on-stake gain of the tighter value, from one return per bet-day, shrunk toward the
+    pooled prior `mu0`. (mean, sd, P(mean > 0)). The spread never reads lower than KG['sd_floor'], so a few similar days can't look certain."""
+    n = len(xs)
+    m = sum(xs) / n
+    var = sum((x - m) ** 2 for x in xs) / (n - 1) if n > 1 else 0.0
+    s2 = max(var, KG["sd_floor"] ** 2)
+    t2 = KG["tau"] ** 2
+    prec = 1.0 / t2 + n / s2
+    mu = (mu0 / t2 + n * m / s2) / prec
+    sd = prec ** -0.5
+    return mu, sd, 0.5 * (1.0 + math.erf(mu / (sd * math.sqrt(2.0))))
+
+
+def _kg_days(ds):
+    """[(when, gain as a share of the stake on that day's changed bets, n bets)] oldest first, one per panel day (bets on one day move together, so
+    a day is one piece of evidence). Bets the move didn't change, and bets with no stake, don't count. Raises on a non-finite number (fail closed)."""
+    days = {}
+    for k, d, s in ds:
+        if not (math.isfinite(d) and math.isfinite(s)):
+            raise ValueError("knob graduated: unreadable")
+        if abs(d) <= KNOB_EPS or s <= 0:
+            continue
+        a = days.setdefault(_panel_day(k), [0.0, 0.0, 0, 0.0])
+        a[0] += d
+        a[1] += s
+        a[2] += 1
+        a[3] = max(a[3], k or 0)
+    return sorted((a[3], a[0] / a[1], a[2]) for a in days.values())
+
+
+def _kg_used(now):
+    """({key: acts in the last week}, total) from the saved act rows, or None when unreadable (the caller then gives no budget: fail closed)."""
+    try:
+        _kg_tables()                                         # (the look only: never the buy path) so a first look finds the table
+        rows = store_rows_strict("select key, count(*) c from knob_grad_act where at>=? group by key", (now - KG["week"],))
+        u = {r["key"]: int(r["c"]) for r in rows}
+        return u, sum(u.values())
+    except Exception:
+        return None
+
+
+def kg_compute(st, vals, loaded, L, now):
+    """{'rows': [shadow rows], 'entries': {key: entry}, 'live': switch} from what this look already read. `loaded` = {rec: (by, passes)}.
+    Read-only; one key's unreadable data only drops that key. Raises nothing the caller must handle."""
+    live = _kg_on(st)
+    rows, entries = [], {}
+    used = _kg_used(now)
+    last = L.get("last") if isinstance(L.get("last"), dict) else {}
+    for rec, (by, passes) in loaded.items():
+        per = {}
+        for key, rs in by.items():
+            row = {"rec": rec, "key": key, "n": 0, "days": 0, "post": None, "p": None, "pool_n": 0, "pool_post": None, "frac": 0.0, "back": 0, "left": 0, "cur": None, "cand": None}
+            rows.append(row)
+            try:
+                cur = _fal_cur(vals, key)
+                row["cur"] = float(cur)
+                to = dict(_fal_moves(rec, cur, rs, passes)).get("tighter")
+                to = ap_clamp(rec, to) if to is not None else None
+                if to is None or (to - cur) * AP_REG[rec]["sign"] <= 1e-9:
+                    row["note"] = "no tighter step"
+                    continue
+                row["cand"] = float(to)
+                if _ap_frozen(L, key):
+                    row["note"] = "paused by you"
+                    continue
+                if _ap_held(L, key, now):                    # (the strict gate only blocks LOOSENING during a hold; graduated is stricter, so it waits out the hold too)
+                    row["note"] = "held after undo/revert"
+                    continue
+                lr = last.get(rec) if isinstance(last.get(rec), dict) else None
+                if lr and not lr.get("judged") and lr.get("key") == key:
+                    row["note"] = "watching its last step"
+                    continue
+                if ap_starved(rec, rs, passes, to)[0]:
+                    row["note"] = "at the explore floor"
+                    continue
+                cl = _kg_days(_fal_ds(rs, passes, cur, to))
+                row["n"], row["days"] = sum(c[2] for c in cl), len(cl)
+                per[key] = (row, cur, to, cl)
+            except Exception as err:
+                row["note"] = "unreadable (" + type(err).__name__ + ")"
+        for key, (row, cur, to, cl) in per.items():
+            try:
+                xs = [c[1] for c in cl]
+                others = [c[1] for k2, v in per.items() if k2 != key for c in v[3]]
+                pn = len(others)
+                mu0 = (sum(others) / pn) * pn / (pn + KG["pool_k"]) if pn else 0.0
+                row["pool_n"], row["pool_post"] = pn, round(mu0, 4)
+                if not xs or row["n"] < KG["min_n"] or len(xs) < KG["min_days"]:
+                    row["note"] = "too few changed bets yet"
+                    continue
+                mu, sd, p = _kg_post(xs, mu0)
+                row["post"], row["p"] = round(mu, 4), round(p, 4)
+                h = max(1, int(round(KG["hold_share"] * len(cl))))
+                hold = sum(c[1] for c in cl[-h:]) / h
+                f, back = kg_calc(p, len(xs), hold)
+                row["back"] = back
+                if f <= 0:
+                    row["note"] = "evidence not clear enough"
+                    continue
+                if used is None:
+                    row["note"] = "budget unreadable"
+                    continue
+                left = min(KG["key_week"] - used[0].get(key, 0), KG["week_total"] - used[1])
+                row["left"] = max(0, left)
+                if left <= 0:
+                    row["note"] = "weekly budget used"
+                    continue
+                row["frac"] = f
+                row["note"] = "live" if live else "shadow (switch off)"
+                if live and (rec != "sbwin" or _sbwin_on(st)):
+                    entries[key] = {"rec": rec, "from": float(cur), "to": float(to), "frac": f, "at": int(now), "left": int(left),
+                                    "tleft": int(KG["week_total"] - used[1]), "p": row["p"], "n": row["n"]}
+            except Exception as err:
+                row["note"] = "unreadable (" + type(err).__name__ + ")"
+                row["frac"] = 0.0
+    return {"rows": rows, "entries": entries, "live": live}
+
+
+def kg_record(g, now):
+    """Shadow rows: one per setting and key per day (the day's last look wins), no money amounts. Bounded by days and rows. Never raises."""
+    try:
+        if not isinstance(g, dict) or not g.get("rows") or not STORE.get("db"):
+            return 0
+        _kg_tables()
+        day = _panel_day(now)
+        out = [(day, r["rec"], r["key"], now, r["cur"], r["cand"], int(r["n"]), int(r["days"]), r["post"], r["p"], int(r["pool_n"]), r["pool_post"],
+                float(r["frac"]), int(r["back"]), 1 if g.get("live") else 0, int(r["left"]), str(r.get("note") or "")) for r in g["rows"]]
+        _sb_insert(out, "insert or replace into knob_grad values(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", raise_=True)
+        store_x("delete from knob_grad where day < ?", (_panel_day(now - KG["keep_days"] * 86400),))
+        store_x("delete from knob_grad_act where at < ?", (now - KG["keep_days"] * 86400,))
+        cnt = (store_rows("select count(*) c from knob_grad") or [{"c": 0}])[0]["c"]
+        if cnt > KG["max_rows"]:
+            store_x("delete from knob_grad where rowid in (select rowid from knob_grad order by day, rowid limit ?)", (cnt - KG["max_rows"],))
+        return len(out)
+    except Exception as err:
+        console_note("knob graduated record: " + type(err).__name__)
+        return 0
+
+
+def _kg_save(L, g, s, now):
+    """Inside _fal_apply: keep only the entries still valid against the saved values (a step since the look drops its entry), and only while the
+    switch is on and the setting isn't frozen. Replaces the whole `grad` dict, so an empty look clears it."""
+    ents = {}
+    if _kg_on(s) and isinstance(g, dict) and g.get("live"):
+        for key, e in (g.get("entries") or {}).items():
+            rec, _lg = _fal_split(key)
+            cur = L["vals"].get(key, FAL_START[rec])
+            if rec in KG["recs"] and abs(float(cur) - float(e["from"])) < 1e-9 and not _ap_frozen(L, key) and not _ap_held(L, key, now):
+                ents[key] = e
+    L["grad"] = ents
+
+
+def kg_entries(st, now):
+    """{(rec, league): entry} the buy path may apply right now: the switch on, autopilot on, the entry fresh, the saved value still the one the look
+    saw, the explore value one tighter step and inside the bounds, the setting not frozen. Memory-and-file only; anything doubtful drops that entry."""
+    try:
+        if not _kg_on(st) or not fal_on(st):
+            return {}
+        L = st.get("lessons")
+        G = L.get("grad") if isinstance(L, dict) else None
+        if not isinstance(G, dict) or not G:
+            return {}
+        vals, err = _fal_vals(st)
+        if err:
+            return {}
+        out = {}
+        for key, e in G.items():
+            try:
+                rec, lg = _fal_split(key)
+                if rec not in KG["recs"] or (rec == "sbwin" and not _sbwin_on(st)) or _ap_frozen(L, key) or _ap_held(L, key, now):
+                    continue
+                fr, a, b, at = float(e["frac"]), float(e["from"]), float(e["to"]), float(e["at"])
+                if at <= KG_RUN["failed"]:                   # a later look failed: this share is from before it
+                    continue
+                if not (0.0 < fr <= KG["cap"] + 1e-9) or not (0.0 <= now - at <= KG["ttl"]) or not all(map(math.isfinite, (fr, a, b, at))):
+                    continue
+                if abs(a - _fal_cur(vals, key)) > 1e-9 or ap_clamp(rec, b) is None or abs(ap_clamp(rec, b) - b) > 1e-9 or (b - a) * AP_REG[rec]["sign"] <= 1e-9:
+                    continue
+                out[(rec, lg)] = {"key": key, "rec": rec, "frac": fr, "from": a, "to": b, "at": at, "left": int(e.get("left") or 0), "tleft": int(e.get("tleft") or 0)}
+            except Exception:
+                continue
+        return out
+    except Exception:
+        return {}
+
+
+def _kg_take(e, cid, commit=True, pv=None):
+    """True when this bet may be judged at the explore value: it was already (same bet, same week), or the key's and the week's budget still has room.
+    With commit False nothing is counted in KG_RUN (a preview); the preview keeps its own count in pv for the one call, seeded from the live one, so
+    it stops at the same budget the real pass would."""
+    with KG_LOCK:
+        if KG_RUN["stamp"] != e["at"]:
+            KG_RUN.update(stamp=e["at"], used={}, total=0, seen=set(), wrote=set())
+        k = (e["key"], cid)
+        if k in KG_RUN["seen"]:
+            return True
+        used, total, seen = KG_RUN["used"].get(e["key"], 0), KG_RUN["total"], len(KG_RUN["seen"])
+        if not commit and pv is not None:
+            if k in pv["seen"]:
+                return True
+            used, total, seen = used + pv["used"].get(e["key"], 0), total + pv["total"], seen + len(pv["seen"])
+        if used >= e["left"] or total >= e["tleft"] or seen >= KG["seen_max"]:
+            return False
+        if commit:
+            KG_RUN["used"][e["key"]] = KG_RUN["used"].get(e["key"], 0) + 1
+            KG_RUN["total"] += 1
+            KG_RUN["seen"].add(k)
+        elif pv is not None:
+            pv["used"][e["key"]] = pv["used"].get(e["key"], 0) + 1
+            pv["total"] += 1
+            pv["seen"].add(k)
+        return True
+
+
+def _kg_rule_ok(rec, v, c, now, sim, have):
+    """(passes at value v, sim, have): the same tests fal_filter makes, at the explore value. Raises when it can't tell (the caller keeps the old answer)."""
+    if rec == "bar":
+        if c.get("kind") != "combo":
+            return True, sim, have
+        return float(c.get("pct") or 0) >= combo_cutoff(c["code"], len(c["legs"]), c["legs"]) + v / 100 - 1e-9, sim, have
+    if not have:
+        sim, have = _sb_sim(c, now), True
+    if rec in ("sbev", "skipfilter"):
+        return bool(sim) and sim.get("ev") is not None and _sb_pass(sim["ev"], int(v)), sim, have
+    return bool(sim) and (sim.get("route") != "hold" or _sbwin_pass(sim.get("win"), int(v))), sim, have
+
+
+def _kg_flip(grad, lg, c, now, sim, have, act, pv=None):
+    """(rec, entry) when this bet, which the saved values keep, is in the explore slice of a setting and fails at its one-step-tighter value
+    and the budget has room; else None. (sim, have) are passed back so Smart Buy's replay is made once per bet. Never raises: any doubt = no flip."""
+    for rec in KG["recs"]:
+        e = grad.get((rec, lg))
+        if e is None:
+            continue
+        try:
+            cid = c.get("id")
+            b = kg_bucket(rec, e["key"], cid)
+            if b is None or b >= e["frac"]:
+                continue
+            good, sim, have = _kg_rule_ok(rec, e["to"], c, now, sim, have)
+            if good or not _kg_take(e, cid, commit=act, pv=pv):
+                continue
+            return (rec, e), sim, have
+        except Exception:
+            continue
+    return None, sim, have
+
+
+def _kg_act_row(rec, e, c, now):
+    """One saved row per bet decided differently (counts only), written from the buy pass; best effort, the skip stands without it."""
+    try:
+        wk = (e["key"], str(c.get("id")))
+        if wk in KG_RUN["wrote"]:                            # already saved on an earlier pass: no second write
+            return
+        if not KG_RUN["tables"]:
+            _kg_tables()
+        done = store_x("insert or ignore into knob_grad_act values(?,?,?,?,?,?,?)", (now, _panel_day(now), rec, e["key"], str(c.get("id")), e["from"], e["to"]))
+        if done is not None and len(KG_RUN["wrote"]) < KG["seen_max"]:         # only a saved row counts as written (a failed write is tried again)
+            KG_RUN["wrote"].add(wk)
+    except Exception:
+        pass
 
 
 def fa_lessons_set(on):
@@ -31261,6 +31622,10 @@ AP_SWITCHES = {
                    "text": "When a bar's recent bets keep losing after fees while its older ones did better, full auto tightens it one step on less evidence.",
                    "off": "Fading-edge tightening is off. This makes full auto less cautious: it can stay looser after results worsen, until the normal weekly evidence says otherwise.",
                    "on": "Fading-edge tightening is on again; full auto may tighten a bar one step when its recent results fade."},
+    "knob_grad": {"name": "Graduated tightening",
+                  "text": "Before a bar's evidence clears the full gate, full auto may judge a small share of bets one step tighter when the pooled evidence leans that way.",
+                  "off": "Graduated tightening is off. Bars now move only through the full evidence gate; no share of bets is judged one step tighter in between.",
+                  "on": "Graduated tightening is on again; full auto may try the next bar on a small share of bets while the evidence builds."},
 }
 
 
@@ -41218,6 +41583,7 @@ def chooser_grad_act_ok(t, o_value, now=None, budget=True):
     try:
         if trading_paused() or auto_cap_reached():
             return False, "paused or at today's cap"
+        FA_PASS["fc"] = None                            # the on / brake state is read fresh for every act-time check (the veto and the trial approval), never from the loop's remembered copy
         fc = _fa_check_pass(trading_paused())
         if not fc.get("on") or fc.get("brake"):
             return False, "Full auto's own limits are holding it back"
@@ -41255,7 +41621,7 @@ def chooser_grad_line():
     lim = CH_GRAD["limit"]
     used = ("%d%%" % round(100 * chooser_grad_used() / lim)) if lim and lim > 0 else "n/a"
     return "chooser_graduated: share of positions decided by the chooser: %s; trial budget used %s this week; %d of %d trial actions this week; %d real SELL/CUT fills" % (
-        ", ".join(parts), used, int(CH_GRAD.get("acts") or 0) + len(CH_GRAD.get("pend") or []), GRAD["max_acts"], CH_GRAD["fills"])
+        ", ".join(parts), used, chooser_grad_count(), GRAD["max_acts"], CH_GRAD["fills"])
 
 
 def chooser_grad_note(now=None):
@@ -41823,7 +42189,7 @@ def chooser_why_lines(by, word):
             if v.get("frac") is not None:                          # (graduated live) the share of its positions the chooser decides, and the week's trial budget used: percent only
                 gtxt = " For %s it decides about %d%% of positions as a small, capped trial" % (str(lg).upper(), round(100 * float(v["frac"])))
                 if v.get("used") is not None:
-                    gtxt += " (trial budget used this week: %d%%; %d of %d trial actions)" % (round(100 * float(v["used"])), int(CH_GRAD.get("acts") or 0) + len(CH_GRAD.get("pend") or []), GRAD["max_acts"])
+                    gtxt += " (trial budget used this week: %d%%; %d of %d trial actions)" % (round(100 * float(v["used"])), chooser_grad_count(), GRAD["max_acts"])
                 gtxt += ", cut back because the trial sales have not beaten holding yet." if v.get("back") else "."
             out.append("%s check for %s: %s.%s" % (word, str(lg).upper(), why, gtxt))
     except Exception:
@@ -48593,11 +48959,12 @@ def price_prune(now=None):
 #  - retention: `keep_days` and a `max_mb` size cap (oldest rows go first). Master switch `live_recorder` (default on, strict read:
 #    a malformed value reads OFF); the Pi (alerts-only backup) never runs it. No dollar amounts anywhere: prices are 0..1 probabilities.
 LR = {"tick": 1.0, "poll_every": 2.0, "heartbeat": 10.0, "calls_per_min": 30, "q_max": 20000, "write_every": 2.0, "batch": 2000,
-      "max_games": 30, "max_tickers": 200, "chunk": 100, "pre_secs": 600, "legs_every": 60.0, "stale": 15.0, "keep_days": 30, "max_mb": 400, "prune_every": 3600.0,
-      "back_base": 5.0, "back_max": 120.0, "flag_every": 5.0, "file": None, "fetch": None, "threads": [], "stop": None}
+      "max_games": 30, "max_tickers": 200, "chunk": 100, "pre_secs": 600, "legs_every": 60.0, "stale": 15.0, "keep_days": 30, "max_mb": 400, "prune_every": 3600.0, "vacuum_every": 21600.0, "vacuum_min_mb": 64,
+      "back_base": 5.0, "back_max": 120.0, "flag_every": 5.0, "trouble_window": 600.0, "trouble_n": 20, "file": None, "fetch": None, "threads": [], "stop": None}
 LR_ST = {"q": None, "lock": threading.Lock(), "drops": 0, "errors": 0, "rows": 0, "last_write": 0.0, "wrote": [], "last_q": {},
          "game_sig": {}, "poll_at": 0.0, "calls": [], "back_until": 0.0, "fails": 0, "flag": (0.0, False), "db": None,
-         "db_fail_at": 0.0, "prune_at": 0.0, "meta_at": 0.0, "view": (0.0, None), "ready": False, "rr": 0, "legs": (0.0, None, {})}
+         "db_fail_at": 0.0, "prune_at": 0.0, "meta_at": 0.0, "view": (0.0, None), "ready": False, "rr": 0, "cur": 0, "vac_at": 0.0, "vacuums": 0, "legs": (0.0, None, {}),
+         "err_by": {}, "slow": 0, "bad_hist": [], "target_at": 0.0}
 
 
 def lr_path():
@@ -48633,11 +49000,23 @@ def lr_enqueue(kind, row):
                 del q[:over]
                 LR_ST["drops"] += over
     except Exception:
-        LR_ST["errors"] += 1
+        lr_err("enqueue")
 
 
 def lr_err(where=""):
+    """Count one recorder error and remember WHERE it happened in a small dict (at most 20 places), so the report tool can say which."""
     LR_ST["errors"] += 1
+    try:
+        by = LR_ST.setdefault("err_by", {})
+        w = re.sub(r"[^a-z0-9_]", "", str(where or "other").lower())[:24] or "other"
+        if w in by or len(by) < 20:
+            by[w] = by.get(w, 0) + 1
+    except Exception:
+        pass
+
+
+class LrSlowDown(RuntimeError):
+    """Kalshi answered 429 (slow down). A polite refusal, not a fault: the recorder stands down but does not count an error."""
 
 
 def lr_legs_peek(now):
@@ -48734,14 +49113,45 @@ def _lr_get_books(tickers):
     if f is not None:
         return f(tickers)
     out = {}
+    try:
+        return _lr_get_books_http(tickers, out)
+    except Exception:
+        _lr_http_reset()                                  # a dropped or half-read connection is never reused
+        raise
+
+
+def _lr_http():
+    """The recorder's own keep-alive session (public reads only, no keys, shared with nothing else), so a read every 2 s reuses one TLS connection."""
+    with LR_ST["lock"]:
+        if LR_ST.get("http") is None:
+            LR_ST["http"] = requests.Session()
+        return LR_ST["http"]
+
+
+def _lr_http_reset():
+    with LR_ST["lock"]:
+        h, LR_ST["http"] = LR_ST.get("http"), None
+    try:
+        if h is not None:
+            h.close()
+    except Exception:
+        pass
+
+
+def _lr_get_books_http(tickers, out):
+    get = _lr_http().get
     if len(tickers) == 1:
-        r = requests.get(f"{KALSHI}/markets/{tickers[0]}/orderbook", timeout=8)
+        r = get(f"{KALSHI}/markets/{quote(tickers[0], safe='')}/orderbook", timeout=8)
+        if r.status_code == 429:
+            raise LrSlowDown("status 429")
         if not r.ok:
             raise RuntimeError(f"status {r.status_code}")
         i = book_info(r.json())
         out[tickers[0]] = (i.get("bid"), i.get("ask"))
         return out
-    r = requests.get(f"{KALSHI}/markets/orderbooks", params={"tickers": list(tickers)}, timeout=8)
+    r = get(f"{KALSHI}/markets/orderbooks", params={"tickers": list(tickers)}, timeout=8)
+    if r.status_code == 429:
+        raise LrSlowDown("status 429")
     if not r.ok:
         raise RuntimeError(f"status {r.status_code}")
     for row in r.json().get("orderbooks") or []:
@@ -48764,20 +49174,25 @@ def lr_poll(tickers, now):
     if len(calls) >= LR["calls_per_min"]:
         return {}
     size = max(1, min(int(LR["chunk"]), 100))
-    allt = list(tickers)
-    parts = [allt[i:i + size] for i in range(0, len(allt), size)]
-    tks = parts[LR_ST["rr"] % len(parts)]
+    allt = sorted(set(tickers))                            # a stable order, so the cursor means the same thing on every poll
+    n = len(allt)
+    start = int(LR_ST.get("cur") or 0) % n
+    tks = (allt + allt)[start:start + min(size, n)]       # a cursor into the list, wrapping: every ticker is reached within ceil(n / size) good polls even as the list grows or shrinks
     LR_ST["poll_at"] = now
     calls.append(now)
     try:
         got = _lr_get_books(tks)
         LR_ST["fails"] = 0
         LR_ST["rr"] += 1
+        LR_ST["cur"] = (start + len(tks)) % n             # moves on only after a good read: a failed chunk is tried again
         return got or {}
-    except Exception:
+    except Exception as e:
         LR_ST["fails"] = min(LR_ST["fails"] + 1, 8)
         LR_ST["back_until"] = now + min(LR["back_base"] * 2 ** (LR_ST["fails"] - 1), LR["back_max"])
-        LR_ST["errors"] += 1
+        if isinstance(e, LrSlowDown) or str(e) == "status 429":
+            LR_ST["slow"] = LR_ST.get("slow", 0) + 1       # Kalshi said slow down: it stands down on its own back-off, and this is not an error
+        else:
+            lr_err("poll")
         return {}
 
 
@@ -48813,7 +49228,13 @@ def lr_quote_rows(targets, polled, now):
 
 
 _LR_CLOCK = re.compile(r"^\s*(\d{1,2}:\d{2}(?:\.\d+)?|\d+\.\d)\s*-\s*(.+?)\s*$")
-_LR_EVENT = re.compile(r"^\d{2}[A-Z]{3}\d{2}(?:\d{4})?([A-Z]{4,14})$")
+_LR_EVENT = re.compile(r"^\d{2}[A-Z]{3}\d{2}(?:\d{4})?([A-Z]{4,14}?)(?:G?\d)?$")   # a doubleheader's second game may end in a game number (G2 / 2): the teams are still the letters before it
+
+
+def lr_alias(code, abbr):
+    """The spellings Kalshi and the league feed use for one team, in that team's own league only: NFL aliases (WSH/WAS, JAX/JAC, LAR/LA) never apply to
+    another league (LA is the Lakers or Kings, WAS the Wizards), and AHL's only to the AHL."""
+    return tuple(NFL_ALIAS.get(abbr, ())) if code == "nfl" else tuple(AHL_ALIAS.get(abbr, ())) if code == "ahl" else ()
 
 
 def lr_event_of(t):
@@ -48845,10 +49266,9 @@ def lr_game_of(tickers, code):
             if teams and not (x in teams and y in teams):
                 continue
             for me, other in ((x, y), (y, x)):
-                for alias in (me,) + tuple(NFL_ALIAS.get(me, ())) + tuple(AHL_ALIAS.get(me, ())):
+                for alias in (me,) + lr_alias(code, me):
                     sc = leg_score({"ticker": f"{pre}-{ev}-{alias}", "side": "yes"})
-                    if sc and (teams or str(sc.get("opp_abbr") or "").upper() in (other,) + tuple(NFL_ALIAS.get(other, ()))
-                               + tuple(AHL_ALIAS.get(other, ()))):
+                    if sc and (teams or str(sc.get("opp_abbr") or "").upper() in (other,) + lr_alias(code, other)):
                         return sc
     except Exception:
         LR_ST["errors"] += 1
@@ -48925,6 +49345,7 @@ def lr_tick(now=None):
         targets = lr_targets(now)
         if not targets:
             return 0
+        LR_ST["target_at"] = now
         n = 0
         for r in lr_quote_rows(targets, lr_poll(list(targets), now), now):
             lr_enqueue("q", r)
@@ -48955,13 +49376,21 @@ def lr_db():
         return None
     try:
         db = sqlite3.connect(lr_path(), timeout=3, check_same_thread=False, isolation_level=None)
+        db.execute("pragma auto_vacuum=incremental")      # BEFORE journal_mode=wal (after it the setting is a no-op) and before any table: a new file can hand freed pages back in slices (an old one is converted once by lr_vacuum)
         db.execute("pragma journal_mode=wal")
+        db.execute("pragma journal_size_limit=67108864")  # a WAL that a failed checkpoint left big is cut back to 64 MB at the next checkpoint
         db.execute("pragma busy_timeout=3000")
         db.execute("pragma synchronous=normal")
         db.executescript(LR_SCHEMA)
         if "poss_side" not in {r[1] for r in db.execute("pragma table_info(lt_game)").fetchall()}:
             db.execute("alter table lt_game add column poss_side text")      # a file made by the first version
         LR_ST["db"] = db
+        for sfx in ("", "-wal", "-shm"):                 # the file holds game history: owner only (best effort)
+            try:
+                if os.path.exists(lr_path() + sfx):
+                    os.chmod(lr_path() + sfx, 0o600)
+            except Exception:
+                pass
         return db
     except Exception:
         LR_ST["db_fail_at"] = time.time()
@@ -49045,15 +49474,25 @@ def lr_meta(now, force=False):
             return
         LR_ST["meta_at"] = now
         per_min = float(sum(n for t, n in LR_ST["wrote"] if now - t < 60))
+        cum = float(LR_ST["drops"] + LR_ST["errors"])
+        hist = LR_ST.get("bad_hist") or [(now - 1.0, 0.0)]            # (time, errors + drops so far); the recent count is the growth inside the window
+        hist = [h for h in hist if now - h[0] <= LR["trouble_window"]] + [(now, cum)]
+        LR_ST["bad_hist"] = hist
+        base = hist[0][1]
         vals = {"at": now, "rows_min": per_min, "drops": float(LR_ST["drops"]), "errors": float(LR_ST["errors"]),
-                "rows": float(LR_ST["rows"]), "last_write": float(LR_ST["last_write"])}
+                "rows": float(LR_ST["rows"]), "bad_recent": max(0.0, cum - base), "slow": float(LR_ST.get("slow", 0)),
+                "target_at": float(LR_ST.get("target_at", 0.0))}
+        if LR_ST["last_write"]:                              # a restart must not overwrite the last real save with zero
+            vals["last_write"] = float(LR_ST["last_write"])
+        for w, n in (LR_ST.get("err_by") or {}).items():
+            vals["err_" + w] = float(n)
         db.executemany("insert or replace into lt_meta(k, v) values(?,?)", list(vals.items()))
     except Exception:
         lr_err("meta")
 
 
 def lr_prune(now=None):
-    """Retention: rows older than `keep_days` go, then, while the live pages exceed `max_mb`, the oldest fifth of each table. Never raises."""
+    """Retention: rows older than `keep_days` go, then, while the live pages exceed `max_mb`, the oldest fifth of the larger table only. Never raises."""
     try:
         now = time.time() if now is None else now
         LR_ST["prune_at"] = now
@@ -49068,17 +49507,52 @@ def lr_prune(now=None):
             pages = db.execute("pragma page_count").fetchone()[0] - db.execute("pragma freelist_count").fetchone()[0]
             if pages * db.execute("pragma page_size").fetchone()[0] <= LR["max_mb"] * 1048576:
                 break
-            for tb in ("lt_quote", "lt_game"):
-                gone += db.execute(f"delete from {tb} where rowid in (select rowid from {tb} order by ts limit "
-                                   f"max(1, (select count(*) from {tb}) / 5))").rowcount or 0
+            tb = max(("lt_quote", "lt_game"), key=lambda t: db.execute(f"select count(*) from {t}").fetchone()[0])   # only the big table
+            gone += db.execute(f"delete from {tb} where rowid in (select rowid from {tb} order by ts limit "
+                               f"max(1, (select count(*) from {tb}) / 5))").rowcount or 0
         try:
             db.execute("pragma wal_checkpoint(passive)")
         except Exception:
             pass
+        lr_vacuum(db, now)
         return gone
     except Exception:
         lr_err("prune")
         return 0
+
+
+def lr_vacuum(db, now):
+    """Hands freed pages back to the disk so live_ticks.db does not sit at its peak size after a prune. Low frequency (at most once per `vacuum_every`),
+    only when the free pages are at least `vacuum_min_mb` AND a quarter of the file, and only from the writer thread's hourly housekeeping (never the
+    collector or the sell path: a busy file just makes the writer wait, and the bounded queue drops oldest). A file made with incremental auto-vacuum is
+    trimmed in slices; an older file is converted ONCE with a full VACUUM (needs spare disk about the file's size, else skipped). Never raises."""
+    try:
+        if now - LR_ST["vac_at"] < LR["vacuum_every"]:
+            return False
+        LR_ST["vac_at"] = now
+        page = db.execute("pragma page_size").fetchone()[0]
+        total, free = db.execute("pragma page_count").fetchone()[0], db.execute("pragma freelist_count").fetchone()[0]
+        if free * page < LR["vacuum_min_mb"] * 1048576 or free * 4 < total:
+            return False
+        if db.execute("pragma auto_vacuum").fetchone()[0] == 2:
+            for _ in range(200):                               # slices of about 20 MB, at most 4 GB in one go; each is its own short write
+                if db.execute("pragma freelist_count").fetchone()[0] * page < 1048576:
+                    break
+                db.execute("pragma incremental_vacuum(5000)").fetchall()
+        else:
+            if shutil.disk_usage(os.path.dirname(os.path.abspath(lr_path()))).free < total * page * 2:
+                return False
+            db.execute("pragma auto_vacuum=incremental")
+            db.execute("vacuum")
+        LR_ST["vacuums"] += 1
+        try:
+            db.execute("pragma wal_checkpoint(truncate)")
+        except Exception:
+            pass
+        return True
+    except Exception:
+        lr_err("vacuum")
+        return False
 
 
 def lr_collect_loop(stop):
@@ -49125,43 +49599,87 @@ def lr_stop(wait=5.0):
         end = time.time() + wait
         for t in LR["threads"]:
             t.join(max(0.0, end - time.time()))
-        return not any(t.is_alive() for t in LR["threads"])
+        gone = not any(t.is_alive() for t in LR["threads"])
+        if gone:
+            _lr_http_reset()                                # the kept-alive connection goes with the threads
+        return gone
     except Exception:
         lr_err("stop")
         return False
 
 
+def _lr_ago(secs):
+    """'a few seconds ago', '40 seconds ago', '5 minutes ago', '3 hours ago', '2 days ago'."""
+    s_ = max(0, int(secs))
+    if s_ < 10:
+        return "a few seconds ago"
+    if s_ < 60:
+        return f"{s_} seconds ago"
+    for unit, n in (("day", 86400), ("hour", 3600), ("minute", 60)):
+        if s_ >= n:
+            k = s_ // n
+            return f"{k} {unit}{'' if k == 1 else 's'} ago"
+    return "a few seconds ago"
+
+
+def lr_ro_uri(path):
+    """A read-only SQLite URI for a file path (percent-encoded, so spaces and '?' in a folder name are safe)."""
+    from pathlib import Path
+    return Path(os.path.abspath(path)).as_uri() + "?mode=ro"
+
+
 def live_recorder_view(now=None, max_age=10):
-    """The status line for the health view: {'on', 'line', 'rows_min', 'drops', 'age'} read from the recorder's own file (so the web
-    app's process sees the watcher's recorder). Rows a minute, drops and seconds since the last write; no money. Never raises."""
+    """The status line for the health view: {'on', 'hide', 'state', 'line', ...} read from the recorder's own file (so the web app's
+    process sees the watcher's recorder). Plain English only; no money. 'hide' is true when the switch is off (nothing worth showing).
+    Trouble is judged on RECENT errors and drops (`trouble_window`), never the lifetime total, and Kalshi's slow-down replies never count.
+    Never raises."""
     now = time.time() if now is None else now
     try:
         at, v = LR_ST["view"]
         if v is not None and 0 <= now - at < max_age:
             return v
-        if not lr_on(now):
-            v = {"on": False, "line": "Live recorder: off."}
+        flag = bool(shared_flag("live_recorder", strict=True))
+        if not flag:
+            v = {"on": False, "hide": True, "state": "off", "line": "Live recorder: off."}
+        elif ROLE_BACKUP:
+            v = {"on": False, "hide": False, "state": "pi", "line": "Recorder runs on the main Mac only."}
         else:
             import sqlite3
             p = lr_path()
             m = {}
             if os.path.exists(p):
-                db = sqlite3.connect(f"file:{p}?mode=ro", uri=True, timeout=2)
+                db = sqlite3.connect(lr_ro_uri(p), uri=True, timeout=2)
                 try:
                     m = dict(db.execute("select k, v from lt_meta").fetchall())
                 finally:
                     db.close()
-            if not m or now - m.get("at", 0) > 180:
-                v = {"on": True, "line": "Live recorder: waiting (nothing in play, or not running)."}
+            seen = m.get("at", 0)
+            lw = m.get("last_write", 0) or 0
+            age = max(0, int(now - lw)) if lw else None
+            base = {"on": True, "hide": False, "age": age, "rows_min": int(m.get("rows_min", 0)), "drops": int(m.get("drops", 0)),
+                    "errors": int(m.get("errors", 0))}
+            if not m or not seen:
+                v = dict(base, state="none", line="No game recorded yet.")
+            elif now - seen > 180:
+                mid_game = m.get("target_at", 0) and seen - m.get("target_at", 0) < 120 and now - seen < 6 * 3600
+                if mid_game:
+                    v = dict(base, state="stopped", line="Recorder stopped saving; check the Mac.")
+                elif lw:
+                    v = dict(base, state="idle", line=f"Recorder is on; no game is being recorded right now (last saved {_lr_ago(now - lw)}).")
+                else:
+                    v = dict(base, state="none", line="No game recorded yet.")
+            elif m.get("bad_recent", 0) >= LR["trouble_n"]:
+                v = dict(base, state="trouble", line="Recorder is having trouble saving; it will keep retrying.")
+            elif lw and now - lw <= 60:
+                v = dict(base, state="recording", line=f"Recording live games (last saved {_lr_ago(now - lw)}).")
+            elif lw:
+                v = dict(base, state="idle", line=f"Recorder is on; no game is being recorded right now (last saved {_lr_ago(now - lw)}).")
             else:
-                age = max(0, int(now - m.get("last_write", 0))) if m.get("last_write") else None
-                v = {"on": True, "rows_min": int(m.get("rows_min", 0)), "drops": int(m.get("drops", 0)), "errors": int(m.get("errors", 0)),
-                     "age": age, "line": f"Live recorder: {int(m.get('rows_min', 0))} rows/min, {int(m.get('drops', 0))} dropped, {int(m.get('errors', 0))} errors, last write "
-                                         + (f"{age} s ago." if age is not None else "never.")}
+                v = dict(base, state="none", line="No game recorded yet.")
         LR_ST["view"] = (now, v)
         return v
     except Exception:
-        return {"on": None, "line": "Live recorder: status not available."}
+        return {"on": None, "hide": False, "state": "unknown", "line": "Live recorder: status not available."}
 
 
 # ---- signal events (news + game context recorder, write-only): PETE chose to RECORD two signal families and test them

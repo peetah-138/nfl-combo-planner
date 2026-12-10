@@ -124,8 +124,8 @@ function faSet(b,on,o){o=o||{};const lim={};if(o.limits)for(const k of ['cap','m
   toast(r.msg,5000);btnState(b,!!r.ok);setTimeout(()=>load(S.view),600)}).catch(()=>btnState(b,false));};
  if(on&&!o.limits&&!o.reset&&!confirm('Turn full auto on? It will approve and buy bets on its own, inside your limits, until you turn it off.'))return;
  return send(false);}
-/* Live recorder (H3): one quiet status line, read-only: rows a minute, drops, seconds since the last write. No money. */
-function faRecorder(v){const r=v&&v.recorder;if(!r||!r.line)return '';return `<div class="m" id="fa_recorder_line" style="font-size:12.5px;margin:2px 0 6px">${esc(r.line)}</div>`;}
+/* Live recorder (H3): one quiet plain-English status line, read-only; hidden when the switch is off. No money. */
+function faRecorder(v){const r=v&&v.recorder;if(!r||!r.line||r.hide)return '';return `<div class="m" id="fa_recorder_line" style="font-size:12.5px;margin:2px 0 6px">${esc(r.line)}</div>`;}
 /* Learning health: a calm, read-only row. Green when everything that learns is writing on schedule; amber with the first reason otherwise; plain grey "Not checked" when the check itself could not run. */
 function faHealth(v){const h=v&&v.learning;if(!h)return '';const unread=h.ok==null||h.unread,ok=!unread&&h.ok!==false;   // unread = the check itself failed: neutral, never a green OK
  const line=String(h.line||''),extra=(h.issues||[]).slice(1),n=(h.issues||[]).length||+h.n||0,more=!ok&&!unread&&n>1&&!/more\)/.test(line)?` (and ${n-1} more)`:'';   // (#795) the "(and N more)" shows on screen again, and the other problems can be opened

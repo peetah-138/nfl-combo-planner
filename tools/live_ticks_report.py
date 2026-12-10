@@ -7,13 +7,14 @@ quote record, and the drop rate. Meant for the live_q_stack model work (H4) to s
 Opens the file read-only; never writes, never calls Kalshi or ESPN. Prices are 0..1 probabilities; there are no dollar amounts.
 """
 import argparse, os, sqlite3, sys, time
+from pathlib import Path
 
 
 def report(path, since=None, gap=20.0):
     """{'quotes': {league: {game: rows}}, 'states': {league: {game: rows}}, 'gaps': [(ticker, start_ts, seconds)], 'gap_count',
     'tickers', 'drop_rate', 'meta'}. A gap is two quote rows of one market more than `gap` seconds apart (the recorder writes a
     heartbeat every 10 s, so a longer silence is a real hole, not a quiet market)."""
-    db = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=3)
+    db = sqlite3.connect(Path(os.path.abspath(path)).as_uri() + "?mode=ro", uri=True, timeout=3)
     try:
         lo = float(since or 0)
         out = {"quotes": {}, "states": {}, "gaps": [], "meta": {}}
@@ -33,6 +34,7 @@ def report(path, since=None, gap=20.0):
             out["meta"] = dict(db.execute("select k, v from lt_meta").fetchall())
         except sqlite3.Error:
             out["meta"] = {}
+        out["errors_by"] = {k[4:]: int(v) for k, v in out["meta"].items() if k.startswith("err_")}      # where the recorder's errors happened
         rows, drops = out["meta"].get("rows", 0.0), out["meta"].get("drops", 0.0)
         out["drop_rate"] = round(drops / (rows + drops), 4) if rows + drops else 0.0
         return out
@@ -59,7 +61,9 @@ def main(argv=None):
     print(f"Markets recorded: {r['tickers']}; gaps over {a.gap:.0f} s: {r['gap_count']}")
     for t, ts, s in sorted(r["gaps"], key=lambda g: -g[2])[:10]:
         print(f"     {t}: {s:.0f} s after {time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(ts))}")
-    print(f"Drop rate: {r['drop_rate'] * 100:.2f}% (rows dropped / rows offered); errors counted: {int(r['meta'].get('errors', 0))}")
+    print(f"Drop rate: {r['drop_rate'] * 100:.2f}% (rows dropped / rows offered); errors counted: {int(r['meta'].get('errors', 0))}; Kalshi slow-down replies: {int(r['meta'].get('slow', 0))}")
+    if r["errors_by"]:
+        print("Errors by place: " + ", ".join(f"{k} {n}" for k, n in sorted(r["errors_by"].items(), key=lambda kv: -kv[1])))
     return 0
 
 

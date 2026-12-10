@@ -35,8 +35,8 @@ def fresh(name="r.db"):
     E.LR.update(file=os.path.join(TMP, name + str(time.time_ns())), fetch=fake_fetch, q_max=20000, poll_every=2.0, calls_per_min=30,
                 keep_days=30, max_mb=400, stale=15.0, heartbeat=10.0)
     E.LR_ST.update(q=None, drops=0, errors=0, rows=0, last_write=0.0, wrote=[], last_q={}, game_sig={}, poll_at=0.0, calls=[],
-                   back_until=0.0, fails=0, flag=(0.0, False), db=None, db_fail_at=0.0, prune_at=0.0, meta_at=0.0, view=(0.0, None))
-    E.LR_ST.update(rr=0, legs=(0.0, None, {})); E.LR.update(chunk=100, max_tickers=200, legs_every=60.0, prune_every=3600.0)
+                   back_until=0.0, fails=0, flag=(0.0, False), db=None, db_fail_at=0.0, prune_at=0.0, meta_at=0.0, view=(0.0, None), err_by={}, slow=0, bad_hist=[], target_at=0.0)
+    E.LR_ST.update(rr=0, cur=0, vac_at=0.0, http=None, legs=(0.0, None, {})); E.LR.update(chunk=100, max_tickers=200, legs_every=60.0, prune_every=3600.0)
     E.leg_score = REAL_LEG; E.LEGS_CACHE = os.path.join(TMP, "no_legs.json")
     FLAG["on"] = True; COOL["v"] = 0.0; CALLS.clear()
     E.PRICE_WATCH.clear(); E.PRICE_SEEN.clear(); E.SCORES_BY.clear(); E.ACCT_POS.update(at=0, items=[])
@@ -220,7 +220,7 @@ ok("with every sale / buy / history lock HELD, the recorder still finishes and w
 # ---- 10. status line, report tool, registration
 fresh(); game(50, 48); E.lr_tick(NOW); E.lr_flush(time.time()); E.lr_meta(time.time(), True); E.LR_ST["view"] = (0.0, None)
 v = E.live_recorder_view()
-ok("status line: rows/min, drops and last write age, no dollar amounts", v["on"] and "rows/min" in v["line"] and "dropped" in v["line"] and "last write" in v["line"] and "$" not in v["line"])
+ok("status line: plain English, recording, no jargon, no dollar amounts", v["on"] and v["line"] == "Recording live games (last saved a few seconds ago)." and not any(w in v["line"] for w in ("rows", "dropped", "errors", "$")))
 fa = E.full_auto_view() if hasattr(E, "full_auto_view") else {}
 ok("the health view carries the recorder line", "recorder" in fa and "$" not in str(fa.get("recorder")))
 spec2 = importlib.util.spec_from_file_location("rep", os.path.join(os.environ.get("REPO", "."), "tools", "live_ticks_report.py")); rep = importlib.util.module_from_spec(spec2); spec2.loader.exec_module(rep)
@@ -237,7 +237,7 @@ ok("the web app's settings page has the switch, in plain words, no dollar amount
    and "$" not in re.search(r"tgl\('live_recorder'.*", open(os.path.join(os.environ.get("REPO", "."), "watcher/spa/settings.js"), encoding="utf-8").read()).group(0))
 ok("live_recorder in SHARED_KEYS and WATCHER_SYNCED", "live_recorder" in E.SHARED_KEYS and "live_recorder" in E.WATCHER_SYNCED)
 ok("live_recorder in the watcher's SYNCED and SET_KEYS", "live_recorder" in tup(W, "SYNCED") and "live_recorder" in tup(W, "SET_KEYS"))
-ok("the watcher starts it only off the Pi", "E.lr_start()" in W and re.search(r"if not backup:\s*\n\s*E\.lr_start\(\)", W) is not None)
+ok("the watcher starts it only off the Pi", "E.lr_start()" in W and re.search(r"if not backup:\s*\n\s*try:\s*\n\s*E\.lr_start\(\)", W) is not None)
 
 # ---- 11. team-code matching: the engine's own matcher (leg_score), not a substring test on the ticker
 def state_rows(ticker, code):
@@ -426,7 +426,7 @@ try:
     for code in (400, 401, 403, 404, 429, 500):
         fresh(); E.LR["fetch"] = None; MODE["code"] = code; E.ACCT_COOL["until"] = 0.0; HITS.clear()
         got = E.lr_poll([T1, T2], NOW)
-        ok(f"{code}: the poll returns nothing, counts an error, backs off 5 s", got == {} and E.LR_ST["errors"] == 1 and E.LR_ST["fails"] == 1 and E.LR_ST["back_until"] == NOW + 5)
+        ok(f"{code}: the poll returns nothing, counts an error (a 429 is a slow-down, not an error), backs off 5 s", got == {} and E.LR_ST["errors"] == (0 if code == 429 else 1) and E.LR_ST["slow"] == (1 if code == 429 else 0) and E.LR_ST["fails"] == 1 and E.LR_ST["back_until"] == NOW + 5)
         E.lr_poll([T1, T2], NOW + 2.5); E.lr_poll([T1, T2], NOW + 4)
         ok(f"{code}: no call inside the back-off, and the shared account cooldown is never started", len(HITS) == 1 and E.ACCT_COOL["until"] == 0.0)
         E.lr_poll([T1, T2], NOW + 6)
@@ -434,8 +434,64 @@ try:
     fresh(); E.LR["fetch"] = None; MODE["code"] = 404; E.lr_poll([T1, T2], NOW)
     E.lr_enqueue("q", (NOW, T1, "nba", "e", .4, .44, .42, "book")); E.lr_flush(NOW); E.lr_meta(NOW, True); E.LR_ST["view"] = (0.0, None)
     ln = E.live_recorder_view(NOW)["line"]
-    ok("the status line shows the error count", "1 errors" in ln and "$" not in ln)
+    ok("one error is not 'trouble' (recent window, threshold)", "trouble" not in ln and "1 errors" not in ln and E.LR_ST["err_by"] == {"poll": 1})
     fresh(); E.LR["fetch"] = None; MODE["code"] = 200; HITS.clear()
     ok("a good reply after errors clears the failure streak", rd(E.lr_poll([T1, T2], NOW)) == {T1: (0.4, 0.44), T2: (0.4, 0.44)} and E.LR_ST["fails"] == 0)
 finally:
     E.KALSHI = REAL_KALSHI; srv.shutdown()
+
+# ---- 16. (post-181) plain-English status states, recent-window trouble, 429 not trouble, chmod, uri, quote, prune, error places
+V = lambda t: (E.LR_ST.update(view=(0.0, None)), E.live_recorder_view(t))[1]
+ok("ago words use human units", [E._lr_ago(x) for x in (3, 40, 60, 600, 7200, 86400, 172800)] == ["a few seconds ago", "40 seconds ago", "1 minute ago", "10 minutes ago", "2 hours ago", "1 day ago", "2 days ago"])
+fresh(); FLAG["on"] = False; E.LR_ST["flag"] = (0.0, False); v = V(NOW)
+ok("switch off: view is hidden (the card shows nothing)", v["on"] is False and v["hide"] is True)
+FLAG["on"] = True; E.LR_ST["flag"] = (0.0, False); fresh(); v = V(NOW)
+ok("file never written: 'No game recorded yet.'", v["line"] == "No game recorded yet." and not v["hide"])
+E.ROLE_BACKUP = True; v = V(NOW); E.ROLE_BACKUP = False
+ok("the Pi: 'Recorder runs on the main Mac only.'", v["line"] == "Recorder runs on the main Mac only." and not v["hide"])
+def put_meta(**kw):
+    db = E.lr_db(); db.execute("delete from lt_meta"); db.executemany("insert into lt_meta(k, v) values(?,?)", list(kw.items()))
+fresh(); put_meta(at=NOW - 3, last_write=NOW - 3, rows_min=30, target_at=NOW - 3); v = V(NOW)
+ok("recording now", v["line"] == "Recording live games (last saved a few seconds ago)." and v["state"] == "recording")
+fresh(); put_meta(at=NOW - 3, last_write=NOW - 2 * 86400, rows_min=0); v = V(NOW)
+ok("idle: on but nothing recorded, days ago", v["line"] == "Recorder is on; no game is being recorded right now (last saved 2 days ago)." and v["state"] == "idle")
+fresh(); put_meta(at=NOW - 600, last_write=NOW - 605, target_at=NOW - 600); v = V(NOW)
+ok("stale during a game window: 'stopped saving; check the Mac'", v["line"] == "Recorder stopped saving; check the Mac.")
+fresh(); put_meta(at=NOW - 600, last_write=NOW - 7 * 3600, target_at=NOW - 8 * 3600); v = V(NOW)
+ok("stale with no game in play: idle line, not an alarm", v["state"] == "idle" and "check the Mac" not in v["line"])
+fresh(); put_meta(at=NOW - 3, last_write=NOW - 3, bad_recent=50, errors=999, drops=999); v = V(NOW)
+ok("many RECENT errors/drops: trouble line", v["line"] == "Recorder is having trouble saving; it will keep retrying.")
+fresh(); put_meta(at=NOW - 3, last_write=NOW - 3, bad_recent=0, errors=5000, drops=5000); v = V(NOW)
+ok("a big lifetime total with nothing recent is NOT trouble", v["state"] == "recording")
+fresh(); E.LR["fetch"] = lambda tks: (_ for _ in ()).throw(E.LrSlowDown("status 429"))
+for i in range(40):
+    E.LR_ST["back_until"] = 0.0; E.LR_ST["poll_at"] = 0.0; E.LR_ST["calls"] = []; E.lr_poll([T1], NOW + i * 3)
+E.lr_enqueue("q", (NOW, T1, "nba", "e", .4, .44, .42, "book")); E.lr_flush(NOW + 130); E.lr_meta(NOW + 130, True)
+ok("40 refused / slow-down replies are not trouble and not errors", E.LR_ST["errors"] == 0 and E.LR_ST["slow"] == 40 and V(NOW + 131)["state"] != "trouble")
+fresh(); E.lr_db(); E.LR_ST["errors"] = 0
+for i in range(30):
+    E.lr_err("write")
+E.lr_err("flush"); E.lr_enqueue("q", (NOW, T1, "nba", "e", .4, .44, .42, "book")); E.lr_flush(NOW); E.LR_ST["meta_at"] = 0; E.lr_meta(NOW + 5, True)
+ok("errors are counted by place", E.LR_ST["err_by"] == {"write": 30, "flush": 1} and rows("select v from lt_meta where k = 'err_write'")[0][0] == 30)
+ok("recent errors in the window turn into trouble", V(NOW + 6)["state"] == "trouble")
+fresh(); E.lr_db(); E.lr_enqueue("q", (NOW, T1, "nba", "e", .4, .44, .42, "book")); E.lr_flush(NOW); E.lr_meta(NOW, True)
+lw1 = rows("select v from lt_meta where k = 'last_write'")[0][0]; E.LR_ST["last_write"] = 0.0; E.LR_ST["meta_at"] = 0; E.lr_meta(NOW + 20, True)
+ok("a restart (last_write 0) does not erase the last real save", rows("select v from lt_meta where k = 'last_write'")[0][0] == lw1)
+fresh(); E.lr_db()
+ok("the recorder file is owner-only (0600)", (os.stat(E.LR["file"]).st_mode & 0o777) == 0o600)
+ok("read-only URI is a percent-encoded file URI", E.lr_ro_uri("/tmp/a b/x?.db") == "file:///tmp/a%20b/x%3F.db?mode=ro")
+fresh(); db = E.lr_db()
+db.execute("begin"); db.executemany(E._LR_INS["q"], [(NOW - i, T1, "nba", "e", .4, .44, .42, "book") for i in range(60000)])
+db.executemany(E._LR_INS["g"], [(NOW - i, "nba", "401", "BOS", "LAL", 1, 2, "p", "c", "", .1, "unknown") for i in range(20)]); db.execute("commit")
+E.LR["max_mb"] = 0.5; E.lr_prune(NOW)
+ok("size cap thins only the large table", rows("select count(*) from lt_game")[0][0] == 20 and rows("select count(*) from lt_quote")[0][0] < 60000)
+seen_urls = []
+class _R:
+    ok = True; status_code = 200
+    def json(self): return {"orderbook": {}}
+REQ = E.requests.Session.get; E.requests.Session.get = lambda self, url, **k: (seen_urls.append(url), _R())[1]
+try:
+    E.LR["fetch"] = None; E._lr_get_books(["KX/ODD?T#1"])
+finally:
+    E.requests.Session.get = REQ
+ok("single-market URL quotes the ticker", seen_urls and "KX%2FODD%3FT%231/orderbook" in seen_urls[0])
