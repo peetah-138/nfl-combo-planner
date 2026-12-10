@@ -493,6 +493,7 @@ try:
     ok("after the first save the -wal and -shm are owner-only too", all((os.stat(E.LR["file"] + x).st_mode & 0o777) == 0o600 for x in ("-wal", "-shm") if os.path.exists(E.LR["file"] + x)) and E.LR_ST["perm"] is True)
 finally:
     os.umask(_old)
+ok("lr_db no longer changes the process-wide umask (the file is pre-created 0600)", "os.umask" not in ENG[ENG.index("def lr_db():"):ENG.index("def lr_chmod")] and "O_CREAT" in ENG[ENG.index("def own_file_create"):ENG.index("def own_file_create") + 400])
 ok("read-only URI is a percent-encoded file URI", E.lr_ro_uri("/tmp/a b/x?.db") == "file:///tmp/a%20b/x%3F.db?mode=ro")
 fresh(); db = E.lr_db()
 db.execute("begin"); db.executemany(E._LR_INS["q"], [(NOW - i, T1, "nba", "e", .4, .44, .42, "book", None, None, None) for i in range(60000)])

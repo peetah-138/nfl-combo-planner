@@ -15,6 +15,7 @@ T0 = 1_760_000_000.0
 EV = "KXNBAGAME-26NOV19BOSLAL"
 TK = EV + "-LAL"
 CODE_DEFAULT = dict(E.LTE)
+REAL_SIG = E.lte_signals
 
 
 def fresh(name):
@@ -229,3 +230,68 @@ import hashlib
 h1 = hashlib.sha256(open(E.LTE["file"], "rb").read()).hexdigest()
 LE.shadow_report(E.LTE["file"], lambda s: None)
 ok("report: read-only (main file unchanged)", h1 == hashlib.sha256(open(E.LTE["file"], "rb").read()).hexdigest())
+
+# ---- post-183 follow-ups
+# insert reports the rows really added
+t = fresh("pf_ins"); t.close(); E.lte_pass(T0); db = E.lte_db()
+r1 = E.lte_row(T0 + 1, "nba", TK, "E3_ask_30_50", "yes", 0.41, 0.39, "t", None, "i", age=1.0)
+r2 = E.lte_row(T0 + 2, "nba", TK, "E3_ask_30_50", "yes", 0.41, 0.39, "t", None, "i", age=1.0)
+ok("insert counts the new rows", E.lte_insert(db, [r1, r2]) == 2)
+ok("insert of only duplicates reports 0, not len(rows)", E.lte_insert(db, [r1, r2]) == 0)
+r3 = E.lte_row(T0 + 3, "nba", TK, "E3_ask_30_50", "yes", 0.41, 0.39, "t", None, "i", age=1.0)
+ok("a mixed batch reports only the new row", E.lte_insert(db, [r1, r3]) == 1 and len(rows()) == 3)
+
+# a read that hits the row limit never skips the rest of a same-time tick
+t = fresh("pf_scan")
+E.LTE["batch_rows"] = 5
+for i in range(3):
+    quote(t, T0 + i, TK + "%d" % 0, 0.39, 0.41)                      # three earlier ticks, one row each
+for k in range(3):
+    quote(t, T0 + 10, EV + "-X%d" % k, 0.39, 0.41)                    # one tick of three rows: straddles the 5-row limit
+state(t, T0 - 1); t.commit(); t.close()
+seen = []
+E.lte_signals = lambda q, _s=seen: (_s.append((q[0], q[1])) or [])
+for _ in range(6):
+    E.lte_scan(T0 + 1000)
+ticks = [x for x in seen if x[0] == T0 + 10]
+ok("every row of the straddling tick is read exactly once", sorted(x[1] for x in ticks) == sorted(EV + "-X%d" % k for k in range(3)))
+ok("no row at all was skipped or repeated", len(seen) == len(set(seen)) == 6 and not E.LTE_ST["err_by"].get("tick_split"))
+E.lte_signals = REAL_SIG
+
+# the per-market cap is per calendar day, and the in-memory tables are trimmed
+fresh("pf_cap").close()
+DAY0 = E.lte_day(T0)
+E.LTE_ST["count"][("E3_ask_30_50", TK, DAY0)] = E.LTE["e3_max"]
+E.LTE_ST["count"][("E3_ask_30_50", "OLD", "2000-01-01")] = 3
+E.LTE_ST["last"][("E3_ask_30_50", "OLD")] = T0 - 3 * 86400
+E.LTE_ST["last"][("E3_ask_30_50", TK)] = T0
+E.LTE_ST["prune_at"] = 0.0
+E.lte_trim(T0 + 10)
+ok("trim forgets markets idle for a day and caps of earlier days", ("E3_ask_30_50", "OLD") not in E.LTE_ST["last"] and ("E3_ask_30_50", "OLD", "2000-01-01") not in E.LTE_ST["count"])
+ok("trim keeps today's cap and a recent market", ("E3_ask_30_50", TK, DAY0) in E.LTE_ST["count"] and ("E3_ask_30_50", TK) in E.LTE_ST["last"])
+t = fresh("pf_cap2")
+for i in range(0, 600, 10):
+    quote(t, T0 + i, TK, 0.39, 0.41)
+state(t, T0); t.commit(); t.close()
+E.LTE_ST["count"][("E3_ask_30_50", TK, E.lte_day(T0 + 300))] = E.LTE["e3_max"]
+E.lte_pass(T0 + 700)
+ok("a market at today's cap gets no more rows today", not [r for r in rows() if r["strategy"] == "E3_ask_30_50"])
+E.LTE_ST.update(cq=None, cg=None); E.LTE_ST["last"].clear(); E.LTE_ST["count"].clear()
+E.LTE_ST["count"][("E3_ask_30_50", TK, "1999-12-31")] = E.LTE["e3_max"]          # yesterday's cap does not carry over
+E.lte_pass(T0 + 700)
+ok("yesterday's cap does not block today", [r for r in rows() if r["strategy"] == "E3_ask_30_50"])
+
+# files: owner-only without a process-wide umask change; -wal and -shm set after the first write
+_um0 = os.umask(0o022)
+try:
+    fresh("pf_perm").close()
+    d = E.lte_db()
+    ok("the shadow file is owner-only even under a loose umask", (os.stat(E.LTE["file"]).st_mode & 0o777) == 0o600)
+    ok("the open leaves the process umask alone", os.umask(0o022) == 0o022)
+    t = sqlite3.connect(E.LTE["ticks"]); quote(t, T0, TK, 0.39, 0.41); state(t, T0); t.commit(); t.close()
+    E.LTE_ST["perm"] = False
+    E.lte_pass(T0 + 100)
+    ok("after the first write the -wal and -shm are owner-only", E.LTE_ST["perm"] is True and all((os.stat(E.LTE["file"] + x).st_mode & 0o777) == 0o600 for x in ("-wal", "-shm") if os.path.exists(E.LTE["file"] + x)))
+finally:
+    os.umask(_um0)
+ok("neither db opener changes the process umask any more", "os.umask" not in ENG[ENG.index("def lte_db"):ENG.index("def lte_fee_c")] and "os.umask" not in ENG[ENG.index("def lr_db():"):ENG.index("def lr_chmod")])
