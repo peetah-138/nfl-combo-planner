@@ -164,6 +164,12 @@ Depth at the touch (a small additive recorder change: the book call already retu
 * Resolution job (like `slate_manage_resolve`) fills outcomes; `tools/live_entry_report.py --shadow` prints the verdicts.
 * S1 exit criterion: at least one league has 500+ shadow signals across 30+ games, or 4 weeks pass with a "REFUTED" or "NOT YET" verdict on every strategy (a published result either way).
 
+**As built (shipped, shadow only).** The `lte_*` block in the engine, its own thread started by the watcher beside the recorder (never inside it, never on the Pi), writing `live_entry_shadow` in `combo_history.db` through its own connection. Rule version 1, where the text above left room:
+* Triggers are S0's, on win markets only: E1 `follow`/`fade` by scoring size; E2 every jump and window of the S0 grid; E3 every S0 price band. Every variant is logged and the gate picks one on the earlier ~60% of days.
+* Entry is the first ask 10 s after the signal (later if we saw it later) plus 1 cent. Exits: E1 after 120 s; E2 at the pre-jump price or after 300 s; both 10 s after the other side scores; no bid means hold until there is one, else settlement. E3 holds to settlement: there is no shrunk hold value for a single yet, so no early E3 exit and `edge_c` is empty. S2 item 4 needs that number first.
+* It reads only the recorder's file and the score cache. The one extra request is the settled result: one public read of at most 50 markets, at most every 30 minutes, after saved results (`wp_outcome`) are used. The whole pass is skipped during an account cooldown.
+* `lte_gate` covers the 5.3 criteria the rows can show. The shifted-time null, latency grid and lead/lag audit stay in the offline study, so S2 must require BOTH to pass. Nothing calls the gate to trade.
+
 ### S2: live graduated tiny slice (ships ON, kill switch, starts small)
 Gates, exact:
 
@@ -174,6 +180,9 @@ Gates, exact:
 5. **Limits** from section 4, all re-read right before the order (Pause, daily cap, loss limit, max open, brake, bankroll, exploration budget), one try, marker before the order, own result words (`live entered`, `live check`, `live failed`), phone message in plain words, no dollars.
 6. **Back-down**: if the strategy's realised live log-growth (game-clustered) falls under its shadow expectation by two standard errors or goes below zero after 30 trades, the fraction halves, down to 0, recovering on evidence. A kill-switch drop in `live_entry` takes effect on the next tick.
 7. **Reports**: counts, cents and percents only; `chooser_grad_line` style console line and a Settings explanation in Pete's plain words.
+
+**Owner decision: in-game trade losses get their own tally.** Losses from in-game trades are counted in a separate in-game tally, with its own limits and back-down, and do not feed (and are not fed by) the pre-game loss-streak brake. S2 builds that tally before the first live order. This settles the "decision to confirm in review" in section 4.
+
 8. **Review**: MONEY-GATE, Opus money review, isolation review for the sell path (`tests` assert the recorder block still names no lock; the entry code never runs inside `lr_*`). Mutation tests for every limit.
 
 ## 7. Risks and honest expected return

@@ -3,6 +3,10 @@
 Nothing here, and nothing the engine does with its output, drives a buy, sale, size, switch or veto.
 
     python3 tools/live_entry_report.py [--ticks ~/combowatch/live_ticks.db] [--history-db ~/combowatch/combo_history.db] [--json]
+    python3 tools/live_entry_report.py --shadow [--history-db ~/combowatch/combo_history.db]
+
+`--shadow` (stage S1) reads the signals the watcher logged live (table `live_entry_shadow`) instead: sample counts and after-fee results per
+league, strategy and variant, and the gate's verdict (the engine's own `lte_gate_rows`, loaded from a throwaway copy).
 
 Opens both files with `?mode=ro`; never writes, never calls Kalshi or ESPN. Prints `RESULT` lines: counts, cents and percents only (prices
 are 0..1 inside, cents outside; no tickers, dates, balances or dollar amounts).
@@ -24,13 +28,18 @@ fee on each side) or settlement (one fee). Every cell tried is counted. The null
 """
 import argparse
 import bisect
+import contextlib
+import importlib.util
+import io
 import json
 import math
 import os
 import random
 import re
+import shutil
 import sqlite3
 import sys
+import tempfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -639,6 +648,73 @@ def run(ticks, history, say, boots=1000, nulls=200, seed=7, as_json=False):
     return res
 
 
+# ---------------------------------------------------------------- S1: what the watcher logged live
+def load_engine():
+    """A throwaway copy of the engine, with its own empty home folder, so the real settings and history are never touched."""
+    tmp = tempfile.mkdtemp(prefix="ler_")
+    dst = os.path.join(tmp, "engine_copy.py")
+    shutil.copyfile(HERE.parent / "nfl_combo_planner.py", dst)
+    home = os.environ.get("COMBOWATCH_HOME")
+    os.environ["COMBOWATCH_HOME"] = tmp
+    try:
+        spec = importlib.util.spec_from_file_location("live_entry_engine_copy", dst)
+        mod = importlib.util.module_from_spec(spec)
+        with contextlib.redirect_stdout(io.StringIO()):
+            spec.loader.exec_module(mod)
+        return mod
+    finally:
+        if home is None:
+            os.environ.pop("COMBOWATCH_HOME", None)
+        else:
+            os.environ["COMBOWATCH_HOME"] = home
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def run_shadow(history, say, engine=None):
+    """Counts and after-fee results of the live shadow rows. Read-only. "usable" = scored AND every live guard held when the signal fired."""
+    rows = []
+    if os.path.exists(os.path.expanduser(history)):
+        db = ro(history)
+        try:
+            if has_cols(db, "live_entry_shadow", ["ts", "league", "strategy", "variant", "net_c", "scored"]):
+                db.row_factory = sqlite3.Row
+                rows = [dict(r) for r in db.execute("select * from live_entry_shadow")]
+        finally:
+            db.close()
+    if not rows:
+        say("RESULT live_entry_shadow_verdict COLLECTING reason=no shadow rows yet")
+        return {}
+    E = engine or load_engine()
+    mean = lambda xs: (sum(xs) / len(xs)) / 100.0 if xs else None
+    say("RESULT live_entry_shadow_source rows=%d scored=%d open=%d void=%d note=shadow only; nothing was bought or sold"
+        % (len(rows), sum(r["scored"] == 1 for r in rows), sum(r["scored"] is None for r in rows), sum(r["scored"] == 0 for r in rows)))
+    out = {}
+    for lg in sorted({r["league"] for r in rows}):
+        mine = [r for r in rows if r["league"] == lg]
+        say("RESULT live_entry_shadow_progress league=%s signals=%d of 500 games=%d of 30 days=%d note=the S1 exit criterion"
+            % (lg, len(mine), len({r["game"] for r in mine}), len({day_of(r["ts"]) for r in mine})))
+        for strat in sorted({r["strategy"] for r in mine}):
+            sr = [r for r in mine if r["strategy"] == strat]
+            for v in sorted({r["variant"] for r in sr}):
+                vr = [r for r in sr if r["variant"] == v]
+                use = [r for r in vr if E.lte_usable(r)]
+                nets = [r["net_c"] for r in use]
+                every = [r["net_c"] for r in vr if r["scored"] == 1 and r["net_c"] is not None]
+                say("RESULT live_entry_shadow_cell league=%s strategy=%s variant=%s signals=%d games=%d scored=%d usable=%d net_after_fee_c=%s win_pct=%s "
+                    "all_scored_net_c=%s hold_to_settle_c=%s ask_depth_known=%d"
+                    % (lg, strat, v, len(vr), len({r["game"] for r in vr}), len(every), len(use), c(mean(nets)),
+                       pct(sum(x > 0 for x in nets) / len(nets) if nets else None), c(mean(every)),
+                       c(mean([r["settle_net_c"] for r in use if r["settle_net_c"] is not None])), sum(r["ask_sz"] is not None for r in vr)))
+            g = E.lte_gate_rows(sr, lg, strat)
+            out[(lg, strat)] = g
+            line = ("RESULT live_entry_shadow_verdict league=%s strategy=%s %s signals=%d holdout_variant=%s holdout_signals=%d holdout_games=%d holdout_days=%d"
+                    % (lg, strat, g["verdict"], len(sr), g["variant"] or "n/a", g["n"], g["games"], g["days"]))
+            if "mean_c" in g:
+                line += " net_c=%.2f range_c=%.2f..%.2f failed=%s" % (g["mean_c"], g["lo_c"], g["hi_c"], ",".join(g["failed"]) or "none")
+            say(line + " note=a PASS also needs the offline study to pass")
+    return out
+
+
 def main(argv=None, say=print):
     ap = argparse.ArgumentParser(description="In-game trading S0: does any live-entry idea clear its costs out of sample? (offline, read-only, measure only)")
     ap.add_argument("--ticks", default=os.path.expanduser("~/combowatch/live_ticks.db"), help="the recorder's live_ticks.db (lt_quote + lt_game)")
@@ -647,7 +723,11 @@ def main(argv=None, say=print):
     ap.add_argument("--nulls", type=int, default=200)
     ap.add_argument("--seed", type=int, default=7)
     ap.add_argument("--json", action="store_true", help="also print the full result as one JSON line")
+    ap.add_argument("--shadow", action="store_true", help="report the live shadow signals (stage S1) from the history db")
     a = ap.parse_args(argv)
+    if a.shadow:
+        run_shadow(a.history_db, say)
+        return 0
     if not os.path.exists(os.path.expanduser(a.ticks)):
         say("RESULT live_entry_verdict COLLECTING reason=no recorder file")
         return 1

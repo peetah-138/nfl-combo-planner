@@ -82,8 +82,10 @@ Items are grouped by what they're waiting on: **you (Pete)**, **data**, or **jus
 - **Learned selling guards, follow-ups:** make the flex-sell 85% backstop learned too (smart sell more's old fixed 50% floor is now
   per-league evidence through `more_prog_floor`, #193), once #479 has records to learn from.
 
-### In-game trading (design: docs/design/in_game_trading.md; S0 report shipped, nothing trades)
-- Run `python3 tools/live_entry_report.py` as the recorder gathers games. It prints COLLECTING until a league has 40+ holdout games on 5+ days and 150+ signals; a PASS only earns a shadow recorder (S1), never a live order. S1 and S2 are separate, reviewed PRs.
+### In-game trading (design: docs/design/in_game_trading.md; S0 report and S1 shadow log shipped, nothing trades)
+- Run `python3 tools/live_entry_report.py` as the recorder gathers games. It prints COLLECTING until a league has 40+ holdout games on 5+ days and 150+ signals.
+- S1 logs would-enter signals live. Read them with `python3 tools/live_entry_report.py --shadow`, or the hourly `live_entry_shadow:` console line. S1 is done when a league has 500+ signals across 30+ games, or after 4 weeks with no strategy passing.
+- Next: S2 (live tiny slice, separate money-reviewed PR). It needs both the offline study and the shadow gate to pass, a shrunk edge number for singles, and its own in-game loss tally (owner decision: separate from the loss-streak brake).
 
 ### Panel pipeline, long shots and in-play (issue #341, #348)
 - **Long shots:** confirm Kalshi's fee on combo (RFQ) trades and set `LONGSHOT["fee_rate"]`; tune the leg band
