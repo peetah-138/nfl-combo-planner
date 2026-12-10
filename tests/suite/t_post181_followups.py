@@ -18,7 +18,6 @@ FC = {"v": {"on": True, "brake": None, "cap": 10.0}}
 E.fa_check = lambda **k: (calls.append(k), dict(FC["v"]))[1]
 E.auto_cap_reached = lambda: False
 E.CH_GRAD.update(limit=10.0, pend=[], spent=0.0, acts=0)
-E._fa_pass_begin()
 r1 = E.chooser_grad_act_ok("T1", 0.5, NOW)
 FC["v"] = {"on": True, "brake": {"kind": "day"}, "cap": 10.0}
 r2 = E.chooser_grad_act_ok("T2", 0.5, NOW)
@@ -28,11 +27,12 @@ FC["v"] = {"on": False, "brake": None, "cap": 10.0}
 r4 = E.chooser_grad_act_ok("T4", 0.5, NOW, budget=False)
 ok("the veto's check (no budget) reads fresh too: brake off -> on state change is seen", r3[0] is False and r4[0] is False and len(calls) == 4)
 FC["v"] = {"on": True, "brake": None, "cap": 10.0}
-E._fa_pass_end()
+del calls[:]
+E.fa_check = lambda **k: (calls.append(k), dict(FC["v"]))[1]
+r5 = E.chooser_grad_act_ok("T5", 0.5, NOW); r6 = E.chooser_grad_act_ok("T6", 0.5, NOW)
+ok("two consecutive act-time checks each do a fresh fa_check, with Pause passed through", r5[0] is True and r6[0] is True and len(calls) == 2 and all(c == {"paused": False} for c in calls))
 E.fa_check = lambda **k: (_ for _ in ()).throw(RuntimeError("unreadable"))
-E._fa_pass_begin(); E.FA_PASS.update(fc={"on": True, "brake": None, "cap": 10.0}, key=False)
-ok("an unreadable Full auto state refuses even with a good remembered copy (fails closed)", E.chooser_grad_act_ok("T5", 0.5, NOW)[0] is False)
-E._fa_pass_end()
+ok("an unreadable Full auto state refuses (fails closed)", E.chooser_grad_act_ok("T7", 0.5, NOW) == (False, "the trial limits could not be read"))
 
 # 2. the displayed trial counts use the budget's own count
 E.CH_GRAD.update(acts=3, spent=0.0, limit=100.0, fills=0)
