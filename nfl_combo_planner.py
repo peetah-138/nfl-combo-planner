@@ -26127,7 +26127,8 @@ def _skipl_bet(c, at, why, setval=None, now=None):
     try:
         tks = [l.get("ticker") for l in c.get("legs") or [] if l.get("ticker")]
         day = _panel_day(at)
-        skip_note("fa_filter", f"{day}|{c.get('id')}|{str(why)[:20]}", why, setval, tks, _skip_pref(c), day=day, now=now)
+        grp = "filter" if str(why).startswith(("graduated tightening", "autopilot filter")) else str(why)[:20]    # both filters left the same bet out: one record a day, the first reason stands
+        skip_note("fa_filter", f"{day}|{c.get('id')}|{grp}", why, setval, tks, _skip_pref(c), day=day, now=now)
     except Exception:
         pass
 
@@ -31246,7 +31247,7 @@ def fal_filter(items, st, now, act=True, hits=None):
                 hit, sim, have = _kg_flip(grad, lg, c, now, sim, have, act, pv)
                 if hit:
                     ok = False
-                    if hits is not None:
+                    if hits is not None and c.get("id") not in (None, ""):      # a bet with no id cannot be named in the skip record
                         hits.add(c.get("id"))
                     if act:
                         _kg_act_row(hit[0], hit[1], c, now)
@@ -49036,35 +49037,41 @@ def lte_db():
         return LTE_ST["db"]
     if time.time() - LTE_ST["db_fail_at"] < 300:
         return None
-    old_mask = None
     try:
-        try:
-            old_mask = os.umask(0o077)
-        except Exception:
-            old_mask = None
+        own_file_create(lte_path())                       # owner-only from its first byte, without touching the process-wide umask (other threads create files too)
         db = sqlite3.connect(lte_path(), timeout=3, check_same_thread=False, isolation_level=None)
         db.execute("pragma journal_mode=wal")
         db.execute("pragma busy_timeout=3000")
         db.execute("pragma synchronous=normal")
         db.executescript(LTE_SCHEMA)
         LTE_ST["db"] = db
-        for sfx in ("", "-wal", "-shm"):
-            try:
-                if os.path.exists(lte_path() + sfx):
-                    os.chmod(lte_path() + sfx, 0o600)
-            except Exception:
-                pass
+        lte_chmod()
         return db
     except Exception:
         LTE_ST["db_fail_at"] = time.time()
         lte_err("open")
         return None
-    finally:
-        if old_mask is not None:
-            try:
-                os.umask(old_mask)
-            except Exception:
-                pass
+
+
+def own_file_create(path):
+    """Make an empty owner-only file BEFORE sqlite opens it (O_CREAT with 0600; an existing file is left as it is). SQLite gives its -wal and -shm the
+    main file's permissions. No process-wide umask change, so no other thread's new file is ever affected. Best effort, never raises."""
+    try:
+        os.close(os.open(path, os.O_CREAT | os.O_WRONLY, 0o600))
+    except Exception:
+        pass
+
+
+def lte_chmod():
+    """Owner only, the main file and its -wal and -shm (best effort). True when all that exist were set."""
+    good = True
+    for sfx in ("", "-wal", "-shm"):
+        try:
+            if os.path.exists(lte_path() + sfx):
+                os.chmod(lte_path() + sfx, 0o600)
+        except Exception:
+            good = False
+    return good
 
 
 def lte_fee_c(p):
@@ -49166,17 +49173,19 @@ def lte_signals(q, now=None):
         lead3 = (g["sa"] - g["sb"]) * sgn if sgn and g.get("sa") is not None and g.get("sb") is not None else None
         out = []
 
+        day = lte_day(ts)
+
         def allow(strat, space, cap):
             k = (strat, ticker)
             last = LTE_ST["last"].get(k, -1e18)
-            if ts - last < space or LTE_ST["count"].get(k, 0) >= cap:
+            if ts - last < space or LTE_ST["count"].get(k + (day,), 0) >= cap:    # the cap is per calendar day
                 return False
             return True
 
         def took(strat):
             k = (strat, ticker)
             LTE_ST["last"][k] = ts
-            LTE_ST["count"][k] = LTE_ST["count"].get(k, 0) + 1
+            LTE_ST["count"][k + (day,)] = LTE_ST["count"].get(k + (day,), 0) + 1
 
         for lo, hi in LTE["e3_buckets"]:                                     # E3: the ask sits in a price bucket, hold to settlement
             if lo <= ask < hi:
@@ -49239,14 +49248,34 @@ def lte_signals(q, now=None):
 
 
 def lte_load_counts(db, now):
-    """After a restart: the last signal time and today's count per (strategy, market), from the file itself, so spacing and caps survive."""
+    """After a restart: the last signal time and today's (calendar day) count per (strategy, market), from the file itself, so spacing and caps survive."""
     try:
-        for strat, mk, last, n in db.execute("select strategy, market, max(ts), count(*) from live_entry_shadow where ts > ? group by strategy, market", (now - 86400,)):
+        day = lte_day(now)
+        for strat, mk, last in db.execute("select strategy, market, max(ts) from live_entry_shadow where ts > ? group by strategy, market", (now - 86400,)):
             LTE_ST["last"][(strat, mk)] = last
-            LTE_ST["count"][(strat, mk)] = n
+        for strat, mk, n in db.execute("select strategy, market, count(*) from live_entry_shadow where ts >= ? group by strategy, market",
+                                       (time.mktime(time.strptime(day, "%Y-%m-%d")),)):
+            LTE_ST["count"][(strat, mk, day)] = n
         LTE_ST["loaded"] = True
     except Exception:
         lte_err("load")
+
+
+def lte_day(ts):
+    """The local calendar day of a time, as text (the per-day cap's key)."""
+    return time.strftime("%Y-%m-%d", time.localtime(ts))
+
+
+def lte_trim(now):
+    """Keep the in-memory spacing and cap tables small: forget markets not signalled in a day and caps of days before yesterday. Never raises."""
+    try:
+        keep = {lte_day(now), lte_day(now - 86400)}
+        for k in [k for k, v in LTE_ST["last"].items() if v < now - 86400]:
+            LTE_ST["last"].pop(k, None)
+        for k in [k for k in LTE_ST["count"] if k[-1] not in keep]:
+            LTE_ST["count"].pop(k, None)
+    except Exception:
+        lte_err("trim")
 
 
 def lte_insert(db, rows):
@@ -49255,9 +49284,10 @@ def lte_insert(db, rows):
     cols = ",".join(LTE_COLS)
     db.execute("begin")
     try:
-        cur = db.executemany("insert or ignore into live_entry_shadow(%s) values(%s)" % (cols, ",".join("?" * len(LTE_COLS))),
-                             [tuple(r[c] for c in LTE_COLS) for r in rows])
-        n = cur.rowcount if cur.rowcount and cur.rowcount > 0 else len(rows)
+        before = db.total_changes
+        db.executemany("insert or ignore into live_entry_shadow(%s) values(%s)" % (cols, ",".join("?" * len(LTE_COLS))),
+                       [tuple(r[c] for c in LTE_COLS) for r in rows])
+        n = db.total_changes - before                       # rows really added (an ignored duplicate is not counted)
         db.execute("commit")
         return n
     except Exception:
@@ -49292,7 +49322,14 @@ def lte_scan(now):
         finally:
             src.close()
         if qs:
-            top = qs[-1][0] if len(qs) >= LTE["batch_rows"] else top
+            if len(qs) >= LTE["batch_rows"]:                # the read hit its row limit: the last tick may continue past it, so leave that whole tick for the next pass
+                last_ts = qs[-1][0]
+                whole = [q for q in qs if q[0] < last_ts]
+                if whole:
+                    qs = whole
+                else:
+                    lte_err("tick_split")                   # one tick bigger than the limit (should not happen): take what was read
+                top = qs[-1][0]
             gs = [r for r in gs if r[0] <= top]
         rows, i = [], 0
         for q in qs:
@@ -49304,6 +49341,8 @@ def lte_scan(now):
             lte_apply_state(r)
         LTE_ST["cq"], LTE_ST["cg"] = top, top
         n = lte_insert(db, rows)
+        if not LTE_ST.get("perm"):                          # after the first write the -wal and -shm surely exist: owner only
+            LTE_ST["perm"] = lte_chmod()
         LTE_ST["signals"] += n
         return n
     except Exception:
@@ -49436,6 +49475,7 @@ def lte_prune(now):
         if now - LTE_ST["prune_at"] < LTE["prune_every"]:
             return 0
         LTE_ST["prune_at"] = now
+        lte_trim(now)
         if LTE_ST["db"] is None and not os.path.exists(lte_path()):
             return 0
         db = lte_db()
@@ -50029,12 +50069,8 @@ def lr_db():
         return LR_ST["db"]
     if time.time() - LR_ST["db_fail_at"] < 300:
         return None
-    old_mask = None
     try:
-        try:
-            old_mask = os.umask(0o077)                    # files created by this connect (the main file, then the -wal and -shm) are owner-only from their first byte: no window
-        except Exception:
-            old_mask = None
+        own_file_create(lr_path())                        # owner-only from its first byte (the -wal and -shm copy the main file's mode); no process-wide umask change
         db = sqlite3.connect(lr_path(), timeout=3, check_same_thread=False, isolation_level=None)
         db.execute("pragma auto_vacuum=incremental")      # BEFORE journal_mode=wal (after it the setting is a no-op) and before any table: a new file can hand freed pages back in slices (an old one is converted once by lr_vacuum)
         db.execute("pragma journal_mode=wal")
@@ -50059,12 +50095,6 @@ def lr_db():
         LR_ST["db_fail_at"] = time.time()
         lr_err("open")
         return None
-    finally:
-        if old_mask is not None:
-            try:
-                os.umask(old_mask)
-            except Exception:
-                pass
 
 
 def lr_chmod():
