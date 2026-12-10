@@ -224,7 +224,7 @@ Real money is involved. Pete uses it daily.
   repeated 2026-11-20: "Release on your own"):** that session may release whenever there is enough green in develop,
   without asking each time. All other gates still apply: code review and security review on the release diff, green
   checks, matching versions, screenshots to Pete for visual changes, no new automatic money movement without his opt-in.
-- **Version numbers** are unchanged: `YYYY.MM.DD.N`, currently `2026.12.10.185`. Each release bumps N (N keeps
+- **Version numbers** are unchanged: `YYYY.MM.DD.N`, currently `2026.12.10.186`. Each release bumps N (N keeps
   counting up, it isn't reset) in all three places, which must match: `VERSION` in
   `nfl_combo_planner.py`, `WATCHER_VERSION` in `watcher/combo_watcher.py`, and `version.txt`. Only the release PR
   bumps it; feature PRs don't.
@@ -3836,6 +3836,16 @@ Fixes from the release 184 reviews. Money-path items first. No dollar amounts ar
 - **Docs.** ROADMAP now names the lines the code really writes.
 
 Tests: `t_live_entry_trade.py` section 12 (each money-path item fails without its fix).
+
+### Post-185 follow-ups for live entry trading (S2) (#1111; MONEY, Opus money-reviewed)
+Small fixes from the release 185 review. No new automatic money movement: nothing here sends, sells or adopts anything.
+
+- **Order not found.** A buy whose order could not be found after the wait is only marked skipped when nothing is held on that market. If a position is there, it stays in "check" (never adopted from the position alone, never resent).
+- **Unclear trades free the slot, keep the loss.** When a doubtful buy becomes "unclear" (the order is over and Kalshi gave no fill count), its panel item leaves the open states, so it no longer holds one of Full auto's open slots for days. Its stake still counts toward today's loss: Full auto's `fa_check` adds today's unclear, unfilled live entries (`ltt_unclear_loss`) to its `extra_loss`, so the loss room and daily cap keep the whole stake (an unreadable S2 file leaves no loss room). The S2 floors also subtract it through their own counts, so that one check counts it twice, which only tightens. It is still left out of the tally.
+- **Scan stops on error.** The scan stops after an "error" result, since an order may have gone out; it no longer tries a second candidate in the same pass. Ordinary skips still let the next candidate look.
+- **Pruning.** Unclear trades are dropped from the small state file after 30 days (other finished trades keep going after the usual keep time).
+- **Wording.** "could not be recorded, so nothing was bought" when the marker could not be written.
+- Tests: `tests/suite/t_live_entry_trade.py`, section 15 (each money-path check fails on the old code).
 
 ### Post-183 review follow-ups (#1104; shadow, recorder and label code only)
 No new automatic money movement. Everything here is in the live recorder, the in-game entry shadow and the skip-learning labels.
