@@ -4003,6 +4003,7 @@ li{display:flex;align-items:center;gap:8px;padding:8px 0;border-top:1px solid va
 .tag.dog{background:var(--dogbg);color:var(--dog)}.tag.good{background:var(--goodbg);color:var(--good)}
 .tag.bad{background:var(--badbg);color:var(--bad)}.tag.red{background:var(--redbg);color:var(--red)}
 .tag.lock{background:var(--accent);color:#fff}
+.tag.warn{background:rgba(245,158,11,.16);color:#b45309}@media (prefers-color-scheme:dark){.tag.warn{color:#fbbf24}}
 h2{font-size:17px;margin:18px 0 8px;display:flex;justify-content:space-between;align-items:center;gap:8px}
 h2 .tag{font-size:12px}.game{background:var(--card);border-radius:12px;padding:10px 12px;margin-bottom:8px}
 .row{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:4px 0}
@@ -55327,7 +55328,7 @@ def ltt_reconcile(now):
                                 # over for 10+ minutes and still no fill count: stop holding the open slot. 'unclear' (never sold, never guessed at).
                                 # the panel item leaves the open states first (a failed write leaves the trade 'check', retried next pass), so Full auto's open
                                 # slot is freed; the stake still counts in loss_today through the trade record
-                                _set_items(tr["day"], "real#lt", {tid: {"state": "skipped", "note": "unclear; check Kalshi", "at": int(now)}})
+                                _set_items(tr["day"], "real#lt", {tid: {"state": "skipped", "note": "Not sure this bought. Check Kalshi; its cost still counts toward today's loss limit.", "at": int(now)}})
                                 ltt_set(tid, state="unclear", note="the order is over but Kalshi gave no fill count; left out of the tally")
                             continue                    # Kalshi says it is over but gave no fill count: unknown, stays 'check'
                         f = 0.0
