@@ -33062,7 +33062,7 @@ def _aps_gradskip(st, now):
     try:
         if not _kg_on(st) or not STORE.get("db"):
             return {"n": 0, "text": ""}
-        rows = store_rows_strict("select count(*) c from knob_grad_act where at>=?", (now - KG["week"],))
+        rows = store_rows_strict("select count(distinct cid) c from knob_grad_act where at>=?", (now - KG["week"],))
         n = int(rows[0]["c"]) if rows else 0
         if n <= 0:
             return {"n": 0, "text": ""}
