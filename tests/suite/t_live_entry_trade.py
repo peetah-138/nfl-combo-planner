@@ -699,6 +699,26 @@ ok("prune: unclear older than 30 days is dropped, a younger one kept", "u_old" n
 # (5) plain words when the marker could not be written
 ok("no 'marker' wording in what the panel shows", "could not save the marker" not in ENG and "could not be recorded, so nothing was bought" in ENG)
 
+# (6) an unclear entry's stake still shrinks Full auto's loss room (through the real fa_check), not only S2's own counts
+spec2 = importlib.util.spec_from_file_location("E2", "wahome/engine.py"); E2 = importlib.util.module_from_spec(spec2); spec2.loader.exec_module(E2)
+E2.store_open(os.path.join(tempfile.mkdtemp(), "h2.db")); E2.HERE = tempfile.mkdtemp()
+E2.LTT.update(file=os.path.join(TMP, "lt_fa_%d.json" % int(time.time() * 1e6)))
+E2._fa_rows = lambda now, days=None: []
+E2._fa_update(lambda s_: s_.update(on=True, gate="passed"))
+fa_now = time.time(); fa_day = E2._panel_day(fa_now)
+v0 = E2.fa_check(E2.fa_state(), now=fa_now)
+E2.ltt_mut(lambda s_: s_["trades"].__setitem__("fu", dict(id="fu", ticker=MK, game="g", league=LEAGUE, strategy=STRAT, day=fa_day, state="unclear", filled=0, stake=3.0, stake0=3.0, posted_at=fa_now - 900)))
+E2.ltt_mut(lambda s_: s_["trades"].__setitem__("fv", dict(id="fv", ticker=MK, game="g2", league=LEAGUE, strategy=STRAT, day=fa_day, state="unclear", filled=2, stake=5.0, stake0=5.0, posted_at=fa_now - 900)))
+v1 = E2.fa_check(E2.fa_state(), now=fa_now)
+ok("Full auto's extra_loss carries an unclear unfilled entry's stake (once)", abs(v1["extra_loss"] - v0["extra_loss"] - 3.0) < 1e-9)
+ok("...so the loss room shrinks by that stake", v1["loss_room"] is not None and abs((v0["loss_room"] - v1["loss_room"]) - min(3.0, v0["loss_room"])) < 1e-6 or v0["loss_room"] < 3.0)
+E2.ltt_save = lambda *a, **k: None
+real_load = E2.ltt_load
+E2.ltt_load = lambda: (_ for _ in ()).throw(RuntimeError("unreadable"))
+v2 = E2.fa_check(E2.fa_state(), now=fa_now)
+E2.ltt_load = real_load
+ok("an unreadable S2 file leaves no loss room (fail closed)", v2["loss_room"] == 0.0)
+
 # ---- 10. source scans
 a = ENG.index("# ---- in-game trading S2 (live_entry_trade)")
 blk = "\n".join(l for l in ENG[a:].splitlines() if not l.strip().startswith("#"))

@@ -26806,6 +26806,7 @@ def fa_check(st=None, paused=False, may_trade=True, now=None, read_positions=Fal
         run += 1
     loss_today = round(sum(panel_pl(c) or 0 for d, c in settled if d == day), 2)
     extra_loss = _fa_extra_loss([(d, c, f"{d}|{c.get('id')}" in mine) for d, c in live if d == day and c.get("result")])
+    extra_loss = round(extra_loss + ltt_unclear_loss(day, st["day_loss"]), 2)   # an unclear live entry left the open states; its stake is still counted
     brake = st.get("brake") if isinstance(st.get("brake"), dict) else None
     legacy = bool(brake and brake.get("kind") == "streak")   # an older version's streak pause: now it is caution, never a stop
     if brake and (brake.get("kind") != "day" or brake.get("day") != day):
@@ -54915,6 +54916,18 @@ def ltt_size(stake, price_c):
     while n > 0 and n * p + single_fee(p, n) > stake + 1e-9:
         n -= 1
     return (n, round(n * p + single_fee(p, n), 2)) if n > 0 else (0, 0.0)
+
+
+def ltt_unclear_loss(day, fallback):
+    """Dollars of today's live entries left 'unclear' with nothing known filled (their panel item is no longer open, so Full auto's open
+    stake no longer sees them): added to Full auto's extra_loss so the loss room still counts the whole stake. Tighten-only. An unreadable
+    state file returns `fallback` (the whole daily limit: no loss room), never 0."""
+    try:
+        return round(sum(float(t.get("stake0") or t.get("stake") or 0) for t in ltt_load()["trades"].values()
+                         if t.get("state") == "unclear" and t.get("day") == day and int(t.get("filled") or 0) < 1), 2)
+    except Exception:
+        ltt_err("unclear-loss")
+        return float(fallback)
 
 
 def ltt_counts(d, day, now, ticker=None, game=None):
