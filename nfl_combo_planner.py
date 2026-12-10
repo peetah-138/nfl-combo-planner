@@ -86,6 +86,7 @@ CFG = {
     "slate_feed": False,   # OFF by default (slate PR 3b): the live weekly-slate feed in Full auto may REORDER and RESIZE bets the panel already approved, only in a league whose slate gate says QUALIFIES; it can never add a bet or lift a cap. Read strictly (only True, "true" or 1 is on). Off = byte-identical to before
     "chooser_doubledown": False,   # OFF by default (PR D): per-game DOUBLE DOWN (buy more of a combo already held) in Full auto, each league only where its own record for that action passed the strict gate; off = it only keeps score
     "chooser_live": True,   # kill switch (PR B): per-game SELL decisions go live in Full auto, ONLY in a league whose own shadow record has passed the evidence gate; off = shadow only, exactly as PR A
+    "live_entry_shadow": True,   # kill switch (in-game trading S1): log would-enter signals with realised outcomes into its own file; shadow only, never buys or sells, no Kalshi call
     "live_recorder": True,   # master switch: the ~1 s live data recorder (H3, measure-only, own database file, off the sell path); off = nothing recorded, nothing else changes
     "ride_auto": True,   # kill switch: full auto may nudge the Let it ride setting league by league (never past one notch of your slider; off = exactly your slider)
     "smart_sell": True,   # auto cash-out: weighs the offer against the risk of holding, by sport (on top of take profit)
@@ -302,7 +303,7 @@ PRIMARY_SPORTS = ("nfl", "nba", "nhl", "ncaaf")        # on the sport picker; th
 def sport_rule(ticker, key, default):
     """A betting rule for the sport this pick is in (e.g. soccer's draw-aware thresholds)."""
     return (LEAGUES.get(ticker_sport(ticker)) or LG()).get(key, default)
-SHARED_KEYS = ("fullslate", "kalshi_key_id", "odds_key", "bankroll", "auto_cash", "cash_every", "ride", "tp_follow", "tp_auto", "tp_ladder", "watcher_code", "auto_sell", "auto_cap", "flex_sell", "flex_learn", "flex_backstop", "auto_hedge", "hedge_cap", "prefer_hedge", "size_auto", "notify_value", "notify_price", "notify_cash", "notify_news", "killer_mode", "maker_mode", "hub_ui", "refresh_secs", "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "panel_live", "line_model", "tp_v2", "panel_rank_dollars", "idea_bar_strict", "smart_buy_gate", "ideas_shown", "knobs_live", "learned_guards", "mkt_hold", "stop_loss_mode", "overlap_guard", "overlap_n", "overlap_pct", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder")
+SHARED_KEYS = ("fullslate", "kalshi_key_id", "odds_key", "bankroll", "auto_cash", "cash_every", "ride", "tp_follow", "tp_auto", "tp_ladder", "watcher_code", "auto_sell", "auto_cap", "flex_sell", "flex_learn", "flex_backstop", "auto_hedge", "hedge_cap", "prefer_hedge", "size_auto", "notify_value", "notify_price", "notify_cash", "notify_news", "killer_mode", "maker_mode", "hub_ui", "refresh_secs", "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "panel_live", "line_model", "tp_v2", "panel_rank_dollars", "idea_bar_strict", "smart_buy_gate", "ideas_shown", "knobs_live", "learned_guards", "mkt_hold", "stop_loss_mode", "overlap_guard", "overlap_n", "overlap_pct", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_entry_shadow")
 
 
 def next_league():
@@ -12275,7 +12276,7 @@ def autosell_pass():
 # ---- the Raspberry Pi watcher (see watcher/combo_watcher.py) ----
 NTFY = "https://ntfy.sh"
 WATCHER_SYNCED = ("bankroll", "ride", "tp_follow", "tp_auto", "tp_ladder", "refresh_secs", "auto_sell", "auto_cap",
-                  "flex_sell", "flex_learn", "flex_backstop", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "fullslate", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "learned_guards", "mkt_hold",
+                  "flex_sell", "flex_learn", "flex_backstop", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "fullslate", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_entry_shadow", "learned_guards", "mkt_hold",
                   "auto_hedge", "hedge_cap", "prefer_hedge", "notify_value", "notify_price", "notify_cash", "notify_news",
                   "killer_mode", "maker_mode", "accept_pct", "size_min", "size_max", "budget", "include_live", "live_min",
                   "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "panel_live", "line_model",
@@ -48960,6 +48961,554 @@ def price_prune(now=None):
             k = min(n - cap, 5000)
             store_x(f"delete from {tbl} where rowid in (select rowid from {tbl} order by ts limit ?)", (k,))
             n -= k
+
+
+# ---- in-game trading S1 (live_entry_shadow): SHADOW ONLY. A low-priority daemon thread reads what the live recorder already saved
+# (live_ticks.db, opened read-only through its own connection) and logs "would-enter" signals for the three candidate live strategies of
+# docs/design/in_game_trading.md (price-bucket miscalibration held to settlement, fade of an unexplained jump, model-vs-market
+# disagreement) into its OWN file, live_entry_shadow.db (table `live_entry_shadow`, WAL, owner-only, git-ignored). Why its own file and not a
+# table inside live_ticks.db: the recorder's writer, its retention (30 days) and its size cap / vacuum then never touch these rows and these
+# rows never slow the recorder's writes (no shared write lock), and either file can be deleted without the other noticing. Each row carries
+# the thesis, time limit and invalidation written AT ENTRY, a cost estimate (fee + spread + 1 cent), and outcome columns filled LATER by
+# `lte_fill` from the recorder's ticks (the bid 30 s / 2 min / 10 min after the signal; settlement from the history file's settled results
+# read-only, else a clearly labelled inference from a market's final book). Prices are 0..1 inside and CENTS per contract in the file; no dollar
+# amounts anywhere. Hard rules, each with a test (t_live_entry_shadow.py):
+#  - NEVER buys, sells, quotes or hedges, takes none of the money locks, writes no engine cache, makes NO Kalshi or ESPN call (it only reads
+#    the recorder's file); every exception is swallowed and counted and a file that cannot be opened means it is silently off (fail closed);
+#  - nothing reads these rows to decide a buy, sale, size, cap or brake (S1 has no live path; the S2 gate will read them later);
+#  - bounded: `keep_days` and a `max_rows` cap, oldest first, plus a per-market spacing and a per-market cap per strategy;
+#  - master switch `live_entry_shadow` (default on, strict read: a malformed value reads OFF); the Pi (alerts-only backup) never runs it.
+LTE = {"every": 30.0, "flag_every": 5.0, "lookback": 600.0, "state_lookback": 3600.0, "lag": 5.0, "batch_rows": 20000, "keep_days": 60,
+       "max_rows": 200000, "prune_every": 3600.0, "slip": 0.01, "lat": 10.0, "lat_wait": 20.0, "marks": (30.0, 120.0, 600.0), "mark_wait": 15.0,
+       "stale": 30.0, "in_play": 300.0, "fresh": 60.0, "spread_max": 0.06, "pend_max": 400,
+       "e3_buckets": ((0.05, 0.15), (0.15, 0.30), (0.30, 0.50), (0.50, 0.70), (0.70, 0.85), (0.85, 0.97)), "e3_space": 120.0, "e3_max": 4,
+       "e2_jumps": (0.03, 0.05, 0.08), "e2_windows": (10.0, 30.0), "e2_quiet": 60.0, "e2_hold": 300.0, "e2_max": 6,
+       "e4_edge": 0.02, "e4_space": 120.0, "e4_max": 4, "settle_every": 600.0, "settle_age": 1800.0, "settle_scan": 21600.0,
+       "settle_give_up": 3 * 86400.0, "settle_per_pass": 20, "rule_v": "v0", "file": None, "ticks": None, "threads": [], "stop": None}
+LTE_ST = {"db": None, "db_fail_at": 0.0, "flag": (0.0, False), "errors": 0, "err_by": {}, "signals": 0, "cq": None, "cg": None, "mids": {},
+          "games": {}, "index": {}, "last": {}, "count": {}, "loaded": False, "prune_at": 0.0, "settle_at": 0.0, "scan_at": {}, "filled": 0, "settled": 0}
+LTE_SCHEMA = ("create table if not exists live_entry_shadow(id integer primary key autoincrement, ts real, league text, game text, market text, "
+              "strategy text, rule_v text, side text, entry_c real, bid_c real, spread_c real, fee_c real, cost_settle_c real, cost_exit_c real, "
+              "thesis text, horizon_s real, invalidation text, ref_c real, lead real, frac real, poss int, edge_c real, state_age_s real, guards int, "
+              "ent10_c real, mark30_c real, mark2m_c real, mark10m_c real, net30_c real, net2m_c real, net10m_c real, "
+              "settle_y int, settle_net_c real, settle_src text, closed_at real, settled_at real, unique(market, strategy, ts));"
+              "create index if not exists live_entry_shadow_t on live_entry_shadow(ts);")
+LTE_COLS = ("ts", "league", "game", "market", "strategy", "rule_v", "side", "entry_c", "bid_c", "spread_c", "fee_c", "cost_settle_c", "cost_exit_c",
+            "thesis", "horizon_s", "invalidation", "ref_c", "lead", "frac", "poss", "edge_c", "state_age_s", "guards")
+
+
+def lte_path():
+    return LTE["file"] or os.path.join(os.path.dirname(lr_path()), "live_entry_shadow.db")
+
+
+def lte_err(where=""):
+    """Count one error and remember where (at most 20 places). Never raises."""
+    LTE_ST["errors"] += 1
+    try:
+        by = LTE_ST["err_by"]
+        w = re.sub(r"[^a-z0-9_]", "", str(where or "other").lower())[:24] or "other"
+        if w in by or len(by) < 20:
+            by[w] = by.get(w, 0) + 1
+    except Exception:
+        pass
+
+
+def lte_on(now=None):
+    """The master switch, strict (malformed = off), read at most every `flag_every` seconds. Off on the Pi. Never raises."""
+    try:
+        if ROLE_BACKUP:
+            return False
+        now = time.time() if now is None else now
+        at, v = LTE_ST["flag"]
+        if 0 <= now - at < LTE["flag_every"]:
+            return v
+        v = bool(shared_flag("live_entry_shadow", strict=True))
+        LTE_ST["flag"] = (now, v)
+        return v
+    except Exception:
+        return False
+
+
+def lte_db():
+    """This feature's OWN connection and file (owner only). None when it cannot be opened (retried every 5 minutes)."""
+    import sqlite3
+    if LTE_ST["db"] is not None:
+        return LTE_ST["db"]
+    if time.time() - LTE_ST["db_fail_at"] < 300:
+        return None
+    old_mask = None
+    try:
+        try:
+            old_mask = os.umask(0o077)
+        except Exception:
+            old_mask = None
+        db = sqlite3.connect(lte_path(), timeout=3, check_same_thread=False, isolation_level=None)
+        db.execute("pragma journal_mode=wal")
+        db.execute("pragma busy_timeout=3000")
+        db.execute("pragma synchronous=normal")
+        db.executescript(LTE_SCHEMA)
+        LTE_ST["db"] = db
+        for sfx in ("", "-wal", "-shm"):
+            try:
+                if os.path.exists(lte_path() + sfx):
+                    os.chmod(lte_path() + sfx, 0o600)
+            except Exception:
+                pass
+        return db
+    except Exception:
+        LTE_ST["db_fail_at"] = time.time()
+        lte_err("open")
+        return None
+    finally:
+        if old_mask is not None:
+            try:
+                os.umask(old_mask)
+            except Exception:
+                pass
+
+
+def lte_fee_c(p):
+    """Kalshi's fee on one contract at price p (0..1), in cents, without the per-order rounding."""
+    return FEE_RATE * p * (1.0 - p) * 100.0
+
+
+def lte_ro(path):
+    """A read-only connection to another file (the recorder's ticks, the history's settled results). Raises when it cannot be opened."""
+    import sqlite3
+    return sqlite3.connect(lr_ro_uri(path), uri=True, timeout=2)
+
+
+def lte_game_index(league, a, b, key):
+    for x in (a,) + lr_alias(league, a):
+        for y in (b,) + lr_alias(league, b):
+            LTE_ST["index"][(league, x + y)] = key
+            LTE_ST["index"][(league, y + x)] = key
+
+
+def lte_apply_state(r):
+    """One lt_game row into the in-memory game table: latest state, and the time of the last CHANGE of score or possession."""
+    ts, league, gid, a, b, sa, sb, period, clock, poss, frac = r[:11]
+    a, b = str(a or "").upper(), str(b or "").upper()
+    if not a or not b:
+        return
+    key = (league, a, b)
+    g = LTE_ST["games"].get(key)
+    if g is None:
+        g = LTE_ST["games"][key] = {"gid": gid, "chg": None, "sa": None, "sb": None}
+        lte_game_index(league, a, b, key)
+    if (sa, sb) != (g["sa"], g["sb"]) and g["sa"] is not None:
+        g["chg"] = ts
+    g.update(ts=ts, a=a, b=b, sa=sa, sb=sb, frac=frac, poss=str(poss or "").upper(), period=period)
+    if len(LTE_ST["games"]) > 500:                          # a stale game is forgotten (never grows without bound)
+        for k in [k for k, v in LTE_ST["games"].items() if ts - v.get("ts", 0) > 86400]:
+            LTE_ST["games"].pop(k, None)
+    if len(LTE_ST["index"]) > 5000:
+        LTE_ST["index"] = {}
+        for k in LTE_ST["games"]:
+            lte_game_index(k[0], k[1], k[2], k)
+
+
+def lte_game_of(ticker, league):
+    """(game dict, the ticker's team code) or (None, None): the game whose two team codes spell the event name, and this market's own team."""
+    parts = str(ticker).upper().split("-")
+    if len(parts) < 3:
+        return None, None
+    m = _LR_EVENT.match(parts[1])
+    if not m:
+        return None, None
+    key = LTE_ST["index"].get((league, m.group(1)))
+    g = LTE_ST["games"].get(key) if key else None
+    return g, parts[-1]
+
+
+def lte_team_side(g, team, league):
+    """+1 when `team` is the game's first-listed team (or an alias), -1 when the second, 0 when it is neither (a tie or draw market)."""
+    for sgn, x in ((1, g["a"]), (-1, g["b"])):
+        if team == x or team in lr_alias(league, x):
+            return sgn
+    return 0
+
+
+def lte_row(ts, league, ticker, strat, side, ask, bid, thesis, hold, inval, ref=None, lead=None, frac=None, poss=None, edge=None, age=None):
+    """One would-enter row as a dict of LTE_COLS. `ask` is the price we would PAY for this side and `bid` what we could sell at (both 0..1)."""
+    fee = lte_fee_c(ask)
+    spread = (ask - bid) * 100.0
+    ok_ = int(spread <= LTE["spread_max"] * 100.0 and age is not None and age <= LTE["fresh"])
+    return {"ts": round(ts, 3), "league": league, "game": "-".join(str(ticker).split("-")[:2]), "market": ticker, "strategy": strat,
+            "rule_v": LTE["rule_v"], "side": side, "entry_c": round(ask * 100.0, 2), "bid_c": round(bid * 100.0, 2), "spread_c": round(spread, 2),
+            "fee_c": round(fee, 3), "cost_settle_c": round(fee + LTE["slip"] * 100.0, 3),
+            "cost_exit_c": round(fee + lte_fee_c(bid) + spread + LTE["slip"] * 100.0, 3), "thesis": thesis, "horizon_s": hold,
+            "invalidation": inval, "ref_c": None if ref is None else round(ref * 100.0, 2), "lead": lead, "frac": frac, "poss": poss,
+            "edge_c": None if edge is None else round(edge * 100.0, 2), "state_age_s": None if age is None else round(age, 1), "guards": ok_}
+
+
+def lte_signals(q, now=None):
+    """The would-enter rows (dicts) this ONE quote row (ts, ticker, league, bid, ask) creates. Pure apart from the in-memory spacing tables;
+    uses only rows at or before ts. Never raises (errors count and return [])."""
+    try:
+        ts, ticker, league, bid, ask = q[0], str(q[1]), str(q[2] or "").lower(), q[3], q[4]
+        mids = LTE_ST["mids"].setdefault(ticker, [])
+        two = bid is not None and ask is not None and 0.0 < bid <= ask < 1.0
+        if two:
+            mids.append((ts, (bid + ask) / 2.0))
+            cut = ts - 60.0
+            while mids and mids[0][0] < cut:
+                mids.pop(0)
+        if len(LTE_ST["mids"]) > 3000:
+            LTE_ST["mids"].clear()
+        if not two:
+            return []
+        g, team = lte_game_of(ticker, league)
+        if g is None or ts - g.get("ts", 0) > LTE["in_play"] or ts < g.get("ts", 0) - 1:
+            return []
+        age = max(0.0, ts - g["ts"])
+        sgn = lte_team_side(g, team, league)
+        lead3 = (g["sa"] - g["sb"]) * sgn if sgn and g.get("sa") is not None and g.get("sb") is not None else None
+        out = []
+
+        def allow(strat, space, cap):
+            k = (strat, ticker)
+            last = LTE_ST["last"].get(k, -1e18)
+            if ts - last < space or LTE_ST["count"].get(k, 0) >= cap:
+                return False
+            return True
+
+        def took(strat):
+            k = (strat, ticker)
+            LTE_ST["last"][k] = ts
+            LTE_ST["count"][k] = LTE_ST["count"].get(k, 0) + 1
+
+        for lo, hi in LTE["e3_buckets"]:                                     # E3: the ask sits in a price bucket, hold to settlement
+            if lo <= ask < hi:
+                st = "E3_ask_%d_%d" % (round(lo * 100), round(hi * 100))
+                if allow(st, LTE["e3_space"], LTE["e3_max"]):
+                    took(st)
+                    out.append(lte_row(ts, league, ticker, st, "yes", ask, bid,
+                                       "In-play ask in the %d-%d cent bucket may understate the realised win rate by more than one fee plus the gap" % (round(lo * 100), round(hi * 100)),
+                                       None, "Hold to settlement unless the bid beats the shrunk hold value by the margin; the thesis is wrong if the long-run win rate in this bucket is under the ask plus one fee",
+                                       None, lead3, g.get("frac"), None, None, age))
+                break
+        for j in LTE["e2_jumps"]:                                            # E2: an unexplained jump, fade it
+            for w in LTE["e2_windows"]:
+                st = "E2_j%d_w%d" % (round(j * 100), round(w))
+                before = None
+                for t0, m0 in reversed(mids):
+                    if t0 <= ts - w:
+                        before = m0
+                        break
+                if before is None or not allow(st, LTE["e2_quiet"], LTE["e2_max"]):
+                    continue
+                now_m = (bid + ask) / 2.0
+                chg = g.get("chg")
+                if abs(now_m - before) < j or (chg is not None and ts - chg <= max(20.0, w)):
+                    continue                                                  # too small, or the score feed moved too: an event, not an unexplained jump
+                took(st)
+                if now_m > before:
+                    out.append(lte_row(ts, league, ticker, st, "no", 1.0 - bid, 1.0 - ask,
+                                       "A %d cent or larger move in %ds with no score change should revert toward the pre-jump mid" % (round(j * 100), round(w)),
+                                       LTE["e2_hold"], "Sell at once if the score or possession changes against us or the move extends another 3 cents; otherwise exit when the mid retraces to the pre-jump level or at the time limit",
+                                       1.0 - before, None, g.get("frac"), None, None, age))
+                else:
+                    out.append(lte_row(ts, league, ticker, st, "yes", ask, bid,
+                                       "A %d cent or larger move in %ds with no score change should revert toward the pre-jump mid" % (round(j * 100), round(w)),
+                                       LTE["e2_hold"], "Sell at once if the score or possession changes against us or the move extends another 3 cents; otherwise exit when the mid retraces to the pre-jump level or at the time limit",
+                                       before, None, g.get("frac"), None, None, age))
+        try:                                                                  # E4 fails alone: a model error never costs the other two strategies their rows
+            fam = lqs_family(league)                                              # E4: our state-plus-mid model disagrees with the book
+            if sgn and fam != "other" and g.get("frac") is not None and g.get("sa") is not None and g.get("sb") is not None and allow("E4_model", LTE["e4_space"], LTE["e4_max"]):
+                lead = (g["sa"] - g["sb"]) * sgn
+                who = g.get("poss") or ""
+                poss = 1 if who and (who == team or who in lr_alias(league, team)) else -1 if who and who not in ("NONE", "UNKNOWN") and who != team else 0
+                frac = min(max(float(g["frac"]), 0.0), 1.0)
+                stack = lqs_stack_p((bid + ask) / 2.0, lqs_state_p(fam, lead, frac, poss))
+                for sd, price, sell, val in (("yes", ask, bid, stack), ("no", 1.0 - bid, 1.0 - ask, 1.0 - stack)):
+                    edge = val - price
+                    if edge - (lte_fee_c(price) + LTE["slip"] * 100.0) / 100.0 >= LTE["e4_edge"]:
+                        took("E4_model")
+                        out.append(lte_row(ts, league, ticker, "E4_model", sd, price, sell,
+                                           "Our state-plus-mid win chance is above the price by more than the cost; it has NOT passed its own gate, so this only measures it",
+                                           None, "Hold to settlement unless the bid rises above the model value or the model value drops below the price paid",
+                                           val, lead, frac, poss, edge, age))
+                        break
+        except Exception:
+            lte_err("e4")
+        return out
+    except Exception:
+        lte_err("signals")
+        return []
+
+
+def lte_load_counts(db, now):
+    """After a restart: the last signal time and today's count per (strategy, market), from the file itself, so spacing and caps survive."""
+    try:
+        for strat, mk, last, n in db.execute("select strategy, market, max(ts), count(*) from live_entry_shadow where ts > ? group by strategy, market", (now - 86400,)):
+            LTE_ST["last"][(strat, mk)] = last
+            LTE_ST["count"][(strat, mk)] = n
+        LTE_ST["loaded"] = True
+    except Exception:
+        lte_err("load")
+
+
+def lte_insert(db, rows):
+    if not rows:
+        return 0
+    cols = ",".join(LTE_COLS)
+    db.execute("begin")
+    try:
+        cur = db.executemany("insert or ignore into live_entry_shadow(%s) values(%s)" % (cols, ",".join("?" * len(LTE_COLS))),
+                             [tuple(r[c] for c in LTE_COLS) for r in rows])
+        n = cur.rowcount if cur.rowcount and cur.rowcount > 0 else len(rows)
+        db.execute("commit")
+        return n
+    except Exception:
+        try:
+            db.execute("rollback")
+        except Exception:
+            pass
+        raise
+
+
+def lte_scan(now):
+    """Read the recorder's NEW rows (read-only; rows younger than `lag` seconds wait, so a half-flushed batch is never read), advance the
+    in-memory games and quotes in time order, and insert this pass's signals. Returns the number of new rows. Never raises."""
+    try:
+        path = LTE["ticks"] or lr_path()
+        if not os.path.exists(path):
+            return 0
+        db = lte_db()
+        if db is None:
+            return 0
+        if not LTE_ST["loaded"]:
+            lte_load_counts(db, now)
+        cq = LTE_ST["cq"] if LTE_ST["cq"] is not None else now - LTE["lookback"]
+        cg = LTE_ST["cg"] if LTE_ST["cg"] is not None else now - LTE["state_lookback"]
+        top = now - LTE["lag"]
+        src = lte_ro(path)
+        try:
+            gs = src.execute("select ts, league, game, team_a, team_b, score_a, score_b, period, clock, poss, frac from lt_game "
+                             "where ts > ? and ts <= ? order by ts", (cg, top)).fetchall()
+            qs = src.execute("select ts, ticker, league, bid, ask from lt_quote where ts > ? and ts <= ? order by ts limit ?",
+                             (cq, top, LTE["batch_rows"])).fetchall()
+        finally:
+            src.close()
+        if qs:
+            top = qs[-1][0] if len(qs) >= LTE["batch_rows"] else top
+            gs = [r for r in gs if r[0] <= top]
+        rows, i = [], 0
+        for q in qs:
+            while i < len(gs) and gs[i][0] <= q[0]:
+                lte_apply_state(gs[i])
+                i += 1
+            rows.extend(lte_signals(q))
+        for r in gs[i:]:
+            lte_apply_state(r)
+        LTE_ST["cq"], LTE_ST["cg"] = top, top
+        n = lte_insert(db, rows)
+        LTE_ST["signals"] += n
+        return n
+    except Exception:
+        lte_err("scan")
+        return 0
+
+
+def lte_near(src, ticker, lo, hi, last=True):
+    """(bid, ask) of the last (or first) recorder row of one market between lo and hi, else None. The ticks table has a time index only, so
+    the window is always small."""
+    r = src.execute("select bid, ask from lt_quote where ts >= ? and ts <= ? and ticker = ? order by ts %s limit 1" % ("desc" if last else "asc"),
+                    (lo, hi, ticker)).fetchone()
+    return r
+
+
+def lte_buy_price(side, bid, ask):
+    """What we pay for this side (0..1) or None, and what we could sell it at."""
+    if side == "yes":
+        return ask, bid
+    return (None if bid is None else 1.0 - bid), (None if ask is None else 1.0 - ask)
+
+
+def lte_fill(now):
+    """Fill the later columns from the recorder's ticks: the price we could really pay `lat` s after the signal, the bid 30 s / 2 min / 10 min
+    after it, and net cents after fees (entry fee + exit fee + slippage). A mark is tried again every pass until its time is long gone, then
+    the row is closed with whatever the ticks had (missing = NULL, never made up). Never raises."""
+    try:
+        path = LTE["ticks"] or lr_path()
+        db = lte_db()
+        if db is None or not os.path.exists(path):
+            return 0
+        pend = db.execute("select id, ts, market, side, ent10_c, mark30_c, mark2m_c, mark10m_c, net30_c, net2m_c, net10m_c from live_entry_shadow "
+                          "where closed_at is null order by ts limit ?", (LTE["pend_max"],)).fetchall()
+        if not pend:
+            return 0
+        src = lte_ro(path)
+        n = 0
+        try:
+            for rid, ts, mk, side, ent, m30, m2, m10, n30, n2, n10 in pend:
+                ups = {}
+                marks = {"mark30_c": m30, "mark2m_c": m2, "mark10m_c": m10}
+                nets = {"mark30_c": ("net30_c", n30), "mark2m_c": ("net2m_c", n2), "mark10m_c": ("net10m_c", n10)}
+                if ent is None and now >= ts + LTE["lat"]:
+                    near = lte_near(src, mk, ts + LTE["lat"], ts + LTE["lat"] + LTE["lat_wait"], last=False)
+                    if near:
+                        p, _s = lte_buy_price(side, near[0], near[1])
+                        if p is not None and 0.0 < p < 1.0:
+                            ent = ups["ent10_c"] = round(p * 100.0, 2)
+                for col, h in zip(("mark30_c", "mark2m_c", "mark10m_c"), LTE["marks"]):
+                    if marks[col] is None and now >= ts + h + LTE["mark_wait"]:
+                        near = lte_near(src, mk, ts + h - LTE["stale"], ts + h)
+                        if near:
+                            _p, sell = lte_buy_price(side, near[0], near[1])
+                            if sell is not None and 0.0 <= sell <= 1.0:
+                                marks[col] = ups[col] = round(sell * 100.0, 2)
+                    ncol, have = nets[col]
+                    if ent is not None and marks[col] is not None and have is None:
+                        ups[ncol] = round(marks[col] - lte_fee_c(marks[col] / 100.0) - ent - lte_fee_c(ent / 100.0) - LTE["slip"] * 100.0, 3)
+                if now >= ts + LTE["marks"][-1] + LTE["mark_wait"] + LTE["stale"]:
+                    ups["closed_at"] = now
+                if ups:
+                    db.execute("update live_entry_shadow set " + ",".join(k + "=?" for k in ups) + " where id=?", tuple(ups.values()) + (rid,))
+                    n += 1
+        finally:
+            src.close()
+        LTE_ST["filled"] += n
+        return n
+    except Exception:
+        lte_err("fill")
+        return 0
+
+
+def lte_settle(now):
+    """Settlement: for rows whose game is surely over, an inference, after `settle_age`, from the market's FINAL recorded book (bid at 99 cents or more = yes, ask at 1 cent or less = no), labelled
+    'book'. Gives up (settled_at set, result NULL) after `settle_give_up`. Net cents = payoff - entry price - the entry fee - slippage (one fee: held to the end).
+    At most every `settle_every` seconds and `settle_per_pass` markets a pass. Never raises."""
+    try:
+        if now - LTE_ST["settle_at"] < LTE["settle_every"]:
+            return 0
+        LTE_ST["settle_at"] = now
+        db = lte_db()
+        if db is None:
+            return 0
+        pend = db.execute("select id, ts, market, side, coalesce(ent10_c, entry_c) from live_entry_shadow where settled_at is null and ts < ? "
+                          "order by ts limit 400", (now - LTE["settle_age"],)).fetchall()
+        if not pend:
+            return 0
+        res = {}                                            # (no history-file read: the ESPN win-chance recorder's tables are off limits to other code; the book inference below is the only source)
+        path = LTE["ticks"] or lr_path()
+        src = lte_ro(path) if os.path.exists(path) else None
+        n, scanned = 0, 0
+        try:
+            for rid, ts, mk, side, ent in pend:
+                y = res.get(mk)
+                if y is None and src is not None and now - ts >= LTE["settle_age"] and scanned < LTE["settle_per_pass"] and now - LTE_ST["scan_at"].get(mk, 0) > 3600:
+                    scanned += 1
+                    LTE_ST["scan_at"][mk] = now
+                    last = src.execute("select ts, bid, ask from lt_quote where ts >= ? and ts <= ? and ticker = ? order by ts desc limit 1",
+                                       (ts, ts + LTE["settle_scan"], mk)).fetchone()
+                    if last and now - last[0] >= LTE["settle_age"]:
+                        if last[1] is not None and last[1] >= 0.99:
+                            y = (1, "book")
+                        elif last[2] is not None and last[2] <= 0.01:
+                            y = (0, "book")
+                    if y is not None:
+                        res[mk] = y                                 # the same market's other rows settle in this pass too
+                if y is None:
+                    if now - ts > LTE["settle_give_up"]:
+                        db.execute("update live_entry_shadow set settled_at=?, settle_src='none' where id=?", (now, rid))
+                    continue
+                won = y[0] if side == "yes" else 1 - y[0]
+                net = round(won * 100.0 - ent - lte_fee_c(ent / 100.0) - LTE["slip"] * 100.0, 3)
+                db.execute("update live_entry_shadow set settle_y=?, settle_net_c=?, settle_src=?, settled_at=? where id=?", (y[0], net, y[1], now, rid))
+                n += 1
+        finally:
+            if src is not None:
+                src.close()
+        if len(LTE_ST["scan_at"]) > 2000:
+            LTE_ST["scan_at"].clear()
+        LTE_ST["settled"] += n
+        return n
+    except Exception:
+        lte_err("settle")
+        return 0
+
+
+def lte_prune(now):
+    """Retention: rows older than `keep_days` go, then the oldest rows beyond `max_rows`. Hourly. Never raises."""
+    try:
+        if now - LTE_ST["prune_at"] < LTE["prune_every"]:
+            return 0
+        LTE_ST["prune_at"] = now
+        if LTE_ST["db"] is None and not os.path.exists(lte_path()):
+            return 0
+        db = lte_db()
+        if db is None:
+            return 0
+        gone = db.execute("delete from live_entry_shadow where ts < ?", (now - LTE["keep_days"] * 86400,)).rowcount or 0
+        over = (db.execute("select count(*) from live_entry_shadow").fetchone()[0]) - LTE["max_rows"]
+        if over > 0:
+            gone += db.execute("delete from live_entry_shadow where id in (select id from live_entry_shadow order by ts limit ?)", (over,)).rowcount or 0
+        try:
+            db.execute("pragma wal_checkpoint(passive)")
+        except Exception:
+            pass
+        return gone
+    except Exception:
+        lte_err("prune")
+        return 0
+
+
+def lte_pass(now=None):
+    """One pass: new signals, then outcomes, then retention. Switch off: nothing is read or written (only the hourly retention). Never raises."""
+    try:
+        now = time.time() if now is None else now
+        if not lte_on(now):
+            lte_prune(now)
+            return 0
+        n = lte_scan(now)
+        lte_fill(now)
+        lte_settle(now)
+        lte_prune(now)
+        return n
+    except Exception:
+        lte_err("pass")
+        return 0
+
+
+def lte_loop(stop):
+    while not stop.is_set():
+        try:
+            lte_pass()
+        except Exception:
+            lte_err("loop")
+        stop.wait(LTE["every"])
+
+
+def lte_start():
+    """Start the one daemon thread (not on the Pi). Never raises; returns True when running."""
+    try:
+        if ROLE_BACKUP:
+            return False
+        if any(t.is_alive() for t in LTE["threads"]):
+            return True
+        stop = LTE["stop"] = threading.Event()
+        LTE["threads"] = [threading.Thread(target=lte_loop, args=(stop,), daemon=True, name="live-entry-shadow")]
+        for t in LTE["threads"]:
+            t.start()
+        return True
+    except Exception:
+        lte_err("start")
+        return False
+
+
+def lte_stop(wait=5.0):
+    try:
+        if LTE["stop"] is not None:
+            LTE["stop"].set()
+        end = time.time() + wait
+        for t in LTE["threads"]:
+            t.join(max(0.0, end - time.time()))
+        return not any(t.is_alive() for t in LTE["threads"])
+    except Exception:
+        lte_err("stop")
+        return False
 
 
 # ---- live state recorder (H3): MEASURE-ONLY. About once a second it writes what the engine already knows about games in play

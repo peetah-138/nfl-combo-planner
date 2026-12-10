@@ -2,9 +2,9 @@
 """In-game trading S0 (docs/design/in_game_trading.md): does ANY live-entry idea clear its costs out of sample? Offline, READ-ONLY, MEASURE ONLY.
 Nothing here, and nothing the engine does with its output, drives a buy, sale, size, switch or veto.
 
-    python3 tools/live_entry_report.py [--ticks ~/combowatch/live_ticks.db] [--history-db ~/combowatch/combo_history.db] [--json]
+    python3 tools/live_entry_report.py [--ticks ~/combowatch/live_ticks.db] [--history-db ~/combowatch/combo_history.db] [--shadow ~/combowatch/live_entry_shadow.db] [--json]
 
-Opens both files with `?mode=ro`; never writes, never calls Kalshi or ESPN. Prints `RESULT` lines: counts, cents and percents only (prices
+Opens its files with `?mode=ro`; never writes, never calls Kalshi or ESPN. Prints `RESULT` lines: counts, cents and percents only (prices
 are 0..1 inside, cents outside; no tickers, dates, balances or dollar amounts).
 
 What it computes (design section 5.1):
@@ -573,6 +573,78 @@ def ladder_counts(games):
     return n, best, len(games_hit)
 
 
+# ---------------------------------------------------------------- the S1 shadow log (read-only)
+SHADOW_COLS = ("league", "game", "strategy", "ts", "ent10_c", "net30_c", "net2m_c", "net10m_c", "settle_net_c", "settle_src", "guards", "cost_exit_c", "cost_settle_c", "spread_c")
+SHADOW_MIN_GAMES, SHADOW_MIN_SIGNALS, SHADOW_MIN_DAYS = 30, 150, 5      # design S1 exit: 500+ signals over 30+ games in one league; the verdict floor is lower so the first numbers show
+
+
+def shadow_report(path, say, boots=500, seed=7):
+    """Per (league, strategy): signals, games, days, realised cents after costs at +30 s / +2 min / +10 min and at settlement, game-clustered 95% range.
+    Reads the table `live_entry_shadow` that the engine's shadow thread fills (nothing here writes it). Verdict: COLLECTING until the floor is met,
+    then NOT YET (the range's low end is not above zero) or CANDIDATE (it is). CANDIDATE is only in-sample: S0's holdout and null still decide."""
+    if not path or not os.path.exists(os.path.expanduser(path)):
+        say("RESULT live_entry_shadow COLLECTING reason=no shadow file yet")
+        return {}
+    db = ro(path)
+    try:
+        if not has_cols(db, "live_entry_shadow", SHADOW_COLS):
+            say("RESULT live_entry_shadow COLLECTING reason=no shadow table yet")
+            return {}
+        rows = db.execute("select " + ", ".join(SHADOW_COLS) + " from live_entry_shadow").fetchall()
+    finally:
+        db.close()
+    if not rows:
+        say("RESULT live_entry_shadow COLLECTING reason=no shadow signals yet")
+        return {}
+    by = {}
+    for r in rows:
+        by.setdefault((r[0], r[2]), []).append(dict(zip(SHADOW_COLS, r)))
+    out = {}
+    rng = random.Random(seed)
+    for (league, strat) in sorted(by):
+        rs = by[(league, strat)]
+        games = sorted({x["game"] for x in rs})
+        gi = {g: i for i, g in enumerate(games)}
+        days = {day_of(x["ts"]) for x in rs}
+        info = {"signals": len(rs), "games": len(games), "days": len(days)}
+        parts = []
+        best_lo = None
+        for key, label in (("net30_c", "net_30s"), ("net2m_c", "net_2m"), ("net10m_c", "net_10m"), ("settle_net_c", "net_settle")):
+            vals = [(gi[x["game"]], x[key] / 100.0) for x in rs if x[key] is not None]
+            mean, lo, hi = boot_mean(per_game(vals), rng, boots) if vals else (None, None, None)
+            info[label] = {"n": len(vals), "mean_c": None if mean is None else mean * 100.0, "lo_c": None if lo is None else lo * 100.0}
+            parts.append("%s_n=%d %s_c=%s %s_range_c=%s..%s" % (label, len(vals), label, c(mean), label, c(lo), c(hi)))
+            if key in ("net2m_c", "net10m_c", "settle_net_c") and lo is not None and len(vals) >= SHADOW_MIN_SIGNALS:
+                best_lo = lo if best_lo is None else max(best_lo, lo)
+        n = len(rs)
+        entered = [x for x in rs if x["ent10_c"] is not None]
+        guards = sum(1 for x in rs if x["guards"])
+        book = sum(1 for x in rs if x["settle_src"] == "book")
+        cost = [x["cost_exit_c"] for x in rs if x["cost_exit_c"] is not None]
+        scost = [x["cost_settle_c"] for x in rs if x["cost_settle_c"] is not None]
+        short = []
+        if len(games) < SHADOW_MIN_GAMES:
+            short.append("games %d of %d" % (len(games), SHADOW_MIN_GAMES))
+        if n < SHADOW_MIN_SIGNALS:
+            short.append("signals %d of %d" % (n, SHADOW_MIN_SIGNALS))
+        if len(days) < SHADOW_MIN_DAYS:
+            short.append("days %d of %d" % (len(days), SHADOW_MIN_DAYS))
+        if short:
+            verdict = "COLLECTING"
+        else:
+            verdict = "CANDIDATE" if best_lo is not None and best_lo > 0 else "NOT_YET"
+        info["verdict"] = verdict
+        out[(league, strat)] = info
+        say("RESULT live_entry_shadow league=%s strategy=%s %s signals=%d games=%d days=%d entered_pct=%s guards_ok_pct=%s book_settled_pct=%s cost_exit_c=%s cost_settle_c=%s %s%s"
+            % (league, strat, verdict, n, len(games), len(days), pct(len(entered) / n), pct(guards / n), pct(book / n),
+               c(sum(cost) / len(cost) / 100.0 if cost else None), c(sum(scost) / len(scost) / 100.0 if scost else None), " ".join(parts),
+               " reason=" + "; ".join(short) if short else ""))
+    tot = {v: sum(1 for i in out.values() if i["verdict"] == v) for v in ("COLLECTING", "NOT_YET", "CANDIDATE")}
+    say("RESULT live_entry_shadow_summary groups=%d collecting=%d not_yet=%d candidate=%d note=in-sample shadow log, cents per contract after fees and 1c slippage; entry priced %ds after the signal; CANDIDATE still needs the S0 holdout and null before any live slice"
+        % (len(out), tot["COLLECTING"], tot["NOT_YET"], tot["CANDIDATE"], 10))
+    return out
+
+
 # ---------------------------------------------------------------- the report
 def run(ticks, history, say, boots=1000, nulls=200, seed=7, as_json=False):
     games, au = load(ticks, history)
@@ -643,15 +715,19 @@ def main(argv=None, say=print):
     ap = argparse.ArgumentParser(description="In-game trading S0: does any live-entry idea clear its costs out of sample? (offline, read-only, measure only)")
     ap.add_argument("--ticks", default=os.path.expanduser("~/combowatch/live_ticks.db"), help="the recorder's live_ticks.db (lt_quote + lt_game)")
     ap.add_argument("--history-db", default=os.path.expanduser("~/combowatch/combo_history.db"), help="history db with wp_outcome (who won)")
+    ap.add_argument("--shadow", default=None, help="the engine's live_entry_shadow.db (S1); default: beside --ticks")
     ap.add_argument("--boots", type=int, default=1000)
     ap.add_argument("--nulls", type=int, default=200)
     ap.add_argument("--seed", type=int, default=7)
     ap.add_argument("--json", action="store_true", help="also print the full result as one JSON line")
     a = ap.parse_args(argv)
+    shadow = a.shadow or os.path.join(os.path.dirname(os.path.expanduser(a.ticks)), "live_entry_shadow.db")
     if not os.path.exists(os.path.expanduser(a.ticks)):
         say("RESULT live_entry_verdict COLLECTING reason=no recorder file")
+        shadow_report(shadow, say, min(a.boots, 500), a.seed)
         return 1
     run(a.ticks, a.history_db, say, a.boots, a.nulls, a.seed, a.json)
+    shadow_report(shadow, say, min(a.boots, 500), a.seed)
     return 0
 
 
