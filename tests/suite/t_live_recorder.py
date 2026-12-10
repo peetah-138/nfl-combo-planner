@@ -36,7 +36,7 @@ def fresh(name="r.db"):
                 keep_days=30, max_mb=400, stale=15.0, heartbeat=10.0)
     E.LR_ST.update(q=None, drops=0, errors=0, rows=0, last_write=0.0, wrote=[], last_q={}, game_sig={}, poll_at=0.0, calls=[],
                    back_until=0.0, fails=0, flag=(0.0, False), db=None, db_fail_at=0.0, prune_at=0.0, meta_at=0.0, view=(0.0, None), err_by={}, slow=0, bad_hist=[], target_at=0.0)
-    E.LR_ST.update(rr=0, legs=(0.0, None, {})); E.LR.update(chunk=100, max_tickers=200, legs_every=60.0, prune_every=3600.0)
+    E.LR_ST.update(rr=0, cur=0, vac_at=0.0, http=None, legs=(0.0, None, {})); E.LR.update(chunk=100, max_tickers=200, legs_every=60.0, prune_every=3600.0)
     E.leg_score = REAL_LEG; E.LEGS_CACHE = os.path.join(TMP, "no_legs.json")
     FLAG["on"] = True; COOL["v"] = 0.0; CALLS.clear()
     E.PRICE_WATCH.clear(); E.PRICE_SEEN.clear(); E.SCORES_BY.clear(); E.ACCT_POS.update(at=0, items=[])
@@ -237,7 +237,7 @@ ok("the web app's settings page has the switch, in plain words, no dollar amount
    and "$" not in re.search(r"tgl\('live_recorder'.*", open(os.path.join(os.environ.get("REPO", "."), "watcher/spa/settings.js"), encoding="utf-8").read()).group(0))
 ok("live_recorder in SHARED_KEYS and WATCHER_SYNCED", "live_recorder" in E.SHARED_KEYS and "live_recorder" in E.WATCHER_SYNCED)
 ok("live_recorder in the watcher's SYNCED and SET_KEYS", "live_recorder" in tup(W, "SYNCED") and "live_recorder" in tup(W, "SET_KEYS"))
-ok("the watcher starts it only off the Pi", "E.lr_start()" in W and re.search(r"if not backup:\s*\n\s*E\.lr_start\(\)", W) is not None)
+ok("the watcher starts it only off the Pi", "E.lr_start()" in W and re.search(r"if not backup:\s*\n\s*try:\s*\n\s*E\.lr_start\(\)", W) is not None)
 
 # ---- 11. team-code matching: the engine's own matcher (leg_score), not a substring test on the ticker
 def state_rows(ticker, code):
@@ -489,9 +489,9 @@ seen_urls = []
 class _R:
     ok = True; status_code = 200
     def json(self): return {"orderbook": {}}
-REQ = E.requests.get; E.requests.get = lambda url, **k: (seen_urls.append(url), _R())[1]
+REQ = E.requests.Session.get; E.requests.Session.get = lambda self, url, **k: (seen_urls.append(url), _R())[1]
 try:
     E.LR["fetch"] = None; E._lr_get_books(["KX/ODD?T#1"])
 finally:
-    E.requests.get = REQ
+    E.requests.Session.get = REQ
 ok("single-market URL quotes the ticker", seen_urls and "KX%2FODD%3FT%231/orderbook" in seen_urls[0])

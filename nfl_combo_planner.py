@@ -41583,6 +41583,7 @@ def chooser_grad_act_ok(t, o_value, now=None, budget=True):
     try:
         if trading_paused() or auto_cap_reached():
             return False, "paused or at today's cap"
+        FA_PASS["fc"] = None                            # the on / brake state is read fresh for every act-time check (the veto and the trial approval), never from the loop's remembered copy
         fc = _fa_check_pass(trading_paused())
         if not fc.get("on") or fc.get("brake"):
             return False, "Full auto's own limits are holding it back"
@@ -41620,7 +41621,7 @@ def chooser_grad_line():
     lim = CH_GRAD["limit"]
     used = ("%d%%" % round(100 * chooser_grad_used() / lim)) if lim and lim > 0 else "n/a"
     return "chooser_graduated: share of positions decided by the chooser: %s; trial budget used %s this week; %d of %d trial actions this week; %d real SELL/CUT fills" % (
-        ", ".join(parts), used, int(CH_GRAD.get("acts") or 0) + len(CH_GRAD.get("pend") or []), GRAD["max_acts"], CH_GRAD["fills"])
+        ", ".join(parts), used, chooser_grad_count(), GRAD["max_acts"], CH_GRAD["fills"])
 
 
 def chooser_grad_note(now=None):
@@ -42188,7 +42189,7 @@ def chooser_why_lines(by, word):
             if v.get("frac") is not None:                          # (graduated live) the share of its positions the chooser decides, and the week's trial budget used: percent only
                 gtxt = " For %s it decides about %d%% of positions as a small, capped trial" % (str(lg).upper(), round(100 * float(v["frac"])))
                 if v.get("used") is not None:
-                    gtxt += " (trial budget used this week: %d%%; %d of %d trial actions)" % (round(100 * float(v["used"])), int(CH_GRAD.get("acts") or 0) + len(CH_GRAD.get("pend") or []), GRAD["max_acts"])
+                    gtxt += " (trial budget used this week: %d%%; %d of %d trial actions)" % (round(100 * float(v["used"])), chooser_grad_count(), GRAD["max_acts"])
                 gtxt += ", cut back because the trial sales have not beaten holding yet." if v.get("back") else "."
             out.append("%s check for %s: %s.%s" % (word, str(lg).upper(), why, gtxt))
     except Exception:
@@ -48958,11 +48959,11 @@ def price_prune(now=None):
 #  - retention: `keep_days` and a `max_mb` size cap (oldest rows go first). Master switch `live_recorder` (default on, strict read:
 #    a malformed value reads OFF); the Pi (alerts-only backup) never runs it. No dollar amounts anywhere: prices are 0..1 probabilities.
 LR = {"tick": 1.0, "poll_every": 2.0, "heartbeat": 10.0, "calls_per_min": 30, "q_max": 20000, "write_every": 2.0, "batch": 2000,
-      "max_games": 30, "max_tickers": 200, "chunk": 100, "pre_secs": 600, "legs_every": 60.0, "stale": 15.0, "keep_days": 30, "max_mb": 400, "prune_every": 3600.0,
+      "max_games": 30, "max_tickers": 200, "chunk": 100, "pre_secs": 600, "legs_every": 60.0, "stale": 15.0, "keep_days": 30, "max_mb": 400, "prune_every": 3600.0, "vacuum_every": 21600.0, "vacuum_min_mb": 64,
       "back_base": 5.0, "back_max": 120.0, "flag_every": 5.0, "trouble_window": 600.0, "trouble_n": 20, "file": None, "fetch": None, "threads": [], "stop": None}
 LR_ST = {"q": None, "lock": threading.Lock(), "drops": 0, "errors": 0, "rows": 0, "last_write": 0.0, "wrote": [], "last_q": {},
          "game_sig": {}, "poll_at": 0.0, "calls": [], "back_until": 0.0, "fails": 0, "flag": (0.0, False), "db": None,
-         "db_fail_at": 0.0, "prune_at": 0.0, "meta_at": 0.0, "view": (0.0, None), "ready": False, "rr": 0, "legs": (0.0, None, {}),
+         "db_fail_at": 0.0, "prune_at": 0.0, "meta_at": 0.0, "view": (0.0, None), "ready": False, "rr": 0, "cur": 0, "vac_at": 0.0, "vacuums": 0, "legs": (0.0, None, {}),
          "err_by": {}, "slow": 0, "bad_hist": [], "target_at": 0.0}
 
 
@@ -49112,8 +49113,35 @@ def _lr_get_books(tickers):
     if f is not None:
         return f(tickers)
     out = {}
+    try:
+        return _lr_get_books_http(tickers, out)
+    except Exception:
+        _lr_http_reset()                                  # a dropped or half-read connection is never reused
+        raise
+
+
+def _lr_http():
+    """The recorder's own keep-alive session (public reads only, no keys, shared with nothing else), so a read every 2 s reuses one TLS connection."""
+    with LR_ST["lock"]:
+        if LR_ST.get("http") is None:
+            LR_ST["http"] = requests.Session()
+        return LR_ST["http"]
+
+
+def _lr_http_reset():
+    with LR_ST["lock"]:
+        h, LR_ST["http"] = LR_ST.get("http"), None
+    try:
+        if h is not None:
+            h.close()
+    except Exception:
+        pass
+
+
+def _lr_get_books_http(tickers, out):
+    get = _lr_http().get
     if len(tickers) == 1:
-        r = requests.get(f"{KALSHI}/markets/{quote(tickers[0], safe='')}/orderbook", timeout=8)
+        r = get(f"{KALSHI}/markets/{quote(tickers[0], safe='')}/orderbook", timeout=8)
         if r.status_code == 429:
             raise LrSlowDown("status 429")
         if not r.ok:
@@ -49121,7 +49149,7 @@ def _lr_get_books(tickers):
         i = book_info(r.json())
         out[tickers[0]] = (i.get("bid"), i.get("ask"))
         return out
-    r = requests.get(f"{KALSHI}/markets/orderbooks", params={"tickers": list(tickers)}, timeout=8)
+    r = get(f"{KALSHI}/markets/orderbooks", params={"tickers": list(tickers)}, timeout=8)
     if r.status_code == 429:
         raise LrSlowDown("status 429")
     if not r.ok:
@@ -49146,15 +49174,17 @@ def lr_poll(tickers, now):
     if len(calls) >= LR["calls_per_min"]:
         return {}
     size = max(1, min(int(LR["chunk"]), 100))
-    allt = list(tickers)
-    parts = [allt[i:i + size] for i in range(0, len(allt), size)]
-    tks = parts[LR_ST["rr"] % len(parts)]
+    allt = sorted(set(tickers))                            # a stable order, so the cursor means the same thing on every poll
+    n = len(allt)
+    start = int(LR_ST.get("cur") or 0) % n
+    tks = (allt + allt)[start:start + min(size, n)]       # a cursor into the list, wrapping: every ticker is reached within ceil(n / size) good polls even as the list grows or shrinks
     LR_ST["poll_at"] = now
     calls.append(now)
     try:
         got = _lr_get_books(tks)
         LR_ST["fails"] = 0
         LR_ST["rr"] += 1
+        LR_ST["cur"] = (start + len(tks)) % n             # moves on only after a good read: a failed chunk is tried again
         return got or {}
     except Exception as e:
         LR_ST["fails"] = min(LR_ST["fails"] + 1, 8)
@@ -49198,7 +49228,13 @@ def lr_quote_rows(targets, polled, now):
 
 
 _LR_CLOCK = re.compile(r"^\s*(\d{1,2}:\d{2}(?:\.\d+)?|\d+\.\d)\s*-\s*(.+?)\s*$")
-_LR_EVENT = re.compile(r"^\d{2}[A-Z]{3}\d{2}(?:\d{4})?([A-Z]{4,14})$")
+_LR_EVENT = re.compile(r"^\d{2}[A-Z]{3}\d{2}(?:\d{4})?([A-Z]{4,14}?)(?:G?\d)?$")   # a doubleheader's second game may end in a game number (G2 / 2): the teams are still the letters before it
+
+
+def lr_alias(code, abbr):
+    """The spellings Kalshi and the league feed use for one team, in that team's own league only: NFL aliases (WSH/WAS, JAX/JAC, LAR/LA) never apply to
+    another league (LA is the Lakers or Kings, WAS the Wizards), and AHL's only to the AHL."""
+    return tuple(NFL_ALIAS.get(abbr, ())) if code == "nfl" else tuple(AHL_ALIAS.get(abbr, ())) if code == "ahl" else ()
 
 
 def lr_event_of(t):
@@ -49230,10 +49266,9 @@ def lr_game_of(tickers, code):
             if teams and not (x in teams and y in teams):
                 continue
             for me, other in ((x, y), (y, x)):
-                for alias in (me,) + tuple(NFL_ALIAS.get(me, ())) + tuple(AHL_ALIAS.get(me, ())):
+                for alias in (me,) + lr_alias(code, me):
                     sc = leg_score({"ticker": f"{pre}-{ev}-{alias}", "side": "yes"})
-                    if sc and (teams or str(sc.get("opp_abbr") or "").upper() in (other,) + tuple(NFL_ALIAS.get(other, ()))
-                               + tuple(AHL_ALIAS.get(other, ()))):
+                    if sc and (teams or str(sc.get("opp_abbr") or "").upper() in (other,) + lr_alias(code, other)):
                         return sc
     except Exception:
         LR_ST["errors"] += 1
@@ -49344,6 +49379,7 @@ def lr_db():
         db.execute("pragma journal_mode=wal")
         db.execute("pragma busy_timeout=3000")
         db.execute("pragma synchronous=normal")
+        db.execute("pragma auto_vacuum=incremental")      # takes effect only on a file with no tables yet: a new file can hand freed pages back in slices (an old one is converted once by lr_vacuum)
         db.executescript(LR_SCHEMA)
         if "poss_side" not in {r[1] for r in db.execute("pragma table_info(lt_game)").fetchall()}:
             db.execute("alter table lt_game add column poss_side text")      # a file made by the first version
@@ -49477,10 +49513,45 @@ def lr_prune(now=None):
             db.execute("pragma wal_checkpoint(passive)")
         except Exception:
             pass
+        lr_vacuum(db, now)
         return gone
     except Exception:
         lr_err("prune")
         return 0
+
+
+def lr_vacuum(db, now):
+    """Hands freed pages back to the disk so live_ticks.db does not sit at its peak size after a prune. Low frequency (at most once per `vacuum_every`),
+    only when the free pages are at least `vacuum_min_mb` AND a quarter of the file, and only from the writer thread's hourly housekeeping (never the
+    collector or the sell path: a busy file just makes the writer wait, and the bounded queue drops oldest). A file made with incremental auto-vacuum is
+    trimmed in slices; an older file is converted ONCE with a full VACUUM (needs spare disk about the file's size, else skipped). Never raises."""
+    try:
+        if now - LR_ST["vac_at"] < LR["vacuum_every"]:
+            return False
+        LR_ST["vac_at"] = now
+        page = db.execute("pragma page_size").fetchone()[0]
+        total, free = db.execute("pragma page_count").fetchone()[0], db.execute("pragma freelist_count").fetchone()[0]
+        if free * page < LR["vacuum_min_mb"] * 1048576 or free * 4 < total:
+            return False
+        if db.execute("pragma auto_vacuum").fetchone()[0] == 2:
+            for _ in range(200):                               # slices of about 20 MB, at most 4 GB in one go; each is its own short write
+                if db.execute("pragma freelist_count").fetchone()[0] * page < 1048576:
+                    break
+                db.execute("pragma incremental_vacuum(5000)").fetchall()
+        else:
+            if shutil.disk_usage(os.path.dirname(os.path.abspath(lr_path()))).free < total * page * 1.2:
+                return False
+            db.execute("pragma auto_vacuum=incremental")
+            db.execute("vacuum")
+        LR_ST["vacuums"] += 1
+        try:
+            db.execute("pragma wal_checkpoint(truncate)")
+        except Exception:
+            pass
+        return True
+    except Exception:
+        lr_err("vacuum")
+        return False
 
 
 def lr_collect_loop(stop):
