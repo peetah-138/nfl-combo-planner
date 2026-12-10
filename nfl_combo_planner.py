@@ -13,7 +13,7 @@ from urllib.parse import quote, unquote
 import requests
 
 SEED = None  # leave as is
-VERSION = "2026.12.10.186"
+VERSION = "2026.12.10.187"
 UPDATE_URL = "https://raw.githubusercontent.com/peetah-138/nfl-combo-planner/main"   # new versions (your GitHub repo)
 
 # Starting values. The settings screen changes these for you and remembers them.
@@ -4003,6 +4003,7 @@ li{display:flex;align-items:center;gap:8px;padding:8px 0;border-top:1px solid va
 .tag.dog{background:var(--dogbg);color:var(--dog)}.tag.good{background:var(--goodbg);color:var(--good)}
 .tag.bad{background:var(--badbg);color:var(--bad)}.tag.red{background:var(--redbg);color:var(--red)}
 .tag.lock{background:var(--accent);color:#fff}
+.tag.warn{background:rgba(245,158,11,.16);color:#b45309}@media (prefers-color-scheme:dark){.tag.warn{color:#fbbf24}}
 h2{font-size:17px;margin:18px 0 8px;display:flex;justify-content:space-between;align-items:center;gap:8px}
 h2 .tag{font-size:12px}.game{background:var(--card);border-radius:12px;padding:10px 12px;margin-bottom:8px}
 .row{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:4px 0}
@@ -7068,13 +7069,19 @@ def recap(day=None):
     day = day or (dt.datetime.now(PACIFIC) - dt.timedelta(days=1)).date().isoformat()
     out = {"day": day, "bets": [], "pl": 0.0, "won": 0, "lost": 0}
     p = {"items": day_items(day)}
+    out["settling"] = 0
     for c in p["items"]:
         if c.get("result"):
+            if c["kind"] == "combo" and c["result"] == "won" and c.get("pl_real") is None and not c.get("pays"):
+                out["settling"] += 1                   # a win whose payout was only modeled (no recorded payout, no ledger match): not cash yet
+                continue
             out["bets"].append({"what": bet_text(c), "kind": c["kind"],
-                                "pl": c["pl"], "chance": c["chance"]})
+                                "pl": panel_pl(c), "chance": c.get("chance")})   # what Kalshi really paid (sales, fees, part fills), as the panel's record does
     if STORE["db"]:
         start = dt.datetime.fromisoformat(day).replace(tzinfo=PACIFIC).timestamp()
-        mine = {c.get("market") for c in (p or {}).get("items", []) if c.get("market")}
+        since = (dt.date.fromisoformat(day) - dt.timedelta(days=10)).isoformat()   # a combo bought a day or two earlier can settle yesterday: it is counted on its panel day, not again here
+        mine = {c.get("market") for r in store_rows("select body from panel where day >= ? and (mode='real' or mode like 'real#%')", (since,))
+                for c in json.loads(r["body"]).get("items", []) if c.get("market")}
         for r in store_rows("select combo, cost, pays, back, status, legs from bets where settled >= ? and settled < ?",
                             (start, start + 86400)):
             if r["combo"] in mine:
@@ -7084,7 +7091,7 @@ def recap(day=None):
                                 "pl": round((got or 0) - r["cost"], 2), "status": r["status"]})
     out["pl"] = round(sum(b["pl"] for b in out["bets"]), 2)
     out["won"] = sum(1 for b in out["bets"] if b["pl"] > 0)
-    out["lost"] = sum(1 for b in out["bets"] if b["pl"] <= 0)
+    out["lost"] = sum(1 for b in out["bets"] if b["pl"] < 0)                    # a break-even bet is neither up nor down
     if out["bets"]:
         out["best"] = max(out["bets"], key=lambda b: b["pl"])
         out["worst"] = min(out["bets"], key=lambda b: b["pl"])
@@ -7095,7 +7102,7 @@ def recap(day=None):
     streak, d = 0, dt.date.fromisoformat(day)
     for _ in range(30):                                # days up in a row, ending yesterday
         q = day_items(d.isoformat())
-        pl = sum(c.get("pl") or 0 for c in q if c.get("result"))
+        pl = sum(panel_pl(c) or 0 for c in q if c.get("result"))
         if not q or pl <= 0:
             break
         streak += 1
@@ -55327,7 +55334,7 @@ def ltt_reconcile(now):
                                 # over for 10+ minutes and still no fill count: stop holding the open slot. 'unclear' (never sold, never guessed at).
                                 # the panel item leaves the open states first (a failed write leaves the trade 'check', retried next pass), so Full auto's open
                                 # slot is freed; the stake still counts in loss_today through the trade record
-                                _set_items(tr["day"], "real#lt", {tid: {"state": "skipped", "note": "unclear; check Kalshi", "at": int(now)}})
+                                _set_items(tr["day"], "real#lt", {tid: {"state": "skipped", "note": "Not sure this bought. Check Kalshi; its cost still counts toward today's loss limit.", "at": int(now)}})
                                 ltt_set(tid, state="unclear", note="the order is over but Kalshi gave no fill count; left out of the tally")
                             continue                    # Kalshi says it is over but gave no fill count: unknown, stays 'check'
                         f = 0.0
