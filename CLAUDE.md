@@ -224,7 +224,7 @@ Real money is involved. Pete uses it daily.
   repeated 2026-11-20: "Release on your own"):** that session may release whenever there is enough green in develop,
   without asking each time. All other gates still apply: code review and security review on the release diff, green
   checks, matching versions, screenshots to Pete for visual changes, no new automatic money movement without his opt-in.
-- **Version numbers** are unchanged: `YYYY.MM.DD.N`, currently `2026.12.09.182`. Each release bumps N (N keeps
+- **Version numbers** are unchanged: `YYYY.MM.DD.N`, currently `2026.12.09.183`. Each release bumps N (N keeps
   counting up, it isn't reset) in all three places, which must match: `VERSION` in
   `nfl_combo_planner.py`, `WATCHER_VERSION` in `watcher/combo_watcher.py`, and `version.txt`. Only the release PR
   bumps it; feature PRs don't.
@@ -3696,7 +3696,7 @@ Small non-blocking follow-ups from the release-181 reviews. No decision, gate or
 
 ### Sell and approval path (one line)
 
-- `chooser_grad_act_ok` now sets `FA_PASS["fc"] = None` right before it calls `_fa_check_pass`, so Full auto's on / brake state is read fresh for every act-time check (the hold-veto's check and the trial approval both go through it) and never comes from the candidate loop's remembered copy, which could be up to 30 seconds old. The line is inside the function's existing try, so a failure still returns "refuse" (fail closed). `_fa_check_pass`, `_fa_pass_begin` and `_fa_pass_end` are unchanged; in effect the act-time check no longer uses the loop's cache (the cost is one Full auto read per candidate, as outside a loop).
+- `chooser_grad_act_ok` reads Full auto's on / brake state fresh for every act-time check (the hold-veto's check and the trial approval both go through it). Release 183 (#1094) removed the per-pass cache this note first worked around: `FA_PASS`, `_fa_pass_begin`, `_fa_pass_end` and `_fa_check_pass` are gone, and `chooser_grad_act_ok` calls `fa_check(paused=trading_paused())` directly. The call sits inside the function's existing try, so a failure still returns "refuse" (fail closed). Behaviour is the same; the cost is one Full auto read per candidate, as outside a loop.
 
 ### Display counts
 
@@ -3714,6 +3714,108 @@ Small non-blocking follow-ups from the release-181 reviews. No decision, gate or
 ### Tests
 
 `tests/suite/t_post181_followups.py` (new): the fresh read inside a loop (brake seen at once, unreadable refuses), display counts, doubleheader names, aliases per league, cursor coverage over 250 markets (also with a changing list, after a failure, wrapping), session reuse and reset against a stub server, watcher start placement, vacuum on old and new files, interval and size guards, and a source scan that the new code touches no money lock or price cache. `t_post180_cleanups` (the loop no longer caches the act-time read) and `t_live_recorder` (session seam, watcher text) updated.
+
+### Dead Full auto per-pass cache removed (#1094; cleanup, no behaviour change)
+
+Since release 181 (docs/changes/258) `chooser_grad_act_ok` cleared the sell pass's remembered Full auto answer before every act-time check, so the per-pass cache was never used. Removed: `FA_PASS`, `_fa_pass_begin`, `_fa_pass_end`, `_fa_check_pass`, the `try` / `finally` that opened and closed it around `auto_sell_now`'s candidate loop, and the line that cleared it after a hedge. `chooser_grad_act_ok` now calls `fa_check(paused=trading_paused())` directly and uses the answer from that call (no shared state to re-read).
+
+Behaviour is identical: every act-time check (the hold-veto's and the trial approval's) does a fresh full `fa_check`; Pause and the daily cap are still checked first; any error (including an unreadable Full auto state) still refuses ("the trial limits could not be read"). No dollar amounts, thresholds or settings change.
+
+Tests: `t_post180_cleanups.py` (section 5 now asserts a fresh read per candidate and that the cache is gone), `t_post181_followups.py` (two consecutive checks each call `fa_check`; an exception refuses). The stale `FA_PASS` paragraph in the Post-181 follow-ups above was rewritten at release 183.
+
+### Post-182 follow-ups (#1096)
+
+Follow-ups from the Opus review of release 182. Nothing here touches the sell path (`fa_check`, `_fa_check_pass`, `chooser_grad_act_ok`, `FA_PASS`).
+
+- **Graduated tightening statistics (buy-path gate area, needs an Opus review).** The per-day spread floor in `_kg_post` was a flat 0.20 of the stake, too low for longshot combos
+  where a run of losing days is normal. `_kg_floor(wmax)` now scales it with the biggest win a skipped bet really showed (1 + win share is about 1 / price): `max(0.20, 0.10 * (1 + wmax))`,
+  never above `KG["sd_floor_max"]` (0.60). `kg_compute` also needs at least one skipped bet that WON and one that LOST in the sample before the share rises above `KG["start"]` (5%);
+  until then it stays at the 5% start (note on the shadow row: "start share only"). Skip-only, fail-closed, caps and budgets unchanged. Four straight losing longshot days no longer drive the share toward 25%.
+- **Honest wording.** ROADMAP now says graduated tightening "stays at 0% until existing history qualifies", with an Honest expectation line (small effect at best, may be slightly negative early).
+- **Plain-English copy.** The live recorder description and status lines all start "Live recorder: ..."; the graduated tightening switch text is plain ("... may skip a small share of bets (at most 1 in 4) that a slightly stricter bar would skip"), its off text leads with "This makes full auto less cautious:"; the spend line reads "(cut back after recent losses, and trimmed by autopilot)".
+  The "What full auto is doing" card gets one count line ("Graduated tightening left out N bets this week."), `ap_status_view["gradskip"]`, hidden when 0 or the switch is off. No dollars.
+- **Distinct skip reason (buy-path gate area).** `fal_filter(..., hits=set)` collects the ids that only the graduated share left out; `_fa_candidates` records them in `skip_learn` as "graduated tightening" instead of "autopilot filter". Record only; the skip itself is unchanged.
+- **Recorder.** `lr_vacuum` needs twice the file size PLUS a fixed 1 GB (`LR["vacuum_margin"]`) free before a full VACUUM. The recorder file is created under `umask(0o077)` so there is no permission gap, and `lr_chmod()` sets 0600 on the file, `-wal` and `-shm` again after the first write. `_kg_tables` only marks the tables ready when both creates worked.
+- Tests: `t_knob_graduated.py` (payoff-scaled floor, longshot losing days stay at the start share, win-and-loss requirement, graduated skip reason, tables flag), `t_live_recorder.py`, `t_post181_followups.py`, `t_autopilot_stake.py`, `t_post180_cleanups.py`.
+
+### In-game trading S0: live entry report (#1095; measure only)
+
+New read-only `tools/live_entry_report.py` answers one question before any code trades in play: does any live-entry idea clear its costs out of sample? It reads `live_ticks.db` and `combo_history.db` through `Path.as_uri()` plus `?mode=ro`, makes no network call and writes nothing. Output is `RESULT` lines in cents, percents and counts (no tickers, dates or dollars).
+
+It prints the data audit and round-trip cost table (gap + both fees from the engine's `FEE_RATE` + 1 cent), the lead/lag audit (mid move toward the scorer in the 30 s before versus after our score row; `BOOK_LEADS` kills E1 "follow"), E1 and E2 event studies with latency 2/5/10/20 s and exit horizons 15 s to 5 min or settlement, E3 calibration by ask bucket and E3 buy-and-hold, E5 ladder counts, and a verdict per league and strategy: `COLLECTING`, `PASS`, `FAIL` or `REFUTED`. Games are the bootstrap unit; the earlier ~60% of days train (the cell is chosen there) and the rest are the holdout; the null moves each trigger to a random time in the same game. PASS needs 40+ holdout games on 5+ days and 150+ signals, bootstrap lower end above zero and above the null's 95th percentile, positive train and holdout, positive log-growth, positive across the latency grid, and not driven by one game or day.
+
+No engine, setting, order, size, cap or Pause change. A PASS only earns a shadow recorder (S1, a separate PR). Test: `tests/suite/t_live_entry_report.py`. Design: `docs/design/in_game_trading.md`.
+
+### Live recorder: top-of-book depth and unheld in-play games (#1098; recorder only)
+
+Two additions to the live recorder so the in-game-trading research has data it could not have before. Nothing reads these rows to decide a buy,
+sale, size, cap or brake; no money path, lock or price cache is touched.
+
+- **Depth.** `lt_quote` gets nullable `bid_sz` and `ask_sz` (contracts at the best bid and best ask). `_lr_sizes` reads them from the same
+  order-book answer the recorder already fetches, with the engine's own pure parsers (`book_info`, `book_levels`; both book formats). The fetch
+  seam may return `(bid, ask)` (older, depth NULL) or `(bid, ask, bid_sz, ask_sz)`. A quote taken from the engine's already-seen price carries
+  its ask size and no bid size. A one-sided book has NULL, never zero, for the missing side. Rows are still written on a price change or the
+  10-second heartbeat only (a size change alone writes nothing, to keep the row rate).
+- **Held flag.** `lt_quote.held` (1 = a market we hold or watch, 0 = an unheld sample, NULL = a row from before the flag). Held / watched
+  markets are a biased sample (we are in them because we liked them); the unheld ones are the unbiased comparison.
+- **Safe migration.** `lr_db` adds the three columns to an existing `live_ticks.db` with `alter table ... add column` (nullable, instant, only
+  when missing, a racing duplicate-column error is tolerated); old rows stay NULL; the schema for a new file has them from the start. An older
+  8-field queued quote row is padded with NULLs on write.
+- **Wider targets.** `lr_targets` still builds the held / watched / combo-leg list first, then `lr_unheld_targets` adds, for games IN PLAY
+  (ESPN state `in`, no kickoff guess) that none of those markets is on, ONE main market per game: the moneyline, else the spread, else the total,
+  the smallest ticker within that series. The market list is the engine's own `PRICE_SEEN` (read only, no call), rebuilt at most every 30 s
+  (`unheld_every`), limited to `unheld_leagues` (nfl, nba, nhl, ncaaf, ncaamb, ncaawb), games dated within a day of now, prices seen within the
+  last hour (`catalog_age`). At most `unheld_games` (10) unheld games, inside the existing `max_games` (30) and `max_tickers` (200) caps (held
+  count first). The order is by league and game name, so a game keeps its slot until it ends and the choice does not depend on the order the
+  engine happened to see markets in. Their ESPN state rows (`lt_game`) are recorded like any target's.
+- **Budget unchanged.** Still one call per 2 s, at most 30 a minute, 100 tickers per call, nothing while `acct_cooldown_left()` is positive,
+  the recorder's own back-off, drop-oldest queue, 400 MB cap and 30-day retention. `lr_poll` now puts every held / watched market first in every
+  call and rotates the unheld ones through the leftover room (cursor `LR_ST["curu"]`, moved only after a good read); with more held markets than
+  one call holds, the held ones rotate and no unheld market is read. With no held list (as before) everything rotates as it did.
+- **Report.** `tools/live_ticks_report.py` prints quote rows and games for held / watched, unheld and unknown (old rows), and the count of rows
+  with depth.
+- **Tests.** `t_live_recorder.py`: migration of an old-schema file (old rows NULL, repeatable, 8-field row still writes), depth parsing in both
+  book formats and one-sided books, unheld selection (one main market, not-in-play / stale / far-dated / other league / combo excluded, stable
+  under input order, game and ticker caps, a watched market is held), the held flag in written rows, budget (30 per minute, 2 s gap, 100 per call
+  with 490 targets, cooldown, switch off), held-first priority and rotation, report counts, and a full tick and flush with every sale lock held
+  and every money / price-cache function replaced by one that raises.
+
+### In-game trading S1: live entry shadow log (#1099; shadow only)
+
+A new low-priority daemon thread (`live-entry-shadow`, started beside the recorder, never on the Pi) writes down the moments three candidate live strategies WOULD have entered, with what each would have cost and how it turned out. It buys, sells, quotes and hedges nothing, takes none of the money locks, writes no engine cache (not PRICE_SEEN, PRICE_WATCH or BOOK_DEPTH) and makes no Kalshi or ESPN call of its own: it only reads the file the recorder already writes. No order, size, cap, brake or other setting reads these rows (S2 will, through a gate).
+
+**Strategies logged** (name in the `strategy` column): `E3_ask_LO_HI` (in-play ask in a price bucket, hold to settlement), `E2_jJ_wW` (a jump of J cents in W seconds with no score change in the previous max(20, W) seconds, fade it), and `E4_model` (the untuned `lqs_*` state-plus-mid chance differs from the price by at least 2 cents after the fee and 1 cent slippage). E1 (follow the score) is not shadowed: S0 expects the book to lead our score feed. Entries are spaced (E3 and E4 120 s, E2 60 s) and capped per market.
+
+**Table `live_entry_shadow`:** ts, league, game, market, strategy, side, entry ask, bid, spread, fee, cost estimate (to settlement and for a round trip), the exit plan written at entry (thesis, time limit, invalidation, reference price), lead, time left, possession, edge, score age, whether the guards (spread at most 6 cents, score at most 60 s old) held, then filled later: the price 10 s after the signal, the bid at +30 s / +2 min / +10 min, net cents for each, settlement result, settlement net cents and where the result came from. Everything is cents per contract; there are no dollar columns. Net = exit minus exit fee minus entry minus entry fee minus 1 cent slippage.
+
+**Storage choice:** its own file `live_entry_shadow.db` beside `live_ticks.db` (WAL, owner-only, git-ignored), not a table inside the recorder's file. Reason: lowest risk. A second writer in `live_ticks.db` would share the recorder's write lock and could stall its flushes; the recorder's 30-day retention and `max_mb` prune/vacuum would also touch these rows; and a failure here would sit in the recorder's file. With its own file, the recorder is untouched (its block and tests are unchanged), the shadow reads the recorder's file through a short-lived `?mode=ro` connection per pass, and a file that cannot be opened simply means the feature is off.
+
+**Safety:** switch `live_entry_shadow` (default ON, strict read so a malformed value is OFF, read every 5 s; Settings page row; registered in the engine defaults, `SHARED_KEYS`, `WATCHER_SYNCED`, the watcher's SYNCED and SET_KEYS). Off writes nothing and starts no reads (only the hourly retention). Every exception is swallowed and counted; E4 fails alone so a model error never costs the other two their rows. Bounded: 60 days and a 200,000-row cap (oldest first), hourly, plus per-market spacing and caps. Rows younger than 5 s are not read, so a half-flushed recorder batch is never seen.
+
+**Outcomes:** `lte_fill` (every 30 s pass) fills the entry price and marks from the recorder's ticks (a mark is the last bid at or before the target, at most 30 s stale; missing stays NULL, nothing is invented). `lte_settle` (every 10 min) infers the result, 30 minutes after the signal, from the market's final recorded book (bid at 99 cents or more = yes, ask at 1 cent or less = no) and labels the row `settle_src=book`. After 3 days unresolved, the row is closed with a NULL result.
+
+**Report:** `tools/live_entry_report.py` now also reads the table (path via `--shadow`, default beside `--ticks`) and prints, per league and strategy, counts, games, days, entered share, guards-held share, share settled from the book, average costs and mean net cents at +30 s / +2 min / +10 min and at settlement with a game-clustered 95% range. It says COLLECTING until 30 games, 150 signals and 5 days; after that NOT_YET or CANDIDATE (the low end above zero at 2 min, 10 min or settlement). CANDIDATE is in-sample only: S0's holdout and null still decide.
+
+**Honest limits:** E1 and E2's event time is our score row, not the real event time (the book leads our feed), so E2 can fire on a move the book already explained; the "no score change" test uses a single score source. Settlement is inferred only from the recorder's final book (the history file's `wp_outcome` is deliberately not read: the ESPN win-chance recorder's test forbids any other reader of its tables, and a later PR can add it behind a reviewed exception) (a market that stops quoting before settling stays unresolved). Entry is priced 10 s after the signal from the recorded book, not simulated depth. The recorder only watches targeted markets, so games where we hold nothing are mostly missing (S0 5.4). Possession in E4 depends on how the recorder wrote the possession text (team abbreviation); an unmatched value counts as no possession tilt. E4's model is the untuned starting point and the design expects it to fail.
+
+Test: `tests/suite/t_live_entry_shadow.py` (synthetic signals, marks, settlement, retention, switch off, fail-closed, Pi, registration, source scan, report). Design: `docs/design/in_game_trading.md`.
+
+### Live recorder: status line in the engine log (#1100; visibility only)
+
+Pete could not tell from the Air's logs whether the live recorder (`live_ticks.db`) was writing. The engine now logs one plain line about it.
+
+- **Every 5 minutes, only while the recorder is on:** `live recorder: <status text> rows_last_5m=N drops=N errors=N held_games=N unheld_games=N db_mb=N`.
+  The status text is the same sentence the full-auto card already shows (without the lead and the final period). `rows_last_5m` is the rows written
+  since the previous line; `drops` and `errors` are totals since the engine started; `held_games` / `unheld_games` are the games the last target pass
+  recorded through held / watched markets and through unheld samples; `db_mb` is the file with its `-wal` and `-shm`. No dollar amounts.
+- **Start and stop:** one line when the recorder starts (`live recorder: started`), one when it stops, and one when the master switch turns it off
+  (`switched off; nothing is being recorded`); nothing more is logged while it is off, and a switch back on logs a line straight away.
+- **Where it runs:** at the end of the recorder's existing writer-thread loop (`lr_log_status`); no new thread. It reads the recorder's own counters
+  and its own status read only: no Kalshi call, no lock, no price cache, no money path. It never raises.
+- **Full-auto card:** unchanged. The card's recorder line (`faRecorder`) already shows the same status sentence from the recorder's own file, so it is
+  not blank.
+- **Tests:** `tests/suite/t_live_recorder.py` section 22 (line format, 5-minute throttle on a fake clock, off / on transitions, bad state never raises,
+  runs with every sale lock held and calls no money function).
 
 ### Test date-dependence audit, second pass (#1090, #257; test only)
 

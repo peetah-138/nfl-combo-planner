@@ -13,7 +13,7 @@ from urllib.parse import quote, unquote
 import requests
 
 SEED = None  # leave as is
-VERSION = "2026.12.09.182"
+VERSION = "2026.12.09.183"
 UPDATE_URL = "https://raw.githubusercontent.com/peetah-138/nfl-combo-planner/main"   # new versions (your GitHub repo)
 
 # Starting values. The settings screen changes these for you and remembers them.
@@ -33062,7 +33062,7 @@ def _aps_gradskip(st, now):
     try:
         if not _kg_on(st) or not STORE.get("db"):
             return {"n": 0, "text": ""}
-        rows = store_rows_strict("select count(*) c from knob_grad_act where at>=?", (now - KG["week"],))
+        rows = store_rows_strict("select count(distinct cid) c from knob_grad_act where at>=?", (now - KG["week"],))
         n = int(rows[0]["c"]) if rows else 0
         if n <= 0:
             return {"n": 0, "text": ""}
