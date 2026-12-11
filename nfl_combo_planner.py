@@ -34,6 +34,7 @@ CFG = {
     "hold_veto_live": True,   # (hold-veto Stage 2) the chooser's HOLD may stop a rule's smart sell / loss cut where the saved evidence says holding wins (suppresses a sale only; graduated share, 0 without evidence); false = off
     "hold_veto": True,    # (hold-veto PR 1) record where the old rules sold but the chooser says holding beats the sale by the 5c margin (write-only; nothing reads it but the report); false = off
     "slate_manage": True, # (slate PR 4a) record how the chooser would manage each held slate piece (write-only; nothing reads it but the report); false = off
+    "slate_manage_live": False,   # OFF by default (slate PR 4b): when ON, a held weekly-slate piece gets a per-game chooser sell/cut/hedge/double down only if the slate record for that league and action QUALIFIES; it can only HOLD BACK actions, never add one. Read strictly. Off = byte-identical to before
     "slate_alloc": True,  # (slate PR 2) record the shadow weekly slate allocation (measure only: never buys, sizes, ranks or filters); false = off
     "slate_plan": True,   # (#172) record the weekly football slate plan (measure only: never buys, ranks or sizes); false = off
     "rank_shadow": True,  # (#172) record-only rank shadow: price-edge rank vs calibrated-EV rank for every candidate (write-only, nothing reads it); false = off
@@ -306,7 +307,7 @@ PRIMARY_SPORTS = ("nfl", "nba", "nhl", "ncaaf")        # on the sport picker; th
 def sport_rule(ticker, key, default):
     """A betting rule for the sport this pick is in (e.g. soccer's draw-aware thresholds)."""
     return (LEAGUES.get(ticker_sport(ticker)) or LG()).get(key, default)
-SHARED_KEYS = ("fullslate", "kalshi_key_id", "odds_key", "bankroll", "auto_cash", "cash_every", "ride", "tp_follow", "tp_auto", "tp_ladder", "watcher_code", "auto_sell", "auto_cap", "flex_sell", "flex_learn", "flex_backstop", "auto_hedge", "hedge_cap", "prefer_hedge", "size_auto", "notify_value", "notify_price", "notify_cash", "notify_news", "killer_mode", "maker_mode", "hub_ui", "refresh_secs", "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "panel_live", "line_model", "tp_v2", "panel_rank_dollars", "idea_bar_strict", "smart_buy_gate", "ideas_shown", "knobs_live", "learned_guards", "mkt_hold", "stop_loss_mode", "overlap_guard", "overlap_n", "overlap_pct", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "hold_veto_live")
+SHARED_KEYS = ("fullslate", "kalshi_key_id", "odds_key", "bankroll", "auto_cash", "cash_every", "ride", "tp_follow", "tp_auto", "tp_ladder", "watcher_code", "auto_sell", "auto_cap", "flex_sell", "flex_learn", "flex_backstop", "auto_hedge", "hedge_cap", "prefer_hedge", "size_auto", "notify_value", "notify_price", "notify_cash", "notify_news", "killer_mode", "maker_mode", "hub_ui", "refresh_secs", "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "panel_live", "line_model", "tp_v2", "panel_rank_dollars", "idea_bar_strict", "smart_buy_gate", "ideas_shown", "knobs_live", "learned_guards", "mkt_hold", "stop_loss_mode", "overlap_guard", "overlap_n", "overlap_pct", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "hold_veto_live", "slate_manage_live")
 
 
 def next_league():
@@ -12357,7 +12358,7 @@ def autosell_pass():
 # ---- the Raspberry Pi watcher (see watcher/combo_watcher.py) ----
 NTFY = "https://ntfy.sh"
 WATCHER_SYNCED = ("bankroll", "ride", "tp_follow", "tp_auto", "tp_ladder", "refresh_secs", "auto_sell", "auto_cap",
-                  "flex_sell", "flex_learn", "flex_backstop", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "fullslate", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "hold_veto_live", "learned_guards", "mkt_hold",
+                  "flex_sell", "flex_learn", "flex_backstop", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "fullslate", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "hold_veto_live", "slate_manage_live", "learned_guards", "mkt_hold",
                   "auto_hedge", "hedge_cap", "prefer_hedge", "notify_value", "notify_price", "notify_cash", "notify_news",
                   "killer_mode", "maker_mode", "accept_pct", "size_min", "size_max", "budget", "include_live", "live_min",
                   "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "panel_live", "line_model",
@@ -40909,6 +40910,7 @@ def chooser_tick(now=None):
     try:
         slate_manage_resolve(now)                 # (slate PR 4a) copy the scored result onto the slate rows; database only
         slate_manage_gate_note(now or time.time())    # ...and the hourly count-only gate line
+        sml_refresh(now or time.time())           # (slate PR 4b) memory copy of the verdicts for the live hold-back; reads the history file only
     except Exception:
         pass
     try:
@@ -41598,6 +41600,8 @@ def chooser_grad_member(t, league, action, now=None):
 def _chooser_allowed(t, league, now, action):
     """(ok, source): the strict gate passed ("gate"), or this position is in the exploration slice ("explore"). Memory only; ("", False) fails closed."""
     try:
+        if not sml_ok(t, league, action, now):
+            return False, ""                 # (slate PR 4b) a held slate piece waits for its own slate record; off by default, and it only holds back
         if chooser_live_gate(league, now, action)[0]:
             return True, "gate"
         if action in ("SELL", "CUT", "HEDGE") and chooser_graduated_on() and chooser_grad_member(t, league, action, now):
@@ -42909,7 +42913,7 @@ def chooser_dd_pick(t, h, now=None):
             return None
         now = now or time.time()
         tks = [tk for (_, tk), _ in h.get("need") or []]
-        if not tks or not chooser_live_gate(bet_key(tks), now, "DOUBLE_DOWN")[0] or not _chooser_full_auto() or _chooser_hedged(t) or doubled_seen(t):
+        if not tks or not chooser_live_gate(bet_key(tks), now, "DOUBLE_DOWN")[0] or not sml_ok(t, bet_key(tks), "DOUBLE_DOWN", now) or not _chooser_full_auto() or _chooser_hedged(t) or doubled_seen(t):
             return None
         inp = _chooser_inputs(t, h, now)
         ask = _chooser_dd_ask(h)
@@ -42998,6 +43002,8 @@ def chooser_dd_act(t, h, pick, out):
             return skip("the per-game double down is off", True)
         if not tks or not chooser_live_gate(bet_key(tks), None, "DOUBLE_DOWN")[0]:
             return skip("this league's double-down evidence has not passed", True)
+        if not sml_ok(t, bet_key(tks), "DOUBLE_DOWN", now):
+            return skip("this slate piece's own record has not passed yet", True)
         if (manual_selling(t) or hedge_unsure(t) or rfq_unsure(t, "sell") or rfq_unsure(t, "buy") or t in MINE.get("selling", set()) or hands_off(t)
                 or trading_paused() or not can_trade() or auto_cap_reached() or dd_today() >= DD["day_cap"] or restriction_holding("buy") or hold_refusal("buy", strict=True)[0]):
             return skip("something else is working on this bet, or buying is paused or capped", True)
@@ -52679,6 +52685,75 @@ def slate_manage_gate_note(now):
         console_note(slate_manage_gate_line(slate_manage_gate_all(now), rec))
     except Exception:
         pass
+
+
+# ---- slate PR 4b: slate-aware managing, the conservative reading. A held weekly-slate piece may only get a per-game chooser SELL, CUT, HEDGE or DOUBLE DOWN
+# when the SLATE's own record for that league and action QUALIFIES (`slate_manage_gate_all`: the chooser's gate bars over the slate rows only). Where it does not,
+# the piece is left to the old fixed rules, exactly as before the chooser went live. This can only HOLD BACK a chooser action: it never adds a sale, a size or a
+# buy, never changes a price, and the chooser's own gates, Full auto, Pause, the daily cap and the outer limits still bind on top. Switch `slate_manage_live`
+# (strict shared flag, default OFF): off = `sml_ok` answers True at once and nothing changes. On, it fails closed: a lookup that is busy, unreadable or stale
+# (no refresh in 6 hours) holds the piece back. The per-game decision itself (`combo_decide`) is untouched and stays state-aware.
+SML = {"at": 0.0, "v": {}, "gap": 600.0, "ttl": 6 * 3600.0, "held": {}, "noted": 0.0}
+
+
+def sml_on():
+    """The switch (Settings key `slate_manage_live`, default OFF), read strictly from the shared settings file too. Unreadable = None."""
+    try:
+        return bool(shared_flag("slate_manage_live", default=False, strict=True))
+    except Exception:
+        return None
+
+
+def sml_refresh(now):
+    """From `chooser_tick`: at most every 10 minutes, and only with the switch on, copy the slate verdicts (league, action) into memory so the live path
+    reads memory only. The read is the cached `slate_manage_gate_all` (history file, read only). A failure leaves the old copy to go stale (held back)."""
+    try:
+        if sml_on() is not True or now - SML["at"] < SML["gap"]:
+            return
+        v = slate_manage_gate_all(now)
+        SML["v"] = {k: (d or {}).get("verdict") for k, d in v.items()}
+        SML["at"] = now
+        if now - SML["noted"] >= 3600.0:
+            SML["noted"] = now
+            console_note("slate_manage_live: chooser actions held back for slate pieces so far: %s" % (", ".join("%s %d" % (a, n) for a, n in sorted(SML["held"].items())) or "none"))
+    except Exception:
+        pass
+
+
+def _sm_piece_locked(t):
+    """True when held bet `t` is a bought piece of a slate week. The caller already holds the allocator lock."""
+    h = (MINE.get("hold") or {}).get(t)
+    tks = {tk for (_, tk), _ in (h.get("need") or [])} if h else {t}
+    if not tks:
+        return False
+    return any(r.get("bought") == 1 and r.get("bet_type") != "summary" and r.get("tickers") and set(r["tickers"].split()) == tks for r in SALLOC["buf"].values())
+
+
+def sml_ok(t, league, action, now=None):
+    """True when the chooser may act on bet `t` for `action` as far as the slate is concerned. Memory only, never raises, never waits.
+    Switch off: True. A bet that is not a held slate piece: True. A held slate piece: only where the slate record for (league, action) reads QUALIFIES
+    and was refreshed in the last 6 hours. A busy allocator lock, an unreadable switch or any error: False (held back)."""
+    try:
+        on = sml_on()
+        if on is False:
+            return True
+        if on is None:
+            return False
+        now = now or time.time()
+        slate = None                                     # None = cannot tell right now: hold back this once
+        if _SALLOCK.acquire(blocking=False):
+            try:
+                slate = _sm_piece_locked(t)
+            finally:
+                _SALLOCK.release()
+        if slate is False:
+            return True
+        ok = slate is True and isinstance(league, str) and now - SML["at"] <= SML["ttl"] and SML["v"].get((league, action)) == "QUALIFIES"
+        if not ok:
+            SML["held"][action] = SML["held"].get(action, 0) + 1
+        return bool(ok)
+    except Exception:
+        return False
 
 
 # ---- hold-veto PR 1 (MEASURE FIRST, RECORD ONLY): where the OLD RULES sold (a smart sell or a loss cut) but the chooser's own numbers said HOLDING
