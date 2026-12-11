@@ -151,7 +151,7 @@ def D():
         E.MAIN_SAVED = saved
     ok("D4 registered in shared keys and the planner's watcher list", "dd_split_gate" in E.SHARED_KEYS and "dd_split_gate" in E.WATCHER_SYNCED)
     w = open(os.path.join(REPO, "watcher", "combo_watcher.py"), encoding="utf-8").read()
-    ok("D5 both watcher lists carry it", w.count('"refused_tol_live", "dd_split_gate"') == 2)
+    ok("D5 both watcher lists carry it", w.count('"refused_tol_off", "dd_split_gate"') == 2)
 
 
 def E_():
