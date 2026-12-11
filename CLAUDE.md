@@ -3359,6 +3359,39 @@ PR only counts what a hold-veto WOULD have done, so a later PR (Stage 2) can dec
 
 **Tests:** `tests/suite/t_hold_veto_shadow.py` (recorder, isolation, table, scoring, gate, console line, report, source scans, mutants).
 
+### Hold-veto, Stage 2: the chooser's HOLD can veto a rule sale (graduated, evidence-gated)
+
+
+
+Stage 1 (hold_veto_shadow) measured, per rule, what holding would have earned against what the rule's sale banked. Stage 2 uses that evidence live. It only SUPPRESSES a sale; it adds no order path.
+
+**What it does.** When a rule (`smart`, `checkpoint`, `cut loss`) wants to sell a position, `hvl_review` asks the state-aware chooser. If the chooser itself says HOLD, HOLD beats the sale by more than a hurdle, the position is in the share, and every floor passes, the sale is skipped (a "veto"). Anything else leaves the rule's sale exactly as before. Pete's stop-loss, take profit, lock in, plan and full-slate sales are never reviewed.
+
+**Lock-in is weighed, not binary.** Hurdle = the chooser's edge + 0.5 x (profit the sale banks) x (chance holding loses it). A cut banks no profit, so it needs only the margin. A sure bet adds almost nothing; a toss-up on a big banked profit needs a bigger margin.
+
+**Graduated share (percent only, no dollars).** Per rule, pooled across leagues: 0% with fewer than 20 saved episodes, P(holding wins) under 0.6, or a non-positive mean. Otherwise the chooser's own ramp (10% start, 50% cap), with back-down halving from real vetoes that lost. A league whose own strict Stage 1 gate verdict is QUALIFIES gets 100% (halved per back-down). Stable nested hash buckets (own salt) so a position stays in or out. Refreshed hourly from the tick; stale (6h), unreadable or switch off is 0%.
+
+**Protected rules are never hidden.** `exit_policy` returns only the lowest-bar label, so take profit or lock in can sit behind a smart/checkpoint/cut-loss label. Before ANY veto (Stage 1 `chooser_grad_overrule` and Stage 2), `protected_rule_fires` re-runs `exit_policy` with smart sell off; if take profit or lock in would fire on its own (or anything is unreadable), the rule's sale stands.
+
+**Fail closed.** The review is memory only. It needs: Full auto on, not the backup role, not hedged, the position in the share, at least one leg live on a fresh score, no leg decided-but-unsettled, a fresh (under 60s, from the cache, never fetched) two-sided book on every leg, the chooser's shrunk (not raw) chance, a real fresh offer, Full auto's act-time limits (Pause, daily cap, brake) and room in the shared weekly trial budget. Any error means the rule sells.
+
+**Switch.** `hold_veto_live` (default on, strict read, in SHARED_KEYS and the watcher's synced lists). It also needs `hold_veto`, `chooser_shadow` and `chooser_graduated`. Evidence-gated, so on means 0% until the saved rows earn a share.
+
+**Shared budget.** A veto goes through `chooser_grad_veto_note`: it is recorded as an acted HOLD row (source explore), charged to the weekly trial budget (15% of the daily cap, max 10 acts) and counted at once. Those rows also drive back-down.
+
+**Assumptions to review.**
+- Pooled across leagues; floors of 20 episodes and P >= 0.6 with a positive mean; cap 50% below the gate; 100% only where a league's strict gate qualifies.
+- `lock_w` = 0.5.
+- Stage 2 shares the exploration trial budget and act cap.
+- Acted explore veto rows (exploration and Stage 2 are not distinguishable in the table) feed back-down.
+- Selection effect: a vetoed position stops producing shadow rows for that sale, so ongoing evidence comes from the acted veto rows.
+- The `chooser_recheck` checks are duplicated in `hvl_review`, not refactored.
+- Naming `hvl_*` keeps the Stage 1 source scans (SELL_FUNCS stay free of hold_veto names). `t_hold_veto_shadow` allows `hvl_on` and `hvl_refresh` only.
+
+Separate tally rules unchanged.
+
+Tests: `t_hold_veto_live.py` (new: hurdle, share, fail-closed table, isolation scans, shared budget, switch, mutants); `t_hold_veto_shadow.py` (scan allowed set widened by the two hvl functions); `t_fullauto` and the chooser tests unchanged and green.
+
 ### Slate screen: college football view (#1071, #242; display only)
 
 Display only. The "This week's slate" page now has a simple NFL / College switch (two 44px buttons in a labelled group, the picked one
@@ -3901,6 +3934,20 @@ A hedge the app buys automatically now counts against Full auto's spent-today ex
 - **Reserve fix details.** Entries = everything spent that is not a hedge (unclear entries included); entry room is never more than `room = cap - entries - hedges`; hedges still read the whole `room`, exits are never blocked, an unreadable log counts the whole cap as hedge spend (both rooms 0), and entries plus hedges cannot pass the cap. The cached key also drops on a change of the hedge cap or the day's cap; a missing file or I/O error is never cached. The "cap is used up" line names `room - room_entry` as still kept for hedges. Not changed: hedge sizing and guards, the 10% reserve, the old auto-hedge being counted but not blocked, the non-numeric `at` row follow-up. Tests: `t_hedge_budget.py` (hedge below/at/above the reserve, zero cap, unreadable log, a swept grid, cache invalidation, no cache on a transient failure, concurrent read/write).
 - **Screens say it calmly (post-189, display only; money behaviour unchanged).** `_fa_hedge_spend_read(day, fallback)` returns `(dollars, unreadable)`; `fa_hedge_spend` still returns just the dollars. `fa_check` also returns `hedge_unreadable`, `spent_shown` (real spend without the stand-in) and `hedge_reserve_pct`; `fa_today_view` sends `spent_shown` as `spent` plus `hedge_unreadable`. The Full auto card and the Live Today strip show the real figure, never "X of cap" with a stand-in; an unreadable record reads "Full auto couldn't read today's hedge record, so it's holding off for now."; the cap-used-up blocker says "The last $X is kept for hedges." (X from the daily cap, never a balance); the card has one line explaining the 10% hedge reserve. Tests: `t_hedge_budget.py`, `t_fa_today.py`, `t_fullauto.py`.
 - Tests: `t_hedge_budget.py` (real `fa_check`, `fa_hedge_spend`, `_fa_entry_room`; fail-closed on a corrupt or unreadable log; every entry path reads the entry room); `t_fullauto.py`, `t_live_entry_trade.py`, `t_review_followups_176.py` updated for the reserve and the cost argument.
+
+### Post-190 follow-ups: calmer Full auto wording, honest "spent", Yesterday double count (display only)
+
+
+
+Display only. The money behavior (rooms, `spent`, `room_entry`, fail-closed reads) is unchanged.
+
+1. The Full auto card said the unreadable-hedge-record sentence twice (blocker list and under "Spent today"). The duplicate under "Spent today" is gone.
+2. The 10% reserve explainer now shows only while Full auto is on, like its neighbors.
+3. The Today strip says "Full auto can't read today's hedge record, so it's holding off." (short enough for 375px). A matching line covers the live-entry record.
+4. The shown spend no longer includes stand-ins. `fa_check` returns `spent_shown` without (a) the whole cap that `ltt_unclear_spend` returns when the S2 live-entry file can't be read, and (b) the hedge cap a hedge row with no recorded cost counts at. New fields: `live_unreadable`, `hedge_standin`. With an unreadable S2 file the card says "Full auto couldn't read its live-entry record, so it's holding off for now." and the "cap is used up" line uses the shown spend. `ltt_unclear_spend` still returns the stand-in for the money; `_fa_hedge_spend_read` keeps its two-value answer (`_fa_hedge_spend_read3` adds the stand-in).
+5. `recap()` built its "already counted" set of panel combos from day-10 while `_recap_days` reads panel rows back to day-40, so a combo bought 11-40 days before it settled was counted twice on the settle-day card. Both now start from the same date.
+
+Tests: `t_post190_display.py` (new: stand-ins not shown, money unchanged, page strings, 11- and 35-day-old combos counted once); `t_hedge_budget`, `t_fullauto`, `t_fa_today`, `t_recap_real_pl`, `t_live_entry_trade` unchanged and green.
 
 ### Live screen updates with the alert (display only)
 
