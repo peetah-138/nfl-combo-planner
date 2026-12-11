@@ -140,7 +140,7 @@ Items are grouped by what they're waiting on: **you (Pete)**, **data**, or **jus
   - Refused-offer tolerance Stage 1 (record-only shadow, shipped in 179): wait for `refused_tol_pick` to name a tolerance in a league on the loosening-grade gate (30+ scored rows, bootstrap above 0, strict bar); only then Stage 2 (live tolerance, per league, OFF by default, Opus money review).
   - Slate-aware managing (slate PR 4b): waits on `slate_manage_gate` qualifying for a league and action (the record-only `slate_manage_shadow` shipped in 179).
   - Refused cash-out offers: collect `refused_offer`; if `refused_offer_gate_rows` QUALIFIES, a later PR may loosen the retry bar (the `offer too low` stop) with tolerance, evidence-gated.
-  - Split a doubled position's accounting by order: original and `real#dd` items still use held-to-end profit and loss.
+  - Split a doubled position's accounting by order: the record shipped (record only): each doubled order gets `pl_split` / `split_role` from Kalshi's ledger (`tools/dd_split_report.py`). Still to do, each needing its own default-OFF switch and an Opus money review: have `panel_pl`, Full auto's loss limit or the double-down gate read the split instead of held-to-end.
   - Hedge follow-ups: the chooser's live HEDGE shipped in 175 (strict gate). Still to do: judge hedging a combo's last pick against cashing out on the hedge-outcome record, and a hedge whose fill count is unknown still leaves no evidence row.
   - Parity-lock report (`tools/parity_report.py`): run `--record` by hand for 14+ days; any live use needs the PROVE bar and Pete's explicit go-ahead.
   - Post-189 hedge-budget follow-ups (reserve double-squeeze, fail-closed cache and read lock shipped in release 190; the rest not built):
