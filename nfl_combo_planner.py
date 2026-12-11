@@ -53167,17 +53167,19 @@ def slate_manage_gate_all(now=None):
         if hit and now - hit[0] < SLATE_MANAGE["ttl"]:
             return hit[1]
         out = {}
-        if STORE.get("db") and store_rows("select 1 from sqlite_master where type='table' and name='slate_manage_shadow'"):
-            rows = [dict(r) for r in (store_rows("select ts, ticker, league, would_do, rules_did, gain_c, acted, q, rule_v, live from slate_manage_shadow where scored=1 "
-                                                 "and kind='combo' and gain_c is not null and live=1 order by ts desc limit ?", (SLATE_MANAGE["rows_max"],)) or [])]
+        if STORE.get("db") and store_rows_strict("select 1 from sqlite_master where type='table' and name='slate_manage_shadow'"):
+            rows = [dict(r) for r in (store_rows_strict("select ts, ticker, league, would_do, rules_did, gain_c, acted, q, rule_v, live from slate_manage_shadow where scored=1 "
+                                                        "and kind='combo' and gain_c is not null and live=1 order by ts desc limit ?", (SLATE_MANAGE["rows_max"],)) or [])]
             skip = _chooser_gate_skip()
             for lg in sorted({r["league"] for r in rows if r.get("league")}):
                 for a in SM_ACTIONS:
                     out[(lg, a)] = slate_manage_gate_rows(rows, lg, a, skip, {lg: _chooser_loss_bar(lg)} if a == "CUT" else None)
             SLATE_MANAGE["cache"]["rows"] = (now, rows, skip)
         SLATE_MANAGE["cache"]["all"] = (now, out)
+        SLATE_MANAGE["cache"]["bad"] = False
         return out
     except Exception:
+        SLATE_MANAGE["cache"]["bad"] = True               # an unreadable record is not an empty one: `sml_refresh` then holds EVERY slate piece back (fail closed)
         return {}
 
 
@@ -53273,7 +53275,7 @@ def dd_hold_pairs(bodies):
             if not good or ret is None or not math.isfinite(ret):
                 continue
             try:
-                lg = combo_league(adds[0].get("legs") or [])
+                lg = bet_key([l.get("ticker") for l in (adds[0].get("legs") or []) if isinstance(l, dict)])   # the SAME key `dd_hold_ok` is asked with (a mixed bet is "mix", soccer is its own code)
             except Exception:
                 lg = "other"
             out.append((lg if isinstance(lg, str) else "other", ret))
@@ -53443,6 +53445,9 @@ def sml_refresh(now):
         if sml_on() is not True or now - SML["at"] < SML["gap"]:
             return
         v = slate_manage_gate_all(now)
+        if SLATE_MANAGE["cache"].get("bad"):
+            SML["v"], SML["h"], SML["at"] = None, None, now   # the slate record could not be read: every slate piece is held back (not the 10% floor)
+            return
         try:
             h = slate_hold_all(now)
         except Exception:
@@ -53933,9 +53938,9 @@ def salloc_share_all(now=None, fresh=False):
         if hit and not fresh and 0 <= now - hit[0] < SALLOC_SHARE["ttl"]:
             return hit[1]
         rows = []
-        if STORE.get("db") and store_rows("select 1 from sqlite_master where type='table' and name='slate_alloc'"):
-            rows = [dict(r) for r in (store_rows("select league, wk, key, bet_type, games, kick, picked, bought, cost, won from slate_alloc "
-                                                 "where won is not null") or [])]
+        if STORE.get("db") and store_rows_strict("select 1 from sqlite_master where type='table' and name='slate_alloc'"):   # a failed read raises: {} = the feed does nothing (never the 10% day-one share)
+            rows = [dict(r) for r in (store_rows_strict("select league, wk, key, bet_type, games, kick, picked, bought, cost, won from slate_alloc "
+                                                        "where won is not null") or [])]
         post = salloc_post(rows)
         out = {"_post": post, "*": salloc_share_frac("COLLECTING", post, None)}
         for lg in sorted({r.get("league") for r in rows if isinstance(r.get("league"), str)}):

@@ -503,6 +503,103 @@ def G():
     ok("G the unmutated engine passes every mutant check", all(check() for _, _, _, _, check in MUT if check is not None))
 
 
+# ---- I. review fixes: the veto's league key, the feed and the hold-back fail closed on an unreadable record
+def _pick_piece():
+    for i in range(500):
+        t = "CTX%d" % i
+        if E._sml_bucket(t) >= 0.5:
+            return t
+
+
+def _setup_piece(t):
+    E.SALLOC["buf"].clear()
+    E.MINE["hold"] = {t: {"need": [(("yes", "LEGA"), ""), (("yes", "LEGB"), "")]}}
+    E.SALLOC["buf"][("w", "nfl", "k1")] = {"league": "nfl", "bet_type": "small", "tickers": "LEGB LEGA", "bought": 1, "ts": NOW}
+
+
+def _read_fails(fn):
+    real = E.store_x_strict
+    def boom(sql, args=()):
+        raise RuntimeError("read failed")
+    E.store_x_strict = boom
+    try:
+        return fn()
+    finally:
+        E.store_x_strict = real
+
+
+def _feed_fail_value(fn=None):
+    E.SALLOC_SHARE["cache"] = None
+    fn = fn or E.salloc_share_all
+    d = _read_fails(lambda: fn(NOW, True))
+    E.SALLOC_SHARE["cache"] = None
+    return d
+
+
+def _hold_fail_value():
+    t = _pick_piece()
+    _setup_piece(t)
+    E.CFG["slate_manage_live_off"] = False
+    settings(None)
+    E.SML.update(memo={}, at=0.0, v={}, h={}, held={}, noted=0.0)
+    E.SLATE_MANAGE["cache"].clear()
+    _read_fails(lambda: E.sml_refresh(NOW))
+    return E.sml_ok(t, "nfl", "SELL", NOW + 1)
+
+
+def SecI():
+    soccer = "KXEPLGAME-26NOV19ARSCHE-ARS"
+    mixed = ("KXNBAGAME-26NOV19LALBOS-LAL", "KXNFLGAME-26NOV19KCDEN-KC")
+    for name, legs in (("mixed", mixed), ("soccer", (soccer,)), ("single nba", ("KXNBAGAME-26NOV19LALBOS-LAL",))):
+        key = E.bet_key(list(legs))
+        got = E.dd_hold_pairs([{"items": pos("M1", 3.0, -4.0, legs=legs)}])
+        ok("I1 %s double down: the record is filed under bet_key, the same key the veto is asked with (%s)" % (name, key), got == [(key, -0.4)], got)
+    ok("I2 a mixed bet and a soccer bet get their own keys (not the first leg's sport)", E.bet_key(list(mixed)) == "mix" and E.bet_key([soccer]) != "nba")
+    # end to end: 25 losing mixed add-ons raise the 'mix' share, which dd_hold_ok then reads for a mixed bet
+    rows = [{"body": json.dumps({"items": pos("M%d" % i, 1.0, -4.0, legs=mixed)})} for i in range(25)]
+    real = E.store_rows_strict
+    E.store_rows_strict = lambda sql, args=(): rows
+    try:
+        E.CFG["dd_split_gate_off"] = False
+        settings(None)
+        E.DDH.update(at=0.0, h=None, post=None)
+        E.dd_hold_refresh(NOW)
+    finally:
+        E.store_rows_strict = real
+    ts = ["KXMVE-%d" % i for i in range(300)]
+    held = sum(1 for t in ts if E.dd_hold_ok(t, "mix", NOW) is False)
+    ok("I3 losing mixed add-ons: the 'mix' share is high and a mixed bet is held back at it (not the 10% floor)", (E.DDH["h"] or {}).get("mix", 0) > 0.85 and held > 240, (E.DDH["h"], held))
+    # the feed: a failed read gives 0, never the 10% day-one share
+    d = _feed_fail_value()
+    ok("I4 the feed with an unreadable history: nothing (share 0 for every league)", d == {}, d)
+    E.SALLOC_SHARE["cache"] = None
+    ok("I5 a readable but empty history is still the 10% day-one share", abs(E.salloc_share_all(NOW, True).get("*", 0) - 0.10) < 1e-9)
+    E.SALLOC_SHARE["cache"] = None
+    ok("I6 any verdict but QUALIFIES, COLLECTING or FAILS is 0", all(E.salloc_share_frac(v, E.salloc_post([]), "nfl") == 0.0 for v in (None, "", "qualifies", 3, "ERROR")))
+    m = mutated("salloc_share_all", "store_rows_strict(", "store_rows(")
+    ok("I7 mutant: a best-effort read in the feed share is caught", m is None or (lambda: (setattr(E, "salloc_share_all", m), _feed_fail_value(m))[1])() != {}, "mutant")
+    E.salloc_share_all = real_all
+    # the hold-back: a failed read of the slate record holds EVERY slate piece back
+    ok("I8 an unreadable slate record: the slate piece is held back (not the 10% floor)", _hold_fail_value() is False)
+    t = _pick_piece()
+    _setup_piece(t)
+    E.SML.update(memo={}, at=0.0, v={}, h={}, held={}, noted=0.0)
+    E.SLATE_MANAGE["cache"].clear()
+    E.sml_refresh(NOW)
+    ok("I9 a readable slate record with no rows yet: the floor applies and a piece above it goes on to the chooser", E.sml_ok(t, "nfl", "SELL", NOW + 1) is True)
+    m = mutated("sml_refresh", 'if SLATE_MANAGE["cache"].get("bad"):', "if False:")
+    real_ref = E.sml_refresh
+    E.sml_refresh = m
+    try:
+        caught = _hold_fail_value() is not False
+    finally:
+        E.sml_refresh = real_ref
+    ok("I10 mutant: dropping the unreadable-record check is caught", m is not None and caught)
+
+
+real_all = E.salloc_share_all
+
+
 # ---- H. the report tools
 def H():
     import sqlite3, subprocess, sys
@@ -524,5 +621,5 @@ def H():
     ok("H3 the shadow-slate report prints the feed's evidence share and no dollars", "RESULT slate_alloc_share" in out and "other=10%" in out and "$" not in out, out[-400:])
 
 
-for name, fn in (("A", A), ("B", B), ("C", C), ("D", D), ("E", E_), ("F", F), ("G", G), ("H", H)):
+for name, fn in (("A", A), ("B", B), ("C", C), ("D", D), ("E", E_), ("F", F), ("G", G), ("H", H), ("I", SecI)):
     section(name, fn)
