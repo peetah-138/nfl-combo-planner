@@ -11,8 +11,7 @@ function faCard(v,full){if(!v)return '';const on=!!v.on,m=x=>'$'+(+x||0).toFixed
   <div class="m" style="font-size:12.5px;margin-bottom:8px">${esc(say)}</div>
   ${on&&b.length?`<ul class="fab">${b.map(x=>`<li>${esc(x)}</li>`).join('')}</ul>`:''}
   <div class="mini">Spent today<b>${m(v.spent_shown!=null?v.spent_shown:v.spent)} <span class="m" style="font-weight:500">of ${m(v.cap)}</span></b></div>
-  ${on&&v.hedge_unreadable?`<div class="m" style="font-size:12.5px;margin:2px 0 6px">Full auto couldn't read today's hedge record, so it's holding off for now.</div>`:''}
-  ${v.hedge_reserve_pct?`<div class="m" style="font-size:12.5px;margin:2px 0 6px">${v.hedge_reserve_pct}% of the daily cap (${m(v.hedge_reserve)}) is kept back from new bets so a hedge always has room.</div>`:''}
+  ${on&&v.hedge_reserve_pct?`<div class="m" style="font-size:12.5px;margin:2px 0 6px">${v.hedge_reserve_pct}% of the daily cap (${m(v.hedge_reserve)}) is kept back from new bets so a hedge always has room.</div>`:''}
   ${on&&v.spend_line?`<div class="m" style="font-size:12.5px;margin:2px 0 6px">${esc(v.spend_line)}</div>`:''}
   <div class="mini">Bets open<b>${v.open} <span class="m" style="font-weight:500">of ${v.max_open} allowed${v.max_open_set!=null&&v.max_open_set!==v.max_open?` (you set ${v.max_open_set}; Autopilot moved it)`:''}</span></b></div>
   <div class="mini">Confidence<b class="${ca.level?'down':''}">${ca.level?'Cautious ('+ca.pct+'%)':'Normal'} <span class="m" style="font-weight:500">${ca.level?'':'('+v.streak+' lost, goes cautious after '+v.streak_limit+' in a row)'}</span></b></div>
