@@ -224,7 +224,7 @@ Real money is involved. Pete uses it daily.
   repeated 2026-11-20: "Release on your own"):** that session may release whenever there is enough green in develop,
   without asking each time. All other gates still apply: code review and security review on the release diff, green
   checks, matching versions, screenshots to Pete for visual changes, no new automatic money movement without his opt-in.
-- **Version numbers** are unchanged: `YYYY.MM.DD.N`, currently `2026.12.10.186`. Each release bumps N (N keeps
+- **Version numbers** are unchanged: `YYYY.MM.DD.N`, currently `2026.12.10.189`. Each release bumps N (N keeps
   counting up, it isn't reset) in all three places, which must match: `VERSION` in
   `nfl_combo_planner.py`, `WATCHER_VERSION` in `watcher/combo_watcher.py`, and `version.txt`. Only the release PR
   bumps it; feature PRs don't.
@@ -3883,6 +3883,39 @@ All five changes only make S2 (in-game live entry trading) more conservative or 
 5. **Release 185 leftovers.** `ltt_migrate_unclear` runs once per process (and again if a read failed): an `unclear` trade that filled nothing whose panel item is still `check` gets the item set to `skipped` with the "Not sure" note. It touches nothing else, so it is idempotent and can only free a slot and stop a double count.
 
 Tests: `tests/suite/t_live_entry_trade.py` section 16, through the real `ltt_pass`, `ltt_save` and `fa_check`.
+
+### Hedge budget: hedge spend counts against Full auto's daily cap, plus a hedge reserve (MONEY-GATE)
+
+A hedge the app buys automatically now counts against Full auto's spent-today exactly like a new bet, and a fixed slice of the daily cap is kept back from NEW entries so a hedge is never blocked because earlier entries used the whole cap.
+
+- **Hedge spend counts.** `fa_hedge_spend(day, fallback)` reads today's (panel day) `hedged` and `hedge check` rows in the sale log (`combo_autosell_log.jsonl`) and adds their `hedge_cost` to `fa_check`'s `spent` (new field `hedge_spent`). That covers the chooser's per-game hedge and the old auto-hedge. A `hedge check` (fill unknown) counts at its whole cost; a row with no cost counts as the hedge cap; a combo's rows count once (the larger one). An unreadable log, or a corrupt hedge line that could be from today, returns the whole cap as spent (no room), never zero; a corrupt line clearly from an earlier day (its own stamp, or the next stamped row is from an earlier day) is ignored so one old half-written line cannot freeze Full auto (a line is judged by the latest complete stamp on it, so a row glued onto a cut-off line still counts; a stamp cut off mid-number counts as unknown; a stray non-UTF8 byte is treated as one bad line, not a frozen cap); a missing log is no hedges. A hedge only ever raises `spent`, so `room` and every sizing that reads it can only shrink. The chooser's `hedge check` rows now carry `hedge_cost` (also after an error past the order, `_chooser_hedge_unknown(..., cost=)`).
+- **Invariant (never undercount):** `fa_hedge_spend` never returns less than today's real hedge spend. Any log line that is not clean JSON, and is not PROVABLY from an earlier day, counts as today's whole cap spent. A bad line is cut at every `{"` (each is a possible row start, since a crash leaves a half row and the next append glues on); it is provably old only if EVERY piece has a COMPLETE `"at"` stamp from an earlier day. A piece with no stamp, a stamp cut off mid-number, a stamp only a nested object carried, or a stamp from today makes the line unknown or today's. An unknown line fails closed unless the next stamped row is from an earlier day (so one old half-written line cannot freeze Full auto past the day change, and a provably old line never does). Lines are judged whether or not they contain "hedged", since a cut can remove that word. A non-UTF8 byte is just a bad line. An unreadable file or I/O error counts the whole cap. `t_hedge_budget.py` checks this with named cases and a seeded fuzz (cut, glue, drop a quote, insert a brace in real writer-format rows; the result is never below the true spend, and an old row cut after its stamp costs nothing).
+- **The reserve.** `FA_HEDGE_RESERVE = 0.10` of the day's effective cap (after the brake's and autopilot's cuts) is kept for hedges. `fa_check` now returns `room` (the whole cap left, what a hedge reads) and `room_entry` (the cap less the reserve less spent, what every NEW entry reads) plus `hedge_reserve`. All new-entry paths read `_fa_entry_room(v)`: the panel's approve/size pass, the open-slot evidence rows, the full-slate smallest share, the double down, the slate feed dry run and the live entry floors. A stub without `room_entry` falls back to `room`; a bad number raises and the caller buys nothing. The "cap is used up" blocker now fires on `room_entry`, with "The last part is kept for a hedge." when only the reserve is left.
+- **The hedge itself.** `chooser_hedge_act` already required `fa_check`'s `room` (now with hedge spend in it) and `free` to cover the hedge's cost, plus every earlier guard (Pause, the master switch, brake, open slot, the strict league gate, 0% exploration fraction until 10 real fills, hedge cap, one IOC order). Nothing about when or how big a hedge is bought changed; the hedge just draws from the same daily cap and may use the reserve, and cannot pass the cap.
+- **Not changed:** the old auto-hedge (Pete's own `auto_hedge` setting) is counted but not newly blocked by Full auto's room; the reserve is a fixed safety floor with no learning on it; no new automatic money movement. Entries get 10% less room per day; that is the only buying change.
+- Tests: `t_hedge_budget.py` (real `fa_check`, `fa_hedge_spend`, `_fa_entry_room`; fail-closed on a corrupt or unreadable log; every entry path reads the entry room); `t_fullauto.py`, `t_live_entry_trade.py`, `t_review_followups_176.py` updated for the reserve and the cost argument.
+
+### Live screen updates with the alert (display only)
+
+Owner report: pop-up alerts arrive but the Live screen is often several seconds behind. Cause: an alert (or idea,
+advice, settled, score event) is published on the event stream the moment it fires, and the open screen refetches
+`/app/api/live` at once, but `api_live` serves its on-hand snapshot until it is `LIVE_FAST_SECS` (5s, game on) or
+`LIVE_SLOW_SECS` (30s, nothing live by the ESPN scores: tennis, EuroLeague, UFC, quiet hours) old. So the refetch
+returned numbers from before the alert: 0-5s behind in a game, up to 30s otherwise (about 2.5s on average in a game),
+until the next `tick` after the following rebuild. The 5s client poll and the 30s SSE-connected poll skip never helped:
+the lag was the server snapshot, not the client.
+
+Fix (display and transport only): `Bus.hooks` run before an event is queued; the web app registers `mark_live_dirty`,
+which stamps `LIVE["dirty"]` for kinds in `LIVE_DIRTY_KINDS` (alert, idea, advice, settled, score). `live_moved()` now
+also returns true when `live_dirty()` (the stamp is newer than the build start and the snapshot is at least
+`LIVE_DIRTY_MIN_GAP_SECS` = 1s old), so the next read rebuilds from this app's existing caches and the screen shows
+the alert's numbers when the alert appears. At most one extra rebuild per second in a burst.
+
+Never touches: the Kalshi/ESPN call budget (no cache is cleared, no read is forced, the recorder's 30 calls/min and the
+36/min score ceiling are unchanged), any order, sale, stop-loss or money path, or Pi (ROLE_BACKUP) behaviour. Client
+files are unchanged.
+
+Tests: `t_live_sync.py` (real `Bus` hook ordering and failure isolation, constants, wiring).
 
 ### Post-183 review follow-ups (#1104; shadow, recorder and label code only)
 No new automatic money movement. Everything here is in the live recorder, the in-game entry shadow and the skip-learning labels.
