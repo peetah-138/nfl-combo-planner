@@ -75,8 +75,9 @@ function okSheet(title,amt,sub,bad){hap(bad?'error':'success');modal(`<div class
 function checkLive(msg,title){if(!$('#modal').classList.contains('on'))okSheet(title||'Check Kalshi',null,msg,true);else{hap('error');toast((title||'Check Kalshi')+': '+msg,9000,'bad');}}
 function celebrate(n,seed){hap('success');if(typeof Motion4!=='undefined')Motion4.confetti(n==null?32:n,{seed});}   // M4: one capped, transform-only layer; none on reduced motion or a hidden page
 function connect(){if(!window.EventSource)return;try{const es=new EventSource('/app/events');S.es=es;
- es.onopen=()=>{S.live_ok=true;S.esEver=true;stat();};
- es.onerror=()=>{S.live_ok=false;stat();};
+ es.onopen=()=>{S.live_ok=true;S.esEver=true;S.esTries=0;stat();};
+ es.onerror=()=>{S.live_ok=false;stat();   // a browser only re-opens a dropped stream by itself if the Mac answered 200; a 503 while it restarts closes it for good: re-open it ourselves
+  if(es.readyState===2){clearTimeout(S.esRe);S.esRe=setTimeout(()=>{if(S.es===es||!S.es||S.es.readyState===2)connect();},Math.min(30000,2000*(1+(S.esTries=(S.esTries||0)+1))));}};
  es.onmessage=e=>{let ev;try{ev=JSON.parse(e.data)}catch(x){return}
   if(ev.kind==='tick'){moneyTick(ev.money);if(typeof verPoll==='function')verPoll();if(S.gameOpen&&$('#modal').classList.contains('on')){if(Date.now()-(S.gameAt||0)>GAME_TICK_GATE_MS)drawGame();return;}if(['live','games'].includes(S.view)&&Date.now()-(S.lastLoad||0)>TICK_GATE_MS&&!$('#modal').classList.contains('on')){S.lastLoad=Date.now();load(S.view);}return;}
   S.events=(S.events||[]).concat([ev]).slice(-30);
