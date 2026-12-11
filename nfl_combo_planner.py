@@ -44135,7 +44135,7 @@ def rtl_refresh(now):
             RTL["at"] = now
         if now - RTL["noted"] >= 3600.0:
             RTL["noted"] = now
-            console_note("refused_tol: leagues with a tolerance: %s; withdrawn: %s; tolerated sales so far: %s" % (
+            console_note("sale tolerance: leagues with a tolerance: %s; withdrawn: %s; tolerated sales so far: %s" % (
                 ", ".join("%s %d%%" % (g, round(t * 100)) for g, t in sorted(RTL["pick"].items())) or "none",
                 ", ".join(sorted(RTL["out"])) or "none",
                 ", ".join("%s %d" % (g, n) for g, n in sorted(RTL["total"].items())) or "none"))
