@@ -7936,7 +7936,7 @@ def auto_sell_now(plan):
                     if gw == "waiting to confirm":
                         continue                # the sale waits while the hedge is confirmed (3+ checks, 3+ minutes)
                     note_cut_held(t, h["label"], why, gw, hedge=True)
-                    rec["hedge_skipped"] = "held back by the guards: " + gw
+                    rec["hedge_skipped"] = gw if str(gw).startswith("held back") else "held back by the guards: " + gw
                     if below and guards_on() and gw in ("score feed stale", "halftime or a break"):
                         # a learned wider score age / break rule opens the LOSS sale only; never sell below cost while a
                         # better hedge is blocked by that same staleness or break (review P1): wait for a fresh read
@@ -27218,6 +27218,7 @@ def fa_check(st=None, paused=False, may_trade=True, now=None, read_positions=Fal
             break
         run += 1
     loss_today = round(sum(panel_pl(c, ddov) or 0 for d, c in settled if d == day), 2)
+    split_today = any(id(c) in ddov for d, c in settled if d == day)   # DISPLAY ONLY: today's total uses a doubled position's split figure, so it can read worse than the per-bet rows
     extra_loss = _fa_extra_loss([(d, c, f"{d}|{c.get('id')}" in mine) for d, c in live if d == day and c.get("result")])
     extra_loss = round(extra_loss + ltt_unclear_loss(day, st["day_loss"]), 2)   # an unclear live entry left the open states; its stake is still counted
     brake = st.get("brake") if isinstance(st.get("brake"), dict) else None
@@ -27242,7 +27243,7 @@ def fa_check(st=None, paused=False, may_trade=True, now=None, read_positions=Fal
     mo = ap_open_limit(st)                                # (#145) Pete's open-bet number, or what autopilot moved it to (8 to 20)
     out = {"on": st["on"], "gate": st.get("gate"), "day": day, "spent": spent, "spent_shown": spent_shown, "hedge_unreadable": bool(hedge_unreadable), "live_unreadable": bool(live_unreadable), "hedge_standin": hedge_standin, "hedge_spent": hedge_spent, "hedge_reserve": reserve, "hedge_reserve_pct": round(FA_HEDGE_RESERVE * 100), "open_stake": open_stake, "extra_loss": extra_loss, "cap": cap_eff, "cap_normal": st["cap"], "cap_use": cap_use, "stake_mult": stake_mult, "caution": caut, "open": open_n,
            "max_open": mo, "max_open_set": st["max_open"], "bank": st["bank"], "free": free, "pl": pl, "streak": run,
-           "streak_limit": st["streak"], "loss_today": loss_today, "day_loss": st["day_loss"], "brake": brake,
+           "streak_limit": st["streak"], "loss_today": loss_today, "split_today": split_today, "day_loss": st["day_loss"], "brake": brake,
            "room": round(max(0.0, cap_eff - spent), 2), "room_entry": round(max(0.0, cap_eff - max(reserve, hedge_spent) - spent_entries), 2), "slots": max(0, mo - open_n)}
     try:                                                  # DISPLAY ONLY (#681/#684): lets the card say why buying stopped; buying reads _fa_loss_room itself
         out["loss_room"] = _fa_loss_room({"day_loss": st["day_loss"], "loss_today": loss_today, "open_stake": open_stake, "extra_loss": extra_loss})
