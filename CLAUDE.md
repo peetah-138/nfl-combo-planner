@@ -3859,12 +3859,13 @@ watcher's `SYNCED`/`SET_KEYS`, settings.js; an unreadable switch means off) at a
 - **Restart.** `rts_reconcile` runs first thing: adopts our `rts-`/`rtp-` orders the state lost, cancels orphans, settles state entries Kalshi no longer lists
   (a fill is found and counted; otherwise "check"). `resting_single_sells` ignores our own orders so Smart Sell is unaffected.
 - **Counting.** Waiting orders count against the daily cash-out cap; a fill (partial too, once each) logs a "sold" decision with `by: resting`, which feeds
-  `sold_today`, the cap, realized P/L, outer limits and loss-limit accounting; an unclear order logs "check".
+  `sold_today` (the daily cap) and the sale history; realized P/L and the loss and outer limits are read from Kalshi's own fills and settlements, so a
+  resting fill counts there by itself (they never read the decision file). An unclear order logs "check", which the cap also counts.
 - **Combo probe.** ONE tiny test ask ever on a held combo (1 contract at 99c, cancelled at once). Kalshi's exact status, code and message go in
   `resting_sell_probe`; any refusal or unclear answer ends it (no retry). Combos stay on RFQ whatever it says.
 - **Records and tool.** `resting_sell_log` and `resting_sell_probe` (record-only). `python3 tools/resting_sell_report.py --db <copy of combo_history.db>`
   prints counts and ratios only. Tests: `t_resting_sells.py` (floors, body, double-sell guard, size cap, Pause/switch/expiry/stale/position cancels, yield,
-  restart reconcile, NO-position trip, unclear outcome, fill counting, probe once, 13 source mutants), `t_resting_sell_report.py`.
+  restart reconcile, NO-position trip, unclear outcome, fill counting, probe once, 15 source mutants), `t_resting_sell_report.py`.
 
 ### In-game trading S2: small graduated live entries (`live_entry_trade`, #1105; MONEY, Opus money-reviewed)
 S2 is the live slice of in-game entries. It ships ENABLED behind its own kill switch `live_entry_trade` (default on; strict read, so a malformed value reads OFF; registered in `DEFAULTS`, `SHARED_KEYS`, `WATCHER_SYNCED`, the watcher `SYNCED` and `SET_KEYS`, and a plain-English row in `settings.js`). It needs `live_entry_shadow` on, because it only acts on strategies whose settled S1 record earned it.
