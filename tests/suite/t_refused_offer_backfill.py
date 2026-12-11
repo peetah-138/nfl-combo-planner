@@ -3,7 +3,7 @@
 # file, into its OWN table (never `refused_offer`), rows flagged backfilled = 1, REPORT-ONLY. Proves: the scoring equals the live recorder's on
 # a REAL faked round (parity), the follow-up windows equal the live filler's, idempotent, dry run writes nothing, the live table and the
 # engine's gate query never see backfilled rows, no dollars stored or printed. Fake data; every trading call is faked.
-import os, time, tempfile, importlib.util, sqlite3, io, contextlib, json
+import os, time, tempfile, importlib.util, io, contextlib, json
 os.environ["COMBOWATCH_HOME"] = os.path.abspath("wahome")
 ok = lambda n, c: print(("PASS " if c else "FAIL ") + n)
 REPO = os.environ["REPO"]
