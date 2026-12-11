@@ -10,6 +10,8 @@ Stage 1 (hold_veto_shadow) measured, per rule, what holding would have earned ag
 
 **Graduated share (percent only, no dollars).** Per rule, pooled across leagues: 0% with fewer than 20 saved episodes, P(holding wins) under 0.6, or a non-positive mean. Otherwise the chooser's own ramp (10% start, 50% cap), with back-down halving from real vetoes that lost. A league whose own strict Stage 1 gate verdict is QUALIFIES gets 100% (halved per back-down). Stable nested hash buckets (own salt) so a position stays in or out. Refreshed hourly from the tick; stale (6h), unreadable or switch off is 0%.
 
+**Protected rules are never hidden.** `exit_policy` returns only the lowest-bar label, so take profit or lock in can sit behind a smart/checkpoint/cut-loss label. Before ANY veto (Stage 1 `chooser_grad_overrule` and Stage 2), `protected_rule_fires` re-runs `exit_policy` with smart sell off; if take profit or lock in would fire on its own (or anything is unreadable), the rule's sale stands.
+
 **Fail closed.** The review is memory only. It needs: Full auto on, not the backup role, not hedged, the position in the share, at least one leg live on a fresh score, no leg decided-but-unsettled, a fresh (under 60s, from the cache, never fetched) two-sided book on every leg, the chooser's shrunk (not raw) chance, a real fresh offer, Full auto's act-time limits (Pause, daily cap, brake) and room in the shared weekly trial budget. Any error means the rule sells.
 
 **Switch.** `hold_veto_live` (default on, strict read, in SHARED_KEYS and the watcher's synced lists). It also needs `hold_veto`, `chooser_shadow` and `chooser_graduated`. Evidence-gated, so on means 0% until the saved rows earn a share.

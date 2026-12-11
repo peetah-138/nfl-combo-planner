@@ -435,5 +435,102 @@ def G():
     reset()
 
 
-for name, fn in (("A", A), ("B", B), ("C", C), ("D", D), ("E", E_), ("F", F), ("G", G)):
+def H():
+    """Review fix: take profit / lock in must never be hidden behind the lowest-bar label (smart, checkpoint, cut loss) and so be held by a veto."""
+    reset()
+    P, COST = 10.0, 3.0
+    disc = E.kalshi_discount(True)
+    base = {"kind": "combo", "pays": P, "cost": COST, "live": True, "real": 0.0}
+    smart_prm = {"smart": True, "lam": 2.0, "floor": 0.0, "tp": 0, "trail": True, "cut_ok": False}
+    # scenario 1: ran well past the lock-in arm, then fell 20%+; smart's bar is met too, so the label is "smart" and lock-in is never looked at
+    q1 = 5.0 / (disc * P)
+    s1 = dict(base, value=disc * q1 * P, peak=8.0, q=q1)
+    d1 = E.exit_policy(s1, smart_prm)
+    d1b = E.exit_policy(s1, dict(smart_prm, smart=False))
+    ok("H1 setup: lock-in is hidden behind smart's label (the label is smart; with smart off it is lock in)", d1["reason"] in ("smart", "checkpoint") and d1b["reason"] == "lock in", (d1, d1b))
+    # scenario 2: take profit (60% of payout) is also met but smart's bar is lower
+    q2 = 0.97
+    s2 = dict(base, value=disc * q2 * P, peak=disc * q2 * P, q=q2)
+    d2 = E.exit_policy(s2, dict(smart_prm, tp=0.3, lam=8.0))
+    d2b = E.exit_policy(s2, dict(smart_prm, tp=0.3, smart=False))
+    ok("H2 setup: take profit is hidden behind smart's lower bar", d2["reason"] in ("smart", "checkpoint") and d2b["reason"] == "take profit", (d2, d2b))
+
+    def held(q, peak, tp):
+        E.CFG.update(take_profit=tp, lock_trail=True)
+        E.MINE["peak"] = {"CT1": peak}
+        E.MINE["cash"] = {}
+        return {"p": q, "pays": P, "cost": COST, "left": 1, "need": [(("yes", "KXNFLGAME-A-T"), 1.0)], "legs_left": [("x", True, 1.0)], "label": "L"}
+    E.knob_exit_prm = lambda tks: {}
+    h1, h2 = held(q1, 8.0, 0), held(q2, disc * q2 * P, 30)
+    ok("H3 the guard sees lock-in hidden behind smart", E.protected_rule_fires("CT1", h1) is True)
+    h1c = held(q1, 8.0, 0); E.CFG["lock_trail"] = False
+    ok("H3b ...and not when lock in is off", E.protected_rule_fires("CT1", h1c) is False)
+    h2 = held(q2, disc * q2 * P, 30)
+    ok("H4 the guard sees take profit hidden behind smart", E.protected_rule_fires("CT1", h2) is True)
+    h0 = held(0.5, 3.0, 0)
+    ok("H5 nothing protected would fire: the guard is False (a veto may go on)", E.protected_rule_fires("CT1", h0) is False)
+    ok("H6 fail closed: junk or an error is True", E.protected_rule_fires("CT1", None) is True and E.protected_rule_fires("CT1", {"pays": 1}) is True)
+    real_kd = E.kalshi_discount
+    E.kalshi_discount = lambda *a: 1 / 0
+    ok("H7 an exception inside is True (the rule stands)", E.protected_rule_fires("CT1", h0) is True)
+    E.kalshi_discount = real_kd
+
+    # through the real sale loop: both veto sites (Stage 1 overrule, Stage 2 hvl) must stand down
+    def run_loop(h, stage, label="smart"):
+        E.CFG.update(auto_sell=True, chooser_graduated=True)
+        noted, got = [], []
+        keep = {k: getattr(E, k) for k in ("can_trade", "trading_paused", "sell_held", "fs_frozen", "stop_loss_check", "take_profit_reason", "chooser_graduated_on",
+                                           "chooser_grad_overrule", "hvl_review", "chooser_grad_veto_note", "chooser_ask_run", "hands_off", "break_watch_held",
+                                           "chooser_line_prune", "real_ask_prune", "sl_mode", "lcs_review", "sl_allowed", "knob_exit_prm")}
+        E.can_trade = lambda: True; E.trading_paused = lambda: False; E.sell_held = lambda out: False
+        E.fs_frozen = lambda hold: (set(), set()); E.stop_loss_check = lambda *a, **k: (False, "")
+        E.take_profit_reason = lambda t, hh, cut_ok=False: (label, 1.0)
+        E.chooser_graduated_on = lambda: True
+        E.hands_off = lambda t: False
+        E.break_watch_held = lambda: None
+        E.chooser_line_prune = lambda live: None; E.real_ask_prune = lambda live: None
+        E.sl_mode = lambda: "never"; E.sl_allowed = lambda tks: False
+        veto = {"mode": "veto", "act": "SELL", "giveup": 1.0, "ev": {}}
+        E.chooser_grad_overrule = lambda t, hh, now=None: veto if stage == 1 else None
+        E.hvl_review = lambda t, hh, why, now=None: veto if stage == 2 else None
+        E.chooser_grad_veto_note = lambda t, hh, act, v: (noted.append(t), True)[1]
+        E.chooser_ask_run = lambda ask_later, cands, asked, began: (got.extend(list(cands)), cands.clear())
+        E.MINE["hold"] = {"CT1": dict(h)}; E.MINE["busy"] = False; E.MINE["tp_asked"] = {}
+        try:
+            with __import__("contextlib").redirect_stdout(__import__("io").StringIO()):
+                E.auto_sell_now({"acts": {}})
+        finally:
+            for k, v in keep.items():
+                setattr(E, k, v)
+        return noted, [c[2] for c in got]
+    E.CFG["lock_trail"] = True
+    h1, h2, h0 = held(q1, 8.0, 0), held(q2, disc * q2 * P, 30), held(0.5, 3.0, 0)
+    for stage in (1, 2):
+        for nm, hh, tpv in (("lock in", h1, 0), ("take profit", h2, 30)):
+            E.CFG["take_profit"] = tpv; E.MINE["peak"] = {"CT1": hh["pays"] * 0.8 if nm == "lock in" else disc * q2 * P}
+            n_, c_ = run_loop(hh, stage)
+            ok("H8 stage %d: %s hidden behind the smart label is NOT vetoed (no veto recorded, the rule's sale goes ahead)" % (stage, nm), not n_ and c_ == ["smart"], (n_, c_))
+        E.CFG["take_profit"] = 0; E.MINE["peak"] = {"CT1": 3.0}
+        n_, c_ = run_loop(h0, stage)
+        ok("H9 stage %d control: with no protected rule firing the veto still applies" % stage, n_ == ["CT1"] and c_ == [], (n_, c_))
+    # mutants: drop each guard
+    for stage, old, new in ((1, 'if gd["mode"] == "veto" and protected_rule_fires(t, h):', 'if False:'),
+                            (2, "None if protected_rule_fires(t, h) else hvl_review(t, h, why)", "hvl_review(t, h, why)")):
+        src = ENG[ENG.index("\ndef auto_sell_now(") + 1:]
+        src = src[:src.index("\n\n\ndef ")] + "\n"
+        if old not in src:
+            ok("H10 stage %d mutant applies" % stage, False); continue
+        saved = E.auto_sell_now
+        exec(compile(src.replace(old, new, 1), "mutant", "exec"), E.__dict__)
+        E.CFG["take_profit"] = 0; E.MINE["peak"] = {"CT1": 8.0}
+        try:
+            n_, c_ = run_loop(held(q1, 8.0, 0), stage)
+        finally:
+            E.auto_sell_now = saved
+        ok("H10 stage %d mutant: without the guard the lock-in is held (caught)" % stage, bool(n_) and c_ == [], (n_, c_))
+    ok("H11 both veto sites are guarded in the source", ENG.count("protected_rule_fires(t, h)") >= 2 and "def protected_rule_fires(" in ENG)
+    reset()
+
+
+for name, fn in (("A", A), ("B", B), ("C", C), ("D", D), ("E", E_), ("F", F), ("G", G), ("H", H)):
     section(name, fn)

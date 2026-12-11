@@ -7261,6 +7261,28 @@ def take_profit_reason(t, h, cut_ok=False):
     return (d["reason"], d["threshold"]) if d["sell"] else (None, 0.0)
 
 
+def protected_rule_fires(t, h):
+    """True when a rule a hold must never stop would sell combo `t` on its own: take profit, or lock in after a run-up (smart sell and every other
+    vetoable rule switched OFF, so neither can hide behind the lowest-bar label `exit_policy` returns). Reads the same estimate, real offer and
+    peak `take_profit_reason` does (which has just run), changes nothing. Fail closed: any doubt or error is True, and the rule stands."""
+    try:
+        if not h or h.get("left", 1) <= 0 or not h.get("pays"):
+            return True
+        live = any(lv for _, lv, _ in h.get("legs_left") or [])
+        est = kalshi_discount(live) * h["p"] * h["pays"]
+        o = MINE["cash"].get(t) or {}
+        real = o["offer"] / max(o.get("frac", 1.0), 0.01) if o.get("offer") and o.get("rfq") not in (None, "estimate") \
+            and time.time() - o.get("at", 0) <= offer_life() else 0.0
+        peak = max(MINE.setdefault("peak", {}).get(t, 0.0), est)
+        tks = [tk for (_, tk), _ in h.get("need") or []]
+        prm = {"tp": float(CFG.get("take_profit") or 0) / 100, "trail": CFG.get("lock_trail", True), "cut_ok": False, **knob_exit_prm(tks)}
+        prm.pop("smart", None)
+        d = exit_policy({"kind": "combo", "value": est, "real": real, "peak": peak, "pays": h["pays"], "cost": h["cost"], "q": h["p"], "live": live}, prm)
+        return bool(d["sell"])
+    except Exception:
+        return True
+
+
 def auto_sell_blockers(t):
     """Display only (never read by a seller): the reasons automatic selling will not sell combo `t` right now, as
     [(short, plain sentence)], most basic first; [] = nothing in the way. The same gates auto_sell_now applies: the
@@ -7616,7 +7638,9 @@ def auto_sell_now(plan):
                 if gd and (why is None or why in GRAD["overruled"]):
                     if why:
                         ov_rule = "CUT" if why == "cut loss" else "SELL"
-                    if gd["mode"] == "veto" and not (ov_rule and chooser_grad_veto_note(t, h, ov_rule, gd)):
+                    if gd["mode"] == "veto" and protected_rule_fires(t, h):
+                        gd = None                         # take profit / lock in would fire on its own (hidden behind the lowest-bar label): never held
+                    elif gd["mode"] == "veto" and not (ov_rule and chooser_grad_veto_note(t, h, ov_rule, gd)):
                         gd = None                         # a hold needs a rule sale to overrule and a recorded, budgeted row; else the rule stands
                     if gd:
                         why = None                        # (sl_ready never gets here: the whole overrule is skipped for it) the learned/default cut flags stay as they are
@@ -7624,7 +7648,7 @@ def auto_sell_now(plan):
                     gd = None
             if gd is None and why in HVL["rules"] and not sl_ready.get(t):   # (Stage 2) the evidence-driven hold on a rule's smart sell / cut: Pete's stop-loss is never stopped
                 try:
-                    hv = hvl_review(t, h, why)
+                    hv = None if protected_rule_fires(t, h) else hvl_review(t, h, why)   # take profit / lock in hidden behind this label: the rule sells
                     ov_h = "CUT" if why == "cut loss" else "SELL"
                     if hv and chooser_grad_veto_note(t, h, ov_h, hv):    # recorded and budgeted, or the rule stands
                         gd, ov_rule, why = hv, ov_h, None
