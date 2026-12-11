@@ -143,10 +143,7 @@ Items are grouped by what they're waiting on: **you (Pete)**, **data**, or **jus
   - Split a doubled position's accounting by order: original and `real#dd` items still use held-to-end profit and loss.
   - Hedge follow-ups: the chooser's live HEDGE shipped in 175 (strict gate). Still to do: judge hedging a combo's last pick against cashing out on the hedge-outcome record, and a hedge whose fill count is unknown still leaves no evidence row.
   - Parity-lock report (`tools/parity_report.py`): run `--record` by hand for 14+ days; any live use needs the PROVE bar and Pete's explicit go-ahead.
-  - Post-189 hedge-budget follow-ups (none built yet; details in `docs/changes/post-189-followups.md`):
-    - Reserve double-squeeze (MONEY GATE, needs an Opus review before any change): entry room is `cap - reserve - (entries + hedges)`, so hedges both fill the reserve and shrink entry room. Better: `cap - max(reserve, hedge_spend) - spent_excl_hedge`.
-    - `fa_hedge_spend`'s fail-closed answer isn't cached, so every `fa_check` re-reads the sale log (perf); its cache key also ignores `hedge_cap_now`.
-    - `fa_hedge_spend` reads the sale log without `SELL_LOG_LOCK`.
+  - Post-189 hedge-budget follow-ups (reserve double-squeeze, fail-closed cache and read lock are done: `docs/changes/hedge-reserve-fix.md`; the rest not built; details in `docs/changes/post-189-followups.md`):
     - The old auto-hedge (~line 7826) is counted but not checked against Full auto's room, and may hedge manual bets, eating Full auto room.
     - One non-numeric `at` on a sale-log row sends the whole read to the fallback (everything fails closed).
     - Watch: an extra live rebuild each second holds `alock`, so a user's tap may wait slightly longer.

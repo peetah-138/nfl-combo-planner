@@ -10,11 +10,8 @@ When the sale log can't be read, `fa_hedge_spend` still fails closed: the whole 
 
 Tests: `t_hedge_budget.py` (flag, real spend, plain reason, reserve amount, percent), `t_fa_today.py`, `t_fullauto.py` (new sentence shape).
 
-## Open follow-ups (not built; also in `ROADMAP.md`)
+## Open follow-ups (also in `ROADMAP.md`; the reserve double-squeeze, the fail-closed cache and the read lock are done in `hedge-reserve-fix.md`)
 
-- Reserve double-squeeze (MONEY GATE, Opus review first): entry room `cap - reserve - (entries + hedges)`; better `cap - max(reserve, hedge_spend) - spent_excl_hedge`.
-- `fa_hedge_spend` fail-closed result isn't cached (every `fa_check` re-reads the log); cache key ignores `hedge_cap_now`.
-- No `SELL_LOG_LOCK` on the read.
 - Old auto-hedge (~7826) is counted but not checked against Full auto room, and may hedge manual bets that eat Full auto room.
 - A non-numeric `at` row sends the whole read to the fallback.
 - Watch: an extra live rebuild each second holds `alock`, so user taps may wait slightly longer.
