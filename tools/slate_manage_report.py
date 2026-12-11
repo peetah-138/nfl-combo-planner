@@ -14,7 +14,7 @@ dropped here (fail closed: the app's own gate line uses the live loss-cut bar). 
 The per-game lines are exploratory counts and averages (a game is a cluster), never a verdict.
 
 Usage: python3 tools/slate_manage_report.py [--db ~/combowatch/combo_history.db] [--engine path/to/nfl_combo_planner.py]
-Ends with RESULT lines: slate_manage_counts, slate_manage_gain, slate_manage_verdict (COLLECTING | QUALIFIES | FAILS, the best of any league/action).
+Ends with RESULT lines: slate_manage_counts, slate_manage_gain, slate_manage_hold_share, slate_manage_verdict (COLLECTING | QUALIFIES | FAILS, the best of any league/action).
 """
 import argparse
 import contextlib
@@ -122,6 +122,19 @@ def render(E, rows, fs):
                 lg, a, g["verdict"], g["n"], g["need"], g["days"], g["need_days"], _c(g.get("mean")), _c(g.get("boot_low"))))
     if not any(g["n"] for g in gates.values()):
         L.append("  no disagreeing bets with a result yet")
+    # the live hold-back share (it only HOLDS BACK a chooser action on a slate piece; it never adds one): per league and action, then pooled for a league with no record
+    pooled = {}
+    try:
+        for a_ in ACTIONS:
+            h = E.slate_hold_frac(with_gain, a_, None, "COLLECTING", fs)
+            pooled[a_] = h
+        for (lg, a_), g in sorted(gates.items()):
+            if g["n"] or g["verdict"] != "COLLECTING":
+                h = E.slate_hold_frac(with_gain, a_, lg, g["verdict"], fs)
+                L.append("  %s, chooser wanted %s: hold-back share %s" % (lg, a_, "n/a" if h is None else "%.0f%%" % (100.0 * h)))
+    except Exception:
+        pooled = {}
+    L.append("  a league with no record yet is held back at the pooled share: %s" % (", ".join("%s %s" % (a_, "n/a" if h is None else "%.0f%%" % (100.0 * h)) for a_, h in sorted(pooled.items())) or "n/a"))
     L.append("== by game (exploratory, no verdict: scored rows where the chooser wanted something other than hold) ==")
     by = {}
     for r in with_gain:
@@ -155,6 +168,7 @@ def render(E, rows, fs):
     L.append("RESULT slate_manage_gain episodes=%d best_mean_cents=%s" % (sum(ns), _rv(max(means)) if means else "na"))
     L.append("RESULT slate_reprice_counts rows=%d with_chance_drift=%d with_fill_slip=%d" % (
         len(dr), sum(1 for r in dr if _num(r.get("drift_q")) is not None), sum(1 for r in dr if _num(r.get("slip_c")) is not None)))
+    L.append("RESULT slate_manage_hold_share " + (" ".join("%s=%s" % (a_, "na" if h is None else "%.0f%%" % (100.0 * h)) for a_, h in sorted(pooled.items())) or "na") + " (pooled, a league with no record; hold-back only)")
     L.append("RESULT slate_manage_verdict %s" % best)
     return "\n".join(L)
 

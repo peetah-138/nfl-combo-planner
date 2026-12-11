@@ -503,5 +503,26 @@ def G():
     ok("G the unmutated engine passes every mutant check", all(check() for _, _, _, _, check in MUT if check is not None))
 
 
-for name, fn in (("A", A), ("B", B), ("C", C), ("D", D), ("E", E_), ("F", F), ("G", G)):
+# ---- H. the report tools
+def H():
+    import sqlite3, subprocess, sys
+    repo = os.environ["REPO"]
+    d = tempfile.mkdtemp(); p = os.path.join(d, "h.db"); c = sqlite3.connect(p)
+    c.execute("create table panel(day,mode,body)")
+    items = [x for i in range(25) for x in pos("M%d" % i, 1.0, -4.0)]
+    c.execute("insert into panel values('2026-12-01','real',?)", (json.dumps({"items": items}),))
+    c.execute("create table slate_alloc(wk,league,key,ts,bet_type,n_legs,games,tickers,kick,kick_day,picked,reason,rank,covers,ev_c,chance,cost,own_n,share_pct,games_n,covered_n,picks_n,types_n,bought,won)")
+    c.commit(); c.close()
+    out = subprocess.run([sys.executable, "-W", "ignore", os.path.join(repo, "tools", "dd_split_report.py"), "--db", p], capture_output=True, text=True).stdout
+    ok("H1 the double-down report prints the hold-back share (percent only) and the RESULT line", "RESULT dd_split_hold_share nba=90% other=10%" in out and "$" not in out, out[-300:])
+    out = subprocess.run([sys.executable, "-W", "ignore", os.path.join(repo, "tools", "slate_manage_report.py"), "--db", p, "--engine", os.path.join(repo, "nfl_combo_planner.py")], capture_output=True, text=True).stdout
+    ok("H2 the slate-management report prints the pooled hold-back share (hold-back only) and no dollars", re.search(r"RESULT slate_manage_hold_share .*SELL=10%.*hold-back only", out) is not None and "$" not in out, out[-400:])
+    c = sqlite3.connect(p)
+    c.execute("insert into slate_alloc(wk,league,key,bet_type,games,picked,bought,cost,won,kick) values('w1','nfl','k','small','KXNFLGAME-A',1,0,0.4,1,1.0)")
+    c.commit(); c.close()
+    out = subprocess.run([sys.executable, "-W", "ignore", os.path.join(repo, "tools", "slate_shadow_report.py"), "--db", p], capture_output=True, text=True).stdout
+    ok("H3 the shadow-slate report prints the feed's evidence share and no dollars", "RESULT slate_alloc_share" in out and "other=10%" in out and "$" not in out, out[-400:])
+
+
+for name, fn in (("A", A), ("B", B), ("C", C), ("D", D), ("E", E_), ("F", F), ("G", G), ("H", H)):
     section(name, fn)

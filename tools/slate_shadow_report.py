@@ -135,12 +135,40 @@ def render(res):
                    f"diff_c={c1(L['diff'])} settled_shadow={L['settled_shadow']} settled_actual={L['settled_actual']} "
                    f"avg_share_pct={'n/a' if L['share'] is None else '%.1f' % L['share']} verdict={s['verdict']}")
         out.append(f"  RESULT slate_alloc_feed league={L['league']} verdict={L['feed']} shadow_clusters={s['clusters']} "
-                   f"actual_clusters={a['clusters']} need={SR.MIN_CLUSTERS} (readiness only: nothing is bought from the slate yet)")
+                   f"actual_clusters={a['clusters']} need={SR.MIN_CLUSTERS} (the live feed follows this evidence by itself; see the share lines below)")
         verdicts.append(f"{L['league']}={s['verdict']}")
         out.append("")
     out.append("RESULT slate_alloc " + " ".join(verdicts or ["COLLECTING"]) +
                "".join(f" covered_{L['league']}={L['covered']}/{L['games']}" for L in res["leagues"]))
     return "\n".join(out)
+
+
+def share_lines(rows):
+    """Count-and-percent lines for the live feed's evidence share (the engine's own pooled posterior, loaded as a throwaway copy). Percentages only,
+    no dollar amounts. Any problem: one line saying the share could not be worked out."""
+    try:
+        import slate_manage_report as SMR  # noqa: E402  (same folder)
+        E, cleanup = SMR.load_engine(None)
+    except Exception as err:
+        return ["slate feed share: unavailable (%s)" % type(err).__name__, "RESULT slate_alloc_share unavailable"]
+    try:
+        settled = [r for r in rows if r.get("won") is not None]
+        post = E.salloc_post(settled)
+        out, parts = ["slate feed evidence share (a league not yet QUALIFIES is fed in a stable share of its picked bets; QUALIFIES = all):"], []
+        for lg in sorted({r.get("league") for r in settled if isinstance(r.get("league"), str)}):
+            v = E.salloc_gate_rows(settled, lg).get("verdict")
+            fr = E.salloc_share_frac(v, post, lg)
+            d = (post.get("leagues") or {}).get(lg) or post.get("pool") or {}
+            out.append("  %s: %.0f%% (%s, chance the slate beats the buys %.0f%%, %d game-clusters)" % (lg, 100.0 * fr, v, 100.0 * d.get("p", 0.5), d.get("n", 0)))
+            parts.append("%s=%.0f%%" % (lg, 100.0 * fr))
+        day1 = E.salloc_share_frac("COLLECTING", post, None)
+        out.append("  any league with no record yet: %.0f%%" % (100.0 * day1))
+        out.append("RESULT slate_alloc_share " + (" ".join(parts) or "none") + " other=%.0f%%" % (100.0 * day1))
+        return out
+    except Exception as err:
+        return ["slate feed share: could not be worked out (%s)" % type(err).__name__, "RESULT slate_alloc_share unavailable"]
+    finally:
+        cleanup()
 
 
 def main(argv=None):
@@ -154,6 +182,8 @@ def main(argv=None):
         print(f"cannot read the log: {type(err).__name__}")
         return 1
     print(render(analyse(rows, max(100, a.boot))))
+    if rows:
+        print("\n".join(share_lines(rows)))
     return 0
 
 
