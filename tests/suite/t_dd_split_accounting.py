@@ -5,7 +5,7 @@
 #  C  `panel_settle` writes only the new fields: pl, pl_real, pl_src are untouched by the split
 #  D  report tool: counts and percentages only, no dollars, unreadable history says so
 #  E  source scan: nothing that buys, sells, sizes, ranks or gates reads the split fields
-import os, tempfile, importlib.util, json, traceback, sys, time
+import os, tempfile, importlib.util, json, traceback, time
 os.environ["COMBOWATCH_HOME"] = os.path.abspath("wahome")
 REPO = os.environ.get("REPO") or os.path.abspath("../..")
 ok = lambda n, c, *why: print(("PASS " if c else "FAIL ") + n + ("" if c or not why else f" {why}"))
