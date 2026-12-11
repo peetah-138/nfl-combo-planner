@@ -43572,6 +43572,7 @@ PSE = {"every": 180, "per_combo": 1440, "max_combos": 40, "age": 3 * 86400, "max
        "prune_every": 3600}
 PSE["keep"] = (LCS["days"] * 86400) + AP_HOLD + 7 * 86400     # longer than the evidence's lookback plus a Pete Undo's hold, or the weekly step could lose its data
 PSE_STATE = {"ddl": None, "cands": (0.0, frozenset()), "n": {}, "first": {}, "at": {}, "done": {}, "prune": 0.0}
+PSE_TOL = {}      # (Stage 2 tolerance) ticker -> when the live tolerance took a sale of it; makes that bet a recording candidate at once, whether or not the loss cut is on
 
 
 def _pse_table():
@@ -43589,20 +43590,31 @@ def _pse_table():
 
 
 def _pse_cands(now):
-    """Combo tickers a loss-cut row names (written, or still waiting in the buffer): the only combos worth recording. Cached
+    """Tickers worth recording: (a) combos a loss-cut row names (written, or still waiting in the buffer; only while the loss cut is on), and
+    (b) every bet the live sale tolerance took, single or combo, loss cut on or off (in memory at once, then from `refused_offer`'s tolerated
+    rows after a restart), because the tolerance's back-down scores each tolerated sale from this record. (a)+(table part of b) are cached
     PSE['cands'] seconds. Never raises; an unreadable table = none."""
     try:
+        for k in [k for k, v in PSE_TOL.items() if now - v > PSE["cand_days"] * 86400]:
+            PSE_TOL.pop(k, None)
+        mem = frozenset(PSE_TOL)
         at, got = PSE_STATE["cands"]
         if now - at < PSE["cands"]:
-            return got
+            return got | mem
         out = set()
-        with LCS_BUF["lock"]:
-            out |= {r["ticker"] for r in LCS_BUF["rows"] if r.get("kind") == "combo" and r.get("ticker")}
-        if _lcs_table():
-            out |= {r["ticker"] for r in store_rows("select distinct ticker from loss_cut_state where kind='combo' and ts > ?",
+        if lcs_on():
+            with LCS_BUF["lock"]:
+                out |= {r["ticker"] for r in LCS_BUF["rows"] if r.get("kind") == "combo" and r.get("ticker")}
+            if _lcs_table():
+                out |= {r["ticker"] for r in store_rows("select distinct ticker from loss_cut_state where kind='combo' and ts > ?",
+                                                        (now - PSE["cand_days"] * 86400,)) if r.get("ticker")}
+        with RFO_BUF["lock"]:
+            out |= {r["ticker"] for r in RFO_BUF["rows"] if r.get("tolerated") and r.get("ticker")}
+        if _rfo_table():
+            out |= {r["ticker"] for r in store_rows("select distinct ticker from refused_offer where tolerated = 1 and ts > ?",
                                                     (now - PSE["cand_days"] * 86400,)) if r.get("ticker")}
         PSE_STATE["cands"] = (now, frozenset(out))
-        return PSE_STATE["cands"][1]
+        return PSE_STATE["cands"][1] | mem
     except Exception:
         return frozenset()
 
@@ -43653,10 +43665,10 @@ def pse_sample(v, now):
 
 
 def pse_pass(view, now=None):
-    """Called from record_view: one bounded row per cashed combo that a loss-cut row names, until its legs are all settled. Returns the
+    """Called from record_view: one bounded row per cashed bet that a loss-cut row names (loss cut on) or that the sale tolerance took (always), until its legs are all settled. Returns the
     rows written. Never raises, never sells, no network."""
     try:
-        if ROLE_BACKUP or not STORE.get("db") or not view or not lcs_on():
+        if ROLE_BACKUP or not STORE.get("db") or not view:
             return 0
         now = now or time.time()
         cashed = [v for v in view.get("combos") or [] if v.get("group") == "cashed" and v.get("t") and v.get("legs")]
@@ -43834,13 +43846,16 @@ def rfo_note(ticker, o, bar, floor, net, fx, h, attempt, info, auto, tolerated=F
         except Exception:
             pass
         with RFO_BUF["lock"]:
-            if now - RFO_BUF["seen"].get(ticker, 0) < RFO["gap"]:
-                return
-            if len(RFO_BUF["seen"]) > 2000:
-                RFO_BUF["seen"].clear()
-            RFO_BUF["seen"][ticker] = now
+            if not tolerated:                              # a tolerated SALE always leaves its row (the back-down audits it); only refusals are thinned
+                if now - RFO_BUF["seen"].get(ticker, 0) < RFO["gap"]:
+                    return
+                if len(RFO_BUF["seen"]) > 2000:
+                    RFO_BUF["seen"].clear()
+                RFO_BUF["seen"][ticker] = now
             RFO_BUF["rows"].append(row)
-            del RFO_BUF["rows"][:-RFO["buf_max"]]
+            while len(RFO_BUF["rows"]) > RFO["buf_max"]:   # over the cap: the oldest refusal goes first, a tolerated sale only when nothing else is left
+                k = next((n for n, r in enumerate(RFO_BUF["rows"]) if not r.get("tolerated")), 0)
+                del RFO_BUF["rows"][k]
     except Exception:
         pass
 
@@ -44030,7 +44045,7 @@ def rfo_gate_note(now):
 # only on the sell path; `rtl_refresh` (from `rfo_tick`, at most every 10 minutes, switch on only) reads the history file. A tolerated take is not a
 # refusal: its `refused_offer` row is marked `tolerated=1` (kept for reporting) and `rtl_refresh` / the hourly note leave it out of the evidence, so the gate never feeds on its own sales; the league pick lapses when evidence turns.
 RTL = {"at": 0.0, "pick": {}, "gap": 600.0, "ttl": 6 * 3600.0, "day_max": 2, "total": {}, "noted": 0.0, "seen": {},
-       "out": {}, "slip_min_n": 5, "audit_wait": 2700.0, "audit_min_n": 6, "slip_win": 1800.0}   # day_max = tolerated sales per league per panel day (4 a.m. Pacific, like the other daily caps; kept in a small file, so a restart never resets it)
+       "out": {}, "slip_min_n": 5, "audit_wait": 2700.0, "slip_win": 1800.0}   # day_max = tolerated sales per league per panel day (4 a.m. Pacific, like the other daily caps; kept in a small file, so a restart never resets it)
 RTL_LOCK = threading.Lock()
 RTL_PROFIT = "take a profit"      # the only purpose whose rows may earn, or use, a tolerance: loss-cut and tap rows never count
 
@@ -44080,37 +44095,64 @@ def rtl_slip_gain(post, ts, win=None):
         return None
 
 
-def rtl_withdrawn(tolerated, post_by_ticker, now):
-    """Pure. The back-down: leagues whose tolerated profit sales say the tolerance is losing value, {league: why}. `tolerated` = [{ts, ticker,
-    league}]. Per league, over sales at least `audit_wait` old (their 30-minute window has closed): (1) at least `slip_min_n` scored sales and their
-    gains (`rtl_slip_gain`) sum below -KNOB_EPS = slippage turned negative, withdrawn (the put-back rule's shape, lcs_tick); (2) `audit_min_n` or more
-    sales of which fewer than half could be scored = cannot be audited, withdrawn (fail closed: no record, no tolerance)."""
+def rtl_withdrawn(tolerated, post_by_ticker, now, sales=None, held=()):
+    """Pure. The back-down: leagues whose tolerated profit sales say the tolerance is losing value, or cannot be checked, {league: why}.
+    `tolerated` = [{ts, ticker, league}] (the `refused_offer` rows); `sales` = [[league, ts, ticker]] (the budget file's own list of sales taken);
+    `held` = tickers still pending (a tolerated offer whose sale never went through is not a sale). Per league, over sales at least `audit_wait` old
+    (their 30-minute window has closed): (1) a sale in the budget list with no tolerated row (same ticker, within 15 minutes) = the record is missing,
+    withdrawn; (2) ANY sale that cannot be scored from its post-sale record (none, too late, too short, junk) = cannot be audited, withdrawn (fail
+    closed: no record, no tolerance); (3) at least `slip_min_n` scored sales whose gains (`rtl_slip_gain`) sum below -KNOB_EPS = slippage turned
+    negative, withdrawn (the put-back rule's shape, lcs_tick)."""
     out = {}
     try:
-        by = {}
+        by, held = {}, set(held or ())
         for r in tolerated:
-            if isinstance(r.get("league"), str) and now - float(r["ts"]) >= RTL["audit_wait"]:
+            if isinstance(r.get("league"), str) and now - float(r["ts"]) >= RTL["audit_wait"] and r.get("ticker") not in held:
                 by.setdefault(r["league"], []).append(r)
+        for lg, ts_, tk in (sales or []):
+            if isinstance(lg, str) and now - float(ts_) >= RTL["audit_wait"] and tk not in held and lg not in out \
+                    and not any(r.get("ticker") == tk and r["league"] == lg and abs(float(r["ts"]) - float(ts_)) <= 900 for r in tolerated):
+                out[lg] = "a tolerated sale left no record"
         for lg, rs in by.items():
-            gains = [g for g in (rtl_slip_gain(post_by_ticker.get(r["ticker"]) or [], float(r["ts"])) for r in rs) if g is not None]
-            if len(gains) >= RTL["slip_min_n"] and sum(gains) < -KNOB_EPS:
+            if lg in out:
+                continue
+            gs = [rtl_slip_gain(post_by_ticker.get(r["ticker"]) or [], float(r["ts"])) for r in rs]
+            gains = [g for g in gs if g is not None]
+            if len(gains) < len(rs):
+                out[lg] = "a tolerated sale cannot be audited"
+            elif len(gains) >= RTL["slip_min_n"] and sum(gains) < -KNOB_EPS:
                 out[lg] = "tolerated sales slipped"
-            elif len(rs) >= RTL["audit_min_n"] and 2 * len(gains) < len(rs):
-                out[lg] = "tolerated sales cannot be audited"
         return out
     except Exception:
         return None
 
 
+def _rtl_sales_list():
+    """The budget file's list of tolerated sales taken ([league, ts, ticker]). No file = none. A file that exists but cannot be read RAISES (cannot audit)."""
+    path = _rtl_budget_file()
+    if not os.path.exists(path):
+        return []
+    with open(path, encoding="utf-8") as f:
+        d = json.load(f)
+    sales = d.get("sales", []) if isinstance(d, dict) else None
+    if not isinstance(sales, list):
+        raise ValueError("budget file unreadable")
+    return [x for x in sales if isinstance(x, list) and len(x) == 3]
+
+
 def rtl_audit(now):
-    """Reads the tolerated profit sales (history file only) and each one's post-sale record; returns `rtl_withdrawn`'s answer. A read that
-    fails RAISES (strict reads: an empty answer from a broken database must never look like 'no tolerated sales')."""
+    """Reads the tolerated profit sales (history file and the budget file only) and each one's post-sale record; returns `rtl_withdrawn`'s answer. A read
+    that fails RAISES (strict reads: an empty answer from a broken database must never look like 'no tolerated sales')."""
     tol = store_rows_strict("select ts, ticker, league from refused_offer where tolerated = 1 and purpose = ?", (RTL_PROFIT,))
-    post = {}
-    for r in tol:
-        if r["ticker"] not in post:
-            post[r["ticker"]] = store_rows_strict("select ts, q, lost from combo_post_sale where combo=? and ts >= ? order by ts", (r["ticker"], float(r["ts"])))
-    return rtl_withdrawn(tol, post, now)
+    sales = _rtl_sales_list()
+    if tol or sales:
+        _pse_table()                                   # the record's own table may not exist yet if nothing was ever recorded: then the strict read below raises = cannot audit
+    post, held = {}, set()
+    for tk in {r["ticker"] for r in tol} | {x[2] for x in sales}:
+        post[tk] = store_rows_strict("select ts, q, lost from combo_post_sale where combo=? order by ts", (tk,))
+        if store_rows_strict("select 1 from bets where combo=? and status='pending' limit 1", (tk,)):
+            held.add(tk)
+    return rtl_withdrawn(tol, post, now, sales, held)
 
 
 def rtl_refresh(now):
@@ -44147,12 +44189,13 @@ def _rtl_budget_file():
     return os.path.join(HERE, "refused_tol_budget.json")
 
 
-def _rtl_budget_spend(lg, day):
+def _rtl_budget_spend(lg, day, ticker=None, now=None):
     """True when this league may use one more tolerated sale today, and the new count is already on disk (atomic write) before the sale goes on.
     The whole read-modify-write runs under `file_lock` (across the watcher, the shadow and the web app, which are separate processes) and, from
     `rtl_take`, RTL_LOCK (across threads). Today's count lives in a small file, so a restart never resets it. Fail closed: a lock that cannot be
     taken, a file that exists but cannot be read, a count that is not a number, or a failed write = brake spent (False). A missing file = nothing
-    used yet. A past day's counts are dropped (only old days)."""
+    used yet. A past day's counts are dropped (only old days). The same file keeps a short list of the sales themselves ([league, time, ticker], 3 days),
+    so the back-down can tell a tolerated sale that left no `refused_offer` row (a missing record is not a clean one)."""
     path = _rtl_budget_file()
     try:
         with file_lock(path):
@@ -44162,12 +44205,18 @@ def _rtl_budget_spend(lg, day):
                     d = json.load(f)
                 if not isinstance(d, dict) or not isinstance(d.get("n"), dict) or not isinstance(d.get("day"), str):
                     return False
+            sales = d.get("sales", [])
+            if not isinstance(sales, list):
+                return False
             if d["day"] != day:
                 d = {"day": day, "n": {}}
             c = d["n"].get(lg, 0)
             if not isinstance(c, int) or isinstance(c, bool) or c < 0 or c >= RTL["day_max"]:
                 return False
             d["n"][lg] = c + 1
+            t0 = float(now if now is not None else time.time())
+            d["sales"] = ([x for x in sales if isinstance(x, list) and len(x) == 3 and isinstance(x[1], (int, float)) and t0 - x[1] < 3 * 86400]
+                          + [[lg, t0, ticker]])[-200:]
             save_json(path, d, strict=True)
             return True
     except Exception:
@@ -44193,12 +44242,13 @@ def rtl_take(ticker, o, bar, floor, net, one, now=None, sale=None):
                 return None
             if sale is not None and RTL["seen"].get(ticker) == sale:
                 return t                                   # this same sale's later tries: already counted once
-            if not _rtl_budget_spend(lg, _panel_day(now)):
+            if not _rtl_budget_spend(lg, _panel_day(now), ticker, now):
                 return None
             if len(RTL["seen"]) > 200:
                 RTL["seen"].clear()
             RTL["seen"][ticker] = sale
             RTL["total"][lg] = RTL["total"].get(lg, 0) + 1
+            PSE_TOL[ticker] = now                      # record this bet's prices after the sale (even a single, even with the loss cut off): the back-down scores from them
             return t
     except Exception:
         return None

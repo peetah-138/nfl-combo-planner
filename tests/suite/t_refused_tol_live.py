@@ -255,6 +255,7 @@ ok("F2 the hourly note leaves tolerated rows out too", "coalesce(tolerated, 0) =
 
 # H the back-down (tolerated sales that slipped, or cannot be audited, withdraw that league's tolerance)
 E.store_x("create table if not exists combo_post_sale(ts real, combo text, q real, lost integer, legs text)")
+E.store_x("create table if not exists bets(combo text primary key, status text)")
 good = [row(i, "nfl", 0.85 + (0.01 if i % 2 else -0.01), (0, 1, 1)) for i in range(40)]
 RN = NOW + 9000
 def tolerated(n, drift, age=4000, post=True, lg="nfl", start=0):
@@ -283,8 +284,21 @@ reset(); tolerated(3, 0.05); tolerated(2, -0.05, start=3); refresh()
 ok("H 5 sales netting negative (3 slipped 5%, 2 gained 5%) withdraw it", E.RTL["pick"] == {} and "nfl" in E.RTL["out"])
 reset(); tolerated(6, 0.0, post=False); refresh()
 ok("H 6 tolerated sales with no post-sale record cannot be audited: withdrawn (closed)", E.RTL["pick"] == {} and "nfl" in E.RTL["out"])
-reset(); tolerated(5, 0.0, post=False); refresh()
-ok("H 5 unauditable sales: below the audit count, kept", E.RTL["pick"] == {"nfl": 0.04})
+reset(); tolerated(1, 0.0, post=False); refresh()
+ok("H ONE aged tolerated sale with no post-sale record: withdrawn (closed, no count to wait for)", E.RTL["pick"] == {} and "nfl" in E.RTL["out"])
+reset(); tolerated(5, -0.05); tolerated(1, 0.0, post=False, start=5); refresh()
+ok("H 5 good sales and ONE unscored one: still withdrawn", E.RTL["pick"] == {} and "nfl" in E.RTL["out"])
+reset(); tolerated(1, 0.0, post=False); E.store_x("insert into bets(combo, status) values('tt0','pending')"); refresh()
+ok("H a tolerated offer whose combo is still pending was never sold: not judged", E.RTL["pick"] == {"nfl": 0.04} and E.RTL["out"] == {})
+E.store_x("delete from bets")
+reset(); tolerated(1, -0.05); json.dump({"day": "x", "n": {}, "sales": [["nfl", RN - 4000, "ghost"]]}, open(E._rtl_budget_file(), "w")); refresh()
+ok("H a sale in the budget file with NO tolerated row (record missing): withdrawn", E.RTL["pick"] == {} and "nfl" in E.RTL["out"])
+reset(); tolerated(1, -0.05); json.dump({"day": "x", "n": {}, "sales": [["nfl", RN - 4000 - 0 * 50, "tt0"]]}, open(E._rtl_budget_file(), "w")); refresh()
+ok("H a sale in the budget file that has its row and a good record: kept", E.RTL["pick"] == {"nfl": 0.04})
+reset(); tolerated(1, -0.05); json.dump({"day": "x", "n": {}, "sales": [["nfl", RN - 100, "ghost"]]}, open(E._rtl_budget_file(), "w")); refresh()
+ok("H a recent sale (window still open) with no row yet: not judged", E.RTL["pick"] == {"nfl": 0.04})
+reset(); open(E._rtl_budget_file(), "w").write("{broken"); tolerated(1, -0.05); refresh()
+ok("H an unreadable budget file: cannot audit, no tolerance", E.RTL["pick"] == {})
 reset(); tolerated(6, 0.05, age=600); refresh()
 ok("H sales whose 30-minute window has not closed are not judged yet", E.RTL["pick"] == {"nfl": 0.04})
 reset(); tolerated(5, 0.05, lg="nba"); refresh()
@@ -301,12 +315,16 @@ ok("H junk chance: not scored", E.rtl_slip_gain([{"ts": 1010.0, "q": "x", "lost"
 real_w = E.rtl_withdrawn
 for name, (a, b) in {"back-down skipped": ('len(gains) >= RTL["slip_min_n"] and sum(gains) < -KNOB_EPS', "False"),
                      "slippage sign flipped": ("sum(gains) < -KNOB_EPS", "sum(gains) > KNOB_EPS"),
-                     "unauditable ignored": ('elif len(rs) >= RTL["audit_min_n"] and 2 * len(gains) < len(rs):', "elif False:"),
+                     "unauditable ignored": ('if len(gains) < len(rs):', "if False:"),
+                     "missing record ignored": ('and not any(r.get("ticker") == tk', "and any(r.get('ticker') == tk"),
+                     "still-held offer judged": ('and r.get("ticker") not in held:', ":"),
                      "unclosed windows judged": ('now - float(r["ts"]) >= RTL["audit_wait"]', "True")}.items():
     E.rtl_withdrawn = mutant(real_w, a, b)
     killed = []
     reset(); tolerated(5, 0.05); refresh(); killed.append(E.RTL["pick"] != {})
     reset(); tolerated(6, 0.0, post=False); refresh(); killed.append(E.RTL["pick"] != {})
+    reset(); tolerated(1, -0.05); json.dump({"day": "x", "n": {}, "sales": [["nfl", RN - 4000, "ghost"]]}, open(E._rtl_budget_file(), "w")); refresh(); killed.append(E.RTL["pick"] != {})
+    reset(); tolerated(1, 0.0, post=False); E.store_x("insert into bets(combo, status) values('tt0','pending')"); refresh(); killed.append(E.RTL["pick"] == {}); E.store_x("delete from bets")
     reset(); tolerated(6, 0.05, age=600); refresh(); killed.append(E.RTL["pick"] == {})
     ok("H mutant caught: " + name, any(killed))
 E.rtl_withdrawn = real_w
@@ -315,6 +333,57 @@ mr = mutant(real_r := E.rtl_refresh, "            if out is None:", "           
 E.RTL.update(at=0.0, pick={"nfl": 0.04}); mr(RN); kept = E.RTL["pick"] != {}
 E.store_rows_strict = real_s
 ok("H mutant caught: a refresh that keeps the pick when the sales record is unreadable (the real one clears it)", kept)
+
+# I end to end: a tolerated sale makes its OWN post-sale record through the real recorder (single or combo, loss cut off) and its own row
+E.lcs_on = lambda: False
+E._CASH_CTX.cutting = False
+E.store_x("drop table refused_offer"); E.RFO_BUF["ddl"] = None; ok("I the real refused_offer table is in place", E._rfo_table())      # the engine's own schema, not this test's slim one
+def fresh_i():
+    reset(); E.PSE_TOL.clear(); E.PSE_STATE.update(cands=(0.0, frozenset()), n={}, first={}, at={}, done={})
+    E.RFO_BUF["rows"].clear(); E.RFO_BUF["seen"].clear(); E.store_x("delete from refused_offer"); E.store_x("delete from combo_post_sale"); E.store_x("delete from bets")
+    E.RTL.update(at=NOW, pick={LG: 0.04}, out={})
+def view_i(q, tk=T):
+    return {"combos": [{"group": "cashed", "t": tk, "legs": [{"ticker": tk, "side": "yes", "live": q, "res": ""}]}]}
+def sale_i(note=real_note, flush=True, twice=True, forget_mem=False, tk=T):
+    got = E.rtl_take(tk, {"offer": 8.9}, 9.0, 6.0, 8.9, False, NOW, sale=5.0)
+    for _ in range(2 if twice else 1):
+        note(tk, {"offer": 8.9, "contracts": 10}, 9.0, 6.0, 8.9, None, h, 0, {}, True, tolerated=True)
+    if flush: E.rfo_flush()
+    if forget_mem: E.PSE_TOL.clear(); E.PSE_STATE["cands"] = (0.0, frozenset())
+    return got
+def after_i(drift=-0.05, tk=T):
+    rows = E.store_rows("select ts from refused_offer where tolerated = 1 order by ts")
+    t0 = rows[0]["ts"] if rows else NOW
+    w1 = E.pse_pass(view_i(0.5, tk), t0 + 60); w2 = E.pse_pass(view_i(0.5 * (1 + drift), tk), t0 + 1790)
+    return rows, w1 + w2, t0
+fresh_i(); got = sale_i(); rows, w, t0 = after_i()
+ok("I the real path: tolerance taken, BOTH tolerated tries leave a row (no 120 s dedupe), the sale gets its own post-sale record, loss cut off", got == 0.04 and len(rows) == 2 and w == 2)
+E.store_x("insert into bets(combo, status) values(?, 'cashed')", (T,))
+ok("I ...and that record scores the sale from the real recorder's rows (audit keeps the league)", E.rtl_audit(t0 + 4000) == {} and E.rtl_slip_gain(E.store_rows("select ts, q, lost from combo_post_sale where combo=? order by ts", (T,)), t0) is not None)
+fresh_i(); sale_i(); rows, w, t0 = after_i(0.05); E.store_x("insert into bets(combo, status) values(?, 'cashed')", (T,))
+fresh_i(); sale_i(flush=False); rows, w, t0 = after_i(); ok("I a sale not yet flushed to the table is recorded too (memory candidate)", w == 2 and not rows)
+fresh_i(); sale_i(forget_mem=True); rows, w, t0 = after_i(); ok("I after a restart (memory empty) the table's tolerated rows keep the bet a candidate", w == 2)
+fresh_i(); E.pse_pass(view_i(0.5), NOW + 60); ok("I control: a cashed bet that was never tolerated is NOT recorded with the loss cut off", E.store_rows("select count(*) n from combo_post_sale")[0]["n"] == 0)
+fresh_i(); sale_i(); E.lcs_on = lambda: True; E.PSE_STATE["cands"] = (0.0, frozenset()); rows, w, t0 = after_i(); E.lcs_on = lambda: False
+ok("I with the loss cut on it records the same", w == 2)
+fresh_i(); sale_i(); json.dump({"day": "x", "n": {}, "sales": [["nfl", t0 - 10, "ghost"]]}, open(E._rtl_budget_file(), "w")); rows, w, t0 = after_i()
+for name, fn, args in (("recorder gated on the loss cut again", E.pse_pass, ('if ROLE_BACKUP or not STORE.get("db") or not view:', 'if ROLE_BACKUP or not STORE.get("db") or not view or not lcs_on():')),
+                       ("tolerated rows not candidates after a restart", E._pse_cands, ("where tolerated = 1 and ts > ?", "where tolerated = 7 and ts > ?"))):
+    E.__dict__[fn.__name__], keep_fn = mutant(fn, *args), fn
+    fresh_i(); sale_i(forget_mem=("restart" in name or "after" in name)); rows, w, t0 = after_i()
+    E.__dict__[fn.__name__] = keep_fn
+    ok("I mutant caught: " + name, w == 0)
+fresh_i(); sale_i(note=lambda *a, **k: None, flush=False); rows, w, t0 = after_i()
+ok("I the sale alone (no row yet, nothing flushed) makes the bet a candidate", w == 2)
+real_take = E.rtl_take; E.rtl_take = mutant(real_take, "            PSE_TOL[ticker] = now", "            pass")
+fresh_i(); sale_i(note=lambda *a, **k: None, flush=False); rows, w, t0 = after_i(); E.rtl_take = real_take
+ok("I mutant caught: the sale not remembered as a recording candidate", w == 0)
+E.rfo_note = real_note
+fresh_i(); sale_i(note=mutant(real_note, "if not tolerated:", "if True:")); rows = E.store_rows("select ts from refused_offer where tolerated = 1")
+ok("I mutant caught: the 120 s dedupe applied to tolerated sales (second row lost)", len(rows) == 1)
+E.rfo_note = lambda *a, **k: None
+fresh_i(); sale_i(note=lambda *a, **k: None); rows, w, t0 = after_i()
+ok("I a tolerated sale that wrote NO row is caught by the audit (budget file names it)", LG in (E.rtl_audit(NOW + 9000) or {}))
 
 # H2 the report mirrors the engine's back-down
 import sqlite3

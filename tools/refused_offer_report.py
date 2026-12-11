@@ -23,7 +23,7 @@ engine's gates) and reported on their own line, `RESULT refused_offer_tolerated`
 
 Tolerance back-down (live tolerance, per league): a tolerated sale is scored from the combo's own record after the sale (`combo_post_sale`):
 gain = 1 - (its chance 30 minutes later / its chance right after the sale), above 0 = taking was right. A league's tolerance is WITHDRAWN when
-5+ sales (30-minute window closed) have gains summing below -0.005, or when 6+ such sales cannot be scored for lack of a record (fail closed).
+5+ sales (30-minute window closed) have gains summing below -0.005, or when ANY such sale cannot be scored for lack of a record (fail closed).
 RESULT refused_tol_backdown league=.. tolerated_n=.. aged=.. scored=.. gain_sum=.. verdict=kept|withdrawn (ratios and counts only, no dollars).
 
 Ends with RESULT lines: refused_offer_counts, refused_offer_gate_rows (one per group), refused_offer_verdict (the "all" group).
@@ -166,7 +166,7 @@ def split_tolerated(rows):
     return [r for r in rows if r.get("tolerated") != 1], tol
 
 
-SLIP = {"min_n": 5, "audit_wait": 2700.0, "audit_min_n": 6, "win": 1800.0, "every": 180}     # copy of the engine's RTL / PSE["every"] settings
+SLIP = {"min_n": 5, "audit_wait": 2700.0, "win": 1800.0, "every": 180}     # copy of the engine's RTL / PSE["every"] settings
 
 
 def load_post(db_path, tickers):
@@ -201,7 +201,7 @@ def slip_gain(post, ts):
         return None
 
 
-def backdown_rows(tolerated, post_by_ticker, now):
+def backdown_rows(tolerated, post_by_ticker, now, held=()):
     """Same as the engine's rtl_withdrawn, one row per league with tolerated profit sales: {league, tolerated_n, aged, scored, gain_sum, verdict}."""
     by = {}
     for r in tolerated:
@@ -209,10 +209,10 @@ def backdown_rows(tolerated, post_by_ticker, now):
             by.setdefault(r["league"], []).append(r)
     out = []
     for lg in sorted(by):
-        aged = [r for r in by[lg] if now - float(r["ts"]) >= SLIP["audit_wait"]]
+        aged = [r for r in by[lg] if now - float(r["ts"]) >= SLIP["audit_wait"] and r.get("ticker") not in held]
         gains = [g for g in (slip_gain(post_by_ticker.get(r["ticker"]) or [], float(r["ts"])) for r in aged) if g is not None]
         gsum = sum(gains)
-        withdrawn = (len(gains) >= SLIP["min_n"] and gsum < -KNOB_EPS) or (len(aged) >= SLIP["audit_min_n"] and 2 * len(gains) < len(aged))
+        withdrawn = len(gains) < len(aged) or (len(gains) >= SLIP["min_n"] and gsum < -KNOB_EPS)      # ANY aged sale that cannot be scored withdraws (fail closed)
         out.append({"league": lg, "tolerated_n": len(by[lg]), "aged": len(aged), "scored": len(gains), "gain_sum": round(gsum, 4),
                     "verdict": "withdrawn" if withdrawn else "kept"})
     return out
