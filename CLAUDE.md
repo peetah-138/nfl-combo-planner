@@ -4285,8 +4285,11 @@ Six small follow-ups from the release 176 reviews. None changes a gate, a cap or
 **Known limitation (documented, not fixed): shared-market accounting after a double down.** A double down buys more contracts of the SAME
 market, so the original bet and the extra contracts share one position. The per-bet records (the original bet and its `real#dd` item) cannot
 split that position, so they fall back to held-to-the-end profit and loss rather than a per-order figure. Only the chooser hedge after a double
-down is blocked (above); the older rule-based hedge and the chooser cut are not, and neither is affected by this note. A full fix needs the
-position split by order, which is a larger change.
+down is blocked (above); the older rule-based hedge and the chooser cut are not, and neither is affected by this note. **Split record (record only,
+added later):** `panel_settle` now also writes `pl_split`, `split_role` (original | addon) and `split_src` on each order of a doubled position, from
+the ledger row's payout shared by contracts and its cost by stake (`_panel_split_pl`, fails closed to nothing). `pl`, `pl_real`, `pl_src` and every
+reader of them (Full auto limits, brake, paper gate, evidence) are unchanged; `tools/dd_split_report.py` prints counts and return on stake only.
+See `docs/changes/dd-split-accounting.md`. Test: `t_dd_split_accounting.py`.
 
 ### Chooser edge diagnostics (#1039, #221; measure only)
 

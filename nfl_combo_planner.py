@@ -26058,6 +26058,7 @@ def panel_settle():
         return []
     _panel_table()
     since = (dt.datetime.now(PACIFIC).date() - dt.timedelta(days=10)).isoformat()
+    ddg = _dd_groups()                                          # record-only split of a doubled position's P/L by order (never read by a decision)
     for mode in ("real", "paper", "lab"):
         for r in store_rows("select * from panel where (mode=? or mode like ?) and day >= ?", (mode, mode + "#%", since)):
             p = json.loads(r["body"])
@@ -26073,6 +26074,8 @@ def panel_settle():
                 if c.get("state") not in ("bought", "paper") or c.get("result"):
                     if mode == "real" and c.get("result") and c.get("pl_src") != "fills":
                         ch.update(_panel_fill_pl(c) or {})   # Kalshi's ledger arrived after the result was set
+                    if mode == "real" and c.get("result") and c.get("pl_split") is None and ddg:
+                        ch.update(_panel_split_pl(c, ddg) or {})   # the same, per order, for a doubled position (record only)
                     if ch:
                         changes[c["id"]] = ch
                     continue
@@ -26104,6 +26107,8 @@ def panel_settle():
                     ch.update(result="won" if pl > 0 else "lost", pl=round(pl, 2))
                     if mode == "real":                     # #142 leak 8: what Kalshi really paid, sales included
                         ch.update(_panel_fill_pl(dict(c, **ch)) or {})
+                        if ddg:
+                            ch.update(_panel_split_pl(dict(c, **ch), ddg) or {})   # per-order P/L of a doubled position (record only)
                     try:                                   # what smart sell would have done, from its game prices
                         sim = sim_exit(c)
                     except Exception:
@@ -26487,6 +26492,63 @@ def _panel_fill_pl(c):
         return {"pl_real": round(float(r["back"] or 0) - float(r["cost"]), 2), "pl_src": "fills"}
     except Exception as err:
         console_note(f"panel P/L from fills: {type(err).__name__}: {err}")
+        return None
+
+
+def _dd_groups(days=14):
+    """(split accounting, RECORD ONLY) market -> the real bought combo items on every market that has a double-down item. {} on any error
+    (nothing is split then). Reads the panel only; nothing here buys, sells or sizes."""
+    try:
+        if not STORE.get("db"):
+            return {}
+        _panel_table()
+        by = defaultdict(list)
+        for r in store_rows("select body from panel where day>=? and (mode='real' or mode like 'real#%')", (_panel_day(time.time() - days * 86400),)):
+            for c in json.loads(r["body"]).get("items", []):
+                if isinstance(c, dict) and c.get("kind") == "combo" and c.get("state") == "bought" and c.get("market"):
+                    by[c["market"]].append(c)
+        return {m: v for m, v in by.items() if any(x.get("doubledown") for x in v)}
+    except Exception as err:
+        console_note(f"double-down split groups: {type(err).__name__}: {err}")
+        return {}
+
+
+def _panel_split_pl(c, groups):
+    """(split accounting, RECORD ONLY) The profit of ONE order of a doubled position, judged on its own: {'pl_split', 'split_role': 'original'|'addon',
+    'split_src': 'ledger_pro_rata'} or None. A double down buys more contracts of the SAME market, so Kalshi's ledger holds one row for both
+    orders. When that row is finished (won / lost / sold) and its opening cost matches the two orders' stakes, the row's payout is shared by
+    each order's contracts (`pays`) and its cost by each order's stake, so the two figures add up to the row's real profit. A sale of the whole
+    position is split the same way (one average price is assumed). Anything else (not exactly one original and one add-on, a ledger row that
+    is unfinished or does not match, junk numbers) returns None and the item keeps its old numbers. Writes only the new `pl_split*` fields:
+    `pl`, `pl_real`, `pl_src` and everything that reads them (Full auto's limits, the brake, the paper gate, evidence) are untouched."""
+    try:
+        if c.get("kind") != "combo" or c.get("state") != "bought" or not c.get("result"):
+            return None
+        grp = (groups or {}).get(c.get("market")) or []
+        adds = [x for x in grp if x.get("doubledown")]
+        origs = [x for x in grp if not x.get("doubledown")]
+        if len(adds) != 1 or len(origs) != 1 or c.get("id") not in (adds[0].get("id"), origs[0].get("id")):
+            return None
+        stakes = [float(x.get("stake") or 0) for x in (origs[0], adds[0])]
+        pays = [float(x.get("pays") or 0) for x in (origs[0], adds[0])]
+        if min(stakes) <= 0 or min(pays) <= 0 or not all(math.isfinite(v) for v in stakes + pays):
+            return None
+        _ledger_table()
+        rows = store_rows("select cost, back, sell_fees, status from ledger where ticker=?", (c["market"],))
+        if not rows or rows[0]["status"] not in ("won", "lost", "sold") or rows[0]["cost"] is None:
+            return None
+        cost, back = float(rows[0]["cost"]), float(rows[0]["back"] or 0)
+        opened = cost - float(rows[0]["sell_fees"] or 0)
+        tot = sum(stakes)
+        if abs(opened - tot) > max(PANEL_FILL_TOL[0], PANEL_FILL_TOL[1] * 3 * tot):
+            return None                                          # another buy of this market shares the row
+        i = 1 if c.get("id") == adds[0].get("id") else 0
+        pl = back * pays[i] / sum(pays) - cost * stakes[i] / tot
+        if not math.isfinite(pl):
+            return None
+        return {"pl_split": round(pl, 2), "split_role": "addon" if i else "original", "split_src": "ledger_pro_rata"}
+    except Exception as err:
+        console_note(f"double-down split P/L: {type(err).__name__}: {err}")
         return None
 
 
