@@ -31,6 +31,7 @@ CFG = {
     "prop_shadow": True,  # record player-prop prices a pass already read (paper only, write-only); false = off
     "slate_shadow": True, # record slate-concentration aggregates (write-only, nothing reads them); false = off
     "chooser_graduated": True,   # (graduated live) the per-game chooser acts from day one on a small, capped exploration slice of positions that grows with pooled evidence; false = only the strict per-league gate
+    "hold_veto_live": True,   # (hold-veto Stage 2) the chooser's HOLD may stop a rule's smart sell / loss cut where the saved evidence says holding wins (suppresses a sale only; graduated share, 0 without evidence); false = off
     "hold_veto": True,    # (hold-veto PR 1) record where the old rules sold but the chooser says holding beats the sale by the 5c margin (write-only; nothing reads it but the report); false = off
     "slate_manage": True, # (slate PR 4a) record how the chooser would manage each held slate piece (write-only; nothing reads it but the report); false = off
     "slate_alloc": True,  # (slate PR 2) record the shadow weekly slate allocation (measure only: never buys, sizes, ranks or filters); false = off
@@ -305,7 +306,7 @@ PRIMARY_SPORTS = ("nfl", "nba", "nhl", "ncaaf")        # on the sport picker; th
 def sport_rule(ticker, key, default):
     """A betting rule for the sport this pick is in (e.g. soccer's draw-aware thresholds)."""
     return (LEAGUES.get(ticker_sport(ticker)) or LG()).get(key, default)
-SHARED_KEYS = ("fullslate", "kalshi_key_id", "odds_key", "bankroll", "auto_cash", "cash_every", "ride", "tp_follow", "tp_auto", "tp_ladder", "watcher_code", "auto_sell", "auto_cap", "flex_sell", "flex_learn", "flex_backstop", "auto_hedge", "hedge_cap", "prefer_hedge", "size_auto", "notify_value", "notify_price", "notify_cash", "notify_news", "killer_mode", "maker_mode", "hub_ui", "refresh_secs", "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "panel_live", "line_model", "tp_v2", "panel_rank_dollars", "idea_bar_strict", "smart_buy_gate", "ideas_shown", "knobs_live", "learned_guards", "mkt_hold", "stop_loss_mode", "overlap_guard", "overlap_n", "overlap_pct", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade")
+SHARED_KEYS = ("fullslate", "kalshi_key_id", "odds_key", "bankroll", "auto_cash", "cash_every", "ride", "tp_follow", "tp_auto", "tp_ladder", "watcher_code", "auto_sell", "auto_cap", "flex_sell", "flex_learn", "flex_backstop", "auto_hedge", "hedge_cap", "prefer_hedge", "size_auto", "notify_value", "notify_price", "notify_cash", "notify_news", "killer_mode", "maker_mode", "hub_ui", "refresh_secs", "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "panel_live", "line_model", "tp_v2", "panel_rank_dollars", "idea_bar_strict", "smart_buy_gate", "ideas_shown", "knobs_live", "learned_guards", "mkt_hold", "stop_loss_mode", "overlap_guard", "overlap_n", "overlap_pct", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "hold_veto_live")
 
 
 def next_league():
@@ -7621,6 +7622,14 @@ def auto_sell_now(plan):
                         why = None                        # (sl_ready never gets here: the whole overrule is skipped for it) the learned/default cut flags stay as they are
                 else:
                     gd = None
+            if gd is None and why in HVL["rules"] and not sl_ready.get(t):   # (Stage 2) the evidence-driven hold on a rule's smart sell / cut: Pete's stop-loss is never stopped
+                try:
+                    hv = hvl_review(t, h, why)
+                    ov_h = "CUT" if why == "cut loss" else "SELL"
+                    if hv and chooser_grad_veto_note(t, h, ov_h, hv):    # recorded and budgeted, or the rule stands
+                        gd, ov_rule, why = hv, ov_h, None
+                except Exception:
+                    pass                                  # any error: the rule sells exactly as before
             gd_sell = bool(gd and gd["mode"] == "sell")
             loss_block = bool(sl_ready.get(t) or ((cut_ready.get(t) or cut_trig.get(t)) and not gd_sell))
             if why and time.time() - asked.get(t, 0) >= 90:
@@ -12324,7 +12333,7 @@ def autosell_pass():
 # ---- the Raspberry Pi watcher (see watcher/combo_watcher.py) ----
 NTFY = "https://ntfy.sh"
 WATCHER_SYNCED = ("bankroll", "ride", "tp_follow", "tp_auto", "tp_ladder", "refresh_secs", "auto_sell", "auto_cap",
-                  "flex_sell", "flex_learn", "flex_backstop", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "fullslate", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "learned_guards", "mkt_hold",
+                  "flex_sell", "flex_learn", "flex_backstop", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "fullslate", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "hold_veto_live", "learned_guards", "mkt_hold",
                   "auto_hedge", "hedge_cap", "prefer_hedge", "notify_value", "notify_price", "notify_cash", "notify_news",
                   "killer_mode", "maker_mode", "accept_pct", "size_min", "size_max", "budget", "include_live", "live_min",
                   "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "panel_live", "line_model",
@@ -40883,6 +40892,11 @@ def chooser_tick(now=None):
         hold_veto_gate_note(now or time.time())   # ...and its hourly count-only gate line
     except Exception:
         pass
+    try:
+        hvl_refresh(now)                          # (hold-veto Stage 2) the live veto's share per rule, off the sell path; fail closed
+        hvl_note(now)                             # ...and its hourly percent-only line
+    except Exception:
+        pass
 
 
 CH_FIXED = {"pct": 30, "salt": "chooser-fixed-holdout-v1", "day_salt": "chooser-fixed-holdout-day-v1", "hold_days": 2, "se_mult": 1.0, "day_cutover_s": 6 * 3600}   # (#236) 30 of every 100 bets are the FIXED holdout, chosen once by a hash of the bet's own id
@@ -41824,6 +41838,203 @@ def chooser_grad_act_ok(t, o_value, now=None, budget=True):
         return True, ""
     except Exception:
         return False, "the trial limits could not be read"
+
+
+# ---- hold-veto Stage 2 (LIVE, graduated): the chooser's HOLD may stop a RULE'S smart sell / checkpoint / loss cut when the saved evidence says holding
+# beat that kind of sale. It only SUPPRESSES a sale: no order is placed, no new sale path exists, and Pete's own rules (his stop-loss, take profit, lock
+# in, plan cash-out, the full slate) are never touched. Fail closed everywhere: any doubt and the rule sells exactly as before.
+# Evidence (off the sell path, `hvl_refresh` from the tick): the scored Stage 1 shadow rows plus the real acted veto rows, one posterior per
+# RULE (smart sell, loss cut), pooled across leagues (`chooser_posterior`). Under HVL["min_n"] episodes, P(hold beats the sale) under HVL["min_p"], or a
+# non-positive mean: 0%. Then the chooser's own ramp (`chooser_grad_calc`: 10% start, up to 50% as P and n grow, halved by the back-down when the real
+# vetoes do badly). 100% only in a league whose own strict gate (`hold_veto_gate_rows`, 30 episodes, t >= 3, 3+ days, holdouts) QUALIFIES for that rule,
+# also halved by the back-down. A position is in the share by a stable hash bucket (own salt), so one in at 10% stays in at 20%.
+# Per position, right now (`hvl_review`, memory only): a fresh real offer, the chooser's numbers on the SHRUNK chance, a game in play on a fresh score,
+# no game decided-but-unsettled, a two-sided fresh book on every leg, HOLD ahead of the sale by MORE than the margin PLUS a lock-in hurdle (a sale that
+# banks profit in a bet that could still lose it must be beaten by more: HVL["lock_w"] x the profit banked x the chance it is lost), Full auto on and not
+# braked, Pause off, the loss limit and daily cap allowing, and the week's trial budget (shared with the exploration vetoes, 10 acts a week).
+# The veto is recorded through `chooser_grad_veto_note` (an acted HOLD row, scored against the sale it stopped) so it keeps learning.
+# Kill switch: Settings key `hold_veto_live` (strict shared flag, default on); needs `hold_veto`, the evidence rows and `chooser_graduated` on.
+HVL = {"ttl": 6 * 3600, "gap": 600, "min_n": 20, "min_p": 0.6, "lock_w": 0.5, "salt": "hold-veto-live-v1", "note_every": 3600.0,
+       "rules": {"smart": "smart sell", "checkpoint": "smart sell", "cut loss": "loss cut"}, "act": {"smart sell": "SELL", "loss cut": "CUT"}}
+HVL_STATE = {"at": 0.0, "ran": 0.0, "fr": {}, "noted": 0.0}
+
+
+def hvl_on():
+    """The live switch (Settings key `hold_veto_live`, default on), shared across processes, strict: a malformed value is OFF. Also needs the recorder
+    (`hold_veto`), the evidence rows and the graduated chooser (its budget and Full auto limits). Never raises."""
+    try:
+        return bool(shared_flag("hold_veto_live", strict=True)) and hold_veto_on() and chooser_graduated_on()
+    except Exception:
+        return False
+
+
+def hvl_bucket(t):
+    """PURE. The position's stable place in [0, 1) (sha256 of this feature's own salt and its id, never Python's per-process hash); None without an id."""
+    try:
+        if not isinstance(t, str) or not t.strip():
+            return None
+        return int(hashlib.sha256((HVL["salt"] + "|" + t).encode("utf-8")).hexdigest()[:12], 16) / float(16 ** 12)
+    except Exception:
+        return None
+
+
+def hvl_hurdle(ev_sale_c, q, edge_c=None):
+    """PURE. How far ahead of the sale (cents per contract after fees) HOLD must be before the veto may stand: the chooser's margin plus a lock-in term,
+    HVL["lock_w"] x the profit the sale banks x the chance that profit is lost by holding (1 - q). Graded, not a yes/no: no profit banked (a cut), or a
+    near certain win, adds little; a big profit in a toss-up adds the most. inf (never) when a number is unknown."""
+    try:
+        s, qq = _chn(ev_sale_c), _chn(q)
+        e = CHOOSER["edge_c"] if _chn(edge_c) is None else _chn(edge_c)
+        if s is None or qq is None or not 0.0 <= qq <= 1.0:
+            return float("inf")
+        return e + HVL["lock_w"] * max(0.0, s) * (1.0 - qq)
+    except Exception:
+        return float("inf")
+
+
+def hvl_refresh(now=None, force=False):
+    """Recomputes the live share per rule from the saved rows into `HVL_STATE` (database read: the tick only, never a sale path). Throttled. Anything
+    unreadable leaves the share at 0 (the rules decide). Never raises."""
+    try:
+        now = now or time.time()
+        if not force and now - HVL_STATE["ran"] < HVL["gap"]:
+            return
+        HVL_STATE["ran"] = now
+        if not hvl_on() or not STORE.get("db") or not _chooser_table():
+            HVL_STATE.update(at=0.0, fr={})
+            return
+        rows = hold_veto_live_rows(now)
+        acted = store_rows_strict("select ts, ticker, league, would_do, rules_did, gain_c, gain_late_c, acted, rule_v, live, source from chooser_shadow where scored=1 "
+                                  "and kind='combo' and live=1 and acted=1 and source='explore' and would_do='HOLD' and rules_did in ('SELL','CUT') "
+                                  "and (gain_c is not null or gain_late_c is not null) order by ts desc limit ?", (CHOOSER["live_rows"],))
+        if rows is None or acted is None:
+            HVL_STATE.update(at=0.0, fr={})
+            return
+        skip = _chooser_gate_skip()
+        fr = {}
+        for rule, act in HVL["act"].items():
+            rr = [r for r in rows if r.get("rule") == rule]
+            ar = [dict(r) for r in acted if r.get("rules_did") == act]
+            shaped = [{"ts": r.get("ts"), "ticker": r.get("ticker"), "league": r.get("league"), "would_do": "HOLD", "rules_did": act, "gain_c": r.get("gain_c"),
+                       "acted": 0} for r in rr]
+            post = chooser_posterior(shaped + ar, "HOLD", skip=skip)
+            back = chooser_posterior(ar, "HOLD", skip=skip, fill_gap=False)
+            n, p = int(post.get("n") or 0), _chn(post.get("p"))
+            if n < HVL["min_n"] or p is None or p < HVL["min_p"] or (_chn(post.get("mean")) or 0.0) <= 0.0:
+                frac, k = 0.0, 0
+            else:
+                frac, k = chooser_grad_calc(p, n, back.get("p"), back.get("n"), None, 0)
+            _, k_gate = chooser_grad_calc(1.0, GRAD["n_full"], back.get("p"), back.get("n"), None, 0)     # the back-down halvings alone, for a gate league
+            gate = {}
+            for lg in sorted({r.get("league") for r in rr if r.get("league")}):
+                if hold_veto_gate_rows(rr, lg, skip).get("verdict") == "QUALIFIES":
+                    gate[lg] = 1.0 / (2.0 ** k_gate)
+            fr[rule] = {"frac": frac, "p": p, "n": n, "back": k, "gate": gate}
+        HVL_STATE.update(fr=fr, at=now)
+    except Exception:
+        HVL_STATE.update(at=0.0, fr={})
+
+
+def hvl_fraction(rule, league, now=None):
+    """The share (0 to 1) of positions the live veto covers for this rule and league right now, from memory only. 0 when the read is stale or unreadable,
+    the league or rule is unknown, or there is no evidence. Never raises."""
+    try:
+        now = now or time.time()
+        if rule not in HVL["act"] or not isinstance(league, str) or not league or league in LCS_NOLG or now - HVL_STATE["at"] > HVL["ttl"]:
+            return 0.0
+        e = HVL_STATE["fr"].get(rule) or {}
+        f = max(float(e.get("frac") or 0.0), float((e.get("gate") or {}).get(league) or 0.0))
+        return max(0.0, min(1.0, f))
+    except Exception:
+        return 0.0
+
+
+def hvl_member(t, rule, league, now=None):
+    """True when this position is in the live share for this rule (its stable bucket is under the fraction). Memory only; fails closed."""
+    try:
+        f = hvl_fraction(rule, league, now)
+        if f >= 1.0:
+            return True
+        b = hvl_bucket(t)
+        return b is not None and b < f
+    except Exception:
+        return False
+
+
+def _hvl_state_ok(h):
+    """Memory only. True when every leg's state allows a hold: at least one game in play on a fresh score, none decided but not settled, and a fresh
+    two-sided book on every leg (read from the cache, never a fetch: a missing or old book is a no). Anything unreadable: False."""
+    try:
+        live_n, now = 0, time.time()
+        for (side, tk), _ in h.get("need") or []:
+            sc = leg_score({"ticker": tk, "side": side})
+            if sc and sc.get("state") == "in":
+                live_n += 1
+                if not fresh_live_score(tk, side, None)[0]:
+                    return False
+            elif sc and sc.get("state") == "post":
+                return False
+            got = BOOK_DEPTH.get(tk)
+            b = got[1] if got and now - got[0] < 60 else None
+            if (not b or not (b.get("bid") or 0) > 0 or (b.get("ask") is not None and b["ask"] >= 1) or (not b.get("ask") and b["bid"] < 0.95)):
+                return False
+        return live_n >= 1
+    except Exception:
+        return False
+
+
+def hvl_review(t, h, why, now=None):
+    """What the chooser does about a RULE sale (`why` = smart, checkpoint or cut loss) that wants to sell this position right now: None (the rule stands:
+    the fail-closed answer), or {"mode": "veto", "act", "giveup", "ev"} (hold on purpose). Memory only (no database, no fetch, no order); never raises.
+    The caller never asks for Pete's stop-loss, take profit, lock in, plan or full-slate sales."""
+    try:
+        rule = HVL["rules"].get(why)
+        if rule is None or not h or ROLE_BACKUP or not hvl_on() or not _chooser_full_auto():
+            return None
+        now = now or time.time()
+        tks = [tk for (_, tk), _ in h.get("need") or []]
+        if not tks or _chooser_hedged(t):
+            return None
+        if not hvl_member(t, rule, bet_key(tks), now) or not _hvl_state_ok(h):
+            return None
+        hh, whole = _grad_shrunk(t, h)               # a real fresh offer, and the chance pulled toward what the market implies
+        if hh is None:
+            return None
+        inp = _chooser_inputs(t, hh, now)
+        if not inp.get("live"):
+            return None
+        dec = combo_decide(inp, {"edge_c": CHOOSER["edge_c"]})
+        ev = dec["ev"]
+        act = "SELL" if ev.get("SELL") is not None else "CUT" if ev.get("CUT") is not None else None
+        if act is None or ev.get("HOLD") is None or dec["action"] != "HOLD":
+            return None                              # the sale must exist, and the chooser must not itself prefer it
+        if not ev["HOLD"] - ev[act] > hvl_hurdle(ev[act], inp.get("q")):
+            return None
+        gu = _grad_whole_giveup(h, whole)
+        if gu is None or not chooser_grad_act_ok(t, gu, now, budget=False)[0]:
+            return None                              # Pause, the daily cap, Full auto's limits (read fresh): unreadable = the rule stands
+        if (t not in CH_GRAD["veto"] or now - CH_GRAD["veto"][t] >= GRAD["veto_hold"]) and not chooser_grad_budget_ok(gu, now=now):
+            return None                              # a NEW veto needs room in the week's trial budget; one already charged stays
+        return {"mode": "veto", "act": act, "giveup": gu, "ev": dict(ev)}
+    except Exception:
+        return None
+
+
+def hvl_note(now=None):
+    """From the tick, at most hourly: one console line, percent and counts only. Never raises."""
+    try:
+        now = now or time.time()
+        if not hvl_on() or now - HVL_STATE["noted"] < HVL["note_every"]:
+            return
+        HVL_STATE["noted"] = now
+        parts = []
+        for rule, e in sorted((HVL_STATE.get("fr") or {}).items()):
+            parts.append("%s %d%% (n %d, P %s%s%s)" % (rule, round(100 * float(e.get("frac") or 0.0)), e.get("n") or 0,
+                                                          "?" if e.get("p") is None else "%.2f" % e["p"], ", back-down %d" % e["back"] if e.get("back") else "",
+                                                          ", gate " + "/".join(sorted(e["gate"])) if e.get("gate") else ""))
+        console_note("hold_veto_live: " + ("; ".join(parts) if parts else "no evidence yet (0%)"))
+    except Exception:
+        pass
 
 
 def chooser_grad_by(action, by):
@@ -52659,6 +52870,19 @@ def hold_veto_gate_note(now):
         console_note(hold_veto_gate_line(hold_veto_gate_all(now), rec))
     except Exception:
         pass
+
+
+def hold_veto_live_rows(now=None):
+    """The scored in-play hold-veto rows for the live veto's evidence (Stage 2): [{ts, ticker, league, rule, rules_did, gain_c, live, would_veto}] or
+    None when unreadable (the caller then leaves the live share at 0). Database read, so only the hourly tick (`hvl_refresh`) calls it, never a sale path."""
+    try:
+        if not STORE.get("db") or not _hv_table():
+            return None
+        rs = store_rows_strict("select ts, ticker, league, rule, rules_did, gain_c, live, would_veto from hold_veto_shadow where scored=1 and live=1 and would_veto=1 "
+                               "and gain_c is not null order by ts desc limit ?", (HOLD_VETO["rows_max"],))
+        return [dict(r) for r in rs or []]
+    except Exception:
+        return None
 
 
 # ---- Slate PR 3 (measure only): the evidence gate for feeding the allocated slate to the live buyers. The roadmap says the live feed of
