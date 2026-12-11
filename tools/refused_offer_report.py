@@ -18,6 +18,14 @@ Evidence gate (the engine's `refused_offer_gate_rows`, the shared KNOB_EVIDENCE 
 waiting. QUALIFIES = refusing is costing money on this evidence; FAILS = it is not; COLLECTING = too little data. Parity with the engine's
 gate is held by a test.
 
+Rows marked tolerated = 1 are sales the live tolerance took, not refusals: they are left out of every count and verdict (as in the
+engine's gates) and reported on their own line, `RESULT refused_offer_tolerated`.
+
+Tolerance back-down (live tolerance, per league): a tolerated sale is scored from the combo's own record after the sale (`combo_post_sale`):
+gain = 1 - (its chance 30 minutes later / its chance right after the sale), above 0 = taking was right. A league's tolerance is WITHDRAWN when
+5+ sales (30-minute window closed) have gains summing below -0.005, or when ANY such sale cannot be scored for lack of a record (fail closed).
+RESULT refused_tol_backdown league=.. tolerated_n=.. aged=.. scored=.. gain_sum=.. verdict=kept|withdrawn (ratios and counts only, no dollars).
+
 Ends with RESULT lines: refused_offer_counts, refused_offer_gate_rows (one per group), refused_offer_verdict (the "all" group).
 
 Stage 1 shadow (refused-offer tolerance, issue 179): each row also records whether a retry bar 2%, 4% or 8% lower would have taken the
@@ -34,6 +42,7 @@ import random
 import sqlite3
 import statistics
 import sys
+import time
 import zlib
 
 KNOB_EVIDENCE = {"band_n": 10, "gain": 0.02, "se": 2.0, "new": 20, "holdout": 0.30}     # copy of the engine's shared bar
@@ -149,6 +158,66 @@ def tol_pick(gate):
     return out
 
 
+def split_tolerated(rows):
+    """(refusals, tolerated): a row marked tolerated = 1 is a profit sale the live tolerance TOOK, not a refusal. Like the engine's
+    gate it is never evidence, so it stays out of every count and verdict below and is only counted on its own. Rows from before the
+    marker (no `tolerated` column, or null) are refusals."""
+    tol = [r for r in rows if r.get("tolerated") == 1]
+    return [r for r in rows if r.get("tolerated") != 1], tol
+
+
+SLIP = {"min_n": 5, "audit_wait": 2700.0, "win": 1800.0, "every": 180}     # copy of the engine's RTL / PSE["every"] settings
+
+
+def load_post(db_path, tickers):
+    """{ticker: [{ts, q, lost}]} from combo_post_sale for the given tickers (read-only). A missing table is no rows."""
+    uri = pathlib.Path(os.path.expanduser(db_path)).absolute().as_uri() + "?mode=ro"
+    con = sqlite3.connect(uri, uri=True)
+    con.row_factory = sqlite3.Row
+    try:
+        if not con.execute("select 1 from sqlite_master where type='table' and name='combo_post_sale'").fetchone():
+            return {}
+        return {t: [dict(r) for r in con.execute("select ts, q, lost from combo_post_sale where combo=? order by ts", (t,))] for t in tickers}
+    finally:
+        con.close()
+
+
+def slip_gain(post, ts):
+    """Same as the engine's rtl_slip_gain: 1 - chance at 30 minutes / chance right after the sale; None = not scored."""
+    try:
+        rows = sorted((r for r in post if float(r["ts"]) >= ts), key=lambda r: float(r["ts"]))
+        if not rows or float(rows[0]["ts"]) - ts > 2 * SLIP["every"] or rows[0].get("q") is None:
+            return None
+        q0 = float(rows[0]["q"])
+        late = [r for r in rows if float(r["ts"]) <= ts + SLIP["win"]]
+        if not q0 > 0 or not math.isfinite(q0) or not late or float(late[-1]["ts"]) < ts + SLIP["win"] - 300:
+            return None
+        end = late[-1]
+        q1 = 0.0 if end.get("lost") else (float(end["q"]) if end.get("q") is not None else None)
+        if q1 is None or not math.isfinite(q1) or not 0 <= q1 <= 1.0 or q0 > 1.0:
+            return None
+        return 1.0 - q1 / q0
+    except Exception:
+        return None
+
+
+def backdown_rows(tolerated, post_by_ticker, now, held=()):
+    """Same as the engine's rtl_withdrawn, one row per league with tolerated profit sales: {league, tolerated_n, aged, scored, gain_sum, verdict}."""
+    by = {}
+    for r in tolerated:
+        if r.get("purpose") == "take a profit" and isinstance(r.get("league"), str):
+            by.setdefault(r["league"], []).append(r)
+    out = []
+    for lg in sorted(by):
+        aged = [r for r in by[lg] if now - float(r["ts"]) >= SLIP["audit_wait"] and r.get("ticker") not in held]
+        gains = [g for g in (slip_gain(post_by_ticker.get(r["ticker"]) or [], float(r["ts"])) for r in aged) if g is not None]
+        gsum = sum(gains)
+        withdrawn = len(gains) < len(aged) or (len(gains) >= SLIP["min_n"] and gsum < -KNOB_EPS)      # ANY aged sale that cannot be scored withdraws (fail closed)
+        out.append({"league": lg, "tolerated_n": len(by[lg]), "aged": len(aged), "scored": len(gains), "gain_sum": round(gsum, 4),
+                    "verdict": "withdrawn" if withdrawn else "kept"})
+    return out
+
+
 def _restricted(r, col):
     """Honest 'restricted': the shadow step completed (shadow_ok = 1) and still had no answer, i.e. Kalshi's sale restriction was holding.
     Rows from before the marker (null / missing) and rows where the shadow step failed (0) are not restricted, just unscored."""
@@ -196,6 +265,7 @@ def main(argv=None):
     except sqlite3.Error as err:
         print("cannot read the history file: %s" % err)
         return 1
+    rows, tolerated = split_tolerated(rows)
     s = summarize(rows)
     print("Refused cash-out offers (counts, ratios and shares only)")
     print("  refusals: %d (auto %d); scored at 30 min: %d; finished: %d" % (s["rows"], s["auto"], s["scored"], s["closed"]))
@@ -215,6 +285,15 @@ def main(argv=None):
         print("RESULT refused_offer_gate_rows group=%s verdict=%s n=%d need=%d share=%s t=%s hold_n=%d"
               % (g["group"], g["verdict"], g["n"], g["need"], g["share"], g["t"], g["hold_n"]))
     print("RESULT refused_offer_verdict %s" % gates[0]["verdict"])
+    print("  tolerated sales (taken by the live tolerance, left out of everything above and below): %d" % len(tolerated))
+    print("RESULT refused_offer_tolerated rows=%d" % len(tolerated))
+    try:
+        post = load_post(a.db, sorted({r["ticker"] for r in tolerated}))
+    except sqlite3.Error:
+        post = {}                                       # no readable post-sale record: every sale is unscored, which the audit reads as withdrawn (fail closed)
+    for b in backdown_rows(tolerated, post, time.time()):
+        print("RESULT refused_tol_backdown league=%s tolerated_n=%d aged=%d scored=%d gain_sum=%s verdict=%s"
+              % (b["league"], b["tolerated_n"], b["aged"], b["scored"], b["gain_sum"], b["verdict"]))
     # Stage 1 shadow: would a retry bar 2 / 4 / 8% lower have taken the refused offer? Scored by the later l30 offer, strict bar (se 3.0).
     tg = tol_gate_rows(rows)
     took = {t: sum(1 for r in rows if r.get(col) == 1) for t, col in TOLS}

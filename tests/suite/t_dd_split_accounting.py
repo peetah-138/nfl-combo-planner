@@ -117,13 +117,13 @@ def D():
 
 def E_():
     names = ("pl_split", "split_role", "split_src")
-    allowed = ("_panel_split_pl", "panel_settle")
+    allowed = ("_panel_split_pl", "panel_settle", "dd_split_overrides")   # the loss-limit reader (t_dd_split_loss_limit.py) may read it too
     def fn_at(p):
         k = ENG.rfind("\ndef ", 0, p)
         return ENG[k + 5:ENG.index("(", k)] if k >= 0 else ""
     stray = sorted({fn_at(m) for n in names for m in [i for i in range(len(ENG)) if ENG.startswith(n, i)]} - set(allowed))
     ok("E1 split fields are read only by the recorder and settle", not stray, stray)
-    for fn in ("combo_decide", "chooser_dd_pick", "chooser_dd_act", "chooser_dd_decide", "chooser_dd_quote_gate", "panel_pl", "panel_record", "fa_check", "_fa_sized"):
+    for fn in ("combo_decide", "chooser_dd_pick", "chooser_dd_act", "chooser_dd_decide", "chooser_dd_quote_gate", "panel_pl", "panel_record", "_fa_sized"):
         i = ENG.find("def %s(" % fn)
         j = ENG.find("\ndef ", i + 5)
         ok("E2 %s does not read the split" % fn, i < 0 or not any(n in ENG[i:j] for n in names))
