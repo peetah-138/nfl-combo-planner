@@ -13,7 +13,7 @@ from urllib.parse import quote, unquote
 import requests
 
 SEED = None  # leave as is
-VERSION = "2026.12.10.189"
+VERSION = "2026.12.10.190"
 UPDATE_URL = "https://raw.githubusercontent.com/peetah-138/nfl-combo-planner/main"   # new versions (your GitHub repo)
 
 # Starting values. The settings screen changes these for you and remembers them.
@@ -7065,11 +7065,48 @@ def what_if(ticker, chance, side="yes"):
     return {"unit": unit, "up": round(nd.cdf(z + g / sd), 4), "down": round(nd.cdf(z - g / sd), 4)}
 
 
+RECAP_LOOKBACK = 10      # days back a panel combo can have been bought and still settle on a card's day
+
+
+def _recap_days(first, last):
+    """{day: panel bets that belong on that day's Yesterday card} for every day from `first` to `last` (ISO dates).
+    The rule (one for every card and for the streak): a combo goes on the Pacific calendar day it SETTLED (the Mac's
+    record in `bets`, the same day Results' profit bars use), wherever it was bought: a combo bought late on one panel day
+    that settles after midnight, or bought days earlier, lands on the day its money moved, once. A bet with no settle
+    time (a single, or a combo not yet recorded as settled) stays on the panel day it was bought on (the 4am day)."""
+    lo = (dt.date.fromisoformat(first) - dt.timedelta(days=RECAP_LOOKBACK)).isoformat()
+    byday, mkts = {}, set()
+    if STORE["db"]:
+        _panel_table()
+        for r in store_rows("select day, body from panel where day >= ? and day <= ? and (mode='real' or mode like 'real#%')", (lo, last)):
+            its = json.loads(r["body"]).get("items", [])
+            byday.setdefault(r["day"], []).extend(its)
+            mkts.update(c["market"] for c in its if c.get("market"))
+    when = {}
+    if mkts:
+        for r in store_rows("select combo, settled from bets where settled is not null"):
+            if r["combo"] in mkts:
+                try:
+                    when[r["combo"]] = dt.datetime.fromtimestamp(float(r["settled"]), PACIFIC).date().isoformat()
+                except (TypeError, ValueError, OSError):
+                    pass
+    out = {}
+    for d, its in byday.items():
+        for c in its:
+            home = when.get(c.get("market")) or d          # settled day if known, else the day it was bought on
+            if first <= home <= last:
+                out.setdefault(home, []).append(c)
+    return out
+
+
 def recap(day=None):
-    """Yesterday in one card: the panel's bets, combos that finished, and the streak of days up."""
+    """Yesterday in one card: the panel's bets, combos that finished, and the streak of days up. A panel combo is
+    counted on the day it settled (see _recap_days), so one bought on an earlier panel day, or late at night, is not lost."""
     day = day or (dt.datetime.now(PACIFIC) - dt.timedelta(days=1)).date().isoformat()
     out = {"day": day, "bets": [], "pl": 0.0, "won": 0, "lost": 0}
-    p = {"items": day_items(day)}
+    d0 = dt.date.fromisoformat(day)
+    days = _recap_days((d0 - dt.timedelta(days=30)).isoformat(), day)
+    p = {"items": days.get(day, [])}
     out["settling"] = 0
     for c in p["items"]:
         if c.get("result"):
@@ -7080,7 +7117,7 @@ def recap(day=None):
                                 "pl": panel_pl(c), "chance": c.get("chance")})   # what Kalshi really paid (sales, fees, part fills), as the panel's record does
     if STORE["db"]:
         start = dt.datetime.fromisoformat(day).replace(tzinfo=PACIFIC).timestamp()
-        since = (dt.date.fromisoformat(day) - dt.timedelta(days=10)).isoformat()   # a combo bought a day or two earlier can settle yesterday: it is counted on its panel day, not again here
+        since = (dt.date.fromisoformat(day) - dt.timedelta(days=RECAP_LOOKBACK)).isoformat()   # a panel combo is already counted above (on the day it settled), not again here
         mine = {c.get("market") for r in store_rows("select body from panel where day >= ? and (mode='real' or mode like 'real#%')", (since,))
                 for c in json.loads(r["body"]).get("items", []) if c.get("market")}
         for r in store_rows("select combo, cost, pays, back, status, legs from bets where settled >= ? and settled < ?",
@@ -7100,9 +7137,9 @@ def recap(day=None):
         long_ = [b for b in out["bets"] if b.get("chance") and b["chance"] < 0.45 and b["pl"] > 0]
         out["note"] = ("A likely one missed: " + sure[0]["what"] + ". That happens about a third of the time at 70%."
                        if sure else "A long shot came in: " + long_[0]["what"] + "." if long_ else "")
-    streak, d = 0, dt.date.fromisoformat(day)
+    streak, d = 0, d0
     for _ in range(30):                                # days up in a row, ending yesterday
-        q = day_items(d.isoformat())
+        q = days.get(d.isoformat(), [])
         pl = sum(panel_pl(c) or 0 for c in q if c.get("result")
                  and not (c["kind"] == "combo" and c["result"] == "won" and c.get("pl_real") is None and not c.get("pays")))   # cash only, as in the total above: a modeled win is not a day up
         if not q or pl <= 0:
@@ -26782,7 +26819,7 @@ def _fa_caution_bar(items, level, learned=None):
 FA_HEDGE_RESERVE = 0.10   # (hedge budget) the share of Full auto's daily cap kept back from NEW entries so a hedge is never crowded out by earlier buys; only a hedge may use it
 
 
-_FA_HEDGE_SPEND = {"key": None, "val": {}}
+_FA_HEDGE_SPEND = {"key": None, "val": 0.0, "bad": False}
 _FA_AT_DONE = re.compile(r'"at":\s*([0-9]+(?:\.[0-9]+)?)(?=\s*[,}])')   # a finished "at" stamp
 _FA_AT_CUT = re.compile(r'"at":\s*[0-9.]*\s*$')                             # a stamp cut off at the end of the line
 
@@ -26804,21 +26841,15 @@ def _fa_bad_line_day(line):
     return best
 
 
-def fa_hedge_spend(day, fallback):
+def _fa_hedge_scan(day, fallback):
     """Dollars the app's AUTOMATIC hedges bought on panel day `day` (the sale log's 'hedged' rows and the 'hedge check' rows, whose fill is unknown, so
     their whole cost counts): the per-game chooser's hedge and the old auto-hedge. Counted once per combo (the larger of its rows, so a second 'check'
     row for the same hedge never doubles it). A row with no recorded cost counts as the hedge cap. It only ever ADDS to Full auto's spent-today
     (a hedge counts against the daily cap the way a new bet does). An unreadable log or row returns `fallback` (the whole cap: no room), never 0.
-    A missing log is no hedges. Never raises."""
+    A missing log is no hedges. Never raises. Returns (dollars, unreadable, cacheable): `unreadable` is True when the number is the fail-closed fallback, so a
+    screen can say so instead of showing the fallback as money spent. `cacheable` is False only for an I/O error or other exception (a transient
+    failure is never remembered); a fail-closed answer that comes from the file's CONTENT is cacheable. The caller holds SELL_LOG_LOCK."""
     try:
-        try:
-            st = os.stat(SELL_LOG)
-            key = (day, st.st_mtime_ns, st.st_size)
-        except FileNotFoundError:
-            return 0.0
-        c = _FA_HEDGE_SPEND
-        if c["key"] == key:
-            return c["val"]
         by, anon, pending = {}, 0.0, False
         with open(SELL_LOG, encoding="utf-8", errors="replace") as f:     # a stray bad byte becomes a bad line below, never a frozen cap
             for line in f:
@@ -26829,7 +26860,7 @@ def fa_hedge_spend(day, fallback):
                 except ValueError:                       # ANY line that is not clean JSON could be a damaged hedge row of today: no room unless it is PROVABLY from an earlier day
                     v = _fa_bad_line_day(line)
                     if v is not None and v >= day:
-                        return float(fallback)
+                        return float(fallback), True, True
                     if v is None:
                         pending = True                   # unknown day: fail closed unless the next stamped row is from an earlier day
                     else:
@@ -26843,7 +26874,7 @@ def fa_hedge_spend(day, fallback):
                         stamp = None
                 if pending and stamp is not None:
                     if stamp >= day:
-                        return float(fallback)
+                        return float(fallback), True, True
                     pending = False
                 if not isinstance(r, dict):
                     continue
@@ -26852,23 +26883,53 @@ def fa_hedge_spend(day, fallback):
                 cost = _chn(r.get("hedge_cost"))
                 cost = hedge_cap_now() if cost is None else cost
                 if not (isinstance(cost, (int, float)) and math.isfinite(cost) and cost >= 0):
-                    return float(fallback)
+                    return float(fallback), True, True
                 if r.get("ticker"):
                     by[r["ticker"]] = max(by.get(r["ticker"], 0.0), float(cost))
                 else:
                     anon += float(cost)
         if pending:                                      # a bad line at the end could be today's: no room
-            return float(fallback)
-        val = round(sum(by.values()) + anon, 2)
-        c["key"], c["val"] = key, val
-        return val
+            return float(fallback), True, True
+        return round(sum(by.values()) + anon, 2), False, True
     except Exception:
-        return float(fallback)
+        return float(fallback), True, False
+
+
+def _fa_hedge_spend_read(day, fallback):
+    """(dollars, unreadable) for `_fa_hedge_scan`, remembered per (day, file mtime_ns, file size, the hedge cap, the fail-closed stand-in) so
+    `fa_check`'s many call sites do not re-read the log each time, a damaged one included (its fail-closed answer is cached too). Any append,
+    trim or repair changes the file's mtime/size and so drops the entry; a change of the hedge cap (a no-cost row counts at it) or of the stand-in
+    cap drops it too. A missing file is no hedges (never cached). An I/O error or exception is never cached. The stat and the read happen under
+    SELL_LOG_LOCK, the same lock `log_decision` appends and trims under, so a writer cannot change the file between them (the key always matches
+    the content read). The lock is a leaf: nothing under it takes another lock or calls `fa_check`, so it cannot deadlock. Never raises."""
+    try:
+        cap_now = hedge_cap_now()
+        with SELL_LOG_LOCK:
+            try:
+                st = os.stat(SELL_LOG)
+            except FileNotFoundError:
+                return 0.0, False
+            key = (day, st.st_mtime_ns, st.st_size, cap_now, round(float(fallback), 2))
+            c = _FA_HEDGE_SPEND
+            if c["key"] == key:
+                return c["val"], bool(c.get("bad"))
+            val, bad, cacheable = _fa_hedge_scan(day, fallback)
+            if cacheable:
+                c["key"], c["val"], c["bad"] = key, val, bad
+            return val, bad
+    except Exception:
+        return float(fallback), True
+
+
+def fa_hedge_spend(day, fallback):
+    """Just the dollars of `_fa_hedge_spend_read` (see there). Unreadable returns `fallback`, never 0."""
+    return _fa_hedge_spend_read(day, fallback)[0]
 
 
 def _fa_entry_room(v):
-    """What a NEW entry (a panel bet, a double down, a live entry, a full-slate bet) may still spend today: the cap less today's spend less the hedge
-    reserve (`room_entry`). A hedge reads the whole `room` instead. A check dict without `room_entry` (a stub) falls back to `room`; a bad number raises."""
+    """What a NEW entry (a panel bet, a double down, a live entry, a full-slate bet) may still spend today: the cap less the larger of the hedge
+    reserve and today's hedge spend, less everything spent that is not a hedge (`room_entry`: a hedge uses the reserve first and squeezes entries
+    only by what it spends beyond it). Never more than `room`. A hedge reads the whole `room` instead. A check dict without `room_entry` (a stub) falls back to `room`; a bad number raises."""
     return float(v["room_entry"]) if "room_entry" in v else float(v["room"])
 
 
@@ -26920,14 +26981,18 @@ def fa_check(st=None, paused=False, may_trade=True, now=None, read_positions=Fal
     stake_mult = ap_stake_mult(st, caut["level"])
     cap_eff = round(st["cap"] * _fa_knob(caut["level"], "cap") * cap_use, 2)
     spent = round(spent + ltt_unclear_spend(day, cap_eff), 2)   # an unclear S2 entry left the open states, but its stake still counts toward the spend cap (unreadable S2 file: no room)
-    hedge_spent = fa_hedge_spend(day, cap_eff)           # (hedge budget) money the app's automatic hedges bought today counts as spent, like a new bet (unreadable: the whole cap)
+    hedge_spent, hedge_unreadable = _fa_hedge_spend_read(day, cap_eff)   # (hedge budget) money the app's automatic hedges bought today counts as spent, like a new bet (unreadable: the whole cap)
+    spent_shown = spent                                   # DISPLAY ONLY: the real spend, without the fail-closed stand-in for an unreadable hedge record
+    spent_entries = spent                                 # everything except hedges (bets, unclear entries): what the entry room is charged
     spent = round(spent + hedge_spent, 2)
+    if not hedge_unreadable:
+        spent_shown = spent
     reserve = round(cap_eff * FA_HEDGE_RESERVE, 2)       # kept back from new entries; only a hedge may spend it
     mo = ap_open_limit(st)                                # (#145) Pete's open-bet number, or what autopilot moved it to (8 to 20)
-    out = {"on": st["on"], "gate": st.get("gate"), "day": day, "spent": spent, "hedge_spent": hedge_spent, "hedge_reserve": reserve, "open_stake": open_stake, "extra_loss": extra_loss, "cap": cap_eff, "cap_normal": st["cap"], "cap_use": cap_use, "stake_mult": stake_mult, "caution": caut, "open": open_n,
+    out = {"on": st["on"], "gate": st.get("gate"), "day": day, "spent": spent, "spent_shown": spent_shown, "hedge_unreadable": bool(hedge_unreadable), "hedge_spent": hedge_spent, "hedge_reserve": reserve, "hedge_reserve_pct": round(FA_HEDGE_RESERVE * 100), "open_stake": open_stake, "extra_loss": extra_loss, "cap": cap_eff, "cap_normal": st["cap"], "cap_use": cap_use, "stake_mult": stake_mult, "caution": caut, "open": open_n,
            "max_open": mo, "max_open_set": st["max_open"], "bank": st["bank"], "free": free, "pl": pl, "streak": run,
            "streak_limit": st["streak"], "loss_today": loss_today, "day_loss": st["day_loss"], "brake": brake,
-           "room": round(max(0.0, cap_eff - spent), 2), "room_entry": round(max(0.0, cap_eff - reserve - spent), 2), "slots": max(0, mo - open_n)}
+           "room": round(max(0.0, cap_eff - spent), 2), "room_entry": round(max(0.0, cap_eff - max(reserve, hedge_spent) - spent_entries), 2), "slots": max(0, mo - open_n)}
     try:                                                  # DISPLAY ONLY (#681/#684): lets the card say why buying stopped; buying reads _fa_loss_room itself
         out["loss_room"] = _fa_loss_room({"day_loss": st["day_loss"], "loss_today": loss_today, "open_stake": open_stake, "extra_loss": extra_loss})
     except (KeyError, TypeError, ValueError):
@@ -26942,10 +27007,13 @@ def fa_check(st=None, paused=False, may_trade=True, now=None, read_positions=Fal
     if brake:
         b.append("Paused itself: " + brake["why"])
     if out["room_entry"] < PANEL_OWN_MIN:
-        _cut = (f" Autopilot has cut it to {caut['pct']}% of your usual {money(st['cap'])}." if caut["level"] else
-                f" Autopilot only lets it use {round(cap_use * 100):g}% of your usual {money(st['cap'])}." if cap_use < 1 - 1e-9 else "")
-        b.append(f"Today's spending cap is used up: {money(spent)} of {money(cap_eff)} spent." + _cut
-                 + ("" if out["room"] < PANEL_OWN_MIN else " The last part is kept for a hedge."))
+        if hedge_unreadable:                              # fail closed, but say why in plain words: never "$135 of $100 spent"
+            b.append("Full auto couldn't read today's hedge record, so it's holding off for now.")
+        else:
+            _cut = (f" Autopilot has cut it to {caut['pct']}% of your usual {money(st['cap'])}." if caut["level"] else
+                    f" Autopilot only lets it use {round(cap_use * 100):g}% of your usual {money(st['cap'])}." if cap_use < 1 - 1e-9 else "")
+            b.append(f"Today's spending cap is used up: {money(spent)} of {money(cap_eff)} spent." + _cut
+                     + ("" if out["room"] < PANEL_OWN_MIN else f" The last {money(out['room'] - out['room_entry'])} is kept for hedges."))
     slot_msg = f"{open_n} bets are open, the most it allows is {mo}."
     if out["slots"] <= 0:
         b.append(slot_msg)
@@ -27012,7 +27080,8 @@ def full_auto_view(paused=False, may_trade=True):
 
 def fa_today_view():
     """The few full-auto numbers the Live screen's "Today" strip shows (display only; never raises, None = nothing to show):
-    on/off state, what the panel spent today against the daily cap, how many panel bets were bought today, and what it is
+    on/off state, what the panel spent today against the daily cap (new bets AND the app's automatic hedges; when the hedge record can't be read
+    it shows the real spend and `hedge_unreadable`, never the fail-closed stand-in), how many panel bets were bought today, and what it is
     down today. The same read as the full-auto card (fa_check), trimmed so Live does not carry the whole card."""
     try:
         v = fa_check()
@@ -27021,8 +27090,8 @@ def fa_today_view():
         br = v.get("brake")
         blockers = [b for b in (v.get("blockers") or []) if not (br and b.startswith("Paused itself"))]
         state = "off" if not v.get("on") else "wait" if (blockers or br) else "run"
-        return {"on": bool(v.get("on")), "state": state, "spent": v.get("spent"), "cap": v.get("cap"), "bought": bought,
-                "loss_today": v.get("loss_today"), "paused": bool(br)}
+        return {"on": bool(v.get("on")), "state": state, "spent": v.get("spent_shown", v.get("spent")), "cap": v.get("cap"), "bought": bought,
+                "hedge_unreadable": bool(v.get("hedge_unreadable")), "loss_today": v.get("loss_today"), "paused": bool(br)}
     except Exception:
         return None
 

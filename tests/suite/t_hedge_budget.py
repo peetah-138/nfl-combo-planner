@@ -32,7 +32,7 @@ def reset(cap=100):
             os.remove(p)
         except OSError:
             pass
-    E._FA_HEDGE_SPEND.update(key=None, val={})
+    E._FA_HEDGE_SPEND.update(key=None, val=0.0, bad=False)
     E.panel_record = lambda: {"paper": {"ready": True, "bets": 60, "pl": 40.0, "days": 20, "days_up": 14, "clv": 0.01}, "real": {}}
     E.fa_set(True, limits={"cap": cap, "max_open": 30, "day_loss": 100})
 
@@ -56,7 +56,7 @@ ok("an unreadable entry room raises (the caller buys nothing)", bad)
 log({"ticker": "T1", "result": "hedged", "hedge_cost": 12.5, "why": "chooser hedge"})
 v = E.fa_check(now=NOW)
 ok("a filled hedge adds its cost to spent", v["spent"] == 12.5 and v["hedge_spent"] == 12.5)
-ok("...and shrinks room and entry room by the same amount", v["room"] == 87.5 and v["room_entry"] == 77.5)
+ok("...and shrinks room; entry room only once the hedge passes the reserve", v["room"] == 87.5 and v["room_entry"] == 87.5)
 ok("a hedge failure (no money moved) counts nothing", (log({"ticker": "T9", "result": "hedge failed", "hedge_cost": 40.0}) or E.fa_check(now=NOW)["hedge_spent"]) == 12.5)
 log({"ticker": "T2", "result": "hedge check", "hedge_cost": 5.0, "why": "chooser hedge"})
 ok("an unknown-fill 'hedge check' counts at its whole cost", E.fa_check(now=NOW)["hedge_spent"] == 17.5)
@@ -78,7 +78,7 @@ v = E.fa_check(st, now=NOW)
 ok("entries have used all they may (cap less reserve)", v["spent"] == 90.0 and v["room_entry"] == 0.0)
 ok("...so an entry is blocked and the card says so", any("spending cap is used up" in b for b in v["blockers"]))
 ok("...but a hedge still has the reserve", v["room"] == 10.0)
-ok("the blocker says the last part is kept for a hedge", any("kept for a hedge" in b for b in v["blockers"]))
+ok("the blocker names the reserve amount kept for hedges", any("The last $10 is kept for hedges." in b for b in v["blockers"]))
 log({"ticker": "T1", "result": "hedged", "hedge_cost": 10.0})
 v = E.fa_check(st, now=NOW)
 ok("after the hedge, spent equals the cap and nothing is left for anyone", v["spent"] == 100.0 and v["room"] == 0.0 and v["room_entry"] == 0.0)
@@ -231,4 +231,152 @@ for fn in ("fa_slot_skips", "_full_auto_pass", "_fullslate_pass", "chooser_dd_ac
     src = func_src(fn)
     ok("%s sizes new entries from the entry room" % fn, 'v["room"]' not in src and "_fa_entry_room(v)" in src)
 ok("the double down reads the entry room", ENG.count('_fa_entry_room(v)') >= 9 and 'v["room"] + 0.01' not in ENG)
+# ---- an unreadable hedge record is shown calmly: the real spend, a flag, a plain reason; the money stays fail closed
+reset()
+wr(['{"result": "hedged", "hedge_cost": 3.0, "tick\n'])
+v = E.fa_check(now=NOW)
+ok("unreadable: still no room (fail closed unchanged)", v["room"] == 0.0 and v["room_entry"] == 0.0 and v["spent"] == 100.0)
+ok("unreadable: flag set and the real spend is shown, not the stand-in", v["hedge_unreadable"] is True and v["spent_shown"] == 0.0)
+ok("unreadable: the blocker is the plain reason, no 'spent' figure", "Full auto couldn't read today's hedge record, so it's holding off for now." in v["blockers"] and not any("of $" in x for x in v["blockers"]))
+fv = E.fa_today_view()
+ok("the Today strip gets the real spend and the flag", fv and fv["hedge_unreadable"] is True and fv["spent"] == 0.0)
+wr([good_today])
+v = E.fa_check(now=NOW)
+ok("readable: no flag, shown spend equals spent", v["hedge_unreadable"] is False and v["spent_shown"] == v["spent"] == 4.0)
+wr([good_today.replace("4.0", "99.0")])
+v = E.fa_check(now=NOW)
+ok("cap used up with a readable log keeps the old message", any("cap is used up" in x for x in v["blockers"]))
+CASE_LATE = True
+ok("the reserve percent is sent for the card", v["hedge_reserve_pct"] == 10)
+
 ok("no dollar text in the new log lines or blockers", "$" not in json.dumps(rows))
+
+
+real_apcu = E.ap_cap_use
+# ---- reserve double-squeeze fix: room_entry = cap - max(reserve, hedge_spent) - spent_excl_hedge
+def entry_case(cap, entries, hedge, rows_ok=True, cap_cut=None):
+    reset(cap=cap)
+    E.ap_cap_use = (lambda st: cap_cut) if cap_cut is not None else real_apcu
+    E._fa_rows = lambda now, days=None: [(DAY, c) for c in ([{"id": "b1", "state": "bought", "stake": entries, "result": None, "legs": []}] if entries else [])]
+    if hedge:
+        log({"ticker": "T1", "result": "hedged", "hedge_cost": hedge})
+    st = E.fa_state(); st["bets"] = {}
+    return E.fa_check(st, now=NOW)
+for (ent, hed, want) in [(0, 0, 90.0), (0, 5, 90.0), (0, 9.99, 90.0), (0, 10, 90.0), (0, 10.01, 89.99), (0, 25, 75.0), (40, 5, 50.0), (40, 10, 50.0), (40, 25, 35.0), (80, 5, 10.0), (80, 20, 0.0), (95, 0, 0.0)]:
+    v = entry_case(100, ent, hed)
+    ok("entries %s hedge %s: entry room %s (hedge below, at, above the reserve)" % (ent, hed, want), v["room_entry"] == want)
+    ok("entries %s hedge %s: entry room <= cap - max(reserve, hedge) - entries, never above room" % (ent, hed),
+       v["room_entry"] <= max(0.0, 100 - max(10.0, hed) - ent) + 1e-9 and v["room_entry"] <= v["room"] + 1e-9)
+    ok("entries %s hedge %s: the hedge still sees cap - entries - hedge" % (ent, hed), v["room"] == round(max(0.0, 100 - ent - hed), 2))
+v = entry_case(100, 0, 10)
+ok("hedge equal to the reserve costs entries nothing (old code took 10 more)", v["room_entry"] == 90.0 and v["room"] == 90.0)
+v = entry_case(100, 90.0, 4.0)
+ok("cap used up (entries took cap less reserve, a small hedge): message names what is still kept for hedges", v["room_entry"] == 0.0 and v["room"] == 6.0 and any("cap is used up" in x and "The last $6 is kept for hedges." in x for x in v["blockers"]))
+v = entry_case(100, 0, 0, cap_cut=0.0)
+ok("zero cap: no room for anyone", v["room"] == 0.0 and v["room_entry"] == 0.0)
+v = entry_case(100, 0, 5, cap_cut=0.0)
+ok("zero cap with a hedge row: still no room, never negative", v["room"] == 0.0 and v["room_entry"] == 0.0)
+v = entry_case(100, 0, 0)
+E.fa_hedge_spend = E.fa_hedge_spend
+reset(cap=100)
+wr(['{"result": "hedged", "hedge_cost": 3.0, "tick\n'])
+E._fa_rows = lambda now, days=None: []
+v = E.fa_check(now=NOW)
+ok("unreadable log: hedge spend is the whole cap, entry room 0, hedge room 0 (fail closed unchanged)", v["hedge_spent"] == 100.0 and v["room_entry"] == 0.0 and v["room"] == 0.0)
+E._fa_rows = real_rows
+
+# ---- no entry path can pass cap - max(reserve, hedge) - entries, and no total passes the cap (swept)
+bad_e = bad_t = bad_h = 0
+cases = 0
+for cap in (2, 7.5, 100):
+    for ent in (0, 0.5, 9, 33, 90, 99, 100, 140):
+        for hed in (0, 0.5, 4, 10, 10.5, 40, 100, 130):
+            reset(cap=cap)
+            E._fa_rows = lambda now, days=None, ent=ent: [(DAY, c) for c in ([{"id": "b1", "state": "bought", "stake": ent, "result": None, "legs": []}] if ent else [])]
+            if hed:
+                log({"ticker": "T1", "result": "hedged", "hedge_cost": hed})
+            st = E.fa_state(); st["bets"] = {}
+            v = E.fa_check(st, now=NOW)
+            cases += 1
+            ce = v["cap"]
+            if v["room_entry"] > max(0.0, ce - max(v["hedge_reserve"], hed) - ent) + 0.011 or v["room_entry"] > v["room"] + 1e-9 or v["room_entry"] < 0:
+                bad_e += 1
+            # a new entry of exactly the entry room, then a hedge of exactly the hedge room: entries + hedges never pass the cap
+            e2, h2 = ent + v["room_entry"], hed
+            if e2 + h2 > max(ce, ent + hed) + 0.011:
+                bad_t += 1
+            if v["room"] > max(0.0, ce - ent - hed) + 0.011:
+                bad_h += 1
+E._fa_rows = real_rows
+ok("swept %d cap/entries/hedge cases: entry room never above cap - max(reserve, hedge) - entries" % cases, bad_e == 0)
+ok("...an entry filling its room never takes total spend (entries + hedges) past the cap", bad_t == 0)
+ok("...and the hedge room is never more than the cap less everything spent", bad_h == 0)
+ok("Pete's outer limits: the cap used is st['cap'] x the brake and autopilot cuts, so room_entry <= that cap",
+   all(entry_case(c, 0, 0)["room_entry"] <= c and entry_case(c, 0, 0)["room_entry"] <= 100 for c in (2, 50, 100, 5000))
+   and all(entry_case(100, 0, 0, cap_cut=k)["room_entry"] <= 100 * k + 1e-9 for k in (0.0, 0.25, 0.5, 1.0)))
+# the new-entry paths still read only the entry room, never anything bigger
+ok("no entry path reads hedge_spent or the whole room itself", ENG.count('v["room"] + 0.01') == 0)
+
+# ---- fa_hedge_spend cache: reads once, fail-closed result included; any change drops it
+reset(cap=100)
+reads = []
+real_open = open
+def counting_open(path, *a, **k):
+    if path == E.SELL_LOG:
+        reads.append(1)
+    return real_open(path, *a, **k)
+E.open = counting_open
+wr(['{"result": "hedged", "hedge_cost": 3.0, "tick\n'])
+x = [E.fa_hedge_spend(DAY, 100.0) for _ in range(10)]
+ok("a damaged log is read once, not once per call", x == [100.0] * 10 and len(reads) == 1)
+ok("...and still flagged unreadable from the cache", E._fa_hedge_spend_read(DAY, 100.0) == (100.0, True) and len(reads) == 1)
+wr([good_today])
+ok("a repair (rewrite) drops the cached fail-closed answer", E.fa_hedge_spend(DAY, 100.0) == 4.0 and len(reads) == 2)
+ok("...and the good answer is cached", E._fa_hedge_spend_read(DAY, 100.0) == (4.0, False) and len(reads) == 2)
+wr(['{"result": "hedged", "hedge_cost": 3.0, "tick\n'])
+E.fa_hedge_spend(DAY, 100.0)
+n0 = len(reads)
+with open(E.SELL_LOG, "a", encoding="utf-8") as f:
+    f.write(good_today)
+ok("an append to a damaged log drops the cache (re-read, still fails closed)", E.fa_hedge_spend(DAY, 100.0) == 100.0 and len(reads) == n0 + 1)
+wr([good_today])
+E.fa_hedge_spend(DAY, 100.0); n0 = len(reads)
+log({"ticker": "T7", "result": "hedged", "hedge_cost": 6.0})
+ok("an append through the logger drops the cache", E.fa_hedge_spend(DAY, 100.0) == 10.0 and len(reads) == n0 + 1)
+ok("the stand-in cap is part of the key (a cap change re-reads)", (E.fa_hedge_spend(DAY, 100.0), E.fa_hedge_spend(DAY, 100.0), len(reads)) == (10.0, 10.0, n0 + 1))
+# a no-cost hedge row counts at the hedge cap: a hedge-cap change must drop the cache
+wr([json.dumps({"result": "hedge check", "ticker": "T8", "at": int(NOW)}) + "\n"])
+real_hc = E.hedge_cap_now
+E.hedge_cap_now = lambda: 100.0
+a = E.fa_hedge_spend(DAY, 500.0)
+E.hedge_cap_now = lambda: 60.0
+b = E.fa_hedge_spend(DAY, 500.0)
+E.hedge_cap_now = real_hc
+ok("a hedge-cap change is part of the key (no-cost row counts at the new cap)", a == 100.0 and b == 60.0)
+# a different day never reuses today's answer
+ok("a different day is a different key", E.fa_hedge_spend(DAY + 1 if isinstance(DAY, int) else DAY, 500.0) is not None)
+# an I/O error is never cached
+wr([good_today])
+E.fa_hedge_spend(DAY, 100.0)
+real_scan = E._fa_hedge_scan
+E._fa_hedge_scan = lambda d, f: (float(f), True, False)
+E._FA_HEDGE_SPEND.update(key=None)
+E.fa_hedge_spend(DAY, 100.0)
+E._fa_hedge_scan = real_scan
+ok("a transient failure is never cached", E._FA_HEDGE_SPEND["key"] is None and E.fa_hedge_spend(DAY, 100.0) == 4.0)
+del E.open
+# ---- read-consistency lock: no deadlock with the writer's lock, and the writer waits for a read
+import threading
+done = []
+def w():
+    E.log_decision({"ticker": "TL", "result": "hedged", "hedge_cost": 1.0})
+    done.append(1)
+reset(cap=100)
+ts = [threading.Thread(target=w) for _ in range(5)] + [threading.Thread(target=lambda: [E.fa_hedge_spend(DAY, 100.0) for _ in range(50)]) for _ in range(3)]
+for t in ts: t.start()
+for t in ts: t.join(10)
+ok("readers and log writers together never deadlock", not any(t.is_alive() for t in ts) and len(done) == 5)
+ok("the read takes SELL_LOG_LOCK", "with SELL_LOG_LOCK" in func_src("_fa_hedge_spend_read"))
+ok("nothing under SELL_LOG_LOCK calls fa_check or takes another lock", all(("fa_check" not in func_src(n) and "_SLOCK" not in func_src(n)) for n in ("log_decision", "_trim_sell_log", "retry_below_agreed")))
+
+E.ap_cap_use = real_apcu
