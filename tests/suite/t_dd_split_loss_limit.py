@@ -158,7 +158,7 @@ def D():
 
 def E_():
     names = ("pl_split", "split_role", "split_src")
-    allowed = ("_panel_split_pl", "panel_settle", "dd_split_overrides")
+    allowed = ("_panel_split_pl", "panel_settle", "dd_split_overrides", "dd_hold_pairs")   # dd_hold_pairs: the hold-back-only veto reader (tested in t_slate_evidence_auto.py)
     def fn_at(p):
         k = ENG.rfind("\ndef ", 0, p)
         return ENG[k + 5:ENG.index("(", k)] if k >= 0 else ""

@@ -335,7 +335,7 @@ def scan(src):
     block, rest = src[i:j], src[:i] + src[j:]
     if "slate_manage_shadow" in rest:
         probs.append("table named outside the block")
-    allowed = {"_chooser_put", "chooser_flush", "chooser_tick"}
+    allowed = {"_chooser_put", "chooser_flush", "chooser_tick", "settings_page"}   # settings_page only names the kill switch `slate_manage_live_off` on a toggle (a label, no read of the table)
     tree = ast.parse(rest)
     lines = rest.split("\n")
     for fn in [n for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))]:
