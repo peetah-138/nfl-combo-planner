@@ -34,6 +34,7 @@ CFG = {
     "hold_veto_live": True,   # (hold-veto Stage 2) the chooser's HOLD may stop a rule's smart sell / loss cut where the saved evidence says holding wins (suppresses a sale only; graduated share, 0 without evidence); false = off
     "hold_veto": True,    # (hold-veto PR 1) record where the old rules sold but the chooser says holding beats the sale by the 5c margin (write-only; nothing reads it but the report); false = off
     "slate_manage": True, # (slate PR 4a) record how the chooser would manage each held slate piece (write-only; nothing reads it but the report); false = off
+    "dd_split_gate": False,       # OFF by default (double-down split accounting, MONEY, RESERVED): the one switch any future read of the split record that could ENABLE or ENLARGE a buy (the double-down gate) must sit behind. Read strictly (`dd_split_gate_on`). Nothing reads it yet
     "refused_tol_live": False,    # OFF by default (refused-offer tolerance Stage 2, MONEY): when ON, an automatic profit sale whose retry offer is a little under the smart-sell bar may be taken in a league whose own strict, loosening-grade record names a tolerance (never above 8%), within a small daily count budget; see rtl_take
     "slate_manage_live": False,   # OFF by default (slate PR 4b): when ON, a held weekly-slate piece gets a per-game chooser sell/cut/hedge/double down only if the slate record for that league and action QUALIFIES; it can only HOLD BACK actions, never add one. Read strictly. Off = byte-identical to before
     "slate_alloc": True,  # (slate PR 2) record the shadow weekly slate allocation (measure only: never buys, sizes, ranks or filters); false = off
@@ -308,7 +309,7 @@ PRIMARY_SPORTS = ("nfl", "nba", "nhl", "ncaaf")        # on the sport picker; th
 def sport_rule(ticker, key, default):
     """A betting rule for the sport this pick is in (e.g. soccer's draw-aware thresholds)."""
     return (LEAGUES.get(ticker_sport(ticker)) or LG()).get(key, default)
-SHARED_KEYS = ("fullslate", "kalshi_key_id", "odds_key", "bankroll", "auto_cash", "cash_every", "ride", "tp_follow", "tp_auto", "tp_ladder", "watcher_code", "auto_sell", "auto_cap", "flex_sell", "flex_learn", "flex_backstop", "auto_hedge", "hedge_cap", "prefer_hedge", "size_auto", "notify_value", "notify_price", "notify_cash", "notify_news", "killer_mode", "maker_mode", "hub_ui", "refresh_secs", "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "panel_live", "line_model", "tp_v2", "panel_rank_dollars", "idea_bar_strict", "smart_buy_gate", "ideas_shown", "knobs_live", "learned_guards", "mkt_hold", "stop_loss_mode", "overlap_guard", "overlap_n", "overlap_pct", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "hold_veto_live", "slate_manage_live", "refused_tol_live")
+SHARED_KEYS = ("fullslate", "kalshi_key_id", "odds_key", "bankroll", "auto_cash", "cash_every", "ride", "tp_follow", "tp_auto", "tp_ladder", "watcher_code", "auto_sell", "auto_cap", "flex_sell", "flex_learn", "flex_backstop", "auto_hedge", "hedge_cap", "prefer_hedge", "size_auto", "notify_value", "notify_price", "notify_cash", "notify_news", "killer_mode", "maker_mode", "hub_ui", "refresh_secs", "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "panel_live", "line_model", "tp_v2", "panel_rank_dollars", "idea_bar_strict", "smart_buy_gate", "ideas_shown", "knobs_live", "learned_guards", "mkt_hold", "stop_loss_mode", "overlap_guard", "overlap_n", "overlap_pct", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "hold_veto_live", "slate_manage_live", "refused_tol_live", "dd_split_gate")
 
 
 def next_league():
@@ -12408,7 +12409,7 @@ def autosell_pass():
 # ---- the Raspberry Pi watcher (see watcher/combo_watcher.py) ----
 NTFY = "https://ntfy.sh"
 WATCHER_SYNCED = ("bankroll", "ride", "tp_follow", "tp_auto", "tp_ladder", "refresh_secs", "auto_sell", "auto_cap",
-                  "flex_sell", "flex_learn", "flex_backstop", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "fullslate", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "hold_veto_live", "slate_manage_live", "refused_tol_live", "learned_guards", "mkt_hold",
+                  "flex_sell", "flex_learn", "flex_backstop", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "fullslate", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "hold_veto_live", "slate_manage_live", "refused_tol_live", "dd_split_gate", "learned_guards", "mkt_hold",
                   "auto_hedge", "hedge_cap", "prefer_hedge", "notify_value", "notify_price", "notify_cash", "notify_news",
                   "killer_mode", "maker_mode", "accept_pct", "size_min", "size_max", "budget", "include_live", "live_min",
                   "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "panel_live", "line_model",
@@ -26601,8 +26602,68 @@ def _panel_split_pl(c, groups):
         return None
 
 
-def panel_pl(c):
-    """A settled panel bet's profit as it really happened: Kalshi's record when matched (pl_real), else held to the end."""
+def dd_split_gate_on():
+    """The switch (Settings key `dd_split_gate`, default OFF), read strictly from the shared settings file too. Unreadable = False.
+    RESERVED: any future read of the split record that could enable or enlarge a buy (the double-down gate) must check this first."""
+    try:
+        return bool(shared_flag("dd_split_gate", default=False, strict=True))
+    except Exception:
+        return False
+
+
+def _num_ok(v):
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
+
+
+def dd_split_overrides(rows):
+    """(split accounting, LOSS-LIMIT READ, can only make a loss BIGGER) {id(item): pl_split} for the settled orders of a doubled position
+    whose split record is complete and consistent AND reads worse than the old held-to-the-end figure. `rows` is [(day, item)] of ALL real
+    panel bets (so a missing partner is seen). A position counts only when its market holds exactly two settled real combo orders, one
+    original and one add-on (matching `doubledown`), both with a finite `pl_split`, the right `split_role`, `split_src == 'ledger_pro_rata'`,
+    a positive stake, and no order losing more than its stake (plus a little for fees). Anything else (a missing, unreadable or inconsistent
+    row, a third buy, an error) contributes nothing, so those items keep their old value. An order's value is never raised: only
+    pl_split < panel_pl(item) is returned, so the result is always at least as bad as the old way."""
+    try:
+        by = defaultdict(list)
+        for _d, c in rows or []:
+            if isinstance(c, dict) and c.get("kind") == "combo" and c.get("market") and c.get("result") and c.get("state") == "bought":
+                by[c["market"]].append(c)
+        out = {}
+        for grp in by.values():
+            adds = [x for x in grp if x.get("doubledown")]
+            origs = [x for x in grp if not x.get("doubledown")]
+            if len(grp) != 2 or len(adds) != 1 or len(origs) != 1:
+                continue
+            ok = True
+            for x, role in ((origs[0], "original"), (adds[0], "addon")):
+                try:
+                    st = float(x.get("stake"))
+                except (TypeError, ValueError):
+                    ok = False
+                    break
+                v = x.get("pl_split")
+                if not (_num_ok(v) and math.isfinite(st) and st > 0 and x.get("split_role") == role
+                        and x.get("split_src") == "ledger_pro_rata" and v >= -(st * 1.05 + 0.05)):
+                    ok = False
+                    break
+            if not ok:
+                continue
+            for x in grp:
+                old = panel_pl(x)
+                old = 0.0 if not _num_ok(old) else float(old)      # an unreadable old figure counts as 0 there, so a split loss is still worse
+                if x["pl_split"] < old:
+                    out[id(x)] = float(x["pl_split"])
+        return out
+    except Exception as err:
+        console_note(f"double-down split overrides: {type(err).__name__}: {err}")
+        return {}
+
+
+def panel_pl(c, ov=None):
+    """A settled panel bet's profit as it really happened: Kalshi's record when matched (pl_real), else held to the end.
+    `ov` (from dd_split_overrides, Full auto's loss limit only): the split figure of a doubled position's order when it is WORSE than that."""
+    if ov and id(c) in ov:
+        return ov[id(c)]
     v = c.get("pl_real")
     if v is not None:
         return v
@@ -27142,17 +27203,21 @@ def fa_check(st=None, paused=False, may_trade=True, now=None, read_positions=Fal
                 grew = True
     settled = sorted((x for x in mine.values() if x[1].get("result")),    # a loss is what it really made (panel_pl), exits included
                      key=lambda x: (x[0], x[1].get("bought_at") or x[1].get("at") or 0))
-    pl = round(sum(panel_pl(c) or 0 for d, c in settled), 2)
+    try:
+        ddov = dd_split_overrides(rows)                   # a doubled position's split, only where it reads worse (never makes a loss look smaller)
+    except Exception:
+        ddov = {}
+    pl = round(sum(panel_pl(c, ddov) or 0 for d, c in settled), 2)
     risk = round(sum(float(c.get("stake") or 0) for d, c in mine.values()
                      if c.get("state") in PANEL_LIVE and not c.get("result")), 2)
     free = round(st["bank"] + pl - risk, 2)
     after = [x for x in settled if (x[1].get("bought_at") or x[1].get("at") or 0) > (st.get("reset_at") or 0)]
     run = 0
     for d, c in reversed(after):
-        if (panel_pl(c) or 0) >= 0:
+        if (panel_pl(c, ddov) or 0) >= 0:
             break
         run += 1
-    loss_today = round(sum(panel_pl(c) or 0 for d, c in settled if d == day), 2)
+    loss_today = round(sum(panel_pl(c, ddov) or 0 for d, c in settled if d == day), 2)
     extra_loss = _fa_extra_loss([(d, c, f"{d}|{c.get('id')}" in mine) for d, c in live if d == day and c.get("result")])
     extra_loss = round(extra_loss + ltt_unclear_loss(day, st["day_loss"]), 2)   # an unclear live entry left the open states; its stake is still counted
     brake = st.get("brake") if isinstance(st.get("brake"), dict) else None
