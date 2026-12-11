@@ -13,7 +13,7 @@ from urllib.parse import quote, unquote
 import requests
 
 SEED = None  # leave as is
-VERSION = "2026.12.10.191"
+VERSION = "2026.12.11.192"
 UPDATE_URL = "https://raw.githubusercontent.com/peetah-138/nfl-combo-planner/main"   # new versions (your GitHub repo)
 
 # Starting values. The settings screen changes these for you and remembers them.
@@ -34,6 +34,8 @@ CFG = {
     "hold_veto_live": True,   # (hold-veto Stage 2) the chooser's HOLD may stop a rule's smart sell / loss cut where the saved evidence says holding wins (suppresses a sale only; graduated share, 0 without evidence); false = off
     "hold_veto": True,    # (hold-veto PR 1) record where the old rules sold but the chooser says holding beats the sale by the 5c margin (write-only; nothing reads it but the report); false = off
     "slate_manage": True, # (slate PR 4a) record how the chooser would manage each held slate piece (write-only; nothing reads it but the report); false = off
+    "refused_tol_live": False,    # OFF by default (refused-offer tolerance Stage 2, MONEY): when ON, an automatic profit sale whose retry offer is a little under the smart-sell bar may be taken in a league whose own strict, loosening-grade record names a tolerance (never above 8%), within a small daily count budget; see rtl_take
+    "slate_manage_live": False,   # OFF by default (slate PR 4b): when ON, a held weekly-slate piece gets a per-game chooser sell/cut/hedge/double down only if the slate record for that league and action QUALIFIES; it can only HOLD BACK actions, never add one. Read strictly. Off = byte-identical to before
     "slate_alloc": True,  # (slate PR 2) record the shadow weekly slate allocation (measure only: never buys, sizes, ranks or filters); false = off
     "slate_plan": True,   # (#172) record the weekly football slate plan (measure only: never buys, ranks or sizes); false = off
     "rank_shadow": True,  # (#172) record-only rank shadow: price-edge rank vs calibrated-EV rank for every candidate (write-only, nothing reads it); false = off
@@ -306,7 +308,7 @@ PRIMARY_SPORTS = ("nfl", "nba", "nhl", "ncaaf")        # on the sport picker; th
 def sport_rule(ticker, key, default):
     """A betting rule for the sport this pick is in (e.g. soccer's draw-aware thresholds)."""
     return (LEAGUES.get(ticker_sport(ticker)) or LG()).get(key, default)
-SHARED_KEYS = ("fullslate", "kalshi_key_id", "odds_key", "bankroll", "auto_cash", "cash_every", "ride", "tp_follow", "tp_auto", "tp_ladder", "watcher_code", "auto_sell", "auto_cap", "flex_sell", "flex_learn", "flex_backstop", "auto_hedge", "hedge_cap", "prefer_hedge", "size_auto", "notify_value", "notify_price", "notify_cash", "notify_news", "killer_mode", "maker_mode", "hub_ui", "refresh_secs", "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "panel_live", "line_model", "tp_v2", "panel_rank_dollars", "idea_bar_strict", "smart_buy_gate", "ideas_shown", "knobs_live", "learned_guards", "mkt_hold", "stop_loss_mode", "overlap_guard", "overlap_n", "overlap_pct", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "hold_veto_live")
+SHARED_KEYS = ("fullslate", "kalshi_key_id", "odds_key", "bankroll", "auto_cash", "cash_every", "ride", "tp_follow", "tp_auto", "tp_ladder", "watcher_code", "auto_sell", "auto_cap", "flex_sell", "flex_learn", "flex_backstop", "auto_hedge", "hedge_cap", "prefer_hedge", "size_auto", "notify_value", "notify_price", "notify_cash", "notify_news", "killer_mode", "maker_mode", "hub_ui", "refresh_secs", "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "panel_live", "line_model", "tp_v2", "panel_rank_dollars", "idea_bar_strict", "smart_buy_gate", "ideas_shown", "knobs_live", "learned_guards", "mkt_hold", "stop_loss_mode", "overlap_guard", "overlap_n", "overlap_pct", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "hold_veto_live", "slate_manage_live", "refused_tol_live")
 
 
 def next_league():
@@ -12357,7 +12359,7 @@ def autosell_pass():
 # ---- the Raspberry Pi watcher (see watcher/combo_watcher.py) ----
 NTFY = "https://ntfy.sh"
 WATCHER_SYNCED = ("bankroll", "ride", "tp_follow", "tp_auto", "tp_ladder", "refresh_secs", "auto_sell", "auto_cap",
-                  "flex_sell", "flex_learn", "flex_backstop", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "fullslate", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "hold_veto_live", "learned_guards", "mkt_hold",
+                  "flex_sell", "flex_learn", "flex_backstop", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "fullslate", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "hold_veto_live", "slate_manage_live", "refused_tol_live", "learned_guards", "mkt_hold",
                   "auto_hedge", "hedge_cap", "prefer_hedge", "notify_value", "notify_price", "notify_cash", "notify_news",
                   "killer_mode", "maker_mode", "accept_pct", "size_min", "size_max", "budget", "include_live", "live_min",
                   "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "panel_live", "line_model",
@@ -13494,6 +13496,12 @@ def _accept_with_retries(ticker, o, h, label, frac, agreed, floor=None):
                 why = info["stop"] = "paused"
                 break
             low = (o["offer"] < bar or (floor is not None and net_ < floor - 0.005)) if fx is None else not fx["ok"]
+            if low and fx is None and auto:
+                tol_ = rtl_take(ticker, o, bar, floor, net_, one, sale=began)   # (Stage 2, OFF by default) a small, evidence-earned tolerance under the bar; None = refuse as before
+                if tol_:
+                    low = False
+                    info["tolerance"] = tol_
+                    rfo_note(ticker, o, bar, floor, net_, fx, h, attempt, info, auto)   # keep the evidence flowing: the taken offer is recorded like a refused one (later offers are still followed)
             if low:
                 MINE["cash"][ticker] = o              # floor: a profit-taking sale: not below cost (unless Flexible judges waiting worse)
                 why = "new"
@@ -26050,6 +26058,7 @@ def panel_settle():
         return []
     _panel_table()
     since = (dt.datetime.now(PACIFIC).date() - dt.timedelta(days=10)).isoformat()
+    ddg = _dd_groups()                                          # record-only split of a doubled position's P/L by order (never read by a decision)
     for mode in ("real", "paper", "lab"):
         for r in store_rows("select * from panel where (mode=? or mode like ?) and day >= ?", (mode, mode + "#%", since)):
             p = json.loads(r["body"])
@@ -26065,6 +26074,8 @@ def panel_settle():
                 if c.get("state") not in ("bought", "paper") or c.get("result"):
                     if mode == "real" and c.get("result") and c.get("pl_src") != "fills":
                         ch.update(_panel_fill_pl(c) or {})   # Kalshi's ledger arrived after the result was set
+                    if mode == "real" and c.get("result") and c.get("pl_split") is None and ddg:
+                        ch.update(_panel_split_pl(c, ddg) or {})   # the same, per order, for a doubled position (record only)
                     if ch:
                         changes[c["id"]] = ch
                     continue
@@ -26096,6 +26107,8 @@ def panel_settle():
                     ch.update(result="won" if pl > 0 else "lost", pl=round(pl, 2))
                     if mode == "real":                     # #142 leak 8: what Kalshi really paid, sales included
                         ch.update(_panel_fill_pl(dict(c, **ch)) or {})
+                        if ddg:
+                            ch.update(_panel_split_pl(dict(c, **ch), ddg) or {})   # per-order P/L of a doubled position (record only)
                     try:                                   # what smart sell would have done, from its game prices
                         sim = sim_exit(c)
                     except Exception:
@@ -26479,6 +26492,63 @@ def _panel_fill_pl(c):
         return {"pl_real": round(float(r["back"] or 0) - float(r["cost"]), 2), "pl_src": "fills"}
     except Exception as err:
         console_note(f"panel P/L from fills: {type(err).__name__}: {err}")
+        return None
+
+
+def _dd_groups(days=14):
+    """(split accounting, RECORD ONLY) market -> the real bought combo items on every market that has a double-down item. {} on any error
+    (nothing is split then). Reads the panel only; nothing here buys, sells or sizes."""
+    try:
+        if not STORE.get("db"):
+            return {}
+        _panel_table()
+        by = defaultdict(list)
+        for r in store_rows("select body from panel where day>=? and (mode='real' or mode like 'real#%')", (_panel_day(time.time() - days * 86400),)):
+            for c in json.loads(r["body"]).get("items", []):
+                if isinstance(c, dict) and c.get("kind") == "combo" and c.get("state") == "bought" and c.get("market"):
+                    by[c["market"]].append(c)
+        return {m: v for m, v in by.items() if any(x.get("doubledown") for x in v)}
+    except Exception as err:
+        console_note(f"double-down split groups: {type(err).__name__}: {err}")
+        return {}
+
+
+def _panel_split_pl(c, groups):
+    """(split accounting, RECORD ONLY) The profit of ONE order of a doubled position, judged on its own: {'pl_split', 'split_role': 'original'|'addon',
+    'split_src': 'ledger_pro_rata'} or None. A double down buys more contracts of the SAME market, so Kalshi's ledger holds one row for both
+    orders. When that row is finished (won / lost / sold) and its opening cost matches the two orders' stakes, the row's payout is shared by
+    each order's contracts (`pays`) and its cost by each order's stake, so the two figures add up to the row's real profit. A sale of the whole
+    position is split the same way (one average price is assumed). Anything else (not exactly one original and one add-on, a ledger row that
+    is unfinished or does not match, junk numbers) returns None and the item keeps its old numbers. Writes only the new `pl_split*` fields:
+    `pl`, `pl_real`, `pl_src` and everything that reads them (Full auto's limits, the brake, the paper gate, evidence) are untouched."""
+    try:
+        if c.get("kind") != "combo" or c.get("state") != "bought" or not c.get("result"):
+            return None
+        grp = (groups or {}).get(c.get("market")) or []
+        adds = [x for x in grp if x.get("doubledown")]
+        origs = [x for x in grp if not x.get("doubledown")]
+        if len(adds) != 1 or len(origs) != 1 or c.get("id") not in (adds[0].get("id"), origs[0].get("id")):
+            return None
+        stakes = [float(x.get("stake") or 0) for x in (origs[0], adds[0])]
+        pays = [float(x.get("pays") or 0) for x in (origs[0], adds[0])]
+        if min(stakes) <= 0 or min(pays) <= 0 or not all(math.isfinite(v) for v in stakes + pays):
+            return None
+        _ledger_table()
+        rows = store_rows("select cost, back, sell_fees, status from ledger where ticker=?", (c["market"],))
+        if not rows or rows[0]["status"] not in ("won", "lost", "sold") or rows[0]["cost"] is None:
+            return None
+        cost, back = float(rows[0]["cost"]), float(rows[0]["back"] or 0)
+        opened = cost - float(rows[0]["sell_fees"] or 0)
+        tot = sum(stakes)
+        if abs(opened - tot) > max(PANEL_FILL_TOL[0], PANEL_FILL_TOL[1] * 3 * tot):
+            return None                                          # another buy of this market shares the row
+        i = 1 if c.get("id") == adds[0].get("id") else 0
+        pl = back * pays[i] / sum(pays) - cost * stakes[i] / tot
+        if not math.isfinite(pl):
+            return None
+        return {"pl_split": round(pl, 2), "split_role": "addon" if i else "original", "split_src": "ledger_pro_rata"}
+    except Exception as err:
+        console_note(f"double-down split P/L: {type(err).__name__}: {err}")
         return None
 
 
@@ -27061,14 +27131,14 @@ def fa_check(st=None, paused=False, may_trade=True, now=None, read_positions=Fal
         b.append("Paused itself: " + brake["why"])
     if out["room_entry"] < PANEL_OWN_MIN:
         if hedge_unreadable:                              # fail closed, but say why in plain words: never "$135 of $100 spent"
-            b.append("Full auto couldn't read today's hedge record, so it's holding off for now.")
+            b.append("Full auto can't read today's hedge record, so it's holding off for now.")
         elif live_unreadable:
-            b.append("Full auto couldn't read its live-entry record, so it's holding off for now.")
+            b.append("Full auto can't read its record of in-game bets, so it's holding off for now.")
         else:
             _cut = (f" Autopilot has cut it to {caut['pct']}% of your usual {money(st['cap'])}." if caut["level"] else
                     f" Autopilot only lets it use {round(cap_use * 100):g}% of your usual {money(st['cap'])}." if cap_use < 1 - 1e-9 else "")
             b.append(f"Today's spending cap is used up: {money(spent_shown)} of {money(cap_eff)} spent." + _cut
-                     + (" A hedge with no recorded cost is counted at its limit." if hedge_standin > 0 else "")
+                     + (f" A hedge with no recorded cost is counted at {money(hedge_cap_now())}, the most one hedge may spend." if hedge_standin > 0 else "")
                      + ("" if out["room"] < PANEL_OWN_MIN else f" The last {money(out['room'] - out['room_entry'])} is kept for hedges."))
     slot_msg = f"{open_n} bets are open, the most it allows is {mo}."
     if out["slots"] <= 0:
@@ -40909,6 +40979,7 @@ def chooser_tick(now=None):
     try:
         slate_manage_resolve(now)                 # (slate PR 4a) copy the scored result onto the slate rows; database only
         slate_manage_gate_note(now or time.time())    # ...and the hourly count-only gate line
+        sml_refresh(now or time.time())           # (slate PR 4b) memory copy of the verdicts for the live hold-back; reads the history file only
     except Exception:
         pass
     try:
@@ -41598,6 +41669,8 @@ def chooser_grad_member(t, league, action, now=None):
 def _chooser_allowed(t, league, now, action):
     """(ok, source): the strict gate passed ("gate"), or this position is in the exploration slice ("explore"). Memory only; ("", False) fails closed."""
     try:
+        if not sml_ok(t, league, action, now):
+            return False, ""                 # (slate PR 4b) a held slate piece waits for its own slate record; off by default, and it only holds back
         if chooser_live_gate(league, now, action)[0]:
             return True, "gate"
         if action in ("SELL", "CUT", "HEDGE") and chooser_graduated_on() and chooser_grad_member(t, league, action, now):
@@ -42909,7 +42982,7 @@ def chooser_dd_pick(t, h, now=None):
             return None
         now = now or time.time()
         tks = [tk for (_, tk), _ in h.get("need") or []]
-        if not tks or not chooser_live_gate(bet_key(tks), now, "DOUBLE_DOWN")[0] or not _chooser_full_auto() or _chooser_hedged(t) or doubled_seen(t):
+        if not tks or not chooser_live_gate(bet_key(tks), now, "DOUBLE_DOWN")[0] or not sml_ok(t, bet_key(tks), "DOUBLE_DOWN", now) or not _chooser_full_auto() or _chooser_hedged(t) or doubled_seen(t):
             return None
         inp = _chooser_inputs(t, h, now)
         ask = _chooser_dd_ask(h)
@@ -42998,6 +43071,8 @@ def chooser_dd_act(t, h, pick, out):
             return skip("the per-game double down is off", True)
         if not tks or not chooser_live_gate(bet_key(tks), None, "DOUBLE_DOWN")[0]:
             return skip("this league's double-down evidence has not passed", True)
+        if not sml_ok(t, bet_key(tks), "DOUBLE_DOWN", now):
+            return skip("this slate piece's own record has not passed yet", True)
         if (manual_selling(t) or hedge_unsure(t) or rfq_unsure(t, "sell") or rfq_unsure(t, "buy") or t in MINE.get("selling", set()) or hands_off(t)
                 or trading_paused() or not can_trade() or auto_cap_reached() or dd_today() >= DD["day_cap"] or restriction_holding("buy") or hold_refusal("buy", strict=True)[0]):
             return skip("something else is working on this bet, or buying is paused or capped", True)
@@ -43689,6 +43764,8 @@ def rfo_note(ticker, o, bar, floor, net, fx, h, attempt, info, auto):
         try:                                              # (Stage 1, shadow) would a tolerance of 2 / 4 / 8% have taken it? isolated: a failure leaves the row without them
             held = bool(restriction_holding("sell"))
             w = rfo_would(offer, bar, net, floor, auto, auto and bool(getattr(_CASH_CTX, "one", False)), fx, held)
+            if purpose != RTL_PROFIT:
+                w = {t: 0 for t in RFO["tols"]}           # a loss cut or a tap is never scored for a profit-sale tolerance
             row.update(dict(zip(RFO_WOULD_COLS, (w.get(t) for t in RFO["tols"]))))
             row["shadow_ok"] = 1
         except Exception:
@@ -43782,6 +43859,7 @@ def rfo_tick(now=None):
                     (oc, now, r["id"]))
             done += 1
         rfo_gate_note(now)
+        rtl_refresh(now)
         return written + done
     except Exception:
         return 0
@@ -43876,6 +43954,110 @@ def rfo_gate_note(now):
     except Exception:
         pass
 
+
+# ---- (#179) refused-offer tolerance, STAGE 2 (MONEY, switch `refused_tol_live`, OFF by default). The conservative, measure-first reading of the roadmap:
+# an AUTOMATIC PROFIT-TAKING sale whose retry offer `_accept_with_retries` would refuse ("offer too low") may instead be taken when the offer is within a
+# tolerance t of the smart-sell bar (offer >= bar * (1 - t)), but ONLY in a league whose own record names t: `refused_tol_pick` over the loosening-grade
+# strict gate (30+ scored rows, strict se 3.0, seeded bootstrap above 0), the SMALLEST qualifying tolerance of 2 / 4 / 8% for that league (the "all" row never
+# acts: per league only). Never for a tap, a loss cut, a one-try chooser / full-slate sale, Flexible's own verdict, or while Kalshi's sale restriction holds; the
+# net-of-fee cost floor still has to pass (rfo_would, the same pure rule Stage 1 scored). Fail closed: switch off or unreadable, no refresh in 6 hours, no league
+# pick, a league-day budget (RTL["day_max"] tolerated SALES per league per day; one sale's retries count once) used up, or any error = refuse exactly as before. The accept path after the
+# decision is untouched, so Pause, Auto cash-out, the daily cap, the outer limits and the account re-check before each retry all still bind. It reads memory
+# only on the sell path; `rtl_refresh` (from `rfo_tick`, at most every 10 minutes, switch on only) reads the history file. A tolerated take is not a
+# refusal, so it leaves no `refused_offer` row; the gate keeps re-reading the rows that remain and the league pick lapses when evidence turns.
+RTL = {"at": 0.0, "pick": {}, "gap": 600.0, "ttl": 6 * 3600.0, "day_max": 2, "total": {}, "noted": 0.0, "seen": {}}   # day_max = tolerated sales per league per panel day (4 a.m. Pacific, like the other daily caps; kept in a small file, so a restart never resets it)
+RTL_LOCK = threading.Lock()
+RTL_PROFIT = "take a profit"      # the only purpose whose rows may earn, or use, a tolerance: loss-cut and tap rows never count
+
+
+def rtl_on():
+    """The switch (Settings key `refused_tol_live`, default OFF), read strictly from the shared settings file too. Unreadable = None."""
+    try:
+        return bool(shared_flag("refused_tol_live", default=False, strict=True))
+    except Exception:
+        return None
+
+
+def rtl_refresh(now):
+    """From `rfo_tick`: at most every 10 minutes, and only with the switch on, copy the per-league tolerance pick (`refused_tol_pick`, strict
+    loosening-grade gate) into memory. History file read only. A failure leaves the old copy to go stale (6 hours, then no tolerance). Never raises."""
+    try:
+        if rtl_on() is not True or now - RTL["at"] < RTL["gap"]:
+            return
+        rows = [r for r in (store_rows("select ts, league, offer_share, l30, would_2, would_4, would_8, purpose from refused_offer where purpose = ?",
+                                       (RTL_PROFIT,)) or []) if r.get("purpose") == RTL_PROFIT]     # profit-sale rows only (query AND here): loss-cut offers never earn a profit-sale tolerance
+        pick = refused_tol_pick(refused_tol_gate_rows(rows))
+        with RTL_LOCK:
+            RTL["pick"] = {g: t for g, t in pick.items() if g != "all" and t is not None and t in RFO["tols"]}
+            RTL["at"] = now
+        if now - RTL["noted"] >= 3600.0:
+            RTL["noted"] = now
+            console_note("refused_tol_live: leagues with a tolerance: %s; tolerated sales so far: %s" % (
+                ", ".join("%s %d%%" % (g, round(t * 100)) for g, t in sorted(RTL["pick"].items())) or "none",
+                ", ".join("%s %d" % (g, n) for g, n in sorted(RTL["total"].items())) or "none"))
+    except Exception:
+        pass
+
+
+def _rtl_budget_file():
+    return os.path.join(HERE, "refused_tol_budget.json")
+
+
+def _rtl_budget_spend(lg, day):
+    """True when this league may use one more tolerated sale today, and the new count is already on disk (atomic write) before the sale goes on.
+    The whole read-modify-write runs under `file_lock` (across the watcher, the shadow and the web app, which are separate processes) and, from
+    `rtl_take`, RTL_LOCK (across threads). Today's count lives in a small file, so a restart never resets it. Fail closed: a lock that cannot be
+    taken, a file that exists but cannot be read, a count that is not a number, or a failed write = brake spent (False). A missing file = nothing
+    used yet. A past day's counts are dropped (only old days)."""
+    path = _rtl_budget_file()
+    try:
+        with file_lock(path):
+            d = {"day": day, "n": {}}
+            if os.path.exists(path):
+                with open(path, encoding="utf-8") as f:
+                    d = json.load(f)
+                if not isinstance(d, dict) or not isinstance(d.get("n"), dict) or not isinstance(d.get("day"), str):
+                    return False
+            if d["day"] != day:
+                d = {"day": day, "n": {}}
+            c = d["n"].get(lg, 0)
+            if not isinstance(c, int) or isinstance(c, bool) or c < 0 or c >= RTL["day_max"]:
+                return False
+            d["n"][lg] = c + 1
+            save_json(path, d, strict=True)
+            return True
+    except Exception:
+        return False
+
+
+def rtl_take(ticker, o, bar, floor, net, one, now=None, sale=None):
+    """The tolerance that lets this refused retry offer through, or None (refuse as before). Never raises, never waits on the network. Called only
+    for an automatic sale where Flexible gave no verdict. Needs, all at once: the switch ON; a profit sale (not a cut, not one-try, a cost floor set);
+    a league pick from the last 6 hours; Kalshi's sale restriction not holding; the pure Stage 1 rule `rfo_would` saying yes (offer >= bar * (1 - t)
+    and net of fee >= the cost floor); and the league's daily count (on disk) not used up. `sale` identifies one sale (its start time): its own later
+    tries count once; any NEW sale, even of the same ticker a moment later, checks the count again."""
+    try:
+        if rtl_on() is not True or one or floor is None or getattr(_CASH_CTX, "cutting", False):
+            return None
+        now = now or time.time()
+        lg = _rfo_league(ticker)
+        with RTL_LOCK:
+            t = RTL["pick"].get(lg) if isinstance(lg, str) else None
+            if t not in RFO["tols"] or not 0 <= now - RTL["at"] <= RTL["ttl"]:
+                return None
+            if rfo_would(o.get("offer"), bar, net, floor, True, False, None, bool(restriction_holding("sell")), tols=(t,)).get(t) != 1:
+                return None
+            if sale is not None and RTL["seen"].get(ticker) == sale:
+                return t                                   # this same sale's later tries: already counted once
+            if not _rtl_budget_spend(lg, _panel_day(now)):
+                return None
+            if len(RTL["seen"]) > 200:
+                RTL["seen"].clear()
+            RTL["seen"][ticker] = sale
+            RTL["total"][lg] = RTL["total"].get(lg, 0) + 1
+            return t
+    except Exception:
+        return None
 
 
 def _lcs_held_late_combo(r, out, disc=None):
@@ -52493,6 +52675,11 @@ SM_ACTIONS = ("SELL", "CUT", "HEDGE", "DOUBLE_DOWN")
 SM_COLS = ("ts", "ticker", "kind", "wk", "slate_lg", "league", "key", "bet_type", "games", "would_do", "q", "cost_c", "bid_c", "ev_hold",
            "ev_sell", "ev_hedge", "ev_cut", "live", "rule_v", "picked", "rank", "share_pct", "games_n", "covered_n", "picks_n")
 SM_ADD = (("rules_did", "text"), ("acted", "integer"), ("rules_c", "real"))   # filled at scoring from the chooser's own row; added to an older table with `_add_column`
+# (slate PR 4c, RECORD ONLY) the slate's own re-pricing drift, written with the row at note time: the chance and price the slate planned the
+# piece at, how far the live chance (`q`) has moved since (`drift_q`), and the fill slippage (`slip_c`: entry cost basis `cost_c` minus the planned price, cents; NOT a live price). Display and report only; nothing buys,
+# sizes, sells or re-prices from it. A missing number stays NULL (never a guess).
+SM_PLAN = (("plan_q", "real"), ("plan_cost_c", "real"), ("drift_q", "real"), ("slip_c", "real"))
+SM_INS = SM_COLS + tuple(c for c, _ in SM_PLAN)
 
 
 def slate_manage_on():
@@ -52535,12 +52722,41 @@ def slate_manage_note(row):
         r.update(wk=sal.get("wk"), slate_lg=sal.get("league"), key=sal.get("key"), bet_type=sal.get("bet_type"), games=sal.get("games"),
                  picked=sal.get("picked"), rank=sal.get("rank"), share_pct=sal.get("share_pct"), games_n=sal.get("games_n"),
                  covered_n=sal.get("covered_n"), picks_n=sal.get("picks_n"))
+        r.update(slate_reprice_drift(sal, row))
         with SM_BUF["lock"]:
             SM_BUF["rows"].append(r)
             del SM_BUF["rows"][:-SLATE_MANAGE["buf_max"]]
         return 1
     except Exception:
         return 0
+
+
+def slate_reprice_drift(sal, row):
+    """(slate PR 4c, record only) plan vs live chance, and planned vs paid price, for one held slate piece: `plan_q` (the chance the slate planned it at),
+    `plan_cost_c` (its planned fee-included price in cents), `drift_q` (live chance minus planned chance) and `slip_c` (FILL SLIPPAGE: the chooser row's `cost_c` is the ENTRY COST BASIS of the holding, not a live quote, so this is what we paid minus what the slate planned; it is the same for every row of one holding; cents).
+    Any number that is missing or not a sane probability or price is None. Pure; never raises."""
+    out = {"plan_q": None, "plan_cost_c": None, "drift_q": None, "slip_c": None}
+    try:
+        def num(v):
+            try:
+                v = float(v)
+            except (TypeError, ValueError):
+                return None
+            return v if v == v and abs(v) != float("inf") else None
+        pq, pc = num(sal.get("chance")), num(sal.get("cost"))
+        lq, lc = num(row.get("q")), num(row.get("cost_c"))
+        pq = pq if pq is not None and 0 <= pq <= 1 else None
+        pc = pc * 100.0 if pc is not None and 0 < pc < 1 else None
+        lq = lq if lq is not None and 0 <= lq <= 1 else None
+        lc = lc if lc is not None and 0 < lc < 100 else None
+        out["plan_q"], out["plan_cost_c"] = pq, pc
+        if pq is not None and lq is not None:
+            out["drift_q"] = round(lq - pq, 4)
+        if pc is not None and lc is not None:
+            out["slip_c"] = round(lc - pc, 2)
+    except Exception:
+        pass
+    return out
 
 
 def _sm_table():
@@ -52553,7 +52769,7 @@ def _sm_table():
                  "slate_lg text, league text, key text, bet_type text, games text, would_do text, q real, cost_c real, bid_c real, ev_hold real, "
                  "ev_sell real, ev_hedge real, ev_cut real, live integer, rule_v integer, picked integer, rank integer, share_pct real, "
                  "games_n integer, covered_n integer, picks_n integer, out integer, held_c real, chooser_c real, gain_c real, scored integer)") is not None
-    for col, typ in SM_ADD:
+    for col, typ in SM_ADD + SM_PLAN:
         if ok and not any(c.get("name") == col for c in store_rows("pragma table_info(slate_manage_shadow)")):
             ok = _add_column("slate_manage_shadow", col, typ) is not None
     ok = store_x("create index if not exists slate_manage_shadow_ts on slate_manage_shadow(ts)") is not None and ok
@@ -52577,8 +52793,8 @@ def slate_manage_flush(now=None):
         now = now or time.time()
         n = 0
         for r in batch:
-            if store_x("insert into slate_manage_shadow(%s) values(%s)" % (",".join(SM_COLS), ",".join("?" * len(SM_COLS))),
-                       tuple(r.get(c) for c in SM_COLS)) is not None:
+            if store_x("insert into slate_manage_shadow(%s) values(%s)" % (",".join(SM_INS), ",".join("?" * len(SM_INS))),
+                       tuple(r.get(c) for c in SM_INS)) is not None:
                 n += 1
         store_x("delete from slate_manage_shadow where ts < ?", (now - SLATE_MANAGE["keep_days"] * 86400,))
         cnt = (store_rows("select count(*) n from slate_manage_shadow") or [{"n": 0}])[0]["n"]
@@ -52679,6 +52895,84 @@ def slate_manage_gate_note(now):
         console_note(slate_manage_gate_line(slate_manage_gate_all(now), rec))
     except Exception:
         pass
+
+
+# ---- slate PR 4b: slate-aware managing, the conservative reading. A held weekly-slate piece may only get a per-game chooser SELL, CUT, HEDGE or DOUBLE DOWN
+# when the SLATE's own record for that league and action QUALIFIES (`slate_manage_gate_all`: the chooser's gate bars over the slate rows only). Where it does not,
+# the piece is left to the old fixed rules, exactly as before the chooser went live. This can only HOLD BACK a chooser action: it never adds a sale, a size or a
+# buy, never changes a price, and the chooser's own gates, Full auto, Pause, the daily cap and the outer limits still bind on top. Switch `slate_manage_live`
+# (strict shared flag, default OFF): off = `sml_ok` answers True at once and nothing changes. On, it fails closed: a lookup that is busy, unreadable or stale
+# (no refresh in 6 hours) holds the piece back. The per-game decision itself (`combo_decide`) is untouched and stays state-aware.
+SML = {"at": 0.0, "v": {}, "gap": 600.0, "ttl": 6 * 3600.0, "held": {}, "noted": 0.0, "memo": {}, "memo_ttl": 30.0}
+
+
+def sml_on():
+    """The switch (Settings key `slate_manage_live`, default OFF), read strictly from the shared settings file too. Unreadable = None."""
+    try:
+        return bool(shared_flag("slate_manage_live", default=False, strict=True))
+    except Exception:
+        return None
+
+
+def sml_refresh(now):
+    """From `chooser_tick`: at most every 10 minutes, and only with the switch on, copy the slate verdicts (league, action) into memory so the live path
+    reads memory only. The read is the cached `slate_manage_gate_all` (history file, read only). A failure leaves the old copy to go stale (held back)."""
+    try:
+        if sml_on() is not True or now - SML["at"] < SML["gap"]:
+            return
+        v = slate_manage_gate_all(now)
+        SML["v"] = {k: (d or {}).get("verdict") for k, d in v.items()}
+        SML["at"] = now
+        if now - SML["noted"] >= 3600.0:
+            SML["noted"] = now
+            console_note("slate_manage_live: chooser actions held back for slate pieces so far: %s" % (", ".join("%s %d" % (a, n) for a, n in sorted(SML["held"].items())) or "none"))
+    except Exception:
+        pass
+
+
+def _sm_piece_locked(t):
+    """True when held bet `t` is a bought piece of a slate week. The caller already holds the allocator lock."""
+    h = (MINE.get("hold") or {}).get(t)
+    tks = {tk for (_, tk), _ in (h.get("need") or [])} if h else {t}
+    if not tks:
+        return False
+    return any(r.get("bought") == 1 and r.get("bet_type") != "summary" and r.get("tickers") and set(r["tickers"].split()) == tks for r in SALLOC["buf"].values())
+
+
+def sml_ok(t, league, action, now=None):
+    """True when the chooser may act on bet `t` for `action` as far as the slate is concerned. Memory only, never raises, never waits.
+    Switch off: True. A bet that is not a held slate piece: True. A held slate piece: only where the slate record for (league, action) reads QUALIFIES
+    and was refreshed in the last 6 hours. A busy allocator lock, an unreadable switch or any error: False (held back)."""
+    try:
+        on = sml_on()
+        if on is False:
+            return True
+        if on is None:
+            return False
+        now = now or time.time()
+        m = SML["memo"].get((t, league, action))
+        if m and 0 <= now - m[0] < SML["memo_ttl"]:
+            return m[1]                                  # one decision per pass: the graduated overrule and the chooser's own pick must agree, or a rule's exit could be silenced for nothing
+        slate = None                                     # None = cannot tell right now: hold back this once (not remembered)
+        if _SALLOCK.acquire(blocking=False):
+            try:
+                slate = _sm_piece_locked(t)
+            finally:
+                _SALLOCK.release()
+        if slate is None:
+            SML["held"][action] = SML["held"].get(action, 0) + 1
+            return False
+        ok = True
+        if slate:
+            ok = bool(isinstance(league, str) and now - SML["at"] <= SML["ttl"] and SML["v"].get((league, action)) == "QUALIFIES")
+            if not ok:
+                SML["held"][action] = SML["held"].get(action, 0) + 1
+        if len(SML["memo"]) > 500:
+            SML["memo"].clear()
+        SML["memo"][(t, league, action)] = (now, ok)
+        return ok
+    except Exception:
+        return False
 
 
 # ---- hold-veto PR 1 (MEASURE FIRST, RECORD ONLY): where the OLD RULES sold (a smart sell or a loss cut) but the chooser's own numbers said HOLDING

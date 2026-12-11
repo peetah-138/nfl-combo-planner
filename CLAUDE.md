@@ -3361,15 +3361,13 @@ PR only counts what a hold-veto WOULD have done, so a later PR (Stage 2) can dec
 
 ### Hold-veto, Stage 2: the chooser's HOLD can veto a rule sale (graduated, evidence-gated)
 
-
-
 Stage 1 (hold_veto_shadow) measured, per rule, what holding would have earned against what the rule's sale banked. Stage 2 uses that evidence live. It only SUPPRESSES a sale; it adds no order path.
 
 **What it does.** When a rule (`smart`, `checkpoint`, `cut loss`) wants to sell a position, `hvl_review` asks the state-aware chooser. If the chooser itself says HOLD, HOLD beats the sale by more than a hurdle, the position is in the share, and every floor passes, the sale is skipped (a "veto"). Anything else leaves the rule's sale exactly as before. Pete's stop-loss, take profit, lock in, plan and full-slate sales are never reviewed.
 
 **Lock-in is weighed, not binary.** Hurdle = the chooser's edge + 0.5 x (profit the sale banks) x (chance holding loses it). A cut banks no profit, so it needs only the margin. A sure bet adds almost nothing; a toss-up on a big banked profit needs a bigger margin.
 
-**Graduated share (percent only, no dollars).** Per rule, pooled across leagues: 0% with fewer than 20 saved episodes, P(holding wins) under 0.6, or a non-positive mean. Otherwise the chooser's own ramp (10% start, 50% cap), with back-down halving from real vetoes that lost. A league whose own strict Stage 1 gate verdict is QUALIFIES gets 100% (halved per back-down). Stable nested hash buckets (own salt) so a position stays in or out. Refreshed hourly from the tick; stale (6h), unreadable or switch off is 0%.
+**Graduated share (percent only, no dollars).** Per rule, pooled across leagues: 0% with fewer than 20 saved episodes, P(holding wins) under 0.6, or a non-positive mean. Otherwise the chooser's own ramp (10% start, 50% cap), with back-down halving from real vetoes that lost. A league whose own strict Stage 1 gate verdict is QUALIFIES gets 100% (halved per back-down). Stable nested hash buckets (own salt) so a position stays in or out. Refreshed every 10 minutes from the tick (`HVL["gap"]` = 600; only the console note is hourly); stale (6h), unreadable or switch off is 0%.
 
 **Protected rules are never hidden.** `exit_policy` returns only the lowest-bar label, so take profit or lock in can sit behind a smart/checkpoint/cut-loss label. Before ANY veto (Stage 1 `chooser_grad_overrule` and Stage 2), `protected_rule_fires` re-runs `exit_policy` with smart sell off; if take profit or lock in would fire on its own (or anything is unreadable), the rule's sale stands.
 
@@ -3386,11 +3384,11 @@ Stage 1 (hold_veto_shadow) measured, per rule, what holding would have earned ag
 - Acted explore veto rows (exploration and Stage 2 are not distinguishable in the table) feed back-down.
 - Selection effect: a vetoed position stops producing shadow rows for that sale, so ongoing evidence comes from the acted veto rows.
 - The `chooser_recheck` checks are duplicated in `hvl_review`, not refactored.
-- Naming `hvl_*` keeps the Stage 1 source scans (SELL_FUNCS stay free of hold_veto names). `t_hold_veto_shadow` allows `hvl_on` and `hvl_refresh` only.
+- Naming `hvl_*` keeps the Stage 1 source scans (SELL_FUNCS stay free of hold_veto names). `t_hold_veto_shadow` allows `hvl_on`, `hvl_refresh` and `hvl_note` only.
 
 Separate tally rules unchanged.
 
-Tests: `t_hold_veto_live.py` (new: hurdle, share, fail-closed table, isolation scans, shared budget, switch, mutants); `t_hold_veto_shadow.py` (scan allowed set widened by the two hvl functions); `t_fullauto` and the chooser tests unchanged and green.
+Tests: `t_hold_veto_live.py` (new: hurdle, share, fail-closed table, isolation scans, shared budget, switch, mutants); `t_hold_veto_shadow.py` (scan allowed set widened by the two hvl functions); `t_fullauto` unchanged and green; the scan allowlists in `t_chooser_graduated` (adds `hvl_refresh`) and `t_learnedguards` (adds `_hvl_state_ok`) were narrowly widened.
 
 ### Slate screen: college football view (#1071, #242; display only)
 
@@ -3937,8 +3935,6 @@ A hedge the app buys automatically now counts against Full auto's spent-today ex
 
 ### Post-190 follow-ups: calmer Full auto wording, honest "spent", Yesterday double count (display only)
 
-
-
 Display only. The money behavior (rooms, `spent`, `room_entry`, fail-closed reads) is unchanged.
 
 1. The Full auto card said the unreadable-hedge-record sentence twice (blocker list and under "Spent today"). The duplicate under "Spent today" is gone.
@@ -3948,6 +3944,15 @@ Display only. The money behavior (rooms, `spent`, `room_entry`, fail-closed read
 5. `recap()` built its "already counted" set of panel combos from day-10 while `_recap_days` reads panel rows back to day-40, so a combo bought 11-40 days before it settled was counted twice on the settle-day card. Both now start from the same date.
 
 Tests: `t_post190_display.py` (new: stand-ins not shown, money unchanged, page strings, 11- and 35-day-old combos counted once); `t_hedge_budget`, `t_fullauto`, `t_fa_today`, `t_recap_real_pl`, `t_live_entry_trade` unchanged and green.
+
+### Post-191 wording nits (display and docs only; money behaviour unchanged)
+
+1. The Full auto card and the Today strip now say the same thing when a record can't be read: "Full auto can't read today's hedge record, so it's holding off for now." and "Full auto can't read its record of in-game bets, so it's holding off for now." ("live-entry record" was jargon.)
+2. The Today strip keeps the "N bought today" count when a record is unreadable (appended after the reason).
+3. "A hedge with no recorded cost is counted at its limit" now names the amount: "counted at $X, the most one hedge may spend" (X is `hedge_cap_now()`), so it no longer looks contradictory beside "cap is used up".
+4. `CLAUDE.md` Stage 2 section corrected: the share refreshes every 10 minutes (`HVL['gap']` = 600; only the console note is hourly); the `t_hold_veto_shadow` allowlist also permits `hvl_note`; the scan allowlists in `t_chooser_graduated` and `t_learnedguards` were narrowly widened, not unchanged. Stray double blank lines after the Stage 2 and Post-190 headings removed.
+
+Tests: `t_post190_display.py`, `t_hedge_budget.py` (strings).
 
 ### Live screen updates with the alert (display only)
 
@@ -4089,6 +4094,39 @@ Measure first: before any slate-aware selling, the planner now records how the p
 - Tests: `t_slate_manage_shadow.py` (with mutants for the recorder's exception isolation and for a money path reading the table); `t_knobs.py` allowlists `KNOB_EVIDENCE_STRICT` for the gate.
 
 
+### Slate PR 4b: slate-aware managing, hold-back only (`slate_manage_live`, OFF by default)
+
+The roadmap line said slate-aware managing waits on `slate_manage_gate` qualifying for a league and action. This PR is the most conservative live reading of that: the slate's own record becomes an extra condition the chooser must meet on a held slate piece. It can only HOLD BACK a chooser action. It never adds a sale, hedge, cut, double down, buy or size, and never changes a price.
+
+- Switch `slate_manage_live` (strict shared flag, default OFF; CFG default, `SHARED_KEYS`, `WATCHER_SYNCED` and the watcher's two key lists; no settings-page toggle, same as `slate_manage`). Off = `sml_ok` answers True at once and every path is byte-identical to before.
+- Switch on: for a bet that is a bought piece of this week's slate (the allocator's memory, same lookup as the recorder), `_chooser_allowed` (sell, cut, hedge, graduated exploration included) and both double-down paths (`chooser_dd_pick`, `chooser_dd_act`) require `slate_manage_gate_all[(league, action)] == QUALIFIES`, copied into memory by `sml_refresh` (from `chooser_tick`, at most every 10 minutes, only with the switch on; reads the history file only). A held-back piece is left to the old fixed rules.
+- Fail closed: a refresh older than 6 hours, an unreadable switch, a busy allocator lock, a junk verdict or any error holds the piece back. A bet that is not a slate piece is never affected.
+- Everything else still binds on top: the chooser's own league gate or exploration share, Full auto, Pause, the daily cap, the outer limits, one try and no Flexible price. The per-game decision (`combo_decide`) is unchanged and stays state-aware; no fixed bar or clock was added.
+- Pacing: the slate record is the existing evidence gate (one episode per ticker, fixed by-bet and by-game-day holdouts, 3+ days, strict bar for hedge and double down). Nothing new was loosened.
+- Hourly console line `slate_manage_live: chooser actions held back for slate pieces so far: ...` (counts only, no dollars).
+- Money movement: none new. Because the only effect is to suppress chooser actions on slate pieces when the switch is on, it is a tightening. Still reviewed as a money-path change (it sits in `_chooser_allowed`).
+- Not done (deliberately): no slate-specific sizing, no buying or re-pricing from the slate, no display change (the Live card line still reads the league gate).
+
+Tests: `t_slate_manage_live.py` (off identical, slate vs non-slate, per league and action, stale, busy lock, junk verdicts, cannot add an action, refresh, wiring scans).
+
+**Follow-up: one decision per pass (race fix, before the switch is ever turned on).**
+
+When `chooser_grad_overrule` said "sell" it silenced the fixed rule, then `chooser_live_pick` (or the cut pick) called `_chooser_allowed` again; with the allocator lock busy that second call was held back, so nothing sold that pass. `sml_ok` now remembers each definite answer per (bet, action) for 30 seconds, so both calls agree. A "cannot tell" (busy lock) answer is still held back and is not remembered. Test: `t_slate_manage_live.py` section G (fails on the previous code).
+
+### Slate re-pricing drift (slate PR 4c, record only)
+
+The roadmap's next slate step is "PR 4, live re-pricing and double down". Double down on slate pieces is already recorded by PR 4a and already held back by 4b; letting the slate itself re-price, resize or add to a held piece would be new money movement with no evidence behind it yet. Measure first: this PR only RECORDS how far each held slate piece has drifted from what the slate planned, so a later gated PR can judge whether slate-driven re-pricing would have helped.
+
+- Each `slate_manage_shadow` row for a held slate piece now also carries `plan_q` (the win chance the slate planned the piece at), `plan_cost_c` (its planned fee-included price, cents), `drift_q` (live chance minus planned) and `slip_c` (FILL SLIPPAGE: the chooser row's `cost_c` is the entry cost basis of the holding, not a live quote, so this is entry price minus planned price in cents, the same for every row of one holding; a true live price drift is not recorded yet). Missing, junk or out-of-range numbers stay NULL, never a guess. Added to an older table with `_add_column`.
+- Computed by the pure `slate_reprice_drift` inside the existing recorder (same kill switch `slate_manage`, same isolation: no database, network, sleep or new lock). No new setting.
+- `tools/slate_manage_report.py` gains a "chance drift and fill slippage" section (averages and counts per league, plus the chooser's gain split by whether we paid above or below plan; exploratory, no verdict) and a `RESULT slate_reprice_counts` line. No dollars.
+- Nothing that buys, sells, hedges, sizes, ranks or re-prices reads these columns (source-scan test).
+
+Not done (deliberately): any slate-driven re-pricing, resizing or adding. That would need its own default-OFF switch, a gate on this record, and an Opus money review.
+
+Tests: `t_slate_reprice_shadow.py`; `t_slate_manage_shadow.py` and `t_slate_manage_live.py` unchanged.
+
+
 ### Slate manage shadow follow-ups (still record only)
 
 
@@ -4182,6 +4220,24 @@ Tests: `t_refused_tol.py` (30-row floor, bootstrap-includes-zero data that passe
 pick battery, shadow marker on ok / restricted / failed, report counts with older and failed rows, migration note-once and retry, parity;
 mutants for each).
 
+
+### Refused-offer tolerance, Stage 2: live tolerance (`refused_tol_live`, OFF by default, MONEY)
+
+Stage 1 (record-only shadow) and its follow-ups wait for `refused_tol_pick` to name a tolerance in a league on the loosening-grade gate. Stage 2 is the roadmap's "live tolerance, per league, OFF by default, Opus money review". This is the most conservative reading of it.
+
+- **What it does.** An automatic PROFIT sale whose retry offer `_accept_with_retries` would refuse ("offer too low") is taken instead when the offer is within the league's tolerance of the smart-sell bar (`offer >= bar * (1 - t)`), t being the SMALLEST of 2 / 4 / 8% whose own strict, loosening-grade gate QUALIFIES for that league (`refused_tol_pick`: 30+ scored rows, strict se 3.0, seeded bootstrap above 0, 3-tolerance correction). Per league only: the "all" row never acts and a league never borrows another's pick.
+- **Switch `refused_tol_live`**: strict shared flag, default OFF (CFG default, `SHARED_KEYS`, the engine's and the watcher's synced lists; no settings-page toggle, same as `slate_manage_live`). Off or unreadable = `rtl_take` answers None at once and every round is byte-identical to Stage 1.
+- **Never** for a tap, a loss cut, a one-try chooser or full-slate sale, Flexible's own verdict, while Kalshi's sale restriction holds, or when the net-of-fee cost floor fails (the same pure rule `rfo_would` that Stage 1 scored; a profit sale must also carry a cost floor). The `low = ...` line is unchanged; the tolerance only runs after it, for `fx is None and auto`.
+- **Fail closed.** No league pick, a pick older than 6 hours, an unreadable switch, a tolerance outside 2 / 4 / 8%, any error = refuse exactly as before.
+- **Profit rows only.** `rtl_refresh` reads only `refused_offer` rows with purpose `take a profit` (in the query and again in code), and `rfo_note` now scores loss-cut and tap rows 0 for every tolerance, so loss-cut offers can never earn a profit-sale tolerance.
+- **Budget.** At most `RTL["day_max"]` = 2 tolerated sales per league per panel day (4 a.m. Pacific, `_panel_day`, like the other daily caps), kept in `refused_tol_budget.json` next to the engine (atomic write BEFORE the sale goes on, the whole read-and-write under `file_lock` (across the watcher, shadow and web app processes) plus a thread lock; only past days are dropped), so a restart never resets it. An unreadable file or a failed write means the brake is spent (refuse). One sale's retries count once (keyed by the sale's start time); any new sale, even of the same ticker, checks again. A count brake, not a decision bar: whether to sell is still the per-offer rule above, per game state (the bar is the existing state-aware smart-sell line).
+- **Evidence stays live.** `rtl_refresh` (from `rfo_tick`, switch on only, at most every 10 minutes) re-reads the history file and replaces the picks, so a league whose later-offer record turns loses its tolerance at the next refresh. A tolerated sale is also recorded as a `refused_offer` row (a profit-sale row, would answers included, later offers still followed), so the gate keeps getting evidence.
+- **Everything else still binds**: Pause, Auto cash-out, the daily cap, the outer limits, the account re-check before every retry, the 3-try limit, rule 8. The accept path after the decision is untouched.
+- **Visibility.** `info["tolerance"]` on the round's record; hourly console line `refused_tol_live: leagues with a tolerance: ..; tolerated sales so far: ..` (counts and percentages only, no dollars).
+- **Not done**: no loss-cut tolerance (Stage 1's evidence mixed both purposes, so live use is limited to the profit subset), no larger-than-8% step, no change to the first offer's check, no tolerance for Flexible.
+- **Money movement: yes** (a sale that was refused can now go through at a price up to 8% under the bar, only where the league's own record supports it). Needs an Opus money review before the switch is ever turned on.
+
+Tests: `t_refused_tol_live.py` (off identical; per-league and tolerance edges; stale, junk and unreadable cases; tap, cut, one-try, Flexible, restriction, cost floor, Pause; budget and once-per-sale; refresh per league, throttle and lapse; wiring scans; 7 mutants). `t_refused_tol.py`'s source scan now lists `rtl_refresh` / `rtl_take` as the only live readers.
 
 ### Chooser: count a priceless leg once per gap (diagnostics only)
 
@@ -4283,8 +4339,22 @@ Six small follow-ups from the release 176 reviews. None changes a gate, a cap or
 **Known limitation (documented, not fixed): shared-market accounting after a double down.** A double down buys more contracts of the SAME
 market, so the original bet and the extra contracts share one position. The per-bet records (the original bet and its `real#dd` item) cannot
 split that position, so they fall back to held-to-the-end profit and loss rather than a per-order figure. Only the chooser hedge after a double
-down is blocked (above); the older rule-based hedge and the chooser cut are not, and neither is affected by this note. A full fix needs the
-position split by order, which is a larger change.
+down is blocked (above); the older rule-based hedge and the chooser cut are not, and neither is affected by this note. **Split record (record only,
+added later):** `panel_settle` now also writes `pl_split`, `split_role` (original | addon) and `split_src` on each order of a doubled position, from
+the ledger row's payout shared by contracts and its cost by stake (`_panel_split_pl`, fails closed to nothing). `pl`, `pl_real`, `pl_src` and every
+reader of them (Full auto limits, brake, paper gate, evidence) are unchanged; `tools/dd_split_report.py` prints counts and return on stake only.
+Details:
+
+A double down buys more contracts of the SAME market, so Kalshi's ledger holds one row for the original order and the add-on. The per-bet records could not split it and fell back to held-to-the-end profit and loss. This PR RECORDS each order's own result so a later gated PR can judge the add-on on its own. It changes what gets reported, not what gets bought or sold.
+
+- `_panel_split_pl` (called from `panel_settle`, real mode only, once per item) writes `pl_split`, `split_role` (`original` or `addon`) and `split_src` (`ledger_pro_rata`) on a doubled position's two panel items. The finished ledger row's payout is shared by each order's contracts (`pays`) and its cost by each order's stake, so the two figures add up to the row's real profit. A whole-position sale is split the same way (one average price assumed).
+- Fails closed: not exactly one original and one add-on, an unfinished or non-matching ledger row (another buy shares it), junk or non-finite numbers, or any error all write nothing and the item keeps its old numbers.
+- `pl`, `pl_real`, `pl_src`, `panel_pl`, `panel_record`, Full auto's limits and brake, the paper gate, the chooser's double-down gate and every evidence report are untouched (source-scan test). No new setting, order, size or price.
+- `tools/dd_split_report.py` (read-only history, no network): orders, wins and return on stake in percent per role, plus a `RESULT dd_split_counts` line. No dollars.
+
+Not done (deliberately): making `panel_pl`, the loss limit, or the chooser's double-down gate read the split. That would change live behaviour and needs its own default-OFF switch, the evidence from this record and an Opus money review.
+
+Tests: `t_dd_split_accounting.py`.
 
 ### Chooser edge diagnostics (#1039, #221; measure only)
 

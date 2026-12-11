@@ -315,17 +315,17 @@ def owners(pattern):
         if re.search(pattern, line):
             got.add(cur)
     return got
-ALLOWED = {"rfo_would", "rfo_note", "_rfo_table", "refused_tol_gate_rows", "refused_tol_pick", "rfo_gate_note", "rfo_tick", None}   # None = the module-level column constants
+ALLOWED = {"rfo_would", "rfo_note", "_rfo_table", "refused_tol_gate_rows", "refused_tol_pick", "rfo_gate_note", "rfo_tick", "rtl_refresh", "rtl_take", None}   # rtl_*: Stage 2 (t_refused_tol_live.py), the only live readers, behind `refused_tol_live`   # None = the module-level column constants
 hits = owners(r"would_[248]\b|RFO_WOULD_COLS|refused_tol_gate_rows|rfo_would\b|rfo_gate_note")
 ok("the shadow columns and gate are read only inside the recorder / gate / note functions (readers: %s)" % ",".join(sorted(str(x) for x in hits)),
    hits <= ALLOWED)
-ok("no sell, accept, offer or flex function is among the readers", not any(h_ and re.search(r"accept|sell|cash|flex|offer_|buy|trade", h_) for h_ in hits - {"rfo_note", "rfo_would", "_rfo_table"}))
+ok("no sell, accept, offer or flex function is among the readers", not any(h_ and re.search(r"accept|sell|cash|flex|offer_|buy|trade", h_) for h_ in hits - {"rfo_note", "rfo_would", "_rfo_table", "rtl_refresh", "rtl_take"}))
 asrc = inspect.getsource(E._accept_with_retries)
 ok("_accept_with_retries never mentions the shadow rule, its columns or its gate", not re.search(r"would_|rfo_would|refused_tol|RFO_WOULD|rfo_gate", asrc))
 ok("the `low` line is exactly today's", 'low = (o["offer"] < bar or (floor is not None and net_ < floor - 0.005)) if fx is None else not fx["ok"]' in asrc
    and "rfo_note(ticker, o, bar, floor, net_, fx, h, attempt, info, auto)" in asrc)
 for other in ("watcher/combo_watcher.py",):
     ws = open(os.path.join(os.environ["REPO"], other)).read()
-    ok("the watcher never reads the shadow columns (%s)" % other, not re.search(r"would_[248]\b|refused_tol", ws))
+    ok("the watcher never reads the shadow columns (%s)" % other, not re.search(r"would_[248]\b|refused_tol(?!_live)", ws))
 sp = [f for f in os.listdir(os.path.join(os.environ["REPO"], "watcher", "spa"))]
 ok("the web app never reads them", not any(re.search(r"would_[248]\b|refused_tol", open(os.path.join(os.environ["REPO"], "watcher", "spa", f), errors="ignore").read()) for f in sp))
