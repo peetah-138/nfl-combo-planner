@@ -27061,14 +27061,14 @@ def fa_check(st=None, paused=False, may_trade=True, now=None, read_positions=Fal
         b.append("Paused itself: " + brake["why"])
     if out["room_entry"] < PANEL_OWN_MIN:
         if hedge_unreadable:                              # fail closed, but say why in plain words: never "$135 of $100 spent"
-            b.append("Full auto couldn't read today's hedge record, so it's holding off for now.")
+            b.append("Full auto can't read today's hedge record, so it's holding off for now.")
         elif live_unreadable:
-            b.append("Full auto couldn't read its live-entry record, so it's holding off for now.")
+            b.append("Full auto can't read its record of in-game bets, so it's holding off for now.")
         else:
             _cut = (f" Autopilot has cut it to {caut['pct']}% of your usual {money(st['cap'])}." if caut["level"] else
                     f" Autopilot only lets it use {round(cap_use * 100):g}% of your usual {money(st['cap'])}." if cap_use < 1 - 1e-9 else "")
             b.append(f"Today's spending cap is used up: {money(spent_shown)} of {money(cap_eff)} spent." + _cut
-                     + (" A hedge with no recorded cost is counted at its limit." if hedge_standin > 0 else "")
+                     + (f" A hedge with no recorded cost is counted at {money(hedge_cap_now())}, the most one hedge may spend." if hedge_standin > 0 else "")
                      + ("" if out["room"] < PANEL_OWN_MIN else f" The last {money(out['room'] - out['room_entry'])} is kept for hedges."))
     slot_msg = f"{open_n} bets are open, the most it allows is {mo}."
     if out["slots"] <= 0:
