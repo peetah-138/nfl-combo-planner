@@ -13501,7 +13501,7 @@ def _accept_with_retries(ticker, o, h, label, frac, agreed, floor=None):
                 if tol_:
                     low = False
                     info["tolerance"] = tol_
-                    rfo_note(ticker, o, bar, floor, net_, fx, h, attempt, info, auto)   # keep the evidence flowing: the taken offer is recorded like a refused one (later offers are still followed)
+                    rfo_note(ticker, o, bar, floor, net_, fx, h, attempt, info, auto, tolerated=True)   # recorded for reporting only, marked tolerated: the gate never reads its own sales as evidence
             if low:
                 MINE["cash"][ticker] = o              # floor: a profit-taking sale: not below cost (unless Flexible judges waiting worse)
                 why = "new"
@@ -43664,7 +43664,7 @@ RFO = {"on": True, "gap": 120, "buf_max": 200, "max_rows": 5000, "days": 90, "fo
        "tol_min_n": 30, "mig_retry": 21600.0}     # tol_min_n = ECG["strict_min_n"], the bar a LOOSENING step clears; a failed column migration is retried every 6 hours, noted once
 RFO_BUF = {"rows": [], "seen": {}, "lock": threading.Lock(), "ddl": None, "mig_db": None, "mig_at": 0.0}
 RFO_COLS = ("ts", "ticker", "league", "purpose", "auto", "rnd", "ratio_bar", "ratio_floor", "offer_share", "p_start", "p_now", "p_trend",
-            "first_fail", "fail_note", "would_2", "would_4", "would_8", "shadow_ok")
+            "first_fail", "fail_note", "would_2", "would_4", "would_8", "shadow_ok", "tolerated")
 RFO_WOULD_COLS = ("would_2", "would_4", "would_8")      # (Stage 1, shadow) 1 = a tolerance of 2% / 4% / 8% under the bar would have taken this offer, 0 = not, null = unknown or a restriction
 
 
@@ -43677,13 +43677,13 @@ def _rfo_table():
     ok = store_x("create table if not exists refused_offer(id integer primary key autoincrement, ts real, ticker text, league text, "
                  "purpose text, auto integer, rnd integer, ratio_bar real, ratio_floor real, offer_share real, p_start real, "
                  "p_now real, p_trend real, first_fail text, fail_note text, b5 real, b15 real, b30 real, l30 real, "
-                 "sold_later integer, outcome text, done real, would_2 integer, would_4 integer, would_8 integer, shadow_ok integer)") is not None
+                 "sold_later integer, outcome text, done real, would_2 integer, would_4 integer, would_8 integer, shadow_ok integer, tolerated integer)") is not None
     ok = store_x("create index if not exists refused_offer_ts on refused_offer(ts)") is not None and ok
     if ok and RFO_BUF["mig_db"] is db and time.time() - RFO_BUF["mig_at"] < RFO["mig_retry"]:
         return False                                        # a migration that failed on this file waits out its retry gap (and was noted once)
     if ok:                                                  # a file made before the shadow columns existed: add them (once per open file)
         have = {r.get("name") for r in store_rows("pragma table_info(refused_offer)")}
-        bad = [c for c in RFO_WOULD_COLS + ("shadow_ok",) if c not in have and _add_column("refused_offer", c, "integer", quiet=True) is None]
+        bad = [c for c in RFO_WOULD_COLS + ("shadow_ok", "tolerated") if c not in have and _add_column("refused_offer", c, "integer", quiet=True) is None]
         if bad:
             ok = False
             if RFO_BUF["mig_db"] is not db:                 # ONE console line per open file, however long the failure lasts
@@ -43736,8 +43736,8 @@ def rfo_would(offer, bar, net, floor, auto, one, fx, held, tols=None):
     return out
 
 
-def rfo_note(ticker, o, bar, floor, net, fx, h, attempt, info, auto):
-    """Queues one refused-offer row (ratios only). At most one per combo per RFO['gap'] seconds. Never raises, trades nothing. No network and no database call: the only I/O is one small read of Kalshi's
+def rfo_note(ticker, o, bar, floor, net, fx, h, attempt, info, auto, tolerated=False):
+    """Queues one refused-offer row (ratios only). `tolerated=True` marks an offer the live tolerance TOOK (a sale, not a refusal): it is kept for reporting but never scored as tolerance evidence. At most one per combo per RFO['gap'] seconds. Never raises, trades nothing. No network and no database call: the only I/O is one small read of Kalshi's
     restriction file (`restriction_holding`, for the shadow answers)."""
     try:
         if not RFO["on"] or not ticker or not isinstance(o, dict):
@@ -43753,7 +43753,7 @@ def rfo_note(ticker, o, bar, floor, net, fx, h, attempt, info, auto):
         first = tries[0] if tries else {}
         purpose = ("cut a loss" if getattr(_CASH_CTX, "cutting", False) else "take a profit") if auto else "tap"
         row = {"ts": now, "ticker": ticker, "league": _rfo_league(ticker), "purpose": purpose, "auto": int(bool(auto)),
-               "rnd": int(attempt),
+               "rnd": int(attempt), "tolerated": int(bool(tolerated)),
                "ratio_bar": _rfo_num(offer / float(bar)) if bar and float(bar) > 0 else None,
                "ratio_floor": _rfo_num(float(net) / float(floor)) if floor and float(floor) > 0 and net is not None else None,
                "offer_share": _rfo_num(offer / n) if n > 0 else None, "p_start": p_start, "p_now": p_now,
@@ -43941,7 +43941,8 @@ def rfo_gate_note(now):
         if not RFO["on"] or now - RFO["noted"] < RFO["note_every"]:
             return
         RFO["noted"] = now
-        rows = store_rows("select ts, league, offer_share, l30, would_2, would_4, would_8 from refused_offer") or []
+        rows = [r for r in (store_rows("select ts, league, offer_share, l30, would_2, would_4, would_8, tolerated from refused_offer where coalesce(tolerated, 0) = 0") or [])
+                if not r.get("tolerated")]      # a tolerated sale is not a refusal: never evidence
         g = refused_tol_gate_rows(rows)
         parts = []
         for t in RFO["tols"]:
@@ -43964,7 +43965,7 @@ def rfo_gate_note(now):
 # pick, a league-day budget (RTL["day_max"] tolerated SALES per league per day; one sale's retries count once) used up, or any error = refuse exactly as before. The accept path after the
 # decision is untouched, so Pause, Auto cash-out, the daily cap, the outer limits and the account re-check before each retry all still bind. It reads memory
 # only on the sell path; `rtl_refresh` (from `rfo_tick`, at most every 10 minutes, switch on only) reads the history file. A tolerated take is not a
-# refusal, so it leaves no `refused_offer` row; the gate keeps re-reading the rows that remain and the league pick lapses when evidence turns.
+# refusal: its `refused_offer` row is marked `tolerated=1` (kept for reporting) and `rtl_refresh` / the hourly note leave it out of the evidence, so the gate never feeds on its own sales; the league pick lapses when evidence turns.
 RTL = {"at": 0.0, "pick": {}, "gap": 600.0, "ttl": 6 * 3600.0, "day_max": 2, "total": {}, "noted": 0.0, "seen": {}}   # day_max = tolerated sales per league per panel day (4 a.m. Pacific, like the other daily caps; kept in a small file, so a restart never resets it)
 RTL_LOCK = threading.Lock()
 RTL_PROFIT = "take a profit"      # the only purpose whose rows may earn, or use, a tolerance: loss-cut and tap rows never count
@@ -43984,8 +43985,8 @@ def rtl_refresh(now):
     try:
         if rtl_on() is not True or now - RTL["at"] < RTL["gap"]:
             return
-        rows = [r for r in (store_rows("select ts, league, offer_share, l30, would_2, would_4, would_8, purpose from refused_offer where purpose = ?",
-                                       (RTL_PROFIT,)) or []) if r.get("purpose") == RTL_PROFIT]     # profit-sale rows only (query AND here): loss-cut offers never earn a profit-sale tolerance
+        rows = [r for r in (store_rows("select ts, league, offer_share, l30, would_2, would_4, would_8, purpose, tolerated from refused_offer where purpose = ? and coalesce(tolerated, 0) = 0",
+                                       (RTL_PROFIT,)) or []) if r.get("purpose") == RTL_PROFIT and not r.get("tolerated")]     # profit-sale refusals only (query AND here): loss-cut offers never earn a profit-sale tolerance, and tolerated SALES never feed the gate that allowed them
         pick = refused_tol_pick(refused_tol_gate_rows(rows))
         with RTL_LOCK:
             RTL["pick"] = {g: t for g, t in pick.items() if g != "all" and t is not None and t in RFO["tols"]}

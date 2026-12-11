@@ -7980,3 +7980,5 @@ headers, JWTs, the `cw` cookie, sensitive `key=value`/JSON pairs, non-allowliste
 paths, long random strings, balance/pot amounts; autosell records are field-allowlisted (`LOG_FIELDS`). Tickers and per-trade amounts
 are kept. It never takes a lock and never touches a money path; Pause, the Pi and rule 8 are unaffected. Tests: `t_logs_redact.py`,
 `t_logs_failclosed.py`, `t_logs_auth.py`, `t_logs_readonly.py`, `t_logs_caps.py`, `t_logs_allowlist.py`, `t_logs_default_off.py`.
+
+**Post-192 follow-up (refused-offer tolerance evidence).** Default-ON record change: `refused_offer` rows for loss cuts and taps no longer score the 2/4/8% tolerances (`would_2/4/8` = 0), and a new `tolerated` column (added by the `_rfo_table` migration) marks a row recorded for a sale the live tolerance took (`tolerated=1`). `rtl_refresh` and the hourly gate note leave tolerated rows out, so the gate never reads its own sales as evidence; they stay in the table for reporting. `refused_tol_live` stays default OFF. `refused_tol_budget.json` is git-ignored.

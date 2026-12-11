@@ -137,6 +137,9 @@ ok("E a loss-cut row is recorded but never scored for a tolerance (would_* all 0
 E.RFO_BUF["rows"].clear(); E.RFO_BUF["seen"].clear(); setup()
 r = run(offer=8.9)
 ok("E a tolerated sale leaves a row (evidence keeps flowing), marked a profit sale", taken(r) and E.RFO_BUF["rows"] and E.RFO_BUF["rows"][-1]["purpose"] == "take a profit")
+ok("E the tolerated row carries tolerated=1 (a sale, not a refusal)", E.RFO_BUF["rows"][-1].get("tolerated") == 1)
+E.RFO_BUF["rows"].clear(); E.RFO_BUF["seen"].clear(); setup(); r = run(offer=8.5)
+ok("E a plain refusal carries tolerated=0", refused(r) and E.RFO_BUF["rows"] and E.RFO_BUF["rows"][-1].get("tolerated") == 0)
 E.rfo_note = lambda *a, **k: None
 setup(); real = E.rfo_would; E.rfo_would = lambda *a, **k: 1 / 0
 ok("E a broken rule: refuse, no raise", refused(run(offer=8.9))); E.rfo_would = real
@@ -151,7 +154,6 @@ def mutant(fn, old, new):
 # E2 two processes at once: the count must not come up short
 import threading
 def race():
-    open(E._rtl_budget_file(), "w").write("{}") if False else None
     try: os.remove(E._rtl_budget_file())
     except OSError: pass
     real_sj = E.save_json
@@ -182,7 +184,7 @@ rng = random.Random(7)
 def row(i, lg, l30, w=(1, 1, 1), purpose="take a profit"):
     return (1000.0 + i, lg, 0.8, l30, w[0], w[1], w[2], purpose)
 E.store_x("drop table if exists refused_offer")
-E.store_x("create table refused_offer(id integer primary key autoincrement, ts real, ticker text, league text, offer_share real, l30 real, would_2 integer, would_4 integer, would_8 integer, purpose text)")
+E.store_x("create table refused_offer(id integer primary key autoincrement, ts real, ticker text, league text, offer_share real, l30 real, would_2 integer, would_4 integer, would_8 integer, purpose text, tolerated integer)")
 def fill(rows):
     E.store_x("delete from refused_offer")
     for ts, lg, sh, l30, a, b, c, pu in rows:
@@ -212,13 +214,29 @@ fill(good + [row(100 + i, "nfl", 1.5, (1, 1, 1), "cut a loss") for i in range(60
 E.RTL.update(at=0.0, pick={}); E.rtl_refresh(NOW + 9000)
 ok("F cut rows that would hurt do not block a profit record either", E.RTL["pick"] == {"nfl": 0.04})
 fill([row(i, "nfl", 0.85 + (0.01 if i % 2 else -0.01), (0, 1, 1), "cut a loss") for i in range(40)])
-real_rows = E.store_rows; E.store_rows = lambda q, a=(): real_rows(q.replace(" where purpose = ?", ""), ())
-mf = mutant(E.rtl_refresh, 'if r.get("purpose") == RTL_PROFIT]', 'if True]')
+real_rows = E.store_rows; E.store_rows = lambda q, a=(): real_rows(q.replace(" where purpose = ? and", " where"), ())
+mf = mutant(E.rtl_refresh, 'if r.get("purpose") == RTL_PROFIT and', 'if True and')
 E.RTL.update(at=0.0, pick={}); setup(); E.RTL.update(at=0.0, pick={}); mf(NOW + 9000)
 ok("F mutant caught: the purpose filter dropped (cut rows would then earn a pick)", E.RTL["pick"] == {"nfl": 0.04}); E.store_rows = real_rows
 E.RTL.update(at=0.0, pick={})
 src = inspect.getsource(E.rtl_refresh)
 ok("F per league only: 'all' is dropped", '!= "all"' in src)
+# F2 tolerated sales are recorded but never evidence
+fill([row(i, "nfl", 0.85 + (0.01 if i % 2 else -0.01), (0, 1, 1)) for i in range(40)])
+E.store_x("update refused_offer set tolerated = 1")
+E.RTL.update(at=0.0, pick={}); E.rtl_refresh(NOW + 9000)
+ok("F2 profit rows that would qualify the league, all marked tolerated, earn NO tolerance", E.RTL["pick"] == {})
+fill([row(i, "nfl", 0.85 + (0.01 if i % 2 else -0.01), (0, 1, 1)) for i in range(40)])
+E.store_x("update refused_offer set tolerated = 0")
+E.RTL.update(at=0.0, pick={}); E.rtl_refresh(NOW + 9000)
+ok("F2 the same rows unmarked do qualify (control)", E.RTL["pick"] == {"nfl": 0.04})
+E.store_x("update refused_offer set tolerated = 1")
+real_rows = E.store_rows; E.store_rows = lambda q, a=(): real_rows(q.replace(" and coalesce(tolerated, 0) = 0", ""), a)
+mt = mutant(E.rtl_refresh, ' and not r.get("tolerated")]', ']')
+E.RTL.update(at=0.0, pick={}); setup(); E.RTL.update(at=0.0, pick={}); mt(NOW + 9000)
+ok("F2 mutant caught: tolerated filter dropped (the gate would feed on its own sales)", E.RTL["pick"] == {"nfl": 0.04}); E.store_rows = real_rows
+E.RTL.update(at=0.0, pick={})
+ok("F2 the hourly note leaves tolerated rows out too", "coalesce(tolerated, 0) = 0" in inspect.getsource(E.rfo_gate_note))
 
 # G
 i = ENG.index("# ---- (#179) refused-offer tolerance, STAGE 2"); j = ENG.index("def _lcs_held_late_combo")
