@@ -4361,9 +4361,14 @@ A double down buys more contracts of the SAME market, so Kalshi's ledger holds o
 - `pl`, `pl_real`, `pl_src`, `panel_pl`, `panel_record`, Full auto's limits and brake, the paper gate, the chooser's double-down gate and every evidence report are untouched (source-scan test). No new setting, order, size or price.
 - `tools/dd_split_report.py` (read-only history, no network): orders, wins and return on stake in percent per role, plus a `RESULT dd_split_counts` line. No dollars.
 
-Not done (deliberately): making `panel_pl`, the loss limit, or the chooser's double-down gate read the split. That would change live behaviour and needs its own default-OFF switch, the evidence from this record and an Opus money review.
+Not done (deliberately): the chooser's double-down gate still does not read the split (see the switch below).
 
 Tests: `t_dd_split_accounting.py`.
+
+**Split in Full auto's loss limit (LIVE, tighten-only; NEEDS OPUS MONEY REVIEW).** `dd_split_overrides(rows)` returns `{id(item): pl_split}` for the settled orders of a doubled position whose split record is complete and consistent AND reads worse than the held-to-the-end figure; `panel_pl(c, ov)` returns that figure when given the map. `fa_check` uses it for `pl` (bankroll free), the losing run and `loss_today` only. Fail closed: a position counts only when its market holds exactly two settled real combo orders (one original, one add-on matching `doubledown`), both with a finite `pl_split`, the right `split_role`, `split_src == ledger_pro_rata`, a positive stake and no loss beyond the stake (plus a little for fees). A missing, unreadable, inconsistent or partial row, a third buy, or any error contributes nothing and the old value stands. A value is only ever replaced by a LOWER one, so the loss limit can never look better than the old way. Not changed: `panel_pl` without the map (reports, `panel_record`, the paper gate), `_fa_caution_eval`, `_fa_extra_loss`, the watcher.
+**Reserved switch `dd_split_gate` (default OFF, strict `shared_flag`, in `SHARED_KEYS` and both watcher lists).** Any future read of the split that could enable or enlarge a buy (the double-down gate) must sit behind `dd_split_gate_on()`. Nothing reads it yet and it has no Settings row.
+
+Tests: `t_dd_split_accounting.py`, `t_dd_split_loss_limit.py` (partial ledgers, mutants, never-looks-better sweep, switch).
 
 ### Chooser edge diagnostics (#1039, #221; measure only)
 
