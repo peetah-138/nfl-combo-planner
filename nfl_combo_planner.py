@@ -26787,6 +26787,23 @@ _FA_AT_DONE = re.compile(r'"at":\s*([0-9]+(?:\.[0-9]+)?)(?=\s*[,}])')   # a fini
 _FA_AT_CUT = re.compile(r'"at":\s*[0-9.]*\s*$')                             # a stamp cut off at the end of the line
 
 
+def _fa_bad_line_day(line):
+    """The panel day a line that is NOT clean JSON provably belongs to, else None (unknown). The line is cut at every `{"` (each is a possible row
+    start: a crash leaves a half row and the next append glues on). It is provably old only if EVERY piece carries a COMPLETE "at" stamp; the answer
+    is the LATEST of them (so a piece stamped today makes the line today's). A piece with no stamp, a stamp cut off mid-number, or a stamp that only
+    a nested object carried makes the line unknown. The caller fails closed on today or unknown, so a bad line never hides today's hedge spend."""
+    best = None
+    for piece in re.split(r'(?=\{")', line):
+        if not piece.strip():
+            continue
+        got = [float(x) for x in _FA_AT_DONE.findall(piece)]
+        if not got or _FA_AT_CUT.search(piece.rstrip()):
+            return None
+        d = _panel_day(max(got))
+        best = d if best is None or d > best else best
+    return best
+
+
 def fa_hedge_spend(day, fallback):
     """Dollars the app's AUTOMATIC hedges bought on panel day `day` (the sale log's 'hedged' rows and the 'hedge check' rows, whose fill is unknown, so
     their whole cost counts): the per-game chooser's hedge and the old auto-hedge. Counted once per combo (the larger of its rows, so a second 'check'
@@ -26805,21 +26822,30 @@ def fa_hedge_spend(day, fallback):
         by, anon, pending = {}, 0.0, False
         with open(SELL_LOG, encoding="utf-8", errors="replace") as f:     # a stray bad byte becomes a bad line below, never a frozen cap
             for line in f:
-                got = [float(x) for x in _FA_AT_DONE.findall(line)]       # every COMPLETE "at" stamp on the line (a glued line has several); the latest decides
-                stamp = _panel_day(max(got)) if got else None
-                if pending and stamp is not None:        # a bad hedge line with no trustworthy stamp: it is old only if the next stamped row is from an earlier day
-                    if stamp >= day:
-                        return float(fallback)
-                    pending = False
-                if '"hedged"' not in line and '"hedge check"' not in line:
+                if not line.strip():
                     continue
                 try:
                     r = json.loads(line)
-                except ValueError:                       # a half-written or corrupt hedge line (even one with a later row glued on): old only if every stamp on it is complete and earlier
-                    if stamp is not None and stamp >= day:
+                except ValueError:                       # ANY line that is not clean JSON could be a damaged hedge row of today: no room unless it is PROVABLY from an earlier day
+                    v = _fa_bad_line_day(line)
+                    if v is not None and v >= day:
                         return float(fallback)
-                    if stamp is None or _FA_AT_CUT.search(line):
-                        pending = True
+                    if v is None:
+                        pending = True                   # unknown day: fail closed unless the next stamped row is from an earlier day
+                    else:
+                        pending = False                  # provably earlier than today: it also vouches for any earlier unknown line
+                    continue
+                stamp = None
+                if isinstance(r, dict):
+                    try:
+                        stamp = _panel_day(float(r.get("at")))
+                    except (TypeError, ValueError):
+                        stamp = None
+                if pending and stamp is not None:
+                    if stamp >= day:
+                        return float(fallback)
+                    pending = False
+                if not isinstance(r, dict):
                     continue
                 if r.get("result") not in ("hedged", "hedge check") or _panel_day(float(r.get("at") or 0)) != day:
                     continue

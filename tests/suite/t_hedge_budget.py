@@ -132,6 +132,72 @@ ok("a non-UTF8 byte does not freeze the cap", E.fa_hedge_spend(DAY, 100.0) == 4.
 with open(E.SELL_LOG, "wb") as f:
     f.write(('{"result": "hedged", "hedge_cost": 3.0, "at": %d, "x": "' % OLD).encode() + b'\xff"}\n' + good_today.encode())
 ok("a non-UTF8 byte inside an old hedge row is ignored, today's still counts", E.fa_hedge_spend(DAY, 100.0) == 4.0)
+def hrow(at, t="T1", c=40.0):
+    return json.dumps({"combo": "A vs B", "ticker": t, "kind": "combo", "note": "per-game hedge", "result": "hedged", "hedge_cost": c, "at": at, "when": "x", "picks": ["a", "b"], "mins_left": 10}) + "\n"
+def srow(at):
+    return json.dumps({"combo": "Z", "ticker": "Z", "result": "skipped", "why": "w", "at": at, "picks": ["q"], "mins_left": 3}) + "\n"
+cut = lambda s_, needle: s_[:s_.index(needle)]
+wr([cut(hrow(int(NOW)), '"result"') + srow(int(NOW))])
+ok("today's hedge cut before its result key, glued to a today row, fails closed", E.fa_hedge_spend(DAY, 100.0) == 100.0)
+wr([cut(srow(OLD), '"picks"') + cut(hrow(int(NOW)), '"at"')])
+ok("an old partial row with a complete stamp does not vouch for a today hedge cut before its stamp", E.fa_hedge_spend(DAY, 100.0) == 100.0)
+wr([json.dumps({"ticker": "T5", "result": "hedged", "hedge_cost": 40.0, "chooser": {"at": 1}, "at": int(NOW)})[:60]])
+ok("a stamp only a nested object carried does not make a bad line old", E.fa_hedge_spend(DAY, 100.0) == 100.0)
+wr([cut(srow(OLD), '"picks"') + "\n", good_today])
+ok("an old partial row with a complete stamp followed by today's row is still ignored", E.fa_hedge_spend(DAY, 100.0) == 4.0)
+wr(['{"result": "skipped", "ticker": "Z", "ti\n', json.dumps({"result": "skipped", "at": OLD + 5}) + "\n", good_today])
+ok("an unstamped bad line followed by an earlier-day row is ignored", E.fa_hedge_spend(DAY, 100.0) == 4.0)
+
+# ---- fuzz: damage real writer-format rows at random places. Never undercount; old-only damage after the stamp costs nothing.
+import random
+rng = random.Random(1123)
+def hedge_total(rows):
+    by = {}
+    for r_ in rows:
+        if r_["result"] == "hedged" and E._panel_day(r_["at"]) == DAY:
+            by[r_["ticker"]] = max(by.get(r_["ticker"], 0.0), r_["hedge_cost"])
+    return round(sum(by.values()), 2)
+def mkrow(i, today, hedge):
+    at = int(NOW) - i if today else OLD - i * 60
+    d = {"combo": "G%d vs H" % i, "ticker": "TK%d" % i, "kind": "combo", "note": "per-game hedge", "side": "yes", "n1": 1, "n2": 2, "n3": 3, "n4": 4,
+         "result": "hedged" if hedge else "skipped", "at": at, "when": "x", "picks": ["a", "b"], "mins_left": 10}
+    if hedge:
+        d["hedge_cost"] = float(5 + i)
+    return d
+bad_today = bad_old = 0
+for trial in range(600):
+    n = rng.randint(3, 9)
+    rows = [mkrow(i, False, rng.random() < 0.5) for i in range(rng.randint(0, 3))] + [mkrow(i, True, rng.random() < 0.5) for i in range(n)]
+    rows.sort(key=lambda r_: r_["at"])
+    lines = [json.dumps(r_) + "\n" for r_ in rows]
+    k = rng.randrange(len(lines))
+    ln = lines[k].rstrip("\n")
+    op = rng.choice(["cut", "cut_glue", "quote", "brace"])
+    if op in ("cut", "cut_glue"):
+        pos = rng.randrange(1, len(ln))
+        damaged = ln[:pos] + ("" if op == "cut_glue" else "\n")
+    elif op == "quote":
+        qs = [i for i, ch in enumerate(ln) if ch == '"']
+        q = rng.choice(qs); damaged = ln[:q] + ln[q + 1:] + "\n"
+    else:
+        pos = rng.randrange(1, len(ln)); damaged = ln[:pos] + "{" + ln[pos:] + "\n"
+    try:
+        json.loads(damaged); continue                     # still clean JSON: not a damaged line
+    except ValueError:
+        pass
+    stamp_end = ln.index('"at": ') + len('"at": ') + len(str(rows[k]["at"])) + 1      # just past the stamp and its comma
+    lines2 = list(lines); lines2[k] = damaged
+    truth = hedge_total(rows)
+    wr(lines2)
+    got = E.fa_hedge_spend(DAY, 1000.0)
+    today = E._panel_day(rows[k]["at"]) == DAY
+    if got < truth - 0.005:
+        ok("fuzz never undercounts (trial %d %s k=%d %r got %s truth %s)" % (trial, op, k, damaged[:80], got, truth), False)
+    if not today and op != "quote" and (pos >= stamp_end if op != "brace" else False) and got != truth and not (op == "cut_glue" and k + 1 < len(lines) and E._panel_day(rows[k + 1]["at"]) == DAY):
+        ok("fuzz: an old row cut after its stamp costs nothing (trial %d %r got %s truth %s)" % (trial, damaged[:80], got, truth), False)
+    bad_today += today; bad_old += not today
+ok("fuzz ran damaged rows on both days", bad_today > 50 and bad_old > 20)
+ok("fuzz finished without an undercount", True)
 os.remove(E.SELL_LOG)
 
 # ---- the cache never serves stale numbers
