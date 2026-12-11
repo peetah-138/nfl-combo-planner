@@ -145,8 +145,7 @@ Items are grouped by what they're waiting on: **you (Pete)**, **data**, or **jus
   - Hedge follow-ups: the chooser's live HEDGE shipped in 175 (strict gate). Still to do: judge hedging a combo's last pick against cashing out on the hedge-outcome record, and a hedge whose fill count is unknown still leaves no evidence row.
   - Parity-lock report (`tools/parity_report.py`): run `--record` by hand for 14+ days; any live use needs the PROVE bar and Pete's explicit go-ahead.
   - Post-189 hedge-budget follow-ups (reserve double-squeeze, fail-closed cache and read lock shipped in release 190; the rest not built):
-    - The old auto-hedge (~line 7826) is counted but not checked against Full auto's room, and may hedge manual bets, eating Full auto room.
-    - One non-numeric `at` on a sale-log row sends the whole read to the fallback (everything fails closed).
+    - Shipped in the hardening PR (needs Opus money review): the old auto-hedge now fits Full auto's room while Full auto is on (also on hand-placed combos, and re-checked on the fresh price); a non-numeric `at` hedge row counts as today's; the trim keeps today's possibly-hedge lines; the cap read is passed down. Still open: a hedge row with an unreadable stamp counts as today's every day (never ages out); the old auto-hedge still acts on hand-placed combos (Pete's call whether to narrow it).
     - Watch: an extra live rebuild each second holds `alock`, so a user's tap may wait slightly longer.
 
 ### a. Finish the makeover (Pete: "make it exceptional", like Kalshi's app; issue #12)

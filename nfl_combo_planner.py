@@ -5892,16 +5892,36 @@ def _fail_stamp_due(rec):
     return True
 
 
+def _trim_line_day(line):
+    """(bad, day) for a sale-log line: bad is True when it is not clean JSON; day is its panel day (a bad line: the latest complete stamp it carries) or
+    None when unknown. Never raises (anything odd is bad with an unknown day)."""
+    try:
+        try:
+            r = json.loads(line)
+        except ValueError:
+            return True, _fa_bad_line_day(line)
+        return False, (_fa_at_day(r) if isinstance(r, dict) else None)
+    except Exception:
+        return True, None
+
+
 def _trim_sell_log():
-    """Keeps every sale, hedge and unclear order, and the newest SELL_KEEP other lines."""
+    """Keeps every sale, hedge and unclear order, and the newest SELL_KEEP other lines. Also keeps (hedge budget) a line that is not clean JSON and
+    could be today's hedge spend (`_fa_hedge_scan` counts it as today's whole cap, so dropping it would undercount): one whose own stamps say today, or
+    whose day is unknown and whose next stamped line in the file is today's (or there is none). A bad line with an unknown day followed by an EARLIER
+    day's stamped line is provably old (the scan's own rule) and trims normally, so one old half-written line can never freeze Full auto."""
     with open(SELL_LOG, encoding="utf-8") as f:
         lines = f.readlines()
-    keep, other = [], 0
+    keep, other, nxt, today = [], 0, None, _panel_day()
     for line in reversed(lines):
         sale = any(f'"result": "{r}"' in line for r in SALE_RESULTS + TRIM_ALSO_KEEP)
-        if sale or other < SELL_KEEP:
+        bad, d = _trim_line_day(line)
+        prot = bad and ((d >= today) if d is not None else (nxt is None or nxt >= today))
+        if sale or prot or other < SELL_KEEP:
             keep.append(line)
-            other += not sale
+            other += not (sale or prot)
+        if d is not None:                         # the nearest LATER stamped line in the original file, kept or not (as the scan reads it)
+            nxt = d
     tmp = SELL_LOG + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
         f.writelines(reversed(keep))
@@ -6987,6 +7007,25 @@ def hedge_lock_cost(tickers):
     return max(1.0, _knob_nums(("hedge_lock_cost",), (HEDGE_LOCK_COST,), tickers)[0])
 
 
+def old_hedge_room_ok(cost, fresh=None):
+    """(ok, why) for the old auto-hedge (Pete's own `auto_hedge`) against Full auto's daily room (hedge budget). Its spend is counted in Full auto's
+    spent-today, so while Full auto is ON it may only buy what fits in `fa_check`'s whole `room` (the same room the per-game chooser's hedge reads).
+    Full auto OFF: there is no cap to check, so it behaves as it always did (it still acts on any held combo, a hand-placed one too: that is the
+    existing, Pete-approved behaviour and is NOT changed here). Fails closed while Full auto is on: an unreadable limit, room or cost means no hedge.
+    `fresh` is only a test hook for the Full auto check."""
+    try:
+        st = fa_state()
+        if not st.get("on"):
+            return True, ""
+        fc = (fresh or fa_check)(st, paused=trading_paused())
+        room, c = fc.get("room"), float(cost)
+        if room is None or not math.isfinite(float(room)) or not math.isfinite(c) or float(room) + 1e-9 < c:
+            return False, "held back: Full auto's daily cap leaves no room for this hedge"
+        return True, ""
+    except Exception:
+        return False, "held back: Full auto's daily cap could not be read"
+
+
 def hedge_cap_now():
     """The most one auto-hedge may spend: your setting; with self-tuning on, any raise the system made on evidence (up
     to $150, never lowering yours, your own value while any league's brake holds: knob_cap). Unreadable: $100."""
@@ -7875,10 +7914,20 @@ def auto_sell_now(plan):
                     better = False
                     hedge_seen_tag(t, seen, "cap")
             if better:
+                _rm_ok, _rm_why = old_hedge_room_ok(hg["cost"])
+                if not _rm_ok:                            # (hedge budget) Full auto on: this hedge is Full auto spend, so it must fit the day's room; else no hedge (the cash-out path decides as if hedging were off)
+                    rec["hedge_skipped"] = _rm_why
+                    better = False
+                    hedge_seen_tag(t, seen, "cap")
+            if better:
                 ready, gw = hedge_guard(t, h, hg)
                 if ready:
                     hg, gw = hedge_fresh(t, h, whole)
                     ready = hg is not None
+                    if ready:                             # the fresh price can cost more than the board's: the room is checked on what will really be bought
+                        _rm_ok, _rm_why = old_hedge_room_ok(hg["cost"])
+                        if not _rm_ok:
+                            hg, gw, ready = None, _rm_why, False
                     if ready and below_skip and hg["locked"] < h["cost"] - 0.005:
                         hg, gw, ready = None, "wouldn't lock in what you paid at the fresh price", False   # (#312)
                 if not ready:
@@ -26946,15 +26995,31 @@ def _fa_bad_line_day(line):
     return best
 
 
-def _fa_hedge_scan(day, fallback):
+def _fa_at_day(r):
+    """The panel day of a sale-log row's "at" stamp, or None when it is missing, not a number, or not finite (a bool is not a stamp)."""
+    a = r.get("at")
+    if isinstance(a, bool):
+        return None
+    try:
+        a = float(a)
+        return _panel_day(a) if math.isfinite(a) else None
+    except (TypeError, ValueError, OverflowError, OSError):
+        return None
+
+
+def _fa_hedge_scan(day, fallback, cap_now=None):
     """Dollars the app's AUTOMATIC hedges bought on panel day `day` (the sale log's 'hedged' rows and the 'hedge check' rows, whose fill is unknown, so
-    their whole cost counts): the per-game chooser's hedge and the old auto-hedge. Counted once per combo (the larger of its rows, so a second 'check'
+    their whole cost counts): the per-game chooser's hedge and the old auto-hedge. `cap_now` is the hedge cap the caller already read (a no-cost row counts at it;
+    none given: read it here). A hedge row whose "at" is missing or not a number cannot be placed on a day, so it counts as TODAY's (conservative); a
+    non-hedge row with such a stamp is just skipped. Counted once per combo (the larger of its rows, so a second 'check'
     row for the same hedge never doubles it). A row with no recorded cost counts as the hedge cap. It only ever ADDS to Full auto's spent-today
     (a hedge counts against the daily cap the way a new bet does). An unreadable log or row returns `fallback` (the whole cap: no room), never 0.
     A missing log is no hedges. Never raises. Returns (dollars, unreadable, cacheable): `unreadable` is True when the number is the fail-closed fallback, so a
     screen can say so instead of showing the fallback as money spent. `cacheable` is False only for an I/O error or other exception (a transient
     failure is never remembered); a fail-closed answer that comes from the file's CONTENT is cacheable. The caller holds SELL_LOG_LOCK."""
     try:
+        if cap_now is None:
+            cap_now = hedge_cap_now()
         by, anon, pending = {}, 0.0, False
         by_real, anon_real = {}, 0.0                     # the same sums over rows that RECORDED a cost (no stand-in at the hedge cap)
         _FA_SCAN_STANDIN[0] = 0.0
@@ -26973,23 +27038,21 @@ def _fa_hedge_scan(day, fallback):
                     else:
                         pending = False                  # provably earlier than today: it also vouches for any earlier unknown line
                     continue
-                stamp = None
-                if isinstance(r, dict):
-                    try:
-                        stamp = _panel_day(float(r.get("at")))
-                    except (TypeError, ValueError):
-                        stamp = None
+                stamp = _fa_at_day(r) if isinstance(r, dict) else None
                 if pending and stamp is not None:
                     if stamp >= day:
                         return float(fallback), True, True
                     pending = False
                 if not isinstance(r, dict):
                     continue
-                if r.get("result") not in ("hedged", "hedge check") or _panel_day(float(r.get("at") or 0)) != day:
+                if r.get("result") not in ("hedged", "hedge check"):
                     continue
+                rday = _fa_at_day(r)
+                if rday is not None and rday != day:
+                    continue                             # (an unreadable stamp falls through: counted as today's)
                 cost = _chn(r.get("hedge_cost"))
                 priced = cost is not None
-                cost = hedge_cap_now() if cost is None else cost
+                cost = cap_now if cost is None else cost
                 if not (isinstance(cost, (int, float)) and math.isfinite(cost) and cost >= 0):
                     return float(fallback), True, True
                 if r.get("ticker"):
@@ -27034,7 +27097,7 @@ def _fa_hedge_spend_read3(day, fallback):
             if c["key"] == key:
                 return c["val"], bool(c.get("bad")), c.get("standin", 0.0)
             _FA_SCAN_STANDIN[0] = 0.0
-            val, bad, cacheable = _fa_hedge_scan(day, fallback)
+            val, bad, cacheable = _fa_hedge_scan(day, fallback, cap_now)
             standin = 0.0 if bad else _FA_SCAN_STANDIN[0]
             if cacheable:
                 c["key"], c["val"], c["bad"], c["standin"] = key, val, bad, standin
