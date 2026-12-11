@@ -52693,7 +52693,7 @@ def slate_manage_gate_note(now):
 # buy, never changes a price, and the chooser's own gates, Full auto, Pause, the daily cap and the outer limits still bind on top. Switch `slate_manage_live`
 # (strict shared flag, default OFF): off = `sml_ok` answers True at once and nothing changes. On, it fails closed: a lookup that is busy, unreadable or stale
 # (no refresh in 6 hours) holds the piece back. The per-game decision itself (`combo_decide`) is untouched and stays state-aware.
-SML = {"at": 0.0, "v": {}, "gap": 600.0, "ttl": 6 * 3600.0, "held": {}, "noted": 0.0}
+SML = {"at": 0.0, "v": {}, "gap": 600.0, "ttl": 6 * 3600.0, "held": {}, "noted": 0.0, "memo": {}, "memo_ttl": 30.0}
 
 
 def sml_on():
@@ -52740,18 +52740,27 @@ def sml_ok(t, league, action, now=None):
         if on is None:
             return False
         now = now or time.time()
-        slate = None                                     # None = cannot tell right now: hold back this once
+        m = SML["memo"].get((t, league, action))
+        if m and 0 <= now - m[0] < SML["memo_ttl"]:
+            return m[1]                                  # one decision per pass: the graduated overrule and the chooser's own pick must agree, or a rule's exit could be silenced for nothing
+        slate = None                                     # None = cannot tell right now: hold back this once (not remembered)
         if _SALLOCK.acquire(blocking=False):
             try:
                 slate = _sm_piece_locked(t)
             finally:
                 _SALLOCK.release()
-        if slate is False:
-            return True
-        ok = slate is True and isinstance(league, str) and now - SML["at"] <= SML["ttl"] and SML["v"].get((league, action)) == "QUALIFIES"
-        if not ok:
+        if slate is None:
             SML["held"][action] = SML["held"].get(action, 0) + 1
-        return bool(ok)
+            return False
+        ok = True
+        if slate:
+            ok = bool(isinstance(league, str) and now - SML["at"] <= SML["ttl"] and SML["v"].get((league, action)) == "QUALIFIES")
+            if not ok:
+                SML["held"][action] = SML["held"].get(action, 0) + 1
+        if len(SML["memo"]) > 500:
+            SML["memo"].clear()
+        SML["memo"][(t, league, action)] = (now, ok)
+        return ok
     except Exception:
         return False
 

@@ -14,3 +14,7 @@ The roadmap line said slate-aware managing waits on `slate_manage_gate` qualifyi
 - Not done (deliberately): no slate-specific sizing, no buying or re-pricing from the slate, no display change (the Live card line still reads the league gate).
 
 Tests: `t_slate_manage_live.py` (off identical, slate vs non-slate, per league and action, stale, busy lock, junk verdicts, cannot add an action, refresh, wiring scans).
+
+## Follow-up: one decision per pass (race fix, before the switch is ever turned on)
+
+When `chooser_grad_overrule` said "sell" it silenced the fixed rule, then `chooser_live_pick` (or the cut pick) called `_chooser_allowed` again; with the allocator lock busy that second call was held back, so nothing sold that pass. `sml_ok` now remembers each definite answer per (bet, action) for 30 seconds, so both calls agree. A "cannot tell" (busy lock) answer is still held back and is not remembered. Test: `t_slate_manage_live.py` section G (fails on the previous code).

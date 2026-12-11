@@ -32,7 +32,7 @@ def section(name, fn):
 def reset(on=True):
     E.CFG.update(slate_manage_live=on)
     E.shared_flag = lambda key, default=True, strict=False: bool(E.CFG.get(key, default))
-    E.SML.update(at=NOW, v={("nfl", "SELL"): "QUALIFIES", ("nfl", "CUT"): "COLLECTING"}, held={}, noted=0.0)
+    E.SML.update(memo={}, at=NOW, v={("nfl", "SELL"): "QUALIFIES", ("nfl", "CUT"): "COLLECTING"}, held={}, noted=0.0)
     E.SALLOC["buf"].clear()
     E.MINE["hold"] = {"CT1": {"need": [(("yes", "LEG1"), ""), (("yes", "LEG2"), "")]}}
     E.SALLOC["buf"][("w", "nfl", "k1")] = {"league": "nfl", "bet_type": "small", "tickers": "LEG2 LEG1", "bought": 1, "ts": NOW}
@@ -53,7 +53,7 @@ def B():
     ok("B4 slate piece, no verdict for HEDGE/DOUBLE_DOWN: held back", E.sml_ok("CT1", "nfl", "HEDGE", NOW) is False and E.sml_ok("CT1", "nfl", "DOUBLE_DOWN", NOW) is False)
     ok("B5 another league is not borrowed", E.sml_ok("CT1", "nba", "SELL", NOW) is False)
     ok("B6 held-back counts are kept by action", E.SML["held"].get("CUT") == 1 and E.SML["held"].get("HEDGE") == 1)
-    E.SALLOC["buf"][("w", "nfl", "k1")]["bought"] = 0
+    E.SALLOC["buf"][("w", "nfl", "k1")]["bought"] = 0; E.SML["memo"].clear()
     ok("B7 a piece that is not bought is not a slate piece here", E.sml_ok("CT1", "nfl", "CUT", NOW) is True)
 
 
@@ -120,5 +120,26 @@ def F():
     ok("F7 the block can only return False more often: no order, no size, no buy", all(w_ not in blk for w_ in ("place_order", "create_order", "buy_", "sell_", "rfq")))
 
 
-for n, f in (("A", A), ("B", B), ("C", C), ("D", D), ("E", Ee), ("F", F)):
+def G():
+    reset()
+    first = E.sml_ok("CT1", "nfl", "SELL", NOW)
+    E._SALLOCK.acquire()
+    try:
+        second = E.sml_ok("CT1", "nfl", "SELL", NOW + 1)
+    finally:
+        E._SALLOCK.release()
+    ok("G1 regression: the allocator lock busy at the second call (same pass) cannot flip an allowed answer, so a silenced rule is never left without a seller", first is True and second is True, first, second)
+    reset(); E._SALLOCK.acquire()
+    try:
+        ok("G2 a busy first call is still held back and is not remembered", E.sml_ok("CT1", "nfl", "SELL", NOW) is False and ("CT1", "nfl", "SELL") not in E.SML["memo"])
+    finally:
+        E._SALLOCK.release()
+    ok("G3 once the lock is free the answer is computed again", E.sml_ok("CT1", "nfl", "SELL", NOW + 1) is True)
+    reset(); a = E.sml_ok("CT1", "nfl", "CUT", NOW)
+    ok("G4 a held-back answer is also consistent within the pass, and expires", a is False and E.sml_ok("CT1", "nfl", "CUT", NOW + 5) is False)
+    E.SML["v"][("nfl", "CUT")] = "QUALIFIES"
+    ok("G5 after the memo window the new verdict is read", E.sml_ok("CT1", "nfl", "CUT", NOW + 40) is True)
+
+
+for n, f in (("G", G), ("A", A), ("B", B), ("C", C), ("D", D), ("E", Ee), ("F", F)):
     section(n, f)
