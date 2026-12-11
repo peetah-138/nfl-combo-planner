@@ -238,7 +238,7 @@ def d_only_when_qualifies():
         GATE["v"] = v; SHARE["v"] = sh
         world(E, stakes=st, max_open=2); slate(E, [4, 3, 2, 1], [1, 1, 1, 9])
         got = run(E, True)
-        ok(f"D a league that is {v} with an evidence share of {sh:.0%}: " + ("fed exactly as QUALIFIES would" if want == "fed" else "left to the normal rules"),
+        ok(f"D a league that is {v.lower()} with an evidence share of {sh:.0%}: " + ("fed exactly as QUALIFIES would" if want == "fed" else "left to the normal rules"),
            (got[0]["ids"] == q[0]["ids"] and got[1] == q[1]) if want == "fed" else (got[0]["ids"] == base[0]["ids"] and got[1] == base[1]), got)
     GATE["v"] = "QUALIFIES"; SHARE["v"] = 0.0
     cases = {

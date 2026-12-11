@@ -4274,6 +4274,22 @@ Stage 1 (record-only shadow) and its follow-ups wait for `refused_tol_pick` to n
 
 Tests: `t_refused_tol_live.py` (kill switch and unreadable-settings cases, the retired key is not a kill switch, back-down section H and report parity H2, 12+ mutants; off identical; per-league and tolerance edges; stale, junk and unreadable cases; tap, cut, one-try, Flexible, restriction, cost floor, Pause; budget and once-per-sale; refresh per league, throttle and lapse; wiring scans; 7 mutants). `t_refused_tol.py`'s source scan now lists `rtl_refresh` / `rtl_take` as the only live readers.
 
+### Slate feed, slate hold-back and double-down veto follow evidence (kill switches `slate_feed_off`, `slate_manage_live_off`, `dd_hold_off`; MONEY-GATE, needs an Opus money review)
+
+The old opt-in keys `slate_feed` and `slate_manage_live` (default OFF) never enabled themselves: the switch was checked first and QUALIFIES was only an inner gate. They are replaced by kill switches in the refused-tol pattern. **An old saved `slate_feed: false` or `slate_manage_live: false` is now ignored (those keys are RETIRED and nothing reads them); the new `_off` key is the user OFF.** `kill_allows(key)` reads the shared settings file first, then the saved setting: missing or clean False = allowed, True = killed, unreadable = None = fail closed.
+
+- **Kill switches** (default False, in `CFG`, `SHARED_KEYS`, the engine's and the watcher's synced lists, the web Settings page and the Pythonista settings): `slate_feed_off`, `slate_manage_live_off`, `dd_hold_off`. An explicit OFF always wins.
+- **Pooled evidence with per-league shrinkage.** Each league's record is a normal-normal posterior pulled toward the pooled record across leagues (same maths as `chooser_posterior`), so a league with no record of its own starts from the pool, and a multi-league combo never waits on every league separately.
+- **Share, graduated.** A small share (10%, `chooser_grad_calc`: cap 50%, halves on a bad record, under 2% reads as 0) of bets is chosen by a stable bucket (`chooser_grad_bucket`, salted) so the same bet always gets the same answer. A league that already reads QUALIFIES gets 100% of the old behaviour. The share grows when the record favours the action and backs off when it does not.
+- **Slate feed** (`salloc_post`, `salloc_share_frac`, `salloc_in_share`, `slate_feed_apply`): in the share, a picked bet may be moved or resized exactly as before. It can only reorder or resize bets `choose_panel` already approves. Because `salloc_on` defaults on, the feed is live by default at the 10% day-one share.
+- **Slate hold-back** (`sml_ok`, `slate_hold_frac`, `SML["h"]`): hold-back only. A slate piece's chooser action (sell, cut, hedge, double down) is held back for a stable share of bets, bigger when holding beat acting, none once the league and action QUALIFIES. It never adds an action.
+- **Double-down veto** (`dd_hold_ok`, `dd_hold_pairs`, `dd_hold_post`, `dd_hold_frac`, `dd_hold_refresh`): uses the double-down split record (original versus add-on return, `pl_split`) to hold back a double down for a share that grows when the add-ons lose. Hooks in `chooser_dd_pick` and `chooser_dd_act`. It never adds exposure and is **inert until `chooser_doubledown` is on**. `dd_split_gate_on` is retained but RETIRED (nothing reads `dd_split_gate`).
+- **Fail closed.** Switch set, settings unreadable, a record older than 6 hours, no refresh yet, a junk value or any error holds the action back (hold-back) or feeds nothing (feed). Pause, Full auto, the daily cap, the outer limits, one try and no Flexible price all still bind on top.
+- **Reports** (percent only, no dollars): `tools/slate_manage_report.py` (`RESULT slate_manage_hold_share`), `tools/slate_shadow_report.py` (`RESULT slate_alloc_share`), `tools/dd_split_report.py` (`RESULT dd_split_hold_share`).
+- Console lines (counts and percentages only): the hourly `slate_manage_live:` line now also shows the hold-back share; the feed line shows its share.
+
+Tests: `t_slate_evidence_auto.py` (sections A to H, real mutants), `t_slate_manage_live.py`, `t_slate_feed_live.py`, `t_slate_feed_gate.py`, `t_dd_split_loss_limit.py`, `t_dd_split_accounting.py`, `t_chooser_doubledown.py`.
+
 ### Chooser: count a priceless leg once per gap (diagnostics only)
 
 
@@ -4393,7 +4409,7 @@ Not done (deliberately): the chooser's double-down gate still does not read the 
 Tests: `t_dd_split_accounting.py`.
 
 **Split in Full auto's loss limit (LIVE, tighten-only; NEEDS OPUS MONEY REVIEW).** `dd_split_overrides(rows)` returns `{id(item): pl_split}` for the settled orders of a doubled position whose split record is complete and consistent AND reads worse than the held-to-the-end figure; `panel_pl(c, ov)` returns that figure when given the map. `fa_check` uses it for `pl` (bankroll free), the losing run and `loss_today` only. Fail closed: a position counts only when its market holds exactly two settled real combo orders (one original, one add-on matching `doubledown`), both with a finite `pl_split`, the right `split_role`, `split_src == ledger_pro_rata`, a positive stake and no loss beyond the stake (plus a little for fees). A missing, unreadable, inconsistent or partial row, a third buy, or any error contributes nothing and the old value stands. A value is only ever replaced by a LOWER one, so the loss limit can never look better than the old way. Not changed: `panel_pl` without the map (reports, `panel_record`, the paper gate), `_fa_caution_eval`, `_fa_extra_loss`, the watcher.
-**Reserved switch `dd_split_gate` (default OFF, strict `shared_flag`, in `SHARED_KEYS` and both watcher lists).** Any future read of the split that could enable or enlarge a buy (the double-down gate) must sit behind `dd_split_gate_on()`. Nothing reads it yet and it has no Settings row.
+**Reserved switch `dd_split_gate` (RETIRED, see "Slate feed, slate hold-back and double-down veto follow evidence").** Its only use is now the hold-back-only double-down veto behind the kill switch `dd_hold_off`; nothing reads `dd_split_gate`. Any future read of the split that could enable or enlarge a buy would still need its own review.
 
 Tests: `t_dd_split_accounting.py`, `t_dd_split_loss_limit.py` (partial ledgers, mutants, never-looks-better sweep, switch).
 
