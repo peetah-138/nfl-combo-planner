@@ -3361,15 +3361,13 @@ PR only counts what a hold-veto WOULD have done, so a later PR (Stage 2) can dec
 
 ### Hold-veto, Stage 2: the chooser's HOLD can veto a rule sale (graduated, evidence-gated)
 
-
-
 Stage 1 (hold_veto_shadow) measured, per rule, what holding would have earned against what the rule's sale banked. Stage 2 uses that evidence live. It only SUPPRESSES a sale; it adds no order path.
 
 **What it does.** When a rule (`smart`, `checkpoint`, `cut loss`) wants to sell a position, `hvl_review` asks the state-aware chooser. If the chooser itself says HOLD, HOLD beats the sale by more than a hurdle, the position is in the share, and every floor passes, the sale is skipped (a "veto"). Anything else leaves the rule's sale exactly as before. Pete's stop-loss, take profit, lock in, plan and full-slate sales are never reviewed.
 
 **Lock-in is weighed, not binary.** Hurdle = the chooser's edge + 0.5 x (profit the sale banks) x (chance holding loses it). A cut banks no profit, so it needs only the margin. A sure bet adds almost nothing; a toss-up on a big banked profit needs a bigger margin.
 
-**Graduated share (percent only, no dollars).** Per rule, pooled across leagues: 0% with fewer than 20 saved episodes, P(holding wins) under 0.6, or a non-positive mean. Otherwise the chooser's own ramp (10% start, 50% cap), with back-down halving from real vetoes that lost. A league whose own strict Stage 1 gate verdict is QUALIFIES gets 100% (halved per back-down). Stable nested hash buckets (own salt) so a position stays in or out. Refreshed hourly from the tick; stale (6h), unreadable or switch off is 0%.
+**Graduated share (percent only, no dollars).** Per rule, pooled across leagues: 0% with fewer than 20 saved episodes, P(holding wins) under 0.6, or a non-positive mean. Otherwise the chooser's own ramp (10% start, 50% cap), with back-down halving from real vetoes that lost. A league whose own strict Stage 1 gate verdict is QUALIFIES gets 100% (halved per back-down). Stable nested hash buckets (own salt) so a position stays in or out. Refreshed every 10 minutes from the tick (`HVL["gap"]` = 600; only the console note is hourly); stale (6h), unreadable or switch off is 0%.
 
 **Protected rules are never hidden.** `exit_policy` returns only the lowest-bar label, so take profit or lock in can sit behind a smart/checkpoint/cut-loss label. Before ANY veto (Stage 1 `chooser_grad_overrule` and Stage 2), `protected_rule_fires` re-runs `exit_policy` with smart sell off; if take profit or lock in would fire on its own (or anything is unreadable), the rule's sale stands.
 
@@ -3386,11 +3384,11 @@ Stage 1 (hold_veto_shadow) measured, per rule, what holding would have earned ag
 - Acted explore veto rows (exploration and Stage 2 are not distinguishable in the table) feed back-down.
 - Selection effect: a vetoed position stops producing shadow rows for that sale, so ongoing evidence comes from the acted veto rows.
 - The `chooser_recheck` checks are duplicated in `hvl_review`, not refactored.
-- Naming `hvl_*` keeps the Stage 1 source scans (SELL_FUNCS stay free of hold_veto names). `t_hold_veto_shadow` allows `hvl_on` and `hvl_refresh` only.
+- Naming `hvl_*` keeps the Stage 1 source scans (SELL_FUNCS stay free of hold_veto names). `t_hold_veto_shadow` allows `hvl_on`, `hvl_refresh` and `hvl_note` only.
 
 Separate tally rules unchanged.
 
-Tests: `t_hold_veto_live.py` (new: hurdle, share, fail-closed table, isolation scans, shared budget, switch, mutants); `t_hold_veto_shadow.py` (scan allowed set widened by the two hvl functions); `t_fullauto` and the chooser tests unchanged and green.
+Tests: `t_hold_veto_live.py` (new: hurdle, share, fail-closed table, isolation scans, shared budget, switch, mutants); `t_hold_veto_shadow.py` (scan allowed set widened by the two hvl functions); `t_fullauto` unchanged and green; the scan allowlists in `t_chooser_graduated` (adds `hvl_refresh`) and `t_learnedguards` (adds `_hvl_state_ok`) were narrowly widened.
 
 ### Slate screen: college football view (#1071, #242; display only)
 
@@ -3936,8 +3934,6 @@ A hedge the app buys automatically now counts against Full auto's spent-today ex
 - Tests: `t_hedge_budget.py` (real `fa_check`, `fa_hedge_spend`, `_fa_entry_room`; fail-closed on a corrupt or unreadable log; every entry path reads the entry room); `t_fullauto.py`, `t_live_entry_trade.py`, `t_review_followups_176.py` updated for the reserve and the cost argument.
 
 ### Post-190 follow-ups: calmer Full auto wording, honest "spent", Yesterday double count (display only)
-
-
 
 Display only. The money behavior (rooms, `spent`, `room_entry`, fail-closed reads) is unchanged.
 

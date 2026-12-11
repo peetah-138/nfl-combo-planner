@@ -32,6 +32,7 @@ wr([row(ticker="T1", hedge_cost=3.0), row(ticker="T2")])
 v = E.fa_check(now=NOW)
 ok("no-cost hedge row: money counts it at the hedge cap", abs(v["hedge_spent"] - (3.0 + cap)) < 1e-9 and abs(v["spent"] - (3.0 + cap)) < 1e-9)
 ok("...but the shown spend is only the recorded 3", v["spent_shown"] == 3.0 and v["hedge_standin"] == round(cap, 2))
+ok("...the card says the dollar amount it is counted at, not 'its limit'", ("counted at " + E.money(cap) + ", the most one hedge may spend.") in " ".join(v["blockers"]) and "its limit" not in " ".join(v["blockers"]))
 ok("...the rooms are unchanged (fail closed)", abs(v["room"] - max(0.0, 100.0 - 3.0 - cap)) < 1e-9)
 v = E.fa_check(now=NOW)
 ok("...same from the cache", v["spent_shown"] == 3.0)
@@ -46,7 +47,7 @@ E._ltt_unclear_read = lambda day, fb: (float(fb), True)
 v = E.fa_check(now=NOW)
 ok("unreadable S2 file: money still the whole cap, no room", v["spent"] == 100.0 and v["room"] == 0.0 and v["room_entry"] == 0.0)
 ok("...shown spend is 0, flag set, no 'of $' line", v["spent_shown"] == 0.0 and v["live_unreadable"] is True and not any("of $" in x for x in v["blockers"]))
-ok("...calm reason", "Full auto couldn't read its live-entry record, so it's holding off for now." in v["blockers"])
+ok("...calm reason", "Full auto can't read its record of in-game bets, so it's holding off for now." in v["blockers"])
 fv = E.fa_today_view()
 ok("the Today strip gets the flag and the real spend", fv["live_unreadable"] is True and fv["spent"] == 0.0)
 E._ltt_unclear_read = real_ul
@@ -66,8 +67,8 @@ ok("nothing wrong: shown equals spent", (lambda v: v["spent_shown"] == v["spent"
 # (1)(2)(3) page strings
 ok("card: the unreadable-hedge sentence is no longer printed under 'Spent today' (the blocker list says it once)", "couldn't read today's hedge record" not in FA)
 ok("card: the reserve line is gated on Full auto being on", "${on&&v.hedge_reserve_pct?" in FA and "${v.hedge_reserve_pct?" not in FA)
-ok("strip: short wording", "Full auto can't read today's hedge record, so it's holding off." in TD and "holding off for now" not in TD)
-ok("strip: live-entry wording", "Full auto can't read its live-entry record, so it's holding off." in TD)
+ok("strip: same wording as the card, keeps the bought count", "Full auto can't read today's hedge record, so it's holding off for now · ${f.bought||0} bought today" in TD)
+ok("strip: in-game-bets wording, keeps the bought count", "Full auto can't read its record of in-game bets, so it's holding off for now · ${f.bought||0} bought today" in TD and "live-entry" not in TD)
 
 # (5) a panel combo bought 11 and 35 days before it settles counts once on the settle-day card
 D = "2026-03-10"; d0 = _dt.date.fromisoformat(D)
