@@ -13497,10 +13497,11 @@ def _accept_with_retries(ticker, o, h, label, frac, agreed, floor=None):
                 break
             low = (o["offer"] < bar or (floor is not None and net_ < floor - 0.005)) if fx is None else not fx["ok"]
             if low and fx is None and auto:
-                tol_ = rtl_take(ticker, o, bar, floor, net_, one)   # (Stage 2, OFF by default) a small, evidence-earned tolerance under the bar; None = refuse as before
+                tol_ = rtl_take(ticker, o, bar, floor, net_, one, sale=began)   # (Stage 2, OFF by default) a small, evidence-earned tolerance under the bar; None = refuse as before
                 if tol_:
                     low = False
                     info["tolerance"] = tol_
+                    rfo_note(ticker, o, bar, floor, net_, fx, h, attempt, info, auto)   # keep the evidence flowing: the taken offer is recorded like a refused one (later offers are still followed)
             if low:
                 MINE["cash"][ticker] = o              # floor: a profit-taking sale: not below cost (unless Flexible judges waiting worse)
                 why = "new"
@@ -43701,6 +43702,8 @@ def rfo_note(ticker, o, bar, floor, net, fx, h, attempt, info, auto):
         try:                                              # (Stage 1, shadow) would a tolerance of 2 / 4 / 8% have taken it? isolated: a failure leaves the row without them
             held = bool(restriction_holding("sell"))
             w = rfo_would(offer, bar, net, floor, auto, auto and bool(getattr(_CASH_CTX, "one", False)), fx, held)
+            if purpose != RTL_PROFIT:
+                w = {t: 0 for t in RFO["tols"]}           # a loss cut or a tap is never scored for a profit-sale tolerance
             row.update(dict(zip(RFO_WOULD_COLS, (w.get(t) for t in RFO["tols"]))))
             row["shadow_ok"] = 1
         except Exception:
@@ -43900,7 +43903,9 @@ def rfo_gate_note(now):
 # decision is untouched, so Pause, Auto cash-out, the daily cap, the outer limits and the account re-check before each retry all still bind. It reads memory
 # only on the sell path; `rtl_refresh` (from `rfo_tick`, at most every 10 minutes, switch on only) reads the history file. A tolerated take is not a
 # refusal, so it leaves no `refused_offer` row; the gate keeps re-reading the rows that remain and the league pick lapses when evidence turns.
-RTL = {"at": 0.0, "pick": {}, "gap": 600.0, "ttl": 6 * 3600.0, "day_max": 2, "used": {}, "total": {}, "noted": 0.0, "seen": {}, "round": 120.0}   # day_max = tolerated sales per league per day; round = seconds one sale's tries share one count
+RTL = {"at": 0.0, "pick": {}, "gap": 600.0, "ttl": 6 * 3600.0, "day_max": 2, "total": {}, "noted": 0.0, "seen": {}}   # day_max = tolerated sales per league per local day (kept in a small file, so a restart never resets it)
+RTL_LOCK = threading.Lock()
+RTL_PROFIT = "take a profit"      # the only purpose whose rows may earn, or use, a tolerance: loss-cut and tap rows never count
 
 
 def rtl_on():
@@ -43917,10 +43922,12 @@ def rtl_refresh(now):
     try:
         if rtl_on() is not True or now - RTL["at"] < RTL["gap"]:
             return
-        rows = store_rows("select ts, league, offer_share, l30, would_2, would_4, would_8 from refused_offer") or []
+        rows = [r for r in (store_rows("select ts, league, offer_share, l30, would_2, would_4, would_8, purpose from refused_offer where purpose = ?",
+                                       (RTL_PROFIT,)) or []) if r.get("purpose") == RTL_PROFIT]     # profit-sale rows only (query AND here): loss-cut offers never earn a profit-sale tolerance
         pick = refused_tol_pick(refused_tol_gate_rows(rows))
-        RTL["pick"] = {g: t for g, t in pick.items() if g != "all" and t is not None and t in RFO["tols"]}
-        RTL["at"] = now
+        with RTL_LOCK:
+            RTL["pick"] = {g: t for g, t in pick.items() if g != "all" and t is not None and t in RFO["tols"]}
+            RTL["at"] = now
         if now - RTL["noted"] >= 3600.0:
             RTL["noted"] = now
             console_note("refused_tol_live: leagues with a tolerance: %s; tolerated sales so far: %s" % (
@@ -43930,35 +43937,65 @@ def rtl_refresh(now):
         pass
 
 
-def rtl_take(ticker, o, bar, floor, net, one, now=None):
-    """The tolerance that lets this refused retry offer through, or None (refuse as before). Memory only, never raises, never waits. Called only
+def _rtl_budget_file():
+    return os.path.join(HERE, "refused_tol_budget.json")
+
+
+def _rtl_budget_spend(lg, day):
+    """Under RTL_LOCK. True when this league may use one more tolerated sale today, and the new count is already on disk (atomic write) before the
+    sale goes on. Today's count lives in a small file, so a restart never resets it. Fail closed: a file that exists but cannot be read, a count
+    that is not a number, or a failed write = brake spent (False). A missing file = nothing used yet. A past day's counts are dropped (only old days)."""
+    path = _rtl_budget_file()
+    d = {"day": day, "n": {}}
+    if os.path.exists(path):
+        try:
+            with open(path, encoding="utf-8") as f:
+                d = json.load(f)
+            if not isinstance(d, dict) or not isinstance(d.get("n"), dict) or not isinstance(d.get("day"), str):
+                return False
+        except Exception:
+            return False
+    if d["day"] != day:
+        d = {"day": day, "n": {}}
+    c = d["n"].get(lg, 0)
+    if not isinstance(c, int) or isinstance(c, bool) or c < 0 or c >= RTL["day_max"]:
+        return False
+    d["n"][lg] = c + 1
+    try:
+        save_json(path, d, strict=True)
+    except Exception:
+        return False
+    return True
+
+
+def rtl_take(ticker, o, bar, floor, net, one, now=None, sale=None):
+    """The tolerance that lets this refused retry offer through, or None (refuse as before). Never raises, never waits on the network. Called only
     for an automatic sale where Flexible gave no verdict. Needs, all at once: the switch ON; a profit sale (not a cut, not one-try, a cost floor set);
     a league pick from the last 6 hours; Kalshi's sale restriction not holding; the pure Stage 1 rule `rfo_would` saying yes (offer >= bar * (1 - t)
-    and net of fee >= the cost floor); and the league's day budget not used up. The budget counts when it lets a sale through."""
+    and net of fee >= the cost floor); and the league's daily count (on disk) not used up. `sale` identifies one sale (its start time): its own later
+    tries count once; any NEW sale, even of the same ticker a moment later, checks the count again."""
     try:
         if rtl_on() is not True or one or floor is None or getattr(_CASH_CTX, "cutting", False):
             return None
         now = now or time.time()
         lg = _rfo_league(ticker)
-        t = RTL["pick"].get(lg) if isinstance(lg, str) else None
-        if t not in RFO["tols"] or not 0 <= now - RTL["at"] <= RTL["ttl"]:
-            return None
-        if rfo_would(o.get("offer"), bar, net, floor, True, False, None, bool(restriction_holding("sell")), tols=(t,)).get(t) != 1:
-            return None
-        day = time.strftime("%Y-%m-%d", time.localtime(now))
-        if len(RTL["used"]) > 200 or len(RTL["seen"]) > 200:
-            RTL["used"].clear(); RTL["seen"].clear()
-        if now - RTL["seen"].get(ticker, -1e9) < RTL["round"]:
-            return t                                       # the same sale's later tries: already counted once
-        if RTL["used"].get((lg, day), 0) >= RTL["day_max"]:
-            return None
-        RTL["used"][(lg, day)] = RTL["used"].get((lg, day), 0) + 1
-        RTL["seen"][ticker] = now
-        RTL["total"][lg] = RTL["total"].get(lg, 0) + 1
-        return t
+        with RTL_LOCK:
+            t = RTL["pick"].get(lg) if isinstance(lg, str) else None
+            if t not in RFO["tols"] or not 0 <= now - RTL["at"] <= RTL["ttl"]:
+                return None
+            if rfo_would(o.get("offer"), bar, net, floor, True, False, None, bool(restriction_holding("sell")), tols=(t,)).get(t) != 1:
+                return None
+            if sale is not None and RTL["seen"].get(ticker) == sale:
+                return t                                   # this same sale's later tries: already counted once
+            if not _rtl_budget_spend(lg, time.strftime("%Y-%m-%d", time.localtime(now))):
+                return None
+            if len(RTL["seen"]) > 200:
+                RTL["seen"].clear()
+            RTL["seen"][ticker] = sale
+            RTL["total"][lg] = RTL["total"].get(lg, 0) + 1
+            return t
     except Exception:
         return None
-
 
 
 def _lcs_held_late_combo(r, out, disc=None):

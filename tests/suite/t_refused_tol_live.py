@@ -36,6 +36,7 @@ E.resting_sells = lambda: {}
 E.restriction_holding = lambda scope="buy": None
 E.fetch_account = lambda **k: ([{"ticker": T, "status": "pending", "pays": 10}], None)
 E.CFG["auto_sell"] = True
+real_note = E.rfo_note
 E.rfo_note = lambda *a, **k: None
 E.flex_fallback_bar = lambda *a, **k: 9.0          # a loss cut keeps the usual share of its first offer; pin it so the cut case really tests the rule
 first = {"offer": 9.5, "contracts": 10, "frac": 1.0, "rfq": "r1", "quote": "q1", "ticker": T}
@@ -44,7 +45,9 @@ h = {"cost": 6.0, "pays": 10, "p": 0.80, "label": "test combo"}
 def setup(on=True, pick=None, age=60.0):
     E.CFG["refused_tol_live"] = on
     E.shared_flag = lambda key, default=True, strict=False: bool(E.CFG.get(key, default))
-    E.RTL.update(at=NOW - age, pick={LG: 0.04} if pick is None else pick, used={}, total={}, noted=0.0, seen={}, day_max=2)
+    E.RTL.update(at=NOW - age, pick={LG: 0.04} if pick is None else pick, total={}, noted=0.0, seen={}, day_max=2)
+    try: os.remove(E._rtl_budget_file())
+    except OSError: pass
 
 def run(auto=True, cutting=False, cost_floor=6.0, offer=None, one=False):
     state.update(asks=0, accepts=0)
@@ -111,28 +114,50 @@ E.trading_paused = lambda: False
 
 # E
 setup()
-res = [E.rtl_take(T + str(k), {"offer": 8.9}, 9.0, 6.0, 8.9, False, NOW) for k in range(4)]
+res = [E.rtl_take(T + str(k), {"offer": 8.9}, 9.0, 6.0, 8.9, False, NOW, sale=1.0) for k in range(4)]
 ok("E two tolerated sales per league per day, then refuse", res == [0.04, 0.04, None, None] and E.RTL["total"][LG] == 2)
-ok("E one sale's later tries count once", E.rtl_take(T + "0", {"offer": 8.9}, 9.0, 6.0, 8.9, False, NOW + 30) == 0.04 and E.RTL["total"][LG] == 2
-   and E.rtl_take(T + "2", {"offer": 8.9}, 9.0, 6.0, 8.9, False, NOW + 30) is None)
-res2 = E.rtl_take(T, {"offer": 8.9}, 9.0, 6.0, 8.9, False, NOW + 86400 * 2)
-ok("E a new day starts a new budget (needs a fresh refresh)", res2 is None)   # stale by then (ttl), fail closed
+ok("E one sale's later tries count once", E.rtl_take(T + "0", {"offer": 8.9}, 9.0, 6.0, 8.9, False, NOW + 30, sale=1.0) == 0.04 and E.RTL["total"][LG] == 2)
+ok("E a NEW sale of the same ticker a moment later checks the count again", E.rtl_take(T + "0", {"offer": 8.9}, 9.0, 6.0, 8.9, False, NOW + 40, sale=2.0) is None)
+E.RTL["seen"].clear(); E.RTL["total"].clear()
+ok("E the count survives a restart (it is on disk)", E.rtl_take(T + "9", {"offer": 8.9}, 9.0, 6.0, 8.9, False, NOW, sale=3.0) is None)
+import json
+tom = NOW + 86400
+E.RTL["at"] = tom - 60
+ok("E a new day starts a new count", E.rtl_take(T, {"offer": 8.9}, 9.0, 6.0, 8.9, False, tom, sale=4.0) == 0.04 and json.load(open(E._rtl_budget_file()))["n"][LG] == 1)
+for junk in ("{not json", "[]", json.dumps({"day": "x", "n": []}), json.dumps({"day": time.strftime("%Y-%m-%d", time.localtime(tom)), "n": {LG: "a"}})):
+    open(E._rtl_budget_file(), "w").write(junk); E.RTL["seen"].clear()
+    ok("E an unreadable budget file means the brake is spent: " + junk[:12], E.rtl_take(T, {"offer": 8.9}, 9.0, 6.0, 8.9, False, tom, sale=5.0) is None)
+setup(); E.RTL["seen"].clear()
+real_sj = E.save_json; E.save_json = lambda *a, **k: (_ for _ in ()).throw(OSError("disk"))
+ok("E a failed write of the count refuses", E.rtl_take(T, {"offer": 8.9}, 9.0, 6.0, 8.9, False, NOW, sale=6.0) is None); E.save_json = real_sj
+setup(); E.RFO_BUF["rows"].clear(); E.RFO_BUF["seen"].clear(); E.rfo_note = real_note
+E.RFO["on"] = True; E.restriction_holding = lambda scope="buy": None
+run(cutting=True, offer=8.9); q = E.RFO_BUF["rows"][-1] if E.RFO_BUF["rows"] else None
+ok("E a loss-cut row is recorded but never scored for a tolerance (would_* all 0)", q is not None and q["purpose"] == "cut a loss" and (q["would_2"], q["would_4"], q["would_8"]) == (0, 0, 0))
+E.RFO_BUF["rows"].clear(); E.RFO_BUF["seen"].clear(); setup()
+r = run(offer=8.9)
+ok("E a tolerated sale leaves a row (evidence keeps flowing), marked a profit sale", taken(r) and E.RFO_BUF["rows"] and E.RFO_BUF["rows"][-1]["purpose"] == "take a profit")
+E.rfo_note = lambda *a, **k: None
 setup(); real = E.rfo_would; E.rfo_would = lambda *a, **k: 1 / 0
 ok("E a broken rule: refuse, no raise", refused(run(offer=8.9))); E.rfo_would = real
 setup(); real = E._rfo_league; E._rfo_league = lambda t: 1 / 0
 ok("E a broken league lookup: refuse, no raise", refused(run(offer=8.9))); E._rfo_league = real
 
+def mutant(fn, old, new):
+    s = inspect.getsource(fn); assert old in s, old
+    ns = dict(E.__dict__); exec(s.replace(old, new), ns); return ns[fn.__name__]
+
 # F
-E.RTL.update(at=0.0, pick={}, used={}, total={}, noted=0.0)
+E.RTL.update(at=0.0, pick={}, total={}, noted=0.0)
 rng = random.Random(7)
-def row(i, lg, l30, w=(1, 1, 1)):
-    return (1000.0 + i, lg, 0.8, l30, w[0], w[1], w[2])
+def row(i, lg, l30, w=(1, 1, 1), purpose="take a profit"):
+    return (1000.0 + i, lg, 0.8, l30, w[0], w[1], w[2], purpose)
 E.store_x("drop table if exists refused_offer")
-E.store_x("create table refused_offer(id integer primary key autoincrement, ts real, ticker text, league text, offer_share real, l30 real, would_2 integer, would_4 integer, would_8 integer)")
+E.store_x("create table refused_offer(id integer primary key autoincrement, ts real, ticker text, league text, offer_share real, l30 real, would_2 integer, would_4 integer, would_8 integer, purpose text)")
 def fill(rows):
     E.store_x("delete from refused_offer")
-    for ts, lg, sh, l30, a, b, c in rows:
-        E.store_x("insert into refused_offer(ts, ticker, league, offer_share, l30, would_2, would_4, would_8) values(?,?,?,?,?,?,?,?)", (ts, "x%d" % ts, lg, sh, l30, a, b, c))
+    for ts, lg, sh, l30, a, b, c, pu in rows:
+        E.store_x("insert into refused_offer(ts, ticker, league, offer_share, l30, would_2, would_4, would_8, purpose) values(?,?,?,?,?,?,?,?,?)", (ts, "x%d" % ts, lg, sh, l30, a, b, c, pu))
 fill([row(i, "nfl", 0.85 + (0.01 if i % 2 else -0.01), (0, 1, 1)) for i in range(40)] + [row(100 + i, "nba", 0.95, (1, 1, 1)) for i in range(5)])
 setup(on=False); E.RTL.update(at=0.0, pick={})
 E.rtl_refresh(NOW)
@@ -148,22 +173,34 @@ ok("F evidence turns (later offers improved): the pick lapses at the next refres
 real = E.store_rows; E.store_rows = lambda *a, **k: 1 / 0
 E.RTL["pick"] = {"nfl": 0.04}; E.rtl_refresh(NOW + 5000); E.store_rows = real
 ok("F a failed read keeps the old copy to go stale, never raises", E.RTL["pick"] == {"nfl": 0.04} and E.RTL["at"] == NOW + 700)
+good = [row(i, "nfl", 0.85 + (0.01 if i % 2 else -0.01), (0, 1, 1)) for i in range(40)]
+fill([row(i, "nfl", 0.85 + (0.01 if i % 2 else -0.01), (0, 1, 1), "cut a loss") for i in range(40)] + [row(200 + i, "nfl", 0.85, (1, 1, 1), "tap") for i in range(40)])
+E.RTL.update(at=0.0, pick={}); E.rtl_refresh(NOW + 9000)
+ok("F loss-cut and tap rows alone would qualify the league on the gate, yet earn NO profit-sale tolerance",
+   E.refused_tol_pick(E.refused_tol_gate_rows([dict(zip(("ts", "league", "offer_share", "l30", "would_2", "would_4", "would_8", "purpose"), x)) for x in
+   [row(i, "nfl", 0.85 + (0.01 if i % 2 else -0.01), (0, 1, 1), "cut a loss") for i in range(40)]])).get("nfl") == 0.04 and E.RTL["pick"] == {})
+fill(good + [row(100 + i, "nfl", 1.5, (1, 1, 1), "cut a loss") for i in range(60)])
+E.RTL.update(at=0.0, pick={}); E.rtl_refresh(NOW + 9000)
+ok("F cut rows that would hurt do not block a profit record either", E.RTL["pick"] == {"nfl": 0.04})
+fill([row(i, "nfl", 0.85 + (0.01 if i % 2 else -0.01), (0, 1, 1), "cut a loss") for i in range(40)])
+real_rows = E.store_rows; E.store_rows = lambda q, a=(): real_rows(q.replace(" where purpose = ?", ""), ())
+mf = mutant(E.rtl_refresh, 'if r.get("purpose") == RTL_PROFIT]', 'if True]')
+E.RTL.update(at=0.0, pick={}); setup(); E.RTL.update(at=0.0, pick={}); mf(NOW + 9000)
+ok("F mutant caught: the purpose filter dropped (cut rows would then earn a pick)", E.RTL["pick"] == {"nfl": 0.04}); E.store_rows = real_rows
+E.RTL.update(at=0.0, pick={})
 src = inspect.getsource(E.rtl_refresh)
 ok("F per league only: 'all' is dropped", '!= "all"' in src)
 
 # G
 i = ENG.index("# ---- (#179) refused-offer tolerance, STAGE 2"); j = ENG.index("def _lcs_held_late_combo")
 blk = ENG[i:j]
-ok("G the block has no network, order, sleep or write", all(w_ not in blk for w_ in ("requests.", "urllib", "sleep(", "store_x", "place_order", "create_order", "accept_once", "kalshi_req")))
+ok("G the block has no network, order, sleep or database write", all(w_ not in blk for w_ in ("requests.", "urllib", "sleep(", "store_x", "place_order", "create_order", "accept_once", "kalshi_req")))
 ok("G one call site, inside _accept_with_retries", ENG.count("rtl_take(") == 2 and "rtl_take(" in inspect.getsource(E._accept_with_retries))
 ok("G the `low = ...` line is unchanged", "low = (o[\"offer\"] < bar or (floor is not None and net_ < floor - 0.005)) if fx is None else not fx[\"ok\"]" in ENG)
 ok("G registered in the shared keys and both watcher lists", ENG.count('"slate_manage_live", "refused_tol_live"') == 2)
 w = open(os.path.join(os.environ.get("REPO") or os.path.abspath("../.."), "watcher", "combo_watcher.py"), encoding="utf-8").read()
 ok("G watcher lists carry the key", w.count('"slate_manage_live", "refused_tol_live"') == 2)
 ok("G refresh is called from rfo_tick", "rtl_refresh(now)" in inspect.getsource(E.rfo_tick))
-def mutant(fn, old, new):
-    s = inspect.getsource(fn); assert old in s, old
-    ns = dict(E.__dict__); exec(s.replace(old, new), ns); return ns[fn.__name__]
 def battery(fn):
     E.rtl_take = fn
     out = []
