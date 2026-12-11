@@ -100,7 +100,7 @@ reset_state()
 # ---- the daily cap
 p = fresh(6)
 stakes = [c["stake"] for c in p["items"]]
-cap = round(stakes[0] + stakes[1] + 0.5, 2)
+cap = round((stakes[0] + stakes[1] + 0.5) / (1 - E.FA_HEDGE_RESERVE), 2)   # (hedge budget) new entries stop short of the hedge reserve, so size the cap so the same two bets fit
 E.fa_set(True, limits={"cap": max(2, cap), "max_open": 30, "day_loss": 100})   # (#632) this scenario tests the cap; the loss room has its own tests
 res = E.full_auto_pass(now=time.time())
 sp = E.panel_get("real")
@@ -115,9 +115,9 @@ E.panel_pass()
 v = E.fa_check(E.fa_state(), now=time.time())
 E.full_auto_pass(now=time.time()); E.panel_exec()
 ok("at the cap: no extras are added, nothing more is bought", len(BOUGHT) == n0 and E.fa_check(E.fa_state())["spent"] <= max(2, cap) + 0.01)
-ok("the card says the cap is used up", v["room"] < 2.0 and any("spending cap is used up" in b for b in v["blockers"]))
+ok("the card says the cap is used up", v["room_entry"] < 2.0 and any("spending cap is used up" in b for b in v["blockers"]))
 ok("633: the cap-used-up sentence reads 'Today's spending cap is used up: $X of $Y spent.' plus Autopilot's cut",
-   any(re.fullmatch(r"Today's spending cap is used up: \$[\d.,]+ of \$[\d.,]+ spent\.( Autopilot (has cut it to \d+%|only lets it use \d+%) of your usual \$[\d.,]+\.)?", b) for b in v["blockers"]))
+   any(re.fullmatch(r"Today's spending cap is used up: \$[\d.,]+ of \$[\d.,]+ spent\.( Autopilot (has cut it to \d+%|only lets it use \d+%) of your usual \$[\d.,]+\.)?( The last part is kept for a hedge\.)?", b) for b in v["blockers"]))
 
 # ---- room under the cap: extras are added through panel_add
 reset_state()

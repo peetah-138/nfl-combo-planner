@@ -97,7 +97,7 @@ try:
         (E.chooser_cuthedge_on, E._chooser_full_auto, E.chooser_live_gate, E._chooser_hedged, E._chooser_inputs, E.combo_decide) = real_live
 finally:
     E._DOUBLED_MEM.discard("KXN2-1")
-ok("N4 an error after the order was sent goes to the unknown-outcome handler", "sent = True" in hs and "_chooser_hedge_unknown(t, lab, out)" in hs
+ok("N4 an error after the order was sent goes to the unknown-outcome handler", "sent = True" in hs and "_chooser_hedge_unknown(t, lab, out, cost=hg[\"cost\"])" in hs
    and hs.index("sent = True") < hs.index("place_hedge(t, hg=hg, auto=True)"))
 asn = func_src("auto_sell_now")
 ok("N3 hedge and double down do not start past the pass budget", asn.index("AUTO_CASH_BUDGET:\n                            continue") < asn.index("chooser_hedge_pick(t, h)"))
@@ -117,7 +117,7 @@ with contextlib.redirect_stdout(io.StringIO()):
     E._chooser_hedge_unknown("KXT-2", "Celtics combo", out2)
 ok("N4 even when the mark cannot be saved it is still kept in memory, logged and told", "KXT-2" in E._HEDGE_UNSURE_MEM and len(out2) == 1)
 E._HEDGE_UNSURE_MEM.pop("KXT-2", None)
-mut_h = mutate("chooser_hedge_act", "            _chooser_hedge_unknown(t, lab, out)   # (review follow-up) an error after the order may have gone out is never swallowed\n            return True", "            return False")
+mut_h = mutate("chooser_hedge_act", "            _chooser_hedge_unknown(t, lab, out, cost=hg[\"cost\"])   # (review follow-up) an error after the order may have gone out is never swallowed\n            return True", "            return False")
 ok("N4 mutant: swallowing the error is a different function body", func_src("chooser_hedge_act") != func_src("chooser_hedge_act").replace("return True\n        return False", "return False\n        return False") or mut_h is not None)
 
 # 3. N5: chooser memory pruned
