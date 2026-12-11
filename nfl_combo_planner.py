@@ -52614,9 +52614,9 @@ SM_COLS = ("ts", "ticker", "kind", "wk", "slate_lg", "league", "key", "bet_type"
            "ev_sell", "ev_hedge", "ev_cut", "live", "rule_v", "picked", "rank", "share_pct", "games_n", "covered_n", "picks_n")
 SM_ADD = (("rules_did", "text"), ("acted", "integer"), ("rules_c", "real"))   # filled at scoring from the chooser's own row; added to an older table with `_add_column`
 # (slate PR 4c, RECORD ONLY) the slate's own re-pricing drift, written with the row at note time: the chance and price the slate planned the
-# piece at, and how far the live chance (`q`) and live price (`cost_c`, cents) have moved since. Display and report only; nothing buys,
+# piece at, how far the live chance (`q`) has moved since (`drift_q`), and the fill slippage (`slip_c`: entry cost basis `cost_c` minus the planned price, cents; NOT a live price). Display and report only; nothing buys,
 # sizes, sells or re-prices from it. A missing number stays NULL (never a guess).
-SM_PLAN = (("plan_q", "real"), ("plan_cost_c", "real"), ("drift_q", "real"), ("drift_c", "real"))
+SM_PLAN = (("plan_q", "real"), ("plan_cost_c", "real"), ("drift_q", "real"), ("slip_c", "real"))
 SM_INS = SM_COLS + tuple(c for c, _ in SM_PLAN)
 
 
@@ -52670,10 +52670,10 @@ def slate_manage_note(row):
 
 
 def slate_reprice_drift(sal, row):
-    """(slate PR 4c, record only) plan vs live numbers for one held slate piece: `plan_q` (the chance the slate planned it at),
-    `plan_cost_c` (its planned fee-included price in cents), `drift_q` (live chance minus planned chance) and `drift_c` (live price
-    minus planned price, cents). Any number that is missing or not a sane probability or price is None. Pure; never raises."""
-    out = {"plan_q": None, "plan_cost_c": None, "drift_q": None, "drift_c": None}
+    """(slate PR 4c, record only) plan vs live chance, and planned vs paid price, for one held slate piece: `plan_q` (the chance the slate planned it at),
+    `plan_cost_c` (its planned fee-included price in cents), `drift_q` (live chance minus planned chance) and `slip_c` (FILL SLIPPAGE: the chooser row's `cost_c` is the ENTRY COST BASIS of the holding, not a live quote, so this is what we paid minus what the slate planned; it is the same for every row of one holding; cents).
+    Any number that is missing or not a sane probability or price is None. Pure; never raises."""
+    out = {"plan_q": None, "plan_cost_c": None, "drift_q": None, "slip_c": None}
     try:
         def num(v):
             try:
@@ -52691,7 +52691,7 @@ def slate_reprice_drift(sal, row):
         if pq is not None and lq is not None:
             out["drift_q"] = round(lq - pq, 4)
         if pc is not None and lc is not None:
-            out["drift_c"] = round(lc - pc, 2)
+            out["slip_c"] = round(lc - pc, 2)
     except Exception:
         pass
     return out

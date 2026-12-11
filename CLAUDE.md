@@ -4088,7 +4088,7 @@ Measure first: before any slate-aware selling, the planner now records how the p
 ### Slate re-pricing drift (slate PR 4c, record only)
 
 
-`slate_manage_shadow` rows for held slate pieces also carry `plan_q`, `plan_cost_c`, `drift_q`, `drift_c` (planned vs live chance and price, from the allocator's memory row and the chooser row; NULL when unknown), computed by the pure `slate_reprice_drift` inside `slate_manage_note`. Report section in `tools/slate_manage_report.py` (`RESULT slate_reprice_counts`). Nothing money-side reads it (source-scan test `t_slate_reprice_shadow.py`). See `docs/changes/slate-4c-reprice-shadow.md`.
+`slate_manage_shadow` rows for held slate pieces also carry `plan_q`, `plan_cost_c`, `drift_q`, `slip_c` (planned vs live chance, and planned vs paid price = fill slippage, since `cost_c` is the entry cost basis, from the allocator's memory row and the chooser row; NULL when unknown), computed by the pure `slate_reprice_drift` inside `slate_manage_note`. Report section in `tools/slate_manage_report.py` (`RESULT slate_reprice_counts`). Nothing money-side reads it (source-scan test `t_slate_reprice_shadow.py`). See `docs/changes/slate-4c-reprice-shadow.md`.
 
 
 ### Slate manage shadow follow-ups (still record only)
