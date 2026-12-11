@@ -6852,8 +6852,7 @@ Data window hardening: credential-named columns read as NULL (authorizer), rows 
   reach the Mac (restart, dropped Wi-Fi, half-dead connection, the 503 "starting" page) used to REJECT, and every busy-flag button
   (`ask`, `act`, ...) cleared its flag only after the await, so it stayed greyed out for good. `apiRaw` now turns any POST failure
   into `{ok:false,msg,check,offline:true}` (plus a red toast; an order tap says "may or may not have gone through: check Kalshi";
-  it asks `verPoll` again so a new version is found), and gives a POST up only after `POST_CEIL_MS` (330 s, just past the proxy's
-  300 s). Nothing is retried by the page. The live stream re-opens itself when the Mac closed it with a 503 (`connect()` in
+  it asks `verPoll` again so a new version is found). A POST still never gets a timer or signal (test_results_lag; an order may still go through), and the page never retries. The live stream re-opens itself when the Mac closed it with a 503 (`connect()` in
   `moments.js`; browsers only auto-reconnect after a 200). Test: `t_update_while_open`.
 - **Game page: the "Chance to win" chart starts at kickoff (#486; display only).** Pete: the chart began hours before the
   game (12:41 PM for a later kickoff), a long flat line with the real game squeezed into the last sliver, because the Mac

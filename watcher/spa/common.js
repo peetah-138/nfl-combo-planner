@@ -78,19 +78,18 @@ function getsAbort(except){const g=(S.gets||{});for(const k of Object.keys(g)){i
 /* (#unresponsive) A tap's POST that cannot reach the Mac (it is restarting after an update, Wi-Fi dropped, the connection went half-dead)
    used to REJECT, and most buttons set a "busy" flag, awaited, and only cleared it after the await, so the rejection left the
    button greyed out for good: "all the buttons become unresponsive". Now a POST never rejects: it ends in the same kind of answer the
-   Mac gives a refusal ({ok:false,msg}), so every caller clears its flag and shows a plain-English line. A POST is given up on only
-   after POST_CEIL_MS, just past the Mac's own 300 s ceiling for a tap (the Mac has answered or abandoned it by then). The words for an
-   order tap say it may have gone through (check Kalshi); nothing is ever retried by the page, so an order can never double-send. */
-const POST_CEIL_MS=330000,ORDER_TAPS=['buy','go','hedgego','singlebuy','singlesell','pot_move'];
+   Mac gives a refusal ({ok:false,msg}), so every caller clears its flag and shows a plain-English line. A POST is never abandoned by the
+   page (an order may still go through; the Mac's proxy answers every tap within 300 s). The words for an order tap say it may have gone through (check Kalshi); nothing is ever retried by the page, so an order can never double-send. */
+const ORDER_TAPS=['buy','go','hedgego','singlebuy','singlesell','pot_move'];
 function postDown(b){const order=!!(b&&ORDER_TAPS.includes(b.a));
  const msg=order?'This may or may not have gone through: check Kalshi before trying again.':'Couldn\u2019t reach your Mac just now. Give it a moment and try again.';
  try{toast(msg,order?9000:5000,'bad');}catch(e){}
  try{if(typeof verPoll==='function')setTimeout(verPoll,1500);}catch(e){}   // it may just have restarted on a new version: the page finds out and refreshes itself
  return{ok:false,msg,error:msg,check:order,offline:true};}
-const apiRaw=(p,b,o)=>{const get=b===undefined,ac=typeof AbortController!=='undefined'?new AbortController():null;let tm=0,set=null;
+const apiRaw=(p,b,o)=>{const get=b===undefined,ac=get&&typeof AbortController!=='undefined'?new AbortController():null;let tm=0,set=null;
  const init=get?{credentials:'same-origin',headers:{'X-CW':TOK}}:{method:'POST',credentials:'same-origin',headers:{'X-CW':TOK,'Content-Type':'application/json'},body:JSON.stringify(b)};
- if(ac){init.signal=ac.signal;tm=setTimeout(()=>{ac.timedOut=true;try{ac.abort();}catch(e){}},get?((o&&o.ms)||GET_TIMEOUT_MS):POST_CEIL_MS);
-  if(get&&o&&o.view){S.gets=S.gets||{};set=S.gets[o.view]=S.gets[o.view]||new Set();set.add(ac);}}
+ if(ac){init.signal=ac.signal;tm=setTimeout(()=>{ac.timedOut=true;try{ac.abort();}catch(e){}},(o&&o.ms)||GET_TIMEOUT_MS);
+  if(o&&o.view){S.gets=S.gets||{};set=S.gets[o.view]=S.gets[o.view]||new Set();set.add(ac);}}
  return fetch(p,init).then(r=>{if(r.status==403){location.href='/';throw 0;}netUp(r.ok||r.status<500);return r.json().then(rsSee);},e=>{if(!(ac&&ac.cancelled))netUp(false);throw e;})
   .catch(e=>{if(ac&&ac.cancelled)throw ABORTED;if(e===0)throw e;if(!get)return postDown(b);if(ac&&ac.timedOut)throw TIMED_OUT;throw e;})
   .finally(()=>{clearTimeout(tm);if(set)set.delete(ac);});};

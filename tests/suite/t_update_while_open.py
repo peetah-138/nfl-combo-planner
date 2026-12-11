@@ -1,7 +1,7 @@
 # CHECK: group=engine
 """The app updates (the Mac restarts) while a page is open: buttons must never end up dead. Display/transport only, no money logic.
 Runs the real web-app code in node with a fake `fetch` that behaves like a Mac mid-restart:
- - a tap's POST that cannot connect, hangs past the ceiling, or gets a non-JSON 503 page ends in a calm {ok:false,msg}, never a rejection,
+ - a tap's POST that cannot connect or gets a non-JSON 503 page ends in a calm {ok:false,msg}, never a rejection,
    so the button's busy flag is cleared (the old code left it greyed out for good) and the in-flight count returns to zero;
  - an order tap says "may or may not have gone through: check Kalshi"; a plain tap says it could not reach the Mac;
  - nothing is retried (one fetch per tap: an order can never double-send);
@@ -14,9 +14,9 @@ SPA = os.path.join(os.path.abspath("wtest"), "spa")
 common = open(os.path.join(SPA, "common.js"), encoding="utf-8").read()
 upd = open(os.path.join(SPA, "update.js"), encoding="utf-8").read()
 moments = open(os.path.join(SPA, "moments.js"), encoding="utf-8").read()
-a = common.index("const POST_CEIL_MS"); b = common.index("/* Kalshi's refusals, shown honestly")
+a = common.index("const ORDER_TAPS"); b = common.index("/* Kalshi's refusals, shown honestly")
 api_code = common[a:b]
-ok("the api slice carries the post ceiling and the order list", "POST_CEIL_MS=330000" in api_code and "ORDER_TAPS" in api_code)
+ok("the api slice carries the order list", "ORDER_TAPS" in api_code)
 ok("the stream is re-opened when the Mac closed it", "readyState===2" in moments and "connect()" in moments.split("es.onerror", 1)[1][:500])
 H = r'''
 const S={inflight:0,busy:{}};let toasts=[],calls=0,mode='ok',loc={href:'',reloads:0};
@@ -39,8 +39,6 @@ async function ask(t){S.busy[t]=true;const r=await api('/app/api/act',{a:'ask',t
  mode='refused';calls=0;toasts=[];r=await api('/app/api/act',{a:'buy',t:'Z'});out.order={ok:r.ok,check:r.check,msg:r.msg,calls,toast:toasts[0]&&toasts[0][1]};
  mode='403';let thrown=false;try{await api('/app/api/act',{a:'ask',t:'W'});}catch(e){thrown=e===0;}out.signedout={thrown,href:loc.href,inflight:S.inflight};
  mode='ok';r=await ask('V');out.ok={ok:r.ok,busy:S.busy.V};
- mode='hang';const realSet=global.setTimeout;global.setTimeout=(f,ms,...a)=>realSet(f,ms>=300000?5:ms,...a);   // fast-forward the ceiling
- r=await ask('H');global.setTimeout=realSet;out.hang={ok:r.ok,offline:r.offline,busy:S.busy.H,inflight:S.inflight};
  await new Promise(r=>setTimeout(r,1700));out.polled=polled;
  console.log(JSON.stringify(out));})();
 '''
@@ -55,7 +53,7 @@ if r.returncode == 0:
     ok("nothing is retried: exactly one request per tap", o["refused"]["calls"] == 1 and o["html503"]["calls"] == 1 and o["order"]["calls"] == 1)
     ok("signed out still goes to sign in", o["signedout"]["thrown"] and o["signedout"]["href"] == "/" and o["signedout"]["inflight"] == 0)
     ok("a normal tap is untouched", o["ok"]["ok"] is True and o["ok"]["busy"] is False)
-    ok("a tap that hangs past the ceiling is given up on and frees the button", o["hang"]["ok"] is False and o["hang"]["offline"] is True and o["hang"]["busy"] is False and o["hang"]["inflight"] == 0)
+    ok("a POST is never given a timer or signal by the page (an order may still go through)", "POST_CEIL" not in api_code and "get&&typeof AbortController" in api_code)
     ok("a failed tap asks for the version again (the Mac may be on a new one)", o["polled"] >= 1)
 
 # The page open across the update: new version seen -> idle reload; busy -> pill only.
