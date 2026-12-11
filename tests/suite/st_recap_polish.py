@@ -16,6 +16,7 @@ check("light mode darkens the warn text for contrast", re.search(r"prefers-color
 card = mj[mj.index("function recapCard"):mj.index("function streakNote")]
 check("Yesterday P/L has no count-up", "data-num" not in card)
 check("Yesterday card shows when only settling bets exist", "r.settling>0" in card and "still settling" in card)
+check("the up piece always carries its separator", "${r.won} up ·</span>" in card)
 check("summary pieces are nowrap", ".recap .rcsum span{white-space:nowrap}" in css)
 check("8am push mentions settling and handles all-settling", cw.count("still settling") >= 2 and 'elif r.get("settling")' in cw)
 raise SystemExit(1 if bad else 0)
