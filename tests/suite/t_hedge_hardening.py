@@ -132,7 +132,6 @@ def battery(E):
     # ---- 2. a non-numeric "at" on a hedge row
     reset()
     good = row(ticker="T1", result="hedged", hedge_cost=10.0)
-    tot = lambda: E.fa_hedge_spend(day, 100.0)
     E._FA_HEDGE_SPEND.update(key=None)
     raw([good, '{"at": "abc", "ticker": "T2", "result": "hedged", "hedge_cost": 7.0}\n'])
     v = E._fa_hedge_spend_read3(day, 100.0)
