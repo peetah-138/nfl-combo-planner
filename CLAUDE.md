@@ -471,7 +471,7 @@ and each test registers itself with a `# CHECK: group=... [secs=N] [retry]` head
   toward the caps; a "check" sale counts toward `auto_cap`). The same order (market, side, size, price) within 10 s
   (a double tap) isn't sent. V2 takes reduce-only only with IOC, so standing sell orders (take-profit ladders,
   sell-early exits) are refused before sending, existing ladders are never moved (cancelled), and the panel doesn't
-  draft sell-early bets (`RESTING_SELLS_OK = False`, Pete to decide). Reads (`GET /portfolio/orders`, fills, positions) are unchanged; combos use the live RFQ endpoints. Any
+  draft sell-early bets (`RESTING_SELLS_OK = False`, Pete to decide). The separate singles-only resting take-profit module (`resting_take_profit`, below) does not use that constant. Reads (`GET /portfolio/orders`, fills, positions) are unchanged; combos use the live RFQ endpoints. Any
   Kalshi answer with a 410, a "deprecated" code or a Deprecation/Sunset header calls `DEPRECATION_HOOK` → the
   watcher's `deprecation_alert` (one push per code per day; raw code in the log). Test: `t_orders_v2`.
   **Order adapter hardening (issue #102; no automatic path loosened).** (A) `order_intent` forces `reduce_only` whenever a
@@ -3839,6 +3839,33 @@ A new low-priority daemon thread (`live-entry-shadow`, started beside the record
 **Honest limits:** E1 and E2's event time is our score row, not the real event time (the book leads our feed), so E2 can fire on a move the book already explained; the "no score change" test uses a single score source. Settlement is inferred only from the recorder's final book (the history file's `wp_outcome` is deliberately not read: the ESPN win-chance recorder's test forbids any other reader of its tables, and a later PR can add it behind a reviewed exception) (a market that stops quoting before settling stays unresolved). Entry is priced 10 s after the signal from the recorded book, not simulated depth. The recorder only watches targeted markets, so games where we hold nothing are mostly missing (S0 5.4). Possession in E4 depends on how the recorder wrote the possession text (team abbreviation); an unmatched value counts as no possession tilt. E4's model is the untuned starting point and the design expects it to fail.
 
 Test: `tests/suite/t_live_entry_shadow.py` (synthetic signals, marks, settlement, retention, switch off, fail-closed, Pi, registration, source scan, report). Design: `docs/design/in_game_trading.md`.
+
+### Resting take-profit sells on singles (`resting_take_profit`; MONEY, needs Opus review)
+Kalshi fills a resting ask by itself, so a sell can be left waiting instead of watched. V2 allows reduce-only only on fill-at-once orders, so a
+resting sell is a plain ASK on the YES book and a bug could OPEN a NO bet. The module `rts_*` (daemon thread `rts_loop`, started only off the Pi, beside
+`ltt_start`) ships ENABLED behind a strict kill switch `resting_take_profit` (default on; in `DEFAULTS`, `SHARED_KEYS`, `WATCHER_SYNCED`, the
+watcher's `SYNCED`/`SET_KEYS`, settings.js; an unreadable switch means off) at a tiny exploration share (`RTS["share"]` = 5% of held singles, picked by a stable hash of the ticker; `max_live` 3, size 1 contract).
+- **Rules.** Singles only (combos, full-slate tickets, bets placed on Kalshi directly, anything Pete or another seller is working on, and
+  live-entry trades are skipped). ONE good-till-canceled ask per position; size = min(1, whole contracts held); at most `max_live` (3) waiting at once.
+  Price = the lowest cent where the sale, net of fee, beats cost + buy fee + a margin, never below the best ask (post_only, so it never takes).
+  Body: `post_only`, `expiration_time` (15 min), `cancel_order_on_pause`, a `rts-` order id, `no_legacy` (the old "buy NO" fallback in
+  `order_legacy_body` returns nothing), never `reduce_only`.
+- **Opposite-bet controls.** Before EVERY placement, under one lock: a fresh paged waiting-orders read (any order on the market stops us, Pete's too) and a
+  fresh strict positions read; either unreadable = nothing sent. The marker is written to `combo_resting_sells.json` BEFORE the order; an unclear outcome is
+  "check", never resent, and blocks that market for a day. A 5-second loop cancels on Pause, switch off, tripped, expiry, stale score or game over,
+  position gone or smaller (or positions unreadable for 30s), or the daily cap used up by other sellers while ours waited. `rts_yield` (called from `sell_single_now`, so Smart Sell, stop-loss and the live-entry
+  exit all pass through it) always asks Kalshi which `rts-`/`rtp-` orders wait on that market (the state file may be on another device or lost), adopts and cancels them first, and refuses the sale if the read or the cancel is unconfirmed; the place/yield lock is `file_lock(rts_path())`, so it holds across processes. An unclear ("check") order triggers the reconcile at once; an adopted order's fill is recorded at Kalshi's real price (unknown = flagged `price_unknown`, still counted by the cap). A NO position on a market we rested on trips the
+  module off until Pete clears the state file. The Pi never runs it.
+- **Restart.** `rts_reconcile` runs first thing: adopts our `rts-`/`rtp-` orders the state lost, cancels orphans, settles state entries Kalshi no longer lists
+  (a fill is found and counted; otherwise "check"). `resting_single_sells` ignores our own orders so Smart Sell is unaffected.
+- **Counting.** Waiting orders count against the daily cash-out cap; a fill (partial too, once each) logs a "sold" decision with `by: resting`, which feeds
+  `sold_today` (the daily cap) and the sale history; realized P/L and the loss and outer limits are read from Kalshi's own fills and settlements, so a
+  resting fill counts there by itself (they never read the decision file). An unclear order logs "check", which the cap also counts.
+- **Combo probe.** ONE tiny test ask ever on a held combo (1 contract at 99c, cancelled at once). Kalshi's exact status, code and message go in
+  `resting_sell_probe`; any refusal or unclear answer ends it (no retry). Combos stay on RFQ whatever it says.
+- **Records and tool.** `resting_sell_log` and `resting_sell_probe` (record-only). `python3 tools/resting_sell_report.py --db <copy of combo_history.db>`
+  prints counts and ratios only. Tests: `t_resting_sells.py` (floors, body, double-sell guard, size cap, Pause/switch/expiry/stale/position cancels, yield,
+  restart reconcile, NO-position trip, unclear outcome, fill counting, probe once, 15 source mutants), `t_resting_sell_report.py`.
 
 ### In-game trading S2: small graduated live entries (`live_entry_trade`, #1105; MONEY, Opus money-reviewed)
 S2 is the live slice of in-game entries. It ships ENABLED behind its own kill switch `live_entry_trade` (default on; strict read, so a malformed value reads OFF; registered in `DEFAULTS`, `SHARED_KEYS`, `WATCHER_SYNCED`, the watcher `SYNCED` and `SET_KEYS`, and a plain-English row in `settings.js`). It needs `live_entry_shadow` on, because it only acts on strategies whose settled S1 record earned it.
