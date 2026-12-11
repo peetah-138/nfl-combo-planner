@@ -7065,11 +7065,48 @@ def what_if(ticker, chance, side="yes"):
     return {"unit": unit, "up": round(nd.cdf(z + g / sd), 4), "down": round(nd.cdf(z - g / sd), 4)}
 
 
+RECAP_LOOKBACK = 10      # days back a panel combo can have been bought and still settle on a card's day
+
+
+def _recap_days(first, last):
+    """{day: panel bets that belong on that day's Yesterday card} for every day from `first` to `last` (ISO dates).
+    The rule (one for every card and for the streak): a combo goes on the Pacific calendar day it SETTLED (the Mac's
+    record in `bets`, the same day Results' profit bars use), wherever it was bought: a combo bought late on one panel day
+    that settles after midnight, or bought days earlier, lands on the day its money moved, once. A bet with no settle
+    time (a single, or a combo not yet recorded as settled) stays on the panel day it was bought on (the 4am day)."""
+    lo = (dt.date.fromisoformat(first) - dt.timedelta(days=RECAP_LOOKBACK)).isoformat()
+    byday, mkts = {}, set()
+    if STORE["db"]:
+        _panel_table()
+        for r in store_rows("select day, body from panel where day >= ? and day <= ? and (mode='real' or mode like 'real#%')", (lo, last)):
+            its = json.loads(r["body"]).get("items", [])
+            byday.setdefault(r["day"], []).extend(its)
+            mkts.update(c["market"] for c in its if c.get("market"))
+    when = {}
+    if mkts:
+        for r in store_rows("select combo, settled from bets where settled is not null"):
+            if r["combo"] in mkts:
+                try:
+                    when[r["combo"]] = dt.datetime.fromtimestamp(float(r["settled"]), PACIFIC).date().isoformat()
+                except (TypeError, ValueError, OSError):
+                    pass
+    out = {}
+    for d, its in byday.items():
+        for c in its:
+            home = when.get(c.get("market")) or d          # settled day if known, else the day it was bought on
+            if first <= home <= last:
+                out.setdefault(home, []).append(c)
+    return out
+
+
 def recap(day=None):
-    """Yesterday in one card: the panel's bets, combos that finished, and the streak of days up."""
+    """Yesterday in one card: the panel's bets, combos that finished, and the streak of days up. A panel combo is
+    counted on the day it settled (see _recap_days), so one bought on an earlier panel day, or late at night, is not lost."""
     day = day or (dt.datetime.now(PACIFIC) - dt.timedelta(days=1)).date().isoformat()
     out = {"day": day, "bets": [], "pl": 0.0, "won": 0, "lost": 0}
-    p = {"items": day_items(day)}
+    d0 = dt.date.fromisoformat(day)
+    days = _recap_days((d0 - dt.timedelta(days=30)).isoformat(), day)
+    p = {"items": days.get(day, [])}
     out["settling"] = 0
     for c in p["items"]:
         if c.get("result"):
@@ -7080,7 +7117,7 @@ def recap(day=None):
                                 "pl": panel_pl(c), "chance": c.get("chance")})   # what Kalshi really paid (sales, fees, part fills), as the panel's record does
     if STORE["db"]:
         start = dt.datetime.fromisoformat(day).replace(tzinfo=PACIFIC).timestamp()
-        since = (dt.date.fromisoformat(day) - dt.timedelta(days=10)).isoformat()   # a combo bought a day or two earlier can settle yesterday: it is counted on its panel day, not again here
+        since = (dt.date.fromisoformat(day) - dt.timedelta(days=RECAP_LOOKBACK)).isoformat()   # a panel combo is already counted above (on the day it settled), not again here
         mine = {c.get("market") for r in store_rows("select body from panel where day >= ? and (mode='real' or mode like 'real#%')", (since,))
                 for c in json.loads(r["body"]).get("items", []) if c.get("market")}
         for r in store_rows("select combo, cost, pays, back, status, legs from bets where settled >= ? and settled < ?",
@@ -7100,9 +7137,9 @@ def recap(day=None):
         long_ = [b for b in out["bets"] if b.get("chance") and b["chance"] < 0.45 and b["pl"] > 0]
         out["note"] = ("A likely one missed: " + sure[0]["what"] + ". That happens about a third of the time at 70%."
                        if sure else "A long shot came in: " + long_[0]["what"] + "." if long_ else "")
-    streak, d = 0, dt.date.fromisoformat(day)
+    streak, d = 0, d0
     for _ in range(30):                                # days up in a row, ending yesterday
-        q = day_items(d.isoformat())
+        q = days.get(d.isoformat(), [])
         pl = sum(panel_pl(c) or 0 for c in q if c.get("result")
                  and not (c["kind"] == "combo" and c["result"] == "won" and c.get("pl_real") is None and not c.get("pays")))   # cash only, as in the total above: a modeled win is not a day up
         if not q or pl <= 0:
