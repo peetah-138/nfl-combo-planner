@@ -120,6 +120,18 @@ wr(['{"result": "hedged", "hedge_cost": 3.0, "at": %d, broken\n' % int(NOW), goo
 ok("a corrupt line with today's stamp fails closed", E.fa_hedge_spend(DAY, 100.0) == 100.0)
 wr(['{"result": "hedged", "hedge_cost": 3.0, "tick\n'])
 ok("a lone corrupt line with no later row fails closed", E.fa_hedge_spend(DAY, 100.0) == 100.0)
+wr(['{"result": "skipped", "ticker": "Z", "at": %d, "picks": ["a' % OLD + good_today])
+ok("an old partial line with a today hedge glued on is not undercounted", E.fa_hedge_spend(DAY, 100.0) == 100.0)
+wr(['{"result": "hedged", "ticker": "T2", "hedge_cost": 40.0, "at": 17'])
+ok("a hedge line cut off inside its stamp fails closed", E.fa_hedge_spend(DAY, 100.0) == 100.0)
+wr(['{"result": "hedged", "ticker": "T2", "hedge_cost": 40.0, "at": 17\n', good_today])
+ok("a cut-off stamp is not read as a 1970 date", E.fa_hedge_spend(DAY, 100.0) == 100.0)
+with open(E.SELL_LOG, "wb") as f:
+    f.write(('{"result": "skipped", "at": %d, "x": "' % OLD).encode() + b'\xff"}\n' + good_today.encode())
+ok("a non-UTF8 byte does not freeze the cap", E.fa_hedge_spend(DAY, 100.0) == 4.0)
+with open(E.SELL_LOG, "wb") as f:
+    f.write(('{"result": "hedged", "hedge_cost": 3.0, "at": %d, "x": "' % OLD).encode() + b'\xff"}\n' + good_today.encode())
+ok("a non-UTF8 byte inside an old hedge row is ignored, today's still counts", E.fa_hedge_spend(DAY, 100.0) == 4.0)
 os.remove(E.SELL_LOG)
 
 # ---- the cache never serves stale numbers

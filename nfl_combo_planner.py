@@ -26783,6 +26783,8 @@ FA_HEDGE_RESERVE = 0.10   # (hedge budget) the share of Full auto's daily cap ke
 
 
 _FA_HEDGE_SPEND = {"key": None, "val": {}}
+_FA_AT_DONE = re.compile(r'"at":\s*([0-9]+(?:\.[0-9]+)?)(?=\s*[,}])')   # a finished "at" stamp
+_FA_AT_CUT = re.compile(r'"at":\s*[0-9.]*\s*$')                             # a stamp cut off at the end of the line
 
 
 def fa_hedge_spend(day, fallback):
@@ -26801,11 +26803,11 @@ def fa_hedge_spend(day, fallback):
         if c["key"] == key:
             return c["val"]
         by, anon, pending = {}, 0.0, False
-        with open(SELL_LOG, encoding="utf-8") as f:
+        with open(SELL_LOG, encoding="utf-8", errors="replace") as f:     # a stray bad byte becomes a bad line below, never a frozen cap
             for line in f:
-                m = re.search(r'"at":\s*([0-9.]+)', line)
-                stamp = _panel_day(float(m.group(1))) if m else None
-                if pending and stamp is not None:        # a bad hedge line with no readable stamp: it is old only if the next stamped row is from an earlier day
+                got = [float(x) for x in _FA_AT_DONE.findall(line)]       # every COMPLETE "at" stamp on the line (a glued line has several); the latest decides
+                stamp = _panel_day(max(got)) if got else None
+                if pending and stamp is not None:        # a bad hedge line with no trustworthy stamp: it is old only if the next stamped row is from an earlier day
                     if stamp >= day:
                         return float(fallback)
                     pending = False
@@ -26813,11 +26815,11 @@ def fa_hedge_spend(day, fallback):
                     continue
                 try:
                     r = json.loads(line)
-                except ValueError:                       # a half-written or corrupt hedge line: ignore it only if it is clearly from an earlier day
-                    if stamp is None:
-                        pending = True
-                    elif stamp >= day:
+                except ValueError:                       # a half-written or corrupt hedge line (even one with a later row glued on): old only if every stamp on it is complete and earlier
+                    if stamp is not None and stamp >= day:
                         return float(fallback)
+                    if stamp is None or _FA_AT_CUT.search(line):
+                        pending = True
                     continue
                 if r.get("result") not in ("hedged", "hedge check") or _panel_day(float(r.get("at") or 0)) != day:
                     continue
