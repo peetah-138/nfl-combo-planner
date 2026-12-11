@@ -52613,6 +52613,11 @@ SM_ACTIONS = ("SELL", "CUT", "HEDGE", "DOUBLE_DOWN")
 SM_COLS = ("ts", "ticker", "kind", "wk", "slate_lg", "league", "key", "bet_type", "games", "would_do", "q", "cost_c", "bid_c", "ev_hold",
            "ev_sell", "ev_hedge", "ev_cut", "live", "rule_v", "picked", "rank", "share_pct", "games_n", "covered_n", "picks_n")
 SM_ADD = (("rules_did", "text"), ("acted", "integer"), ("rules_c", "real"))   # filled at scoring from the chooser's own row; added to an older table with `_add_column`
+# (slate PR 4c, RECORD ONLY) the slate's own re-pricing drift, written with the row at note time: the chance and price the slate planned the
+# piece at, and how far the live chance (`q`) and live price (`cost_c`, cents) have moved since. Display and report only; nothing buys,
+# sizes, sells or re-prices from it. A missing number stays NULL (never a guess).
+SM_PLAN = (("plan_q", "real"), ("plan_cost_c", "real"), ("drift_q", "real"), ("drift_c", "real"))
+SM_INS = SM_COLS + tuple(c for c, _ in SM_PLAN)
 
 
 def slate_manage_on():
@@ -52655,12 +52660,38 @@ def slate_manage_note(row):
         r.update(wk=sal.get("wk"), slate_lg=sal.get("league"), key=sal.get("key"), bet_type=sal.get("bet_type"), games=sal.get("games"),
                  picked=sal.get("picked"), rank=sal.get("rank"), share_pct=sal.get("share_pct"), games_n=sal.get("games_n"),
                  covered_n=sal.get("covered_n"), picks_n=sal.get("picks_n"))
+        r.update(slate_reprice_drift(sal, row))
         with SM_BUF["lock"]:
             SM_BUF["rows"].append(r)
             del SM_BUF["rows"][:-SLATE_MANAGE["buf_max"]]
         return 1
     except Exception:
         return 0
+
+
+def slate_reprice_drift(sal, row):
+    """(slate PR 4c, record only) plan vs live numbers for one held slate piece: `plan_q` (the chance the slate planned it at),
+    `plan_cost_c` (its planned fee-included price in cents), `drift_q` (live chance minus planned chance) and `drift_c` (live price
+    minus planned price, cents). Any number that is missing or not a sane probability or price is None. Pure; never raises."""
+    out = {"plan_q": None, "plan_cost_c": None, "drift_q": None, "drift_c": None}
+    try:
+        def num(v):
+            v = float(v)
+            return v if v == v and abs(v) != float("inf") else None
+        pq, pc = num(sal.get("chance")), num(sal.get("cost"))
+        lq, lc = num(row.get("q")), num(row.get("cost_c"))
+        pq = pq if pq is not None and 0 <= pq <= 1 else None
+        pc = pc * 100.0 if pc is not None and 0 < pc < 1 else None
+        lq = lq if lq is not None and 0 <= lq <= 1 else None
+        lc = lc if lc is not None and 0 < lc < 100 else None
+        out["plan_q"], out["plan_cost_c"] = pq, pc
+        if pq is not None and lq is not None:
+            out["drift_q"] = round(lq - pq, 4)
+        if pc is not None and lc is not None:
+            out["drift_c"] = round(lc - pc, 2)
+    except Exception:
+        pass
+    return out
 
 
 def _sm_table():
@@ -52673,7 +52704,7 @@ def _sm_table():
                  "slate_lg text, league text, key text, bet_type text, games text, would_do text, q real, cost_c real, bid_c real, ev_hold real, "
                  "ev_sell real, ev_hedge real, ev_cut real, live integer, rule_v integer, picked integer, rank integer, share_pct real, "
                  "games_n integer, covered_n integer, picks_n integer, out integer, held_c real, chooser_c real, gain_c real, scored integer)") is not None
-    for col, typ in SM_ADD:
+    for col, typ in SM_ADD + SM_PLAN:
         if ok and not any(c.get("name") == col for c in store_rows("pragma table_info(slate_manage_shadow)")):
             ok = _add_column("slate_manage_shadow", col, typ) is not None
     ok = store_x("create index if not exists slate_manage_shadow_ts on slate_manage_shadow(ts)") is not None and ok
@@ -52697,8 +52728,8 @@ def slate_manage_flush(now=None):
         now = now or time.time()
         n = 0
         for r in batch:
-            if store_x("insert into slate_manage_shadow(%s) values(%s)" % (",".join(SM_COLS), ",".join("?" * len(SM_COLS))),
-                       tuple(r.get(c) for c in SM_COLS)) is not None:
+            if store_x("insert into slate_manage_shadow(%s) values(%s)" % (",".join(SM_INS), ",".join("?" * len(SM_INS))),
+                       tuple(r.get(c) for c in SM_INS)) is not None:
                 n += 1
         store_x("delete from slate_manage_shadow where ts < ?", (now - SLATE_MANAGE["keep_days"] * 86400,))
         cnt = (store_rows("select count(*) n from slate_manage_shadow") or [{"n": 0}])[0]["n"]

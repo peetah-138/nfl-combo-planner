@@ -131,6 +131,21 @@ def render(E, rows, fs):
         L.append("  %s %s: %d rows, %s cents on average" % (lg, gm, len(v), _c(sum(v) / len(v))))
     if not by:
         L.append("  none yet")
+    L.append("== re-pricing drift since the slate planned each piece (exploratory, no verdict, record only; live minus planned) ==")
+    dr = [r for r in rows if _num(r.get("drift_q")) is not None or _num(r.get("drift_c")) is not None]
+    for lg in sorted({r.get("slate_lg") or "?" for r in dr}):
+        part = [r for r in dr if (r.get("slate_lg") or "?") == lg]
+        dq = [r["drift_q"] for r in part if _num(r.get("drift_q")) is not None]
+        dc = [r["drift_c"] for r in part if _num(r.get("drift_c")) is not None]
+        L.append("  %s: %d rows; chance moved %s points on average (%d rows), price moved %s cents on average (%d rows)" % (
+            lg, len(part), "n/a" if not dq else "%+.1f" % (100 * sum(dq) / len(dq)), len(dq), _c(sum(dc) / len(dc) if dc else None), len(dc)))
+        for name, sel in (("moved up", lambda r: _num(r.get("drift_c")) is not None and r["drift_c"] > 0),
+                          ("moved down", lambda r: _num(r.get("drift_c")) is not None and r["drift_c"] < 0)):
+            g = [r["gain_c"] for r in with_gain if (r.get("slate_lg") or "?") == lg and sel(r) and r.get("would_do") in ACTIONS and r.get("live")]
+            if g:
+                L.append("    price %s since planned, chooser wanted an action: %d scored rows, %s cents on average" % (name, len(g), _c(sum(g) / len(g))))
+    if not dr:
+        L.append("  none yet")
     verdicts = [g["verdict"] for g in gates.values()]
     best = "QUALIFIES" if "QUALIFIES" in verdicts else "FAILS" if "FAILS" in verdicts else "COLLECTING"
     ns = [g["n"] for g in gates.values()]
@@ -138,6 +153,8 @@ def render(E, rows, fs):
     L.append("RESULT slate_manage_counts rows=%d scored=%d valued=%d hold=%d sell=%d cut=%d hedge=%d double=%d groups=%d" % (
         len(rows), len(scored), len(with_gain), acts["HOLD"], acts["SELL"], acts["CUT"], acts["HEDGE"], acts["DOUBLE_DOWN"], len(gates)))
     L.append("RESULT slate_manage_gain episodes=%d best_mean_cents=%s" % (sum(ns), _rv(max(means)) if means else "na"))
+    L.append("RESULT slate_reprice_counts rows=%d with_chance_drift=%d with_price_drift=%d" % (
+        len(dr), sum(1 for r in dr if _num(r.get("drift_q")) is not None), sum(1 for r in dr if _num(r.get("drift_c")) is not None)))
     L.append("RESULT slate_manage_verdict %s" % best)
     return "\n".join(L)
 
