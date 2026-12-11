@@ -575,7 +575,7 @@ def SecI():
     E.SALLOC_SHARE["cache"] = None
     ok("I5 a readable but empty history is still the 10% day-one share", abs(E.salloc_share_all(NOW, True).get("*", 0) - 0.10) < 1e-9)
     E.SALLOC_SHARE["cache"] = None
-    ok("I6 any verdict but QUALIFIES, COLLECTING or FAILS is 0", all(E.salloc_share_frac(v, E.salloc_post([]), "nfl") == 0.0 for v in (None, "", "qualifies", 3, "ERROR")))
+    ok("I6 any verdict but the three known ones is 0", all(E.salloc_share_frac(v, E.salloc_post([]), "nfl") == 0.0 for v in (None, "", "qualifies", 3, "ERROR")))
     m = mutated("salloc_share_all", "store_rows_strict(", "store_rows(")
     ok("I7 mutant: a best-effort read in the feed share is caught", m is None or (lambda: (setattr(E, "salloc_share_all", m), _feed_fail_value(m))[1])() != {}, "mutant")
     E.salloc_share_all = real_all
