@@ -1466,6 +1466,7 @@ class Bus:
     """Live events for open Combo Hub screens (scores, swings, advice, settled combos, refreshes)."""
     def __init__(self):
         self.subs, self.lock, self.n = [], threading.Lock(), 0
+        self.hooks = []        # called with each event after it is queued (display only; a hook never raises out)
 
     def sub(self):
         import queue
@@ -1483,6 +1484,11 @@ class Bus:
         with self.lock:
             self.n += 1
             ev = dict(ev, id=self.n, at=time.time())
+            for h in list(self.hooks):          # before the event is queued: a screen that refetches on it sees the mark
+                try:
+                    h(ev)
+                except Exception:
+                    pass
             for q in list(self.subs):
                 try:
                     q.put_nowait(ev)
@@ -1502,6 +1508,8 @@ SCORES_BACKOFF_MAX_SECS = 60                 # each further bad read doubles the
 SCORES_FAIL_LIMIT = 2                        # bad reads in a row (error, 429 or empty answer) before backing off
 SCORES_CALLS_PER_MIN_CAP = 36                # ESPN scoreboard reads per minute across all leagues; over it, serve the cache
 LIVE_TICK_MIN_GAP_SECS = 2                   # at most one extra "new data" tick this often
+LIVE_DIRTY_KINDS = ("alert", "idea", "advice", "settled", "score")   # events that make the on-hand Live snapshot stale at once
+LIVE_DIRTY_MIN_GAP_SECS = 1                  # ...but a snapshot built under this long ago is still served (bounds rebuilds in a burst)
 
 
 def score_read_good(before, after, by, answered_ok=True):
@@ -3576,7 +3584,21 @@ def webapp_main():
 
     def live_moved():
         """Money moved after the Live snapshot on hand began building."""
-        return money_check() > (LIVE.get("from") or 0)
+        return money_check() > (LIVE.get("from") or 0) or live_dirty()
+
+    def mark_live_dirty(ev):
+        """Display only: an alert / idea / advice / settled / score event just fired, so the Live snapshot on hand
+        (up to LIVE_FAST/LIVE_SLOW old) is behind it. The next screen read rebuilds it from this app's existing caches
+        (no new scores or Kalshi reads are forced), so the screen shows the alert's numbers when the alert appears."""
+        if ev.get("kind") in LIVE_DIRTY_KINDS:
+            LIVE["dirty"] = ev.get("at") or time.time()
+
+    BUS.hooks.append(mark_live_dirty)
+
+    def live_dirty():
+        """An event is newer than the snapshot on hand, and that snapshot is old enough to be worth rebuilding."""
+        d = LIVE.get("dirty") or 0
+        return bool(d) and d > (LIVE.get("from") or 0) and time.time() - (LIVE.get("built") or 0) >= LIVE_DIRTY_MIN_GAP_SECS
 
     def api_live(fresh=False, warm=False):
         """The Live numbers. A snapshot younger than the limit is served as is; an older one is rebuilt first and
