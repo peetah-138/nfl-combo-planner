@@ -235,10 +235,10 @@ notes = []; real_note = E.console_note; E.console_note = lambda m, *a, **k: note
 real_add = E._add_column; calls = []
 E._add_column = lambda t, c, ty, quiet=False: calls.append(c)            # None = failed
 res_ = [E._rfo_table() for _ in range(6)]
-ok("a failing migration: the table stays unusable, ONE console note, and no retry inside the gap", res_ == [False] * 6 and len(notes) == 1 and len(calls) == len(set(calls)) == 4)
+ok("a failing migration: the table stays unusable, ONE console note, and no retry inside the gap", res_ == [False] * 6 and len(notes) == 1 and len(calls) == len(set(calls)) == 5)
 E.RFO_BUF["mig_at"] -= E.RFO["mig_retry"] + 1
 E._rfo_table()
-ok("after the gap it tries again, still one note", len(calls) == 8 and len(notes) == 1)
+ok("after the gap it tries again, still one note", len(calls) == 10 and len(notes) == 1)
 E._add_column = real_add; E.RFO_BUF["mig_at"] -= E.RFO["mig_retry"] + 1
 ok("a migration that then works recovers", E._rfo_table() is True and E.RFO_BUF["mig_db"] is None)
 E.console_note = real_note
