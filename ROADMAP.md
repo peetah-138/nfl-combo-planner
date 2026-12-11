@@ -232,6 +232,8 @@ references and a frame-by-frame motion brief are in issue #12's comments. Still 
 
 ---
 
+- **Resting take-profit sells, next steps** (shipped on at a tiny share, singles only; see `CLAUDE.md`): once `tools/resting_sell_report.py` shows fills and cancels, widen the share and size on that evidence; read the combo probe's recorded Kalshi answer before any resting combo sells (RFQ stays the default until then).
+
 ## 4. Ideas mentioned but not agreed
 
 - A **"Sell now" button** on single bets and spreads on Live (Pete chose automatic smart sell with a per-bet
