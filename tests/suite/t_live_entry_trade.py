@@ -722,6 +722,82 @@ v2 = E2.fa_check(E2.fa_state(), now=fa_now)
 E2.ltt_load = real_load
 ok("an unreadable S2 file leaves no loss room (fail closed)", v2["loss_room"] == 0.0)
 
+# ---- 16. post-187 S2 follow-ups
+# (1) a stuck 'check' while a position is held: resolved on repeated consistent reads, never on the clock alone
+r, tid = lost_entry(); BR["orders"].clear(); F["held"] = [{"ticker": MK, "n": 10}]
+for i_ in range(6):
+    E.ltt_pass(NOW + 300 + i_ * 5)
+ok("stuck check, position held, order never found: many reads but only 5 minutes in -> still 'check' (not a clock-only or reads-only drop)", trade(tid)["state"] == "check" and pitem(tid)["state"] == "check")
+E.ltt_pass(NOW + 1000)
+ok("...after many consistent reads AND 15 minutes it becomes 'unclear' (slot freed, nothing sold or resent)", trade(tid)["state"] == "unclear" and pitem(tid)["state"] not in E.PANEL_LIVE and not BR["sells"] and len(BR["posts"]) == 1)
+ok("...it is not adopted as held and keeps its stake in the loss count", not trade(tid).get("filled") and counts()["loss_today"] > 0 and counts()["open"] == 0 and pitem(tid)["note"].startswith("Not sure this bought"))
+r, tid = lost_entry(); BR["orders"].clear(); F["held"] = [{"ticker": MK, "n": 10}]
+E.ltt_pass(NOW + 1000)
+ok("a single late read is not enough (reads must be consistent, not one lucky pass)", trade(tid)["state"] == "check")
+BR["list_err"] = True
+for i_ in range(8):
+    E.ltt_pass(NOW + 1010 + i_ * 5)
+ok("unreadable order lists never count toward it (stays 'check')", trade(tid)["state"] == "check")
+BR["list_err"] = False; F["hands"] = True
+for i_ in range(8):
+    E.ltt_pass(NOW + 1060 + i_ * 5)
+ok("another path working the market (hands off) never counts either", trade(tid)["state"] == "check")
+F["hands"] = False
+r, tid = lost_entry(); BR["orders"].clear(); F["held"] = [{"ticker": MK, "n": 10}]
+for i_ in range(4):
+    E.ltt_pass(NOW + 300 + i_ * 5)
+BR["orders"]["o1"] = {"n": 3, "status": "executed", "tk": MK, "coid": trade(tid)["coid"]}; BR["fill"]["o1"] = 2
+E.ltt_pass(NOW + 1000)
+ok("the order turning up resolves it from its own fill count (held), not by the reads", trade(tid)["state"] == "held" and trade(tid)["filled"] == 2)
+
+# (2) an unclear stake keeps counting in Full auto's daily SPEND (not only the loss limit), through the real fa_check
+v3 = E2.fa_check(E2.fa_state(), now=fa_now)
+ok("Full auto's spent carries an unclear unfilled entry's stake (once), the filled-unclear one stays on its own panel item", abs(v3["spent"] - v0["spent"] - 3.0) < 1e-9)
+ok("...so the spending room shrinks by it (never grows)", v3["room"] <= v0["room"] - min(3.0, v0["room"]) + 1e-9)
+E2.ltt_load = lambda: (_ for _ in ()).throw(RuntimeError("unreadable"))
+v4 = E2.fa_check(E2.fa_state(), now=fa_now)
+E2.ltt_load = real_load
+ok("an unreadable S2 file leaves no spending room (fail closed)", v4["room"] == 0.0 and v4["spent"] >= v4["cap"] - 1e-9)
+
+# (3) a partial sale never frees Full auto's budget: spent keeps the whole original stake (decision: conservative, kept), through fa_check
+E2._fa_rows = lambda now, days=None: [(fa_day, {"id": "ps", "state": "bought", "stake": 4.0, "filled": 2, "pl_acc": -0.4}),
+                                     (fa_day, {"id": "ps2", "state": "bought", "stake": 4.0, "filled": 4})]
+vp = E2.fa_check(E2.fa_state(), now=fa_now)
+ok("after a partial sale the item's ORIGINAL stake still counts as spent (same as an unsold one); the sale frees nothing", abs(vp["spent"] - v3["spent"] - 8.0) < 1e-9 and abs(vp["room"] - (v3["room"] - 8.0)) < 1e-6 or vp["room"] == 0.0)
+E2._fa_rows = lambda now, days=None: []
+
+# (4) ltt_save never writes through a planted temp file / symlink and the temp is owner-only
+import threading as _th
+victim = os.path.join(TMP, "victim.txt"); open(victim, "w").write("KEEP")
+target = os.path.join(TMP, "sv_%d.json" % int(time.time() * 1e6))
+planted = "%s.%d.%d.tmp" % (target, os.getpid(), _th.get_ident())
+os.symlink(victim, planted)
+E.ltt_save(target, {"trades": {}, "tally": {}})
+ok("ltt_save does not follow a planted symlink at its temp name (the victim file is untouched)", open(victim).read() == "KEEP" and open(target).read().startswith("{"))
+ok("...the saved file is owner-only and no temp is left", oct(os.stat(target).st_mode & 0o777) == "0o600" and not os.path.lexists(planted))
+open(planted, "w").write("stale"); os.chmod(planted, 0o666)
+E.ltt_save(target, {"trades": {}, "tally": {"x": 1}})
+ok("a stale temp file is replaced, never reused (new file is 0600)", oct(os.stat(target).st_mode & 0o777) == "0o600" and '"x"' in open(target).read() and not os.path.lexists(planted))
+ok("the temp is opened with O_EXCL and O_NOFOLLOW", "os.O_EXCL" in ENG and "O_NOFOLLOW" in ENG)
+
+# (5) one-time migration: an unclear trade whose panel item is still 'check' (release 185 data) becomes 'skipped'; idempotent; tighter only
+reset(); seed()
+E.ltt_mut(lambda s_: s_["trades"].__setitem__("mg", dict(id="mg", ticker=MK, game="g", league=LEAGUE, strategy=STRAT, day="2025-10-09", state="unclear", filled=0, stake=2.0, stake0=2.0, entry_c=40.0, posted_at=NOW - 5000)))
+E.ltt_mut(lambda s_: s_["trades"].__setitem__("mh", dict(id="mh", ticker=MK, game="g", league=LEAGUE, strategy=STRAT, day="2025-10-09", state="unclear", filled=2, stake=2.0, stake0=2.0, entry_c=40.0, posted_at=NOW - 5000)))
+PANEL[("2025-10-09", "real#lt")] = {"at": NOW, "items": [{"id": "mg", "state": "check", "note": "old"}, {"id": "mh", "state": "bought", "filled": 2}]}
+E.LTT_ST.pop("mig_done", None)
+E.ltt_pass(NOW)
+its = {i["id"]: i for i in PANEL[("2025-10-09", "real#lt")]["items"]}
+ok("migration: the unclear trade's lingering 'check' panel item becomes 'skipped' (frees the open slot, no double count)", its["mg"]["state"] == "skipped" and its["mg"]["note"].startswith("Not sure this bought"))
+ok("...a filled unclear trade's 'bought' item is left alone, the trade state is untouched", its["mh"]["state"] == "bought" and trade("mg")["state"] == "unclear")
+snap = [dict(i) for i in PANEL[("2025-10-09", "real#lt")]["items"]]
+E.LTT_ST.pop("mig_done", None); E.ltt_pass(NOW + 10)
+ok("...running it again changes nothing (idempotent)", PANEL[("2025-10-09", "real#lt")]["items"] == snap)
+E.ltt_mut(lambda s_: s_["trades"].__setitem__("mi", dict(id="mi", ticker=MK, game="g", league=LEAGUE, strategy=STRAT, day="2025-10-09", state="check", filled=0, stake=2.0, entry_c=40.0, posted_at=NOW - 50)))
+PANEL[("2025-10-09", "real#lt")]["items"].append({"id": "mi", "state": "check"})
+E.LTT_ST.pop("mig_done", None); E.ltt_pass(NOW + 20)
+ok("...a trade still in 'check' is never touched by it", [i for i in PANEL[("2025-10-09", "real#lt")]["items"] if i["id"] == "mi"][0]["state"] == "check")
+
 # ---- 10. source scans
 a = ENG.index("# ---- in-game trading S2 (live_entry_trade)")
 blk = "\n".join(l for l in ENG[a:].splitlines() if not l.strip().startswith("#"))

@@ -3534,7 +3534,7 @@ cached). Capped at 30 games and 200 markets (see 252), nearest to now first. Hel
 Kalshi's public batch order-book read (`GET /markets/orderbooks`, up to 100 markets a call), at most one call every 2 s and 30 a minute (about 5%
 of a basic read allowance), skipped entirely while the shared account cooldown (`acct_cooldown_left`) is on, with its own back-off on any reply that is not OK (5 s doubling
 to 120 s; see 252). It never starts the shared cooldown, so it can never slow anything else. Between polls it reads the engine's own
-`PRICE_SEEN` when that is under 15 s old (no call). A websocket source can replace `LR["fetch"]` later without touching the rest.
+`PRICE_SEEN` when that is under 15 s old (no call). An optional websocket source now sits in front of it (`live_recorder_ws`, default OFF; see "Recorder websocket source" below), and falls back to this REST read on any trouble.
 
 **What is written.** A quote row when bid or ask changed, plus a heartbeat every 10 s so a quiet market still shows no gap (the report counts a
 gap as over 20 s). A state row only when a score, the period or clock, or possession changed (teams ordered by abbreviation so a game reads
@@ -3555,6 +3555,14 @@ last write N s ago." (or "off" / "waiting"). No dollars.
 `executemany` batches, change-only ESPN rows, switch off writes nothing, the Pi never starts it, cooldown skip, 429 back-off, per-minute
 budget, no write into the engine's caches, the sell-path source and lock checks, the status line, the report tool, and registration in every
 key list.
+
+### Recorder websocket source (optional, default OFF; measure only)
+
+**Why it is off.** Pete asked for a data point every second. Kalshi's websocket needs API-key headers on the handshake even for the channels that carry only public market data (docs.kalshi.com/websockets/websocket-connection). Rule: no key is ever put in the recorder, so it never connects to Kalshi's websocket. The whole stack (books, reconnect, bounds, fallback) is built and tested against a fake feed; the default transport (`_lr_ws_default_connect`) refuses with `LrWsAuth` and the recorder stays on REST. To use it later a transport must be plugged into `LR["ws_connect"]` by an explicit decision (it needs a signed handshake).
+
+**How it works.** `lr_poll` asks `lr_ws_poll` first (websocket books for the tickers a live feed covers, src `ws`), then the unchanged REST poll for the rest. Switch `live_recorder_ws` (strict, default OFF; `DEFAULTS`, `SHARED_KEYS`, `WATCHER_SYNCED`, the watcher's `SYNCED` and `SET_KEYS`; no Settings row because it cannot connect). Read-only: only `subscribe` / `update_subscription` on `orderbook_delta` are ever sent. Bounds: at most 200 subscribed markets, 60 price levels a side, frames over 256 KB dropped, 20 commands a minute; bad frames are counted and skipped (25 in a row drops the feed); a sequence gap or 45 s of silence drops the feed and reconnects; failures back off 5 s doubling to 300 s. A dropped feed forgets every book, so a stale book is never served. Rows go through `lr_quote_rows` (change-only plus the 10 s heartbeat, at most one row per ticker per second), so the 400 MB cap and 30-day retention hold. Reader thread `live-rec-ws` starts only when a transport is plugged in and the switch is on. No money lock, no engine cache, no order or key name (source scan). The Pi never runs it.
+
+**Status line.** `live_recorder_view()["ws"]` is `off` / `needs_key` / `fallback` / `live`; the sentence "Book source: ..." is added to the line only when the switch is on and the reader has reported a state. Test: `t_live_recorder_ws.py`.
 
 ### Live recorder data quality (#1083, #252; measure only)
 
@@ -3841,7 +3849,7 @@ Tests: `t_live_entry_trade.py` section 12 (each money-path item fails without it
 Small fixes from the release 185 review. No new automatic money movement: nothing here sends, sells or adopts anything.
 
 - **Order not found.** A buy whose order could not be found after the wait is only marked skipped when nothing is held on that market. If a position is there, it stays in "check" (never adopted from the position alone, never resent).
-- **Unclear trades free the slot, keep the loss.** When a doubtful buy becomes "unclear" (the order is over and Kalshi gave no fill count), its panel item leaves the open states, so it no longer holds one of Full auto's open slots for days. Its stake still counts toward today's loss: Full auto's `fa_check` adds today's unclear, unfilled live entries (`ltt_unclear_loss`) to its `extra_loss`, so the loss room keeps the whole stake (the Full auto daily spend cap no longer counts it) (an unreadable S2 file leaves no loss room). The S2 floors also subtract it through their own counts, so that one check counts it twice, which only tightens. It is still left out of the tally.
+- **Unclear trades free the slot, keep the loss.** When a doubtful buy becomes "unclear" (the order is over and Kalshi gave no fill count), its panel item leaves the open states, so it no longer holds one of Full auto's open slots for days. Its stake still counts toward today's loss: Full auto's `fa_check` adds today's unclear, unfilled live entries (`ltt_unclear_loss`) to its `extra_loss`, so the loss room keeps the whole stake, and `ltt_unclear_spend` adds the same stake to Full auto's daily `spent` so the spend cap keeps counting it (an unreadable S2 file leaves no loss room and no spending room). A `check` trade whose order is never found while a position sits on the market becomes unclear after 5 read passes and 15 minutes (never sold, never adopted). `ltt_migrate_unclear` once sets a leftover `check` panel item of an old unclear trade to skipped. A partial sale still never frees budget: the whole original stake stays counted. `ltt_save` creates its temp file with O_EXCL and O_NOFOLLOW. The S2 floors also subtract it through their own counts, so that one check counts it twice, which only tightens. It is still left out of the tally.
 - **Scan stops on error.** The scan stops after an "error" result, since an order may have gone out; it no longer tries a second candidate in the same pass. Ordinary skips still let the next candidate look.
 - **Pruning.** Unclear trades are dropped from the small state file after 30 days (other finished trades keep going after the usual keep time).
 - **Wording.** "could not be recorded, so nothing was bought" when the marker could not be written.
@@ -3853,6 +3861,28 @@ No new automatic money movement: nothing here buys, sells or changes a setting.
 - **Unclear S2 trade tag.** A live-entry trade that goes `unclear` (order over, no fill count after 10 minutes) used to show a red "Skipped" tag. It now shows an amber "Not sure, check Kalshi" tag, the popup title says the same, and the note reads "Not sure this bought. Check Kalshi; its cost still counts toward today's loss limit." The panel state is still `skipped` (Full auto's slot logic and all accounting unchanged). `watcher/spa/build.js` keys the label off the note text (`/^Not sure this bought/`); the item is not offered the "reprice" tap. Wording fix: the unclear stake stays in the loss room, but the Full auto daily spend cap no longer counts it.
 - **Yesterday recap counts real cash only.** The card sums what each bet really made (`panel_pl`: Kalshi's ledger, early sales, fees, part fills), not the game result held to the end. A break-even bet is neither up nor down. A combo bought a day or more earlier that settles yesterday is counted once, on its own panel day. A combo win whose payout was only modeled (no recorded payout and no ledger match) is not cash: it is left out of the total, the up/down counts, best and worst, and the card says "N still settling".
 - Tests: `tests/suite/t_live_entry_trade.py` (state stays `skipped`, new note, page label), `tests/suite/t_recap_real_pl.py`.
+
+### Post-187 recap polish (display only)
+
+- The amber "Not sure, check Kalshi" tag (`.tag.warn`) now has its own rule in `watcher/spa/app.css` using `--livebg` / `--live`; light mode uses `#92400e` text for contrast (about 6:1). Before, only the old server page had the rule (the SPA base `.tag` was amber by luck, but low contrast in light mode). CLAUDE.md already says amber, which is now true.
+- Yesterday card: when every bet is still settling it shows "N bets still settling" with no P/L number. The 8am push says "N still settling" in that case instead of staying silent, and adds the settling count when some bets did settle.
+- Summary pieces ("6 up ·", "1 down ·", "1 still settling") are each nowrap, so a separator cannot dangle alone on a phone.
+- Yesterday P/L is plain text, no count-up tween (standing rule: dollar amounts never count up).
+- The streak in `recap()` now skips modeled combo wins (no recorded payout, no ledger match), matching the total.
+- Not changed: a combo bought on an earlier panel day that settles yesterday is counted on its panel day (known gap).
+- Other dollar figures that still carry `data-num` (the shared roller already skips the count for dollar text via `Motion.isMoney`, only a flash plays; not changed here): moments.js sold sheet amount, results.js P/L and best, scoreboard.js P/L, sell_single.js "You'd get", build.js (`ps:`, `pn:ev/lo/hi`, `bf:`), stake.js, combo.js (`do:` offer), live.js (`h:dl`, change `$` pieces).
+
+### Post-187 S2 follow-ups (#1119; MONEY-GATE: tightening only, no new buying)
+
+All five changes only make S2 (in-game live entry trading) more conservative or safer. Nothing new is bought or sold, no switch turns on, and no dollar balances are shown or logged.
+
+1. **Stuck 'check' with a position held.** A check trade whose order was never found, while a position sits on the market, no longer holds an S2 slot until the game settles. Each pass whose order list was actually read (a failed read, or another path working the market, never counts) and still shows no order adds one to `chk_n`. After `chk_reads` (5) such reads AND `chk_wait` (15 minutes) since the order was sent, the trade becomes `unclear`: panel item `skipped` with the "Not sure" note, stake kept in the loss and spend counts, never sold, never resent, never adopted from the position alone, left out of the tally. If the order turns up first it is resolved from its own fill count as before. Not changed: a check trade for a sale in doubt (`sell_at`) still waits as before.
+2. **Unclear stake and the spend cap.** `fa_check` now adds `ltt_unclear_spend` (the same sum as `ltt_unclear_loss`: today's unclear entries that filled nothing) to `spent`, so the daily spend cap keeps counting it. An unreadable S2 file counts as the whole cap (no spending room).
+3. **Partial sale and the cap.** Decision: keep the conservative rule. A partial sale never frees budget; the whole original stake stays in `spent` (the panel item keeps its original stake). There is no evidence yet that returning part of it is safe, so it is pinned by a test through `fa_check` instead of changed.
+4. **`ltt_save` temp file.** Created with `O_EXCL | O_NOFOLLOW` at 0600. A stale or planted temp name is unlinked (the name only, never its target) and created fresh.
+5. **Release 185 leftovers.** `ltt_migrate_unclear` runs once per process (and again if a read failed): an `unclear` trade that filled nothing whose panel item is still `check` gets the item set to `skipped` with the "Not sure" note. It touches nothing else, so it is idempotent and can only free a slot and stop a double count.
+
+Tests: `tests/suite/t_live_entry_trade.py` section 16, through the real `ltt_pass`, `ltt_save` and `fa_check`.
 
 ### Post-183 review follow-ups (#1104; shadow, recorder and label code only)
 No new automatic money movement. Everything here is in the live recorder, the in-game entry shadow and the skip-learning labels.
