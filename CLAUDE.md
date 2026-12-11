@@ -6848,6 +6848,13 @@ Data window hardening: credential-named columns read as NULL (authorizer), rows 
   nothing. The service worker has no fetch handler (caches nothing) and carries `WATCHER_VERSION`, so every release changes
   it. Settings > The Mac shows "Up to date" with the app version, or "A newer version is ready" with a Reload button. Tests:
   `t_newversion`, `test_newversion`. Follow-ups: #213, #214.
+- **Taps never leave a button dead across an update (transport only, no money logic, no lock touched).** A tap's POST that can't
+  reach the Mac (restart, dropped Wi-Fi, half-dead connection, the 503 "starting" page) used to REJECT, and every busy-flag button
+  (`ask`, `act`, ...) cleared its flag only after the await, so it stayed greyed out for good. `apiRaw` now turns any POST failure
+  into `{ok:false,msg,check,offline:true}` (plus a red toast; an order tap says "may or may not have gone through: check Kalshi";
+  it asks `verPoll` again so a new version is found), and gives a POST up only after `POST_CEIL_MS` (330 s, just past the proxy's
+  300 s). Nothing is retried by the page. The live stream re-opens itself when the Mac closed it with a 503 (`connect()` in
+  `moments.js`; browsers only auto-reconnect after a 200). Test: `t_update_while_open`.
 - **Game page: the "Chance to win" chart starts at kickoff (#486; display only).** Pete: the chart began hours before the
   game (12:41 PM for a later kickoff), a long flat line with the real game squeezed into the last sliver, because the Mac
   records each game's price from long before kickoff and the chart ran from the first sample. No buy, sell, pricing or size
