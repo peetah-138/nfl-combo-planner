@@ -140,6 +140,14 @@ def G():
     E.SML["v"][("nfl", "CUT")] = "QUALIFIES"
     ok("G5 after the memo window the new verdict is read", E.sml_ok("CT1", "nfl", "CUT", NOW + 40) is True)
 
+    # H the memo does not outlive the switch
+    reset(); E.sml_ok("CT1", "nfl", "CUT", NOW)
+    ok("H1 on: a held-back answer is remembered", ("CT1", "nfl", "CUT") in E.SML["memo"] and E.SML["memo"][("CT1", "nfl", "CUT")][1] is False)
+    E.CFG.update(slate_manage_live=False)
+    ok("H2 switched off: answers True at once and the memo is cleared", E.sml_ok("CT1", "nfl", "CUT", NOW + 1) is True and E.SML["memo"] == {})
+    E.CFG.update(slate_manage_live=True)
+    ok("H3 switched back on: the stale 'held back' is not replayed, the verdict is read afresh", (E.SML["v"].update({("nfl", "CUT"): "QUALIFIES"}) or True) and E.sml_ok("CT1", "nfl", "CUT", NOW + 2) is True)
+
 
 for n, f in (("G", G), ("A", A), ("B", B), ("C", C), ("D", D), ("E", Ee), ("F", F)):
     section(n, f)

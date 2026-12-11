@@ -3086,7 +3086,8 @@ bar there has to be evidence, so this records every refusal and what happened ne
   worsened, share sold later, won/lost, and the gate rows (`RESULT refused_offer_counts`, `refused_offer_gate_rows`, `refused_offer_verdict`).
 - **Never touches** Pause, caps, rule 8, the retry check itself (the `low = ...` line is unchanged), or any sell/buy decision. Test:
   `t_refused_offer.py` (table, recorder through a real faked round, same result with the recorder off or broken, filler, gate parity with the
-  report, report on an empty db).
+  report, report on an empty db). The report leaves `tolerated = 1` rows (sales the live tolerance took) out of every count and verdict and
+  prints them on their own `RESULT refused_offer_tolerated` line (test: `t_refused_offer.py`).
 
 - **Weekly football slate plan (shadow, measure only).**
 
@@ -4343,6 +4344,7 @@ down is blocked (above); the older rule-based hedge and the chooser cut are not,
 added later):** `panel_settle` now also writes `pl_split`, `split_role` (original | addon) and `split_src` on each order of a doubled position, from
 the ledger row's payout shared by contracts and its cost by stake (`_panel_split_pl`, fails closed to nothing). `pl`, `pl_real`, `pl_src` and every
 reader of them (Full auto limits, brake, paper gate, evidence) are unchanged; `tools/dd_split_report.py` prints counts and return on stake only.
+The split covers only positions whose two orders are both still `state == "bought"` on the panel (`_dd_groups` and `_panel_split_pl` both require it); an order that has moved to another state (for example sold or settled out of "bought") is not split and keeps its old numbers. Documented, deliberately not widened: record only, and a wrong split would mislead the later gated PR.
 Details:
 
 A double down buys more contracts of the SAME market, so Kalshi's ledger holds one row for the original order and the add-on. The per-bet records could not split it and fell back to held-to-the-end profit and loss. This PR RECORDS each order's own result so a later gated PR can judge the add-on on its own. It changes what gets reported, not what gets bought or sold.
