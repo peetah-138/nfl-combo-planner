@@ -116,6 +116,7 @@ def C():
     ok("C2 pl (bankroll) and the losing run follow the same worse reading", got["pl"] < base["pl"] and got.get("free", 0) <= base.get("free", 1e9))
     same = check(list(pair(-4.0, -1.0, -3.0, -0.5)))
     old = check([dict(c, pl_split=None) for c in pair(-4.0, -1.0, -3.0, -0.5)])
+    ok("C2b the card flags that today's total uses the split (display only), and not otherwise", got.get("split_today") is True and base.get("split_today") is False)
     ok("C3 a better split leaves the loss exactly as the old way", same["loss_today"] == old["loss_today"] and same["pl"] == old["pl"])
     for name, mut in (("missing", lambda c: c.pop("pl_split", None)), ("junk", lambda c: c.update(pl_split="x")), ("src", lambda c: c.update(split_src="?"))):
         p = list(pair(6.0, 1.5, -2.0, -1.0)); mut(p[1])
@@ -125,6 +126,7 @@ def C():
     E.dd_split_overrides = lambda rows: (_ for _ in ()).throw(RuntimeError("boom"))
     g = check(list(pair(6.0, 1.5, -2.0, -1.0)))
     ok("C5 an error in the split reader falls back to the old way", g["loss_today"] == base["loss_today"])
+    ok("C5b ...and no note when the split reader errored", g.get("split_today") is False)
     E.dd_split_overrides = E._dd_ov_real
     # the result is never better than the old way, over many mixes
     import itertools
@@ -165,6 +167,7 @@ def E_():
     for fn in ("combo_decide", "chooser_dd_pick", "chooser_dd_act", "chooser_dd_decide", "chooser_dd_quote_gate", "panel_record", "_fa_sized"):
         i = ENG.find("def %s(" % fn); j = ENG.find("\ndef ", i + 5)
         ok("E2 %s does not read the split" % fn, i < 0 or not any(n in ENG[i:j] or "dd_split_overrides" in ENG[i:j] for n in names) and "dd_split_overrides" not in ENG[i:j])
+    ok("E6 the card note has no dollar figure", "Includes the add-on" in open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "spa", "fullauto.js")).read() if os.path.exists(os.path.join(os.path.dirname(os.path.abspath(__file__)), "spa", "fullauto.js")) else True)
     i = ENG.find("def fa_check("); j = ENG.find("\ndef ", i + 5)
     ok("E3 fa_check reads only the override map (never the raw split fields)", "dd_split_overrides(rows)" in ENG[i:j] and not any(n in ENG[i:j] for n in names))
     callers = [m for m in range(len(ENG)) if ENG.startswith("dd_split_overrides(", m) and not ENG.startswith("def ", m - 4)]

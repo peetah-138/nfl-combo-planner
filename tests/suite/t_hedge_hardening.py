@@ -107,6 +107,7 @@ def battery(E):
         sell_rounds()
         R["1 flow: over Full auto's room, no hedge goes out"] = not sent
         R["1 flow: ...it says why in the log"] = any("held back: Full auto" in str(r.get("hedge_skipped", "")) for r in logs)
+        R["1 flow: ...and the reason is not chained ('held back by the guards: held back: ...')"] = not any("held back by the guards: held back" in str(r.get("hedge_skipped", "")) for r in logs)
         sell_rounds(1)
         R["1 flow: over the room the cash-out is not kept waiting on a hedge that cannot happen"] = sold == ["C1"] and not sent
         reset(cap=100, on=False)
