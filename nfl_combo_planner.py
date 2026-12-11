@@ -53697,6 +53697,124 @@ def salloc_gate_line(v):
     return f"Weekly slate ({v.get('league')}): still collecting results ({n} of {v.get('need')} games). Nothing changes."
 
 
+SALLOC_SHARE = {"ttl": 3600.0, "cache": None, "salt": "slate-feed-v1"}
+
+
+def salloc_post(rows):
+    """PURE. The practice slate against what was really bought, pooled across leagues with per-league shrinkage (the chooser's normal-normal
+    model, `CH_POST` numbers). Per league: d = mean of the shadow slate's game-cluster results minus the mean of the real buys', in cents per
+    contract after fees, with a spread that leans toward a wide prior while clusters are few. Leagues are shrunk toward the pool; a league with no
+    usable record gets the pooled answer with the league-to-league spread added. Returns {"leagues": {lg: {n, mean, sd, p}}, "pool": {n, mean,
+    sd, p}} where n counts the game-clusters on the thinner side and p is the chance the slate really beat the buys. Never raises (prior)."""
+    P = CH_POST
+    prior = {"leagues": {}, "pool": {"n": 0, "mean": 0.0, "sd": math.sqrt(P["prior_sd"] ** 2 + P["tau"] ** 2), "p": 0.5}}
+    try:
+        st = {}
+        for lg in sorted({r.get("league") for r in rows if isinstance(r, dict) and isinstance(r.get("league"), str)}):
+            mine = [r for r in rows if isinstance(r, dict) and r.get("league") == lg and r.get("bet_type") not in (None, "summary")]
+            sh = [sum(c[1]) / len(c[1]) for c in _salloc_clusters([r for r in mine if r.get("picked") == 1]) if c[1]]
+            ac = [sum(c[1]) / len(c[1]) for c in _salloc_clusters([r for r in mine if r.get("bought") == 1]) if c[1]]
+            if len(sh) < 2 or len(ac) < 2:
+                continue
+            ms, ma = sum(sh) / len(sh), sum(ac) / len(ac)
+            ss = sum((x - ms) ** 2 for x in sh) + sum((x - ma) ** 2 for x in ac)
+            dof = len(sh) + len(ac) - 2
+            s2 = (P["sd_k"] * P["sd_prior"] ** 2 + ss) / (P["sd_k"] + dof)
+            st[lg] = {"n": min(len(sh), len(ac)), "m": ms - ma, "v": s2 / len(sh) + s2 / len(ac)}
+        if not st:
+            return prior
+        tau2, pv = P["tau"] ** 2, P["prior_sd"] ** 2
+        prec, num = 1.0 / pv, 0.0
+        for d in st.values():
+            w = 1.0 / (d["v"] + tau2)
+            prec, num = prec + w, num + w * d["m"]
+        mu, mv = num / prec, 1.0 / prec
+        out = {"leagues": {}, "pool": {"n": sum(d["n"] for d in st.values()), "mean": mu, "sd": math.sqrt(mv + tau2)}}
+        out["pool"]["p"] = _chp_phi(mu / out["pool"]["sd"])
+        for lg, d in st.items():
+            B = (1.0 / tau2) / (1.0 / d["v"] + 1.0 / tau2)
+            m_ = (1.0 - B) * d["m"] + B * mu
+            sd_ = math.sqrt((1.0 - B) * d["v"] + B * B * mv)
+            out["leagues"][lg] = {"n": d["n"], "mean": m_, "sd": sd_, "p": _chp_phi(m_ / sd_) if sd_ > 0 else 0.5}
+        return out
+    except Exception:
+        return prior
+
+
+def salloc_share_frac(verdict, post, league):
+    """PURE. The share (0 to 1) of a league's picked slate bets the feed may reorder and resize. QUALIFIES = 1 (the old rule). Otherwise the
+    chooser's graduated rule on the pooled, shrunk chance that the slate beats the buys: 10% from day one, growing to 50% as that chance and the
+    cluster count rise, halved (up to three times) when the chance sits under 20% over 15+ clusters, and under 2% reads as 0. Unknown verdict = 0."""
+    try:
+        if verdict == "QUALIFIES":
+            return 1.0
+        if verdict not in ("COLLECTING", "FAILS"):
+            return 0.0
+        d = (post or {}).get("leagues", {}).get(league) or (post or {}).get("pool") or {}
+        fr, _ = chooser_grad_calc(d.get("p", 0.5), d.get("n", 0), d.get("p", 0.5), d.get("n", 0), None, 0)
+        return float(fr) if math.isfinite(fr) else 0.0
+    except Exception:
+        return 0.0
+
+
+def salloc_share_all(now=None, fresh=False):
+    """{league: share, "*": share for a league with no record, "_post": the posterior} from the saved slate rows (cached an hour, read only).
+    {} when unreadable (the feed then does nothing). Never raises."""
+    now = time.time() if now is None else now
+    try:
+        hit = SALLOC_SHARE["cache"]
+        if hit and not fresh and 0 <= now - hit[0] < SALLOC_SHARE["ttl"]:
+            return hit[1]
+        rows = []
+        if STORE.get("db") and store_rows("select 1 from sqlite_master where type='table' and name='slate_alloc'"):
+            rows = [dict(r) for r in (store_rows("select league, wk, key, bet_type, games, kick, picked, bought, cost, won from slate_alloc "
+                                                 "where won is not null") or [])]
+        post = salloc_post(rows)
+        out = {"_post": post, "*": salloc_share_frac("COLLECTING", post, None)}
+        for lg in sorted({r.get("league") for r in rows if isinstance(r.get("league"), str)}):
+            out[lg] = salloc_share_frac(salloc_gate_rows(rows, lg).get("verdict"), post, lg)
+        SALLOC_SHARE["cache"] = (now, out)
+        return out
+    except Exception:
+        return {}
+
+
+def salloc_share(league, now=None):
+    """The league's feed share right now (0 when nothing is readable)."""
+    try:
+        d = salloc_share_all(now)
+        v = d.get(league, d.get("*", 0.0)) if d else 0.0
+        return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) and 0.0 <= v <= 1.0 else 0.0
+    except Exception:
+        return 0.0
+
+
+def salloc_in_share(league, tickers, frac):
+    """PURE. Is this bet inside the share? Keyed on the league and the sorted tickers (the same bet stays in or out across passes, and one in at
+    10% stays in at 20%) with the feed's own salt. A share of 1 takes every bet; none or an unusable key takes none."""
+    try:
+        if frac >= 1.0:
+            return True
+        if not tickers or not isinstance(league, str) or not frac > 0:
+            return False
+        key = "|".join([SALLOC_SHARE["salt"], league] + sorted(str(t) for t in tickers))
+        return int(hashlib.sha256(key.encode("utf-8")).hexdigest()[:12], 16) / float(16 ** 12) < frac
+    except Exception:
+        return False
+
+
+def salloc_share_line(d):
+    """One count-and-percent line (no dollars) for the console and the report."""
+    try:
+        post = (d or {}).get("_post") or {}
+        parts = ["%s %.0f%% (chance it beats the buys %.0f%%, %d games)" % (lg, 100.0 * v, 100.0 * (post.get("leagues", {}).get(lg) or post.get("pool") or {}).get("p", 0.5),
+                                                                       (post.get("leagues", {}).get(lg) or post.get("pool") or {}).get("n", 0))
+                 for lg, v in sorted((d or {}).items()) if lg not in ("_post", "*")]
+        return "slate feed share: " + ("; ".join(parts) if parts else "no settled slate games yet") + "; any other league %.0f%%" % (100.0 * ((d or {}).get("*") or 0.0))
+    except Exception:
+        return "slate feed share: unreadable"
+
+
 def salloc_gate_note(now):
     """From salloc_flush, at most every few hours: one console line per league. Never raises, writes nothing."""
     try:
@@ -53705,12 +53823,16 @@ def salloc_gate_note(now):
         SALLOC_GATE["noted"] = now
         for code in SLATE_WINDOWS:
             console_note("slate alloc: " + salloc_gate_line(salloc_gate(code, now)))
+        if slate_feed_on():
+            console_note(salloc_share_line(salloc_share_all(now)))
     except Exception:
         pass
 
 
-# ---- slate PR 3b: the LIVE weekly-slate feed (Full auto, Mac only). Switch: "slate_feed" (default OFF, read strictly: only True,
-# "true" or 1 is on). It sits INSIDE `_full_auto_pass`, after the candidates are fixed, and does only two things to the bets
+# ---- slate PR 3b: the LIVE weekly-slate feed (Full auto, Mac only). Kill switch: "slate_feed_off" (default False = it follows its evidence by itself;
+# True, junk or unreadable = off). Evidence share: in a league whose slate gate is not yet QUALIFIES, a share of the picked bets (10% from day one, up to 50%
+# as the pooled, shrunk chance that the practice slate beats the real buys grows, halved when it clearly does not, 0 under 2%; `salloc_share`) is reordered and
+# resized, chosen by a stable bucket of league and tickers; QUALIFIES = every picked bet (the original rule). It sits INSIDE `_full_auto_pass`, after the candidates are fixed, and does only two things to the bets
 # the panel already approved (`choose_panel` picked them, the learned filters kept them): put the ones the practice slate ranks
 # first earlier in the buying order, and nudge a bet's size (never under half or over 1.25x its normal size, and the total of
 # the nudged sizes never above the total of their normal sizes). It adds NO bet and removes NO bet. Every check that decides
@@ -53817,7 +53939,7 @@ def slate_feed_apply(st, v, items, real, paused, may_trade, now, log=print, leve
         picked = _slate_feed_picked(now)
         if not picked:
             return items, {}
-        verdicts, match = {}, {}
+        verdicts, shares, match = {}, {}, {}
         for i, c in enumerate(items):
             tks = [l.get("ticker") for l in c.get("legs") or [] if l.get("ticker")]
             lg = bet_key(tks) if tks else "mix"
@@ -53826,12 +53948,14 @@ def slate_feed_apply(st, v, items, real, paused, may_trade, now, log=print, leve
                 continue
             if lg not in verdicts:
                 verdicts[lg] = salloc_gate(lg, now).get("verdict")
+                shares[lg] = 1.0 if verdicts[lg] == "QUALIFIES" else salloc_share(lg, now)
                 if verdicts[lg] != "QUALIFIES" and now - SLATE_FEED["noted"].get("v:" + lg, -1e9) >= SLATE_FEED["note_every"]:
                     SLATE_FEED["noted"]["v:" + lg] = now
                     _slate_feed_log([{"ts": now, "day": day, "league": lg, "action": "not_used", "verdict": verdicts[lg],
-                                      "reason": f"Slate feed not used for {league_label(lg)}: its practice slate has not yet clearly "
-                                                f"beaten what was really bought (verdict: {str(verdicts[lg]).lower()})."}], log)
-            if verdicts[lg] == "QUALIFIES":
+                                      "reason": f"Slate feed for {league_label(lg)}: its practice slate has not yet clearly beaten what was really "
+                                                f"bought (verdict: {str(verdicts[lg]).lower()}), so only {100.0 * shares[lg]:.0f}% of its approved bets "
+                                                f"follow the practice slate while the evidence builds."}], log)
+            if salloc_in_share(lg, tks, shares[lg]):
                 match[i] = (row, lg)
         if not match:
             return items, {}
@@ -53856,7 +53980,7 @@ def slate_feed_apply(st, v, items, real, paused, may_trade, now, log=print, leve
                 not math.isfinite(x) or x < min(PANEL_OWN_MIN, norms[i]) - 1e-9 or x > OWN_MAX + 1e-9 or x > norms[i] * SLATE_FEED["hi"] + 1e-9 for i, x in fed.items()):
             fed = dict(norms)                                          # cannot prove it stays inside: no resize at all
         feed = {items[i]["id"]: {"n": fed[i], "rank": match[i][0]["rank"], "share": match[i][0]["share_pct"], "league": match[i][1],
-                                 "from": i, "to": new_pos[i], "normal": norms[i]} for i in idx}
+                                 "from": i, "to": new_pos[i], "normal": norms[i], "verdict": verdicts.get(match[i][1])} for i in idx}
         out = [items[i] for i in order] if order != list(range(len(items))) else items
         return out, feed
     except Exception as err:
@@ -53978,7 +54102,7 @@ def slate_feed_done(feed, ids, book, day, now, log=print):
                 act = "left_to_checks"
             rows.append({"ts": now, "day": day, "league": f["league"], "bet": bid, "action": act, "reason": reason, "normal": f["normal"],
                          "fed": f["n"], "rank": f["rank"], "share": f["share"], "pos_from": f["from"], "pos_to": f["to"],
-                         "verdict": "QUALIFIES"})
+                         "verdict": f.get("verdict")})
         _slate_feed_log(rows, log)
     except Exception:
         pass

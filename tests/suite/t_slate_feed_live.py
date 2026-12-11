@@ -40,6 +40,7 @@ def load(path, name):
 
 E = load("wahome/engine.py", "E")
 GATE = {"v": "QUALIFIES"}
+SHARE = {"v": 0.0}          # the evidence share a not-yet-QUALIFIES league gets (0 here: the old gate-only behaviour; the share itself is tested in t_slate_evidence_auto.py)
 
 
 def section(name, fn):
@@ -91,6 +92,7 @@ def world(M, n=4, stakes=None, cap=100, max_open=30, day_loss=100, on=True):
     p.pop("status", None)
     M.panel_tx(M._panel_day(p["at"]), "real", lambda cur, st: (p, "draft"))
     M.fa_set(True, limits={"cap": cap, "max_open": max_open, "day_loss": day_loss})
+    M.salloc_share = lambda lg, now_=None: SHARE["v"]
     M.salloc_gate = lambda lg, now_=None, fresh=False: {"league": lg, "verdict": GATE["v"]} if GATE["v"] != "boom" else 1 / 0
     return M.panel_get("real")
 
@@ -111,9 +113,11 @@ def slate(M, ranks, shares, league="nfl", ran=None):
 
 def run(M, flag=None, paused=False, pn=None):
     if flag is None:
-        M.CFG["slate_feed"] = False
+        M.CFG["slate_feed_off"] = True
+    elif flag is True or flag is False:
+        M.CFG["slate_feed_off"] = not flag
     else:
-        M.CFG["slate_feed"] = flag
+        M.CFG["slate_feed_off"] = flag               # a junk kill-switch value (reads as killed)
     M.panel_exec  # noqa
     t0 = time.time()
     res = M.full_auto_pass(paused=paused, now=pn or t0)
@@ -134,27 +138,31 @@ def logrows(M):
 
 
 def a_switch():
-    ok("A default OFF in the saved defaults", E.CFG.get("slate_feed") is False)
+    ok("A kill switch default False (evidence-driven); the old opt-in key is retired", E.CFG.get("slate_feed_off") is False and E.CFG.get("slate_feed") is False)
     ok("A registered like the other money switches (shared, watcher-synced, settings page, phone screen)",
-       "slate_feed" in E.SHARED_KEYS and E.WATCHER_SYNCED.count("slate_feed") == 1
-       and open("wtest/combo_watcher.py", encoding="utf-8").read().count('"slate_feed"') >= 2
-       and "slate_feed" in open("wtest/spa/settings.js", encoding="utf-8").read()
-       and 'switch("slate_feed"' in open("wahome/engine.py", encoding="utf-8").read())
-    for v, want in ((True, True), ("true", True), (" TRUE ", True), (1, True), (1.0, True), (False, False), ("false", False), (0, False), (2, False),
-                    ("yes", False), ("on", False), ("1", False), ([], False), ({}, False), (None, False), ("", False), (-1, False)):
-        E.CFG["slate_feed"] = v
+       "slate_feed_off" in E.SHARED_KEYS and E.WATCHER_SYNCED.count("slate_feed_off") == 1
+       and open("wtest/combo_watcher.py", encoding="utf-8").read().count('"slate_feed_off"') >= 2
+       and "slate_feed_off" in open("wtest/spa/settings.js", encoding="utf-8").read()
+       and 'switch("slate_feed_off"' in open("wahome/engine.py", encoding="utf-8").read())
+    for v, want in ((False, True), ("false", True), (" FALSE ", True), (0, True), (0.0, True),
+                    (True, False), ("true", False), (1, False), (2, False), ("yes", False), ("on", False), ("1", False), ([], False), ({}, False),
+                    (None, False), ("", False), (-1, False)):
+        E.CFG["slate_feed_off"] = v
         got = E.slate_feed_on()
-        ok(f"A saved value {v!r} reads {'ON' if want else 'OFF'}", got is want, got)
-    E.CFG["slate_feed"] = False
-    for body, want in (('{"slate_feed": "yes"}', False), ('{"slate_feed": true}', True), ('{"slate_feed": 2}', False), ("{not json", False),
-                       ('["slate_feed"]', False), ('{"slate_feed": "true"}', True), ('{"slate_feed": null}', False)):
+        ok(f"A saved kill value {v!r} reads {'not killed' if want else 'KILLED'}", got is want, got)
+    E.CFG["slate_feed_off"] = False
+    for body, want in (('{"slate_feed_off": "yes"}', False), ('{"slate_feed_off": true}', False), ('{"slate_feed_off": 2}', False), ("{not json", False),
+                       ('["slate_feed_off"]', False), ('{"slate_feed_off": "false"}', True), ('{"slate_feed_off": null}', False), ('{"slate_feed_off": false}', True),
+                       ('{}', True), ('{"slate_feed": false}', True), ('{"slate_feed": true}', True)):
         open(E.MAIN_SAVED, "w").write(body)
-        E.CFG["slate_feed"] = False
-        ok(f"A shared settings file {body} reads {'ON' if want else 'OFF'}", E.slate_feed_on() is want)
+        E.CFG["slate_feed_off"] = False
+        ok(f"A shared settings file {body} reads {'not killed' if want else 'KILLED'}", E.slate_feed_on() is want)
+    open(E.MAIN_SAVED, "w").write('{"slate_feed_off": true}')
+    E.CFG["slate_feed_off"] = False
+    ok("A the shared file's kill wins over a saved not-killed", E.slate_feed_on() is False)
     open(E.MAIN_SAVED, "w").write('{"slate_feed": false}')
-    E.CFG["slate_feed"] = True
-    ok("A the shared file's off wins over a saved on", E.slate_feed_on() is False)
-    os.remove(E.MAIN_SAVED); E.CFG["slate_feed"] = False
+    ok("A an old saved slate_feed false is ignored (it is not the user's OFF any more)", E.slate_feed_on() is True)
+    os.remove(E.MAIN_SAVED); E.CFG["slate_feed_off"] = False
 
 
 def baseline(M, **kw):
@@ -198,7 +206,7 @@ def c_on():
     ok("C on: a bigger slate share gets a bigger bet than a smaller one", got[1][E.panel_get("real")["items"][3]["id"]] >= got[1][E.panel_get("real")["items"][2]["id"]])
     # pure sizing rules
     world(E, stakes=st); slate(E, [1, 2, 3, 4], [5, 5, 5, 0.1])
-    E.CFG["slate_feed"] = True
+    E.CFG["slate_feed_off"] = False
     items = E.panel_get("real")["items"]
     st_ = E.fa_state(); v = E.fa_check(st_, now=time.time())
     out, feed = E.slate_feed_apply(st_, v, items, E.panel_get("real"), False, True, time.time(), lambda *a: None, level=0, mult=1.0)
@@ -208,7 +216,7 @@ def c_on():
     ok("C the same bets come back (no bet added or removed)", sorted(c["id"] for c in out) == sorted(c["id"] for c in items) and len(out) == len(items))
     out2, feed2 = E.slate_feed_apply(st_, v, items, E.panel_get("real"), False, True, time.time(), lambda *a: None, level=0, mult=1.0)
     ok("C deterministic", [c["id"] for c in out] == [c["id"] for c in out2] and feed == feed2)
-    E.CFG["slate_feed"] = False
+    E.CFG["slate_feed_off"] = True
 
 
 def d_only_when_qualifies():
@@ -233,12 +241,12 @@ def d_only_when_qualifies():
         world(E, stakes=st, max_open=2); slate(E, [4, 3, 2, 1], [1, 1, 1, 9])
         f(E)
         v = E.fa_check(E.fa_state(), now=time.time())
-        E.CFG["slate_feed"] = True
+        E.CFG["slate_feed_off"] = False
         r = E.slate_feed_refusal(E.fa_state(), dict(v, blockers=[], brake=None), False, True, time.time(), 0, 1.0)
         ok(f"D {name}: the feed refuses itself in plain English", isinstance(r, str) and r, r)
         E.ROLE_BACKUP = False; E.can_trade = lambda: True; E.TRADING_PAUSED = None
     world(E, stakes=st, max_open=2); slate(E, [4, 3, 2, 1], [1, 1, 1, 9])
-    E.CFG["slate_feed"] = True
+    E.CFG["slate_feed_off"] = False
     st0, v0 = E.fa_state(), dict(E.fa_check(E.fa_state(), now=time.time()), blockers=[], brake=None)
     t = time.time()
     ok("D passes when everything is in order", E.slate_feed_refusal(st0, v0, False, True, t, 0, 1.0) is None)
@@ -261,7 +269,7 @@ def d_only_when_qualifies():
     E.CFG["slate_alloc"] = False
     ok("D refuses when the practice recorder is switched off", E.slate_feed_refusal(st0, v0, False, True, t, 0, 1.0))
     E.CFG["slate_alloc"] = True
-    E.CFG["slate_feed"] = False
+    E.CFG["slate_feed_off"] = True
     ok("D refuses with the switch off", E.slate_feed_refusal(st0, v0, False, True, t, 0, 1.0))
     # live passes under each refusal buy exactly what the feed-off pass buys
     for name, kw, pre in (("Pause (watcher)", {"paused": True}, None), ("a stale slate", {}, lambda: E.SALLOC.update(ran=time.time() - 2000)),
@@ -296,7 +304,7 @@ def e_never_adds_or_lifts():
     ok("E the open-bet limit still binds", len(got[0]["ids"]) == 3)
     # the bankroll: a free bankroll below a resized stake drops the size back to normal
     world(E, stakes=(10, 10), n=2); slate(E, [1, 2], [8, 2])
-    E.CFG["slate_feed"] = True
+    E.CFG["slate_feed_off"] = False
     st_ = E.fa_state(); st_["bank"] = 12.0
     # a resized first bet (12.5) does not fit the room (cap 12): it is judged at its normal 10 instead
     world(E, stakes=(10, 10), n=2, cap=12); slate(E, [1, 2], [8, 2])
@@ -406,7 +414,7 @@ def e3_veto_fails_open():
 def f_log():
     world(E, stakes=(10, 10, 10, 10), max_open=2); slate(E, [4, 3, 2, 1], [1, 1, 1, 9])
     lines = []
-    E.CFG["slate_feed"] = True
+    E.CFG["slate_feed_off"] = False
     E.full_auto_pass(now=time.time(), log=lambda *a: lines.append(" ".join(str(x) for x in a)))
     rows = logrows(E)
     acts = [r["action"] for r in rows]
@@ -457,13 +465,13 @@ def h_money_review():
         on = run(E, True)
         ok(f"H1 stakes {stakes}: the feed's total ({sum(on[1].values()):.2f}) is never above the feed-off total ({sum(off[1].values()):.2f})", sum(on[1].values()) <= sum(off[1].values()) + 1e-6, (on[1], off[1]))
         ok(f"H1 stakes {stakes}: no bet under the $2 minimum", all(x >= 2.0 - 1e-9 for x in on[1].values()))
-    E.CFG["slate_feed"] = True
+    E.CFG["slate_feed_off"] = False
     world(E, n=3, stakes=(3, 10, 10)); slate(E, [3, 2, 1], [0.1, 2.0, 0.9])
     st_ = E.fa_state(); v = dict(E.fa_check(st_, now=time.time()), blockers=[], brake=None)
     out, feed = E.slate_feed_apply(st_, v, E.panel_get("real")["items"], E.panel_get("real"), False, True, time.time(), lambda *a: None, level=0, mult=1.0)
     ok("H1 the sizes the feed picks are never under $2 and their total is never above the normal total",
        feed and all(f["n"] >= 2.0 - 1e-9 for f in feed.values()) and sum(f["n"] for f in feed.values()) <= sum(f["normal"] for f in feed.values()) + 1e-6, {k: (f["normal"], f["n"]) for k, f in feed.items()})
-    E.CFG["slate_feed"] = False
+    E.CFG["slate_feed_off"] = True
     # the final cap: a shrunk bet that is dropped or falls back must not leave the grown ones above their feed-off total
     mk = lambda off, n: {"normal": 10.0, "off": off, "n": n}
     own = {"a": 12.5}
@@ -524,7 +532,7 @@ def h_money_review():
     ok("H4 no feed-resized bet is written to autopilot's stake record", not any(abs(float(r) - 1.0) > 1e-9 for r in sz.values()) if sz else True, sz)
     # 5 reorder only inside the places the matched bets held
     world(E, stakes=(10, 10, 10, 10, 10), n=5); slate(E, [None, 4, None, 2, 1], [0, 1, 0, 1, 1])
-    E.CFG["slate_feed"] = True
+    E.CFG["slate_feed_off"] = False
     st_ = E.fa_state(); v = dict(E.fa_check(st_, now=time.time()), blockers=[], brake=None)
     items = E.panel_get("real")["items"]
     out, feed = E.slate_feed_apply(st_, v, items, E.panel_get("real"), False, True, time.time(), lambda *a: None, level=0, mult=1.0)
@@ -532,7 +540,7 @@ def h_money_review():
        [c["id"] for c in out][0] == items[0]["id"] and out[2]["id"] == items[2]["id"] and [c["id"] for c in out][1:5:2] != [] and
        sorted(c["id"] for c in out) == sorted(c["id"] for c in items) and [c["id"] for c in out][4] == items[1]["id"] and [c["id"] for c in out][3] == items[3]["id"] and out[1]["id"] == items[4]["id"],
        [c["id"][-6:] for c in out])
-    E.CFG["slate_feed"] = False
+    E.CFG["slate_feed_off"] = True
     # 6 a bet the guard refuses at its normal size is not bought because the slate made it smaller
     class Strict:
         def __init__(self, *a, **k): self.sh, self.ex, self.pb = {}, set(), {}
@@ -583,10 +591,10 @@ MUT = (
     ("the caution brake ignored", 'if level != 0 or isinstance(level, bool):', 'if False:'),
     ("the autopilot multiple ignored", 'if isinstance(mult, bool) or not isinstance(mult, (int, float)) or mult != 1:', 'if False:'),
     ("the feed's sizes learned from", 'if fdx and abs(fdx["n"] - n0) > 0.004 and not fdx.get("fell_back") and not fdx.get("reverted"):', 'if False:'),
-    ("the switch read loosely (a typo turns it on)", 'shared_flag("slate_feed", default=False, strict=True)', 'shared_flag("slate_feed", default=False, strict=False)'),
-    ("the switch default on", 'shared_flag("slate_feed", default=False, strict=True)', 'shared_flag("slate_feed", default=True, strict=True)'),
-    ("any verdict will do", 'if verdicts[lg] == "QUALIFIES":', 'if verdicts[lg] != "COLLECTING":'),
-    ("a collecting league fed too", 'if verdicts[lg] == "QUALIFIES":', 'if True:'),
+    ("the kill switch ignored", 'return kill_allows("slate_feed_off") is True', 'return True'),
+    ("unreadable settings let the feed run", 'return kill_allows("slate_feed_off") is True', 'return kill_allows("slate_feed_off") is not False'),
+    ("the share ignored (every picked bet fed in a collecting league)", 'if salloc_in_share(lg, tks, shares[lg]):', 'if True:'),
+    ("an unproven league fed in full", 'shares[lg] = 1.0 if verdicts[lg] == "QUALIFIES" else salloc_share(lg, now)', 'shares[lg] = 1.0'),
     ("the Pi allowed", 'if role_backup() or ROLE_BACKUP:', 'if False:'),
     ("Pause ignored", 'if paused or (TRADING_PAUSED and TRADING_PAUSED()) or trading_paused():', 'if False:'),
     ("Full auto off ignored", 'if not isinstance(st, dict) or st.get("on") is not True:', 'if False:'),
@@ -612,7 +620,7 @@ def battery(M):
         return run(M, flag)
     base = go(False, max_open=2)
     out["off_is_off"] = go(False, max_open=2)[0]["ids"] == base[0]["ids"]
-    M.CFG["slate_feed"] = "yes"
+    M.CFG["slate_feed_off"] = "yes"
     out["typo_off"] = go("yes", max_open=2)[0]["ids"] == base[0]["ids"]
     for v in ("FAILS", "COLLECTING"):
         GATE["v"] = v
@@ -627,12 +635,12 @@ def battery(M):
     out["on_works"] = r[0] is not None and r[0]["ids"] != base[0]["ids"]
     r = go(True, cap=25, stakes=(10, 10, 10, 10))
     out["cap"] = sum(r[1].values()) <= 25 + 1e-6
-    M.CFG["slate_feed"] = False
+    M.CFG["slate_feed_off"] = True
     world(M, stakes=(10, 10), n=2, cap=12); slate(M, [1, 2], [8, 2])
     r = run(M, True)
     out["room_fallback"] = sorted(r[1].values()) == [10.0]
     world(M, stakes=(10, 10, 10, 10)); slate(M, [1, 2, 3, 4], [5, 5, 5, 0.1])
-    M.CFG["slate_feed"] = True
+    M.CFG["slate_feed_off"] = False
     items = M.panel_get("real")["items"]
     o, f = M.slate_feed_apply(M.fa_state(), dict(M.fa_check(M.fa_state(), now=time.time()), blockers=[], brake=None), items, M.panel_get("real"), False, True, time.time(), lambda *a: None, level=0, mult=1.0)
     out["sizes_bounded"] = bool(f) and any(abs(x["n"] - x["normal"]) > 0.004 for x in f.values()) and sum(x["n"] for x in f.values()) <= sum(x["normal"] for x in f.values()) + 1e-6 and all(
@@ -643,7 +651,7 @@ def battery(M):
     st0 = M.fa_state()
     v0 = dict(M.fa_check(st0, now=time.time()), blockers=[], brake=None)
     t = time.time()
-    M.CFG["slate_feed"] = True
+    M.CFG["slate_feed_off"] = False
     M.SALLOC["ran"] = t
     out["refusal_ok_baseline"] = M.slate_feed_refusal(st0, v0, False, True, t, 0, 1.0) is None
     out["refuse_pause"] = bool(M.slate_feed_refusal(st0, v0, True, True, t, 0, 1.0))
@@ -660,8 +668,11 @@ def battery(M):
     M.SALLOC["ran"] = t - 2000
     out["refuse_stale"] = bool(M.slate_feed_refusal(st0, v0, False, True, t, 0, 1.0))
     M.SALLOC["ran"] = t
-    M.CFG.pop("slate_feed", None)
-    out["missing_is_off"] = M.slate_feed_on() is False
+    M.CFG.pop("slate_feed_off", None)
+    out["missing_is_not_killed"] = M.slate_feed_on() is True
+    open(M.MAIN_SAVED, "w").write("[1]")
+    out["unreadable_is_off"] = M.slate_feed_on() is False
+    os.remove(M.MAIN_SAVED)
     # (money review) total never above the feed-off total, only at normal sizing, sizes not learned from
     world(M, n=3, stakes=(3, 10, 10)); slate(M, [3, 2, 1], [0.1, 2.0, 0.9])
     o_ = run(M, False)
@@ -674,7 +685,7 @@ def battery(M):
     n_ = run(M, True)
     out["dropped_shrunk_total"] = n_[0] is not None and sum(n_[1].values()) <= 20.0 + 1e-6 and len(n_[0]["ids"]) == 2
     world(M, n=3, stakes=(3, 10, 10)); slate(M, [3, 2, 1], [0.1, 2.0, 0.9])
-    M.CFG["slate_feed"] = True
+    M.CFG["slate_feed_off"] = False
     st_ = M.fa_state(); v_ = dict(M.fa_check(st_, now=time.time()), blockers=[], brake=None)
     _, f_ = M.slate_feed_apply(st_, v_, M.panel_get("real")["items"], M.panel_get("real"), False, True, time.time(), lambda *a: None, level=0, mult=1.0)
     out["floor_and_resize"] = bool(f_) and all(x["n"] >= 2.0 - 1e-9 for x in f_.values()) and any(abs(x["n"] - x["normal"]) > 0.004 for x in f_.values())
@@ -720,7 +731,7 @@ def battery(M):
     world(M, stakes=(10, 10, 10, 10)); slate(M, [4, 3, 2, 1], [1, 1, 1, 9])
     run(M, True)
     out["sizes_not_learned"] = not any(abs(float(r) - 1.0) > 1e-9 for r in (M.fa_state().get("sizes") or {}).values())
-    M.CFG["slate_feed"] = False
+    M.CFG["slate_feed_off"] = True
     return out
 
 
