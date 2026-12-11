@@ -109,7 +109,6 @@ def C():
         E._fa_rows = lambda now, days=None: rows
         st = E.fa_state(); st["bets"] = {f"{day}|{c['id']}": 1 for c in p}
         return E.fa_check(st, now=NOW)
-    real_rows = E._fa_rows
     o, a = pair(6.0, 1.5, -2.0, -1.0)
     base = check([dict(c, pl_split=None) for c in pair(6.0, 1.5, -2.0, -1.0)])   # no usable split: the old way
     got = check(list(pair(6.0, 1.5, -2.0, -1.0)))
