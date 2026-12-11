@@ -52676,7 +52676,10 @@ def slate_reprice_drift(sal, row):
     out = {"plan_q": None, "plan_cost_c": None, "drift_q": None, "drift_c": None}
     try:
         def num(v):
-            v = float(v)
+            try:
+                v = float(v)
+            except (TypeError, ValueError):
+                return None
             return v if v == v and abs(v) != float("inf") else None
         pq, pc = num(sal.get("chance")), num(sal.get("cost"))
         lq, lc = num(row.get("q")), num(row.get("cost_c"))

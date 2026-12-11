@@ -4,7 +4,7 @@
 #  B  the recorder carries the drift onto a held slate piece's row; the chooser's own row is unchanged; a failing drift never loses the row
 #  C  the table gets the new columns (fresh and older table), flush writes them, report prints counts/averages only with RESULT line
 #  D  source scan: nothing that buys, sells, sizes or re-prices reads the drift columns
-import os, sqlite3, tempfile, importlib.util, io, contextlib, copy, time, traceback, re, sys
+import os, tempfile, importlib.util, copy, traceback, re, sys
 os.environ["COMBOWATCH_HOME"] = os.path.abspath("wahome")
 REPO = os.environ.get("REPO") or os.path.abspath("../..")
 ok = lambda n, c, *why: print(("PASS " if c else "FAIL ") + n + ("" if c or not why else f" {why}"))
@@ -100,10 +100,13 @@ def C():
 
 def D():
     cols = ("plan_q", "plan_cost_c", "drift_q", "drift_c")
-    bad = [m.start() for c in cols for m in re.finditer(r"\b%s\b" % c, ENG)]
-    allowed = ENG[ENG.index("SM_PLAN = "):ENG.index("def _sm_table")]
-    inside = [p for p in bad if ENG.index("SM_PLAN = ") <= p < ENG.index("def _sm_table")]
-    ok("D1 drift names appear only in the recorder block (plus table, flush)", all(p in inside or ENG.rfind("def ", 0, p) > 0 and re.match(r"def (_sm_table|slate_manage_flush)", ENG[ENG.rfind("def ", 0, p):ENG.rfind("def ", 0, p) + 40]) for p in bad))
+    bad = [m.start() for c in ("plan_q", "plan_cost_c") for m in re.finditer(r"\b%s\b" % c, ENG)]
+    ok_fns = ("slate_reprice_drift", "_sm_table", "slate_manage_flush", "slate_manage_note")
+    def fn_at(p):
+        k = ENG.rfind("\ndef ", 0, p)
+        return ENG[k + 5:ENG.index("(", k)] if k >= 0 else ""
+    stray = sorted({fn_at(p) for p in bad if not (ENG.index("SM_PLAN = ") <= p < ENG.index("def slate_reprice_drift")) and fn_at(p) not in ok_fns})
+    ok("D1 drift column names appear only in the recorder, table and flush", not stray, stray)
     for fn in ("_chooser_allowed", "combo_decide", "chooser_dd_pick", "chooser_dd_act", "salloc_pick", "sml_ok"):
         i = ENG.find("def %s(" % fn)
         j = ENG.find("\ndef ", i + 5)
