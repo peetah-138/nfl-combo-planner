@@ -387,7 +387,7 @@ def scan(src):
     block, rest = src[i:j], src[:i] + src[j:]
     if "hold_veto_shadow" in rest:
         probs.append("table named outside the block")
-    allowed = {"chooser_did_note", "chooser_flush", "chooser_tick"}
+    allowed = {"chooser_did_note", "chooser_flush", "chooser_tick", "hvl_on", "hvl_refresh", "hvl_note"}   # Stage 2 (hvl_*): the switch check and the tick's hourly refresh; the sell-path functions stay clean
     tree = ast.parse(rest)
     lines = rest.split("\n")
     for fn in [n for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))]:

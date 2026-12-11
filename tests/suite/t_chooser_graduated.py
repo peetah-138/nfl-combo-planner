@@ -146,7 +146,7 @@ def scan(src):
     lines = rest.split("\n")
     for fn in [n for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))]:
         seg = "\n".join(lines[fn.lineno - 1:fn.end_lineno])
-        if any(w in seg for w in NAMES) and fn.name != "chooser_tick":
+        if any(w in seg for w in NAMES) and fn.name not in ("chooser_tick", "hvl_refresh"):
             probs.append("function outside the block mentions the posterior: " + fn.name)
     for w in ("requests.", "urllib", "http.client", "socket.", "time.sleep", "sleep(", "_market_results", "get_cash_offer", "kalshi_req", "api_get", "api_post",
               "place_order", "store_x(", "SELL_LOG_LOCK", "odds_lock", "MINE["):

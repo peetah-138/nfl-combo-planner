@@ -376,7 +376,7 @@ ts = [threading.Thread(target=w) for _ in range(5)] + [threading.Thread(target=l
 for t in ts: t.start()
 for t in ts: t.join(10)
 ok("readers and log writers together never deadlock", not any(t.is_alive() for t in ts) and len(done) == 5)
-ok("the read takes SELL_LOG_LOCK", "with SELL_LOG_LOCK" in func_src("_fa_hedge_spend_read"))
+ok("the read takes SELL_LOG_LOCK", "with SELL_LOG_LOCK" in func_src("_fa_hedge_spend_read3"))
 ok("nothing under SELL_LOG_LOCK calls fa_check or takes another lock", all(("fa_check" not in func_src(n) and "_SLOCK" not in func_src(n)) for n in ("log_decision", "_trim_sell_log", "retry_below_agreed")))
 
 E.ap_cap_use = real_apcu
