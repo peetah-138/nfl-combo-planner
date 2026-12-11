@@ -325,7 +325,6 @@ def counting_open(path, *a, **k):
     if path == E.SELL_LOG:
         reads.append(1)
     return real_open(path, *a, **k)
-import builtins
 E.open = counting_open
 wr(['{"result": "hedged", "hedge_cost": 3.0, "tick\n'])
 x = [E.fa_hedge_spend(DAY, 100.0) for _ in range(10)]
