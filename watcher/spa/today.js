@@ -13,7 +13,7 @@ function todayStrip(d,open){const t=d.today,f=d.fa_today;
  if(f&&f.cap!=null){const fr=f.cap>0?Math.max(0,Math.min(1,(+f.spent||0)/f.cap)):0;
   sp=`<span class="tdsp">Spent <b>${tdM(f.spent)}</b> of ${tdM(f.cap)}</span>`;
   bar=`<span class="tdbar" aria-hidden="true"><i style="transform:scaleX(${fr.toFixed(3)})"></i></span>`;
-  fa=`<span class="tdfa">${f.state==='off'?'Full auto is off':`Full auto ${f.state==='wait'?'is waiting':'is running'} · ${f.bought||0} bought today`}</span>`;}
+  fa=`<span class="tdfa">${f.state==='off'?'Full auto is off':`Full auto ${f.state==='wait'?'is waiting':'is running'} · ${f.bought||0} bought today`}${f.on&&f.hedge_unreadable?` · couldn't read today's hedge record, holding off for now`:''}</span>`;}
  const sw=(()=>{try{return typeof Streak!=='undefined'?Streak.words(d):''}catch(e){return ''}})();
  const bw=(()=>{try{return typeof Record!=='undefined'?Record.words(d):''}catch(e){return ''}})();
  return `<button type="button" class="tdy" onclick="tdyGo()" aria-label="Today.${sw?' '+sw+'.':''}${bw?' '+bw+'.':''} Tap for the day's results.">
