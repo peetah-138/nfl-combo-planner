@@ -8,7 +8,7 @@
 #  E  independent buckets (own salts, no nesting with each other or the chooser's slice)
 #  F  source scans: no buy/sell/size/dollar text in the new code; hooks present once; the reserved old gate untouched
 #  G  mutants (each must be caught)
-import os, re, math, json, time, importlib.util, tempfile, traceback, itertools
+import os, re, json, importlib.util, tempfile, traceback
 os.environ["COMBOWATCH_HOME"] = os.path.abspath("wahome")
 ok = lambda n, c, *why: print(("PASS " if c else "FAIL ") + n + ("" if c or not why else f" {why}"))
 
