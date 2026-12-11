@@ -245,7 +245,7 @@ v = E.fa_check(now=NOW)
 ok("readable: no flag, shown spend equals spent", v["hedge_unreadable"] is False and v["spent_shown"] == v["spent"] == 4.0)
 wr([good_today.replace("4.0", "95.0")])
 v = E.fa_check(now=NOW)
-ok("cap used up with a readable log keeps the old message, naming the reserve amount", any("cap is used up" in x and "The last $5 is kept for hedges." in x for x in v["blockers"]))
+ok("cap used up with a readable log keeps the old message, naming the reserve amount", any("cap is used up" in x and "The last $10 is kept for hedges." in x for x in v["blockers"]))
 ok("the reserve percent is sent for the card", v["hedge_reserve_pct"] == 10)
 
 ok("no dollar text in the new log lines or blockers", "$" not in json.dumps(rows))
