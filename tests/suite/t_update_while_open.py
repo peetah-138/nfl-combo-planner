@@ -17,6 +17,8 @@ moments = open(os.path.join(SPA, "moments.js"), encoding="utf-8").read()
 a = common.index("const ORDER_TAPS"); b = common.index("/* Kalshi's refusals, shown honestly")
 api_code = common[a:b]
 ok("the api slice carries the order list", "ORDER_TAPS" in api_code)
+build = open(os.path.join(SPA, "build.js"), encoding="utf-8").read()
+ok("Approve and Add stay off (no re-tap invitation) after a lost answer", build.count("pChkOn()?' disabled'") == 3 and "pChkHold())return" in build.split("async function panelApprove")[1][:120] and "pChkHold())return" in build.split("async function panelAdd")[1][:120] and "if(r.check)S.pChk=" in build)
 ok("the stream is re-opened when the Mac closed it", "readyState===2" in moments and "connect()" in moments.split("es.onerror", 1)[1][:500])
 H = r'''
 const S={inflight:0,busy:{}};let toasts=[],calls=0,mode='ok',loc={href:'',reloads:0};
@@ -37,6 +39,8 @@ async function ask(t){S.busy[t]=true;const r=await api('/app/api/act',{a:'ask',t
  mode='refused';let r=await ask('X');out.refused={r,busy:S.busy.X,inflight:S.inflight,calls};
  mode='html503';calls=0;r=await ask('Y');out.html503={ok:r.ok,busy:S.busy.Y,inflight:S.inflight,calls};
  mode='refused';calls=0;toasts=[];r=await api('/app/api/act',{a:'buy',t:'Z'});out.order={ok:r.ok,check:r.check,msg:r.msg,calls,toast:toasts[0]&&toasts[0][1]};
+ out.taps={};for(const t of ['buy','go','hedgego','singlebuy','singlesell','pot_move','panel_approve','panel_add']){mode='refused';calls=0;toasts=[];const q=await api('/app/api/act',{a:t});out.taps[t]={check:q.check,msg:q.msg,ok:q.ok,calls,toast:toasts[0]&&toasts[0][1]};}
+ mode='refused';out.plain=[];for(const t of ['panel_look','panel_whatif','sellquote','quote']){const q=await api('/app/api/act',{a:t});out.plain.push(q.check);}
  mode='403';let thrown=false;try{await api('/app/api/act',{a:'ask',t:'W'});}catch(e){thrown=e===0;}out.signedout={thrown,href:loc.href,inflight:S.inflight};
  mode='ok';r=await ask('V');out.ok={ok:r.ok,busy:S.busy.V};
  await new Promise(r=>setTimeout(r,1700));out.polled=polled;
@@ -50,6 +54,10 @@ if r.returncode == 0:
     ok("restart: a plain tap says it could not reach the Mac, not 'check Kalshi'", "reach your Mac" in o["refused"]["r"]["msg"] and o["refused"]["r"]["check"] is False)
     ok("restart: the 'starting' page (503, not JSON) also frees the button", o["html503"]["ok"] is False and o["html503"]["busy"] is False and o["html503"]["inflight"] == 0)
     ok("an order tap that lost its answer says check Kalshi, in red", o["order"]["check"] is True and "check Kalshi" in o["order"]["msg"] and o["order"]["toast"] == "bad")
+    for t, v in o["taps"].items():
+        ok(f"every order tap ({t}) that loses its answer says 'may or may not have gone through' and is never retried",
+           v["check"] is True and v["ok"] is False and "may or may not have gone through" in v["msg"] and v["toast"] == "bad" and v["calls"] == 1)
+    ok("a read-only tap does not claim an order may have gone through", o["plain"] == [False] * 4)
     ok("nothing is retried: exactly one request per tap", o["refused"]["calls"] == 1 and o["html503"]["calls"] == 1 and o["order"]["calls"] == 1)
     ok("signed out still goes to sign in", o["signedout"]["thrown"] and o["signedout"]["href"] == "/" and o["signedout"]["inflight"] == 0)
     ok("a normal tap is untouched", o["ok"]["ok"] is True and o["ok"]["busy"] is False)

@@ -80,7 +80,7 @@ function getsAbort(except){const g=(S.gets||{});for(const k of Object.keys(g)){i
    button greyed out for good: "all the buttons become unresponsive". Now a POST never rejects: it ends in the same kind of answer the
    Mac gives a refusal ({ok:false,msg}), so every caller clears its flag and shows a plain-English line. A POST is never abandoned by the
    page (an order may still go through; the Mac's proxy answers every tap within 300 s). The words for an order tap say it may have gone through (check Kalshi); nothing is ever retried by the page, so an order can never double-send. */
-const ORDER_TAPS=['buy','go','hedgego','singlebuy','singlesell','pot_move'];
+const ORDER_TAPS=['buy','go','hedgego','singlebuy','singlesell','pot_move','panel_approve','panel_add'];
 function postDown(b){const order=!!(b&&ORDER_TAPS.includes(b.a));
  const msg=order?'This may or may not have gone through: check Kalshi before trying again.':'Couldn\u2019t reach your Mac just now. Give it a moment and try again.';
  try{toast(msg,order?9000:5000,'bad');}catch(e){}
