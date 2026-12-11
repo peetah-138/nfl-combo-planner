@@ -26800,12 +26800,25 @@ def fa_hedge_spend(day, fallback):
         c = _FA_HEDGE_SPEND
         if c["key"] == key:
             return c["val"]
-        by, anon = {}, 0.0
+        by, anon, pending = {}, 0.0, False
         with open(SELL_LOG, encoding="utf-8") as f:
             for line in f:
+                m = re.search(r'"at":\s*([0-9.]+)', line)
+                stamp = _panel_day(float(m.group(1))) if m else None
+                if pending and stamp is not None:        # a bad hedge line with no readable stamp: it is old only if the next stamped row is from an earlier day
+                    if stamp >= day:
+                        return float(fallback)
+                    pending = False
                 if '"hedged"' not in line and '"hedge check"' not in line:
                     continue
-                r = json.loads(line)
+                try:
+                    r = json.loads(line)
+                except ValueError:                       # a half-written or corrupt hedge line: ignore it only if it is clearly from an earlier day
+                    if stamp is None:
+                        pending = True
+                    elif stamp >= day:
+                        return float(fallback)
+                    continue
                 if r.get("result") not in ("hedged", "hedge check") or _panel_day(float(r.get("at") or 0)) != day:
                     continue
                 cost = _chn(r.get("hedge_cost"))
@@ -26816,6 +26829,8 @@ def fa_hedge_spend(day, fallback):
                     by[r["ticker"]] = max(by.get(r["ticker"], 0.0), float(cost))
                 else:
                     anon += float(cost)
+        if pending:                                      # a bad line at the end could be today's: no room
+            return float(fallback)
         val = round(sum(by.values()) + anon, 2)
         c["key"], c["val"] = key, val
         return val

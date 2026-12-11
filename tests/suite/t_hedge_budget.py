@@ -101,6 +101,27 @@ ok("a missing log is simply no hedges", E.fa_check(now=NOW)["hedge_spent"] == 0.
 ok("an unreadable log returns the fallback, never zero", (lambda: (setattr(E, "SELL_LOG", os.path.dirname(E.SELL_LOG)), E.fa_hedge_spend(DAY, 77.0))[1])() == 77.0)
 E.SELL_LOG = os.path.join(E.HERE, "sells.jsonl")
 
+# ---- an old corrupt line must not freeze today (liveness), a possibly-today one still fails closed
+OLD = int(NOW) - 30 * 86400
+def wr(lines):
+    with open(E.SELL_LOG, "w", encoding="utf-8") as f:
+        f.write("".join(lines))
+good_old = json.dumps({"result": "hedged", "hedge_cost": 9.0, "ticker": "O1", "at": OLD}) + "\n"
+good_today = json.dumps({"result": "hedged", "hedge_cost": 4.0, "ticker": "T1", "at": int(NOW)}) + "\n"
+wr(['{"result": "hedged", "hedge_cost": 3.0, "ticker": "X", "at": %d, broken\n' % OLD, good_today])
+ok("an old corrupt line with a readable old stamp is ignored", E.fa_hedge_spend(DAY, 100.0) == 4.0)
+wr(['{"result": "hedged", "hedge_cost": 3.0, "tick\n', good_old, good_today])
+ok("a corrupt line with no stamp before an older good row is ignored", E.fa_hedge_spend(DAY, 100.0) == 4.0)
+wr([good_old, '{"result": "hedged", "hedge_cost": 3.0, "tick\n', good_today])
+ok("a corrupt line with no stamp right before today's row fails closed", E.fa_hedge_spend(DAY, 100.0) == 100.0)
+wr([good_today, '{"result": "hedged", "hedge_cost": 3.0, "tick\n'])
+ok("a corrupt line after today's first good row fails closed", E.fa_hedge_spend(DAY, 100.0) == 100.0)
+wr(['{"result": "hedged", "hedge_cost": 3.0, "at": %d, broken\n' % int(NOW), good_old])
+ok("a corrupt line with today's stamp fails closed", E.fa_hedge_spend(DAY, 100.0) == 100.0)
+wr(['{"result": "hedged", "hedge_cost": 3.0, "tick\n'])
+ok("a lone corrupt line with no later row fails closed", E.fa_hedge_spend(DAY, 100.0) == 100.0)
+os.remove(E.SELL_LOG)
+
 # ---- the cache never serves stale numbers
 reset(cap=100)
 log({"ticker": "T1", "result": "hedged", "hedge_cost": 4.0})
