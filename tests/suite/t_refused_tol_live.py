@@ -124,7 +124,7 @@ import json
 tom = NOW + 86400
 E.RTL["at"] = tom - 60
 ok("E a new day starts a new count", E.rtl_take(T, {"offer": 8.9}, 9.0, 6.0, 8.9, False, tom, sale=4.0) == 0.04 and json.load(open(E._rtl_budget_file()))["n"][LG] == 1)
-for junk in ("{not json", "[]", json.dumps({"day": "x", "n": []}), json.dumps({"day": time.strftime("%Y-%m-%d", time.localtime(tom)), "n": {LG: "a"}})):
+for junk in ("{not json", "[]", json.dumps({"day": "x", "n": []}), json.dumps({"day": E._panel_day(tom), "n": {LG: "a"}})):
     open(E._rtl_budget_file(), "w").write(junk); E.RTL["seen"].clear()
     ok("E an unreadable budget file means the brake is spent: " + junk[:12], E.rtl_take(T, {"offer": 8.9}, 9.0, 6.0, 8.9, False, tom, sale=5.0) is None)
 setup(); E.RTL["seen"].clear()
@@ -143,9 +143,38 @@ ok("E a broken rule: refuse, no raise", refused(run(offer=8.9))); E.rfo_would = 
 setup(); real = E._rfo_league; E._rfo_league = lambda t: 1 / 0
 ok("E a broken league lookup: refuse, no raise", refused(run(offer=8.9))); E._rfo_league = real
 
+
 def mutant(fn, old, new):
     s = inspect.getsource(fn); assert old in s, old
     ns = dict(E.__dict__); exec(s.replace(old, new), ns); return ns[fn.__name__]
+
+# E2 two processes at once: the count must not come up short
+import threading
+def race():
+    open(E._rtl_budget_file(), "w").write("{}") if False else None
+    try: os.remove(E._rtl_budget_file())
+    except OSError: pass
+    real_sj = E.save_json
+    E.save_json = lambda *a, **k: (time.sleep(0.05), real_sj(*a, **k))[1]      # widen the read-modify-write window
+    E.RTL["day_max"] = 2; res = []
+    th = [threading.Thread(target=lambda: res.append(E._rtl_budget_spend(LG, "2026-01-01"))) for _ in range(6)]
+    [t_.start() for t_ in th]; [t_.join() for t_ in th]
+    E.save_json = real_sj
+    return sum(res)
+ok("E2 six interleaved callers (as separate processes would be) spend exactly the daily count", race() == 2)
+ok("E2 the budget read-modify-write sits under file_lock", "with file_lock(path)" in inspect.getsource(E._rtl_budget_spend))
+ml = mutant(E._rtl_budget_spend, "with file_lock(path):", "if True:")
+E._rtl_budget_spend, keep = ml, E._rtl_budget_spend
+ok("E2 mutant caught: file_lock removed (the count comes up short)", race() > 2)
+E._rtl_budget_spend = keep
+real_fl = E.file_lock
+class BadLock:
+    def __init__(s, p): pass
+    def __enter__(s): raise OSError("no lock")
+    def __exit__(s, *a): return False
+E.file_lock = BadLock
+ok("E2 a lock that cannot be taken means the brake is spent", E._rtl_budget_spend(LG, "2026-01-01") is False); E.file_lock = real_fl
+ok("E2 the day is the panel day (4 a.m. Pacific), not the machine's midnight", "_panel_day(now)" in inspect.getsource(E.rtl_take) and "localtime" not in inspect.getsource(E.rtl_take))
 
 # F
 E.RTL.update(at=0.0, pick={}, total={}, noted=0.0)

@@ -43903,7 +43903,7 @@ def rfo_gate_note(now):
 # decision is untouched, so Pause, Auto cash-out, the daily cap, the outer limits and the account re-check before each retry all still bind. It reads memory
 # only on the sell path; `rtl_refresh` (from `rfo_tick`, at most every 10 minutes, switch on only) reads the history file. A tolerated take is not a
 # refusal, so it leaves no `refused_offer` row; the gate keeps re-reading the rows that remain and the league pick lapses when evidence turns.
-RTL = {"at": 0.0, "pick": {}, "gap": 600.0, "ttl": 6 * 3600.0, "day_max": 2, "total": {}, "noted": 0.0, "seen": {}}   # day_max = tolerated sales per league per local day (kept in a small file, so a restart never resets it)
+RTL = {"at": 0.0, "pick": {}, "gap": 600.0, "ttl": 6 * 3600.0, "day_max": 2, "total": {}, "noted": 0.0, "seen": {}}   # day_max = tolerated sales per league per panel day (4 a.m. Pacific, like the other daily caps; kept in a small file, so a restart never resets it)
 RTL_LOCK = threading.Lock()
 RTL_PROFIT = "take a profit"      # the only purpose whose rows may earn, or use, a tolerance: loss-cut and tap rows never count
 
@@ -43942,30 +43942,30 @@ def _rtl_budget_file():
 
 
 def _rtl_budget_spend(lg, day):
-    """Under RTL_LOCK. True when this league may use one more tolerated sale today, and the new count is already on disk (atomic write) before the
-    sale goes on. Today's count lives in a small file, so a restart never resets it. Fail closed: a file that exists but cannot be read, a count
-    that is not a number, or a failed write = brake spent (False). A missing file = nothing used yet. A past day's counts are dropped (only old days)."""
+    """True when this league may use one more tolerated sale today, and the new count is already on disk (atomic write) before the sale goes on.
+    The whole read-modify-write runs under `file_lock` (across the watcher, the shadow and the web app, which are separate processes) and, from
+    `rtl_take`, RTL_LOCK (across threads). Today's count lives in a small file, so a restart never resets it. Fail closed: a lock that cannot be
+    taken, a file that exists but cannot be read, a count that is not a number, or a failed write = brake spent (False). A missing file = nothing
+    used yet. A past day's counts are dropped (only old days)."""
     path = _rtl_budget_file()
-    d = {"day": day, "n": {}}
-    if os.path.exists(path):
-        try:
-            with open(path, encoding="utf-8") as f:
-                d = json.load(f)
-            if not isinstance(d, dict) or not isinstance(d.get("n"), dict) or not isinstance(d.get("day"), str):
-                return False
-        except Exception:
-            return False
-    if d["day"] != day:
-        d = {"day": day, "n": {}}
-    c = d["n"].get(lg, 0)
-    if not isinstance(c, int) or isinstance(c, bool) or c < 0 or c >= RTL["day_max"]:
-        return False
-    d["n"][lg] = c + 1
     try:
-        save_json(path, d, strict=True)
+        with file_lock(path):
+            d = {"day": day, "n": {}}
+            if os.path.exists(path):
+                with open(path, encoding="utf-8") as f:
+                    d = json.load(f)
+                if not isinstance(d, dict) or not isinstance(d.get("n"), dict) or not isinstance(d.get("day"), str):
+                    return False
+            if d["day"] != day:
+                d = {"day": day, "n": {}}
+            c = d["n"].get(lg, 0)
+            if not isinstance(c, int) or isinstance(c, bool) or c < 0 or c >= RTL["day_max"]:
+                return False
+            d["n"][lg] = c + 1
+            save_json(path, d, strict=True)
+            return True
     except Exception:
         return False
-    return True
 
 
 def rtl_take(ticker, o, bar, floor, net, one, now=None, sale=None):
@@ -43987,7 +43987,7 @@ def rtl_take(ticker, o, bar, floor, net, one, now=None, sale=None):
                 return None
             if sale is not None and RTL["seen"].get(ticker) == sale:
                 return t                                   # this same sale's later tries: already counted once
-            if not _rtl_budget_spend(lg, time.strftime("%Y-%m-%d", time.localtime(now))):
+            if not _rtl_budget_spend(lg, _panel_day(now)):
                 return None
             if len(RTL["seen"]) > 200:
                 RTL["seen"].clear()
