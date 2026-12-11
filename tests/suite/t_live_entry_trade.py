@@ -811,7 +811,7 @@ ok("entries are YES-only and resting; exits are IOC through sell_single_now", '"
 # ---- 11. mutation tests: weaken each limit in the engine source and the matching case must then WRONGLY place an order (so the test really guards it)
 SRC = ENG[:ENG.index("# ---- in-game trading S2 (live_entry_trade)")]
 MUTS = [("auto cash-out limit flag", 'if auto_cap_reached():', 'if False:', dict(cap=True)),
-        ("room under the cap", 'if stake > float(v["room"]) + 1e-9 or', "if False or", dict(V={"room": 3.0, "cap": 1000.0})),
+        ("room under the cap", 'if stake > _fa_entry_room(v) + 1e-9 or', "if False or", dict(V={"room": 3.0, "room_entry": 3.0, "cap": 1000.0})),
         ("live spend share", "if stake > room_live + 1e-9 or stake > week_room + 1e-9:", "if False:", "spend"),
         ("weekly budget", 'if c["week_n"] >= LTT["week_max"]:', "if False:", "week"),
         ("open share", 'if c["open"] >= max(1, int(LTT["open_pct"] * v["max_open"])):', "if False:", "open"),

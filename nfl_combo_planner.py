@@ -26779,6 +26779,56 @@ def _fa_caution_bar(items, level, learned=None):
     return kept, held
 
 
+FA_HEDGE_RESERVE = 0.10   # (hedge budget) the share of Full auto's daily cap kept back from NEW entries so a hedge is never crowded out by earlier buys; only a hedge may use it
+
+
+_FA_HEDGE_SPEND = {"key": None, "val": {}}
+
+
+def fa_hedge_spend(day, fallback):
+    """Dollars the app's AUTOMATIC hedges bought on panel day `day` (the sale log's 'hedged' rows and the 'hedge check' rows, whose fill is unknown, so
+    their whole cost counts): the per-game chooser's hedge and the old auto-hedge. Counted once per combo (the larger of its rows, so a second 'check'
+    row for the same hedge never doubles it). A row with no recorded cost counts as the hedge cap. It only ever ADDS to Full auto's spent-today
+    (a hedge counts against the daily cap the way a new bet does). An unreadable log or row returns `fallback` (the whole cap: no room), never 0.
+    A missing log is no hedges. Never raises."""
+    try:
+        try:
+            st = os.stat(SELL_LOG)
+            key = (day, st.st_mtime_ns, st.st_size)
+        except FileNotFoundError:
+            return 0.0
+        c = _FA_HEDGE_SPEND
+        if c["key"] == key:
+            return c["val"]
+        by, anon = {}, 0.0
+        with open(SELL_LOG, encoding="utf-8") as f:
+            for line in f:
+                if '"hedged"' not in line and '"hedge check"' not in line:
+                    continue
+                r = json.loads(line)
+                if r.get("result") not in ("hedged", "hedge check") or _panel_day(float(r.get("at") or 0)) != day:
+                    continue
+                cost = _chn(r.get("hedge_cost"))
+                cost = hedge_cap_now() if cost is None else cost
+                if not (isinstance(cost, (int, float)) and math.isfinite(cost) and cost >= 0):
+                    return float(fallback)
+                if r.get("ticker"):
+                    by[r["ticker"]] = max(by.get(r["ticker"], 0.0), float(cost))
+                else:
+                    anon += float(cost)
+        val = round(sum(by.values()) + anon, 2)
+        c["key"], c["val"] = key, val
+        return val
+    except Exception:
+        return float(fallback)
+
+
+def _fa_entry_room(v):
+    """What a NEW entry (a panel bet, a double down, a live entry, a full-slate bet) may still spend today: the cap less today's spend less the hedge
+    reserve (`room_entry`). A hedge reads the whole `room` instead. A check dict without `room_entry` (a stub) falls back to `room`; a bad number raises."""
+    return float(v["room_entry"]) if "room_entry" in v else float(v["room"])
+
+
 def fa_check(st=None, paused=False, may_trade=True, now=None, read_positions=False):
     """Everything about today's full-auto state, read-only: the numbers, the brake and what is blocking it (plain English
     in `blockers`; empty means it may act). read_positions: also read the account's positions now (what the pass does;
@@ -26827,11 +26877,14 @@ def fa_check(st=None, paused=False, may_trade=True, now=None, read_positions=Fal
     stake_mult = ap_stake_mult(st, caut["level"])
     cap_eff = round(st["cap"] * _fa_knob(caut["level"], "cap") * cap_use, 2)
     spent = round(spent + ltt_unclear_spend(day, cap_eff), 2)   # an unclear S2 entry left the open states, but its stake still counts toward the spend cap (unreadable S2 file: no room)
+    hedge_spent = fa_hedge_spend(day, cap_eff)           # (hedge budget) money the app's automatic hedges bought today counts as spent, like a new bet (unreadable: the whole cap)
+    spent = round(spent + hedge_spent, 2)
+    reserve = round(cap_eff * FA_HEDGE_RESERVE, 2)       # kept back from new entries; only a hedge may spend it
     mo = ap_open_limit(st)                                # (#145) Pete's open-bet number, or what autopilot moved it to (8 to 20)
-    out = {"on": st["on"], "gate": st.get("gate"), "day": day, "spent": spent, "open_stake": open_stake, "extra_loss": extra_loss, "cap": cap_eff, "cap_normal": st["cap"], "cap_use": cap_use, "stake_mult": stake_mult, "caution": caut, "open": open_n,
+    out = {"on": st["on"], "gate": st.get("gate"), "day": day, "spent": spent, "hedge_spent": hedge_spent, "hedge_reserve": reserve, "open_stake": open_stake, "extra_loss": extra_loss, "cap": cap_eff, "cap_normal": st["cap"], "cap_use": cap_use, "stake_mult": stake_mult, "caution": caut, "open": open_n,
            "max_open": mo, "max_open_set": st["max_open"], "bank": st["bank"], "free": free, "pl": pl, "streak": run,
            "streak_limit": st["streak"], "loss_today": loss_today, "day_loss": st["day_loss"], "brake": brake,
-           "room": round(max(0.0, cap_eff - spent), 2), "slots": max(0, mo - open_n)}
+           "room": round(max(0.0, cap_eff - spent), 2), "room_entry": round(max(0.0, cap_eff - reserve - spent), 2), "slots": max(0, mo - open_n)}
     try:                                                  # DISPLAY ONLY (#681/#684): lets the card say why buying stopped; buying reads _fa_loss_room itself
         out["loss_room"] = _fa_loss_room({"day_loss": st["day_loss"], "loss_today": loss_today, "open_stake": open_stake, "extra_loss": extra_loss})
     except (KeyError, TypeError, ValueError):
@@ -26845,10 +26898,11 @@ def fa_check(st=None, paused=False, may_trade=True, now=None, read_positions=Fal
         b.append("This computer can't place orders, so nothing is approved here.")
     if brake:
         b.append("Paused itself: " + brake["why"])
-    if out["room"] < PANEL_OWN_MIN:
+    if out["room_entry"] < PANEL_OWN_MIN:
         _cut = (f" Autopilot has cut it to {caut['pct']}% of your usual {money(st['cap'])}." if caut["level"] else
                 f" Autopilot only lets it use {round(cap_use * 100):g}% of your usual {money(st['cap'])}." if cap_use < 1 - 1e-9 else "")
-        b.append(f"Today's spending cap is used up: {money(spent)} of {money(cap_eff)} spent." + _cut)
+        b.append(f"Today's spending cap is used up: {money(spent)} of {money(cap_eff)} spent." + _cut
+                 + ("" if out["room"] < PANEL_OWN_MIN else " The last part is kept for a hedge."))
     slot_msg = f"{open_n} bets are open, the most it allows is {mo}."
     if out["slots"] <= 0:
         b.append(slot_msg)
@@ -27071,7 +27125,7 @@ def fa_slot_skips(items, level, v, open_at, real, now, log=print, mult=1.0, loss
     try:
         _fa_slot_table()
         day = _panel_day(real.get("at"))
-        room, free, n = float(v["room"]), float(v["free"]), 0       # as if each turned-away bet had been bought, in order
+        room, free, n = _fa_entry_room(v), float(v["free"]), 0       # as if each turned-away bet had been bought, in order
         for c in items:
             normal = float(c.get("stake") or 0)
             # sized exactly as the live buy pass sizes it (#633: the autopilot multiple, the loss room and the panel budget too)
@@ -27251,7 +27305,7 @@ def _full_auto_pass(paused=False, may_trade=True, now=None, log=print):
                     raise ValueError("sizing numbers are not readable")
                 if items0 and fal_on(st):                    # a bet a budget share would stop is not an open-slot skip
                     g0, kept0 = FaShareGuard(st, v["cap"], _panel_day(real0.get("at")), now, budget=float(real0.get("budget") or CFG.get("panel_budget", PANEL["budget"]))), []
-                    room0, free0, left0, bud0 = float(v["room"]), float(v["free"]), loss0, budget0
+                    room0, free0, left0, bud0 = _fa_entry_room(v), float(v["free"]), loss0, budget0
                     for c in items0:                         # sized as the live pass sizes them (_fa_sized), each as if the ones before were bought
                         s0 = _fa_sized(float(c.get("stake") or 0), _fa_knob(caut["level"], "size"), mult0, room0, free0, left0, bud0)
                         s0 = _fa_loss_fit(s0, left0)
@@ -27268,7 +27322,7 @@ def _full_auto_pass(paused=False, may_trade=True, now=None, log=print):
     real = panel_get("real")
     if not real:
         return None
-    room, slots, free = v["room"], v["slots"], v["free"]
+    room, slots, free = _fa_entry_room(v), v["slots"], v["free"]
     status, ids = real.get("status"), []
     items = _fa_candidates(st, real, now, caut, log)
     if items is None:
@@ -27715,10 +27769,10 @@ def _fullslate_pass(paused, may_trade, now, log):
         normal = min(PANEL_OWN_MIN, _size(dict(fs_item(plan, PANEL_OWN_MIN, now), pct=1.0), base))
     except Exception:
         normal = PANEL_OWN_MIN
-    s = _fa_sized(normal, _fa_knob(caut["level"], "size"), ap_stake_mult(st, caut["level"]), v["room"], v["free"], loss_room, budget)
+    s = _fa_sized(normal, _fa_knob(caut["level"], "size"), ap_stake_mult(st, caut["level"]), _fa_entry_room(v), v["free"], loss_room, budget)
     s = _fa_loss_fit(s, loss_room)
     s = min(s, normal)                                    # the smallest share: never grown past its own small size
-    if s < PANEL_OWN_MIN or s > v["room"] + 0.01 or s > v["free"] + 0.01 or s > budget + 0.01:
+    if s < PANEL_OWN_MIN or s > _fa_entry_room(v) + 0.01 or s > v["free"] + 0.01 or s > budget + 0.01:
         fs_shadow("skipped", plan, now, why="no room under today's limits")
         return None
     item = fs_item(plan, s, now)
@@ -42058,7 +42112,7 @@ def chooser_hedge_act(t, h, pick, out):
             fc = fa_check(paused=trading_paused())
             if (not fc.get("on") or fc.get("brake") or fc.get("room") is None or fc["room"] < hg["cost"]
                     or fc.get("free") is None or fc["free"] < hg["cost"] or (fc.get("slots") or 0) < 1):
-                return skip("Full auto's own limits do not leave room for a hedge")
+                return skip("Full auto's own limits do not leave room for a hedge")   # `room` is the WHOLE cap left today (hedges already bought are in `spent`), the reserve included
         except Exception:
             return skip("Full auto's limits could not be read")
         if src_ == "explore":                              # (graduated live) the hedge's cost counts toward the week's trial budget, a hard stop
@@ -42093,6 +42147,7 @@ def chooser_hedge_act(t, h, pick, out):
             rec.update(result="hedged", hedge_cost=round(hg["cost"] * share, 2), locked=round(hg["locked"] * share, 2))
         elif ok or unsure:     # a check-mark with no count, or an unknown outcome: a buy may have happened, so it counts toward the cap and hands off the combo; NO acted row (the fill is not known)
             rec["result"] = "hedge check"
+            rec["hedge_cost"] = round(hg["cost"], 2)       # (hedge budget) the unknown-fill hedge counts at its whole cost toward Full auto's spent-today
         else:
             rec["result"] = "hedge failed"
         log_decision(rec)
@@ -42109,12 +42164,12 @@ def chooser_hedge_act(t, h, pick, out):
     except Exception as err:
         console_note(f"chooser hedge: {_short_err(err)}")
         if sent:
-            _chooser_hedge_unknown(t, lab, out)   # (review follow-up) an error after the order may have gone out is never swallowed
+            _chooser_hedge_unknown(t, lab, out, cost=hg["cost"])   # (review follow-up) an error after the order may have gone out is never swallowed
             return True
         return False
 
 
-def _chooser_hedge_unknown(t, lab, out):
+def _chooser_hedge_unknown(t, lab, out, cost=None):
     """An error AFTER a per-game hedge order was sent: the outcome is unknown. Hand the bet off as 'check' (no more automatic action on
     it), write the 'hedge check' decision (which counts toward the daily cap) and tell the phone. Each step is guarded so one failing
     never hides the others. No dollar text."""
@@ -42124,8 +42179,11 @@ def _chooser_hedge_unknown(t, lab, out):
         console_note(f"chooser hedge: could not mark {t} for a look: {_short_err(err)}")
         _HEDGE_UNSURE_MEM[t] = {"check": True}
     try:
-        log_decision({"combo": lab, "ticker": t, "kind": "combo", "side": "yes", "why": "chooser hedge", "result": "hedge check",
-                      "note": "per-game hedge, one order, outcome unknown after an error, marked for a look"})
+        row = {"combo": lab, "ticker": t, "kind": "combo", "side": "yes", "why": "chooser hedge", "result": "hedge check",
+               "note": "per-game hedge, one order, outcome unknown after an error, marked for a look"}
+        if cost is not None:
+            row["hedge_cost"] = round(float(cost), 2)       # (hedge budget) counts toward Full auto's spent-today
+        log_decision(row)
     except Exception as err:
         console_note(f"chooser hedge: could not log the unknown outcome: {_short_err(err)}")
     msg = "🤖 Auto-hedge (decided per game): not sure the hedge on %s went through. Nothing more will be done on this bet until it's checked; please look in Kalshi." % lab
@@ -42619,9 +42677,9 @@ def chooser_dd_act(t, h, pick, out):
         riding = sum(float(c.get("stake") or 0) for c in day_items(day) if c.get("state") in PANEL_LIVE)
         budget = float(CFG.get("panel_budget", PANEL["budget"])) - riding
         normal = float(item0["stake"])                    # never above the original stake
-        s = _fa_sized(normal, _fa_knob(caut["level"], "size"), ap_stake_mult(st, caut["level"]), v["room"], v["free"], loss_room, budget)
+        s = _fa_sized(normal, _fa_knob(caut["level"], "size"), ap_stake_mult(st, caut["level"]), _fa_entry_room(v), v["free"], loss_room, budget)
         s = min(_fa_loss_fit(s, loss_room), normal)
-        if s < PANEL_OWN_MIN or s > v["room"] + 0.01 or s > v["free"] + 0.01 or s > budget + 0.01:
+        if s < PANEL_OWN_MIN or s > _fa_entry_room(v) + 0.01 or s > v["free"] + 0.01 or s > budget + 0.01:
             return skip("Full auto's limits leave no room for it")
         chance = math.prod(float(l["fair"]) for l in legs)
         if not 0.0 < chance < 1.0:
@@ -52803,7 +52861,7 @@ def slate_feed_skip_set(st, now):
 def slate_feed_off_pass(guard, items0, v, caut, mult, loss_room, budget, riding, slots):
     """A dry run of the buy loop exactly as it runs with the feed off (`guard` is a fresh, untouched share guard or None): the ORIGINAL order, normal sizes, a fresh share guard, the same room,
     bankroll, loss room, panel budget and open-bet slot checks. Writes nothing. Returns ids, own (size overrides), skipped, room and free."""
-    room, free = v["room"], v["free"]
+    room, free = _fa_entry_room(v), v["free"]
     ids, own, skipped, taken, notes = [], {}, [], 0.0, []
     for c in items0:
         normal = float(c.get("stake") or 0)
@@ -55382,7 +55440,7 @@ def ltt_floors(tk, now, d=None):
         loss_room = _fa_loss_room(v)
         if stake > room_live + 1e-9 or stake > week_room + 1e-9:
             return None, "the live spending share is used up"
-        if stake > float(v["room"]) + 1e-9 or stake > free_lt + 1e-9 or stake > loss_room + 1e-9 or _fa_loss_fit(stake, loss_room) < stake - 1e-9:
+        if stake > _fa_entry_room(v) + 1e-9 or stake > free_lt + 1e-9 or stake > loss_room + 1e-9 or _fa_loss_fit(stake, loss_room) < stake - 1e-9:
             return None, "the bankroll, the cap or the daily loss limit leaves no room"
         return {"v": v, "stake": round(stake, 2), "counts": c, "day": day, "game": game}, None
     except Exception as err:
