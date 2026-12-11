@@ -18,6 +18,9 @@ Evidence gate (the engine's `refused_offer_gate_rows`, the shared KNOB_EVIDENCE 
 waiting. QUALIFIES = refusing is costing money on this evidence; FAILS = it is not; COLLECTING = too little data. Parity with the engine's
 gate is held by a test.
 
+Rows marked tolerated = 1 are sales the live tolerance took, not refusals: they are left out of every count and verdict (as in the
+engine's gates) and reported on their own line, `RESULT refused_offer_tolerated`.
+
 Ends with RESULT lines: refused_offer_counts, refused_offer_gate_rows (one per group), refused_offer_verdict (the "all" group).
 
 Stage 1 shadow (refused-offer tolerance, issue 179): each row also records whether a retry bar 2%, 4% or 8% lower would have taken the
@@ -149,6 +152,14 @@ def tol_pick(gate):
     return out
 
 
+def split_tolerated(rows):
+    """(refusals, tolerated): a row marked tolerated = 1 is a profit sale the live tolerance TOOK, not a refusal. Like the engine's
+    gate it is never evidence, so it stays out of every count and verdict below and is only counted on its own. Rows from before the
+    marker (no `tolerated` column, or null) are refusals."""
+    tol = [r for r in rows if r.get("tolerated") == 1]
+    return [r for r in rows if r.get("tolerated") != 1], tol
+
+
 def _restricted(r, col):
     """Honest 'restricted': the shadow step completed (shadow_ok = 1) and still had no answer, i.e. Kalshi's sale restriction was holding.
     Rows from before the marker (null / missing) and rows where the shadow step failed (0) are not restricted, just unscored."""
@@ -196,6 +207,7 @@ def main(argv=None):
     except sqlite3.Error as err:
         print("cannot read the history file: %s" % err)
         return 1
+    rows, tolerated = split_tolerated(rows)
     s = summarize(rows)
     print("Refused cash-out offers (counts, ratios and shares only)")
     print("  refusals: %d (auto %d); scored at 30 min: %d; finished: %d" % (s["rows"], s["auto"], s["scored"], s["closed"]))
@@ -215,6 +227,8 @@ def main(argv=None):
         print("RESULT refused_offer_gate_rows group=%s verdict=%s n=%d need=%d share=%s t=%s hold_n=%d"
               % (g["group"], g["verdict"], g["n"], g["need"], g["share"], g["t"], g["hold_n"]))
     print("RESULT refused_offer_verdict %s" % gates[0]["verdict"])
+    print("  tolerated sales (taken by the live tolerance, left out of everything above and below): %d" % len(tolerated))
+    print("RESULT refused_offer_tolerated rows=%d" % len(tolerated))
     # Stage 1 shadow: would a retry bar 2 / 4 / 8% lower have taken the refused offer? Scored by the later l30 offer, strict bar (se 3.0).
     tg = tol_gate_rows(rows)
     took = {t: sum(1 for r in rows if r.get(col) == 1) for t, col in TOLS}

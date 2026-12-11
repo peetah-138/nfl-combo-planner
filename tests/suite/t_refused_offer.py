@@ -184,3 +184,18 @@ buf = io.StringIO()
 with contextlib.redirect_stdout(buf):
     rc = R.main(["--db", os.path.join(d, "missing.db")])
 ok("a missing file: exit 1, no crash", rc == 1)
+# tolerated sales (tolerated = 1) are sales the live tolerance took: out of every count and verdict, reported on their own line
+p4 = os.path.join(d, "tol.db"); c4 = sqlite3.connect(p4)
+c4.execute("create table refused_offer(id integer primary key, ts real, ticker text, league text, l30 real, tolerated integer)")
+for i in range(30):
+    c4.execute("insert into refused_offer(ts, ticker, league, l30, tolerated) values(?,?,?,?,?)", (1000.0 + i, "a%d" % i, "nfl", 0.8, 1 if i < 25 else 0))
+c4.commit(); c4.close()
+buf = io.StringIO()
+with contextlib.redirect_stdout(buf):
+    rc = R.main(["--db", p4])
+out4 = buf.getvalue()
+ok("tolerated rows are left out of the counts (5 refusals, not 30)", rc == 0 and "RESULT refused_offer_counts rows=5 " in out4)
+ok("tolerated rows never feed the verdict (25 would-be QUALIFIES rows left out: COLLECTING)", "RESULT refused_offer_verdict COLLECTING" in out4)
+ok("tolerated rows are reported on their own line", "RESULT refused_offer_tolerated rows=25" in out4)
+rs, ts_ = R.split_tolerated([{"tolerated": 1}, {"tolerated": 0}, {"tolerated": None}, {}])
+ok("split_tolerated: only tolerated = 1 is set aside (null / missing / 0 stay refusals)", len(rs) == 3 and len(ts_) == 1)

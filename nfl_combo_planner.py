@@ -52947,6 +52947,8 @@ def sml_ok(t, league, action, now=None):
     try:
         on = sml_on()
         if on is False:
+            if SML["memo"]:
+                SML["memo"].clear()                      # switched off: a remembered "held back" must not outlive the switch (hold-back gate only, never adds an action)
             return True
         if on is None:
             return False
