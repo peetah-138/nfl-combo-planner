@@ -117,7 +117,7 @@ def D():
 
 def E_():
     names = ("pl_split", "split_role", "split_src")
-    allowed = ("_panel_split_pl", "panel_settle", "dd_split_overrides")   # the loss-limit reader (t_dd_split_loss_limit.py) may read it too
+    allowed = ("_panel_split_pl", "panel_settle", "dd_split_overrides", "dd_hold_pairs")   # the loss-limit reader (t_dd_split_loss_limit.py) may read it too
     def fn_at(p):
         k = ENG.rfind("\ndef ", 0, p)
         return ENG[k + 5:ENG.index("(", k)] if k >= 0 else ""

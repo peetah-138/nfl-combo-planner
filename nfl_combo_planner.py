@@ -26622,8 +26622,9 @@ def _panel_split_pl(c, groups):
 
 
 def dd_split_gate_on():
-    """The switch (Settings key `dd_split_gate`, default OFF), read strictly from the shared settings file too. Unreadable = False.
-    RESERVED: any future read of the split record that could enable or enlarge a buy (the double-down gate) must check this first."""
+    """RETIRED (kept only so the old key stays registered): the opt-in key `dd_split_gate` (default OFF) no longer gates anything. The split record is
+    now used by `dd_hold_ok` only to HOLD BACK a double down, behind the kill switch `dd_split_gate_off`. Nothing may use the split record to add a buy
+    or enlarge one."""
     try:
         return bool(shared_flag("dd_split_gate", default=False, strict=True))
     except Exception:
@@ -41128,6 +41129,7 @@ def chooser_tick(now=None):
         slate_manage_resolve(now)                 # (slate PR 4a) copy the scored result onto the slate rows; database only
         slate_manage_gate_note(now or time.time())    # ...and the hourly count-only gate line
         sml_refresh(now or time.time())           # (slate PR 4b) memory copy of the verdicts for the live hold-back; reads the history file only
+        dd_hold_refresh(now or time.time())       # (double-down split veto) memory copy of the add-on record's hold-back share; reads the history file only
     except Exception:
         pass
     try:
@@ -43130,7 +43132,7 @@ def chooser_dd_pick(t, h, now=None):
             return None
         now = now or time.time()
         tks = [tk for (_, tk), _ in h.get("need") or []]
-        if not tks or not chooser_live_gate(bet_key(tks), now, "DOUBLE_DOWN")[0] or not sml_ok(t, bet_key(tks), "DOUBLE_DOWN", now) or not _chooser_full_auto() or _chooser_hedged(t) or doubled_seen(t):
+        if not tks or not chooser_live_gate(bet_key(tks), now, "DOUBLE_DOWN")[0] or not sml_ok(t, bet_key(tks), "DOUBLE_DOWN", now) or not dd_hold_ok(t, bet_key(tks), now) or not _chooser_full_auto() or _chooser_hedged(t) or doubled_seen(t):
             return None
         inp = _chooser_inputs(t, h, now)
         ask = _chooser_dd_ask(h)
@@ -43221,6 +43223,8 @@ def chooser_dd_act(t, h, pick, out):
             return skip("this league's double-down evidence has not passed", True)
         if not sml_ok(t, bet_key(tks), "DOUBLE_DOWN", now):
             return skip("this slate piece's own record has not passed yet", True)
+        if not dd_hold_ok(t, bet_key(tks), now):
+            return skip("the double-down split record holds this one back for now", True)
         if (manual_selling(t) or hedge_unsure(t) or rfq_unsure(t, "sell") or rfq_unsure(t, "buy") or t in MINE.get("selling", set()) or hands_off(t)
                 or trading_paused() or not can_trade() or auto_cap_reached() or dd_today() >= DD["day_cap"] or restriction_holding("buy") or hold_refusal("buy", strict=True)[0]):
             return skip("something else is working on this bet, or buying is paused or capped", True)
@@ -53222,6 +53226,169 @@ def slate_hold_all(now=None):
         return out
     except Exception:
         return {}
+
+
+# ---- double-down split veto: the split record (add-on order vs original order) can only HOLD BACK a double down, never add one
+# Kill switch `dd_split_gate_off` (default False = evidence-driven). The per-position split record (see `_panel_split_pl`) says how the ADD-ON order of
+# each doubled position did on its own stake. Pooled across leagues with per-league shrinkage (the chooser's normal-normal model), the chance that add-ons
+# lose money sets a share of double downs held back: 10% from day one, up to 90% as the chance and the position count grow, 0 once add-ons are proven
+# (20+ positions, under 5% chance of losing). It only ever answers "do not double down on this one": it never adds a buy, a size or a price, and the
+# chooser's own gates, Full auto, Pause, the daily cap and the outer limits bind on top. It is inert until `chooser_doubledown` is on. Memory only on the
+# live path; a refresh that is missing, stale (6 hours), unreadable or junk holds the double down back.
+DD_HOLD = {"floor": 0.10, "cap": 0.90, "n_full": 20, "proven_p": 0.05, "prior_sd": 0.5, "tau": 0.25, "sd_prior": 1.4, "sd_k": 3,
+           "ttl": 6 * 3600.0, "gap": 600.0, "days": 90, "salt": "dd-hold-v1"}
+DDH = {"at": 0.0, "h": None, "post": None, "noted": 0.0, "held": 0}
+
+
+def dd_hold_pairs(bodies):
+    """PURE. [(league, add-on return on its own stake)] for each doubled position that passes the same checks as `dd_split_overrides` (one original and one
+    add-on order of the market, both settled, finite `pl_split`, the right `split_role`, `split_src == 'ledger_pro_rata'`, a positive stake, no loss
+    beyond the stake plus fees). Anything else contributes nothing. Never raises."""
+    try:
+        by = defaultdict(list)
+        for b in bodies or []:
+            for c in (b or {}).get("items", []) if isinstance(b, dict) else []:
+                if isinstance(c, dict) and c.get("kind") == "combo" and c.get("market") and c.get("result") and c.get("state") == "bought":
+                    by[c["market"]].append(c)
+        out = []
+        for grp in by.values():
+            adds = [x for x in grp if x.get("doubledown")]
+            origs = [x for x in grp if not x.get("doubledown")]
+            if len(grp) != 2 or len(adds) != 1 or len(origs) != 1:
+                continue
+            good, ret = True, None
+            for x, role in ((origs[0], "original"), (adds[0], "addon")):
+                try:
+                    st = float(x.get("stake"))
+                except (TypeError, ValueError):
+                    good = False
+                    break
+                v = x.get("pl_split")
+                if not (_num_ok(v) and math.isfinite(st) and st > 0 and x.get("split_role") == role
+                        and x.get("split_src") == "ledger_pro_rata" and v >= -(st * 1.05 + 0.05)):
+                    good = False
+                    break
+                if role == "addon":
+                    ret = float(v) / st
+            if not good or ret is None or not math.isfinite(ret):
+                continue
+            try:
+                lg = combo_league(adds[0].get("legs") or [])
+            except Exception:
+                lg = "other"
+            out.append((lg if isinstance(lg, str) else "other", ret))
+        return out
+    except Exception:
+        return []
+
+
+def dd_hold_post(pairs):
+    """PURE. Add-on return on stake per league, pooled with per-league shrinkage toward the pool and the pool toward breakeven (0). Returns
+    {"leagues": {lg: {n, mean, sd, p}}, "pool": {n, mean, sd, p}} where p is the chance add-ons LOSE money (a return under 0). A league with no
+    record is not listed (it gets the pool). No pairs = the prior (p 0.5). Never raises."""
+    P = DD_HOLD
+    prior = {"leagues": {}, "pool": {"n": 0, "mean": 0.0, "sd": math.sqrt(P["prior_sd"] ** 2 + P["tau"] ** 2), "p": 0.5}}
+    try:
+        by = defaultdict(list)
+        for lg, r in pairs or []:
+            if isinstance(lg, str) and _num_ok(r):
+                by[lg].append(float(r))
+        st = {}
+        for lg, xs in by.items():
+            n = len(xs)
+            m = sum(xs) / n
+            ss = sum((x - m) ** 2 for x in xs)
+            s2 = (P["sd_k"] * P["sd_prior"] ** 2 + ss) / (P["sd_k"] + n - 1)
+            st[lg] = {"n": n, "m": m, "v": s2 / n}
+        if not st:
+            return prior
+        tau2, pv = P["tau"] ** 2, P["prior_sd"] ** 2
+        prec, num = 1.0 / pv, 0.0
+        for d in st.values():
+            w = 1.0 / (d["v"] + tau2)
+            prec, num = prec + w, num + w * d["m"]
+        mu, mv = num / prec, 1.0 / prec
+        out = {"leagues": {}, "pool": {"n": sum(d["n"] for d in st.values()), "mean": mu, "sd": math.sqrt(mv + tau2)}}
+        out["pool"]["p"] = _chp_phi(-mu / out["pool"]["sd"])
+        for lg, d in st.items():
+            B = (1.0 / tau2) / (1.0 / d["v"] + 1.0 / tau2)
+            m_ = (1.0 - B) * d["m"] + B * mu
+            sd_ = math.sqrt((1.0 - B) * d["v"] + B * B * mv)
+            out["leagues"][lg] = {"n": d["n"], "mean": m_, "sd": sd_, "p": _chp_phi(-m_ / sd_) if sd_ > 0 else 0.5}
+        return out
+    except Exception:
+        return prior
+
+
+def dd_hold_frac(post, league):
+    """PURE. The share (0 to 0.9) of double downs held back in `league`: the floor (10%) with no record, growing toward the cap as the pooled, shrunk
+    chance that add-ons lose rises above even and the position count rises (20 for full weight); 0 when add-ons are proven (20+ positions and under
+    5% chance of losing). A league with no record uses the pool at zero count (the floor). None = unusable input (the caller fails closed)."""
+    try:
+        P = DD_HOLD
+        d = (post.get("leagues") or {}).get(league) if isinstance(league, str) else None
+        d = d or dict(post["pool"], n=0)
+        n, p = d["n"], float(d["p"])
+        if not (isinstance(n, int) and not isinstance(n, bool) and math.isfinite(p) and 0.0 <= p <= 1.0):
+            return None
+        if n >= P["n_full"] and p <= P["proven_p"]:
+            return 0.0
+        loss = min(1.0, max(0.0, (p - 0.5) / 0.5))
+        h = P["floor"] + (P["cap"] - P["floor"]) * loss * min(1.0, n / float(P["n_full"]))
+        return min(P["cap"], max(P["floor"], h)) if math.isfinite(h) else None
+    except Exception:
+        return None
+
+
+def dd_hold_bucket(t):
+    """The held bet's stable place in [0, 1) (sha256, own salt, independent of the chooser's slice and of the slate hold-back)."""
+    return int(hashlib.sha256((DD_HOLD["salt"] + "|" + str(t)).encode("utf-8")).hexdigest()[:12], 16) / float(16 ** 12)
+
+
+def dd_hold_refresh(now):
+    """From `chooser_tick`: at most every 10 minutes and only when the kill switch allows, read the real panel history (read only), build the
+    pooled add-on record and keep {league: share} in memory. A failure leaves the old copy to go stale (held back). Never raises."""
+    try:
+        if kill_allows("dd_split_gate_off") is not True or now - DDH["at"] < DD_HOLD["gap"]:
+            return
+        rows = store_rows_strict("select body from panel where day>=? and (mode='real' or mode like 'real#%')", (_panel_day(now - DD_HOLD["days"] * 86400),))
+        post = dd_hold_post(dd_hold_pairs([json.loads(r["body"]) for r in rows]))
+        h = {lg: dd_hold_frac(post, lg) for lg in post["leagues"]}
+        h["*"] = dd_hold_frac(post, None)
+        if any(x is None for x in h.values()):
+            return
+        DDH["h"], DDH["post"], DDH["at"] = h, post, now
+        if now - DDH["noted"] >= 3600.0:
+            DDH["noted"] = now
+            console_note("dd_split_gate: double downs held back so far: %d; hold-back share now: %s (add-on positions on record: %d)" % (
+                DDH["held"], ", ".join("%s %.0f%%" % (k, 100.0 * x) for k, x in sorted(h.items())), post["pool"]["n"]))
+    except Exception:
+        pass
+
+
+def dd_hold_ok(t, league, now=None):
+    """True when the double-down split record lets a double down on bet `t` go on to the chooser's own gates. HOLD-BACK ONLY: False means "do not
+    double down", True never adds anything. Killed (`dd_split_gate_off`): True. Unreadable settings, no refresh yet, a stale refresh (over 6 hours),
+    junk memory or any error: False. Otherwise a stable share of bets (see `dd_hold_frac`) is held back by the bet's own bucket. Memory only."""
+    try:
+        k = kill_allows("dd_split_gate_off")
+        if k is False:
+            return True
+        if k is not True:
+            return False
+        now = now or time.time()
+        h = DDH["h"]
+        if not isinstance(h, dict) or not 0 <= now - DDH["at"] <= DD_HOLD["ttl"]:
+            return False
+        x = h.get(league, h.get("*")) if isinstance(league, str) else h.get("*")
+        if not _num_ok(x) or not 0.0 <= x <= 1.0:
+            return False
+        if dd_hold_bucket(t) >= x:
+            return True
+        DDH["held"] += 1
+        return False
+    except Exception:
+        return False
 
 
 def slate_manage_gate_line(v, rec=None):

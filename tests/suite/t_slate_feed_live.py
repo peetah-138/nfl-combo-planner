@@ -232,6 +232,15 @@ def d_only_when_qualifies():
         got = run(E, True)
         ok(f"D {name}: identical to a run with the feed off", got[0]["ids"] == base[0]["ids"] and got[1] == base[1], got)
     GATE["v"] = "QUALIFIES"
+    q = None
+    world(E, stakes=st, max_open=2); slate(E, [4, 3, 2, 1], [1, 1, 1, 9]); q = run(E, True)
+    for v, sh, want in (("COLLECTING", 1.0, "fed"), ("FAILS", 1.0, "fed"), ("COLLECTING", 0.0, "not"), ("FAILS", 0.0, "not")):
+        GATE["v"] = v; SHARE["v"] = sh
+        world(E, stakes=st, max_open=2); slate(E, [4, 3, 2, 1], [1, 1, 1, 9])
+        got = run(E, True)
+        ok(f"D a league that is {v} with an evidence share of {sh:.0%}: " + ("fed exactly as QUALIFIES would" if want == "fed" else "left to the normal rules"),
+           (got[0]["ids"] == q[0]["ids"] and got[1] == q[1]) if want == "fed" else (got[0]["ids"] == base[0]["ids"] and got[1] == base[1]), got)
+    GATE["v"] = "QUALIFIES"; SHARE["v"] = 0.0
     cases = {
         "the Pi (backup role)": lambda M: setattr(M, "ROLE_BACKUP", True),
         "a computer that cannot place orders": lambda M: setattr(M, "can_trade", lambda: False),

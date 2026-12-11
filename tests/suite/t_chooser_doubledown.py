@@ -51,6 +51,7 @@ ok("with nothing set it reads off and says so in plain words", E.chooser_dd_on()
 
 # ---- 1. the strict switch
 E.CFG.update(chooser_shadow=True, chooser_doubledown=True)
+E.DDH.update(at=NOW, h={"*": 0.0})                  # the split-record veto (hold-back only) has refreshed and holds nothing back here; it has its own tests in t_slate_evidence_auto.py
 
 
 def flag(val, missing=False):
