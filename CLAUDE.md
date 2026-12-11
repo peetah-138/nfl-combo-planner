@@ -3854,7 +3854,7 @@ watcher's `SYNCED`/`SET_KEYS`, settings.js; an unreadable switch means off) at a
   fresh strict positions read; either unreadable = nothing sent. The marker is written to `combo_resting_sells.json` BEFORE the order; an unclear outcome is
   "check", never resent, and blocks that market for a day. A 5-second loop cancels on Pause, switch off, tripped, expiry, stale score or game over,
   position gone or smaller (or positions unreadable for 30s), or the daily cap used up by other sellers while ours waited. `rts_yield` (called from `sell_single_now`, so Smart Sell, stop-loss and the live-entry
-  exit all pass through it) cancels our ask first and refuses the sale if the cancel is unconfirmed. A NO position on a market we rested on trips the
+  exit all pass through it) always asks Kalshi which `rts-`/`rtp-` orders wait on that market (the state file may be on another device or lost), adopts and cancels them first, and refuses the sale if the read or the cancel is unconfirmed; the place/yield lock is `file_lock(rts_path())`, so it holds across processes. An unclear ("check") order triggers the reconcile at once; an adopted order's fill is recorded at Kalshi's real price (unknown = flagged `price_unknown`, still counted by the cap). A NO position on a market we rested on trips the
   module off until Pete clears the state file. The Pi never runs it.
 - **Restart.** `rts_reconcile` runs first thing: adopts our `rts-`/`rtp-` orders the state lost, cancels orphans, settles state entries Kalshi no longer lists
   (a fill is found and counted; otherwise "check"). `resting_single_sells` ignores our own orders so Smart Sell is unaffected.

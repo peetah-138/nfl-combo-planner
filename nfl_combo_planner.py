@@ -57122,7 +57122,42 @@ RTS = {"every": 5.0, "flag_every": 5.0, "scan_every": 20.0, "max_live": 3, "size
 RTS_ST = {"flag": (0.0, False), "errors": 0, "err_by": {}, "last": 0.0, "last_scan": 0.0, "last_place": 0.0, "last_recon": 0.0, "booted": False, "tried": {},
           "yielded": {}, "logged": {}, "pos_ok": 0.0, "bad_logged": False}
 RTS_LOCK = threading.Lock()           # guards ONLY the small state file's read-change-write; never held across a Kalshi call
-RTS_PLACE_LOCK = threading.Lock()     # held from the marker to the answer of ONE placement, so a seller that yields can never miss an order in flight
+class _RtsPlaceLock:
+    """Held from the marker to the answer of ONE placement, so a seller that yields can never miss an order in flight. A thread lock (with a timeout) plus
+    file_lock(rts_path()) so it also holds ACROSS PROCESSES (the web app or a phone-driven sale running in another process on the Mac)."""
+
+    def __init__(self):
+        self.t, self.fl = threading.Lock(), None
+
+    def acquire(self, timeout=-1):
+        if not self.t.acquire(timeout=timeout):
+            return False
+        try:
+            fl = file_lock(rts_path())
+            fl.__enter__()
+            self.fl = fl
+            return True
+        except BaseException:
+            self.t.release()
+            raise
+
+    def release(self):
+        fl, self.fl = self.fl, None
+        try:
+            if fl is not None:
+                fl.__exit__(None, None, None)
+        finally:
+            self.t.release()
+
+    def __enter__(self):
+        self.acquire()
+        return self
+
+    def __exit__(self, *exc):
+        self.release()
+
+
+RTS_PLACE_LOCK = _RtsPlaceLock()
 RTS_FILE = os.path.join(HERE, "combo_resting_sells.json")
 RTS_PREFIX, RTS_PROBE_PREFIX = "rts-", "rtp-"
 RTS_LIVE = ("posting", "resting", "canceling")
@@ -57266,6 +57301,11 @@ def rts_price(cost_each):
         if p - single_fee(p, 1) >= need - 1e-9:
             return p
     return None
+
+
+def rts_check_recent(d, now):
+    """An unclear ("check") order from the last hour: it may be waiting on Kalshi, so the reconcile runs at once (it cancels any it finds)."""
+    return any(tr.get("state") == "check" and now - float(tr.get("posted_at") or 0) < 3600 for tr in d["orders"].values())
 
 
 def rts_state_live(d):
@@ -57415,13 +57455,21 @@ def rts_finish(coid, status, filled, now, note=""):
         if not tr:
             return
         tk, price = tr["tk"], float(tr.get("price") or 0)
+        if price <= 0 and tr.get("oid"):                                   # an adopted order has no price of ours: ask Kalshi for the real one
+            try:
+                price = rts_order_price((kalshi_send("GET", "/portfolio/orders/%s" % tr["oid"]) or {}).get("order") or {}) or 0.0
+                if price > 0:
+                    rts_set(coid, price=price)
+            except Exception:
+                price = 0.0
         delta = max(0.0, float(filled or 0) - float(tr.get("filled") or 0))
         seen = RTS_ST["logged"].get(coid, float(tr.get("filled") or 0))
         if delta > 1e-9 and float(filled) > seen + 1e-9:
             RTS_ST["logged"][coid] = float(filled)
             ce = float(tr.get("cost_each") or 0)
             log_decision({"ticker": tk, "result": "sold", "why": "a waiting take-profit sell filled on Kalshi", "kind": "single", "side": "yes",
-                          "offer": round(price * delta, 4), "cost": round(ce * delta, 4), "frac": 1.0, "by": "resting", "ask": price})
+                          "offer": round(price * delta, 4), "cost": round(ce * delta, 4), "frac": 1.0, "by": "resting", "ask": price,
+                          **({"price_unknown": True} if price <= 0 else {})})     # unknown price: still a "sold" row, so the daily cap counts it
             rts_note("fill", tk, coid, tr.get("oid") or "", n=delta, price=price, note=note)
             ACCT_CACHE["at"] = 0
             SINGLES["at"] = 0
@@ -57469,26 +57517,65 @@ def rts_cancel_one(coid, why, now):
         return False
 
 
+def rts_order_price(o):
+    """The limit price (dollars) on one Kalshi order dict, or None when it carries none."""
+    for k, cents in (("yes_price_dollars", False), ("price_dollars", False), ("yes_price", True), ("price", True)):
+        try:
+            v = o.get(k)
+            if v in (None, ""):
+                continue
+            v = float(v) / (100.0 if cents else 1.0)
+            if 0 < v < 1.0000001:
+                return v
+        except (TypeError, ValueError, AttributeError):
+            continue
+    return None
+
+
 def rts_yield(t):
     """Called first by sell_single_now. None when no take-profit ask of ours waits on `t` (or it has just been taken down and the cancel confirmed), else
-    the plain reason the sale must wait. FAILS CLOSED once the module has ever been used: an ask left under another sale is the opposite-bet hazard."""
+    the plain reason the sale must wait. ALWAYS asks Kalshi which of our rts-/rtp- orders wait on this market (the state file may live on another device or
+    be lost), adopts any the state does not know, and cancels them all before the sale. FAILS CLOSED: an ask left under another sale is the opposite-bet hazard."""
     try:
-        if not (os.path.exists(rts_path()) or os.path.exists(rts_path() + ".bak")):
-            return None                                                    # never used on this device
         if not RTS_PLACE_LOCK.acquire(timeout=30):
             return "check: a take-profit sell is being placed; try again"
         try:
-            RTS_ST["yielded"][t] = time.time()
+            now = time.time()
+            RTS_ST["yielded"][t] = now
+            unreadable = False
             try:
-                live = [c for c, tr in rts_state_live(rts_load()).items() if tr.get("tk") == t]
-            except LttStateUnreadable:                                      # state lost: ask Kalshi which of our orders wait on this market
-                live = []
-                for o in rts_open_orders(t):
-                    c = str(o.get("client_order_id") or "")
-                    if c.startswith((RTS_PREFIX, RTS_PROBE_PREFIX)):
-                        live.append(c)
-                if live:
-                    return "check: the take-profit state can't be read and one of its orders waits on this market"
+                live = {c for c, tr in rts_state_live(rts_load()).items() if tr.get("tk") == t}
+            except LttStateUnreadable:
+                live, unreadable = set(), True
+            ours = {}
+            for o in rts_open_orders(t):                                   # strict: unreadable raises -> "check" below, the sale waits
+                c = str(o.get("client_order_id") or "")
+                if c.startswith((RTS_PREFIX, RTS_PROBE_PREFIX)):
+                    ours[c] = o
+            if unreadable and ours:
+                return "check: the take-profit state can't be read and one of its orders waits on this market"
+            for c, o in ours.items():
+                if c in live:
+                    continue
+                oid = str(o.get("order_id") or "")
+                px = rts_order_price(o) or 0.0
+                def add(dd, c=c, oid=oid, px=px):
+                    dd["orders"].setdefault(c, {"tk": t, "state": "resting", "n": 1, "price": px, "posted_at": now, "exp": 0, "filled": 0.0, "oid": oid,
+                                                "orphan": True})
+                    dd["orders"][c].update(oid=oid, state="resting", orphan=True)
+                try:
+                    rts_mut(add)
+                except Exception:                                          # the state can't be written: take it down by Kalshi's id alone
+                    try:
+                        kalshi_send("DELETE", "/portfolio/orders/%s" % oid, params={"market_ticker": t})
+                    except Exception:
+                        rts_err("yield-raw-cancel")
+                    st, _fl = ltt_order_state(oid)
+                    if st in ("canceled", "cancelled", "executed", "expired"):
+                        continue
+                    return "check: a waiting take-profit sell on this market could not be confirmed taken down"
+                rts_note("orphan", t, c, oid, note="found by another sale; taking it down first")
+                live.add(c)
             for c in live:
                 if not rts_cancel_one(c, "another sale is starting", time.time()):
                     return "check: a waiting take-profit sell on this market could not be confirmed taken down"
@@ -57577,8 +57664,9 @@ def rts_reconcile(now, d):
                 rts_set(c, state="resting", oid=oid)                       # the answer was lost but the order is there: adopt it
             continue
         tk = str(o.get("ticker") or o.get("market_ticker") or "")
-        def add(dd, c=c, tk=tk, oid=oid):
-            dd["orders"].setdefault(c, {"tk": tk, "state": "resting", "n": 1, "price": 0.0, "posted_at": now, "exp": 0, "filled": 0.0, "oid": oid,
+        px = rts_order_price(o) or 0.0
+        def add(dd, c=c, tk=tk, oid=oid, px=px):
+            dd["orders"].setdefault(c, {"tk": tk, "state": "resting", "n": 1, "price": px, "posted_at": now, "exp": 0, "filled": 0.0, "oid": oid,
                                         "orphan": True})
             dd["orders"][c].update(oid=oid, state="resting", orphan=True)
         rts_mut(add)
@@ -57745,7 +57833,7 @@ def rts_pass(now=None):
             except Exception:
                 rts_err("manage")
         d = rts_load()
-        if not RTS_ST["booted"] or rts_state_live(d) or now - RTS_ST["last_recon"] > RTS["recon_every"]:
+        if not RTS_ST["booted"] or rts_state_live(d) or rts_check_recent(d, now) or now - RTS_ST["last_recon"] > RTS["recon_every"]:
             try:
                 rts_reconcile(now, d)
                 RTS_ST["booted"] = True

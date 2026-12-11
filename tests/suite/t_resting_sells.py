@@ -55,7 +55,7 @@ def build(E):
                 raise BR["post_err"]
             BR["posts"].append(dict(body))
             oid = "o%d" % len(BR["posts"])
-            BR["orders"][oid] = {"n": float(body["count"]), "status": "resting", "tk": body["ticker"], "coid": body.get("client_order_id")}
+            BR["orders"][oid] = {"n": float(body["count"]), "status": "resting", "tk": body["ticker"], "coid": body.get("client_order_id"), "px": body.get("price")}
             return {"order": {"order_id": oid, "fill_count_fp": "0.00", "remaining_count_fp": body["count"], "status": "resting"}}
         if method == "DELETE":
             if BR["cancel_err"]:
@@ -71,7 +71,10 @@ def build(E):
             f = BR["fill"].get(oid, 0)
             if f >= o["n"]:
                 o["status"] = "executed"
-            return {"order": {"order_id": oid, "status": o["status"], "fill_count_fp": "%.2f" % f}}
+            r = {"order_id": oid, "status": o["status"], "fill_count_fp": "%.2f" % f}
+            if o.get("px") and not BR.get("no_price"):
+                r["yes_price_dollars"] = o["px"]
+            return {"order": r}
         if method == "GET" and path == "/portfolio/orders":
             if BR["list_err"]:
                 raise RuntimeError("orders unreadable")
@@ -82,7 +85,8 @@ def build(E):
                 if params.get("status") == "resting" and v["status"] != "resting":
                     continue
                 rows.append({"order_id": k, "ticker": v["tk"], "status": v["status"], "client_order_id": None if BR["list_hide"] else v["coid"],
-                             "fill_count_fp": "%.2f" % BR["fill"].get(k, 0)})
+                             "fill_count_fp": "%.2f" % BR["fill"].get(k, 0),
+                             **({"yes_price_dollars": v["px"]} if v.get("px") and not BR.get("no_price") and not BR.get("no_list_price") else {})})
             return {"orders": rows, "cursor": ""}
         raise AssertionError("unexpected call %s %s" % (method, path))
 
@@ -417,6 +421,74 @@ def scenarios(E, label, real):
     E.kalshi_send = orig_send
     R["smart_sell_sees_only_others"] = seen == {T2}
 
+    # ---- yield asks KALSHI, not just the state file (the state may live on another device); a read failure holds the sale; a cross-process lock
+    reset()
+    BR["orders"]["y1"] = {"n": 1.0, "status": "resting", "tk": T, "coid": "rts-999-elsewhere", "px": "0.5500"}
+    orig = E.kalshi_send
+    sells2 = []
+
+    def ks2(method, path, body=None, params=None):
+        if method == "POST" and path == "/portfolio/orders":
+            sells2.append(len(BR["cancels"]))
+            return {"order": {"fill_count_fp": "1", "status": "executed"}}
+        return orig(method, path, body, params)
+    E.kalshi_send = ks2
+    got, err = E.sell_single_now(T, "yes", 1, 0.55)
+    R["yield_state_elsewhere"] = got == 1 and sells2 == [1] and BR["orders"]["y1"]["status"] == "canceled"
+    reset()
+    BR["list_err"] = True
+    sells2.clear()
+    got, err = E.sell_single_now(T, "yes", 1, 0.55)
+    R["yield_read_fails_closed"] = got == 0 and bool(err) and not sells2
+    reset()
+    BR["orders"]["y2"] = {"n": 1.0, "status": "resting", "tk": T, "coid": "pete-own-order"}
+    sells2.clear()
+    got, err = E.sell_single_now(T, "yes", 1, 0.55)
+    R["yield_leaves_others"] = got == 1 and BR["cancels"] == [] and len(sells2) == 1
+    E.kalshi_send = orig
+    reset()
+    import threading
+    done = []
+    held = E.file_lock(E.rts_path())
+    held.__enter__()
+    th = threading.Thread(target=lambda: (E.rts_yield(T), done.append(1)))
+    th.start()
+    time.sleep(0.6)
+    blocked = not done
+    held.__exit__(None, None, None)
+    th.join(5)
+    R["lock_is_cross_process"] = blocked and bool(done)
+
+    # ---- an unclear ("check") order is treated as waiting: the reconcile runs at once and takes it down
+    reset()
+    E.RTS_ST["booted"], E.RTS_ST["last_recon"] = True, time.time()
+    BR["post_err"] = E.OrderUnknown("Timeout")
+    E.rts_place(T, time.time())
+    BR["post_err"] = None
+    coid = list(E.rts_load()["orders"])[0]
+    BR["orders"]["k1"] = {"n": 1.0, "status": "resting", "tk": T, "coid": coid, "px": "0.5200"}
+    E.rts_pass(time.time())
+    R["check_reconciles_now"] = "k1" in BR["cancels"]
+
+    # ---- an adopted (orphan) order's fill carries Kalshi's real price; unknown price is flagged but still counted by the cap
+    def orphan_fill(no_price):
+        nlp = BR.get("no_list_price")
+        reset()
+        BR["no_list_price"] = nlp
+        BR["no_price"] = no_price
+        BR["orders"]["f1"] = {"n": 2.0, "status": "resting", "tk": T, "coid": "rts-555-orphan", "px": "0.6100"}
+        BR["fill"]["f1"] = 1.0
+        E.RTS["share"] = 0.0
+        E.rts_pass(time.time())
+        return sold_logs(LOG)
+    sl = orphan_fill(False)
+    R["orphan_fill_price"] = len(sl) >= 1 and abs(sl[0]["offer"] - 0.61) < 1e-6 and not sl[0].get("price_unknown")
+    BR["no_list_price"] = True
+    sl = orphan_fill(False)
+    R["orphan_fill_price_from_order_read"] = len(sl) >= 1 and abs(sl[0]["offer"] - 0.61) < 1e-6
+    sl = orphan_fill(True)
+    R["orphan_fill_unknown_counted"] = len(sl) >= 1 and sl[0].get("price_unknown") is True and sl[0]["result"] == "sold"
+
     # ---- the combo probe: ONE tiny try, the exact answer recorded, fail closed, never again
     def probe_world():
         reset()
@@ -509,6 +581,11 @@ MUT = [
     ("kill switch ignored on placement", "        if not rts_on(now):\n            return \"the switch is off\"", "        if False:\n            return \"the switch is off\"", ("floor_flag",)),
     ("cap ignores waiting orders", "sold_today() + len(rts_state_live(d)) + 1 > lim", "sold_today() + 1 > lim", ("cap_counts_waiting",)),
     ("cap overrun not cancelled", "            if lim is not None and sold_today() + len(rts_state_live(rts_load())) > lim:", "            if False:", ("cap_overrun_cancels",)),
+    ("yield ignores Kalshi's list", "            for o in rts_open_orders(t):                                   # strict", "            for o in []:                                   # strict", ("yield_state_elsewhere",)),
+    ("yield does not fail closed on unreadable orders", "            for o in rts_open_orders(t):                                   # strict", "            for o in (rts_open_orders(t) if False else []):                                   # strict", ("yield_read_fails_closed", "yield_state_elsewhere")),
+    ("lock is in-process only", "            fl = file_lock(rts_path())\n            fl.__enter__()", "            fl = type(\"N\", (), {\"__enter__\": lambda s: s, \"__exit__\": lambda s, *a: None})()\n            fl.__enter__()", ("lock_is_cross_process",)),
+    ("check order does not trigger reconcile", " or rts_check_recent(d, now) or now", " or now", ("check_reconciles_now",)),
+    ("orphan price not looked up", "        if price <= 0 and tr.get(\"oid\"):", "        if False:", ("orphan_fill_price_from_order_read",)),
     ("a fill is not counted", "            log_decision({\"ticker\": tk, \"result\": \"sold\", \"why\": \"a waiting take-profit sell filled on Kalshi\"", "            (lambda r: None)({\"ticker\": tk, \"result\": \"sold\", \"why\": \"a waiting take-profit sell filled on Kalshi\"", ("fill_logged_once",)),
     ("probe may repeat", [("    if not RTS[\"probe\"] or d.get(\"probe\"):", "    if not RTS[\"probe\"]:"), ("            if not d.get(\"probe\") and now - RTS_ST", "            if now - RTS_ST")], None, ("probe_never_again",)),
     ("unclear sell may be resent", "        if any(t.get(\"tk\") == tk and t.get(\"state\") == \"check\"", "        if False and any(t.get(\"tk\") == tk and t.get(\"state\") == \"check\"", ("unknown_not_resent",)),
