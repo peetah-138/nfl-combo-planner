@@ -330,7 +330,7 @@ def e_never_adds_or_lifts():
 
 def e2_spend_never_above_off():
     """Opus delta review: the feed's total spend for the pass is never above what the same pass spends with the feed off."""
-    scen = [("A daily cap 15, stakes 10/10/10, shares 1/9/9, no reorder", dict(n=3, stakes=(10, 10, 10), cap=15), [0, 1, 2], [1, 9, 9]),
+    scen = [("A daily cap 15 (16.67 less the hedge reserve), stakes 10/10/10, shares 1/9/9, no reorder", dict(n=3, stakes=(10, 10, 10), cap=16.67), [0, 1, 2], [1, 9, 9]),
             ("B open-bet limit 2, stakes 2/10/10, reversed ranks, equal shares", dict(n=3, stakes=(2, 10, 10), max_open=2), [2, 1, 0], [5, 5, 5]),
             ("C cap 25, four bets, skewed shares", dict(n=4, stakes=(10, 10, 10, 10), cap=25), [0, 1, 2, 3], [0.5, 9, 9, 9]),
             ("D open-bet limit 2, four bets, reordered, skewed", dict(n=4, stakes=(3, 10, 10, 10), max_open=2), [3, 2, 1, 0], [9, 1, 5, 5]),
@@ -342,10 +342,10 @@ def e2_spend_never_above_off():
         on = run(E, True)
         t_off, t_on = sum(off[1].values()), sum(on[1].values())
         ok(f"E2 {name}: spend with the feed ({t_on:.2f}) is not above spend with it off ({t_off:.2f})", t_on <= t_off + 1e-6, (on[1], off[1]))
-    world(E, n=3, stakes=(10, 10, 10), cap=15); slate(E, [0, 1, 2], [1, 9, 9])
+    world(E, n=3, stakes=(10, 10, 10), cap=16.67); slate(E, [0, 1, 2], [1, 9, 9])
     off = run(E, False)
     ok("E2 repro A: the feed off spends 10 and buys one bet", abs(sum(off[1].values()) - 10) < 1e-6, off[1])
-    world(E, n=3, stakes=(10, 10, 10), cap=15); slate(E, [0, 1, 2], [1, 9, 9])
+    world(E, n=3, stakes=(10, 10, 10), cap=16.67); slate(E, [0, 1, 2], [1, 9, 9])
     on = run(E, True)
     ok("E2 repro A: with the feed the pass runs as normal (same bets and sizes)", on[1] == off[1], (on[1], off[1]))
     ok("E2 the drop is written in plain English", any("ran as normal" in (r.get("reason") or "") for r in logrows(E)), logrows(E))
@@ -396,7 +396,7 @@ def e3_veto_fails_open():
     real_n = E._skipl_bet
     E._skipl_bet = lambda c, at, why, setval=None, now=None: noted.append(c["id"])
     try:
-        world(E, n=3, stakes=(10, 10, 10), cap=15); slate(E, [0, 1, 2], [1, 9, 9])
+        world(E, n=3, stakes=(10, 10, 10), cap=16.67); slate(E, [0, 1, 2], [1, 9, 9])
         got = run(E, True)
     finally:
         E._skipl_bet = real_n
@@ -681,9 +681,9 @@ def battery(M):
     own = {"a": 12.5}
     M.slate_feed_cap({"a": {"normal": 10.0, "off": 10.0, "n": 12.5}, "b": {"normal": 10.0, "off": 10.0, "n": 5.0}}, ["a"], own)
     out["cap_reverts"] = "a" not in own
-    world(M, n=3, stakes=(10, 10, 10), cap=15); slate(M, [0, 1, 2], [1, 9, 9])
+    world(M, n=3, stakes=(10, 10, 10), cap=16.67); slate(M, [0, 1, 2], [1, 9, 9])
     o_ = run(M, False)
-    world(M, n=3, stakes=(10, 10, 10), cap=15); slate(M, [0, 1, 2], [1, 9, 9])
+    world(M, n=3, stakes=(10, 10, 10), cap=16.67); slate(M, [0, 1, 2], [1, 9, 9])
     n_ = run(M, True)
     out["repro_A_spend"] = sum(n_[1].values()) <= sum(o_[1].values()) + 1e-6
     o_ = clv_scene(M, False, True)
