@@ -153,10 +153,10 @@ function panelBlock(d){if(!d||!d.panel)return panelEmpty(d);
    <div class="m" style="font-size:12.5px;margin-top:2px">${items.length} bet${items.length===1?'':'s'} · ${money(approved?items.filter(c=>['scheduled','buying','bought','check'].includes(c.state)).reduce((a,c)=>a+c.stake,0):total)} of your ${money(p.budget)} · picked together for the best chance the day ends up ahead</div></div>
    <div class="pring" style="--p:${Math.round((st.p_ahead||0)*100)}"><b data-num="pn:ahead" data-v="${st.p_ahead||0}" data-f="pct">${pct(st.p_ahead||0)}</b><small>chance up</small></div></div>`;
  const addMode=d.view!=='all'&&d.approved_other;
- const btn=addMode?`<button class="btn acc" style="width:100%;justify-content:center;font-size:16px;padding:13px" onclick="panelAdd(this)">Add ${live.length} to today's panel · ${money(total)}</button>
+ const btn=addMode?`<button class="btn acc" style="width:100%;justify-content:center;font-size:16px;padding:13px" onclick="panelAdd(this)"${pChkOn()?' disabled':''}>${pChkOn()?'Check Kalshi first':`Add ${live.length} to today's panel · ${money(total)}`}</button>
    <div class="m" style="font-size:12px;text-align:center;margin-top:6px">Today's panel is already approved. These are bought right after you add them, the same way, inside your daily panel budget.</div>`:approved?(p.status==='approved'?`<button class="btn ghost" style="width:100%;justify-content:center" onclick="panelCancel(this)">Stop buying the rest</button>`:p.status==='cancelled'?`<button class="btn acc" style="width:100%;justify-content:center" onclick="panelRestart(this)">Build a fresh panel for today</button>
    <div class="m" style="font-size:12px;text-align:center;margin-top:6px">Bets already bought stay. The Mac looks at today's remaining games again and puts together a new panel for you to approve.</div>`:'')
-  :!items.length?'':`<button class="btn acc" style="width:100%;justify-content:center;font-size:16px;padding:13px" onclick="panelApprove(this)">Approve ${live.length} bet${live.length===1?'':'s'} · ${money(total)}</button>
+  :!items.length?'':`<button class="btn acc" style="width:100%;justify-content:center;font-size:16px;padding:13px" onclick="panelApprove(this)"${pChkOn()?' disabled':''}>${pChkOn()?'Check Kalshi first':`Approve ${live.length} bet${live.length===1?'':'s'} · ${money(total)}`}</button>
    <div class="m" style="font-size:12px;text-align:center;margin-top:6px">The Mac buys them right after you approve, checking each price again first. If one no longer qualifies, it swaps in a similar bet or skips it.</div>`;
  const longer=(p.longer||[]).length?`<h2 style="margin-top:20px">Longer plays <span class="n">${p.longer.length}</span></h2><div class="m" style="font-size:12px;margin:-4px 2px 10px">Over the next few days. Each day is a chance to cash out early. Not part of the approval above.</div><div class="plist">${p.longer.map(c=>panelItem(c,'',true)).join('')}</div>`:'';
  const other='';
@@ -166,7 +166,7 @@ function extraBlock(x){const its=((x||{}).items||[]).filter(c=>!pSentHas(c.id));
  return `<div class="card panel" style="margin-top:14px;border-color:color-mix(in srgb,var(--yes) 40%,var(--line))"><div class="phead"><div><h2 style="margin:0">🆕 New since you approved</h2>
   <div class="m" style="font-size:12.5px;margin-top:2px">Good bets that turned up after you approved, on games today's panel doesn't have a bet on. Checked every few minutes as games get close.</div></div></div>
   <div class="plist">${x.items.slice().sort(ovLast).map(c=>c.over?ovExtra(c):panelItem(c,'',false,'add','extra')).join('')}</div>
-  ${live.length?`<button class="btn acc" style="width:100%;justify-content:center;margin-top:10px" onclick="panelAdd(this,'extra')">Add ${live.length} to today's panel · ${money(tot)}</button>`:''}</div>`;}
+  ${live.length?`<button class="btn acc" style="width:100%;justify-content:center;margin-top:10px" onclick="panelAdd(this,'extra')"${pChkOn()?' disabled':''}>${pChkOn()?'Check Kalshi first':`Add ${live.length} to today's panel · ${money(tot)}`}</button>`:''}</div>`;}
 function poolLine(pl,fn,shown){if(!pl)return '';const n=k=>pl[k]||0;
  const parts=[[n('combo'),'combo','combos'],[n('single'),'single game','single games'],[n('early'),'sell-early favorite','sell-early favorites'],[n('line'),'spread or total','spreads or totals']].map(([v,a,b])=>`${v} ${v===1?a:b}`);
  S.funnel=fn&&Array.isArray(fn.why)&&fn.why.length?fn:null;
@@ -180,13 +180,18 @@ function funnelOpen(){const f=S.funnel;if(!f)return;
    other Approve/Add tap does nothing, and a redraw can't bring back a live button (the arm timer stands aside). */
 function pArm(b,txt){b.dataset.sure='1';b.textContent=txt;b.classList.add('arm');hap('warning');
  setTimeout(()=>{if(b.isConnected&&!S.pSend&&b.dataset.sure==='1'){b.dataset.sure='';renderBuild();}},4000);}
-async function panelApprove(b){if(S.pSend||b.disabled)return;const its=(S.panel.panel.items||[]).filter(c=>!S.pOff.has(c.id)),ids=its.map(c=>c.id),stakes=pStakes(its);
+/* (#194) An Approve/Add whose answer was lost (the Mac restarting, Wi-Fi dropped) may still have bought: both buttons stay off, saying
+   "Check Kalshi first", until the panel on screen changes (a fresh read shows what the Mac did) or 2 minutes pass. A new Approve is never one tap away. */
+function pChkSig(){const p=S.panel||{};return [(p.panel||{}).items,(p.extra||{}).items].map(a=>(a||[]).map(c=>c.id+':'+c.state).join(',')).join('|');}
+function pChkOn(){const k=S.pChk;if(!k)return false;if(Date.now()-k.at>120000||pChkSig()!==k.sig){S.pChk=null;return false;}return true;}
+function pChkHold(){if(!pChkOn())return false;checkLive('The last Approve or Add may or may not have gone through. Look at Kalshi first. These buttons come back by themselves in a minute or two, or as soon as the panel shows a change.','Check Kalshi');return true;}
+async function panelApprove(b){if(S.pSend||b.disabled||pChkHold())return;const its=(S.panel.panel.items||[]).filter(c=>!S.pOff.has(c.id)),ids=its.map(c=>c.id),stakes=pStakes(its);
  if(!b.dataset.sure){pArm(b,'Tap again to approve');return;}
  S.pSend=true;b.dataset.sure='sent';b.classList.remove('arm');fbPend(b,'Sending…');let r;
  try{r=await pPost({a:'panel_approve',ids,view:S.pview||'all',at:S.panel.panel.at,stakes});}finally{S.pSend=false;}
  if(r.ok){const tot=its.reduce((a,c)=>a+(+stakes[c.id]||+c.stake||0),0);okSheet('Approved',`${its.length} bet${its.length===1?'':'s'}${tot>0?' · '+money(tot)+' at work':''}`,r.msg||'The Mac buys them within seconds.');pStakeClear(its);}   // #140: a big Approved moment, after the answer is in
- else{fbIdle(b);hap(r.check?'warning':'error');}
- S.pOff=new Set();await load('build');if(r.ok)pBuyWatch();else if(r.check)checkLive(r.msg,'Check Kalshi');else btnFail('button[onclick^="panelApprove"]',r.msg,b);}
+ else{if(r.check)S.pChk={at:Date.now(),sig:pChkSig()};else fbIdle(b);hap(r.check?'warning':'error');}
+ S.pOff=new Set();try{await load('build');}catch(e){}if(r.ok)pBuyWatch();else if(r.check)checkLive(r.msg,'Check Kalshi');else btnFail('button[onclick^="panelApprove"]',r.msg,b);}
 /* Right after Approve / Add the Mac buys within seconds: look again a few times so "Buying now" turns into "Bought". */
 function pBuyWatch(){clearTimeout(S.pbT);let i=0;const tick=()=>{if(S.view!=='build')return;
  if(document.hidden||S.buying||$('#modal').classList.contains('on')){S.pbT=setTimeout(tick,3000);return;}
@@ -195,16 +200,16 @@ function pBuyWatch(){clearTimeout(S.pbT);let i=0;const tick=()=>{if(S.view!=='bu
 /* Extras this phone just added stay off the New-since-you-approved card for 2 min, even if a refresh that left
    before the Mac saved the add still lists them (the Mac drops them from the card itself too). */
 function pSentHas(id){const t=(S.pSent||{})[id];return !!t&&Date.now()-t<120000;}
-async function panelAdd(b,view){if(S.pSend||b.disabled)return;const src=view==='extra'?(S.panel.extra||{}):S.panel.panel;
+async function panelAdd(b,view){if(S.pSend||b.disabled||pChkHold())return;const src=view==='extra'?(S.panel.extra||{}):S.panel.panel;
  const its=(src.items||[]).filter(c=>!S.pOff.has(c.id)&&!(view==='extra'&&(pSentHas(c.id)||c.over))),ids=its.map(c=>c.id),stakes=pStakes(its);
  if(!b.dataset.sure){pArm(b,'Tap again to add');return;}
  S.pSend=true;b.dataset.sure='sent';b.classList.remove('arm');fbPend(b,'Adding…');let r;
  try{r=await pPost({a:'panel_add',ids,view:view||S.pview,stakes,allow:ovList()});}finally{S.pSend=false;}
- hap(r.ok?'success':'error');if(!r.ok)fbIdle(b);if(r.ok)toast(r.msg,6000,'good');if(r.ok)pStakeClear(its);
+ hap(r.ok?'success':'error');if(!r.ok){if(r.check)S.pChk={at:Date.now(),sig:pChkSig()};else fbIdle(b);}if(r.ok)toast(r.msg,6000,'good');if(r.ok)pStakeClear(its);
  if(r.ok){if(view==='extra'){S.pSent=S.pSent||{};const now=Date.now();ids.forEach(id=>S.pSent[id]=now);}
   if(b.isConnected){fbEnd(b,'ok','Added');b.classList.add('done');}await new Promise(res=>setTimeout(res,700));}
  S.pOff=new Set();if(r.ok&&view==='extra'&&S.view==='build'&&S.panel)renderBuild();   // the added card goes now, not when the refresh answers (load's own warm repaint used to do this on every call)
- await load('build');
+ try{await load('build');}catch(e){}
  /* keep hidden only what today's panel now really has; anything the Mac left out (budget, same game) shows again */
  if(r.ok&&view==='extra'&&S.panel&&S.panel.panel){const has=new Set((S.panel.panel.items||[]).filter(c=>['scheduled','buying','bought','check','failed'].includes(c.state)).map(c=>c.id));
   let back=false;ids.forEach(id=>{if(!has.has(id)){delete S.pSent[id];back=true;}});if(back)renderBuild();}
