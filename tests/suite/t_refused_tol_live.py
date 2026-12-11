@@ -1,13 +1,14 @@
 # CHECK: group=engine
-# (issue 179, Stage 2, MONEY, `refused_tol_live`, OFF by default) Refused-offer tolerance goes live in the most conservative reading:
-#  A  switch off (default) = the Stage 1 round, byte for byte (stop 'offer too low', one ask, one accept at most)
-#  B  switch on + a league pick: an automatic PROFIT sale's retry offer within that tolerance of the bar goes through; one beyond it is refused as ever
-#  C  fail closed: no pick, other league, stale refresh, unreadable switch, junk
+# (issue 179, Stage 2, MONEY; evidence-driven per league, kill switch `refused_tol_off`) Refused-offer tolerance goes live in the most conservative reading:
+#  A  kill switch set = the Stage 1 round, byte for byte (stop 'offer too low', one ask, one accept at most)
+#  B  kill switch clear + a league pick: an automatic PROFIT sale's retry offer within that tolerance of the bar goes through; one beyond it is refused as ever
+#  C  fail closed: no pick, other league, stale refresh, unreadable settings, junk
 #  D  never for a tap, a loss cut, a one-try sale, Flexible's verdict, a held Kalshi restriction, or a failed cost floor
 #  E  the league-day budget; a broken helper cannot change the round
-#  F  refresh: per league only (never "all"), the smallest qualifying tolerance, switch off = no read, throttled, stale lapses
+#  F  refresh: per league only (never "all"), the smallest qualifying tolerance, kill switch = no read, throttled, stale lapses
+#  H  the back-down: tolerated sales that slipped (or cannot be audited) withdraw that league's tolerance; the kill switch's own readings
 #  G  wiring: one call site, the switch is registered everywhere, the block has no network, no order, no sleep; mutants
-import os, time, tempfile, importlib.util, inspect, random
+import os, time, tempfile, importlib.util, inspect, random, json
 os.environ["COMBOWATCH_HOME"] = os.path.abspath("wahome")
 ok = lambda n, c: print(("PASS " if c else "FAIL ") + n)
 spec = importlib.util.spec_from_file_location("E", "wahome/engine.py"); E = importlib.util.module_from_spec(spec); spec.loader.exec_module(E)
@@ -16,7 +17,8 @@ ENG = open("wahome/engine.py", encoding="utf-8").read()
 T = "KXMVECROSS-26NOV19AAA"
 LG = E._rfo_league(T)
 NOW = time.time()
-ok("default is off", importlib.util.module_from_spec(spec) is not None and E.CFG.get("refused_tol_live") is False)
+E.MAIN_SAVED = os.path.join(tempfile.mkdtemp(), "main_settings.json")      # no shared settings file: the saved default applies
+ok("default: kill switch NOT set (evidence-driven, no opt-in)", E.CFG.get("refused_tol_off") is False and E.rtl_on() is True)
 
 state = {"asks": 0, "accepts": 0, "offer": 8.9}
 def fake_offer(t, frac=1.0):
@@ -43,9 +45,9 @@ first = {"offer": 9.5, "contracts": 10, "frac": 1.0, "rfq": "r1", "quote": "q1",
 h = {"cost": 6.0, "pays": 10, "p": 0.80, "label": "test combo"}
 
 def setup(on=True, pick=None, age=60.0):
-    E.CFG["refused_tol_live"] = on
-    E.shared_flag = lambda key, default=True, strict=False: bool(E.CFG.get(key, default))
-    E.RTL.update(at=NOW - age, pick={LG: 0.04} if pick is None else pick, total={}, noted=0.0, seen={}, day_max=2)
+    E.CFG["refused_tol_off"] = not on
+    E.MAIN_SAVED = os.path.join(tempfile.mkdtemp(), "main_settings.json")
+    E.RTL.update(at=NOW - age, pick={LG: 0.04} if pick is None else pick, total={}, noted=0.0, seen={}, day_max=2, out={})
     try: os.remove(E._rtl_budget_file())
     except OSError: pass
 
@@ -91,7 +93,19 @@ ok("B an offer already over the bar never reaches the tolerance", r[1].get("tole
 setup(pick={"nba": 0.08}); ok("C another league's pick is not borrowed", refused(run(offer=8.9)))
 setup(pick={}); ok("C no pick: refused", refused(run(offer=8.9)))
 setup(age=7 * 3600); ok("C stale refresh (over 6 hours): refused", refused(run(offer=8.9)))
-setup(); E.shared_flag = lambda *a, **k: 1 / 0; ok("C unreadable switch: refused", refused(run(offer=8.9)))
+for junk in ("{not json", "[]", ""):
+    setup(); open(E.MAIN_SAVED, "w").write(junk)
+    ok("C unreadable settings file (%r): refused, closed" % junk, E.rtl_on() is None and refused(run(offer=8.9)))
+setup(); open(E.MAIN_SAVED, "w").write(json.dumps({"refused_tol_off": True}))
+ok("C explicit kill switch in the shared settings wins over the default", E.rtl_on() is False and refused(run(offer=8.9)))
+for v in ("true", 1, "junk", None, [], "yes"):
+    setup(); open(E.MAIN_SAVED, "w").write(json.dumps({"refused_tol_off": v}))
+    ok("C a kill-switch value that is not a clean 'off' (%r) kills it" % (v,), E.rtl_on() is False and refused(run(offer=8.9)))
+for v in (False, "false", 0):
+    setup(); open(E.MAIN_SAVED, "w").write(json.dumps({"refused_tol_off": v}))
+    ok("C a clean not-killed value (%r) leaves the evidence in charge" % (v,), E.rtl_on() is True and taken(run(offer=8.9)))
+setup(); open(E.MAIN_SAVED, "w").write(json.dumps({"refused_tol_live": False, "other": 1}))
+ok("C the old saved refused_tol_live=false (every install that ever saved settings) is NOT a kill switch", E.rtl_on() is True)
 setup(pick={LG: "junk"}); ok("C junk pick: refused", refused(run(offer=8.9)))
 setup(pick={LG: 0.5}); ok("C a tolerance above 8% is never taken, even if memory said so", refused(run(offer=7.0)) or run(offer=7.0)[1].get("tolerance") is None)
 
@@ -120,7 +134,6 @@ ok("E one sale's later tries count once", E.rtl_take(T + "0", {"offer": 8.9}, 9.
 ok("E a NEW sale of the same ticker a moment later checks the count again", E.rtl_take(T + "0", {"offer": 8.9}, 9.0, 6.0, 8.9, False, NOW + 40, sale=2.0) is None)
 E.RTL["seen"].clear(); E.RTL["total"].clear()
 ok("E the count survives a restart (it is on disk)", E.rtl_take(T + "9", {"offer": 8.9}, 9.0, 6.0, 8.9, False, NOW, sale=3.0) is None)
-import json
 tom = NOW + 86400
 E.RTL["at"] = tom - 60
 ok("E a new day starts a new count", E.rtl_take(T, {"offer": 8.9}, 9.0, 6.0, 8.9, False, tom, sale=4.0) == 0.04 and json.load(open(E._rtl_budget_file()))["n"][LG] == 1)
@@ -179,7 +192,7 @@ ok("E2 a lock that cannot be taken means the brake is spent", E._rtl_budget_spen
 ok("E2 the day is the panel day (4 a.m. Pacific), not the machine's midnight", "_panel_day(now)" in inspect.getsource(E.rtl_take) and "localtime" not in inspect.getsource(E.rtl_take))
 
 # F
-E.RTL.update(at=0.0, pick={}, total={}, noted=0.0)
+E.RTL.update(at=0.0, pick={}, total={}, noted=0.0, out={})
 rng = random.Random(7)
 def row(i, lg, l30, w=(1, 1, 1), purpose="take a profit"):
     return (1000.0 + i, lg, 0.8, l30, w[0], w[1], w[2], purpose)
@@ -221,7 +234,8 @@ ok("F mutant caught: the purpose filter dropped (cut rows would then earn a pick
 E.RTL.update(at=0.0, pick={})
 src = inspect.getsource(E.rtl_refresh)
 ok("F per league only: 'all' is dropped", '!= "all"' in src)
-# F2 tolerated sales are recorded but never evidence
+# F2 tolerated sales are recorded but never evidence (the back-down audit is stubbed out here: it has its own section H)
+real_audit = E.rtl_audit; E.rtl_audit = lambda now: {}
 fill([row(i, "nfl", 0.85 + (0.01 if i % 2 else -0.01), (0, 1, 1)) for i in range(40)])
 E.store_x("update refused_offer set tolerated = 1")
 E.RTL.update(at=0.0, pick={}); E.rtl_refresh(NOW + 9000)
@@ -236,7 +250,94 @@ mt = mutant(E.rtl_refresh, ' and not r.get("tolerated")]', ']')
 E.RTL.update(at=0.0, pick={}); setup(); E.RTL.update(at=0.0, pick={}); mt(NOW + 9000)
 ok("F2 mutant caught: tolerated filter dropped (the gate would feed on its own sales)", E.RTL["pick"] == {"nfl": 0.04}); E.store_rows = real_rows
 E.RTL.update(at=0.0, pick={})
+E.rtl_audit = real_audit
 ok("F2 the hourly note leaves tolerated rows out too", "coalesce(tolerated, 0) = 0" in inspect.getsource(E.rfo_gate_note))
+
+# H the back-down (tolerated sales that slipped, or cannot be audited, withdraw that league's tolerance)
+E.store_x("create table if not exists combo_post_sale(ts real, combo text, q real, lost integer, legs text)")
+good = [row(i, "nfl", 0.85 + (0.01 if i % 2 else -0.01), (0, 1, 1)) for i in range(40)]
+RN = NOW + 9000
+def tolerated(n, drift, age=4000, post=True, lg="nfl", start=0):
+    """n tolerated profit sales; the combo's chance moves by `drift` (a fraction of itself) in the 30 minutes after the sale."""
+    for i in range(start, start + n):
+        ts = RN - age - i * 50
+        E.store_x("insert into refused_offer(ts, ticker, league, offer_share, purpose, tolerated) values(?,?,?,?,?,1)", (ts, "tt%d" % i, lg, 0.9, "take a profit"))
+        if post:
+            E.store_x("insert into combo_post_sale(ts, combo, q, lost) values(?,?,?,0)", (ts + 60, "tt%d" % i, 0.5))
+            E.store_x("insert into combo_post_sale(ts, combo, q, lost) values(?,?,?,0)", (ts + 1790, "tt%d" % i, 0.5 * (1 + drift)))
+def reset(rows=None):
+    fill(rows if rows is not None else good); E.store_x("delete from combo_post_sale"); setup(); E.RTL.update(at=0.0, pick={}, out={})
+def refresh(): E.RTL.update(at=0.0); E.rtl_refresh(RN)
+reset(); refresh()
+ok("H control: no tolerated sales yet, nfl keeps its 4%", E.RTL["pick"] == {"nfl": 0.04} and E.RTL["out"] == {})
+reset(); tolerated(5, -0.05); refresh()
+ok("H control: 5 tolerated sales that did well (chance fell after) keep the tolerance", E.RTL["pick"] == {"nfl": 0.04} and E.RTL["out"] == {})
+reset(); tolerated(5, 0.05); refresh()
+ok("H 5 tolerated sales whose combo then got better (slippage negative): nfl withdrawn", E.RTL["pick"] == {} and "nfl" in E.RTL["out"])
+ok("H ...and rtl_take refuses even if the pick were somehow left in memory", (E.RTL["pick"].update({LG: 0.04}) or True) and E.rtl_take(T, {"offer": 8.9}, 9.0, 6.0, 8.9, False, NOW, sale=77.0) is None)
+reset(); tolerated(4, 0.05); refresh()
+ok("H only 4 scored sales: not enough to withdraw", E.RTL["pick"] == {"nfl": 0.04})
+reset(); tolerated(2, 0.05); tolerated(3, -0.05, start=2); refresh()
+ok("H 5 sales netting positive (2 slipped 5%, 3 gained 5%) keep it: the sum decides", E.RTL["pick"] == {"nfl": 0.04})
+reset(); tolerated(3, 0.05); tolerated(2, -0.05, start=3); refresh()
+ok("H 5 sales netting negative (3 slipped 5%, 2 gained 5%) withdraw it", E.RTL["pick"] == {} and "nfl" in E.RTL["out"])
+reset(); tolerated(6, 0.0, post=False); refresh()
+ok("H 6 tolerated sales with no post-sale record cannot be audited: withdrawn (closed)", E.RTL["pick"] == {} and "nfl" in E.RTL["out"])
+reset(); tolerated(5, 0.0, post=False); refresh()
+ok("H 5 unauditable sales: below the audit count, kept", E.RTL["pick"] == {"nfl": 0.04})
+reset(); tolerated(6, 0.05, age=600); refresh()
+ok("H sales whose 30-minute window has not closed are not judged yet", E.RTL["pick"] == {"nfl": 0.04})
+reset(); tolerated(5, 0.05, lg="nba"); refresh()
+ok("H another league's slippage does not withdraw nfl", E.RTL["pick"] == {"nfl": 0.04} and "nba" in E.RTL["out"])
+reset(); tolerated(5, 0.05); E.RTL.update(at=0.0, pick={"nfl": 0.04}); real_s = E.store_rows_strict
+E.store_rows_strict = lambda *a, **k: 1 / 0; refresh(); E.store_rows_strict = real_s
+ok("H an unreadable tolerated-sales record clears the pick (cannot audit, no tolerance), never raises", E.RTL["pick"] == {})
+ok("H lost combo after the sale = chance 0 = a good sale", E.rtl_slip_gain([{"ts": 1010.0, "q": 0.6, "lost": 0}, {"ts": 2800.0, "q": 0.9, "lost": 1}], 1000.0) == 1.0)
+ok("H gain sign: chance 0.5 to 0.55 = -0.10", abs(E.rtl_slip_gain([{"ts": 1010.0, "q": 0.5, "lost": 0}, {"ts": 2800.0, "q": 0.55, "lost": 0}], 1000.0) + 0.1) < 1e-9)
+ok("H no start row near the sale: not scored", E.rtl_slip_gain([{"ts": 1900.0, "q": 0.5, "lost": 0}, {"ts": 2800.0, "q": 0.55, "lost": 0}], 1000.0) is None)
+ok("H record stops at 10 minutes: not scored", E.rtl_slip_gain([{"ts": 1010.0, "q": 0.5, "lost": 0}, {"ts": 1600.0, "q": 0.55, "lost": 0}], 1000.0) is None)
+ok("H junk chance: not scored", E.rtl_slip_gain([{"ts": 1010.0, "q": "x", "lost": 0}, {"ts": 2800.0, "q": 0.55, "lost": 0}], 1000.0) is None
+   and E.rtl_slip_gain([{"ts": 1010.0, "q": 0.0, "lost": 0}, {"ts": 2800.0, "q": 0.55, "lost": 0}], 1000.0) is None)
+real_w = E.rtl_withdrawn
+for name, (a, b) in {"back-down skipped": ('len(gains) >= RTL["slip_min_n"] and sum(gains) < -KNOB_EPS', "False"),
+                     "slippage sign flipped": ("sum(gains) < -KNOB_EPS", "sum(gains) > KNOB_EPS"),
+                     "unauditable ignored": ('elif len(rs) >= RTL["audit_min_n"] and 2 * len(gains) < len(rs):', "elif False:"),
+                     "unclosed windows judged": ('now - float(r["ts"]) >= RTL["audit_wait"]', "True")}.items():
+    E.rtl_withdrawn = mutant(real_w, a, b)
+    killed = []
+    reset(); tolerated(5, 0.05); refresh(); killed.append(E.RTL["pick"] != {})
+    reset(); tolerated(6, 0.0, post=False); refresh(); killed.append(E.RTL["pick"] != {})
+    reset(); tolerated(6, 0.05, age=600); refresh(); killed.append(E.RTL["pick"] == {})
+    ok("H mutant caught: " + name, any(killed))
+E.rtl_withdrawn = real_w
+reset(); tolerated(5, 0.05); E.store_rows_strict = lambda *a, **k: 1 / 0
+mr = mutant(real_r := E.rtl_refresh, "            if out is None:", "            if False:")
+E.RTL.update(at=0.0, pick={"nfl": 0.04}); mr(RN); kept = E.RTL["pick"] != {}
+E.store_rows_strict = real_s
+ok("H mutant caught: a refresh that keeps the pick when the sales record is unreadable (the real one clears it)", kept)
+
+# H2 the report mirrors the engine's back-down
+import sqlite3
+spec_r = importlib.util.spec_from_file_location("R", os.path.join(os.environ["REPO"], "tools", "refused_offer_report.py")); R = importlib.util.module_from_spec(spec_r); spec_r.loader.exec_module(R)
+for n_, d_, post_ in ((5, 0.05, True), (5, -0.05, True), (6, 0.0, False), (4, 0.05, True), (5, 0.0, False)):
+    reset(); tolerated(n_, d_, post=post_)
+    tol = E.store_rows("select ts, ticker, league, purpose from refused_offer where tolerated = 1")
+    pb = {r["ticker"]: E.store_rows("select ts, q, lost from combo_post_sale where combo=? order by ts", (r["ticker"],)) for r in tol}
+    mine = E.rtl_withdrawn(tol, pb, RN); theirs = {b["league"]: b["verdict"] for b in R.backdown_rows(tol, pb, RN)}
+    ok("H2 report and engine agree (%d sales, drift %+.2f, record %s): %s" % (n_, d_, post_, theirs), (("nfl" in mine) == (theirs.get("nfl") == "withdrawn")))
+dbf = os.path.join(tempfile.mkdtemp(), "h.db"); reset(); tolerated(5, 0.05)
+con = sqlite3.connect(dbf); con.execute("create table refused_offer(id integer primary key, ts real, ticker text, league text, offer_share real, l30 real, would_2 integer, would_4 integer, would_8 integer, purpose text, tolerated integer)")
+con.execute("create table combo_post_sale(ts real, combo text, q real, lost integer, legs text)")
+for r in E.store_rows("select * from refused_offer where tolerated = 1"):
+    con.execute("insert into refused_offer(ts, ticker, league, offer_share, purpose, tolerated) values(?,?,?,?,?,1)", (r["ts"], r["ticker"], r["league"], r["offer_share"], r["purpose"]))
+for r in E.store_rows("select ts, combo, q, lost from combo_post_sale"):
+    con.execute("insert into combo_post_sale(ts, combo, q, lost) values(?,?,?,?)", (r["ts"], r["combo"], r["q"], r["lost"]))
+con.commit(); con.close()
+import io, contextlib
+buf = io.StringIO(); real_t = R.time.time; R.time.time = lambda: RN
+with contextlib.redirect_stdout(buf): R.main(["--db", dbf])
+R.time.time = real_t
+ok("H2 the report prints a RESULT refused_tol_backdown line with counts and ratios only", "RESULT refused_tol_backdown league=nfl tolerated_n=5 aged=5 scored=5 gain_sum=-0.25 verdict=withdrawn" in buf.getvalue() and "$" not in buf.getvalue().split("refused_tol_backdown")[1].split("\n")[0])
 
 # G
 i = ENG.index("# ---- (#179) refused-offer tolerance, STAGE 2"); j = ENG.index("def _lcs_held_late_combo")
@@ -244,9 +345,9 @@ blk = ENG[i:j]
 ok("G the block has no network, order, sleep or database write", all(w_ not in blk for w_ in ("requests.", "urllib", "sleep(", "store_x", "place_order", "create_order", "accept_once", "kalshi_req")))
 ok("G one call site, inside _accept_with_retries", ENG.count("rtl_take(") == 2 and "rtl_take(" in inspect.getsource(E._accept_with_retries))
 ok("G the `low = ...` line is unchanged", "low = (o[\"offer\"] < bar or (floor is not None and net_ < floor - 0.005)) if fx is None else not fx[\"ok\"]" in ENG)
-ok("G registered in the shared keys and both watcher lists", ENG.count('"slate_manage_live", "refused_tol_live"') == 2)
+ok("G registered in the shared keys and the engine's synced list", ENG.count('"slate_manage_live", "refused_tol_off"') == 2 and "refused_tol_live" not in ENG.split("def rtl_on")[0][-200:])
 w = open(os.path.join(os.environ.get("REPO") or os.path.abspath("../.."), "watcher", "combo_watcher.py"), encoding="utf-8").read()
-ok("G watcher lists carry the key", w.count('"slate_manage_live", "refused_tol_live"') == 2)
+ok("G watcher lists carry the key", w.count('"slate_manage_live", "refused_tol_off"') == 2)
 ok("G refresh is called from rfo_tick", "rtl_refresh(now)" in inspect.getsource(E.rfo_tick))
 def battery(fn):
     E.rtl_take = fn
@@ -258,10 +359,15 @@ def battery(fn):
     setup(age=7 * 3600); out.append(refused(run(offer=8.9)))
     setup(pick={}); out.append(refused(run(offer=8.9)))
     setup(); out.append(refused(run(offer=8.9, cost_floor=None)))
+    setup(); E.RTL["out"] = {LG: "slipped"}; out.append(refused(run(offer=8.9)))
+    setup(); open(E.MAIN_SAVED, "w").write("{broken"); out.append(refused(run(offer=8.9)))
+    setup(); open(E.MAIN_SAVED, "w").write(json.dumps({"refused_tol_off": True})); out.append(refused(run(offer=8.9)))
     return all(out)
 orig = E.rtl_take
 ok("G battery passes on the real rule", battery(orig))
-for name, (a, b) in {"switch ignored": ("if rtl_on() is not True or one", "if one"),
+for name, (a, b) in {"kill switch ignored": ("if rtl_on() is not True or one", "if one"),
+                     "unreadable settings read as allowed": ("if rtl_on() is not True or one", "if rtl_on() is False or one"),
+                     "withdrawn league still acts": ("or lg in RTL[\"out\"]", ""),
                      "cut allowed": ('or getattr(_CASH_CTX, "cutting", False)', ""),
                      "no budget": ('>= RTL["day_max"]', ">= 10 ** 9"),
                      "restriction ignored": ('bool(restriction_holding("sell"))', "False"),

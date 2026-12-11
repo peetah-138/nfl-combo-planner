@@ -34,7 +34,7 @@ CFG = {
     "hold_veto_live": True,   # (hold-veto Stage 2) the chooser's HOLD may stop a rule's smart sell / loss cut where the saved evidence says holding wins (suppresses a sale only; graduated share, 0 without evidence); false = off
     "hold_veto": True,    # (hold-veto PR 1) record where the old rules sold but the chooser says holding beats the sale by the 5c margin (write-only; nothing reads it but the report); false = off
     "slate_manage": True, # (slate PR 4a) record how the chooser would manage each held slate piece (write-only; nothing reads it but the report); false = off
-    "refused_tol_live": False,    # OFF by default (refused-offer tolerance Stage 2, MONEY): when ON, an automatic profit sale whose retry offer is a little under the smart-sell bar may be taken in a league whose own strict, loosening-grade record names a tolerance (never above 8%), within a small daily count budget; see rtl_take
+    "refused_tol_off": False,     # KILL SWITCH for the refused-offer tolerance (Stage 2, MONEY). Default False = evidence-driven: a league gets a tolerance only when its own strict, loosening-grade record names one (see rtl_take), and loses it when its tolerated sales slip. True = tolerance off everywhere. Anything unclear (junk value, unreadable settings) also reads as off.
     "slate_manage_live": False,   # OFF by default (slate PR 4b): when ON, a held weekly-slate piece gets a per-game chooser sell/cut/hedge/double down only if the slate record for that league and action QUALIFIES; it can only HOLD BACK actions, never add one. Read strictly. Off = byte-identical to before
     "slate_alloc": True,  # (slate PR 2) record the shadow weekly slate allocation (measure only: never buys, sizes, ranks or filters); false = off
     "slate_plan": True,   # (#172) record the weekly football slate plan (measure only: never buys, ranks or sizes); false = off
@@ -308,7 +308,7 @@ PRIMARY_SPORTS = ("nfl", "nba", "nhl", "ncaaf")        # on the sport picker; th
 def sport_rule(ticker, key, default):
     """A betting rule for the sport this pick is in (e.g. soccer's draw-aware thresholds)."""
     return (LEAGUES.get(ticker_sport(ticker)) or LG()).get(key, default)
-SHARED_KEYS = ("fullslate", "kalshi_key_id", "odds_key", "bankroll", "auto_cash", "cash_every", "ride", "tp_follow", "tp_auto", "tp_ladder", "watcher_code", "auto_sell", "auto_cap", "flex_sell", "flex_learn", "flex_backstop", "auto_hedge", "hedge_cap", "prefer_hedge", "size_auto", "notify_value", "notify_price", "notify_cash", "notify_news", "killer_mode", "maker_mode", "hub_ui", "refresh_secs", "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "panel_live", "line_model", "tp_v2", "panel_rank_dollars", "idea_bar_strict", "smart_buy_gate", "ideas_shown", "knobs_live", "learned_guards", "mkt_hold", "stop_loss_mode", "overlap_guard", "overlap_n", "overlap_pct", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "hold_veto_live", "slate_manage_live", "refused_tol_live")
+SHARED_KEYS = ("fullslate", "kalshi_key_id", "odds_key", "bankroll", "auto_cash", "cash_every", "ride", "tp_follow", "tp_auto", "tp_ladder", "watcher_code", "auto_sell", "auto_cap", "flex_sell", "flex_learn", "flex_backstop", "auto_hedge", "hedge_cap", "prefer_hedge", "size_auto", "notify_value", "notify_price", "notify_cash", "notify_news", "killer_mode", "maker_mode", "hub_ui", "refresh_secs", "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "panel_live", "line_model", "tp_v2", "panel_rank_dollars", "idea_bar_strict", "smart_buy_gate", "ideas_shown", "knobs_live", "learned_guards", "mkt_hold", "stop_loss_mode", "overlap_guard", "overlap_n", "overlap_pct", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "hold_veto_live", "slate_manage_live", "refused_tol_off")
 
 
 def next_league():
@@ -12408,7 +12408,7 @@ def autosell_pass():
 # ---- the Raspberry Pi watcher (see watcher/combo_watcher.py) ----
 NTFY = "https://ntfy.sh"
 WATCHER_SYNCED = ("bankroll", "ride", "tp_follow", "tp_auto", "tp_ladder", "refresh_secs", "auto_sell", "auto_cap",
-                  "flex_sell", "flex_learn", "flex_backstop", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "fullslate", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "hold_veto_live", "slate_manage_live", "refused_tol_live", "learned_guards", "mkt_hold",
+                  "flex_sell", "flex_learn", "flex_backstop", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "fullslate", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "hold_veto_live", "slate_manage_live", "refused_tol_off", "learned_guards", "mkt_hold",
                   "auto_hedge", "hedge_cap", "prefer_hedge", "notify_value", "notify_price", "notify_cash", "notify_news",
                   "killer_mode", "maker_mode", "accept_pct", "size_min", "size_max", "budget", "include_live", "live_min",
                   "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "panel_live", "line_model",
@@ -44019,31 +44019,102 @@ def rfo_gate_note(now):
         pass
 
 
-# ---- (#179) refused-offer tolerance, STAGE 2 (MONEY, switch `refused_tol_live`, OFF by default). The conservative, measure-first reading of the roadmap:
+# ---- (#179) refused-offer tolerance, STAGE 2 (MONEY; evidence-driven per league, kill switch `refused_tol_off`). The conservative, measure-first reading of the roadmap:
 # an AUTOMATIC PROFIT-TAKING sale whose retry offer `_accept_with_retries` would refuse ("offer too low") may instead be taken when the offer is within a
 # tolerance t of the smart-sell bar (offer >= bar * (1 - t)), but ONLY in a league whose own record names t: `refused_tol_pick` over the loosening-grade
 # strict gate (30+ scored rows, strict se 3.0, seeded bootstrap above 0), the SMALLEST qualifying tolerance of 2 / 4 / 8% for that league (the "all" row never
 # acts: per league only). Never for a tap, a loss cut, a one-try chooser / full-slate sale, Flexible's own verdict, or while Kalshi's sale restriction holds; the
-# net-of-fee cost floor still has to pass (rfo_would, the same pure rule Stage 1 scored). Fail closed: switch off or unreadable, no refresh in 6 hours, no league
+# net-of-fee cost floor still has to pass (rfo_would, the same pure rule Stage 1 scored). Fail closed: kill switch set or settings unreadable, no refresh in 6 hours, a league whose tolerated sales slipped (withdrawn), no league
 # pick, a league-day budget (RTL["day_max"] tolerated SALES per league per day; one sale's retries count once) used up, or any error = refuse exactly as before. The accept path after the
 # decision is untouched, so Pause, Auto cash-out, the daily cap, the outer limits and the account re-check before each retry all still bind. It reads memory
 # only on the sell path; `rtl_refresh` (from `rfo_tick`, at most every 10 minutes, switch on only) reads the history file. A tolerated take is not a
 # refusal: its `refused_offer` row is marked `tolerated=1` (kept for reporting) and `rtl_refresh` / the hourly note leave it out of the evidence, so the gate never feeds on its own sales; the league pick lapses when evidence turns.
-RTL = {"at": 0.0, "pick": {}, "gap": 600.0, "ttl": 6 * 3600.0, "day_max": 2, "total": {}, "noted": 0.0, "seen": {}}   # day_max = tolerated sales per league per panel day (4 a.m. Pacific, like the other daily caps; kept in a small file, so a restart never resets it)
+RTL = {"at": 0.0, "pick": {}, "gap": 600.0, "ttl": 6 * 3600.0, "day_max": 2, "total": {}, "noted": 0.0, "seen": {},
+       "out": {}, "slip_min_n": 5, "audit_wait": 2700.0, "audit_min_n": 6, "slip_win": 1800.0}   # day_max = tolerated sales per league per panel day (4 a.m. Pacific, like the other daily caps; kept in a small file, so a restart never resets it)
 RTL_LOCK = threading.Lock()
 RTL_PROFIT = "take a profit"      # the only purpose whose rows may earn, or use, a tolerance: loss-cut and tap rows never count
 
 
 def rtl_on():
-    """The switch (Settings key `refused_tol_live`, default OFF), read strictly from the shared settings file too. Unreadable = None."""
+    """Is the tolerance ALLOWED to act (it still needs its league's own evidence, see rtl_refresh)? The kill switch is Settings key
+    `refused_tol_off`: missing = not killed (evidence-driven, no opt-in); a clean False/'false'/0 = not killed; True, or any other value = killed.
+    Returns True (allowed), False (killed) or None (the shared settings file exists but cannot be read as a settings object: closed). Callers need `is True`."""
     try:
-        return bool(shared_flag("refused_tol_live", default=False, strict=True))
+        d = {}
+        if os.path.exists(MAIN_SAVED):
+            with open(MAIN_SAVED, encoding="utf-8") as f:
+                d = json.load(f)
+            if not isinstance(d, dict):
+                return None
+        v = d["refused_tol_off"] if "refused_tol_off" in d else CFG.get("refused_tol_off", False)
+        if isinstance(v, str):
+            v = v.strip().lower() == "false"
+        else:
+            v = (v is False) or (isinstance(v, (int, float)) and not isinstance(v, bool) and v == 0)
+        return bool(v)
     except Exception:
         return None
 
 
+def rtl_slip_gain(post, ts, win=None):
+    """Pure. What taking one tolerated sale was worth against waiting, from the combo's own record AFTER the sale (`combo_post_sale`; the
+    `offers` table stops once a combo is sold, so the refused-offer l30 never exists for a tolerated row): 1 - (its chance 30 minutes later /
+    its chance right after the sale), the same sign as the gate's 1 - l30 (above 0 = it got worse, taking was right; below 0 = it got better,
+    the tolerance gave value away). A lost combo counts as chance 0. None (not scored) when the record has no row within two sampling gaps of
+    the sale, none within five minutes of the 30-minute mark, a chance that is missing or not above 0 at the start, or any junk. `post` = [{ts, q, lost}]."""
+    try:
+        win = RTL["slip_win"] if win is None else win
+        rows = sorted((r for r in post if float(r["ts"]) >= ts), key=lambda r: float(r["ts"]))
+        if not rows or float(rows[0]["ts"]) - ts > 2 * PSE["every"] or rows[0].get("q") is None:
+            return None
+        q0 = float(rows[0]["q"])
+        late = [r for r in rows if float(r["ts"]) <= ts + win]
+        if not q0 > 0 or not math.isfinite(q0) or not late or float(late[-1]["ts"]) < ts + win - 300:
+            return None
+        end = late[-1]
+        q1 = 0.0 if end.get("lost") else (float(end["q"]) if end.get("q") is not None else None)
+        if q1 is None or not math.isfinite(q1) or not 0 <= q1 <= 1.0 or q0 > 1.0:
+            return None
+        return 1.0 - q1 / q0
+    except Exception:
+        return None
+
+
+def rtl_withdrawn(tolerated, post_by_ticker, now):
+    """Pure. The back-down: leagues whose tolerated profit sales say the tolerance is losing value, {league: why}. `tolerated` = [{ts, ticker,
+    league}]. Per league, over sales at least `audit_wait` old (their 30-minute window has closed): (1) at least `slip_min_n` scored sales and their
+    gains (`rtl_slip_gain`) sum below -KNOB_EPS = slippage turned negative, withdrawn (the put-back rule's shape, lcs_tick); (2) `audit_min_n` or more
+    sales of which fewer than half could be scored = cannot be audited, withdrawn (fail closed: no record, no tolerance)."""
+    out = {}
+    try:
+        by = {}
+        for r in tolerated:
+            if isinstance(r.get("league"), str) and now - float(r["ts"]) >= RTL["audit_wait"]:
+                by.setdefault(r["league"], []).append(r)
+        for lg, rs in by.items():
+            gains = [g for g in (rtl_slip_gain(post_by_ticker.get(r["ticker"]) or [], float(r["ts"])) for r in rs) if g is not None]
+            if len(gains) >= RTL["slip_min_n"] and sum(gains) < -KNOB_EPS:
+                out[lg] = "tolerated sales slipped"
+            elif len(rs) >= RTL["audit_min_n"] and 2 * len(gains) < len(rs):
+                out[lg] = "tolerated sales cannot be audited"
+        return out
+    except Exception:
+        return None
+
+
+def rtl_audit(now):
+    """Reads the tolerated profit sales (history file only) and each one's post-sale record; returns `rtl_withdrawn`'s answer. A read that
+    fails RAISES (strict reads: an empty answer from a broken database must never look like 'no tolerated sales')."""
+    tol = store_rows_strict("select ts, ticker, league from refused_offer where tolerated = 1 and purpose = ?", (RTL_PROFIT,))
+    post = {}
+    for r in tol:
+        if r["ticker"] not in post:
+            post[r["ticker"]] = store_rows_strict("select ts, q, lost from combo_post_sale where combo=? and ts >= ? order by ts", (r["ticker"], float(r["ts"])))
+    return rtl_withdrawn(tol, post, now)
+
+
 def rtl_refresh(now):
-    """From `rfo_tick`: at most every 10 minutes, and only with the switch on, copy the per-league tolerance pick (`refused_tol_pick`, strict
+    """From `rfo_tick`: at most every 10 minutes, and only with the kill switch not set, copy the per-league tolerance pick (`refused_tol_pick`, strict
     loosening-grade gate) into memory. History file read only. A failure leaves the old copy to go stale (6 hours, then no tolerance). Never raises."""
     try:
         if rtl_on() is not True or now - RTL["at"] < RTL["gap"]:
@@ -44051,13 +44122,22 @@ def rtl_refresh(now):
         rows = [r for r in (store_rows("select ts, league, offer_share, l30, would_2, would_4, would_8, purpose, tolerated from refused_offer where purpose = ? and coalesce(tolerated, 0) = 0",
                                        (RTL_PROFIT,)) or []) if r.get("purpose") == RTL_PROFIT and not r.get("tolerated")]     # profit-sale refusals only (query AND here): loss-cut offers never earn a profit-sale tolerance, and tolerated SALES never feed the gate that allowed them
         pick = refused_tol_pick(refused_tol_gate_rows(rows))
+        try:
+            out = rtl_audit(now)
+        except Exception:
+            out = None
         with RTL_LOCK:
-            RTL["pick"] = {g: t for g, t in pick.items() if g != "all" and t is not None and t in RFO["tols"]}
+            if out is None:                                # the tolerated sales cannot be read: cannot audit, no tolerance (closed), until the next refresh
+                RTL["pick"], RTL["at"] = {}, now
+                return
+            RTL["out"] = out
+            RTL["pick"] = {g: t for g, t in pick.items() if g != "all" and t is not None and t in RFO["tols"] and g not in out}
             RTL["at"] = now
         if now - RTL["noted"] >= 3600.0:
             RTL["noted"] = now
-            console_note("refused_tol_live: leagues with a tolerance: %s; tolerated sales so far: %s" % (
+            console_note("refused_tol: leagues with a tolerance: %s; withdrawn: %s; tolerated sales so far: %s" % (
                 ", ".join("%s %d%%" % (g, round(t * 100)) for g, t in sorted(RTL["pick"].items())) or "none",
+                ", ".join(sorted(RTL["out"])) or "none",
                 ", ".join("%s %d" % (g, n) for g, n in sorted(RTL["total"].items())) or "none"))
     except Exception:
         pass
@@ -44096,7 +44176,7 @@ def _rtl_budget_spend(lg, day):
 
 def rtl_take(ticker, o, bar, floor, net, one, now=None, sale=None):
     """The tolerance that lets this refused retry offer through, or None (refuse as before). Never raises, never waits on the network. Called only
-    for an automatic sale where Flexible gave no verdict. Needs, all at once: the switch ON; a profit sale (not a cut, not one-try, a cost floor set);
+    for an automatic sale where Flexible gave no verdict. Needs, all at once: the kill switch not set (and settings readable); a profit sale (not a cut, not one-try, a cost floor set);
     a league pick from the last 6 hours; Kalshi's sale restriction not holding; the pure Stage 1 rule `rfo_would` saying yes (offer >= bar * (1 - t)
     and net of fee >= the cost floor); and the league's daily count (on disk) not used up. `sale` identifies one sale (its start time): its own later
     tries count once; any NEW sale, even of the same ticker a moment later, checks the count again."""
@@ -44107,7 +44187,7 @@ def rtl_take(ticker, o, bar, floor, net, one, now=None, sale=None):
         lg = _rfo_league(ticker)
         with RTL_LOCK:
             t = RTL["pick"].get(lg) if isinstance(lg, str) else None
-            if t not in RFO["tols"] or not 0 <= now - RTL["at"] <= RTL["ttl"]:
+            if t not in RFO["tols"] or lg in RTL["out"] or not 0 <= now - RTL["at"] <= RTL["ttl"]:
                 return None
             if rfo_would(o.get("offer"), bar, net, floor, True, False, None, bool(restriction_holding("sell")), tols=(t,)).get(t) != 1:
                 return None
