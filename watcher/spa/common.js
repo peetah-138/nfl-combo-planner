@@ -70,6 +70,7 @@ const Motion=(()=>{
 })();
 /* Browser refresh pacing (our own server only; a hidden tab never polls). */
 const TICK_GATE_MS=1500,POLL_EVERY_MS=5000,POLL_SSE_SKIP_MS=30000,POLL_NOSSE_SKIP_MS=4000,FG_RELOAD_MIN_MS=5000,GAME_TICK_GATE_MS=3000,GAME_POLL_EVERY_MS=2000,GAME_POLL_SKIP_MS=3500,GAME_STALE_S=20;
+const GAME_HOT_GATE_MS=1500,GAME_HOT_EVERY_MS=1000;   // (#1215) a late, close or held game: the page looks again every 1-1.5 s (the server still paces the real reads)
 /* (perf) A READ (GET) that gets no answer in GET_TIMEOUT_MS is given up on, so a stalled connection (typical when the phone app wakes up) becomes
    a visible "Try again" instead of a spinner forever. Never applied to a POST (an order or tap that may still go through must not be abandoned
    by the page). `o.view` tags a read with its screen so leaving that screen cancels it (ABORTED: a deliberate cancel, not an outage). */
@@ -388,6 +389,7 @@ function frTxt(k){const b=frBuilt(k);if(b==null)return '';const s=frScores(k);
 function frTick(){document.querySelectorAll('[data-fr]').forEach(e=>{const k=e.dataset.fr,t=frTxt(k);if(e.textContent!==t)e.textContent=t;e.classList.toggle('old',(frBuilt(k)||0)>(k==='G'?GAME_STALE_S:60));});}
 setInterval(()=>{frTick();clkTick();if(S.netShown||S.netDown||S.live_ok===false)netBanner();},1000);
 setInterval(()=>{if(!document.hidden&&S.gameOpen&&$('#modal').classList.contains('on')&&Date.now()-(S.gameAt||0)>GAME_POLL_SKIP_MS)drawGame();},GAME_POLL_EVERY_MS);
+setInterval(()=>{if(S.gameHot&&!document.hidden&&S.gameOpen&&$('#modal').classList.contains('on')&&Date.now()-(S.gameAt||0)>GAME_HOT_GATE_MS)drawGame();},GAME_HOT_EVERY_MS);
 async function load(v,fresh){const G=p=>api(p,undefined,{view:v});try{warm(v);
  if(v==='live'){const prev=S.liveNet?S.live:null;S.live=await G('/app/api/live'+(fresh?'?fresh=1'+ovQ('&'):ovQ('?')));head(S.live);cput('live',S.live);frSet('L',S.live.fresh);try{liveMoments(prev,S.live)}catch(e){}if(fresh){try{fbChkSweep()}catch(e){}}S.liveNet=true;}
  if(v==='build'){const lg=S.lg,pv=S.pview||'all';const [b,p]=await Promise.all([G('/app/api/build?lg='+lg+(fresh?'&fresh=1':'')+ovQ('&')),G('/app/api/panel?v='+pv+ovQ('&')).catch(e=>e===ABORTED?Promise.reject(e):null)]);

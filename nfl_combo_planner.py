@@ -42,6 +42,7 @@ CFG = {
     "single_nudge_off": False,     # KILL SWITCH for the single-game panel nudge (MONEY, reorder only). Default False = a small share of pre-game single bets gets a small priority bump when the panel is built (10% day one, up to 50% as the pooled settled record shows singles beating their cost after fees, never under a 5% exploration floor), inside the same total stake, size and limits. True = off. Junk or unreadable settings read as off.
     "look_ahead_off": False,      # KILL SWITCH for look-ahead (MONEY, widens what full auto may see). Default False = on: in the evening (after 4 PM Pacific) and overnight, full auto may also buy single bets on the NEXT panel day's games (up to 24 hours past the 4 AM change), through the same gates, limits and caps as today's bets plus a two-sided Kalshi book, a recent sportsbook line and a share-of-cap limit of their own. True, junk or unreadable = today's games only.
     "ltt_sizing_off": False,      # KILL SWITCH for evidence-scaled sizing of live entries (LTT) and resting sells (RTS) (MONEY). Default False = stake, count and pacing scale with the pooled evidence (small from day one); True, junk or unreadable = the old fixed shares.
+    "fast_score_off": False,      # KILL SWITCH for the fast feed spring (#1215; MONEY timing only). Default False = on: late, close and held games get live scores and order books read every 2.5-5 s instead of the normal pace. True, junk or an unreadable settings file = the old cadence everywhere. It changes no price, age limit, confirmation or gate.
     "cell_skip_off": False,   # KILL SWITCH for the cell skip (MONEY, skip-only): default False = Full auto leaves out a new bet from a league and bet-type cell (combo or single) whose own settled record after fees is clearly negative (20+ bets, a day-clustered one-sided 95% upper bound under -2%), apart from a small share that still goes through so the cell can recover. True, junk or an unreadable settings file = off = exactly the old behaviour.
     "evidence_pacing_off": False,   # KILL SWITCH for evidence pacing (MONEY): default False = the calendar pacing limits (autopilot 24-hour step counts, the exit tuner's weekly/daily timers, Smart Buy's hourly look, the paper book's per-game cap, smart sell more's floor/checks) and the fixed edge bars follow NEW settled evidence instead of the clock; True = the old fixed numbers. Junk or unreadable settings read as off (old behaviour).
     "hedge_share_off": False,      # KILL SWITCH for retiring the fixed 95%-of-cash-out hedge bar (HEDGE_LOCK_SHARE) from the per-game chooser's inputs (MONEY). Default False = on: the chooser sees the hedge whenever a real offer, its chance and its risk scale are known and lets its own cents-per-contract comparison (hedge vs sell vs hold, beat HOLD by the margin) decide. True, junk or unreadable settings = the old fixed bar gates the chooser's hedge exactly as before.
@@ -323,7 +324,7 @@ PRIMARY_SPORTS = ("nfl", "nba", "nhl", "ncaaf")        # on the sport picker; th
 def sport_rule(ticker, key, default):
     """A betting rule for the sport this pick is in (e.g. soccer's draw-aware thresholds)."""
     return (LEAGUES.get(ticker_sport(ticker)) or LG()).get(key, default)
-SHARED_KEYS = ("fullslate", "look_ahead_off", "ltt_sizing_off", "pooled_gate_off", "hedge_share_off", "kalshi_key_id", "odds_key", "bankroll", "auto_cash", "cash_every", "ride", "tp_follow", "tp_auto", "tp_ladder", "watcher_code", "auto_sell", "auto_cap", "flex_sell", "flex_learn", "flex_backstop", "auto_hedge", "hedge_cap", "prefer_hedge", "size_auto", "notify_value", "notify_price", "notify_cash", "notify_news", "killer_mode", "maker_mode", "hub_ui", "refresh_secs", "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "panel_live", "line_model", "tp_v2", "panel_rank_dollars", "idea_bar_strict", "smart_buy_gate", "ideas_shown", "knobs_live", "learned_guards", "mkt_hold", "stop_loss_mode", "overlap_guard", "overlap_n", "overlap_pct", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "resting_take_profit", "hold_veto_live", "slate_manage_live", "refused_tol_off", "dd_split_gate", "dd_split_gate_off", "slate_feed_off", "slate_manage_live_off", "live_posterior_off", "live_cut_off", "sell_retry_spring_off", "single_nudge_off", "evidence_pacing_off", "cell_skip_off")
+SHARED_KEYS = ("fast_score_off", "fullslate", "look_ahead_off", "ltt_sizing_off", "pooled_gate_off", "hedge_share_off", "kalshi_key_id", "odds_key", "bankroll", "auto_cash", "cash_every", "ride", "tp_follow", "tp_auto", "tp_ladder", "watcher_code", "auto_sell", "auto_cap", "flex_sell", "flex_learn", "flex_backstop", "auto_hedge", "hedge_cap", "prefer_hedge", "size_auto", "notify_value", "notify_price", "notify_cash", "notify_news", "killer_mode", "maker_mode", "hub_ui", "refresh_secs", "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "panel_live", "line_model", "tp_v2", "panel_rank_dollars", "idea_bar_strict", "smart_buy_gate", "ideas_shown", "knobs_live", "learned_guards", "mkt_hold", "stop_loss_mode", "overlap_guard", "overlap_n", "overlap_pct", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "resting_take_profit", "hold_veto_live", "slate_manage_live", "refused_tol_off", "dd_split_gate", "dd_split_gate_off", "slate_feed_off", "slate_manage_live_off", "live_posterior_off", "live_cut_off", "sell_retry_spring_off", "single_nudge_off", "evidence_pacing_off", "cell_skip_off")
 
 
 def next_league():
@@ -11389,7 +11390,7 @@ def fetch_scores(max_age=None, code=None):
     Keeps the last good copy if ESPN can't be reached."""
     import time
     code = code or LEAGUE["code"]
-    max_age = SCORES_MAX_AGE if max_age is None else max_age
+    max_age = ff_scores_age(code, SCORES_MAX_AGE) if max_age is None else max_age   # (#1215) a hot game's league is read faster; a trading guard's explicit age never comes here
     sp = SPORTS.get(code)
     got = SCORES_BY.get(code) or {"at": 0, "by": {}}
     if not sp or not (sp.get("espn") or sp.get("feed")) or time.time() - got["at"] < max_age:
@@ -11484,6 +11485,377 @@ def fetch_scores(max_age=None, code=None):
     if code == LEAGUE["code"]:
         SCORES.update(at=time.time(), by_team=by)
     return by
+
+
+# ---- the fast feed spring (#1215): late and close games, and games we hold something in, are read faster ----------
+# Pete: "when we get down to the last few minutes of a game, checking the score every 10 seconds is not enough."
+# What this changes is HOW OFTEN the score board (one shared read per league) and the order books of the hot markets
+# (one shared batch read) are refreshed, and how soon the main loop looks again after a hot game's score moves. It
+# changes no price, age limit, confirmation or gate: every sale, hedge and buy still re-reads a fresh book itself
+# (`book_depth(max_age=0)`) and still needs the same fresh score. Kill switch `fast_score_off` (default False = ON;
+# True, junk or an unreadable settings file = every number below is the old one; it covers scores and prices).
+# What the sources really do (measured, tools/feed_latency_probe.py; see CLAUDE.md): ESPN's scoreboard is
+# `Cache-Control: max-age=2` while a game is on, has no ETag or Last-Modified (no conditional requests), and its
+# summary is max-age 9; Kalshi's order book answers are not cached, but its market LIST is cached by CloudFront
+# for 15 s, so only order books are polled faster, never the list.
+FF_FLOOR_S = 2.5                     # nothing here is ever read more often than this (ESPN's own cache is 2 s)
+FF_LEVEL_S = {1: 5.0, 2: 3.5, 3: 2.5}   # level 1 (we hold something, or late) / 2 (late and close) / 3 (last minute or overtime, close; or held, late and close)
+FF_LATE_MIN, FF_HALF_MIN, FF_LAST_MIN = 5.0, 2.0, 1.0   # minutes of regulation left: the late window, the end of a half, the last minute
+FF_SWING = {"nfl": 16, "ncaaf": 16, "nba": 10, "wnba": 10, "ncaamb": 10, "ncaawb": 10, "nhl": 2, "ahl": 2,
+            "soccer": 1, "mls": 1, "epl": 1}   # points that one or two quick scoring runs can erase; a sport not listed always counts as close
+FF_JITTER = 0.15                     # each wait is stretched or shrunk by up to this share (never under the floor), so reads never march in step
+FF_CAPS = {"score": 40, "book": 30}  # at most this many fast reads a minute, each kind (over it: the old cadence)
+FF_BACKOFF_MAX = 60.0                # after a failed read the wait doubles from the OLD cadence up to this
+FF_PASS_GAP = 3.0                    # the main loop never starts a pass sooner than this after the last one (its old floor)
+FF_BOOKS_MAX = 100                   # Kalshi's batch limit; one shared call covers every hot ticker
+FF_TLS = threading.local()
+FF = {"calls": {"score": [], "book": []}, "fails": {}, "next": {}, "hot": (0.0, {}), "sig": {}, "lock": threading.Lock(),
+      "wake": threading.Event(), "stats": {"score_reads": 0, "score_new": 0, "book_reads": 0, "book_new": 0, "fails": 0, "skipped_budget": 0},
+      "last_ok": {}, "bsig": {}}
+
+
+def fast_feed_on():
+    """True when the fast feed spring may act (kill switch `fast_score_off` clean). Killed, junk or unreadable = False = the old cadence."""
+    try:
+        return lv_flag("fast_score_off") is True
+    except Exception:
+        return False
+
+
+def ff_time_level(info):
+    """0 outside the late window; 1 in the last FF_LATE_MIN minutes of regulation or the last FF_HALF_MIN minutes of a half;
+    2 in the last FF_LAST_MIN minute or in overtime. From a score row (state, frac, detail, sport). Never raises."""
+    try:
+        if not info or info.get("state") != "in":
+            return 0
+        if str(info.get("detail") or "").startswith("OT"):
+            return 2
+        frac = info.get("frac")
+        if frac is None:
+            return 0
+        code = info.get("sport") or ""
+        n_per = int((SPORTS.get(code) or {}).get("periods") or 4)
+        total = PERIOD_MIN.get(code, 15) * n_per
+        left = float(frac) * total
+        if left <= FF_LAST_MIN:
+            return 2
+        if left <= FF_LATE_MIN:
+            return 1
+        if n_per in (2, 4) and 0 < left - total / 2 <= FF_HALF_MIN:
+            return 1
+        return 0
+    except Exception:
+        return 0
+
+
+def ff_close(info):
+    """Is the game within a swing the sport can erase quickly? Unknown sport or an unreadable score counts as close (faster, never slower)."""
+    try:
+        sw = FF_SWING.get((info or {}).get("sport") or "")
+        if sw is None:
+            return True
+        return abs(int(info["me"]) - int(info["opp"])) <= sw
+    except Exception:
+        return True
+
+
+def ff_level(info, held=False):
+    """How urgent this game is, 0 (normal cadence) to 3 (fastest). Never goes DOWN when the game gets later, closer or when we hold something."""
+    if not info or info.get("state") != "in":
+        return 0
+    tl, close = ff_time_level(info), ff_close(info)
+    lvl = 1 if held else 0
+    if tl >= 1:
+        lvl = max(lvl, 1)
+        if close:
+            lvl = max(lvl, 2)
+            if tl >= 2 or held:
+                lvl = 3
+    return lvl
+
+
+def ff_interval(level, normal):
+    """Seconds between reads at this level. Level 0 = `normal` (the old cadence). Never slower than `normal`, never faster than FF_FLOOR_S."""
+    if level <= 0 or normal <= FF_FLOOR_S:
+        return normal
+    return min(normal, max(FF_FLOOR_S, FF_LEVEL_S.get(min(int(level), 3), normal)))
+
+
+def ff_backoff(fails, normal):
+    """After `fails` bad reads in a row: 0 for none; the OLD cadence for the first, then doubling up to FF_BACKOFF_MAX (fail-soft, never faster than old)."""
+    if fails < 1:
+        return 0.0
+    return min(FF_BACKOFF_MAX, max(normal, 1.0) * 2 ** (fails - 1))
+
+
+def ff_jitter(secs, rnd=None):
+    """`secs` stretched or shrunk by up to FF_JITTER, but never under FF_FLOOR_S (an old, slower cadence is only stretched)."""
+    r = random.random() if rnd is None else rnd
+    v = secs * (1 + (r - 0.5) * 2 * FF_JITTER)
+    return max(v, min(secs, FF_FLOOR_S)) if secs <= FF_FLOOR_S * 1.2 else max(v, FF_FLOOR_S)
+
+
+def ff_budget_ok(kind, now=None):
+    """True when one more fast read of this kind fits under the per-minute cap."""
+    now = now or time.time()
+    with FF["lock"]:
+        FF["calls"][kind] = [t for t in FF["calls"][kind] if now - t < 60]
+        return len(FF["calls"][kind]) < FF_CAPS[kind]
+
+
+def ff_budget_note(kind, now=None):
+    with FF["lock"]:
+        FF["calls"][kind].append(now or time.time())
+
+
+def ff_exposure_tickers():
+    """The picks of every held combo, every single position, and (through the combos they rest on) every resting sell: from what the last
+    account read left in memory. Never fetches, never raises."""
+    out = set()
+    try:
+        out.update(t for t, _ in held_for_credits() if t)
+        for ct in list((MINE.get("tp") or {})):
+            for (_, tk), _ in ((MINE.get("hold") or {}).get(ct) or {}).get("need") or []:
+                if tk:
+                    out.add(tk)
+    except Exception:
+        pass
+    return out
+
+
+def ff_hot(now=None, force=False):
+    """{league: {'level': highest level, 'games': {game: level}, 'tickers': {ticker: level}, 'held': {game, ...}}} for every league with a game that is
+    hot right now, from the cached scores and what we hold (no fetch). Empty when the switch is off. Cached for one second."""
+    now = now or time.time()
+    if not fast_feed_on():
+        return {}
+    at, got = FF["hot"]
+    if not force and 0 <= now - at < 1.0:
+        return got
+    if getattr(FF_TLS, "busy", False):                       # leg_score below may read scores, which asks us for their age: answer plainly
+        return got
+    FF_TLS.busy = True
+    out = {}
+    try:
+        held_by_game = {}
+        for t in ff_exposure_tickers():
+            sc = leg_score({"ticker": t, "side": "yes"})
+            if sc and sc.get("game"):
+                code = ticker_sport(t) or LEAGUE["code"]
+                held_by_game.setdefault((code, sc["game"]), set()).add(t)
+        for code, got_by in list(SCORES_BY.items()):
+            if now - (got_by.get("at") or 0) > 300:
+                continue
+            seen = set()
+            for infos in list((got_by.get("by") or {}).values()):
+                for i in infos if isinstance(infos, list) else [infos]:
+                    gid = i.get("game") if isinstance(i, dict) else None
+                    if gid is None or gid in seen:
+                        continue
+                    seen.add(gid)
+                    held = (code, gid) in held_by_game
+                    lvl = ff_level(i, held)
+                    if lvl > 0:
+                        h = out.setdefault(code, {"level": 0, "games": {}, "tickers": {}, "held": set()})
+                        h["level"] = max(h["level"], lvl)
+                        h["games"][gid] = lvl
+                        for t in held_by_game.get((code, gid), ()):
+                            h["tickers"][t] = lvl
+                            h["held"].add(gid)
+        hot_codes = set(out)                                  # the winner market of each hot, close game: priced fast even with nothing held
+        for ev, t in list(EVENT_TICK.items()):
+            code = ticker_sport(t) or LEAGUE["code"]
+            if code in hot_codes:
+                sc = leg_score({"ticker": t, "side": "yes"})
+                lvl = out[code]["games"].get(sc.get("game")) if sc else None
+                if lvl and lvl >= 2:
+                    out[code]["tickers"].setdefault(t, lvl)
+    except Exception:
+        out = {}
+    finally:
+        FF_TLS.busy = False
+    FF["hot"] = (now, out)
+    return out
+
+
+def ff_scores_age(code, base):
+    """How old this league's scores may be before the next read: `base` (the old age) unless a game in it is hot, then the faster of the two,
+    with the back-off after bad reads. A trading guard's own explicit age never comes through here."""
+    try:
+        if not fast_feed_on():
+            return base
+        lvl = (ff_hot().get(code) or {}).get("level", 0)
+        age = ff_interval(lvl, base)
+        return max(age, ff_backoff(FF["fails"].get(("score", code), 0), base)) if age < base else base
+    except Exception:
+        return base
+
+
+def ff_game_level(ticker):
+    """The urgency level of the game this ticker is on (0 when not hot or the switch is off); display only (the game page's refresh pace)."""
+    try:
+        if not fast_feed_on():
+            return 0
+        sc = leg_score({"ticker": ticker, "side": "yes"})
+        if not sc:
+            return 0
+        code = ticker_sport(ticker) or LEAGUE["code"]
+        return int(((ff_hot().get(code) or {}).get("games") or {}).get(sc.get("game"), 0))
+    except Exception:
+        return 0
+
+
+def ff_note_fail(kind, key):
+    FF["fails"][(kind, key)] = FF["fails"].get((kind, key), 0) + 1
+    FF["stats"]["fails"] += 1
+
+
+def ff_due(kind, key, interval, normal, now, rnd=None):
+    """Is this lane due now? Sets the next time (jittered, with the back-off) when it says yes."""
+    nxt = FF["next"].get((kind, key), 0.0)
+    if now < nxt:
+        return False
+    wait = max(interval, ff_backoff(FF["fails"].get((kind, key), 0), normal))
+    FF["next"][(kind, key)] = now + (ff_jitter(wait, rnd) if wait < normal or FF["fails"].get((kind, key), 0) == 0 else wait)
+    return True
+
+
+def ff_scores_step(code, h, now, normal=None):
+    """One fast score read for one hot league if it is due and the budget allows. Returns True when a read went out."""
+    normal = SCORES_MAX_AGE if normal is None else normal
+    iv = ff_interval(h["level"], normal)
+    if iv >= normal and not FF["fails"].get(("score", code)):
+        return False
+    if not ff_due("score", code, iv, normal, now):
+        return False
+    if not ff_budget_ok("score", now):
+        FF["stats"]["skipped_budget"] += 1
+        return False
+    ff_budget_note("score", now)
+    before = SCORES_BY.get(code) or {"at": 0, "by": {}}
+    SCORES_TLS.ok = True
+    try:
+        fetch_scores(max_age=0, code=code)
+    except Exception:
+        SCORES_TLS.ok = False
+    after = SCORES_BY.get(code) or {"at": 0, "by": {}}
+    good = bool(getattr(SCORES_TLS, "ok", True)) and after.get("at", 0) > before.get("at", 0) and not (before.get("by") and not after.get("by"))
+    FF["stats"]["score_reads"] += 1
+    if good:
+        FF["fails"].pop(("score", code), None)
+        FF["last_ok"][("score", code)] = now
+        sig = ff_board_sig(after, h["games"])
+        if FF["sig"].get(("score", code)) not in (None, sig):
+            FF["stats"]["score_new"] += 1
+            if h["held"] and any(h["games"].get(g, 0) >= 2 for g in h["held"]):
+                FF["wake"].set()                   # a held, late and close game moved: let the main loop look again (it keeps its own minimum gap)
+        FF["sig"][("score", code)] = sig
+    else:
+        if before.get("by") and not after.get("by"):
+            SCORES_BY[code] = before                # a 429 or error page saves an empty board; keep the last good one (and its honest age)
+        ff_note_fail("score", code)
+    return True
+
+
+def ff_board_sig(got, games):
+    """What changes when a hot game moves: score, period and clock text, the ball. Memory only."""
+    out = []
+    for infos in (got.get("by") or {}).values():
+        for i in infos if isinstance(infos, list) else [infos]:
+            if isinstance(i, dict) and i.get("game") in games:
+                out.append((i.get("game"), i.get("me"), i.get("opp"), i.get("detail"), i.get("ball")))
+    return tuple(sorted(out, key=str))
+
+
+def ff_books_step(hot, now, normal=60.0):
+    """One shared order-book read for every hot ticker (at most FF_BOOKS_MAX), at the fastest level among them, if due and the budget allows.
+    Stands down while Kalshi has the account on cooldown. Kept through `_book_keep`, so every consumer sees the same numbers."""
+    tickers = {}
+    for code, h in hot.items():
+        for t, lvl in h["tickers"].items():
+            tickers[t] = max(lvl, tickers.get(t, 0))
+    if not tickers:
+        return False
+    lvl = max(tickers.values())
+    iv = ff_interval(lvl, 5.0)                    # the old cadence of this lane is the main loop's 5 s
+    if acct_cooldown_left() > 0:
+        return False
+    if not ff_due("book", "all", iv, 5.0, now):
+        return False
+    if not ff_budget_ok("book", now):
+        FF["stats"]["skipped_budget"] += 1
+        return False
+    ff_budget_note("book", now)
+    want = sorted(tickers, key=lambda t: (-tickers[t], t))[:FF_BOOKS_MAX]
+    before = {t: (BOOK_DEPTH.get(t) or (0, None))[1] for t in want}
+    got = set(books_batch(want)) if len(want) > 1 else ({want[0]} if book_depth(want[0], max_age=0) else set())
+    FF["stats"]["book_reads"] += 1
+    if want and not got:
+        ff_note_fail("book", "all")
+        return True
+    FF["fails"].pop(("book", "all"), None)
+    FF["last_ok"][("book", "all")] = now
+    for t in got:
+        cur = (BOOK_DEPTH.get(t) or (0, None))[1]
+        if before.get(t) is not None and cur is not None and (cur.get("bid"), cur.get("ask")) != (before[t].get("bid"), before[t].get("ask")):
+            FF["stats"]["book_new"] += 1
+    return True
+
+
+def ff_tick(now=None):
+    """One pass of the fast lane: the score of each hot league, then the shared order books. Never raises; returns how many reads went out."""
+    n = 0
+    try:
+        now = now or time.time()
+        hot = ff_hot(now, force=True)
+        for code, h in hot.items():
+            n += 1 if ff_scores_step(code, h, now) else 0
+        n += 1 if ff_books_step(hot, now) else 0
+    except Exception as err:
+        print("fast feed:", type(err).__name__, err)
+    return n
+
+
+def ff_wait(wait, started):
+    """The main loop's pause between passes. Off = plain `time.sleep(wait)`. On = it ends early when the fast lane saw a held, late and close game
+    move, but never sooner than FF_PASS_GAP seconds after the pass began (the old floor), so passes are not run faster than before."""
+    if not fast_feed_on():
+        time.sleep(wait)
+        return
+    if FF["wake"].wait(wait):
+        FF["wake"].clear()
+        time.sleep(max(0.0, FF_PASS_GAP - (time.time() - started)))
+
+
+def ff_status():
+    """One line of counters for the log (counts only): reads, how many found something new, failures."""
+    s = FF["stats"]
+    return (f"fast feed: scores {s['score_reads']} reads / {s['score_new']} new, books {s['book_reads']} reads / {s['book_new']} new, "
+            f"{s['fails']} failed, {s['skipped_budget']} held back by the budget")
+
+
+def ff_loop(stop=None):
+    """The fast lane thread: every half second, see which leagues and tickers are hot and read the ones that are due. Idle (one cheap memory check) when nothing is hot."""
+    last_log = 0.0
+    while not (stop and stop.is_set()):
+        try:
+            ff_tick()
+            now = time.time()
+            if now - last_log > 600 and (FF["stats"]["score_reads"] or FF["stats"]["book_reads"]):
+                last_log = now
+                print(ff_status())
+        except Exception as err:
+            print("fast feed:", type(err).__name__, err)
+        time.sleep(0.5)
+
+
+def ff_start():
+    """Start the fast lane thread (the watcher's main process only; never the Pi, never the web app). Safe to call twice."""
+    if FF.get("thread") and FF["thread"].is_alive():
+        return
+    t = threading.Thread(target=ff_loop, daemon=True, name="fastfeed")
+    FF["thread"] = t
+    t.start()
 
 
 # The AHL's own public score feed (the JSON its website's score widgets read, run by HockeyTech): ESPN has no
@@ -12715,7 +13087,7 @@ def autosell_pass():
 
 # ---- the Raspberry Pi watcher (see watcher/combo_watcher.py) ----
 NTFY = "https://ntfy.sh"
-WATCHER_SYNCED = ("hedge_share_off", "bankroll", "ride", "tp_follow", "tp_auto", "tp_ladder", "refresh_secs", "auto_sell", "auto_cap",
+WATCHER_SYNCED = ("fast_score_off", "hedge_share_off", "bankroll", "ride", "tp_follow", "tp_auto", "tp_ladder", "refresh_secs", "auto_sell", "auto_cap",
                   "flex_sell", "flex_learn", "flex_backstop", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "fullslate", "look_ahead_off", "ltt_sizing_off", "pooled_gate_off", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "resting_take_profit", "hold_veto_live", "slate_manage_live", "refused_tol_off", "dd_split_gate", "dd_split_gate_off", "slate_feed_off", "slate_manage_live_off", "live_posterior_off", "live_cut_off", "sell_retry_spring_off", "single_nudge_off", "evidence_pacing_off", "cell_skip_off", "learned_guards", "mkt_hold",
                   "auto_hedge", "hedge_cap", "prefer_hedge", "notify_value", "notify_price", "notify_cash", "notify_news",
                   "killer_mode", "maker_mode", "accept_pct", "size_min", "size_max", "budget", "include_live", "live_min",
@@ -17207,6 +17579,7 @@ def settings_page(all_games, days, counts):
                         + switch("single_nudge_off", "Turn OFF the single-game panel nudge (otherwise a small share of pre-game single bets is ranked a little higher when the panel is built, more as the settled record shows singles beating their cost after fees; the total stake and every limit stay the same)")
                         + switch("look_ahead_off", "Turn OFF look-ahead (otherwise, in the evening and overnight, full auto may also buy single bets on tomorrow's games when their prices and sportsbook lines look good; they use a small share of the daily cap of their own and every limit stays the same)")
                         + switch("ltt_sizing_off", "Turn OFF evidence-scaled sizing of live entries and resting sells (otherwise their stake, count and pacing start small and grow or shrink with the pooled record; every limit, floor and Pause stays the same)")
+                        + switch("fast_score_off", "Turn OFF the fast live feed (otherwise scores and Kalshi prices are read every 2.5 to 5 seconds in the last minutes of a close game and for games where you hold a bet; turned off, the normal pace is back. It never changes a price, a limit or a safety check)")
                         + switch("cell_skip_off", "Turn OFF skipping losing bet types (otherwise Full auto leaves out new bets from a league and bet type, such as NBA combos, whose own settled record after fees is clearly negative; a small share still goes through so it can recover)")
                         + switch("evidence_pacing_off", "Turn OFF evidence pacing (otherwise autopilot, the exit tuner, Smart Buy and the minimum-edge bars pace themselves by new settled results and by how sure the record is, not by the clock; every safety limit stays)")
                         + switch("hedge_share_off", "Turn OFF the per-game hedge choice (otherwise the app can hedge a bet when that beats both selling and holding, even if it locks in less than 95% of the sale offer; turned off, the old 95% rule is back)")
