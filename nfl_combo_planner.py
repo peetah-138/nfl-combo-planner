@@ -44,6 +44,7 @@ CFG = {
     "ltt_sizing_off": False,      # KILL SWITCH for evidence-scaled sizing of live entries (LTT) and resting sells (RTS) (MONEY). Default False = stake, count and pacing scale with the pooled evidence (small from day one); True, junk or unreadable = the old fixed shares.
     "cell_skip_off": False,   # KILL SWITCH for the cell skip (MONEY, skip-only): default False = Full auto leaves out a new bet from a league and bet-type cell (combo or single) whose own settled record after fees is clearly negative (20+ bets, a day-clustered one-sided 95% upper bound under -2%), apart from a small share that still goes through so the cell can recover. True, junk or an unreadable settings file = off = exactly the old behaviour.
     "evidence_pacing_off": False,   # KILL SWITCH for evidence pacing (MONEY): default False = the calendar pacing limits (autopilot 24-hour step counts, the exit tuner's weekly/daily timers, Smart Buy's hourly look, the paper book's per-game cap, smart sell more's floor/checks) and the fixed edge bars follow NEW settled evidence instead of the clock; True = the old fixed numbers. Junk or unreadable settings read as off (old behaviour).
+    "hedge_share_off": False,      # KILL SWITCH for retiring the fixed 95%-of-cash-out hedge bar (HEDGE_LOCK_SHARE) from the per-game chooser's inputs (MONEY). Default False = on: the chooser sees the hedge whenever a real offer, its chance and its risk scale are known and lets its own cents-per-contract comparison (hedge vs sell vs hold, beat HOLD by the margin) decide. True, junk or unreadable settings = the old fixed bar gates the chooser's hedge exactly as before.
     "pooled_gate_off": False,      # KILL SWITCH for the pooled hierarchical evidence gate (MONEY). Default False = on: each league's evidence is shrunk toward the all-leagues pool by n/(n+k) and the live share of the chooser, the combo cut-off blend and the knob tuner grow smoothly from a small day-one share instead of waiting for n=30 results of their own. True, junk or unreadable settings = the old fixed per-league minimums run exactly as before.
     "slate_manage_live_off": False,   # KILL SWITCH for the slate hold-back on chooser actions (MONEY, hold-back only). Default False = a small share of slate-piece chooser actions is held back from day one, growing when the slate record says holding beat the action, backing off to none at QUALIFIES. True = no hold-back (the chooser alone decides). Unreadable settings hold back.
     "dd_split_gate": False,       # RETIRED (replaced by the kill switch dd_split_gate_off; nothing reads this key any more). Was: OFF by default (double-down split accounting, MONEY, RESERVED): the one switch any future read of the split record that could ENABLE or ENLARGE a buy (the double-down gate) must sit behind. Read strictly (`dd_split_gate_on`). Nothing reads it yet
@@ -322,7 +323,7 @@ PRIMARY_SPORTS = ("nfl", "nba", "nhl", "ncaaf")        # on the sport picker; th
 def sport_rule(ticker, key, default):
     """A betting rule for the sport this pick is in (e.g. soccer's draw-aware thresholds)."""
     return (LEAGUES.get(ticker_sport(ticker)) or LG()).get(key, default)
-SHARED_KEYS = ("fullslate", "look_ahead_off", "ltt_sizing_off", "pooled_gate_off", "kalshi_key_id", "odds_key", "bankroll", "auto_cash", "cash_every", "ride", "tp_follow", "tp_auto", "tp_ladder", "watcher_code", "auto_sell", "auto_cap", "flex_sell", "flex_learn", "flex_backstop", "auto_hedge", "hedge_cap", "prefer_hedge", "size_auto", "notify_value", "notify_price", "notify_cash", "notify_news", "killer_mode", "maker_mode", "hub_ui", "refresh_secs", "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "panel_live", "line_model", "tp_v2", "panel_rank_dollars", "idea_bar_strict", "smart_buy_gate", "ideas_shown", "knobs_live", "learned_guards", "mkt_hold", "stop_loss_mode", "overlap_guard", "overlap_n", "overlap_pct", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "resting_take_profit", "hold_veto_live", "slate_manage_live", "refused_tol_off", "dd_split_gate", "dd_split_gate_off", "slate_feed_off", "slate_manage_live_off", "live_posterior_off", "live_cut_off", "sell_retry_spring_off", "single_nudge_off", "evidence_pacing_off", "cell_skip_off")
+SHARED_KEYS = ("fullslate", "look_ahead_off", "ltt_sizing_off", "pooled_gate_off", "hedge_share_off", "kalshi_key_id", "odds_key", "bankroll", "auto_cash", "cash_every", "ride", "tp_follow", "tp_auto", "tp_ladder", "watcher_code", "auto_sell", "auto_cap", "flex_sell", "flex_learn", "flex_backstop", "auto_hedge", "hedge_cap", "prefer_hedge", "size_auto", "notify_value", "notify_price", "notify_cash", "notify_news", "killer_mode", "maker_mode", "hub_ui", "refresh_secs", "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "panel_live", "line_model", "tp_v2", "panel_rank_dollars", "idea_bar_strict", "smart_buy_gate", "ideas_shown", "knobs_live", "learned_guards", "mkt_hold", "stop_loss_mode", "overlap_guard", "overlap_n", "overlap_pct", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "resting_take_profit", "hold_veto_live", "slate_manage_live", "refused_tol_off", "dd_split_gate", "dd_split_gate_off", "slate_feed_off", "slate_manage_live_off", "live_posterior_off", "live_cut_off", "sell_retry_spring_off", "single_nudge_off", "evidence_pacing_off", "cell_skip_off")
 
 
 def next_league():
@@ -12714,7 +12715,7 @@ def autosell_pass():
 
 # ---- the Raspberry Pi watcher (see watcher/combo_watcher.py) ----
 NTFY = "https://ntfy.sh"
-WATCHER_SYNCED = ("bankroll", "ride", "tp_follow", "tp_auto", "tp_ladder", "refresh_secs", "auto_sell", "auto_cap",
+WATCHER_SYNCED = ("hedge_share_off", "bankroll", "ride", "tp_follow", "tp_auto", "tp_ladder", "refresh_secs", "auto_sell", "auto_cap",
                   "flex_sell", "flex_learn", "flex_backstop", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "fullslate", "look_ahead_off", "ltt_sizing_off", "pooled_gate_off", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "resting_take_profit", "hold_veto_live", "slate_manage_live", "refused_tol_off", "dd_split_gate", "dd_split_gate_off", "slate_feed_off", "slate_manage_live_off", "live_posterior_off", "live_cut_off", "sell_retry_spring_off", "single_nudge_off", "evidence_pacing_off", "cell_skip_off", "learned_guards", "mkt_hold",
                   "auto_hedge", "hedge_cap", "prefer_hedge", "notify_value", "notify_price", "notify_cash", "notify_news",
                   "killer_mode", "maker_mode", "accept_pct", "size_min", "size_max", "budget", "include_live", "live_min",
@@ -17208,6 +17209,7 @@ def settings_page(all_games, days, counts):
                         + switch("ltt_sizing_off", "Turn OFF evidence-scaled sizing of live entries and resting sells (otherwise their stake, count and pacing start small and grow or shrink with the pooled record; every limit, floor and Pause stays the same)")
                         + switch("cell_skip_off", "Turn OFF the cell skip (otherwise Full auto leaves out new bets from a league and bet type, such as NBA combos, whose own settled record after fees is clearly negative; a small share still goes through so it can recover)")
                         + switch("evidence_pacing_off", "Turn OFF evidence pacing (otherwise autopilot, the exit tuner, Smart Buy and the minimum-edge bars pace themselves by new settled results and by how sure the record is, not by the clock; every safety limit stays)")
+                        + switch("hedge_share_off", "Turn OFF the per-game hedge choice (otherwise the chooser weighs a hedge against selling and holding itself, in cents per contract for that one bet, instead of first requiring the hedge to lock in 95% of the cash-out; turned off, that fixed 95% bar gates the chooser's hedge again)")
                         + switch("pooled_gate_off", "Turn OFF the pooled evidence gate (otherwise a league with few results borrows strength from all leagues together and its per-game sell, cut and hedge share, combo cut-off and self-tuning start small and grow smoothly as results come in; turned off, each league waits for its own 20 to 40 results as before)")
                         + switch("slate_manage_live_off", "Turn OFF the weekly slate hold-back (otherwise a small share of per-game chooser actions on slate pieces is held back, more when holding did better, none once the slate record says the actions beat holding)")
                         + switch("live_posterior_off", "Turn OFF the live win-chance blend (otherwise each game keeps one live chance per pick, the model blended with the Kalshi price and pulled toward it until its own record earns trust)")
@@ -41124,7 +41126,40 @@ def _chooser_score(legs, now):
     return "fresh", ""
 
 
+def hedge_share_on():
+    """The kill switch `hedge_share_off` (default False = on), strict shared read: True only on a clean False. True, junk or an unreadable settings file
+    = off, and the old fixed bar (`HEDGE_LOCK_SHARE`, self-tuned per league) gates the chooser's hedge exactly as before."""
+    try:
+        return kill_allows("hedge_share_off") is True
+    except Exception:
+        return False
+
+
+def hedge_share_retired(inp):
+    """PURE apart from the switch read. True when the per-game chooser may decide a hedge on its own numbers instead of the fixed share bar: the switch
+    is on AND every number `combo_decide` weighs hedge against sell and hold with is known for THIS bet (a fresh score, its chance, its risk scale, what
+    was paid, a real sell offer and the slip). Anything missing or unreadable = False, so the old 95% bar (`hedge_beats`) stays in charge (fail closed).
+    It lifts only that one prefilter: the hedge must still lock in what was paid, fit the hedge cap, cover the whole position, and then beat HOLD by the
+    chooser's margin AND beat the sale on cents per contract, inside the action's own gate or graduated slice. Never raises."""
+    try:
+        if not isinstance(inp, dict) or inp.get("score") != "fresh" or inp.get("bid_src") == "probe":
+            return False                                 # a practice (probe) price is evidence only, never a real offer to weigh a hedge against
+        for k in ("q", "lam", "cost_c", "bid_c", "slip"):
+            v = _chn(inp.get(k))
+            if v is None or not math.isfinite(v):
+                return False
+        return hedge_share_on()
+    except Exception:
+        return False
+
+
 def _chooser_inputs(t, h, now=None, probe_ok=False):
+    """The facts `combo_decide` needs for one held combo (see `_chooser_inputs_x`). Every caller but `chooser_hedge_pick` comes through here, so none of
+    them is ever shown a hedge the old 95% bar kept out: a hedge that cannot be placed can never make a sale stand down."""
+    return _chooser_inputs_x(t, h, now, probe_ok, False)
+
+
+def _chooser_inputs_x(t, h, now=None, probe_ok=False, retired_hedge=False):
     """The facts `combo_decide` needs for one held combo, read from memory only (never a fetch, a file write, a confirm counter or a log).
     `probe_ok` (only the record-only chooser_cycle and the ask nominee chooser_ask_nominee pass it): when no real sell offer is held, a fresh chooser-probe offer fills bid_c and
     slip so the row carries evidence. Every decision path (live sell, cut, hedge, double down) keeps the default and sees real offers only."""
@@ -41153,7 +41188,8 @@ def _chooser_inputs(t, h, now=None, probe_ok=False):
     if CFG.get("auto_hedge") and pays and pays > 0 and cost is not None and not restriction_holding("buy"):
         hg = hedge_for(t)
         if (hg and hg.get("n") and abs(hg["n"] - pays) <= 0.011 and hg["locked"] >= hedge_lock_cost(tks) * cost
-                and hg["cost"] <= hedge_cap_now() and (whole is None or hedge_beats(hg, whole, tks))):
+                and hg["cost"] <= hedge_cap_now()
+                and (whole is None or hedge_beats(hg, whole, tks) or (retired_hedge and hedge_share_retired(inp)))):
             inp["hedge_c"] = 100.0 * hg["locked"] / pays * KNOB_HAIRCUT["hedge"]
     return inp
 
@@ -43514,7 +43550,7 @@ def chooser_hedge_pick(t, h, now=None):
         hh = h if src == "gate" else _grad_shrunk(t, h)[0]
         if hh is None:
             return None
-        inp = _chooser_inputs(t, hh, now)
+        inp = _chooser_inputs_x(t, hh, now, False, True)
         if not inp.get("live"):
             return None
         dec = combo_decide(inp, {"edge_c": CHOOSER["edge_c"]})
