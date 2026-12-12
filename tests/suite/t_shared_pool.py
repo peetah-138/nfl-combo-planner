@@ -388,6 +388,14 @@ def G():
     ok("G symlinked pack folder refused", E.sp_sync(NOW, ex)["got"] is False)
     ok("G import itself refuses a symlink", E.sp_import_pack(os.path.join(f4, "pack", "analysis_pack.json"), NOW)["ok"] is False)
     ok("G git runs with symlinks off", "core.symlinks=false" in func_src("_sp_git"))
+    ok("G real reader refuses the symlinked pack", E._sp_read_pack(f4) is None and E._sp_read_pack(f5) is None)
+    # hard link: a pre-existing destination that is a hard link to a victim must not be modified
+    f8 = tempfile.mkdtemp(); ex = outbox_for(f8); pseudo = E.sp_pseudonym(); day = E.sp_day(NOW)
+    hv = os.path.join(away, "hard_victim.txt"); open(hv, "w").write("keep")
+    os.makedirs(os.path.join(f8, "contrib", pseudo)); os.link(hv, os.path.join(f8, "contrib", pseudo, "%s.json" % day))
+    st = E.sp_sync(NOW, ex)
+    ok("G hard-linked destination is replaced, victim untouched", open(hv).read() == "keep" and st["sent"], st)
+
     def mutated2(name, pairs):
         real = getattr(E, name); src = func_src(name)
         for o, n in pairs:
@@ -396,20 +404,28 @@ def G():
             src = src.replace(o, n)
         exec(src, E.__dict__); m = getattr(E, name); setattr(E, name, real)
         return m
-    m = mutated2("_sp_copy_in", [("    if os.path.islink(d1):\n        return False\n", ""), ("    if not os.path.realpath(d).startswith(base + os.sep) or os.path.realpath(d1) != d1:", "    if False:")])
-    f6 = tempfile.mkdtemp(); aw2 = tempfile.mkdtemp(); os.symlink(aw2, os.path.join(f6, "contrib")); src = os.path.join(aw2, "s.json"); open(src, "w").write("{}")
-    ok("G mutant (sub-folder symlink not checked) caught", m is not None and m(f6, "contrib", "0123456789abcdef", src, "x.json") is True and os.path.exists(os.path.join(aw2, "0123456789abcdef", "x.json")))
-    m = mutated("_sp_copy_in", "    if os.path.islink(dst):\n        os.unlink(dst)\n", "")
-    f7 = tempfile.mkdtemp(); vic = os.path.join(tempfile.mkdtemp(), "v.txt"); open(vic, "w").write("keep"); os.makedirs(os.path.join(f7, "contrib", "0123456789abcdef"))
-    os.symlink(vic, os.path.join(f7, "contrib", "0123456789abcdef", "x.json"))
+    srcf = os.path.join(away, "s.json"); open(srcf, "w").write("{}")
+    m = mutated2("_sp_copy_in", [('os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=dfd)', 'os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600, dir_fd=dfd)'),
+                                 ('            tmp = ".tmp-%s-%d" % (name, os.getpid())', '            tmp = name'), ("                os.unlink(tmp, dir_fd=dfd)", "                pass")])
+    f9 = tempfile.mkdtemp(); hv2 = os.path.join(away, "hv2.txt"); open(hv2, "w").write("keep"); os.makedirs(os.path.join(f9, "contrib", "0123456789abcdef"))
+    os.link(hv2, os.path.join(f9, "contrib", "0123456789abcdef", "x.json"))
+    if m:
+        m(f9, "contrib", "0123456789abcdef", srcf, "x.json")
+    ok("G mutant (write straight into the existing file) is caught: it would corrupt the hard-linked victim", m is not None and open(hv2).read() == "{}")
+    m = mutated2("_sp_dir_fd", [("os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW", "os.O_RDONLY | os.O_DIRECTORY")])
+    f10 = tempfile.mkdtemp(); aw3 = tempfile.mkdtemp(); os.symlink(aw3, os.path.join(f10, "contrib"))
+    mfd = m(f10, ["contrib"]) if m else None
+    ok("G mutant (symlinked folder followed) is caught", mfd is not None)
+    if mfd is not None:
+        os.close(mfd)
+    ok("G real code refuses a symlinked intermediate folder", E._sp_dir_fd(f10, ["contrib"]) is None and E._sp_copy_in(f10, "contrib", "0123456789abcdef", srcf, "x.json") is False and os.listdir(aw3) == [])
+    m = mutated2("_sp_read_pack", [("os.O_RDONLY | os.O_NOFOLLOW, dir_fd=dfd", "os.O_RDONLY, dir_fd=dfd")])
+    ok("G mutant (pack file symlink followed) is caught", m is not None and m(f4) is not None)
+    E._sp_fd_ok_real = E._sp_fd_ok; E._sp_fd_ok = lambda: False
     try:
-        m(f7, "contrib", "0123456789abcdef", src, "x.json")
-    except OSError:
-        pass
-    ok("G destination mutant is still stopped by O_NOFOLLOW (belt and braces)", open(vic).read() == "keep")
-    m = mutated2("_sp_pack_path", [("or os.path.islink(f) ", ""), ("return f if os.path.realpath(f).startswith(base + os.sep) else None", "return f")])
-    ok("G mutant (pack file symlink not checked) caught", m is not None and m(f4) is not None)
-    ok("G real code refuses that same pack", E._sp_pack_path(f4) is None)
+        ok("G without directory-fd support the export is skipped, not crashed", E._sp_copy_in(tempfile.mkdtemp(), "contrib", "0123456789abcdef", srcf, "x.json") is False and E._sp_read_pack(f4) is None)
+    finally:
+        E._sp_fd_ok = E._sp_fd_ok_real
     # nothing configured, off, bad addresses
     fresh(); ex = E.sp_export(NOW)
     ok("G no pool set up: nothing leaves", E.sp_sync(NOW, ex)["sent"] is False and E.sp_sync(NOW, ex)["why"] == "no pool set up")

@@ -60561,39 +60561,83 @@ def _sp_git(args, cwd, timeout=90):
     return r.returncode == 0, ((r.stdout or "") + (r.stderr or ""))[-300:]
 
 
-def _sp_copy_in(root, sub, pseudo, src, name):
-    """Copy one outbox file to <root>/<sub>/<pseudo>/<name> without ever following a link in a shared (possibly attacker-writable) folder: refuses when
-    `sub` or the id folder is a symlink or resolves outside the pool root, replaces a symlinked destination instead of writing through it, and opens
-    the destination with O_NOFOLLOW. False = refused (nothing written)."""
-    base = os.path.realpath(root)
-    d1 = os.path.join(base, sub)
-    if os.path.islink(d1):
+def _sp_fd_ok():
+    """True only where directory-fd file calls and O_NOFOLLOW exist (macOS/Linux). Anywhere else the pool folder is simply not used (fail closed)."""
+    try:
+        return all(f in os.supports_dir_fd for f in (os.open, os.mkdir, os.rename, os.unlink)) and hasattr(os, "O_NOFOLLOW") and hasattr(os, "O_DIRECTORY")
+    except Exception:
         return False
-    os.makedirs(d1, exist_ok=True)
-    d = os.path.join(d1, pseudo)
-    if os.path.islink(d):
-        return False
-    os.makedirs(d, exist_ok=True)
-    if not os.path.realpath(d).startswith(base + os.sep) or os.path.realpath(d1) != d1:
-        return False
-    dst = os.path.join(d, name)
-    if os.path.islink(dst):
-        os.unlink(dst)
-    with open(src, "rb") as f:
-        data = f.read()
-    fd = os.open(dst, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0), 0o600)
-    with os.fdopen(fd, "wb") as g:
-        g.write(data)
-    return True
 
 
-def _sp_pack_path(root):
-    """The pack file inside the pool root, or None when it is missing, or it (or its folder) is a symlink, or it resolves outside the root."""
-    base = os.path.realpath(root)
-    d, f = os.path.join(base, "pack"), os.path.join(base, "pack", "analysis_pack.json")
-    if os.path.islink(d) or os.path.islink(f) or not os.path.isfile(f):
+def _sp_dir_fd(root, parts, create=False):
+    """Open <root>/<parts...> one component at a time through directory file descriptors with O_NOFOLLOW, so a symlink swapped in anywhere under
+    the shared folder (even between checks) is refused rather than followed. Returns an open fd (caller closes) or None."""
+    if not _sp_fd_ok():
         return None
-    return f if os.path.realpath(f).startswith(base + os.sep) else None
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    fd = os.open(os.path.realpath(root), os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        for name in parts:
+            try:
+                nxt = os.open(name, flags, dir_fd=fd)
+            except FileNotFoundError:
+                if not create:
+                    raise
+                os.mkdir(name, 0o700, dir_fd=fd)
+                nxt = os.open(name, flags, dir_fd=fd)
+            os.close(fd)
+            fd = nxt
+        return fd
+    except Exception:
+        os.close(fd)
+        return None
+
+
+def _sp_copy_in(root, sub, pseudo, src, name):
+    """Copy one outbox file to <root>/<sub>/<pseudo>/<name> in a shared (possibly attacker-writable) folder. Every folder is walked by directory fd
+    with O_NOFOLLOW (symlinked folders refused), and the file is written as a brand-new temp file (O_CREAT|O_EXCL|O_NOFOLLOW) then renamed over the
+    destination, so an existing destination is never opened for writing (a hard link or symlink there cannot be written through).
+    False = refused or unsupported (nothing written)."""
+    try:
+        dfd = _sp_dir_fd(root, [sub, pseudo], create=True)
+        if dfd is None:
+            return False
+        try:
+            with open(src, "rb") as f:
+                data = f.read()
+            tmp = ".tmp-%s-%d" % (name, os.getpid())
+            try:
+                os.unlink(tmp, dir_fd=dfd)
+            except OSError:
+                pass
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=dfd)
+            with os.fdopen(fd, "wb") as g:
+                g.write(data)
+                g.flush()
+                os.fsync(g.fileno())
+            os.replace(tmp, name, src_dir_fd=dfd, dst_dir_fd=dfd)
+            return True
+        finally:
+            os.close(dfd)
+    except Exception:
+        return False
+
+
+def _sp_read_pack(root):
+    """Bytes of <root>/pack/analysis_pack.json read through directory fds with O_NOFOLLOW, or None (missing, symlinked, too big, unsupported)."""
+    try:
+        dfd = _sp_dir_fd(root, ["pack"])
+        if dfd is None:
+            return None
+        try:
+            fd = os.open("analysis_pack.json", os.O_RDONLY | os.O_NOFOLLOW, dir_fd=dfd)
+        finally:
+            os.close(dfd)
+        with os.fdopen(fd, "rb") as f:
+            data = f.read(SP["pack_bytes"] + 1)
+        return data if len(data) <= SP["pack_bytes"] else None
+    except Exception:
+        return None
 
 
 def sp_sync(now=None, exp=None):
@@ -60639,9 +60683,9 @@ def sp_sync(now=None, exp=None):
                     st["why"] = "couldn't send"
                     return st
         st["sent"] = True
-        pk = _sp_pack_path(root)
-        if pk:
-            r = sp_import_pack(pk, now)
+        pk = _sp_read_pack(root)
+        if pk is not None:
+            r = sp_import_pack(None, now, data=pk)
             st["got"] = bool(r.get("ok"))
             st["why"] = r.get("why") or ""
         s = sp_state()
@@ -60768,17 +60812,19 @@ def sp_check_pack(raw, now, pub):
         return None, "unreadable"
 
 
-def sp_import_pack(path, now=None):
+def sp_import_pack(path, now=None, data=None):
     """Verify a downloaded pack file and, only if it passes, keep it as the one verified pack. {"ok": bool, "why": plain reason}. Anything junk,
     unreadable, unsigned, unexpired-or-not, too big, or from a newer version is ignored and the previously kept pack stays until it expires."""
     now = now or time.time()
     try:
         if not sp_on():
             return {"ok": False, "why": "off"}
-        if os.path.islink(path) or os.path.getsize(path) > SP["pack_bytes"]:
-            return {"ok": False, "why": "unreadable"}
-        with open(path, encoding="utf-8") as f:
-            raw = json.load(f)
+        if data is None:
+            if os.path.islink(path) or os.path.getsize(path) > SP["pack_bytes"]:
+                return {"ok": False, "why": "unreadable"}
+            with open(path, encoding="utf-8") as f:
+                data = f.read()
+        raw = json.loads(data)
         body, why = sp_check_pack(raw, now, sp_conf()["analyst_pubkey"])
         s = sp_state()
         s["got"] = dict(s.get("got") if isinstance(s.get("got"), dict) else {}, at=int(now), ok=bool(body), why=why)
