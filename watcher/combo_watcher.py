@@ -1028,6 +1028,7 @@ class ActBusy(Exception):
 RES_TTL_S = 25   # how long a Results copy is fresh (the webapp's RES_TTL)
 RES_FAIL_PAUSE_S = 30   # (#791) after a failed Results rebuild, none starts for this long
 RES_STALE_FAIL_S = 6 * 3600   # (#791) while Kalshi cannot be read, the last good copy is served, labelled, for up to this long
+RES_IDLE_WARM_S = 600   # (resfix) with nobody looking, the copy is still rebuilt this often: one rebuild (four Kalshi reads) per 10 min, so a first look never meets a cold build
 RES_WARM_S = 12  # the background loop rebuilds once a copy is this old, so a visit almost never meets a copy past RES_TTL_S
 
 
@@ -1037,7 +1038,9 @@ def res_warm_due(now, res, waiting):
     fetch, so the loop stands aside like Live's does (taps go first); it tries again on its next turn."""
     if waiting:
         return False
-    return now - res["asked"] < 900 and (now - res["at"] > RES_WARM_S or res["bgen"] != res["gen"])
+    if now - res["asked"] < 900 and (now - res["at"] > RES_WARM_S or res["bgen"] != res["gen"]):
+        return True
+    return now - max(res["at"], res.get("failat", 0)) > RES_IDLE_WARM_S   # nobody looking: a slow, bounded refresh (the loop also honours the failure pause)
 
 
 RES_YIELD_S = 2.0   # (#797) most a Results rebuild step waits, in total per step, for a waiting tap to take the account lock
@@ -4039,7 +4042,8 @@ def webapp_main():
                                            if k in A.SPORTS]})
 
     RES = {"v": None, "at": 0.0, "money": -1.0, "gen": 0, "bgen": -1, "busy": False, "asked": 0.0, "err": None, "done": threading.Condition()}
-    RES_TTL, RES_WAIT, RES_FIRST_WAIT, RES_STALE_MAX = RES_TTL_S, 8, 16, 900   # fresh 25 s; a rebuild is waited on 8 s (16 s the first time); a copy is never served past 15 min
+    RES_TTL, RES_WAIT, RES_FIRST_WAIT, RES_STALE_MAX = RES_TTL_S, 8, 20, 900   # fresh 25 s; a rebuild is waited on 8 s (20 s the first time, under the page's 25 s read limit; the page then asks again); a copy younger than 15 min is served without waiting
+    RES_OLD_MAX = RES_STALE_FAIL_S   # (resfix) a copy older than 15 min is still served, labelled with its age, while its rebuild runs: better than an error card
     RES_FAIL_PAUSE = RES_FAIL_PAUSE_S   # (#791) each rebuild is four Kalshi reads, so one that failed is not retried by every look (the 429s)
     RES_STALE_FAIL_MAX = RES_STALE_FAIL_S   # (#791) while Kalshi cannot be read, the last good copy is still better than nothing: served, labelled, for up to 6 h
 
@@ -4119,12 +4123,12 @@ def webapp_main():
             v2 = c["v"]
             if v2 is not None and c["money"] == m and c["bgen"] == c["gen"] and not c["err"]:
                 return v2
-            if v2 is not None and time.time() - c["at"] < (RES_STALE_FAIL_MAX if c["err"] == "account" else RES_STALE_MAX):
+            if v2 is not None and time.time() - c["at"] < (RES_STALE_FAIL_MAX if c["err"] == "account" else RES_OLD_MAX):   # (resfix) an old copy beats the building error: the rebuild keeps running behind it
                 return dict(v2, stale=True, age=int(time.time() - c["at"]), moved=c["money"] != m or m is None or c["err"] == "account",
                             failed=c["err"] == "account")   # moved: a sale/fill/settlement since this copy, so its money is out of date and the page says so at once
         if c["err"] == "account":
             return {"error": "Couldn't reach your Kalshi account just now, and there is no recent copy to show. Try again in a moment.", "building": True}
-        return {"error": "Results are still being worked out. Try again in a moment.", "building": True}
+        return {"error": "Results are still being worked out. Try again in a moment.", "building": True, "warming": True}   # (resfix) warming: the page shows a loading state and asks again by itself
 
     def res_warm_loop():
         """Keep the copy ready while someone has looked at Results lately (and build it once at start)."""
