@@ -68,6 +68,10 @@ E.hedge_for = lambda t, price=None: dict(HG["hg"]) if HG["hg"] else None
 CAP = {"v": 5.0}
 E.hedge_cap_now = lambda: CAP["v"]
 ALLOW = {"v": True}
+SW = {"cuthedge": True, "full": True}
+E.chooser_cuthedge_on = lambda: SW["cuthedge"]
+E._chooser_full_auto = lambda: SW["full"]
+E.ROLE_BACKUP = False
 E._chooser_allowed = lambda t, league, now, action: (ALLOW["v"], "gate" if ALLOW["v"] else "")
 E.doubled_seen = lambda t: False
 E._chooser_hedged = lambda t: False
@@ -162,6 +166,11 @@ def sec_c():
     ok("C bar fails, HEDGE not allowed for this bet: no hedge shown (sell/cut/hold decide)", inputs(16.0)["hedge_c"] is None)
     ok("C bar passes, HEDGE not allowed: unchanged (old rule, shown)", inputs(14.5)["hedge_c"] is not None)
     ALLOW["v"] = True
+    SW["cuthedge"] = False
+    ok("C bar fails, chooser hedge switch off: no hedge shown (it would never be acted on)", inputs(16.0)["hedge_c"] is None)
+    SW["cuthedge"] = True; SW["full"] = False
+    ok("C bar fails, Full auto off: no hedge shown", inputs(16.0)["hedge_c"] is None)
+    SW["full"] = True
     # the floors are untouched by the switch
     ok("C hedge under what was paid stays out even when retired", inputs(16.0, locked=9.0)["hedge_c"] is None)
     CAP["v"] = 1.0
@@ -263,6 +272,10 @@ def sec_f():
     E_ = E._chooser_allowed; E._chooser_allowed = lambda *a: 1 / 0
     ok("F mutant: allowed-check error handler returns True -> caught", m is not None and m(T, ["K"], NOW) is True and E._hedge_offer_allowed(T, ["K"], NOW) is False)
     E._chooser_allowed = E_
+    m = mutated("_hedge_offer_allowed", "not chooser_cuthedge_on() or ", "")
+    SW["cuthedge"] = False
+    ok("F mutant: chooser hedge switch not checked -> caught", m is not None and m(T, ["K"], NOW) is True and E._hedge_offer_allowed(T, ["K"], NOW) is False)
+    SW["cuthedge"] = True
     # the prefilter dropped unconditionally in _chooser_inputs
     real = E._chooser_inputs
     src = func_src("_chooser_inputs")

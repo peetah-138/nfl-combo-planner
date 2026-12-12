@@ -41157,6 +41157,8 @@ def _hedge_offer_allowed(t, tks, now):
     Used only for a hedge the retired 95% bar newly lets through: if HEDGE could not be acted on, showing it would make SELL and CUT stand down and the
     bet would be held where the old code sold it. Never raises; any doubt = False (the hedge is not offered, the chooser decides sell, cut or hold as before)."""
     try:
+        if not chooser_cuthedge_on() or ROLE_BACKUP or not _chooser_full_auto():
+            return False                                 # the same switches `chooser_hedge_pick` checks: with them off it never hedges
         return bool(_chooser_allowed(t, bet_key(tks), now, "HEDGE")[0]) and not doubled_seen(t) and not _chooser_hedged(t)
     except Exception:
         return False
