@@ -105,7 +105,7 @@ with sync_playwright() as pw:
         pg.locator(".gc").first.click()
         if not wait(pg, "$('#modal').classList.contains('push')&&!!document.querySelector('#sheet [data-scrub=win]')", 10): bad(f"{tag}: tapping a game card didn't push the game page with its chart")
         else:
-            time.sleep(.5); bx = pg.locator("#sheet [data-scrub=win]").bounding_box(); n0 = pg.evaluate("__haps.length"); y = bx["y"] + bx["height"] / 2
+            time.sleep(.5); pg.locator("#sheet [data-scrub=win]").scroll_into_view_if_needed(); time.sleep(.3); bx = pg.locator("#sheet [data-scrub=win]").bounding_box(); n0 = pg.evaluate("__haps.length"); y = bx["y"] + bx["height"] / 2
             pg.mouse.move(bx["x"] + bx["width"] * .2, y); pg.mouse.down()
             for k in range(10): pg.mouse.move(bx["x"] + bx["width"] * (.2 + k * .07), y); time.sleep(.08)
             st = pg.evaluate("({on:document.querySelector('#sheet [data-scrub]').classList.contains('on'),rd:document.querySelector('#sheet .sread').textContent,scrub:S.scrub})")
