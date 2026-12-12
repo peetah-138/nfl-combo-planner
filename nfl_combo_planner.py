@@ -41152,19 +41152,7 @@ def hedge_share_retired(inp):
         return False
 
 
-def _hedge_offer_allowed(t, tks, now):
-    """True only when the chooser could actually ACT on a hedge for this bet (its own HEDGE gate or graduated slice passed, no earlier double-down).
-    Used only for a hedge the retired 95% bar newly lets through: if HEDGE could not be acted on, showing it would make SELL and CUT stand down and the
-    bet would be held where the old code sold it. Never raises; any doubt = False (the hedge is not offered, the chooser decides sell, cut or hold as before)."""
-    try:
-        if not chooser_cuthedge_on() or ROLE_BACKUP or not _chooser_full_auto():
-            return False                                 # the same switches `chooser_hedge_pick` checks: with them off it never hedges
-        return bool(_chooser_allowed(t, bet_key(tks), now, "HEDGE")[0]) and not doubled_seen(t) and not _chooser_hedged(t)
-    except Exception:
-        return False
-
-
-def _chooser_inputs(t, h, now=None, probe_ok=False):
+def _chooser_inputs(t, h, now=None, probe_ok=False, retired_hedge=False):
     """The facts `combo_decide` needs for one held combo, read from memory only (never a fetch, a file write, a confirm counter or a log).
     `probe_ok` (only the record-only chooser_cycle and the ask nominee chooser_ask_nominee pass it): when no real sell offer is held, a fresh chooser-probe offer fills bid_c and
     slip so the row carries evidence. Every decision path (live sell, cut, hedge, double down) keeps the default and sees real offers only."""
@@ -41194,7 +41182,7 @@ def _chooser_inputs(t, h, now=None, probe_ok=False):
         hg = hedge_for(t)
         if (hg and hg.get("n") and abs(hg["n"] - pays) <= 0.011 and hg["locked"] >= hedge_lock_cost(tks) * cost
                 and hg["cost"] <= hedge_cap_now()
-                and (whole is None or hedge_beats(hg, whole, tks) or (hedge_share_retired(inp) and _hedge_offer_allowed(t, tks, now)))):
+                and (whole is None or hedge_beats(hg, whole, tks) or (retired_hedge and hedge_share_retired(inp)))):
             inp["hedge_c"] = 100.0 * hg["locked"] / pays * KNOB_HAIRCUT["hedge"]
     return inp
 
@@ -43555,7 +43543,7 @@ def chooser_hedge_pick(t, h, now=None):
         hh = h if src == "gate" else _grad_shrunk(t, h)[0]
         if hh is None:
             return None
-        inp = _chooser_inputs(t, hh, now)
+        inp = _chooser_inputs(t, hh, now, retired_hedge=True)
         if not inp.get("live"):
             return None
         dec = combo_decide(inp, {"edge_c": CHOOSER["edge_c"]})
