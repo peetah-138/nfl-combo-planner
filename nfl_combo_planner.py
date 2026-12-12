@@ -3470,7 +3470,7 @@ def fetch_account(max_age=60, every_league=False, urgent=False, flight_wait=45, 
     a read that FINISHED after `since` (the money stamp) already put in the cache, instead of each sending its own. A
     cache a buy or sale zeroed (at = 0) is never after `since`, so it can never serve stale money."""
     import time
-    if ACCT_CACHE["value"] and time.time() - ACCT_CACHE["at"] < max_age:
+    if not urgent and ACCT_CACHE["value"] and time.time() - ACCT_CACHE["at"] < max_age:    # a sell-path (urgent) read never takes the cache
         value = ACCT_CACHE["value"]
         acct_stats_note("cache")
     else:
@@ -3490,10 +3490,11 @@ def fetch_account(max_age=60, every_league=False, urgent=False, flight_wait=45, 
                 acct_stats_note("guard" if guard else "sent")
                 # (#450, #536) max_age=0 is a guard check: the hub skips its 3s floor. The flag is passed down this one call
                 # (never a module global), so a read another thread starts or ends in between cannot clear it.
+                read_began = time.time()                      # the cache is stamped with when this read BEGAN: a read that started before a trade can never pass `at > since`
                 value = _fetch_account(fresh=True) if max_age <= 0 else _fetch_account(**({"urgent": True} if urgent else {}))
                 if value[0] is not None:
                     # a copy the hub held back from refreshing (#271) is used but never kept: the next call asks again
-                    ACCT_CACHE.update(at=0 if ACCT_HUB_STALE["v"] else time.time(), value=value)
+                    ACCT_CACHE.update(at=0 if ACCT_HUB_STALE["v"] else read_began, value=value)
                     ACCT_HUB_STALE["v"] = False
         finally:
             if flight:
@@ -7206,7 +7207,7 @@ def recap(day=None):
                      for c in json.loads(r["body"]).get("items", [])]
         mine = {c.get("market") for c in items_all if c.get("market")}
         panel_singles = {str(t) for c in items_all if c.get("kind") != "combo"
-                         for t in [c.get("ticker"), c.get("id")] + [l.get("ticker") for l in c.get("legs") or []] if t}   # a panel single is also in the ledger: counted above, never twice
+                         for t in [c.get("ticker"), c.get("id"), str(c.get("id") or "").split(":", 1)[-1]] + [l.get("ticker") for l in c.get("legs") or []] if t}   # a panel single is also in the ledger: counted above, never twice
         for r in store_rows("select combo, cost, pays, back, status, legs from bets where settled >= ? and settled < ?",
                             (start, start + 86400)):
             if r["combo"] in mine:
@@ -35029,7 +35030,7 @@ def single_history(limit=200):
                     "bought": dt.datetime.fromtimestamp(opened, PACIFIC).date().isoformat() if opened else None,
                     "cashed": closed.date().isoformat(), "picks": [name.strip()], "sports": [code] if code else []})
     out.sort(key=lambda x: x["_ts"], reverse=True)
-    return [{k: v for k, v in x.items() if k != "_ts"} for x in out[:limit]]
+    return [{k: v for k, v in x.items() if k != "_ts"} for x in (out if limit is None else out[:limit])]   # limit=None: all of them (the Results totals count every single, as they count every combo)
 
 
 def _sig(rows):

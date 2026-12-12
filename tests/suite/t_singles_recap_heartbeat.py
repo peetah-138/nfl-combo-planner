@@ -81,7 +81,7 @@ mutant('r.get("kind") == "combo" or is_combo(r.get("ticker") or "") or ', "", la
 # ---- Results (watcher): totals, bars and the list include singles
 wsrc = open("wtest/combo_watcher.py", encoding="utf-8").read()
 res = wsrc[wsrc.index("def api_results_work"):wsrc.index("CLOSED_WHY =")]
-ok("C1 Results reads the finished singles (single_history) and adds them to the week and day bars", "A.single_history(2000)" in res and res.count("weeks.setdefault(x[\"week\"]") == 1 and "days.setdefault(x[\"day\"]" in res)
+ok("C1 Results reads the finished singles (single_history) and adds them to the week and day bars", "A.single_history(None)" in res and res.count("weeks.setdefault(x[\"week\"]") == 1 and "days.setdefault(x[\"day\"]" in res)
 ok("C2 staked and returned include singles", "sum(x[\"cost\"] for x in sing)" in res and "sum(x[\"back\"] for x in sing)" in res)
 ok("C3 settled, won, cashed and best include singles and the payload says how many", 'len(done) + len(sing)' in res and '"singles": len(sing)' in res and "x[\"pl\"] for x in sing" in res)
 ok("C4 a broken singles read cannot fail the page", "except Exception as err:\n                sing = []" in res)
@@ -124,3 +124,14 @@ if tool:
     ok("E2 a closed port says UNREACHABLE, exit 1", b.returncode == 1 and "UNREACHABLE" in b.stdout)
     ok("E3 a bad address is a plain message, exit 2", c.returncode == 2)
 srv.shutdown()
+
+# ---- follow-ups (Opus review): prefixed panel ids dedupe against the ledger ticker; Results totals uncapped; week rows carry cashed/lost
+E3 = load()
+leg = lambda t: {"ticker": t, "pick": t, "game": "A at B", "side": "yes"}
+E3.STORE["db"].execute("insert or replace into panel values(?,?,?,?,?)", (D, "real", time.time(), "approved", json.dumps({"items": [
+    {"id": "live:KXNBAGAME-26MAR10PPPQQQ-PPP", "kind": "single", "state": "bought", "stake": 5, "legs": [], "result": "won", "pl": 2.0, "pl_real": 2.0}]})))
+E3._ledger_rows = lambda: [dict(ticker="KXNBAGAME-26MAR10PPPQQQ-PPP", kind="win", side="yes", cost=3.0, back=5.0, status="won", closed=pac(E3, D, 20), pl=0)]
+ok("F1 a panel single whose id is 'live:<ticker>' is not counted twice with its ledger row", len(E3.recap(D)["bets"]) == 1)
+E3._ledger_rows = lambda: [dict(ticker=f"KXNBAGAME-26MAR10T{i}AAA-AAA", kind="win", side="yes", cost=1.0, back=2.0, status="won", closed=pac(E3, D, 20), pl=0) for i in range(2500)]
+ok("F2 single_history(None) returns every single, the default still caps", len(E3.single_history(None)) == 2500 and len(E3.single_history()) == 200)
+ok("F3 Results asks for all singles and week rows carry cashed and lost", "A.single_history(None)" in res and res.count('"cashed": 0, "lost": 0}') >= 3 and 'w["lost"] += x["status"] == "lost"' in res)

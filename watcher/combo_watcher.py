@@ -4172,25 +4172,29 @@ def webapp_main():
             for a in done:
                 dy, wk = realized[a["ticker"]]
                 wk = wk or "?"
-                w = weeks.setdefault(wk, {"week": wk, "pl": 0.0, "n": 0, "won": 0})
+                w = weeks.setdefault(wk, {"week": wk, "pl": 0.0, "n": 0, "won": 0, "cashed": 0, "lost": 0})
                 w["pl"] += back(a) - a["cost"]
                 w["n"] += 1
                 w["won"] += a["status"] == "won"
+                w["cashed"] += a["status"] == "cashed"
+                w["lost"] += a["status"] == "lost"
                 if dy:
                     x = days.setdefault(dy, {"day": dy, "week": wk, "pl": 0.0, "n": 0, "won": 0, "cashed": 0, "lost": 0})
                     x["pl"] += back(a) - a["cost"]
                     x["n"] += 1
                     x[a["status"]] += 1
             try:                                        # single-game bets: finished ones from the ledger, counted in the totals and the day/week bars too, labelled in the list
-                sing = [x for x in (A.single_history(2000) if A.STORE.get("db") else []) if x.get("day")]
+                sing = [x for x in (A.single_history(None) if A.STORE.get("db") else []) if x.get("day")]
             except Exception as err:
                 sing = []
                 log("results singles:", type(err).__name__, err)
             for x in sing:
-                w = weeks.setdefault(x["week"], {"week": x["week"], "pl": 0.0, "n": 0, "won": 0})
+                w = weeks.setdefault(x["week"], {"week": x["week"], "pl": 0.0, "n": 0, "won": 0, "cashed": 0, "lost": 0})
                 w["pl"] += x["pl"]
                 w["n"] += 1
                 w["won"] += x["status"] == "won"
+                w["cashed"] += x["status"] == "cashed"
+                w["lost"] += x["status"] == "lost"
                 dd = days.setdefault(x["day"], {"day": x["day"], "week": x["week"], "pl": 0.0, "n": 0, "won": 0, "cashed": 0, "lost": 0})
                 dd["pl"] += x["pl"]
                 dd["n"] += 1

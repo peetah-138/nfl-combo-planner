@@ -158,3 +158,35 @@ def guard_while_lock_held(M):
 took, calls = guard_while_lock_held(E)
 ok("A16 a guard read does not wait for the shared lock and sends 4 requests", took < 0.5 and calls == 4)
 mutant("guard = urgent or (max_age <= 0 and since is None)", "guard = urgent", lambda M: guard_while_lock_held(M)[0] >= 0.9, "M4 mutant: a guard read treated as background is caught (it would queue behind the lock)")
+
+# ---- follow-ups (Opus review): a sell-path (urgent) read at the DEFAULT max_age is a real guard read; the cache is stamped at the read's START
+def urgent_default(M):
+    """urgent=True with the default max_age (60), a fresh cache, the lock held and a cooldown on: must still send its own read at once."""
+    reset(M); M.ACCT_CACHE.update(at=time.time(), value=([], 5000, ""))
+    M.ACCT_COOL.update(until=time.monotonic() + 30, fails=1)
+    M._ACCT_FLIGHT.acquire()
+    try:
+        t0 = time.time(); quiet(M.fetch_account, every_league=True, urgent=True, flight_wait=1)
+        return time.time() - t0, fake["calls"]
+    finally:
+        M._ACCT_FLIGHT.release()
+
+
+took, calls = urgent_default(E)
+ok("A17 urgent at default max_age skips the cache, the lock and the cooldown (4 requests, no wait)", took < 0.5 and calls == 4)
+mutant("guard = urgent or (max_age <= 0 and since is None)", "guard = max_age <= 0 and since is None", lambda M: urgent_default(M)[1] != 4 or urgent_default(M)[0] >= 0.9, "M6 mutant: urgent no longer a guard read is caught")
+mutant('if not urgent and ACCT_CACHE["value"]', 'if ACCT_CACHE["value"]', lambda M: urgent_default(M)[1] != 4, "M7 mutant: urgent allowed to take the cache is caught")
+
+def stamp_is_start(M):
+    """A read that begins before the money stamp but ends after it must not be reusable by a `since` caller."""
+    reset(M); fake["delay"] = 0.3
+    stamp = {}
+    th = threading.Thread(target=lambda: quiet(M.fetch_account, 60, True)); th.start()
+    time.sleep(0.1); stamp["t"] = time.time(); th.join()      # the "trade" happens mid-read
+    fake["delay"] = 0.0; fake["calls"] = 0
+    quiet(M.fetch_account, 0, True, since=stamp["t"])
+    return fake["calls"]
+
+
+ok("A18 a read that began before the trade is not served to a read after it (4 new requests)", stamp_is_start(E) == 4)
+mutant('else read_began, value=value)', 'else time.time(), value=value)', lambda M: stamp_is_start(M) == 0, "M9 mutant: cache stamped at the finish is caught (it would serve the pre-trade read)")
