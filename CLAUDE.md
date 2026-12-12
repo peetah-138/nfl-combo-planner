@@ -6615,6 +6615,102 @@ ROADMAP: none
 
 Follow-up: the recap drops a ledger single only when the matching panel single was really bought, so an idea that was never bought cannot hide real P&L.
 
+### Added in release 2026.12.12.197 (folded from docs/changes)
+
+#### Post-196 cleanup from the release reviews
+
+**Section:** Settings, Game page, Results, Autopilot, setup guide
+
+Small fixes found in the reviews of release 196 and the two PRs before it. No new settings and no change to what the Mac buys or sells.
+
+- The "Other live games" strip on a game page refetches the Games list when it is more than a minute old, and fills in without redrawing the page.
+- The new Settings toggles are worded in plain English (no "pooled evidence gate", "evidence-scaled sizing" or "win-chance blend").
+- The card shadows follow the app's own light/dark choice when one is set, not only the phone's.
+- The value chart can be read with the keyboard: Tab to it, then Left and Right (Home and End jump to the ends).
+- Done on the share sheet goes back to the closed-bet page instead of closing everything.
+- A busy file lock (a timeout) no longer crashes the Undo and dismiss actions that did not handle it: they change nothing and log one count-only line.
+- The Results day bar cannot fail on an unknown bet status.
+- The evidence-pacing backstop restarts its clock after it hands a look to the old timer (it used to stay stale and never pace again).
+- A double down's exploration spend is kept under its own key, so a sale's release on the same combo cannot drop it.
+- FRIEND_SETUP.md says sharing will default on once it is built, and that it is not built yet.
+
+ROADMAP: none
+
+#### Cell skip: Full auto stops buying from clearly losing league and bet-type cells (#1203)
+
+**Section:** Full auto, Settings
+
+Full auto now leaves out a new bet when its cell (bet type, league: for example NBA combos) has a clearly losing settled record. It can only leave bets out. It never adds a bet, resizes one, loosens anything, or touches your limits, the manual panel, or any sale.
+
+- **Evidence:** the ledger (Kalshi's own fills and settlements), newest 150 settled bets from the last 90 days per cell. Net = `back - cost`. **Fee finding:** the ledger's `cost` already holds every fee (buy, sell and settlement) and `back` is the gross sale plus payout, so `fees` and `sell_fees` are NOT subtracted again; doing so double-counts them (it turned, for example, the NFL combo cell from about -32% into the -52% a quick query showed). The real returns on the Air at build time were about NFL combos -32%, NBA combos -44%, NHL combos -22%, college basketball combos -11%, mixed combos -17%, college basketball singles -28%, NFL singles -47%.
+- **Rule:** a cell is skipped when it has 20 or more settled bets on 5 or more different days, a negative return, and the upper end of a day-clustered one-sided 95% range is still under -2%. Today that is only NBA combos (return -44%, upper end -20%); the other losing cells have too much spread (a 15% win rate swings a lot) to be "clear" yet, and they join automatically when the record firms up.
+- **Recovery:** a stable 10% share of a skipped cell's bets (a hash of the bet id, not random per pass) still goes through so the cell keeps producing results, and rows age out of the 90-day window. The table is re-read every 10 minutes, so a cell leaves the list as soon as its range no longer clears.
+- **Scope:** combos and singles/lines in the Full auto buy pass only. Early (resting) entries, killer deals, the manual panel, ideas and all sells are untouched.
+- **Fail closed:** a bet whose own check fails is left out. An unreadable ledger keeps the last good table for up to 6 hours, then skips nothing (the old rule); it never skips on a guess.
+- **Kill switch:** `cell_skip_off` (Settings, default False = on; True, junk or an unreadable settings file = off = exactly the old behaviour). Registered in the CFG defaults, `SHARED_KEYS`, `WATCHER_SYNCED` (engine and `combo_watcher.py`), the phone `switch()` and `settings.js`.
+- **Logging:** one console line with a count; no dollars or balances.
+- **Tests:** `t_cell_skip.py` (switch and registration, the maths on the fee-semantics case, skip-only subset scan, recovery share, fail closed, mutants).
+
+ROADMAP: none
+
+#### Look-ahead: full auto reads tomorrow's games early (#1204)
+
+**Section:** Full auto / Panel (daily leagues)
+
+Full auto rebuilds the panel every collection round and adds extras, but `week_games` only saw today's games (or tomorrow's
+with `next_day` on). Games Kalshi lists a day ahead stayed invisible until the window reached them. From 4 PM Pacific until
+the 4 AM change (`look_ahead_window`), a daily league now also reads the next panel day's games and full auto may add a few
+single bets on them as extras.
+
+**Kill switch:** `look_ahead_off` (default False = on). Registered like the other `_off` switches: `CFG`, `SHARED_KEYS`, the
+engine's `WATCHER_SYNCED`, the watcher's `SYNCED` and `SET_KEYS`, the phone settings screen and `settings.js` (plain-English
+toggle). `look_ahead_on()` is `kill_allows("look_ahead_off") is True`: a junk or unreadable settings file is off.
+
+**What it does**
+- `week_games(markets, ahead=True)` labels tomorrow's calendar day `AHEAD_LABEL`. The plain call is unchanged. It reads the
+  markets `fetch_markets` already returned: no extra Kalshi page and no extra request (`fetch_series_raw` takes every open
+  market of a series with no date filter). The 429 handling is untouched and still fails closed.
+- Covered: daily leagues (`by_day()`), and Mix with `mix_window` 0, with `next_day` off. Not covered: football and any league
+  on a weekly slate, Mix with a window, and `next_day` on (it already reads tomorrow).
+- `panel_collect` splits tomorrow's games off before today's flow, so today's candidates, the recorders, the shadows and live
+  games are exactly as before. They are calibrated like today's, then `ahead_singles` builds SINGLE bets only, tagged
+  `ahead` and `ahead_day` (the panel day of the game). The soonest `LOOK_AHEAD["max_games"]` games per league are read, which
+  bounds the work.
+- Extra checks for these games only (`ahead_game_why`): a two-sided Kalshi book (a bid and an ask on both sides, bid above the
+  floor, buy/sell gap within `max_spread`), a sportsbook line and chance on both sides, and that line no older than
+  `line_age` (3 hours; `line_stale` only covers the last 4 hours before a start). A game missing a bid or a read time is
+  left out. The funnel counts what was left out and why (`fun["ahead"]`).
+- `build_panel(..., want_ahead=True)` (only the approved panel's extras ask) returns the picks under `ahead`, never in `items`:
+  chosen the usual way inside `look_ahead_budget` (a share of the budget, `LOOK_AHEAD["share"]`) and `max_items` bets, none on
+  a game today's panel or an open bet already has, through the same low-credit and Smart Buy filters. Drafts, the sport views
+  and the paper copy never get them, so the paper copy starts exactly as before.
+- `panel_pass` adds them to the extras only while the switch is on AND full auto is on. They are left out of the "new good bet"
+  notice.
+
+**Every limit still applies.** The full-auto pass takes them through the same sizing, the fal_filter evidence filters, the
+share guard (`FaShareGuard`), timing and closing-price vetoes, Smart Buy, the fresh price check, bankroll, the daily cap, the
+loss limit, the streak, the open-bet limit, Pause and the master switch. On top: look-ahead bets together stay inside
+`look_ahead_budget` of the budget AND of the daily cap. `panel_add` enforces the same share for a tap in Build, and skips them
+when the switch is off. `_fa_candidates` drops them when the switch is off and `panel_exec` skips a waiting one with a plain
+note. A look-ahead bet whose price moved is skipped, never swapped (`_replacement`). `odds_interest` ignores them, so they
+spend no odds credits.
+
+**Own-day accounting (only ever more conservative).** A look-ahead bet stays in today's real row and counts toward tonight's
+spend, open stake, open count and loss as any bet does. `_fa_in_day(d, c, day)` also counts it toward its own `ahead_day` in
+`fa_check` and `FaShareGuard`, so after the 4 AM change it is counted in the new day's cap, open bets and loss limit too. It
+can count in more places, never fewer. A scheduled look-ahead bet not bought before the change is simply not bought (`panel_exec`
+reads only the current day's row), and the new day's `build_panel` skips the game through `account_held`.
+
+**Known behaviour (waiting bet at the 4 AM change).** A look-ahead bet still waiting (scheduled, not bought) when the day changes is no longer bought (`panel_exec` reads only the current day's row), but while it stays in the old row it is counted in its own day by `_fa_in_day`, so it can hold a slice of the new day's cap and open-bet room until its row is closed out. This is only ever more conservative, so it is documented rather than changed.
+
+**Known gap.** Look-ahead bets are extras of an approved panel. On a day with no games today there is no draft, so no approved
+panel and no extras: they only appear after today's panel is approved.
+
+Tests: `t_look_ahead_fa.py` runs it through the real full-auto loop. `t_look_ahead.py` (registration, window, labelling, the checks, the pool, own-day counting, the switch, source scans and
+mutants).
+
+ROADMAP: none
+
 ## Product notes (moved here from CLAUDE.md)
 
 Log access for the dev Mac (#377; hard rule 9). The watcher hub answers `GET /api/logs?source=console|autosell&since=&limit=`
