@@ -216,10 +216,14 @@ def sec_d():
                     OFF["o"] = offer(whole) if whole is not None else None
                     HG["hg"] = dict(HG["hg"], locked=locked)
                     n2 += 1
-                    if real(T, dict(h), NOW) != old(T, dict(h), NOW):
+                    if real(T, dict(h), NOW) != old(T, dict(h), NOW) or E._chooser_inputs(T, dict(h), NOW) != old(T, dict(h), NOW):
                         same2 = False
     SLIP["v"] = 0.8
     ok("D switch ON, default callers: %d grid points identical to the original (hedge cannot starve a sale)" % n2, same2 and n2 > 100)
+    # the wrapper every other caller uses must pass retired_hedge=False: flipping it must fail here
+    wm = mutated("_chooser_inputs", "return _chooser_inputs_x(t, h, now, probe_ok, False)", "return _chooser_inputs_x(t, h, now, probe_ok, True)")
+    OFF["o"] = offer(16.0); HG["hg"] = dict(HG["hg"], locked=14.0)
+    ok("D mutant: the wrapper passes retired_hedge=True -> caught", wm is not None and wm(T, dict(H), NOW)["hedge_c"] is not None and E._chooser_inputs(T, dict(H), NOW)["hedge_c"] is None)
     ok("D only the hedge pick asks for the retired hedge (one call site)", ENG.count("now, False, True)") == 1 and "_chooser_inputs_x(t, hh, now, False, True)" in func_src("chooser_hedge_pick"))
     settings()
 
