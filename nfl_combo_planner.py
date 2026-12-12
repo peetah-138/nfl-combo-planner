@@ -41141,13 +41141,23 @@ def hedge_share_retired(inp):
     It lifts only that one prefilter: the hedge must still lock in what was paid, fit the hedge cap, cover the whole position, and then beat HOLD by the
     chooser's margin AND beat the sale on cents per contract, inside the action's own gate or graduated slice. Never raises."""
     try:
-        if not isinstance(inp, dict) or inp.get("score") != "fresh":
-            return False
+        if not isinstance(inp, dict) or inp.get("score") != "fresh" or inp.get("bid_src") == "probe":
+            return False                                 # a practice (probe) price is evidence only, never a real offer to weigh a hedge against
         for k in ("q", "lam", "cost_c", "bid_c", "slip"):
             v = _chn(inp.get(k))
             if v is None or not math.isfinite(v):
                 return False
         return hedge_share_on()
+    except Exception:
+        return False
+
+
+def _hedge_offer_allowed(t, tks, now):
+    """True only when the chooser could actually ACT on a hedge for this bet (its own HEDGE gate or graduated slice passed, no earlier double-down).
+    Used only for a hedge the retired 95% bar newly lets through: if HEDGE could not be acted on, showing it would make SELL and CUT stand down and the
+    bet would be held where the old code sold it. Never raises; any doubt = False (the hedge is not offered, the chooser decides sell, cut or hold as before)."""
+    try:
+        return bool(_chooser_allowed(t, bet_key(tks), now, "HEDGE")[0]) and not doubled_seen(t) and not _chooser_hedged(t)
     except Exception:
         return False
 
@@ -41181,7 +41191,8 @@ def _chooser_inputs(t, h, now=None, probe_ok=False):
     if CFG.get("auto_hedge") and pays and pays > 0 and cost is not None and not restriction_holding("buy"):
         hg = hedge_for(t)
         if (hg and hg.get("n") and abs(hg["n"] - pays) <= 0.011 and hg["locked"] >= hedge_lock_cost(tks) * cost
-                and hg["cost"] <= hedge_cap_now() and (whole is None or hedge_beats(hg, whole, tks) or hedge_share_retired(inp))):
+                and hg["cost"] <= hedge_cap_now()
+                and (whole is None or hedge_beats(hg, whole, tks) or (hedge_share_retired(inp) and _hedge_offer_allowed(t, tks, now)))):
             inp["hedge_c"] = 100.0 * hg["locked"] / pays * KNOB_HAIRCUT["hedge"]
     return inp
 

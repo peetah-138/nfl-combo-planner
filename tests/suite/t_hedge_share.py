@@ -67,6 +67,10 @@ HG = {"hg": {"ticker": "HT", "n": 20, "locked": 14.0, "cost": 2.0, "done": 0}}
 E.hedge_for = lambda t, price=None: dict(HG["hg"]) if HG["hg"] else None
 CAP = {"v": 5.0}
 E.hedge_cap_now = lambda: CAP["v"]
+ALLOW = {"v": True}
+E._chooser_allowed = lambda t, league, now, action: (ALLOW["v"], "gate" if ALLOW["v"] else "")
+E.doubled_seen = lambda t: False
+E._chooser_hedged = lambda t: False
 OFF = {"o": None}
 E.fresh_offer = lambda t: OFF["o"]
 SLIP = {"v": 0.80}
@@ -111,6 +115,11 @@ def sec_a():
 FULL = {"score": "fresh", "q": 0.3, "lam": 0.5, "cost_c": 50.0, "bid_c": 70.0, "slip": 0.8}
 
 
+class Boom(dict):
+    def get(self, *a):
+        raise RuntimeError("x")
+
+
 def sec_b():
     settings()
     ok("B all known + on = retired", E.hedge_share_retired(dict(FULL)) is True)
@@ -121,6 +130,10 @@ def sec_b():
     ok("B not a dict = old bar", E.hedge_share_retired(None) is False and E.hedge_share_retired("x") is False)
     settings({K: True}); ok("B switch off = old bar", E.hedge_share_retired(dict(FULL)) is False)
     settings("{bad"); ok("B unreadable settings = old bar", E.hedge_share_retired(dict(FULL)) is False)
+    settings()
+    ok("B a practice (probe) price is not a real offer = old bar", E.hedge_share_retired(dict(FULL, bid_src="probe")) is False)
+
+    ok("B an unexpected error = old bar (never raises)", E.hedge_share_retired(Boom(FULL)) is False)
     settings()
 
 
@@ -144,6 +157,11 @@ def sec_c():
     ok("C no real offer: unchanged (shown both ways)", inputs(None)["hedge_c"] is not None)
     settings({K: True}); ok("C no real offer, switch off: unchanged", inputs(None)["hedge_c"] is not None)
     settings()
+    # (review fix 1) the retired bar only offers a hedge the chooser could act on: else sell/cut/hold decide as before
+    ALLOW["v"] = False
+    ok("C bar fails, HEDGE not allowed for this bet: no hedge shown (sell/cut/hold decide)", inputs(16.0)["hedge_c"] is None)
+    ok("C bar passes, HEDGE not allowed: unchanged (old rule, shown)", inputs(14.5)["hedge_c"] is not None)
+    ALLOW["v"] = True
     # the floors are untouched by the switch
     ok("C hedge under what was paid stays out even when retired", inputs(16.0, locked=9.0)["hedge_c"] is None)
     CAP["v"] = 1.0
@@ -156,11 +174,14 @@ def sec_c():
     E.CFG["auto_hedge"] = True
 
 
+RET_TAIL = " or (hedge_share_retired(inp) and _hedge_offer_allowed(t, tks, now)))"
+
+
 def old_inputs():
     """_chooser_inputs exactly as it was before this change: the retire hook removed from the bar expression."""
     src = func_src("_chooser_inputs")
-    assert src.count(" or hedge_share_retired(inp))") == 1
-    exec(src.replace(" or hedge_share_retired(inp))", ")"), E.__dict__)
+    assert src.count(RET_TAIL) == 1
+    exec(src.replace(RET_TAIL, ")"), E.__dict__)
     return E._chooser_inputs
 
 
@@ -234,10 +255,18 @@ def sec_f():
     settings({K: True})
     ok("F mutant: retired ignores the switch -> caught", m is not None and m(dict(FULL)) is True and E.hedge_share_retired(dict(FULL)) is False)
     settings()
+    m = mutated("hedge_share_retired", 'or inp.get("bid_src") == "probe"', "")
+    ok("F mutant: probe price accepted -> caught", m is not None and m(dict(FULL, bid_src="probe")) is True and E.hedge_share_retired(dict(FULL, bid_src="probe")) is False)
+    m = mutated("hedge_share_retired", "    except Exception:\n        return False", "    except Exception:\n        return True")
+    ok("F mutant: error handler returns True -> caught", m is not None and m(Boom(FULL)) is True and E.hedge_share_retired(Boom(FULL)) is False)
+    m = mutated("_hedge_offer_allowed", "    except Exception:\n        return False", "    except Exception:\n        return True")
+    E_ = E._chooser_allowed; E._chooser_allowed = lambda *a: 1 / 0
+    ok("F mutant: allowed-check error handler returns True -> caught", m is not None and m(T, ["K"], NOW) is True and E._hedge_offer_allowed(T, ["K"], NOW) is False)
+    E._chooser_allowed = E_
     # the prefilter dropped unconditionally in _chooser_inputs
     real = E._chooser_inputs
     src = func_src("_chooser_inputs")
-    old = "(whole is None or hedge_beats(hg, whole, tks) or hedge_share_retired(inp))"
+    old = "(whole is None or hedge_beats(hg, whole, tks)" + RET_TAIL
     assert src.count(old) == 1
     exec(src.replace(old, "True"), E.__dict__)
     mm = E._chooser_inputs
@@ -249,6 +278,13 @@ def sec_f():
     E._chooser_inputs = real
     settings()
     ok("F mutant: retirement removed -> caught (on must show the hedge)", mm(T, dict(H), NOW)["hedge_c"] is None and real(T, dict(H), NOW)["hedge_c"] is not None)
+    # (review fix 1) the "could the chooser act on it" check dropped
+    exec(src.replace(" and _hedge_offer_allowed(t, tks, now)", ""), E.__dict__)
+    mm = E._chooser_inputs
+    E._chooser_inputs = real
+    settings(); ALLOW["v"] = False
+    ok("F mutant: allowed-check dropped -> caught (a hedge nobody can act on would stand SELL down)", mm(T, dict(H), NOW)["hedge_c"] is not None and real(T, dict(H), NOW)["hedge_c"] is None)
+    ALLOW["v"] = True
     # the floor mutant: the cap check removed shows the floor test would catch it
     exec(src.replace("and hg[\"cost\"] <= hedge_cap_now()", ""), E.__dict__)
     mm = E._chooser_inputs
