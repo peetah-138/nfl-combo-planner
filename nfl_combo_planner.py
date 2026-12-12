@@ -40,6 +40,7 @@ CFG = {
     "live_cut_off": False,        # KILL SWITCH for the live-state loss cut that replaces the half-game clock for a graduated share of positions (MONEY). Default False = on (a small exploration share from day one, growing with pooled evidence, bounded by the loss limit, daily cap and Full auto). True = the old progress clock decides. Junk or unreadable settings read as off.
     "sell_retry_spring_off": False,   # KILL SWITCH for the move-triggered sale retry with a short spread-scaled backoff (MONEY, sale timing). Default False = on. True = the old fixed 5-minute loss-cut clock and the 10-minute / 1-hour single-sale waits. Junk or unreadable settings read as off.
     "single_nudge_off": False,     # KILL SWITCH for the single-game panel nudge (MONEY, reorder only). Default False = a small share of pre-game single bets gets a small priority bump when the panel is built (10% day one, up to 50% as the pooled settled record shows singles beating their cost after fees, never under a 5% exploration floor), inside the same total stake, size and limits. True = off. Junk or unreadable settings read as off.
+    "ltt_sizing_off": False,      # KILL SWITCH for evidence-scaled sizing of live entries (LTT) and resting sells (RTS) (MONEY). Default False = stake, count and pacing scale with the pooled evidence (small from day one); True, junk or unreadable = the old fixed shares.
     "evidence_pacing_off": False,   # KILL SWITCH for evidence pacing (MONEY): default False = the calendar pacing limits (autopilot 24-hour step counts, the exit tuner's weekly/daily timers, Smart Buy's hourly look, the paper book's per-game cap, smart sell more's floor/checks) and the fixed edge bars follow NEW settled evidence instead of the clock; True = the old fixed numbers. Junk or unreadable settings read as off (old behaviour).
     "slate_manage_live_off": False,   # KILL SWITCH for the slate hold-back on chooser actions (MONEY, hold-back only). Default False = a small share of slate-piece chooser actions is held back from day one, growing when the slate record says holding beat the action, backing off to none at QUALIFIES. True = no hold-back (the chooser alone decides). Unreadable settings hold back.
     "dd_split_gate": False,       # RETIRED (replaced by the kill switch dd_split_gate_off; nothing reads this key any more). Was: OFF by default (double-down split accounting, MONEY, RESERVED): the one switch any future read of the split record that could ENABLE or ENLARGE a buy (the double-down gate) must sit behind. Read strictly (`dd_split_gate_on`). Nothing reads it yet
@@ -318,7 +319,7 @@ PRIMARY_SPORTS = ("nfl", "nba", "nhl", "ncaaf")        # on the sport picker; th
 def sport_rule(ticker, key, default):
     """A betting rule for the sport this pick is in (e.g. soccer's draw-aware thresholds)."""
     return (LEAGUES.get(ticker_sport(ticker)) or LG()).get(key, default)
-SHARED_KEYS = ("fullslate", "kalshi_key_id", "odds_key", "bankroll", "auto_cash", "cash_every", "ride", "tp_follow", "tp_auto", "tp_ladder", "watcher_code", "auto_sell", "auto_cap", "flex_sell", "flex_learn", "flex_backstop", "auto_hedge", "hedge_cap", "prefer_hedge", "size_auto", "notify_value", "notify_price", "notify_cash", "notify_news", "killer_mode", "maker_mode", "hub_ui", "refresh_secs", "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "panel_live", "line_model", "tp_v2", "panel_rank_dollars", "idea_bar_strict", "smart_buy_gate", "ideas_shown", "knobs_live", "learned_guards", "mkt_hold", "stop_loss_mode", "overlap_guard", "overlap_n", "overlap_pct", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "resting_take_profit", "hold_veto_live", "slate_manage_live", "refused_tol_off", "dd_split_gate", "dd_split_gate_off", "slate_feed_off", "slate_manage_live_off", "live_posterior_off", "live_cut_off", "sell_retry_spring_off", "single_nudge_off", "evidence_pacing_off")
+SHARED_KEYS = ("fullslate", "ltt_sizing_off", "kalshi_key_id", "odds_key", "bankroll", "auto_cash", "cash_every", "ride", "tp_follow", "tp_auto", "tp_ladder", "watcher_code", "auto_sell", "auto_cap", "flex_sell", "flex_learn", "flex_backstop", "auto_hedge", "hedge_cap", "prefer_hedge", "size_auto", "notify_value", "notify_price", "notify_cash", "notify_news", "killer_mode", "maker_mode", "hub_ui", "refresh_secs", "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "panel_live", "line_model", "tp_v2", "panel_rank_dollars", "idea_bar_strict", "smart_buy_gate", "ideas_shown", "knobs_live", "learned_guards", "mkt_hold", "stop_loss_mode", "overlap_guard", "overlap_n", "overlap_pct", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "resting_take_profit", "hold_veto_live", "slate_manage_live", "refused_tol_off", "dd_split_gate", "dd_split_gate_off", "slate_feed_off", "slate_manage_live_off", "live_posterior_off", "live_cut_off", "sell_retry_spring_off", "single_nudge_off", "evidence_pacing_off")
 
 
 def next_league():
@@ -558,20 +559,43 @@ def save_json(path, data, strict=False):
             raise
 
 
+class FileLockTimeout(TimeoutError):
+    """A cross-process file lock was not free within its timeout. Callers treat it as 'not now' (fail closed), never as 'locked by nobody'."""
+
+
+FILE_LOCK_WAIT = 60.0      # seconds a file_lock waits for the other process before it gives up (a lock is only ever held for a short read-change-write
+                           # or one placement, so a minute with no answer means a stuck holder, and waiting forever would freeze the caller too)
+
+
 class file_lock:
     """An exclusive lock on `path` + ".lock" across processes (fcntl), for read-modify-write of money state shared
-    by the watcher, the shadow and the web app. Where fcntl is missing (never on the Mac or the Pi), a no-op."""
+    by the watcher, the shadow and the web app. Where fcntl is missing (never on the Mac or the Pi), a no-op.
+    Waits at most `timeout` seconds (default FILE_LOCK_WAIT), then raises FileLockTimeout without holding anything."""
 
-    def __init__(self, path):
+    def __init__(self, path, timeout=None):
         self.path, self.f = str(path) + ".lock", None
+        self.timeout = FILE_LOCK_WAIT if timeout is None else max(0.0, float(timeout))
 
     def __enter__(self):
         try:
             import fcntl
         except ImportError:
             return self
-        self.f = open(self.path, "a+")
-        fcntl.flock(self.f.fileno(), fcntl.LOCK_EX)
+        f = open(self.path, "a+")
+        try:
+            end = time.monotonic() + self.timeout
+            while True:
+                try:
+                    fcntl.flock(f.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except (BlockingIOError, PermissionError):
+                    if time.monotonic() >= end:
+                        raise FileLockTimeout("the lock %s was not free within %.0f seconds" % (os.path.basename(self.path), self.timeout))
+                    time.sleep(0.02)
+        except BaseException:
+            f.close()
+            raise
+        self.f = f
         return self
 
     def __exit__(self, *exc):
@@ -12602,7 +12626,7 @@ def autosell_pass():
 # ---- the Raspberry Pi watcher (see watcher/combo_watcher.py) ----
 NTFY = "https://ntfy.sh"
 WATCHER_SYNCED = ("bankroll", "ride", "tp_follow", "tp_auto", "tp_ladder", "refresh_secs", "auto_sell", "auto_cap",
-                  "flex_sell", "flex_learn", "flex_backstop", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "fullslate", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "resting_take_profit", "hold_veto_live", "slate_manage_live", "refused_tol_off", "dd_split_gate", "dd_split_gate_off", "slate_feed_off", "slate_manage_live_off", "live_posterior_off", "live_cut_off", "sell_retry_spring_off", "single_nudge_off", "evidence_pacing_off", "learned_guards", "mkt_hold",
+                  "flex_sell", "flex_learn", "flex_backstop", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "fullslate", "ltt_sizing_off", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "resting_take_profit", "hold_veto_live", "slate_manage_live", "refused_tol_off", "dd_split_gate", "dd_split_gate_off", "slate_feed_off", "slate_manage_live_off", "live_posterior_off", "live_cut_off", "sell_retry_spring_off", "single_nudge_off", "evidence_pacing_off", "learned_guards", "mkt_hold",
                   "auto_hedge", "hedge_cap", "prefer_hedge", "notify_value", "notify_price", "notify_cash", "notify_news",
                   "killer_mode", "maker_mode", "accept_pct", "size_min", "size_max", "budget", "include_live", "live_min",
                   "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "panel_live", "line_model",
@@ -15335,15 +15359,22 @@ def clear_order_block(key):
 def mark_unsure_key(key, why, **extra):
     """Write one unknown-outcome entry to the ledger, read-change-write under its file lock (so two processes never
     lose each other's entries). If the write fails, the entry is kept in this process's memory (still blocking a
-    resend here) and the error is raised (save_json logs it loudly)."""
+    resend here) and the error is raised (save_json logs it loudly). If the file lock stays busy past its wait (another process is stuck holding it),
+    the entry is still written WITHOUT the lock: a rarely-lost neighbouring entry is far better than a block no other process can see."""
     ent = dict(extra, ts=time.time(), why=str(why)[:80])
+
+    def write():
+        d = {k: v for k, v in load_json(ORDER_LEDGER, {}).items()
+             if isinstance(v, dict) and time.time() - float(v.get("ts", 0) or 0) < ORDER_UNSURE_SECS}
+        d[key] = ent
+        save_json(ORDER_LEDGER, d, strict=True)
     with _ORDER_SHARED.lock:
         try:
-            with file_lock(ORDER_LEDGER):
-                d = {k: v for k, v in load_json(ORDER_LEDGER, {}).items()
-                     if isinstance(v, dict) and time.time() - float(v.get("ts", 0) or 0) < ORDER_UNSURE_SECS}
-                d[key] = ent
-                save_json(ORDER_LEDGER, d, strict=True)
+            try:
+                with file_lock(ORDER_LEDGER):
+                    write()
+            except FileLockTimeout:
+                write()
         except BaseException as err:
             _ORDER_SHARED.unsure[key] = ent
             print(f"MONEY STATE NOT SAVED: order ledger entry {key[:80]} kept in memory only: "
@@ -17084,6 +17115,7 @@ def settings_page(all_games, days, counts):
                         + f"<div class='srow'><div class='muted'>{html.escape(chooser_cuthedge_view().get('text') or '')}</div></div>"
                         + switch("slate_feed_off", "Turn OFF the weekly slate feed (it follows its own evidence otherwise: a small share of approved bets, reordered and resized within limits, growing as the practice slate beats what was really bought)")
                         + switch("single_nudge_off", "Turn OFF the single-game panel nudge (otherwise a small share of pre-game single bets is ranked a little higher when the panel is built, more as the settled record shows singles beating their cost after fees; the total stake and every limit stay the same)")
+                        + switch("ltt_sizing_off", "Turn OFF evidence-scaled sizing of live entries and resting sells (otherwise their stake, count and pacing start small and grow or shrink with the pooled record; every limit, floor and Pause stays the same)")
                         + switch("evidence_pacing_off", "Turn OFF evidence pacing (otherwise autopilot, the exit tuner, Smart Buy and the minimum-edge bars pace themselves by new settled results and by how sure the record is, not by the clock; every safety limit stays)")
                         + switch("slate_manage_live_off", "Turn OFF the weekly slate hold-back (otherwise a small share of per-game chooser actions on slate pieces is held back, more when holding did better, none once the slate record says the actions beat holding)")
                         + switch("live_posterior_off", "Turn OFF the live win-chance blend (otherwise each game keeps one live chance per pick, the model blended with the Kalshi price and pulled toward it until its own record earns trust)")
@@ -57551,6 +57583,121 @@ LTT_ST = {"flag": (0.0, False), "ev": {}, "holds": {}, "errors": 0, "err_by": {}
 LTT_LOCK = threading.Lock()          # guards ONLY the small state file's read-change-write; never held across a Kalshi call
 LTT_FILE = os.path.join(HERE, "combo_live_trade.json")
 
+# ---- evidence-scaled sizing for live entries (LTT) and resting take-profit sells (RTS). Kill switch `ltt_sizing_off` (default False = sizing follows the
+# pooled evidence; True, junk or an unreadable settings file = the OLD fixed shares, exactly as before). ONE number, the scale in [hard_min, 1], is
+# worked out from the pooled posterior win chance and its sample size: the observed win rate is shrunk toward 0.5 by `prior_n` pseudo-trades (the same
+# pooled-shrinkage idea as the slate share and the single-vs-combo tracker), then on 0.5 and above the scale rises smoothly from the day-one size `floor`
+# to 1 as the chance and the count (full weight at `n_full`) grow, and under 0.5 it falls smoothly from `floor` toward `hard_min`. It is NEVER zero and
+# never a switch: a bad record shrinks the stake, the count and the share, and the record can lift them again. Stake, count in flight, daily spend share,
+# open share and the share of nominations taken all read the same scale. It only ever sizes WITHIN the true floors, which are untouched (Pete's bankroll,
+# daily cap, loss limit, streak, open-bet limit, Pause, the master switch, the in-game loss tally against the daily loss limit, fresh score, in play, a
+# two-sided book, the cost floor, duplicate-order guards, fail closed, undo/freeze).
+SZ = {"floor": 0.25, "hard_min": 0.05, "prior_n": 10.0, "n_full": 40.0, "live_w": 3.0, "stake_mult": 2.0, "pend_base": 1, "pend_span": 5,
+      "spend_lo": 0.02, "spend_span": 0.18, "open_lo": 0.05, "open_span": 0.25, "slice_lo": 0.05, "slice_span": 0.45,
+      "rts_size_max": 5, "rts_live_lo": 1, "rts_live_span": 7, "rts_share_lo": 0.02, "rts_share_span": 0.12, "rts_ttl": 60.0, "rts_bad_w": 3.0}
+SZ_ST = {"rts": (0.0, None)}
+
+
+def sz_on():
+    """The kill switch `ltt_sizing_off` (default False): True when sizing may follow the evidence; False when killed, junk or the settings file can't be
+    read (then the old fixed shares apply). Never raises."""
+    try:
+        return kill_allows("ltt_sizing_off") is True
+    except Exception:
+        return False
+
+
+def sz_scale(wins, n):
+    """PURE. The sizing scale in [hard_min, 1] from `wins` successes out of `n` trials (fractions allowed). Shrinks the rate toward 0.5 by prior_n
+    pseudo-trials; 0.5 and above: floor + (1 - floor) * (shrunk - 0.5) / 0.5 * min(1, n / n_full); under 0.5: floor * shrunk / 0.5, never under hard_min.
+    Continuous at 0.5, monotone in the shrunk rate, never zero. Junk in = the day-one floor."""
+    try:
+        w, k = float(wins), float(n)
+        if not (math.isfinite(w) and math.isfinite(k)) or k < 0 or w < 0 or w > k + 1e-9:
+            return SZ["floor"]
+        ps = (w + 0.5 * SZ["prior_n"]) / (k + SZ["prior_n"])
+        if ps >= 0.5:
+            sc = SZ["floor"] + (1.0 - SZ["floor"]) * ((ps - 0.5) / 0.5) * min(1.0, k / SZ["n_full"])
+        else:
+            sc = SZ["floor"] * ps / 0.5
+        return max(SZ["hard_min"], min(1.0, sc))
+    except Exception:
+        return SZ["floor"]
+
+
+def sz_lerp(lo, span, scale):
+    """PURE. lo + span * scale, with the scale clamped into [hard_min, 1]."""
+    return lo + span * max(SZ["hard_min"], min(1.0, float(scale)))
+
+
+def ltt_scale(ev, tally=None):
+    """PURE. (scale, halvings) for one (league, strategy): the shadow record's wins and the live tally's wins (each live trade counts `live_w` times: real
+    fills outrank the shadow) go through sz_scale; a mean net under the margin shrinks it smoothly (down to a fifth at -margin or worse); while the live
+    tally's average net is below zero it is halved once per `back_n` closed trades (at most 3 times), never under hard_min. None when `ev` is missing
+    (no record readable: the caller enters nothing)."""
+    try:
+        if not ev:
+            return None
+        n = max(0.0, float(ev["n"]))
+        wins = max(0.0, float(ev["p"]) * (n + 2.0) - 1.0)            # undo the (wins + 1) / (n + 2) smoothing to get the shadow's win count
+        t = tally or {}
+        tn, tw = max(0, int(t.get("n", 0))), max(0, int(t.get("wins", 0)))
+        tw = min(tw, tn)
+        sc = sz_scale(min(wins, n) + SZ["live_w"] * tw, n + SZ["live_w"] * tn)
+        m = LTT["margin_c"]
+        sc *= max(0.2, min(1.0, (float(ev["mean_c"]) + m) / (2.0 * m)))
+        k = (tn // LTT["back_n"]) if (tn >= LTT["back_n"] and float(t.get("net_c", 0.0)) < 0) else 0
+        k = min(k, 3)
+        return max(SZ["hard_min"], min(1.0, sc / (2.0 ** k))), k
+    except Exception:
+        return None
+
+
+def ltt_slice(ev, tally=None):
+    """PURE. (fraction of nominations taken, scale) with sizing ON: a small share from day one that grows with the scale (5% floor, 50% on evidence alone),
+    1.0 only on the same strict gate as before. Never 0 while a usable record can be read. (0.0, None) when there is no usable record: missing, thin
+    (under min_n signals from min_games games: that is no evidence at all, not a small amount), refuted (30+ signals with a negative mean) or a mean net
+    under the cost margin (the shadow record does not beat fees + margin; E3 rows have no other cost check) - these stay hard evidence floors, sizing never
+    trades through them. Above them the share is small and grows with the scale."""
+    try:
+        if not ev or ev["refuted"] or ev["n"] < LTT["min_n"] or ev["games"] < LTT["min_games"] or ev["mean_c"] < LTT["margin_c"]:
+            return 0.0, None
+    except Exception:
+        return 0.0, None
+    sc = ltt_scale(ev, tally)
+    if sc is None:
+        return 0.0, None
+    scale = sc[0]
+    try:
+        tn, tnet = int((tally or {}).get("n", 0)), float((tally or {}).get("net_c", 0.0))
+        if (ev["n"] >= LTT["strict_n"] and ev["games"] >= LTT["strict_games"] and ev["p"] >= LTT["strict_p"] and ev["mean_c"] >= 2 * LTT["margin_c"]
+                and tn >= LTT["back_n"] and tnet >= 0):
+            return 1.0, scale
+    except Exception:
+        pass
+    return min(0.5, sz_lerp(SZ["slice_lo"], SZ["slice_span"], scale)), scale
+
+
+def ltt_limits(scale):
+    """PURE. The count and share limits for one scale: {market, game, spend_pct, open_pct, pend}. With scale None: the old fixed constants and no
+    pending cap (the old weekly count and share apply instead)."""
+    if scale is None:
+        return {"market": LTT["market_max"], "game": LTT["game_max"], "spend_pct": LTT["spend_pct"], "open_pct": LTT["open_pct"], "pend": None}
+    return {"market": max(1, int(round(LTT["market_max"] * (0.5 + scale)))), "game": max(1, int(round(LTT["game_max"] * (0.5 + scale)))),
+            "spend_pct": min(LTT["spend_hard"], sz_lerp(SZ["spend_lo"], SZ["spend_span"], scale)),
+            "open_pct": sz_lerp(SZ["open_lo"], SZ["open_span"], scale),
+            "pend": SZ["pend_base"] + int(round(SZ["pend_span"] * scale))}
+
+
+def ltt_stake(cap, scale):
+    """PURE. The stake for one entry: the old 1% of the cap (at most stake_max) when scale is None; else stake_pct * stake_mult * scale of the cap,
+    never under PANEL_OWN_MIN (the smallest tradable bet), and capped at stake_max grown by the same multiple on full evidence."""
+    base = LTT["stake_pct"] * cap
+    if scale is None:
+        return min(max(PANEL_OWN_MIN, round(base, 2)), LTT["stake_max"])
+    m = SZ["stake_mult"] * max(SZ["hard_min"], min(1.0, scale))
+    return min(max(PANEL_OWN_MIN, round(base * m, 2)), LTT["stake_max"] * max(1.0, m))
+
 
 def ltt_err(where):
     LTT_ST["errors"] += 1
@@ -57665,7 +57812,8 @@ def ltt_save(path, data, strict=True):
 def ltt_mut(fn):
     """Read-change-write the small state file under LTT_LOCK (no network inside fn). Raises on a failed write (or an unreadable file): the caller then
     sends nothing. The last good write is also kept as a .bak, the fallback when the main file is damaged."""
-    with LTT_LOCK:
+    # the file lock makes the read-change-write hold across processes too (the web app and the watcher both write this file)
+    with LTT_LOCK, file_lock(ltt_path() + ".state"):
         d = ltt_load()
         r = fn(d)
         ltt_save(ltt_path(), d, strict=True)
@@ -57834,9 +57982,10 @@ def ltt_unclear_spend(day, fallback):
     return _ltt_unclear_read(day, fallback)[0]
 
 
-def ltt_counts(d, day, now, ticker=None, game=None):
-    """PURE. Today's trade counts, spend and open numbers from the state: {market, game, spent, open, open_stake, week_n, week_spent, loss_today}."""
-    out = {"market": 0, "game": 0, "spent": 0.0, "open": 0, "open_stake": 0.0, "week_n": 0, "week_spent": 0.0, "loss_today": 0.0}
+def ltt_counts(d, day, now, ticker=None, game=None, pend_key=None):
+    """PURE. Today's trade counts, spend and open numbers from the state: {market, game, spent, open, open_stake, week_n, week_spent, loss_today, pend}.
+    `pend` = entries on `pend_key` (league|strategy) still unsettled (posting, resting, held, check, selling), whatever day they began."""
+    out = {"market": 0, "game": 0, "spent": 0.0, "open": 0, "open_stake": 0.0, "week_n": 0, "week_spent": 0.0, "loss_today": 0.0, "pend": 0}
     for tr in d["trades"].values():
         live = tr.get("state") in ("resting", "held", "check", "posting", "selling")
         used = live or tr.get("state") in ("closed", "gone", "unclear")
@@ -57861,12 +58010,17 @@ def ltt_counts(d, day, now, ticker=None, game=None):
         if live:
             out["open"] += 1
             out["open_stake"] += float(tr.get("stake") or 0)
+            if pend_key is not None and (tr.get("league"), tr.get("strategy")) == tuple(pend_key.split("|", 1)):
+                out["pend"] += 1
     return out
 
 
-def ltt_floors(tk, now, d=None):
+def ltt_floors(tk, now, d=None, scale=None, pend_key=None):
     """Every floor, RE-READ now (fails closed). (verdict dict, None) when the entry may go on, else (None, plain reason). The verdict carries `v`
-    (fa_check), the stake and the counts. Pure reads of the engine's own guards; calls Kalshi only for the position check and the book."""
+    (fa_check), the stake and the counts. Pure reads of the engine's own guards; calls Kalshi only for the position check and the book.
+    `scale` (from ltt_scale, only passed while sizing is on) sets the stake, the per-market / per-game counts, the spend and open shares and the number of
+    entries in flight on `pend_key` (league|strategy) from the evidence, in place of the fixed shares and the weekly count; None = the old fixed shares.
+    Every true floor below it (Full auto's limits, the loss room, the cap, the last open slot, Pause, ...) is the same either way."""
     try:
         if not ltt_on(now):
             return None, "the live entry switch is off"
@@ -57891,21 +58045,27 @@ def ltt_floors(tk, now, d=None):
         d = d if d is not None else ltt_load()
         day = _panel_day(now)
         game = overlap_key("", tk) or "-".join(str(tk).split("-")[:2])
-        c = ltt_counts(d, day, now, tk, game)
+        c = ltt_counts(d, day, now, tk, game, pend_key)
         cap = float(v["cap"])
-        if c["market"] >= LTT["market_max"]:
+        lim = ltt_limits(scale)
+        if c["market"] >= lim["market"]:
             return None, "this market already had its entries today"
-        if c["game"] >= LTT["game_max"]:
+        if c["game"] >= lim["game"]:
             return None, "this game already had its entries today"
         if v["slots"] < 2:
             return None, "a live entry never takes the last open slot"
-        if c["open"] >= max(1, int(LTT["open_pct"] * v["max_open"])):
+        if c["open"] >= max(1, int(lim["open_pct"] * v["max_open"])):
             return None, "live entries already fill their share of the open-bet limit"
-        room_live = min(LTT["spend_pct"], LTT["spend_hard"]) * cap - c["spent"]
-        week_room = LTT["week_pct"] * cap - c["week_spent"]
-        if c["week_n"] >= LTT["week_max"]:
-            return None, "this week's exploration budget is used"
-        stake = min(max(PANEL_OWN_MIN, round(LTT["stake_pct"] * cap, 2)), LTT["stake_max"])
+        room_live = min(lim["spend_pct"], LTT["spend_hard"]) * cap - c["spent"]
+        if lim["pend"] is None:
+            week_room = LTT["week_pct"] * cap - c["week_spent"]
+            if c["week_n"] >= LTT["week_max"]:
+                return None, "this week's exploration budget is used"
+        else:                                                              # evidence pacing: only as many unsettled tries on this strategy as its record earns
+            week_room = float("inf")
+            if c["pend"] >= lim["pend"]:
+                return None, "this strategy's earlier live tries have not settled yet"
+        stake = ltt_stake(cap, scale)
         free_lt = float(v["free"]) - c["open_stake"] - c["loss_today"]
         loss_room = _fa_loss_room(v)
         if stake > room_live + 1e-9 or stake > week_room + 1e-9:
@@ -58010,13 +58170,18 @@ def ltt_enter(row, now=None):
         league = row["league"]
         ev = ltt_evidence(league, strat, now)
         d = ltt_load()
-        frac = ltt_fraction(ev, d["tally"].get(league + "|" + strat))
+        tally = d["tally"].get(league + "|" + strat)
+        scale = None
+        if sz_on():
+            frac, scale = ltt_slice(ev, tally)
+        else:
+            frac = ltt_fraction(ev, tally)
         if frac <= 0:
             return "skip: no evidence for this strategy yet"
         b = ltt_bucket(tk + "|" + strat)
         if b is None or b >= frac:
             return "skip: outside the live slice"
-        fl, why = ltt_floors(tk, now, d)
+        fl, why = ltt_floors(tk, now, d, scale, league + "|" + strat)
         if not fl:
             return "skip: " + why
         got, why = ltt_market_ok(tk)
@@ -58477,7 +58642,8 @@ def ltt_scan(now):
         seen.add(key)
         try:
             ev = ltt_evidence(row["league"], row["strategy"], now)
-            frac = ltt_fraction(ev, ltt_load()["tally"].get(row["league"] + "|" + row["strategy"]))
+            tly = ltt_load()["tally"].get(row["league"] + "|" + row["strategy"])
+            frac = ltt_slice(ev, tly)[0] if sz_on() else ltt_fraction(ev, tly)
             b = ltt_bucket(row["market"] + "|" + row["strategy"])
             if frac <= 0 or b is None or b >= frac:
                 continue
@@ -58642,10 +58808,13 @@ class _RtsPlaceLock:
         if not self.t.acquire(timeout=timeout):
             return False
         try:
-            fl = file_lock(rts_path())
+            fl = file_lock(rts_path(), timeout=None if timeout is None or timeout < 0 else timeout)
             fl.__enter__()
             self.fl = fl
             return True
+        except FileLockTimeout:
+            self.t.release()
+            return False
         except BaseException:
             self.t.release()
             raise
@@ -58659,7 +58828,8 @@ class _RtsPlaceLock:
             self.t.release()
 
     def __enter__(self):
-        self.acquire()
+        if not self.acquire():
+            raise FileLockTimeout("the placement lock was not free in time")      # never run the guarded block without the lock
         return self
 
     def __exit__(self, *exc):
@@ -58730,7 +58900,8 @@ def rts_load():
 
 def rts_mut(fn):
     """Read-change-write the state file under RTS_LOCK (no network inside fn). Raises on a failed write: the caller then sends nothing."""
-    with RTS_LOCK:
+    # across processes too, on a different lock file from the placement lock, so a state write never waits on a placement's network call
+    with RTS_LOCK, file_lock(rts_path() + ".state"):
         d = rts_load()
         r = fn(d)
         ltt_save(rts_path(), d, strict=True)
@@ -58821,6 +58992,55 @@ def rts_state_live(d):
     return {c: tr for c, tr in d["orders"].items() if tr.get("state") in RTS_LIVE}
 
 
+def rts_evidence():
+    """(wins, n) from the record-only resting_sell_log, all time (no window): a fill is a win (the price always clears cost, fees and the margin), an order
+    that ended with nothing filled is a loss of one trial, and each unclear / orphaned / opposite-bet / tripped event counts `rts_bad_w` losses (an
+    operational problem is worse than a quiet expiry). None when the log can't be read."""
+    try:
+        rts_tables()
+        # DISTINCT orders, not rows: an order that fills in pieces writes several "fill" rows and is still ONE win; an order that part-filled and was then
+        # canceled is that one win, not also a quiet expiry
+        k = "coalesce(nullif(coid, ''), 'row' || id)"
+        rows = store_rows_strict("select event, count(distinct %s) c from resting_sell_log group by event" % k) or []
+        by = {str(r["event"]): int(r["c"] or 0) for r in rows}
+        fills = by.get("fill", 0)
+        qr = store_rows_strict("select count(distinct %s) c from resting_sell_log where event = 'canceled' and coid not in "
+                               "(select coid from resting_sell_log where event = 'fill' and coid is not null)" % k) or [{"c": 0}]
+        quiet = int(qr[0]["c"] or 0)
+        bad = sum(by.get(e, 0) for e in ("check", "orphan", "opposite", "tripped"))
+        return float(fills), float(fills + quiet + SZ["rts_bad_w"] * bad)
+    except Exception:
+        rts_err("evidence")
+        return None
+
+
+def rts_limits(now=None):
+    """The three sizing limits for resting take-profit sells: {max_live, share, size_max, scale}. Sizing ON: they follow the log's pooled evidence
+    (day one is NO bigger than the old constants: 3 waiting, a 5% share, 1 contract; up to 8, 14% and 5 contracts on good evidence; down to 1 waiting, 2.6% and
+    1 contract on bad, never 0). OFF, junk or the log can't be read: the old fixed constants (max_live 3, share 5%, 1 contract). The evidence is cached
+    `rts_ttl` seconds, but the kill switch is read fresh every call (switching it off applies at once). Never raises."""
+    old = {"max_live": RTS["max_live"], "share": RTS["share"], "size_max": RTS["size"], "scale": None}
+    try:
+        now = time.time() if now is None else now
+        on = sz_on()
+        if not on:
+            SZ_ST["rts"] = (0.0, None)
+            return old
+        at, v = SZ_ST["rts"]
+        if v is not None and 0 <= now - at < SZ["rts_ttl"]:
+            return dict(v)
+        out = old
+        ev = rts_evidence()
+        if ev is not None:
+            sc = sz_scale(*ev)
+            out = {"max_live": SZ["rts_live_lo"] + int(round(SZ["rts_live_span"] * sc)), "share": sz_lerp(SZ["rts_share_lo"], SZ["rts_share_span"], sc),
+                   "size_max": max(1, int(round(SZ["rts_size_max"] * sc))), "scale": sc}
+        SZ_ST["rts"] = (now, dict(out))
+        return dict(out)
+    except Exception:
+        return old
+
+
 def rts_floors(tk, now, d):
     """Every floor, RE-READ now (fails closed). None when a placement on `tk` (None = the combo probe) may go on, else the plain reason."""
     try:
@@ -58858,9 +59078,10 @@ def rts_floors(tk, now, d):
             return "a take-profit sell is already waiting on it"
         if any(t.get("tk") == tk and t.get("state") == "check" and now - float(t.get("posted_at") or 0) < 86400 for t in d["orders"].values()):
             return "an earlier sell there had no clear answer (never resent)"
-        if len(rts_state_live(d)) >= RTS["max_live"]:
+        lim = rts_limits(now)
+        if len(rts_state_live(d)) >= lim["max_live"]:
             return "the waiting-order limit is reached"
-        if rts_bucket(tk) >= RTS["share"]:
+        if rts_bucket(tk) >= lim["share"]:
             return "not in the exploration share"
         return None
     except Exception as err:
@@ -58884,7 +59105,16 @@ def rts_set(coid, **ch):
 
 
 def rts_place(tk, now):
-    """One take-profit ask on single `tk`. Returns "placed" or the plain reason nothing was sent. Never raises."""
+    """One take-profit ask on single `tk`. Returns "placed" or the plain reason nothing was sent. Never raises (a placement lock that stays busy, in
+    this process or another, is just 'busy': nothing is sent)."""
+    try:
+        return _rts_place(tk, now)
+    except FileLockTimeout:
+        rts_err("place-lock")
+        return "another placement is still running (the lock was busy)"
+
+
+def _rts_place(tk, now):
     try:
         d = rts_load()
     except LttStateUnreadable:
@@ -58894,6 +59124,9 @@ def rts_place(tk, now):
         return why
     with RTS_PLACE_LOCK:
         try:
+            why = rts_floors(tk, now, rts_load())                          # (0) the floors once more under the lock: another thread or process may have placed since the first look
+            if why:
+                return why
             if rts_open_orders(tk):                                        # (1) fresh waiting-orders read: ANY order on this market stops us
                 return "an order is already waiting on this market"
             p = rts_positions().get(tk)                                    # (2) fresh strict positions read, right before the order
@@ -58902,7 +59135,7 @@ def rts_place(tk, now):
         if not p or p["n"] < 1:
             return "no whole YES contract held"
         held = int(math.floor(p["n"] + 1e-9))
-        n = min(int(RTS["size"]), held)                                    # never more than held (and the market has no other order to subtract)
+        n = min(int(rts_limits(now)["size_max"]), held)                    # never more than held (and the market has no other order to subtract)
         if n < 1 or not p["cost"] or p["cost"] <= 0:
             return "size or cost unknown"
         mk, why = ltt_market_ok(tk)
@@ -59288,13 +59521,14 @@ def rts_probe(now, d):
 
 def rts_scan(now, d, pos):
     """Look for a held single to leave a take-profit sell on. At most RTS['scan_tries'] placements tried per round."""
-    if len(rts_state_live(d)) >= RTS["max_live"] or not rts_on(now) or d.get("tripped") or trading_paused():
+    lim = rts_limits(now)
+    if len(rts_state_live(d)) >= lim["max_live"] or not rts_on(now) or d.get("tripped") or trading_paused():
         return 0
     tries = 0
     for tk in sorted((t for t, p in pos.items() if p["n"] >= 1 and not is_combo(t)), key=rts_bucket):
         if tries >= RTS["scan_tries"]:
             break
-        if rts_bucket(tk) >= RTS["share"] or now - RTS_ST["tried"].get(tk, 0) < RTS["retry_s"]:
+        if rts_bucket(tk) >= lim["share"] or now - RTS_ST["tried"].get(tk, 0) < RTS["retry_s"]:
             continue
         RTS_ST["tried"][tk] = now
         tries += 1
