@@ -172,10 +172,47 @@ def urgent_default(M):
         M._ACCT_FLIGHT.release()
 
 
-took, calls = urgent_default(E)
-ok("A17 urgent at default max_age skips the cache, the lock and the cooldown (4 requests, no wait)", took < 0.5 and calls == 4)
-mutant("guard = urgent or (max_age <= 0 and since is None)", "guard = max_age <= 0 and since is None", lambda M: urgent_default(M)[1] != 4 or urgent_default(M)[0] >= 0.9, "M6 mutant: urgent no longer a guard read is caught")
-mutant('if not urgent and ACCT_CACHE["value"]', 'if ACCT_CACHE["value"]', lambda M: urgent_default(M)[1] != 4, "M7 mutant: urgent allowed to take the cache is caught")
+def sell_read(M):
+    """What autosell_pass sends (max_age=0): a fresh cache, the lock held and a cooldown on must still send its own read at once."""
+    reset(M); M.ACCT_CACHE.update(at=time.time(), value=([], 5000, ""))
+    M.ACCT_COOL.update(until=time.monotonic() + 30, fails=1)
+    M._ACCT_FLIGHT.acquire()
+    try:
+        t0 = time.time(); quiet(M.fetch_account, every_league=True, max_age=0, flight_wait=1)
+        return time.time() - t0, fake["calls"]
+    finally:
+        M._ACCT_FLIGHT.release()
+
+
+def urgent_stale(M):
+    """urgent=True at the default max_age with a STALE cache, the lock held and a cooldown on: skips the wait and the cooldown, sends at once."""
+    reset(M); M.ACCT_CACHE.update(at=time.time() - 120, value=([], 5000, ""))
+    M.ACCT_COOL.update(until=time.monotonic() + 30, fails=1)
+    M._ACCT_FLIGHT.acquire()
+    try:
+        t0 = time.time(); quiet(M.fetch_account, every_league=True, urgent=True, flight_wait=1)
+        return time.time() - t0, fake["calls"]
+    finally:
+        M._ACCT_FLIGHT.release()
+
+
+def live_rebuilds(M, n=12):
+    """The Live rebuild's read (urgent at the default max_age) every 5 s for a minute (n calls): the 60 s cache must serve them."""
+    reset(M)
+    for _ in range(n):
+        quiet(M.fetch_account, every_league=True, urgent=True)
+    return fake["calls"]
+
+
+took, calls = sell_read(E)
+ok("A17 a sell decision's read (max_age=0) skips the cache, the lock and the cooldown (4 requests, no wait)", took < 0.5 and calls == 4)
+took, calls = urgent_stale(E)
+ok("A17b an urgent read with a stale cache skips the lock and the cooldown (4 requests, no wait)", took < 0.5 and calls == 4)
+ok("A17c twelve Live rebuilds (urgent, default max_age) in a minute send ONE read (4 requests), not one each", live_rebuilds(E) == 4)
+ok("A17d autosell_pass asks for the uncached read; the Live rebuild does not", 'fetch_account(every_league=True, **({"max_age": 0} if sell_read_urgent() else {}))' in SRC
+   and 'fetch_account(every_league=True, **({"urgent": True} if live and live_read_urgent() else {}))' in SRC)
+mutant("guard = urgent or (max_age <= 0 and since is None)", "guard = max_age <= 0 and since is None", lambda M: urgent_stale(M)[1] != 4 or urgent_stale(M)[0] >= 0.9, "M6 mutant: urgent no longer a guard read is caught")
+mutant('if ACCT_CACHE["value"] and time.time() - ACCT_CACHE["at"] < max_age:', 'if not urgent and ACCT_CACHE["value"] and time.time() - ACCT_CACHE["at"] < max_age:', lambda M: live_rebuilds(M) > 4, "M7 mutant: urgent skipping the cache (the blanket skip, 48 requests a minute) is caught")
 
 def stamp_is_start(M):
     """A read that begins before the money stamp but ends after it must not be reusable by a `since` caller."""

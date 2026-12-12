@@ -3473,7 +3473,7 @@ def fetch_account(max_age=60, every_league=False, urgent=False, flight_wait=45, 
     a read that FINISHED after `since` (the money stamp) already put in the cache, instead of each sending its own. A
     cache a buy or sale zeroed (at = 0) is never after `since`, so it can never serve stale money."""
     import time
-    if not urgent and ACCT_CACHE["value"] and time.time() - ACCT_CACHE["at"] < max_age:    # a sell-path (urgent) read never takes the cache
+    if ACCT_CACHE["value"] and time.time() - ACCT_CACHE["at"] < max_age:
         value = ACCT_CACHE["value"]
         acct_stats_note("cache")
     else:
@@ -7213,8 +7213,8 @@ def recap(day=None):
         items_all = [c for r in store_rows("select body from panel where day >= ? and (mode='real' or mode like 'real#%')", (since,))
                      for c in json.loads(r["body"]).get("items", [])]
         mine = {c.get("market") for c in items_all if c.get("market")}
-        panel_singles = {str(t) for c in items_all if c.get("kind") != "combo"
-                         for t in [c.get("ticker"), c.get("id"), str(c.get("id") or "").split(":", 1)[-1]] + [l.get("ticker") for l in c.get("legs") or []] if t}   # a panel single is also in the ledger: counted above, never twice
+        panel_singles = {str(t) for c in items_all if c.get("kind") != "combo" and (c.get("state") == "bought" or c.get("pl_real") is not None)
+                         for t in [c.get("ticker"), c.get("id"), str(c.get("id") or "").split(":", 1)[-1]] + [l.get("ticker") for l in c.get("legs") or []] if t}   # a BOUGHT panel single (never a mere idea) is also in the ledger: counted above, never twice
         for r in store_rows("select combo, cost, pays, back, status, legs from bets where settled >= ? and settled < ?",
                             (start, start + 86400)):
             if r["combo"] in mine:
@@ -12614,7 +12614,7 @@ def autosell_pass():
         return []
     if trading_paused():                   # (#421) Pause stops every automatic sale; an unreadable Pause counts as paused
         return []
-    acct, _, _ = fetch_account(every_league=True, **({"urgent": True} if sell_read_urgent() else {}))   # (r160) a take-profit read is not skipped by a cooldown
+    acct, _, _ = fetch_account(every_league=True, **({"max_age": 0} if sell_read_urgent() else {}))   # (r160) a take-profit read is fresh and not skipped by a cooldown (max_age=0 is the guard read; only this sell decision asks for it, the Live rebuild keeps the caches)
     resting = resting_sells()
     done = []
     try:

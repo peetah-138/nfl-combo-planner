@@ -135,3 +135,10 @@ ok("F1 a panel single whose id is 'live:<ticker>' is not counted twice with its 
 E3._ledger_rows = lambda: [dict(ticker=f"KXNBAGAME-26MAR10T{i}AAA-AAA", kind="win", side="yes", cost=1.0, back=2.0, status="won", closed=pac(E3, D, 20), pl=0) for i in range(2500)]
 ok("F2 single_history(None) returns every single, the default still caps", len(E3.single_history(None)) == 2500 and len(E3.single_history()) == 200)
 ok("F3 Results asks for all singles and week rows carry cashed and lost", "A.single_history(None)" in res and res.count('"cashed": 0, "lost": 0}') >= 3 and 'w["lost"] += x["status"] == "lost"' in res)
+
+# ---- an idea that was never bought must not hide a real ledger bet with the same ticker
+E4 = load()
+E4.STORE["db"].execute("insert or replace into panel values(?,?,?,?,?)", (D, "real", time.time(), "approved", json.dumps({"items": [
+    {"id": "single:KXNBAGAME-26MAR10UUUVVV-UUU", "kind": "single", "state": "none", "stake": 0, "legs": [leg("KXNBAGAME-26MAR10UUUVVV-UUU")], "chance": 0.6}]})))
+E4._ledger_rows = lambda: [dict(ticker="KXNBAGAME-26MAR10UUUVVV-UUU", kind="win", side="yes", cost=3.0, back=5.0, status="won", closed=pac(E4, D, 20), pl=0)]
+ok("F4 an unbought panel single sharing a ticker does not drop the ledger row (real P&L kept)", len(E4.recap(D)["bets"]) == 1 and abs(E4.recap(D)["pl"] - 2.0) < 0.01)
