@@ -10633,6 +10633,104 @@ def hockey_scene(event_id, code, max_age=HOCKEY_SCENE_AGE):
     return out
 
 
+GAME_PLAYS = {}          # event id -> (fetched at, parsed plays); display only, its own cache, never touches GAME_DETAIL
+GAME_PLAYS_AGE = 8       # seconds a parsed play list is reused (the page polls every few seconds)
+PBP_MAX = 60             # newest plays kept per game
+PBP_SPORTS = {"basketball/": "basketball", "hockey/": "hockey"}
+
+
+def pbp_kind(code):
+    """'basketball' / 'hockey' when that league's game page gets a text play-by-play, else None. Display only."""
+    path = (SPORTS.get(code) or LEAGUES.get(code) or {}).get("espn") or ""
+    if not isinstance(path, str):
+        return None
+    return next((v for k, v in PBP_SPORTS.items() if path.startswith(k)), None)
+
+
+def _pbp_period(code, kind, num, disp):
+    """A short period label: Q1..Q4 / OT, H1 H2 / OT, P1..P3 / OT. Falls back to ESPN's own short text, never raises."""
+    try:
+        n = int(num)
+    except (TypeError, ValueError):
+        return str(disp or "")[:6]
+    if kind == "hockey":
+        return f"P{n}" if n <= 3 else ("OT" if n == 4 else "SO" if n == 5 else f"OT{n - 3}")
+    reg = 2 if code == "ncaamb" else 4
+    lab = ("H" if code == "ncaamb" else "Q") + str(n)
+    if n <= reg:
+        return lab
+    return "OT" if n == reg + 1 else f"{n - reg}OT"
+
+
+def _pbp_num(v):
+    return v if isinstance(v, int) and not isinstance(v, bool) else None
+
+
+def _parse_game_plays(data, code):
+    """Pure parser for ESPN's summary `plays` (basketball and hockey) -> a compact newest-first list for the Play-by-play tab.
+    Each play: {id, p (period label), c (clock), t (text), a/h (away/home score), tm (team abbreviation), k}, where k marks
+    the play: 'ft' (a free throw), 'foul' (a foul or penalty), else ''; s is 1 for ESPN's scoringPlay. Substitutions and
+    text-less rows are dropped. Capped at PBP_MAX. Returns {} when the summary is not a dict, and {"plays": [], "n": 0}
+    when ESPN has no plays yet. Odd or missing fields are skipped, never raised."""
+    kind = pbp_kind(code)
+    if not kind or not isinstance(data, dict):
+        return {}
+    tm = {}
+    try:
+        for c in data["header"]["competitions"][0]["competitors"]:
+            team = c.get("team") or {}
+            if team.get("id") and team.get("abbreviation"):
+                tm[str(team["id"])] = str(team["abbreviation"])[:6]
+    except (KeyError, IndexError, TypeError, AttributeError):
+        pass
+    raw = data.get("plays")
+    out = []
+    for p in (raw if isinstance(raw, list) else []):
+        try:
+            if not isinstance(p, dict):
+                continue
+            text = " ".join(str(p.get("text") or p.get("shortDescription") or "").split())[:200]
+            ty = p.get("type") if isinstance(p.get("type"), dict) else {}
+            tyt = str(ty.get("text") or "")
+            if not text or tyt.lower() == "substitution":
+                continue
+            per = p.get("period") if isinstance(p.get("period"), dict) else {}
+            clk = p.get("clock") if isinstance(p.get("clock"), dict) else {}
+            low = (text + " " + tyt).lower()
+            k = "ft" if "free throw" in low else "foul" if ("foul" in low or "penalty" in low) else ""
+            team = p.get("team") if isinstance(p.get("team"), dict) else {}
+            out.append({"id": str(p.get("id") or "")[:40], "p": _pbp_period(code, kind, per.get("number"), per.get("displayValue")),
+                        "c": str(clk.get("displayValue") or "")[:8], "t": text, "a": _pbp_num(p.get("awayScore")),
+                        "h": _pbp_num(p.get("homeScore")), "tm": tm.get(str(team.get("id")), ""), "k": k,
+                        "s": 1 if p.get("scoringPlay") is True else 0})
+        except (TypeError, ValueError, AttributeError):
+            continue
+    return {"plays": out[-PBP_MAX:][::-1], "n": len(out)}
+
+
+def game_plays(event_id, code, max_age=GAME_PLAYS_AGE):
+    """The text play-by-play for one basketball or hockey game (display only). {} for any other league, a bad id, or any feed
+    trouble (the page then simply has no tab). Its own cache and ESPN fetch; never prices, buys or sells, never feeds a learner."""
+    if not event_id or not pbp_kind(code) or not re.fullmatch(r"[0-9]+", str(event_id)):
+        return {}
+    import time
+    got = GAME_PLAYS.get(event_id)
+    if got and time.time() - got[0] < max_age:
+        return got[1]
+    path = (SPORTS.get(code) or LEAGUES.get(code) or {}).get("espn")
+    try:
+        r = requests.get(f"https://site.api.espn.com/apis/site/v2/sports/{path}/summary", params={"event": str(event_id)}, timeout=8)
+        out = _parse_game_plays(r.json() if r.ok else {}, code)
+    except (requests.RequestException, ValueError, TypeError, AttributeError) as err:
+        klive_log_once("gameplays", event_id, err)
+        out = got[1] if got and time.time() - got[0] < 120 else {}
+    now = time.time()
+    for k in [k for k, v in list(GAME_PLAYS.items()) if now - v[0] > GAME_DETAIL_KEEP]:
+        GAME_PLAYS.pop(k, None)
+    GAME_PLAYS[event_id] = (now, out)
+    return out
+
+
 GAME_WARM = {"lock": threading.Lock(), "ev": {}, "busy": 0, "stamps": []}
 WARM_MIN = 30             # seconds before the same game is warmed again
 WARM_AGE = 60             # a warm read may reuse a summary up to this old (the page itself polls at 6 s)
