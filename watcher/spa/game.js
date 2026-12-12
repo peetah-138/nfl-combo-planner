@@ -76,8 +76,11 @@ function fieldStrip(d,l){if(!d)return '';const b=d.board||{},sit=d.situation||{}
  let losYd=homeHas?ytz:(100-ytz);                 // yards from the LEFT goal line (0..100)
  let losPct=haveBall?Math.max(0,Math.min(100,losYd)):50;
  // First-down line: `distance` yards further toward the offence's target end zone.
- const dist=(sit.distance!=null)?sit.distance:null;
- let fdYd=dist!=null?(homeHas?losYd-dist:losYd+dist):null;
+ // A non-number distance ("goal", "inches", an odd feed value) must never reach the arithmetic (it drew the line at the wrong end of the field);
+ // goal-to-go puts the first-down line on the goal line itself.
+ const goalTo=/goal/i.test(String(sit.downDistanceText||dr.downDistanceText||'')+' '+String(sit.distance==null?'':sit.distance));
+ const dist=(sit.distance!=null&&sit.distance!==''&&isFinite(+sit.distance))?+sit.distance:null;
+ let fdYd=dist!=null?(homeHas?losYd-dist:losYd+dist):(goalTo&&haveBall&&offAbbr?(homeHas?0:100):null);
  let fdPct=fdYd!=null?Math.max(0,Math.min(100,fdYd)):null;
  const rz=!!sit.isRedZone;const reduce=matchMedia('(prefers-reduced-motion: reduce)').matches;
  const rulerN=['G','10','20','30','40','50','40','30','20','10','G'];
