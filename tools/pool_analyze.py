@@ -26,6 +26,8 @@ CELL_F = ("type", "league", "n", "wins", "days", "sum_r", "sum_r2")
 TOP_CELLS = ("schema", "kind", "pseudo", "day", "cells")
 TOP_TICKS = ("schema", "kind", "pseudo", "day", "ticks", "games")
 MAX_BYTES = 5_000_000
+MAX_UNZIPPED = 20_000_000   # a tick file may not expand past this (read as a stream and stopped one byte over: a gzip bomb is refused before anything is parsed)
+MAX_FILES = 200      # files read per install per folder
 CAP_N = 300          # one install's bets in one cell never count for more than this (its sums are scaled down to match): a forged or inflated claim cannot dominate
 CAP_DAYS = 90
 CAP_TICK_ROWS = 20000  # per tick file, per install, for coverage counts
@@ -76,20 +78,22 @@ def read_pool(pool, now, known=None):
         if not PSEUDO.match(pseudo) or pseudo not in known:
             bad += 1
             continue
-        for fn in sorted(os.listdir(os.path.join(base, pseudo))):
+        for fn in sorted(os.listdir(os.path.join(base, pseudo)))[-MAX_FILES:]:
             p = os.path.join(base, pseudo, fn)
             try:
                 if not fn.endswith(".json") or os.path.getsize(p) > MAX_BYTES:
                     bad += 1
                     continue
                 data = open(p, "rb").read()
-                cells = clean_cells_file(json.loads(data.decode("utf-8")), pseudo, now)
+                raw = json.loads(data.decode("utf-8"))
+                day = fn[:-5]
+                # identity of the FILE: its name must be a valid day and equal the day written inside it (newest is chosen by this validated day)
+                cells = clean_cells_file(raw, pseudo, now) if DAY.match(day) and isinstance(raw, dict) and raw.get("day") == day else None
             except Exception:
                 cells = None
             if cells is None:
                 bad += 1
                 continue
-            day = fn[:-5]
             if pseudo not in newest or day > newest[pseudo][0]:
                 newest[pseudo] = (day, cells, p, hashlib.sha256(data).hexdigest())
     for pseudo, (_d, _c, p, h) in sorted(newest.items()):
@@ -98,20 +102,31 @@ def read_pool(pool, now, known=None):
     for pseudo in sorted(os.listdir(tbase)) if os.path.isdir(tbase) else []:
         if not PSEUDO.match(pseudo) or pseudo not in known:
             continue
-        for fn in sorted(os.listdir(os.path.join(tbase, pseudo))):
+        rows_left = CAP_TICK_ROWS    # ONE budget for all of an install's tick files (newest first), not one per file
+        for fn in sorted(os.listdir(os.path.join(tbase, pseudo)), reverse=True)[:MAX_FILES]:
+            if rows_left <= 0:
+                break
             p = os.path.join(tbase, pseudo, fn)
             try:
                 if not fn.endswith(".json.gz") or os.path.getsize(p) > MAX_BYTES:
-                    continue
-                raw = json.loads(gzip.open(p, "rt", encoding="utf-8").read())
-                if not isinstance(raw, dict) or set(raw) != set(TOP_TICKS) or raw["kind"] != "ticks" or raw["pseudo"] != pseudo:
                     bad += 1
                     continue
-                for t in raw["ticks"][:CAP_TICK_ROWS]:
+                with gzip.open(p, "rb") as gz:
+                    blob = gz.read(MAX_UNZIPPED + 1)
+                if len(blob) > MAX_UNZIPPED:
+                    bad += 1
+                    continue
+                raw = json.loads(blob.decode("utf-8"))
+                if not isinstance(raw, dict) or set(raw) != set(TOP_TICKS) or raw["kind"] != "ticks" or raw["pseudo"] != pseudo \
+                        or not isinstance(raw["day"], str) or not DAY.match(raw["day"]) or fn[:10] != raw["day"] or not isinstance(raw["ticks"], list):
+                    bad += 1
+                    continue
+                for t in raw["ticks"][:rows_left]:
                     if isinstance(t, dict) and isinstance(t.get("league"), str) and LEAGUE.match(t["league"]):
                         c = cov.setdefault(t["league"], {"games": set(), "rows": 0})
                         c["rows"] += 1
                         c["games"].add(str(t.get("game")))
+                rows_left -= min(len(raw["ticks"]), rows_left)
                 hashes.append(hashlib.sha256(open(p, "rb").read()).hexdigest())
             except Exception:
                 bad += 1

@@ -137,6 +137,33 @@ def main_t():
     p8 = tempfile.mkdtemp(); upload(p8, IDS[0], [cell(n=100000, mean=-0.6)]); upload(p8, IDS[1], [cell(n=25, mean=0.2)])
     b8, _ = PA.build_body(p8, NOW, IDS)
     ok("a huge install cannot outvote a disagreeing one into a skip", b8["cells"][0]["agree"] is False)
+    # file identity and resource caps
+    p9 = tempfile.mkdtemp(); upload(p9, IDS[0], [cell(n=60)], day=DAY)
+    d9 = os.path.join(p9, "contrib", IDS[0])
+    os.rename(os.path.join(d9, DAY + ".json"), os.path.join(d9, "2026-12-13.json"))                      # name says another day than the file does
+    b9, bad9 = PA.build_body(p9, NOW, IDS)
+    ok("filename day must equal the file's own day", b9["installs"] == 0 and bad9 >= 1)
+    p10 = tempfile.mkdtemp(); upload(p10, IDS[0], [cell(n=60)], day=DAY)
+    d10 = os.path.join(p10, "contrib", IDS[0]); os.rename(os.path.join(d10, DAY + ".json"), os.path.join(d10, "zzzz.json"))
+    ok("filename must be a valid date (a name like 'zzzz' cannot win 'newest')", PA.build_body(p10, NOW, IDS)[0]["installs"] == 0)
+    def tickfile(pool, pseudo, name, n, day=DAY):
+        d = os.path.join(pool, "ticks", pseudo); os.makedirs(d, exist_ok=True)
+        with gzip.open(os.path.join(d, name), "wt") as f:
+            json.dump({"schema": 1, "kind": "ticks", "pseudo": pseudo, "day": day, "ticks": [{"t": 1, "league": "nba", "game": "G%d" % (i % 5), "mk": "x", "bid": 1, "ask": 2} for i in range(n)], "games": []}, f)
+    p11 = tempfile.mkdtemp(); upload(p11, IDS[0], [cell()])
+    for k in range(5):
+        tickfile(p11, IDS[0], "%s_%d.json.gz" % (DAY, k), 8000)
+    b11, _ = PA.build_body(p11, NOW, IDS)
+    ok("the tick-row cap holds across all of an install's files", b11["coverage"]["nba"]["rows"] == PA.CAP_TICK_ROWS, b11["coverage"])
+    p12 = tempfile.mkdtemp(); upload(p12, IDS[0], [cell()])
+    d12 = os.path.join(p12, "ticks", IDS[0]); os.makedirs(d12)
+    with gzip.open(os.path.join(d12, DAY + "_1.json.gz"), "wb") as f:                                      # a few KB on disk, huge when unpacked
+        f.write(json.dumps({"schema": 1, "kind": "ticks", "pseudo": IDS[0], "day": DAY, "ticks": [{"t": 1, "league": "nba", "game": "G1", "mk": "x", "bid": 1, "ask": 2}], "games": []}).encode() + b" " * (PA.MAX_UNZIPPED + 5000))
+    ok("the bomb is small on disk", os.path.getsize(os.path.join(d12, DAY + "_1.json.gz")) < PA.MAX_BYTES)
+    b12, bad12 = PA.build_body(p12, NOW, IDS)
+    ok("a gzip bomb is refused before parsing", "nba" not in b12["coverage"] and bad12 >= 1)
+    p13 = tempfile.mkdtemp(); upload(p13, IDS[0], [cell()]); tickfile(p13, IDS[0], "2026-01-01_1.json.gz", 10)
+    ok("a tick file whose name day differs from its own day is refused", PA.build_body(p13, NOW, IDS)[0]["coverage"] == {})
     # mutants of the analyst
     src = open(os.path.join(REPO, "tools", "pool_analyze.py")).read()
     def mut(old, new):
@@ -154,6 +181,14 @@ def main_t():
     ok("mutant (no per-install cap) caught", m["build_body"](p7, NOW, IDS)[0]["cells"][0]["n"] > 1000)
     m = mut("len(x[\"neg\"]) >= MIN_INSTALLS and all", "len(x[\"neg\"]) >= 1 and all")
     ok("mutant (one install can swing a verdict) caught", m["build_body"](p6, NOW, IDS)[0]["cells"][0]["agree"] is True)
+    m = mut('raw.get("day") == day else None', 'raw.get("day") == raw.get("day") else None')
+    ok("mutant (file day not checked against its name) caught", m["build_body"](p9, NOW, IDS)[0]["installs"] == 1)
+    m = mut("rows_left = CAP_TICK_ROWS    #", "rows_left = 10 ** 9    #")
+    ok("mutant (no cross-file row cap) caught", m["build_body"](p11, NOW, IDS)[0]["coverage"]["nba"]["rows"] > PA.CAP_TICK_ROWS)
+    m = mut("if len(blob) > MAX_UNZIPPED:", "if False:")
+    ok("mutant (decompressed size not limited) caught", m["build_body"](p12, NOW, IDS)[0]["coverage"] != {})
+    m = mut('or fn[:10] != raw["day"]', "")
+    ok("mutant (tick file day not checked) caught", m["build_body"](p13, NOW, IDS)[0]["coverage"] != {})
     m = mut("or raw[\"pseudo\"] != pseudo:\n            return None\n        day", "or False:\n            return None\n        day")
     ok("mutant (folder/pseudonym mismatch allowed) caught", m["clean_cells_file"](dict(good, pseudo=IDS[1]), IDS[0], NOW) is not None)
 
