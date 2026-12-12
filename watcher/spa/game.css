@@ -167,3 +167,6 @@
 .bps{font-size:12px;color:var(--sub);font-variant-numeric:tabular-nums;white-space:nowrap}
 .bpe{padding:10px 8px;font-size:12px}
 @media (max-width:420px){.bp{grid-template-columns:62px minmax(0,1fr) auto;gap:8px}}
+/* Game page on a phone (ticker PR): the live field comes first (right under the scoreboard), and the team rows do not repeat the
+   score the scoreboard already shows. Display only. */
+@media (max-width:600px){.gtr .gts{display:none}.gtr{grid-template-columns:10px minmax(0,1fr) auto auto;padding:9px 12px}.gtrs{margin-bottom:10px}.gox{margin-bottom:12px}}
