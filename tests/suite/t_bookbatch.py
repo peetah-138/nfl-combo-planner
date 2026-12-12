@@ -88,4 +88,8 @@ many = [f"KXM-{i}" for i in range(230)]
 E.books_batch(many)
 ok("more than 100 books: split into calls of at most 100", [len(c[1]["tickers"]) for c in calls] == [100, 100, 30])
 src = open("wahome/engine.py").read()
-ok("only the read-only books_now uses the batch read; no buy, sale or hedge path", src.count("books_batch(") == 2, src.count("books_batch("))
+def _fn(name):
+    i = src.index("\ndef %s(" % name) + 1
+    return src[i:src.index("\n\n\n", i)]
+ok("only the read-only books_now and the fast feed lane (#1215, it only keeps books in the depth cache) use the batch read; no buy, sale or hedge path",
+   src.count("books_batch(") == 3 and "books_batch(" in _fn("books_now") and "books_batch(" in _fn("ff_books_step"), src.count("books_batch("))
