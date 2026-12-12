@@ -61,17 +61,17 @@ def clean_cells_file(raw, pseudo, now):
             s, q = num(c["sum_r"], -10 ** 7, 10 ** 8), num(c["sum_r2"], 0, 10 ** 9)
             if None in (n, w, d, s, q) or w > n or d > n:
                 return None
+            if not (-n <= s <= 10 * n and q <= 100 * n and q * n >= s * s - 1e-6):   # the sums must be possible for n bets (returns within -1..10)
+                return None
             out.append({"type": c["type"], "league": c["league"], "n": n, "wins": w, "days": d, "s": s, "q": q})
         return out
     except Exception:
         return None
 
 
-def safe_read(path, limit):
-    """Bytes of a regular file of at most `limit` bytes, else None. Opened O_NOFOLLOW|O_NONBLOCK and checked with fstat BEFORE reading, so a symlink,
-    a FIFO or device planted in the shared folder is refused instead of hanging the nightly job."""
+def _read_fd(fd, limit):
+    """Bytes of the open file, or None unless it is a regular file of at most `limit` bytes (checked by fstat BEFORE reading, so a FIFO or device cannot hang us)."""
     import stat
-    fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
     try:
         st = os.fstat(fd)
         if not stat.S_ISREG(st.st_mode) or st.st_size > limit:
@@ -82,21 +82,110 @@ def safe_read(path, limit):
         os.close(fd)
 
 
+def safe_read(path, limit):
+    """Bytes of a regular file (never through a symlink, never a FIFO/device) of at most `limit` bytes, else None."""
+    return _read_fd(os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)), limit)
+
+
+def dir_fd(root, parts, create=False):
+    """Open <root>/<parts...> one component at a time through directory fds with O_NOFOLLOW: a symlinked folder anywhere under the pool is refused, never
+    followed. Returns an fd (caller closes) or None (missing, symlinked, or this OS lacks the calls: fail closed)."""
+    if not (hasattr(os, "O_NOFOLLOW") and hasattr(os, "O_DIRECTORY") and os.open in os.supports_dir_fd and os.mkdir in os.supports_dir_fd):
+        return None
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    try:
+        fd = os.open(os.path.realpath(root), os.O_RDONLY | os.O_DIRECTORY)
+    except OSError:
+        return None
+    try:
+        for name in parts:
+            try:
+                nxt = os.open(name, flags, dir_fd=fd)
+            except FileNotFoundError:
+                if not create:
+                    raise
+                os.mkdir(name, 0o700, dir_fd=fd)
+                nxt = os.open(name, flags, dir_fd=fd)
+            os.close(fd)
+            fd = nxt
+        return fd
+    except Exception:
+        os.close(fd)
+        return None
+
+
+def list_dir(root, parts):
+    """Names inside <root>/<parts...> (no-follow walk), [] when missing, symlinked or unsupported."""
+    fd = dir_fd(root, parts)
+    if fd is None:
+        return []
+    try:
+        return os.listdir(fd)
+    except OSError:
+        return []
+    finally:
+        os.close(fd)
+
+
+def read_in(root, parts, name, limit):
+    """Bytes of the regular file <root>/<parts...>/<name> read through directory fds with no-follow and non-blocking open; None when refused."""
+    dfd = dir_fd(root, parts)
+    if dfd is None:
+        return None
+    try:
+        return _read_fd(os.open(name, os.O_RDONLY | os.O_NOFOLLOW | getattr(os, "O_NONBLOCK", 0), dir_fd=dfd), limit)
+    except OSError:
+        return None
+    finally:
+        os.close(dfd)
+
+
+def git(args, cwd, timeout=180):
+    """Run system git with symlinks off (a symlink pushed into the pool is never materialised as one). (ok, short message)."""
+    r = subprocess.run(["git", "-c", "user.name=combo-pool", "-c", "user.email=pool@invalid", "-c", "core.symlinks=false"] + args, cwd=cwd, capture_output=True,
+                       text=True, timeout=timeout)
+    return r.returncode == 0, ((r.stdout or "") + (r.stderr or ""))[-300:]
+
+
+def write_pack(pool, blob):
+    """Write pack/analysis_pack.json: through directory fds (refuses a symlinked or non-folder `pack`), a fresh temp file created O_EXCL|O_NOFOLLOW, then a
+    rename over the target (never writes through a link or a hard link). True when written."""
+    dfd = dir_fd(pool, ["pack"], create=True)
+    if dfd is None:
+        return False
+    tmp = ".analysis_pack.tmp-%d" % os.getpid()
+    try:
+        try:
+            os.unlink(tmp, dir_fd=dfd)
+        except OSError:
+            pass
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=dfd)
+        with os.fdopen(fd, "wb") as f:
+            f.write(blob)
+            f.flush()
+            os.fsync(f.fileno())
+        os.rename(tmp, "analysis_pack.json", src_dir_fd=dfd, dst_dir_fd=dfd)
+        return True
+    except OSError:
+        return False
+    finally:
+        os.close(dfd)
+
+
 def read_pool(pool, now, known=None):
     """({pseudo: (day, cells)}, [input file hashes], held_back_count, {league: {games, rows}}). Read-only.
     `known` = the analyst's approved pseudonyms. A pseudonym not in it is IGNORED (counted as held back, never read as evidence): a forged contributor
     cannot steer the pool. None/empty = nobody approved = nothing is pooled (fail closed)."""
     known = set(known or ())
     newest, hashes, bad, cov = {}, [], 0, {}
-    base = os.path.join(pool, "contrib")
-    for pseudo in sorted(os.listdir(base)) if os.path.isdir(base) else []:
+    for pseudo in sorted(list_dir(pool, ["contrib"])):
         if not PSEUDO.match(pseudo) or pseudo not in known:
             bad += 1
             continue
-        for fn in sorted(os.listdir(os.path.join(base, pseudo)))[-MAX_FILES:]:
-            p = os.path.join(base, pseudo, fn)
+        for fn in sorted(list_dir(pool, ["contrib", pseudo]))[-MAX_FILES:]:
+            p = os.path.join(pool, "contrib", pseudo, fn)
             try:
-                data = safe_read(p, MAX_BYTES) if fn.endswith(".json") else None
+                data = read_in(pool, ["contrib", pseudo], fn, MAX_BYTES) if fn.endswith(".json") else None
                 if data is None or len(data) > MAX_BYTES:
                     bad += 1
                     continue
@@ -113,17 +202,15 @@ def read_pool(pool, now, known=None):
                 newest[pseudo] = (day, cells, p, hashlib.sha256(data).hexdigest())
     for pseudo, (_d, _c, p, h) in sorted(newest.items()):
         hashes.append(h)
-    tbase = os.path.join(pool, "ticks")
-    for pseudo in sorted(os.listdir(tbase)) if os.path.isdir(tbase) else []:
+    for pseudo in sorted(list_dir(pool, ["ticks"])):
         if not PSEUDO.match(pseudo) or pseudo not in known:
             continue
         rows_left = CAP_TICK_ROWS    # ONE budget for all of an install's tick files (newest first), not one per file
-        for fn in sorted(os.listdir(os.path.join(tbase, pseudo)), reverse=True)[:MAX_FILES]:
+        for fn in sorted(list_dir(pool, ["ticks", pseudo]), reverse=True)[:MAX_FILES]:
             if rows_left <= 0:
                 break
-            p = os.path.join(tbase, pseudo, fn)
             try:
-                zraw = safe_read(p, MAX_BYTES) if fn.endswith(".json.gz") else None
+                zraw = read_in(pool, ["ticks", pseudo], fn, MAX_BYTES) if fn.endswith(".json.gz") else None
                 if zraw is None or len(zraw) > MAX_BYTES:
                     bad += 1
                     continue
@@ -170,7 +257,7 @@ def pool_cells(newest):
         mean = x["s"] / n
         var = max(0.0, (x["q"] - n * mean * mean) / (n - 1)) if n > 1 else 0.0
         out.append({"type": typ, "league": lg, "n": n, "wins": x["wins"], "days": x["days"], "installs": len(x["ids"]),
-                    "mean": round(max(-1.0, min(10.0, mean)), 6), "se": round(min(100.0, math.sqrt(var / n)), 6), "agree": len(x["neg"]) >= MIN_INSTALLS and all(x["neg"])})
+                    "mean": round(max(-1.0, min(10.0, mean)), 6), "se": round(max(0.005, min(100.0, math.sqrt(var / n))), 6), "agree": len(x["neg"]) >= MIN_INSTALLS and all(x["neg"])})
     return out
 
 
@@ -295,9 +382,13 @@ def main(argv=None):
         print("RESULT pool_pack ERROR no pool folder")
         return 1
     now = a.now or time.time()
+    if os.path.isdir(os.path.join(a.pool, ".git")) and not os.path.islink(os.path.join(a.pool, ".git")):
+        ok, msg = git(["pull", "--ff-only"], a.pool)     # analyse the CURRENT pool, and never push from a stale clone
+        if not ok:
+            print("RESULT pool_pack ERROR could not update the pool (git pull --ff-only failed)")
+            return 1
     body, bad = build_body(a.pool, now, known)
-    pending = sorted(p for p in (os.listdir(os.path.join(a.pool, "contrib")) if os.path.isdir(os.path.join(a.pool, "contrib")) else [])
-                     if PSEUDO.match(p) and p not in set(known))
+    pending = sorted(p for p in list_dir(a.pool, ["contrib"]) if PSEUDO.match(p) and p not in set(known))
     if pending:
         print("RESULT pending_approval %s (ignored until you run --approve ID)" % ",".join(pending))
     skips = [c for c in body["cells"] if c["agree"] and c["mean"] < 0]
@@ -311,17 +402,14 @@ def main(argv=None):
         print("RESULT pool_pack ERROR no --key (a pack must be signed)")
         return 1
     seed = load_seed(os.path.expanduser(a.key))
-    out = os.path.join(a.pool, "pack", "analysis_pack.json")
-    os.makedirs(os.path.dirname(out), exist_ok=True)
-    tmp = out + ".tmp"
-    with open(tmp, "w") as f:
-        json.dump({"body": body, "sig": ed_sign(seed, canon(body)).hex()}, f, sort_keys=True)
-    os.replace(tmp, out)
+    if not write_pack(a.pool, json.dumps({"body": body, "sig": ed_sign(seed, canon(body)).hex()}, sort_keys=True).encode("utf-8")):
+        print("RESULT pool_pack ERROR refused: the pack folder is missing, a link, or not writable")
+        return 1
     print("RESULT pool_pack written")
     if a.push and os.path.isdir(os.path.join(a.pool, ".git")):
         for cmd in (["add", "--", "pack/analysis_pack.json"], ["commit", "-m", "analysis pack"], ["push", "origin", "HEAD"]):
-            r = subprocess.run(["git", "-c", "user.name=combo-pool", "-c", "user.email=pool@invalid"] + cmd, cwd=a.pool, capture_output=True, text=True)
-            if r.returncode and cmd[0] != "commit":
+            ok, _ = git(cmd, a.pool)
+            if not ok and cmd[0] != "commit":
                 print("RESULT pool_pack PUSH FAILED at " + cmd[0])
                 return 1
     return 0

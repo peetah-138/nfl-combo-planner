@@ -35,3 +35,7 @@ live_ticks.db*
 live_entry_shadow.db*
 refused_tol_budget.json
 combo_sharedpool/
+
+full_run*.log
+ci*.log
+body.md

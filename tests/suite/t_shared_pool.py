@@ -310,10 +310,18 @@ def F():
     # the consumer: cell_table merges as skips only
     open(E.MAIN_SAVED, "w").write("{}"); E.SP_RUN.update(pack=None, pack_at=None)
     src = func_src("cell_table")
-    ok("F cell_table merges via setdefault (own evidence always wins)", "sp_skip_cells" in src and "out.setdefault(k, v)" in src)
+    ok("F cell_table merges via setdefault (own evidence always wins)", "sp_skip_cells" in src and "if k not in out:\n                out[k] = v" in src)
     E.CELL_RUN.update(cells=None, good=None, at=0) if isinstance(getattr(E, "CELL_RUN", None), dict) else None
     tab = E.cell_table(NOW) if "now" in E.cell_table.__code__.co_varnames[:2] else E.cell_table()
     ok("F the table carries the pooled cell", ("combo", "nba") in tab, tab)
+    E.MAIN_SAVED = os.path.join(E.HERE, "flip.json"); open(E.MAIN_SAVED, "w").write(json.dumps({"shared_pool_off": True}))
+    ok("F flipping the switch off drops pooled skips at once (no cache wait)", ("combo", "nba") not in E.cell_table(NOW), E.cell_table(NOW))
+    open(E.MAIN_SAVED, "w").write("{}")
+    ok("F flipping it back on restores them at once", ("combo", "nba") in E.cell_table(NOW))
+    m = mutated("cell_table", ' and CELL_RUN.get("sp", True) == sp_on()', "")
+    open(E.MAIN_SAVED, "w").write(json.dumps({"shared_pool_off": True}))
+    ok("F mutant (cache ignores the switch) is caught", m is not None and ("combo", "nba") in m(NOW))
+    open(E.MAIN_SAVED, "w").write("{}")
     ok("F the only code that reads the pool is the merge and the view", len(re.findall(r"sp_skip_cells\(|sp_pack\(", ENG.replace(func_src("sp_skip_cells"), "").replace(func_src("sp_view"), ""))) <= 3)
     m = mutated("sp_pooled_verdict", 'and c["agree"] is True', "")
     ok("F mutant (ignore install disagreement) caught", m is not None and m(cell(agree=False))[0] is True)
@@ -460,5 +468,87 @@ def G():
     ok("G mutant (export ignores the switch) caught", m is not None and m(NOW) != {})
 
 
-for nm, fn in (("A", A), ("B", B), ("C", C), ("D", D), ("E", E_), ("F", F), ("G", G)):
+def H():
+    # forged sums, flat se, outbox pruning, delivered-once, git failures
+    good = {"type": "combo", "league": "nba", "n": 30, "wins": 6, "days": 9, "sum_r": -12.0, "sum_r2": 15.0}
+    ok("H a possible cell passes", E.sp_clean_cell(dict(good)) is not None)
+    for nm, kw in (("sum below -n", dict(n=20, sum_r=-1e5)), ("sum above 10n", dict(sum_r=400.0)), ("sum_r2 over 100n", dict(sum_r2=4000.0)), ("sum_r2 under s^2/n", dict(sum_r=-12.0, sum_r2=1.0))):
+        ok("H forged cell refused: " + nm, E.sp_clean_cell(dict(good, **kw)) is None, kw)
+    m = mutated("sp_clean_cell", "if not (-n <= s <= 10 * n and q <= 100 * n and q * n >= s * s - 1e-6):", "if False:")
+    ok("H mutant (no sum consistency check) is caught", m is not None and m(dict(good, n=20, sum_r=-1e5, sum_r2=1e9 / 10)) is not None)
+    fresh(pub=PUB)
+    for se in (0.0, 0.03):
+        c = {"type": "combo", "league": "nba", "n": 50, "wins": 5, "days": 9, "installs": 3, "mean": -0.5, "se": se, "agree": True}
+        ok("H pack cell with se=%s %s" % (se, "refused" if se == 0 else "kept"), (E.sp_check_pack(signed(pack_body(cells=[c])), NOW, PUB)[0] is None) == (se == 0))
+    m = mutated("sp_check_pack", " or (n > 1 and se == 0):", ":")
+    c0 = {"type": "combo", "league": "nba", "n": 50, "wins": 5, "days": 9, "installs": 3, "mean": -0.5, "se": 0.0, "agree": True}
+    ok("H mutant (flat se accepted) is caught", m is not None and m(signed(pack_body(cells=[c0])), NOW, PUB)[0] is not None)
+    # the outbox keeps only the last keep_days
+    fresh(); E.sp_ledger_cells = lambda now: E.sp_cells_from_rows(rows(), now); E.lr_path = lambda: os.path.join(E.HERE, "none.db")
+    ob = os.path.join(E.HERE, "combo_sharedpool", "outbox"); os.makedirs(ob)
+    for fn in ("cells_2020-01-01.json", "ticks_2020-01-01_5.json.gz", "cells_%s.json" % E.sp_day(NOW - 86400)):
+        open(os.path.join(ob, fn), "w").write("{}")
+    E.sp_export(NOW)
+    left = sorted(os.listdir(ob))
+    ok("H old outbox files pruned, recent kept", "cells_2020-01-01.json" not in left and "ticks_2020-01-01_5.json.gz" not in left and "cells_%s.json" % E.sp_day(NOW - 86400) in left, left)
+    m = mutated("sp_export", "if m and m.group(1) < old:", "if False:")
+    E.HERE = tempfile.mkdtemp(); E.MAIN_SAVED = os.path.join(E.HERE, "s.json"); open(E.MAIN_SAVED, "w").write("{}")
+    ob = os.path.join(E.HERE, "combo_sharedpool", "outbox"); os.makedirs(ob); open(os.path.join(ob, "cells_2020-01-01.json"), "w").write("{}")
+    if m:
+        m(NOW)
+    ok("H mutant (no pruning) is caught", m is not None and "cells_2020-01-01.json" in os.listdir(ob))
+
+    # git: cells only (no ticks folder), sent only after the push, delivered once, failures are not "sent"
+    def repo(with_ticks):
+        base = tempfile.mkdtemp(); bare = os.path.join(base, "pool.git")
+        g = lambda *a, cwd=base: subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@invalid"] + list(a), cwd=cwd, capture_output=True, text=True)
+        g("init", "--bare", "-b", "main", bare); seed = os.path.join(base, "seed"); os.makedirs(seed); g("init", "-b", "main", cwd=seed)
+        open(os.path.join(seed, "README"), "w").write("x"); g("add", "-A", cwd=seed); g("commit", "-m", "s", cwd=seed); g("remote", "add", "origin", bare, cwd=seed); g("push", "origin", "main", cwd=seed)
+        fresh(); E.sp_ledger_cells = lambda now: E.sp_cells_from_rows(rows(), now)
+        E.lr_path = (lambda: os.path.join(E.HERE, "live_ticks.db")) if with_ticks else (lambda: os.path.join(E.HERE, "none.db"))
+        if with_ticks:
+            mkticks(E.lr_path())
+        json.dump({"remote": bare, "analyst_pubkey": PUB}, open(os.path.join(E.HERE, "combo_sharedpool.json"), "w"))
+        return bare, g
+    def tree(bare, g):
+        return g("ls-tree", "-r", "--name-only", "main", cwd=bare).stdout.split()
+    bare, g = repo(False)
+    ex = E.sp_export(NOW); st = E.sp_sync(NOW, ex)
+    ok("H cells-only sync (no ticks folder) really pushes and says sent", st["sent"] is True and any(x.startswith("contrib/") for x in tree(bare, g)), (st, tree(bare, g)))
+    ok("H the card says sent only then", E.sp_view(NOW)["gave"]["sent"] is True)
+    m = mutated("sp_sync", 'paths = [x + "/" + pseudo for x in ("contrib", "ticks") if os.path.isdir(os.path.join(root, x, pseudo))]', 'paths = [x + "/" + pseudo for x in ("contrib", "ticks")]')
+    bare, g = repo(False); ex = E.sp_export(NOW); st = m(NOW, ex) if m else {}
+    ok("H mutant (add a path that does not exist) is caught: it fails to send", m is not None and st.get("sent") is False and tree(bare, g) == ["README"], st)
+    bare, g = repo(True); ex = E.sp_export(NOW); st = E.sp_sync(NOW, ex)
+    ok("H cells + ticks pushed", st["sent"] and any(x.startswith("ticks/") for x in tree(bare, g)), (st, tree(bare, g)))
+    calls = []; real = E._sp_copy_in
+    E._sp_copy_in = lambda root, sub, pseudo, src, name: (calls.append(name), real(root, sub, pseudo, src, name))[1]
+    try:
+        ex2 = E.sp_export(NOW); E.sp_sync(NOW, ex2)
+    finally:
+        E._sp_copy_in = real
+    ok("H a second sync copies only today's cells, never the tick files again", [c for c in calls if c.endswith(".json.gz")] == [] and len(calls) <= 1, calls)
+    m = mutated("sp_sync", "if not sub or (fn in done and not fn.startswith(\"cells_\" + today)):", "if not sub:")
+    calls.clear(); E._sp_copy_in = lambda root, sub, pseudo, src, name: (calls.append(name), real(root, sub, pseudo, src, name))[1]
+    try:
+        if m:
+            m(NOW, E.sp_export(NOW))
+    finally:
+        E._sp_copy_in = real
+    ok("H mutant (re-copy everything) is caught", m is not None and any(c.endswith(".json.gz") for c in calls), calls)
+    # the pool goes away: a failed pull/push is not "sent"
+    bare, g = repo(False); E.sp_sync(NOW, E.sp_export(NOW))
+    sp_repo = os.path.join(E.HERE, "combo_sharedpool", "repo")
+    subprocess.run(["git", "remote", "set-url", "origin", os.path.join(bare, "gone")], cwd=sp_repo, capture_output=True)
+    st = E.sp_sync(NOW + 86400, E.sp_export(NOW + 86400))
+    ok("H unreachable pool: not sent, the card says not sent", st["sent"] is False and E.sp_view(NOW)["gave"]["sent"] is False, st)
+    m = mutated("sp_sync", ' and _sp_git(["push", "origin", "HEAD"], root, 180)[0])', ')')
+    bare, g = repo(False); E.sp_sync(NOW, E.sp_export(NOW)); sp_repo = os.path.join(E.HERE, "combo_sharedpool", "repo")
+    subprocess.run(["git", "remote", "set-url", "--push", "origin", os.path.join(bare, "gone")], cwd=sp_repo, capture_output=True)
+    st0 = E.sp_sync(NOW + 86400, E.sp_export(NOW + 86400))
+    ok("H a push that fails (pull fine) is not sent", st0["sent"] is False and st0["why"] == "couldn't send", st0)
+    ok("H mutant (push result ignored) is caught", m is not None and m(NOW + 86400, E.sp_export(NOW + 86400)).get("sent") is True)
+
+
+for nm, fn in (("A", A), ("B", B), ("C", C), ("D", D), ("E", E_), ("F", F), ("G", G), ("H", H)):
     section(nm, fn)

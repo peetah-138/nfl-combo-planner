@@ -27609,9 +27609,10 @@ def cell_table(now=None):
     table for CELL["stale"] seconds and then answers {} (the old rule). Never raises."""
     now = now or time.time()
     try:
-        if 0 <= now - CELL_RUN["at"] < CELL["ttl"]:
+        if 0 <= now - CELL_RUN["at"] < CELL["ttl"] and CELL_RUN.get("sp", True) == sp_on():   # flipping the shared-pool switch rebuilds at once
             return dict(CELL_RUN["cells"])
         CELL_RUN["at"] = now
+        CELL_RUN["sp"] = sp_on()
         _ledger_table()
         rows = store_rows_strict("select kind, league, cost, back, closed from ledger where cost > 0 and status in ('won','lost','sold')")
         groups = {}
@@ -27623,10 +27624,16 @@ def cell_table(now=None):
             n, roi, up, sk = cell_verdict(rs, now)
             if sk:
                 out[k] = (n, roi, up)
+        pooled = set()
         for k, v in sp_skip_cells(now).items():   # the shared pool's signed analysis: more cells to leave out (stricter only), kill switch `shared_pool_off`
-            out.setdefault(k, v)
-        CELL_RUN["cells"], CELL_RUN["good"] = out, now
+            if k not in out:
+                out[k] = v
+                pooled.add(k)
+        CELL_RUN["cells"], CELL_RUN["good"], CELL_RUN["pooled"] = out, now, pooled
     except Exception as err:
+        if CELL_RUN.get("pooled") and not sp_on():   # switch off: pooled skips go even when the own-ledger table is being kept through a read problem
+            CELL_RUN["cells"] = {k: v for k, v in CELL_RUN["cells"].items() if k not in CELL_RUN["pooled"]}
+            CELL_RUN["pooled"] = set()
         if now - CELL_RUN["good"] >= CELL["stale"]:
             CELL_RUN["cells"] = {}
         console_note("cell skip: ledger unreadable (" + type(err).__name__ + ")")
@@ -60393,6 +60400,8 @@ def sp_clean_cell(c):
         s, q = sp_num(c.get("sum_r"), -10 ** 7, 10 ** 8), sp_num(c.get("sum_r2"), 0, 10 ** 9)
         if typ not in ("combo", "single") or not isinstance(lg, str) or not SP_LEAGUE.match(lg) or None in (n, w, d, s, q) or w > n or d > n:
             return None
+        if not (-n <= s <= 10 * n and q <= 100 * n and q * n >= s * s - 1e-6):   # the sums must be possible for n bets (returns are within -1..10): no forged sums
+            return None
         return {"type": typ, "league": lg, "n": n, "wins": w, "days": d, "sum_r": s, "sum_r2": q}
     except Exception:
         return None
@@ -60522,6 +60531,14 @@ def sp_export(now=None):
         pseudo, day, st = sp_pseudonym(), sp_day(now), sp_state()
         out = os.path.join(sp_home(), "outbox")
         os.makedirs(out, exist_ok=True)
+        old = sp_day(now - SP["keep_days"] * 86400)
+        for fn in os.listdir(out):      # the outbox keeps only the last keep_days of files (name carries the day)
+            m = re.match(r"^(?:cells_|ticks_)(\d{4}-\d{2}-\d{2})", fn)
+            if m and m.group(1) < old:
+                try:
+                    os.unlink(os.path.join(out, fn))
+                except OSError:
+                    pass
         cells = sp_clean_batch({"schema": SP["schema"], "kind": "cells", "pseudo": pseudo, "day": day, "cells": sp_ledger_cells(now)})
         sp_assert_allowed(cells)
         files = {}
@@ -60668,28 +60685,40 @@ def sp_sync(now=None, exp=None):
                     st["why"] = "can't reach the pool"
                     return st
             ok, _ = _sp_git(["pull", "--rebase", "--autostash"], repo, 120)
+            if not ok and _sp_git(["rev-parse", "--verify", "-q", "HEAD"], repo)[0]:    # a failed pull is fatal unless the pool is still empty
+                st["why"] = "can't reach the pool"
+                return st
             root = repo
         elif conf["dir"] and os.path.isdir(conf["dir"]):
             root, ok = conf["dir"], True
         else:
             st["why"] = "no pool set up"
             return st
+        s0 = sp_state()
+        done = set(x for x in (s0.get("delivered") or []) if isinstance(x, str))
+        today, fresh = sp_day(now), []
         if os.path.isdir(out):
             for fn in sorted(os.listdir(out)):
                 sub = "contrib" if fn.startswith("cells_") else "ticks" if fn.startswith("ticks_") else None
-                if sub and not _sp_copy_in(root, sub, pseudo, os.path.join(out, fn), fn.split("_", 1)[1]):
+                if not sub or (fn in done and not fn.startswith("cells_" + today)):    # a past file already delivered is never copied again
+                    continue
+                if not _sp_copy_in(root, sub, pseudo, os.path.join(out, fn), fn.split("_", 1)[1]):
                     st["why"] = "unsafe pool folder"
                     return st
+                fresh.append(fn)
         if conf["remote"]:
-            _sp_git(["add", "--", "contrib/" + pseudo, "ticks/" + pseudo], root)
-            changed = not _sp_git(["diff", "--cached", "--quiet"], root)[0]
-            if changed:
-                ok, msg = _sp_git(["commit", "-m", "pool " + sp_day(now)], root)
-                ok = ok and _sp_git(["push", "origin", "HEAD"], root, 180)[0]
-                if not ok:
+            paths = [x + "/" + pseudo for x in ("contrib", "ticks") if os.path.isdir(os.path.join(root, x, pseudo))]
+            if paths and not _sp_git(["add", "--"] + paths, root)[0]:
+                st["why"] = "couldn't send"
+                return st
+            if not _sp_git(["diff", "--cached", "--quiet"], root)[0]:
+                if not (_sp_git(["commit", "-m", "pool " + sp_day(now)], root)[0] and _sp_git(["push", "origin", "HEAD"], root, 180)[0]):
                     st["why"] = "couldn't send"
                     return st
         st["sent"] = True
+        s0 = sp_state()
+        s0["delivered"] = sorted(done | set(fresh))[-400:]
+        sp_state_save(s0)
         pk = _sp_read_pack(root)
         if pk is not None:
             r = sp_import_pack(None, now, data=pk)
@@ -60812,7 +60841,8 @@ def sp_check_pack(raw, now, pub):
                     or not isinstance(c.get("league"), str) or not SP_LEAGUE.match(c["league"]) or not isinstance(c.get("agree"), bool):
                 return None, "unreadable"
             n, w, d, i = (sp_num(c.get(k), 0, 10 ** 8, True) for k in ("n", "wins", "days", "installs"))
-            if None in (n, w, d, i) or w > n or sp_num(c.get("mean"), -1.0, 10.0) is None or sp_num(c.get("se"), 0.0, 100.0) is None:
+            se = sp_num(c.get("se"), 0.0, 100.0)
+            if None in (n, w, d, i) or w > n or sp_num(c.get("mean"), -1.0, 10.0) is None or se is None or (n > 1 and se == 0):
                 return None, "unreadable"
         return b, ""
     except Exception:

@@ -129,11 +129,12 @@ def main_t():
     finally:
         signal.alarm(0)
     ok("FIFO and symlinked files are refused and counted, the real ones still read", bd >= 2 and set(nw) == set(IDS[:2]), (bd, list(nw)))
-    ok("safe_read refuses a FIFO", PA.safe_read(os.path.join(p6, "contrib", IDS[0], "2026-12-11.json"), 1000) is None)
+    ok("safe_read refuses a FIFO", PA.safe_read(os.path.join(p6, "contrib", IDS[0], "2026-12-11.json"), 1000) is None and PA.read_in(p6, ["contrib", IDS[0]], "2026-12-11.json", 1000) is None)
     import inspect
-    msrc = inspect.getsource(PA.safe_read).replace("not stat.S_ISREG(st.st_mode) or ", "")
+    msrc = inspect.getsource(PA._read_fd).replace("not stat.S_ISREG(st.st_mode) or ", "")
     ns = {"os": os}; exec(msrc, ns)
-    ok("mutant (no regular-file check) is caught: it accepts the FIFO", msrc != inspect.getsource(PA.safe_read) and ns["safe_read"](os.path.join(p6, "contrib", IDS[0], "2026-12-11.json"), 1000) is not None)
+    fifo = os.path.join(p6, "contrib", IDS[0], "2026-12-11.json")
+    ok("mutant (no regular-file check) is caught: it accepts the FIFO", msrc != inspect.getsource(PA._read_fd) and ns["_read_fd"](os.open(fifo, os.O_RDONLY | os.O_NONBLOCK), 1000) is not None)
     # forged and inflated contributors
     FAKE = "badbadbadbadbad0"
     p5 = tempfile.mkdtemp()
@@ -206,6 +207,85 @@ def main_t():
     ok("mutant (tick file day not checked) caught", m["build_body"](p13, NOW, IDS)[0]["coverage"] != {})
     m = mut("or raw[\"pseudo\"] != pseudo:\n            return None\n        day", "or False:\n            return None\n        day")
     ok("mutant (folder/pseudonym mismatch allowed) caught", m["clean_cells_file"](dict(good, pseudo=IDS[1]), IDS[0], NOW) is not None)
+
+    # --- round 5: forged sums, links in the pool, the pack writer, a stale clone ---
+    forged = dict(good, cells=[dict(cell(), n=20, sum_r=-1e5, sum_r2=5.0)])
+    ok("forged sums (n=20, sum_r=-1e5) are refused", PA.clean_cells_file(forged, IDS[0], NOW) is None and PA.clean_cells_file(good, IDS[0], NOW) is not None)
+    for nm, c_ in (("sum_r2 under s^2/n", dict(cell(n=50), sum_r=-40.0, sum_r2=1.0)), ("sum_r2 over 100n", dict(cell(n=50), sum_r2=9000.0)), ("sum_r over 10n", dict(cell(n=50), sum_r=600.0))):
+        ok("forged cell refused: " + nm, PA.clean_cells_file(dict(good, cells=[c_]), IDS[0], NOW) is None)
+    m = mut("if not (-n <= s <= 10 * n and q <= 100 * n and q * n >= s * s - 1e-6):", "if False:")
+    ok("mutant (sums not checked for consistency) caught", m["clean_cells_file"](forged, IDS[0], NOW) is not None)
+    pf = tempfile.mkdtemp(); upload(pf, IDS[0], [dict(cell(n=30), wins=0, sum_r=-30.0, sum_r2=30.0)]); upload(pf, IDS[1], [dict(cell(n=30), wins=0, sum_r=-30.0, sum_r2=30.0)])
+    ok("an all-losers cell keeps a nonzero se", all(c_["se"] > 0 for c_ in PA.build_body(pf, NOW, IDS)[0]["cells"]))
+    away = tempfile.mkdtemp()
+    # a symlinked folder is never listed or read
+    pl = tempfile.mkdtemp(); upload(pl, IDS[0], [cell()]); upload(away, IDS[1], [cell()]); os.makedirs(os.path.join(pl, "contrib"), exist_ok=True)
+    os.symlink(os.path.join(away, "contrib", IDS[1]), os.path.join(pl, "contrib", IDS[1]))
+    bl, badl = PA.build_body(pl, NOW, IDS)
+    ok("a symlinked contrib/<id> folder is not read", bl["installs"] == 1, bl["installs"])
+    pl2 = tempfile.mkdtemp(); os.symlink(os.path.join(away, "contrib"), os.path.join(pl2, "contrib"))
+    ok("a symlinked contrib folder is not read", PA.build_body(pl2, NOW, IDS)[0]["installs"] == 0)
+    m = mut("flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW", "flags = os.O_RDONLY | os.O_DIRECTORY")
+    ok("mutant (folders followed) caught", m["build_body"](pl, NOW, IDS)[0]["installs"] == 2 and m["build_body"](pl2, NOW, IDS)[0]["installs"] == 1)
+    # the pack writer
+    vic = os.path.join(away, "victim.txt"); open(vic, "w").write("keep")
+    pw = tempfile.mkdtemp(); os.symlink(away, os.path.join(pw, "pack"))
+    ok("a symlinked pack folder is refused, nothing written through it", PA.write_pack(pw, b"X") is False and not os.path.exists(os.path.join(away, "analysis_pack.json")))
+    pw2 = tempfile.mkdtemp(); os.makedirs(os.path.join(pw2, "pack")); os.symlink(vic, os.path.join(pw2, "pack", ".analysis_pack.tmp-%d" % os.getpid()))
+    os.link(vic, os.path.join(pw2, "pack", "analysis_pack.json"))
+    ok("a planted temp symlink and a hard-linked target: written, victim untouched", PA.write_pack(pw2, b"NEW") is True and open(vic).read() == "keep"
+       and open(os.path.join(pw2, "pack", "analysis_pack.json")).read() == "NEW")
+    pw3 = tempfile.mkdtemp(); open(os.path.join(pw3, "pack"), "w").write("a file named pack")
+    ok("a plain file named pack is refused", PA.write_pack(pw3, b"X") is False)
+    m = mut("fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=dfd)", 'fd = os.open("analysis_pack.json", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600, dir_fd=dfd)')
+    pw4 = tempfile.mkdtemp(); os.makedirs(os.path.join(pw4, "pack")); os.link(vic, os.path.join(pw4, "pack", "analysis_pack.json"))
+    m["write_pack"](pw4, b"CLOBBER")
+    ok("mutant (write straight into the existing file) caught: it corrupts the hard-linked victim", open(vic).read() == "CLOBBER")
+    open(vic, "w").write("keep")
+    m = mut("flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW", "flags = os.O_RDONLY | os.O_DIRECTORY")
+    pw5 = tempfile.mkdtemp(); os.symlink(away, os.path.join(pw5, "pack"))
+    ok("mutant (pack folder link followed) caught", m["write_pack"](pw5, b"X") is True and os.path.exists(os.path.join(away, "analysis_pack.json")))
+    # the gzip read itself is bounded: spy on the size asked for
+    sizes = []
+    real_gf = gzip.GzipFile
+    class Spy(real_gf):
+        def read(self, size=-1):
+            sizes.append(size)
+            return real_gf.read(self, size)
+    pg = tempfile.mkdtemp(); upload(pg, IDS[0], [cell()]); d_ = os.path.join(pg, "ticks", IDS[0]); os.makedirs(d_)
+    with gzip.open(os.path.join(d_, DAY + "_1.json.gz"), "wt") as f:
+        json.dump({"schema": 1, "kind": "ticks", "pseudo": IDS[0], "day": DAY, "ticks": [], "games": []}, f)
+    PA.gzip.GzipFile = Spy
+    try:
+        PA.build_body(pg, NOW, IDS)
+        mm = mut("blob = gz.read(MAX_UNZIPPED + 1)", "blob = gz.read()")
+        n_ok = len(sizes); sizes_real = list(sizes); sizes.clear()
+        mm["gzip"].GzipFile = Spy
+        mm["build_body"](pg, NOW, IDS)
+    finally:
+        PA.gzip.GzipFile = real_gf
+    ok("the gzip read asks for a bounded size", n_ok >= 1 and all(isinstance(x, int) and 0 < x <= PA.MAX_UNZIPPED + 1 for x in sizes_real), sizes_real)
+    ok("mutant (unbounded gzip read) caught", any(not (isinstance(x, int) and 0 < x <= PA.MAX_UNZIPPED + 1) for x in sizes), sizes)
+    # a stale clone: the CLI pulls first (and a clone that cannot fast-forward fails closed)
+    base = tempfile.mkdtemp(); bare = os.path.join(base, "p.git")
+    g = lambda *a, cwd=base: subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@invalid"] + list(a), cwd=cwd, capture_output=True, text=True)
+    g("init", "--bare", "-b", "main", bare)
+    ca, cb = os.path.join(base, "analyst"), os.path.join(base, "other")
+    g("clone", bare, ca); g("clone", bare, cb)
+    g("checkout", "-b", "main", cwd=ca); g("checkout", "-b", "main", cwd=cb)
+    upload(cb, IDS[0], [cell()]); upload(cb, IDS[1], [cell()]); g("add", "-A", cwd=cb); g("commit", "-m", "contrib", cwd=cb); g("push", "origin", "main", cwd=cb)
+    keyf = os.path.join(base, "key"); knownf = os.path.join(base, "known.json"); json.dump(IDS[:2], open(knownf, "w"))
+    subprocess.run([sys.executable, os.path.join(REPO, "tools", "pool_analyze.py"), "--init-key", keyf], capture_output=True, text=True)
+    g("branch", "--set-upstream-to=origin/main", "main", cwd=ca)
+    r = subprocess.run([sys.executable, os.path.join(REPO, "tools", "pool_analyze.py"), "--pool", ca, "--known", knownf, "--key", keyf, "--push", "--now", str(NOW)], capture_output=True, text=True)
+    ok("a stale clone is brought up to date before analysing, then the pack is pushed", r.returncode == 0 and "installs=2" in r.stdout and "pack/analysis_pack.json" in g("ls-tree", "-r", "--name-only", "main", cwd=bare).stdout, r.stdout + r.stderr)
+    g("pull", "--ff-only", "origin", "main", cwd=cb)
+    upload(cb, IDS[0], [cell(n=61)], day="2026-12-14"); g("add", "-A", cwd=cb); g("commit", "-m", "again", cwd=cb); g("push", "origin", "main", cwd=cb)
+    open(os.path.join(ca, "local.txt"), "w").write("x"); g("add", "-A", cwd=ca); g("commit", "-m", "diverge", cwd=ca)
+    r = subprocess.run([sys.executable, os.path.join(REPO, "tools", "pool_analyze.py"), "--pool", ca, "--known", knownf, "--key", keyf, "--now", str(NOW)], capture_output=True, text=True)
+    ok("a clone that cannot fast-forward fails closed (nothing analysed)", r.returncode == 1 and "could not update" in r.stdout and "pool_pack written" not in r.stdout, r.stdout)
+    src_main = open(os.path.join(REPO, "tools", "pool_analyze.py")).read()
+    ok("the analyst's git always runs with symlinks off", src_main.count('"git", ') == 1 and "core.symlinks=false" in src_main)
 
 
 run(main_t, "main")

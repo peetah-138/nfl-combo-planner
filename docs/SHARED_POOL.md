@@ -24,7 +24,7 @@ Both planners (Pete's and the friend's) swap anonymous "what worked" numbers and
 - `pack/analysis_pack.json`: the analyst's signed result (only the analyst writes it).
 
 ## What comes back, and the money rule
-The pack lists, per league and bet type, the pooled counts and a mean return with its uncertainty. The planner re-decides every cell itself: a cell is added to the cell skip only if there are at least 40 bets on 5 days from at least 2 installs, every contributing install loses in it, and the mean is clearly negative with a margin. That can only make Full auto leave OUT more bets (the same recovery share as the cell skip applies). It never adds a bet, raises a stake, or loosens any gate, and each person's own outer limits and kill switches stay in charge. A pack that is unsigned, signed by another key, malformed in any field, from a newer version, or older than its expiry is ignored. Turning the switch on Settings off drops pooled numbers immediately.
+The pack lists, per league and bet type, the pooled counts and a mean return with its uncertainty. The planner re-decides every cell itself: a cell is added to the cell skip only if there are at least 40 bets on 5 days from at least 2 installs, every contributing install loses in it, and the mean is clearly negative with a margin. That can only make Full auto leave OUT more bets (the same recovery share as the cell skip applies). It never adds a bet, raises a stake, or loosens any gate, and each person's own outer limits and kill switches stay in charge. A pack that is unsigned, signed by another key, malformed in any field, from a newer version, or older than its expiry is ignored. Turning the switch on Settings off drops pooled numbers immediately (the cell cache is rebuilt the moment the switch changes, so no pooled skip outlives it).
 
 ## Poisoning guards (analyst side)
 - Approved installs only (above). A cell is called "agreed losing" only when at least 2 approved installs, each with 20+ bets, all lose in it; one install alone can never produce a skip.
@@ -32,3 +32,12 @@ The pack lists, per league and bet type, the pooled counts and a mean return wit
 - The planner re-checks everything itself (signature, exact fields, 40+ bets, 5+ days, 2+ installs, clearly negative) and the only effect is leaving out more bets.
 - File identity: a file's name must be a valid date equal to the day written inside it; the newest is chosen by that validated day. Tick files are read as a stream (stopped at 20 MB unpacked, so a compressed bomb is refused) and one row budget covers all of an install's files.
 - Residual risk: there is no per-install signature. An approved pseudonym is trusted by its folder name, so anyone who can write to the private pool repo AS an approved folder could submit data. Mitigations: private repo with only two collaborators, the approve step, 2+ agreeing installs, the weight cap, and the planner re-checking and only ever leaving bets out. A per-install key pinned at approval time is the next step if the pool ever grows beyond people you know.
+
+- Forged sums: a cell is refused (analyst and planner) unless -n <= sum_r <= 10n, sum_r2 <= 100n and sum_r2 >= sum_r^2/n; a pack cell with a zero uncertainty and more than one bet is refused.
+- The analyst never follows links in the pool: folders are opened by directory handle without following symlinks, only regular files are read, the pack is written to a fresh exclusive temp file and renamed, and git runs with symlinks off. It pulls (fast-forward only) before analysing and stops if it cannot.
+
+## Privacy note: what is missing is visible
+Price files only cover games where this install held nothing. So anyone who can read the private pool could infer that a game with no price rows from an install was one that install had a position in (or had unknown status). Timestamps are coarse (day plus a cursor), no market ids or amounts are sent, and the pool is a private repo, but this absence is not hidden. If that matters, turn sharing off for the day or add noise before it is relied on.
+
+## Housekeeping
+The local outbox keeps only the last few days (files older than the keep window are deleted) and a file already delivered is not copied again; only today's cells file is refreshed.
