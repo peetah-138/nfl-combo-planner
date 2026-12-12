@@ -21,12 +21,20 @@ async function drawGame(){const t=S.gameOpen;if(!t||!$('#modal').classList.conta
   S.gameSig=sig;const top=sh.scrollTop;paintGame(r);sh.scrollTop=top;frTick();
  }finally{S.gameBusy=false;}}
 const CLK_SPORTS=['nba','ncaamb','ncaawb','nhl','ahl','euroleague'];
+/* The game clock between polls (display only; nothing reads it for a buy or sell). Rule: inside a period the shown time never
+   goes UP. It ticks locally only after two polls showed the clock moving, never more than CLK_TICK_MAX seconds past the last
+   poll (so a dead ball, timeout or free throws cannot keep it running), and a poll that is behind our tick holds the shown
+   value instead of snapping back. A new period label, or a source that rewound by more than CLK_REWIND seconds, resets it. */
+const CLK_TICK_MAX=10,CLK_REWIND=5,CLK_GRACE=25000;
+function clkVal(c,now){let v=c.run?c.secs-Math.min(CLK_TICK_MAX,Math.floor((now-c.recv)/1000)):c.secs;v=Math.max(0,v);if(c.shown!=null&&v>c.shown)v=c.shown;c.shown=v;return v;}
 function clkNote(t,l){S.clk=S.clk||{};const sc=l.sc,m=sc&&l.state==='live'&&CLK_SPORTS.includes(l.sport)?/^(.*?)\s*(\d{1,2}):(\d{2})$/.exec(sc.detail||''):null;
  if(!m){delete S.clk[t];return;}
- const lab=m[1].trim(),secs=+m[2]*60+ +m[3],p=S.clk[t],now=Date.now();
- if(p&&p.lab===lab&&secs===p.srv){if(p.run&&now-p.recv<25000)return;S.clk[t]={lab,srv:secs,secs,recv:now,run:false};return;}
- S.clk[t]={lab,srv:secs,secs,recv:now,run:!!(p&&p.lab===lab&&secs<p.srv)};}
-function clkTick(){document.querySelectorAll('[data-clk]').forEach(e=>{const c=(S.clk||{})[e.dataset.clk];if(!c)return;const v=c.run?Math.max(0,c.secs-Math.floor((Date.now()-c.recv)/1000)):c.secs;
+ const lab=m[1].trim(),srv=+m[2]*60+ +m[3],p=S.clk[t],now=Date.now();
+ if(!p||p.lab!==lab||srv>p.srv+CLK_REWIND){S.clk[t]={lab,srv,secs:srv,recv:now,run:false,shown:srv,chg:now};return;}   // first look, new period, or a real correction
+ const cur=clkVal(p,now);
+ if(srv===p.srv){if(p.run&&now-p.chg<CLK_GRACE)return;S.clk[t]={lab,srv,secs:cur,recv:now,run:false,shown:cur,chg:p.chg};return;}   // same value again: stopped (the old 25 s grace only covers a slow feed, and ticking is capped anyway)
+ S.clk[t]={lab,srv,secs:Math.min(srv,cur),recv:now,run:srv<p.srv,shown:cur,chg:now};}   // moved down: running; moved up a little: hold
+function clkTick(){document.querySelectorAll('[data-clk]').forEach(e=>{const c=(S.clk||{})[e.dataset.clk];if(!c)return;const v=clkVal(c,Date.now());
  const t=c.lab+' '+Math.floor(v/60)+':'+String(v%60).padStart(2,'0');if(e.textContent!==t)e.textContent=t;});}
 function paintGame(r){const t=S.gameOpen;S.gameR=r;{const gb=document.querySelector('#sheet .gtabs');if(gb)S.gtabScroll=gb.scrollLeft;}
  const l=r.leg,sc=l.sc,st=r.story||{ticks:[],plays:[]};const ch=l.live!=null?l.live:l.chance;const lc=legCls(l);

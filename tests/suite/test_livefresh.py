@@ -234,13 +234,15 @@ with sync_playwright() as pw:
     pg.evaluate("S.gameAt=0;drawGame()"); time.sleep(.5)
     print("same time soon after: still running:", pg.evaluate("S.clk['" + TK + "'].run"))
     if not pg.evaluate("S.clk['" + TK + "'].run"): print("PROBLEMS: called a running clock stopped too soon")
-    pg.evaluate("S.clk['" + TK + "'].recv-=30000")
+    pg.evaluate("S.clk['" + TK + "'].recv-=30000;S.clk['" + TK + "'].chg-=30000")
     pg.evaluate("S.gameAt=0;drawGame()"); time.sleep(.5)
+    txt0 = pg.evaluate("document.querySelector('#sheet [data-clk]').textContent")
     pg.evaluate("S.clk['" + TK + "'].recv-=6000")
     time.sleep(1.3)
     txt = pg.evaluate("document.querySelector('#sheet [data-clk]').textContent")
-    print("stopped clock holds:", repr(txt))
-    if txt != "Q2 5:20": print("PROBLEMS: a stopped clock kept counting")
+    print("stopped clock holds:", repr(txt0), repr(txt))
+    # it holds at what it last showed (never jumps back UP to the polled 5:20, issue #1216) and no longer counts down
+    if txt != txt0 or not re.match(r"^Q2 5:(\d\d)$", txt) or int(txt[-2:]) > 20: print("PROBLEMS: a stopped clock kept counting or jumped up")
 
     # the page's own timers keep it fresh: a tick from the Mac, then the slow timer
     n0 = state["calls"]; state["g"] = game(59, 52, "Q2 5:00", .70)

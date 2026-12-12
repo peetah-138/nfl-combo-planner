@@ -98,7 +98,7 @@ function sceneStrip(r){try{const l=r&&r.leg;if(!l||l.state!=='live')return '';
  }catch(e){}return '';}
 
 // ---- live behaviour ----
-function curClock(t){const c=(typeof S!=='undefined'&&S.clk||{})[t];if(!c)return null;return c.run?Math.max(0,c.secs-Math.floor((Date.now()-c.recv)/1000)):c.secs;}
+function curClock(t){const c=(typeof S!=='undefined'&&S.clk||{})[t];if(!c)return null;return typeof clkVal==='function'?clkVal(c,Date.now()):c.secs;}
 function still(){try{return !(typeof Motion!=='undefined'&&Motion.ok&&Motion.ok());}catch(e){return true;}}
 function horn(sc){if(still())return;const st=document.querySelector('#sheet .scn-hk .scn-stage');if(!st)return;
  const h=document.createElement('div');h.className='scn-horn';h.innerHTML='<i></i><i></i><i></i><b>GOAL</b>';st.appendChild(h);setTimeout(()=>{try{h.remove();}catch(e){}},1800);}
