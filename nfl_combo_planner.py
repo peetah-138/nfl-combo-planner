@@ -13,7 +13,7 @@ from urllib.parse import quote, unquote
 import requests
 
 SEED = None  # leave as is
-VERSION = "2026.12.11.193"
+VERSION = "2026.12.11.194"
 UPDATE_URL = "https://raw.githubusercontent.com/peetah-138/nfl-combo-planner/main"   # new versions (your GitHub repo)
 
 # Starting values. The settings screen changes these for you and remembers them.
@@ -34,9 +34,12 @@ CFG = {
     "hold_veto_live": True,   # (hold-veto Stage 2) the chooser's HOLD may stop a rule's smart sell / loss cut where the saved evidence says holding wins (suppresses a sale only; graduated share, 0 without evidence); false = off
     "hold_veto": True,    # (hold-veto PR 1) record where the old rules sold but the chooser says holding beats the sale by the 5c margin (write-only; nothing reads it but the report); false = off
     "slate_manage": True, # (slate PR 4a) record how the chooser would manage each held slate piece (write-only; nothing reads it but the report); false = off
-    "dd_split_gate": False,       # OFF by default (double-down split accounting, MONEY, RESERVED): the one switch any future read of the split record that could ENABLE or ENLARGE a buy (the double-down gate) must sit behind. Read strictly (`dd_split_gate_on`). Nothing reads it yet
+    "dd_split_gate_off": False,   # KILL SWITCH for the double-down split hold-back (MONEY, hold-back only). Default False = evidence-driven; True = no hold-back from the split record. Junk or unreadable reads as killed (the hold-back is the safe side, see dd_veto_on).
+    "slate_feed_off": False,      # KILL SWITCH for the weekly-slate feed (MONEY). Default False = it follows the slate evidence on its own (a small share of bets from day one, growing and backing off with evidence). True = off. Junk or unreadable reads as off.
+    "slate_manage_live_off": False,   # KILL SWITCH for the slate hold-back on chooser actions (MONEY, hold-back only). Default False = a small share of slate-piece chooser actions is held back from day one, growing when the slate record says holding beat the action, backing off to none at QUALIFIES. True = no hold-back (the chooser alone decides). Unreadable settings hold back.
+    "dd_split_gate": False,       # RETIRED (replaced by the kill switch dd_split_gate_off; nothing reads this key any more). Was: OFF by default (double-down split accounting, MONEY, RESERVED): the one switch any future read of the split record that could ENABLE or ENLARGE a buy (the double-down gate) must sit behind. Read strictly (`dd_split_gate_on`). Nothing reads it yet
     "refused_tol_off": False,     # KILL SWITCH for the refused-offer tolerance (Stage 2, MONEY). Default False = evidence-driven: a league gets a tolerance only when its own strict, loosening-grade record names one (see rtl_take), and loses it when its tolerated sales slip. True = tolerance off everywhere. Anything unclear (junk value, unreadable settings) also reads as off.
-    "slate_manage_live": False,   # OFF by default (slate PR 4b): when ON, a held weekly-slate piece gets a per-game chooser sell/cut/hedge/double down only if the slate record for that league and action QUALIFIES; it can only HOLD BACK actions, never add one. Read strictly. Off = byte-identical to before
+    "slate_manage_live": False,   # RETIRED (replaced by the kill switch slate_manage_live_off; nothing reads this key). Was: OFF by default (slate PR 4b): when ON, a held weekly-slate piece gets a per-game chooser sell/cut/hedge/double down only if the slate record for that league and action QUALIFIES; it can only HOLD BACK actions, never add one. Read strictly. Off = byte-identical to before
     "slate_alloc": True,  # (slate PR 2) record the shadow weekly slate allocation (measure only: never buys, sizes, ranks or filters); false = off
     "slate_plan": True,   # (#172) record the weekly football slate plan (measure only: never buys, ranks or sizes); false = off
     "rank_shadow": True,  # (#172) record-only rank shadow: price-edge rank vs calibrated-EV rank for every candidate (write-only, nothing reads it); false = off
@@ -87,9 +90,10 @@ CFG = {
     "chooser_offer_probe": True,   # kill switch: a held combo in play may ask Kalshi for ONE evidence-only price now and then (never sold on, never accepted) so the chooser can record a bid; off = rows without a bid, as before
     "chooser_cuthedge": True,   # kill switch (PR C): per-game CUT and HEDGE decisions go live in Full auto, each only in a league whose own record for THAT action passed the gate; off = those two stay record-only
     "chooser_ask_nominate": True,   # kill switch: when a held combo's saved practice price says selling, cutting or hedging would beat holding, in a league whose own record for that exact action already passed its gate, auto cash-out may ask Kalshi for ONE real price on it (never sells on the practice price; the real price is judged again from scratch). Off = asks only when the old rules reach a bar, exactly as before
-    "slate_feed": False,   # OFF by default (slate PR 3b): the live weekly-slate feed in Full auto may REORDER and RESIZE bets the panel already approved, only in a league whose slate gate says QUALIFIES; it can never add a bet or lift a cap. Read strictly (only True, "true" or 1 is on). Off = byte-identical to before
+    "slate_feed": False,   # RETIRED (replaced by the kill switch slate_feed_off; nothing reads this key). Was: OFF by default (slate PR 3b): the live weekly-slate feed in Full auto may REORDER and RESIZE bets the panel already approved, only in a league whose slate gate says QUALIFIES; it can never add a bet or lift a cap. Read strictly (only True, "true" or 1 is on). Off = byte-identical to before
     "chooser_doubledown": False,   # OFF by default (PR D): per-game DOUBLE DOWN (buy more of a combo already held) in Full auto, each league only where its own record for that action passed the strict gate; off = it only keeps score
     "chooser_live": True,   # kill switch (PR B): per-game SELL decisions go live in Full auto, ONLY in a league whose own shadow record has passed the evidence gate; off = shadow only, exactly as PR A
+    "resting_take_profit": True,   # kill switch (resting take-profit sells): ON at a tiny share (1 contract, a handful live, singles only); one waiting sell per held single, only after a fresh positions + waiting-orders read, always cancelled on Pause / stale score / game over / position gone; off = no new order and every waiting one is taken down
     "live_entry_trade": True,    # kill switch (in-game trading S2): small graduated live entries (resting buys) from the S1 shadow record; off = no new order and any resting entry is taken down
     "live_entry_shadow": True,   # kill switch (in-game trading S1): log would-enter signals with realised outcomes into its own file; shadow only, never buys or sells, no Kalshi call
     "live_recorder_ws": False,   # optional websocket book source for the recorder (default OFF: Kalshi's websocket needs a signed key handshake even for public channels, so it is never connected; the stack is tested with a fake feed). Off = REST polling only
@@ -309,7 +313,7 @@ PRIMARY_SPORTS = ("nfl", "nba", "nhl", "ncaaf")        # on the sport picker; th
 def sport_rule(ticker, key, default):
     """A betting rule for the sport this pick is in (e.g. soccer's draw-aware thresholds)."""
     return (LEAGUES.get(ticker_sport(ticker)) or LG()).get(key, default)
-SHARED_KEYS = ("fullslate", "kalshi_key_id", "odds_key", "bankroll", "auto_cash", "cash_every", "ride", "tp_follow", "tp_auto", "tp_ladder", "watcher_code", "auto_sell", "auto_cap", "flex_sell", "flex_learn", "flex_backstop", "auto_hedge", "hedge_cap", "prefer_hedge", "size_auto", "notify_value", "notify_price", "notify_cash", "notify_news", "killer_mode", "maker_mode", "hub_ui", "refresh_secs", "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "panel_live", "line_model", "tp_v2", "panel_rank_dollars", "idea_bar_strict", "smart_buy_gate", "ideas_shown", "knobs_live", "learned_guards", "mkt_hold", "stop_loss_mode", "overlap_guard", "overlap_n", "overlap_pct", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "hold_veto_live", "slate_manage_live", "refused_tol_off", "dd_split_gate")
+SHARED_KEYS = ("fullslate", "kalshi_key_id", "odds_key", "bankroll", "auto_cash", "cash_every", "ride", "tp_follow", "tp_auto", "tp_ladder", "watcher_code", "auto_sell", "auto_cap", "flex_sell", "flex_learn", "flex_backstop", "auto_hedge", "hedge_cap", "prefer_hedge", "size_auto", "notify_value", "notify_price", "notify_cash", "notify_news", "killer_mode", "maker_mode", "hub_ui", "refresh_secs", "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "panel_live", "line_model", "tp_v2", "panel_rank_dollars", "idea_bar_strict", "smart_buy_gate", "ideas_shown", "knobs_live", "learned_guards", "mkt_hold", "stop_loss_mode", "overlap_guard", "overlap_n", "overlap_pct", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "resting_take_profit", "hold_veto_live", "slate_manage_live", "refused_tol_off", "dd_split_gate", "dd_split_gate_off", "slate_feed_off", "slate_manage_live_off")
 
 
 def next_league():
@@ -8374,7 +8378,7 @@ def note_app_order(method, path, body):
         return
     if path == "/portfolio/orders" and body.get("action", "buy") == "buy":
         mark_app(body.get("ticker"), "order")
-    elif path == "/portfolio/events/orders" and (body.get("side", "bid") == "bid" or not body.get("reduce_only")):
+    elif path == "/portfolio/events/orders" and not body.get("no_legacy") and (body.get("side", "bid") == "bid" or not body.get("reduce_only")):
         mark_app(body.get("ticker"), "order")      # V2: bid = buy YES; an ask that isn't sell-only buys NO
     elif path == "/communications/rfqs":
         mark_app(body.get("market_ticker"), "combo")
@@ -8890,7 +8894,8 @@ def resting_single_sells():
         try:
             data = kalshi_send("GET", "/portfolio/orders", params={"status": "resting", "limit": 200}) or {}
             SINGLE_RESTING.update(at=time.time(), t={o.get("ticker") for o in data.get("orders", [])
-                                                      if order_may_sell(o, None) and not is_combo(o.get("ticker"))})
+                                                      if order_may_sell(o, None) and not is_combo(o.get("ticker"))
+                                                      and not str(o.get("client_order_id") or "").startswith(("rts-", "rtp-"))})
         except Exception:
             return None
     return SINGLE_RESTING["t"]
@@ -8918,6 +8923,9 @@ def sell_single_now(t, side, n, price, coid=None):
             "reduce_only": True, "client_order_id": coid or str(uuid.uuid4())}
     if body["count"] < 1:
         return 0, "under one contract"
+    held_up = rts_yield(t)                         # a waiting take-profit sell of ours on this market comes down FIRST (never two sells at once)
+    if held_up:
+        return 0, held_up
     try:
         o = (kalshi_send("POST", "/portfolio/orders", body) or {}).get("order") or {}
     except PermissionError as err:                 # Kalshi's own reason (#134), never a guess about the key
@@ -12409,7 +12417,7 @@ def autosell_pass():
 # ---- the Raspberry Pi watcher (see watcher/combo_watcher.py) ----
 NTFY = "https://ntfy.sh"
 WATCHER_SYNCED = ("bankroll", "ride", "tp_follow", "tp_auto", "tp_ladder", "refresh_secs", "auto_sell", "auto_cap",
-                  "flex_sell", "flex_learn", "flex_backstop", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "fullslate", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "hold_veto_live", "slate_manage_live", "refused_tol_off", "dd_split_gate", "learned_guards", "mkt_hold",
+                  "flex_sell", "flex_learn", "flex_backstop", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "fullslate", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "resting_take_profit", "hold_veto_live", "slate_manage_live", "refused_tol_off", "dd_split_gate", "dd_split_gate_off", "slate_feed_off", "slate_manage_live_off", "learned_guards", "mkt_hold",
                   "auto_hedge", "hedge_cap", "prefer_hedge", "notify_value", "notify_price", "notify_cash", "notify_news",
                   "killer_mode", "maker_mode", "accept_pct", "size_min", "size_max", "budget", "include_live", "live_min",
                   "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "panel_live", "line_model",
@@ -14575,7 +14583,7 @@ ORDER_TIF = ("immediate_or_cancel", "good_till_canceled", "fill_or_kill")
 # V2 refuses sell-only (reduce_only) orders unless they fill at once, so standing auto-sell orders (take-profit
 # ladders, a sell-early bet's exit) can't be placed as before. Until Pete decides whether they may rest without
 # reduce_only, they aren't sent and the panel doesn't buy sell-early bets (it would have no exit).
-RESTING_SELLS_OK = False
+RESTING_SELLS_OK = False   # the OLD take-profit ladders / sell-early buys stay off. The new, tiny, kill-switched singles path (rts_*, switch `resting_take_profit`) does not use this constant.
 ORDER_WORDS = {
     "deprecated_v1_order_endpoint": "Kalshi changed how orders are placed; the app is updating",
     # insufficient_balance = the cash in the market's exchange shard ("pot") doesn't cover the order (Kalshi's docs).
@@ -14617,6 +14625,7 @@ class KalshiRefused(RuntimeError):
     def __init__(self, plain, status=400, code=""):
         super().__init__(f"{plain} ({status})")
         self.plain, self.status, self.code = plain, status, code
+        self.raw = ""          # Kalshi's own message text when it sent one (record-only probes keep it verbatim)
 
 
 class OrderUnknown(RuntimeError):
@@ -14996,6 +15005,7 @@ def order_intent(body):
     stp = body.get("self_trade_prevention_type")
     return {"ticker": body["ticker"], "side": bside, "yes": yes, "count": count, "tif": tif, "exp": exp,
             "reduce_only": reduce_only, "coid": coid, "post_only": body.get("post_only"), "legacy": legacy,
+            "cop": body.get("cancel_order_on_pause"), "no_legacy": bool(body.get("no_legacy")),
             "stp": stp if stp in ("taker_at_cross", "maker") else "taker_at_cross"}
 
 
@@ -15007,6 +15017,8 @@ def order_v2_body(o):
         b["reduce_only"] = True
     if o["post_only"] is not None:
         b["post_only"] = bool(o["post_only"])
+    if o.get("cop") is not None:                       # only when the caller asked: existing bodies are unchanged
+        b["cancel_order_on_pause"] = bool(o["cop"])
     if o["exp"]:
         b["expiration_time"] = o["exp"]
     return b
@@ -15014,7 +15026,10 @@ def order_v2_body(o):
 
 def order_legacy_body(o):
     """The legacy request for an intent (only used while an account doesn't have V2 yet), or None if it can't be
-    said the old way."""
+    said the old way. A resting take-profit ask (`no_legacy`) is never said the old way: the legacy form of an ask that is
+    not sell-only is "buy NO", which could OPEN a position, so with no V2 route that order is simply not sent."""
+    if o.get("no_legacy"):
+        return None
     if o["legacy"] is not None:
         b = dict(o["legacy"], client_order_id=o["coid"])
         if o["reduce_only"]:                  # (#452) the forced reduce_only (a legacy sell) rides the fallback too
@@ -15307,7 +15322,9 @@ def _order_fail(r, what, o=None):
         raise KalshiRefused(balance_words(o), st, code)
     if code == "not_found" and what == "cancel":
         raise KalshiRefused("Kalshi couldn't find that order (it may have filled or been cancelled already)", st, code)
-    raise KalshiRefused(kalshi_plain(st, code, msg), st, code)
+    err = KalshiRefused(kalshi_plain(st, code, msg), st, code)
+    err.raw = str(msg or "")[:400]
+    raise err
 
 
 def _order_create(body):
@@ -16880,7 +16897,9 @@ def settings_page(all_games, days, counts):
                         + switch("chooser_cuthedge", "Per-game cut and hedge decisions in Full auto (only in leagues whose own record for that action has beaten the old rules)")
                         + switch("chooser_graduated", "Small capped trial of per-game selling and cutting in Full auto (starts on about 10% of positions, grows only as the results come in, never more than a small weekly budget, and backs off by itself if the trial sales do worse than holding)")
                         + f"<div class='srow'><div class='muted'>{html.escape(chooser_cuthedge_view().get('text') or '')}</div></div>"
-                        + switch("slate_feed", "Weekly slate feed in Full auto (off until you turn it on; only reorders and resizes bets the panel already approved, only in leagues whose practice slate has clearly beaten what was really bought)")
+                        + switch("slate_feed_off", "Turn OFF the weekly slate feed (it follows its own evidence otherwise: a small share of approved bets, reordered and resized within limits, growing as the practice slate beats what was really bought)")
+                        + switch("slate_manage_live_off", "Turn OFF the weekly slate hold-back (otherwise a small share of per-game chooser actions on slate pieces is held back, more when holding did better, none once the slate record says the actions beat holding)")
+                        + switch("dd_split_gate_off", "Turn OFF the double-down hold-back (otherwise a share of new double-downs is held back in leagues where the settled add-on buys lose)")
                         + switch("chooser_doubledown", "Per-game double down in Full auto (off until you turn it on; needs Full auto and Auto cash-out; only in leagues whose own record for it has clearly beaten holding)")
                         + f"<div class='srow'><div class='muted'>{html.escape(chooser_dd_view().get('text') or '')}</div></div>"
                         + switch("auto_sell", "Auto cash-out at my Let it ride level")
@@ -26603,8 +26622,9 @@ def _panel_split_pl(c, groups):
 
 
 def dd_split_gate_on():
-    """The switch (Settings key `dd_split_gate`, default OFF), read strictly from the shared settings file too. Unreadable = False.
-    RESERVED: any future read of the split record that could enable or enlarge a buy (the double-down gate) must check this first."""
+    """RETIRED (kept only so the old key stays registered): the opt-in key `dd_split_gate` (default OFF) no longer gates anything. The split record is
+    now used by `dd_hold_ok` only to HOLD BACK a double down, behind the kill switch `dd_split_gate_off`. Nothing may use the split record to add a buy
+    or enlarge one."""
     try:
         return bool(shared_flag("dd_split_gate", default=False, strict=True))
     except Exception:
@@ -41109,6 +41129,7 @@ def chooser_tick(now=None):
         slate_manage_resolve(now)                 # (slate PR 4a) copy the scored result onto the slate rows; database only
         slate_manage_gate_note(now or time.time())    # ...and the hourly count-only gate line
         sml_refresh(now or time.time())           # (slate PR 4b) memory copy of the verdicts for the live hold-back; reads the history file only
+        dd_hold_refresh(now or time.time())       # (double-down split veto) memory copy of the add-on record's hold-back share; reads the history file only
     except Exception:
         pass
     try:
@@ -43111,7 +43132,7 @@ def chooser_dd_pick(t, h, now=None):
             return None
         now = now or time.time()
         tks = [tk for (_, tk), _ in h.get("need") or []]
-        if not tks or not chooser_live_gate(bet_key(tks), now, "DOUBLE_DOWN")[0] or not sml_ok(t, bet_key(tks), "DOUBLE_DOWN", now) or not _chooser_full_auto() or _chooser_hedged(t) or doubled_seen(t):
+        if not tks or not chooser_live_gate(bet_key(tks), now, "DOUBLE_DOWN")[0] or not sml_ok(t, bet_key(tks), "DOUBLE_DOWN", now) or not dd_hold_ok(t, bet_key(tks), now) or not _chooser_full_auto() or _chooser_hedged(t) or doubled_seen(t):
             return None
         inp = _chooser_inputs(t, h, now)
         ask = _chooser_dd_ask(h)
@@ -43202,6 +43223,8 @@ def chooser_dd_act(t, h, pick, out):
             return skip("this league's double-down evidence has not passed", True)
         if not sml_ok(t, bet_key(tks), "DOUBLE_DOWN", now):
             return skip("this slate piece's own record has not passed yet", True)
+        if not dd_hold_ok(t, bet_key(tks), now):
+            return skip("the double-down split record holds this one back for now", True)
         if (manual_selling(t) or hedge_unsure(t) or rfq_unsure(t, "sell") or rfq_unsure(t, "buy") or t in MINE.get("selling", set()) or hands_off(t)
                 or trading_paused() or not can_trade() or auto_cap_reached() or dd_today() >= DD["day_cap"] or restriction_holding("buy") or hold_refusal("buy", strict=True)[0]):
             return skip("something else is working on this bet, or buying is paused or capped", True)
@@ -44125,6 +44148,27 @@ RTL = {"at": 0.0, "pick": {}, "pool": None, "none": set(), "allow": {}, "gap": 6
 # explore = share of eligible refused profit sales taken within explore_cents per contract (and at most explore_cap of the bar) while no graduated tolerance exists
 RTL_LOCK = threading.Lock()
 RTL_PROFIT = "take a profit"      # the only purpose whose rows may earn, or use, a tolerance: loss-cut and tap rows never count
+
+
+def kill_allows(key):
+    """Tri-state reader for an evidence-driven feature's KILL SWITCH `key` (a Settings key ending `_off`, default False). Same rule as `rtl_on`:
+    True = allowed to act (key missing, or a clean False/'false'/0), False = killed (True or any other value), None = the shared settings file
+    exists but cannot be read as a settings object (callers decide what unreadable means; every user here treats it as the safe side)."""
+    try:
+        d = {}
+        if os.path.exists(MAIN_SAVED):
+            with open(MAIN_SAVED, encoding="utf-8") as f:
+                d = json.load(f)
+            if not isinstance(d, dict):
+                return None
+        v = d[key] if key in d else CFG.get(key, False)
+        if isinstance(v, str):
+            v = v.strip().lower() == "false"
+        else:
+            v = (v is False) or (isinstance(v, (int, float)) and not isinstance(v, bool) and v == 0)
+        return bool(v)
+    except Exception:
+        return None
 
 
 def rtl_on():
@@ -53328,17 +53372,230 @@ def slate_manage_gate_all(now=None):
         if hit and now - hit[0] < SLATE_MANAGE["ttl"]:
             return hit[1]
         out = {}
-        if STORE.get("db") and store_rows("select 1 from sqlite_master where type='table' and name='slate_manage_shadow'"):
-            rows = [dict(r) for r in (store_rows("select ts, ticker, league, would_do, rules_did, gain_c, acted, q, rule_v, live from slate_manage_shadow where scored=1 "
-                                                 "and kind='combo' and gain_c is not null and live=1 order by ts desc limit ?", (SLATE_MANAGE["rows_max"],)) or [])]
+        if STORE.get("db") and store_rows_strict("select 1 from sqlite_master where type='table' and name='slate_manage_shadow'"):
+            rows = [dict(r) for r in (store_rows_strict("select ts, ticker, league, would_do, rules_did, gain_c, acted, q, rule_v, live from slate_manage_shadow where scored=1 "
+                                                        "and kind='combo' and gain_c is not null and live=1 order by ts desc limit ?", (SLATE_MANAGE["rows_max"],)) or [])]
             skip = _chooser_gate_skip()
             for lg in sorted({r["league"] for r in rows if r.get("league")}):
                 for a in SM_ACTIONS:
                     out[(lg, a)] = slate_manage_gate_rows(rows, lg, a, skip, {lg: _chooser_loss_bar(lg)} if a == "CUT" else None)
+            SLATE_MANAGE["cache"]["rows"] = (now, rows, skip)
         SLATE_MANAGE["cache"]["all"] = (now, out)
+        SLATE_MANAGE["cache"]["bad"] = False
+        return out
+    except Exception:
+        SLATE_MANAGE["cache"]["bad"] = True               # an unreadable record is not an empty one: `sml_refresh` then holds EVERY slate piece back (fail closed)
+        return {}
+
+
+SM_HOLD = {"floor": 0.10, "cap": 0.90, "n_full": 40, "salt": "slate-hold-v1"}
+
+
+def slate_hold_frac(rows, action, league, verdict, skip=None):
+    """PURE. The share (0 to 0.9) of a held slate piece's chooser `action` that is HELD BACK in `league`, from the pooled, league-shrunk record
+    (`chooser_posterior` on the scored slate rows: the chance the action beats simply holding). QUALIFIES = 0 (the record has proven the action).
+    Anything else starts at the floor (10%) and grows toward the cap as the pooled chance that the action LOSES to holding rises above even and the
+    episode count grows (40 for full weight); it falls back to the floor when the record turns, and to 0 at QUALIFIES. None = unusable verdict
+    (the caller fails closed). It can only hold back, it never adds an action."""
+    try:
+        if verdict == "QUALIFIES":
+            return 0.0
+        if verdict not in ("COLLECTING", "FAILS") or action not in SM_ACTIONS:
+            return None
+        P = SM_HOLD
+        post = chooser_posterior(rows, action, league, skip)
+        n = post.get("n") or 0
+        loss = min(1.0, max(0.0, (1.0 - float(post.get("p", 0.5)) - 0.5) / 0.5))
+        h = P["floor"] + (P["cap"] - P["floor"]) * loss * min(1.0, n / float(P["n_full"]))
+        return min(P["cap"], max(P["floor"], h)) if math.isfinite(h) else None
+    except Exception:
+        return None
+
+
+def slate_hold_all(now=None):
+    """{(league, action): hold-back share} plus ("*", action) for a league with no record yet (the pooled answer). Database read through the hourly
+    cached `slate_manage_gate_all`; only from the tick, never a sale path. A league or action whose verdict is unusable is left out (fail closed
+    at the reader). Never raises ({} on any problem)."""
+    try:
+        now = time.time() if now is None else now
+        v = slate_manage_gate_all(now)
+        hit = SLATE_MANAGE["cache"].get("rows")
+        rows, skip = (hit[1], hit[2]) if hit else ([], _chooser_gate_skip())
+        out = {}
+        for (lg, a), d in v.items():
+            h = slate_hold_frac(rows, a, lg, (d or {}).get("verdict"), skip)
+            if h is not None:
+                out[(lg, a)] = h
+        for a in SM_ACTIONS:
+            h = slate_hold_frac(rows, a, None, "COLLECTING", skip)
+            if h is not None:
+                out[("*", a)] = h
         return out
     except Exception:
         return {}
+
+
+# ---- double-down split veto: the split record (add-on order vs original order) can only HOLD BACK a double down, never add one
+# Kill switch `dd_split_gate_off` (default False = evidence-driven). The per-position split record (see `_panel_split_pl`) says how the ADD-ON order of
+# each doubled position did on its own stake. Pooled across leagues with per-league shrinkage (the chooser's normal-normal model), the chance that add-ons
+# lose money sets a share of double downs held back: 10% from day one, up to 90% as the chance and the position count grow, 0 once add-ons are proven
+# (20+ positions, under 5% chance of losing). It only ever answers "do not double down on this one": it never adds a buy, a size or a price, and the
+# chooser's own gates, Full auto, Pause, the daily cap and the outer limits bind on top. It is inert until `chooser_doubledown` is on. Memory only on the
+# live path; a refresh that is missing, stale (6 hours), unreadable or junk holds the double down back.
+DD_HOLD = {"floor": 0.10, "cap": 0.90, "n_full": 20, "proven_p": 0.05, "prior_sd": 0.5, "tau": 0.25, "sd_prior": 1.4, "sd_k": 3,
+           "ttl": 6 * 3600.0, "gap": 600.0, "days": 90, "salt": "dd-hold-v1"}
+DDH = {"at": 0.0, "h": None, "post": None, "noted": 0.0, "held": 0}
+
+
+def dd_hold_pairs(bodies):
+    """PURE. [(league, add-on return on its own stake)] for each doubled position that passes the same checks as `dd_split_overrides` (one original and one
+    add-on order of the market, both settled, finite `pl_split`, the right `split_role`, `split_src == 'ledger_pro_rata'`, a positive stake, no loss
+    beyond the stake plus fees). Anything else contributes nothing. Never raises."""
+    try:
+        by = defaultdict(list)
+        for b in bodies or []:
+            for c in (b or {}).get("items", []) if isinstance(b, dict) else []:
+                if isinstance(c, dict) and c.get("kind") == "combo" and c.get("market") and c.get("result") and c.get("state") == "bought":
+                    by[c["market"]].append(c)
+        out = []
+        for grp in by.values():
+            adds = [x for x in grp if x.get("doubledown")]
+            origs = [x for x in grp if not x.get("doubledown")]
+            if len(grp) != 2 or len(adds) != 1 or len(origs) != 1:
+                continue
+            good, ret = True, None
+            for x, role in ((origs[0], "original"), (adds[0], "addon")):
+                try:
+                    st = float(x.get("stake"))
+                except (TypeError, ValueError):
+                    good = False
+                    break
+                v = x.get("pl_split")
+                if not (_num_ok(v) and math.isfinite(st) and st > 0 and x.get("split_role") == role
+                        and x.get("split_src") == "ledger_pro_rata" and v >= -(st * 1.05 + 0.05)):
+                    good = False
+                    break
+                if role == "addon":
+                    ret = float(v) / st
+            if not good or ret is None or not math.isfinite(ret):
+                continue
+            try:
+                lg = bet_key([l.get("ticker") for l in (adds[0].get("legs") or []) if isinstance(l, dict)])   # the SAME key `dd_hold_ok` is asked with (a mixed bet is "mix", soccer is its own code)
+            except Exception:
+                lg = "other"
+            out.append((lg if isinstance(lg, str) else "other", ret))
+        return out
+    except Exception:
+        return []
+
+
+def dd_hold_post(pairs):
+    """PURE. Add-on return on stake per league, pooled with per-league shrinkage toward the pool and the pool toward breakeven (0). Returns
+    {"leagues": {lg: {n, mean, sd, p}}, "pool": {n, mean, sd, p}} where p is the chance add-ons LOSE money (a return under 0). A league with no
+    record is not listed (it gets the pool). No pairs = the prior (p 0.5). Never raises."""
+    P = DD_HOLD
+    prior = {"leagues": {}, "pool": {"n": 0, "mean": 0.0, "sd": math.sqrt(P["prior_sd"] ** 2 + P["tau"] ** 2), "p": 0.5}}
+    try:
+        by = defaultdict(list)
+        for lg, r in pairs or []:
+            if isinstance(lg, str) and _num_ok(r):
+                by[lg].append(float(r))
+        st = {}
+        for lg, xs in by.items():
+            n = len(xs)
+            m = sum(xs) / n
+            ss = sum((x - m) ** 2 for x in xs)
+            s2 = (P["sd_k"] * P["sd_prior"] ** 2 + ss) / (P["sd_k"] + n - 1)
+            st[lg] = {"n": n, "m": m, "v": s2 / n}
+        if not st:
+            return prior
+        tau2, pv = P["tau"] ** 2, P["prior_sd"] ** 2
+        prec, num = 1.0 / pv, 0.0
+        for d in st.values():
+            w = 1.0 / (d["v"] + tau2)
+            prec, num = prec + w, num + w * d["m"]
+        mu, mv = num / prec, 1.0 / prec
+        out = {"leagues": {}, "pool": {"n": sum(d["n"] for d in st.values()), "mean": mu, "sd": math.sqrt(mv + tau2)}}
+        out["pool"]["p"] = _chp_phi(-mu / out["pool"]["sd"])
+        for lg, d in st.items():
+            B = (1.0 / tau2) / (1.0 / d["v"] + 1.0 / tau2)
+            m_ = (1.0 - B) * d["m"] + B * mu
+            sd_ = math.sqrt((1.0 - B) * d["v"] + B * B * mv)
+            out["leagues"][lg] = {"n": d["n"], "mean": m_, "sd": sd_, "p": _chp_phi(-m_ / sd_) if sd_ > 0 else 0.5}
+        return out
+    except Exception:
+        return prior
+
+
+def dd_hold_frac(post, league):
+    """PURE. The share (0 to 0.9) of double downs held back in `league`: the floor (10%) with no record, growing toward the cap as the pooled, shrunk
+    chance that add-ons lose rises above even and the position count rises (20 for full weight); 0 when add-ons are proven (20+ positions and under
+    5% chance of losing). A league with no record uses the pool at zero count (the floor). None = unusable input (the caller fails closed)."""
+    try:
+        P = DD_HOLD
+        d = (post.get("leagues") or {}).get(league) if isinstance(league, str) else None
+        d = d or dict(post["pool"], n=0)
+        n, p = d["n"], float(d["p"])
+        if not (isinstance(n, int) and not isinstance(n, bool) and math.isfinite(p) and 0.0 <= p <= 1.0):
+            return None
+        if n >= P["n_full"] and p <= P["proven_p"]:
+            return 0.0
+        loss = min(1.0, max(0.0, (p - 0.5) / 0.5))
+        h = P["floor"] + (P["cap"] - P["floor"]) * loss * min(1.0, n / float(P["n_full"]))
+        return min(P["cap"], max(P["floor"], h)) if math.isfinite(h) else None
+    except Exception:
+        return None
+
+
+def dd_hold_bucket(t):
+    """The held bet's stable place in [0, 1) (sha256, own salt, independent of the chooser's slice and of the slate hold-back)."""
+    return int(hashlib.sha256((DD_HOLD["salt"] + "|" + str(t)).encode("utf-8")).hexdigest()[:12], 16) / float(16 ** 12)
+
+
+def dd_hold_refresh(now):
+    """From `chooser_tick`: at most every 10 minutes and only when the kill switch allows, read the real panel history (read only), build the
+    pooled add-on record and keep {league: share} in memory. A failure leaves the old copy to go stale (held back). Never raises."""
+    try:
+        if kill_allows("dd_split_gate_off") is not True or now - DDH["at"] < DD_HOLD["gap"]:
+            return
+        rows = store_rows_strict("select body from panel where day>=? and (mode='real' or mode like 'real#%')", (_panel_day(now - DD_HOLD["days"] * 86400),))
+        post = dd_hold_post(dd_hold_pairs([json.loads(r["body"]) for r in rows]))
+        h = {lg: dd_hold_frac(post, lg) for lg in post["leagues"]}
+        h["*"] = dd_hold_frac(post, None)
+        if any(x is None for x in h.values()):
+            return
+        DDH["h"], DDH["post"], DDH["at"] = h, post, now
+        if now - DDH["noted"] >= 3600.0:
+            DDH["noted"] = now
+            console_note("dd_split_gate: double downs held back so far: %d; hold-back share now: %s (add-on positions on record: %d)" % (
+                DDH["held"], ", ".join("%s %.0f%%" % (k, 100.0 * x) for k, x in sorted(h.items())), post["pool"]["n"]))
+    except Exception:
+        pass
+
+
+def dd_hold_ok(t, league, now=None):
+    """True when the double-down split record lets a double down on bet `t` go on to the chooser's own gates. HOLD-BACK ONLY: False means "do not
+    double down", True never adds anything. Killed (`dd_split_gate_off`): True. Unreadable settings, no refresh yet, a stale refresh (over 6 hours),
+    junk memory or any error: False. Otherwise a stable share of bets (see `dd_hold_frac`) is held back by the bet's own bucket. Memory only."""
+    try:
+        k = kill_allows("dd_split_gate_off")
+        if k is False:
+            return True
+        if k is not True:
+            return False
+        now = now or time.time()
+        h = DDH["h"]
+        if not isinstance(h, dict) or not 0 <= now - DDH["at"] <= DD_HOLD["ttl"]:
+            return False
+        x = h.get(league, h.get("*")) if isinstance(league, str) else h.get("*")
+        if not _num_ok(x) or not 0.0 <= x <= 1.0:
+            return False
+        if dd_hold_bucket(t) >= x:
+            return True
+        DDH["held"] += 1
+        return False
+    except Exception:
+        return False
 
 
 def slate_manage_gate_line(v, rec=None):
@@ -53365,16 +53622,23 @@ def slate_manage_gate_note(now):
 # ---- slate PR 4b: slate-aware managing, the conservative reading. A held weekly-slate piece may only get a per-game chooser SELL, CUT, HEDGE or DOUBLE DOWN
 # when the SLATE's own record for that league and action QUALIFIES (`slate_manage_gate_all`: the chooser's gate bars over the slate rows only). Where it does not,
 # the piece is left to the old fixed rules, exactly as before the chooser went live. This can only HOLD BACK a chooser action: it never adds a sale, a size or a
-# buy, never changes a price, and the chooser's own gates, Full auto, Pause, the daily cap and the outer limits still bind on top. Switch `slate_manage_live`
-# (strict shared flag, default OFF): off = `sml_ok` answers True at once and nothing changes. On, it fails closed: a lookup that is busy, unreadable or stale
+# buy, never changes a price, and the chooser's own gates, Full auto, Pause, the daily cap and the outer limits still bind on top. Kill switch
+# `slate_manage_live_off` (default False = evidence-driven): True = `sml_ok` answers True at once and nothing changes. Otherwise a small share of slate-piece actions (10%
+# from day one, up to 90% while the pooled record says holding beats the action, 0 at QUALIFIES) is held back by the piece's stable bucket. It fails closed: a lookup that is busy, unreadable or stale
 # (no refresh in 6 hours) holds the piece back. The per-game decision itself (`combo_decide`) is untouched and stays state-aware.
-SML = {"at": 0.0, "v": {}, "gap": 600.0, "ttl": 6 * 3600.0, "held": {}, "noted": 0.0, "memo": {}, "memo_ttl": 30.0}
+SML = {"at": 0.0, "v": {}, "h": {}, "gap": 600.0, "ttl": 6 * 3600.0, "held": {}, "noted": 0.0, "memo": {}, "memo_ttl": 30.0}
+
+
+def _sml_bucket(t):
+    """The held bet's stable place in [0, 1) (sha256, own salt, independent of the chooser's graduated slice so the two do not nest)."""
+    return int(hashlib.sha256((SM_HOLD["salt"] + "|" + str(t)).encode("utf-8")).hexdigest()[:12], 16) / float(16 ** 12)
 
 
 def sml_on():
-    """The switch (Settings key `slate_manage_live`, default OFF), read strictly from the shared settings file too. Unreadable = None."""
+    """The kill switch (Settings key `slate_manage_live_off`, default False). True = the slate hold-back is live (evidence decides how much),
+    False = killed (no hold-back, the chooser alone decides), None = unreadable (hold back). Callers use `is True` / `is False`."""
     try:
-        return bool(shared_flag("slate_manage_live", default=False, strict=True))
+        return kill_allows("slate_manage_live_off")
     except Exception:
         return None
 
@@ -53386,11 +53650,21 @@ def sml_refresh(now):
         if sml_on() is not True or now - SML["at"] < SML["gap"]:
             return
         v = slate_manage_gate_all(now)
+        if SLATE_MANAGE["cache"].get("bad"):
+            SML["v"], SML["h"], SML["at"] = None, None, now   # the slate record could not be read: every slate piece is held back (not the 10% floor)
+            return
+        try:
+            h = slate_hold_all(now)
+        except Exception:
+            h = {}
         SML["v"] = {k: (d or {}).get("verdict") for k, d in v.items()}
+        SML["h"] = h
         SML["at"] = now
         if now - SML["noted"] >= 3600.0:
             SML["noted"] = now
-            console_note("slate_manage_live: chooser actions held back for slate pieces so far: %s" % (", ".join("%s %d" % (a, n) for a, n in sorted(SML["held"].items())) or "none"))
+            console_note("slate_manage_live: chooser actions held back for slate pieces so far: %s; hold-back share now: %s" % (
+                ", ".join("%s %d" % (a, n) for a, n in sorted(SML["held"].items())) or "none",
+                ", ".join("%s %s %.0f%%" % (k[0], k[1], 100.0 * x) for k, x in sorted(h.items())) or "floor only"))
     except Exception:
         pass
 
@@ -53406,8 +53680,10 @@ def _sm_piece_locked(t):
 
 def sml_ok(t, league, action, now=None):
     """True when the chooser may act on bet `t` for `action` as far as the slate is concerned. Memory only, never raises, never waits.
-    Switch off: True. A bet that is not a held slate piece: True. A held slate piece: only where the slate record for (league, action) reads QUALIFIES
-    and was refreshed in the last 6 hours. A busy allocator lock, an unreadable switch or any error: False (held back)."""
+    Killed (`slate_manage_live_off`): True. A bet that is not a held slate piece: True. A held slate piece: True when the slate record for (league,
+    action) reads QUALIFIES; otherwise a small share of pieces (10% to 90%, by the pooled record, see `slate_hold_frac`) is held back and the rest
+    go on to the chooser's own gates. The share is picked by the piece's stable bucket (its own salt). A stale refresh (over 6 hours), an unusable
+    verdict or share, a busy allocator lock, unreadable settings or any error: False (held back)."""
     try:
         on = sml_on()
         if on is False:
@@ -53431,7 +53707,14 @@ def sml_ok(t, league, action, now=None):
             return False
         ok = True
         if slate:
-            ok = bool(isinstance(league, str) and now - SML["at"] <= SML["ttl"] and SML["v"].get((league, action)) == "QUALIFIES")
+            ok = False
+            if isinstance(league, str) and isinstance(SML["v"], dict) and isinstance(SML["h"], dict) and 0 <= now - SML["at"] <= SML["ttl"]:
+                vd = SML["v"].get((league, action), "unseen")
+                if vd == "QUALIFIES":
+                    ok = True
+                elif vd in ("COLLECTING", "FAILS", "unseen"):
+                    h = SML["h"].get((league, action), SML["h"].get(("*", action), SM_HOLD["floor"]))
+                    ok = bool(isinstance(h, (int, float)) and not isinstance(h, bool) and math.isfinite(h) and 0 <= h <= 1 and _sml_bucket(t) >= h)
             if not ok:
                 SML["held"][action] = SML["held"].get(action, 0) + 1
         if len(SML["memo"]) > 500:
@@ -53791,6 +54074,124 @@ def salloc_gate_line(v):
     return f"Weekly slate ({v.get('league')}): still collecting results ({n} of {v.get('need')} games). Nothing changes."
 
 
+SALLOC_SHARE = {"ttl": 3600.0, "cache": None, "salt": "slate-feed-v1"}
+
+
+def salloc_post(rows):
+    """PURE. The practice slate against what was really bought, pooled across leagues with per-league shrinkage (the chooser's normal-normal
+    model, `CH_POST` numbers). Per league: d = mean of the shadow slate's game-cluster results minus the mean of the real buys', in cents per
+    contract after fees, with a spread that leans toward a wide prior while clusters are few. Leagues are shrunk toward the pool; a league with no
+    usable record gets the pooled answer with the league-to-league spread added. Returns {"leagues": {lg: {n, mean, sd, p}}, "pool": {n, mean,
+    sd, p}} where n counts the game-clusters on the thinner side and p is the chance the slate really beat the buys. Never raises (prior)."""
+    P = CH_POST
+    prior = {"leagues": {}, "pool": {"n": 0, "mean": 0.0, "sd": math.sqrt(P["prior_sd"] ** 2 + P["tau"] ** 2), "p": 0.5}}
+    try:
+        st = {}
+        for lg in sorted({r.get("league") for r in rows if isinstance(r, dict) and isinstance(r.get("league"), str)}):
+            mine = [r for r in rows if isinstance(r, dict) and r.get("league") == lg and r.get("bet_type") not in (None, "summary")]
+            sh = [sum(c[1]) / len(c[1]) for c in _salloc_clusters([r for r in mine if r.get("picked") == 1]) if c[1]]
+            ac = [sum(c[1]) / len(c[1]) for c in _salloc_clusters([r for r in mine if r.get("bought") == 1]) if c[1]]
+            if len(sh) < 2 or len(ac) < 2:
+                continue
+            ms, ma = sum(sh) / len(sh), sum(ac) / len(ac)
+            ss = sum((x - ms) ** 2 for x in sh) + sum((x - ma) ** 2 for x in ac)
+            dof = len(sh) + len(ac) - 2
+            s2 = (P["sd_k"] * P["sd_prior"] ** 2 + ss) / (P["sd_k"] + dof)
+            st[lg] = {"n": min(len(sh), len(ac)), "m": ms - ma, "v": s2 / len(sh) + s2 / len(ac)}
+        if not st:
+            return prior
+        tau2, pv = P["tau"] ** 2, P["prior_sd"] ** 2
+        prec, num = 1.0 / pv, 0.0
+        for d in st.values():
+            w = 1.0 / (d["v"] + tau2)
+            prec, num = prec + w, num + w * d["m"]
+        mu, mv = num / prec, 1.0 / prec
+        out = {"leagues": {}, "pool": {"n": sum(d["n"] for d in st.values()), "mean": mu, "sd": math.sqrt(mv + tau2)}}
+        out["pool"]["p"] = _chp_phi(mu / out["pool"]["sd"])
+        for lg, d in st.items():
+            B = (1.0 / tau2) / (1.0 / d["v"] + 1.0 / tau2)
+            m_ = (1.0 - B) * d["m"] + B * mu
+            sd_ = math.sqrt((1.0 - B) * d["v"] + B * B * mv)
+            out["leagues"][lg] = {"n": d["n"], "mean": m_, "sd": sd_, "p": _chp_phi(m_ / sd_) if sd_ > 0 else 0.5}
+        return out
+    except Exception:
+        return prior
+
+
+def salloc_share_frac(verdict, post, league):
+    """PURE. The share (0 to 1) of a league's picked slate bets the feed may reorder and resize. QUALIFIES = 1 (the old rule). Otherwise the
+    chooser's graduated rule on the pooled, shrunk chance that the slate beats the buys: 10% from day one, growing to 50% as that chance and the
+    cluster count rise, halved (up to three times) when the chance sits under 20% over 15+ clusters, and under 2% reads as 0. Unknown verdict = 0."""
+    try:
+        if verdict == "QUALIFIES":
+            return 1.0
+        if verdict not in ("COLLECTING", "FAILS"):
+            return 0.0
+        d = (post or {}).get("leagues", {}).get(league) or (post or {}).get("pool") or {}
+        fr, _ = chooser_grad_calc(d.get("p", 0.5), d.get("n", 0), d.get("p", 0.5), d.get("n", 0), None, 0)
+        return float(fr) if math.isfinite(fr) else 0.0
+    except Exception:
+        return 0.0
+
+
+def salloc_share_all(now=None, fresh=False):
+    """{league: share, "*": share for a league with no record, "_post": the posterior} from the saved slate rows (cached an hour, read only).
+    {} when unreadable (the feed then does nothing). Never raises."""
+    now = time.time() if now is None else now
+    try:
+        hit = SALLOC_SHARE["cache"]
+        if hit and not fresh and 0 <= now - hit[0] < SALLOC_SHARE["ttl"]:
+            return hit[1]
+        rows = []
+        if STORE.get("db") and store_rows_strict("select 1 from sqlite_master where type='table' and name='slate_alloc'"):   # a failed read raises: {} = the feed does nothing (never the 10% day-one share)
+            rows = [dict(r) for r in (store_rows_strict("select league, wk, key, bet_type, games, kick, picked, bought, cost, won from slate_alloc "
+                                                        "where won is not null") or [])]
+        post = salloc_post(rows)
+        out = {"_post": post, "*": salloc_share_frac("COLLECTING", post, None)}
+        for lg in sorted({r.get("league") for r in rows if isinstance(r.get("league"), str)}):
+            out[lg] = salloc_share_frac(salloc_gate_rows(rows, lg).get("verdict"), post, lg)
+        SALLOC_SHARE["cache"] = (now, out)
+        return out
+    except Exception:
+        return {}
+
+
+def salloc_share(league, now=None):
+    """The league's feed share right now (0 when nothing is readable)."""
+    try:
+        d = salloc_share_all(now)
+        v = d.get(league, d.get("*", 0.0)) if d else 0.0
+        return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) and 0.0 <= v <= 1.0 else 0.0
+    except Exception:
+        return 0.0
+
+
+def salloc_in_share(league, tickers, frac):
+    """PURE. Is this bet inside the share? Keyed on the league and the sorted tickers (the same bet stays in or out across passes, and one in at
+    10% stays in at 20%) with the feed's own salt. A share of 1 takes every bet; none or an unusable key takes none."""
+    try:
+        if frac >= 1.0:
+            return True
+        if not tickers or not isinstance(league, str) or not frac > 0:
+            return False
+        key = "|".join([SALLOC_SHARE["salt"], league] + sorted(str(t) for t in tickers))
+        return int(hashlib.sha256(key.encode("utf-8")).hexdigest()[:12], 16) / float(16 ** 12) < frac
+    except Exception:
+        return False
+
+
+def salloc_share_line(d):
+    """One count-and-percent line (no dollars) for the console and the report."""
+    try:
+        post = (d or {}).get("_post") or {}
+        parts = ["%s %.0f%% (chance it beats the buys %.0f%%, %d games)" % (lg, 100.0 * v, 100.0 * (post.get("leagues", {}).get(lg) or post.get("pool") or {}).get("p", 0.5),
+                                                                       (post.get("leagues", {}).get(lg) or post.get("pool") or {}).get("n", 0))
+                 for lg, v in sorted((d or {}).items()) if lg not in ("_post", "*")]
+        return "slate feed share: " + ("; ".join(parts) if parts else "no settled slate games yet") + "; any other league %.0f%%" % (100.0 * ((d or {}).get("*") or 0.0))
+    except Exception:
+        return "slate feed share: unreadable"
+
+
 def salloc_gate_note(now):
     """From salloc_flush, at most every few hours: one console line per league. Never raises, writes nothing."""
     try:
@@ -53799,12 +54200,16 @@ def salloc_gate_note(now):
         SALLOC_GATE["noted"] = now
         for code in SLATE_WINDOWS:
             console_note("slate alloc: " + salloc_gate_line(salloc_gate(code, now)))
+        if slate_feed_on():
+            console_note(salloc_share_line(salloc_share_all(now)))
     except Exception:
         pass
 
 
-# ---- slate PR 3b: the LIVE weekly-slate feed (Full auto, Mac only). Switch: "slate_feed" (default OFF, read strictly: only True,
-# "true" or 1 is on). It sits INSIDE `_full_auto_pass`, after the candidates are fixed, and does only two things to the bets
+# ---- slate PR 3b: the LIVE weekly-slate feed (Full auto, Mac only). Kill switch: "slate_feed_off" (default False = it follows its evidence by itself;
+# True, junk or unreadable = off). Evidence share: in a league whose slate gate is not yet QUALIFIES, a share of the picked bets (10% from day one, up to 50%
+# as the pooled, shrunk chance that the practice slate beats the real buys grows, halved when it clearly does not, 0 under 2%; `salloc_share`) is reordered and
+# resized, chosen by a stable bucket of league and tickers; QUALIFIES = every picked bet (the original rule). It sits INSIDE `_full_auto_pass`, after the candidates are fixed, and does only two things to the bets
 # the panel already approved (`choose_panel` picked them, the learned filters kept them): put the ones the practice slate ranks
 # first earlier in the buying order, and nudge a bet's size (never under half or over 1.25x its normal size, and the total of
 # the nudged sizes never above the total of their normal sizes). It adds NO bet and removes NO bet. Every check that decides
@@ -53817,9 +54222,9 @@ SLATE_FEED = {"stale": 900.0, "lo": 0.5, "hi": 1.25, "note_every": 1800.0, "note
 
 
 def slate_feed_on():
-    """The switch, strictly: only a clean on (True, 'true', 1) is on; missing, malformed or unreadable is OFF."""
+    """The kill switch (`slate_feed_off`, default False): True when the feed may follow its evidence, False when killed, junk or unreadable."""
     try:
-        return bool(shared_flag("slate_feed", default=False, strict=True))
+        return kill_allows("slate_feed_off") is True
     except Exception:
         return False
 
@@ -53911,7 +54316,7 @@ def slate_feed_apply(st, v, items, real, paused, may_trade, now, log=print, leve
         picked = _slate_feed_picked(now)
         if not picked:
             return items, {}
-        verdicts, match = {}, {}
+        verdicts, shares, match = {}, {}, {}
         for i, c in enumerate(items):
             tks = [l.get("ticker") for l in c.get("legs") or [] if l.get("ticker")]
             lg = bet_key(tks) if tks else "mix"
@@ -53920,12 +54325,14 @@ def slate_feed_apply(st, v, items, real, paused, may_trade, now, log=print, leve
                 continue
             if lg not in verdicts:
                 verdicts[lg] = salloc_gate(lg, now).get("verdict")
+                shares[lg] = 1.0 if verdicts[lg] == "QUALIFIES" else salloc_share(lg, now)
                 if verdicts[lg] != "QUALIFIES" and now - SLATE_FEED["noted"].get("v:" + lg, -1e9) >= SLATE_FEED["note_every"]:
                     SLATE_FEED["noted"]["v:" + lg] = now
                     _slate_feed_log([{"ts": now, "day": day, "league": lg, "action": "not_used", "verdict": verdicts[lg],
-                                      "reason": f"Slate feed not used for {league_label(lg)}: its practice slate has not yet clearly "
-                                                f"beaten what was really bought (verdict: {str(verdicts[lg]).lower()})."}], log)
-            if verdicts[lg] == "QUALIFIES":
+                                      "reason": f"Slate feed for {league_label(lg)}: its practice slate has not yet clearly beaten what was really "
+                                                f"bought (verdict: {str(verdicts[lg]).lower()}), so only {100.0 * shares[lg]:.0f}% of its approved bets "
+                                                f"follow the practice slate while the evidence builds."}], log)
+            if salloc_in_share(lg, tks, shares[lg]):
                 match[i] = (row, lg)
         if not match:
             return items, {}
@@ -53950,7 +54357,7 @@ def slate_feed_apply(st, v, items, real, paused, may_trade, now, log=print, leve
                 not math.isfinite(x) or x < min(PANEL_OWN_MIN, norms[i]) - 1e-9 or x > OWN_MAX + 1e-9 or x > norms[i] * SLATE_FEED["hi"] + 1e-9 for i, x in fed.items()):
             fed = dict(norms)                                          # cannot prove it stays inside: no resize at all
         feed = {items[i]["id"]: {"n": fed[i], "rank": match[i][0]["rank"], "share": match[i][0]["share_pct"], "league": match[i][1],
-                                 "from": i, "to": new_pos[i], "normal": norms[i]} for i in idx}
+                                 "from": i, "to": new_pos[i], "normal": norms[i], "verdict": verdicts.get(match[i][1])} for i in idx}
         out = [items[i] for i in order] if order != list(range(len(items))) else items
         return out, feed
     except Exception as err:
@@ -54072,7 +54479,7 @@ def slate_feed_done(feed, ids, book, day, now, log=print):
                 act = "left_to_checks"
             rows.append({"ts": now, "day": day, "league": f["league"], "bet": bid, "action": act, "reason": reason, "normal": f["normal"],
                          "fed": f["n"], "rank": f["rank"], "share": f["share"], "pos_from": f["from"], "pos_to": f["to"],
-                         "verdict": "QUALIFIES"})
+                         "verdict": f.get("verdict")})
         _slate_feed_log(rows, log)
     except Exception:
         pass
@@ -57290,6 +57697,806 @@ def ltt_stop(wait=5.0):
         return not any(t.is_alive() for t in LTT["threads"])
     except Exception:
         ltt_err("stop")
+        return False
+
+
+# ---- resting take-profit sells on SINGLES (RTS). Pete wants a sell order left on Kalshi ahead of time that Kalshi fills by itself, instead of the app
+# polling and being refused. The honest hazard: Kalshi V2 only allows reduce-only (sell-only) on fill-at-once orders, so a RESTING sell is a plain ASK on
+# the YES book, and an ask with no YES behind it would OPEN a NO bet. So this is a tiny, graduated, kill-switched path, never the old ladder code
+# (RESTING_SELLS_OK stays False for that), and every order is fenced by checks that are re-read from Kalshi at the moment of placing:
+#   - ONE waiting ask per held single; size = min(1 contract, whole contracts held); never beside any other order on the market (ours or Pete's);
+#   - a FRESH strict positions read (YES only, nothing on the NO side) AND a FRESH paged waiting-orders read before EVERY placement;
+#   - the price is above cost + buy fee + sell fee + a margin, never at a loss; post_only (it can only rest, never take); expiration_time; cancel_order_on_pause;
+#   - a marker is written to the state file BEFORE the order; an unclear outcome is "check" and is never resent; the legacy "buy NO" fallback is blocked (no_legacy);
+#   - at most RTS["max_live"] waiting at once, only on a share of eligible bets, the daily automatic cash-out limit counts them as already used;
+#   - the loop takes every order down on Pause, the switch off, a stale score, the game over, the position gone or smaller, expiry; any other seller
+#     (sell_single_now) cancels ours FIRST and refuses its own sale if the cancel is not confirmed; a restart adopts or cancels orphans (prefix rts-/rtp-);
+#   - a NO position on a market we rested on TRIPS the module (no new order until a person clears the state file's `tripped`).
+# Fills are logged as "sold" (so the daily cap counts them; realized profit comes from Kalshi's own ledger like any sale) and kept in the record-only table
+# resting_sell_log. Combos: ONE tiny, far-from-market test ask is ever tried (table resting_sell_probe keeps Kalshi's exact answer); RFQ stays the default.
+RTS = {"every": 5.0, "flag_every": 5.0, "scan_every": 20.0, "max_live": 3, "size": 1, "margin_c": 3.0, "expire_s": 900.0, "share": 0.05, "retry_s": 90.0,
+       "place_gap": 20.0, "yield_wait": 120.0, "pos_stale": 30.0, "post_wait": 90.0, "scan_tries": 2, "recon_every": 120.0, "keep_days": 14,
+       "probe": True, "probe_price": 0.99, "probe_expire": 120.0, "salt": "rts-take-profit-v1", "file": None, "threads": [], "stop": None}
+RTS_ST = {"flag": (0.0, False), "errors": 0, "err_by": {}, "last": 0.0, "last_scan": 0.0, "last_place": 0.0, "last_recon": 0.0, "booted": False, "tried": {},
+          "yielded": {}, "logged": {}, "pos_ok": 0.0, "bad_logged": False}
+RTS_LOCK = threading.Lock()           # guards ONLY the small state file's read-change-write; never held across a Kalshi call
+class _RtsPlaceLock:
+    """Held from the marker to the answer of ONE placement, so a seller that yields can never miss an order in flight. A thread lock (with a timeout) plus
+    file_lock(rts_path()) so it also holds ACROSS PROCESSES (the web app or a phone-driven sale running in another process on the Mac)."""
+
+    def __init__(self):
+        self.t, self.fl = threading.Lock(), None
+
+    def acquire(self, timeout=-1):
+        if not self.t.acquire(timeout=timeout):
+            return False
+        try:
+            fl = file_lock(rts_path())
+            fl.__enter__()
+            self.fl = fl
+            return True
+        except BaseException:
+            self.t.release()
+            raise
+
+    def release(self):
+        fl, self.fl = self.fl, None
+        try:
+            if fl is not None:
+                fl.__exit__(None, None, None)
+        finally:
+            self.t.release()
+
+    def __enter__(self):
+        self.acquire()
+        return self
+
+    def __exit__(self, *exc):
+        self.release()
+
+
+RTS_PLACE_LOCK = _RtsPlaceLock()
+RTS_FILE = os.path.join(HERE, "combo_resting_sells.json")
+RTS_PREFIX, RTS_PROBE_PREFIX = "rts-", "rtp-"
+RTS_LIVE = ("posting", "resting", "canceling")
+
+
+def rts_err(where):
+    RTS_ST["errors"] += 1
+    RTS_ST["err_by"][where] = RTS_ST["err_by"].get(where, 0) + 1
+
+
+def rts_on(now=None):
+    """The kill switch `resting_take_profit`, strict (a malformed value reads OFF), read at most every `flag_every` seconds. Off on the Pi. Never raises."""
+    try:
+        if ROLE_BACKUP:
+            return False
+        now = time.time() if now is None else now
+        at, v = RTS_ST["flag"]
+        if 0 <= now - at < RTS["flag_every"]:
+            return v
+        v = bool(shared_flag("resting_take_profit", strict=True))
+        RTS_ST["flag"] = (now, v)
+        return v
+    except Exception:
+        return False
+
+
+def rts_path():
+    return RTS["file"] or RTS_FILE
+
+
+def rts_load():
+    """The state ({"orders": {coid: {...}}, "tripped": None|str, "probe": {...}}). A missing file is a fresh start; a file that exists but can't be read
+    falls back to its .bak, and if that fails too this RAISES LttStateUnreadable (fail closed: no new order, nothing saved over it)."""
+    path = rts_path()
+    try:
+        d = ltt_read(path)
+        bad = None
+    except LttStateUnreadable as err:
+        d, bad = None, err
+    if d is None:
+        try:
+            b = ltt_read(path + ".bak")
+        except LttStateUnreadable as err2:
+            b = None
+            bad = bad or err2
+        if b is not None:
+            d = b
+        elif bad is not None:
+            if not RTS_ST.get("bad_logged"):
+                RTS_ST["bad_logged"] = True
+                console_note("resting take-profit: the state file exists but can't be read; no new order until it can")
+            raise bad
+        else:
+            d = {}
+    else:
+        RTS_ST["bad_logged"] = False
+    if not isinstance(d.get("orders"), dict):
+        d["orders"] = {}
+    return d
+
+
+def rts_mut(fn):
+    """Read-change-write the state file under RTS_LOCK (no network inside fn). Raises on a failed write: the caller then sends nothing."""
+    with RTS_LOCK:
+        d = rts_load()
+        r = fn(d)
+        ltt_save(rts_path(), d, strict=True)
+        ltt_save(rts_path() + ".bak", d, strict=False)
+        return r
+
+
+def rts_bucket(key):
+    try:
+        return int(hashlib.sha256((RTS["salt"] + "|" + str(key)).encode("utf-8")).hexdigest()[:12], 16) / float(16 ** 12)
+    except Exception:
+        return 1.0
+
+
+def rts_tables():
+    store_x("create table if not exists resting_sell_log(id integer primary key, ts real, ticker text, event text, coid text, order_id text, n real, "
+            "price real, note text)")
+    store_x("create table if not exists resting_sell_probe(id integer primary key, ts real, ticker text, step text, ok integer, status integer, code text, "
+            "message text, order_id text, fill real, remaining real, note text)")
+
+
+def rts_note(event, tk, coid="", oid="", n=None, price=None, note=""):
+    """One record-only row of what the module did (placed, filled, canceled, orphan, tripped, ...). Best effort: never raises, never blocks a trade."""
+    try:
+        rts_tables()
+        store_x("insert into resting_sell_log(ts, ticker, event, coid, order_id, n, price, note) values(?,?,?,?,?,?,?,?)",
+                (time.time(), tk, event, coid, oid, n, price, str(note or "")[:300]))
+    except Exception:
+        rts_err("note")
+
+
+def rts_probe_row(tk, step, ok=None, status=None, code="", message="", oid="", fill=None, rem=None, note=""):
+    try:
+        rts_tables()
+        store_x("insert into resting_sell_probe(ts, ticker, step, ok, status, code, message, order_id, fill, remaining, note) values(?,?,?,?,?,?,?,?,?,?,?)",
+                (time.time(), tk, step, None if ok is None else int(bool(ok)), status, code, str(message or "")[:600], oid, fill, rem, str(note or "")[:300]))
+    except Exception:
+        rts_err("probe-row")
+
+
+def rts_open_orders(tk=None):
+    """Every waiting order (optionally one market's), read now, paged. RAISES when it can't be read or there are too many pages (never 'none')."""
+    out, cursor = [], None
+    for _ in range(ORDER_PAGES_MAX):
+        params = {"status": "resting", "limit": 200}
+        if tk:
+            params["ticker"] = tk
+        if cursor:
+            params["cursor"] = cursor
+        data = kalshi_send("GET", "/portfolio/orders", params=params)
+        if not isinstance(data, dict):
+            raise ValueError("waiting orders answer isn't readable")
+        out += [o for o in (data.get("orders") or []) if isinstance(o, dict)]
+        cursor = data.get("cursor")
+        if not cursor:
+            return out
+    raise ValueError("too many waiting orders to read")
+
+
+def rts_positions():
+    """{ticker: {"n": signed contracts (YES > 0, NO < 0), "cost": dollars at risk}} for every holding, read now and STRICT (raises when unreadable)."""
+    out = {}
+    for pos in _positions_strict():
+        t = pos.get("ticker") or pos.get("market_ticker")
+        n = float(pos.get("position_fp") or pos.get("position") or 0)
+        if t and abs(n) > 0.005:
+            out[t] = {"n": n, "cost": dollars(pos, "market_exposure") or dollars(pos, "total_traded")}
+    RTS_ST["pos_ok"] = time.time()
+    return out
+
+
+def rts_price(cost_each):
+    """The lowest YES price (a whole cent) whose sale, net of Kalshi's fee, still beats cost + the buy fee + the margin; None when none under 99c does."""
+    need = cost_each + single_fee(cost_each, 1) + RTS["margin_c"] / 100.0
+    for c in range(max(1, int(math.ceil(cost_each * 100 - 1e-9))), 99):
+        p = c / 100.0
+        if p - single_fee(p, 1) >= need - 1e-9:
+            return p
+    return None
+
+
+def rts_check_recent(d, now):
+    """An unclear ("check") order from the last hour: it may be waiting on Kalshi, so the reconcile runs at once (it cancels any it finds)."""
+    return any(tr.get("state") == "check" and now - float(tr.get("posted_at") or 0) < 3600 for tr in d["orders"].values())
+
+
+def rts_state_live(d):
+    return {c: tr for c, tr in d["orders"].items() if tr.get("state") in RTS_LIVE}
+
+
+def rts_floors(tk, now, d):
+    """Every floor, RE-READ now (fails closed). None when a placement on `tk` (None = the combo probe) may go on, else the plain reason."""
+    try:
+        if not rts_on(now):
+            return "the switch is off"
+        if d.get("tripped"):
+            return "tripped: " + str(d["tripped"])[:80]
+        if trading_paused():
+            return "Pause is on"
+        if not can_trade():
+            return "this computer can't place orders"
+        if acct_cooldown_left() > 0:
+            return "Kalshi's account cooldown is running"
+        lim = auto_cap_limit()
+        if lim is not None and sold_today() + len(rts_state_live(d)) + 1 > lim:      # waiting orders count as sales already made: the cap can't be overshot
+            return "today's automatic cash-out limit is used up (waiting orders count)"
+        if restriction_holding("buy") or restriction_holding("sell") or hold_refusal("buy", strict=True)[0]:
+            return "Kalshi is not taking orders right now"
+        if tk is None:
+            return None
+        if now - RTS_ST["last_place"] < RTS["place_gap"]:
+            return "one placement at a time"
+        if now - RTS_ST["yielded"].get(tk, 0) < RTS["yield_wait"]:
+            return "another seller just used this market"
+        if order_unsure(tk) or hands_off(tk) or manual_selling(tk) or tk in (MINE.get("selling") or set()) or tk in self_sell_set():
+            return "something else is working on this market"
+        if is_own(tk):
+            return "a bet placed on Kalshi directly"
+        if is_combo(tk) or fs_iced(tk):
+            return "a combo or full-slate ticket"
+        for tr in (ltt_load().get("trades") or {}).values():
+            if tr.get("ticker") == tk and tr.get("state") in ("posting", "resting", "held", "selling", "check"):
+                return "live-entry trading is on this market"
+        if any(t.get("tk") == tk for t in rts_state_live(d).values()):
+            return "a take-profit sell is already waiting on it"
+        if any(t.get("tk") == tk and t.get("state") == "check" and now - float(t.get("posted_at") or 0) < 86400 for t in d["orders"].values()):
+            return "an earlier sell there had no clear answer (never resent)"
+        if len(rts_state_live(d)) >= RTS["max_live"]:
+            return "the waiting-order limit is reached"
+        if rts_bucket(tk) >= RTS["share"]:
+            return "not in the exploration share"
+        return None
+    except Exception as err:
+        rts_err("floors")
+        return "a safety check could not be read (%s)" % type(err).__name__
+
+
+def rts_send_ask(tk, n, price, coid, expire_ts):
+    """The ONE place an RTS ask is built: YES-book ask, GTC, post_only, expiry, cancel on pause, never reduce_only (Kalshi won't take it resting), and
+    no_legacy so a missing V2 route can never turn it into a legacy 'buy NO'. Returns the order dict; raises on refusal/unknown."""
+    body = {"ticker": tk, "side": "ask", "count": "%d.00" % int(n), "price": "%.4f" % price, "time_in_force": "good_till_canceled", "post_only": True,
+            "expiration_time": int(expire_ts), "cancel_order_on_pause": True, "client_order_id": coid, "no_legacy": True}
+    return (kalshi_send("POST", ORDERS_V2, body) or {}).get("order") or {}
+
+
+def rts_set(coid, **ch):
+    def f(d):
+        if coid in d["orders"]:
+            d["orders"][coid].update(ch)
+    return rts_mut(f)
+
+
+def rts_place(tk, now):
+    """One take-profit ask on single `tk`. Returns "placed" or the plain reason nothing was sent. Never raises."""
+    try:
+        d = rts_load()
+    except LttStateUnreadable:
+        return "state unreadable"
+    why = rts_floors(tk, now, d)
+    if why:
+        return why
+    with RTS_PLACE_LOCK:
+        try:
+            if rts_open_orders(tk):                                        # (1) fresh waiting-orders read: ANY order on this market stops us
+                return "an order is already waiting on this market"
+            p = rts_positions().get(tk)                                    # (2) fresh strict positions read, right before the order
+        except Exception as err:
+            return "Kalshi's orders or positions could not be read (%s)" % type(err).__name__
+        if not p or p["n"] < 1:
+            return "no whole YES contract held"
+        held = int(math.floor(p["n"] + 1e-9))
+        n = min(int(RTS["size"]), held)                                    # never more than held (and the market has no other order to subtract)
+        if n < 1 or not p["cost"] or p["cost"] <= 0:
+            return "size or cost unknown"
+        mk, why = ltt_market_ok(tk)
+        if not mk:
+            return why
+        book, _sc = mk
+        cost_each = p["cost"] / p["n"]
+        floor_p = rts_price(cost_each)
+        if floor_p is None:
+            return "no price under 99c clears cost, fees and margin"
+        price = min(0.99, math.ceil(max(floor_p, float(book["ask"])) * 100 - 1e-9) / 100.0)      # sit on the ask side: at or above the best ask, never a taker
+        if price <= float(book["bid"]) or price < floor_p - 1e-9 or price - single_fee(price, n) < cost_each + single_fee(cost_each) - 1e-9:
+            return "the price would not rest above the bid or would not clear cost"
+        import uuid
+        coid = "%s%d-%s" % (RTS_PREFIX, int(now), uuid.uuid4().hex[:12])
+        expire_ts = int(now + RTS["expire_s"])
+        rec = {"tk": tk, "state": "posting", "n": n, "price": price, "posted_at": now, "exp": expire_ts, "filled": 0.0, "oid": "", "held": held,
+               "cost_each": round(cost_each, 4)}
+        try:
+            rts_mut(lambda dd: dd["orders"].__setitem__(coid, rec))        # the marker BEFORE any order; if it can't be written, nothing is sent
+        except Exception:
+            rts_err("marker")
+            return "the state file could not be written"
+        RTS_ST["last_place"] = now
+        SINGLE_RESTING["at"] = 0
+        try:
+            o = rts_send_ask(tk, n, price, coid, expire_ts)
+        except (KalshiRefused, PermissionError) as err:                    # Kalshi (or the app) said no: nothing was placed
+            rts_set(coid, state="none", note=str(err)[:200])
+            rts_note("refused", tk, coid, n=n, price=price, note=str(err))
+            return "Kalshi refused it: %s" % str(err)[:100]
+        except Exception as err:                                           # no clear answer: never resent, counted against the cap
+            rts_err("send")
+            rts_set(coid, state="check", note="no clear answer: %s" % type(err).__name__)
+            rts_note("check", tk, coid, n=n, price=price, note=type(err).__name__)
+            log_decision({"ticker": tk, "result": "check", "why": "a waiting take-profit sell had no clear answer", "kind": "single", "side": "yes",
+                          "frac": 1.0, "by": "resting"})
+            return "no clear answer (kept as check, never resent)"
+        oid = str(o.get("order_id") or "")
+        fill = float(o.get("fill_count_fp") or o.get("fill_count") or 0)
+        rts_set(coid, state="resting", oid=oid, filled=0.0)
+        rts_note("placed", tk, coid, oid, n=n, price=price)
+        if fill > 0:                                                       # post_only should make this impossible; if it ever happens it is counted
+            rts_finish(coid, "executed" if fill >= n - 1e-9 else "resting", fill, now, "filled on arrival")
+        return "placed"
+
+
+def rts_find_by_coid(tk, coid):
+    o = ltt_find_order(tk, coid)
+    return o
+
+
+def rts_finish(coid, status, filled, now, note=""):
+    """Record a (possibly partial) fill and the order's end. Logs the fill FIRST (a crash between the two can only double count, never undercount), then
+    the state. `status` is Kalshi's: resting stays live; executed / canceled / expired ends it."""
+    try:
+        d = rts_load()
+        tr = d["orders"].get(coid)
+        if not tr:
+            return
+        tk, price = tr["tk"], float(tr.get("price") or 0)
+        if price <= 0 and tr.get("oid"):                                   # an adopted order has no price of ours: ask Kalshi for the real one
+            try:
+                price = rts_order_price((kalshi_send("GET", "/portfolio/orders/%s" % tr["oid"]) or {}).get("order") or {}) or 0.0
+                if price > 0:
+                    rts_set(coid, price=price)
+            except Exception:
+                price = 0.0
+        delta = max(0.0, float(filled or 0) - float(tr.get("filled") or 0))
+        seen = RTS_ST["logged"].get(coid, float(tr.get("filled") or 0))
+        if delta > 1e-9 and float(filled) > seen + 1e-9:
+            RTS_ST["logged"][coid] = float(filled)
+            ce = float(tr.get("cost_each") or 0)
+            log_decision({"ticker": tk, "result": "sold", "why": "a waiting take-profit sell filled on Kalshi", "kind": "single", "side": "yes",
+                          "offer": round(price * delta, 4), "cost": round(ce * delta, 4), "frac": 1.0, "by": "resting", "ask": price,
+                          **({"price_unknown": True} if price <= 0 else {})})     # unknown price: still a "sold" row, so the daily cap counts it
+            rts_note("fill", tk, coid, tr.get("oid") or "", n=delta, price=price, note=note)
+            ACCT_CACHE["at"] = 0
+            SINGLES["at"] = 0
+            ACCT_POS["at"] = 0
+        end = {"executed": "filled", "canceled": "canceled", "cancelled": "canceled", "expired": "canceled"}.get(str(status).lower())
+        ch = {"filled": float(filled or 0)}
+        if end:
+            ch["state"] = end
+            ch["ended_at"] = now
+            if end == "canceled":
+                rts_note("canceled", tk, coid, tr.get("oid") or "", n=float(filled or 0), price=price, note=note)
+        rts_set(coid, **ch)
+        SINGLE_RESTING["at"] = 0
+    except Exception:
+        rts_err("finish")
+
+
+def rts_cancel_one(coid, why, now):
+    """Take one of our orders down and CONFIRM it from Kalshi. True when it is no longer waiting. Never raises. A partial fill that landed meanwhile is recorded."""
+    try:
+        d = rts_load()
+        tr = d["orders"].get(coid)
+        if not tr:
+            return True
+        tk, oid = tr["tk"], tr.get("oid") or ""
+        if not oid:                                                        # a marker with no order id: find it by client order id
+            found = rts_find_by_coid(tk, coid)
+            if found is None:
+                rts_set(coid, state="none")
+                return True
+            oid = str(found.get("order_id") or "")
+            rts_set(coid, oid=oid)
+        try:
+            kalshi_send("DELETE", "/portfolio/orders/%s" % oid, params={"market_ticker": tk})
+        except Exception as err:
+            rts_err("cancel")                                              # not found / unknown: the read below decides
+            console_note("resting take-profit: cancel of %s answered %s; checking" % (tk, type(err).__name__))
+        st, filled = ltt_order_state(oid)
+        if st in ("canceled", "cancelled", "executed", "expired"):
+            rts_finish(coid, st, filled if filled is not None else float(tr.get("filled") or 0), now, why)
+            return True
+        return False
+    except Exception:
+        rts_err("cancel-confirm")
+        return False
+
+
+def rts_order_price(o):
+    """The limit price (dollars) on one Kalshi order dict, or None when it carries none."""
+    for k, cents in (("yes_price_dollars", False), ("price_dollars", False), ("yes_price", True), ("price", True)):
+        try:
+            v = o.get(k)
+            if v in (None, ""):
+                continue
+            v = float(v) / (100.0 if cents else 1.0)
+            if 0 < v < 1.0000001:
+                return v
+        except (TypeError, ValueError, AttributeError):
+            continue
+    return None
+
+
+def rts_yield(t):
+    """Called first by sell_single_now. None when no take-profit ask of ours waits on `t` (or it has just been taken down and the cancel confirmed), else
+    the plain reason the sale must wait. ALWAYS asks Kalshi which of our rts-/rtp- orders wait on this market (the state file may live on another device or
+    be lost), adopts any the state does not know, and cancels them all before the sale. FAILS CLOSED: an ask left under another sale is the opposite-bet hazard."""
+    try:
+        if not RTS_PLACE_LOCK.acquire(timeout=30):
+            return "check: a take-profit sell is being placed; try again"
+        try:
+            now = time.time()
+            RTS_ST["yielded"][t] = now
+            unreadable = False
+            try:
+                live = {c for c, tr in rts_state_live(rts_load()).items() if tr.get("tk") == t}
+            except LttStateUnreadable:
+                live, unreadable = set(), True
+            ours = {}
+            for o in rts_open_orders(t):                                   # strict: unreadable raises -> "check" below, the sale waits
+                c = str(o.get("client_order_id") or "")
+                if c.startswith((RTS_PREFIX, RTS_PROBE_PREFIX)):
+                    ours[c] = o
+            if unreadable and ours:
+                return "check: the take-profit state can't be read and one of its orders waits on this market"
+            for c, o in ours.items():
+                if c in live:
+                    continue
+                oid = str(o.get("order_id") or "")
+                px = rts_order_price(o) or 0.0
+                def add(dd, c=c, oid=oid, px=px):
+                    dd["orders"].setdefault(c, {"tk": t, "state": "resting", "n": 1, "price": px, "posted_at": now, "exp": 0, "filled": 0.0, "oid": oid,
+                                                "orphan": True})
+                    dd["orders"][c].update(oid=oid, state="resting", orphan=True)
+                try:
+                    rts_mut(add)
+                except Exception:                                          # the state can't be written: take it down by Kalshi's id alone
+                    try:
+                        kalshi_send("DELETE", "/portfolio/orders/%s" % oid, params={"market_ticker": t})
+                    except Exception:
+                        rts_err("yield-raw-cancel")
+                    st, _fl = ltt_order_state(oid)
+                    if st in ("canceled", "cancelled", "executed", "expired"):
+                        continue
+                    return "check: a waiting take-profit sell on this market could not be confirmed taken down"
+                rts_note("orphan", t, c, oid, note="found by another sale; taking it down first")
+                live.add(c)
+            for c in live:
+                if not rts_cancel_one(c, "another sale is starting", time.time()):
+                    return "check: a waiting take-profit sell on this market could not be confirmed taken down"
+            return None
+        finally:
+            RTS_PLACE_LOCK.release()
+    except Exception as err:
+        rts_err("yield")
+        return "check: the take-profit guard could not be read (%s)" % type(err).__name__
+
+
+def rts_trip(why, now):
+    """The opposite-bet alarm: stop placing, take everything down, write it down loudly."""
+    try:
+        def f(d):
+            if not d.get("tripped"):
+                d["tripped"] = str(why)[:160]
+                d["tripped_at"] = now
+        rts_mut(f)
+        console_note("RESTING TAKE-PROFIT TRIPPED: %s. No new orders until the state file's `tripped` is cleared." % why)
+        rts_note("tripped", "", note=why)
+    except Exception:
+        rts_err("trip")
+
+
+def rts_manage(coid, tr, now, ctx):
+    """One waiting order: take it down for any reason below, else read its state and record fills."""
+    tk = tr["tk"]
+    reason = None
+    d = ctx["d"]
+    if not rts_on(now):
+        reason = "the switch is off"
+    elif d.get("tripped"):
+        reason = "tripped"
+    elif trading_paused():
+        reason = "Pause is on"
+    elif tr.get("exp") and now >= float(tr["exp"]):
+        reason = "its time is up"
+    else:
+        try:
+            lim = auto_cap_limit()
+            if lim is not None and sold_today() + len(rts_state_live(rts_load())) > lim:      # other sellers used the cap while ours waited: never overshoot it
+                reason = "today's automatic cash-out limit is used up"
+        except Exception:
+            reason = "the cash-out limit could not be read"
+    if reason is None:
+        try:
+            sc, why = fresh_live_score(tk, "yes", None)
+            if not sc or sc.get("state") != "in":
+                reason = "stale score or game over (%s)" % (why or "not in play")
+        except Exception:
+            reason = "the score could not be read"
+    if reason is None:
+        pos = ctx.get("pos")
+        if pos is None:
+            if now - RTS_ST["pos_ok"] > RTS["pos_stale"]:
+                reason = "positions have been unreadable for %ds" % RTS["pos_stale"]
+        else:
+            p = pos.get(tk)
+            remaining = float(tr.get("n") or 0) - float(tr.get("filled") or 0)
+            if not p or p["n"] < remaining - 1e-9:
+                reason = "the position is gone or smaller than the waiting order"
+    if reason:
+        if rts_cancel_one(coid, reason, now):
+            return
+        rts_trip("a waiting order on %s could not be taken down (%s)" % (tk, reason), now)
+        return
+    st, filled = ltt_order_state(tr["oid"]) if tr.get("oid") else ("", None)
+    if st and filled is not None and (filled > float(tr.get("filled") or 0) + 1e-9 or st != "resting"):
+        rts_finish(coid, st, filled, now, "seen on a pass")
+
+
+def rts_reconcile(now, d):
+    """Kalshi's waiting orders against the state: adopt ours, cancel orphans (our prefix, no state), settle state entries Kalshi no longer lists."""
+    orders = rts_open_orders()
+    mine = {}
+    for o in orders:
+        c = str(o.get("client_order_id") or "")
+        if c.startswith((RTS_PREFIX, RTS_PROBE_PREFIX)):
+            mine[c] = o
+    for c, o in mine.items():
+        tr = d["orders"].get(c)
+        oid = str(o.get("order_id") or "")
+        if tr and tr.get("state") in RTS_LIVE:
+            if tr.get("state") == "posting" or tr.get("oid") != oid:
+                rts_set(c, state="resting", oid=oid)                       # the answer was lost but the order is there: adopt it
+            continue
+        tk = str(o.get("ticker") or o.get("market_ticker") or "")
+        px = rts_order_price(o) or 0.0
+        def add(dd, c=c, tk=tk, oid=oid, px=px):
+            dd["orders"].setdefault(c, {"tk": tk, "state": "resting", "n": 1, "price": px, "posted_at": now, "exp": 0, "filled": 0.0, "oid": oid,
+                                        "orphan": True})
+            dd["orders"][c].update(oid=oid, state="resting", orphan=True)
+        rts_mut(add)
+        rts_note("orphan", tk, c, oid, note="not in the state file; taking it down")
+        d = rts_load()
+        if not rts_cancel_one(c, "an order of ours the state did not know", now):
+            rts_trip("an orphan order on %s could not be taken down" % tk, now)
+    d = rts_load()
+    for c, tr in rts_state_live(d).items():
+        if c in mine:
+            continue
+        # Kalshi lists no waiting order with this id: it filled, was canceled, or never went out
+        try:
+            o = ltt_find_order(tr["tk"], c)
+        except Exception:
+            rts_err("recon-find")
+            continue
+        if o is None:
+            if now - float(tr.get("posted_at") or 0) > RTS["post_wait"]:
+                rts_set(c, state="none" if tr.get("state") == "posting" else "check", ended_at=now)
+                if tr.get("state") != "posting":
+                    rts_note("check", tr["tk"], c, tr.get("oid") or "", note="not found on Kalshi")
+                    log_decision({"ticker": tr["tk"], "result": "check", "why": "a waiting take-profit sell vanished from Kalshi's list", "kind": "single",
+                                  "side": "yes", "frac": 1.0, "by": "resting"})
+            continue
+        st = str(o.get("status") or "").lower()
+        raw = o.get("fill_count_fp")
+        raw = o.get("fill_count") if raw in (None, "") else raw
+        try:
+            fl = float(raw) if raw not in (None, "") else None
+        except (TypeError, ValueError):
+            fl = None
+        if st in ("canceled", "cancelled", "executed", "expired"):
+            rts_finish(c, st, fl if fl is not None else float(tr.get("filled") or 0), now, "reconciled")
+    RTS_ST["last_recon"] = now
+
+
+def rts_trip_check(d, now):
+    """A NO position, or a net negative holding, on any market we rested on lately = the opposite bet. Trip and take everything down."""
+    recent = {tr["tk"] for tr in d["orders"].values() if tr.get("state") in RTS_LIVE or now - float(tr.get("ended_at") or 0) < 7200}
+    if not recent:
+        return None
+    pos = rts_positions()
+    for tk in recent:
+        p = pos.get(tk)
+        if p and p["n"] < -0.005:
+            rts_note("opposite", tk, note="a NO position of %.2f contracts on a market we rested a sell on" % -p["n"])
+            rts_trip("a NO position appeared on %s" % tk, now)
+            return pos
+    return pos
+
+
+def rts_probe(now, d):
+    """ONE tiny test ask on a held combo, ever. Its marker is written BEFORE the order; any error is recorded verbatim and ends it (no retry, no second
+    try). Accepted -> cancelled at once and the cancel recorded too."""
+    if not RTS["probe"] or d.get("probe"):
+        return
+    if rts_floors(None, now, d):
+        return
+    try:
+        pos = rts_positions()
+        cands = sorted((tk for tk, p in pos.items() if is_combo(tk) and p["n"] >= 1 and not fs_iced(tk) and not order_unsure(tk) and not hands_off(tk)
+                        and not manual_selling(tk) and tk not in (MINE.get("selling") or set()) and tk not in resting_sells()), key=rts_bucket)
+        if not cands:
+            return
+        tk = cands[0]
+        if rts_open_orders(tk):
+            return
+        p = pos[tk]
+    except Exception:
+        rts_err("probe-read")
+        return
+    import uuid
+    coid = "%s%d-%s" % (RTS_PROBE_PREFIX, int(now), uuid.uuid4().hex[:12])
+    with RTS_PLACE_LOCK:
+        try:
+            rts_mut(lambda dd: dd.__setitem__("probe", {"at": now, "tk": tk, "coid": coid, "state": "posting"}))
+        except Exception:
+            rts_err("probe-marker")
+            return
+        step = "place"
+        try:
+            o = rts_send_ask(tk, 1, RTS["probe_price"], coid, now + RTS["probe_expire"])
+            oid = str(o.get("order_id") or "")
+            rts_probe_row(tk, "place", ok=True, status=200, oid=oid, fill=float(o.get("fill_count_fp") or o.get("fill_count") or 0),
+                          rem=float(o.get("remaining_count_fp") or o.get("remaining_count") or 0), message=json.dumps(o, default=str)[:500])
+            rts_mut(lambda dd: dd["probe"].update(state="accepted", oid=oid))
+            step = "cancel"
+            try:
+                kalshi_send("DELETE", "/portfolio/orders/%s" % oid, params={"market_ticker": tk})
+                st, fl = ltt_order_state(oid)
+                rts_probe_row(tk, "cancel", ok=st in ("canceled", "cancelled", "executed"), status=200, oid=oid, fill=fl, message=st)
+                rts_mut(lambda dd: dd["probe"].update(state="done", status=st))
+                if fl:                                                      # it filled at the far price: a sale, counted like any other
+                    log_decision({"ticker": tk, "result": "sold", "why": "the combo test sell filled", "kind": "combo", "side": "yes",
+                                  "offer": round(RTS["probe_price"] * fl, 4), "cost": round(p["cost"] / p["n"] * fl, 4), "frac": 1.0, "by": "resting"})
+            except Exception as err:
+                rts_err("probe-cancel")
+                rts_probe_row(tk, "cancel", ok=False, status=getattr(err, "status", None), code=getattr(err, "code", ""),
+                              message=getattr(err, "raw", "") or str(err), oid=oid)
+                rts_mut(lambda dd: dd["probe"].update(state="check"))     # the reconcile (prefix rtp-) takes it down; no second probe ever
+        except (KalshiRefused, PermissionError) as err:
+            rts_probe_row(tk, step, ok=False, status=getattr(err, "status", None), code=getattr(err, "code", ""), message=getattr(err, "raw", "") or str(err))
+            rts_mut(lambda dd: dd["probe"].update(state="refused"))
+        except Exception as err:                                           # unclear: it may be resting; the reconcile cancels any rtp- order it finds
+            rts_err("probe")
+            rts_probe_row(tk, step, ok=None, message=type(err).__name__, note="no clear answer")
+            rts_mut(lambda dd: dd["probe"].update(state="check"))
+
+
+def rts_scan(now, d, pos):
+    """Look for a held single to leave a take-profit sell on. At most RTS['scan_tries'] placements tried per round."""
+    if len(rts_state_live(d)) >= RTS["max_live"] or not rts_on(now) or d.get("tripped") or trading_paused():
+        return 0
+    tries = 0
+    for tk in sorted((t for t, p in pos.items() if p["n"] >= 1 and not is_combo(t)), key=rts_bucket):
+        if tries >= RTS["scan_tries"]:
+            break
+        if rts_bucket(tk) >= RTS["share"] or now - RTS_ST["tried"].get(tk, 0) < RTS["retry_s"]:
+            continue
+        RTS_ST["tried"][tk] = now
+        tries += 1
+        if rts_place(tk, now) == "placed":
+            break
+    return tries
+
+
+def rts_prune(now):
+    try:
+        cut = now - RTS["keep_days"] * 86400.0
+
+        def f(d):
+            for c in [c for c, tr in d["orders"].items() if tr.get("state") not in RTS_LIVE and float(tr.get("ended_at") or tr.get("posted_at") or 0) < cut]:
+                d["orders"].pop(c, None)
+        rts_mut(f)
+    except Exception:
+        rts_err("prune")
+
+
+def rts_pass(now=None):
+    """One round: manage every waiting order, reconcile with Kalshi (always at start), the opposite-bet check, the combo probe, then look for a new one.
+    Never raises. Returns the number of placements tried."""
+    now = time.time() if now is None else now
+    try:
+        try:
+            d = rts_load()
+        except LttStateUnreadable:
+            return 0
+        live = rts_state_live(d)
+        pos = None
+        if live or (d["orders"] and now - RTS_ST.get("last_trip", 0) > 60):
+            RTS_ST["last_trip"] = now
+            try:
+                pos = rts_trip_check(d, now)
+            except Exception:
+                rts_err("trip-check")
+                pos = None
+            d = rts_load()
+        ctx = {"d": d, "pos": pos}
+        for coid, tr in list(rts_state_live(d).items()):
+            try:
+                if tr.get("state") == "resting":
+                    rts_manage(coid, tr, now, ctx)
+            except Exception:
+                rts_err("manage")
+        d = rts_load()
+        if not RTS_ST["booted"] or rts_state_live(d) or rts_check_recent(d, now) or now - RTS_ST["last_recon"] > RTS["recon_every"]:
+            try:
+                rts_reconcile(now, d)
+                RTS_ST["booted"] = True
+            except Exception:
+                rts_err("reconcile")
+            d = rts_load()
+        n = 0
+        if rts_on(now) and not d.get("tripped"):
+            if not d.get("probe") and now - RTS_ST.get("last_probe", 0) >= RTS["scan_every"]:
+                RTS_ST["last_probe"] = now
+                try:
+                    rts_probe(now, d)
+                except Exception:
+                    rts_err("probe")
+                d = rts_load()
+            if now - RTS_ST["last_scan"] >= RTS["scan_every"]:
+                RTS_ST["last_scan"] = now
+                try:
+                    n = rts_scan(now, d, rts_positions())
+                except Exception:
+                    rts_err("scan")
+        rts_prune(now)
+        RTS_ST["last"] = now
+        return n
+    except Exception:
+        rts_err("pass")
+        return 0
+
+
+def rts_loop(stop):
+    while not stop.is_set():
+        try:
+            rts_pass()
+        except Exception:
+            rts_err("loop")
+        stop.wait(RTS["every"])
+
+
+def rts_start():
+    """Start the one daemon thread (not on the Pi). Never raises; True when running."""
+    try:
+        if ROLE_BACKUP:
+            return False
+        if any(t.is_alive() for t in RTS["threads"]):
+            return True
+        stop = RTS["stop"] = threading.Event()
+        RTS["threads"] = [threading.Thread(target=rts_loop, args=(stop,), daemon=True, name="resting-take-profit")]
+        for t in RTS["threads"]:
+            t.start()
+        return True
+    except Exception:
+        rts_err("start")
+        return False
+
+
+def rts_stop(wait=5.0):
+    try:
+        if RTS["stop"] is not None:
+            RTS["stop"].set()
+        end = time.time() + wait
+        for t in RTS["threads"]:
+            t.join(max(0.0, end - time.time()))
+        return not any(t.is_alive() for t in RTS["threads"])
+    except Exception:
+        rts_err("stop")
         return False
 
 

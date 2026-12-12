@@ -471,7 +471,7 @@ and each test registers itself with a `# CHECK: group=... [secs=N] [retry]` head
   toward the caps; a "check" sale counts toward `auto_cap`). The same order (market, side, size, price) within 10 s
   (a double tap) isn't sent. V2 takes reduce-only only with IOC, so standing sell orders (take-profit ladders,
   sell-early exits) are refused before sending, existing ladders are never moved (cancelled), and the panel doesn't
-  draft sell-early bets (`RESTING_SELLS_OK = False`, Pete to decide). Reads (`GET /portfolio/orders`, fills, positions) are unchanged; combos use the live RFQ endpoints. Any
+  draft sell-early bets (`RESTING_SELLS_OK = False`, Pete to decide). The separate singles-only resting take-profit module (`resting_take_profit`, below) does not use that constant. Reads (`GET /portfolio/orders`, fills, positions) are unchanged; combos use the live RFQ endpoints. Any
   Kalshi answer with a 410, a "deprecated" code or a Deprecation/Sunset header calls `DEPRECATION_HOOK` → the
   watcher's `deprecation_alert` (one push per code per day; raw code in the log). Test: `t_orders_v2`.
   **Order adapter hardening (issue #102; no automatic path loosened).** (A) `order_intent` forces `reduce_only` whenever a
@@ -3088,6 +3088,7 @@ bar there has to be evidence, so this records every refusal and what happened ne
   `t_refused_offer.py` (table, recorder through a real faked round, same result with the recorder off or broken, filler, gate parity with the
   report, report on an empty db). The report leaves `tolerated = 1` rows (sales the live tolerance took) out of every count and verdict and
   prints them on their own `RESULT refused_offer_tolerated` line (test: `t_refused_offer.py`).
+- **Backfill of past refusals (report-only, `tools/refused_offer_backfill.py`).** Refusals from before the recorder are rebuilt from `combo_autosell_log.jsonl` (`result=failed, stop="offer too low"` lines are never trimmed: they carry the refused offer, the bar `line`, the `floor`, payout, chance, `why`, first-accept status) plus the history file (`offers` for the 5/15/30-minute follow-up with the live filler's rule, `sell_log`, `ledger` for the league, `flex_shadow` for Flexible's verdict and `p_now`). Written to its OWN table `refused_offer_backfill` (never `refused_offer`; every row `backfilled = 1`, `held_unknown = 1`, `overlaps_live` marks rows the live recorder also caught), idempotent (`unique(ticker, ts)`), dry run unless `--apply`. NOT counted by `rtl_refresh` or any gate, on purpose: the inputs are not identical to the live row (offer/bar logged to the cent, time = log time a few seconds after the refusal, Kalshi's sale restriction never logged, no bar logged when `line` is null so those are skipped, Flexible on with no matching `flex_shadow` row = left unscored). The formulas ARE held equal to the live recorder by `t_refused_offer_backfill.py` (a real faked round through both), and the tool prints `RESULT backfill_parity` (live vs backfilled agreement on the overlap weeks) and `RESULT backfill_tol_gate` (backfilled-only). Feeding the rows to `rtl_refresh` is a later, separate, Opus-money-reviewed change that needs a real parity sample first.
 
 - **Weekly football slate plan (shadow, measure only).**
 
@@ -3840,6 +3841,33 @@ A new low-priority daemon thread (`live-entry-shadow`, started beside the record
 
 Test: `tests/suite/t_live_entry_shadow.py` (synthetic signals, marks, settlement, retention, switch off, fail-closed, Pi, registration, source scan, report). Design: `docs/design/in_game_trading.md`.
 
+### Resting take-profit sells on singles (`resting_take_profit`; MONEY, needs Opus review)
+Kalshi fills a resting ask by itself, so a sell can be left waiting instead of watched. V2 allows reduce-only only on fill-at-once orders, so a
+resting sell is a plain ASK on the YES book and a bug could OPEN a NO bet. The module `rts_*` (daemon thread `rts_loop`, started only off the Pi, beside
+`ltt_start`) ships ENABLED behind a strict kill switch `resting_take_profit` (default on; in `DEFAULTS`, `SHARED_KEYS`, `WATCHER_SYNCED`, the
+watcher's `SYNCED`/`SET_KEYS`, settings.js; an unreadable switch means off) at a tiny exploration share (`RTS["share"]` = 5% of held singles, picked by a stable hash of the ticker; `max_live` 3, size 1 contract).
+- **Rules.** Singles only (combos, full-slate tickets, bets placed on Kalshi directly, anything Pete or another seller is working on, and
+  live-entry trades are skipped). ONE good-till-canceled ask per position; size = min(1, whole contracts held); at most `max_live` (3) waiting at once.
+  Price = the lowest cent where the sale, net of fee, beats cost + buy fee + a margin, never below the best ask (post_only, so it never takes).
+  Body: `post_only`, `expiration_time` (15 min), `cancel_order_on_pause`, a `rts-` order id, `no_legacy` (the old "buy NO" fallback in
+  `order_legacy_body` returns nothing), never `reduce_only`.
+- **Opposite-bet controls.** Before EVERY placement, under one lock: a fresh paged waiting-orders read (any order on the market stops us, Pete's too) and a
+  fresh strict positions read; either unreadable = nothing sent. The marker is written to `combo_resting_sells.json` BEFORE the order; an unclear outcome is
+  "check", never resent, and blocks that market for a day. A 5-second loop cancels on Pause, switch off, tripped, expiry, stale score or game over,
+  position gone or smaller (or positions unreadable for 30s), or the daily cap used up by other sellers while ours waited. `rts_yield` (called from `sell_single_now`, so Smart Sell, stop-loss and the live-entry
+  exit all pass through it) always asks Kalshi which `rts-`/`rtp-` orders wait on that market (the state file may be on another device or lost), adopts and cancels them first, and refuses the sale if the read or the cancel is unconfirmed; the place/yield lock is `file_lock(rts_path())`, so it holds across processes. An unclear ("check") order triggers the reconcile at once; an adopted order's fill is recorded at Kalshi's real price (unknown = flagged `price_unknown`, still counted by the cap). A NO position on a market we rested on trips the
+  module off until Pete clears the state file. The Pi never runs it.
+- **Restart.** `rts_reconcile` runs first thing: adopts our `rts-`/`rtp-` orders the state lost, cancels orphans, settles state entries Kalshi no longer lists
+  (a fill is found and counted; otherwise "check"). `resting_single_sells` ignores our own orders so Smart Sell is unaffected.
+- **Counting.** Waiting orders count against the daily cash-out cap; a fill (partial too, once each) logs a "sold" decision with `by: resting`, which feeds
+  `sold_today` (the daily cap) and the sale history; realized P/L and the loss and outer limits are read from Kalshi's own fills and settlements, so a
+  resting fill counts there by itself (they never read the decision file). An unclear order logs "check", which the cap also counts.
+- **Combo probe.** ONE tiny test ask ever on a held combo (1 contract at 99c, cancelled at once). Kalshi's exact status, code and message go in
+  `resting_sell_probe`; any refusal or unclear answer ends it (no retry). Combos stay on RFQ whatever it says.
+- **Records and tool.** `resting_sell_log` and `resting_sell_probe` (record-only). `python3 tools/resting_sell_report.py --db <copy of combo_history.db>`
+  prints counts and ratios only. Tests: `t_resting_sells.py` (floors, body, double-sell guard, size cap, Pause/switch/expiry/stale/position cancels, yield,
+  restart reconcile, NO-position trip, unclear outcome, fill counting, probe once, 15 source mutants), `t_resting_sell_report.py`.
+
 ### In-game trading S2: small graduated live entries (`live_entry_trade`, #1105; MONEY, Opus money-reviewed)
 S2 is the live slice of in-game entries. It ships ENABLED behind its own kill switch `live_entry_trade` (default on; strict read, so a malformed value reads OFF; registered in `DEFAULTS`, `SHARED_KEYS`, `WATCHER_SYNCED`, the watcher `SYNCED` and `SET_KEYS`, and a plain-English row in `settings.js`). It needs `live_entry_shadow` on, because it only acts on strategies whose settled S1 record earned it.
 
@@ -4249,6 +4277,25 @@ Stage 1 (record-only shadow) and its follow-ups wait for `refused_tol_pick` to n
 
 Tests: `t_refused_tol_live.py` (kill switch and unreadable-settings cases, the retired key is not a kill switch, back-down section H and report parity H2, 12+ mutants; off identical; per-league and tolerance edges; stale, junk and unreadable cases; tap, cut, one-try, Flexible, restriction, cost floor, Pause; budget and once-per-sale; refresh per league, throttle and lapse; wiring scans; 7 mutants). `t_refused_tol.py`'s source scan now lists `rtl_refresh` / `rtl_take` / `rtl_pick` as the only live readers. Post-193 sections J1-J6: pooled prior and shrinkage (including the shrinkage-lowers and own-evidence-raises cases, a mutant with no shrinkage), the combo MIN (max / empty-legs mutants), unreadable legs, all-or-none budget across leg leagues (disk unchanged when one is full), exploration (share, 1 cent cap, every floor and Pause), allowance growth, shrink, withdraw, ceiling, floor, 14-day recovery, the pooled "*" withdrawal, and `tools/refused_offer_report.py` parity (`RESULT refused_tol_pooled`, `refused_tol_shrunk_pick`, `refused_tol_allowance`).
 
+### Slate feed, slate hold-back and double-down veto follow evidence (kill switches `slate_feed_off`, `slate_manage_live_off`, `dd_split_gate_off`; MONEY-GATE, needs an Opus money review)
+
+The old opt-in keys `slate_feed` and `slate_manage_live` (default OFF) never enabled themselves: the switch was checked first and QUALIFIES was only an inner gate. They are replaced by kill switches in the refused-tol pattern. **An old saved `slate_feed: false` or `slate_manage_live: false` is now ignored (those keys are RETIRED and nothing reads them); the new `_off` key is the user OFF.** `kill_allows(key)` reads the shared settings file first, then the saved setting: missing or clean False = allowed, True = killed, unreadable = None = fail closed.
+
+- **Kill switches** (default False, in `CFG`, `SHARED_KEYS`, the engine's and the watcher's synced lists, the web Settings page and the Pythonista settings): `slate_feed_off`, `slate_manage_live_off`, `dd_split_gate_off`. An explicit OFF always wins.
+- **Pooled evidence with per-league shrinkage.** Each league's record is a normal-normal posterior pulled toward the pooled record across leagues (same maths as `chooser_posterior`), so a league with no record of its own starts from the pool, and a multi-league combo never waits on every league separately.
+- **Share, graduated.** A small share (10%, `chooser_grad_calc`: cap 50%, halves on a bad record, under 2% reads as 0) of bets is chosen by a stable bucket (`chooser_grad_bucket`, salted) so the same bet always gets the same answer. A league that already reads QUALIFIES gets 100% of the old behaviour. The share grows when the record favours the action and backs off when it does not.
+- **Slate feed** (`salloc_post`, `salloc_share_frac`, `salloc_in_share`, `slate_feed_apply`): in the share, a picked bet may be moved or resized exactly as before. It can only reorder or resize bets `choose_panel` already approves. Because `salloc_on` defaults on, the feed is live by default at the 10% day-one share.
+- **Slate hold-back** (`sml_ok`, `slate_hold_frac`, `SML["h"]`): hold-back only. A slate piece's chooser action (sell, cut, hedge, double down) is held back for a stable share of bets, bigger when holding beat acting, none once the league and action QUALIFIES. It never adds an action.
+- **Double-down veto** (`dd_hold_ok`, `dd_hold_pairs`, `dd_hold_post`, `dd_hold_frac`, `dd_hold_refresh`): uses the double-down split record (original versus add-on return, `pl_split`) to hold back a double down for a share that grows when the add-ons lose. Hooks in `chooser_dd_pick` and `chooser_dd_act`. It never adds exposure and is **inert until `chooser_doubledown` is on**. `dd_split_gate_on` is retained but RETIRED (nothing reads `dd_split_gate`).
+- **Review fixes (Opus review of #1156).** (1) The veto's record is filed under `bet_key` of the add-on's leg tickers (`mix` for a mixed bet, the soccer code for soccer), the same key `dd_hold_ok` is asked with; before, it was filed under the first leg's sport and mixed or soccer double downs never found their record. (2) The feed's history read is strict (`store_rows_strict`): a failed read gives nothing (share 0), never the 10% day-one share; a verdict other than QUALIFIES, COLLECTING or FAILS is 0. (3) The slate record read behind the hold-back is strict too: a failed read makes `sml_refresh` clear its memory, so every slate piece is held back (not the 10% floor) until a read works.
+- **Old saved keys.** An old saved `slate_feed: false` (or `slate_manage_live: false`) is ignored and cannot be told apart from the old default, so it does not count as a user OFF; only the new `_off` keys do.
+- **Side effect to know.** When a slate piece's chooser action is held back, the chooser's overrule of a fixed-rule sale is off too (the rule's own sale still happens), so a fixed rule can still sell that piece.
+- **Fail closed.** Switch set, settings unreadable, a record older than 6 hours, no refresh yet, a junk value or any error holds the action back (hold-back) or feeds nothing (feed). Pause, Full auto, the daily cap, the outer limits, one try and no Flexible price all still bind on top.
+- **Reports** (percent only, no dollars): `tools/slate_manage_report.py` (`RESULT slate_manage_hold_share`), `tools/slate_shadow_report.py` (`RESULT slate_alloc_share`), `tools/dd_split_report.py` (`RESULT dd_split_hold_share`).
+- Console lines (counts and percentages only): the hourly `slate_manage_live:` line now also shows the hold-back share; the feed line shows its share.
+
+Tests: `t_slate_evidence_auto.py` (sections A to H, real mutants), `t_slate_manage_live.py`, `t_slate_feed_live.py`, `t_slate_feed_gate.py`, `t_dd_split_loss_limit.py`, `t_dd_split_accounting.py`, `t_chooser_doubledown.py`.
+
 ### Chooser: count a priceless leg once per gap (diagnostics only)
 
 
@@ -4368,7 +4415,7 @@ Not done (deliberately): the chooser's double-down gate still does not read the 
 Tests: `t_dd_split_accounting.py`.
 
 **Split in Full auto's loss limit (LIVE, tighten-only; NEEDS OPUS MONEY REVIEW).** `dd_split_overrides(rows)` returns `{id(item): pl_split}` for the settled orders of a doubled position whose split record is complete and consistent AND reads worse than the held-to-the-end figure; `panel_pl(c, ov)` returns that figure when given the map. `fa_check` uses it for `pl` (bankroll free), the losing run and `loss_today` only. Fail closed: a position counts only when its market holds exactly two settled real combo orders (one original, one add-on matching `doubledown`), both with a finite `pl_split`, the right `split_role`, `split_src == ledger_pro_rata`, a positive stake and no loss beyond the stake (plus a little for fees). A missing, unreadable, inconsistent or partial row, a third buy, or any error contributes nothing and the old value stands. A value is only ever replaced by a LOWER one, so the loss limit can never look better than the old way. Not changed: `panel_pl` without the map (reports, `panel_record`, the paper gate), `_fa_caution_eval`, `_fa_extra_loss`, the watcher.
-**Reserved switch `dd_split_gate` (default OFF, strict `shared_flag`, in `SHARED_KEYS` and both watcher lists).** Any future read of the split that could enable or enlarge a buy (the double-down gate) must sit behind `dd_split_gate_on()`. Nothing reads it yet and it has no Settings row.
+**Reserved switch `dd_split_gate` (RETIRED, see "Slate feed, slate hold-back and double-down veto follow evidence").** Its only use is now the hold-back-only double-down veto behind the kill switch `dd_split_gate_off`; nothing reads `dd_split_gate`. Any future read of the split that could enable or enlarge a buy would still need its own review.
 
 Tests: `t_dd_split_accounting.py`, `t_dd_split_loss_limit.py` (partial ledgers, mutants, never-looks-better sweep, switch).
 
@@ -6823,6 +6870,12 @@ Data window hardening: credential-named columns read as NULL (authorizer), rows 
   nothing. The service worker has no fetch handler (caches nothing) and carries `WATCHER_VERSION`, so every release changes
   it. Settings > The Mac shows "Up to date" with the app version, or "A newer version is ready" with a Reload button. Tests:
   `t_newversion`, `test_newversion`. Follow-ups: #213, #214.
+- **Taps never leave a button dead across an update (transport only, no money logic, no lock touched).** A tap's POST that can't
+  reach the Mac (restart, dropped Wi-Fi, half-dead connection, the 503 "starting" page) used to REJECT, and every busy-flag button
+  (`ask`, `act`, ...) cleared its flag only after the await, so it stayed greyed out for good. `apiRaw` now turns any POST failure
+  into `{ok:false,msg,check,offline:true}` (plus a red toast; an order tap says "may or may not have gone through: check Kalshi";
+  it asks `verPoll` again so a new version is found). A POST still never gets a timer or signal (test_results_lag; an order may still go through), and the page never retries. The live stream re-opens itself when the Mac closed it with a 503 (`connect()` in
+  `moments.js`; browsers only auto-reconnect after a 200). Test: `t_update_while_open`.
 - **Game page: the "Chance to win" chart starts at kickoff (#486; display only).** Pete: the chart began hours before the
   game (12:41 PM for a later kickoff), a long flat line with the real game squeezed into the last sliver, because the Mac
   records each game's price from long before kickoff and the chart ran from the first sample. No buy, sell, pricing or size

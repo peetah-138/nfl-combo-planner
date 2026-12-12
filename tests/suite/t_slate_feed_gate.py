@@ -161,9 +161,9 @@ def d_live():
     real = E.console_note; E.console_note = lambda m: seen.append(m)
     try:
         E.salloc_gate_note(NOW); E.salloc_gate_note(NOW + 60)
-        ok("D one console line per league, then silence until the interval passes", len(seen) == len(E.SLATE_WINDOWS) and all("slate alloc:" in m for m in seen), seen)
+        ok("D one console line per league, then silence until the interval passes", len(seen) == len(E.SLATE_WINDOWS) + 1 and all("slate alloc:" in m for m in seen[:-1]) and seen[-1].startswith("slate feed share:"), seen)   # one line per league, then the feed-share line
         E.salloc_gate_note(NOW + 7 * 3600)
-        ok("D it speaks again after the interval", len(seen) == 2 * len(E.SLATE_WINDOWS))
+        ok("D it speaks again after the interval", len(seen) == 2 * (len(E.SLATE_WINDOWS) + 1))
         real_g = E.salloc_gate
         E.salloc_gate = lambda *a, **k: 1 / 0
         try:
