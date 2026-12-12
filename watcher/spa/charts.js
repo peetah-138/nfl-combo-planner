@@ -5,6 +5,8 @@ function spark(pts,w,h,col){if(!pts||pts.length<2)return `<svg viewBox="0 0 ${w}
  const last=pts[pts.length-1][1];col=col||(last>=.5?'var(--yes)':'var(--no)');const p=sparkPath(pts,w,h-4,0,1);
  return `<svg viewBox="0 0 ${w} ${h}" preserveAspectRatio="none"><line x1="0" x2="${w}" y1="${(h-4)/2}" y2="${(h-4)/2}" stroke="var(--line)" stroke-dasharray="3 4"/>
   <path d="${p} L${w} ${h} L0 ${h}Z" fill="${col}" opacity=".10"/><path d="${p}" fill="none" stroke="${col}" stroke-width="2" vector-effect="non-scaling-stroke" stroke-linejoin="round"/></svg>`;}
+/* the reading box is silent for a finger (it would chatter while dragging) and polite for the keyboard: arrow keys then read each point aloud */
+function vcLive(el,on){try{const r=el.closest('.chartbox')&&el.closest('.chartbox').querySelector('.vcread');if(r)r.setAttribute('aria-live',on&&el.matches(':focus-visible')?'polite':'off');}catch(e){}}
 function valueChart(off,cost,pays){if(!off||off.length<2)return '<div class="m" style="padding:18px 4px">The value chart fills in as the Mac watches this combo.</div>';
  const W=Math.round(Math.max(340,Math.min(820,window.innerWidth-70))),H=W<600?190:200,pl=44,pb=22,iw=W-pl-8,ih=H-pb-10;const t0=off[0].ts,t1=off[off.length-1].ts;
  const vals=off.flatMap(o=>[o.hold,o.offer]).filter(v=>v!=null).concat([cost]);const hi=Math.max(...vals)*1.08,lo=0;
@@ -20,7 +22,7 @@ function valueChart(off,cost,pays){if(!off||off.length<2)return '<div class="m" 
   end:el=>{const r=el.closest('.chartbox')&&el.closest('.chartbox').querySelector('.vcread');if(r){r.classList.remove('on');r.textContent=idle;}}};
  return `<div class="key"><span><i style="background:var(--acc)"></i>Worth holding</span><span><i style="background:var(--yes)"></i>Kalshi offer</span><span><i style="background:var(--mute)"></i>You paid</span></div>
  <div class="vcread m" aria-live="off">${idle}</div>
- <div class="scrub vcs" data-scrub="vc" tabindex="0" role="group" aria-label="Value of this combo over time. Drag a finger along it, or use the left and right arrow keys, to read each point."><i class="scrl"></i><i class="scrd" style="background:var(--acc)"></i><svg viewBox="0 0 ${W} ${H}">${ticks.map(v=>`<line x1="${pl}" x2="${W-8}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--line)"/><text x="${pl-6}" y="${Y(v)+4}" text-anchor="end" font-size="11" fill="var(--mute)">${money(v)}</text>`).join('')}
+ <div class="scrub vcs" data-scrub="vc" tabindex="0" onfocus="vcLive(this,true)" onblur="vcLive(this,false)" role="group" aria-label="Value of this combo over time. Drag a finger along it, or use the left and right arrow keys, to read each point."><i class="scrl"></i><i class="scrd" style="background:var(--acc)"></i><svg viewBox="0 0 ${W} ${H}">${ticks.map(v=>`<line x1="${pl}" x2="${W-8}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--line)"/><text x="${pl-6}" y="${Y(v)+4}" text-anchor="end" font-size="11" fill="var(--mute)">${money(v)}</text>`).join('')}
   <line x1="${pl}" x2="${W-8}" y1="${Y(cost)}" y2="${Y(cost)}" stroke="var(--mute)" stroke-dasharray="4 4"/>
   <path d="${line('hold')}" fill="none" stroke="var(--acc)" stroke-width="2.2" stroke-linejoin="round"/>
   <path d="${line('offer')}" fill="none" stroke="var(--yes)" stroke-width="2" stroke-linejoin="round" opacity=".9"/>

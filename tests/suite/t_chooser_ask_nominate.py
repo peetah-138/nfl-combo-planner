@@ -279,8 +279,8 @@ def _probe_true(n):
     return isinstance(n, ast.keyword) and n.arg == "probe_ok" and isinstance(n.value, ast.Constant) and n.value.value is True
 ok("pin: probe_ok=True is passed in chooser_cycle, chooser_ask_nominee and nowhere else", enclosing_functions(_probe_true) == {"chooser_cycle", "chooser_ask_nominee"})
 ok("pin: the _chooser_inputs default is still probe_ok=False", "def _chooser_inputs(t, h, now=None, probe_ok=False):" in ENG)
-ok("pin: probe_offer() is read only inside _chooser_inputs (and its own definition)",
-   enclosing_functions(lambda n: isinstance(n, ast.Call) and getattr(n.func, "id", "") == "probe_offer") == {"_chooser_inputs"})
+ok("pin: probe_offer() is read only inside the inputs builder _chooser_inputs_x (and its own definition)",
+   enclosing_functions(lambda n: isinstance(n, ast.Call) and getattr(n.func, "id", "") == "probe_offer") == {"_chooser_inputs_x"})
 def _cash_store_write(n):
     return (isinstance(n, ast.Assign) and any(isinstance(t_, ast.Subscript) and isinstance(t_.value, ast.Subscript) and isinstance(t_.value.value, ast.Name)
             and t_.value.value.id == "MINE" and getattr(t_.value.slice, "value", getattr(t_.value.slice, "s", None)) == "cash" for t_ in n.targets))

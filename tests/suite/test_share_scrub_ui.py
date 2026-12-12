@@ -132,6 +132,17 @@ with sync_playwright() as pw:
         check(f"{scheme}: a closed win offers Share this result", until(p, f"document.querySelector('#modal.on')&&{SHEET}.includes('Share this result')", 15))
         if SHOTS:
             p.wait_for_timeout(1000); p.screenshot(path=os.path.join(SHOTS, f"after_closed_{scheme}.png"))
+        # share, then Done: the saved page is only HTML, so the chart scrub, the page id and the push layout must be put back
+        until(p, "document.querySelector('#sheet .scrub.vcs')", 8)
+        check(f"{scheme}: the closed bet's value chart is scrubbable", p.evaluate("!!document.querySelector('#sheet .scrub.vcs')"))
+        p.evaluate("shcOpen()"); until(p, "document.querySelector('#shcimg')", 5)
+        p.evaluate("shcDone()"); until(p, "document.querySelector('#sheet .scrub.vcs')", 5)
+        check(f"{scheme}: Done puts back the page id and the push layout", p.evaluate(f"S.comboOpen==={json.dumps(TC)}&&document.querySelector('#modal').classList.contains('push')&&document.body.classList.contains('pushed')"))
+        p.evaluate("(()=>{const e=document.querySelector('#sheet .scrub.vcs'),r=e.getBoundingClientRect();e.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,clientX:r.left+r.width*.5,clientY:r.top+20,pointerId:9,pointerType:'touch',button:0}));})()")
+        check(f"{scheme}: after Done the closed bet's chart can be dragged again", "Worth holding" in p.evaluate("document.querySelector('#sheet .vcread').textContent"))
+        p.evaluate("document.querySelector('#sheet .scrub.vcs').dispatchEvent(new PointerEvent('pointerup',{bubbles:true,pointerId:9,pointerType:'touch',button:0}))")
+        p.evaluate("(()=>{const e=document.querySelector('#sheet .scrub.vcs');e.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowLeft',bubbles:true}));})()")
+        check(f"{scheme}: after Done the arrow keys read a point", "Worth holding" in p.evaluate("document.querySelector('#sheet .vcread').textContent"))
         p.close()
         # the real path: a live combo opened by link draws the chart with the scrub wired
         p, errs = page(br, scheme)
@@ -164,6 +175,11 @@ with sync_playwright() as pw:
             p.wait_for_timeout(300); p.screenshot(path=os.path.join(SHOTS, f"scrub_{scheme}.png"))
         ev("pointerup", at(.8))
         check(f"{scheme}: lifting the finger puts the idle line back and releases the page", p.evaluate("document.querySelector('.vcread').textContent")==idle and p.evaluate("S.scrub===false"))
+        check(f"{scheme}: the reading box is silent for a finger", p.evaluate("document.querySelector('.vcread').getAttribute('aria-live')")=="off")
+        p.evaluate("vcLive=vcLive;document.querySelector('.scrub.vcs').matches=function(q){return q===':focus-visible'||Element.prototype.matches.call(this,q);};vcLive(document.querySelector('.scrub.vcs'),true)")
+        check(f"{scheme}: keyboard focus makes the reading box polite", p.evaluate("document.querySelector('.vcread').getAttribute('aria-live')")=="polite")
+        p.evaluate("vcLive(document.querySelector('.scrub.vcs'),false)")
+        check(f"{scheme}: leaving the chart makes it silent again", p.evaluate("document.querySelector('.vcread').getAttribute('aria-live')")=="off")
         check(f"{scheme}: no JS errors (scrub)", not errs)
         p.close()
     # reduced motion: nothing animates on the scrub or the share sheet

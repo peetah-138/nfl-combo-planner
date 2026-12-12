@@ -84,17 +84,18 @@ ok("N2 the order actually ran in the scenario", "cash_at_order" in sc)
 E._DOUBLED_MEM.add("KXN2-1")
 try:
     ok("DD+hedge a doubled combo gets no chooser hedge order", "cash_at_order" not in _hedge_scenario(True))
-    real_live = (E.chooser_cuthedge_on, E._chooser_full_auto, E.chooser_live_gate, E._chooser_hedged, E._chooser_inputs, E.combo_decide)
+    real_live = (E.chooser_cuthedge_on, E._chooser_full_auto, E.chooser_live_gate, E._chooser_hedged, E._chooser_inputs, E.combo_decide, E._chooser_inputs_x)
     try:
         E.chooser_cuthedge_on = lambda: True; E._chooser_full_auto = lambda: True; E.chooser_live_gate = lambda *a, **k: (True, "")
         E._chooser_hedged = lambda t: False; E._chooser_inputs = lambda t, h, now: {"live": True, "league": "NBA"}
+        E._chooser_inputs_x = lambda t, h, now, probe_ok=False, retired_hedge=False: {"live": True, "league": "NBA"}
         E.combo_decide = lambda inp, k: {"action": "HEDGE", "ev": {"HEDGE": 9.0, "HOLD": 1.0}}
         hh = {"need": [(("yes", "KXLEG-1"), 1)]}
         ok("DD+hedge the pick is None for a doubled combo", E.chooser_hedge_pick("KXN2-1", hh) is None)
         E._DOUBLED_MEM.discard("KXN2-1")
         ok("DD+hedge the same pick is made once the marker is gone (the test is live)", E.chooser_hedge_pick("KXN2-1", hh) is not None)
     finally:
-        (E.chooser_cuthedge_on, E._chooser_full_auto, E.chooser_live_gate, E._chooser_hedged, E._chooser_inputs, E.combo_decide) = real_live
+        (E.chooser_cuthedge_on, E._chooser_full_auto, E.chooser_live_gate, E._chooser_hedged, E._chooser_inputs, E.combo_decide, E._chooser_inputs_x) = real_live
 finally:
     E._DOUBLED_MEM.discard("KXN2-1")
 ok("N4 an error after the order was sent goes to the unknown-outcome handler", "sent = True" in hs and "_chooser_hedge_unknown(t, lab, out, cost=hg[\"cost\"])" in hs
