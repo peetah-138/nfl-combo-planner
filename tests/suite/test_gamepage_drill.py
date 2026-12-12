@@ -52,9 +52,6 @@ st = {"g": None, "games": GAMES, "gcode": 200}
 
 
 def ans_game(route):
-    g = dict(st["g"]); 
-    if g["leg"]["ticker"] != TK:
-        g = dict(g)
     route.fulfill(status=200, content_type="application/json", body=json.dumps(st["g"]))
 
 
