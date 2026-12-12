@@ -11682,11 +11682,11 @@ def ff_scores_age(code, base):
     """How old this league's scores may be before the next read: `base` (the old age) unless a game in it is hot, then the faster of the two,
     with the back-off after bad reads. A trading guard's own explicit age never comes through here."""
     try:
-        if not fast_feed_on():
+        if ROLE_BACKUP or not fast_feed_on():           # the backup machine keeps the old pace and floor
             return base
         lvl = (ff_hot().get(code) or {}).get("level", 0)
         age = ff_interval(lvl, base)
-        return max(age, ff_backoff(FF["fails"].get(("score", code), 0), base)) if age < base else base
+        return min(base, max(age, ff_backoff(FF["fails"].get(("score", code), 0), base))) if age < base else base   # never slower than the old age
     except Exception:
         return base
 
@@ -11751,8 +11751,10 @@ def ff_scores_step(code, h, now, normal=None):
                 FF["wake"].set()                   # a held, late and close game moved: let the main loop look again (it keeps its own minimum gap)
         FF["sig"][("score", code)] = sig
     else:
-        if before.get("by") and not after.get("by"):
+        if before.get("by") and not after.get("by") and SCORES_BY.get(code) is after:   # compare-and-set: only undo the empty board WE caused, never a newer good one
             SCORES_BY[code] = before                # a 429 or error page saves an empty board; keep the last good one (and its honest age)
+            if code == LEAGUE["code"]:
+                SCORES.update(at=before.get("at", 0), by_team=before.get("by"))
         ff_note_fail("score", code)
     return True
 
@@ -11818,13 +11820,16 @@ def ff_tick(now=None):
 
 def ff_wait(wait, started):
     """The main loop's pause between passes. Off = plain `time.sleep(wait)`. On = it ends early when the fast lane saw a held, late and close game
-    move, but never sooner than FF_PASS_GAP seconds after the pass began (the old floor), so passes are not run faster than before."""
+    move, but never sooner than FF_PASS_GAP seconds (or the whole `wait`, if that is shorter) after the pause BEGAN, i.e. after the pass ENDED,
+    however long the pass took: passes never run back to back, so account reads do not bunch up and an order has settled before the next position read.
+    (`started` is kept for the caller's signature and is not used.)"""
     if not fast_feed_on():
         time.sleep(wait)
         return
+    began = time.time()
     if FF["wake"].wait(wait):
         FF["wake"].clear()
-        time.sleep(max(0.0, FF_PASS_GAP - (time.time() - started)))
+        time.sleep(max(0.0, min(wait, FF_PASS_GAP) - (time.time() - began)))
 
 
 def ff_status():

@@ -155,6 +155,49 @@ def D():
     finally:
         E.books_batch = real_b
     E.FF["next"].clear(); E.FF["fails"].clear(); E.FF["calls"]["book"] = []
+    # call-site checks: budget, cooldown, back-off
+    E.FF["next"].clear(); E.FF["fails"].clear(); E.FF["calls"]["score"] = [time.time()] * E.FF_CAPS["score"]
+    calls2 = []
+    E.fetch_scores = lambda max_age=None, code=None: calls2.append(1)
+    try:
+        h2 = {"level": 3, "games": {"g1": 3}, "tickers": {}, "held": set()}
+        ok("D12 scores: over the budget, no read goes out", E.ff_scores_step("nfl", h2, time.time()) is False and calls2 == [])
+    finally:
+        E.fetch_scores = real_fetch
+    E.FF["calls"]["score"] = []; E.FF["next"].clear()
+    E.FF["calls"]["book"] = [time.time()] * E.FF_CAPS["book"]
+    seen2 = []
+    E.books_batch = lambda tks, timeout=10: (seen2.append(1), set(tks))[1]
+    hot2 = {"nfl": {"level": 3, "games": {}, "tickers": {"T-A": 3, "T-B": 3}, "held": set()}}
+    try:
+        ok("D13 books: over the budget, no read goes out", E.ff_books_step(hot2, time.time()) is False and seen2 == [])
+        E.FF["calls"]["book"] = []; E.FF["next"].clear()
+        real_cd = E.acct_cooldown_left
+        E.acct_cooldown_left = lambda now=None: 30.0
+        ok("D14 books: stands down while Kalshi has the account on cooldown", E.ff_books_step(hot2, time.time()) is False and seen2 == [])
+        E.acct_cooldown_left = real_cd
+    finally:
+        E.books_batch = real_b
+    E.FF["calls"]["book"] = []; E.FF["next"].clear()
+    E.FF["fails"][("score", "nfl")] = 2; now3 = 20000.0
+    ok("D15 due: the back-off sets the next time at least the doubled old pace away", E.ff_due("score", "nfl", 2.5, 8.0, now3) and E.FF["next"][("score", "nfl")] - now3 >= 16.0)
+    E.FF["fails"].clear(); E.FF["next"].clear()
+    ok("D16 age: after many failures never slower than the old age", all(E.ff_scores_age("nfl", 8) <= 8 for _ in [E.FF["fails"].__setitem__(("score", "nfl"), n) for n in (1, 2, 3, 6)]))
+    E.FF["fails"].clear()
+    # compare-and-set: a newer good board written meanwhile is never clobbered
+    newer = {"at": time.time() + 5, "by": {"X": [dict(g(4), game="g1")]}}
+    def f429b(max_age=None, code=None):
+        E.SCORES_TLS.ok = False
+        E.SCORES_BY[code] = {"at": time.time(), "by": {}}
+        E.SCORES_BY[code] = newer                 # another thread wrote a good board meanwhile
+        return {}
+    E.SCORES_BY["nfl"] = {"at": time.time() - 30, "by": {"Y": [g(4)]}}; E.fetch_scores = f429b
+    try:
+        E.ff_scores_step("nfl", {"level": 3, "games": {"g1": 3}, "tickers": {}, "held": set()}, 30000.0)
+        ok("D17 a 429 restore never clobbers a newer good board", E.SCORES_BY["nfl"] is newer)
+    finally:
+        E.fetch_scores = real_fetch
+    E.FF["fails"].clear(); E.FF["next"].clear(); E.SCORES_BY.clear()
     settings(); E.SCORES_BY["nfl"] = {"at": time.time(), "by": {"Kansas City Chiefs": [dict(g(0.5), game="g9")]}}
     hot = E.ff_hot(force=True)
     ok("D11 a late, close live game makes its league hot (level 3)", hot.get("nfl", {}).get("level") == 3, hot)
@@ -168,6 +211,10 @@ def Ef():
     E.ff_wait(5.0, time.time())
     dt = time.time() - t0
     ok("E2 a wake ends the pause early but never under the minimum gap", E.FF_PASS_GAP - 0.2 <= dt < 5.0, round(dt, 2))
+    t0 = time.time(); E.FF["wake"].set()                     # a wake that arrived during a 10 s pass: the pause that follows still keeps the gap
+    E.ff_wait(10.0, time.time() - 10.0)
+    dt = time.time() - t0
+    ok("E2b long pass: still at least the 3 s gap after the pass ended", dt >= E.FF_PASS_GAP - 0.2 and dt < 5, round(dt, 2))
     ok("E3 FF_PASS_GAP is no shorter than the old 3 s floor", E.FF_PASS_GAP >= 3.0)
     ok("E4 the watcher still floors its loop at 3 s", "E.ff_wait(max(3, every" in WAT)
     ok("E5 the fast lane starts only on the main machine, not the backup", re.search(r"if not backup:\n\s+E\.ff_start\(\)", WAT) is not None)
@@ -175,6 +222,66 @@ def Ef():
     ok("E7 the web app's pacer asks only for a default age", "age = A.ff_scores_age(c, age)" in WAT and re.search(r"if max_age is not None:.{0,200}return _orig_fetch_scores", WAT, re.S) is not None)
     ok("E8 the staleness and floor constants were not loosened", E.SCORES_MAX_AGE == 45 and "FF_FLOOR_S = 2.5" in ENG)
     ok("E9 the fast lane never reads the Kalshi display feed into trading", "kalshi_score" not in func_src("ff_scores_step") and "KLIVE" not in func_src("ff_hot"))
+
+
+def srcmut(name, old, new, probe_ok):
+    """Break a function's source once (old must appear once), run `probe_ok` (True = behaves correctly), restore."""
+    real = getattr(E, name); m = mutated(name, old, new)
+    if m is None:
+        return None
+    setattr(E, name, m)
+    try:
+        return not probe_ok()
+    except Exception:
+        return True
+    finally:
+        setattr(E, name, real)
+
+
+def F2():
+    settings(); E.FF["fails"].clear(); E.FF["next"].clear()
+    def sc_budget():
+        E.FF["next"].clear(); E.FF["calls"]["score"] = [time.time()] * E.FF_CAPS["score"]; n = []
+        rf = E.fetch_scores; E.fetch_scores = lambda max_age=None, code=None: n.append(1)
+        try:
+            E.ff_scores_step("nfl", {"level": 3, "games": {}, "tickers": {}, "held": set()}, time.time())
+        finally:
+            E.fetch_scores = rf; E.FF["calls"]["score"] = []
+        return not n
+    def bk(cool, full):
+        def run():
+            E.FF["next"].clear(); E.FF["calls"]["book"] = [time.time()] * E.FF_CAPS["book"] if full else []; n = []
+            rb, rc = E.books_batch, E.acct_cooldown_left
+            E.books_batch = lambda tks, timeout=10: (n.append(1), set(tks))[1]; E.acct_cooldown_left = lambda now=None: 30.0 if cool else 0.0
+            try:
+                E.ff_books_step({"nfl": {"level": 3, "games": {}, "tickers": {"A": 3, "B": 3}, "held": set()}}, time.time())
+            finally:
+                E.books_batch, E.acct_cooldown_left = rb, rc; E.FF["calls"]["book"] = []
+            return not n
+        return run
+    def due_bo():
+        E.FF["next"].clear(); E.FF["fails"][("score", "nfl")] = 2
+        E.ff_due("score", "nfl", 2.5, 8.0, 100.0)
+        E.FF["fails"].clear()
+        return E.FF["next"][("score", "nfl")] - 100.0 >= 16.0
+    def age_cap():
+        E.FF["fails"][("score", "nfl")] = 6
+        E.ff_hot = lambda *a, **k: {"nfl": {"level": 3}}
+        try:
+            return E.ff_scores_age("nfl", 8) <= 8
+        finally:
+            E.FF["fails"].clear()
+    hot_real = E.ff_hot
+    for tag, name, old, new, pr in (
+        ("F11 M1 remove the score budget check", "ff_scores_step", "if not ff_budget_ok(\"score\", now):", "if False:", sc_budget),
+        ("F12 M2 remove the book budget check", "ff_books_step", "if not ff_budget_ok(\"book\", now):", "if False:", bk(False, True)),
+        ("F13 M5 remove the account cooldown stand-down", "ff_books_step", "if acct_cooldown_left() > 0:", "if False:", bk(True, False)),
+        ("F14 M9 ignore the back-off in ff_due", "ff_due", "max(interval, ff_backoff(FF[\"fails\"].get((kind, key), 0), normal))", "interval", due_bo),
+        ("F15 age cap never slower than old", "ff_scores_age", "return min(base, max(age,", "return (max(age,", age_cap),
+    ):
+        r = srcmut(name, old.replace('\\"', '"'), new, pr); E.ff_hot = hot_real
+        ok(tag + " is caught", r is True) if r is not None else ok(tag + " (mutant applies)", False, "pattern not found")
+    settings(); E.FF["calls"]["score"] = []; E.FF["calls"]["book"] = []; E.FF["fails"].clear(); E.FF["next"].clear()
 
 
 def F():
@@ -185,7 +292,7 @@ def F():
         ("F3 never slower than old", "ff_interval", "return min(normal, max(", "return (max(", lambda: E.ff_interval(1, 3.0) <= 3.0),
         ("F4 back-off doubles", "ff_backoff", "2 ** (fails - 1)", "1", lambda: E.ff_backoff(3, 8.0) == 32.0),
         ("F5 back-off starts from the old pace", "ff_backoff", "max(normal, 1.0)", "1.0", lambda: E.ff_backoff(1, 8.0) == 8.0),
-        ("F6 kill switch restores the old pace", "ff_scores_age", "if not fast_feed_on():\n            return base", "if False:\n            return base",
+        ("F6 kill switch restores the old pace", "ff_scores_age", "if ROLE_BACKUP or not fast_feed_on():", "if ROLE_BACKUP:",
          lambda: (settings({"fast_score_off": True}), setattr(E, "ff_hot", lambda *a, **k: {"nfl": {"level": 3}}))[0] is not None and E.ff_scores_age("nfl", 45) == 45),
         ("F7 budget cap", "ff_budget_ok", "< FF_CAPS[kind]", "< 10 ** 6", lambda: (E.FF["calls"].__setitem__("score", [time.time()] * E.FF_CAPS["score"]), E.ff_budget_ok("score"))[1] is False),
         ("F8 off = no hot games", "ff_hot", "    if not fast_feed_on():\n        return {}", "    if False:\n        return {}", lambda: (settings({"fast_score_off": True}), E.FF.__setitem__("hot", (0.0, {})), E.SCORES_BY.__setitem__("nfl", {"at": time.time(), "by": {"Kansas City Chiefs": [dict(g(0.5), game="g9")]}}), E.ff_hot(force=True) == {})[3]),
@@ -210,5 +317,5 @@ def F():
     ok("F10 the real functions still pass (sanity)", E.ff_interval(3, 10.0) >= E.FF_FLOOR_S and E.ff_backoff(3, 8.0) == 32.0)
 
 
-for nm, fn in (("A", A), ("B", B), ("C", C), ("D", D), ("E", Ef), ("F", F)):
+for nm, fn in (("A", A), ("B", B), ("C", C), ("D", D), ("E", Ef), ("F", F), ("F2", F2)):
     section(nm, fn)
