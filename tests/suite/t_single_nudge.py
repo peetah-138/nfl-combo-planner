@@ -412,8 +412,88 @@ def sec_g():
     finally:
         E._size, E.svc_nudge_frac, E.SVC["bump"] = real_size, real_frac, rb
     ok("G11 mutant: the old stake dropped as the new budget is caught", m is not None and seen_m[-1] == 100.0 and abs(seen[-1] - 10.0) < 0.01, (seen_m, seen))
-    m = mutated("choose_panel_nudged", "+ 0.005\n", "+ 1e9\n")
-    ok("G12 mutant: the total-stake guard removed changes the source (guard present once)", m is not None)
+    # H: behavioural guards, each killed by a mutant of the source line
+    cands = [combo(1), combo(2), combo(3), single(1), single(2), single(3)]
+    weak = lambda i, sz: dict(single(i, p=0.5, fair=0.5), sz=sz)          # not qualifying: can only enter through a second build that ignores the bar
+    extra0, extra8 = weak(20, 0.0), weak(21, 8.0)
+    allc = cands + [extra0, extra8]
+    real_size, real_frac, rb, real_cp, real_log, real_note = E._size, E.svc_nudge_frac, E.SVC["bump"], E.choose_panel, E._svc_log, E.console_note
+    E._size = lambda c, base: c.get("sz", 2.0)
+    E.svc_nudge_frac = lambda now=None: 1.0
+    E._svc_log = lambda rows, now: None
+    E.SVC["bump"] = 3.0
+    notes = []
+    E.console_note = lambda m, *a, **k: notes.append(str(m))
+    try:
+        def scen(fn, make_second):
+            calls = []
+            def cp(cs, b, base, size=None):
+                calls.append(b)
+                if len(calls) == 2:
+                    return make_second(cs, b, base, size)
+                return real_cp(cs, b, base, size=size)
+            E.choose_panel = cp
+            del notes[:]
+            old = real_cp(allc, 15.0, 300.0, size=5)[0]
+            try:
+                got = fn(allc, 15.0, 300.0, size=5)[0]
+            finally:
+                E.choose_panel = real_cp
+            return [c["id"] for c in got], [c["id"] for c in old], list(notes)
+        by = {c["id"]: c for c in allc}
+        def with_stake(c):
+            return dict(c, stake=E._size(c, 300.0))
+        old_ids = [c["id"] for c in real_cp(allc, 15.0, 300.0, size=5)[0]]
+        s1 = [with_stake(by[i]) for i in old_ids]
+        grow = lambda cs, b, base, size: (s1 + [with_stake(extra0)], {"stake": 0.0})
+        tot = lambda cs, b, base, size: ([with_stake(extra8)] + s1[:2], {"stake": 0.0})
+        stranger = lambda cs, b, base, size: ([dict(single(30), stake=E._size(single(30), 300.0))] + s1[:1], {"stake": 0.0})
+        for name, mk_ in (("grow", grow), ("total", tot), ("stranger", stranger)):
+            got, old, nt = scen(E.choose_panel_nudged, mk_)
+            ok("H1 %s: the old panel comes back, with no error note (each guard works by itself)" % name, got == old and not any("single-game nudge:" in n for n in nt), (got, old, nt))
+        m = mutated("choose_panel_nudged", "or len(new_p) > len(old_p)", "")
+        got, old, nt = scen(m, grow) if m else (None, None, None)
+        ok("H2 mutant: the open-count guard dropped is caught", m is not None and got != old)
+        m = mutated("choose_panel_nudged", "or sum(c[\"stake\"] for c in new_p) > sum(c[\"stake\"] for c in old_p) + 0.005", "")
+        got, old, nt = scen(m, tot) if m else (None, None, None)
+        ok("H3 mutant: the total-stake guard dropped is caught", m is not None and got != old)
+        m = mutated("choose_panel_nudged", 'c["id"] not in orig or ', "")
+        got, old, nt = scen(m, stranger) if m else (None, None, None)
+        ok("H4 mutant: the stranger check dropped is caught (it would only show as an error note)", m is not None and any("single-game nudge:" in n for n in nt), nt)
+    finally:
+        E._size, E.svc_nudge_frac, E.SVC["bump"], E.choose_panel, E._svc_log, E.console_note = real_size, real_frac, rb, real_cp, real_log, real_note
+    # a second ledger read that fails (the table check works, the data read raises) is NO nudge; the mutant that reads non-strict is caught
+    put([])
+    real = E.store_rows_strict
+    def half(sql, args=()):
+        if "sqlite_master" in sql:
+            return [{"1": 1}]
+        raise RuntimeError("data read failed")
+    E.store_rows_strict = half
+    try:
+        E.SVC["cache"] = None
+        a = E.svc_all(NOW, fresh=True)
+        m = mutated("svc_all", 'rows = store_rows_strict("select ticker', 'rows = store_rows("select ticker')
+        keep = E.svc_all
+        E.svc_all = m
+        E.SVC["cache"] = None
+        b = E.svc_all(NOW, fresh=True) if m else None
+        E.svc_all = keep
+    finally:
+        E.store_rows_strict = real
+    ok("H5 a failed data read gives {} (no nudge), and the non-strict mutant is caught", a == {} and m is not None and b not in (None, {}), (a, b))
+    # no second build when no single in the share is outside the old panel
+    cs = [single(1), single(2)]
+    cp_calls = []
+    real_cp = E.choose_panel
+    E._size = lambda c, base: c.get("sz", 2.0)
+    E.svc_nudge_frac = lambda now=None: 1.0
+    E.choose_panel = lambda c, b, base, size=None: (cp_calls.append(b), real_cp(c, b, base, size=size))[1]
+    try:
+        E.choose_panel_nudged(cs, 100.0, 300.0, size=5)
+    finally:
+        E.choose_panel, E._size, E.svc_nudge_frac = real_cp, real_size, real_frac
+    ok("H6 every eligible single already in the old panel: one build only", len(cp_calls) == 1, cp_calls)
 
 
 for n, f in (("A", sec_a), ("B", sec_b), ("C", sec_c), ("D", sec_d), ("E", sec_e), ("F", sec_f), ("F2", sec_f2), ("G", sec_g)):

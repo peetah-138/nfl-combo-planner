@@ -36,7 +36,7 @@ CFG = {
     "slate_manage": True, # (slate PR 4a) record how the chooser would manage each held slate piece (write-only; nothing reads it but the report); false = off
     "dd_split_gate_off": False,   # KILL SWITCH for the double-down split hold-back (MONEY, hold-back only). Default False = evidence-driven; True = no hold-back from the split record. Junk or unreadable reads as killed (the hold-back is the safe side, see dd_veto_on).
     "slate_feed_off": False,      # KILL SWITCH for the weekly-slate feed (MONEY). Default False = it follows the slate evidence on its own (a small share of bets from day one, growing and backing off with evidence). True = off. Junk or unreadable reads as off.
-    "single_nudge_off": False,     # KILL SWITCH for the single-game panel nudge (MONEY, reorder only). Default False = a small share of pre-game single bets gets a small priority bump when the panel is built (5% day one, up to 50% as the pooled settled record shows singles beating their cost after fees, never under a 5% exploration floor), inside the same total stake, size and limits. True = off. Junk or unreadable settings read as off.
+    "single_nudge_off": False,     # KILL SWITCH for the single-game panel nudge (MONEY, reorder only). Default False = a small share of pre-game single bets gets a small priority bump when the panel is built (10% day one, up to 50% as the pooled settled record shows singles beating their cost after fees, never under a 5% exploration floor), inside the same total stake, size and limits. True = off. Junk or unreadable settings read as off.
     "slate_manage_live_off": False,   # KILL SWITCH for the slate hold-back on chooser actions (MONEY, hold-back only). Default False = a small share of slate-piece chooser actions is held back from day one, growing when the slate record says holding beat the action, backing off to none at QUALIFIES. True = no hold-back (the chooser alone decides). Unreadable settings hold back.
     "dd_split_gate": False,       # RETIRED (replaced by the kill switch dd_split_gate_off; nothing reads this key any more). Was: OFF by default (double-down split accounting, MONEY, RESERVED): the one switch any future read of the split record that could ENABLE or ENLARGE a buy (the double-down gate) must sit behind. Read strictly (`dd_split_gate_on`). Nothing reads it yet
     "refused_tol_off": False,     # KILL SWITCH for the refused-offer tolerance (Stage 2, MONEY). Default False = evidence-driven: a league gets a tolerance only when its own strict, loosening-grade record names one (see rtl_take), and loses it when its tolerated sales slip. True = tolerance off everywhere. Anything unclear (junk value, unreadable settings) also reads as off.
@@ -53163,7 +53163,6 @@ def svc_line(d):
     """One count-and-percent line (no dollars) for the console and the report."""
     try:
         post = (d or {}).get("post") or {}
-        c = post.get("cells") or {}
         return ("single-game nudge: %.0f%% of eligible singles (chance singles return more than 0 after fees %.0f%% over %d settled; singles minus combos "
                 "%+.1f points, chance %.0f%%)" % (100.0 * (d.get("frac") or 0.0), 100.0 * post.get("p_pos", 0.5), post.get("n", 0),
                                                   100.0 * (post.get("diff") or {}).get("mean", 0.0), 100.0 * (post.get("diff") or {}).get("p", 0.5)))
@@ -53185,18 +53184,19 @@ def choose_panel_nudged(cands, budget, base, size=None):
         for c in cands:
             if svc_eligible(c, now) and svc_in_share([l.get("ticker") for l in c.get("legs") or [] if l.get("ticker")], frac):
                 pick[c["id"]] = True
-        if not pick:
+        old_ids = {c["id"] for c in old_p}
+        if not pick or all(i in old_ids for i in pick):          # no single in the share is outside the old panel: nothing could move, skip the second build
             return old_p, old_s
         cap = round(sum(c["stake"] for c in old_p), 2)
         boosted = [dict(c, prio=c.get("prio", 0.0) + SVC["bump"]) if c.get("id") in pick else c for c in cands]
         new_p, new_s = choose_panel(boosted, min(budget, cap), base, size=size)
         orig = {c["id"]: c for c in cands}
-        if (not new_p or len(new_p) > (size or PANEL["size"])
+        if (not new_p or len(new_p) > (size or PANEL["size"]) or len(new_p) > len(old_p)
                 or sum(c["stake"] for c in new_p) > sum(c["stake"] for c in old_p) + 0.005
                 or any(c["id"] not in orig or c["stake"] != _size(orig[c["id"]], base) for c in new_p)):
             return old_p, old_s
         new_p = [dict(c, prio=orig[c["id"]].get("prio", 0.0)) if c["id"] in pick else c for c in new_p]
-        old_ids, new_ids = {c["id"] for c in old_p}, {c["id"] for c in new_p}
+        new_ids = {c["id"] for c in new_p}
         if old_ids == new_ids:
             return old_p, old_s
         new_s = dict(new_s, single_nudge={"frac": round(frac, 3), "in_share": len(pick), "in": len(new_ids - old_ids), "out": len(old_ids - new_ids)})
