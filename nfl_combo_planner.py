@@ -44142,7 +44142,7 @@ def rfo_gate_note(now):
 RTL = {"at": 0.0, "pick": {}, "pool": None, "none": set(), "allow": {}, "gap": 600.0, "ttl": 6 * 3600.0, "total": {}, "noted": 0.0, "seen": {},
        "out": {}, "slip_min_n": 5, "audit_wait": 2700.0, "slip_win": 1800.0, "audit_days": 14,
        "shrink_k": 30, "explore": 0.15, "explore_max": 0.25, "explore_cents": 0.01, "explore_cap": 0.02,
-       "allow_floor": 2, "allow_min": 1, "allow_ceiling": 10, "allow_step": 2, "xtotal": 0}
+       "allow_floor": 2, "allow_min": 1, "allow_ceiling": 10, "allow_step": 2, "xtotal": 0, "audited": False}
 # pick = {league: tol} (leagues whose shrunk evidence qualifies); pool = the pooled pick (a league with no rows at all borrows it); none = leagues that have rows but
 # earned no tolerance (they never fall back to the pool); allow = {league: tolerated sales allowed per panel day} from the audit (a league not listed = allow_floor);
 # explore = share of eligible refused profit sales taken within explore_cents per contract (and at most explore_cap of the bar) while no graduated tolerance exists
@@ -44213,7 +44213,9 @@ def rtl_pick(rows, k=None):
     seeded bootstrap lower bound above 0, 3-tolerance correction), else None. That pooled lower bound is the PRIOR. For each league that has rows, per
     tolerance t: it qualifies when its OWN strict gate QUALIFIES (own evidence raises it), or when the pooled gate qualifies for t and the SHRUNK estimate
     (k * prior + n * own mean gain) / (k + n) is above 0, n = the league's scored would-take rows, k = RTL["shrink_k"] (a league with little data borrows the
-    pooled strength; a league whose own record is bad is pulled below 0, so its own evidence lowers it too). pick = {league: smallest qualifying t} for leagues
+    pooled strength; a league whose own record is bad is pulled below 0, so its own evidence lowers it too). NOTE the blend mixes two scales on purpose: the prior is the pool's
+    bootstrap LOWER bound (conservative, already net of sampling noise) while the own term is a plain mean gain; the result is a deliberately cautious estimate, and
+    it is only ever a second way in: the own-strict gate and the sign test (above 0) still decide, and `none` leagues never fall back to the pool. pick = {league: smallest qualifying t} for leagues
     that qualify; none = leagues with rows that qualify for no t (they must NOT fall back to the pool). Fail closed on any junk row (it is skipped)."""
     k = RTL["shrink_k"] if k is None else k
 
@@ -44456,13 +44458,14 @@ def rtl_refresh(now):
             out = allow = None
         with RTL_LOCK:
             if out is None or allow is None:               # the tolerated sales cannot be read: cannot audit, no tolerance (closed), until the next refresh
-                RTL["pick"], RTL["pool"], RTL["none"], RTL["allow"], RTL["at"] = {}, None, set(), {}, now
+                RTL["pick"], RTL["pool"], RTL["none"], RTL["allow"], RTL["at"], RTL["audited"] = {}, None, set(), {}, now, False     # `audited` False stops EVERYTHING in rtl_take, exploration and the allowance floor included
                 return
             RTL["out"] = out
             RTL["pick"] = {g: t for g, t in pick.items() if g != "all" and t is not None and t in RFO["tols"] and g not in out}
             RTL["pool"] = pool if pool in RFO["tols"] else None
             RTL["none"] = set(none)
             RTL["allow"] = allow
+            RTL["audited"] = True                           # only a refresh whose strict audit read succeeded lets rtl_take sell
             RTL["at"] = now
         if now - RTL["noted"] >= 3600.0:
             RTL["noted"] = now
@@ -44487,7 +44490,7 @@ def _rtl_budget_spend(lgs, day, ticker=None, now=None, allow=None):
     `file_lock` (across the watcher, the shadow and the web app, which are separate processes) and, from `rtl_take`, RTL_LOCK (across threads). Today's counts live
     in a small file, so a restart never resets them. Fail closed: a lock that cannot be taken, a file that exists but cannot be read, a count that is not a number,
     an allowance that is not a number, or a failed write = brake spent (False). A missing file = nothing used yet. A past day's counts are dropped (only old days).
-    The same file keeps a short list of the sales themselves ([league, time, ticker] per leg league, 3 days), so the back-down can tell a tolerated sale that left
+    The same file keeps a short list of the sales themselves ([league, time, ticker] per leg league, `RTL["audit_days"]` = 14 days, the same window the audit looks back over), so the back-down can tell a tolerated sale that left
     no `refused_offer` row (a missing record is not a clean one)."""
     path = _rtl_budget_file()
     try:
@@ -44514,7 +44517,7 @@ def _rtl_budget_spend(lgs, day, ticker=None, now=None, allow=None):
             for lg in lgs:
                 d["n"][lg] = d["n"].get(lg, 0) + 1
             t0 = float(now if now is not None else time.time())
-            d["sales"] = ([x for x in sales if isinstance(x, list) and len(x) == 3 and isinstance(x[1], (int, float)) and t0 - x[1] < 3 * 86400]
+            d["sales"] = ([x for x in sales if isinstance(x, list) and len(x) == 3 and isinstance(x[1], (int, float)) and t0 - x[1] < RTL["audit_days"] * 86400]
                           + [[lg, t0, ticker] for lg in lgs])[-200:]
             save_json(path, d, strict=True)
             return True
@@ -44538,7 +44541,7 @@ def rtl_take(ticker, o, bar, floor, net, one, now=None, sale=None):
         if not lgs:
             return None
         with RTL_LOCK:
-            if not 0 <= now - RTL["at"] <= RTL["ttl"] or "*" in RTL["out"] or any(lg in RTL["out"] for lg in lgs):
+            if RTL.get("audited") is not True or not 0 <= now - RTL["at"] <= RTL["ttl"] or "*" in RTL["out"] or any(lg in RTL["out"] for lg in lgs):
                 return None
             if any(lg in RTL["pick"] and RTL["pick"][lg] not in RFO["tols"] for lg in lgs) or (RTL["pool"] is not None and RTL["pool"] not in RFO["tols"]):
                 return None

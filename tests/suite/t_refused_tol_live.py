@@ -54,7 +54,7 @@ h = {"cost": 6.0, "pays": 10, "p": 0.80, "label": "test combo"}
 def setup(on=True, pick=None, age=60.0):
     E.CFG["refused_tol_off"] = not on
     E.MAIN_SAVED = os.path.join(tempfile.mkdtemp(), "main_settings.json")
-    E.RTL.update(at=NOW - age, pick={LG: 0.04} if pick is None else pick, pool=None, none=set(), allow={}, total={}, noted=0.0, seen={}, out={}, explore=0.0, xtotal=0)
+    E.RTL.update(at=NOW - age, pick={LG: 0.04} if pick is None else pick, pool=None, none=set(), allow={}, total={}, noted=0.0, seen={}, out={}, explore=0.0, xtotal=0, audited=True)
     for tk_ in [T] + [T + str(k_) for k_ in range(12)]:
         hold(NFL_LEG, tk=tk_)
     try: os.remove(E._rtl_budget_file())
@@ -588,6 +588,22 @@ E.rtl_league_tol = mutant(real_lt, "if lg in none:\n        return None\n    ", 
 setup(pick={}); E.RTL.update(pool=0.04, none={LG}, explore=0.0)
 ok("J6a mutant caught: no `none` guard takes the sale the real code refuses", take(8.9, 1.0) is not None)
 E.rtl_league_tol = real_lt
+# J7 an unreadable audit stops EVERYTHING, exploration and the floor of 2 included (Opus review of 1ef266c)
+setup(pick={}); E.RTL["explore"] = 0.15; reset(); tolerated(2, -0.05)
+real_s2 = E.store_rows_strict
+E.store_rows_strict = lambda *a, **k: 1 / 0; refresh(); E.store_rows_strict = real_s2
+ok("J7 after a failed audit read the refresh leaves audited False", E.RTL["audited"] is False)
+E.RTL.update(explore=0.15, at=NOW - 60)           # `at` fresh, exactly as the failed refresh leaves it in production
+ok("J7 ...and rtl_take takes NOTHING (an exploration hit, empty allowance table, fresh `at`)", all(take(8.9, float(i)) is None for i in range(5000, 5200)))
+refresh(); E.RTL["at"] = NOW - 60
+ok("J7 the next successful refresh sets audited True again", E.RTL["audited"] is True)
+E.RTL["explore"] = 1.0
+ok("J7 ...and exploration works again (positive control)", any(take(8.9, float(i)) is not None for i in range(5000, 5200)))
+real_take = E.rtl_take
+E.rtl_take = mutant(real_take, 'RTL.get("audited") is not True or ', "")
+setup(pick={}); E.RTL.update(explore=1.0, audited=False)
+ok("J7 mutant caught: without the audited guard a failed audit still lets exploration sell", any(take(8.9, float(i)) is not None for i in range(5000, 5200)))
+E.rtl_take = real_take
 # J6 refresh end to end: allowance from audited sales, applied by rtl_take; refused row label
 reset(); tolerated(4, -0.05); refresh()
 ok("J6 refresh: 4 good audited tolerated sales raise nfl's allowance to 4", E.RTL["allow"] == {"nfl": 4} and E.RTL["pick"] == {"nfl": 0.04})
