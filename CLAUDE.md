@@ -194,6 +194,11 @@ Real money is involved. Pete uses it daily.
 - **No rigid never/always rules.** Start from sensible defaults and let the data tune them over time,
   **per league, not just per sport** (college basketball ≠ NBA, college football ≠ NFL, each soccer league apart,
   AHL ≠ NHL). Leagues short on data borrow from their sport, then from everything.
+- **A little spring, not fixed clocks (2026-12-11).** Live decisions react each second to the game in front of them, not to a fixed clock or a
+  fixed wait. New live rules are graduated by pooled evidence across leagues, start with a small exploration share from day one, and ship
+  ENABLED with a kill switch (`*_off`). The TRUE FLOORS never move: Pete's outer limits (loss limit, daily cap, streak, max open, Pause, the
+  master switch), a fresh score, in play, a two-sided book, the net-of-fee cost floor, fail closed, undo / freeze. Small early mistakes inside
+  those floors are acceptable. First users: the live posterior, the live-state loss cut and the quick sale retry (`docs/changes/live-spring-posterior-cut.md`).
 - **Delight matters.** He wants the app to feel as good as Kalshi's own (haptics, animation, transitions) so friends
   would want to use it. For visual changes, send screenshots/a short clip before shipping when practical.
 - Plain English in the app and in replies. Keep screens simple: filter out noise, surface statistically good bets.
@@ -3675,6 +3680,10 @@ The market mid currently beats our models, so the expected verdict is FAIL for e
 #### Tests
 
 `tests/suite/t_live_q_stack.py`: model maths, calibration, no leakage across the time split, the gate verdict (size, tie, worse, miscalibrated), the report on a synthetic live_ticks.db (read-only, no tickers or dates printed), hook exception-safety and decision parity (on, off, raising), and old-database migration including a failed column add.
+
+### Calibration backtest: live posterior vs the Kalshi mid (#1175, measure only)
+
+`tools/calibration_backtest.py` (offline, read-only, no engine change, no money path) asks whether our live win chance beats the Kalshi mid out of sample by more than a 4-5c round trip in ANY league x time-left x lead bucket. It reuses `live_q_stack_report`'s recorder join and forward-chaining split, scores Brier and log-loss of (a) the mid, (b) the state model, (c) the #1168 blend `w*model + (1-w)*mid` at w 0.50, 0.85 and a pooled walk-forward weight (fitted on strictly earlier days of every league, shrunk toward 0.50 by n/(n+100) games), then a hold-to-settlement entry policy (first state per game with |posterior - mid| >= 3c, one trade per game per bucket, cost 4c and 5c) with 90% intervals resampled by whole game. Buckets under 30 games or 200 states are THIN and never a finding; the report prints how many buckets would "win" by luck alone (5% one-sided). `--md-out FILE` writes the short markdown. Data: `live_ticks.db` exists on the production Air only (not reachable through `read_prod_logs.py`), so until a copy is run through it there is no verdict. Test: `tests/suite/t_calibration_backtest.py` (planted edge, fair mid, no look-ahead in the pooled weight, bootstrap, read-only, no tickers or dates printed).
 
 ### Copy and nits after release 181 (#1088, #255)
 

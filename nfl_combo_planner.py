@@ -36,6 +36,9 @@ CFG = {
     "slate_manage": True, # (slate PR 4a) record how the chooser would manage each held slate piece (write-only; nothing reads it but the report); false = off
     "dd_split_gate_off": False,   # KILL SWITCH for the double-down split hold-back (MONEY, hold-back only). Default False = evidence-driven; True = no hold-back from the split record. Junk or unreadable reads as killed (the hold-back is the safe side, see dd_veto_on).
     "slate_feed_off": False,      # KILL SWITCH for the weekly-slate feed (MONEY). Default False = it follows the slate evidence on its own (a small share of bets from day one, growing and backing off with evidence). True = off. Junk or unreadable reads as off.
+    "live_posterior_off": False,  # KILL SWITCH for the per-game live win-chance posterior (MONEY, read by the live-state loss cut). Default False = on: the model chance is blended with the Kalshi mid and shrunk toward the mid by evidence. True = no posterior (every reader falls back to the old rule). Junk or unreadable settings read as off.
+    "live_cut_off": False,        # KILL SWITCH for the live-state loss cut that replaces the half-game clock for a graduated share of positions (MONEY). Default False = on (a small exploration share from day one, growing with pooled evidence, bounded by the loss limit, daily cap and Full auto). True = the old progress clock decides. Junk or unreadable settings read as off.
+    "sell_retry_spring_off": False,   # KILL SWITCH for the move-triggered sale retry with a short spread-scaled backoff (MONEY, sale timing). Default False = on. True = the old fixed 5-minute loss-cut clock and the 10-minute / 1-hour single-sale waits. Junk or unreadable settings read as off.
     "single_nudge_off": False,     # KILL SWITCH for the single-game panel nudge (MONEY, reorder only). Default False = a small share of pre-game single bets gets a small priority bump when the panel is built (10% day one, up to 50% as the pooled settled record shows singles beating their cost after fees, never under a 5% exploration floor), inside the same total stake, size and limits. True = off. Junk or unreadable settings read as off.
     "slate_manage_live_off": False,   # KILL SWITCH for the slate hold-back on chooser actions (MONEY, hold-back only). Default False = a small share of slate-piece chooser actions is held back from day one, growing when the slate record says holding beat the action, backing off to none at QUALIFIES. True = no hold-back (the chooser alone decides). Unreadable settings hold back.
     "dd_split_gate": False,       # RETIRED (replaced by the kill switch dd_split_gate_off; nothing reads this key any more). Was: OFF by default (double-down split accounting, MONEY, RESERVED): the one switch any future read of the split record that could ENABLE or ENLARGE a buy (the double-down gate) must sit behind. Read strictly (`dd_split_gate_on`). Nothing reads it yet
@@ -314,7 +317,7 @@ PRIMARY_SPORTS = ("nfl", "nba", "nhl", "ncaaf")        # on the sport picker; th
 def sport_rule(ticker, key, default):
     """A betting rule for the sport this pick is in (e.g. soccer's draw-aware thresholds)."""
     return (LEAGUES.get(ticker_sport(ticker)) or LG()).get(key, default)
-SHARED_KEYS = ("fullslate", "kalshi_key_id", "odds_key", "bankroll", "auto_cash", "cash_every", "ride", "tp_follow", "tp_auto", "tp_ladder", "watcher_code", "auto_sell", "auto_cap", "flex_sell", "flex_learn", "flex_backstop", "auto_hedge", "hedge_cap", "prefer_hedge", "size_auto", "notify_value", "notify_price", "notify_cash", "notify_news", "killer_mode", "maker_mode", "hub_ui", "refresh_secs", "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "panel_live", "line_model", "tp_v2", "panel_rank_dollars", "idea_bar_strict", "smart_buy_gate", "ideas_shown", "knobs_live", "learned_guards", "mkt_hold", "stop_loss_mode", "overlap_guard", "overlap_n", "overlap_pct", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "resting_take_profit", "hold_veto_live", "slate_manage_live", "refused_tol_off", "dd_split_gate", "dd_split_gate_off", "slate_feed_off", "slate_manage_live_off", "single_nudge_off")
+SHARED_KEYS = ("fullslate", "kalshi_key_id", "odds_key", "bankroll", "auto_cash", "cash_every", "ride", "tp_follow", "tp_auto", "tp_ladder", "watcher_code", "auto_sell", "auto_cap", "flex_sell", "flex_learn", "flex_backstop", "auto_hedge", "hedge_cap", "prefer_hedge", "size_auto", "notify_value", "notify_price", "notify_cash", "notify_news", "killer_mode", "maker_mode", "hub_ui", "refresh_secs", "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "panel_live", "line_model", "tp_v2", "panel_rank_dollars", "idea_bar_strict", "smart_buy_gate", "ideas_shown", "knobs_live", "learned_guards", "mkt_hold", "stop_loss_mode", "overlap_guard", "overlap_n", "overlap_pct", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "resting_take_profit", "hold_veto_live", "slate_manage_live", "refused_tol_off", "dd_split_gate", "dd_split_gate_off", "slate_feed_off", "slate_manage_live_off", "live_posterior_off", "live_cut_off", "sell_retry_spring_off", "single_nudge_off")
 
 
 def next_league():
@@ -6477,10 +6480,11 @@ def stop_loss_leg(ticker, side, pre, now_ch, pr, now=None, watch=None):
     played = game_played(sc)
     if played is None or played < pr["prog"]:
         _ecs_note(ticker, side, pre, now_ch, pr, sc, now, played)   # (#188) record-only shadow; never changes the answer below
-        return False, "too early in the game"
-    if pr.get("early") and played < SL_DEFAULT["prog"] - 1e-9:      # (#193) acting before the 50% start needs the early-cut rule NOW
+        if not live_cut_leg(ticker, side, pre, sc, now):            # (live spring) the live-state rule may open the clock for a graduated share
+            return False, "too early in the game"
+    elif pr.get("early") and played < SL_DEFAULT["prog"] - 1e-9:    # (#193) acting before the 50% start needs the early-cut rule NOW
         _ecs_note(ticker, side, pre, now_ch, pr, sc, now, played)   # (record-only: the evidence keeps growing under the new clock)
-        if not early_cut_live(ticker, side, pre, sc, now):
+        if not (live_cut_leg(ticker, side, pre, sc, now) or early_cut_live(ticker, side, pre, sc, now)):
             return False, "too early in the game"
     if now_ch >= SL_UNDER or pre - now_ch < pr["drop"]:
         return False, "not far enough below its pregame chance"
@@ -6614,6 +6618,7 @@ def stop_loss_check(t, h, now=None, also=True, key=None):
     need = [(side, tk) for (side, tk), _ in h.get("need") or []]
     pr = stoploss_params([tk for _, tk in need])
     hit, why = False, "no pick playing"
+    live_legs = []
     for side, tk in need:
         pre = (h.get("pre_of") or {}).get(tk)
         ch = (h.get("ch_of") or {}).get(tk)
@@ -6628,11 +6633,12 @@ def stop_loss_check(t, h, now=None, also=True, key=None):
                 break
         if ok:
             hit = True
+            live_legs.append(lvc_recent(tk, side, now))
         elif not hit:
             why = w
     if hit and not also:
         hit, why = False, "not under the cut-off"
-    return _sl_confirm(key or t, hit, why, now, sl_confirm_params([tk for _, tk in need]))
+    return _sl_confirm(key or t, hit, why, now, live_confirm(live_legs, sl_confirm_params([tk for _, tk in need])))
 
 
 def single_pre(x):
@@ -6658,7 +6664,8 @@ def cut_loss_single_check(x, loss, now=None):
                             watch=(x["t"], x.get("side") or "yes"))    # (#316) the break evidence is the held market's
     if ok and not (loss and q is not None and q <= loss):
         ok, why = False, "not under the cut-off"
-    return _sl_confirm("cut:" + x["t"], ok, why, now, sl_confirm_params([x["t"]]))
+    return _sl_confirm("cut:" + x["t"], ok, why, now,
+                       live_confirm([lvc_recent(leg["ticker"], leg["side"], now)] if ok else [], sl_confirm_params([x["t"]])))
 
 
 def note_cut_held(t, label, why, guard, hedge=False, note=None):
@@ -8191,6 +8198,15 @@ def _game_changed(a, b):
     return set(da) != set(db) or any(da[k] is not None and db[k] is not None and da[k] != db[k] for k in da)
 
 
+def _need_spread(h):
+    """(live spring) the widest held book spread among the combo's open picks, or None. Memory only; scales the short retry wait."""
+    try:
+        sp = [x for x in (book_spread_mem(tk) for (_, tk), _ in h.get("need") or []) if x is not None]
+        return max(sp) if sp else None
+    except Exception:
+        return None
+
+
 def combo_wait_start(t, h, key, offer, info, line, cutting=False, agreed=None):
     """A round failed: remember the game and the price, so the next try waits for one of them to change.
     #396: also whether it was a loss cut, the episode's FIRST offer (kept across rounds) and the clock tries used."""
@@ -8201,7 +8217,7 @@ def combo_wait_start(t, h, key, offer, info, line, cutting=False, agreed=None):
     COMBO_WAIT[t] = {"key": key, "snap": combo_game_snap(h), "p": h.get("p") or 0.0,
                      "offer": (info or {}).get("low_offer") or last, "line": line, "at": time.time(), "total": total,
                      "cutting": bool(cutting), "first": (prev.get("first") if same and prev.get("cutting") and prev.get("first") else agreed),   # a profit round's offer is not a loss cut's first
-                     "clock_n": prev.get("clock_n", 0) if same else 0, "clock_at": time.time()}
+                     "clock_n": prev.get("clock_n", 0) if same else 0, "clock_at": time.time(), "spread": _need_spread(h)}
 
 
 def _moved(a, b, least):
@@ -8220,9 +8236,16 @@ def _clock_due(w, kind):
     try:
         if not (w.get("cutting") and kind == "cut loss" and w.get("first")):
             return ""
-        if w.get("clock_n", 0) >= LOSSCUT_CLOCK_MAX:
+        spring = retry_spring_on()                   # (live spring) a short spread-scaled backoff instead of the fixed 5 minutes
+        if w.get("clock_n", 0) >= (RETRY["combo_tries"] if spring else LOSSCUT_CLOCK_MAX):
             return "cap"
-        return "due" if time.time() - float(w["clock_at"]) >= LOSSCUT_CLOCK_SECS else ""
+        if spring:
+            if acct_cooldown_left() > 0:             # a 429 cooldown always wins
+                return ""
+            wait = retry_backoff_secs(w.get("spread"), w.get("clock_n", 0))
+        else:
+            wait = LOSSCUT_CLOCK_SECS
+        return "due" if time.time() - float(w["clock_at"]) >= wait else ""
     except Exception:
         return ""
 
@@ -8248,11 +8271,14 @@ def combo_wait_why(t, h, f, line, kind=""):
     clock = _clock_due(w, kind) if not why else ""
     if clock == "due":                               # #396: nothing moved, but a stuck loss cut gets its 5-minute try
         w["clock_n"] = w.get("clock_n", 0) + 1
-        why = f"loss-cut clock retry {w['clock_n']} of {LOSSCUT_CLOCK_MAX} (every {LOSSCUT_CLOCK_SECS // 60} min)"
+        if retry_spring_on():
+            why = f"loss-cut quick retry {w['clock_n']} of {RETRY['combo_tries']} (short wait scaled to the spread)"
+        else:
+            why = f"loss-cut clock retry {w['clock_n']} of {LOSSCUT_CLOCK_MAX} (every {LOSSCUT_CLOCK_SECS // 60} min)"
     if clock == "cap" and not w.get("cap_told"):
         w["cap_told"] = True
         log_decision({"combo": h.get("label", t), "ticker": t, "kind": "combo", "result": "skipped", "round": w["total"],
-                      "why": f"loss-cut clock retries used up ({LOSSCUT_CLOCK_MAX}); waiting for the game or price to change"})
+                      "why": f"loss-cut clock retries used up ({RETRY['combo_tries'] if retry_spring_on() else LOSSCUT_CLOCK_MAX}); waiting for the game or price to change"})
     if why:                                          # go (logged with the next round); the new state is the baseline,
         w.update(why_now=why, at=time.time(), snap=snap, p=h.get("p") or 0.0, line=line, told=False,
                  clock_now=bool(clock == "due"), clock_at=time.time())
@@ -9007,18 +9033,29 @@ SELL_FAIL_WAITS = (600, 3600)   # then 10 minutes; any failure after that wait: 
 SELL_FAILS = {}             # ticker -> {"key", "n", "level", "until"} (this process only; a restart starts over)
 
 
-def sell_backoff_left(t, side, count, now=None):
-    """Seconds smart sell still waits before trying this sale again, or 0. Only ever makes it try less (#334)."""
+def sell_backoff_left(t, side, count, now=None, bid=None):
+    """Seconds smart sell still waits before trying this sale again, or 0. Only ever makes it try less (#334). (Live spring) Given the bid right now, a wait
+    ends early when the bid has moved by at least RETRY['move'] (or the spread, if wider) since the failure, at most RETRY['move_tries'] times per sale;
+    a 429 cooldown always holds."""
     s = SELL_FAILS.get(t)
     if not s:
         return 0
     if s["key"] != (side, count):                  # a different sale (the size changed): counted afresh
         SELL_FAILS.pop(t, None)
         return 0
-    return max(0.0, s.get("until", 0) - (now or time.time()))
+    now = now or time.time()
+    left = max(0.0, s.get("until", 0) - now)
+    try:
+        if left and bid is not None and s.get("bid") is not None and retry_spring_on() and acct_cooldown_left() <= 0 \
+                and s["level"] <= RETRY["move_tries"] and s.get("moves", 0) < RETRY["move_tries"] and abs(float(bid) - s["bid"]) >= max(RETRY["move"], s.get("spread") or 0.0) - 1e-9:
+            s.update(until=0, moves=s.get("moves", 0) + 1, bid=float(bid))
+            return 0
+    except Exception:
+        pass
+    return left
 
 
-def sell_backoff_note(t, side, count, rec, err, now=None):
+def sell_backoff_note(t, side, count, rec, err, now=None, bid=None):
     """One more failed sale of `count` contracts of t. After SELL_FAIL_MAX in a row it waits 10 minutes, then an
     hour after every further failure; the wait is logged once each time it starts."""
     now = now or time.time()
@@ -9029,11 +9066,16 @@ def sell_backoff_note(t, side, count, rec, err, now=None):
     if s["n"] < SELL_FAIL_MAX and not s["level"]:
         return 0
     wait = SELL_FAIL_WAITS[min(s["level"], len(SELL_FAIL_WAITS) - 1)]
+    if retry_spring_on():                          # (live spring) a short spread-scaled wait that doubles; the hour only after many rounds
+        sp = book_spread_mem(t)
+        wait = SELL_FAIL_WAITS[-1] if s["level"] >= RETRY["move_tries"] else retry_backoff_secs(sp, s["level"])
+        s.update(bid=None if bid is None else float(bid), spread=sp)   # `moves` is NOT reset: the cap is per sale episode
     s.update(n=0, level=s["level"] + 1, until=now + wait)
     words = f"failed {SELL_FAIL_MAX} times in a row" if s["level"] == 1 else "failed again"
-    log_decision(dict(rec, result="skipped", why=f"waiting {wait // 60} min: the sale {words}",
+    shown = f"{wait // 60:g} min" if wait >= 120 else f"{int(wait)} s"
+    log_decision(dict(rec, result="skipped", why=f"waiting {shown}: the sale {words}",
                       note=str(err or "")[:140]))
-    console_note(f"smart sell: {t} {words} ({str(err or '')[:80]}); waiting {wait // 60} min before trying again")
+    console_note(f"smart sell: {t} {words} ({str(err or '')[:80]}); waiting {shown} before trying again")
     return wait
 
 
@@ -9445,7 +9487,7 @@ def smart_sell_singles():
         if whole < SELL_MIN_CONTRACTS:                # Kalshi's minimum: a 0.92 leftover can't be sold (#334)
             log_decision(dict(rec, result="skipped", why="under one contract (Kalshi's minimum)"))
             continue
-        wait = sell_backoff_left(x["t"], side, whole)
+        wait = sell_backoff_left(x["t"], side, whole, bid=bid)
         if wait:
             continue                                  # failed again and again just now: waiting (logged once)
         if path:
@@ -9465,7 +9507,7 @@ def smart_sell_singles():
         result = "sold" if sold else "check" if (err or "").startswith("check:") else "failed"
         log_decision(dict(rec, result=result, note=(err or f"{sold:g} sold")[:140]))
         if result == "failed":
-            sell_backoff_note(x["t"], side, whole, rec, err)
+            sell_backoff_note(x["t"], side, whole, rec, err, bid=bid)
         else:
             SELL_FAILS.pop(x["t"], None)
         if sold:
@@ -12602,7 +12644,7 @@ def autosell_pass():
 # ---- the Raspberry Pi watcher (see watcher/combo_watcher.py) ----
 NTFY = "https://ntfy.sh"
 WATCHER_SYNCED = ("bankroll", "ride", "tp_follow", "tp_auto", "tp_ladder", "refresh_secs", "auto_sell", "auto_cap",
-                  "flex_sell", "flex_learn", "flex_backstop", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "fullslate", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "resting_take_profit", "hold_veto_live", "slate_manage_live", "refused_tol_off", "dd_split_gate", "dd_split_gate_off", "slate_feed_off", "slate_manage_live_off", "single_nudge_off", "learned_guards", "mkt_hold",
+                  "flex_sell", "flex_learn", "flex_backstop", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "fullslate", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "resting_take_profit", "hold_veto_live", "slate_manage_live", "refused_tol_off", "dd_split_gate", "dd_split_gate_off", "slate_feed_off", "slate_manage_live_off", "live_posterior_off", "live_cut_off", "sell_retry_spring_off", "single_nudge_off", "learned_guards", "mkt_hold",
                   "auto_hedge", "hedge_cap", "prefer_hedge", "notify_value", "notify_price", "notify_cash", "notify_news",
                   "killer_mode", "maker_mode", "accept_pct", "size_min", "size_max", "budget", "include_live", "live_min",
                   "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "panel_live", "line_model",
@@ -17085,6 +17127,9 @@ def settings_page(all_games, days, counts):
                         + switch("slate_feed_off", "Turn OFF the weekly slate feed (it follows its own evidence otherwise: a small share of approved bets, reordered and resized within limits, growing as the practice slate beats what was really bought)")
                         + switch("single_nudge_off", "Turn OFF the single-game panel nudge (otherwise a small share of pre-game single bets is ranked a little higher when the panel is built, more as the settled record shows singles beating their cost after fees; the total stake and every limit stay the same)")
                         + switch("slate_manage_live_off", "Turn OFF the weekly slate hold-back (otherwise a small share of per-game chooser actions on slate pieces is held back, more when holding did better, none once the slate record says the actions beat holding)")
+                        + switch("live_posterior_off", "Turn OFF the live win-chance blend (otherwise each game keeps one live chance per pick, the model blended with the Kalshi price and pulled toward it until its own record earns trust)")
+                        + switch("live_cut_off", "Turn OFF the live loss cut (otherwise a small share of picks may be cut before the half-game mark when the live chance is clearly under what a sale nets after fees; the old half-game rule is the backup)")
+                        + switch("sell_retry_spring_off", "Turn OFF the quick sale retry (otherwise a refused sale is tried again when the price or game moves, with a short wait scaled to the spread, instead of the old fixed waits)")
                         + switch("dd_split_gate_off", "Turn OFF the double-down hold-back (otherwise a share of new double-downs is held back in leagues where the settled add-on buys lose)")
                         + switch("chooser_doubledown", "Per-game double down in Full auto (off until you turn it on; needs Full auto and Auto cash-out; only in leagues whose own record for it has clearly beaten holding)")
                         + f"<div class='srow'><div class='muted'>{html.escape(chooser_dd_view().get('text') or '')}</div></div>"
@@ -39880,11 +39925,11 @@ def _ecs_model(ticker, pre, sc):
     return None
 
 
-def _ecs_book(ticker, side, now):
+def _ecs_book(ticker, side, now, age=None):
     """(bid, ask) of the pick's side from an already-held book copy no older than ECS['book_age'] (never a fetch), else (None, None)."""
     try:
         got = BOOK_DEPTH.get(ticker)
-        if got and now - got[0] <= ECS["book_age"] and isinstance(got[1], dict) and got[1].get("bid") and got[1].get("ask"):
+        if got and 0 <= now - got[0] <= (ECS["book_age"] if age is None else age) and isinstance(got[1], dict) and got[1].get("bid") and got[1].get("ask"):
             bid, ask = float(got[1]["bid"]), float(got[1]["ask"])
             return (1 - ask, 1 - bid) if side == "no" else (bid, ask)
     except Exception:
@@ -39900,6 +39945,204 @@ def early_cut_live(ticker, side, pre, sc, now=None):
         return bool(early_cut_cond(_ecs_model(ticker, pre, sc), *_ecs_book(ticker, side, now or time.time())))
     except Exception:
         return False
+
+
+# ---- LIVE SPRING (Pete, 2026-12-11: "a little spring" reacting each second per game, not rule-bound by fixed clocks). Three pieces, all behind kill switches:
+#  (a) `live_posterior`: ONE live win chance per pick that every live decider reads: the live model's chance blended with the Kalshi mid, shrunk toward the
+#      mid (the better judge today) by how much pooled evidence the league's cut record has earned. Memory only, cached one second (so it moves with every
+#      5 s manage tick), None when anything is unreadable. Kill switch `live_posterior_off`.
+#  (b) `live_cut_leg`: the live-state loss cut. For a stable hash share of positions (the chooser's own CUT share: 10% from day one, up to 50% as pooled
+#      evidence grows, 100% only on a league's strict gate) the half-game clock no longer blocks a cut: the pick may be cut as soon as its posterior hold
+#      value (win chance x a $1 payout) is clearly under what a sale nets after the fee. Every other loss guard still holds (fresh score, in play, not at a
+#      break, under 50% and far enough below its pregame chance), plus a two-sided narrow fresh book, Pause off, daily cap, Full auto on and not braked
+#      (its loss limit). The old clock is the backup for everyone else and for every unreadable input. Kill switch `live_cut_off` (also off when the posterior is).
+#  (c) `retry_backoff_secs` and the singles / combos retry: a refused sale is retried when the price or game moves, plus a short backoff scaled to the spread
+#      (instead of the fixed 5-minute loss-cut clock and the 10-minute single wait). SELL_FAIL_MAX, the one-hour wait after repeated failures and every
+#      429 cooldown stay. Kill switch `sell_retry_spring_off`.
+LVP = {"ttl": 1.0, "book_age": 15, "w0": 0.50, "wmax": 0.85, "edge_base": 0.02, "edge_extra": 0.03, "confirm": (2, 10.0, 60.0), "flag_ttl": 5.0}
+LVP_CACHE = {}
+LVC_HIT = {}
+LV_FLAGS = {}
+RETRY = {"base": 15.0, "per_spread": 600.0, "lo": 15.0, "hi": 90.0, "grow": 2.0, "cap": 600.0, "default_spread": 0.04, "move": 0.02, "move_tries": 6,
+         "combo_tries": 12}
+
+
+def lv_flag(key):
+    """True when the kill switch `key` (a Settings key ending `_off`, default False) is clean, i.e. the feature is ALLOWED. Killed, junk or an unreadable
+    settings file all read False (the old behaviour). Re-read at most every LVP['flag_ttl'] seconds. Never raises."""
+    try:
+        now = time.monotonic()
+        got = LV_FLAGS.get(key)
+        if got and 0 <= now - got[0] < LVP["flag_ttl"]:
+            return got[1]
+        v = kill_allows(key) is True
+        LV_FLAGS[key] = (now, v)
+        return v
+    except Exception:
+        return False
+
+
+def live_post_on():
+    return lv_flag("live_posterior_off") and not ROLE_BACKUP
+
+
+def live_cut_on():
+    return live_post_on() and lv_flag("live_cut_off")
+
+
+def retry_spring_on():
+    return lv_flag("sell_retry_spring_off")
+
+
+def lv_evidence(league, now=None):
+    """0..1 how much pooled evidence this league's CUT record has earned: 0 at the day-one exploration share, 1 on a strict gate. Memory read."""
+    try:
+        f = float(chooser_live_fraction(league, "CUT", now))
+        if not math.isfinite(f) or f <= 0:
+            return 0.0
+        if f >= 1.0:
+            return 1.0
+        return max(0.0, min(1.0, (f - GRAD["start"]) / max(GRAD["cap_pre"] - GRAD["start"], 1e-9)))
+    except Exception:
+        return 0.0
+
+
+def live_post_blend(mq, mid, evid):
+    """PURE. (p, w): the blended chance and the model's weight. With no model the mid stands (w 0); the weight starts at LVP['w0'] and grows to LVP['wmax']
+    with evidence (never 1: the mid always keeps a say). Junk mid = (None, 0)."""
+    if not (_ecg_num(mid) and 0.0 < mid < 1.0):
+        return None, 0.0
+    if not (_ecg_num(mq) and 0.0 <= mq <= 1.0):
+        return float(mid), 0.0
+    ev = min(1.0, max(0.0, float(evid))) if _ecg_num(evid) else 0.0
+    w = LVP["w0"] + (LVP["wmax"] - LVP["w0"]) * ev
+    return w * float(mq) + (1.0 - w) * float(mid), w
+
+
+def live_post_book(ticker, side, now):
+    """(bid, ask, mid) of the pick's side from a held book no older than LVP['book_age'], two-sided and no wider than LIVE_SPREAD, else None. No fetch."""
+    bid, ask = _ecs_book(ticker, side, now, LVP["book_age"])
+    if not (_ecg_num(bid) and _ecg_num(ask)) or not (0 < bid <= ask < 1) or ask - bid > LIVE_SPREAD + 1e-9:
+        return None
+    return bid, ask, (bid + ask) / 2.0
+
+
+def live_posterior(ticker, side, pre, sc, now=None):
+    """The one live win chance for this pick, or None: {"p", "mid", "mq", "w", "evid", "bid", "ask", "league"}. The model's chance (`_ecs_model`) blended with
+    the Kalshi mid and pulled toward the mid by the league's pooled evidence. No model = the mid itself. A game not in play, no score, no fresh two-sided
+    book, the kill switch or any error = None (every reader then keeps its old rule). Cached LVP['ttl'] s."""
+    try:
+        if not live_post_on():
+            return None
+        now = now or time.time()
+        k = (ticker, side or "yes")
+        c = LVP_CACHE.get(k)
+        if c and 0 <= now - c[0] < LVP["ttl"]:
+            return c[1]
+        if not sc or sc.get("state") != "in" or sc.get("frac") is None:
+            return None
+        bk = live_post_book(ticker, side or "yes", now)
+        if not bk:
+            return None
+        bid, ask, mid = bk
+        mq = _ecs_model(ticker, pre, sc) if pre is not None else None
+        league = _knob_bet_chain([ticker])[0]
+        evid = lv_evidence(league, now)
+        p, w = live_post_blend(mq, mid, evid)
+        if p is None:
+            return None
+        out = {"p": float(p), "mid": float(mid), "mq": mq, "w": float(w), "evid": float(evid), "bid": bid, "ask": ask, "league": league}
+        if len(LVP_CACHE) > 3000:
+            LVP_CACHE.clear()
+        LVP_CACHE[k] = (now, out)
+        return out
+    except Exception:
+        return None
+
+
+def live_cut_cond(p, bid, evid):
+    """PURE. The live loss cut's rule: the posterior hold value of one contract (p, a $1 payout) is clearly under what a sale at `bid` nets after Kalshi's fee.
+    The margin starts at edge_base + edge_extra and shrinks to edge_base as pooled evidence grows. Anything missing or odd = False."""
+    if not (_ecg_num(p) and _ecg_num(bid) and 0 < bid < 1):
+        return False
+    ev = min(1.0, max(0.0, float(evid))) if _ecg_num(evid) else 0.0
+    edge = LVP["edge_base"] + LVP["edge_extra"] * (1.0 - ev)
+    return p <= bid - FEE_RATE * bid * (1 - bid) - edge + 1e-12
+
+
+def live_cut_leg(ticker, side, pre, sc, now=None):
+    """Whether the live-state loss cut lets this pick go before the progress clock: True only for a position in the league's CUT share, with a posterior that
+    says cut (`live_cut_cond`), Pause off, the daily cap not reached, Full auto on and not braked (its loss limit). Marks the hit for the short confirmation.
+    Memory only; any doubt = False (the old clock decides)."""
+    try:
+        if not live_cut_on():
+            return False
+        now = now or time.time()
+        post = live_posterior(ticker, side, pre, sc, now)
+        if not post or post.get("mq") is None:
+            return False
+        if not chooser_grad_member(ticker, post["league"], "CUT", now):
+            return False
+        if not live_cut_cond(post["p"], post["bid"], post["evid"]):
+            return False
+        if not chooser_grad_act_ok(ticker, 0.0, now, budget=False)[0]:
+            return False
+        if len(LVC_HIT) > 500:
+            LVC_HIT.clear()
+        LVC_HIT[(ticker, side or "yes")] = now
+        return True
+    except Exception:
+        return False
+
+
+def live_confirm(live_legs, cf):
+    """The confirmation (checks, span, gap) for a loss cut: the short LVP['confirm'] only when EVERY passing pick got there through the live-state rule just
+    now (the posterior moves each tick, so a few seconds of agreement is the evidence); otherwise the caller's usual one (`cf`). Never looser than the usual
+    one on any axis, never raises."""
+    try:
+        if live_legs and all(live_legs) and cf:
+            c, sp, g = LVP["confirm"]
+            return (min(cf[0], c), min(cf[1], sp), min(cf[2], g))
+    except Exception:
+        pass
+    return cf
+
+
+def lvc_recent(ticker, side, now=None, within=2.0):
+    """True when live_cut_leg approved this pick in the last `within` seconds (lets the stop-loss check use the short confirmation)."""
+    try:
+        t = LVC_HIT.get((ticker, side or "yes"))
+        return t is not None and 0 <= (now or time.time()) - t <= within
+    except Exception:
+        return False
+
+
+def retry_backoff_secs(spread, n=0):
+    """PURE. The short wait before a refused sale is tried again when nothing has moved: RETRY['base'] plus RETRY['per_spread'] x the spread (a wide book is a
+    jumpy one: wait longer), between RETRY['lo'] and RETRY['hi'] seconds, doubling with each further try (`n` starts at 0) up to RETRY['cap']. An unknown spread
+    uses RETRY['default_spread']. Always a finite positive number."""
+    try:
+        sp = float(spread)
+        if not math.isfinite(sp) or sp < 0:
+            sp = RETRY["default_spread"]
+    except Exception:
+        sp = RETRY["default_spread"]
+    base = min(RETRY["hi"], max(RETRY["lo"], RETRY["base"] + RETRY["per_spread"] * sp))
+    try:
+        k = max(0, int(n))
+    except Exception:
+        k = 0
+    return min(RETRY["cap"], base * (RETRY["grow"] ** min(k, 8)))
+
+
+def book_spread_mem(ticker):
+    """The spread of a held book copy (no fetch), or None."""
+    try:
+        got = BOOK_DEPTH.get(ticker)
+        sp = got[1].get("spread") if got and isinstance(got[1], dict) else None
+        return float(sp) if _ecg_num(sp) else None
+    except Exception:
+        return None
 
 
 def _ecs_note(ticker, side, pre, now_ch, pr, sc, now, played):
