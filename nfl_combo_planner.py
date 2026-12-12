@@ -12614,7 +12614,7 @@ def autosell_pass():
         return []
     if trading_paused():                   # (#421) Pause stops every automatic sale; an unreadable Pause counts as paused
         return []
-    acct, _, _ = fetch_account(every_league=True, **({"max_age": 0} if sell_read_urgent() else {}))   # (r160) a take-profit read is fresh and not skipped by a cooldown (max_age=0 is the guard read; only this sell decision asks for it, the Live rebuild keeps the caches)
+    acct, _, _ = fetch_account(every_league=True, **({"urgent": True, "max_age": 0} if sell_read_urgent() else {}))   # (r160) a take-profit read is not skipped by a cooldown, and (#1190) is fresh: max_age=0 is the guard read, only this sell decision asks for it, the Live rebuild keeps the caches
     resting = resting_sells()
     done = []
     try:

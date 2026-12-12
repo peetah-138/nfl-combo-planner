@@ -209,7 +209,7 @@ ok("A17 a sell decision's read (max_age=0) skips the cache, the lock and the coo
 took, calls = urgent_stale(E)
 ok("A17b an urgent read with a stale cache skips the lock and the cooldown (4 requests, no wait)", took < 0.5 and calls == 4)
 ok("A17c twelve Live rebuilds (urgent, default max_age) in a minute send ONE read (4 requests), not one each", live_rebuilds(E) == 4)
-ok("A17d autosell_pass asks for the uncached read; the Live rebuild does not", 'fetch_account(every_league=True, **({"max_age": 0} if sell_read_urgent() else {}))' in SRC
+ok("A17d autosell_pass asks for the uncached read; the Live rebuild does not", 'fetch_account(every_league=True, **({"urgent": True, "max_age": 0} if sell_read_urgent() else {}))' in SRC
    and 'fetch_account(every_league=True, **({"urgent": True} if live and live_read_urgent() else {}))' in SRC)
 mutant("guard = urgent or (max_age <= 0 and since is None)", "guard = max_age <= 0 and since is None", lambda M: urgent_stale(M)[1] != 4 or urgent_stale(M)[0] >= 0.9, "M6 mutant: urgent no longer a guard read is caught")
 mutant('if ACCT_CACHE["value"] and time.time() - ACCT_CACHE["at"] < max_age:', 'if not urgent and ACCT_CACHE["value"] and time.time() - ACCT_CACHE["at"] < max_age:', lambda M: live_rebuilds(M) > 4, "M7 mutant: urgent skipping the cache (the blanket skip, 48 requests a minute) is caught")
