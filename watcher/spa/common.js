@@ -127,7 +127,9 @@ function rsCopy(b){const el=document.querySelector('#sheet .rsmsg');const t=el?e
    requests fail or the live link drops for more than a moment, and says "Back online" briefly when it returns. */
 function netUp(ok){if(ok){S.okAt=Date.now();if(S.netDown){S.netDown=false;netBanner();}}else if(!S.netDown){S.netDown=true;S.netSince=Date.now();netBanner();}}
 function netIsDown(){return !!S.netDown||(S.live_ok===false&&!!S.esEver)||navigator.onLine===false;}   // a live link that never opened (no event stream here) isn't an outage: the page polls instead
-function netTxt(){const a=S.okAt?Math.round((Date.now()-S.okAt)/1000):null;return a==null?'':a<3?'Updated just now':a<90?'Updated '+a+'s ago':'Updated '+Math.round(a/60)+' min ago';}
+function netTxt(){const a=S.okAt?Math.round((Date.now()-S.okAt)/1000):null;if(a==null)return '';
+ const w=a<3?'just now':a<90?a+'s ago':a<5400?Math.round(a/60)+' min ago':Math.round(a/3600)+' h ago';
+ return (navigator.onLine===false?'Updated ':'Last heard from your Mac ')+w;}   // (#1165) a phone that is online but cannot reach the Mac says when the Mac last answered; an offline phone keeps the old wording
 function netBanner(){let el=document.getElementById('netbar');if(!el){el=document.createElement('div');el.id='netbar';el.className='netbar';el.setAttribute('role','status');document.body.appendChild(el);}
  const tb=document.querySelector('.top');if(tb)el.style.top=(tb.getBoundingClientRect().bottom+8)+'px';
  if(netIsDown()){if(S.netShown){const sm=el.querySelector('small');if(sm)sm.textContent=netTxt();return;}

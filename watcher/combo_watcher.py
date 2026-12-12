@@ -2079,6 +2079,7 @@ def panel_loop(odds, conf, every=60):
                     if r.get("bets"):
                         out.append(f"☀️ Yesterday: {'+' if r['pl'] >= 0 else '−'}${abs(r['pl']):.2f} · {r['won']} up, {r['lost']} down"
                                    + (f", {r['settling']} still settling" if r.get("settling") else "")
+                                   + (f" (incl. {r['singles']} single-game)" if r.get("singles") else "")
                                    + (f" · 🔥 {r['streak']} days up in a row" if r.get("streak", 0) > 1 else "")
                                    + (f". Best: {r['best']['what']}." if r.get("best") and r["best"]["pl"] > 0 else "."))
                     elif r.get("settling"):               # every bet still settling: no P/L to state, so say only that
@@ -4180,6 +4181,20 @@ def webapp_main():
                     x["pl"] += back(a) - a["cost"]
                     x["n"] += 1
                     x[a["status"]] += 1
+            try:                                        # single-game bets: finished ones from the ledger, counted in the totals and the day/week bars too, labelled in the list
+                sing = [x for x in (A.single_history(2000) if A.STORE.get("db") else []) if x.get("day")]
+            except Exception as err:
+                sing = []
+                log("results singles:", type(err).__name__, err)
+            for x in sing:
+                w = weeks.setdefault(x["week"], {"week": x["week"], "pl": 0.0, "n": 0, "won": 0})
+                w["pl"] += x["pl"]
+                w["n"] += 1
+                w["won"] += x["status"] == "won"
+                dd = days.setdefault(x["day"], {"day": x["day"], "week": x["week"], "pl": 0.0, "n": 0, "won": 0, "cashed": 0, "lost": 0})
+                dd["pl"] += x["pl"]
+                dd["n"] += 1
+                dd[x["status"]] += 1
             hist = []
             for a in sorted(done, key=lambda a: (realized[a["ticker"]][0] or "", when.get(a["ticker"], (0, 0))[0] or 0), reverse=True)[:400]:
                 names = []
@@ -4196,14 +4211,12 @@ def webapp_main():
                              "bought": time.strftime("%Y-%m-%d", time.localtime(fs)) if fs else None,
                              "cashed": time.strftime("%Y-%m-%d", time.localtime(cashed)) if cashed else None,
                              "picks": names, "sports": sports})
-            try:                                        # single-game bets (labelled "Single game" on the page): in the list only, the day/week bars keep their combo numbers
-                hist = sorted(hist + (A.single_history(200) if A.STORE.get("db") else []), key=lambda h: h.get("day") or "", reverse=True)[:400]
-            except Exception as err:
-                log("results singles:", type(err).__name__, err)
-            staked = sum(a["cost"] for a in done)
-            ret = sum(back(a) for a in done)
+            hist = sorted(hist + sing[:200], key=lambda h: h.get("day") or "", reverse=True)[:400]   # singles are labelled "Single game" on the page
+            staked = sum(a["cost"] for a in done) + sum(x["cost"] for x in sing)
+            ret = sum(back(a) for a in done) + sum(x["back"] for x in sing)
+            rest_singles = sing
             shadow = A.hub_call("shadow", timeout=10) if A.hub_conf() else None
-            rest = (balance, shadow, done, back, weeks, hist, staked, ret)
+            rest = (balance, shadow, done, back, weeks, hist, staked, ret, rest_singles)
         # the slow parts read only the history file and Kalshi's settled answers (their own locks), so they run outside the
         # account lock: Live, Build and taps no longer queue behind them
         try:
@@ -4214,11 +4227,12 @@ def webapp_main():
         model = model_summary()
         res_yield(lambda: ACT.waiting)                  # (#797) and again before the closing step
         with alock:
-            balance, shadow, done, back, weeks, hist, staked, ret = rest
-            return jsonable({"balance": balance, "settled": len(done), "won": sum(a["status"] == "won" for a in done),
-                             "cashed": sum(a["status"] == "cashed" for a in done), "staked": staked,
+            balance, shadow, done, back, weeks, hist, staked, ret, sing = rest
+            return jsonable({"balance": balance, "settled": len(done) + len(sing), "won": sum(a["status"] == "won" for a in done) + sum(x["status"] == "won" for x in sing),
+                             "cashed": sum(a["status"] == "cashed" for a in done) + sum(x["status"] == "cashed" for x in sing), "staked": staked,
+                             "singles": len(sing),            # how many of the settled bets are single-game ones (the page says so)
                              "returned": ret, "pl": ret - staked, "roi": (ret - staked) / staked if staked else None,
-                             "best": max((back(a) - a["cost"] for a in done), default=0),
+                             "best": max([back(a) - a["cost"] for a in done] + [x["pl"] for x in sing], default=0),
                              "weeks": sorted(weeks.values(), key=lambda w: w["week"])[-12:], "history": hist,
                              "days": day_rows(days, sorted(weeks)[-12:]), "day_today": A.dt.datetime.now(A.PACIFIC).date().isoformat(),
                              "shadow": (shadow or {}).get("summary"), "accuracy": (shadow or {}).get("accuracy"),
@@ -6596,6 +6610,39 @@ def hub_kalshi_send(E, req):
     return send(method, path, req.get("body"), req.get("params") or None)
 
 
+HEARTBEAT_EVERY = 60            # seconds between beats (#1165)
+HEARTBEAT_TELL = 600            # one "still here" line per 10 minutes
+HEARTBEAT_GAP = 180             # a beat this much later than due = the Mac was asleep, paused or cut off
+
+
+def heartbeat_note(last_wall, now_wall, last_told, every=HEARTBEAT_EVERY, tell=HEARTBEAT_TELL, gap=HEARTBEAT_GAP):
+    """(#1165) The line the heartbeat logs this beat, or None. A beat that arrives `gap` seconds later than it was due says
+    the Mac slept or was paused for about that long (the wall clock moves on while a sleeping Mac runs nothing); otherwise
+    one calm "still here" line per `tell` seconds, so the log shows when the watcher was last alive. Counts and times only."""
+    late = now_wall - last_wall - every
+    if late >= gap:
+        return f"heartbeat: the Mac was asleep or paused for about {int((late + every) / 60)} min (no beats in that time; the app was unreachable then)"
+    if now_wall - last_told >= tell:
+        return "heartbeat: watcher running"
+    return None
+
+
+def heartbeat_loop():
+    """(#1165) Logs the sleep-gap and the periodic "still here" line. Writes only the log; it never raises and moves no money."""
+    last, told = time.time(), 0.0
+    while True:
+        time.sleep(HEARTBEAT_EVERY)
+        try:
+            now = time.time()
+            msg = heartbeat_note(last, now, told)
+            if msg:
+                told = now
+                log(msg)
+            last = now
+        except Exception:
+            pass
+
+
 def start_hub(conf, E, odds=None):
     """Serve the phone over Tailscale (or your home network). Every request must be sealed with the
     pairing secret, recent, and not a replay; anything else gets a bare 403."""
@@ -6624,7 +6671,9 @@ def start_hub(conf, E, odds=None):
             if held:
                 print(f"hub account: fresh read held back ({time.time() - at:.1f}s-old copy, floor {floor}s)", flush=True)
             kw = {"urgent": True} if urgent else {"flight_wait": getattr(E, "HUB_FLIGHT_WAIT", 20.0)}   # (r160) wait < the app's 30 s
-            out = {"value": list(E.fetch_account(max_age=15 if held or not moved else 0, every_league=True, **kw))}
+            if moved and not held and not fresh and not urgent and hasattr(E, "ACCT_STATS"):
+                kw["since"] = getattr(E, "money_seen", float)()   # (#1190) one read for a burst of pollers: later ones reuse a read that finished after the stamp
+            out = {"value": list(E.fetch_account(max_age=getattr(E, "HUB_READ_AGE", 15) if held or not moved else 0, every_league=True, **kw))}
             if held:
                 out["held_back"] = True
             return out
@@ -7055,6 +7104,7 @@ def main():
             start_webapp()
     if not backup:                                     # the Ready-to-promote scoreboard and its one-time push (#541)
         threading.Thread(target=promote_loop, args=(E, conf, notifier), daemon=True, name="promote").start()
+    threading.Thread(target=heartbeat_loop, daemon=True, name="heartbeat").start()    # (#1165) log when the Mac was last alive and any sleep gap
     threading.Thread(target=update_loop, args=(E, conf), daemon=True, name="updates").start()
     log("watcher", WATCHER_VERSION, "engine", E.VERSION, "started")
     push(conf, f"Watcher started (planner {E.VERSION}). It's keeping an eye on your combos.", priority="low", web=False)
