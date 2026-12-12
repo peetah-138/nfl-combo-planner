@@ -40,6 +40,7 @@ CFG = {
     "live_cut_off": False,        # KILL SWITCH for the live-state loss cut that replaces the half-game clock for a graduated share of positions (MONEY). Default False = on (a small exploration share from day one, growing with pooled evidence, bounded by the loss limit, daily cap and Full auto). True = the old progress clock decides. Junk or unreadable settings read as off.
     "sell_retry_spring_off": False,   # KILL SWITCH for the move-triggered sale retry with a short spread-scaled backoff (MONEY, sale timing). Default False = on. True = the old fixed 5-minute loss-cut clock and the 10-minute / 1-hour single-sale waits. Junk or unreadable settings read as off.
     "single_nudge_off": False,     # KILL SWITCH for the single-game panel nudge (MONEY, reorder only). Default False = a small share of pre-game single bets gets a small priority bump when the panel is built (10% day one, up to 50% as the pooled settled record shows singles beating their cost after fees, never under a 5% exploration floor), inside the same total stake, size and limits. True = off. Junk or unreadable settings read as off.
+    "look_ahead_off": False,      # KILL SWITCH for look-ahead (MONEY, widens what full auto may see). Default False = on: in the evening (after 4 PM Pacific) and overnight, full auto may also buy single bets on the NEXT panel day's games (up to 24 hours past the 4 AM change), through the same gates, limits and caps as today's bets plus a two-sided Kalshi book, a recent sportsbook line and a share-of-cap limit of their own. True, junk or unreadable = today's games only.
     "ltt_sizing_off": False,      # KILL SWITCH for evidence-scaled sizing of live entries (LTT) and resting sells (RTS) (MONEY). Default False = stake, count and pacing scale with the pooled evidence (small from day one); True, junk or unreadable = the old fixed shares.
     "cell_skip_off": False,   # KILL SWITCH for the cell skip (MONEY, skip-only): default False = Full auto leaves out a new bet from a league and bet-type cell (combo or single) whose own settled record after fees is clearly negative (20+ bets, a day-clustered 90% upper bound under zero), apart from a small share that still goes through so the cell can recover. True, junk or an unreadable settings file = off = exactly the old behaviour.
     "evidence_pacing_off": False,   # KILL SWITCH for evidence pacing (MONEY): default False = the calendar pacing limits (autopilot 24-hour step counts, the exit tuner's weekly/daily timers, Smart Buy's hourly look, the paper book's per-game cap, smart sell more's floor/checks) and the fixed edge bars follow NEW settled evidence instead of the clock; True = the old fixed numbers. Junk or unreadable settings read as off (old behaviour).
@@ -321,7 +322,7 @@ PRIMARY_SPORTS = ("nfl", "nba", "nhl", "ncaaf")        # on the sport picker; th
 def sport_rule(ticker, key, default):
     """A betting rule for the sport this pick is in (e.g. soccer's draw-aware thresholds)."""
     return (LEAGUES.get(ticker_sport(ticker)) or LG()).get(key, default)
-SHARED_KEYS = ("fullslate", "ltt_sizing_off", "pooled_gate_off", "kalshi_key_id", "odds_key", "bankroll", "auto_cash", "cash_every", "ride", "tp_follow", "tp_auto", "tp_ladder", "watcher_code", "auto_sell", "auto_cap", "flex_sell", "flex_learn", "flex_backstop", "auto_hedge", "hedge_cap", "prefer_hedge", "size_auto", "notify_value", "notify_price", "notify_cash", "notify_news", "killer_mode", "maker_mode", "hub_ui", "refresh_secs", "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "panel_live", "line_model", "tp_v2", "panel_rank_dollars", "idea_bar_strict", "smart_buy_gate", "ideas_shown", "knobs_live", "learned_guards", "mkt_hold", "stop_loss_mode", "overlap_guard", "overlap_n", "overlap_pct", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "resting_take_profit", "hold_veto_live", "slate_manage_live", "refused_tol_off", "dd_split_gate", "dd_split_gate_off", "slate_feed_off", "slate_manage_live_off", "live_posterior_off", "live_cut_off", "sell_retry_spring_off", "single_nudge_off", "evidence_pacing_off", "cell_skip_off")
+SHARED_KEYS = ("fullslate", "look_ahead_off", "ltt_sizing_off", "pooled_gate_off", "kalshi_key_id", "odds_key", "bankroll", "auto_cash", "cash_every", "ride", "tp_follow", "tp_auto", "tp_ladder", "watcher_code", "auto_sell", "auto_cap", "flex_sell", "flex_learn", "flex_backstop", "auto_hedge", "hedge_cap", "prefer_hedge", "size_auto", "notify_value", "notify_price", "notify_cash", "notify_news", "killer_mode", "maker_mode", "hub_ui", "refresh_secs", "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "panel_live", "line_model", "tp_v2", "panel_rank_dollars", "idea_bar_strict", "smart_buy_gate", "ideas_shown", "knobs_live", "learned_guards", "mkt_hold", "stop_loss_mode", "overlap_guard", "overlap_n", "overlap_pct", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "resting_take_profit", "hold_veto_live", "slate_manage_live", "refused_tol_off", "dd_split_gate", "dd_split_gate_off", "slate_feed_off", "slate_manage_live_off", "live_posterior_off", "live_cut_off", "sell_retry_spring_off", "single_nudge_off", "evidence_pacing_off", "cell_skip_off")
 
 
 def next_league():
@@ -957,10 +958,15 @@ def when_text(event, day):
     return t if (t and d and t.startswith(d)) else " ".join(x for x in (d, t) if x)
 
 
-def week_games(markets, loose=False, weeks=1):
+AHEAD_LABEL = "Ahead"      # look-ahead: the day label of tomorrow's games (week_games(ahead=True) only)
+
+
+def week_games(markets, loose=False, weeks=1, ahead=False):
     """This NFL week's games (Wed-Mon around the coming Sunday), or for daily leagues today's
     (or tomorrow's) games, keyed by game. Returns (games, day label per game, slate date).
-    loose=True keeps near-certain prices (games nearly over) for live updates."""
+    loose=True keeps near-certain prices (games nearly over) for live updates.
+    ahead=True (only the panel's collect asks; look-ahead): a daily league also reads tomorrow's calendar day, its games
+    labelled AHEAD_LABEL, so the caller can price them apart from today's. Reads the same markets: no extra Kalshi page."""
     today = dt.date.today()
     MIX_DAYS.clear()
     if is_mix():
@@ -973,9 +979,13 @@ def week_games(markets, loose=False, weeks=1):
             day_of[d] = "Today" if k == 0 else "Tomorrow" if k == 1 else f"{d:%A}"
             MIX_DAYS.append(day_of[d])
         sunday = today + dt.timedelta(days=first)
+        if ahead and w == 0 and not CFG.get("next_day"):
+            day_of[today + dt.timedelta(days=1)] = AHEAD_LABEL
     elif by_day():
         sunday = today + dt.timedelta(days=1 if CFG.get("next_day") else 0)
         day_of = {sunday: "Tomorrow" if CFG.get("next_day") else "Today"}
+        if ahead and not CFG.get("next_day"):
+            day_of[today + dt.timedelta(days=1)] = AHEAD_LABEL
     else:
         sunday = today + dt.timedelta(days=(6 - today.weekday()) % 7)
         day_of = {sunday + dt.timedelta(days=d): n for d, n in zip(range(-4, 2), DAY_ORDER)}
@@ -1004,7 +1014,8 @@ def week_games(markets, loose=False, weeks=1):
                 "bid": live_bid(m), "exp": m.get("expected_expiration_time") or ""})
     games = {e: s for e, s in games.items()
              if len(s) == 2 or (len(s) == 3 and sum(1 for x in s if x.get("tie")) == 1)}   # soccer: + a draw
-    order = sorted(games, key=lambda e: (day_seq().index(days[e]), games[e][0]["exp"]))
+    seq = day_seq()
+    order = sorted(games, key=lambda e: (seq.index(days[e]) if days[e] in seq else len(seq), games[e][0]["exp"]))
     return {e: games[e] for e in order}, {e: days[e] for e in order}, sunday
 
 
@@ -1653,7 +1664,7 @@ def odds_interest(held=(), now=None):
     try:
         for code, (at, cands) in list(PANEL_POOL.items()):
             if now - at <= PANEL["pool_age"]:
-                out += [(code, c.get("kick")) for c in cands or []]
+                out += [(code, c.get("kick")) for c in cands or [] if not c.get("ahead")]   # look-ahead games never spend scarce odds credits
     except Exception:
         pass
     try:
@@ -12704,7 +12715,7 @@ def autosell_pass():
 # ---- the Raspberry Pi watcher (see watcher/combo_watcher.py) ----
 NTFY = "https://ntfy.sh"
 WATCHER_SYNCED = ("bankroll", "ride", "tp_follow", "tp_auto", "tp_ladder", "refresh_secs", "auto_sell", "auto_cap",
-                  "flex_sell", "flex_learn", "flex_backstop", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "fullslate", "ltt_sizing_off", "pooled_gate_off", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "resting_take_profit", "hold_veto_live", "slate_manage_live", "refused_tol_off", "dd_split_gate", "dd_split_gate_off", "slate_feed_off", "slate_manage_live_off", "live_posterior_off", "live_cut_off", "sell_retry_spring_off", "single_nudge_off", "evidence_pacing_off", "cell_skip_off", "learned_guards", "mkt_hold",
+                  "flex_sell", "flex_learn", "flex_backstop", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "fullslate", "look_ahead_off", "ltt_sizing_off", "pooled_gate_off", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "resting_take_profit", "hold_veto_live", "slate_manage_live", "refused_tol_off", "dd_split_gate", "dd_split_gate_off", "slate_feed_off", "slate_manage_live_off", "live_posterior_off", "live_cut_off", "sell_retry_spring_off", "single_nudge_off", "evidence_pacing_off", "cell_skip_off", "learned_guards", "mkt_hold",
                   "auto_hedge", "hedge_cap", "prefer_hedge", "notify_value", "notify_price", "notify_cash", "notify_news",
                   "killer_mode", "maker_mode", "accept_pct", "size_min", "size_max", "budget", "include_live", "live_min",
                   "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "panel_live", "line_model",
@@ -17193,6 +17204,7 @@ def settings_page(all_games, days, counts):
                         + f"<div class='srow'><div class='muted'>{html.escape(chooser_cuthedge_view().get('text') or '')}</div></div>"
                         + switch("slate_feed_off", "Turn OFF the weekly slate feed (it follows its own evidence otherwise: a small share of approved bets, reordered and resized within limits, growing as the practice slate beats what was really bought)")
                         + switch("single_nudge_off", "Turn OFF the single-game panel nudge (otherwise a small share of pre-game single bets is ranked a little higher when the panel is built, more as the settled record shows singles beating their cost after fees; the total stake and every limit stay the same)")
+                        + switch("look_ahead_off", "Turn OFF look-ahead (otherwise, in the evening and overnight, full auto may also buy single bets on tomorrow's games when their prices and sportsbook lines look good; they use a small share of the daily cap of their own and every limit stays the same)")
                         + switch("ltt_sizing_off", "Turn OFF evidence-scaled sizing of live entries and resting sells (otherwise their stake, count and pacing start small and grow or shrink with the pooled record; every limit, floor and Pause stays the same)")
                         + switch("cell_skip_off", "Turn OFF the cell skip (otherwise Full auto leaves out new bets from a league and bet type, such as NBA combos, whose own settled record after fees is clearly negative; a small share still goes through so it can recover)")
                         + switch("evidence_pacing_off", "Turn OFF evidence pacing (otherwise autopilot, the exit tuner, Smart Buy and the minimum-edge bars pace themselves by new settled results and by how sure the record is, not by the clock; every safety limit stays)")
@@ -24506,6 +24518,85 @@ def _start_ok(c, now, margin):
     return (c.get("kick") or 0) >= now + margin
 
 
+# ---- look-ahead (kill switch `look_ahead_off`, default False = on): full auto may also see the NEXT panel day's games
+# From 4 PM Pacific until the 4 AM change a daily league's games that start after today's panel ends (up to 24 hours later)
+# are priced apart from today's. ONLY single bets on them, ONLY as the extras of an approved panel, ONLY while full auto is on,
+# each tagged `ahead` and `ahead_day` (its own panel-day key). Every gate of a normal bet still applies (fal_filter, buy timing,
+# the closing-price veto, Smart Buy, FaShareGuard, the fresh price check, the daily cap, bankroll, loss limit, streak, open-bet
+# limit, Pause, the master switch). Extra checks, for these games only: Kalshi's book is two-sided and tight, both sides have a
+# sportsbook line, and that line is recent (line_stale only covers the last 4 hours). Reads the markets the pass already read:
+# no extra Kalshi page, no extra odds credit (odds_interest skips them); the per-league game cap bounds the work.
+LOOK_AHEAD = {"from_hour": 16, "to_hour": 4, "span": 24 * 3600, "max_games": 12, "max_items": 3, "share": 0.3,
+              "line_age": 3 * 3600, "max_spread": 0.06, "min_bid": 0.03}
+
+
+def look_ahead_on():
+    """The kill switch (`look_ahead_off`, default False): True when look-ahead may run; False when killed, junk or unreadable."""
+    try:
+        return kill_allows("look_ahead_off") is True
+    except Exception:
+        return False
+
+
+def look_ahead_window(now=None):
+    """True from 4 PM Pacific until the 4 AM change (when tomorrow's games are worth reading early)."""
+    t = dt.datetime.fromtimestamp(now or time.time(), PACIFIC)
+    return t.hour >= LOOK_AHEAD["from_hour"] or t.hour < LOOK_AHEAD["to_hour"]
+
+
+def look_ahead_budget(budget):
+    """The most all look-ahead bets together may use: a share of the panel budget (its own room, inside the real one)."""
+    return round(max(0.0, float(budget or 0)) * LOOK_AHEAD["share"], 2)
+
+
+def ahead_game_why(sd, now=None):
+    """None when a look-ahead game passes the extra checks, else why it is left out: 'one_sided' (not both sides priced),
+    'thin' (Kalshi's book has no bid or ask on a side, or the buy/sell gap is over max_spread, or the bid is under min_bid),
+    'no_line' (a side has no sportsbook line or chance) or 'old_line' (the line was read more than line_age ago, or unknown).
+    Applied to look-ahead games only; today's games keep their own rules."""
+    now = now or time.time()
+    two = [x for x in sd if not x.get("tie")]
+    if len(two) != 2:
+        return "one_sided"
+    for x in two:
+        ask, bid = x.get("p"), x.get("bid")
+        if not ask or bid is None or bid < LOOK_AHEAD["min_bid"] or bid >= ask or ask - bid > LOOK_AHEAD["max_spread"] + 1e-9:
+            return "thin"
+    for x in two:
+        if not x.get("src") or not x.get("fair"):
+            return "no_line"
+    for x in two:
+        at = x.get("line_at")
+        if not at or now - float(at) > LOOK_AHEAD["line_age"]:
+            return "old_line"
+    return None
+
+
+def ahead_singles(code, games, now=None):
+    """(candidates, funnel) for look-ahead: single bets on `games` (already priced, calibrated and not started) that pass
+    ahead_game_why, the soonest LOOK_AHEAD['max_games'] games per league. Each candidate carries ahead=True and ahead_day (the
+    panel day its game belongs to). Never raises past its caller's try."""
+    now = now or time.time()
+    fun, ok = Counter(), {}
+    for e, sd in sorted(games.items(), key=lambda kv: (_kick_ts(kv[1][0]) or 0)):
+        why = ahead_game_why(sd, now)
+        if why:
+            fun[why] += 1
+        elif len(ok) >= LOOK_AHEAD["max_games"]:
+            fun["capped"] += 1
+        else:
+            ok[e] = sd
+    out = []
+    for x in single_candidates(ok):
+        day = _panel_day(_kick_ts(x) or now)
+        c = _cand("single", code, [x], x["fair"], x["edge"] / (x["p"] + single_fee(x["p"])),
+                  f"Tomorrow's game: Kalshi charges {x['p'] * 100:.0f}¢ for a {x['fair']:.0%} chance.", price=x["p"],
+                  opp=opp_of(ok, x), ahead=True, ahead_day=day)
+        out.append(c)
+    fun["games"], fun["singles"] = len(ok), len(out)
+    return out, dict(fun)
+
+
 def drop_stale_lines(games, now=None):
     """Games not started yet whose sportsbook line is too old for how soon they start (line_stale): the line is
     dropped (src None, so no single, combo or closing price uses it; the chance falls back to Kalshi's own).
@@ -24528,8 +24619,21 @@ def panel_collect(book_snap, code, log=print):
     sportsbooks' chances; games already under way (when switched on) only with a fresh live chance
     (panel_live_games), never the pre-game one."""
     book = load_book_state(book_snap)
-    games, _, _ = week_games(fetch_markets())
+    ahead_on = False                                   # look-ahead: only a daily league, in the evening / overnight, switch on
+    try:
+        ahead_on = bool(code != "nfl" and by_day() and not CFG.get("next_day") and look_ahead_window() and look_ahead_on())
+    except Exception:
+        ahead_on = False
+    games, days_, _ = week_games(fetch_markets(), ahead=True) if ahead_on else week_games(fetch_markets())   # (the plain call is the unchanged one)
     attach_fair(games, book)
+    ahead_src = {}                                     # look-ahead: not-started games that start after today's panel ends
+    if ahead_on:
+        cut = _local_day_end()
+        for e, sd in games.items():
+            k = _kick_ts(sd[0])
+            if k and cut < k <= cut + LOOK_AHEAD["span"] and not any(started(x) for x in sd):
+                ahead_src[e] = sd
+        games = {e: sd for e, sd in games.items() if days_.get(e) != AHEAD_LABEL}   # today's flow never sees the extra day
     every = games
     games = {e: sd for e, sd in every.items() if not any(started(x) for x in sd)}
     fun = {"at": time.time(), "games": len(games), "started": len(every) - len(games)}
@@ -24568,6 +24672,25 @@ def panel_collect(book_snap, code, log=print):
             for x in two:
                 x["fair"] = round(x["fair"] * k, 4)
     fun["live"] = len(live)
+    ahead_c = []
+    if ahead_src:                                      # look-ahead singles: their own checks, kept apart from the shadows below
+        try:
+            for e, sd in ahead_src.items():
+                if days_.get(e) == AHEAD_LABEL:        # tomorrow's calendar day was not in pre_games: calibrate it the same way
+                    two = [x for x in sd if x.get("fair") and not x.get("tie")]
+                    for x in two:
+                        x["fair_book"] = x["fair"]
+                        x["fair"] = calib_fair(code, x["fair"], x.get("ticker"))
+                    if len(two) == 2:
+                        k = sum(x["fair_book"] for x in two) / max(sum(x["fair"] for x in two), 1e-6)
+                        for x in two:
+                            x["fair"] = round(x["fair"] * k, 4)
+            drop_stale_lines(ahead_src)                # within 4 hours of the start, the usual 45-minute line age
+            stamp_games(code, ahead_src)
+            ahead_c, fun["ahead"] = ahead_singles(code, ahead_src)
+        except Exception as err:
+            ahead_c = []
+            log(f"look-ahead {code}:", type(err).__name__, err)
     if code == FS["code"]:                             # the full-slate plan (built only; the Mac's pass decides whether to buy)
         try:
             FS_POOL[code] = (time.time(), fullslate_make(pre_games, code, total=len(every)) if fs_on() else None)
@@ -24662,6 +24785,9 @@ def panel_collect(book_snap, code, log=print):
                                            weeks=2))
         except Exception as err:
             log("two-week NFL:", type(err).__name__, err)
+    ids_ahead = {c["id"] for c in ahead_c}             # a look-ahead single replaces the same bet today's flow left as "later"
+    if ids_ahead or ahead_c:
+        cands = [c for c in cands if c["id"] not in ids_ahead] + ahead_c
     PANEL_POOL[code] = (time.time(), cands)
     fun["cands"] = dict(Counter(c["kind"] for c in cands))
     PANEL_FUNNEL[code] = fun
@@ -24975,7 +25101,7 @@ def funnel_words(fun):
     return out
 
 
-def build_panel(codes=None, budget=None, now=None, exclude=(), exclude_fams=()):
+def build_panel(codes=None, budget=None, now=None, exclude=(), exclude_fams=(), want_ahead=False, ahead_room=None):
     """Today's panel (and a couple of longer plays) from the latest candidates of each league. exclude: games
     to leave out (already bet on); exclude_fams: (game, family) pairs left out (a straight bet of that kind is held). budget given explicitly is used as-is (what's left for extras)."""
     now = now or time.time()
@@ -24986,7 +25112,7 @@ def build_panel(codes=None, budget=None, now=None, exclude=(), exclude_fams=()):
         base = float(CFG.get("bankroll", 300))
     day_end, nfl_end = _local_day_end(now), _nfl_week_end(now)
     idx = sport_pay_index()
-    today, longer = [], []
+    today, longer, ahead_pool = [], [], []
     drop = Counter()                                   # #341: what never reached the choice, and why
     for code, (at, cands) in PANEL_POOL.items():
         if codes and code not in codes:
@@ -25004,6 +25130,9 @@ def build_panel(codes=None, budget=None, now=None, exclude=(), exclude_fams=()):
             c = dict(c)
             if c["kind"] == "combo":                       # lean toward the sports that pay closest to fair (tie-break only)
                 c["prio"] = max(-0.01, min(0.01, 0.1 * (pay_index_of(idx, code, c["legs"]) - 1.0)))
+            if c.get("ahead"):                         # look-ahead single: never part of today's panel, offered apart below
+                ahead_pool.append(c)
+                continue
             end = nfl_end if code == "nfl" else day_end
             if c["last"] <= end:
                 today.append(c)
@@ -25067,11 +25196,32 @@ def build_panel(codes=None, budget=None, now=None, exclude=(), exclude_fams=()):
     sb_skipped += [dict(x, longer=True) for x in sb_long]
     out = {"at": now, "items": sorted(picked, key=lambda c: c["kick"] or 0), "longer": longer, "stats": stats,
            "budget": budget, "base": round(base, 2), "codes": codes or sorted(PANEL_POOL), "games": dict(PANEL_GAMES)}
+    if want_ahead and ahead_pool and look_ahead_on():  # look-ahead (only the approved panel's extras ask for it; drafts, views and the paper copy never get it): its own room (a share of what is left), its own games
+        try:
+            out["ahead"] = _ahead_items(ahead_pool, held, held_f, {e for c in picked for e in _events_of(c)},
+                                          look_ahead_budget(budget) if ahead_room is None else float(ahead_room), base, now)
+        except Exception as err:                       # never in the way of today's panel
+            console_note(f"look-ahead: {type(err).__name__}: {err}")
     if sb_skipped:
         out["sb_skipped"] = sb_skipped
     if guess:
         out["base_guess"] = True
     return out
+
+
+def _ahead_items(pool, held, held_f, used, room, base, now):
+    """The look-ahead bets this build offers (a list, maybe empty): from the look-ahead singles only, none on a game today's
+    panel or an open bet already has, chosen the way the panel is chosen but inside look_ahead_budget(budget) and
+    LOOK_AHEAD['max_items'] bets, then through the same low-credit and Smart Buy filters (skip-only). Stakes are the usual ones."""
+    cands = [c for c in pool if not _busy_hit(c, held, held_f) and not (used & set(_events_of(c)))]
+    cands = hide_contradicting(cands, lambda c: c.get("legs"))
+    if not cands or room < PANEL_OWN_MIN:
+        return []
+    picked, _ = choose_panel_nudged(cands, room, base, size=LOOK_AHEAD["max_items"])
+    picked = [c for c in picked if c.get("ahead")][:LOOK_AHEAD["max_items"]]
+    picked, _lc = low_credit_filter(picked, now)
+    picked, _sb = smart_buy_filter(picked, now)
+    return sorted(picked, key=lambda c: c["kick"] or 0)
 
 
 # ---- storage, approval and the Mac's buying (right after approval)
@@ -25757,6 +25907,11 @@ def panel_add(ids, view, stakes=None):
             if c["stake"] > room + 0.01:
                 skipped.append(c["legs"][0]["pick"])
                 continue
+            if c.get("ahead"):                            # look-ahead: switch on, and inside its own share of the panel budget
+                a_used = sum(float(i.get("stake") or 0) for i in cur["items"] if i.get("ahead") and i.get("state") in PANEL_LIVE)
+                if not look_ahead_on() or a_used + c["stake"] > look_ahead_budget(cur.get("budget") or CFG.get("panel_budget", PANEL["budget"])) + 0.01:
+                    skipped.append(c["legs"][0]["pick"])
+                    continue
             room -= c["stake"]
             g1, f1 = _busy_of([c])
             used |= g1
@@ -25946,14 +26101,17 @@ def _line_ok(x, f, p):
 
 
 def _replacement(c, p):
-    """A similar bet: same kind of risk (chance within 12 points), starting within 2 hours, no overlap."""
+    """A similar bet: same kind of risk (chance within 12 points), starting within 2 hours, no overlap. A look-ahead bet is
+    never swapped for another or into one: if its price moved it is skipped."""
+    if c.get("ahead"):
+        return None
     used, used_f = _busy_of([x for x in p["items"] if x.get("state") in ("scheduled", "buying", "bought", "paper", "check")])
     best = None
     for code, (at, cands) in PANEL_POOL.items():
         if time.time() - at > PANEL["fresh_age"]:
             continue
         for x in cands:
-            if not _qualifies(x) or not x.get("kick") or not _start_ok(x, time.time(), 15 * 60):
+            if x.get("ahead") or not _qualifies(x) or not x.get("kick") or not _start_ok(x, time.time(), 15 * 60):
                 continue
             if x.get("live") and time.time() - at > LIVE_POOL_AGE:
                 continue
@@ -26319,6 +26477,9 @@ def panel_exec(alert=None, log=print, paused=False, may_trade=True):
                 continue
             if (c.get("buy_at") or 0) > now:
                 continue                                  # approved before buying-at-once (#51): keeps the time it was approved under
+            if mode == "real" and c.get("ahead") and not look_ahead_on():
+                _set_items(day, mode, {c["id"]: {"state": "skipped", "note": "look-ahead was turned off"}})   # killed: a waiting look-ahead bet is never bought
+                continue
             picks = bet_text(c)
             if not _start_ok(c, now, 5 * 60):
                 f0 = _fresh(c) if live_panel_on() and not c.get("live") else None
@@ -27196,6 +27357,13 @@ def fa_set(on, override=False, reset_brake=False, limits=None, now=None, explici
     return True, "Full auto is OFF. Bets already approved still go; nothing new is approved.", {}
 
 
+def _fa_in_day(d, c, day):
+    """Whether a panel bet counts toward panel day `day`: it sits in that day's row, or it is a look-ahead bet whose own
+    day (`ahead_day`) is that day. A look-ahead bet bought tonight therefore counts toward tonight's numbers AND, after the 4 AM
+    change, toward the new day's cap, open bets and loss: it only ever counts in MORE places, never fewer."""
+    return d == day or (c.get("ahead_day") == day and bool(c.get("ahead")))
+
+
 def _fa_rows(now, days=None):
     """[(day, item)] for every real panel bet (restarted panels included): all history, or only the last `days` panel
     days when given. Bankroll free and the losing streak need all of it, or old losses would quietly drop out."""
@@ -27654,9 +27822,9 @@ def fa_check(st=None, paused=False, may_trade=True, now=None, read_positions=Fal
     rows = _fa_rows(now)                                  # all history: bankroll free and the streak count every loss
     recent = _panel_day(now - 10 * 86400)
     live = [(d, c) for d, c in rows if c.get("state") in PANEL_LIVE and d >= recent]   # spent/open stay a recent view
-    spent = round(sum(float(c.get("stake") or 0) for d, c in live if d == day), 2)
-    open_stake = round(sum(float(c.get("stake") or 0) for d, c in live if d == day and not c.get("result")), 2)   # (#646) only what is still at risk; a settled bet's loss is already in loss_today
-    open_n = sum(1 for d, c in live if not c.get("result") and (c.get("state") != "scheduled" or d == day))
+    spent = round(sum(float(c.get("stake") or 0) for d, c in live if _fa_in_day(d, c, day)), 2)
+    open_stake = round(sum(float(c.get("stake") or 0) for d, c in live if _fa_in_day(d, c, day) and not c.get("result")), 2)   # (#646) only what is still at risk; a settled bet's loss is already in loss_today
+    open_n = sum(1 for d, c in live if not c.get("result") and (c.get("state") != "scheduled" or _fa_in_day(d, c, day)))
     mine = {}
     grew = True                                           # a bet swapped in for one of ours (new id) is ours too: follow the whole chain
     while grew:                                           # (each pass only adds new keys, so it ends; no cap, no cycle can loop)
@@ -27682,9 +27850,9 @@ def fa_check(st=None, paused=False, may_trade=True, now=None, read_positions=Fal
         if (panel_pl(c, ddov) or 0) >= 0:
             break
         run += 1
-    loss_today = round(sum(panel_pl(c, ddov) or 0 for d, c in settled if d == day), 2)
-    split_today = any(id(c) in ddov for d, c in settled if d == day)   # DISPLAY ONLY: today's total uses a doubled position's split figure, so it can read worse than the per-bet rows
-    extra_loss = _fa_extra_loss([(d, c, f"{d}|{c.get('id')}" in mine) for d, c in live if d == day and c.get("result")])
+    loss_today = round(sum(panel_pl(c, ddov) or 0 for d, c in settled if _fa_in_day(d, c, day)), 2)
+    split_today = any(id(c) in ddov for d, c in settled if _fa_in_day(d, c, day))   # DISPLAY ONLY: today's total uses a doubled position's split figure, so it can read worse than the per-bet rows
+    extra_loss = _fa_extra_loss([(d, c, f"{d}|{c.get('id')}" in mine) for d, c in live if _fa_in_day(d, c, day) and c.get("result")])
     extra_loss = round(extra_loss + ltt_unclear_loss(day, st["day_loss"]), 2)   # an unclear live entry left the open states; its stake is still counted
     brake = st.get("brake") if isinstance(st.get("brake"), dict) else None
     legacy = bool(brake and brake.get("kind") == "streak")   # an older version's streak pause: now it is caution, never a stop
@@ -27871,6 +28039,8 @@ def _fa_candidates(st, real, now, caut, log, quiet=False):
             items = [c for c in items if _fa_overlap_ok(c, over)]
     else:
         return None
+    if not look_ahead_on():                               # look-ahead killed (or unreadable): an old look-ahead extra is never bought
+        items = [c for c in items if not c.get("ahead")]
     if fal_on(st):                                        # (#144) skip-only: what the learned numbers say to leave out
         try:
             gh = set()                                    # ids only the graduated share left out
@@ -28056,7 +28226,7 @@ class FaShareGuard:
                         grew = True
             for d, c in items:
                 # every bet bought today counts, open or already settled (a settled bet still used its share of the day)
-                if d != day or f"{d}|{c.get('id')}" not in mine:
+                if not _fa_in_day(d, c, day) or f"{d}|{c.get('id')}" not in mine:
                     continue
                 if not (c.get("state") in PANEL_LIVE or c.get("bought_at") or c.get("result")):
                     continue
@@ -28181,6 +28351,10 @@ def _full_auto_pass(paused=False, may_trade=True, now=None, log=print):
         log("full auto loss room unreadable: nothing approved:", type(err).__name__, err)
         return None
     taken, notes = 0.0, []
+    a_left, a_taken = 0.0, 0.0                           # look-ahead bets' own room: a share of the budget and of the cap, less what they already hold
+    if any(c.get("ahead") for c in items):
+        a_hold = sum(float(c.get("stake") or 0) for c in real.get("items", []) if c.get("ahead") and c.get("state") in PANEL_LIVE and not c.get("result"))
+        a_left = min(look_ahead_budget(budget), look_ahead_budget(v["cap"])) - a_hold
     feed = {}                                            # (slate PR 3b) OFF unless Pete turned `slate_feed` on AND the league's slate gate says QUALIFIES: only reorders / resizes the bets above
     items_orig = list(items)                             # (slate PR 3b) the normal order, for the feed-off comparison below
     if slate_feed_on():
@@ -28201,6 +28375,11 @@ def _full_auto_pass(paused=False, may_trade=True, now=None, log=print):
                     fd["fell_back"] = True                # the slate's size would not pass a check: it stays at the feed-off size
                 else:
                     s = s2
+        if c.get("ahead"):                                # look-ahead: never more than its own share of the budget and the cap
+            s_a = min(s, max(0.0, a_left - a_taken))
+            if s_a < s - 1e-9:
+                s = s_a if s_a >= PANEL_OWN_MIN else 0.0
+                why_g = guard.why(c, s) if guard else None
         if why_g:
             notes.append(slate_feed_guard_note(c, guard, why_g))   # (written after the feed decision below, so a bet that is bought never shows as skipped)
             continue                                      # (#145 step 6) over its league's / bet type's share of the day's cap: left out, not an open-slot skip
@@ -28212,6 +28391,8 @@ def _full_auto_pass(paused=False, may_trade=True, now=None, log=print):
             notes.append((c, why0, {"min": PANEL_OWN_MIN, "open_slots": slots}))
             continue
         ids.append(c["id"])
+        if c.get("ahead"):
+            a_taken += s
         if guard:
             guard.take(c, s)
         if abs(s - normal) > 0.005:
@@ -46719,7 +46900,16 @@ def panel_pass(log=print):
         ex, ex_f = _busy_of(active)
         ex |= {e for x in sk if not x.get("credits") for e in x.get("events") or []}   # room; a credits skip's
         # game may come back as an extra (Pete's Add) once it is near or has a sharp line, inside the same budget
-        x = build_panel(budget=max(left, 0), exclude=ex, exclude_fams=ex_f)
+        full_b = float(real.get("budget") or CFG.get("panel_budget", PANEL["budget"]))
+        x = build_panel(budget=max(left, 0), exclude=ex, exclude_fams=ex_f, want_ahead=True,
+                        ahead_room=min(max(left, 0.0), look_ahead_budget(full_b)))   # its own share of the WHOLE budget, never more than what is left
+        ahead_x = []
+        if x.get("ahead") and look_ahead_on():         # look-ahead: only while full auto is on, and only as extras of an approved panel
+            try:
+                ahead_x = list(x["ahead"]) if fa_state()["on"] else []
+            except Exception:
+                ahead_x = []
+        x["items"] = list(x["items"]) + [c for c in ahead_x if all(c["id"] != i["id"] for i in x["items"])]
         # only a skipped, swapped or left-out bet may come back if it's good again; today's panel is read again
         # here because building took a while and an Add may have landed meanwhile
         x["items"] = _extras_filter(x["items"], panel_get("real") or real)
@@ -46727,7 +46917,7 @@ def panel_pass(log=print):
 
         def put(old, st):
             told = set((old or {}).get("told", [])) if old and _panel_day(old["at"]) == _panel_day(x["at"]) else set()
-            told_box["new"] = [c for c in x["items"] if c["id"] not in told]
+            told_box["new"] = [c for c in x["items"] if c["id"] not in told and not c.get("ahead")]   # (look-ahead bets are full auto's, not a "new good bet" ping)
             x["told"] = sorted(told | {c["id"] for c in x["items"]})
             return x, "draft"
         panel_tx(_panel_day(x["at"]), "extra", put)
