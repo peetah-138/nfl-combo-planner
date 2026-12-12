@@ -10,8 +10,9 @@ b,strong,small,.kpi,.hs,.mini,.gc .rd,.hk,.pts,.chg,.pl,.up,.dn{font-variant-num
 /* 3. Card depth: a hairline highlight on top plus two soft shadows, so cards sit above the page instead of outlined on it */
 .card,.kpis.hero,.kpi,.gc,.ccard,.dcard{box-shadow:inset 0 1px 0 rgba(255,255,255,.05),0 1px 2px rgba(0,0,0,.22),0 10px 24px -16px rgba(0,0,0,.55)}
 @media (prefers-color-scheme:light){
- .card,.kpis.hero,.kpi,.gc,.ccard,.dcard{box-shadow:inset 0 1px 0 rgba(255,255,255,.9),0 1px 2px rgba(16,24,40,.06),0 12px 28px -18px rgba(16,24,40,.28)}}
-.kpis.hero .kpi{box-shadow:none}
+ :root:not([data-theme="dark"]) :is(.card,.kpis.hero,.kpi,.gc,.ccard,.dcard){box-shadow:inset 0 1px 0 rgba(255,255,255,.9),0 1px 2px rgba(16,24,40,.06),0 12px 28px -18px rgba(16,24,40,.28)}}
+:root[data-theme="light"] :is(.card,.kpis.hero,.kpi,.gc,.ccard,.dcard){box-shadow:inset 0 1px 0 rgba(255,255,255,.9),0 1px 2px rgba(16,24,40,.06),0 12px 28px -18px rgba(16,24,40,.28)}   /* the app's own theme switch (data-theme) wins over the phone's setting, either way */
+:root:root .kpis.hero .kpi{box-shadow:none}
 
 /* 4. Press feel: cards and rows sink a hair under the finger (the .prs class comes from common.js, :active covers a mouse), and spring back */
 .gc.prs,.card[onclick].prs,.ccard.prs,.dcard.prs,.trow.prs{transform:scale(.982)}

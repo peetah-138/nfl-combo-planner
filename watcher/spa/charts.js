@@ -20,7 +20,7 @@ function valueChart(off,cost,pays){if(!off||off.length<2)return '<div class="m" 
   end:el=>{const r=el.closest('.chartbox')&&el.closest('.chartbox').querySelector('.vcread');if(r){r.classList.remove('on');r.textContent=idle;}}};
  return `<div class="key"><span><i style="background:var(--acc)"></i>Worth holding</span><span><i style="background:var(--yes)"></i>Kalshi offer</span><span><i style="background:var(--mute)"></i>You paid</span></div>
  <div class="vcread m" aria-live="off">${idle}</div>
- <div class="scrub vcs" data-scrub="vc" role="img" aria-label="Value of this combo over time. Drag a finger along it to read each point."><i class="scrl"></i><i class="scrd" style="background:var(--acc)"></i><svg viewBox="0 0 ${W} ${H}">${ticks.map(v=>`<line x1="${pl}" x2="${W-8}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--line)"/><text x="${pl-6}" y="${Y(v)+4}" text-anchor="end" font-size="11" fill="var(--mute)">${money(v)}</text>`).join('')}
+ <div class="scrub vcs" data-scrub="vc" tabindex="0" role="group" aria-label="Value of this combo over time. Drag a finger along it, or use the left and right arrow keys, to read each point."><i class="scrl"></i><i class="scrd" style="background:var(--acc)"></i><svg viewBox="0 0 ${W} ${H}">${ticks.map(v=>`<line x1="${pl}" x2="${W-8}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--line)"/><text x="${pl-6}" y="${Y(v)+4}" text-anchor="end" font-size="11" fill="var(--mute)">${money(v)}</text>`).join('')}
   <line x1="${pl}" x2="${W-8}" y1="${Y(cost)}" y2="${Y(cost)}" stroke="var(--mute)" stroke-dasharray="4 4"/>
   <path d="${line('hold')}" fill="none" stroke="var(--acc)" stroke-width="2.2" stroke-linejoin="round"/>
   <path d="${line('offer')}" fill="none" stroke="var(--yes)" stroke-width="2" stroke-linejoin="round" opacity=".9"/>

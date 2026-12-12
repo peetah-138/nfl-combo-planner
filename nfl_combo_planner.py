@@ -610,6 +610,25 @@ class file_lock:
         return False
 
 
+LOCK_BUSY = {"n": 0}
+
+
+def lock_safe(default, where):
+    """For a caller that must not crash when a file lock is not free in time: it fails closed (the change is NOT made; `default` comes back)
+    and writes one count-only line (never a name, a ticker or an amount)."""
+    def deco(fn):
+        def wrapper(*a, **k):
+            try:
+                return fn(*a, **k)
+            except FileLockTimeout:
+                LOCK_BUSY["n"] += 1
+                console_note("file lock busy: %s skipped (%d so far)" % (where, LOCK_BUSY["n"]))
+                return default() if callable(default) else default
+        wrapper.__name__, wrapper.__doc__, wrapper.__wrapped__ = fn.__name__, fn.__doc__, fn
+        return wrapper
+    return deco
+
+
 # ---- the device's role and the Pause switch, as the watcher sets them (issue #143)
 ROLE_BACKUP = os.environ.get("COMBO_ROLE") == "backup"   # the Pi: alerts only, never an order from this copy
 TRADING_PAUSED = None             # the watcher / web app set a callable: True while Pause (from an alert) is on
@@ -10238,6 +10257,7 @@ def _hedge_state(now=None):
     return st
 
 
+@lock_safe(False, "hedge dismiss")
 def hedge_dismiss(ticker, now=None):
     """DISPLAY ONLY: hide this combo's hedge card for today (Pete tapped Dismiss). Remembers what the hedge would lock in and
     cost right now; `hedge_dismissed` says when it has moved enough to show again. Places, cancels and blocks nothing:
@@ -22002,6 +22022,7 @@ def _idea_seen(v):
     return {"price_c": round(p, 1), "edge": round(e, 4)} if 0 < p < 100 and -1 < e < 1 else None
 
 
+@lock_safe(lambda: {"n": 0, "ids": []}, "idea dismiss")
 def idea_dismiss(ids=None, everything=False, bought=False, now=None, seen=None):
     """Hide ideas Pete passed on: each stays hidden until its edge improves by 3 points or its price drops 2 cents, or
     until tomorrow. `bought` ideas never come back. `everything` = every idea on the list (Clear all). Only ideas
@@ -22064,6 +22085,7 @@ def idea_mark_bought(legs, now=None, unsure=False):
         return False
 
 
+@lock_safe(lambda: {"n": 0}, "idea undismiss")
 def idea_undismiss(ids=None, everything=False, now=None):
     """Take dismissals back (the Undo on the toast, or 'show them again'). Ids are the ideas' stable ids."""
     now = now or time.time()
@@ -42618,10 +42640,11 @@ def chooser_grad_spend(t, value, now=None, kind=""):
         _grad_pend_save()
 
 
-def chooser_grad_release(t):
-    """A sale that did not go through gives its approved spend back."""
+def chooser_grad_release(t, kind=""):
+    """A sale that did not go through gives its approved spend back (a double down's is kept under `t|dd`, see chooser_grad_spend)."""
+    k = t + "|" + kind if kind else t
     with GRAD_LOCK:
-        CH_GRAD["pend"] = [x for x in CH_GRAD["pend"] if x[1] != t]
+        CH_GRAD["pend"] = [x for x in CH_GRAD["pend"] if x[1] != k]
         _grad_pend_save()
 
 
@@ -44010,7 +44033,7 @@ def chooser_dd_act(t, h, pick, out):
         if not doubled_claim(t):                         # the ONE try: from here on this combo is never doubled again, whatever happens
             return skip("already doubled down once", True)
         if dsrc == "explore":
-            chooser_grad_spend(t, s, now)
+            chooser_grad_spend(t, s, now, kind="dd")      # its own key (`t|dd`): a later sale's spend or release on the same combo never touches it
 
         claimed = {}
 
@@ -44042,7 +44065,7 @@ def chooser_dd_act(t, h, pick, out):
             doubled_set(t, {"skipped": "refused", "bought": "bought", "check": "check"}[state])
         last = DD_LAST.pop(t, None) or {}
         if dsrc == "explore" and ok is False:
-            chooser_grad_release(t)                      # nothing was bought: the approved spend goes back
+            chooser_grad_release(t, kind="dd")           # nothing was bought: the approved spend goes back
         rec = {"combo": lab, "ticker": t, "kind": "combo", "side": "yes", "why": "chooser double down", "chance": round(h["p"], 4),
                "picks_left": [round(c, 3) for c, _, _ in h.get("legs_left") or []], "live": True,
                "chooser": {"league": pick.get("league"), "gain_c": pick.get("gain_c"), "source": dsrc, "stake": round(s, 2)},
@@ -44990,6 +45013,7 @@ def epc_gate(name, now, min_new, floor, backstop=None):
             return None
         last = EPC["mark"].get(name)
         if name in EPC["at"] and backstop is not None and now - EPC["at"][name] >= backstop:
+            EPC["mark"][name], EPC["at"][name] = cum, now      # the caller's clock takes this look: restart the evidence clock, so pacing resumes (a stale stamp used to leave it off for good)
             return None
         if name in EPC["at"] and now - EPC["at"][name] < floor:
             return False
@@ -45630,6 +45654,7 @@ def lcs_tick(now=None):
         return []
 
 
+@lock_safe(None, "loss cut undo")
 def lcs_undo(lg, now=None):
     """Pete's Undo: the veto back off for the league and held off AP_HOLD (14 days)."""
     now = now or time.time()
@@ -46023,6 +46048,7 @@ def sell_bar_tick(now=None):
         return []
 
 
+@lock_safe(None, "sell bar undo")
 def sell_bar_undo(lg, now=None):
     """Pete's Undo: puts the league back to its previous number and holds it there AP_HOLD (14 days)."""
     now = now or time.time()
@@ -46039,6 +46065,7 @@ def sell_bar_undo(lg, now=None):
     return v
 
 
+@lock_safe(None, "sell bar freeze")
 def sell_bar_freeze(lg, on=True):
     with file_lock(SBAR_FILE):
         if _sbar_damaged():
