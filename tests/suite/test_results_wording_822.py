@@ -73,6 +73,11 @@ with sync_playwright() as pw:
             t = pg.inner_text("#main .card.err")
             if "Kalshi account" not in t: bad(f"[{scheme}] the server's own words should show: {t}")
             if "Your Mac is still working" in t: bad(f"[{scheme}] the error should not point at the Mac: {t}")
+        # the generic first-build answer (warming) is a loading state, not an error card
+        serve({"error": "Results are still being worked out. Try again in a moment.", "building": True, "warming": True})
+        pg.evaluate(reset)
+        seen("!!document.querySelector('#warmnote')", "the warming answer should show the loading note")
+        if pg.evaluate("!!document.querySelector('#main .card.err')"): bad(f"[{scheme}] a warming answer showed the error card")
         # an error without building:true keeps the old wording
         serve({"error": "something odd"})
         pg.evaluate(reset)
@@ -90,14 +95,14 @@ with sync_playwright() as pw:
         serve(dict(RES, stale=True, age=300, moved=True, failed=True))
         pg.evaluate(reset)
         pg.wait_for_function("S.res&&S.res.stale", timeout=10000)
-        pg.evaluate("S.resTries=4;render()")
+        pg.evaluate("S.resTries=10;render()")
         t = note()
         for want in ("reach Kalshi", "tap to try again", "5 minutes ago", "may have changed"):
             if want not in t: bad(f"[{scheme}] the give-up note after a Kalshi outage should keep {want!r}: {t}")
         serve(dict(RES, stale=True, age=300))
         pg.evaluate(reset)
         pg.wait_for_function("S.res&&S.res.stale", timeout=10000)
-        pg.evaluate("S.resTries=4;render()")
+        pg.evaluate("S.resTries=10;render()")
         t = note()
         for want in ("refresh just now", "tap to try again", "5 minutes ago"):
             if want not in t: bad(f"[{scheme}] the give-up note for another failure should keep {want!r}: {t}")

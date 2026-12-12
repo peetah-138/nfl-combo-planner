@@ -12,7 +12,7 @@ function kpiTiles(d){const pl=d.pl||0,won=d.won||0,cashed=d.cashed||0;
   <div class="kpi"><span>Best result</span><b class="${d.best==null?'':rcls(d.best)}" ${d.best!=null?`data-num="r:best" data-v="${Math.abs(d.best).toFixed(2)}" data-pre="${d.best>=0?'+':'−'}" data-still="1"`:''}>${srmoney(d.best)}</b></div>
   <div class="kpi"><span>Won</span><b>${won}</b></div>
   <div class="kpi"><span>Cashed out</span><b>${cashed}</b></div></div>`;}
-function renderResults(){const d=S.res;const m=$('#main');if(!d){m.innerHTML=(S.lerr||{}).results?errCard('results'):resultsSkel();return;}
+function renderResults(){const d=S.res;const m=$('#main');if(!d){m.innerHTML=(S.lerr||{}).results?errCard('results'):(S.resWarm?`<div id="warmnote" class="m stalenote still" role="status"><div><div>Getting your results ready\u2026 this can take up to a minute the first time. It will fill in by itself.</div></div></div>`:'')+resultsSkel();return;}
  if(S.scrub){S.resDirty=true;return;}
  const sh=d.shadow;
  m.innerHTML=`<div class="grid"><div>${dayPanel(d)}${!d.settled&&!(d.history||[]).length&&d.board===undefined?`<div class="card empty" data-ic="📊" style="margin-bottom:16px"><b>No results yet</b>Profit and what's working fill in as bets settle.<br><button class="btn acc" onclick="go('build')">See today's bets</button></div>`:''}${pbBlock(d.board===undefined?null:d.board,S.an)}${d.board&&d.board.n||!d.settled?'':kpiTiles(d)}
