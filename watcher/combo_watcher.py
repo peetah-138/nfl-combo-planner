@@ -4502,6 +4502,17 @@ def webapp_main():
             # feed just drops the strip. Logged once per game like the engine's live-score paths.
             A.klive_log_once("gamedetail", t, err)
             detail = None
+        # Live rink scene (display only, NHL only): its own small ESPN fetch + cache, no prices, nothing learned from it.
+        scene = None
+        try:
+            if leg and leg.get("state") == "live" and A.ticker_sport(t) == "nhl":
+                full = A.leg_score(leg)
+                hs = A.hockey_scene(full.get("game"), "nhl") if full and full.get("game") else {}
+                if hs:
+                    scene = {"sport": "nhl", **hs}
+        except (requests.RequestException, ValueError, TypeError, AttributeError, KeyError) as err:
+            A.klive_log_once("hockeyscene", t, err)
+            scene = None
         buy = []                                         # the two pinned Buy buttons: each team's Kalshi price now
         try:
             if leg and leg.get("kind") in (None, "win") and leg.get("state") != "over" and leg.get("phase") != "over" \
@@ -4515,7 +4526,7 @@ def webapp_main():
             A.klive_log_once("gamebuy", t, err)
             buy = []
         return jsonable({"leg": leg, "combos": combos, "story": story, "whatif": wi, "start": start,
-                         "detail": detail, "buy": buy, "fresh": freshness()})
+                         "detail": detail, "scene": scene, "buy": buy, "fresh": freshness()})
 
     def api_game_warm(t):
         """Warm one live football game's page data in the background (display only; the Games tab calls this when a card

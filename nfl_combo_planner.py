@@ -10334,6 +10334,134 @@ def game_detail(event_id, code, max_age=6, budget=None):
     return game_extras(out, path, event_id, budget)
 
 
+HOCKEY_SCENE = {}        # event id -> (fetched at, parsed scene); display only, its own cache, never touches GAME_DETAIL
+HOCKEY_SCENE_AGE = 8     # seconds a parsed scene is reused (the page polls every few seconds; this keeps ESPN to ~1 call per 8s per open game)
+
+
+def _clock_secs(txt):
+    """'12:34' -> 754 (also '0.0' / '45.2' seconds-only forms). None when it is not a clock."""
+    m = re.fullmatch(r"\s*(?:(\d{1,2}):)?(\d{1,2})(?:\.\d)?\s*", str(txt or ""))
+    if not m:
+        return None
+    return int(m.group(1) or 0) * 60 + int(m.group(2))
+
+
+def _parse_hockey_scene(data):
+    """Pure parser for the ESPN NHL summary -> the little facts the rink scene draws. Honest by construction:
+    a power play is named only when ESPN's own strength tag on the latest ordinary play says so; the penalty
+    countdown and the 5v4/5v3 label appear only when the penalty list explains the state without guessing
+    (one or two unmatched minors in this period, none against the other side, no power-play goal since).
+    Anything murky is shown as plain 'Power play' with no clock. {} on any malformed input."""
+    try:
+        comp = data["header"]["competitions"][0]
+        st = comp["status"]
+        if (st.get("type") or {}).get("state") != "in":
+            return {}
+        period = int(st.get("period") or 0)
+        remain = _clock_secs(st.get("displayClock"))
+        if period < 1 or remain is None:
+            return {}
+        side_of, abbr_of = {}, {}
+        for c in comp["competitors"]:
+            tid = str((c.get("team") or {}).get("id") or c.get("id") or "")
+            if tid and c.get("homeAway") in ("home", "away"):
+                side_of[tid] = c["homeAway"]
+                abbr_of[c["homeAway"]] = (c.get("team") or {}).get("abbreviation") or ""
+        if len(side_of) != 2:
+            return {}
+        plays = [p for p in (data.get("plays") or []) if isinstance(p, dict)]
+        plen = 1200 if period <= 3 else 300
+        elapsed = plen - remain if 0 <= remain <= plen else None
+        goals = sum(1 for p in plays if p.get("scoringPlay"))
+        out = {"period": period, "goals": goals, "home": abbr_of.get("home", ""), "away": abbr_of.get("away", ""), "pp": None}
+        if goals:
+            lg = [p for p in plays if p.get("scoringPlay")][-1]
+            out["last_goal"] = side_of.get(str((lg.get("team") or {}).get("id")))
+        # 1) who is on the power play right now: ESPN's strength tag on the newest NON-penalty play (penalty rows are tagged unreliably)
+        pp_side = None
+        for p in reversed(plays):
+            pen = (p.get("type") or {}).get("penaltyMinutes")
+            sg = ((p.get("strength") or {}).get("abbreviation") or "")
+            if pen or not sg:
+                continue
+            if (p.get("period") or {}).get("number") != period:
+                break
+            t_el = _clock_secs((p.get("clock") or {}).get("displayValue"))
+            if elapsed is None or t_el is None or elapsed - t_el > 90 or elapsed - t_el < -2:
+                break                                               # too old to trust: the power play may have ended since
+            side = side_of.get(str((p.get("team") or {}).get("id")))
+            if side and sg == "power-play":
+                pp_side = side
+            elif side and sg == "short-handed":
+                pp_side = "home" if side == "away" else "away"
+            break
+        if not pp_side:
+            return out
+        pk_side = "home" if pp_side == "away" else "away"
+        pp = {"side": pp_side, "abbr": abbr_of.get(pp_side, ""), "men": None, "ends_at": None}
+        out["pp"] = pp
+        if period > 3 or elapsed is None:
+            return out                                              # overtime is 3v3: no man count, no timer
+        # 2) a countdown only when the penalty list fully explains it
+        act, murky = [], False
+        for p in plays:
+            ty = p.get("type") or {}
+            if not ty.get("penaltyMinutes") or (p.get("period") or {}).get("number") != period:
+                continue
+            e = _clock_secs((p.get("clock") or {}).get("displayValue"))
+            mins = str(ty.get("penaltyMinutes"))
+            if e is None:
+                murky = True
+                continue
+            if ty.get("penaltyType") == "Minor" and mins == "2":
+                if e <= elapsed < e + 120:
+                    act.append((side_of.get(str((p.get("team") or {}).get("id"))), e))
+            elif e <= elapsed < e + 300:
+                murky = True                                        # a major / double minor / misconduct in the last 5 minutes: not explainable
+        against_pk = [e for s, e in act if s == pk_side]
+        against_pp = [e for s, e in act if s == pp_side]
+        if murky or against_pp or not against_pk or len(against_pk) > 2:
+            return out
+        first = min(against_pk)
+        for p in plays:                                             # a power-play goal since the first minor started ends the earliest one
+            if p.get("scoringPlay") and (p.get("period") or {}).get("number") == period:
+                e = _clock_secs((p.get("clock") or {}).get("displayValue"))
+                if e is not None and e >= first and side_of.get(str((p.get("team") or {}).get("id"))) == pp_side:
+                    return out
+        pp["men"] = "5v3" if len(against_pk) == 2 else "5v4"
+        pp["ends_at"] = remain - (min(against_pk) + 120 - elapsed)  # game-clock value (remaining, seconds) at which the sooner minor expires
+        if pp["ends_at"] < 0:
+            pp["men"], pp["ends_at"] = None, None                   # would run into the next period: stop claiming a timer
+        return out
+    except (KeyError, IndexError, TypeError, ValueError, AttributeError):
+        return {}
+
+
+def hockey_scene(event_id, code, max_age=HOCKEY_SCENE_AGE):
+    """The live rink scene's facts for one NHL game (display only). {} for any other league, a bad id, a game not in progress,
+    or any feed trouble. Its own cache and its own ESPN fetch; it never calls wp_hist_ingest and never reads or writes prices."""
+    import time
+    path = (SPORTS.get(code) or {}).get("espn") or ""
+    if code != "nhl" or "hockey/" not in str(path) or not event_id or not re.fullmatch(r"[0-9]+", str(event_id)):
+        return {}
+    got = HOCKEY_SCENE.get(event_id)
+    if got and time.time() - got[0] < max_age:
+        return got[1]
+    out = {}
+    try:
+        r = requests.get(f"https://site.api.espn.com/apis/site/v2/sports/{path}/summary", params={"event": str(event_id)}, timeout=8)
+        data = r.json() if r.ok else {}
+        out = _parse_hockey_scene(data) if data else {}
+    except (requests.RequestException, ValueError, TypeError, AttributeError) as err:
+        klive_log_once("hockeyscene", event_id, err)
+        out = got[1] if got and time.time() - got[0] < 120 else {}
+    now = time.time()
+    for k in [k for k, v in list(HOCKEY_SCENE.items()) if now - v[0] > GAME_DETAIL_KEEP]:
+        HOCKEY_SCENE.pop(k, None)
+    HOCKEY_SCENE[event_id] = (now, out)
+    return out
+
+
 GAME_WARM = {"lock": threading.Lock(), "ev": {}, "busy": 0, "stamps": []}
 WARM_MIN = 30             # seconds before the same game is warmed again
 WARM_AGE = 60             # a warm read may reuse a summary up to this old (the page itself polls at 6 s)
