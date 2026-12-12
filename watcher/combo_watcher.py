@@ -4198,7 +4198,8 @@ def webapp_main():
                 dd = days.setdefault(x["day"], {"day": x["day"], "week": x["week"], "pl": 0.0, "n": 0, "won": 0, "cashed": 0, "lost": 0})
                 dd["pl"] += x["pl"]
                 dd["n"] += 1
-                dd[x["status"]] += 1
+                if x["status"] in dd:        # an unknown status counts in n only, never a KeyError
+                    dd[x["status"]] += 1
             hist = []
             for a in sorted(done, key=lambda a: (realized[a["ticker"]][0] or "", when.get(a["ticker"], (0, 0))[0] or 0), reverse=True)[:400]:
                 names = []

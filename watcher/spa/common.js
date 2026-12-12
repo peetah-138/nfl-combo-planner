@@ -400,7 +400,7 @@ async function load(v,fresh){const G=p=>api(p,undefined,{view:v});try{warm(v);
   const fresh_=(t,ms)=>t&&Date.now()-t<ms;
   if(!(S.an&&fresh_(S.anAt,60000)))G('/app/api/analytics').then(a=>{S.an=a;S.anAt=Date.now();cput('analytics',a);if(S.view==='results')renderResults();}).catch(()=>{});
   if(!(S.pr&&!S.pr.computing&&fresh_(S.prAt,30000)))G('/app/api/promote').then(a=>{S.pr=a;S.prAt=Date.now();if(S.view==='results')renderResults();if(a&&a.computing&&!S.prTry){S.prTry=1;setTimeout(()=>{S.prTry=0;if(S.view==='results')G('/app/api/promote').then(b=>{S.pr=b;S.prAt=Date.now();if(S.view==='results')renderResults();}).catch(()=>{});},7000);}}).catch(()=>{});}
- if(v==='games'){S.games=await api('/app/api/games');cput('games',S.games);frSet('N',S.games.fresh);}
+ if(v==='games'){S.games=await api('/app/api/games');S.gamesAt=Date.now();cput('games',S.games);frSet('N',S.games.fresh);}
  if(v==='settings'){const [st,mac,pk]=await Promise.all([api('/app/api/settings?lg='+(S.slg||S.lg)),LOCAL?api('/app/mac',{a:'status'}).catch(()=>null):api('/app/mac-info',{}).catch(()=>null),api('/app/push',{a:'key'}).catch(()=>null)]);S.set=st;S.mac=mac;S.pk=pk;await fidLoad();try{const pp=await api('/app/api/panel?v=all');S.panelCuts=pp.cutoffs;S.skim={reserved:pp.reserved}}catch(e){}
   try{const reg=navigator.serviceWorker&&await navigator.serviceWorker.getRegistration();const sub=reg&&reg.pushManager&&await reg.pushManager.getSubscription();S.pushOn=!!sub;}catch(e){S.pushOn=false;}}
  if(S.lerr)delete S.lerr[v];if(S.errSaid)delete S.errSaid[v];if(S.stale&&!(v==='results'&&S.res&&S.res.stale))delete S.stale[v];if(S.view===v)render();}catch(e){if(e===ABORTED)return;if(e)console.log(e);
