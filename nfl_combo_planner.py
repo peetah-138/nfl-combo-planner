@@ -60556,9 +60556,44 @@ def sp_export(now=None):
 def _sp_git(args, cwd, timeout=90):
     import subprocess
     env = dict(os.environ, GIT_TERMINAL_PROMPT="0")
-    r = subprocess.run(["git", "-c", "user.name=combo-pool", "-c", "user.email=pool@invalid"] + args, cwd=cwd, capture_output=True, text=True,
+    r = subprocess.run(["git", "-c", "user.name=combo-pool", "-c", "user.email=pool@invalid", "-c", "core.symlinks=false"] + args, cwd=cwd, capture_output=True, text=True,
                        timeout=timeout, env=env)
     return r.returncode == 0, ((r.stdout or "") + (r.stderr or ""))[-300:]
+
+
+def _sp_copy_in(root, sub, pseudo, src, name):
+    """Copy one outbox file to <root>/<sub>/<pseudo>/<name> without ever following a link in a shared (possibly attacker-writable) folder: refuses when
+    `sub` or the id folder is a symlink or resolves outside the pool root, replaces a symlinked destination instead of writing through it, and opens
+    the destination with O_NOFOLLOW. False = refused (nothing written)."""
+    base = os.path.realpath(root)
+    d1 = os.path.join(base, sub)
+    if os.path.islink(d1):
+        return False
+    os.makedirs(d1, exist_ok=True)
+    d = os.path.join(d1, pseudo)
+    if os.path.islink(d):
+        return False
+    os.makedirs(d, exist_ok=True)
+    if not os.path.realpath(d).startswith(base + os.sep) or os.path.realpath(d1) != d1:
+        return False
+    dst = os.path.join(d, name)
+    if os.path.islink(dst):
+        os.unlink(dst)
+    with open(src, "rb") as f:
+        data = f.read()
+    fd = os.open(dst, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0), 0o600)
+    with os.fdopen(fd, "wb") as g:
+        g.write(data)
+    return True
+
+
+def _sp_pack_path(root):
+    """The pack file inside the pool root, or None when it is missing, or it (or its folder) is a symlink, or it resolves outside the root."""
+    base = os.path.realpath(root)
+    d, f = os.path.join(base, "pack"), os.path.join(base, "pack", "analysis_pack.json")
+    if os.path.islink(d) or os.path.islink(f) or not os.path.isfile(f):
+        return None
+    return f if os.path.realpath(f).startswith(base + os.sep) else None
 
 
 def sp_sync(now=None, exp=None):
@@ -60588,14 +60623,12 @@ def sp_sync(now=None, exp=None):
         else:
             st["why"] = "no pool set up"
             return st
-        import shutil
         if os.path.isdir(out):
             for fn in sorted(os.listdir(out)):
                 sub = "contrib" if fn.startswith("cells_") else "ticks" if fn.startswith("ticks_") else None
-                if sub:
-                    d = os.path.join(root, sub, pseudo)
-                    os.makedirs(d, exist_ok=True)
-                    shutil.copyfile(os.path.join(out, fn), os.path.join(d, fn.split("_", 1)[1]))
+                if sub and not _sp_copy_in(root, sub, pseudo, os.path.join(out, fn), fn.split("_", 1)[1]):
+                    st["why"] = "unsafe pool folder"
+                    return st
         if conf["remote"]:
             _sp_git(["add", "--", "contrib/" + pseudo, "ticks/" + pseudo], root)
             changed = not _sp_git(["diff", "--cached", "--quiet"], root)[0]
@@ -60606,8 +60639,8 @@ def sp_sync(now=None, exp=None):
                     st["why"] = "couldn't send"
                     return st
         st["sent"] = True
-        pk = os.path.join(root, "pack", "analysis_pack.json")
-        if os.path.exists(pk):
+        pk = _sp_pack_path(root)
+        if pk:
             r = sp_import_pack(pk, now)
             st["got"] = bool(r.get("ok"))
             st["why"] = r.get("why") or ""
@@ -60742,7 +60775,7 @@ def sp_import_pack(path, now=None):
     try:
         if not sp_on():
             return {"ok": False, "why": "off"}
-        if os.path.getsize(path) > SP["pack_bytes"]:
+        if os.path.islink(path) or os.path.getsize(path) > SP["pack_bytes"]:
             return {"ok": False, "why": "unreadable"}
         with open(path, encoding="utf-8") as f:
             raw = json.load(f)

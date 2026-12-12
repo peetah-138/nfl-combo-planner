@@ -360,6 +360,56 @@ def G():
     ok("G folder: sent", st["sent"] and os.path.isdir(os.path.join(folder, "contrib", E.sp_pseudonym())), st)
     os.makedirs(os.path.join(folder, "pack")); json.dump(signed(pack_body()), open(os.path.join(folder, "pack", "analysis_pack.json"), "w"))
     ok("G folder: pack fetched", E.sp_sync(NOW, ex)["got"])
+    # symlinks in a shared folder are never followed
+    def outbox_for(folder):
+        fresh(); E.sp_ledger_cells = lambda now: E.sp_cells_from_rows(rows(), now); E.lr_path = lambda: os.path.join(E.HERE, "none.db")
+        json.dump({"dir": folder, "analyst_pubkey": PUB}, open(os.path.join(E.HERE, "combo_sharedpool.json"), "w"))
+        return E.sp_export(NOW)
+    f1, away = tempfile.mkdtemp(), tempfile.mkdtemp()
+    os.symlink(away, os.path.join(f1, "contrib"))
+    ex = outbox_for(f1); st = E.sp_sync(NOW, ex)
+    ok("G symlinked sub-folder refused, nothing written through it", st["sent"] is False and os.listdir(away) == [] and st["why"] == "unsafe pool folder", (st, os.listdir(away)))
+    f2 = tempfile.mkdtemp(); ex = outbox_for(f2); pseudo = E.sp_pseudonym()
+    os.makedirs(os.path.join(f2, "contrib")); os.symlink(away, os.path.join(f2, "contrib", pseudo))
+    st = E.sp_sync(NOW, ex)
+    ok("G symlinked id folder refused", st["sent"] is False and os.listdir(away) == [], (st, os.listdir(away)))
+    f3 = tempfile.mkdtemp(); ex = outbox_for(f3); pseudo = E.sp_pseudonym()
+    victim = os.path.join(away, "victim.txt"); open(victim, "w").write("keep")
+    os.makedirs(os.path.join(f3, "contrib", pseudo)); os.symlink(victim, os.path.join(f3, "contrib", pseudo, "%s.json" % E.sp_day(NOW)))
+    st = E.sp_sync(NOW, ex)
+    ok("G symlinked destination file replaced, never written through", open(victim).read() == "keep" and not os.path.islink(os.path.join(f3, "contrib", pseudo, "%s.json" % E.sp_day(NOW))) and st["sent"], st)
+    f4 = tempfile.mkdtemp(); ex = outbox_for(f4)
+    real = os.path.join(away, "real_pack.json"); json.dump(signed(pack_body()), open(real, "w"))
+    os.makedirs(os.path.join(f4, "pack")); os.symlink(real, os.path.join(f4, "pack", "analysis_pack.json"))
+    st = E.sp_sync(NOW, ex)
+    ok("G symlinked pack file refused", st["got"] is False and E.sp_skip_cells(NOW) == {}, st)
+    f5 = tempfile.mkdtemp(); ex = outbox_for(f5)
+    os.makedirs(os.path.join(away, "pack")); json.dump(signed(pack_body()), open(os.path.join(away, "pack", "analysis_pack.json"), "w")); os.symlink(os.path.join(away, "pack"), os.path.join(f5, "pack"))
+    ok("G symlinked pack folder refused", E.sp_sync(NOW, ex)["got"] is False)
+    ok("G import itself refuses a symlink", E.sp_import_pack(os.path.join(f4, "pack", "analysis_pack.json"), NOW)["ok"] is False)
+    ok("G git runs with symlinks off", "core.symlinks=false" in func_src("_sp_git"))
+    def mutated2(name, pairs):
+        real = getattr(E, name); src = func_src(name)
+        for o, n in pairs:
+            if src.count(o) != 1:
+                return None
+            src = src.replace(o, n)
+        exec(src, E.__dict__); m = getattr(E, name); setattr(E, name, real)
+        return m
+    m = mutated2("_sp_copy_in", [("    if os.path.islink(d1):\n        return False\n", ""), ("    if not os.path.realpath(d).startswith(base + os.sep) or os.path.realpath(d1) != d1:", "    if False:")])
+    f6 = tempfile.mkdtemp(); aw2 = tempfile.mkdtemp(); os.symlink(aw2, os.path.join(f6, "contrib")); src = os.path.join(aw2, "s.json"); open(src, "w").write("{}")
+    ok("G mutant (sub-folder symlink not checked) caught", m is not None and m(f6, "contrib", "0123456789abcdef", src, "x.json") is True and os.path.exists(os.path.join(aw2, "0123456789abcdef", "x.json")))
+    m = mutated("_sp_copy_in", "    if os.path.islink(dst):\n        os.unlink(dst)\n", "")
+    f7 = tempfile.mkdtemp(); vic = os.path.join(tempfile.mkdtemp(), "v.txt"); open(vic, "w").write("keep"); os.makedirs(os.path.join(f7, "contrib", "0123456789abcdef"))
+    os.symlink(vic, os.path.join(f7, "contrib", "0123456789abcdef", "x.json"))
+    try:
+        m(f7, "contrib", "0123456789abcdef", src, "x.json")
+    except OSError:
+        pass
+    ok("G destination mutant is still stopped by O_NOFOLLOW (belt and braces)", open(vic).read() == "keep")
+    m = mutated2("_sp_pack_path", [("or os.path.islink(f) ", ""), ("return f if os.path.realpath(f).startswith(base + os.sep) else None", "return f")])
+    ok("G mutant (pack file symlink not checked) caught", m is not None and m(f4) is not None)
+    ok("G real code refuses that same pack", E._sp_pack_path(f4) is None)
     # nothing configured, off, bad addresses
     fresh(); ex = E.sp_export(NOW)
     ok("G no pool set up: nothing leaves", E.sp_sync(NOW, ex)["sent"] is False and E.sp_sync(NOW, ex)["why"] == "no pool set up")
