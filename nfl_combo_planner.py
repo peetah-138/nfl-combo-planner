@@ -17207,9 +17207,9 @@ def settings_page(all_games, days, counts):
                         + switch("single_nudge_off", "Turn OFF the single-game panel nudge (otherwise a small share of pre-game single bets is ranked a little higher when the panel is built, more as the settled record shows singles beating their cost after fees; the total stake and every limit stay the same)")
                         + switch("look_ahead_off", "Turn OFF look-ahead (otherwise, in the evening and overnight, full auto may also buy single bets on tomorrow's games when their prices and sportsbook lines look good; they use a small share of the daily cap of their own and every limit stays the same)")
                         + switch("ltt_sizing_off", "Turn OFF evidence-scaled sizing of live entries and resting sells (otherwise their stake, count and pacing start small and grow or shrink with the pooled record; every limit, floor and Pause stays the same)")
-                        + switch("cell_skip_off", "Turn OFF the cell skip (otherwise Full auto leaves out new bets from a league and bet type, such as NBA combos, whose own settled record after fees is clearly negative; a small share still goes through so it can recover)")
+                        + switch("cell_skip_off", "Turn OFF skipping losing bet types (otherwise Full auto leaves out new bets from a league and bet type, such as NBA combos, whose own settled record after fees is clearly negative; a small share still goes through so it can recover)")
                         + switch("evidence_pacing_off", "Turn OFF evidence pacing (otherwise autopilot, the exit tuner, Smart Buy and the minimum-edge bars pace themselves by new settled results and by how sure the record is, not by the clock; every safety limit stays)")
-                        + switch("hedge_share_off", "Turn OFF the per-game hedge choice (otherwise the chooser weighs a hedge against selling and holding itself, in cents per contract for that one bet, instead of first requiring the hedge to lock in 95% of the cash-out; turned off, that fixed 95% bar gates the chooser's hedge again)")
+                        + switch("hedge_share_off", "Turn OFF the per-game hedge choice (otherwise the app can hedge a bet when that beats both selling and holding, even if it locks in less than 95% of the sale offer; turned off, the old 95% rule is back)")
                         + switch("pooled_gate_off", "Turn OFF the pooled evidence gate (otherwise a league with few results borrows strength from all leagues together and its per-game sell, cut and hedge share, combo cut-off and self-tuning start small and grow smoothly as results come in; turned off, each league waits for its own 20 to 40 results as before)")
                         + switch("slate_manage_live_off", "Turn OFF the weekly slate hold-back (otherwise a small share of per-game chooser actions on slate pieces is held back, more when holding did better, none once the slate record says the actions beat holding)")
                         + switch("live_posterior_off", "Turn OFF the live win-chance blend (otherwise each game keeps one live chance per pick, the model blended with the Kalshi price and pulled toward it until its own record earns trust)")
@@ -41098,7 +41098,7 @@ def combo_decide(combo, ctx=None):
         if hc is not None:
             ev["HEDGE"] = round(hc - cost_c, 3)
         best, best_ev = "HOLD", ev["HOLD"]
-        for a in ("HEDGE", "SELL", "CUT"):             # a tie between two non-HOLD actions keeps the first listed
+        for a in ("HEDGE", "SELL", "CUT"):             # a tie between two non-HOLD actions keeps the first listed: on an exact HEDGE/SELL tie HEDGE wins (pinned by t_chooser_shadow; changing it moves money behaviour, so it needs its own decision)
             if ev[a] is not None and ev[a] - ev["HOLD"] > edge and (best == "HOLD" or ev[a] > best_ev):
                 best, best_ev = a, ev[a]
         if best == "HOLD":
