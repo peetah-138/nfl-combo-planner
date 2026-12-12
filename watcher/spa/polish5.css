@@ -1,5 +1,5 @@
 /* Polish pass 5 (issue #1172; display only). Depth, figures, press feel, and a few one-shot entrances. Transform and opacity only.
-   Loaded last. No infinite loops. Reduced motion and the kill switches turn every animation here off (motion_base.css), and the block at the end says so again. */
+   Loaded just before delight.css. No infinite loops. Reduced motion and the kill switches turn every animation here off (motion_base.css), and the block at the end says so again. */
 
 /* 1. The tab bar was see-through enough that text scrolling underneath showed behind the labels: denser fill, a soft lift above it */
 .tabbar{background:color-mix(in srgb,var(--bg) 97%,transparent);box-shadow:0 -8px 24px -14px rgba(0,0,0,.35)}
