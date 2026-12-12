@@ -27563,7 +27563,8 @@ def cell_verdict(rows, now=None):
     """PURE. (n, return on stake, upper end, skip) for one cell's ledger rows ({cost, back, closed}); net = back - cost (cost holds every fee).
     skip needs min_n settled bets inside the window, at least min_days different closing days, a negative return and the upper end of a
     day-clustered range under -margin. A row with no closing time is dropped (it cannot be placed inside the window and is never a day of
-    its own). With 5 to 7 closing days the range uses the t-value for that many days (wider than z, so it can only skip LESS).
+    its own). Dropping them can skip MORE than before: dated losers that undated winners used to dilute now stand alone. That only leaves
+    out more new bets; it never adds a bet, resizes one or touches a limit. With 5 to 7 closing days the range uses the t-value for that many days (wider than z, so that part can only skip LESS).
     Anything unusable (nan, no days, an error) = not skipped."""
     try:
         now = now or time.time()
@@ -27574,7 +27575,7 @@ def cell_verdict(rows, now=None):
             if not (math.isfinite(c) and c > 0 and math.isfinite(b) and b >= 0):
                 continue
             if cl is None or not math.isfinite(float(cl)) or float(cl) <= 0 or float(cl) < now - CELL["days"] * 86400:
-                continue                                    # undated rows prove nothing about the window or the days: dropped (stricter only)
+                continue                                    # undated rows prove nothing about the window or the days: dropped (can skip more where undated winners diluted dated losers; only ever leaves bets out)
             use.append((float(cl), c, b))
         use.sort(reverse=True)
         use = use[:CELL["window"]]
