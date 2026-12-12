@@ -3681,6 +3681,10 @@ The market mid currently beats our models, so the expected verdict is FAIL for e
 
 `tests/suite/t_live_q_stack.py`: model maths, calibration, no leakage across the time split, the gate verdict (size, tie, worse, miscalibrated), the report on a synthetic live_ticks.db (read-only, no tickers or dates printed), hook exception-safety and decision parity (on, off, raising), and old-database migration including a failed column add.
 
+### Calibration backtest: live posterior vs the Kalshi mid (#1175, measure only)
+
+`tools/calibration_backtest.py` (offline, read-only, no engine change, no money path) asks whether our live win chance beats the Kalshi mid out of sample by more than a 4-5c round trip in ANY league x time-left x lead bucket. It reuses `live_q_stack_report`'s recorder join and forward-chaining split, scores Brier and log-loss of (a) the mid, (b) the state model, (c) the #1168 blend `w*model + (1-w)*mid` at w 0.50, 0.85 and a pooled walk-forward weight (fitted on strictly earlier days of every league, shrunk toward 0.50 by n/(n+100) games), then a hold-to-settlement entry policy (first state per game with |posterior - mid| >= 3c, one trade per game per bucket, cost 4c and 5c) with 90% intervals resampled by whole game. Buckets under 30 games or 200 states are THIN and never a finding; the report prints how many buckets would "win" by luck alone (5% one-sided). `--md-out FILE` writes the short markdown. Data: `live_ticks.db` exists on the production Air only (not reachable through `read_prod_logs.py`), so until a copy is run through it there is no verdict. Test: `tests/suite/t_calibration_backtest.py` (planted edge, fair mid, no look-ahead in the pooled weight, bootstrap, read-only, no tickers or dates printed).
+
 ### Copy and nits after release 181 (#1088, #255)
 
 
