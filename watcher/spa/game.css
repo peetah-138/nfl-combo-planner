@@ -159,3 +159,6 @@
 .gox-e{padding:6px 0}
 @media (max-width:360px){.gtr{gap:8px;padding:10px}.gts,.gtc{font-size:18px}}
 @media (prefers-reduced-motion:reduce){.gcw,.gcd{animation:none!important}}
+/* Game page on a phone (ticker PR): the live field comes first (right under the scoreboard), and the team rows do not repeat the
+   score the scoreboard already shows. Display only. */
+@media (max-width:600px){.gtr .gts{display:none}.gtr{grid-template-columns:10px minmax(0,1fr) auto auto;padding:9px 12px}.gtrs{margin-bottom:10px}.gox{margin-bottom:12px}}

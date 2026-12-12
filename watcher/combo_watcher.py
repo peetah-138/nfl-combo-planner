@@ -5424,6 +5424,13 @@ def webapp_main():
                         out = api_combo(q.get("t") or "")
                     elif path == "/app/api/game":
                         out = api_game(q.get("t") or "")
+                    elif path == "/app/api/ticker":         # read-only: recent actions in plain English (global, or one game's)
+                        try:
+                            out = {"rows": A.trade_ticker(q.get("t") or None, int(q.get("n") or 20)) if A.STORE.get("db") else [],
+                                   "now": time.time()}
+                        except Exception as err:
+                            A.klive_log_once("ticker", q.get("t") or "", err)
+                            out = {"rows": [], "now": time.time()}
                     elif path == "/app/api/game_warm":
                         out = api_game_warm(q.get("t") or "")
                     elif path == "/app/api/games":
