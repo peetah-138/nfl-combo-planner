@@ -40,7 +40,7 @@ function liveMoments(prev,d){if(!d||d.error)return;S.momSeen=S.momSeen||{};const
  if(prev&&!prev.error)(d.combos||[]).forEach(c=>{if(was[c.t]!=='pending')return;
   if(c.group==='won')winMoment(c,prev);
   else if(c.group==='cashed'&&!S.momSeen['s:'+c.t]){S.momSeen['s:'+c.t]=1;const auto=(d.sales||[]).some(x=>x.ticker===c.t);soldShow({label:momName(c),back:c.back,cost:c.cost,auto,legs:(c.legs||[]).map(betPlain)});}});
- (d.sales||[]).forEach(x=>{if((x.at||0)<S.t0||S.momSeen['s:'+x.ticker])return;S.momSeen['s:'+x.ticker]=1;soldShow({label:x.combo,back:x.offer,cost:x.cost,auto:true});soldReload();});}
+ (d.sales||[]).forEach(x=>{if((x.at||0)<S.t0||S.momSeen['s:'+x.ticker])return;S.momSeen['s:'+x.ticker]=1;const cc=(d.combos||[]).find(z=>z.t===x.ticker);soldShow({label:cc?momName(cc):x.combo,back:x.offer,cost:x.cost,auto:true,legs:cc&&cc.legs?cc.legs.map(betPlain):null});soldReload();});}
 /* Issue #242: a sale the Mac made shows its Sold moment at once; the list behind it is read again a few seconds
    later (even under the Sold sheet), so the sold bet leaves Live without waiting for the next refresh. */
 function soldReload(){clearTimeout(S.soldT);S.soldT=setTimeout(()=>{if(S.view==='live'&&!S.scrub){S.lastLoad=Date.now();load('live');}},3000);}
@@ -106,9 +106,11 @@ function momName(c){const l=String((c&&c.label)||'').trim();if(!/^combo\s*\d+$/i
    word on a solid colour picked from the name (the same name always gets the same colour). Nothing here loops or animates. */
 var SHC_COL=['#2f7d5b','#3a6fb0','#8a5bb5','#b5683a','#a8506a','#2f8a99','#7a8a2f','#5b66b5'];
 function shcHash(s){let h=0;s=String(s||'');for(let i=0;i<s.length;i++)h=(h*31+s.charCodeAt(i))>>>0;return h;}
-function shcMark(name){const w=String(name||'').replace(/[^A-Za-z0-9 ]/g,' ').trim().split(/\s+/)[0]||'?';return {txt:w.slice(0,3).toUpperCase(),col:SHC_COL[shcHash(w.toLowerCase())%SHC_COL.length]};}
+function shcMark(name){const ws=String(name||'').replace(/[^A-Za-z0-9 ]/g,' ').trim().split(/\s+/).filter(Boolean),ou=/^(over|under)$/i.test(ws[0]||'');
+ const w=ou?'o/u':(ws.find(x=>!/^(not|yes|no|to|the|a|an|and|or)$/i.test(x)&&!/^\d/.test(x))||'?');return {txt:ou?'O/U':w.slice(0,3).toUpperCase(),col:SHC_COL[shcHash(w.toLowerCase())%SHC_COL.length]};}
 /* null unless it was a real profit on a known stake: a loss or a flat close is never made into a brag card */
 function shcModel(o){o=o||{};const back=+o.back,cost=+o.cost;if(!(cost>0)||!(back>cost))return null;
+ if(!(o.legs&&o.legs.length)&&/^combo\s*\d+$/i.test(String(o.label||'').trim()))return null;
  const legs=((o.legs&&o.legs.length)?o.legs:String(o.label||'').split(/\s+\+\s+/)).map(x=>String(x||'').trim()).filter(Boolean);
  return {kind:o.kind==='won'?'won':'sold',pct:Math.round((back-cost)/cost*100),legs,stake:'$'+cost.toFixed(2).replace(/\.00$/,'')};}
 function shcFit(c,t,w){if(c.measureText(t).width<=w)return t;while(t.length>1&&c.measureText(t+'…').width>w)t=t.slice(0,-1);return t+'…';}
@@ -132,12 +134,11 @@ function shcDraw(cv,m,sc,opt){opt=opt||{};const W=360,H=480;cv.width=W*sc;cv.hei
 function shcOpen(){const o=S.shcSrc,m=shcModel(o);if(!m)return;S.shc={m,stake:false,cv:document.createElement('canvas')};
  modal(`<div class="shc"><h3>Share this ${m.kind==='won'?'win':'sale'}</h3><img alt="Your result card: ${m.pct>=0?'up':'down'} ${Math.abs(m.pct)} percent" id="shcimg">
   <label class="shopt"><input type="checkbox" id="shcstake" onchange="shcStake(this.checked)"> Show what I staked (${esc(m.stake)})</label>
-  <p class="m" style="font-size:12px;margin:0 0 12px">The card shows your percent return and the picks. Never your balance.</p>
+  <p class="m" style="font-size:12px;margin:0 0 12px">The card shows your percent return and the picks. Never your balance. Or press and hold the picture to save it.</p>
   <div class="row"><button type="button" class="btn acc" onclick="shcShare()">${navigator.canShare?'Share':'Save image'}</button><button type="button" class="btn" onclick="closeModal()">Done</button></div></div>`);
  shcPaint();hap('light');}
-function shcPaint(){const s=S.shc;if(!s)return;try{shcDraw(s.cv,s.m,3,{stake:s.stake});const im=$('#shcimg');if(im)im.src=s.cv.toDataURL('image/png');}catch(e){}}
+function shcPaint(){const s=S.shc;if(!s)return;try{shcDraw(s.cv,s.m,3,{stake:s.stake});const u=s.cv.toDataURL('image/png'),im=$('#shcimg');if(im)im.src=u;s.f=null;if(typeof File==='function'){const b=atob(u.split(',')[1]),a=new Uint8Array(b.length);for(let i=0;i<b.length;i++)a[i]=b.charCodeAt(i);s.f=new File([a],'combo-result.png',{type:'image/png'});}}catch(e){}}
 function shcStake(on){if(!S.shc)return;S.shc.stake=!!on;hap('selection');shcPaint();}
-function shcShare(){const s=S.shc;if(!s)return;hap('success');
- const save=b=>{const u=URL.createObjectURL(b),a=document.createElement('a');a.href=u;a.download='combo-result.png';document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),4000);};
- s.cv.toBlob(b=>{if(!b){toast('Could not make the image',3000);return;}const f=typeof File==='function'?new File([b],'combo-result.png',{type:'image/png'}):null;
-  if(f&&navigator.canShare&&navigator.canShare({files:[f]})&&navigator.share){navigator.share({files:[f],title:'My result'}).catch(e=>{if(!e||e.name!=='AbortError')save(b);});}else save(b);},'image/png');}
+function shcShare(){const s=S.shc;if(!s)return;hap('success');const f=s.f;   /* the file is built at paint time so navigator.share runs inside the tap (iOS needs that) */
+ const save=()=>{if(!f){toast('Press and hold the picture to save it',3500);return;}const u=URL.createObjectURL(f),a=document.createElement('a');a.href=u;a.download='combo-result.png';document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),4000);};
+ if(f&&navigator.share&&navigator.canShare&&navigator.canShare({files:[f]})){navigator.share({files:[f],title:'My result'}).catch(e=>{if(!e||e.name!=='AbortError')save();});}else save();}

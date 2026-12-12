@@ -35,6 +35,10 @@ LIVE = {"at": time.time(), "balance": 211.0, "combos": [], "today": {}, "singles
 RES = {"balance": 211.0, "settled": 1, "won": 0, "cashed": 1, "staked": 2.19, "returned": 3.61, "pl": 1.42, "roi": .6, "best": 1.42, "weeks": [],
        "history": [{"t": TC, "status": "cashed", "cost": 2.19, "back": 3.61, "pl": 1.42, "pays": 40.0, "week": "2026-W47", "day": "2026-11-22",
                     "bought": "2026-11-21", "cashed": "2026-11-22", "picks": ["Lakers", "not Celtics"], "sports": ["nba"]}]}
+LIVEC = {"combo": {"t": "KXLIVE-1", "label": "Lakers + Celtics", "group": "pending", "status": "open", "cost": 3.0, "pays": 10.0, "p": .4, "offer": 3.5, "offer_real": True,
+                   "sports": ["nba"], "legs": [{"name": "Lakers to win", "res": None, "state": "pre", "starts": "7pm"}], "when": "Tonight", "why": "", "preview": ""},
+         "history": {"offers": [{"ts": 1000 + i * 600, "hold": 2.0 + i * .2, "offer": 1.8 + i * .22, "real_offer": None} for i in range(12)], "ticks": {}}}
+LIVE["combos"] = [LIVEC["combo"]]          # the link opens a combo only when Live lists it
 fails = []
 
 
@@ -75,6 +79,7 @@ def page(br, scheme="dark"):
     p.route("**/app/api/live*", lambda r: r.fulfill(status=200, content_type="application/json", body=json.dumps(LIVE)))
     p.route("**/app/api/results*", lambda r: r.fulfill(status=200, content_type="application/json", body=json.dumps(RES)))
     p.route("**/app/api/closed*", closed_route)
+    p.route("**/app/api/combo*", lambda r: r.fulfill(status=200, content_type="application/json", body=json.dumps(LIVEC)))
     return p, errs
 
 
@@ -117,6 +122,7 @@ with sync_playwright() as pw:
         p.evaluate("closeModal()")
         p.evaluate("soldSheet({label:'Chiefs',back:1.5,cost:2.19})"); p.wait_for_timeout(200)
         check(f"{scheme}: a loss offers no share card", not p.evaluate("!!document.querySelector('#sheet .sharebtn')"))
+        check(f"{scheme}: marks skip not/over words; a Combo N label alone offers no card", p.evaluate("shcMark('not Celtics').txt==='CEL'&&shcMark('Over 45.5 points').txt==='O/U'&&shcMark('Chiefs to win').txt==='CHI'&&shcModel({label:'Combo 5',back:3,cost:2})===null"))
         check(f"{scheme}: the model refuses loss, flat and unknown stake", p.evaluate("shcModel({back:1,cost:2})===null&&shcModel({back:2,cost:2})===null&&shcModel({back:3,cost:0})===null&&shcModel({back:3})===null"))
         p.close()
         # a closed winning bet
@@ -126,6 +132,17 @@ with sync_playwright() as pw:
         check(f"{scheme}: a closed win offers Share this result", until(p, f"document.querySelector('#modal.on')&&{SHEET}.includes('Share this result')", 15))
         if SHOTS:
             p.wait_for_timeout(1000); p.screenshot(path=os.path.join(SHOTS, f"after_closed_{scheme}.png"))
+        p.close()
+        # the real path: a live combo opened by link draws the chart with the scrub wired
+        p, errs = page(br, scheme)
+        p.goto(B + "/app#c=KXLIVE-1")
+        ok = until(p, "document.querySelector('#sheet .scrub.vcs')", 15)
+        check(f"{scheme}: a live combo page has the scrubbable chart", ok)
+        if ok:
+            p.evaluate("(()=>{const e=document.querySelector('#sheet .scrub.vcs'),r=e.getBoundingClientRect();e.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,clientX:r.left+r.width*.6,clientY:r.top+20,pointerId:5,pointerType:'touch',button:0}));})()")
+            check(f"{scheme}: touching the live combo chart fills the readout", "Worth holding" in p.evaluate("document.querySelector('#sheet .vcread').textContent"))
+            p.evaluate("document.querySelector('#sheet .scrub.vcs').dispatchEvent(new PointerEvent('pointerup',{bubbles:true,pointerId:5,pointerType:'touch',button:0}))")
+        check(f"{scheme}: no JS errors (live combo)", not errs)
         p.close()
         # the chart scrub
         p, errs = page(br, scheme)
