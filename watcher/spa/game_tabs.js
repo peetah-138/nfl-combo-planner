@@ -206,6 +206,32 @@ function winRange(r,st){const l=(r&&r.leg)||{},ticks=((st&&st.ticks)||[]).filter
  const pre=t0!=null?Date.now()/1000<t0:l.state==='pre';
  const pts=pre?[]:ticks.filter(x=>(t0==null||x.ts>=t0)&&x.state!=='pre').map(x=>[x.ts,x.chance]);   // nothing to anchor on: every in-game sample, as before
  return {t0,pre,pts,starts:l.starts||''};}
+/* One chart, a line per side, with a range switcher (#1176, display only). Same samples as the win chart below (winRange); the
+   second line is 1 minus the first. The switcher only changes which stretch is drawn: All game, Last hour, Last 15 minutes.
+   The choice lives in S.gRng and survives redraws. Not started: a plain "kicks off" note; too few samples: a plain note. */
+const G_RNG=[['all','All game',0],['h1','1 hour',3600],['m15','15 min',900]];
+function sideChartBox(r){const sd=gameSides(r);if(!sd)return '';const cur=G_RNG.some(x=>x[0]===S.gRng)?S.gRng:'all';
+ const first=S.gcSeen!==S.gameOpen;S.gcSeen=S.gameOpen;
+ return `<div class="gcw${(r.leg||{}).state==='live'?' live':''}${first?' in':''}" data-rng="${cur}"><div class="gc-h"><span class="gc-k">${sd.map(x=>`<span><i style="background:${x.col}"></i>${esc(x.abbr||x.name)}</span>`).join('')}</span>
+  <div class="seg gcsw" role="group" aria-label="Chart range">${G_RNG.map(x=>`<button type="button" class="${x[0]===cur?'on':''}" aria-pressed="${x[0]===cur}" onclick="gcRng('${x[0]}')">${x[1]}</button>`).join('')}</div></div>
+  <div class="gc-b">${sideChartSvg(r,sd,cur)}</div></div>`;}
+function gcRng(k){if(!G_RNG.some(x=>x[0]===k))return;S.gRng=k;hap('selection');const w=document.querySelector('#sheet .gcw');if(!w||!S.gameR)return;
+ w.dataset.rng=k;w.querySelectorAll('.gcsw button').forEach(b=>{const on=b.getAttribute('onclick').includes("'"+k+"'");b.classList.toggle('on',on);b.setAttribute('aria-pressed',on);});
+ const sd=gameSides(S.gameR);if(sd)w.querySelector('.gc-b').innerHTML=sideChartSvg(S.gameR,sd,k);}
+function sideChartSvg(r,sd,k){const wr=winRange(r,r.story||{ticks:[],plays:[]});
+ if(wr.pre)return `<div class="m gc-e">The lines fill in once play begins${wr.starts?' ('+esc(wr.starts)+')':''}.</div>`;
+ let pts=wr.pts;const win=(G_RNG.find(x=>x[0]===k)||[])[2];if(win&&pts.length)pts=pts.filter(p=>p[0]>=pts[pts.length-1][0]-win);
+ if(pts.length<2)return `<div class="m gc-e">${wr.pts.length<2?'The lines fill in as the Mac watches this game.':'Not enough in this range yet. Try a longer one.'}</div>`;
+ const t0=pts[0][0],t1=pts[pts.length-1][0],X=t=>(t-t0)/Math.max(1,t1-t0)*300,Y=v=>6+(1-Math.max(0,Math.min(1,v)))*108;
+ const line=f=>pts.map((p,i)=>`${i?'L':'M'}${X(p[0]).toFixed(1)} ${Y(f(p[1])).toFixed(1)}`).join('');
+ const tl=t=>new Date(t*1000).toLocaleTimeString([], {hour:'numeric',minute:'2-digit'});
+ const dot=(f,c)=>`<i class="gcd" style="left:100%;top:${(Y(f(pts[pts.length-1][1]))/120*100).toFixed(1)}%;background:${c};color:${c}"></i>`;
+ return `<div class="gc-p" role="img" aria-label="Win chance for each side. ${esc(sd[0].abbr||sd[0].name)} now ${pct(sd[0].ch)}, ${esc(sd[1].abbr||sd[1].name)} ${pct(sd[1].ch)}.">
+  ${[.75,.5,.25].map(v=>`<span class="gc-y" style="top:${(Y(v)/120*100).toFixed(1)}%">${v*100}%</span>`).join('')}
+  <svg viewBox="0 0 300 120" preserveAspectRatio="none" aria-hidden="true">${[.75,.5,.25].map(v=>`<line x1="0" x2="300" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--line)" ${v===.5?'stroke-dasharray="3 5"':''} vector-effect="non-scaling-stroke"/>`).join('')}
+  <path d="${line(v=>1-v)}" fill="none" stroke="${sd[1].col}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" vector-effect="non-scaling-stroke"/>
+  <path d="${line(v=>v)}" fill="none" stroke="${sd[0].col}" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round" vector-effect="non-scaling-stroke"/></svg>
+  ${dot(v=>1-v,sd[1].col)}${dot(v=>v,sd[0].col)}</div><div class="gc-t"><span>${tl(t0)}</span><span>${tl(t1)}</span></div>`;}
 function winChart(pts,plays,o){o=o||{};const tl0=t=>new Date(t*1000).toLocaleTimeString([], {hour:'numeric',minute:'2-digit'});
  if(o.pre)return `<div class="m" style="padding:18px 4px">The win-chance line fills in once play begins.</div>`;
  if(!pts||pts.length<2)return '<div class="m" style="padding:18px 4px">The win-chance line fills in as the Mac watches this game.</div>';
