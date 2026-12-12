@@ -87,7 +87,7 @@ def B():
     old = [{"cost": 5.0, "back": 1.0, "closed": NOW - 200 * 86400 - i * 86400} for i in range(40)]
     ok("B8 rows older than the 90-day window do not count (a cell recovers by ageing out)", E.cell_verdict(old, NOW)[3] is False)
     ok("B9 only the newest 150 count", E.cell_verdict(losing(200, days=20), NOW)[0] == 150)
-    # post-197 cleanup: undated rows, and the t-value with 5 to 7 days (both only ever skip LESS)
+    # post-197 cleanup: undated rows, and the t-value with 5 to 7 days (dropping undated rows can skip MORE, the t-value can only skip less)
     und = [{"cost": 5.0, "back": 1.0, "closed": None} for _ in range(40)]
     ok("B10 rows with no closing time never count: 40 undated losers are not a record", E.cell_verdict(und, NOW)[0] == 0 and E.cell_verdict(und, NOW)[3] is False)
     ok("B11 a missing, zero or junk closing time is dropped too", E.cell_verdict([{"cost": 5.0, "back": 1.0}, {"cost": 5.0, "back": 1.0, "closed": 0}, {"cost": 5.0, "back": 1.0, "closed": float("inf")}] * 10, NOW)[0] == 0)
@@ -102,7 +102,7 @@ def B():
     nm, roim, upm, skm = E.cell_verdict(many, NOW)
     ok("B14 eight days or more keep plain z", skm is True or abs(upm - (roim + 1.645 * (upm - roim) / 1.645)) < 1e-12)
     ok("B15 the t table is never below z (so it can only skip less)", all(v >= E.CELL["z"] for v in E.CELL["t95"].values()) and sorted(E.CELL["t95"]) == [4, 5, 6])
-    ok("B16 the settings words are plain: no 'losing-cell' or 'cautious range'", "Turn off skipping losing bet types" in SET and "losing-cell" not in SET and "cautious range" not in SET and "even allowing for luck" in SET)
+    ok("B16 the settings words are plain: no 'losing-cell' or 'cautious range' or 'cell'", "Turn off skipping losing bet types" in SET and "every cell" not in SET and 'switch("cell_skip_off", "Turn OFF skipping losing bet types' in ENG and "Turn OFF the cell skip" not in ENG and "losing-cell" not in SET and "cautious range" not in SET and "even allowing for luck" in SET)
     ok("B17 the look-ahead error line logs the type only, and the comment names the real rule",
        'console_note(f"look-ahead: {type(err).__name__}")' in ENG and 'console_note(f"look-ahead: {type(err).__name__}: {err}")' not in ENG and "one-sided 95% upper bound under -2%" in ENG and "90% upper bound under zero" not in ENG)
 
