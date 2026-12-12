@@ -16,7 +16,7 @@ async function drawGame(){const t=S.gameOpen;if(!t||!$('#modal').classList.conta
   if(!r||!r.leg){if(!S.gameSig)pushFill(gameErr(!r),'Game');gxAgain();return;}
   frSet('G',r.fresh);clkNote(t,r.leg);
   S.gxWant=!!(r.detail&&r.detail.gxp);clearTimeout(S.gxT);gxAgain();   // last 5 / season leaders still being fetched: look again soon, quietly
-  const sig=JSON.stringify([r.leg,r.combos,r.story,r.whatif,r.detail,r.scene,r.buy]);
+  const sig=JSON.stringify([r.leg,r.combos,r.story,r.whatif,r.detail,r.scene,r.pbp,r.buy]);
   if(sig===S.gameSig&&sh.querySelector('.board2')){frTick();return;}
   S.gameSig=sig;const top=sh.scrollTop;paintGame(r);sh.scrollTop=top;frTick();
  }finally{S.gameBusy=false;}}
@@ -53,7 +53,7 @@ function paintGame(r){const t=S.gameOpen;S.gameR=r;{const gb=document.querySelec
    ${l.matchup&&l.found!==false?`<h3 style="font-size:20px">${ICON[l.sport]||''} ${l.kind==='total'||l.kind==='spread'?'Game: ':''}${esc(l.matchup)}</h3><div class="bwhat">Your bet: ${esc(betPlain(l))}</div>`:l.matchup?`<h3 style="font-size:20px">${ICON[l.sport]||''} ${esc(betPlain(l))}</h3><div class="bwhat">${betWhere(l)}</div>`:`<h3 style="font-size:20px">${ICON[l.sport]||''} ${esc(l.name)}${l.opp?` <span class="m" style="font-weight:500">vs ${esc(l.opp)}</span>`:''}</h3>`}</div></div>
   <div class="board2 ${lc}">${sc?`<div class="tm2"><div><span>${esc(sc.abbr)}${scbPoss(r.detail,sc.abbr)}</span>${scbTimeouts(r.detail,sc.abbr)}</div><b data-num="sm:${t}" data-v="${sc.me}" data-f="int" data-still="1">${sc.me}</b></div><div class="mid2"><div class="clk"${(S.clk||{})[t]?` data-clk="${esc(t)}"`:''}>${(l.state==='live'||l.on)&&l.phase!=='probably_over'&&l.phase!=='waiting'?'<span class="live-dot"></span>':''}${esc(sc.detail||'')}</div><div class="m">${(l.state==='live'||l.on)&&l.phase!=='probably_over'&&l.phase!=='waiting'?'in progress':''}${l.src==='kalshi'?'<div style="font-size:10.5px;opacity:.75">score from Kalshi</div>':''}</div></div><div class="tm2 r"><b data-num="so:${t}" data-v="${sc.opp}" data-f="int" data-still="1">${sc.opp}</b><div><span>${scbPoss(r.detail,sc.opp_abbr)}${esc(sc.opp_abbr)}</span>${scbTimeouts(r.detail,sc.opp_abbr)}</div></div>`:
    `<div class="mid2" style="grid-column:1/-1"><div class="clk">${esc(l.note||l.starts||'Not started')}</div></div>`}</div>
-  ${fieldStrip(gameStepDetail(r),l)}${typeof Scenes!=='undefined'?Scenes.sceneStrip(r):''}${gameRows(r)}${typeof tkrGameHtml==='function'?tkrGameHtml(t):''}${sideChartBox(r)}
+  ${fieldStrip(gameStepDetail(r),l)}${lastPlayLine(r)}${typeof Scenes!=='undefined'?Scenes.sceneStrip(r):''}${gameRows(r)}${typeof tkrGameHtml==='function'?tkrGameHtml(t):''}${sideChartBox(r)}
   ${gameTabsHtml(r,ov)}${gameOthers(t)}${gameBuyBar(r)}`,l.matchup&&l.found!==false?l.matchup:l.opp?short(l.name)+' vs '+short(l.opp):l.name);gameAfterPaint(r);if(typeof tkrGameLoad==='function')tkrGameLoad(t);}
 /* The live field strip (football only, display only): our own art from ESPN's team colours. A 100-yard field with the
    two end zones tinted, a yard ruler (G 10 20 30 40 50 40 30 20 10 G), a ball at the line of scrimmage, a possession
@@ -149,6 +149,10 @@ function fieldStrip(d,l){if(!d)return '';const b=d.board||{},sit=d.situation||{}
    ${spot?`<span class="m">· ball on ${esc(spot)}</span>`:''}${offName?`<span class="m">· ${esc(offName)} ball</span>`:''}${rz?'<span class="rzt">RED ZONE</span>':''}${sit.replay?'<span class="rzt rpl">REPLAY</span>':''}</div>`:''}
   ${lastPlay?`<div class="lastplay">${lastType?`<span class="lpt">${esc(lastType)}</span>`:''}<span>${esc(lastPlay)}</span></div>`:''}
  </div>`;}
+/* The live last-play line for basketball and hockey (display only): the newest play's text from the play-by-play feed, drawn in the
+   same strip the football page uses. Nothing when there is no play yet or the sport is football (its strip has its own). */
+function lastPlayLine(r){const p=bpData(r),x=p&&p.plays[0];if(!x||!x.t)return '';
+ return `<div class="lastplay"><span class="lpt">${esc(x.p||'')}${x.c?' '+esc(x.c):''}</span><span>${esc(x.t)}</span></div>`;}
 function ordinal(n){n=+n;const s=['th','st','nd','rd'],v=n%100;return n+(s[(v-20)%10]||s[v]||s[0]);}
 // Timeout dots under a team's code on the scoreboard (3 = full). Possession football next to the code with the ball.
 function _teamSide(d,abbr){if(!d||!d.board||!abbr)return null;const a=(abbr||'').toUpperCase();
