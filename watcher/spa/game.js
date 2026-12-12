@@ -16,7 +16,7 @@ async function drawGame(){const t=S.gameOpen;if(!t||!$('#modal').classList.conta
   if(!r||!r.leg){if(!S.gameSig)pushFill(gameErr(!r),'Game');gxAgain();return;}
   frSet('G',r.fresh);clkNote(t,r.leg);
   S.gxWant=!!(r.detail&&r.detail.gxp);clearTimeout(S.gxT);gxAgain();   // last 5 / season leaders still being fetched: look again soon, quietly
-  const sig=JSON.stringify([r.leg,r.combos,r.story,r.whatif,r.detail,r.buy]);
+  const sig=JSON.stringify([r.leg,r.combos,r.story,r.whatif,r.detail,r.scene,r.buy]);
   if(sig===S.gameSig&&sh.querySelector('.board2')){frTick();return;}
   S.gameSig=sig;const top=sh.scrollTop;paintGame(r);sh.scrollTop=top;frTick();
  }finally{S.gameBusy=false;}}
@@ -45,7 +45,7 @@ function paintGame(r){const t=S.gameOpen;S.gameR=r;{const gb=document.querySelec
    ${l.matchup&&l.found!==false?`<h3 style="font-size:20px">${ICON[l.sport]||''} ${l.kind==='total'||l.kind==='spread'?'Game: ':''}${esc(l.matchup)}</h3><div class="bwhat">Your bet: ${esc(betPlain(l))}</div>`:l.matchup?`<h3 style="font-size:20px">${ICON[l.sport]||''} ${esc(betPlain(l))}</h3><div class="bwhat">${betWhere(l)}</div>`:`<h3 style="font-size:20px">${ICON[l.sport]||''} ${esc(l.name)}${l.opp?` <span class="m" style="font-weight:500">vs ${esc(l.opp)}</span>`:''}</h3>`}</div></div>
   <div class="board2 ${lc}">${sc?`<div class="tm2"><div><span>${esc(sc.abbr)}${scbPoss(r.detail,sc.abbr)}</span>${scbTimeouts(r.detail,sc.abbr)}</div><b data-num="sm:${t}" data-v="${sc.me}" data-f="int" data-still="1">${sc.me}</b></div><div class="mid2"><div class="clk"${(S.clk||{})[t]?` data-clk="${esc(t)}"`:''}>${(l.state==='live'||l.on)&&l.phase!=='probably_over'&&l.phase!=='waiting'?'<span class="live-dot"></span>':''}${esc(sc.detail||'')}</div><div class="m">${(l.state==='live'||l.on)&&l.phase!=='probably_over'&&l.phase!=='waiting'?'in progress':''}${l.src==='kalshi'?'<div style="font-size:10.5px;opacity:.75">score from Kalshi</div>':''}</div></div><div class="tm2 r"><b data-num="so:${t}" data-v="${sc.opp}" data-f="int" data-still="1">${sc.opp}</b><div><span>${scbPoss(r.detail,sc.opp_abbr)}${esc(sc.opp_abbr)}</span>${scbTimeouts(r.detail,sc.opp_abbr)}</div></div>`:
    `<div class="mid2" style="grid-column:1/-1"><div class="clk">${esc(l.note||l.starts||'Not started')}</div></div>`}</div>
-  ${fieldStrip(gameStepDetail(r),l)}
+  ${fieldStrip(gameStepDetail(r),l)}${typeof Scenes!=='undefined'?Scenes.sceneStrip(r):''}
   ${gameTabsHtml(r,ov)}${gameBuyBar(r)}`,l.matchup&&l.found!==false?l.matchup:l.opp?short(l.name)+' vs '+short(l.opp):l.name);gameAfterPaint(r);}
 /* The live field strip (football only, display only): our own art from ESPN's team colours. A 100-yard field with the
    two end zones tinted, a yard ruler (G 10 20 30 40 50 40 30 20 10 G), a ball at the line of scrimmage, a possession
@@ -76,8 +76,11 @@ function fieldStrip(d,l){if(!d)return '';const b=d.board||{},sit=d.situation||{}
  let losYd=homeHas?ytz:(100-ytz);                 // yards from the LEFT goal line (0..100)
  let losPct=haveBall?Math.max(0,Math.min(100,losYd)):50;
  // First-down line: `distance` yards further toward the offence's target end zone.
- const dist=(sit.distance!=null)?sit.distance:null;
- let fdYd=dist!=null?(homeHas?losYd-dist:losYd+dist):null;
+ // A non-number distance ("goal", "inches", an odd feed value) must never reach the arithmetic (it drew the line at the wrong end of the field);
+ // goal-to-go puts the first-down line on the goal line itself.
+ const goalTo=/goal/i.test(String(sit.downDistanceText||dr.downDistanceText||'')+' '+String(sit.distance==null?'':sit.distance));
+ const dist=(sit.distance!=null&&sit.distance!==''&&isFinite(+sit.distance))?+sit.distance:null;
+ let fdYd=dist!=null?(homeHas?losYd-dist:losYd+dist):(goalTo&&haveBall&&offAbbr?(homeHas?0:100):null);
  let fdPct=fdYd!=null?Math.max(0,Math.min(100,fdYd)):null;
  const rz=!!sit.isRedZone;const reduce=matchMedia('(prefers-reduced-motion: reduce)').matches;
  const rulerN=['G','10','20','30','40','50','40','30','20','10','G'];

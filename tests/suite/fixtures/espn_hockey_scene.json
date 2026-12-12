@@ -1,0 +1,43 @@
+{
+ "header": {
+  "competitions": [
+   {
+    "status": {
+     "displayClock": "0:39",
+     "period": 1,
+     "type": {
+      "id": "2",
+      "name": "STATUS_IN_PROGRESS",
+      "state": "in",
+      "completed": false,
+      "description": "In Progress",
+      "detail": "0:39 - 1st Period",
+      "shortDetail": "0:39 - 1st",
+      "statusPrimary": "0:39",
+      "statusSecondary": "1st"
+     },
+     "displayPeriod": "1st"
+    },
+    "competitors": [
+     {
+      "id": "18",
+      "homeAway": "home",
+      "team": {
+       "id": "18",
+       "abbreviation": "SJ"
+      }
+     },
+     {
+      "id": "8",
+      "homeAway": "away",
+      "team": {
+       "id": "8",
+       "abbreviation": "LA"
+      }
+     }
+    ]
+   }
+  ]
+ },
+ "plays": []
+}
