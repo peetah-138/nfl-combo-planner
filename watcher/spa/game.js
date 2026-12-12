@@ -81,11 +81,12 @@ function oxList(t){return ((S.games||{}).games||[]).filter(g=>GLIVE(g)&&(g.ticke
 function oxChips(t){const a=oxList(t);if(!a.length)return '';
  return a.slice(0,12).map(g=>{const sc=g.sc||{},a1=sc.abbr||short(g.name),b1=sc.opp_abbr||short(g.opp||'');
   return `<button type="button" class="gox-c" data-t="${esc(g.ticker)}" onclick="openGame(this.dataset.t)" aria-label="Open ${esc(a1)} against ${esc(b1)}, live"><i class="gox-l"></i><span class="gox-n">${esc(a1)} <b>${sc.me!=null?sc.me:''}</b></span><span class="gox-n">${esc(b1)} <b>${sc.opp!=null?sc.opp:''}</b></span><small>${esc(sc.detail||'Live')}</small></button>`;}).join('');}
-function gameOthers(t){if(S.games){const c=oxChips(t);return c?`<div class="gox" aria-label="Other live games"><div class="gox-h">Other live games</div><div class="gox-r">${c}</div></div>`:'';}
+function gameOthers(t){if(S.games){if(S.gamesAt&&Date.now()-S.gamesAt>60000)goxLoad();   /* older than a minute: show what we have, refetch quietly (the strip fills in place) */
+ const c=oxChips(t);return c?`<div class="gox" aria-label="Other live games"><div class="gox-h">Other live games</div><div class="gox-r">${c}</div></div>`:'';}
  if(S.goxErr)return `<div class="gox"><div class="gox-h">Other live games</div><div class="m gox-e">Couldn't load them. <button type="button" class="btn" onclick="goxLoad(true)">Try again</button></div></div>`;
  goxLoad();return `<div class="gox" aria-busy="true"><div class="gox-h">Other live games</div><div class="gox-r"><i class="gox-s"></i><i class="gox-s"></i><i class="gox-s"></i></div></div>`;}
 async function goxLoad(force){if(S.goxBusy)return;if(force)S.goxErr=false;S.goxBusy=true;
- try{const d=await api('/app/api/games');if(d&&d.games){S.games=d;S.goxErr=false;}else S.goxErr=true;}catch(e){S.goxErr=true;}
+ try{const d=await api('/app/api/games');if(d&&d.games){S.games=d;S.gamesAt=Date.now();S.goxErr=false;}else S.goxErr=true;}catch(e){S.goxErr=true;}
  S.goxBusy=false;const el=document.querySelector('#sheet .gox');if(!el||!S.gameOpen||!$('#modal').classList.contains('on'))return;   // fill the strip in place: no whole-page redraw, so the scroll and the open tab stay put
  const h=gameOthers(S.gameOpen);if(h){const d=document.createElement('div');d.innerHTML=h;el.replaceWith(d.firstElementChild);}else el.remove();}
 function fcolor(c,fb){c=(c||'').replace(/^#/,'');return /^[0-9a-f]{6}$/i.test(c)?'#'+c:fb;}

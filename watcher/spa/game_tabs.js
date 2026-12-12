@@ -260,4 +260,11 @@ function wireScrubs(root){(root||document).querySelectorAll('[data-scrub]').forE
  el.addEventListener('pointermove',e=>{if(!on)return;if(Math.abs(e.clientX-x0)>6)moved=true;show(pick(e));});
  const end=e=>{if(!on)return;on=false;S.scrub=false;el.classList.remove('on');const i=idx,o=spec();idx=-1;if(o&&o.end)o.end(el);
   if(e.type==='pointerup'&&!moved&&o&&o.tap&&i>=0)o.tap(i);if(S.liveDirty){S.liveDirty=false;if(S.view==='live')renderLive();}if(S.resDirty){S.resDirty=false;if(S.view==='results')renderResults();}};
- ['pointerup','pointercancel','lostpointercapture'].forEach(k=>el.addEventListener(k,end));});}
+ ['pointerup','pointercancel','lostpointercapture'].forEach(k=>el.addEventListener(k,end));
+ /* keyboard: left / right step one point, Home / End jump to the first / last, Escape or leaving the chart lets go (a first arrow shows the newest point) */
+ if(!el.hasAttribute('tabindex'))el.tabIndex=0;
+ el.addEventListener('keydown',e=>{const o=spec();if(!o||!o.n||on)return;const k=e.key,cur=idx<0?o.n-1:idx;let i=-1;
+  if(k==='ArrowLeft'||k==='ArrowDown')i=idx<0?cur:cur-1;else if(k==='ArrowRight'||k==='ArrowUp')i=idx<0?cur:cur+1;else if(k==='Home')i=0;else if(k==='End')i=o.n-1;
+  else if(k==='Escape'&&idx>=0){el.blur();return;}else return;
+  e.preventDefault();S.scrub=true;el.classList.add('on');show(Math.max(0,Math.min(o.n-1,i)));});
+ el.addEventListener('blur',()=>{if(on||idx<0)return;idx=-1;S.scrub=false;el.classList.remove('on');const o=spec();if(o&&o.end)o.end(el);if(S.liveDirty){S.liveDirty=false;if(S.view==='live')renderLive();}if(S.resDirty){S.resDirty=false;if(S.view==='results')renderResults();}});});}
