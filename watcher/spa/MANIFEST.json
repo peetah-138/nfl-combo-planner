@@ -44,6 +44,7 @@
     "cheer.css",
     "spectacular.css",
     "polish5.css",
+    "ticker.css",
     "delight.css"
   ],
   "js": [
@@ -74,6 +75,7 @@
     "games.js",
     "game.js",
     "game_tabs.js",
+    "ticker.js",
     "field.js",
     "scenes.js",
     "motion4.js",

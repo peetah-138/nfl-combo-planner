@@ -4537,6 +4537,16 @@ def webapp_main():
         except (requests.RequestException, ValueError, TypeError, AttributeError, KeyError) as err:
             A.klive_log_once("hockeyscene", t, err)
             scene = None
+        # Text play-by-play (display only, basketball and hockey): its own small ESPN fetch + cache, no prices, nothing learned.
+        pbp = None
+        try:
+            if leg and leg.get("state") in ("live", "over") and A.pbp_kind(A.ticker_sport(t)):
+                full = A.leg_score(leg)
+                pbp = A.game_plays(full.get("game"), A.ticker_sport(t)) if full and full.get("game") else None
+                pbp = pbp or None
+        except (requests.RequestException, ValueError, TypeError, AttributeError, KeyError) as err:
+            A.klive_log_once("gameplays", t, err)
+            pbp = None
         buy = []                                         # the two pinned Buy buttons: each team's Kalshi price now
         try:
             if leg and leg.get("kind") in (None, "win") and leg.get("state") != "over" and leg.get("phase") != "over" \
@@ -4550,7 +4560,7 @@ def webapp_main():
             A.klive_log_once("gamebuy", t, err)
             buy = []
         return jsonable({"leg": leg, "combos": combos, "story": story, "whatif": wi, "start": start,
-                         "detail": detail, "scene": scene, "buy": buy, "fresh": freshness(),
+                         "detail": detail, "scene": scene, "pbp": pbp, "buy": buy, "fresh": freshness(),
                          "fast": A.ff_game_level(t)})   # (#1215) display only: how urgent this game is (0 = normal pace)
 
     def api_game_warm(t):
@@ -5426,6 +5436,13 @@ def webapp_main():
                         out = api_combo(q.get("t") or "")
                     elif path == "/app/api/game":
                         out = api_game(q.get("t") or "")
+                    elif path == "/app/api/ticker":         # read-only: recent actions in plain English (global, or one game's)
+                        try:
+                            out = {"rows": A.trade_ticker(q.get("t") or None, int(q.get("n") or 20)) if A.STORE.get("db") else [],
+                                   "now": time.time()}
+                        except Exception as err:
+                            A.klive_log_once("ticker", q.get("t") or "", err)
+                            out = {"rows": [], "now": time.time()}
                     elif path == "/app/api/game_warm":
                         out = api_game_warm(q.get("t") or "")
                     elif path == "/app/api/games":

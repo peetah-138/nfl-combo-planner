@@ -17,17 +17,25 @@ async function drawGame(){const t=S.gameOpen;if(!t||!$('#modal').classList.conta
   frSet('G',r.fresh);clkNote(t,r.leg);S.gameHot=(r.fast|0)>=2;   // (#1215) a late, close or held game: look again sooner (the server still decides how fresh the score is)
  
   S.gxWant=!!(r.detail&&r.detail.gxp);clearTimeout(S.gxT);gxAgain();   // last 5 / season leaders still being fetched: look again soon, quietly
-  const sig=JSON.stringify([r.leg,r.combos,r.story,r.whatif,r.detail,r.scene,r.buy]);
+  const sig=JSON.stringify([r.leg,r.combos,r.story,r.whatif,r.detail,r.scene,r.pbp,r.buy]);
   if(sig===S.gameSig&&sh.querySelector('.board2')){frTick();return;}
   S.gameSig=sig;const top=sh.scrollTop;paintGame(r);sh.scrollTop=top;frTick();
  }finally{S.gameBusy=false;}}
 const CLK_SPORTS=['nba','ncaamb','ncaawb','nhl','ahl','euroleague'];
+/* The game clock between polls (display only; nothing reads it for a buy or sell). Rule: inside a period the shown time never
+   goes UP. It ticks locally only after two polls showed the clock moving, never more than CLK_TICK_MAX seconds past the last
+   poll (so a dead ball, timeout or free throws cannot keep it running), and a poll that is behind our tick holds the shown
+   value instead of snapping back. A new period label, or a source that rewound by more than CLK_REWIND seconds, resets it. */
+const CLK_TICK_MAX=10,CLK_REWIND=5,CLK_GRACE=25000;
+function clkVal(c,now){let v=c.run?c.secs-Math.min(CLK_TICK_MAX,Math.floor((now-c.recv)/1000)):c.secs;v=Math.max(0,v);if(c.shown!=null&&v>c.shown)v=c.shown;c.shown=v;return v;}
 function clkNote(t,l){S.clk=S.clk||{};const sc=l.sc,m=sc&&l.state==='live'&&CLK_SPORTS.includes(l.sport)?/^(.*?)\s*(\d{1,2}):(\d{2})$/.exec(sc.detail||''):null;
  if(!m){delete S.clk[t];return;}
- const lab=m[1].trim(),secs=+m[2]*60+ +m[3],p=S.clk[t],now=Date.now();
- if(p&&p.lab===lab&&secs===p.srv){if(p.run&&now-p.recv<25000)return;S.clk[t]={lab,srv:secs,secs,recv:now,run:false};return;}
- S.clk[t]={lab,srv:secs,secs,recv:now,run:!!(p&&p.lab===lab&&secs<p.srv)};}
-function clkTick(){document.querySelectorAll('[data-clk]').forEach(e=>{const c=(S.clk||{})[e.dataset.clk];if(!c)return;const v=c.run?Math.max(0,c.secs-Math.floor((Date.now()-c.recv)/1000)):c.secs;
+ const lab=m[1].trim(),srv=+m[2]*60+ +m[3],p=S.clk[t],now=Date.now();
+ if(!p||p.lab!==lab||srv>p.srv+CLK_REWIND){S.clk[t]={lab,srv,secs:srv,recv:now,run:false,shown:srv,chg:now};return;}   // first look, new period, or a real correction
+ const cur=clkVal(p,now);
+ if(srv===p.srv){if(p.run&&now-p.chg<CLK_GRACE)return;S.clk[t]={lab,srv,secs:cur,recv:now,run:false,shown:cur,chg:p.chg};return;}   // same value again: stopped (the old 25 s grace only covers a slow feed, and ticking is capped anyway)
+ S.clk[t]={lab,srv,secs:Math.min(srv,cur),recv:now,run:srv<p.srv,shown:cur,chg:now};}   // moved down: running; moved up a little: hold
+function clkTick(){document.querySelectorAll('[data-clk]').forEach(e=>{const c=(S.clk||{})[e.dataset.clk];if(!c)return;const v=clkVal(c,Date.now());
  const t=c.lab+' '+Math.floor(v/60)+':'+String(v%60).padStart(2,'0');if(e.textContent!==t)e.textContent=t;});}
 function paintGame(r){const t=S.gameOpen;S.gameR=r;{const gb=document.querySelector('#sheet .gtabs');if(gb)S.gtabScroll=gb.scrollLeft;}
  const l=r.leg,sc=l.sc,st=r.story||{ticks:[],plays:[]};const ch=l.live!=null?l.live:l.chance;const lc=legCls(l);
@@ -46,8 +54,8 @@ function paintGame(r){const t=S.gameOpen;S.gameR=r;{const gb=document.querySelec
    ${l.matchup&&l.found!==false?`<h3 style="font-size:20px">${ICON[l.sport]||''} ${l.kind==='total'||l.kind==='spread'?'Game: ':''}${esc(l.matchup)}</h3><div class="bwhat">Your bet: ${esc(betPlain(l))}</div>`:l.matchup?`<h3 style="font-size:20px">${ICON[l.sport]||''} ${esc(betPlain(l))}</h3><div class="bwhat">${betWhere(l)}</div>`:`<h3 style="font-size:20px">${ICON[l.sport]||''} ${esc(l.name)}${l.opp?` <span class="m" style="font-weight:500">vs ${esc(l.opp)}</span>`:''}</h3>`}</div></div>
   <div class="board2 ${lc}">${sc?`<div class="tm2"><div><span>${esc(sc.abbr)}${scbPoss(r.detail,sc.abbr)}</span>${scbTimeouts(r.detail,sc.abbr)}</div><b data-num="sm:${t}" data-v="${sc.me}" data-f="int" data-still="1">${sc.me}</b></div><div class="mid2"><div class="clk"${(S.clk||{})[t]?` data-clk="${esc(t)}"`:''}>${(l.state==='live'||l.on)&&l.phase!=='probably_over'&&l.phase!=='waiting'?'<span class="live-dot"></span>':''}${esc(sc.detail||'')}</div><div class="m">${(l.state==='live'||l.on)&&l.phase!=='probably_over'&&l.phase!=='waiting'?'in progress':''}${l.src==='kalshi'?'<div style="font-size:10.5px;opacity:.75">score from Kalshi</div>':''}</div></div><div class="tm2 r"><b data-num="so:${t}" data-v="${sc.opp}" data-f="int" data-still="1">${sc.opp}</b><div><span>${scbPoss(r.detail,sc.opp_abbr)}${esc(sc.opp_abbr)}</span>${scbTimeouts(r.detail,sc.opp_abbr)}</div></div>`:
    `<div class="mid2" style="grid-column:1/-1"><div class="clk">${esc(l.note||l.starts||'Not started')}</div></div>`}</div>
-  ${gameRows(r)}${sideChartBox(r)}${gameOthers(t)}${fieldStrip(gameStepDetail(r),l)}${typeof Scenes!=='undefined'?Scenes.sceneStrip(r):''}
-  ${gameTabsHtml(r,ov)}${gameBuyBar(r)}`,l.matchup&&l.found!==false?l.matchup:l.opp?short(l.name)+' vs '+short(l.opp):l.name);gameAfterPaint(r);}
+  ${fieldStrip(gameStepDetail(r),l)}${lastPlayLine(r)}${typeof Scenes!=='undefined'?Scenes.sceneStrip(r):''}${gameRows(r)}${typeof tkrGameHtml==='function'?tkrGameHtml(t):''}${sideChartBox(r)}
+  ${gameTabsHtml(r,ov)}${gameOthers(t)}${gameBuyBar(r)}`,l.matchup&&l.found!==false?l.matchup:l.opp?short(l.name)+' vs '+short(l.opp):l.name);gameAfterPaint(r);if(typeof tkrGameLoad==='function')tkrGameLoad(t);}
 /* The live field strip (football only, display only): our own art from ESPN's team colours. A 100-yard field with the
    two end zones tinted, a yard ruler (G 10 20 30 40 50 40 30 20 10 G), a ball at the line of scrimmage, a possession
    arrow pointing the way the offence is driving, a yellow first-down line and red-zone shading inside the 20. The ball
@@ -59,7 +67,7 @@ function paintGame(r){const t=S.gameOpen;S.gameR=r;{const gb=document.querySelec
 /* The game page's pinned buy buttons (#113): each team's Kalshi price now as a chance and what $1 turns into after the
    fee ("IND · 24% · 3.96x"). A tap opens the buy sheet for that side, which prices it afresh; nothing is bought here. */
 function gameBuyBar(r){const b=((r&&r.buy)||[]).filter(s=>/^[A-Z0-9._-]+$/.test(s.t||''));if(b.length<2)return '';const sp=(r.leg||{}).sport||'';
- return `<div class="gbuy" role="group" aria-label="Buy a team straight">${b.map(s=>`<button type="button" aria-label="Buy ${esc(short(s.name)||s.t)} at ${Math.round(s.ask*100)} cents, pays ${(+s.mult).toFixed(2)} times" data-t="${esc(s.t)}" onclick="sbOpen(this.dataset.t,'${/^[a-z0-9_]+$/.test(sp)?sp:''}')"><b>${esc(short(s.name)||s.t)}</b><small>${Math.round(s.ask*100)}% · ${(+s.mult).toFixed(2)}x</small></button>`).join('')}</div>`;}
+ return `<div class="gbuy" role="group" aria-label="Buy a team straight. Tap one to see the price and confirm first.">${b.map(s=>`<button type="button" aria-label="Buy ${esc(short(s.name)||s.t)} at ${Math.round(s.ask*100)} cents, pays ${(+s.mult).toFixed(2)} times" data-t="${esc(s.t)}" onclick="sbOpen(this.dataset.t,'${/^[a-z0-9_]+$/.test(sp)?sp:''}')"><b>${esc(short(s.name)||s.t)}</b><small>Buy · ${Math.round(s.ask*100)}% · ${(+s.mult).toFixed(2)}x</small></button>`).join('')}</div>`;}
 /* Kalshi-style team rows (#1176, display only): one row per side with the score, the win chance and an outlined payout pill
    ("pays 3.96x", the same number the pinned buy buttons show). Only for a win market (a spread or total has no "other team"
    chance) with two sides; anything else draws nothing. The second side's chance is 1 minus the first's. Nothing here is
@@ -142,6 +150,10 @@ function fieldStrip(d,l){if(!d)return '';const b=d.board||{},sit=d.situation||{}
    ${spot?`<span class="m">· ball on ${esc(spot)}</span>`:''}${offName?`<span class="m">· ${esc(offName)} ball</span>`:''}${rz?'<span class="rzt">RED ZONE</span>':''}${sit.replay?'<span class="rzt rpl">REPLAY</span>':''}</div>`:''}
   ${lastPlay?`<div class="lastplay">${lastType?`<span class="lpt">${esc(lastType)}</span>`:''}<span>${esc(lastPlay)}</span></div>`:''}
  </div>`;}
+/* The live last-play line for basketball and hockey (display only): the newest play's text from the play-by-play feed, drawn in the
+   same strip the football page uses. Nothing when there is no play yet or the sport is football (its strip has its own). */
+function lastPlayLine(r){const p=bpData(r),x=p&&p.plays[0];if(!x||!x.t)return '';
+ return `<div class="lastplay"><span class="lpt">${esc(x.p||'')}${x.c?' '+esc(x.c):''}</span><span>${esc(x.t)}</span></div>`;}
 function ordinal(n){n=+n;const s=['th','st','nd','rd'],v=n%100;return n+(s[(v-20)%10]||s[v]||s[0]);}
 // Timeout dots under a team's code on the scoreboard (3 = full). Possession football next to the code with the ball.
 function _teamSide(d,abbr){if(!d||!d.board||!abbr)return null;const a=(abbr||'').toUpperCase();

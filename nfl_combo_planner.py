@@ -10634,6 +10634,104 @@ def hockey_scene(event_id, code, max_age=HOCKEY_SCENE_AGE):
     return out
 
 
+GAME_PLAYS = {}          # event id -> (fetched at, parsed plays); display only, its own cache, never touches GAME_DETAIL
+GAME_PLAYS_AGE = 8       # seconds a parsed play list is reused (the page polls every few seconds)
+PBP_MAX = 60             # newest plays kept per game
+PBP_SPORTS = {"basketball/": "basketball", "hockey/": "hockey"}
+
+
+def pbp_kind(code):
+    """'basketball' / 'hockey' when that league's game page gets a text play-by-play, else None. Display only."""
+    path = (SPORTS.get(code) or LEAGUES.get(code) or {}).get("espn") or ""
+    if not isinstance(path, str):
+        return None
+    return next((v for k, v in PBP_SPORTS.items() if path.startswith(k)), None)
+
+
+def _pbp_period(code, kind, num, disp):
+    """A short period label: Q1..Q4 / OT, H1 H2 / OT, P1..P3 / OT. Falls back to ESPN's own short text, never raises."""
+    try:
+        n = int(num)
+    except (TypeError, ValueError):
+        return str(disp or "")[:6]
+    if kind == "hockey":
+        return f"P{n}" if n <= 3 else ("OT" if n == 4 else "SO" if n == 5 else f"OT{n - 3}")
+    reg = 2 if code == "ncaamb" else 4
+    lab = ("H" if code == "ncaamb" else "Q") + str(n)
+    if n <= reg:
+        return lab
+    return "OT" if n == reg + 1 else f"{n - reg}OT"
+
+
+def _pbp_num(v):
+    return v if isinstance(v, int) and not isinstance(v, bool) else None
+
+
+def _parse_game_plays(data, code):
+    """Pure parser for ESPN's summary `plays` (basketball and hockey) -> a compact newest-first list for the Play-by-play tab.
+    Each play: {id, p (period label), c (clock), t (text), a/h (away/home score), tm (team abbreviation), k}, where k marks
+    the play: 'ft' (a free throw), 'foul' (a foul or penalty), else ''; s is 1 for ESPN's scoringPlay. Substitutions and
+    text-less rows are dropped. Capped at PBP_MAX. Returns {} when the summary is not a dict, and {"plays": [], "n": 0}
+    when ESPN has no plays yet. Odd or missing fields are skipped, never raised."""
+    kind = pbp_kind(code)
+    if not kind or not isinstance(data, dict):
+        return {}
+    tm = {}
+    try:
+        for c in data["header"]["competitions"][0]["competitors"]:
+            team = c.get("team") or {}
+            if team.get("id") and team.get("abbreviation"):
+                tm[str(team["id"])] = str(team["abbreviation"])[:6]
+    except (KeyError, IndexError, TypeError, AttributeError):
+        pass
+    raw = data.get("plays")
+    out = []
+    for p in (raw if isinstance(raw, list) else []):
+        try:
+            if not isinstance(p, dict):
+                continue
+            text = " ".join(str(p.get("text") or p.get("shortDescription") or "").split())[:200]
+            ty = p.get("type") if isinstance(p.get("type"), dict) else {}
+            tyt = str(ty.get("text") or "")
+            if not text or tyt.lower() == "substitution":
+                continue
+            per = p.get("period") if isinstance(p.get("period"), dict) else {}
+            clk = p.get("clock") if isinstance(p.get("clock"), dict) else {}
+            low = (text + " " + tyt).lower()
+            k = "ft" if "free throw" in low else "foul" if ("foul" in low or "penalty" in low) else ""
+            team = p.get("team") if isinstance(p.get("team"), dict) else {}
+            out.append({"id": str(p.get("id") or "")[:40], "p": _pbp_period(code, kind, per.get("number"), per.get("displayValue")),
+                        "c": str(clk.get("displayValue") or "")[:8], "t": text, "a": _pbp_num(p.get("awayScore")),
+                        "h": _pbp_num(p.get("homeScore")), "tm": tm.get(str(team.get("id")), ""), "k": k,
+                        "s": 1 if p.get("scoringPlay") is True else 0})
+        except (TypeError, ValueError, AttributeError):
+            continue
+    return {"plays": out[-PBP_MAX:][::-1], "n": len(out)}
+
+
+def game_plays(event_id, code, max_age=GAME_PLAYS_AGE):
+    """The text play-by-play for one basketball or hockey game (display only). {} for any other league, a bad id, or any feed
+    trouble (the page then simply has no tab). Its own cache and ESPN fetch; never prices, buys or sells, never feeds a learner."""
+    if not event_id or not pbp_kind(code) or not re.fullmatch(r"[0-9]+", str(event_id)):
+        return {}
+    import time
+    got = GAME_PLAYS.get(event_id)
+    if got and time.time() - got[0] < max_age:
+        return got[1]
+    path = (SPORTS.get(code) or LEAGUES.get(code) or {}).get("espn")
+    try:
+        r = requests.get(f"https://site.api.espn.com/apis/site/v2/sports/{path}/summary", params={"event": str(event_id)}, timeout=8)
+        out = _parse_game_plays(r.json() if r.ok else {}, code)
+    except (requests.RequestException, ValueError, TypeError, AttributeError) as err:
+        klive_log_once("gameplays", event_id, err)
+        out = got[1] if got and time.time() - got[0] < 120 else {}
+    now = time.time()
+    for k in [k for k, v in list(GAME_PLAYS.items()) if now - v[0] > GAME_DETAIL_KEEP]:
+        GAME_PLAYS.pop(k, None)
+    GAME_PLAYS[event_id] = (now, out)
+    return out
+
+
 GAME_WARM = {"lock": threading.Lock(), "ev": {}, "busy": 0, "stamps": []}
 WARM_MIN = 30             # seconds before the same game is warmed again
 WARM_AGE = 60             # a warm read may reuse a summary up to this old (the page itself polls at 6 s)
@@ -35375,6 +35473,123 @@ def sale_store(rec):
                     (rec.get("mins_left"), rec.get("lead"), row[0], row[1], row[2]))
     except Exception:
         pass
+
+
+# ---- Trade ticker (display only): the app's recent actions in plain English, newest first. Reads only: sales and hedges
+# from sell_log (which every automatic sale, loss cut, hedge and resting-sell fill already writes), hand-placed straight
+# buys from manual_buys and new combos from bets. It writes nothing, places nothing and reads no price, no balance and no
+# dollar amount: a row names the pick, what happened and (when logged) the win chance then. A missing table or a failed
+# read gives an empty list, never an error.
+TICKER_MAX = 40
+_TK_KIND = {"win": "to win", "spread": "to cover", "total": "total points"}
+
+
+def ticker_pick_plain(t):
+    """A plain name for a market ticker ('CHA to win', 'CHA to cover', 'game total'), from the ticker's own text only."""
+    t = str(t or "")
+    parts = t.split("-")
+    if len(parts) < 3:
+        return "a bet"
+    kind = _bet_kind(t)
+    tail = re.sub(r"[^A-Za-z]", "", parts[-1]).upper()[:6]
+    if kind == "total":
+        return "game total"
+    return f"{tail} {_TK_KIND.get(kind, 'bet')}" if tail else "a bet"
+
+
+def ticker_game_of(t):
+    """The game part of a ticker ('26DEC11NYCHA'), shared by a game's win, spread and total markets; '' when unreadable."""
+    parts = str(t or "").split("-")
+    return parts[1] if len(parts) >= 2 else ""
+
+
+def _tk_sale_row(r):
+    res, why, by = str(r.get("result") or ""), str(r.get("why") or "").lower(), str(r.get("by") or "").lower()
+    t = r.get("ticker") or ""
+    combo = is_combo(t)
+    what = "your combo" if combo else ticker_pick_plain(t)
+    ch = r.get("chance")
+    tail = f" ({round(ch * 100)}% chance then)" if isinstance(ch, (int, float)) and 0 < ch < 1 else ""
+    part = (r.get("frac") or 1.0) < 0.999
+    if res == "hedged":
+        kind, text = "hedged", f"Hedged {what}"
+    elif res == "sold" and (by == "resting" or "waiting" in why and "filled" in why):
+        kind, text = "resting", f"Waiting sell filled on {what}"
+    elif res == "sold" and ("loss" in why or "cut" in why or "stop" in why):
+        kind, text = "cut", f"Cut {what}"
+    elif res == "sold":
+        kind, text = "sold", f"Sold {'part of ' if part else ''}{what}"
+    elif res in ("check", "hedge check"):
+        kind, text = "check", f"A sale of {what} needs a look on Kalshi"
+    else:
+        return None
+    return {"id": f"s:{t}:{int(r.get('ts') or 0)}:{res}", "ts": float(r.get("ts") or 0), "kind": kind,
+            "text": text + (tail if kind != "check" else ""), "t": t}
+
+
+def trade_ticker(game=None, limit=20, now=None):
+    """Recent actions, newest first: [{id, ts, kind (bought|sold|cut|hedged|resting|check), text, t}]. `game` (a ticker or a
+    game code) keeps one game's rows. Read-only; never raises."""
+    now = now or time.time()
+    limit = max(1, min(int(limit or 20), TICKER_MAX))
+    code = ticker_game_of(game) if game and "-" in str(game) else str(game or "")
+    since = now - 3 * 86400
+    rows = []
+    if not STORE.get("db"):
+        return rows
+    try:
+        for r in store_rows("select ts, ticker, result, why, by, frac, chance from sell_log where ts>=? order by ts desc limit 200", (since,)):
+            x = _tk_sale_row(r)
+            if x:
+                rows.append(x)
+    except Exception:
+        pass
+    try:
+        for r in store_rows("select ts, ticker from manual_buys where ts>=? order by ts desc limit 100", (since,)):
+            t = r.get("ticker") or ""
+            rows.append({"id": f"m:{t}:{int(r.get('ts') or 0)}", "ts": float(r.get("ts") or 0), "kind": "bought",
+                         "text": f"Bought {ticker_pick_plain(t)}", "t": t})
+    except Exception:
+        pass
+    combo_legs = {}
+    try:
+        for r in store_rows("select combo, first_seen, legs, p_first from bets where first_seen>=? order by first_seen desc limit 100", (since,)):
+            try:
+                legs = [str(x) for x in json.loads(r.get("legs") or "[]")]
+            except (TypeError, ValueError):
+                legs = []
+            combo_legs[r.get("combo")] = legs
+            p = r.get("p_first")
+            tail = f" ({round(p * 100)}% to hit)" if isinstance(p, (int, float)) and 0 < p < 1 else ""
+            rows.append({"id": f"c:{r.get('combo')}", "ts": float(r.get("first_seen") or 0), "kind": "bought",
+                         "text": f"Bought a {len(legs) or 'new'}-pick combo{tail}", "t": r.get("combo") or ""})
+    except Exception:
+        pass
+    if code:
+        for t in {x["t"] for x in rows if is_combo(x["t"]) and x["t"] not in combo_legs}:   # a sold combo bought before the window
+            try:
+                got = store_rows("select legs from bets where combo=?", (t,))
+                combo_legs[t] = [str(y) for y in json.loads(got[0]["legs"] or "[]")] if got else []
+            except Exception:
+                combo_legs[t] = []
+        keep = []
+        for x in rows:
+            if is_combo(x["t"]):
+                if any(ticker_game_of(l) == code for l in combo_legs.get(x["t"], [])):
+                    keep.append(x)
+            elif ticker_game_of(x["t"]) == code:
+                keep.append(x)
+        rows = keep
+    rows.sort(key=lambda x: -x["ts"])
+    seen, out = set(), []
+    for x in rows:
+        if x["id"] in seen:
+            continue
+        seen.add(x["id"])
+        out.append(x)
+        if len(out) >= limit:
+            break
+    return out
 
 
 # ---- sell-decline log (RECORD ONLY). Nothing that sells, hedges or buys reads any of this: it is for analytics()
