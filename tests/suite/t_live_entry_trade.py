@@ -319,8 +319,18 @@ reset(); seed(n=40, net=-4.0); E.CFG["ltt_sizing_off"] = False
 ok("sized: refuted evidence is still no order (a hard evidence floor)", E.ltt_enter(ROW(), NOW).startswith("skip") and not BR["posts"])
 reset(); seed(n=19); E.CFG["ltt_sizing_off"] = False
 ok("sized: thin evidence is still no order", E.ltt_enter(ROW(), NOW).startswith("skip") and not BR["posts"])
-reset(); seed(); E.CFG["ltt_sizing_off"] = False; pend_trades(40)
+reset(); seed(); E.CFG["ltt_sizing_off"] = False; V.update(max_open=1000); pend_trades(40)
 ok("sized: unsettled tries on the strategy pace it (replaces the weekly count)", E.ltt_enter(ROW(), NOW).startswith("skip") and not BR["posts"])
+reset(); seed(n=25, net=1.0); E.CFG["ltt_sizing_off"] = False
+ok("sized: 25 signals whose mean net is under the cost margin (not 'refuted' yet) are still no order (hard cost floor)", E.ltt_enter(ROW(), NOW).startswith("skip") and not BR["posts"])
+reset(); seed(n=60, net=1.0); E.CFG["ltt_sizing_off"] = False
+ok("sized: 60 signals with a mean net between 0 and the margin are no order either", E.ltt_enter(ROW(), NOW).startswith("skip") and not BR["posts"])
+reset(); seed(); E.CFG["ltt_sizing_off"] = False
+def f(s_):
+    for i in range(6): s_["trades"]["sp%d" % i] = dict(id="sp%d" % i, ticker="O%d" % i, game="OG%d" % i, league=LEAGUE, strategy=STRAT, day="2025-10-09", state="closed", filled=1, stake=5.0, pl=0.1, posted_at=NOW - 100)
+E.ltt_mut(f)
+_r = E.ltt_enter(ROW(), NOW)
+ok("sized: the live spending share (a hard cap, never above spend_hard) is still no order when used up", _r.startswith("skip") and not BR["posts"])
 reset(); seed(); E.CFG["ltt_sizing_off"] = False; pend_trades(1, state="closed", pl=0.5)
 ok("sized: settled tries do not pace it, and the weekly count no longer applies", E.ltt_enter(ROW(), NOW) == "entered")
 reset(); seed(); E.CFG["ltt_sizing_off"] = False; pend_trades(30, state="closed", pl=0.5, stake=0.1)
@@ -873,7 +883,7 @@ MUTS = [("auto cash-out limit flag", 'if auto_cap_reached():', 'if False:', dict
         ("live spend share", "if stake > room_live + 1e-9 or stake > week_room + 1e-9:", "if False:", "spend"),
         ("weekly budget", 'if c["week_n"] >= LTT["week_max"]:', "if False:", "week"),
         ("open share", 'if c["open"] >= max(1, int(lim["open_pct"] * v["max_open"])):', "if False:", "open"),
-        ("min evidence n", 'ev["n"] < LTT["min_n"] or ev["games"] < LTT["min_games"] or ev["mean_c"]', 'False or ev["games"] < LTT["min_games"] or ev["mean_c"]', "thin"),
+        ("min evidence n", 'never above 1."""\n    try:\n        if not ev or ev["refuted"] or ev["n"] < LTT["min_n"] or ev["games"]', 'never above 1."""\n    try:\n        if not ev or ev["refuted"] or ev["games"]', "thin"),
         ("unreadable positions", "        except Exception:\n            return \"skip: the account's positions could not be read\"", "        except Exception:\n            pass", dict(unreadable=True)),
         ("last open slot", 'if v["slots"] < 2:', 'if False:', dict(V={"slots": 1})),
         ("loss room", "or stake > loss_room + 1e-9 or _fa_loss_fit(stake, loss_room) < stake - 1e-9", "", dict(V={"day_loss": 20.0, "loss_today": -19.5, "open_stake": 0.0})),
@@ -882,8 +892,15 @@ MUTS = [("auto cash-out limit flag", 'if auto_cap_reached():', 'if False:', dict
         ("kill switch", 'v = bool(shared_flag("live_entry_trade", strict=True))', "v = True", dict(flag=False)),
         ("Pause (floor and last look)", "trading_paused()", "False", dict(paused=True)),
         ("fresh score", "fresh_live_score(", "(lambda *a, **k: ({'state': 'in', 'me': 1, 'opp': 1}, ''))(", dict(score=None))]
+MUTS_ON = [m for m in MUTS if m[0] not in ("weekly budget", "min evidence n")] + [         # the SAME limits, sizing ON, plus the ones only sizing has
+        ("sized: pending-tries gate", 'if c["pend"] >= lim["pend"]:', "if False:", "pend"),
+        ("sized: pending tries never counted", 'out["pend"] += 1', "pass", "pend"),
+        ("sized: spend share 99x the cap", 'room_live = min(lim["spend_pct"], LTT["spend_hard"]) * cap - c["spent"]', 'room_live = 99 * cap - c["spent"]', "spend"),
+        ("sized: cost margin floor", 'ev["games"] < LTT["min_games"] or ev["mean_c"] < LTT["margin_c"]:', 'ev["games"] < LTT["min_games"]:', "lowmean"),
+        ("sized: min evidence n", 'ev["n"] < LTT["min_n"] or ev["games"] < LTT["min_games"] or ev["mean_c"] < LTT["margin_c"]:\n            return 0.0, None', 'ev["games"] < LTT["min_games"] or ev["mean_c"] < LTT["margin_c"]:\n            return 0.0, None', "thin")]
 E_real = E
-for name, old, new_, mods in MUTS:
+for SZON, MLIST in ((False, MUTS), (True, MUTS_ON)):
+  for name, old, new_, mods in [x for m_ in MLIST for x in ((m_[0] + " [unchanged engine]", m_[1], m_[1], m_[3]), m_)]:      # each scenario first on the UNCHANGED engine (must place nothing), then with the one limit weakened (must place)
     if SRC.count(old) < 1 and ENG.count(old) < 1:
         ok("mutation target exists: " + name, False); continue
     i0 = ENG.index("# ---- in-game trading S2 (live_entry_trade)")
@@ -898,10 +915,17 @@ for name, old, new_, mods in MUTS:
     E = Em
     try:
         reset(); seed()
-        if isinstance(mods, str):
+        if SZON: E.CFG["ltt_sizing_off"] = False
+        if mods == 'pend':
+            V.update(max_open=1000); pend_trades(40); r = E.ltt_enter(ROW(), NOW)
+        elif mods == 'lowmean':
+            seed(n=25, net=1.0); r = E.ltt_enter(ROW(), NOW)
+        elif mods == 'refuted':
+            seed(n=40, net=-4.0); r = E.ltt_enter(ROW(), NOW)
+        elif isinstance(mods, str):
             def f(s):
-                for i in range(2 if mods != 'week' else 25):
-                    s['trades']['m%d' % i] = dict(id='m%d' % i, ticker='O%d' % i, game='OG%d' % i, league=LEAGUE, strategy=STRAT, day='2025-10-09' if mods != 'week' else '2025-10-05', state='held' if mods == 'open' else 'closed', filled=1, stake=(5.0 if mods == 'spend' else 0.1), pl=0.1, posted_at=NOW - 100)
+                for i in range((6 if SZON else 2) if mods != 'week' else 25):
+                    s['trades']['m%d' % i] = dict(id='m%d' % i, ticker='O%d' % i, game='OG%d' % i, league=LEAGUE, strategy=('other' if SZON and mods == 'open' else STRAT), day='2025-10-09' if mods != 'week' else '2025-10-05', state='held' if mods == 'open' else 'closed', filled=1, stake=(5.0 if mods == 'spend' else 0.1), pl=0.1, posted_at=NOW - 100)
             if mods == 'thin':
                 seed(n=10)
             E.ltt_mut(f); r = E.ltt_enter(ROW(), NOW)
@@ -919,5 +943,8 @@ for name, old, new_, mods in MUTS:
         placed = len(BR["posts"]) >= 1
     finally:
         E = E_real
-    ok("mutation caught: weakening '%s' lets a bad entry through (so the test guards it)" % name, placed)
+    if name.endswith("[unchanged engine]"):
+        ok("scenario is real%s: '%s' places nothing" % (" (sizing ON)" if SZON else "", name), not placed)
+    else:
+        ok("mutation caught%s: weakening '%s' lets a bad entry through (so the test guards it)" % (" (sizing ON)" if SZON else "", name), placed)
 print("DONE")

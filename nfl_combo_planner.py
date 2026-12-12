@@ -15345,15 +15345,22 @@ def clear_order_block(key):
 def mark_unsure_key(key, why, **extra):
     """Write one unknown-outcome entry to the ledger, read-change-write under its file lock (so two processes never
     lose each other's entries). If the write fails, the entry is kept in this process's memory (still blocking a
-    resend here) and the error is raised (save_json logs it loudly)."""
+    resend here) and the error is raised (save_json logs it loudly). If the file lock stays busy past its wait (another process is stuck holding it),
+    the entry is still written WITHOUT the lock: a rarely-lost neighbouring entry is far better than a block no other process can see."""
     ent = dict(extra, ts=time.time(), why=str(why)[:80])
+
+    def write():
+        d = {k: v for k, v in load_json(ORDER_LEDGER, {}).items()
+             if isinstance(v, dict) and time.time() - float(v.get("ts", 0) or 0) < ORDER_UNSURE_SECS}
+        d[key] = ent
+        save_json(ORDER_LEDGER, d, strict=True)
     with _ORDER_SHARED.lock:
         try:
-            with file_lock(ORDER_LEDGER):
-                d = {k: v for k, v in load_json(ORDER_LEDGER, {}).items()
-                     if isinstance(v, dict) and time.time() - float(v.get("ts", 0) or 0) < ORDER_UNSURE_SECS}
-                d[key] = ent
-                save_json(ORDER_LEDGER, d, strict=True)
+            try:
+                with file_lock(ORDER_LEDGER):
+                    write()
+            except FileLockTimeout:
+                write()
         except BaseException as err:
             _ORDER_SHARED.unsure[key] = ent
             print(f"MONEY STATE NOT SAVED: order ledger entry {key[:80]} kept in memory only: "
@@ -57358,7 +57365,7 @@ LTT_FILE = os.path.join(HERE, "combo_live_trade.json")
 # two-sided book, the cost floor, duplicate-order guards, fail closed, undo/freeze).
 SZ = {"floor": 0.25, "hard_min": 0.05, "prior_n": 10.0, "n_full": 40.0, "live_w": 3.0, "stake_mult": 2.0, "pend_base": 1, "pend_span": 5,
       "spend_lo": 0.02, "spend_span": 0.18, "open_lo": 0.05, "open_span": 0.25, "slice_lo": 0.05, "slice_span": 0.45,
-      "rts_size_max": 5, "rts_live_lo": 2, "rts_live_span": 6, "rts_share_lo": 0.05, "rts_share_span": 0.45, "rts_ttl": 60.0, "rts_bad_w": 3.0}
+      "rts_size_max": 5, "rts_live_lo": 1, "rts_live_span": 7, "rts_share_lo": 0.02, "rts_share_span": 0.12, "rts_ttl": 60.0, "rts_bad_w": 3.0}
 SZ_ST = {"rts": (0.0, None)}
 
 
@@ -57420,10 +57427,11 @@ def ltt_scale(ev, tally=None):
 def ltt_slice(ev, tally=None):
     """PURE. (fraction of nominations taken, scale) with sizing ON: a small share from day one that grows with the scale (5% floor, 50% on evidence alone),
     1.0 only on the same strict gate as before. Never 0 while a usable record can be read. (0.0, None) when there is no usable record: missing, thin
-    (under min_n signals from min_games games: that is no evidence at all, not a small amount) or refuted (30+ signals with a negative mean) - those two
-    stay hard evidence floors, sizing never trades through them."""
+    (under min_n signals from min_games games: that is no evidence at all, not a small amount), refuted (30+ signals with a negative mean) or a mean net
+    under the cost margin (the shadow record does not beat fees + margin; E3 rows have no other cost check) - these stay hard evidence floors, sizing never
+    trades through them. Above them the share is small and grows with the scale."""
     try:
-        if not ev or ev["refuted"] or ev["n"] < LTT["min_n"] or ev["games"] < LTT["min_games"]:
+        if not ev or ev["refuted"] or ev["n"] < LTT["min_n"] or ev["games"] < LTT["min_games"] or ev["mean_c"] < LTT["margin_c"]:
             return 0.0, None
     except Exception:
         return 0.0, None
@@ -58761,10 +58769,15 @@ def rts_evidence():
     operational problem is worse than a quiet expiry). None when the log can't be read."""
     try:
         rts_tables()
-        rows = store_rows_strict("select event, count(*) c from resting_sell_log group by event") or []
+        # DISTINCT orders, not rows: an order that fills in pieces writes several "fill" rows and is still ONE win; an order that part-filled and was then
+        # canceled is that one win, not also a quiet expiry
+        k = "coalesce(nullif(coid, ''), 'row' || id)"
+        rows = store_rows_strict("select event, count(distinct %s) c from resting_sell_log group by event" % k) or []
         by = {str(r["event"]): int(r["c"] or 0) for r in rows}
         fills = by.get("fill", 0)
-        quiet = by.get("canceled", 0)
+        qr = store_rows_strict("select count(distinct %s) c from resting_sell_log where event = 'canceled' and coid not in "
+                               "(select coid from resting_sell_log where event = 'fill' and coid is not null)" % k) or [{"c": 0}]
+        quiet = int(qr[0]["c"] or 0)
         bad = sum(by.get(e, 0) for e in ("check", "orphan", "opposite", "tripped"))
         return float(fills), float(fills + quiet + SZ["rts_bad_w"] * bad)
     except Exception:
@@ -58774,21 +58787,25 @@ def rts_evidence():
 
 def rts_limits(now=None):
     """The three sizing limits for resting take-profit sells: {max_live, share, size_max, scale}. Sizing ON: they follow the log's pooled evidence
-    (small from day one: 2 waiting, a 16% share, 1 contract; up to 8, 50% and 5 contracts; never 0). OFF, junk or the log can't be read: the old fixed
-    constants (max_live 3, share 5%, 1 contract). Cached `rts_ttl` seconds. Never raises."""
+    (day one is NO bigger than the old constants: 3 waiting, a 5% share, 1 contract; up to 8, 14% and 5 contracts on good evidence; down to 1 waiting, 2.6% and
+    1 contract on bad, never 0). OFF, junk or the log can't be read: the old fixed constants (max_live 3, share 5%, 1 contract). The evidence is cached
+    `rts_ttl` seconds, but the kill switch is read fresh every call (switching it off applies at once). Never raises."""
     old = {"max_live": RTS["max_live"], "share": RTS["share"], "size_max": RTS["size"], "scale": None}
     try:
         now = time.time() if now is None else now
+        on = sz_on()
+        if not on:
+            SZ_ST["rts"] = (0.0, None)
+            return old
         at, v = SZ_ST["rts"]
         if v is not None and 0 <= now - at < SZ["rts_ttl"]:
             return dict(v)
         out = old
-        if sz_on():
-            ev = rts_evidence()
-            if ev is not None:
-                sc = sz_scale(*ev)
-                out = {"max_live": SZ["rts_live_lo"] + int(round(SZ["rts_live_span"] * sc)), "share": sz_lerp(SZ["rts_share_lo"], SZ["rts_share_span"], sc),
-                       "size_max": max(1, int(round(SZ["rts_size_max"] * sc))), "scale": sc}
+        ev = rts_evidence()
+        if ev is not None:
+            sc = sz_scale(*ev)
+            out = {"max_live": SZ["rts_live_lo"] + int(round(SZ["rts_live_span"] * sc)), "share": sz_lerp(SZ["rts_share_lo"], SZ["rts_share_span"], sc),
+                   "size_max": max(1, int(round(SZ["rts_size_max"] * sc))), "scale": sc}
         SZ_ST["rts"] = (now, dict(out))
         return dict(out)
     except Exception:

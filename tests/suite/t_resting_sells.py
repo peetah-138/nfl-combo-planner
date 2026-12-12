@@ -211,6 +211,24 @@ def scenarios(E, label, real):
         F[knob] = val
         E.rts_place(T, time.time())
         R[name] = len(BR["posts"]) == 0
+    # ---- sizing ON: the floors are read AGAIN under the placement lock (something flips between the first look and the lock)
+    reset(); E.CFG["ltt_sizing_off"] = False; E.SZ_ST["rts"] = (0.0, None)
+    real_bucket = E.rts_bucket; E.rts_bucket = lambda tk_: 0.0       # in the day-one share
+    real_floors, seen = E.rts_floors, [0]
+    def flip(tk_, now_, d_):
+        seen[0] += 1
+        if seen[0] >= 2:
+            F["paused"] = True                              # Pause lands right after the first look
+        return real_floors(tk_, now_, d_)
+    E.rts_floors = flip
+    try:
+        E.rts_place(T, time.time())
+    finally:
+        E.rts_floors = real_floors
+    R["sized_floor_recheck"] = len(BR["posts"]) == 0
+    reset(); E.CFG["ltt_sizing_off"] = False; E.SZ_ST["rts"] = (0.0, None)
+    R["sized_day_one_places"] = E.rts_place(T, time.time()) == "placed" and len(BR["posts"]) == 1 and BR["posts"][0].get("count") == "1.00"
+    E.rts_bucket = real_bucket
     reset()
     F["selfsell"] = {T}
     E.rts_place(T, time.time())
@@ -571,6 +589,7 @@ E.ROLE_BACKUP = False
 # ---- MUTANTS: break one guard in the engine source; the same scenarios must now FAIL on exactly that property
 MUT = [
     ("double-sell guard removed", "            if rts_open_orders(tk):                                        # (1)", "            if False:                                        # (1)", ("dbl_other", "dbl_ours")),
+    ("sized: floors not re-checked under the placement lock", "            why = rts_floors(tk, now, rts_load())                          # (0)", "            why = None                          # (0)", ("sized_floor_recheck",)),
     ("size cap removed", "        n = min(int(rts_limits(now)[\"size_max\"]), held) ", "        n = int(rts_limits(now)[\"size_max\"]) ", ("size_cap",)),
     ("no-whole-contract check removed", [("        if not p or p[\"n\"] < 1:\n            return \"no whole YES contract held\"", "        if not p:\n            return \"no whole YES contract held\""), ("        if n < 1 or not p[\"cost\"] or p[\"cost\"] <= 0:", "        if not p[\"cost\"] or p[\"cost\"] <= 0:")], None, ("size_frac", "size_no_side")),
     ("Pause does not cancel", "    elif trading_paused():\n        reason = \"Pause is on\"", "    elif False:\n        reason = \"Pause is on\"", ("pause_cancels",)),

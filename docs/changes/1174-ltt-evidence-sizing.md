@@ -8,7 +8,7 @@ What changed. One number, the scale (between 0.05 and 1), is worked out from the
 
 LTT (`ltt_scale`, `ltt_slice`, `ltt_limits`, `ltt_stake`, `ltt_floors`): the shadow record's wins and the live tally's wins (each live trade counts 3 times, real fills outrank the shadow) feed the scale. A mean net under the margin shrinks it, and a negative live average halves it once per 30 closed trades (at most 3 times). The scale sets the stake (2x the old 1% at full scale, never under the smallest $2 bet), the entries per market and game, the daily spend share (2% to 20%, never over the old 25% hard cap), the open-bet share (5% to 30%), the share of nominations taken (5% to 50%, 100% only on the old strict gate), and the number of unsettled tries allowed on the strategy (1 to 6). That last one is the evidence pacing: it replaces the week_max count and the weekly budget, so entries are paced by what has settled, not by the calendar.
 
-RTS (`rts_evidence`, `rts_limits`): the scale comes from the resting-sell log (a fill is a win; an order that ended unfilled is a loss; an unclear, orphaned, opposite-bet or tripped event counts as 3 losses). Waiting sells run 2 to 8, the share 5% to 50%, the size 1 to 5 contracts, never zero. Cached 60 seconds.
+RTS (`rts_evidence`, `rts_limits`): the scale comes from the resting-sell log (a fill is a win; an order that ended unfilled is a loss; an unclear, orphaned, opposite-bet or tripped event counts as 3 losses). Waiting sells run 3 to 8, the share 5% to 50%, the size 1 to 5 contracts, never zero. Cached 60 seconds.
 
 Day one: small but nonzero (about a quarter scale). Thin evidence (under 20 signals or 3 games) and refuted evidence (30 or more signals with a negative mean) stay a hard no for LTT: that is no evidence, not a small amount.
 
@@ -19,5 +19,8 @@ Locking nits fixed. `file_lock` waited forever; it now polls and raises `FileLoc
 Kill switch: `ltt_sizing_off` (Settings, default False = sizing follows the evidence; True, junk or an unreadable settings file = the old fixed shares, exactly as before). Registered in the CFG defaults, `SHARED_KEYS`, `WATCHER_SYNCED` (engine and `combo_watcher.py`) and the settings page (`settings.js`).
 
 Tests: `t_ltt_sizing.py` (kill switch and registration, the scale maths, limits and stakes, the resting-sell limits, lock timeout, mutants); `t_live_entry_trade.py` section 6b (sized entries inside every true floor); existing LTT and RTS tests run with sizing off to keep pinning the old shares.
+
+
+Review fixes (round 2). The cost floor is back: with sizing on, a mean net under the margin (3c) is a hard no at every sample size (a 20 to 29 signal record is not "refuted" yet, so this floor is the only cost check). RTS day one is now no bigger than the old fixed values (3 waiting, 5% share, 1 contract; growing to 8, 14%, 5 on good evidence), and `rts_limits` reads the kill switch before its 60 second cache so switching sizing off applies at once. `rts_evidence` counts distinct orders (partial-fill rows of one order are one win). `mark_unsure_key` now still writes the ledger entry (without the lock) when the lock stays busy past its wait, so a second process always sees the block. Tests: sizing-ON behavioural mutants (pending gate, pending count, 99x spend share, cost margin, thin evidence, every true floor) each run on the unchanged engine first (must place nothing) and then weakened (must place); the resting-sell floors re-check under the placement lock has its own sizing-on scenario and mutant.
 
 ROADMAP: none
