@@ -36,6 +36,7 @@ CFG = {
     "slate_manage": True, # (slate PR 4a) record how the chooser would manage each held slate piece (write-only; nothing reads it but the report); false = off
     "dd_split_gate_off": False,   # KILL SWITCH for the double-down split hold-back (MONEY, hold-back only). Default False = evidence-driven; True = no hold-back from the split record. Junk or unreadable reads as killed (the hold-back is the safe side, see dd_veto_on).
     "slate_feed_off": False,      # KILL SWITCH for the weekly-slate feed (MONEY). Default False = it follows the slate evidence on its own (a small share of bets from day one, growing and backing off with evidence). True = off. Junk or unreadable reads as off.
+    "single_nudge_off": False,     # KILL SWITCH for the single-game panel nudge (MONEY, reorder only). Default False = a small share of pre-game single bets gets a small priority bump when the panel is built (10% day one, up to 50% as the pooled settled record shows singles beating their cost after fees, never under a 5% exploration floor), inside the same total stake, size and limits. True = off. Junk or unreadable settings read as off.
     "slate_manage_live_off": False,   # KILL SWITCH for the slate hold-back on chooser actions (MONEY, hold-back only). Default False = a small share of slate-piece chooser actions is held back from day one, growing when the slate record says holding beat the action, backing off to none at QUALIFIES. True = no hold-back (the chooser alone decides). Unreadable settings hold back.
     "dd_split_gate": False,       # RETIRED (replaced by the kill switch dd_split_gate_off; nothing reads this key any more). Was: OFF by default (double-down split accounting, MONEY, RESERVED): the one switch any future read of the split record that could ENABLE or ENLARGE a buy (the double-down gate) must sit behind. Read strictly (`dd_split_gate_on`). Nothing reads it yet
     "refused_tol_off": False,     # KILL SWITCH for the refused-offer tolerance (Stage 2, MONEY). Default False = evidence-driven: a league gets a tolerance only when its own strict, loosening-grade record names one (see rtl_take), and loses it when its tolerated sales slip. True = tolerance off everywhere. Anything unclear (junk value, unreadable settings) also reads as off.
@@ -313,7 +314,7 @@ PRIMARY_SPORTS = ("nfl", "nba", "nhl", "ncaaf")        # on the sport picker; th
 def sport_rule(ticker, key, default):
     """A betting rule for the sport this pick is in (e.g. soccer's draw-aware thresholds)."""
     return (LEAGUES.get(ticker_sport(ticker)) or LG()).get(key, default)
-SHARED_KEYS = ("fullslate", "kalshi_key_id", "odds_key", "bankroll", "auto_cash", "cash_every", "ride", "tp_follow", "tp_auto", "tp_ladder", "watcher_code", "auto_sell", "auto_cap", "flex_sell", "flex_learn", "flex_backstop", "auto_hedge", "hedge_cap", "prefer_hedge", "size_auto", "notify_value", "notify_price", "notify_cash", "notify_news", "killer_mode", "maker_mode", "hub_ui", "refresh_secs", "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "panel_live", "line_model", "tp_v2", "panel_rank_dollars", "idea_bar_strict", "smart_buy_gate", "ideas_shown", "knobs_live", "learned_guards", "mkt_hold", "stop_loss_mode", "overlap_guard", "overlap_n", "overlap_pct", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "resting_take_profit", "hold_veto_live", "slate_manage_live", "refused_tol_off", "dd_split_gate", "dd_split_gate_off", "slate_feed_off", "slate_manage_live_off")
+SHARED_KEYS = ("fullslate", "kalshi_key_id", "odds_key", "bankroll", "auto_cash", "cash_every", "ride", "tp_follow", "tp_auto", "tp_ladder", "watcher_code", "auto_sell", "auto_cap", "flex_sell", "flex_learn", "flex_backstop", "auto_hedge", "hedge_cap", "prefer_hedge", "size_auto", "notify_value", "notify_price", "notify_cash", "notify_news", "killer_mode", "maker_mode", "hub_ui", "refresh_secs", "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "panel_live", "line_model", "tp_v2", "panel_rank_dollars", "idea_bar_strict", "smart_buy_gate", "ideas_shown", "knobs_live", "learned_guards", "mkt_hold", "stop_loss_mode", "overlap_guard", "overlap_n", "overlap_pct", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "resting_take_profit", "hold_veto_live", "slate_manage_live", "refused_tol_off", "dd_split_gate", "dd_split_gate_off", "slate_feed_off", "slate_manage_live_off", "single_nudge_off")
 
 
 def next_league():
@@ -12545,7 +12546,7 @@ def autosell_pass():
 # ---- the Raspberry Pi watcher (see watcher/combo_watcher.py) ----
 NTFY = "https://ntfy.sh"
 WATCHER_SYNCED = ("bankroll", "ride", "tp_follow", "tp_auto", "tp_ladder", "refresh_secs", "auto_sell", "auto_cap",
-                  "flex_sell", "flex_learn", "flex_backstop", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "fullslate", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "resting_take_profit", "hold_veto_live", "slate_manage_live", "refused_tol_off", "dd_split_gate", "dd_split_gate_off", "slate_feed_off", "slate_manage_live_off", "learned_guards", "mkt_hold",
+                  "flex_sell", "flex_learn", "flex_backstop", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "fullslate", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "resting_take_profit", "hold_veto_live", "slate_manage_live", "refused_tol_off", "dd_split_gate", "dd_split_gate_off", "slate_feed_off", "slate_manage_live_off", "single_nudge_off", "learned_guards", "mkt_hold",
                   "auto_hedge", "hedge_cap", "prefer_hedge", "notify_value", "notify_price", "notify_cash", "notify_news",
                   "killer_mode", "maker_mode", "accept_pct", "size_min", "size_max", "budget", "include_live", "live_min",
                   "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "panel_live", "line_model",
@@ -17026,6 +17027,7 @@ def settings_page(all_games, days, counts):
                         + switch("chooser_graduated", "Small capped trial of per-game selling and cutting in Full auto (starts on about 10% of positions, grows only as the results come in, never more than a small weekly budget, and backs off by itself if the trial sales do worse than holding)")
                         + f"<div class='srow'><div class='muted'>{html.escape(chooser_cuthedge_view().get('text') or '')}</div></div>"
                         + switch("slate_feed_off", "Turn OFF the weekly slate feed (it follows its own evidence otherwise: a small share of approved bets, reordered and resized within limits, growing as the practice slate beats what was really bought)")
+                        + switch("single_nudge_off", "Turn OFF the single-game panel nudge (otherwise a small share of pre-game single bets is ranked a little higher when the panel is built, more as the settled record shows singles beating their cost after fees; the total stake and every limit stay the same)")
                         + switch("slate_manage_live_off", "Turn OFF the weekly slate hold-back (otherwise a small share of per-game chooser actions on slate pieces is held back, more when holding did better, none once the slate record says the actions beat holding)")
                         + switch("dd_split_gate_off", "Turn OFF the double-down hold-back (otherwise a share of new double-downs is held back in leagues where the settled add-on buys lose)")
                         + switch("chooser_doubledown", "Per-game double down in Full auto (off until you turn it on; needs Full auto and Auto cash-out; only in leagues whose own record for it has clearly beaten holding)")
@@ -24837,7 +24839,7 @@ def build_panel(codes=None, budget=None, now=None, exclude=(), exclude_fams=()):
     nfl_day = any(c["code"] == "nfl" and c["kick"] <= day_end for c in today)
     for c in today:
         c["prio"] = c.get("prio", 0.0) + (0.03 if (nfl_day and c["code"] == "nfl") else 0.0)
-    picked, stats = choose_panel(today, budget, base, size=size)
+    picked, stats = choose_panel_nudged(today, budget, base, size=size)
     # Smart Buy (stage 2): only AFTER the choice, and only ever leaving bets out. Nothing is picked in a skipped bet's
     # place and every other bet keeps its stake, so the panel is always a subset of what it would have been.
     used0 = {e for c in picked for e in _events_of(c)}   # longer plays: as if nothing were skipped (no room made)
@@ -53066,6 +53068,275 @@ def slate_plan_lines(code="nfl", wk=None):
         return out
     except Exception:
         return []
+
+
+# ---- single vs combo: a per-bet-type return tracker and a graduated single-game PRIORITY nudge in panel building. Kill switch: "single_nudge_off"
+# (default False = it follows its evidence by itself; True, junk or unreadable = off). Measured in the saved ledger (finished bets only): each bet's
+# return is (money back - money paid) / money paid, fees counted (`cost` already holds every fee, the selling fee included), so a return above 0 beat its
+# fill price after the whole round trip, a stricter bar than beating the mid. Bets are split by TYPE (single = win/spread/total tickers, combo) and by
+# PATH (held to the end = won/lost, or sold early = status sold or any contracts sold), pooled across leagues with each league shrunk toward the pool (the
+# slate share's normal-normal model, in return units: prior 0 +/- 25 points, league spread 10 points; same-day bets of a league share a correlation
+# allowance). A combo labelled with more than one league ("nfl+nba") is its own pooled unit and takes no part in the per-league singles-vs-combos
+# difference. No time window and no clock: every settled bet counts, and a cached read is only refreshed hourly.
+# The nudge: the share of single bets (not combos, nothing in play) that get a small priority bump when the panel is built is 10% from day one, growing to
+# 50% as the pooled chance that singles return more than 0 after fees and the settled count rise (`chooser_grad_calc`'s rule), halved when the chance
+# is under 20% over 15+ bets, NEVER under a 5% exploration floor while the ledger can be read, 0 only when the kill switch is on or the ledger cannot be
+# read. It only reorders: `choose_panel_nudged` first builds the panel exactly as before, then builds it again with the bump and a budget equal to the
+# old panel's stake and keeps the second only when it spends no more, every pick is a bet from the same already-qualified pool at its normal size (`_size`),
+# inside the same size, per-game and budget rules; any error returns the old panel. It never touches `_size`, `_qualifies`, a stake, a limit, or a buy/sell
+# path; the buy-time checks (fresh quote, the smart-buy gate, the daily cap, bankroll, loss limit, streak, open-bet limit, Pause, master switch) all
+# still run on every bet it picks.
+def _svc_phi(z):
+    """Standard normal CDF."""
+    return 0.5 * math.erfc(-z / math.sqrt(2.0))
+
+
+SVC = {"ttl": 3600.0, "cache": None, "salt": "single-nudge-v1", "floor": 0.05, "bump": 0.05, "cap": 0.50, "noted": 0.0, "note_every": 6 * 3600.0,
+       "prior_sd": 0.25, "tau": 0.10, "sd_prior": 1.2, "sd_k": 3.0, "rho": 0.25, "min_bets": 2, "single": ("win", "spread", "total"),
+       "paths": ("held", "sold")}
+
+
+def svc_on():
+    """The kill switch (`single_nudge_off`, default False): True when the nudge may follow its evidence; False when killed, junk or unreadable."""
+    try:
+        return kill_allows("single_nudge_off") is True
+    except Exception:
+        return False
+
+
+def _svc_rows(rows):
+    """PURE. Usable finished ledger rows as [{lg, type, path, cost, pl, day}]: single or combo kind, status won/lost/sold, finite money with cost > 0.
+    Anything else is left out. Never raises."""
+    out = []
+    try:
+        for r in rows or []:
+            try:
+                if not isinstance(r, dict):
+                    continue
+                k = r.get("kind")
+                typ = "combo" if k == "combo" else "single" if k in SVC["single"] else None
+                if typ is None or r.get("status") not in ("won", "lost", "sold"):
+                    continue
+                cost, back = float(r.get("cost")), float(r.get("back") or 0.0)
+                if not (math.isfinite(cost) and math.isfinite(back)) or cost <= 0 or back < 0 or not isinstance(r.get("league"), str) or not r["league"]:
+                    continue
+                ns = r.get("n_sold")
+                sold = r.get("status") == "sold" or (isinstance(ns, (int, float)) and not isinstance(ns, bool) and ns > 0)
+                cl = r.get("closed")
+                day = int(float(cl) // 86400) if isinstance(cl, (int, float)) and not isinstance(cl, bool) and math.isfinite(cl) else None
+                out.append({"lg": r["league"], "type": typ, "path": "sold" if sold else "held", "cost": cost, "pl": back - cost, "day": day})
+            except (TypeError, ValueError):
+                continue
+    except Exception:
+        return []
+    return out
+
+
+def _svc_cell(rs):
+    """PURE. (n bets, stake-weighted return, variance of that return) for one league's bets of one group. The variance leans on a wide prior while bets are
+    few (`sd_k` pseudo-bets of spread `sd_prior`) and carries the same-day correlation allowance. None under `min_bets`."""
+    n = len(rs)
+    if n < SVC["min_bets"]:
+        return None
+    st = sum(r["cost"] for r in rs)
+    m = sum(r["pl"] for r in rs) / st
+    ss = sum((r["pl"] - m * r["cost"]) ** 2 for r in rs)
+    cbar = st / n
+    v = (ss + SVC["sd_k"] * (SVC["sd_prior"] * cbar) ** 2) / (st + SVC["sd_k"] * cbar) ** 2
+    days = len({(r["lg"], r["day"]) for r in rs})
+    v *= 1.0 + SVC["rho"] * max(0.0, n / float(max(1, days)) - 1.0)
+    return n, m, v
+
+
+def _svc_pool(st):
+    """PURE. {lg: {n, m, v}} -> {"leagues": {lg: {n, mean, sd}}, "pool": {n, mean, sd}}. The pooled mean starts at 0; each league is shrunk toward it by its own
+    spread against the league-to-league spread; the pool's sd includes that spread (the new-league answer), as the slate share's does."""
+    tau2, pv = SVC["tau"] ** 2, SVC["prior_sd"] ** 2
+    if not st:
+        return {"leagues": {}, "pool": {"n": 0, "mean": 0.0, "sd": math.sqrt(pv + tau2)}}
+    prec, num = 1.0 / pv, 0.0
+    for d in st.values():
+        w = 1.0 / (d["v"] + tau2)
+        prec, num = prec + w, num + w * d["m"]
+    mu, mv = num / prec, 1.0 / prec
+    out = {"leagues": {}, "pool": {"n": sum(d["n"] for d in st.values()), "mean": mu, "sd": math.sqrt(mv + tau2)}}
+    for lg, d in st.items():
+        B = (1.0 / tau2) / (1.0 / d["v"] + 1.0 / tau2)
+        out["leagues"][lg] = {"n": d["n"], "mean": (1.0 - B) * d["m"] + B * mu, "sd": math.sqrt((1.0 - B) * d["v"] + B * B * mv)}
+    return out
+
+
+def svc_post(rows):
+    """PURE, never raises. The tracker: for each type (single, combo) and path (held, sold, all) a pooled, shrunk return after fees across leagues:
+    {"cells": {"single|held": {n, mean, sd, p}, ...}, "diff": {n, mean, sd, p} (singles minus combos, leagues with both only), "p_pos": the pooled
+    chance that singles return more than 0, "n": the settled singles}. p is the chance the pooled mean is above 0 (diff: above combos). An empty or
+    unusable ledger gives n = 0 and p = 0.5 (no evidence either way)."""
+    prior = {"cells": {}, "diff": {"n": 0, "mean": 0.0, "sd": math.sqrt(SVC["prior_sd"] ** 2 + SVC["tau"] ** 2), "p": 0.5}, "p_pos": 0.5, "n": 0}
+    try:
+        rs = _svc_rows(rows)
+        cells = {}
+        for typ in ("single", "combo"):
+            for path in SVC["paths"] + ("all",):
+                grp = [r for r in rs if r["type"] == typ and (path == "all" or r["path"] == path)]
+                st = {}
+                for lg in sorted({r["lg"] for r in grp}):
+                    c = _svc_cell([r for r in grp if r["lg"] == lg])
+                    if c:
+                        st[lg] = {"n": c[0], "m": c[1], "v": c[2]}
+                pl = _svc_pool(st)
+                p = pl["pool"]
+                cells["%s|%s" % (typ, path)] = {"n": p["n"], "mean": p["mean"], "sd": p["sd"], "leagues": len(st),
+                                                "p": _svc_phi(p["mean"] / p["sd"]) if p["sd"] > 0 else 0.5, "lg": pl["leagues"]}
+        dst = {}
+        for lg in sorted({r["lg"] for r in rs if r["type"] == "single"} & {r["lg"] for r in rs if r["type"] == "combo"}):
+            a = _svc_cell([r for r in rs if r["lg"] == lg and r["type"] == "single"])
+            b = _svc_cell([r for r in rs if r["lg"] == lg and r["type"] == "combo"])
+            if a and b:
+                dst[lg] = {"n": min(a[0], b[0]), "m": a[1] - b[1], "v": a[2] + b[2]}
+        dp = _svc_pool(dst)["pool"]
+        diff = {"n": dp["n"], "mean": dp["mean"], "sd": dp["sd"], "p": _svc_phi(dp["mean"] / dp["sd"]) if dp["sd"] > 0 else 0.5}
+        s = cells["single|all"]
+        return {"cells": cells, "diff": diff, "p_pos": s["p"], "n": s["n"]}
+    except Exception:
+        return prior
+
+
+def svc_frac_calc(post):
+    """PURE. The nudge share (0 to 1) from a tracker result: `chooser_grad_calc` on the pooled chance that singles return more than 0 after fees over the
+    settled singles (10% from day one, up to 50%, halved on clear bad evidence), never under the exploration floor and never over the cap. Junk reads as 0."""
+    try:
+        p, n = float(post["p_pos"]), int(post["n"])
+        if not (math.isfinite(p) and 0.0 <= p <= 1.0) or n < 0:
+            return 0.0
+        fr, _ = chooser_grad_calc(p, n, p, n, None, 0)
+        fr = float(fr) if math.isfinite(fr) else 0.0
+        return min(SVC["cap"], max(SVC["floor"], fr))
+    except Exception:
+        return 0.0
+
+
+def svc_all(now=None, fresh=False):
+    """{"frac": share, "post": tracker} from the saved ledger (cached an hour, read only). {} when the ledger cannot be read (the nudge then does nothing:
+    never the day-one share). A readable ledger with no table or no rows is the day-one share. Never raises."""
+    now = time.time() if now is None else now
+    try:
+        hit = SVC["cache"]
+        if hit and not fresh and 0 <= now - hit[0] < SVC["ttl"]:
+            return hit[1]
+        if not STORE.get("db"):
+            return {}
+        rows = []
+        if store_rows_strict("select 1 from sqlite_master where type='table' and name='ledger'"):    # a failed read raises: {} = no nudge
+            rows = store_rows_strict("select ticker, kind, league, cost, back, n_sold, status, closed from ledger where cost > 0 "
+                                     "and status in ('won','lost','sold')") or []
+        post = svc_post(rows)
+        out = {"frac": svc_frac_calc(post), "post": post}
+        SVC["cache"] = (now, out)
+        return out
+    except Exception:
+        return {}
+
+
+def svc_nudge_frac(now=None):
+    """The share of eligible single bets nudged right now: 0 when the kill switch is on or unreadable, or the ledger cannot be read. Never raises."""
+    try:
+        if not svc_on():
+            return 0.0
+        v = (svc_all(now) or {}).get("frac")
+        return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) and 0.0 <= v <= 1.0 else 0.0
+    except Exception:
+        return 0.0
+
+
+def svc_in_share(tickers, frac):
+    """PURE. Is this single in the nudged share? A stable bucket on its sorted tickers with the nudge's own salt (the same bet stays in or out across
+    builds, and one in at 10% stays in at 20%). A share of 1 takes every bet; none or an unusable key takes none."""
+    try:
+        if frac >= 1.0:
+            return True
+        if not tickers or not frac > 0:
+            return False
+        key = "|".join([SVC["salt"]] + sorted(str(t) for t in tickers))
+        return int(hashlib.sha256(key.encode("utf-8")).hexdigest()[:12], 16) / float(16 ** 12) < frac
+    except Exception:
+        return False
+
+
+def svc_eligible(c, now=None):
+    """PURE. A pre-game single (winner, spread, total or sell-early favourite) that has not started and has an id and a ticker. Combos and anything in
+    play never. The buy-time checks (fresh quote, two-sided book, cost floor, caps) are not this function's job and still run on whatever is picked."""
+    try:
+        now = time.time() if now is None else now
+        if not isinstance(c, dict) or c.get("kind") not in ("single", "line", "early") or c.get("live") or not c.get("id"):
+            return False
+        k = c.get("kick")
+        if not (isinstance(k, (int, float)) and not isinstance(k, bool) and k > now):
+            return False
+        return bool([l.get("ticker") for l in c.get("legs") or [] if l.get("ticker")])
+    except Exception:
+        return False
+
+
+def _svc_log(rows, now):
+    """Record-only: one row per nudged single (what the nudge did to its place in the panel). Never raises."""
+    try:
+        store_x("create table if not exists single_nudge_log(ts real, day text, bet text, league text, kind text, frac real, in_old int, in_new int)")
+        for r in rows:
+            store_x("insert into single_nudge_log values(?,?,?,?,?,?,?,?)", (now, _panel_day(now), r["bet"], r["league"], r["kind"], r["frac"], r["in_old"], r["in_new"]))
+    except Exception:
+        pass
+
+
+def svc_line(d):
+    """One count-and-percent line (no dollars) for the console and the report."""
+    try:
+        post = (d or {}).get("post") or {}
+        return ("single-game nudge: %.0f%% of eligible singles (chance singles return more than 0 after fees %.0f%% over %d settled; singles minus combos "
+                "%+.1f points, chance %.0f%%)" % (100.0 * (d.get("frac") or 0.0), 100.0 * post.get("p_pos", 0.5), post.get("n", 0),
+                                                  100.0 * (post.get("diff") or {}).get("mean", 0.0), 100.0 * (post.get("diff") or {}).get("p", 0.5)))
+    except Exception:
+        return "single-game nudge: unreadable"
+
+
+def choose_panel_nudged(cands, budget, base, size=None):
+    """`choose_panel` with the single-game nudge. The OLD panel is always built first; the nudged one only replaces it when it is a pure reorder inside the
+    old panel's own stake: no more total stake, no bet that was not already qualified, the same stakes the sizing gave each bet. Any error,
+    the kill switch, an unreadable ledger or no eligible single in the share returns the old panel unchanged."""
+    old_p, old_s = choose_panel(cands, budget, base, size=size)
+    try:
+        now = time.time()
+        frac = svc_nudge_frac(now)
+        if not frac > 0:
+            return old_p, old_s
+        pick = {}
+        for c in cands:
+            if svc_eligible(c, now) and svc_in_share([l.get("ticker") for l in c.get("legs") or [] if l.get("ticker")], frac):
+                pick[c["id"]] = True
+        old_ids = {c["id"] for c in old_p}
+        if not pick or all(i in old_ids for i in pick):          # no single in the share is outside the old panel: nothing could move, skip the second build
+            return old_p, old_s
+        cap = round(sum(c["stake"] for c in old_p), 2)
+        boosted = [dict(c, prio=c.get("prio", 0.0) + SVC["bump"]) if c.get("id") in pick else c for c in cands]
+        new_p, new_s = choose_panel(boosted, min(budget, cap), base, size=size)
+        orig = {c["id"]: c for c in cands}
+        if (not new_p or len(new_p) > (size or PANEL["size"]) or len(new_p) > len(old_p)
+                or sum(c["stake"] for c in new_p) > sum(c["stake"] for c in old_p) + 0.005
+                or any(c["id"] not in orig or c["stake"] != _size(orig[c["id"]], base) for c in new_p)):
+            return old_p, old_s
+        new_p = [dict(c, prio=orig[c["id"]].get("prio", 0.0)) if c["id"] in pick else c for c in new_p]
+        new_ids = {c["id"] for c in new_p}
+        if old_ids == new_ids:
+            return old_p, old_s
+        new_s = dict(new_s, single_nudge={"frac": round(frac, 3), "in_share": len(pick), "in": len(new_ids - old_ids), "out": len(old_ids - new_ids)})
+        _svc_log([{"bet": c["id"], "league": c.get("code") or "", "kind": c.get("kind"), "frac": frac, "in_old": int(c["id"] in old_ids), "in_new": int(c["id"] in new_ids)}
+                  for c in cands if c.get("id") in pick and (c["id"] in old_ids) != (c["id"] in new_ids)], now)
+        if now - SVC["noted"] > SVC["note_every"]:
+            SVC["noted"] = now
+            console_note(svc_line(svc_all(now)))
+        return new_p, new_s
+    except Exception as err:
+        console_note(f"single-game nudge: {type(err).__name__}: {err}")
+        return old_p, old_s
 
 
 # ---- slate PR 2: the shadow weekly slate ALLOCATOR (measure only). Takes the slate plan rows that `slate_build` already holds
