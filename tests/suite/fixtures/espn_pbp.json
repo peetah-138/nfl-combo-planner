@@ -1,0 +1,2287 @@
+{
+"nba": {
+"header": {
+"competitions": [
+{
+"competitors": [
+{
+"homeAway": "home",
+"team": {
+"id": "2",
+"abbreviation": "BOS"
+}
+},
+{
+"homeAway": "away",
+"team": {
+"id": "24",
+"abbreviation": "SA"
+}
+}
+]
+}
+]
+},
+"plays": [
+{
+"id": "4019094564",
+"type": {
+"id": "615",
+"text": "Jumpball"
+},
+"text": "Victor Wembanyama vs. Neemias Queta (Dylan Harper gains possession)",
+"awayScore": 0,
+"homeScore": 0,
+"period": {
+"number": 1,
+"displayValue": "1st Quarter"
+},
+"clock": {
+"displayValue": "12:00"
+},
+"scoringPlay": false,
+"team": {
+"id": "24"
+},
+"shortDescription": "Jump Ball"
+},
+{
+"id": "4019094567",
+"type": {
+"id": "92",
+"text": "Jump Shot"
+},
+"text": "Devin Vassell makes 26-foot three point jumper (Dylan Harper assists)",
+"awayScore": 3,
+"homeScore": 0,
+"period": {
+"number": 1,
+"displayValue": "1st Quarter"
+},
+"clock": {
+"displayValue": "11:42"
+},
+"scoringPlay": true,
+"team": {
+"id": "24"
+},
+"shortDescription": "+3 Points"
+},
+{
+"id": "4019094569",
+"type": {
+"id": "144",
+"text": "Driving Floating Jump Shot"
+},
+"text": "Derrick White misses driving floating jump shot",
+"awayScore": 3,
+"homeScore": 0,
+"period": {
+"number": 1,
+"displayValue": "1st Quarter"
+},
+"clock": {
+"displayValue": "11:29"
+},
+"scoringPlay": false,
+"team": {
+"id": "2"
+},
+"shortDescription": "Missed FG"
+},
+{
+"id": "40190945610",
+"type": {
+"id": "155",
+"text": "Defensive Rebound"
+},
+"text": "Victor Wembanyama defensive rebound",
+"awayScore": 3,
+"homeScore": 0,
+"period": {
+"number": 1,
+"displayValue": "1st Quarter"
+},
+"clock": {
+"displayValue": "11:29"
+},
+"scoringPlay": false,
+"team": {
+"id": "24"
+},
+"shortDescription": "Rebound"
+},
+{
+"id": "40190945611",
+"type": {
+"id": "92",
+"text": "Jump Shot"
+},
+"text": "Stephon Castle makes 28-foot three point jumper (Dylan Harper assists)",
+"awayScore": 6,
+"homeScore": 0,
+"period": {
+"number": 1,
+"displayValue": "1st Quarter"
+},
+"clock": {
+"displayValue": "11:11"
+},
+"scoringPlay": true,
+"team": {
+"id": "24"
+},
+"shortDescription": "+3 Points"
+},
+{
+"id": "40190945613",
+"type": {
+"id": "132",
+"text": "Step Back Jump Shot"
+},
+"text": "Paul George misses 15-foot step back jumpshot",
+"awayScore": 6,
+"homeScore": 0,
+"period": {
+"number": 1,
+"displayValue": "1st Quarter"
+},
+"clock": {
+"displayValue": "11:00"
+},
+"scoringPlay": false,
+"team": {
+"id": "2"
+},
+"shortDescription": "Missed FG"
+},
+{
+"id": "401909456619",
+"type": {
+"id": "92",
+"text": "Jump Shot"
+},
+"text": "Victor Wembanyama misses 28-foot three point jumper",
+"awayScore": 73,
+"homeScore": 84,
+"period": {
+"number": 4,
+"displayValue": "4th Quarter"
+},
+"clock": {
+"displayValue": "3:44"
+},
+"scoringPlay": false,
+"team": {
+"id": "24"
+},
+"shortDescription": "Missed 3PT"
+},
+{
+"id": "401909456620",
+"type": {
+"id": "155",
+"text": "Defensive Rebound"
+},
+"text": "Jayson Tatum defensive rebound",
+"awayScore": 73,
+"homeScore": 84,
+"period": {
+"number": 4,
+"displayValue": "4th Quarter"
+},
+"clock": {
+"displayValue": "3:44"
+},
+"scoringPlay": false,
+"team": {
+"id": "2"
+},
+"shortDescription": "Rebound"
+},
+{
+"id": "401909456621",
+"type": {
+"id": "92",
+"text": "Jump Shot"
+},
+"text": "Paul George makes 23-foot three point jumper (Jayson Tatum assists)",
+"awayScore": 73,
+"homeScore": 87,
+"period": {
+"number": 4,
+"displayValue": "4th Quarter"
+},
+"clock": {
+"displayValue": "3:25"
+},
+"scoringPlay": true,
+"team": {
+"id": "2"
+},
+"shortDescription": "+3 Points"
+},
+{
+"id": "401909456623",
+"type": {
+"id": "110",
+"text": "Driving Layup Shot"
+},
+"text": "Dylan Harper makes driving layup",
+"awayScore": 75,
+"homeScore": 87,
+"period": {
+"number": 4,
+"displayValue": "4th Quarter"
+},
+"clock": {
+"displayValue": "3:14"
+},
+"scoringPlay": true,
+"team": {
+"id": "24"
+},
+"shortDescription": "+2 Points"
+},
+{
+"id": "401909456624",
+"type": {
+"id": "44",
+"text": "Shooting Foul"
+},
+"text": "Payton Pritchard shooting foul",
+"awayScore": 75,
+"homeScore": 87,
+"period": {
+"number": 4,
+"displayValue": "4th Quarter"
+},
+"clock": {
+"displayValue": "3:14"
+},
+"scoringPlay": false,
+"team": {
+"id": "2"
+},
+"shortDescription": "Foul"
+},
+{
+"id": "401909456626",
+"type": {
+"id": "97",
+"text": "Free Throw - 1 of 1"
+},
+"text": "Dylan Harper makes free throw 1 of 1",
+"awayScore": 76,
+"homeScore": 87,
+"period": {
+"number": 4,
+"displayValue": "4th Quarter"
+},
+"clock": {
+"displayValue": "3:14"
+},
+"scoringPlay": true,
+"team": {
+"id": "24"
+},
+"shortDescription": "+1 Point"
+},
+{
+"id": "401909456628",
+"type": {
+"id": "584",
+"text": "Substitution"
+},
+"text": "Baylor Scheierman enters the game for Payton Pritchard",
+"awayScore": 76,
+"homeScore": 87,
+"period": {
+"number": 4,
+"displayValue": "4th Quarter"
+},
+"clock": {
+"displayValue": "3:14"
+},
+"scoringPlay": false,
+"team": {
+"id": "2"
+},
+"shortDescription": "Substitution"
+},
+{
+"id": "401909456629",
+"type": {
+"id": "92",
+"text": "Jump Shot"
+},
+"text": "Paul George misses 28-foot three point jumper",
+"awayScore": 76,
+"homeScore": 87,
+"period": {
+"number": 4,
+"displayValue": "4th Quarter"
+},
+"clock": {
+"displayValue": "3:02"
+},
+"scoringPlay": false,
+"team": {
+"id": "2"
+},
+"shortDescription": "Missed 3PT"
+},
+{
+"id": "401909456630",
+"type": {
+"id": "156",
+"text": "Offensive Rebound"
+},
+"text": "Neemias Queta offensive rebound",
+"awayScore": 76,
+"homeScore": 87,
+"period": {
+"number": 4,
+"displayValue": "4th Quarter"
+},
+"clock": {
+"displayValue": "3:02"
+},
+"scoringPlay": false,
+"team": {
+"id": "2"
+},
+"shortDescription": "Rebound"
+},
+{
+"id": "401909456631",
+"type": {
+"id": "125",
+"text": "Layup Shot Putback"
+},
+"text": "Neemias Queta misses two point shot",
+"awayScore": 76,
+"homeScore": 87,
+"period": {
+"number": 4,
+"displayValue": "4th Quarter"
+},
+"clock": {
+"displayValue": "2:58"
+},
+"scoringPlay": false,
+"team": {
+"id": "2"
+},
+"shortDescription": "Missed FG"
+},
+{
+"id": "401909456632",
+"type": {
+"id": "156",
+"text": "Offensive Rebound"
+},
+"text": "Baylor Scheierman offensive rebound",
+"awayScore": 76,
+"homeScore": 87,
+"period": {
+"number": 4,
+"displayValue": "4th Quarter"
+},
+"clock": {
+"displayValue": "2:58"
+},
+"scoringPlay": false,
+"team": {
+"id": "2"
+},
+"shortDescription": "Rebound"
+},
+{
+"id": "401909456633",
+"type": {
+"id": "132",
+"text": "Step Back Jump Shot"
+},
+"text": "Jayson Tatum misses 25-foot three point step back jumpshot",
+"awayScore": 76,
+"homeScore": 87,
+"period": {
+"number": 4,
+"displayValue": "4th Quarter"
+},
+"clock": {
+"displayValue": "2:49"
+},
+"scoringPlay": false,
+"team": {
+"id": "2"
+},
+"shortDescription": "Missed 3PT"
+},
+{
+"id": "401909456634",
+"type": {
+"id": "155",
+"text": "Defensive Rebound"
+},
+"text": "Dylan Harper defensive rebound",
+"awayScore": 76,
+"homeScore": 87,
+"period": {
+"number": 4,
+"displayValue": "4th Quarter"
+},
+"clock": {
+"displayValue": "2:49"
+},
+"scoringPlay": false,
+"team": {
+"id": "24"
+},
+"shortDescription": "Rebound"
+},
+{
+"id": "401909456635",
+"type": {
+"id": "109",
+"text": "Running Layup Shot"
+},
+"text": "Dylan Harper makes running layup",
+"awayScore": 78,
+"homeScore": 87,
+"period": {
+"number": 4,
+"displayValue": "4th Quarter"
+},
+"clock": {
+"displayValue": "2:42"
+},
+"scoringPlay": true,
+"team": {
+"id": "24"
+},
+"shortDescription": "+2 Points"
+},
+{
+"id": "401909456636",
+"type": {
+"id": "131",
+"text": "Pullup Jump Shot"
+},
+"text": "Derrick White makes 26-foot three pointer (Neemias Queta assists)",
+"awayScore": 78,
+"homeScore": 90,
+"period": {
+"number": 4,
+"displayValue": "4th Quarter"
+},
+"clock": {
+"displayValue": "2:18"
+},
+"scoringPlay": true,
+"team": {
+"id": "2"
+},
+"shortDescription": "+3 Points"
+},
+{
+"id": "401909456641",
+"type": {
+"id": "584",
+"text": "Substitution"
+},
+"text": "Mitchell Robinson enters the game for Neemias Queta",
+"awayScore": 78,
+"homeScore": 90,
+"period": {
+"number": 4,
+"displayValue": "4th Quarter"
+},
+"clock": {
+"displayValue": "1:54"
+},
+"scoringPlay": false,
+"team": {
+"id": "2"
+},
+"shortDescription": "Substitution"
+},
+{
+"id": "401909456644",
+"type": {
+"id": "63",
+"text": "Lost Ball Turnover"
+},
+"text": "Dylan Harper lost ball turnover (Baylor Scheierman steals)",
+"awayScore": 78,
+"homeScore": 90,
+"period": {
+"number": 4,
+"displayValue": "4th Quarter"
+},
+"clock": {
+"displayValue": "1:52"
+},
+"scoringPlay": false,
+"team": {
+"id": "24"
+},
+"shortDescription": "Turnover"
+},
+{
+"id": "401909456646",
+"type": {
+"id": "92",
+"text": "Jump Shot"
+},
+"text": "Paul George misses 26-foot three point jumper",
+"awayScore": 78,
+"homeScore": 90,
+"period": {
+"number": 4,
+"displayValue": "4th Quarter"
+},
+"clock": {
+"displayValue": "1:38"
+},
+"scoringPlay": false,
+"team": {
+"id": "2"
+},
+"shortDescription": "Missed 3PT"
+},
+{
+"id": "401909456647",
+"type": {
+"id": "156",
+"text": "Offensive Rebound"
+},
+"text": "Baylor Scheierman offensive rebound",
+"awayScore": 78,
+"homeScore": 90,
+"period": {
+"number": 4,
+"displayValue": "4th Quarter"
+},
+"clock": {
+"displayValue": "1:38"
+},
+"scoringPlay": false,
+"team": {
+"id": "2"
+},
+"shortDescription": "Rebound"
+},
+{
+"id": "401909456648",
+"type": {
+"id": "63",
+"text": "Lost Ball Turnover"
+},
+"text": "Paul George lost ball turnover (Dylan Harper steals)",
+"awayScore": 78,
+"homeScore": 90,
+"period": {
+"number": 4,
+"displayValue": "4th Quarter"
+},
+"clock": {
+"displayValue": "1:21"
+},
+"scoringPlay": false,
+"team": {
+"id": "2"
+},
+"shortDescription": "Turnover"
+},
+{
+"id": "401909456650",
+"type": {
+"id": "113",
+"text": "Running Jump Shot"
+},
+"text": "Devin Vassell makes 26-foot running jump shot (Stephon Castle assists)",
+"awayScore": 81,
+"homeScore": 90,
+"period": {
+"number": 4,
+"displayValue": "4th Quarter"
+},
+"clock": {
+"displayValue": "1:17"
+},
+"scoringPlay": true,
+"team": {
+"id": "24"
+},
+"shortDescription": "+3 Points"
+},
+{
+"id": "401909456652",
+"type": {
+"id": "45",
+"text": "Personal Foul"
+},
+"text": "Julian Champagnie personal foul",
+"awayScore": 81,
+"homeScore": 90,
+"period": {
+"number": 4,
+"displayValue": "4th Quarter"
+},
+"clock": {
+"displayValue": "1:09"
+},
+"scoringPlay": false,
+"team": {
+"id": "24"
+},
+"shortDescription": "Foul"
+},
+{
+"id": "401909456655",
+"type": {
+"id": "584",
+"text": "Substitution"
+},
+"text": "Carter Bryant enters the game for Julian Champagnie",
+"awayScore": 81,
+"homeScore": 90,
+"period": {
+"number": 4,
+"displayValue": "4th Quarter"
+},
+"clock": {
+"displayValue": "1:09"
+},
+"scoringPlay": false,
+"team": {
+"id": "24"
+},
+"shortDescription": "Substitution"
+},
+{
+"id": "401909456656",
+"type": {
+"id": "45",
+"text": "Personal Foul"
+},
+"text": "Devin Vassell personal foul",
+"awayScore": 81,
+"homeScore": 90,
+"period": {
+"number": 4,
+"displayValue": "4th Quarter"
+},
+"clock": {
+"displayValue": "1:03"
+},
+"scoringPlay": false,
+"team": {
+"id": "24"
+},
+"shortDescription": "Foul"
+},
+{
+"id": "401909456658",
+"type": {
+"id": "98",
+"text": "Free Throw - 1 of 2"
+},
+"text": "Derrick White makes free throw 1 of 2",
+"awayScore": 81,
+"homeScore": 91,
+"period": {
+"number": 4,
+"displayValue": "4th Quarter"
+},
+"clock": {
+"displayValue": "1:03"
+},
+"scoringPlay": true,
+"team": {
+"id": "2"
+},
+"shortDescription": "+1 Point"
+},
+{
+"id": "401909456659",
+"type": {
+"id": "99",
+"text": "Free Throw - 2 of 2"
+},
+"text": "Derrick White makes free throw 2 of 2",
+"awayScore": 81,
+"homeScore": 92,
+"period": {
+"number": 4,
+"displayValue": "4th Quarter"
+},
+"clock": {
+"displayValue": "1:03"
+},
+"scoringPlay": true,
+"team": {
+"id": "2"
+},
+"shortDescription": "+1 Point"
+},
+{
+"id": "401909456660",
+"type": {
+"id": "132",
+"text": "Step Back Jump Shot"
+},
+"text": "Stephon Castle makes 24-foot three point step back jumpshot",
+"awayScore": 84,
+"homeScore": 92,
+"period": {
+"number": 4,
+"displayValue": "4th Quarter"
+},
+"clock": {
+"displayValue": "56.4"
+},
+"scoringPlay": true,
+"team": {
+"id": "24"
+},
+"shortDescription": "+3 Points"
+},
+{
+"id": "401909456662",
+"type": {
+"id": "114",
+"text": "Turnaround Jump Shot"
+},
+"text": "Derrick White misses 14-foot turnaround jump shot",
+"awayScore": 84,
+"homeScore": 92,
+"period": {
+"number": 4,
+"displayValue": "4th Quarter"
+},
+"clock": {
+"displayValue": "39.9"
+},
+"scoringPlay": false,
+"team": {
+"id": "2"
+},
+"shortDescription": "Missed FG"
+},
+{
+"id": "401909456663",
+"type": {
+"id": "156",
+"text": "Offensive Rebound"
+},
+"text": "Mitchell Robinson offensive rebound",
+"awayScore": 84,
+"homeScore": 92,
+"period": {
+"number": 4,
+"displayValue": "4th Quarter"
+},
+"clock": {
+"displayValue": "39.9"
+},
+"scoringPlay": false,
+"team": {
+"id": "2"
+},
+"shortDescription": "Rebound"
+},
+{
+"id": "401909456664",
+"type": {
+"id": "45",
+"text": "Personal Foul"
+},
+"text": "Devin Vassell personal foul",
+"awayScore": 84,
+"homeScore": 92,
+"period": {
+"number": 4,
+"displayValue": "4th Quarter"
+},
+"clock": {
+"displayValue": "29.2"
+},
+"scoringPlay": false,
+"team": {
+"id": "24"
+},
+"shortDescription": "Foul"
+},
+{
+"id": "401909456666",
+"type": {
+"id": "98",
+"text": "Free Throw - 1 of 2"
+},
+"text": "Paul George makes free throw 1 of 2",
+"awayScore": 84,
+"homeScore": 93,
+"period": {
+"number": 4,
+"displayValue": "4th Quarter"
+},
+"clock": {
+"displayValue": "29.2"
+},
+"scoringPlay": true,
+"team": {
+"id": "2"
+},
+"shortDescription": "+1 Point"
+},
+{
+"id": "401909456667",
+"type": {
+"id": "99",
+"text": "Free Throw - 2 of 2"
+},
+"text": "Paul George makes free throw 2 of 2",
+"awayScore": 84,
+"homeScore": 94,
+"period": {
+"number": 4,
+"displayValue": "4th Quarter"
+},
+"clock": {
+"displayValue": "29.2"
+},
+"scoringPlay": true,
+"team": {
+"id": "2"
+},
+"shortDescription": "+1 Point"
+},
+{
+"id": "401909456668",
+"type": {
+"id": "16",
+"text": "Full Timeout"
+},
+"text": "Spurs Full timeout",
+"awayScore": 84,
+"homeScore": 94,
+"period": {
+"number": 4,
+"displayValue": "4th Quarter"
+},
+"clock": {
+"displayValue": "29.2"
+},
+"scoringPlay": false,
+"team": {
+"id": "24"
+},
+"shortDescription": "Timeout"
+},
+{
+"id": "401909456670",
+"type": {
+"id": "584",
+"text": "Substitution"
+},
+"text": "Neemias Queta enters the game for Mitchell Robinson",
+"awayScore": 84,
+"homeScore": 94,
+"period": {
+"number": 4,
+"displayValue": "4th Quarter"
+},
+"clock": {
+"displayValue": "29.2"
+},
+"scoringPlay": false,
+"team": {
+"id": "2"
+},
+"shortDescription": "Substitution"
+},
+{
+"id": "401909456676",
+"type": {
+"id": "584",
+"text": "Substitution"
+},
+"text": "Jordan McLaughlin enters the game for Stephon Castle",
+"awayScore": 84,
+"homeScore": 94,
+"period": {
+"number": 4,
+"displayValue": "4th Quarter"
+},
+"clock": {
+"displayValue": "29.2"
+},
+"scoringPlay": false,
+"team": {
+"id": "24"
+},
+"shortDescription": "Substitution"
+},
+{
+"id": "401909456677",
+"type": {
+"id": "584",
+"text": "Substitution"
+},
+"text": "Tarris Reed Jr. enters the game for Devin Vassell",
+"awayScore": 84,
+"homeScore": 94,
+"period": {
+"number": 4,
+"displayValue": "4th Quarter"
+},
+"clock": {
+"displayValue": "29.2"
+},
+"scoringPlay": false,
+"team": {
+"id": "24"
+},
+"shortDescription": "Substitution"
+},
+{
+"id": "401909456678",
+"type": {
+"id": "584",
+"text": "Substitution"
+},
+"text": "Ja'Kobi Gillespie enters the game for Victor Wembanyama",
+"awayScore": 84,
+"homeScore": 94,
+"period": {
+"number": 4,
+"displayValue": "4th Quarter"
+},
+"clock": {
+"displayValue": "29.2"
+},
+"scoringPlay": false,
+"team": {
+"id": "24"
+},
+"shortDescription": "Substitution"
+},
+{
+"id": "401909456679",
+"type": {
+"id": "584",
+"text": "Substitution"
+},
+"text": "David Jones Garcia enters the game for Dylan Harper",
+"awayScore": 84,
+"homeScore": 94,
+"period": {
+"number": 4,
+"displayValue": "4th Quarter"
+},
+"clock": {
+"displayValue": "29.2"
+},
+"scoringPlay": false,
+"team": {
+"id": "24"
+},
+"shortDescription": "Substitution"
+},
+{
+"id": "401909456680",
+"type": {
+"id": "584",
+"text": "Substitution"
+},
+"text": "Maliq Brown enters the game for Carter Bryant",
+"awayScore": 84,
+"homeScore": 94,
+"period": {
+"number": 4,
+"displayValue": "4th Quarter"
+},
+"clock": {
+"displayValue": "29.2"
+},
+"scoringPlay": false,
+"team": {
+"id": "24"
+},
+"shortDescription": "Substitution"
+},
+{
+"id": "401909456681",
+"type": {
+"id": "110",
+"text": "Driving Layup Shot"
+},
+"text": "Jordan McLaughlin misses driving layup",
+"awayScore": 84,
+"homeScore": 94,
+"period": {
+"number": 4,
+"displayValue": "4th Quarter"
+},
+"clock": {
+"displayValue": "25.1"
+},
+"scoringPlay": false,
+"team": {
+"id": "24"
+},
+"shortDescription": "Missed FG"
+},
+{
+"id": "401909456682",
+"type": {
+"id": "156",
+"text": "Offensive Rebound"
+},
+"text": "Tarris Reed Jr. offensive rebound",
+"awayScore": 84,
+"homeScore": 94,
+"period": {
+"number": 4,
+"displayValue": "4th Quarter"
+},
+"clock": {
+"displayValue": "25.1"
+},
+"scoringPlay": false,
+"team": {
+"id": "24"
+},
+"shortDescription": "Rebound"
+},
+{
+"id": "401909456683",
+"type": {
+"id": "110",
+"text": "Driving Layup Shot"
+},
+"text": "Ja'Kobi Gillespie misses driving layup",
+"awayScore": 84,
+"homeScore": 94,
+"period": {
+"number": 4,
+"displayValue": "4th Quarter"
+},
+"clock": {
+"displayValue": "17.6"
+},
+"scoringPlay": false,
+"team": {
+"id": "24"
+},
+"shortDescription": "Missed FG"
+},
+{
+"id": "401909456684",
+"type": {
+"id": "155",
+"text": "Defensive Rebound"
+},
+"text": "Jayson Tatum defensive rebound",
+"awayScore": 84,
+"homeScore": 94,
+"period": {
+"number": 4,
+"displayValue": "4th Quarter"
+},
+"clock": {
+"displayValue": "17.6"
+},
+"scoringPlay": false,
+"team": {
+"id": "2"
+},
+"shortDescription": "Rebound"
+},
+{
+"id": "401909456686",
+"type": {
+"id": "412",
+"text": "End Period"
+},
+"text": "End of the 4th Quarter",
+"awayScore": 84,
+"homeScore": 94,
+"period": {
+"number": 4,
+"displayValue": "4th Quarter"
+},
+"clock": {
+"displayValue": "0.0"
+},
+"scoringPlay": false,
+"shortDescription": "End of 4th"
+},
+{
+"id": "401909456687",
+"type": {
+"id": "402",
+"text": "End Game"
+},
+"text": "End of Game",
+"awayScore": 84,
+"homeScore": 94,
+"period": {
+"number": 4,
+"displayValue": "4th Quarter"
+},
+"clock": {
+"displayValue": "0.0"
+},
+"scoringPlay": false,
+"shortDescription": "End of Game"
+}
+]
+},
+"ncaamb": {
+"header": {
+"competitions": [
+{
+"competitors": [
+{
+"homeAway": "home",
+"team": {
+"id": "356",
+"abbreviation": "ILL"
+}
+},
+{
+"homeAway": "away",
+"team": {
+"id": "213",
+"abbreviation": "PSU"
+}
+}
+]
+}
+]
+},
+"plays": [
+{
+"id": "401921888122886603",
+"type": {
+"id": "572",
+"text": "LayUpShot"
+},
+"text": "Roko Prkacin makes layup",
+"awayScore": 42,
+"homeScore": 74,
+"period": {
+"number": 2,
+"displayValue": "2nd Half"
+},
+"clock": {
+"displayValue": "11:13"
+},
+"scoringPlay": true,
+"team": {
+"id": "213"
+},
+"shortDescription": "+2 Points"
+},
+{
+"id": "401921888122886753",
+"type": {
+"id": "572",
+"text": "LayUpShot"
+},
+"text": "Stefan Vaaks makes layup",
+"awayScore": 42,
+"homeScore": 76,
+"period": {
+"number": 2,
+"displayValue": "2nd Half"
+},
+"clock": {
+"displayValue": "10:59"
+},
+"scoringPlay": true,
+"team": {
+"id": "356"
+},
+"shortDescription": "+2 Points"
+},
+{
+"id": "401921888122886813",
+"type": {
+"id": "558",
+"text": "JumpShot"
+},
+"text": "Roberts Blums makes 17-foot jumper",
+"awayScore": 44,
+"homeScore": 76,
+"period": {
+"number": 2,
+"displayValue": "2nd Half"
+},
+"clock": {
+"displayValue": "10:34"
+},
+"scoringPlay": true,
+"team": {
+"id": "213"
+},
+"shortDescription": "+2 Points"
+},
+{
+"id": "401921888122886859",
+"type": {
+"id": "558",
+"text": "JumpShot"
+},
+"text": "Stefan Vaaks misses 25-foot three point jumper",
+"awayScore": 44,
+"homeScore": 76,
+"period": {
+"number": 2,
+"displayValue": "2nd Half"
+},
+"clock": {
+"displayValue": "10:24"
+},
+"scoringPlay": false,
+"team": {
+"id": "356"
+},
+"shortDescription": "Missed 3PT"
+},
+{
+"id": "401921888122886936",
+"type": {
+"id": "586",
+"text": "Offensive Rebound"
+},
+"text": "Ethan Brown Offensive Rebound.",
+"awayScore": 44,
+"homeScore": 76,
+"period": {
+"number": 2,
+"displayValue": "2nd Half"
+},
+"clock": {
+"displayValue": "10:16"
+},
+"scoringPlay": false,
+"team": {
+"id": "356"
+},
+"shortDescription": "Rebound"
+},
+{
+"id": "401921888122887001",
+"type": {
+"id": "519",
+"text": "PersonalFoul"
+},
+"text": "Foul on Roko Prkacin.",
+"awayScore": 44,
+"homeScore": 76,
+"period": {
+"number": 2,
+"displayValue": "2nd Half"
+},
+"clock": {
+"displayValue": "10:14"
+},
+"scoringPlay": false,
+"team": {
+"id": "213"
+},
+"shortDescription": "Foul"
+},
+{
+"id": "401921888122887024",
+"type": {
+"id": "584",
+"text": "Substitution"
+},
+"text": "Lincoln Williams subbing out for Illinois",
+"awayScore": 44,
+"homeScore": 76,
+"period": {
+"number": 2,
+"displayValue": "2nd Half"
+},
+"clock": {
+"displayValue": "10:14"
+},
+"scoringPlay": false,
+"team": {
+"id": "356"
+},
+"shortDescription": "Substitution"
+},
+{
+"id": "401921888122887025",
+"type": {
+"id": "584",
+"text": "Substitution"
+},
+"text": "Quentin Coleman subbing in for Illinois",
+"awayScore": 44,
+"homeScore": 76,
+"period": {
+"number": 2,
+"displayValue": "2nd Half"
+},
+"clock": {
+"displayValue": "10:14"
+},
+"scoringPlay": false,
+"team": {
+"id": "356"
+},
+"shortDescription": "Substitution"
+},
+{
+"id": "401921888122887091",
+"type": {
+"id": "572",
+"text": "LayUpShot"
+},
+"text": "Tomislav Ivisic makes layup",
+"awayScore": 44,
+"homeScore": 78,
+"period": {
+"number": 2,
+"displayValue": "2nd Half"
+},
+"clock": {
+"displayValue": "10:05"
+},
+"scoringPlay": true,
+"team": {
+"id": "356"
+},
+"shortDescription": "+2 Points"
+},
+{
+"id": "401921888122887197",
+"type": {
+"id": "598",
+"text": "Lost Ball Turnover"
+},
+"text": "Roko Prkacin bad pass\nturnover",
+"awayScore": 44,
+"homeScore": 78,
+"period": {
+"number": 2,
+"displayValue": "2nd Half"
+},
+"clock": {
+"displayValue": "9:41"
+},
+"scoringPlay": false,
+"team": {
+"id": "213"
+},
+"shortDescription": "Turnover"
+},
+{
+"id": "401921888122887267",
+"type": {
+"id": "572",
+"text": "LayUpShot"
+},
+"text": "David Mirkovic makes layup",
+"awayScore": 44,
+"homeScore": 80,
+"period": {
+"number": 2,
+"displayValue": "2nd Half"
+},
+"clock": {
+"displayValue": "9:32"
+},
+"scoringPlay": true,
+"team": {
+"id": "356"
+},
+"shortDescription": "+2 Points"
+},
+{
+"id": "401921888122887437",
+"type": {
+"id": "598",
+"text": "Lost Ball Turnover"
+},
+"text": "Ivan Juric bad pass\nturnover",
+"awayScore": 44,
+"homeScore": 80,
+"period": {
+"number": 2,
+"displayValue": "2nd Half"
+},
+"clock": {
+"displayValue": "9:06"
+},
+"scoringPlay": false,
+"team": {
+"id": "213"
+},
+"shortDescription": "Turnover"
+},
+{
+"id": "401921888122887438",
+"type": {
+"id": "607",
+"text": "Steal"
+},
+"text": "David Mirkovic Steal.",
+"awayScore": 44,
+"homeScore": 80,
+"period": {
+"number": 2,
+"displayValue": "2nd Half"
+},
+"clock": {
+"displayValue": "9:06"
+},
+"scoringPlay": false,
+"team": {
+"id": "356"
+},
+"shortDescription": "Steal"
+},
+{
+"id": "401921888122887482",
+"type": {
+"id": "584",
+"text": "Substitution"
+},
+"text": "Tomislav Ivisic subbing out for Illinois",
+"awayScore": 44,
+"homeScore": 80,
+"period": {
+"number": 2,
+"displayValue": "2nd Half"
+},
+"clock": {
+"displayValue": "9:06"
+},
+"scoringPlay": false,
+"team": {
+"id": "356"
+},
+"shortDescription": "Substitution"
+},
+{
+"id": "401921888122887483",
+"type": {
+"id": "584",
+"text": "Substitution"
+},
+"text": "Zvonimir Ivisic subbing in for Illinois",
+"awayScore": 44,
+"homeScore": 80,
+"period": {
+"number": 2,
+"displayValue": "2nd Half"
+},
+"clock": {
+"displayValue": "9:06"
+},
+"scoringPlay": false,
+"team": {
+"id": "356"
+},
+"shortDescription": "Substitution"
+},
+{
+"id": "401921888122887576",
+"type": {
+"id": "558",
+"text": "JumpShot"
+},
+"text": "Ethan Brown misses 23-foot three point jumper",
+"awayScore": 44,
+"homeScore": 80,
+"period": {
+"number": 2,
+"displayValue": "2nd Half"
+},
+"clock": {
+"displayValue": "8:53"
+},
+"scoringPlay": false,
+"team": {
+"id": "356"
+},
+"shortDescription": "Missed 3PT"
+},
+{
+"id": "401921888122887577",
+"type": {
+"id": "587",
+"text": "Defensive Rebound"
+},
+"text": "Ivan Juric Defensive Rebound.",
+"awayScore": 44,
+"homeScore": 80,
+"period": {
+"number": 2,
+"displayValue": "2nd Half"
+},
+"clock": {
+"displayValue": "8:49"
+},
+"scoringPlay": false,
+"team": {
+"id": "213"
+},
+"shortDescription": "Rebound"
+},
+{
+"id": "401921888122887638",
+"type": {
+"id": "598",
+"text": "Lost Ball Turnover"
+},
+"text": "Roberts Blums bad pass\nturnover",
+"awayScore": 44,
+"homeScore": 80,
+"period": {
+"number": 2,
+"displayValue": "2nd Half"
+},
+"clock": {
+"displayValue": "8:35"
+},
+"scoringPlay": false,
+"team": {
+"id": "213"
+},
+"shortDescription": "Turnover"
+},
+{
+"id": "401921888122887640",
+"type": {
+"id": "607",
+"text": "Steal"
+},
+"text": "Quentin Coleman Steal.",
+"awayScore": 44,
+"homeScore": 80,
+"period": {
+"number": 2,
+"displayValue": "2nd Half"
+},
+"clock": {
+"displayValue": "8:35"
+},
+"scoringPlay": false,
+"team": {
+"id": "356"
+},
+"shortDescription": "Steal"
+},
+{
+"id": "401921888122887641",
+"type": {
+"id": "572",
+"text": "LayUpShot"
+},
+"text": "Quentin Coleman makes layup",
+"awayScore": 44,
+"homeScore": 82,
+"period": {
+"number": 2,
+"displayValue": "2nd Half"
+},
+"clock": {
+"displayValue": "8:29"
+},
+"scoringPlay": true,
+"team": {
+"id": "356"
+},
+"shortDescription": "+2 Points"
+},
+{
+"id": "401921888122887659",
+"type": {
+"id": "519",
+"text": "PersonalFoul"
+},
+"text": "Foul on Roberts Blums.",
+"awayScore": 44,
+"homeScore": 82,
+"period": {
+"number": 2,
+"displayValue": "2nd Half"
+},
+"clock": {
+"displayValue": "8:29"
+},
+"scoringPlay": false,
+"team": {
+"id": "213"
+},
+"shortDescription": "Foul"
+},
+{
+"id": "401921888122887738",
+"type": {
+"id": "584",
+"text": "Substitution"
+},
+"text": "Ethan Brown subbing out for Illinois",
+"awayScore": 44,
+"homeScore": 82,
+"period": {
+"number": 2,
+"displayValue": "2nd Half"
+},
+"clock": {
+"displayValue": "8:29"
+},
+"scoringPlay": false,
+"team": {
+"id": "356"
+},
+"shortDescription": "Substitution"
+},
+{
+"id": "401921888122887741",
+"type": {
+"id": "584",
+"text": "Substitution"
+},
+"text": "Zavier Zens subbing in for Illinois",
+"awayScore": 44,
+"homeScore": 82,
+"period": {
+"number": 2,
+"displayValue": "2nd Half"
+},
+"clock": {
+"displayValue": "8:29"
+},
+"scoringPlay": false,
+"team": {
+"id": "356"
+},
+"shortDescription": "Substitution"
+},
+{
+"id": "401921888122887867",
+"type": {
+"id": "540",
+"text": "MadeFreeThrow"
+},
+"text": "Quentin Coleman makes free throw 1 of 1",
+"awayScore": 44,
+"homeScore": 83,
+"period": {
+"number": 2,
+"displayValue": "2nd Half"
+},
+"clock": {
+"displayValue": "8:29"
+},
+"scoringPlay": true,
+"team": {
+"id": "356"
+},
+"shortDescription": "+1 Point"
+},
+{
+"id": "401921888122887906",
+"type": {
+"id": "558",
+"text": "JumpShot"
+},
+"text": "Dasonte Bowen makes 15-foot jumper",
+"awayScore": 46,
+"homeScore": 83,
+"period": {
+"number": 2,
+"displayValue": "2nd Half"
+},
+"clock": {
+"displayValue": "8:18"
+},
+"scoringPlay": true,
+"team": {
+"id": "213"
+},
+"shortDescription": "+2 Points"
+},
+{
+"id": "401921888122887970",
+"type": {
+"id": "558",
+"text": "JumpShot"
+},
+"text": "Zvonimir Ivisic makes 25-foot three point jumper (David Mirkovic assists)",
+"awayScore": 46,
+"homeScore": 86,
+"period": {
+"number": 2,
+"displayValue": "2nd Half"
+},
+"clock": {
+"displayValue": "8:04"
+},
+"scoringPlay": true,
+"team": {
+"id": "356"
+},
+"shortDescription": "+3 Points"
+},
+{
+"id": "401921888122888039",
+"type": {
+"id": "558",
+"text": "JumpShot"
+},
+"text": "Dasonte Bowen makes 6-foot jumper",
+"awayScore": 48,
+"homeScore": 86,
+"period": {
+"number": 2,
+"displayValue": "2nd Half"
+},
+"clock": {
+"displayValue": "7:41"
+},
+"scoringPlay": true,
+"team": {
+"id": "213"
+},
+"shortDescription": "+2 Points"
+},
+{
+"id": "401921888122888081",
+"type": {
+"id": "558",
+"text": "JumpShot"
+},
+"text": "David Mirkovic makes 25-foot three point jumper (Zavier Zens assists)",
+"awayScore": 48,
+"homeScore": 89,
+"period": {
+"number": 2,
+"displayValue": "2nd Half"
+},
+"clock": {
+"displayValue": "7:27"
+},
+"scoringPlay": true,
+"team": {
+"id": "356"
+},
+"shortDescription": "+3 Points"
+},
+{
+"id": "401921888122888177",
+"type": {
+"id": "519",
+"text": "PersonalFoul"
+},
+"text": "Foul on David Mirkovic.",
+"awayScore": 48,
+"homeScore": 89,
+"period": {
+"number": 2,
+"displayValue": "2nd Half"
+},
+"clock": {
+"displayValue": "7:13"
+},
+"scoringPlay": false,
+"team": {
+"id": "356"
+},
+"shortDescription": "Foul"
+},
+{
+"id": "401921888122888181",
+"type": {
+"id": "580",
+"text": "OfficialTVTimeOut"
+},
+"text": "Official TV Timeout",
+"awayScore": 48,
+"homeScore": 89,
+"period": {
+"number": 2,
+"displayValue": "2nd Half"
+},
+"clock": {
+"displayValue": "7:13"
+},
+"scoringPlay": false,
+"shortDescription": "Timeout"
+}
+]
+},
+"nhl": {
+"header": {
+"competitions": [
+{
+"competitors": [
+{
+"homeAway": "home",
+"team": {
+"id": "20",
+"abbreviation": "TB"
+}
+},
+{
+"homeAway": "away",
+"team": {
+"id": "16",
+"abbreviation": "PIT"
+}
+}
+]
+}
+]
+},
+"plays": [
+{
+"id": "401892911000000520",
+"type": {
+"id": "518",
+"text": "Period Start",
+"abbreviation": "period-start"
+},
+"text": "Start of 1st Period",
+"awayScore": 0,
+"homeScore": 0,
+"period": {
+"number": 1,
+"displayValue": "1st"
+},
+"clock": {
+"displayValue": "0:00"
+},
+"scoringPlay": false
+},
+{
+"id": "401892911000000510",
+"type": {
+"id": "502",
+"text": "Face Off",
+"abbreviation": "faceoff"
+},
+"text": "Blake Lizotte faceoff won against Yanni Gourde",
+"awayScore": 0,
+"homeScore": 0,
+"period": {
+"number": 1,
+"displayValue": "1st"
+},
+"clock": {
+"displayValue": "0:00"
+},
+"scoringPlay": false,
+"team": {
+"id": "16"
+}
+},
+{
+"id": "401892911000000550",
+"type": {
+"id": "508",
+"text": "Blocked",
+"abbreviation": "shot-blocked"
+},
+"text": "Kris Letang shot blocked by Jeff Viel",
+"awayScore": 0,
+"homeScore": 0,
+"period": {
+"number": 1,
+"displayValue": "1st"
+},
+"clock": {
+"displayValue": "0:19"
+},
+"scoringPlay": false,
+"team": {
+"id": "20"
+}
+},
+{
+"id": "401892911000000770",
+"type": {
+"id": "503",
+"text": "Hit",
+"abbreviation": "hit"
+},
+"text": "Kris Letang hit Jeff Viel",
+"awayScore": 0,
+"homeScore": 0,
+"period": {
+"number": 1,
+"displayValue": "1st"
+},
+"clock": {
+"displayValue": "0:27"
+},
+"scoringPlay": false,
+"team": {
+"id": "16"
+}
+},
+{
+"id": "401892911000000870",
+"type": {
+"id": "1402",
+"text": "Giveaway",
+"abbreviation": "giveaway"
+},
+"text": "Giveaway by Bryan Rust",
+"awayScore": 0,
+"homeScore": 0,
+"period": {
+"number": 1,
+"displayValue": "1st"
+},
+"clock": {
+"displayValue": "0:49"
+},
+"scoringPlay": false,
+"team": {
+"id": "16"
+}
+},
+{
+"id": "401892911000000970",
+"type": {
+"id": "1402",
+"text": "Giveaway",
+"abbreviation": "giveaway"
+},
+"text": "Giveaway by Max Crozier",
+"awayScore": 0,
+"homeScore": 0,
+"period": {
+"number": 1,
+"displayValue": "1st"
+},
+"clock": {
+"displayValue": "0:55"
+},
+"scoringPlay": false,
+"team": {
+"id": "20"
+}
+},
+{
+"id": "401892911000000680",
+"type": {
+"id": "508",
+"text": "Blocked",
+"abbreviation": "shot-blocked"
+},
+"text": "Gage Goncalves shot blocked by Rickard Rakell",
+"awayScore": 0,
+"homeScore": 0,
+"period": {
+"number": 1,
+"displayValue": "1st"
+},
+"clock": {
+"displayValue": "1:35"
+},
+"scoringPlay": false,
+"team": {
+"id": "16"
+}
+},
+{
+"id": "401892911000001180",
+"type": {
+"id": "1402",
+"text": "Giveaway",
+"abbreviation": "giveaway"
+},
+"text": "Giveaway by Erik Karlsson",
+"awayScore": 0,
+"homeScore": 0,
+"period": {
+"number": 1,
+"displayValue": "1st"
+},
+"clock": {
+"displayValue": "1:43"
+},
+"scoringPlay": false,
+"team": {
+"id": "16"
+}
+},
+{
+"id": "401892911000000720",
+"type": {
+"id": "507",
+"text": "Missed",
+"abbreviation": "shot-missed"
+},
+"text": "Brayden Point Wrist Shot Hit Left Post",
+"awayScore": 0,
+"homeScore": 0,
+"period": {
+"number": 1,
+"displayValue": "1st"
+},
+"clock": {
+"displayValue": "1:51"
+},
+"scoringPlay": false,
+"team": {
+"id": "20"
+}
+},
+{
+"id": "401892911000002510",
+"type": {
+"id": "507",
+"text": "Missed",
+"abbreviation": "shot-missed"
+},
+"text": "Brayden Point Wrist Shot Failed Bank Attempt",
+"awayScore": 0,
+"homeScore": 0,
+"period": {
+"number": 1,
+"displayValue": "1st"
+},
+"clock": {
+"displayValue": "1:53"
+},
+"scoringPlay": false,
+"team": {
+"id": "20"
+}
+},
+{
+"id": "401892911000000080",
+"type": {
+"id": "516",
+"text": "Stoppage",
+"abbreviation": "stoppage"
+},
+"text": "Goalie Stopped",
+"awayScore": 0,
+"homeScore": 0,
+"period": {
+"number": 1,
+"displayValue": "1st"
+},
+"clock": {
+"displayValue": "1:55"
+},
+"scoringPlay": false
+},
+{
+"id": "401892911000000740",
+"type": {
+"id": "502",
+"text": "Face Off",
+"abbreviation": "faceoff"
+},
+"text": "Brayden Point faceoff won against Ben Kindel",
+"awayScore": 0,
+"homeScore": 0,
+"period": {
+"number": 1,
+"displayValue": "1st"
+},
+"clock": {
+"displayValue": "1:55"
+},
+"scoringPlay": false,
+"team": {
+"id": "20"
+}
+},
+{
+"id": "401892911000000780",
+"type": {
+"id": "506",
+"text": "Shot",
+"abbreviation": "shot-on-goal"
+},
+"text": "Brayden Point Snap Shot saved by Sergei Murashov",
+"awayScore": 0,
+"homeScore": 0,
+"period": {
+"number": 1,
+"displayValue": "1st"
+},
+"clock": {
+"displayValue": "2:05"
+},
+"scoringPlay": false,
+"team": {
+"id": "20"
+}
+},
+{
+"id": "401892911000002010",
+"type": {
+"id": "507",
+"text": "Missed",
+"abbreviation": "shot-missed"
+},
+"text": "Evgeni Malkin Snap Shot Wide Left",
+"awayScore": 0,
+"homeScore": 0,
+"period": {
+"number": 1,
+"displayValue": "1st"
+},
+"clock": {
+"displayValue": "2:35"
+},
+"scoringPlay": false,
+"team": {
+"id": "16"
+}
+},
+{
+"id": "401892911000000850",
+"type": {
+"id": "506",
+"text": "Shot",
+"abbreviation": "shot-on-goal"
+},
+"text": "Rutger McGroarty Wrist Shot saved by Andrei Vasilevskiy",
+"awayScore": 0,
+"homeScore": 0,
+"period": {
+"number": 1,
+"displayValue": "1st"
+},
+"clock": {
+"displayValue": "2:49"
+},
+"scoringPlay": false,
+"team": {
+"id": "16"
+}
+},
+{
+"id": "401892911000001290",
+"type": {
+"id": "1402",
+"text": "Giveaway",
+"abbreviation": "giveaway"
+},
+"text": "Giveaway by Sergei Murashov",
+"awayScore": 0,
+"homeScore": 0,
+"period": {
+"number": 1,
+"displayValue": "1st"
+},
+"clock": {
+"displayValue": "2:58"
+},
+"scoringPlay": false,
+"team": {
+"id": "16"
+}
+},
+{
+"id": "401892911000001300",
+"type": {
+"id": "1402",
+"text": "Giveaway",
+"abbreviation": "giveaway"
+},
+"text": "Giveaway by Scott Sabourin",
+"awayScore": 0,
+"homeScore": 0,
+"period": {
+"number": 1,
+"displayValue": "1st"
+},
+"clock": {
+"displayValue": "3:00"
+},
+"scoringPlay": false,
+"team": {
+"id": "20"
+}
+},
+{
+"id": "401892911000001360",
+"type": {
+"id": "1402",
+"text": "Giveaway",
+"abbreviation": "giveaway"
+},
+"text": "Giveaway by Hendrix Lapierre",
+"awayScore": 0,
+"homeScore": 0,
+"period": {
+"number": 1,
+"displayValue": "1st"
+},
+"clock": {
+"displayValue": "3:03"
+},
+"scoringPlay": false,
+"team": {
+"id": "16"
+}
+},
+{
+"id": "401892911000001500",
+"type": {
+"id": "1402",
+"text": "Giveaway",
+"abbreviation": "giveaway"
+},
+"text": "Giveaway by Max Crozier",
+"awayScore": 0,
+"homeScore": 0,
+"period": {
+"number": 1,
+"displayValue": "1st"
+},
+"clock": {
+"displayValue": "3:26"
+},
+"scoringPlay": false,
+"team": {
+"id": "20"
+}
+},
+{
+"id": "401892911000001150",
+"type": {
+"id": "503",
+"text": "Hit",
+"abbreviation": "hit"
+},
+"text": "Rutger McGroarty hit Max Crozier",
+"awayScore": 0,
+"homeScore": 0,
+"period": {
+"number": 1,
+"displayValue": "1st"
+},
+"clock": {
+"displayValue": "3:26"
+},
+"scoringPlay": false,
+"team": {
+"id": "16"
+}
+}
+]
+}
+}

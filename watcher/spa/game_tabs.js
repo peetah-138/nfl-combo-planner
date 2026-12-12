@@ -5,7 +5,10 @@
 const FOOTBALL_TABS=[{k:'overview',l:'Overview',html:(r,ov)=>ov},{k:'pbp',l:'Play-by-play',has:pbpHas,html:pbpHtml},
  {k:'box',l:'Box score',has:boxHas,html:boxHtml},{k:'tstats',l:'Team stats',has:tsHas,html:tsHtml},{k:'inj',l:'Injury report',has:injHas,html:injHtml},
  {k:'last5',l:'Last 5 games',has:l5Has,html:l5Html},{k:'leaders',l:'Season leaders',has:ldHas,html:ldHtml}];
-const GAME_TABS={nfl:FOOTBALL_TABS,ncaaf:FOOTBALL_TABS};
+/* Basketball and hockey: a text play-by-play only (display only). `has` shows the tab whenever the server answered with a play list,
+   even an empty one (the panel then says so); no answer (pre-game, a bad feed) means no tab and the page is exactly as before. */
+const PBP_TABS=[{k:'overview',l:'Overview',html:(r,ov)=>ov},{k:'bpbp',l:'Play-by-play',has:bpHas,html:bpHtml}];
+const GAME_TABS={nfl:FOOTBALL_TABS,ncaaf:FOOTBALL_TABS,nba:PBP_TABS,ncaamb:PBP_TABS,ncaawb:PBP_TABS,nhl:PBP_TABS};
 function gameTabList(r){const spec=GAME_TABS[((r||{}).leg||{}).sport];if(!spec)return [];const a=spec.filter(t=>!t.has||t.has(r));return a.length>1?a:[];}
 function gameTabCur(tabs){return tabs.some(t=>t.k===S.gtab)?S.gtab:(tabs[0]||{}).k;}
 function gameTabsHtml(r,ov){const tabs=gameTabList(r);S.gtabCur=null;if(!tabs.length)return ov;const cur=gameTabCur(tabs);S.gtabCur=cur;
@@ -36,6 +39,14 @@ addEventListener('resize',()=>{if(document.querySelector('#sheet .gtabs'))gameTa
 function gtabHeld(){return !!S.gtabT||performance.now()-(S.gtabAt||-1e9)<500;}
 /* after every repaint: the underline, the row's own sideways scroll, and (live) the newest play's animation */
 function gameAfterPaint(r){gameTabInd();pbpAfterPaint(r);if(document.querySelector('#sheet .bxsw'))segInd();}
+/* ---- Text play-by-play for basketball and hockey (ESPN summary plays, newest first, capped by the server). Every server string goes
+   through esc(). Scoring plays are tinted, free throws and fouls get a quiet edge mark. Nothing here is read by any buy/sell path. */
+function bpData(r){const p=(r||{}).pbp;return p&&Array.isArray(p.plays)?p:null;}
+function bpHas(r){return !!bpData(r);}
+function bpRow(x){x=x||{};const sc=x.a!=null&&x.h!=null?`<b class="bps">${esc(x.a)}–${esc(x.h)}</b>`:'';
+ return `<div class="bp${x.s?' sc':''}${x.k==='ft'?' ft':''}${x.k==='foul'?' fl':''}"><div class="bpm"><b>${esc(x.p||'')}${x.c?' · '+esc(x.c):''}</b>${x.tm?`<span class="m">${esc(x.tm)}</span>`:''}</div><div class="bpt">${esc(x.t||'')}</div>${sc}</div>`;}
+function bpHtml(r){const p=bpData(r);if(!p||!p.plays.length)return '<div class="m bpe">No play-by-play yet.</div>';
+ return `<div class="bps0">${p.plays.map(bpRow).join('')}</div>${p.n>p.plays.length?`<div class="m bpe">Showing the latest ${p.plays.length} plays.</div>`:''}<div class="m bpe">Away–home score after each play. Text from ESPN.</div>`;}
 /* ---- Play-by-play (football; ESPN drives and plays, display only). Stepping shows the strip as it stood after the chosen play
    (S.pbpStep = that play's id, null = live) and replays an illustration of the play from its type and yardage. The animations
    are illustrations only: ESPN has no player tracking, and the tab says so. Under prefers-reduced-motion nothing moves: the
