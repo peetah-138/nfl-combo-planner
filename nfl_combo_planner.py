@@ -41,6 +41,7 @@ CFG = {
     "sell_retry_spring_off": False,   # KILL SWITCH for the move-triggered sale retry with a short spread-scaled backoff (MONEY, sale timing). Default False = on. True = the old fixed 5-minute loss-cut clock and the 10-minute / 1-hour single-sale waits. Junk or unreadable settings read as off.
     "single_nudge_off": False,     # KILL SWITCH for the single-game panel nudge (MONEY, reorder only). Default False = a small share of pre-game single bets gets a small priority bump when the panel is built (10% day one, up to 50% as the pooled settled record shows singles beating their cost after fees, never under a 5% exploration floor), inside the same total stake, size and limits. True = off. Junk or unreadable settings read as off.
     "ltt_sizing_off": False,      # KILL SWITCH for evidence-scaled sizing of live entries (LTT) and resting sells (RTS) (MONEY). Default False = stake, count and pacing scale with the pooled evidence (small from day one); True, junk or unreadable = the old fixed shares.
+    "cell_skip_off": False,   # KILL SWITCH for the cell skip (MONEY, skip-only): default False = Full auto leaves out a new bet from a league and bet-type cell (combo or single) whose own settled record after fees is clearly negative (20+ bets, a day-clustered 90% upper bound under zero), apart from a small share that still goes through so the cell can recover. True, junk or an unreadable settings file = off = exactly the old behaviour.
     "evidence_pacing_off": False,   # KILL SWITCH for evidence pacing (MONEY): default False = the calendar pacing limits (autopilot 24-hour step counts, the exit tuner's weekly/daily timers, Smart Buy's hourly look, the paper book's per-game cap, smart sell more's floor/checks) and the fixed edge bars follow NEW settled evidence instead of the clock; True = the old fixed numbers. Junk or unreadable settings read as off (old behaviour).
     "pooled_gate_off": False,      # KILL SWITCH for the pooled hierarchical evidence gate (MONEY). Default False = on: each league's evidence is shrunk toward the all-leagues pool by n/(n+k) and the live share of the chooser, the combo cut-off blend and the knob tuner grow smoothly from a small day-one share instead of waiting for n=30 results of their own. True, junk or unreadable settings = the old fixed per-league minimums run exactly as before.
     "slate_manage_live_off": False,   # KILL SWITCH for the slate hold-back on chooser actions (MONEY, hold-back only). Default False = a small share of slate-piece chooser actions is held back from day one, growing when the slate record says holding beat the action, backing off to none at QUALIFIES. True = no hold-back (the chooser alone decides). Unreadable settings hold back.
@@ -320,7 +321,7 @@ PRIMARY_SPORTS = ("nfl", "nba", "nhl", "ncaaf")        # on the sport picker; th
 def sport_rule(ticker, key, default):
     """A betting rule for the sport this pick is in (e.g. soccer's draw-aware thresholds)."""
     return (LEAGUES.get(ticker_sport(ticker)) or LG()).get(key, default)
-SHARED_KEYS = ("fullslate", "ltt_sizing_off", "pooled_gate_off", "kalshi_key_id", "odds_key", "bankroll", "auto_cash", "cash_every", "ride", "tp_follow", "tp_auto", "tp_ladder", "watcher_code", "auto_sell", "auto_cap", "flex_sell", "flex_learn", "flex_backstop", "auto_hedge", "hedge_cap", "prefer_hedge", "size_auto", "notify_value", "notify_price", "notify_cash", "notify_news", "killer_mode", "maker_mode", "hub_ui", "refresh_secs", "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "panel_live", "line_model", "tp_v2", "panel_rank_dollars", "idea_bar_strict", "smart_buy_gate", "ideas_shown", "knobs_live", "learned_guards", "mkt_hold", "stop_loss_mode", "overlap_guard", "overlap_n", "overlap_pct", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "resting_take_profit", "hold_veto_live", "slate_manage_live", "refused_tol_off", "dd_split_gate", "dd_split_gate_off", "slate_feed_off", "slate_manage_live_off", "live_posterior_off", "live_cut_off", "sell_retry_spring_off", "single_nudge_off", "evidence_pacing_off")
+SHARED_KEYS = ("fullslate", "ltt_sizing_off", "pooled_gate_off", "kalshi_key_id", "odds_key", "bankroll", "auto_cash", "cash_every", "ride", "tp_follow", "tp_auto", "tp_ladder", "watcher_code", "auto_sell", "auto_cap", "flex_sell", "flex_learn", "flex_backstop", "auto_hedge", "hedge_cap", "prefer_hedge", "size_auto", "notify_value", "notify_price", "notify_cash", "notify_news", "killer_mode", "maker_mode", "hub_ui", "refresh_secs", "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "panel_live", "line_model", "tp_v2", "panel_rank_dollars", "idea_bar_strict", "smart_buy_gate", "ideas_shown", "knobs_live", "learned_guards", "mkt_hold", "stop_loss_mode", "overlap_guard", "overlap_n", "overlap_pct", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "resting_take_profit", "hold_veto_live", "slate_manage_live", "refused_tol_off", "dd_split_gate", "dd_split_gate_off", "slate_feed_off", "slate_manage_live_off", "live_posterior_off", "live_cut_off", "sell_retry_spring_off", "single_nudge_off", "evidence_pacing_off", "cell_skip_off")
 
 
 def next_league():
@@ -12703,7 +12704,7 @@ def autosell_pass():
 # ---- the Raspberry Pi watcher (see watcher/combo_watcher.py) ----
 NTFY = "https://ntfy.sh"
 WATCHER_SYNCED = ("bankroll", "ride", "tp_follow", "tp_auto", "tp_ladder", "refresh_secs", "auto_sell", "auto_cap",
-                  "flex_sell", "flex_learn", "flex_backstop", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "fullslate", "ltt_sizing_off", "pooled_gate_off", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "resting_take_profit", "hold_veto_live", "slate_manage_live", "refused_tol_off", "dd_split_gate", "dd_split_gate_off", "slate_feed_off", "slate_manage_live_off", "live_posterior_off", "live_cut_off", "sell_retry_spring_off", "single_nudge_off", "evidence_pacing_off", "learned_guards", "mkt_hold",
+                  "flex_sell", "flex_learn", "flex_backstop", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "fullslate", "ltt_sizing_off", "pooled_gate_off", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "resting_take_profit", "hold_veto_live", "slate_manage_live", "refused_tol_off", "dd_split_gate", "dd_split_gate_off", "slate_feed_off", "slate_manage_live_off", "live_posterior_off", "live_cut_off", "sell_retry_spring_off", "single_nudge_off", "evidence_pacing_off", "cell_skip_off", "learned_guards", "mkt_hold",
                   "auto_hedge", "hedge_cap", "prefer_hedge", "notify_value", "notify_price", "notify_cash", "notify_news",
                   "killer_mode", "maker_mode", "accept_pct", "size_min", "size_max", "budget", "include_live", "live_min",
                   "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "panel_live", "line_model",
@@ -17193,6 +17194,7 @@ def settings_page(all_games, days, counts):
                         + switch("slate_feed_off", "Turn OFF the weekly slate feed (it follows its own evidence otherwise: a small share of approved bets, reordered and resized within limits, growing as the practice slate beats what was really bought)")
                         + switch("single_nudge_off", "Turn OFF the single-game panel nudge (otherwise a small share of pre-game single bets is ranked a little higher when the panel is built, more as the settled record shows singles beating their cost after fees; the total stake and every limit stay the same)")
                         + switch("ltt_sizing_off", "Turn OFF evidence-scaled sizing of live entries and resting sells (otherwise their stake, count and pacing start small and grow or shrink with the pooled record; every limit, floor and Pause stays the same)")
+                        + switch("cell_skip_off", "Turn OFF the cell skip (otherwise Full auto leaves out new bets from a league and bet type, such as NBA combos, whose own settled record after fees is clearly negative; a small share still goes through so it can recover)")
                         + switch("evidence_pacing_off", "Turn OFF evidence pacing (otherwise autopilot, the exit tuner, Smart Buy and the minimum-edge bars pace themselves by new settled results and by how sure the record is, not by the clock; every safety limit stays)")
                         + switch("pooled_gate_off", "Turn OFF the pooled evidence gate (otherwise a league with few results borrows strength from all leagues together and its per-game sell, cut and hedge share, combo cut-off and self-tuning start small and grow smoothly as results come in; turned off, each league waits for its own 20 to 40 results as before)")
                         + switch("slate_manage_live_off", "Turn OFF the weekly slate hold-back (otherwise a small share of per-game chooser actions on slate pieces is held back, more when holding did better, none once the slate record says the actions beat holding)")
@@ -27366,6 +27368,133 @@ def _fa_caution_bar(items, level, learned=None):
     return kept, held
 
 
+# ---- (north-star PR 8) Cell skip: Full auto leaves out a new bet from a league and bet-type cell whose own settled record is clearly losing.
+# A cell is (bet type, league): "combo" or "single", and the league key. Evidence is the ledger (Kalshi's own fills and settlements). NET = back - cost:
+# the ledger's `cost` ALREADY holds every fee (buy, sell and settlement) and `back` is gross sale plus payout, so `fees` and `sell_fees` are NOT taken
+# off again (subtracting them double-counts the fees and overstates the losses). A cell is skipped when it has CELL["min_n"] or more settled bets in the
+# last CELL["days"] days, its return on stake is negative and the upper end of a day-clustered one-sided range (CELL["z"] standard errors) is still under
+# -CELL["margin"]. Skip-only: it can only leave out a bet full auto would otherwise approve; it never adds, resizes, or loosens anything, and Pete's
+# limits, the manual panel and every sell are untouched. A stable share (CELL["share"]) of a skipped cell's bets still goes through so the cell keeps
+# producing evidence and recovers on its own (rows also age out of the window). Unreadable ledger = the last good table for up to CELL["stale"] seconds,
+# then none (the old rule). An item whose own check fails is left out (fail closed). Kill switch `cell_skip_off` (default False; True, junk or an
+# unreadable settings file = off = exactly the old behaviour). Console lines carry counts and percents only, never dollars or balances.
+CELL = {"min_n": 20, "min_days": 5, "days": 90, "window": 150, "z": 1.645, "margin": 0.02, "share": 0.10, "ttl": 600, "stale": 6 * 3600,
+        "salt": "cell-skip-v1", "kinds": {"combo": "combo", "single": "single", "line": "single"}}
+CELL_RUN = {"at": 0.0, "good": 0.0, "cells": {}}
+
+
+def cell_skip_on():
+    """True when the cell skip may act. Kill switch `cell_skip_off`: True/junk/unreadable = off = the old rule."""
+    try:
+        return kill_allows("cell_skip_off") is True
+    except Exception:
+        return False
+
+
+def cell_verdict(rows, now=None):
+    """PURE. (n, return on stake, upper end, skip) for one cell's ledger rows ({cost, back, closed}); net = back - cost (cost holds every fee).
+    skip needs min_n settled bets inside the window, at least min_days different closing days, a negative return and the upper end of a
+    day-clustered range under -margin. Anything unusable (nan, no days, an error) = not skipped."""
+    try:
+        now = now or time.time()
+        use = []
+        for r in rows:
+            c, b = float(r["cost"]), float(r["back"] or 0.0)
+            cl = r.get("closed")
+            if not (math.isfinite(c) and c > 0 and math.isfinite(b) and b >= 0):
+                continue
+            if cl is not None and (not math.isfinite(float(cl)) or float(cl) < now - CELL["days"] * 86400):
+                continue
+            use.append((float(cl) if cl is not None else 0.0, c, b))
+        use.sort(reverse=True)
+        use = use[:CELL["window"]]
+        n = len(use)
+        tot = sum(c for _, c, _ in use)
+        if n < CELL["min_n"] or tot <= 0:
+            return n, None, None, False
+        roi = sum(b - c for _, c, b in use) / tot
+        days = {}
+        for i, (cl, c, b) in enumerate(use):
+            k = int(cl // 86400) if cl else ("u", i)       # no closing time: its own cluster (never merged into a day)
+            days[k] = days.get(k, 0.0) + (b - c) - roi * c
+        g = len(days)
+        if g < CELL["min_days"]:
+            return n, roi, None, False
+        se = math.sqrt(sum(v * v for v in days.values()) * g / (g - 1.0)) / tot
+        up = roi + CELL["z"] * se
+        if not (math.isfinite(roi) and math.isfinite(up)):
+            return n, None, None, False
+        return n, roi, up, bool(roi < 0 and up < -CELL["margin"])
+    except Exception:
+        return 0, None, None, False
+
+
+def cell_table(now=None):
+    """{(type, league): (n, return, upper)} of the cells to skip, from the ledger, cached CELL["ttl"] seconds. A failed read keeps the last good
+    table for CELL["stale"] seconds and then answers {} (the old rule). Never raises."""
+    now = now or time.time()
+    try:
+        if 0 <= now - CELL_RUN["at"] < CELL["ttl"]:
+            return dict(CELL_RUN["cells"])
+        CELL_RUN["at"] = now
+        _ledger_table()
+        rows = store_rows_strict("select kind, league, cost, back, closed from ledger where cost > 0 and status in ('won','lost','sold')")
+        groups = {}
+        for r in rows:
+            typ = "combo" if r.get("kind") == "combo" else "single"
+            groups.setdefault((typ, str(r.get("league") or "")), []).append(r)
+        out = {}
+        for k, rs in groups.items():
+            n, roi, up, sk = cell_verdict(rs, now)
+            if sk:
+                out[k] = (n, roi, up)
+        CELL_RUN["cells"], CELL_RUN["good"] = out, now
+    except Exception as err:
+        if now - CELL_RUN["good"] >= CELL["stale"]:
+            CELL_RUN["cells"] = {}
+        console_note("cell skip: ledger unreadable (" + type(err).__name__ + ")")
+    return dict(CELL_RUN["cells"])
+
+
+def cell_through(typ, lg, cid):
+    """PURE. True when this bet is in the small stable share of a skipped cell that still goes through (keeps the cell's evidence coming).
+    No usable id = not through (skipped)."""
+    try:
+        if not isinstance(cid, str) or not cid.strip():
+            return False
+        h = int(hashlib.sha256(f"{CELL['salt']}|{typ}|{lg}|{cid}".encode("utf-8")).hexdigest()[:12], 16) / float(16 ** 12)
+        return h < CELL["share"]
+    except Exception:
+        return False
+
+
+def cell_skip_filter(items, now=None):
+    """(kept, held): `items` minus the bets from a cell the ledger says clearly loses. Skip-only: same order, same stakes, never adds. Switch off,
+    no skipped cell or an unreadable table = every item kept. An item whose own check fails is left out (fail closed). Never raises."""
+    try:
+        if not cell_skip_on():
+            return list(items), []
+        cells = cell_table(now)
+        if not cells:
+            return list(items), []
+    except Exception:
+        return list(items), []
+    kept, held = [], []
+    for c in items:
+        try:
+            typ = CELL["kinds"].get(c.get("kind"))
+            ok = True
+            if typ:
+                tks = [l.get("ticker") for l in c.get("legs") or [] if l.get("ticker")]
+                lg = bet_key(tks) if tks else "mix"
+                if (typ, lg) in cells:
+                    ok = cell_through(typ, lg, c.get("id"))
+        except Exception:
+            ok = False
+        (kept if ok else held).append(c)
+    return kept, held
+
+
 FA_HEDGE_RESERVE = 0.10   # (hedge budget) the share of Full auto's daily cap kept back from NEW entries so a hedge is never crowded out by earlier buys; only a hedge may use it
 
 
@@ -27761,6 +27890,13 @@ def _fa_candidates(st, real, now, caut, log, quiet=False):
             pass
         if held and not quiet:
             log(f"full auto lessons: left out {len(held)} bet{'' if len(held) == 1 else 's'}")
+    try:                                                  # (north-star PR 8) skip-only: a bet from a clearly losing league and bet-type cell is left out
+        items, cheld = cell_skip_filter(items, now)
+        if cheld and not quiet:
+            log(f"full auto cell skip: left out {len(cheld)} bet{'' if len(cheld) == 1 else 's'} from a losing cell")
+    except Exception as err:                              # cannot happen (the filter never raises); if it does, approve nothing this pass
+        log("full auto cell skip: nothing approved:", type(err).__name__, err)
+        return None
     if TIMING_LIVE and fal_on(st):                        # (step 8) a bet buy timing skipped is skipped for the whole panel day, in every later window (live too)
         try:
             gone = timing_skip_ids(_panel_day(real.get("at")))
