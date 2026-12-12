@@ -42,7 +42,7 @@ CFG = {
     "single_nudge_off": False,     # KILL SWITCH for the single-game panel nudge (MONEY, reorder only). Default False = a small share of pre-game single bets gets a small priority bump when the panel is built (10% day one, up to 50% as the pooled settled record shows singles beating their cost after fees, never under a 5% exploration floor), inside the same total stake, size and limits. True = off. Junk or unreadable settings read as off.
     "look_ahead_off": False,      # KILL SWITCH for look-ahead (MONEY, widens what full auto may see). Default False = on: in the evening (after 4 PM Pacific) and overnight, full auto may also buy single bets on the NEXT panel day's games (up to 24 hours past the 4 AM change), through the same gates, limits and caps as today's bets plus a two-sided Kalshi book, a recent sportsbook line and a share-of-cap limit of their own. True, junk or unreadable = today's games only.
     "ltt_sizing_off": False,      # KILL SWITCH for evidence-scaled sizing of live entries (LTT) and resting sells (RTS) (MONEY). Default False = stake, count and pacing scale with the pooled evidence (small from day one); True, junk or unreadable = the old fixed shares.
-    "cell_skip_off": False,   # KILL SWITCH for the cell skip (MONEY, skip-only): default False = Full auto leaves out a new bet from a league and bet-type cell (combo or single) whose own settled record after fees is clearly negative (20+ bets, a day-clustered 90% upper bound under zero), apart from a small share that still goes through so the cell can recover. True, junk or an unreadable settings file = off = exactly the old behaviour.
+    "cell_skip_off": False,   # KILL SWITCH for the cell skip (MONEY, skip-only): default False = Full auto leaves out a new bet from a league and bet-type cell (combo or single) whose own settled record after fees is clearly negative (20+ bets, a day-clustered one-sided 95% upper bound under -2%), apart from a small share that still goes through so the cell can recover. True, junk or an unreadable settings file = off = exactly the old behaviour.
     "evidence_pacing_off": False,   # KILL SWITCH for evidence pacing (MONEY): default False = the calendar pacing limits (autopilot 24-hour step counts, the exit tuner's weekly/daily timers, Smart Buy's hourly look, the paper book's per-game cap, smart sell more's floor/checks) and the fixed edge bars follow NEW settled evidence instead of the clock; True = the old fixed numbers. Junk or unreadable settings read as off (old behaviour).
     "pooled_gate_off": False,      # KILL SWITCH for the pooled hierarchical evidence gate (MONEY). Default False = on: each league's evidence is shrunk toward the all-leagues pool by n/(n+k) and the live share of the chooser, the combo cut-off blend and the knob tuner grow smoothly from a small day-one share instead of waiting for n=30 results of their own. True, junk or unreadable settings = the old fixed per-league minimums run exactly as before.
     "slate_manage_live_off": False,   # KILL SWITCH for the slate hold-back on chooser actions (MONEY, hold-back only). Default False = a small share of slate-piece chooser actions is held back from day one, growing when the slate record says holding beat the action, backing off to none at QUALIFIES. True = no hold-back (the chooser alone decides). Unreadable settings hold back.
@@ -25201,7 +25201,7 @@ def build_panel(codes=None, budget=None, now=None, exclude=(), exclude_fams=(), 
             out["ahead"] = _ahead_items(ahead_pool, held, held_f, {e for c in picked for e in _events_of(c)},
                                           look_ahead_budget(budget) if ahead_room is None else float(ahead_room), base, now)
         except Exception as err:                       # never in the way of today's panel
-            console_note(f"look-ahead: {type(err).__name__}: {err}")
+            console_note(f"look-ahead: {type(err).__name__}")   # the type only: the message can carry account detail
     if sb_skipped:
         out["sb_skipped"] = sb_skipped
     if guess:
@@ -27546,7 +27546,7 @@ def _fa_caution_bar(items, level, learned=None):
 # producing evidence and recovers on its own (rows also age out of the window). Unreadable ledger = the last good table for up to CELL["stale"] seconds,
 # then none (the old rule). An item whose own check fails is left out (fail closed). Kill switch `cell_skip_off` (default False; True, junk or an
 # unreadable settings file = off = exactly the old behaviour). Console lines carry counts and percents only, never dollars or balances.
-CELL = {"min_n": 20, "min_days": 5, "days": 90, "window": 150, "z": 1.645, "margin": 0.02, "share": 0.10, "ttl": 600, "stale": 6 * 3600,
+CELL = {"min_n": 20, "min_days": 5, "days": 90, "window": 150, "z": 1.645, "t95": {4: 2.132, 5: 2.015, 6: 1.943}, "margin": 0.02, "share": 0.10, "ttl": 600, "stale": 6 * 3600,
         "salt": "cell-skip-v1", "kinds": {"combo": "combo", "single": "single", "line": "single"}}
 CELL_RUN = {"at": 0.0, "good": 0.0, "cells": {}}
 
@@ -27562,7 +27562,9 @@ def cell_skip_on():
 def cell_verdict(rows, now=None):
     """PURE. (n, return on stake, upper end, skip) for one cell's ledger rows ({cost, back, closed}); net = back - cost (cost holds every fee).
     skip needs min_n settled bets inside the window, at least min_days different closing days, a negative return and the upper end of a
-    day-clustered range under -margin. Anything unusable (nan, no days, an error) = not skipped."""
+    day-clustered range under -margin. A row with no closing time is dropped (it cannot be placed inside the window and is never a day of
+    its own). With 5 to 7 closing days the range uses the t-value for that many days (wider than z, so it can only skip LESS).
+    Anything unusable (nan, no days, an error) = not skipped."""
     try:
         now = now or time.time()
         use = []
@@ -27571,9 +27573,9 @@ def cell_verdict(rows, now=None):
             cl = r.get("closed")
             if not (math.isfinite(c) and c > 0 and math.isfinite(b) and b >= 0):
                 continue
-            if cl is not None and (not math.isfinite(float(cl)) or float(cl) < now - CELL["days"] * 86400):
-                continue
-            use.append((float(cl) if cl is not None else 0.0, c, b))
+            if cl is None or not math.isfinite(float(cl)) or float(cl) <= 0 or float(cl) < now - CELL["days"] * 86400:
+                continue                                    # undated rows prove nothing about the window or the days: dropped (stricter only)
+            use.append((float(cl), c, b))
         use.sort(reverse=True)
         use = use[:CELL["window"]]
         n = len(use)
@@ -27583,13 +27585,13 @@ def cell_verdict(rows, now=None):
         roi = sum(b - c for _, c, b in use) / tot
         days = {}
         for i, (cl, c, b) in enumerate(use):
-            k = int(cl // 86400) if cl else ("u", i)       # no closing time: its own cluster (never merged into a day)
+            k = int(cl // 86400)
             days[k] = days.get(k, 0.0) + (b - c) - roi * c
         g = len(days)
         if g < CELL["min_days"]:
             return n, roi, None, False
         se = math.sqrt(sum(v * v for v in days.values()) * g / (g - 1.0)) / tot
-        up = roi + CELL["z"] * se
+        up = roi + max(CELL["z"], CELL["t95"].get(g - 1, 0.0)) * se   # few days: the t-value for g-1 degrees of freedom (always >= z, so never more skips)
         if not (math.isfinite(roi) and math.isfinite(up)):
             return n, None, None, False
         return n, roi, up, bool(roi < 0 and up < -CELL["margin"])

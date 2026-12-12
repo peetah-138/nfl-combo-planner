@@ -87,6 +87,24 @@ def B():
     old = [{"cost": 5.0, "back": 1.0, "closed": NOW - 200 * 86400 - i * 86400} for i in range(40)]
     ok("B8 rows older than the 90-day window do not count (a cell recovers by ageing out)", E.cell_verdict(old, NOW)[3] is False)
     ok("B9 only the newest 150 count", E.cell_verdict(losing(200, days=20), NOW)[0] == 150)
+    # post-197 cleanup: undated rows, and the t-value with 5 to 7 days (both only ever skip LESS)
+    und = [{"cost": 5.0, "back": 1.0, "closed": None} for _ in range(40)]
+    ok("B10 rows with no closing time never count: 40 undated losers are not a record", E.cell_verdict(und, NOW)[0] == 0 and E.cell_verdict(und, NOW)[3] is False)
+    ok("B11 a missing, zero or junk closing time is dropped too", E.cell_verdict([{"cost": 5.0, "back": 1.0}, {"cost": 5.0, "back": 1.0, "closed": 0}, {"cost": 5.0, "back": 1.0, "closed": float("inf")}] * 10, NOW)[0] == 0)
+    mix = losing(30, days=10) + und
+    ok("B12 undated rows beside dated ones change nothing (not counted, not a day each)", E.cell_verdict(mix, NOW) == E.cell_verdict(losing(30, days=10), NOW))
+    few = [{"cost": 5.0, "back": 4.7 if (i % 5) % 2 == 0 else 1.5, "closed": NOW - (i % 5) * 86400 - 60} for i in range(40)]
+    n5, roi5, up5, sk5 = E.cell_verdict(few, NOW)
+    upz = roi5 + 1.645 * (up5 - roi5) / E.CELL["t95"][4]
+    ok("B13 five days: the range is the t-value one (2.132), wider than z, so a z-clear loser that is not t-clear is not skipped",
+       upz < -0.02 <= up5 and sk5 is False, (roi5, up5, upz))
+    many = [dict(r, closed=NOW - (i % 8) * 86400 - 60) for i, r in enumerate(few)]
+    nm, roim, upm, skm = E.cell_verdict(many, NOW)
+    ok("B14 eight days or more keep plain z", skm is True or abs(upm - (roim + 1.645 * (upm - roim) / 1.645)) < 1e-12)
+    ok("B15 the t table is never below z (so it can only skip less)", all(v >= E.CELL["z"] for v in E.CELL["t95"].values()) and sorted(E.CELL["t95"]) == [4, 5, 6])
+    ok("B16 the settings words are plain: no 'losing-cell' or 'cautious range'", "Turn off skipping losing bet types" in SET and "losing-cell" not in SET and "cautious range" not in SET and "even allowing for luck" in SET)
+    ok("B17 the look-ahead error line logs the type only, and the comment names the real rule",
+       'console_note(f"look-ahead: {type(err).__name__}")' in ENG and 'console_note(f"look-ahead: {type(err).__name__}: {err}")' not in ENG and "one-sided 95% upper bound under -2%" in ENG and "90% upper bound under zero" not in ENG)
 
 
 def C():
@@ -148,6 +166,8 @@ def Ef():
         ("E5 mutant (no recovery share) is caught", "cell_through", "return h < CELL[\"share\"]", "return False", "share"),
         ("E6 mutant (everything goes through) is caught", "cell_through", "return h < CELL[\"share\"]", "return True", "all"),
         ("E7 mutant (an item error keeps the bet) is caught", "cell_skip_filter", "except Exception:\n            ok = False", "except Exception:\n            ok = True", "err"),
+        ("E9 mutant (undated rows count again) is caught", "cell_verdict", "if cl is None or not math.isfinite(float(cl)) or float(cl) <= 0 or float(cl) <", "cl = now if cl is None else cl\n            if not math.isfinite(float(cl)) or float(cl) <= 0 or float(cl) <", "undated"),
+        ("E10 mutant (z instead of t at five days) is caught", "cell_verdict", 'max(CELL["z"], CELL["t95"].get(g - 1, 0.0))', 'CELL["z"]', "tval"),
         ("E8 mutant (switch ignored) is caught", "cell_skip_on", "return kill_allows(\"cell_skip_off\") is True", "return True", "off"),
     ):
         m = mutated(name, old, new)
@@ -169,6 +189,10 @@ def Ef():
                 caught = E.cell_skip_filter([{"id": "x", "kind": "combo", "legs": 5}], NOW)[0] != []
             elif probe == "fee":
                 caught = abs(E.cell_verdict([{"cost": 5.0, "back": 4.5 if i % 2 else 5.5, "closed": NOW - (i % 8) * 86400 - 60} for i in range(30)], NOW)[1]) > 1e-6
+            elif probe == "undated":
+                caught = E.cell_verdict([{"cost": 5.0, "back": 1.0, "closed": None} for _ in range(40)], NOW)[0] != 0
+            elif probe == "tval":
+                caught = E.cell_verdict([{"cost": 5.0, "back": 4.7 if (i % 5) % 2 == 0 else 1.5, "closed": NOW - (i % 5) * 86400 - 60} for i in range(40)], NOW)[3] is True
             elif probe == "off":
                 settings({"cell_skip_off": True}); caught = E.cell_skip_filter(items, NOW)[1] != []; settings()
             else:
@@ -176,7 +200,7 @@ def Ef():
         finally:
             setattr(E, name, real)
         ok(tag, bool(caught))
-    ok("E9 the real filter still holds back the skipped cell (sanity)", real_ok)
+    ok("E11 the real filter still holds back the skipped cell (sanity)", real_ok)
 
 
 for nm, fn in (("A", A), ("B", B), ("C", C), ("D", D), ("E", Ef)):
