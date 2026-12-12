@@ -8,6 +8,7 @@
 import os, time, json, random, tempfile, importlib.util, inspect, traceback
 os.environ["COMBOWATCH_HOME"] = os.path.abspath("wahome")
 spec = importlib.util.spec_from_file_location("E", "wahome/engine.py"); E = importlib.util.module_from_spec(spec); spec.loader.exec_module(E)
+E.CFG["evidence_pacing_off"] = True        # (#1173) this test is about the old fixed numbers; evidence pacing has its own test
 E.store_open(os.path.join(tempfile.mkdtemp(), "h.db")); E.HERE = tempfile.mkdtemp()
 now = time.time()
 NBA = "KXNBAGAME-26NOV23LALBOS-LAL"
