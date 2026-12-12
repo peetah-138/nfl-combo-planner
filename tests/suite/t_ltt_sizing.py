@@ -1,0 +1,260 @@
+# CHECK: group=engine
+# Evidence-scaled sizing for live entries (LTT) and resting take-profit sells (RTS) (MONEY): the scale, the limits it sets, the kill switch, the lock timeout.
+#  A  the kill switch `ltt_sizing_off`: default, tri-state, unreadable = the old fixed shares, registered everywhere the other kill switches are
+#  B  the scale (`sz_scale`): day-one size, monotone, continuous at 0.5, never zero, shrinks on bad evidence, junk safe
+#  C  the live-entry scale and share (`ltt_scale`, `ltt_slice`): live trades outweigh the shadow, a negative live average halves, never a zero-lock
+#  D  the limits and stake (`ltt_limits`, `ltt_stake`): grow with the scale, old constants when the scale is None, never under the smallest bet
+#  E  the resting-sell limits (`rts_limits`): day-one small, killed / unreadable = old constants, never zero
+#  F  `file_lock` gives up after its timeout instead of waiting forever; the state writes take their own cross-process lock
+#  G  mutants (each must be caught)
+import os, re, json, time, tempfile, traceback, importlib.util
+os.environ["COMBOWATCH_HOME"] = os.path.abspath("wahome")
+ok = lambda n, c, *why: print(("PASS " if c else "FAIL ") + n + ("" if c or not why else f" {why}"))
+spec = importlib.util.spec_from_file_location("E", "wahome/engine.py"); E = importlib.util.module_from_spec(spec); spec.loader.exec_module(E)
+E.store_open(os.path.join(tempfile.mkdtemp(), "h.db")); E.HERE = tempfile.mkdtemp()
+ENG = open("wahome/engine.py", encoding="utf-8").read()
+SZ0 = dict(E.SZ)
+
+
+def section(name, fn):
+    try:
+        fn()
+    except Exception:
+        print("FAIL " + name + " raised: " + " | ".join(traceback.format_exc().strip().splitlines()[-3:]))
+
+
+def func_src(name):
+    i = ENG.index("\ndef %s(" % name) + 1
+    j = ENG.index("\n\n\n", i)
+    return ENG[i:j] + "\n"
+
+
+def mutated(name, old, new):
+    """The function with one change compiled into the engine; returns it and puts the real one back."""
+    real = getattr(E, name)
+    src = func_src(name)
+    if src.count(old) != 1:
+        return None
+    exec(src.replace(old, new), E.__dict__)
+    m = getattr(E, name)
+    setattr(E, name, real)
+    return m
+
+
+def settings(body=None):
+    p = os.path.join(tempfile.mkdtemp(), "saved.json")
+    if body is not None:
+        open(p, "w").write(body if isinstance(body, str) else json.dumps(body))
+    E.MAIN_SAVED = p
+    return p
+
+
+def A():
+    settings()
+    E.CFG.pop("ltt_sizing_off", None)
+    ok("A default is sizing ON (switch False)", E.DEFAULTS.get("ltt_sizing_off") is False and E.sz_on() is True)
+    settings({"ltt_sizing_off": True}); ok("A switch True = off", E.sz_on() is False and E.kill_allows("ltt_sizing_off") is False)
+    settings({"ltt_sizing_off": "true"}); ok("A switch 'true' = off", E.sz_on() is False)
+    settings({"ltt_sizing_off": "false"}); ok("A switch 'false' = on", E.sz_on() is True)
+    settings({"ltt_sizing_off": "garbage"}); ok("A junk value = off (old shares)", E.sz_on() is False)
+    settings("{not json"); ok("A unreadable settings = off (old shares)", E.sz_on() is False and E.kill_allows("ltt_sizing_off") is None)
+    settings("[1,2]"); ok("A settings that is not an object = off", E.sz_on() is False)
+    settings()
+    ok("A in SHARED_KEYS", "ltt_sizing_off" in E.SHARED_KEYS)
+    ok("A in the engine WATCHER_SYNCED", '"ltt_sizing_off"' in ENG.split("WATCHER_SYNCED", 1)[1][:4000] or '"ltt_sizing_off"' in ENG.split("WATCHER_SYNCED", 2)[2][:4000])
+    W = open("wtest/combo_watcher.py", encoding="utf-8").read()
+    ok("A in the watcher lists (SYNCED and the second list)", W.count('"ltt_sizing_off"') >= 2)
+    js = open("wtest/spa/settings.js", encoding="utf-8").read()
+    m = re.search(r"tgl\('ltt_sizing_off'.*", js)
+    ok("A settings row exists, plain words, no dollar sign", m is not None and "$" not in m.group(0))
+    ok("A the sizing reads the strict tri-state", "kill_allows(\"ltt_sizing_off\") is True" in func_src("sz_on"))
+
+
+def B():
+    f = E.SZ["floor"]; hm = E.SZ["hard_min"]
+    ok("B day one (no trials) = the floor", abs(E.sz_scale(0, 0) - f) < 1e-9)
+    ok("B day one is small but never zero", 0 < E.sz_scale(0, 0) < 0.5)
+    ok("B junk = the floor", all(abs(E.sz_scale(a, b) - f) < 1e-9 for a, b in ((None, 3), (5, 3), (-1, 4), (float("nan"), 5), (1, -2), ("x", 1))))
+    xs = [E.sz_scale(w, 40) for w in range(0, 41)]
+    ok("B monotone in the win count", all(b >= a - 1e-12 for a, b in zip(xs, xs[1:])))
+    ok("B never zero, never above 1", all(hm - 1e-12 <= x <= 1.0 for x in xs))
+    ok("B all losses shrink under the day-one size but stay above zero", hm <= E.sz_scale(0, 40) < f and E.sz_scale(0, 40) > 0)
+    ok("B 40 clean wins reach near 1", E.sz_scale(40, 40) > 0.85)
+    ok("B continuous at 0.5 (20 of 40)", abs(E.sz_scale(20, 40) - f) < 1e-9 and abs(E.sz_scale(19.9, 40) - E.sz_scale(20.1, 40)) < 0.02)
+    ok("B more trials at the same good rate = a bigger scale", E.sz_scale(6, 10) < E.sz_scale(24, 40))
+    ok("B shrunk: a 3-for-3 start is not full size", E.sz_scale(3, 3) < 0.5)
+    ok("B smooth: adding one win never jumps the scale by more than 0.1", all(abs(E.sz_scale(w + 1, 40) - E.sz_scale(w, 40)) < 0.1 for w in range(0, 40)))
+
+
+def C():
+    ev = lambda n=40, p=0.7, mean=6.0, games=10: {"n": n, "p": p, "mean_c": mean, "games": games, "refuted": False}
+    ok("C no record = no scale", E.ltt_scale(None) is None and E.ltt_slice(None) == (0.0, None))
+    ok("C junk record = no scale, never raises", E.ltt_scale({"n": "x"}) is None)
+    good, bad = E.ltt_scale(ev(p=0.75))[0], E.ltt_scale(ev(p=0.3))[0]
+    ok("C a good record scales higher than a bad one", good > bad > 0)
+    ok("C a mean net under the margin shrinks it", E.ltt_scale(ev(mean=-1.0))[0] < E.ltt_scale(ev(mean=6.0))[0])
+    ok("C a losing live tally halves it", E.ltt_scale(ev(), {"n": E.LTT["back_n"], "wins": 0, "net_c": -50.0})[1] >= 1
+       and E.ltt_scale(ev(), {"n": E.LTT["back_n"], "wins": 0, "net_c": -50.0})[0] < E.ltt_scale(ev(), {"n": E.LTT["back_n"], "wins": 0, "net_c": 5.0})[0])
+    ok("C halvings are capped at 3 and never reach zero", E.ltt_scale(ev(), {"n": 10 * E.LTT["back_n"], "wins": 0, "net_c": -999.0}) is not None
+       and E.ltt_scale(ev(), {"n": 10 * E.LTT["back_n"], "wins": 0, "net_c": -999.0})[1] == 3 and E.ltt_scale(ev(), {"n": 10 * E.LTT["back_n"], "wins": 0, "net_c": -999.0})[0] >= E.SZ["hard_min"])
+    ok("C live wins outweigh the shadow's", E.ltt_scale(ev(n=10, p=0.5), {"n": 10, "wins": 10, "net_c": 30.0})[0] > E.ltt_scale(ev(n=10, p=0.5))[0])
+    fr, sc = E.ltt_slice(ev(n=25, p=0.6, mean=1.0))
+    ok("C the share of nominations is small from day one but not zero", 0.05 <= fr <= 0.5 and sc > 0)
+    ok("C a bad record still has a small share (never a zero-lock)", E.ltt_slice(ev(p=0.2, mean=-5.0))[0] > 0)
+    ok("C the share grows with the scale", E.ltt_slice(ev(p=0.8))[0] > E.ltt_slice(ev(p=0.4))[0])
+    ok("C thin evidence = no entry share (a hard evidence floor, not a small size)", E.ltt_slice(ev(n=E.LTT["min_n"] - 1)) == (0.0, None))
+    ok("C refuted evidence = no entry share", E.ltt_slice(dict(ev(n=40, mean=-2.0), refuted=True)) == (0.0, None))
+    ok("C too few games = no entry share", E.ltt_slice(ev(games=E.LTT["min_games"] - 1)) == (0.0, None))
+    ok("C the share never reaches 1.0 without the strict gate", E.ltt_slice(ev(n=E.LTT["strict_n"], games=E.LTT["strict_games"], p=0.99, mean=99.0))[0] <= 0.5)
+
+
+def D():
+    sc = [0.05, 0.25, 0.5, 0.75, 1.0]
+    L = [E.ltt_limits(s) for s in sc]
+    for k in ("spend_pct", "open_pct", "pend", "market", "game"):
+        ok("D %s grows (never shrinks) with the scale" % k, all(b[k] >= a[k] for a, b in zip(L, L[1:])) and L[-1][k] > L[0][k])
+    ok("D every limit is at least 1 / above zero at the lowest scale", all(L[0][k] > 0 for k in L[0] if L[0][k] is not None) and L[0]["market"] >= 1 and L[0]["game"] >= 1 and L[0]["pend"] >= 1)
+    ok("D the spend share never passes the hard cap", all(l["spend_pct"] <= E.LTT["spend_hard"] + 1e-12 for l in L))
+    old = E.ltt_limits(None)
+    ok("D scale None = the old constants and no pending cap", old == {"market": E.LTT["market_max"], "game": E.LTT["game_max"], "spend_pct": E.LTT["spend_pct"], "open_pct": E.LTT["open_pct"], "pend": None})
+    cap = 200.0
+    S = [E.ltt_stake(cap, s) for s in sc]
+    ok("D the stake grows with the scale", all(b >= a for a, b in zip(S, S[1:])) and S[-1] > S[0])
+    ok("D the stake is never under the smallest bet", all(x >= E.PANEL_OWN_MIN for x in S) and E.ltt_stake(1.0, 0.05) >= E.PANEL_OWN_MIN)
+    ok("D the stake never passes the cap on stakes", all(x <= E.LTT["stake_max"] * max(1.0, E.SZ["stake_mult"]) + 1e-9 for x in S) and E.ltt_stake(1e9, 1.0) <= E.LTT["stake_max"] * E.SZ["stake_mult"] + 1e-9)
+    ok("D scale None = the old 1% stake", E.ltt_stake(cap, None) == min(max(E.PANEL_OWN_MIN, round(E.LTT["stake_pct"] * cap, 2)), E.LTT["stake_max"]))
+    ok("D a wild scale is clamped, never raises", E.ltt_stake(cap, 50.0) == E.ltt_stake(cap, 1.0) and E.ltt_stake(cap, -3.0) == E.ltt_stake(cap, 0.05))
+
+
+def E_():
+    E.SZ_ST["rts"] = (0.0, None); settings(); E.CFG.pop("ltt_sizing_off", None)
+    E.RTS["max_live"], E.RTS["share"], E.RTS["size"] = 3, 0.05, 1
+    old = {"max_live": 3, "share": 0.05, "size_max": 1, "scale": None}
+    E.rts_evidence = lambda: (0.0, 0.0)
+    r = E.rts_limits(1000.0)
+    ok("E day one is small but not zero", 0 < r["share"] <= 0.5 and r["max_live"] >= 1 and r["size_max"] >= 1 and r["scale"] == E.SZ["floor"], r)
+    E.SZ_ST["rts"] = (0.0, None); E.rts_evidence = lambda: (30.0, 32.0)
+    g = E.rts_limits(2000.0)
+    ok("E good evidence grows all three", g["max_live"] > r["max_live"] and g["share"] > r["share"] and g["size_max"] > r["size_max"])
+    E.SZ_ST["rts"] = (0.0, None); E.rts_evidence = lambda: (0.0, 40.0)
+    b = E.rts_limits(3000.0)
+    ok("E bad evidence shrinks them but never to zero", b["share"] < r["share"] and b["max_live"] >= 1 and b["size_max"] >= 1 and b["share"] > 0)
+    E.SZ_ST["rts"] = (0.0, None); E.rts_evidence = lambda: (30.0, 32.0)
+    first = E.rts_limits(4000.0); E.rts_evidence = lambda: (0.0, 40.0)
+    ok("E cached for the ttl", E.rts_limits(4000.0 + 5) == first)
+    ok("E refreshed after the ttl", E.rts_limits(4000.0 + E.SZ["rts_ttl"] + 1) != first)
+    E.SZ_ST["rts"] = (0.0, None); settings({"ltt_sizing_off": True})
+    ok("E killed = the old constants", E.rts_limits(5000.0) == old)
+    E.SZ_ST["rts"] = (0.0, None); settings("{bad")
+    ok("E unreadable settings = the old constants", E.rts_limits(6000.0) == old)
+    settings(); E.SZ_ST["rts"] = (0.0, None); E.rts_evidence = lambda: None
+    ok("E unreadable log = the old constants", E.rts_limits(7000.0) == old)
+    E.SZ_ST["rts"] = (0.0, None)
+    def boom(): raise RuntimeError("x")
+    E.rts_evidence = boom
+    ok("E a crash inside = the old constants, never raises", E.rts_limits(8000.0) == old)
+
+
+def F():
+    p = os.path.join(tempfile.mkdtemp(), "x.json")
+    with E.file_lock(p):
+        t0 = time.monotonic(); got = None
+        try:
+            with E.file_lock(p, timeout=0.3):
+                got = "entered"
+        except E.FileLockTimeout:
+            got = "timeout"
+        dt = time.monotonic() - t0
+    ok("F a held lock makes the second give up after its timeout", got == "timeout" and 0.25 <= dt < 5.0, got, dt)
+    with E.file_lock(p, timeout=0.3):
+        got = "free"
+    ok("F released lock is free again", got == "free")
+    ok("F FileLockTimeout is a TimeoutError", issubclass(E.FileLockTimeout, TimeoutError))
+    ok("F the default wait is bounded", 0 < E.FILE_LOCK_WAIT <= 300)
+    E.RTS["file"] = os.path.join(tempfile.mkdtemp(), "rts.json")
+    with E.file_lock(E.rts_path() + ".state", timeout=0.3):
+        pass
+    held = E.file_lock(E.rts_path() + ".state", timeout=5.0); held.__enter__()
+    import threading
+    res = {}
+    def other():
+        t = time.monotonic()
+        try:
+            E.FILE_LOCK_WAIT, old = 0.3, E.FILE_LOCK_WAIT
+            try:
+                E.rts_mut(lambda d: None); res["r"] = "ran"
+            finally:
+                E.FILE_LOCK_WAIT = old
+        except E.FileLockTimeout:
+            res["r"] = "timeout"
+        res["dt"] = time.monotonic() - t
+    th = threading.Thread(target=other); th.start(); th.join(10)
+    held.__exit__(None, None, None)
+    ok("F rts_mut waits on the cross-process state lock (and gives up, never writes)", res.get("r") == "timeout")
+    E.rts_mut(lambda d: d.update(zz=1))
+    ok("F rts_mut works once the lock is free", E.rts_load().get("zz") == 1)
+    ok("F placement lock and state lock are different files", E.rts_path() + ".state" != E.rts_path() and "file_lock(rts_path() + \".state\")" in func_src("rts_mut"))
+    ok("F ltt_mut also takes its own file lock", "file_lock(ltt_path() + \".state\")" in func_src("ltt_mut"))
+    ok("F a placement that cannot get the lock returns False (not entered)", "FileLockTimeout" in func_src("rts_place") and "FileLockTimeout" in ENG.split("class _RtsPlaceLock", 1)[1][:2500])
+
+
+def G():
+    def caught(name, m, fn):
+        ok("mutant caught: " + name, m is not None and fn(m) is False)
+    # kill switch ignored
+    m = mutated("sz_on", 'return kill_allows("ltt_sizing_off") is True', "return True")
+    def f(m):
+        settings({"ltt_sizing_off": True}); r = m()
+        settings(); return r is False
+    caught("the kill switch is ignored", m, f)
+    m = mutated("sz_on", 'return kill_allows("ltt_sizing_off") is True', 'return kill_allows("ltt_sizing_off") is not False')
+    def f(m):
+        settings("{bad"); r = m(); settings(); return r is False
+    caught("unreadable settings count as sizing allowed", m, f)
+    # zero-lock / binary
+    m = mutated("sz_scale", "return max(SZ[\"hard_min\"], min(1.0, sc))", "return 0.0 if sc < SZ[\"floor\"] else min(1.0, sc)")
+    caught("a bad record locks to zero", m, lambda m: m(0, 40) > 0)
+    m = mutated("sz_scale", "sc = SZ[\"floor\"] * ps / 0.5", "sc = SZ[\"floor\"]")
+    caught("bad evidence no longer shrinks", m, lambda m: m(0, 40) < m(20, 40))
+    m = mutated("sz_scale", "min(1.0, k / SZ[\"n_full\"])", "1.0")
+    caught("sample size ignored", m, lambda m: m(10, 10) < 0.5)
+    # drop caps
+    m = mutated("ltt_stake", "min(max(PANEL_OWN_MIN, round(base * m, 2)), LTT[\"stake_max\"] * max(1.0, m))", "max(PANEL_OWN_MIN, round(base * m, 2))")
+    caught("the stake cap is dropped", m, lambda m: m(1e9, 1.0) <= E.LTT["stake_max"] * E.SZ["stake_mult"] + 1e-9)
+    m = mutated("ltt_stake", "max(PANEL_OWN_MIN, round(base * m, 2))", "round(base * m, 2)")
+    caught("the smallest-bet floor is dropped", m, lambda m: m(1.0, 0.05) >= E.PANEL_OWN_MIN)
+    m = mutated("ltt_limits", "min(LTT[\"spend_hard\"], sz_lerp(SZ[\"spend_lo\"], SZ[\"spend_span\"], scale))", "sz_lerp(SZ[\"spend_lo\"], SZ[\"spend_span\"] * 10, scale)")
+    caught("the hard spend cap is dropped", m, lambda m: m(1.0)["spend_pct"] <= E.LTT["spend_hard"] + 1e-12)
+    m = mutated("ltt_limits", "\"pend\": SZ[\"pend_base\"] + int(round(SZ[\"pend_span\"] * scale))", "\"pend\": 10 ** 6")
+    caught("the pending-count cap is dropped", m, lambda m: m(0.25)["pend"] < 100)
+    m = mutated("ltt_limits", "\"pend\": SZ[\"pend_base\"] + int(round(SZ[\"pend_span\"] * scale))", "\"pend\": None")
+    caught("evidence pacing replaced by nothing", m, lambda m: m(0.25)["pend"] is not None)
+    m = mutated("ltt_slice", "return min(0.5, sz_lerp(SZ[\"slice_lo\"], SZ[\"slice_span\"], scale)), scale", "return 1.0, scale")
+    caught("the share of nominations is not capped", m, lambda m: m({"n": 25, "p": 0.6, "mean_c": 1.0, "games": 5, "refuted": False})[0] <= 0.5)
+    m = mutated("rts_limits", "if sz_on():", "if True:")
+    def f(m):
+        E.SZ_ST["rts"] = (0.0, None); settings({"ltt_sizing_off": True}); E.rts_evidence = lambda: (30.0, 32.0)
+        old = E.rts_limits; E.rts_limits = m
+        try:
+            r = m(9000.0)
+        finally:
+            E.rts_limits = old; settings()
+        return r["scale"] is None
+    caught("the resting-sell limits ignore the kill switch", m, f)
+    m = mutated("rts_limits", "sc = sz_scale(*ev)", "sc = 1.0")
+    def f(m):
+        E.SZ_ST["rts"] = (0.0, None); settings(); E.rts_evidence = lambda: (0.0, 40.0)
+        r = m(9100.0); return r["share"] < 0.2
+    caught("the resting-sell limits ignore bad evidence", m, f)
+    # drop floors / lock
+    m = mutated("ltt_slice", "if not ev or ev[\"refuted\"] or ev[\"n\"] < LTT[\"min_n\"] or ev[\"games\"] < LTT[\"min_games\"]:", "if not ev:")
+    caught("thin / refuted evidence are no longer a floor", m, lambda m: m({"n": 5, "p": 0.9, "mean_c": 9.0, "games": 1, "refuted": False}) == (0.0, None))
+    ok("mutant caught: ltt_floors still carries every true floor",
+       all(s in func_src("ltt_floors") for s in ("Pause is on", "a live entry never takes the last open slot", "the bankroll, the cap or the daily loss limit leaves no room",
+                                                    "_fa_loss_room(v)", "_fa_entry_room(v)", "free_lt", "loss_today", "fa_check(")))
+    ok("mutant caught: rts_mut without the file lock (F proves it waits)", "file_lock(rts_path() + \".state\")" in func_src("rts_mut"))
+
+
+for nm, fn in (("A", A), ("B", B), ("C", C), ("D", D), ("E", E_), ("F", F), ("G", G)):
+    section(nm, fn)
+print("DONE")

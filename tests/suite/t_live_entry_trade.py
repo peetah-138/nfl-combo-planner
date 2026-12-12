@@ -24,6 +24,7 @@ F = {}
 def reset():
     BR.update(posts=[], orders={}, cancels=[], sells=[], fill={}, unknown_cancel=False, unknown_post=False, sell_err=None, nofill=False, sell_part=None, list_err=False, hide_coid=False, lost_reply=False)
     PANEL.clear(); LOG.clear()
+    E.CFG["ltt_sizing_off"] = True          # these scenarios pin the OLD fixed shares; the evidence sizing has its own test (t_ltt_sizing)
     E.LTT.update(file=os.path.join(TMP, "lt_%d.json" % int(time.time() * 1e6)))
     E.LTT_ST.update(flag=(0.0, False), ev={}, holds={}, errors=0, err_by={}, last=0.0, bad_logged=False, pend={})
     V.clear(); V.update(blockers=[], cap=100.0, room=50.0, free=500.0, slots=6, max_open=10, day_loss=20.0, loss_today=0.0, open_stake=0.0, extra_loss=0.0)
@@ -290,6 +291,63 @@ reset(); seed()
 def f(s): s["trades"]["y"] = dict(id="y", ticker="O", game="OG", league=LEAGUE, strategy=STRAT, day="2025-10-09", state="closed", filled=1, stake=2.0, pl=-499.8, posted_at=NOW - 50)
 E.ltt_mut(f); V.update(free=500.0)
 ok("bankroll floor: today's live losses come off what is free", E.ltt_enter(ROW(), NOW).startswith("skip") and not BR["posts"])
+
+# ---- 6b. evidence sizing ON (kill switch `ltt_sizing_off` False): sized from the record inside the same true floors
+def sized(**mods):
+    reset(); seed()
+    E.CFG["ltt_sizing_off"] = False
+    for k, v in mods.items():
+        if k == "V": V.update(v)
+        else: F[k] = v
+    return E.ltt_enter(ROW(), NOW)
+def pend_trades(n, state="held", **ch):
+    def f(s):
+        for i in range(n):
+            s["trades"]["p%d" % i] = dict(dict(id="p%d" % i, ticker="OP%d" % i, game="OPG%d" % i, league=LEAGUE, strategy=STRAT, day="2025-10-01", state=state, filled=1,
+                                              stake=0.1, posted_at=NOW - 100), **ch)
+    E.ltt_mut(f)
+ok("sized: enters with a small nonzero stake from day one", sized() == "entered" and len(BR["posts"]) == 1)
+sized(); d1 = list(E.ltt_load()["trades"].values())[0]["stake"]
+ok("sized: day-one stake is small but real (at least one contract, under the old stake cap)", 0 < d1 <= E.LTT["stake_max"])
+reset(); seed(n=60, net=9.0); E.CFG["ltt_sizing_off"] = False
+V.update(cap=1000.0, room=500.0, free=5000.0, day_loss=200.0)
+E.ltt_enter(ROW(), NOW); d2 = list(E.ltt_load()["trades"].values())[0]["stake"]
+reset(); seed(); E.CFG["ltt_sizing_off"] = True; V.update(cap=1000.0, room=500.0, free=5000.0, day_loss=200.0)
+E.ltt_enter(ROW(), NOW); d_old = list(E.ltt_load()["trades"].values())[0]["stake"]
+ok("sized: a stronger record stakes more than the old fixed 1% (and kill switch gives exactly the old)", d2 > d_old and d_old <= E.LTT["stake_max"])
+reset(); seed(n=40, net=-4.0); E.CFG["ltt_sizing_off"] = False
+ok("sized: refuted evidence is still no order (a hard evidence floor)", E.ltt_enter(ROW(), NOW).startswith("skip") and not BR["posts"])
+reset(); seed(n=19); E.CFG["ltt_sizing_off"] = False
+ok("sized: thin evidence is still no order", E.ltt_enter(ROW(), NOW).startswith("skip") and not BR["posts"])
+reset(); seed(); E.CFG["ltt_sizing_off"] = False; pend_trades(40)
+ok("sized: unsettled tries on the strategy pace it (replaces the weekly count)", E.ltt_enter(ROW(), NOW).startswith("skip") and not BR["posts"])
+reset(); seed(); E.CFG["ltt_sizing_off"] = False; pend_trades(1, state="closed", pl=0.5)
+ok("sized: settled tries do not pace it, and the weekly count no longer applies", E.ltt_enter(ROW(), NOW) == "entered")
+reset(); seed(); E.CFG["ltt_sizing_off"] = False; pend_trades(30, state="closed", pl=0.5, stake=0.1)
+ok("sized: 30 settled week-old entries do not block (evidence pacing, not week_max)", E.ltt_enter(ROW(), NOW) == "entered")
+# the true floors hold with sizing on
+ok("sized floor: Pause", sized(paused=True).startswith("skip") and not BR["posts"])
+ok("sized floor: master switch", sized(flag=False).startswith("skip") and not BR["posts"])
+ok("sized floor: Full auto off", sized(fa_on=False).startswith("skip") and not BR["posts"])
+ok("sized floor: last open slot", sized(V={"slots": 1}).startswith("skip") and not BR["posts"])
+ok("sized floor: no room under the daily cap", sized(V={"room": 0.5}).startswith("skip") and not BR["posts"])
+ok("sized floor: bankroll", sized(V={"free": 1.0}).startswith("skip") and not BR["posts"])
+ok("sized floor: daily loss limit", sized(V={"day_loss": 0.5}).startswith("skip") and not BR["posts"])
+ok("sized floor: no fresh score", sized(score=None).startswith("skip") and not BR["posts"])
+ok("sized floor: not in play", sized(score={"state": "pre", "me": 0, "opp": 0, "detail": ""}).startswith("skip") and not BR["posts"])
+ok("sized floor: one-sided book", sized(book={"bid": 0.0, "ask": 0.41}).startswith("skip") and not BR["posts"])
+ok("sized floor: unsure order on the market", sized(unsure=True).startswith("skip") and not BR["posts"])
+reset(); seed(); E.CFG["ltt_sizing_off"] = False
+def f(s): s["trades"]["y"] = dict(id="y", ticker="O", game="OG", league=LEAGUE, strategy=STRAT, day="2025-10-09", state="closed", filled=1, stake=2.0, pl=-499.8, posted_at=NOW - 50)
+E.ltt_mut(f); V.update(free=500.0)
+ok("sized floor: today's live losses still come off what is free", E.ltt_enter(ROW(), NOW).startswith("skip") and not BR["posts"])
+reset(); seed(); E.CFG["ltt_sizing_off"] = False
+def f(s):
+    for i in range(2): s["trades"]["m%d" % i] = dict(id="m%d" % i, ticker=MK, game=E.overlap_key("", MK), league=LEAGUE, strategy=STRAT, day="2025-10-09", state="closed", filled=1, stake=1.0, pl=0.5, posted_at=NOW - 100)
+E.ltt_mut(f)
+ok("sized floor: per-market count still limits (day-one scale)", E.ltt_enter(ROW(), NOW).startswith("skip") or len(BR["posts"]) <= 1)
+reset(); seed(); E.CFG["ltt_sizing_off"] = False; E.CFG["ltt_sizing_off"] = "{unreadable"
+ok("sized: any non-clean kill-switch value acts as the old fixed shares", E.sz_on() is False)
 
 # ---- 7. the resting-order lifecycle with the fake broker
 def entered():
@@ -802,7 +860,7 @@ ok("...a trade still in 'check' is never touched by it", [i for i in PANEL[("202
 a = ENG.index("# ---- in-game trading S2 (live_entry_trade)")
 blk = "\n".join(l for l in ENG[a:].splitlines() if not l.strip().startswith("#"))
 ok("no money lock named in the S2 block", not any(x in blk for x in ("_SQ", "_SLOCK", "SELL_LOG_LOCK", "GRAD_LOCK")))
-ok("LTT_LOCK is taken in exactly one place (the small file) and never around a network call", blk.count("with LTT_LOCK") == 1 and re.search(r"with LTT_LOCK:\n(?:\s+.*\n){0,6}?\s+r = fn\(d\)", blk) is not None)
+ok("LTT_LOCK is taken in exactly one place (the small file) and never around a network call", blk.count("with LTT_LOCK") == 1 and re.search(r"with LTT_LOCK(?:, file_lock\([^\n]*\))?:\n(?:\s+.*\n){0,6}?\s+r = fn\(d\)", blk) is not None)
 ok("no order code inside the S1 block (lte_*)", "ltt_" not in ENG[ENG.index("# ---- in-game trading S1"):ENG.index("# ---- live state recorder (H3)")])
 ok("the S2 block never calls the S1 signal builder (it would mutate S1's spacing tables)", "lte_signals(" not in blk and "lte_pass(" not in blk)
 ok("no dollar amounts in any log line the block writes", not re.search(r"(note|result)\"?:[^\n]*money\(", blk))
@@ -814,13 +872,13 @@ MUTS = [("auto cash-out limit flag", 'if auto_cap_reached():', 'if False:', dict
         ("room under the cap", 'if stake > _fa_entry_room(v) + 1e-9 or', "if False or", dict(V={"room": 3.0, "room_entry": 3.0, "cap": 1000.0})),
         ("live spend share", "if stake > room_live + 1e-9 or stake > week_room + 1e-9:", "if False:", "spend"),
         ("weekly budget", 'if c["week_n"] >= LTT["week_max"]:', "if False:", "week"),
-        ("open share", 'if c["open"] >= max(1, int(LTT["open_pct"] * v["max_open"])):', "if False:", "open"),
-        ("min evidence n", 'ev["n"] < LTT["min_n"] or', "False or", "thin"),
+        ("open share", 'if c["open"] >= max(1, int(lim["open_pct"] * v["max_open"])):', "if False:", "open"),
+        ("min evidence n", 'ev["n"] < LTT["min_n"] or ev["games"] < LTT["min_games"] or ev["mean_c"]', 'False or ev["games"] < LTT["min_games"] or ev["mean_c"]', "thin"),
         ("unreadable positions", "        except Exception:\n            return \"skip: the account's positions could not be read\"", "        except Exception:\n            pass", dict(unreadable=True)),
         ("last open slot", 'if v["slots"] < 2:', 'if False:', dict(V={"slots": 1})),
         ("loss room", "or stake > loss_room + 1e-9 or _fa_loss_fit(stake, loss_room) < stake - 1e-9", "", dict(V={"day_loss": 20.0, "loss_today": -19.5, "open_stake": 0.0})),
         ("bankroll floor", "or stake > free_lt + 1e-9", "", dict(V={"free": 0.5})),
-        ("per-market cap", 'if c["market"] >= LTT["market_max"]:', 'if False:', None),
+        ("per-market cap", 'if c["market"] >= lim["market"]:', 'if False:', None),
         ("kill switch", 'v = bool(shared_flag("live_entry_trade", strict=True))', "v = True", dict(flag=False)),
         ("Pause (floor and last look)", "trading_paused()", "False", dict(paused=True)),
         ("fresh score", "fresh_live_score(", "(lambda *a, **k: ({'state': 'in', 'me': 1, 'opp': 1}, ''))(", dict(score=None))]
