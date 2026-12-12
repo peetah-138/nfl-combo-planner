@@ -105,7 +105,7 @@ for res in ("sold", "hedged", "check", "hedge check"):
 # the hub's forced fresh read: a floor, flagged when held back, and the web copy never keeps a held-back copy
 wsrc = open("wtest/combo_watcher.py", encoding="utf-8").read()
 hub = wsrc.split('if op == "account":')[1].split('if op == "pots":')[0]
-ok("hub floor: forces max_age=0 only when the cached copy is old enough", "HUB_FRESH_FLOOR" in hub and "max_age=15 if held or not moved else 0" in hub)
+ok("hub floor: forces max_age=0 only when the cached copy is old enough", "HUB_FRESH_FLOOR" in hub and "max_age=getattr(E, \"HUB_READ_AGE\", 15) if held or not moved else 0" in hub)
 ok("hub floor: a held-back copy is flagged and the reason logged", '"held_back"' in hub and "held back" in hub)
 ok("hub floor is 3 seconds", E.HUB_FRESH_FLOOR == 3)
 E.ACCT_CACHE.update(at=0, value=None)

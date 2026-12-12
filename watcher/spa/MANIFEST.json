@@ -5,6 +5,7 @@
     "app.css",
     "game.css",
     "field.css",
+    "scenes.css",
     "settings.css",
     "responsive.css",
     "motion.css",
@@ -42,6 +43,7 @@
     "slate.css",
     "cheer.css",
     "spectacular.css",
+    "polish5.css",
     "delight.css"
   ],
   "js": [
@@ -73,6 +75,7 @@
     "game.js",
     "game_tabs.js",
     "field.js",
+    "scenes.js",
     "motion4.js",
     "motion3.js",
     "moments.js",

@@ -127,7 +127,9 @@ function rsCopy(b){const el=document.querySelector('#sheet .rsmsg');const t=el?e
    requests fail or the live link drops for more than a moment, and says "Back online" briefly when it returns. */
 function netUp(ok){if(ok){S.okAt=Date.now();if(S.netDown){S.netDown=false;netBanner();}}else if(!S.netDown){S.netDown=true;S.netSince=Date.now();netBanner();}}
 function netIsDown(){return !!S.netDown||(S.live_ok===false&&!!S.esEver)||navigator.onLine===false;}   // a live link that never opened (no event stream here) isn't an outage: the page polls instead
-function netTxt(){const a=S.okAt?Math.round((Date.now()-S.okAt)/1000):null;return a==null?'':a<3?'Updated just now':a<90?'Updated '+a+'s ago':'Updated '+Math.round(a/60)+' min ago';}
+function netTxt(){const a=S.okAt?Math.round((Date.now()-S.okAt)/1000):null;if(a==null)return '';
+ const w=a<3?'just now':a<90?a+'s ago':a<5400?Math.round(a/60)+' min ago':Math.round(a/3600)+' h ago';
+ return (navigator.onLine===false?'Updated ':'Last heard from your Mac ')+w;}   // (#1165) a phone that is online but cannot reach the Mac says when the Mac last answered; an offline phone keeps the old wording
 function netBanner(){let el=document.getElementById('netbar');if(!el){el=document.createElement('div');el.id='netbar';el.className='netbar';el.setAttribute('role','status');document.body.appendChild(el);}
  const tb=document.querySelector('.top');if(tb)el.style.top=(tb.getBoundingClientRect().bottom+8)+'px';
  if(netIsDown()){if(S.netShown){const sm=el.querySelector('small');if(sm)sm.textContent=netTxt();return;}
@@ -301,18 +303,19 @@ function go(v,dir){hap('selection');const same=S.view===v;if(!same)S.entered=tru
  if(!(v==='results'&&S.res&&S.resAt>(S.actAt||0)&&Date.now()-S.resAt<20000&&!S.res.stale)&&!(v==='results'&&S.gets&&S.gets.results&&S.gets.results.size))load(v);}   // (perf) leaving a screen cancels its reads; Results isn't re-asked within 20 s unless a tap happened or a read is already out
 function render(){({live:renderLive,games:renderGames,build:renderBuild,results:renderResults,settings:renderSettings}[S.view]||renderLive)();afterPaint();staleNote();}
 /* (#755) A refresh that fails leaves the screen on its last drawing; say so quietly, once, at the top, until a refresh works. */
+const RES_TRIES=10;   // quiet retries (6 s apart) for an older Results copy: a cold rebuild can take close to a minute
 const STALE_OLD_S=60;   // a Results copy younger than this, with no tap since, is not worth a note: the fresh one lands in a few seconds
 function staleNote(){try{const old=document.getElementById('stalenote');const m=$('#main');if(!m){if(old)old.remove();return;}
  const on=!!(S.stale||{})[S.view];
  const rr=S.view==='results'&&S.res&&S.res.stale,age=rr?(S.res.age||0)+(Date.now()-(S.resAt||Date.now()))/1000:0,rs=rr?Math.max(1,Math.round(age)):0;
- const gaveUp=!!(rr&&(S.resTries||0)>=4);   // the quiet retries ran out: stop promising, offer a tap
+ const gaveUp=!!(rr&&(S.resTries||0)>=RES_TRIES);   // the quiet retries ran out: stop promising, offer a tap
  const acted=!!(rr&&(S.actAt||0)>(S.resAt||0)-(S.res.age||0)*1000);   // a tap landed after this copy was made: it is out of date for a reason
  const moved=!!(rr&&S.res.moved);   // the server says money moved since this copy: its balance and profit are out of date
  const failed=!!(rr&&S.res.failed);   // (#791) Kalshi could not be read: this is the last good copy, and its money may have moved
  const show=on&&(!rr||age>=STALE_OLD_S||acted||gaveUp||moved||failed);
  if(!show){if(old)old.remove();const was=S.staleShown===S.view;S.staleShown=null;if(was){if(!matchMedia('(prefers-reduced-motion: reduce)').matches){const g=document.createElement('div');g.id='stalenote';g.className='m stalenote out';g.setAttribute('aria-hidden','true');g.innerHTML='<div><div>&nbsp;</div></div>';g.addEventListener('animationend',()=>g.remove());m.insertBefore(g,m.firstChild);setTimeout(()=>g.remove(),600);}}return;}
  const ago=(rs<90?rs+(rs===1?' second':' seconds'):rs<5400?Math.max(1,Math.floor(rs/60))+(rs<120?' minute':' minutes'):Math.floor(rs/3600)+(rs<7200?' hour':' hours'))+' ago';   // one way of saying how old the copy is, in every note below
- const said=gaveUp?(failed?'Couldn\u2019t reach Kalshi':'Couldn\u2019t refresh just now')+' \u2014 tap to try again. Showing results from '+ago+'.'+(failed?' Your balance and profit may have changed since.':''):failed?'Couldn\u2019t reach Kalshi just now. Showing results from '+ago+'; your balance and profit may have changed since. It will try again.':moved?'Money moved since this copy was made, so the balance and profit here may be out of date. A fresh answer is on its way.':rs?'Showing results from '+ago+'. A fresh answer is on its way.':'Showing the last update. It could not refresh just now, and it will try again.';
+ const said=gaveUp?(failed?'Couldn\u2019t reach Kalshi':'Couldn\u2019t refresh just now')+' \u2014 tap to try again. Showing results from '+ago+'.'+(failed?' Your balance and profit may have changed since.':''):failed?'Couldn\u2019t reach Kalshi just now. Showing results from '+ago+'; your balance and profit may have changed since. It will try again.':moved?'Money moved since this copy was made, so the balance and profit here may be out of date. A fresh answer is on its way.':rs>=900?'Updating\u2026 showing results from '+ago+'. The latest will fill in when it is ready.':rs?'Showing results from '+ago+'. A fresh answer is on its way.':'Showing the last update. It could not refresh just now, and it will try again.';
  if(old&&!old.classList.contains('out')&&old.parentNode===m&&m.firstChild===old&&old.dataset.view===S.view&&old.dataset.said===said)return;   // (#795) already there and unchanged: a second call in the same redraw must not replay its entrance or drop its place
  if(old)old.remove();
  const d=document.createElement('div');d.id='stalenote';d.dataset.view=S.view;d.dataset.said=said;d.className='m stalenote'+(S.staleShown===S.view?' still':'');
@@ -390,10 +393,10 @@ async function load(v,fresh){const G=p=>api(p,undefined,{view:v});try{warm(v);
  if(v==='build'){const lg=S.lg,pv=S.pview||'all';const [b,p]=await Promise.all([G('/app/api/build?lg='+lg+(fresh?'&fresh=1':'')+ovQ('&')),G('/app/api/panel?v='+pv+ovQ('&')).catch(e=>e===ABORTED?Promise.reject(e):null)]);
   if(lg!==S.lg||pv!==(S.pview||'all'))return;S.build=b;S.panel=p;cput('build_'+lg,b);cput('panel_'+pv,p);}
  if(v==='results'){const r=await G('/app/api/results');
-  if(!r||r.error)throw Object.assign(new Error(String((r&&r.error)||'No answer')),{soft:true,say:r&&r.building?String(r.error):''});   // (#822) the server's own words ride along when it says it is still building   // a refusal or "still working" is a failure to show, never a half-drawn screen
-  S.res=r;S.resAt=Date.now();head(S.res);if(r.stale){S.stale=S.stale||{};S.stale.results=Date.now();}   // an older copy: say so until a fresh answer lands
+  if(!r||r.error)throw Object.assign(new Error(String((r&&r.error)||'No answer')),{soft:true,warming:!!(r&&r.warming),say:r&&r.building?String(r.error):''});   // (#822) the server's own words ride along when it says it is still building   // a refusal or "still working" is a failure to show, never a half-drawn screen
+  S.res=r;S.resAt=Date.now();S.resWarm=false;S.resWarmN=0;head(S.res);if(r.stale){S.stale=S.stale||{};S.stale.results=Date.now();}   // an older copy: say so until a fresh answer lands
   if(!r.stale){S.resTries=0;cput('results',S.res);}
-  else if((S.resTries||0)<4){S.resTries=(S.resTries||0)+1;clearTimeout(S.resT);S.resT=setTimeout(()=>{if(S.view==='results'&&!(S.gets&&S.gets.results&&S.gets.results.size))load('results').catch(()=>{});},6000);}   // an older copy came back while a fresh one is built: ask again, a few times
+  else if((S.resTries||0)<RES_TRIES){S.resTries=(S.resTries||0)+1;clearTimeout(S.resT);S.resT=setTimeout(()=>{if(S.view==='results'&&!(S.gets&&S.gets.results&&S.gets.results.size))load('results').catch(()=>{});},6000);}   // an older copy came back while a fresh one is built: ask again, a few times
   const fresh_=(t,ms)=>t&&Date.now()-t<ms;
   if(!(S.an&&fresh_(S.anAt,60000)))G('/app/api/analytics').then(a=>{S.an=a;S.anAt=Date.now();cput('analytics',a);if(S.view==='results')renderResults();}).catch(()=>{});
   if(!(S.pr&&!S.pr.computing&&fresh_(S.prAt,30000)))G('/app/api/promote').then(a=>{S.pr=a;S.prAt=Date.now();if(S.view==='results')renderResults();if(a&&a.computing&&!S.prTry){S.prTry=1;setTimeout(()=>{S.prTry=0;if(S.view==='results')G('/app/api/promote').then(b=>{S.pr=b;S.prAt=Date.now();if(S.view==='results')renderResults();}).catch(()=>{});},7000);}}).catch(()=>{});}
@@ -403,7 +406,9 @@ async function load(v,fresh){const G=p=>api(p,undefined,{view:v});try{warm(v);
  if(S.lerr)delete S.lerr[v];if(S.errSaid)delete S.errSaid[v];if(S.stale&&!(v==='results'&&S.res&&S.res.stale))delete S.stale[v];if(S.view===v)render();}catch(e){if(e===ABORTED)return;if(e)console.log(e);
   const have={live:S.live,games:S.games,build:S.build,results:S.res,settings:S.set}[v];   // nothing to show yet: say so, with a retry, instead of a skeleton forever
   if(e!==0&&have){S.stale=S.stale||{};S.stale[v]=Date.now();if(S.view===v)staleNote();}
-  if(e!==0&&!have){S.lerr=S.lerr||{};const was=S.lerr[v];S.lerr[v]=navigator.onLine===false?'You\'re offline.':e===TIMED_OUT?'Your Mac took too long to answer.':e&&e.soft?(e.say||'Your Mac is still working this out. Try again in a moment.'):'Couldn\'t reach your Mac. It may be asleep or restarting.';
+  if(e!==0&&!have&&v==='results'&&e&&e.warming&&(S.resWarmN||0)<14){S.resWarm=true;S.resWarmN=(S.resWarmN||0)+1;if(S.lerr)delete S.lerr[v];   // (resfix) first build still running: a friendly loading state, asked again by itself (a read, never a POST)
+   if(S.view===v&&!document.getElementById('warmnote'))render();clearTimeout(S.resT);S.resT=setTimeout(()=>{if(S.view==='results'&&!S.res&&!(S.gets&&S.gets.results&&S.gets.results.size))load('results').catch(()=>{});},3000);return;}
+  if(e!==0&&!have){S.resWarm=false;S.lerr=S.lerr||{};const was=S.lerr[v];S.lerr[v]=navigator.onLine===false?'You\'re offline.':e===TIMED_OUT?'Your Mac took too long to answer.':e&&e.soft?(e.say||'Your Mac is still working this out. Try again in a moment.'):'Couldn\'t reach your Mac. It may be asleep or restarting.';
    if(S.view===v&&(was!==S.lerr[v]||!document.querySelector('#main .card.err')))render();}}}   // a repeat failure (the background poll) leaves the card alone: no re-fade, and the Try again button stays under the finger
 /* the error card for a screen that couldn't load: calm, says why, and a Try again that spins while it retries */
 function errCard(v){/* (#726) announced once per error: a repaint redraws the card, and a fresh role="alert" each time would read it out again */

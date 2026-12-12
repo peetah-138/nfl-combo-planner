@@ -16,7 +16,7 @@ async function drawGame(){const t=S.gameOpen;if(!t||!$('#modal').classList.conta
   if(!r||!r.leg){if(!S.gameSig)pushFill(gameErr(!r),'Game');gxAgain();return;}
   frSet('G',r.fresh);clkNote(t,r.leg);
   S.gxWant=!!(r.detail&&r.detail.gxp);clearTimeout(S.gxT);gxAgain();   // last 5 / season leaders still being fetched: look again soon, quietly
-  const sig=JSON.stringify([r.leg,r.combos,r.story,r.whatif,r.detail,r.buy]);
+  const sig=JSON.stringify([r.leg,r.combos,r.story,r.whatif,r.detail,r.scene,r.buy]);
   if(sig===S.gameSig&&sh.querySelector('.board2')){frTick();return;}
   S.gameSig=sig;const top=sh.scrollTop;paintGame(r);sh.scrollTop=top;frTick();
  }finally{S.gameBusy=false;}}
@@ -45,7 +45,7 @@ function paintGame(r){const t=S.gameOpen;S.gameR=r;{const gb=document.querySelec
    ${l.matchup&&l.found!==false?`<h3 style="font-size:20px">${ICON[l.sport]||''} ${l.kind==='total'||l.kind==='spread'?'Game: ':''}${esc(l.matchup)}</h3><div class="bwhat">Your bet: ${esc(betPlain(l))}</div>`:l.matchup?`<h3 style="font-size:20px">${ICON[l.sport]||''} ${esc(betPlain(l))}</h3><div class="bwhat">${betWhere(l)}</div>`:`<h3 style="font-size:20px">${ICON[l.sport]||''} ${esc(l.name)}${l.opp?` <span class="m" style="font-weight:500">vs ${esc(l.opp)}</span>`:''}</h3>`}</div></div>
   <div class="board2 ${lc}">${sc?`<div class="tm2"><div><span>${esc(sc.abbr)}${scbPoss(r.detail,sc.abbr)}</span>${scbTimeouts(r.detail,sc.abbr)}</div><b data-num="sm:${t}" data-v="${sc.me}" data-f="int" data-still="1">${sc.me}</b></div><div class="mid2"><div class="clk"${(S.clk||{})[t]?` data-clk="${esc(t)}"`:''}>${(l.state==='live'||l.on)&&l.phase!=='probably_over'&&l.phase!=='waiting'?'<span class="live-dot"></span>':''}${esc(sc.detail||'')}</div><div class="m">${(l.state==='live'||l.on)&&l.phase!=='probably_over'&&l.phase!=='waiting'?'in progress':''}${l.src==='kalshi'?'<div style="font-size:10.5px;opacity:.75">score from Kalshi</div>':''}</div></div><div class="tm2 r"><b data-num="so:${t}" data-v="${sc.opp}" data-f="int" data-still="1">${sc.opp}</b><div><span>${scbPoss(r.detail,sc.opp_abbr)}${esc(sc.opp_abbr)}</span>${scbTimeouts(r.detail,sc.opp_abbr)}</div></div>`:
    `<div class="mid2" style="grid-column:1/-1"><div class="clk">${esc(l.note||l.starts||'Not started')}</div></div>`}</div>
-  ${fieldStrip(gameStepDetail(r),l)}
+  ${gameRows(r)}${sideChartBox(r)}${gameOthers(t)}${fieldStrip(gameStepDetail(r),l)}${typeof Scenes!=='undefined'?Scenes.sceneStrip(r):''}
   ${gameTabsHtml(r,ov)}${gameBuyBar(r)}`,l.matchup&&l.found!==false?l.matchup:l.opp?short(l.name)+' vs '+short(l.opp):l.name);gameAfterPaint(r);}
 /* The live field strip (football only, display only): our own art from ESPN's team colours. A 100-yard field with the
    two end zones tinted, a yard ruler (G 10 20 30 40 50 40 30 20 10 G), a ball at the line of scrimmage, a possession
@@ -59,6 +59,35 @@ function paintGame(r){const t=S.gameOpen;S.gameR=r;{const gb=document.querySelec
    fee ("IND · 24% · 3.96x"). A tap opens the buy sheet for that side, which prices it afresh; nothing is bought here. */
 function gameBuyBar(r){const b=((r&&r.buy)||[]).filter(s=>/^[A-Z0-9._-]+$/.test(s.t||''));if(b.length<2)return '';const sp=(r.leg||{}).sport||'';
  return `<div class="gbuy" role="group" aria-label="Buy a team straight">${b.map(s=>`<button type="button" aria-label="Buy ${esc(short(s.name)||s.t)} at ${Math.round(s.ask*100)} cents, pays ${(+s.mult).toFixed(2)} times" data-t="${esc(s.t)}" onclick="sbOpen(this.dataset.t,'${/^[a-z0-9_]+$/.test(sp)?sp:''}')"><b>${esc(short(s.name)||s.t)}</b><small>${Math.round(s.ask*100)}% · ${(+s.mult).toFixed(2)}x</small></button>`).join('')}</div>`;}
+/* Kalshi-style team rows (#1176, display only): one row per side with the score, the win chance and an outlined payout pill
+   ("pays 3.96x", the same number the pinned buy buttons show). Only for a win market (a spread or total has no "other team"
+   chance) with two sides; anything else draws nothing. The second side's chance is 1 minus the first's. Nothing here is
+   tappable and nothing reads from it to buy or sell. */
+function gameSides(r){const l=(r&&r.leg)||{};if(!l.name||!l.opp||(l.kind&&l.kind!=='win'))return null;const b=(r.buy||[]);if(b.length>2)return null;
+ const ch=l.live!=null?l.live:l.chance;if(ch==null)return null;const sc=l.sc,shown=sc&&(l.state==='live'||l.phase==='over'||l.state==='over');
+ const bd=((r.detail||{}).board)||{};const home=bd.home||{},away=bd.away||{};const mine=sc&&sc.abbr?String(sc.abbr).toUpperCase():'';
+ const mineHome=mine&&home.abbr&&String(home.abbr).toUpperCase()===mine,mineAway=mine&&away.abbr&&String(away.abbr).toUpperCase()===mine;
+ const mult=i=>{const x=b[i];return x&&x.mult>0?+x.mult:null;};
+ return [{abbr:(sc&&sc.abbr)||'',name:short(l.name),ch:ch,score:shown&&sc&&sc.me!=null?sc.me:null,mult:mult(0),col:fcolor(mineHome?home.color:mineAway?away.color:'','var(--acc)'),k:'a'},
+  {abbr:(sc&&sc.opp_abbr)||'',name:short(l.opp),ch:1-ch,score:shown&&sc&&sc.opp!=null?sc.opp:null,mult:mult(1),col:fcolor(mineHome?away.color:mineAway?home.color:'','var(--sub)'),k:'b'}];}
+function gameRows(r){const sd=gameSides(r);if(!sd)return '';const t=S.gameOpen;
+ return `<div class="gtrs" role="list" aria-label="Teams">${sd.map(x=>`<div class="gtr${x.ch>=.5?' lead':''}" role="listitem"><i class="gtd" style="background:${x.col}"></i>
+  <span class="gtn"><b>${esc(x.abbr||x.name)}</b>${x.abbr?`<small>${esc(x.name)}</small>`:''}</span>${x.score!=null?`<span class="gts" data-num="gs:${t}:${x.k}" data-v="${x.score}" data-f="int" data-still="1">${x.score}</span>`:''}
+  <b class="gtc" data-num="gr:${t}:${x.k}" data-v="${x.ch}" data-f="pct">${pct(x.ch)}</b>
+  ${x.mult?`<span class="gtp" style="color:${x.col}" aria-label="Pays ${x.mult.toFixed(2)} times your stake">${x.mult.toFixed(2)}x</span>`:''}</div>`).join('')}</div>`;}
+/* The other live games, one tap each (display only). Reads the Games list the app already keeps (S.games); if the page has not
+   loaded it yet it asks once, shows a skeleton meanwhile, and a failed ask says so with Try again. No live game = nothing drawn. */
+function oxList(t){return ((S.games||{}).games||[]).filter(g=>GLIVE(g)&&(g.ticker||'')!==t&&g.ticker);}
+function oxChips(t){const a=oxList(t);if(!a.length)return '';
+ return a.slice(0,12).map(g=>{const sc=g.sc||{},a1=sc.abbr||short(g.name),b1=sc.opp_abbr||short(g.opp||'');
+  return `<button type="button" class="gox-c" data-t="${esc(g.ticker)}" onclick="openGame(this.dataset.t)" aria-label="Open ${esc(a1)} against ${esc(b1)}, live"><i class="gox-l"></i><span class="gox-n">${esc(a1)} <b>${sc.me!=null?sc.me:''}</b></span><span class="gox-n">${esc(b1)} <b>${sc.opp!=null?sc.opp:''}</b></span><small>${esc(sc.detail||'Live')}</small></button>`;}).join('');}
+function gameOthers(t){if(S.games){const c=oxChips(t);return c?`<div class="gox" aria-label="Other live games"><div class="gox-h">Other live games</div><div class="gox-r">${c}</div></div>`:'';}
+ if(S.goxErr)return `<div class="gox"><div class="gox-h">Other live games</div><div class="m gox-e">Couldn't load them. <button type="button" class="btn" onclick="goxLoad(true)">Try again</button></div></div>`;
+ goxLoad();return `<div class="gox" aria-busy="true"><div class="gox-h">Other live games</div><div class="gox-r"><i class="gox-s"></i><i class="gox-s"></i><i class="gox-s"></i></div></div>`;}
+async function goxLoad(force){if(S.goxBusy)return;if(force)S.goxErr=false;S.goxBusy=true;
+ try{const d=await api('/app/api/games');if(d&&d.games){S.games=d;S.goxErr=false;}else S.goxErr=true;}catch(e){S.goxErr=true;}
+ S.goxBusy=false;const el=document.querySelector('#sheet .gox');if(!el||!S.gameOpen||!$('#modal').classList.contains('on'))return;   // fill the strip in place: no whole-page redraw, so the scroll and the open tab stay put
+ const h=gameOthers(S.gameOpen);if(h){const d=document.createElement('div');d.innerHTML=h;el.replaceWith(d.firstElementChild);}else el.remove();}
 function fcolor(c,fb){c=(c||'').replace(/^#/,'');return /^[0-9a-f]{6}$/i.test(c)?'#'+c:fb;}
 function fieldStrip(d,l){if(!d)return '';const b=d.board||{},sit=d.situation||{},dr=d.drive||{};
  const home=b.home||{},away=b.away||{};const hc=fcolor(home.color,'var(--no)'),ac=fcolor(away.color,'var(--yes)');
@@ -76,8 +105,11 @@ function fieldStrip(d,l){if(!d)return '';const b=d.board||{},sit=d.situation||{}
  let losYd=homeHas?ytz:(100-ytz);                 // yards from the LEFT goal line (0..100)
  let losPct=haveBall?Math.max(0,Math.min(100,losYd)):50;
  // First-down line: `distance` yards further toward the offence's target end zone.
- const dist=(sit.distance!=null)?sit.distance:null;
- let fdYd=dist!=null?(homeHas?losYd-dist:losYd+dist):null;
+ // A non-number distance ("goal", "inches", an odd feed value) must never reach the arithmetic (it drew the line at the wrong end of the field);
+ // goal-to-go puts the first-down line on the goal line itself.
+ const goalTo=/goal/i.test(String(sit.downDistanceText||dr.downDistanceText||'')+' '+String(sit.distance==null?'':sit.distance));
+ const dist=(sit.distance!=null&&sit.distance!==''&&isFinite(+sit.distance))?+sit.distance:null;
+ let fdYd=dist!=null?(homeHas?losYd-dist:losYd+dist):(goalTo&&haveBall&&offAbbr?(homeHas?0:100):null);
  let fdPct=fdYd!=null?Math.max(0,Math.min(100,fdYd)):null;
  const rz=!!sit.isRedZone;const reduce=matchMedia('(prefers-reduced-motion: reduce)').matches;
  const rulerN=['G','10','20','30','40','50','40','30','20','10','G'];

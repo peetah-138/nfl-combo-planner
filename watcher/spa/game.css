@@ -128,3 +128,34 @@
 .pbody>.gbuy{display:flex;flex-wrap:wrap}.pbody>.gbuy button{flex:1 1 0;min-width:0}.pbody>.gbuy::before{flex:0 0 100%;content:"Price right now. It can differ a little from the chance above.";font-size:11.5px;color:var(--sub);text-align:center;line-height:1.3}
 .pbody>.gbuy button{min-height:48px}.pbody>.gbuy button small{font-variant-numeric:tabular-nums}
 .pbody:has(>.gbuy){padding-bottom:0}
+/* Kalshi-style game page (#1176; display only): team rows with outlined payout pills, a two-line chance chart with a range switcher,
+   and a strip of the other live games. Only transform and opacity move; the shared reduced-motion block turns every animation off. */
+.gtrs{display:grid;gap:8px;margin:0 0 14px}
+.gtr{display:grid;grid-template-columns:10px minmax(0,1fr) auto auto auto;align-items:center;gap:10px;padding:11px 12px;border-radius:14px;background:var(--panel2);box-shadow:inset 0 0 0 1px var(--line)}
+.gtr.lead{box-shadow:inset 0 0 0 1.5px var(--line2,var(--line))}
+.gtd{width:10px;height:10px;border-radius:50%}
+.gtn{display:flex;flex-direction:column;min-width:0}.gtn b{font-size:16px}.gtn small{color:var(--sub);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.gts{font-weight:800;font-size:20px;font-variant-numeric:tabular-nums;min-width:1.4em;text-align:right}
+.gtc{font-size:20px;font-variant-numeric:tabular-nums;min-width:3ch;text-align:right}
+.gtp{border:1.5px solid currentColor;border-radius:999px;padding:3px 10px;font-weight:800;font-size:12.5px;font-variant-numeric:tabular-nums;white-space:nowrap;background:transparent}
+.gcw{margin:0 0 16px}.gcw.in{animation:gcin var(--dur-3) var(--ease) both}
+@keyframes gcin{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+.gc-h{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;justify-content:space-between;margin-bottom:8px}
+.gc-k{display:flex;gap:12px;font-size:12.5px;font-weight:700;color:var(--sub)}.gc-k i{display:inline-block;width:10px;height:3px;border-radius:2px;margin-right:6px;vertical-align:middle}
+.gcsw{display:inline-flex;flex-wrap:nowrap}.gcsw button{min-height:36px;padding:6px 12px;font-size:12.5px;white-space:nowrap}
+.gc-p{position:relative;height:150px;padding-left:34px}.gc-p svg{position:absolute;left:34px;right:0;top:0;bottom:0;width:calc(100% - 34px);height:100%;overflow:visible}
+.gc-y{position:absolute;left:0;transform:translateY(-50%);font-size:11px;color:var(--mute)}
+.gcd{position:absolute;width:9px;height:9px;margin:-4.5px 0 0 -4.5px;border-radius:50%;box-shadow:0 0 0 2px var(--bg)}
+.gcw.live .gcd:first-of-type{animation:gcpulse 1.8s ease-in-out infinite}
+@keyframes gcpulse{0%,100%{transform:scale(1);opacity:1}50%{transform:scale(1.35);opacity:.7}}
+.gc-t{display:flex;justify-content:space-between;padding-left:34px;font-size:11px;color:var(--mute);margin-top:4px}
+.gc-e{padding:18px 4px}
+.gox{margin:0 0 16px}.gox-h{font-size:12px;font-weight:800;letter-spacing:.04em;text-transform:uppercase;color:var(--sub);margin-bottom:8px}
+.gox-r{display:flex;gap:8px;overflow-x:auto;scrollbar-width:none;overscroll-behavior-x:contain;scroll-snap-type:x proximity;padding-bottom:2px}.gox-r::-webkit-scrollbar{display:none}
+.gox-c{flex:0 0 auto;min-width:112px;min-height:44px;display:grid;gap:1px;text-align:left;border:1px solid var(--line);border-radius:12px;background:var(--panel2);color:var(--ink);padding:8px 12px;scroll-snap-align:start;position:relative}
+.gox-n{font-size:13px;font-weight:700;display:flex;justify-content:space-between;gap:12px}.gox-n b{font-variant-numeric:tabular-nums}
+.gox-c small{font-size:11px;color:var(--live);font-weight:700}.gox-l{display:none}
+.gox-s{flex:0 0 112px;height:64px;border-radius:12px;background:var(--panel2);opacity:.7}
+.gox-e{padding:6px 0}
+@media (max-width:360px){.gtr{gap:8px;padding:10px}.gts,.gtc{font-size:18px}}
+@media (prefers-reduced-motion:reduce){.gcw,.gcd{animation:none!important}}

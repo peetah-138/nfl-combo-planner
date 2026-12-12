@@ -22,10 +22,10 @@ ENGINE = os.path.join(HOME, "engine.py")
 CONF = os.path.join(HOME, "watcher.json")
 REPO = "https://raw.githubusercontent.com/peetah-138/nfl-combo-planner/main/"
 NTFY = os.environ.get("COMBOWATCH_NTFY", "https://ntfy.sh")
-WATCHER_VERSION = "2026.12.11.195"
+WATCHER_VERSION = "2026.12.12.196"
 
 # Settings the phone may change on the watcher. Keys and anything else are never accepted.
-SYNCED = ("fullslate", "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "bankroll", "ride", "tp_follow", "tp_auto", "tp_ladder", "refresh_secs", "auto_sell", "auto_cap", "flex_sell", "flex_learn", "flex_backstop", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "resting_take_profit", "hold_veto_live", "slate_manage_live", "refused_tol_off", "dd_split_gate", "dd_split_gate_off", "slate_feed_off", "slate_manage_live_off", "learned_guards", "mkt_hold",
+SYNCED = ("fullslate", "ltt_sizing_off", "pooled_gate_off", "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "bankroll", "ride", "tp_follow", "tp_auto", "tp_ladder", "refresh_secs", "auto_sell", "auto_cap", "flex_sell", "flex_learn", "flex_backstop", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "resting_take_profit", "hold_veto_live", "slate_manage_live", "refused_tol_off", "dd_split_gate", "dd_split_gate_off", "slate_feed_off", "slate_manage_live_off", "live_posterior_off", "live_cut_off", "sell_retry_spring_off", "single_nudge_off", "evidence_pacing_off", "learned_guards", "mkt_hold",
           "auto_hedge", "hedge_cap", "prefer_hedge", "notify_value", "notify_price", "notify_cash", "notify_news",
           "killer_mode", "maker_mode", "accept_pct", "size_min", "size_max", "budget", "include_live", "live_min", "panel_live",
           "line_model", "panel_rank_dollars", "idea_bar_strict", "stop_loss_mode")
@@ -1028,6 +1028,7 @@ class ActBusy(Exception):
 RES_TTL_S = 25   # how long a Results copy is fresh (the webapp's RES_TTL)
 RES_FAIL_PAUSE_S = 30   # (#791) after a failed Results rebuild, none starts for this long
 RES_STALE_FAIL_S = 6 * 3600   # (#791) while Kalshi cannot be read, the last good copy is served, labelled, for up to this long
+RES_IDLE_WARM_S = 600   # (resfix) with nobody looking, the copy is still rebuilt this often: one rebuild (four Kalshi reads) per 10 min, so a first look never meets a cold build
 RES_WARM_S = 12  # the background loop rebuilds once a copy is this old, so a visit almost never meets a copy past RES_TTL_S
 
 
@@ -1037,7 +1038,9 @@ def res_warm_due(now, res, waiting):
     fetch, so the loop stands aside like Live's does (taps go first); it tries again on its next turn."""
     if waiting:
         return False
-    return now - res["asked"] < 900 and (now - res["at"] > RES_WARM_S or res["bgen"] != res["gen"])
+    if now - res["asked"] < 900 and (now - res["at"] > RES_WARM_S or res["bgen"] != res["gen"]):
+        return True
+    return now - max(res["at"], res.get("failat", 0)) > RES_IDLE_WARM_S   # nobody looking: a slow, bounded refresh (the loop also honours the failure pause)
 
 
 RES_YIELD_S = 2.0   # (#797) most a Results rebuild step waits, in total per step, for a waiting tap to take the account lock
@@ -2076,6 +2079,7 @@ def panel_loop(odds, conf, every=60):
                     if r.get("bets"):
                         out.append(f"☀️ Yesterday: {'+' if r['pl'] >= 0 else '−'}${abs(r['pl']):.2f} · {r['won']} up, {r['lost']} down"
                                    + (f", {r['settling']} still settling" if r.get("settling") else "")
+                                   + (f" (incl. {r['singles']} single-game)" if r.get("singles") else "")
                                    + (f" · 🔥 {r['streak']} days up in a row" if r.get("streak", 0) > 1 else "")
                                    + (f". Best: {r['best']['what']}." if r.get("best") and r["best"]["pl"] > 0 else "."))
                     elif r.get("settling"):               # every bet still settling: no P/L to state, so say only that
@@ -3754,7 +3758,7 @@ def webapp_main():
                 # before the game ends is fair / up (and it must, if the team wins).
                 touch = min(1.0, x["fair"] / up)
                 out.append({"ticker": x["ticker"], "pick": x["pick"], "p": x["p"], "fair": x["fair"],
-                            "edge": round(edge, 4), "opp": A.opp_of(games, x), "idea": edge >= A.SINGLE_MIN_EDGE,
+                            "edge": round(edge, 4), "opp": A.opp_of(games, x), "idea": edge >= A.single_min_edge(),
                             "ev": round(edge / (x["p"] + fee), 4), "touch": round(touch, 3), "win": x["fair"],
                             "profit": round(1 - x["p"] - fee, 4)})
         out.sort(key=lambda r: -r["edge"])
@@ -4039,7 +4043,8 @@ def webapp_main():
                                            if k in A.SPORTS]})
 
     RES = {"v": None, "at": 0.0, "money": -1.0, "gen": 0, "bgen": -1, "busy": False, "asked": 0.0, "err": None, "done": threading.Condition()}
-    RES_TTL, RES_WAIT, RES_FIRST_WAIT, RES_STALE_MAX = RES_TTL_S, 8, 16, 900   # fresh 25 s; a rebuild is waited on 8 s (16 s the first time); a copy is never served past 15 min
+    RES_TTL, RES_WAIT, RES_FIRST_WAIT, RES_STALE_MAX = RES_TTL_S, 8, 20, 900   # fresh 25 s; a rebuild is waited on 8 s (20 s the first time, under the page's 25 s read limit; the page then asks again); a copy younger than 15 min is served without waiting
+    RES_OLD_MAX = RES_STALE_FAIL_S   # (resfix) a copy older than 15 min is still served, labelled with its age, while its rebuild runs: better than an error card
     RES_FAIL_PAUSE = RES_FAIL_PAUSE_S   # (#791) each rebuild is four Kalshi reads, so one that failed is not retried by every look (the 429s)
     RES_STALE_FAIL_MAX = RES_STALE_FAIL_S   # (#791) while Kalshi cannot be read, the last good copy is still better than nothing: served, labelled, for up to 6 h
 
@@ -4119,12 +4124,12 @@ def webapp_main():
             v2 = c["v"]
             if v2 is not None and c["money"] == m and c["bgen"] == c["gen"] and not c["err"]:
                 return v2
-            if v2 is not None and time.time() - c["at"] < (RES_STALE_FAIL_MAX if c["err"] == "account" else RES_STALE_MAX):
+            if v2 is not None and time.time() - c["at"] < (RES_STALE_FAIL_MAX if c["err"] == "account" else RES_OLD_MAX):   # (resfix) an old copy beats the building error: the rebuild keeps running behind it
                 return dict(v2, stale=True, age=int(time.time() - c["at"]), moved=c["money"] != m or m is None or c["err"] == "account",
                             failed=c["err"] == "account")   # moved: a sale/fill/settlement since this copy, so its money is out of date and the page says so at once
         if c["err"] == "account":
             return {"error": "Couldn't reach your Kalshi account just now, and there is no recent copy to show. Try again in a moment.", "building": True}
-        return {"error": "Results are still being worked out. Try again in a moment.", "building": True}
+        return {"error": "Results are still being worked out. Try again in a moment.", "building": True, "warming": True}   # (resfix) warming: the page shows a loading state and asks again by itself
 
     def res_warm_loop():
         """Keep the copy ready while someone has looked at Results lately (and build it once at start)."""
@@ -4167,15 +4172,33 @@ def webapp_main():
             for a in done:
                 dy, wk = realized[a["ticker"]]
                 wk = wk or "?"
-                w = weeks.setdefault(wk, {"week": wk, "pl": 0.0, "n": 0, "won": 0})
+                w = weeks.setdefault(wk, {"week": wk, "pl": 0.0, "n": 0, "won": 0, "cashed": 0, "lost": 0})
                 w["pl"] += back(a) - a["cost"]
                 w["n"] += 1
                 w["won"] += a["status"] == "won"
+                w["cashed"] += a["status"] == "cashed"
+                w["lost"] += a["status"] == "lost"
                 if dy:
                     x = days.setdefault(dy, {"day": dy, "week": wk, "pl": 0.0, "n": 0, "won": 0, "cashed": 0, "lost": 0})
                     x["pl"] += back(a) - a["cost"]
                     x["n"] += 1
                     x[a["status"]] += 1
+            try:                                        # single-game bets: finished ones from the ledger, counted in the totals and the day/week bars too, labelled in the list
+                sing = [x for x in (A.single_history(None) if A.STORE.get("db") else []) if x.get("day")]
+            except Exception as err:
+                sing = []
+                log("results singles:", type(err).__name__, err)
+            for x in sing:
+                w = weeks.setdefault(x["week"], {"week": x["week"], "pl": 0.0, "n": 0, "won": 0, "cashed": 0, "lost": 0})
+                w["pl"] += x["pl"]
+                w["n"] += 1
+                w["won"] += x["status"] == "won"
+                w["cashed"] += x["status"] == "cashed"
+                w["lost"] += x["status"] == "lost"
+                dd = days.setdefault(x["day"], {"day": x["day"], "week": x["week"], "pl": 0.0, "n": 0, "won": 0, "cashed": 0, "lost": 0})
+                dd["pl"] += x["pl"]
+                dd["n"] += 1
+                dd[x["status"]] += 1
             hist = []
             for a in sorted(done, key=lambda a: (realized[a["ticker"]][0] or "", when.get(a["ticker"], (0, 0))[0] or 0), reverse=True)[:400]:
                 names = []
@@ -4192,10 +4215,12 @@ def webapp_main():
                              "bought": time.strftime("%Y-%m-%d", time.localtime(fs)) if fs else None,
                              "cashed": time.strftime("%Y-%m-%d", time.localtime(cashed)) if cashed else None,
                              "picks": names, "sports": sports})
-            staked = sum(a["cost"] for a in done)
-            ret = sum(back(a) for a in done)
+            hist = sorted(hist + sing[:200], key=lambda h: h.get("day") or "", reverse=True)[:400]   # singles are labelled "Single game" on the page
+            staked = sum(a["cost"] for a in done) + sum(x["cost"] for x in sing)
+            ret = sum(back(a) for a in done) + sum(x["back"] for x in sing)
+            rest_singles = sing
             shadow = A.hub_call("shadow", timeout=10) if A.hub_conf() else None
-            rest = (balance, shadow, done, back, weeks, hist, staked, ret)
+            rest = (balance, shadow, done, back, weeks, hist, staked, ret, rest_singles)
         # the slow parts read only the history file and Kalshi's settled answers (their own locks), so they run outside the
         # account lock: Live, Build and taps no longer queue behind them
         try:
@@ -4206,11 +4231,12 @@ def webapp_main():
         model = model_summary()
         res_yield(lambda: ACT.waiting)                  # (#797) and again before the closing step
         with alock:
-            balance, shadow, done, back, weeks, hist, staked, ret = rest
-            return jsonable({"balance": balance, "settled": len(done), "won": sum(a["status"] == "won" for a in done),
-                             "cashed": sum(a["status"] == "cashed" for a in done), "staked": staked,
+            balance, shadow, done, back, weeks, hist, staked, ret, sing = rest
+            return jsonable({"balance": balance, "settled": len(done) + len(sing), "won": sum(a["status"] == "won" for a in done) + sum(x["status"] == "won" for x in sing),
+                             "cashed": sum(a["status"] == "cashed" for a in done) + sum(x["status"] == "cashed" for x in sing), "staked": staked,
+                             "singles": len(sing),            # how many of the settled bets are single-game ones (the page says so)
                              "returned": ret, "pl": ret - staked, "roi": (ret - staked) / staked if staked else None,
-                             "best": max((back(a) - a["cost"] for a in done), default=0),
+                             "best": max([back(a) - a["cost"] for a in done] + [x["pl"] for x in sing], default=0),
                              "weeks": sorted(weeks.values(), key=lambda w: w["week"])[-12:], "history": hist,
                              "days": day_rows(days, sorted(weeks)[-12:]), "day_today": A.dt.datetime.now(A.PACIFIC).date().isoformat(),
                              "shadow": (shadow or {}).get("summary"), "accuracy": (shadow or {}).get("accuracy"),
@@ -4498,6 +4524,17 @@ def webapp_main():
             # feed just drops the strip. Logged once per game like the engine's live-score paths.
             A.klive_log_once("gamedetail", t, err)
             detail = None
+        # Live rink scene (display only, NHL only): its own small ESPN fetch + cache, no prices, nothing learned from it.
+        scene = None
+        try:
+            if leg and leg.get("state") == "live" and A.ticker_sport(t) == "nhl":
+                full = A.leg_score(leg)
+                hs = A.hockey_scene(full.get("game"), "nhl") if full and full.get("game") else {}
+                if hs:
+                    scene = {"sport": "nhl", **hs}
+        except (requests.RequestException, ValueError, TypeError, AttributeError, KeyError) as err:
+            A.klive_log_once("hockeyscene", t, err)
+            scene = None
         buy = []                                         # the two pinned Buy buttons: each team's Kalshi price now
         try:
             if leg and leg.get("kind") in (None, "win") and leg.get("state") != "over" and leg.get("phase") != "over" \
@@ -4511,7 +4548,7 @@ def webapp_main():
             A.klive_log_once("gamebuy", t, err)
             buy = []
         return jsonable({"leg": leg, "combos": combos, "story": story, "whatif": wi, "start": start,
-                         "detail": detail, "buy": buy, "fresh": freshness()})
+                         "detail": detail, "scene": scene, "buy": buy, "fresh": freshness()})
 
     def api_game_warm(t):
         """Warm one live football game's page data in the background (display only; the Games tab calls this when a card
@@ -4611,7 +4648,7 @@ def webapp_main():
                 "prefer_hedge", "hedge_cap", "notify_value", "notify_price", "notify_cash", "notify_news", "killer_mode",
                 "maker_mode", "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "panel_live", "line_model",
                 "panel_rank_dollars", "idea_bar_strict", "smart_buy_gate", "ideas_shown", "knobs_live", "learned_guards", "mkt_hold", "stop_loss_mode",
-                "overlap_guard", "overlap_n", "overlap_pct", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "fullslate", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "resting_take_profit", "hold_veto_live", "slate_manage_live", "refused_tol_off", "dd_split_gate", "dd_split_gate_off", "slate_feed_off", "slate_manage_live_off")
+                "overlap_guard", "overlap_n", "overlap_pct", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "fullslate", "ltt_sizing_off", "pooled_gate_off", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "resting_take_profit", "hold_veto_live", "slate_manage_live", "refused_tol_off", "dd_split_gate", "dd_split_gate_off", "slate_feed_off", "slate_manage_live_off", "live_posterior_off", "live_cut_off", "sell_retry_spring_off", "single_nudge_off", "evidence_pacing_off")
 
     def send_synced():
         """Settings the Mac's watcher uses go to it signed, exactly like a save on the phone."""
@@ -5049,7 +5086,7 @@ def webapp_main():
                         IDEA_Q.pop(k, None)
                     IDEA_Q[str(d.get("id", ""))] = {"n": n, "price": ask, "at": time.time(), "t": tk}   # what Buy may send
                     doubt = any(w["k"] in ("thin", "decided", "disagree") for w in fi["warn"])   # under way: as the panel
-                    clears = fair is not None and edge >= A.SINGLE_MIN_EDGE * 0.6 and not (fi["live"] and doubt)
+                    clears = fair is not None and edge >= A.single_min_edge() * 0.6 and not (fi["live"] and doubt)
                     if clears and fi["live"]:               # (#341) under way: green only with a likely profitable exit
                         clears = A.live_exit_ok(tk, (side or {}).get("event") or tk.rsplit("-", 1)[0], fair, ask)
                     return jsonable({"ok": True, "single": True, "price": ask, "n": n, "stake": cost,
@@ -6577,6 +6614,39 @@ def hub_kalshi_send(E, req):
     return send(method, path, req.get("body"), req.get("params") or None)
 
 
+HEARTBEAT_EVERY = 60            # seconds between beats (#1165)
+HEARTBEAT_TELL = 600            # one "still here" line per 10 minutes
+HEARTBEAT_GAP = 180             # a beat this much later than due = the Mac was asleep, paused or cut off
+
+
+def heartbeat_note(last_wall, now_wall, last_told, every=HEARTBEAT_EVERY, tell=HEARTBEAT_TELL, gap=HEARTBEAT_GAP):
+    """(#1165) The line the heartbeat logs this beat, or None. A beat that arrives `gap` seconds later than it was due says
+    the Mac slept or was paused for about that long (the wall clock moves on while a sleeping Mac runs nothing); otherwise
+    one calm "still here" line per `tell` seconds, so the log shows when the watcher was last alive. Counts and times only."""
+    late = now_wall - last_wall - every
+    if late >= gap:
+        return f"heartbeat: the Mac was asleep or paused for about {int((late + every) / 60)} min (no beats in that time; the app was unreachable then)"
+    if now_wall - last_told >= tell:
+        return "heartbeat: watcher running"
+    return None
+
+
+def heartbeat_loop():
+    """(#1165) Logs the sleep-gap and the periodic "still here" line. Writes only the log; it never raises and moves no money."""
+    last, told = time.time(), 0.0
+    while True:
+        time.sleep(HEARTBEAT_EVERY)
+        try:
+            now = time.time()
+            msg = heartbeat_note(last, now, told)
+            if msg:
+                told = now
+                log(msg)
+            last = now
+        except Exception:
+            pass
+
+
 def start_hub(conf, E, odds=None):
     """Serve the phone over Tailscale (or your home network). Every request must be sealed with the
     pairing secret, recent, and not a replay; anything else gets a bare 403."""
@@ -6605,7 +6675,9 @@ def start_hub(conf, E, odds=None):
             if held:
                 print(f"hub account: fresh read held back ({time.time() - at:.1f}s-old copy, floor {floor}s)", flush=True)
             kw = {"urgent": True} if urgent else {"flight_wait": getattr(E, "HUB_FLIGHT_WAIT", 20.0)}   # (r160) wait < the app's 30 s
-            out = {"value": list(E.fetch_account(max_age=15 if held or not moved else 0, every_league=True, **kw))}
+            if moved and not held and not fresh and not urgent and hasattr(E, "ACCT_STATS"):
+                kw["since"] = getattr(E, "money_seen", float)()   # (#1190) one read for a burst of pollers: later ones reuse a read that finished after the stamp
+            out = {"value": list(E.fetch_account(max_age=getattr(E, "HUB_READ_AGE", 15) if held or not moved else 0, every_league=True, **kw))}
             if held:
                 out["held_back"] = True
             return out
@@ -7036,6 +7108,7 @@ def main():
             start_webapp()
     if not backup:                                     # the Ready-to-promote scoreboard and its one-time push (#541)
         threading.Thread(target=promote_loop, args=(E, conf, notifier), daemon=True, name="promote").start()
+    threading.Thread(target=heartbeat_loop, daemon=True, name="heartbeat").start()    # (#1165) log when the Mac was last alive and any sleep gap
     threading.Thread(target=update_loop, args=(E, conf), daemon=True, name="updates").start()
     log("watcher", WATCHER_VERSION, "engine", E.VERSION, "started")
     push(conf, f"Watcher started (planner {E.VERSION}). It's keeping an eye on your combos.", priority="low", web=False)

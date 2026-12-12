@@ -5,6 +5,7 @@
 import os, time, tempfile, importlib.util, json
 os.environ["COMBOWATCH_HOME"] = os.path.abspath("wahome")
 spec = importlib.util.spec_from_file_location("E", "wahome/engine.py"); E = importlib.util.module_from_spec(spec); spec.loader.exec_module(E)
+E.CFG["pooled_gate_off"] = True    # this file pins the OLD fixed per-league minimums (the kill-switch path); t_pooled_gate.py covers the pooled gate
 E.store_open(os.path.join(tempfile.mkdtemp(), "h.db")); E.HERE = tempfile.mkdtemp()
 E.CUTOFF_FILE = os.path.join(E.HERE, "cut.json")
 ok = lambda n, c: print(("PASS " if c else "FAIL ") + n)

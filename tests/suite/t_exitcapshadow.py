@@ -90,7 +90,7 @@ E.order_unsure = lambda t: False
 E.auto_cap_reached = lambda: False
 E.hands_off = lambda t: False
 E.sell_held = lambda out: False
-E.sell_backoff_left = lambda *a: 0
+E.sell_backoff_left = lambda *a, **k: 0
 E.CFG.update(stop_loss_mode="tune")
 
 

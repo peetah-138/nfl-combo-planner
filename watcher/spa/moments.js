@@ -10,8 +10,8 @@ function soldSheet(o){const back=+o.back||0,cost=+o.cost||0,unk=!(+o.back)&&!(+o
   <div class="plp">${unk?'Amount unknown':flat?'Break-even':(pl>=0?'+':'−')+money(Math.abs(pl))+' '+(pl>=0?'profit':'loss')}${cost&&!flat?` · ${pl>=0?'+':'−'}${Math.abs(Math.round(pl/cost*100))}%`:''}</div>
   <div class="tkt"><div>You paid<b>${money(cost)}</b></div><div>Got back<b>${money(back)}</b></div></div>
   <p>${up?(o.auto?'Smart sell took the offer because it beat holding.':'Locked in. The money is back in your balance.'):unk?'The amounts did not come through, so check Kalshi for the exact numbers.':flat?'It sold for about what you paid, so nothing won, nothing lost.':(o.auto?'Smart sell cut this one before it slid further.':'Some of it came back. On to the next one.')}</p>
-  ${niceBtn(up?'Nice':'Done')}</div>`);
- rollNums($('#sheet'));clearTimeout(S.okT);
+  ${niceBtn(up?'Nice':'Done')}${up&&shcModel({back,cost,legs:o.legs,label:o.label})?'<div class="row" style="justify-content:center"><button class="btn sharebtn" type="button" onclick="shcOpen()">Share this</button></div>':''}</div>`);
+ S.shcSrc={kind:'sold',label:o.label,legs:o.legs,back,cost};rollNums($('#sheet'));clearTimeout(S.okT);
  if(up&&typeof Motion4!=='undefined'){setTimeout(()=>{celebrate(Motion4.burstCounts('sold')[0]);Motion4.sparks($('#sheet .okcard svg'),12);},520);}}   // M4: a profit celebrates; flat and loss do not (#140: no auto-close, so a real tap on the big button lands the tick)
 function bigWin(c){const pays=+c.pays||0,cost=+c.cost||0,reduce=matchMedia('(prefers-reduced-motion: reduce)').matches;
  document.querySelectorAll('.bigwin').forEach(e=>e.remove());const box=document.createElement('div');box.className='bigwin';
@@ -39,8 +39,8 @@ function intentDone(id){if(S.intents)delete S.intents[id];}
 function liveMoments(prev,d){if(!d||d.error)return;S.momSeen=S.momSeen||{};const was={};((prev&&prev.combos)||[]).forEach(c=>was[c.t]=c.group);
  if(prev&&!prev.error)(d.combos||[]).forEach(c=>{if(was[c.t]!=='pending')return;
   if(c.group==='won')winMoment(c,prev);
-  else if(c.group==='cashed'&&!S.momSeen['s:'+c.t]){S.momSeen['s:'+c.t]=1;const auto=(d.sales||[]).some(x=>x.ticker===c.t);soldShow({label:momName(c),back:c.back,cost:c.cost,auto});}});
- (d.sales||[]).forEach(x=>{if((x.at||0)<S.t0||S.momSeen['s:'+x.ticker])return;S.momSeen['s:'+x.ticker]=1;soldShow({label:x.combo,back:x.offer,cost:x.cost,auto:true});soldReload();});}
+  else if(c.group==='cashed'&&!S.momSeen['s:'+c.t]){S.momSeen['s:'+c.t]=1;const auto=(d.sales||[]).some(x=>x.ticker===c.t);soldShow({label:momName(c),back:c.back,cost:c.cost,auto,legs:(c.legs||[]).map(betPlain)});}});
+ (d.sales||[]).forEach(x=>{if((x.at||0)<S.t0||S.momSeen['s:'+x.ticker])return;S.momSeen['s:'+x.ticker]=1;const cc=(d.combos||[]).find(z=>z.t===x.ticker);soldShow({label:cc?momName(cc):x.combo,back:x.offer,cost:x.cost,auto:true,legs:cc&&cc.legs?cc.legs.map(betPlain):null});soldReload();});}
 /* Issue #242: a sale the Mac made shows its Sold moment at once; the list behind it is read again a few seconds
    later (even under the Sold sheet), so the sold bet leaves Live without waiting for the next refresh. */
 function soldReload(){clearTimeout(S.soldT);S.soldT=setTimeout(()=>{if(S.view==='live'&&!S.scrub){S.lastLoad=Date.now();load('live');}},3000);}
@@ -58,7 +58,7 @@ async function loadRecap(){const h=new Date().getHours();const day=new Date().to
  if(h<5||h>=14||seen===day){S.recap=null;return;}S.recap=await api('/app/api/recap').catch(()=>null);if(S.view==='live')renderLive();}
 function recapCard(){const r=S.recap;if(!r||!r.bets||(!r.bets.length&&!(r.settling>0)))return '';
  return `<div class="card recap"><div class="rh"><div><div class="m" style="font-size:12px;font-weight:700;letter-spacing:.06em;text-transform:uppercase">Yesterday</div>
-  ${r.bets.length?`<b style="font-size:26px" class="${r.pl>=0?'up':'down'}">${smoney(r.pl)}</b> `:''}<span class="m rcsum">${r.bets.length?`<span>${r.won} up ·</span> <span>${r.lost} down${r.settling?' ·':''}</span>${r.settling?` <span>${r.settling} still settling</span>`:''}`:`<span>${r.settling} bet${r.settling===1?'':'s'} still settling</span>`}</span></div>
+  ${r.bets.length?`<b style="font-size:26px" class="${r.pl>=0?'up':'down'}">${smoney(r.pl)}</b> `:''}<span class="m rcsum">${r.bets.length?`<span>${r.won} up ·</span> <span>${r.lost} down${r.singles||r.settling?' ·':''}</span>${r.singles?` <span>${r.singles} single-game${r.settling?' ·':''}</span>`:''}${r.settling?` <span>${r.settling} still settling</span>`:''}`:`<span>${r.settling} bet${r.settling===1?'':'s'} still settling</span>`}</span></div>
   <button class="x" onclick="try{localStorage.setItem('cw_recap',new Date().toDateString())}catch(e){};S.recap=null;renderLive()">✕</button></div>
   ${r.best&&r.best.pl>0?`<div class="mini">Best<b class="up">${esc(r.best.what)} ${smoney(r.best.pl)}</b></div>`:''}${r.worst&&r.worst.pl<0?`<div class="mini">Worst<b class="down">${esc(r.worst.what)} ${smoney(r.worst.pl)}</b></div>`:''}
   ${r.note?`<div class="m" style="font-size:12.5px;margin-top:6px">${esc(r.note)}</div>`:''}${streakNote(r)}</div>`;}
@@ -100,3 +100,45 @@ function niceBtn(label){return `<div class="row" style="justify-content:center">
 function niceTap(){hap('success');closeModal();}
 /* A bet's name for a moment: its legs, never "Combo 24" (the wording rule). */
 function momName(c){const l=String((c&&c.label)||'').trim();if(!/^combo\s*\d+$/i.test(l)||!c.legs||!c.legs.length)return l;return c.legs.map(betPlain).filter(Boolean).join(' + ')||l;}
+/* ---- Share card (display only; no money path). A Sold or Won result becomes one PNG drawn on a canvas at 3x, so it stays crisp when it is posted.
+   It shows the percent return and the legs, never a balance or any account amount. What you staked is a line you can turn on (off by default),
+   offered only because the Sold sheet and the closed bet page already show it. The app carries no team logos, so each leg's mark is its first
+   word on a solid colour picked from the name (the same name always gets the same colour). Nothing here loops or animates. */
+var SHC_COL=['#2f7d5b','#3a6fb0','#8a5bb5','#b5683a','#a8506a','#2f8a99','#7a8a2f','#5b66b5'];
+function shcHash(s){let h=0;s=String(s||'');for(let i=0;i<s.length;i++)h=(h*31+s.charCodeAt(i))>>>0;return h;}
+function shcMark(name){const ws=String(name||'').replace(/[^A-Za-z0-9 ]/g,' ').trim().split(/\s+/).filter(Boolean),ou=/^(over|under)$/i.test(ws[0]||'');
+ const w=ou?'o/u':(ws.find(x=>!/^(not|yes|no|to|the|a|an|and|or)$/i.test(x)&&!/^\d/.test(x))||'?');return {txt:ou?'O/U':w.slice(0,3).toUpperCase(),col:SHC_COL[shcHash(w.toLowerCase())%SHC_COL.length]};}
+/* null unless it was a real profit on a known stake: a loss or a flat close is never made into a brag card */
+function shcModel(o){o=o||{};const back=+o.back,cost=+o.cost;if(!(cost>0)||!(back>cost))return null;
+ if(!(o.legs&&o.legs.length)&&/^combo\s*\d+$/i.test(String(o.label||'').trim()))return null;
+ const legs=((o.legs&&o.legs.length)?o.legs:String(o.label||'').split(/\s+\+\s+/)).map(x=>String(x||'').trim()).filter(Boolean);
+ return {kind:o.kind==='won'?'won':'sold',pct:Math.round((back-cost)/cost*100),legs,stake:'$'+cost.toFixed(2).replace(/\.00$/,'')};}
+function shcFit(c,t,w){if(c.measureText(t).width<=w)return t;while(t.length>1&&c.measureText(t+'…').width>w)t=t.slice(0,-1);return t+'…';}
+/* draws the card on cv at `sc` times 360x480; opt.stake adds the stake line */
+function shcDraw(cv,m,sc,opt){opt=opt||{};const W=360,H=480;cv.width=W*sc;cv.height=H*sc;const c=cv.getContext('2d');c.setTransform(sc,0,0,sc,0,0);
+ const FF='-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif';
+ const bg=c.createLinearGradient(0,0,0,H);bg.addColorStop(0,'#07140e');bg.addColorStop(1,'#0d2b1c');c.fillStyle=bg;c.fillRect(0,0,W,H);
+ const gl=c.createRadialGradient(W/2,150,10,W/2,150,230);gl.addColorStop(0,'rgba(52,211,153,.30)');gl.addColorStop(1,'rgba(52,211,153,0)');c.fillStyle=gl;c.fillRect(0,0,W,H);
+ let h=shcHash(m.legs.join('|')+m.pct);const rnd=()=>{h=(h*1664525+1013904223)>>>0;return h/4294967296;};   // the same result always gets the same few sparks
+ const sp=['#fbbf24','#34d399','#e6fff3','#60a5fa'];for(let i=0;i<22;i++){const x=rnd()*W,y=14+rnd()*190,s=3+rnd()*4;c.save();c.translate(x,y);c.rotate(rnd()*3);c.globalAlpha=.25+rnd()*.3;c.fillStyle=sp[i%4];c.fillRect(-s/2,-s/2,s,s*1.6);c.restore();}
+ c.textAlign='center';c.textBaseline='alphabetic';
+ c.font='700 12px '+FF;c.fillStyle='#8fe3bd';c.fillText((m.kind==='won'?'WON':'SOLD')+' · '+m.legs.length+(m.legs.length===1?' PICK':' PICKS'),W/2,52);
+ const pt=(m.pct>=0?'+':'−')+Math.abs(m.pct).toLocaleString('en-US')+'%';c.font='800 '+(pt.length>6?64:80)+'px '+FF;c.fillStyle='#eafff3';c.fillText(pt,W/2,150);
+ c.font='600 15px '+FF;c.fillStyle='#8fb9a4';c.fillText('return',W/2,176);
+ c.strokeStyle='rgba(255,255,255,.12)';c.lineWidth=1;c.beginPath();c.moveTo(36,206);c.lineTo(W-36,206);c.stroke();
+ const show=m.legs.slice(0,5);show.forEach((n,i)=>{const y=232+i*38,k=shcMark(n);c.fillStyle=k.col;c.beginPath();c.arc(54,y,15,0,Math.PI*2);c.fill();
+  c.fillStyle='#fff';c.font='800 10px '+FF;c.fillText(k.txt,54,y+3.5);c.textAlign='left';c.font='600 15px '+FF;c.fillStyle='#e6f4ec';c.fillText(shcFit(c,n,W-36-84),80,y+5);c.textAlign='center';});
+ if(m.legs.length>5){c.font='600 12px '+FF;c.fillStyle='#8fb9a4';c.fillText('+'+(m.legs.length-5)+' more',W/2,232+5*38-8);}
+ if(opt.stake){c.font='600 13px '+FF;c.fillStyle='#b5d6c5';c.fillText('Staked '+m.stake,W/2,430);}
+ c.font='700 12px '+FF;c.fillStyle='#5e8f77';c.fillText('COMBO HUB',W/2,458);}
+function shcOpen(){const o=S.shcSrc,m=shcModel(o);if(!m)return;S.shc={m,stake:false,cv:document.createElement('canvas')};
+ modal(`<div class="shc"><h3>Share this ${m.kind==='won'?'win':'sale'}</h3><img alt="Your result card: ${m.pct>=0?'up':'down'} ${Math.abs(m.pct)} percent" id="shcimg">
+  <label class="shopt"><input type="checkbox" id="shcstake" onchange="shcStake(this.checked)"> Show what I staked (${esc(m.stake)})</label>
+  <p class="m" style="font-size:12px;margin:0 0 12px">The card shows your percent return and the picks. Never your balance. Or press and hold the picture to save it.</p>
+  <div class="row"><button type="button" class="btn acc" onclick="shcShare()">${navigator.canShare?'Share':'Save image'}</button><button type="button" class="btn" onclick="closeModal()">Done</button></div></div>`);
+ shcPaint();hap('light');}
+function shcPaint(){const s=S.shc;if(!s)return;try{shcDraw(s.cv,s.m,3,{stake:s.stake});const u=s.cv.toDataURL('image/png'),im=$('#shcimg');if(im)im.src=u;s.f=null;if(typeof File==='function'){const b=atob(u.split(',')[1]),a=new Uint8Array(b.length);for(let i=0;i<b.length;i++)a[i]=b.charCodeAt(i);s.f=new File([a],'combo-result.png',{type:'image/png'});}}catch(e){}}
+function shcStake(on){if(!S.shc)return;S.shc.stake=!!on;hap('selection');shcPaint();}
+function shcShare(){const s=S.shc;if(!s)return;hap('success');const f=s.f;   /* the file is built at paint time so navigator.share runs inside the tap (iOS needs that) */
+ const save=()=>{if(!f){toast('Press and hold the picture to save it',3500);return;}const u=URL.createObjectURL(f),a=document.createElement('a');a.href=u;a.download='combo-result.png';document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),4000);};
+ if(f&&navigator.share&&navigator.canShare&&navigator.canShare({files:[f]})){navigator.share({files:[f],title:'My result'}).catch(e=>{if(!e||e.name!=='AbortError')save();});}else save();}
