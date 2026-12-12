@@ -194,6 +194,11 @@ Real money is involved. Pete uses it daily.
 - **No rigid never/always rules.** Start from sensible defaults and let the data tune them over time,
   **per league, not just per sport** (college basketball ≠ NBA, college football ≠ NFL, each soccer league apart,
   AHL ≠ NHL). Leagues short on data borrow from their sport, then from everything.
+- **A little spring, not fixed clocks (2026-12-11).** Live decisions react each second to the game in front of them, not to a fixed clock or a
+  fixed wait. New live rules are graduated by pooled evidence across leagues, start with a small exploration share from day one, and ship
+  ENABLED with a kill switch (`*_off`). The TRUE FLOORS never move: Pete's outer limits (loss limit, daily cap, streak, max open, Pause, the
+  master switch), a fresh score, in play, a two-sided book, the net-of-fee cost floor, fail closed, undo / freeze. Small early mistakes inside
+  those floors are acceptable. First users: the live posterior, the live-state loss cut and the quick sale retry (`docs/changes/live-spring-posterior-cut.md`).
 - **Delight matters.** He wants the app to feel as good as Kalshi's own (haptics, animation, transitions) so friends
   would want to use it. For visual changes, send screenshots/a short clip before shipping when practical.
 - Plain English in the app and in replies. Keep screens simple: filter out noise, surface statistically good bets.
