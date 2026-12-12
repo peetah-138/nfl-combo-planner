@@ -31,3 +31,4 @@ setTimeout(async()=>{try{if(location.protocol!=='https:'||!window.PublicKeyCrede
   <div class="row"><button class="btn" onclick="closeModal()">Not now</button><button class="btn acc" onclick="closeModal();fidOn()">Turn on Face ID</button></div>`);}catch(e){}},2500);
 setInterval(()=>{if(document.hidden)return;if(Date.now()-(S.lastLoad||0)<(S.live_ok?POLL_SSE_SKIP_MS:POLL_NOSSE_SKIP_MS))return;if(['live','games'].includes(S.view)&&!$('#modal').classList.contains('on')){S.lastLoad=Date.now();load(S.view);}},POLL_EVERY_MS);
 document.addEventListener('visibilitychange',()=>{if(document.hidden||!['live','games'].includes(S.view))return;if(Date.now()-(S.lastLoad||0)>FG_RELOAD_MIN_MS){S.lastLoad=Date.now();load(S.view);}});
+try{setTimeout(()=>{try{fwBoot();}catch(e){}},1200);}catch(e){}

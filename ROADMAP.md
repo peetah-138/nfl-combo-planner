@@ -227,6 +227,7 @@ references and a frame-by-frame motion brief are in issue #12's comments. Still 
   not wired in since the AHL feed works and we don't bet those.
 
 ### e. Friends could use it (onboarding)
+- **Built:** the first-run friend wizard (keys, limits, one risk tick, sharing switch, Full auto on with the D2 exception). Still to build: the sharing exporter and pooled intel (PRs B to D).
 - Pete wants an app friends would want to use. Today it's one person, one Mac, one Kalshi key. A friend-ready
   version needs: a guided first-run (connect Kalshi with their own key, pick sports, set a budget), plain
   explanations of the panel and smart sell, and a setup that doesn't need a terminal. Scope this with Pete first;

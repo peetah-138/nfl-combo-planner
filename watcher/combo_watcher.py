@@ -25,7 +25,7 @@ NTFY = os.environ.get("COMBOWATCH_NTFY", "https://ntfy.sh")
 WATCHER_VERSION = "2026.12.12.198"
 
 # Settings the phone may change on the watcher. Keys and anything else are never accepted.
-SYNCED = ("fullslate", "look_ahead_off", "ltt_sizing_off", "pooled_gate_off", "hedge_share_off", "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "bankroll", "ride", "tp_follow", "tp_auto", "tp_ladder", "refresh_secs", "auto_sell", "auto_cap", "flex_sell", "flex_learn", "flex_backstop", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "resting_take_profit", "hold_veto_live", "slate_manage_live", "refused_tol_off", "dd_split_gate", "dd_split_gate_off", "slate_feed_off", "slate_manage_live_off", "live_posterior_off", "live_cut_off", "sell_retry_spring_off", "single_nudge_off", "evidence_pacing_off", "cell_skip_off", "learned_guards", "mkt_hold",
+SYNCED = ("fullslate", "look_ahead_off", "ltt_sizing_off", "pooled_gate_off", "hedge_share_off", "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "bankroll", "ride", "tp_follow", "tp_auto", "tp_ladder", "refresh_secs", "auto_sell", "auto_cap", "flex_sell", "flex_learn", "flex_backstop", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "resting_take_profit", "hold_veto_live", "slate_manage_live", "refused_tol_off", "dd_split_gate", "dd_split_gate_off", "slate_feed_off", "slate_manage_live_off", "live_posterior_off", "live_cut_off", "sell_retry_spring_off", "single_nudge_off", "evidence_pacing_off", "friend_auto_off", "cell_skip_off", "learned_guards", "mkt_hold",
           "auto_hedge", "hedge_cap", "prefer_hedge", "notify_value", "notify_price", "notify_cash", "notify_news",
           "killer_mode", "maker_mode", "accept_pct", "size_min", "size_max", "budget", "include_live", "live_min", "panel_live",
           "line_model", "panel_rank_dollars", "idea_bar_strict", "stop_loss_mode")
@@ -1581,6 +1581,46 @@ def is_local(handler):
     h = handler.headers
     return (handler.client_address[0] == "127.0.0.1" and not h.get("X-Forwarded-For")
             and not h.get("Tailscale-User-Login") and not h.get("Forwarded"))
+
+
+LOCAL_PROOF_FILE = os.path.join(HOME, "combo_local_proof.json")
+
+
+def local_proof():
+    """A secret only processes on this Mac that can read the home folder know (0600 file, made once). The proxy sends it only for a
+    request that really came from this Mac (see is_local); the web app checks it server-side, so a header alone proves nothing."""
+    try:
+        with open(LOCAL_PROOF_FILE, encoding="utf-8") as f:
+            v = f.read().strip()
+        if len(v) >= 32:
+            return v
+    except OSError:
+        pass
+    try:
+        fd = os.open(LOCAL_PROOF_FILE, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(os.urandom(24).hex())
+    except OSError:
+        pass
+    try:
+        with open(LOCAL_PROOF_FILE, encoding="utf-8") as f:
+            v = f.read().strip()
+        return v if len(v) >= 32 else ""
+    except OSError:
+        return ""
+
+
+def local_proven(peer_ip, header_local, proof):
+    """Server-side proof that a request is from this Mac itself: the TCP peer is loopback AND the proxy's secret matches. The
+    X-CW-Local header alone is never trusted. Anything unreadable or missing is False (fail closed)."""
+    import ipaddress
+    try:
+        if not ipaddress.ip_address(str(peer_ip)).is_loopback or header_local != "1":
+            return False
+    except ValueError:
+        return False
+    want = local_proof()
+    return bool(want) and bool(proof) and hmac.compare_digest(str(proof).encode(), want.encode())
 
 
 def is_https(handler):
@@ -4649,7 +4689,7 @@ def webapp_main():
                 "prefer_hedge", "hedge_cap", "notify_value", "notify_price", "notify_cash", "notify_news", "killer_mode",
                 "maker_mode", "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "panel_live", "line_model",
                 "panel_rank_dollars", "idea_bar_strict", "smart_buy_gate", "ideas_shown", "knobs_live", "learned_guards", "mkt_hold", "stop_loss_mode",
-                "overlap_guard", "overlap_n", "overlap_pct", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "fullslate", "look_ahead_off", "ltt_sizing_off", "pooled_gate_off", "hedge_share_off", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "resting_take_profit", "hold_veto_live", "slate_manage_live", "refused_tol_off", "dd_split_gate", "dd_split_gate_off", "slate_feed_off", "slate_manage_live_off", "live_posterior_off", "live_cut_off", "sell_retry_spring_off", "single_nudge_off", "evidence_pacing_off", "cell_skip_off")
+                "overlap_guard", "overlap_n", "overlap_pct", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "fullslate", "look_ahead_off", "ltt_sizing_off", "pooled_gate_off", "hedge_share_off", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "resting_take_profit", "hold_veto_live", "slate_manage_live", "refused_tol_off", "dd_split_gate", "dd_split_gate_off", "slate_feed_off", "slate_manage_live_off", "live_posterior_off", "live_cut_off", "sell_retry_spring_off", "single_nudge_off", "evidence_pacing_off", "friend_auto_off", "cell_skip_off")
 
     def send_synced():
         """Settings the Mac's watcher uses go to it signed, exactly like a save on the phone."""
@@ -4895,6 +4935,39 @@ def webapp_main():
         except Exception as err:
             log("idea action failed:", a, type(err).__name__, err)
             return {"ok": False, "msg": "Couldn't do that just now. Try again."}
+
+    def friend_act(d, local):
+        """The first-run friend setup's taps. The key is only ever taken from this Mac itself (never over Tailscale). Nothing
+        here logs a key, key id, balance, bet or limit value: only a plain 'ok' or 'refused'."""
+        a = str(d.get("a", ""))
+        if SHUT["on"] or restarting():
+            return {"ok": False, "msg": "The Mac is restarting. Nothing was done; try again in a moment."}
+        if a == "friend_start":
+            ok, msg = A.fw_start()
+            log("friend setup start", "ok" if ok else "refused")
+            return dict(ok=ok, msg=msg, friend=A.fw_view())
+        if a in ("friend_key_check", "friend_key_save"):
+            if not local:
+                return {"ok": False, "msg": "For safety, the Kalshi key can only be entered on the Mac itself, not from a phone."}
+            if not A.fw_state()["friend"]:
+                return {"ok": False, "msg": "Start the setup first."}
+            fn = A.fw_key_check if a == "friend_key_check" else A.fw_key_save
+            ok, msg = fn(str(d.get("key_id", ""))[:200], str(d.get("pem", ""))[:20000])
+            log("friend setup key", "check" if a == "friend_key_check" else "save", "ok" if ok else "refused")
+            return {"ok": ok, "msg": msg}
+        if a == "friend_finish":
+            ok, msg, extra = A.fw_finish(d.get("limits") if isinstance(d.get("limits"), dict) else None,
+                                         risk_ack=d.get("risk_ack") is True,
+                                         share=d.get("share") if isinstance(d.get("share"), bool) else None)
+            log("friend setup finish", "ok" if ok else "refused", "auto on" if extra.get("auto") else "auto off")
+            return dict(extra, ok=ok, msg=msg, friend=A.fw_view())
+        if a == "friend_share_set":
+            if not A.fw_state()["friend"]:
+                return {"ok": False, "msg": "Not a friend setup."}
+            val = A.fw_share_set(d.get("on") is True)
+            log("friend sharing", "on" if val else "off")
+            return {"ok": True, "msg": "Sharing is ON." if val else "Sharing is OFF.", "share": val}
+        return {"ok": False, "msg": "That tap isn't recognized."}
 
     def api_act(d):
         if SHUT["on"] or restarting():
@@ -5442,6 +5515,8 @@ def webapp_main():
                                "pnl": A.pnl_series(hours=h, points=200) if db else None}
                     elif path == "/app/api/settings":
                         out = api_settings(q.get("lg") or "")
+                    elif path == "/app/api/friend":         # read-only: what the first-run setup page needs (no key, key id, balance or bet)
+                        out = A.fw_view()
                     else:
                         return self._send(404, "{}")
                 except Exception as err:
@@ -5469,7 +5544,10 @@ def webapp_main():
                 return self._send(200, json.dumps(out, default=str))
             if self.path == "/app/api/act":
                 try:
-                    out = api_act(d)
+                    if str(d.get("a", "")).startswith("friend_"):
+                        out = friend_act(d, local_proven(self.client_address[0], self.headers.get("X-CW-Local"), self.headers.get("X-CW-Proof")))
+                    else:
+                        out = api_act(d)
                 except Exception as err:
                     import traceback
                     traceback.print_exc()
@@ -5692,7 +5770,8 @@ def webapp_proxy(handler, tok, method, path, body=b""):
     import urllib.request, urllib.error
     req = urllib.request.Request(f"http://127.0.0.1:{WEBAPP_PORT}{path}", data=body if method == "POST" else None,
                                  method=method, headers={"Content-Type": handler.headers.get("Content-Type") or "application/json",
-                                                         "X-CW-Local": "1" if is_local(handler) else "0"})
+                                                         "X-CW-Local": "1" if is_local(handler) else "0",
+                                                         "X-CW-Proof": local_proof() if is_local(handler) else ""})
     where = ""
     act = method == "POST" and path.split("?")[0] == "/app/api/act"
     try:

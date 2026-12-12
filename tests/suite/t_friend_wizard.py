@@ -1,0 +1,363 @@
+# CHECK: group=engine
+# Friend first-run wizard (Pete's D1/D2/D3/D5): a friend runs his OWN copy with his OWN Kalshi key. Welcome, key, limits (small
+# ones pre-filled), ONE risk tick, sharing (default ON), go. Full auto starts only with the tick, on a FRESH install, behind
+# the kill switch `friend_auto_off`, inside his own limits, at the smallest size for 2 weeks (the Pete-approved D2 exception to the paper gate).
+#  A  defaults when he skips; his own limits stored exactly and never looser; junk and out-of-range refused
+#  B  no risk tick = Full auto stays OFF (strict `is True`); the kill switch; fresh-install only
+#  C  the 2-week smallest size (the brake can't ease up early, and can step down)
+#  D  keys never logged or returned; a refused key puts the old one back
+#  E  sharing: default ON, strict read, one tap off
+#  F  registration (engine, watcher, settings page, manifest, boot) and the page's own rules
+#  G  mutants (each must be caught)
+import os, re, json, time, base64, importlib.util, tempfile, traceback, io, contextlib
+os.environ["COMBOWATCH_HOME"] = os.path.abspath("wahome")
+ok = lambda n, c, *why: print(("PASS " if c else "FAIL ") + n + ("" if c or not why else f" {why}"))
+spec = importlib.util.spec_from_file_location("E", "wahome/engine.py"); E = importlib.util.module_from_spec(spec); spec.loader.exec_module(E)
+E.store_open(os.path.join(tempfile.mkdtemp(), "h.db"))
+ENG = open("wahome/engine.py", encoding="utf-8").read()
+WAT = open("wtest/combo_watcher.py", encoding="utf-8").read()
+SPA = "wtest/spa/"
+SET = open(SPA + "settings.js", encoding="utf-8").read()
+JS = open(SPA + "friend_wizard.js", encoding="utf-8").read()
+CSS = open(SPA + "friend_wizard.css", encoding="utf-8").read()
+MAN = json.load(open(SPA + "MANIFEST.json"))
+BOOT = open(SPA + "boot.js", encoding="utf-8").read()
+NOW = time.time()
+SECRET_ID = "zq-secret-key-id-4417"
+SECRET_PEM = "-----BEGIN PRIVATE KEY-----\n" + base64.b64encode(bytes.fromhex("302e020100300506032b657004220420") + os.urandom(32)).decode() + "\n-----END PRIVATE KEY-----"
+SECRET_BODY = SECRET_PEM.split("\n")[1]
+E.can_trade = lambda: True
+
+
+def section(name, fn):
+    try:
+        fn()
+    except Exception:
+        print("FAIL " + name + " raised: " + " | ".join(traceback.format_exc().strip().splitlines()[-3:]))
+
+
+def settings(body=None):
+    p = os.path.join(tempfile.mkdtemp(), "saved.json")
+    if body is not None:
+        open(p, "w").write(body if isinstance(body, str) else json.dumps(body))
+    E.MAIN_SAVED = p
+    return p
+
+
+def install(used=False):
+    """A brand-new install in its own folder (or a used one)."""
+    E.HERE = tempfile.mkdtemp()
+    E.KEYFILE = os.path.join(E.HERE, "k.pem"); E.SAVED = os.path.join(E.HERE, "s.json"); E.KEYS_SAVED = os.path.join(E.HERE, "ks.json")
+    E.CFG["kalshi_key_id"] = ""
+    E._panel_table(); E.store_x("delete from panel", ())
+    settings()
+    if used:
+        E.store_x("insert into panel(day,mode,ts,status,body) values(?,?,?,?,?)", ("2026-01-01", "real", 1.0, "approved", json.dumps({"items": [{"id": "x"}]})))
+
+
+def func_src(name):
+    i = ENG.index("\ndef %s(" % name) + 1
+    j = ENG.index("\n\n\n", i)
+    return ENG[i:j] + "\n"
+
+
+def mutated(name, old, new):
+    real = getattr(E, name)
+    src = func_src(name)
+    if src.count(old) != 1:
+        return None
+    exec(src.replace(old, new), E.__dict__)
+    m = getattr(E, name)
+    setattr(E, name, real)
+    return m
+
+
+def started():
+    install()
+    return E.fw_start(NOW)
+
+
+def A():
+    ok("A0 the small defaults are the ones Pete named", E.FW_DEFAULTS == {"bank": 50, "cap": 5, "day_loss": 5, "streak": 3, "max_open": 3})
+    ok("A0b every default sits inside the app's own ranges", all(E.FA_LIMITS[k][0] <= v <= E.FA_LIMITS[k][1] for k, v in E.FW_DEFAULTS.items()))
+    started()
+    r = E.fw_finish(None, risk_ack=True, now=NOW)
+    st = E.fa_state()
+    ok("A1 skipping everything: the defaults are applied and Full auto starts", r[0] and r[2]["auto"] and st["on"] and
+       (st["bank"], st["cap"], st["day_loss"], st["streak"], st["max_open"]) == (50, 5, 5, 3, 3), (r, {k: st[k] for k in E.FA_LIMITS}))
+    ok("A2 the paper gate was overridden and the profile is marked a friend profile", st.get("gate") == "overridden" and st.get("friend_profile") is True)
+    ok("A3 blanks and None take the default too", E.fw_limits_clean({"bank": "", "cap": None, "day_loss": "  "})[0] == E.FW_DEFAULTS)
+    started()
+    r = E.fw_finish({"bank": "120", "cap": 8, "day_loss": 6, "streak": 4, "max_open": 5}, risk_ack=True, now=NOW)
+    st = E.fa_state()
+    ok("A4 his own limits are stored exactly", r[0] and (st["bank"], st["cap"], st["day_loss"], st["streak"], st["max_open"]) == (120, 8, 6, 4, 5), {k: st[k] for k in E.FA_LIMITS})
+    started()
+    bad = [({"bank": 5000}, "too big"), ({"cap": 1}, "too small"), ({"bank": "abc"}, "text"), ({"streak": True}, "bool"), ({"max_open": float("nan")}, "nan"), ({"day_loss": 1000}, "huge")]
+    ok("A5 out-of-range, junk, bool and NaN are refused with a plain sentence, nothing turned on",
+       all(E.fw_finish(l, risk_ack=True, now=NOW)[0] is False and isinstance(E.fw_finish(l, risk_ack=True, now=NOW)[1], str) for l, _ in bad) and E.fa_state()["on"] is False)
+    ok("A6 no chosen limit can exceed the app's own maximum (the range is the cap)",
+       all(E.fw_limits_clean({k: hi})[0][k] == hi for k, (lo, hi) in E.FA_LIMITS.items()) and all(E.fw_limits_clean({k: hi * 2})[0] is None for k, (lo, hi) in E.FA_LIMITS.items()))
+
+
+def B():
+    started()
+    for n, val in (("False", False), ("None", None), ("string yes", "yes"), ("1", 1), ("string true", "true")):
+        started()
+        r = E.fw_finish(None, risk_ack=val, now=NOW)
+        ok("B1 risk tick %s: saved, Full auto stays OFF" % n, r[0] and r[2]["auto"] is False and E.fa_state()["on"] is False and not E.fa_state().get("on_at"))
+    started()
+    r = E.fw_finish({"bank": 70}, risk_ack=False, now=NOW)
+    ok("B2 with no tick his limits are still saved (so he can finish later)", E.fa_state()["bank"] == 70 and E.fw_state()["done"] is True and E.fw_state()["risk_ack"] is False and r[2].get("needs_tick") is True)
+    started()
+    r = E.fw_finish(None, risk_ack=True, now=NOW)
+    ok("B3 the exact tick records its time and the sentence is Pete's", E.fw_state()["risk_ack"] is True and E.fw_state()["risk_ack_at"] > 0 and
+       E.FW_RISK_TEXT == "This runs by itself and buys and sells for me. I can lose all of the money I allow it, and nobody has promised I will make money.")
+    started()
+    for v in (True, "junk", 1):
+        settings({"friend_auto_off": v})
+        started(); settings({"friend_auto_off": v})
+        r = E.fw_finish(None, risk_ack=True, now=NOW)
+        ok("B4 kill switch %r: limits saved, Full auto OFF" % (v,), r[0] and r[2]["auto"] is False and E.fa_state()["on"] is False)
+    started(); settings("not json")
+    r = E.fw_finish(None, risk_ack=True, now=NOW)
+    ok("B5 an unreadable settings file fails closed: Full auto OFF", r[2]["auto"] is False and E.fa_state()["on"] is False)
+    started(); settings({"friend_auto_off": False})
+    ok("B6 a clean False lets it start", E.fw_finish(None, risk_ack=True, now=NOW)[2]["auto"] is True)
+    install()
+    ok("B7 not started = refused, nothing turned on", E.fw_finish(None, risk_ack=True, now=NOW)[0] is False and E.fa_state()["on"] is False)
+    install(used=True)
+    ok("B8 a used install (a real panel bet) can't become a friend profile", E.fw_start(NOW)[0] is False and E.fw_state()["friend"] is False and E.fw_view()["show"] is False)
+    install()
+    E.fa_set(True, override=True, explicit_on=True); E.fa_set(False)
+    ok("B9 Full auto having ever been on also makes it not fresh (Pete's own copy keeps the paper gate)", E.fw_start(NOW)[0] is False)
+    install(); E.fw_start(NOW); E.fw_finish(None, risk_ack=True, now=NOW)
+    ok("B10 a finished setup can't be re-run to reset the limits", E.fw_finish({"bank": 900}, risk_ack=True, now=NOW)[0] is False)
+    install(); open(E._fw_path(), "w").write("junk")
+    ok("B11 an unreadable friend file is not a friend profile", E.fw_state()["friend"] is False and E.fw_share_on() is False)
+    os.environ.pop("CW_FRIEND_SETUP", None)
+    ok("B12a a plain fresh install (tests, a developer copy) is NOT shown the wizard unasked", (install(), E.fw_view()["offer"], E.fw_view()["show"]) [1:] == (False, False))
+    os.environ["CW_FRIEND_SETUP"] = "1"
+    ok("B12 an invited copy is offered the page on a fresh install only", (install(), E.fw_view()["offer"])[1] is True and (install(used=True), E.fw_view()["offer"])[1] is False)
+    install(); open(os.path.join(E.HERE, "combo_friend_invite"), "w").close(); os.environ.pop("CW_FRIEND_SETUP", None)
+    ok("B12b the invite file works too", E.fw_view()["offer"] is True)
+    os.environ["CW_FRIEND_SETUP"] = "1"
+    ok("B13 the paper gate itself is untouched for everyone else (fa_set without override still refuses)", (install(), E.fa_set(True, explicit_on=True)[0])[1] is False)
+
+
+def C():
+    started()
+    E.fw_finish(None, risk_ack=True, now=NOW)
+    st = E.fa_state()
+    ok("C1 it starts at the smallest size level", st["caution"]["level"] == len(E.FA_LADDER) - 1 and E.FA_LADDER[st["caution"]["level"]]["size"] == 0.25)
+    ok("C2 the first 2 weeks are recorded", abs(st["newcomer_until"] - (NOW + 14 * 86400)) < 5)
+    late = dict(st, newcomer_until=NOW + 14 * 86400)
+    held = E._fa_caution_eval(late, [], None, NOW + 13 * 86400)
+    ok("C3 many calm days inside the 2 weeks do not ease it up", held["level"] == len(E.FA_LADDER) - 1)
+    after = E._fa_caution_eval(dict(late, newcomer_until=NOW + 14 * 86400), [], None, NOW + 15 * 86400)
+    ok("C4 after the 2 weeks the normal calm-days easing applies again", after["level"] < len(E.FA_LADDER) - 1)
+    ok("C5 both step-ups are behind the hold", "if level and not hold:" in ENG and "if level and not hold and now - max(since, loss_at)" in ENG)
+    ok("C6 his own 'Back to normal' still works (his choice)", "reset_brake" in func_src("fa_set"))
+
+
+class R:
+    def __init__(self, ok_, st=200):
+        self.ok, self.status_code = ok_, st
+
+
+def D():
+    install()
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(buf):
+        E._signed = lambda *a, **k: R(True)
+        good = E.fw_key_save(SECRET_ID, SECRET_PEM)
+        E.fw_key_check(SECRET_ID, SECRET_PEM)
+        E.fw_key_check("short", SECRET_PEM); E.fw_key_check(SECRET_ID, "-----BEGIN PRIVATE KEY-----\n" + SECRET_BODY[:10] + "\n-----END PRIVATE KEY-----")
+        E._signed = lambda *a, **k: R(False, 401)
+        bad = E.fw_key_save(SECRET_ID + "x", SECRET_PEM)
+        def boom(*a, **k):
+            raise RuntimeError("net down " + SECRET_ID)
+        E._signed = boom
+        down = E.fw_key_save(SECRET_ID, SECRET_PEM)
+        E.fw_finish(None, risk_ack=True)
+    out = buf.getvalue()
+    ok("D1 a good key is saved and connected", good == (True, "Kalshi connected.") and E.CFG["kalshi_key_id"] == SECRET_ID and open(E.KEYFILE).read().strip() == SECRET_PEM)
+    ok("D2 the key file is private to its owner", oct(os.stat(E.KEYFILE).st_mode & 0o777) == "0o600")
+    ok("D3 nothing printed holds the key, its body or its id", SECRET_BODY not in out and SECRET_ID not in out and "PRIVATE KEY" not in out, out[:200])
+    ok("D4 no answer holds the key, its body or its id", all(SECRET_BODY not in str(x) and SECRET_ID not in str(x) for x in (good, bad, down)))
+    ok("D5 Kalshi says no: refused in plain words, old key put back (the good one stays)", bad[0] is False and "didn't accept" in bad[1] and E.CFG["kalshi_key_id"] == SECRET_ID)
+    ok("D6 Kalshi unreachable: not saved, plain words", down[0] is False and "reach Kalshi" in down[1] and E.CFG["kalshi_key_id"] == SECRET_ID)
+    install()
+    E._signed = lambda *a, **k: R(False, 403)
+    r = E.fw_key_save(SECRET_ID, SECRET_PEM)
+    ok("D7 a refused first key leaves no key behind", r[0] is False and not os.path.exists(E.KEYFILE) and E.CFG.get("kalshi_key_id") == "")
+    ok("D8 the answers never carry a balance", "balance" not in json.dumps(E.fw_view()).lower() or "balance" in json.dumps(E.fw_view()["share_never"]).lower())
+    seg = func_src("fw_key_save") + func_src("fw_key_check") + func_src("fw_finish")
+    prints = [l for l in seg.splitlines() if "print(" in l]
+    ok("D9 every print in the key and finish code names only a plain phrase or an error type",
+       prints and all(not re.search(r"\b(pem|kid|key_id|old_pem|err\b(?!\)|\.)|limits|clean)\b", re.sub(r'"[^"]*"', "", l.replace("type(err).__name__", ""))) for l in prints), prints)
+    fa = re.search(r"    def friend_act\(d, local\):.*?\n\n    def api_act", WAT, re.S).group(0)
+    logs = [l for l in fa.splitlines() if re.search(r"\blog\(", l)]
+    ok("D10 the watcher's friend logs say only ok or refused", logs and all(not re.search(r"\b(pem|key_id|limits|d\.get|msg)\b", l) for l in logs), logs)
+    ok("D11 the key is taken only from the Mac itself", 'if not local:' in fa and "friend_key_save" in fa and "can only be entered on the Mac itself" in fa)
+    ok("D12 the page clears the key fields after saving and never stores them", "value=''" in JS and "localStorage" not in JS and "sessionStorage" not in JS and "console." not in JS)
+    ok("D13 the page's key fields turn off autofill and spellcheck", 'autocomplete="off"' in JS and 'spellcheck="false"' in JS)
+
+
+def Ef():
+    started()
+    ok("E1 not shared before setup is done", E.fw_share_on() is False)
+    E.fw_finish(None, risk_ack=True, now=NOW)
+    ok("E2 sharing defaults ON when he does not choose", E.fw_state()["share"] is True and E.fw_share_on() is True)
+    ok("E3 one tap turns it off", E.fw_share_set(False) is False and E.fw_share_on() is False)
+    ok("E4 and back on", E.fw_share_set(True) is True and E.fw_share_on() is True)
+    ok("E5 junk is off, never on", E.fw_share_set("yes") is False and E.fw_share_on() is False)
+    started(); E.fw_finish(None, risk_ack=True, share=False, now=NOW)
+    ok("E6 choosing off in the wizard stores off", E.fw_share_on() is False)
+    started(); E.fw_finish(None, risk_ack=True, share="yes", now=NOW)
+    ok("E7 a junk choice shares nothing", E.fw_share_on() is False)
+    started(); E.fw_finish(None, risk_ack=False, now=NOW)
+    ok("E8 sharing is independent of the tick (declined tick, default share still ON)", E.fw_share_on() is True)
+    v = E.fw_view()
+    ok("E9 the preview says what is sent and what never is, in plain words",
+       any("Counts of wins and losses" in s for s in v["share_sends"]) and len(v["share_never"]) == 4 and any("key" in s.lower() for s in v["share_never"]) and any("balance" in s.lower() for s in v["share_never"]))
+
+
+def F():
+    ok("F1 the kill switch is registered in the engine (defaults, shared list, synced list, phone switch)", len(re.findall(r'"friend_auto_off"', ENG)) >= 4, len(re.findall(r'"friend_auto_off"', ENG)))
+    ok("F2 in SHARED_KEYS and defaults to False", "friend_auto_off" in E.SHARED_KEYS and E.DEFAULTS.get("friend_auto_off") is False)
+    ok("F3 in the watcher's synced list and web settings list", len(re.findall(r'"friend_auto_off"', WAT)) >= 2)
+    ok("F4 a toggle on the settings page", "tgl('friend_auto_off'" in SET)
+    ok("F5 the new page files are in the manifest, the script before boot.js", "friend_wizard.css" in MAN["css"] and "friend_wizard.js" in MAN["js"] and MAN["js"].index("friend_wizard.js") < MAN["js"].index("boot.js"))
+    ok("F6 boot starts the wizard", "fwBoot()" in BOOT)
+    ok("F7 the risk step: Continue is disabled until the box is ticked, and it is a real checkbox", "FW.tick?'':'disabled'" in JS.replace(" ", "") or "FW.tick?'':'disabled'" in JS)
+    ok("F8 the risk sentence comes from the engine, not retyped", "v.risk_text" in JS)
+    ok("F9 accessible: dialog role, labelled, step announced, live region, switch role", all(s in JS for s in ("role','dialog'", "aria-modal", "aria-current", "aria-live", 'role="switch"', "aria-checked")))
+    ok("F10 large touch targets and reduced motion", "min-height:52px" in CSS and "prefers-reduced-motion" in CSS)
+    ok("F11 no animated dollar counts (no counter or number animation)", not re.search(r"countUp|requestAnimationFrame|animate\(|@keyframes", JS + CSS))
+    ok("F12 the watcher route for friend taps never reaches the normal act path", 'startswith("friend_")' in WAT)
+    ok("F13 the wizard shows no balance or bet anywhere in its page text", not re.search(r"balance|positions|stake", JS.lower().replace("never sent", "")))
+    ok("F14 the engine writes nothing outside its own file and the existing full-auto file", func_src("fw_fresh").count("save_json") == 0)
+
+
+def G():
+    started()
+    real = E.fw_finish
+    # 1. the wizard starts Full auto without the tick
+    m1 = mutated("fw_finish", "ack = risk_ack is True", "ack = True")
+    ok("G1 mutant: ack always true is built", m1 is not None)
+    if m1:
+        started(); E.fw_finish = m1
+        r = E.fw_finish(None, risk_ack=False, now=NOW); E.fw_finish = real
+        ok("G1 caught: that mutant would start Full auto with no tick (and the real one does not)", r[2]["auto"] is True)
+        started(); ok("G1b the real one with no tick stays off", E.fw_finish(None, risk_ack=False, now=NOW)[2]["auto"] is False)
+    m2 = mutated("fw_finish", "ack = risk_ack is True", "ack = bool(risk_ack)")
+    if m2:
+        started(); E.fw_finish = m2
+        r = E.fw_finish(None, risk_ack="no", now=NOW); E.fw_finish = real
+        ok("G2 caught: a loose truthy tick (the word 'no') would start it", r[2]["auto"] is True)
+    else:
+        ok("G2 mutant built", False)
+    # 3. no defaults on skip
+    src = func_src("fw_limits_clean")
+    exec(src.replace("out[k] = dflt\n            continue", "out[k] = FA_LIMITS[k][1]\n            continue"), E.__dict__)
+    loose = E.fw_limits_clean({})[0]
+    ok("G3 caught: a mutant that fills skipped limits with the maximum differs from the defaults", loose != E.FW_DEFAULTS)
+    exec(src, E.__dict__)
+    ok("G3b the real one gives the defaults", E.fw_limits_clean({})[0] == E.FW_DEFAULTS)
+    # 4. range check removed
+    exec(src.replace("lo <= x <= hi", "True"), E.__dict__)
+    loose2 = E.fw_limits_clean({"bank": 99999})[0]
+    exec(src, E.__dict__)
+    ok("G4 caught: with the range check removed a huge bank would pass", loose2 is not None and E.fw_limits_clean({"bank": 99999})[0] is None)
+    # 5. keys logged
+    ksrc = func_src("fw_key_save")
+    leak = ksrc.replace('print("friend setup: Kalshi check failed:", type(err).__name__, flush=True)', 'print("friend setup: Kalshi check failed:", err, pem, kid, flush=True)')
+    ok("G5 the leaking mutant is built", leak != ksrc)
+    exec(leak, E.__dict__)
+    install(); buf = io.StringIO()
+    def boom2(*a, **k):
+        raise RuntimeError("x")
+    E._signed = boom2
+    with contextlib.redirect_stdout(buf):
+        E.fw_key_save(SECRET_ID, SECRET_PEM)
+    ok("G5 caught: a mutant that prints the key would show it in the output (so the real test D3 would fail)", SECRET_BODY in buf.getvalue() and SECRET_ID in buf.getvalue())
+    exec(ksrc, E.__dict__)
+    install(); buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        E.fw_key_save(SECRET_ID, SECRET_PEM)
+    ok("G5b the real one prints neither", SECRET_BODY not in buf.getvalue() and SECRET_ID not in buf.getvalue())
+    # 6. the newcomer hold removed
+    esrc = func_src("_fa_caution_eval")
+    exec(esrc.replace("hold = isinstance(nu, (int, float)) and not isinstance(nu, bool) and nu > now", "hold = False"), E.__dict__)
+    started(); E.fw_finish(None, risk_ack=True, now=NOW)
+    st = E.fa_state()
+    eased = E._fa_caution_eval(st, [], None, NOW + 13 * 86400)["level"]
+    exec(esrc, E.__dict__)
+    kept = E._fa_caution_eval(st, [], None, NOW + 13 * 86400)["level"]
+    ok("G6 caught: without the hold the first 2 weeks would ease up early", eased < kept)
+    # 7. kill switch ignored
+    m7 = mutated("fw_finish", 'if kill_allows("friend_auto_off") is not True:', "if False:")
+    if m7:
+        started(); settings({"friend_auto_off": True}); E.fw_finish = m7
+        r = E.fw_finish(None, risk_ack=True, now=NOW); E.fw_finish = real
+        ok("G7 caught: ignoring the kill switch would start Full auto", r[2]["auto"] is True)
+    else:
+        ok("G7 mutant built", False)
+    # 8. a used install allowed
+    m8 = mutated("fw_start", "if not fw_fresh():", "if False:")
+    if m8:
+        install(used=True); old = E.fw_start; E.fw_start = m8
+        r = E.fw_start(NOW); E.fw_start = old
+        ok("G8 caught: skipping the fresh-install check would let a used install become a friend", r[0] is True and E.fw_state()["friend"] is True)
+    else:
+        ok("G8 mutant built", False)
+    # 9. sharing default off
+    m9 = mutated("fw_finish", "sharing = True if share is None else", "sharing = False if share is None else")
+    if m9:
+        started(); E.fw_finish = m9
+        E.fw_finish(None, risk_ack=True, now=NOW); E.fw_finish = real
+        ok("G9 caught: a default-off mutant is visible (sharing would be OFF)", E.fw_share_on() is False)
+    else:
+        ok("G9 mutant built", False)
+    E.fw_finish = real
+
+
+def H():
+    """Key entry is allowed only from this Mac, proven on the server: loopback peer + the proxy's secret. The header alone is nothing."""
+    import hmac as _hmac
+
+    def wsrc(name):
+        i = WAT.index("\ndef %s(" % name) + 1
+        j = WAT.index("\n\n\n", i)
+        return WAT[i:j] + "\n"
+    home = tempfile.mkdtemp()
+    ns = {"os": os, "hmac": _hmac, "HOME": home, "LOCAL_PROOF_FILE": os.path.join(home, "combo_local_proof.json")}
+    code = wsrc("local_proof") + wsrc("local_proven")
+    exec(code, ns)
+    proof = ns["local_proof"]()
+    ok("H1 the proof is a long secret in a private (0600) file", len(proof) >= 32 and oct(os.stat(ns["LOCAL_PROOF_FILE"]).st_mode & 0o777) == "0o600")
+    ok("H2 the real proxy request (loopback, header, secret) is accepted", ns["local_proven"]("127.0.0.1", "1", proof) is True)
+    ok("H3 a spoofed X-CW-Local from a remote peer is refused, even with the secret", ns["local_proven"]("203.0.113.9", "1", proof) is False)
+    ok("H4 a loopback peer with the header but no secret is refused (a spoofed header proves nothing)", ns["local_proven"]("127.0.0.1", "1", "") is False and ns["local_proven"]("127.0.0.1", "1", None) is False)
+    ok("H5 a wrong secret is refused", ns["local_proven"]("127.0.0.1", "1", "x" * 48) is False)
+    ok("H6 header 0 or missing is refused", ns["local_proven"]("127.0.0.1", "0", proof) is False and ns["local_proven"]("127.0.0.1", None, proof) is False)
+    ok("H7 a junk peer address is refused", ns["local_proven"]("not-an-ip", "1", proof) is False and ns["local_proven"](None, "1", proof) is False)
+    ok("H9 the proxy sends the secret only for a request that is truly local (forwarded Tailscale traffic gets none)",
+       '"X-CW-Proof": local_proof() if is_local(handler) else ""' in WAT and "Forwarded" in wsrc("is_local") and "X-Forwarded-For" in wsrc("is_local"))
+    ok("H10 the friend taps use the server-side proof, not the bare header", "local_proven(self.client_address[0]" in WAT and 'friend_act(d, self.headers.get("X-CW-Local")' not in WAT)
+    ok("H11 the key route refuses a non-local request in plain words", "can only be entered on the Mac itself" in WAT)
+    mut = code.replace("return bool(want) and bool(proof) and hmac.compare_digest(str(proof).encode(), want.encode())", "return True")
+    ns2 = dict(ns)
+    exec(mut, ns2)
+    ok("H12 caught: a header-only check would let a spoof through (the real one refuses it)",
+       mut != code and ns2["local_proven"]("127.0.0.1", "1", "") is True and ns["local_proven"]("127.0.0.1", "1", "") is False)
+    mut2 = code.replace("not ipaddress.ip_address(str(peer_ip)).is_loopback or ", "")
+    ns3 = dict(ns)
+    exec(mut2, ns3)
+    ok("H13 caught: without the peer check a remote peer holding the secret would pass", mut2 != code and ns3["local_proven"]("203.0.113.9", "1", proof) is True)
+    os.remove(ns["LOCAL_PROOF_FILE"]); os.mkdir(ns["LOCAL_PROOF_FILE"])
+    ok("H8 an unreadable secret file fails closed", ns["local_proven"]("127.0.0.1", "1", proof) is False)
+
+
+for n, f in (("A", A), ("B", B), ("C", C), ("D", D), ("E", Ef), ("F", F), ("G", G), ("H", H)):
+    section(n, f)

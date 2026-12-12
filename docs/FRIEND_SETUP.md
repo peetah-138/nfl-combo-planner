@@ -1,6 +1,6 @@
 # Set up your own Combo Planner in 6 steps (about 15 minutes)
 
-Status: design draft. Steps 1, 2 and 6 work today (the Combo Watcher app already installs the watcher and the Hub on a Mac). Steps 3 to 5 describe the guided first-run that is still to be built (see `docs/design/shared_intelligence.md`, build list PR A). Until then the app asks for the same things one by one.
+Status: the first-run wizard for steps 3 to 5 is built (`friend_wizard.js`, tests in `t_friend_wizard.py`); the sharing export itself is not built yet, so the sharing switch only stores your choice. Earlier status: design draft. Steps 1, 2 and 6 work today (the Combo Watcher app already installs the watcher and the Hub on a Mac). Steps 3 to 5 describe the guided first-run that is still to be built (see `docs/design/shared_intelligence.md`, build list PR A). Until then the app asks for the same things one by one.
 
 This is YOUR copy. It runs on YOUR computer, with YOUR Kalshi account and YOUR money. Nothing of anyone else's is shared with it: not their keys, not their balance, not their bets. The only thing the two of you share is anonymous "what worked" numbers, both ways, which you can switch off in one tap (Step 5).
 
@@ -63,3 +63,6 @@ Open Combo Watcher and tap **Update**. It checks the version, installs only a co
 - "Kalshi not connected": re-run Step 3 with a fresh key.
 - Nothing is buying: that is often correct. It only buys when it likes a price, and Pause, the daily cap or the loss limit may be on. The main screen says in words what is blocking it.
 - Anything about money you do not understand: tap Pause first, ask questions after.
+
+
+The first-run wizard opens by itself only on a copy set up for a friend: start the app with CW_FRIEND_SETUP=1, or create an empty file named combo_friend_invite in the app folder. A normal fresh install is never shown it.

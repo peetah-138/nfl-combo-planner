@@ -143,6 +143,12 @@ Real money is involved. Pete uses it daily.
 5. Latency arbitrage is not pursued.
 6. **Full auto with $300** (it picks, times, buys, sells alone) only after the paper panel clears the gate:
    50+ settled bets, ahead overall, most days up (≥ 55%), CLV ≥ 0. Pete chose 50.
+   **One Pete-approved exception (D2): the friend profile.** A brand-new install that finishes the first-run friend wizard
+   (`fw_finish`, web page `friend_wizard.js`) may start Full auto without the paper gate, recorded as `gate: "overridden"` and
+   `friend_profile: true`. Only after the one risk tick (a strict `is True`), only on a FRESH install (Full auto never on, no real
+   panel bet ever; Pete's own copy is never fresh), inside the limits the friend chose (or the small defaults: $50 bankroll, $5
+   a day, $5 daily loss, slow down after 3 losses, 3 open), at the smallest size (25%) for the first 14 days, behind the kill
+   switch `friend_auto_off`, and failing closed on any unreadable read. It never applies to any other profile.
 7. Never price or buy a combo other than the one on Pete's screen (the quote API checks the leg tickers the page sends).
 8. A buy whose outcome is unknown is marked "check" and **never retried** (no double buys).
 9. **The dev Mac never gets the Kalshi key, `~/combowatch`, a copy of the history database file or any `combo_*.json` file.** It **may**
@@ -1434,6 +1440,12 @@ Tests: `t_buypath482.py` (date window, full-game-total names, `line_pass` refusa
     unchanged), `test_reprice_ui.py` (390px). `t_inplay_exit.py`'s offer case stubs the book and expects "no fair price".
 
 #### Full auto: the real master switch, OFF by default (issue #7)
+
+**Friend first-run wizard (`fw_*`, `combo_friend.json`).** Welcome, Kalshi key (only entered on the Mac itself; checked with one
+read-only call; the old key is put back if Kalshi says no), limits (small defaults filled in), one risk tick, sharing (ON by
+default, one tap off, stored only until the exporter exists), go. Limits are written through `fa_set(limits=...)`, so they clamp
+exactly like Settings. Nothing about the key, key id, balance or bets is ever logged or returned. No tick = everything saved,
+Full auto stays OFF (it is not conf-paused: the web page has no resume tap). Tests: `tests/suite/t_friend_wizard.py`.
 
 **Section:** "The $300 full-auto experiment" (ROADMAP) / "The daily panel"
 
