@@ -63,6 +63,11 @@ single-game take-profit ceiling, because both have the largest effect on a sale 
 above is by risk, not by size of the prize; choose between 1 and 4 by what the proof board shows for `chooser`,
 `hold_veto` and `early_cut`. Do not retire any bar while its feature reads COLLECTING with no number.
 
+## Retired so far
+
+- `HEDGE_LOCK_SHARE` as the chooser's hedge prefilter (kill switch `hedge_share_off`, see `docs/changes/retire-hedge-share.md`). The constant stays as the
+  fail-closed fallback and for the rules' own auto-hedge. Graduated, not proven: read the proof board on the Air before growing the slice.
+
 ## Gate for each retirement
 
 A bar is retired only when the proof board (`tools/proof_board.py`) shows the replacing rule PROVE with a net-cents range
