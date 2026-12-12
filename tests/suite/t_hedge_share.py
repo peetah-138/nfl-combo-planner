@@ -86,7 +86,7 @@ RH = {"v": True}
 def inputs(whole, locked=14.0, h=None):
     OFF["o"] = offer(whole) if whole is not None else None
     HG["hg"] = dict(HG["hg"], locked=locked)
-    return E._chooser_inputs(T, dict(h or H), NOW, retired_hedge=RH["v"])
+    return E._chooser_inputs_x(T, dict(h or H), NOW, False, RH["v"])
 
 
 def sec_a():
@@ -176,16 +176,16 @@ RET_TAIL = " or (retired_hedge and hedge_share_retired(inp)))"
 
 def old_inputs():
     """_chooser_inputs exactly as it was before this change: the retire hook removed from the bar expression."""
-    src = func_src("_chooser_inputs")
+    src = func_src("_chooser_inputs_x")
     assert src.count(RET_TAIL) == 1
     exec(src.replace(RET_TAIL, ")"), E.__dict__)
-    return E._chooser_inputs
+    return E._chooser_inputs_x
 
 
 def sec_d():
-    real = E._chooser_inputs
+    real = E._chooser_inputs_x
     old = old_inputs()
-    E._chooser_inputs = real
+    E._chooser_inputs_x = real
     settings({K: True})
     n, same = 0, True
     for whole in (None, 5.0, 10.0, 14.0, 14.5, 14.7, 15.0, 16.0, 20.0):
@@ -220,7 +220,7 @@ def sec_d():
                         same2 = False
     SLIP["v"] = 0.8
     ok("D switch ON, default callers: %d grid points identical to the original (hedge cannot starve a sale)" % n2, same2 and n2 > 100)
-    ok("D only the hedge pick asks for the retired hedge (one call site)", ENG.count("retired_hedge=True") == 1 and "_chooser_inputs(t, hh, now, retired_hedge=True)" in func_src("chooser_hedge_pick"))
+    ok("D only the hedge pick asks for the retired hedge (one call site)", ENG.count("now, False, True)") == 1 and "_chooser_inputs_x(t, hh, now, False, True)" in func_src("chooser_hedge_pick"))
     settings()
 
 
@@ -275,36 +275,36 @@ def sec_f():
     m = mutated("hedge_share_retired", "    except Exception:\n        return False", "    except Exception:\n        return True")
     ok("F mutant: error handler returns True -> caught", m is not None and m(Boom(FULL)) is True and E.hedge_share_retired(Boom(FULL)) is False)
     # the prefilter dropped unconditionally in _chooser_inputs
-    real = E._chooser_inputs
-    src = func_src("_chooser_inputs")
+    real = E._chooser_inputs_x
+    src = func_src("_chooser_inputs_x")
     old = "(whole is None or hedge_beats(hg, whole, tks)" + RET_TAIL
     assert src.count(old) == 1
     exec(src.replace(old, "True"), E.__dict__)
-    mm = E._chooser_inputs
-    E._chooser_inputs = real
+    mm = E._chooser_inputs_x
+    E._chooser_inputs_x = real
     settings({K: True}); OFF["o"] = offer(16.0); HG["hg"] = dict(HG["hg"], locked=14.0)
-    ok("F mutant: bar dropped for everyone -> caught (off must keep the bar)", mm(T, dict(H), NOW, retired_hedge=True)["hedge_c"] is not None and real(T, dict(H), NOW, retired_hedge=True)["hedge_c"] is None)
+    ok("F mutant: bar dropped for everyone -> caught (off must keep the bar)", mm(T, dict(H), NOW, False, True)["hedge_c"] is not None and real(T, dict(H), NOW, False, True)["hedge_c"] is None)
     exec(src.replace(old, "(whole is None or hedge_beats(hg, whole, tks))"), E.__dict__)
-    mm = E._chooser_inputs
-    E._chooser_inputs = real
+    mm = E._chooser_inputs_x
+    E._chooser_inputs_x = real
     settings()
-    ok("F mutant: retirement removed -> caught (on must show the hedge)", mm(T, dict(H), NOW, retired_hedge=True)["hedge_c"] is None and real(T, dict(H), NOW, retired_hedge=True)["hedge_c"] is not None)
+    ok("F mutant: retirement removed -> caught (on must show the hedge)", mm(T, dict(H), NOW, False, True)["hedge_c"] is None and real(T, dict(H), NOW, False, True)["hedge_c"] is not None)
     # (structural) a hedge offered to ordinary callers would let an unplaceable hedge stand a sale down
     settings(); OFF["o"] = offer(16.0); HG["hg"] = dict(HG["hg"], locked=14.0)
     exec(src.replace("(retired_hedge and hedge_share_retired(inp))", "hedge_share_retired(inp)"), E.__dict__)
-    mm = E._chooser_inputs
-    E._chooser_inputs = real
+    mm = E._chooser_inputs_x
+    E._chooser_inputs_x = real
     ok("F mutant: retired hedge offered to every caller -> caught", mm(T, dict(H), NOW)["hedge_c"] is not None and real(T, dict(H), NOW)["hedge_c"] is None)
-    exec(src.replace("retired_hedge=False)", "retired_hedge=True)"), E.__dict__)
-    mm = E._chooser_inputs
-    E._chooser_inputs = real
+    exec(src.replace("retired_hedge=False):", "retired_hedge=True):"), E.__dict__)
+    mm = E._chooser_inputs_x
+    E._chooser_inputs_x = real
     ok("F mutant: retired_hedge defaults on -> caught", mm(T, dict(H), NOW)["hedge_c"] is not None and real(T, dict(H), NOW)["hedge_c"] is None)
     # the floor mutant: the cap check removed shows the floor test would catch it
     exec(src.replace("and hg[\"cost\"] <= hedge_cap_now()", ""), E.__dict__)
-    mm = E._chooser_inputs
-    E._chooser_inputs = real
+    mm = E._chooser_inputs_x
+    E._chooser_inputs_x = real
     CAP["v"] = 1.0
-    ok("F mutant: hedge cap dropped -> caught", mm(T, dict(H), NOW, retired_hedge=True)["hedge_c"] is not None and real(T, dict(H), NOW, retired_hedge=True)["hedge_c"] is None)
+    ok("F mutant: hedge cap dropped -> caught", mm(T, dict(H), NOW, False, True)["hedge_c"] is not None and real(T, dict(H), NOW, False, True)["hedge_c"] is None)
     CAP["v"] = 5.0
     settings()
 

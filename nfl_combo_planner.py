@@ -41152,7 +41152,13 @@ def hedge_share_retired(inp):
         return False
 
 
-def _chooser_inputs(t, h, now=None, probe_ok=False, retired_hedge=False):
+def _chooser_inputs(t, h, now=None, probe_ok=False):
+    """The facts `combo_decide` needs for one held combo (see `_chooser_inputs_x`). Every caller but `chooser_hedge_pick` comes through here, so none of
+    them is ever shown a hedge the old 95% bar kept out: a hedge that cannot be placed can never make a sale stand down."""
+    return _chooser_inputs_x(t, h, now, probe_ok, False)
+
+
+def _chooser_inputs_x(t, h, now=None, probe_ok=False, retired_hedge=False):
     """The facts `combo_decide` needs for one held combo, read from memory only (never a fetch, a file write, a confirm counter or a log).
     `probe_ok` (only the record-only chooser_cycle and the ask nominee chooser_ask_nominee pass it): when no real sell offer is held, a fresh chooser-probe offer fills bid_c and
     slip so the row carries evidence. Every decision path (live sell, cut, hedge, double down) keeps the default and sees real offers only."""
@@ -43543,7 +43549,7 @@ def chooser_hedge_pick(t, h, now=None):
         hh = h if src == "gate" else _grad_shrunk(t, h)[0]
         if hh is None:
             return None
-        inp = _chooser_inputs(t, hh, now, retired_hedge=True)
+        inp = _chooser_inputs_x(t, hh, now, False, True)
         if not inp.get("live"):
             return None
         dec = combo_decide(inp, {"edge_c": CHOOSER["edge_c"]})
