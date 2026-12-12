@@ -47,7 +47,7 @@ def main_t():
     with gzip.open(os.path.join(d, DAY + "_1.json.gz"), "wt") as f:
         json.dump({"schema": 1, "kind": "ticks", "pseudo": IDS[0], "day": DAY, "ticks": [{"t": 1, "league": "nba", "game": "KXNBAGAME-26DEC01LALBOS", "mk": "x", "bid": 1, "ask": 2}] * 3, "games": []}, f)
     before = snapshot(pool)
-    body, bad = PA.build_body(pool, NOW)
+    body, bad = PA.build_body(pool, NOW, IDS)
     ok("three installs pooled", body["installs"] == 3 and len(body["cells"]) == 1 and body["cells"][0]["n"] == 180 and bad == 0, body)
     c = body["cells"][0]
     ok("mean from the sums and every install agrees", abs(c["mean"] + 0.4) < 1e-6 and c["agree"] is True and c["installs"] == 3 and c["se"] > 0, c)
@@ -63,12 +63,12 @@ def main_t():
     # one install that disagrees: not a skip candidate
     p2 = tempfile.mkdtemp()
     upload(p2, IDS[0], [cell()]); upload(p2, IDS[1], [cell()]); upload(p2, IDS[2], [cell(mean=0.3)])
-    b2, _ = PA.build_body(p2, NOW)
+    b2, _ = PA.build_body(p2, NOW, IDS)
     ok("an install that disagrees blocks agree", b2["cells"][0]["agree"] is False and E.sp_pooled_verdict(b2["cells"][0])[0] is False)
     # only the newest file per install counts
     p3 = tempfile.mkdtemp()
     upload(p3, IDS[0], [cell(n=40)], day="2026-12-01"); upload(p3, IDS[0], [cell(n=50)], day=DAY)
-    b3, _ = PA.build_body(p3, NOW)
+    b3, _ = PA.build_body(p3, NOW, IDS)
     ok("overlapping windows are not double counted (newest file per install)", b3["cells"][0]["n"] == 50, b3["cells"])
     # strict: junk is ignored whole
     p4 = tempfile.mkdtemp()
@@ -80,17 +80,24 @@ def main_t():
     upload(p4, "eeeeeeeeeeeeeeee", [cell(n=60)], day="2999-01-01")              # future day
     d = os.path.join(p4, "contrib", "dddddddddddddddd"); os.makedirs(d)
     json.dump({"schema": 1, "kind": "cells", "pseudo": IDS[0], "day": DAY, "cells": [cell()]}, open(os.path.join(d, DAY + ".json"), "w"))  # pseudonym does not match folder
-    b4, bad4 = PA.build_body(p4, NOW)
+    b4, bad4 = PA.build_body(p4, NOW, IDS + ["eeeeeeeeeeeeeeee", "dddddddddddddddd", "ffffffffffffffff"])
     ok("junk and non-allow-listed uploads ignored, only the clean one counts", b4["installs"] == 1 and b4["cells"][0]["n"] == 60 and bad4 >= 5, (b4["installs"], bad4))
     # CLI
-    keyf = os.path.join(tempfile.mkdtemp(), "k.key")
+    kd = tempfile.mkdtemp(); knownf = os.path.join(kd, "known.json")
+    r = subprocess.run([sys.executable, os.path.join(REPO, "tools", "pool_analyze.py"), "--known", knownf, "--approve", "nonsense"], capture_output=True, text=True)
+    ok("approve refuses a non-pseudonym", r.returncode == 1 and not os.path.exists(knownf))
+    r = subprocess.run([sys.executable, os.path.join(REPO, "tools", "pool_analyze.py"), "--known", knownf, "--pool", pool, "--dry-run", "--now", str(NOW)], capture_output=True, text=True)
+    ok("nobody approved yet = nothing pooled, new installs listed as pending", "installs=0" in r.stdout and "pending_approval" in r.stdout and IDS[0] in r.stdout, r.stdout)
+    r = subprocess.run([sys.executable, os.path.join(REPO, "tools", "pool_analyze.py"), "--known", knownf, "--approve"] + IDS, capture_output=True, text=True)
+    ok("approve is explicit and recorded", r.returncode == 0 and json.load(open(knownf)) == sorted(IDS))
+    keyf = os.path.join(kd, "k.key")
     r = subprocess.run([sys.executable, os.path.join(REPO, "tools", "pool_analyze.py"), "--init-key", keyf], capture_output=True, text=True)
     ok("init-key makes a private file (0600) and prints only the public key", r.returncode == 0 and (os.stat(keyf).st_mode & 0o777) == 0o600 and "RESULT analyst_key" in r.stdout and open(keyf).read().strip() not in r.stdout, r.stdout)
     r = subprocess.run([sys.executable, os.path.join(REPO, "tools", "pool_analyze.py"), "--init-key", keyf], capture_output=True, text=True)
     ok("init-key never overwrites", r.returncode == 1 and "REFUSED" in r.stdout)
     pub2 = [w for w in subprocess.run([sys.executable, os.path.join(REPO, "tools", "pool_analyze.py"), "--init-key", keyf + "2"], capture_output=True, text=True).stdout.split() if len(w) == 64][-1]
     keyf2 = keyf + "2"
-    r = subprocess.run([sys.executable, os.path.join(REPO, "tools", "pool_analyze.py"), "--pool", pool, "--key", keyf2, "--now", str(NOW)], capture_output=True, text=True)
+    r = subprocess.run([sys.executable, os.path.join(REPO, "tools", "pool_analyze.py"), "--pool", pool, "--known", knownf, "--key", keyf2, "--now", str(NOW)], capture_output=True, text=True)
     packf = os.path.join(pool, "pack", "analysis_pack.json")
     ok("CLI writes the signed pack and RESULT lines (counts only)", r.returncode == 0 and os.path.exists(packf) and "RESULT pool_pack installs=3" in r.stdout and "$" not in r.stdout, r.stdout + r.stderr)
     E.HERE = tempfile.mkdtemp(); E.MAIN_SAVED = os.path.join(E.HERE, "s.json"); open(E.MAIN_SAVED, "w").write("{}")
@@ -99,9 +106,9 @@ def main_t():
     after = snapshot(pool)
     changed = [p for p in after if p in before and after[p] != before[p]]
     ok("the CLI only ever wrote pack/", not changed and [p for p in after if p not in before] == [packf], changed)
-    r = subprocess.run([sys.executable, os.path.join(REPO, "tools", "pool_analyze.py"), "--pool", pool, "--dry-run", "--now", str(NOW)], capture_output=True, text=True)
+    r = subprocess.run([sys.executable, os.path.join(REPO, "tools", "pool_analyze.py"), "--pool", pool, "--known", knownf, "--dry-run", "--now", str(NOW)], capture_output=True, text=True)
     ok("dry run needs no key", r.returncode == 0 and "pool_cell nba combo" in r.stdout)
-    r = subprocess.run([sys.executable, os.path.join(REPO, "tools", "pool_analyze.py"), "--pool", pool, "--now", str(NOW)], capture_output=True, text=True)
+    r = subprocess.run([sys.executable, os.path.join(REPO, "tools", "pool_analyze.py"), "--pool", pool, "--known", knownf, "--now", str(NOW)], capture_output=True, text=True)
     ok("an unsigned pack is never written", r.returncode == 1 and "ERROR no --key" in r.stdout)
     # the validation mirrors the engine's
     good = {"schema": 1, "kind": "cells", "pseudo": IDS[0], "day": DAY, "cells": [cell()]}
@@ -112,6 +119,24 @@ def main_t():
         a = PA.clean_cells_file(json.loads(json.dumps(rec)), IDS[0], NOW) is not None
         b = E.sp_clean_batch(json.loads(json.dumps(rec))) is not None and all(E.sp_clean_cell(c) for c in rec.get("cells", [])) and set(rec) == set(E.SP_TOP["cells"]) and rec["kind"] == "cells" and rec["schema"] == 1
         ok("analyst and planner agree on: " + nm, a == b, (a, b))
+    # forged and inflated contributors
+    FAKE = "badbadbadbadbad0"
+    p5 = tempfile.mkdtemp()
+    upload(p5, IDS[0], [cell()]); upload(p5, IDS[1], [cell()]); upload(p5, FAKE, [cell(n=100000, mean=0.9, days=90)])
+    b5, bad5 = PA.build_body(p5, NOW, IDS[:2])
+    ok("an unknown pseudonym is ignored (never counted)", b5["installs"] == 2 and b5["cells"][0]["n"] == 120 and bad5 >= 1, b5["cells"])
+    b5n, _ = PA.build_body(p5, NOW, None)
+    ok("no approved list at all = nothing pooled", b5n["installs"] == 0 and b5n["cells"] == [])
+    p6 = tempfile.mkdtemp(); upload(p6, IDS[0], [cell(n=500)])
+    b6, _ = PA.build_body(p6, NOW, IDS)
+    ok("one install alone can never make a cell agree", b6["cells"][0]["agree"] is False and E.sp_pooled_verdict(dict(b6["cells"][0]))[0] is False, b6["cells"])
+    p7 = tempfile.mkdtemp(); upload(p7, IDS[0], [cell(n=9_000_000, days=400, mean=-0.5)]); upload(p7, IDS[1], [cell(n=40, mean=-0.3)])
+    b7, _ = PA.build_body(p7, NOW, IDS)
+    ok("an inflated n is capped (its weight is bounded)", b7["cells"][0]["n"] <= PA.CAP_N + 40 and b7["cells"][0]["days"] <= PA.CAP_DAYS, b7["cells"])
+    ok("capped sums keep the mean (scaled, not distorted)", abs(b7["cells"][0]["mean"] - (-0.5 * 300 + -0.3 * 40) / 340) < 1e-3, b7["cells"][0])
+    p8 = tempfile.mkdtemp(); upload(p8, IDS[0], [cell(n=100000, mean=-0.6)]); upload(p8, IDS[1], [cell(n=25, mean=0.2)])
+    b8, _ = PA.build_body(p8, NOW, IDS)
+    ok("a huge install cannot outvote a disagreeing one into a skip", b8["cells"][0]["agree"] is False)
     # mutants of the analyst
     src = open(os.path.join(REPO, "tools", "pool_analyze.py")).read()
     def mut(old, new):
@@ -120,9 +145,15 @@ def main_t():
     m = mut("set(raw) != set(TOP_CELLS) or ", "")
     ok("mutant (extra fields allowed) caught", m["clean_cells_file"](dict(good, balance=5), IDS[0], NOW) is not None)
     m = mut("x[\"neg\"].append(c[\"s\"] / c[\"n\"] < 0)", "x[\"neg\"].append(True)")
-    ok("mutant (disagreeing install ignored) caught", m["pool_cells"](m["read_pool"](p2, NOW)[0])[0]["agree"] is True)
+    ok("mutant (disagreeing install ignored) caught", m["pool_cells"](m["read_pool"](p2, NOW, IDS)[0])[0]["agree"] is True)
     m = mut("if pseudo not in newest or day > newest[pseudo][0]:", "if pseudo not in newest or day < newest[pseudo][0]:")
-    ok("mutant (oldest file kept, not the newest) caught", m["read_pool"](p3, NOW)[0][IDS[0]][1][0]["n"] != 50)
+    ok("mutant (oldest file kept, not the newest) caught", m["read_pool"](p3, NOW, IDS)[0][IDS[0]][1][0]["n"] != 50)
+    m = mut("or pseudo not in known:\n            bad += 1", "or False:\n            bad += 1")
+    ok("mutant (unknown pseudonym trusted) caught", m["build_body"](p5, NOW, IDS[:2])[0]["installs"] == 3)
+    m = mut("f = min(1.0, CAP_N / c[\"n\"])", "f = 1.0")
+    ok("mutant (no per-install cap) caught", m["build_body"](p7, NOW, IDS)[0]["cells"][0]["n"] > 1000)
+    m = mut("len(x[\"neg\"]) >= MIN_INSTALLS and all", "len(x[\"neg\"]) >= 1 and all")
+    ok("mutant (one install can swing a verdict) caught", m["build_body"](p6, NOW, IDS)[0]["cells"][0]["agree"] is True)
     m = mut("or raw[\"pseudo\"] != pseudo:\n            return None\n        day", "or False:\n            return None\n        day")
     ok("mutant (folder/pseudonym mismatch allowed) caught", m["clean_cells_file"](dict(good, pseudo=IDS[1]), IDS[0], NOW) is not None)
 

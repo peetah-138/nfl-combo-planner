@@ -26,6 +26,10 @@ CELL_F = ("type", "league", "n", "wins", "days", "sum_r", "sum_r2")
 TOP_CELLS = ("schema", "kind", "pseudo", "day", "cells")
 TOP_TICKS = ("schema", "kind", "pseudo", "day", "ticks", "games")
 MAX_BYTES = 5_000_000
+CAP_N = 300          # one install's bets in one cell never count for more than this (its sums are scaled down to match): a forged or inflated claim cannot dominate
+CAP_DAYS = 90
+CAP_TICK_ROWS = 20000  # per tick file, per install, for coverage counts
+MIN_INSTALLS = 2     # a cell can only be called "agreed losing" with at least this many distinct APPROVED installs holding 20+ bets in it
 
 
 def num(v, lo, hi, integer=False):
@@ -61,12 +65,15 @@ def clean_cells_file(raw, pseudo, now):
         return None
 
 
-def read_pool(pool, now):
-    """({pseudo: (day, cells)}, [input file hashes], held_back_count, {league: {games, rows}}). Read-only."""
+def read_pool(pool, now, known=None):
+    """({pseudo: (day, cells)}, [input file hashes], held_back_count, {league: {games, rows}}). Read-only.
+    `known` = the analyst's approved pseudonyms. A pseudonym not in it is IGNORED (counted as held back, never read as evidence): a forged contributor
+    cannot steer the pool. None/empty = nobody approved = nothing is pooled (fail closed)."""
+    known = set(known or ())
     newest, hashes, bad, cov = {}, [], 0, {}
     base = os.path.join(pool, "contrib")
     for pseudo in sorted(os.listdir(base)) if os.path.isdir(base) else []:
-        if not PSEUDO.match(pseudo):
+        if not PSEUDO.match(pseudo) or pseudo not in known:
             bad += 1
             continue
         for fn in sorted(os.listdir(os.path.join(base, pseudo))):
@@ -89,7 +96,7 @@ def read_pool(pool, now):
         hashes.append(h)
     tbase = os.path.join(pool, "ticks")
     for pseudo in sorted(os.listdir(tbase)) if os.path.isdir(tbase) else []:
-        if not PSEUDO.match(pseudo):
+        if not PSEUDO.match(pseudo) or pseudo not in known:
             continue
         for fn in sorted(os.listdir(os.path.join(tbase, pseudo))):
             p = os.path.join(tbase, pseudo, fn)
@@ -100,7 +107,7 @@ def read_pool(pool, now):
                 if not isinstance(raw, dict) or set(raw) != set(TOP_TICKS) or raw["kind"] != "ticks" or raw["pseudo"] != pseudo:
                     bad += 1
                     continue
-                for t in raw["ticks"]:
+                for t in raw["ticks"][:CAP_TICK_ROWS]:
                     if isinstance(t, dict) and isinstance(t.get("league"), str) and LEAGUE.match(t["league"]):
                         c = cov.setdefault(t["league"], {"games": set(), "rows": 0})
                         c["rows"] += 1
@@ -120,8 +127,9 @@ def pool_cells(newest):
     for pseudo, (_d, cells, _p, _h) in newest.items():
         for c in cells:
             x = g.setdefault((c["type"], c["league"]), {"n": 0, "wins": 0, "s": 0.0, "q": 0.0, "days": 0, "ids": [], "neg": []})
-            x["n"] += c["n"]; x["wins"] += c["wins"]; x["s"] += c["s"]; x["q"] += c["q"]
-            x["days"] = max(x["days"], c["days"])
+            f = min(1.0, CAP_N / c["n"])          # per-install weight cap: sums, wins and n all scaled by the same factor
+            x["n"] += int(round(c["n"] * f)); x["wins"] += int(round(c["wins"] * f)); x["s"] += c["s"] * f; x["q"] += c["q"] * f
+            x["days"] = max(x["days"], min(c["days"], CAP_DAYS))
             x["ids"].append(pseudo)
             if c["n"] >= 20:
                 x["neg"].append(c["s"] / c["n"] < 0)
@@ -131,12 +139,12 @@ def pool_cells(newest):
         mean = x["s"] / n
         var = max(0.0, (x["q"] - n * mean * mean) / (n - 1)) if n > 1 else 0.0
         out.append({"type": typ, "league": lg, "n": n, "wins": x["wins"], "days": x["days"], "installs": len(x["ids"]),
-                    "mean": round(max(-1.0, min(10.0, mean)), 6), "se": round(min(100.0, math.sqrt(var / n)), 6), "agree": bool(x["neg"]) and all(x["neg"])})
+                    "mean": round(max(-1.0, min(10.0, mean)), 6), "se": round(min(100.0, math.sqrt(var / n)), 6), "agree": len(x["neg"]) >= MIN_INSTALLS and all(x["neg"])})
     return out
 
 
-def build_body(pool, now):
-    newest, hashes, bad, coverage = read_pool(pool, now)
+def build_body(pool, now, known=None):
+    newest, hashes, bad, coverage = read_pool(pool, now, known)
     cells = pool_cells(newest)
     return {"schema": SCHEMA, "kind": "pack", "built": int(now), "valid_until": int(now) + VALID,
             "pool_hash": hashlib.sha256("\n".join(sorted(hashes)).encode()).hexdigest(), "installs": len(newest), "cells": cells, "coverage": coverage}, bad
@@ -222,18 +230,45 @@ def init_key(path):
     return 0
 
 
+def load_known(path):
+    """The approved pseudonyms (a JSON list), or [] when the file is missing or junk: nobody is trusted until approved."""
+    try:
+        v = json.load(open(path))
+        return sorted({x for x in v if isinstance(x, str) and PSEUDO.match(x)}) if isinstance(v, list) else []
+    except Exception:
+        return []
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--pool"), ap.add_argument("--key"), ap.add_argument("--init-key"), ap.add_argument("--now", type=float)
+    ap.add_argument("--known", help="the analyst's approved-installs file (JSON list of pseudonyms), kept on the analyst's machine, NOT in the pool; default ~/combo_pool_known.json")
+    ap.add_argument("--approve", nargs="+", metavar="ID", help="explicitly approve these pseudonyms (the only way an install is ever trusted)")
     ap.add_argument("--dry-run", action="store_true"), ap.add_argument("--push", action="store_true")
     a = ap.parse_args(argv)
     if a.init_key:
         return init_key(os.path.expanduser(a.init_key))
+    kp = os.path.expanduser(a.known or "~/combo_pool_known.json")
+    known = load_known(kp)
+    if a.approve:
+        bad_ids = [i for i in a.approve if not PSEUDO.match(i)]
+        if bad_ids:
+            print("RESULT approve ERROR not a pseudonym: " + ",".join(bad_ids))
+            return 1
+        known = sorted(set(known) | set(a.approve))
+        with open(kp, "w") as f:
+            json.dump(known, f)
+        print("RESULT approved %d install(s); %d approved in total" % (len(a.approve), len(known)))
+        return 0
     if not a.pool or not os.path.isdir(a.pool):
         print("RESULT pool_pack ERROR no pool folder")
         return 1
     now = a.now or time.time()
-    body, bad = build_body(a.pool, now)
+    body, bad = build_body(a.pool, now, known)
+    pending = sorted(p for p in (os.listdir(os.path.join(a.pool, "contrib")) if os.path.isdir(os.path.join(a.pool, "contrib")) else [])
+                     if PSEUDO.match(p) and p not in set(known))
+    if pending:
+        print("RESULT pending_approval %s (ignored until you run --approve ID)" % ",".join(pending))
     skips = [c for c in body["cells"] if c["agree"] and c["mean"] < 0]
     print("RESULT pool_pack installs=%d cells=%d losing_agreed=%d files_ignored=%d valid_days=%d" % (body["installs"], len(body["cells"]), len(skips), bad, VALID // 86400))
     for c in body["cells"]:

@@ -14,7 +14,8 @@ Both planners (Pete's and the friend's) swap anonymous "what worked" numbers and
 3. In each install's `~/combowatch/combo_sharedpool.json` (git-ignored, like the other `combo_*.json`):
    `{"remote": "https://github.com/<you>/combo-shared-pool", "analyst_pubkey": "<the printed public key>"}`
    The machine needs a git login that can push to that repo (the usual `gh auth login` or a deploy key). Instead of `remote` you may set `"dir": "/path/to/a/synced/folder"` (any shared folder); the same layout is used.
-4. On the Air, clone the pool repo, then run nightly (cron or a launchd job):
+4. Approve installs. The analyst trusts ONLY pseudonyms you approve, kept in `~/combo_pool_known.json` on the Air (never in the pool repo). Each night's run prints `RESULT pending_approval <id>` for any new folder; check it is your friend's or yours, then `python3 tools/pool_analyze.py --approve <id>`. Unapproved folders are ignored entirely, so a stranger who somehow got write access to the pool cannot steer anything.
+5. On the Air, clone the pool repo, then run nightly (cron or a launchd job):
    `python3 tools/pool_analyze.py --pool ~/combo-shared-pool --key ~/combo_analyst.key --push`
 
 ## Layout of the pool
@@ -24,3 +25,8 @@ Both planners (Pete's and the friend's) swap anonymous "what worked" numbers and
 
 ## What comes back, and the money rule
 The pack lists, per league and bet type, the pooled counts and a mean return with its uncertainty. The planner re-decides every cell itself: a cell is added to the cell skip only if there are at least 40 bets on 5 days from at least 2 installs, every contributing install loses in it, and the mean is clearly negative with a margin. That can only make Full auto leave OUT more bets (the same recovery share as the cell skip applies). It never adds a bet, raises a stake, or loosens any gate, and each person's own outer limits and kill switches stay in charge. A pack that is unsigned, signed by another key, malformed in any field, from a newer version, or older than its expiry is ignored. Turning the switch on Settings off drops pooled numbers immediately.
+
+## Poisoning guards (analyst side)
+- Approved installs only (above). A cell is called "agreed losing" only when at least 2 approved installs, each with 20+ bets, all lose in it; one install alone can never produce a skip.
+- Per-install weight cap: one install counts for at most 300 bets and 90 days in a cell (its sums are scaled to match), and at most 20,000 tick rows per file, so an inflated claim cannot dominate.
+- The planner re-checks everything itself (signature, exact fields, 40+ bets, 5+ days, 2+ installs, clearly negative) and the only effect is leaving out more bets.
