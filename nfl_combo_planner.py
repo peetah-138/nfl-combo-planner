@@ -2899,6 +2899,7 @@ MONEY_FP = {"v": None, "pb": None}     # this copy's last account fingerprints (
                                        # "v" = combos + positions + balance (complete reads only), "pb" = positions + balance
 MONEY_FAIL_AT = {}                     # (ticker, result) -> when a failed (nothing sold) cash-out last stamped (#271)
 MONEY_FAIL_GAP = 60                    # seconds: a failed cash-out repeated every pass stamps at most this often
+HUB_READ_AGE = 30                      # (#1190) seconds the hub reuses its cached account read for the web app while no money has moved (was 15; a money move, a sale or a buy still forces a fresh read at once)
 HUB_FRESH_FLOOR = 3                    # seconds: the hub's forced fresh account read needs a cached copy older than this
 ACCT_HUB_STALE = {"v": False}          # the hub just answered with a copy it held back from refreshing (#271)
 
@@ -3463,30 +3464,65 @@ def sell_read_urgent():
 HUB_FLIGHT_WAIT = 20.0         # the hub's wait for the shared-read lock: under the web app's 30 s hub_call timeout
 
 
-def fetch_account(max_age=60, every_league=False, urgent=False, flight_wait=45):
+# (#1190) What the account read costs, counted so the next look at "why so many 429s" has numbers: per copy, in memory,
+# one log line an hour. Diagnostic only: nothing reads these counts to decide anything.
+ACCT_STATS = {"sent": 0, "cache": 0, "waited": 0, "guard": 0, "since": time.time(), "told": 0.0}
+ACCT_STATS_EVERY = 3600.0
+
+
+def acct_stats_note(kind, now=None):
+    """Count one fetch_account outcome ('sent' a full read, 'cache' served from the cache, 'waited' served from the cache
+    after queueing on the shared read lock, 'guard' a max_age<=0 / urgent read that always goes out) and, at most once an
+    hour, print the totals and reset them. Never raises, never returns anything, logs only counts."""
+    try:
+        now = time.time() if now is None else now
+        ACCT_STATS[kind] = ACCT_STATS.get(kind, 0) + 1
+        if now - ACCT_STATS["told"] >= ACCT_STATS_EVERY:
+            first = not ACCT_STATS["told"]
+            ACCT_STATS["told"] = now
+            if not first:
+                print(f"account reads in the last {int((now - ACCT_STATS['since']) / 60)} min (this copy): {ACCT_STATS['sent']} sent to Kalshi, "
+                      f"{ACCT_STATS['guard']} of them guard/sell reads, {ACCT_STATS['cache']} from the cache, "
+                      f"{ACCT_STATS['waited']} shared another read's answer", flush=True)
+            ACCT_STATS.update(sent=0, cache=0, waited=0, guard=0, since=now)
+    except Exception:
+        pass
+
+
+def fetch_account(max_age=60, every_league=False, urgent=False, flight_wait=45, since=None):
     """Your combo bets from Kalshi (cached for a minute), for the league on screen unless
     every_league. Returns (bets, balance, note). urgent (or max_age <= 0) is the sell path: it ignores the
-    shared cooldown and the shared-read lock (a 429 on it still starts the cooldown for everyone else)."""
+    shared cooldown and the shared-read lock (a 429 on it still starts the cooldown for everyone else).
+    `since` (#1190, the hub's "money moved" read for the web app, never a guard or sell read): the read still goes out
+    fresh (max_age <= 0) but queues on the shared lock like any background read, and a caller that waited uses the answer
+    a read that FINISHED after `since` (the money stamp) already put in the cache, instead of each sending its own. A
+    cache a buy or sale zeroed (at = 0) is never after `since`, so it can never serve stale money."""
     import time
     if ACCT_CACHE["value"] and time.time() - ACCT_CACHE["at"] < max_age:
         value = ACCT_CACHE["value"]
+        acct_stats_note("cache")
     else:
         # Background reads (max_age > 0) go one at a time: callers that arrive together wait for the one read and
         # then use its answer from the cache instead of each sending their own four requests. A guard read
         # (max_age <= 0) never waits and never uses the cache.
-        urgent = urgent or max_age <= 0
+        guard = urgent or (max_age <= 0 and since is None)
+        urgent = guard
         flight = not urgent and _ACCT_FLIGHT.acquire(timeout=flight_wait)
         try:
-            if flight and ACCT_CACHE["value"] and time.time() - ACCT_CACHE["at"] < max_age:
+            if flight and ACCT_CACHE["value"] and (time.time() - ACCT_CACHE["at"] < max_age
+                                                   or (since is not None and ACCT_CACHE["at"] > since)):
                 value = ACCT_CACHE["value"]
+                acct_stats_note("waited")
             else:
                 ACCT_HUB_STALE["v"] = False
+                acct_stats_note("guard" if guard else "sent")
                 # (#450, #536) max_age=0 is a guard check: the hub skips its 3s floor. The flag is passed down this one call
                 # (never a module global), so a read another thread starts or ends in between cannot clear it.
+                read_began = time.time()                      # the cache is stamped with when this read BEGAN: a read that started before a trade can never pass `at > since`
                 value = _fetch_account(fresh=True) if max_age <= 0 else _fetch_account(**({"urgent": True} if urgent else {}))
                 if value[0] is not None:
                     # a copy the hub held back from refreshing (#271) is used but never kept: the next call asks again
-                    ACCT_CACHE.update(at=0 if ACCT_HUB_STALE["v"] else time.time(), value=value)
+                    ACCT_CACHE.update(at=0 if ACCT_HUB_STALE["v"] else read_began, value=value)
                     ACCT_HUB_STALE["v"] = False
         finally:
             if flight:
@@ -7199,8 +7235,11 @@ def recap(day=None):
     if STORE["db"]:
         start = dt.datetime.fromisoformat(day).replace(tzinfo=PACIFIC).timestamp()
         since = (dt.date.fromisoformat(first) - dt.timedelta(days=RECAP_LOOKBACK)).isoformat()   # the SAME lower date _recap_days reads panel rows from, so a panel combo bought 11-40 days back is skipped here, not counted twice
-        mine = {c.get("market") for r in store_rows("select body from panel where day >= ? and (mode='real' or mode like 'real#%')", (since,))
-                for c in json.loads(r["body"]).get("items", []) if c.get("market")}
+        items_all = [c for r in store_rows("select body from panel where day >= ? and (mode='real' or mode like 'real#%')", (since,))
+                     for c in json.loads(r["body"]).get("items", [])]
+        mine = {c.get("market") for c in items_all if c.get("market")}
+        panel_singles = {str(t) for c in items_all if c.get("kind") != "combo" and (c.get("state") == "bought" or c.get("pl_real") is not None)
+                         for t in [c.get("ticker"), c.get("id"), str(c.get("id") or "").split(":", 1)[-1]] + [l.get("ticker") for l in c.get("legs") or []] if t}   # a BOUGHT panel single (never a mere idea) is also in the ledger: counted above, never twice
         for r in store_rows("select combo, cost, pays, back, status, legs from bets where settled >= ? and settled < ?",
                             (start, start + 86400)):
             if r["combo"] in mine:
@@ -7208,6 +7247,23 @@ def recap(day=None):
             got = r["back"] if r["status"] == "cashed" else r["pays"] if r["status"] == "won" else 0
             out["bets"].append({"what": f"Combo ({len(json.loads(r['legs'] or '[]'))} picks)", "kind": "combo",
                                 "pl": round((got or 0) - r["cost"], 2), "status": r["status"]})
+    if STORE["db"]:                                    # single-game bets that finished on `day` and are not panel bets (live entries, standing orders, manual taps): from the ledger, labelled
+        try:
+            for r in _ledger_rows():
+                if r.get("kind") == "combo" or is_combo(r.get("ticker") or "") or r.get("status") not in ("won", "lost", "sold") or not r.get("closed"):
+                    continue
+                if dt.datetime.fromtimestamp(r["closed"], PACIFIC).date().isoformat() != day or r["ticker"] in panel_singles:
+                    continue
+                t = r["ticker"]
+                team = PICK_NAME.get(t) or sport_teams(ticker_sport(t) or "nfl").get(t.rsplit("-", 1)[-1]) or t.rsplit("-", 1)[-1]
+                back = round(r.get("back") or 0.0, 2)
+                out["bets"].append({"what": ("not " if r.get("side") == "no" else "") + team + " " + SINGLE_KIND_WORD.get(r.get("kind"), ""),
+                                    "kind": "single", "pl": round(back - (r["cost"] or 0.0), 2), "single": True})
+        except Exception as err:
+            console_note(f"recap singles: {type(err).__name__}")
+    for b in out["bets"]:
+        b["what"] = b["what"].strip()
+    out["singles"] = sum(1 for b in out["bets"] if b.get("kind") != "combo")   # how many rows are single-game bets (the card says so)
     out["pl"] = round(sum(b["pl"] for b in out["bets"]), 2)
     out["won"] = sum(1 for b in out["bets"] if b["pl"] > 0)
     out["lost"] = sum(1 for b in out["bets"] if b["pl"] < 0)                    # a break-even bet is neither up nor down
@@ -12596,7 +12652,7 @@ def autosell_pass():
         return []
     if trading_paused():                   # (#421) Pause stops every automatic sale; an unreadable Pause counts as paused
         return []
-    acct, _, _ = fetch_account(every_league=True, **({"urgent": True} if sell_read_urgent() else {}))   # (r160) a take-profit read is not skipped by a cooldown
+    acct, _, _ = fetch_account(every_league=True, **({"urgent": True, "max_age": 0} if sell_read_urgent() else {}))   # (r160) a take-profit read is not skipped by a cooldown, and (#1190) is fresh: max_age=0 is the guard read, only this sell decision asks for it, the Live rebuild keeps the caches
     resting = resting_sells()
     done = []
     try:
@@ -35072,7 +35128,7 @@ def single_history(limit=200):
                     "bought": dt.datetime.fromtimestamp(opened, PACIFIC).date().isoformat() if opened else None,
                     "cashed": closed.date().isoformat(), "picks": [name.strip()], "sports": [code] if code else []})
     out.sort(key=lambda x: x["_ts"], reverse=True)
-    return [{k: v for k, v in x.items() if k != "_ts"} for x in out[:limit]]
+    return [{k: v for k, v in x.items() if k != "_ts"} for x in (out if limit is None else out[:limit])]   # limit=None: all of them (the Results totals count every single, as they count every combo)
 
 
 def _sig(rows):

@@ -33,6 +33,6 @@ ok("spread named as a spread, won", h[1]["status"] == "won" and h[1]["picks"][0]
 E.STORE["db"] = None
 ok("no history file: empty, never raises", E.single_history() == [])
 src = open("wtest/combo_watcher.py").read()
-ok("api_results_work merges singles into the history list", "A.single_history(200)" in src)
+ok("api_results_work merges singles into the history list", "A.single_history(None)" in src)
 js = open("wtest/spa/results.js").read()
 ok("page labels them Single game", "Single game" in js)

@@ -7,7 +7,7 @@ const rcls=x=>+x>=0?'up':'down';
 function resultsSkel(){return pbSkel()+`<div class="kpis rk"><div class="kpi skel rkh"></div>${'<div class="kpi skel"></div>'.repeat(4)}</div><div class="chart"><div class="hsk" style="padding:0"><i style="height:12px;width:30%"></i><i style="height:28px;width:44%"></i><i style="height:150px"></i></div></div>`+skel(4);}
 function kpiTiles(d){const pl=d.pl||0,won=d.won||0,cashed=d.cashed||0;
  return `<div class="kpis rk">
-  <div class="kpi rkh"><span>Profit / loss</span><b class="${rcls(pl)}" data-num="r:pl" data-v="${Math.abs(pl).toFixed(2)}" data-pre="${pl>=0?'+':'−'}" data-still="1">${srmoney(pl)}</b><small class="rkn"><span data-num="r:n" data-v="${d.settled||0}" data-f="int">${d.settled}</span> settled combo${d.settled===1?'':'s'}</small></div>
+  <div class="kpi rkh"><span>Profit / loss</span><b class="${rcls(pl)}" data-num="r:pl" data-v="${Math.abs(pl).toFixed(2)}" data-pre="${pl>=0?'+':'−'}" data-still="1">${srmoney(pl)}</b><small class="rkn"><span data-num="r:n" data-v="${d.settled||0}" data-f="int">${d.settled}</span> settled ${d.singles?'bet':'combo'}${d.settled===1?'':'s'}${d.singles?` (${d.singles} single-game)`:''}</small></div>
   <div class="kpi"><span>Return on stake</span><b class="${d.roi==null?'':rcls(d.roi)}" ${d.roi==null?'':`data-num="r:roi" data-v="${d.roi}" data-f="spct"`}>${d.roi==null?'—':(d.roi>=0?'+':'−')+Math.abs(Math.round(d.roi*100))+'%'}</b></div>
   <div class="kpi"><span>Best result</span><b class="${d.best==null?'':rcls(d.best)}" ${d.best!=null?`data-num="r:best" data-v="${Math.abs(d.best).toFixed(2)}" data-pre="${d.best>=0?'+':'−'}" data-still="1"`:''}>${srmoney(d.best)}</b></div>
   <div class="kpi"><span>Won</span><b>${won}</b></div>
