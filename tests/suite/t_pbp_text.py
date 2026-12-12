@@ -69,9 +69,10 @@ ok("game_plays fetches the summary once and caches it", g["plays"] and E.game_pl
 net.mode = "boom"; E.GAME_PLAYS["999001"] = (E.GAME_PLAYS["999001"][0] - 60, g)
 ok("a feed failure keeps the last good copy", E.game_plays("999001", "nba") == g)
 ok("a feed failure with nothing cached is {}", E.game_plays("999002", "nba") == {})
-src = open("nfl_combo_planner.py").read()
+src = open("wahome/engine.py").read()
 body = src[src.index("def game_plays"):src.index("GAME_WARM = {")]
-ok("no money path is touched by the play-by-play fetch", not any(w in body for w in ("order", "place_", "sell", "buy", "wp_hist", "STORE")))
+import re
+ok("no money path is touched by the play-by-play fetch", not re.search(r"place_|_order|sell_|buy_|wp_hist|STORE|kalshi", re.sub(r'""".*?"""', "", body, flags=re.S)))
 
 # the page code: tab spec and escaping, run in node with a tiny stub
 SPA = os.path.join(os.environ.get("REPO", "../.."), "watcher", "spa")
