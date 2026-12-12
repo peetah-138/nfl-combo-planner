@@ -175,3 +175,30 @@ chk2 = E.fa_check(E.fa_state(), now=tomorrow_5am.timestamp())
 need = sum(c["stake"] for c in held)
 ok("after the 4 AM change: the new day's spend, open stake and open count include them", held and chk2["day"] == TOMORROW and chk2["spent"] >= need - 0.01
    and chk2["open_stake"] >= need - 0.01 and chk2["open"] >= len(held))
+
+# ---- Smart Buy and the low-credit filter stay in the look-ahead path (they may only drop bets)
+settings(None); reset_state()
+p = fresh(2)
+E.fa_set(True, limits={"cap": 100, "max_open": 30, "day_loss": 100})
+E.full_auto_pass(now=time.time()); E.panel_exec()
+E.PANEL_POOL["nba"] = (time.time(), E.PANEL_POOL["nba"][1] + [amk(70 + i) for i in range(3)])
+ok("setup: look-ahead bets are offered when Smart Buy lets them through", E.build_panel(budget=100.0, want_ahead=True).get("ahead"))
+real_sb, real_lc = E.smart_buy_filter, E.low_credit_filter
+E.smart_buy_filter = lambda picked, now: ([], [])
+ok("Smart Buy dropping them leaves no look-ahead bet", not E.build_panel(budget=100.0, want_ahead=True).get("ahead"))
+E.smart_buy_filter = real_sb
+E.low_credit_filter = lambda picked, now: ([], [])
+ok("the low-credit filter dropping them leaves none either", not E.build_panel(budget=100.0, want_ahead=True).get("ahead"))
+E.low_credit_filter = real_lc
+
+# ---- extras only carry look-ahead bets while full auto is on
+settings(None); reset_state()
+p = fresh(2)
+E.fa_set(True, limits={"cap": 100, "max_open": 30, "day_loss": 100})
+E.full_auto_pass(now=time.time()); E.panel_exec()
+E.fa_set(False)
+extras_with([amk(i + 80) for i in range(3)])
+ok("full auto off: the extras row holds no look-ahead bet", not any(c.get("ahead") for c in (E.panel_get("extra") or {}).get("items", [])))
+E.fa_set(True, limits={"cap": 100, "max_open": 30, "day_loss": 100})
+E.panel_pass()
+ok("full auto on: the same pool puts them in the extras", any(c.get("ahead") for c in (E.panel_get("extra") or {}).get("items", [])))

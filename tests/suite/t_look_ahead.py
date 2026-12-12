@@ -426,5 +426,45 @@ def sec_i():
        func_src("panel_pass").count('x.get("ahead")') == 1)
 
 
-for name, fn in (("A", sec_a), ("B", sec_b), ("C", sec_c), ("D", sec_d), ("E", sec_e), ("F", sec_f), ("G", sec_g), ("H", sec_h), ("I", sec_i)):
+# ---------------------------------------------------------------- J
+def sec_j():
+    # the minimum bid on its own: spread tiny and fine, only the bid floor decides
+    lo = LOOK_AHEAD_MIN = E.LOOK_AHEAD["min_bid"]
+    ev = f"KXNBAGAME-{DAYTAG}MBMB"
+    def pair(bid):
+        a = side(ev, "MB1", "Mb1", bid + 0.01, bid, 0.56, line_at=NOW - 60, kick=at(19, 24))
+        b = side(ev, "MB2", "Mb2", 0.53, 0.51, 0.44, line_at=NOW - 60, kick=at(19, 24))
+        return [a, b]
+    ok("J1 a bid under the floor is thin even with a tiny spread", E.ahead_game_why(pair(lo - 0.01), NOW) == "thin")
+    ok("J2 a bid at the floor passes the book check", E.ahead_game_why(pair(lo), NOW) is None, E.ahead_game_why(pair(lo), NOW))
+    m = mutated("ahead_game_why", 'bid < LOOK_AHEAD["min_bid"] or ', '')
+    ok("J3 mutant (no bid floor) is caught", m is not None and m(pair(lo - 0.01), NOW) is None and E.ahead_game_why(pair(lo - 0.01), NOW) == "thin")
+    # _replacement with a real, similar, qualifying pool: a plain bet is swapped, an ahead bet never is (and never swapped INTO)
+    E.PANEL_POOL.clear()
+    ev0, sd0 = game(0)
+    ev1, sd1 = game(1)
+    kick = _k = sd0[0]["kick"] if sd0[0].get("kick") else at(19, 24)
+    old = E._cand("single", "nba", [sd0[0]], 0.56, 0.1, "x", price=0.48)
+    old["kick"] = kick
+    alt = E._cand("single", "nba", [sd1[0]], 0.56, 0.1, "y", price=0.48)
+    alt["kick"] = kick + 600
+    ahead_old = dict(old, ahead=True, ahead_day="2026-11-24")
+    E.PANEL_POOL["nba"] = (time.time(), [alt])
+    E._start_ok = lambda c, now, margin: True
+    E._qualifies = lambda x: True
+    E._busy_hit = lambda *a, **k: False
+    got = E._replacement(old, {"items": []})
+    ok("J4 setup: a plain bet is swapped for the similar pool bet", got is not None and got["id"] == alt["id"], got)
+    ok("J5 an ahead bet is not swapped even though the pool has a similar bet", E._replacement(ahead_old, {"items": []}) is None)
+    E.PANEL_POOL["nba"] = (time.time(), [dict(alt, ahead=True, ahead_day="2026-11-24")])
+    ok("J6 a plain bet is never swapped INTO a look-ahead pool bet", E._replacement(old, {"items": []}) is None)
+    m = mutated("_replacement", 'if c.get("ahead"):\n        return None\n    used, used_f', 'used, used_f')
+    E.PANEL_POOL["nba"] = (time.time(), [alt])
+    ok("J7 mutant (ahead bets may be swapped) is caught", m is not None and m(ahead_old, {"items": []}) is not None)
+    m = mutated("_replacement", 'x.get("ahead") or not _qualifies(x)', 'not _qualifies(x)')
+    E.PANEL_POOL["nba"] = (time.time(), [dict(alt, ahead=True, ahead_day="2026-11-24")])
+    ok("J8 mutant (may swap into an ahead pool bet) is caught", m is not None and m(old, {"items": []}) is not None)
+
+
+for name, fn in (("A", sec_a), ("B", sec_b), ("C", sec_c), ("D", sec_d), ("E", sec_e), ("F", sec_f), ("G", sec_g), ("H", sec_h), ("I", sec_i), ("J", sec_j)):
     section(name, fn)

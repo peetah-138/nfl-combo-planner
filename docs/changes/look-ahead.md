@@ -46,6 +46,8 @@ spend, open stake, open count and loss as any bet does. `_fa_in_day(d, c, day)` 
 can count in more places, never fewer. A scheduled look-ahead bet not bought before the change is simply not bought (`panel_exec`
 reads only the current day's row), and the new day's `build_panel` skips the game through `account_held`.
 
+**Known behaviour (waiting bet at the 4 AM change).** A look-ahead bet still waiting (scheduled, not bought) when the day changes is no longer bought (`panel_exec` reads only the current day's row), but while it stays in the old row it is counted in its own day by `_fa_in_day`, so it can hold a slice of the new day's cap and open-bet room until its row is closed out. This is only ever more conservative, so it is documented rather than changed.
+
 **Known gap.** Look-ahead bets are extras of an approved panel. On a day with no games today there is no draft, so no approved
 panel and no extras: they only appear after today's panel is approved.
 
