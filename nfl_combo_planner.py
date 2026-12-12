@@ -24784,7 +24784,9 @@ def panel_collect(book_snap, code, log=print):
         except Exception as err:
             log("two-week NFL:", type(err).__name__, err)
     ids_ahead = {c["id"] for c in ahead_c}             # a look-ahead single replaces the same bet today's flow left as "later"
-    PANEL_POOL[code] = (time.time(), [c for c in cands if c["id"] not in ids_ahead] + ahead_c)
+    if ids_ahead or ahead_c:
+        cands = [c for c in cands if c["id"] not in ids_ahead] + ahead_c
+    PANEL_POOL[code] = (time.time(), cands)
     fun["cands"] = dict(Counter(c["kind"] for c in cands))
     PANEL_FUNNEL[code] = fun
     try:                                               # (#341 B) Kalshi's own mid as fair, beside ours: logs only
