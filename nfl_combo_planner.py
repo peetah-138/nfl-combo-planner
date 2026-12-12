@@ -34999,6 +34999,123 @@ def sale_store(rec):
         pass
 
 
+# ---- Trade ticker (display only): the app's recent actions in plain English, newest first. Reads only: sales and hedges
+# from sell_log (which every automatic sale, loss cut, hedge and resting-sell fill already writes), hand-placed straight
+# buys from manual_buys and new combos from bets. It writes nothing, places nothing and reads no price, no balance and no
+# dollar amount: a row names the pick, what happened and (when logged) the win chance then. A missing table or a failed
+# read gives an empty list, never an error.
+TICKER_MAX = 40
+_TK_KIND = {"win": "to win", "spread": "to cover", "total": "total points"}
+
+
+def ticker_pick_plain(t):
+    """A plain name for a market ticker ('CHA to win', 'CHA to cover', 'game total'), from the ticker's own text only."""
+    t = str(t or "")
+    parts = t.split("-")
+    if len(parts) < 3:
+        return "a bet"
+    kind = _bet_kind(t)
+    tail = re.sub(r"[^A-Za-z]", "", parts[-1]).upper()[:6]
+    if kind == "total":
+        return "game total"
+    return f"{tail} {_TK_KIND.get(kind, 'bet')}" if tail else "a bet"
+
+
+def ticker_game_of(t):
+    """The game part of a ticker ('26DEC11NYCHA'), shared by a game's win, spread and total markets; '' when unreadable."""
+    parts = str(t or "").split("-")
+    return parts[1] if len(parts) >= 2 else ""
+
+
+def _tk_sale_row(r):
+    res, why, by = str(r.get("result") or ""), str(r.get("why") or "").lower(), str(r.get("by") or "").lower()
+    t = r.get("ticker") or ""
+    combo = is_combo(t)
+    what = "your combo" if combo else ticker_pick_plain(t)
+    ch = r.get("chance")
+    tail = f" ({round(ch * 100)}% chance then)" if isinstance(ch, (int, float)) and 0 < ch < 1 else ""
+    part = (r.get("frac") or 1.0) < 0.999
+    if res == "hedged":
+        kind, text = "hedged", f"Hedged {what}"
+    elif res == "sold" and (by == "resting" or "waiting" in why and "filled" in why):
+        kind, text = "resting", f"Waiting sell filled on {what}"
+    elif res == "sold" and ("loss" in why or "cut" in why or "stop" in why):
+        kind, text = "cut", f"Cut {what}"
+    elif res == "sold":
+        kind, text = "sold", f"Sold {'part of ' if part else ''}{what}"
+    elif res in ("check", "hedge check"):
+        kind, text = "check", f"A sale of {what} needs a look on Kalshi"
+    else:
+        return None
+    return {"id": f"s:{t}:{int(r.get('ts') or 0)}:{res}", "ts": float(r.get("ts") or 0), "kind": kind,
+            "text": text + (tail if kind != "check" else ""), "t": t}
+
+
+def trade_ticker(game=None, limit=20, now=None):
+    """Recent actions, newest first: [{id, ts, kind (bought|sold|cut|hedged|resting|check), text, t}]. `game` (a ticker or a
+    game code) keeps one game's rows. Read-only; never raises."""
+    now = now or time.time()
+    limit = max(1, min(int(limit or 20), TICKER_MAX))
+    code = ticker_game_of(game) if game and "-" in str(game) else str(game or "")
+    since = now - 3 * 86400
+    rows = []
+    if not STORE.get("db"):
+        return rows
+    try:
+        for r in store_rows("select ts, ticker, result, why, by, frac, chance from sell_log where ts>=? order by ts desc limit 200", (since,)):
+            x = _tk_sale_row(r)
+            if x:
+                rows.append(x)
+    except Exception:
+        pass
+    try:
+        for r in store_rows("select ts, ticker from manual_buys where ts>=? order by ts desc limit 100", (since,)):
+            t = r.get("ticker") or ""
+            rows.append({"id": f"m:{t}:{int(r.get('ts') or 0)}", "ts": float(r.get("ts") or 0), "kind": "bought",
+                         "text": f"Bought {ticker_pick_plain(t)}", "t": t})
+    except Exception:
+        pass
+    combo_legs = {}
+    try:
+        for r in store_rows("select combo, first_seen, legs, p_first from bets where first_seen>=? order by first_seen desc limit 100", (since,)):
+            try:
+                legs = [str(x) for x in json.loads(r.get("legs") or "[]")]
+            except (TypeError, ValueError):
+                legs = []
+            combo_legs[r.get("combo")] = legs
+            p = r.get("p_first")
+            tail = f" ({round(p * 100)}% to hit)" if isinstance(p, (int, float)) and 0 < p < 1 else ""
+            rows.append({"id": f"c:{r.get('combo')}", "ts": float(r.get("first_seen") or 0), "kind": "bought",
+                         "text": f"Bought a {len(legs) or 'new'}-pick combo{tail}", "t": r.get("combo") or ""})
+    except Exception:
+        pass
+    if code:
+        for t in {x["t"] for x in rows if is_combo(x["t"]) and x["t"] not in combo_legs}:   # a sold combo bought before the window
+            try:
+                got = store_rows("select legs from bets where combo=?", (t,))
+                combo_legs[t] = [str(y) for y in json.loads(got[0]["legs"] or "[]")] if got else []
+            except Exception:
+                combo_legs[t] = []
+        keep = []
+        for x in rows:
+            if is_combo(x["t"]):
+                if any(ticker_game_of(l) == code for l in combo_legs.get(x["t"], [])):
+                    keep.append(x)
+            elif ticker_game_of(x["t"]) == code:
+                keep.append(x)
+        rows = keep
+    rows.sort(key=lambda x: -x["ts"])
+    seen, out = set(), []
+    for x in rows:
+        if x["id"] in seen:
+            continue
+        seen.add(x["id"])
+        out.append(x)
+        if len(out) >= limit:
+            break
+    return out
+
+
 # ---- sell-decline log (RECORD ONLY). Nothing that sells, hedges or buys reads any of this: it is for analytics()
 # and log lines. One small file of offers Smart Sell declined, bounded in rows, in time and in write rate. A file that
 # exists but can't be read is left exactly as it is (the #665 pattern): nothing is written over it.
