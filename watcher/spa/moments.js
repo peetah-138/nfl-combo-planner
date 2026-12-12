@@ -131,11 +131,12 @@ function shcDraw(cv,m,sc,opt){opt=opt||{};const W=360,H=480;cv.width=W*sc;cv.hei
  if(m.legs.length>5){c.font='600 12px '+FF;c.fillStyle='#8fb9a4';c.fillText('+'+(m.legs.length-5)+' more',W/2,232+5*38-8);}
  if(opt.stake){c.font='600 13px '+FF;c.fillStyle='#b5d6c5';c.fillText('Staked '+m.stake,W/2,430);}
  c.font='700 12px '+FF;c.fillStyle='#5e8f77';c.fillText('COMBO HUB',W/2,458);}
-function shcOpen(){const o=S.shcSrc,m=shcModel(o);if(!m)return;S.shc={m,stake:false,cv:document.createElement('canvas')};
+function shcDone(){const h=S.shcBack;S.shcBack=null;if(h&&$('#modal').classList.contains('on')){$('#sheet').innerHTML=h;rollNums($('#sheet'));hap('light');}else closeModal();}   /* Done goes back to the closed-bet page it came from; with nothing to go back to it closes */
+function shcOpen(){const o=S.shcSrc,m=shcModel(o);if(!m)return;S.shcBack=$('#modal').classList.contains('on')?$('#sheet').innerHTML:null;S.shc={m,stake:false,cv:document.createElement('canvas')};
  modal(`<div class="shc"><h3>Share this ${m.kind==='won'?'win':'sale'}</h3><img alt="Your result card: ${m.pct>=0?'up':'down'} ${Math.abs(m.pct)} percent" id="shcimg">
   <label class="shopt"><input type="checkbox" id="shcstake" onchange="shcStake(this.checked)"> Show what I staked (${esc(m.stake)})</label>
   <p class="m" style="font-size:12px;margin:0 0 12px">The card shows your percent return and the picks. Never your balance. Or press and hold the picture to save it.</p>
-  <div class="row"><button type="button" class="btn acc" onclick="shcShare()">${navigator.canShare?'Share':'Save image'}</button><button type="button" class="btn" onclick="closeModal()">Done</button></div></div>`);
+  <div class="row"><button type="button" class="btn acc" onclick="shcShare()">${navigator.canShare?'Share':'Save image'}</button><button type="button" class="btn" onclick="shcDone()">Done</button></div></div>`);
  shcPaint();hap('light');}
 function shcPaint(){const s=S.shc;if(!s)return;try{shcDraw(s.cv,s.m,3,{stake:s.stake});const u=s.cv.toDataURL('image/png'),im=$('#shcimg');if(im)im.src=u;s.f=null;if(typeof File==='function'){const b=atob(u.split(',')[1]),a=new Uint8Array(b.length);for(let i=0;i<b.length;i++)a[i]=b.charCodeAt(i);s.f=new File([a],'combo-result.png',{type:'image/png'});}}catch(e){}}
 function shcStake(on){if(!S.shc)return;S.shc.stake=!!on;hap('selection');shcPaint();}

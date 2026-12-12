@@ -1,0 +1,183 @@
+# CHECK: group=engine
+# Cell skip (north-star PR 8, MONEY-GATE, skip-only): Full auto leaves out new bets from a league/bet-type cell whose settled record is clearly losing.
+#  A  the kill switch: default on, tri-state, registered in the engine, the watcher and the settings page
+#  B  the maths (`cell_verdict`): net = back - cost (fees NOT subtracted twice), min n, min days, clear upper bound, thin/NaN = no skip
+#  C  the filter (`cell_skip_filter`): subset of the input in the same order, recovery share, only skipped cells, off = untouched, fail closed
+#  D  the table (`cell_table`): reads the ledger, unreadable = last good then none, the buy path uses it
+#  E  mutants (each must be caught)
+import os, re, json, time, importlib.util, tempfile, traceback
+os.environ["COMBOWATCH_HOME"] = os.path.abspath("wahome")
+ok = lambda n, c, *why: print(("PASS " if c else "FAIL ") + n + ("" if c or not why else f" {why}"))
+spec = importlib.util.spec_from_file_location("E", "wahome/engine.py"); E = importlib.util.module_from_spec(spec); spec.loader.exec_module(E)
+E.store_open(os.path.join(tempfile.mkdtemp(), "h.db")); E.HERE = tempfile.mkdtemp()
+ENG = open("wahome/engine.py", encoding="utf-8").read()
+WAT = open("wtest/combo_watcher.py", encoding="utf-8").read()
+SET = open("wtest/spa/settings.js", encoding="utf-8").read()
+NOW = time.time()
+
+
+def section(name, fn):
+    try:
+        fn()
+    except Exception:
+        print("FAIL " + name + " raised: " + " | ".join(traceback.format_exc().strip().splitlines()[-3:]))
+
+
+def settings(body=None):
+    p = os.path.join(tempfile.mkdtemp(), "saved.json")
+    if body is not None:
+        open(p, "w").write(body if isinstance(body, str) else json.dumps(body))
+    E.MAIN_SAVED = p
+    return p
+
+
+def func_src(name):
+    i = ENG.index("\ndef %s(" % name) + 1
+    j = ENG.index("\n\n\n", i)
+    return ENG[i:j] + "\n"
+
+
+def mutated(name, old, new):
+    real = getattr(E, name)
+    src = func_src(name)
+    if src.count(old) != 1:
+        return None
+    exec(src.replace(old, new), E.__dict__)
+    m = getattr(E, name)
+    setattr(E, name, real)
+    return m
+
+
+def losing(n=30, days=10, cost=5.0, back_each=2.0):
+    """n bets over `days` closing days, each costing `cost` (fees already inside) and paying back `back_each`: a clear loser."""
+    return [{"cost": cost, "back": back_each, "closed": NOW - (i % days) * 86400 - 60} for i in range(n)]
+
+
+def item(i, kind="combo", lg="nba"):
+    t = {"nba": "KXNBAGAME-26DEC01LALBOS-LAL", "nfl": "KXNFLGAME-26DEC01KCBUF-KC"}[lg]
+    return {"id": "bet%d" % i, "kind": kind, "legs": [{"ticker": t}]}
+
+
+def A():
+    settings(); ok("A1 default: the cell skip is on", E.cell_skip_on() is True and E.CFG.get("cell_skip_off") is False)
+    settings({"cell_skip_off": True}); ok("A2 True = off", E.cell_skip_on() is False)
+    settings({"cell_skip_off": "junk"}); ok("A3 junk = off", E.cell_skip_on() is False)
+    settings("not json"); ok("A4 an unreadable settings file = off", E.cell_skip_on() is False)
+    settings({"cell_skip_off": False}); ok("A5 a clean False = on", E.cell_skip_on() is True)
+    ok("A6 registered in the engine's CFG, SHARED_KEYS, synced list and phone switch", len(re.findall(r'"cell_skip_off"', ENG)) >= 4, len(re.findall(r'"cell_skip_off"', ENG)))
+    ok("A7 in SHARED_KEYS itself", "cell_skip_off" in E.SHARED_KEYS)
+    ok("A8 registered in the watcher (synced list and web app)", len(re.findall(r'"cell_skip_off"', WAT)) >= 2)
+    ok("A9 a toggle on the settings page", "cell_skip_off" in SET)
+
+
+def B():
+    n, roi, up, sk = E.cell_verdict(losing(), NOW)
+    ok("B1 a clear loser is skipped", sk and roi < -0.5 and up < -0.02, (n, roi, up))
+    # the fee case: back 0.9 of cost = -10% by the ledger's own net; subtracting fees again (as the first query did) would call it worse
+    rows = [{"cost": 5.0, "back": 4.5 if i % 2 else 5.5, "closed": NOW - (i % 8) * 86400 - 60} for i in range(30)]
+    n, roi, up, sk = E.cell_verdict(rows, NOW)
+    ok("B2 net = back - cost, exactly (fees are inside cost, not taken off again)", abs(roi - 0.0) < 1e-9 and not sk, (roi,))
+    ok("B3 19 bets = thin = not skipped", E.cell_verdict(losing(19), NOW)[3] is False)
+    ok("B4 20 bets on only 4 days = not skipped", E.cell_verdict(losing(30, days=4), NOW)[3] is False)
+    ok("B5 a profitable cell is never skipped", E.cell_verdict(losing(30, back_each=7.0), NOW)[3] is False)
+    ok("B6 a noisy loser (upper end above -2%) is not skipped",
+       E.cell_verdict([{"cost": 5.0, "back": 20.0 if i % 7 == 0 else 0.0, "closed": NOW - (i % 9) * 86400 - 60} for i in range(30)], NOW)[3] is False)
+    ok("B7 NaN or junk rows never skip and never raise",
+       E.cell_verdict([{"cost": float("nan"), "back": 1, "closed": NOW}] * 30 + [{"cost": "x", "back": 1}], NOW)[3] is False and E.cell_verdict(None, NOW)[3] is False)
+    old = [{"cost": 5.0, "back": 1.0, "closed": NOW - 200 * 86400 - i * 86400} for i in range(40)]
+    ok("B8 rows older than the 90-day window do not count (a cell recovers by ageing out)", E.cell_verdict(old, NOW)[3] is False)
+    ok("B9 only the newest 150 count", E.cell_verdict(losing(200, days=20), NOW)[0] == 150)
+
+
+def C():
+    settings()
+    E.CELL_RUN.update({"at": NOW, "good": NOW, "cells": {("combo", "nba"): (30, -0.6, -0.3)}})
+    items = [item(i, "combo", "nba") for i in range(200)] + [item(i, "combo", "nfl") for i in range(5)] + [item(i, "single", "nba") for i in range(5)] + [item(1, "early", "nba")]
+    kept, held = E.cell_skip_filter(items, NOW)
+    ok("C1 kept + held is exactly the input (nothing added, nothing lost)", len(kept) + len(held) == len(items) and all(any(k is x for x in items) for k in kept + held))
+    ok("C2 kept is a subsequence of the input in the same order", [id(x) for x in kept] == [id(x) for x in items if any(x is k for k in kept)])
+    nba_c = [x for x in items[:200]]
+    thru = [x for x in kept if x in nba_c]
+    ok("C3 about the recovery share of the skipped cell still goes through", 5 <= len(thru) <= 40, len(thru))
+    ok("C4 the same bet gets the same answer on the next pass", E.cell_skip_filter(items, NOW)[0] == kept)
+    ok("C5 other cells, other kinds and early entries are untouched", all(x in kept for x in items[200:]))
+    ok("C6 a skipped-cell bet with no id is left out", E.cell_skip_filter([{"kind": "combo", "legs": [{"ticker": item(1)["legs"][0]["ticker"]}]}], NOW)[1] != [])
+    bad = [{"id": "x", "kind": "combo", "legs": 5}]
+    ok("C7 a bet whose check fails is left out (fail closed)", E.cell_skip_filter(bad, NOW) == ([], bad))
+    settings({"cell_skip_off": True})
+    ok("C8 switch off: everything kept", E.cell_skip_filter(items, NOW) == (items, []))
+    settings({"cell_skip_off": False}); E.CELL_RUN.update({"at": NOW, "cells": {}})
+    ok("C9 no skipped cell: everything kept", E.cell_skip_filter(items, NOW) == (items, []))
+    ok("C10 never loosens: the stake, id and legs of kept items are untouched objects", all(k in items for k in kept))
+
+
+def D():
+    settings(); E._ledger_table(); E.store_x("delete from ledger")
+    i = 0
+    for kind, lg, rows in (("combo", "nba", losing(30)), ("combo", "nfl", losing(30, back_each=9.0)), ("win", "nba", losing(10))):
+        for r in rows:
+            i += 1
+            E.store_x("insert into ledger(ticker, kind, league, cost, back, status, closed) values(?,?,?,?,?,?,?)", ("T%d" % i, kind, lg, r["cost"], r["back"], "lost", r["closed"]))
+    E.CELL_RUN.update({"at": 0.0, "good": 0.0, "cells": {}})
+    t = E.cell_table(NOW)
+    ok("D1 the table holds only the clear loser, from the ledger", list(t) == [("combo", "nba")], t)
+    real = E.store_rows_strict
+    def boom(*a, **k): raise OSError("locked")
+    E.store_rows_strict = boom
+    E.CELL_RUN["at"] = 0.0
+    t2 = E.cell_table(NOW + 700)
+    ok("D2 unreadable ledger: the last good table is kept for a while", ("combo", "nba") in t2)
+    E.CELL_RUN["at"] = 0.0
+    t3 = E.cell_table(NOW + 7 * 3600)
+    ok("D3 unreadable for long: no skip at all (the old rule)", t3 == {})
+    E.store_rows_strict = real
+    ok("D4 the Full auto candidate path calls the filter after the lessons and before the caution bar", ENG.index("cell_skip_filter(items, now)") < ENG.index("if caut[\"level\"]:                                     # (#144 soft brake)") and ENG.index("cell_skip_filter(items, now)") > ENG.index("fal_filter(items, st, now"))
+    ok("D5 the filter and the table only ever read the ledger and the settings (no buy, sell or write)",
+       not re.search(r"\b(panel_exec|place_order|kalshi_post|accept_quote|store_x\()", func_src("cell_skip_filter") + func_src("cell_table") + func_src("cell_verdict")))
+
+
+def Ef():
+    E.CELL_RUN.update({"at": NOW, "good": NOW, "cells": {("combo", "nba"): (30, -0.6, -0.3)}})
+    items = [item(i) for i in range(100)]
+    real_ok = E.cell_skip_filter(items, NOW)[1] != []
+    for tag, name, old, new, probe in (
+        ("E1 mutant (fees taken off twice) is caught", "cell_verdict", "roi = sum(b - c for _, c, b in use) / tot", "roi = sum(b - c * 1.1 for _, c, b in use) / tot", "fee"),
+        ("E2 mutant (no minimum n) is caught", "cell_verdict", "if n < CELL[\"min_n\"] or tot <= 0:", "if tot <= 0:", "thin"),
+        ("E3 mutant (no confidence margin: a negative mean alone skips) is caught", "cell_verdict", "bool(roi < 0 and up < -CELL[\"margin\"])", "bool(roi < 0)", "noisy"),
+        ("E4 mutant (a positive cell can skip) is caught", "cell_verdict", "bool(roi < 0 and up < -CELL[\"margin\"])", "bool(up < -CELL[\"margin\"] or roi > 0)", "profit"),
+        ("E5 mutant (no recovery share) is caught", "cell_through", "return h < CELL[\"share\"]", "return False", "share"),
+        ("E6 mutant (everything goes through) is caught", "cell_through", "return h < CELL[\"share\"]", "return True", "all"),
+        ("E7 mutant (an item error keeps the bet) is caught", "cell_skip_filter", "except Exception:\n            ok = False", "except Exception:\n            ok = True", "err"),
+        ("E8 mutant (switch ignored) is caught", "cell_skip_on", "return kill_allows(\"cell_skip_off\") is True", "return True", "off"),
+    ):
+        m = mutated(name, old, new)
+        if m is None:
+            ok(tag.split(" mutant")[0] + " mutant built", False); continue
+        real = getattr(E, name); setattr(E, name, m)
+        try:
+            if probe == "thin":
+                caught = E.cell_verdict(losing(19), NOW)[3] is True
+            elif probe == "noisy":
+                caught = E.cell_verdict([{"cost": 5.0, "back": 20.0 if i % 7 == 0 else 0.0, "closed": NOW - (i % 9) * 86400 - 60} for i in range(30)], NOW)[3] is True
+            elif probe == "profit":
+                caught = E.cell_verdict(losing(30, back_each=7.0), NOW)[3] is True
+            elif probe == "share":
+                caught = not any(E.cell_skip_filter(items, NOW)[0])
+            elif probe == "all":
+                caught = E.cell_skip_filter(items, NOW)[1] == []
+            elif probe == "err":
+                caught = E.cell_skip_filter([{"id": "x", "kind": "combo", "legs": 5}], NOW)[0] != []
+            elif probe == "fee":
+                caught = abs(E.cell_verdict([{"cost": 5.0, "back": 4.5 if i % 2 else 5.5, "closed": NOW - (i % 8) * 86400 - 60} for i in range(30)], NOW)[1]) > 1e-6
+            elif probe == "off":
+                settings({"cell_skip_off": True}); caught = E.cell_skip_filter(items, NOW)[1] != []; settings()
+            else:
+                caught = None
+        finally:
+            setattr(E, name, real)
+        ok(tag, bool(caught))
+    ok("E9 the real filter still holds back the skipped cell (sanity)", real_ok)
+
+
+for nm, fn in (("A", A), ("B", B), ("C", C), ("D", D), ("E", Ef)):
+    section(nm, fn)

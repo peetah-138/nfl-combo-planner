@@ -243,7 +243,7 @@ def sec_d3():
 def sec_e():
     dda = func_src("chooser_dd_act")
     ok("G8 a pooled double down is tagged explore, checked against the weekly budget and counted in it",
-       'dsrc = dd_gate_src(' in dda and 'dsrc == "explore" and not chooser_grad_budget_ok(' in dda and "chooser_grad_spend(t, s, now)" in dda and "chooser_grad_release(t)" in dda and '"source": dsrc' in dda)
+       'dsrc = dd_gate_src(' in dda and 'dsrc == "explore" and not chooser_grad_budget_ok(' in dda and 'chooser_grad_spend(t, s, now, kind="dd")' in dda and 'chooser_grad_release(t, kind="dd")' in dda and '"source": dsrc' in dda)
     ok("G9 the double-down row is written as an explore row with its stake as the give-up (feeds the budget and the back-down)",
        'row.update(source="explore", giveup=_chn(_dx.get("stake")))' in ENG)
     ok("G10 the double down needs data of its own in the league before any share", 'a == "DOUBLE_DOWN" and (lg == "*" or int(_chn(pst.get("n")) or 0) < POOLG["dd_min"])' in ENG)
