@@ -9059,8 +9059,10 @@ def more_floor(t=None):
 
 
 def more_checks_min(t=None):
-    """(#1173) B's fewest confirming checks: MORE_CHECKS_MIN (3), one or two more while the league's record is thin, never fewer than 3."""
-    return max(MORE_CHECKS_MIN, int(epc_bar(float(MORE_CHECKS_MIN), _ecg_league_of([t]) if t else None) + 0.5))
+    """(#1173) B's fewest confirming checks: MORE_CHECKS_MIN (3), at most ONE more (4) while the league's record is thin (so B's loss cut is
+    delayed by at most one check), never fewer than 3."""
+    v = int(epc_bar(float(MORE_CHECKS_MIN), _ecg_league_of([t]) if t else None) + 0.5)
+    return max(MORE_CHECKS_MIN, min(MORE_CHECKS_MIN + 1, v))
 
 
 def more_settings():
@@ -37204,7 +37206,7 @@ KNOB_MIN_N = {"replay": "SMART_MIN_N", "sl": "SL_MIN_N", "sb": "SB_LEARN_N", "br
 KNOB_TIED = {"swing_base": "smart_lam"}
 KNOB_ONE_OF = (("swing_base", "smart_lam"), ("trail_arm_cost", "trail_drop", "trail_floor"))
 KNOB_PRODUCT = {"names": ("smart_lam", "swing_base", "checkpoint_lam"), "lo": 0.5, "hi": 2.0}
-KNOB_RUN = {"brake_at": 0.0, "tune_next": 0.0}   # in memory too: a failed run never retries every pass
+KNOB_RUN = {"brake_at": 0.0, "tune_next": 0.0, "ep": False}   # in memory too: a failed run never retries every pass
 # #228 PR3: the exit knobs go LIVE behind Settings › Money › 'Let smart sell tune its own numbers' (`knobs_live`,
 # shared, on by default under Pete's standing opt-in). While it is on, live smart sell (take_profit_reason,
 # single_sell_reason, smart_params, exit_settings for Smart Buy's simulator) reads these per league from self-tuning's
@@ -38771,6 +38773,7 @@ def _knob_next(now, ok):
     """(#1173) When the tuner may look again. Old: a week after a finished run, a day after a cut-short or failed one. Evidence pacing: only the
     short throttles (EPC_KNOB_FLOOR / EPC_KNOB_RETRY); what makes a run due is new settled results (_knob_due)."""
     if epc_on() and sb_epc_counts(now) is not None:         # an unreadable count keeps the calendar
+        KNOB_RUN["ep"] = True
         return now + (EPC_KNOB_FLOOR if ok else EPC_KNOB_RETRY)
     return now + (KNOB_TUNE_EVERY if ok else KNOB_RETRY)
 
@@ -38778,13 +38781,15 @@ def _knob_next(now, ok):
 def _knob_due(now, st):
     """(#1173) True / False under evidence pacing: due when the throttle has passed and EITHER the last run was cut short or failed (continue it)
     OR EPC_KNOB_NEW new settled results have come in since the last finished run (`_n`; none saved = due). None = evidence pacing is off or the
-    count can't be read (the old calendar check applies). A saved wait longer than the retry throttle is an old calendar one and is ignored."""
+    count can't be read, or the last finished run is a week old (the old calendar check applies). `_n` is the monotone count. A saved wait longer than the retry throttle is an old calendar one and is ignored."""
     try:
         if not epc_on():
             return None
-        c = sb_epc_counts(now, fresh=True)
-        if c is None:
+        cum = sb_epc_cum(now)
+        if cum is None:
             return None
+        if now - float(st.get("_done_at") or 0) >= KNOB_TUNE_EVERY:
+            return None                           # the backstop: the week's own clock decides, whatever the counter says
         nxt = float(st.get("_next") or 0)
         nxt = nxt if nxt - now <= EPC_KNOB_RETRY else 0.0
         if now < max(nxt, KNOB_RUN["tune_next"] if KNOB_RUN["tune_next"] - now <= EPC_KNOB_RETRY else 0.0):
@@ -38793,7 +38798,7 @@ def _knob_due(now, st):
         if run.get("done") is False or run.get("failed"):
             return True
         last = st.get("_n")
-        return last is None or isinstance(last, bool) or not isinstance(last, (int, float)) or c[0] - last >= EPC_KNOB_NEW
+        return last is None or isinstance(last, bool) or not isinstance(last, (int, float)) or last > cum or cum - last >= EPC_KNOB_NEW
     except Exception:
         return None
 
@@ -38821,10 +38826,12 @@ def knob_tune(now=None, force=False, budget=KNOB_BUDGET):
         due = None if force else _knob_due(now, st)   # (#1173) evidence pacing: new settled results, not the calendar
         if due is False:
             return []
+        if due is None and not epc_on() and (st.get("_ep") or KNOB_RUN.get("ep")):
+            KNOB_RUN["tune_next"], KNOB_RUN["ep"] = 0.0, False       # (#1173) the switch was turned off: a short evidence-pacing wait is not the week's
+            st = dict(st, _next=float(st.get("_done_at") or 0) + KNOB_TUNE_EVERY, _ep=False)
         if due is None and not force and (now < KNOB_RUN["tune_next"] or now < float(st.get("_next") or 0)):
             return []
-        c_start = sb_epc_counts(now, fresh=True) if epc_on() else None
-        n_start = c_start[0] if c_start else None
+        n_start = sb_epc_cum(now) if epc_on() else None
         KNOB_RUN["tune_next"] = _knob_next(now, False)   # until this run finishes: a failure waits a day (a short throttle with evidence pacing), never 10 minutes
         t0 = time.monotonic()
         prev = st.get("run") if isinstance(st.get("run"), dict) else {}
@@ -38836,7 +38843,7 @@ def knob_tune(now=None, force=False, budget=KNOB_BUDGET):
         try:
             rows = _knob_rows(now, t0 + budget)
         except KnobOutOfTime:
-            _knob_save(lambda d: d.update(_next=_knob_next(now, False), run={
+            _knob_save(lambda d: d.update(_next=_knob_next(now, False), _ep=epc_on(), run={
                 "at": now, "done": False, "mode": KNOB_MODE, "secs": round(time.monotonic() - t0, 1), "lvl": lvl,
                 "why": "ran out of time reading the settled bets; tries again in a day"}))
             return ["ran out of time reading the bets; tries again in a day"]
@@ -39093,6 +39100,7 @@ def knob_tune(now=None, force=False, budget=KNOB_BUDGET):
             ok_ = done and not skipped
             d["_at"] = now
             d["_next"] = _knob_next(now, ok_)
+            d["_ep"] = epc_on()
             if ok_ and n_start is not None:
                 d["_n"] = n_start                     # (#1173) the settled-result count this finished run saw: the next one needs EPC_KNOB_NEW more
             if ok_:
@@ -39160,7 +39168,7 @@ def knob_tune(now=None, force=False, budget=KNOB_BUDGET):
         print("knob stepper:", type(err).__name__, err)
         msg = f"the last try hit an error ({type(err).__name__}); tries again in a day"
         try:
-            _knob_save(lambda d: d.update(_next=_knob_next(now, False), run=dict(
+            _knob_save(lambda d: d.update(_next=_knob_next(now, False), _ep=epc_on(), run=dict(
                 d.get("run") if isinstance(d.get("run"), dict) else {}, failed=now, why=msg)))
         except Exception:
             pass
@@ -44655,7 +44663,7 @@ EPC_KNOB_FLOOR = 1800     # ... and never more often than this (it replays histo
 EPC_KNOB_RETRY = 3600     # a cut-short or failed tuner run tries again after this (an error throttle)
 EPC_SB_NEW = 1            # Smart Buy looks again after this many new settled results
 EPC_SB_FLOOR = 600        # ... never more often than this
-EPC = {"cnt": None, "cnt_at": 0.0, "by": {}, "mark": {}, "at": {}, "valve": (0.0, 0.0)}
+EPC = {"seen": None, "cum": 0, "cnt": None, "cnt_at": 0.0, "by": {}, "mark": {}, "at": {}, "valve": (0.0, 0.0)}
 
 
 def epc_on():
@@ -44668,7 +44676,8 @@ def epc_on():
 
 def sb_epc_counts(now=None, fresh=False):
     """(all, {league: n}) settled Smart Buy results (distinct bets) in the learning window, or None when they can't be read. Cached 5 minutes
-    unless `fresh`. Never raises."""
+    unless `fresh`. Never raises. This is EVIDENCE for a bar (a window is right for that). It is NOT a pacing counter: it can sit flat or fall as
+    old results leave the window, so pacing reads `sb_epc_cum` (EPC["cum"]), which only ever grows."""
     now = now or time.time()
     try:
         if not fresh and EPC["cnt"] is not None and 0 <= now - EPC["cnt_at"] < 300:
@@ -44676,14 +44685,24 @@ def sb_epc_counts(now=None, fresh=False):
         if not STORE.get("db"):
             return None
         _exit_shadow_table()
-        by = {}
-        for r in store_rows_strict("select league, count(distinct tickers) n from exit_shadow where outcome is not null and ts > ? group by league",
+        by, cur = {}, set()
+        for r in store_rows_strict("select league, tickers from exit_shadow where outcome is not null and ts > ? group by tickers",
                                    (now - SB_LEARN_DAYS * 86400,)):
-            by[r["league"] or ""] = int(r["n"] or 0)
+            cur.add(r["tickers"])
+            by[r["league"] or ""] = by.get(r["league"] or "", 0) + 1
+        prev = EPC["seen"]
+        EPC["cum"] = len(cur) if prev is None else EPC["cum"] + len(cur - prev)    # (#1173) a result counts once, when it first shows as settled
+        EPC["seen"] = cur                       # only what is in the window now: nothing grows without end, and a result never comes back
         EPC["cnt"], EPC["cnt_at"] = (sum(by.values()), by), now
         return EPC["cnt"]
     except Exception:
         return None
+
+
+def sb_epc_cum(now=None):
+    """(#1173) The pacing counter: how many settled results this process has seen come in (a monotone count, unlike the window's), refreshed now.
+    None = unreadable. After a restart it starts again at the window's count (callers treat a lower saved mark as a reset)."""
+    return EPC["cum"] if sb_epc_counts(now, fresh=True) is not None else None
 
 
 def epc_n(lg=None, now=None):
@@ -44712,22 +44731,25 @@ def epc_bar(base, lg=None, origin=0.0, now=None):
         return base
 
 
-def epc_gate(name, now, min_new, floor):
+def epc_gate(name, now, min_new, floor, backstop=None):
     """Evidence pacing for a recurring look. True = look now (the mark is taken), False = wait (fewer than `min_new` new settled results since the
     last look, or the look ran less than `floor` seconds ago), None = evidence pacing is off or the count can't be read (the caller keeps its
-    clock). The first look after a start always runs."""
+    clock). The first look after a start always runs. New = the monotone count (`sb_epc_cum`), never the window's. `backstop` (seconds): when the
+    last look is older than that, None, so the caller's own old clock decides: a frozen counter can never stop a look for longer than the old rule."""
     try:
         if not epc_on():
             return None
-        c = sb_epc_counts(now, fresh=True)
-        if c is None:
+        cum = sb_epc_cum(now)
+        if cum is None:
             return None
         last = EPC["mark"].get(name)
+        if name in EPC["at"] and backstop is not None and now - EPC["at"][name] >= backstop:
+            return None
         if name in EPC["at"] and now - EPC["at"][name] < floor:
             return False
-        if last is not None and c[0] - last < min_new:
+        if last is not None and last <= cum and cum - last < min_new:
             return False
-        EPC["mark"][name], EPC["at"][name] = c[0], now
+        EPC["mark"][name], EPC["at"][name] = cum, now
         return True
     except Exception:
         return None
@@ -49434,7 +49456,7 @@ def smart_buy_learn(now=None, force=False):
             return {}
         sb_resolve(now)
         comeback_resolve(now)                              # (#348) in-play checks scored on the recorded prices
-        pace = None if force else epc_gate("sb_learn", now, EPC_SB_NEW, EPC_SB_FLOOR)   # (#1173) new settled results, not the hour
+        pace = None if force else epc_gate("sb_learn", now, EPC_SB_NEW, EPC_SB_FLOOR, SB_LEARN_EVERY)   # (#1173) new settled results, not the hour
         if not force and (pace is False or (pace is None and now - SB_GATE["learn_at"] < SB_LEARN_EVERY)):
             return _sb_load_dial(now)
         SB_GATE["learn_at"] = now
@@ -57248,17 +57270,6 @@ def _sb_paper_role(r):
 SB_PAPER_PER_GAME = 2      # as the panel: at most two bets on one game a day (stakes and extras each)
 
 
-def sb_paper_game_cap(n_settled):
-    """(#1173) Paper bets on one game a day: SB_PAPER_PER_GAME (2), plus one for every 100 settled paper results (at most 4: a game's bets move
-    together). Paper only. Exactly SB_PAPER_PER_GAME with evidence pacing off or an unreadable count."""
-    try:
-        if not epc_on():
-            return SB_PAPER_PER_GAME
-        return min(4, SB_PAPER_PER_GAME + max(0, int(n_settled)) // 100)
-    except Exception:
-        return SB_PAPER_PER_GAME
-
-
 def _sb_paper_straight_family(r):
     """(game, family) of a paper straight bet (single/spread/total), as choose_panel's `_fams_of`: a winner and a spread
     are one family, a total its own. None for a combo."""
@@ -57296,7 +57307,6 @@ def sb_paper_build(now=None, force=False):
         per_game = defaultdict(int)
         solo, lines, count = set(), defaultdict(int), defaultdict(int)   # #291: choose_panel's own overlap/share/size rules
         line_cap = max(2, int(PANEL["size"] * PANEL["line_share"]))
-        per_game_cap = sb_paper_game_cap(sum(1 for r in rs if r.get("out") is not None))   # (#1173)
         out = []
         for r in sorted(rs, key=lambda r: (r["day"], -(r["ev"] or 0), r["ts"])):
             role, stake = _sb_paper_role(r), 0.0
@@ -57304,7 +57314,7 @@ def sb_paper_build(now=None, force=False):
             pot = (role, r["source"] == "backfill")        # history has its own budget: it never crowds out live bets
             fam = _sb_paper_straight_family(r)
             if role in ("stake", "extra") and base > 0 and pays and r.get("fair") and 0 < r["fair"] < 1 \
-                    and per_game[(pot, r["day"], r["game"])] < per_game_cap \
+                    and per_game[(pot, r["day"], r["game"])] < SB_PAPER_PER_GAME \
                     and not (fam and (pot, r["day"], fam) in solo) \
                     and not (r["kind"] == "line" and lines[(pot, r["day"])] >= line_cap) \
                     and count[(pot, r["day"])] < PANEL["size"]:

@@ -33,7 +33,7 @@ def settings(body=None):
     return p
 
 
-def seed(by, ts=None):
+def seed(by, ts=None, fresh_cum=True):
     """Settled Smart Buy results per league: by = {league: count}. Replaces what was there."""
     E._exit_shadow_table()
     E.store_x("delete from exit_shadow")
@@ -43,6 +43,8 @@ def seed(by, ts=None):
             i += 1
             E.store_x("insert into exit_shadow(ts, league, tickers, outcome) values(?,?,?,?)", (ts or NOW - 60, lg, "T%d" % i, 1.0))
     E.EPC["cnt"] = None
+    if fresh_cum:
+        E.EPC["seen"], E.EPC["cum"] = None, 0
 
 
 def func_src(name):
@@ -60,6 +62,23 @@ def mutated(name, old, new):
     m = getattr(E, name)
     setattr(E, name, real)
     return m
+
+
+def frozen_repro_ok():
+    """100 results at day -59.5, a first look, then two days on 100 fresh ones: the 60-day window count is flat (100) but 100 new ones came in."""
+    settings(); E._exit_shadow_table(); E.store_x("delete from exit_shadow")
+    for i in range(100):
+        E.store_x("insert into exit_shadow(ts, league, tickers, outcome) values(?,?,?,?)", (NOW - 59.5 * 86400, "nba", "O%d" % i, 1.0))
+    E.EPC.update(seen=None, cum=0, cnt=None); E.EPC["mark"].clear(); E.EPC["at"].clear(); E.KNOB_RUN["tune_next"] = 0.0
+    first = E.epc_gate("fz", NOW, 1, 0, 10 ** 9)
+    n0 = E.sb_epc_cum(NOW)
+    later = NOW + 2 * 86400
+    for i in range(100):
+        E.store_x("insert into exit_shadow(ts, league, tickers, outcome) values(?,?,?,?)", (later - 60, "nba", "N%d" % i, 1.0))
+    window = E.sb_epc_counts(later, fresh=True)[0]
+    due = E._knob_due(later, {"_n": n0, "_done_at": later - 3600})
+    gate = E.epc_gate("fz", later, 1, 0, 10 ** 9)
+    return first is True and window == 100 and due is True and gate is True
 
 
 def A():
@@ -102,15 +121,20 @@ def B():
     ok("B10 a junk base never raises", E.epc_bar(None, "nba") is None or True)
 
 
+def Rp():
+    ok("R1 frozen-window repro: 100 old + 100 fresh results two days on, the window still says 100 but the tuner and the gate both look", frozen_repro_ok())
+    ok("R2 the switch off resets a short saved wait (source)", '_ep=epc_on()' in ENG and 'KNOB_RUN["tune_next"], KNOB_RUN["ep"] = 0.0, False' in ENG)
+
+
 def C():
     settings(); seed({"nba": 5}); E.EPC["mark"].clear(); E.EPC["at"].clear()
     ok("C1 the first look always runs", E.epc_gate("t1", NOW, 1, 600) is True)
     ok("C2 no new settled results and the throttle passed: wait", E.epc_gate("t1", NOW + 7200, 1, 600) is False)
-    seed({"nba": 6})
+    seed({"nba": 6}, fresh_cum=False)
     ok("C3 a new settled result inside the throttle still waits", E.epc_gate("t1", NOW + 100, 1, 600) is False)
     ok("C4 a new settled result after the throttle: look", E.epc_gate("t1", NOW + 8000, 1, 600) is True)
     ok("C5 a day later with nothing new: still waits (not the clock)", E.epc_gate("t1", NOW + 90000, 1, 600) is False)
-    seed({"nba": 8})
+    seed({"nba": 8}, fresh_cum=False)
     ok("C6 min_new above the gain waits", E.epc_gate("t1", NOW + 91000, 5, 600) is False)
     settings({"evidence_pacing_off": True})
     ok("C7 off = None (the caller keeps its clock)", E.epc_gate("t1", NOW + 99999, 1, 600) is None)
@@ -138,19 +162,21 @@ def D():
     ok("D4 off = the old 24 hours", abs(E.epc_valve_cut(NOW) - (NOW - E.AP_DAY_SECS)) < 1e-6 and E.epc_valve_words() == "the last 24 hours")
     settings()
     # exit tuner due
-    seed({"nba": 100}); E.KNOB_RUN["tune_next"] = 0.0
-    ok("D5 tuner: never ran = due", E._knob_due(NOW, {}) is True)
-    ok("D6 tuner: 5 new results since the last run = not due", E._knob_due(NOW, {"_n": 95}) is False)
-    ok("D7 tuner: 20 new results = due, however recent", E._knob_due(NOW, {"_n": 80}) is True)
-    ok("D8 tuner: a week of nothing new is still not due", E._knob_due(NOW + 30 * 86400, {"_n": 100}) is False)
-    ok("D9 tuner: a cut-short run continues", E._knob_due(NOW, {"_n": 100, "run": {"done": False}}) is True)
-    ok("D10 tuner: the throttle holds a failed run back", E._knob_due(NOW, {"_n": 100, "_next": NOW + 600, "run": {"failed": True}}) is False)
-    ok("D11 tuner: an old week-long wait is ignored", E._knob_due(NOW, {"_n": 80, "_next": NOW + 7 * 86400}) is True)
+    seed({"nba": 100}); E.KNOB_RUN["tune_next"] = 0.0; D0 = {"_done_at": NOW - 60}
+    ok("D5 tuner: never ran = not held back (due, or the old clock decides)", E._knob_due(NOW, {}) is not False)
+    ok("D6 tuner: 5 new results since the last run = not due", E._knob_due(NOW, dict(D0, _n=95)) is False)
+    ok("D7 tuner: 20 new results = due, however recent", E._knob_due(NOW, dict(D0, _n=80)) is True)
+    ok("D8 tuner: three days of nothing new is still not due", E._knob_due(NOW + 3 * 86400, dict(D0, _n=100)) is False)
+    ok("D8b tuner: backstop, a week since the last finished run hands over to the old weekly clock", E._knob_due(NOW + 8 * 86400, dict(D0, _n=100)) is None)
+    ok("D9 tuner: a cut-short run continues", E._knob_due(NOW, dict(D0, _n=100, run={"done": False})) is True)
+    ok("D10 tuner: the throttle holds a failed run back", E._knob_due(NOW, dict(D0, _n=100, _next=NOW + 600, run={"failed": True})) is False)
+    ok("D11 tuner: an old week-long wait is ignored", E._knob_due(NOW, dict(D0, _n=80, _next=NOW + 7 * 86400)) is True)
     settings({"evidence_pacing_off": True})
     ok("D12 tuner: off = None (the weekly calendar)", E._knob_due(NOW, {}) is None)
     ok("D13 tuner: off = the old next-run waits", E._knob_next(NOW, True) == NOW + E.KNOB_TUNE_EVERY and E._knob_next(NOW, False) == NOW + E.KNOB_RETRY)
     settings()
-    ok("D14 tuner: on = a short throttle, not a week", E._knob_next(NOW, True) < NOW + 7200)
+    ok("D14 tuner: on = the short throttle exactly, never now, never a week", E._knob_next(NOW, True) == NOW + E.EPC_KNOB_FLOOR and E._knob_next(NOW, False) == NOW + E.EPC_KNOB_RETRY)
+    ok("D14b tuner: a counter that restarted lower than the saved mark is due", E._knob_due(NOW, dict(D0, _n=5000)) is True)
     # smart buy bars and the gate
     seed({}); r0, w0, e0 = E.sb_bars("nba")
     ok("D15 Smart Buy bars with no record are above today's constants", r0 > E.SB_ROUTE_EXIT and e0 > E.SB_EV_MIN and w0 >= E.SB_WIN_MIN)
@@ -167,15 +193,11 @@ def D():
     # single edge and line start
     seed({}); ok("D20 single edge: thin record asks more", E.single_min_edge("nba") > E.SINGLE_MIN_EDGE and E.line_start_bar("nba") > E.LINE_MIN_EDGE)
     seed({"nba": 5000}); ok("D21 single edge: deep record = the base", abs(E.single_min_edge("nba") - E.SINGLE_MIN_EDGE) < 0.001)
-    # paper cap
-    ok("D22 paper cap: 2 with a thin book", E.sb_paper_game_cap(0) == E.SB_PAPER_PER_GAME == 2)
-    ok("D23 paper cap: grows with settled paper results, never past 4", E.sb_paper_game_cap(100) == 3 and E.sb_paper_game_cap(100000) == 4)
-    ok("D24 paper cap: junk count = 2", E.sb_paper_game_cap(None) == 2 and E.sb_paper_game_cap("x") == 2)
-    settings({"evidence_pacing_off": True}); ok("D25 paper cap: off = 2", E.sb_paper_game_cap(1000) == 2)
-    settings()
+    # paper cap: left at SB_PAPER_PER_GAME (bets on one game move together, so more of them would inflate the paper evidence)
+    ok("D22 paper cap: the constant, no evidence growth", "sb_paper_game_cap" not in ENG and "< SB_PAPER_PER_GAME" in ENG and E.SB_PAPER_PER_GAME == 2)
     # smart sell more
     seed({}); ok("D26 more A floor: thin record a little higher, within 1.35..1.525", E.MORE_FLOOR < E.more_floor("KXNBAGAME-X") <= 1.525 + 1e-9 or E.more_floor("KXNBAGAME-X") == E.MORE_FLOOR)
-    ok("D27 more B checks: never under 3", E.more_checks_min() >= E.MORE_CHECKS_MIN == 3)
+    ok("D27 more B checks: 3 at least, 4 at most on a thin record (one check of delay)", E.more_checks_min() == 4)
     seed({"nba": 5000}); ok("D28 more B checks: a deep record = 3", E.more_checks_min() == 3)
     settings({"evidence_pacing_off": True}); seed({})
     ok("D29 more A and B: off = the constants", E.more_floor("KXNBAGAME-X") == E.MORE_FLOOR and E.more_checks_min() == 3)
@@ -204,9 +226,16 @@ def F():
         ok("F1 mutant (unreadable counts as on) is caught by the unreadable check", caught and real() is not True)
     else:
         ok("F1 mutant applied", False)
-    seed({})
+    settings(); seed({})
     m = mutated("epc_bar", "return round(min(max(v, base), origin + EPC_MAX_MULT * (base - origin)), 6)", "return round(v, 6)")
-    ok("F2 mutant (no cap, no floor) is built", m is not None)
+    if m:
+        real, rm = E.epc_bar, E.EPC_MAX_MULT; E.EPC_MAX_MULT = 1.0       # the cap pinned to the base: the real bar can't rise, the mutant's does
+        ok_real = real(0.04, "nba") == 0.04
+        E.epc_bar = m; caught = E.epc_bar(0.04, "nba") > 0.04
+        E.epc_bar, E.EPC_MAX_MULT = real, rm
+        ok("F2 mutant (no cap, no floor) is caught", ok_real and caught)
+    else:
+        ok("F2 mutant built", False)
     m2 = mutated("epc_bar", "if not epc_on():\n            return base", "if False:\n            return base")
     if m2:
         settings({"evidence_pacing_off": True}); real = E.epc_bar; E.epc_bar = m2
@@ -222,28 +251,73 @@ def F():
         ok("F4 mutant (the bar never shrinks) is caught", caught)
     else:
         ok("F4 mutant built", False)
-    m4 = mutated("epc_gate", "c[0] - last < min_new", "False")
+    m4 = mutated("epc_gate", "last is not None and last <= cum and cum - last < min_new", "False")
     if m4:
         seed({"nba": 5}); E.EPC["mark"].clear(); E.EPC["at"].clear(); real = E.epc_gate; E.epc_gate = m4
-        E.epc_gate("m", NOW, 1, 0); caught = E.epc_gate("m", NOW + 99999, 1, 0) is True; E.epc_gate = real
+        E.epc_gate("m", NOW, 1, 0); caught = E.epc_gate("m", NOW + 99999, 1, 0) is True and real("m", NOW + 99999, 1, 0) is False; E.epc_gate = real
         ok("F5 mutant (looks without new results) is caught", caught)
     else:
         ok("F5 mutant built", False)
-    m5 = mutated("_knob_due", "c[0] - last >= EPC_KNOB_NEW", "True")
+    m5 = mutated("_knob_due", "last > cum or cum - last >= EPC_KNOB_NEW", "True")
     if m5:
         seed({"nba": 100}); E.KNOB_RUN["tune_next"] = 0.0; real = E._knob_due; E._knob_due = m5
-        caught = E._knob_due(NOW, {"_n": 100}) is True; E._knob_due = real
+        caught = E._knob_due(NOW, {"_n": 100, "_done_at": NOW - 60}) is True and real(NOW, {"_n": 100, "_done_at": NOW - 60}) is False; E._knob_due = real
         ok("F6 mutant (tuner always due) is caught", caught)
     else:
         ok("F6 mutant built", False)
-    m6 = mutated("sb_paper_game_cap", "min(4, ", "min(40, ")
-    if m6:
-        real = E.sb_paper_game_cap; E.sb_paper_game_cap = m6
-        caught = E.sb_paper_game_cap(100000) != 4; E.sb_paper_game_cap = real
-        ok("F7 mutant (the paper cap is unbounded) is caught", caught)
+    # NaN guard
+    m = mutated("epc_bar", "not math.isfinite(n) or ", "")
+    if m:
+        seed({}); realn, realb = E.epc_n, E.epc_bar
+        E.epc_n = lambda *a, **k: float("nan"); ok_real = E.epc_bar(0.04, "nba") == 0.04
+        E.epc_bar = m; caught = E.epc_bar(0.04, "nba") != 0.04
+        E.epc_n, E.epc_bar = realn, realb
+        ok("F7 mutant (no NaN guard) is caught", ok_real and caught)
     else:
         ok("F7 mutant built", False)
+    # _knob_next returning now
+    m = mutated("_knob_next", "return now + (EPC_KNOB_FLOOR if ok else EPC_KNOB_RETRY)", "return now")
+    if m:
+        real = E._knob_next; E._knob_next = m
+        caught = E._knob_next(NOW, True) != NOW + E.EPC_KNOB_FLOOR; E._knob_next = real
+        ok("F8 mutant (the throttle is nothing) is caught", caught)
+    else:
+        ok("F8 mutant built", False)
+    # epc_on's except branch
+    m = mutated("epc_on", "    except Exception:\n        return False", "    except Exception:\n        return True")
+    if m:
+        rk = E.kill_allows
+        def boom(k): raise RuntimeError("x")
+        E.kill_allows = boom; real = E.epc_on; ok_real = real() is False
+        E.epc_on = m; caught = E.epc_on() is True
+        E.epc_on, E.kill_allows = real, rk
+        ok("F9 mutant (an error reads as on) is caught", ok_real and caught)
+    else:
+        ok("F9 mutant built", False)
+    # the backstops
+    m = mutated("_knob_due", 'if now - float(st.get("_done_at") or 0) >= KNOB_TUNE_EVERY:', "if False:")
+    if m:
+        seed({"nba": 100}); E.KNOB_RUN["tune_next"] = 0.0; real = E._knob_due; E._knob_due = m
+        caught = E._knob_due(NOW + 8 * 86400, {"_done_at": NOW - 60, "_n": 100}) is not None; E._knob_due = real
+        ok("F10 mutant (no weekly backstop on the tuner) is caught", caught)
+    else:
+        ok("F10 mutant built", False)
+    m = mutated("epc_gate", 'backstop is not None and now - EPC["at"][name] >= backstop', "False")
+    if m:
+        seed({"nba": 5}); E.EPC["mark"].clear(); E.EPC["at"].clear(); real = E.epc_gate; E.epc_gate = m
+        E.epc_gate("bs", NOW, 1, 0, 3600); caught = E.epc_gate("bs", NOW + 7200, 1, 0, 3600) is not None; E.epc_gate = real
+        ok("F11 mutant (no hourly backstop on the gate) is caught", caught)
+    else:
+        ok("F11 mutant built", False)
+    # the windowed count as a pacing counter
+    m = mutated("sb_epc_counts", 'EPC["cum"] = len(cur) if prev is None else EPC["cum"] + len(cur - prev)', 'EPC["cum"] = len(cur)')
+    if m:
+        real = E.sb_epc_counts; E.sb_epc_counts = m
+        caught = not frozen_repro_ok(); E.sb_epc_counts = real
+        ok("F12 mutant (pace by the window's count) is caught by the frozen-window repro", caught and frozen_repro_ok())
+    else:
+        ok("F12 mutant built", False)
 
 
-for nm, fn in (("A", A), ("B", B), ("C", C), ("D", D), ("E", Ef), ("F", F)):
+for nm, fn in (("A", A), ("B", B), ("R", Rp), ("C", C), ("D", D), ("E", Ef), ("F", F)):
     section(nm, fn)
