@@ -13,7 +13,7 @@ from urllib.parse import quote, unquote
 import requests
 
 SEED = None  # leave as is
-VERSION = "2026.12.11.194"
+VERSION = "2026.12.11.195"
 UPDATE_URL = "https://raw.githubusercontent.com/peetah-138/nfl-combo-planner/main"   # new versions (your GitHub repo)
 
 # Starting values. The settings screen changes these for you and remembers them.
@@ -10332,6 +10332,134 @@ def game_detail(event_id, code, max_age=6, budget=None):
         GAME_DETAIL.pop(k, None)                                # forget games nobody has opened for an hour, so the cache stays small
     GAME_DETAIL[event_id] = (now, out)
     return game_extras(out, path, event_id, budget)
+
+
+HOCKEY_SCENE = {}        # event id -> (fetched at, parsed scene); display only, its own cache, never touches GAME_DETAIL
+HOCKEY_SCENE_AGE = 8     # seconds a parsed scene is reused (the page polls every few seconds; this keeps ESPN to ~1 call per 8s per open game)
+
+
+def _clock_secs(txt):
+    """'12:34' -> 754 (also '0.0' / '45.2' seconds-only forms). None when it is not a clock."""
+    m = re.fullmatch(r"\s*(?:(\d{1,2}):)?(\d{1,2})(?:\.\d)?\s*", str(txt or ""))
+    if not m:
+        return None
+    return int(m.group(1) or 0) * 60 + int(m.group(2))
+
+
+def _parse_hockey_scene(data):
+    """Pure parser for the ESPN NHL summary -> the little facts the rink scene draws. Honest by construction:
+    a power play is named only when ESPN's own strength tag on the latest ordinary play says so; the penalty
+    countdown and the 5v4/5v3 label appear only when the penalty list explains the state without guessing
+    (one or two unmatched minors in this period, none against the other side, no power-play goal since).
+    Anything murky is shown as plain 'Power play' with no clock. {} on any malformed input."""
+    try:
+        comp = data["header"]["competitions"][0]
+        st = comp["status"]
+        if (st.get("type") or {}).get("state") != "in":
+            return {}
+        period = int(st.get("period") or 0)
+        remain = _clock_secs(st.get("displayClock"))
+        if period < 1 or remain is None:
+            return {}
+        side_of, abbr_of = {}, {}
+        for c in comp["competitors"]:
+            tid = str((c.get("team") or {}).get("id") or c.get("id") or "")
+            if tid and c.get("homeAway") in ("home", "away"):
+                side_of[tid] = c["homeAway"]
+                abbr_of[c["homeAway"]] = (c.get("team") or {}).get("abbreviation") or ""
+        if len(side_of) != 2:
+            return {}
+        plays = [p for p in (data.get("plays") or []) if isinstance(p, dict)]
+        plen = 1200 if period <= 3 else 300
+        elapsed = plen - remain if 0 <= remain <= plen else None
+        goals = sum(1 for p in plays if p.get("scoringPlay"))
+        out = {"period": period, "goals": goals, "home": abbr_of.get("home", ""), "away": abbr_of.get("away", ""), "pp": None}
+        if goals:
+            lg = [p for p in plays if p.get("scoringPlay")][-1]
+            out["last_goal"] = side_of.get(str((lg.get("team") or {}).get("id")))
+        # 1) who is on the power play right now: ESPN's strength tag on the newest NON-penalty play (penalty rows are tagged unreliably)
+        pp_side = None
+        for p in reversed(plays):
+            pen = (p.get("type") or {}).get("penaltyMinutes")
+            sg = ((p.get("strength") or {}).get("abbreviation") or "")
+            if pen or not sg:
+                continue
+            if (p.get("period") or {}).get("number") != period:
+                break
+            t_el = _clock_secs((p.get("clock") or {}).get("displayValue"))
+            if elapsed is None or t_el is None or elapsed - t_el > 90 or elapsed - t_el < -2:
+                break                                               # too old to trust: the power play may have ended since
+            side = side_of.get(str((p.get("team") or {}).get("id")))
+            if side and sg == "power-play":
+                pp_side = side
+            elif side and sg == "short-handed":
+                pp_side = "home" if side == "away" else "away"
+            break
+        if not pp_side:
+            return out
+        pk_side = "home" if pp_side == "away" else "away"
+        pp = {"side": pp_side, "abbr": abbr_of.get(pp_side, ""), "men": None, "ends_at": None}
+        out["pp"] = pp
+        if period > 3 or elapsed is None:
+            return out                                              # overtime is 3v3: no man count, no timer
+        # 2) a countdown only when the penalty list fully explains it
+        act, murky = [], False
+        for p in plays:
+            ty = p.get("type") or {}
+            if not ty.get("penaltyMinutes") or (p.get("period") or {}).get("number") != period:
+                continue
+            e = _clock_secs((p.get("clock") or {}).get("displayValue"))
+            mins = str(ty.get("penaltyMinutes"))
+            if e is None:
+                murky = True
+                continue
+            if ty.get("penaltyType") == "Minor" and mins == "2":
+                if e <= elapsed < e + 120:
+                    act.append((side_of.get(str((p.get("team") or {}).get("id"))), e))
+            elif e <= elapsed < e + 300:
+                murky = True                                        # a major / double minor / misconduct in the last 5 minutes: not explainable
+        against_pk = [e for s, e in act if s == pk_side]
+        against_pp = [e for s, e in act if s == pp_side]
+        if murky or against_pp or not against_pk or len(against_pk) > 2:
+            return out
+        first = min(against_pk)
+        for p in plays:                                             # a power-play goal since the first minor started ends the earliest one
+            if p.get("scoringPlay") and (p.get("period") or {}).get("number") == period:
+                e = _clock_secs((p.get("clock") or {}).get("displayValue"))
+                if e is not None and e >= first and side_of.get(str((p.get("team") or {}).get("id"))) == pp_side:
+                    return out
+        pp["men"] = "5v3" if len(against_pk) == 2 else "5v4"
+        pp["ends_at"] = remain - (min(against_pk) + 120 - elapsed)  # game-clock value (remaining, seconds) at which the sooner minor expires
+        if pp["ends_at"] < 0:
+            pp["men"], pp["ends_at"] = None, None                   # would run into the next period: stop claiming a timer
+        return out
+    except (KeyError, IndexError, TypeError, ValueError, AttributeError):
+        return {}
+
+
+def hockey_scene(event_id, code, max_age=HOCKEY_SCENE_AGE):
+    """The live rink scene's facts for one NHL game (display only). {} for any other league, a bad id, a game not in progress,
+    or any feed trouble. Its own cache and its own ESPN fetch; it never calls wp_hist_ingest and never reads or writes prices."""
+    import time
+    path = (SPORTS.get(code) or {}).get("espn") or ""
+    if code != "nhl" or "hockey/" not in str(path) or not event_id or not re.fullmatch(r"[0-9]+", str(event_id)):
+        return {}
+    got = HOCKEY_SCENE.get(event_id)
+    if got and time.time() - got[0] < max_age:
+        return got[1]
+    out = {}
+    try:
+        r = requests.get(f"https://site.api.espn.com/apis/site/v2/sports/{path}/summary", params={"event": str(event_id)}, timeout=8)
+        data = r.json() if r.ok else {}
+        out = _parse_hockey_scene(data) if data else {}
+    except (requests.RequestException, ValueError, TypeError, AttributeError) as err:
+        klive_log_once("hockeyscene", event_id, err)
+        out = got[1] if got and time.time() - got[0] < 120 else {}
+    now = time.time()
+    for k in [k for k, v in list(HOCKEY_SCENE.items()) if now - v[0] > GAME_DETAIL_KEEP]:
+        HOCKEY_SCENE.pop(k, None)
+    HOCKEY_SCENE[event_id] = (now, out)
+    return out
 
 
 GAME_WARM = {"lock": threading.Lock(), "ev": {}, "busy": 0, "stamps": []}
@@ -34808,6 +34936,43 @@ def _ledger_rows():
         r["n_bought"], r["unit_cost"] = ledger_price_paid(r)     # None, None for rows from before the count was kept
         out.append(r)
     return out
+
+
+SINGLE_KIND_WORD = {"win": "to win", "spread": "spread", "total": "total"}
+
+
+def single_history(limit=200):
+    """Finished SINGLE-game bets (game winners, spreads, totals: sold early by any path, or settled) for the Results
+    History list, from the ledger, which is written from Kalshi's own fills and settlements. That makes it independent of
+    HOW the sale happened (chooser sale, loss cut, take-profit, a resting sell that filled while nobody watched, a
+    live-entry trade, a manual tap). Same row shape as the combo history rows plus `single: True`. Never raises."""
+    if not STORE["db"]:
+        return []
+    try:
+        rows = _ledger_rows()
+    except Exception as err:
+        console_note(f"single history: {type(err).__name__}")
+        return []
+    out = []
+    for r in rows:
+        if r.get("kind") == "combo" or is_combo(r.get("ticker") or "") or r.get("status") not in ("won", "lost", "sold"):
+            continue
+        if not r.get("closed"):
+            continue                                   # undated: counted in the scoreboard's All time only
+        t = r["ticker"]
+        code = ticker_sport(t) or ""
+        team = PICK_NAME.get(t) or sport_teams(code or "nfl").get(t.rsplit("-", 1)[-1]) or t.rsplit("-", 1)[-1]
+        name = ("not " if r.get("side") == "no" else "") + team + " " + SINGLE_KIND_WORD.get(r.get("kind"), "")
+        closed = dt.datetime.fromtimestamp(r["closed"], PACIFIC)
+        opened = r.get("opened")
+        back = round(r.get("back") or 0.0, 2)
+        out.append({"_ts": r["closed"], "t": t, "status": "cashed" if r["status"] == "sold" else r["status"], "cost": round(r["cost"] or 0.0, 2),
+                    "back": back, "pl": round(back - (r["cost"] or 0.0), 2), "pays": back, "single": True,
+                    "week": sunday_of(closed.date()).isoformat(), "day": closed.date().isoformat(),
+                    "bought": dt.datetime.fromtimestamp(opened, PACIFIC).date().isoformat() if opened else None,
+                    "cashed": closed.date().isoformat(), "picks": [name.strip()], "sports": [code] if code else []})
+    out.sort(key=lambda x: x["_ts"], reverse=True)
+    return [{k: v for k, v in x.items() if k != "_ts"} for x in out[:limit]]
 
 
 def _sig(rows):

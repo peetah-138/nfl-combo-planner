@@ -22,7 +22,7 @@ ENGINE = os.path.join(HOME, "engine.py")
 CONF = os.path.join(HOME, "watcher.json")
 REPO = "https://raw.githubusercontent.com/peetah-138/nfl-combo-planner/main/"
 NTFY = os.environ.get("COMBOWATCH_NTFY", "https://ntfy.sh")
-WATCHER_VERSION = "2026.12.11.194"
+WATCHER_VERSION = "2026.12.11.195"
 
 # Settings the phone may change on the watcher. Keys and anything else are never accepted.
 SYNCED = ("fullslate", "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "bankroll", "ride", "tp_follow", "tp_auto", "tp_ladder", "refresh_secs", "auto_sell", "auto_cap", "flex_sell", "flex_learn", "flex_backstop", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "resting_take_profit", "hold_veto_live", "slate_manage_live", "refused_tol_off", "dd_split_gate", "dd_split_gate_off", "slate_feed_off", "slate_manage_live_off", "learned_guards", "mkt_hold",
@@ -4196,6 +4196,10 @@ def webapp_main():
                              "bought": time.strftime("%Y-%m-%d", time.localtime(fs)) if fs else None,
                              "cashed": time.strftime("%Y-%m-%d", time.localtime(cashed)) if cashed else None,
                              "picks": names, "sports": sports})
+            try:                                        # single-game bets (labelled "Single game" on the page): in the list only, the day/week bars keep their combo numbers
+                hist = sorted(hist + (A.single_history(200) if A.STORE.get("db") else []), key=lambda h: h.get("day") or "", reverse=True)[:400]
+            except Exception as err:
+                log("results singles:", type(err).__name__, err)
             staked = sum(a["cost"] for a in done)
             ret = sum(back(a) for a in done)
             shadow = A.hub_call("shadow", timeout=10) if A.hub_conf() else None
@@ -4502,6 +4506,17 @@ def webapp_main():
             # feed just drops the strip. Logged once per game like the engine's live-score paths.
             A.klive_log_once("gamedetail", t, err)
             detail = None
+        # Live rink scene (display only, NHL only): its own small ESPN fetch + cache, no prices, nothing learned from it.
+        scene = None
+        try:
+            if leg and leg.get("state") == "live" and A.ticker_sport(t) == "nhl":
+                full = A.leg_score(leg)
+                hs = A.hockey_scene(full.get("game"), "nhl") if full and full.get("game") else {}
+                if hs:
+                    scene = {"sport": "nhl", **hs}
+        except (requests.RequestException, ValueError, TypeError, AttributeError, KeyError) as err:
+            A.klive_log_once("hockeyscene", t, err)
+            scene = None
         buy = []                                         # the two pinned Buy buttons: each team's Kalshi price now
         try:
             if leg and leg.get("kind") in (None, "win") and leg.get("state") != "over" and leg.get("phase") != "over" \
@@ -4515,7 +4530,7 @@ def webapp_main():
             A.klive_log_once("gamebuy", t, err)
             buy = []
         return jsonable({"leg": leg, "combos": combos, "story": story, "whatif": wi, "start": start,
-                         "detail": detail, "buy": buy, "fresh": freshness()})
+                         "detail": detail, "scene": scene, "buy": buy, "fresh": freshness()})
 
     def api_game_warm(t):
         """Warm one live football game's page data in the background (display only; the Games tab calls this when a card
