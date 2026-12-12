@@ -23,7 +23,10 @@ engine's gates) and reported on their own line, `RESULT refused_offer_tolerated`
 
 Tolerance back-down (live tolerance, per league): a tolerated sale is scored from the combo's own record after the sale (`combo_post_sale`):
 gain = 1 - (its chance 30 minutes later / its chance right after the sale), above 0 = taking was right. A league's tolerance is WITHDRAWN when
-5+ sales (30-minute window closed) have gains summing below -0.005, or when ANY such sale cannot be scored for lack of a record (fail closed).
+5+ sales (30-minute window closed, within the last 14 days) have gains summing below -0.005, or when ANY such sale cannot be scored for lack of a record
+(fail closed); a combo's sale is charged to every leg's league (league label 'nfl+nba'); the pooled sum over all leagues can withdraw the whole book ("*").
+Post-193 redesign: RESULT refused_tol_pooled / refused_tol_shrunk_pick mirror the engine's pooled-prior tolerance (own evidence shrinks the pooled lower
+bound), RESULT refused_tol_allowance = tolerated sales allowed per day per league (floor 2, +1 per 2 good audited sales, ceiling 10, 1 on negative slippage, 0 withdrawn).
 RESULT refused_tol_backdown league=.. tolerated_n=.. aged=.. scored=.. gain_sum=.. verdict=kept|withdrawn (ratios and counts only, no dollars).
 
 Ends with RESULT lines: refused_offer_counts, refused_offer_gate_rows (one per group), refused_offer_verdict (the "all" group).
@@ -166,7 +169,10 @@ def split_tolerated(rows):
     return [r for r in rows if r.get("tolerated") != 1], tol
 
 
-SLIP = {"min_n": 5, "audit_wait": 2700.0, "win": 1800.0, "every": 180}     # copy of the engine's RTL / PSE["every"] settings
+SLIP = {"min_n": 5, "audit_wait": 2700.0, "win": 1800.0, "every": 180, "audit_days": 14}     # copy of the engine's RTL / PSE["every"] settings
+
+
+ALLOW = {"floor": 2, "min": 1, "ceiling": 10, "step": 2, "shrink_k": 30}     # copy of the engine's RTL allowance / shrinkage settings
 
 
 def load_post(db_path, tickers):
@@ -201,21 +207,100 @@ def slip_gain(post, ts):
         return None
 
 
+def _row_leagues(r):
+    """The leagues one tolerated row is charged to: its league label split on '+' (a combo's legs joined at sale time)."""
+    lg = r.get("league")
+    return [x for x in lg.split("+") if x] if isinstance(lg, str) else []
+
+
+def _aged(rows, now, held=()):
+    """Same as the engine's _rtl_aged_rows: window closed (audit_wait) and not older than audit_days, not still pending."""
+    return [r for r in rows if _row_leagues(r) and SLIP["audit_wait"] <= now - float(r["ts"]) <= SLIP["audit_days"] * 86400.0 and r.get("ticker") not in held]
+
+
 def backdown_rows(tolerated, post_by_ticker, now, held=()):
-    """Same as the engine's rtl_withdrawn, one row per league with tolerated profit sales: {league, tolerated_n, aged, scored, gain_sum, verdict}."""
+    """Same as the engine's rtl_withdrawn, one row per league with tolerated profit sales: {league, tolerated_n, aged, scored, gain_sum, verdict}.
+    A combo's tolerated sale (league label 'nfl+nba') is charged to EVERY leg's league. A final league="*" row appears only when the pooled
+    scored sales (5+) sum below -0.005 (the whole book withdrawn)."""
+    prof = [r for r in tolerated if r.get("purpose") == "take a profit" and _row_leagues(r)]
     by = {}
-    for r in tolerated:
-        if r.get("purpose") == "take a profit" and isinstance(r.get("league"), str):
-            by.setdefault(r["league"], []).append(r)
-    out = []
+    for r in prof:
+        for lg in _row_leagues(r):
+            by.setdefault(lg, []).append(r)
+    out, allg = [], []
+    for r in _aged(prof, now, held):
+        g = slip_gain(post_by_ticker.get(r["ticker"]) or [], float(r["ts"]))
+        if g is not None:
+            allg.append(g)
     for lg in sorted(by):
-        aged = [r for r in by[lg] if now - float(r["ts"]) >= SLIP["audit_wait"] and r.get("ticker") not in held]
+        aged = _aged(by[lg], now, held)
         gains = [g for g in (slip_gain(post_by_ticker.get(r["ticker"]) or [], float(r["ts"])) for r in aged) if g is not None]
         gsum = sum(gains)
         withdrawn = len(gains) < len(aged) or (len(gains) >= SLIP["min_n"] and gsum < -KNOB_EPS)      # ANY aged sale that cannot be scored withdraws (fail closed)
         out.append({"league": lg, "tolerated_n": len(by[lg]), "aged": len(aged), "scored": len(gains), "gain_sum": round(gsum, 4),
                     "verdict": "withdrawn" if withdrawn else "kept"})
+    if len(allg) >= SLIP["min_n"] and sum(allg) < -KNOB_EPS:
+        out.append({"league": "*", "tolerated_n": len(prof), "aged": len(_aged(prof, now, held)), "scored": len(allg), "gain_sum": round(sum(allg), 4), "verdict": "withdrawn"})
     return out
+
+
+def allowance_rows(tolerated, post_by_ticker, now, held=(), out=None):
+    """Same as the engine's rtl_allowance: {league: tolerated sales allowed per day}. Floor 2, +1 per 2 audited sales that did not hurt, ceiling 10;
+    1 when 2+ scored gains sum below -0.005; 0 when withdrawn. Leagues with no scored sale are absent (= the floor)."""
+    out, by, res = out or {}, {}, {}
+    for r in _aged([r for r in tolerated if r.get("purpose") == "take a profit"], now, held):
+        g = slip_gain(post_by_ticker.get(r["ticker"]) or [], float(r["ts"]))
+        if g is not None:
+            for lg in _row_leagues(r):
+                by.setdefault(lg, []).append(g)
+    for lg, gains in by.items():
+        if lg in out or "*" in out:
+            res[lg] = 0
+        elif len(gains) >= 2 and sum(gains) < -KNOB_EPS:
+            res[lg] = ALLOW["min"]
+        else:
+            res[lg] = min(ALLOW["ceiling"], ALLOW["floor"] + sum(1 for g in gains if g >= -KNOB_EPS) // ALLOW["step"])
+    return res
+
+
+def pooled_pick(rows):
+    """Same as the engine's rtl_pick: (pick, pool, none) from the profit-sale refusal rows. pool = smallest tolerance whose POOLED ("all") strict gate
+    qualifies (its bootstrap lower bound is the prior); a league qualifies when its own gate does, or when the pool does and the shrunk estimate
+    (k * prior + n * own mean gain) / (k + n) is above 0; leagues with rows and no tolerance are in `none` (never the pool); leagues with no rows borrow the pool."""
+    def _clean(r):
+        try:
+            return all(r.get(c) is None or math.isfinite(float(r[c])) for c in ("l30", "offer_share", "ts"))
+        except (TypeError, ValueError):
+            return False
+    rows = [r for r in rows if r.get("purpose") == "take a profit" and r.get("tolerated") != 1 and _clean(r)]
+    gate = tol_gate_rows(rows)          # always from the profit-only, non-tolerated rows (as the engine's pick): never a gate built over loss-cut or tap rows
+    by = {(g["group"], g["tol"]): g for g in gate}
+    pool = tol_pick(gate).get("all")
+    pick, none = {}, set()
+    for lg in sorted({r.get("league") for r in rows if isinstance(r.get("league"), str) and r.get("league") not in ("", "mix", "other")}):
+        best = None
+        for t, col in TOLS:
+            own, allr = by.get((lg, t)), by.get(("all", t))
+            if own is None or allr is None:
+                continue
+            gains = []
+            for r in rows:
+                try:
+                    if r.get("league") == lg and r.get(col) == 1 and r.get("l30") is not None and float(r["l30"]) >= 0:
+                        gains.append(1.0 - float(r["l30"]))
+                except (TypeError, ValueError):
+                    continue
+            ok = own["verdict"] == "QUALIFIES"
+            if not ok and allr["verdict"] == "QUALIFIES" and allr.get("boot_low") is not None:
+                est = (ALLOW["shrink_k"] * float(allr["boot_low"]) + sum(gains)) / (ALLOW["shrink_k"] + len(gains))
+                ok = math.isfinite(est) and est > 0
+            if ok and (best is None or t < best):
+                best = t
+        if best is None:
+            none.add(lg)
+        else:
+            pick[lg] = best
+    return pick, pool, none
 
 
 def _restricted(r, col):
@@ -294,6 +379,9 @@ def main(argv=None):
     for b in backdown_rows(tolerated, post, time.time()):
         print("RESULT refused_tol_backdown league=%s tolerated_n=%d aged=%d scored=%d gain_sum=%s verdict=%s"
               % (b["league"], b["tolerated_n"], b["aged"], b["scored"], b["gain_sum"], b["verdict"]))
+    wd = {b["league"]: b["verdict"] for b in backdown_rows(tolerated, post, time.time())}
+    for lg, n_ in sorted(allowance_rows(tolerated, post, time.time(), out={k: 1 for k, v in wd.items() if v == "withdrawn"}).items()):
+        print("RESULT refused_tol_allowance league=%s per_day=%d" % (lg, n_))
     # Stage 1 shadow: would a retry bar 2 / 4 / 8% lower have taken the refused offer? Scored by the later l30 offer, strict bar (se 3.0).
     tg = tol_gate_rows(rows)
     took = {t: sum(1 for r in rows if r.get(col) == 1) for t, col in TOLS}
@@ -316,6 +404,10 @@ def main(argv=None):
                  fmt(g["boot_low"])))
     for grp, pick in tol_pick(tg).items():
         print("RESULT refused_tol_pick group=%s tol=%s" % (grp, "none" if pick is None else "%d%%" % round(pick * 100)))
+    sp, sool, snone = pooled_pick(rows)
+    print("RESULT refused_tol_pooled pool=%s" % ("none" if sool is None else "%d%%" % round(sool * 100)))
+    for lg in sorted(set(sp) | snone):
+        print("RESULT refused_tol_shrunk_pick league=%s tol=%s" % (lg, "none" if lg not in sp else "%d%%" % round(sp[lg] * 100)))
     for t, col in TOLS:
         print("RESULT refused_tol_verdict tol=%d%% %s" % (round(t * 100), next(g["verdict"] for g in tg if g["tol"] == t and g["group"] == "all")))
     return 0
