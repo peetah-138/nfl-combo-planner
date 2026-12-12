@@ -6432,6 +6432,189 @@ Tests: `tests/suite/t_rank_e312.py`, `t_combofee.py` (source assertion).
 
 Pete opted in on 2026-11-27.
 
+### Added in release 2026.12.12.196 (folded from docs/changes)
+
+#### Live entries and resting sells sized from evidence, not fixed shares
+
+**Area:** Live trading (live entry trade and resting take-profit sells)
+
+The problem. Live entry trade (LTT) and resting take-profit sells (RTS) used fixed sizes: a 1% stake, a flat 10% spend share, 20% open share, 25 entries a week, and for RTS 3 waiting sells, a 5% share and 1 contract. Those numbers never moved whatever the record said.
+
+What changed. One number, the scale (between 0.05 and 1), is worked out from the pooled posterior win chance and its sample size (`sz_scale`). The observed win rate is shrunk toward 0.5 by 10 pseudo-trades, so a short lucky run does not look like a record. From 0.5 up the scale rises smoothly from the day-one size (0.25) to 1 as the chance and the count (full weight at 40) grow; under 0.5 it falls smoothly from 0.25 toward the 0.05 floor. It is never zero and never a switch: bad evidence shrinks every size, good evidence lifts them again, with no hard stop and no calendar pacing.
+
+LTT (`ltt_scale`, `ltt_slice`, `ltt_limits`, `ltt_stake`, `ltt_floors`): the shadow record's wins and the live tally's wins (each live trade counts 3 times, real fills outrank the shadow) feed the scale. A mean net under the margin shrinks it, and a negative live average halves it once per 30 closed trades (at most 3 times). The scale sets the stake (2x the old 1% at full scale, never under the smallest $2 bet), the entries per market and game, the daily spend share (2% to 20%, never over the old 25% hard cap), the open-bet share (5% to 30%), the share of nominations taken (5% to 50%, 100% only on the old strict gate), and the number of unsettled tries allowed on the strategy (1 to 6). That last one is the evidence pacing: it replaces the week_max count and the weekly budget, so entries are paced by what has settled, not by the calendar.
+
+RTS (`rts_evidence`, `rts_limits`): the scale comes from the resting-sell log (a fill is a win; an order that ended unfilled is a loss; an unclear, orphaned, opposite-bet or tripped event counts as 3 losses). Waiting sells run 3 to 8, the share 5% to 50%, the size 1 to 5 contracts, never zero. Cached 60 seconds.
+
+Day one: small but nonzero (about a quarter scale). Thin evidence (under 20 signals or 3 games) and refuted evidence (30 or more signals with a negative mean) stay a hard no for LTT: that is no evidence, not a small amount.
+
+True safety floors, untouched: Pete's outer limits (bankroll, daily cap, loss limit, streak limit, max open bets, Pause, master switch), the in-game-loss tally counting toward the daily loss limit, fresh score, in play, a two-sided book, the cost floor, duplicate-order guards, fail closed, undo and freeze, and never taking the last open slot.
+
+Locking nits fixed. `file_lock` waited forever; it now polls and raises `FileLockTimeout` after 60 seconds (placement then counts as "not now" and sends nothing). `rts_mut` and `ltt_mut` now take a cross-process lock on their own state-lock file (`.state.lock`, distinct from the placement lock so a state write never waits on a placement's network call), and `_rts_place` re-checks the floors under the place lock.
+
+Kill switch: `ltt_sizing_off` (Settings, default False = sizing follows the evidence; True, junk or an unreadable settings file = the old fixed shares, exactly as before). Registered in the CFG defaults, `SHARED_KEYS`, `WATCHER_SYNCED` (engine and `combo_watcher.py`) and the settings page (`settings.js`).
+
+Tests: `t_ltt_sizing.py` (kill switch and registration, the scale maths, limits and stakes, the resting-sell limits, lock timeout, mutants); `t_live_entry_trade.py` section 6b (sized entries inside every true floor); existing LTT and RTS tests run with sizing off to keep pinning the old shares.
+
+
+Review fixes (round 2). The cost floor is back: with sizing on, a mean net under the margin (3c) is a hard no at every sample size (a 20 to 29 signal record is not "refuted" yet, so this floor is the only cost check). RTS day one is now no bigger than the old fixed values (3 waiting, 5% share, 1 contract; growing to 8, 14%, 5 on good evidence), and `rts_limits` reads the kill switch before its 60 second cache so switching sizing off applies at once. `rts_evidence` counts distinct orders (partial-fill rows of one order are one win). `mark_unsure_key` now still writes the ledger entry (without the lock) when the lock stays busy past its wait, so a second process always sees the block. Tests: sizing-ON behavioural mutants (pending gate, pending count, 99x spend share, cost margin, thin evidence, every true floor) each run on the unchanged engine first (must place nothing) and then weakened (must place); the resting-sell floors re-check under the placement lock has its own sizing-on scenario and mutant.
+
+#### Per-second replay labeller (issue #1177; measure only)
+
+**Area:** In-game trading (after "In-game trading S0: live entry report")
+
+New offline `tools/live_replay_labels.py` (North Star PR 6) turns the live recorder's ticks plus settled outcomes into one labelled table, so in-game ideas get evidence from every second of every recorded game instead of one label per settled bet. Read-only (`?mode=ro`), no network, nothing written except the CSV the user names with `--out` / `--events-out` (`.csv` or `.csv.gz`). No engine, setting, order, size, cap, brake or Pause change; no money path. It reuses the loader, fee model (`FEE_RATE` from the engine's own line), entry/exit rules, day split and game-resampled bootstrap of `tools/live_entry_report.py` (not edited), so there is one number for each.
+
+- **Table.** One row per game per `--step` seconds (default 1) on the game's main market, all leagues pooled. Features use only rows at or before the row's time (walk-forward safe): league, game number, day number, fold (earlier ~60% of days train, rest holdout), seconds since the first quote, share of game left, score margin, bid, ask, mid, spread, time since and side and size of the last score change, 60 s mid change, the outcome once settled. Three neutral decision rules (0 / +1 buy yes / -1 buy no): `follow_side` and `fade_side` (0 to 30 s after a score change, buy the scorer / the other way), `dip_side` (mid moved 5c or more in 60 s with no score change in that time, buy the reverse). Labels look forward: `fwd_mid_{15,60,300}`; `buy_net_{yes,no}_{15,60,300,settle}` (entry at the first ask at or after t + latency, 10 s default; exit at the bid at the horizon or settlement; a fee each side, 1c slippage, the real spread inside); `sell_gain_{yes,no}_{...}` (selling now versus holding, after fees and 1c). `label_end` is a conservative bound on the last second a label reads, for purging. Blank means missing, never guessed. No ticker, date or dollar amount in any output; games and days are numbered.
+- **Events table.** One row per score change: the mid move toward the scorer before (30 s) and after (5/10/30/60 s), and `lag_s`, when the book first moved 2c toward the scorer relative to our score row (negative = the book led our feed).
+- **Summary (`RESULT live_replay_*`).** Rows, games, days, folds; event reaction and lead/lag pooled and per league; per rule and fold the 60 s executable net with a game-resampled range and a flat-cost view (mid-to-mid minus `--cost-c`, default 4.5); and `live_replay_speed`: independent decisions per day from replay (one per rule hit per game per 60 s) against one label per settled game, the wait for a label (about a minute versus the median time to game end), and the speed-up. Descriptive only: no PASS or FAIL here; gates stay in `live_entry_report.py`.
+- **Not done.** `live_entry_report.py` was not extended (its loader is imported instead). No parquet (stdlib only); CSV or gzip CSV.
+
+Test: `tests/suite/t_live_replay_labels.py` (columns, no ticker/date/dollar, files byte-identical, folds do not mix, features unchanged when later quotes are removed, labels equal hand-computed prices, lead/lag sign, summary speed-up).
+
+### Result share card and combo chart scrub (GitHub #1178; display only, no money-path or order code)
+
+- **Share card (`moments.js`).** A profitable Sold sheet shows a small "Share this" button under Nice, and a closed winning or cashed bet's page shows "Share this result". It opens a sheet with a preview of a PNG drawn on a canvas at 3x (1080x1440): the word SOLD or WON, the percent return, up to five legs (each with a mark: its first word on a solid colour picked from the name; the app carries no team logos) and a small wordmark. It never shows a balance or any account amount. A line "Staked $X" can be turned on with a switch that is off by default, offered only because both screens that open it already show what was paid. A loss, a flat close or an unknown stake offers no card (`shcModel`). Share uses the phone's share sheet with the image when it can (`navigator.canShare({files})`), else it downloads the PNG. Nothing animates in a loop; the preview's pop-in is skipped under reduced motion.
+- **Combo chart scrub (`charts.js`).** The value-over-time chart on the combo page and the closed bet page can be dragged with a finger: a line and dot follow it, a readout above the chart shows the time, the worth-holding value and the offer, and each new point ticks a haptic (the shared `wireScrubs`). Refreshes wait while a finger is down. Lifting the finger puts the "Drag along the chart" line back.
+- Test: `tests/suite/test_share_scrub_ui.py` (page group). No new infinite animation, so the `t_motion_rules.py` loop allowlist is unchanged.
+
+#### Fewer Kalshi account reads (429 slow-downs)
+
+**Area:** Engine / Kalshi reads
+
+The web app's "money moved" reads now queue on the shared read lock and reuse an answer a read finished after the money stamp, instead of each sending four requests. Display polls reuse the cached read for 30 s (was 15 s) while nothing has moved. Guard reads (max_age 0), urgent sell reads, and any read after a buy or sale (cache zeroed) are unchanged and always go to Kalshi. An hourly counts line (sent, cache, waited, guard) is logged so the cause of the next burst can be measured. Not done: sharing one cache across the two engine copies (separate follow-up).
+
+ROADMAP: none
+
+Follow-up: only the sell decision (autosell_pass) asks for an uncached read (max_age=0). The Live rebuild's urgent read still uses the 60s cache and the hub cache, so rebuilds every 5s do not multiply Kalshi requests. A test counts requests over twelve rebuilds and fails on the blanket "urgent skips the cache" mutant.
+
+#### Evidence pacing: new settled results pace the learning, not the clock
+
+**Area:** Full auto, exit tuner, Smart Buy, panel edge bars, smart sell more
+
+Pete: "even the one per week rule is dumb". Calendar and clock pacing is replaced by evidence pacing (issue #1173). A recurring look now waits for new settled results, and each fixed edge bar is its base plus a premium that shrinks as pooled settled evidence grows. Never binary.
+
+The bar. `epc_bar(base, league, origin)` is `base + 0.5 * (base - origin) / sqrt(n + 1)`, never below the base and never over 1.5 times it (measured from `origin`, 0 for a chance or edge, 1.0 for a profit multiple). n is the settled Smart Buy results in the learning window: the league's own plus a quarter of every other league's. Today's constant is the base, so a thin record is never given a looser bar than before. Applies to `SB_WIN_MIN`, `SB_ROUTE_EXIT`, `SB_EV_MIN` (`sb_bars`, `smart_buy_ok`, the stage-2 gate), `SINGLE_MIN_EDGE` (`single_min_edge`, the panel, ideas and the watcher), `LINE_MIN_EDGE`'s start (`line_start_bar`; a bar learned from 30+ settled games is untouched), `MORE_FLOOR` (`more_floor`, from 1.0) and `MORE_CHECKS_MIN` (`more_checks_min`, never under 3).
+
+The pacing. `epc_gate` lets a look run once `EPC_*_NEW` new settled results have come in, behind a short CPU throttle. Smart Buy's learner (was hourly) looks after any new result, at most every 10 minutes. The exit tuner (was weekly, daily retry) runs after 20 new results, never more often than every 30 minutes, and a cut-short or failed run retries after an hour. Autopilot's 24-hour step valve (`AP_DAY_MAX`, `AP_LOOSE_DAY_MAX`) counts steps among the last 20 settled full-auto bets instead of the last 24 hours. The paper book's two bets a game becomes two plus one per 100 settled paper results, at most four (paper only).
+
+Left alone on purpose: `MORE_CAP_DEFAULT` (a daily cap, one of the safety floors). Never touched: Pete's outer limits, every daily cap, Pause, the loss and streak limits, the brake, fail-closed reads, a fresh score, in play, a two-sided book, the cost floor and every 429 / rate-limit backoff. An unreadable evidence count means the old number or the old clock.
+
+Kill switch: `evidence_pacing_off` (Settings, default False = on; True, junk or an unreadable settings file = every number and clock above is exactly as before). Registered in the CFG defaults, `SHARED_KEYS`, `WATCHER_SYNCED` (engine and `combo_watcher.py`), the phone `switch()` and `settings.js`.
+
+Tests: `t_evidence_pacing.py` (the switch and its registration, the bar's shape, the gate, every site, the safety-floor scans, mutants). Six older tests that assert the fixed numbers (`t_autopilot_evidence_pacing`, `t_autopilot_stake`, `t_bestbets` and the ones listed in the PR) now run with the switch off.
+
+Review fixes. (1) Pacing counts with a monotone counter (`sb_epc_cum`: a result counts once, when it first shows as settled), never the change in the 60-day window's count, which sits flat or falls as old results leave and could freeze the exit tuner and Smart Buy's learner for good. The window's count is still the evidence in the bar. (2) Backstops: the tuner hands back to the old weekly clock when its last finished run is a week old, and the learner gate to the old hourly clock when its last look is an hour old, so a stuck counter can never hold a look longer than the old rule. (3) `more_checks_min` rises at most one check (3 to 4) on a thin record, so B's loss cut is delayed by at most one check. (4) The paper-bets-per-game cap is back to the fixed `SB_PAPER_PER_GAME` (bets on one game move together, so extra ones would inflate paper evidence). (5) Turning the switch off clears a short saved evidence-pacing wait, so the tuner's old clock applies at once.
+
+#### Heartbeat and calmer wording when the Mac is unreachable (#1165)
+
+**Area:** Watcher / web app
+
+The watcher logs a heartbeat: one "watcher running" line per 10 minutes, and a line naming the gap when the Mac slept or was paused. When the phone is online but cannot reach the Mac, the banner now says "Last heard from your Mac Xs ago" (an offline phone keeps "Updated ..."). `tools/check_air_reachable.py <address> [--watch]` checks from another machine whether the Mac answers.
+
+#### Live spring: one live win chance, a live-state loss cut, a quick sale retry
+
+**Area:** Selling (loss cuts, failed-sale retries) and the live model
+
+Pete's direction (2026-12-11): the engine should be nimble, "a little spring", reacting each second per game, with no fixed clocks. Three pieces, all
+ON by default, each behind its own kill switch (Settings key ending `_off`, default False; killed, junk or an unreadable settings file all mean the OLD
+behaviour). Switches: `live_posterior_off`, `live_cut_off`, `sell_retry_spring_off` (Settings page and the web app, shared keys).
+
+**(a) One live win chance per pick (`live_posterior`).** The live model's chance (`_ecs_model`, calibrated like the live sellers) is blended with the
+Kalshi mid of the pick's side: `p = w * model + (1 - w) * mid`. `w` starts at `LVP["w0"]` (0.50) and grows to `LVP["wmax"]` (0.85, never 1) with the
+league's pooled CUT evidence (`lv_evidence`, from `chooser_live_fraction(league, "CUT")`: 0 at the day-one share, 1 on the strict gate). So the mid, the
+better judge today, dominates until the model's own record earns trust. It reads memory only (a held `BOOK_DEPTH` copy no older than 15 s (`LVP["book_age"]`), two-sided,
+no wider than `LIVE_SPREAD`), is cached one second (so it moves with every 5 s manage tick) and returns None for a game not in play, no book, the
+kill switch, the backup copy (Pi) or any error; with no model for the bet it returns the mid with model weight 0.
+
+**(b) Live-state loss cut (`live_cut_leg`) replaces the half-game clock for a graduated share.** `stop_loss_leg` used to refuse every cut before
+`SL_DEFAULT["prog"]` (50%) of the game. Now, for a position in the chooser's CUT share (`chooser_grad_member`: a stable hash bucket; 10% from day one, up
+to 50% as pooled evidence grows, everything on a league's strict gate), a cut may go early when the posterior hold value of one contract is clearly
+under what a sale nets after Kalshi's fee: `p <= bid - FEE_RATE*bid*(1-bid) - edge`, with `edge = 0.02 + 0.03 * (1 - evidence)` (`live_cut_cond`).
+Everything else stays: a fresh score, in play, not at a break, under 50% and far enough below the pregame chance, Pause off, the daily cap
+(`chooser_grad_act_ok` with the weekly budget off: it is not a buy; includes Full auto on and not braked, i.e. the loss limit), and a model for the bet
+(the mid alone never opens the clock). A cut that got there through the live rule confirms on a short run (`LVP["confirm"]`: 2 checks over 10 s, never
+longer than the usual 3 over 3 minutes: `live_confirm`) because the posterior moves every tick; any other path keeps the usual confirmation. The old
+clock (and the #193 early-cut rule) remain for everyone not in the share and for every unreadable input. Past the half-game mark nothing changes.
+Known: on day one the shrink toward the mid makes the live cut rare (the model must sit well under the book); it loosens as evidence accumulates.
+
+**(c) Quick sale retry.** A failed combo loss cut was retried on a fixed 5-minute clock (`LOSSCUT_CLOCK_SECS`, max 6) and a failed single sale waited
+10 minutes then an hour. With the spring on: the retry waits `retry_backoff_secs(spread, n)` = 15 + 600 x spread seconds (15 to 90), doubling per
+further try up to 600 s; combos allow 12 such tries (`RETRY["combo_tries"]`), and the move triggers (score, price, line) are unchanged. For singles,
+`SELL_FAIL_MAX` (3 refusals in a row) still starts the wait, but it is the short one, doubling per round; after `RETRY["move_tries"]` rounds the old hour
+returns; a wait ends early (at most `move_tries` times) when the bid has moved by the larger of 2c and the spread since the refusal
+(`sell_backoff_left(..., bid=)`). A 429 cooldown (`acct_cooldown_left`) always holds. Kill switch off: the old constants, text and waits (still in source).
+
+Tests: new `t_live_spring.py` (blend, rule edge, member / non-member, every switch and unreadable settings, stale / one-sided / missing book, the act-time
+limits, `stop_loss_leg` wiring, short confirmation, retry backoff, move trigger, 429, caps); `t_losscutclock.py` and `t_ledgersales.py` now pin the
+old waits with the retry switch off.
+
+#### Pooled evidence gate: one shared rule instead of per-league n=30 minimums
+
+**Area:** Full auto (per-game chooser), Self-tuning, Combo cut-off, Board words
+
+Pete's direction: no hard limits, small mistakes early are fine. A league used to have to collect 30 (or 20, or 40) results of its own before the money actions it tunes could act at all. `POOLG` and the helpers `pooled_on`, `pooled_weight`, `pooled_shrink`, `pooled_share_calc` and `pooled_need` replace that with one shared hierarchical gate (issue 1179).
+
+How it works. A league's chance that an action beats the old rule is shrunk toward the all-leagues chance by w = n / (n + k) (k = 30, the old minimum). The evidence count is the league's own plus a borrowed part of the pool's. `chooser_grad_calc` (the existing graduated rule) turns that into a share: 10% from day one, up to 50% as the pooled chance and count grow, halved on clearly bad real fills. A chance under a half drags the share down toward a 5% floor as it falls (never zero, never a binary on/off), and the share is capped at 50%.
+
+Where it applies:
+- Per-game sell, cut and hedge slices (`chooser_grad_refresh` now also keeps the pooled shares in `CH_GRAD["frp"]`, read by `chooser_live_fraction`).
+- Per-game double down: gets a graduated share for the first time (`dd_gate_src`; it had only the strict gate), and only in a league with at least 5 double-down episodes of its own (no day-one share from nothing, never the all-leagues fallback). A share-based double down is a trial: it is tagged `explore`, its stake is checked against and counted in the weekly exploration budget, and its row feeds the bad-fill halving. Still once per combo and at most 2 a day, and every buying check still runs.
+- Limits on borrowing: a league whose own record is against the action (own chance under a half) is never lifted above what its own record alone would give; the 5% floor holds only while the evidence is not against the action (for double down: at least a half) and no halving applies, so refuted evidence and bad fills can go under it, and under 2% reads as 0. A thin league's cut-off level is never lower (looser) than its sport's.
+- The combo cut-off (`_cut_level`): a thin league or everyone-record leans on its own level by n / (n + 30), never under the 95% start.
+- Self-tuning minimum own results (`pooled_need`) for the replay and sale-bar judges: the old minimum lowered by the pool's size, never under 10 of the league's own (the evidence bar needs 10 changed bets anyway, and the bar itself is unchanged).
+- Board words: a combo with few bets is read at a smaller z (ramped to full at 30 bets) instead of being skipped.
+
+Deliberately NOT pooled: the strict gate (`chooser_gate_rows`) stays the only 100% rung; the hedge still waits for 10 real fills; loosening a loss guard (the stop-loss, feed and break knobs, the hedge knobs) still needs the league's own results (a borrowed value may only move stricter); the hedge-cap $150 ceiling and honest-hedge check. Every safety floor holds: fresh score, in play, two-sided book, cost floor, Pause, daily cap, Full auto's limits, the weekly exploration budget, and fail-closed on unreadable data.
+
+Kill switch: `pooled_gate_off` (Settings, default False = on; True, junk or an unreadable settings file = the old fixed minimums run exactly as before, read at use time so turning it off is immediate). Registered in the CFG defaults, `SHARED_KEYS`, `WATCHER_SYNCED` (engine and `combo_watcher.py`), the phone screen and `settings.js`.
+
+Tests: `t_pooled_gate.py` (kill switch and registration, shrinkage maths, share day-one, smooth growth, floor and cap, the wiring with the switch read at use time, the double-down share, the refresh, cut-off, tuner minimum, board words, and mutants: floor dropped, pooling dropped, kill switch ignored, cap, drag, own-results floor).
+
+This changes money gating and needs an Opus review.
+
+#### Proof board, knob census and ECE sheet: three measure-only tools (issues #1180, #1181, #1182)
+
+**Area:** Research tools (nothing in the app changes)
+
+Three read-only tools for the "how do we know it works" question. None of them touches an order, a size, a setting or the engine.
+
+`tools/proof_board.py` runs each existing gate report (live entry, live win-chance stack, slate management, hold veto, chooser, early cut, refused offers, plus the no-gate reports for double-down, resting sells and singles vs combos) and prints one line per feature: PROVE, COLLECTING or KILL, with net cents per contract after the report's own costs and the range it prints. QUALIFIES and PASS read as PROVE. FAILS, FAIL and REFUTED read as KILL only when every gated cell says no. Everything else, including a report that has no gate or could not run, stays COLLECTING: the board never invents a PROVE. `--from-dir` reads saved report text instead of running the reports.
+
+`tools/knob_census.py` reads the engine source (it never runs it) and lists the sell sinks, the functions that reach them, and the fixed bars inside, split into literal, fixed, default and plumbing. It also prints a recommended retirement order. `docs/design/fixed_bars.md` holds the snapshot and the reasoning.
+
+`tools/ece_all.py` prints one expected-calibration-error line per probability model (line fairs, in-play fair, market fair, live win-chance sources, the chooser's win chance) on a frozen 30% holdout chosen by a hash of the id. A missing table says SKIPPED and a thin one says COLLECTING.
+
+Counts, cents and percents only: no balance or account value is read or printed. Tests: `t_proof_board`, `t_knob_census`, `t_ece_all`.
+
+#### Single games vs combos: a return tracker and a graduated single-game nudge
+
+**Area:** Panel (building the day's bets)
+
+The tracker. Over the first 512 settled bets singles returned about -15% and combos about -25% after fees. That gap is noise-level (about an 80% chance singles are really better), and when a bet is sold early matters more than whether it is a single or a combo. So the planner now measures both from its own ledger and lets the evidence decide how much to lean on singles. `svc_post` reads the settled `ledger` rows (kinds win/spread/total = single, combo = combo; status won, lost or sold) and keeps, per bet type and per path (held to the end, or sold early), the count, the stake-weighted return after all fees (the selling fee is already in `cost`) and a shrunk spread (same-day bets are partly one outcome, so they count as less than independent). Leagues are pooled with a normal-normal shrink, so a league with a few bets leans on the pool. No time window and no dollar fields: counts, percents and chances only. A combo that spans leagues ("nfl+nba") is its own pooled unit. The evidence number is the pooled chance that singles return more than 0 after the 4-5c round trip, which is a stricter bar than beating the Kalshi mid.
+
+The nudge. `choose_panel_nudged` (the only caller of `choose_panel`, in the panel builder) builds the old panel first. Then a share of eligible singles (spreads and totals included; never combos, never bets in play or already started) gets `prio` +0.05 and the panel is chosen again with a budget capped at the old panel's own stake. The new panel is used only if it is a pure reorder: no more bets than the panel size, no more total stake than the old panel, every bet one that already passed `_qualifies`, every stake exactly its own `_size`. Anything else, any error, an unreadable ledger or no eligible single in the share returns the old panel unchanged. The panel is built twice when the nudge is live (extra compute only). `choose_panel`, `_qualifies` and `_size` are untouched.
+
+The share (`svc_frac_calc`, `chooser_grad_calc`): 10% of eligible singles from day one (a small exploration allowance), growing to at most 50% as the pooled chance rises and the settled count grows to 40, halved at 15, 30 and 60 bets when the chance is under 0.2. It never falls under a 5% floor (exploration stays alive and recovers on its own) and never exceeds 50%. A stable sha256 bucket (own salt `single-nudge-v1`, nested as the share grows) picks which singles are in the share. A failed ledger read (`store_rows_strict`) is no nudge at all; a readable empty ledger is the day-one share. Hourly cache.
+
+Never touches: total stake, the bankroll, the daily cap, the loss limit, streak, max open, Pause, the master switch, fresh score, the two-sided book, the cost floor or any sell logic. It does not buy, sell, size or edit a limit.
+
+Kill switch: `single_nudge_off` (Settings, default False = follows its evidence; True, junk or unreadable = off). Registered in the CFG defaults, `SHARED_KEYS`, `WATCHER_SYNCED` (engine and `combo_watcher.py`) and the phone and settings pages (`settings.js`). Every nudged change is recorded in `single_nudge_log` (record only) and noted on the console every 6 hours.
+
+Report: `python tools/single_vs_combo_report.py [--db FILE]` (read-only) prints counts, type-by-path cells, the singles-minus-combos gap, per-league cells, the sold-early mix and the current share.
+
+Tests: `t_single_nudge.py` (kill switch and its registration, the tracker maths, the share's day-one, floor and cap, fail-closed reads, the never-more-stake and pure-reorder guards, source scans, the report tool, and mutants for each guard).
+
+#### Yesterday card and Results totals count single-game bets (#1189)
+
+**Area:** Results / Yesterday recap
+
+The Yesterday card and the Results totals were built from combos and the panel only, so a finished single-game bet (a live entry, a standing order, a manual tap, a full-auto sale) never showed. The recap now adds finished singles from the ledger for the same Pacific day, labelled single, once each (a panel single already on the card is not added again). Results adds singles to settled, won, cashed, staked, returned, best, and the day and week bars. The streak stays panel-only. The tier, proof and edge panels stay combo-only.
+
+ROADMAP: none
+
+Follow-up: the recap drops a ledger single only when the matching panel single was really bought, so an idea that was never bought cannot hide real P&L.
+
 ## Product notes (moved here from CLAUDE.md)
 
 Log access for the dev Mac (#377; hard rule 9). The watcher hub answers `GET /api/logs?source=console|autosell&since=&limit=`
