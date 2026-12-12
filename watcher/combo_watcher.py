@@ -4192,6 +4192,10 @@ def webapp_main():
                              "bought": time.strftime("%Y-%m-%d", time.localtime(fs)) if fs else None,
                              "cashed": time.strftime("%Y-%m-%d", time.localtime(cashed)) if cashed else None,
                              "picks": names, "sports": sports})
+            try:                                        # single-game bets (labelled "Single game" on the page): in the list only, the day/week bars keep their combo numbers
+                hist = sorted(hist + (A.single_history(200) if A.STORE.get("db") else []), key=lambda h: h.get("day") or "", reverse=True)[:400]
+            except Exception as err:
+                log("results singles:", type(err).__name__, err)
             staked = sum(a["cost"] for a in done)
             ret = sum(back(a) for a in done)
             shadow = A.hub_call("shadow", timeout=10) if A.hub_conf() else None
