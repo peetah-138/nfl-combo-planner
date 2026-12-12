@@ -111,6 +111,79 @@ def C():
     E.FF["calls"]["score"] = []
 
 
+HOT3 = {"level": 3, "games": {"g1": 3}, "tickers": {}, "held": set()}
+
+
+def cas_ok():
+    """True when a board that changed between the read and the 429 restore check is left alone (compare-and-set)."""
+    older = {"at": time.time() - 30, "by": {"Y": [g(4)]}}
+    newer = {"at": time.time() + 5, "by": {"X": [dict(g(4), game="g1")]}}
+
+    class Swap(dict):
+        n = 0
+        def get(self, k, d=None):                              # the 3rd read of the board (the compare-and-set check) finds another thread's newer board
+            self.n += 1
+            if self.n == 3:
+                self[k] = newer
+            return dict.get(self, k, d)
+    real_sb, real_fetch = E.SCORES_BY, E.fetch_scores
+    try:
+        sw = Swap(); sw["nfl"] = older; E.SCORES_BY = sw
+
+        def f429(max_age=None, code=None):
+            E.SCORES_TLS.ok = False
+            dict.__setitem__(sw, code, {"at": time.time(), "by": {}})
+        E.fetch_scores = f429; E.FF["next"].clear(); E.FF["fails"].clear()
+        E.ff_scores_step("nfl", HOT3, 40000.0)
+        return dict.get(sw, "nfl") is newer
+    finally:
+        E.SCORES_BY, E.fetch_scores = real_sb, real_fetch
+
+
+def scores_ok():
+    """True when a 429 on the on-screen league puts SCORES back with the restored board."""
+    older = {"at": time.time() - 30, "by": {"Y": [g(4)]}}
+    real_sb, real_fetch, real_lc, real_sc = E.SCORES_BY, E.fetch_scores, E.LEAGUE["code"], dict(E.SCORES)
+    try:
+        E.SCORES_BY.clear(); E.SCORES_BY["nfl"] = older; E.FF["next"].clear(); E.FF["fails"].clear()
+        E.LEAGUE["code"] = "nfl"; E.SCORES.update(at=123.0, by_team={"keep": 1})
+
+        def f429b(max_age=None, code=None):
+            E.SCORES_TLS.ok = False
+            E.SCORES_BY[code] = {"at": time.time(), "by": {}}
+            E.SCORES.update(at=time.time(), by_team={})
+        E.fetch_scores = f429b
+        E.ff_scores_step("nfl", HOT3, 41000.0)
+        return E.SCORES_BY["nfl"] is older and E.SCORES.get("by_team") == older["by"] and E.SCORES.get("at") == older["at"]
+    finally:
+        E.SCORES_BY, E.fetch_scores, E.LEAGUE["code"] = real_sb, real_fetch, real_lc
+        E.SCORES.clear(); E.SCORES.update(real_sc); E.SCORES_BY.clear()
+
+
+def backup_ok():
+    """True when the backup machine keeps the old age even though a game is hot."""
+    settings(); E.FF["fails"].clear(); rh, rb = E.ff_hot, E.ROLE_BACKUP
+    E.ff_hot = lambda *a, **k: {"nfl": {"level": 3}}
+    try:
+        E.ROLE_BACKUP = True
+        return E.ff_scores_age("nfl", 8) == 8
+    finally:
+        E.ff_hot, E.ROLE_BACKUP = rh, rb
+
+
+def cas_probe():
+    ok("D18 the 429 restore is compare-and-set: a board that changed after the read is left alone", cas_ok())
+    ok("D19 the on-screen league's SCORES is restored with the board", scores_ok())
+    ok("D20 the backup machine keeps the old age even when a game is hot", backup_ok())
+    settings(); E.FF["fails"].clear(); rh, rb = E.ff_hot, E.ROLE_BACKUP
+    E.ff_hot = lambda *a, **k: {"nfl": {"level": 3}}
+    try:
+        E.ROLE_BACKUP = False
+        ok("D20b a normal machine does speed up a hot league (sanity)", E.ff_scores_age("nfl", 8) < 8)
+    finally:
+        E.ff_hot, E.ROLE_BACKUP = rh, rb
+
+
 def D():
     settings()
     code = "nfl"
@@ -198,6 +271,8 @@ def D():
     finally:
         E.fetch_scores = real_fetch
     E.FF["fails"].clear(); E.FF["next"].clear(); E.SCORES_BY.clear()
+    cas_probe()
+    E.FF["fails"].clear(); E.FF["next"].clear(); E.SCORES_BY.clear()
     settings(); E.SCORES_BY["nfl"] = {"at": time.time(), "by": {"Kansas City Chiefs": [dict(g(0.5), game="g9")]}}
     hot = E.ff_hot(force=True)
     ok("D11 a late, close live game makes its league hot (level 3)", hot.get("nfl", {}).get("level") == 3, hot)
@@ -273,6 +348,9 @@ def F2():
             E.FF["fails"].clear()
     hot_real = E.ff_hot
     for tag, name, old, new, pr in (
+        ("F16 CAS check removed", "ff_scores_step", " and SCORES_BY.get(code) is after", "", lambda: cas_ok()),
+        ("F17 SCORES restore removed", "ff_scores_step", "SCORES.update(at=before.get(\"at\", 0), by_team=before.get(\"by\"))", "pass", lambda: scores_ok()),
+        ("F18 backup machine check removed", "ff_scores_age", "if ROLE_BACKUP or not fast_feed_on():", "if not fast_feed_on():", lambda: backup_ok()),
         ("F11 M1 remove the score budget check", "ff_scores_step", "if not ff_budget_ok(\"score\", now):", "if False:", sc_budget),
         ("F12 M2 remove the book budget check", "ff_books_step", "if not ff_budget_ok(\"book\", now):", "if False:", bk(False, True)),
         ("F13 M5 remove the account cooldown stand-down", "ff_books_step", "if acct_cooldown_left() > 0:", "if False:", bk(True, False)),
@@ -292,7 +370,7 @@ def F():
         ("F3 never slower than old", "ff_interval", "return min(normal, max(", "return (max(", lambda: E.ff_interval(1, 3.0) <= 3.0),
         ("F4 back-off doubles", "ff_backoff", "2 ** (fails - 1)", "1", lambda: E.ff_backoff(3, 8.0) == 32.0),
         ("F5 back-off starts from the old pace", "ff_backoff", "max(normal, 1.0)", "1.0", lambda: E.ff_backoff(1, 8.0) == 8.0),
-        ("F6 kill switch restores the old pace", "ff_scores_age", "if ROLE_BACKUP or not fast_feed_on():", "if ROLE_BACKUP:",
+        ("F6 kill switch restores the old pace", "ff_scores_age", "if ROLE_BACKUP or not fast_feed_on():", "if ROLE_BACKUP or False:",
          lambda: (settings({"fast_score_off": True}), setattr(E, "ff_hot", lambda *a, **k: {"nfl": {"level": 3}}))[0] is not None and E.ff_scores_age("nfl", 45) == 45),
         ("F7 budget cap", "ff_budget_ok", "< FF_CAPS[kind]", "< 10 ** 6", lambda: (E.FF["calls"].__setitem__("score", [time.time()] * E.FF_CAPS["score"]), E.ff_budget_ok("score"))[1] is False),
         ("F8 off = no hot games", "ff_hot", "    if not fast_feed_on():\n        return {}", "    if False:\n        return {}", lambda: (settings({"fast_score_off": True}), E.FF.__setitem__("hot", (0.0, {})), E.SCORES_BY.__setitem__("nfl", {"at": time.time(), "by": {"Kansas City Chiefs": [dict(g(0.5), game="g9")]}}), E.ff_hot(force=True) == {})[3]),

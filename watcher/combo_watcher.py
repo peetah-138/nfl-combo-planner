@@ -7215,7 +7215,7 @@ def main():
             return 0
         playing = any(lv for h in (E.MINE.get("hold") or {}).values() for _, lv, _ in h.get("legs_left") or [])
         every = 5 if playing else int(E.CFG.get("refresh_secs", 15))   # quicker while your games are on
-        E.ff_wait(max(3, every - (time.time() - t0)), t0)   # (#1215) ends early when a held, late, close game moved; never under 3 s after the pass began
+        E.ff_wait(max(3, every - (time.time() - t0)), t0)   # (#1215) ends early when a held, late, close game moved; never under 3 s after the pass ended
 
 
 # ---- the web app's pages, built at import ------------------------------------------------------------------
