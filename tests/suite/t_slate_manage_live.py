@@ -30,9 +30,10 @@ def section(name, fn):
 
 
 def reset(on=True):
-    E.CFG.update(slate_manage_live=on)
-    E.shared_flag = lambda key, default=True, strict=False: bool(E.CFG.get(key, default))
-    E.SML.update(memo={}, at=NOW, v={("nfl", "SELL"): "QUALIFIES", ("nfl", "CUT"): "COLLECTING"}, held={}, noted=0.0)
+    E.CFG.update(slate_manage_live_off=not on)
+    E.MAIN_SAVED = os.path.join(tempfile.mkdtemp(), "none.json")      # no settings file: the CFG value decides
+    E.SML.update(memo={}, at=NOW, v={("nfl", "SELL"): "QUALIFIES", ("nfl", "CUT"): "COLLECTING"}, held={}, noted=0.0,
+                 h={("nfl", "CUT"): 1.0, ("*", "SELL"): 1.0, ("*", "CUT"): 1.0, ("*", "HEDGE"): 1.0, ("*", "DOUBLE_DOWN"): 1.0})   # 1.0 = hold the whole share back, deterministic here
     E.SALLOC["buf"].clear()
     E.MINE["hold"] = {"CT1": {"need": [(("yes", "LEG1"), ""), (("yes", "LEG2"), "")]}}
     E.SALLOC["buf"][("w", "nfl", "k1")] = {"league": "nfl", "bet_type": "small", "tickers": "LEG2 LEG1", "bought": 1, "ts": NOW}
@@ -40,9 +41,9 @@ def reset(on=True):
 
 def A():
     reset(False)
-    ok("A1 default is off", load("wahome/engine.py", "E2").CFG.get("slate_manage_live") is False)
-    ok("A2 off: a slate piece and an unqualified action are both allowed", E.sml_ok("CT1", "nfl", "CUT", NOW) is True and E.sml_ok("CT1", "nfl", "HEDGE", NOW) is True)
-    ok("A3 off: nothing is counted", E.SML["held"] == {})
+    ok("A1 kill switch default is False (evidence-driven)", load("wahome/engine.py", "E2").CFG.get("slate_manage_live_off") is False)
+    ok("A2 killed: a slate piece and an unqualified action are both allowed", E.sml_ok("CT1", "nfl", "CUT", NOW) is True and E.sml_ok("CT1", "nfl", "HEDGE", NOW) is True)
+    ok("A3 killed: nothing is counted", E.SML["held"] == {})
 
 
 def B():
@@ -50,7 +51,7 @@ def B():
     ok("B1 non-slate bet allowed", E.sml_ok("OTHER", "nfl", "CUT", NOW) is True)
     ok("B2 slate piece, QUALIFIES for SELL: allowed", E.sml_ok("CT1", "nfl", "SELL", NOW) is True)
     ok("B3 slate piece, COLLECTING for CUT: held back", E.sml_ok("CT1", "nfl", "CUT", NOW) is False)
-    ok("B4 slate piece, no verdict for HEDGE/DOUBLE_DOWN: held back", E.sml_ok("CT1", "nfl", "HEDGE", NOW) is False and E.sml_ok("CT1", "nfl", "DOUBLE_DOWN", NOW) is False)
+    ok("B4 slate piece, no verdict for HEDGE/DOUBLE_DOWN, share 100%: held back", E.sml_ok("CT1", "nfl", "HEDGE", NOW) is False and E.sml_ok("CT1", "nfl", "DOUBLE_DOWN", NOW) is False)
     ok("B5 another league is not borrowed", E.sml_ok("CT1", "nba", "SELL", NOW) is False)
     ok("B6 held-back counts are kept by action", E.SML["held"].get("CUT") == 1 and E.SML["held"].get("HEDGE") == 1)
     E.SALLOC["buf"][("w", "nfl", "k1")]["bought"] = 0; E.SML["memo"].clear()
@@ -70,8 +71,8 @@ def C():
         ok("C4b busy lock holds back even a non-slate bet this once (cannot tell)", E.sml_ok("OTHER", "nfl", "SELL", NOW) is False)
     finally:
         E._SALLOCK.release()
-    reset(); E.shared_flag = lambda *a, **k: 1 / 0
-    ok("C5 unreadable switch holds back", E.sml_ok("CT1", "nfl", "SELL", NOW) is False)
+    reset(); bad = os.path.join(tempfile.mkdtemp(), "s.json"); open(bad, "w").write("[1, 2]"); E.MAIN_SAVED = bad
+    ok("C5 unreadable settings hold back", E.sml_ok("CT1", "nfl", "SELL", NOW) is False)
     reset(); E.SML["v"] = None
     ok("C6 a broken verdict table holds back, never raises", E.sml_ok("CT1", "nfl", "SELL", NOW) is False)
     reset()
@@ -143,9 +144,9 @@ def G():
     # H the memo does not outlive the switch
     reset(); E.sml_ok("CT1", "nfl", "CUT", NOW)
     ok("H1 on: a held-back answer is remembered", ("CT1", "nfl", "CUT") in E.SML["memo"] and E.SML["memo"][("CT1", "nfl", "CUT")][1] is False)
-    E.CFG.update(slate_manage_live=False)
-    ok("H2 switched off: answers True at once and the memo is cleared", E.sml_ok("CT1", "nfl", "CUT", NOW + 1) is True and E.SML["memo"] == {})
-    E.CFG.update(slate_manage_live=True)
+    E.CFG.update(slate_manage_live_off=True)
+    ok("H2 killed: answers True at once and the memo is cleared", E.sml_ok("CT1", "nfl", "CUT", NOW + 1) is True and E.SML["memo"] == {})
+    E.CFG.update(slate_manage_live_off=False)
     ok("H3 switched back on: the stale 'held back' is not replayed, the verdict is read afresh", (E.SML["v"].update({("nfl", "CUT"): "QUALIFIES"}) or True) and E.sml_ok("CT1", "nfl", "CUT", NOW + 2) is True)
 
 
