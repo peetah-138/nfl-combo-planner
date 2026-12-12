@@ -40,6 +40,7 @@ CFG = {
     "live_cut_off": False,        # KILL SWITCH for the live-state loss cut that replaces the half-game clock for a graduated share of positions (MONEY). Default False = on (a small exploration share from day one, growing with pooled evidence, bounded by the loss limit, daily cap and Full auto). True = the old progress clock decides. Junk or unreadable settings read as off.
     "sell_retry_spring_off": False,   # KILL SWITCH for the move-triggered sale retry with a short spread-scaled backoff (MONEY, sale timing). Default False = on. True = the old fixed 5-minute loss-cut clock and the 10-minute / 1-hour single-sale waits. Junk or unreadable settings read as off.
     "single_nudge_off": False,     # KILL SWITCH for the single-game panel nudge (MONEY, reorder only). Default False = a small share of pre-game single bets gets a small priority bump when the panel is built (10% day one, up to 50% as the pooled settled record shows singles beating their cost after fees, never under a 5% exploration floor), inside the same total stake, size and limits. True = off. Junk or unreadable settings read as off.
+    "pooled_gate_off": False,      # KILL SWITCH for the pooled hierarchical evidence gate (MONEY). Default False = on: each league's evidence is shrunk toward the all-leagues pool by n/(n+k) and the live share of the chooser, the combo cut-off blend and the knob tuner grow smoothly from a small day-one share instead of waiting for n=30 results of their own. True, junk or unreadable settings = the old fixed per-league minimums run exactly as before.
     "slate_manage_live_off": False,   # KILL SWITCH for the slate hold-back on chooser actions (MONEY, hold-back only). Default False = a small share of slate-piece chooser actions is held back from day one, growing when the slate record says holding beat the action, backing off to none at QUALIFIES. True = no hold-back (the chooser alone decides). Unreadable settings hold back.
     "dd_split_gate": False,       # RETIRED (replaced by the kill switch dd_split_gate_off; nothing reads this key any more). Was: OFF by default (double-down split accounting, MONEY, RESERVED): the one switch any future read of the split record that could ENABLE or ENLARGE a buy (the double-down gate) must sit behind. Read strictly (`dd_split_gate_on`). Nothing reads it yet
     "refused_tol_off": False,     # KILL SWITCH for the refused-offer tolerance (Stage 2, MONEY). Default False = evidence-driven: a league gets a tolerance only when its own strict, loosening-grade record names one (see rtl_take), and loses it when its tolerated sales slip. True = tolerance off everywhere. Anything unclear (junk value, unreadable settings) also reads as off.
@@ -317,7 +318,7 @@ PRIMARY_SPORTS = ("nfl", "nba", "nhl", "ncaaf")        # on the sport picker; th
 def sport_rule(ticker, key, default):
     """A betting rule for the sport this pick is in (e.g. soccer's draw-aware thresholds)."""
     return (LEAGUES.get(ticker_sport(ticker)) or LG()).get(key, default)
-SHARED_KEYS = ("fullslate", "kalshi_key_id", "odds_key", "bankroll", "auto_cash", "cash_every", "ride", "tp_follow", "tp_auto", "tp_ladder", "watcher_code", "auto_sell", "auto_cap", "flex_sell", "flex_learn", "flex_backstop", "auto_hedge", "hedge_cap", "prefer_hedge", "size_auto", "notify_value", "notify_price", "notify_cash", "notify_news", "killer_mode", "maker_mode", "hub_ui", "refresh_secs", "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "panel_live", "line_model", "tp_v2", "panel_rank_dollars", "idea_bar_strict", "smart_buy_gate", "ideas_shown", "knobs_live", "learned_guards", "mkt_hold", "stop_loss_mode", "overlap_guard", "overlap_n", "overlap_pct", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "resting_take_profit", "hold_veto_live", "slate_manage_live", "refused_tol_off", "dd_split_gate", "dd_split_gate_off", "slate_feed_off", "slate_manage_live_off", "live_posterior_off", "live_cut_off", "sell_retry_spring_off", "single_nudge_off")
+SHARED_KEYS = ("fullslate", "kalshi_key_id", "odds_key", "bankroll", "auto_cash", "cash_every", "ride", "tp_follow", "tp_auto", "tp_ladder", "watcher_code", "auto_sell", "auto_cap", "flex_sell", "flex_learn", "flex_backstop", "auto_hedge", "hedge_cap", "prefer_hedge", "size_auto", "notify_value", "notify_price", "notify_cash", "notify_news", "killer_mode", "maker_mode", "hub_ui", "refresh_secs", "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "panel_live", "line_model", "tp_v2", "panel_rank_dollars", "idea_bar_strict", "smart_buy_gate", "ideas_shown", "knobs_live", "learned_guards", "mkt_hold", "stop_loss_mode", "overlap_guard", "overlap_n", "overlap_pct", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "resting_take_profit", "hold_veto_live", "slate_manage_live", "refused_tol_off", "dd_split_gate", "dd_split_gate_off", "slate_feed_off", "slate_manage_live_off", "live_posterior_off", "live_cut_off", "sell_retry_spring_off", "single_nudge_off", "pooled_gate_off")
 
 
 def next_league():
@@ -12588,7 +12589,7 @@ def autosell_pass():
 # ---- the Raspberry Pi watcher (see watcher/combo_watcher.py) ----
 NTFY = "https://ntfy.sh"
 WATCHER_SYNCED = ("bankroll", "ride", "tp_follow", "tp_auto", "tp_ladder", "refresh_secs", "auto_sell", "auto_cap",
-                  "flex_sell", "flex_learn", "flex_backstop", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "fullslate", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "resting_take_profit", "hold_veto_live", "slate_manage_live", "refused_tol_off", "dd_split_gate", "dd_split_gate_off", "slate_feed_off", "slate_manage_live_off", "live_posterior_off", "live_cut_off", "sell_retry_spring_off", "single_nudge_off", "learned_guards", "mkt_hold",
+                  "flex_sell", "flex_learn", "flex_backstop", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "fullslate", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "resting_take_profit", "hold_veto_live", "slate_manage_live", "refused_tol_off", "dd_split_gate", "dd_split_gate_off", "slate_feed_off", "slate_manage_live_off", "live_posterior_off", "live_cut_off", "sell_retry_spring_off", "single_nudge_off", "pooled_gate_off", "learned_guards", "mkt_hold",
                   "auto_hedge", "hedge_cap", "prefer_hedge", "notify_value", "notify_price", "notify_cash", "notify_news",
                   "killer_mode", "maker_mode", "accept_pct", "size_min", "size_max", "budget", "include_live", "live_min",
                   "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "panel_live", "line_model",
@@ -17070,6 +17071,7 @@ def settings_page(all_games, days, counts):
                         + f"<div class='srow'><div class='muted'>{html.escape(chooser_cuthedge_view().get('text') or '')}</div></div>"
                         + switch("slate_feed_off", "Turn OFF the weekly slate feed (it follows its own evidence otherwise: a small share of approved bets, reordered and resized within limits, growing as the practice slate beats what was really bought)")
                         + switch("single_nudge_off", "Turn OFF the single-game panel nudge (otherwise a small share of pre-game single bets is ranked a little higher when the panel is built, more as the settled record shows singles beating their cost after fees; the total stake and every limit stay the same)")
+                        + switch("pooled_gate_off", "Turn OFF the pooled evidence gate (otherwise a league with few results borrows strength from all leagues together and its per-game sell, cut and hedge share, combo cut-off and self-tuning start small and grow smoothly as results come in; turned off, each league waits for its own 20 to 40 results as before)")
                         + switch("slate_manage_live_off", "Turn OFF the weekly slate hold-back (otherwise a small share of per-game chooser actions on slate pieces is held back, more when holding did better, none once the slate record says the actions beat holding)")
                         + switch("live_posterior_off", "Turn OFF the live win-chance blend (otherwise each game keeps one live chance per pick, the model blended with the Kalshi price and pulled toward it until its own record earns trust)")
                         + switch("live_cut_off", "Turn OFF the live loss cut (otherwise a small share of picks may be cut before the half-game mark when the live chance is clearly under what a sale nets after fees; the old half-game rule is the backup)")
@@ -22415,6 +22417,7 @@ def _cut_own(e):
 def _cut_level(d, code, n, legs=None):
     """(level in %, the group it came from): the league's own once it has enough quotes, else the sport's
     (unchanged from before), else everyone's once that has enough, else the 95% start."""
+    pooled = pooled_on()
     lg = _combo_league(code, legs)
     if lg:
         e = d.get(_cut_key(lg, n))
@@ -22422,10 +22425,17 @@ def _cut_level(d, code, n, legs=None):
             return float(e.get("level", 95)), _cut_key(lg, n)
     e = d.get(_cut_key(code, n))
     if e and (not e.get("borrowed") or _cut_own(e)):
-        return float(e.get("level", 95)), _cut_key(code, n)
+        lvl = float(e.get("level", 95))
+        if pooled and lg:                          # (pooled gate) a thin league leans on its own level by n / (n + k), the rest on its sport's
+            el = d.get(_cut_key(lg, n))
+            if el and not _cut_own(el) and (el.get("n") or 0) > 0:
+                lvl = pooled_weight(el.get("n"), CUT_MIN_N) * float(el.get("level", lvl)) + (1.0 - pooled_weight(el.get("n"), CUT_MIN_N)) * lvl
+        return lvl, _cut_key(code, n)
     e = d.get(_cut_key("all", n))
     if _cut_own(e):                                # everyone's mixes every sport: borrowed only upward
         return max(float(e.get("level", 95)), CUT_START), _cut_key("all", n)
+    if pooled and e and (e.get("n") or 0) > 0:     # (pooled gate) a thin everyone-record moves the start by n / (n + k) of its way, still never under the start
+        return CUT_START + pooled_weight(e.get("n"), CUT_MIN_N) * max(0.0, float(e.get("level", 95)) - CUT_START), _cut_key("all", n)
     return CUT_START, None
 
 
@@ -35147,7 +35157,10 @@ def _board_say(rows, what):
     if not big:
         return f"Too few settled bets to judge any {what} yet ({BOARD_FEW}+ each before reading much into it)."
     bar = _board_bar(len(big))
-    judged = [r for r in big if not (r["k"] == "combo" and r["n"] < BOARD_COMBO_MIN)]
+    if pooled_on():                       # (pooled gate) a combo with few bets is read at a smaller z (ramped up to its full z at BOARD_COMBO_MIN), not skipped
+        judged = [dict(r, z=(r["z"] * min(1.0, r["n"] / float(BOARD_COMBO_MIN)) if r["k"] == "combo" and r["z"] is not None else r["z"])) for r in big]
+    else:
+        judged = [r for r in big if not (r["k"] == "combo" and r["n"] < BOARD_COMBO_MIN)]
     good = [r for r in judged if r["z"] is not None and r["z"] >= bar]
     bad = [r for r in judged if r["z"] is not None and r["z"] <= -bar]
     parts = []
@@ -38860,9 +38873,12 @@ def knob_tune(now=None, force=False, budget=KNOB_BUDGET):
                     last.append({"knob": n_, "status": "paused" if ctl["paused"] else "frozen"})   # #145: Pete's control
                     continue
                 rs = rows[jd].get(g) or []
-                if len(rs) < globals()[KNOB_MIN_N[jd]]:
+                need_n = globals()[KNOB_MIN_N[jd]]
+                if jd in POOLG["knob_jd"] and g != "all" and pooled_on():    # (pooled gate) the pool's size lowers the league's own minimum; the evidence bar below still decides
+                    need_n = pooled_need(need_n, len(rows[jd].get("all") or []))
+                if len(rs) < need_n:
                     last.append({"knob": n_, "status": "thin", "n": len(rs),
-                                 "say": f"{k['label']}: needs {globals()[KNOB_MIN_N[jd]]} results of its own (has {len(rs)})"})
+                                 "say": f"{k['label']}: needs {need_n} results of its own (has {len(rs)})"})
                     continue
                 if not (n_ == "smart_loss" and loss_dflt):
                     v[n_] = cur[n_]                   # the group's own record from here on (the default is no record)
@@ -41897,7 +41913,7 @@ def chooser_grad_posts(now=None):
             return {}
         skip = _chooser_gate_skip()
         out = {}
-        for a in ("SELL", "CUT", "HEDGE"):
+        for a in ("SELL", "CUT", "HEDGE") + (("DOUBLE_DOWN",) if pooled_on() else ()):
             ar = store_rows("select ts, ticker, league, would_do, rules_did, gain_c, gain_late_c, acted, rule_v, live, source from chooser_shadow where scored=1 "
                             "and kind='combo' and live=1 and (gain_c is not null or gain_late_c is not null) and would_do=? order by ts desc limit ?",
                             (a, CHOOSER["live_rows"]))
@@ -42152,6 +42168,86 @@ def chooser_grad_calc(p, n, acted_p, acted_n, gap_c, gap_n, edge_c=None):
         return 0.0, 0
 
 
+# ---- the pooled hierarchical gate (issue #1179). ONE shared rule replaces the per-league fixed evidence minimums (30 for the cut, double down and hedge
+# gates, 20 and 40 for the feed and break judges, 30 for the board's combos) as the thing that decides how much of a league's positions an action may
+# touch. A league's estimate is shrunk toward the all-leagues estimate by w = n / (n + k) (the old minimum is the k), the live share then grows
+# smoothly with the pooled chance that the edge is positive (`chooser_grad_calc`, the same graduated rule the sell, cut and hedge slices already use:
+# 10% from day one, up to 50% on evidence, halved on clearly bad real fills), is dragged down toward a small floor as that chance falls under a half,
+# and is never a binary on/off. The STRICT gate (`chooser_gate_rows`) stays the only 100% rung. Kept as they were, because they are safety and not
+# evidence minimums: fresh score, in play, two-sided book, the cost floor, Pause, the daily cap, Pete's outer limits, the weekly exploration budget,
+# the 10 real fills a hedge waits for, and fail-closed on anything unreadable. Loosening a loss guard (the feed and break judges, the stop-loss knob,
+# the hedge knobs) still needs the league's OWN results, because a borrowed value may only move stricter. Kill switch: `pooled_gate_off`.
+POOLG = {"k": 30.0, "floor": 0.05, "cap": 0.50, "min_own": 10, "borrow": 30, "bad_lo": 0.2, "bad_hi": 0.5, "board_k": 30.0,
+         "knob_jd": ("replay", "sb", "sbev")}
+
+
+def pooled_on():
+    """The kill switch (`pooled_gate_off`, default False): True when the pooled gate may act; False when killed, junk or unreadable (the old fixed
+    per-league minimums then run exactly as before)."""
+    try:
+        return kill_allows("pooled_gate_off") is True
+    except Exception:
+        return False
+
+
+def pooled_weight(n, k=None):
+    """PURE. The weight a league's own record gets against the pool: n / (n + k). Junk reads as 0 (all pool)."""
+    try:
+        n = max(0.0, float(n))
+        k = float(POOLG["k"] if k is None else k)
+        w = n / (n + k) if (n + k) > 0 else 0.0
+        return w if math.isfinite(w) else 0.0
+    except Exception:
+        return 0.0
+
+
+def pooled_shrink(own, n, pool, k=None):
+    """PURE. `own` shrunk toward `pool` by n / (n + k). A missing pool shrinks toward 0.5 (no edge known); a missing own value is the pool itself."""
+    try:
+        o, p = _chn(own), _chn(pool)
+        if o is None and p is None:
+            return None
+        p = 0.5 if p is None else float(p)
+        if o is None:
+            return p
+        w = pooled_weight(n, k)
+        return w * float(o) + (1.0 - w) * p
+    except Exception:
+        return None
+
+
+def pooled_share_calc(p_own, n_own, p_pool, n_pool, acted_p=None, acted_n=0, gap_c=None, gap_n=0, k=None):
+    """PURE. (share 0 to 1, back-down halvings) for one league and action. The league's chance that the action beats the old rule is shrunk toward the
+    pool's, the evidence count is its own plus the pool's borrowed part, `chooser_grad_calc` does the graduated growth and back-down, a chance under a
+    half drags the share down toward the floor, and the result is never under POOLG["floor"] or over POOLG["cap"]. Junk reads as 0 (fail closed)."""
+    try:
+        n = int(_chn(n_own) or 0)
+        w = pooled_weight(n, k)
+        ps = pooled_shrink(p_own, n, p_pool, k)
+        ps = 0.5 if ps is None else ps                       # nothing known yet: the neutral day-one start
+        if not (0.0 <= ps <= 1.0):
+            return 0.0, 0
+        n_eff = int(round(n + min(int(_chn(n_pool) or 0), POOLG["borrow"]) * (1.0 - w)))
+        fr, kk = chooser_grad_calc(ps, n_eff, acted_p, acted_n, gap_c, gap_n)
+        if ps < POOLG["bad_hi"]:
+            fr = fr * max(0.0, min(1.0, (ps - POOLG["bad_lo"]) / (POOLG["bad_hi"] - POOLG["bad_lo"])))
+        fr = float(fr) if math.isfinite(fr) else 0.0
+        return min(POOLG["cap"], max(POOLG["floor"], fr)), kk
+    except Exception:
+        return 0.0, 0
+
+
+def pooled_need(req, n_pool, k=None):
+    """PURE. How many of a league's OWN results a knob step needs under the pooled gate: the old fixed minimum `req`, lowered by the pool's size
+    (req / (1 + n_pool / req)), never under POOLG["min_own"] (the evidence bar needs 10 changed bets to read anything) and never over `req`."""
+    try:
+        req, n_pool = int(req), max(0, int(n_pool))
+        return max(1, min(req, max(int(POOLG["min_own"]), int(math.ceil(req / (1.0 + n_pool / float(req)))))))
+    except Exception:
+        return req
+
+
+
 def chooser_grad_refresh(now=None, force=False):
     """Recomputes each action's slice per league (and the exploration spend) from the saved rows into `CH_GRAD`. Database read, so only from the tick
     (never a sale path). Throttled. Anything unreadable leaves the slice empty (0%): the old rules decide. Never raises."""
@@ -42161,7 +42257,7 @@ def chooser_grad_refresh(now=None, force=False):
             return
         CH_GRAD["ran"] = now
         if not chooser_graduated_on() or not STORE.get("db") or not _chooser_table():
-            CH_GRAD.update(at=0.0, fr={"SELL": {}, "CUT": {}, "HEDGE": {}})
+            CH_GRAD.update(at=0.0, fr={"SELL": {}, "CUT": {}, "HEDGE": {}}, frp={})
             return
         posts = chooser_grad_posts(now)
         fills = (store_rows_strict("select count(*) n from chooser_shadow where acted=1 and would_do in ('SELL','CUT')") or [{"n": 0}])[0]["n"] or 0   # strict: a failed read raises, so the old totals stay (fail closed) rather than publishing zero spend and opening the budget
@@ -42190,9 +42286,22 @@ def chooser_grad_refresh(now=None, force=False):
                 if a == "HEDGE" and fills < GRAD["hedge_fills"]:
                     f = 0.0                              # a hedge adds exposure: it waits for at least 10 real SELL/CUT fills
                 fr[a][lg] = {"frac": f, "p": pst.get("p"), "n": pst.get("n"), "back": k}
-        CH_GRAD.update(fr=fr, fills=int(fills), spent=float(spent), acts=acts, limit=float(limit), at=now)
+        frp = {a: {} for a in fr}                            # the pooled gate's shares, always worked out; read only while the kill switch allows
+        frp["DOUBLE_DOWN"] = {}
+        for a in (frp if posts else ()):                     # no readable evidence at all: no pooled share (fail closed)
+            d = posts.get(a) or {}
+            al = d.get("all") or {}
+            ac = d.get("acted") or {}
+            lgs = dict(d.get("lg") or {})
+            lgs["*"] = al
+            for lg, pst in lgs.items():
+                f, k = pooled_share_calc(pst.get("p"), pst.get("n"), al.get("p"), al.get("n"), ac.get("p"), ac.get("n"), al.get("fill_gap_c"), al.get("fill_n"))
+                if a == "HEDGE" and int(fills) < GRAD["hedge_fills"]:
+                    f = 0.0                              # a hedge still waits for 10 real SELL/CUT fills: a safety wait, not an evidence minimum
+                frp[a][lg] = {"frac": f, "p": pst.get("p"), "n": pst.get("n"), "back": k}
+        CH_GRAD.update(fr=fr, frp=frp, fills=int(fills), spent=float(spent), acts=acts, limit=float(limit), at=now)
     except Exception:
-        CH_GRAD.update(at=0.0, fr={"SELL": {}, "CUT": {}, "HEDGE": {}})   # spent / acts / limit are deliberately NOT touched: a failed read keeps the last good totals
+        CH_GRAD.update(at=0.0, fr={"SELL": {}, "CUT": {}, "HEDGE": {}}, frp={})   # spent / acts / limit are deliberately NOT touched: a failed read keeps the last good totals
 
 
 def chooser_live_fraction(league, action, now=None):
@@ -42205,9 +42314,11 @@ def chooser_live_fraction(league, action, now=None):
             return 0.0
         if chooser_live_gate(league, now, action)[0]:
             return 1.0
-        if not chooser_graduated_on() or now - CH_GRAD["at"] > GRAD["ttl"] or action not in CH_GRAD["fr"]:
+        if not chooser_graduated_on() or now - CH_GRAD["at"] > GRAD["ttl"] or (action not in CH_GRAD["fr"] and not (action == "DOUBLE_DOWN" and pooled_on())):
             return 0.0
-        e = CH_GRAD["fr"][action]
+        e = CH_GRAD["fr"].get(action) or {}
+        if pooled_on():                              # the pooled gate's share (kill switch read now, so turning it off is immediate)
+            e = (CH_GRAD.get("frp") or {}).get(action) or {}
         v = e.get(league) or e.get("*")
         return max(0.0, min(GRAD["cap_pre"], float((v or {}).get("frac") or 0.0)))
     except Exception:
@@ -43533,6 +43644,17 @@ def chooser_dd_shadow(t, h, now):
         return 0
 
 
+def dd_gate_ok(t, league, now=None):
+    """True when the strict double-down gate passed for this league (the 100% rung), or, with the pooled gate on, this combo is in the league's
+    pooled share (a stable bucket under the share, 5% to 50%). Memory only; anything unreadable is False."""
+    try:
+        if chooser_live_gate(league, now, "DOUBLE_DOWN")[0]:
+            return True
+        return bool(pooled_on() and chooser_grad_member(t, league, "DOUBLE_DOWN", now))
+    except Exception:
+        return False
+
+
 def chooser_dd_pick(t, h, now=None):
     """Reads memory only (plus the marker file). {"league", "gain_c"} when the per-game chooser would DOUBLE DOWN on this held combo right now: the
     switch on, Full auto on, Auto cash-out on, this league's own strict DOUBLE_DOWN gate passed, a game in play, no hedge, never doubled before,
@@ -43542,7 +43664,7 @@ def chooser_dd_pick(t, h, now=None):
             return None
         now = now or time.time()
         tks = [tk for (_, tk), _ in h.get("need") or []]
-        if not tks or not chooser_live_gate(bet_key(tks), now, "DOUBLE_DOWN")[0] or not sml_ok(t, bet_key(tks), "DOUBLE_DOWN", now) or not dd_hold_ok(t, bet_key(tks), now) or not _chooser_full_auto() or _chooser_hedged(t) or doubled_seen(t):
+        if not tks or not dd_gate_ok(t, bet_key(tks), now) or not sml_ok(t, bet_key(tks), "DOUBLE_DOWN", now) or not dd_hold_ok(t, bet_key(tks), now) or not _chooser_full_auto() or _chooser_hedged(t) or doubled_seen(t):
             return None
         inp = _chooser_inputs(t, h, now)
         ask = _chooser_dd_ask(h)
@@ -43629,7 +43751,7 @@ def chooser_dd_act(t, h, pick, out):
         now = time.time()
         if not chooser_dd_on() or ROLE_BACKUP or not _chooser_full_auto() or not CFG.get("auto_sell"):
             return skip("the per-game double down is off", True)
-        if not tks or not chooser_live_gate(bet_key(tks), None, "DOUBLE_DOWN")[0]:
+        if not tks or not dd_gate_ok(t, bet_key(tks), None):
             return skip("this league's double-down evidence has not passed", True)
         if not sml_ok(t, bet_key(tks), "DOUBLE_DOWN", now):
             return skip("this slate piece's own record has not passed yet", True)
