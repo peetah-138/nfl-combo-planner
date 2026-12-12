@@ -429,7 +429,7 @@ def sec_i():
 # ---------------------------------------------------------------- J
 def sec_j():
     # the minimum bid on its own: spread tiny and fine, only the bid floor decides
-    lo = LOOK_AHEAD_MIN = E.LOOK_AHEAD["min_bid"]
+    lo = E.LOOK_AHEAD["min_bid"]
     ev = f"KXNBAGAME-{DAYTAG}MBMB"
     def pair(bid):
         a = side(ev, "MB1", "Mb1", bid + 0.01, bid, 0.56, line_at=NOW - 60, kick=at(19, 24))
