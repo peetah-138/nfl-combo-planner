@@ -92,7 +92,7 @@ def single(why, cost=5.0, bid=0.60, sold=10.0):
     E.order_unsure = lambda t: False
     E.sell_single_now = lambda t, side, n, bid, coid=None: (sold, None)
     E.auto_cap_reached = lambda: False
-    E.sell_backoff_left = lambda *a: 0
+    E.sell_backoff_left = lambda *a, **k: 0
     out = REAL_SINGLES()
     return out
 fee = E.single_fee(0.60)

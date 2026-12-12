@@ -23,6 +23,13 @@
 .scrub{position:relative;touch-action:pan-y;user-select:none;-webkit-user-select:none;cursor:crosshair}
 .scrub .scrl,.scrub .scrd,.scrub .sread{position:absolute}.scrub.on .scrl,.scrub.on .scrd,.scrub.on .sread{opacity:1}
 .scrub .sread{top:-4px}
+.vcread{min-height:18px;margin:0 0 6px;font-size:12px;font-variant-numeric:tabular-nums;color:var(--mute)}.vcread.on{color:var(--ink)}.vcread b{font-weight:800}
+.scrub.vcs .scrl{opacity:0}.scrub.vcs.on .scrl,.scrub.vcs.on .scrd{opacity:1}
+/* share card sheet (moments.js): preview, one optional line (stake, off by default) and the buttons; no loops, and the pop-in is skipped by the shared reduced-motion block */
+.shc{text-align:center}.shc img{display:block;width:min(100%,270px);aspect-ratio:3/4;margin:6px auto 12px;border-radius:18px;box-shadow:0 10px 30px rgba(0,0,0,.35);background:var(--panel2);animation:rise .4s both}
+.shc .shopt{display:flex;align-items:center;justify-content:center;gap:8px;margin:0 0 12px;font-size:13px;color:var(--sub)}.shc .shopt input{width:20px;height:20px}
+.shc .row{justify-content:center;flex-wrap:wrap}
+.okcard .sharebtn{margin-top:8px}
 .plc .plh{display:flex;justify-content:space-between;align-items:flex-start;gap:10px;margin-bottom:10px}
 .plc .plh b{font-size:26px;font-weight:800;letter-spacing:-.03em;display:block;line-height:1.1}.plc .plh small{color:var(--mute);font-size:12px;display:block;min-height:15px}
 .plc svg{width:100%;height:150px;display:block}.plc rect.brc{transition:opacity .15s}.plc.on rect.brc{opacity:.35}.plc.on rect.brc.sel{opacity:1}

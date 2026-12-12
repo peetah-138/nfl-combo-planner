@@ -4,6 +4,7 @@ number of groups tested (combos also need 30 settled bets). Labels and words onl
 import os, importlib.util
 os.environ["COMBOWATCH_HOME"] = os.path.abspath("wahome")
 spec = importlib.util.spec_from_file_location("E", "wahome/engine.py"); E = importlib.util.module_from_spec(spec); spec.loader.exec_module(E)
+E.CFG["pooled_gate_off"] = True    # this file pins the OLD fixed per-league minimums (the kill-switch path); t_pooled_gate.py covers the pooled gate
 ok = lambda n, c, *why: print(("PASS " if c else "FAIL ") + n + ("" if c or not why else f" {why}"))
 ok("source labels: Live buy ideas apart from Build and other app buys",
    E.BOARD_SRC.get("idea") == "Live buy ideas" and E.BOARD_SRC.get("app") == "Build and other app buys"

@@ -349,7 +349,7 @@ quiet(W.maker_retry_round, odds, None)
 ok("n5 a pass that raised AFTER its check ran does not book a new retry", code not in E.MAKER_RETRY)
 E.maker_retry_pass = real_mrp
 
-# n6) autosell_pass reads the account urgently while auto cash-out is on (take-profit orders are not skipped)
+# n6) autosell_pass reads the account uncached (max_age=0, a guard read that skips the cooldown) while auto cash-out is on (take-profit orders are not skipped)
 reset(); calls6 = []
 E.fetch_account = lambda *a, **k: (calls6.append(dict(k)), (None, None, "x"))[1]
 E.AUTOSELL = True
@@ -361,7 +361,7 @@ try:
     quiet(E.autosell_pass)
 except Exception:
     pass
-ok("n6 autosell_pass passes urgent while auto sell is on", calls6 and calls6[0].get("urgent") is True)
+ok("n6 autosell_pass asks for an urgent, fresh guard read (urgent and max_age=0) while auto sell is on", calls6 and calls6[0].get("max_age") == 0 and calls6[0].get("urgent") is True)
 E.fetch_account = real_fa
 
 # n7) a plain poll during a cooldown is not "money moved"; buy-safety (fresh) and sell (urgent) reads still are

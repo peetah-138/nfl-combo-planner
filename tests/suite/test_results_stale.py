@@ -34,8 +34,13 @@ if W.res_warm_due(1030.0, R, 1): bad("the Results rebuild must stand aside while
 if W.res_warm_due(1010.0, R, 0): bad("a fresh copy should not be rebuilt")
 if not W.res_warm_due(1010.0, dict(R, bgen=0), 0): bad("a tap or settings change (new generation) should rebuild")
 if W.res_warm_due(1010.0, dict(R, bgen=0), 2): bad("a changed copy still waits for the waiting tap")
-if W.res_warm_due(3000.0, R, 0): bad("nobody asked for 15 minutes: no rebuild")
+if W.res_warm_due(1500.0, dict(R, asked=0.0), 0): bad("nobody asked for a while but the copy is under 10 minutes old: no rebuild")
+if not W.res_warm_due(3000.0, dict(R, asked=0.0), 0): bad("nobody looking: the copy is still refreshed about every 10 minutes so a first look never meets a cold build")
+if W.res_warm_due(3000.0, dict(R, asked=0.0, failat=2900.0), 0): bad("an idle refresh that just failed waits the full idle gap before trying again (bounded Kalshi load)")
+if W.res_warm_due(3000.0, dict(R, asked=0.0), 1): bad("the idle refresh also stands aside for a waiting tap")
 src = open("wtest/combo_watcher.py").read()
+if src.count("RES_OLD_MAX") < 2: bad("api_results must serve a copy older than 15 min (labelled) while its rebuild runs")
+if '"warming": True' not in src: bad("the no-copy-yet answer should say it is warming")
 if "moved=c[\"money\"] != m" not in src: bad("api_results must mark a stale answer moved when the money stamp changed")
 if "res_warm_due(time.time(), RES, ACT.waiting)" not in src: bad("res_warm_loop must pass ACT.waiting to res_warm_due")
 
@@ -78,7 +83,7 @@ with sync_playwright() as pw:
         bad("the stale note stayed after a fresh answer arrived")
     # the retry limit stops promising 'on its way' and offers a tap
     mode.update(stale=True, age=90)
-    pg.evaluate("S.resTries=4;load('results')")
+    pg.evaluate("S.resTries=10;load('results')")
     try:
         pg.wait_for_function("(document.querySelector('#stalenote')||{}).textContent&&document.querySelector('#stalenote').textContent.includes('tap to try again')", timeout=10000)
         if "on its way" in pg.inner_text("#stalenote"): bad("after the retries ran out the note still promised a fresh answer")
@@ -182,3 +187,4 @@ with sync_playwright() as pw:
     br.close()
 if problems: print("PROBLEMS:", problems); sys.exit(1)
 print("PASS results stale, tap stamp and warm yield")
+

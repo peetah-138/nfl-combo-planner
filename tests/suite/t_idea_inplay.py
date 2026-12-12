@@ -9,6 +9,7 @@
 import os, time, tempfile, importlib.util
 os.environ["COMBOWATCH_HOME"] = os.path.abspath("wahome")
 spec = importlib.util.spec_from_file_location("E", "wahome/engine.py"); E = importlib.util.module_from_spec(spec); spec.loader.exec_module(E)
+E.CFG["evidence_pacing_off"] = True        # (#1173) this test is about the old fixed numbers; evidence pacing has its own test
 E.store_open(os.path.join(tempfile.mkdtemp(), "h.db")); E.HERE = tempfile.mkdtemp()
 E.set_league("nba")
 E.hub_conf = lambda: None
@@ -151,7 +152,7 @@ blk = W[W.index('if a == "idea":'):W.index('if a == "singlequote":')]
 ok("the idea quote prices through idea_single_fair (live: live_side_fair only)", "A.idea_single_fair(tk, side" in blk
    and '(side or {}).get("fair") or row.get("pfair")' not in blk)
 ok("the idea quote: no green Buy without a fair price, or under way when thin, nearly decided or far from Kalshi",
-   'clears = fair is not None and edge >= A.SINGLE_MIN_EDGE * 0.6 and not (fi["live"] and doubt)' in blk
+   'clears = fair is not None and edge >= A.single_min_edge() * 0.6 and not (fi["live"] and doubt)' in blk
    and '("thin", "decided", "disagree")' in blk)
 ok("the idea quote says where its fair chance came from", '"fair_src": fi["src"]' in blk and '"how": fi["how"]' in blk)
 ok("the combo idea quote flags a game under way with only a pre-game chance", "A.idea_combo_live_gap(" in blk

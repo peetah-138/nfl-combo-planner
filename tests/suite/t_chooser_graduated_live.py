@@ -12,6 +12,7 @@ E.SMART_FILE = os.path.join(E.HERE, "smart.json"); E.SMART_CACHE["at"] = 0
 E.SELL_LOG = os.path.join(E.HERE, "sells.jsonl"); E.PREGAME = os.path.join(E.HERE, "pregame.json")
 E.LCS_FILE = os.path.join(E.HERE, "combo_losscut_state.json")
 ok = lambda n, c: print(("PASS " if c else "FAIL ") + n)
+E.CFG["pooled_gate_off"] = True    # this file pins the OLD per-league rule (the kill-switch path); t_pooled_gate.py covers the pooled gate
 ENG = open("wahome/engine.py", encoding="utf-8").read()
 NOW = time.time()
 T = "KXNBAGAME-26NOV19LALBOS-LAL"

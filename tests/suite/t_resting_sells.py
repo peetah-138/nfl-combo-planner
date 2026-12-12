@@ -45,6 +45,7 @@ def build(E):
         E.RTS_ST.update(flag=(0.0, False), errors=0, err_by={}, last=0.0, last_scan=0.0, last_place=0.0, last_recon=0.0, booted=False, tried={}, yielded={},
                         logged={}, pos_ok=time.time(), bad_logged=False, last_probe=0.0, last_trip=0.0)
         E.SINGLE_RESTING.update(at=0, t=set())
+        E.CFG["ltt_sizing_off"] = True; E.SZ_ST["rts"] = (0.0, None)          # these scenarios pin the OLD fixed shares; the evidence sizing has its own test (t_ltt_sizing)
     reset.__doc__ = None
 
     def kalshi_send(method, path, body=None, params=None):
@@ -210,6 +211,24 @@ def scenarios(E, label, real):
         F[knob] = val
         E.rts_place(T, time.time())
         R[name] = len(BR["posts"]) == 0
+    # ---- sizing ON: the floors are read AGAIN under the placement lock (something flips between the first look and the lock)
+    reset(); E.CFG["ltt_sizing_off"] = False; E.SZ_ST["rts"] = (0.0, None)
+    real_bucket = E.rts_bucket; E.rts_bucket = lambda tk_: 0.0       # in the day-one share
+    real_floors, seen = E.rts_floors, [0]
+    def flip(tk_, now_, d_):
+        seen[0] += 1
+        if seen[0] >= 2:
+            F["paused"] = True                              # Pause lands right after the first look
+        return real_floors(tk_, now_, d_)
+    E.rts_floors = flip
+    try:
+        E.rts_place(T, time.time())
+    finally:
+        E.rts_floors = real_floors
+    R["sized_floor_recheck"] = len(BR["posts"]) == 0
+    reset(); E.CFG["ltt_sizing_off"] = False; E.SZ_ST["rts"] = (0.0, None)
+    R["sized_day_one_places"] = E.rts_place(T, time.time()) == "placed" and len(BR["posts"]) == 1 and BR["posts"][0].get("count") == "1.00"
+    E.rts_bucket = real_bucket
     reset()
     F["selfsell"] = {T}
     E.rts_place(T, time.time())
@@ -570,7 +589,8 @@ E.ROLE_BACKUP = False
 # ---- MUTANTS: break one guard in the engine source; the same scenarios must now FAIL on exactly that property
 MUT = [
     ("double-sell guard removed", "            if rts_open_orders(tk):                                        # (1)", "            if False:                                        # (1)", ("dbl_other", "dbl_ours")),
-    ("size cap removed", "        n = min(int(RTS[\"size\"]), held) ", "        n = int(RTS[\"size\"]) ", ("size_cap",)),
+    ("sized: floors not re-checked under the placement lock", "            why = rts_floors(tk, now, rts_load())                          # (0)", "            why = None                          # (0)", ("sized_floor_recheck",)),
+    ("size cap removed", "        n = min(int(rts_limits(now)[\"size_max\"]), held) ", "        n = int(rts_limits(now)[\"size_max\"]) ", ("size_cap",)),
     ("no-whole-contract check removed", [("        if not p or p[\"n\"] < 1:\n            return \"no whole YES contract held\"", "        if not p:\n            return \"no whole YES contract held\""), ("        if n < 1 or not p[\"cost\"] or p[\"cost\"] <= 0:", "        if not p[\"cost\"] or p[\"cost\"] <= 0:")], None, ("size_frac", "size_no_side")),
     ("Pause does not cancel", "    elif trading_paused():\n        reason = \"Pause is on\"", "    elif False:\n        reason = \"Pause is on\"", ("pause_cancels",)),
     ("kill switch does not cancel", "    if not rts_on(now):\n        reason = \"the switch is off\"", "    if False:\n        reason = \"the switch is off\"", ("kill_cancels",)),
@@ -583,7 +603,7 @@ MUT = [
     ("cap overrun not cancelled", "            if lim is not None and sold_today() + len(rts_state_live(rts_load())) > lim:", "            if False:", ("cap_overrun_cancels",)),
     ("yield ignores Kalshi's list", "            for o in rts_open_orders(t):                                   # strict", "            for o in []:                                   # strict", ("yield_state_elsewhere",)),
     ("yield does not fail closed on unreadable orders", "            for o in rts_open_orders(t):                                   # strict", "            for o in (rts_open_orders(t) if False else []):                                   # strict", ("yield_read_fails_closed", "yield_state_elsewhere")),
-    ("lock is in-process only", "            fl = file_lock(rts_path())\n            fl.__enter__()", "            fl = type(\"N\", (), {\"__enter__\": lambda s: s, \"__exit__\": lambda s, *a: None})()\n            fl.__enter__()", ("lock_is_cross_process",)),
+    ("lock is in-process only", "            fl = file_lock(rts_path(), timeout=None if timeout is None or timeout < 0 else timeout)\n            fl.__enter__()", "            fl = type(\"N\", (), {\"__enter__\": lambda s: s, \"__exit__\": lambda s, *a: None})()\n            fl.__enter__()", ("lock_is_cross_process",)),
     ("check order does not trigger reconcile", " or rts_check_recent(d, now) or now", " or now", ("check_reconciles_now",)),
     ("orphan price not looked up", "        if price <= 0 and tr.get(\"oid\"):", "        if False:", ("orphan_fill_price_from_order_read",)),
     ("a fill is not counted", "            log_decision({\"ticker\": tk, \"result\": \"sold\", \"why\": \"a waiting take-profit sell filled on Kalshi\"", "            (lambda r: None)({\"ticker\": tk, \"result\": \"sold\", \"why\": \"a waiting take-profit sell filled on Kalshi\"", ("fill_logged_once",)),

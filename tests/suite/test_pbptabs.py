@@ -437,7 +437,7 @@ def run_swipe(ctx, pg, label):
     if not open_game(pg, label, probs):
         return probs
     pg.evaluate("""(()=>{const r=document.querySelector('#sheet .gtabs');for(let i=0;i<6;i++){const b=document.createElement('button');b.type='button';b.className='gtab';b.textContent='Extra tab '+i;r.insertBefore(b,r.querySelector('.gtabind'));}
-      r.scrollLeft=r.scrollWidth;})()""")
+      r.scrollLeft=r.scrollWidth;r.scrollIntoView({block:'center'});})()""")
     time.sleep(.4)
     row = pg.evaluate("(()=>{const r=document.querySelector('#sheet .gtabs'),b=r.getBoundingClientRect();return {over:r.scrollWidth>r.clientWidth,sl:r.scrollLeft,x:b.left,w:b.width,y:b.top+b.height/2};})()")
     if not row["over"] or row["sl"] < 50:
@@ -452,6 +452,7 @@ def run_swipe(ctx, pg, label):
     if after["tx"]:
         probs.append(label + ": the sheet followed the finger while the row was swiped " + repr(after["tx"]))
     # the same swipe on the plain page body (the header block) is the ordinary swipe-back and still closes the sheet
+    pg.evaluate("(()=>{let e=document.querySelector('#sheet .gtabs');while(e){if(e.scrollTop)e.scrollTop=0;e=e.parentElement;}})()"); time.sleep(.3)
     ym = pg.evaluate("(()=>{const b=document.querySelector('#sheet .dhead').getBoundingClientRect();return b.top+b.height/2;})()")
     swipe(cdp, 15, 330, ym); time.sleep(.8)
     if pg.evaluate("document.querySelector('#modal').classList.contains('on')"):

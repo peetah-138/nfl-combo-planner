@@ -113,4 +113,4 @@ E.hub_up = lambda: False
 hub = watcher_text().split('if op == "account":')[1].split('if op == "pots":')[0]
 ok("#450 the hub reads Kalshi now when asked (fresh), skipping the floor hold-back",
    'req.get("fresh")' in hub and "moved = fresh or" in hub and "and not fresh" in hub)
-ok("#450 without the flag the old floor is unchanged", "max_age=15 if held or not moved else 0" in hub and E.HUB_FRESH_FLOOR == 3)
+ok("#450 without the flag the old floor is unchanged", "max_age=getattr(E, \"HUB_READ_AGE\", 15) if held or not moved else 0" in hub and E.HUB_FRESH_FLOOR == 3)

@@ -63,7 +63,7 @@ async function fbSell(t){if(fbHold(t))return;const b=$('#sellgo');if(!b||!fbPend
  try{r=await api('/app/api/act',{a:'go',t});}catch(e){r={ok:false,lost:true,msg:FB_LOST.replace('gone through','sold')};}finally{fbFly(t,0);}
  const k=fbKind(r),msg=r&&r.msg||'';
  if(k==='ok'){fbEnd(b,'ok','Sold'+(r.offer!=null?' · '+fbCents(r.offer):c.offer!=null?' · '+fbCents(c.offer):''));closeModal();S.momSeen=S.momSeen||{};S.momSeen['s:'+t]=1;
-  setTimeout(()=>soldSheet({label:momName(c),back:r.offer!=null?r.offer:c.offer,cost:c.cost}),360);}
+  setTimeout(()=>soldSheet({label:momName(c),back:r.offer!=null?r.offer:c.offer,cost:c.cost,legs:(c.legs||[]).map(betPlain)}),360);}
  else if(k==='chk'){fbChkLock(t,sig0);okSheet('Check Kalshi',null,(msg||FB_LOST).replace(/^⚠️\s*/,'')+(r.lost||r.check?'':' Check Kalshi to see whether it sold.'),true);}
  else if(!fbRefused(b,msg||'Kalshi didn\'t take it, so nothing was sold.')){fbEnd(b,'bad','Didn\'t go through · tap for a new offer',20000);fbNote(b,msg||'Kalshi didn\'t take it, so nothing was sold.');
   /* the retry re-enters the normal flow: a fresh offer, never the old request */

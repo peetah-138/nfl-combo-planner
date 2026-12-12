@@ -63,12 +63,14 @@ with sync_playwright() as pw:
         if pg.evaluate("document.querySelector('#toast').classList.contains('tap')"): bad(f"{scheme}: a toast raised while a sheet is open should not be tappable")
         pg.evaluate("closeModal()")
         # (2) Undo wakes the sleeping save at once; with the dismiss never sent, the idea is just back
+        # record every toast text as it is set: the Undo toast is replaced a few hundred ms later by the link's own
+        # "couldn't reach your Mac" toast (the scripted POST is aborted), so reading the toast after a fixed delay races it
+        pg.evaluate("window.__seen=[];const T=document.querySelector('#toast');new MutationObserver(()=>window.__seen.push(T.textContent)).observe(T,{childList:true,characterData:true,subtree:true})")
         pg.evaluate("""(()=>{S.idHide=S.idHide||{};S.idJob=S.idJob||{};toastHide();
           const key='k1',job={undone:false};S.idHide[key]=true;S.idJob[key]=job;
           window.__res=null;job.p=(async()=>{await new Promise(f=>{const h=setTimeout(f,120000);job.wake=()=>{clearTimeout(h);f();};});return job.undone?'undone':'failed';})().then(r=>{window.__res=r;return r;});
           window.__t0=Date.now();window.__done=null;ideaUndo([key]).then(()=>{window.__done=Date.now()-window.__t0;});})()""")
-        time.sleep(.3)
-        if "Bringing it back" not in pg.evaluate("document.querySelector('#toast').innerText"): bad(f"{scheme}: Undo should say 'Bringing it back...' at once")
+        if not wait(pg, "window.__seen.some(t=>t.includes('Bringing it back'))", 8): bad(f"{scheme}: Undo should say 'Bringing it back...' at once")
         if not wait(pg, "window.__done!==null", 8): bad(f"{scheme}: Undo waited on the sleeping save instead of waking it")
         else:
             if pg.evaluate("window.__res") != "undone": bad(f"{scheme}: the woken save should end 'undone'")

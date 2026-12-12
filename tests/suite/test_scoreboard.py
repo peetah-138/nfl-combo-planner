@@ -40,6 +40,9 @@ def seed(A):
     A.store_x("insert into pulse values(?,?,?)", (now - 60, 23.4, 18.0))
 
 
+ENG = []
+
+
 def load():
     A = real_load()
     A.fetch_account = lambda max_age=60, every_league=False: ([], 211.03, "test")
@@ -52,6 +55,7 @@ def load():
             seed(A)
         return real_pb(now, max_age)
     A.profit_board = pb
+    ENG.append(A)
     return A
 W.load_engine = load
 threading.Thread(target=W.webapp_main, daemon=True).start(); __import__("upwait").wait_up()
@@ -128,6 +132,8 @@ with sync_playwright() as pw:
         if errs: bad(tag, "JS errors:", errs[:3])
         pg.close()
     os.environ["SB_EMPTY"] = "1"
+    for A in ENG:
+        A._ledger_rows = lambda: []                            # Results now lists finished single-game bets from the ledger too: the empty state needs an empty ledger
     __import__("requests").post(B + "/app/api/settings", json={"lg": "nfl", "values": {}}, headers={"X-CW": "x"}, timeout=30)   # the Mac keeps a Results answer for 25 s; a saved setting makes the next one fresh
     pg = br.new_page(viewport={"width": 390, "height": 844}, color_scheme="dark")
     pg.goto(B + "/app"); pg.wait_for_function("typeof window.load==='function'&&typeof S==='object'", timeout=30000)

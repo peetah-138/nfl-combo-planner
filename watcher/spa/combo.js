@@ -28,6 +28,7 @@ async function closedFill(t,title){const r=await api('/app/api/closed?t='+encode
  const pl=r.pl,win=pl!=null&&pl>0,tag=pl==null?'':win?'good':pl<0?'bad':'';
  const picks=(r.picks||[]).map(p=>`<div class="lg"><div><b>${esc(p.name||'')}</b></div><span class="mark ${p.res==='yes'?'yes':p.res==='no'?'no':''}">${p.res==='yes'?'won':p.res==='no'?'lost':''}</span></div>`).join('');
  const at=(r.attempts||[]).map(a=>`<div class="srow"><div class="l"><b>${esc(a.when||'')} · ${esc(ATT_RES[a.result]||a.result||'')}${a.why?' · '+esc(ATT_WHY[a.why]||a.why):''}</b>${a.note?`<small>${esc(a.note)}</small>`:''}${(a.tries||[]).map((x,i)=>`<small>Try ${i+1}: ${x.offer!=null?money(x.offer):''} ${esc(x.quote||'')}${x.error?' ('+esc(x.error)+')':''}</small>`).join('')}</div></div>`).join('');
+ const shcSrc={kind:r.status==='cashed'?'sold':'won',label:r.label,legs:(r.picks||[]).map(p=>p.name),back:r.back,cost:r.cost},shcCan=!!shcModel(shcSrc);if(shcCan)S.shcSrc=shcSrc;
  const lg=(r.sports||[]).map(x=>SPN[x]||x.toUpperCase()).join(' · ')||'Closed bet',big=esc(r.label||(r.kind==='combo'?'Combo':'Single bet')),pc=r.pl_pct;
  pushFill(`<div class="ccard ${tag}"><div class="cc-lg">${(r.sports||[]).map(x=>ICON[x]||'').join('')} ${esc(lg)}</div>
   ${r.game?`<div class="cc-gm">${esc(r.game)}</div>`:''}
@@ -36,6 +37,7 @@ async function closedFill(t,title){const r=await api('/app/api/closed?t='+encode
   <div class="cc-pl"><span>Profit</span><b class="${tag}">${pl==null?'unknown':(pl<0?'-':pl>0?'+':'')+money(Math.abs(pl))+(pc!=null?` (${pc>=0?'+':'-'}${Math.abs(pc).toFixed(2)}%)`:'')}</b></div>
   <div class="cc-ft"><span>${esc(r.closed||'')}</span><span class="cc-stamp">${esc(r.stamp||'CLOSED')}</span></div></div>
   <p style="margin:10px 0 14px">${esc(r.why||'')}</p>
+  ${shcCan?'<div class="row" style="margin:0 0 14px"><button type="button" class="btn acc" onclick="shcOpen()">Share this result</button></div>':''}
   ${r.chart&&(r.chart.offers||[]).length>1?`<div class="chartbox">${valueChart(r.chart.offers,r.cost,r.pays)}</div>`:''}
   ${picks?`<h2 style="margin:4px 0 6px">Picks <span class="n">${(r.picks||[]).length}</span></h2><div class="dlegs">${picks}</div>`:''}
   ${at?`<h2 style="margin:14px 0 6px">What the auto-sell did <span class="n">${(r.attempts||[]).length}</span></h2>${at}`:''}`,title);return true;}

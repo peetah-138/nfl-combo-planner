@@ -8,7 +8,7 @@
    Round 2 (M5): ball arc + shadow, gliding line of scrimmage / first-down marker, possession arrow swing, red-zone glow, scoring
    particle burst (sober, no burst, for the opponent of the pick), rolling down-and-distance chip, crowd band pulsing on a
    win-chance swing, team-coloured end zones. Every loop runs only under .fxlive (live AND feed fresh); one-shots only between two
-   real consecutive snapshots. NFL only: there is no court, rink or diamond view in the app to animate. */
+   real consecutive snapshots. The football field only; the hockey rink and basketball court are in scenes.js (no MLB feed, so no diamond). */
 const Field=(()=>{
 const GAP_MS=90000;            // a longer silence between two snapshots is a gap: snap to the new picture, replay nothing
 const STALE_S=60;              // prices' ".old" threshold
