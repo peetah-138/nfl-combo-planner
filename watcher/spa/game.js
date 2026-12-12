@@ -86,7 +86,8 @@ function gameOthers(t){if(S.games){const c=oxChips(t);return c?`<div class="gox"
  goxLoad();return `<div class="gox" aria-busy="true"><div class="gox-h">Other live games</div><div class="gox-r"><i class="gox-s"></i><i class="gox-s"></i><i class="gox-s"></i></div></div>`;}
 async function goxLoad(force){if(S.goxBusy)return;if(force)S.goxErr=false;S.goxBusy=true;
  try{const d=await api('/app/api/games');if(d&&d.games){S.games=d;S.goxErr=false;}else S.goxErr=true;}catch(e){S.goxErr=true;}
- S.goxBusy=false;S.gameSig=null;if(S.gameOpen&&$('#modal').classList.contains('on'))drawGame();}
+ S.goxBusy=false;const el=document.querySelector('#sheet .gox');if(!el||!S.gameOpen||!$('#modal').classList.contains('on'))return;   // fill the strip in place: no whole-page redraw, so the scroll and the open tab stay put
+ const h=gameOthers(S.gameOpen);if(h){const d=document.createElement('div');d.innerHTML=h;el.replaceWith(d.firstElementChild);}else el.remove();}
 function fcolor(c,fb){c=(c||'').replace(/^#/,'');return /^[0-9a-f]{6}$/i.test(c)?'#'+c:fb;}
 function fieldStrip(d,l){if(!d)return '';const b=d.board||{},sit=d.situation||{},dr=d.drive||{};
  const home=b.home||{},away=b.away||{};const hc=fcolor(home.color,'var(--no)'),ac=fcolor(away.color,'var(--yes)');
