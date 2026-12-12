@@ -34810,6 +34810,43 @@ def _ledger_rows():
     return out
 
 
+SINGLE_KIND_WORD = {"win": "to win", "spread": "spread", "total": "total"}
+
+
+def single_history(limit=200):
+    """Finished SINGLE-game bets (game winners, spreads, totals: sold early by any path, or settled) for the Results
+    History list, from the ledger, which is written from Kalshi's own fills and settlements. That makes it independent of
+    HOW the sale happened (chooser sale, loss cut, take-profit, a resting sell that filled while nobody watched, a
+    live-entry trade, a manual tap). Same row shape as the combo history rows plus `single: True`. Never raises."""
+    if not STORE["db"]:
+        return []
+    try:
+        rows = _ledger_rows()
+    except Exception as err:
+        console_note(f"single history: {type(err).__name__}")
+        return []
+    out = []
+    for r in rows:
+        if r.get("kind") == "combo" or is_combo(r.get("ticker") or "") or r.get("status") not in ("won", "lost", "sold"):
+            continue
+        if not r.get("closed"):
+            continue                                   # undated: counted in the scoreboard's All time only
+        t = r["ticker"]
+        code = ticker_sport(t) or ""
+        team = PICK_NAME.get(t) or sport_teams(code or "nfl").get(t.rsplit("-", 1)[-1]) or t.rsplit("-", 1)[-1]
+        name = ("not " if r.get("side") == "no" else "") + team + " " + SINGLE_KIND_WORD.get(r.get("kind"), "")
+        closed = dt.datetime.fromtimestamp(r["closed"], PACIFIC)
+        opened = r.get("opened")
+        back = round(r.get("back") or 0.0, 2)
+        out.append({"_ts": r["closed"], "t": t, "status": "cashed" if r["status"] == "sold" else r["status"], "cost": round(r["cost"] or 0.0, 2),
+                    "back": back, "pl": round(back - (r["cost"] or 0.0), 2), "pays": back, "single": True,
+                    "week": sunday_of(closed.date()).isoformat(), "day": closed.date().isoformat(),
+                    "bought": dt.datetime.fromtimestamp(opened, PACIFIC).date().isoformat() if opened else None,
+                    "cashed": closed.date().isoformat(), "picks": [name.strip()], "sports": [code] if code else []})
+    out.sort(key=lambda x: x["_ts"], reverse=True)
+    return [{k: v for k, v in x.items() if k != "_ts"} for x in out[:limit]]
+
+
 def _sig(rows):
     """(profit, ROI, the ROI's standard error) of a group of bets, profit over money staked; None for the error
     below 5 bets."""
