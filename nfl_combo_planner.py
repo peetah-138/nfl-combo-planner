@@ -60926,10 +60926,13 @@ def sp_sync(now=None, exp=None):
             if paths and not _sp_git(["add", "--"] + paths, root)[0]:
                 st["why"] = "couldn't send"
                 return st
-            if not _sp_git(["diff", "--cached", "--quiet"], root)[0]:
-                if not (_sp_git(["commit", "-m", "pool " + sp_day(now)], root)[0] and _sp_git(["push", "origin", "HEAD"], root, 180)[0]):
-                    st["why"] = "couldn't send"
-                    return st
+            if not _sp_git(["diff", "--cached", "--quiet"], root)[0] and not _sp_git(["commit", "-m", "pool " + sp_day(now)], root)[0]:
+                st["why"] = "couldn't send"
+                return st
+            # push whenever a commit exists, not only when something was just staged: an earlier rejected push leaves a local commit that must still go out
+            if _sp_git(["rev-parse", "--verify", "-q", "HEAD"], root)[0] and not _sp_git(["push", "origin", "HEAD"], root, 180)[0]:
+                st["why"] = "couldn't send"
+                return st
         st["sent"] = True
         s0 = sp_state()
         s0["delivered"] = sorted(done | set(fresh))[-400:]

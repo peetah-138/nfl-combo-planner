@@ -382,7 +382,12 @@ def main(argv=None):
         print("RESULT pool_pack ERROR no pool folder")
         return 1
     now = a.now or time.time()
-    if os.path.isdir(os.path.join(a.pool, ".git")) and not os.path.islink(os.path.join(a.pool, ".git")):
+    gitp = os.path.join(a.pool, ".git")
+    is_repo = os.path.lexists(gitp)     # a folder, or a file (worktree/submodule): both are a repo and both must be pulled
+    if is_repo and os.path.islink(gitp):
+        print("RESULT pool_pack ERROR .git is a link (refused)")
+        return 1
+    if is_repo:
         ok, msg = git(["pull", "--ff-only"], a.pool)     # analyse the CURRENT pool, and never push from a stale clone
         if not ok:
             print("RESULT pool_pack ERROR could not update the pool (git pull --ff-only failed)")
@@ -406,7 +411,7 @@ def main(argv=None):
         print("RESULT pool_pack ERROR refused: the pack folder is missing, a link, or not writable")
         return 1
     print("RESULT pool_pack written")
-    if a.push and os.path.isdir(os.path.join(a.pool, ".git")):
+    if a.push and is_repo:
         for cmd in (["add", "--", "pack/analysis_pack.json"], ["commit", "-m", "analysis pack"], ["push", "origin", "HEAD"]):
             ok, _ = git(cmd, a.pool)
             if not ok and cmd[0] != "commit":

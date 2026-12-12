@@ -322,6 +322,23 @@ def F():
     open(E.MAIN_SAVED, "w").write(json.dumps({"shared_pool_off": True}))
     ok("F mutant (cache ignores the switch) is caught", m is not None and ("combo", "nba") in m(NOW))
     open(E.MAIN_SAVED, "w").write("{}")
+    # the except path: ledger unreadable AND the switch just went off -> pooled skips still go
+    open(E.MAIN_SAVED, "w").write("{}"); E.CELL_RUN.update(cells=None, good=None, at=0)
+    ok("F table has the pooled cell before the flip", ("combo", "nba") in E.cell_table(NOW + 1))
+    def broken(*a, **k):
+        raise RuntimeError("ledger unreadable")
+    real_rows = E.store_rows_strict
+    def flip_broken(fn):
+        open(E.MAIN_SAVED, "w").write("{}"); E.CELL_RUN.update(cells=None, good=None, at=0); fn(NOW + 2)
+        open(E.MAIN_SAVED, "w").write(json.dumps({"shared_pool_off": True})); E.store_rows_strict = broken
+        try:
+            return fn(NOW + 3)
+        finally:
+            E.store_rows_strict = real_rows
+    ok("F switch off + ledger unreadable: pooled skips dropped", ("combo", "nba") not in flip_broken(E.cell_table))
+    m = mutated("cell_table", 'if CELL_RUN.get("pooled") and not sp_on():', 'if False:')
+    ok("F mutant (except path keeps pooled skips) is caught", m is not None and ("combo", "nba") in flip_broken(m))
+    open(E.MAIN_SAVED, "w").write("{}")
     ok("F the only code that reads the pool is the merge and the view", len(re.findall(r"sp_skip_cells\(|sp_pack\(", ENG.replace(func_src("sp_skip_cells"), "").replace(func_src("sp_view"), ""))) <= 3)
     m = mutated("sp_pooled_verdict", 'and c["agree"] is True', "")
     ok("F mutant (ignore install disagreement) caught", m is not None and m(cell(agree=False))[0] is True)
@@ -542,12 +559,36 @@ def H():
     subprocess.run(["git", "remote", "set-url", "origin", os.path.join(bare, "gone")], cwd=sp_repo, capture_output=True)
     st = E.sp_sync(NOW + 86400, E.sp_export(NOW + 86400))
     ok("H unreachable pool: not sent, the card says not sent", st["sent"] is False and E.sp_view(NOW)["gave"]["sent"] is False, st)
-    m = mutated("sp_sync", ' and _sp_git(["push", "origin", "HEAD"], root, 180)[0])', ')')
-    bare, g = repo(False); E.sp_sync(NOW, E.sp_export(NOW)); sp_repo = os.path.join(E.HERE, "combo_sharedpool", "repo")
-    subprocess.run(["git", "remote", "set-url", "--push", "origin", os.path.join(bare, "gone")], cwd=sp_repo, capture_output=True)
-    st0 = E.sp_sync(NOW + 86400, E.sp_export(NOW + 86400))
-    ok("H a push that fails (pull fine) is not sent", st0["sent"] is False and st0["why"] == "couldn't send", st0)
-    ok("H mutant (push result ignored) is caught", m is not None and m(NOW + 86400, E.sp_export(NOW + 86400)).get("sent") is True)
+    # a push the pool refuses leaves a local commit: the next sync must still send it, and nothing says "sent" before then
+    m_push = mutated("sp_sync", 'if _sp_git(["rev-parse", "--verify", "-q", "HEAD"], root)[0] and not _sp_git(["push", "origin", "HEAD"], root, 180)[0]:', 'if False:')
+    def rejected_then_ok(fn):
+        bare, g = repo(False); ex = E.sp_export(NOW)
+        hook = os.path.join(bare, "hooks", "pre-receive"); open(hook, "w").write("#!/bin/sh\necho no >&2\nexit 1\n"); os.chmod(hook, 0o755)
+        s1 = fn(NOW, ex); os.remove(hook)
+        s2 = fn(NOW + 60, ex)
+        return s1, s2, tree(bare, g)
+    s1, s2, t_ = rejected_then_ok(E.sp_sync)
+    ok("H a rejected push is not sent", s1["sent"] is False and s1["why"] == "couldn't send", s1)
+    ok("H the next sync pushes the kept local commit and only then says sent", s2["sent"] is True and any(x.startswith("contrib/") for x in t_), (s2, t_))
+    s1, s2, t_ = rejected_then_ok(m_push) if m_push else ({}, {}, [])
+    ok("H mutant (never pushes) is caught: it claims sent with nothing in the pool", m_push is not None and s2.get("sent") is True and not any(x.startswith("contrib/") for x in t_))
+    m_ign = mutated("sp_sync", 'and not _sp_git(["push", "origin", "HEAD"], root, 180)[0]:', 'and False:')
+    s1, s2, t_ = rejected_then_ok(m_ign) if m_ign else ({}, {}, [])
+    ok("H mutant (push result ignored) is caught", m_ign is not None and s1.get("sent") is True)
+    # a failed pull must stop the sync (not fall through to a push from a stale clone)
+    m_pull = mutated("sp_sync", 'if not ok and _sp_git(["rev-parse", "--verify", "-q", "HEAD"], repo)[0]:', 'if False:')
+    for fnx, nm in ((E.sp_sync, "real"), (m_pull, "mutant")):
+        if fnx is None:
+            continue
+        bare, g = repo(False); E.sp_sync(NOW, E.sp_export(NOW)); sp_repo = os.path.join(E.HERE, "combo_sharedpool", "repo")
+        subprocess.run(["git", "remote", "set-url", "origin", os.path.join(bare, "gone")], cwd=sp_repo, capture_output=True)
+        stp = fnx(NOW + 86400, E.sp_export(NOW + 86400))
+        if nm == "real":
+            ok("H a failed pull stops the sync before anything is sent", stp["sent"] is False and stp["why"] == "can't reach the pool", stp)
+        else:
+            ok("H mutant (failed pull ignored) is caught", stp.get("why") != "can't reach the pool", stp)
+    ok("H mutants exist", m_pull is not None)
+
 
 
 for nm, fn in (("A", A), ("B", B), ("C", C), ("D", D), ("E", E_), ("F", F), ("G", G), ("H", H)):

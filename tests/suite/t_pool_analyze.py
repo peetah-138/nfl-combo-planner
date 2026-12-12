@@ -284,6 +284,41 @@ def main_t():
     open(os.path.join(ca, "local.txt"), "w").write("x"); g("add", "-A", cwd=ca); g("commit", "-m", "diverge", cwd=ca)
     r = subprocess.run([sys.executable, os.path.join(REPO, "tools", "pool_analyze.py"), "--pool", ca, "--known", knownf, "--key", keyf, "--now", str(NOW)], capture_output=True, text=True)
     ok("a clone that cannot fast-forward fails closed (nothing analysed)", r.returncode == 1 and "could not update" in r.stdout and "pool_pack written" not in r.stdout, r.stdout)
+
+    # --- delta round: a symlinked leaf file, and a repo whose .git is a file ---
+    pk = tempfile.mkdtemp(); upload(pk, IDS[0], [cell()]); upload(away, IDS[2], [cell()], day=DAY)
+    leaf = os.path.join(pk, "contrib", IDS[2]); os.makedirs(leaf)
+    os.symlink(os.path.join(away, "contrib", IDS[2], DAY + ".json"), os.path.join(leaf, DAY + ".json"))
+    ok("a symlinked contrib/<id>/<day>.json is not read", PA.read_in(pk, ["contrib", IDS[2]], DAY + ".json", 100000) is None
+       and PA.read_in(pk, ["contrib", IDS[0]], DAY + ".json", 100000) is not None and PA.build_body(pk, NOW, IDS)[0]["installs"] == 1)
+    m = mut('os.O_RDONLY | os.O_NOFOLLOW | getattr(os, "O_NONBLOCK", 0), dir_fd=dfd), limit)', 'os.O_RDONLY | getattr(os, "O_NONBLOCK", 0), dir_fd=dfd), limit)')
+    ok("mutant (leaf open follows links) caught", m["read_in"](pk, ["contrib", IDS[2]], DAY + ".json", 100000) is not None)
+    import contextlib, io as _io
+    def cli(ns_main, pool):
+        old = sys.argv; sys.argv = ["pool_analyze.py", "--pool", pool, "--known", knownf, "--now", str(NOW), "--dry-run"]
+        buf = _io.StringIO()
+        try:
+            with contextlib.redirect_stdout(buf):
+                rc = ns_main()
+        finally:
+            sys.argv = old
+        return rc, buf.getvalue()
+    base2 = tempfile.mkdtemp(); bare2 = os.path.join(base2, "p.git"); wk = os.path.join(base2, "wk"); gd = os.path.join(base2, "gitdir")
+    g2 = lambda *a, cwd=base2: subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@invalid"] + list(a), cwd=cwd, capture_output=True, text=True)
+    g2("init", "--bare", "-b", "main", bare2); oth = os.path.join(base2, "oth"); g2("clone", bare2, oth); g2("checkout", "-b", "main", cwd=oth)
+    upload(oth, IDS[0], [cell()]); g2("add", "-A", cwd=oth); g2("commit", "-m", "a", cwd=oth); g2("push", "origin", "main", cwd=oth)
+    g2("clone", "--separate-git-dir", gd, bare2, wk)
+    upload(oth, IDS[1], [cell()]); g2("add", "-A", cwd=oth); g2("commit", "-m", "b", cwd=oth); g2("push", "origin", "main", cwd=oth)
+    ok("setup: .git in the analyst clone is a file", os.path.isfile(os.path.join(wk, ".git")))
+    rc, out_ = cli(PA.main, wk)
+    ok("a clone whose .git is a file is pulled before analysing", rc == 0 and "installs=2" in out_, out_)
+    g2("reset", "-q", "--hard", "HEAD~1", cwd=wk)
+    m = mut('is_repo = os.path.lexists(gitp)', 'is_repo = os.path.isdir(gitp)')
+    rc, out_ = cli(m["main"], wk)
+    ok("mutant (.git file means no pull) caught: it analyses the stale clone", "installs=2" not in out_, out_)
+    lk = tempfile.mkdtemp(); os.makedirs(os.path.join(lk, "real")); os.symlink(os.path.join(lk, "real"), os.path.join(lk, ".git"))
+    rc, out_ = cli(PA.main, lk)
+    ok("a .git that is a link is refused", rc == 1 and "link" in out_, out_)
     src_main = open(os.path.join(REPO, "tools", "pool_analyze.py")).read()
     ok("the analyst's git always runs with symlinks off", src_main.count('"git", ') == 1 and "core.symlinks=false" in src_main)
 
