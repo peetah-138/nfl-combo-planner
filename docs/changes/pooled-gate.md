@@ -8,7 +8,8 @@ How it works. A league's chance that an action beats the old rule is shrunk towa
 
 Where it applies:
 - Per-game sell, cut and hedge slices (`chooser_grad_refresh` now also keeps the pooled shares in `CH_GRAD["frp"]`, read by `chooser_live_fraction`).
-- Per-game double down: gets a graduated share for the first time (`dd_gate_ok`; it had only the strict gate). It is still once per combo and at most 2 a day, and every buying check still runs.
+- Per-game double down: gets a graduated share for the first time (`dd_gate_src`; it had only the strict gate), and only in a league with at least 5 double-down episodes of its own (no day-one share from nothing, never the all-leagues fallback). A share-based double down is a trial: it is tagged `explore`, its stake is checked against and counted in the weekly exploration budget, and its row feeds the bad-fill halving. Still once per combo and at most 2 a day, and every buying check still runs.
+- Limits on borrowing: a league whose own record is against the action (own chance under a half) is never lifted above what its own record alone would give; the 5% floor holds only while the evidence is not against the action (for double down: at least a half) and no halving applies, so refuted evidence and bad fills can go under it, and under 2% reads as 0. A thin league's cut-off level is never lower (looser) than its sport's.
 - The combo cut-off (`_cut_level`): a thin league or everyone-record leans on its own level by n / (n + 30), never under the 95% start.
 - Self-tuning minimum own results (`pooled_need`) for the replay and sale-bar judges: the old minimum lowered by the pool's size, never under 10 of the league's own (the evidence bar needs 10 changed bets anyway, and the bar itself is unchanged).
 - Board words: a combo with few bets is read at a smaller z (ramped to full at 30 bets) instead of being skipped.

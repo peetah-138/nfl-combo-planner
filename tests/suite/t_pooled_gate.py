@@ -97,11 +97,34 @@ def sec_c():
             ok("C4 share never falls as the chance rises", False, (pp, v))
     ok("C4 share never falls as the chance rises (grid)", True)
     ok("C5 smooth: no jump over 6 points between neighbouring chances", max(steps) < 0.06, max(steps))
-    ok("C6 bad evidence still gets the floor, not zero", abs(f(0.0, 500, 0.0, 500)[0] - E.POOLG["floor"]) < 1e-9)
+    ok("C6 refuted evidence (chance under 0.2) gets 0, never more than the old rule", f(0.0, 500, 0.0, 500)[0] == 0.0 and f(0.1, 500, 0.1, 500)[0] == 0.0)
+    ok("C6b middling-bad evidence still gets the small floor, not zero", abs(f(0.3, 500, 0.3, 500)[0] - E.POOLG["floor"]) < 1e-9)
+    ok("C6c a double down (floor only when the chance is at least a half) has no floor on a bad chance", f(0.3, 500, 0.3, 500, floor_from=0.5)[0] < E.POOLG["floor"])
     ok("C7 great evidence reaches the cap, never over", abs(f(1.0, 500, 1.0, 500)[0] - E.POOLG["cap"]) < 1e-9)
-    ok("C8 worse real fills back the share down but not under the floor", f(0.9, 100, 0.9, 100, 0.1, 100)[0] < f(0.9, 100, 0.9, 100)[0] and f(0.9, 100, 0.9, 100, 0.0, 500)[0] >= E.POOLG["floor"])
+    ok("C8 worse real fills back the share down", f(0.9, 100, 0.9, 100, 0.1, 100)[0] < f(0.9, 100, 0.9, 100)[0])
+    ok("C8b a back-down may go under the floor, and under 2% reads as 0", f(0.5, 5, 0.5, 5, 0.0, 120)[0] < E.POOLG["floor"] and f(0.3, 500, 0.3, 500, 0.0, 120)[0] == 0.0)
     ok("C9 an impossible chance reads as 0 (fail closed)", f(5.0, 3, 5.0, 3)[0] == 0.0)
     ok("C10 a big league with bad own record is under a thin league borrowing a good pool", f(0.1, 400, 0.9, 400)[0] < f(0.5, 2, 0.9, 400)[0])
+
+
+def sec_c2():
+    """Borrowing never loosens: a league whose OWN record is against the action is never lifted past what that record alone would give."""
+    f = E.pooled_share_calc
+    ok("C11 own p=0.3 n=5 against a strong pool 0.9 is not over the old share (10%)", f(0.3, 5, 0.9, 400)[0] <= 0.10 + 1e-9, f(0.3, 5, 0.9, 400))
+    ok("C12 own p=0.1 n=29 against a strong pool is not over the old share (10%)", f(0.1, 29, 0.9, 400)[0] <= 0.10 + 1e-9, f(0.1, 29, 0.9, 400))
+    bad = []
+    for po in (0.05, 0.15, 0.25, 0.35, 0.45):
+        for n in (1, 3, 10, 29, 80):
+            for pp in (0.6, 0.9):
+                new, old = f(po, n, pp, 500)[0], E.chooser_grad_calc(po, n, None, 0, None, 0)[0]
+                if new > old + 1e-9:
+                    bad.append((po, n, pp, new, old))
+    ok("C13 over a grid, an own-against league never gets more than the old rule", not bad, bad[:3])
+    ok("C14 a league whose own record is for the action still borrows a strong pool", f(0.7, 5, 0.9, 400)[0] > f(0.7, 5, 0.5, 400)[0])
+    m = mutated("pooled_share_calc", 'min(int(_chn(n_pool) or 0), POOLG["borrow"])', "int(_chn(n_pool) or 0)")
+    ok("C15 mutant: the borrow limit removed is caught (a thin league would take the whole pool's weight)", m is not None and m(0.7, 5, 0.9, 1000)[0] > f(0.7, 5, 0.9, 1000)[0], (m(0.7, 5, 0.9, 1000) if m else None, f(0.7, 5, 0.9, 1000)))
+    m = mutated("pooled_share_calc", "if po is not None and n > 0 and po < 0.5:", "if False:")
+    ok("C16 mutant: the own-against cap removed is caught", m is not None and m(0.3, 5, 0.9, 400)[0] > f(0.3, 5, 0.9, 400)[0])
 
 
 def fr_setup(frac_old, frac_new, dd_new):
@@ -138,6 +161,12 @@ def sec_d():
         E.chooser_live_gate = lambda lg, now=None, action="SELL": (True, "ok")
         ok("D10 the strict gate still passes everyone (the 100% rung)", all(E.dd_gate_ok(t, "nfl", NOW) for t in out) and E.chooser_live_fraction("nfl", "DOUBLE_DOWN", NOW) == 1.0)
         E.chooser_live_gate = lambda lg, now=None, action="SELL": (False, "no")
+        ok("D12 dd_gate_src names the rung: explore inside the share, nothing outside", all(E.dd_gate_src(t, "nfl", NOW) == "explore" for t in inn) and not any(E.dd_gate_src(t, "nfl", NOW) for t in out))
+        E.chooser_live_gate = lambda lg, now=None, action="SELL": (True, "ok")
+        ok("D13 the strict gate is the 'gate' rung", E.dd_gate_src(out[0], "nfl", NOW) == "gate")
+        E.chooser_live_gate = lambda lg, now=None, action="SELL": (False, "no")
+        E.CH_GRAD["frp"]["DOUBLE_DOWN"] = {"*": {"frac": 0.5}}
+        ok("D14 a double down never falls back to the all-leagues entry", E.chooser_live_fraction("nfl", "DOUBLE_DOWN", NOW) == 0.0 and E.chooser_live_fraction("nfl", "SELL", NOW) == 0.30)
         ok("D11 an unknown league and no pool entry: 0", E.chooser_live_fraction("zzz", "DOUBLE_DOWN", NOW) == 0.0 and not E.dd_gate_ok("KX-IN-1", "zzz", NOW))
     finally:
         E.chooser_graduated_on, E.chooser_live_gate = real
@@ -149,6 +178,7 @@ def sec_d2():
     keep = {n: getattr(E, n) for n in ("chooser_graduated_on", "_chooser_table", "chooser_grad_posts", "store_rows_strict", "_grad_pend_load", "_grad_pend_flushed", "fa_check")}
     post = lambda p, n: {"p": p, "n": n, "fill_gap_c": None, "fill_n": 0}
     posts = {a: {"all": post(0.9, 200), "lg": {"nfl": post(0.5, 4)}, "acted": post(None, 0)} for a in ("SELL", "CUT", "HEDGE", "DOUBLE_DOWN")}
+    posts["DOUBLE_DOWN"]["lg"] = {"nfl": post(0.7, 8), "mls": post(0.7, 2)}   # nfl has double-down data of its own; mls has only 2 episodes
     E.chooser_graduated_on = lambda: True
     E._chooser_table = lambda: True
     E.chooser_grad_posts = lambda now=None: posts
@@ -165,6 +195,7 @@ def sec_d2():
         ok("E1 the old share is exactly the old rule", abs(old - want_old) < 1e-9, (old, want_old))
         ok("E2 the pooled share leans on the good pool for a thin league", new > old, (old, new))
         ok("E3 the double down gets a pooled share and no old one", "DOUBLE_DOWN" in E.CH_GRAD["frp"] and "DOUBLE_DOWN" not in E.CH_GRAD["fr"] and E.CH_GRAD["frp"]["DOUBLE_DOWN"]["nfl"]["frac"] > 0)
+        ok("E3b a double down needs its own data: a league with 2 episodes and the all-leagues entry get none", "mls" not in E.CH_GRAD["frp"]["DOUBLE_DOWN"] and "*" not in E.CH_GRAD["frp"]["DOUBLE_DOWN"])
         ok("E4 an unknown league falls to the pool entry", "*" in E.CH_GRAD["frp"]["SELL"])
         ok("E5 a hedge still waits for 10 real fills (12 here, so it has a share)", E.CH_GRAD["frp"]["HEDGE"]["nfl"]["frac"] > 0)
         E.store_rows_strict = lambda sql, args=(): [{"n": 3}] if "count(*)" in sql else []
@@ -200,9 +231,22 @@ def sec_d3():
     ok("F4 board: a 15-bet combo is read at a smaller z when pooled, skipped when killed", "TeamX" in say_on and "TeamX is" not in say_off.split("Nothing")[0], (say_on, say_off))
     thin = [{"few": False, "roi": 0.5, "k": "combo", "n": 2, "z": 3.0, "name": "TeamZ"}, rows[1]]
     ok("F5 board: a 2-bet combo with a middling z is not called luck-proof", "TeamZ is" not in E._board_say(thin, "bets").split("Nothing")[0])
+    sp = {"soccer:2": {"level": 92.0, "n": 50, "why": ""}, "epl:2": {"level": 88.0, "n": 12, "why": ""}}
+    EPLT = ["KXEPLGAME-26NOV22ARSCHE-ARS", "KXEPLGAME-26NOV22LIVMCI-LIV"]
+    ok("F6 a thin league with a lower level than its sport's is never looser than the sport's", E._cut_level(sp, "soccer", 2, EPLT)[0] == 92.0, E._cut_level(sp, "soccer", 2, EPLT))
+    sp2 = {"soccer:2": {"level": 92.0, "n": 50, "why": ""}, "epl:2": {"level": 99.0, "n": 12, "why": ""}}
+    ok("F7 a thin league with a higher (stricter) level leans toward it", 92.0 < E._cut_level(sp2, "soccer", 2, EPLT)[0] < 99.0)
+    m = mutated("_cut_level", "lvl = max(lvl, ", "lvl = (")
+    ok("F8 mutant: the never-looser clamp removed is caught", m is not None and m(sp, "soccer", 2, EPLT)[0] < 92.0)
 
 
 def sec_e():
+    dda = func_src("chooser_dd_act")
+    ok("G8 a pooled double down is tagged explore, checked against the weekly budget and counted in it",
+       'dsrc = dd_gate_src(' in dda and 'dsrc == "explore" and not chooser_grad_budget_ok(' in dda and "chooser_grad_spend(t, s, now)" in dda and "chooser_grad_release(t)" in dda and '"source": dsrc' in dda)
+    ok("G9 the double-down row is written as an explore row with its stake as the give-up (feeds the budget and the back-down)",
+       'row.update(source="explore", giveup=_chn(_dx.get("stake")))' in ENG)
+    ok("G10 the double down needs data of its own in the league before any share", 'a == "DOUBLE_DOWN" and (lg == "*" or int(_chn(pst.get("n")) or 0) < POOLG["dd_min"])' in ENG)
     tun = ENG[ENG.index("need_n = globals()[KNOB_MIN_N[jd]]"):][:500]
     ok("G1 only the sale-bar and replay judges are pooled in the tuner", tuple(E.POOLG["knob_jd"]) == ("replay", "sb", "sbev") and not set(E.POOLG["knob_jd"]) & {"brk", "feed", "sl", "hedge"})
     ok("G2 the tuner keeps the 'all' group on its own minimum", 'g != "all"' in tun and "pooled_on()" in tun)
@@ -210,21 +254,21 @@ def sec_e():
        all(isinstance(getattr(E, n), int) for n in ("CUT_MIN_N", "FEED_MIN_N", "BRK_MIN_N", "HEDGE_MIN_N", "DD_MIN_N", "BOARD_COMBO_MIN")))
     ok("G4 the strict gate still takes the old minimums", 'min_n": HEDGE_MIN_N if a == "HEDGE" else DD_MIN_N' in ENG)
     ok("G5 the hedge waits for 10 real fills in the pooled path too", 'int(fills) < GRAD["hedge_fills"]' in ENG and 'and fills < GRAD["hedge_fills"]' in ENG)
-    ok("G6 the new code never buys, sells or sizes", not any(w in "".join(func_src(n) for n in ("pooled_on", "pooled_weight", "pooled_shrink", "pooled_share_calc", "pooled_need", "dd_gate_ok"))
+    ok("G6 the new code never buys, sells or sizes", not any(w in "".join(func_src(n) for n in ("pooled_on", "pooled_weight", "pooled_shrink", "pooled_share_calc", "pooled_need", "dd_gate_ok", "dd_gate_src"))
                                                                for w in ("_buy_panel_bet", "auto_sell_now", "place_order", "save_json(", "CFG[")))
     ok("G7 the share can never pass the exploration cap", E.POOLG["cap"] <= E.GRAD["cap_pre"])
 
 
 def sec_f():
     settings({})
-    m = mutated("pooled_share_calc", 'max(POOLG["floor"], fr)', "fr")
-    ok("H1 mutant: floor dropped is caught (bad evidence would reach 0)", m is not None and m(0.0, 500, 0.0, 500)[0] == 0.0 and E.pooled_share_calc(0.0, 500, 0.0, 500)[0] > 0)
+    m = mutated("pooled_share_calc", 'fr = max(POOLG["floor"], fr)', "pass")
+    ok("H1 mutant: floor dropped is caught (middling-bad evidence would fall under it)", m is not None and m(0.3, 500, 0.3, 500)[0] < E.POOLG["floor"] and E.pooled_share_calc(0.3, 500, 0.3, 500)[0] == E.POOLG["floor"])
     m = mutated("pooled_share_calc", "ps = pooled_shrink(p_own, n, p_pool, k)", "ps = _chn(p_own)")
     ok("H2 mutant: pooling dropped is caught (a thin league would not borrow)", m is not None and m(0.5, 3, 0.95, 300)[0] < E.pooled_share_calc(0.5, 3, 0.95, 300)[0])
-    m = mutated("pooled_share_calc", 'min(POOLG["cap"], ', "min(1.0, ")
-    ok("H3 mutant: cap dropped is only caught if the graduated rule could pass it (the cap holds)", m is not None and m(1.0, 500, 1.0, 500)[0] <= 0.5 + 1e-9)
+    m = mutated("pooled_share_calc", 'elif fr < GRAD["zero_below"]:', "elif False:")
+    ok("H3 mutant: refuted evidence reading as 0 dropped is caught", m is not None and m(0.22, 500, 0.22, 500, floor_from=0.5)[0] > 0 and E.pooled_share_calc(0.22, 500, 0.22, 500, floor_from=0.5)[0] == 0.0)
     m = mutated("pooled_share_calc", "if ps < POOLG[\"bad_hi\"]:", "if False:")
-    ok("H4 mutant: no drag on a bad chance is caught", m is not None and m(0.25, 100, 0.25, 100)[0] > E.pooled_share_calc(0.25, 100, 0.25, 100)[0])
+    ok("H4 mutant: no drag on a bad chance is caught", m is not None and m(None, 0, 0.25, 100)[0] > E.pooled_share_calc(None, 0, 0.25, 100)[0])
     fr_setup(0.10, 0.30, 0.40)
     E.chooser_graduated_on, keep_g = (lambda: True), E.chooser_graduated_on
     keep_l = E.chooser_live_gate
@@ -234,9 +278,9 @@ def sec_f():
         settings({K: True})
         ok("H5 mutant: kill switch ignored in the share read is caught", m is not None and m("nfl", "SELL", NOW) == 0.30 and E.chooser_live_fraction("nfl", "SELL", NOW) == 0.10)
         settings({})
-        m = mutated("dd_gate_ok", 'bool(pooled_on() and chooser_grad_member(t, league, "DOUBLE_DOWN", now))', "True")
+        m = mutated("dd_gate_src", 'if pooled_on() and chooser_grad_member(t, league, "DOUBLE_DOWN", now):', "if True:")
         t = next(t for t in ("KX-OUT-%d" % i for i in range(60)) if E.chooser_grad_bucket(t) >= 0.40)
-        ok("H6 mutant: every combo let through the double-down share is caught", m is not None and m(t, "nfl", NOW) is True and E.dd_gate_ok(t, "nfl", NOW) is False)
+        ok("H6 mutant: every combo let through the double-down share is caught", m is not None and m(t, "nfl", NOW) == "explore" and E.dd_gate_src(t, "nfl", NOW) == "")
         settings({})
         m = mutated("chooser_live_fraction", "if pooled_on():", "if False:")
         ok("H7 mutant: the pooled share never read is caught", m is not None and m("nfl", "SELL", NOW) == 0.10 and E.chooser_live_fraction("nfl", "SELL", NOW) == 0.30)
@@ -250,5 +294,5 @@ def sec_f():
     ok("H9 mutant: the cut-off shrink dropped is caught", m is not None and m(d, "nfl", 2)[0] == 95.0 and E._cut_level(d, "nfl", 2)[0] > 95.0)
 
 
-for n, f in (("A", sec_a), ("B", sec_b), ("C", sec_c), ("D", sec_d), ("D2", sec_d2), ("D3", sec_d3), ("E", sec_e), ("F", sec_f)):
+for n, f in (("A", sec_a), ("B", sec_b), ("C", sec_c), ("C2", sec_c2), ("D", sec_d), ("D2", sec_d2), ("D3", sec_d3), ("E", sec_e), ("F", sec_f)):
     section(n, f)

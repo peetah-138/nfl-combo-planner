@@ -22429,7 +22429,7 @@ def _cut_level(d, code, n, legs=None):
         if pooled and lg:                          # (pooled gate) a thin league leans on its own level by n / (n + k), the rest on its sport's
             el = d.get(_cut_key(lg, n))
             if el and not _cut_own(el) and (el.get("n") or 0) > 0:
-                lvl = pooled_weight(el.get("n"), CUT_MIN_N) * float(el.get("level", lvl)) + (1.0 - pooled_weight(el.get("n"), CUT_MIN_N)) * lvl
+                lvl = max(lvl, pooled_weight(el.get("n"), CUT_MIN_N) * float(el.get("level", lvl)) + (1.0 - pooled_weight(el.get("n"), CUT_MIN_N)) * lvl)   # never lower (looser) than the sport's own level
         return lvl, _cut_key(code, n)
     e = d.get(_cut_key("all", n))
     if _cut_own(e):                                # everyone's mixes every sport: borrowed only upward
@@ -41286,6 +41286,9 @@ def chooser_did_note(rec):
                 return
             row = _chooser_row(t, "yes", dict(_chooser_inputs(t, h, now), ask_c=paid), "HOLD", now, paid)
             row.update(would_do="DOUBLE_DOWN", acted=1, ev_dd=_chn(rec.get("ev_dd")), rule_v=DD["rule_v"])
+            _dx = rec.get("chooser") if isinstance(rec.get("chooser"), dict) else {}
+            if _dx.get("source") == "explore":           # (pooled gate) a trial inside the pooled share: separable from the strict gate's own, its stake counted against the budget
+                row.update(source="explore", giveup=_chn(_dx.get("stake")))
             _chooser_put("rows", row, ("dd", t), now, force=True)
             return
         h = (MINE.get("hold") or {}).get(t)
@@ -42177,7 +42180,7 @@ def chooser_grad_calc(p, n, acted_p, acted_n, gap_c, gap_n, edge_c=None):
 # evidence minimums: fresh score, in play, two-sided book, the cost floor, Pause, the daily cap, Pete's outer limits, the weekly exploration budget,
 # the 10 real fills a hedge waits for, and fail-closed on anything unreadable. Loosening a loss guard (the feed and break judges, the stop-loss knob,
 # the hedge knobs) still needs the league's OWN results, because a borrowed value may only move stricter. Kill switch: `pooled_gate_off`.
-POOLG = {"k": 30.0, "floor": 0.05, "cap": 0.50, "min_own": 10, "borrow": 30, "bad_lo": 0.2, "bad_hi": 0.5, "board_k": 30.0,
+POOLG = {"k": 30.0, "floor": 0.05, "cap": 0.50, "min_own": 10, "borrow": 30, "dd_min": 5, "bad_lo": 0.2, "bad_hi": 0.5, "board_k": 30.0,
          "knob_jd": ("replay", "sb", "sbev")}
 
 
@@ -42191,7 +42194,8 @@ def pooled_on():
 
 
 def pooled_weight(n, k=None):
-    """PURE. The weight a league's own record gets against the pool: n / (n + k). Junk reads as 0 (all pool)."""
+    """PURE. The weight a league's own record gets against the pool: n / (n + k). A junk count gets weight 0, so the pool alone speaks for it (and a
+    league with no record of its own never gets a share from here: the callers need its own data first)."""
     try:
         n = max(0.0, float(n))
         k = float(POOLG["k"] if k is None else k)
@@ -42216,10 +42220,14 @@ def pooled_shrink(own, n, pool, k=None):
         return None
 
 
-def pooled_share_calc(p_own, n_own, p_pool, n_pool, acted_p=None, acted_n=0, gap_c=None, gap_n=0, k=None):
+def pooled_share_calc(p_own, n_own, p_pool, n_pool, acted_p=None, acted_n=0, gap_c=None, gap_n=0, k=None, floor_from=None):
     """PURE. (share 0 to 1, back-down halvings) for one league and action. The league's chance that the action beats the old rule is shrunk toward the
-    pool's, the evidence count is its own plus the pool's borrowed part, `chooser_grad_calc` does the graduated growth and back-down, a chance under a
-    half drags the share down toward the floor, and the result is never under POOLG["floor"] or over POOLG["cap"]. Junk reads as 0 (fail closed)."""
+    pool's, the evidence count is its own plus the pool's borrowed part (at most POOLG["borrow"] of it), `chooser_grad_calc` does the graduated growth
+    and back-down, and a chance under a half drags the share down. Three limits keep borrowing from ever loosening things: (1) when the league's OWN
+    record is against the action (own chance under a half), the share is never more than that own record alone would give (the pool cannot lift it);
+    (2) the small floor POOLG["floor"] holds only while the evidence is not against the action (chance at or over `floor_from`, default POOLG["bad_lo"])
+    AND no back-down halving applies, so refuted evidence and bad real fills can go under it, and a share under 2% reads as 0; (3) never over
+    POOLG["cap"]. Junk reads as 0 (fail closed)."""
     try:
         n = int(_chn(n_own) or 0)
         w = pooled_weight(n, k)
@@ -42231,8 +42239,17 @@ def pooled_share_calc(p_own, n_own, p_pool, n_pool, acted_p=None, acted_n=0, gap
         fr, kk = chooser_grad_calc(ps, n_eff, acted_p, acted_n, gap_c, gap_n)
         if ps < POOLG["bad_hi"]:
             fr = fr * max(0.0, min(1.0, (ps - POOLG["bad_lo"]) / (POOLG["bad_hi"] - POOLG["bad_lo"])))
+        po = _chn(p_own)
+        if po is not None and n > 0 and po < 0.5:            # the league's own record is against it: the pool may not lift it past what that record alone gives
+            fo, _ko = chooser_grad_calc(po, n, acted_p, acted_n, gap_c, gap_n)
+            fr = min(fr, fo * max(0.0, min(1.0, (po - POOLG["bad_lo"]) / (POOLG["bad_hi"] - POOLG["bad_lo"]))))
         fr = float(fr) if math.isfinite(fr) else 0.0
-        return min(POOLG["cap"], max(POOLG["floor"], fr)), kk
+        ff = POOLG["bad_lo"] if floor_from is None else floor_from
+        if kk == 0 and ps >= ff:
+            fr = max(POOLG["floor"], fr)
+        elif fr < GRAD["zero_below"]:
+            fr = 0.0                                         # refuted or backed down: it may fall under the floor, and under 2% reads as 0
+        return min(POOLG["cap"], fr), kk
     except Exception:
         return 0.0, 0
 
@@ -42295,7 +42312,10 @@ def chooser_grad_refresh(now=None, force=False):
             lgs = dict(d.get("lg") or {})
             lgs["*"] = al
             for lg, pst in lgs.items():
-                f, k = pooled_share_calc(pst.get("p"), pst.get("n"), al.get("p"), al.get("n"), ac.get("p"), ac.get("n"), al.get("fill_gap_c"), al.get("fill_n"))
+                if a == "DOUBLE_DOWN" and (lg == "*" or int(_chn(pst.get("n")) or 0) < POOLG["dd_min"]):
+                    continue                             # a double down needs some double-down data in THIS league (never a day-one share from nothing, never the "*" fallback)
+                f, k = pooled_share_calc(pst.get("p"), pst.get("n"), al.get("p"), al.get("n"), ac.get("p"), ac.get("n"), al.get("fill_gap_c"), al.get("fill_n"),
+                                         floor_from=0.5 if a == "DOUBLE_DOWN" else None)
                 if a == "HEDGE" and int(fills) < GRAD["hedge_fills"]:
                     f = 0.0                              # a hedge still waits for 10 real SELL/CUT fills: a safety wait, not an evidence minimum
                 frp[a][lg] = {"frac": f, "p": pst.get("p"), "n": pst.get("n"), "back": k}
@@ -42319,7 +42339,7 @@ def chooser_live_fraction(league, action, now=None):
         e = CH_GRAD["fr"].get(action) or {}
         if pooled_on():                              # the pooled gate's share (kill switch read now, so turning it off is immediate)
             e = (CH_GRAD.get("frp") or {}).get(action) or {}
-        v = e.get(league) or e.get("*")
+        v = e.get(league) if (action == "DOUBLE_DOWN" and pooled_on()) else (e.get(league) or e.get("*"))   # a double down never falls back to the all-leagues entry
         return max(0.0, min(GRAD["cap_pre"], float((v or {}).get("frac") or 0.0)))
     except Exception:
         return 0.0
@@ -43644,15 +43664,24 @@ def chooser_dd_shadow(t, h, now):
         return 0
 
 
-def dd_gate_ok(t, league, now=None):
-    """True when the strict double-down gate passed for this league (the 100% rung), or, with the pooled gate on, this combo is in the league's
-    pooled share (a stable bucket under the share, 5% to 50%). Memory only; anything unreadable is False."""
+def dd_gate_src(t, league, now=None):
+    """("gate" | "explore" | ""): "gate" when the strict double-down gate passed for this league (the 100% rung); "explore" when, with the pooled gate
+    on, this combo is in the league's pooled share (a stable bucket under the share, only where the league has its own double-down data); else "".
+    Memory only; anything unreadable is "". An "explore" double down is a trial: it counts against the weekly exploration budget and its row feeds
+    the back-down halving, like the sell, cut and hedge slices."""
     try:
         if chooser_live_gate(league, now, "DOUBLE_DOWN")[0]:
-            return True
-        return bool(pooled_on() and chooser_grad_member(t, league, "DOUBLE_DOWN", now))
+            return "gate"
+        if pooled_on() and chooser_grad_member(t, league, "DOUBLE_DOWN", now):
+            return "explore"
     except Exception:
-        return False
+        pass
+    return ""
+
+
+def dd_gate_ok(t, league, now=None):
+    """True when `dd_gate_src` says "gate" or "explore". Memory only; anything unreadable is False."""
+    return bool(dd_gate_src(t, league, now))
 
 
 def chooser_dd_pick(t, h, now=None):
@@ -43751,7 +43780,8 @@ def chooser_dd_act(t, h, pick, out):
         now = time.time()
         if not chooser_dd_on() or ROLE_BACKUP or not _chooser_full_auto() or not CFG.get("auto_sell"):
             return skip("the per-game double down is off", True)
-        if not tks or not dd_gate_ok(t, bet_key(tks), None):
+        dsrc = dd_gate_src(t, bet_key(tks), None) if tks else ""
+        if not dsrc:
             return skip("this league's double-down evidence has not passed", True)
         if not sml_ok(t, bet_key(tks), "DOUBLE_DOWN", now):
             return skip("this slate piece's own record has not passed yet", True)
@@ -43824,8 +43854,12 @@ def chooser_dd_act(t, h, pick, out):
             why_g = g.why(item, s)
             if why_g:
                 return skip("autopilot's %s limit" % why_g)
+        if dsrc == "explore" and not chooser_grad_budget_ok(s, now=now):     # a pooled-share double down is a trial: its stake counts against the week's exploration budget (hard stop)
+            return skip("the week's exploration budget has no room for it", True)
         if not doubled_claim(t):                         # the ONE try: from here on this combo is never doubled again, whatever happens
             return skip("already doubled down once", True)
+        if dsrc == "explore":
+            chooser_grad_spend(t, s, now)
 
         claimed = {}
 
@@ -43856,9 +43890,11 @@ def chooser_dd_act(t, h, pick, out):
         finally:
             doubled_set(t, {"skipped": "refused", "bought": "bought", "check": "check"}[state])
         last = DD_LAST.pop(t, None) or {}
+        if dsrc == "explore" and ok is False:
+            chooser_grad_release(t)                      # nothing was bought: the approved spend goes back
         rec = {"combo": lab, "ticker": t, "kind": "combo", "side": "yes", "why": "chooser double down", "chance": round(h["p"], 4),
                "picks_left": [round(c, 3) for c, _, _ in h.get("legs_left") or []], "live": True,
-               "chooser": {"league": pick.get("league"), "gain_c": pick.get("gain_c")},
+               "chooser": {"league": pick.get("league"), "gain_c": pick.get("gain_c"), "source": dsrc, "stake": round(s, 2)},
                "note": "per-game double down, one try, " + ("bought" if ok else "outcome unknown, marked for a look" if ok is None else "not bought")}
         if ok:
             rec.update(result="doubled", paid_c=last.get("price_c") or _dd_paid_fallback(s, d.get("pays")), ev_dd=last.get("ev"))
