@@ -1,0 +1,130 @@
+# CHECK: group=engine
+# The nightly pool analysis (tools/pool_analyze.py): read-only on the pool, strict checks on every upload, a signed pack the planner accepts.
+import os, sys, json, gzip, time, tempfile, hashlib, importlib.util, traceback, subprocess
+os.environ["COMBOWATCH_HOME"] = os.path.abspath("wahome")
+ok = lambda n, c, *why: print(("PASS " if c else "FAIL ") + n + ("" if c or not why else f" {why}"))
+REPO = os.environ.get("REPO", ".")
+sys.path.insert(0, os.path.join(REPO, "tools"))
+import pool_analyze as PA
+spec = importlib.util.spec_from_file_location("E", "wahome/engine.py"); E = importlib.util.module_from_spec(spec); spec.loader.exec_module(E)
+E.store_open(os.path.join(tempfile.mkdtemp(), "h.db"))
+NOW = 1_800_000_000.0
+DAY = time.strftime("%Y-%m-%d", time.gmtime(NOW))
+IDS = ["%016x" % (0xA1B2C3D4E5F60000 + i) for i in range(3)]
+
+
+def cell(n=60, mean=-0.4, lg="nba", typ="combo", days=8):
+    return {"type": typ, "league": lg, "n": n, "wins": n // 5, "days": days, "sum_r": round(n * mean, 4), "sum_r2": round(n * (mean * mean + 0.04), 4)}
+
+
+def upload(pool, pseudo, cells, day=DAY, **extra):
+    d = os.path.join(pool, "contrib", pseudo); os.makedirs(d, exist_ok=True)
+    body = {"schema": 1, "kind": "cells", "pseudo": pseudo, "day": day, "cells": cells}
+    body.update(extra)
+    json.dump(body, open(os.path.join(d, day + ".json"), "w"))
+
+
+def snapshot(pool):
+    out = {}
+    for r, _, fs in os.walk(pool):
+        for f in fs:
+            p = os.path.join(r, f); out[p] = hashlib.sha256(open(p, "rb").read()).hexdigest()
+    return out
+
+
+def run(fn, name):
+    try:
+        fn()
+    except Exception:
+        print("FAIL " + name + " raised: " + " | ".join(traceback.format_exc().strip().splitlines()[-3:]))
+
+
+def main_t():
+    pool = tempfile.mkdtemp()
+    for i in IDS:
+        upload(pool, i, [cell()])
+    d = os.path.join(pool, "ticks", IDS[0]); os.makedirs(d)
+    with gzip.open(os.path.join(d, DAY + "_1.json.gz"), "wt") as f:
+        json.dump({"schema": 1, "kind": "ticks", "pseudo": IDS[0], "day": DAY, "ticks": [{"t": 1, "league": "nba", "game": "KXNBAGAME-26DEC01LALBOS", "mk": "x", "bid": 1, "ask": 2}] * 3, "games": []}, f)
+    before = snapshot(pool)
+    body, bad = PA.build_body(pool, NOW)
+    ok("three installs pooled", body["installs"] == 3 and len(body["cells"]) == 1 and body["cells"][0]["n"] == 180 and bad == 0, body)
+    c = body["cells"][0]
+    ok("mean from the sums and every install agrees", abs(c["mean"] + 0.4) < 1e-6 and c["agree"] is True and c["installs"] == 3 and c["se"] > 0, c)
+    ok("coverage counts per league", body["coverage"] == {"nba": {"games": 1, "rows": 3}}, body["coverage"])
+    ok("read-only: the pool is byte for byte unchanged", snapshot(pool) == before)
+    # the pack the planner accepts
+    seed = bytes(range(5, 37)); pub = PA.ed_pub(seed).hex()
+    raw = {"body": body, "sig": PA.ed_sign(seed, PA.canon(body)).hex()}
+    chk, why = E.sp_check_pack(json.loads(json.dumps(raw)), NOW, pub)
+    ok("the engine accepts the analyst's pack", chk is not None, why)
+    ok("and turns it into a skip", E.sp_pooled_verdict(chk["cells"][0])[0] is True)
+    ok("a different key's pack is refused", E.sp_check_pack(raw, NOW, PA.ed_pub(bytes(32)).hex())[0] is None)
+    # one install that disagrees: not a skip candidate
+    p2 = tempfile.mkdtemp()
+    upload(p2, IDS[0], [cell()]); upload(p2, IDS[1], [cell()]); upload(p2, IDS[2], [cell(mean=0.3)])
+    b2, _ = PA.build_body(p2, NOW)
+    ok("an install that disagrees blocks agree", b2["cells"][0]["agree"] is False and E.sp_pooled_verdict(b2["cells"][0])[0] is False)
+    # only the newest file per install counts
+    p3 = tempfile.mkdtemp()
+    upload(p3, IDS[0], [cell(n=40)], day="2026-12-01"); upload(p3, IDS[0], [cell(n=50)], day=DAY)
+    b3, _ = PA.build_body(p3, NOW)
+    ok("overlapping windows are not double counted (newest file per install)", b3["cells"][0]["n"] == 50, b3["cells"])
+    # strict: junk is ignored whole
+    p4 = tempfile.mkdtemp()
+    upload(p4, IDS[0], [cell()])
+    upload(p4, IDS[1], [cell()], balance=5.0)                                   # extra top field
+    upload(p4, IDS[2], [dict(cell(), stake=3)])                                 # extra cell field
+    upload(p4, "0123456789abcdeg", [cell()])                                    # bad folder name
+    d = os.path.join(p4, "contrib", "ffffffffffffffff"); os.makedirs(d); open(os.path.join(d, DAY + ".json"), "w").write("not json")
+    upload(p4, "eeeeeeeeeeeeeeee", [cell(n=60)], day="2999-01-01")              # future day
+    d = os.path.join(p4, "contrib", "dddddddddddddddd"); os.makedirs(d)
+    json.dump({"schema": 1, "kind": "cells", "pseudo": IDS[0], "day": DAY, "cells": [cell()]}, open(os.path.join(d, DAY + ".json"), "w"))  # pseudonym does not match folder
+    b4, bad4 = PA.build_body(p4, NOW)
+    ok("junk and non-allow-listed uploads ignored, only the clean one counts", b4["installs"] == 1 and b4["cells"][0]["n"] == 60 and bad4 >= 5, (b4["installs"], bad4))
+    # CLI
+    keyf = os.path.join(tempfile.mkdtemp(), "k.key")
+    r = subprocess.run([sys.executable, os.path.join(REPO, "tools", "pool_analyze.py"), "--init-key", keyf], capture_output=True, text=True)
+    ok("init-key makes a private file (0600) and prints only the public key", r.returncode == 0 and (os.stat(keyf).st_mode & 0o777) == 0o600 and "RESULT analyst_key" in r.stdout and open(keyf).read().strip() not in r.stdout, r.stdout)
+    r = subprocess.run([sys.executable, os.path.join(REPO, "tools", "pool_analyze.py"), "--init-key", keyf], capture_output=True, text=True)
+    ok("init-key never overwrites", r.returncode == 1 and "REFUSED" in r.stdout)
+    pub2 = [w for w in subprocess.run([sys.executable, os.path.join(REPO, "tools", "pool_analyze.py"), "--init-key", keyf + "2"], capture_output=True, text=True).stdout.split() if len(w) == 64][-1]
+    keyf2 = keyf + "2"
+    r = subprocess.run([sys.executable, os.path.join(REPO, "tools", "pool_analyze.py"), "--pool", pool, "--key", keyf2, "--now", str(NOW)], capture_output=True, text=True)
+    packf = os.path.join(pool, "pack", "analysis_pack.json")
+    ok("CLI writes the signed pack and RESULT lines (counts only)", r.returncode == 0 and os.path.exists(packf) and "RESULT pool_pack installs=3" in r.stdout and "$" not in r.stdout, r.stdout + r.stderr)
+    E.HERE = tempfile.mkdtemp(); E.MAIN_SAVED = os.path.join(E.HERE, "s.json"); open(E.MAIN_SAVED, "w").write("{}")
+    open(os.path.join(E.HERE, "combo_sharedpool.json"), "w").write(json.dumps({"analyst_pubkey": pub2}))
+    ok("end to end: the engine imports the CLI's pack", E.sp_import_pack(packf, NOW)["ok"] is True)
+    after = snapshot(pool)
+    changed = [p for p in after if p in before and after[p] != before[p]]
+    ok("the CLI only ever wrote pack/", not changed and [p for p in after if p not in before] == [packf], changed)
+    r = subprocess.run([sys.executable, os.path.join(REPO, "tools", "pool_analyze.py"), "--pool", pool, "--dry-run", "--now", str(NOW)], capture_output=True, text=True)
+    ok("dry run needs no key", r.returncode == 0 and "pool_cell nba combo" in r.stdout)
+    r = subprocess.run([sys.executable, os.path.join(REPO, "tools", "pool_analyze.py"), "--pool", pool, "--now", str(NOW)], capture_output=True, text=True)
+    ok("an unsigned pack is never written", r.returncode == 1 and "ERROR no --key" in r.stdout)
+    # the validation mirrors the engine's
+    good = {"schema": 1, "kind": "cells", "pseudo": IDS[0], "day": DAY, "cells": [cell()]}
+    cases = [("good", good), ("extra", dict(good, x=1)), ("wrong schema", dict(good, schema=2)), ("wrong kind", dict(good, kind="ticks")),
+             ("cell wins>n", dict(good, cells=[dict(cell(), wins=999)])), ("cell nan", dict(good, cells=[dict(cell(), sum_r=float("nan"))])),
+             ("cell bad league", dict(good, cells=[dict(cell(), league="NBA!")])), ("cell bool n", dict(good, cells=[dict(cell(), n=True)]))]
+    for nm, rec in cases:
+        a = PA.clean_cells_file(json.loads(json.dumps(rec)), IDS[0], NOW) is not None
+        b = E.sp_clean_batch(json.loads(json.dumps(rec))) is not None and all(E.sp_clean_cell(c) for c in rec.get("cells", [])) and set(rec) == set(E.SP_TOP["cells"]) and rec["kind"] == "cells" and rec["schema"] == 1
+        ok("analyst and planner agree on: " + nm, a == b, (a, b))
+    # mutants of the analyst
+    src = open(os.path.join(REPO, "tools", "pool_analyze.py")).read()
+    def mut(old, new):
+        assert src.count(old) == 1, old
+        ns = {"__name__": "mut"}; exec(compile(src.replace(old, new), "mut", "exec"), ns); return ns
+    m = mut("set(raw) != set(TOP_CELLS) or ", "")
+    ok("mutant (extra fields allowed) caught", m["clean_cells_file"](dict(good, balance=5), IDS[0], NOW) is not None)
+    m = mut("x[\"neg\"].append(c[\"s\"] / c[\"n\"] < 0)", "x[\"neg\"].append(True)")
+    ok("mutant (disagreeing install ignored) caught", m["pool_cells"](m["read_pool"](p2, NOW)[0])[0]["agree"] is True)
+    m = mut("if pseudo not in newest or day > newest[pseudo][0]:", "if pseudo not in newest or day < newest[pseudo][0]:")
+    ok("mutant (oldest file kept, not the newest) caught", m["read_pool"](p3, NOW)[0][IDS[0]][1][0]["n"] != 50)
+    m = mut("or raw[\"pseudo\"] != pseudo:\n            return None\n        day", "or False:\n            return None\n        day")
+    ok("mutant (folder/pseudonym mismatch allowed) caught", m["clean_cells_file"](dict(good, pseudo=IDS[1]), IDS[0], NOW) is not None)
+
+
+run(main_t, "main")

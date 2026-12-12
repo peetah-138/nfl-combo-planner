@@ -1,0 +1,26 @@
+# Shared intelligence pool: setup
+
+Both planners (Pete's and the friend's) swap anonymous "what worked" numbers and public market prices, and download one signed analysis. Design: `docs/design/shared_intelligence.md`. Sharing is ON by default; the Settings page has one switch (`shared_pool_off`) to turn it off. With the switch off, or with no pool set up below, nothing leaves the computer.
+
+## What leaves (and what never does)
+- Per league and bet type (combo or single), over the last 90 days: how many bets settled, how many won, on how many days, and the sum and sum of squares of each bet's return as a fraction of its own stake. A cell with fewer than 20 bets or 3 days is not sent at all.
+- Public market prices (bid and ask per market) and public scores, only from games where this install never held anything, only after 6 hours, never combo tickers.
+- Never: keys, balances, positions, stakes, dollar amounts, identity, account or order ids, or exact times of anything personal. The upload is rebuilt field by field from an allow-list and a test fails if any other field appears.
+- The install's name in the pool is a random 16-character id made once on that machine (`combo_sharedpool/id.json`). It is not derived from the account or the machine. Delete the file to get a new one (the old files stay in the pool, so do not do this casually).
+
+## One-time setup (Pete)
+1. Make a PRIVATE GitHub repo, for example `peetah-138/combo-shared-pool`. Add the friend as a collaborator.
+2. On the Air (the analyst), make the signing key once: `python3 tools/pool_analyze.py --init-key ~/combo_analyst.key`. It prints the PUBLIC key. The private file stays on the Air; never put it in a repo.
+3. In each install's `~/combowatch/combo_sharedpool.json` (git-ignored, like the other `combo_*.json`):
+   `{"remote": "https://github.com/<you>/combo-shared-pool", "analyst_pubkey": "<the printed public key>"}`
+   The machine needs a git login that can push to that repo (the usual `gh auth login` or a deploy key). Instead of `remote` you may set `"dir": "/path/to/a/synced/folder"` (any shared folder); the same layout is used.
+4. On the Air, clone the pool repo, then run nightly (cron or a launchd job):
+   `python3 tools/pool_analyze.py --pool ~/combo-shared-pool --key ~/combo_analyst.key --push`
+
+## Layout of the pool
+- `contrib/<id>/<day>.json`: that install's evidence cells (newest file per install is used; the 90-day windows overlap, so older ones are not added again).
+- `ticks/<id>/<day>_<time>.json.gz`: public prices and scores.
+- `pack/analysis_pack.json`: the analyst's signed result (only the analyst writes it).
+
+## What comes back, and the money rule
+The pack lists, per league and bet type, the pooled counts and a mean return with its uncertainty. The planner re-decides every cell itself: a cell is added to the cell skip only if there are at least 40 bets on 5 days from at least 2 installs, every contributing install loses in it, and the mean is clearly negative with a margin. That can only make Full auto leave OUT more bets (the same recovery share as the cell skip applies). It never adds a bet, raises a stake, or loosens any gate, and each person's own outer limits and kill switches stay in charge. A pack that is unsigned, signed by another key, malformed in any field, from a newer version, or older than its expiry is ignored. Turning the switch on Settings off drops pooled numbers immediately.
