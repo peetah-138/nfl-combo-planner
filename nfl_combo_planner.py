@@ -41,6 +41,7 @@ CFG = {
     "sell_retry_spring_off": False,   # KILL SWITCH for the move-triggered sale retry with a short spread-scaled backoff (MONEY, sale timing). Default False = on. True = the old fixed 5-minute loss-cut clock and the 10-minute / 1-hour single-sale waits. Junk or unreadable settings read as off.
     "single_nudge_off": False,     # KILL SWITCH for the single-game panel nudge (MONEY, reorder only). Default False = a small share of pre-game single bets gets a small priority bump when the panel is built (10% day one, up to 50% as the pooled settled record shows singles beating their cost after fees, never under a 5% exploration floor), inside the same total stake, size and limits. True = off. Junk or unreadable settings read as off.
     "ltt_sizing_off": False,      # KILL SWITCH for evidence-scaled sizing of live entries (LTT) and resting sells (RTS) (MONEY). Default False = stake, count and pacing scale with the pooled evidence (small from day one); True, junk or unreadable = the old fixed shares.
+    "evidence_pacing_off": False,   # KILL SWITCH for evidence pacing (MONEY): default False = the calendar pacing limits (autopilot 24-hour step counts, the exit tuner's weekly/daily timers, Smart Buy's hourly look, the paper book's per-game cap, smart sell more's floor/checks) and the fixed edge bars follow NEW settled evidence instead of the clock; True = the old fixed numbers. Junk or unreadable settings read as off (old behaviour).
     "slate_manage_live_off": False,   # KILL SWITCH for the slate hold-back on chooser actions (MONEY, hold-back only). Default False = a small share of slate-piece chooser actions is held back from day one, growing when the slate record says holding beat the action, backing off to none at QUALIFIES. True = no hold-back (the chooser alone decides). Unreadable settings hold back.
     "dd_split_gate": False,       # RETIRED (replaced by the kill switch dd_split_gate_off; nothing reads this key any more). Was: OFF by default (double-down split accounting, MONEY, RESERVED): the one switch any future read of the split record that could ENABLE or ENLARGE a buy (the double-down gate) must sit behind. Read strictly (`dd_split_gate_on`). Nothing reads it yet
     "refused_tol_off": False,     # KILL SWITCH for the refused-offer tolerance (Stage 2, MONEY). Default False = evidence-driven: a league gets a tolerance only when its own strict, loosening-grade record names one (see rtl_take), and loses it when its tolerated sales slip. True = tolerance off everywhere. Anything unclear (junk value, unreadable settings) also reads as off.
@@ -318,7 +319,7 @@ PRIMARY_SPORTS = ("nfl", "nba", "nhl", "ncaaf")        # on the sport picker; th
 def sport_rule(ticker, key, default):
     """A betting rule for the sport this pick is in (e.g. soccer's draw-aware thresholds)."""
     return (LEAGUES.get(ticker_sport(ticker)) or LG()).get(key, default)
-SHARED_KEYS = ("fullslate", "kalshi_key_id", "odds_key", "bankroll", "auto_cash", "cash_every", "ride", "tp_follow", "tp_auto", "tp_ladder", "watcher_code", "auto_sell", "auto_cap", "flex_sell", "flex_learn", "flex_backstop", "auto_hedge", "hedge_cap", "prefer_hedge", "size_auto", "notify_value", "notify_price", "notify_cash", "notify_news", "killer_mode", "maker_mode", "hub_ui", "refresh_secs", "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "panel_live", "line_model", "tp_v2", "panel_rank_dollars", "idea_bar_strict", "smart_buy_gate", "ideas_shown", "knobs_live", "learned_guards", "mkt_hold", "stop_loss_mode", "overlap_guard", "overlap_n", "overlap_pct", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "resting_take_profit", "hold_veto_live", "slate_manage_live", "refused_tol_off", "dd_split_gate", "dd_split_gate_off", "slate_feed_off", "slate_manage_live_off", "live_posterior_off", "live_cut_off", "sell_retry_spring_off", "single_nudge_off", "ltt_sizing_off")
+SHARED_KEYS = ("fullslate", "ltt_sizing_off", "kalshi_key_id", "odds_key", "bankroll", "auto_cash", "cash_every", "ride", "tp_follow", "tp_auto", "tp_ladder", "watcher_code", "auto_sell", "auto_cap", "flex_sell", "flex_learn", "flex_backstop", "auto_hedge", "hedge_cap", "prefer_hedge", "size_auto", "notify_value", "notify_price", "notify_cash", "notify_news", "killer_mode", "maker_mode", "hub_ui", "refresh_secs", "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "panel_live", "line_model", "tp_v2", "panel_rank_dollars", "idea_bar_strict", "smart_buy_gate", "ideas_shown", "knobs_live", "learned_guards", "mkt_hold", "stop_loss_mode", "overlap_guard", "overlap_n", "overlap_pct", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "resting_take_profit", "hold_veto_live", "slate_manage_live", "refused_tol_off", "dd_split_gate", "dd_split_gate_off", "slate_feed_off", "slate_manage_live_off", "live_posterior_off", "live_cut_off", "sell_retry_spring_off", "single_nudge_off", "evidence_pacing_off")
 
 
 def next_league():
@@ -8564,7 +8565,7 @@ def single_sell_reason(x, bid, ask, track=True, cut_ok=False, more=None, cap=Non
         lam *= pr["lam"] * rl
         flr, loss = pr["floor"], pr["loss"]
         if more == "A":
-            flr, loss = min(flr, MORE_FLOOR), None
+            flr, loss = min(flr, more_floor(t)), None
             prm["cut_ok"] = False
         elif more == "B" and loss is None:
             loss = MORE_LOSS
@@ -9075,6 +9076,19 @@ MORE_CAP_DEFAULT = 50.0    # the STARTING dollars a day through A and B together
 MORE_SW = {"at": 0.0, "v": None}
 
 
+def more_floor(t=None):
+    """(#1173) Smart sell more A's profit floor (x cost): MORE_FLOOR, a little higher while the league's record is thin (epc_bar from 1.0), exactly
+    MORE_FLOOR with evidence pacing off."""
+    return epc_bar(MORE_FLOOR, _ecg_league_of([t]) if t else None, origin=1.0)
+
+
+def more_checks_min(t=None):
+    """(#1173) B's fewest confirming checks: MORE_CHECKS_MIN (3), at most ONE more (4) while the league's record is thin (so B's loss cut is
+    delayed by at most one check), never fewer than 3."""
+    v = int(epc_bar(float(MORE_CHECKS_MIN), _ecg_league_of([t]) if t else None) + 0.5)
+    return max(MORE_CHECKS_MIN, min(MORE_CHECKS_MIN + 1, v))
+
+
 def more_settings():
     """{'a': bool, 'b': bool, 'cap': dollars}: the two switches and the daily cap, read from the shared settings file
     too (like knob_switch_on), at most every 10 seconds. A missing file = the defaults; a damaged file or any error
@@ -9181,7 +9195,7 @@ def more_eval(x, m, now=None):
         a["why"] = "no cost known"
     elif cost / n >= MORE_UNDER:
         a["why"] = "not a cheap bet"
-    elif pr["floor"] <= MORE_FLOOR:
+    elif pr["floor"] <= more_floor(t):
         a["why"] = "league floor already lower"
     else:
         why, fl = single_sell_reason(x2, bid, ask, track=False, more="A")
@@ -9203,7 +9217,7 @@ def more_eval(x, m, now=None):
         if ok and not q <= MORE_LOSS:
             ok, gw = False, "not under the cut-off"
         checks, span, gap = sl_confirm_params([t])
-        ready, gw = _sl_confirm("cutB:" + t, ok, gw, now, (max(checks, MORE_CHECKS_MIN), max(span, SL_SPAN), min(gap, SL_GAP)))
+        ready, gw = _sl_confirm("cutB:" + t, ok, gw, now, (max(checks, more_checks_min(t)), max(span, SL_SPAN), min(gap, SL_GAP)))
         why, fl = single_sell_reason(x2, bid, ask, track=False, cut_ok=ready, more="B")
         b.update(would=bool(why), why=why or gw or "held", floor=fl)
     return res
@@ -12612,7 +12626,7 @@ def autosell_pass():
 # ---- the Raspberry Pi watcher (see watcher/combo_watcher.py) ----
 NTFY = "https://ntfy.sh"
 WATCHER_SYNCED = ("bankroll", "ride", "tp_follow", "tp_auto", "tp_ladder", "refresh_secs", "auto_sell", "auto_cap",
-                  "flex_sell", "flex_learn", "flex_backstop", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "fullslate", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "resting_take_profit", "hold_veto_live", "slate_manage_live", "refused_tol_off", "dd_split_gate", "dd_split_gate_off", "slate_feed_off", "slate_manage_live_off", "live_posterior_off", "live_cut_off", "sell_retry_spring_off", "single_nudge_off", "ltt_sizing_off", "learned_guards", "mkt_hold",
+                  "flex_sell", "flex_learn", "flex_backstop", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "fullslate", "ltt_sizing_off", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "resting_take_profit", "hold_veto_live", "slate_manage_live", "refused_tol_off", "dd_split_gate", "dd_split_gate_off", "slate_feed_off", "slate_manage_live_off", "live_posterior_off", "live_cut_off", "sell_retry_spring_off", "single_nudge_off", "evidence_pacing_off", "learned_guards", "mkt_hold",
                   "auto_hedge", "hedge_cap", "prefer_hedge", "notify_value", "notify_price", "notify_cash", "notify_news",
                   "killer_mode", "maker_mode", "accept_pct", "size_min", "size_max", "budget", "include_live", "live_min",
                   "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "panel_live", "line_model",
@@ -17102,6 +17116,7 @@ def settings_page(all_games, days, counts):
                         + switch("slate_feed_off", "Turn OFF the weekly slate feed (it follows its own evidence otherwise: a small share of approved bets, reordered and resized within limits, growing as the practice slate beats what was really bought)")
                         + switch("single_nudge_off", "Turn OFF the single-game panel nudge (otherwise a small share of pre-game single bets is ranked a little higher when the panel is built, more as the settled record shows singles beating their cost after fees; the total stake and every limit stay the same)")
                         + switch("ltt_sizing_off", "Turn OFF evidence-scaled sizing of live entries and resting sells (otherwise their stake, count and pacing start small and grow or shrink with the pooled record; every limit, floor and Pause stays the same)")
+                        + switch("evidence_pacing_off", "Turn OFF evidence pacing (otherwise autopilot, the exit tuner, Smart Buy and the minimum-edge bars pace themselves by new settled results and by how sure the record is, not by the clock; every safety limit stays)")
                         + switch("slate_manage_live_off", "Turn OFF the weekly slate hold-back (otherwise a small share of per-game chooser actions on slate pieces is held back, more when holding did better, none once the slate record says the actions beat holding)")
                         + switch("live_posterior_off", "Turn OFF the live win-chance blend (otherwise each game keeps one live chance per pick, the model blended with the Kalshi price and pulled toward it until its own record earns trust)")
                         + switch("live_cut_off", "Turn OFF the live loss cut (otherwise a small share of picks may be cut before the half-game mark when the live chance is clearly under what a sale nets after fees; the old half-game rule is the backup)")
@@ -18305,7 +18320,7 @@ def single_candidates(games, live_ok=(), min_fair=0.2):
             if x.get("src") is None and not x.get("live"):
                 continue
             edge = x["fair"] - x["p"] - single_fee(x["p"])
-            if edge >= SINGLE_MIN_EDGE and edge / x["p"] >= 0.04:
+            if edge >= single_min_edge() and edge / x["p"] >= 0.04:
                 out.append(dict(x, edge=round(edge, 4)))
     return sorted(out, key=lambda x: -x["edge"] / x["p"])
 
@@ -19423,6 +19438,12 @@ def _line_lg(code, ticker):
     return code if lg in ("other", "mix") or LINE_SPORT.get(lg) is None else lg
 
 
+def line_start_bar(lg=None):
+    """(#1173) LINE_MIN_EDGE as an evidence bar (epc_bar): the start of a league's minimum edge for spreads and totals, a little higher while its
+    record is thin. A learned bar (30+ settled games) is not touched. Exactly LINE_MIN_EDGE with evidence pacing off."""
+    return epc_bar(LINE_MIN_EDGE, lg)
+
+
 def line_min_edge(lg, kind):
     """The edge after the fee (dollars a contract) a spread/total in this league needs to be recommended: the league's
     own learned bar once it has 30+ settled games of its own, else its sport's, else everyone's, else today's bar
@@ -19436,7 +19457,7 @@ def line_min_edge(lg, kind):
                 return {"v": round(v, 4), "key": key, "src": src, "why": e.get("why"), "at": e.get("at")}
         except (TypeError, ValueError):
             continue
-    return {"v": LINE_MIN_EDGE, "key": None, "src": "start", "why": None, "at": None}
+    return {"v": line_start_bar(lg), "key": None, "src": "start", "why": None, "at": None}
 
 
 def _line_edge_rows(now=None):
@@ -19728,7 +19749,7 @@ def _line_rec_one(code, x, base, now, asks):
         return None, "started"
     if asks is None:
         return None, "book"
-    fair, need = x["fair"], x.get("min_edge") or LINE_MIN_EDGE
+    fair, need = x["fair"], x.get("min_edge") or line_start_bar()
     stake = _size({"kind": "single", "chance": x["p"] + (fair - x["p"]) * 0.7, "price": x["p"]}, base)
     fill = line_fill(x["ticker"], fair, need, stake, asks=asks)   # sizing on the edge shrunk 30%, as the buy sheet
     if fill["n"] < 1:
@@ -19740,7 +19761,7 @@ def _line_rec_one(code, x, base, now, asks):
     if not smart_buy_ok(sim):
         return None, "route"
     exp = round(fill["exp"] + (sim["ev"] - sim["hold_profit"]) * fill["cost"] / SB_STAKE, 2)
-    if exp < SB_EV_MIN:
+    if exp < sb_bars()[2]:
         return None, "small"
     return dict(x, rec=True, p=ask, edge=round(fair - ask - single_fee(ask), 4), stake=fill["cost"], n=fill["n"],
                 per=fill["per"], avg=fill["avg"], exp=exp, hold_exp=fill["exp"], depth=fill["depth"], capped=fill["capped"],
@@ -20997,7 +21018,7 @@ def single_buy_quote(x, stake=None, paused=False, now=None):
         blocked, spent, budget = single_cap_block(t, cost, now)
         if spent is not None:
             room = round(max(0.0, budget - spent), 2)
-    need = SINGLE_MIN_EDGE * 0.6 if kind == "win" else LINE_MIN_EDGE   # a score model's small edges count as zero
+    need = single_min_edge() * 0.6 if kind == "win" else line_start_bar()   # a score model's small edges count as zero
     if kind in ("spread", "total"):
         try:                                            # part B: the league's learned bar (never under LINE_MIN_EDGE)
             need = max(need, line_min_edge(_line_lg(ticker_sport(t) or "", t), kind)["v"])
@@ -21450,7 +21471,7 @@ def live_single_bar(ticker, now=None):
     live model's chances ran HIGHER than what happened, the bar is the flat bar plus that overstatement, never under
     the flat bar and never over LIVE_BAR['max']. {'v', 'flat', 'src', 'n', 'over'}; with the switch `live_bar_learn`
     off, no record or any error it is just the flat bar. Never raises, never fetches."""
-    flat = SINGLE_MIN_EDGE * 0.6
+    flat = single_min_edge() * 0.6
     base = {"v": flat, "flat": flat, "src": "start", "n": 0, "over": 0.0}
     try:
         if not CFG.get("live_bar_learn", True) or not STORE["db"]:
@@ -30233,7 +30254,7 @@ def _ap_day_n(L, now):
         steps = {} if steps is None else steps
         if not isinstance(log, list) or not isinstance(steps, dict):
             return None
-        cut = now - AP_DAY_SECS
+        cut = epc_valve_cut(now)         # (#1173) the last EPC_VALVE_N settled bets with evidence pacing, else the last 24 hours
         stamps = []
         for t in list(log) + list(steps.values()):
             if isinstance(t, bool) or not isinstance(t, (int, float)) or not math.isfinite(t):
@@ -30412,7 +30433,7 @@ def _ap_loose_n(L, now):
         for t in log:
             if isinstance(t, bool) or not isinstance(t, (int, float)) or not math.isfinite(t):
                 return None
-        cut = now - AP_DAY_SECS
+        cut = epc_valve_cut(now)         # (#1173) as _ap_day_n
         logged = {float(t) for t in log}
         n = sum(1 for t in log if float(t) > cut)
         for r, lr in last.items():
@@ -30447,12 +30468,12 @@ def _ap_stamp_step(L, now, loosen=False):
         if not isinstance(ll, list) or any(isinstance(t, bool) or not isinstance(t, (int, float)) or not math.isfinite(t) for t in ll):
             ll = []                                          # unreadable stamps are replaced (the per-setting last steps still count in _ap_loose_n)
         ll.append(round(now))
-        L["loosenlog"] = [t for t in ll if t > now - 2 * AP_DAY_SECS][-100:]
+        L["loosenlog"] = [t for t in ll if t > now - 2 * AP_DAY_SECS or epc_on()][-100:]   # (#1173) evidence pacing keeps the newest by count, not by age
     log = L.get("stepslog")
     if not isinstance(log, list) or any(isinstance(t, bool) or not isinstance(t, (int, float)) or not math.isfinite(t) for t in log):
         log = []                                             # unreadable stamps are replaced (the per-setting times still count in _ap_day_n)
     log.append(round(now))
-    L["stepslog"] = [t for t in log if t > now - 2 * AP_DAY_SECS][-200:]
+    L["stepslog"] = [t for t in log if t > now - 2 * AP_DAY_SECS or epc_on()][-200:]
 
 
 def _timing_cap_hit(vals, a):
@@ -31250,10 +31271,10 @@ def _fal_plan(st, now):
         elif a["dir"] != "tighter" and (_ap_loose_busy(L, rec) or any(x["do"] == "step" and x["dir"] != "tighter" for x in actions)):
             s["note"] = _ap_loose_wait_words(L, rec)
         elif a["dir"] != "tighter" and ((_ap_loose_n(L, now) is None) or _ap_loose_n(L, now) + sum(1 for x in actions if x["do"] == "revert" and x.get("loose")) >= AP_LOOSE_DAY_MAX):
-            s["note"] = (f"waits: {AP_LOOSE_DAY_MAX} loosenings already happened in the last 24 hours" if _ap_loose_n(L, now) is not None
+            s["note"] = (f"waits: {AP_LOOSE_DAY_MAX} loosenings already happened in {epc_valve_words()}" if _ap_loose_n(L, now) is not None
                          else "waits: its record of recent loosenings can't be read, so nothing loosens")
         elif _ap_day_full(a, L, now, sum(1 for x in actions if x["do"] in ("step", "revert"))):
-            s["note"] = (f"waits: {AP_DAY_MAX} settings already changed in the last 24 hours" if _ap_day_n(L, now) is not None
+            s["note"] = (f"waits: {AP_DAY_MAX} settings already changed in {epc_valve_words()}" if _ap_day_n(L, now) is not None
                          else "waits: its record of recent steps can't be read, so nothing loosens")
         elif _timing_cap_hit(vals, a):
             s["note"] = f"waits: autopilot never skips more than {FAL_TIMING['max_skipped']} of the 4 buy windows by itself"
@@ -37217,7 +37238,7 @@ KNOB_MIN_N = {"replay": "SMART_MIN_N", "sl": "SL_MIN_N", "sb": "SB_LEARN_N", "br
 KNOB_TIED = {"swing_base": "smart_lam"}
 KNOB_ONE_OF = (("swing_base", "smart_lam"), ("trail_arm_cost", "trail_drop", "trail_floor"))
 KNOB_PRODUCT = {"names": ("smart_lam", "swing_base", "checkpoint_lam"), "lo": 0.5, "hi": 2.0}
-KNOB_RUN = {"brake_at": 0.0, "tune_next": 0.0}   # in memory too: a failed run never retries every pass
+KNOB_RUN = {"brake_at": 0.0, "tune_next": 0.0, "ep": False}   # in memory too: a failed run never retries every pass
 # #228 PR3: the exit knobs go LIVE behind Settings › Money › 'Let smart sell tune its own numbers' (`knobs_live`,
 # shared, on by default under Pete's standing opt-in). While it is on, live smart sell (take_profit_reason,
 # single_sell_reason, smart_params, exit_settings for Smart Buy's simulator) reads these per league from self-tuning's
@@ -38780,6 +38801,40 @@ def knob_budget_for(lvl):
     return KNOB_BUDGET * (2 ** max(0, min(int(lvl), KNOB_BUDGET_DOUBLINGS)))
 
 
+def _knob_next(now, ok):
+    """(#1173) When the tuner may look again. Old: a week after a finished run, a day after a cut-short or failed one. Evidence pacing: only the
+    short throttles (EPC_KNOB_FLOOR / EPC_KNOB_RETRY); what makes a run due is new settled results (_knob_due)."""
+    if epc_on() and sb_epc_counts(now) is not None:         # an unreadable count keeps the calendar
+        KNOB_RUN["ep"] = True
+        return now + (EPC_KNOB_FLOOR if ok else EPC_KNOB_RETRY)
+    return now + (KNOB_TUNE_EVERY if ok else KNOB_RETRY)
+
+
+def _knob_due(now, st):
+    """(#1173) True / False under evidence pacing: due when the throttle has passed and EITHER the last run was cut short or failed (continue it)
+    OR EPC_KNOB_NEW new settled results have come in since the last finished run (`_n`; none saved = due). None = evidence pacing is off or the
+    count can't be read, or the last finished run is a week old (the old calendar check applies). `_n` is the monotone count. A saved wait longer than the retry throttle is an old calendar one and is ignored."""
+    try:
+        if not epc_on():
+            return None
+        cum = sb_epc_cum(now)
+        if cum is None:
+            return None
+        if now - float(st.get("_done_at") or 0) >= KNOB_TUNE_EVERY:
+            return None                           # the backstop: the week's own clock decides, whatever the counter says
+        nxt = float(st.get("_next") or 0)
+        nxt = nxt if nxt - now <= EPC_KNOB_RETRY else 0.0
+        if now < max(nxt, KNOB_RUN["tune_next"] if KNOB_RUN["tune_next"] - now <= EPC_KNOB_RETRY else 0.0):
+            return False
+        run = st.get("run") if isinstance(st.get("run"), dict) else {}
+        if run.get("done") is False or run.get("failed"):
+            return True
+        last = st.get("_n")
+        return last is None or isinstance(last, bool) or not isinstance(last, (int, float)) or last > cum or cum - last >= EPC_KNOB_NEW
+    except Exception:
+        return None
+
+
 def knob_tune(now=None, force=False, budget=KNOB_BUDGET):
     """Weekly: for each group (everyone, each sport, each league) and each tunable knob the registry names a judge for,
     replay one step either way and hold it to Pete's bar (knob_evidence). Every knob starts from the value live uses
@@ -38797,14 +38852,19 @@ def knob_tune(now=None, force=False, budget=KNOB_BUDGET):
         if ROLE_BACKUP or not STORE.get("db"):
             return []
         live = knob_switch_on()
-        if not force and now < KNOB_RUN["tune_next"]:
-            return []
         ctl = ap_knob_ctl(now)                        # #145: Pete's Autopilot controls (switch, freeze, hold); unreadable = paused
         cautious = _knob_cautious()                   # the full-auto brake: cautious (soft level above 0) = nothing loosens
         st = knob_state()
-        if not force and now < float(st.get("_next") or 0):
+        due = None if force else _knob_due(now, st)   # (#1173) evidence pacing: new settled results, not the calendar
+        if due is False:
             return []
-        KNOB_RUN["tune_next"] = now + KNOB_RETRY      # until this run finishes: a failure waits a day, never 10 minutes
+        if due is None and not epc_on() and (st.get("_ep") or KNOB_RUN.get("ep")):
+            KNOB_RUN["tune_next"], KNOB_RUN["ep"] = 0.0, False       # (#1173) the switch was turned off: a short evidence-pacing wait is not the week's
+            st = dict(st, _next=float(st.get("_done_at") or 0) + KNOB_TUNE_EVERY, _ep=False)
+        if due is None and not force and (now < KNOB_RUN["tune_next"] or now < float(st.get("_next") or 0)):
+            return []
+        n_start = sb_epc_cum(now) if epc_on() else None
+        KNOB_RUN["tune_next"] = _knob_next(now, False)   # until this run finishes: a failure waits a day (a short throttle with evidence pacing), never 10 minutes
         t0 = time.monotonic()
         prev = st.get("run") if isinstance(st.get("run"), dict) else {}
         lvl = knob_level(prev)                        # the clock level (a run cut short earns its retry a longer clock)
@@ -38815,7 +38875,7 @@ def knob_tune(now=None, force=False, budget=KNOB_BUDGET):
         try:
             rows = _knob_rows(now, t0 + budget)
         except KnobOutOfTime:
-            _knob_save(lambda d: d.update(_next=now + KNOB_RETRY, run={
+            _knob_save(lambda d: d.update(_next=_knob_next(now, False), _ep=epc_on(), run={
                 "at": now, "done": False, "mode": KNOB_MODE, "secs": round(time.monotonic() - t0, 1), "lvl": lvl,
                 "why": "ran out of time reading the settled bets; tries again in a day"}))
             return ["ran out of time reading the bets; tries again in a day"]
@@ -39071,7 +39131,10 @@ def knob_tune(now=None, force=False, budget=KNOB_BUDGET):
                     d["groups"][g_] = e_
             ok_ = done and not skipped
             d["_at"] = now
-            d["_next"] = now + (KNOB_TUNE_EVERY if ok_ else KNOB_RETRY)
+            d["_next"] = _knob_next(now, ok_)
+            d["_ep"] = epc_on()
+            if ok_ and n_start is not None:
+                d["_n"] = n_start                     # (#1173) the settled-result count this finished run saw: the next one needs EPC_KNOB_NEW more
             if ok_:
                 d["_done_at"] = now                   # the last time a weekly run really finished (the health card says so)
             d["run"] = {"at": now, "secs": round(time.monotonic() - t0, 1), "done": ok_, "groups": len(groups) - len(skipped),
@@ -39114,7 +39177,7 @@ def knob_tune(now=None, force=False, budget=KNOB_BUDGET):
             skip_only = True
         else:
             skip_only = False
-        KNOB_RUN["tune_next"] = now + (KNOB_TUNE_EVERY if done else KNOB_RETRY)
+        KNOB_RUN["tune_next"] = _knob_next(now, done)
         _knob_shadow_table()
         for r in logrows:
             store_x("insert into knob_shadow(ts, league, knob, from_v, to_v, status, gain, share, band, t, new, hold, "
@@ -39137,7 +39200,7 @@ def knob_tune(now=None, force=False, budget=KNOB_BUDGET):
         print("knob stepper:", type(err).__name__, err)
         msg = f"the last try hit an error ({type(err).__name__}); tries again in a day"
         try:
-            _knob_save(lambda d: d.update(_next=now + KNOB_RETRY, run=dict(
+            _knob_save(lambda d: d.update(_next=_knob_next(now, False), _ep=epc_on(), run=dict(
                 d.get("run") if isinstance(d.get("run"), dict) else {}, failed=now, why=msg)))
         except Exception:
             pass
@@ -44613,6 +44676,147 @@ def kill_allows(key):
         return None
 
 
+# ---- evidence pacing (#1173): the clock and the calendar stop pacing the learning; new settled results and how sure the record is do.
+# Pete: "even the one per week rule is dumb". Kill switch `evidence_pacing_off` (default False; True, junk or an unreadable settings file = the
+# old fixed numbers everywhere below). What it replaces: autopilot's rolling 24-hour step counts (now: steps among the last EPC_VALVE_N settled
+# full-auto bets), the exit tuner's weekly run and daily retry (now: it runs again after EPC_KNOB_NEW new settled results, a cut-short run
+# or an error retries after a short throttle), Smart Buy's hourly look (now: any new settled result, behind a short throttle), the paper book's
+# fixed two bets a game, and the fixed edge bars (SINGLE_MIN_EDGE, LINE_MIN_EDGE's start, SB_WIN_MIN, SB_ROUTE_EXIT, SB_EV_MIN) and smart sell more's
+# MORE_FLOOR and MORE_CHECKS_MIN. A bar is bar = base + k * posterior stderr: its base is today's number and the extra shrinks as pooled settled
+# evidence grows (never binary, never over 1.5 x the base), so a thin record is never given a LOOSER bar than before.
+# What it never touches: Pete's outer limits, every daily cap (MORE_CAP_DEFAULT and the exit tuner's caps included), Pause, the loss and streak
+# limits, the brake, fail-closed reads, a fresh score, in play, a two-sided book, the cost floor, and every 429 / rate-limit backoff.
+EPC_PREM = 0.5            # k * sd: at zero evidence a bar is its base plus half of it; one over sqrt(n + 1) as results come in
+EPC_MAX_MULT = 1.5        # a bar is never more than this times its base
+EPC_BORROW = 0.25         # a result in another league counts this much toward this league's evidence
+EPC_VALVE_N = 20          # autopilot's step counts are per this many new settled full-auto bets (the shared gate's own floor)
+EPC_KNOB_NEW = 20         # the exit tuner runs again after this many new settled results
+EPC_KNOB_FLOOR = 1800     # ... and never more often than this (it replays history: a CPU throttle, not a pacing rule)
+EPC_KNOB_RETRY = 3600     # a cut-short or failed tuner run tries again after this (an error throttle)
+EPC_SB_NEW = 1            # Smart Buy looks again after this many new settled results
+EPC_SB_FLOOR = 600        # ... never more often than this
+EPC = {"seen": None, "cum": 0, "cnt": None, "cnt_at": 0.0, "by": {}, "mark": {}, "at": {}, "valve": (0.0, 0.0)}
+
+
+def epc_on():
+    """True when evidence pacing may act. Kill switch `evidence_pacing_off` (default False): True/junk/unreadable = off = the old numbers."""
+    try:
+        return kill_allows("evidence_pacing_off") is True
+    except Exception:
+        return False
+
+
+def sb_epc_counts(now=None, fresh=False):
+    """(all, {league: n}) settled Smart Buy results (distinct bets) in the learning window, or None when they can't be read. Cached 5 minutes
+    unless `fresh`. Never raises. This is EVIDENCE for a bar (a window is right for that). It is NOT a pacing counter: it can sit flat or fall as
+    old results leave the window, so pacing reads `sb_epc_cum` (EPC["cum"]), which only ever grows."""
+    now = now or time.time()
+    try:
+        if not fresh and EPC["cnt"] is not None and 0 <= now - EPC["cnt_at"] < 300:
+            return EPC["cnt"]
+        if not STORE.get("db"):
+            return None
+        _exit_shadow_table()
+        by, cur = {}, set()
+        for r in store_rows_strict("select league, tickers from exit_shadow where outcome is not null and ts > ? group by tickers",
+                                   (now - SB_LEARN_DAYS * 86400,)):
+            cur.add(r["tickers"])
+            by[r["league"] or ""] = by.get(r["league"] or "", 0) + 1
+        prev = EPC["seen"]
+        EPC["cum"] = len(cur) if prev is None else EPC["cum"] + len(cur - prev)    # (#1173) a result counts once, when it first shows as settled
+        EPC["seen"] = cur                       # only what is in the window now: nothing grows without end, and a result never comes back
+        EPC["cnt"], EPC["cnt_at"] = (sum(by.values()), by), now
+        return EPC["cnt"]
+    except Exception:
+        return None
+
+
+def sb_epc_cum(now=None):
+    """(#1173) The pacing counter: how many settled results this process has seen come in (a monotone count, unlike the window's), refreshed now.
+    None = unreadable. After a restart it starts again at the window's count (callers treat a lower saved mark as a reset)."""
+    return EPC["cum"] if sb_epc_counts(now, fresh=True) is not None else None
+
+
+def epc_n(lg=None, now=None):
+    """The pooled settled evidence a bar rests on: this league's own results plus EPC_BORROW of everyone else's (None = unreadable)."""
+    c = sb_epc_counts(now)
+    if c is None:
+        return None
+    tot, by = c
+    own = by.get(lg or "", 0) if lg else 0
+    return own + EPC_BORROW * (tot - own)
+
+
+def epc_bar(base, lg=None, origin=0.0, now=None):
+    """bar = base + k * posterior stderr, in the units of `base` measured from `origin` (0 for a chance or an edge, 1 for a profit multiple):
+    base + EPC_PREM * (base - origin) / sqrt(n + 1), n = epc_n. Shrinks to the base as evidence grows; never over EPC_MAX_MULT x (base - origin)
+    above origin. Kill switch off, no evidence reading or any error = exactly `base` (the old fixed number)."""
+    try:
+        if not epc_on():
+            return base
+        n = epc_n(lg, now)
+        if n is None or not math.isfinite(n) or n < 0:
+            return base
+        v = base + EPC_PREM * (base - origin) / math.sqrt(n + 1.0)
+        return round(min(max(v, base), origin + EPC_MAX_MULT * (base - origin)), 6)
+    except Exception:
+        return base
+
+
+def epc_gate(name, now, min_new, floor, backstop=None):
+    """Evidence pacing for a recurring look. True = look now (the mark is taken), False = wait (fewer than `min_new` new settled results since the
+    last look, or the look ran less than `floor` seconds ago), None = evidence pacing is off or the count can't be read (the caller keeps its
+    clock). The first look after a start always runs. New = the monotone count (`sb_epc_cum`), never the window's. `backstop` (seconds): when the
+    last look is older than that, None, so the caller's own old clock decides: a frozen counter can never stop a look for longer than the old rule."""
+    try:
+        if not epc_on():
+            return None
+        cum = sb_epc_cum(now)
+        if cum is None:
+            return None
+        last = EPC["mark"].get(name)
+        if name in EPC["at"] and backstop is not None and now - EPC["at"][name] >= backstop:
+            return None
+        if name in EPC["at"] and now - EPC["at"][name] < floor:
+            return False
+        if last is not None and last <= cum and cum - last < min_new:
+            return False
+        EPC["mark"][name], EPC["at"][name] = cum, now
+        return True
+    except Exception:
+        return None
+
+
+def single_min_edge(lg=None):
+    """SINGLE_MIN_EDGE as an evidence bar (see epc_bar); exactly SINGLE_MIN_EDGE when evidence pacing is off."""
+    return epc_bar(SINGLE_MIN_EDGE, lg)
+
+
+def epc_valve_cut(now):
+    """Where autopilot's step-count window starts. Old: now - AP_DAY_SECS. Evidence pacing: the buy time of the EPC_VALVE_N-th newest settled
+    full-auto bet (0 = every step counts when there are fewer than that); a step counts until EPC_VALVE_N settled bets have followed it. Any
+    unreadable record gives the old 24-hour cut."""
+    old = now - AP_DAY_SECS
+    try:
+        if not epc_on():
+            return old
+        t, cut = EPC["valve"]
+        if t and abs(now - t) < 5:
+            return cut
+        rows = _ap_real_rows(fa_state(), now, 90)
+        cut = float(rows[-EPC_VALVE_N]["k"]) if len(rows) >= EPC_VALVE_N else 0.0
+        EPC["valve"] = (now, cut)
+        return cut
+    except Exception:
+        return old
+
+
+def epc_valve_words():
+    """The window in the card's words."""
+    return f"the last {EPC_VALVE_N} settled bets" if epc_on() else "the last 24 hours"
+
+
+
 def rtl_on():
     """Is the tolerance ALLOWED to act (it still needs its league's own evidence, see rtl_refresh)? The kill switch is Settings key
     `refused_tol_off`: missing = not killed (evidence-driven, no opt-in); a clean False/'false'/0 = not killed; True, or any other value = killed.
@@ -48826,10 +49030,33 @@ def predict_exit_chance(c, now=None, n_paths=SB_PATHS):
     return simulate_exit(spec, n_paths=n_paths)
 
 
-def smart_buy_ok(sim):
+def sb_bars(lg=None):
+    """(#1173) (SB_ROUTE_EXIT, SB_WIN_MIN, SB_EV_MIN) as evidence bars (epc_bar), capped at the registry's own top for each; exactly the three
+    constants with evidence pacing off."""
+    return (min(epc_bar(SB_ROUTE_EXIT, lg), 0.75), min(epc_bar(SB_WIN_MIN, lg), 0.6), min(epc_bar(SB_EV_MIN, lg), 1.0))
+
+
+def sb_route(sim, lg=None):
+    """(#1173) The route ('sell' / 'hold' / 'none') and whether its dollars clear the bar, from a simulation's own numbers at the evidence bars.
+    simulate_exit's logged `route` keeps today's constants (the dial's evidence is read under them)."""
+    r_bar, w_bar, e_bar = sb_bars(lg)
+    route = "sell" if sim["p_exit"] >= r_bar else "hold" if sim["hold_profit"] > 0 and sim["win"] >= w_bar else "none"
+    return route, sim["ev"] >= e_bar
+
+
+def smart_buy_ok(sim, lg=None):
     """The stage-2 gate as it would stand today (logged as 'new', never applied): a likely cash-out for a profit, or a
-    hold with a decent chance to win, and at least SB_EV_MIN dollars expected at the reference stake."""
-    return bool(sim) and sim["route"] != "none" and sim["ev"] >= SB_EV_MIN
+    hold with a decent chance to win, and at least SB_EV_MIN dollars expected at the reference stake. With evidence pacing the three bars
+    are a little higher while the record is thin (sb_bars); with it off, exactly the old test on the simulation's own route."""
+    if not sim:
+        return False
+    try:
+        if epc_on():
+            route, ev_ok = sb_route(sim, lg)
+            return route != "none" and ev_ok
+    except Exception:
+        pass
+    return sim["route"] != "none" and sim["ev"] >= SB_EV_MIN
 
 
 # ================================================================ Smart Buy, stage 2 (issue #137): the gate
@@ -49261,7 +49488,8 @@ def smart_buy_learn(now=None, force=False):
             return {}
         sb_resolve(now)
         comeback_resolve(now)                              # (#348) in-play checks scored on the recorded prices
-        if not force and now - SB_GATE["learn_at"] < SB_LEARN_EVERY:
+        pace = None if force else epc_gate("sb_learn", now, EPC_SB_NEW, EPC_SB_FLOOR, SB_LEARN_EVERY)   # (#1173) new settled results, not the hour
+        if not force and (pace is False or (pace is None and now - SB_GATE["learn_at"] < SB_LEARN_EVERY)):
             return _sb_load_dial(now)
         SB_GATE["learn_at"] = now
         rs = _sb_results(now)
@@ -49861,8 +50089,9 @@ def comeback_judge(c, now=None, sim=None):
     hold, ev = sim_n["hold_profit"], sim_n["ev"]
     if used and p_feat > 0:
         ev = hold + (ev - hold) * min(1.0, p_new / p_feat)    # the sale's share of the value, at the real recovery rate
-    route = "sell" if p_new >= SB_ROUTE_EXIT else "hold" if hold > 0 and sim_n["win"] >= SB_WIN_MIN else "none"
-    new = route != "none" and ev >= SB_EV_MIN
+    r_bar, w_bar, e_bar = sb_bars(spec.get("league"))     # (#1173) the constants unless evidence pacing is on
+    route = "sell" if p_new >= r_bar else "hold" if hold > 0 and sim_n["win"] >= w_bar else "none"
+    new = route != "none" and ev >= e_bar
     why = None
     if not old:
         why = IN_PLAY_WHY
@@ -50230,7 +50459,7 @@ def _best_calibrate(c):
             q = legs[0]["fair"]
             p = c["price"]
             ret = (q - p - single_fee(p)) / p
-            if q - p - single_fee(p) < SINGLE_MIN_EDGE or ret < 0.04:   # single_candidates' own bar, on the corrected chance
+            if q - p - single_fee(p) < single_min_edge() or ret < 0.04:   # single_candidates' own bar, on the corrected chance
                 return None
         if ret <= 0:
             return None
@@ -56798,7 +57027,7 @@ def sb_universe_stash(code, games, live_ok=()):
                 edge = f - p - single_fee(p)
                 if edge <= 0:
                     continue
-                cand = edge >= SINGLE_MIN_EDGE and edge / p >= 0.04          # single_candidates' own rule
+                cand = edge >= single_min_edge() and edge / p >= 0.04          # single_candidates' own rule
                 out.append({"id": "single:" + t, "kind": "single", "code": code, "grade": "cand" if cand else "wide",
                             "live": live, "edge": edge, "price": p, "chance": f, "kick": _kick_ts(x),
                             "legs": [{"ticker": t, "event": x.get("event"), "p": p, "fair": f}]})
