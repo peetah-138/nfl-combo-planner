@@ -4,7 +4,7 @@
 #  B  a double down's exploration spend sits under its own `t|dd` key, and its release drops only that key
 #  C  a busy file lock makes the guarded callers fail closed with a count-only line, never a crash
 #  D  source scans: the watcher day bar, the settings copy, the app pieces (theme shadows, keyboard scrub, share Done, Games refetch)
-import os, io, re, time, importlib.util, tempfile, contextlib
+import os, io, time, importlib.util, tempfile, contextlib
 os.environ["COMBOWATCH_HOME"] = os.path.abspath("wahome")
 ok = lambda n, c, *why: print(("PASS " if c else "FAIL ") + n + ("" if c or not why else f" {why}"))
 spec = importlib.util.spec_from_file_location("E", "wahome/engine.py"); E = importlib.util.module_from_spec(spec); spec.loader.exec_module(E)
