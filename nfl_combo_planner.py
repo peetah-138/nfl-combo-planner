@@ -8990,7 +8990,7 @@ def sell_backoff_left(t, side, count, now=None, bid=None):
     left = max(0.0, s.get("until", 0) - now)
     try:
         if left and bid is not None and s.get("bid") is not None and retry_spring_on() and acct_cooldown_left() <= 0 \
-                and s.get("moves", 0) < RETRY["move_tries"] and abs(float(bid) - s["bid"]) >= max(RETRY["move"], s.get("spread") or 0.0) - 1e-9:
+                and s["level"] <= RETRY["move_tries"] and s.get("moves", 0) < RETRY["move_tries"] and abs(float(bid) - s["bid"]) >= max(RETRY["move"], s.get("spread") or 0.0) - 1e-9:
             s.update(until=0, moves=s.get("moves", 0) + 1, bid=float(bid))
             return 0
     except Exception:
@@ -9012,7 +9012,7 @@ def sell_backoff_note(t, side, count, rec, err, now=None, bid=None):
     if retry_spring_on():                          # (live spring) a short spread-scaled wait that doubles; the hour only after many rounds
         sp = book_spread_mem(t)
         wait = SELL_FAIL_WAITS[-1] if s["level"] >= RETRY["move_tries"] else retry_backoff_secs(sp, s["level"])
-        s.update(bid=None if bid is None else float(bid), spread=sp, moves=0)
+        s.update(bid=None if bid is None else float(bid), spread=sp)   # `moves` is NOT reset: the cap is per sale episode
     s.update(n=0, level=s["level"] + 1, until=now + wait)
     words = f"failed {SELL_FAIL_MAX} times in a row" if s["level"] == 1 else "failed again"
     shown = f"{wait // 60:g} min" if wait >= 120 else f"{int(wait)} s"
@@ -39739,11 +39739,11 @@ def _ecs_model(ticker, pre, sc):
     return None
 
 
-def _ecs_book(ticker, side, now):
+def _ecs_book(ticker, side, now, age=None):
     """(bid, ask) of the pick's side from an already-held book copy no older than ECS['book_age'] (never a fetch), else (None, None)."""
     try:
         got = BOOK_DEPTH.get(ticker)
-        if got and now - got[0] <= ECS["book_age"] and isinstance(got[1], dict) and got[1].get("bid") and got[1].get("ask"):
+        if got and 0 <= now - got[0] <= (ECS["book_age"] if age is None else age) and isinstance(got[1], dict) and got[1].get("bid") and got[1].get("ask"):
             bid, ask = float(got[1]["bid"]), float(got[1]["ask"])
             return (1 - ask, 1 - bid) if side == "no" else (bid, ask)
     except Exception:
@@ -39773,7 +39773,7 @@ def early_cut_live(ticker, side, pre, sc, now=None):
 #  (c) `retry_backoff_secs` and the singles / combos retry: a refused sale is retried when the price or game moves, plus a short backoff scaled to the spread
 #      (instead of the fixed 5-minute loss-cut clock and the 10-minute single wait). SELL_FAIL_MAX, the one-hour wait after repeated failures and every
 #      429 cooldown stay. Kill switch `sell_retry_spring_off`.
-LVP = {"ttl": 1.0, "book_age": 60, "w0": 0.50, "wmax": 0.85, "edge_base": 0.02, "edge_extra": 0.03, "confirm": (2, 10.0, 60.0), "flag_ttl": 5.0}
+LVP = {"ttl": 1.0, "book_age": 15, "w0": 0.50, "wmax": 0.85, "edge_base": 0.02, "edge_extra": 0.03, "confirm": (2, 10.0, 60.0), "flag_ttl": 5.0}
 LVP_CACHE = {}
 LVC_HIT = {}
 LV_FLAGS = {}
@@ -39835,7 +39835,7 @@ def live_post_blend(mq, mid, evid):
 
 def live_post_book(ticker, side, now):
     """(bid, ask, mid) of the pick's side from a held book no older than LVP['book_age'], two-sided and no wider than LIVE_SPREAD, else None. No fetch."""
-    bid, ask = _ecs_book(ticker, side, now)
+    bid, ask = _ecs_book(ticker, side, now, LVP["book_age"])
     if not (_ecg_num(bid) and _ecg_num(ask)) or not (0 < bid <= ask < 1) or ask - bid > LIVE_SPREAD + 1e-9:
         return None
     return bid, ask, (bid + ask) / 2.0

@@ -9,7 +9,7 @@ behaviour). Switches: `live_posterior_off`, `live_cut_off`, `sell_retry_spring_o
 **(a) One live win chance per pick (`live_posterior`).** The live model's chance (`_ecs_model`, calibrated like the live sellers) is blended with the
 Kalshi mid of the pick's side: `p = w * model + (1 - w) * mid`. `w` starts at `LVP["w0"]` (0.50) and grows to `LVP["wmax"]` (0.85, never 1) with the
 league's pooled CUT evidence (`lv_evidence`, from `chooser_live_fraction(league, "CUT")`: 0 at the day-one share, 1 on the strict gate). So the mid, the
-better judge today, dominates until the model's own record earns trust. It reads memory only (a held `BOOK_DEPTH` copy no older than 60 s, two-sided,
+better judge today, dominates until the model's own record earns trust. It reads memory only (a held `BOOK_DEPTH` copy no older than 15 s (`LVP["book_age"]`), two-sided,
 no wider than `LIVE_SPREAD`), is cached one second (so it moves with every 5 s manage tick) and returns None for a game not in play, no book, the
 kill switch, the backup copy (Pi) or any error; with no model for the bet it returns the mid with model weight 0.
 

@@ -293,3 +293,65 @@ E.time = time
 reset_flags()
 ok("H31 the spread of the open picks comes from held books only", E.book_spread_mem(T) == 0.03 and E.book_spread_mem("NOPE") is None)
 ok("H32 the combo wait remembers the widest spread of its picks", E._need_spread({"need": [(("yes", T), "x"), (("yes", "NOPE"), "y")]}) == 0.03 and E._need_spread({}) is None)
+
+# ---------------------------------------------------------------- review fixes (I)
+E.SELL_FAILS.clear(); reset_flags(); cool["v"] = 0.0
+E.BOOK_DEPTH[T] = (now, {"bid": 0.30, "ask": 0.33, "spread": 0.03})
+for _ in range(3):
+    E.sell_backoff_note(T, "yes", 5, REC, "x", n0, bid=0.30)
+rel = 0
+for i in range(2):                      # fail, bid moves, wait released, fail again: the count must carry over
+    b = 0.30 + 0.05 * (i + 1)
+    rel += E.sell_backoff_left(T, "yes", 5, n0 + 1, bid=b) == 0
+    E.sell_backoff_note(T, "yes", 5, REC, "x", n0 + 1, bid=b)
+ok("I1 a move after each refusal counts toward the cap (it is not reset by the next refusal)", E.SELL_FAILS[T]["moves"] == 2 and rel == 2, E.SELL_FAILS[T])
+# wobbling market for an hour of 5 s ticks: attempts must stay near the cap
+E.SELL_FAILS.clear()
+attempts = 0
+clock = n0
+bid = 0.30
+for tick in range(720):
+    clock = n0 + 5 * tick
+    bid = 0.30 + (0.03 if tick % 2 else 0.0)
+    if E.sell_backoff_left(T, "yes", 5, clock, bid=bid):
+        continue
+    attempts += 1
+    E.sell_backoff_note(T, "yes", 5, REC, "x", clock, bid=bid)
+ok("I2 an hour of a wobbling 3c market makes only a handful of refused attempts", attempts <= 20, attempts)
+E.SELL_FAILS.clear()
+attempts = 0
+for tick in range(720):
+    clock = n0 + 5 * tick
+    bid = 0.30 + (0.03 if tick % 2 else 0.0)
+    if E.sell_backoff_left(T, "yes", 5, clock, bid=bid):
+        continue
+    attempts += 1
+    E.sell_backoff_note(T, "yes", 5, REC, "x", clock, bid=bid)
+    if attempts > 200: break
+ok("I3 the same market with the hour wait reached: the hour wait is never released by a move",
+   E.SELL_FAILS[T]["level"] > E.RETRY["move_tries"] and E.sell_backoff_left(T, "yes", 5, clock, bid=0.90) > 0)
+E.SELL_FAILS[T]["moves"] = 0
+ok("I4 ...even with moves left, a wait at the hour level holds", E.SELL_FAILS[T]["until"] - clock > 0 and E.sell_backoff_left(T, "yes", 5, clock, bid=0.05) > 0)
+# book age: the live path never rests on a book older than LVP["book_age"]
+ok("I5 the live book age is short", E.LVP["book_age"] <= 15)
+E.BOOK_DEPTH[T] = (now - 30, {"bid": BID, "ask": ASK}); E.LVP_CACHE.clear()
+ok("I6 a 30 s old book is too old for the live posterior", E.live_post_book(T, "yes", now) is None and E.live_posterior(T, "yes", 0.6, SC, now) is None)
+E.BOOK_DEPTH[T] = (now - 5, {"bid": BID, "ask": ASK})
+ok("I7 a 5 s old book is fine", E.live_post_book(T, "yes", now) is not None)
+E.BOOK_DEPTH[T] = (now + 100, {"bid": BID, "ask": ASK})
+ok("I8 a book stamped in the future is refused", E.live_post_book(T, "yes", now) is None)
+E.BOOK_DEPTH[T] = (now, {"bid": 0.35, "ask": 0.30})
+ok("I9 a crossed book is refused", E.live_post_book(T, "yes", now) is None)
+E.BOOK_DEPTH[T] = (now, {"bid": None, "ask": 0.33})
+ok("I10 a book with no bid is refused", E.live_post_book(T, "yes", now) is None)
+E.BOOK_DEPTH[T] = (now, {"bid": BID, "ask": ASK, "spread": 0.03}); E.LVP_CACHE.clear(); E.LVC_HIT.clear()
+ok("I11 the old early-cut reader still keeps its own 60 s book age", E._ecs_book(T, "yes", now + 50) == (BID, ASK))
+# combo cap: after combo_tries clock tries, no more clock retries however long it waits
+E.time = types.SimpleNamespace(**{k: getattr(time, k) for k in dir(time) if not k.startswith("__")})
+E.time.time = lambda: now + 10 ** 6
+Wc = {"cutting": True, "first": 9.0, "clock_n": 0, "clock_at": now, "spread": 0.03}
+tries = 0
+while E._clock_due(Wc, "cut loss") == "due" and tries < 100:
+    Wc["clock_n"] += 1; tries += 1
+ok("I12 combos: exactly combo_tries quick retries, then only a real change", tries == E.RETRY["combo_tries"] and E._clock_due(Wc, "cut loss") == "cap", tries)
+E.time = time
