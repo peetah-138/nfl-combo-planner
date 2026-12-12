@@ -60630,11 +60630,18 @@ def _sp_read_pack(root):
         if dfd is None:
             return None
         try:
-            fd = os.open("analysis_pack.json", os.O_RDONLY | os.O_NOFOLLOW, dir_fd=dfd)
+            fd = os.open("analysis_pack.json", os.O_RDONLY | os.O_NOFOLLOW | getattr(os, "O_NONBLOCK", 0), dir_fd=dfd)
         finally:
             os.close(dfd)
-        with os.fdopen(fd, "rb") as f:
-            data = f.read(SP["pack_bytes"] + 1)
+        try:
+            import stat as _stat
+            st = os.fstat(fd)     # a FIFO/device planted here must be refused before any read (it could block forever)
+            if not _stat.S_ISREG(st.st_mode) or st.st_size > SP["pack_bytes"]:
+                return None
+            with os.fdopen(fd, "rb", closefd=False) as f:
+                data = f.read(SP["pack_bytes"] + 1)
+        finally:
+            os.close(fd)
         return data if len(data) <= SP["pack_bytes"] else None
     except Exception:
         return None

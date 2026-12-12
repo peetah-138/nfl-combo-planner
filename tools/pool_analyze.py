@@ -15,7 +15,7 @@ installs agree the cell loses. Uploads are strictly checked here too (same allow
 pseudonym that does not match its folder, or a day in the future is ignored whole. Only each install's NEWEST cells file counts (the windows overlap, so
 older ones would double count). The pack carries `valid_until` (10 days) and `pool_hash` (a hash of the exact input files, so anyone can reproduce it).
 """
-import argparse, gzip, hashlib, json, math, os, re, subprocess, sys, time
+import argparse, gzip, hashlib, io, json, math, os, re, subprocess, sys, time
 
 SCHEMA = 1
 VALID = 10 * 86400
@@ -67,6 +67,21 @@ def clean_cells_file(raw, pseudo, now):
         return None
 
 
+def safe_read(path, limit):
+    """Bytes of a regular file of at most `limit` bytes, else None. Opened O_NOFOLLOW|O_NONBLOCK and checked with fstat BEFORE reading, so a symlink,
+    a FIFO or device planted in the shared folder is refused instead of hanging the nightly job."""
+    import stat
+    fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode) or st.st_size > limit:
+            return None
+        with os.fdopen(fd, "rb", closefd=False) as f:
+            return f.read(limit + 1)
+    finally:
+        os.close(fd)
+
+
 def read_pool(pool, now, known=None):
     """({pseudo: (day, cells)}, [input file hashes], held_back_count, {league: {games, rows}}). Read-only.
     `known` = the analyst's approved pseudonyms. A pseudonym not in it is IGNORED (counted as held back, never read as evidence): a forged contributor
@@ -81,10 +96,10 @@ def read_pool(pool, now, known=None):
         for fn in sorted(os.listdir(os.path.join(base, pseudo)))[-MAX_FILES:]:
             p = os.path.join(base, pseudo, fn)
             try:
-                if not fn.endswith(".json") or os.path.getsize(p) > MAX_BYTES:
+                data = safe_read(p, MAX_BYTES) if fn.endswith(".json") else None
+                if data is None or len(data) > MAX_BYTES:
                     bad += 1
                     continue
-                data = open(p, "rb").read()
                 raw = json.loads(data.decode("utf-8"))
                 day = fn[:-5]
                 # identity of the FILE: its name must be a valid day and equal the day written inside it (newest is chosen by this validated day)
@@ -108,10 +123,11 @@ def read_pool(pool, now, known=None):
                 break
             p = os.path.join(tbase, pseudo, fn)
             try:
-                if not fn.endswith(".json.gz") or os.path.getsize(p) > MAX_BYTES:
+                zraw = safe_read(p, MAX_BYTES) if fn.endswith(".json.gz") else None
+                if zraw is None or len(zraw) > MAX_BYTES:
                     bad += 1
                     continue
-                with gzip.open(p, "rb") as gz:
+                with gzip.GzipFile(fileobj=io.BytesIO(zraw)) as gz:
                     blob = gz.read(MAX_UNZIPPED + 1)
                 if len(blob) > MAX_UNZIPPED:
                     bad += 1
@@ -127,7 +143,7 @@ def read_pool(pool, now, known=None):
                         c["rows"] += 1
                         c["games"].add(str(t.get("game")))
                 rows_left -= min(len(raw["ticks"]), rows_left)
-                hashes.append(hashlib.sha256(open(p, "rb").read()).hexdigest())
+                hashes.append(hashlib.sha256(zraw).hexdigest())
             except Exception:
                 bad += 1
     coverage = {lg: {"games": len(v["games"]), "rows": v["rows"]} for lg, v in sorted(cov.items())}

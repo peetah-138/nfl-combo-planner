@@ -419,8 +419,17 @@ def G():
     if mfd is not None:
         os.close(mfd)
     ok("G real code refuses a symlinked intermediate folder", E._sp_dir_fd(f10, ["contrib"]) is None and E._sp_copy_in(f10, "contrib", "0123456789abcdef", srcf, "x.json") is False and os.listdir(aw3) == [])
-    m = mutated2("_sp_read_pack", [("os.O_RDONLY | os.O_NOFOLLOW, dir_fd=dfd", "os.O_RDONLY, dir_fd=dfd")])
+    m = mutated2("_sp_read_pack", [("os.O_RDONLY | os.O_NOFOLLOW | getattr(os, \"O_NONBLOCK\", 0), dir_fd=dfd", "os.O_RDONLY | getattr(os, \"O_NONBLOCK\", 0), dir_fd=dfd")])
     ok("G mutant (pack file symlink followed) is caught", m is not None and m(f4) is not None)
+    f11 = tempfile.mkdtemp(); os.makedirs(os.path.join(f11, "pack")); os.mkfifo(os.path.join(f11, "pack", "analysis_pack.json"))
+    import signal
+    signal.alarm(20)
+    try:
+        ok("G a FIFO in place of the pack is refused without hanging", E._sp_read_pack(f11) is None)
+        m = mutated2("_sp_read_pack", [("            if not _stat.S_ISREG(st.st_mode) or st.st_size > SP[\"pack_bytes\"]:\n                return None\n", "")])
+        ok("G mutant (no regular-file check) is caught: it accepts the FIFO", m is not None and m(f11) is not None)
+    finally:
+        signal.alarm(0)
     E._sp_fd_ok_real = E._sp_fd_ok; E._sp_fd_ok = lambda: False
     try:
         ok("G without directory-fd support the export is skipped, not crashed", E._sp_copy_in(tempfile.mkdtemp(), "contrib", "0123456789abcdef", srcf, "x.json") is False and E._sp_read_pack(f4) is None)

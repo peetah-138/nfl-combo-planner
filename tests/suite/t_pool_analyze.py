@@ -119,6 +119,21 @@ def main_t():
         a = PA.clean_cells_file(json.loads(json.dumps(rec)), IDS[0], NOW) is not None
         b = E.sp_clean_batch(json.loads(json.dumps(rec))) is not None and all(E.sp_clean_cell(c) for c in rec.get("cells", [])) and set(rec) == set(E.SP_TOP["cells"]) and rec["kind"] == "cells" and rec["schema"] == 1
         ok("analyst and planner agree on: " + nm, a == b, (a, b))
+    # a FIFO / symlink planted among the pool files is refused without hanging
+    import signal
+    p6 = tempfile.mkdtemp(); upload(p6, IDS[0], [cell()]); upload(p6, IDS[1], [cell()])
+    os.mkfifo(os.path.join(p6, "contrib", IDS[0], "2026-12-11.json")); os.symlink(os.path.join(p6, "contrib", IDS[1], DAY + ".json"), os.path.join(p6, "contrib", IDS[0], "2026-12-10.json"))
+    signal.alarm(20)
+    try:
+        nw, hs, bd, cv = PA.read_pool(p6, NOW, IDS[:2])
+    finally:
+        signal.alarm(0)
+    ok("FIFO and symlinked files are refused and counted, the real ones still read", bd >= 2 and set(nw) == set(IDS[:2]), (bd, list(nw)))
+    ok("safe_read refuses a FIFO", PA.safe_read(os.path.join(p6, "contrib", IDS[0], "2026-12-11.json"), 1000) is None)
+    import inspect
+    msrc = inspect.getsource(PA.safe_read).replace("not stat.S_ISREG(st.st_mode) or ", "")
+    ns = {"os": os}; exec(msrc, ns)
+    ok("mutant (no regular-file check) is caught: it accepts the FIFO", msrc != inspect.getsource(PA.safe_read) and ns["safe_read"](os.path.join(p6, "contrib", IDS[0], "2026-12-11.json"), 1000) is not None)
     # forged and inflated contributors
     FAKE = "badbadbadbadbad0"
     p5 = tempfile.mkdtemp()
