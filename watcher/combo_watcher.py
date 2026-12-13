@@ -25,7 +25,7 @@ NTFY = os.environ.get("COMBOWATCH_NTFY", "https://ntfy.sh")
 WATCHER_VERSION = "2026.12.12.198"
 
 # Settings the phone may change on the watcher. Keys and anything else are never accepted.
-SYNCED = ("fast_score_off", "fullslate", "look_ahead_off", "ltt_sizing_off", "pooled_gate_off", "hedge_share_off", "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "bankroll", "ride", "tp_follow", "tp_auto", "tp_ladder", "refresh_secs", "auto_sell", "auto_cap", "flex_sell", "flex_learn", "flex_backstop", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "resting_take_profit", "hold_veto_live", "slate_manage_live", "refused_tol_off", "dd_split_gate", "dd_split_gate_off", "slate_feed_off", "slate_manage_live_off", "live_posterior_off", "live_cut_off", "sell_retry_spring_off", "single_nudge_off", "evidence_pacing_off", "cell_skip_off", "shared_pool_off", "learned_guards", "mkt_hold",
+SYNCED = ("fast_score_off", "fullslate", "look_ahead_off", "ltt_sizing_off", "pooled_gate_off", "hedge_share_off", "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "bankroll", "ride", "tp_follow", "tp_auto", "tp_ladder", "refresh_secs", "auto_sell", "auto_cap", "flex_sell", "flex_learn", "flex_backstop", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "resting_take_profit", "hold_veto_live", "slate_manage_live", "refused_tol_off", "dd_split_gate", "dd_split_gate_off", "slate_feed_off", "slate_manage_live_off", "live_posterior_off", "live_cut_off", "sell_retry_spring_off", "single_nudge_off", "evidence_pacing_off", "cell_skip_off", "shared_pool_off", "thin_edge_record_off", "learned_guards", "mkt_hold",
           "auto_hedge", "hedge_cap", "prefer_hedge", "notify_value", "notify_price", "notify_cash", "notify_news",
           "killer_mode", "maker_mode", "accept_pct", "size_min", "size_max", "budget", "include_live", "live_min", "panel_live",
           "line_model", "panel_rank_dollars", "idea_bar_strict", "stop_loss_mode")
@@ -4670,7 +4670,7 @@ def webapp_main():
                 "prefer_hedge", "hedge_cap", "notify_value", "notify_price", "notify_cash", "notify_news", "killer_mode",
                 "maker_mode", "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "panel_live", "line_model",
                 "panel_rank_dollars", "idea_bar_strict", "smart_buy_gate", "ideas_shown", "knobs_live", "learned_guards", "mkt_hold", "stop_loss_mode",
-                "fast_score_off", "overlap_guard", "overlap_n", "overlap_pct", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "fullslate", "look_ahead_off", "ltt_sizing_off", "pooled_gate_off", "hedge_share_off", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "resting_take_profit", "hold_veto_live", "slate_manage_live", "refused_tol_off", "dd_split_gate", "dd_split_gate_off", "slate_feed_off", "slate_manage_live_off", "live_posterior_off", "live_cut_off", "sell_retry_spring_off", "single_nudge_off", "evidence_pacing_off", "cell_skip_off", "shared_pool_off")
+                "fast_score_off", "overlap_guard", "overlap_n", "overlap_pct", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "fullslate", "look_ahead_off", "ltt_sizing_off", "pooled_gate_off", "hedge_share_off", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "resting_take_profit", "hold_veto_live", "slate_manage_live", "refused_tol_off", "dd_split_gate", "dd_split_gate_off", "slate_feed_off", "slate_manage_live_off", "live_posterior_off", "live_cut_off", "sell_retry_spring_off", "single_nudge_off", "evidence_pacing_off", "cell_skip_off", "shared_pool_off", "thin_edge_record_off")
 
     def send_synced():
         """Settings the Mac's watcher uses go to it signed, exactly like a save on the phone."""
@@ -5893,6 +5893,63 @@ def pm_shadow_loop(odds, every=300):
                 H.pm_shadow_resolve()
         except Exception as err:
             log("polymarket shadow skipped:", type(err).__name__)
+        time.sleep(every)
+
+
+def te_pass(odds, H, code, now=None):
+    """Thin-league edge recorder, one league, one pass: [] when nothing to do (engine `te_*`, MEASURE ONLY). The cheap checks
+    (kill switch, cooldown, a game starting within a day) come BEFORE the odds lock. Both odds.get calls use cached=True and a
+    blank key, so this pass never refreshes free lines and never asks the odds service for credits: it only prices what the
+    app already holds sharp lines for. The Kalshi series are read with NO lock held (pause_429 retries only here)."""
+    if not all(hasattr(H, n) for n in ("te_on", "te_plan", "te_write", "fetch_series_raw", "TEE")):
+        return []                                           # an old engine with a new watcher: nothing to do
+    if not H.te_on() or code not in H.TEE["leagues"] or code not in H.LEAGUES:
+        return []
+    now = now or time.time()
+    cooling = getattr(H, "shadow_cooling", None)
+    if cooling and cooling():                               # Kalshi is rate limiting the account reads: skip, try next cycle
+        return []
+    with odds.lock:
+        soon = odds.soonest(odds.get(code, "", cached=True))
+    if not soon or soon - now > H.TEE["near"]:
+        return []
+    jitter = getattr(H, "shadow_jitter", None)
+    if jitter:
+        jitter()
+        if cooling and cooling():
+            return []
+    markets = [m for ser in str(H.LEAGUES[code]["series"]).split(",") for m in H.fetch_series_raw(ser, pause_429=True)]
+    with odds.lock:                                         # short: in-memory steps only, no network
+        snap = odds.get(code, "", cached=True)
+        games, _, _ = H.week_games(markets)
+        H.attach_fair(games, H.load_book_state(snap))
+        return H.te_plan(games, now)
+
+
+def thin_edge_loop(odds, every=300):
+    """Record-only: Kalshi ask/bid/mid beside the sharp-book fair chance for the thin leagues (engine `te_*`). Every failure is
+    swallowed; nothing here touches a decision, an order or a page. Only tools/thin_league_edge_report.py reads what it writes."""
+    time.sleep(240)
+    last_resolve = 0
+    while True:
+        try:
+            H = odds.engine()
+            if hasattr(H, "te_on") and H.te_on():
+                for code in getattr(H, "TEE", {}).get("leagues", ()):
+                    try:
+                        plan = te_pass(odds, H, code)
+                        if plan:
+                            n = H.te_write(plan)
+                            if n:
+                                log(f"thin edge: recorded {n} {code} row(s)")
+                    except Exception as err:
+                        log(f"thin edge {code} skipped:", type(err).__name__)
+                        time.sleep(pm_backoff_secs(err))
+                if time.time() - last_resolve > 1800:
+                    last_resolve = time.time()
+                    H.te_resolve()
+        except Exception as err:
+            log("thin edge skipped:", type(err).__name__)
         time.sleep(every)
 
 
@@ -7135,6 +7192,7 @@ def main():
                 threading.Thread(target=rebuild_loop, args=(odds, notifier), daemon=True, name="rebuild").start()
         threading.Thread(target=accuracy_loop, args=(odds,), daemon=True, name="accuracy").start()
         threading.Thread(target=pm_shadow_loop, args=(odds,), daemon=True, name="pmshadow").start()
+        threading.Thread(target=thin_edge_loop, args=(odds,), daemon=True, name="thinedge").start()
         threading.Thread(target=ns_shadow_loop, args=(odds,), daemon=True, name="nsshadow").start()
         threading.Thread(target=c15_shadow_loop, args=(odds,), daemon=True, name="c15shadow").start()
         if conf.get("webapp", True):
