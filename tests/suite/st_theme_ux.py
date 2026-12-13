@@ -57,6 +57,6 @@ check("paintGame draws the strip under the score", "${gamePos(r)}${fieldStrip(" 
 gcss = rd("phone_game.css")
 check("the strip's entrance is transform and opacity only", re.search(r"@keyframes gposin\{from\{opacity:0;transform:translateY\(6px\)\}to\{opacity:1;transform:none\}\}", gcss))
 check("the strip's entrance is off under reduced motion and the kill switch", "prefers-reduced-motion:reduce" in gcss and "data-motion=off" in gcss)
-check("the new stylesheet is in MANIFEST.json after delight.css", rd("MANIFEST.json").find("phone_game.css") > rd("MANIFEST.json").find("delight.css") > 0)
+check("the new stylesheet is in MANIFEST.json just before delight.css, which stays last", 0 < rd("MANIFEST.json").find("phone_game.css") < rd("MANIFEST.json").find("delight.css"))
 print("PROBLEMS" if bad else "OK")
 raise SystemExit(1 if bad else 0)
