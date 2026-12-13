@@ -45,7 +45,8 @@
     "spectacular.css",
     "polish5.css",
     "ticker.css",
-    "delight.css"
+    "delight.css",
+    "phone_game.css"
   ],
   "js": [
     "common.js",
