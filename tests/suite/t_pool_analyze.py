@@ -67,7 +67,7 @@ def main_t():
     ok("an install that disagrees blocks agree", b2["cells"][0]["agree"] is False and E.sp_pooled_verdict(b2["cells"][0])[0] is False)
     # only the newest file per install counts
     p3 = tempfile.mkdtemp()
-    upload(p3, IDS[0], [cell(n=40)], day="2026-12-01"); upload(p3, IDS[0], [cell(n=50)], day=DAY)
+    upload(p3, IDS[0], [cell(n=40)], day=time.strftime("%Y-%m-%d", time.gmtime(NOW - 5 * 86400))); upload(p3, IDS[0], [cell(n=50)], day=DAY)
     b3, _ = PA.build_body(p3, NOW, IDS)
     ok("overlapping windows are not double counted (newest file per install)", b3["cells"][0]["n"] == 50, b3["cells"])
     # strict: junk is ignored whole
