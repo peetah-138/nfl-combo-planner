@@ -57,6 +57,7 @@ CFG = {
     "rank_shadow": True,  # (#172) record-only rank shadow: price-edge rank vs calibrated-EV rank for every candidate (write-only, nothing reads it); false = off
     "mom_shadow": True,   # record the momentum-exit shadow (what a drop-based rule WOULD do; write-only, never sells); false = off
     "sig_shadow": True,   # record the early-exit test's shadow tables (write-only, nothing reads them); false = off
+    "thin_edge_record_off": False,   # KILL SWITCH for the thin-league edge recorder (MEASURE ONLY): default False = recording ON; True, junk or an unreadable settings file = no rows. Kalshi ask/bid/mid beside the sharp-book fair chance for tennis, soccer, UFC and EuroLeague; nothing decides from it.
     "polymarket_shadow": True,   # record-only Kalshi vs Polymarket price log (public read-only data; nothing decides from it); false = off
     "nonsports_shadow": True,   # paper-only Bitcoin daily / weekly gas ladder log (public Kalshi prices + settled result; no orders, nothing decides from it); false = off
     "commodity15_shadow": True,   # measure-only 15-minute commodity (gold, silver, oil...) up/down price log (public Kalshi prices + settled result; no orders, nothing decides from it); false = off
@@ -325,7 +326,7 @@ PRIMARY_SPORTS = ("nfl", "nba", "nhl", "ncaaf")        # on the sport picker; th
 def sport_rule(ticker, key, default):
     """A betting rule for the sport this pick is in (e.g. soccer's draw-aware thresholds)."""
     return (LEAGUES.get(ticker_sport(ticker)) or LG()).get(key, default)
-SHARED_KEYS = ("fast_score_off", "fullslate", "look_ahead_off", "ltt_sizing_off", "pooled_gate_off", "hedge_share_off", "kalshi_key_id", "odds_key", "bankroll", "auto_cash", "cash_every", "ride", "tp_follow", "tp_auto", "tp_ladder", "watcher_code", "auto_sell", "auto_cap", "flex_sell", "flex_learn", "flex_backstop", "auto_hedge", "hedge_cap", "prefer_hedge", "size_auto", "notify_value", "notify_price", "notify_cash", "notify_news", "killer_mode", "maker_mode", "hub_ui", "refresh_secs", "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "panel_live", "line_model", "tp_v2", "panel_rank_dollars", "idea_bar_strict", "smart_buy_gate", "ideas_shown", "knobs_live", "learned_guards", "mkt_hold", "stop_loss_mode", "overlap_guard", "overlap_n", "overlap_pct", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "resting_take_profit", "hold_veto_live", "slate_manage_live", "refused_tol_off", "dd_split_gate", "dd_split_gate_off", "slate_feed_off", "slate_manage_live_off", "live_posterior_off", "live_cut_off", "sell_retry_spring_off", "single_nudge_off", "evidence_pacing_off", "cell_skip_off", "shared_pool_off")
+SHARED_KEYS = ("fast_score_off", "fullslate", "look_ahead_off", "ltt_sizing_off", "pooled_gate_off", "hedge_share_off", "kalshi_key_id", "odds_key", "bankroll", "auto_cash", "cash_every", "ride", "tp_follow", "tp_auto", "tp_ladder", "watcher_code", "auto_sell", "auto_cap", "flex_sell", "flex_learn", "flex_backstop", "auto_hedge", "hedge_cap", "prefer_hedge", "size_auto", "notify_value", "notify_price", "notify_cash", "notify_news", "killer_mode", "maker_mode", "hub_ui", "refresh_secs", "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "panel_live", "line_model", "tp_v2", "panel_rank_dollars", "idea_bar_strict", "smart_buy_gate", "ideas_shown", "knobs_live", "learned_guards", "mkt_hold", "stop_loss_mode", "overlap_guard", "overlap_n", "overlap_pct", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "resting_take_profit", "hold_veto_live", "slate_manage_live", "refused_tol_off", "dd_split_gate", "dd_split_gate_off", "slate_feed_off", "slate_manage_live_off", "live_posterior_off", "live_cut_off", "sell_retry_spring_off", "single_nudge_off", "evidence_pacing_off", "cell_skip_off", "shared_pool_off", "thin_edge_record_off")
 
 
 def next_league():
@@ -11484,6 +11485,96 @@ def _parse_pbp(drives, side_of):
     return {"drives": keep, "n": total, "cut": total - sent}
 
 
+def _soccer_scene(comp, teams, st, typ):
+    """Soccer pitch scene facts off the ESPN scoreboard row already fetched (display only; no new call). Honest by
+    construction: the match clock comes from ESPN's own displayClock ("67'", "45'+2'"); goal and card counts come only
+    from the row's own `details` list and are None when that list is missing (never guessed from the score). An own goal
+    carries no side (ESPN's team on it is not reliable). {} when there is no clock to show. Never raises."""
+    try:
+        side_of, abbr_of = {}, {}
+        for c in teams:
+            tid = str((c.get("team") or {}).get("id") or c.get("id") or "")
+            if tid and c.get("homeAway") in ("home", "away"):
+                side_of[tid] = c["homeAway"]
+                abbr_of[c["homeAway"]] = (c.get("team") or {}).get("abbreviation") or ""
+        if len(abbr_of) != 2:
+            return {}
+        ht = "HALFTIME" in str(typ.get("name") or "")
+        clock = str(st.get("displayClock") or "").strip()[:12]
+        m = re.match(r"^(\d{1,3})'?(?:\s*\+\s*(\d{1,2}))?", clock)
+        minute = int(m.group(1)) if m else None
+        extra = int(m.group(2)) if m and m.group(2) else 0
+        if minute is None and not ht:
+            return {}
+        out = {"home": abbr_of["home"], "away": abbr_of["away"], "minute": minute, "extra": extra, "clock": clock,
+               "ht": ht, "period": int(st.get("period") or 0), "goals": None, "reds": None, "yellows": None, "last": None}
+        det = comp.get("details")
+        if isinstance(det, list):
+            goals, reds, yel, last = 0, {"home": 0, "away": 0}, {"home": 0, "away": 0}, None
+            for d in det:
+                if not isinstance(d, dict):
+                    continue
+                side = side_of.get(str((d.get("team") or {}).get("id") or ""))
+                ck = str((d.get("clock") or {}).get("displayValue") or "")[:12]
+                if d.get("scoringPlay"):
+                    goals += 1
+                    own = bool(d.get("ownGoal"))
+                    last = {"kind": "goal", "side": None if own else side, "clock": ck, "own": own, "pen": bool(d.get("penaltyKick"))}
+                elif d.get("redCard") and side:
+                    reds[side] += 1
+                    last = {"kind": "red", "side": side, "clock": ck, "own": False, "pen": False}
+                elif d.get("yellowCard") and side:
+                    yel[side] += 1
+            out.update(goals=goals, reds=reds, yellows=yel, last=last)
+        return out
+    except (AttributeError, TypeError, ValueError, KeyError):
+        return {}
+
+
+def _baseball_scene(comp, teams, st, typ, sit):
+    """Baseball diamond scene facts off the ESPN scoreboard row already fetched (display only; no new call): the inning and
+    half from the status text ("Top 5th"), and the bases, outs and count from `situation` only when ESPN sent those keys
+    (a missing key is None, never a guess). Runs is the two scores added, for a "a run scored" motion. {} when no inning.
+    Never raises."""
+    try:
+        abbr = {c.get("homeAway"): (c.get("team") or {}).get("abbreviation") or "" for c in teams}
+        if "home" not in abbr or "away" not in abbr:
+            return {}
+        txt = str(typ.get("shortDetail") or typ.get("detail") or "")
+        m = re.match(r"^\s*(Top|Bot|Bottom|Mid|End)\D{0,8}(\d{1,2})", txt, re.I)
+        inning = int(st.get("period") or 0) or (int(m.group(2)) if m else 0)
+        if inning < 1 or inning > 30:
+            return {}
+        half = {"top": "top", "bot": "bot", "bottom": "bot", "mid": "mid", "end": "end"}.get(m.group(1).lower()) if m else None
+        sit = sit if isinstance(sit, dict) else {}
+
+        def small(k, hi):
+            v = sit.get(k)
+            try:
+                v = int(v)
+            except (TypeError, ValueError):
+                return None
+            return v if 0 <= v <= hi else None
+        keys = ("onFirst", "onSecond", "onThird")
+        bases = [bool(sit.get(k)) for k in keys] if any(k in sit for k in keys) else None
+        runs = sum(int(float(c.get("score") or 0)) for c in teams)
+        return {"home": abbr["home"], "away": abbr["away"], "inning": inning, "half": half, "bases": bases,
+                "outs": small("outs", 3), "balls": small("balls", 3), "strikes": small("strikes", 2), "runs": runs}
+    except (AttributeError, TypeError, ValueError, KeyError):
+        return {}
+
+
+def _event_scene(sp, comp, teams, st, typ, sit):
+    """The soccer or baseball scene for one live scoreboard event (by the league's ESPN path), else {}."""
+    path = sp.get("espn")
+    path = str(path[0] if isinstance(path, list) and path else path or "")
+    if path.startswith("soccer/"):
+        return _soccer_scene(comp, teams, st, typ)
+    if path.startswith("baseball/"):
+        return _baseball_scene(comp, teams, st, typ, sit)
+    return {}
+
+
 def fetch_scores(max_age=None, code=None):
     """Live scores for one league (default: the one on screen), by team (ESPN's free scoreboard).
     Keeps the last good copy if ESPN can't be reached."""
@@ -11539,6 +11630,7 @@ def fetch_scores(max_age=None, code=None):
             teams = comp.get("competitors") or []
             if len(teams) != 2:
                 continue
+            scene = _event_scene(sp, comp, teams, st, typ, sit) if state == "in" else {}   # display only: read off this same row
             sev_note_event(code, ev, comp, teams)      # memory-only note for the context recorder (never raises)
             # The team with the ball, by code (#318): ESPN's possession id matched to a competitor; '' when unknown.
             # (possessionText is the ball spot, "PHI 8", not who has it.) Display only.
@@ -11564,6 +11656,8 @@ def fetch_scores(max_age=None, code=None):
                         "wp": _wp(prob, me.get("homeAway")) if state == "in" else None,
                         "wp_play": (str(lp.get("id") or "")[:40] or None) if state == "in" else None,   # (#483) the play that wp belongs to
                         "brk": state == "in" and any(x in typ.get("name", "") for x in ("HALFTIME", "END_PERIOD", "END_OF_PERIOD"))}
+                if scene:                         # soccer pitch / baseball diamond facts (display only), the same for both sides
+                    info["scene"] = scene
                 if state == "in" and code in CB_STAT_SPORTS:   # (#348) shots etc. ESPN already sent: comeback model only
                     info["stats"], info["ostats"] = _cb_team_stats(me), _cb_team_stats(opp)
                 if sit_info:                      # football live situation (display only), seen from this team's side
@@ -13192,7 +13286,7 @@ def autosell_pass():
 # ---- the Raspberry Pi watcher (see watcher/combo_watcher.py) ----
 NTFY = "https://ntfy.sh"
 WATCHER_SYNCED = ("fast_score_off", "hedge_share_off", "bankroll", "ride", "tp_follow", "tp_auto", "tp_ladder", "refresh_secs", "auto_sell", "auto_cap",
-                  "flex_sell", "flex_learn", "flex_backstop", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "fullslate", "look_ahead_off", "ltt_sizing_off", "pooled_gate_off", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "resting_take_profit", "hold_veto_live", "slate_manage_live", "refused_tol_off", "dd_split_gate", "dd_split_gate_off", "slate_feed_off", "slate_manage_live_off", "live_posterior_off", "live_cut_off", "sell_retry_spring_off", "single_nudge_off", "evidence_pacing_off", "cell_skip_off", "shared_pool_off", "learned_guards", "mkt_hold",
+                  "flex_sell", "flex_learn", "flex_backstop", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "fullslate", "look_ahead_off", "ltt_sizing_off", "pooled_gate_off", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "resting_take_profit", "hold_veto_live", "slate_manage_live", "refused_tol_off", "dd_split_gate", "dd_split_gate_off", "slate_feed_off", "slate_manage_live_off", "live_posterior_off", "live_cut_off", "sell_retry_spring_off", "single_nudge_off", "evidence_pacing_off", "cell_skip_off", "shared_pool_off", "thin_edge_record_off", "learned_guards", "mkt_hold",
                   "auto_hedge", "hedge_cap", "prefer_hedge", "notify_value", "notify_price", "notify_cash", "notify_news",
                   "killer_mode", "maker_mode", "accept_pct", "size_min", "size_max", "budget", "include_live", "live_min",
                   "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "panel_live", "line_model",
@@ -17685,6 +17779,7 @@ def settings_page(all_games, days, counts):
                         + switch("ltt_sizing_off", "Turn OFF evidence-scaled sizing of live entries and resting sells (otherwise their stake, count and pacing start small and grow or shrink with the pooled record; every limit, floor and Pause stays the same)")
                         + switch("fast_score_off", "Turn OFF the fast live feed (otherwise scores and Kalshi prices are read every 2.5 to 5 seconds in the last minutes of a close game and for games where you hold a bet; turned off, the normal pace is back. It never changes a price, a limit or a safety check)")
                         + switch("cell_skip_off", "Turn OFF skipping losing bet types (otherwise Full auto leaves out new bets from a league and bet type, such as NBA combos, whose own settled record after fees is clearly negative; a small share still goes through so it can recover)")
+                        + switch("thin_edge_record_off", "Turn OFF the thin-league price recorder (otherwise the app notes, a few times a day per game, Kalshi's buy and sell prices beside the sportsbooks' fair chance for tennis, soccer, UFC and EuroLeague, only to measure whether any gap survives fees; it never buys, sells or changes a limit)")
                         + switch("shared_pool_off", "Turn OFF sharing (otherwise this planner and the other one swap anonymous what-worked counts, per league and bet type, plus public-market prices; nothing about your account, money, bets or who you are ever leaves, and the pooled numbers can only make Full auto leave out more losing bet types, never buy more)")
                         + switch("evidence_pacing_off", "Turn OFF evidence pacing (otherwise autopilot, the exit tuner, Smart Buy and the minimum-edge bars pace themselves by new settled results and by how sure the record is, not by the clock; every safety limit stays)")
                         + switch("hedge_share_off", "Turn OFF the per-game hedge choice (otherwise the app can hedge a bet when that beats both selling and holding, even if it locks in less than 95% of the sale offer; turned off, the old 95% rule is back)")
@@ -49007,6 +49102,131 @@ def pm_shadow_resolve(now=None, limit=50):
         return n
     except Exception as err:
         console_note(f"polymarket shadow resolve: {type(err).__name__}")
+        return 0
+
+
+# ================================================================ Thin-league edge recorder (measure only)
+# docs/design/new_profit_surfaces.md candidate 1. For the thin Kalshi winner markets the app already prices (tennis, soccer,
+# UFC, EuroLeague), note Kalshi's ask, bid and mid beside the sharp books' de-vigged fair chance, over time, in `thin_edge`.
+# NOTHING reads the table except tools/thin_league_edge_report.py (read-only) and the resolver below: no order, no sizing,
+# no gate, no page. It reuses only what the watcher's snapshot already holds (no extra Kalshi or odds-service request of its own
+# beyond the one public Kalshi series read the Polymarket shadow also makes). Every failure is swallowed. Prices are fractions of 1.
+# Kill switch `thin_edge_record_off` (default False = recording ON; True, junk or an unreadable settings file = off).
+# Write budget: one row per ticker per `every` seconds, at most `pass_rows` rows per pass, 90 days / 100,000 rows, one short transaction.
+TEE = {"leagues": ("tennis", "euroleague", "ufc", "soccer"),
+       "near": 24 * 3600,         # only a game kicking off within a day gets rows
+       "every": 900,              # at least this many seconds between two rows for the same ticker (the 24 h, 4 h, 1 h shape and more)
+       "pass_rows": 40,           # the write budget: never more than this many rows from one pass
+       "keep_days": 90, "max_rows": 100_000, "last": {}, "tbl": None}
+
+
+def te_on():
+    """Recording is allowed: the kill switch `thin_edge_record_off` reads a clean False/missing. Unreadable settings = off."""
+    try:
+        return kill_allows("thin_edge_record_off") is True
+    except Exception:
+        return False
+
+
+def _te_tables():
+    db = STORE.get("db")
+    if db is None or TEE["tbl"] is db:
+        return db is not None
+    ok = store_x("create table if not exists thin_edge(id integer primary key, ts real, league text, event text, ticker text, "
+                 "team text, ask real, bid real, mid real, fair real, sharp_line integer, src text, mins real, result integer)") is not None
+    ok = store_x("create index if not exists thin_edge_t on thin_edge(ticker, ts)") is not None and ok
+    ok = store_x("create index if not exists thin_edge_ts on thin_edge(ts)") is not None and ok
+    ok = store_x("create index if not exists thin_edge_res on thin_edge(result)") is not None and ok
+    if ok:
+        TEE["tbl"] = db
+    return ok
+
+
+def te_plan(games, now=None):
+    """Pure read of what the engine already holds (call it after attach_fair): one dict per side of every pre-game game in
+    the next day whose fair chance came from sportsbook lines. Never fetches, never raises, honours the per-ticker spacing and
+    the per-pass row budget (soonest kickoff first)."""
+    out = []
+    try:
+        now = now or time.time()
+        for e, sides in (games or {}).items():
+            try:
+                kt = dt.datetime.fromisoformat(str(KICKOFF.get(e)).replace("Z", "+00:00")).timestamp()
+            except ValueError:
+                continue
+            if kt <= now or kt - now > TEE["near"]:
+                continue
+            for s in sides:
+                lg = ticker_sport(s.get("ticker"))
+                if lg not in TEE["leagues"] or not s.get("src") or s.get("fair") is None or not s.get("p"):
+                    continue                      # no sharp line for it: nothing to compare Kalshi with
+                if now - TEE["last"].get(s["ticker"], 0) < TEE["every"]:
+                    continue
+                bid = s.get("bid")
+                bid = round(bid, 4) if isinstance(bid, (int, float)) and 0 < bid < 1 else None
+                out.append({"kt": kt, "league": lg, "event": e, "ticker": s["ticker"],
+                            "team": s.get("book_name") or s.get("pick"), "ask": round(s["p"], 4), "bid": bid,
+                            "mid": round((s["p"] + bid) / 2, 4) if bid is not None and bid <= s["p"] else None,
+                            "fair": round(s["fair"], 4), "sharp_line": 1 if s.get("sharp_line") else 0,
+                            "src": str(s["src"])[:40], "mins": round((kt - now) / 60, 1)})
+        out.sort(key=lambda r: r["kt"])
+        return out[:TEE["pass_rows"]]
+    except Exception as err:
+        console_note(f"thin edge plan: {type(err).__name__}")
+        return []
+
+
+def te_write(plan, now=None):
+    """Store the plan's rows in one short transaction. Returns rows written; never raises."""
+    try:
+        if not plan or not STORE.get("db") or not te_on() or not _te_tables():
+            return 0
+        now = now or time.time()
+        rows = [(now, r["league"], r["event"], r["ticker"], r["team"], r["ask"], r["bid"], r["mid"], r["fair"],
+                 r["sharp_line"], r["src"], r["mins"]) for r in plan[:TEE["pass_rows"]]]
+        with _SLOCK:
+            db = STORE["db"]
+            db.execute("begin")
+            try:
+                db.executemany("insert into thin_edge(ts, league, event, ticker, team, ask, bid, mid, fair, sharp_line, src, mins) "
+                               "values(?,?,?,?,?,?,?,?,?,?,?,?)", rows)
+                db.execute("delete from thin_edge where ts < ?", (now - TEE["keep_days"] * 86400,))
+                db.execute("delete from thin_edge where id <= (select max(id) from thin_edge) - ?", (TEE["max_rows"],))
+                db.execute("commit")
+            except Exception:
+                db.execute("rollback")
+                raise
+        for r in plan[:TEE["pass_rows"]]:
+            TEE["last"][r["ticker"]] = now
+        if len(TEE["last"]) > 5000:               # bounded memory: forget the oldest spacing marks
+            for t in sorted(TEE["last"], key=TEE["last"].get)[:2500]:
+                TEE["last"].pop(t, None)
+        return len(rows)
+    except Exception as err:
+        console_note(f"thin edge write: {type(err).__name__}")
+        return 0
+
+
+def te_resolve(now=None, limit=50):
+    """Mark rows of finished games won (1) or lost (0) from Kalshi's own settled results (-1 never settled after 3 days)."""
+    try:
+        if not te_on() or not STORE.get("db") or not _te_tables():
+            return 0
+        now = now or time.time()
+        tk = [r["ticker"] for r in store_rows("select ticker from thin_edge where result is null and ts < ? group by ticker "
+                                              "having max(ts + coalesce(mins, 0) * 60) < ? order by max(ts) desc limit ?",
+                                              (now - 4 * 3600, now - 4 * 3600, limit))]
+        res = fetch_results(tk) if tk else {}
+        n = 0
+        for t, out in res.items():
+            if out in ("yes", "no"):
+                store_x("update thin_edge set result=? where ticker=?", (1 if out == "yes" else 0, t))
+                n += 1
+        store_x("update thin_edge set result=-1 where result is null and ts < ? and ts + coalesce(mins, 0) * 60 < ?",
+                (now - 3 * 86400, now - 3 * 86400))
+        return n
+    except Exception as err:
+        console_note(f"thin edge resolve: {type(err).__name__}")
         return 0
 
 
