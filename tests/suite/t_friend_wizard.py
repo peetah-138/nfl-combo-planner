@@ -192,7 +192,7 @@ def D():
     r = E.fw_key_save(SECRET_ID, SECRET_PEM)
     ok("D7 a refused first key leaves no key behind", r[0] is False and not os.path.exists(E.KEYFILE) and E.CFG.get("kalshi_key_id") == "")
     ok("D8 the answers never carry a balance", "balance" not in json.dumps(E.fw_view()).lower() or "balance" in json.dumps(E.fw_view()["share_never"]).lower())
-    seg = func_src("fw_key_save") + func_src("fw_key_check") + func_src("fw_finish")
+    seg = func_src("fw_key_save") + func_src("fw_key_check") + func_src("fw_finish") + func_src("_fw_finish")
     prints = [l for l in seg.splitlines() if "print(" in l]
     ok("D9 every print in the key and finish code names only a plain phrase or an error type",
        prints and all(not re.search(r"\b(pem|kid|key_id|old_pem|err\b(?!\)|\.)|limits|clean)\b", re.sub(r'"[^"]*"', "", l.replace("type(err).__name__", ""))) for l in prints), prints)
@@ -244,14 +244,14 @@ def G():
     started()
     real = E.fw_finish
     # 1. the wizard starts Full auto without the tick
-    m1 = mutated("fw_finish", "ack = risk_ack is True", "ack = True")
+    m1 = mutated("_fw_finish", "ack = risk_ack is True", "ack = True")
     ok("G1 mutant: ack always true is built", m1 is not None)
     if m1:
         started(); E.fw_finish = m1
         r = E.fw_finish(None, risk_ack=False, now=NOW); E.fw_finish = real
         ok("G1 caught: that mutant would start Full auto with no tick (and the real one does not)", r[2]["auto"] is True)
         started(); ok("G1b the real one with no tick stays off", E.fw_finish(None, risk_ack=False, now=NOW)[2]["auto"] is False)
-    m2 = mutated("fw_finish", "ack = risk_ack is True", "ack = bool(risk_ack)")
+    m2 = mutated("_fw_finish", "ack = risk_ack is True", "ack = bool(risk_ack)")
     if m2:
         started(); E.fw_finish = m2
         r = E.fw_finish(None, risk_ack="no", now=NOW); E.fw_finish = real
@@ -297,7 +297,7 @@ def G():
     kept = E._fa_caution_eval(st, [], None, NOW + 13 * 86400)["level"]
     ok("G6 caught: without the hold the first 2 weeks would ease up early", eased < kept)
     # 7. kill switch ignored
-    m7 = mutated("fw_finish", 'if kill_allows("friend_auto_off") is not True:', "if False:")
+    m7 = mutated("_fw_finish", 'if kill_allows("friend_auto_off") is not True:', "if False:")
     if m7:
         started(); settings({"friend_auto_off": True}); E.fw_finish = m7
         r = E.fw_finish(None, risk_ack=True, now=NOW); E.fw_finish = real
@@ -313,7 +313,7 @@ def G():
     else:
         ok("G8 mutant built", False)
     # 9. sharing default off
-    m9 = mutated("fw_finish", "sharing = True if share is None else", "sharing = False if share is None else")
+    m9 = mutated("_fw_finish", "sharing = True if share is None else", "sharing = False if share is None else")
     if m9:
         started(); E.fw_finish = m9
         E.fw_finish(None, risk_ack=True, now=NOW); E.fw_finish = real
@@ -388,7 +388,7 @@ def Rev():
     os.environ.pop("CW_FRIEND_SETUP", None); install()
     ok("I3 caught: without the invite check in fw_start an uninvited copy could start", m is not None and m(NOW)[0] is True and E.fw_start(NOW)[0] is False)
     open(E._fw_path(), "w").write(json.dumps({"friend": True}))
-    m = mut_multi("fw_finish", [('        if not fw_invited():\n            return False, "This copy isn\'t set up for a friend, so the first-run setup is off.", {"auto": False}\n', "")])
+    m = mut_multi("_fw_finish", [('        if not fw_invited():\n            return False, "This copy isn\'t set up for a friend, so the first-run setup is off.", {"auto": False}\n', "")])
     ok("I4 caught: without the invite check in fw_finish an uninvited copy could turn Full auto on", m is not None and m(None, risk_ack=True, now=NOW)[2]["auto"] is True)
     install(); open(E._fw_path(), "w").write(json.dumps({"friend": True}))
     ok("I4b (after the caught mutant) the real one refuses", E.fw_finish(None, risk_ack=True, now=NOW)[2]["auto"] is False and E.fa_state()["on"] is False)
@@ -397,13 +397,13 @@ def Rev():
     started(); E.fw_finish({"bank": 70}, risk_ack=False, now=NOW)
     r = E.fw_finish({"bank": 900}, risk_ack=True, now=NOW)
     ok("I5 after a finish without the tick, a later finish with it is refused: no Full auto, limits not reset", r[0] is False and r[2]["auto"] is False and E.fa_state()["on"] is False and E.fa_state()["bank"] == 70)
-    m = mut_multi("fw_finish", [('        if st["auto_started"] or st["done"]:', '        if st["auto_started"]:')])
+    m = mut_multi("_fw_finish", [('        if st["auto_started"] or st["done"]:', '        if st["auto_started"]:')])
     started(); E.fw_finish({"bank": 70}, risk_ack=False, now=NOW)
     ok("I6 caught: without the done check the second finish would arm Full auto", m is not None and m({"bank": 900}, risk_ack=True, now=NOW)[2]["auto"] is True)
     started(); E.store_x("insert into panel(day,mode,ts,status,body) values(?,?,?,?,?)", ("2026-01-01", "real", 1.0, "approved", json.dumps({"items": [{"id": "x"}]})))
     r = E.fw_finish({"bank": 900}, risk_ack=True, now=NOW)
     ok("I7 once a real bet exists the setup is refused: no overridden gate, no Full auto, limits untouched", r[0] is False and E.fa_state()["on"] is False and E.fa_state()["bank"] != 900)
-    m = mut_multi("fw_finish", [("        if not fw_fresh():", "        if False:")])
+    m = mut_multi("_fw_finish", [("        if not fw_fresh():", "        if False:")])
     ok("I8 caught: without the fresh check a used copy would get Full auto past the paper gate", m is not None and m({"bank": 120}, risk_ack=True, now=NOW)[2]["auto"] is True)
     ok("I9 the watcher refuses the start and finish taps from anything but the Mac itself",
        re.search(r'if a in \("friend_start", "friend_finish"\) and not local:\s+return', WAT) is not None and
@@ -411,21 +411,41 @@ def Rev():
     # --- 3: key replace guard + validate before write
     install(); seen = []
     def stub(*a, **k):
-        seen.append((E.KEYFILE, E.CFG.get("kalshi_key_id"), open(real).read() if os.path.exists(real) else None))
+        seen.append((E.KEYFILE, E.CFG.get("kalshi_key_id"), open(real).read() if os.path.exists(real) else None, k.get("key_file"), k.get("key_id")))
         return R(True)
     real = E.KEYFILE
     E._signed = lambda *a, **k: R(True)
     E.fw_start(NOW); E.fw_key_save("firstkeyid-1111", SECRET_PEM)
-    first_pem = open(real).read()
+    first_pem = open(real).read(); firstid = E.CFG["kalshi_key_id"]
     E._signed = stub
     other = SECRET_PEM.replace(SECRET_PEM.split("\n")[1], base64.b64encode(bytes.fromhex("302e020100300506032b657004220420") + os.urandom(32)).decode())
     r = E.fw_key_save("secondkeyid-2222", other)
-    ok("I10 the new key is tried from a side file; the live file and ID are untouched while Kalshi decides",
-       r[0] is True and seen and seen[0][0] != real and seen[0][1] == "secondkeyid-2222" and seen[0][2] == first_pem and open(real).read().strip() == other.strip() and E.CFG["kalshi_key_id"] == "secondkeyid-2222")
-    m = mut_multi("fw_key_save", [("        KEYFILE = side ", "        pass ")])
+    ok("I10 the new key is checked by signing ONE request with it (side file and ID given to the request); no global is repointed, and the live file and ID are untouched while Kalshi decides",
+       r[0] is True and seen and seen[0][0] == real and seen[0][1] == firstid and seen[0][2] == first_pem and seen[0][3] != real and seen[0][4] == "secondkeyid-2222"
+       and open(real).read().strip() == other.strip() and E.CFG["kalshi_key_id"] == "secondkeyid-2222", seen)
+    m = mut_multi("fw_key_save", [("            r = _signed(", "            CFG[\"kalshi_key_id\"] = kid\n            r = _signed(")])
+    seen.clear(); E._signed = stub; idnow = E.CFG["kalshi_key_id"]
+    m("thirdkeyid-3333", SECRET_PEM); E.CFG["kalshi_key_id"] = idnow
+    ok("I11 caught: repointing the live ID while the check runs (other threads would sign with the candidate) is seen", m is not None and seen and seen[0][1] != idnow)
+    m = mut_multi("fw_key_save", [(", key_file=side, key_id=kid)", ")")])
     seen.clear(); E._signed = stub
-    m("thirdkeyid-3333", SECRET_PEM)
-    ok("I11 caught: signing with the live file instead of the side file would test the wrong key", m is not None and seen and seen[0][0] == real)
+    m("fourthkeyid-4444", SECRET_PEM)
+    ok("I11b caught: a check that signs with the live key instead of the candidate is seen", m is not None and seen and seen[0][3] is None)
+    seen.clear()
+    class _Resp:
+        ok = True; status_code = 200; headers = {}; text = ""
+    got = {}
+    ns = dict(E.__dict__); exec(func_src("_signed"), ns)
+    ns["requests"] = type("Q", (), {"request": staticmethod(lambda method, url, **kw: (got.update(kw), _Resp())[1])})
+    ns["deprecation_check"] = lambda *a, **k: None
+    side_f = os.path.join(E.HERE, "cand.pem"); open(side_f, "w").write(SECRET_PEM + "\n")
+    E.CFG["kalshi_key_id"] = "livekeyid-0000"
+    try:
+        ns["_signed"]("GET", "/portfolio/balance", key_file=side_f, key_id="candkeyid-9999")
+        ok("I11c _signed with a candidate file and ID signs that one request with them, nothing global changes",
+           got.get("headers", {}).get("KALSHI-ACCESS-KEY") == "candkeyid-9999" and E.CFG["kalshi_key_id"] == "livekeyid-0000", got.get("headers"))
+    except Exception as err:
+        ok("I11c _signed with a candidate key", False, type(err).__name__)
     E._signed = lambda *a, **k: R(False, 401)
     before = open(real).read(); idb = E.CFG["kalshi_key_id"]
     r = E.fw_key_save("badkeyid-4444", SECRET_PEM)
@@ -474,7 +494,7 @@ def Rev():
     started(); E.fw_finish(None, risk_ack=True, now=NOW)
     ok("I21 truly absent still defaults to ON", E.fw_share_on() is True)
     ok("I22 the watcher hands a junk share value through as junk (not as 'not given')", 'share=d.get("share") if d.get("share") is not None else None' in WAT and 'isinstance(d.get("share"), bool) else None' not in WAT)
-    m = mut_multi("fw_finish", [("(share if isinstance(share, bool) else False)", "(share if isinstance(share, bool) else True)")])
+    m = mut_multi("_fw_finish", [("(share if isinstance(share, bool) else False)", "(share if isinstance(share, bool) else True)")])
     started()
     ok("I23 caught: a junk value treated as ON would share", m is not None and (m(None, risk_ack=True, share="yes", now=NOW), E.fw_state()["share"])[1] is True)
     # --- 6: settings switch
@@ -496,5 +516,100 @@ def Rev():
     ok("I30 the wizard's Full auto still sits behind the same limits (cap, loss limit) the friend set", st["cap"] == 5 and st["day_loss"] == 5 and st["max_open"] == 3)
 
 
-for n, f in (("A", A), ("B", B), ("C", C), ("D", D), ("E", Ef), ("F", F), ("G", G), ("H", H), ("I", Rev)):
+def Pool():
+    """Review round 3: the sharing choice is real. A friend who picks sharing OFF (wizard or the Settings switch), who has not finished
+    setup, or whose friend file is unreadable sends nothing to the shared pool and uses nothing from it. Plus the one-finish-at-a-time lock."""
+    cells = lambda now: E.sp_cells_from_rows([{"kind": "combo", "league": "nba", "cost": 5.0, "back": 2.0, "closed": now - (i % 10) * 86400 - 60} for i in range(30)], now)
+    calls = {"ticks": 0}
+    def read_ticks(*a, **k):
+        calls["ticks"] += 1
+        return [], [], 0
+    def pool_home(friend=None, share=True, finish=True):
+        """A fresh copy with a plain-folder pool; `friend` None = no friend file at all."""
+        install(); settings()
+        folder = tempfile.mkdtemp()
+        json.dump({"dir": folder}, open(os.path.join(E.HERE, "combo_sharedpool.json"), "w"))
+        E.SP_RUN.update(pack=None, pack_at=None)
+        E.sp_ledger_cells = cells; E.lr_path = lambda: os.path.join(E.HERE, "none.db"); E.sp_read_ticks = read_ticks
+        if friend:
+            E.fw_start(NOW)
+            if finish:
+                E.fw_finish(None, risk_ack=True, share=share, now=NOW)
+        return folder
+    def sent(folder):
+        return [os.path.join(d, x) for d, _s, fs in os.walk(folder) for x in fs]
+    def tick(folder):
+        calls["ticks"] = 0
+        st = E.sp_tick(NOW)
+        return st, sent(folder)
+    f = pool_home()
+    st, files = tick(f)
+    ok("P1 a copy with no friend file shares as before (the pool still works)", E.sp_on() is True and st.get("sent") is True and files, (st, files))
+    f = pool_home(True, share=True)
+    st, files = tick(f)
+    ok("P2 a finished friend who chose to share: the pool sends", E.fw_pool_blocked() is False and E.sp_on() is True and st.get("sent") is True and files, (st, files))
+    f = pool_home(True, share=False)
+    st, files = tick(f)
+    ok("P3 a friend who picked sharing OFF in the wizard: nothing prepared, nothing sent, ticks never even read",
+       E.fw_state()["share"] is False and E.sp_on() is False and not st.get("sent") and not files and E.sp_export(NOW) == {} and calls["ticks"] == 0, (st, files))
+    ok("P3b ... and sp_sync itself refuses to push a batch handed to it", E.sp_sync(NOW, {"cells": 1, "files": {}}).get("sent") is False and not sent(f))
+    ok("P3c ... and the pooled analysis is not used either (the pooled cells are off with the pool)", E.sp_on() is False and E.sp_skip_cells(NOW) == {})
+    f = pool_home(True, share=True)
+    E.fw_share_set(False)
+    st, files = tick(f)
+    ok("P4 the Settings switch: tapped OFF after setup, the pool stops at once", E.sp_on() is False and not st.get("sent") and not files and calls["ticks"] == 0, (st, files))
+    E.fw_share_set(True)
+    st, files = tick(f)
+    ok("P4b ... and tapped back ON it sends again", E.sp_on() is True and st.get("sent") is True and files, (st, files))
+    f = pool_home(True, share="yes")
+    ok("P5 a junk share value from the wizard means off", E.fw_state()["share"] is False and E.sp_on() is False and not tick(f)[1])
+    f = pool_home(True, finish=False)
+    ok("P5b a friend who has not finished setup shares nothing yet", E.sp_on() is False and not tick(f)[1])
+    f = pool_home(True, share=True)
+    open(E._fw_path(), "w").write("{not json")
+    ok("P5c an unreadable friend file fails closed: nothing shared", E.fw_pool_blocked() is True and E.sp_on() is False and not tick(f)[1])
+    open(E._fw_path(), "w").write(json.dumps({"friend": True, "done": True, "share": 1}))
+    ok("P5d a friend file whose share is not a clean true fails closed", E.sp_on() is False)
+    f = pool_home(True, share=True)
+    settings({"shared_pool_off": True})
+    ok("P6 the shared_pool_off kill switch still wins for a friend who chose to share", E.fw_pool_blocked() is False and E.sp_on() is False and not tick(f)[1])
+    # mutants
+    f = pool_home(True, share=False)
+    m = mutated("sp_on", " and not fw_pool_blocked()", "")
+    ok("P7 caught: sp_on that ignores the friend's choice would let a no-sharing friend upload", m is not None and m() is True and E.sp_on() is False)
+    m = mutated("fw_pool_blocked", 'return bool(raw.get("friend")) and not fw_share_on()', "return False")
+    ok("P8 caught: a blocked check that never blocks lets a no-sharing friend upload", m is not None and m() is False and E.fw_pool_blocked() is True)
+    m = mutated("fw_pool_blocked", "    if not isinstance(raw, dict):\n        return True\n", "    if not isinstance(raw, dict):\n        return False\n")
+    open(E._fw_path(), "w").write("[1]")
+    ok("P9 caught: an unreadable friend file must not read as 'not a friend'", m is not None and m() is False and E.fw_pool_blocked() is True)
+    install()
+    ok("P10 a copy with no friend file is untouched: not blocked, the pool stays on", E.fw_pool_blocked() is False and E.sp_on() is True)
+    ok("P11 the share text is accurate: counts and public prices, never keys, balances, positions, stakes or identity",
+       any("Public market prices" in x for x in E.FW_SHARE_SENDS) and not any(w in " ".join(E.FW_SHARE_SENDS).lower() for w in ("nothing else", "key", "balance", "position", "stake")) and len(E.FW_SHARE_NEVER) == 4)
+    # --- finish: one at a time
+    import threading as _t
+    def race(mod):
+        started(); real_set = E.fa_set; n = {"on": 0}
+        def slow(on, *a, **k):
+            if on is True:
+                n["on"] += 1
+            time.sleep(0.25)
+            return real_set(on, *a, **k)
+        E.fa_set = slow
+        out = []
+        ts = [_t.Thread(target=lambda: out.append((mod or E.fw_finish)(None, risk_ack=True, now=NOW))) for _ in range(2)]
+        try:
+            [t.start() for t in ts]; [t.join() for t in ts]
+        finally:
+            E.fa_set = real_set
+        return n["on"], out
+    n, out = race(None)
+    ok("P12 two finishes at once: only one turns Full auto on, the other is refused", n == 1 and sum(1 for r in out if r[2]["auto"]) == 1, (n, out))
+    m = mutated("fw_finish", "    with FW_FINISH_LOCK:\n        return _fw_finish(limits, risk_ack, share, now)\n", "    return _fw_finish(limits, risk_ack, share, now)\n")
+    n2, out2 = race(m) if m else (0, [])
+    ok("P13 caught: without the lock both finishes pass the checks and Full auto is started twice", m is not None and n2 == 2, (n2, out2))
+    ok("P14 the lock is a real lock around the whole finish", "FW_FINISH_LOCK = threading.Lock()" in ENG)
+
+
+for n, f in (("A", A), ("B", B), ("C", C), ("D", D), ("E", Ef), ("F", F), ("G", G), ("H", H), ("I", Rev), ("P", Pool)):
     section(n, f)

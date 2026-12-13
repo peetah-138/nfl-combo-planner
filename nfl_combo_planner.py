@@ -15317,16 +15317,17 @@ def kalshi_send(method, path, body=None, params=None):
     return r.json() if r.content else None
 
 
-def _signed(method, path, body=None, params=None, timeout=20):
-    """One signed request to Kalshi with this device's key. Returns the response, whatever its status."""
+def _signed(method, path, body=None, params=None, timeout=20, key_file=None, key_id=None):
+    """One signed request to Kalshi with this device's key. Returns the response, whatever its status. `key_file` and `key_id` (both
+    given only by the friend setup's key check) sign this ONE request with a candidate key, without touching the live key or ID."""
     import base64
     if method != "GET" and role_backup():           # the Pi: nothing that could trade ever leaves this device
         raise KalshiRefused("this device is the alerts-only backup, so it never trades", 403, "app_backup")
-    key_id = CFG.get("kalshi_key_id", "").strip()
+    key_id = (key_id if key_id is not None else CFG.get("kalshi_key_id", "")).strip()
     full = "/trade-api/v2" + path
     ts = str(int(time.time() * 1000))
     try:                                           # nothing has been sent yet: a failure here is a plain refusal
-        with open(KEYFILE, encoding="utf-8") as f:
+        with open(key_file or KEYFILE, encoding="utf-8") as f:
             key = load_private_key(f.read())
         sig = base64.b64encode(sign(key, (ts + method + full).encode())).decode()
     except Exception as err:
@@ -27853,8 +27854,9 @@ FW_DEFAULTS = {"bank": 50, "cap": 5, "day_loss": 5, "streak": 3, "max_open": 3} 
 FW_NEWCOMER_DAYS = 14        # first 2 weeks: the smallest size level (25%), however the early bets go
 FW_RISK_TEXT = ("This runs by itself and buys and sells for me. I can lose all of the money I allow it, "
                 "and nobody has promised I will make money.")
-FW_SHARE_SENDS = ("Counts of wins and losses for each kind of bet in each league (for example: NBA singles, 3 won, 5 lost).",
-                  "Nothing else. It is mixed with other people's counts and small groups are left out.")
+FW_SHARE_SENDS = ("Counts of wins and losses for each kind of bet in each league, with no names or amounts (for example: NBA singles, 3 won, 5 lost).",
+                  "Public market prices that anyone can see on Kalshi (not your orders).",
+                  "It is mixed with other people's numbers and small groups are left out. What comes back can only make Full auto skip more losing kinds of bets, never buy more.")
 FW_SHARE_NEVER = ("Your Kalshi key or key ID", "Your balance or how much money you have", "Which bets you hold or what you staked",
                   "Who you are, your name, email or this computer")
 FW_KEY_ID_RX = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{6,63}")
@@ -28000,7 +28002,6 @@ def fw_key_save(key_id, pem, test=True, replace=False):
     ok, msg = fw_key_check(key_id, pem)
     if not ok:
         return False, msg
-    global KEYFILE
     kid = str(key_id).strip()
     real, side = KEYFILE, KEYFILE + ".new"
     old_id = CFG.get("kalshi_key_id", "")
@@ -28011,18 +28012,13 @@ def fw_key_save(key_id, pem, test=True, replace=False):
         return False, "Couldn't save the key on this Mac. Nothing was changed."
     good, status = True, 0
     if test:
-        KEYFILE = side                                       # the check signs with the NEW key; the live file is not touched yet
-        CFG["kalshi_key_id"] = kid
-        try:
-            r = _signed("GET", "/portfolio/balance", timeout=15)
+        try:                                                 # the check signs THIS request with the NEW key; no global (live key, ID) is touched
+            r = _signed("GET", "/portfolio/balance", timeout=15, key_file=side, key_id=kid)
             good = bool(getattr(r, "ok", False))
             status = int(getattr(r, "status_code", 0) or 0)
         except Exception as err:
             print("friend setup: Kalshi check failed:", type(err).__name__, flush=True)
             good, status = False, 0
-        finally:
-            KEYFILE = real
-            CFG["kalshi_key_id"] = old_id
     if not good:
         try:
             os.unlink(side)
@@ -28043,7 +28039,16 @@ def fw_key_save(key_id, pem, test=True, replace=False):
     return True, "Kalshi connected." if test else "Key saved."
 
 
+FW_FINISH_LOCK = threading.Lock()
+
+
 def fw_finish(limits=None, risk_ack=False, share=None, now=None):
+    """One finish at a time: two taps at once can't both pass the checks. (See _fw_finish for what it does.)"""
+    with FW_FINISH_LOCK:
+        return _fw_finish(limits, risk_ack, share, now)
+
+
+def _fw_finish(limits=None, risk_ack=False, share=None, now=None):
     """The wizard's last step. Saves his limits (or the small defaults), his sharing choice, and, ONLY with the risk tick, a fresh
     friend profile, and the kill switch off, starts Full auto. No tick, or any refusal: everything else is saved and Full auto stays
     OFF. Returns (ok, message, extra) where extra says whether Full auto is now on. Never raises."""
@@ -28097,6 +28102,18 @@ def fw_share_on():
     Unreadable or odd = off. (The switch only stores the choice until the sharing code exists.)"""
     st = fw_state()
     return bool(st["friend"] and st["done"] and st["share"])
+
+
+def fw_pool_blocked():
+    """True when this is a friend install that has NOT chosen to share (setup unfinished, sharing off, junk, or an unreadable
+    friend file): the shared pool then neither sends nor uses anything. A copy with no friend file is not a friend: unchanged."""
+    p = _fw_path()
+    if not os.path.exists(p):
+        return False
+    raw = load_json(p, None)
+    if not isinstance(raw, dict):
+        return True
+    return bool(raw.get("friend")) and not fw_share_on()
 
 
 def fw_share_set(on):
@@ -61164,7 +61181,7 @@ SP_PACK_CELL_F = ("type", "league", "n", "wins", "days", "installs", "mean", "se
 def sp_on():
     """True when the shared pool may act. Kill switch `shared_pool_off`: True/junk/unreadable = off (nothing leaves, nothing is used)."""
     try:
-        return kill_allows("shared_pool_off") is True
+        return kill_allows("shared_pool_off") is True and not fw_pool_blocked()
     except Exception:
         return False
 
