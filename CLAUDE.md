@@ -1443,8 +1443,8 @@ Tests: `t_buypath482.py` (date window, full-game-total names, `line_pass` refusa
 #### Full auto: the real master switch, OFF by default (issue #7)
 
 **Friend first-run wizard (`fw_*`, `combo_friend.json`).** Welcome, Kalshi key (only entered on the Mac itself; checked with one
-read-only call; the old key is put back if Kalshi says no), limits (small defaults filled in), one risk tick, sharing (ON by
-default, one tap off, stored only until the exporter exists), go. Limits are written through `fa_set(limits=...)`, so they clamp
+read-only call; the candidate key signs that one request from a side file, no global is repointed; the old key file is backed up to `.bak` and put back, and success is reported only once the new ID is read back from disk), limits (small defaults filled in), one risk tick, sharing (ON by
+default, one tap off; it gates the shared pool: `sp_on()` also requires `not fw_pool_blocked()`, which blocks an invited copy until a finished friend profile has `share` true, and fails closed on a missing/odd/unreadable friend file; Pete's own uninvited copy is unchanged), go. Limits are written through `fa_set(limits=...)`, so they clamp
 exactly like Settings. Nothing about the key, key id, balance or bets is ever logged or returned. No tick = everything saved,
 Full auto stays OFF (it is not conf-paused: the web page has no resume tap). Tests: `tests/suite/t_friend_wizard.py`.
 
@@ -6646,7 +6646,7 @@ Small fixes found in the reviews of release 196 and the two PRs before it. No ne
 - The Results day bar cannot fail on an unknown bet status.
 - The evidence-pacing backstop restarts its clock after it hands a look to the old timer (it used to stay stale and never pace again).
 - A double down's exploration spend is kept under its own key, so a sale's release on the same combo cannot drop it.
-- FRIEND_SETUP.md says sharing will default on once it is built, and that it is not built yet.
+- FRIEND_SETUP.md now says the sharing switch controls the shared pool.
 
 ROADMAP: none
 

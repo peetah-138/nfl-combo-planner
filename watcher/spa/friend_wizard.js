@@ -43,7 +43,7 @@ async function fwFinish(b){btnBusy(b,'Saving');try{const r=await api('/app/api/a
 async function fwBoot(){if(FW.skipped||document.getElementById('fw'))return;let v;try{v=await api('/app/api/friend');}catch(e){return;}
  FW.info=v||null;if(!v||v.show!==true)return;FW.view=v;FW.share=true;FW.step=v.friend?1:0;fwDraw();}
 
-/* Settings row: the one-tap sharing switch, shown only once a friend's setup is finished. Only the choice is stored. */
+/* Settings row: the one-tap sharing switch, shown only once a friend's setup is finished. The choice gates the shared pool on the server. */
 function fwShareRow(){const i=FW.info;if(!i||i.friend!==true||i.done!==true)return '';
- return `<label class="srow"><div class="l"><b>Share anonymous win and loss counts</b><small>Counts only, mixed with other people's. Never your key, your money, your bets or who you are.</small></div><input type="checkbox" switch class="tg" ${i.share?'checked':''} onchange="fwShareTap(this)"></label>`;}
+ return `<label class="srow"><div class="l"><b>Share anonymous results</b><small>Win and loss counts per kind of bet, public prices and scores, and a random install number. Never your key, your money, your bets or who you are.</small></div><input type="checkbox" switch class="tg" ${i.share?'checked':''} onchange="fwShareTap(this)"></label>`;}
 async function fwShareTap(el){const on=el.checked;try{const r=await api('/app/api/act',{a:'friend_share_set',on:on});if(r&&r.ok){FW.info.share=r.share===true;}else{el.checked=!on;}}catch(e){el.checked=!on;}}

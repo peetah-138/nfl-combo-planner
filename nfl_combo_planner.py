@@ -27857,6 +27857,14 @@ def _fa_note(st, ev, now=None, **kw):
     del h[:-20]
 
 
+def _fa_newcomer_hold(st, now):
+    """True while a friend profile is inside its first 2 weeks (the smallest-size hold). Anything odd = not held (the normal rules apply)."""
+    try:
+        return st.get("friend_profile") is True and float(st.get("newcomer_until") or 0) > now
+    except (TypeError, ValueError):
+        return False
+
+
 def fa_set(on, override=False, reset_brake=False, limits=None, now=None, explicit_on=True):
     """Pete's switch. (ok, message, extra). Off is always allowed. On needs this Mac able to trade (never the Pi), and
     the paper gate passed or override=True (the 'override the paper gate' confirmation); which one is recorded."""
@@ -27918,15 +27926,17 @@ def fa_set(on, override=False, reset_brake=False, limits=None, now=None, explici
                 _fa_note(st, "on", now, gate=gate)
             if reset_brake:
                 st["brake"], st["reset_at"] = None, round(now)
-                st["caution"] = {"level": 0, "base_at": round(now), "since": 0, "why": ""}
-                _fa_note(st, "caution", now, text="You reset it: back to normal.", level=0)
+                if not _fa_newcomer_hold(st, now):           # a friend's first 2 weeks stay at the smallest size: Reset can't undo that
+                    st["caution"] = {"level": 0, "base_at": round(now), "since": 0, "why": ""}
+                    _fa_note(st, "caution", now, text="You reset it: back to normal.", level=0)
         else:
             if st.get("on") is True:
                 _fa_note(st, "off", now)
             st["on"] = False
             if reset_brake:
                 st["brake"], st["reset_at"] = None, round(now)
-                st["caution"] = {"level": 0, "base_at": round(now), "since": 0, "why": ""}
+                if not _fa_newcomer_hold(st, now):           # a friend's first 2 weeks stay at the smallest size: Reset can't undo that
+                    st["caution"] = {"level": 0, "base_at": round(now), "since": 0, "why": ""}
     _fa_update(fn)
     if refused:
         return False, "Full auto is off, so nothing was changed. Use Turn on if you want it running.", {}
@@ -27949,9 +27959,10 @@ FW_DEFAULTS = {"bank": 50, "cap": 5, "day_loss": 5, "streak": 3, "max_open": 3} 
 FW_NEWCOMER_DAYS = 14        # first 2 weeks: the smallest size level (25%), however the early bets go
 FW_RISK_TEXT = ("This runs by itself and buys and sells for me. I can lose all of the money I allow it, "
                 "and nobody has promised I will make money.")
-FW_SHARE_SENDS = ("Counts of wins and losses for each kind of bet in each league, with no names or amounts (for example: NBA singles, 3 won, 5 lost).",
-                  "Public market prices that anyone can see on Kalshi (not your orders).",
-                  "It is mixed with other people's numbers and small groups are left out. What comes back can only make Full auto skip more losing kinds of bets, never buy more.")
+FW_SHARE_SENDS = ("Counts for each kind of bet in each league: how many bets, how many won, the total return summed per group and how many days it spans. No names, no bet-by-bet records and no amounts you staked.",
+                  "Public market prices and public game scores, the same numbers anyone can see on Kalshi and ESPN (not your orders).",
+                  "A random install number made up on this computer, so one copy is not counted twice. It is not tied to your name, email or Kalshi account.",
+                  "What comes back is mixed with other people's numbers, with small groups left out, and it can only make Full auto skip more losing kinds of bets, never buy more.")
 FW_SHARE_NEVER = ("Your Kalshi key or key ID", "Your balance or how much money you have", "Which bets you hold or what you staked",
                   "Who you are, your name, email or this computer")
 FW_KEY_ID_RX = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{6,63}")
@@ -28123,13 +28134,35 @@ def fw_key_save(key_id, pem, test=True, replace=False):
             return False, ("Kalshi didn't accept this key. Check the Key ID matches the key file, and that the key has read and "
                            "write access.")
         return False, "Couldn't reach Kalshi just now, so the key was not saved. Check the internet connection and try again."
+    bak, had_old = real + ".bak", os.path.exists(real)
     try:
+        if had_old:                                          # the old key is kept (private) so a failed swap, or a replace, can always go back
+            with open(real, "rb") as fo:
+                _fw_write_private(bak, fo.read())
         os.replace(side, real)
         CFG["kalshi_key_id"] = kid
         save_cfg()
+        keys = load_json(KEYS_SAVED, {})                     # save_cfg swallows write errors: success is only reported when the new ID is really on disk
+        if not (isinstance(keys, dict) and keys.get("kalshi_key_id") == kid):
+            raise OSError("key id not saved")
     except Exception as err:
         print("friend setup: couldn't save the key:", type(err).__name__, flush=True)
         CFG["kalshi_key_id"] = old_id
+        try:
+            if had_old and os.path.exists(bak):
+                os.replace(bak, real)                        # the old key file goes back exactly as it was
+            elif not had_old:
+                os.unlink(real)
+        except OSError:
+            pass
+        try:
+            os.unlink(side)
+        except OSError:
+            pass
+        try:
+            save_cfg()
+        except Exception:
+            pass
         return False, "Couldn't save the key on this Mac. Nothing was changed."
     return True, "Kalshi connected." if test else "Key saved."
 
@@ -28193,22 +28226,27 @@ def _fw_finish(limits=None, risk_ack=False, share=None, now=None):
 
 
 def fw_share_on():
-    """Whether this install shares its anonymous counts: only a finished friend profile whose saved choice is a clean true.
-    Unreadable or odd = off. (The switch only stores the choice until the sharing code exists.)"""
+    """Whether this install shares with the shared pool: only a finished friend profile whose saved choice is a clean true.
+    Unreadable or odd = off. sp_on() (the pool's one gate) asks fw_pool_blocked(), which uses this."""
     st = fw_state()
     return bool(st["friend"] and st["done"] and st["share"])
 
 
 def fw_pool_blocked():
-    """True when this is a friend install that has NOT chosen to share (setup unfinished, sharing off, junk, or an unreadable
-    friend file): the shared pool then neither sends nor uses anything. A copy with no friend file is not a friend: unchanged."""
+    """True when the shared pool must stay shut because this is (or is being set up as) a friend copy that has NOT clearly chosen to
+    share: an invited copy (CW_FRIEND_SETUP or the invite file) before, during or after skipping the setup, a friend file that is
+    missing on an invited copy, unreadable, or odd (no `friend` key, junk values), or sharing turned off. Only a clean, finished
+    friend profile with share == true opens it. A copy that is not invited and has no friend file (the owner's own) is unchanged."""
     p = _fw_path()
+    invited = fw_invited()
     if not os.path.exists(p):
-        return False
+        return invited
     raw = load_json(p, None)
     if not isinstance(raw, dict):
         return True
-    return bool(raw.get("friend")) and not fw_share_on()
+    if raw.get("friend") is False and not invited:           # only an explicit, clean "not a friend" on a plain copy
+        return False
+    return not fw_share_on()
 
 
 def fw_share_set(on):

@@ -220,7 +220,7 @@ def Ef():
     ok("E8 sharing is independent of the tick (declined tick, default share still ON)", E.fw_share_on() is True)
     v = E.fw_view()
     ok("E9 the preview says what is sent and what never is, in plain words",
-       any("Counts of wins and losses" in s for s in v["share_sends"]) and len(v["share_never"]) == 4 and any("key" in s.lower() for s in v["share_never"]) and any("balance" in s.lower() for s in v["share_never"]))
+       any("how many won" in s for s in v["share_sends"]) and len(v["share_never"]) == 4 and any("key" in s.lower() for s in v["share_never"]) and any("balance" in s.lower() for s in v["share_never"]))
 
 
 def F():
@@ -519,13 +519,28 @@ def Rev():
 def Pool():
     """Review round 3: the sharing choice is real. A friend who picks sharing OFF (wizard or the Settings switch), who has not finished
     setup, or whose friend file is unreadable sends nothing to the shared pool and uses nothing from it. Plus the one-finish-at-a-time lock."""
+    def mut_multi(name, pairs):
+        real = getattr(E, name)
+        src = func_src(name)
+        for old, new in pairs:
+            if src.count(old) != 1:
+                return None
+            src = src.replace(old, new)
+        exec(src, E.__dict__)
+        m = getattr(E, name)
+        setattr(E, name, real)
+        return m
     cells = lambda now: E.sp_cells_from_rows([{"kind": "combo", "league": "nba", "cost": 5.0, "back": 2.0, "closed": now - (i % 10) * 86400 - 60} for i in range(30)], now)
     calls = {"ticks": 0}
     def read_ticks(*a, **k):
         calls["ticks"] += 1
         return [], [], 0
-    def pool_home(friend=None, share=True, finish=True):
-        """A fresh copy with a plain-folder pool; `friend` None = no friend file at all."""
+    def pool_home(friend=None, share=True, finish=True, invited=True):
+        """A fresh copy with a plain-folder pool; `friend` None = no friend file at all; invited False = the owner's own, plain copy."""
+        if invited:
+            os.environ["CW_FRIEND_SETUP"] = "1"
+        else:
+            os.environ.pop("CW_FRIEND_SETUP", None)
         install(); settings()
         folder = tempfile.mkdtemp()
         json.dump({"dir": folder}, open(os.path.join(E.HERE, "combo_sharedpool.json"), "w"))
@@ -542,9 +557,28 @@ def Pool():
         calls["ticks"] = 0
         st = E.sp_tick(NOW)
         return st, sent(folder)
+    f = pool_home(invited=False)
+    st, files = tick(f)
+    ok("P1 the owner's own copy (not invited, no friend file) shares exactly as before", E.fw_pool_blocked() is False and E.sp_on() is True and st.get("sent") is True and files, (st, files))
     f = pool_home()
     st, files = tick(f)
-    ok("P1 a copy with no friend file shares as before (the pool still works)", E.sp_on() is True and st.get("sent") is True and files, (st, files))
+    ok("P1b an INVITED copy with no friend file (before Get started, after Not now) sends nothing", E.fw_pool_blocked() is True and E.sp_on() is False and not st.get("sent") and not files and calls["ticks"] == 0, (st, files))
+    ok("P1c 'Not now' writes nothing to the server, so the state stays blocked (the page's fwLater makes no tap)", "function fwLater" in JS and "friend_" not in JS[JS.index("function fwLater"):JS.index("function fwLater") + 200])
+    f = pool_home(True, share=True)
+    os.unlink(E._fw_path())
+    ok("P1d a finished sharing friend whose friend file is then deleted stops sharing (invited copy, no file)", E.sp_on() is False and not tick(f)[1])
+    f = pool_home(invited=False)
+    open(os.path.join(E.HERE, "combo_friend_invite"), "w").close()
+    ok("P1e the invite FILE (not just the env var) also blocks until sharing is chosen", E.fw_pool_blocked() is True and E.sp_on() is False and not tick(f)[1])
+    f = pool_home(invited=False)
+    open(E._fw_path(), "w").write(json.dumps({"done": True, "share": True}))
+    ok("P1f a friend file with no friend key at all is not trusted: blocked", E.fw_pool_blocked() is True and E.sp_on() is False and not tick(f)[1])
+    open(E._fw_path(), "w").write(json.dumps({"friend": "yes", "done": True, "share": True}))
+    ok("P1g a friend value that is not a clean true is not trusted: blocked", E.fw_pool_blocked() is True)
+    open(E._fw_path(), "w").write(json.dumps({"friend": False}))
+    ok("P1h only an explicit, clean 'not a friend' on a plain (not invited) copy leaves the pool open", E.fw_pool_blocked() is False and E.sp_on() is True)
+    open(E._fw_path(), "w").write(json.dumps({"friend": True, "done": True, "share": True}))
+    ok("P1i a finished friend profile with share true opens the pool", E.fw_pool_blocked() is False and E.sp_on() is True)
     f = pool_home(True, share=True)
     st, files = tick(f)
     ok("P2 a finished friend who chose to share: the pool sends", E.fw_pool_blocked() is False and E.sp_on() is True and st.get("sent") is True and files, (st, files))
@@ -577,15 +611,88 @@ def Pool():
     f = pool_home(True, share=False)
     m = mutated("sp_on", " and not fw_pool_blocked()", "")
     ok("P7 caught: sp_on that ignores the friend's choice would let a no-sharing friend upload", m is not None and m() is True and E.sp_on() is False)
-    m = mutated("fw_pool_blocked", 'return bool(raw.get("friend")) and not fw_share_on()', "return False")
-    ok("P8 caught: a blocked check that never blocks lets a no-sharing friend upload", m is not None and m() is False and E.fw_pool_blocked() is True)
+    f = pool_home()
+    m = mutated("fw_pool_blocked", "    if not os.path.exists(p):\n        return invited\n", "    if not os.path.exists(p):\n        return False\n")
+    ok("P8b caught: an invited copy with no friend file would share before setup", m is not None and m() is False and E.fw_pool_blocked() is True)
+    m = mutated("fw_pool_blocked", 'if raw.get("friend") is False and not invited:', 'if not raw.get("friend") and not invited:')
+    open(E._fw_path(), "w").write(json.dumps({"done": True, "share": True})); os.environ.pop("CW_FRIEND_SETUP", None)
+    ok("P8c caught: a dict with no friend key would read as not-a-friend and share", m is not None and m() is False and E.fw_pool_blocked() is True)
+    os.environ["CW_FRIEND_SETUP"] = "1"
+    m = mutated("fw_pool_blocked", "    return not fw_share_on()\n", "    return False\n")
+    open(E._fw_path(), "w").write(json.dumps({"friend": True, "done": True, "share": False}))
+    ok("P8d caught: a friend whose sharing is off would share", m is not None and m() is False and E.fw_pool_blocked() is True)
+    m = mutated("fw_pool_blocked", "    invited = fw_invited()\n", "    invited = False\n")
+    f = pool_home()
+    ok("P8e caught: ignoring the invite (the old gate) lets an invited copy with no file share", m is not None and m() is False and E.fw_pool_blocked() is True)
     m = mutated("fw_pool_blocked", "    if not isinstance(raw, dict):\n        return True\n", "    if not isinstance(raw, dict):\n        return False\n")
     open(E._fw_path(), "w").write("[1]")
     ok("P9 caught: an unreadable friend file must not read as 'not a friend'", m is not None and m() is False and E.fw_pool_blocked() is True)
-    install()
-    ok("P10 a copy with no friend file is untouched: not blocked, the pool stays on", E.fw_pool_blocked() is False and E.sp_on() is True)
-    ok("P11 the share text is accurate: counts and public prices, never keys, balances, positions, stakes or identity",
-       any("Public market prices" in x for x in E.FW_SHARE_SENDS) and not any(w in " ".join(E.FW_SHARE_SENDS).lower() for w in ("nothing else", "key", "balance", "position", "stake")) and len(E.FW_SHARE_NEVER) == 4)
+    pool_home(invited=False)
+    ok("P10 a copy with no friend file and no invite is untouched: not blocked, the pool stays on", E.fw_pool_blocked() is False and E.sp_on() is True)
+    tx = " ".join(E.FW_SHARE_SENDS).lower()
+    ok("P11 the share text says what is really sent: per-group counts, summed returns, day counts, public prices and scores, a random install number",
+       all(w in tx for w in ("how many won", "summed", "days", "public market prices", "public game scores", "random install number")) and "nothing else" not in tx and len(E.FW_SHARE_NEVER) == 4)
+    ok("P11b ... and says the 'mixed with others / small groups left out' part is what comes back, not what is sent",
+       any(x.startswith("What comes back is mixed") for x in E.FW_SHARE_SENDS) and not any("mixed with" in x and not x.startswith("What comes back") for x in E.FW_SHARE_SENDS))
+    os.environ["CW_FRIEND_SETUP"] = "1"
+    # --- key swap: never report success if the ID wasn't saved; the old key goes back; replace keeps a backup
+    def keyed():
+        install(); E._signed = lambda *a, **k: R(True)
+        E.fw_start(NOW); E.fw_key_save("firstkeyid-1111", SECRET_PEM)
+        return open(E.KEYFILE).read(), E.CFG["kalshi_key_id"]
+    other_pem = SECRET_PEM.replace(SECRET_BODY, base64.b64encode(bytes.fromhex("302e020100300506032b657004220420") + os.urandom(32)).decode())
+    old_pem, old_id = keyed()
+    real_save = E.save_cfg
+    E.save_cfg = lambda *a, **k: None                                   # a save that quietly does nothing
+    r = E.fw_key_save("newkeyid-2222", other_pem)
+    ok("K1 an ID that was not really saved is never reported as success: the old key file and ID stay", r[0] is False and open(E.KEYFILE).read() == old_pem and E.CFG["kalshi_key_id"] == old_id and not os.path.exists(E.KEYFILE + ".new"), r)
+    def boom(*a, **k):
+        raise OSError("disk full")
+    E.save_cfg = boom
+    r = E.fw_key_save("newkeyid-2222", other_pem)
+    ok("K2 a save that raises: the old key file and ID stay, 'nothing changed'", r[0] is False and open(E.KEYFILE).read() == old_pem and E.CFG["kalshi_key_id"] == old_id, r)
+    E.save_cfg = real_save
+    install(); E._signed = lambda *a, **k: R(True); E.fw_start(NOW); E.save_cfg = lambda *a, **k: None
+    r = E.fw_key_save("newkeyid-2222", other_pem)
+    ok("K3 a first key whose ID was not saved leaves no key file behind", r[0] is False and not os.path.exists(E.KEYFILE) and E.CFG["kalshi_key_id"] == "", r)
+    E.save_cfg = real_save
+    m = mut_multi("fw_key_save", [('        if not (isinstance(keys, dict) and keys.get("kalshi_key_id") == kid):\n            raise OSError("key id not saved")\n', "")])
+    old_pem, old_id = keyed(); E.save_cfg = lambda *a, **k: None
+    r = m("newkeyid-2222", other_pem) if m else (True,)
+    E.save_cfg = real_save
+    ok("K4 caught: without reading the ID back, a swap whose ID wasn't saved is reported as success", m is not None and r[0] is True)
+    m = mut_multi("fw_key_save", [("                os.replace(bak, real)", "                pass")])
+    old_pem, old_id = keyed(); E.save_cfg = boom
+    m("newkeyid-2222", other_pem) if m else None
+    E.save_cfg = real_save
+    ok("K5 caught: without putting the old key file back, a failed swap leaves the new key with the old ID", m is not None and open(E.KEYFILE).read() != old_pem)
+    old_pem, old_id = keyed()
+    E.fw_finish(None, risk_ack=True, now=NOW)
+    r = E.fw_key_save("newkeyid-2222", other_pem, replace=True)
+    ok("K6 a replace keeps the old key in a private backup", r[0] is True and open(E.KEYFILE + ".bak").read() == old_pem and oct(os.stat(E.KEYFILE + ".bak").st_mode & 0o777) == "0o600" and E.CFG["kalshi_key_id"] == "newkeyid-2222", r)
+    m = mut_multi("fw_key_save", [("                _fw_write_private(bak, fo.read())", "                pass")])
+    old_pem, old_id = keyed(); E.fw_finish(None, risk_ack=True, now=NOW)
+    if m:
+        m("newkeyid-2222", other_pem, replace=True)
+    ok("K7 caught: without the backup the old key is lost on a replace", m is not None and not os.path.exists(E.KEYFILE + ".bak"))
+    # --- Reset can't undo a friend's first 2 weeks
+    started(); E.fw_finish(None, risk_ack=True, now=NOW)
+    top = len(E.FA_LADDER) - 1
+    E.fa_set(True, override=True, reset_brake=True, now=NOW + 3600)
+    ok("R1 Settings' Reset does not lift a friend's smallest-size 2 weeks", E.fa_state()["caution"]["level"] == top, E.fa_state()["caution"])
+    E.fa_set(False, reset_brake=True, now=NOW + 3600)
+    ok("R1b ... also when Full auto is off", E.fa_state()["caution"]["level"] == top)
+    src = func_src("fa_set")
+    ok("R2 the guard sits on both reset paths", src.count("if not _fa_newcomer_hold(st, now):") == 2)
+    mm = src.replace("if not _fa_newcomer_hold(st, now):", "if True:")
+    real_fs = E.fa_set
+    exec(mm, E.__dict__); mfs = E.fa_set; E.fa_set = real_fs
+    started(); E.fw_finish(None, risk_ack=True, now=NOW)
+    mfs(True, override=True, reset_brake=True, now=NOW + 3600)
+    ok("R3 caught: without the guard Reset drops the friend to normal size on day one", E.fa_state()["caution"]["level"] == 0)
+    install(); E.fa_set(False, limits=None, reset_brake=True, now=NOW)
+    ok("R4 a normal (non-friend) install still resets as before", E.fa_state()["caution"]["level"] == 0)
+    os.environ["CW_FRIEND_SETUP"] = "1"
     # --- finish: one at a time
     import threading as _t
     def race(mod):
