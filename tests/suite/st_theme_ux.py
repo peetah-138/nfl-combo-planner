@@ -52,7 +52,7 @@ gj = rd("game.js")
 gp = gj.split("function gamePos(r)")[1].split("function paintGame(")[0]
 check("the position strip shows nothing without bets", "if(!cs.length)return ''" in gp)
 check("the position strip never counts money up", "data-num" not in gp)
-check("the position strip uses plain bet words, not combo labels", ".label" not in gp)
+check("the position strip uses plain words, not combo labels or the bet text the header already shows", ".label" not in gp and "betPlain" not in gp)
 check("paintGame draws the strip under the score", "${gamePos(r)}${fieldStrip(" in gj)
 gcss = rd("phone_game.css")
 check("the strip's entrance is transform and opacity only", re.search(r"@keyframes gposin\{from\{opacity:0;transform:translateY\(6px\)\}to\{opacity:1;transform:none\}\}", gcss))

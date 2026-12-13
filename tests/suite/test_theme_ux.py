@@ -157,7 +157,7 @@ with sync_playwright() as pw:
             probs.append(tag + ": the position strip is missing")
         else:
             if info["th"] != saved: probs.append(tag + ": theme is " + info["th"])
-            if "Hornets to win" not in info["txt"] or "Combo" in info["txt"]: probs.append(tag + ": strip text is " + repr(info["txt"]))
+            if "1 bet on this game" not in info["txt"] or "riding" not in info["txt"] or "Combo" in info["txt"]: probs.append(tag + ": strip text is " + repr(info["txt"]))
             if info["nums"]: probs.append(tag + ": the strip has a counting number")
             if info["top"] < info["boardBottom"] - 1 or info["bottom"] > 844: probs.append(tag + ": the strip is not right under the score on the first screen")
             if not info["buy"]: probs.append(tag + ": the buy bar is not on the first screen")

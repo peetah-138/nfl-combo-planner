@@ -37,14 +37,14 @@ function clkNote(t,l){S.clk=S.clk||{};const sc=l.sc,m=sc&&l.state==='live'&&CLK_
  S.clk[t]={lab,srv,secs:Math.min(srv,cur),recv:now,run:srv<p.srv,shown:cur,chg:now};}   // moved down: running; moved up a little: hold
 function clkTick(){document.querySelectorAll('[data-clk]').forEach(e=>{const c=(S.clk||{})[e.dataset.clk];if(!c)return;const v=clkVal(c,Date.now());
  const t=c.lab+' '+Math.floor(v/60)+':'+String(v%60).padStart(2,'0');if(e.textContent!==t)e.textContent=t;});}
-/* "What I have in this game", one quiet line right under the score (display only). The phone's first screen is score and clock,
+/* "What I have in this game", one quiet line right under the score (display only; it says how many and how much, not which bet, because the header already names a single bet). The phone's first screen is score and clock,
    this line, then the live board; the overview tab's "Your bets on it / Riding on it" cells are hidden on a phone because this
    says the same thing. Plain words (never "Combo N"), the money is plain text (never a count-up), and nothing is drawn when
    there are no bets. The entrance slide plays once per game, not on every refresh. */
 function gamePos(r){const cs=(r&&r.combos)||[];if(!cs.length)return '';const t=S.gameOpen,first=S.gposT!==t;S.gposT=t;
- const tot=cs.reduce((a,c)=>a+(+c.pays||0),0),one=cs.length===1?cs[0]:null;
- const what=one?(one.single?betPlain(one):'1 combo'):cs.length+' bets';
- return `<div class="gpos${first?' in':''}" data-gpos="${cs.length}"><span class="gpl">You have in</span><b class="gpw">${esc(what)}</b>${tot>0?`<span class="gpm">${money(tot)} riding</span>`:''}</div>`;}
+ const tot=cs.reduce((a,c)=>a+(+c.pays||0),0);
+ const what=cs.length===1?(cs[0].single?'1 bet on this game':'1 combo with this game'):cs.length+' bets on this game';
+ return `<div class="gpos${first?' in':''}" data-gpos="${cs.length}"><b class="gpw">${esc(what)}</b>${tot>0?`<span class="gpm">${money(tot)} riding</span>`:''}</div>`;}
 function paintGame(r){const t=S.gameOpen;S.gameR=r;{const gb=document.querySelector('#sheet .gtabs');if(gb)S.gtabScroll=gb.scrollLeft;}
  const l=r.leg,sc=l.sc,st=r.story||{ticks:[],plays:[]};const ch=l.live!=null?l.live:l.chance;const lc=legCls(l);
  const wr=winRange(r,st),pts=wr.pts;

@@ -34,10 +34,10 @@ const LOOKS=[['auto','Auto'],['light','Light'],['dark','Dark']];
 function lookCard(){const cur=(window.cwTheme&&cwTheme.get())||'auto';
  return scard('look','🎨','Appearance','Light, dark, or follow this phone.',
   `<div class="srow" id="looksrow"><div class="l"><b>Theme</b><small>Auto follows this phone's light or dark setting. Saved on this phone only.</small></div><div class="seg lookseg" role="group" aria-label="Theme">${LOOKS.map(([v,n])=>`<button type="button" class="${v===cur?'on':''}" data-look="${v}" aria-pressed="${v===cur}" onclick="lookSet('${v}')">${n}</button>`).join('')}</div></div>`);}
-function lookSet(v){if(!window.cwTheme)return;const go=()=>{cwTheme.set(v);};
- if(document.startViewTransition&&typeof Motion!=='undefined'&&Motion.ok()){try{const vt=document.startViewTransition(go);if(vt&&vt.ready)vt.ready.catch(()=>{});}catch(e){go();}}else go();
- document.querySelectorAll('.lookseg button').forEach(b=>{const on=b.dataset.look===v;b.classList.toggle('on',on);b.setAttribute('aria-pressed',String(on));});
- try{if(typeof segInd==='function')segInd();}catch(e){}try{sBadges();}catch(e){}}
+function lookSet(v){if(!window.cwTheme)return;
+ const mark=()=>{document.querySelectorAll('.lookseg button').forEach(b=>{const on=b.dataset.look===v;b.classList.toggle('on',on);b.setAttribute('aria-pressed',String(on));});try{if(typeof segInd==='function')segInd();}catch(e){}try{sBadges();}catch(e){}};
+ const go=()=>{cwTheme.set(v);mark();};
+ if(document.startViewTransition&&typeof Motion!=='undefined'&&Motion.ok()){try{const vt=document.startViewTransition(go);if(vt&&vt.ready)vt.ready.catch(()=>{});}catch(e){go();}}else go();}
 function seg(k,label,sub,names){const v=S.set.values[k];return `<div class="srow"><div class="l"><b>${label}</b>${sub?`<small>${sub}</small>`:''}</div><div class="seg">${names.map((n,i)=>`<button class="${v===i?'on':''}" onclick="setv('${k}',${i});renderSettings()">${esc(n)}</button>`).join('')}</div></div>`;}
 /* Let it ride as a slider with five detents: each step ticks the phone, the name pops, the dots under it fill. */
 function rideRow(names){names=names||[];const n=Math.max(2,names.length),v=Math.max(0,Math.min(n-1,+S.set.values.ride||0));
