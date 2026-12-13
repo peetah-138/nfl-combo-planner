@@ -37,11 +37,19 @@ function clkNote(t,l){S.clk=S.clk||{};const sc=l.sc,m=sc&&l.state==='live'&&CLK_
  S.clk[t]={lab,srv,secs:Math.min(srv,cur),recv:now,run:srv<p.srv,shown:cur,chg:now};}   // moved down: running; moved up a little: hold
 function clkTick(){document.querySelectorAll('[data-clk]').forEach(e=>{const c=(S.clk||{})[e.dataset.clk];if(!c)return;const v=clkVal(c,Date.now());
  const t=c.lab+' '+Math.floor(v/60)+':'+String(v%60).padStart(2,'0');if(e.textContent!==t)e.textContent=t;});}
+/* "What I have in this game", one quiet line right under the score (display only; it says how many and how much, not which bet, because the header already names a single bet). The phone's first screen is score and clock,
+   this line, then the live board; the overview tab's "Your bets on it / Riding on it" cells are hidden on a phone because this
+   says the same thing. Plain words (never "Combo N"), the money is plain text (never a count-up), and nothing is drawn when
+   there are no bets. The entrance slide plays once per game, not on every refresh. */
+function gamePos(r){const cs=(r&&r.combos)||[];if(!cs.length)return '';const t=S.gameOpen,first=S.gposT!==t;S.gposT=t;
+ const tot=cs.reduce((a,c)=>a+(+c.pays||0),0);
+ const what=cs.length===1?(cs[0].single?'1 bet on this game':'1 combo with this game'):cs.length+' bets on this game';
+ return `<div class="gpos${first?' in':''}" data-gpos="${cs.length}"><b class="gpw">${esc(what)}</b>${tot>0?`<span class="gpm">${money(tot)} riding</span>`:''}</div>`;}
 function paintGame(r){const t=S.gameOpen;S.gameR=r;{const gb=document.querySelector('#sheet .gtabs');if(gb)S.gtabScroll=gb.scrollLeft;}
  const l=r.leg,sc=l.sc,st=r.story||{ticks:[],plays:[]};const ch=l.live!=null?l.live:l.chance;const lc=legCls(l);
  const wr=winRange(r,st),pts=wr.pts;
  const plays=st.plays.slice().reverse();
- const ov=`<div class="dkpis"><div><span>${l.kind==='spread'?'Chance it covers':l.kind==='total'?'Chance it hits':esc(short(l.name))+' to win'}</span><b class="${ch>=.5?'up':'down'}" data-num="gc:${t}" data-v="${ch}" data-f="pct">${pct(ch)}</b></div><div><span>Your bets on it</span><b>${r.combos.length}</b></div><div><span>Riding on it</span><b>${money(r.combos.reduce((a,c)=>a+c.pays,0))}</b></div><div><span>Score changes</span><b>${Math.max(0,st.plays.length-1)}</b></div></div>
+ const ov=`<div class="dkpis gdk"><div><span>${l.kind==='spread'?'Chance it covers':l.kind==='total'?'Chance it hits':esc(short(l.name))+' to win'}</span><b class="${ch>=.5?'up':'down'}" data-num="gc:${t}" data-v="${ch}" data-f="pct">${pct(ch)}</b></div><div><span>Your bets on it</span><b>${r.combos.length}</b></div><div><span>Riding on it</span><b>${money(r.combos.reduce((a,c)=>a+c.pays,0))}</b></div><div><span>Score changes</span><b>${Math.max(0,st.plays.length-1)}</b></div></div>
   <div class="chartbox">${winChart(pts,st.plays,wr)}</div>
   <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:16px">
    <div><h2 style="margin:0 0 6px">Scoring</h2>${plays.length>1?plays.slice(0,-1).map((p,i)=>{const prev=plays[i+1];const mine=p.me>prev.me;return `<div class="moment"><span class="k" style="color:${mine?'var(--yes)':'var(--no)'}">${mine?'▲':'▼'}</span><span>${mine?esc(short(l.name)):esc(short(l.opp||'Them'))} score · <b>${p.me}–${p.opp}</b> <span class="m">${esc(p.detail||'')}</span></span><time>${ago2(p.ts)}</time></div>`;}).join(''):'<div class="m">No score changes recorded yet.</div>'}</div>
@@ -54,7 +62,7 @@ function paintGame(r){const t=S.gameOpen;S.gameR=r;{const gb=document.querySelec
    ${l.matchup&&l.found!==false?`<h3 style="font-size:20px">${ICON[l.sport]||''} ${l.kind==='total'||l.kind==='spread'?'Game: ':''}${esc(l.matchup)}</h3><div class="bwhat">Your bet: ${esc(betPlain(l))}</div>`:l.matchup?`<h3 style="font-size:20px">${ICON[l.sport]||''} ${esc(betPlain(l))}</h3><div class="bwhat">${betWhere(l)}</div>`:`<h3 style="font-size:20px">${ICON[l.sport]||''} ${esc(l.name)}${l.opp?` <span class="m" style="font-weight:500">vs ${esc(l.opp)}</span>`:''}</h3>`}</div></div>
   <div class="board2 ${lc}">${sc?`<div class="tm2"><div><span>${esc(sc.abbr)}${scbPoss(r.detail,sc.abbr)}</span>${scbTimeouts(r.detail,sc.abbr)}</div><b data-num="sm:${t}" data-v="${sc.me}" data-f="int" data-still="1">${sc.me}</b></div><div class="mid2"><div class="clk"${(S.clk||{})[t]?` data-clk="${esc(t)}"`:''}>${(l.state==='live'||l.on)&&l.phase!=='probably_over'&&l.phase!=='waiting'?'<span class="live-dot"></span>':''}${esc(sc.detail||'')}</div><div class="m">${(l.state==='live'||l.on)&&l.phase!=='probably_over'&&l.phase!=='waiting'?'in progress':''}${l.src==='kalshi'?'<div style="font-size:10.5px;opacity:.75">score from Kalshi</div>':''}</div></div><div class="tm2 r"><b data-num="so:${t}" data-v="${sc.opp}" data-f="int" data-still="1">${sc.opp}</b><div><span>${scbPoss(r.detail,sc.opp_abbr)}${esc(sc.opp_abbr)}</span>${scbTimeouts(r.detail,sc.opp_abbr)}</div></div>`:
    `<div class="mid2" style="grid-column:1/-1"><div class="clk">${esc(l.note||l.starts||'Not started')}</div></div>`}</div>
-  ${fieldStrip(gameStepDetail(r),l)}${lastPlayLine(r)}${typeof Scenes!=='undefined'?Scenes.sceneStrip(r):''}${gameRows(r)}${typeof tkrGameHtml==='function'?tkrGameHtml(t):''}${sideChartBox(r)}
+  ${gamePos(r)}${fieldStrip(gameStepDetail(r),l)}${lastPlayLine(r)}${typeof Scenes!=='undefined'?Scenes.sceneStrip(r):''}${gameRows(r)}${typeof tkrGameHtml==='function'?tkrGameHtml(t):''}${sideChartBox(r)}
   ${gameTabsHtml(r,ov)}${gameOthers(t)}${gameBuyBar(r)}`,l.matchup&&l.found!==false?l.matchup:l.opp?short(l.name)+' vs '+short(l.opp):l.name);gameAfterPaint(r);if(typeof tkrGameLoad==='function')tkrGameLoad(t);}
 /* The live field strip (football only, display only): our own art from ESPN's team colours. A 100-yard field with the
    two end zones tinted, a yard ruler (G 10 20 30 40 50 40 30 20 10 G), a ball at the line of scrimmage, a possession

@@ -18,8 +18,11 @@
  --ease:cubic-bezier(.2,.8,.2,1);--out:cubic-bezier(.22,.8,.24,1);--in:cubic-bezier(.4,0,1,1);--spring:cubic-bezier(.2,.9,.25,1.12);
  --ink-2:var(--sub);--pos:var(--yes);--neg:var(--no);
  --elev-1:0 1px 2px rgba(0,0,0,.28);--elev-2:0 8px 24px rgba(0,0,0,.36)}
-@media (prefers-color-scheme:light){:root{--bg:#f6f7fa;--panel:#fff;--panel2:#f2f4f8;--hover:#eef1f7;--line:#e4e7ee;--ink:#0e1320;--sub:#4c5568;--mute:#6f7890;
+/* THEME (Settings > Appearance): the page head script sets <html data-theme="light|dark"> (always resolved, from the saved choice or the phone). Every light-only rule has two arms: the phone-setting media arm (:not([data-theme=dark])) and a data-theme=light twin, both wrapped in :where() so specificity is unchanged. New light-only css must do the same (t_theme_ux.py checks it). */
+@media (prefers-color-scheme:light){:root:where(:not([data-theme=dark])){--bg:#f6f7fa;--panel:#fff;--panel2:#f2f4f8;--hover:#eef1f7;--line:#e4e7ee;--ink:#0e1320;--sub:#4c5568;--mute:#6f7890;
  --yesbg:rgba(22,170,110,.12);--yes:#0f9e64;--no:#e5394b;--nobg:rgba(229,57,75,.1);--acc:#2468ff;--accbg:rgba(36,104,255,.1);--live:#d97706;--livebg:rgba(217,119,6,.12);--elev-1:0 1px 2px rgba(16,24,40,.08);--elev-2:0 8px 24px rgba(16,24,40,.14)}}
+:root:where([data-theme=light]){--bg:#f6f7fa;--panel:#fff;--panel2:#f2f4f8;--hover:#eef1f7;--line:#e4e7ee;--ink:#0e1320;--sub:#4c5568;--mute:#6f7890;
+ --yesbg:rgba(22,170,110,.12);--yes:#0f9e64;--no:#e5394b;--nobg:rgba(229,57,75,.1);--acc:#2468ff;--accbg:rgba(36,104,255,.1);--live:#d97706;--livebg:rgba(217,119,6,.12);--elev-1:0 1px 2px rgba(16,24,40,.08);--elev-2:0 8px 24px rgba(16,24,40,.14)}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 html,body{margin:0;background:var(--bg);color:var(--ink);font:var(--t-base)/1.45 Inter,-apple-system,system-ui,sans-serif;-webkit-font-smoothing:antialiased;font-feature-settings:"tnum" 1,"cv11" 1}
 button{font:inherit;color:inherit;cursor:pointer}a{color:var(--acc);text-decoration:none}
@@ -184,7 +187,7 @@ main.enter{animation:pgin var(--dur-2) var(--ease)}   /* calm tab switch: a shor
 .g{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:1px 10px;padding:10px 0;border-top:1px solid var(--line)}.g:first-of-type{border-top:0;padding-top:2px}
 .g .t{font-weight:600}.g .x{color:var(--sub);font-size:var(--t-sm)}.g .e{grid-row:span 2;align-self:center;text-align:right;font-size:var(--t-sm);color:var(--sub)}.g .e b{display:block;color:var(--ink);font-size:var(--t-base)}
 .tag{font-size:var(--t-xs);font-weight:800;padding:2px 6px;border-radius:var(--r-xs);background:var(--livebg);color:var(--live);margin-left:6px;vertical-align:1px;letter-spacing:.03em}
-.tag.warn{background:var(--livebg);color:var(--live)}@media (prefers-color-scheme:light){.tag.warn{color:#92400e}}
+.tag.warn{background:var(--livebg);color:var(--live)}@media (prefers-color-scheme:light){:where(:root:not([data-theme=dark])) .tag.warn{color:#92400e}}:where(:root[data-theme=light]) .tag.warn{color:#92400e}
 .recap .rcsum span{white-space:nowrap}
 .mini{display:flex;justify-content:space-between;padding:6px 0;color:var(--sub)}.mini b{color:var(--ink)}
 .empty{padding:40px 20px;text-align:center;color:var(--sub)}.empty b{display:block;color:var(--ink);font-size:var(--t-lg);margin-bottom:4px}
