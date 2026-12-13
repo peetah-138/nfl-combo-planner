@@ -44,6 +44,7 @@ CFG = {
     "ltt_sizing_off": False,      # KILL SWITCH for evidence-scaled sizing of live entries (LTT) and resting sells (RTS) (MONEY). Default False = stake, count and pacing scale with the pooled evidence (small from day one); True, junk or unreadable = the old fixed shares.
     "fast_score_off": False,      # KILL SWITCH for the fast feed spring (#1215; MONEY timing only). Default False = on: late, close and held games get live scores and order books read every 2.5-5 s instead of the normal pace. True, junk or an unreadable settings file = the old cadence everywhere. It changes no price, age limit, confirmation or gate.
     "cell_skip_off": False,   # KILL SWITCH for the cell skip (MONEY, skip-only): default False = Full auto leaves out a new bet from a league and bet-type cell (combo or single) whose own settled record after fees is clearly negative (20+ bets, a day-clustered one-sided 95% upper bound under -2%), apart from a small share that still goes through so the cell can recover. True, junk or an unreadable settings file = off = exactly the old behaviour.
+    "shared_pool_off": False,   # KILL SWITCH for the shared intelligence pool (default False = ON; True, junk or an unreadable settings file = OFF = nothing leaves this computer, nothing from the pool is used). On: anonymous counts per league and bet type plus public-market recorder ticks go to the pool, and a signed analysis pack comes back; the pack can only ADD league and bet-type cells to the cell skip (stricter, never a bigger or extra bet). Never shared: keys, balances, positions, stakes, identity, ids.
     "evidence_pacing_off": False,   # KILL SWITCH for evidence pacing (MONEY): default False = the calendar pacing limits (autopilot 24-hour step counts, the exit tuner's weekly/daily timers, Smart Buy's hourly look, the paper book's per-game cap, smart sell more's floor/checks) and the fixed edge bars follow NEW settled evidence instead of the clock; True = the old fixed numbers. Junk or unreadable settings read as off (old behaviour).
     "hedge_share_off": False,      # KILL SWITCH for retiring the fixed 95%-of-cash-out hedge bar (HEDGE_LOCK_SHARE) from the per-game chooser's inputs (MONEY). Default False = on: the chooser sees the hedge whenever a real offer, its chance and its risk scale are known and lets its own cents-per-contract comparison (hedge vs sell vs hold, beat HOLD by the margin) decide. True, junk or unreadable settings = the old fixed bar gates the chooser's hedge exactly as before.
     "pooled_gate_off": False,      # KILL SWITCH for the pooled hierarchical evidence gate (MONEY). Default False = on: each league's evidence is shrunk toward the all-leagues pool by n/(n+k) and the live share of the chooser, the combo cut-off blend and the knob tuner grow smoothly from a small day-one share instead of waiting for n=30 results of their own. True, junk or unreadable settings = the old fixed per-league minimums run exactly as before.
@@ -324,7 +325,7 @@ PRIMARY_SPORTS = ("nfl", "nba", "nhl", "ncaaf")        # on the sport picker; th
 def sport_rule(ticker, key, default):
     """A betting rule for the sport this pick is in (e.g. soccer's draw-aware thresholds)."""
     return (LEAGUES.get(ticker_sport(ticker)) or LG()).get(key, default)
-SHARED_KEYS = ("fast_score_off", "fullslate", "look_ahead_off", "ltt_sizing_off", "pooled_gate_off", "hedge_share_off", "kalshi_key_id", "odds_key", "bankroll", "auto_cash", "cash_every", "ride", "tp_follow", "tp_auto", "tp_ladder", "watcher_code", "auto_sell", "auto_cap", "flex_sell", "flex_learn", "flex_backstop", "auto_hedge", "hedge_cap", "prefer_hedge", "size_auto", "notify_value", "notify_price", "notify_cash", "notify_news", "killer_mode", "maker_mode", "hub_ui", "refresh_secs", "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "panel_live", "line_model", "tp_v2", "panel_rank_dollars", "idea_bar_strict", "smart_buy_gate", "ideas_shown", "knobs_live", "learned_guards", "mkt_hold", "stop_loss_mode", "overlap_guard", "overlap_n", "overlap_pct", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "resting_take_profit", "hold_veto_live", "slate_manage_live", "refused_tol_off", "dd_split_gate", "dd_split_gate_off", "slate_feed_off", "slate_manage_live_off", "live_posterior_off", "live_cut_off", "sell_retry_spring_off", "single_nudge_off", "evidence_pacing_off", "cell_skip_off")
+SHARED_KEYS = ("fast_score_off", "fullslate", "look_ahead_off", "ltt_sizing_off", "pooled_gate_off", "hedge_share_off", "kalshi_key_id", "odds_key", "bankroll", "auto_cash", "cash_every", "ride", "tp_follow", "tp_auto", "tp_ladder", "watcher_code", "auto_sell", "auto_cap", "flex_sell", "flex_learn", "flex_backstop", "auto_hedge", "hedge_cap", "prefer_hedge", "size_auto", "notify_value", "notify_price", "notify_cash", "notify_news", "killer_mode", "maker_mode", "hub_ui", "refresh_secs", "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "panel_live", "line_model", "tp_v2", "panel_rank_dollars", "idea_bar_strict", "smart_buy_gate", "ideas_shown", "knobs_live", "learned_guards", "mkt_hold", "stop_loss_mode", "overlap_guard", "overlap_n", "overlap_pct", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "resting_take_profit", "hold_veto_live", "slate_manage_live", "refused_tol_off", "dd_split_gate", "dd_split_gate_off", "slate_feed_off", "slate_manage_live_off", "live_posterior_off", "live_cut_off", "sell_retry_spring_off", "single_nudge_off", "evidence_pacing_off", "cell_skip_off", "shared_pool_off")
 
 
 def next_league():
@@ -13191,7 +13192,7 @@ def autosell_pass():
 # ---- the Raspberry Pi watcher (see watcher/combo_watcher.py) ----
 NTFY = "https://ntfy.sh"
 WATCHER_SYNCED = ("fast_score_off", "hedge_share_off", "bankroll", "ride", "tp_follow", "tp_auto", "tp_ladder", "refresh_secs", "auto_sell", "auto_cap",
-                  "flex_sell", "flex_learn", "flex_backstop", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "fullslate", "look_ahead_off", "ltt_sizing_off", "pooled_gate_off", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "resting_take_profit", "hold_veto_live", "slate_manage_live", "refused_tol_off", "dd_split_gate", "dd_split_gate_off", "slate_feed_off", "slate_manage_live_off", "live_posterior_off", "live_cut_off", "sell_retry_spring_off", "single_nudge_off", "evidence_pacing_off", "cell_skip_off", "learned_guards", "mkt_hold",
+                  "flex_sell", "flex_learn", "flex_backstop", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "fullslate", "look_ahead_off", "ltt_sizing_off", "pooled_gate_off", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "resting_take_profit", "hold_veto_live", "slate_manage_live", "refused_tol_off", "dd_split_gate", "dd_split_gate_off", "slate_feed_off", "slate_manage_live_off", "live_posterior_off", "live_cut_off", "sell_retry_spring_off", "single_nudge_off", "evidence_pacing_off", "cell_skip_off", "shared_pool_off", "learned_guards", "mkt_hold",
                   "auto_hedge", "hedge_cap", "prefer_hedge", "notify_value", "notify_price", "notify_cash", "notify_news",
                   "killer_mode", "maker_mode", "accept_pct", "size_min", "size_max", "budget", "include_live", "live_min",
                   "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "panel_live", "line_model",
@@ -17684,6 +17685,7 @@ def settings_page(all_games, days, counts):
                         + switch("ltt_sizing_off", "Turn OFF evidence-scaled sizing of live entries and resting sells (otherwise their stake, count and pacing start small and grow or shrink with the pooled record; every limit, floor and Pause stays the same)")
                         + switch("fast_score_off", "Turn OFF the fast live feed (otherwise scores and Kalshi prices are read every 2.5 to 5 seconds in the last minutes of a close game and for games where you hold a bet; turned off, the normal pace is back. It never changes a price, a limit or a safety check)")
                         + switch("cell_skip_off", "Turn OFF skipping losing bet types (otherwise Full auto leaves out new bets from a league and bet type, such as NBA combos, whose own settled record after fees is clearly negative; a small share still goes through so it can recover)")
+                        + switch("shared_pool_off", "Turn OFF sharing (otherwise this planner and the other one swap anonymous what-worked counts, per league and bet type, plus public-market prices; nothing about your account, money, bets or who you are ever leaves, and the pooled numbers can only make Full auto leave out more losing bet types, never buy more)")
                         + switch("evidence_pacing_off", "Turn OFF evidence pacing (otherwise autopilot, the exit tuner, Smart Buy and the minimum-edge bars pace themselves by new settled results and by how sure the record is, not by the clock; every safety limit stays)")
                         + switch("hedge_share_off", "Turn OFF the per-game hedge choice (otherwise the app can hedge a bet when that beats both selling and holding, even if it locks in less than 95% of the sale offer; turned off, the old 95% rule is back)")
                         + switch("pooled_gate_off", "Turn OFF the pooled evidence gate (otherwise a league with few results borrows strength from all leagues together and its per-game sell, cut and hedge share, combo cut-off and self-tuning start small and grow smoothly as results come in; turned off, each league waits for its own 20 to 40 results as before)")
@@ -28083,9 +28085,10 @@ def cell_table(now=None):
     table for CELL["stale"] seconds and then answers {} (the old rule). Never raises."""
     now = now or time.time()
     try:
-        if 0 <= now - CELL_RUN["at"] < CELL["ttl"]:
+        if 0 <= now - CELL_RUN["at"] < CELL["ttl"] and CELL_RUN.get("sp", True) == sp_on():   # flipping the shared-pool switch rebuilds at once
             return dict(CELL_RUN["cells"])
         CELL_RUN["at"] = now
+        CELL_RUN["sp"] = sp_on()
         _ledger_table()
         rows = store_rows_strict("select kind, league, cost, back, closed from ledger where cost > 0 and status in ('won','lost','sold')")
         groups = {}
@@ -28097,8 +28100,16 @@ def cell_table(now=None):
             n, roi, up, sk = cell_verdict(rs, now)
             if sk:
                 out[k] = (n, roi, up)
-        CELL_RUN["cells"], CELL_RUN["good"] = out, now
+        pooled = set()
+        for k, v in sp_skip_cells(now).items():   # the shared pool's signed analysis: more cells to leave out (stricter only), kill switch `shared_pool_off`
+            if k not in out:
+                out[k] = v
+                pooled.add(k)
+        CELL_RUN["cells"], CELL_RUN["good"], CELL_RUN["pooled"] = out, now, pooled
     except Exception as err:
+        if CELL_RUN.get("pooled") and not sp_on():   # switch off: pooled skips go even when the own-ledger table is being kept through a read problem
+            CELL_RUN["cells"] = {k: v for k, v in CELL_RUN["cells"].items() if k not in CELL_RUN["pooled"]}
+            CELL_RUN["pooled"] = set()
         if now - CELL_RUN["good"] >= CELL["stale"]:
             CELL_RUN["cells"] = {}
         console_note("cell skip: ledger unreadable (" + type(err).__name__ + ")")
@@ -60841,6 +60852,734 @@ def rts_stop(wait=5.0):
         return not any(t.is_alive() for t in RTS["threads"])
     except Exception:
         rts_err("stop")
+        return False
+
+
+# ---- Shared intelligence pool, client side (docs/design/shared_intelligence.md; Pete 2026-12-12). Two installs swap ANONYMOUS evidence
+# both ways: each uploads counts per league and bet type (settled bets as unit-free returns, never dollars) and public-market recorder ticks,
+# and downloads one signed analysis pack the nightly job (tools/pool_analyze.py, run on the analyst's Mac) builds from the pool. Kill switch
+# `shared_pool_off` (default False = ON; True, junk or an unreadable settings file = OFF = nothing leaves, nothing is read, exactly the old
+# behaviour). NEVER shared, enforced by an allow-list that rebuilds every record field by field (unknown fields are dropped, and a final
+# check raises if one survives): keys, balances, positions, stakes, quantities, identity, account or order ids, ntfy topics, tickers of combos,
+# any market of a game the account holds (the whole game is left out, and any game with a held or unknown-held row), and any time finer than
+# a UTC day on decision-derived records (ticks carry public-market time, and only rows older than SP["delay"]). The pseudonym is random, kept
+# in its own file, never derived from the account. What comes back is advisory: a pack must carry the pinned analyst signature, be unexpired,
+# and pass the schema; anything else is ignored (own results only). The ONE thing a pack can do is add a league and bet-type cell to the cell
+# skip table (STRICTER only: it only ever leaves out a new bet, with the same recovery share as an own-record skip); it never raises a stake,
+# adds a bet, loosens a gate, or changes a limit. Own outer limits, Pause, the Pi rule and the brake are untouched. Counts only everywhere.
+SP = {"schema": 1, "min_n": 20, "min_days": 3, "window": 90, "delay": 6 * 3600, "max_rows": 30000, "every": 3600, "first": 120,
+      "pack_n": 40, "pack_days": 5, "pack_installs": 2, "margin": 0.02, "z": 1.645, "inflate": 1.5, "valid_max": 14 * 86400,
+      "pack_bytes": 1000000, "cells_max": 500, "r_lo": -1.0, "r_hi": 10.0, "keep_days": 14}
+SP_RUN = {"stop": None, "thread": None, "pack_at": None, "pack": None, "lock": threading.Lock()}
+SP_LEAGUE = re.compile(r"^[a-z0-9_]{1,12}$")
+SP_GAME = re.compile(r"^KX[A-Z0-9_]{1,40}-[A-Z0-9]{1,30}$")
+SP_MARKET = re.compile(r"^KX[A-Z0-9_]{1,40}-[A-Z0-9]{1,30}-[A-Z0-9._]{1,30}$")
+SP_ESPN = re.compile(r"^[A-Za-z0-9_.\-]{1,40}$")
+SP_PERIOD = re.compile(r"^[A-Za-z0-9 .:+\-]{0,24}$")
+SP_CLOCK = re.compile(r"^[0-9:. ]{0,10}$")
+SP_PSEUDO = re.compile(r"^[0-9a-f]{16}$")
+SP_DAY = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+SP_HEX = re.compile(r"^[0-9a-f]+$")
+SP_REMOTE = re.compile(r"^(https://github\.com/[\w.\-]+/[\w.\-]+|git@github\.com:[\w.\-]+/[\w.\-]+|file:///[\w./\-]+|/[\w./\-]+)$")
+# The allow-list: exactly these fields, per kind of file. Anything else is dropped on the way out (and refused on the way in).
+SP_TOP = {"cells": ("schema", "kind", "pseudo", "day", "cells"), "ticks": ("schema", "kind", "pseudo", "day", "ticks", "games")}
+SP_CELL_F = ("type", "league", "n", "wins", "days", "sum_r", "sum_r2")
+SP_TICK_F = ("t", "league", "game", "mk", "bid", "ask")
+SP_GAMEROW_F = ("t", "league", "game", "sa", "sb", "per", "clk")
+SP_PACK_TOP = ("schema", "kind", "built", "valid_until", "pool_hash", "installs", "cells", "coverage")
+SP_PACK_CELL_F = ("type", "league", "n", "wins", "days", "installs", "mean", "se", "agree")
+
+
+def sp_on():
+    """True when the shared pool may act. Kill switch `shared_pool_off`: True/junk/unreadable = off (nothing leaves, nothing is used)."""
+    try:
+        return kill_allows("shared_pool_off") is True
+    except Exception:
+        return False
+
+
+def sp_home():
+    return os.path.join(HERE, "combo_sharedpool")
+
+
+def sp_conf():
+    """{"remote": git address or "", "dir": a synced folder or "", "analyst_pubkey": 64 hex or ""} from combo_sharedpool.json; junk fields are blank."""
+    d = load_json_dict(os.path.join(HERE, "combo_sharedpool.json"))
+    rem = d.get("remote") if isinstance(d.get("remote"), str) else ""
+    fol = d.get("dir") if isinstance(d.get("dir"), str) else ""
+    pub = d.get("analyst_pubkey") if isinstance(d.get("analyst_pubkey"), str) else ""
+    pub = pub.strip().lower()
+    return {"remote": rem.strip() if SP_REMOTE.match(rem.strip()) else "", "dir": fol.strip() if fol.strip().startswith("/") else "",
+            "analyst_pubkey": pub if len(pub) == 64 and SP_HEX.match(pub) else ""}
+
+
+def sp_num(v, lo, hi, integer=False):
+    """A clean finite number inside [lo, hi] (an int when `integer`), else None. A bool is not a number."""
+    try:
+        if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) or v < lo or v > hi:
+            return None
+        if integer:
+            return int(v) if float(v) == int(v) else None
+        return float(v)
+    except Exception:
+        return None
+
+
+def sp_state():
+    d = load_json_dict(os.path.join(sp_home(), "state.json"))
+    return d if isinstance(d, dict) else {}
+
+
+def sp_state_save(st):
+    os.makedirs(sp_home(), exist_ok=True)
+    save_json(os.path.join(sp_home(), "state.json"), st)
+
+
+def sp_pseudonym():
+    """This install's random id: 16 hex from the system's random source, made once and kept in its own file. NOT derived from the account, the key,
+    the machine or anything else; it only lets the pool replace a re-send of the same file instead of counting it twice."""
+    p = os.path.join(sp_home(), "id.json")
+    v = load_json_dict(p).get("id")
+    if isinstance(v, str) and SP_PSEUDO.match(v):
+        return v
+    import secrets
+    v = secrets.token_hex(8)
+    os.makedirs(sp_home(), exist_ok=True)
+    save_json(p, {"id": v})
+    return v
+
+
+def sp_day(now):
+    return time.strftime("%Y-%m-%d", time.gmtime(now))
+
+
+def sp_cells_from_rows(rows, now):
+    """PURE. The upload's evidence cells from settled ledger rows ({kind, league, cost, back, closed}): per (combo|single, league) over the last
+    SP["window"] days, a count of bets, wins, distinct closing days, and the sum and sum of squares of each bet's return on its own stake
+    ((back - cost) / cost, clamped; a unit-free fraction: no dollar amount, stake or time leaves). A cell under SP["min_n"] bets or SP["min_days"]
+    days is left out (small-cell suppression, so a rare bet type on one day can never be picked out)."""
+    cut = now - SP["window"] * 86400
+    g = {}
+    for r in rows or []:
+        try:
+            cost, back, cl = float(r.get("cost")), float(r.get("back") or 0.0), float(r.get("closed"))
+            if not (math.isfinite(cost) and cost > 0 and math.isfinite(back) and math.isfinite(cl)) or cl < cut or cl > now + 86400:
+                continue
+            lg = str(r.get("league") or "").strip().lower()
+            if not SP_LEAGUE.match(lg):
+                continue
+            x = max(SP["r_lo"], min(SP["r_hi"], (back - cost) / cost))
+            c = g.setdefault(("combo" if r.get("kind") == "combo" else "single", lg), {"n": 0, "wins": 0, "s": 0.0, "q": 0.0, "d": set()})
+            c["n"] += 1
+            c["wins"] += 1 if back > cost else 0
+            c["s"] += x
+            c["q"] += x * x
+            c["d"].add(int(cl // 86400))
+        except Exception:
+            continue
+    out = []
+    for (typ, lg), c in sorted(g.items()):
+        if c["n"] >= SP["min_n"] and len(c["d"]) >= SP["min_days"]:
+            out.append({"type": typ, "league": lg, "n": c["n"], "wins": c["wins"], "days": len(c["d"]),
+                        "sum_r": round(c["s"], 4), "sum_r2": round(c["q"], 4)})
+    return out
+
+
+def sp_clean_cell(c):
+    """One evidence cell rebuilt field by field from the allow-list, or None when any allowed field is missing or out of range."""
+    try:
+        typ, lg = c.get("type"), c.get("league")
+        n, w, d = sp_num(c.get("n"), 1, 10 ** 7, True), sp_num(c.get("wins"), 0, 10 ** 7, True), sp_num(c.get("days"), 1, 400, True)
+        s, q = sp_num(c.get("sum_r"), -10 ** 7, 10 ** 8), sp_num(c.get("sum_r2"), 0, 10 ** 9)
+        if typ not in ("combo", "single") or not isinstance(lg, str) or not SP_LEAGUE.match(lg) or None in (n, w, d, s, q) or w > n or d > n:
+            return None
+        if not (-n <= s <= 10 * n and q <= 100 * n and q * n >= s * s - 1e-6):   # the sums must be possible for n bets (returns are within -1..10): no forged sums
+            return None
+        return {"type": typ, "league": lg, "n": n, "wins": w, "days": d, "sum_r": s, "sum_r2": q}
+    except Exception:
+        return None
+
+
+def sp_clean_tick(t):
+    try:
+        ts, bid, ask = sp_num(t.get("t"), 1e9, 4e9, True), sp_num(t.get("bid"), 0, 100), sp_num(t.get("ask"), 0, 100)
+        lg, gm, mk = t.get("league"), t.get("game"), t.get("mk")
+        if ts is None or (bid is None and ask is None) or not isinstance(lg, str) or not SP_LEAGUE.match(lg):
+            return None
+        if not isinstance(gm, str) or not SP_GAME.match(gm) or not isinstance(mk, str) or not SP_MARKET.match(mk) or mk.startswith("KXMVE"):
+            return None
+        if t.get("bid") is not None and bid is None or t.get("ask") is not None and ask is None:
+            return None
+        return {"t": ts, "league": lg, "game": gm, "mk": mk, "bid": bid, "ask": ask}
+    except Exception:
+        return None
+
+
+def sp_clean_gamerow(g):
+    try:
+        ts, sa, sb = sp_num(g.get("t"), 1e9, 4e9, True), sp_num(g.get("sa"), 0, 1000, True), sp_num(g.get("sb"), 0, 1000, True)
+        lg, gm, per, clk = g.get("league"), g.get("game"), g.get("per"), g.get("clk")
+        if ts is None or sa is None or sb is None or not isinstance(lg, str) or not SP_LEAGUE.match(lg):
+            return None
+        if not isinstance(gm, str) or not SP_ESPN.match(gm) or not isinstance(per, str) or not SP_PERIOD.match(per) \
+                or not isinstance(clk, str) or not SP_CLOCK.match(clk):
+            return None
+        return {"t": ts, "league": lg, "game": gm, "sa": sa, "sb": sb, "per": per, "clk": clk}
+    except Exception:
+        return None
+
+
+def sp_clean_batch(raw):
+    """PURE. The upload batch rebuilt from the allow-list, or None. Only the fields named in SP_TOP / SP_CELL_F / SP_TICK_F / SP_GAMEROW_F survive;
+    every other field, anywhere in the record, is dropped (never copied across), and a record with a bad allowed field is dropped whole."""
+    try:
+        kind = raw.get("kind")
+        if kind not in SP_TOP or raw.get("schema") != SP["schema"]:
+            return None
+        pseudo, day = raw.get("pseudo"), raw.get("day")
+        if not isinstance(pseudo, str) or not SP_PSEUDO.match(pseudo) or not isinstance(day, str) or not SP_DAY.match(day):
+            return None
+        out = {"schema": SP["schema"], "kind": kind, "pseudo": pseudo, "day": day}
+        if kind == "cells":
+            out["cells"] = [c for c in (sp_clean_cell(x) for x in (raw.get("cells") or [])[:SP["cells_max"]]) if c]
+        else:
+            out["ticks"] = [t for t in (sp_clean_tick(x) for x in (raw.get("ticks") or [])[:SP["max_rows"]]) if t]
+            out["games"] = [g for g in (sp_clean_gamerow(x) for x in (raw.get("games") or [])[:SP["max_rows"]]) if g]
+        return out
+    except Exception:
+        return None
+
+
+def sp_assert_allowed(batch):
+    """Raises ValueError when the batch holds ANY field outside the allow-list (the last check before a file is written; a failure means share nothing)."""
+    if not isinstance(batch, dict) or batch.get("kind") not in SP_TOP:
+        raise ValueError("unknown batch")
+    if set(batch) != set(SP_TOP[batch["kind"]]):
+        raise ValueError("field outside the allow-list: " + ",".join(sorted(set(batch) ^ set(SP_TOP[batch["kind"]]))))
+    for key, fields in (("cells", SP_CELL_F), ("ticks", SP_TICK_F), ("games", SP_GAMEROW_F)):
+        for r in batch.get(key) or []:
+            if not isinstance(r, dict) or set(r) != set(fields):
+                raise ValueError("field outside the allow-list in " + key)
+    if sp_clean_batch(batch) != batch:
+        raise ValueError("batch does not survive the allow-list rebuild")
+
+
+def sp_ledger_cells(now):
+    _ledger_table()
+    rows = store_rows_strict("select kind, league, cost, back, closed from ledger where cost > 0 and status in ('won','lost','sold')")
+    return sp_cells_from_rows(rows, now)
+
+
+def sp_read_ticks(now, since, path=None):
+    """(ticks, games, cursor): public-market rows from the recorder's own file, read-only, older than SP["delay"], at most SP["max_rows"], newer
+    than `since`. A game is left out WHOLE when any of its markets was ever flagged held (or unknown) in the recent file, and a score row is
+    sent only when a kept game matches its two teams and no held game does (fail closed). Raises on an unreadable file (the caller shares nothing)."""
+    import sqlite3
+    from urllib.parse import quote as _q
+    path = path or lr_path()
+    if not os.path.exists(path):
+        return [], [], since
+    hi = now - SP["delay"]
+    db = sqlite3.connect("file:" + _q(path) + "?mode=ro", uri=True, timeout=3)
+    try:
+        floor = since - 2 * 86400
+        held = {str(r[0]) for r in db.execute("select distinct game from lt_quote where ts > ? and (held is null or held = 1)", (floor,))}
+        qs = db.execute("select ts, league, game, ticker, bid, ask from lt_quote where ts > ? and ts <= ? and held = 0 order by ts limit ?",
+                        (since, hi, SP["max_rows"])).fetchall()
+        cur = qs[-1][0] if len(qs) >= SP["max_rows"] else hi
+        gs = db.execute("select ts, league, game, team_a, team_b, score_a, score_b, period, clock from lt_game where ts > ? and ts <= ? order by ts limit ?",
+                        (since, cur, SP["max_rows"])).fetchall()
+    finally:
+        db.close()
+    ticks, kept = [], set()
+    for ts, lg, gm, tk, bid, ask in qs:
+        if gm in held or not isinstance(tk, str):
+            continue
+        t = sp_clean_tick({"t": int(ts), "league": str(lg or "").lower(), "game": gm, "mk": tk, "bid": bid, "ask": ask})
+        if t:
+            ticks.append(t)
+            kept.add((t["league"], gm))
+
+    def has(ev, a, b):
+        code = re.sub(r"^\d{2}[A-Z]{3}\d{2}(\d{4})?", "", ev.split("-")[1]) if "-" in ev else ""
+        return bool(a) and bool(b) and str(a).upper() in code and str(b).upper() in code
+    games = []
+    for ts, lg, gid, a, b, sa, sb, per, clk in gs:
+        lg = str(lg or "").lower()
+        if any(has(h, a, b) for h in held) or not any(l == lg and has(ev, a, b) for l, ev in kept):
+            continue
+        r = sp_clean_gamerow({"t": int(ts), "league": lg, "game": str(gid), "sa": sa, "sb": sb, "per": str(per or ""), "clk": str(clk or "")})
+        if r:
+            games.append(r)
+    return ticks, games, cur
+
+
+def sp_export(now=None):
+    """Build, check and write this install's batches to its outbox (a local folder; the sync step is what sends them). {} when off or on any error:
+    share nothing. Records the counts for the 'What I gave' screen."""
+    now = now or time.time()
+    try:
+        if ROLE_BACKUP or not sp_on():
+            return {}
+        pseudo, day, st = sp_pseudonym(), sp_day(now), sp_state()
+        out = os.path.join(sp_home(), "outbox")
+        os.makedirs(out, exist_ok=True)
+        old = sp_day(now - SP["keep_days"] * 86400)
+        for fn in os.listdir(out):      # the outbox keeps only the last keep_days of files (name carries the day)
+            m = re.match(r"^(?:cells_|ticks_)(\d{4}-\d{2}-\d{2})", fn)
+            if m and m.group(1) < old:
+                try:
+                    os.unlink(os.path.join(out, fn))
+                except OSError:
+                    pass
+        cells = sp_clean_batch({"schema": SP["schema"], "kind": "cells", "pseudo": pseudo, "day": day, "cells": sp_ledger_cells(now)})
+        sp_assert_allowed(cells)
+        files = {}
+        save_json(os.path.join(out, "cells_%s.json" % day), cells)
+        files["cells"] = os.path.join(out, "cells_%s.json" % day)
+        since = st.get("cursor") if isinstance(st.get("cursor"), (int, float)) and not isinstance(st.get("cursor"), bool) else now - 7 * 86400
+        tk, gm, cur = sp_read_ticks(now, max(since, now - 8 * 86400))
+        nt = ng = 0
+        if tk or gm:
+            tb = sp_clean_batch({"schema": SP["schema"], "kind": "ticks", "pseudo": pseudo, "day": day, "ticks": tk, "games": gm})
+            sp_assert_allowed(tb)
+            import gzip
+            fn = os.path.join(out, "ticks_%s_%d.json.gz" % (day, int(cur)))
+            with gzip.open(fn, "wt", encoding="utf-8") as f:
+                json.dump(tb, f, separators=(",", ":"))
+            files["ticks"] = fn
+            nt, ng = len(tb["ticks"]), len(tb["games"])
+        st["cursor"] = cur
+        hist = [h for h in (st.get("history") or []) if isinstance(h, dict) and h.get("day") != day][-SP["keep_days"]:]
+        hist.append({"day": day, "cells": len(cells["cells"]), "ticks": nt, "games": ng})
+        st["history"] = hist
+        st["gave"] = {"at": int(now), "day": day, "cells": [{"type": c["type"], "league": c["league"], "n": c["n"], "wins": c["wins"]} for c in cells["cells"]],
+                      "ticks": nt, "games": ng, "sent": False}
+        sp_state_save(st)
+        console_note("shared pool: prepared %d evidence cells, %d market rows, %d score rows (counts only)" % (len(cells["cells"]), nt, ng))
+        return {"cells": len(cells["cells"]), "ticks": nt, "games": ng, "files": files, "pseudo": pseudo, "day": day}
+    except Exception as err:
+        console_note("shared pool: nothing shared this pass (" + type(err).__name__ + ")")
+        return {}
+
+
+def _sp_git(args, cwd, timeout=90):
+    import subprocess
+    env = dict(os.environ, GIT_TERMINAL_PROMPT="0")
+    r = subprocess.run(["git", "-c", "user.name=combo-pool", "-c", "user.email=pool@invalid", "-c", "core.symlinks=false"] + args, cwd=cwd, capture_output=True, text=True,
+                       timeout=timeout, env=env)
+    return r.returncode == 0, ((r.stdout or "") + (r.stderr or ""))[-300:]
+
+
+def _sp_fd_ok():
+    """True only where directory-fd file calls and O_NOFOLLOW exist (macOS/Linux). Anywhere else the pool folder is simply not used (fail closed)."""
+    try:
+        return all(f in os.supports_dir_fd for f in (os.open, os.mkdir, os.rename, os.unlink)) and hasattr(os, "O_NOFOLLOW") and hasattr(os, "O_DIRECTORY")
+    except Exception:
+        return False
+
+
+def _sp_dir_fd(root, parts, create=False):
+    """Open <root>/<parts...> one component at a time through directory file descriptors with O_NOFOLLOW, so a symlink swapped in anywhere under
+    the shared folder (even between checks) is refused rather than followed. Returns an open fd (caller closes) or None."""
+    if not _sp_fd_ok():
+        return None
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    fd = os.open(os.path.realpath(root), os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        for name in parts:
+            try:
+                nxt = os.open(name, flags, dir_fd=fd)
+            except FileNotFoundError:
+                if not create:
+                    raise
+                os.mkdir(name, 0o700, dir_fd=fd)
+                nxt = os.open(name, flags, dir_fd=fd)
+            os.close(fd)
+            fd = nxt
+        return fd
+    except Exception:
+        os.close(fd)
+        return None
+
+
+def _sp_copy_in(root, sub, pseudo, src, name):
+    """Copy one outbox file to <root>/<sub>/<pseudo>/<name> in a shared (possibly attacker-writable) folder. Every folder is walked by directory fd
+    with O_NOFOLLOW (symlinked folders refused), and the file is written as a brand-new temp file (O_CREAT|O_EXCL|O_NOFOLLOW) then renamed over the
+    destination, so an existing destination is never opened for writing (a hard link or symlink there cannot be written through).
+    False = refused or unsupported (nothing written)."""
+    try:
+        dfd = _sp_dir_fd(root, [sub, pseudo], create=True)
+        if dfd is None:
+            return False
+        try:
+            with open(src, "rb") as f:
+                data = f.read()
+            tmp = ".tmp-%s-%d" % (name, os.getpid())
+            try:
+                os.unlink(tmp, dir_fd=dfd)
+            except OSError:
+                pass
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=dfd)
+            with os.fdopen(fd, "wb") as g:
+                g.write(data)
+                g.flush()
+                os.fsync(g.fileno())
+            os.replace(tmp, name, src_dir_fd=dfd, dst_dir_fd=dfd)
+            return True
+        finally:
+            os.close(dfd)
+    except Exception:
+        return False
+
+
+def _sp_read_pack(root):
+    """Bytes of <root>/pack/analysis_pack.json read through directory fds with O_NOFOLLOW, or None (missing, symlinked, too big, unsupported)."""
+    try:
+        dfd = _sp_dir_fd(root, ["pack"])
+        if dfd is None:
+            return None
+        try:
+            fd = os.open("analysis_pack.json", os.O_RDONLY | os.O_NOFOLLOW | getattr(os, "O_NONBLOCK", 0), dir_fd=dfd)
+        finally:
+            os.close(dfd)
+        try:
+            import stat as _stat
+            st = os.fstat(fd)     # a FIFO/device planted here must be refused before any read (it could block forever)
+            if not _stat.S_ISREG(st.st_mode) or st.st_size > SP["pack_bytes"]:
+                return None
+            with os.fdopen(fd, "rb", closefd=False) as f:
+                data = f.read(SP["pack_bytes"] + 1)
+        finally:
+            os.close(fd)
+        return data if len(data) <= SP["pack_bytes"] else None
+    except Exception:
+        return None
+
+
+def sp_sync(now=None, exp=None):
+    """Send this install's outbox files and fetch the newest analysis pack. Transport (no new paid hosting): a PRIVATE GitHub repo through the
+    system `git` (conf `remote`), or any synced folder (conf `dir`: a mounted or Taildrop/rsync'd share). With neither set nothing leaves the
+    computer. Only this install's own files are ever added; a failure is logged in one plain line and changes nothing. Returns a small status dict."""
+    now = now or time.time()
+    st = {"sent": False, "got": False, "why": ""}
+    try:
+        if ROLE_BACKUP or not sp_on():
+            st["why"] = "off"
+            return st
+        conf = sp_conf()
+        pseudo = sp_pseudonym()
+        out = os.path.join(sp_home(), "outbox")
+        if conf["remote"]:
+            repo = os.path.join(sp_home(), "repo")
+            if not os.path.isdir(os.path.join(repo, ".git")):
+                ok, msg = _sp_git(["clone", "--", conf["remote"], repo], sp_home(), 180)
+                if not ok:
+                    st["why"] = "can't reach the pool"
+                    return st
+            ok, _ = _sp_git(["pull", "--rebase", "--autostash"], repo, 120)
+            if not ok and _sp_git(["rev-parse", "--verify", "-q", "HEAD"], repo)[0]:    # a failed pull is fatal unless the pool is still empty
+                st["why"] = "can't reach the pool"
+                return st
+            root = repo
+        elif conf["dir"] and os.path.isdir(conf["dir"]):
+            root, ok = conf["dir"], True
+        else:
+            st["why"] = "no pool set up"
+            return st
+        s0 = sp_state()
+        done = set(x for x in (s0.get("delivered") or []) if isinstance(x, str))
+        today, fresh = sp_day(now), []
+        if os.path.isdir(out):
+            for fn in sorted(os.listdir(out)):
+                sub = "contrib" if fn.startswith("cells_") else "ticks" if fn.startswith("ticks_") else None
+                if not sub or (fn in done and not fn.startswith("cells_" + today)):    # a past file already delivered is never copied again
+                    continue
+                if not _sp_copy_in(root, sub, pseudo, os.path.join(out, fn), fn.split("_", 1)[1]):
+                    st["why"] = "unsafe pool folder"
+                    return st
+                fresh.append(fn)
+        if conf["remote"]:
+            paths = [x + "/" + pseudo for x in ("contrib", "ticks") if os.path.isdir(os.path.join(root, x, pseudo))]
+            if paths and not _sp_git(["add", "--"] + paths, root)[0]:
+                st["why"] = "couldn't send"
+                return st
+            if not _sp_git(["diff", "--cached", "--quiet"], root)[0] and not _sp_git(["commit", "-m", "pool " + sp_day(now)], root)[0]:
+                st["why"] = "couldn't send"
+                return st
+            # push whenever a commit exists, not only when something was just staged: an earlier rejected push leaves a local commit that must still go out
+            if _sp_git(["rev-parse", "--verify", "-q", "HEAD"], root)[0] and not _sp_git(["push", "origin", "HEAD"], root, 180)[0]:
+                st["why"] = "couldn't send"
+                return st
+        st["sent"] = True
+        s0 = sp_state()
+        s0["delivered"] = sorted(done | set(fresh))[-400:]
+        sp_state_save(s0)
+        pk = _sp_read_pack(root)
+        if pk is not None:
+            r = sp_import_pack(None, now, data=pk)
+            st["got"] = bool(r.get("ok"))
+            st["why"] = r.get("why") or ""
+        s = sp_state()
+        if isinstance(s.get("gave"), dict):
+            s["gave"]["sent"] = True
+            s["gave"]["sent_at"] = int(now)
+            sp_state_save(s)
+        return st
+    except Exception as err:
+        console_note("shared pool: sync skipped (" + type(err).__name__ + ")")
+        st["why"] = "sync problem"
+        return st
+
+
+def sp_canon(body):
+    return json.dumps(body, sort_keys=True, separators=(",", ":")).encode("utf-8")
+
+
+def sp_ed_verify(pub, sig, message):
+    """Ed25519 signature check (RFC 8032), plain Python so no add-on package is needed on any install. True only for a valid signature; any junk is False."""
+    import hashlib
+    try:
+        if len(pub) != 32 or len(sig) != 64:
+            return False
+        p = 2 ** 255 - 19
+        q = 2 ** 252 + 27742317777372353535851937790883648493
+        d = -121665 * pow(121666, p - 2, p) % p
+        sqrt_m1 = pow(2, (p - 1) // 4, p)
+
+        def add(P, Q):
+            A = (P[1] - P[0]) * (Q[1] - Q[0]) % p
+            B = (P[1] + P[0]) * (Q[1] + Q[0]) % p
+            C = 2 * P[3] * Q[3] * d % p
+            D = 2 * P[2] * Q[2] % p
+            E, F, G, H = B - A, D - C, D + C, B + A
+            return (E * F % p, G * H % p, F * G % p, E * H % p)
+
+        def mul(k, P):
+            Q = (0, 1, 1, 0)
+            while k:
+                if k & 1:
+                    Q = add(Q, P)
+                P = add(P, P)
+                k >>= 1
+            return Q
+
+        def decode(b):
+            y = int.from_bytes(b, "little")
+            sign, y = y >> 255, y & ((1 << 255) - 1)
+            if y >= p:
+                return None
+            x2 = (y * y - 1) * pow(d * y * y + 1, p - 2, p) % p
+            x = pow(x2, (p + 3) // 8, p)
+            if (x * x - x2) % p:
+                x = x * sqrt_m1 % p
+            if (x * x - x2) % p:
+                return None
+            if x == 0 and sign:
+                return None
+            if (x & 1) != sign:
+                x = p - x
+            return (x, y, 1, x * y % p)
+
+        def same(P, Q):
+            return (P[0] * Q[2] - Q[0] * P[2]) % p == 0 and (P[1] * Q[2] - Q[1] * P[2]) % p == 0
+
+        gy = 4 * pow(5, p - 2, p) % p
+        x2 = (gy * gy - 1) * pow(d * gy * gy + 1, p - 2, p) % p
+        gx = pow(x2, (p + 3) // 8, p)
+        if (gx * gx - x2) % p:
+            gx = gx * sqrt_m1 % p
+        if gx & 1:
+            gx = p - gx
+        G = (gx, gy, 1, gx * gy % p)
+        A, R = decode(pub), decode(sig[:32])
+        S = int.from_bytes(sig[32:], "little")
+        if A is None or R is None or S >= q:
+            return False
+        k = int.from_bytes(hashlib.sha512(sig[:32] + pub + message).digest(), "little") % q
+        return same(mul(S, G), add(R, mul(k, A)))
+    except Exception:
+        return False
+
+
+def sp_check_pack(raw, now, pub):
+    """(body, "") for a pack that passes everything, else (None, a plain reason). Checks, in order: the pinned analyst key exists, the signature over
+    the canonical body verifies, the exact field set, the schema, the dates (built not in the future, valid_until within SP["valid_max"] of it and not past),
+    and every cell field by field. One bad cell rejects the whole pack (never partially trusted)."""
+    try:
+        if not pub:
+            return None, "no analyst key set up"
+        if not isinstance(raw, dict) or not isinstance(raw.get("body"), dict) or not isinstance(raw.get("sig"), str) or not SP_HEX.match(raw["sig"]) \
+                or len(raw["sig"]) != 128:
+            return None, "unreadable"
+        if not isinstance(pub, str) or not SP_HEX.match(pub) or len(pub) != 64 or not sp_ed_verify(bytes.fromhex(pub), bytes.fromhex(raw["sig"]), sp_canon(raw["body"])):
+            return None, "signature did not check out"
+        b = raw["body"]
+        if set(b) != set(SP_PACK_TOP) or b.get("kind") != "pack" or b.get("schema") != SP["schema"]:
+            return None, "newer or unknown version"
+        built, until = sp_num(b.get("built"), 1e9, 4e9, True), sp_num(b.get("valid_until"), 1e9, 4e9, True)
+        if built is None or until is None or built > now + 86400 or until <= built or until - built > SP["valid_max"]:
+            return None, "bad dates"
+        if until < now:
+            return None, "too old to use"
+        if not isinstance(b.get("pool_hash"), str) or not SP_HEX.match(b["pool_hash"]) or len(b["pool_hash"]) != 64:
+            return None, "unreadable"
+        inst = sp_num(b.get("installs"), 0, 1000, True)
+        cov = b.get("coverage")
+        if inst is None or not isinstance(cov, dict) or len(cov) > 50 or not isinstance(b.get("cells"), list) or len(b["cells"]) > SP["cells_max"]:
+            return None, "unreadable"
+        for lg, v in cov.items():
+            if not isinstance(lg, str) or not SP_LEAGUE.match(lg) or not isinstance(v, dict) or set(v) != {"games", "rows"} \
+                    or sp_num(v.get("games"), 0, 10 ** 9, True) is None or sp_num(v.get("rows"), 0, 10 ** 12, True) is None:
+                return None, "unreadable"
+        for c in b["cells"]:
+            if not isinstance(c, dict) or set(c) != set(SP_PACK_CELL_F) or c.get("type") not in ("combo", "single") \
+                    or not isinstance(c.get("league"), str) or not SP_LEAGUE.match(c["league"]) or not isinstance(c.get("agree"), bool):
+                return None, "unreadable"
+            n, w, d, i = (sp_num(c.get(k), 0, 10 ** 8, True) for k in ("n", "wins", "days", "installs"))
+            se = sp_num(c.get("se"), 0.0, 100.0)
+            if None in (n, w, d, i) or w > n or sp_num(c.get("mean"), -1.0, 10.0) is None or se is None or (n > 1 and se == 0):
+                return None, "unreadable"
+        return b, ""
+    except Exception:
+        return None, "unreadable"
+
+
+def sp_import_pack(path, now=None, data=None):
+    """Verify a downloaded pack file and, only if it passes, keep it as the one verified pack. {"ok": bool, "why": plain reason}. Anything junk,
+    unreadable, unsigned, unexpired-or-not, too big, or from a newer version is ignored and the previously kept pack stays until it expires."""
+    now = now or time.time()
+    try:
+        if not sp_on():
+            return {"ok": False, "why": "off"}
+        if data is None:
+            if os.path.islink(path) or os.path.getsize(path) > SP["pack_bytes"]:
+                return {"ok": False, "why": "unreadable"}
+            with open(path, encoding="utf-8") as f:
+                data = f.read()
+        raw = json.loads(data)
+        body, why = sp_check_pack(raw, now, sp_conf()["analyst_pubkey"])
+        s = sp_state()
+        s["got"] = dict(s.get("got") if isinstance(s.get("got"), dict) else {}, at=int(now), ok=bool(body), why=why)
+        if body:
+            os.makedirs(sp_home(), exist_ok=True)
+            save_json(os.path.join(sp_home(), "pack.json"), raw)
+            SP_RUN["pack_at"] = None
+        sp_state_save(s)
+        return {"ok": bool(body), "why": why}
+    except Exception:
+        return {"ok": False, "why": "unreadable"}
+
+
+def sp_pack(now=None):
+    """The kept pack's body when it is STILL valid right now (signature, dates and schema re-checked on every refresh), else None. Cached for a minute.
+    Off = None (nothing from the pool is used while the switch is off)."""
+    now = now or time.time()
+    try:
+        if not sp_on():
+            return None
+        if SP_RUN["pack_at"] is not None and 0 <= now - SP_RUN["pack_at"] < 60:
+            b = SP_RUN["pack"]
+            return b if b and b["valid_until"] >= now else None
+        SP_RUN["pack_at"] = now
+        p = os.path.join(sp_home(), "pack.json")
+        SP_RUN["pack"] = None
+        if os.path.exists(p) and os.path.getsize(p) <= SP["pack_bytes"]:
+            with open(p, encoding="utf-8") as f:
+                SP_RUN["pack"] = sp_check_pack(json.load(f), now, sp_conf()["analyst_pubkey"])[0]
+        return SP_RUN["pack"]
+    except Exception:
+        return None
+
+
+def sp_pooled_verdict(c):
+    """PURE. (skip, mean, upper) for one pack cell, decided AGAIN here from its numbers (the analyst's word is not taken): at least SP["pack_n"] bets,
+    SP["pack_days"] days, SP["pack_installs"] installs, every contributing install agreeing the cell loses, a negative mean, and the upper end of a one-sided
+    range (se widened by SP["inflate"] because day clusters are not visible in counts) still under minus SP["margin"]. Tightening only."""
+    try:
+        mean, se = float(c["mean"]), float(c["se"])
+        up = mean + SP["z"] * se * SP["inflate"]
+        return bool(c["n"] >= SP["pack_n"] and c["days"] >= SP["pack_days"] and c["installs"] >= SP["pack_installs"] and c["agree"] is True
+                    and mean < 0 and up < -SP["margin"]), mean, up
+    except Exception:
+        return False, 0.0, 0.0
+
+
+def sp_skip_cells(now=None):
+    """{(type, league): (n, mean, upper)} the pooled analysis says clearly lose. {} when off, no pack, a stale or bad pack, or any error. The ONLY
+    consumer is `cell_table`, which merges these into the cell skip's table (STRICTER only: a bet from such a cell is left out, apart from the usual
+    recovery share)."""
+    try:
+        b = sp_pack(now)
+        if not b:
+            return {}
+        out = {}
+        for c in b["cells"]:
+            skip, mean, up = sp_pooled_verdict(c)
+            if skip:
+                out[(c["type"], c["league"])] = (c["n"], mean, up)
+        return out
+    except Exception:
+        return {}
+
+
+def sp_view(now=None):
+    """What the Settings card shows: counts and words only (no money). `gave` = the last batch prepared and whether it was sent; `got` = the pack in use
+    (peers as 'installs', never names), the cells it asks the cell skip to leave out, and why a pack was held back."""
+    now = now or time.time()
+    try:
+        on, conf, st = sp_on(), sp_conf(), sp_state()
+        g, r = (st.get("gave") if isinstance(st.get("gave"), dict) else {}), (st.get("got") if isinstance(st.get("got"), dict) else {})
+        hist = [h for h in (st.get("history") or []) if isinstance(h, dict)][-7:]
+        pk = sp_pack(now) if on else None
+        skips = sorted(({"type": k[0], "league": k[1], "n": v[0]} for k, v in sp_skip_cells(now).items()), key=lambda x: (x["league"], x["type"]))
+        linked = bool(conf["remote"] or conf["dir"])
+        why = r.get("why") if r.get("ok") is False and isinstance(r.get("why"), str) else ""
+        if not on:
+            text = "Sharing is off: nothing leaves this computer and the other planners' numbers are not used."
+        elif not linked:
+            text = "Sharing is on, but no shared pool is set up yet, so nothing has left this computer."
+        elif pk:
+            text = "Sharing is on. Pooled numbers from %d planner%s are being used." % (pk["installs"], "" if pk["installs"] == 1 else "s")
+        else:
+            text = "Sharing is on. No pooled numbers are in use right now, so only your own results count."
+        return {"on": on, "linked": linked, "text": text,
+                "gave": {"at": g.get("at"), "sent": bool(g.get("sent")), "cells": g.get("cells") or [], "ticks": g.get("ticks") or 0, "games": g.get("games") or 0,
+                         "week_cells": sum(h.get("cells", 0) for h in hist), "week_ticks": sum(h.get("ticks", 0) for h in hist)},
+                "got": {"at": r.get("at"), "installs": pk["installs"] if pk else 0, "cells_in_pack": len(pk["cells"]) if pk else 0, "skips": skips,
+                        "held_back": why, "valid_until": pk["valid_until"] if pk else None}}
+    except Exception:
+        return {"on": False, "linked": False, "text": "", "gave": {}, "got": {}}
+
+
+def sp_tick(now=None):
+    """One pass: prepare and send, fetch and check. Never raises, takes none of the money locks, never touches an order."""
+    try:
+        ex = sp_export(now)
+        return sp_sync(now, ex) if ex else {"sent": False, "got": False, "why": "nothing to share"}
+    except Exception:
+        return {"sent": False, "got": False, "why": "error"}
+
+
+def sp_loop(stop):
+    stop.wait(SP["first"])
+    while not stop.is_set():
+        sp_tick()
+        stop.wait(SP["every"])
+
+
+def sp_start():
+    """Start the hourly pass in its own low-priority thread (the recorder's pattern: no money locks, no order path). Not on the Pi."""
+    try:
+        if ROLE_BACKUP:
+            return False
+        if SP_RUN["thread"] is not None and SP_RUN["thread"].is_alive():
+            return True
+        SP_RUN["stop"] = threading.Event()
+        SP_RUN["thread"] = threading.Thread(target=sp_loop, args=(SP_RUN["stop"],), daemon=True, name="shared-pool")
+        SP_RUN["thread"].start()
+        return True
+    except Exception:
         return False
 
 

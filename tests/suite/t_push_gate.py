@@ -173,7 +173,7 @@ def t_panel_collect_flush():
     E._exit_shadow_table()
     E.store_x("delete from exit_shadow")
     E.MINE["view"] = {"singles": [], "singles_ok": True, "combos": []}; E.MINE["view_at"] = time.time()
-    for k, v in dict(fetch_markets=lambda: [], week_games=lambda markets, loose=False, weeks=1: ({}, {}, None),
+    for k, v in dict(fetch_markets=lambda: [], week_games=lambda markets, loose=False, weeks=1, ahead=False: ({}, {}, None),
                      attach_fair=lambda games, book: (0, {}), load_book_state=lambda snap: {},
                      line_candidates=lambda code, everything=False: [], predict_quote=lambda c: None,
                      thin_legs=lambda legs: False).items():
