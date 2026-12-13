@@ -39,6 +39,11 @@ async function fwStart(b){btnBusy(b,'One moment');try{const r=await api('/app/ap
 async function fwKey(b){const id=document.getElementById('fwid').value,pem=document.getElementById('fwpem').value;btnBusy(b,'Checking with Kalshi');
  try{const r=await api('/app/api/act',{a:'friend_key_save',key_id:id,pem:pem});FW.msg=r.msg||'';if(r.ok){FW.keyOk=true;document.getElementById('fwpem').value='';document.getElementById('fwid').value='';FW.view=Object.assign({},FW.view,{has_key:true});fwGo(2);return;}}catch(e){FW.msg='Could not reach the app. Try again.';}fwDraw();}
 async function fwFinish(b){btnBusy(b,'Saving');try{const r=await api('/app/api/act',{a:'friend_finish',limits:FW.lim,risk_ack:FW.tick===true,share:FW.share===true});
- if(r.ok){FW.done=r;fwGo(5);}else{FW.msg=r.msg||'That did not work.';fwDraw();}}catch(e){FW.msg='Could not reach the app. Try again.';fwDraw();}}
+ if(r.ok){FW.done=r;FW.info=r.friend||FW.info;fwGo(5);}else{FW.msg=r.msg||'That did not work.';fwDraw();}}catch(e){FW.msg='Could not reach the app. Try again.';fwDraw();}}
 async function fwBoot(){if(FW.skipped||document.getElementById('fw'))return;let v;try{v=await api('/app/api/friend');}catch(e){return;}
- if(!v||v.show!==true)return;FW.view=v;FW.share=v.share_default!==false;FW.step=v.friend?1:0;fwDraw();}
+ FW.info=v||null;if(!v||v.show!==true)return;FW.view=v;FW.share=true;FW.step=v.friend?1:0;fwDraw();}
+
+/* Settings row: the one-tap sharing switch, shown only once a friend's setup is finished. Only the choice is stored. */
+function fwShareRow(){const i=FW.info;if(!i||i.friend!==true||i.done!==true)return '';
+ return `<label class="srow"><div class="l"><b>Share anonymous win and loss counts</b><small>Counts only, mixed with other people's. Never your key, your money, your bets or who you are.</small></div><input type="checkbox" switch class="tg" ${i.share?'checked':''} onchange="fwShareTap(this)"></label>`;}
+async function fwShareTap(el){const on=el.checked;try{const r=await api('/app/api/act',{a:'friend_share_set',on:on});if(r&&r.ok){FW.info.share=r.share===true;}else{el.checked=!on;}}catch(e){el.checked=!on;}}

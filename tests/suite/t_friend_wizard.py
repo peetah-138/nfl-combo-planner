@@ -11,6 +11,7 @@
 #  G  mutants (each must be caught)
 import os, re, json, time, base64, importlib.util, tempfile, traceback, io, contextlib
 os.environ["COMBOWATCH_HOME"] = os.path.abspath("wahome")
+os.environ["CW_FRIEND_SETUP"] = "1"          # an invited copy; section B12 and I test the uninvited case
 ok = lambda n, c, *why: print(("PASS " if c else "FAIL ") + n + ("" if c or not why else f" {why}"))
 spec = importlib.util.spec_from_file_location("E", "wahome/engine.py"); E = importlib.util.module_from_spec(spec); spec.loader.exec_module(E)
 E.store_open(os.path.join(tempfile.mkdtemp(), "h.db"))
@@ -107,7 +108,7 @@ def B():
         ok("B1 risk tick %s: saved, Full auto stays OFF" % n, r[0] and r[2]["auto"] is False and E.fa_state()["on"] is False and not E.fa_state().get("on_at"))
     started()
     r = E.fw_finish({"bank": 70}, risk_ack=False, now=NOW)
-    ok("B2 with no tick his limits are still saved (so he can finish later)", E.fa_state()["bank"] == 70 and E.fw_state()["done"] is True and E.fw_state()["risk_ack"] is False and r[2].get("needs_tick") is True)
+    ok("B2 with no tick his limits are still saved (and a finished setup can't be run again)", E.fa_state()["bank"] == 70 and E.fw_state()["done"] is True and E.fw_state()["risk_ack"] is False and r[2].get("needs_tick") is True)
     started()
     r = E.fw_finish(None, risk_ack=True, now=NOW)
     ok("B3 the exact tick records its time and the sentence is Pete's", E.fw_state()["risk_ack"] is True and E.fw_state()["risk_ack_at"] > 0 and
@@ -359,5 +360,141 @@ def H():
     ok("H8 an unreadable secret file fails closed", ns["local_proven"]("127.0.0.1", "1", proof) is False)
 
 
-for n, f in (("A", A), ("B", B), ("C", C), ("D", D), ("E", Ef), ("F", F), ("G", G), ("H", H)):
+def Rev():
+    """Review fixes: invite + fresh + one-shot finish (server-side), key replace guard, validate-before-write, no-follow files,
+    junk share = off, the settings switch, Pause / master switch still win. Each has a mutant that must be caught."""
+    def mut_multi(name, pairs):
+        real = getattr(E, name)
+        src = func_src(name)
+        for old, new in pairs:
+            if src.count(old) != 1:
+                return None
+            src = src.replace(old, new)
+        exec(src, E.__dict__)
+        m = getattr(E, name)
+        setattr(E, name, real)
+        return m
+    # --- 2: uninvited copy
+    os.environ.pop("CW_FRIEND_SETUP", None)
+    install()
+    r1 = E.fw_start(NOW)
+    ok("I1 an uninvited fresh copy can't start the setup", r1[0] is False and E.fw_state()["friend"] is False)
+    open(E._fw_path(), "w").write(json.dumps({"friend": True}))
+    r2 = E.fw_finish(None, risk_ack=True, now=NOW)
+    ok("I2 an uninvited copy can't finish it either (even with a friend flag forced in): Full auto stays off, limits untouched",
+       r2[0] is False and r2[2]["auto"] is False and E.fa_state()["on"] is False and E.fa_state()["bank"] != 50)
+    os.environ["CW_FRIEND_SETUP"] = "1"
+    m = mut_multi("fw_start", [("    if not fw_invited():\n        return False, \"This copy isn't set up for a friend, so the first-run setup is off.\"\n", "")])
+    os.environ.pop("CW_FRIEND_SETUP", None); install()
+    ok("I3 caught: without the invite check in fw_start an uninvited copy could start", m is not None and m(NOW)[0] is True and E.fw_start(NOW)[0] is False)
+    open(E._fw_path(), "w").write(json.dumps({"friend": True}))
+    m = mut_multi("fw_finish", [('        if not fw_invited():\n            return False, "This copy isn\'t set up for a friend, so the first-run setup is off.", {"auto": False}\n', "")])
+    ok("I4 caught: without the invite check in fw_finish an uninvited copy could turn Full auto on", m is not None and m(None, risk_ack=True, now=NOW)[2]["auto"] is True)
+    install(); open(E._fw_path(), "w").write(json.dumps({"friend": True}))
+    ok("I4b (after the caught mutant) the real one refuses", E.fw_finish(None, risk_ack=True, now=NOW)[2]["auto"] is False and E.fa_state()["on"] is False)
+    os.environ["CW_FRIEND_SETUP"] = "1"
+    # --- 1: one shot, fresh, no tick
+    started(); E.fw_finish({"bank": 70}, risk_ack=False, now=NOW)
+    r = E.fw_finish({"bank": 900}, risk_ack=True, now=NOW)
+    ok("I5 after a finish without the tick, a later finish with it is refused: no Full auto, limits not reset", r[0] is False and r[2]["auto"] is False and E.fa_state()["on"] is False and E.fa_state()["bank"] == 70)
+    m = mut_multi("fw_finish", [('        if st["auto_started"] or st["done"]:', '        if st["auto_started"]:')])
+    started(); E.fw_finish({"bank": 70}, risk_ack=False, now=NOW)
+    ok("I6 caught: without the done check the second finish would arm Full auto", m is not None and m({"bank": 900}, risk_ack=True, now=NOW)[2]["auto"] is True)
+    started(); E.store_x("insert into panel(day,mode,ts,status,body) values(?,?,?,?,?)", ("2026-01-01", "real", 1.0, "approved", json.dumps({"items": [{"id": "x"}]})))
+    r = E.fw_finish({"bank": 900}, risk_ack=True, now=NOW)
+    ok("I7 once a real bet exists the setup is refused: no overridden gate, no Full auto, limits untouched", r[0] is False and E.fa_state()["on"] is False and E.fa_state()["bank"] != 900)
+    m = mut_multi("fw_finish", [("        if not fw_fresh():", "        if False:")])
+    ok("I8 caught: without the fresh check a used copy would get Full auto past the paper gate", m is not None and m({"bank": 120}, risk_ack=True, now=NOW)[2]["auto"] is True)
+    ok("I9 the watcher refuses the start and finish taps from anything but the Mac itself",
+       re.search(r'if a in \("friend_start", "friend_finish"\) and not local:\s+return', WAT) is not None and
+       re.search(r'if a in \("friend_start", "friend_finish"\) and not local:', WAT.replace('and not local:', 'and local:')) is None)
+    # --- 3: key replace guard + validate before write
+    install(); seen = []
+    def stub(*a, **k):
+        seen.append((E.KEYFILE, E.CFG.get("kalshi_key_id"), open(real).read() if os.path.exists(real) else None))
+        return R(True)
+    real = E.KEYFILE
+    E._signed = lambda *a, **k: R(True)
+    E.fw_start(NOW); E.fw_key_save("firstkeyid-1111", SECRET_PEM)
+    first_pem = open(real).read()
+    E._signed = stub
+    other = SECRET_PEM.replace(SECRET_PEM.split("\n")[1], base64.b64encode(bytes.fromhex("302e020100300506032b657004220420") + os.urandom(32)).decode())
+    r = E.fw_key_save("secondkeyid-2222", other)
+    ok("I10 the new key is tried from a side file; the live file and ID are untouched while Kalshi decides",
+       r[0] is True and seen and seen[0][0] != real and seen[0][1] == "secondkeyid-2222" and seen[0][2] == first_pem and open(real).read().strip() == other.strip() and E.CFG["kalshi_key_id"] == "secondkeyid-2222")
+    m = mut_multi("fw_key_save", [("        KEYFILE = side ", "        pass ")])
+    seen.clear(); E._signed = stub
+    m("thirdkeyid-3333", SECRET_PEM)
+    ok("I11 caught: signing with the live file instead of the side file would test the wrong key", m is not None and seen and seen[0][0] == real)
+    E._signed = lambda *a, **k: R(False, 401)
+    before = open(real).read(); idb = E.CFG["kalshi_key_id"]
+    r = E.fw_key_save("badkeyid-4444", SECRET_PEM)
+    ok("I12 a refused new key never touches the live key file or ID, and leaves no side file", r[0] is False and open(real).read() == before and E.CFG["kalshi_key_id"] == idb and not os.path.exists(real + ".new"))
+    E._signed = lambda *a, **k: R(True)
+    E.fw_finish(None, risk_ack=True, now=NOW)
+    r = E.fw_key_save("laterkeyid-5555", SECRET_PEM)
+    ok("I13 after setup is finished a working key is kept: replacing needs an explicit replace", r[0] is False and E.CFG["kalshi_key_id"] != "laterkeyid-5555" and open(real).read() == before.replace(before, open(real).read()))
+    ok("I13b ... and with the explicit replace it works (and is still tested first)", E.fw_key_save("laterkeyid-5555", SECRET_PEM, replace=True)[0] is True and E.CFG["kalshi_key_id"] == "laterkeyid-5555")
+    m = mut_multi("fw_key_save", [('    if fw_state()["done"] and not replace:', "    if False:")])
+    ok("I14 caught: without the guard a finished setup's key is replaced by any key", m is not None and m("sneakkeyid-6666", SECRET_PEM)[0] is True)
+    ok("I14b the watcher passes replace only on an explicit true", 'replace=d.get("replace") is True' in WAT)
+    # --- 4: no-follow
+    install(); victim = os.path.join(E.HERE, "victim.txt"); open(victim, "w").write("keep me")
+    os.symlink(victim, E.KEYFILE + ".new")
+    E._signed = lambda *a, **k: R(True)
+    E.fw_start(NOW); r = E.fw_key_save("linkkeyid-7777", SECRET_PEM)
+    ok("I15 a link planted at the side-file name is never written through; the key still lands, private",
+       open(victim).read() == "keep me" and r[0] is True and not os.path.islink(E.KEYFILE) and oct(os.stat(E.KEYFILE).st_mode & 0o777) == "0o600")
+    m = mut_multi("_fw_write_private", [("    try:\n        os.unlink(path)\n    except FileNotFoundError:\n        pass\n", ""), ("os.O_EXCL | getattr(os, \"O_NOFOLLOW\", 0)", "os.O_TRUNC")])
+    install(); victim = os.path.join(E.HERE, "victim.txt"); open(victim, "w").write("keep me"); os.symlink(victim, E.KEYFILE + ".new")
+    m(E.KEYFILE + ".new", b"x")
+    ok("I16 caught: the old open (follows links) would overwrite the victim file", m is not None and open(victim).read() == "x")
+    def wsrc(name):
+        i = WAT.index("\ndef %s(" % name) + 1
+        return WAT[i:WAT.index("\n\n\n", i)] + "\n"
+    import hmac as _hmac
+    def proofns():
+        home = tempfile.mkdtemp()
+        ns = {"os": os, "hmac": _hmac, "HOME": home, "LOCAL_PROOF_FILE": os.path.join(home, "combo_local_proof.json")}
+        return ns, home
+    ns, home = proofns(); exec(wsrc("local_proof"), ns)
+    planted = os.path.join(home, "planted"); open(planted, "w").write("a" * 48); os.symlink(planted, ns["LOCAL_PROOF_FILE"])
+    got = ns["local_proof"]()
+    ok("I17 a link at the proof name is not followed: a fresh private file replaces it", got != "a" * 48 and len(got) >= 32 and not os.path.islink(ns["LOCAL_PROOF_FILE"]) and oct(os.stat(ns["LOCAL_PROOF_FILE"]).st_mode & 0o777) == "0o600")
+    ns, home = proofns(); exec(wsrc("local_proof"), ns)
+    open(ns["LOCAL_PROOF_FILE"], "w").write("b" * 48); os.chmod(ns["LOCAL_PROOF_FILE"], 0o644)
+    got = ns["local_proof"]()
+    ok("I18 a world-readable proof file is not trusted: it is replaced and made private", got != "b" * 48 and oct(os.stat(ns["LOCAL_PROOF_FILE"]).st_mode & 0o777) == "0o600")
+    ns, home = proofns(); exec(wsrc("local_proof").replace("if not _st.S_ISREG(m.st_mode) or m.st_uid != os.getuid() or (m.st_mode & 0o077):\n            return False", "if False:\n            return False").replace(" | getattr(os, \"O_NOFOLLOW\", 0))\n            with os.fdopen(fd, encoding", ")\n            with os.fdopen(fd, encoding"), ns)
+    open(ns["LOCAL_PROOF_FILE"], "w").write("b" * 48); os.chmod(ns["LOCAL_PROOF_FILE"], 0o644)
+    ok("I19 caught: with the permission check removed a world-readable proof would be trusted", ns["local_proof"]() == "b" * 48)
+    # --- 5: junk share = off
+    started(); r = E.fw_finish(None, risk_ack=True, share="yes", now=NOW)
+    ok("I20 a junk share value means share nothing", E.fw_state()["share"] is False and E.fw_share_on() is False)
+    started(); E.fw_finish(None, risk_ack=True, now=NOW)
+    ok("I21 truly absent still defaults to ON", E.fw_share_on() is True)
+    ok("I22 the watcher hands a junk share value through as junk (not as 'not given')", 'share=d.get("share") if d.get("share") is not None else None' in WAT and 'isinstance(d.get("share"), bool) else None' not in WAT)
+    m = mut_multi("fw_finish", [("(share if isinstance(share, bool) else False)", "(share if isinstance(share, bool) else True)")])
+    started()
+    ok("I23 caught: a junk value treated as ON would share", m is not None and (m(None, risk_ack=True, share="yes", now=NOW), E.fw_state()["share"])[1] is True)
+    # --- 6: settings switch
+    ok("I24 a one-tap sharing switch is in Settings, wired to the server's share tap, shown only once setup is done",
+       "fwShareRow" in SET and "friend_share_set" in JS and "i.done!==true" in JS and "fwShareTap" in JS)
+    ok("I25 the page no longer reads a share_default the server never sends", "share_default" not in JS and "share_default" not in ENG)
+    ok("I26 the boot keeps the friend info for the Settings row", "FW.info=v" in JS)
+    # --- 7: Pause and the master switch still win after the wizard turns Full auto on
+    started(); E.fw_finish(None, risk_ack=True, now=NOW)
+    on = E.fa_state()["on"]
+    b_pause = E.fa_check(paused=True)["blockers"]
+    b_mt = E.fa_check(may_trade=False)["blockers"]
+    ok("I27 with the wizard's Full auto ON, Pause blocks buying", on is True and any("Pause is on" in x for x in b_pause), b_pause)
+    ok("I28 with the wizard's Full auto ON, a device that can't trade blocks buying", any("can't place orders" in x for x in b_mt), b_mt)
+    E.TRADING_PAUSED = lambda: True
+    ok("I29 the live Pause switch blocks it too", any("Pause is on" in x for x in E.fa_check()["blockers"]))
+    E.TRADING_PAUSED = None
+    st = E.fa_state()
+    ok("I30 the wizard's Full auto still sits behind the same limits (cap, loss limit) the friend set", st["cap"] == 5 and st["day_loss"] == 5 and st["max_open"] == 3)
+
+
+for n, f in (("A", A), ("B", B), ("C", C), ("D", D), ("E", Ef), ("F", F), ("G", G), ("H", H), ("I", Rev)):
     section(n, f)

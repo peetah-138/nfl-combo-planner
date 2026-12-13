@@ -1588,26 +1588,42 @@ LOCAL_PROOF_FILE = os.path.join(HOME, "combo_local_proof.json")
 
 def local_proof():
     """A secret only processes on this Mac that can read the home folder know (0600 file, made once). The proxy sends it only for a
-    request that really came from this Mac (see is_local); the web app checks it server-side, so a header alone proves nothing."""
-    try:
-        with open(LOCAL_PROOF_FILE, encoding="utf-8") as f:
-            v = f.read().strip()
-        if len(v) >= 32:
+    request that really came from this Mac (see is_local); the web app checks it server-side, so a header alone proves nothing.
+    The file must be a plain file of ours, mode 0600, never a link; anything else is replaced, not read."""
+    import stat as _st
+
+    def good():
+        try:
+            m = os.lstat(LOCAL_PROOF_FILE)
+        except OSError:
+            return None
+        if not _st.S_ISREG(m.st_mode) or m.st_uid != os.getuid() or (m.st_mode & 0o077):
+            return False
+        return True
+
+    def read():
+        try:
+            fd = os.open(LOCAL_PROOF_FILE, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+            with os.fdopen(fd, encoding="utf-8") as f:
+                v = f.read().strip()
+            return v if len(v) >= 32 else ""
+        except OSError:
+            return ""
+    g = good()
+    if g:
+        v = read()
+        if v:
             return v
-    except OSError:
-        pass
     try:
-        fd = os.open(LOCAL_PROOF_FILE, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        if g is not None:
+            os.unlink(LOCAL_PROOF_FILE)                    # a bad file or a planted link: remove it, never follow it
+        fd = os.open(LOCAL_PROOF_FILE, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600)
+        os.fchmod(fd, 0o600)
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             f.write(os.urandom(24).hex())
     except OSError:
         pass
-    try:
-        with open(LOCAL_PROOF_FILE, encoding="utf-8") as f:
-            v = f.read().strip()
-        return v if len(v) >= 32 else ""
-    except OSError:
-        return ""
+    return read() if good() else ""
 
 
 def local_proven(peer_ip, header_local, proof):
@@ -4952,6 +4968,8 @@ def webapp_main():
         a = str(d.get("a", ""))
         if SHUT["on"] or restarting():
             return {"ok": False, "msg": "The Mac is restarting. Nothing was done; try again in a moment."}
+        if a in ("friend_start", "friend_finish") and not local:
+            return {"ok": False, "msg": "For safety, the first-run setup can only be done on the Mac itself, not from a phone."}
         if a == "friend_start":
             ok, msg = A.fw_start()
             log("friend setup start", "ok" if ok else "refused")
@@ -4962,13 +4980,16 @@ def webapp_main():
             if not A.fw_state()["friend"]:
                 return {"ok": False, "msg": "Start the setup first."}
             fn = A.fw_key_check if a == "friend_key_check" else A.fw_key_save
-            ok, msg = fn(str(d.get("key_id", ""))[:200], str(d.get("pem", ""))[:20000])
+            if a == "friend_key_save":
+                ok, msg = fn(str(d.get("key_id", ""))[:200], str(d.get("pem", ""))[:20000], replace=d.get("replace") is True)
+            else:
+                ok, msg = fn(str(d.get("key_id", ""))[:200], str(d.get("pem", ""))[:20000])
             log("friend setup key", "check" if a == "friend_key_check" else "save", "ok" if ok else "refused")
             return {"ok": ok, "msg": msg}
         if a == "friend_finish":
             ok, msg, extra = A.fw_finish(d.get("limits") if isinstance(d.get("limits"), dict) else None,
                                          risk_ack=d.get("risk_ack") is True,
-                                         share=d.get("share") if isinstance(d.get("share"), bool) else None)
+                                         share=d.get("share") if d.get("share") is not None else None)   # absent = default ON; a junk value = off (fw_finish)
             log("friend setup finish", "ok" if ok else "refused", "auto on" if extra.get("auto") else "auto off")
             return dict(extra, ok=ok, msg=msg, friend=A.fw_view())
         if a == "friend_share_set":

@@ -27546,6 +27546,8 @@ def fw_view():
 def fw_start(now=None):
     """Mark this install a friend profile. Only a fresh install can be one: a used install (Pete's) is refused."""
     now = now or time.time()
+    if not fw_invited():
+        return False, "This copy isn't set up for a friend, so the first-run setup is off."
     if fw_state()["friend"]:
         return True, "Setup started."
     if not fw_fresh():
@@ -27591,62 +27593,74 @@ def fw_key_check(key_id, pem):
     return True, "The key looks right."
 
 
-def fw_key_save(key_id, pem, test=True):
-    """Save the key for this Mac (the file only he can read), then ask Kalshi if it works. If Kalshi says no, the old key (if any)
-    is put back. The answer never contains the key, the ID or any balance. (ok, message)."""
+def _fw_write_private(path, data):
+    """Write a file only this user can read. Never follows a link someone left at that name: any old file or link is removed, the
+    new one is made fresh (O_EXCL, no-follow) and set to 0600 on the open file itself."""
+    try:
+        os.unlink(path)
+    except FileNotFoundError:
+        pass
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600)
+    try:
+        os.fchmod(fd, 0o600)
+        f = os.fdopen(fd, "wb")
+    except Exception:
+        os.close(fd)
+        raise
+    with f:
+        f.write(data)
+
+
+def fw_key_save(key_id, pem, test=True, replace=False):
+    """Save the key for this Mac (the file only he can read). Kalshi is asked about the NEW key from a side file first; the live key
+    file and ID are only swapped in after Kalshi says yes, so a wrong key is never used. After setup is finished a working key is only
+    replaced when `replace` is explicitly true. The answer never contains the key, the ID or any balance. (ok, message)."""
+    if fw_state()["done"] and not replace:
+        return False, "Setup is finished, so the saved Kalshi key is kept. Replacing it needs a separate, deliberate step."
     ok, msg = fw_key_check(key_id, pem)
     if not ok:
         return False, msg
+    global KEYFILE
     kid = str(key_id).strip()
-    old_id, old_pem = CFG.get("kalshi_key_id", ""), None
+    real, side = KEYFILE, KEYFILE + ".new"
+    old_id = CFG.get("kalshi_key_id", "")
     try:
-        with open(KEYFILE, "rb") as f:
-            old_pem = f.read()
-    except OSError:
-        pass
-
-    def put(data, ident):
-        tmp = KEYFILE + ".new"
-        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        with os.fdopen(fd, "wb") as f:
-            f.write(data)
-        os.chmod(tmp, 0o600)
-        os.replace(tmp, KEYFILE)
-        CFG["kalshi_key_id"] = ident
-        save_cfg()
-
-    def undo():
-        try:
-            if old_pem is not None:
-                put(old_pem, old_id)
-            else:
-                os.remove(KEYFILE)
-                CFG["kalshi_key_id"] = old_id
-                save_cfg(cleared=("kalshi_key_id",) if not old_id else ())
-        except Exception:
-            print("friend setup: couldn't put the old key back", flush=True)
-    try:
-        put((str(pem).strip() + "\n").encode("utf-8"), kid)
+        _fw_write_private(side, (str(pem).strip() + "\n").encode("utf-8"))
     except Exception as err:
         print("friend setup: couldn't save the key:", type(err).__name__, flush=True)
-        undo()
         return False, "Couldn't save the key on this Mac. Nothing was changed."
-    if not test:
-        return True, "Key saved."
-    try:
-        r = _signed("GET", "/portfolio/balance", timeout=15)
-        good = bool(getattr(r, "ok", False))
-        status = int(getattr(r, "status_code", 0) or 0)
-    except Exception as err:
-        print("friend setup: Kalshi check failed:", type(err).__name__, flush=True)
-        good, status = False, 0
+    good, status = True, 0
+    if test:
+        KEYFILE = side                                       # the check signs with the NEW key; the live file is not touched yet
+        CFG["kalshi_key_id"] = kid
+        try:
+            r = _signed("GET", "/portfolio/balance", timeout=15)
+            good = bool(getattr(r, "ok", False))
+            status = int(getattr(r, "status_code", 0) or 0)
+        except Exception as err:
+            print("friend setup: Kalshi check failed:", type(err).__name__, flush=True)
+            good, status = False, 0
+        finally:
+            KEYFILE = real
+            CFG["kalshi_key_id"] = old_id
     if not good:
-        undo()
+        try:
+            os.unlink(side)
+        except OSError:
+            pass
         if status in (401, 403):
             return False, ("Kalshi didn't accept this key. Check the Key ID matches the key file, and that the key has read and "
                            "write access.")
         return False, "Couldn't reach Kalshi just now, so the key was not saved. Check the internet connection and try again."
-    return True, "Kalshi connected."
+    try:
+        os.replace(side, real)
+        CFG["kalshi_key_id"] = kid
+        save_cfg()
+    except Exception as err:
+        print("friend setup: couldn't save the key:", type(err).__name__, flush=True)
+        CFG["kalshi_key_id"] = old_id
+        return False, "Couldn't save the key on this Mac. Nothing was changed."
+    return True, "Kalshi connected." if test else "Key saved."
 
 
 def fw_finish(limits=None, risk_ack=False, share=None, now=None):
@@ -27656,10 +27670,14 @@ def fw_finish(limits=None, risk_ack=False, share=None, now=None):
     now = now or time.time()
     try:
         st = fw_state()
+        if not fw_invited():
+            return False, "This copy isn't set up for a friend, so the first-run setup is off.", {"auto": False}
         if not st["friend"]:
             return False, "Start the setup first.", {"auto": False}
-        if st["auto_started"]:
+        if st["auto_started"] or st["done"]:
             return False, "This setup is already finished. Change limits in Settings.", {"auto": False}
+        if not fw_fresh():                                            # a used copy never gets the overridden paper gate or reset limits
+            return False, "This copy is already in use, so the first-run setup does not apply to it.", {"auto": False}
         clean, why = fw_limits_clean(limits)
         if clean is None:
             return False, why, {"auto": False}
