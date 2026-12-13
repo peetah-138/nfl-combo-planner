@@ -319,5 +319,41 @@ def F():
         ok("F12 mutant built", False)
 
 
-for nm, fn in (("A", A), ("B", B), ("R", Rp), ("C", C), ("D", D), ("E", Ef), ("F", F)):
+def Rl():
+    """(#1196 follow-up) `seen` / `cum` are updated under EPC_LOCK: threads refreshing at once count each new result once, and a gate's mark is taken by one thread."""
+    import threading
+    settings()
+    seed({"nba": 50})
+    E.sb_epc_counts(NOW, fresh=True)
+    ok("R2 the first read counts the window", E.EPC["cum"] == 50, E.EPC["cum"])
+    for i in range(10):
+        E.store_x("insert into exit_shadow(ts, league, tickers, outcome) values(?,?,?,?)", (NOW - 30, "nba", "NEW%d" % i, 1.0))
+    real = E.store_rows_strict
+    def slow(sql, args=()):
+        rows = real(sql, args)
+        time.sleep(0.05)                            # widen the window between the read and the update
+        return rows
+    E.store_rows_strict = slow
+    try:
+        ts = [threading.Thread(target=E.sb_epc_counts, args=(NOW, True)) for _ in range(8)]
+        [t.start() for t in ts]; [t.join() for t in ts]
+    finally:
+        E.store_rows_strict = real
+    ok("R2 eight threads refreshing at once count the 10 new results once (60), not once each", E.EPC["cum"] == 60, E.EPC["cum"])
+    ok("R2 `seen` is the window's set, not an older one", len(E.EPC["seen"]) == 60, len(E.EPC["seen"]))
+    ok("R2 EPC_LOCK exists and is re-entrant (the gate holds it while it refreshes)", hasattr(E, "EPC_LOCK") and E.EPC_LOCK.acquire(False) and E.EPC_LOCK.acquire(False), None)
+    try:
+        E.EPC_LOCK.release(); E.EPC_LOCK.release()
+    except Exception:
+        pass
+    settings({}); E.EPC["mark"].clear(); E.EPC["at"].clear()
+    got = []
+    def look():
+        got.append(E.epc_gate("rl_test", NOW + 5000, 1, 0))
+    ts = [threading.Thread(target=look) for _ in range(8)]
+    [t.start() for t in ts]; [t.join() for t in ts]
+    ok("R2 eight threads asking the same gate at once: the first look is taken by exactly one", got.count(True) == 1, got)
+
+
+for nm, fn in (("A", A), ("B", B), ("R", Rp), ("RL", Rl), ("C", C), ("D", D), ("E", Ef), ("F", F)):
     section(nm, fn)
