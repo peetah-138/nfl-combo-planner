@@ -45,6 +45,7 @@ def build(E):
         E.RTS_ST.update(flag=(0.0, False), errors=0, err_by={}, last=0.0, last_scan=0.0, last_place=0.0, last_recon=0.0, booted=False, tried={}, yielded={},
                         logged={}, pos_ok=time.time(), bad_logged=False, last_probe=0.0, last_trip=0.0)
         E.SINGLE_RESTING.update(at=0, t=set())
+        E.CFG["resting_all_off"] = True; E.RTS_ST["all_flag"] = (0.0, False)     # these scenarios pin the OLD behaviour (switch resting_all_off OFF = byte-identical); the new path is t_resting_all
         E.CFG["ltt_sizing_off"] = True; E.SZ_ST["rts"] = (0.0, None)          # these scenarios pin the OLD fixed shares; the evidence sizing has its own test (t_ltt_sizing)
     reset.__doc__ = None
 
@@ -589,7 +590,7 @@ E.ROLE_BACKUP = False
 # ---- MUTANTS: break one guard in the engine source; the same scenarios must now FAIL on exactly that property
 MUT = [
     ("double-sell guard removed", "            if rts_open_orders(tk):                                        # (1)", "            if False:                                        # (1)", ("dbl_other", "dbl_ours")),
-    ("sized: floors not re-checked under the placement lock", "            why = rts_floors(tk, now, rts_load())                          # (0)", "            why = None                          # (0)", ("sized_floor_recheck",)),
+    ("sized: floors not re-checked under the placement lock", "            why = floors(rts_load())                       # (0)", "            why = None                       # (0)", ("sized_floor_recheck",)),
     ("size cap removed", "        n = min(int(rts_limits(now)[\"size_max\"]), held) ", "        n = int(rts_limits(now)[\"size_max\"]) ", ("size_cap",)),
     ("no-whole-contract check removed", [("        if not p or p[\"n\"] < 1:\n            return \"no whole YES contract held\"", "        if not p:\n            return \"no whole YES contract held\""), ("        if n < 1 or not p[\"cost\"] or p[\"cost\"] <= 0:", "        if not p[\"cost\"] or p[\"cost\"] <= 0:")], None, ("size_frac", "size_no_side")),
     ("Pause does not cancel", "    elif trading_paused():\n        reason = \"Pause is on\"", "    elif False:\n        reason = \"Pause is on\"", ("pause_cancels",)),
