@@ -160,10 +160,11 @@ def t_held_push():
     E.SB_GATE.update(dial=None, dial_at=0)
 
 
-def t_panel_collect_flush():
+def t_panel_collect_flush(window):
     """End to end: a push held for Smart Buy's verdict goes out when a real panel_collect pass ends (it calls
     flush_idea_pushes last), once, and only while the page still lists the idea and the game is 15+ minutes away."""
     sent = []
+    E.look_ahead_window = lambda now=None: window   # the real one reads the wall clock (4 PM to 4 AM Pacific), so pin it: both sides run
     E._alert = lambda alert, msg, *a: sent.append(msg)
     E.PUSH_WAIT.clear()
     E.save_json(E.MAIN_SAVED, {"smart_buy_gate": True})
@@ -194,5 +195,6 @@ def t_panel_collect_flush():
 
 
 for n, fn in (("gate", t_gate), ("shadow missing", t_shadow_missing), ("line pass", t_line_pass), ("held push", t_held_push),
-              ("panel_collect flush", t_panel_collect_flush)):
+              ("panel_collect flush (look-ahead window open)", lambda: t_panel_collect_flush(True)),
+              ("panel_collect flush (look-ahead window closed)", lambda: t_panel_collect_flush(False))):
     safe(n, fn)
