@@ -102,7 +102,7 @@ buf = io.StringIO()
 with contextlib.redirect_stdout(buf):
     for _ in range(5):
         E.kalshi_score({"ticker": TEN + "-DEB", "side": "yes"})
-ok("a bad field is logged once, not every loop", buf.getvalue().count("live score skipped") == 0)   # already logged above
+ok("a bad field is logged once, not every loop", buf.getvalue().count("live data not read") == 0)   # already logged above
 try:
     page, snap = E.mine_page(live=True)
     built = bool(page)

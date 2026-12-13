@@ -1,0 +1,5 @@
+# Test hardening and wording follow-ups to #1231 (no behaviour change)
+
+- `tests/suite/t_evidence_pacing.py` (group RL): the lock test for `sb_epc_counts` / `epc_gate` now opens the real race window. `EPC` is a dict whose read of `seen` sleeps AFTER reading (so all threads hold the same old `prev` before any updates `cum`), and the gate's `mark.get` sleeps (so all threads read the same last mark before any takes it). Copies of both functions with `with EPC_LOCK:` removed must fail these checks (unlocked: `cum` = 130 not 60, 8 of 8 gate looks taken).
+- `tests/suite/t_ltt_sizing.py` (E): the NULL-coid cancel check's message no longer claims the old code read 0 trials (with no fill rows the old subquery was empty and the count was already 2). A new check adds a fill row on another order, which is the case the old code undercounted (expects 1 win, 3 trials).
+- `klive_log_once` prints `live data not read (<what> <key>): ...` instead of `live score skipped (...)`: it is also used for game detail, scenes, plays and the action feed, not only scores. `t_robust.py` follows the new text.

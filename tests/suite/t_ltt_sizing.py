@@ -170,7 +170,10 @@ def E_():
         E.store_x("delete from resting_sell_log")
         for ev_, c_ in (("canceled", None), ("canceled", None)):
             E.store_x("insert into resting_sell_log(ts, ticker, event, coid, order_id, n, price, note) values(1,'T',?,?,'o',0,0.5,'')", (ev_, c_))
-        ok("E ...and only NULL-coid cancels: both are counted (it used to read 0 trials)", E.rts_evidence() == (0.0, 2.0), E.rts_evidence())
+        ok("E ...and only NULL-coid cancels: both are counted (with no fill rows at all the old NOT IN subquery was empty, so this alone did not catch the old code)", E.rts_evidence() == (0.0, 2.0), E.rts_evidence())
+        E.rts_note("fill", "T", "z", "oz", n=1, price=0.5)
+        ok("E ...and with a fill row on another order too (the case that undercounted: NULL NOT IN (non-empty list) is never true, so the NULL-coid cancels were dropped): 1 win, 3 trials",
+           E.rts_evidence() == (1.0, 3.0), E.rts_evidence())
         E.store_x("delete from resting_sell_log")
     except Exception:
         ok("E distinct-order evidence raised: " + traceback.format_exc().strip().splitlines()[-1], False)
