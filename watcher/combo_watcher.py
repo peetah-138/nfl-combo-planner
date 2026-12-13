@@ -4537,6 +4537,15 @@ def webapp_main():
         except (requests.RequestException, ValueError, TypeError, AttributeError, KeyError) as err:
             A.klive_log_once("hockeyscene", t, err)
             scene = None
+        # Soccer pitch / baseball diamond scene (display only): read off the score row the loop already fetched (no new call).
+        try:
+            if scene is None and leg and leg.get("state") == "live" and A.ticker_sport(t) in ("soccer", "mlb"):
+                fs = (A.leg_score(leg) or {}).get("scene")
+                if fs:
+                    scene = {"sport": A.ticker_sport(t), **fs}
+        except (ValueError, TypeError, AttributeError, KeyError) as err:
+            A.klive_log_once("fieldscene", t, err)
+            scene = None
         # Text play-by-play (display only, basketball and hockey): its own small ESPN fetch + cache, no prices, nothing learned.
         pbp = None
         try:

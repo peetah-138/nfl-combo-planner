@@ -11484,6 +11484,96 @@ def _parse_pbp(drives, side_of):
     return {"drives": keep, "n": total, "cut": total - sent}
 
 
+def _soccer_scene(comp, teams, st, typ):
+    """Soccer pitch scene facts off the ESPN scoreboard row already fetched (display only; no new call). Honest by
+    construction: the match clock comes from ESPN's own displayClock ("67'", "45'+2'"); goal and card counts come only
+    from the row's own `details` list and are None when that list is missing (never guessed from the score). An own goal
+    carries no side (ESPN's team on it is not reliable). {} when there is no clock to show. Never raises."""
+    try:
+        side_of, abbr_of = {}, {}
+        for c in teams:
+            tid = str((c.get("team") or {}).get("id") or c.get("id") or "")
+            if tid and c.get("homeAway") in ("home", "away"):
+                side_of[tid] = c["homeAway"]
+                abbr_of[c["homeAway"]] = (c.get("team") or {}).get("abbreviation") or ""
+        if len(abbr_of) != 2:
+            return {}
+        ht = "HALFTIME" in str(typ.get("name") or "")
+        clock = str(st.get("displayClock") or "").strip()[:12]
+        m = re.match(r"^(\d{1,3})'?(?:\s*\+\s*(\d{1,2}))?", clock)
+        minute = int(m.group(1)) if m else None
+        extra = int(m.group(2)) if m and m.group(2) else 0
+        if minute is None and not ht:
+            return {}
+        out = {"home": abbr_of["home"], "away": abbr_of["away"], "minute": minute, "extra": extra, "clock": clock,
+               "ht": ht, "period": int(st.get("period") or 0), "goals": None, "reds": None, "yellows": None, "last": None}
+        det = comp.get("details")
+        if isinstance(det, list):
+            goals, reds, yel, last = 0, {"home": 0, "away": 0}, {"home": 0, "away": 0}, None
+            for d in det:
+                if not isinstance(d, dict):
+                    continue
+                side = side_of.get(str((d.get("team") or {}).get("id") or ""))
+                ck = str((d.get("clock") or {}).get("displayValue") or "")[:12]
+                if d.get("scoringPlay"):
+                    goals += 1
+                    own = bool(d.get("ownGoal"))
+                    last = {"kind": "goal", "side": None if own else side, "clock": ck, "own": own, "pen": bool(d.get("penaltyKick"))}
+                elif d.get("redCard") and side:
+                    reds[side] += 1
+                    last = {"kind": "red", "side": side, "clock": ck, "own": False, "pen": False}
+                elif d.get("yellowCard") and side:
+                    yel[side] += 1
+            out.update(goals=goals, reds=reds, yellows=yel, last=last)
+        return out
+    except (AttributeError, TypeError, ValueError, KeyError):
+        return {}
+
+
+def _baseball_scene(comp, teams, st, typ, sit):
+    """Baseball diamond scene facts off the ESPN scoreboard row already fetched (display only; no new call): the inning and
+    half from the status text ("Top 5th"), and the bases, outs and count from `situation` only when ESPN sent those keys
+    (a missing key is None, never a guess). Runs is the two scores added, for a "a run scored" motion. {} when no inning.
+    Never raises."""
+    try:
+        abbr = {c.get("homeAway"): (c.get("team") or {}).get("abbreviation") or "" for c in teams}
+        if "home" not in abbr or "away" not in abbr:
+            return {}
+        txt = str(typ.get("shortDetail") or typ.get("detail") or "")
+        m = re.match(r"^\s*(Top|Bot|Bottom|Mid|End)\D{0,8}(\d{1,2})", txt, re.I)
+        inning = int(st.get("period") or 0) or (int(m.group(2)) if m else 0)
+        if inning < 1 or inning > 30:
+            return {}
+        half = {"top": "top", "bot": "bot", "bottom": "bot", "mid": "mid", "end": "end"}.get(m.group(1).lower()) if m else None
+        sit = sit if isinstance(sit, dict) else {}
+
+        def small(k, hi):
+            v = sit.get(k)
+            try:
+                v = int(v)
+            except (TypeError, ValueError):
+                return None
+            return v if 0 <= v <= hi else None
+        keys = ("onFirst", "onSecond", "onThird")
+        bases = [bool(sit.get(k)) for k in keys] if any(k in sit for k in keys) else None
+        runs = sum(int(float(c.get("score") or 0)) for c in teams)
+        return {"home": abbr["home"], "away": abbr["away"], "inning": inning, "half": half, "bases": bases,
+                "outs": small("outs", 3), "balls": small("balls", 3), "strikes": small("strikes", 2), "runs": runs}
+    except (AttributeError, TypeError, ValueError, KeyError):
+        return {}
+
+
+def _event_scene(sp, comp, teams, st, typ, sit):
+    """The soccer or baseball scene for one live scoreboard event (by the league's ESPN path), else {}."""
+    path = sp.get("espn")
+    path = str(path[0] if isinstance(path, list) and path else path or "")
+    if path.startswith("soccer/"):
+        return _soccer_scene(comp, teams, st, typ)
+    if path.startswith("baseball/"):
+        return _baseball_scene(comp, teams, st, typ, sit)
+    return {}
+
+
 def fetch_scores(max_age=None, code=None):
     """Live scores for one league (default: the one on screen), by team (ESPN's free scoreboard).
     Keeps the last good copy if ESPN can't be reached."""
@@ -11539,6 +11629,7 @@ def fetch_scores(max_age=None, code=None):
             teams = comp.get("competitors") or []
             if len(teams) != 2:
                 continue
+            scene = _event_scene(sp, comp, teams, st, typ, sit) if state == "in" else {}   # display only: read off this same row
             sev_note_event(code, ev, comp, teams)      # memory-only note for the context recorder (never raises)
             # The team with the ball, by code (#318): ESPN's possession id matched to a competitor; '' when unknown.
             # (possessionText is the ball spot, "PHI 8", not who has it.) Display only.
@@ -11564,6 +11655,8 @@ def fetch_scores(max_age=None, code=None):
                         "wp": _wp(prob, me.get("homeAway")) if state == "in" else None,
                         "wp_play": (str(lp.get("id") or "")[:40] or None) if state == "in" else None,   # (#483) the play that wp belongs to
                         "brk": state == "in" and any(x in typ.get("name", "") for x in ("HALFTIME", "END_PERIOD", "END_OF_PERIOD"))}
+                if scene:                         # soccer pitch / baseball diamond facts (display only), the same for both sides
+                    info["scene"] = scene
                 if state == "in" and code in CB_STAT_SPORTS:   # (#348) shots etc. ESPN already sent: comeback model only
                     info["stats"], info["ostats"] = _cb_team_stats(me), _cb_team_stats(opp)
                 if sit_info:                      # football live situation (display only), seen from this team's side
