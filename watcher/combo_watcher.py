@@ -25,7 +25,7 @@ NTFY = os.environ.get("COMBOWATCH_NTFY", "https://ntfy.sh")
 WATCHER_VERSION = "2026.12.12.198"
 
 # Settings the phone may change on the watcher. Keys and anything else are never accepted.
-SYNCED = ("fullslate", "look_ahead_off", "ltt_sizing_off", "pooled_gate_off", "hedge_share_off", "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "bankroll", "ride", "tp_follow", "tp_auto", "tp_ladder", "refresh_secs", "auto_sell", "auto_cap", "flex_sell", "flex_learn", "flex_backstop", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "resting_take_profit", "hold_veto_live", "slate_manage_live", "refused_tol_off", "dd_split_gate", "dd_split_gate_off", "slate_feed_off", "slate_manage_live_off", "live_posterior_off", "live_cut_off", "sell_retry_spring_off", "single_nudge_off", "evidence_pacing_off", "cell_skip_off", "shared_pool_off", "learned_guards", "mkt_hold",
+SYNCED = ("fast_score_off", "fullslate", "look_ahead_off", "ltt_sizing_off", "pooled_gate_off", "hedge_share_off", "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "bankroll", "ride", "tp_follow", "tp_auto", "tp_ladder", "refresh_secs", "auto_sell", "auto_cap", "flex_sell", "flex_learn", "flex_backstop", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "resting_take_profit", "hold_veto_live", "slate_manage_live", "refused_tol_off", "dd_split_gate", "dd_split_gate_off", "slate_feed_off", "slate_manage_live_off", "live_posterior_off", "live_cut_off", "sell_retry_spring_off", "single_nudge_off", "evidence_pacing_off", "cell_skip_off", "shared_pool_off", "learned_guards", "mkt_hold",
           "auto_hedge", "hedge_cap", "prefer_hedge", "notify_value", "notify_price", "notify_cash", "notify_news",
           "killer_mode", "maker_mode", "accept_pct", "size_min", "size_max", "budget", "include_live", "live_min", "panel_live",
           "line_model", "panel_rank_dollars", "idea_bar_strict", "stop_loss_mode")
@@ -3518,6 +3518,7 @@ def webapp_main():
             age = A.SCORES_MAX_AGE if max_age is None else max_age
             if max_age is None:
                 age = max(age, SCORES_FLOOR_SECS)
+                age = A.ff_scores_age(c, age)        # (#1215) a hot game's league may be read faster (never under 2.5 s); a back-off below still wins
             age = max(age, PACER.backoff_age(c))
             if not sp.get("espn") or sp.get("feed") or time.time() - got["at"] < age:
                 return _orig_fetch_scores(max_age=age, code=c)
@@ -4559,7 +4560,8 @@ def webapp_main():
             A.klive_log_once("gamebuy", t, err)
             buy = []
         return jsonable({"leg": leg, "combos": combos, "story": story, "whatif": wi, "start": start,
-                         "detail": detail, "scene": scene, "pbp": pbp, "buy": buy, "fresh": freshness()})
+                         "detail": detail, "scene": scene, "pbp": pbp, "buy": buy, "fresh": freshness(),
+                         "fast": A.ff_game_level(t)})   # (#1215) display only: how urgent this game is (0 = normal pace)
 
     def api_game_warm(t):
         """Warm one live football game's page data in the background (display only; the Games tab calls this when a card
@@ -4659,7 +4661,7 @@ def webapp_main():
                 "prefer_hedge", "hedge_cap", "notify_value", "notify_price", "notify_cash", "notify_news", "killer_mode",
                 "maker_mode", "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "panel_live", "line_model",
                 "panel_rank_dollars", "idea_bar_strict", "smart_buy_gate", "ideas_shown", "knobs_live", "learned_guards", "mkt_hold", "stop_loss_mode",
-                "overlap_guard", "overlap_n", "overlap_pct", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "fullslate", "look_ahead_off", "ltt_sizing_off", "pooled_gate_off", "hedge_share_off", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "resting_take_profit", "hold_veto_live", "slate_manage_live", "refused_tol_off", "dd_split_gate", "dd_split_gate_off", "slate_feed_off", "slate_manage_live_off", "live_posterior_off", "live_cut_off", "sell_retry_spring_off", "single_nudge_off", "evidence_pacing_off", "cell_skip_off", "shared_pool_off")
+                "fast_score_off", "overlap_guard", "overlap_n", "overlap_pct", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "fullslate", "look_ahead_off", "ltt_sizing_off", "pooled_gate_off", "hedge_share_off", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "resting_take_profit", "hold_veto_live", "slate_manage_live", "refused_tol_off", "dd_split_gate", "dd_split_gate_off", "slate_feed_off", "slate_manage_live_off", "live_posterior_off", "live_cut_off", "sell_retry_spring_off", "single_nudge_off", "evidence_pacing_off", "cell_skip_off")
 
     def send_synced():
         """Settings the Mac's watcher uses go to it signed, exactly like a save on the phone."""
@@ -7130,6 +7132,8 @@ def main():
             start_webapp()
     if not backup:                                     # the Ready-to-promote scoreboard and its one-time push (#541)
         threading.Thread(target=promote_loop, args=(E, conf, notifier), daemon=True, name="promote").start()
+    if not backup:
+        E.ff_start()    # (#1215) the fast feed lane: hot games' scores and order books, one shared read each, with a budget (idle when nothing is hot or the switch is off)
     threading.Thread(target=heartbeat_loop, daemon=True, name="heartbeat").start()    # (#1165) log when the Mac was last alive and any sleep gap
     threading.Thread(target=update_loop, args=(E, conf), daemon=True, name="updates").start()
     log("watcher", WATCHER_VERSION, "engine", E.VERSION, "started")
@@ -7215,7 +7219,7 @@ def main():
             return 0
         playing = any(lv for h in (E.MINE.get("hold") or {}).values() for _, lv, _ in h.get("legs_left") or [])
         every = 5 if playing else int(E.CFG.get("refresh_secs", 15))   # quicker while your games are on
-        time.sleep(max(3, every - (time.time() - t0)))
+        E.ff_wait(max(3, every - (time.time() - t0)), t0)   # (#1215) ends early when a held, late, close game moved; never under 3 s after the pass ended
 
 
 # ---- the web app's pages, built at import ------------------------------------------------------------------
