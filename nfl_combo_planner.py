@@ -12459,14 +12459,14 @@ KLIVE_LOGGED = set()
 
 
 def klive_log_once(what, key, err):
-    """Note a bad live-score field once per game (not every loop)."""
+    """Note a live-data read that failed (a bad score field, a game's detail, the action feed...) once per `what` / `key` (not every loop). The page still builds without it."""
     k = (what, str(key), type(err).__name__)
     if k in KLIVE_LOGGED:
         return
     if len(KLIVE_LOGGED) > 500:
         KLIVE_LOGGED.clear()
     KLIVE_LOGGED.add(k)
-    print(f"live score skipped ({what} {key}):", type(err).__name__, err)
+    print(f"live data not read ({what} {key}):", type(err).__name__, err)
 
 
 def kalshi_live_kick(events, budget=None):
