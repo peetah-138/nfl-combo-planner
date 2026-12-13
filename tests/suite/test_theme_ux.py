@@ -5,7 +5,7 @@ the first paint is already the right theme (a probe injected at the very start o
 script of the page ran); the Settings buttons switch it at once and remember it; the game page's "what I have in this
 game" strip shows the bet in plain words, no counting-up money, only when there are bets; the buy bar's payout is not
 repeated in the team rows on a phone. Phone size, both themes, no sideways scroll, no JS errors. No account amounts are real."""
-import sys, os, time, threading, json
+import sys, os, time, threading, json, re
 exec(open("test_webapp_pw.py").read().split('sys.argv = ["combo_watcher.py", "--webapp"]')[0])
 sys.argv = ["combo_watcher.py", "--webapp"]
 import importlib.util
@@ -30,7 +30,8 @@ from playwright.sync_api import sync_playwright
 TK = "KXNBAGAME-26DEC11NYCHA-CHA"
 now = time.time()
 BG = {"dark": "#0b0d12", "light": "#f6f7fa"}
-PROBE = "<body><script>window.__p0={th:document.documentElement.dataset.theme,bg:getComputedStyle(document.documentElement).getPropertyValue('--bg').trim()}</script>"
+HIT = []
+PROBE_JS = "<script>window.__p0={th:document.documentElement.dataset.theme,bg:getComputedStyle(document.documentElement).getPropertyValue('--bg').trim()}</script>"
 
 
 def game(combos):
@@ -76,10 +77,11 @@ def newpage(br, scheme, saved=None, view=None, probe=False):
     if probe:
         def inject(route):
             resp = route.fetch(); body = resp.text()
-            new = body.replace("<body>", PROBE, 1)
+            new = re.sub(r"<body\b[^>]*>", lambda m: m.group(0) + PROBE_JS, body, count=1)
+            HIT.append(new != body)
             hd = {k: v for k, v in resp.headers.items() if k.lower() not in ("content-length", "content-encoding", "transfer-encoding")}
             route.fulfill(status=resp.status, headers=hd, body=new)
-        pg.route(lambda u: u.split("?")[0].endswith("/app"), inject)
+        pg.route(re.compile(r".*/app(\?.*)?$"), inject)
     return ctx, pg
 
 
@@ -96,7 +98,7 @@ with sync_playwright() as pw:
         pg.goto(B + "/app"); until(pg, "!!document.querySelector('#main')")
         p0 = pg.evaluate("window.__p0"); t = theme(pg)
         if not p0 or p0.get("th") != scheme or p0.get("bg") != BG[scheme]:
-            probs.append("auto/%s: first paint was %s" % (scheme, p0))
+            probs.append("auto/%s: first paint was %s (hit %s)" % (scheme, p0, HIT))
         if t["th"] != scheme or t["pref"] != "auto" or t["bg"] != BG[scheme] or set(t["meta"]) != {BG[scheme]}:
             probs.append("auto/%s: %s" % (scheme, t))
         ctx.close()
