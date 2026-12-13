@@ -2,7 +2,7 @@
 """Soccer pitch and baseball diamond scene facts (display only): _soccer_scene and _baseball_scene read ONLY the ESPN scoreboard row
 the live loop already fetches. Counts come only from the row's own fields and are None when missing; fetch_scores adds the scene to
 a live row without making any extra network call. The network is faked."""
-import os, copy, importlib.util
+import os, importlib.util
 os.environ["COMBOWATCH_HOME"] = os.path.abspath("wahome")
 spec = importlib.util.spec_from_file_location("E", "wahome/engine.py"); E = importlib.util.module_from_spec(spec); spec.loader.exec_module(E)
 ok = lambda n, c, info=None: print(("PASS " if c else "FAIL ") + n + ("" if c or info is None else f"  ({info})"))
