@@ -158,6 +158,23 @@ def E_():
         w_, n_ = E.rts_evidence()
         ok("E evidence counts DISTINCT orders: 3 partial fills + a cancel on one order = one win; 2 cancel rows on one order = one quiet expiry", (w_, n_) == (2.0, 3.0), (w_, n_))
         E.store_x("delete from resting_sell_log")
+        # (#1194 follow-up) a canceled row with an empty or NULL coid has no fill to pair with: it is its own quiet expiry, never dropped
+        E.store_x("insert into resting_sell_log(ts, ticker, event, coid, order_id, n, price, note) values(1,'T','canceled',NULL,'o1',0,0.5,'')")
+        E.store_x("insert into resting_sell_log(ts, ticker, event, coid, order_id, n, price, note) values(2,'T','canceled','','o2',0,0.5,'')")
+        E.store_x("insert into resting_sell_log(ts, ticker, event, coid, order_id, n, price, note) values(3,'T','fill','',  'o3',1,0.5,'')")
+        E.rts_note("fill", "T", "f1", "of1", n=1, price=0.5); E.rts_note("canceled", "T", "f1", "of1", n=1, price=0.5)    # one paired cancel: not a loss
+        E.rts_note("canceled", "T", "q1", "oq1", n=0, price=0.5)                                                       # a normal quiet expiry
+        w_, n_ = E.rts_evidence()
+        ok("E canceled rows with a NULL or empty coid count as quiet expiries (2 + 1 normal = 3 losses; 2 fills: win count 2); a paired cancel does not",
+           (w_, n_) == (2.0, 5.0), (w_, n_))
+        E.store_x("delete from resting_sell_log")
+        for ev_, c_ in (("canceled", None), ("canceled", None)):
+            E.store_x("insert into resting_sell_log(ts, ticker, event, coid, order_id, n, price, note) values(1,'T',?,?,'o',0,0.5,'')", (ev_, c_))
+        ok("E ...and only NULL-coid cancels: both are counted (with no fill rows at all the old NOT IN subquery was empty, so this alone did not catch the old code)", E.rts_evidence() == (0.0, 2.0), E.rts_evidence())
+        E.rts_note("fill", "T", "z", "oz", n=1, price=0.5)
+        ok("E ...and with a fill row on another order too (the case that undercounted: NULL NOT IN (non-empty list) is never true, so the NULL-coid cancels were dropped): 1 win, 3 trials",
+           E.rts_evidence() == (1.0, 3.0), E.rts_evidence())
+        E.store_x("delete from resting_sell_log")
     except Exception:
         ok("E distinct-order evidence raised: " + traceback.format_exc().strip().splitlines()[-1], False)
     E.rts_evidence = lambda: (0.0, 0.0)
@@ -200,6 +217,40 @@ def F():
         E.mark_unsure_key("k|free", "test", coid="c2")
         on_disk = json.load(open(E.ORDER_LEDGER))
         ok("F ...and a normal write keeps earlier entries", "k|busy" in on_disk and "k|free" in on_disk)
+        # (#1194 follow-up) the lock-free write is read back: another process rewriting the file in between can drop our entry, so it is put in again
+        real_save, calls = E.save_json, []
+        def clobber_once(path, data, strict=False):
+            r = real_save(path, data, strict=strict)
+            calls.append(1)
+            if len(calls) == 1:                       # a neighbour process rewrites the file from its own older copy, without our entry
+                real_save(path, {k: v for k, v in data.items() if k != "k|race"}, strict=True)
+            return r
+        E.save_json = clobber_once
+        try:
+            with E.file_lock(E.ORDER_LEDGER, timeout=5.0):
+                E.mark_unsure_key("k|race", "test", coid="c3")
+        finally:
+            E.save_json = real_save
+        on_disk = json.load(open(E.ORDER_LEDGER))
+        ok("F a lock-free write that another process overwrote is written again (read back, then re-put), neighbours kept",
+           "k|race" in on_disk and "k|busy" in on_disk and "k|free" in on_disk and len(calls) == 2, (sorted(on_disk), len(calls)))
+        def clobber_always(path, data, strict=False):
+            r = real_save(path, data, strict=strict)
+            real_save(path, {k: v for k, v in data.items() if k != "k|lost"}, strict=True)
+            return r
+        E.save_json = clobber_always
+        E._ORDER_SHARED.unsure.pop("k|lost", None)
+        try:
+            raised = False
+            try:
+                with E.file_lock(E.ORDER_LEDGER, timeout=5.0):
+                    E.mark_unsure_key("k|lost", "test", coid="c4")
+            except OSError:
+                raised = True
+        finally:
+            E.save_json = real_save
+        ok("F an entry that keeps being overwritten raises and stays in this process's memory (it still blocks a resend here)",
+           raised and "k|lost" in E.ledger(), (raised, sorted(E.ledger())))
     except Exception:
         ok("F mark_unsure_key raised: " + traceback.format_exc().strip().splitlines()[-1], False)
     finally:

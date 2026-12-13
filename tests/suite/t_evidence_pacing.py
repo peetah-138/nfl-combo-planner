@@ -319,5 +319,96 @@ def F():
         ok("F12 mutant built", False)
 
 
-for nm, fn in (("A", A), ("B", B), ("R", Rp), ("C", C), ("D", D), ("E", Ef), ("F", F)):
+class _SlowEpc(dict):
+    """EPC with a slow read of one key: the value is read FIRST, then the thread sleeps, so every thread that got past the read sees the same old value
+    before any of them writes. This opens the real window (between the read of `seen` and the update of `cum`), not just a slow query."""
+    slow_key = None
+    def __getitem__(self, k):
+        v = dict.__getitem__(self, k)
+        if k == self.slow_key:
+            time.sleep(0.05)
+        return v
+
+
+class _SlowMark(dict):
+    """The gate's `mark` dict with a slow `.get`: the read of the last mark is the start of the check-then-take window."""
+    def get(self, k, d=None):
+        v = dict.get(self, k, d)
+        time.sleep(0.05)
+        return v
+
+
+def _race_counts():
+    """8 threads refresh at once after 10 new results land in a 50-result window. Returns the cumulative count (60 if each result counted once)."""
+    import threading
+    settings()
+    seed({"nba": 50})
+    real_epc = E.EPC
+    E.EPC = _SlowEpc(real_epc)
+    try:
+        E.sb_epc_counts(NOW, fresh=True)
+        for i in range(10):
+            E.store_x("insert into exit_shadow(ts, league, tickers, outcome) values(?,?,?,?)", (NOW - 30, "nba", "NEW%d" % i, 1.0))
+        E.EPC.slow_key = "seen"                     # from here the read of `seen` (prev) is slow: the update is not made until after it
+        ts = [threading.Thread(target=E.sb_epc_counts, args=(NOW, True)) for _ in range(8)]
+        [t.start() for t in ts]; [t.join() for t in ts]
+        return E.EPC["cum"], len(E.EPC["seen"])
+    finally:
+        E.EPC = real_epc
+
+
+def _race_gate():
+    """8 threads ask the same gate at once, the read of the last mark made slow. Returns the answers (exactly one True if the take is atomic)."""
+    import threading
+    settings({}); seed({"nba": 5})
+    real_epc = E.EPC
+    E.EPC = dict(real_epc); E.EPC["mark"] = _SlowMark(); E.EPC["at"] = {}
+    got = []
+    try:
+        ts = [threading.Thread(target=lambda: got.append(E.epc_gate("rl_test", NOW + 5000, 1, 0))) for _ in range(8)]
+        [t.start() for t in ts]; [t.join() for t in ts]
+    finally:
+        E.EPC = real_epc
+    return got
+
+
+def Rl():
+    """(#1196 follow-up) `seen` / `cum` are updated under EPC_LOCK: threads refreshing at once count each new result once, and a gate's mark is taken by one thread.
+    The window is opened where the race really is (after the read of `seen`, and after the read of the gate's mark), and a copy of each function with the lock
+    removed must FAIL these same checks."""
+    cum, nseen = _race_counts()
+    ok("R2 eight threads refreshing at once count the 10 new results once (60), not once each", cum == 60, cum)
+    ok("R2 `seen` is the window's set, not an older one", nseen == 60, nseen)
+    ok("R2 EPC_LOCK exists and is re-entrant (the gate holds it while it refreshes)", hasattr(E, "EPC_LOCK") and E.EPC_LOCK.acquire(False) and E.EPC_LOCK.acquire(False), None)
+    try:
+        E.EPC_LOCK.release(); E.EPC_LOCK.release()
+    except Exception:
+        pass
+    got = _race_gate()
+    ok("R2 eight threads asking the same gate at once: the first look is taken by exactly one", got.count(True) == 1, got)
+    nolock = 'with __import__("contextlib").nullcontext():'
+    m = mutated("sb_epc_counts", "with EPC_LOCK:", nolock)
+    if m:
+        real = E.sb_epc_counts; E.sb_epc_counts = m
+        try:
+            cum2, _ = _race_counts()
+        finally:
+            E.sb_epc_counts = real
+        ok("R2 mutant (no lock in sb_epc_counts) is caught: results counted more than once", cum2 != 60, cum2)
+    else:
+        ok("R2 sb_epc_counts mutant built", False)
+    m = mutated("epc_gate", "with EPC_LOCK:", nolock)
+    if m:
+        real = E.epc_gate; E.epc_gate = m
+        try:
+            got2 = _race_gate()
+        finally:
+            E.epc_gate = real
+        ok("R2 mutant (no lock in epc_gate) is caught: more than one thread took the look", got2.count(True) != 1, got2)
+    else:
+        ok("R2 epc_gate mutant built", False)
+    settings({}); E.EPC["mark"].clear(); E.EPC["at"].clear()
+
+
+for nm, fn in (("A", A), ("B", B), ("R", Rp), ("RL", Rl), ("C", C), ("D", D), ("E", Ef), ("F", F)):
     section(nm, fn)

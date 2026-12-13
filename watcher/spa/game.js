@@ -44,7 +44,7 @@ function clkTick(){document.querySelectorAll('[data-clk]').forEach(e=>{const c=(
 function gamePos(r){const cs=(r&&r.combos)||[];if(!cs.length)return '';const t=S.gameOpen,first=S.gposT!==t;S.gposT=t;
  const tot=cs.reduce((a,c)=>a+(+c.pays||0),0);
  const what=cs.length===1?(cs[0].single?'1 bet on this game':'1 combo with this game'):cs.length+' bets on this game';
- return `<div class="gpos${first?' in':''}" data-gpos="${cs.length}"><b class="gpw">${esc(what)}</b>${tot>0?`<span class="gpm">${money(tot)} riding</span>`:''}</div>`;}
+ return `<div class="gpos${first?' in':''}" data-gpos="${cs.length}"><b class="gpw">${esc(what)}</b>${tot>0?`<span class="gpm">could pay ${money(tot)}</span>`:''}</div>`;}
 function paintGame(r){const t=S.gameOpen;S.gameR=r;{const gb=document.querySelector('#sheet .gtabs');if(gb)S.gtabScroll=gb.scrollLeft;}
  const l=r.leg,sc=l.sc,st=r.story||{ticks:[],plays:[]};const ch=l.live!=null?l.live:l.chance;const lc=legCls(l);
  const wr=winRange(r,st),pts=wr.pts;
