@@ -112,7 +112,7 @@ def make_games():
 
 G = make_games()
 E.fetch_markets = lambda: []
-E.week_games = lambda markets, loose=False, weeks=1: ({e: [dict(x) for x in sd] for e, sd in G.items()}, {}, None)
+E.week_games = lambda markets, loose=False, weeks=1, ahead=False: ({e: [dict(x) for x in sd] for e, sd in G.items()}, {}, None)
 E.attach_fair = lambda games, book: (len(games), {})
 E.load_book_state = lambda snap: {}
 E.line_candidates = lambda code, everything=False: []
@@ -259,7 +259,7 @@ for i, (h, a2) in enumerate(TEAMS[:4]):
     E.KICKOFF[ev] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now + 2 * 3600))
     G2[ev] = [{"ticker": f"{ev}-{h}", "event": ev, "pick": h, "p": 0.50, "bid": 0.48, "exp": ""},
               {"ticker": f"{ev}-{a2}", "event": ev, "pick": a2, "p": 0.51, "bid": 0.49, "exp": ""}]
-E.week_games = lambda markets, loose=False, weeks=1: ({e: [dict(x) for x in sd] for e, sd in G2.items()}, {}, None)
+E.week_games = lambda markets, loose=False, weeks=1, ahead=False: ({e: [dict(x) for x in sd] for e, sd in G2.items()}, {}, None)
 E.TRADING_PAUSED = lambda: True
 ok("carry_pass: nothing while paused", E.carry_pass({}, log=lambda *a: None) == [] and not sent)
 E.TRADING_PAUSED = None

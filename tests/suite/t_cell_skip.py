@@ -55,7 +55,7 @@ def losing(n=30, days=10, cost=5.0, back_each=2.0):
 
 def item(i, kind="combo", lg="nba"):
     t = {"nba": "KXNBAGAME-26DEC01LALBOS-LAL", "nfl": "KXNFLGAME-26DEC01KCBUF-KC"}[lg]
-    return {"id": "bet%d" % i, "kind": kind, "legs": [{"ticker": t}]}
+    return {"id": "bet%d" % i, "kind": kind, "legs": [{"ticker": t + "%d" % i}]}   # a distinct market per i (the roll is per market, not per id)
 
 
 def A():
@@ -119,6 +119,9 @@ def C():
     ok("C3 about the recovery share of the skipped cell still goes through", 5 <= len(thru) <= 40, len(thru))
     ok("C4 the same bet gets the same answer on the next pass", E.cell_skip_filter(items, NOW)[0] == kept)
     ok("C5 other cells, other kinds and early entries are untouched", all(x in kept for x in items[200:]))
+    pre = [dict(item(7), id=p + "bet7") for p in ("single:", "line:", "early:", "")]
+    ok("C8 one market gets ONE roll whatever its id prefix (#1203)", len({bool(E.cell_skip_filter([x], NOW)[0]) for x in pre}) == 1 and
+       len({E.cell_bet_key(x) for x in pre}) == 1 and E.cell_bet_key(item(7)) != E.cell_bet_key(item(8)) and E.cell_bet_key({"legs": []}) is None)
     ok("C6 a skipped-cell bet with no id is left out", E.cell_skip_filter([{"kind": "combo", "legs": [{"ticker": item(1)["legs"][0]["ticker"]}]}], NOW)[1] != [])
     bad = [{"id": "x", "kind": "combo", "legs": 5}]
     ok("C7 a bet whose check fails is left out (fail closed)", E.cell_skip_filter(bad, NOW) == ([], bad))
@@ -153,6 +156,52 @@ def D():
     ok("D5 the filter and the table only ever read the ledger and the settings (no buy, sell or write)",
        not re.search(r"\b(panel_exec|place_order|kalshi_post|accept_quote|store_x\()", func_src("cell_skip_filter") + func_src("cell_table") + func_src("cell_verdict")))
 
+def D2own():
+    """(#1203) evidence from Full auto's OWN bets: manual winners can no longer dilute its losing record; ownership unreadable = today's rule."""
+    settings(); E._ledger_table(); E.store_x("delete from ledger"); E.store_x("delete from panel")
+    own_t = [f"KXNBAGAME-26DEC01LALBOS-OWN{i}" for i in range(30)]
+    for i, t in enumerate(own_t):          # 30 own losers
+        E.store_x("insert into ledger(ticker, kind, league, cost, back, status, closed, legs) values(?,?,?,?,?,?,?,?)", (t, "win", "nba", 5.0, 1.0, "lost", NOW - (i % 10) * 86400 - 60, json.dumps([t])))
+    for i in range(60):                    # 60 manual winners in the same cell, enough to hide the losers
+        E.store_x("insert into ledger(ticker, kind, league, cost, back, status, closed, legs) values(?,?,?,?,?,?,?,?)", (f"MAN{i}", "win", "nba", 5.0, 12.0, "won", NOW - (i % 10) * 86400 - 60, json.dumps([f"MAN{i}"])))
+    day = E._panel_day(NOW)
+    E.panel_tx(day, "real", lambda cur, st: ({"at": NOW, "items": [{"id": "single:" + t, "kind": "win", "legs": [{"ticker": t}]} for t in own_t]}, "approved"))
+    json.dump({"bets": {f"{day}|single:{t}": {} for t in own_t}}, open(E._fa_path(), "w"))
+    own = E.cell_own_legs(NOW)
+    ok("D6 own bets are read from the panel rows and full auto's record", own is not None and frozenset([own_t[0]]) in own and frozenset(["MAN1"]) not in own and len(own) == 30, own and len(own))
+    E.CELL_RUN.update({"at": 0.0, "good": 0.0, "cells": {}})
+    t = E.cell_table(NOW)
+    ok("D7 full auto's own clear loser is skipped although manual winners hide it in the whole ledger", ("single", "nba") in t, t)
+    real = E.cell_own_legs
+    E.cell_own_legs = lambda now=None: None
+    E.CELL_RUN.update({"at": 0.0, "good": 0.0, "cells": {}})
+    t2 = E.cell_table(NOW)
+    E.cell_own_legs = real
+    ok("D8 ownership unreadable = today's all-ledger rule (no skip here), never an error", t2 == {}, t2)
+    E.store_x("delete from ledger")
+    for i, t_ in enumerate(own_t):         # the whole ledger is itself a clear loser: it can only add, so it still skips
+        E.store_x("insert into ledger(ticker, kind, league, cost, back, status, closed, legs) values(?,?,?,?,?,?,?,?)", (t_, "win", "nba", 5.0, 1.0, "lost", NOW - (i % 10) * 86400 - 60, "[]"))
+    E.CELL_RUN.update({"at": 0.0, "good": 0.0, "cells": {}})
+    ok("D9 the all-ledger verdict is never dropped (own evidence only adds)", ("single", "nba") in E.cell_table(NOW))
+    ok("D10 the own-bet reader is read-only", not re.search(r"\b(panel_exec|place_order|kalshi_post|store_x\(|panel_tx)", func_src("cell_own_legs") + func_src("cell_row_legs")))
+    for tag, old, new_, probe in (
+        ("E12 mutant (own evidence ignored) is caught", "        if own:\n            ogroups", "        if False:\n            ogroups", "own"),
+    ):
+        m = mutated("cell_table", old, new_)
+        if m is None:
+            ok(tag.split(" mutant")[0] + " mutant built", False); continue
+        real_t = E.cell_table; E.cell_table = m
+        try:
+            E.store_x("delete from ledger")
+            for i, t_ in enumerate(own_t):
+                E.store_x("insert into ledger(ticker, kind, league, cost, back, status, closed, legs) values(?,?,?,?,?,?,?,?)", (t_, "win", "nba", 5.0, 1.0, "lost", NOW - (i % 10) * 86400 - 60, json.dumps([t_])))
+            for i in range(60):
+                E.store_x("insert into ledger(ticker, kind, league, cost, back, status, closed, legs) values(?,?,?,?,?,?,?,?)", (f"MAN{i}", "win", "nba", 5.0, 12.0, "won", NOW - (i % 10) * 86400 - 60, json.dumps([f"MAN{i}"])))
+            E.CELL_RUN.update({"at": 0.0, "good": 0.0, "cells": {}})
+            ok(tag, ("single", "nba") not in E.cell_table(NOW))
+        finally:
+            E.cell_table = real_t
+
 
 def Ef():
     E.CELL_RUN.update({"at": NOW, "good": NOW, "cells": {("combo", "nba"): (30, -0.6, -0.3)}})
@@ -163,6 +212,7 @@ def Ef():
         ("E2 mutant (no minimum n) is caught", "cell_verdict", "if n < CELL[\"min_n\"] or tot <= 0:", "if tot <= 0:", "thin"),
         ("E3 mutant (no confidence margin: a negative mean alone skips) is caught", "cell_verdict", "bool(roi < 0 and up < -CELL[\"margin\"])", "bool(roi < 0)", "noisy"),
         ("E4 mutant (a positive cell can skip) is caught", "cell_verdict", "bool(roi < 0 and up < -CELL[\"margin\"])", "bool(up < -CELL[\"margin\"] or roi > 0)", "profit"),
+        ("E11 mutant (roll keyed on the id again) is caught", "cell_skip_filter", "cell_through(typ, lg, cell_bet_key(c))", "cell_through(typ, lg, c.get(\"id\"))", "prefix"),
         ("E5 mutant (no recovery share) is caught", "cell_through", "return h < CELL[\"share\"]", "return False", "share"),
         ("E6 mutant (everything goes through) is caught", "cell_through", "return h < CELL[\"share\"]", "return True", "all"),
         ("E7 mutant (an item error keeps the bet) is caught", "cell_skip_filter", "except Exception:\n            ok = False", "except Exception:\n            ok = True", "err"),
@@ -183,6 +233,8 @@ def Ef():
                 caught = E.cell_verdict(losing(30, back_each=7.0), NOW)[3] is True
             elif probe == "share":
                 caught = not any(E.cell_skip_filter(items, NOW)[0])
+            elif probe == "prefix":
+                caught = any(len({bool(E.cell_skip_filter([dict(item(i), id=p + "bet%d" % i)], NOW)[0]) for p in ("single:", "line:", "early:")}) > 1 for i in range(60))
             elif probe == "all":
                 caught = E.cell_skip_filter(items, NOW)[1] == []
             elif probe == "err":
@@ -203,5 +255,5 @@ def Ef():
     ok("E11 the real filter still holds back the skipped cell (sanity)", real_ok)
 
 
-for nm, fn in (("A", A), ("B", B), ("C", C), ("D", D), ("E", Ef)):
+for nm, fn in (("A", A), ("B", B), ("C", C), ("D", D), ("D2", D2own), ("E", Ef)):
     section(nm, fn)
