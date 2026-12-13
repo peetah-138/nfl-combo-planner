@@ -4,7 +4,7 @@
 # N minutes only, exact ask / gap / net / wrong rate, unresolved games excluded, latency grid, verdicts (COLLECTING / CANDIDATE / NO_EDGE),
 # files byte-identical, no ticker / date / dollar in the output, no engine/watcher code reads it. Then MUTANTS: each deliberately broken
 # copy of the tool must fail at least one check.
-import os, re, hashlib, sqlite3, tempfile, importlib.util, traceback, types
+import os, re, hashlib, sqlite3, tempfile, traceback, types
 REPO = os.environ.get("REPO") or os.path.abspath("../..")
 TOOL = os.path.join(REPO, "tools", "decided_market_report.py")
 SRC = open(TOOL).read()
