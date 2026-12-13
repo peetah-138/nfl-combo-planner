@@ -77,7 +77,7 @@ def newpage(br, scheme, saved=None, view=None, probe=False):
     if probe:
         def inject(route):
             resp = route.fetch(); body = resp.text()
-            new = re.sub(r"<body\b[^>]*>", lambda m: m.group(0) + PROBE_JS, body, count=1)
+            new = re.sub(r"</head>\s*<body\b[^>]*>", lambda m: m.group(0) + PROBE_JS, body, count=1)
             HIT.append(new != body)
             hd = {k: v for k, v in resp.headers.items() if k.lower() not in ("content-length", "content-encoding", "transfer-encoding")}
             route.fulfill(status=resp.status, headers=hd, body=new)
