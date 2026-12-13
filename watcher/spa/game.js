@@ -14,7 +14,8 @@ async function drawGame(){const t=S.gameOpen;if(!t||!$('#modal').classList.conta
  const sh=$('#sheet');S.gameBusy=true;S.gameAt=Date.now();
  try{const [r]=await Promise.all([api('/app/api/game?t='+encodeURIComponent(t)).catch(()=>null),S.gameSig?null:pushWait()]);if(S.gameOpen!==t)return;
   if(!r||!r.leg){if(!S.gameSig)pushFill(gameErr(!r),'Game');gxAgain();return;}
-  frSet('G',r.fresh);clkNote(t,r.leg);
+  frSet('G',r.fresh);clkNote(t,r.leg);S.gameHot=(r.fast|0)>=2;   // (#1215) a late, close or held game: look again sooner (the server still decides how fresh the score is)
+ 
   S.gxWant=!!(r.detail&&r.detail.gxp);clearTimeout(S.gxT);gxAgain();   // last 5 / season leaders still being fetched: look again soon, quietly
   const sig=JSON.stringify([r.leg,r.combos,r.story,r.whatif,r.detail,r.scene,r.pbp,r.buy]);
   if(sig===S.gameSig&&sh.querySelector('.board2')){frTick();return;}
