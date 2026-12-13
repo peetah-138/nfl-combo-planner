@@ -3,6 +3,22 @@
 <meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"><meta name="apple-mobile-web-app-title" content="Combo Hub"><link rel="icon" type="image/svg+xml" href="/icon.svg"><link rel="apple-touch-icon" href="/icon.png"><link rel="manifest" href="/manifest.webmanifest">
 <meta name="theme-color" content="#0b0d12" media="(prefers-color-scheme: dark)"><meta name="theme-color" content="#f6f7fa" media="(prefers-color-scheme: light)"><title>Combo Hub</title>
+<script>
+/* Theme (Settings > Appearance). Runs in the head, before the first paint, so there is no flash: it reads the saved choice
+   (cw_theme: light, dark or auto), resolves it against the phone's setting, and puts the answer on <html data-theme> (always
+   "light" or "dark", never missing) with the choice itself on data-theme-pref. On auto it follows the phone live. The css has
+   a data-theme twin for every light-only rule. window.cwTheme is the one switch the Settings page calls. */
+(function(){var D=document.documentElement,K='cw_theme',C={dark:'#0b0d12',light:'#f6f7fa'},mq=null;
+function pref(){try{var v=localStorage.getItem(K);return v==='light'||v==='dark'?v:'auto';}catch(e){return 'auto';}}
+function sys(){try{return matchMedia('(prefers-color-scheme: light)').matches?'light':'dark';}catch(e){return 'dark';}}
+function apply(){var p=pref(),r=p==='auto'?sys():p;D.setAttribute('data-theme',r);D.setAttribute('data-theme-pref',p);
+ try{var m=document.querySelectorAll('meta[name=theme-color]');for(var i=0;i<m.length;i++)m[i].setAttribute('content',C[r]);}catch(e){}return r;}
+window.cwTheme={get:pref,resolved:function(){return D.getAttribute('data-theme')||sys();},set:function(v){v=v==='light'||v==='dark'?v:'auto';
+ try{if(v==='auto')localStorage.removeItem(K);else localStorage.setItem(K,v);}catch(e){}return apply();}};
+apply();
+try{mq=matchMedia('(prefers-color-scheme: light)');var f=function(){if(pref()==='auto')apply();};if(mq.addEventListener)mq.addEventListener('change',f);else if(mq.addListener)mq.addListener(f);}catch(e){}
+})();
+</script>
 <link rel="preconnect" href="https://fonts.googleapis.com"><link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <style>
 @@SPA_CSS@@

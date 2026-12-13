@@ -48,6 +48,7 @@ Real money is involved. Pete uses it daily.
   `SPA` and `LOGIN_HTML` strings as before (`@@SPA_CSS@@`/`@@SPA_JS@@` lines in the shell). **Edit the screen's own
   file; a new file must be added to `MANIFEST.json`** (keep its shape: the running updater reads the next one's).
   Files keep exact bytes (`login.html` has no final newline). The split was a pure move: `tools/verify_spa_split.py`.
+- **Theme (light / dark / auto, Settings > Appearance).** A script in `index.html`'s head (before the first stylesheet, so no flash) resolves the saved choice (`localStorage cw_theme`, per phone, never sent to the Mac) or the phone's setting into `<html data-theme="light|dark">` (always present). Dark is the default token set in `app.css`. Every light-only rule needs two arms: `@media (prefers-color-scheme:light){:where(:root:not([data-theme=dark])) SEL{...}}` and a twin `:where(:root[data-theme=light]) SEL{...}` (tokens: `:root:where(...)`). Keep the `:where()` so specificity does not change (a bare `:root[data-theme=light] .x` out-ranks `.x:checked` and breaks light mode). `st_theme_ux.py` fails when a media block has no twin.
 - `watcher/install_mac.sh`, `setup_wizard.py`, `wizard_window.js`, `install_pi.sh` — installers. Both shell installers
   read the files at GitHub's newest commit and then run `combo_watcher.py --install-spa` (non-fatal).
 - **Updates and the web app's files:** `update_if_newer` reads everything at one exact commit (`repo_sha`; none = wait),
