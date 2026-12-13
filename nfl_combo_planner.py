@@ -61972,6 +61972,60 @@ def _pa_note(rec, now, why, counts=None, pushed=None):
         pass
 
 
+def _pa_tool_ok(tool, root):
+    """The analysis tool is trusted only if: a real file (no link) named pool_analyze.py, owned by this user, not writable by group or others, in a folder
+    that is also ours and not group/other-writable (and no link), and NOT inside the pool folder or the pool home (anyone who can write the pool must not
+    be able to swap the program that signs for it)."""
+    try:
+        import stat as _stat
+        if not tool or os.path.basename(tool) != "pool_analyze.py" or not _pa_regular(tool):
+            return False
+        me = os.getuid()
+        st = os.lstat(tool)
+        d = os.path.dirname(tool)
+        ds = os.lstat(d)
+        if st.st_uid != me or st.st_mode & 0o022 or not _stat.S_ISDIR(ds.st_mode) or ds.st_uid != me or ds.st_mode & 0o022:
+            return False
+        real = os.path.realpath(tool)
+        for bad in (root, sp_home(), sp_conf()["dir"]):
+            if bad:
+                b = os.path.realpath(bad)
+                if real == b or real.startswith(b.rstrip(os.sep) + os.sep):
+                    return False
+        return True
+    except Exception:
+        return False
+
+
+def _pa_env():
+    """A minimal environment for the analysis process: no tokens, no inherited settings; only what python, git and ssh need."""
+    env = {"PATH": "/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin:/usr/local/bin", "HOME": os.path.expanduser("~"), "LANG": "C.UTF-8", "GIT_TERMINAL_PROMPT": "0"}
+    if os.environ.get("SSH_AUTH_SOCK"):
+        env["SSH_AUTH_SOCK"] = os.environ["SSH_AUTH_SOCK"]
+    return env
+
+
+def _pa_spawn(argv, timeout):
+    """Run the tool in its OWN process group; on timeout kill the whole group (a git child must not outlive the pool lock). (returncode, stdout)."""
+    import subprocess
+    import signal
+    proc = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, cwd=sp_home(), stdin=subprocess.DEVNULL, env=_pa_env(),
+                            start_new_session=True)
+    try:
+        out, _ = proc.communicate(timeout=timeout)
+        return proc.returncode, out or ""
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except Exception:
+            pass
+        try:
+            proc.communicate(timeout=10)
+        except Exception:
+            pass
+        raise
+
+
 def pa_run(now=None, runner=None):
     """One analysis run, gated and fail-closed. Returns {"ran": bool, "ok": bool, "why": plain word}. `runner(argv, timeout)` -> (returncode, stdout)
     is a test hook; the real one starts the tool in its own process at low priority."""
@@ -61987,7 +62041,7 @@ def pa_run(now=None, runner=None):
             return res
         conf = pa_conf()
         tool, keyf, root = conf["tool"], conf["key"], _pa_root()
-        if not tool or os.path.basename(tool) != "pool_analyze.py" or not _pa_regular(tool):
+        if not _pa_tool_ok(tool, root):
             res["why"] = "no analysis tool"
         elif not keyf or not _pa_regular(keyf, private=True):
             res["why"] = "no analyst key"
@@ -62011,9 +62065,7 @@ def pa_run(now=None, runner=None):
             argv = [nice, "-n", str(PA["nice"])] + argv
         res["ran"] = True
         if runner is None:
-            def runner(a, t):
-                r = subprocess.run(a, capture_output=True, text=True, timeout=t, cwd=sp_home(), stdin=subprocess.DEVNULL)
-                return r.returncode, r.stdout or ""
+            runner = _pa_spawn
         try:
             rc, out = runner(argv, PA["timeout"])
         except subprocess.TimeoutExpired:
@@ -62031,8 +62083,14 @@ def pa_run(now=None, runner=None):
             return res
         counts = tuple(int(x) for x in m.groups()) + (pending,)
         pk = _sp_read_pack(root)       # the same signature check every install uses: a pack signed by any other key than the pinned one is simply not used
-        if pk is not None:
-            sp_import_pack(None, now, data=pk)
+        if pk is None:
+            res["why"] = "pack unreadable"
+            _pa_note(res, now, res["why"])
+            return res
+        if not sp_import_pack(None, now, data=pk).get("ok"):
+            res["why"] = "pack refused"      # not marked done: status and retries stay honest
+            _pa_note(res, now, res["why"])
+            return res
         res.update(ok=True, why="ok")
         _pa_note(res, now, "ok", counts, pushed)
         return res

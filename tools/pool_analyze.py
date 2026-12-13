@@ -31,6 +31,7 @@ MAX_FILES = 200      # files read per install per folder
 CAP_N = 300          # one install's bets in one cell never count for more than this (its sums are scaled down to match): a forged or inflated claim cannot dominate
 CAP_DAYS = 90
 CAP_TICK_ROWS = 20000  # per tick file, per install, for coverage counts
+MAX_AGE_DAYS = 14    # an install's newest cells file older than this is ignored whole (that install then counts for nothing): stale numbers must not be renewed by every nightly run
 MIN_INSTALLS = 2     # a cell can only be called "agreed losing" with at least this many distinct APPROVED installs holding 20+ bets in it
 
 
@@ -48,7 +49,10 @@ def clean_cells_file(raw, pseudo, now):
         if not isinstance(raw, dict) or set(raw) != set(TOP_CELLS) or raw["kind"] != "cells" or raw["schema"] != SCHEMA or raw["pseudo"] != pseudo:
             return None
         day = raw["day"]
-        if not isinstance(day, str) or not DAY.match(day) or time.mktime(time.strptime(day, "%Y-%m-%d")) > now + 2 * 86400:
+        if not isinstance(day, str) or not DAY.match(day):
+            return None
+        t_day = time.mktime(time.strptime(day, "%Y-%m-%d"))
+        if t_day > now + 2 * 86400 or t_day < now - MAX_AGE_DAYS * 86400:
             return None
         if not isinstance(raw["cells"], list) or len(raw["cells"]) > 500:
             return None

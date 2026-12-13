@@ -191,7 +191,7 @@ def C():
     E.ROLE_BACKUP = False
     ok("C the Pi's copy never runs", spy.calls == [] and r["ran"] is False)
     r = E.pa_run(due_time(), runner=spy)
-    ok("C every gate open: the runner is called once with the tool, pool and key", len(spy.calls) == 1 and r["ok"] is True and spy.calls[0][0][-4:] == ["--pool", pool, "--key", key], (r, spy.calls))
+    ok("C every gate open: the runner is called once with the tool, pool and key (no pack on disk: not counted as done)", len(spy.calls) == 1 and r["ran"] is True and r["ok"] is False and r["why"] == "pack unreadable" and spy.calls[0][0][-4:] == ["--pool", pool, "--key", key], (r, spy.calls))
     ok("C no --push on a plain-folder pool", "--push" not in spy.calls[0][0])
 
 
@@ -293,6 +293,7 @@ def E_():
     os.remove(os.path.join(E.sp_home(), "pack.json"))
     E.SP_RUN.update(pack=None, pack_at=None)
     r3, _ = say(E.pa_run, time.time())
+    ok("E and the run is reported as refused, not done", r3["ok"] is False and r3["why"] == "pack refused" and json.load(open(os.path.join(E.sp_home(), "analysis_state.json")))["last_why"] == "pack refused", r3)
     ok("E a pack signed by another key than the pinned one is not kept", not os.path.exists(os.path.join(E.sp_home(), "pack.json")) and E.sp_skip_cells(time.time()) == {})
     os.environ["HOME"] = REAL_HOME
 
@@ -416,28 +417,43 @@ def H():
     # the real launch: low priority, isolated interpreter, time limit; and the remote transport
     h = fresh(); pool, key, tool = setup_tool(h)
     seen = []
-    real_run = subprocess.run
-    def fake_run(a, **k):
-        seen.append((a, k.get("timeout"), k.get("cwd")))
-        class R: returncode = 0; stdout = GOOD_OUT
-        return R()
+    real_popen = subprocess.Popen
+    class FakePopen:
+        returncode = 0
+        def __init__(self, a, **k):
+            self.a, self.k, self.pid = a, k, 0
+        def communicate(self, timeout=None):
+            seen.append((self.a, timeout, self.k))
+            return GOOD_OUT, None
     def launched():
         del seen[:]
-        subprocess.run = fake_run
+        subprocess.Popen = FakePopen
         try:
             say(E.pa_run, due_time())
         finally:
-            subprocess.run = real_run
-        return seen[0] if seen else (None, None, None)
-    a, t, c = launched()
+            subprocess.Popen = real_popen
+        return seen[0] if seen else (None, None, {})
+    a, t, k = launched()
     nice = shutil.which("nice")
-    ok("H real launch: nice -n 10, python -I, the tool, 900 s limit, run from the pool home", nice is None or (a[:3] == [nice, "-n", "10"] and a[3:5] == [sys.executable, "-I"] and a[5] == tool and t == 900 and c == E.sp_home()), (a, t, c))
+    ok("H real launch: nice -n 10, python -I, the tool, 900 s limit, run from the pool home", nice is None or (a[:3] == [nice, "-n", "10"] and a[3:5] == [sys.executable, "-I"] and a[5] == tool and t == 900 and k.get("cwd") == E.sp_home()), (a, t, k))
+    ok("H real launch: its own session (so a timeout can kill the whole group)", k.get("start_new_session") is True)
+    os.environ["PA_SECRET_TOKEN"] = "x"; os.environ["KALSHI_KEY"] = "y"
+    _, _, k = launched()
+    env = k.get("env")
+    ok("H real launch: a minimal environment (no inherited secrets), PATH and HOME present", isinstance(env, dict) and "PA_SECRET_TOKEN" not in env and "KALSHI_KEY" not in env and "PATH" in env and "HOME" in env and set(env) <= {"PATH", "HOME", "LANG", "GIT_TERMINAL_PROMPT", "SSH_AUTH_SOCK"}, env)
+    with Mut("_pa_env", 'env = {"PATH"', 'env = dict(os.environ); _x = {"PATH"') as m:
+        _, _, k2 = launched()
+        ok("H mutant: passing the whole environment is seen", m.good and "PA_SECRET_TOKEN" in (k2.get("env") or {}))
+    del os.environ["PA_SECRET_TOKEN"], os.environ["KALSHI_KEY"]
     with Mut("pa_run", "if nice and runner is None:", "if False:") as m:
         a2, _, _ = launched()
         ok("H mutant: dropping nice is seen (the launch check fails)", m.good and a2 is not None and a2[0] != nice and nice is not None)
-    with Mut("pa_run", "timeout=t,", "timeout=None,") as m:
+    with Mut("_pa_spawn", "proc.communicate(timeout=timeout)", "proc.communicate()") as m:
         _, t2, _ = launched()
         ok("H mutant: dropping the time limit is seen", m.good and t2 is None)
+    with Mut("_pa_spawn", "start_new_session=True", "start_new_session=False") as m:
+        _, _, k3 = launched()
+        ok("H mutant: sharing the engine's process group is seen", m.good and k3.get("start_new_session") is False)
     repo = os.path.join(E.sp_home(), "repo"); os.makedirs(os.path.join(repo, ".git"))
     conf = json.load(open(os.path.join(h, "combo_sharedpool.json"))); conf.pop("dir"); conf["remote"] = "https://github.com/example/pool"
     open(os.path.join(h, "combo_sharedpool.json"), "w").write(json.dumps(conf))
@@ -451,11 +467,170 @@ def H():
         os.chmod(key, 0o644); spy = Spy(GOOD_OUT)
         with m:
             r = E.pa_run(due_time(), runner=spy)
-        ok("H mutant: a loose key would be used (the key check sees it)", m.good and r["ok"] is True)
+        ok("H mutant: a loose key would be used (the key check sees it)", m.good and r["why"] != "no analyst key")
         r = E.pa_run(due_time(), runner=Spy(GOOD_OUT))
         ok("H real: the loose key is refused", r["why"] == "no analyst key")
         os.environ["HOME"] = REAL_HOME
 
 
-for n, f in (("A", A), ("B", B), ("C", C), ("D", D), ("E", E_), ("F", F), ("G", G), ("H", H)):
+def sec_i():
+    # L4: a timeout kills the whole process group, not just the child
+    h = fresh(); pf = os.path.join(h, "child.pid"); os.makedirs(E.sp_home(), exist_ok=True)
+    script = "sleep 60 >/dev/null 2>&1 & echo $! > '%s'; sleep 60" % pf
+    def alive(pid):
+        try:
+            os.kill(pid, 0); return True
+        except OSError:
+            return False
+    def spawn_case():
+        try:
+            E._pa_spawn(["sh", "-c", script], 1)
+            raised = False
+        except subprocess.TimeoutExpired:
+            raised = True
+        time.sleep(0.3)
+        pid = int(open(pf).read()); gone = not alive(pid)
+        if not gone:
+            os.kill(pid, 9)
+        return raised, gone
+    r, g = spawn_case()
+    ok("I L4 a timed-out run: the exception reaches pa_run and the git/child process is gone too", r is True and g is True, (r, g))
+    with Mut("_pa_spawn", "os.killpg(proc.pid, signal.SIGKILL)", "proc.kill()") as m:
+        r, g = spawn_case()
+        ok("I L4 mutant: killing only the child leaves its child running (the check sees it)", m.good and g is False)
+    rc, out = E._pa_spawn(["sh", "-c", "echo hello; exit 3"], 5)
+    ok("I the spawn helper returns code and text", rc == 3 and out == "hello\n", (rc, out))
+
+    # L2: tool trust
+    h = fresh(); pool, key, tool = setup_tool(h)
+    spy = Spy(GOOD_OUT)
+    def tool_case(nm, setup, undo, want="no analysis tool"):
+        setup()
+        r, _ = say(E.pa_run, due_time(), runner=spy)
+        undo()
+        ok("I L2 %s: refused" % nm, r["why"] == want and r["ran"] is False, r)
+    d = os.path.dirname(tool)
+    tool_case("a tool writable by group", lambda: os.chmod(tool, 0o664), lambda: os.chmod(tool, 0o644))
+    tool_case("a tool writable by others", lambda: os.chmod(tool, 0o646), lambda: os.chmod(tool, 0o644))
+    tool_case("a tool in a folder writable by group", lambda: os.chmod(d, 0o775), lambda: os.chmod(d, 0o755))
+    tool_case("a tool in a folder writable by others", lambda: os.chmod(d, 0o757), lambda: os.chmod(d, 0o755))
+    inpool = os.path.join(pool, "pool_analyze.py")
+    def put(dst):
+        shutil.copy(tool, dst)
+        c = json.load(open(os.path.join(h, "combo_sharedpool.json"))); c["analysis_tool"] = dst
+        open(os.path.join(h, "combo_sharedpool.json"), "w").write(json.dumps(c))
+    def back():
+        c = json.load(open(os.path.join(h, "combo_sharedpool.json"))); c["analysis_tool"] = tool
+        open(os.path.join(h, "combo_sharedpool.json"), "w").write(json.dumps(c))
+    tool_case("a tool inside the pool folder", lambda: put(inpool), back)
+    sub = os.path.join(E.sp_home(), "x"); os.makedirs(sub, exist_ok=True)
+    tool_case("a tool inside the pool home", lambda: put(os.path.join(sub, "pool_analyze.py")), back)
+    real_uid = os.getuid
+    tool_case("a tool owned by someone else", lambda: setattr(os, "getuid", lambda: real_uid() + 1), lambda: setattr(os, "getuid", real_uid))
+    r, _ = say(E.pa_run, due_time(), runner=spy)
+    ok("I L2 the clean tool is accepted", r["ran"] is True, r)
+    for nm, old, new, setup, undo in (
+        ("group-write check", "st.st_mode & 0o022 or", "False or", lambda: os.chmod(tool, 0o664), lambda: os.chmod(tool, 0o644)),
+        ("folder owner/write check", "or ds.st_uid != me or ds.st_mode & 0o022:", ":", lambda: os.chmod(d, 0o775), lambda: os.chmod(d, 0o755)),
+        ("owner check", "me = os.getuid()", "me = os.lstat(tool).st_uid", lambda: setattr(os, "getuid", lambda: real_uid() + 1), lambda: setattr(os, "getuid", real_uid)),
+        ("outside-the-pool check", "if real == b or real.startswith(b.rstrip(os.sep) + os.sep):", "if False:", lambda: put(inpool), back),
+    ):
+        with Mut("_pa_tool_ok", old, new) as m:
+            setup()
+            ok_ = E._pa_tool_ok(E.pa_conf()["tool"], E._pa_root())
+            undo()
+            ok("I L2 mutant: without the %s a bad tool is accepted (the check sees it)" % nm, m.good and ok_ is True)
+
+    # surviving mutants from the first review: a linked pool folder, a relative tool or key path
+    h = fresh(); pool, key, tool = setup_tool(h)
+    lnk = os.path.join(h, "poollink"); os.symlink(pool, lnk)
+    c = json.load(open(os.path.join(h, "combo_sharedpool.json"))); c["dir"] = lnk
+    open(os.path.join(h, "combo_sharedpool.json"), "w").write(json.dumps(c))
+    ok("I a pool folder that is a link is not used", E._pa_root() == "")
+    with Mut("_pa_root", 'and not os.path.islink(conf["dir"])', "") as m:
+        ok("I mutant: a linked pool folder would be used (the check sees it)", m.good and E._pa_root() == lnk)
+    c["dir"] = pool; open(os.path.join(h, "combo_sharedpool.json"), "w").write(json.dumps(c))
+    cwd0 = os.getcwd()
+    try:
+        os.chdir(os.path.dirname(tool))
+        c["analysis_tool"] = "pool_analyze.py"; open(os.path.join(h, "combo_sharedpool.json"), "w").write(json.dumps(c))
+        ok("I a relative tool path that exists from here is still refused", E.pa_conf()["tool"] == "")
+        with Mut("pa_conf", "os.path.isabs(v)", "True") as m:
+            ok("I mutant: a relative tool path would be taken (the check sees it)", m.good and E.pa_conf()["tool"] == "pool_analyze.py")
+        c["analysis_tool"] = tool; c["analysis_key"] = "analyst.key"; open(os.path.join(h, "combo_sharedpool.json"), "w").write(json.dumps(c))
+        ok("I a relative key path is refused", E.pa_conf()["key"] == "")
+    finally:
+        os.chdir(cwd0)
+
+    # L1: a run whose pack the engine does not take is not done
+    h = fresh(); pool, key, tool = setup_tool(h)
+    for i in IDS[:2]:
+        upload(pool, i)
+    json.dump(IDS[:2], open(os.path.join(h, "combo_pool_known.json"), "w"))
+    noon = time.time() - time.time() % 86400 + 12 * 3600
+    r, out = say(E.pa_run, noon, runner=Spy(GOOD_OUT))
+    st = json.load(open(os.path.join(E.sp_home(), "analysis_state.json")))
+    ok("I L1 no pack to read: not ok, not done, plain reason, retried later", r["ok"] is False and r["why"] == "pack unreadable" and "ok_day" not in st and st["last_why"] == "pack unreadable" and "ok" not in out.split("(")[0].replace("no new result", ""), (r, st, out))
+    ok("I L1 and it is still due again after the retry gap", E.pa_due(noon + 4 * 3600, st) is True)
+    with Mut("pa_run", 'if pk is None:', "if False:") as m:
+        r, _ = say(E.pa_run, due_time(time.time() - time.time() % 86400), runner=Spy(GOOD_OUT))
+        ok("I L1 mutant: ignoring a missing pack is seen", m.good and r["why"] != "pack unreadable")
+    with Mut("pa_run", 'if not sp_import_pack(None, now, data=pk).get("ok"):', "if False:") as m:
+        c = json.load(open(os.path.join(h, "combo_sharedpool.json"))); c["analyst_pubkey"] = PA.ed_pub(bytes(32)).hex()
+        open(os.path.join(h, "combo_sharedpool.json"), "w").write(json.dumps(c))
+        say(E.pa_run, time.time())      # real run writes a pack signed by our key; the engine pins another key
+        os.remove(os.path.join(E.sp_home(), "analysis_state.json")) if os.path.exists(os.path.join(E.sp_home(), "analysis_state.json")) else None
+        r, _ = say(E.pa_run, time.time())
+        ok("I L1 mutant: ignoring a refused import is seen", m.good and r["ok"] is True)
+    c["analyst_pubkey"] = PA.ed_pub(bytes(32)).hex()
+    open(os.path.join(h, "combo_sharedpool.json"), "w").write(json.dumps(c))
+    r, _ = say(E.pa_run, time.time())
+    ok("I L1 a refused pack (wrong pinned key): not ok, plain reason", r["ok"] is False and r["why"] == "pack refused", r)
+    os.environ["HOME"] = REAL_HOME
+
+
+def sec_j():
+    # M1: an install's newest cells file older than the cap is ignored whole; the nightly refresh can not renew stale numbers
+    ok("J the cap is documented and about two weeks", 7 <= PA.MAX_AGE_DAYS <= 21)
+    now = time.time()
+    def day(back):
+        return time.strftime("%Y-%m-%d", time.localtime(now - back * 86400))
+    def pool_with(days_by_id):
+        pool = tempfile.mkdtemp()
+        for pid, days in days_by_id.items():
+            for dd in days:
+                d = os.path.join(pool, "contrib", pid); os.makedirs(d, exist_ok=True)
+                cell = {"type": "combo", "league": "nba", "n": 60, "wins": 12, "days": 8, "sum_r": -24.0, "sum_r2": 12.0}
+                json.dump({"schema": 1, "kind": "cells", "pseudo": pid, "day": dd, "cells": [cell]}, open(os.path.join(d, dd + ".json"), "w"))
+        return pool
+    def build(mod, pool):
+        return mod.build_body(pool, now, IDS)
+    pool = pool_with({IDS[0]: [day(2)], IDS[1]: [day(3)], IDS[2]: [day(400), day(300)]})
+    body, bad = build(PA, pool)
+    ok("J fresh installs count; an install whose newest file is ancient does not (and older files do not stand in)", body["installs"] == 2 and body["cells"][0]["installs"] == 2 and bad >= 2, (body["installs"], bad))
+    pool = pool_with({IDS[0]: [day(2)], IDS[1]: [day(PA.MAX_AGE_DAYS - 1)], IDS[2]: [day(PA.MAX_AGE_DAYS + 3)]})
+    body, bad = build(PA, pool)
+    ok("J just inside the cap counts, just outside does not", body["installs"] == 2, body["installs"])
+    pool = pool_with({IDS[0]: [day(2)], IDS[1]: [day(400)]})
+    body, _ = build(PA, pool)
+    ok("J one fresh install alone is not enough to call anything agreed-losing", body["installs"] == 1 and not [c for c in body["cells"] if c["installs"] >= 2])
+    src = open(TOOL, encoding="utf-8").read()
+    mut = src.replace(" or t_day < now - MAX_AGE_DAYS * 86400", "")
+    ok("J mutant source differs", mut != src)
+    mp = os.path.join(tempfile.mkdtemp(), "pool_analyze_mut.py"); open(mp, "w").write(mut)
+    sp = importlib.util.spec_from_file_location("pool_analyze_mut", mp); PM = importlib.util.module_from_spec(sp); sp.loader.exec_module(PM)
+    pool = pool_with({IDS[0]: [day(2)], IDS[1]: [day(400)]})
+    body, _ = build(PM, pool)
+    ok("J mutant: without the cap an ancient file is accepted again (the check sees it)", body["installs"] == 2)
+    # the engine side: the verdict is pure on the pack's own numbers, and a pack stops counting at its own expiry
+    for fn in ("sp_pooled_verdict",):
+        ok("J %s reads no dates or files (pure on the pack cell)" % fn, not re.search(r"time\.|open\(|os\.", func_src(fn)))
+    seed = bytes(range(9, 41)); pub = PA.ed_pub(seed).hex()
+    pool = pool_with({IDS[0]: [day(1)], IDS[1]: [day(1)]})
+    b, _ = build(PA, pool)
+    raw = {"body": b, "sig": PA.ed_sign(seed, PA.canon(b)).hex()}
+    ok("J a built pack is accepted now and refused after its expiry", E.sp_check_pack(json.loads(json.dumps(raw)), now, pub)[0] is not None and E.sp_check_pack(json.loads(json.dumps(raw)), b["valid_until"] + 5, pub)[0] is None)
+
+
+for n, f in (("A", A), ("B", B), ("C", C), ("D", D), ("E", E_), ("F", F), ("G", G), ("H", H), ("I", sec_i), ("J", sec_j)):
     section(n, f)
