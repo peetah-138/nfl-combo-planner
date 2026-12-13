@@ -15940,7 +15940,16 @@ def mark_unsure_key(key, why, **extra):
                 with file_lock(ORDER_LEDGER):
                     write()
             except FileLockTimeout:
-                write()
+                # No lock: another process may rewrite the file between our read and our write and drop our entry (or we drop its).
+                # Read it back; if our entry is gone, put it in again (once more), and if it is STILL gone raise, so the entry stays
+                # in this process's memory and the loud log fires, as for any failed write. Never a block less than before.
+                for _ in range(3):
+                    write()
+                    got = load_json(ORDER_LEDGER, {}).get(key)
+                    if isinstance(got, dict) and got.get("ts") == ent["ts"]:
+                        break
+                else:
+                    raise OSError("order ledger entry was overwritten by another process three times")
         except BaseException as err:
             _ORDER_SHARED.unsure[key] = ent
             print(f"MONEY STATE NOT SAVED: order ledger entry {key[:80]} kept in memory only: "
@@ -35548,41 +35557,44 @@ def trade_ticker(game=None, limit=20, now=None):
     rows = []
     if not STORE.get("db"):
         return rows
-    try:
-        for r in store_rows("select ts, ticker, result, why, by, frac, chance from sell_log where ts>=? order by ts desc limit 200", (since,)):
-            x = _tk_sale_row(r)
-            if x:
-                rows.append(x)
-    except Exception:
-        pass
-    try:
-        for r in store_rows("select ts, ticker from manual_buys where ts>=? order by ts desc limit 100", (since,)):
-            t = r.get("ticker") or ""
-            rows.append({"id": f"m:{t}:{int(r.get('ts') or 0)}", "ts": float(r.get("ts") or 0), "kind": "bought",
-                         "text": f"Bought {ticker_pick_plain(t)}", "t": t})
-    except Exception:
-        pass
-    combo_legs = {}
-    try:
-        for r in store_rows("select combo, first_seen, legs, p_first from bets where first_seen>=? order by first_seen desc limit 100", (since,)):
-            try:
-                legs = [str(x) for x in json.loads(r.get("legs") or "[]")]
-            except (TypeError, ValueError):
-                legs = []
-            combo_legs[r.get("combo")] = legs
-            p = r.get("p_first")
-            tail = f" ({round(p * 100)}% to hit)" if isinstance(p, (int, float)) and 0 < p < 1 else ""
-            rows.append({"id": f"c:{r.get('combo')}", "ts": float(r.get("first_seen") or 0), "kind": "bought",
-                         "text": f"Bought a {len(legs) or 'new'}-pick combo{tail}", "t": r.get("combo") or ""})
-    except Exception:
-        pass
+    with _SLOCK:                                     # the three reads under ONE hold of the history lock (re-entrant): no torn picture, one lock round trip
+        try:
+            for r in store_rows("select ts, ticker, result, why, by, frac, chance from sell_log where ts>=? order by ts desc limit 200", (since,)):
+                x = _tk_sale_row(r)
+                if x:
+                    rows.append(x)
+        except Exception as err:
+            klive_log_once("ticker", "sell_log", err)
+        try:
+            for r in store_rows("select ts, ticker from manual_buys where ts>=? order by ts desc limit 100", (since,)):
+                t = r.get("ticker") or ""
+                rows.append({"id": f"m:{t}:{int(r.get('ts') or 0)}", "ts": float(r.get("ts") or 0), "kind": "bought",
+                             "text": f"Bought {ticker_pick_plain(t)}", "t": t})
+        except Exception as err:
+            klive_log_once("ticker", "manual_buys", err)
+        combo_legs = {}
+        try:
+            for r in store_rows("select combo, first_seen, legs, p_first from bets where first_seen>=? order by first_seen desc limit 100", (since,)):
+                try:
+                    legs = [str(x) for x in json.loads(r.get("legs") or "[]")]
+                except (TypeError, ValueError):
+                    legs = []
+                combo_legs[r.get("combo")] = legs
+                p = r.get("p_first")
+                tail = f" ({round(p * 100)}% to hit)" if isinstance(p, (int, float)) and 0 < p < 1 else ""
+                rows.append({"id": f"c:{r.get('combo')}", "ts": float(r.get("first_seen") or 0), "kind": "bought",
+                             "text": f"Bought a {len(legs) or 'new'}-pick combo{tail}", "t": r.get("combo") or ""})
+        except Exception as err:
+            klive_log_once("ticker", "bets", err)
     if code:
-        for t in {x["t"] for x in rows if is_combo(x["t"]) and x["t"] not in combo_legs}:   # a sold combo bought before the window
-            try:
-                got = store_rows("select legs from bets where combo=?", (t,))
-                combo_legs[t] = [str(y) for y in json.loads(got[0]["legs"] or "[]")] if got else []
-            except Exception:
-                combo_legs[t] = []
+        with _SLOCK:
+            for t in {x["t"] for x in rows if is_combo(x["t"]) and x["t"] not in combo_legs}:   # a sold combo bought before the window
+                try:
+                    got = store_rows("select legs from bets where combo=?", (t,))
+                    combo_legs[t] = [str(y) for y in json.loads(got[0]["legs"] or "[]")] if got else []
+                except Exception as err:
+                    klive_log_once("ticker", "combo_legs", err)
+                    combo_legs[t] = []
         keep = []
         for x in rows:
             if is_combo(x["t"]):
@@ -41157,7 +41169,14 @@ def live_cut_leg(ticker, side, pre, sc, now=None):
 def live_confirm(live_legs, cf):
     """The confirmation (checks, span, gap) for a loss cut: the short LVP['confirm'] only when EVERY passing pick got there through the live-state rule just
     now (the posterior moves each tick, so a few seconds of agreement is the evidence); otherwise the caller's usual one (`cf`). Never looser than the usual
-    one on any axis, never raises."""
+    one on any axis, never raises.
+
+    Note (#1168, for reviewers; documentation only). This IS deliberately looser than the usual confirmation (LVP["confirm"] is 2 checks over 10 s with
+    gaps up to 60 s; the usual one is the league's learned `sl_checks` / `sl_span` / `sl_gap`, 3 over 3 min and 5 min apart by default), because the live
+    posterior moves each tick. It is gated three ways: (1) `live_legs` holds one entry per PASSING pick and `all()` must be true, so one pick that passed
+    only through the old clock rule (or an empty list: nothing passed) keeps the usual confirmation; (2) each entry is `lvc_recent`, true only when
+    `live_cut_leg` approved that pick in the last 2 s, so a stale approval never shortens anything; (3) `min()` per axis means a knob-learned confirmation
+    that is already shorter (or an unreadable `cf`) is never made longer or replaced. The caller (`_sl_confirm`) still restarts its count on any miss."""
     try:
         if live_legs and all(live_legs) and cf:
             c, sp, g = LVP["confirm"]
@@ -45893,6 +45912,7 @@ EPC_KNOB_RETRY = 3600     # a cut-short or failed tuner run tries again after th
 EPC_SB_NEW = 1            # Smart Buy looks again after this many new settled results
 EPC_SB_FLOOR = 600        # ... never more often than this
 EPC = {"seen": None, "cum": 0, "cnt": None, "cnt_at": 0.0, "by": {}, "mark": {}, "at": {}, "valve": (0.0, 0.0)}
+EPC_LOCK = threading.RLock()   # (#1196 follow-up) the read of the window, the update of `seen` / `cum`, and the marks are one step: two threads must not count a result twice
 
 
 def epc_on():
@@ -45909,21 +45929,22 @@ def sb_epc_counts(now=None, fresh=False):
     old results leave the window, so pacing reads `sb_epc_cum` (EPC["cum"]), which only ever grows."""
     now = now or time.time()
     try:
-        if not fresh and EPC["cnt"] is not None and 0 <= now - EPC["cnt_at"] < 300:
+        with EPC_LOCK:                          # the window read and the `seen` / `cum` update happen together, in one order (never a result counted twice)
+            if not fresh and EPC["cnt"] is not None and 0 <= now - EPC["cnt_at"] < 300:
+                return EPC["cnt"]
+            if not STORE.get("db"):
+                return None
+            _exit_shadow_table()
+            by, cur = {}, set()
+            for r in store_rows_strict("select league, tickers from exit_shadow where outcome is not null and ts > ? group by tickers",
+                                       (now - SB_LEARN_DAYS * 86400,)):
+                cur.add(r["tickers"])
+                by[r["league"] or ""] = by.get(r["league"] or "", 0) + 1
+            prev = EPC["seen"]
+            EPC["cum"] = len(cur) if prev is None else EPC["cum"] + len(cur - prev)    # (#1173) a result counts once, when it first shows as settled
+            EPC["seen"] = cur                   # only what is in the window now: nothing grows without end, and a result never comes back
+            EPC["cnt"], EPC["cnt_at"] = (sum(by.values()), by), now
             return EPC["cnt"]
-        if not STORE.get("db"):
-            return None
-        _exit_shadow_table()
-        by, cur = {}, set()
-        for r in store_rows_strict("select league, tickers from exit_shadow where outcome is not null and ts > ? group by tickers",
-                                   (now - SB_LEARN_DAYS * 86400,)):
-            cur.add(r["tickers"])
-            by[r["league"] or ""] = by.get(r["league"] or "", 0) + 1
-        prev = EPC["seen"]
-        EPC["cum"] = len(cur) if prev is None else EPC["cum"] + len(cur - prev)    # (#1173) a result counts once, when it first shows as settled
-        EPC["seen"] = cur                       # only what is in the window now: nothing grows without end, and a result never comes back
-        EPC["cnt"], EPC["cnt_at"] = (sum(by.values()), by), now
-        return EPC["cnt"]
     except Exception:
         return None
 
@@ -45931,7 +45952,8 @@ def sb_epc_counts(now=None, fresh=False):
 def sb_epc_cum(now=None):
     """(#1173) The pacing counter: how many settled results this process has seen come in (a monotone count, unlike the window's), refreshed now.
     None = unreadable. After a restart it starts again at the window's count (callers treat a lower saved mark as a reset)."""
-    return EPC["cum"] if sb_epc_counts(now, fresh=True) is not None else None
+    with EPC_LOCK:                              # the refresh and the read of its total are one step
+        return EPC["cum"] if sb_epc_counts(now, fresh=True) is not None else None
 
 
 def epc_n(lg=None, now=None):
@@ -45968,19 +45990,20 @@ def epc_gate(name, now, min_new, floor, backstop=None):
     try:
         if not epc_on():
             return None
-        cum = sb_epc_cum(now)
-        if cum is None:
-            return None
-        last = EPC["mark"].get(name)
-        if name in EPC["at"] and backstop is not None and now - EPC["at"][name] >= backstop:
-            EPC["mark"][name], EPC["at"][name] = cum, now      # the caller's clock takes this look: restart the evidence clock, so pacing resumes (a stale stamp used to leave it off for good)
-            return None
-        if name in EPC["at"] and now - EPC["at"][name] < floor:
-            return False
-        if last is not None and last <= cum and cum - last < min_new:
-            return False
-        EPC["mark"][name], EPC["at"][name] = cum, now
-        return True
+        with EPC_LOCK:                          # read the mark, decide and take the mark as one step: two threads never both take the same look
+            cum = sb_epc_cum(now)
+            if cum is None:
+                return None
+            last = EPC["mark"].get(name)
+            if name in EPC["at"] and backstop is not None and now - EPC["at"][name] >= backstop:
+                EPC["mark"][name], EPC["at"][name] = cum, now      # the caller's clock takes this look: restart the evidence clock, so pacing resumes (a stale stamp used to leave it off for good)
+                return None
+            if name in EPC["at"] and now - EPC["at"][name] < floor:
+                return False
+            if last is not None and last <= cum and cum - last < min_new:
+                return False
+            EPC["mark"][name], EPC["at"][name] = cum, now
+            return True
     except Exception:
         return None
 
@@ -60214,8 +60237,10 @@ def rts_evidence():
         rows = store_rows_strict("select event, count(distinct %s) c from resting_sell_log group by event" % k) or []
         by = {str(r["event"]): int(r["c"] or 0) for r in rows}
         fills = by.get("fill", 0)
-        qr = store_rows_strict("select count(distinct %s) c from resting_sell_log where event = 'canceled' and coid not in "
-                               "(select coid from resting_sell_log where event = 'fill' and coid is not null)" % k) or [{"c": 0}]
+        # a canceled row with an empty or NULL coid has no fill to pair with, so it counts as its own quiet expiry (SQL `NULL NOT IN (...)` is
+        # never true: such a row used to be dropped, which undercounted the losses and made the evidence look better than it was)
+        qr = store_rows_strict("select count(distinct %s) c from resting_sell_log where event = 'canceled' and (coalesce(coid, '') = '' or coid not in "
+                               "(select coid from resting_sell_log where event = 'fill' and coalesce(coid, '') <> ''))" % k) or [{"c": 0}]
         quiet = int(qr[0]["c"] or 0)
         bad = sum(by.get(e, 0) for e in ("check", "orphan", "opposite", "tripped"))
         return float(fills), float(fills + quiet + SZ["rts_bad_w"] * bad)
