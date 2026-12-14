@@ -74,6 +74,7 @@ def settings(body=None):
 
 
 def reset():
+    E._GATE_CACHE.clear()
     settings()
     E.acct_cooldown_clear()
     E.ACCT_CACHE.update(at=0, value=None)
@@ -511,6 +512,89 @@ def P_checks():
     return r
 
 
+def I_checks():
+    """Release 200 review follow-ups: the short gate cache, the failed-read memory, the retry wait and the watcher's 0.5 s rule."""
+    r = {}
+    reset(); E._GATE_CACHE.clear()
+    # the gate cache: reused within the TTL, ended at once by a settings change, fail closed
+    calls = {"n": 0}
+    real_ka = E.kill_allows
+    E.kill_allows = lambda key: (calls.__setitem__("n", calls["n"] + 1), real_ka(key))[1]
+    try:
+        for _ in range(20):
+            E.balance_prio_on()
+        r["I1 balance_prio_on: 20 asks inside the TTL read the settings once"] = calls["n"] == 1
+    finally:
+        E.kill_allows = real_ka
+    settings({"balance_prio_off": True})
+    r["I2 flipping the kill switch is honoured on the very next ask (no waiting for the TTL)"] = E.balance_prio_on() is False
+    settings({"balance_prio_off": False})
+    r["I3 ...and flipping it back is too"] = E.balance_prio_on() is True
+    settings("not json")
+    r["I4 an unreadable settings file reads as off at once"] = E.balance_prio_on() is False
+    r["I5 GATE_TTL is short (5 s)"] = E.GATE_TTL == 5.0
+    reset(); E._GATE_CACHE.clear()
+    E.balance_prio_on()
+    name, (at, sig, v) = "balance_prio_on", E._GATE_CACHE["balance_prio_on"]
+    E._GATE_CACHE[name] = (at - E.GATE_TTL - 1, sig, False)          # an old answer, same files: the TTL ends it
+    r["I6 an answer older than the TTL is recomputed"] = E.balance_prio_on() is True
+    real_sig = E._stat_sig
+    E._stat_sig = lambda p: (_ for _ in ()).throw(RuntimeError("boom"))
+    try:
+        r["I7 an error building the cache key fails closed (off)"] = E.balance_prio_on() is False
+        r["I7b ...and the shared pool gate fails closed (blocked)"] = E.fw_pool_blocked() is True
+    finally:
+        E._stat_sig = real_sig
+    # #1257 survivors
+    reset()
+    r["I8 the failed-read memory (BAL_F*_TTL) is pinned at 15 s"] = E.BAL_FAIL_TTL == 15.0
+    fake["seq"] = [http(429)] * 50
+    quiet(E.balance_for_sizing)
+    n = fake["calls"]
+    quiet(E.balance_for_sizing)
+    r["I9 inside the failed-read memory a second sizing call sends no request"] = fake["calls"] == n
+    E.BAL_COOL["until"] = 0.0; E.acct_cooldown_clear()
+    E.BAL_FAIL["at"] = time.monotonic() - E.BAL_FAIL_TTL - 1
+    quiet(E.balance_for_sizing)
+    r["I10 once the failed-read memory has run out, the read is asked again"] = fake["calls"] > n
+    reset()
+    E.BAL_FAIL.update(at=time.monotonic(), note="x")
+    E.BAL_CACHE.update(at=time.monotonic() - E.BAL_STALE_MAX - 5, wall=time.time(), v=88.5)
+    (v, note), _ = quiet(E.balance_for_sizing)
+    r["I11 a recent failed read: a balance older than BAL_STALE_MAX is never the fallback"] = v is None and fake["calls"] == 0
+    E.BAL_CACHE.update(at=time.monotonic() - 100, wall=time.time(), v=88.5)
+    (v, note), _ = quiet(E.balance_for_sizing)
+    r["I12 ...a younger one still is"] = v == 88.5 and fake["calls"] == 0
+    reset()
+    E.acct_cooldown_start(http(429, 90))
+    E.BAL_RETRY.update(due=0.0, n=0)
+    E.bal_retry_take()
+    left = E.BAL_RETRY["due"] - time.monotonic()
+    r["I13 a follow-up taken during a cooldown is not due before the cooldown ends"] = left >= E.acct_cooldown_left() - 1 and left > E.BAL_RETRY_GAP
+    reset(); E.BAL_RETRY.update(due=0.0, n=0); E.bal_retry_take()
+    r["I14 with no cooldown it is due one gap later"] = abs(E.BAL_RETRY["due"] - time.monotonic() - E.BAL_RETRY_GAP) < 1
+    # the watcher's 0.5 s rule: due within half a second goes now; later waits (the loop sleeps at least 1 s, so it never spins)
+    taken = {"n": 0}
+    real_pp, real_w, real_t = E.panel_pass, E.bal_retry_wait, E.bal_retry_take
+    E.panel_pass = lambda log=None, **k: []
+    E.bal_retry_take = lambda: taken.__setitem__("n", taken["n"] + 1)
+
+    class _Odds:
+        lock = threading.RLock()
+        def engine(self):
+            return E
+    try:
+        for w, want in ((None, 0), (0.7, 0), (0.5, 1), (0.0, 1)):
+            taken["n"] = 0
+            E.bal_retry_wait = lambda now=None, w=w: w
+            quiet(W.balance_retry_round, _Odds())
+            r["I15 balance_retry_round with wait %r takes %d pass(es)" % (w, want)] = taken["n"] == want
+    finally:
+        E.panel_pass, E.bal_retry_wait, E.bal_retry_take = real_pp, real_w, real_t
+    reset(); E._GATE_CACHE.clear()
+    return r
+
+
 def _cls_mutant(old, new):
     src = ENG[ENG.index("class _AcctCache(dict):"):]
     src = src[:src.index("\n\n\n")] + "\n"
@@ -533,7 +617,11 @@ def G_mutants(caught):
     caught("fetch_account", 'if getattr(_SIZING_READ, "on", False) and balance_prio_on():', 'if getattr(_SIZING_READ, "on", False):', G, "fetch_account ignores the kill switch")
     caught("sizing_base", "finally:\n            _SIZING_READ.on = False", "finally:\n            pass", G, "the sizing flag leaks")
     caught("_bal_failed", "if BAL_RETRY[\"n\"] < BAL_RETRY_MAX:", "if True:", H_checks, "the retry cap is not kept after a failed pass")
-    caught("bal_retry_take", 'BAL_RETRY["due"] = 0.0 if BAL_RETRY["n"] >= BAL_RETRY_MAX else time.monotonic() + BAL_RETRY_GAP', 'BAL_RETRY["due"] = time.monotonic() + BAL_RETRY_GAP', H_checks, "no cap in bal_retry_take")
+    caught("bal_retry_take", 'BAL_RETRY["due"] = 0.0 if BAL_RETRY["n"] >= BAL_RETRY_MAX else time.monotonic() + max(BAL_RETRY_GAP, _bal_cool_left())', 'BAL_RETRY["due"] = time.monotonic() + max(BAL_RETRY_GAP, _bal_cool_left())', H_checks, "no cap in bal_retry_take")
+    caught("bal_retry_take", "max(BAL_RETRY_GAP, _bal_cool_left())", "BAL_RETRY_GAP", I_checks, "a taken follow-up ignores the cooldown")
+    caught("_gate_cached", "hit[1] == s", "True", I_checks, "the gate cache ignores a settings change")
+    caught("_gate_cached", "        return safe", "        return not safe", I_checks, "the gate cache fails open")
+    caught("balance_for_sizing", 'return balance_cached(BAL_STALE_MAX), BAL_FAIL["note"]', 'return balance_cached(1e12), BAL_FAIL["note"]', I_checks, "the failed-read answer loses its stale limit")
     caught("_get_429_paused", "if money_prio_active():", "if False:", P_checks, "a pausing recorder retries beside the money path")
     # the watcher's own round must count its passes
     wsrc = open("wtest/combo_watcher.py", encoding="utf-8").read()
@@ -565,5 +653,5 @@ def G_mutants(caught):
         ok("F " + label + ": caught", not all(res.values()))
 
 
-for name, fn in (("A", A), ("B", B), ("C", C), ("D", D), ("E", Echeck), ("G", lambda: [ok(k, v) for k, v in G_checks().items()]), ("H", lambda: [ok(k, v) for k, v in {**H_checks(), **P_checks()}.items()]), ("F", F)):
+for name, fn in (("A", A), ("B", B), ("C", C), ("D", D), ("E", Echeck), ("G", lambda: [ok(k, v) for k, v in G_checks().items()]), ("H", lambda: [ok(k, v) for k, v in {**H_checks(), **P_checks()}.items()]), ("I", lambda: [ok(k, v) for k, v in I_checks().items()]), ("F", F)):
     section(name, fn)

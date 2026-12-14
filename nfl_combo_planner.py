@@ -3298,12 +3298,50 @@ _BAL_FLIGHT = threading.Lock()
 _SIZING_READ = threading.local()    # set by sizing_base around its fetch_account call, so only that read takes the one-request path
 
 
-def balance_prio_on():
-    """The kill switch `balance_prio_off` (default False): True only for a clean False/missing; True, junk or unreadable = off."""
+GATE_TTL = 5.0                    # seconds a hot yes/no gate (`balance_prio_on`, `fw_pool_blocked`) may be reused; any change to its files or settings ends it at once
+_GATE_CACHE = {}                  # name -> (monotonic time, signature, answer)
+
+
+def _stat_sig(path):
     try:
-        return kill_allows("balance_prio_off") is True
+        st = os.stat(path)
+        return (st.st_mtime_ns, st.st_size)
+    except OSError:
+        return None
+
+
+def _gate_cached(name, sig, compute, safe):
+    """A short-lived cache for a gate asked many times a second (every recorder tick, every pool call). The answer is reused for at most
+    GATE_TTL seconds AND only while `sig` (the stat of every file the answer reads, plus the in-memory settings it reads) is unchanged,
+    so flipping a kill switch or a friend choice is honoured on the very next call, not after the TTL. Fails closed: if the signature or
+    the answer cannot be computed, nothing is cached and `safe` (the shut answer) is returned. Never raises."""
+    try:
+        now = time.monotonic()
+        hit = _GATE_CACHE.get(name)
+        s = sig()
+        if hit is not None and 0 <= now - hit[0] < GATE_TTL and hit[1] == s:
+            return hit[2]
+        v = compute()
+        _GATE_CACHE[name] = (now, s, v)
+        return v
     except Exception:
-        return False
+        _GATE_CACHE.pop(name, None)
+        return safe
+
+
+def _kill_sig(key):
+    return (_stat_sig(MAIN_SAVED), repr(CFG.get(key, False)))
+
+
+def balance_prio_on():
+    """The kill switch `balance_prio_off` (default False): True only for a clean False/missing; True, junk or unreadable = off.
+    Answers are reused for up to GATE_TTL seconds (see `_gate_cached`); a change to the settings file ends the reuse at once."""
+    def compute():
+        try:
+            return kill_allows("balance_prio_off") is True
+        except Exception:
+            return False
+    return _gate_cached("balance_prio_on", lambda: _kill_sig("balance_prio_off"), compute, False)
 
 
 def money_prio_note(hold):
@@ -3405,7 +3443,7 @@ def bal_retry_wait(now=None):
 def bal_retry_take():
     """The watcher took the follow-up pass: count it; after BAL_RETRY_MAX of them the normal rounds carry on alone."""
     BAL_RETRY["n"] += 1
-    BAL_RETRY["due"] = 0.0 if BAL_RETRY["n"] >= BAL_RETRY_MAX else time.monotonic() + BAL_RETRY_GAP
+    BAL_RETRY["due"] = 0.0 if BAL_RETRY["n"] >= BAL_RETRY_MAX else time.monotonic() + max(BAL_RETRY_GAP, _bal_cool_left())
 
 
 def _bal_wait(err, k):
@@ -28717,6 +28755,14 @@ def fw_share_on():
 
 
 def fw_pool_blocked():
+    """Cached for at most GATE_TTL seconds (`_gate_cached`), and only while the friend file, the invite file, CW_FRIEND_SETUP and the
+    answer's other inputs are unchanged; any error = blocked (shut). The rule itself is `_fw_pool_blocked_raw`."""
+    def sig():
+        return (_stat_sig(_fw_path()), _stat_sig(os.path.join(HERE, "combo_friend_invite")), os.environ.get("CW_FRIEND_SETUP"))
+    return _gate_cached("fw_pool_blocked", sig, _fw_pool_blocked_raw, True)
+
+
+def _fw_pool_blocked_raw():
     """True when the shared pool must stay shut because this is (or is being set up as) a friend copy that has NOT clearly chosen to
     share: an invited copy (CW_FRIEND_SETUP or the invite file) before, during or after skipping the setup, a friend file that is
     missing on an invited copy, unreadable, or odd (no `friend` key, junk values), or sharing turned off. Only a clean, finished
@@ -62382,10 +62428,13 @@ SP_PACK_CELL_F = ("type", "league", "n", "wins", "days", "installs", "mean", "se
 
 def sp_on():
     """True when the shared pool may act. Kill switch `shared_pool_off`: True/junk/unreadable = off (nothing leaves, nothing is used)."""
-    try:
-        return kill_allows("shared_pool_off") is True and not fw_pool_blocked()
-    except Exception:
-        return False
+    def compute():
+        try:
+            return kill_allows("shared_pool_off") is True and not fw_pool_blocked()
+        except Exception:
+            return False
+    return _gate_cached("sp_on", lambda: _kill_sig("shared_pool_off") + (_stat_sig(_fw_path()),
+                        _stat_sig(os.path.join(HERE, "combo_friend_invite")), os.environ.get("CW_FRIEND_SETUP")), compute, False)
 
 
 def sp_home():

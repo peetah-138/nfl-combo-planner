@@ -72,7 +72,14 @@ def mutated(name, old, new):
     exec(src.replace(old, new), E.__dict__)
     m = getattr(E, name)
     setattr(E, name, real)
-    return m
+
+    def run(*a, **k):                       # the short gate cache (GATE_TTL) must never hand a mutant the real answer, or the real one a mutant's
+        E._GATE_CACHE.clear()
+        try:
+            return m(*a, **k)
+        finally:
+            E._GATE_CACHE.clear()
+    return run
 
 
 def started():
@@ -611,26 +618,35 @@ def Pool():
     f = pool_home(True, share=True)
     settings({"shared_pool_off": True})
     ok("P6 the shared_pool_off kill switch still wins for a friend who chose to share", E.fw_pool_blocked() is False and E.sp_on() is False and not tick(f)[1])
+    # the short gate cache never delays a change: switching sharing off (or the kill switch on) is honoured on the very next ask
+    f = pool_home(True, share=True); settings({})
+    first = E.fw_pool_blocked() is False and E.sp_on() is True and E.fw_pool_blocked() is False
+    open(E._fw_path(), "w").write(json.dumps({"friend": True, "done": True, "share": False}))
+    ok("P6b sharing switched off is honoured at once despite the cache", first and E.fw_pool_blocked() is True and E.sp_on() is False)
+    open(E._fw_path(), "w").write(json.dumps({"friend": True, "done": True, "share": True}))
+    settings({"shared_pool_off": True})
+    ok("P6c the kill switch is honoured at once despite the cache", E.sp_on() is False)
+    settings({})
     # mutants
     f = pool_home(True, share=False)
     m = mutated("sp_on", " and not fw_pool_blocked()", "")
     ok("P7 caught: sp_on that ignores the friend's choice would let a no-sharing friend upload", m is not None and m() is True and E.sp_on() is False)
     f = pool_home()
-    m = mutated("fw_pool_blocked", "    if not os.path.exists(p):\n        return invited\n", "    if not os.path.exists(p):\n        return False\n")
-    ok("P8b caught: an invited copy with no friend file would share before setup", m is not None and m() is False and E.fw_pool_blocked() is True)
-    m = mutated("fw_pool_blocked", 'if raw.get("friend") is False and not invited:', 'if not raw.get("friend") and not invited:')
+    m = mutated("_fw_pool_blocked_raw", "    if not os.path.exists(p):\n        return invited\n", "    if not os.path.exists(p):\n        return False\n")
+    ok("P8b caught: an invited copy with no friend file would share before setup", m is not None and m() is False and E._fw_pool_blocked_raw() is True)
+    m = mutated("_fw_pool_blocked_raw", 'if raw.get("friend") is False and not invited:', 'if not raw.get("friend") and not invited:')
     open(E._fw_path(), "w").write(json.dumps({"done": True, "share": True})); os.environ.pop("CW_FRIEND_SETUP", None)
-    ok("P8c caught: a dict with no friend key would read as not-a-friend and share", m is not None and m() is False and E.fw_pool_blocked() is True)
+    ok("P8c caught: a dict with no friend key would read as not-a-friend and share", m is not None and m() is False and E._fw_pool_blocked_raw() is True)
     os.environ["CW_FRIEND_SETUP"] = "1"
-    m = mutated("fw_pool_blocked", "    return not fw_share_on()\n", "    return False\n")
+    m = mutated("_fw_pool_blocked_raw", "    return not fw_share_on()\n", "    return False\n")
     open(E._fw_path(), "w").write(json.dumps({"friend": True, "done": True, "share": False}))
-    ok("P8d caught: a friend whose sharing is off would share", m is not None and m() is False and E.fw_pool_blocked() is True)
-    m = mutated("fw_pool_blocked", "    invited = fw_invited()\n", "    invited = False\n")
+    ok("P8d caught: a friend whose sharing is off would share", m is not None and m() is False and E._fw_pool_blocked_raw() is True)
+    m = mutated("_fw_pool_blocked_raw", "    invited = fw_invited()\n", "    invited = False\n")
     f = pool_home()
-    ok("P8e caught: ignoring the invite (the old gate) lets an invited copy with no file share", m is not None and m() is False and E.fw_pool_blocked() is True)
-    m = mutated("fw_pool_blocked", "    if not isinstance(raw, dict):\n        return True\n", "    if not isinstance(raw, dict):\n        return False\n")
+    ok("P8e caught: ignoring the invite (the old gate) lets an invited copy with no file share", m is not None and m() is False and E._fw_pool_blocked_raw() is True)
+    m = mutated("_fw_pool_blocked_raw", "    if not isinstance(raw, dict):\n        return True\n", "    if not isinstance(raw, dict):\n        return False\n")
     open(E._fw_path(), "w").write("[1]")
-    ok("P9 caught: an unreadable friend file must not read as 'not a friend'", m is not None and m() is False and E.fw_pool_blocked() is True)
+    ok("P9 caught: an unreadable friend file must not read as 'not a friend'", m is not None and m() is False and E._fw_pool_blocked_raw() is True)
     pool_home(invited=False)
     ok("P10 a copy with no friend file and no invite is untouched: not blocked, the pool stays on", E.fw_pool_blocked() is False and E.sp_on() is True)
     tx = " ".join(E.FW_SHARE_SENDS).lower()
@@ -821,10 +837,12 @@ def ShareGate():
     m = mutated("fw_share_on", 'return bool(st["friend"] and st["done"] and st["share"])', 'return bool(st["friend"] and st["share"])')
     real = E.fw_share_on
     E.fw_share_on = m
+    E._GATE_CACHE.clear()
     try:
         opened = E.fw_pool_blocked() is False
     finally:
         E.fw_share_on = real
+        E._GATE_CACHE.clear()
     ok("M3b caught: without the done check an unfinished setup would open the pool", m is not None and opened)
     started()
     ok("M3c the share tap before setup is finished changes nothing and returns off", E.fw_share_set(True) is False and E.fw_state()["share"] is not True and E.fw_share_on() is False and E.fw_pool_blocked() is True)
@@ -978,6 +996,8 @@ def Later():
     ok("L32 a non-invited copy with no profile (the owner's own) is unchanged: no tick, no hold", r[0] is True and not E.fa_state().get("friend_profile") and "needs_risk_tick" not in r[2])
     E.fw_invited = real_inv
     ok("L33 the reserve under the cash-out cap rounds up: cap 5 keeps 2, cap 3 keeps 1, cap 6 keeps 2", [E.rts_cap_reserve(c) for c in (1, 3, 5, 6, 9)] == [1, 1, 2, 2, 3])
+    ok("L35 after a Settings Full auto change the friend answer is fetched again and the rows redrawn (no stale Finish setup)", "async function fwRefresh(){" in JS and "fwShareSync();}}" in JS and "fwRefresh()" in open(SPA + "fullauto.js", encoding="utf-8").read())
+    ok("L36 the sharing row says in plain words that sharing is OFF until switched on", "Sharing is OFF right now: nothing is sent until you switch this on." in JS)
     ok("L34 Settings gets a Finish setup row when the setup is showing, and the boot still fetches when skipped", "fwFinishRow" in JS and "fwResume" in JS and "if(FW.skipped||document" not in JS)
     ok("L26 Settings: the pool switch is hidden on a friend copy, the kill switch only shown on one", "fwPoolWrap(tgl('shared_pool_off'" in SET and "fwKillWrap(tgl('friend_auto_off'" in SET)
 
