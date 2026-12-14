@@ -434,10 +434,11 @@ def battery_c(M):
     res.append("KXGONE-1" not in M.SPRING_HIT)                                  # an entry for a bet no longer held is pruned
     # 5 the never-trimmed history keeps the tag: a spring sale reads back as spring, a normal 'smart' sale does not
     t0 = time.time()
+    M.sale_store({"at": t0 - 1, "ticker": T, "result": "sold", "why": "smart", "offer": 5.0, "cost": 4.0, "pays": 10.0})   # an earlier normal sale of the SAME ticker
     M.sale_store({"at": t0, "ticker": T, "result": "sold", "why": "smart", "offer": 5.0, "cost": 4.0, "pays": 10.0, "spring": True})
     M.sale_store({"at": t0 + 1, "ticker": T, "result": "sold", "why": "smart", "offer": 5.0, "cost": 4.0, "pays": 10.0})
     rows = M.store_rows("select ts, why, spring from sell_log where ticker=? order by ts", (T,))
-    res.append(len(rows) == 2 and rows[0].get("spring") == 1 and not rows[1].get("spring") and rows[0].get("why") == rows[1].get("why") == "smart")
+    res.append(len(rows) == 3 and not rows[0].get("spring") and rows[1].get("spring") == 1 and not rows[2].get("spring") and {r.get("why") for r in rows} == {"smart"})
     return res
 
 
@@ -469,6 +470,7 @@ MUT = {
     "stale tag not cleared before the pass": ('        SPRING_HIT.pop(x["t"], None)\n        why, floor', '        why, floor'),
     "tags of gone bets not pruned": ("        for _k in [k for k in SPRING_HIT if k not in _held]:\n            SPRING_HIT.pop(_k, None)", "        pass"),
     "history column not migrated": ('        for col in ("spring",):', '        for col in ():'),
+    "history tag hits every sale of the ticker": ('store_x("update sell_log set spring=1 where ts=? and ticker=? and result=?", (row[0], row[1], row[2]))', 'store_x("update sell_log set spring=1 where ticker=? and result=? and ?>0", (row[1], row[2], row[0]))'),
     "history column never written": ('store_x("update sell_log set spring=1 where', 'store_x("update sell_log set spring=0 where'),
     "backoff ignores live": ("if bars_spring_on() and _combo_live(t):", "if bars_spring_on():"),
     "backoff ignores kill switch": ("if bars_spring_on() and _combo_live(t):", "if _combo_live(t):"),

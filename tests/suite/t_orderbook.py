@@ -171,7 +171,7 @@ ok(f"hedge_fresh: priced on the hedge side's fresh new-shape book ({why or 'ok'}
 SENT = []
 E.kalshi_send = lambda m, p, b=None, params=None: {"orders": []} if m == "GET" else (SENT.append((m, p, b)), {"order": {"fill_count_fp": f"{b['count']:.2f}"}})[1]   # the sell guard reads the waiting orders first
 E.hands_off = lambda t: False
-E.single_sell_reason = lambda x, bid, ask, cut_ok=False: ("smart", 1.0)
+E.single_sell_reason = lambda x, bid, ask, cut_ok=False, **k: ("smart", 1.0)
 E.smart_params = lambda ts, **kw: {"loss": None}
 E.resting_single_sells = lambda: set()
 E.sold_today = lambda: 0
