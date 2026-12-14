@@ -69,13 +69,15 @@ def reset(off=False, markets=None):
     E.CFG["crypto_rec_off"] = off
     for k in ("last", "near", "spot", "spot_saved"):
         E.CRYP[k].clear()
-    E.CRYP.update(spot_pause=0.0, pause_until=0.0, errs=0, pruned=0.0, tbl=None, max_rows=1_500_000, spot_max_rows=150_000)
+    E.CRYP.update(spot_pause=0.0, pause_until=0.0, errs=0, pruned=0.0, tbl=None, max_rows=4_000_000, spot_max_rows=500_000)
     for t in ("cryp_tob", "cryp_spot", "cryp_result"):
         E.store_x(f"drop table if exists {t}")
     CALLS.clear()
     book = markets if markets is not None else {"KXBTCD": [mk()], "KXETHD": [], "KXBTC15M": [mk("KXBTC15M", 46760.0, 300)], "KXETH15M": []}
 
     def fake(url, params, pause=True):
+        if "series_ticker" not in params:                  # (#1277) the resolver's read goes through the real shared reader (tests fake requests.get)
+            return REAL["_get_429_paused"](url, params, pause)
         CALLS.append(params["series_ticker"])
         return Resp(book.get(params["series_ticker"], []))
     E._get_429_paused = fake
@@ -210,8 +212,8 @@ def b_run():
     # retention
     reset()
     plan = E.cryp_plan([mk()], "KXBTCD", 46760.0, NOW)
-    E.cryp_write(plan, NOW - 15 * 86400, [{"ts": NOW - 15 * 86400, "product": "BTC-USD", "price": 1.0, "bid": None, "ask": None}]); E.cryp_write(plan, NOW)
-    ok("B rows older than 14 days are pruned (market rows and spot rows)", [r["ts"] for r in tobs()] == [NOW] and E.store_rows("select * from cryp_spot") == [], [r["ts"] for r in tobs()])
+    E.cryp_write(plan, NOW - 46 * 86400, [{"ts": NOW - 46 * 86400, "product": "BTC-USD", "price": 1.0, "bid": None, "ask": None}]); E.cryp_write(plan, NOW)
+    ok("B rows older than 45 days are pruned (market rows and spot rows)", [r["ts"] for r in tobs()] == [NOW] and E.store_rows("select * from cryp_spot") == [], [r["ts"] for r in tobs()])
     reset(); E.CRYP["max_rows"] = 5
     for i in range(14):
         E.cryp_write(plan, NOW + i * 700)
@@ -220,7 +222,10 @@ def b_run():
     for i in range(14):
         E.cryp_write([], NOW + i * 700, [{"ts": NOW + i * 700, "product": "BTC-USD", "price": 1.0 + i, "bid": None, "ask": None}])
     ok("B the row cap bounds cryp_spot", 0 < len(E.store_rows("select * from cryp_spot")) <= 5, len(E.store_rows("select * from cryp_spot")))
-    ok("B retention constants", E.CRYP["keep_days"] == 14 and E.CRYP["max_rows"] == 1_500_000)
+    ok("B retention constants", E.CRYP["keep_days"] == 45 and E.CRYP["max_rows"] == 4_000_000)
+    est = (1920 * (28 + 17) + 2600 * 2) * 45      # reads a day (60 s, 20 s near a close) x strikes in the 3% band (28 BTC, 17 ETH, 1 each 15-minute) at the 2026-12 check, 45 days
+    ok("B the row cap holds the full 45 days at the measured strikes per read", E.CRYP["max_rows"] >= 0.9 * est, (E.CRYP["max_rows"], est))
+    ok("B the report's 30% test slice reaches its minimum days at the kept days", len(R.split_days([f"d{i:03d}" for i in range(E.CRYP["keep_days"])])[1]) >= R.MIN_TEST_DAYS, E.CRYP["keep_days"])
     reset(off=True)
     ok("B a write with the switch off stores nothing", E.cryp_write(plan, NOW) == 0 and tobs() == [])
 
@@ -246,6 +251,11 @@ def b_resolve():
     ok("B resolve: unsettled after 3 days is marked -1", E.store_rows("select result from cryp_result where ticker=?", (t_un,))[0]["result"] == -1)
     reset(); E.cryp_write(plan, NOW); E.shadow_cooling = lambda: True; asked.clear(); E.requests.get = fake
     ok("B resolve: yields to the cooldown", E.cryp_resolve(NOW + 4000) == 0 and asked == [])
+    reset(); E.cryp_write(plan, NOW); E.requests.get = fake; asked.clear(); E.CRYP["pause_until"] = NOW + 4000 + 100
+    ok("B resolve: honours the recorder's rest (pause_until)", E.cryp_resolve(NOW + 4000) == 0 and asked == [])
+    reset(); E.cryp_write(plan, NOW); E.requests.get = lambda url, **k: Resp(code=429)
+    E.cryp_resolve(NOW + 4000)
+    ok("B resolve: a refused read rests the recorder", E.CRYP["pause_until"] > NOW + 4000)
     reset(off=True); E.requests.get = fake
     ok("B resolve: switch off = no request", E.cryp_resolve(NOW + 4000) == 0 and asked == [])
 
@@ -267,15 +277,16 @@ def c_account_free():
     allowed_plan = {"series", "ticker", "event", "product", "close_ts", "strike", "yes_bid", "yes_ask", "yes_bid_sz", "yes_ask_sz", "last", "vol", "spot", "tleft"}
     ok("C the plan row has only public fields (explicit allowlist, not a copy of the answer)", set(row) == allowed_plan, set(row) ^ allowed_plan)
     a = ENG.index("# ================================================================ Crypto minute recorder")
-    b = ENG.index("# ================================================================ Polymarket price shadow (record only)")
+    b = ENG.index("# ================================================================ Solana / XRP ladder recorder")   # the sibling recorder (#1279) follows this block
     blk = ENG[a:b]
     code = "\n".join(l for l in blk.split("\n") if not l.lstrip().startswith("#"))
     ok("C no order, key, balance, account, POST or signing word in the recorder block",
        not re.search(r"portfolio|balance|api_key|private_key|secret|wallet|\.post\(|_signed|kalshi_send|accept_offer|place_order|buy_single|fetch_account|key_id|MAIN_KEYS|KEY_FIELDS|Authorization|sign\(", code, re.I),
        re.findall(r"portfolio|balance|api_key|private_key|secret|\.post\(|kalshi_send|fetch_account|key_id|Authorization", code, re.I)[:3])
-    ok("C its only HTTP is two public GETs (Kalshi markets via the shared reader, Coinbase ticker) and the public resolver",
-       len(re.findall(r"requests\.(get|post|put|delete)\(", code)) == 2 and "requests.get(" in code and "_get_429_paused(" in code)
-    outside = ENG.replace(blk, "")
+    ok("C its only HTTP is public GETs (Kalshi markets and the resolver via the shared reader, Coinbase ticker)",
+       len(re.findall(r"requests\.(get|post|put|delete)\(", code)) == 1 and "requests.get(" in code and code.count("_get_429_paused(") == 2)
+    alt = ENG[b:ENG.index("# ================================================================ Polymarket price shadow (record only)")]   # the sibling recorder reads the shared spot cache on purpose
+    outside = ENG.replace(blk, "").replace(alt, "")
     out_code = re.sub(r"[^\n]*crypto_rec_off[^\n]*", "", outside)
     ok("C nothing outside the block touches the tables or the recorder", not re.search(r"cryp_tob|cryp_spot|cryp_result|\bcryp_(on|run|plan|write|resolve)\b|\bCRYP\b|_cryp_", out_code))
     ok("C no account or order table is written by the block", not re.search(r"(insert|update|delete)[^\n\"']*(orders|fills|positions|suggestions|bets|ledger|live_ticks|c15_|nonsports|thin_edge|pm_shadow)", code, re.I))
