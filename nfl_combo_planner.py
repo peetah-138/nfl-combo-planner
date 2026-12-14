@@ -42261,7 +42261,7 @@ def spring_brake_words(t=None):
             s += f"; it is being a little pickier on {names(tight)}"
         if loose:
             s += f"; it is a little more willing on {names(loose)}"
-        return s + ("." if tight or loose else "; no change.")
+        return s + ("." if tight or loose else "; nothing is being adjusted.")
     except Exception:
         return ""
 
@@ -42270,7 +42270,7 @@ def spring_brake_view():
     """Display only: {"n", "words", "leagues": [{"name", "n", "state"}]} for the app. Never raises."""
     try:
         t = spring_brake_table()
-        return {"n": ((t or {}).get("pool") or {}).get("n") or 0, "words": spring_brake_words(t),
+        return {"n": ((t or {}).get("pool") or {}).get("n") or 0, "off": not bars_spring_on(), "words": spring_brake_words(t),
                 "leagues": [{"name": league_label(k), "n": v["n"], "state": v["state"]} for k, v in sorted(((t or {}).get("leagues") or {}).items())]}
     except Exception:
         return {"n": 0, "words": "", "leagues": []}
@@ -50219,7 +50219,7 @@ CRYP = {"series": {"KXBTCD": "BTC-USD", "KXETHD": "ETH-USD", "KXBTC15M": "BTC-US
         "band": 0.03,             # only strikes within +-3% of spot are kept (the ladder's far tails are 1c / 99c and say nothing)
         "spot_ttl": 8, "spot_max_age": 30, "spot_timeout": 6, "spot_host": "https://api.exchange.coinbase.com",
         "ua": "combo-planner-recorder/1.0 (read-only public price research)",           # one polite client name, no personal details
-        "keep_days": 14, "max_rows": 1_500_000, "spot_max_rows": 150_000, "prune_every": 600, "gap": 0.25,
+        "keep_days": 14, "max_rows": 400_000, "spot_max_rows": 150_000, "prune_every": 600, "gap": 0.25,
         "last": {}, "near": {}, "spot": {}, "spot_saved": {}, "spot_pause": 0.0, "pause_until": 0.0, "errs": 0, "pruned": 0.0, "tbl": None,
         "status_every": 300, "status_at": 0.0, "rows_total": 0, "rows_seen": 0, "err_total": 0, "err_seen": 0}   # (#1275) the status line's own counters
 
@@ -50441,6 +50441,8 @@ def cryp_resolve(now=None, limit=200):
         if not cryp_on() or not STORE.get("db") or not _cryp_tables() or shadow_cooling():
             return 0
         now = now or time.time()
+        if now < CRYP["pause_until"]:                          # (#1277) a refused read rests the whole recorder, resolver included
+            return 0
         todo = store_rows("select ticker, series, close_ts, strike from cryp_tob s where close_ts < ? and not exists "
                           "(select 1 from cryp_result r where r.ticker = s.ticker) group by ticker order by close_ts limit ?", (now - 120, limit))
         n = 0
@@ -50448,10 +50450,13 @@ def cryp_resolve(now=None, limit=200):
             chunk = todo[i:i + 50]
             shadow_jitter()
             try:
-                r = requests.get(f"{KALSHI}/markets", params={"tickers": ",".join(x["ticker"] for x in chunk)}, timeout=20)
+                r = _get_429_paused(f"{KALSHI}/markets", {"tickers": ",".join(x["ticker"] for x in chunk)}, False)    # fails fast on a 429, no pause held
                 r.raise_for_status()
                 got = {m.get("ticker"): m for m in r.json().get("markets", [])}
             except Exception as err:
+                CRYP["errs"] += 1
+                CRYP["err_total"] += 1
+                CRYP["pause_until"] = now + min(300, 60 * 2 ** (CRYP["errs"] - 1))
                 console_note(f"crypto recorder resolve: {type(err).__name__}")
                 break
             for x in chunk:
