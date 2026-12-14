@@ -144,6 +144,12 @@ Real money is involved. Pete uses it daily.
 5. Latency arbitrage is not pursued.
 6. **Full auto with $300** (it picks, times, buys, sells alone) only after the paper panel clears the gate:
    50+ settled bets, ahead overall, most days up (≥ 55%), CLV ≥ 0. Pete chose 50.
+   **One Pete-approved exception (D2): the friend profile.** A brand-new install that finishes the first-run friend wizard
+   (`fw_finish`, web page `friend_wizard.js`) may start Full auto without the paper gate, recorded as `gate: "overridden"` and
+   `friend_profile: true`. Only after the one risk tick (a strict `is True`), only on a FRESH install (Full auto never on, no real
+   panel bet ever; Pete's own copy is never fresh), inside the limits the friend chose (or the small defaults: $50 bankroll, $5
+   a day, $5 daily loss, slow down after 3 losses, 3 open), at the smallest size (25%) for the first 14 days, behind the kill
+   switch `friend_auto_off`, and failing closed on any unreadable read. It never applies to any other profile.
 7. Never price or buy a combo other than the one on Pete's screen (the quote API checks the leg tickers the page sends).
 8. A buy whose outcome is unknown is marked "check" and **never retried** (no double buys).
 9. **The dev Mac never gets the Kalshi key, `~/combowatch`, a copy of the history database file or any `combo_*.json` file.** It **may**
@@ -1435,6 +1441,12 @@ Tests: `t_buypath482.py` (date window, full-game-total names, `line_pass` refusa
     unchanged), `test_reprice_ui.py` (390px). `t_inplay_exit.py`'s offer case stubs the book and expects "no fair price".
 
 #### Full auto: the real master switch, OFF by default (issue #7)
+
+**Friend first-run wizard (`fw_*`, `combo_friend.json`).** Welcome, Kalshi key (only entered on the Mac itself; checked with one
+read-only call; the candidate key signs that one request from a side file, no global is repointed; the old key file is backed up to `.bak` and put back, and success is reported only once the new ID is read back from disk), limits (small defaults filled in), one risk tick, sharing (ON by
+default, one tap off; it gates the shared pool: `sp_on()` also requires `not fw_pool_blocked()`, which blocks an invited copy until a finished friend profile has `share` true, and fails closed on a missing/odd/unreadable friend file; Pete's own uninvited copy is unchanged), go. Limits are written through `fa_set(limits=...)`, so they clamp
+exactly like Settings. Nothing about the key, key id, balance or bets is ever logged or returned. No tick = everything saved,
+Full auto stays OFF (it is not conf-paused: the web page has no resume tap). Tests: `tests/suite/t_friend_wizard.py`.
 
 **Section:** "The $300 full-auto experiment" (ROADMAP) / "The daily panel"
 
@@ -6635,7 +6647,7 @@ Small fixes found in the reviews of release 196 and the two PRs before it. No ne
 - The Results day bar cannot fail on an unknown bet status.
 - The evidence-pacing backstop restarts its clock after it hands a look to the old timer (it used to stay stale and never pace again).
 - A double down's exploration spend is kept under its own key, so a sale's release on the same combo cannot drop it.
-- FRIEND_SETUP.md says sharing will default on once it is built, and that it is not built yet.
+- FRIEND_SETUP.md now says the sharing switch controls the shared pool.
 
 ROADMAP: none
 
