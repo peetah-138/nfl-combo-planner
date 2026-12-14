@@ -37,6 +37,7 @@
     "motion_build.css",
     "motion_live.css",
     "fullauto.css",
+    "friend_wizard.css",
     "motion_results.css",
     "motion9.css",
     "today.css",
@@ -98,6 +99,7 @@
     "motion9.js",
     "cheer.js",
     "spectacular.js",
+    "friend_wizard.js",
     "delight.js",
     "boot.js"
   ],

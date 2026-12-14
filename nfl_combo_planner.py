@@ -13,7 +13,7 @@ from urllib.parse import quote, unquote
 import requests
 
 SEED = None  # leave as is
-VERSION = "2026.12.12.198"
+VERSION = "2026.12.13.199"
 UPDATE_URL = "https://raw.githubusercontent.com/peetah-138/nfl-combo-planner/main"   # new versions (your GitHub repo)
 
 # Starting values. The settings screen changes these for you and remembers them.
@@ -43,6 +43,7 @@ CFG = {
     "single_nudge_off": False,     # KILL SWITCH for the single-game panel nudge (MONEY, reorder only). Default False = a small share of pre-game single bets gets a small priority bump when the panel is built (10% day one, up to 50% as the pooled settled record shows singles beating their cost after fees, never under a 5% exploration floor), inside the same total stake, size and limits. True = off. Junk or unreadable settings read as off.
     "look_ahead_off": False,      # KILL SWITCH for look-ahead (MONEY, widens what full auto may see). Default False = on: in the evening (after 4 PM Pacific) and overnight, full auto may also buy single bets on the NEXT panel day's games (up to 24 hours past the 4 AM change), through the same gates, limits and caps as today's bets plus a two-sided Kalshi book, a recent sportsbook line and a share-of-cap limit of their own. True, junk or unreadable = today's games only.
     "ltt_sizing_off": False,      # KILL SWITCH for evidence-scaled sizing of live entries (LTT) and resting sells (RTS) (MONEY). Default False = stake, count and pacing scale with the pooled evidence (small from day one); True, junk or unreadable = the old fixed shares.
+    "friend_auto_off": False,   # KILL SWITCH for the friend first-run wizard's Full auto start (MONEY): default False = the wizard may turn Full auto on, after the risk tick, on a fresh friend install, with the friend's own small limits. True, junk or an unreadable settings file = the wizard saves the limits but leaves Full auto OFF.
     "fast_score_off": False,      # KILL SWITCH for the fast feed spring (#1215; MONEY timing only). Default False = on: late, close and held games get live scores and order books read every 2.5-5 s instead of the normal pace. True, junk or an unreadable settings file = the old cadence everywhere. It changes no price, age limit, confirmation or gate.
     "cell_skip_off": False,   # KILL SWITCH for the cell skip (MONEY, skip-only): default False = Full auto leaves out a new bet from a league and bet-type cell (combo or single) whose own settled record after fees is clearly negative (20+ bets, a day-clustered one-sided 95% upper bound under -2%), apart from a small share that still goes through so the cell can recover. True, junk or an unreadable settings file = off = exactly the old behaviour.
     "shared_pool_off": False,   # KILL SWITCH for the shared intelligence pool (default False = ON; True, junk or an unreadable settings file = OFF = nothing leaves this computer, nothing from the pool is used). On: anonymous counts per league and bet type plus public-market recorder ticks go to the pool, and a signed analysis pack comes back; the pack can only ADD league and bet-type cells to the cell skip (stricter, never a bigger or extra bet). Never shared: keys, balances, positions, stakes, identity, ids.
@@ -330,7 +331,7 @@ PRIMARY_SPORTS = ("nfl", "nba", "nhl", "ncaaf")        # on the sport picker; th
 def sport_rule(ticker, key, default):
     """A betting rule for the sport this pick is in (e.g. soccer's draw-aware thresholds)."""
     return (LEAGUES.get(ticker_sport(ticker)) or LG()).get(key, default)
-SHARED_KEYS = ("fast_score_off", "fullslate", "look_ahead_off", "ltt_sizing_off", "pooled_gate_off", "hedge_share_off", "kalshi_key_id", "odds_key", "bankroll", "auto_cash", "cash_every", "ride", "tp_follow", "tp_auto", "tp_ladder", "watcher_code", "auto_sell", "auto_cap", "flex_sell", "flex_learn", "flex_backstop", "auto_hedge", "hedge_cap", "prefer_hedge", "size_auto", "notify_value", "notify_price", "notify_cash", "notify_news", "killer_mode", "maker_mode", "hub_ui", "refresh_secs", "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "panel_live", "line_model", "tp_v2", "panel_rank_dollars", "idea_bar_strict", "smart_buy_gate", "ideas_shown", "knobs_live", "learned_guards", "mkt_hold", "stop_loss_mode", "overlap_guard", "overlap_n", "overlap_pct", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "resting_take_profit", "hold_veto_live", "slate_manage_live", "refused_tol_off", "dd_split_gate", "dd_split_gate_off", "slate_feed_off", "slate_manage_live_off", "live_posterior_off", "live_cut_off", "sell_retry_spring_off", "single_nudge_off", "evidence_pacing_off", "cell_skip_off", "balance_prio_off", "shared_pool_off", "pool_analysis_off", "pool_analysis_host", "thin_edge_record_off")
+SHARED_KEYS = ("fast_score_off", "friend_auto_off", "fullslate", "look_ahead_off", "ltt_sizing_off", "pooled_gate_off", "hedge_share_off", "kalshi_key_id", "odds_key", "bankroll", "auto_cash", "cash_every", "ride", "tp_follow", "tp_auto", "tp_ladder", "watcher_code", "auto_sell", "auto_cap", "flex_sell", "flex_learn", "flex_backstop", "auto_hedge", "hedge_cap", "prefer_hedge", "size_auto", "notify_value", "notify_price", "notify_cash", "notify_news", "killer_mode", "maker_mode", "hub_ui", "refresh_secs", "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "panel_live", "line_model", "tp_v2", "panel_rank_dollars", "idea_bar_strict", "smart_buy_gate", "ideas_shown", "knobs_live", "learned_guards", "mkt_hold", "stop_loss_mode", "overlap_guard", "overlap_n", "overlap_pct", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "resting_take_profit", "hold_veto_live", "slate_manage_live", "refused_tol_off", "dd_split_gate", "dd_split_gate_off", "slate_feed_off", "slate_manage_live_off", "live_posterior_off", "live_cut_off", "sell_retry_spring_off", "single_nudge_off", "evidence_pacing_off", "cell_skip_off", "balance_prio_off", "shared_pool_off", "pool_analysis_off", "pool_analysis_host", "thin_edge_record_off")
 
 
 def next_league():
@@ -13530,7 +13531,7 @@ def autosell_pass():
 
 # ---- the Raspberry Pi watcher (see watcher/combo_watcher.py) ----
 NTFY = "https://ntfy.sh"
-WATCHER_SYNCED = ("fast_score_off", "hedge_share_off", "bankroll", "ride", "tp_follow", "tp_auto", "tp_ladder", "refresh_secs", "auto_sell", "auto_cap",
+WATCHER_SYNCED = ("fast_score_off", "friend_auto_off", "hedge_share_off", "bankroll", "ride", "tp_follow", "tp_auto", "tp_ladder", "refresh_secs", "auto_sell", "auto_cap",
                   "flex_sell", "flex_learn", "flex_backstop", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "fullslate", "look_ahead_off", "ltt_sizing_off", "pooled_gate_off", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "resting_take_profit", "hold_veto_live", "slate_manage_live", "refused_tol_off", "dd_split_gate", "dd_split_gate_off", "slate_feed_off", "slate_manage_live_off", "live_posterior_off", "live_cut_off", "sell_retry_spring_off", "single_nudge_off", "evidence_pacing_off", "cell_skip_off", "balance_prio_off", "shared_pool_off", "pool_analysis_off", "pool_analysis_host", "thin_edge_record_off", "learned_guards", "mkt_hold",
                   "auto_hedge", "hedge_cap", "prefer_hedge", "notify_value", "notify_price", "notify_cash", "notify_news",
                   "killer_mode", "maker_mode", "accept_pct", "size_min", "size_max", "budget", "include_live", "live_min",
@@ -15657,16 +15658,17 @@ def kalshi_send(method, path, body=None, params=None):
     return r.json() if r.content else None
 
 
-def _signed(method, path, body=None, params=None, timeout=20):
-    """One signed request to Kalshi with this device's key. Returns the response, whatever its status."""
+def _signed(method, path, body=None, params=None, timeout=20, key_file=None, key_id=None):
+    """One signed request to Kalshi with this device's key. Returns the response, whatever its status. `key_file` and `key_id` (both
+    given only by the friend setup's key check) sign this ONE request with a candidate key, without touching the live key or ID."""
     import base64
     if method != "GET" and role_backup():           # the Pi: nothing that could trade ever leaves this device
         raise KalshiRefused("this device is the alerts-only backup, so it never trades", 403, "app_backup")
-    key_id = CFG.get("kalshi_key_id", "").strip()
+    key_id = (key_id if key_id is not None else CFG.get("kalshi_key_id", "")).strip()
     full = "/trade-api/v2" + path
     ts = str(int(time.time() * 1000))
     try:                                           # nothing has been sent yet: a failure here is a plain refusal
-        with open(KEYFILE, encoding="utf-8") as f:
+        with open(key_file or KEYFILE, encoding="utf-8") as f:
             key = load_private_key(f.read())
         sig = base64.b64encode(sign(key, (ts + method + full).encode())).decode()
     except Exception as err:
@@ -18033,6 +18035,7 @@ def settings_page(all_games, days, counts):
                         + switch("single_nudge_off", "Turn OFF the single-game panel nudge (otherwise a small share of pre-game single bets is ranked a little higher when the panel is built, more as the settled record shows singles beating their cost after fees; the total stake and every limit stay the same)")
                         + switch("look_ahead_off", "Turn OFF look-ahead (otherwise, in the evening and overnight, full auto may also buy single bets on tomorrow's games when their prices and sportsbook lines look good; they use a small share of the daily cap of their own and every limit stays the same)")
                         + switch("ltt_sizing_off", "Turn OFF evidence-scaled sizing of live entries and resting sells (otherwise their stake, count and pacing start small and grow or shrink with the pooled record; every limit, floor and Pause stays the same)")
+                        + switch("friend_auto_off", "Turn OFF the friend setup's Full auto start (otherwise the first-run wizard on a new friend install may turn Full auto on after the risk tick, inside the friend's own small limits)")
                         + switch("fast_score_off", "Turn OFF the fast live feed (otherwise scores and Kalshi prices are read every 2.5 to 5 seconds in the last minutes of a close game and for games where you hold a bet; turned off, the normal pace is back. It never changes a price, a limit or a safety check)")
                         + switch("cell_skip_off", "Turn OFF skipping losing bet types (otherwise Full auto leaves out new bets from a league and bet type, such as NBA combos, whose own settled record after fees is clearly negative; a small share still goes through so it can recover)")
                         + switch("balance_prio_off", "Turn OFF Kalshi rate-limit priority for buying (otherwise the balance for sizing is read with one request, retried within the minute, and the background recorders step aside while a balance, order or sell read goes out; turned off, the old reading and pacing are back. It never changes a size, a cap or a limit)")
@@ -28169,6 +28172,14 @@ def _fa_note(st, ev, now=None, **kw):
     del h[:-20]
 
 
+def _fa_newcomer_hold(st, now):
+    """True while a friend profile is inside its first 2 weeks (the smallest-size hold). Anything odd = not held (the normal rules apply)."""
+    try:
+        return st.get("friend_profile") is True and float(st.get("newcomer_until") or 0) > now
+    except (TypeError, ValueError):
+        return False
+
+
 def fa_set(on, override=False, reset_brake=False, limits=None, now=None, explicit_on=True):
     """Pete's switch. (ok, message, extra). Off is always allowed. On needs this Mac able to trade (never the Pi), and
     the paper gate passed or override=True (the 'override the paper gate' confirmation); which one is recorded."""
@@ -28230,21 +28241,334 @@ def fa_set(on, override=False, reset_brake=False, limits=None, now=None, explici
                 _fa_note(st, "on", now, gate=gate)
             if reset_brake:
                 st["brake"], st["reset_at"] = None, round(now)
-                st["caution"] = {"level": 0, "base_at": round(now), "since": 0, "why": ""}
-                _fa_note(st, "caution", now, text="You reset it: back to normal.", level=0)
+                if not _fa_newcomer_hold(st, now):           # a friend's first 2 weeks stay at the smallest size: Reset can't undo that
+                    st["caution"] = {"level": 0, "base_at": round(now), "since": 0, "why": ""}
+                    _fa_note(st, "caution", now, text="You reset it: back to normal.", level=0)
         else:
             if st.get("on") is True:
                 _fa_note(st, "off", now)
             st["on"] = False
             if reset_brake:
                 st["brake"], st["reset_at"] = None, round(now)
-                st["caution"] = {"level": 0, "base_at": round(now), "since": 0, "why": ""}
+                if not _fa_newcomer_hold(st, now):           # a friend's first 2 weeks stay at the smallest size: Reset can't undo that
+                    st["caution"] = {"level": 0, "base_at": round(now), "since": 0, "why": ""}
     _fa_update(fn)
     if refused:
         return False, "Full auto is off, so nothing was changed. Use Turn on if you want it running.", {}
     if on:
         return True, ("Full auto is ON" + (" (paper gate overridden)." if gate == "overridden" else ".")), {}
     return True, "Full auto is OFF. Bets already approved still go; nothing new is approved.", {}
+
+
+# ---------------------------------------------------------------- friend profile and first-run wizard (Pete's D1, D2, D3, D5)
+# A friend runs his OWN copy with his OWN Kalshi key. The first-run wizard (web app) walks him through: welcome, Kalshi key,
+# limits (small ones pre-filled), ONE plain-English risk tick, the sharing switch, go. Everything is written through the
+# EXISTING outer-limit file (`fa_set(limits=...)`) so the limits clamp exactly as before; the wizard can only write what the
+# friend chose (or the small defaults), never a looser number than the app's own maximums. Pete-approved exception to hard
+# rule 6 (D2): on a FRESH friend profile only, after the risk tick, Full auto may start without the paper gate, recorded as
+# gate "overridden" and flagged `friend_profile` in its own file. Still inside his own limits, at the smallest bet size
+# (25%) for the first 2 weeks, behind the kill switch `friend_auto_off`, and fail closed on every unreadable read.
+# Pete's own install is never fresh (it has real panel bets), so it is never offered this and stays on the paper gate.
+# Keys, key ids, balances, positions, stakes and identity are never logged, echoed or shared.
+FW_DEFAULTS = {"bank": 50, "cap": 5, "day_loss": 5, "streak": 3, "max_open": 3}   # used when he skips; all inside FA_LIMITS
+FW_NEWCOMER_DAYS = 14        # first 2 weeks: the smallest size level (25%), however the early bets go
+FW_RISK_TEXT = ("This runs by itself and buys and sells for me. I can lose all of the money I allow it, "
+                "and nobody has promised I will make money.")
+FW_SHARE_SENDS = ("Counts for each kind of bet in each league: how many bets, how many won, the total return summed per group and how many days it spans. No names, no bet-by-bet records and no amounts you staked.",
+                  "Public market prices and public game scores, the same numbers anyone can see on Kalshi and ESPN (not your orders).",
+                  "A random install number made up on this computer, so one copy is not counted twice. It is not tied to your name, email or Kalshi account.",
+                  "What comes back is mixed with other people's numbers, with small groups left out, and it can only make Full auto skip more losing kinds of bets, never buy more.")
+FW_SHARE_NEVER = ("Your Kalshi key or key ID", "Your balance or how much money you have", "Which bets you hold or what you staked",
+                  "Who you are, your name, email or this computer")
+FW_KEY_ID_RX = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{6,63}")
+
+
+def _fw_path():
+    return os.path.join(HERE, "combo_friend.json")
+
+
+def fw_state():
+    """The saved friend profile. Anything unreadable or odd: not a friend profile (fail closed). Only a real true counts."""
+    st = load_json(_fw_path(), {})
+    st = st if isinstance(st, dict) else {}
+    out = {"friend": st.get("friend") is True, "done": st.get("done") is True, "share": st.get("share") is True,
+           "risk_ack": st.get("risk_ack") is True, "auto_started": st.get("auto_started") is True}
+    lim = st.get("limits") if isinstance(st.get("limits"), dict) else {}
+    out["limits"] = {k: lim[k] for k in FW_DEFAULTS if isinstance(lim.get(k), (int, float)) and not isinstance(lim.get(k), bool)}
+    for k in ("started_at", "done_at", "risk_ack_at", "newcomer_until"):
+        v = st.get(k)
+        out[k] = float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else 0.0
+    return out
+
+
+def _fw_update(fn):
+    with file_lock(_fw_path()):
+        st = load_json(_fw_path(), {})
+        st = st if isinstance(st, dict) else {}
+        fn(st)
+        save_json(_fw_path(), st, strict=True)
+        return st
+
+
+def fw_fresh():
+    """A brand-new install: Full auto was never on and the real panel has never held a bet. Anything unreadable = not fresh."""
+    try:
+        fa = load_json(_fa_path(), {})
+        if isinstance(fa, dict) and (fa.get("on_at") or fa.get("history") or fa.get("on") is True):
+            return False
+        if not STORE["db"]:
+            return False
+        _panel_table()
+        rows = store_rows("select count(*) n from panel where (mode='real' or mode like 'real#%')", ())
+        return bool(rows) and int(rows[0]["n"]) == 0
+    except Exception:
+        return False
+
+
+def fw_invited():
+    """The wizard opens by itself only on a copy set up for a friend (CW_FRIEND_SETUP=1, or an empty combo_friend_invite file in
+    the app folder). A plain fresh install, a test run or a developer copy never gets a full-screen setup popped over it."""
+    try:
+        return os.environ.get("CW_FRIEND_SETUP") == "1" or os.path.exists(os.path.join(HERE, "combo_friend_invite"))
+    except Exception:
+        return False
+
+
+def fw_view():
+    """What the wizard page needs, nothing private: no key, key id, balance or position."""
+    st = fw_state()
+    fresh = fw_fresh() and fw_invited()
+    return {"friend": st["friend"], "done": st["done"], "auto_started": st["auto_started"], "risk_ack": st["risk_ack"],
+            "show": bool(st["friend"] and not st["done"]) or bool(fresh and not st["friend"] and not st["done"]),
+            "offer": bool(fresh and not st["friend"] and not st["done"]), "has_key": bool(has_kalshi_key()),
+            "defaults": dict(FW_DEFAULTS), "ranges": {k: list(v) for k, v in FA_LIMITS.items()},
+            "risk_text": FW_RISK_TEXT, "share": st["share"], "share_sends": list(FW_SHARE_SENDS), "share_never": list(FW_SHARE_NEVER),
+            "newcomer_until": st["newcomer_until"], "kill_on": kill_allows("friend_auto_off") is not True}
+
+
+def fw_start(now=None):
+    """Mark this install a friend profile. Only a fresh install can be one: a used install (Pete's) is refused."""
+    now = now or time.time()
+    if not fw_invited():
+        return False, "This copy isn't set up for a friend, so the first-run setup is off."
+    if fw_state()["friend"]:
+        return True, "Setup started."
+    if not fw_fresh():
+        return False, "This copy is already in use, so the first-run setup does not apply to it."
+    _fw_update(lambda st: st.update(friend=True, started_at=round(now)))
+    return True, "Setup started."
+
+
+def fw_limits_clean(raw):
+    """(limits, message): his picks where given, the small defaults where skipped. Each must be a real number inside the app's own
+    range; a blank or missing one takes the default. Never looser than the app's maximums (they are the range's top)."""
+    raw = raw if isinstance(raw, dict) else {}
+    out = {}
+    for k, dflt in FW_DEFAULTS.items():
+        v = raw.get(k)
+        if v is None or (isinstance(v, str) and not v.strip()):
+            out[k] = dflt
+            continue
+        if isinstance(v, bool):
+            return None, f"The {FA_WHY[k]} isn't a number."
+        try:
+            x = float(v)
+        except (TypeError, ValueError):
+            return None, f"The {FA_WHY[k]} isn't a number."
+        lo, hi = FA_LIMITS[k]
+        if not (x == x and lo <= x <= hi):
+            return None, f"The {FA_WHY[k]} must be between {lo} and {hi}."
+        out[k] = int(x) if k in ("max_open", "streak") else round(x, 2)
+    return out, ""
+
+
+def fw_key_check(key_id, pem):
+    """Check a Kalshi key's shape without saving or sending it. (ok, plain-English message). Never echoes the key or ID."""
+    kid = str(key_id or "").strip()
+    if not FW_KEY_ID_RX.fullmatch(kid):
+        return False, "That Key ID doesn't look right. Copy it again from the API keys page on Kalshi."
+    try:
+        load_private_key(str(pem or ""))
+    except ValueError as err:
+        return False, str(err)
+    except Exception:
+        return False, "That doesn't look like the private key Kalshi gave you. Copy the whole thing, from -----BEGIN to -----END."
+    return True, "The key looks right."
+
+
+def _fw_write_private(path, data):
+    """Write a file only this user can read. Never follows a link someone left at that name: any old file or link is removed, the
+    new one is made fresh (O_EXCL, no-follow) and set to 0600 on the open file itself."""
+    try:
+        os.unlink(path)
+    except FileNotFoundError:
+        pass
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600)
+    try:
+        os.fchmod(fd, 0o600)
+        f = os.fdopen(fd, "wb")
+    except Exception:
+        os.close(fd)
+        raise
+    with f:
+        f.write(data)
+
+
+def fw_key_save(key_id, pem, test=True, replace=False):
+    """Save the key for this Mac (the file only he can read). Kalshi is asked about the NEW key from a side file first; the live key
+    file and ID are only swapped in after Kalshi says yes, so a wrong key is never used. After setup is finished a working key is only
+    replaced when `replace` is explicitly true. The answer never contains the key, the ID or any balance. (ok, message)."""
+    if fw_state()["done"] and not replace:
+        return False, "Setup is finished, so the saved Kalshi key is kept. Replacing it needs a separate, deliberate step."
+    ok, msg = fw_key_check(key_id, pem)
+    if not ok:
+        return False, msg
+    kid = str(key_id).strip()
+    real, side = KEYFILE, KEYFILE + ".new"
+    old_id = CFG.get("kalshi_key_id", "")
+    try:
+        _fw_write_private(side, (str(pem).strip() + "\n").encode("utf-8"))
+    except Exception as err:
+        print("friend setup: couldn't save the key:", type(err).__name__, flush=True)
+        return False, "Couldn't save the key on this Mac. Nothing was changed."
+    good, status = True, 0
+    if test:
+        try:                                                 # the check signs THIS request with the NEW key; no global (live key, ID) is touched
+            r = _signed("GET", "/portfolio/balance", timeout=15, key_file=side, key_id=kid)
+            good = bool(getattr(r, "ok", False))
+            status = int(getattr(r, "status_code", 0) or 0)
+        except Exception as err:
+            print("friend setup: Kalshi check failed:", type(err).__name__, flush=True)
+            good, status = False, 0
+    if not good:
+        try:
+            os.unlink(side)
+        except OSError:
+            pass
+        if status in (401, 403):
+            return False, ("Kalshi didn't accept this key. Check the Key ID matches the key file, and that the key has read and "
+                           "write access.")
+        return False, "Couldn't reach Kalshi just now, so the key was not saved. Check the internet connection and try again."
+    bak, had_old = real + ".bak", os.path.exists(real)
+    try:
+        if had_old:                                          # the old key is kept (private) so a failed swap, or a replace, can always go back
+            with open(real, "rb") as fo:
+                _fw_write_private(bak, fo.read())
+        os.replace(side, real)
+        CFG["kalshi_key_id"] = kid
+        save_cfg()
+        keys = load_json(KEYS_SAVED, {})                     # save_cfg swallows write errors: success is only reported when the new ID is really on disk
+        if not (isinstance(keys, dict) and keys.get("kalshi_key_id") == kid):
+            raise OSError("key id not saved")
+    except Exception as err:
+        print("friend setup: couldn't save the key:", type(err).__name__, flush=True)
+        CFG["kalshi_key_id"] = old_id
+        try:
+            if had_old and os.path.exists(bak):
+                os.replace(bak, real)                        # the old key file goes back exactly as it was
+            elif not had_old:
+                os.unlink(real)
+        except OSError:
+            pass
+        try:
+            os.unlink(side)
+        except OSError:
+            pass
+        try:
+            save_cfg()
+        except Exception:
+            pass
+        return False, "Couldn't save the key on this Mac. Nothing was changed."
+    return True, "Kalshi connected." if test else "Key saved."
+
+
+FW_FINISH_LOCK = threading.Lock()
+
+
+def fw_finish(limits=None, risk_ack=False, share=None, now=None):
+    """One finish at a time: two taps at once can't both pass the checks. (See _fw_finish for what it does.)"""
+    with FW_FINISH_LOCK:
+        return _fw_finish(limits, risk_ack, share, now)
+
+
+def _fw_finish(limits=None, risk_ack=False, share=None, now=None):
+    """The wizard's last step. Saves his limits (or the small defaults), his sharing choice, and, ONLY with the risk tick, a fresh
+    friend profile, and the kill switch off, starts Full auto. No tick, or any refusal: everything else is saved and Full auto stays
+    OFF. Returns (ok, message, extra) where extra says whether Full auto is now on. Never raises."""
+    now = now or time.time()
+    try:
+        st = fw_state()
+        if not fw_invited():
+            return False, "This copy isn't set up for a friend, so the first-run setup is off.", {"auto": False}
+        if not st["friend"]:
+            return False, "Start the setup first.", {"auto": False}
+        if st["auto_started"] or st["done"]:
+            return False, "This setup is already finished. Change limits in Settings.", {"auto": False}
+        if not fw_fresh():                                            # a used copy never gets the overridden paper gate or reset limits
+            return False, "This copy is already in use, so the first-run setup does not apply to it.", {"auto": False}
+        clean, why = fw_limits_clean(limits)
+        if clean is None:
+            return False, why, {"auto": False}
+        sharing = True if share is None else (share if isinstance(share, bool) else False)    # default ON; junk = share nothing
+        ack = risk_ack is True
+        ok, msg, _x = fa_set(False, limits=clean, now=now)             # limits only, through the existing outer-limit write
+        if not ok:
+            return False, msg, {"auto": False}
+        _fw_update(lambda s: s.update(done=True, done_at=round(now), limits=clean, share=sharing, risk_ack=ack,
+                                      risk_ack_at=round(now) if ack else 0))
+        if not ack:
+            return True, "Saved. Full auto is OFF until you tick the box that says you understand the risk.", {"auto": False, "needs_tick": True}
+        if kill_allows("friend_auto_off") is not True:
+            return True, "Saved. Full auto is switched off for new setups on this copy, so it stays OFF.", {"auto": False, "killed": True}
+        until = round(now + FW_NEWCOMER_DAYS * 86400)
+        top = len(FA_LADDER) - 1
+
+        def fn(s):
+            s["friend_profile"] = True
+            s["newcomer_until"] = until
+            s["caution"] = {"level": top, "base_at": round(now), "since": round(now),
+                            "why": "New setup: starting at the smallest bet size for the first 2 weeks."}
+        _fa_update(fn)
+        on_ok, on_msg, _y = fa_set(True, override=True, explicit_on=True, now=now)
+        if not on_ok:
+            return True, "Saved, but Full auto stayed OFF: " + on_msg, {"auto": False}
+        _fw_update(lambda s: s.update(auto_started=True, newcomer_until=until))
+        print("friend setup: full auto ON (friend profile, overridden gate, smallest size)", flush=True)
+        return True, "All set. Full auto is ON inside your limits.", {"auto": True}
+    except Exception as err:
+        print("friend setup: finish failed:", type(err).__name__, flush=True)
+        return False, "Something went wrong, so Full auto stayed OFF. Try again.", {"auto": False}
+
+
+def fw_share_on():
+    """Whether this install shares with the shared pool: only a finished friend profile whose saved choice is a clean true.
+    Unreadable or odd = off. sp_on() (the pool's one gate) asks fw_pool_blocked(), which uses this."""
+    st = fw_state()
+    return bool(st["friend"] and st["done"] and st["share"])
+
+
+def fw_pool_blocked():
+    """True when the shared pool must stay shut because this is (or is being set up as) a friend copy that has NOT clearly chosen to
+    share: an invited copy (CW_FRIEND_SETUP or the invite file) before, during or after skipping the setup, a friend file that is
+    missing on an invited copy, unreadable, or odd (no `friend` key, junk values), or sharing turned off. Only a clean, finished
+    friend profile with share == true opens it. A copy that is not invited and has no friend file (the owner's own) is unchanged."""
+    p = _fw_path()
+    invited = fw_invited()
+    if not os.path.exists(p):
+        return invited
+    raw = load_json(p, None)
+    if not isinstance(raw, dict):
+        return True
+    if raw.get("friend") is False and not invited:           # only an explicit, clean "not a friend" on a plain copy
+        return False
+    return not fw_share_on()
+
+
+def fw_share_set(on):
+    """One tap on/off for sharing, after setup. A non-bool is off."""
+    val = on is True
+    _fw_update(lambda s: s.update(share=val))
+    return val
 
 
 def _fa_in_day(d, c, day):
@@ -28345,6 +28669,8 @@ def _fa_caution_eval(st, after, run, now, legacy=False):
     wl, ww = int(num("wl")), int(num("ww"))
     why = c0.get("why") if isinstance(c0.get("why"), str) else ""
     events = []
+    nu = st.get("newcomer_until")
+    hold = isinstance(nu, (int, float)) and not isinstance(nu, bool) and nu > now   # a new friend setup: smallest size for its first 2 weeks, never eased up before then
     if legacy and level == 0:                         # an older version's saved streak pause: not a stop, not silent either
         level, wl, ww, since = top, 0, 0, now
         base = max([base] + [_fa_stamp(c) for d, c in after])
@@ -28374,7 +28700,7 @@ def _fa_caution_eval(st, after, run, now, legacy=False):
                 events.append(f"Cautious, tighter ({round(F['factors'][level] * 100)}%): {why}")
         else:
             wl = 0
-            if level:
+            if level and not hold:
                 ww += 1
                 if ww >= F["wins"]:
                     level, ww, since = level - 1, 0, stamp
@@ -28382,7 +28708,7 @@ def _fa_caution_eval(st, after, run, now, legacy=False):
                                   f"Easing up to {round(F['factors'][level] * 100)}% after {F['wins']} winning bets.")
                     if level == 0:
                         why = ""
-    if level and now - max(since, loss_at) >= F["calm_days"] * 86400:
+    if level and not hold and now - max(since, loss_at) >= F["calm_days"] * 86400:
         level, ww, wl, since = level - 1, 0, 0, now
         events.append("Back to normal after %d calm days with no loss." % F["calm_days"] if level == 0 else
                       f"Easing up to {round(F['factors'][level] * 100)}% after {F['calm_days']} calm days with no loss.")
@@ -61561,7 +61887,7 @@ SP_PACK_CELL_F = ("type", "league", "n", "wins", "days", "installs", "mean", "se
 def sp_on():
     """True when the shared pool may act. Kill switch `shared_pool_off`: True/junk/unreadable = off (nothing leaves, nothing is used)."""
     try:
-        return kill_allows("shared_pool_off") is True
+        return kill_allows("shared_pool_off") is True and not fw_pool_blocked()
     except Exception:
         return False
 
