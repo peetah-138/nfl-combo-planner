@@ -35,6 +35,7 @@ CFG = {
     "hold_veto": True,    # (hold-veto PR 1) record where the old rules sold but the chooser says holding beats the sale by the 5c margin (write-only; nothing reads it but the report); false = off
     "slate_manage": True, # (slate PR 4a) record how the chooser would manage each held slate piece (write-only; nothing reads it but the report); false = off
     "dd_split_gate_off": False,   # KILL SWITCH for the double-down split hold-back (MONEY, hold-back only). Default False = evidence-driven; True = no hold-back from the split record. Junk or unreadable reads as killed (the hold-back is the safe side, see dd_veto_on).
+    "balance_prio_off": False,   # KILL SWITCH for money-path priority on Kalshi's rate limit (#1253; MONEY timing only). Default False = on: panel sizing reads the balance with ONE jittered, Retry-After-aware request retried inside the minute (a balance is reused 60 s at most, dies when money moves), and recorders/shadows skip ticks while a balance read, order write or sell read goes out or after their own 429. True, junk or an unreadable settings file = exactly the old behaviour. No cap, size or limit changes.
     "slate_feed_off": False,      # KILL SWITCH for the weekly-slate feed (MONEY). Default False = it follows the slate evidence on its own (a small share of bets from day one, growing and backing off with evidence). True = off. Junk or unreadable reads as off.
     "live_posterior_off": False,  # KILL SWITCH for the per-game live win-chance posterior (MONEY, read by the live-state loss cut). Default False = on: the model chance is blended with the Kalshi mid and shrunk toward the mid by evidence. True = no posterior (every reader falls back to the old rule). Junk or unreadable settings read as off.
     "live_cut_off": False,        # KILL SWITCH for the live-state loss cut that replaces the half-game clock for a graduated share of positions (MONEY). Default False = on (a small exploration share from day one, growing with pooled evidence, bounded by the loss limit, daily cap and Full auto). True = the old progress clock decides. Junk or unreadable settings read as off.
@@ -329,7 +330,7 @@ PRIMARY_SPORTS = ("nfl", "nba", "nhl", "ncaaf")        # on the sport picker; th
 def sport_rule(ticker, key, default):
     """A betting rule for the sport this pick is in (e.g. soccer's draw-aware thresholds)."""
     return (LEAGUES.get(ticker_sport(ticker)) or LG()).get(key, default)
-SHARED_KEYS = ("fast_score_off", "fullslate", "look_ahead_off", "ltt_sizing_off", "pooled_gate_off", "hedge_share_off", "kalshi_key_id", "odds_key", "bankroll", "auto_cash", "cash_every", "ride", "tp_follow", "tp_auto", "tp_ladder", "watcher_code", "auto_sell", "auto_cap", "flex_sell", "flex_learn", "flex_backstop", "auto_hedge", "hedge_cap", "prefer_hedge", "size_auto", "notify_value", "notify_price", "notify_cash", "notify_news", "killer_mode", "maker_mode", "hub_ui", "refresh_secs", "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "panel_live", "line_model", "tp_v2", "panel_rank_dollars", "idea_bar_strict", "smart_buy_gate", "ideas_shown", "knobs_live", "learned_guards", "mkt_hold", "stop_loss_mode", "overlap_guard", "overlap_n", "overlap_pct", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "resting_take_profit", "hold_veto_live", "slate_manage_live", "refused_tol_off", "dd_split_gate", "dd_split_gate_off", "slate_feed_off", "slate_manage_live_off", "live_posterior_off", "live_cut_off", "sell_retry_spring_off", "single_nudge_off", "evidence_pacing_off", "cell_skip_off", "shared_pool_off", "pool_analysis_off", "pool_analysis_host", "thin_edge_record_off")
+SHARED_KEYS = ("fast_score_off", "fullslate", "look_ahead_off", "ltt_sizing_off", "pooled_gate_off", "hedge_share_off", "kalshi_key_id", "odds_key", "bankroll", "auto_cash", "cash_every", "ride", "tp_follow", "tp_auto", "tp_ladder", "watcher_code", "auto_sell", "auto_cap", "flex_sell", "flex_learn", "flex_backstop", "auto_hedge", "hedge_cap", "prefer_hedge", "size_auto", "notify_value", "notify_price", "notify_cash", "notify_news", "killer_mode", "maker_mode", "hub_ui", "refresh_secs", "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "panel_live", "line_model", "tp_v2", "panel_rank_dollars", "idea_bar_strict", "smart_buy_gate", "ideas_shown", "knobs_live", "learned_guards", "mkt_hold", "stop_loss_mode", "overlap_guard", "overlap_n", "overlap_pct", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "resting_take_profit", "hold_veto_live", "slate_manage_live", "refused_tol_off", "dd_split_gate", "dd_split_gate_off", "slate_feed_off", "slate_manage_live_off", "live_posterior_off", "live_cut_off", "sell_retry_spring_off", "single_nudge_off", "evidence_pacing_off", "cell_skip_off", "balance_prio_off", "shared_pool_off", "pool_analysis_off", "pool_analysis_host", "thin_edge_record_off")
 
 
 def next_league():
@@ -783,6 +784,8 @@ def _get_429_paused(url, params, pause=True):
     tries = 0
     while True:
         r = requests.get(url, params=params, timeout=20)
+        if getattr(r, "status_code", None) == 429:
+            rec_backoff_note(r)                               # (#1253) recorders back off together; no-op with the switch off
         if not pause or getattr(r, "status_code", None) != 429 or tries >= SERIES_429_TRIES:
             return r
         wait = SERIES_429_WAIT * (2 ** tries)
@@ -2861,6 +2864,8 @@ class _AcctCache(dict):
         if k in ("at", "value"):
             ACCT_WRITES["n"] += 1
             acct_partial_clear()
+        if k == "at" and v == 0:
+            _bal_drop_safe()                  # (#1253) money moved: a balance read before it may size nothing
         dict.__setitem__(self, k, v)
 
     def update(self, *a, **k):
@@ -2868,11 +2873,14 @@ class _AcctCache(dict):
         if "at" in d or "value" in d:
             ACCT_WRITES["n"] += 1
             acct_partial_clear()
+        if "at" in d and d["at"] == 0:
+            _bal_drop_safe()
         dict.update(self, d)
 
     def _written(self):
         ACCT_WRITES["n"] += 1
         acct_partial_clear()
+        _bal_drop_safe()
 
     def clear(self):
         self._written()                   # (#178) emptying the cache is a write too: no partial record may outlive it
@@ -2895,6 +2903,13 @@ class _AcctCache(dict):
     def __delitem__(self, k):
         self._written()
         dict.__delitem__(self, k)
+
+
+def _bal_drop_safe():
+    try:
+        _bal_drop()
+    except NameError:                         # only before the money-path block below has loaded
+        pass
 
 
 ACCT_CACHE = _AcctCache(at=0, value=None)
@@ -3241,6 +3256,228 @@ def acct_moved(at, fresh=False, urgent=False, now=None):
     return money_seen() > at
 
 
+# ---- Money-path priority (#1253). Kalshi's 429s on the balance read were blocking panel bets: sizing read the balance as the
+# LAST of a four-request account read (200 days of fills paged, settlements, positions, then balance) and recorders (commodity
+# 15-minute, nonsports ladder) kept reading beside it. Now (KILL SWITCH `balance_prio_off`, default False = on; True, junk or an
+# unreadable settings file = exactly the old behaviour everywhere below):
+#   * sizing reads the balance with ONE request (`balance_for_sizing`), jittered and Retry-After aware, retried inside the same
+#     minute, with a quick follow-up pass (`bal_retry_wait`) instead of waiting out a whole panel cycle;
+#   * a balance read, an order write and a guard/sell read tell the recorders to skip their ticks (`money_prio_note`), and a 429
+#     on a recorder's own public read makes every recorder back off together (`rec_backoff_note`), both through `shadow_cooling`;
+#   * a balance is reused WITHOUT a request for BAL_TTL seconds at most, and dies the moment money moves; if a fresh read fails,
+#     only a balance no older than BAL_STALE_MAX (the old 10-minute account-cache limit) is used; older = no balance = no sizing,
+#     no panel bet bought (fail closed, exactly as before). Nothing here changes a cap, a size formula or a limit.
+BAL_TTL = 60.0                 # seconds a balance read may be reused for sizing without asking Kalshi again
+BAL_STALE_MAX = 600.0          # the old outer limit (fetch_account(max_age=600)): never size from a balance older than this
+BAL_TRIES = 5                  # tries of the one-request balance read inside one sizing call
+BAL_BUDGET = 20.0              # most seconds of waiting inside one sizing call (the panel pass can afford this; it ran 4 requests before)
+BAL_BASE = 0.5                 # first wait; doubles
+BAL_WAIT_CAP = 8.0             # longest single wait, even if Retry-After asks for more (a longer one gives up and retries later)
+BAL_JITTER = 0.25
+BAL_RETRY_MAX = 4              # quick follow-up panel passes per outage
+BAL_RETRY_GAP = 20.0           # seconds between them (plus Retry-After)
+PRIO_HOLD_SIZING, PRIO_HOLD_ORDER, PRIO_HOLD_GUARD = 10.0, 8.0, 3.0   # seconds recorders stay quiet after each kind of money-path call
+REC_COOL_BASE, REC_COOL_MAX = 5.0, 60.0
+BAL_CACHE = {"at": float("-inf"), "wall": 0.0, "v": None}     # monotonic time the read ended, wall time it began, the balance
+BAL_COOL = {"until": 0.0}                                    # a 429's Retry-After on the sizing read, monotonic
+BAL_RETRY = {"due": 0.0, "n": 0}
+PRIO = {"until": 0.0}                                        # recorders yield until this monotonic time
+REC_COOL = {"until": 0.0, "fails": 0, "at": 0.0}
+_bal_rand = random.random      # tests replace these two
+_bal_sleep = time.sleep
+_BAL_FLIGHT = threading.Lock()
+_SIZING_READ = threading.local()    # set by sizing_base around its fetch_account call, so only that read takes the one-request path
+
+
+def balance_prio_on():
+    """The kill switch `balance_prio_off` (default False): True only for a clean False/missing; True, junk or unreadable = off."""
+    try:
+        return kill_allows("balance_prio_off") is True
+    except Exception:
+        return False
+
+
+def money_prio_note(hold):
+    """A money-path call is going out (sizing balance read, order write, guard/sell read): recorders skip their ticks for `hold`
+    seconds. Never raises, never waits; a no-op with the switch off."""
+    try:
+        if balance_prio_on():
+            PRIO["until"] = max(PRIO["until"], time.monotonic() + float(hold))
+    except Exception:
+        pass
+
+
+def rec_backoff_note(err_or_resp):
+    """A recorder's public read got a 429: all recorders back off together (5 s doubling to 60 s, Retry-After honoured, jittered).
+    It never touches the account cooldown (the money path is not slowed by a recorder's 429). Never raises; no-op with the switch off."""
+    try:
+        if not balance_prio_on():
+            return
+        now = time.monotonic()
+        if now - REC_COOL["at"] > 300:
+            REC_COOL["fails"] = 0
+        REC_COOL["fails"] = min(REC_COOL["fails"] + 1, 8)
+        wait = min(REC_COOL_BASE * 2 ** (REC_COOL["fails"] - 1), REC_COOL_MAX)
+        resp = getattr(err_or_resp, "response", err_or_resp)
+        try:
+            ra = float((getattr(resp, "headers", None) or {}).get("Retry-After"))
+            if ra >= 0:
+                wait = max(wait, min(ra, REC_COOL_MAX))
+        except (TypeError, ValueError, AttributeError):
+            pass
+        wait = min(wait * (1 + ACCT_COOL_JITTER * _cool_rand()), REC_COOL_MAX)
+        REC_COOL.update(until=max(REC_COOL["until"], now + wait), at=now)
+    except Exception:
+        pass
+
+
+def recorders_should_yield():
+    """True while a money-path call has just gone out or a recorder's own 429 is cooling. Always False with the switch off."""
+    try:
+        now = time.monotonic()
+        if now >= PRIO["until"] and now >= REC_COOL["until"]:
+            return False
+        return balance_prio_on()
+    except Exception:
+        return False
+
+
+def _bal_drop():
+    """Money moved (a buy, a sale: the account cache was zeroed): no balance read before it may size anything."""
+    BAL_CACHE["v"] = None
+
+
+def _bal_ok(v):
+    try:
+        v = float(v)
+        return v if math.isfinite(v) and v >= 0 else None
+    except (TypeError, ValueError):
+        return None
+
+
+def balance_cached(max_age=BAL_TTL, now=None):
+    """A balance read no longer ago than `max_age` seconds, or None. The newest of the sizing read's own cache and the full account
+    read's cache; both are dropped when money moves. Reads only; never asks Kalshi, never raises."""
+    try:
+        now = time.monotonic() if now is None else now
+        best = None
+        if BAL_CACHE["v"] is not None and 0 <= now - BAL_CACHE["at"] < max_age:
+            best = (BAL_CACHE["at"], BAL_CACHE["v"])
+        got = ACCT_CACHE.get("value")
+        age = time.time() - ACCT_CACHE.get("at", 0)
+        if got and len(got) > 1 and ACCT_CACHE.get("at") and 0 <= age < max_age:
+            v = _bal_ok(got[1])
+            if v is not None and (best is None or now - age > best[0]):
+                best = (now - age, v)
+        return best[1] if best else None
+    except Exception:
+        return None
+
+
+def bal_retry_wait(now=None):
+    """Seconds until a quick follow-up panel pass is due after a sizing read failed (None when none is due or the switch is off)."""
+    try:
+        if not BAL_RETRY["due"] or not balance_prio_on():
+            return None
+        return max(0.0, BAL_RETRY["due"] - (time.monotonic() if now is None else now))
+    except Exception:
+        return None
+
+
+def bal_retry_take():
+    """The watcher took the follow-up pass: count it; after BAL_RETRY_MAX of them the normal rounds carry on alone."""
+    BAL_RETRY["n"] += 1
+    BAL_RETRY["due"] = 0.0 if BAL_RETRY["n"] >= BAL_RETRY_MAX else time.monotonic() + BAL_RETRY_GAP
+
+
+def _bal_wait(err, k):
+    """Seconds to wait before try k+1: 0.5 s doubling, never under Retry-After (a 429's or 503's), jittered up to 25%. None = Kalshi asks
+    for longer than BAL_WAIT_CAP: give up for now."""
+    wait = BAL_BASE * 2 ** k
+    try:
+        ra = float((getattr(getattr(err, "response", None), "headers", None) or {}).get("Retry-After"))
+        if ra >= 0:
+            if ra > BAL_WAIT_CAP:
+                return None
+            wait = max(wait, ra)
+    except (TypeError, ValueError, AttributeError):
+        pass
+    return min(wait * (1 + BAL_JITTER * _bal_rand()), BAL_WAIT_CAP)
+
+
+def balance_for_sizing():
+    """(balance or None, note). The sizing path's balance with the switch on: a balance reused for BAL_TTL at most, else ONE request
+    for it (not the four of the account read), retried inside the same minute with jittered Retry-After-aware waits. A failed read
+    falls back only to a balance no older than BAL_STALE_MAX; otherwise (None, note): no sizing, nothing bought. Recorders yield
+    meanwhile. A 429 here still starts the shared account cooldown. Never raises."""
+    try:
+        v = balance_cached()
+        if v is not None:
+            return v, None
+        key_id = CFG.get("kalshi_key_id", "").strip()
+        via_hub = hub_up()                             # a copy that reads through the Mac hub holds no key of its own
+        if not via_hub and (not key_id or not os.path.exists(KEYFILE)):
+            return None, None
+        money_prio_note(PRIO_HOLD_SIZING)
+        if not _BAL_FLIGHT.acquire(timeout=BAL_BUDGET + 5):
+            return balance_cached(BAL_STALE_MAX), ACCT_SLOW_NOTE
+        try:
+            v = balance_cached()                       # another caller's read finished while this one waited its turn
+            if v is not None:
+                return v, None
+            began, began_m = time.time(), time.monotonic()
+            deadline = began_m + BAL_BUDGET
+            bypass = acct_cooldown_left() > 0
+            note, last = "Couldn't read your Kalshi balance just now.", None
+            key = None
+            if not via_hub:
+                with open(KEYFILE, encoding="utf-8") as f:
+                    key = load_private_key(f.read())
+            for k in range(BAL_TRIES):
+                left = BAL_COOL["until"] - time.monotonic()
+                if left > 0:                           # this read's own Retry-After: wait it out only if the budget allows
+                    if time.monotonic() + left > deadline:
+                        break
+                    _bal_sleep(left)
+                money_prio_note(PRIO_HOLD_SIZING)
+                try:
+                    bal = account_get(key, key_id, "/portfolio/balance")
+                except Exception as err:
+                    last = err
+                    if isinstance(err, PermissionError) or not transient_read_error(err):
+                        note = str(err) if isinstance(err, PermissionError) else note
+                        break
+                    code = getattr(getattr(err, "response", None), "status_code", None)
+                    if code == 429:
+                        acct_cooldown_start(err)
+                        note = ACCT_SLOW_NOTE
+                    wait = _bal_wait(err, k)
+                    if wait is None or time.monotonic() + wait > deadline or k == BAL_TRIES - 1:
+                        BAL_COOL["until"] = time.monotonic() + (wait if wait is not None else BAL_WAIT_CAP) if code == 429 else 0.0
+                        break
+                    _bal_sleep(wait)
+                    continue
+                got = _bal_ok(dollars(bal, "balance")) if isinstance(bal, dict) and (
+                    bal.get("balance") not in (None, "") or bal.get("balance_dollars") not in (None, "")) else None
+                if got is None:                        # an answer with no readable balance is never taken for $0
+                    break
+                BAL_COOL["until"] = 0.0
+                BAL_RETRY.update(due=0.0, n=0)
+                BAL_CACHE.update(at=time.monotonic(), wall=began, v=got)
+                try:
+                    note_pots(bal)
+                except Exception:
+                    pass
+                acct_cooldown_good(bypass, began_m)
+                return got, None
+            BAL_RETRY["due"] = time.monotonic() + BAL_RETRY_GAP if BAL_RETRY["n"] < BAL_RETRY_MAX else 0.0
+            return balance_cached(BAL_STALE_MAX), note
+        finally:
+            _BAL_FLIGHT.release()
+    except Exception:
+        return None, None
+
+
 # ---- Learning health (read-only monitor). Says, in plain words, when something that is supposed to keep learning has gone
 # quiet: a tuner or recorder that has not written within its usual period, repeated failures reading the Kalshi account, or
 # no newly settled bets in days while bets exist. It only READS what the learners already save, writes its own tiny file
@@ -3537,6 +3774,10 @@ def fetch_account(max_age=60, every_league=False, urgent=False, flight_wait=45, 
     a read that FINISHED after `since` (the money stamp) already put in the cache, instead of each sending its own. A
     cache a buy or sale zeroed (at = 0) is never after `since`, so it can never serve stale money."""
     import time
+    if getattr(_SIZING_READ, "on", False) and balance_prio_on():
+        _SIZING_READ.on = False                           # (#1253) panel sizing's read: ONE balance request, not the four of the account read
+        bal, note = balance_for_sizing()
+        return ([] if bal is not None else None), bal, note
     if ACCT_CACHE["value"] and time.time() - ACCT_CACHE["at"] < max_age:
         value = ACCT_CACHE["value"]
         acct_stats_note("cache")
@@ -3546,6 +3787,8 @@ def fetch_account(max_age=60, every_league=False, urgent=False, flight_wait=45, 
         # (max_age <= 0) never waits and never uses the cache.
         guard = urgent or (max_age <= 0 and since is None)
         urgent = guard
+        if guard:
+            money_prio_note(PRIO_HOLD_GUARD)              # (#1253) a sell/guard read: recorders skip their next ticks
         flight = not urgent and _ACCT_FLIGHT.acquire(timeout=flight_wait)
         try:
             if flight and ACCT_CACHE["value"] and (time.time() - ACCT_CACHE["at"] < max_age
@@ -13289,7 +13532,7 @@ def autosell_pass():
 # ---- the Raspberry Pi watcher (see watcher/combo_watcher.py) ----
 NTFY = "https://ntfy.sh"
 WATCHER_SYNCED = ("fast_score_off", "hedge_share_off", "bankroll", "ride", "tp_follow", "tp_auto", "tp_ladder", "refresh_secs", "auto_sell", "auto_cap",
-                  "flex_sell", "flex_learn", "flex_backstop", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "fullslate", "look_ahead_off", "ltt_sizing_off", "pooled_gate_off", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "resting_take_profit", "hold_veto_live", "slate_manage_live", "refused_tol_off", "dd_split_gate", "dd_split_gate_off", "slate_feed_off", "slate_manage_live_off", "live_posterior_off", "live_cut_off", "sell_retry_spring_off", "single_nudge_off", "evidence_pacing_off", "cell_skip_off", "shared_pool_off", "pool_analysis_off", "pool_analysis_host", "thin_edge_record_off", "learned_guards", "mkt_hold",
+                  "flex_sell", "flex_learn", "flex_backstop", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "fullslate", "look_ahead_off", "ltt_sizing_off", "pooled_gate_off", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "resting_take_profit", "hold_veto_live", "slate_manage_live", "refused_tol_off", "dd_split_gate", "dd_split_gate_off", "slate_feed_off", "slate_manage_live_off", "live_posterior_off", "live_cut_off", "sell_retry_spring_off", "single_nudge_off", "evidence_pacing_off", "cell_skip_off", "balance_prio_off", "shared_pool_off", "pool_analysis_off", "pool_analysis_host", "thin_edge_record_off", "learned_guards", "mkt_hold",
                   "auto_hedge", "hedge_cap", "prefer_hedge", "notify_value", "notify_price", "notify_cash", "notify_news",
                   "killer_mode", "maker_mode", "accept_pct", "size_min", "size_max", "budget", "include_live", "live_min",
                   "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "panel_live", "line_model",
@@ -15394,6 +15637,8 @@ def kalshi_send(method, path, body=None, params=None):
         return hub_kalshi(method, path, body, params)
     confirm_backup_trade(method, path)
     note_app_order(method, path, body)
+    if method != "GET":
+        money_prio_note(PRIO_HOLD_ORDER)                  # (#1253) an order write is going out: recorders skip their next ticks
     if is_order_write(method, path):
         return _order_create(body) if method == "POST" else _order_cancel(path, params)
     r = _signed(method, path, body, params)
@@ -17791,6 +18036,7 @@ def settings_page(all_games, days, counts):
                         + switch("ltt_sizing_off", "Turn OFF evidence-scaled sizing of live entries and resting sells (otherwise their stake, count and pacing start small and grow or shrink with the pooled record; every limit, floor and Pause stays the same)")
                         + switch("fast_score_off", "Turn OFF the fast live feed (otherwise scores and Kalshi prices are read every 2.5 to 5 seconds in the last minutes of a close game and for games where you hold a bet; turned off, the normal pace is back. It never changes a price, a limit or a safety check)")
                         + switch("cell_skip_off", "Turn OFF skipping losing bet types (otherwise Full auto leaves out new bets from a league and bet type, such as NBA combos, whose own settled record after fees is clearly negative; a small share still goes through so it can recover)")
+                        + switch("balance_prio_off", "Turn OFF Kalshi rate-limit priority for buying (otherwise the balance for sizing is read with one request, retried within the minute, and the background recorders step aside while a balance, order or sell read goes out; turned off, the old reading and pacing are back. It never changes a size, a cap or a limit)")
                         + switch("thin_edge_record_off", "Turn OFF the thin-league price recorder (otherwise the app notes, a few times a day per game, Kalshi's buy and sell prices beside the sportsbooks' fair chance for tennis, soccer, UFC and EuroLeague, only to measure whether any gap survives fees; it never buys, sells or changes a limit)")
                         + switch("shared_pool_off", "Turn OFF sharing (otherwise this planner and the other one swap anonymous what-worked counts, per league and bet type, plus public-market prices; nothing about your account, money, bets or who you are ever leaves, and the pooled numbers can only make Full auto leave out more losing bet types, never buy more)")
                         + switch("pool_analysis_off", "Turn OFF the nightly pool analysis (otherwise, on the one computer set as the analysis host, a low-priority job runs once a day: it reads the shared pool's counts, signs the day's analysis and puts it back for both planners; with this on it never runs and the last analysis simply expires; it can only make Full auto leave out more losing bet types)")
@@ -23305,7 +23551,11 @@ def sizing_base(balance=None, save=True):
     s["guess"] is True; the paper panel alone may size from the bankroll setting."""
     s = load_json(SIZING_FILE, {})
     if balance is None:
-        got = fetch_account(max_age=600, every_league=True)
+        _SIZING_READ.on = True                        # (#1253) fetch_account answers this one call from the one-request balance read (switch on)
+        try:
+            got = fetch_account(max_age=600, every_league=True)
+        finally:
+            _SIZING_READ.on = False
         balance = got[1]
         if got[0] is None:
             log_read_failure("panel sizing", got[2] if len(got) > 2 else None)
@@ -48772,7 +49022,7 @@ def shadow_cooling():
     Polymarket) skip their pass then and try again next cycle, so their public /markets requests never land beside the
     account reads that are being rate limited. Never raises; reads only, changes no state."""
     try:
-        return acct_cooldown_left() > 0
+        return acct_cooldown_left() > 0 or recorders_should_yield()     # (#1253) also while a money-path call is going out or a recorder's own 429 cools
     except Exception:
         return False
 
