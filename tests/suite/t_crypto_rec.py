@@ -69,13 +69,15 @@ def reset(off=False, markets=None):
     E.CFG["crypto_rec_off"] = off
     for k in ("last", "near", "spot", "spot_saved"):
         E.CRYP[k].clear()
-    E.CRYP.update(spot_pause=0.0, pause_until=0.0, errs=0, pruned=0.0, tbl=None, max_rows=1_500_000, spot_max_rows=150_000)
+    E.CRYP.update(spot_pause=0.0, pause_until=0.0, errs=0, pruned=0.0, tbl=None, max_rows=400_000, spot_max_rows=150_000)
     for t in ("cryp_tob", "cryp_spot", "cryp_result"):
         E.store_x(f"drop table if exists {t}")
     CALLS.clear()
     book = markets if markets is not None else {"KXBTCD": [mk()], "KXETHD": [], "KXBTC15M": [mk("KXBTC15M", 46760.0, 300)], "KXETH15M": []}
 
     def fake(url, params, pause=True):
+        if "series_ticker" not in params:                  # (#1277) the resolver's read goes through the real shared reader (tests fake requests.get)
+            return REAL["_get_429_paused"](url, params, pause)
         CALLS.append(params["series_ticker"])
         return Resp(book.get(params["series_ticker"], []))
     E._get_429_paused = fake
@@ -220,7 +222,7 @@ def b_run():
     for i in range(14):
         E.cryp_write([], NOW + i * 700, [{"ts": NOW + i * 700, "product": "BTC-USD", "price": 1.0 + i, "bid": None, "ask": None}])
     ok("B the row cap bounds cryp_spot", 0 < len(E.store_rows("select * from cryp_spot")) <= 5, len(E.store_rows("select * from cryp_spot")))
-    ok("B retention constants", E.CRYP["keep_days"] == 14 and E.CRYP["max_rows"] == 1_500_000)
+    ok("B retention constants", E.CRYP["keep_days"] == 14 and E.CRYP["max_rows"] == 400_000)
     reset(off=True)
     ok("B a write with the switch off stores nothing", E.cryp_write(plan, NOW) == 0 and tobs() == [])
 
@@ -246,6 +248,11 @@ def b_resolve():
     ok("B resolve: unsettled after 3 days is marked -1", E.store_rows("select result from cryp_result where ticker=?", (t_un,))[0]["result"] == -1)
     reset(); E.cryp_write(plan, NOW); E.shadow_cooling = lambda: True; asked.clear(); E.requests.get = fake
     ok("B resolve: yields to the cooldown", E.cryp_resolve(NOW + 4000) == 0 and asked == [])
+    reset(); E.cryp_write(plan, NOW); E.requests.get = fake; asked.clear(); E.CRYP["pause_until"] = NOW + 4000 + 100
+    ok("B resolve: honours the recorder's rest (pause_until)", E.cryp_resolve(NOW + 4000) == 0 and asked == [])
+    reset(); E.cryp_write(plan, NOW); E.requests.get = lambda url, **k: Resp(code=429)
+    E.cryp_resolve(NOW + 4000)
+    ok("B resolve: a refused read rests the recorder", E.CRYP["pause_until"] > NOW + 4000)
     reset(off=True); E.requests.get = fake
     ok("B resolve: switch off = no request", E.cryp_resolve(NOW + 4000) == 0 and asked == [])
 
@@ -273,8 +280,8 @@ def c_account_free():
     ok("C no order, key, balance, account, POST or signing word in the recorder block",
        not re.search(r"portfolio|balance|api_key|private_key|secret|wallet|\.post\(|_signed|kalshi_send|accept_offer|place_order|buy_single|fetch_account|key_id|MAIN_KEYS|KEY_FIELDS|Authorization|sign\(", code, re.I),
        re.findall(r"portfolio|balance|api_key|private_key|secret|\.post\(|kalshi_send|fetch_account|key_id|Authorization", code, re.I)[:3])
-    ok("C its only HTTP is two public GETs (Kalshi markets via the shared reader, Coinbase ticker) and the public resolver",
-       len(re.findall(r"requests\.(get|post|put|delete)\(", code)) == 2 and "requests.get(" in code and "_get_429_paused(" in code)
+    ok("C its only HTTP is public GETs (Kalshi markets and the resolver via the shared reader, Coinbase ticker)",
+       len(re.findall(r"requests\.(get|post|put|delete)\(", code)) == 1 and "requests.get(" in code and code.count("_get_429_paused(") == 2)
     outside = ENG.replace(blk, "")
     out_code = re.sub(r"[^\n]*crypto_rec_off[^\n]*", "", outside)
     ok("C nothing outside the block touches the tables or the recorder", not re.search(r"cryp_tob|cryp_spot|cryp_result|\bcryp_(on|run|plan|write|resolve)\b|\bCRYP\b|_cryp_", out_code))

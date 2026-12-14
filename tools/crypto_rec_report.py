@@ -59,7 +59,7 @@ def fee(p):
 
 # ---------------------------------------------------------------- load (read-only)
 def connect_ro(path):
-    return sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+    return sqlite3.connect(Path(path).absolute().as_uri() + "?mode=ro", uri=True)
 
 
 def has_table(db, name):

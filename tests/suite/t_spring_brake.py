@@ -148,7 +148,14 @@ def battery_db(M, flags):
     pw = dict(mk, pool=dict(mk["pool"], mean=9.0, hat=-0.5)); A("worse than waiting" in M.spring_brake_words(pw))    # 22b
     real_on = M.bars_spring_on; M.bars_spring_on = lambda: False
     A("switched off" in M.spring_brake_words(mk) and "switched off" in M.spring_brake_view()["words"])                # 22c the kill switch is said plainly
+    A(M.spring_brake_view()["off"] is True)                                           # 22d the view says the switch is off (the app drops the subtitle, shows the line)
     M.bars_spring_on = real_on
+    A(M.spring_brake_view()["off"] is False)
+    fresh(good(60)); gw = M.spring_brake_words(M.spring_brake_table(force=True))
+    A(gw.endswith(".") and "no change" not in gw)                                      # 22e plain ending (#1277)
+    fresh(good(60)); mk2 = M.spring_brake_table(force=True)
+    quiet = dict(mk2, leagues={k: dict(v, state="steady") for k, v in mk2["leagues"].items()})
+    A(M.spring_brake_words(quiet).endswith("; nothing is being adjusted."))
     M.store_rows_strict = boom; SB_reset(M)
     A("could not read" in M.spring_brake_view()["words"] and M.spring_brake_view()["n"] == 0)   # 22 unreadable: said plainly
     M.store_rows_strict = real; SB_reset(M)
