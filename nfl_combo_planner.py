@@ -62,6 +62,7 @@ CFG = {
     "thin_edge_record_off": False,   # KILL SWITCH for the thin-league edge recorder (MEASURE ONLY): default False = recording ON; True, junk or an unreadable settings file = no rows. Kalshi ask/bid/mid beside the sharp-book fair chance for tennis, soccer, UFC and EuroLeague; nothing decides from it.
     "polymarket_shadow": True,   # record-only Kalshi vs Polymarket price log (public read-only data; nothing decides from it); false = off
     "nonsports_shadow": True,   # paper-only Bitcoin daily / weekly gas ladder log (public Kalshi prices + settled result; no orders, nothing decides from it); false = off
+    "scalp15_record_off": False,   # KILL SWITCH for the 15-minute commodity top-of-book scalp recorder (MEASURE ONLY): default False = recording ON; True, junk or an unreadable settings file = no rows. Public Kalshi bid/ask and sizes every 5-10 s into the commodity-15 top-of-book table; places no order, nothing decides from it.
     "commodity15_shadow": True,   # measure-only 15-minute commodity (gold, silver, oil...) up/down price log (public Kalshi prices + settled result; no orders, nothing decides from it); false = off
     "broad_shadow": True,   # watch-all recorder (bp_* tables): price paths + signals for every market already fetched; write-only; false = off
     "wp_shadow": True,    # (#483) record ESPN win chance beside Kalshi and our model (write-only, nothing reads it); false = off
@@ -48850,7 +48851,19 @@ C15 = {"every": 15,              # seconds between reads of one series (one smal
        "keep_days": 21, "max_rows": 800_000, "prune_every": 600, "resolve_every": 600, "gap": 0.25,
        "seed": ("KXGOLD15M", "KXSILVER15M", "KXWTI15M", "KXBRENT15M", "KXNATGAS15M", "KXCOPPER15M", "KXPLATINUM15M",
                 "KXPALLADIUM15M", "KXCOFFEE15M"),
-       "series": {}, "info": {}, "disc_at": 0.0, "last": {}, "pause_until": 0.0, "errs": 0, "pruned": 0.0, "tbl": None}
+       "series": {}, "info": {}, "disc_at": 0.0, "last": {}, "pause_until": 0.0, "errs": 0, "pruned": 0.0, "tbl": None,
+       # Scalp recorder (MEASURE ONLY, kill switch `scalp15_record_off`): the same one public read per series, but taken every 10 s
+       # (gold every 5 s) while on, and stored in `c15_tob` (top of book with sizes). `c15_snap` keeps its own 15 s clock.
+       "scalp_every": 10, "scalp_fast": {"KXGOLD15M": 5}, "scalp_keep_days": 7, "scalp_max_rows": 600_000,
+       "snap_last": {}, "tob_pruned": 0.0}
+
+
+def _scalp_on():
+    """Scalp recording allowed: the kill switch `scalp15_record_off` reads a clean False/missing. Junk or unreadable settings = off."""
+    try:
+        return kill_allows("scalp15_record_off") is True
+    except Exception:
+        return False
 
 
 def _c15_on():
@@ -48873,6 +48886,11 @@ def _c15_tables():
     ok = store_x("create table if not exists c15_result(ticker text primary key, series text, event text, open_ts real, "
                  "close_ts real, strike real, final_value real, result integer, ts real)") is not None and ok
     ok = store_x("create index if not exists c15_result_close on c15_result(close_ts)") is not None and ok
+    ok = store_x("create table if not exists c15_tob(id integer primary key, ts real, series text, ticker text, open_ts real, "
+                 "close_ts real, yes_bid real, yes_ask real, yes_bid_sz real, yes_ask_sz real, last real, vol real, strike real, "
+                 "tin real, tleft real, bid_hi real, ask_lo real, src text)") is not None and ok
+    ok = store_x("create index if not exists c15_tob_t on c15_tob(ticker, ts)") is not None and ok
+    ok = store_x("create index if not exists c15_tob_ts on c15_tob(ts)") is not None and ok
     if ok:
         C15["tbl"] = db
     return ok
@@ -48953,7 +48971,15 @@ def c15_plan(markets, series, now=None):
                     strike = strike if math.isfinite(strike) else None
                 except (TypeError, ValueError):
                     strike = None
-                out.append({"series": series, "ticker": t, "event": str(m.get("event_ticker") or t.rsplit("-", 1)[0]),
+                sz = {}
+                for k in ("yes_bid_size_fp", "yes_ask_size_fp"):
+                    try:
+                        v = float(m.get(k))
+                        sz[k] = v if math.isfinite(v) and v >= 0 else None
+                    except (TypeError, ValueError):
+                        sz[k] = None
+                out.append({"yes_bid_sz": sz["yes_bid_size_fp"], "yes_ask_sz": sz["yes_ask_size_fp"],
+                            "series": series, "ticker": t, "event": str(m.get("event_ticker") or t.rsplit("-", 1)[0]),
                             "open_ts": ots, "close_ts": cts, "yes_bid": yb, "yes_ask": ya, "no_bid": nb, "no_ask": na,
                             "last": last, "vol": vol, "strike": strike, "tin": round(now - ots, 1), "tleft": round(cts - now, 1)})
             except Exception:
@@ -48993,6 +49019,35 @@ def c15_write(plan, now=None):
         return 0
 
 
+def c15_tob_write(plan, now=None):
+    """MEASURE ONLY. Store the plan's rows in `c15_tob` (top of book: yes bid/ask and their sizes, last, strike, time into the window);
+    prune by age (7 days) and row count (600,000) at most every C15['prune_every'] s. Rows written; never raises; kill switch off = 0."""
+    try:
+        if not plan or not STORE.get("db") or not _c15_on() or not _scalp_on() or not _c15_tables():
+            return 0
+        now = now or time.time()
+        rows = [(now, r["series"], r["ticker"], r["open_ts"], r["close_ts"], r["yes_bid"], r["yes_ask"], r.get("yes_bid_sz"),
+                 r.get("yes_ask_sz"), r["last"], r["vol"], r["strike"], r["tin"], r["tleft"], None, None, "live") for r in plan]
+        with _SLOCK:
+            db = STORE["db"]
+            db.execute("begin")
+            try:
+                db.executemany("insert into c15_tob(ts, series, ticker, open_ts, close_ts, yes_bid, yes_ask, yes_bid_sz, yes_ask_sz, "
+                               "last, vol, strike, tin, tleft, bid_hi, ask_lo, src) values(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", rows)
+                if now - C15["tob_pruned"] >= C15["prune_every"]:
+                    C15["tob_pruned"] = now
+                    db.execute("delete from c15_tob where src = 'live' and ts < ?", (now - C15["scalp_keep_days"] * 86400,))
+                    db.execute("delete from c15_tob where id <= (select max(id) from c15_tob) - ?", (C15["scalp_max_rows"],))
+                db.execute("commit")
+            except Exception:
+                db.execute("rollback")
+                raise
+        return len(rows)
+    except Exception as err:
+        console_note(f"commodity15 tob write: {type(err).__name__}")
+        return 0
+
+
 def c15_run(now=None):
     """One pass: discover the series (hourly), then for each series whose own 15 s clock is due read its open market (no lock, no
     account) and store a snapshot. Returns rows written; never raises. Kill switch off = no request, no row. Skips the whole pass
@@ -49011,12 +49066,19 @@ def c15_run(now=None):
         series = c15_discover(now)
         for s in sorted(series):
             try:
-                if now - C15["last"].get(s, 0.0) < C15["every"]:
+                fast = _scalp_on()
+                iv = min(C15["every"], C15["scalp_fast"].get(s, C15["scalp_every"])) if fast else C15["every"]
+                if now - C15["last"].get(s, 0.0) < iv:
                     continue
                 C15["last"][s] = now
                 got = fetch_series_raw(s)                      # fails fast on a 429 (no pause); no lock held
                 t = time.time() if wall else now
-                n += c15_write(c15_plan(got, s, t), t)
+                plan = c15_plan(got, s, t)
+                if t - C15["snap_last"].get(s, 0.0) >= C15["every"] - 0.5:
+                    C15["snap_last"][s] = t
+                    n += c15_write(plan, t)
+                if fast:
+                    c15_tob_write(plan, t)
                 C15["errs"] = 0
             except Exception as err:
                 C15["errs"] += 1
