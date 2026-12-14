@@ -28,6 +28,8 @@ SECRET_ID = "zq-secret-key-id-4417"
 SECRET_PEM = "-----BEGIN PRIVATE KEY-----\n" + base64.b64encode(bytes.fromhex("302e020100300506032b657004220420") + os.urandom(32)).decode() + "\n-----END PRIVATE KEY-----"
 SECRET_BODY = SECRET_PEM.split("\n")[1]
 E.can_trade = lambda: True
+REAL_SIGNED = E._signed       # the real signing function, kept before any section stubs it
+import textwrap
 
 
 def section(name, fn):
@@ -669,12 +671,61 @@ def Pool():
     old_pem, old_id = keyed()
     E.fw_finish(None, risk_ack=True, now=NOW)
     r = E.fw_key_save("newkeyid-2222", other_pem, replace=True)
-    ok("K6 a replace keeps the old key in a private backup", r[0] is True and open(E.KEYFILE + ".bak").read() == old_pem and oct(os.stat(E.KEYFILE + ".bak").st_mode & 0o777) == "0o600" and E.CFG["kalshi_key_id"] == "newkeyid-2222", r)
-    m = mut_multi("fw_key_save", [("                _fw_write_private(bak, fo.read())", "                pass")])
+    ok("K6 a good replace leaves no copy of the old private key on disk (the .bak is deleted once the new ID is read back)",
+       r[0] is True and open(E.KEYFILE).read().strip() == other_pem.strip() and not os.path.exists(E.KEYFILE + ".bak") and not os.path.exists(E.KEYFILE + ".new")
+       and E.CFG["kalshi_key_id"] == "newkeyid-2222", r)
+    m = mut_multi("fw_key_save", [("            _fw_write_private(bak, old_bytes)", "            pass")])
+    old_pem, old_id = keyed(); E.fw_finish(None, risk_ack=True, now=NOW); E.save_cfg = boom
+    if m:
+        m("newkeyid-2222", other_pem, replace=True)
+    E.save_cfg = real_save
+    ok("K7 caught: without the backup a failed replace is still put back from memory, never left on the new key with the old ID", m is not None and open(E.KEYFILE).read() == old_pem and E.CFG["kalshi_key_id"] == old_id)
+    m = mut_multi("fw_key_save", [("        _fw_shred(bak)                                       # the swap is confirmed", "        pass                                                 # the swap is confirmed")])
     old_pem, old_id = keyed(); E.fw_finish(None, risk_ack=True, now=NOW)
     if m:
         m("newkeyid-2222", other_pem, replace=True)
-    ok("K7 caught: without the backup the old key is lost on a replace", m is not None and not os.path.exists(E.KEYFILE + ".bak"))
+    ok("K8 caught: a mutant that forgets to delete the backup leaves the old private key on disk", m is not None and os.path.exists(E.KEYFILE + ".bak"))
+    f1 = os.path.join(tempfile.mkdtemp(), "a"); f2 = f1 + "-twin"
+    open(f1, "wb").write(b"SECRETDATA" * 3); os.link(f1, f2)
+    E._fw_shred(f1)
+    ok("K9 the shred overwrites the bytes before unlinking (a second link to the same file reads only zeros)", not os.path.exists(f1) and open(f2, "rb").read() == b"\0" * 30)
+    E._fw_shred(f1)
+    ok("K9b shredding a missing file is harmless", True)
+    # a truncated backup is never put back over the key
+    real_wp = E._fw_write_private
+    def trunc_bak(path, data):
+        real_wp(path, data[: len(data) // 3] if path.endswith(".bak") else data)
+        if path.endswith(".bak"):
+            raise OSError("disk full")
+    old_pem, old_id = keyed(); E.fw_finish(None, risk_ack=True, now=NOW); E._fw_write_private = trunc_bak
+    try:
+        r = E.fw_key_save("newkeyid-2222", other_pem, replace=True)
+    finally:
+        E._fw_write_private = real_wp
+    ok("K10 a backup that was only half written: the live key stays exactly as it was, the ID stays, no .bak or .new is left",
+       r[0] is False and open(E.KEYFILE).read() == old_pem and E.CFG["kalshi_key_id"] == old_id and not os.path.exists(E.KEYFILE + ".bak") and not os.path.exists(E.KEYFILE + ".new"), r)
+    m = mut_multi("fw_key_save", [("                    good_bak = bdata == old_bytes and _fw_key_parses(bdata)", "                    good_bak = True")])
+    old_pem, old_id = keyed(); E.fw_finish(None, risk_ack=True, now=NOW); E._fw_write_private = trunc_bak
+    try:
+        if m:
+            m("newkeyid-2222", other_pem, replace=True)
+    finally:
+        E._fw_write_private = real_wp
+    ok("K10b caught: a rollback that trusts any .bak would overwrite the good key with the half-written one", m is not None and open(E.KEYFILE).read() != old_pem)
+    cut = {"done": False}
+    def boom_trunc(*a, **k):
+        if not cut["done"]:                                              # damage the backup once (the swap's own save), then just fail
+            cut["done"] = True
+            with open(E.KEYFILE + ".bak", "wb") as fb:
+                fb.write(b"-----BEGIN PRIV")
+        raise OSError("disk full")
+    old_pem, old_id = keyed(); E.fw_finish(None, risk_ack=True, now=NOW); E.save_cfg = boom_trunc
+    try:
+        r = E.fw_key_save("newkeyid-2222", other_pem, replace=True)
+    finally:
+        E.save_cfg = real_save
+    ok("K11 a failed swap whose backup got damaged: the old key is restored from memory, not from the damaged file; no .bak left",
+       r[0] is False and open(E.KEYFILE).read() == old_pem and E.CFG["kalshi_key_id"] == old_id and not os.path.exists(E.KEYFILE + ".bak"), r)
     # --- Reset can't undo a friend's first 2 weeks
     started(); E.fw_finish(None, risk_ack=True, now=NOW)
     top = len(E.FA_LADDER) - 1
@@ -718,5 +769,97 @@ def Pool():
     ok("P14 the lock is a real lock around the whole finish", "FW_FINISH_LOCK = threading.Lock()" in ENG)
 
 
-for n, f in (("A", A), ("B", B), ("C", C), ("D", D), ("E", Ef), ("F", F), ("G", G), ("H", H), ("I", Rev), ("P", Pool)):
+def Signed():
+    """The REAL _signed is used by fw_key_save's check: it must sign with the candidate (side file + new ID), never the live key."""
+    new_pem = SECRET_PEM.replace(SECRET_BODY, base64.b64encode(bytes.fromhex("302e020100300506032b657004220420") + os.urandom(32)).decode())
+    got = {}
+    class Resp:
+        ok, status_code, headers = True, 200, {}
+    def fake_request(method, url, **k):
+        got.update(h=dict(k.get("headers") or {}), method=method, url=url)
+        return Resp()
+    rq, dep = E.requests.request, E.deprecation_check
+    E.requests.request, E.deprecation_check = fake_request, lambda *a, **k: None
+    def flow(signed_fn):
+        got.clear()
+        install()
+        E._signed = lambda *a, **k: R(True)
+        E.fw_start(NOW); E.fw_key_save("firstkeyid-1111", SECRET_PEM)             # the live key and ID (the old ones)
+        E._signed = signed_fn
+        try:
+            r = E.fw_key_save("secondkeyid-2222", new_pem)                        # a second, not-yet-finished save: the check signs with the candidate
+        finally:
+            E._signed = REAL_SIGNED
+        h = got.get("h", {})
+        ts = h.get("KALSHI-ACCESS-TIMESTAMP", "")
+        msg = (ts + "GET" + "/trade-api/v2/portfolio/balance").encode()
+        def sig_of(pem):
+            return base64.b64encode(E.sign(E.load_private_key(pem), msg)).decode()
+        return r, h, h.get("KALSHI-ACCESS-SIGNATURE") == sig_of(new_pem), h.get("KALSHI-ACCESS-SIGNATURE") == sig_of(SECRET_PEM)
+    try:
+        r, h, with_new, with_old = flow(REAL_SIGNED)
+        ok("S1 the real signing path: the check request is signed with the NEW key from the side file and carries the NEW ID", r[0] is True and with_new and not with_old and h.get("KALSHI-ACCESS-KEY") == "secondkeyid-2222", (r, h.get("KALSHI-ACCESS-KEY")))
+        ok("S1b ... it is the balance read, a GET, and nothing was ordered", got["method"] == "GET" and got["url"].endswith("/portfolio/balance"))
+        m = mutated("_signed", 'open(key_file or KEYFILE, encoding="utf-8")', 'open(KEYFILE, encoding="utf-8")')
+        r, h, with_new, with_old = flow(m) if m else (None, {}, True, False)
+        ok("S2 caught (M14): a _signed that ignores key_file signs with the OLD key, so the new key would be 'verified' by the old one", m is not None and with_old and not with_new)
+        m = mutated("_signed", 'key_id = (key_id if key_id is not None else CFG.get("kalshi_key_id", "")).strip()', 'key_id = CFG.get("kalshi_key_id", "").strip()')
+        r, h, with_new, with_old = flow(m) if m else (None, {}, True, False)
+        ok("S3 caught: a _signed that ignores key_id sends the OLD ID with the new key", m is not None and h.get("KALSHI-ACCESS-KEY") == "firstkeyid-1111")
+    finally:
+        E.requests.request, E.deprecation_check = rq, dep
+        E._signed = REAL_SIGNED
+
+
+def ShareGate():
+    """The pool opens only for a FINISHED friend profile that chose to share; the share tap needs a finished setup and the Mac itself."""
+    install()
+    open(E._fw_path(), "w").write(json.dumps({"friend": True, "done": False, "share": True}))
+    ok("M3a friend=true, share=true, done=false: the pool stays shut", E.fw_share_on() is False and E.fw_pool_blocked() is True and E.sp_on() is False)
+    m = mutated("fw_share_on", 'return bool(st["friend"] and st["done"] and st["share"])', 'return bool(st["friend"] and st["share"])')
+    real = E.fw_share_on
+    E.fw_share_on = m
+    try:
+        opened = E.fw_pool_blocked() is False
+    finally:
+        E.fw_share_on = real
+    ok("M3b caught: without the done check an unfinished setup would open the pool", m is not None and opened)
+    started()
+    ok("M3c the share tap before setup is finished changes nothing and returns off", E.fw_share_set(True) is False and E.fw_state()["share"] is not True and E.fw_share_on() is False and E.fw_pool_blocked() is True)
+    m = mutated("fw_share_set", '    if not fw_state()["done"]:\n        return False\n', "")
+    started()
+    ok("M3d caught: without the done check the tap would store share=true before setup is finished", m is not None and m(True) is True and E.fw_state()["share"] is True)
+    # the watcher's tap
+    fa_src = re.search(r"    def friend_act\(d, local\):.*?\n\n    def api_act", WAT, re.S).group(0).rsplit("\n\n    def api_act", 1)[0]
+    class A_:
+        def __init__(self, done, friend=True):
+            self.st, self.sets = {"friend": friend, "done": done, "share": False}, []
+        def fw_state(self):
+            return self.st
+        def fw_share_set(self, v):
+            self.sets.append(v)
+            return v
+    def run_tap(src, local, done, friend=True):
+        a = A_(done, friend)
+        ns = {"A": a, "SHUT": {"on": False}, "restarting": lambda: False, "log": lambda *x: None}
+        exec(textwrap.dedent(src), ns)
+        return ns["friend_act"]({"a": "friend_share_set", "on": True}, local), a.sets
+    r, sets = run_tap(fa_src, True, True)
+    ok("M3e a finished friend on the Mac itself can switch sharing on", r.get("ok") is True and r.get("share") is True and sets == [True], r)
+    r, sets = run_tap(fa_src, False, True)
+    ok("M3f a tap from a phone is refused and changes nothing, even after setup", r.get("ok") is False and sets == [], r)
+    r, sets = run_tap(fa_src, True, False)
+    ok("M3g a tap before the setup is finished is refused and changes nothing", r.get("ok") is False and sets == [], r)
+    r, sets = run_tap(fa_src, False, False)
+    ok("M3h from a phone before finish: refused", r.get("ok") is False and sets == [], r)
+    head, tail = fa_src.split('if a == "friend_share_set":', 1)
+    mut_local = head + 'if a == "friend_share_set":' + tail.replace("if not local:", "if False:", 1)
+    mut_done = head + 'if a == "friend_share_set":' + tail.replace('if not st["done"]:', "if False:", 1)
+    r, sets = run_tap(mut_local, False, True)
+    ok("M3i caught: without the local check a phone tap would turn sharing on", mut_local != fa_src and sets == [True])
+    r, sets = run_tap(mut_done, True, False)
+    ok("M3j caught: without the done check an unfinished setup could be switched on", mut_done != fa_src and sets == [True])
+
+
+for n, f in (("A", A), ("B", B), ("C", C), ("D", D), ("E", Ef), ("F", F), ("G", G), ("H", H), ("I", Rev), ("P", Pool), ("S", Signed), ("M", ShareGate)):
     section(n, f)
