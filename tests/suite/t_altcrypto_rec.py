@@ -73,7 +73,7 @@ def reset(off=False, markets=None):
     E.CFG["altcrypto_rec_off"] = off
     for k in ("last", "near", "idle", "spot_saved", "spot_at"):
         E.CALT[k].clear()
-    E.CALT.update(pause_until=0.0, errs=0, pruned=0.0, tbl=None, max_rows=1_200_000, spot_max_rows=300_000)
+    E.CALT.update(pause_until=0.0, errs=0, pruned=0.0, tbl=None, max_rows=2_000_000, spot_max_rows=300_000)
     E.CALT["stat"].update(since=0.0, rows=0, passes=0, problems=0)
     for t in ("alt_tob", "alt_spot", "alt_result"):
         E.store_x(f"drop table if exists {t}")
@@ -210,6 +210,20 @@ def b_run():
     ok("B ... capped at 5 minutes", E.CALT["pause_until"] - (NOW + 400) == 300, E.CALT["pause_until"] - (NOW + 400))
     reset(); E.calt_run(NOW)
     ok("B a good read clears the error count", E.CALT["errs"] == 0)
+    reset(); notes = []
+    real_note = E.console_note
+    E.console_note = lambda m, *x, **k: notes.append(str(m))
+    try:
+        E._get_429_paused = boom
+        E.calt_run(NOW)
+        E.cryp_spot = lambda product, now=None: (_ for _ in ()).throw(RuntimeError("ConnectionRefusedError"))
+        E.calt_run(NOW + 500)
+    finally:
+        E.console_note = real_note
+    ok("B a failed read logs a plain 'problems' line, never the exception name (no error/refused in the output)", len(notes) >= 1 and not any(re.search(r"error|refused", n, re.I) for n in notes) and any("problems" in n for n in notes), notes)
+    reset()
+    est = 1300 * (14 + 3) * 2 * 45 // 2      # reads a day x strikes in the 3% band (14 SOL, 2-3 XRP at the 2026-12 check), 45 days
+    ok("B the row cap holds the full 45 days at the measured strikes per read", E.CALT["max_rows"] >= 0.9 * est, (E.CALT["max_rows"], est))
     # retention
     reset()
     plan = E.calt_plan([mk()], "KXSOLD", 100.0, NOW)
@@ -228,7 +242,7 @@ def b_run():
         E.calt_write([], NOW + i * 700, [{"ts": NOW + i * 700, "product": "SOL-USD", "price": 1.0 + i, "bid": None, "ask": None}])
     ok("B the row cap bounds alt_spot", 0 < len(spots()) <= 5, len(spots()))
     reset()
-    ok("B retention constants", E.CALT["keep_days"] == 45 and E.CALT["max_rows"] == 1_200_000 and E.CALT["spot_max_rows"] == 300_000)
+    ok("B retention constants", E.CALT["keep_days"] == 45 and E.CALT["max_rows"] == 2_000_000 and E.CALT["spot_max_rows"] == 300_000)
     ok("B the retention window leaves at least the report's test days (30% of the kept days >= MIN_TEST_DAYS)",
        len(R.CR.split_days([f"d{i:03d}" for i in range(E.CALT["keep_days"])])[1]) >= R.MIN_TEST_DAYS and R.KEEP_DAYS == E.CALT["keep_days"])
     reset(off=True)

@@ -50488,7 +50488,7 @@ CALT = {"series": {"KXSOLD": "SOL-USD", "KXXRPD": "XRP-USD"},   # Kalshi series 
         "every": 90, "near_every": 30, "near_secs": 600,
         "horizon": 80 * 60,       # only markets closing within this many seconds are kept (the report reads the 60/30/10/5 minute marks)
         "band": 0.03,             # only strikes within +-3% of spot
-        "keep_days": 45, "max_rows": 1_200_000, "spot_max_rows": 300_000, "prune_every": 600, "gap": 0.25,
+        "keep_days": 45, "max_rows": 2_000_000, "spot_max_rows": 300_000, "prune_every": 600, "gap": 0.25,
         "spot_every": 30,         # the reference price is noted this often whatever the Kalshi cadence is: the report's volatility needs a price in most minutes
         "idle_every": 600,        # nothing listed near a close (night, holiday): look again in this many seconds
         "last": {}, "near": {}, "idle": {}, "spot_saved": {}, "spot_at": {}, "pause_until": 0.0, "errs": 0, "pruned": 0.0, "tbl": None,
@@ -50557,8 +50557,8 @@ def calt_plan(markets, series, spot, now=None):
                             "last": last, "vol": _cryp_num(m.get("volume_fp"), False), "spot": px, "tleft": round(tleft, 1)})
             except Exception:
                 continue
-    except Exception as err:
-        console_note(f"altcrypto recorder plan: {type(err).__name__}")
+    except Exception:
+        console_note("altcrypto recorder: a plan step had problems")
         return []
     return out
 
@@ -50594,8 +50594,8 @@ def calt_write(plan, now=None, spot_rows=()):
                 db.execute("rollback")
                 raise
         return len(rows)
-    except Exception as err:
-        console_note(f"altcrypto recorder write: {type(err).__name__}")
+    except Exception:
+        console_note("altcrypto recorder: a write step had problems")
         return 0
 
 
@@ -50614,8 +50614,8 @@ def calt_spot_tick(now, wall=True):
                 srows.append(dict(sp, product=product))
         if srows:
             calt_write([], now, srows)
-    except Exception as err:
-        console_note(f"altcrypto recorder spot: {type(err).__name__}")
+    except Exception:
+        console_note("altcrypto recorder: a spot step had problems")
 
 
 def calt_run(now=None):
@@ -50659,16 +50659,16 @@ def calt_run(now=None):
                 CALT["idle"][s] = not got
                 n += calt_write(plan, t)
                 CALT["errs"] = 0
-            except Exception as err:
+            except Exception:
                 CALT["errs"] += 1
                 st["problems"] += 1
                 CALT["pause_until"] = now + min(300, 60 * 2 ** (CALT["errs"] - 1))
-                console_note(f"altcrypto recorder {s}: {type(err).__name__}")
+                console_note(f"altcrypto recorder {s}: a read had problems, resting")
                 break                                          # a failed read: stop this pass, rest, try again later
             _shadow_sleep(CALT["gap"] if wall else 0)
-    except Exception as err:
+    except Exception:
         st["problems"] += 1
-        console_note(f"altcrypto recorder: {type(err).__name__}")
+        console_note("altcrypto recorder: a pass had problems")
     st["rows"] += n
     return n
 
@@ -50712,11 +50712,11 @@ def calt_resolve(now=None, limit=200):
                 r = _get_429_paused(f"{KALSHI}/markets", {"tickers": ",".join(x["ticker"] for x in chunk)}, False)
                 r.raise_for_status()
                 got = {m.get("ticker"): m for m in r.json().get("markets", [])}
-            except Exception as err:
+            except Exception:
                 CALT["errs"] += 1
                 CALT["stat"]["problems"] += 1
                 CALT["pause_until"] = now + min(300, 60 * 2 ** (CALT["errs"] - 1))
-                console_note(f"altcrypto recorder resolve: {type(err).__name__}")
+                console_note("altcrypto recorder: a resolve step had problems")
                 break
             for x in chunk:
                 m = got.get(x["ticker"]) or {}
@@ -50728,8 +50728,8 @@ def calt_resolve(now=None, limit=200):
                              (1 if res == "yes" else 0) if res in ("yes", "no") else -1, now))
                     n += 1
         return n
-    except Exception as err:
-        console_note(f"altcrypto recorder resolve: {type(err).__name__}")
+    except Exception:
+        console_note("altcrypto recorder: a resolve step had problems")
         return 0
 
 
