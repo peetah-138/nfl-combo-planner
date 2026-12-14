@@ -7096,6 +7096,117 @@ Kill switches untouched: `friend_auto_off`, `shared_pool_off`, `pool_analysis_of
 
 ROADMAP: none
 
+### Added in release 2026.12.14.201 (folded from docs/changes)
+
+#### Profit harvest gets its own evidence brake (issue #1266)
+
+**Money path: the in-game profit harvest (`harvest_spring`) now adjusts itself from its own results.**
+
+The profit harvest (release 200) lets a live single be sold at a profit below the fixed exit bar when the live chance is clearly under what the sale nets. It had no back-down of its own. Now each finished harvest sale is scored against what holding to settlement would have returned, and the harvest's margin moves smoothly with that evidence. It never switches the harvest off and never waits on a clock.
+
+**Measure.** From `sell_log` rows with `spring = 1`, `result = 'sold'`, a settled outcome (won or lost; void and open are skipped), a recorded `done`, and a whole-position sale (`frac` = 1). Per sale, in log growth at a nominal 5 percent stake: `ln(1 + f*(sold-1)) - ln(1 + f*(held-1))`, where sold is the offer net of the rounded order fee over cost, and held is pays/cost if it won, 0 if it lost. Above zero means the harvest beat waiting.
+
+**Shrinkage.** Pooled mean is `sum/(n+10)`, needing at least 5 scored sales. A league's mean is `(sum + 15*pooled)/(n_league + 15)`. League key is the same as the posterior's league.
+
+**Move.** Negative shrunk mean: the margin (the "live chance must be this far under the net" edge) widens by up to 0.06, reaching the cap at a shrunk mean of -0.02. Loosening is harder: only a league with at least 30 scored sales whose lower confidence bound (1.64 standard errors, spread floored at 0.01) is above zero, and by at most 0.01 (floor: half the base edge). The harvest therefore never turns off, and is never looser than today's rule unless the evidence supports it.
+
+**Fail closed.** Any read error, missing `sell_spring` column, unknown league or too little evidence gives a move of 0, which is exactly today's rule (the call to the margin rule is unchanged when the move is 0). Cached 10 minutes (2 minutes after an error), newest 400 rows.
+
+**Unchanged safety floors:** fresh score, in play, two-sided book, cost floor, Pause, daily cap, outer limits, kill switch `bars_spring_off` (still turns the whole harvest, brake included, off). No new setting. The live loss cut (`live_cut_leg`) is untouched.
+
+**What changes money behavior:** `harvest_cond` takes an optional margin move; `harvest_spring` passes the brake's move for the position's league. With no evidence it is identical to before.
+
+**Visibility.** `analytics()` adds `spring_brake`; the scoreboard shows one plain-English line, no dollar counts-up. New read-only `tools/spring_brake_report.py` (`--db`, `--f`, `--json`) prints counts and a verdict (COLLECTING, BEATS_HOLDING, LEAKING, EVEN) from the same math.
+
+**Tests:** `t_spring_brake.py`, `t_spring_brake_report.py`, with mutants; `t_bars_spring.py` mutant anchors updated.
+
+#### Profit harvest brake: review follow-ups (issue #1266)
+
+**Money-adjacent: the brake's per-sale score changes scale and shape; the harvest's margin rule and every safety floor are unchanged.**
+
+- **Score per dollar of cost, not log growth (M1).** A finished harvest sale is now scored `(what the sale kept after the rounded fee - what holding paid) / cost`. The old nominal-5% log form was concave and leaned toward selling. Constants rescaled so sensitivity is the same at small gaps: `scale` 0.02 to 0.4, `sd_floor` 0.01 to 0.2; the `f` setting is gone. Caps, shrinkage, minimum evidence, the loosening bar and fail-closed behavior are unchanged.
+- **Part fills (L2).** When a harvest sale fills only part of the position, its history row now uses the house part-sale layout (offer = the part sold, `pays` and `cost` = the full position, `frac` = the share sold; readers multiply by `frac`), and the score skips it. Other rows are written as before.
+- **Done filter (L3).** A mutant now proves a sale not yet marked `done` is never scored.
+- **Report tool (L4).** `tools/spring_brake_report.py` now loads the engine's own maths (`spring_sale_delta`, `spring_brake_calc`, `bet_key`, `SB`) from a throwaway copy and picks rows by the same rule (done, newest 400, league from the ticker). `--f` is removed, `--engine` added. The test compares the tool's table with the engine's real brake table on the same file.
+- **App line (L7).** Says "better/worse than waiting" from the shrunk value the brake uses, and says plainly that the harvest is switched off when `bars_spring_off` is on. The header no longer claims it never switches off.
+
+#### Crypto minute recorder and out-of-sample report (issue #1267)
+
+**Section:** Fair prices and data
+
+Measure only, record only, no money movement. A watcher thread (`crypto_rec_loop`, started with the other recorders) calls the engine's `cryp_run` about every 10 s; each Kalshi crypto series is due once a minute (`CRYP["every"]`), or every 20 s when its nearest market closes within 10 minutes. Series: `KXBTCD`, `KXETHD` (hourly ladders) plus `KXBTC15M`, `KXETH15M`. The 15-minute series are also covered by the older `c15_tob` recorder; they are repeated here only so the report sees one table with a spot price beside every quote.
+
+What is stored (the history sqlite, three tables, public data only, nothing about the account):
+- `cryp_tob`: ts, series, ticker, event, product, close_ts, strike, yes bid/ask, their sizes, last price, volume, the recorded spot, seconds left. Only threshold ("greater" / "greater or equal") markets, closing within 4 hours, strike within 3% of spot, uncrossed books, and only when a spot price was read in the same pass (no spot, no row).
+- `cryp_spot`: the reference price (Coinbase Exchange public ticker `products/<BTC|ETH>-USD/ticker`, the host cryptofair already uses; no key, cached 8 s, 30 s rest after a refused read).
+- `cryp_result`: settled result per ticker from Kalshi's own `/markets?tickers=` (1 yes, 0 no, -1 unsettled after 3 days), filled by `cryp_resolve` every 10 minutes.
+Retention: 14 days and row caps (1.5M market rows, 150k spot rows), pruned every 10 minutes.
+
+Politeness: the Kalshi read is `_get_429_paused(..., False)` (public, fails fast on a 429, no pause held). The pass is skipped while `shadow_cooling()` is true (account reads cooling or the recorders asked to yield), takes one `shadow_jitter()` wait with no lock held, and after a refused read rests 60 s, doubling to 5 minutes. Nothing here calls an order, key, balance or POST path.
+
+Kill switch `crypto_rec_off` (default False = recording on; anything other than a clean False, including an unreadable settings file, means off). Registered in `CFG`, `SHARED_KEYS`, `WATCHER_SYNCED`, the watcher `SYNCED` and `SET_KEYS`, the settings.js `tgl()` row and the engine settings-page `switch()` row.
+
+`tools/crypto_rec_report.py` (read-only sqlite, no network, never imports the engine): takes cryptofair's predicted probability (zero-drift N(d2), vol from the recorded spot's 1-minute returns) against the quote at 60/30/10/5 minutes before the close, buys the cheaper side at the ask, charges the taker fee `0.07*p*(1-p)`, and settles on Kalshi's result. Cell (vol scale x edge threshold, 12 cells) is chosen on the earlier 70% of Eastern days only, then scored on the later 30% with a day-clustered bootstrap and a Bonferroni-corrected interval. Verdicts: COLLECTING (under 5 test days or 100 test entries), NO EDGE, INCONCLUSIVE, CANDIDATE (interval above zero after fees and the train mean positive). `--quiet-unless-positive` prints nothing unless the verdict is CANDIDATE. It is a measurement, not a trading signal; nothing reads it.
+
+Tests: `t_crypto_rec.py` (exact rows, band/horizon/crossed-book filters, kill switch values, cadence, yielding, rest after a refused read, retention, resolver, column allowlist and source scan for account-free storage, isolation, registration in every list, report on planted / efficient / informed synthetic data, read-only and no network, and mutants of each guard).
+
+#### Release 200 review follow-ups
+
+**Section:** "Money-path priority on Kalshi's rate limit (#1253, #1257)" and "Friend setup / sharing" (caching, UX and tests only; no buy, sell, size or cap rule changes)
+
+- **Friend rows after a Settings start.** Starting Full auto from Settings closes an unfinished friend setup on the Mac. The Settings page now asks
+  `/app/api/friend` again right after a successful `full_auto_set` (`fwRefresh()` in `friend_wizard.js`, called from `faSet` in `fullauto.js`) and
+  redraws the "Finish setup" and sharing rows with `fwShareSync()`, so they no longer stay stale until a reload. The sharing row now says in plain
+  words "Sharing is OFF right now: nothing is sent until you switch this on." (or "Sharing is ON."), and updates when the switch is tapped. A friend
+  whose setup was closed from Settings has never chosen sharing, so it is OFF until they switch it on.
+- **Short cache on two hot gates.** `balance_prio_on()` and `sp_on()` / `fw_pool_blocked()` (the rule itself is now `_fw_pool_blocked_raw`) go through
+  `_gate_cached`: an answer is reused for at most `GATE_TTL` = 5 s AND only while a signature of the files and in-memory settings it reads is
+  unchanged (stat of the settings file, the friend file, the invite file, `CW_FRIEND_SETUP`, the key's `CFG` value). Flipping a kill switch or a
+  friend's sharing choice is therefore honoured on the very next call, not after the TTL. Any error building the signature or the answer caches
+  nothing and returns the shut answer (`balance_prio_on` False = off, `fw_pool_blocked` True = blocked, `sp_on` False). No money rule moves.
+- **#1257 survivors.** A follow-up pass taken by `bal_retry_take` is now due no sooner than the shared cooldown ends (`max(BAL_RETRY_GAP,
+  _bal_cool_left())`, as `_bal_failed` already did); this only delays a retry look during a Kalshi cooldown, it never sizes or buys anything itself.
+  New tests pin `BAL_FAIL_TTL` = 15 s and its behaviour, the stale limit (`BAL_STALE_MAX`) on the recent-failure answer, the retry wait, and the
+  watcher's `w > 0.5` rule in `balance_retry_round` (reviewed: the loop sleeps at least 1 s, so a wait of 0.5 s or less goes now and a longer one
+  waits, with no spinning; unchanged).
+- **Tests:** `t_balance_priority.py` (section I and its mutants), `t_friend_wizard.py` (L35, L36, P6b, P6c; mutants now target `_fw_pool_blocked_raw`
+  and clear the gate cache).
+
+#### Resting sells for all positions: follow-ups
+
+Small hardening on top of the resting sells for every in-play single (release 200, including the cash-out limit reserve and the take-down rules). With the "Rest sells on every in-play single" switch OFF nothing here applies: it behaves as it did before that change.
+
+- **Money-path priority.** While an order or sizing read is going out (the money-path priority hold), the module now stays quiet like it does for a cooldown: no new asks, polls, re-prices or scans. Take-downs and the opposite-bet check still run, because a leftover ask can open a bet. The check is made at the start of each pass, so the module's own reads never silence it.
+- **A 429 on a take-down.** The cancel's 429 now carries Kalshi's Retry-After into the shared account cooldown (before, the branch did run on a real 429, because the status arrives on the refusal as `KalshiRefused.status`, but it carried no Retry-After and it also ran with the switch OFF; the fix is the Retry-After, taken from the 429 response in `_order_fail`, plus gating it on the switch). After the first 429 no more take-downs are sent that pass, and the next pass starts where the last one stopped so the same ten orders are not always tried first.
+- **Switch OFF is untouched.** The module's own order calls still hold the recorders as before, there is no per-pass take-down cap, no cooldown from its own 429, and a failed take-down trips at once.
+
+## Follow-ups from the review of this change (release 200 follow-ups PR)
+
+- **Which orders come down first (money-adjacent).** When a 429 or the per-pass cap lets only a few take-downs through, `rts_pass` now sorts the waiting orders so
+  those with a hazard reason (position gone or smaller, tripped, Pause, cash-out limit used up, a switch off: `rts_down_rank` 0) go before those whose only reason is
+  that their own time is up (rank 1; they also expire on Kalshi by themselves). The sort is stable, so the fair start (`rot`) still applies within each group. Switch OFF: untouched.
+- **Quiet passes counted by cause.** `rts_quiet_count` keeps `RTS_ST["quiet_by"]` (`cooldown`, `balance_wait`, `balance_read`, `money_prio`) and logs the counts every 20th quiet pass, so the
+  placement lost to the money path can be measured. Counts only; `rts_quiet` itself is unchanged.
+- **Tests:** the per-pass `pass_429` reset, the Retry-After capture in `_order_fail` from a real 429 response, the hazard-first order and the cause counter, each with a mutant.
+
+#### Release 200 review nits: stronger gate-cache fingerprint, more mutant tests
+
+**Section:** "Money-path priority on Kalshi's rate limit (#1253, #1257)" (caching and tests only; no buy, sell, size or cap rule changes)
+
+- **`_stat_sig` also reads the inode and change time.** The short gate cache (`_gate_cached`, `GATE_TTL` 5 s) keys on a fingerprint of each file its
+  answer reads. That fingerprint was (modified time, size), so a settings change of the same size inside one clock tick, or with the modified time set
+  back, could be served from the cache until the TTL ended. It is now (modified time, size, inode, change time), all in nanoseconds: a same-size
+  rewrite, a file replaced by a same-size one (new inode) and a set-back mtime (the change time still moves) each end the reuse on the next call.
+  A missing or unreadable file is still `None`; any error still caches nothing and returns the shut answer (fail closed, unchanged).
+  This corrects the earlier note that said the key was "the stat of the settings file": it is this four-part fingerprint.
+- **Tests (`t_balance_priority.py`, `t_resting_all.py`):** the same-size probe (`false` rewritten as `"yes"` with the mtime forced back) is honoured on
+  the next ask; each of the four fingerprint parts changes it alone; `_kill_sig`'s in-memory `CFG` value is a backstop (CFG changed with the file
+  untouched); `sp_on`'s key includes the invite file. `rts_down_rank`'s time-is-up branches are pinned (position gone, smaller, exactly enough, per-pass
+  cap hit, tripped, and the plain 1). Mutants: each fingerprint part dropped, `_kill_sig` without `CFG`, `sp_on` without the invite file, and the
+  `rts_down_rank` position and `cap_hit` guards removed.
+
+ROADMAP: crypto fair-value recorder shipped (measure only); decide on any strategy only after the report shows CANDIDATE on weeks of data.
+
 ## Product notes (moved here from CLAUDE.md)
 
 Log access for the dev Mac (#377; hard rule 9). The watcher hub answers `GET /api/logs?source=console|autosell&since=&limit=`
