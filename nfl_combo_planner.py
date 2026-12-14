@@ -13,7 +13,7 @@ from urllib.parse import quote, unquote
 import requests
 
 SEED = None  # leave as is
-VERSION = "2026.12.13.199"
+VERSION = "2026.12.13.200"
 UPDATE_URL = "https://raw.githubusercontent.com/peetah-138/nfl-combo-planner/main"   # new versions (your GitHub repo)
 
 # Starting values. The settings screen changes these for you and remembers them.
@@ -28263,9 +28263,23 @@ def _fa_newcomer_hold(st, now):
         return False
 
 
-def fa_set(on, override=False, reset_brake=False, limits=None, now=None, explicit_on=True):
+def _fw_first_on():
+    """True for an invited copy or a friend profile whose Full auto has never been started through the setup (the wizard's own tick, or
+    the later one below), whether or not the setup was finished (Not now / Escape then Settings must not skip the tick and the hold).
+    Unreadable or odd = False: such a copy just takes the normal paper-gate path, which is the stricter one. Pete's own copy
+    (not invited, no friend profile) is never touched."""
+    try:
+        st = fw_state()
+        return bool((fw_invited() or st["friend"]) and not st["auto_started"])
+    except Exception:
+        return False
+
+
+def fa_set(on, override=False, reset_brake=False, limits=None, now=None, explicit_on=True, risk_ack=False):
     """Pete's switch. (ok, message, extra). Off is always allowed. On needs this Mac able to trade (never the Pi), and
-    the paper gate passed or override=True (the 'override the paper gate' confirmation); which one is recorded."""
+    the paper gate passed or override=True (the 'override the paper gate' confirmation); which one is recorded.
+    A friend profile that skipped Full auto in its setup and turns it on later here gets the same one-tick risk confirmation
+    (`risk_ack`, strictly True) and the same smallest-size first 2 weeks as the setup gives; without the tick it stays off."""
     now = now or time.time()
     clean = {}
     for k, v in (limits or {}).items():
@@ -28282,6 +28296,18 @@ def fa_set(on, override=False, reset_brake=False, limits=None, now=None, explici
         return False, "Full auto is off, so nothing was changed. Use Turn on if you want it running.", {}
     if on and not can_trade():
         return False, "This computer can't place orders (it isn't the Mac that trades), so full auto stays off.", {}
+    friend_first = bool(on and fa_state()["on"] is not True and _fw_first_on())
+    if friend_first and risk_ack is not True:
+        return False, "Before Full auto starts for the first time, tick the box that says you understand the risk.", {"needs_risk_tick": True, "risk_text": FW_RISK_TEXT}
+    until = round(now + FW_NEWCOMER_DAYS * 86400)
+    unfinished = False
+    if friend_first:
+        try:
+            unfinished = not fw_state()["done"]
+        except Exception:
+            unfinished = True
+        if unfinished:                              # setup skipped or half done: the small defaults apply, never the app's wide ones
+            clean = dict(fw_limits_clean(None)[0] or {})
     gate = None
     snap = None
     if on and fa_state()["on"]:                     # already on (a limit or reset tap): the first choice stands
@@ -28296,6 +28322,8 @@ def fa_set(on, override=False, reset_brake=False, limits=None, now=None, explici
             gate = "passed"
         elif override is True:
             gate = "overridden"
+        elif friend_first and fw_invited() and kill_allows("friend_auto_off") is True and fw_fresh():
+            gate = "overridden"                     # the same Pete-approved friend exception as the setup's own start (invited, fresh, kill switch clean), after the tick
         else:
             return False, ("The paper gate hasn't passed yet, so full auto stays off. To turn it on anyway, confirm "
                            "'override the paper gate'."), {"needs_override": True}
@@ -28307,6 +28335,11 @@ def fa_set(on, override=False, reset_brake=False, limits=None, now=None, explici
             refused.append(True)                    # re-checked under the lock: only the explicit turn-on may switch it on
             return
         was_open = _ap_open_base(st)
+        if friend_first:                            # the friend's first Full auto start: smallest size for 2 weeks, set in the same write that switches it on
+            st["friend_profile"] = True
+            st["newcomer_until"] = until
+            st["caution"] = {"level": len(FA_LADDER) - 1, "base_at": round(now), "since": round(now),
+                             "why": "New setup: starting at the smallest bet size for the first 2 weeks."}
         st.update({k: (int(v) if k in ("max_open", "streak") else round(v, 2)) for k, v in clean.items()})
         if "max_open" in clean and int(clean["max_open"]) != was_open and isinstance(st.get("lessons"), dict):     # (#145) Pete's own number replaces what autopilot learned
             for k in ("vals", "since", "holds"):
@@ -28338,6 +28371,15 @@ def fa_set(on, override=False, reset_brake=False, limits=None, now=None, explici
     _fa_update(fn)
     if refused:
         return False, "Full auto is off, so nothing was changed. Use Turn on if you want it running.", {}
+    if friend_first:
+        try:
+            if unfinished:                          # this start replaces the unfinished setup: no second path to the wizard's own start
+                _fw_update(lambda s: s.update(friend=True, done=True, done_at=round(now), limits=clean, risk_ack=True,
+                                              auto_started=True, newcomer_until=until))
+            else:
+                _fw_update(lambda s: s.update(auto_started=True, newcomer_until=until))
+        except Exception as err:                    # the 2-week hold is already in the full-auto file; only the setup's own note is missing
+            print("friend setup: couldn't note the Full auto start:", type(err).__name__, flush=True)
     if on:
         return True, ("Full auto is ON" + (" (paper gate overridden)." if gate == "overridden" else ".")), {}
     return True, "Full auto is OFF. Bets already approved still go; nothing new is approved.", {}
@@ -28363,6 +28405,8 @@ FW_SHARE_SENDS = ("Counts for each kind of bet in each league: how many bets, ho
                   "What comes back is mixed with other people's numbers, with small groups left out, and it can only make Full auto skip more losing kinds of bets, never buy more.")
 FW_SHARE_NEVER = ("Your Kalshi key or key ID", "Your balance or how much money you have", "Which bets you hold or what you staked",
                   "Who you are, your name, email or this computer")
+FW_LIM_NAME = {"bank": "Money I allow it to use", "cap": "Most it can spend in a day", "day_loss": "Most it can lose in a day",
+               "streak": "Slow down after this many losses in a row", "max_open": "Most bets open at once"}   # the setup screen's own words
 FW_KEY_ID_RX = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{6,63}")
 
 
@@ -28453,14 +28497,14 @@ def fw_limits_clean(raw):
             out[k] = dflt
             continue
         if isinstance(v, bool):
-            return None, f"The {FA_WHY[k]} isn't a number."
+            return None, f"{FW_LIM_NAME[k]} isn't a number."
         try:
             x = float(v)
         except (TypeError, ValueError):
-            return None, f"The {FA_WHY[k]} isn't a number."
+            return None, f"{FW_LIM_NAME[k]} isn't a number."
         lo, hi = FA_LIMITS[k]
         if not (x == x and lo <= x <= hi):
-            return None, f"The {FA_WHY[k]} must be between {lo} and {hi}."
+            return None, f"{FW_LIM_NAME[k]} must be between {lo} and {hi}."
         out[k] = int(x) if k in ("max_open", "streak") else round(x, 2)
     return out, ""
 
@@ -28552,10 +28596,7 @@ def fw_key_save(key_id, pem, test=True, replace=False):
             print("friend setup: Kalshi check failed:", type(err).__name__, flush=True)
             good, status = False, 0
     if not good:
-        try:
-            os.unlink(side)
-        except OSError:
-            pass
+        _fw_shred(side)                                      # the unaccepted key is not left on disk
         if status in (401, 403):
             return False, ("Kalshi didn't accept this key. Check the Key ID matches the key file, and that the key has read and "
                            "write access.")
@@ -28596,13 +28637,10 @@ def fw_key_save(key_id, pem, test=True, replace=False):
                         _fw_write_private(real, old_bytes)
                     _fw_shred(bak)
             elif not had_old:
-                os.unlink(real)
+                _fw_shred(real)                              # the new live key goes too: there was no key before
         except OSError:
             pass
-        try:
-            os.unlink(side)
-        except OSError:
-            pass
+        _fw_shred(side)
         try:
             save_cfg()
         except Exception:
@@ -28639,7 +28677,7 @@ def _fw_finish(limits=None, risk_ack=False, share=None, now=None):
             return False, "This copy is already in use, so the first-run setup does not apply to it.", {"auto": False}
         clean, why = fw_limits_clean(limits)
         if clean is None:
-            return False, why, {"auto": False}
+            return False, why, {"auto": False, "fix_limits": True}
         sharing = True if share is None else (share if isinstance(share, bool) else False)    # default ON; junk = share nothing
         ack = risk_ack is True
         ok, msg, _x = fa_set(False, limits=clean, now=now)             # limits only, through the existing outer-limit write
@@ -28660,7 +28698,7 @@ def _fw_finish(limits=None, risk_ack=False, share=None, now=None):
             s["caution"] = {"level": top, "base_at": round(now), "since": round(now),
                             "why": "New setup: starting at the smallest bet size for the first 2 weeks."}
         _fa_update(fn)
-        on_ok, on_msg, _y = fa_set(True, override=True, explicit_on=True, now=now)
+        on_ok, on_msg, _y = fa_set(True, override=True, explicit_on=True, now=now, risk_ack=True)
         if not on_ok:
             return True, "Saved, but Full auto stayed OFF: " + on_msg, {"auto": False}
         _fw_update(lambda s: s.update(auto_started=True, newcomer_until=until))
@@ -61541,11 +61579,19 @@ def rts_limits(now=None):
         return old
 
 
+def rts_cap_reserve(lim):
+    """Cash-outs a day kept free for the protective sells (smart sells, loss cuts, combo cash-outs, hedges): a third of the cap rounded up, at least 1.
+    Waiting take-profit sells may use the rest (and every fill still counts toward the cap)."""
+    return max(1, -(-int(lim) // 3))
+
+
 def rts_floors(tk, now, d, reprice=False):
     """Every floor, RE-READ now (fails closed). None when a placement on `tk` (None = the combo probe) may go on, else the plain reason."""
     try:
         if not rts_on(now):
             return "the switch is off"
+        if not CFG.get("auto_sell"):
+            return "Auto cash-out is off"
         if d.get("tripped"):
             return "tripped: " + str(d["tripped"])[:80]
         if trading_paused():
@@ -61555,8 +61601,8 @@ def rts_floors(tk, now, d, reprice=False):
         if acct_cooldown_left() > 0:
             return "Kalshi's account cooldown is running"
         lim = auto_cap_limit()
-        if lim is not None and sold_today() + len(rts_state_live(d)) + 1 > lim:      # waiting orders count as sales already made: the cap can't be overshot
-            return "today's automatic cash-out limit is used up (waiting orders count)"
+        if lim is not None and sold_today() + len(rts_state_live(d)) + 1 + rts_cap_reserve(lim) > lim:      # waiting orders count as sales already made, and a third of the cap (at least 1) stays free for protective sells
+            return "today's automatic cash-out limit is used up (waiting orders count; some are kept free for protective sells)"
         if restriction_holding("buy") or restriction_holding("sell") or hold_refusal("buy", strict=True)[0]:
             return "Kalshi is not taking orders right now"
         if tk is None:
@@ -61895,6 +61941,8 @@ def rts_manage(coid, tr, now, ctx):
     d = ctx["d"]
     if not rts_on(now):
         reason = "the switch is off"
+    elif not CFG.get("auto_sell"):
+        reason = "Auto cash-out is off"
     elif d.get("tripped"):
         reason = "tripped"
     elif trading_paused():
@@ -61906,7 +61954,7 @@ def rts_manage(coid, tr, now, ctx):
     else:
         try:
             lim = auto_cap_limit()
-            if lim is not None and sold_today() + len(rts_state_live(rts_load())) > lim:      # other sellers used the cap while ours waited: never overshoot it
+            if lim is not None and sold_today() + len(rts_state_live(rts_load())) > lim - rts_cap_reserve(lim):      # other sellers used the cap while ours waited: never overshoot it, and keep the protective sells' share free
                 reason = "today's automatic cash-out limit is used up"
         except Exception:
             reason = "the cash-out limit could not be read"
