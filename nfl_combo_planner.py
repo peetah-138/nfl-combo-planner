@@ -3548,20 +3548,22 @@ def acct_share_borrow(max_age, now=None):
 
 def strict_balance(max_age=None):
     """(#1287) The balance the STRICT overlap base (full auto's extras, killer deals) may use: the account cache's balance as before (read no longer ago
-    than `max_age`, default CAP_READ_AGE, and not zeroed), and, switch on, ALSO the sizing read's balance (`BAL_CACHE`, not dropped by a money move
-    and not begun before the last money stamp) under the same age. Several qualifying figures = the SMALLEST (a smaller base only ever makes the
+    than `max_age`, default CAP_READ_AGE, and not zeroed), and, switch on AND that cache's combo list is itself fresh (same age bound, not zeroed by a
+    money move; overlap_games counts combos from that very list), ALSO the sizing read's balance (`BAL_CACHE`, not dropped by a money move and not
+    begun before the last money stamp) under the same age. A stale or zeroed combo list never gets a base from the sizing read. Several qualifying figures = the SMALLEST (a smaller base only ever makes the
     overlap rule stricter). Nothing qualifying = None (the caller fails closed, as before). Never raises."""
     try:
         max_age = CAP_READ_AGE if max_age is None else max_age
-        cands, acct_ok = [], False
+        cands, acct_ok, combos_fresh = [], False, False
         at = ACCT_CACHE.get("at")
         if at and time.time() - at <= max_age:
             v = ACCT_CACHE.get("value")
             b = v[1] if v and len(v) > 1 else None
+            combos_fresh = bool(v) and v[0] is not None        # the combo list overlap_games counts is this cache's, and it is no older than max_age
             if b is not None:
                 cands.append(b)
                 acct_ok = True
-        if bal_share_on():
+        if bal_share_on() and combos_fresh:                    # the sizing balance only ever stands in for a MISSING balance beside a FRESH, unzeroed combo list
             now = time.monotonic()
             if BAL_CACHE["v"] is not None and 0 <= now - BAL_CACHE["at"] <= max_age and BAL_CACHE["wall"] >= money_seen():
                 cands.append(BAL_CACHE["v"])
@@ -50658,11 +50660,12 @@ def cryp_resolve(now=None, limit=200):
                 res = m.get("result")
                 void = res not in ("yes", "no") and x["close_ts"] < now - 3 * 86400
                 if res in ("yes", "no") or void:
-                    store_x("insert or replace into cryp_result(ticker, series, close_ts, strike, final_value, result, ts) values(?,?,?,?,?,?,?)",
+                    wrote = store_x("insert or replace into cryp_result(ticker, series, close_ts, strike, final_value, result, ts) values(?,?,?,?,?,?,?)",
                             (x["ticker"], x["series"], x["close_ts"], x["strike"], _cryp_num(m.get("expiration_value")),
                              (1 if res == "yes" else 0) if res in ("yes", "no") else -1, now))
                     n += 1
-                    done.add(x["ticker"])
+                    if wrote is not None:                  # a result row that failed to write is asked again, never skipped by the mark
+                        done.add(x["ticker"])
         CRYP["wm"] = rec_advance(CRYP["wm"], todo, done, limit, now)
         return n
     except Exception as err:
@@ -50917,11 +50920,12 @@ def calt_resolve(now=None, limit=200):
                 res = m.get("result")
                 void = res not in ("yes", "no") and x["close_ts"] < now - 3 * 86400
                 if res in ("yes", "no") or void:
-                    store_x("insert or replace into alt_result(ticker, series, close_ts, strike, final_value, result, ts) values(?,?,?,?,?,?,?)",
+                    wrote = store_x("insert or replace into alt_result(ticker, series, close_ts, strike, final_value, result, ts) values(?,?,?,?,?,?,?)",
                             (x["ticker"], x["series"], x["close_ts"], x["strike"], _cryp_num(m.get("expiration_value")),
                              (1 if res == "yes" else 0) if res in ("yes", "no") else -1, now))
                     n += 1
-                    done.add(x["ticker"])
+                    if wrote is not None:                  # a result row that failed to write is asked again, never skipped by the mark
+                        done.add(x["ticker"])
         CALT["wm"] = rec_advance(CALT["wm"], todo, done, limit, now)
         return n
     except Exception:

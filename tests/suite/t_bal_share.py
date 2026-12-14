@@ -249,13 +249,21 @@ def scenario():
     c["D5 too old (past CAP_READ_AGE) = None, fail closed"] = base(None, 10, 3000.0, E1.CAP_READ_AGE + 5) is None
     c["D6 account cache too old and sizing read too old = None"] = base(5000.0, E1.CAP_READ_AGE + 5, 3000.0, E1.CAP_READ_AGE + 5) is None
     reset()
-    E1.ACCT_CACHE.update(at=0, value=([], None, "n"))
+    E1.ACCT_CACHE.update(at=time.time() - 10, value=([], None, "n"))
     E1.BAL_CACHE.update(at=time.monotonic() - 10, wall=time.time() - 200, v=3000.0)
     set_money(time.time() - 50)
     c["D7 a sizing read begun before the last money stamp is not used"] = E1.strict_balance() is None
     reset()
     E1.ACCT_CACHE.update(at=0, value=None)
     c["D8 nothing known = None"] = E1.strict_balance() is None
+    reset()
+    E1.ACCT_CACHE.update(at=time.time() - E1.CAP_READ_AGE - 5, value=([{"ticker": "KXMVE-OLD"}], None, "n"))
+    E1.BAL_CACHE.update(at=time.monotonic() - 10, wall=time.time() - 10, v=3000.0)
+    c["D10 a stale combo list never gets a base from the sizing read (fail closed)"] = E1.strict_balance() is None and E1._overlap_base(strict=True) is None
+    reset()
+    E1.ACCT_CACHE.update(at=0, value=([{"ticker": "KXMVE-PREBUY"}], 5000.0, "n"))          # a buy zeroed `at` but left the pre-buy list behind
+    E1.BAL_CACHE.update(at=time.monotonic() - 10, wall=time.time() - 10, v=3000.0)
+    c["D11 a zeroed (pre-buy) combo list never gets a base from the sizing read"] = E1.strict_balance() is None
     reset(); settings({"bal_share_off": True})
     E1.ACCT_CACHE.update(at=time.time() - 10, value=([], None, "n"))
     E1.BAL_CACHE.update(at=time.monotonic() - 10, wall=time.time() - 10, v=3000.0)
@@ -318,6 +326,7 @@ MUTANTS = [
     ("max instead of min in the strict balance", "strict_balance", "min(float(c) for c in cands)", "max(float(c) for c in cands)"),
     ("age bound dropped (stale sizing balance used, fail-closed lost)", "strict_balance", "0 <= now - BAL_CACHE[\"at\"] <= max_age and", "True and"),
     ("money-stamp check dropped from the sizing candidate", "strict_balance", " and BAL_CACHE[\"wall\"] >= money_seen()", ""),
+    ("sizing balance used beside a stale combo list", "strict_balance", "if bal_share_on() and combos_fresh:", "if bal_share_on():"),
     ("account-cache age bound dropped", "strict_balance", "if at and time.time() - at <= max_age:", "if at:"),
     ("borrow ignores the money stamp", "acct_share_borrow",
      [("< max_age) or money_seen() != e[\"money\"]:", "< max_age):"), ("e[\"gen\"] or money_seen() != e[\"money\"]:", "e[\"gen\"]:")], None),

@@ -7148,10 +7148,12 @@ missing), which is what produced "full auto overlap check couldn't read open bet
   unchanged since the read began); and it carries the positions snapshot. The offer and the borrowed copy are deep copies.
 - **Never touched:** guard, sell and take-down reads (urgent, or max_age 0 without `since`) never borrow, never wait longer and never get staler.
   A `since` read never borrows. The retry/Retry-After, shared cooldown, single-flight, 60 s cache and balance_prio mitigations are unchanged. No
-  limit was raised and no fail-closed rule loosened.
+  limit was raised; the one place a fail-closed bound moved is the overlap base below, which is allowed only beside a fresh combo list.
 - **Overlap base (`strict_balance`):** the strict overlap/killer-overlap base still uses the account cache's balance (read within `CAP_READ_AGE`).
-  When that read is partial, the sizing read's balance (`BAL_CACHE`) is also used if it is within the same `CAP_READ_AGE`, not dropped by a money
-  move and not begun before the last money stamp. With several figures the SMALLEST is used (a smaller base only makes the overlap rule
+  When that read is partial (combo list fresh, balance missing), the sizing read's balance (`BAL_CACHE`) is also used if it is within the same
+  `CAP_READ_AGE`, not dropped by a money move and not begun before the last money stamp. It is NEVER used when the account cache's combo list is
+  itself older than `CAP_READ_AGE` or zeroed by a money move (the overlap count is taken from that list, so a fresh balance beside an old list
+  would let a stack past the limit through; found in the release 203 review) and that case fails closed as before. With several figures the SMALLEST is used (a smaller base only makes the overlap rule
   stricter). Nothing qualifying is still None and the caller fails closed exactly as before. A stale figure is never used past that bound.
 - **Kill switch `bal_share_off`** (default off = sharing ON; True, junk or unreadable settings = old behaviour). Registered in SHARED_KEYS,
   WATCHER_SYNCED, the watcher's SYNCED and SET_KEYS, the Settings page toggle and the settings defaults. It governs both the shared read and the
