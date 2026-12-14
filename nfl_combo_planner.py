@@ -25137,6 +25137,19 @@ def look_ahead_budget(budget):
     return round(max(0.0, float(budget or 0)) * LOOK_AHEAD["share"], 2)
 
 
+def look_ahead_fit(c, s, guard, a_left, a_taken, why_g=None):
+    """(size, share-guard answer) for one candidate after the look-ahead share: a look-ahead bet never takes more than what is left of its own room
+    (`a_left` - `a_taken`); trimmed under PANEL_OWN_MIN it is 0 (left out); the share guard is asked again at the trimmed size. Any other bet comes
+    back untouched. The ONE place both buy loops (the real pass and the slate feed's feed-off comparison) take this from, so they cannot disagree."""
+    if not c.get("ahead"):
+        return s, why_g
+    s_a = min(s, max(0.0, a_left - a_taken))
+    if s_a < s - 1e-9:
+        s = s_a if s_a >= PANEL_OWN_MIN else 0.0
+        why_g = guard.why(c, s) if guard else None
+    return s, why_g
+
+
 def ahead_game_why(sd, now=None):
     """None when a look-ahead game passes the extra checks, else why it is left out: 'one_sided' (not both sides priced),
     'thin' (Kalshi's book has no bid or ask on a side, or the buy/sell gap is over max_spread, or the bid is under min_bid),
@@ -27030,6 +27043,39 @@ def _swap_stake(alt, c, p):
         return c["stake"]
 
 
+def panel_close_stale_ahead(now=None):
+    """(look-ahead, the 4 AM change) A look-ahead bet still `scheduled` in the PREVIOUS panel day's real row is never bought (panel_exec reads only today's row), yet
+    `_fa_in_day` counts it toward its own day, so it sat holding a slice of the new day's cap and open-bet room. This closes it out: `scheduled` -> `skipped`
+    (a plain note), and one still `buying` after 300 seconds -> `check` (never retried, never skipped), exactly the rule today's row follows. STATE ONLY: no
+    order is placed, nothing is added or resized, and only look-ahead items of a day that is over are touched. Returns the count changed, plus the ids moved
+    to `check`. Never raises past its caller."""
+    now = now or time.time()
+    day = _panel_day(now - 86400)
+    changed, checks = 0, []
+    if not STORE.get("db") or day >= _panel_day(now):
+        return 0, []
+    _panel_table()
+    for r in store_rows("select mode from panel where day=? and (mode='real' or mode like 'real#%') and status='approved'", (day,)):
+        def fn(cur, st):
+            nonlocal changed
+            if not cur or st != "approved":
+                return None
+            n0 = changed
+            for c in cur.get("items", []):
+                if not c.get("ahead"):
+                    continue
+                if c.get("state") == "scheduled":
+                    c.update(state="skipped", note="the day changed before this look-ahead bet was bought")
+                    changed += 1
+                elif c.get("state") == "buying" and now - c.get("buy_started", now) > 300:
+                    c.update(state="check", note="the Mac stopped mid-purchase; check Kalshi")
+                    checks.append(bet_text(c))
+                    changed += 1
+            return (cur, st) if changed > n0 else None
+        panel_tx(day, r["mode"], fn)
+    return changed, checks
+
+
 def panel_exec(alert=None, log=print, paused=False, may_trade=True):
     """On the Mac every minute, and within seconds of an Approve/Add (ask_buy): buy every approved panel bet still
     waiting (rechecked first, swapped if needed), and run the paper panel the same way without money. There's no
@@ -27045,6 +27091,12 @@ def panel_exec(alert=None, log=print, paused=False, may_trade=True):
         save_json(SIZING_FILE, sk)
         out.append(f"💰 {sk['skim_note']} The app no longer bets with it; move it out of Kalshi, then tap "
                    f"\"I moved it\" in Settings › Money. Set aside so far: {money(sk.get('reserved', 0))}.")
+    try:                                              # a look-ahead bet left in yesterday's row at the 4 AM change is closed out (state only; see panel_close_stale_ahead)
+        _n, _chk = panel_close_stale_ahead(now)
+        for _t in _chk:
+            out.append(f"⚠️ Panel: not sure whether {_t} was bought (the Mac restarted mid-purchase). Check Kalshi; it won't be bought again.")
+    except Exception as err:
+        console_note(f"look-ahead close-out: {type(err).__name__}")
     no_base = {}                                      # the balance read once a pass (a failed read isn't cached)
 
     def base_unread():
@@ -28188,6 +28240,39 @@ def cell_verdict(rows, now=None):
         return 0, None, None, False
 
 
+def cell_row_legs(r):
+    """PURE. frozenset of a ledger row's leg tickers, or None when unreadable (such a row is never counted as Full auto's own)."""
+    try:
+        v = json.loads(r.get("legs") or "[]")
+        return frozenset(str(t) for t in v) if isinstance(v, list) and v else None
+    except Exception:
+        return None
+
+
+def cell_own_legs(now=None):
+    """The set of leg-ticker sets (frozensets) of the bets Full auto itself placed (its `bets` record plus every bet swapped in for one of them) over the
+    last CELL['days'] + 10 days of real panel rows, so the cell skip can judge Full auto's own record apart from manual bets. None when it cannot be
+    read (no database, a bad row, any error): the caller then uses the all-ledger evidence alone, exactly as before. Never raises."""
+    try:
+        now = now or time.time()
+        if not STORE.get("db"):
+            return None
+        _panel_table()
+        first = _panel_day(now - (CELL["days"] + 10) * 86400)
+        items = [(r["day"], c) for r in store_rows_strict("select day, body from panel where day>=? and (mode='real' or mode like 'real#%')", (first,))
+                 for c in json.loads(r["body"]).get("items", [])]
+        mine = _fa_mine_keys(items, fa_state())
+        out = set()
+        for d, c in items:
+            if f"{d}|{c.get('id')}" in mine:
+                tks = frozenset(str(l.get("ticker")) for l in c.get("legs") or [] if isinstance(l, dict) and l.get("ticker"))
+                if tks:
+                    out.add(tks)
+        return out
+    except Exception:
+        return None
+
+
 def cell_table(now=None):
     """{(type, league): (n, return, upper)} of the cells to skip, from the ledger, cached CELL["ttl"] seconds. A failed read keeps the last good
     table for CELL["stale"] seconds and then answers {} (the old rule). Never raises."""
@@ -28198,7 +28283,7 @@ def cell_table(now=None):
         CELL_RUN["at"] = now
         CELL_RUN["sp"] = sp_on()
         _ledger_table()
-        rows = store_rows_strict("select kind, league, cost, back, closed from ledger where cost > 0 and status in ('won','lost','sold')")
+        rows = store_rows_strict("select kind, league, cost, back, closed, legs from ledger where cost > 0 and status in ('won','lost','sold')")
         groups = {}
         for r in rows:
             typ = "combo" if r.get("kind") == "combo" else "single"
@@ -28208,6 +28293,18 @@ def cell_table(now=None):
             n, roi, up, sk = cell_verdict(rs, now)
             if sk:
                 out[k] = (n, roi, up)
+        own = cell_own_legs(now)                    # None = ownership unreadable: the all-ledger verdict above stands alone (today's rule)
+        if own:
+            ogroups = {}
+            for r in rows:
+                if cell_row_legs(r) in own:
+                    typ = "combo" if r.get("kind") == "combo" else "single"
+                    ogroups.setdefault((typ, str(r.get("league") or "")), []).append(r)
+            for k, rs in ogroups.items():           # Full auto's OWN bets alone: manual winners can no longer dilute its losing record (only ever adds skips)
+                if k not in out:
+                    n, roi, up, sk = cell_verdict(rs, now)
+                    if sk:
+                        out[k] = (n, roi, up)
         pooled = set()
         for k, v in sp_skip_cells(now).items():   # the shared pool's signed analysis: more cells to leave out (stricter only), kill switch `shared_pool_off`
             if k not in out:
@@ -28224,9 +28321,19 @@ def cell_table(now=None):
     return dict(CELL_RUN["cells"])
 
 
+def cell_bet_key(c):
+    """PURE. The identity of the BET (its sorted leg tickers), the same whatever id prefix the candidate carries (`single:`, `line:`, a look-ahead
+    single, ...), so one market gets ONE roll for the recovery share, not one roll per prefix. None when it has no readable ticker."""
+    try:
+        tks = sorted({str(l.get("ticker")).strip() for l in c.get("legs") or [] if isinstance(l, dict) and isinstance(l.get("ticker"), str) and l["ticker"].strip()})
+        return "|".join(tks) or None
+    except Exception:
+        return None
+
+
 def cell_through(typ, lg, cid):
     """PURE. True when this bet is in the small stable share of a skipped cell that still goes through (keeps the cell's evidence coming).
-    No usable id = not through (skipped)."""
+    `cid` is the bet's identity (`cell_bet_key`: its leg tickers, never an id prefix). No usable identity = not through (skipped)."""
     try:
         if not isinstance(cid, str) or not cid.strip():
             return False
@@ -28256,7 +28363,7 @@ def cell_skip_filter(items, now=None):
                 tks = [l.get("ticker") for l in c.get("legs") or [] if l.get("ticker")]
                 lg = bet_key(tks) if tks else "mix"
                 if (typ, lg) in cells:
-                    ok = cell_through(typ, lg, c.get("id"))
+                    ok = cell_through(typ, lg, cell_bet_key(c))     # one roll per bet (its tickers), not one per id prefix
         except Exception:
             ok = False
         (kept if ok else held).append(c)
@@ -28975,11 +29082,7 @@ def _full_auto_pass(paused=False, may_trade=True, now=None, log=print):
                     fd["fell_back"] = True                # the slate's size would not pass a check: it stays at the feed-off size
                 else:
                     s = s2
-        if c.get("ahead"):                                # look-ahead: never more than its own share of the budget and the cap
-            s_a = min(s, max(0.0, a_left - a_taken))
-            if s_a < s - 1e-9:
-                s = s_a if s_a >= PANEL_OWN_MIN else 0.0
-                why_g = guard.why(c, s) if guard else None
+        s, why_g = look_ahead_fit(c, s, guard, a_left, a_taken, why_g)   # look-ahead: never more than its own share of the budget and the cap
         if why_g:
             notes.append(slate_feed_guard_note(c, guard, why_g))   # (written after the feed decision below, so a bet that is bought never shows as skipped)
             continue                                      # (#145 step 6) over its league's / bet type's share of the day's cap: left out, not an open-slot skip
@@ -29002,7 +29105,7 @@ def _full_auto_pass(paused=False, may_trade=True, now=None, log=print):
     if feed and ids:                                     # (slate PR 3b) the feed may never make this pass spend more than the same pass with the feed off
         try:
             guard2 = FaShareGuard(st, cap=v["cap"], day=_panel_day(real.get("at")), now=now, budget=budget) if fal_on(st) else None
-            off = slate_feed_off_pass(guard2, items_orig, v, caut, mult, loss_room, budget, riding, slots)
+            off = slate_feed_off_pass(guard2, items_orig, v, caut, mult, loss_room, budget, riding, slots, a_left)
             sk = slate_feed_skip_set(st, now)
             byid_ = {c["id"]: c for c in items_orig}
             gone = lambda i: timing_bucket(byid_[i].get("kick"), now, bool(byid_[i].get("live")))[0] in sk   # the timing skip / CLV veto, worked out without side effects
@@ -56718,6 +56821,8 @@ def slate_feed_apply(st, v, items, real, paused, may_trade, now, log=print, leve
             return items, {}
         verdicts, shares, match = {}, {}, {}
         for i, c in enumerate(items):
+            if c.get("ahead"):
+                continue                                               # a look-ahead bet is never reordered or resized by the feed (it has its own share)
             tks = [l.get("ticker") for l in c.get("legs") or [] if l.get("ticker")]
             lg = bet_key(tks) if tks else "mix"
             row = picked.get((lg, frozenset(tks)))
@@ -56809,16 +56914,17 @@ def slate_feed_skip_set(st, now):
     return tw | set(learner_window_cap(tw, order))
 
 
-def slate_feed_off_pass(guard, items0, v, caut, mult, loss_room, budget, riding, slots):
+def slate_feed_off_pass(guard, items0, v, caut, mult, loss_room, budget, riding, slots, a_left=0.0):
     """A dry run of the buy loop exactly as it runs with the feed off (`guard` is a fresh, untouched share guard or None): the ORIGINAL order, normal sizes, a fresh share guard, the same room,
     bankroll, loss room, panel budget and open-bet slot checks. Writes nothing. Returns ids, own (size overrides), skipped, room and free."""
     room, free = _fa_entry_room(v), v["free"]
-    ids, own, skipped, taken, notes = [], {}, [], 0.0, []
+    ids, own, skipped, taken, notes, a_taken = [], {}, [], 0.0, [], 0.0
     for c in items0:
         normal = float(c.get("stake") or 0)
         left = max(0.0, loss_room - taken)
         s = _fa_loss_fit(_fa_sized(normal, _fa_knob(caut["level"], "size"), mult, room, free, left, budget - riding - taken), left)
         wg = guard.why(c, s) if guard else None
+        s, wg = look_ahead_fit(c, s, guard, a_left, a_taken, wg)     # the same look-ahead share trim the real pass takes (this pass may REPLACE the real one)
         if wg:
             notes.append(slate_feed_guard_note(c, guard, wg))
             continue
@@ -56830,6 +56936,8 @@ def slate_feed_off_pass(guard, items0, v, caut, mult, loss_room, budget, riding,
                           {"min": PANEL_OWN_MIN, "open_slots": slots}))
             continue
         ids.append(c["id"])
+        if c.get("ahead"):
+            a_taken += s
         if guard:
             guard.take(c, s)
         if abs(s - normal) > 0.005:
