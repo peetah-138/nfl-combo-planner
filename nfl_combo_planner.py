@@ -9944,7 +9944,10 @@ def smart_sell_singles():
             continue
         sold, err = sell_single_now(x["t"], side, x["n"], bid)
         result = "sold" if sold else "check" if (err or "").startswith("check:") else "failed"
-        log_decision(dict(rec, result=result, note=(err or f"{sold:g} sold")[:140]))
+        _part = {}
+        if sold and rec.get("spring") and x.get("n") and sold < x["n"] - 1e-6:   # a part fill: the row says how much of the position left, so the harvest score skips it (not scored as a whole sale)
+            _part = {"frac": round(max(0.0, min(1.0, sold / x["n"])), 4), "pays": sold, "offer": round(sold * bid, 2), "cost": round((x.get("cost") or 0) * sold / x["n"], 2)}
+        log_decision(dict(rec, result=result, note=(err or f"{sold:g} sold")[:140], **_part))
         if result == "failed":
             sell_backoff_note(x["t"], side, whole, rec, err, bid=bid)
         else:
@@ -42100,21 +42103,20 @@ def harvest_cond(p, bid, evid, cost_per=None, fee=None, extra=0.0):
 
 
 # ---- (spring self-brake, #1266) Measure how the profit harvest's own sales did against holding to settlement, and let the harvest's required margin move.
-# Per finished spring sale (sell_log.spring = 1, outcome won/lost): delta = g(sold) - g(held) where g(r) = ln(1 + SB["f"] * (r - 1)) is the log growth of a
-# nominal stake fraction f at return multiple r (sale net / cost vs payout / cost). Above 0 = the harvest beat waiting; below 0 = it gave up money. Shrunk
+# Per finished spring sale (sell_log.spring = 1, outcome won/lost): delta = (sale net - what holding paid) / cost, i.e. the dollars the harvest gained or gave up per dollar
+# staked (no stake-size guess, no curve: a log-growth form leans toward selling). Above 0 = the harvest beat waiting; below 0 = it gave up money. Shrunk
 # toward "no evidence" (pooled first, then each league toward the pooled mean), so a few sales never swing it. The result is ONE number added to the harvest's
 # margin: positive = pickier, negative = looser. It never stops the harvest (the tightening is capped, so a very low posterior still sells) and loosens only
 # on a league with enough sales whose lower confidence bound is above 0. Missing data, a missing column, any error = 0 (today's rule).
-SB = {"ttl": 600.0, "err_ttl": 120.0, "rows": 400, "f": 0.05, "k_pool": 10.0, "k_league": 15.0, "min_pool": 5, "scale": 0.02, "max_tight": 0.06,
-      "max_loose": 0.01, "loose_min_n": 30, "loose_z": 1.64, "sd_floor": 0.01}
+SB = {"ttl": 600.0, "err_ttl": 120.0, "rows": 400, "k_pool": 10.0, "k_league": 15.0, "min_pool": 5, "scale": 0.4, "max_tight": 0.06,
+      "max_loose": 0.01, "loose_min_n": 30, "loose_z": 1.64, "sd_floor": 0.2}
 SB_CACHE = {"at": 0.0, "v": None}
 
 
-def spring_sale_delta(r, f=None):
-    """PURE. Log-growth gain of a finished spring sale over holding it to settlement, or None when it cannot be scored (not a whole sale, no contracts, a void,
+def spring_sale_delta(r):
+    """PURE. Gain per dollar of cost of a finished spring sale over holding it to settlement, (net - held) / cost, or None when it cannot be scored (not a whole sale, no contracts, a void,
     open, junk numbers). `r` is a sell_log row dict: offer, cost, pays, frac, outcome."""
     try:
-        f = SB["f"] if f is None else f
         if r.get("outcome") not in ("won", "lost"):
             return None
         offer, cost, pays = r.get("offer"), r.get("cost"), r.get("pays")
@@ -42127,10 +42129,8 @@ def spring_sale_delta(r, f=None):
         if not (0 < bid < 1):
             return None
         net = offer - single_fee(bid, n) * pays          # what the sale really kept: Kalshi's rounded fee comes off
-        r_sold = max(0.0, net / cost)
-        r_held = (float(pays) / cost) if r["outcome"] == "won" else 0.0
-        g = lambda x: math.log(1.0 + f * (x - 1.0))
-        d = g(r_sold) - g(r_held)
+        held = float(pays) if r["outcome"] == "won" else 0.0
+        d = (max(0.0, net) - held) / cost
         return d if math.isfinite(d) else None
     except Exception:
         return None
@@ -42206,6 +42206,8 @@ def spring_brake_extra(league, now=None):
 def spring_brake_words(t=None):
     """One plain sentence for the app about how the profit harvest is doing against waiting (counts only, no dollars). Display only; never raises."""
     try:
+        if not bars_spring_on():
+            return "The profit harvest is switched off, so nothing is being sold early by it and nothing is being judged."
         t = t if t is not None else spring_brake_table()
         n = ((t or {}).get("pool") or {}).get("n") or 0
         if t is None:
@@ -42219,7 +42221,7 @@ def spring_brake_words(t=None):
         if n < SB["min_pool"]:
             return f"{n} profit harvest{'s' if n != 1 else ''} finished so far: too few to judge, so it works as usual."
         s = f"Of {n} finished profit harvests, "
-        m = t["pool"]["mean"] or 0.0
+        m = t["pool"].get("hat") or 0.0                   # the shrunk value, the same number the margin move is built from
         s += "selling early has done better than waiting overall" if m > 0 else "selling early has done worse than waiting overall" if m < 0 else "selling early and waiting have come out even"
         if tight:
             s += f"; it is being a little pickier on {names(tight)}"
