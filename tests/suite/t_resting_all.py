@@ -33,21 +33,22 @@ def build(E):
 
     def reset():
         _n[0] += 1
-        BR.clear(); BR.update(orders={}, posts=[], cancels=[], post_err=None, cancel_err=None, list_err=False, fill={}, conflicts=0)
+        BR.clear(); BR.update(orders={}, posts=[], cancels=[], post_err=None, cancel_err=None, list_err=False, fill={}, conflicts=0, fill_on_cancel=None, state_err=0, state_err_skip=0, calls=0, place_calls=0)
         F.clear(); F.update(flag=True, allflag=True, paused=False, can=True, cool=0, lim=50, sold=0, restr=False, hold=False, unsure=False, hands=False, manual=False,
-                            own=False, selfsell=set(), iced=False, score={"state": "in"}, book={"bid": 0.50, "ask": 0.52}, pos_err=False, post={"p": 0.70, "evid": 0.0},
+                            own=False, selfsell=set(), iced=False, score={"state": "in"}, sides=[], book={"bid": 0.50, "ask": 0.52}, pos_err=False, post={"p": 0.70, "evid": 0.0},
                             held=held(T))
         LOG.clear()
         E.RTS.update(file=os.path.join(TMP, "rta_%d.json" % _n[0]), share=0.0, place_gap=0.0, all_gap=0.0, all_scan_every=0.0, scan_every=0.0, size=1, max_live=3,
                      all_live_cap=30, retry_s=0.0, probe=False, poll_every=0.0, rp_per_pass=2)
         E.LTT.update(file=os.path.join(TMP, "lta_%d.json" % _n[0]))
         E.RTS_ST.update(flag=(0.0, False), all_flag=(0.0, False), errors=0, err_by={}, last=0.0, last_scan=0.0, last_place=0.0, last_recon=0.0, booted=False, tried={},
-                        yielded={}, logged={}, pos_ok=time.time() + 10000, bad_logged=False, last_probe=0.0, last_trip=0.0, polled={})
+                        yielded={}, logged={}, pos_ok=time.time() + 10000, bad_logged=False, last_probe=0.0, last_trip=0.0, polled={}, fill_at={}, cancel_fail={})
         E.SINGLE_RESTING.update(at=0, t=set())
         E.CFG["ltt_sizing_off"] = True; E.SZ_ST["rts"] = (0.0, None)
 
     def kalshi_send(method, path, body=None, params=None):
         params = params or {}
+        BR["calls"] += 1
         if method == "POST":
             assert path == E.ORDERS_V2, path
             if BR["post_err"]:
@@ -63,10 +64,18 @@ def build(E):
                 raise BR["cancel_err"]
             oid = path.rsplit("/", 1)[-1]
             BR["cancels"].append(oid)
-            if BR["orders"][oid]["status"] == "resting":
+            if BR["fill_on_cancel"] and BR["orders"][oid]["status"] == "resting":          # the order filled just as we asked to cancel it
+                BR["fill"][oid] = BR["orders"][oid]["n"] if BR["fill_on_cancel"] == "full" else 0.5
+                BR["orders"][oid]["status"] = "executed" if BR["fill_on_cancel"] == "full" else "canceled"
+            elif BR["orders"][oid]["status"] == "resting":
                 BR["orders"][oid]["status"] = "canceled"
             return {}
         if method == "GET" and re.fullmatch(r"/portfolio/orders/[^/]+", path):
+            if BR["state_err_skip"] > 0:
+                BR["state_err_skip"] -= 1
+            elif BR["state_err"] > 0:
+                BR["state_err"] -= 1
+                raise RuntimeError("429 rate limited")
             oid = path.rsplit("/", 1)[-1]
             o = BR["orders"][oid]
             f = BR["fill"].get(oid, 0)
@@ -97,7 +106,17 @@ def build(E):
     E.shared_flag = lambda key, default=True, strict=False: F["flag"] if key == "resting_take_profit" else True
     real_ka = E.kill_allows
     E.kill_allows = lambda key: (F["allflag"] if key == "resting_all_off" else real_ka(key))
-    E.live_posterior = lambda tk, side, pre, sc, now=None: dict(F["post"]) if F["post"] else None
+    def live_post(tk, side, pre, sc, now=None):
+        F["sides"].append(side)
+        return dict(F["post"]) if (F["post"] and side == "yes") else None                      # a NO-side ask would be a different bet: the fake answers only for YES
+    E.live_posterior = live_post
+    real_place = E.rts_place
+
+    def counting_place(tk, now, reprice=0):
+        if reprice:
+            BR["place_calls"] += 1                                         # only the re-price's own replacement counts (the scan may try and be refused by the floors)
+        return real_place(tk, now, reprice)
+    E.rts_place = counting_place
     E.pregame_fair = lambda tk: 0.5
     E.trading_paused = lambda: F["paused"]
     E.can_trade = lambda: F["can"]
@@ -137,7 +156,7 @@ def scenarios(E, label):
     now = time.time()
     cost_each = 0.40
     reset()
-    move_c, wait_s, cap = E.rts_hyst(0.02, E.rts_limits(now).get("scale"))
+    move_c, wait_s, cap = E.rts_hyst(0.02, 0.0)
 
     # ---- switch ON: every held single in play gets ONE ask though the old share is 0 (the old path would place nothing)
     reset(); F["held"] = held(T, T2, T3)
@@ -252,6 +271,74 @@ def scenarios(E, label):
     BR["list_err"] = True; F["post"] = {"p": 0.85, "evid": 0.0}
     E.rts_pass(now + wait_s + 5)
     R["orders_unreadable_no_new"] = len(BR["posts"]) == 1 and BR["conflicts"] == 0
+    # ---- A: the old order FILLED while we cancelled it: nothing new goes out (the position may be gone and the positions read lag), and no retry before the grace
+    reset(); E.rts_pass(now)
+    BR["fill_on_cancel"] = "full"; F["post"] = {"p": 0.80, "evid": 0.0}
+    n_pc = BR["place_calls"]
+    E.rts_pass(now + wait_s + 5)
+    R["filled_at_cancel_no_new_order"] = len(BR["posts"]) == 1 and BR["place_calls"] == n_pc and BR["conflicts"] == 0
+    E.rts_pass(now + wait_s + 6)
+    R["filled_no_scan_replace_in_grace"] = len(BR["posts"]) == 1
+    E.rts_pass(now + wait_s + 5 + E.RTS["fill_grace"] + 5)
+    R["after_grace_scan_may_rest_again"] = len(BR["posts"]) == 2
+    reset(); E.rts_pass(now)
+    BR["fill_on_cancel"] = "part"; F["post"] = {"p": 0.80, "evid": 0.0}
+    n_pc = BR["place_calls"]
+    E.rts_pass(now + wait_s + 5)
+    R["partial_fill_at_cancel_no_new_order"] = len(BR["posts"]) == 1 and BR["place_calls"] == n_pc
+    reset(); E.rts_pass(now)                                           # a fill seen on a normal poll starts the grace: no ask on that market for fill_grace
+    BR["fill"]["o1"] = 5.0
+    E.rts_pass(now + 40)
+    F["held"] = held(T)                                                # the positions read still shows the contracts (it lags)
+    E.rts_pass(now + 50)
+    R["fill_seen_then_lagging_positions_no_ask"] = len(BR["posts"]) == 1
+    # ---- an unconfirmed cancel never leads to a new order (the placement itself is not even tried)
+    reset(); E.rts_pass(now)
+    BR["cancel_err"] = RuntimeError("cancel failed"); F["post"] = {"p": 0.85, "evid": 0.0}
+    n_pc = BR["place_calls"]
+    E.rts_pass(now + wait_s + 5)
+    R["unconfirmed_cancel_no_place_call"] = BR["place_calls"] == n_pc and len(BR["posts"]) == 1
+    # ---- B: one 429 on the confirm read after a good DELETE does NOT trip the module; the next pass settles it; three in a row trip
+    reset(); E.rts_pass(now)
+    BR["state_err"] = 1; F["post"] = {"p": 0.85, "evid": 0.0}; BR["state_err_skip"] = 1      # the normal poll answers, so the 429 lands on the cancel's confirm read
+    E.rts_pass(now + wait_s + 5)
+    R["one_429_on_confirm_no_trip"] = not E.rts_load().get("tripped") and len(BR["posts"]) <= 2 and BR["conflicts"] == 0      # (the reconcile in the same pass sees Kalshi no longer lists the order and settles it)
+    E.rts_pass(now + wait_s + 6)
+    R["transient_then_settles"] = not E.rts_load().get("tripped") and len(live(E)) <= 1 and BR["conflicts"] == 0
+    reset(); E.rts_pass(now)
+    BR["cancel_err"] = RuntimeError("down"); BR["state_err"] = 99; F["post"] = {"p": 0.85, "evid": 0.0}; F["paused"] = True
+    for i in range(E.RTS["cancel_fail_max"] + 1):
+        E.rts_pass(now + 10 + i)
+    R["repeated_unconfirmed_trips"] = bool(E.rts_load().get("tripped"))
+    reset(); E.rts_pass(now)
+    BR["cancel_err"] = RuntimeError("down"); BR["state_err"] = 99; F["paused"] = True; E.RTS_ST["all_flag"] = (0.0, False)
+    F["allflag"] = False
+    E.rts_pass(now + 1)
+    R["off_trips_at_once_old_rule"] = bool(E.rts_load().get("tripped"))
+    # ---- C: Kalshi's account cooldown (a 429) skips the whole tick; the per-order reads are throttled
+    reset(); E.rts_pass(now)
+    F["cool"] = 30; c0 = BR["calls"]
+    E.rts_pass(now + 50)
+    R["cooldown_skips_tick"] = BR["calls"] == c0
+    reset(); F["held"] = held(T, T2, T3, "KXNBAGAME-26NOV19AAABBB-AAA", "KXNBAGAME-26NOV19CCCDDD-CCC", "KXNBAGAME-26NOV19EEEFFF-EEE", "KXNBAGAME-26NOV19GGGHHH-GGG")
+    E.RTS["poll_every"] = 0.0
+    for i in range(10):
+        E.rts_pass(now + i)
+    gets0 = BR["calls"]
+    E.rts_pass(now + 11)
+    R["polls_per_pass_cap"] = BR["calls"] - gets0 <= E.RTS["polls_per_pass"] + 4        # <= the capped state reads + the list + positions + score-free reads
+    # ---- D/E: size stays 1 even when sizing evidence would scale it; a 1-contract position works; only YES is asked about; the 1c margin is pinned
+    reset(); real_lim = E.rts_limits
+    E.rts_limits = lambda now_=None: {"max_live": 8, "share": 1.0, "size_max": 5, "scale": 1.0}
+    try:
+        E.rts_pass(now)
+    finally:
+        E.rts_limits = real_lim
+    R["size_stays_one"] = len(BR["posts"]) == 1 and BR["posts"][0]["count"] == "1.00"
+    reset(); F["held"] = held(T, cost="0.40", n="1.00"); E.rts_pass(now)
+    R["one_contract_position"] = len(BR["posts"]) == 1 and BR["posts"][0]["count"] == "1.00"
+    R["posterior_yes_only"] = bool(F["sides"]) and set(F["sides"]) == {"yes"}
+    R["floor_margin_pinned"] = E.RTS["floor_c"] == 1.0 and abs(E.rts_price(0.60, E.RTS["floor_c"]) - 0.65) < 1e-9
     # ---- switch OFF (the old behaviour): old share only (0 = nothing), old fixed price, never a re-price, orders from the new path taken down
     reset(); F["allflag"] = False; F["held"] = held(T, T2, T3)
     for i in range(5):
@@ -319,8 +406,17 @@ ok("rts-all: unreadable file = OFF", sw("bad") is False)
 
 # ---- MUTANTS
 MUT = [
-    ("double-sell: open-orders guard and re-price cancel both removed", [("            if rts_open_orders(tk):                                        # (1)", "            if False:  # (1)"),
-      ("    if not rts_cancel_one(coid, \"re-price %.2f to %.2f\" % (float(tr[\"price\"]), price), now):", "    if False:")], ("reprice_moves", "one_at_a_time")),
+    ("double-sell: open-orders guard removed and a re-price places after an unconfirmed cancel", [("            if rts_open_orders(tk):                                        # (1)", "            if False:  # (1)"),
+      ("    if not ok:\n        rts_cancel_fail(", "    if False:\n        rts_cancel_fail("),
+      ("    if st not in (\"canceled\", \"cancelled\", \"expired\") or filled is None or filled > float(tr.get(\"filled\") or 0) + 1e-9:", "    if False:")], ("unconfirmed_cancel_no_place_call", "one_at_a_time")),
+    ("re-price places even when the old order filled (and no fill grace)", [("    if st not in (\"canceled\", \"cancelled\", \"expired\") or filled is None or filled > float(tr.get(\"filled\") or 0) + 1e-9:", "    if False:"),
+      ("        if all_on and now - (RTS_ST.get(\"fill_at\") or {}).get(tk, 0) < RTS[\"fill_grace\"]:", "        if False:")], ("filled_at_cancel_no_new_order", "partial_fill_at_cancel_no_new_order")),
+    ("no fill grace after a fill (a lagging positions read can re-sell)", "        if all_on and now - (RTS_ST.get(\"fill_at\") or {}).get(tk, 0) < RTS[\"fill_grace\"]:", "        if False:", ("filled_no_scan_replace_in_grace", "fill_seen_then_lagging_positions_no_ask")),
+    ("one transient 429 trips the module", "        if c[coid] >= RTS[\"cancel_fail_max\"]:", "        if True:", ("one_429_on_confirm_no_trip",)),
+    ("an unconfirmed cancel never trips", "        if c[coid] >= RTS[\"cancel_fail_max\"]:", "        if False:", ("repeated_unconfirmed_trips",)),
+    ("switch off no longer trips at once", "        if not rts_all_on(now):\n            rts_trip(what, now)\n            return", "        if False:\n            return", ("off_trips_at_once_old_rule",)),
+    ("account cooldown does not skip the tick", "        if rts_all_on(now) and acct_cooldown_left() > 0:", "        if False:", ("cooldown_skips_tick",)),
+    ("size scales up with the biased evidence", "min(1 if rts_all_on(now) else int(rts_limits(now)[\"size_max\"]), held)", "min(int(rts_limits(now)[\"size_max\"]), held)", ("size_stays_one",)),
     ("below-cost rest: floor dropped from the target and the final guard", [("price = min(0.99, math.ceil(max(floor_p, res, float(book[\"ask\"])) * 100 - 1e-9) / 100.0)", "price = min(0.99, math.ceil(max(res, float(book[\"ask\"])) * 100 - 1e-9) / 100.0)"),
       ("        if price < floor_p - 1e-9:\n            return None, floor_p, \"no price under 99c clears cost and fees\"\n        return price, floor_p, None", "        return price, floor_p, None"),
       ("        if price <= float(book[\"bid\"]) or price < floor_p - 1e-9 or price - single_fee(price, n) < cost_each + single_fee(cost_each) - 1e-9:", "        if price <= float(book[\"bid\"]):")], ("low_post_rests_at_floor", "reprice_floor")),

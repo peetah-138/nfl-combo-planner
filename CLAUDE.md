@@ -3893,19 +3893,6 @@ watcher's `SYNCED`/`SET_KEYS`, settings.js; an unreadable switch means off) at a
   prints counts and ratios only. Tests: `t_resting_sells.py` (floors, body, double-sell guard, size cap, Pause/switch/expiry/stale/position cancels, yield,
   restart reconcile, NO-position trip, unclear outcome, fill counting, probe once, 15 source mutants), `t_resting_sell_report.py`.
 
-
-### Resting sells on EVERY single (`resting_all_off`, default off = feature ON; MONEY, needs Opus review)
-Extends the module above from a 5% slice to every held single that is in play, with a live price. Kill switch `resting_all_off` (strict, tri-state via
-`kill_allows`; unreadable = OFF = the old behaviour byte for byte; registered in `DEFAULTS`, `SHARED_KEYS`, `WATCHER_SYNCED`, the watcher's `SYNCED`/`SET_KEYS`,
-`switch()` and settings.js). Turning it off also takes down the orders it placed (`src` = "posterior").
-- **Price** (`rts_target`) = the cent that nets at least the live win chance + the loss-cut edge after fees (`rts_reserve`), never below the best ask, never
-  below cost + buy fee + `RTS["floor_c"]` (1c); no live chance and outside the old share = no order.
-- **Re-price** (`rts_reprice`, 'the spring'): only when the new price moves at least the minimum (spread and evidence derived, `rts_hyst`), the order has waited
-  the minimum time, the position is under its cap, and fewer than `rp_per_pass` re-prices were done this pass. The count is written BEFORE the cancel; the old
-  order is confirmed down before a new one goes out; an unconfirmed cancel trips the module. A re-price is logged as event `repriced` (not `canceled`) so
-  `rts_evidence` never reads it as an unfilled loss.
-- **Still true:** one order per position, `rts_yield` hands off to the active seller, Pause/game over/position gone cancel, the daily cash-out limit counts waiting
-  orders, combos stay on RFQ, `all_live_cap` (30) replaces `max_live`, per-order state reads are throttled to `poll_every`. Test: `t_resting_all.py`.
 ### In-game trading S2: small graduated live entries (`live_entry_trade`, #1105; MONEY, Opus money-reviewed)
 S2 is the live slice of in-game entries. It ships ENABLED behind its own kill switch `live_entry_trade` (default on; strict read, so a malformed value reads OFF; registered in `DEFAULTS`, `SHARED_KEYS`, `WATCHER_SYNCED`, the watcher `SYNCED` and `SET_KEYS`, and a plain-English row in `settings.js`). It needs `live_entry_shadow` on, because it only acts on strategies whose settled S1 record earned it.
 

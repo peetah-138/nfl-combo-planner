@@ -591,7 +591,7 @@ E.ROLE_BACKUP = False
 MUT = [
     ("double-sell guard removed", "            if rts_open_orders(tk):                                        # (1)", "            if False:                                        # (1)", ("dbl_other", "dbl_ours")),
     ("sized: floors not re-checked under the placement lock", "            why = floors(rts_load())                       # (0)", "            why = None                       # (0)", ("sized_floor_recheck",)),
-    ("size cap removed", "        n = min(int(rts_limits(now)[\"size_max\"]), held) ", "        n = int(rts_limits(now)[\"size_max\"]) ", ("size_cap",)),
+    ("size cap removed", "        n = min(1 if rts_all_on(now) else int(rts_limits(now)[\"size_max\"]), held)", "        n = 1 if rts_all_on(now) else int(rts_limits(now)[\"size_max\"])", ("size_cap",)),
     ("no-whole-contract check removed", [("        if not p or p[\"n\"] < 1:\n            return \"no whole YES contract held\"", "        if not p:\n            return \"no whole YES contract held\""), ("        if n < 1 or not p[\"cost\"] or p[\"cost\"] <= 0:", "        if not p[\"cost\"] or p[\"cost\"] <= 0:")], None, ("size_frac", "size_no_side")),
     ("Pause does not cancel", "    elif trading_paused():\n        reason = \"Pause is on\"", "    elif False:\n        reason = \"Pause is on\"", ("pause_cancels",)),
     ("kill switch does not cancel", "    if not rts_on(now):\n        reason = \"the switch is off\"", "    if False:\n        reason = \"the switch is off\"", ("kill_cancels",)),
