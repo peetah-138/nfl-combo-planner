@@ -15684,6 +15684,9 @@ def diagnose():
 CTX = {}   # this session's slate: games, combos, build id, pending offers
 
 
+_RTS_QUIET = threading.local()      # set on the resting-sell thread: its resting asks are not urgent, so they do not keep the recorders yielding (#1257)
+
+
 def kalshi_send(method, path, body=None, params=None):
     """Signed request with your key (used for buying). Returns JSON or None. Order writes go through the V2
     adapter below (same fields in, same answer shape out)."""
@@ -15693,7 +15696,7 @@ def kalshi_send(method, path, body=None, params=None):
         return hub_kalshi(method, path, body, params)
     confirm_backup_trade(method, path)
     note_app_order(method, path, body)
-    if method != "GET":
+    if method != "GET" and not getattr(_RTS_QUIET, "on", False):
         money_prio_note(PRIO_HOLD_ORDER)                  # (#1253) an order write is going out: recorders skip their next ticks
     if is_order_write(method, path):
         return _order_create(body) if method == "POST" else _order_cancel(path, params)
@@ -61054,7 +61057,7 @@ RTS = {"every": 5.0, "flag_every": 5.0, "scan_every": 20.0, "max_live": 3, "size
        "probe": True, "probe_price": 0.99, "probe_expire": 120.0, "salt": "rts-take-profit-v1", "file": None, "threads": [], "stop": None,
        # resting sells on ALL eligible singles (switch `resting_all_off`, default False = on). Every number here is a SAFETY CEILING or a floor of the hysteresis, not a
        # trading bar: the price comes from the live win chance and the re-price distance/wait/cap scale with the spread and the pooled evidence.
-       "all_live_cap": 30, "all_gap": 8.0, "all_scan_every": 8.0, "all_scan_tries": 3, "floor_c": 1.0, "poll_every": 30.0, "polls_per_pass": 5, "fill_grace": 120.0, "cancel_fail_max": 3, "rp_per_pass": 2,
+       "all_live_cap": 30, "all_gap": 8.0, "all_scan_every": 8.0, "all_scan_tries": 3, "floor_c": 1.0, "poll_every": 30.0, "polls_per_pass": 5, "fill_grace": 120.0, "cancel_fail_max": 3, "down_per_pass": 10, "rp_per_pass": 2,
        "rp_move_c": 2.0, "rp_move_extra_c": 2.0, "rp_base_s": 45.0, "rp_per_spread": 1500.0, "rp_extra_s": 60.0, "rp_hi_s": 300.0, "rp_cap_lo": 2, "rp_cap_span": 6}
 RTS_ST = {"flag": (0.0, False), "errors": 0, "err_by": {}, "last": 0.0, "last_scan": 0.0, "last_place": 0.0, "last_recon": 0.0, "booted": False, "tried": {},
           "yielded": {}, "logged": {}, "pos_ok": 0.0, "bad_logged": False}
@@ -61544,6 +61547,8 @@ def rts_finish(coid, status, filled, now, note=""):
         if not tr:
             return
         tk, price = tr["tk"], float(tr.get("price") or 0)
+        if str(status).lower() == "executed" and rts_all_on(now):          # 'executed' is a full fill even when Kalshi gave no (or a short) count: write the sold row and start the fill grace
+            filled = max(float(filled or 0), float(tr.get("n") or 0))
         if price <= 0 and tr.get("oid"):                                   # an adopted order has no price of ours: ask Kalshi for the real one
             try:
                 price = rts_order_price((kalshi_send("GET", "/portfolio/orders/%s" % tr["oid"]) or {}).get("order") or {}) or 0.0
@@ -61603,6 +61608,11 @@ def rts_cancel_state(coid, why, now):
             kalshi_send("DELETE", "/portfolio/orders/%s" % oid, params={"market_ticker": tk})
         except Exception as err:
             rts_err("cancel")                                              # not found / unknown: the read below decides
+            try:
+                if getattr(getattr(err, "response", None), "status_code", None) == 429 or getattr(err, "status", None) == 429:
+                    acct_cooldown_start(err)                               # this module's own 429 slows every caller, like anyone else's
+            except Exception:
+                pass
             console_note("resting take-profit: cancel of %s answered %s; checking" % (tk, type(err).__name__))
         st, filled = ltt_order_state(oid)
         if st in ("canceled", "cancelled", "executed", "expired"):
@@ -61621,6 +61631,8 @@ def rts_cancel_fail(coid, tk, what, now):
     try:
         if not rts_all_on(now):
             rts_trip(what, now)
+            return
+        if acct_cooldown_left() > 0:                                       # Kalshi is rate-limiting: that failure is the cooldown, not evidence the order is stuck
             return
         c = RTS_ST.setdefault("cancel_fail", {})
         c[coid] = c.get(coid, 0) + 1
@@ -61754,12 +61766,17 @@ def rts_manage(coid, tr, now, ctx):
             if not p or p["n"] < remaining - 1e-9:
                 reason = "the position is gone or smaller than the waiting order"
     if reason:
+        if ctx.get("down_left", 1) <= 0:                                   # at most `down_per_pass` take-downs per pass (a Pause with 30 orders is 2 requests each): the rest go next pass
+            return
+        ctx["down_left"] = ctx.get("down_left", 1) - 1
         if rts_cancel_one(coid, reason, now):
             RTS_ST.get("cancel_fail", {}).pop(coid, None)
             return
         rts_cancel_fail(coid, tk, "a waiting order on %s could not be taken down (%s)" % (tk, reason), now)
         return
     all_on = rts_all_on(now)
+    if all_on and ctx.get("quiet"):
+        return                                                             # no state read while the account is cooling: nothing here is a take-down
     if all_on:                                                             # many waiting orders: read each one's state at most every `poll_every` seconds (the reconcile still lists them all every pass)
         polled = RTS_ST.setdefault("polled", {})
         if now - polled.get(coid, 0.0) < RTS["poll_every"] or ctx.get("polls_left", RTS["polls_per_pass"]) <= 0:
@@ -61819,7 +61836,8 @@ def rts_reprice(coid, now, ctx):
         return                                                             # unconfirmed: nothing new goes out; the next pass / the reconcile settle the old one
     RTS_ST.get("cancel_fail", {}).pop(coid, None)
     if st not in ("canceled", "cancelled", "expired") or filled is None or filled > float(tr.get("filled") or 0) + 1e-9:
-        return                                                             # it FILLED (or filled in part, or the fill count is unknown): the position may be gone and the positions read may lag. Nothing new goes out; the scan retries after retry_s
+        RTS_ST.setdefault("fill_at", {})[tk] = now                         # it FILLED (or filled in part, or the fill count is unknown): the position may be gone and the positions read may lag. Nothing new goes out, and the grace holds the scan off too
+        return
     rts_place(tk, now, reprice=done + 1)
 
 
@@ -62007,6 +62025,18 @@ def rts_prune(now):
         rts_err("prune")
 
 
+def rts_quiet(now):
+    """True (resting_all_off ON only) while Kalshi is rate-limiting the shared account, or a sizing balance read is waiting on its own Retry-After or in flight:
+    this module then sends nothing it can put off (state polls, re-prices, the reconcile list, new asks). Take-downs (Pause, position gone, caps, tripped, switch
+    off) and the opposite-bet check NEVER wait: a post-only ask left up after its position is gone can open a NO bet. Never raises."""
+    try:
+        if not rts_all_on(now):
+            return False
+        return acct_cooldown_left() > 0 or BAL_COOL["until"] > time.monotonic() or _BAL_FLIGHT.locked()
+    except Exception:
+        return False
+
+
 def rts_pass(now=None):
     """One round: manage every waiting order, reconcile with Kalshi (always at start), the opposite-bet check, the combo probe, then look for a new one.
     Never raises. Returns the number of placements tried."""
@@ -62016,8 +62046,7 @@ def rts_pass(now=None):
             d = rts_load()
         except LttStateUnreadable:
             return 0
-        if rts_all_on(now) and acct_cooldown_left() > 0:                   # Kalshi is rate-limiting the account: money paths come first, this tick is skipped
-            return 0
+        quiet = rts_quiet(now)                                             # Kalshi is rate-limiting the account (or the sizing read is waiting): only TAKE-DOWNS and the opposite-bet check run; no polls, re-prices, reconcile or new asks
         live = rts_state_live(d)
         pos = None
         if live or (d["orders"] and now - RTS_ST.get("last_trip", 0) > 60):
@@ -62028,7 +62057,7 @@ def rts_pass(now=None):
                 rts_err("trip-check")
                 pos = None
             d = rts_load()
-        ctx = {"d": d, "pos": pos, "rp_left": RTS["rp_per_pass"]}
+        ctx = {"d": d, "pos": pos, "rp_left": RTS["rp_per_pass"], "quiet": quiet, "down_left": RTS["down_per_pass"]}
         for coid, tr in list(rts_state_live(d).items()):
             try:
                 if tr.get("state") == "resting":
@@ -62036,7 +62065,7 @@ def rts_pass(now=None):
             except Exception:
                 rts_err("manage")
         d = rts_load()
-        if not RTS_ST["booted"] or rts_state_live(d) or rts_check_recent(d, now) or now - RTS_ST["last_recon"] > RTS["recon_every"]:
+        if not quiet and (not RTS_ST["booted"] or rts_state_live(d) or rts_check_recent(d, now) or now - RTS_ST["last_recon"] > RTS["recon_every"]):
             try:
                 rts_reconcile(now, d)
                 RTS_ST["booted"] = True
@@ -62044,7 +62073,7 @@ def rts_pass(now=None):
                 rts_err("reconcile")
             d = rts_load()
         n = 0
-        if rts_on(now) and not d.get("tripped"):
+        if rts_on(now) and not d.get("tripped") and not quiet:
             if not d.get("probe") and now - RTS_ST.get("last_probe", 0) >= RTS["scan_every"]:
                 RTS_ST["last_probe"] = now
                 try:
@@ -62067,6 +62096,7 @@ def rts_pass(now=None):
 
 
 def rts_loop(stop):
+    _RTS_QUIET.on = True
     while not stop.is_set():
         try:
             rts_pass()

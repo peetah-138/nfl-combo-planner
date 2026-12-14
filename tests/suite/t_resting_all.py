@@ -33,7 +33,7 @@ def build(E):
 
     def reset():
         _n[0] += 1
-        BR.clear(); BR.update(orders={}, posts=[], cancels=[], post_err=None, cancel_err=None, list_err=False, fill={}, conflicts=0, fill_on_cancel=None, state_err=0, state_err_skip=0, calls=0, place_calls=0)
+        BR.clear(); BR.update(orders={}, posts=[], cancels=[], post_err=None, cancel_err=None, list_err=False, fill={}, conflicts=0, fill_on_cancel=None, state_err=0, state_err_skip=0, fill_none=False, calls=0, place_calls=0)
         F.clear(); F.update(flag=True, allflag=True, paused=False, can=True, cool=0, lim=50, sold=0, restr=False, hold=False, unsure=False, hands=False, manual=False,
                             own=False, selfsell=set(), iced=False, score={"state": "in"}, sides=[], book={"bid": 0.50, "ask": 0.52}, pos_err=False, post={"p": 0.70, "evid": 0.0},
                             held=held(T))
@@ -65,8 +65,9 @@ def build(E):
             oid = path.rsplit("/", 1)[-1]
             BR["cancels"].append(oid)
             if BR["fill_on_cancel"] and BR["orders"][oid]["status"] == "resting":          # the order filled just as we asked to cancel it
-                BR["fill"][oid] = BR["orders"][oid]["n"] if BR["fill_on_cancel"] == "full" else 0.5
-                BR["orders"][oid]["status"] = "executed" if BR["fill_on_cancel"] == "full" else "canceled"
+                if BR["fill_on_cancel"] != "nocount":
+                    BR["fill"][oid] = BR["orders"][oid]["n"] if BR["fill_on_cancel"] == "full" else 0.5
+                BR["orders"][oid]["status"] = "executed" if BR["fill_on_cancel"] in ("full", "nocount") else "canceled"
             elif BR["orders"][oid]["status"] == "resting":
                 BR["orders"][oid]["status"] = "canceled"
             return {}
@@ -79,8 +80,10 @@ def build(E):
             oid = path.rsplit("/", 1)[-1]
             o = BR["orders"][oid]
             f = BR["fill"].get(oid, 0)
-            if f >= o["n"]:
+            if f >= o["n"] and o["status"] != "executed":
                 o["status"] = "executed"
+            if BR["fill_none"]:
+                return {"order": {"order_id": oid, "status": o["status"], "yes_price_dollars": o["px"]}}      # Kalshi gave no fill count
             return {"order": {"order_id": oid, "status": o["status"], "fill_count_fp": "%.2f" % f, "yes_price_dollars": o["px"]}}
         if method == "GET" and path == "/portfolio/orders":
             if BR["list_err"]:
@@ -315,18 +318,71 @@ def scenarios(E, label):
     F["allflag"] = False
     E.rts_pass(now + 1)
     R["off_trips_at_once_old_rule"] = bool(E.rts_load().get("tripped"))
-    # ---- C: Kalshi's account cooldown (a 429) skips the whole tick; the per-order reads are throttled
+    # ---- C: Kalshi's account cooldown (a 429): nothing that can wait is sent (no state reads, re-prices, list or new asks), but TAKE-DOWNS and the opposite-bet check still run
     reset(); E.rts_pass(now)
-    F["cool"] = 30; c0 = BR["calls"]
-    E.rts_pass(now + 50)
-    R["cooldown_skips_tick"] = BR["calls"] == c0
+    F["cool"] = 30; c0 = BR["calls"]; F["post"] = {"p": 0.90, "evid": 0.0}
+    E.rts_pass(now + wait_s + 50)
+    R["cooldown_skips_tick"] = BR["calls"] == c0 and len(BR["posts"]) == 1 and BR["cancels"] == []
+    reset(); F["held"] = held(T, T2); F["cool"] = 30
+    for i in range(4):
+        E.rts_pass(now + i)
+    R["cooldown_no_new_asks"] = len(BR["posts"]) == 0
+    reset(); E.rts_pass(now)
+    F["cool"] = 30; F["paused"] = True; E.rts_pass(now + 1)
+    R["cooldown_pause_still_cancels"] = BR["cancels"] == ["o1"] and len(live(E)) == 0
+    reset(); E.rts_pass(now)
+    F["cool"] = 30; F["held"] = []; E.rts_pass(now + 1)
+    R["cooldown_position_gone_cancels"] = BR["cancels"] == ["o1"] and len(live(E)) == 0
+    reset(); E.rts_pass(now)
+    F["cool"] = 30; F["held"] = held(T, cost="2.00", n="-3.00"); E.rts_pass(now + 1)
+    R["cooldown_opposite_position_trips"] = bool(E.rts_load().get("tripped")) and BR["cancels"] == ["o1"]
+    reset(); E.rts_pass(now)
+    F["cool"] = 30; F["allflag"] = False; E.RTS_ST["all_flag"] = (0.0, False); c0 = BR["calls"]; E.rts_pass(now + 1)
+    R["off_ignores_cooldown_like_old"] = BR["calls"] > c0                   # switch OFF: the old behaviour, the cooldown never skips anything here
+    # a cancel that fails while Kalshi is rate-limiting is the cooldown, not a stuck order: it never counts toward tripping
+    reset(); E.rts_pass(now)
+    BR["cancel_err"] = RuntimeError("down"); BR["state_err"] = 99; F["paused"] = True; F["cool"] = 30
+    for i in range(E.RTS["cancel_fail_max"] + 2):
+        E.rts_pass(now + 10 + i)
+    R["cooldown_failures_do_not_trip"] = not E.rts_load().get("tripped")
+    # at most down_per_pass take-downs per pass: a Pause with many orders does not send them all at once
+    reset(); F["held"] = held(T, T2, T3); E.RTS["down_per_pass"] = 2
+    for i in range(4):
+        E.rts_pass(now + i)
+    F["paused"] = True; E.rts_pass(now + 10)
+    R["take_downs_capped_per_pass"] = len(BR["cancels"]) == 2 and len(live(E)) == 1
+    E.rts_pass(now + 11)
+    R["capped_take_downs_finish_next_pass"] = len(BR["cancels"]) == 3 and len(live(E)) == 0
+    E.RTS["down_per_pass"] = 10
+    # an executed order with NO fill count is a full fill: a sold row is written, the grace starts, nothing new goes out
+    reset(); E.rts_pass(now)
+    BR["fill_on_cancel"] = "nocount"; F["post"] = {"p": 0.90, "evid": 0.0}; n_pc = BR["place_calls"]
+    E.rts_pass(now + wait_s + 5)
+    E.rts_pass(now + wait_s + 6)
+    R["executed_no_count_is_a_fill"] = (len(BR["posts"]) == 1 and BR["place_calls"] == n_pc and any(r.get("result") == "sold" for r in LOG)
+                                        and bool(E.RTS_ST["fill_at"].get(T)))
+    # an unknown fill count on the confirm read: nothing new goes out and the grace starts
+    reset(); E.rts_pass(now)
+    BR["fill_none"] = True; F["post"] = {"p": 0.90, "evid": 0.0}; n_pc = BR["place_calls"]
+    E.rts_pass(now + wait_s + 5)
+    R["unknown_fill_count_no_new_order"] = len(BR["posts"]) == 1 and BR["place_calls"] == n_pc and bool(E.RTS_ST["fill_at"].get(T))
+    # the module's own 429 on a cancel starts the shared cooldown
+    reset(); E.rts_pass(now)
+    started = []
+    real_start = E.acct_cooldown_start
+    E.acct_cooldown_start = lambda err, now_=None: started.append(1) or 5.0
+    class E429(Exception):
+        status = 429
+    BR["cancel_err"] = E429("slow down"); F["paused"] = True; E.rts_pass(now + 1)
+    E.acct_cooldown_start = real_start
+    R["own_429_starts_cooldown"] = bool(started)
     reset(); F["held"] = held(T, T2, T3, "KXNBAGAME-26NOV19AAABBB-AAA", "KXNBAGAME-26NOV19CCCDDD-CCC", "KXNBAGAME-26NOV19EEEFFF-EEE", "KXNBAGAME-26NOV19GGGHHH-GGG")
     E.RTS["poll_every"] = 0.0
     for i in range(10):
         E.rts_pass(now + i)
     gets0 = BR["calls"]
     E.rts_pass(now + 11)
-    R["polls_per_pass_cap"] = BR["calls"] - gets0 <= E.RTS["polls_per_pass"] + 4        # <= the capped state reads + the list + positions + score-free reads
+    R["polls_per_pass_cap"] = BR["calls"] - gets0 <= E.RTS["polls_per_pass"] + 1        # <= the capped state reads + the list + positions + score-free reads
     # ---- D/E: size stays 1 even when sizing evidence would scale it; a 1-contract position works; only YES is asked about; the 1c margin is pinned
     reset(); real_lim = E.rts_limits
     E.rts_limits = lambda now_=None: {"max_live": 8, "share": 1.0, "size_max": 5, "scale": 1.0}
@@ -415,7 +471,14 @@ MUT = [
     ("one transient 429 trips the module", "        if c[coid] >= RTS[\"cancel_fail_max\"]:", "        if True:", ("one_429_on_confirm_no_trip",)),
     ("an unconfirmed cancel never trips", "        if c[coid] >= RTS[\"cancel_fail_max\"]:", "        if False:", ("repeated_unconfirmed_trips",)),
     ("switch off no longer trips at once", "        if not rts_all_on(now):\n            rts_trip(what, now)\n            return", "        if False:\n            return", ("off_trips_at_once_old_rule",)),
-    ("account cooldown does not skip the tick", "        if rts_all_on(now) and acct_cooldown_left() > 0:", "        if False:", ("cooldown_skips_tick",)),
+    ("account cooldown never quiets the module", "        return acct_cooldown_left() > 0 or BAL_COOL[\"until\"] > time.monotonic() or _BAL_FLIGHT.locked()", "        return False", ("cooldown_skips_tick", "cooldown_no_new_asks")),
+    ("account cooldown skips the take-downs too", "        reason = \"Pause is on\"", "        reason = \"Pause is on\" if not rts_quiet(now) else None", ("cooldown_pause_still_cancels",)),
+    ("cooldown skips the opposite-bet check", "                pos = rts_trip_check(d, now)", "                pos = None if quiet else rts_trip_check(d, now)", ("cooldown_opposite_position_trips",)),
+    ("no cap on take-downs per pass", "        if ctx.get(\"down_left\", 1) <= 0:", "        if False:", ("take_downs_capped_per_pass",)),
+    ("cancel failures during a cooldown count toward the trip", "        if acct_cooldown_left() > 0:                                       # Kalshi is rate-limiting: that failure", "        if False:                                       # Kalshi is rate-limiting: that failure", ("cooldown_failures_do_not_trip",)),
+    ("executed without a count is not treated as a fill", "            filled = max(float(filled or 0), float(tr.get(\"n\") or 0))", "            pass", ("executed_no_count_is_a_fill",)),
+    ("an unknown fill count is treated as unchanged", "or filled is None or filled > float(tr.get(\"filled\") or 0) + 1e-9:", "or filled > float(tr.get(\"filled\") or 0) + 1e-9:", ("unknown_fill_count_no_new_order",)),
+    ("own 429 does not start the cooldown", "                    acct_cooldown_start(err)                               # this module's own 429", "                    pass                               # this module's own 429", ("own_429_starts_cooldown",)),
     ("size scales up with the biased evidence", "min(1 if rts_all_on(now) else int(rts_limits(now)[\"size_max\"]), held)", "min(int(rts_limits(now)[\"size_max\"]), held)", ("size_stays_one",)),
     ("below-cost rest: floor dropped from the target and the final guard", [("price = min(0.99, math.ceil(max(floor_p, res, float(book[\"ask\"])) * 100 - 1e-9) / 100.0)", "price = min(0.99, math.ceil(max(res, float(book[\"ask\"])) * 100 - 1e-9) / 100.0)"),
       ("        if price < floor_p - 1e-9:\n            return None, floor_p, \"no price under 99c clears cost and fees\"\n        return price, floor_p, None", "        return price, floor_p, None"),
