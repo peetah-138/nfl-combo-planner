@@ -33,7 +33,7 @@ def build(E):
 
     def reset():
         _n[0] += 1
-        BR.clear(); BR.update(orders={}, posts=[], cancels=[], post_err=None, cancel_err=None, list_err=False, fill={}, conflicts=0, fill_on_cancel=None, state_err=0, state_err_skip=0, fill_none=False, calls=0, place_calls=0)
+        BR.clear(); BR.update(orders={}, posts=[], cancels=[], post_err=None, cancel_err=None, list_err=False, fill={}, conflicts=0, fill_on_cancel=None, state_err=0, state_err_skip=0, fill_none=False, cancel_tried=[], calls=0, place_calls=0)
         F.clear(); F.update(flag=True, allflag=True, paused=False, can=True, cool=0, lim=50, sold=0, restr=False, hold=False, unsure=False, hands=False, manual=False,
                             own=False, selfsell=set(), iced=False, score={"state": "in"}, sides=[], book={"bid": 0.50, "ask": 0.52}, pos_err=False, post={"p": 0.70, "evid": 0.0},
                             held=held(T))
@@ -42,7 +42,7 @@ def build(E):
                      all_live_cap=30, retry_s=0.0, probe=False, poll_every=0.0, rp_per_pass=2)
         E.LTT.update(file=os.path.join(TMP, "lta_%d.json" % _n[0]))
         E.RTS_ST.update(flag=(0.0, False), all_flag=(0.0, False), errors=0, err_by={}, last=0.0, last_scan=0.0, last_place=0.0, last_recon=0.0, booted=False, tried={},
-                        yielded={}, logged={}, pos_ok=time.time() + 10000, bad_logged=False, last_probe=0.0, last_trip=0.0, polled={}, fill_at={}, cancel_fail={})
+                        yielded={}, logged={}, pos_ok=time.time() + 10000, bad_logged=False, last_probe=0.0, last_trip=0.0, polled={}, fill_at={}, cancel_fail={}, pass_429=False, rot=0)
         E.SINGLE_RESTING.update(at=0, t=set())
         E.CFG["auto_sell"] = True
         E.CFG["ltt_sizing_off"] = True; E.SZ_ST["rts"] = (0.0, None)
@@ -61,6 +61,7 @@ def build(E):
             BR["orders"][oid] = {"n": float(body["count"]), "status": "resting", "tk": body["ticker"], "coid": body.get("client_order_id"), "px": body.get("price")}
             return {"order": {"order_id": oid, "fill_count_fp": "0.00", "remaining_count_fp": body["count"], "status": "resting"}}
         if method == "DELETE":
+            BR["cancel_tried"].append(path.rsplit("/", 1)[-1])
             if BR["cancel_err"]:
                 raise BR["cancel_err"]
             oid = path.rsplit("/", 1)[-1]
@@ -105,6 +106,7 @@ def build(E):
             raise RuntimeError("positions unreadable")
         return [dict(h) for h in F["held"]]
 
+    E._real_ks = E.kalshi_send
     E.kalshi_send = kalshi_send
     E._positions_strict = positions
     E.shared_flag = lambda key, default=True, strict=False: F["flag"] if key == "resting_take_profit" else True
@@ -367,16 +369,96 @@ def scenarios(E, label):
     BR["fill_none"] = True; F["post"] = {"p": 0.90, "evid": 0.0}; n_pc = BR["place_calls"]
     E.rts_pass(now + wait_s + 5)
     R["unknown_fill_count_no_new_order"] = len(BR["posts"]) == 1 and BR["place_calls"] == n_pc and bool(E.RTS_ST["fill_at"].get(T))
-    # the module's own 429 on a cancel starts the shared cooldown
-    reset(); E.rts_pass(now)
-    started = []
-    real_start = E.acct_cooldown_start
-    E.acct_cooldown_start = lambda err, now_=None: started.append(1) or 5.0
+    # the module's own 429 on a cancel starts the shared cooldown WITH Kalshi's Retry-After (a real cancel 429 arrives as KalshiRefused: .status, no .response)
     class E429(Exception):
         status = 429
+        retry_after = "30"
+    started = []
+    real_start = E.acct_cooldown_start
+    E.acct_cooldown_start = lambda err, now_=None: started.append(str(err.response.headers.get("Retry-After")) if getattr(err, "response", None) else None) or 5.0
+    reset(); E.rts_pass(now)
     BR["cancel_err"] = E429("slow down"); F["paused"] = True; E.rts_pass(now + 1)
+    R["own_429_starts_cooldown"] = started == ["30"]
+    # with the switch OFF nothing of this applies: no cooldown from this module, as before
+    del started[:]
+    reset(); E.rts_pass(now)
+    F["allflag"] = False; E.RTS_ST["all_flag"] = (0.0, False); BR["cancel_err"] = E429("slow down"); F["paused"] = True; E.rts_pass(now + 1)
+    R["off_own_429_no_cooldown"] = started == []
+    # after a 429 on a take-down no more go out in that pass; the next pass starts where this one stopped (the cap must not always spare the same orders)
+    reset(); F["held"] = held(T, T2, T3)
+    for i in range(4):
+        E.rts_pass(now + i)
+    BR["cancel_err"] = E429("slow down"); F["paused"] = True; BR["cancel_tried"] = []
+    E.rts_pass(now + 10)
+    R["stop_take_downs_after_429"] = len(BR["cancel_tried"]) == 1
     E.acct_cooldown_start = real_start
-    R["own_429_starts_cooldown"] = bool(started)
+    reset(); F["held"] = held(T, T2, T3, "KXNBAGAME-26NOV19AAABBB-AAA"); E.RTS["down_per_pass"] = 2
+    for i in range(5):
+        E.rts_pass(now + i)
+    BR["cancel_err"] = RuntimeError("down"); F["paused"] = True; BR["cancel_tried"] = []; BR["state_err"] = 99
+    E.rts_pass(now + 10); E.rts_pass(now + 11)
+    R["take_down_start_rotates"] = len(set(BR["cancel_tried"])) == 4 and len(BR["cancel_tried"]) == 4
+    E.RTS["down_per_pass"] = 10
+    # with the switch OFF the old rules: no per-pass cap, no stop after a 429 (all the orders it placed come down in one pass)
+    reset(); F["held"] = held(T, T2, T3)
+    for i in range(4):
+        E.rts_pass(now + i)
+    E.RTS["down_per_pass"] = 1; F["allflag"] = False; E.RTS_ST["all_flag"] = (0.0, False); F["paused"] = True
+    E.rts_pass(now + 10)
+    R["off_has_no_take_down_cap"] = len(BR["cancels"]) == 3
+    E.RTS["down_per_pass"] = 10
+    # a failed take-down during a cooldown with the switch OFF still trips at once (the old rule)
+    reset(); E.rts_pass(now)
+    BR["cancel_err"] = RuntimeError("down"); BR["state_err"] = 99; F["paused"] = True; F["cool"] = 30
+    F["allflag"] = False; E.RTS_ST["all_flag"] = (0.0, False)
+    E.rts_pass(now + 1)
+    R["off_failed_take_down_in_cooldown_trips"] = bool(E.rts_load().get("tripped"))
+    # the other reasons to stay quiet: the sizing read cooling or in flight, any money-path call going out
+    reset(); F["held"] = held(T, T2); E.BAL_COOL["until"] = time.monotonic() + 100
+    for i in range(3):
+        E.rts_pass(now + i)
+    R["bal_cool_no_new_asks"] = len(BR["posts"]) == 0
+    E.BAL_COOL["until"] = 0.0
+    reset(); F["held"] = held(T, T2)
+    E._BAL_FLIGHT.acquire()
+    try:
+        for i in range(3):
+            E.rts_pass(now + i)
+        R["bal_flight_no_new_asks"] = len(BR["posts"]) == 0
+    finally:
+        E._BAL_FLIGHT.release()
+    reset(); F["held"] = held(T, T2)
+    real_mpa = E.money_prio_active
+    E.money_prio_active = lambda: True
+    try:
+        for i in range(3):
+            E.rts_pass(now + i)
+        R["money_prio_no_new_asks"] = len(BR["posts"]) == 0
+        reset(); E.money_prio_active = real_mpa; E.rts_pass(now)
+        E.money_prio_active = lambda: True
+        F["paused"] = True; E.rts_pass(now + 1)
+        R["money_prio_pause_still_cancels"] = BR["cancels"] == ["o1"]
+    finally:
+        E.money_prio_active = real_mpa
+    # this module's own writes do not keep the recorders yielding, but only with the switch ON
+    saved = (E.kalshi_send, E.role_backup, E.hub_up, E.confirm_backup_trade, E.note_app_order, E._order_create, E.balance_prio_on)
+    E.kalshi_send = E._real_ks
+    E.role_backup = lambda: False; E.hub_up = lambda: False; E.confirm_backup_trade = lambda *a, **k: None; E.note_app_order = lambda *a, **k: None
+    E._order_create = lambda body: {}; E.balance_prio_on = lambda: True
+    try:
+        reset(); E.PRIO["until"] = 0.0; E._RTS_QUIET.on = True
+        E.kalshi_send("POST", E.ORDERS_V2, {"ticker": T})
+        R["rts_write_does_not_hold_recorders"] = E.PRIO["until"] == 0.0
+        F["allflag"] = False; E.RTS_ST["all_flag"] = (0.0, False)
+        E.kalshi_send("POST", E.ORDERS_V2, {"ticker": T})
+        R["off_rts_write_holds_recorders_as_before"] = E.PRIO["until"] > 0.0
+        reset(); E.PRIO["until"] = 0.0; E._RTS_QUIET.on = False
+        E.kalshi_send("POST", E.ORDERS_V2, {"ticker": T})
+        R["other_threads_write_holds_recorders"] = E.PRIO["until"] > 0.0
+    finally:
+        E._RTS_QUIET.on = False
+        (E.kalshi_send, E.role_backup, E.hub_up, E.confirm_backup_trade, E.note_app_order, E._order_create, E.balance_prio_on) = saved
+        E.PRIO["until"] = 0.0
     reset(); F["held"] = held(T, T2, T3, "KXNBAGAME-26NOV19AAABBB-AAA", "KXNBAGAME-26NOV19CCCDDD-CCC", "KXNBAGAME-26NOV19EEEFFF-EEE", "KXNBAGAME-26NOV19GGGHHH-GGG")
     E.RTS["poll_every"] = 0.0
     for i in range(10):
@@ -472,14 +554,26 @@ MUT = [
     ("one transient 429 trips the module", "        if c[coid] >= RTS[\"cancel_fail_max\"]:", "        if True:", ("one_429_on_confirm_no_trip",)),
     ("an unconfirmed cancel never trips", "        if c[coid] >= RTS[\"cancel_fail_max\"]:", "        if False:", ("repeated_unconfirmed_trips",)),
     ("switch off no longer trips at once", "        if not rts_all_on(now):\n            rts_trip(what, now)\n            return", "        if False:\n            return", ("off_trips_at_once_old_rule",)),
-    ("account cooldown never quiets the module", "        return acct_cooldown_left() > 0 or BAL_COOL[\"until\"] > time.monotonic() or _BAL_FLIGHT.locked()", "        return False", ("cooldown_skips_tick", "cooldown_no_new_asks")),
+    ("account cooldown never quiets the module", "        return acct_cooldown_left() > 0 or BAL_COOL[\"until\"] > time.monotonic() or _BAL_FLIGHT.locked() or money_prio_active()", "        return False", ("cooldown_skips_tick", "cooldown_no_new_asks")),
+    ("the sizing read cooling is ignored", "BAL_COOL[\"until\"] > time.monotonic() or ", "", ("bal_cool_no_new_asks",)),
+    ("the sizing read in flight is ignored", " or _BAL_FLIGHT.locked()", "", ("bal_flight_no_new_asks",)),
+    ("money-path priority is ignored", " or money_prio_active()", "", ("money_prio_no_new_asks",)),
+    ("scan and probe run while quiet", "        if rts_on(now) and not d.get(\"tripped\") and not quiet:", "        if rts_on(now) and not d.get(\"tripped\"):", ("cooldown_no_new_asks", "bal_cool_no_new_asks")),
+    ("this module's writes keep recorders yielding", "    if method != \"GET\" and not (getattr(_RTS_QUIET, \"on\", False) and rts_all_on(time.time())):", "    if method != \"GET\":", ("rts_write_does_not_hold_recorders",)),
+    ("the quiet writes ignore the switch", "(getattr(_RTS_QUIET, \"on\", False) and rts_all_on(time.time()))", "getattr(_RTS_QUIET, \"on\", False)", ("off_rts_write_holds_recorders_as_before",)),
+    ("a cooldown check ahead of the switch-off trip", "        if not rts_all_on(now):\n            rts_trip(what, now)\n            return\n        if acct_cooldown_left() > 0:", "        if acct_cooldown_left() > 0:\n            return\n        if not rts_all_on(now):\n            rts_trip(what, now)\n            return\n        if False:", ("off_failed_take_down_in_cooldown_trips",)),
+    ("take-downs keep going after a 429", "RTS_ST.get(\"pass_429\") or ", "", ("stop_take_downs_after_429",)),
+    ("take-down start never rotates", "            RTS_ST[\"rot\"] = int(RTS_ST.get(\"rot\", 0)) + int(ctx.get(\"down_tried\", 0))", "            pass", ("take_down_start_rotates",)),
+    ("the take-down cap applies with the switch off", "\"down_left\": RTS[\"down_per_pass\"] if all_on else 10 ** 9}", "\"down_left\": RTS[\"down_per_pass\"]}", ("off_has_no_take_down_cap",)),
+    ("own 429 starts a cooldown with the switch off", "if rts_all_on(now) and (getattr(err, \"status\", None) == 429", "if (getattr(err, \"status\", None) == 429", ("off_own_429_no_cooldown",)),
     ("account cooldown skips the take-downs too", "        reason = \"Pause is on\"", "        reason = \"Pause is on\" if not rts_quiet(now) else None", ("cooldown_pause_still_cancels",)),
     ("cooldown skips the opposite-bet check", "                pos = rts_trip_check(d, now)", "                pos = None if quiet else rts_trip_check(d, now)", ("cooldown_opposite_position_trips",)),
-    ("no cap on take-downs per pass", "        if ctx.get(\"down_left\", 1) <= 0:", "        if False:", ("take_downs_capped_per_pass",)),
+    ("no cap on take-downs per pass", "RTS_ST.get(\"pass_429\") or ctx.get(\"down_left\", 1) <= 0", "RTS_ST.get(\"pass_429\")", ("take_downs_capped_per_pass",)),
     ("cancel failures during a cooldown count toward the trip", "        if acct_cooldown_left() > 0:                                       # Kalshi is rate-limiting: that failure", "        if False:                                       # Kalshi is rate-limiting: that failure", ("cooldown_failures_do_not_trip",)),
     ("executed without a count is not treated as a fill", "            filled = max(float(filled or 0), float(tr.get(\"n\") or 0))", "            pass", ("executed_no_count_is_a_fill",)),
     ("an unknown fill count is treated as unchanged", "or filled is None or filled > float(tr.get(\"filled\") or 0) + 1e-9:", "or filled > float(tr.get(\"filled\") or 0) + 1e-9:", ("unknown_fill_count_no_new_order",)),
-    ("own 429 does not start the cooldown", "                    acct_cooldown_start(err)                               # this module's own 429", "                    pass                               # this module's own 429", ("own_429_starts_cooldown",)),
+    ("own 429 does not start the cooldown", "                    acct_cooldown_start(cool_err) ", "                    pass ", ("own_429_starts_cooldown",)),
+    ("the cooldown ignores Kalshi's Retry-After", "                        cool_err = RuntimeError(\"429\")", "                        cool_err = err; ra = None; _ = RuntimeError(\"429\")", ("own_429_starts_cooldown",)),
     ("size scales up with the biased evidence", "min(1 if rts_all_on(now) else int(rts_limits(now)[\"size_max\"]), held)", "min(int(rts_limits(now)[\"size_max\"]), held)", ("size_stays_one",)),
     ("below-cost rest: floor dropped from the target and the final guard", [("price = min(0.99, math.ceil(max(floor_p, res, float(book[\"ask\"])) * 100 - 1e-9) / 100.0)", "price = min(0.99, math.ceil(max(res, float(book[\"ask\"])) * 100 - 1e-9) / 100.0)"),
       ("        if price < floor_p - 1e-9:\n            return None, floor_p, \"no price under 99c clears cost and fees\"\n        return price, floor_p, None", "        return price, floor_p, None"),
