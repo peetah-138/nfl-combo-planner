@@ -3528,12 +3528,17 @@ def acct_share_borrow(max_age, now=None):
             return None
         if e["at"] <= (ACCT_CACHE.get("at") or 0):
             return None
-        value = copy.deepcopy(e["value"])
+        value = copy.deepcopy(e["value"])                     # both copies first, so nothing is written between the last gen check and the writes
+        pos = copy.deepcopy(e["pos"])
+        if ACCT_SHARE["gen"] != e["gen"] or money_seen() != e["money"]:
+            return None                                       # money moved while copying: nothing written yet
         ACCT_CACHE.update(at=e["at"], value=value)
-        if float(ACCT_POS.get("read_at") or 0) < float(e["pos"].get("read_at") or 0):
-            ACCT_POS.update(copy.deepcopy(e["pos"]))
-        if ACCT_SHARE["gen"] != e["gen"]:                     # money moved while the borrow was being made: drop it again, send a read instead
+        if float(ACCT_POS.get("read_at") or 0) < float(pos.get("read_at") or 0):
+            ACCT_POS.update(pos)
+        if ACCT_SHARE["gen"] != e["gen"]:                     # money moved DURING the writes (a sale zeroed the caches): take every borrowed piece back
             ACCT_CACHE["at"] = 0
+            ACCT_POS["at"] = 0                                # the sale's own zeroing must stand: no pre-sale positions memory survives a borrow
+            SINGLES["at"] = 0
             return None
         bal_share_note("borrow")
         return value
@@ -4074,7 +4079,7 @@ def fetch_account(max_age=60, every_league=False, urgent=False, flight_wait=45, 
                     held_back = ACCT_HUB_STALE["v"]
                     ACCT_CACHE.update(at=0 if held_back else read_began, value=value)
                     ACCT_HUB_STALE["v"] = False
-                    if not held_back and not hub_up():
+                    if not held_back and not guard and bal_share_on() and not hub_up():     # a guard/sell read never pays for the offer's copy
                         acct_share_publish(value, read_began, share_gen, share_money)
         finally:
             if flight:

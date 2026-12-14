@@ -176,6 +176,31 @@ def scenario():
     E1.fetch_account(max_age=60, every_league=True)
     E2.fetch_account(max_age=60, every_league=True, since=time.time() - 120)
     c["C1b a since read (even with a max_age) never borrows"] = READS == ["E", "H"] and E2.BAL_SHARE_STATS["borrow"] == 0
+    # a sale lands between the borrow's last check and its writes: nothing pre-sale may survive in the borrower
+    reset()
+    E1.fetch_account(max_age=60, every_league=True)
+    E2.SINGLES["at"] = time.time()
+    orig_up = E2.ACCT_CACHE.update
+
+    def racing(*a, **k):
+        r = orig_up(*a, **k)
+        E2.ACCT_SHARE["gen"] += 1                           # the sale's zeroing, right after the cache write
+        return r
+    E2.ACCT_CACHE.update = racing
+    got = E2.acct_share_borrow(60)
+    del E2.ACCT_CACHE.update
+    c["C9 a sale during the borrow's writes: no borrow, cache, positions memory and singles memory all dropped"] = (
+        got is None and E2.ACCT_POS["at"] == 0 and E2.ACCT_CACHE["at"] == 0 and E2.SINGLES["at"] == 0 and E2.BAL_SHARE_STATS["borrow"] == 0)
+    # a guard read never pays for the offer's copy (nothing offered), a background one does
+    reset()
+    E1.fetch_account(max_age=0, every_league=True)
+    c["C10 a guard read offers nothing"] = E1.ACCT_SHARE["full"] is None
+    reset(); settings({"bal_share_off": True})
+    pings = []
+    E1.hub_up = lambda: pings.append(1) or False
+    E1.fetch_account(max_age=60, every_league=True)
+    E1.hub_up = lambda: False
+    c["E1b switch off never pings the hub for the offer"] = not pings
     # a read that began before a money move is never offered
     reset()
     real = E1._fetch_account
@@ -294,7 +319,8 @@ MUTANTS = [
     ("age bound dropped (stale sizing balance used, fail-closed lost)", "strict_balance", "0 <= now - BAL_CACHE[\"at\"] <= max_age and", "True and"),
     ("money-stamp check dropped from the sizing candidate", "strict_balance", " and BAL_CACHE[\"wall\"] >= money_seen()", ""),
     ("account-cache age bound dropped", "strict_balance", "if at and time.time() - at <= max_age:", "if at:"),
-    ("borrow ignores the money stamp", "acct_share_borrow", " or money_seen() != e[\"money\"]", ""),
+    ("borrow ignores the money stamp", "acct_share_borrow",
+     [("< max_age) or money_seen() != e[\"money\"]:", "< max_age):"), ("e[\"gen\"] or money_seen() != e[\"money\"]:", "e[\"gen\"]:")], None),
     ("borrow ignores the generation (money moved in a copy), before and after adopting", "acct_share_borrow",
      [(" or e[\"gen\"] != ACCT_SHARE[\"gen\"]", ""), ("if ACCT_SHARE[\"gen\"] != e[\"gen\"]:", "if False:")], None),
     ("borrow ignores the caller's max_age", "acct_share_borrow", "if not (0 <= now - e[\"at\"] < max_age)", "if not (0 <= now - e[\"at\"])"),
@@ -304,6 +330,9 @@ MUTANTS = [
     ("publish ignores a move during the read", "acct_share_publish", "if ACCT_SHARE[\"gen\"] != gen0 or money_seen() != money0:", "if False:"),
     ("a copy borrows its own entry", "acct_share_borrow", "e[\"owner\"] is _SHARE_ME or ", ""),
     ("a guard read may borrow", "fetch_account", "can_borrow = not guard and max_age > 0 and since is None", "can_borrow = max_age >= 0"),
+    ("a sale during the writes leaves the positions memory", "acct_share_borrow", "ACCT_POS[\"at\"] = 0 ", "pass "),
+    ("a sale during the writes leaves the singles memory", "acct_share_borrow", "SINGLES[\"at\"] = 0\n", "pass\n"),
+    ("a guard read offers its read", "fetch_account", "not held_back and not guard and", "not held_back and"),
     ("a since read may borrow", "fetch_account", "can_borrow = not guard and max_age > 0 and since is None", "can_borrow = not guard and max_age > 0"),
     ("switch off does not turn sharing off", "bal_share_on", "return kill_allows(\"bal_share_off\") is True", "return True"),
     ("the money move does not drop the shared read", "_bal_drop", "    ACCT_SHARE[\"full\"] = None\n", ""),

@@ -28,6 +28,11 @@ missing), which is what produced "full auto overlap check couldn't read open bet
   background), reads shared from the other copy, overlap bases taken from the sizing read, and none in bounds, plus the busiest background callers.
   Counts only, no amounts.
 
+- **Review fixes:** the borrow makes both deep copies FIRST, re-checks the generation and money stamp, then writes the cache and the positions memory;
+  if a sale zeroed the caches during the writes, the borrowed cache, the positions memory and the singles memory are all zeroed so pre-sale
+  positions can never be trusted afterwards. A guard/urgent/max_age 0 read never publishes an offer (it pays no copy cost); only background reads do
+  (about 1.6 ms per 300-bet copy, measured on a synthetic list). With the switch off the offer never pings the hub (the switch is checked before it).
+
 **What this does not fix:** guard reads (about one per live-loop tick when urgent) cannot be reduced without slowing sell checks, which is not
 allowed. The borrower does not receive the other copy's pots/ledger notes. The new hourly line shows what is left after sharing.
 
