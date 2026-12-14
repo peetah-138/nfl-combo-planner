@@ -76,6 +76,8 @@ def reset(on=True):
         setattr(E, k, v)
     E.requests.get = REAL_GET
     E.CFG["commodity15_shadow"] = on
+    E.CFG["scalp15_record_off"] = True        # these tests pin the original 15 s recorder; t_scalp15.py covers the scalp table
+    E.C15["snap_last"].clear()
     E.C15.update(series={}, info={}, disc_at=0.0, pause_until=0.0, errs=0, pruned=0.0, tbl=None)
     E.C15["last"].clear()
     E.store_x("drop table if exists c15_snap"); E.store_x("drop table if exists c15_result")
@@ -268,8 +270,8 @@ def f_isolation():
     ok("F registered as measure only: listed as not wired", any("commodity" in n and w_ for n, w_ in E.FAL_NOT_WIRED))
     ok("F it adds nothing to the autopilot registry", not any("commodity" in k or "c15" in k for k in E.AP_REG))
     ok("F the switch defaults on and is the only gate", E.CFG.get("commodity15_shadow") is True)
-    ok("F the loop swallows errors, sleeps at least 15 s, takes no odds lock", "except Exception" in loop and "odds.lock" not in loop
-       and (m := re.search(r"def c15_shadow_loop\(odds, every=(\d+)\)", loop)) and int(m.group(1)) >= 15)
+    ok("F the loop swallows errors, sleeps at least 5 s, takes no odds lock", "except Exception" in loop and "odds.lock" not in loop
+       and (m := re.search(r"def c15_shadow_loop\(odds, every=(\d+)\)", loop)) and int(m.group(1)) >= 5)
     ok("F the recorder reads Kalshi through the shared fetch (no second client, no pause that holds a lock)", "fetch_series_raw(s)" in blk and "pause_429" not in blk)
 
 

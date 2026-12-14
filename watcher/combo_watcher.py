@@ -5974,7 +5974,7 @@ def ns_shadow_loop(odds, every=120):
         time.sleep(every)
 
 
-def c15_shadow_loop(odds, every=15):
+def c15_shadow_loop(odds, every=5):
     """Measure only: note Kalshi's public 15-minute commodity up/down prices every ~15 s while a window is open, then the settled
     answer (engine `c15_*`). Public market reads only, no lock held, no account, no order. Every failure is swallowed: nothing here
     can touch a decision, an order or a page. Nothing but tools/commodity15_report.py reads what it writes."""
