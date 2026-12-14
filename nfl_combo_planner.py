@@ -3428,7 +3428,7 @@ def balance_for_sizing():
             began, began_m = time.time(), time.monotonic()
             deadline = began_m + BAL_BUDGET
             bypass = acct_cooldown_left() > 0
-            note, last = "Couldn't read your Kalshi balance just now.", None
+            note = "Couldn't read your Kalshi balance just now."
             key = None
             if not via_hub:
                 with open(KEYFILE, encoding="utf-8") as f:
@@ -3443,7 +3443,6 @@ def balance_for_sizing():
                 try:
                     bal = account_get(key, key_id, "/portfolio/balance")
                 except Exception as err:
-                    last = err
                     if isinstance(err, PermissionError) or not transient_read_error(err):
                         note = str(err) if isinstance(err, PermissionError) else note
                         break
