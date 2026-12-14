@@ -1,0 +1,82 @@
+[
+ {
+  "name": "early lead faded, small profit",
+  "q": 0.42,
+  "model": 0.12,
+  "bid": 0.5,
+  "ask": 0.53,
+  "cost_per": 0.4
+ },
+ {
+  "name": "comeback fizzling, profit",
+  "q": 0.38,
+  "model": 0.1,
+  "bid": 0.55,
+  "ask": 0.58,
+  "cost_per": 0.45
+ },
+ {
+  "name": "model agrees with market, profit",
+  "q": 0.4,
+  "model": 0.55,
+  "bid": 0.5,
+  "ask": 0.53,
+  "cost_per": 0.4
+ },
+ {
+  "name": "under bar but a loss",
+  "q": 0.35,
+  "model": 0.08,
+  "bid": 0.4,
+  "ask": 0.43,
+  "cost_per": 0.55
+ },
+ {
+  "name": "under bar, barely a profit line miss",
+  "q": 0.4,
+  "model": 0.1,
+  "bid": 0.5,
+  "ask": 0.53,
+  "cost_per": 0.47
+ },
+ {
+  "name": "thin two-sided book wide",
+  "q": 0.4,
+  "model": 0.1,
+  "bid": 0.45,
+  "ask": 0.6,
+  "cost_per": 0.3
+ },
+ {
+  "name": "favorite over 50%",
+  "q": 0.72,
+  "model": 0.3,
+  "bid": 0.7,
+  "ask": 0.73,
+  "cost_per": 0.5
+ },
+ {
+  "name": "long shot cheap lock",
+  "q": 0.3,
+  "model": 0.05,
+  "bid": 0.36,
+  "ask": 0.39,
+  "cost_per": 0.25
+ },
+ {
+  "name": "model small disagreement",
+  "q": 0.45,
+  "model": 0.4,
+  "bid": 0.5,
+  "ask": 0.53,
+  "cost_per": 0.38
+ },
+ {
+  "name": "stale book loss-ish",
+  "q": 0.2,
+  "model": 0.05,
+  "bid": 0.12,
+  "ask": 0.15,
+  "cost_per": 0.2
+ }
+]
