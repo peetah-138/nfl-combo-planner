@@ -113,6 +113,7 @@ CFG = {
     "chooser_doubledown": False,   # OFF by default (PR D): per-game DOUBLE DOWN (buy more of a combo already held) in Full auto, each league only where its own record for that action passed the strict gate; off = it only keeps score
     "chooser_live": True,   # kill switch (PR B): per-game SELL decisions go live in Full auto, ONLY in a league whose own shadow record has passed the evidence gate; off = shadow only, exactly as PR A
     "resting_take_profit": True,   # kill switch (resting take-profit sells): ON at a tiny share (1 contract, a handful live, singles only); one waiting sell per held single, only after a fresh positions + waiting-orders read, always cancelled on Pause / stale score / game over / position gone; off = no new order and every waiting one is taken down
+    "resting_all_off": False,   # KILL SWITCH for resting sells on ALL eligible open singles (MONEY, money-gate): default False = on top of resting_take_profit, every held single in play may carry ONE waiting take-profit sell priced from the live win chance (never below cost + fees) and re-priced when the game moves (hysteresis, capped per position). True, junk or an unreadable settings file = exactly the old tiny-share behaviour (5% share, fixed margin, no re-pricing).
     "live_entry_trade": True,    # kill switch (in-game trading S2): small graduated live entries (resting buys) from the S1 shadow record; off = no new order and any resting entry is taken down
     "live_entry_shadow": True,   # kill switch (in-game trading S1): log would-enter signals with realised outcomes into its own file; shadow only, never buys or sells, no Kalshi call
     "live_recorder_ws": False,   # optional websocket book source for the recorder (default OFF: Kalshi's websocket needs a signed key handshake even for public channels, so it is never connected; the stack is tested with a fake feed). Off = REST polling only
@@ -332,7 +333,7 @@ PRIMARY_SPORTS = ("nfl", "nba", "nhl", "ncaaf")        # on the sport picker; th
 def sport_rule(ticker, key, default):
     """A betting rule for the sport this pick is in (e.g. soccer's draw-aware thresholds)."""
     return (LEAGUES.get(ticker_sport(ticker)) or LG()).get(key, default)
-SHARED_KEYS = ("fast_score_off", "friend_auto_off", "fullslate", "look_ahead_off", "ltt_sizing_off", "pooled_gate_off", "hedge_share_off", "kalshi_key_id", "odds_key", "bankroll", "auto_cash", "cash_every", "ride", "tp_follow", "tp_auto", "tp_ladder", "watcher_code", "auto_sell", "auto_cap", "flex_sell", "flex_learn", "flex_backstop", "auto_hedge", "hedge_cap", "prefer_hedge", "size_auto", "notify_value", "notify_price", "notify_cash", "notify_news", "killer_mode", "maker_mode", "hub_ui", "refresh_secs", "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "panel_live", "line_model", "tp_v2", "panel_rank_dollars", "idea_bar_strict", "smart_buy_gate", "ideas_shown", "knobs_live", "learned_guards", "mkt_hold", "stop_loss_mode", "overlap_guard", "overlap_n", "overlap_pct", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "resting_take_profit", "hold_veto_live", "slate_manage_live", "refused_tol_off", "dd_split_gate", "dd_split_gate_off", "slate_feed_off", "slate_manage_live_off", "live_posterior_off", "live_cut_off", "sell_retry_spring_off", "bars_spring_off", "single_nudge_off", "evidence_pacing_off", "cell_skip_off", "balance_prio_off", "shared_pool_off", "pool_analysis_off", "pool_analysis_host", "thin_edge_record_off")
+SHARED_KEYS = ("fast_score_off", "friend_auto_off", "fullslate", "look_ahead_off", "ltt_sizing_off", "pooled_gate_off", "hedge_share_off", "kalshi_key_id", "odds_key", "bankroll", "auto_cash", "cash_every", "ride", "tp_follow", "tp_auto", "tp_ladder", "watcher_code", "auto_sell", "auto_cap", "flex_sell", "flex_learn", "flex_backstop", "auto_hedge", "hedge_cap", "prefer_hedge", "size_auto", "notify_value", "notify_price", "notify_cash", "notify_news", "killer_mode", "maker_mode", "hub_ui", "refresh_secs", "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "panel_live", "line_model", "tp_v2", "panel_rank_dollars", "idea_bar_strict", "smart_buy_gate", "ideas_shown", "knobs_live", "learned_guards", "mkt_hold", "stop_loss_mode", "overlap_guard", "overlap_n", "overlap_pct", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "resting_take_profit", "resting_all_off", "hold_veto_live", "slate_manage_live", "refused_tol_off", "dd_split_gate", "dd_split_gate_off", "slate_feed_off", "slate_manage_live_off", "live_posterior_off", "live_cut_off", "sell_retry_spring_off", "bars_spring_off", "single_nudge_off", "evidence_pacing_off", "cell_skip_off", "balance_prio_off", "shared_pool_off", "pool_analysis_off", "pool_analysis_host", "thin_edge_record_off")
 
 
 def next_league():
@@ -13610,7 +13611,7 @@ def autosell_pass():
 # ---- the Raspberry Pi watcher (see watcher/combo_watcher.py) ----
 NTFY = "https://ntfy.sh"
 WATCHER_SYNCED = ("fast_score_off", "friend_auto_off", "hedge_share_off", "bankroll", "ride", "tp_follow", "tp_auto", "tp_ladder", "refresh_secs", "auto_sell", "auto_cap",
-                  "flex_sell", "flex_learn", "flex_backstop", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "fullslate", "look_ahead_off", "ltt_sizing_off", "pooled_gate_off", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "resting_take_profit", "hold_veto_live", "slate_manage_live", "refused_tol_off", "dd_split_gate", "dd_split_gate_off", "slate_feed_off", "slate_manage_live_off", "live_posterior_off", "live_cut_off", "sell_retry_spring_off", "bars_spring_off", "single_nudge_off", "evidence_pacing_off", "cell_skip_off", "balance_prio_off", "shared_pool_off", "pool_analysis_off", "pool_analysis_host", "thin_edge_record_off", "learned_guards", "mkt_hold",
+                  "flex_sell", "flex_learn", "flex_backstop", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "fullslate", "look_ahead_off", "ltt_sizing_off", "pooled_gate_off", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "resting_take_profit", "resting_all_off", "hold_veto_live", "slate_manage_live", "refused_tol_off", "dd_split_gate", "dd_split_gate_off", "slate_feed_off", "slate_manage_live_off", "live_posterior_off", "live_cut_off", "sell_retry_spring_off", "bars_spring_off", "single_nudge_off", "evidence_pacing_off", "cell_skip_off", "balance_prio_off", "shared_pool_off", "pool_analysis_off", "pool_analysis_host", "thin_edge_record_off", "learned_guards", "mkt_hold",
                   "auto_hedge", "hedge_cap", "prefer_hedge", "notify_value", "notify_price", "notify_cash", "notify_news",
                   "killer_mode", "maker_mode", "accept_pct", "size_min", "size_max", "budget", "include_live", "live_min",
                   "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "panel_live", "line_model",
@@ -15706,6 +15707,9 @@ def diagnose():
 CTX = {}   # this session's slate: games, combos, build id, pending offers
 
 
+_RTS_QUIET = threading.local()      # set on the resting-sell thread: its resting asks are not urgent, so they do not keep the recorders yielding (#1257)
+
+
 def kalshi_send(method, path, body=None, params=None):
     """Signed request with your key (used for buying). Returns JSON or None. Order writes go through the V2
     adapter below (same fields in, same answer shape out)."""
@@ -15715,7 +15719,7 @@ def kalshi_send(method, path, body=None, params=None):
         return hub_kalshi(method, path, body, params)
     confirm_backup_trade(method, path)
     note_app_order(method, path, body)
-    if method != "GET":
+    if method != "GET" and not getattr(_RTS_QUIET, "on", False):
         money_prio_note(PRIO_HOLD_ORDER)                  # (#1253) an order write is going out: recorders skip their next ticks
     if is_order_write(method, path):
         return _order_create(body) if method == "POST" else _order_cancel(path, params)
@@ -61212,7 +61216,11 @@ def ltt_stop(wait=5.0):
 # resting_sell_log. Combos: ONE tiny, far-from-market test ask is ever tried (table resting_sell_probe keeps Kalshi's exact answer); RFQ stays the default.
 RTS = {"every": 5.0, "flag_every": 5.0, "scan_every": 20.0, "max_live": 3, "size": 1, "margin_c": 3.0, "expire_s": 900.0, "share": 0.05, "retry_s": 90.0,
        "place_gap": 20.0, "yield_wait": 120.0, "pos_stale": 30.0, "post_wait": 90.0, "scan_tries": 2, "recon_every": 120.0, "keep_days": 14,
-       "probe": True, "probe_price": 0.99, "probe_expire": 120.0, "salt": "rts-take-profit-v1", "file": None, "threads": [], "stop": None}
+       "probe": True, "probe_price": 0.99, "probe_expire": 120.0, "salt": "rts-take-profit-v1", "file": None, "threads": [], "stop": None,
+       # resting sells on ALL eligible singles (switch `resting_all_off`, default False = on). Every number here is a SAFETY CEILING or a floor of the hysteresis, not a
+       # trading bar: the price comes from the live win chance and the re-price distance/wait/cap scale with the spread and the pooled evidence.
+       "all_live_cap": 30, "all_gap": 8.0, "all_scan_every": 8.0, "all_scan_tries": 3, "floor_c": 1.0, "poll_every": 30.0, "polls_per_pass": 5, "fill_grace": 120.0, "cancel_fail_max": 3, "down_per_pass": 10, "rp_per_pass": 2,
+       "rp_move_c": 2.0, "rp_move_extra_c": 2.0, "rp_base_s": 45.0, "rp_per_spread": 1500.0, "rp_extra_s": 60.0, "rp_hi_s": 300.0, "rp_cap_lo": 2, "rp_cap_span": 6}
 RTS_ST = {"flag": (0.0, False), "errors": 0, "err_by": {}, "last": 0.0, "last_scan": 0.0, "last_place": 0.0, "last_recon": 0.0, "booted": False, "tried": {},
           "yielded": {}, "logged": {}, "pos_ok": 0.0, "bad_logged": False}
 RTS_LOCK = threading.Lock()           # guards ONLY the small state file's read-change-write; never held across a Kalshi call
@@ -61280,6 +61288,40 @@ def rts_on(now=None):
         return v
     except Exception:
         return False
+
+
+def rts_all_on(now=None):
+    """The kill switch `resting_all_off` (default False = on), strict: True, junk or an unreadable settings file reads OFF (the old tiny-share behaviour). Only
+    ever on when `resting_take_profit` itself is on (and never on the Pi). Read at most every `flag_every` seconds. Never raises."""
+    try:
+        if not rts_on(now):
+            return False
+        now = time.time() if now is None else now
+        at, v = RTS_ST.get("all_flag", (0.0, False))
+        if 0 <= now - at < RTS["flag_every"]:
+            return v
+        v = kill_allows("resting_all_off") is True
+        RTS_ST["all_flag"] = (now, v)
+        return v
+    except Exception:
+        return False
+
+
+def rts_hyst(spread, scale):
+    """PURE. The re-price hysteresis, from the book and the evidence (no fixed global bar): (min move in cents, min seconds since the order was placed, max
+    re-prices per position). A wider spread means a noisier price so a bigger move and a longer wait; thin evidence (scale 0) widens both and allows fewer
+    re-prices; strong evidence (scale 1) shrinks them toward the floors in RTS. Junk input = the widest, slowest and least churn."""
+    try:
+        sp = float(spread)
+        sc = min(1.0, max(0.0, float(scale or 0.0)))
+        if not (math.isfinite(sp) and sp >= 0):
+            raise ValueError("spread")
+    except Exception:
+        sp, sc = LIVE_SPREAD, 0.0
+    move = max(RTS["rp_move_c"], sp * 100.0) + RTS["rp_move_extra_c"] * (1.0 - sc)
+    wait = min(RTS["rp_hi_s"], max(RTS["rp_base_s"], RTS["rp_base_s"] + RTS["rp_per_spread"] * sp) + RTS["rp_extra_s"] * (1.0 - sc))
+    cap = int(RTS["rp_cap_lo"] + int(round(RTS["rp_cap_span"] * sc)))
+    return move, wait, max(1, cap)
 
 
 def rts_path():
@@ -61392,14 +61434,51 @@ def rts_positions():
     return out
 
 
-def rts_price(cost_each):
+def rts_price(cost_each, margin_c=None):
     """The lowest YES price (a whole cent) whose sale, net of Kalshi's fee, still beats cost + the buy fee + the margin; None when none under 99c does."""
-    need = cost_each + single_fee(cost_each, 1) + RTS["margin_c"] / 100.0
+    need = cost_each + single_fee(cost_each, 1) + (RTS["margin_c"] if margin_c is None else margin_c) / 100.0
     for c in range(max(1, int(math.ceil(cost_each * 100 - 1e-9))), 99):
         p = c / 100.0
         if p - single_fee(p, 1) >= need - 1e-9:
             return p
     return None
+
+
+def rts_reserve(p, evid):
+    """PURE. The lowest YES price (a whole cent, under 100) whose sale NETS at least the live hold value of one contract plus the same margin the live loss cut
+    uses (edge_base + edge_extra shrinking with evidence): the price at which selling beats holding. None when no price does or the input is junk."""
+    if not (_ecg_num(p) and 0.0 < p < 1.0):
+        return None
+    ev = min(1.0, max(0.0, float(evid))) if _ecg_num(evid) else 0.0
+    need = float(p) + LVP["edge_base"] + LVP["edge_extra"] * (1.0 - ev)
+    for c in range(1, 100):
+        a = c / 100.0
+        if a - single_fee(a, 1) >= need - 1e-9:
+            return a
+    return None
+
+
+def rts_target(tk, now, book, sc, cost_each):
+    """(price, floor_price, why): where a take-profit ask on single `tk` should rest NOW, from the live win chance (`live_posterior`, the one chance the loss cut
+    and chooser read), never below the cost floor (cost + buy fee + the sell fee + `floor_c`) and never below the best ask (post_only: it can only rest). `price`
+    is None, with the plain reason, when there is no live chance or no price under 99c that clears the floor and beats holding. Never raises."""
+    try:
+        floor_p = rts_price(cost_each, RTS["floor_c"])
+        if floor_p is None:
+            return None, None, "no price under 99c clears cost and fees"
+        post = live_posterior(tk, "yes", pregame_fair(tk), sc, now)
+        if not post or not _ecg_num(post.get("p")):
+            return None, floor_p, "no live win chance for this bet"
+        res = rts_reserve(post["p"], post.get("evid"))
+        if res is None:
+            return None, floor_p, "no price under 99c beats holding"
+        price = min(0.99, math.ceil(max(floor_p, res, float(book["ask"])) * 100 - 1e-9) / 100.0)
+        if price < floor_p - 1e-9:
+            return None, floor_p, "no price under 99c clears cost and fees"
+        return price, floor_p, None
+    except Exception:
+        rts_err("target")
+        return None, None, "the target price could not be worked out"
 
 
 def rts_check_recent(d, now):
@@ -61462,7 +61541,7 @@ def rts_limits(now=None):
         return old
 
 
-def rts_floors(tk, now, d):
+def rts_floors(tk, now, d, reprice=False):
     """Every floor, RE-READ now (fails closed). None when a placement on `tk` (None = the combo probe) may go on, else the plain reason."""
     try:
         if not rts_on(now):
@@ -61482,10 +61561,13 @@ def rts_floors(tk, now, d):
             return "Kalshi is not taking orders right now"
         if tk is None:
             return None
-        if now - RTS_ST["last_place"] < RTS["place_gap"]:
+        all_on = rts_all_on(now)
+        if not reprice and now - RTS_ST["last_place"] < (RTS["all_gap"] if all_on else RTS["place_gap"]):
             return "one placement at a time"
         if now - RTS_ST["yielded"].get(tk, 0) < RTS["yield_wait"]:
             return "another seller just used this market"
+        if all_on and now - (RTS_ST.get("fill_at") or {}).get(tk, 0) < RTS["fill_grace"]:
+            return "a sell here just filled (the positions read may lag)"
         if order_unsure(tk) or hands_off(tk) or manual_selling(tk) or tk in (MINE.get("selling") or set()) or tk in self_sell_set():
             return "something else is working on this market"
         if is_own(tk):
@@ -61500,9 +61582,9 @@ def rts_floors(tk, now, d):
         if any(t.get("tk") == tk and t.get("state") == "check" and now - float(t.get("posted_at") or 0) < 86400 for t in d["orders"].values()):
             return "an earlier sell there had no clear answer (never resent)"
         lim = rts_limits(now)
-        if len(rts_state_live(d)) >= lim["max_live"]:
+        if len(rts_state_live(d)) >= (RTS["all_live_cap"] if all_on else lim["max_live"]):
             return "the waiting-order limit is reached"
-        if rts_bucket(tk) >= lim["share"]:
+        if not all_on and rts_bucket(tk) >= lim["share"]:           # switch resting_all_off OFF: only the old tiny share (an ON switch lifts the share, not the floors)
             return "not in the exploration share"
         return None
     except Exception as err:
@@ -61525,27 +61607,28 @@ def rts_set(coid, **ch):
     return rts_mut(f)
 
 
-def rts_place(tk, now):
+def rts_place(tk, now, reprice=0):
     """One take-profit ask on single `tk`. Returns "placed" or the plain reason nothing was sent. Never raises (a placement lock that stays busy, in
-    this process or another, is just 'busy': nothing is sent)."""
+    this process or another, is just 'busy': nothing is sent). `reprice` > 0 marks the replacement of an order we just took down (its number)."""
     try:
-        return _rts_place(tk, now)
+        return _rts_place(tk, now, reprice)
     except FileLockTimeout:
         rts_err("place-lock")
         return "another placement is still running (the lock was busy)"
 
 
-def _rts_place(tk, now):
+def _rts_place(tk, now, reprice=0):
     try:
         d = rts_load()
     except LttStateUnreadable:
         return "state unreadable"
-    why = rts_floors(tk, now, d)
+    floors = (lambda dd: rts_floors(tk, now, dd, True)) if reprice else (lambda dd: rts_floors(tk, now, dd))      # a re-price skips only the one-placement-at-a-time gap
+    why = floors(d)
     if why:
         return why
     with RTS_PLACE_LOCK:
         try:
-            why = rts_floors(tk, now, rts_load())                          # (0) the floors once more under the lock: another thread or process may have placed since the first look
+            why = floors(rts_load())                       # (0) the floors once more under the lock: another thread or process may have placed since the first look
             if why:
                 return why
             if rts_open_orders(tk):                                        # (1) fresh waiting-orders read: ANY order on this market stops us
@@ -61556,25 +61639,33 @@ def _rts_place(tk, now):
         if not p or p["n"] < 1:
             return "no whole YES contract held"
         held = int(math.floor(p["n"] + 1e-9))
-        n = min(int(rts_limits(now)["size_max"]), held)                    # never more than held (and the market has no other order to subtract)
+        n = min(1 if rts_all_on(now) else int(rts_limits(now)["size_max"]), held)      # ON: always 1 (the fills-as-wins evidence is biased, so it never scales size up). Never more than held (and the market has no other order to subtract)
         if n < 1 or not p["cost"] or p["cost"] <= 0:
             return "size or cost unknown"
         mk, why = ltt_market_ok(tk)
         if not mk:
             return why
-        book, _sc = mk
+        book, sc = mk
         cost_each = p["cost"] / p["n"]
         floor_p = rts_price(cost_each)
-        if floor_p is None:
-            return "no price under 99c clears cost, fees and margin"
-        price = min(0.99, math.ceil(max(floor_p, float(book["ask"])) * 100 - 1e-9) / 100.0)      # sit on the ask side: at or above the best ask, never a taker
+        price, src = None, "fixed"
+        if rts_all_on(now):                                                # switch resting_all_off ON: the price comes from the live win chance
+            price, floor_t, why = rts_target(tk, now, book, sc, cost_each)
+            if price is not None:
+                floor_p, src = floor_t, "posterior"
+            elif rts_bucket(tk) >= rts_limits(now)["share"]:               # no live chance and not in the old share: nothing rests there
+                return why
+        if price is None:
+            if floor_p is None:
+                return "no price under 99c clears cost, fees and margin"
+            price = min(0.99, math.ceil(max(floor_p, float(book["ask"])) * 100 - 1e-9) / 100.0)      # sit on the ask side: at or above the best ask, never a taker
         if price <= float(book["bid"]) or price < floor_p - 1e-9 or price - single_fee(price, n) < cost_each + single_fee(cost_each) - 1e-9:
             return "the price would not rest above the bid or would not clear cost"
         import uuid
         coid = "%s%d-%s" % (RTS_PREFIX, int(now), uuid.uuid4().hex[:12])
         expire_ts = int(now + RTS["expire_s"])
         rec = {"tk": tk, "state": "posting", "n": n, "price": price, "posted_at": now, "exp": expire_ts, "filled": 0.0, "oid": "", "held": held,
-               "cost_each": round(cost_each, 4)}
+               "cost_each": round(cost_each, 4), "src": src, "rp": int(reprice or 0)}
         try:
             rts_mut(lambda dd: dd["orders"].__setitem__(coid, rec))        # the marker BEFORE any order; if it can't be written, nothing is sent
         except Exception:
@@ -61618,6 +61709,8 @@ def rts_finish(coid, status, filled, now, note=""):
         if not tr:
             return
         tk, price = tr["tk"], float(tr.get("price") or 0)
+        if str(status).lower() == "executed" and rts_all_on(now):          # 'executed' is a full fill even when Kalshi gave no (or a short) count: write the sold row and start the fill grace
+            filled = max(float(filled or 0), float(tr.get("n") or 0))
         if price <= 0 and tr.get("oid"):                                   # an adopted order has no price of ours: ask Kalshi for the real one
             try:
                 price = rts_order_price((kalshi_send("GET", "/portfolio/orders/%s" % tr["oid"]) or {}).get("order") or {}) or 0.0
@@ -61634,6 +61727,7 @@ def rts_finish(coid, status, filled, now, note=""):
                           "offer": round(price * delta, 4), "cost": round(ce * delta, 4), "frac": 1.0, "by": "resting", "ask": price,
                           **({"price_unknown": True} if price <= 0 else {})})     # unknown price: still a "sold" row, so the daily cap counts it
             rts_note("fill", tk, coid, tr.get("oid") or "", n=delta, price=price, note=note)
+            RTS_ST.setdefault("fill_at", {})[tk] = now                    # the positions read can lag a fill: no new ask on this market until it has caught up
             ACCT_CACHE["at"] = 0
             SINGLES["at"] = 0
             ACCT_POS["at"] = 0
@@ -61643,7 +61737,8 @@ def rts_finish(coid, status, filled, now, note=""):
             ch["state"] = end
             ch["ended_at"] = now
             if end == "canceled":
-                rts_note("canceled", tk, coid, tr.get("oid") or "", n=float(filled or 0), price=price, note=note)
+                # a re-price takes its order down on purpose: its own event, so the evidence never reads it as an order that expired unfilled
+                rts_note("repriced" if str(note).startswith("re-price") else "canceled", tk, coid, tr.get("oid") or "", n=float(filled or 0), price=price, note=note)
         rts_set(coid, **ch)
         SINGLE_RESTING["at"] = 0
     except Exception:
@@ -61652,32 +61747,61 @@ def rts_finish(coid, status, filled, now, note=""):
 
 def rts_cancel_one(coid, why, now):
     """Take one of our orders down and CONFIRM it from Kalshi. True when it is no longer waiting. Never raises. A partial fill that landed meanwhile is recorded."""
+    return rts_cancel_state(coid, why, now)[0]
+
+
+def rts_cancel_state(coid, why, now):
+    """(confirmed, end_state, filled): rts_cancel_one with the end state Kalshi reported ('' when unknown) and the fill count (None unknown). The re-price needs
+    to tell 'canceled, nothing filled' (safe to put a new ask out) from 'executed' / 'filled meanwhile' (the position may be gone: put NOTHING out)."""
     try:
         d = rts_load()
         tr = d["orders"].get(coid)
         if not tr:
-            return True
+            return True, "", None
         tk, oid = tr["tk"], tr.get("oid") or ""
         if not oid:                                                        # a marker with no order id: find it by client order id
             found = rts_find_by_coid(tk, coid)
             if found is None:
                 rts_set(coid, state="none")
-                return True
+                return True, "none", None
             oid = str(found.get("order_id") or "")
             rts_set(coid, oid=oid)
         try:
             kalshi_send("DELETE", "/portfolio/orders/%s" % oid, params={"market_ticker": tk})
         except Exception as err:
             rts_err("cancel")                                              # not found / unknown: the read below decides
+            try:
+                if getattr(getattr(err, "response", None), "status_code", None) == 429 or getattr(err, "status", None) == 429:
+                    acct_cooldown_start(err)                               # this module's own 429 slows every caller, like anyone else's
+            except Exception:
+                pass
             console_note("resting take-profit: cancel of %s answered %s; checking" % (tk, type(err).__name__))
         st, filled = ltt_order_state(oid)
         if st in ("canceled", "cancelled", "executed", "expired"):
             rts_finish(coid, st, filled if filled is not None else float(tr.get("filled") or 0), now, why)
-            return True
-        return False
+            return True, st, filled
+        return False, st, filled
     except Exception:
         rts_err("cancel-confirm")
-        return False
+        return False, "", None
+
+
+def rts_cancel_fail(coid, tk, what, now):
+    """A take-down that could not be CONFIRMED. Switch resting_all_off OFF: trip at once (the old rule). ON: a transient 429 or network error on the confirm read
+    must not switch the module off for good, so the order stays as it is (the next pass retries the cancel and the reconcile settles it from Kalshi's list);
+    it trips only after `cancel_fail_max` unconfirmed tries in a row on the same order. The orders are post_only, expire in 15 minutes and cancel on Pause."""
+    try:
+        if not rts_all_on(now):
+            rts_trip(what, now)
+            return
+        if acct_cooldown_left() > 0:                                       # Kalshi is rate-limiting: that failure is the cooldown, not evidence the order is stuck
+            return
+        c = RTS_ST.setdefault("cancel_fail", {})
+        c[coid] = c.get(coid, 0) + 1
+        if c[coid] >= RTS["cancel_fail_max"]:
+            rts_trip("%s (%d tries)" % (what, c[coid]), now)
+    except Exception:
+        rts_err("cancel-fail")
 
 
 def rts_order_price(o):
@@ -61777,6 +61901,8 @@ def rts_manage(coid, tr, now, ctx):
         reason = "Pause is on"
     elif tr.get("exp") and now >= float(tr["exp"]):
         reason = "its time is up"
+    elif tr.get("src") == "posterior" and not rts_all_on(now):          # the switch resting_all_off went OFF: the orders it placed come down (the old share re-places its own at the old price)
+        reason = "resting sells on every single is off"
     else:
         try:
             lim = auto_cap_limit()
@@ -61802,13 +61928,79 @@ def rts_manage(coid, tr, now, ctx):
             if not p or p["n"] < remaining - 1e-9:
                 reason = "the position is gone or smaller than the waiting order"
     if reason:
-        if rts_cancel_one(coid, reason, now):
+        if ctx.get("down_left", 1) <= 0:                                   # at most `down_per_pass` take-downs per pass (a Pause with 30 orders is 2 requests each): the rest go next pass
             return
-        rts_trip("a waiting order on %s could not be taken down (%s)" % (tk, reason), now)
+        ctx["down_left"] = ctx.get("down_left", 1) - 1
+        if rts_cancel_one(coid, reason, now):
+            RTS_ST.get("cancel_fail", {}).pop(coid, None)
+            return
+        rts_cancel_fail(coid, tk, "a waiting order on %s could not be taken down (%s)" % (tk, reason), now)
         return
+    all_on = rts_all_on(now)
+    if all_on and ctx.get("quiet"):
+        return                                                             # no state read while the account is cooling: nothing here is a take-down
+    if all_on:                                                             # many waiting orders: read each one's state at most every `poll_every` seconds (the reconcile still lists them all every pass)
+        polled = RTS_ST.setdefault("polled", {})
+        if now - polled.get(coid, 0.0) < RTS["poll_every"] or ctx.get("polls_left", RTS["polls_per_pass"]) <= 0:
+            return
+        ctx["polls_left"] = ctx.get("polls_left", RTS["polls_per_pass"]) - 1
+        polled[coid] = now
     st, filled = ltt_order_state(tr["oid"]) if tr.get("oid") else ("", None)
     if st and filled is not None and (filled > float(tr.get("filled") or 0) + 1e-9 or st != "resting"):
         rts_finish(coid, st, filled, now, "seen on a pass")
+    if all_on and st == "resting" and ctx.get("rp_left", 0) > 0:
+        try:
+            rts_reprice(coid, now, ctx)
+        except Exception:
+            rts_err("reprice")
+
+
+def rts_reprice(coid, now, ctx):
+    """Move one waiting ask to the price the game now calls for (the 'spring'), with hysteresis: only when the new price differs from the resting one by at
+    least the evidence-derived minimum move, the order has waited the minimum time, and this position has re-priced fewer than its cap. The count is written
+    BEFORE the cancel, the old order is taken down and CONFIRMED before anything new is sent (never two on a market), and the new one goes through the same
+    floors and fresh reads as any placement. Any doubt = leave the order as it is."""
+    d = rts_load()
+    tr = d["orders"].get(coid)
+    if not tr or tr.get("state") != "resting" or tr.get("orphan") or not (float(tr.get("price") or 0) > 0):
+        return
+    tk = tr["tk"]
+    pos = ctx.get("pos")
+    p = pos.get(tk) if pos else None
+    if not p or p["n"] < 1 or not (p["cost"] or 0) > 0:
+        return
+    mk, _why = ltt_market_ok(tk)
+    if not mk:
+        return
+    book, sc = mk
+    price, _floor, _why = rts_target(tk, now, book, sc, p["cost"] / p["n"])
+    if price is None:
+        return
+    move_c, wait_s, cap = rts_hyst(float(book["ask"]) - float(book["bid"]), 0.0)      # scale 0: fills-as-wins evidence is biased (stale asks fill when the market runs through them), so it never loosens the churn limits
+    done = int(((d.get("rp") or {}).get(tk) or {}).get("n") or 0)
+    if abs(price - float(tr["price"])) * 100.0 < move_c - 1e-9 or now - float(tr.get("posted_at") or 0) < wait_s or done >= cap:
+        return
+    ctx["rp_left"] = ctx.get("rp_left", 0) - 1
+
+    def count(dd):
+        r = dd.setdefault("rp", {}).setdefault(tk, {"n": 0})
+        r["n"] = int(r.get("n") or 0) + 1
+        r["at"] = now
+    try:
+        rts_mut(count)                                                     # counted first: a failed re-place can never loop
+    except Exception:
+        rts_err("rp-count")
+        return
+    ok, st, filled = rts_cancel_state(coid, "re-price %.2f to %.2f" % (float(tr["price"]), price), now)
+    RTS_ST["tried"][tk] = now
+    if not ok:
+        rts_cancel_fail(coid, tk, "a waiting order on %s could not be taken down to re-price it" % tk, now)
+        return                                                             # unconfirmed: nothing new goes out; the next pass / the reconcile settle the old one
+    RTS_ST.get("cancel_fail", {}).pop(coid, None)
+    if st not in ("canceled", "cancelled", "expired") or filled is None or filled > float(tr.get("filled") or 0) + 1e-9:
+        RTS_ST.setdefault("fill_at", {})[tk] = now                         # it FILLED (or filled in part, or the fill count is unknown): the position may be gone and the positions read may lag. Nothing new goes out, and the grace holds the scan off too
+        return
+    rts_place(tk, now, reprice=done + 1)
 
 
 def rts_reconcile(now, d):
@@ -61940,11 +62132,34 @@ def rts_probe(now, d):
             rts_mut(lambda dd: dd["probe"].update(state="check"))
 
 
+def rts_in_play(tk):
+    """True when the single's game is in play on a fresh score (a cheap memory read; any doubt = False)."""
+    try:
+        sc, _why = fresh_live_score(tk, "yes", None)
+        return bool(sc) and sc.get("state") == "in"
+    except Exception:
+        return False
+
+
 def rts_scan(now, d, pos):
     """Look for a held single to leave a take-profit sell on. At most RTS['scan_tries'] placements tried per round."""
     lim = rts_limits(now)
-    if len(rts_state_live(d)) >= lim["max_live"] or not rts_on(now) or d.get("tripped") or trading_paused():
+    all_on = rts_all_on(now)
+    if len(rts_state_live(d)) >= (RTS["all_live_cap"] if all_on else lim["max_live"]) or not rts_on(now) or d.get("tripped") or trading_paused():
         return 0
+    if all_on:                                                             # every held single in play, least recently tried first (a single in the old share is no longer special)
+        have = {t.get("tk") for t in rts_state_live(d).values()}
+        cands = sorted((t for t, p in pos.items() if p["n"] >= 1 and not is_combo(t) and t not in have and now - RTS_ST["tried"].get(t, 0) >= RTS["retry_s"]
+                        and rts_in_play(t)), key=lambda t: (RTS_ST["tried"].get(t, 0), rts_bucket(t)))
+        tries = 0
+        for tk in cands:
+            if tries >= RTS["all_scan_tries"]:
+                break
+            RTS_ST["tried"][tk] = now
+            tries += 1
+            if rts_place(tk, now) == "placed":
+                break
+        return tries
     tries = 0
     for tk in sorted((t for t, p in pos.items() if p["n"] >= 1 and not is_combo(t)), key=rts_bucket):
         if tries >= RTS["scan_tries"]:
@@ -61965,9 +62180,23 @@ def rts_prune(now):
         def f(d):
             for c in [c for c, tr in d["orders"].items() if tr.get("state") not in RTS_LIVE and float(tr.get("ended_at") or tr.get("posted_at") or 0) < cut]:
                 d["orders"].pop(c, None)
+            for k in [k for k, r in (d.get("rp") or {}).items() if float(r.get("at") or 0) < cut]:
+                d["rp"].pop(k, None)
         rts_mut(f)
     except Exception:
         rts_err("prune")
+
+
+def rts_quiet(now):
+    """True (resting_all_off ON only) while Kalshi is rate-limiting the shared account, or a sizing balance read is waiting on its own Retry-After or in flight:
+    this module then sends nothing it can put off (state polls, re-prices, the reconcile list, new asks). Take-downs (Pause, position gone, caps, tripped, switch
+    off) and the opposite-bet check NEVER wait: a post-only ask left up after its position is gone can open a NO bet. Never raises."""
+    try:
+        if not rts_all_on(now):
+            return False
+        return acct_cooldown_left() > 0 or BAL_COOL["until"] > time.monotonic() or _BAL_FLIGHT.locked()
+    except Exception:
+        return False
 
 
 def rts_pass(now=None):
@@ -61979,6 +62208,7 @@ def rts_pass(now=None):
             d = rts_load()
         except LttStateUnreadable:
             return 0
+        quiet = rts_quiet(now)                                             # Kalshi is rate-limiting the account (or the sizing read is waiting): only TAKE-DOWNS and the opposite-bet check run; no polls, re-prices, reconcile or new asks
         live = rts_state_live(d)
         pos = None
         if live or (d["orders"] and now - RTS_ST.get("last_trip", 0) > 60):
@@ -61989,7 +62219,7 @@ def rts_pass(now=None):
                 rts_err("trip-check")
                 pos = None
             d = rts_load()
-        ctx = {"d": d, "pos": pos}
+        ctx = {"d": d, "pos": pos, "rp_left": RTS["rp_per_pass"], "quiet": quiet, "down_left": RTS["down_per_pass"]}
         for coid, tr in list(rts_state_live(d).items()):
             try:
                 if tr.get("state") == "resting":
@@ -61997,7 +62227,7 @@ def rts_pass(now=None):
             except Exception:
                 rts_err("manage")
         d = rts_load()
-        if not RTS_ST["booted"] or rts_state_live(d) or rts_check_recent(d, now) or now - RTS_ST["last_recon"] > RTS["recon_every"]:
+        if not quiet and (not RTS_ST["booted"] or rts_state_live(d) or rts_check_recent(d, now) or now - RTS_ST["last_recon"] > RTS["recon_every"]):
             try:
                 rts_reconcile(now, d)
                 RTS_ST["booted"] = True
@@ -62005,7 +62235,7 @@ def rts_pass(now=None):
                 rts_err("reconcile")
             d = rts_load()
         n = 0
-        if rts_on(now) and not d.get("tripped"):
+        if rts_on(now) and not d.get("tripped") and not quiet:
             if not d.get("probe") and now - RTS_ST.get("last_probe", 0) >= RTS["scan_every"]:
                 RTS_ST["last_probe"] = now
                 try:
@@ -62013,7 +62243,7 @@ def rts_pass(now=None):
                 except Exception:
                     rts_err("probe")
                 d = rts_load()
-            if now - RTS_ST["last_scan"] >= RTS["scan_every"]:
+            if now - RTS_ST["last_scan"] >= (RTS["all_scan_every"] if rts_all_on(now) else RTS["scan_every"]):
                 RTS_ST["last_scan"] = now
                 try:
                     n = rts_scan(now, d, rts_positions())
@@ -62028,6 +62258,7 @@ def rts_pass(now=None):
 
 
 def rts_loop(stop):
+    _RTS_QUIET.on = True
     while not stop.is_set():
         try:
             rts_pass()
