@@ -789,6 +789,8 @@ def _get_429_paused(url, params, pause=True):
             rec_backoff_note(r)                               # (#1253) recorders back off together; no-op with the switch off
         if not pause or getattr(r, "status_code", None) != 429 or tries >= SERIES_429_TRIES:
             return r
+        if money_prio_active():                               # (#1253) a money-path call is going out: do not retry beside it (the caller fails this cycle as it would on a 429)
+            return r
         wait = SERIES_429_WAIT * (2 ** tries)
         try:
             ra = float((getattr(r, "headers", None) or {}).get("Retry-After"))
@@ -3270,10 +3272,12 @@ def acct_moved(at, fresh=False, urgent=False, now=None):
 #     no panel bet bought (fail closed, exactly as before). Nothing here changes a cap, a size formula or a limit.
 BAL_TTL = 60.0                 # seconds a balance read may be reused for sizing without asking Kalshi again
 BAL_STALE_MAX = 600.0          # the old outer limit (fetch_account(max_age=600)): never size from a balance older than this
-BAL_TRIES = 5                  # tries of the one-request balance read inside one sizing call
-BAL_BUDGET = 20.0              # most seconds of waiting inside one sizing call (the panel pass can afford this; it ran 4 requests before)
+BAL_TRIES = 3                  # tries of the one-request balance read inside one sizing call
+BAL_BUDGET = 5.0               # most seconds of WAITING inside one sizing call (a request itself can still take its 20 s timeout); the watcher holds odds.lock meanwhile
 BAL_BASE = 0.5                 # first wait; doubles
-BAL_WAIT_CAP = 8.0             # longest single wait, even if Retry-After asks for more (a longer one gives up and retries later)
+BAL_WAIT_CAP = 2.0             # longest single in-call wait; a longer Retry-After is not slept through: the read gives up and BAL_COOL carries the FULL Retry-After across calls
+BAL_FAIL_TTL = 15.0            # a failed read is remembered this long, so the several sizing_base calls of one panel pass do not each retry
+BAL_COOL_MAX = 600.0           # sanity cap on a Retry-After carried across calls
 BAL_JITTER = 0.25
 BAL_RETRY_MAX = 4              # quick follow-up panel passes per outage
 BAL_RETRY_GAP = 20.0           # seconds between them (plus Retry-After)
@@ -3282,6 +3286,8 @@ REC_COOL_BASE, REC_COOL_MAX = 5.0, 60.0
 BAL_CACHE = {"at": float("-inf"), "wall": 0.0, "v": None}     # monotonic time the read ended, wall time it began, the balance
 BAL_COOL = {"until": 0.0}                                    # a 429's Retry-After on the sizing read, monotonic
 BAL_RETRY = {"due": 0.0, "n": 0}
+BAL_GEN = {"n": 0}                                           # bumped every time money moves: a read begun before a bump is never stored
+BAL_FAIL = {"at": float("-inf"), "note": None}               # the last failed sizing read (monotonic time, note)
 PRIO = {"until": 0.0}                                        # recorders yield until this monotonic time
 REC_COOL = {"until": 0.0, "fails": 0, "at": 0.0}
 _bal_rand = random.random      # tests replace these two
@@ -3332,6 +3338,14 @@ def rec_backoff_note(err_or_resp):
         pass
 
 
+def money_prio_active():
+    """True while a money-path call (sizing balance read, order write, guard/sell read) has just gone out. False with the switch off."""
+    try:
+        return time.monotonic() < PRIO["until"] and balance_prio_on()
+    except Exception:
+        return False
+
+
 def recorders_should_yield():
     """True while a money-path call has just gone out or a recorder's own 429 is cooling. Always False with the switch off."""
     try:
@@ -3345,6 +3359,7 @@ def recorders_should_yield():
 
 def _bal_drop():
     """Money moved (a buy, a sale: the account cache was zeroed): no balance read before it may size anything."""
+    BAL_GEN["n"] += 1
     BAL_CACHE["v"] = None
 
 
@@ -3406,11 +3421,36 @@ def _bal_wait(err, k):
     return min(wait * (1 + BAL_JITTER * _bal_rand()), BAL_WAIT_CAP)
 
 
+def _bal_cool_left():
+    """Seconds the sizing read must stay quiet: the shared account cooldown or the Retry-After of this read's own last 429."""
+    return max(acct_cooldown_left(), BAL_COOL["until"] - time.monotonic(), 0.0)
+
+
+def _bal_failed(note, err429=None):
+    """The sizing read gave up: remember it for BAL_FAIL_TTL, carry a 429's FULL Retry-After across calls, start the shared cooldown
+    ONCE (not once per try), and schedule the quick follow-up pass no sooner than the cooldown ends."""
+    now = time.monotonic()
+    if err429 is not None:
+        acct_cooldown_start(err429)
+        try:
+            ra = float((getattr(getattr(err429, "response", None), "headers", None) or {}).get("Retry-After"))
+            if ra > 0:
+                BAL_COOL["until"] = max(BAL_COOL["until"], now + min(ra, BAL_COOL_MAX))
+        except (TypeError, ValueError, AttributeError):
+            pass
+    BAL_FAIL.update(at=now, note=note)
+    if BAL_RETRY["n"] < BAL_RETRY_MAX:
+        BAL_RETRY["due"] = now + max(BAL_RETRY_GAP, _bal_cool_left())
+    else:
+        BAL_RETRY["due"] = 0.0
+
+
 def balance_for_sizing():
     """(balance or None, note). The sizing path's balance with the switch on: a balance reused for BAL_TTL at most, else ONE request
-    for it (not the four of the account read), retried inside the same minute with jittered Retry-After-aware waits. A failed read
-    falls back only to a balance no older than BAL_STALE_MAX; otherwise (None, note): no sizing, nothing bought. Recorders yield
-    meanwhile. A 429 here still starts the shared account cooldown. Never raises."""
+    for it (not the four of the account read), retried a few times with short jittered Retry-After-aware waits. While the shared
+    account cooldown or this read's own Retry-After runs, or right after a failed read, NO request goes out (the answer is the
+    fallback). The fallback is only a balance no older than BAL_STALE_MAX; otherwise (None, note): no sizing, nothing bought.
+    A read begun before money moved is never stored. Recorders yield meanwhile. A 429 starts the shared account cooldown. Never raises."""
     try:
         v = balance_cached()
         if v is not None:
@@ -3419,6 +3459,19 @@ def balance_for_sizing():
         via_hub = hub_up()                             # a copy that reads through the Mac hub holds no key of its own
         if not via_hub and (not key_id or not os.path.exists(KEYFILE)):
             return None, None
+
+        def quiet_answer():                            # no request: a failed read in the last BAL_FAIL_TTL, or a cooldown running
+            now = time.monotonic()
+            if now - BAL_FAIL["at"] < BAL_FAIL_TTL:
+                return balance_cached(BAL_STALE_MAX), BAL_FAIL["note"]
+            if _bal_cool_left() > 0:
+                _bal_failed(ACCT_SLOW_NOTE)
+                return balance_cached(BAL_STALE_MAX), ACCT_SLOW_NOTE
+            return None
+
+        q = quiet_answer()
+        if q is not None:
+            return q
         money_prio_note(PRIO_HOLD_SIZING)
         if not _BAL_FLIGHT.acquire(timeout=BAL_BUDGET + 5):
             return balance_cached(BAL_STALE_MAX), ACCT_SLOW_NOTE
@@ -3426,20 +3479,22 @@ def balance_for_sizing():
             v = balance_cached()                       # another caller's read finished while this one waited its turn
             if v is not None:
                 return v, None
+            q = quiet_answer()
+            if q is not None:
+                return q
             began, began_m = time.time(), time.monotonic()
             deadline = began_m + BAL_BUDGET
             bypass = acct_cooldown_left() > 0
             note = "Couldn't read your Kalshi balance just now."
+            err429 = None
             key = None
             if not via_hub:
                 with open(KEYFILE, encoding="utf-8") as f:
                     key = load_private_key(f.read())
             for k in range(BAL_TRIES):
-                left = BAL_COOL["until"] - time.monotonic()
-                if left > 0:                           # this read's own Retry-After: wait it out only if the budget allows
-                    if time.monotonic() + left > deadline:
-                        break
-                    _bal_sleep(left)
+                if k and time.monotonic() >= deadline:
+                    break
+                gen = BAL_GEN["n"]                     # money moving during this read makes its answer unusable
                 money_prio_note(PRIO_HOLD_SIZING)
                 try:
                     bal = account_get(key, key_id, "/portfolio/balance")
@@ -3447,13 +3502,10 @@ def balance_for_sizing():
                     if isinstance(err, PermissionError) or not transient_read_error(err):
                         note = str(err) if isinstance(err, PermissionError) else note
                         break
-                    code = getattr(getattr(err, "response", None), "status_code", None)
-                    if code == 429:
-                        acct_cooldown_start(err)
-                        note = ACCT_SLOW_NOTE
+                    if getattr(getattr(err, "response", None), "status_code", None) == 429:
+                        err429, note = err, ACCT_SLOW_NOTE
                     wait = _bal_wait(err, k)
                     if wait is None or time.monotonic() + wait > deadline or k == BAL_TRIES - 1:
-                        BAL_COOL["until"] = time.monotonic() + (wait if wait is not None else BAL_WAIT_CAP) if code == 429 else 0.0
                         break
                     _bal_sleep(wait)
                     continue
@@ -3461,7 +3513,10 @@ def balance_for_sizing():
                     bal.get("balance") not in (None, "") or bal.get("balance_dollars") not in (None, "")) else None
                 if got is None:                        # an answer with no readable balance is never taken for $0
                     break
+                if BAL_GEN["n"] != gen:                # a buy or sale landed while this read was out: ask again, never store it
+                    continue
                 BAL_COOL["until"] = 0.0
+                BAL_FAIL.update(at=float("-inf"), note=None)
                 BAL_RETRY.update(due=0.0, n=0)
                 BAL_CACHE.update(at=time.monotonic(), wall=began, v=got)
                 try:
@@ -3470,7 +3525,7 @@ def balance_for_sizing():
                     pass
                 acct_cooldown_good(bypass, began_m)
                 return got, None
-            BAL_RETRY["due"] = time.monotonic() + BAL_RETRY_GAP if BAL_RETRY["n"] < BAL_RETRY_MAX else 0.0
+            _bal_failed(note, err429)
             return balance_cached(BAL_STALE_MAX), note
         finally:
             _BAL_FLIGHT.release()

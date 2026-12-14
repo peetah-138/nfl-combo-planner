@@ -10,9 +10,12 @@ read and recorders read beside it, so 429s blocked panel bets. A fake Kalshi tha
   F  mutants (each must be caught)
 No money figures in any message: the fake balance is an odd number that must never show up in output."""
 import os, io, re, json, time, tempfile, contextlib, importlib.util, traceback
+import sys, threading
 import requests
 os.environ["COMBOWATCH_HOME"] = os.path.abspath("wahome")
 spec = importlib.util.spec_from_file_location("E", "wahome/engine.py"); E = importlib.util.module_from_spec(spec); spec.loader.exec_module(E)
+sys.argv = ["combo_watcher.py", "--webapp"]
+wspec = importlib.util.spec_from_file_location("W", "wtest/combo_watcher.py"); W = importlib.util.module_from_spec(wspec); wspec.loader.exec_module(W)
 ok = lambda n, c, *why: print(("PASS " if c else "FAIL ") + n + ("" if c or not why else f" {why}"))
 ENG = open("wahome/engine.py", encoding="utf-8").read()
 WAT = open("wtest/combo_watcher.py", encoding="utf-8").read()
@@ -50,6 +53,10 @@ def kalshi_get(key, kid, path, params=None):
         step = fake["seq"].pop(0)
         if isinstance(step, Exception):
             raise step
+        if callable(step):
+            got = step()
+            if got is not None:
+                return got
     return fake["body"]
 
 
@@ -73,6 +80,7 @@ def reset():
     E.BAL_CACHE.update(at=float("-inf"), wall=0.0, v=None)
     E.BAL_COOL.update(until=0.0)
     E.BAL_RETRY.update(due=0.0, n=0)
+    E.BAL_FAIL.update(at=float("-inf"), note=None)
     E.PRIO.update(until=0.0)
     E.REC_COOL.update(until=0.0, fails=0, at=0.0)
     fake.update(calls=0, seq=[], body={"balance": CENTS})
@@ -318,9 +326,10 @@ def F():
     caught("_bal_drop", 'BAL_CACHE["v"] = None', "pass", B_checks, "a balance survives money moving")
     caught("_bal_wait", "wait = max(wait, ra)", "pass", B_checks, "Retry-After ignored")
     caught("_bal_wait", "return min(wait * (1 + BAL_JITTER * _bal_rand()), BAL_WAIT_CAP)", "return min(wait, BAL_WAIT_CAP)", B_checks, "no jitter")
-    caught("balance_for_sizing", "return balance_cached(BAL_STALE_MAX), note\n        finally", "return balance_cached(1e12), note\n        finally", B_checks, "a stale balance sizes after a failed read")
+    caught("balance_for_sizing", "_bal_failed(note, err429)\n            return balance_cached(BAL_STALE_MAX), note", "_bal_failed(note, err429)\n            return balance_cached(1e12), note", G_checks, "a stale balance sizes after a failed read")
     caught("balance_for_sizing", "if got is None:                        # an answer with no readable balance is never taken for $0\n                    break", "if got is None:\n                    got = 0.0", B_checks, "a missing balance read as $0")
     caught("balance_for_sizing", "if wait is None or time.monotonic() + wait > deadline or k == BAL_TRIES - 1:", "if False:", B_checks, "unbounded retries / sleeping past the cap")
+    G_mutants(caught)
     caught("rec_backoff_note", "REC_COOL.update(until=max(REC_COOL[\"until\"], now + wait), at=now)", "pass", C_checks, "a recorder's 429 does not back recorders off")
     caught("money_prio_note", 'PRIO["until"] = max(PRIO["until"], time.monotonic() + float(hold))', "pass", C_checks, "money-path calls do not note priority")
     caught("balance_prio_on", 'return kill_allows("balance_prio_off") is True', "return True", lambda: D_checks(), "kill switch ignored")
@@ -338,5 +347,223 @@ def D_checks():
     return r
 
 
-for name, fn in (("A", A), ("B", B), ("C", C), ("D", D), ("E", Echeck), ("F", F)):
+def _bad_cache(v=None):
+    E.BAL_CACHE.update(at=float("-inf"), wall=0.0, v=v)
+
+
+def G_checks():
+    """The sustained-429 bounds (H1), the money-moved-mid-read race (M1) and the surviving-mutant guards (M4)."""
+    r = {}
+    # H1: always 429, six sizing_base calls: a bounded number of requests and wait, then no requests at all
+    reset(); fake["seq"] = [http(429)] * 500
+    for _ in range(6):
+        quiet(E.sizing_base)
+    r["G1 always 429, six sizing calls: at most BAL_TRIES requests in all"] = fake["calls"] <= E.BAL_TRIES
+    r["G2 ...and the waiting adds up to no more than one call's budget"] = sum(SLEEPS) <= E.BAL_BUDGET + 1e-9
+    r["G3 ...and the shared cooldown was started once, not once per try"] = E.ACCT_COOL["fails"] == 1 and E.acct_cooldown_left() > 0
+    # cooldown running: zero requests, the old-limit fallback still served, nothing older than 600 s
+    reset(); E.acct_cooldown_start(http(429))
+    (v, note), _ = quiet(E.balance_for_sizing)
+    r["G4 shared cooldown active: no request, no balance, nothing sized"] = fake["calls"] == 0 and v is None
+    E.BAL_CACHE.update(at=time.monotonic() - 300, wall=time.time(), v=88.5)
+    (v, note), _ = quiet(E.balance_for_sizing)
+    r["G5 shared cooldown active: no request, a balance under 600 s old is the fallback"] = fake["calls"] == 0 and v == 88.5
+    E.BAL_CACHE["at"] = time.monotonic() - E.BAL_STALE_MAX - 5
+    (v, note), _ = quiet(E.balance_for_sizing)
+    r["G6 ...and one over 600 s old is not"] = fake["calls"] == 0 and v is None
+    # Retry-After honoured across calls (the full 30 s, not the in-call cap)
+    reset(); fake["seq"] = [http(429, retry_after=30)]
+    quiet(E.balance_for_sizing)
+    n = fake["calls"]
+    E.BAL_FAIL.update(at=float("-inf"), note=None); E.acct_cooldown_clear()   # only the read's own Retry-After is left
+    quiet(E.balance_for_sizing)
+    r["G7 a long Retry-After holds the next call back with no request"] = n == 1 and fake["calls"] == 1 and E.BAL_COOL["until"] - time.monotonic() > 25
+    E.BAL_COOL["until"] = time.monotonic() - 1; E.BAL_FAIL.update(at=float("-inf"), note=None)
+    (v, _n), _ = quiet(E.balance_for_sizing)
+    r["G8 once the Retry-After has passed the read goes out again"] = fake["calls"] == 2 and v is not None
+    # a failed read is remembered for the rest of the pass
+    reset(); fake["seq"] = [http(500)] * 20
+    quiet(E.balance_for_sizing); n = fake["calls"]
+    E.acct_cooldown_clear()
+    quiet(E.sizing_base); quiet(E.sizing_base)
+    r["G9 a failed read is not retried by the next sizing calls of the same pass"] = n >= 1 and fake["calls"] == n
+    E.BAL_FAIL["at"] = time.monotonic() - E.BAL_FAIL_TTL - 1
+    quiet(E.balance_for_sizing)
+    r["G10 ...but is tried again after the memo ends"] = fake["calls"] > n
+    # M1: money moves while a read is out: that answer is never stored or used
+    reset()
+    fake["seq"] = [lambda: (E.ACCT_CACHE.__setitem__("at", 0), {"balance": 11100})[1]]
+    (v, _n), _ = quiet(E.balance_for_sizing)
+    r["G11 a read begun before a buy or sale is dropped and asked again"] = fake["calls"] == 2 and abs(v - CENTS / 100) < 1e-9
+    r["G12 ...and the stored balance is the fresh one"] = abs((E.BAL_CACHE["v"] or 0) - CENTS / 100) < 1e-9
+    # M4 guards
+    reset()
+    E.ACCT_CACHE.update(at=time.time() - 1000, value=([], 42.0, None)); _bad_cache()
+    r["G13 the full account read's cache is not used past its age"] = E.balance_cached() is None
+    reset(); fake["body"] = {"balance": -500}
+    r["G14 a negative balance is no balance"] = quiet(E.balance_for_sizing)[0][0] is None
+    reset(); settings({"balance_prio_off": True}); E._SIZING_READ.on = True
+    seen = {"n": 0}
+    real_fa = E._fetch_account
+    E._fetch_account = lambda **k: (seen.__setitem__("n", seen["n"] + 1), ([], 1.0, None))[1]
+    try:
+        E.fetch_account(max_age=600, every_league=True)
+    finally:
+        E._fetch_account = real_fa; E._SIZING_READ.on = False
+    r["G15 the REAL fetch_account with the switch off ignores the sizing flag (old four-request read)"] = seen["n"] == 1 and fake["calls"] == 0
+    reset(); E._SIZING_READ.on = True
+    quiet(E.fetch_account, max_age=600, every_league=True)
+    r["G16 with the switch on the flag takes the one-request read, and clears itself"] = fake["calls"] == 1 and not getattr(E._SIZING_READ, "on", False)
+    reset(); settings({"balance_prio_off": True})
+    real_fa = E.fetch_account
+    E.fetch_account = lambda *a, **k: (_ for _ in ()).throw(RuntimeError("boom"))
+    try:
+        try:
+            E.sizing_base()
+        except RuntimeError:
+            pass
+    finally:
+        E.fetch_account = real_fa
+    leaked = getattr(E._SIZING_READ, "on", False); E._SIZING_READ.on = False
+    r["G17 the sizing flag never leaks past sizing_base (even when the read raises)"] = not leaked
+    reset(); fake["seq"] = [http(500)] * 20
+    E.BAL_CACHE.update(at=time.monotonic() - E.BAL_STALE_MAX - 100, wall=time.time(), v=66.6)
+    (v, _n), _ = quiet(E.balance_for_sizing)
+    r["G19 a read that fails after the loop never sizes from a balance over 600 s old"] = v is None
+    # invalidation by every write route of the account cache
+    routes = {
+        "item": lambda: E.ACCT_CACHE.__setitem__("at", 0),
+        "update": lambda: E.ACCT_CACHE.update(at=0),
+        "clear": lambda: E.ACCT_CACHE.clear(),
+        "pop": lambda: E.ACCT_CACHE.pop("at", None),
+        "written": lambda: E.ACCT_CACHE._written(),
+    }
+    for nm, route in routes.items():
+        reset(); E.BAL_CACHE.update(at=time.monotonic(), wall=time.time(), v=55.5)
+        dict.update(E.ACCT_CACHE, at=time.time(), value=([], 55.5, None))
+        route()
+        r["G18 money moving (" + nm + ") drops the balance"] = E.BAL_CACHE["v"] is None
+        dict.update(E.ACCT_CACHE, at=0, value=None)
+    return r
+
+
+def H_checks():
+    """The retry cap: at most BAL_RETRY_MAX quick follow-up passes, counted by the watcher's own round."""
+    r = {}
+    reset()
+    passes = {"n": 0}
+    real_pp = getattr(E, "panel_pass", None)
+    E.panel_pass = lambda log=None, **k: (passes.__setitem__("n", passes["n"] + 1), E.balance_for_sizing(), [])[2]
+
+    class _Odds:
+        lock = threading.RLock()
+        def engine(self):
+            return E
+    try:
+        fake["seq"] = [http(429)] * 1000
+        quiet(E.balance_for_sizing)
+        for _ in range(12):
+            if not E.BAL_RETRY["due"]:
+                break
+            E.BAL_RETRY["due"] = time.monotonic() - 1
+            E.BAL_FAIL.update(at=float("-inf"), note=None); E.BAL_COOL["until"] = 0.0; E.acct_cooldown_clear()
+            quiet(W.balance_retry_round, _Odds())
+    finally:
+        if real_pp is not None:
+            E.panel_pass = real_pp
+        r["H1 the quick follow-up passes stop at BAL_RETRY_MAX"] = passes["n"] == E.BAL_RETRY_MAX and E.BAL_RETRY["due"] == 0.0
+    reset(); settings({"balance_prio_off": True}); E.BAL_RETRY["due"] = time.monotonic() - 1
+    p2 = {"n": 0}
+    E.panel_pass = lambda log=None, **k: (p2.__setitem__("n", p2["n"] + 1), [])[1]
+    try:
+        quiet(W.balance_retry_round, _Odds())
+    finally:
+        if real_pp is not None:
+            E.panel_pass = real_pp
+    reset(); E.BAL_RETRY.update(due=1.0, n=E.BAL_RETRY_MAX - 1)
+    E.bal_retry_take()
+    r["H3 the last allowed follow-up leaves nothing due"] = E.BAL_RETRY["due"] == 0.0
+    r["H2 switch off: the watcher takes no follow-up pass"] = p2["n"] == 0
+    return r
+
+
+def P_checks():
+    """Recorders that pause and retry on a 429 do not retry beside a money-path call."""
+    r = {}
+    reset()
+    real_get, real_sleep = requests.get, E._series_sleep
+    hits = {"n": 0}
+    class R429:
+        status_code = 429; headers = {}
+    requests.get = lambda *a, **k: (hits.__setitem__("n", hits["n"] + 1), R429())[1]
+    E._series_sleep = lambda s: None
+    try:
+        E.money_prio_note(5)
+        E._get_429_paused("http://x", {}, pause=True)
+        busy = hits["n"]
+        reset(); hits["n"] = 0
+        E._get_429_paused("http://x", {}, pause=True)
+        idle = hits["n"]
+    finally:
+        requests.get, E._series_sleep = real_get, real_sleep
+    r["P1 a pausing recorder does not retry while a money-path call is going out"] = busy == 1
+    r["P2 ...and still retries when none is (control)"] = idle == 1 + E.SERIES_429_TRIES
+    return r
+
+
+def _cls_mutant(old, new):
+    src = ENG[ENG.index("class _AcctCache(dict):"):]
+    src = src[:src.index("\n\n\n")] + "\n"
+    if src.count(old) != 1:
+        return None
+    ns = {}
+    exec(src.replace(old, new), E.__dict__, ns)
+    return ns["_AcctCache"]
+
+
+def G_mutants(caught):
+    G = lambda: G_checks()
+    caught("balance_for_sizing", 'if BAL_GEN["n"] != gen:', "if False:", G, "a read begun before money moved is stored")
+    caught("balance_for_sizing", "if _bal_cool_left() > 0:", "if False:", G, "a cooldown does not stop the requests")
+    caught("balance_for_sizing", 'if now - BAL_FAIL["at"] < BAL_FAIL_TTL:', "if False:", G, "a failed read is retried by every sizing call")
+    caught("_bal_failed", "acct_cooldown_start(err429)", "pass", G, "the sizing 429 does not start the shared cooldown")
+    caught("_bal_failed", 'BAL_COOL["until"] = max(BAL_COOL["until"], now + min(ra, BAL_COOL_MAX))', "pass", G, "the Retry-After is not carried across calls")
+    caught("balance_cached", "and 0 <= age < max_age", "and 0 <= age", G, "the account cache's age is not checked")
+    caught("_bal_ok", "math.isfinite(v) and v >= 0", "math.isfinite(v)", G, "a negative balance is accepted")
+    caught("fetch_account", 'if getattr(_SIZING_READ, "on", False) and balance_prio_on():', 'if getattr(_SIZING_READ, "on", False):', G, "fetch_account ignores the kill switch")
+    caught("sizing_base", "finally:\n            _SIZING_READ.on = False", "finally:\n            pass", G, "the sizing flag leaks")
+    caught("_bal_failed", "if BAL_RETRY[\"n\"] < BAL_RETRY_MAX:", "if True:", H_checks, "the retry cap is not kept after a failed pass")
+    caught("bal_retry_take", 'BAL_RETRY["due"] = 0.0 if BAL_RETRY["n"] >= BAL_RETRY_MAX else time.monotonic() + BAL_RETRY_GAP', 'BAL_RETRY["due"] = time.monotonic() + BAL_RETRY_GAP', H_checks, "no cap in bal_retry_take")
+    caught("_get_429_paused", "if money_prio_active():", "if False:", P_checks, "a pausing recorder retries beside the money path")
+    # the watcher's own round must count its passes
+    wsrc = open("wtest/combo_watcher.py", encoding="utf-8").read()
+    i = wsrc.index("def balance_retry_round("); j = wsrc.index("\n\n\n", i)
+    fsrc = wsrc[i:j] + "\n"
+    if fsrc.count("H.bal_retry_take()") != 1:
+        ok("F watcher drops bal_retry_take (mutant could not be built)", False)
+    else:
+        real = W.balance_retry_round
+        exec(fsrc.replace("H.bal_retry_take()", "pass"), W.__dict__)
+        try:
+            res = H_checks()
+        finally:
+            W.balance_retry_round = real
+        ok("F the watcher's round drops bal_retry_take: caught", not all(res.values()))
+    for old, new, label in (
+            ('        if "at" in d and d["at"] == 0:\n            _bal_drop_safe()', '        if "at" in d and d["at"] == 0:\n            pass', "update(at=0) does not drop the balance"),
+            ("        ACCT_WRITES[\"n\"] += 1\n        acct_partial_clear()\n        _bal_drop_safe()", "        ACCT_WRITES[\"n\"] += 1\n        acct_partial_clear()", "clear/pop/_written do not drop the balance"),
+            ('        if k == "at" and v == 0:\n            _bal_drop_safe()', '        if k == "at" and v == 0:\n            pass', "item write of at=0 does not drop the balance")):
+        cls = _cls_mutant(old, new)
+        if cls is None:
+            ok("F " + label + " (mutant could not be built)", False); continue
+        real_cls = E.ACCT_CACHE.__class__
+        E.ACCT_CACHE.__class__ = cls
+        try:
+            res = G_checks()
+        finally:
+            E.ACCT_CACHE.__class__ = real_cls
+        ok("F " + label + ": caught", not all(res.values()))
+
+
+for name, fn in (("A", A), ("B", B), ("C", C), ("D", D), ("E", Echeck), ("G", lambda: [ok(k, v) for k, v in G_checks().items()]), ("H", lambda: [ok(k, v) for k, v in {**H_checks(), **P_checks()}.items()]), ("F", F)):
     section(name, fn)
