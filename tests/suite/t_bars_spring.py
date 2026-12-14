@@ -243,7 +243,7 @@ def battery(M):
     """True when the engine behaves as designed on the five properties that matter most. Runs on a fresh module with its own fakes."""
     f = {}
     M.kill_allows = lambda k: f.get(k, True); M.LV_FLAGS.clear(); M.LVP_CACHE.clear()
-    M.BOOK_DEPTH.clear(); M.BOOK_DEPTH[T] = (now, {"bid": BID, "ask": 0.53, "spread": 0.03})
+    M.BOOK_DEPTH.clear(); M.BOOK_DEPTH[T] = (time.time(), {"bid": BID, "ask": 0.53, "spread": 0.03})
     M._ecs_model = lambda t, pre, sc: 0.10
     M.chooser_live_fraction = lambda lg, act, n=None: 1.0
     M.fresh_live_score = lambda tk, sd, nw=None, loose=False: (SC, "")
@@ -262,8 +262,8 @@ def battery(M):
     f["bars_spring_off"] = False; M.LV_FLAGS.clear(); M.LVP_CACHE.clear()
     res.append(M.single_sell_reason(dict(X), BID, 0.53)[0] is None)                                      # 4 switch off = old
     f.clear(); M.LV_FLAGS.clear(); M.LVP_CACHE.clear()
-    M.BOOK_DEPTH[T] = (now, {"bid": BID, "ask": None}); res.append(M.single_sell_reason(dict(X), BID, 0.53)[0] is None)   # 5 one-sided book
-    M.BOOK_DEPTH[T] = (now, {"bid": BID, "ask": 0.53, "spread": 0.03}); M.LVP_CACHE.clear()
+    M.BOOK_DEPTH[T] = (time.time(), {"bid": BID, "ask": None}); res.append(M.single_sell_reason(dict(X), BID, 0.53)[0] is None)   # 5 one-sided book
+    M.BOOK_DEPTH[T] = (time.time(), {"bid": BID, "ask": 0.53, "spread": 0.03}); M.LVP_CACHE.clear()
     M.fresh_live_score = lambda tk, sd, nw=None, loose=False: (None, "score feed stale")
     res.append(M.single_sell_reason(dict(X), BID, 0.53)[0] is None)                                      # 6 stale score
     M.fresh_live_score = lambda tk, sd, nw=None, loose=False: (SC, ""); M.LVP_CACHE.clear()
@@ -330,7 +330,7 @@ E2.kill_allows = lambda k: flags.get(k, True)
 rows = []; changed = 0; unsafe = 0
 for tk in TICKS:
     flags.clear(); E2.LV_FLAGS.clear(); E2.LVP_CACHE.clear(); E2.MINE["peak"] = {}
-    E2.BOOK_DEPTH.clear(); E2.BOOK_DEPTH[T] = (now, {"bid": tk["bid"], "ask": tk["ask"], "spread": round(tk["ask"] - tk["bid"], 4)})
+    E2.BOOK_DEPTH.clear(); E2.BOOK_DEPTH[T] = (time.time(), {"bid": tk["bid"], "ask": tk["ask"], "spread": round(tk["ask"] - tk["bid"], 4)})
     E2._ecs_model = lambda t, pre, sc, v=tk["model"]: v
     x = dict(X, n=10.0, cost=round(10 * tk["cost_per"], 2), chance=tk["q"])
     new = E2.single_sell_reason(x, tk["bid"], tk["ask"])[0]
