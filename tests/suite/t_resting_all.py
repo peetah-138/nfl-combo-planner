@@ -440,6 +440,17 @@ def scenarios(E, label):
     E.rts_pass(now + 20)
     byoid = {v["oid"]: k for k, v in E.rts_load()["orders"].items()}
     R["hazard_before_time_up"] = len(BR["cancel_tried"]) == 1 and byoid.get(BR["cancel_tried"][0]) == second
+    # rts_down_rank on an order whose time is up: 1 only when nothing else is a reason (position still there and big enough, no cap hit)
+    reset(); E.rts_pass(now)
+    xtr = {"exp": 1.0, "tk": "XTK", "n": 2, "filled": 0.5}
+    xd = {"orders": {}}
+    R["down_rank_time_up_only_is_1"] = E.rts_down_rank(xtr, xd, {"XTK": {"n": 5}}, now, False) == 1
+    R["down_rank_time_not_up_is_0"] = E.rts_down_rank(dict(xtr, exp=now + 999), xd, {"XTK": {"n": 5}}, now, False) == 0
+    R["down_rank_position_gone_is_0"] = E.rts_down_rank(xtr, xd, {}, now, False) == 0 and E.rts_down_rank(xtr, xd, {"OTHER": {"n": 5}}, now, False) == 0
+    R["down_rank_position_smaller_is_0"] = E.rts_down_rank(xtr, xd, {"XTK": {"n": 1.0}}, now, False) == 0
+    R["down_rank_position_exactly_enough_is_1"] = E.rts_down_rank(xtr, xd, {"XTK": {"n": 1.5}}, now, False) == 1 and E.rts_down_rank(xtr, xd, None, now, False) == 1
+    R["down_rank_cap_hit_is_0"] = E.rts_down_rank(xtr, xd, {"XTK": {"n": 5}}, now, True) == 0
+    R["down_rank_tripped_is_0"] = E.rts_down_rank(xtr, {"tripped": True}, {"XTK": {"n": 5}}, now, False) == 0
     # the quiet passes are counted by cause
     reset(); E.rts_pass(now)
     E.RTS_ST["quiet_by"] = {}
@@ -622,6 +633,9 @@ MUT = [
     ("the 429 flag is never reset per pass", "        RTS_ST[\"pass_429\"] = False\n        ctx = ", "        ctx = ", ("pass_429_resets_each_pass",)),
     ("no Retry-After captured from a 429 response", "            err.retry_after = (getattr(r, \"headers\", None) or {}).get(\"Retry-After\")", "            err.retry_after = None", ("order_fail_captures_retry_after", "real_429_response_carries_retry_after")),
     ("time-is-up orders are not put last", "            items.sort(key=lambda it: rts_down_rank(it[1], d, pos, now, cap_hit))", "            pass", ("hazard_before_time_up",)),
+    ("time-up rank ignores a position that is gone or smaller", "        if pos is not None:\n            p = pos.get(tr[\"tk\"])\n            if not p or p[\"n\"] < float(tr.get(\"n\") or 0) - float(tr.get(\"filled\") or 0) - 1e-9:\n                return 0\n        return 1", "        return 1", ("down_rank_position_gone_is_0", "down_rank_position_smaller_is_0")),
+    ("time-up rank ignores a hit per-pass cap", "or not CFG.get(\"auto_sell\") or cap_hit:\n            return 0", "or not CFG.get(\"auto_sell\"):\n            return 0", ("down_rank_cap_hit_is_0",)),
+    ("time-up rank is always 0", "                return 0\n        return 1\n    except Exception:\n        return 0", "                return 0\n        return 0\n    except Exception:\n        return 0", ("down_rank_time_up_only_is_1",)),
     ("quiet passes are not counted", "            rts_quiet_count(rts_quiet_cause(now))", "            pass", ("quiet_passes_counted_by_cause",)),
     ("take-down start never rotates", "            RTS_ST[\"rot\"] = int(RTS_ST.get(\"rot\", 0)) + int(ctx.get(\"down_tried\", 0))", "            pass", ("take_down_start_rotates",)),
     ("the take-down cap applies with the switch off", "\"down_left\": RTS[\"down_per_pass\"] if all_on else 10 ** 9}", "\"down_left\": RTS[\"down_per_pass\"]}", ("off_has_no_take_down_cap",)),

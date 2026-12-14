@@ -458,11 +458,11 @@ MUT = {
                                           'if (q >= g("q_min", EXIT_Q_MIN) and (max(val / g("est_smart", EXIT_EST_SMART), real) if combo else val) >= floor2) or spring_q:'),
     "harvest ignores the kill switch": ("        if not bars_spring_on() or not live_post_on() or not x or x.get(\"kind\") != \"win\":", "        if not live_post_on() or not x or x.get(\"kind\") != \"win\":"),
     "harvest ignores a stale score feed": ("sc, _why = fresh_live_score(leg[\"ticker\"], leg[\"side\"], now)", "sc, _why = leg_score({\"ticker\": leg[\"ticker\"], \"side\": leg[\"side\"]}), \"\""),
-    "harvest cond drops the cost floor": ("    return net >= cost_per - 1e-12 and live_cut_cond(p, bid, evid)", "    return live_cut_cond(p, bid, evid)"),
-    "harvest margin zero": ("    return net >= cost_per - 1e-12 and live_cut_cond(p, bid, evid)", "    return net >= cost_per - 1e-12 and _ecg_num(p) and p <= net + 0.2"),
+    "harvest cond drops the cost floor": ("    return net >= cost_per - 1e-12 and (live_cut_cond(p, bid, evid, extra) if extra else live_cut_cond(p, bid, evid))   # no brake move = the call exactly as before", "    return live_cut_cond(p, bid, evid)"),
+    "harvest margin zero": ("    return net >= cost_per - 1e-12 and (live_cut_cond(p, bid, evid, extra) if extra else live_cut_cond(p, bid, evid))   # no brake move = the call exactly as before", "    return net >= cost_per - 1e-12 and _ecg_num(p) and p <= net + 0.2"),
     "spring set when the switch is off (call site)": ("and harvest_spring(x, bid):", "and True:"),
     "harvest skips the act-time checks": ("        if not chooser_grad_act_ok(t, 0.0, now, budget=False)[0]:\n            return False                              # act-time", "        if False:\n            return False                              # act-time"),
-    "harvest fee not rounded (cost floor)": ("cost / n, single_fee(b, max(1, int(math.floor(n + 1e-6)))))", "cost / n)"),
+    "harvest fee not rounded (cost floor)": ("cost / n, single_fee(b, max(1, int(math.floor(n + 1e-6)))), spring_brake_extra(post[\"league\"], now))", "cost / n, None, spring_brake_extra(post[\"league\"], now))"),
     "live seller drops its own rounded-fee check": ("and n * (bid - single_fee(bid, max(1, int(math.floor(float(n) + 1e-6))))) >= cost and harvest_spring(x, bid):", "and harvest_spring(x, bid):"),
     "both rounded-fee checks dropped": (None, None),
     "tags every sale": ('if SPRING_HIT.pop(x["t"], None) and not path and why:', 'if not path and why:'),
@@ -484,7 +484,7 @@ base = both(load(SRC, "Mbase"))
 ok("H0 the real engine passes the whole battery", all(base), base)
 for name, (a, b) in MUT.items():
     if a is None:
-        r = both(load(SRC.replace("cost / n, single_fee(b, max(1, int(math.floor(n + 1e-6)))))", "cost / n)").replace("and n * (bid - single_fee(bid, max(1, int(math.floor(float(n) + 1e-6))))) >= cost and harvest_spring(x, bid):", "and harvest_spring(x, bid):"), "Mboth"))
+        r = both(load(SRC.replace("cost / n, single_fee(b, max(1, int(math.floor(n + 1e-6)))), spring_brake_extra(post[\"league\"], now))", "cost / n, None, spring_brake_extra(post[\"league\"], now))").replace("and n * (bid - single_fee(bid, max(1, int(math.floor(float(n) + 1e-6))))) >= cost and harvest_spring(x, bid):", "and harvest_spring(x, bid):"), "Mboth"))
         ok(f"H mutant '{name}' is caught", not all(r)); continue
     if SRC.count(a) != 1:
         ok(f"H mutant '{name}' applies", False, SRC.count(a)); continue
