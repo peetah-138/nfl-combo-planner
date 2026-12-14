@@ -294,9 +294,97 @@ def battery(M):
     return res
 
 
+SOC = "KXEPLGAME-26NOV23ARSCHE-ARS"
+
+
+def battery_b(M):
+    """Review round 2: live-seller-only, tagged sales, soccer NO side, the model and the book bid, the graduated share. Runs after `battery` set the fakes."""
+    res = []
+    f = {}
+    M.kill_allows = lambda k: f.get(k, True); M.LV_FLAGS.clear(); M.LVP_CACHE.clear(); M.MINE["peak"] = {}
+    M.smart_params = lambda tks, single=False: {"floor": 1.1, "lam": 0.5, "loss": None}
+    M.BOOK_DEPTH.clear(); M.BOOK_DEPTH[T] = (time.time(), {"bid": BID, "ask": 0.53, "spread": 0.03})
+    M._ecs_model = lambda t, pre, sc: 0.10
+    M.chooser_live_fraction = lambda lg, act, n=None: 1.0
+    calls = []
+    real_fls = M.fresh_live_score
+    M.fresh_live_score = lambda *a, **k: (calls.append(1), real_fls(*a, **k))[1]
+    # 1 the display / manual-Sell warning / paper pass (track=False) never reads the score feed and answers the old way
+    r = M.single_sell_reason(dict(X), BID, 0.53, track=False)[0]
+    res.append(r is None and not calls)
+    # 2 the live seller does, and leaves the tag
+    M.SPRING_HIT.clear(); M.LVP_CACHE.clear()
+    r = M.single_sell_reason(dict(X), BID, 0.53)[0]
+    res.append(r == "smart" and calls and T in M.SPRING_HIT)
+    # 3 no tag when the sale is the old rule's (q at the bar) and none when nothing sells
+    M.SPRING_HIT.clear(); M.LVP_CACHE.clear()
+    M.single_sell_reason(dict(X, chance=0.7), BID, 0.53)
+    res.append(T not in M.SPRING_HIT)
+    # 4 soccer NO side is never harvested; the YES side is
+    xs = dict(X, t=SOC, side="no", sport="soccer")
+    M.BOOK_DEPTH[SOC] = (time.time(), {"bid": BID, "ask": 0.53, "spread": 0.03}); M.LVP_CACHE.clear()
+    res.append(M.harvest_spring(xs, BID) is False and M.harvest_spring(dict(xs, side="yes"), BID) is True)
+    # 5 ...and the live cut on a soccer NO side stays off (on the switch), as the old path with it off
+    M.LVP_CACHE.clear(); M.chooser_grad_act_ok = lambda *a, **k: (True, "")
+    M.live_cut_cond = lambda p, b, e: True
+    a1 = M.live_cut_leg(SOC, "no", 0.5, SC)
+    a2 = M.live_cut_leg(SOC, "yes", 0.5, SC)
+    f["bars_spring_off"] = False; M.LV_FLAGS.clear(); M.LVP_CACHE.clear()
+    a3 = M.live_cut_leg(SOC, "no", 0.5, SC)
+    f.clear(); M.LV_FLAGS.clear()
+    res.append(a1 is False and a2 is True and a3 is True)
+    # 6 a caller bid above the book's bid: the lower one counts (cost between the two nets)
+    M.LVP_CACHE.clear()
+    xb = dict(X, cost=5.5)                       # 0.55 a contract: over the net of the book bid (0.50), under the net of a 0.60 bid
+    res.append(M.harvest_spring(xb, 0.60) is False and M.harvest_spring(dict(X, cost=4.0), 0.60) is True)
+    # 7 no model in the posterior = never (a low estimate from the market alone)
+    M.LVP_CACHE.clear()
+    real_lp = M.live_posterior
+    M.live_posterior = lambda *a, **k: {"p": 0.05, "bid": BID, "evid": 1.0, "mq": None, "league": "nba"}
+    r7 = M.harvest_spring(dict(X), BID)
+    M.live_posterior = lambda *a, **k: {"p": 0.05, "bid": BID, "evid": 1.0, "mq": 0.05, "league": "nba"}
+    res.append(r7 is False and M.harvest_spring(dict(X), BID) is True)
+    M.live_posterior = real_lp
+    # 8 outside the graduated share: never
+    M.LVP_CACHE.clear(); M.chooser_live_fraction = lambda lg, act, n=None: 0.0
+    res.append(M.harvest_spring(dict(X), BID) is False)
+    M.chooser_live_fraction = lambda lg, act, n=None: 1.0
+    # 9 the live seller writes the tag into its decision record (and not with the switch off)
+    logs = []
+    M.log_decision = lambda rec: logs.append(rec); M.console_note = lambda m: None
+    M.sell_single_now = lambda t, side, n, bid, coid=None: (int(n), None)
+    M.resting_single_sells = lambda: set(); M.order_unsure = lambda t: False; M.auto_cap_reached = lambda: False
+    M.hands_off = lambda t: False; M.sell_held = lambda out: False; M.manual_selling = lambda t: False
+    M.sell_backoff_left = lambda *a, **k: 0; M.salebar_blocks = lambda rec: (False, "")
+    M.more_settings = lambda: {"a": False, "b": False}; M.more_eval = lambda x, m: {"a": {"would": False}, "b": {"would": False}, "q": 0.4, "age": 0, "bid": None, "ask": None}
+    M.more_shadow = lambda *a, **k: None; M.cut_loss_single_check = lambda x, loss: (False, 0)
+    M.sell_declined_note = lambda *a, **k: None
+    M.ride_lam = lambda *a, **k: 1.0; M.knob_exit_prm = lambda *a, **k: {}
+    M.smart_params = lambda *a, **k: {"floor": 1.1, "lam": 0.5, "loss": None}
+    def run9():
+        logs.clear(); M.LVP_CACHE.clear(); M.MINE["peak"] = {}; M.SPRING_HIT.clear()
+        M.BOOK_DEPTH[T] = (time.time(), {"bid": BID, "ask": 0.53, "spread": 0.03})
+        M.SINGLES.update(at=time.time(), items=[dict(X, side="yes", label="x")], mk={T: {"yes_bid_dollars": "0.50", "yes_ask_dollars": "0.53"}})
+        M.smart_sell_singles()
+        return [r for r in logs if r.get("result") == "sold"]
+    sold = run9()
+    f["bars_spring_off"] = False; M.LV_FLAGS.clear()
+    sold_off = run9()
+    f.clear(); M.LV_FLAGS.clear()
+    res.append(len(sold) == 1 and sold[0].get("spring") is True and not sold_off)
+    return res
+
+
 # (Not mutated, because they are equivalent by design: the "has a model" check, which the posterior's own mid-only answer can never pass, and a LONGER live
 #  back-off cap, which min() clamps to the old one.)
 MUT = {
+    "spring also on the display / paper path (no track)": ("if track and x.get(\"state\") == \"live\" and prm.get(\"smart\")", "if x.get(\"state\") == \"live\" and prm.get(\"smart\")"),
+    "soccer NO side harvested": ("if side == \"no\" and (LIVE_MODEL.get(ticker_sport(t) or \"\") or (\"\", 0))[0] == \"goals3\":\n            return False                              # soccer", "if False:\n            return False                              # soccer"),
+    "live cut on soccer NO not stopped": ("if bars_spring_on() and (side or \"yes\") == \"no\" and (LIVE_MODEL", "if False and (side or \"yes\") == \"no\" and (LIVE_MODEL"),
+    "harvest ignores the graduated share": ("if not chooser_grad_member(t, post[\"league\"], \"SELL\", now):\n            return False  ", "if False:\n            return False  "),
+    "harvest trusts the caller's bid": ("b = min(float(bid), post[\"bid\"])", "b = float(bid)"),
+    "no spring tag": ("        SPRING_HIT[t] = time.time()", "        pass"),
+    "decision record drops the tag": ("            rec[\"spring\"] = True", "            pass"),
     "no cost check (value >= cost)": ('spring_q = g("q_spring") is True and not combo and val >= cost', 'spring_q = g("q_spring") is True and not combo'),
     "spring also for combos": ('spring_q = g("q_spring") is True and not combo and val >= cost', 'spring_q = g("q_spring") is True and val >= cost'),
     "no profit line (floor2) with spring": ('if (q >= g("q_min", EXIT_Q_MIN) or spring_q) and (max(val / g("est_smart", EXIT_EST_SMART), real) if combo else val) >= floor2:',
@@ -305,18 +393,22 @@ MUT = {
     "harvest ignores a stale score feed": ("sc, _why = fresh_live_score(leg[\"ticker\"], leg[\"side\"], now)", "sc, _why = leg_score({\"ticker\": leg[\"ticker\"], \"side\": leg[\"side\"]}), \"\""),
     "harvest cond drops the cost floor": ("    return net >= cost_per - 1e-12 and live_cut_cond(p, bid, evid)", "    return live_cut_cond(p, bid, evid)"),
     "harvest margin zero": ("    return net >= cost_per - 1e-12 and live_cut_cond(p, bid, evid)", "    return net >= cost_per - 1e-12 and _ecg_num(p) and p <= net + 0.2"),
-    "spring set when the switch is off (call site)": ("and harvest_spring(x, bid):               # (bars spring)", "and True:               # (bars spring)"),
+    "spring set when the switch is off (call site)": ("and harvest_spring(x, bid):", "and True:"),
     "backoff ignores live": ("if bars_spring_on() and _combo_live(t):", "if bars_spring_on():"),
     "backoff ignores kill switch": ("if bars_spring_on() and _combo_live(t):", "if _combo_live(t):"),
     "backoff cap far too short": ('BARS = {"ask_backoff_live": 240}', 'BARS = {"ask_backoff_live": 30}'),
 }
-base = battery(load(SRC, "Mbase"))
+def both(M):
+    return battery(M) + battery_b(M)
+
+
+base = both(load(SRC, "Mbase"))
 ok("H0 the real engine passes the whole battery", all(base), base)
 for name, (a, b) in MUT.items():
     if SRC.count(a) != 1:
         ok(f"H mutant '{name}' applies", False, SRC.count(a)); continue
     try:
-        r = battery(load(SRC.replace(a, b), "M" + str(abs(hash(name)))))
+        r = both(load(SRC.replace(a, b), "M" + str(abs(hash(name)))))
         caught = not all(r)
     except Exception:
         caught = True

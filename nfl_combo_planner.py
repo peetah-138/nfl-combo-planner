@@ -8639,6 +8639,9 @@ def hands_off(t):
     return bool(t) and t in self_sell_set()
 
 
+SPRING_HIT = {}       # ticker -> when single_sell_reason last returned a bars-spring sale (read and cleared by the live seller)
+
+
 def single_sell_reason(x, bid, ask, track=True, cut_ok=False, more=None, cap=None):
     """Smart sell for a single bet, spread or total: the same rules as combos, on Kalshi's order book. A learned
     "cut loss" also needs `cut_ok` (cut_loss_single_check: every loss guard held); without it, never.
@@ -8647,6 +8650,7 @@ def single_sell_reason(x, bid, ask, track=True, cut_ok=False, more=None, cap=Non
     none yet); each answers only with its own kind of sale. Without it, exactly as before.
     `cap` (#375, PAPER ONLY, never passed by a live seller): the most smart sell's profit floor may ask for the whole
     position; None = today's rule, untouched. Only exit_cap_shadow passes it, to record what the capped rule would do.
+    A sale the bars spring allowed (a profit below the q_min bar) leaves SPRING_HIT[ticker] = the time, which the live seller reads for its decision record.
     Returns (reason, the least it may sell the whole position for, after fees) or (None, floor shown on Live)."""
     n, cost, q = x.get("n") or 0, x.get("cost") or 0, x.get("chance")
     if not n or bid is None or bid <= 0 or q is None or x.get("state") not in ("live", "pre"):
@@ -8673,13 +8677,15 @@ def single_sell_reason(x, bid, ask, track=True, cut_ok=False, more=None, cap=Non
         prm.update(smart=True, lam=lam, floor=flr, loss=loss)
         if cap is not None and cost > 0:
             prm["floor"] = min(prm["floor"], cap / cost)     # paper rule only: floor x cost never above what it can sell for
-    if x.get("state") == "live" and prm.get("smart") and not more and cap is None and q < prm.get("q_min", EXIT_Q_MIN) and net >= cost \
-            and harvest_spring(x, bid):               # (bars spring) the live posterior, not the fixed 50% bar, says this profit is worth taking
+    if track and x.get("state") == "live" and prm.get("smart") and not more and cap is None and q < prm.get("q_min", EXIT_Q_MIN) \
+            and n * (bid - single_fee(bid, max(1, int(math.floor(float(n) + 1e-6))))) >= cost and harvest_spring(x, bid):   # live seller only (track): never the display, the manual-Sell warning or a paper pass               # (bars spring) the live posterior, not the fixed 50% bar, says this profit is worth taking
         prm["q_spring"] = True
     d = exit_policy({"kind": "single", "value": net, "peak": peak.get(t, 0.0), "pays": n, "cost": cost, "q": q,
                      "live": x.get("state") == "live"}, prm)
     if more and d["reason"] != {"A": "smart", "B": "cut loss"}[more]:
         return None, d["floor"]
+    if track and d.get("sell") and d.get("spring"):
+        SPRING_HIT[t] = time.time()
     if track and not more and cap is None:            # momentum shadow (the live pass only): write-only, never raises
         try:
             mom_record("single", t, x.get("state") == "live", q, n, cost, net, net, True,
@@ -9529,6 +9535,7 @@ def smart_sell_singles():
                         note_cut_held(x["t"], x.get("label", x["t"]), "cut loss", LCS_GUARD, note=say)
                 except Exception:
                     pass
+        SPRING_HIT.pop(x["t"], None)
         why, floor = single_sell_reason(x, bid, ask, cut_ok=cut_ok)
         path = None                                   # smart sell more (A / B): only where the usual rules said no
         try:
@@ -9566,6 +9573,8 @@ def smart_sell_singles():
         rec = {"combo": x["label"], "ticker": x["t"], "offer": round(x["n"] * bid, 2), "cut_off": round(floor, 2),
                "why": why, "chance": x["chance"], "cost": x["cost"], "pays": x["n"], "kind": x["kind"], "side": side,
                "live": x.get("state") == "live", "ask": ask}
+        if SPRING_HIT.pop(x["t"], None) and not path and why:           # (bars spring) a profit taken below the q_min bar: tagged so harvest vs hold can be measured
+            rec["spring"] = True
         if path:                                      # smart sell more: tagged for the cap and the scorecard
             rec.update(more=path, chance=ev["q"], ref_age=ev["age"],
                        net=round(x["n"] * (bid - single_fee(bid, x["n"])), 2))   # Kalshi's per-order rounded fee
@@ -41611,12 +41620,12 @@ def bars_spring_on():
 BARS = {"ask_backoff_live": 240}    # a LIVE combo's real-offer ask back-off tops out here (240 s) instead of REAL_ASK_BACKOFF_MAX; the per-hour ask caps still hold
 
 
-def harvest_cond(p, bid, evid, cost_per=None):
+def harvest_cond(p, bid, evid, cost_per=None, fee=None):
     """PURE. The profit-side twin of `live_cut_cond`: selling one contract at `bid` nets, after Kalshi's fee, clearly MORE than holding is worth (the posterior chance p
     of a $1 payout), by the same evidence-shrinking margin, AND that net is at least what one contract cost (`cost_per`, the cost floor; None = refuse). Anything odd = False."""
     if not (_ecg_num(cost_per) and cost_per > 0 and _ecg_num(bid) and 0 < bid < 1):
         return False
-    net = bid - FEE_RATE * bid * (1 - bid)
+    net = bid - (fee if _ecg_num(fee) and fee >= 0 else FEE_RATE * bid * (1 - bid))      # `fee`: the order's own rounded fee per contract when the caller knows the size
     return net >= cost_per - 1e-12 and live_cut_cond(p, bid, evid)
 
 
@@ -41633,6 +41642,8 @@ def harvest_spring(x, bid, now=None):
         if n <= 0 or cost <= 0 or not _ecg_num(bid):
             return False
         t, side = x["t"], x.get("side") or "yes"
+        if side == "no" and (LIVE_MODEL.get(ticker_sport(t) or "") or ("", 0))[0] == "goals3":
+            return False                              # soccer's 3-way model ignores the draw on a NO bet, so it mis-values it: never harvest on it
         leg = _score_leg(t, "win", side, x.get("sport") or "")
         sc, _why = fresh_live_score(leg["ticker"], leg["side"], now)
         if not sc or at_break(sc):
@@ -41643,7 +41654,10 @@ def harvest_spring(x, bid, now=None):
         post = live_posterior(leg["ticker"], leg["side"], pre, sc, now)
         if not post or post.get("mq") is None:
             return False
-        return harvest_cond(post["p"], min(float(bid), post["bid"]), post["evid"], cost / n)
+        if not chooser_grad_member(t, post["league"], "SELL", now):
+            return False                              # the graduated share (like the live cut): a stable slice of the league's positions, growing only on evidence
+        b = min(float(bid), post["bid"])
+        return harvest_cond(post["p"], b, post["evid"], cost / n, single_fee(b, max(1, int(math.floor(n + 1e-6)))))
     except Exception:
         return False
 
@@ -41752,6 +41766,8 @@ def live_cut_leg(ticker, side, pre, sc, now=None):
         if not live_cut_on():
             return False
         now = now or time.time()
+        if bars_spring_on() and (side or "yes") == "no" and (LIVE_MODEL.get(ticker_sport(ticker) or "") or ("", 0))[0] == "goals3":
+            return False                              # soccer's 3-way model ignores the draw on a NO bet: no early cut on it (the old clock decides); the bars switch restores the old path
         post = live_posterior(ticker, side, pre, sc, now)
         if not post or post.get("mq") is None:
             return False
