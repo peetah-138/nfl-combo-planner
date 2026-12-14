@@ -36145,6 +36145,7 @@ def analytics(max_age=600):
     out["sell_bar"] = sell_bar_view()                  # record-only sale-margin proposal (no sale reads it)
     out["knob_shadow"] = knob_shadow_view()            # what self-tuning would change, not active yet (#228 PR2)
     out["sell_declined"] = sell_declined_view()        # record-only: offers Smart Sell declined (nothing trades on it)
+    out["spring_brake"] = spring_brake_view()          # display only: how the profit harvest did against waiting (#1266)
     out["league_shadow"] = league_shadow_view()        # per-league numbers beside today's, read-only (#13)
     ANALYTICS.update(at=now, v=out)
     return out
@@ -42089,13 +42090,154 @@ def bars_spring_on():
 BARS = {"ask_backoff_live": 240}    # a LIVE combo's real-offer ask back-off tops out here (240 s) instead of REAL_ASK_BACKOFF_MAX; the per-hour ask caps still hold
 
 
-def harvest_cond(p, bid, evid, cost_per=None, fee=None):
+def harvest_cond(p, bid, evid, cost_per=None, fee=None, extra=0.0):
     """PURE. The profit-side twin of `live_cut_cond`: selling one contract at `bid` nets, after Kalshi's fee, clearly MORE than holding is worth (the posterior chance p
     of a $1 payout), by the same evidence-shrinking margin, AND that net is at least what one contract cost (`cost_per`, the cost floor; None = refuse). Anything odd = False."""
     if not (_ecg_num(cost_per) and cost_per > 0 and _ecg_num(bid) and 0 < bid < 1):
         return False
     net = bid - (fee if _ecg_num(fee) and fee >= 0 else FEE_RATE * bid * (1 - bid))      # `fee`: the order's own rounded fee per contract when the caller knows the size
-    return net >= cost_per - 1e-12 and live_cut_cond(p, bid, evid)
+    return net >= cost_per - 1e-12 and (live_cut_cond(p, bid, evid, extra) if extra else live_cut_cond(p, bid, evid))   # no brake move = the call exactly as before
+
+
+# ---- (spring self-brake, #1266) Measure how the profit harvest's own sales did against holding to settlement, and let the harvest's required margin move.
+# Per finished spring sale (sell_log.spring = 1, outcome won/lost): delta = g(sold) - g(held) where g(r) = ln(1 + SB["f"] * (r - 1)) is the log growth of a
+# nominal stake fraction f at return multiple r (sale net / cost vs payout / cost). Above 0 = the harvest beat waiting; below 0 = it gave up money. Shrunk
+# toward "no evidence" (pooled first, then each league toward the pooled mean), so a few sales never swing it. The result is ONE number added to the harvest's
+# margin: positive = pickier, negative = looser. It never stops the harvest (the tightening is capped, so a very low posterior still sells) and loosens only
+# on a league with enough sales whose lower confidence bound is above 0. Missing data, a missing column, any error = 0 (today's rule).
+SB = {"ttl": 600.0, "err_ttl": 120.0, "rows": 400, "f": 0.05, "k_pool": 10.0, "k_league": 15.0, "min_pool": 5, "scale": 0.02, "max_tight": 0.06,
+      "max_loose": 0.01, "loose_min_n": 30, "loose_z": 1.64, "sd_floor": 0.01}
+SB_CACHE = {"at": 0.0, "v": None}
+
+
+def spring_sale_delta(r, f=None):
+    """PURE. Log-growth gain of a finished spring sale over holding it to settlement, or None when it cannot be scored (not a whole sale, no contracts, a void,
+    open, junk numbers). `r` is a sell_log row dict: offer, cost, pays, frac, outcome."""
+    try:
+        f = SB["f"] if f is None else f
+        if r.get("outcome") not in ("won", "lost"):
+            return None
+        offer, cost, pays = r.get("offer"), r.get("cost"), r.get("pays")
+        fr = r.get("frac")
+        fr = 1.0 if fr is None else fr
+        if not all(_ecg_num(v) for v in (offer, cost, pays, fr)) or abs(fr - 1.0) > 1e-6 or cost <= 0 or pays < 1 or offer <= 0:
+            return None
+        n = int(math.floor(float(pays) + 1e-6))
+        bid = offer / pays
+        if not (0 < bid < 1):
+            return None
+        net = offer - single_fee(bid, n) * pays          # what the sale really kept: Kalshi's rounded fee comes off
+        r_sold = max(0.0, net / cost)
+        r_held = (float(pays) / cost) if r["outcome"] == "won" else 0.0
+        g = lambda x: math.log(1.0 + f * (x - 1.0))
+        d = g(r_sold) - g(r_held)
+        return d if math.isfinite(d) else None
+    except Exception:
+        return None
+
+
+def spring_brake_calc(pairs):
+    """PURE. `pairs` = [(league, delta)]. Returns {"pool": {...}, "leagues": {league: {"n", "hat", "extra", "state"}}} where extra is the margin change for that league
+    (+ pickier, - looser) and pool has n, mean, hat. Fewer than SB['min_pool'] scored sales overall = every extra is 0."""
+    pairs = [(lg or "?", d) for lg, d in pairs if _ecg_num(d)]
+    n = len(pairs)
+    tot = sum(d for _, d in pairs)
+    out = {"pool": {"n": n, "mean": (tot / n) if n else None, "hat": 0.0}, "leagues": {}}
+    if n < SB["min_pool"]:
+        for lg in {lg for lg, _ in pairs}:
+            out["leagues"][lg] = {"n": sum(1 for g, _ in pairs if g == lg), "hat": 0.0, "extra": 0.0, "state": "steady"}
+        return out
+    pool_hat = tot / (n + SB["k_pool"])
+    out["pool"]["hat"] = pool_hat
+    for lg in sorted({lg for lg, _ in pairs}):
+        ds = [d for g, d in pairs if g == lg]
+        k = len(ds)
+        hat = (sum(ds) + SB["k_league"] * pool_hat) / (k + SB["k_league"])
+        extra = 0.0
+        if hat < 0:
+            extra = SB["max_tight"] * min(1.0, -hat / SB["scale"])
+        elif k >= SB["loose_min_n"]:
+            m = sum(ds) / k
+            sd = max(math.sqrt(sum((d - m) ** 2 for d in ds) / (k - 1)), SB["sd_floor"])
+            lcb = hat - SB["loose_z"] * sd / math.sqrt(k)
+            if lcb > 0:
+                extra = -SB["max_loose"] * min(1.0, lcb / SB["scale"])
+        out["leagues"][lg] = {"n": k, "hat": hat, "extra": extra, "state": "pickier" if extra > 1e-9 else "looser" if extra < -1e-9 else "steady"}
+    return out
+
+
+def spring_brake_table(now=None, force=False):
+    """The cached brake table ({"pool", "leagues"}) from the history file's finished spring sales, newest SB['rows'] of them, or None when unreadable. Re-read at
+    most every SB['ttl'] s (SB['err_ttl'] after a failure). Never raises."""
+    now = now or time.time()
+    try:
+        c = SB_CACHE
+        if not force and c["v"] is not None and 0 <= now - c["at"] < (SB["ttl"] if c["v"] != "err" else SB["err_ttl"]):
+            return None if c["v"] == "err" else c["v"]
+        out = "err"
+        try:
+            if STORE.get("db") and STORE.get("sell_spring"):
+                rows = store_rows_strict("select ticker, offer, cost, pays, frac, outcome from sell_log where spring = 1 and result = 'sold' "
+                                         "and outcome in ('won','lost') and done is not null order by ts desc limit ?", (SB["rows"],))
+                pairs = []
+                for r in rows or []:
+                    d = spring_sale_delta(r)
+                    if d is not None:
+                        pairs.append((bet_key([r.get("ticker")]), d))
+                out = spring_brake_calc(pairs)
+        except Exception:
+            out = "err"
+        c["at"], c["v"] = now, out
+        return None if out == "err" else out
+    except Exception:
+        return None
+
+
+def spring_brake_extra(league, now=None):
+    """How much the harvest's margin moves for this league right now: + pickier, - looser, 0 = today's rule. Any doubt (no table, unknown league, error) = 0."""
+    try:
+        t = spring_brake_table(now)
+        e = ((t or {}).get("leagues") or {}).get(league or "?", {}).get("extra", 0.0)
+        return float(e) if _ecg_num(e) else 0.0
+    except Exception:
+        return 0.0
+
+
+def spring_brake_words(t=None):
+    """One plain sentence for the app about how the profit harvest is doing against waiting (counts only, no dollars). Display only; never raises."""
+    try:
+        t = t if t is not None else spring_brake_table()
+        n = ((t or {}).get("pool") or {}).get("n") or 0
+        if t is None:
+            return "The profit harvest check could not read its history just now, so it keeps working as usual."
+        if not n:
+            return "No profit harvest has finished yet, so there is nothing to judge: it works as usual and starts adjusting once enough have."
+        lg = t["leagues"]
+        tight = sorted(k for k, v in lg.items() if v["state"] == "pickier")
+        loose = sorted(k for k, v in lg.items() if v["state"] == "looser")
+        names = lambda ks: ", ".join(league_label(k) for k in ks[:4])
+        if n < SB["min_pool"]:
+            return f"{n} profit harvest{'s' if n != 1 else ''} finished so far: too few to judge, so it works as usual."
+        s = f"Of {n} finished profit harvests, "
+        m = t["pool"]["mean"] or 0.0
+        s += "selling early has done better than waiting overall" if m > 0 else "selling early has done worse than waiting overall" if m < 0 else "selling early and waiting have come out even"
+        if tight:
+            s += f"; it is being a little pickier on {names(tight)}"
+        if loose:
+            s += f"; it is a little more willing on {names(loose)}"
+        return s + ("." if tight or loose else "; no change.")
+    except Exception:
+        return ""
+
+
+def spring_brake_view():
+    """Display only: {"n", "words", "leagues": [{"name", "n", "state"}]} for the app. Never raises."""
+    try:
+        t = spring_brake_table()
+        return {"n": ((t or {}).get("pool") or {}).get("n") or 0, "words": spring_brake_words(t),
+                "leagues": [{"name": league_label(k), "n": v["n"], "state": v["state"]} for k, v in sorted(((t or {}).get("leagues") or {}).items())]}
+    except Exception:
+        return {"n": 0, "words": "", "leagues": []}
 
 
 def harvest_spring(x, bid, now=None):
@@ -42128,7 +42270,7 @@ def harvest_spring(x, bid, now=None):
         if not chooser_grad_member(t, post["league"], "SELL", now):
             return False                              # the graduated share (like the live cut): a stable slice of the league's positions, growing only on evidence
         b = min(float(bid), post["bid"])
-        return harvest_cond(post["p"], b, post["evid"], cost / n, single_fee(b, max(1, int(math.floor(n + 1e-6)))))
+        return harvest_cond(post["p"], b, post["evid"], cost / n, single_fee(b, max(1, int(math.floor(n + 1e-6)))), spring_brake_extra(post["league"], now))
     except Exception:
         return False
 
@@ -42219,13 +42361,16 @@ def live_posterior(ticker, side, pre, sc, now=None):
         return None
 
 
-def live_cut_cond(p, bid, evid):
+def live_cut_cond(p, bid, evid, extra=0.0):
     """PURE. The live loss cut's rule: the posterior hold value of one contract (p, a $1 payout) is clearly under what a sale at `bid` nets after Kalshi's fee.
-    The margin starts at edge_base + edge_extra and shrinks to edge_base as pooled evidence grows. Anything missing or odd = False."""
+    The margin starts at edge_base + edge_extra and shrinks to edge_base as pooled evidence grows. `extra` (default 0: the live cut never passes it) is the profit
+    harvest's self-brake: it moves the margin up (tighter) or down (looser) by that much, clamped so the margin never drops below half of edge_base. Anything missing or odd = False."""
     if not (_ecg_num(p) and _ecg_num(bid) and 0 < bid < 1):
         return False
     ev = min(1.0, max(0.0, float(evid))) if _ecg_num(evid) else 0.0
     edge = LVP["edge_base"] + LVP["edge_extra"] * (1.0 - ev)
+    if extra:
+        edge = max(edge + (float(extra) if _ecg_num(extra) else 0.0), LVP["edge_base"] * 0.5)
     return p <= bid - FEE_RATE * bid * (1 - bid) - edge + 1e-12
 
 
