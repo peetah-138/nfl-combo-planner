@@ -50221,7 +50221,8 @@ CRYP = {"series": {"KXBTCD": "BTC-USD", "KXETHD": "ETH-USD", "KXBTC15M": "BTC-US
         "band": 0.03,             # only strikes within +-3% of spot are kept (the ladder's far tails are 1c / 99c and say nothing)
         "spot_ttl": 8, "spot_max_age": 30, "spot_timeout": 6, "spot_host": "https://api.exchange.coinbase.com",
         "ua": "combo-planner-recorder/1.0 (read-only public price research)",           # one polite client name, no personal details
-        "keep_days": 14, "max_rows": 400_000, "spot_max_rows": 150_000, "prune_every": 600, "gap": 0.25,
+        # (#1281) 45 days so the report's 30% test slice (about 13 days) passes MIN_TEST_DAYS; about 90k rows a day (28 BTC + 17 ETH strikes a read), so 4M rows hold the 45 days
+        "keep_days": 45, "max_rows": 4_000_000, "spot_max_rows": 500_000, "prune_every": 600, "gap": 0.25,
         "last": {}, "near": {}, "spot": {}, "spot_saved": {}, "spot_pause": 0.0, "pause_until": 0.0, "errs": 0, "pruned": 0.0, "tbl": None,
         "status_every": 300, "status_at": 0.0, "rows_total": 0, "rows_seen": 0, "err_total": 0, "err_seen": 0}   # (#1275) the status line's own counters
 

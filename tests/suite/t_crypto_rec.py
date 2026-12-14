@@ -69,7 +69,7 @@ def reset(off=False, markets=None):
     E.CFG["crypto_rec_off"] = off
     for k in ("last", "near", "spot", "spot_saved"):
         E.CRYP[k].clear()
-    E.CRYP.update(spot_pause=0.0, pause_until=0.0, errs=0, pruned=0.0, tbl=None, max_rows=400_000, spot_max_rows=150_000)
+    E.CRYP.update(spot_pause=0.0, pause_until=0.0, errs=0, pruned=0.0, tbl=None, max_rows=4_000_000, spot_max_rows=500_000)
     for t in ("cryp_tob", "cryp_spot", "cryp_result"):
         E.store_x(f"drop table if exists {t}")
     CALLS.clear()
@@ -212,8 +212,8 @@ def b_run():
     # retention
     reset()
     plan = E.cryp_plan([mk()], "KXBTCD", 46760.0, NOW)
-    E.cryp_write(plan, NOW - 15 * 86400, [{"ts": NOW - 15 * 86400, "product": "BTC-USD", "price": 1.0, "bid": None, "ask": None}]); E.cryp_write(plan, NOW)
-    ok("B rows older than 14 days are pruned (market rows and spot rows)", [r["ts"] for r in tobs()] == [NOW] and E.store_rows("select * from cryp_spot") == [], [r["ts"] for r in tobs()])
+    E.cryp_write(plan, NOW - 46 * 86400, [{"ts": NOW - 46 * 86400, "product": "BTC-USD", "price": 1.0, "bid": None, "ask": None}]); E.cryp_write(plan, NOW)
+    ok("B rows older than 45 days are pruned (market rows and spot rows)", [r["ts"] for r in tobs()] == [NOW] and E.store_rows("select * from cryp_spot") == [], [r["ts"] for r in tobs()])
     reset(); E.CRYP["max_rows"] = 5
     for i in range(14):
         E.cryp_write(plan, NOW + i * 700)
@@ -222,7 +222,10 @@ def b_run():
     for i in range(14):
         E.cryp_write([], NOW + i * 700, [{"ts": NOW + i * 700, "product": "BTC-USD", "price": 1.0 + i, "bid": None, "ask": None}])
     ok("B the row cap bounds cryp_spot", 0 < len(E.store_rows("select * from cryp_spot")) <= 5, len(E.store_rows("select * from cryp_spot")))
-    ok("B retention constants", E.CRYP["keep_days"] == 14 and E.CRYP["max_rows"] == 400_000)
+    ok("B retention constants", E.CRYP["keep_days"] == 45 and E.CRYP["max_rows"] == 4_000_000)
+    est = (1920 * (28 + 17) + 2600 * 2) * 45      # reads a day (60 s, 20 s near a close) x strikes in the 3% band (28 BTC, 17 ETH, 1 each 15-minute) at the 2026-12 check, 45 days
+    ok("B the row cap holds the full 45 days at the measured strikes per read", E.CRYP["max_rows"] >= 0.9 * est, (E.CRYP["max_rows"], est))
+    ok("B the report's 30% test slice reaches its minimum days at the kept days", len(R.split_days([f"d{i:03d}" for i in range(E.CRYP["keep_days"])])[1]) >= R.MIN_TEST_DAYS, E.CRYP["keep_days"])
     reset(off=True)
     ok("B a write with the switch off stores nothing", E.cryp_write(plan, NOW) == 0 and tobs() == [])
 
