@@ -121,11 +121,16 @@ function faUndo(b){hap('light');btnBusy(b);return api('/app/api/act',{a:'autopil
 function faFreeze(b,key,on){hap('light');btnBusy(b);return api('/app/api/act',{a:'autopilot_freeze',key:key,on:on}).then(r=>{toast(r.msg,4000);btnState(b,!!r.ok);setTimeout(()=>load(S.view),600)}).catch(()=>btnState(b,false));}
 function faLessonsSet(b,on){hap('light');btnBusy(b);return api('/app/api/act',{a:'full_auto_lessons',on:on}).then(r=>{toast(r.msg,4000);btnState(b,!!r.ok);setTimeout(()=>load(S.view),600)}).catch(()=>btnState(b,false));}
 function faSet(b,on,o){o=o||{};const lim={};if(o.limits)for(const k of ['cap','max_open','streak','day_loss']){const e=$('#fa_'+k);if(e)lim[k]=e.value.trim();}
- const send=ov=>{hap('light');btnBusy(b);return api('/app/api/act',{a:'full_auto_set',on:on,turn_on:!!(on&&!o.limits&&!o.reset),override:!!ov,reset_brake:!!o.reset,limits:o.limits?lim:undefined}).then(r=>{
-  if(r.needs_override&&!ov){btnState(b,false);if(confirm('Its practice run (pretend bets, no real money) has not passed yet. Turn full auto on anyway? It will start approving real bets within your limits.'))return send(true);toast('Left off.');return;}
+ const send=(ov,ack)=>{hap('light');btnBusy(b);return api('/app/api/act',{a:'full_auto_set',on:on,turn_on:!!(on&&!o.limits&&!o.reset),override:!!ov,risk_ack:!!ack,reset_brake:!!o.reset,limits:o.limits?lim:undefined}).then(r=>{
+  if(r.needs_risk_tick&&!ack){btnState(b,false);return faTickAsk(r.risk_text,ack2=>send(ov,ack2));}   // a friend copy's first start: the same one tick as the setup
+  if(r.needs_override&&!ov){btnState(b,false);if(confirm('Its practice run (pretend bets, no real money) has not passed yet. Turn full auto on anyway? It will start approving real bets within your limits.'))return send(true,ack);toast('Left off.');return;}
   toast(r.msg,5000);btnState(b,!!r.ok);setTimeout(()=>load(S.view),600)}).catch(()=>btnState(b,false));};
  if(on&&!o.limits&&!o.reset&&!confirm('Turn full auto on? It will approve and buy bets on its own, inside your limits, until you turn it off.'))return;
- return send(false);}
+ return send(false,false);}
+/* One tick before Full auto first starts on a friend's copy (same sentence the first-run setup shows, sent by the server). The server checks it again. */
+function faTickAsk(text,go){S.faTickGo=go;modal(`<h3>One thing to understand</h3><p style="font-size:14px;line-height:1.45">Full auto buys and sells for you without asking each time. You can switch it off any time.</p><label style="display:flex;gap:12px;align-items:flex-start;margin:12px 0;font-weight:600;font-size:14px;line-height:1.45"><input id="fa_tick" type="checkbox" style="width:24px;height:24px;flex:none" onchange="$('#fa_tickgo').disabled=!this.checked"><span>${esc(text||'')}</span></label>
+  <button id="fa_tickgo" class="btn" type="button" disabled style="width:100%;min-height:44px;justify-content:center" onclick="const f=S.faTickGo,t=$('#fa_tick');if(t&&t.checked&&f){closeModal();f(true);}">Turn Full auto on</button>
+  <button class="btn ghost" type="button" style="width:100%;min-height:44px;justify-content:center;margin-top:8px" onclick="closeModal()">Cancel</button>`);}
 /* Live recorder (H3): one quiet plain-English status line, read-only; hidden when the switch is off. No money. */
 function faRecorder(v){const r=v&&v.recorder;if(!r||!r.line||r.hide)return '';return `<div class="m" id="fa_recorder_line" style="font-size:12.5px;margin:2px 0 6px">${esc(r.line)}</div>`;}
 /* Learning health: a calm, read-only row. Green when everything that learns is writing on schedule; amber with the first reason otherwise; plain grey "Not checked" when the check itself could not run. */

@@ -5397,6 +5397,7 @@ def webapp_main():
                 on = d.get("on") is True
                 ok, msg, extra = A.fa_set(on, override=d.get("override") is True, reset_brake=d.get("reset_brake") is True,
                                           explicit_on=d.get("turn_on") is True,     # only the Turn on button; Save limits / Reset never switch it on
+                                          risk_ack=d.get("risk_ack") is True,        # a friend copy's first start needs its one tick (the engine checks it)
                                           limits=d.get("limits") if isinstance(d.get("limits"), dict) else None)
                 log("full auto", "ON" if on and ok else "OFF" if ok else "refused", "from the app", ("(override)" if d.get("override") is True and ok and on else ""))
                 return jsonable(dict(extra, ok=ok, msg=msg, full_auto=A.full_auto_view(paused=paused_now(), may_trade=A.can_trade())))

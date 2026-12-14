@@ -44,6 +44,7 @@ def build(E):
         E.RTS_ST.update(flag=(0.0, False), all_flag=(0.0, False), errors=0, err_by={}, last=0.0, last_scan=0.0, last_place=0.0, last_recon=0.0, booted=False, tried={},
                         yielded={}, logged={}, pos_ok=time.time() + 10000, bad_logged=False, last_probe=0.0, last_trip=0.0, polled={}, fill_at={}, cancel_fail={})
         E.SINGLE_RESTING.update(at=0, t=set())
+        E.CFG["auto_sell"] = True
         E.CFG["ltt_sizing_off"] = True; E.SZ_ST["rts"] = (0.0, None)
 
     def kalshi_send(method, path, body=None, params=None):
@@ -196,10 +197,10 @@ def scenarios(E, label):
     for i in range(6):
         E.rts_pass(now + i)
     R["all_cap"] = len(BR["posts"]) == 2
-    reset(); F["held"] = held(T, T2, T3); F["lim"] = 1
+    reset(); F["held"] = held(T, T2, T3); F["lim"] = 3        # cap 3 keeps 1 free for protective sells: 2 may wait
     for i in range(6):
         E.rts_pass(now + i)
-    R["daily_limit_counts_waiting"] = len(BR["posts"]) == 1
+    R["daily_limit_counts_waiting"] = len(BR["posts"]) == 2
     # ---- double-sell guards: any order of Pete's on the market stops us; Pause / switch / game over / position gone take ours down
     reset(); BR["orders"]["x1"] = {"n": 2.0, "status": "resting", "tk": T, "coid": "pete-own"}; E.rts_pass(now)
     R["dbl_other"] = len(BR["posts"]) == 0
@@ -497,7 +498,7 @@ MUT = [
     ("price ignores the live chance", "    need = float(p) + LVP[\"edge_base\"]", "    need = 0.5 + LVP[\"edge_base\"]", ("price_follows_chance", "price_from_posterior")),
     ("live-order ceiling ignored", [("        if len(rts_state_live(d)) >= (RTS[\"all_live_cap\"] if all_on else lim[\"max_live\"]):\n            return \"the waiting-order limit", "        if False:\n            return \"the waiting-order limit"),
       ("    if len(rts_state_live(d)) >= (RTS[\"all_live_cap\"] if all_on else lim[\"max_live\"]) or not rts_on(now)", "    if not rts_on(now)")], ("all_cap",)),
-    ("daily cash-out limit ignores waiting orders", "sold_today() + len(rts_state_live(d)) + 1 > lim", "sold_today() + 1 > lim", ("daily_limit_counts_waiting",)),
+    ("daily cash-out limit ignores waiting orders", "sold_today() + len(rts_state_live(d)) + 1 + rts_cap_reserve(lim) > lim", "sold_today() + 1 + rts_cap_reserve(lim) > lim", ("daily_limit_counts_waiting",)),
 ]
 for i, m in enumerate(MUT):
     if isinstance(m[1], list):

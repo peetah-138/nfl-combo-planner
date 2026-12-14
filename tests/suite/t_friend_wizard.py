@@ -202,7 +202,7 @@ def D():
     logs = [l for l in fa.splitlines() if re.search(r"\blog\(", l)]
     ok("D10 the watcher's friend logs say only ok or refused", logs and all(not re.search(r"\b(pem|key_id|limits|d\.get|msg)\b", l) for l in logs), logs)
     ok("D11 the key is taken only from the Mac itself", 'if not local:' in fa and "friend_key_save" in fa and "can only be entered on the Mac itself" in fa)
-    ok("D12 the page clears the key fields after saving and never stores them", "value=''" in JS and "localStorage" not in JS and "sessionStorage" not in JS and "console." not in JS)
+    ok("D12 the page clears the key fields after saving and never stores them", "value=''" in JS and "localStorage" not in JS and JS.count("sessionStorage") == 2 and "fw_skipped" in JS and "console." not in JS)
     ok("D13 the page's key fields turn off autofill and spellcheck", 'autocomplete="off"' in JS and 'spellcheck="false"' in JS)
 
 
@@ -861,5 +861,92 @@ def ShareGate():
     ok("M3j caught: without the done check an unfinished setup could be switched on", mut_done != fa_src and sets == [True])
 
 
-for n, f in (("A", A), ("B", B), ("C", C), ("D", D), ("E", Ef), ("F", F), ("G", G), ("H", H), ("I", Rev), ("P", Pool), ("S", Signed), ("M", ShareGate)):
+def Later():
+    """Skipped Full auto in the setup, turned on later in Settings: the same one tick and the same 2-week smallest size, fail closed."""
+    def skipped(kill=None):
+        started()
+        if kill is not None:
+            settings({"friend_auto_off": kill})
+        return E.fw_finish(None, risk_ack=(kill is not None), now=NOW)
+    skipped()
+    r = E.fa_set(True, explicit_on=True, now=NOW + 100)
+    ok("L1 no tick: refused in plain words with the risk sentence, Full auto stays OFF", r[0] is False and r[2].get("needs_risk_tick") is True and r[2].get("risk_text") == E.FW_RISK_TEXT
+       and E.fa_state()["on"] is False and "paper" not in r[1].lower() and "gate" not in r[1].lower(), r)
+    for v in ("yes", 1, "true", None):
+        ok("L2 a loose tick %r is not a tick" % (v,), E.fa_set(True, explicit_on=True, now=NOW + 100, risk_ack=v)[0] is False and E.fa_state()["on"] is False)
+    r = E.fa_set(True, explicit_on=True, now=NOW + 100, risk_ack=True)
+    st = E.fa_state()
+    ok("L3 with the tick it starts, marked a friend profile, gate overridden", r[0] is True and st["on"] is True and st.get("friend_profile") is True and st.get("gate") == "overridden", r)
+    ok("L4 smallest size for 2 weeks from the later start", st["caution"]["level"] == len(E.FA_LADDER) - 1 and abs(st["newcomer_until"] - (NOW + 100 + 14 * 86400)) < 5 and E.fw_state()["auto_started"] is True)
+    held = E._fa_caution_eval(dict(st), [], None, NOW + 100 + 13 * 86400)
+    ok("L5 the brake cannot ease up inside the 2 weeks", held["level"] == len(E.FA_LADDER) - 1)
+    E.fa_set(False, now=NOW + 200)
+    E.fa_set(True, override=True, reset_brake=True, explicit_on=True, now=NOW + 300)
+    ok("L6 a second start needs no new tick, and Reset cannot undo the hold", E.fa_state()["on"] is True and E.fa_state()["caution"]["level"] == len(E.FA_LADDER) - 1)
+    # the killed path: ticked in the wizard, kill switch on
+    skipped(True)
+    ok("L7 killed path: setup saved, Full auto OFF, no profile yet", E.fa_state()["on"] is False and not E.fa_state().get("friend_profile"))
+    r = E.fa_set(True, explicit_on=True, now=NOW + 100)
+    ok("L8 killed path later: still needs the tick", r[0] is False and r[2].get("needs_risk_tick") is True)
+    r = E.fa_set(True, explicit_on=True, now=NOW + 100, risk_ack=True)
+    ok("L9 kill switch still on: the paper gate is NOT skipped (the exception is off), Full auto OFF", r[0] is False and r[2].get("needs_override") is True and E.fa_state()["on"] is False, r)
+    settings({"friend_auto_off": False})
+    r = E.fa_set(True, explicit_on=True, now=NOW + 100, risk_ack=True)
+    ok("L10 kill switch cleared: ticked start works, with the 2-week hold", r[0] is True and E.fa_state().get("friend_profile") is True and E.fa_state()["newcomer_until"] > NOW + 100)
+    skipped(); settings({"friend_auto_off": "junk"})
+    ok("L11 a junk kill switch fails closed: no exception to the paper gate", E.fa_set(True, explicit_on=True, now=NOW + 100, risk_ack=True)[2].get("needs_override") is True)
+    skipped(); settings("not json")
+    ok("L12 an unreadable settings file fails closed too", E.fa_set(True, explicit_on=True, now=NOW + 100, risk_ack=True)[0] is False and E.fa_state()["on"] is False)
+    skipped()
+    E.store_x("insert into panel(day,mode,ts,status,body) values(?,?,?,?,?)", ("2026-01-01", "real", 1.0, "approved", json.dumps({"items": [{"id": "x"}]})))
+    r = E.fa_set(True, explicit_on=True, now=NOW + 100, risk_ack=True)
+    ok("L13 a copy that has since placed real bets gets the normal paper gate, not the exception", r[0] is False and r[2].get("needs_override") is True)
+    r = E.fa_set(True, override=True, explicit_on=True, now=NOW + 100, risk_ack=True)
+    ok("L14 ...and if he confirms it anyway the 2-week hold still applies", r[0] is True and E.fa_state().get("friend_profile") is True and E.fa_state()["newcomer_until"] > NOW + 100)
+    install()
+    r = E.fa_set(True, explicit_on=True, now=NOW + 100)
+    ok("L15 a copy that is not a friend profile is unchanged: paper gate, no tick", r[0] is False and r[2].get("needs_override") is True and "needs_risk_tick" not in r[2])
+    started()
+    r = E.fw_finish({"bank": 5000}, risk_ack=True, now=NOW)
+    ok("L16 a limit error names the setup screen's own words and points back at the limits", r[0] is False and r[2].get("fix_limits") is True and "Money I allow it to use" in r[1] and "bankroll" not in r[1], r)
+    ok("L17 and the other limit names are the screen's own", all(E.fw_limits_clean({k: hi * 2})[1].startswith(E.FW_LIM_NAME[k]) for k, (lo, hi) in E.FA_LIMITS.items() if k in E.FW_DEFAULTS))
+    # mutants
+    real = E.fa_set
+    def run_later(m, **kw):
+        skipped(); E.fa_set = m
+        try:
+            return E.fa_set(True, explicit_on=True, now=NOW + 100, **kw)
+        finally:
+            E.fa_set = real
+    m = mutated("fa_set", "if friend_first and risk_ack is not True:", "if False:")
+    r = run_later(m) if m else None
+    ok("L18 caught: without the tick check Full auto would start with no tick", m is not None and r[0] is True)
+    m = mutated("fa_set", "if friend_first and risk_ack is not True:", "if friend_first and not risk_ack:")
+    r = run_later(m, risk_ack="no") if m else None
+    ok("L19 caught: a loose truthy tick would start it", m is not None and r[0] is True)
+    m = mutated("fa_set", 'kill_allows("friend_auto_off") is True and fw_fresh()', "fw_fresh()")
+    r = None
+    if m:
+        skipped(True); E.fa_set = m
+        r = E.fa_set(True, explicit_on=True, now=NOW + 100, risk_ack=True); E.fa_set = real
+    ok("L20 caught: ignoring the kill switch would skip the paper gate", m is not None and r[0] is True)
+    m = mutated("fa_set", " and fw_fresh():\n            gate", " and True:\n            gate")
+    r = None
+    if m:
+        skipped()
+        E.store_x("insert into panel(day,mode,ts,status,body) values(?,?,?,?,?)", ("2026-01-01", "real", 1.0, "approved", json.dumps({"items": [{"id": "x"}]})))
+        E.fa_set = m
+        r = E.fa_set(True, explicit_on=True, now=NOW + 100, risk_ack=True); E.fa_set = real
+    ok("L21 caught: skipping the fresh-install check would skip the paper gate on a used copy", m is not None and r[0] is True)
+    m = mutated("fa_set", "        if friend_first:                            # the friend's first", "        if False:                            # the friend's first")
+    r = run_later(m, risk_ack=True) if m else None
+    ok("L22 caught: without the hold set the later start would have no smallest-size first 2 weeks", m is not None and r[0] is True and not E.fa_state().get("friend_profile"))
+    ok("L23 the page: the Settings turn-on sends the tick and shows it (reuses the setup's sentence from the server)", "risk_ack" in open(SPA + "fullauto.js", encoding="utf-8").read() and "needs_risk_tick" in open(SPA + "fullauto.js", encoding="utf-8").read()
+       and "risk_ack" in func_src("fa_set") and 'risk_ack=d.get("risk_ack") is True' in WAT)
+    ok("L24 the candidate-key side file and a no-previous-key rollback are shredded, not just unlinked", "os.unlink" not in func_src("fw_key_save"))
+    ok("L25 the wizard page: step 0 has a message area, skip is remembered, Escape and a Tab trap exist", "+say+" in [l for l in JS.splitlines() if "if(i===0)" in l][0] and "fw_skipped" in JS and "Escape" in JS and "fwKeys" in JS)
+    ok("L26 Settings: the pool switch is hidden on a friend copy, the kill switch only shown on one", "fwPoolWrap(tgl('shared_pool_off'" in SET and "fwKillWrap(tgl('friend_auto_off'" in SET)
+
+
+for n, f in (("A", A), ("B", B), ("C", C), ("D", D), ("E", Ef), ("F", F), ("G", G), ("H", H), ("I", Rev), ("P", Pool), ("S", Signed), ("M", ShareGate), ("L", Later)):
     section(n, f)
