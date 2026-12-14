@@ -5,7 +5,7 @@
 # (2) A LIVE combo's real-offer ask back-off tops out at 240 s instead of 600 s (the per-hour caps and the one-a-minute gap are untouched).
 # Everything Kalshi / score / settings is faked; no balances. Includes break-and-run mutants of the engine source, kill-switch-off = old, and a replay of
 # recorded-style states (synthetic ticks) showing the decision before and after.
-import os, re, time, tempfile, importlib.util, random, json, types
+import os, re, time, tempfile, importlib.util, random, json
 os.environ["COMBOWATCH_HOME"] = os.path.abspath("wahome")
 SRC = open("wahome/engine.py").read()
 
@@ -318,7 +318,7 @@ for name, (a, b) in MUT.items():
     try:
         r = battery(load(SRC.replace(a, b), "M" + str(abs(hash(name)))))
         caught = not all(r)
-    except Exception as err:
+    except Exception:
         caught = True
     ok(f"H mutant '{name}' is caught", caught)
 
