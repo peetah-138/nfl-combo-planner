@@ -420,7 +420,6 @@ def search(events, boot=300, top=60):
 
     cons = [i for i, c in enumerate(CMB) if c[0] == "c"]
     sel_rows, best, present, testable = [], [], 0, 0
-    ncell_all = 0
     for st in STATES:
         for mode in ("T", "M"):
             for L in range(1, 100):
