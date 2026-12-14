@@ -3303,16 +3303,18 @@ _GATE_CACHE = {}                  # name -> (monotonic time, signature, answer)
 
 
 def _stat_sig(path):
+    """A file's change fingerprint: modified time, size, inode and change time (all in ns). Inode and change time catch a same-size write inside one
+    clock tick, an mtime set back, and a file replaced by another of the same size (a rename gives a new inode). None = missing or unreadable."""
     try:
         st = os.stat(path)
-        return (st.st_mtime_ns, st.st_size)
+        return (st.st_mtime_ns, st.st_size, st.st_ino, st.st_ctime_ns)
     except OSError:
         return None
 
 
 def _gate_cached(name, sig, compute, safe):
     """A short-lived cache for a gate asked many times a second (every recorder tick, every pool call). The answer is reused for at most
-    GATE_TTL seconds AND only while `sig` (the stat of every file the answer reads, plus the in-memory settings it reads) is unchanged,
+    GATE_TTL seconds AND only while `sig` (the stat fingerprint (`_stat_sig`) of every file the answer reads, plus the in-memory settings it reads) is unchanged,
     so flipping a kill switch or a friend choice is honoured on the very next call, not after the TTL. Fails closed: if the signature or
     the answer cannot be computed, nothing is cached and `safe` (the shut answer) is returned. Never raises."""
     try:
