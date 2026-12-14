@@ -58,5 +58,24 @@ ok("pick words", E.ticker_pick_plain(NYSP) == "NY to cover" and E.ticker_pick_pl
 before = [dict(r) for r in E.store_rows("select * from sell_log")]
 E.trade_ticker(CHA); E.trade_ticker()
 ok("reading changes nothing", [dict(r) for r in E.store_rows("select * from sell_log")] == before)
+# (#1213 follow-up) every history read runs under the history lock (one hold, re-entrant), including the lookup of a combo bought before the window
+CMB3 = "KXMVECROSSCATEGORY-26DEC11OLD"
+x("insert into bets(combo, first_seen, cost, pays, legs, sports, status, p_first) values(?,?,?,?,?,?,?,?)",
+  (CMB3, now - 9 * 86400, 5.0, 40.0, json.dumps([OTH, "KXNFLGAME-26DEC11AAABBB-AAA"]), "nba", "pending", None))
+x("insert into sell_log(ts, ticker, result, why, kind, side, frac, by) values(?,?,?,?,?,?,?,?)", (now - 1, CMB3, "sold", "profit line", "combo", "yes", 1.0, "smart"))
+real_rows, held = E.store_rows, []
+def spy(sql, args=()):
+    held.append((sql.split(" from ")[-1].split()[0], E._SLOCK._is_owned()))
+    return real_rows(sql, args)
+E.store_rows = spy
+found = E.trade_ticker(OTH)
+E.store_rows = real_rows
+ok("the combo bought before the window is still found by its legs", any(r["t"] == CMB3 for r in found))
+ok("the history reads (sales, hand buys, bets, the old combo's legs) all run while the history lock is held",
+   len(held) >= 4 and all(o for _, o in held) and {"sell_log", "manual_buys", "bets"} <= {n for n, _ in held}, held)
 E.store_rows = lambda *a, **k: (_ for _ in ()).throw(RuntimeError("db down"))
+E.KLIVE_LOGGED.clear()
 ok("a broken history gives an empty list, not an error", E.trade_ticker() == [])
+ok("...and each failed read is noted once in the log (klive_log_once), not silently dropped",
+   {("ticker", n, "RuntimeError") for n in ("sell_log", "manual_buys", "bets")} <= E.KLIVE_LOGGED, E.KLIVE_LOGGED)
+E.store_rows = real_rows

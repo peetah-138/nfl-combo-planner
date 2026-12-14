@@ -60,7 +60,7 @@ except ValueError:
 ok("D1 the watcher day bar cannot raise on an unknown status", 'dd[x["status"]] += 1' not in WAT.replace('if x["status"] in dd:', '').replace('                    dd[x["status"]] += 1', '') and 'if x["status"] in dd' in WAT)
 st = SPA("settings.js")
 ok("D2 the new toggle copy is plain English", not any(b in st for b in ("pooled evidence gate", "evidence-scaled", "win-chance blend", "Turn off evidence pacing")))
-ok("D3 shadows follow the app theme, not only the phone", 'data-theme="light"' in SPA("polish5.css") and ':not([data-theme="dark"])' in SPA("polish5.css"))
+ok("D3 shadows follow the app theme, not only the phone", ":where(:root[data-theme=light])" in SPA("polish5.css") and ":where(:root:not([data-theme=dark]))" in SPA("polish5.css"))
 ok("D4 chart points reachable by keyboard", "ArrowLeft" in SPA("game_tabs.js") and 'tabindex="0"' in SPA("charts.js"))
 ok("D5 share Done returns to the closed-bet page", "shcDone()" in SPA("moments.js") and "S.shcBack" in SPA("moments.js"))
 ok("D6 the other-games strip refetches when older than a minute", "60000" in SPA("game.js") and "S.gamesAt" in SPA("game.js") and "S.gamesAt" in SPA("common.js"))
