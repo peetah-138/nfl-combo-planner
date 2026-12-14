@@ -15838,6 +15838,8 @@ def _signed(method, path, body=None, params=None, timeout=20, key_file=None, key
         headers["Content-Type"] = "application/json"
     r = requests.request(method, KALSHI + path, params=params or {}, timeout=timeout, headers=headers,
                          data=json.dumps(body) if body is not None else None)
+    if path == "/portfolio/balance":
+        bal_req_note(r.status_code)                       # (#1285) measure only: balance requests sent through this signer count too (pots read, transfer check, friend key check)
     deprecation_check(r, path)
     return r
 
@@ -50223,7 +50225,7 @@ CRYP = {"series": {"KXBTCD": "BTC-USD", "KXETHD": "ETH-USD", "KXBTC15M": "BTC-US
         "ua": "combo-planner-recorder/1.0 (read-only public price research)",           # one polite client name, no personal details
         # (#1281) 45 days so the report's 30% test slice (about 13 days) passes MIN_TEST_DAYS; about 90k rows a day (28 BTC + 17 ETH strikes a read), so 4M rows hold the 45 days
         "keep_days": 45, "max_rows": 4_000_000, "spot_max_rows": 500_000, "prune_every": 600, "gap": 0.25,
-        "last": {}, "near": {}, "spot": {}, "spot_saved": {}, "spot_pause": 0.0, "pause_until": 0.0, "errs": 0, "pruned": 0.0, "tbl": None,
+        "last": {}, "near": {}, "spot": {}, "spot_saved": {}, "spot_pause": 0.0, "pause_until": 0.0, "errs": 0, "pruned": 0.0, "tbl": None, "wm": 0.0,
         "status_every": 300, "status_at": 0.0, "rows_total": 0, "rows_seen": 0, "err_total": 0, "err_seen": 0}   # (#1275) the status line's own counters
 
 
@@ -50270,6 +50272,7 @@ def _cryp_tables():
     ok = store_x("create index if not exists cryp_result_close on cryp_result(close_ts)") is not None and ok
     if ok:
         CRYP["tbl"] = db
+        CRYP["wm"] = 0.0
     return ok
 
 
@@ -50437,6 +50440,49 @@ def cryp_run(now=None):
     return n
 
 
+REC_SLICE = 6 * 3600       # (#1285) seconds of recorded rows one resolver query looks at; the history lock is held for one slice at a time
+REC_LOOKBACK = 7 * 86400   # never look for unresolved markets further back than this (the resolver marks anything over 3 days old either way)
+
+
+def rec_unresolved(tob, res, wm, now, limit, horizon):
+    """(#1285, recorder only) Recorded markets (ticker, series, close_ts, strike; oldest close first, at most `limit`) that closed over 120 s ago
+    and have no answer in `res` yet, found WITHOUT scanning the whole table under the history lock. The old one-shot query (every row with
+    close_ts < now, an anti-join on the answers, group by ticker) took the shared history lock for about 2 s on 4M rows, and every money-path
+    history write waited behind it. Rows are only recorded for markets closing within `horizon` seconds, so a market closing at or after `wm`
+    (the resolver's own "everything before this is answered" mark) has a row recorded at or after wm - horizon - 1 h. The read walks that
+    window on the existing `ts` index in REC_SLICE pieces, one short query (and one short lock hold) each, never past REC_LOOKBACK. `tob` and
+    `res` are this module's own table names. Reads only; never raises (an unreadable history answers [])."""
+    try:
+        hi, found = now - 120, {}
+        wm = max(wm, now - REC_LOOKBACK)
+        t = wm - horizon - 3600
+        while t <= now:
+            for x in store_rows(f"select ticker, series, close_ts, strike from {tob} s where ts >= ? and ts < ? and close_ts >= ? and close_ts < ? "
+                                f"and not exists (select 1 from {res} r where r.ticker = s.ticker) group by ticker order by close_ts limit ?",
+                                (t, t + REC_SLICE, wm, hi, limit)):
+                found.setdefault(x["ticker"], x)
+            t += REC_SLICE
+        return sorted(found.values(), key=lambda x: x["close_ts"])[:limit]
+    except Exception:
+        return []
+
+
+def rec_advance(wm, todo, done, limit, now):
+    """(#1285) The new resolved-up-to mark after a pass: the oldest close among markets still unanswered (never answered this pass, or
+    cut off by `limit`), else just under now (an hour of margin for a late row). Never goes backwards; never raises."""
+    try:
+        pending = [x["close_ts"] for x in todo if x["ticker"] not in done]
+        if pending:
+            new = min(pending)
+        elif len(todo) >= limit:
+            new = todo[-1]["close_ts"]
+        else:
+            new = now - 120 - 3600
+        return max(wm, new)
+    except Exception:
+        return wm
+
+
 def cryp_resolve(now=None, limit=200):
     """Record Kalshi's settled answer (and its final value) for recorded markets that have closed. A market still unsettled after 3 days
     is marked -1 (ignored by the report). Public /markets read only; never raises."""
@@ -50446,9 +50492,8 @@ def cryp_resolve(now=None, limit=200):
         now = now or time.time()
         if now < CRYP["pause_until"]:                          # (#1277) a refused read rests the whole recorder, resolver included
             return 0
-        todo = store_rows("select ticker, series, close_ts, strike from cryp_tob s where close_ts < ? and not exists "
-                          "(select 1 from cryp_result r where r.ticker = s.ticker) group by ticker order by close_ts limit ?", (now - 120, limit))
-        n = 0
+        todo = rec_unresolved("cryp_tob", "cryp_result", CRYP["wm"], now, limit, CRYP["horizon"])     # (#1285) a recent window in short slices, not the whole table under the lock
+        n, done = 0, set()
         for i in range(0, len(todo), 50):
             chunk = todo[i:i + 50]
             shadow_jitter()
@@ -50471,6 +50516,8 @@ def cryp_resolve(now=None, limit=200):
                             (x["ticker"], x["series"], x["close_ts"], x["strike"], _cryp_num(m.get("expiration_value")),
                              (1 if res == "yes" else 0) if res in ("yes", "no") else -1, now))
                     n += 1
+                    done.add(x["ticker"])
+        CRYP["wm"] = rec_advance(CRYP["wm"], todo, done, limit, now)
         return n
     except Exception as err:
         console_note(f"crypto recorder resolve: {type(err).__name__}")
@@ -50492,7 +50539,7 @@ CALT = {"series": {"KXSOLD": "SOL-USD", "KXXRPD": "XRP-USD"},   # Kalshi series 
         "keep_days": 45, "max_rows": 2_000_000, "spot_max_rows": 300_000, "prune_every": 600, "gap": 0.25,
         "spot_every": 30,         # the reference price is noted this often whatever the Kalshi cadence is: the report's volatility needs a price in most minutes
         "idle_every": 600,        # nothing listed near a close (night, holiday): look again in this many seconds
-        "last": {}, "near": {}, "idle": {}, "spot_saved": {}, "spot_at": {}, "pause_until": 0.0, "errs": 0, "pruned": 0.0, "tbl": None,
+        "last": {}, "near": {}, "idle": {}, "spot_saved": {}, "spot_at": {}, "pause_until": 0.0, "errs": 0, "pruned": 0.0, "tbl": None, "wm": 0.0,
         "stat": {"since": 0.0, "rows": 0, "passes": 0, "problems": 0}}
 
 
@@ -50520,6 +50567,7 @@ def _calt_tables():
     ok = store_x("create index if not exists alt_result_close on alt_result(close_ts)") is not None and ok
     if ok:
         CALT["tbl"] = db
+        CALT["wm"] = 0.0
     return ok
 
 
@@ -50703,9 +50751,8 @@ def calt_resolve(now=None, limit=200):
         now = now or time.time()
         if now < CALT["pause_until"]:
             return 0
-        todo = store_rows("select ticker, series, close_ts, strike from alt_tob s where close_ts < ? and not exists "
-                          "(select 1 from alt_result r where r.ticker = s.ticker) group by ticker order by close_ts limit ?", (now - 120, limit))
-        n = 0
+        todo = rec_unresolved("alt_tob", "alt_result", CALT["wm"], now, limit, CALT["horizon"])      # (#1285) same short-slice window as the crypto resolver
+        n, done = 0, set()
         for i in range(0, len(todo), 50):
             chunk = todo[i:i + 50]
             shadow_jitter()
@@ -50728,6 +50775,8 @@ def calt_resolve(now=None, limit=200):
                             (x["ticker"], x["series"], x["close_ts"], x["strike"], _cryp_num(m.get("expiration_value")),
                              (1 if res == "yes" else 0) if res in ("yes", "no") else -1, now))
                     n += 1
+                    done.add(x["ticker"])
+        CALT["wm"] = rec_advance(CALT["wm"], todo, done, limit, now)
         return n
     except Exception:
         console_note("altcrypto recorder: a resolve step had problems")
