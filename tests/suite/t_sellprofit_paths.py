@@ -87,7 +87,7 @@ def single(why, cost=5.0, bid=0.60, sold=10.0):
     E.SINGLES = {"at": time.time(), "items": [x], "mk": {T: {"yes_bid_dollars": f"{bid:.2f}", "yes_ask_dollars": f"{bid + 0.02:.2f}"}}}
     E.sell_held = lambda out: False
     E.hands_off = lambda t: False
-    E.single_sell_reason = lambda x, bid, ask, cut_ok=False: (why, 0.5)
+    E.single_sell_reason = lambda x, bid, ask, cut_ok=False, **k: (why, 0.5)
     E.resting_single_sells = lambda: set()
     E.order_unsure = lambda t: False
     E.sell_single_now = lambda t, side, n, bid, coid=None: (sold, None)

@@ -6945,6 +6945,157 @@ Tests: `st_theme_ux.py` extended (the specificity check now also catches `:is(`/
 
 ROADMAP: none
 
+### Added in release 2026.12.13.200 (folded from docs/changes)
+
+#### Money-path priority on Kalshi's rate limit (#1253, #1257)
+
+**Problem.** On the Air (2026-12-13 evening) the log showed 21 `account read retry (balance ...): HTTP 429`, 2 `account read failed (panel sizing)`
+and 4 `panel sizing: your Kalshi balance couldn't be read`, with no buys for two hours. Panel sizing read the balance through the full account
+read: fills over 200 days (paged), settlements, positions, and the balance LAST. The balance was the 4th or later request of a burst, so it was
+the one Kalshi refused. Recorders (commodity 15-minute at up to about 60 public reads a minute after #1251, the nonsports ladder, live ticks)
+share Kalshi's limit but only stood down for the account cooldown, never for a sizing read in progress.
+
+**What changed (kill switch `balance_prio_off`, default False = on; True, junk or an unreadable settings file = exactly the old behaviour).**
+- `balance_for_sizing()`: ONE request for the balance (not the four of the account read), at most 3 tries inside one call with at most 5 s of
+  waiting in all (0.5 s doubling, jittered up to 25%, never under Retry-After, each wait capped at 2 s). A Retry-After over 2 s is not slept
+  through. Each request keeps the existing 20 s timeout, so the worst case is about one slow request past the 5 s budget (about 25 s, only when
+  Kalshi hangs; a plain 429 is a few seconds). When it gives up it starts the shared account cooldown ONCE (not once per try) and sets a
+  balance-only hold to the FULL Retry-After (at most 600 s).
+- A sustained 429 no longer hammers Kalshi: while the shared account cooldown or that Retry-After hold is running, `balance_for_sizing` sends NO
+  request and answers from the cached balance (at most 600 s old) or none. A failed read is also remembered for 15 s, so the N+1 `sizing_base`
+  calls of one panel pass share one round of requests instead of each retrying. Measured with always-429: 6 sizing calls make at most 3
+  requests in all (before this fix round: 13 to 30).
+- A read begun before a buy or sale and answered after it is never stored (a drop-generation counter is checked before the store); it is asked again.
+- The balance is reused with NO request for 60 s at most (`BAL_TTL`), and is dropped the moment money moves (the account cache zeroed by a buy or
+  a sale). If the fresh read fails, only a balance no older than `BAL_STALE_MAX` (600 s, the old `fetch_account(max_age=600)` limit) is used; older
+  = no balance = nothing sized or bought (fail closed, as before). A missing, NaN or negative balance is never taken for $0.
+- Priority: a sizing balance read, an order write (`kalshi_send` non-GET) and a guard/sell read call `money_prio_note`; `shadow_cooling()` (which the
+  commodity 15-minute, nonsports and `c15_resolve` recorders already check) is also True for the hold time (10 s, 8 s, 3 s), so recorders skip that
+  tick. A 429 on a recorder's own public read (`_get_429_paused`) backs all recorders off together (5 s doubling to 60 s, Retry-After honoured,
+  jitter) and never touches the account cooldown, so the money path is not slowed by a recorder.
+- Which recorders yield (honestly): `nss_run`, `c15_run`, `c15_resolve` and the watcher's Polymarket and thin-edge shadows check
+  `shadow_cooling()` and skip a tick. The pause_429 shadows (`fetch_series_raw` via `_get_429_paused`) do not retry their 429 while a money-path
+  call is going out, but once only their own backoff (`REC_COOL`) is over they retry as before. The roughly 1 s live recorder (`_lr_poll_rest`)
+  does NOT yield: it is not gated by any of this and still shares Kalshi's limit with the money path.
+- The watcher's quick rounds look again at the panel about 20 s after a failed sizing read (at most 4 times) instead of waiting out the 2.5-minute
+  round (`balance_retry_round`): the same `panel_pass`, same gates, same fail-closed read.
+
+**Limits of the 60 s balance reuse (honest).** Invalidation happens only inside the engine process that made the buy or sale. It does not cross
+engine copies (the watcher's and the web app's), other machines, the phone, or kalshi.com, and deposits and settlements are not triggers. Only
+the 60 s TTL bounds those cases. This reuse is for non-binding reads only; sizing never uses a balance older than a fresh read except as the
+600 s fail-closed fallback that `fetch_account(max_age=600)` already allowed.
+
+**#1251 (commodity loop 15 s to 5 s).** The per-series gate (gold 5 s, others 10 s) is unchanged, so request volume only rises to the intended
+rate, and every tick now yields to the money path and to any 429. Nothing here removes recorder rows except ticks skipped while money is moving.
+
+**Unchanged.** No cap, size formula, daily limit, gate or loss limit changed. Nothing is logged about a balance (only the read's name and status).
+Tests: `tests/suite/t_balance_priority.py` (with mutants); `t_kalshi_ratelimit*.py` still pin the shared cooldown.
+
+ROADMAP: none
+
+#### Resting sells on every in-play single (#1239)
+
+Extends the `rts_*` module from a 5% slice to every held single whose game is in play. Kill switch `resting_all_off` (strict, tri-state via `kill_allows`;
+default off = the feature is ON; unreadable = OFF = the old behaviour byte for byte). Registered in `DEFAULTS`, `SHARED_KEYS`, `WATCHER_SYNCED`, the watcher's
+`SYNCED`/`SET_KEYS`, `switch()` and settings.js. Turning it off also takes down the orders it placed (`src` = "posterior").
+
+- **Price** (`rts_target`): the cent that nets at least the live win chance + the loss-cut edge after fees (`rts_reserve`), never below the best ask, never below
+  cost + buy fee + `RTS["floor_c"]` (1c). No live chance and outside the old share = no order. Only the YES side is asked about.
+- **Re-price** (`rts_reprice`): only when the new price moves at least the minimum (`rts_hyst`, evaluated at scale 0 on purpose), the order has waited the minimum
+  time, the position is under its cap, and fewer than `rp_per_pass` re-prices were done this pass. Count written BEFORE the cancel. The new ask goes out ONLY when
+  Kalshi reports the old order `canceled` with no new fill; `executed`, a partial fill or an unknown fill count = nothing new goes out (the position may be gone and
+  the positions read can lag, which would sell YES we no longer hold and open a NO bet). Logged as `repriced`, never `canceled`.
+- **Stale positions after a fill:** any fill of ours starts `fill_grace` (120s) with no new ask on that market (all-on only), on the re-price and the scan alike.
+  The ask cannot be `reduce_only` (Kalshi allows that only on fill-at-once orders), so this grace is the guard.
+- **Confirm-read failures:** a 429 or network error on the confirm read after a good DELETE no longer trips the module (all-on). The order stays as it is, nothing
+  new goes out, the reconcile settles it from Kalshi's list; the same order failing `cancel_fail_max` (3) passes in a row trips. Switch OFF keeps the old trip at once.
+- **Request budget and the account cooldown:** while Kalshi is rate-limiting the shared account (or the sizing balance read waits on its own Retry-After or is in flight)
+  the module goes quiet: no state polls, no re-prices, no reconcile list, no new asks (`rts_quiet`). TAKE-DOWNS (Pause, switch off, tripped, position gone,
+  daily cap, game over) and the opposite-bet check never wait, because a post-only ask left up after its position is gone can open a NO bet. At most
+  `down_per_pass` (10) take-downs go out per pass (a Pause with 30 orders is 2 requests each), the rest the next pass. A cancel that fails during the cooldown
+  does not count toward the 3-in-a-row trip, and this module's own 429 on a cancel starts the shared cooldown. Its writes do not make the recorders yield
+  (`_RTS_QUIET`, #1257). Honest rate: a steady 30 waiting orders is about 1.5 to 2.5 requests/s (a state read per order every 30s, 5 per pass at most, one list
+  and one positions read per pass, the scan's book and score reads), plus a take-down burst of up to 20 requests per pass.
+- **Executed without a count:** an `executed` order is a full fill even when Kalshi gives no (or a short) fill count: the sold row is written and the 120s fill
+  grace starts (also when a re-price's confirm shows an unknown count).
+- **Size:** always 1 contract when on. `rts_evidence` counts every fill as a win, but a resting ask fills most when the market runs through it (adverse selection:
+  the fills it counts are partly the worst ones), so that evidence is NOT used to scale size or to loosen the churn limits when this is on (the old path keeps its
+  scaling unchanged).
+- **Still true:** one order per position, `rts_yield` hands off to the active seller, Pause / game over / position gone cancel, the daily cash-out limit counts
+  waiting orders, combos stay on RFQ, `all_live_cap` 30 replaces `max_live`, no balances logged. Known gap: no guard yet against our ask being the best ask on a
+  market a buy path wants to take.
+- **Tests:** `t_resting_all.py` (scenarios and mutants); `t_resting_sells.py` pinned to switch OFF.
+
+ROADMAP: none
+
+#### Bars spring: retire more fixed in-game bars (#1254, #1255)
+
+Pete: in-game decisions are per-game and state-aware, not global fixed bars. Kill switch `bars_spring_off` (default False = ON; True, unreadable or junk = old bars; the backup copy never runs it).
+
+##### Retired to fail-closed fallback
+- **EXIT_Q_MIN (live singles only; it sidesteps the self-tuned q_min too, up to 0.65, not just the fixed 50%).** `harvest_spring` lets the LIVE SELLER (`single_sell_reason` with `track=True`; never the display, the manual-Sell warning or a paper pass) mark `q_spring`; `exit_policy` then allows the smart sell below the bar. Requires: game-winner single, live, not a "sell more" or paper-cap call, fresh in-play score not at a break, pregame chance, a model (mid alone never sells), a fresh two-sided narrow book, live posterior on, net after the order's rounded fee at or above cost, the live-cut margin rule mirrored to the profit side (`harvest_cond`), and membership in the chooser's graduated SELL share for the league (a stable per-ticker slice that grows only on evidence, same helper as the live cut). The profit line (floor2) still applies. Soccer (goals3 model) NO-side bets are excluded: that model ignores the draw on a NO bet. A sale the spring allowed is tagged `spring: true` in the live seller's decision record (`log_decision`) so harvest vs hold can be measured.
+- **Soccer NO live cut (#1168 sibling).** `live_cut_leg` refuses goals3 NO-side bets (the 3-way model ignores the draw, so it could cut them early at a loss); the old clock decides. This protection is NOT behind `bars_spring_off`: it stays on with the switch off too, so with the switch off the soccer NO live cut is NOT literally the old behaviour: the refusal is unconditional. It only removes an early cut; the spring's own switch-off behaviour is exactly the old one.
+- **History tag.** A spring sale is recorded with `spring` = 1 in the SELL_LOG and in the never-trimmed history table (`sell_log.spring`, added by the `_ledger_table` migration; a failed add only loses the tag, never the sale), so it can be told from an ordinary `why='smart'` sale and measured against holding.
+- **Act-time checks, and no self-brake of its own.** `harvest_spring` asks `chooser_grad_act_ok` (Pause, the daily cap, Full auto on and not braked) like the live cut, on top of the graduated share. It has NO evidence-driven back-down of its own: its only limits are net >= cost (rounded fee), the profit line, the posterior margin, the graduated SELL share and the kill switch, the same design as `live_cut_leg`. It writes no chooser acted/explore row, so the share's back-down does not count spring outcomes: the sale is a plain rules SELL row via `chooser_did_note`, and only when the chooser is on and this is not the backup (the combo-only chooser rows do not cover singles). The `sell_log.spring` tag exists so spring outcomes can be measured and a self-brake added later.
+- **No spring by omission.** The spring runs only when `single_sell_reason` is called with `track=True`; `smart_sell_singles` now says so explicitly, and a static test (J1) requires every caller to spell `track=` out. The rounded per-order fee decides the cost floor (checked in both `harvest_cond` and the seller).
+- **REAL_ASK_BACKOFF_MAX (live combos only).** Cap 600 s becomes 240 s (`BARS`). Per-hour caps and the plain gap are unchanged; exempt asks unchanged.
+
+##### Deliberately kept
+- LOSSCUT_CLOCK_SECS / CLOCK_MAX: already retired by `sell_retry_spring_off`; fallback stays.
+- COMBO_RETRY_MOVE: noise filter; retry spring already gives clock retries.
+- TP_MIN_GAIN: Pete's own take-profit outer rule (default off).
+- TRAIL_FLOOR: cost-floor family; lock-in is already peak-drop based and self-tuned.
+- LOSS_CUT_DEFAULT: `live_cut_leg` already supersedes it for the graduated share; loss side is more risk.
+- CUT_START, PUSH_MIN_LEAD: pregame, not in the in-game path.
+- SELL_FAIL_MAX: fail-closed failure / 429 breaker.
+- Watcher cash_every: user-set cadence, not a bar.
+- PANEL_AHEAD_FLOOR: left alone as instructed.
+- Combos keep the fixed EXIT_Q_MIN (no combo-level posterior).
+
+##### Tests
+`tests/suite/t_bars_spring.py`: switch semantics, pure rule, state guards, old-vs-new `exit_policy` identical on 4000 states with no spring, end-to-end, back-off, mutants, and a replay of synthetic ticks (`fixtures/bars_spring_ticks.json`, no balances).
+
+ROADMAP: none
+
+#### Post-#1220 review follow-ups (#1258, #1259)
+
+Tightening and wording only. No money gate is loosened.
+
+- `pr_body.txt` (stray root file from the wizard PR) removed.
+- `friend_share_set` (watcher `friend_act`): needs the Mac itself (same server-side local proof as the other wizard taps) AND a finished
+  friend setup (`done`). The engine's `fw_share_set` also changes nothing and returns off before `done`. `fw_share_on` already required
+  `friend and done and share`; t_friend_wizard now pins that (friend=true, share=true, done=false keeps the pool shut) with mutants.
+- `fw_key_save` check: a test runs the REAL `_signed(..., key_file=side, key_id=kid)` and verifies the signature is the new key's and the
+  header ID is the new ID (mutants: `_signed` ignoring `key_file` or `key_id`).
+- Key swap: after the new ID is read back OK the old key's `.bak` is overwritten with zeros and unlinked (`_fw_shred`). Rollback only
+  restores a `.bak` that equals the old bytes and parses as a key; otherwise the old key is restored from memory and the `.bak` is shredded.
+- `pa_run` (nightly pool analysis): an exception after the tool ran now goes through `_pa_note`, so the try counter and retry spacing apply
+  and `pa_due` cannot re-run every tick all day. Test with a mutant in t_pool_nightly.
+- `c15_shadow_loop` docstring: real cadence (gold about 8-12 s, others about 10-20 s, incl. jitter). No behavior change.
+
+Kill switches untouched: `friend_auto_off`, `shared_pool_off`, `pool_analysis_off`, `scalp15_record_off`, `commodity15_shadow`.
+
+#### Release 200 review fixes (UX + money lenses on #1262)
+
+- **Resting sells keep headroom under the daily auto cash-out cap (money H1).** Resting fills write `result:"sold"` rows that `sold_today()` counts, so they could
+  use up the cap that protective sells need. `rts_floors` now refuses a new order when `sold_today() + live + 1 + rts_cap_reserve(lim) > lim` (`rts_cap_reserve` =
+  `max(1, ceil(lim/3))`, so cap 5 keeps 2 free, cap 6 keeps 2). `rts_manage` takes orders down when `sold_today() + live > lim - reserve`. Unlimited (`auto_cap_limit` None) is
+  unchanged. Fills still count toward the cap. Tests and mutants in `t_resting_sells.py` and `t_resting_all.py`.
+- **Resting sells need Auto cash-out on (money H2).** `rts_floors` returns "Auto cash-out is off" unless `CFG["auto_sell"]` is truthy; `rts_manage` takes every order down when it goes off.
+- **A friend's first Full auto start is the same whenever it happens.** `fa_set` now requires `risk_ack is True` on the first turn-on of an invited copy or friend profile that
+  has not started Full auto (`_fw_first_on()`: `(fw_invited() or friend) and not auto_started`, whether or not setup was finished, so Not now/Escape then Settings cannot skip it; Pete's own copy is untouched). An unfinished setup that starts this way also gets the small default limits and the setup is closed (done), returns `needs_risk_tick` + `FW_RISK_TEXT`, applies the 2-week smallest-size hold and `friend_profile` in the same write, and
+  uses the D2 paper-gate exception only when invited, fresh and `friend_auto_off` is clearly off (fail closed). Covers "set up without Full auto, turn on later" and the
+  `friend_auto_off` killed path. Outer limits untouched. Settings' Turn on shows the same one tick (`faTickAsk`); the watcher passes `risk_ack`. Tests: t_friend_wizard section L, with mutants.
+- **Wizard UX:** step 0 message area; skip remembered in sessionStorage; limit errors use the screen's words and go back to step 2 (`fix_limits`); a failed key check keeps typed
+  fields; step 4 wording; key copy says the key itself is never sent; share-tap failure message; share row loads when info arrives late; Escape and Tab trap.
+- **Settings:** `shared_pool_off` row hidden on a friend copy, `friend_auto_off` row shown only on one; honest resting take-profit text (up to 30 orders, re-priced, a waiting sell
+  can rarely be left behind and is taken down fast); plain-English `balance_prio_off` and `bars_spring_off` text.
+- **Security (Low):** `fw_key_save` shreds the candidate-key side file and a new live key with no previous key (`_fw_shred`, not `os.unlink`). FRIEND_SETUP.md says friend installs must ship with the invite marker.
+- **Settings Finish setup row:** when the wizard is showing (`FW.info.show`) a Finish setup row clears the skip flag and reopens it; `fwBoot` always fetches `/app/api/friend`, only drawing is skipped. The resting take-profit text states the real sizing (1 contract up to 5, 3 waiting up to 8 in the old mode, 30 in the default mode).
+- **Known limits (documented, not changed):** resting orphan cleanup waits during the shared cooldown; the bars-spring partial fill can miss net >= cost by under 1c (the fee check runs on the planned count).
+
+ROADMAP: none
+
 ## Product notes (moved here from CLAUDE.md)
 
 Log access for the dev Mac (#377; hard rule 9). The watcher hub answers `GET /api/logs?source=console|autosell&since=&limit=`

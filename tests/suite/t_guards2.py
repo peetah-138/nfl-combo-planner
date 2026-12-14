@@ -227,13 +227,13 @@ if m:
 
 # ---- #244: a calm note when a manual sell brings less than holding is worth (a warning only)
 X = {"t": "KXNBAGAME-26NOV22AAABBB-AAA", "chance": 0.90, "label": "AAA to win", "kind": "game"}
-E.single_sell_reason = lambda x, bid, ask, track=True: (None, 0.0)
+E.single_sell_reason = lambda x, bid, ask, track=True, **k: (None, 0.0)
 note = E._sell_under_hold(X, 0.80, 0.82, 8.0, 10, 10)
 ok("#244 selling under the chance-based hold value shows a note with the gap", bool(note) and "$1 under" in note and "You can still sell" in note, note)
 ok("#244 at or above what holding is worth: no note", E._sell_under_hold(X, 0.90, 0.92, 9.0, 10, 10) is None)
-E.single_sell_reason = lambda x, bid, ask, track=True: ("smart sell would sell this", 0.0)
+E.single_sell_reason = lambda x, bid, ask, track=True, **k: ("smart sell would sell this", 0.0)
 ok("#244 when smart sell would sell it anyway: no note", E._sell_under_hold(X, 0.80, 0.82, 8.0, 10, 10) is None)
-E.single_sell_reason = lambda x, bid, ask, track=True: (None, 9.5)
+E.single_sell_reason = lambda x, bid, ask, track=True, **k: (None, 9.5)
 ok("#244 with a smart sell hold value, that value is the yardstick (scaled to the contracts sold)",
    "1.5" in (E._sell_under_hold(X, 0.80, 0.82, 8.0, 10, 10) or ""))
 ok("#244 nothing held or nothing sellable: no note, no error", E._sell_under_hold(X, 0.8, 0.82, 0, 0, 0) is None)
