@@ -6061,6 +6061,7 @@ def te_pass(odds, H, code, now=None):
     with odds.lock:                                         # short: in-memory steps only, no network
         snap = odds.get(code, "", cached=True)
         games, _, _ = H.week_games(markets)
+        games = getattr(H, "te_clean_games", lambda g: g)(games)   # a team beside a draw alone (or two draws) would break attach_fair
         H.attach_fair(games, H.load_book_state(snap))
         return H.te_plan(games, now)
 

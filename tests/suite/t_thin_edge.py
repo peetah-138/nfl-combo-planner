@@ -336,7 +336,80 @@ def g_mutants():
     rmut("share counts all rows", "if net > 0]", "if True]", lambda n: n["analyse"]([("tennis", "G1", "G1-A", 0.60, 0.56, 0.58, 0.58, 60, None)], 0.01)["all"]["over"] != 0)
 
 
+def h_soccer_short_games():
+    SEV = "KXEPLGAME-26DEC14ARSCHE"
+
+    def sd(t, p, pick, tie=False):
+        return {"event": SEV, "ticker": SEV + "-" + t, "abbr": t, "pick": pick, "p": p, "tie": tie, "bid": p - 0.02, "exp": ""}
+    book = {"Arsenal": (0.5, "pinnacle"), "Chelsea": (0.25, "pinnacle")}
+    full = [sd("ARS", 0.5, "Arsenal"), sd("CHE", 0.25, "Chelsea"), sd("TIE", 0.25, "Tie", True)]
+    lone = [sd("ARS", 0.5, "Arsenal"), sd("TIE", 0.25, "Tie", True)]            # Chelsea's price fell outside 2c-98c and was dropped
+    drawn = [sd("TIE", 0.3, "Tie", True), sd("TIE2", 0.3, "Tie", True)]
+    two = [sd("ARS", 0.5, "Arsenal"), sd("CHE", 0.5, "Chelsea")]
+    try:
+        E.attach_fair({SEV: [dict(x) for x in lone]}, book)
+        raised = False
+    except IndexError:
+        raised = True
+    ok("H the raw attach_fair really does run off the end on a team beside a lone draw (the production IndexError)", raised)
+    c = E.te_clean_games({SEV: lone, "G2": drawn, "G3": full, "G4": two, "G5": [], "G6": [dict(x, tie=True) for x in full]})
+    ok("H a lone team plus draw, two draws, an empty game and three draws are left out", set(c) == {"G3", "G4"}, list(c))
+    ok("H a normal 3-way game and a plain two-team game are kept untouched (same list objects)", c["G3"] is full and c["G4"] is two)
+    ok("H junk input never raises", E.te_clean_games(None) == {} and E.te_clean_games({SEV: [None]}) == {})
+    ns = {}
+    exec("import time\n" + WAT[WAT.index("def te_pass"):WAT.index("def thin_edge_loop")], ns)
+    ns["time"] = __import__("time")
+
+    class Odds:
+        lock = __import__("threading").RLock()
+        get = staticmethod(lambda code, key, cached=False: {"kick": {}})
+        soonest = staticmethod(lambda s: NOW + 3600)
+
+    def mkH(clean=True):
+        class H:
+            TEE = E.TEE; LEAGUES = E.LEAGUES
+            te_on = staticmethod(lambda: True); te_plan = staticmethod(E.te_plan); te_write = staticmethod(lambda *a: 0)
+            fetch_series_raw = staticmethod(lambda *a, **k: [])
+            week_games = staticmethod(lambda m: ({SEV: [dict(x) for x in lone], "G3": [dict(x, event="G3") for x in full]}, {}, None))
+            load_book_state = staticmethod(lambda snap: book)
+            attach_fair = staticmethod(E.attach_fair)
+        if clean:
+            H.te_clean_games = staticmethod(E.te_clean_games)
+        return H
+    reset()
+    E.KICKOFF[SEV] = iso(KICK)
+    try:
+        got = ns["te_pass"](Odds(), mkH(), "soccer", NOW)
+        ok("H te_pass on a feed with a lone-draw game no longer raises, and still prices the normal game", isinstance(got, list), got)
+    except IndexError:
+        ok("H te_pass on a feed with a lone-draw game no longer raises", False)
+    ok("H the watcher pass calls the cleaner before attach_fair", WAT.index("te_clean_games") < WAT.index("H.attach_fair(games, H.load_book_state(snap))", WAT.index("def te_pass")))
+    # mutants: the guard is what stops the crash
+    c2 = lambda g: g
+    E.te_clean_games, real = c2, E.te_clean_games
+    try:
+        mut = mkH(clean=False)
+        mut.te_clean_games = staticmethod(c2)
+        try:
+            ns["te_pass"](Odds(), mut, "soccer", NOW); caught_ = False
+        except IndexError:
+            caught_ = True
+    finally:
+        E.te_clean_games = real
+    ok("H mutant: a cleaner that keeps everything is caught (te_pass raises IndexError)", caught_)
+    src = func_src("te_clean_games")
+    for label, old, new, probe in (("accepts a single team", "len(teams) == 2", "len(teams) >= 1", lone),
+                                   ("accepts two draws", "<= 1", "<= 5", full + [sd("T2", .2, "Tie", True)]),
+                                   ("accepts zero teams", "len(teams) == 2", "len(teams) >= 0", [sd("TIE", .3, "Tie", True)])):
+        if src.count(old) != 1:
+            ok(f"H mutant {label}: anchor exists once", False); continue
+        exec(src.replace(old, new), E.__dict__)
+        m = E.te_clean_games
+        E.te_clean_games = real
+        ok(f"H mutant {label} is caught", len(m({SEV: probe})) == 1)
+
+
 REAL_FR = E.fetch_results
-for n, f in (("a", a_values), ("b", b_switch_budget), ("c", c_isolation), ("d", d_resolve), ("e", e_watcher), ("f", f_report), ("g", g_mutants)):
+for n, f in (("a", a_values), ("b", b_switch_budget), ("c", c_isolation), ("d", d_resolve), ("e", e_watcher), ("f", f_report), ("g", g_mutants), ("h", h_soccer_short_games)):
     section(n, f)
     E.fetch_results = REAL_FR

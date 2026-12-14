@@ -51135,6 +51135,22 @@ def _te_tables():
     return ok
 
 
+def te_clean_games(games):
+    """Keep only the games the sharp-line attach can price: exactly two teams, plus at most one draw. Soccer is the one 3-way
+    league, and Kalshi can list a team beside a draw with the other team missing (a price outside 2c-98c is dropped) or a draw
+    alone; the attach step reads the other team by index and would run off the end. Such a game cannot be compared with a
+    sharp line anyway, so the recorder leaves it out. Pure; never raises; changes no price, order or other reader's games."""
+    out = {}
+    try:
+        for e, sides in (games or {}).items():
+            teams = [x for x in sides if not x.get("tie")]
+            if len(teams) == 2 and len(sides) - len(teams) <= 1:
+                out[e] = sides
+    except Exception as err:
+        console_note(f"thin edge clean: {type(err).__name__}")
+    return out
+
+
 def te_plan(games, now=None):
     """Pure read of what the engine already holds (call it after attach_fair): one dict per side of every pre-game game in
     the next day whose fair chance came from sportsbook lines. Never fetches, never raises, honours the per-ticker spacing and
