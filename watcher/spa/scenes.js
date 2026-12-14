@@ -4,7 +4,11 @@
      countdown that follows the game clock, a shimmer over the zone being attacked, and a horn burst on a new goal.
    - basketball (NBA / college / Euroleague): a half court, a scoring-run meter (built from the score changes we already record,
      one-sided stretches only) and a clutch-time glow (last five minutes of the last period, within five points).
-   Not built, because the feed has no field for it: baseball (the app has no MLB feed), a basketball possession arrow, soccer.
+   - soccer: a possession-neutral pitch, the match clock on a 90-minute rail, card pips per side, and a goal / red-card moment when the
+     scoreboard row's own event list gains one. Counts are read only from that list (missing list = no counts, never guessed).
+   - baseball (MLB): a diamond with the bases, outs, count and inning from the scoreboard's situation; each field is drawn only when
+     the feed sent it, and a run scoring ripples from home plate. (The app has no MLB league yet, so this waits for a baseball row.)
+   Not built, because the feed has no field for it: a basketball possession arrow, soccer possession.
    Animation is transform/opacity only, runs while the scene is live and the tab visible, and stills for reduced motion.
    The pure model functions are exported for the node tests. Nothing here touches an order, a price or a stake. */
 const Scenes=(()=>{
@@ -47,6 +51,36 @@ function clutchModel(sport,detail,me,opp){
  const a=num(me),b=num(opp);if(a==null||b==null)return {on:false};
  const secs=+m[2]*60+ +m[3];
  return {on:secs<=300&&Math.abs(a-b)<=5,secs,margin:Math.abs(a-b)};}
+
+// Soccer: minute and rail position from the server's clock; goal and card counts only when the server sent them. 'minute' past 90
+// (stoppage or extra time) pins the rail to the end.
+function soccerModel(sc){
+ if(!sc||sc.sport!=='soccer')return null;
+ const min=num(sc.minute),ex=num(sc.extra)||0,ht=!!sc.ht;
+ if(min==null&&!ht)return null;
+ const cnt=o=>o&&num(o.home)!=null&&num(o.away)!=null?{home:Math.max(0,+o.home),away:Math.max(0,+o.away)}:null;
+ const last=sc.last&&(sc.last.kind==='goal'||sc.last.kind==='red')?sc.last:null;
+ return {home:sc.home||'',away:sc.away||'',ht,minute:min,extra:ex,
+  label:ht?'HT':(min!=null?min+(ex>0?'+'+ex:'')+"'":''),
+  pct:ht?0.5:(min==null?null:Math.min(1,Math.max(0,min/90))),
+  goals:num(sc.goals),reds:cnt(sc.reds),yellows:cnt(sc.yellows),last};}
+// A moment is a real increase between two looks at the same game (never the first look, never a drop, never a jump over 3).
+function soccerMoment(prev,sc){const m=soccerModel(sc);if(!m||!prev)return null;
+ const rt=r=>r?r.home+r.away:null,r=rt(m.reds);
+ if(prev.r!=null&&r!=null&&r>prev.r&&r-prev.r<=2)return 'red';
+ if(prev.g!=null&&m.goals!=null&&m.goals>prev.g&&m.goals-prev.g<=3)return 'goal';
+ return null;}
+// Baseball: every field null unless the server sent a valid one.
+function baseballModel(sc){
+ if(!sc||sc.sport!=='mlb')return null;
+ const inn=num(sc.inning);if(inn==null||inn<1)return null;
+ const half=['top','bot','mid','end'].includes(sc.half)?sc.half:null;
+ const ok=(v,hi)=>{const n=num(v);return n!=null&&n>=0&&n<=hi&&n===Math.floor(n)?n:null;};
+ const b=Array.isArray(sc.bases)&&sc.bases.length===3?sc.bases.map(x=>!!x):null;
+ return {home:sc.home||'',away:sc.away||'',inning:inn,half,bases:b,outs:ok(sc.outs,3),balls:ok(sc.balls,3),strikes:ok(sc.strikes,2),runs:num(sc.runs)};}
+function runScored(prev,sc){const m=baseballModel(sc);return !!m&&prev!=null&&m.runs!=null&&m.runs>prev&&m.runs-prev<=6;}
+const ordn=n=>n+(n%100>=11&&n%100<=13?'th':({1:'st',2:'nd',3:'rd'}[n%10]||'th'));
+function inningLabel(m){return (m.half==='top'?'Top ':m.half==='bot'?'Bot ':m.half==='mid'?'Mid ':m.half==='end'?'End ':'')+ordn(m.inning);}
 
 // ---- drawing ----
 function rinkSvg(m){
@@ -92,19 +126,68 @@ function basketHtml(r,l){
   <div class="scn-top"><span class="scn-badge${cl.on?' clu':' quiet'}">${cl.on?'<i class="scn-pulse"></i>Clutch time':'Half court'}</span></div>
   <div class="scn-stage">${courtSvg()}</div>${plays.length>1?runHtml(rm,{me:sc.abbr||'',opp:sc.opp_abbr||''}):''}</div>`;}
 
+function pitchSvg(m){
+ const x=m.pct==null?null:1+m.pct*198;
+ return `<svg class="scn-pitch" viewBox="0 0 200 85" preserveAspectRatio="xMidYMid meet" aria-hidden="true">
+ <defs><pattern id="scngrass" width="20" height="85" patternUnits="userSpaceOnUse"><rect width="10" height="85" fill="rgba(255,255,255,.06)"/></pattern></defs>
+ <rect x="1" y="1" width="198" height="83" rx="8" fill="var(--grass1)" stroke="var(--grass-edge)" stroke-width="1.6"/>
+ <rect x="1" y="1" width="198" height="83" rx="8" fill="url(#scngrass)"/>
+ <g fill="none" stroke="rgba(255,255,255,.78)" stroke-width="1.1"><line x1="100" y1="1" x2="100" y2="84"/><circle cx="100" cy="42.5" r="12"/>
+ <rect x="1" y="21" width="30" height="43"/><rect x="1" y="32" width="11" height="21"/><rect x="169" y="21" width="30" height="43"/><rect x="188" y="32" width="11" height="21"/>
+ <path d="M31 36a9 9 0 0 1 0 13"/><path d="M169 36a9 9 0 0 0 0 13"/></g>
+ <circle cx="100" cy="42.5" r="1.6" fill="rgba(255,255,255,.85)"/>
+ ${x==null?'':`<line class="scn-sweep" x1="${x.toFixed(1)}" y1="2" x2="${x.toFixed(1)}" y2="83" stroke="#ffb020" stroke-width="1.4" opacity=".75"/>`}
+ </svg>`;}
+function cardPips(r,y){const one=(n,c)=>n>0?`<i class="scn-cd ${c}"></i>${n>1?'<em>'+n+'</em>':''}`:'';
+ return (r?one(r,'r'):'')+(y?one(y,'y'):'');}
+function soccerHtml(sc){
+ const m=soccerModel(sc);if(!m)return '';
+ const rr=m.reds,yy=m.yellows,pip=side=>{const h=cardPips(rr?rr[side]:0,yy?yy[side]:0);return h?`<span class="scn-cards">${h}</span>`:'';};
+ const red=rr&&(rr.home+rr.away)>0;
+ return `<div class="scn scn-sc${red?' hasred':''}" data-scn="soccer" role="img" aria-label="Soccer pitch${m.label?', '+escs(m.label):''}${red?', a red card shown':''}">
+  <div class="scn-top"><span class="scn-tm">${escs(m.away)}${pip('away')}</span><span class="scn-badge${m.ht?' quiet':''}">${m.ht?'Half time':'<i class="scn-pulse"></i><b>'+escs(m.label)+'</b>'}</span><span class="scn-tm">${escs(m.home)}${pip('home')}</span></div>
+  <div class="scn-stage">${pitchSvg(m)}</div>
+  ${m.pct!=null?`<div class="scn-run on"><div class="scn-rail scn-mrail"><i class="scn-mfill" style="width:${(m.pct*100).toFixed(1)}%"></i><b class="scn-ht"></b></div></div>`:''}</div>`;}
+
+function diamondSvg(m){
+ const pts=[[128,46],[100,18],[72,46]];   // first, second, third
+ const base=(i)=>{const [x,y]=pts[i],on=m.bases&&m.bases[i];return `<rect class="scn-base${on?' on':''}" x="${x-5}" y="${y-5}" width="10" height="10" rx="1.5" transform="rotate(45 ${x} ${y})"/>`;};
+ return `<svg class="scn-diamond" viewBox="0 0 200 85" preserveAspectRatio="xMidYMid meet" aria-hidden="true">
+ <rect x="1" y="1" width="198" height="83" rx="10" fill="var(--grass1)" stroke="var(--grass-edge)" stroke-width="1.6"/>
+ <path d="M100 82L8 30A116 116 0 0 1 192 30Z" fill="rgba(255,255,255,.05)"/>
+ <path d="M100 74L128 46L100 18L72 46Z" fill="var(--dirt)" stroke="rgba(255,255,255,.8)" stroke-width="1.2"/>
+ <circle cx="100" cy="46" r="9" fill="var(--grass1)" opacity=".55"/><circle cx="100" cy="46" r="2.2" fill="var(--dirt)" stroke="rgba(255,255,255,.7)" stroke-width=".6"/>
+ ${base(0)}${base(1)}${base(2)}
+ <path d="M100 79l5-4v-4h-10v4z" fill="#fff" stroke="rgba(0,0,0,.25)" stroke-width=".5"/>
+ </svg>`;}
+function baseballHtml(sc){
+ const m=baseballModel(sc);if(!m)return '';
+ const dots=m.outs==null?'':`<span class="scn-outs" aria-label="${m.outs} out">${[0,1,2].map(i=>`<i class="${i<m.outs?'on':''}"></i>`).join('')}<small>out</small></span>`;
+ const cnt=m.balls!=null&&m.strikes!=null?`<span class="scn-count"><b>${m.balls}-${m.strikes}</b><small>count</small></span>`:'';
+ const on=m.bases?m.bases.filter(Boolean).length:0;
+ return `<div class="scn scn-bs" data-scn="mlb" role="img" aria-label="Baseball diamond, ${escs(inningLabel(m))}${m.bases?', '+on+' runner'+(on===1?'':'s')+' on':''}${m.outs!=null?', '+m.outs+' out':''}">
+  <div class="scn-top"><span class="scn-tm">${escs(m.away)}</span><span class="scn-badge"><i class="scn-pulse"></i>${escs(inningLabel(m))}</span><span class="scn-tm">${escs(m.home)}</span></div>
+  <div class="scn-stage">${diamondSvg(m)}</div>
+  ${dots||cnt?`<div class="scn-bsrow">${dots}${cnt}</div>`:''}</div>`;}
+
 function sceneStrip(r){try{const l=r&&r.leg;if(!l||l.state!=='live')return '';
  if(l.sport==='nhl'&&r.scene)return `<div class="scnwrap">${hockeyHtml(r.scene,curClock(S.gameOpen))}</div>`;
+ if(l.sport==='soccer'&&r.scene)return `<div class="scnwrap">${soccerHtml(r.scene)}</div>`;
+ if(l.sport==='mlb'&&r.scene)return `<div class="scnwrap">${baseballHtml(r.scene)}</div>`;
  if(BB.includes(l.sport))return `<div class="scnwrap">${basketHtml(r,l)}</div>`;
  }catch(e){}return '';}
 
 // ---- live behaviour ----
-function curClock(t){const c=(typeof S!=='undefined'&&S.clk||{})[t];if(!c)return null;return c.run?Math.max(0,c.secs-Math.floor((Date.now()-c.recv)/1000)):c.secs;}
+function curClock(t){const c=(typeof S!=='undefined'&&S.clk||{})[t];if(!c)return null;return typeof clkVal==='function'?clkVal(c,Date.now()):c.secs;}
 function still(){try{return !(typeof Motion!=='undefined'&&Motion.ok&&Motion.ok());}catch(e){return true;}}
-function horn(sc){if(still())return;const st=document.querySelector('#sheet .scn-hk .scn-stage');if(!st)return;
- const h=document.createElement('div');h.className='scn-horn';h.innerHTML='<i></i><i></i><i></i><b>GOAL</b>';st.appendChild(h);setTimeout(()=>{try{h.remove();}catch(e){}},1800);}
+function horn(kind){if(still())return;const st=document.querySelector('#sheet .scn .scn-stage');if(!st)return;
+ const h=document.createElement('div');h.className='scn-horn'+(kind==='red'?' red':kind==='run'?' run':'');h.innerHTML='<i></i><i></i><i></i><b>'+(kind==='red'?'RED CARD':kind==='run'?'RUN':'GOAL')+'</b>';st.appendChild(h);setTimeout(()=>{try{h.remove();}catch(e){}},1800);}
 function update(r){try{const root=document.querySelector('#sheet .scn');if(!root)return;
  const t=S.gameOpen;S.scnGoals=S.scnGoals||{};
- if(r&&r.scene&&r.leg&&r.leg.sport==='nhl'){const prev=S.scnGoals[t];if(goalHorn(prev,r.scene))horn(r.scene);if(r.scene.goals!=null)S.scnGoals[t]=r.scene.goals;}
+ if(r&&r.scene&&r.leg&&r.leg.sport==='nhl'){const prev=S.scnGoals[t];if(goalHorn(prev,r.scene))horn('goal');if(r.scene.goals!=null)S.scnGoals[t]=r.scene.goals;}
+ else if(r&&r.scene&&r.leg&&r.leg.sport==='soccer'){const prev=S.scnGoals[t],mo=soccerMoment(prev,r.scene);if(mo)horn(mo);
+  const m=soccerModel(r.scene);if(m)S.scnGoals[t]={g:m.goals,r:m.reds?m.reds.home+m.reds.away:null};}
+ else if(r&&r.scene&&r.leg&&r.leg.sport==='mlb'){const prev=S.scnGoals[t];if(runScored(prev,r.scene))horn('run');const m=baseballModel(r.scene);if(m&&m.runs!=null)S.scnGoals[t]=m.runs;}
  const on=!document.hidden&&!(S.live_ok===false);root.classList.toggle('on',on);}catch(e){}}
 function tick(){try{const e=document.querySelector('#sheet [data-ppend]');if(!e)return;const c=curClock(S.gameOpen);const v=ppLeft(e.dataset.ppend,c);
  if(v==null){const b=e.closest('.scn-badge');if(b&&e.parentNode)e.remove();return;}
@@ -114,6 +197,6 @@ function install(){if(typeof document==='undefined')return;
  if(typeof clkTick==='function'){const o=clkTick;clkTick=function(){o();tick();};}
  document.addEventListener('visibilitychange',()=>{try{const s=document.querySelector('#sheet .scn');if(s)s.classList.toggle('on',!document.hidden);}catch(e){}});}
 install();
-return {ppLeft,hockeyModel,goalHorn,runModel,clutchModel,hockeyHtml,basketHtml,sceneStrip,update,tick};
+return {ppLeft,hockeyModel,goalHorn,runModel,clutchModel,hockeyHtml,basketHtml,soccerModel,soccerMoment,soccerHtml,baseballModel,runScored,baseballHtml,inningLabel,sceneStrip,update,tick};
 })();
 if(typeof module!=='undefined'&&module.exports)module.exports=Scenes;

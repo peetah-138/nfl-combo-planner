@@ -241,6 +241,7 @@ def sec_d3():
 
 
 def sec_e():
+    # G8 stays a source scan on purpose: chooser_dd_act needs the account, quotes and order calls to run; its pieces are covered behaviourally in sec_h (the share, the explore row)
     dda = func_src("chooser_dd_act")
     ok("G8 a pooled double down is tagged explore, checked against the weekly budget and counted in it",
        'dsrc = dd_gate_src(' in dda and 'dsrc == "explore" and not chooser_grad_budget_ok(' in dda and 'chooser_grad_spend(t, s, now, kind="dd")' in dda and 'chooser_grad_release(t, kind="dd")' in dda and '"source": dsrc' in dda)
@@ -294,5 +295,67 @@ def sec_f():
     ok("H9 mutant: the cut-off shrink dropped is caught", m is not None and m(d, "nfl", 2)[0] == 95.0 and E._cut_level(d, "nfl", 2)[0] > 95.0)
 
 
-for n, f in (("A", sec_a), ("B", sec_b), ("C", sec_c), ("C2", sec_c2), ("D", sec_d), ("D2", sec_d2), ("D3", sec_d3), ("E", sec_e), ("F", sec_f)):
+def sec_h():
+    """(#1197 follow-up) behaviour instead of source text: the refresh's floor_from for the double down, the explore row it writes, the n >= dd_min edge."""
+    keep = {n: getattr(E, n) for n in ("chooser_graduated_on", "_chooser_table", "chooser_grad_posts", "store_rows_strict", "_grad_pend_load", "_grad_pend_flushed", "fa_check")}
+    post = lambda p, n: {"p": p, "n": n, "fill_gap_c": None, "fill_n": 0}
+    def run(p_all, p_lg, n_lg):
+        posts = {a: {"all": post(p_all, 200), "lg": {"nfl": post(p_lg, n_lg)}, "acted": post(None, 0)} for a in ("SELL", "CUT", "HEDGE", "DOUBLE_DOWN")}
+        E.chooser_grad_posts = lambda now=None: posts
+        E.chooser_grad_refresh(NOW, force=True)
+        return E.CH_GRAD["frp"]
+    E.chooser_graduated_on = lambda: True
+    E._chooser_table = lambda: True
+    E.store_rows_strict = lambda sql, args=(): [{"n": 12}] if "count(*)" in sql else []
+    E._grad_pend_load = lambda now: None
+    E._grad_pend_flushed = lambda sx: None
+    E.fa_check = lambda paused=False: {"cap": 100.0}
+    E.STORE["db"] = E.STORE.get("db") or True
+    try:
+        f = run(0.3, 0.3, 40)
+        sell, dd = f["SELL"]["nfl"]["frac"], f["DOUBLE_DOWN"].get("nfl", {}).get("frac", 0.0)
+        ok("H1 on a chance under 50% the sell keeps the small floor, the double down (floor_from=0.5) gets less than that floor", sell >= E.POOLG["floor"] - 1e-9 and dd < E.POOLG["floor"] - 1e-9, (sell, dd))
+        f = run(0.25, 0.25, 40)
+        ok("H2 and at 25% the double down gets no share at all", f["DOUBLE_DOWN"].get("nfl", {}).get("frac", 0.0) == 0.0, f["DOUBLE_DOWN"])
+        f = run(0.7, 0.7, 40)
+        ok("H3 on a good chance both get a share, the double down never above the cap", f["SELL"]["nfl"]["frac"] > E.POOLG["floor"] and 0 < f["DOUBLE_DOWN"]["nfl"]["frac"] <= E.POOLG["cap"] + 1e-9, (f["SELL"]["nfl"], f["DOUBLE_DOWN"]["nfl"]))
+        ok("H4 the 0.5 start is the double down's alone (the share function matches it directly)",
+           E.pooled_share_calc(0.3, 40, 0.3, 200, None, 0, None, 0, floor_from=0.5)[0] < E.POOLG["floor"] <= E.pooled_share_calc(0.3, 40, 0.3, 200, None, 0, None, 0)[0])
+        f = run(0.8, 0.8, E.POOLG["dd_min"] - 1)
+        ok("H5 a league one episode short of dd_min gets no double-down share although the sell has one", "nfl" not in f["DOUBLE_DOWN"] and f["SELL"]["nfl"]["frac"] > 0, f["DOUBLE_DOWN"])
+        f = run(0.8, 0.8, E.POOLG["dd_min"])
+        ok("H6 at exactly dd_min episodes it does", f["DOUBLE_DOWN"].get("nfl", {}).get("frac", 0.0) > 0, f["DOUBLE_DOWN"])
+    finally:
+        for n, v in keep.items():
+            setattr(E, n, v)
+    # the acted row of a pooled double down
+    keep = {n: getattr(E, n) for n in ("chooser_on", "_chooser_inputs", "_chooser_row", "_chooser_put")}
+    got = []
+    E.chooser_on = lambda: True
+    E._chooser_inputs = lambda t, h, now: {"kind": "combo"}
+    E._chooser_row = lambda t, side, inp, act, now, val: {"t": t, "source": "strict", "giveup": None}
+    E._chooser_put = lambda kind, row, key, now, force=False: got.append((kind, row, key, force))
+    real_role, real_mine = E.ROLE_BACKUP, E.MINE.get("hold")
+    E.ROLE_BACKUP = False
+    E.MINE["hold"] = {"TKR": {"pays": 10}}
+    try:
+        base = {"result": "doubled", "ticker": "TKR", "paid_c": 40.0, "why": "chooser double down", "ev_dd": 1.0}
+        E.chooser_did_note(dict(base, chooser={"source": "explore", "stake": 3.5}))
+        r = got[-1][1] if got else {}
+        ok("H7 a pooled double down writes an explore row whose give-up is its stake", bool(got) and r.get("source") == "explore" and r.get("giveup") == 3.5 and r.get("acted") == 1 and got[-1][3] is True, got)
+        n0 = len(got)
+        E.chooser_did_note(dict(base, chooser={"source": "gate", "stake": 3.5}))
+        r = got[-1][1] if len(got) > n0 else {}
+        ok("H8 a strict-gate double down is NOT an explore row and carries no give-up", len(got) == n0 + 1 and r.get("source") != "explore" and r.get("giveup") is None, r)
+        n0 = len(got)
+        E.chooser_did_note(dict(base, why="something else", chooser={"source": "explore", "stake": 3.5}))
+        ok("H9 a double down that was not the chooser's writes nothing", len(got) == n0)
+    finally:
+        for n, v in keep.items():
+            setattr(E, n, v)
+        E.ROLE_BACKUP = real_role
+        E.MINE["hold"] = real_mine
+
+
+for n, f in (("A", sec_a), ("B", sec_b), ("C", sec_c), ("C2", sec_c2), ("D", sec_d), ("D2", sec_d2), ("D3", sec_d3), ("E", sec_e), ("H", sec_h), ("F", sec_f)):
     section(n, f)

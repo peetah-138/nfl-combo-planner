@@ -3,7 +3,8 @@
 
 /* ---- 1. depth: a one-pixel top-edge light and a soft lift on tappable cards (light and dark share the tokens) ---- */
 :root{--spx-edge:rgba(255,255,255,.06);--spx-lift:0 10px 28px rgba(0,0,0,.34),0 2px 6px rgba(0,0,0,.22)}
-@media (prefers-color-scheme:light){:root{--spx-edge:rgba(255,255,255,.95);--spx-lift:0 10px 28px rgba(16,24,40,.13),0 2px 6px rgba(16,24,40,.08)}}
+@media (prefers-color-scheme:light){:root:where(:not([data-theme=dark])){--spx-edge:rgba(255,255,255,.95);--spx-lift:0 10px 28px rgba(16,24,40,.13),0 2px 6px rgba(16,24,40,.08)}}
+:root:where([data-theme=light]){--spx-edge:rgba(255,255,255,.95);--spx-lift:0 10px 28px rgba(16,24,40,.13),0 2px 6px rgba(16,24,40,.08)}
 .card,.gt,.ccard{box-shadow:var(--elev-1),inset 0 1px 0 var(--spx-edge)}
 @media (hover:hover) and (pointer:fine){
  .gt,.card[onclick],.ccard,.dcard{transition:translate var(--dur-2) var(--spring),box-shadow var(--dur-2) var(--ease)}

@@ -202,3 +202,135 @@ ok("full auto off: the extras row holds no look-ahead bet", not any(c.get("ahead
 E.fa_set(True, limits={"cap": 100, "max_open": 30, "day_loss": 100})
 E.panel_pass()
 ok("full auto on: the same pool puts them in the extras", any(c.get("ahead") for c in (E.panel_get("extra") or {}).get("items", [])))
+
+# ---- (#1204) the slate feed's feed-off comparison takes the SAME look-ahead share trim as the real pass
+ENG_SRC = open("wahome/engine.py", encoding="utf-8").read()
+
+
+def _src(name):
+    i = ENG_SRC.index("\ndef %s(" % name) + 1
+    return ENG_SRC[i:ENG_SRC.index("\n\n\n", i)] + "\n"
+
+
+def _mutant(name, old, new):
+    src = _src(name)
+    if src.count(old) != 1:
+        return None
+    real = getattr(E, name)
+    exec(src.replace(old, new), E.__dict__)
+    m = getattr(E, name)
+    setattr(E, name, real)
+    return m
+
+
+def _offpass(fn=None):
+    items = [{"id": f"a{i}", "stake": 5.0, "ahead": True, "legs": [{"ticker": f"A{i}"}]} for i in range(3)] + [{"id": "n0", "stake": 5.0, "legs": [{"ticker": "N0"}]}]
+    return (fn or E.slate_feed_off_pass)(None, items, {"free": 100.0, "room": 100.0}, {"level": 0}, 1.0, 100.0, 100.0, 0.0, 10, 6.0)
+
+
+o = _offpass()
+ok("feed-off comparison: look-ahead bets stay inside their share (6 left: one 5 bet, the next two would be 1 so are left out)",
+   [i for i in o["ids"] if i.startswith("a")] == ["a0"] and "n0" in o["ids"])
+ok("feed-off comparison: a bet that is not look-ahead is never trimmed", o["own"].get("n0") is None)
+ok("look_ahead_fit: not a look-ahead bet comes back untouched; no room left means zero",
+   E.look_ahead_fit({"id": "x"}, 5.0, None, 0.0, 0.0) == (5.0, None) and E.look_ahead_fit({"id": "x", "ahead": True}, 5.0, None, 3.0, 2.0)[0] == 0.0
+   and E.look_ahead_fit({"id": "x", "ahead": True}, 5.0, None, 9.0, 2.0)[0] == 5.0)
+m = _mutant("slate_feed_off_pass", "        s, wg = look_ahead_fit(c, s, guard, a_left, a_taken, wg)", "        pass")
+ok("mutant (feed-off pass without the look-ahead trim) is caught", m is not None and len([i for i in _offpass(m)["ids"] if i.startswith("a")]) > 1)
+m = _mutant("slate_feed_off_pass", "        if c.get(\"ahead\"):\n            a_taken += s", "        if False:\n            a_taken += s")
+ok("mutant (look-ahead taken never counted in the feed-off pass) is caught", m is not None and len([i for i in _offpass(m)["ids"] if i.startswith("a")]) > 1)
+m = _mutant("look_ahead_fit", "    s_a = min(s, max(0.0, a_left - a_taken))", "    s_a = s")
+ok("mutant (trim helper never trims) is caught", m is not None and (lambda f: f({"id": "x", "ahead": True}, 5.0, None, 3.0, 2.0)[0] > 0)(m))
+ok("the real pass takes the trim from the one shared helper too", "look_ahead_fit(c, s, guard, a_left, a_taken, why_g)" in _src("_full_auto_pass") and "look_ahead_fit(c, s, guard, a_left, a_taken, wg)" in _src("slate_feed_off_pass"))
+
+# ---- (#1204) the 4 AM change: a look-ahead bet left in the old day's row is closed out (state only)
+E._panel_table(); E.store_x("delete from panel", ())
+OLD = E._panel_day(now)
+rows = [{"id": "s1", "ahead": True, "state": "scheduled", "stake": 5.0, "legs": [{"ticker": "S1"}]},
+        {"id": "b1", "ahead": True, "state": "buying", "buy_started": now - 900, "stake": 5.0, "legs": [{"ticker": "B1"}]},
+        {"id": "b2", "ahead": True, "state": "buying", "buy_started": now + 86400 - 5, "stake": 5.0, "legs": [{"ticker": "B2"}]},
+        {"id": "s2", "state": "scheduled", "stake": 5.0, "legs": [{"ticker": "S2"}]},
+        {"id": "d1", "ahead": True, "state": "bought", "stake": 5.0, "legs": [{"ticker": "D1"}]}]
+E.panel_tx(OLD, "real", lambda cur, st: ({"at": now, "items": [dict(r) for r in rows]}, "approved"))
+SENT.clear(); BOUGHT.clear()
+same = E.panel_close_stale_ahead(now)
+ok("close-out: the same day touches nothing", same == (0, []) and {c["id"]: c["state"] for c in E.panel_get("real", OLD)["items"]}["s1"] == "scheduled")
+n_ch, chk = E.panel_close_stale_ahead(now + 86400)
+st_ = {c["id"]: c["state"] for c in E.panel_get("real", OLD)["items"]}
+ok("close-out: a waiting look-ahead bet of the day that is over becomes skipped", st_["s1"] == "skipped")
+ok("close-out: a look-ahead bet stuck buying for over 300 s becomes check (never skipped, never retried); a fresh one is left", st_["b1"] == "check" and st_["b2"] == "buying" and len(chk) == 1)
+ok("close-out: non-look-ahead and bought bets are untouched", st_["s2"] == "scheduled" and st_["d1"] == "bought")
+ok("close-out: no order, no buy", not SENT and not BOUGHT)
+ok("close-out: running it again changes nothing", E.panel_close_stale_ahead(now + 86400)[0] == 0)
+ok("close-out: a skipped one no longer counts as open stake in its own day", "skipped" not in E.PANEL_LIVE)
+m = _mutant("panel_close_stale_ahead", '                if c.get("state") == "scheduled":', '                if False:')
+E.panel_tx(OLD, "real", lambda cur, st: ({"at": now, "items": [dict(r) for r in rows]}, "approved"))
+real_c = E.panel_close_stale_ahead; E.panel_close_stale_ahead = m
+E.panel_close_stale_ahead(now + 86400)
+ok("mutant (the close-out leaves a waiting bet) is caught", m is not None and {c["id"]: c["state"] for c in E.panel_get("real", OLD)["items"]}["s1"] == "scheduled")
+E.panel_close_stale_ahead = real_c
+ok("panel_exec runs the close-out", "panel_close_stale_ahead(now)" in _src("panel_exec"))
+
+# ---- follow-up test gaps (#1248): share guard re-asked after a trim, close-out leaves non-approved rows, the feed never touches look-ahead bets
+from collections import defaultdict
+
+
+def _guard():
+    g = E.FaShareGuard.__new__(E.FaShareGuard)         # a real guard, state set by hand: nba held to 10% of a 100 cap, 6 already spent there
+    g.sh, g.ex, g.pb, g.bud, g.total, g.cap, g.spent = {"nba": 0.10}, set(), None, None, 6.0, 100.0, defaultdict(float)
+    g.spent["share:nba"] = 6.0
+    return g
+
+
+_c = {"id": "x", "ahead": True, "kind": "single", "legs": [{"ticker": "KXNBAGAME-26DEC01LALBOS-LAL"}]}
+_g = _guard()
+ok("setup: the guard refuses the full 5 (6+5 is past 10) and allows the trimmed 2 (6+2)", _g.why(_c, 5.0) == "share" and _g.why(_c, 2.0) is None)
+_s, _w = E.look_ahead_fit(_c, 5.0, _g, 2.0, 0.0, _g.why(_c, 5.0))
+ok("look_ahead_fit asks the share guard AGAIN at the trimmed size (trimmed to 2, now allowed)", _s == 2.0 and _w is None)
+_s, _w = E.look_ahead_fit(_c, 5.0, _g, 9.0, 0.0, "share")
+ok("look_ahead_fit with room left and no trim leaves the guard's answer as it was", _s == 5.0 and _w == "share")
+m = _mutant("look_ahead_fit", "        why_g = guard.why(c, s) if guard else None", "        pass")
+ok("mutant (share guard not re-asked after a trim) is caught", m is not None and m(_c, 5.0, _g, 2.0, 0.0, "share")[1] == "share")
+
+# the close-out leaves a row that is not approved (a draft) alone
+E._panel_table(); E.store_x("delete from panel", ())
+E.panel_tx(OLD, "real", lambda cur, st: ({"at": now, "items": [{"id": "dr1", "ahead": True, "state": "scheduled", "stake": 5.0, "legs": [{"ticker": "D1"}]}]}, "draft"))
+E.panel_close_stale_ahead(now + 86400)
+ok("close-out: a previous-day row that is not approved is never touched", E.panel_get("real", OLD)["items"][0]["state"] == "scheduled")
+for _tag, _pairs in (("the SQL status filter and the row guard", (("and status='approved'", ""), ("if not cur or st != \"approved\":", "if not cur:"))),):
+    _src_ = _src("panel_close_stale_ahead")
+    if all(_src_.count(o_) == 1 for o_, _ in _pairs):
+        for o_, n_ in _pairs:
+            _src_ = _src_.replace(o_, n_)
+        _real_f = E.panel_close_stale_ahead
+        exec(_src_, E.__dict__); _mut = E.panel_close_stale_ahead; E.panel_close_stale_ahead = _real_f
+        E.panel_tx(OLD, "real", lambda cur, st: ({"at": now, "items": [{"id": "dr1", "ahead": True, "state": "scheduled", "stake": 5.0, "legs": [{"ticker": "D1"}]}]}, "draft"))
+        _mut(now + 86400)
+        ok(f"mutant ({_tag} removed) is caught", E.panel_get("real", OLD)["items"][0]["state"] == "skipped")
+    else:
+        ok(f"mutant ({_tag}) built", False)
+
+# the slate feed never reorders or resizes a look-ahead bet
+_tk = lambda n: f"KXNBAGAME-26DEC01LALBOS-T{n}"
+_items = [{"id": f"f{i}", "stake": 6.0, "kind": "single", "ahead": (i == 1), "legs": [{"ticker": _tk(i)}]} for i in range(3)]
+_rows = {(E.bet_key([_tk(i)]), frozenset([_tk(i)])): {"rank": 3 - i, "league": "nba", "share_pct": 10.0 + i} for i in range(3)}
+_orig = (E.slate_feed_refusal, E._slate_feed_picked, E.salloc_gate, E.salloc_share, E.salloc_in_share)
+E.slate_feed_refusal = lambda *a, **k: None
+E._slate_feed_picked = lambda now_: _rows
+E.salloc_gate = lambda lg, now_: {"verdict": "QUALIFIES"}
+E.salloc_share = lambda lg, now_: 1.0
+E.salloc_in_share = lambda lg, tks, sh: True
+try:
+    _out, _feed = E.slate_feed_apply({}, {}, _items, {"at": now}, False, True, now, log=lambda *a, **k: None)
+    ok("slate feed: a look-ahead bet is never in the feed (no resize) and keeps its place", "f1" not in _feed and set(_feed) == {"f0", "f2"} and _out[1] is _items[1])
+    _src_ = _src("slate_feed_apply")
+    _old = '            if c.get("ahead"):\n                continue'
+    if _src_.count(_old) == 1:
+        _real_f = E.slate_feed_apply
+        exec(_src_.replace(_old, '            if False:\n                continue'), E.__dict__); _mut = E.slate_feed_apply; E.slate_feed_apply = _real_f
+        _o2, _f2 = _mut({}, {}, _items, {"at": now}, False, True, now, log=lambda *a, **k: None)
+        ok("mutant (the feed also takes look-ahead bets) is caught", "f1" in _f2)
+    else:
+        ok("feed mutant built", False)
+finally:
+    E.slate_feed_refusal, E._slate_feed_picked, E.salloc_gate, E.salloc_share, E.salloc_in_share = _orig

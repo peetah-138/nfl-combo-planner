@@ -42,7 +42,11 @@ CFG = {
     "single_nudge_off": False,     # KILL SWITCH for the single-game panel nudge (MONEY, reorder only). Default False = a small share of pre-game single bets gets a small priority bump when the panel is built (10% day one, up to 50% as the pooled settled record shows singles beating their cost after fees, never under a 5% exploration floor), inside the same total stake, size and limits. True = off. Junk or unreadable settings read as off.
     "look_ahead_off": False,      # KILL SWITCH for look-ahead (MONEY, widens what full auto may see). Default False = on: in the evening (after 4 PM Pacific) and overnight, full auto may also buy single bets on the NEXT panel day's games (up to 24 hours past the 4 AM change), through the same gates, limits and caps as today's bets plus a two-sided Kalshi book, a recent sportsbook line and a share-of-cap limit of their own. True, junk or unreadable = today's games only.
     "ltt_sizing_off": False,      # KILL SWITCH for evidence-scaled sizing of live entries (LTT) and resting sells (RTS) (MONEY). Default False = stake, count and pacing scale with the pooled evidence (small from day one); True, junk or unreadable = the old fixed shares.
+    "fast_score_off": False,      # KILL SWITCH for the fast feed spring (#1215; MONEY timing only). Default False = on: late, close and held games get live scores and order books read every 2.5-5 s instead of the normal pace. True, junk or an unreadable settings file = the old cadence everywhere. It changes no price, age limit, confirmation or gate.
     "cell_skip_off": False,   # KILL SWITCH for the cell skip (MONEY, skip-only): default False = Full auto leaves out a new bet from a league and bet-type cell (combo or single) whose own settled record after fees is clearly negative (20+ bets, a day-clustered one-sided 95% upper bound under -2%), apart from a small share that still goes through so the cell can recover. True, junk or an unreadable settings file = off = exactly the old behaviour.
+    "shared_pool_off": False,   # KILL SWITCH for the shared intelligence pool (default False = ON; True, junk or an unreadable settings file = OFF = nothing leaves this computer, nothing from the pool is used). On: anonymous counts per league and bet type plus public-market recorder ticks go to the pool, and a signed analysis pack comes back; the pack can only ADD league and bet-type cells to the cell skip (stricter, never a bigger or extra bet). Never shared: keys, balances, positions, stakes, identity, ids.
+    "pool_analysis_off": False,   # KILL SWITCH for the nightly pool analysis job (default False = ON; True, junk or an unreadable settings file = OFF = no run, the pack on disk just ages out). It only runs on the ONE install flagged `pool_analysis_host`; the result is read back only through the cell skip, which can only add skips.
+    "pool_analysis_host": False,   # This computer is the analysis host (default False, so a friend's install never runs it; ONLY a clean True counts, junk = not the host). Pete's production Mac sets it True.
     "evidence_pacing_off": False,   # KILL SWITCH for evidence pacing (MONEY): default False = the calendar pacing limits (autopilot 24-hour step counts, the exit tuner's weekly/daily timers, Smart Buy's hourly look, the paper book's per-game cap, smart sell more's floor/checks) and the fixed edge bars follow NEW settled evidence instead of the clock; True = the old fixed numbers. Junk or unreadable settings read as off (old behaviour).
     "hedge_share_off": False,      # KILL SWITCH for retiring the fixed 95%-of-cash-out hedge bar (HEDGE_LOCK_SHARE) from the per-game chooser's inputs (MONEY). Default False = on: the chooser sees the hedge whenever a real offer, its chance and its risk scale are known and lets its own cents-per-contract comparison (hedge vs sell vs hold, beat HOLD by the margin) decide. True, junk or unreadable settings = the old fixed bar gates the chooser's hedge exactly as before.
     "pooled_gate_off": False,      # KILL SWITCH for the pooled hierarchical evidence gate (MONEY). Default False = on: each league's evidence is shrunk toward the all-leagues pool by n/(n+k) and the live share of the chooser, the combo cut-off blend and the knob tuner grow smoothly from a small day-one share instead of waiting for n=30 results of their own. True, junk or unreadable settings = the old fixed per-league minimums run exactly as before.
@@ -55,8 +59,10 @@ CFG = {
     "rank_shadow": True,  # (#172) record-only rank shadow: price-edge rank vs calibrated-EV rank for every candidate (write-only, nothing reads it); false = off
     "mom_shadow": True,   # record the momentum-exit shadow (what a drop-based rule WOULD do; write-only, never sells); false = off
     "sig_shadow": True,   # record the early-exit test's shadow tables (write-only, nothing reads them); false = off
+    "thin_edge_record_off": False,   # KILL SWITCH for the thin-league edge recorder (MEASURE ONLY): default False = recording ON; True, junk or an unreadable settings file = no rows. Kalshi ask/bid/mid beside the sharp-book fair chance for tennis, soccer, UFC and EuroLeague; nothing decides from it.
     "polymarket_shadow": True,   # record-only Kalshi vs Polymarket price log (public read-only data; nothing decides from it); false = off
     "nonsports_shadow": True,   # paper-only Bitcoin daily / weekly gas ladder log (public Kalshi prices + settled result; no orders, nothing decides from it); false = off
+    "scalp15_record_off": False,   # KILL SWITCH for the 15-minute commodity top-of-book scalp recorder (MEASURE ONLY): default False = recording ON; True, junk or an unreadable settings file = no rows. Public Kalshi bid/ask and sizes every 5-10 s into the commodity-15 top-of-book table; places no order, nothing decides from it.
     "commodity15_shadow": True,   # measure-only 15-minute commodity (gold, silver, oil...) up/down price log (public Kalshi prices + settled result; no orders, nothing decides from it); false = off
     "broad_shadow": True,   # watch-all recorder (bp_* tables): price paths + signals for every market already fetched; write-only; false = off
     "wp_shadow": True,    # (#483) record ESPN win chance beside Kalshi and our model (write-only, nothing reads it); false = off
@@ -324,7 +330,7 @@ PRIMARY_SPORTS = ("nfl", "nba", "nhl", "ncaaf")        # on the sport picker; th
 def sport_rule(ticker, key, default):
     """A betting rule for the sport this pick is in (e.g. soccer's draw-aware thresholds)."""
     return (LEAGUES.get(ticker_sport(ticker)) or LG()).get(key, default)
-SHARED_KEYS = ("fullslate", "look_ahead_off", "ltt_sizing_off", "pooled_gate_off", "hedge_share_off", "kalshi_key_id", "odds_key", "bankroll", "auto_cash", "cash_every", "ride", "tp_follow", "tp_auto", "tp_ladder", "watcher_code", "auto_sell", "auto_cap", "flex_sell", "flex_learn", "flex_backstop", "auto_hedge", "hedge_cap", "prefer_hedge", "size_auto", "notify_value", "notify_price", "notify_cash", "notify_news", "killer_mode", "maker_mode", "hub_ui", "refresh_secs", "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "panel_live", "line_model", "tp_v2", "panel_rank_dollars", "idea_bar_strict", "smart_buy_gate", "ideas_shown", "knobs_live", "learned_guards", "mkt_hold", "stop_loss_mode", "overlap_guard", "overlap_n", "overlap_pct", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "resting_take_profit", "resting_all_off", "hold_veto_live", "slate_manage_live", "refused_tol_off", "dd_split_gate", "dd_split_gate_off", "slate_feed_off", "slate_manage_live_off", "live_posterior_off", "live_cut_off", "sell_retry_spring_off", "single_nudge_off", "evidence_pacing_off", "cell_skip_off")
+SHARED_KEYS = ("fast_score_off", "fullslate", "look_ahead_off", "ltt_sizing_off", "pooled_gate_off", "hedge_share_off", "kalshi_key_id", "odds_key", "bankroll", "auto_cash", "cash_every", "ride", "tp_follow", "tp_auto", "tp_ladder", "watcher_code", "auto_sell", "auto_cap", "flex_sell", "flex_learn", "flex_backstop", "auto_hedge", "hedge_cap", "prefer_hedge", "size_auto", "notify_value", "notify_price", "notify_cash", "notify_news", "killer_mode", "maker_mode", "hub_ui", "refresh_secs", "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "panel_live", "line_model", "tp_v2", "panel_rank_dollars", "idea_bar_strict", "smart_buy_gate", "ideas_shown", "knobs_live", "learned_guards", "mkt_hold", "stop_loss_mode", "overlap_guard", "overlap_n", "overlap_pct", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "resting_take_profit", "resting_all_off", "hold_veto_live", "slate_manage_live", "refused_tol_off", "dd_split_gate", "dd_split_gate_off", "slate_feed_off", "slate_manage_live_off", "live_posterior_off", "live_cut_off", "sell_retry_spring_off", "single_nudge_off", "evidence_pacing_off", "cell_skip_off", "shared_pool_off", "pool_analysis_off", "pool_analysis_host", "thin_edge_record_off")
 
 
 def next_league():
@@ -10634,6 +10640,104 @@ def hockey_scene(event_id, code, max_age=HOCKEY_SCENE_AGE):
     return out
 
 
+GAME_PLAYS = {}          # event id -> (fetched at, parsed plays); display only, its own cache, never touches GAME_DETAIL
+GAME_PLAYS_AGE = 8       # seconds a parsed play list is reused (the page polls every few seconds)
+PBP_MAX = 60             # newest plays kept per game
+PBP_SPORTS = {"basketball/": "basketball", "hockey/": "hockey"}
+
+
+def pbp_kind(code):
+    """'basketball' / 'hockey' when that league's game page gets a text play-by-play, else None. Display only."""
+    path = (SPORTS.get(code) or LEAGUES.get(code) or {}).get("espn") or ""
+    if not isinstance(path, str):
+        return None
+    return next((v for k, v in PBP_SPORTS.items() if path.startswith(k)), None)
+
+
+def _pbp_period(code, kind, num, disp):
+    """A short period label: Q1..Q4 / OT, H1 H2 / OT, P1..P3 / OT. Falls back to ESPN's own short text, never raises."""
+    try:
+        n = int(num)
+    except (TypeError, ValueError):
+        return str(disp or "")[:6]
+    if kind == "hockey":
+        return f"P{n}" if n <= 3 else ("OT" if n == 4 else "SO" if n == 5 else f"OT{n - 3}")
+    reg = 2 if code == "ncaamb" else 4
+    lab = ("H" if code == "ncaamb" else "Q") + str(n)
+    if n <= reg:
+        return lab
+    return "OT" if n == reg + 1 else f"{n - reg}OT"
+
+
+def _pbp_num(v):
+    return v if isinstance(v, int) and not isinstance(v, bool) else None
+
+
+def _parse_game_plays(data, code):
+    """Pure parser for ESPN's summary `plays` (basketball and hockey) -> a compact newest-first list for the Play-by-play tab.
+    Each play: {id, p (period label), c (clock), t (text), a/h (away/home score), tm (team abbreviation), k}, where k marks
+    the play: 'ft' (a free throw), 'foul' (a foul or penalty), else ''; s is 1 for ESPN's scoringPlay. Substitutions and
+    text-less rows are dropped. Capped at PBP_MAX. Returns {} when the summary is not a dict, and {"plays": [], "n": 0}
+    when ESPN has no plays yet. Odd or missing fields are skipped, never raised."""
+    kind = pbp_kind(code)
+    if not kind or not isinstance(data, dict):
+        return {}
+    tm = {}
+    try:
+        for c in data["header"]["competitions"][0]["competitors"]:
+            team = c.get("team") or {}
+            if team.get("id") and team.get("abbreviation"):
+                tm[str(team["id"])] = str(team["abbreviation"])[:6]
+    except (KeyError, IndexError, TypeError, AttributeError):
+        pass
+    raw = data.get("plays")
+    out = []
+    for p in (raw if isinstance(raw, list) else []):
+        try:
+            if not isinstance(p, dict):
+                continue
+            text = " ".join(str(p.get("text") or p.get("shortDescription") or "").split())[:200]
+            ty = p.get("type") if isinstance(p.get("type"), dict) else {}
+            tyt = str(ty.get("text") or "")
+            if not text or tyt.lower() == "substitution":
+                continue
+            per = p.get("period") if isinstance(p.get("period"), dict) else {}
+            clk = p.get("clock") if isinstance(p.get("clock"), dict) else {}
+            low = (text + " " + tyt).lower()
+            k = "ft" if "free throw" in low else "foul" if ("foul" in low or "penalty" in low) else ""
+            team = p.get("team") if isinstance(p.get("team"), dict) else {}
+            out.append({"id": str(p.get("id") or "")[:40], "p": _pbp_period(code, kind, per.get("number"), per.get("displayValue")),
+                        "c": str(clk.get("displayValue") or "")[:8], "t": text, "a": _pbp_num(p.get("awayScore")),
+                        "h": _pbp_num(p.get("homeScore")), "tm": tm.get(str(team.get("id")), ""), "k": k,
+                        "s": 1 if p.get("scoringPlay") is True else 0})
+        except (TypeError, ValueError, AttributeError):
+            continue
+    return {"plays": out[-PBP_MAX:][::-1], "n": len(out)}
+
+
+def game_plays(event_id, code, max_age=GAME_PLAYS_AGE):
+    """The text play-by-play for one basketball or hockey game (display only). {} for any other league, a bad id, or any feed
+    trouble (the page then simply has no tab). Its own cache and ESPN fetch; never prices, buys or sells, never feeds a learner."""
+    if not event_id or not pbp_kind(code) or not re.fullmatch(r"[0-9]+", str(event_id)):
+        return {}
+    import time
+    got = GAME_PLAYS.get(event_id)
+    if got and time.time() - got[0] < max_age:
+        return got[1]
+    path = (SPORTS.get(code) or LEAGUES.get(code) or {}).get("espn")
+    try:
+        r = requests.get(f"https://site.api.espn.com/apis/site/v2/sports/{path}/summary", params={"event": str(event_id)}, timeout=8)
+        out = _parse_game_plays(r.json() if r.ok else {}, code)
+    except (requests.RequestException, ValueError, TypeError, AttributeError) as err:
+        klive_log_once("gameplays", event_id, err)
+        out = got[1] if got and time.time() - got[0] < 120 else {}
+    now = time.time()
+    for k in [k for k, v in list(GAME_PLAYS.items()) if now - v[0] > GAME_DETAIL_KEEP]:
+        GAME_PLAYS.pop(k, None)
+    GAME_PLAYS[event_id] = (now, out)
+    return out
+
+
 GAME_WARM = {"lock": threading.Lock(), "ev": {}, "busy": 0, "stamps": []}
 WARM_MIN = 30             # seconds before the same game is warmed again
 WARM_AGE = 60             # a warm read may reuse a summary up to this old (the page itself polls at 6 s)
@@ -11385,12 +11489,102 @@ def _parse_pbp(drives, side_of):
     return {"drives": keep, "n": total, "cut": total - sent}
 
 
+def _soccer_scene(comp, teams, st, typ):
+    """Soccer pitch scene facts off the ESPN scoreboard row already fetched (display only; no new call). Honest by
+    construction: the match clock comes from ESPN's own displayClock ("67'", "45'+2'"); goal and card counts come only
+    from the row's own `details` list and are None when that list is missing (never guessed from the score). An own goal
+    carries no side (ESPN's team on it is not reliable). {} when there is no clock to show. Never raises."""
+    try:
+        side_of, abbr_of = {}, {}
+        for c in teams:
+            tid = str((c.get("team") or {}).get("id") or c.get("id") or "")
+            if tid and c.get("homeAway") in ("home", "away"):
+                side_of[tid] = c["homeAway"]
+                abbr_of[c["homeAway"]] = (c.get("team") or {}).get("abbreviation") or ""
+        if len(abbr_of) != 2:
+            return {}
+        ht = "HALFTIME" in str(typ.get("name") or "")
+        clock = str(st.get("displayClock") or "").strip()[:12]
+        m = re.match(r"^(\d{1,3})'?(?:\s*\+\s*(\d{1,2}))?", clock)
+        minute = int(m.group(1)) if m else None
+        extra = int(m.group(2)) if m and m.group(2) else 0
+        if minute is None and not ht:
+            return {}
+        out = {"home": abbr_of["home"], "away": abbr_of["away"], "minute": minute, "extra": extra, "clock": clock,
+               "ht": ht, "period": int(st.get("period") or 0), "goals": None, "reds": None, "yellows": None, "last": None}
+        det = comp.get("details")
+        if isinstance(det, list):
+            goals, reds, yel, last = 0, {"home": 0, "away": 0}, {"home": 0, "away": 0}, None
+            for d in det:
+                if not isinstance(d, dict):
+                    continue
+                side = side_of.get(str((d.get("team") or {}).get("id") or ""))
+                ck = str((d.get("clock") or {}).get("displayValue") or "")[:12]
+                if d.get("scoringPlay"):
+                    goals += 1
+                    own = bool(d.get("ownGoal"))
+                    last = {"kind": "goal", "side": None if own else side, "clock": ck, "own": own, "pen": bool(d.get("penaltyKick"))}
+                elif d.get("redCard") and side:
+                    reds[side] += 1
+                    last = {"kind": "red", "side": side, "clock": ck, "own": False, "pen": False}
+                elif d.get("yellowCard") and side:
+                    yel[side] += 1
+            out.update(goals=goals, reds=reds, yellows=yel, last=last)
+        return out
+    except (AttributeError, TypeError, ValueError, KeyError):
+        return {}
+
+
+def _baseball_scene(comp, teams, st, typ, sit):
+    """Baseball diamond scene facts off the ESPN scoreboard row already fetched (display only; no new call): the inning and
+    half from the status text ("Top 5th"), and the bases, outs and count from `situation` only when ESPN sent those keys
+    (a missing key is None, never a guess). Runs is the two scores added, for a "a run scored" motion. {} when no inning.
+    Never raises."""
+    try:
+        abbr = {c.get("homeAway"): (c.get("team") or {}).get("abbreviation") or "" for c in teams}
+        if "home" not in abbr or "away" not in abbr:
+            return {}
+        txt = str(typ.get("shortDetail") or typ.get("detail") or "")
+        m = re.match(r"^\s*(Top|Bot|Bottom|Mid|End)\D{0,8}(\d{1,2})", txt, re.I)
+        inning = int(st.get("period") or 0) or (int(m.group(2)) if m else 0)
+        if inning < 1 or inning > 30:
+            return {}
+        half = {"top": "top", "bot": "bot", "bottom": "bot", "mid": "mid", "end": "end"}.get(m.group(1).lower()) if m else None
+        sit = sit if isinstance(sit, dict) else {}
+
+        def small(k, hi):
+            v = sit.get(k)
+            try:
+                v = int(v)
+            except (TypeError, ValueError):
+                return None
+            return v if 0 <= v <= hi else None
+        keys = ("onFirst", "onSecond", "onThird")
+        bases = [bool(sit.get(k)) for k in keys] if any(k in sit for k in keys) else None
+        runs = sum(int(float(c.get("score") or 0)) for c in teams)
+        return {"home": abbr["home"], "away": abbr["away"], "inning": inning, "half": half, "bases": bases,
+                "outs": small("outs", 3), "balls": small("balls", 3), "strikes": small("strikes", 2), "runs": runs}
+    except (AttributeError, TypeError, ValueError, KeyError):
+        return {}
+
+
+def _event_scene(sp, comp, teams, st, typ, sit):
+    """The soccer or baseball scene for one live scoreboard event (by the league's ESPN path), else {}."""
+    path = sp.get("espn")
+    path = str(path[0] if isinstance(path, list) and path else path or "")
+    if path.startswith("soccer/"):
+        return _soccer_scene(comp, teams, st, typ)
+    if path.startswith("baseball/"):
+        return _baseball_scene(comp, teams, st, typ, sit)
+    return {}
+
+
 def fetch_scores(max_age=None, code=None):
     """Live scores for one league (default: the one on screen), by team (ESPN's free scoreboard).
     Keeps the last good copy if ESPN can't be reached."""
     import time
     code = code or LEAGUE["code"]
-    max_age = SCORES_MAX_AGE if max_age is None else max_age
+    max_age = ff_scores_age(code, SCORES_MAX_AGE) if max_age is None else max_age   # (#1215) a hot game's league is read faster; a trading guard's explicit age never comes here
     sp = SPORTS.get(code)
     got = SCORES_BY.get(code) or {"at": 0, "by": {}}
     if not sp or not (sp.get("espn") or sp.get("feed")) or time.time() - got["at"] < max_age:
@@ -11440,6 +11634,7 @@ def fetch_scores(max_age=None, code=None):
             teams = comp.get("competitors") or []
             if len(teams) != 2:
                 continue
+            scene = _event_scene(sp, comp, teams, st, typ, sit) if state == "in" else {}   # display only: read off this same row
             sev_note_event(code, ev, comp, teams)      # memory-only note for the context recorder (never raises)
             # The team with the ball, by code (#318): ESPN's possession id matched to a competitor; '' when unknown.
             # (possessionText is the ball spot, "PHI 8", not who has it.) Display only.
@@ -11465,6 +11660,8 @@ def fetch_scores(max_age=None, code=None):
                         "wp": _wp(prob, me.get("homeAway")) if state == "in" else None,
                         "wp_play": (str(lp.get("id") or "")[:40] or None) if state == "in" else None,   # (#483) the play that wp belongs to
                         "brk": state == "in" and any(x in typ.get("name", "") for x in ("HALFTIME", "END_PERIOD", "END_OF_PERIOD"))}
+                if scene:                         # soccer pitch / baseball diamond facts (display only), the same for both sides
+                    info["scene"] = scene
                 if state == "in" and code in CB_STAT_SPORTS:   # (#348) shots etc. ESPN already sent: comeback model only
                     info["stats"], info["ostats"] = _cb_team_stats(me), _cb_team_stats(opp)
                 if sit_info:                      # football live situation (display only), seen from this team's side
@@ -11485,6 +11682,382 @@ def fetch_scores(max_age=None, code=None):
     if code == LEAGUE["code"]:
         SCORES.update(at=time.time(), by_team=by)
     return by
+
+
+# ---- the fast feed spring (#1215): late and close games, and games we hold something in, are read faster ----------
+# Pete: "when we get down to the last few minutes of a game, checking the score every 10 seconds is not enough."
+# What this changes is HOW OFTEN the score board (one shared read per league) and the order books of the hot markets
+# (one shared batch read) are refreshed, and how soon the main loop looks again after a hot game's score moves. It
+# changes no price, age limit, confirmation or gate: every sale, hedge and buy still re-reads a fresh book itself
+# (`book_depth(max_age=0)`) and still needs the same fresh score. Kill switch `fast_score_off` (default False = ON;
+# True, junk or an unreadable settings file = every number below is the old one; it covers scores and prices).
+# What the sources really do (measured, tools/feed_latency_probe.py; see CLAUDE.md): ESPN's scoreboard is
+# `Cache-Control: max-age=2` while a game is on, has no ETag or Last-Modified (no conditional requests), and its
+# summary is max-age 9; Kalshi's order book answers are not cached, but its market LIST is cached by CloudFront
+# for 15 s, so only order books are polled faster, never the list.
+FF_FLOOR_S = 2.5                     # nothing here is ever read more often than this (ESPN's own cache is 2 s)
+FF_LEVEL_S = {1: 5.0, 2: 3.5, 3: 2.5}   # level 1 (we hold something, or late) / 2 (late and close) / 3 (last minute or overtime, close; or held, late and close)
+FF_LATE_MIN, FF_HALF_MIN, FF_LAST_MIN = 5.0, 2.0, 1.0   # minutes of regulation left: the late window, the end of a half, the last minute
+FF_SWING = {"nfl": 16, "ncaaf": 16, "nba": 10, "wnba": 10, "ncaamb": 10, "ncaawb": 10, "nhl": 2, "ahl": 2,
+            "soccer": 1, "mls": 1, "epl": 1}   # points that one or two quick scoring runs can erase; a sport not listed always counts as close
+FF_JITTER = 0.15                     # each wait is stretched or shrunk by up to this share (never under the floor), so reads never march in step
+FF_CAPS = {"score": 40, "book": 30}  # at most this many fast reads a minute, each kind (over it: the old cadence)
+FF_BACKOFF_MAX = 60.0                # after a failed read the wait doubles from the OLD cadence up to this
+FF_PASS_GAP = 3.0                    # the main loop never starts a pass sooner than this after the last one (its old floor)
+FF_BOOKS_MAX = 100                   # Kalshi's batch limit; one shared call covers every hot ticker
+FF_TLS = threading.local()
+FF = {"calls": {"score": [], "book": []}, "fails": {}, "next": {}, "hot": (0.0, {}), "sig": {}, "lock": threading.Lock(),
+      "wake": threading.Event(), "stats": {"score_reads": 0, "score_new": 0, "book_reads": 0, "book_new": 0, "fails": 0, "skipped_budget": 0},
+      "last_ok": {}, "bsig": {}}
+
+
+def fast_feed_on():
+    """True when the fast feed spring may act (kill switch `fast_score_off` clean). Killed, junk or unreadable = False = the old cadence."""
+    try:
+        return lv_flag("fast_score_off") is True
+    except Exception:
+        return False
+
+
+def ff_time_level(info):
+    """0 outside the late window; 1 in the last FF_LATE_MIN minutes of regulation or the last FF_HALF_MIN minutes of a half;
+    2 in the last FF_LAST_MIN minute or in overtime. From a score row (state, frac, detail, sport). Never raises."""
+    try:
+        if not info or info.get("state") != "in":
+            return 0
+        if str(info.get("detail") or "").startswith("OT"):
+            return 2
+        frac = info.get("frac")
+        if frac is None:
+            return 0
+        code = info.get("sport") or ""
+        n_per = int((SPORTS.get(code) or {}).get("periods") or 4)
+        total = PERIOD_MIN.get(code, 15) * n_per
+        left = float(frac) * total
+        if left <= FF_LAST_MIN:
+            return 2
+        if left <= FF_LATE_MIN:
+            return 1
+        if n_per in (2, 4) and 0 < left - total / 2 <= FF_HALF_MIN:
+            return 1
+        return 0
+    except Exception:
+        return 0
+
+
+def ff_close(info):
+    """Is the game within a swing the sport can erase quickly? Unknown sport or an unreadable score counts as close (faster, never slower)."""
+    try:
+        sw = FF_SWING.get((info or {}).get("sport") or "")
+        if sw is None:
+            return True
+        return abs(int(info["me"]) - int(info["opp"])) <= sw
+    except Exception:
+        return True
+
+
+def ff_level(info, held=False):
+    """How urgent this game is, 0 (normal cadence) to 3 (fastest). Never goes DOWN when the game gets later, closer or when we hold something."""
+    if not info or info.get("state") != "in":
+        return 0
+    tl, close = ff_time_level(info), ff_close(info)
+    lvl = 1 if held else 0
+    if tl >= 1:
+        lvl = max(lvl, 1)
+        if close:
+            lvl = max(lvl, 2)
+            if tl >= 2 or held:
+                lvl = 3
+    return lvl
+
+
+def ff_interval(level, normal):
+    """Seconds between reads at this level. Level 0 = `normal` (the old cadence). Never slower than `normal`, never faster than FF_FLOOR_S."""
+    if level <= 0 or normal <= FF_FLOOR_S:
+        return normal
+    return min(normal, max(FF_FLOOR_S, FF_LEVEL_S.get(min(int(level), 3), normal)))
+
+
+def ff_backoff(fails, normal):
+    """After `fails` bad reads in a row: 0 for none; the OLD cadence for the first, then doubling up to FF_BACKOFF_MAX (fail-soft, never faster than old)."""
+    if fails < 1:
+        return 0.0
+    return min(FF_BACKOFF_MAX, max(normal, 1.0) * 2 ** (fails - 1))
+
+
+def ff_jitter(secs, rnd=None):
+    """`secs` stretched or shrunk by up to FF_JITTER, but never under FF_FLOOR_S (an old, slower cadence is only stretched)."""
+    r = random.random() if rnd is None else rnd
+    v = secs * (1 + (r - 0.5) * 2 * FF_JITTER)
+    return max(v, min(secs, FF_FLOOR_S)) if secs <= FF_FLOOR_S * 1.2 else max(v, FF_FLOOR_S)
+
+
+def ff_budget_ok(kind, now=None):
+    """True when one more fast read of this kind fits under the per-minute cap."""
+    now = now or time.time()
+    with FF["lock"]:
+        FF["calls"][kind] = [t for t in FF["calls"][kind] if now - t < 60]
+        return len(FF["calls"][kind]) < FF_CAPS[kind]
+
+
+def ff_budget_note(kind, now=None):
+    with FF["lock"]:
+        FF["calls"][kind].append(now or time.time())
+
+
+def ff_exposure_tickers():
+    """The picks of every held combo, every single position, and (through the combos they rest on) every resting sell: from what the last
+    account read left in memory. Never fetches, never raises."""
+    out = set()
+    try:
+        out.update(t for t, _ in held_for_credits() if t)
+        for ct in list((MINE.get("tp") or {})):
+            for (_, tk), _ in ((MINE.get("hold") or {}).get(ct) or {}).get("need") or []:
+                if tk:
+                    out.add(tk)
+    except Exception:
+        pass
+    return out
+
+
+def ff_hot(now=None, force=False):
+    """{league: {'level': highest level, 'games': {game: level}, 'tickers': {ticker: level}, 'held': {game, ...}}} for every league with a game that is
+    hot right now, from the cached scores and what we hold (no fetch). Empty when the switch is off. Cached for one second."""
+    now = now or time.time()
+    if not fast_feed_on():
+        return {}
+    at, got = FF["hot"]
+    if not force and 0 <= now - at < 1.0:
+        return got
+    if getattr(FF_TLS, "busy", False):                       # leg_score below may read scores, which asks us for their age: answer plainly
+        return got
+    FF_TLS.busy = True
+    out = {}
+    try:
+        held_by_game = {}
+        for t in ff_exposure_tickers():
+            sc = leg_score({"ticker": t, "side": "yes"})
+            if sc and sc.get("game"):
+                code = ticker_sport(t) or LEAGUE["code"]
+                held_by_game.setdefault((code, sc["game"]), set()).add(t)
+        for code, got_by in list(SCORES_BY.items()):
+            if now - (got_by.get("at") or 0) > 300:
+                continue
+            seen = set()
+            for infos in list((got_by.get("by") or {}).values()):
+                for i in infos if isinstance(infos, list) else [infos]:
+                    gid = i.get("game") if isinstance(i, dict) else None
+                    if gid is None or gid in seen:
+                        continue
+                    seen.add(gid)
+                    held = (code, gid) in held_by_game
+                    lvl = ff_level(i, held)
+                    if lvl > 0:
+                        h = out.setdefault(code, {"level": 0, "games": {}, "tickers": {}, "held": set()})
+                        h["level"] = max(h["level"], lvl)
+                        h["games"][gid] = lvl
+                        for t in held_by_game.get((code, gid), ()):
+                            h["tickers"][t] = lvl
+                            h["held"].add(gid)
+        hot_codes = set(out)                                  # the winner market of each hot, close game: priced fast even with nothing held
+        for ev, t in list(EVENT_TICK.items()):
+            code = ticker_sport(t) or LEAGUE["code"]
+            if code in hot_codes:
+                sc = leg_score({"ticker": t, "side": "yes"})
+                lvl = out[code]["games"].get(sc.get("game")) if sc else None
+                if lvl and lvl >= 2:
+                    out[code]["tickers"].setdefault(t, lvl)
+    except Exception:
+        out = {}
+    finally:
+        FF_TLS.busy = False
+    FF["hot"] = (now, out)
+    return out
+
+
+def ff_scores_age(code, base):
+    """How old this league's scores may be before the next read: `base` (the old age) unless a game in it is hot, then the faster of the two,
+    with the back-off after bad reads. A trading guard's own explicit age never comes through here."""
+    try:
+        if ROLE_BACKUP or not fast_feed_on():           # the backup machine keeps the old pace and floor
+            return base
+        lvl = (ff_hot().get(code) or {}).get("level", 0)
+        age = ff_interval(lvl, base)
+        return min(base, max(age, ff_backoff(FF["fails"].get(("score", code), 0), base))) if age < base else base   # never slower than the old age
+    except Exception:
+        return base
+
+
+def ff_game_level(ticker):
+    """The urgency level of the game this ticker is on (0 when not hot or the switch is off); display only (the game page's refresh pace)."""
+    try:
+        if not fast_feed_on():
+            return 0
+        sc = leg_score({"ticker": ticker, "side": "yes"})
+        if not sc:
+            return 0
+        code = ticker_sport(ticker) or LEAGUE["code"]
+        return int(((ff_hot().get(code) or {}).get("games") or {}).get(sc.get("game"), 0))
+    except Exception:
+        return 0
+
+
+def ff_note_fail(kind, key):
+    FF["fails"][(kind, key)] = FF["fails"].get((kind, key), 0) + 1
+    FF["stats"]["fails"] += 1
+
+
+def ff_due(kind, key, interval, normal, now, rnd=None):
+    """Is this lane due now? Sets the next time (jittered, with the back-off) when it says yes."""
+    nxt = FF["next"].get((kind, key), 0.0)
+    if now < nxt:
+        return False
+    wait = max(interval, ff_backoff(FF["fails"].get((kind, key), 0), normal))
+    FF["next"][(kind, key)] = now + (ff_jitter(wait, rnd) if wait < normal or FF["fails"].get((kind, key), 0) == 0 else wait)
+    return True
+
+
+def ff_scores_step(code, h, now, normal=None):
+    """One fast score read for one hot league if it is due and the budget allows. Returns True when a read went out."""
+    normal = SCORES_MAX_AGE if normal is None else normal
+    iv = ff_interval(h["level"], normal)
+    if iv >= normal and not FF["fails"].get(("score", code)):
+        return False
+    if not ff_due("score", code, iv, normal, now):
+        return False
+    if not ff_budget_ok("score", now):
+        FF["stats"]["skipped_budget"] += 1
+        return False
+    ff_budget_note("score", now)
+    before = SCORES_BY.get(code) or {"at": 0, "by": {}}
+    SCORES_TLS.ok = True
+    try:
+        fetch_scores(max_age=0, code=code)
+    except Exception:
+        SCORES_TLS.ok = False
+    after = SCORES_BY.get(code) or {"at": 0, "by": {}}
+    good = bool(getattr(SCORES_TLS, "ok", True)) and after.get("at", 0) > before.get("at", 0) and not (before.get("by") and not after.get("by"))
+    FF["stats"]["score_reads"] += 1
+    if good:
+        FF["fails"].pop(("score", code), None)
+        FF["last_ok"][("score", code)] = now
+        sig = ff_board_sig(after, h["games"])
+        if FF["sig"].get(("score", code)) not in (None, sig):
+            FF["stats"]["score_new"] += 1
+            if h["held"] and any(h["games"].get(g, 0) >= 2 for g in h["held"]):
+                FF["wake"].set()                   # a held, late and close game moved: let the main loop look again (it keeps its own minimum gap)
+        FF["sig"][("score", code)] = sig
+    else:
+        if before.get("by") and not after.get("by") and SCORES_BY.get(code) is after:   # compare-and-set: only undo the empty board WE caused, never a newer good one
+            SCORES_BY[code] = before                # a 429 or error page saves an empty board; keep the last good one (and its honest age)
+            if code == LEAGUE["code"]:
+                SCORES.update(at=before.get("at", 0), by_team=before.get("by"))
+        ff_note_fail("score", code)
+    return True
+
+
+def ff_board_sig(got, games):
+    """What changes when a hot game moves: score, period and clock text, the ball. Memory only."""
+    out = []
+    for infos in (got.get("by") or {}).values():
+        for i in infos if isinstance(infos, list) else [infos]:
+            if isinstance(i, dict) and i.get("game") in games:
+                out.append((i.get("game"), i.get("me"), i.get("opp"), i.get("detail"), i.get("ball")))
+    return tuple(sorted(out, key=str))
+
+
+def ff_books_step(hot, now, normal=60.0):
+    """One shared order-book read for every hot ticker (at most FF_BOOKS_MAX), at the fastest level among them, if due and the budget allows.
+    Stands down while Kalshi has the account on cooldown. Kept through `_book_keep`, so every consumer sees the same numbers."""
+    tickers = {}
+    for code, h in hot.items():
+        for t, lvl in h["tickers"].items():
+            tickers[t] = max(lvl, tickers.get(t, 0))
+    if not tickers:
+        return False
+    lvl = max(tickers.values())
+    iv = ff_interval(lvl, 5.0)                    # the old cadence of this lane is the main loop's 5 s
+    if acct_cooldown_left() > 0:
+        return False
+    if not ff_due("book", "all", iv, 5.0, now):
+        return False
+    if not ff_budget_ok("book", now):
+        FF["stats"]["skipped_budget"] += 1
+        return False
+    ff_budget_note("book", now)
+    want = sorted(tickers, key=lambda t: (-tickers[t], t))[:FF_BOOKS_MAX]
+    before = {t: (BOOK_DEPTH.get(t) or (0, None))[1] for t in want}
+    got = set(books_batch(want)) if len(want) > 1 else ({want[0]} if book_depth(want[0], max_age=0) else set())
+    FF["stats"]["book_reads"] += 1
+    if want and not got:
+        ff_note_fail("book", "all")
+        return True
+    FF["fails"].pop(("book", "all"), None)
+    FF["last_ok"][("book", "all")] = now
+    for t in got:
+        cur = (BOOK_DEPTH.get(t) or (0, None))[1]
+        if before.get(t) is not None and cur is not None and (cur.get("bid"), cur.get("ask")) != (before[t].get("bid"), before[t].get("ask")):
+            FF["stats"]["book_new"] += 1
+    return True
+
+
+def ff_tick(now=None):
+    """One pass of the fast lane: the score of each hot league, then the shared order books. Never raises; returns how many reads went out."""
+    n = 0
+    try:
+        now = now or time.time()
+        hot = ff_hot(now, force=True)
+        for code, h in hot.items():
+            n += 1 if ff_scores_step(code, h, now) else 0
+        n += 1 if ff_books_step(hot, now) else 0
+    except Exception as err:
+        print("fast feed:", type(err).__name__, err)
+    return n
+
+
+def ff_wait(wait, started):
+    """The main loop's pause between passes. Off = plain `time.sleep(wait)`. On = it ends early when the fast lane saw a held, late and close game
+    move, but never sooner than FF_PASS_GAP seconds (or the whole `wait`, if that is shorter) after the pause BEGAN, i.e. after the pass ENDED,
+    however long the pass took: passes never run back to back, so account reads do not bunch up and an order has settled before the next position read.
+    (`started` is kept for the caller's signature and is not used.)"""
+    if not fast_feed_on():
+        time.sleep(wait)
+        return
+    began = time.time()
+    if FF["wake"].wait(wait):
+        FF["wake"].clear()
+        time.sleep(max(0.0, min(wait, FF_PASS_GAP) - (time.time() - began)))
+
+
+def ff_status():
+    """One line of counters for the log (counts only): reads, how many found something new, failures."""
+    s = FF["stats"]
+    return (f"fast feed: scores {s['score_reads']} reads / {s['score_new']} new, books {s['book_reads']} reads / {s['book_new']} new, "
+            f"{s['fails']} failed, {s['skipped_budget']} held back by the budget")
+
+
+def ff_loop(stop=None):
+    """The fast lane thread: every half second, see which leagues and tickers are hot and read the ones that are due. Idle (one cheap memory check) when nothing is hot."""
+    last_log = 0.0
+    while not (stop and stop.is_set()):
+        try:
+            ff_tick()
+            now = time.time()
+            if now - last_log > 600 and (FF["stats"]["score_reads"] or FF["stats"]["book_reads"]):
+                last_log = now
+                print(ff_status())
+        except Exception as err:
+            print("fast feed:", type(err).__name__, err)
+        time.sleep(0.5)
+
+
+def ff_start():
+    """Start the fast lane thread (the watcher's main process only; never the Pi, never the web app). Safe to call twice."""
+    if FF.get("thread") and FF["thread"].is_alive():
+        return
+    t = threading.Thread(target=ff_loop, daemon=True, name="fastfeed")
+    FF["thread"] = t
+    t.start()
 
 
 # The AHL's own public score feed (the JSON its website's score widgets read, run by HockeyTech): ESPN has no
@@ -11890,14 +12463,14 @@ KLIVE_LOGGED = set()
 
 
 def klive_log_once(what, key, err):
-    """Note a bad live-score field once per game (not every loop)."""
+    """Note a live-data read that failed (a bad score field, a game's detail, the action feed...) once per `what` / `key` (not every loop). The page still builds without it."""
     k = (what, str(key), type(err).__name__)
     if k in KLIVE_LOGGED:
         return
     if len(KLIVE_LOGGED) > 500:
         KLIVE_LOGGED.clear()
     KLIVE_LOGGED.add(k)
-    print(f"live score skipped ({what} {key}):", type(err).__name__, err)
+    print(f"live data not read ({what} {key}):", type(err).__name__, err)
 
 
 def kalshi_live_kick(events, budget=None):
@@ -12716,8 +13289,8 @@ def autosell_pass():
 
 # ---- the Raspberry Pi watcher (see watcher/combo_watcher.py) ----
 NTFY = "https://ntfy.sh"
-WATCHER_SYNCED = ("hedge_share_off", "bankroll", "ride", "tp_follow", "tp_auto", "tp_ladder", "refresh_secs", "auto_sell", "auto_cap",
-                  "flex_sell", "flex_learn", "flex_backstop", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "fullslate", "look_ahead_off", "ltt_sizing_off", "pooled_gate_off", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "resting_take_profit", "resting_all_off", "hold_veto_live", "slate_manage_live", "refused_tol_off", "dd_split_gate", "dd_split_gate_off", "slate_feed_off", "slate_manage_live_off", "live_posterior_off", "live_cut_off", "sell_retry_spring_off", "single_nudge_off", "evidence_pacing_off", "cell_skip_off", "learned_guards", "mkt_hold",
+WATCHER_SYNCED = ("fast_score_off", "hedge_share_off", "bankroll", "ride", "tp_follow", "tp_auto", "tp_ladder", "refresh_secs", "auto_sell", "auto_cap",
+                  "flex_sell", "flex_learn", "flex_backstop", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "fullslate", "look_ahead_off", "ltt_sizing_off", "pooled_gate_off", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "resting_take_profit", "resting_all_off", "hold_veto_live", "slate_manage_live", "refused_tol_off", "dd_split_gate", "dd_split_gate_off", "slate_feed_off", "slate_manage_live_off", "live_posterior_off", "live_cut_off", "sell_retry_spring_off", "single_nudge_off", "evidence_pacing_off", "cell_skip_off", "shared_pool_off", "pool_analysis_off", "pool_analysis_host", "thin_edge_record_off", "learned_guards", "mkt_hold",
                   "auto_hedge", "hedge_cap", "prefer_hedge", "notify_value", "notify_price", "notify_cash", "notify_news",
                   "killer_mode", "maker_mode", "accept_pct", "size_min", "size_max", "budget", "include_live", "live_min",
                   "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "panel_live", "line_model",
@@ -15465,7 +16038,16 @@ def mark_unsure_key(key, why, **extra):
                 with file_lock(ORDER_LEDGER):
                     write()
             except FileLockTimeout:
-                write()
+                # No lock: another process may rewrite the file between our read and our write and drop our entry (or we drop its).
+                # Read it back; if our entry is gone, put it in again (once more), and if it is STILL gone raise, so the entry stays
+                # in this process's memory and the loud log fires, as for any failed write. Never a block less than before.
+                for _ in range(3):
+                    write()
+                    got = load_json(ORDER_LEDGER, {}).get(key)
+                    if isinstance(got, dict) and got.get("ts") == ent["ts"]:
+                        break
+                else:
+                    raise OSError("order ledger entry was overwritten by another process three times")
         except BaseException as err:
             _ORDER_SHARED.unsure[key] = ent
             print(f"MONEY STATE NOT SAVED: order ledger entry {key[:80]} kept in memory only: "
@@ -17208,10 +17790,14 @@ def settings_page(all_games, days, counts):
                         + switch("single_nudge_off", "Turn OFF the single-game panel nudge (otherwise a small share of pre-game single bets is ranked a little higher when the panel is built, more as the settled record shows singles beating their cost after fees; the total stake and every limit stay the same)")
                         + switch("look_ahead_off", "Turn OFF look-ahead (otherwise, in the evening and overnight, full auto may also buy single bets on tomorrow's games when their prices and sportsbook lines look good; they use a small share of the daily cap of their own and every limit stays the same)")
                         + switch("ltt_sizing_off", "Turn OFF evidence-scaled sizing of live entries and resting sells (otherwise their stake, count and pacing start small and grow or shrink with the pooled record; every limit, floor and Pause stays the same)")
-                        + switch("resting_all_off", "Turn OFF resting sells on every single you hold (otherwise, with waiting take-profit sells on, each single you hold during its game may carry one small waiting sell order, priced from the live chance and kept above what you paid plus fees, and moved only when the game moves enough; turned off, only the old small share gets one, at a fixed price)")
-                        + switch("cell_skip_off", "Turn OFF the cell skip (otherwise Full auto leaves out new bets from a league and bet type, such as NBA combos, whose own settled record after fees is clearly negative; a small share still goes through so it can recover)")
+                        + switch("fast_score_off", "Turn OFF the fast live feed (otherwise scores and Kalshi prices are read every 2.5 to 5 seconds in the last minutes of a close game and for games where you hold a bet; turned off, the normal pace is back. It never changes a price, a limit or a safety check)")
+                        + switch("cell_skip_off", "Turn OFF skipping losing bet types (otherwise Full auto leaves out new bets from a league and bet type, such as NBA combos, whose own settled record after fees is clearly negative; a small share still goes through so it can recover)")
+                        + switch("thin_edge_record_off", "Turn OFF the thin-league price recorder (otherwise the app notes, a few times a day per game, Kalshi's buy and sell prices beside the sportsbooks' fair chance for tennis, soccer, UFC and EuroLeague, only to measure whether any gap survives fees; it never buys, sells or changes a limit)")
+                        + switch("shared_pool_off", "Turn OFF sharing (otherwise this planner and the other one swap anonymous what-worked counts, per league and bet type, plus public-market prices; nothing about your account, money, bets or who you are ever leaves, and the pooled numbers can only make Full auto leave out more losing bet types, never buy more)")
+                        + switch("pool_analysis_off", "Turn OFF the nightly pool analysis (otherwise, on the one computer set as the analysis host, a low-priority job runs once a day: it reads the shared pool's counts, signs the day's analysis and puts it back for both planners; with this on it never runs and the last analysis simply expires; it can only make Full auto leave out more losing bet types)")
+                        + switch("pool_analysis_host", "This computer runs the nightly pool analysis (leave OFF unless you are the one analyst: it needs the analyst key and the analysis tool on this computer, otherwise it does nothing)")
                         + switch("evidence_pacing_off", "Turn OFF evidence pacing (otherwise autopilot, the exit tuner, Smart Buy and the minimum-edge bars pace themselves by new settled results and by how sure the record is, not by the clock; every safety limit stays)")
-                        + switch("hedge_share_off", "Turn OFF the per-game hedge choice (otherwise the chooser weighs a hedge against selling and holding itself, in cents per contract for that one bet, instead of first requiring the hedge to lock in 95% of the cash-out; turned off, that fixed 95% bar gates the chooser's hedge again)")
+                        + switch("hedge_share_off", "Turn OFF the per-game hedge choice (otherwise the app can hedge a bet when that beats both selling and holding, even if it locks in less than 95% of the sale offer; turned off, the old 95% rule is back)")
                         + switch("pooled_gate_off", "Turn OFF the pooled evidence gate (otherwise a league with few results borrows strength from all leagues together and its per-game sell, cut and hedge share, combo cut-off and self-tuning start small and grow smoothly as results come in; turned off, each league waits for its own 20 to 40 results as before)")
                         + switch("slate_manage_live_off", "Turn OFF the weekly slate hold-back (otherwise a small share of per-game chooser actions on slate pieces is held back, more when holding did better, none once the slate record says the actions beat holding)")
                         + switch("live_posterior_off", "Turn OFF the live win-chance blend (otherwise each game keeps one live chance per pick, the model blended with the Kalshi price and pulled toward it until its own record earns trust)")
@@ -24553,6 +25139,19 @@ def look_ahead_budget(budget):
     return round(max(0.0, float(budget or 0)) * LOOK_AHEAD["share"], 2)
 
 
+def look_ahead_fit(c, s, guard, a_left, a_taken, why_g=None):
+    """(size, share-guard answer) for one candidate after the look-ahead share: a look-ahead bet never takes more than what is left of its own room
+    (`a_left` - `a_taken`); trimmed under PANEL_OWN_MIN it is 0 (left out); the share guard is asked again at the trimmed size. Any other bet comes
+    back untouched. The ONE place both buy loops (the real pass and the slate feed's feed-off comparison) take this from, so they cannot disagree."""
+    if not c.get("ahead"):
+        return s, why_g
+    s_a = min(s, max(0.0, a_left - a_taken))
+    if s_a < s - 1e-9:
+        s = s_a if s_a >= PANEL_OWN_MIN else 0.0
+        why_g = guard.why(c, s) if guard else None
+    return s, why_g
+
+
 def ahead_game_why(sd, now=None):
     """None when a look-ahead game passes the extra checks, else why it is left out: 'one_sided' (not both sides priced),
     'thin' (Kalshi's book has no bid or ask on a side, or the buy/sell gap is over max_spread, or the bid is under min_bid),
@@ -26446,6 +27045,39 @@ def _swap_stake(alt, c, p):
         return c["stake"]
 
 
+def panel_close_stale_ahead(now=None):
+    """(look-ahead, the 4 AM change) A look-ahead bet still `scheduled` in the PREVIOUS panel day's real row is never bought (panel_exec reads only today's row), yet
+    `_fa_in_day` counts it toward its own day, so it sat holding a slice of the new day's cap and open-bet room. This closes it out: `scheduled` -> `skipped`
+    (a plain note), and one still `buying` after 300 seconds -> `check` (never retried, never skipped), exactly the rule today's row follows. STATE ONLY: no
+    order is placed, nothing is added or resized, and only look-ahead items of a day that is over are touched. Returns the count changed, plus the ids moved
+    to `check`. Never raises past its caller."""
+    now = now or time.time()
+    day = _panel_day(now - 86400)
+    changed, checks = 0, []
+    if not STORE.get("db") or day >= _panel_day(now):
+        return 0, []
+    _panel_table()
+    for r in store_rows("select mode from panel where day=? and (mode='real' or mode like 'real#%') and status='approved'", (day,)):
+        def fn(cur, st):
+            nonlocal changed
+            if not cur or st != "approved":
+                return None
+            n0 = changed
+            for c in cur.get("items", []):
+                if not c.get("ahead"):
+                    continue
+                if c.get("state") == "scheduled":
+                    c.update(state="skipped", note="the day changed before this look-ahead bet was bought")
+                    changed += 1
+                elif c.get("state") == "buying" and now - c.get("buy_started", now) > 300:
+                    c.update(state="check", note="the Mac stopped mid-purchase; check Kalshi")
+                    checks.append(bet_text(c))
+                    changed += 1
+            return (cur, st) if changed > n0 else None
+        panel_tx(day, r["mode"], fn)
+    return changed, checks
+
+
 def panel_exec(alert=None, log=print, paused=False, may_trade=True):
     """On the Mac every minute, and within seconds of an Approve/Add (ask_buy): buy every approved panel bet still
     waiting (rechecked first, swapped if needed), and run the paper panel the same way without money. There's no
@@ -26461,6 +27093,12 @@ def panel_exec(alert=None, log=print, paused=False, may_trade=True):
         save_json(SIZING_FILE, sk)
         out.append(f"💰 {sk['skim_note']} The app no longer bets with it; move it out of Kalshi, then tap "
                    f"\"I moved it\" in Settings › Money. Set aside so far: {money(sk.get('reserved', 0))}.")
+    try:                                              # a look-ahead bet left in yesterday's row at the 4 AM change is closed out (state only; see panel_close_stale_ahead)
+        _n, _chk = panel_close_stale_ahead(now)
+        for _t in _chk:
+            out.append(f"⚠️ Panel: not sure whether {_t} was bought (the Mac restarted mid-purchase). Check Kalshi; it won't be bought again.")
+    except Exception as err:
+        console_note(f"look-ahead close-out: {type(err).__name__}")
     no_base = {}                                      # the balance read once a pass (a failed read isn't cached)
 
     def base_unread():
@@ -27604,16 +28242,50 @@ def cell_verdict(rows, now=None):
         return 0, None, None, False
 
 
+def cell_row_legs(r):
+    """PURE. frozenset of a ledger row's leg tickers, or None when unreadable (such a row is never counted as Full auto's own)."""
+    try:
+        v = json.loads(r.get("legs") or "[]")
+        return frozenset(str(t) for t in v) if isinstance(v, list) and v else None
+    except Exception:
+        return None
+
+
+def cell_own_legs(now=None):
+    """The set of leg-ticker sets (frozensets) of the bets Full auto itself placed (its `bets` record plus every bet swapped in for one of them) over the
+    last CELL['days'] + 10 days of real panel rows, so the cell skip can judge Full auto's own record apart from manual bets. None when it cannot be
+    read (no database, a bad row, any error): the caller then uses the all-ledger evidence alone, exactly as before. Never raises."""
+    try:
+        now = now or time.time()
+        if not STORE.get("db"):
+            return None
+        _panel_table()
+        first = _panel_day(now - (CELL["days"] + 10) * 86400)
+        items = [(r["day"], c) for r in store_rows_strict("select day, body from panel where day>=? and (mode='real' or mode like 'real#%')", (first,))
+                 for c in json.loads(r["body"]).get("items", [])]
+        mine = _fa_mine_keys(items, fa_state())
+        out = set()
+        for d, c in items:
+            if f"{d}|{c.get('id')}" in mine:
+                tks = frozenset(str(l.get("ticker")) for l in c.get("legs") or [] if isinstance(l, dict) and l.get("ticker"))
+                if tks:
+                    out.add(tks)
+        return out
+    except Exception:
+        return None
+
+
 def cell_table(now=None):
     """{(type, league): (n, return, upper)} of the cells to skip, from the ledger, cached CELL["ttl"] seconds. A failed read keeps the last good
     table for CELL["stale"] seconds and then answers {} (the old rule). Never raises."""
     now = now or time.time()
     try:
-        if 0 <= now - CELL_RUN["at"] < CELL["ttl"]:
+        if 0 <= now - CELL_RUN["at"] < CELL["ttl"] and CELL_RUN.get("sp", True) == sp_on():   # flipping the shared-pool switch rebuilds at once
             return dict(CELL_RUN["cells"])
         CELL_RUN["at"] = now
+        CELL_RUN["sp"] = sp_on()
         _ledger_table()
-        rows = store_rows_strict("select kind, league, cost, back, closed from ledger where cost > 0 and status in ('won','lost','sold')")
+        rows = store_rows_strict("select kind, league, cost, back, closed, legs from ledger where cost > 0 and status in ('won','lost','sold')")
         groups = {}
         for r in rows:
             typ = "combo" if r.get("kind") == "combo" else "single"
@@ -27623,17 +28295,47 @@ def cell_table(now=None):
             n, roi, up, sk = cell_verdict(rs, now)
             if sk:
                 out[k] = (n, roi, up)
-        CELL_RUN["cells"], CELL_RUN["good"] = out, now
+        own = cell_own_legs(now)                    # None = ownership unreadable: the all-ledger verdict above stands alone (today's rule)
+        if own:
+            ogroups = {}
+            for r in rows:
+                if cell_row_legs(r) in own:
+                    typ = "combo" if r.get("kind") == "combo" else "single"
+                    ogroups.setdefault((typ, str(r.get("league") or "")), []).append(r)
+            for k, rs in ogroups.items():           # Full auto's OWN bets alone: manual winners can no longer dilute its losing record (only ever adds skips)
+                if k not in out:
+                    n, roi, up, sk = cell_verdict(rs, now)
+                    if sk:
+                        out[k] = (n, roi, up)
+        pooled = set()
+        for k, v in sp_skip_cells(now).items():   # the shared pool's signed analysis: more cells to leave out (stricter only), kill switch `shared_pool_off`
+            if k not in out:
+                out[k] = v
+                pooled.add(k)
+        CELL_RUN["cells"], CELL_RUN["good"], CELL_RUN["pooled"] = out, now, pooled
     except Exception as err:
+        if CELL_RUN.get("pooled") and not sp_on():   # switch off: pooled skips go even when the own-ledger table is being kept through a read problem
+            CELL_RUN["cells"] = {k: v for k, v in CELL_RUN["cells"].items() if k not in CELL_RUN["pooled"]}
+            CELL_RUN["pooled"] = set()
         if now - CELL_RUN["good"] >= CELL["stale"]:
             CELL_RUN["cells"] = {}
         console_note("cell skip: ledger unreadable (" + type(err).__name__ + ")")
     return dict(CELL_RUN["cells"])
 
 
+def cell_bet_key(c):
+    """PURE. The identity of the BET (its sorted leg tickers), the same whatever id prefix the candidate carries (`single:`, `line:`, a look-ahead
+    single, ...), so one market gets ONE roll for the recovery share, not one roll per prefix. None when it has no readable ticker."""
+    try:
+        tks = sorted({str(l.get("ticker")).strip() for l in c.get("legs") or [] if isinstance(l, dict) and isinstance(l.get("ticker"), str) and l["ticker"].strip()})
+        return "|".join(tks) or None
+    except Exception:
+        return None
+
+
 def cell_through(typ, lg, cid):
     """PURE. True when this bet is in the small stable share of a skipped cell that still goes through (keeps the cell's evidence coming).
-    No usable id = not through (skipped)."""
+    `cid` is the bet's identity (`cell_bet_key`: its leg tickers, never an id prefix). No usable identity = not through (skipped)."""
     try:
         if not isinstance(cid, str) or not cid.strip():
             return False
@@ -27663,7 +28365,7 @@ def cell_skip_filter(items, now=None):
                 tks = [l.get("ticker") for l in c.get("legs") or [] if l.get("ticker")]
                 lg = bet_key(tks) if tks else "mix"
                 if (typ, lg) in cells:
-                    ok = cell_through(typ, lg, c.get("id"))
+                    ok = cell_through(typ, lg, cell_bet_key(c))     # one roll per bet (its tickers), not one per id prefix
         except Exception:
             ok = False
         (kept if ok else held).append(c)
@@ -28382,11 +29084,7 @@ def _full_auto_pass(paused=False, may_trade=True, now=None, log=print):
                     fd["fell_back"] = True                # the slate's size would not pass a check: it stays at the feed-off size
                 else:
                     s = s2
-        if c.get("ahead"):                                # look-ahead: never more than its own share of the budget and the cap
-            s_a = min(s, max(0.0, a_left - a_taken))
-            if s_a < s - 1e-9:
-                s = s_a if s_a >= PANEL_OWN_MIN else 0.0
-                why_g = guard.why(c, s) if guard else None
+        s, why_g = look_ahead_fit(c, s, guard, a_left, a_taken, why_g)   # look-ahead: never more than its own share of the budget and the cap
         if why_g:
             notes.append(slate_feed_guard_note(c, guard, why_g))   # (written after the feed decision below, so a bet that is bought never shows as skipped)
             continue                                      # (#145 step 6) over its league's / bet type's share of the day's cap: left out, not an open-slot skip
@@ -28409,7 +29107,7 @@ def _full_auto_pass(paused=False, may_trade=True, now=None, log=print):
     if feed and ids:                                     # (slate PR 3b) the feed may never make this pass spend more than the same pass with the feed off
         try:
             guard2 = FaShareGuard(st, cap=v["cap"], day=_panel_day(real.get("at")), now=now, budget=budget) if fal_on(st) else None
-            off = slate_feed_off_pass(guard2, items_orig, v, caut, mult, loss_room, budget, riding, slots)
+            off = slate_feed_off_pass(guard2, items_orig, v, caut, mult, loss_room, budget, riding, slots, a_left)
             sk = slate_feed_skip_set(st, now)
             byid_ = {c["id"]: c for c in items_orig}
             gone = lambda i: timing_bucket(byid_[i].get("kick"), now, bool(byid_[i].get("live")))[0] in sk   # the timing skip / CLV veto, worked out without side effects
@@ -35001,6 +35699,126 @@ def sale_store(rec):
         pass
 
 
+# ---- Trade ticker (display only): the app's recent actions in plain English, newest first. Reads only: sales and hedges
+# from sell_log (which every automatic sale, loss cut, hedge and resting-sell fill already writes), hand-placed straight
+# buys from manual_buys and new combos from bets. It writes nothing, places nothing and reads no price, no balance and no
+# dollar amount: a row names the pick, what happened and (when logged) the win chance then. A missing table or a failed
+# read gives an empty list, never an error.
+TICKER_MAX = 40
+_TK_KIND = {"win": "to win", "spread": "to cover", "total": "total points"}
+
+
+def ticker_pick_plain(t):
+    """A plain name for a market ticker ('CHA to win', 'CHA to cover', 'game total'), from the ticker's own text only."""
+    t = str(t or "")
+    parts = t.split("-")
+    if len(parts) < 3:
+        return "a bet"
+    kind = _bet_kind(t)
+    tail = re.sub(r"[^A-Za-z]", "", parts[-1]).upper()[:6]
+    if kind == "total":
+        return "game total"
+    return f"{tail} {_TK_KIND.get(kind, 'bet')}" if tail else "a bet"
+
+
+def ticker_game_of(t):
+    """The game part of a ticker ('26DEC11NYCHA'), shared by a game's win, spread and total markets; '' when unreadable."""
+    parts = str(t or "").split("-")
+    return parts[1] if len(parts) >= 2 else ""
+
+
+def _tk_sale_row(r):
+    res, why, by = str(r.get("result") or ""), str(r.get("why") or "").lower(), str(r.get("by") or "").lower()
+    t = r.get("ticker") or ""
+    combo = is_combo(t)
+    what = "your combo" if combo else ticker_pick_plain(t)
+    ch = r.get("chance")
+    tail = f" ({round(ch * 100)}% chance then)" if isinstance(ch, (int, float)) and 0 < ch < 1 else ""
+    part = (r.get("frac") or 1.0) < 0.999
+    if res == "hedged":
+        kind, text = "hedged", f"Hedged {what}"
+    elif res == "sold" and (by == "resting" or "waiting" in why and "filled" in why):
+        kind, text = "resting", f"Waiting sell filled on {what}"
+    elif res == "sold" and ("loss" in why or "cut" in why or "stop" in why):
+        kind, text = "cut", f"Cut {what}"
+    elif res == "sold":
+        kind, text = "sold", f"Sold {'part of ' if part else ''}{what}"
+    elif res in ("check", "hedge check"):
+        kind, text = "check", f"A sale of {what} needs a look on Kalshi"
+    else:
+        return None
+    return {"id": f"s:{t}:{int(r.get('ts') or 0)}:{res}", "ts": float(r.get("ts") or 0), "kind": kind,
+            "text": text + (tail if kind != "check" else ""), "t": t}
+
+
+def trade_ticker(game=None, limit=20, now=None):
+    """Recent actions, newest first: [{id, ts, kind (bought|sold|cut|hedged|resting|check), text, t}]. `game` (a ticker or a
+    game code) keeps one game's rows. Read-only; never raises."""
+    now = now or time.time()
+    limit = max(1, min(int(limit or 20), TICKER_MAX))
+    code = ticker_game_of(game) if game and "-" in str(game) else str(game or "")
+    since = now - 3 * 86400
+    rows = []
+    if not STORE.get("db"):
+        return rows
+    with _SLOCK:                                     # the three reads under ONE hold of the history lock (re-entrant): no torn picture, one lock round trip
+        try:
+            for r in store_rows("select ts, ticker, result, why, by, frac, chance from sell_log where ts>=? order by ts desc limit 200", (since,)):
+                x = _tk_sale_row(r)
+                if x:
+                    rows.append(x)
+        except Exception as err:
+            klive_log_once("ticker", "sell_log", err)
+        try:
+            for r in store_rows("select ts, ticker from manual_buys where ts>=? order by ts desc limit 100", (since,)):
+                t = r.get("ticker") or ""
+                rows.append({"id": f"m:{t}:{int(r.get('ts') or 0)}", "ts": float(r.get("ts") or 0), "kind": "bought",
+                             "text": f"Bought {ticker_pick_plain(t)}", "t": t})
+        except Exception as err:
+            klive_log_once("ticker", "manual_buys", err)
+        combo_legs = {}
+        try:
+            for r in store_rows("select combo, first_seen, legs, p_first from bets where first_seen>=? order by first_seen desc limit 100", (since,)):
+                try:
+                    legs = [str(x) for x in json.loads(r.get("legs") or "[]")]
+                except (TypeError, ValueError):
+                    legs = []
+                combo_legs[r.get("combo")] = legs
+                p = r.get("p_first")
+                tail = f" ({round(p * 100)}% to hit)" if isinstance(p, (int, float)) and 0 < p < 1 else ""
+                rows.append({"id": f"c:{r.get('combo')}", "ts": float(r.get("first_seen") or 0), "kind": "bought",
+                             "text": f"Bought a {len(legs) or 'new'}-pick combo{tail}", "t": r.get("combo") or ""})
+        except Exception as err:
+            klive_log_once("ticker", "bets", err)
+    if code:
+        with _SLOCK:
+            for t in {x["t"] for x in rows if is_combo(x["t"]) and x["t"] not in combo_legs}:   # a sold combo bought before the window
+                try:
+                    got = store_rows("select legs from bets where combo=?", (t,))
+                    combo_legs[t] = [str(y) for y in json.loads(got[0]["legs"] or "[]")] if got else []
+                except Exception as err:
+                    klive_log_once("ticker", "combo_legs", err)
+                    combo_legs[t] = []
+        keep = []
+        for x in rows:
+            if is_combo(x["t"]):
+                if any(ticker_game_of(l) == code for l in combo_legs.get(x["t"], [])):
+                    keep.append(x)
+            elif ticker_game_of(x["t"]) == code:
+                keep.append(x)
+        rows = keep
+    rows.sort(key=lambda x: -x["ts"])
+    seen, out = set(), []
+    for x in rows:
+        if x["id"] in seen:
+            continue
+        seen.add(x["id"])
+        out.append(x)
+        if len(out) >= limit:
+            break
+    return out
+
+
 # ---- sell-decline log (RECORD ONLY). Nothing that sells, hedges or buys reads any of this: it is for analytics()
 # and log lines. One small file of offers Smart Sell declined, bounded in rows, in time and in write rate. A file that
 # exists but can't be read is left exactly as it is (the #665 pattern): nothing is written over it.
@@ -40555,7 +41373,14 @@ def live_cut_leg(ticker, side, pre, sc, now=None):
 def live_confirm(live_legs, cf):
     """The confirmation (checks, span, gap) for a loss cut: the short LVP['confirm'] only when EVERY passing pick got there through the live-state rule just
     now (the posterior moves each tick, so a few seconds of agreement is the evidence); otherwise the caller's usual one (`cf`). Never looser than the usual
-    one on any axis, never raises."""
+    one on any axis, never raises.
+
+    Note (#1168, for reviewers; documentation only). This IS deliberately looser than the usual confirmation (LVP["confirm"] is 2 checks over 10 s with
+    gaps up to 60 s; the usual one is the league's learned `sl_checks` / `sl_span` / `sl_gap`, 3 over 3 min and 5 min apart by default), because the live
+    posterior moves each tick. It is gated three ways: (1) `live_legs` holds one entry per PASSING pick and `all()` must be true, so one pick that passed
+    only through the old clock rule (or an empty list: nothing passed) keeps the usual confirmation; (2) each entry is `lvc_recent`, true only when
+    `live_cut_leg` approved that pick in the last 2 s, so a stale approval never shortens anything; (3) `min()` per axis means a knob-learned confirmation
+    that is already shorter (or an unreadable `cf`) is never made longer or replaced. The caller (`_sl_confirm`) still restarts its count on any miss."""
     try:
         if live_legs and all(live_legs) and cf:
             c, sp, g = LVP["confirm"]
@@ -41100,7 +41925,7 @@ def combo_decide(combo, ctx=None):
         if hc is not None:
             ev["HEDGE"] = round(hc - cost_c, 3)
         best, best_ev = "HOLD", ev["HOLD"]
-        for a in ("HEDGE", "SELL", "CUT"):             # a tie between two non-HOLD actions keeps the first listed
+        for a in ("HEDGE", "SELL", "CUT"):             # a tie between two non-HOLD actions keeps the first listed: on an exact HEDGE/SELL tie HEDGE wins (pinned by t_chooser_shadow; changing it moves money behaviour, so it needs its own decision)
             if ev[a] is not None and ev[a] - ev["HOLD"] > edge and (best == "HOLD" or ev[a] > best_ev):
                 best, best_ev = a, ev[a]
         if best == "HOLD":
@@ -45291,6 +46116,7 @@ EPC_KNOB_RETRY = 3600     # a cut-short or failed tuner run tries again after th
 EPC_SB_NEW = 1            # Smart Buy looks again after this many new settled results
 EPC_SB_FLOOR = 600        # ... never more often than this
 EPC = {"seen": None, "cum": 0, "cnt": None, "cnt_at": 0.0, "by": {}, "mark": {}, "at": {}, "valve": (0.0, 0.0)}
+EPC_LOCK = threading.RLock()   # (#1196 follow-up) the read of the window, the update of `seen` / `cum`, and the marks are one step: two threads must not count a result twice
 
 
 def epc_on():
@@ -45307,21 +46133,22 @@ def sb_epc_counts(now=None, fresh=False):
     old results leave the window, so pacing reads `sb_epc_cum` (EPC["cum"]), which only ever grows."""
     now = now or time.time()
     try:
-        if not fresh and EPC["cnt"] is not None and 0 <= now - EPC["cnt_at"] < 300:
+        with EPC_LOCK:                          # the window read and the `seen` / `cum` update happen together, in one order (never a result counted twice)
+            if not fresh and EPC["cnt"] is not None and 0 <= now - EPC["cnt_at"] < 300:
+                return EPC["cnt"]
+            if not STORE.get("db"):
+                return None
+            _exit_shadow_table()
+            by, cur = {}, set()
+            for r in store_rows_strict("select league, tickers from exit_shadow where outcome is not null and ts > ? group by tickers",
+                                       (now - SB_LEARN_DAYS * 86400,)):
+                cur.add(r["tickers"])
+                by[r["league"] or ""] = by.get(r["league"] or "", 0) + 1
+            prev = EPC["seen"]
+            EPC["cum"] = len(cur) if prev is None else EPC["cum"] + len(cur - prev)    # (#1173) a result counts once, when it first shows as settled
+            EPC["seen"] = cur                   # only what is in the window now: nothing grows without end, and a result never comes back
+            EPC["cnt"], EPC["cnt_at"] = (sum(by.values()), by), now
             return EPC["cnt"]
-        if not STORE.get("db"):
-            return None
-        _exit_shadow_table()
-        by, cur = {}, set()
-        for r in store_rows_strict("select league, tickers from exit_shadow where outcome is not null and ts > ? group by tickers",
-                                   (now - SB_LEARN_DAYS * 86400,)):
-            cur.add(r["tickers"])
-            by[r["league"] or ""] = by.get(r["league"] or "", 0) + 1
-        prev = EPC["seen"]
-        EPC["cum"] = len(cur) if prev is None else EPC["cum"] + len(cur - prev)    # (#1173) a result counts once, when it first shows as settled
-        EPC["seen"] = cur                       # only what is in the window now: nothing grows without end, and a result never comes back
-        EPC["cnt"], EPC["cnt_at"] = (sum(by.values()), by), now
-        return EPC["cnt"]
     except Exception:
         return None
 
@@ -45329,7 +46156,8 @@ def sb_epc_counts(now=None, fresh=False):
 def sb_epc_cum(now=None):
     """(#1173) The pacing counter: how many settled results this process has seen come in (a monotone count, unlike the window's), refreshed now.
     None = unreadable. After a restart it starts again at the window's count (callers treat a lower saved mark as a reset)."""
-    return EPC["cum"] if sb_epc_counts(now, fresh=True) is not None else None
+    with EPC_LOCK:                              # the refresh and the read of its total are one step
+        return EPC["cum"] if sb_epc_counts(now, fresh=True) is not None else None
 
 
 def epc_n(lg=None, now=None):
@@ -45366,19 +46194,20 @@ def epc_gate(name, now, min_new, floor, backstop=None):
     try:
         if not epc_on():
             return None
-        cum = sb_epc_cum(now)
-        if cum is None:
-            return None
-        last = EPC["mark"].get(name)
-        if name in EPC["at"] and backstop is not None and now - EPC["at"][name] >= backstop:
-            EPC["mark"][name], EPC["at"][name] = cum, now      # the caller's clock takes this look: restart the evidence clock, so pacing resumes (a stale stamp used to leave it off for good)
-            return None
-        if name in EPC["at"] and now - EPC["at"][name] < floor:
-            return False
-        if last is not None and last <= cum and cum - last < min_new:
-            return False
-        EPC["mark"][name], EPC["at"][name] = cum, now
-        return True
+        with EPC_LOCK:                          # read the mark, decide and take the mark as one step: two threads never both take the same look
+            cum = sb_epc_cum(now)
+            if cum is None:
+                return None
+            last = EPC["mark"].get(name)
+            if name in EPC["at"] and backstop is not None and now - EPC["at"][name] >= backstop:
+                EPC["mark"][name], EPC["at"][name] = cum, now      # the caller's clock takes this look: restart the evidence clock, so pacing resumes (a stale stamp used to leave it off for good)
+                return None
+            if name in EPC["at"] and now - EPC["at"][name] < floor:
+                return False
+            if last is not None and last <= cum and cum - last < min_new:
+                return False
+            EPC["mark"][name], EPC["at"][name] = cum, now
+            return True
     except Exception:
         return None
 
@@ -48023,7 +48852,19 @@ C15 = {"every": 15,              # seconds between reads of one series (one smal
        "keep_days": 21, "max_rows": 800_000, "prune_every": 600, "resolve_every": 600, "gap": 0.25,
        "seed": ("KXGOLD15M", "KXSILVER15M", "KXWTI15M", "KXBRENT15M", "KXNATGAS15M", "KXCOPPER15M", "KXPLATINUM15M",
                 "KXPALLADIUM15M", "KXCOFFEE15M"),
-       "series": {}, "info": {}, "disc_at": 0.0, "last": {}, "pause_until": 0.0, "errs": 0, "pruned": 0.0, "tbl": None}
+       "series": {}, "info": {}, "disc_at": 0.0, "last": {}, "pause_until": 0.0, "errs": 0, "pruned": 0.0, "tbl": None,
+       # Scalp recorder (MEASURE ONLY, kill switch `scalp15_record_off`): the same one public read per series, but taken every 10 s
+       # (gold every 5 s) while on, and stored in `c15_tob` (top of book with sizes). `c15_snap` keeps its own 15 s clock.
+       "scalp_every": 10, "scalp_fast": {"KXGOLD15M": 5}, "scalp_keep_days": 7, "scalp_max_rows": 600_000,
+       "snap_last": {}, "tob_pruned": 0.0}
+
+
+def _scalp_on():
+    """Scalp recording allowed: the kill switch `scalp15_record_off` reads a clean False/missing. Junk or unreadable settings = off."""
+    try:
+        return kill_allows("scalp15_record_off") is True
+    except Exception:
+        return False
 
 
 def _c15_on():
@@ -48046,6 +48887,11 @@ def _c15_tables():
     ok = store_x("create table if not exists c15_result(ticker text primary key, series text, event text, open_ts real, "
                  "close_ts real, strike real, final_value real, result integer, ts real)") is not None and ok
     ok = store_x("create index if not exists c15_result_close on c15_result(close_ts)") is not None and ok
+    ok = store_x("create table if not exists c15_tob(id integer primary key, ts real, series text, ticker text, open_ts real, "
+                 "close_ts real, yes_bid real, yes_ask real, yes_bid_sz real, yes_ask_sz real, last real, vol real, strike real, "
+                 "tin real, tleft real, bid_hi real, ask_lo real, src text)") is not None and ok
+    ok = store_x("create index if not exists c15_tob_t on c15_tob(ticker, ts)") is not None and ok
+    ok = store_x("create index if not exists c15_tob_ts on c15_tob(ts)") is not None and ok
     if ok:
         C15["tbl"] = db
     return ok
@@ -48126,7 +48972,15 @@ def c15_plan(markets, series, now=None):
                     strike = strike if math.isfinite(strike) else None
                 except (TypeError, ValueError):
                     strike = None
-                out.append({"series": series, "ticker": t, "event": str(m.get("event_ticker") or t.rsplit("-", 1)[0]),
+                sz = {}
+                for k in ("yes_bid_size_fp", "yes_ask_size_fp"):
+                    try:
+                        v = float(m.get(k))
+                        sz[k] = v if math.isfinite(v) and v >= 0 else None
+                    except (TypeError, ValueError):
+                        sz[k] = None
+                out.append({"yes_bid_sz": sz["yes_bid_size_fp"], "yes_ask_sz": sz["yes_ask_size_fp"],
+                            "series": series, "ticker": t, "event": str(m.get("event_ticker") or t.rsplit("-", 1)[0]),
                             "open_ts": ots, "close_ts": cts, "yes_bid": yb, "yes_ask": ya, "no_bid": nb, "no_ask": na,
                             "last": last, "vol": vol, "strike": strike, "tin": round(now - ots, 1), "tleft": round(cts - now, 1)})
             except Exception:
@@ -48166,6 +49020,35 @@ def c15_write(plan, now=None):
         return 0
 
 
+def c15_tob_write(plan, now=None):
+    """MEASURE ONLY. Store the plan's rows in `c15_tob` (top of book: yes bid/ask and their sizes, last, strike, time into the window);
+    prune by age (7 days) and row count (600,000) at most every C15['prune_every'] s. Rows written; never raises; kill switch off = 0."""
+    try:
+        if not plan or not STORE.get("db") or not _c15_on() or not _scalp_on() or not _c15_tables():
+            return 0
+        now = now or time.time()
+        rows = [(now, r["series"], r["ticker"], r["open_ts"], r["close_ts"], r["yes_bid"], r["yes_ask"], r.get("yes_bid_sz"),
+                 r.get("yes_ask_sz"), r["last"], r["vol"], r["strike"], r["tin"], r["tleft"], None, None, "live") for r in plan]
+        with _SLOCK:
+            db = STORE["db"]
+            db.execute("begin")
+            try:
+                db.executemany("insert into c15_tob(ts, series, ticker, open_ts, close_ts, yes_bid, yes_ask, yes_bid_sz, yes_ask_sz, "
+                               "last, vol, strike, tin, tleft, bid_hi, ask_lo, src) values(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", rows)
+                if now - C15["tob_pruned"] >= C15["prune_every"]:
+                    C15["tob_pruned"] = now
+                    db.execute("delete from c15_tob where src = 'live' and ts < ?", (now - C15["scalp_keep_days"] * 86400,))
+                    db.execute("delete from c15_tob where id <= (select max(id) from c15_tob) - ?", (C15["scalp_max_rows"],))
+                db.execute("commit")
+            except Exception:
+                db.execute("rollback")
+                raise
+        return len(rows)
+    except Exception as err:
+        console_note(f"commodity15 tob write: {type(err).__name__}")
+        return 0
+
+
 def c15_run(now=None):
     """One pass: discover the series (hourly), then for each series whose own 15 s clock is due read its open market (no lock, no
     account) and store a snapshot. Returns rows written; never raises. Kill switch off = no request, no row. Skips the whole pass
@@ -48184,12 +49067,19 @@ def c15_run(now=None):
         series = c15_discover(now)
         for s in sorted(series):
             try:
-                if now - C15["last"].get(s, 0.0) < C15["every"]:
+                fast = _scalp_on()
+                iv = min(C15["every"], C15["scalp_fast"].get(s, C15["scalp_every"])) if fast else C15["every"]
+                if now - C15["last"].get(s, 0.0) < iv:
                     continue
                 C15["last"][s] = now
                 got = fetch_series_raw(s)                      # fails fast on a 429 (no pause); no lock held
                 t = time.time() if wall else now
-                n += c15_write(c15_plan(got, s, t), t)
+                plan = c15_plan(got, s, t)
+                if t - C15["snap_last"].get(s, 0.0) >= C15["every"] - 0.5:
+                    C15["snap_last"][s] = t
+                    n += c15_write(plan, t)
+                if fast:
+                    c15_tob_write(plan, t)
                 C15["errs"] = 0
             except Exception as err:
                 C15["errs"] += 1
@@ -48405,6 +49295,131 @@ def pm_shadow_resolve(now=None, limit=50):
         return n
     except Exception as err:
         console_note(f"polymarket shadow resolve: {type(err).__name__}")
+        return 0
+
+
+# ================================================================ Thin-league edge recorder (measure only)
+# docs/design/new_profit_surfaces.md candidate 1. For the thin Kalshi winner markets the app already prices (tennis, soccer,
+# UFC, EuroLeague), note Kalshi's ask, bid and mid beside the sharp books' de-vigged fair chance, over time, in `thin_edge`.
+# NOTHING reads the table except tools/thin_league_edge_report.py (read-only) and the resolver below: no order, no sizing,
+# no gate, no page. It reuses only what the watcher's snapshot already holds (no extra Kalshi or odds-service request of its own
+# beyond the one public Kalshi series read the Polymarket shadow also makes). Every failure is swallowed. Prices are fractions of 1.
+# Kill switch `thin_edge_record_off` (default False = recording ON; True, junk or an unreadable settings file = off).
+# Write budget: one row per ticker per `every` seconds, at most `pass_rows` rows per pass, 90 days / 100,000 rows, one short transaction.
+TEE = {"leagues": ("tennis", "euroleague", "ufc", "soccer"),
+       "near": 24 * 3600,         # only a game kicking off within a day gets rows
+       "every": 900,              # at least this many seconds between two rows for the same ticker (the 24 h, 4 h, 1 h shape and more)
+       "pass_rows": 40,           # the write budget: never more than this many rows from one pass
+       "keep_days": 90, "max_rows": 100_000, "last": {}, "tbl": None}
+
+
+def te_on():
+    """Recording is allowed: the kill switch `thin_edge_record_off` reads a clean False/missing. Unreadable settings = off."""
+    try:
+        return kill_allows("thin_edge_record_off") is True
+    except Exception:
+        return False
+
+
+def _te_tables():
+    db = STORE.get("db")
+    if db is None or TEE["tbl"] is db:
+        return db is not None
+    ok = store_x("create table if not exists thin_edge(id integer primary key, ts real, league text, event text, ticker text, "
+                 "team text, ask real, bid real, mid real, fair real, sharp_line integer, src text, mins real, result integer)") is not None
+    ok = store_x("create index if not exists thin_edge_t on thin_edge(ticker, ts)") is not None and ok
+    ok = store_x("create index if not exists thin_edge_ts on thin_edge(ts)") is not None and ok
+    ok = store_x("create index if not exists thin_edge_res on thin_edge(result)") is not None and ok
+    if ok:
+        TEE["tbl"] = db
+    return ok
+
+
+def te_plan(games, now=None):
+    """Pure read of what the engine already holds (call it after attach_fair): one dict per side of every pre-game game in
+    the next day whose fair chance came from sportsbook lines. Never fetches, never raises, honours the per-ticker spacing and
+    the per-pass row budget (soonest kickoff first)."""
+    out = []
+    try:
+        now = now or time.time()
+        for e, sides in (games or {}).items():
+            try:
+                kt = dt.datetime.fromisoformat(str(KICKOFF.get(e)).replace("Z", "+00:00")).timestamp()
+            except ValueError:
+                continue
+            if kt <= now or kt - now > TEE["near"]:
+                continue
+            for s in sides:
+                lg = ticker_sport(s.get("ticker"))
+                if lg not in TEE["leagues"] or not s.get("src") or s.get("fair") is None or not s.get("p"):
+                    continue                      # no sharp line for it: nothing to compare Kalshi with
+                if now - TEE["last"].get(s["ticker"], 0) < TEE["every"]:
+                    continue
+                bid = s.get("bid")
+                bid = round(bid, 4) if isinstance(bid, (int, float)) and 0 < bid < 1 else None
+                out.append({"kt": kt, "league": lg, "event": e, "ticker": s["ticker"],
+                            "team": s.get("book_name") or s.get("pick"), "ask": round(s["p"], 4), "bid": bid,
+                            "mid": round((s["p"] + bid) / 2, 4) if bid is not None and bid <= s["p"] else None,
+                            "fair": round(s["fair"], 4), "sharp_line": 1 if s.get("sharp_line") else 0,
+                            "src": str(s["src"])[:40], "mins": round((kt - now) / 60, 1)})
+        out.sort(key=lambda r: r["kt"])
+        return out[:TEE["pass_rows"]]
+    except Exception as err:
+        console_note(f"thin edge plan: {type(err).__name__}")
+        return []
+
+
+def te_write(plan, now=None):
+    """Store the plan's rows in one short transaction. Returns rows written; never raises."""
+    try:
+        if not plan or not STORE.get("db") or not te_on() or not _te_tables():
+            return 0
+        now = now or time.time()
+        rows = [(now, r["league"], r["event"], r["ticker"], r["team"], r["ask"], r["bid"], r["mid"], r["fair"],
+                 r["sharp_line"], r["src"], r["mins"]) for r in plan[:TEE["pass_rows"]]]
+        with _SLOCK:
+            db = STORE["db"]
+            db.execute("begin")
+            try:
+                db.executemany("insert into thin_edge(ts, league, event, ticker, team, ask, bid, mid, fair, sharp_line, src, mins) "
+                               "values(?,?,?,?,?,?,?,?,?,?,?,?)", rows)
+                db.execute("delete from thin_edge where ts < ?", (now - TEE["keep_days"] * 86400,))
+                db.execute("delete from thin_edge where id <= (select max(id) from thin_edge) - ?", (TEE["max_rows"],))
+                db.execute("commit")
+            except Exception:
+                db.execute("rollback")
+                raise
+        for r in plan[:TEE["pass_rows"]]:
+            TEE["last"][r["ticker"]] = now
+        if len(TEE["last"]) > 5000:               # bounded memory: forget the oldest spacing marks
+            for t in sorted(TEE["last"], key=TEE["last"].get)[:2500]:
+                TEE["last"].pop(t, None)
+        return len(rows)
+    except Exception as err:
+        console_note(f"thin edge write: {type(err).__name__}")
+        return 0
+
+
+def te_resolve(now=None, limit=50):
+    """Mark rows of finished games won (1) or lost (0) from Kalshi's own settled results (-1 never settled after 3 days)."""
+    try:
+        if not te_on() or not STORE.get("db") or not _te_tables():
+            return 0
+        now = now or time.time()
+        tk = [r["ticker"] for r in store_rows("select ticker from thin_edge where result is null and ts < ? group by ticker "
+                                              "having max(ts + coalesce(mins, 0) * 60) < ? order by max(ts) desc limit ?",
+                                              (now - 4 * 3600, now - 4 * 3600, limit))]
+        res = fetch_results(tk) if tk else {}
+        n = 0
+        for t, out in res.items():
+            if out in ("yes", "no"):
+                store_x("update thin_edge set result=? where ticker=?", (1 if out == "yes" else 0, t))
+                n += 1
+        store_x("update thin_edge set result=-1 where result is null and ts < ? and ts + coalesce(mins, 0) * 60 < ?",
+                (now - 3 * 86400, now - 3 * 86400))
+        return n
+    except Exception as err:
+        console_note(f"thin edge resolve: {type(err).__name__}")
         return 0
 
 
@@ -55869,6 +56884,8 @@ def slate_feed_apply(st, v, items, real, paused, may_trade, now, log=print, leve
             return items, {}
         verdicts, shares, match = {}, {}, {}
         for i, c in enumerate(items):
+            if c.get("ahead"):
+                continue                                               # a look-ahead bet is never reordered or resized by the feed (it has its own share)
             tks = [l.get("ticker") for l in c.get("legs") or [] if l.get("ticker")]
             lg = bet_key(tks) if tks else "mix"
             row = picked.get((lg, frozenset(tks)))
@@ -55960,16 +56977,17 @@ def slate_feed_skip_set(st, now):
     return tw | set(learner_window_cap(tw, order))
 
 
-def slate_feed_off_pass(guard, items0, v, caut, mult, loss_room, budget, riding, slots):
+def slate_feed_off_pass(guard, items0, v, caut, mult, loss_room, budget, riding, slots, a_left=0.0):
     """A dry run of the buy loop exactly as it runs with the feed off (`guard` is a fresh, untouched share guard or None): the ORIGINAL order, normal sizes, a fresh share guard, the same room,
     bankroll, loss room, panel budget and open-bet slot checks. Writes nothing. Returns ids, own (size overrides), skipped, room and free."""
     room, free = _fa_entry_room(v), v["free"]
-    ids, own, skipped, taken, notes = [], {}, [], 0.0, []
+    ids, own, skipped, taken, notes, a_taken = [], {}, [], 0.0, [], 0.0
     for c in items0:
         normal = float(c.get("stake") or 0)
         left = max(0.0, loss_room - taken)
         s = _fa_loss_fit(_fa_sized(normal, _fa_knob(caut["level"], "size"), mult, room, free, left, budget - riding - taken), left)
         wg = guard.why(c, s) if guard else None
+        s, wg = look_ahead_fit(c, s, guard, a_left, a_taken, wg)     # the same look-ahead share trim the real pass takes (this pass may REPLACE the real one)
         if wg:
             notes.append(slate_feed_guard_note(c, guard, wg))
             continue
@@ -55981,6 +56999,8 @@ def slate_feed_off_pass(guard, items0, v, caut, mult, loss_room, budget, riding,
                           {"min": PANEL_OWN_MIN, "open_slots": slots}))
             continue
         ids.append(c["id"])
+        if c.get("ahead"):
+            a_taken += s
         if guard:
             guard.take(c, s)
         if abs(s - normal) > 0.005:
@@ -59687,8 +60707,10 @@ def rts_evidence():
         rows = store_rows_strict("select event, count(distinct %s) c from resting_sell_log group by event" % k) or []
         by = {str(r["event"]): int(r["c"] or 0) for r in rows}
         fills = by.get("fill", 0)
-        qr = store_rows_strict("select count(distinct %s) c from resting_sell_log where event = 'canceled' and coid not in "
-                               "(select coid from resting_sell_log where event = 'fill' and coid is not null)" % k) or [{"c": 0}]
+        # a canceled row with an empty or NULL coid has no fill to pair with, so it counts as its own quiet expiry (SQL `NULL NOT IN (...)` is
+        # never true: such a row used to be dropped, which undercounted the losses and made the evidence look better than it was)
+        qr = store_rows_strict("select count(distinct %s) c from resting_sell_log where event = 'canceled' and (coalesce(coid, '') = '' or coid not in "
+                               "(select coid from resting_sell_log where event = 'fill' and coalesce(coid, '') <> ''))" % k) or [{"c": 0}]
         quiet = int(qr[0]["c"] or 0)
         bad = sum(by.get(e, 0) for e in ("check", "orphan", "opposite", "tripped"))
         return float(fills), float(fills + quiet + SZ["rts_bad_w"] * bad)
@@ -60418,6 +61440,1046 @@ def rts_stop(wait=5.0):
         return not any(t.is_alive() for t in RTS["threads"])
     except Exception:
         rts_err("stop")
+        return False
+
+
+# ---- Shared intelligence pool, client side (docs/design/shared_intelligence.md; Pete 2026-12-12). Two installs swap ANONYMOUS evidence
+# both ways: each uploads counts per league and bet type (settled bets as unit-free returns, never dollars) and public-market recorder ticks,
+# and downloads one signed analysis pack the nightly job (tools/pool_analyze.py, run on the analyst's Mac) builds from the pool. Kill switch
+# `shared_pool_off` (default False = ON; True, junk or an unreadable settings file = OFF = nothing leaves, nothing is read, exactly the old
+# behaviour). NEVER shared, enforced by an allow-list that rebuilds every record field by field (unknown fields are dropped, and a final
+# check raises if one survives): keys, balances, positions, stakes, quantities, identity, account or order ids, ntfy topics, tickers of combos,
+# any market of a game the account holds (the whole game is left out, and any game with a held or unknown-held row), and any time finer than
+# a UTC day on decision-derived records (ticks carry public-market time, and only rows older than SP["delay"]). The pseudonym is random, kept
+# in its own file, never derived from the account. What comes back is advisory: a pack must carry the pinned analyst signature, be unexpired,
+# and pass the schema; anything else is ignored (own results only). The ONE thing a pack can do is add a league and bet-type cell to the cell
+# skip table (STRICTER only: it only ever leaves out a new bet, with the same recovery share as an own-record skip); it never raises a stake,
+# adds a bet, loosens a gate, or changes a limit. Own outer limits, Pause, the Pi rule and the brake are untouched. Counts only everywhere.
+SP = {"schema": 1, "min_n": 20, "min_days": 3, "window": 90, "delay": 6 * 3600, "max_rows": 30000, "every": 3600, "first": 120,
+      "pack_n": 40, "pack_days": 5, "pack_installs": 2, "margin": 0.02, "z": 1.645, "inflate": 1.5, "valid_max": 14 * 86400,
+      "pack_bytes": 1000000, "cells_max": 500, "r_lo": -1.0, "r_hi": 10.0, "keep_days": 14}
+SP_RUN = {"stop": None, "thread": None, "pack_at": None, "pack": None, "lock": threading.Lock()}
+SP_LEAGUE = re.compile(r"^[a-z0-9_]{1,12}$")
+SP_GAME = re.compile(r"^KX[A-Z0-9_]{1,40}-[A-Z0-9]{1,30}$")
+SP_MARKET = re.compile(r"^KX[A-Z0-9_]{1,40}-[A-Z0-9]{1,30}-[A-Z0-9._]{1,30}$")
+SP_ESPN = re.compile(r"^[A-Za-z0-9_.\-]{1,40}$")
+SP_PERIOD = re.compile(r"^[A-Za-z0-9 .:+\-]{0,24}$")
+SP_CLOCK = re.compile(r"^[0-9:. ]{0,10}$")
+SP_PSEUDO = re.compile(r"^[0-9a-f]{16}$")
+SP_DAY = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+SP_HEX = re.compile(r"^[0-9a-f]+$")
+SP_REMOTE = re.compile(r"^(https://github\.com/[\w.\-]+/[\w.\-]+|git@github\.com:[\w.\-]+/[\w.\-]+|file:///[\w./\-]+|/[\w./\-]+)$")
+# The allow-list: exactly these fields, per kind of file. Anything else is dropped on the way out (and refused on the way in).
+SP_TOP = {"cells": ("schema", "kind", "pseudo", "day", "cells"), "ticks": ("schema", "kind", "pseudo", "day", "ticks", "games")}
+SP_CELL_F = ("type", "league", "n", "wins", "days", "sum_r", "sum_r2")
+SP_TICK_F = ("t", "league", "game", "mk", "bid", "ask")
+SP_GAMEROW_F = ("t", "league", "game", "sa", "sb", "per", "clk")
+SP_PACK_TOP = ("schema", "kind", "built", "valid_until", "pool_hash", "installs", "cells", "coverage")
+SP_PACK_CELL_F = ("type", "league", "n", "wins", "days", "installs", "mean", "se", "agree")
+
+
+def sp_on():
+    """True when the shared pool may act. Kill switch `shared_pool_off`: True/junk/unreadable = off (nothing leaves, nothing is used)."""
+    try:
+        return kill_allows("shared_pool_off") is True
+    except Exception:
+        return False
+
+
+def sp_home():
+    return os.path.join(HERE, "combo_sharedpool")
+
+
+def sp_conf():
+    """{"remote": git address or "", "dir": a synced folder or "", "analyst_pubkey": 64 hex or ""} from combo_sharedpool.json; junk fields are blank."""
+    d = load_json_dict(os.path.join(HERE, "combo_sharedpool.json"))
+    rem = d.get("remote") if isinstance(d.get("remote"), str) else ""
+    fol = d.get("dir") if isinstance(d.get("dir"), str) else ""
+    pub = d.get("analyst_pubkey") if isinstance(d.get("analyst_pubkey"), str) else ""
+    pub = pub.strip().lower()
+    return {"remote": rem.strip() if SP_REMOTE.match(rem.strip()) else "", "dir": fol.strip() if fol.strip().startswith("/") else "",
+            "analyst_pubkey": pub if len(pub) == 64 and SP_HEX.match(pub) else ""}
+
+
+def sp_num(v, lo, hi, integer=False):
+    """A clean finite number inside [lo, hi] (an int when `integer`), else None. A bool is not a number."""
+    try:
+        if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) or v < lo or v > hi:
+            return None
+        if integer:
+            return int(v) if float(v) == int(v) else None
+        return float(v)
+    except Exception:
+        return None
+
+
+def sp_state():
+    d = load_json_dict(os.path.join(sp_home(), "state.json"))
+    return d if isinstance(d, dict) else {}
+
+
+def sp_state_save(st):
+    os.makedirs(sp_home(), exist_ok=True)
+    save_json(os.path.join(sp_home(), "state.json"), st)
+
+
+def sp_pseudonym():
+    """This install's random id: 16 hex from the system's random source, made once and kept in its own file. NOT derived from the account, the key,
+    the machine or anything else; it only lets the pool replace a re-send of the same file instead of counting it twice."""
+    p = os.path.join(sp_home(), "id.json")
+    v = load_json_dict(p).get("id")
+    if isinstance(v, str) and SP_PSEUDO.match(v):
+        return v
+    import secrets
+    v = secrets.token_hex(8)
+    os.makedirs(sp_home(), exist_ok=True)
+    save_json(p, {"id": v})
+    return v
+
+
+def sp_day(now):
+    return time.strftime("%Y-%m-%d", time.gmtime(now))
+
+
+def sp_cells_from_rows(rows, now):
+    """PURE. The upload's evidence cells from settled ledger rows ({kind, league, cost, back, closed}): per (combo|single, league) over the last
+    SP["window"] days, a count of bets, wins, distinct closing days, and the sum and sum of squares of each bet's return on its own stake
+    ((back - cost) / cost, clamped; a unit-free fraction: no dollar amount, stake or time leaves). A cell under SP["min_n"] bets or SP["min_days"]
+    days is left out (small-cell suppression, so a rare bet type on one day can never be picked out)."""
+    cut = now - SP["window"] * 86400
+    g = {}
+    for r in rows or []:
+        try:
+            cost, back, cl = float(r.get("cost")), float(r.get("back") or 0.0), float(r.get("closed"))
+            if not (math.isfinite(cost) and cost > 0 and math.isfinite(back) and math.isfinite(cl)) or cl < cut or cl > now + 86400:
+                continue
+            lg = str(r.get("league") or "").strip().lower()
+            if not SP_LEAGUE.match(lg):
+                continue
+            x = max(SP["r_lo"], min(SP["r_hi"], (back - cost) / cost))
+            c = g.setdefault(("combo" if r.get("kind") == "combo" else "single", lg), {"n": 0, "wins": 0, "s": 0.0, "q": 0.0, "d": set()})
+            c["n"] += 1
+            c["wins"] += 1 if back > cost else 0
+            c["s"] += x
+            c["q"] += x * x
+            c["d"].add(int(cl // 86400))
+        except Exception:
+            continue
+    out = []
+    for (typ, lg), c in sorted(g.items()):
+        if c["n"] >= SP["min_n"] and len(c["d"]) >= SP["min_days"]:
+            out.append({"type": typ, "league": lg, "n": c["n"], "wins": c["wins"], "days": len(c["d"]),
+                        "sum_r": round(c["s"], 4), "sum_r2": round(c["q"], 4)})
+    return out
+
+
+def sp_clean_cell(c):
+    """One evidence cell rebuilt field by field from the allow-list, or None when any allowed field is missing or out of range."""
+    try:
+        typ, lg = c.get("type"), c.get("league")
+        n, w, d = sp_num(c.get("n"), 1, 10 ** 7, True), sp_num(c.get("wins"), 0, 10 ** 7, True), sp_num(c.get("days"), 1, 400, True)
+        s, q = sp_num(c.get("sum_r"), -10 ** 7, 10 ** 8), sp_num(c.get("sum_r2"), 0, 10 ** 9)
+        if typ not in ("combo", "single") or not isinstance(lg, str) or not SP_LEAGUE.match(lg) or None in (n, w, d, s, q) or w > n or d > n:
+            return None
+        if not (-n <= s <= 10 * n and q <= 100 * n and q * n >= s * s - 1e-6):   # the sums must be possible for n bets (returns are within -1..10): no forged sums
+            return None
+        return {"type": typ, "league": lg, "n": n, "wins": w, "days": d, "sum_r": s, "sum_r2": q}
+    except Exception:
+        return None
+
+
+def sp_clean_tick(t):
+    try:
+        ts, bid, ask = sp_num(t.get("t"), 1e9, 4e9, True), sp_num(t.get("bid"), 0, 100), sp_num(t.get("ask"), 0, 100)
+        lg, gm, mk = t.get("league"), t.get("game"), t.get("mk")
+        if ts is None or (bid is None and ask is None) or not isinstance(lg, str) or not SP_LEAGUE.match(lg):
+            return None
+        if not isinstance(gm, str) or not SP_GAME.match(gm) or not isinstance(mk, str) or not SP_MARKET.match(mk) or mk.startswith("KXMVE"):
+            return None
+        if t.get("bid") is not None and bid is None or t.get("ask") is not None and ask is None:
+            return None
+        return {"t": ts, "league": lg, "game": gm, "mk": mk, "bid": bid, "ask": ask}
+    except Exception:
+        return None
+
+
+def sp_clean_gamerow(g):
+    try:
+        ts, sa, sb = sp_num(g.get("t"), 1e9, 4e9, True), sp_num(g.get("sa"), 0, 1000, True), sp_num(g.get("sb"), 0, 1000, True)
+        lg, gm, per, clk = g.get("league"), g.get("game"), g.get("per"), g.get("clk")
+        if ts is None or sa is None or sb is None or not isinstance(lg, str) or not SP_LEAGUE.match(lg):
+            return None
+        if not isinstance(gm, str) or not SP_ESPN.match(gm) or not isinstance(per, str) or not SP_PERIOD.match(per) \
+                or not isinstance(clk, str) or not SP_CLOCK.match(clk):
+            return None
+        return {"t": ts, "league": lg, "game": gm, "sa": sa, "sb": sb, "per": per, "clk": clk}
+    except Exception:
+        return None
+
+
+def sp_clean_batch(raw):
+    """PURE. The upload batch rebuilt from the allow-list, or None. Only the fields named in SP_TOP / SP_CELL_F / SP_TICK_F / SP_GAMEROW_F survive;
+    every other field, anywhere in the record, is dropped (never copied across), and a record with a bad allowed field is dropped whole."""
+    try:
+        kind = raw.get("kind")
+        if kind not in SP_TOP or raw.get("schema") != SP["schema"]:
+            return None
+        pseudo, day = raw.get("pseudo"), raw.get("day")
+        if not isinstance(pseudo, str) or not SP_PSEUDO.match(pseudo) or not isinstance(day, str) or not SP_DAY.match(day):
+            return None
+        out = {"schema": SP["schema"], "kind": kind, "pseudo": pseudo, "day": day}
+        if kind == "cells":
+            out["cells"] = [c for c in (sp_clean_cell(x) for x in (raw.get("cells") or [])[:SP["cells_max"]]) if c]
+        else:
+            out["ticks"] = [t for t in (sp_clean_tick(x) for x in (raw.get("ticks") or [])[:SP["max_rows"]]) if t]
+            out["games"] = [g for g in (sp_clean_gamerow(x) for x in (raw.get("games") or [])[:SP["max_rows"]]) if g]
+        return out
+    except Exception:
+        return None
+
+
+def sp_assert_allowed(batch):
+    """Raises ValueError when the batch holds ANY field outside the allow-list (the last check before a file is written; a failure means share nothing)."""
+    if not isinstance(batch, dict) or batch.get("kind") not in SP_TOP:
+        raise ValueError("unknown batch")
+    if set(batch) != set(SP_TOP[batch["kind"]]):
+        raise ValueError("field outside the allow-list: " + ",".join(sorted(set(batch) ^ set(SP_TOP[batch["kind"]]))))
+    for key, fields in (("cells", SP_CELL_F), ("ticks", SP_TICK_F), ("games", SP_GAMEROW_F)):
+        for r in batch.get(key) or []:
+            if not isinstance(r, dict) or set(r) != set(fields):
+                raise ValueError("field outside the allow-list in " + key)
+    if sp_clean_batch(batch) != batch:
+        raise ValueError("batch does not survive the allow-list rebuild")
+
+
+def sp_ledger_cells(now):
+    _ledger_table()
+    rows = store_rows_strict("select kind, league, cost, back, closed from ledger where cost > 0 and status in ('won','lost','sold')")
+    return sp_cells_from_rows(rows, now)
+
+
+def sp_read_ticks(now, since, path=None):
+    """(ticks, games, cursor): public-market rows from the recorder's own file, read-only, older than SP["delay"], at most SP["max_rows"], newer
+    than `since`. A game is left out WHOLE when any of its markets was ever flagged held (or unknown) in the recent file, and a score row is
+    sent only when a kept game matches its two teams and no held game does (fail closed). Raises on an unreadable file (the caller shares nothing)."""
+    import sqlite3
+    from urllib.parse import quote as _q
+    path = path or lr_path()
+    if not os.path.exists(path):
+        return [], [], since
+    hi = now - SP["delay"]
+    db = sqlite3.connect("file:" + _q(path) + "?mode=ro", uri=True, timeout=3)
+    try:
+        floor = since - 2 * 86400
+        held = {str(r[0]) for r in db.execute("select distinct game from lt_quote where ts > ? and (held is null or held = 1)", (floor,))}
+        qs = db.execute("select ts, league, game, ticker, bid, ask from lt_quote where ts > ? and ts <= ? and held = 0 order by ts limit ?",
+                        (since, hi, SP["max_rows"])).fetchall()
+        cur = qs[-1][0] if len(qs) >= SP["max_rows"] else hi
+        gs = db.execute("select ts, league, game, team_a, team_b, score_a, score_b, period, clock from lt_game where ts > ? and ts <= ? order by ts limit ?",
+                        (since, cur, SP["max_rows"])).fetchall()
+    finally:
+        db.close()
+    ticks, kept = [], set()
+    for ts, lg, gm, tk, bid, ask in qs:
+        if gm in held or not isinstance(tk, str):
+            continue
+        t = sp_clean_tick({"t": int(ts), "league": str(lg or "").lower(), "game": gm, "mk": tk, "bid": bid, "ask": ask})
+        if t:
+            ticks.append(t)
+            kept.add((t["league"], gm))
+
+    def has(ev, a, b):
+        code = re.sub(r"^\d{2}[A-Z]{3}\d{2}(\d{4})?", "", ev.split("-")[1]) if "-" in ev else ""
+        return bool(a) and bool(b) and str(a).upper() in code and str(b).upper() in code
+    games = []
+    for ts, lg, gid, a, b, sa, sb, per, clk in gs:
+        lg = str(lg or "").lower()
+        if any(has(h, a, b) for h in held) or not any(l == lg and has(ev, a, b) for l, ev in kept):
+            continue
+        r = sp_clean_gamerow({"t": int(ts), "league": lg, "game": str(gid), "sa": sa, "sb": sb, "per": str(per or ""), "clk": str(clk or "")})
+        if r:
+            games.append(r)
+    return ticks, games, cur
+
+
+def sp_export(now=None):
+    """Build, check and write this install's batches to its outbox (a local folder; the sync step is what sends them). {} when off or on any error:
+    share nothing. Records the counts for the 'What I gave' screen."""
+    now = now or time.time()
+    try:
+        if ROLE_BACKUP or not sp_on():
+            return {}
+        pseudo, day, st = sp_pseudonym(), sp_day(now), sp_state()
+        out = os.path.join(sp_home(), "outbox")
+        os.makedirs(out, exist_ok=True)
+        old = sp_day(now - SP["keep_days"] * 86400)
+        for fn in os.listdir(out):      # the outbox keeps only the last keep_days of files (name carries the day)
+            m = re.match(r"^(?:cells_|ticks_)(\d{4}-\d{2}-\d{2})", fn)
+            if m and m.group(1) < old:
+                try:
+                    os.unlink(os.path.join(out, fn))
+                except OSError:
+                    pass
+        cells = sp_clean_batch({"schema": SP["schema"], "kind": "cells", "pseudo": pseudo, "day": day, "cells": sp_ledger_cells(now)})
+        sp_assert_allowed(cells)
+        files = {}
+        save_json(os.path.join(out, "cells_%s.json" % day), cells)
+        files["cells"] = os.path.join(out, "cells_%s.json" % day)
+        since = st.get("cursor") if isinstance(st.get("cursor"), (int, float)) and not isinstance(st.get("cursor"), bool) else now - 7 * 86400
+        tk, gm, cur = sp_read_ticks(now, max(since, now - 8 * 86400))
+        nt = ng = 0
+        if tk or gm:
+            tb = sp_clean_batch({"schema": SP["schema"], "kind": "ticks", "pseudo": pseudo, "day": day, "ticks": tk, "games": gm})
+            sp_assert_allowed(tb)
+            import gzip
+            fn = os.path.join(out, "ticks_%s_%d.json.gz" % (day, int(cur)))
+            with gzip.open(fn, "wt", encoding="utf-8") as f:
+                json.dump(tb, f, separators=(",", ":"))
+            files["ticks"] = fn
+            nt, ng = len(tb["ticks"]), len(tb["games"])
+        st["cursor"] = cur
+        hist = [h for h in (st.get("history") or []) if isinstance(h, dict) and h.get("day") != day][-SP["keep_days"]:]
+        hist.append({"day": day, "cells": len(cells["cells"]), "ticks": nt, "games": ng})
+        st["history"] = hist
+        st["gave"] = {"at": int(now), "day": day, "cells": [{"type": c["type"], "league": c["league"], "n": c["n"], "wins": c["wins"]} for c in cells["cells"]],
+                      "ticks": nt, "games": ng, "sent": False}
+        sp_state_save(st)
+        console_note("shared pool: prepared %d evidence cells, %d market rows, %d score rows (counts only)" % (len(cells["cells"]), nt, ng))
+        return {"cells": len(cells["cells"]), "ticks": nt, "games": ng, "files": files, "pseudo": pseudo, "day": day}
+    except Exception as err:
+        console_note("shared pool: nothing shared this pass (" + type(err).__name__ + ")")
+        return {}
+
+
+def _sp_git(args, cwd, timeout=90):
+    import subprocess
+    env = dict(os.environ, GIT_TERMINAL_PROMPT="0")
+    r = subprocess.run(["git", "-c", "user.name=combo-pool", "-c", "user.email=pool@invalid", "-c", "core.symlinks=false"] + args, cwd=cwd, capture_output=True, text=True,
+                       timeout=timeout, env=env)
+    return r.returncode == 0, ((r.stdout or "") + (r.stderr or ""))[-300:]
+
+
+def _sp_fd_ok():
+    """True only where directory-fd file calls and O_NOFOLLOW exist (macOS/Linux). Anywhere else the pool folder is simply not used (fail closed)."""
+    try:
+        return all(f in os.supports_dir_fd for f in (os.open, os.mkdir, os.rename, os.unlink)) and hasattr(os, "O_NOFOLLOW") and hasattr(os, "O_DIRECTORY")
+    except Exception:
+        return False
+
+
+def _sp_dir_fd(root, parts, create=False):
+    """Open <root>/<parts...> one component at a time through directory file descriptors with O_NOFOLLOW, so a symlink swapped in anywhere under
+    the shared folder (even between checks) is refused rather than followed. Returns an open fd (caller closes) or None."""
+    if not _sp_fd_ok():
+        return None
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    fd = os.open(os.path.realpath(root), os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        for name in parts:
+            try:
+                nxt = os.open(name, flags, dir_fd=fd)
+            except FileNotFoundError:
+                if not create:
+                    raise
+                os.mkdir(name, 0o700, dir_fd=fd)
+                nxt = os.open(name, flags, dir_fd=fd)
+            os.close(fd)
+            fd = nxt
+        return fd
+    except Exception:
+        os.close(fd)
+        return None
+
+
+def _sp_copy_in(root, sub, pseudo, src, name):
+    """Copy one outbox file to <root>/<sub>/<pseudo>/<name> in a shared (possibly attacker-writable) folder. Every folder is walked by directory fd
+    with O_NOFOLLOW (symlinked folders refused), and the file is written as a brand-new temp file (O_CREAT|O_EXCL|O_NOFOLLOW) then renamed over the
+    destination, so an existing destination is never opened for writing (a hard link or symlink there cannot be written through).
+    False = refused or unsupported (nothing written)."""
+    try:
+        dfd = _sp_dir_fd(root, [sub, pseudo], create=True)
+        if dfd is None:
+            return False
+        try:
+            with open(src, "rb") as f:
+                data = f.read()
+            tmp = ".tmp-%s-%d" % (name, os.getpid())
+            try:
+                os.unlink(tmp, dir_fd=dfd)
+            except OSError:
+                pass
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=dfd)
+            with os.fdopen(fd, "wb") as g:
+                g.write(data)
+                g.flush()
+                os.fsync(g.fileno())
+            os.replace(tmp, name, src_dir_fd=dfd, dst_dir_fd=dfd)
+            return True
+        finally:
+            os.close(dfd)
+    except Exception:
+        return False
+
+
+def _sp_read_pack(root):
+    """Bytes of <root>/pack/analysis_pack.json read through directory fds with O_NOFOLLOW, or None (missing, symlinked, too big, unsupported)."""
+    try:
+        dfd = _sp_dir_fd(root, ["pack"])
+        if dfd is None:
+            return None
+        try:
+            fd = os.open("analysis_pack.json", os.O_RDONLY | os.O_NOFOLLOW | getattr(os, "O_NONBLOCK", 0), dir_fd=dfd)
+        finally:
+            os.close(dfd)
+        try:
+            import stat as _stat
+            st = os.fstat(fd)     # a FIFO/device planted here must be refused before any read (it could block forever)
+            if not _stat.S_ISREG(st.st_mode) or st.st_size > SP["pack_bytes"]:
+                return None
+            with os.fdopen(fd, "rb", closefd=False) as f:
+                data = f.read(SP["pack_bytes"] + 1)
+        finally:
+            os.close(fd)
+        return data if len(data) <= SP["pack_bytes"] else None
+    except Exception:
+        return None
+
+
+def sp_sync(now=None, exp=None):
+    """Send this install's outbox files and fetch the newest analysis pack. Transport (no new paid hosting): a PRIVATE GitHub repo through the
+    system `git` (conf `remote`), or any synced folder (conf `dir`: a mounted or Taildrop/rsync'd share). With neither set nothing leaves the
+    computer. Only this install's own files are ever added; a failure is logged in one plain line and changes nothing. Returns a small status dict."""
+    now = now or time.time()
+    st = {"sent": False, "got": False, "why": ""}
+    try:
+        if ROLE_BACKUP or not sp_on():
+            st["why"] = "off"
+            return st
+        conf = sp_conf()
+        pseudo = sp_pseudonym()
+        out = os.path.join(sp_home(), "outbox")
+        if conf["remote"]:
+            repo = os.path.join(sp_home(), "repo")
+            if not os.path.isdir(os.path.join(repo, ".git")):
+                ok, msg = _sp_git(["clone", "--", conf["remote"], repo], sp_home(), 180)
+                if not ok:
+                    st["why"] = "can't reach the pool"
+                    return st
+            ok, _ = _sp_git(["pull", "--rebase", "--autostash"], repo, 120)
+            if not ok and _sp_git(["rev-parse", "--verify", "-q", "HEAD"], repo)[0]:    # a failed pull is fatal unless the pool is still empty
+                st["why"] = "can't reach the pool"
+                return st
+            root = repo
+        elif conf["dir"] and os.path.isdir(conf["dir"]):
+            root, ok = conf["dir"], True
+        else:
+            st["why"] = "no pool set up"
+            return st
+        s0 = sp_state()
+        done = set(x for x in (s0.get("delivered") or []) if isinstance(x, str))
+        today, fresh = sp_day(now), []
+        if os.path.isdir(out):
+            for fn in sorted(os.listdir(out)):
+                sub = "contrib" if fn.startswith("cells_") else "ticks" if fn.startswith("ticks_") else None
+                if not sub or (fn in done and not fn.startswith("cells_" + today)):    # a past file already delivered is never copied again
+                    continue
+                if not _sp_copy_in(root, sub, pseudo, os.path.join(out, fn), fn.split("_", 1)[1]):
+                    st["why"] = "unsafe pool folder"
+                    return st
+                fresh.append(fn)
+        if conf["remote"]:
+            paths = [x + "/" + pseudo for x in ("contrib", "ticks") if os.path.isdir(os.path.join(root, x, pseudo))]
+            if paths and not _sp_git(["add", "--"] + paths, root)[0]:
+                st["why"] = "couldn't send"
+                return st
+            if not _sp_git(["diff", "--cached", "--quiet"], root)[0] and not _sp_git(["commit", "-m", "pool " + sp_day(now)], root)[0]:
+                st["why"] = "couldn't send"
+                return st
+            # push whenever a commit exists, not only when something was just staged: an earlier rejected push leaves a local commit that must still go out
+            if _sp_git(["rev-parse", "--verify", "-q", "HEAD"], root)[0] and not _sp_git(["push", "origin", "HEAD"], root, 180)[0]:
+                st["why"] = "couldn't send"
+                return st
+        st["sent"] = True
+        s0 = sp_state()
+        s0["delivered"] = sorted(done | set(fresh))[-400:]
+        sp_state_save(s0)
+        pk = _sp_read_pack(root)
+        if pk is not None:
+            r = sp_import_pack(None, now, data=pk)
+            st["got"] = bool(r.get("ok"))
+            st["why"] = r.get("why") or ""
+        s = sp_state()
+        if isinstance(s.get("gave"), dict):
+            s["gave"]["sent"] = True
+            s["gave"]["sent_at"] = int(now)
+            sp_state_save(s)
+        return st
+    except Exception as err:
+        console_note("shared pool: sync skipped (" + type(err).__name__ + ")")
+        st["why"] = "sync problem"
+        return st
+
+
+def sp_canon(body):
+    return json.dumps(body, sort_keys=True, separators=(",", ":")).encode("utf-8")
+
+
+def sp_ed_verify(pub, sig, message):
+    """Ed25519 signature check (RFC 8032), plain Python so no add-on package is needed on any install. True only for a valid signature; any junk is False."""
+    import hashlib
+    try:
+        if len(pub) != 32 or len(sig) != 64:
+            return False
+        p = 2 ** 255 - 19
+        q = 2 ** 252 + 27742317777372353535851937790883648493
+        d = -121665 * pow(121666, p - 2, p) % p
+        sqrt_m1 = pow(2, (p - 1) // 4, p)
+
+        def add(P, Q):
+            A = (P[1] - P[0]) * (Q[1] - Q[0]) % p
+            B = (P[1] + P[0]) * (Q[1] + Q[0]) % p
+            C = 2 * P[3] * Q[3] * d % p
+            D = 2 * P[2] * Q[2] % p
+            E, F, G, H = B - A, D - C, D + C, B + A
+            return (E * F % p, G * H % p, F * G % p, E * H % p)
+
+        def mul(k, P):
+            Q = (0, 1, 1, 0)
+            while k:
+                if k & 1:
+                    Q = add(Q, P)
+                P = add(P, P)
+                k >>= 1
+            return Q
+
+        def decode(b):
+            y = int.from_bytes(b, "little")
+            sign, y = y >> 255, y & ((1 << 255) - 1)
+            if y >= p:
+                return None
+            x2 = (y * y - 1) * pow(d * y * y + 1, p - 2, p) % p
+            x = pow(x2, (p + 3) // 8, p)
+            if (x * x - x2) % p:
+                x = x * sqrt_m1 % p
+            if (x * x - x2) % p:
+                return None
+            if x == 0 and sign:
+                return None
+            if (x & 1) != sign:
+                x = p - x
+            return (x, y, 1, x * y % p)
+
+        def same(P, Q):
+            return (P[0] * Q[2] - Q[0] * P[2]) % p == 0 and (P[1] * Q[2] - Q[1] * P[2]) % p == 0
+
+        gy = 4 * pow(5, p - 2, p) % p
+        x2 = (gy * gy - 1) * pow(d * gy * gy + 1, p - 2, p) % p
+        gx = pow(x2, (p + 3) // 8, p)
+        if (gx * gx - x2) % p:
+            gx = gx * sqrt_m1 % p
+        if gx & 1:
+            gx = p - gx
+        G = (gx, gy, 1, gx * gy % p)
+        A, R = decode(pub), decode(sig[:32])
+        S = int.from_bytes(sig[32:], "little")
+        if A is None or R is None or S >= q:
+            return False
+        k = int.from_bytes(hashlib.sha512(sig[:32] + pub + message).digest(), "little") % q
+        return same(mul(S, G), add(R, mul(k, A)))
+    except Exception:
+        return False
+
+
+def sp_check_pack(raw, now, pub):
+    """(body, "") for a pack that passes everything, else (None, a plain reason). Checks, in order: the pinned analyst key exists, the signature over
+    the canonical body verifies, the exact field set, the schema, the dates (built not in the future, valid_until within SP["valid_max"] of it and not past),
+    and every cell field by field. One bad cell rejects the whole pack (never partially trusted)."""
+    try:
+        if not pub:
+            return None, "no analyst key set up"
+        if not isinstance(raw, dict) or not isinstance(raw.get("body"), dict) or not isinstance(raw.get("sig"), str) or not SP_HEX.match(raw["sig"]) \
+                or len(raw["sig"]) != 128:
+            return None, "unreadable"
+        if not isinstance(pub, str) or not SP_HEX.match(pub) or len(pub) != 64 or not sp_ed_verify(bytes.fromhex(pub), bytes.fromhex(raw["sig"]), sp_canon(raw["body"])):
+            return None, "signature did not check out"
+        b = raw["body"]
+        if set(b) != set(SP_PACK_TOP) or b.get("kind") != "pack" or b.get("schema") != SP["schema"]:
+            return None, "newer or unknown version"
+        built, until = sp_num(b.get("built"), 1e9, 4e9, True), sp_num(b.get("valid_until"), 1e9, 4e9, True)
+        if built is None or until is None or built > now + 86400 or until <= built or until - built > SP["valid_max"]:
+            return None, "bad dates"
+        if until < now:
+            return None, "too old to use"
+        if not isinstance(b.get("pool_hash"), str) or not SP_HEX.match(b["pool_hash"]) or len(b["pool_hash"]) != 64:
+            return None, "unreadable"
+        inst = sp_num(b.get("installs"), 0, 1000, True)
+        cov = b.get("coverage")
+        if inst is None or not isinstance(cov, dict) or len(cov) > 50 or not isinstance(b.get("cells"), list) or len(b["cells"]) > SP["cells_max"]:
+            return None, "unreadable"
+        for lg, v in cov.items():
+            if not isinstance(lg, str) or not SP_LEAGUE.match(lg) or not isinstance(v, dict) or set(v) != {"games", "rows"} \
+                    or sp_num(v.get("games"), 0, 10 ** 9, True) is None or sp_num(v.get("rows"), 0, 10 ** 12, True) is None:
+                return None, "unreadable"
+        for c in b["cells"]:
+            if not isinstance(c, dict) or set(c) != set(SP_PACK_CELL_F) or c.get("type") not in ("combo", "single") \
+                    or not isinstance(c.get("league"), str) or not SP_LEAGUE.match(c["league"]) or not isinstance(c.get("agree"), bool):
+                return None, "unreadable"
+            n, w, d, i = (sp_num(c.get(k), 0, 10 ** 8, True) for k in ("n", "wins", "days", "installs"))
+            se = sp_num(c.get("se"), 0.0, 100.0)
+            if None in (n, w, d, i) or w > n or sp_num(c.get("mean"), -1.0, 10.0) is None or se is None or (n > 1 and se == 0):
+                return None, "unreadable"
+        return b, ""
+    except Exception:
+        return None, "unreadable"
+
+
+def sp_import_pack(path, now=None, data=None):
+    """Verify a downloaded pack file and, only if it passes, keep it as the one verified pack. {"ok": bool, "why": plain reason}. Anything junk,
+    unreadable, unsigned, unexpired-or-not, too big, or from a newer version is ignored and the previously kept pack stays until it expires."""
+    now = now or time.time()
+    try:
+        if not sp_on():
+            return {"ok": False, "why": "off"}
+        if data is None:
+            if os.path.islink(path) or os.path.getsize(path) > SP["pack_bytes"]:
+                return {"ok": False, "why": "unreadable"}
+            with open(path, encoding="utf-8") as f:
+                data = f.read()
+        raw = json.loads(data)
+        body, why = sp_check_pack(raw, now, sp_conf()["analyst_pubkey"])
+        s = sp_state()
+        s["got"] = dict(s.get("got") if isinstance(s.get("got"), dict) else {}, at=int(now), ok=bool(body), why=why)
+        if body:
+            os.makedirs(sp_home(), exist_ok=True)
+            save_json(os.path.join(sp_home(), "pack.json"), raw)
+            SP_RUN["pack_at"] = None
+        sp_state_save(s)
+        return {"ok": bool(body), "why": why}
+    except Exception:
+        return {"ok": False, "why": "unreadable"}
+
+
+def sp_pack(now=None):
+    """The kept pack's body when it is STILL valid right now (signature, dates and schema re-checked on every refresh), else None. Cached for a minute.
+    Off = None (nothing from the pool is used while the switch is off)."""
+    now = now or time.time()
+    try:
+        if not sp_on():
+            return None
+        if SP_RUN["pack_at"] is not None and 0 <= now - SP_RUN["pack_at"] < 60:
+            b = SP_RUN["pack"]
+            return b if b and b["valid_until"] >= now else None
+        SP_RUN["pack_at"] = now
+        p = os.path.join(sp_home(), "pack.json")
+        SP_RUN["pack"] = None
+        if os.path.exists(p) and os.path.getsize(p) <= SP["pack_bytes"]:
+            with open(p, encoding="utf-8") as f:
+                SP_RUN["pack"] = sp_check_pack(json.load(f), now, sp_conf()["analyst_pubkey"])[0]
+        return SP_RUN["pack"]
+    except Exception:
+        return None
+
+
+def sp_pooled_verdict(c):
+    """PURE. (skip, mean, upper) for one pack cell, decided AGAIN here from its numbers (the analyst's word is not taken): at least SP["pack_n"] bets,
+    SP["pack_days"] days, SP["pack_installs"] installs, every contributing install agreeing the cell loses, a negative mean, and the upper end of a one-sided
+    range (se widened by SP["inflate"] because day clusters are not visible in counts) still under minus SP["margin"]. Tightening only."""
+    try:
+        mean, se = float(c["mean"]), float(c["se"])
+        up = mean + SP["z"] * se * SP["inflate"]
+        return bool(c["n"] >= SP["pack_n"] and c["days"] >= SP["pack_days"] and c["installs"] >= SP["pack_installs"] and c["agree"] is True
+                    and mean < 0 and up < -SP["margin"]), mean, up
+    except Exception:
+        return False, 0.0, 0.0
+
+
+def sp_skip_cells(now=None):
+    """{(type, league): (n, mean, upper)} the pooled analysis says clearly lose. {} when off, no pack, a stale or bad pack, or any error. The ONLY
+    consumer is `cell_table`, which merges these into the cell skip's table (STRICTER only: a bet from such a cell is left out, apart from the usual
+    recovery share)."""
+    try:
+        b = sp_pack(now)
+        if not b:
+            return {}
+        out = {}
+        for c in b["cells"]:
+            skip, mean, up = sp_pooled_verdict(c)
+            if skip:
+                out[(c["type"], c["league"])] = (c["n"], mean, up)
+        return out
+    except Exception:
+        return {}
+
+
+def sp_view(now=None):
+    """What the Settings card shows: counts and words only (no money). `gave` = the last batch prepared and whether it was sent; `got` = the pack in use
+    (peers as 'installs', never names), the cells it asks the cell skip to leave out, and why a pack was held back."""
+    now = now or time.time()
+    try:
+        on, conf, st = sp_on(), sp_conf(), sp_state()
+        g, r = (st.get("gave") if isinstance(st.get("gave"), dict) else {}), (st.get("got") if isinstance(st.get("got"), dict) else {})
+        hist = [h for h in (st.get("history") or []) if isinstance(h, dict)][-7:]
+        pk = sp_pack(now) if on else None
+        skips = sorted(({"type": k[0], "league": k[1], "n": v[0]} for k, v in sp_skip_cells(now).items()), key=lambda x: (x["league"], x["type"]))
+        linked = bool(conf["remote"] or conf["dir"])
+        why = r.get("why") if r.get("ok") is False and isinstance(r.get("why"), str) else ""
+        if not on:
+            text = "Sharing is off: nothing leaves this computer and the other planners' numbers are not used."
+        elif not linked:
+            text = "Sharing is on, but no shared pool is set up yet, so nothing has left this computer."
+        elif pk:
+            text = "Sharing is on. Pooled numbers from %d planner%s are being used." % (pk["installs"], "" if pk["installs"] == 1 else "s")
+        else:
+            text = "Sharing is on. No pooled numbers are in use right now, so only your own results count."
+        return {"on": on, "linked": linked, "text": text,
+                "gave": {"at": g.get("at"), "sent": bool(g.get("sent")), "cells": g.get("cells") or [], "ticks": g.get("ticks") or 0, "games": g.get("games") or 0,
+                         "week_cells": sum(h.get("cells", 0) for h in hist), "week_ticks": sum(h.get("ticks", 0) for h in hist)},
+                "got": {"at": r.get("at"), "installs": pk["installs"] if pk else 0, "cells_in_pack": len(pk["cells"]) if pk else 0, "skips": skips,
+                        "held_back": why, "valid_until": pk["valid_until"] if pk else None}}
+    except Exception:
+        return {"on": False, "linked": False, "text": "", "gave": {}, "got": {}}
+
+
+def sp_tick(now=None):
+    """One pass: prepare and send, fetch and check. Never raises, takes none of the money locks, never touches an order."""
+    try:
+        with SP_RUN["lock"]:      # the nightly analysis (below) holds this too: never two git runs in the pool folder at once
+            ex = sp_export(now)
+            return sp_sync(now, ex) if ex else {"sent": False, "got": False, "why": "nothing to share"}
+    except Exception:
+        return {"sent": False, "got": False, "why": "error"}
+
+
+def sp_loop(stop):
+    stop.wait(SP["first"])
+    while not stop.is_set():
+        sp_tick()
+        stop.wait(SP["every"])
+
+
+def sp_start():
+    """Start the hourly pass in its own low-priority thread (the recorder's pattern: no money locks, no order path). Not on the Pi."""
+    try:
+        if ROLE_BACKUP:
+            return False
+        if SP_RUN["thread"] is not None and SP_RUN["thread"].is_alive():
+            return True
+        SP_RUN["stop"] = threading.Event()
+        SP_RUN["thread"] = threading.Thread(target=sp_loop, args=(SP_RUN["stop"],), daemon=True, name="shared-pool")
+        SP_RUN["thread"].start()
+        return True
+    except Exception:
+        return False
+
+
+# ---- Nightly pool analysis (docs/SHARED_POOL.md; Pete's decision D6). ONE computer (the analysis host: setting `pool_analysis_host` is a clean True, default
+# False, so a friend's install never runs it) runs `tools/pool_analyze.py` about once a day, in a separate low-priority process (`nice`, a time limit, `-I`),
+# started by a daemon thread in the live engine copy only. It signs the pack with the analyst key and writes it to the pool's pack folder (the tool does
+# that with a temp file and a rename, never through a link); the hourly `sp_sync` then hands it to the other planner. Kill switch `pool_analysis_off`
+# (default False = on; True, junk or an unreadable settings file = no run). Fail closed: no tool, no key, no pool, a second copy already running, a
+# timeout or any error = no new result, the previous pack simply ages out at its own `valid_until` (nothing is deleted). The thread never takes a money
+# lock, never touches an order, and only holds the pool lock the hourly sync uses. What comes back still goes ONLY through `cell_table`, which can only ADD
+# skips. The log line and the state file carry counts only: never a balance, key, stake, a pseudonym or any identity.
+PA = {"hour": 9, "jitter": 2700, "every": 600, "first": 300, "timeout": 900, "retry": 3 * 3600, "max_tries": 3, "nice": 10, "lock_wait": 120}
+PA_RUN = {"stop": None, "thread": None}
+PA_COUNTS = re.compile(r"^RESULT pool_pack installs=(\d{1,9}) cells=(\d{1,9}) losing_agreed=(\d{1,9}) files_ignored=(\d{1,9}) valid_days=\d{1,4}\s*$", re.M)
+PA_WRITTEN = re.compile(r"^RESULT pool_pack written\s*$", re.M)
+PA_PENDING = re.compile(r"^RESULT pending_approval (\S{1,4000}) ", re.M)
+
+
+def pa_off_ok():
+    """True only when the kill switch `pool_analysis_off` is cleanly off (key missing or False). True, junk or unreadable = no run."""
+    try:
+        return kill_allows("pool_analysis_off") is True
+    except Exception:
+        return False
+
+
+def pa_is_host():
+    """True only when `pool_analysis_host` is literally True in the settings (a string, 1 or junk is NOT the host; unreadable = not the host)."""
+    try:
+        d = {}
+        if os.path.exists(MAIN_SAVED):
+            with open(MAIN_SAVED, encoding="utf-8") as f:
+                d = json.load(f)
+            if not isinstance(d, dict):
+                return False
+        return (d["pool_analysis_host"] if "pool_analysis_host" in d else CFG.get("pool_analysis_host", False)) is True
+    except Exception:
+        return False
+
+
+def pa_conf():
+    """{"tool": path, "key": path} from combo_sharedpool.json (`analysis_tool`, `analysis_key`; the key defaults to ~/combo_analyst.key). Blank when junk."""
+    d = load_json_dict(os.path.join(HERE, "combo_sharedpool.json"))
+    out = {}
+    for k, name, dflt in (("tool", "analysis_tool", ""), ("key", "analysis_key", "~/combo_analyst.key")):
+        v = d.get(name) if isinstance(d, dict) else None
+        v = os.path.expanduser(v if isinstance(v, str) and v.strip() and len(v) < 1000 and "\0" not in v else dflt)
+        out[k] = v if v and os.path.isabs(v) else ""
+    return out
+
+
+def _pa_regular(path, private=False):
+    """True for a real file (never a link, FIFO or device); a private file must also be closed to group and others."""
+    import stat as _stat
+    try:
+        st = os.lstat(path)
+        return _stat.S_ISREG(st.st_mode) and not (private and st.st_mode & 0o077)
+    except OSError:
+        return False
+
+
+def pa_state():
+    d = load_json_dict(os.path.join(sp_home(), "analysis_state.json"))
+    return d if isinstance(d, dict) else {}
+
+
+def pa_due(now, st=None):
+    """PURE-ish. True when today's (UTC) run has not succeeded yet, the day's jittered start time has passed, and the retry spacing and daily try limit allow."""
+    try:
+        st = pa_state() if st is None else st
+        day = time.strftime("%Y-%m-%d", time.gmtime(now))
+        if st.get("ok_day") == day:
+            return False
+        start = __import__("calendar").timegm(time.strptime(day, "%Y-%m-%d")) + PA["hour"] * 3600 + random.Random("pool-analysis|" + day).randrange(PA["jitter"])
+        if now < start:
+            return False
+        if st.get("try_day") == day:
+            tries, last = st.get("tries"), st.get("try_at")
+            if not isinstance(tries, int) or not isinstance(last, (int, float)) or tries >= PA["max_tries"] or 0 <= now - last < PA["retry"]:
+                return False
+        return True
+    except Exception:
+        return False
+
+
+def pa_gate(now=None):
+    """(ok, reason): every condition that must hold before a run. Fail closed."""
+    if ROLE_BACKUP:
+        return False, "backup copy"
+    if not pa_off_ok():
+        return False, "switch off"
+    if not sp_on():
+        return False, "sharing off"
+    if not pa_is_host():
+        return False, "not the host"
+    return True, ""
+
+
+def _pa_root():
+    """The pool folder the tool should analyse: this install's clone of the pool (remote transport) or the shared folder (dir transport), else ''."""
+    conf = sp_conf()
+    if conf["remote"]:
+        repo = os.path.join(sp_home(), "repo")
+        return repo if os.path.isdir(os.path.join(repo, ".git")) and not os.path.islink(repo) else ""
+    return conf["dir"] if conf["dir"] and os.path.isdir(conf["dir"]) and not os.path.islink(conf["dir"]) else ""
+
+
+def _pa_lock():
+    """An exclusive non-blocking lock on a file under the pool home (covers the other engine copies and any second process). fd or None."""
+    try:
+        import fcntl
+        os.makedirs(sp_home(), exist_ok=True)
+        fd = os.open(os.path.join(sp_home(), "analysis.lock"), os.O_WRONLY | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0), 0o600)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return fd
+        except OSError:
+            os.close(fd)
+            return None
+    except Exception:
+        return None
+
+
+def _pa_note(rec, now, why, counts=None, pushed=None):
+    """Write the state record (counts and plain words only) and the one log line. Never raises."""
+    try:
+        day = time.strftime("%Y-%m-%d", time.gmtime(now))
+        st = pa_state()
+        st = {k: v for k, v in st.items() if k in ("ok_day", "ok_at", "installs", "cells", "losing_agreed", "ignored", "pending", "pushed", "try_day", "tries")}
+        tries = (st.get("tries") if st.get("try_day") == day and isinstance(st.get("tries"), int) else 0) + (0 if why == "not due" else 1)
+        st.update(try_day=day, try_at=int(now), tries=tries, last_why=why)
+        if counts:
+            st.update(ok_day=day, ok_at=int(now), installs=counts[0], cells=counts[1], losing_agreed=counts[2], ignored=counts[3], pending=counts[4], pushed=bool(pushed))
+        save_json(os.path.join(sp_home(), "analysis_state.json"), st)
+        if counts:
+            console_note("pool analysis: ok installs=%d cells=%d losing_agreed=%d ignored=%d pending=%d%s" % (counts + (("" if pushed is not False else " (not pushed)"),)))
+        else:
+            console_note("pool analysis: no new result (" + why + ")")
+    except Exception:
+        pass
+
+
+def _pa_tool_ok(tool, root):
+    """The analysis tool is trusted only if: a real file (no link) named pool_analyze.py, owned by this user, not writable by group or others, in a folder
+    that is also ours and not group/other-writable (and no link), and NOT inside the pool folder or the pool home (anyone who can write the pool must not
+    be able to swap the program that signs for it)."""
+    try:
+        import stat as _stat
+        if not tool or os.path.basename(tool) != "pool_analyze.py" or not _pa_regular(tool):
+            return False
+        me = os.getuid()
+        st = os.lstat(tool)
+        d = os.path.dirname(tool)
+        ds = os.lstat(d)
+        if st.st_uid != me or st.st_mode & 0o022 or not _stat.S_ISDIR(ds.st_mode) or ds.st_uid != me or ds.st_mode & 0o022:
+            return False
+        real = os.path.realpath(tool)
+        for bad in (root, sp_home(), sp_conf()["dir"]):
+            if bad:
+                b = os.path.realpath(bad)
+                if real == b or real.startswith(b.rstrip(os.sep) + os.sep):
+                    return False
+        return True
+    except Exception:
+        return False
+
+
+def _pa_env():
+    """A minimal environment for the analysis process: no tokens, no inherited settings; only what python, git and ssh need."""
+    env = {"PATH": "/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin:/usr/local/bin", "HOME": os.path.expanduser("~"), "LANG": "C.UTF-8", "GIT_TERMINAL_PROMPT": "0"}
+    if os.environ.get("SSH_AUTH_SOCK"):
+        env["SSH_AUTH_SOCK"] = os.environ["SSH_AUTH_SOCK"]
+    return env
+
+
+def _pa_spawn(argv, timeout):
+    """Run the tool in its OWN process group; on timeout kill the whole group (a git child must not outlive the pool lock). (returncode, stdout)."""
+    import subprocess
+    import signal
+    proc = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, cwd=sp_home(), stdin=subprocess.DEVNULL, env=_pa_env(),
+                            start_new_session=True)
+    try:
+        out, _ = proc.communicate(timeout=timeout)
+        return proc.returncode, out or ""
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except Exception:
+            pass
+        try:
+            proc.communicate(timeout=10)
+        except Exception:
+            pass
+        raise
+
+
+def pa_run(now=None, runner=None):
+    """One analysis run, gated and fail-closed. Returns {"ran": bool, "ok": bool, "why": plain word}. `runner(argv, timeout)` -> (returncode, stdout)
+    is a test hook; the real one starts the tool in its own process at low priority."""
+    import subprocess
+    now = now or time.time()
+    res = {"ran": False, "ok": False, "why": ""}
+    fd = None
+    got = False
+    try:
+        ok, why = pa_gate(now)
+        if not ok:
+            res["why"] = why
+            return res
+        conf = pa_conf()
+        tool, keyf, root = conf["tool"], conf["key"], _pa_root()
+        if not _pa_tool_ok(tool, root):
+            res["why"] = "no analysis tool"
+        elif not keyf or not _pa_regular(keyf, private=True):
+            res["why"] = "no analyst key"
+        elif not root:
+            res["why"] = "no pool"
+        if res["why"]:
+            _pa_note(res, now, res["why"])
+            return res
+        fd = _pa_lock()
+        if fd is None:
+            res["why"] = "already running"
+            return res
+        got = SP_RUN["lock"].acquire(timeout=PA["lock_wait"])    # the hourly sync is mid-run: wait a little, then give up for now
+        if not got:
+            res["why"] = "pool busy"
+            _pa_note(res, now, res["why"])
+            return res
+        argv = [sys.executable, "-I", tool, "--pool", root, "--key", keyf] + (["--push"] if sp_conf()["remote"] else [])
+        nice = shutil.which("nice")
+        if nice and runner is None:
+            argv = [nice, "-n", str(PA["nice"])] + argv
+        res["ran"] = True
+        if runner is None:
+            runner = _pa_spawn
+        try:
+            rc, out = runner(argv, PA["timeout"])
+        except subprocess.TimeoutExpired:
+            res["why"] = "timed out"
+            _pa_note(res, now, res["why"])
+            return res
+        m, written = PA_COUNTS.search(out or ""), PA_WRITTEN.search(out or "")
+        pending = 0
+        for p in PA_PENDING.findall(out or ""):
+            pending += len([x for x in p.split(",") if x])
+        pushed = "PUSH FAILED" not in (out or "")
+        if not m or not written or rc not in (0, 1) or (rc == 1 and pushed):
+            res["why"] = "tool failed"
+            _pa_note(res, now, res["why"])
+            return res
+        counts = tuple(int(x) for x in m.groups()) + (pending,)
+        pk = _sp_read_pack(root)       # the same signature check every install uses: a pack signed by any other key than the pinned one is simply not used
+        if pk is None:
+            res["why"] = "pack unreadable"
+            _pa_note(res, now, res["why"])
+            return res
+        if not sp_import_pack(None, now, data=pk).get("ok"):
+            res["why"] = "pack refused"      # not marked done: status and retries stay honest
+            _pa_note(res, now, res["why"])
+            return res
+        res.update(ok=True, why="ok")
+        _pa_note(res, now, "ok", counts, pushed)
+        return res
+    except Exception as err:
+        res["why"] = "error"
+        try:
+            console_note("pool analysis: no new result (" + type(err).__name__ + ")")
+        except Exception:
+            pass
+        return res
+    finally:
+        if got:
+            SP_RUN["lock"].release()
+        if fd is not None:
+            try:
+                os.close(fd)      # closing the file drops the flock
+            except OSError:
+                pass
+
+
+def pa_tick(now=None):
+    """One look: run when due and allowed. Never raises, never blocks the engine (own thread), never takes a money lock."""
+    try:
+        now = now or time.time()
+        if not pa_gate(now)[0] or not pa_due(now):
+            return {"ran": False, "ok": False, "why": "not due"}
+        return pa_run(now)
+    except Exception:
+        return {"ran": False, "ok": False, "why": "error"}
+
+
+def pa_loop(stop):
+    stop.wait(PA["first"] + random.random() * 120)
+    while not stop.is_set():
+        pa_tick()
+        stop.wait(PA["every"])
+
+
+def pa_start():
+    """Start the nightly-analysis watcher in its own daemon thread (same pattern as `sp_start`). Not on the Pi. It does nothing unless this install is the host."""
+    try:
+        if ROLE_BACKUP:
+            return False
+        if PA_RUN["thread"] is not None and PA_RUN["thread"].is_alive():
+            return True
+        PA_RUN["stop"] = threading.Event()
+        PA_RUN["thread"] = threading.Thread(target=pa_loop, args=(PA_RUN["stop"],), daemon=True, name="pool-analysis")
+        PA_RUN["thread"].start()
+        return True
+    except Exception:
         return False
 
 
