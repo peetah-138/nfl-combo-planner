@@ -12,6 +12,8 @@ nfl_combo_planner.py), and the rows are chosen by the SAME rule the engine's bra
 null, newest SB["rows"] by time. League is `bet_key([ticker])`. Open, void and unfinished harvest sales are only counted, never scored.
 Per finished sale: delta = (what the sale kept after Kalshi's rounded fee - what holding paid) / cost. Above 0 the harvest beat waiting.
 
+--engine runs the given Python file (the engine copy is executed to load its maths): only point it at a file you trust.
+
 Ends with RESULT lines: spring_counts, spring_pool, spring_verdict (COLLECTING | BEATS_HOLDING | LEAKING | EVEN).
 """
 import argparse
@@ -39,7 +41,8 @@ def load_engine(path=None):
     dst = os.path.join(tmp, "engine_copy.py")
     shutil.copyfile(src, dst)
     home = os.environ.get("COMBOWATCH_HOME")
-    os.environ["COMBOWATCH_HOME"] = tempfile.mkdtemp(prefix="sbr_home_")
+    fake_home = tempfile.mkdtemp(prefix="sbr_home_")
+    os.environ["COMBOWATCH_HOME"] = fake_home
     spec = importlib.util.spec_from_file_location("spring_brake_engine_copy", dst)
     mod = importlib.util.module_from_spec(spec)
     sys.modules["spring_brake_engine_copy"] = mod
@@ -55,6 +58,7 @@ def load_engine(path=None):
     def cleanup():
         sys.modules.pop("spring_brake_engine_copy", None)
         shutil.rmtree(tmp, ignore_errors=True)
+        shutil.rmtree(fake_home, ignore_errors=True)
     return mod, cleanup
 
 
@@ -114,7 +118,7 @@ def build(rows, E, more=None):
 
 def render(rep):
     c, t = rep["counts"], rep["table"]
-    lines = ["Profit harvest vs holding to settlement: %d harvest sales, %d scored, %d not finished, %d void, %d unscorable." %
+    lines = ["Profit harvest vs holding to settlement: %d harvest sales, %d scored, %d not finished or older than the newest 400, %d void, %d unscorable." %
              (c["sales"], c["scored"], c["open"], c["void"], c["unscorable"])]
     if c["scored"]:
         lines.append("Scored: the harvest beat waiting %d times, gave up money %d times, even %d." % (c["beat_holding"], c["gave_up"], c["even"]))

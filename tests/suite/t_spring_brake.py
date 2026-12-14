@@ -234,7 +234,10 @@ def battery_part(M, flags):
     whole = run(None)
     A(len(whole) == 1 and whole[0].get("spring") is True and not whole[0].get("frac") and whole[0]["pays"] == 10.0)       # 1 a whole fill is recorded as before
     part = run(4)
-    A(len(part) == 1 and part[0].get("spring") is True and abs(part[0]["frac"] - 0.4) < 1e-9 and part[0]["pays"] == 4 and abs(part[0]["offer"] - 2.0) < 1e-9 and abs(part[0]["cost"] - 1.6) < 1e-9)   # 2 a part fill says what left
+    A(len(part) == 1 and part[0].get("spring") is True and abs(part[0]["frac"] - 0.4) < 1e-9 and part[0]["pays"] == 10.0 and abs(part[0]["offer"] - 2.0) < 1e-9 and abs(part[0]["cost"] - 4.0) < 1e-9)   # 2 the house layout: offer = the part, pays and cost = the full position
+    pr = dict(part[0], chance=0.40, ask=0.53)
+    ex = M.knob_sale_expect(dict(pr, kind="single"))
+    A(abs(pr["pays"] * pr["frac"] - 4.0) < 1e-9 and abs(pr["cost"] * pr["frac"] - 1.6) < 1e-9 and ex is not None and abs(ex[0] - 1.93) < 0.02 and abs(ex[1] - 1.47) < 0.03)   # 2b readers that multiply by frac see the true 4 contracts, not 1.6
     row = dict(offer=part[0]["offer"], cost=part[0]["cost"], pays=part[0]["pays"], frac=part[0]["frac"], outcome="won")
     A(M.spring_sale_delta(row) is None and M.spring_sale_delta(dict(row, frac=1.0)) is not None)                        # 3 and it is never scored as a whole sale
     return res
@@ -278,6 +281,7 @@ MUT = {
     "a lost pick counted as paid": ('held = float(pays) if r["outcome"] == "won" else 0.0', 'held = float(pays)'),
     "unfinished (not done) sales scored": ("and outcome in ('won','lost') and done is not null order", "and outcome in ('won','lost') order"),
     "part fill recorded as a whole sale": ('if sold and rec.get("spring") and x.get("n") and sold < x["n"] - 1e-6:', 'if False:'),
+    "part row scaled twice (pays and cost cut to the part)": ('"offer": round(sold * bid, 2)}', '"offer": round(sold * bid, 2), "pays": sold, "cost": round((x.get("cost") or 0) * sold / x["n"], 2)}'),
     "words use the raw mean": ('m = t["pool"].get("hat") or 0.0', 'm = t["pool"].get("mean") or 0.0'),
     "words ignore the kill switch": ('        if not bars_spring_on():\n            return "The profit harvest is switched off', '        if False:\n            return "The profit harvest is switched off'),
     "part sales scored as whole": ("or abs(fr - 1.0) > 1e-6 ", " "),

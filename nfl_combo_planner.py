@@ -9945,8 +9945,8 @@ def smart_sell_singles():
         sold, err = sell_single_now(x["t"], side, x["n"], bid)
         result = "sold" if sold else "check" if (err or "").startswith("check:") else "failed"
         _part = {}
-        if sold and rec.get("spring") and x.get("n") and sold < x["n"] - 1e-6:   # a part fill: the row says how much of the position left, so the harvest score skips it (not scored as a whole sale)
-            _part = {"frac": round(max(0.0, min(1.0, sold / x["n"])), 4), "pays": sold, "offer": round(sold * bid, 2), "cost": round((x.get("cost") or 0) * sold / x["n"], 2)}
+        if sold and rec.get("spring") and x.get("n") and sold < x["n"] - 1e-6:   # a part fill: the row says how much of the position left (same layout as the combo part sales), so the harvest score skips it (not scored as a whole sale)
+            _part = {"frac": round(max(0.0, min(1.0, sold / x["n"])), 4), "offer": round(sold * bid, 2)}   # the house layout: offer = the part sold, pays and cost = the FULL position, frac = the share sold (readers multiply by frac)
         log_decision(dict(rec, result=result, note=(err or f"{sold:g} sold")[:140], **_part))
         if result == "failed":
             sell_backoff_note(x["t"], side, whole, rec, err, bid=bid)
