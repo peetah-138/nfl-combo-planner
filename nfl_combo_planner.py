@@ -62305,6 +62305,55 @@ def rts_quiet(now):
         return False
 
 
+def rts_quiet_cause(now):
+    """Why rts_quiet is True, in one word, for the counter only ('cooldown', 'balance_wait', 'balance_read', 'money_prio'; '' when not quiet). It decides nothing:
+    rts_quiet is the gate. Never raises."""
+    try:
+        if not rts_all_on(now):
+            return ""
+        if acct_cooldown_left() > 0:
+            return "cooldown"
+        if BAL_COOL["until"] > time.monotonic():
+            return "balance_wait"
+        if _BAL_FLIGHT.locked():
+            return "balance_read"
+        return "money_prio" if money_prio_active() else ""
+    except Exception:
+        return ""
+
+
+def rts_quiet_count(cause):
+    """Count one quiet pass by its cause (RTS_ST['quiet_by']) and say so in the log every 20th quiet pass: how often the money path or a cooldown held this
+    module back, so the placement it lost can be measured. Counts only, no amounts. Never raises."""
+    try:
+        by = RTS_ST.setdefault("quiet_by", {})
+        by[cause] = by.get(cause, 0) + 1
+        n = sum(by.values())
+        if n % 20 == 1:
+            console_note("resting sells: %d quiet passes so far (%s)" % (n, ", ".join("%s %d" % (k, v) for k, v in sorted(by.items()))))
+    except Exception:
+        pass
+
+
+def rts_down_rank(tr, d, pos, now, cap_hit):
+    """0 for an order with a hazard reason to come down (the position is gone or smaller, tripped, Pause, the cash-out limit used up, a switch off), 1 for one whose
+    ONLY reason is that its own time is up (it also expires on Kalshi by itself). When a 429 or the per-pass cap lets only one take-down through, the hazards go first. Never raises."""
+    try:
+        if not (tr.get("exp") and now >= float(tr["exp"])):
+            return 0
+        if d.get("tripped") or trading_paused() or not rts_on(now) or not CFG.get("auto_sell") or cap_hit:
+            return 0
+        if tr.get("src") == "posterior" and not rts_all_on(now):
+            return 0
+        if pos is not None:
+            p = pos.get(tr["tk"])
+            if not p or p["n"] < float(tr.get("n") or 0) - float(tr.get("filled") or 0) - 1e-9:
+                return 0
+        return 1
+    except Exception:
+        return 0
+
+
 def rts_pass(now=None):
     """One round: manage every waiting order, reconcile with Kalshi (always at start), the opposite-bet check, the combo probe, then look for a new one.
     Never raises. Returns the number of placements tried."""
@@ -62315,6 +62364,8 @@ def rts_pass(now=None):
         except LttStateUnreadable:
             return 0
         quiet = rts_quiet(now)                                             # Kalshi is rate-limiting the account (or the sizing read is waiting): only TAKE-DOWNS and the opposite-bet check run; no polls, re-prices, reconcile or new asks
+        if quiet:
+            rts_quiet_count(rts_quiet_cause(now))
         live = rts_state_live(d)
         pos = None
         if live or (d["orders"] and now - RTS_ST.get("last_trip", 0) > 60):
@@ -62332,6 +62383,13 @@ def rts_pass(now=None):
         if all_on and items:                                               # the take-down cap must not always spare the same orders: start where the last pass stopped
             k = int(RTS_ST.get("rot", 0)) % len(items)
             items = items[k:] + items[:k]
+        if all_on and items:                                               # only so many take-downs go out per pass (and none after a 429): orders with a real hazard first, then those whose time is merely up
+            try:
+                lim = auto_cap_limit()
+                cap_hit = lim is not None and sold_today() + len(items) > lim - rts_cap_reserve(lim)
+            except Exception:
+                cap_hit = True
+            items.sort(key=lambda it: rts_down_rank(it[1], d, pos, now, cap_hit))
         for coid, tr in items:
             try:
                 if tr.get("state") == "resting":

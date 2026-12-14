@@ -64,6 +64,8 @@ def build(E):
             BR["cancel_tried"].append(path.rsplit("/", 1)[-1])
             if BR["cancel_err"]:
                 raise BR["cancel_err"]
+            if BR.get("cancel_resp") is not None:
+                E._order_fail(BR["cancel_resp"], "cancel")                  # a real response through the real failure path
             oid = path.rsplit("/", 1)[-1]
             BR["cancels"].append(oid)
             if BR["fill_on_cancel"] and BR["orders"][oid]["status"] == "resting":          # the order filled just as we asked to cancel it
@@ -391,7 +393,61 @@ def scenarios(E, label):
     BR["cancel_err"] = E429("slow down"); F["paused"] = True; BR["cancel_tried"] = []
     E.rts_pass(now + 10)
     R["stop_take_downs_after_429"] = len(BR["cancel_tried"]) == 1
+    # the 429 flag is per pass: after a 429 pass, the next pass (no error now) takes down every remaining order
+    reset(); F["held"] = held(T, T2, T3)
+    for i in range(4):
+        E.rts_pass(now + i)
+    BR["cancel_err"] = E429("slow down"); F["paused"] = True
+    E.rts_pass(now + 10)
+    BR["cancel_err"] = None
+    E.rts_pass(now + 11)
+    R["pass_429_resets_each_pass"] = len(BR["cancels"]) == 3 and len(live(E)) == 0 and not E.RTS_ST["pass_429"]
+    # a REAL 429 response (Retry-After header) through _order_fail starts the shared cooldown with that Retry-After
+    import requests
+    def resp429(ra=None):
+        r = requests.Response(); r.status_code = 429; r._content = b'{"error":{"code":"too_many_requests","message":"slow"}}'
+        if ra is not None:
+            r.headers["Retry-After"] = ra
+        return r
+    try:
+        E._order_fail(resp429("7"), "cancel")
+        got = None
+    except Exception as err:
+        got = getattr(err, "retry_after", "missing")
+    try:
+        E._order_fail(resp429(), "cancel")
+        got0 = "none-raised"
+    except Exception as err:
+        got0 = getattr(err, "retry_after", "missing")
+    R["order_fail_captures_retry_after"] = got == "7" and got0 is None
+    del started[:]
+    reset(); E.rts_pass(now)
+    BR["cancel_resp"] = resp429("45"); F["paused"] = True; E.rts_pass(now + 1)
+    R["real_429_response_carries_retry_after"] = started == ["45"]
     E.acct_cooldown_start = real_start
+    # when only one take-down goes out, an order with a hazard comes before one whose time is merely up
+    reset(); F["held"] = held(T, T2); E.RTS["down_per_pass"] = 1
+    for i in range(3):
+        E.rts_pass(now + i)
+    ords = E.rts_load()["orders"]
+    first, second = list(ords)[:2]
+    ords_tk = {k: v["tk"] for k, v in ords.items()}
+    def exp_first(d):
+        d["orders"][first]["exp"] = 1.0                         # the first one's time is up (long ago)
+    E.rts_mut(exp_first)
+    F["held"] = [h for h in F["held"] if h["ticker"] == ords_tk[first]]         # the second one's position is gone: a hazard
+    BR["cancels"].clear(); BR["cancel_tried"] = []
+    E.rts_pass(now + 20)
+    byoid = {v["oid"]: k for k, v in E.rts_load()["orders"].items()}
+    R["hazard_before_time_up"] = len(BR["cancel_tried"]) == 1 and byoid.get(BR["cancel_tried"][0]) == second
+    # the quiet passes are counted by cause
+    reset(); E.rts_pass(now)
+    E.RTS_ST["quiet_by"] = {}
+    F["cool"] = 30; E.rts_pass(now + 1); F["cool"] = 0
+    E.money_prio_note(30); E.rts_pass(now + 2)
+    qb = E.RTS_ST.get("quiet_by", {})
+    R["quiet_passes_counted_by_cause"] = qb.get("cooldown") == 1 and qb.get("money_prio") == 1
+    E.PRIO["until"] = 0.0
     reset(); F["held"] = held(T, T2, T3, "KXNBAGAME-26NOV19AAABBB-AAA"); E.RTS["down_per_pass"] = 2
     for i in range(5):
         E.rts_pass(now + i)
@@ -563,6 +619,10 @@ MUT = [
     ("the quiet writes ignore the switch", "(getattr(_RTS_QUIET, \"on\", False) and rts_all_on(time.time()))", "getattr(_RTS_QUIET, \"on\", False)", ("off_rts_write_holds_recorders_as_before",)),
     ("a cooldown check ahead of the switch-off trip", "        if not rts_all_on(now):\n            rts_trip(what, now)\n            return\n        if acct_cooldown_left() > 0:", "        if acct_cooldown_left() > 0:\n            return\n        if not rts_all_on(now):\n            rts_trip(what, now)\n            return\n        if False:", ("off_failed_take_down_in_cooldown_trips",)),
     ("take-downs keep going after a 429", "RTS_ST.get(\"pass_429\") or ", "", ("stop_take_downs_after_429",)),
+    ("the 429 flag is never reset per pass", "        RTS_ST[\"pass_429\"] = False\n        ctx = ", "        ctx = ", ("pass_429_resets_each_pass",)),
+    ("no Retry-After captured from a 429 response", "            err.retry_after = (getattr(r, \"headers\", None) or {}).get(\"Retry-After\")", "            err.retry_after = None", ("order_fail_captures_retry_after", "real_429_response_carries_retry_after")),
+    ("time-is-up orders are not put last", "            items.sort(key=lambda it: rts_down_rank(it[1], d, pos, now, cap_hit))", "            pass", ("hazard_before_time_up",)),
+    ("quiet passes are not counted", "            rts_quiet_count(rts_quiet_cause(now))", "            pass", ("quiet_passes_counted_by_cause",)),
     ("take-down start never rotates", "            RTS_ST[\"rot\"] = int(RTS_ST.get(\"rot\", 0)) + int(ctx.get(\"down_tried\", 0))", "            pass", ("take_down_start_rotates",)),
     ("the take-down cap applies with the switch off", "\"down_left\": RTS[\"down_per_pass\"] if all_on else 10 ** 9}", "\"down_left\": RTS[\"down_per_pass\"]}", ("off_has_no_take_down_cap",)),
     ("own 429 starts a cooldown with the switch off", "if rts_all_on(now) and (getattr(err, \"status\", None) == 429", "if (getattr(err, \"status\", None) == 429", ("off_own_429_no_cooldown",)),
