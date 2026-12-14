@@ -5030,8 +5030,13 @@ def webapp_main():
             log("friend setup finish", "ok" if ok else "refused", "auto on" if extra.get("auto") else "auto off")
             return dict(extra, ok=ok, msg=msg, friend=A.fw_view())
         if a == "friend_share_set":
-            if not A.fw_state()["friend"]:
+            if not local:
+                return {"ok": False, "msg": "For safety, sharing is switched on the Mac itself, not from a phone."}
+            st = A.fw_state()
+            if not st["friend"]:
                 return {"ok": False, "msg": "Not a friend setup."}
+            if not st["done"]:
+                return {"ok": False, "msg": "Finish the first-run setup first."}
             val = A.fw_share_set(d.get("on") is True)
             log("friend sharing", "on" if val else "off")
             return {"ok": True, "msg": "Sharing is ON." if val else "Sharing is OFF.", "share": val}
@@ -6101,7 +6106,7 @@ def ns_shadow_loop(odds, every=120):
 
 
 def c15_shadow_loop(odds, every=5):
-    """Measure only: note Kalshi's public 15-minute commodity up/down prices every ~15 s while a window is open, then the settled
+    """Measure only: note Kalshi's public 15-minute commodity up/down prices about every 8-12 s for gold and 10-20 s for the others (incl. jitter) while a window is open, then the settled
     answer (engine `c15_*`). Public market reads only, no lock held, no account, no order. Every failure is swallowed: nothing here
     can touch a decision, an order or a page. Nothing but tools/commodity15_report.py reads what it writes."""
     time.sleep(230)

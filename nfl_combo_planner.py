@@ -28469,6 +28469,34 @@ def _fw_write_private(path, data):
         f.write(data)
 
 
+def _fw_shred(path):
+    """Best effort secure delete of a private key copy: overwrite with zeros, flush, then unlink. Never raises."""
+    try:
+        if os.path.islink(path):
+            os.unlink(path)
+            return
+        n = os.path.getsize(path)
+        with open(path, "r+b") as f:
+            f.write(b"\0" * n)
+            f.flush()
+            os.fsync(f.fileno())
+    except OSError:
+        pass
+    try:
+        os.unlink(path)
+    except OSError:
+        pass
+
+
+def _fw_key_parses(data):
+    """True when `data` (bytes) is a private key this app can load."""
+    try:
+        load_private_key(data.decode("utf-8"))
+        return True
+    except Exception:
+        return False
+
+
 def fw_key_save(key_id, pem, test=True, replace=False):
     """Save the key for this Mac (the file only he can read). Kalshi is asked about the NEW key from a side file first; the live key
     file and ID are only swapped in after Kalshi says yes, so a wrong key is never used. After setup is finished a working key is only
@@ -28504,11 +28532,12 @@ def fw_key_save(key_id, pem, test=True, replace=False):
             return False, ("Kalshi didn't accept this key. Check the Key ID matches the key file, and that the key has read and "
                            "write access.")
         return False, "Couldn't reach Kalshi just now, so the key was not saved. Check the internet connection and try again."
-    bak, had_old = real + ".bak", os.path.exists(real)
+    bak, had_old, old_bytes = real + ".bak", os.path.exists(real), b""
     try:
-        if had_old:                                          # the old key is kept (private) so a failed swap, or a replace, can always go back
+        if had_old:                                          # the old key is kept (private) just for the swap, so a failed swap can always go back
             with open(real, "rb") as fo:
-                _fw_write_private(bak, fo.read())
+                old_bytes = fo.read()
+            _fw_write_private(bak, old_bytes)
         os.replace(side, real)
         CFG["kalshi_key_id"] = kid
         save_cfg()
@@ -28519,8 +28548,25 @@ def fw_key_save(key_id, pem, test=True, replace=False):
         print("friend setup: couldn't save the key:", type(err).__name__, flush=True)
         CFG["kalshi_key_id"] = old_id
         try:
-            if had_old and os.path.exists(bak):
-                os.replace(bak, real)                        # the old key file goes back exactly as it was
+            if had_old:
+                good_bak = False
+                try:                                         # a half-written or damaged backup is never put back over a key
+                    with open(bak, "rb") as fb:
+                        bdata = fb.read()
+                    good_bak = bdata == old_bytes and _fw_key_parses(bdata)
+                except OSError:
+                    pass
+                if good_bak:
+                    os.replace(bak, real)                    # the old key file goes back exactly as it was
+                else:
+                    try:
+                        with open(real, "rb") as fr:
+                            cur = fr.read()
+                    except OSError:
+                        cur = b""
+                    if cur != old_bytes:                     # the live file was touched: restore from the copy held in memory
+                        _fw_write_private(real, old_bytes)
+                    _fw_shred(bak)
             elif not had_old:
                 os.unlink(real)
         except OSError:
@@ -28534,6 +28580,8 @@ def fw_key_save(key_id, pem, test=True, replace=False):
         except Exception:
             pass
         return False, "Couldn't save the key on this Mac. Nothing was changed."
+    if had_old:
+        _fw_shred(bak)                                       # the swap is confirmed (the new ID was read back): the old private key is not left on disk
     return True, "Kalshi connected." if test else "Key saved."
 
 
@@ -28620,7 +28668,10 @@ def fw_pool_blocked():
 
 
 def fw_share_set(on):
-    """One tap on/off for sharing, after setup. A non-bool is off."""
+    """One tap on/off for sharing, after setup. A non-bool is off. Before the friend setup is finished it changes nothing (the wizard's
+    own finish is the only way to choose sharing first) and returns False."""
+    if not fw_state()["done"]:
+        return False
     val = on is True
     _fw_update(lambda s: s.update(share=val))
     return val
@@ -62896,10 +62947,13 @@ def pa_run(now=None, runner=None):
         return res
     except Exception as err:
         res["why"] = "error"
-        try:
-            console_note("pool analysis: no new result (" + type(err).__name__ + ")")
-        except Exception:
-            pass
+        if res["ran"]:                  # the tool already ran: count this try (a failed state save or odd output must not re-run every tick all day)
+            _pa_note(res, now, "error")
+        else:
+            try:
+                console_note("pool analysis: no new result (" + type(err).__name__ + ")")
+            except Exception:
+                pass
         return res
     finally:
         if got:
