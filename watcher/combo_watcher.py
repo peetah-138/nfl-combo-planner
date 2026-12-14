@@ -22,7 +22,7 @@ ENGINE = os.path.join(HOME, "engine.py")
 CONF = os.path.join(HOME, "watcher.json")
 REPO = "https://raw.githubusercontent.com/peetah-138/nfl-combo-planner/main/"
 NTFY = os.environ.get("COMBOWATCH_NTFY", "https://ntfy.sh")
-WATCHER_VERSION = "2026.12.13.199"
+WATCHER_VERSION = "2026.12.13.200"
 
 # Settings the phone may change on the watcher. Keys and anything else are never accepted.
 SYNCED = ("fast_score_off", "friend_auto_off", "fullslate", "look_ahead_off", "ltt_sizing_off", "pooled_gate_off", "hedge_share_off", "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "bankroll", "ride", "tp_follow", "tp_auto", "tp_ladder", "refresh_secs", "auto_sell", "auto_cap", "flex_sell", "flex_learn", "flex_backstop", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "resting_take_profit", "resting_all_off", "hold_veto_live", "slate_manage_live", "refused_tol_off", "dd_split_gate", "dd_split_gate_off", "slate_feed_off", "slate_manage_live_off", "live_posterior_off", "live_cut_off", "sell_retry_spring_off", "bars_spring_off", "single_nudge_off", "evidence_pacing_off", "cell_skip_off", "balance_prio_off", "shared_pool_off", "pool_analysis_off", "pool_analysis_host", "thin_edge_record_off", "learned_guards", "mkt_hold",
@@ -5397,6 +5397,7 @@ def webapp_main():
                 on = d.get("on") is True
                 ok, msg, extra = A.fa_set(on, override=d.get("override") is True, reset_brake=d.get("reset_brake") is True,
                                           explicit_on=d.get("turn_on") is True,     # only the Turn on button; Save limits / Reset never switch it on
+                                          risk_ack=d.get("risk_ack") is True,        # a friend copy's first start needs its one tick (the engine checks it)
                                           limits=d.get("limits") if isinstance(d.get("limits"), dict) else None)
                 log("full auto", "ON" if on and ok else "OFF" if ok else "refused", "from the app", ("(override)" if d.get("override") is True and ok and on else ""))
                 return jsonable(dict(extra, ok=ok, msg=msg, full_auto=A.full_auto_view(paused=paused_now(), may_trade=A.can_trade())))
