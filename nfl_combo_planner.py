@@ -2277,11 +2277,39 @@ def account_get(key, key_id, path, params=None):
     r = requests.get(KALSHI + path, params=params or {}, timeout=20, headers={
         "KALSHI-ACCESS-KEY": key_id, "KALSHI-ACCESS-TIMESTAMP": ts,
         "KALSHI-ACCESS-SIGNATURE": sig})
+    if path == "/portfolio/balance":
+        bal_req_note(r.status_code)                       # (#1275) measure only: which caller's balance request was throttled
     deprecation_check(r, path)
     if r.status_code in (401, 403):
         raise PermissionError("Kalshi didn't accept your API key. Check the key ID and private key in settings.")
     r.raise_for_status()
     return r.json()
+
+
+BAL_REQ = {"sizing": [0, 0], "full": [0, 0], "other": [0, 0]}   # (#1275) caller -> [balance requests sent, answered 429] since the last hourly line
+
+
+def bal_req_note(status):
+    """(#1275) MEASURE ONLY. Count one GET /portfolio/balance this process sent, by who asked (the one-request sizing read, the four-request
+    account read, anything else) and whether Kalshi answered 429. Counts only: no key, URL, header or amount. Never raises, changes no state
+    anything decides from."""
+    names = set()
+    try:
+        f = sys._getframe(1)
+        for _ in range(8):
+            if f is None:
+                break
+            names.add(f.f_code.co_name)
+            f = f.f_back
+    except Exception:
+        pass
+    try:
+        who = "sizing" if "balance_for_sizing" in names else "full" if "_fetch_account_read" in names else "other"
+        BAL_REQ[who][0] += 1
+        if status == 429:
+            BAL_REQ[who][1] += 1
+    except Exception:
+        pass
 
 
 def all_positions(key, key_id, strict=False):
@@ -3858,6 +3886,10 @@ def acct_stats_note(kind, now=None):
                 print(f"account reads in the last {int((now - ACCT_STATS['since']) / 60)} min (this copy): {ACCT_STATS['sent']} sent to Kalshi, "
                       f"{ACCT_STATS['guard']} of them guard/sell reads, {ACCT_STATS['cache']} from the cache, "
                       f"{ACCT_STATS['waited']} shared another read's answer", flush=True)
+                if any(v[0] for v in BAL_REQ.values()):      # (#1275) which caller's balance requests Kalshi throttled (counts only)
+                    print("balance requests this hour (sent/429): " + ", ".join(f"{k} {v[0]}/{v[1]}" for k, v in BAL_REQ.items()), flush=True)
+            for v in BAL_REQ.values():
+                v[:] = [0, 0]
             ACCT_STATS.update(sent=0, cache=0, waited=0, guard=0, since=now)
     except Exception:
         pass
@@ -50188,7 +50220,27 @@ CRYP = {"series": {"KXBTCD": "BTC-USD", "KXETHD": "ETH-USD", "KXBTC15M": "BTC-US
         "spot_ttl": 8, "spot_max_age": 30, "spot_timeout": 6, "spot_host": "https://api.exchange.coinbase.com",
         "ua": "combo-planner-recorder/1.0 (read-only public price research)",           # one polite client name, no personal details
         "keep_days": 14, "max_rows": 1_500_000, "spot_max_rows": 150_000, "prune_every": 600, "gap": 0.25,
-        "last": {}, "near": {}, "spot": {}, "spot_saved": {}, "spot_pause": 0.0, "pause_until": 0.0, "errs": 0, "pruned": 0.0, "tbl": None}
+        "last": {}, "near": {}, "spot": {}, "spot_saved": {}, "spot_pause": 0.0, "pause_until": 0.0, "errs": 0, "pruned": 0.0, "tbl": None,
+        "status_every": 300, "status_at": 0.0, "rows_total": 0, "rows_seen": 0, "err_total": 0, "err_seen": 0}   # (#1275) the status line's own counters
+
+
+def cryp_status(now=None, force=False):
+    """(#1275) MEASURE ONLY. The visibility line, at most one per `status_every` s while the recorder is on: rows written since the last
+    line, failed passes since the last line, and the back-off state (resting after a refused read, or yielding to the money path). Counters
+    and clocks of this recorder only: no Kalshi call, no account, no lock. Returns the line or None (off, or not yet due). Never raises."""
+    try:
+        now = time.time() if now is None else now
+        if not cryp_on():
+            return None
+        if not force and 0 <= now - CRYP["status_at"] < CRYP["status_every"]:
+            return None
+        rows, errs = CRYP["rows_total"] - CRYP["rows_seen"], CRYP["err_total"] - CRYP["err_seen"]
+        CRYP["status_at"], CRYP["rows_seen"], CRYP["err_seen"] = now, CRYP["rows_total"], CRYP["err_total"]
+        rest = max(0, int(CRYP["pause_until"] - now))
+        back = f"resting {rest}s after a read problem" if rest else ("yielding to the money path" if shadow_cooling() else "none")
+        return f"crypto recorder: on; rows_last_5m={rows} problems={errs} backoff={back}"
+    except Exception:
+        return None
 
 
 def cryp_on():
@@ -50371,12 +50423,14 @@ def cryp_run(now=None):
                 CRYP["errs"] = 0
             except Exception as err:
                 CRYP["errs"] += 1
+                CRYP["err_total"] += 1
                 CRYP["pause_until"] = now + min(300, 60 * 2 ** (CRYP["errs"] - 1))
                 console_note(f"crypto recorder {s}: {type(err).__name__}")
                 break                                          # a refused read: stop this pass, rest, try again later
             _shadow_sleep(CRYP["gap"] if wall else 0)
     except Exception as err:
         console_note(f"crypto recorder: {type(err).__name__}")
+    CRYP["rows_total"] += n
     return n
 
 

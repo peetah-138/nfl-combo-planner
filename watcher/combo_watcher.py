@@ -6131,6 +6131,7 @@ def crypto_rec_loop(odds, every=10):
     """Measure only: note Kalshi's public crypto threshold-market prices beside the public spot price about once a minute (every 20 s near
     expiry), then the settled answer (engine `cryp_*`). Public reads only, no lock held, no account, no order. Every failure is swallowed:
     nothing here can touch a decision, an order or a page. Nothing but tools/crypto_rec_report.py reads what it writes."""
+    log("crypto recorder: starting; first read in about 4 minutes, then a status line every 5 minutes")     # (#1275)
     time.sleep(260)
     last_resolve = 0
     while True:
@@ -6140,6 +6141,9 @@ def crypto_rec_loop(odds, every=10):
                 n = H.cryp_run()
                 if n:
                     log(f"crypto recorder: recorded {n} row(s)")
+                line = H.cryp_status() if hasattr(H, "cryp_status") else None
+                if line:
+                    log(line)
                 if time.time() - last_resolve > 600:
                     last_resolve = time.time()
                     H.cryp_resolve()
