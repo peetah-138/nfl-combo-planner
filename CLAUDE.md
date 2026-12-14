@@ -7096,6 +7096,83 @@ Kill switches untouched: `friend_auto_off`, `shared_pool_off`, `pool_analysis_of
 
 ROADMAP: none
 
+### Added in release 2026.12.14.203 (folded from docs/changes)
+
+Resolver lock fix (recorder and measure only) plus one money-path change: shared background account reads and a sizing-balance fallback for the overlap base, on by default, kill switch `bal_share_off` (default off = sharing ON).
+
+#### Recorder resolvers no longer hold the history lock for a whole-table scan (issue #1285)
+
+**Section:** Fair prices and data (crypto and Solana/XRP recorders), Account reads
+
+Found in the release 202 review. `cryp_resolve` and `calt_resolve` asked "which closed markets have no answer yet" with one query over the
+whole recorder table (`close_ts < now`, anti-join on the answers, `group by ticker`) through `store_rows`, which holds the shared history lock
+(`_SLOCK`) for the whole read. On a full 4M-row `cryp_tob` that was about 2 s every 10 minutes (and about 1 s on `alt_tob`), and every
+money-path history write (`store_x_strict`) waited behind it. Recorder and measure only; no money-path behaviour changed.
+
+- **`rec_unresolved(tob, res, wm, now, limit, horizon)`**: the one reader both resolvers use. The recorders only write rows for markets closing
+  within `horizon` seconds, so a market closing at or after the resolver's own mark `wm` has a row at or after `wm - horizon - 1 h`. The read walks
+  that window on the existing `ts` index in `REC_SLICE` (6 h) pieces, one short query and one short lock hold each, and never looks back more than
+  `REC_LOOKBACK` (7 days; the resolver marks anything over 3 days old either way). No new index, so nothing to build on an existing 4M-row file
+  at startup (an index build would itself hold the lock for seconds). Same markets, same oldest-first order, same limit as the old query (tested
+  against the old query on a random world).
+- **`rec_advance(...)`** and `CRYP["wm"]` / `CALT["wm"]`: the in-process resolved-up-to mark. After a pass it sits at the oldest market still
+  unanswered (so an unsettled market is asked again until it settles or is marked void at 3 days), at the last close of a full pass, or an hour
+  under now when everything is answered (margin for a late row). Never moves backwards; reset when the tables are opened; a restart starts
+  from the 7-day lookback.
+- **Balance request count (#1275 follow-up):** `_signed` now notes `GET /portfolio/balance` in `bal_req_note` too, so the pots read, the transfer
+  check and the friend key check show in the hourly "balance requests this hour (sent/429)" line under `other`. Counts only; the answer is
+  returned untouched.
+- **Report tools:** `tools/crypto_rec_report.py` and `tools/altcrypto_rec_report.py` no longer load every recorded row into memory. `mark_rows_sql`
+  keeps, in SQL, only the rows `pick` can ever choose (settled markets, within 90 s of the 60/30/10/5 minute marks), streamed through the cursor.
+  The entries and verdict are identical (tested against loading every row).
+- Settings wording: "the app's own price estimate" instead of "the fair-price model" on the Solana/XRP recorder switch.
+
+Tests: `tests/suite/t_recorder_window.py` (oracle against the old query, slice bounds and ts-index plan, mark behaviour, both resolvers end to end,
+`_signed` counting, report equivalence, wording, and mutants for each guarded rule).
+
+#### One full account read shared between the two engine copies; the overlap base falls back to the sizing balance (issue #1287)
+
+**Section:** Account reads, Full auto (money path)
+
+Release 202 on the Air showed the FULL account read (`fetch_account`, the one that asks Kalshi for the balance) being the throttled caller:
+hundreds of balance requests an hour with dozens answered 429, in both app copies. Each of the watcher's two engine copies (E, the live loop, and H,
+the shadow/panel/standing-orders copy) has its own account cache, and they share only the read lock and the 429 cooldown. So when both wanted a
+background read, one waited for the lock and then sent its own read anyway. A 429 on that read left the partial answer (bets in hand, balance
+missing), which is what produced "full auto overlap check couldn't read open bets (no balance for the sizing base)" and "extras skipped".
+
+- **Shared read (`acct_share_publish` / `acct_share_borrow`):** after a good full read a copy offers a private snapshot to the other copy
+  (`ACCT_SHARE`, handed to both by `share_account_cooldown`). A BACKGROUND read (max_age above 0, not urgent, no `since`) in the other copy adopts
+  it instead of sending its own, with the ORIGINAL read stamp (never re-stamped with now) and the positions memory it was read with. It is only
+  borrowed when: the switch is on; it came from the other copy; it is younger than the caller's own max_age; it is newer than the borrower's own
+  cache; no money moved (the in-process generation `ACCT_SHARE["gen"]`, bumped wherever a cache is zeroed, and the cross-process money stamp both
+  unchanged since the read began); and it carries the positions snapshot. The offer and the borrowed copy are deep copies.
+- **Never touched:** guard, sell and take-down reads (urgent, or max_age 0 without `since`) never borrow, never wait longer and never get staler.
+  A `since` read never borrows. The retry/Retry-After, shared cooldown, single-flight, 60 s cache and balance_prio mitigations are unchanged. No
+  limit was raised; the one place a fail-closed bound moved is the overlap base below, which is allowed only beside a fresh combo list.
+- **Overlap base (`strict_balance`):** the strict overlap/killer-overlap base still uses the account cache's balance (read within `CAP_READ_AGE`).
+  When that read is partial (combo list fresh, balance missing), the sizing read's balance (`BAL_CACHE`) is also used if it is within the same
+  `CAP_READ_AGE`, not dropped by a money move and not begun before the last money stamp. It is NEVER used when the account cache's combo list is
+  itself older than `CAP_READ_AGE` or zeroed by a money move (the overlap count is taken from that list, so a fresh balance beside an old list
+  would let a stack past the limit through; found in the release 203 review) and that case fails closed as before. With several figures the SMALLEST is used (a smaller base only makes the overlap rule
+  stricter). Nothing qualifying is still None and the caller fails closed exactly as before. A stale figure is never used past that bound.
+- **Kill switch `bal_share_off`** (default off = sharing ON; True, junk or unreadable settings = old behaviour). Registered in SHARED_KEYS,
+  WATCHER_SYNCED, the watcher's SYNCED and SET_KEYS, the Settings page toggle and the settings defaults. It governs both the shared read and the
+  overlap-base fallback.
+- **Measure:** the hourly account line now has a second line, "full account reads this hour (counts)": reads sent by kind (guard, since,
+  background), reads shared from the other copy, overlap bases taken from the sizing read, and none in bounds, plus the busiest background callers.
+  Counts only, no amounts.
+
+- **Review fixes:** the borrow makes both deep copies FIRST, re-checks the generation and money stamp, then writes the cache and the positions memory;
+  if a sale zeroed the caches during the writes, the borrowed cache, the positions memory and the singles memory are all zeroed so pre-sale
+  positions can never be trusted afterwards. A guard/urgent/max_age 0 read never publishes an offer (it pays no copy cost); only background reads do
+  (about 1.6 ms per 300-bet copy, measured on a synthetic list). With the switch off the offer never pings the hub (the switch is checked before it).
+
+**What this does not fix:** guard reads (about one per live-loop tick when urgent) cannot be reduced without slowing sell checks, which is not
+allowed. The borrower does not receive the other copy's pots/ledger notes. The new hourly line shows what is left after sharing.
+
+Tests: `tests/suite/t_bal_share.py` (real `fetch_account` on two engine copies, the registration, the strict base, the hourly line, 16 mutants
+including a fail-closed-when-stale one).
+
 ### Added in release 2026.12.14.202 (folded from docs/changes)
 
 All recorder, measure-only or wording. No new automatic money movement. New kill switch `altcrypto_rec_off` (default off = recording on).
