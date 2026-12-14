@@ -64,6 +64,7 @@ CFG = {
     "sig_shadow": True,   # record the early-exit test's shadow tables (write-only, nothing reads them); false = off
     "thin_edge_record_off": False,   # KILL SWITCH for the thin-league edge recorder (MEASURE ONLY): default False = recording ON; True, junk or an unreadable settings file = no rows. Kalshi ask/bid/mid beside the sharp-book fair chance for tennis, soccer, UFC and EuroLeague; nothing decides from it.
     "crypto_rec_off": False,   # KILL SWITCH for the crypto minute recorder (MEASURE ONLY): default False = recording ON; True, junk or an unreadable settings file = no request, no row. About once a minute (faster near expiry) Kalshi's public bid/ask/size for BTC and ETH threshold markets beside the public Coinbase spot price, to measure whether cryptofair's fair price beats the market after fees; nothing decides from it.
+    "altcrypto_rec_off": False,   # KILL SWITCH for the Solana/XRP ladder recorder (MEASURE ONLY, issue #1279): default False = recording ON; True, junk or an unreadable settings file = no request, no row
     "polymarket_shadow": True,   # record-only Kalshi vs Polymarket price log (public read-only data; nothing decides from it); false = off
     "nonsports_shadow": True,   # paper-only Bitcoin daily / weekly gas ladder log (public Kalshi prices + settled result; no orders, nothing decides from it); false = off
     "scalp15_record_off": False,   # KILL SWITCH for the 15-minute commodity top-of-book scalp recorder (MEASURE ONLY): default False = recording ON; True, junk or an unreadable settings file = no rows. Public Kalshi bid/ask and sizes every 5-10 s into the commodity-15 top-of-book table; places no order, nothing decides from it.
@@ -334,7 +335,7 @@ PRIMARY_SPORTS = ("nfl", "nba", "nhl", "ncaaf")        # on the sport picker; th
 def sport_rule(ticker, key, default):
     """A betting rule for the sport this pick is in (e.g. soccer's draw-aware thresholds)."""
     return (LEAGUES.get(ticker_sport(ticker)) or LG()).get(key, default)
-SHARED_KEYS = ("fast_score_off", "friend_auto_off", "fullslate", "look_ahead_off", "ltt_sizing_off", "pooled_gate_off", "hedge_share_off", "kalshi_key_id", "odds_key", "bankroll", "auto_cash", "cash_every", "ride", "tp_follow", "tp_auto", "tp_ladder", "watcher_code", "auto_sell", "auto_cap", "flex_sell", "flex_learn", "flex_backstop", "auto_hedge", "hedge_cap", "prefer_hedge", "size_auto", "notify_value", "notify_price", "notify_cash", "notify_news", "killer_mode", "maker_mode", "hub_ui", "refresh_secs", "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "panel_live", "line_model", "tp_v2", "panel_rank_dollars", "idea_bar_strict", "smart_buy_gate", "ideas_shown", "knobs_live", "learned_guards", "mkt_hold", "stop_loss_mode", "overlap_guard", "overlap_n", "overlap_pct", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "resting_take_profit", "resting_all_off", "hold_veto_live", "slate_manage_live", "refused_tol_off", "dd_split_gate", "dd_split_gate_off", "slate_feed_off", "slate_manage_live_off", "live_posterior_off", "live_cut_off", "sell_retry_spring_off", "bars_spring_off", "single_nudge_off", "evidence_pacing_off", "cell_skip_off", "balance_prio_off", "shared_pool_off", "pool_analysis_off", "pool_analysis_host", "thin_edge_record_off", "crypto_rec_off")
+SHARED_KEYS = ("fast_score_off", "friend_auto_off", "fullslate", "look_ahead_off", "ltt_sizing_off", "pooled_gate_off", "hedge_share_off", "kalshi_key_id", "odds_key", "bankroll", "auto_cash", "cash_every", "ride", "tp_follow", "tp_auto", "tp_ladder", "watcher_code", "auto_sell", "auto_cap", "flex_sell", "flex_learn", "flex_backstop", "auto_hedge", "hedge_cap", "prefer_hedge", "size_auto", "notify_value", "notify_price", "notify_cash", "notify_news", "killer_mode", "maker_mode", "hub_ui", "refresh_secs", "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "panel_live", "line_model", "tp_v2", "panel_rank_dollars", "idea_bar_strict", "smart_buy_gate", "ideas_shown", "knobs_live", "learned_guards", "mkt_hold", "stop_loss_mode", "overlap_guard", "overlap_n", "overlap_pct", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "resting_take_profit", "resting_all_off", "hold_veto_live", "slate_manage_live", "refused_tol_off", "dd_split_gate", "dd_split_gate_off", "slate_feed_off", "slate_manage_live_off", "live_posterior_off", "live_cut_off", "sell_retry_spring_off", "bars_spring_off", "single_nudge_off", "evidence_pacing_off", "cell_skip_off", "balance_prio_off", "shared_pool_off", "pool_analysis_off", "pool_analysis_host", "thin_edge_record_off", "crypto_rec_off", "altcrypto_rec_off")
 
 
 def next_league():
@@ -13687,7 +13688,7 @@ def autosell_pass():
 # ---- the Raspberry Pi watcher (see watcher/combo_watcher.py) ----
 NTFY = "https://ntfy.sh"
 WATCHER_SYNCED = ("fast_score_off", "friend_auto_off", "hedge_share_off", "bankroll", "ride", "tp_follow", "tp_auto", "tp_ladder", "refresh_secs", "auto_sell", "auto_cap",
-                  "flex_sell", "flex_learn", "flex_backstop", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "fullslate", "look_ahead_off", "ltt_sizing_off", "pooled_gate_off", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "resting_take_profit", "resting_all_off", "hold_veto_live", "slate_manage_live", "refused_tol_off", "dd_split_gate", "dd_split_gate_off", "slate_feed_off", "slate_manage_live_off", "live_posterior_off", "live_cut_off", "sell_retry_spring_off", "bars_spring_off", "single_nudge_off", "evidence_pacing_off", "cell_skip_off", "balance_prio_off", "shared_pool_off", "pool_analysis_off", "pool_analysis_host", "thin_edge_record_off", "crypto_rec_off", "learned_guards", "mkt_hold",
+                  "flex_sell", "flex_learn", "flex_backstop", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "fullslate", "look_ahead_off", "ltt_sizing_off", "pooled_gate_off", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "resting_take_profit", "resting_all_off", "hold_veto_live", "slate_manage_live", "refused_tol_off", "dd_split_gate", "dd_split_gate_off", "slate_feed_off", "slate_manage_live_off", "live_posterior_off", "live_cut_off", "sell_retry_spring_off", "bars_spring_off", "single_nudge_off", "evidence_pacing_off", "cell_skip_off", "balance_prio_off", "shared_pool_off", "pool_analysis_off", "pool_analysis_host", "thin_edge_record_off", "crypto_rec_off", "altcrypto_rec_off", "learned_guards", "mkt_hold",
                   "auto_hedge", "hedge_cap", "prefer_hedge", "notify_value", "notify_price", "notify_cash", "notify_news",
                   "killer_mode", "maker_mode", "accept_pct", "size_min", "size_max", "budget", "include_live", "live_min",
                   "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "panel_live", "line_model",
@@ -18204,6 +18205,7 @@ def settings_page(all_games, days, counts):
                         + switch("balance_prio_off", "Turn OFF Kalshi rate-limit priority for buying (otherwise the balance for sizing is read with one request, retried within the minute, and the background recorders step aside while a balance, order or sell read goes out; turned off, the old reading and pacing are back. It never changes a size, a cap or a limit)")
                         + switch("thin_edge_record_off", "Turn OFF the thin-league price recorder (otherwise the app notes, a few times a day per game, Kalshi's buy and sell prices beside the sportsbooks' fair chance for tennis, soccer, UFC and EuroLeague, only to measure whether any gap survives fees; it never buys, sells or changes a limit)")
                         + switch("crypto_rec_off", "Turn OFF the crypto price recorder (otherwise the app notes, about once a minute, Kalshi's public buy and sell prices for the Bitcoin and Ether above-or-below markets beside the public Bitcoin and Ether price, only to measure whether any gap survives fees; it never buys, sells or changes a limit, and stores nothing about your account)")
+                        + switch("altcrypto_rec_off", "Turn OFF the Solana and XRP price recorder (otherwise the app notes, about every minute and a half, Kalshi's public buy and sell prices for the Solana and XRP above-or-below markets beside the public Solana and XRP price, only to measure whether any gap survives fees; it never buys, sells or changes a limit, and stores nothing about your account)")
                         + switch("shared_pool_off", "Turn OFF sharing (otherwise this planner and the other one swap anonymous what-worked counts, per league and bet type, plus public-market prices; nothing about your account, money, bets or who you are ever leaves, and the pooled numbers can only make Full auto leave out more losing bet types, never buy more)")
                         + switch("pool_analysis_off", "Turn OFF the nightly pool analysis (otherwise, on the one computer set as the analysis host, a low-priority job runs once a day: it reads the shared pool's counts, signs the day's analysis and puts it back for both planners; with this on it never runs and the last analysis simply expires; it can only make Full auto leave out more losing bet types)")
                         + switch("pool_analysis_host", "This computer runs the nightly pool analysis (leave OFF unless you are the one analyst: it needs the analyst key and the analysis tool on this computer, otherwise it does nothing)")
@@ -50471,6 +50473,263 @@ def cryp_resolve(now=None, limit=200):
         return n
     except Exception as err:
         console_note(f"crypto recorder resolve: {type(err).__name__}")
+        return 0
+
+
+# ================================================================ Solana / XRP ladder recorder (measure only, record only; issue #1279)
+# The twin of the crypto minute recorder above for Kalshi's thinner hourly "above X at the close" ladders: KXSOLD (Solana) and KXXRPD (XRP).
+# Same question (does a plain zero-drift fair price beat the quote after the fee?), same public sources (Kalshi `/markets`, Coinbase Exchange
+# ticker, read through `cryp_spot` so the two recorders share one cache), its OWN tables (`alt_tob`, `alt_spot`, `alt_result`) and its OWN kill
+# switch `altcrypto_rec_off` (default False = recording ON; True, junk or an unreadable settings file = no request, no row). NOTHING decides from
+# them: only tools/altcrypto_rec_report.py (read-only, no network) and the resolver below read the tables. Every column is public. Yields to the
+# money path as the other recorders do (`shadow_cooling`, one `shadow_jitter` wait with no lock held, a failed read rests the pass 1, 2, 4 ...
+# 5 minutes). Retention is 45 days (the report needs 5 or more test days on a 30% test slice). Every failure is swallowed.
+CALT = {"series": {"KXSOLD": "SOL-USD", "KXXRPD": "XRP-USD"},   # Kalshi series -> Coinbase product
+        "every": 90, "near_every": 30, "near_secs": 600,
+        "horizon": 80 * 60,       # only markets closing within this many seconds are kept (the report reads the 60/30/10/5 minute marks)
+        "band": 0.03,             # only strikes within +-3% of spot
+        "keep_days": 45, "max_rows": 2_000_000, "spot_max_rows": 300_000, "prune_every": 600, "gap": 0.25,
+        "spot_every": 30,         # the reference price is noted this often whatever the Kalshi cadence is: the report's volatility needs a price in most minutes
+        "idle_every": 600,        # nothing listed near a close (night, holiday): look again in this many seconds
+        "last": {}, "near": {}, "idle": {}, "spot_saved": {}, "spot_at": {}, "pause_until": 0.0, "errs": 0, "pruned": 0.0, "tbl": None,
+        "stat": {"since": 0.0, "rows": 0, "passes": 0, "problems": 0}}
+
+
+def calt_on():
+    """Recording allowed: the kill switch `altcrypto_rec_off` reads a clean False/missing. True, junk or unreadable settings = off."""
+    try:
+        return kill_allows("altcrypto_rec_off") is True
+    except Exception:
+        return False
+
+
+def _calt_tables():
+    db = STORE.get("db")
+    if db is None or CALT["tbl"] is db:
+        return db is not None
+    ok = store_x("create table if not exists alt_tob(id integer primary key, ts real, series text, ticker text, event text, product text, "
+                 "close_ts real, strike real, yes_bid real, yes_ask real, yes_bid_sz real, yes_ask_sz real, last real, vol real, "
+                 "spot real, tleft real)") is not None
+    ok = store_x("create index if not exists alt_tob_t on alt_tob(ticker, ts)") is not None and ok
+    ok = store_x("create index if not exists alt_tob_ts on alt_tob(ts)") is not None and ok
+    ok = store_x("create table if not exists alt_spot(id integer primary key, ts real, product text, price real, bid real, ask real)") is not None and ok
+    ok = store_x("create index if not exists alt_spot_t on alt_spot(product, ts)") is not None and ok
+    ok = store_x("create table if not exists alt_result(ticker text primary key, series text, close_ts real, strike real, "
+                 "final_value real, result integer, ts real)") is not None and ok
+    ok = store_x("create index if not exists alt_result_close on alt_result(close_ts)") is not None and ok
+    if ok:
+        CALT["tbl"] = db
+    return ok
+
+
+def calt_plan(markets, series, spot, now=None):
+    """Pure: one row dict per OPEN threshold ("above") market of `series` closing within the horizon, strike within the band of `spot`,
+    with at least one readable price and an uncrossed book. No spot, no rows. Never fetches, never raises."""
+    out = []
+    try:
+        now = now or time.time()
+        product = CALT["series"].get(series)
+        px = _cryp_num(spot)
+        if not product or px is None:
+            return []
+        for m in markets or []:
+            try:
+                t = str(m.get("ticker") or "")
+                if not t.startswith(series + "-") or (m.get("status") or "open").lower() not in ("open", "active"):
+                    continue
+                if m.get("strike_type") not in ("greater", "greater_or_equal"):
+                    continue
+                c = _iso_dt(m.get("close_time"))
+                strike = _cryp_num(m.get("floor_strike"))
+                if c is None or strike is None:
+                    continue
+                tleft = c.timestamp() - now
+                if not (0 < tleft <= CALT["horizon"]) or abs(strike / px - 1.0) > CALT["band"]:
+                    continue
+                yb, ya, last = _nss_px(m, "yes_bid"), _nss_px(m, "yes_ask"), _nss_px(m, "last_price")
+                if yb is not None and ya is not None and yb > ya + 1e-9:
+                    continue
+                if yb is None and ya is None and last is None:
+                    continue
+                out.append({"series": series, "ticker": t, "event": str(m.get("event_ticker") or t.rsplit("-", 1)[0]), "product": product,
+                            "close_ts": c.timestamp(), "strike": strike, "yes_bid": yb, "yes_ask": ya,
+                            "yes_bid_sz": _cryp_num(m.get("yes_bid_size_fp"), False), "yes_ask_sz": _cryp_num(m.get("yes_ask_size_fp"), False),
+                            "last": last, "vol": _cryp_num(m.get("volume_fp"), False), "spot": px, "tleft": round(tleft, 1)})
+            except Exception:
+                continue
+    except Exception:
+        console_note("altcrypto recorder: a plan step had problems")
+        return []
+    return out
+
+
+def calt_write(plan, now=None, spot_rows=()):
+    """Store the plan's rows (and the spot rows); prune by age and row count at most every `prune_every` s. Rows written; never raises;
+    kill switch off = 0."""
+    try:
+        if not (plan or spot_rows) or not STORE.get("db") or not calt_on() or not _calt_tables():
+            return 0
+        now = now or time.time()
+        rows = [(now, r["series"], r["ticker"], r["event"], r["product"], r["close_ts"], r["strike"], r["yes_bid"], r["yes_ask"],
+                 r["yes_bid_sz"], r["yes_ask_sz"], r["last"], r["vol"], r["spot"], r["tleft"]) for r in plan]
+        with _SLOCK:
+            db = STORE["db"]
+            db.execute("begin")
+            try:
+                if rows:
+                    db.executemany("insert into alt_tob(ts, series, ticker, event, product, close_ts, strike, yes_bid, yes_ask, yes_bid_sz, "
+                                   "yes_ask_sz, last, vol, spot, tleft) values(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", rows)
+                for s in spot_rows:
+                    db.execute("insert into alt_spot(ts, product, price, bid, ask) values(?,?,?,?,?)", (s["ts"], s["product"], s["price"], s["bid"], s["ask"]))
+                if now - CALT["pruned"] >= CALT["prune_every"]:
+                    CALT["pruned"] = now
+                    cut = now - CALT["keep_days"] * 86400
+                    db.execute("delete from alt_tob where ts < ?", (cut,))
+                    db.execute("delete from alt_tob where id <= (select max(id) from alt_tob) - ?", (CALT["max_rows"],))
+                    db.execute("delete from alt_spot where ts < ?", (cut,))
+                    db.execute("delete from alt_spot where id <= (select max(id) from alt_spot) - ?", (CALT["spot_max_rows"],))
+                    db.execute("delete from alt_result where close_ts < ?", (cut,))
+                db.execute("commit")
+            except Exception:
+                db.execute("rollback")
+                raise
+        return len(rows)
+    except Exception:
+        console_note("altcrypto recorder: a write step had problems")
+        return 0
+
+
+def calt_spot_tick(now, wall=True):
+    """Note the public reference price of each product every `spot_every` seconds (one cached Coinbase read per product; no Kalshi request).
+    A failed read costs a row, nothing else. Never raises."""
+    try:
+        srows = []
+        for product in sorted(set(CALT["series"].values())):
+            if now - CALT["spot_at"].get(product, 0.0) < CALT["spot_every"]:
+                continue
+            CALT["spot_at"][product] = now
+            sp = cryp_spot(product, time.time() if wall else now)
+            if sp is not None and sp["ts"] != CALT["spot_saved"].get(product):
+                CALT["spot_saved"][product] = sp["ts"]
+                srows.append(dict(sp, product=product))
+        if srows:
+            calt_write([], now, srows)
+    except Exception:
+        console_note("altcrypto recorder: a spot step had problems")
+
+
+def calt_run(now=None):
+    """One pass: for each series whose own clock is due (90 s, 30 s when its nearest close is within 10 minutes, 10 minutes when nothing is
+    listed near a close) read its public open markets closing within the horizon (no lock, no account) and store the rows beside the spot.
+    Returns rows written; never raises. Kill switch off = no request, no row. Skips the pass while the account reads are cooling
+    (`shadow_cooling`) and rests 1, 2, 4 ... 5 minutes after a failed Kalshi read."""
+    n = 0
+    st = CALT["stat"]
+    try:
+        wall = now is None
+        now = now or time.time()
+        if not calt_on() or not STORE.get("db") or not _calt_tables():
+            return 0
+        if shadow_cooling() or now < CALT["pause_until"]:
+            return 0
+        calt_spot_tick(now, wall)
+        due = [s for s in sorted(CALT["series"]) if now - CALT["last"].get(s, 0.0) >=
+               (CALT["near_every"] if CALT["near"].get(s) else CALT["idle_every"] if CALT["idle"].get(s) else CALT["every"])]
+        if not due:
+            return 0
+        shadow_jitter()
+        if shadow_cooling():
+            return 0
+        st["passes"] += 1
+        for s in due:
+            try:
+                CALT["last"][s] = now
+                product = CALT["series"][s]
+                sp = cryp_spot(product, time.time() if wall else now)
+                if sp is None:
+                    st["problems"] += 1
+                    continue                                   # no spot, no row
+                r = _get_429_paused(f"{KALSHI}/markets", {"series_ticker": s, "status": "open", "limit": 1000,
+                                                          "max_close_ts": int(now + CALT["horizon"])}, False)
+                r.raise_for_status()
+                got = r.json().get("markets", [])
+                t = time.time() if wall else now
+                plan = calt_plan(got, s, sp["price"], t)
+                CALT["near"][s] = bool(plan) and min(x["tleft"] for x in plan) <= CALT["near_secs"]
+                CALT["idle"][s] = not got
+                n += calt_write(plan, t)
+                CALT["errs"] = 0
+            except Exception:
+                CALT["errs"] += 1
+                st["problems"] += 1
+                CALT["pause_until"] = now + min(300, 60 * 2 ** (CALT["errs"] - 1))
+                console_note(f"altcrypto recorder {s}: a read had problems, resting")
+                break                                          # a failed read: stop this pass, rest, try again later
+            _shadow_sleep(CALT["gap"] if wall else 0)
+    except Exception:
+        st["problems"] += 1
+        console_note("altcrypto recorder: a pass had problems")
+    st["rows"] += n
+    return n
+
+
+def calt_status(now=None, every=300):
+    """The plain-words status line for the log, at most once per `every` seconds ('' in between): rows kept, passes and problems since
+    the last line, and whether the recorder is on. Counts only. Never raises."""
+    try:
+        now = now or time.time()
+        st = CALT["stat"]
+        if not st["since"]:
+            st["since"] = now
+            return ""
+        if now - st["since"] < every:
+            return ""
+        line = (f"altcrypto recorder: {'on' if calt_on() else 'off'}, {st['rows']} row(s), {st['passes']} pass(es), "
+                f"{st['problems']} problem(s) in the last {int((now - st['since']) // 60)} min")
+        st.update(since=now, rows=0, passes=0, problems=0)
+        return line
+    except Exception:
+        return ""
+
+
+def calt_resolve(now=None, limit=200):
+    """Record Kalshi's settled answer (and its final value) for recorded markets that have closed. A market still unsettled after 3 days
+    is marked -1 (ignored by the report). Public /markets read through the 429-aware getter that never sleeps; honours the rest after a failed
+    read. Never raises."""
+    try:
+        if not calt_on() or not STORE.get("db") or not _calt_tables() or shadow_cooling():
+            return 0
+        now = now or time.time()
+        if now < CALT["pause_until"]:
+            return 0
+        todo = store_rows("select ticker, series, close_ts, strike from alt_tob s where close_ts < ? and not exists "
+                          "(select 1 from alt_result r where r.ticker = s.ticker) group by ticker order by close_ts limit ?", (now - 120, limit))
+        n = 0
+        for i in range(0, len(todo), 50):
+            chunk = todo[i:i + 50]
+            shadow_jitter()
+            try:
+                r = _get_429_paused(f"{KALSHI}/markets", {"tickers": ",".join(x["ticker"] for x in chunk)}, False)
+                r.raise_for_status()
+                got = {m.get("ticker"): m for m in r.json().get("markets", [])}
+            except Exception:
+                CALT["errs"] += 1
+                CALT["stat"]["problems"] += 1
+                CALT["pause_until"] = now + min(300, 60 * 2 ** (CALT["errs"] - 1))
+                console_note("altcrypto recorder: a resolve step had problems")
+                break
+            for x in chunk:
+                m = got.get(x["ticker"]) or {}
+                res = m.get("result")
+                void = res not in ("yes", "no") and x["close_ts"] < now - 3 * 86400
+                if res in ("yes", "no") or void:
+                    store_x("insert or replace into alt_result(ticker, series, close_ts, strike, final_value, result, ts) values(?,?,?,?,?,?,?)",
+                            (x["ticker"], x["series"], x["close_ts"], x["strike"], _cryp_num(m.get("expiration_value")),
+                             (1 if res == "yes" else 0) if res in ("yes", "no") else -1, now))
+                    n += 1
+        return n
+    except Exception:
+        console_note("altcrypto recorder: a resolve step had problems")
         return 0
 
 

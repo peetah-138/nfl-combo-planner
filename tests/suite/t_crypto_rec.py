@@ -274,7 +274,7 @@ def c_account_free():
     allowed_plan = {"series", "ticker", "event", "product", "close_ts", "strike", "yes_bid", "yes_ask", "yes_bid_sz", "yes_ask_sz", "last", "vol", "spot", "tleft"}
     ok("C the plan row has only public fields (explicit allowlist, not a copy of the answer)", set(row) == allowed_plan, set(row) ^ allowed_plan)
     a = ENG.index("# ================================================================ Crypto minute recorder")
-    b = ENG.index("# ================================================================ Polymarket price shadow (record only)")
+    b = ENG.index("# ================================================================ Solana / XRP ladder recorder")   # the sibling recorder (#1279) follows this block
     blk = ENG[a:b]
     code = "\n".join(l for l in blk.split("\n") if not l.lstrip().startswith("#"))
     ok("C no order, key, balance, account, POST or signing word in the recorder block",
@@ -282,7 +282,8 @@ def c_account_free():
        re.findall(r"portfolio|balance|api_key|private_key|secret|\.post\(|kalshi_send|fetch_account|key_id|Authorization", code, re.I)[:3])
     ok("C its only HTTP is public GETs (Kalshi markets and the resolver via the shared reader, Coinbase ticker)",
        len(re.findall(r"requests\.(get|post|put|delete)\(", code)) == 1 and "requests.get(" in code and code.count("_get_429_paused(") == 2)
-    outside = ENG.replace(blk, "")
+    alt = ENG[b:ENG.index("# ================================================================ Polymarket price shadow (record only)")]   # the sibling recorder reads the shared spot cache on purpose
+    outside = ENG.replace(blk, "").replace(alt, "")
     out_code = re.sub(r"[^\n]*crypto_rec_off[^\n]*", "", outside)
     ok("C nothing outside the block touches the tables or the recorder", not re.search(r"cryp_tob|cryp_spot|cryp_result|\bcryp_(on|run|plan|write|resolve)\b|\bCRYP\b|_cryp_", out_code))
     ok("C no account or order table is written by the block", not re.search(r"(insert|update|delete)[^\n\"']*(orders|fills|positions|suggestions|bets|ledger|live_ticks|c15_|nonsports|thin_edge|pm_shadow)", code, re.I))
