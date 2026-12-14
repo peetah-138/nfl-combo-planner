@@ -251,7 +251,7 @@ def scenarios(E, label, real):
     E.rts_place(T, time.time())
     R["cap_used"] = len(BR["posts"]) == 0
     reset()
-    F["lim"], F["sold"] = 5, 3          # room for one waiting ask (a third of the cap stays free for protective sells): ours uses it
+    F["lim"], F["sold"] = 6, 3          # room for one waiting ask (a third of the cap stays free for protective sells): ours uses it
     E.rts_place(T, time.time())
     E.RTS_ST["last_place"] = 0.0
     F["held"].append({"ticker": T2, "position_fp": "3.00", "market_exposure_dollars": "1.00"})
@@ -262,7 +262,7 @@ def scenarios(E, label, real):
     E.rts_place(T, time.time())
     R["headroom_kept"] = len(BR["posts"]) == 0
     reset()
-    F["lim"], F["sold"] = 3, 1          # a small cap: still one slot kept free (max(1, cap // 3))
+    F["lim"], F["sold"] = 3, 1          # a small cap: still one slot kept free (max(1, ceil(cap / 3)))
     E.rts_place(T, time.time())
     E.RTS_ST["last_place"] = 0.0
     F["held"].append({"ticker": T2, "position_fp": "3.00", "market_exposure_dollars": "1.00"})
@@ -384,7 +384,7 @@ def scenarios(E, label, real):
 
     # ---- the cap from the other side: other sellers use it up while ours waits -> ours comes down; and a real fill row feeds the real daily-cap counter
     live_one()
-    F["lim"], F["sold"] = 5, 3
+    F["lim"], F["sold"] = 6, 3
     E.rts_pass(time.time())
     R["cap_ok_keeps"] = BR["cancels"] == []
     F["sold"] = 4                        # the protective sells' share is being used: ours comes down
@@ -628,7 +628,7 @@ MUT = [
     ("kill switch ignored on placement", "        if not rts_on(now):\n            return \"the switch is off\"", "        if False:\n            return \"the switch is off\"", ("floor_flag",)),
     ("cap ignores waiting orders", "sold_today() + len(rts_state_live(d)) + 1 + rts_cap_reserve(lim) > lim", "sold_today() + 1 + rts_cap_reserve(lim) > lim", ("cap_counts_waiting",)),
     ("no headroom kept for protective sells", "sold_today() + len(rts_state_live(d)) + 1 + rts_cap_reserve(lim) > lim", "sold_today() + len(rts_state_live(d)) + 1 > lim", ("headroom_kept", "headroom_small_cap")),
-    ("headroom helper returns nothing", "    return max(1, int(lim) // 3)", "    return 0", ("headroom_kept", "headroom_small_cap")),
+    ("headroom helper returns nothing", "    return max(1, -(-int(lim) // 3))", "    return 0", ("headroom_kept", "headroom_small_cap")),
     ("take-down ignores the headroom", "> lim - rts_cap_reserve(lim):", "> lim:", ("cap_overrun_cancels",)),
     ("Auto cash-out off does not block", '        if not CFG.get("auto_sell"):\n            return "Auto cash-out is off"', "        if False:\n            return \"Auto cash-out is off\"", ("auto_sell_off_blocks",)),
     ("Auto cash-out off does not take down", '    elif not CFG.get("auto_sell"):\n        reason = "Auto cash-out is off"', "    elif False:\n        reason = \"Auto cash-out is off\"", ("auto_sell_off_cancels",)),

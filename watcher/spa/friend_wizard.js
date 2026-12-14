@@ -53,18 +53,21 @@ async function fwKey(b){const id=document.getElementById('fwid').value,pem=docum
  if(b&&b.isConnected&&b._old!=null){b.disabled=false;b.innerHTML=b._old;b._old=null;}}   // what he typed stays; only the message changes
 async function fwFinish(b){btnBusy(b,'Saving');try{const r=await api('/app/api/act',{a:'friend_finish',limits:FW.lim,risk_ack:FW.tick===true,share:FW.share===true});
  if(r.ok){FW.done=r;FW.info=r.friend||FW.info;fwGo(5);}else if(r.fix_limits){FW.step=2;FW.msg=r.msg||'Check the limits.';fwDraw();}else{FW.msg=r.msg||'That did not work.';fwDraw();}}catch(e){FW.msg='Could not reach the app. Try again.';fwDraw();}}
-async function fwBoot(){if(FW.skipped||document.getElementById('fw'))return;let v;try{v=await api('/app/api/friend');}catch(e){return;}
- FW.info=v||null;fwShareSync();if(!v||v.show!==true)return;FW.view=v;FW.share=true;FW.step=v.friend?1:0;fwDraw();}
+async function fwBoot(){if(document.getElementById('fw'))return;let v;try{v=await api('/app/api/friend');}catch(e){return;}
+ FW.info=v||null;fwShareSync();if(!v||v.show!==true||FW.skipped)return;FW.view=v;FW.share=true;FW.step=v.friend?1:0;fwDraw();}
 
 /* Settings rows: the one-tap sharing switch, shown only once a friend's setup is finished. The choice gates the shared pool on the server.
    The rows sit in wrappers so they can fill in (or hide) when the friend answer arrives after Settings was drawn. */
 function fwShareInner(){const i=FW.info;if(!i||i.friend!==true||i.done!==true)return '';
  return `<label class="srow"><div class="l"><b>Share anonymous results</b><small>Win and loss counts per kind of bet, public prices and scores, and a random install number. Never your key, your money, your bets or who you are.</small></div><input type="checkbox" switch class="tg" ${i.share?'checked':''} onchange="fwShareTap(this)"></label>`;}
-function fwShareRow(){return '<div id="fwsr" style="display:contents">'+fwShareInner()+'</div>';}
+function fwFinishRow(){const i=FW.info;if(!i||i.show!==true||!fwLocal())return '';
+ return `<div class="srow"><div class="l"><b>Finish setup</b><small>You skipped the first-run setup. Open it again to connect Kalshi, choose your limits and start.</small></div><button class="btn" type="button" onclick="fwResume()">Finish setup</button></div>`;}
+function fwResume(){FW.skipped=false;try{sessionStorage.removeItem('fw_skipped');}catch(e){}if(FW.info&&FW.info.show===true){FW.view=FW.info;FW.share=true;FW.step=FW.info.friend?1:0;}fwDraw();}
+function fwShareRow(){return '<div id="fwsr" style="display:contents">'+fwShareInner()+fwFinishRow()+'</div>';}
 function fwIsFriend(){return !!(FW.info&&FW.info.friend===true);}
 /* The two engineering switches: the Mac's own pool switch is replaced by the friend's sharing row on a friend copy; the friend-setup kill switch is for friend copies only. */
 function fwPoolWrap(h){return '<div id="fwpool" style="display:'+(fwIsFriend()?'none':'contents')+'">'+h+'</div>';}
 function fwKillWrap(h){return '<div id="fwkill" style="display:'+(fwIsFriend()?'contents':'none')+'">'+h+'</div>';}
-function fwShareSync(){const a=document.getElementById('fwsr');if(a)a.innerHTML=fwShareInner();
+function fwShareSync(){const a=document.getElementById('fwsr');if(a)a.innerHTML=fwShareInner()+fwFinishRow();
  const p=document.getElementById('fwpool'),k=document.getElementById('fwkill');if(p)p.style.display=fwIsFriend()?'none':'contents';if(k)k.style.display=fwIsFriend()?'contents':'none';}
 async function fwShareTap(el){const on=el.checked;try{const r=await api('/app/api/act',{a:'friend_share_set',on:on});if(r&&r.ok){FW.info.share=r.share===true;}else{el.checked=!on;toast('Could not change sharing. Try again.');}}catch(e){el.checked=!on;toast('Could not change sharing. Try again.');}}

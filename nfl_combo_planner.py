@@ -28264,11 +28264,13 @@ def _fa_newcomer_hold(st, now):
 
 
 def _fw_first_on():
-    """True for a finished friend profile whose Full auto has never been started through the setup (the wizard's own tick, or the later
-    one below). Unreadable or odd = False: such a copy just takes the normal paper-gate path, which is the stricter one."""
+    """True for an invited copy or a friend profile whose Full auto has never been started through the setup (the wizard's own tick, or
+    the later one below), whether or not the setup was finished (Not now / Escape then Settings must not skip the tick and the hold).
+    Unreadable or odd = False: such a copy just takes the normal paper-gate path, which is the stricter one. Pete's own copy
+    (not invited, no friend profile) is never touched."""
     try:
         st = fw_state()
-        return bool(st["friend"] and st["done"] and not st["auto_started"])
+        return bool((fw_invited() or st["friend"]) and not st["auto_started"])
     except Exception:
         return False
 
@@ -28298,6 +28300,14 @@ def fa_set(on, override=False, reset_brake=False, limits=None, now=None, explici
     if friend_first and risk_ack is not True:
         return False, "Before Full auto starts for the first time, tick the box that says you understand the risk.", {"needs_risk_tick": True, "risk_text": FW_RISK_TEXT}
     until = round(now + FW_NEWCOMER_DAYS * 86400)
+    unfinished = False
+    if friend_first:
+        try:
+            unfinished = not fw_state()["done"]
+        except Exception:
+            unfinished = True
+        if unfinished:                              # setup skipped or half done: the small defaults apply, never the app's wide ones
+            clean = dict(fw_limits_clean(None)[0] or {})
     gate = None
     snap = None
     if on and fa_state()["on"]:                     # already on (a limit or reset tap): the first choice stands
@@ -28363,7 +28373,11 @@ def fa_set(on, override=False, reset_brake=False, limits=None, now=None, explici
         return False, "Full auto is off, so nothing was changed. Use Turn on if you want it running.", {}
     if friend_first:
         try:
-            _fw_update(lambda s: s.update(auto_started=True, newcomer_until=until))
+            if unfinished:                          # this start replaces the unfinished setup: no second path to the wizard's own start
+                _fw_update(lambda s: s.update(friend=True, done=True, done_at=round(now), limits=clean, risk_ack=True,
+                                              auto_started=True, newcomer_until=until))
+            else:
+                _fw_update(lambda s: s.update(auto_started=True, newcomer_until=until))
         except Exception as err:                    # the 2-week hold is already in the full-auto file; only the setup's own note is missing
             print("friend setup: couldn't note the Full auto start:", type(err).__name__, flush=True)
     if on:
@@ -61566,9 +61580,9 @@ def rts_limits(now=None):
 
 
 def rts_cap_reserve(lim):
-    """Cash-outs a day kept free for the protective sells (smart sells, loss cuts, combo cash-outs, hedges): a third of the cap, at least 1.
+    """Cash-outs a day kept free for the protective sells (smart sells, loss cuts, combo cash-outs, hedges): a third of the cap rounded up, at least 1.
     Waiting take-profit sells may use the rest (and every fill still counts toward the cap)."""
-    return max(1, int(lim) // 3)
+    return max(1, -(-int(lim) // 3))
 
 
 def rts_floors(tk, now, d, reprice=False):

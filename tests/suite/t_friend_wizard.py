@@ -131,7 +131,9 @@ def B():
     install(used=True)
     ok("B8 a used install (a real panel bet) can't become a friend profile", E.fw_start(NOW)[0] is False and E.fw_state()["friend"] is False and E.fw_view()["show"] is False)
     install()
+    _inv = E.fw_invited; E.fw_invited = lambda: False
     E.fa_set(True, override=True, explicit_on=True); E.fa_set(False)
+    E.fw_invited = _inv
     ok("B9 Full auto having ever been on also makes it not fresh (Pete's own copy keeps the paper gate)", E.fw_start(NOW)[0] is False)
     install(); E.fw_start(NOW); E.fw_finish(None, risk_ack=True, now=NOW)
     ok("B10 a finished setup can't be re-run to reset the limits", E.fw_finish({"bank": 900}, risk_ack=True, now=NOW)[0] is False)
@@ -202,7 +204,7 @@ def D():
     logs = [l for l in fa.splitlines() if re.search(r"\blog\(", l)]
     ok("D10 the watcher's friend logs say only ok or refused", logs and all(not re.search(r"\b(pem|key_id|limits|d\.get|msg)\b", l) for l in logs), logs)
     ok("D11 the key is taken only from the Mac itself", 'if not local:' in fa and "friend_key_save" in fa and "can only be entered on the Mac itself" in fa)
-    ok("D12 the page clears the key fields after saving and never stores them", "value=''" in JS and "localStorage" not in JS and JS.count("sessionStorage") == 2 and "fw_skipped" in JS and "console." not in JS)
+    ok("D12 the page clears the key fields after saving and never stores them", "value=''" in JS and "localStorage" not in JS and JS.count("sessionStorage") == 3 and "fw_skipped" in JS and "console." not in JS)
     ok("D13 the page's key fields turn off autofill and spellcheck", 'autocomplete="off"' in JS and 'spellcheck="false"' in JS)
 
 
@@ -903,9 +905,11 @@ def Later():
     ok("L13 a copy that has since placed real bets gets the normal paper gate, not the exception", r[0] is False and r[2].get("needs_override") is True)
     r = E.fa_set(True, override=True, explicit_on=True, now=NOW + 100, risk_ack=True)
     ok("L14 ...and if he confirms it anyway the 2-week hold still applies", r[0] is True and E.fa_state().get("friend_profile") is True and E.fa_state()["newcomer_until"] > NOW + 100)
-    install()
+    real_inv0 = E.fw_invited
+    install(); E.fw_invited = lambda: False
     r = E.fa_set(True, explicit_on=True, now=NOW + 100)
-    ok("L15 a copy that is not a friend profile is unchanged: paper gate, no tick", r[0] is False and r[2].get("needs_override") is True and "needs_risk_tick" not in r[2])
+    E.fw_invited = real_inv0
+    ok("L15 a copy that is not invited and not a friend profile is unchanged: paper gate, no tick", r[0] is False and r[2].get("needs_override") is True and "needs_risk_tick" not in r[2])
     started()
     r = E.fw_finish({"bank": 5000}, risk_ack=True, now=NOW)
     ok("L16 a limit error names the setup screen's own words and points back at the limits", r[0] is False and r[2].get("fix_limits") is True and "Money I allow it to use" in r[1] and "bankroll" not in r[1], r)
@@ -945,6 +949,36 @@ def Later():
        and "risk_ack" in func_src("fa_set") and 'risk_ack=d.get("risk_ack") is True' in WAT)
     ok("L24 the candidate-key side file and a no-previous-key rollback are shredded, not just unlinked", "os.unlink" not in func_src("fw_key_save"))
     ok("L25 the wizard page: step 0 has a message area, skip is remembered, Escape and a Tab trap exist", "+say+" in [l for l in JS.splitlines() if "if(i===0)" in l][0] and "fw_skipped" in JS and "Escape" in JS and "fwKeys" in JS)
+    # Not now / Escape, then Settings Turn on with the paper-gate confirmation: setup started-but-not-done, and invited-never-started
+    def pre(started_first):
+        install()
+        if started_first:
+            started()
+    for name, st_first in (("started not done", True), ("invited never started", False)):
+        pre(st_first)
+        r = E.fa_set(True, override=True, explicit_on=True, now=NOW + 100)
+        ok("L27 %s: even with the paper-gate confirmation, no tick = stays OFF" % name, r[0] is False and r[2].get("needs_risk_tick") is True and E.fa_state()["on"] is False, r)
+        r = E.fa_set(True, override=True, explicit_on=True, now=NOW + 100, risk_ack=True)
+        st = E.fa_state(); fw = E.fw_state()
+        ok("L28 %s: with the tick it starts with the 2-week smallest-size hold and a friend profile" % name,
+           r[0] is True and st["on"] is True and st.get("friend_profile") is True and st["caution"]["level"] == len(E.FA_LADDER) - 1 and st["newcomer_until"] > NOW + 100 + 13 * 86400, r)
+        ok("L29 %s: the small defaults apply, not the app's wide ones, and the setup is closed" % name,
+           all(float(st.get(k)) == float(v) for k, v in E.FW_DEFAULTS.items() if k in st) and fw["friend"] is True and fw["done"] is True and fw["auto_started"] is True, (st, fw))
+    src = func_src("_fw_first_on")
+    ok("L30 the first-start test needs an invited copy or a friend profile, not a finished setup", "fw_invited() or st[\"friend\"]" in src and "st[\"done\"]" not in src)
+    real_first = E._fw_first_on
+    E._fw_first_on = lambda: (lambda st: bool(st["friend"] and st["done"] and not st["auto_started"]))(E.fw_state())     # the mutant: the old `done` requirement
+    pre(True)
+    r = E.fa_set(True, override=True, explicit_on=True, now=NOW + 100)
+    E._fw_first_on = real_first
+    ok("L31 caught: with the old `done` requirement, a not-done profile starts with no tick (the hole)", r[0] is True and not E.fa_state().get("friend_profile"))
+    real_inv = E.fw_invited
+    install(); E.fw_invited = lambda: False
+    r = E.fa_set(True, override=True, explicit_on=True, now=NOW + 100)
+    ok("L32 a non-invited copy with no profile (the owner's own) is unchanged: no tick, no hold", r[0] is True and not E.fa_state().get("friend_profile") and "needs_risk_tick" not in r[2])
+    E.fw_invited = real_inv
+    ok("L33 the reserve under the cash-out cap rounds up: cap 5 keeps 2, cap 3 keeps 1, cap 6 keeps 2", [E.rts_cap_reserve(c) for c in (1, 3, 5, 6, 9)] == [1, 1, 2, 2, 3])
+    ok("L34 Settings gets a Finish setup row when the setup is showing, and the boot still fetches when skipped", "fwFinishRow" in JS and "fwResume" in JS and "if(FW.skipped||document" not in JS)
     ok("L26 Settings: the pool switch is hidden on a friend copy, the kill switch only shown on one", "fwPoolWrap(tgl('shared_pool_off'" in SET and "fwKillWrap(tgl('friend_auto_off'" in SET)
 
 

@@ -7079,11 +7079,11 @@ Kill switches untouched: `friend_auto_off`, `shared_pool_off`, `pool_analysis_of
 
 - **Resting sells keep headroom under the daily auto cash-out cap (money H1).** Resting fills write `result:"sold"` rows that `sold_today()` counts, so they could
   use up the cap that protective sells need. `rts_floors` now refuses a new order when `sold_today() + live + 1 + rts_cap_reserve(lim) > lim` (`rts_cap_reserve` =
-  `max(1, lim//3)`, so cap 5 keeps 1 free, cap 6 keeps 2). `rts_manage` takes orders down when `sold_today() + live > lim - reserve`. Unlimited (`auto_cap_limit` None) is
+  `max(1, ceil(lim/3))`, so cap 5 keeps 2 free, cap 6 keeps 2). `rts_manage` takes orders down when `sold_today() + live > lim - reserve`. Unlimited (`auto_cap_limit` None) is
   unchanged. Fills still count toward the cap. Tests and mutants in `t_resting_sells.py` and `t_resting_all.py`.
 - **Resting sells need Auto cash-out on (money H2).** `rts_floors` returns "Auto cash-out is off" unless `CFG["auto_sell"]` is truthy; `rts_manage` takes every order down when it goes off.
-- **A friend's first Full auto start is the same whenever it happens.** `fa_set` now requires `risk_ack is True` on the first turn-on of a finished friend profile that
-  has not started Full auto (`_fw_first_on()`), returns `needs_risk_tick` + `FW_RISK_TEXT`, applies the 2-week smallest-size hold and `friend_profile` in the same write, and
+- **A friend's first Full auto start is the same whenever it happens.** `fa_set` now requires `risk_ack is True` on the first turn-on of an invited copy or friend profile that
+  has not started Full auto (`_fw_first_on()`: `(fw_invited() or friend) and not auto_started`, whether or not setup was finished, so Not now/Escape then Settings cannot skip it; Pete's own copy is untouched). An unfinished setup that starts this way also gets the small default limits and the setup is closed (done), returns `needs_risk_tick` + `FW_RISK_TEXT`, applies the 2-week smallest-size hold and `friend_profile` in the same write, and
   uses the D2 paper-gate exception only when invited, fresh and `friend_auto_off` is clearly off (fail closed). Covers "set up without Full auto, turn on later" and the
   `friend_auto_off` killed path. Outer limits untouched. Settings' Turn on shows the same one tick (`faTickAsk`); the watcher passes `risk_ack`. Tests: t_friend_wizard section L, with mutants.
 - **Wizard UX:** step 0 message area; skip remembered in sessionStorage; limit errors use the screen's words and go back to step 2 (`fix_limits`); a failed key check keeps typed
@@ -7091,6 +7091,7 @@ Kill switches untouched: `friend_auto_off`, `shared_pool_off`, `pool_analysis_of
 - **Settings:** `shared_pool_off` row hidden on a friend copy, `friend_auto_off` row shown only on one; honest resting take-profit text (up to 30 orders, re-priced, a waiting sell
   can rarely be left behind and is taken down fast); plain-English `balance_prio_off` and `bars_spring_off` text.
 - **Security (Low):** `fw_key_save` shreds the candidate-key side file and a new live key with no previous key (`_fw_shred`, not `os.unlink`). FRIEND_SETUP.md says friend installs must ship with the invite marker.
+- **Settings Finish setup row:** when the wizard is showing (`FW.info.show`) a Finish setup row clears the skip flag and reopens it; `fwBoot` always fetches `/app/api/friend`, only drawing is skipped. The resting take-profit text states the real sizing (1 contract up to 5, 3 waiting up to 8 in the old mode, 30 in the default mode).
 - **Known limits (documented, not changed):** resting orphan cleanup waits during the shared cooldown; the bars-spring partial fill can miss net >= cost by under 1c (the fee check runs on the planned count).
 
 ROADMAP: none
