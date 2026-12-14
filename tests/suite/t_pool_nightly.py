@@ -295,6 +295,34 @@ def E_():
     r3, _ = say(E.pa_run, time.time())
     ok("E and the run is reported as refused, not done", r3["ok"] is False and r3["why"] == "pack refused" and json.load(open(os.path.join(E.sp_home(), "analysis_state.json")))["last_why"] == "pack refused", r3)
     ok("E a pack signed by another key than the pinned one is not kept", not os.path.exists(os.path.join(E.sp_home(), "pack.json")) and E.sp_skip_cells(time.time()) == {})
+    # an exception AFTER the tool ran (here: reading the pack blows up) still counts a try, so pa_due cannot re-run it every tick all day
+    sv(conf)
+    E.SP_RUN.update(pack=None, pack_at=None)
+    sp = os.path.join(E.sp_home(), "analysis_state.json")
+    if os.path.exists(sp):
+        os.remove(sp)
+    real_read = E._sp_read_pack
+    def boom_read(*a, **k):
+        raise RuntimeError("after the run")
+    def after_run_error():
+        E._sp_read_pack = boom_read
+        try:
+            spy = Spy(GOOD_OUT)
+            r, _ = say(E.pa_run, due_time(), runner=spy)
+        finally:
+            E._sp_read_pack = real_read
+        stt = json.load(open(sp)) if os.path.exists(sp) else {}
+        return r, spy, stt
+    r, spy, stt = after_run_error()
+    ok("E an exception after the tool ran: not ok, the tool did run, and a try is counted", r["ok"] is False and r["ran"] is True and r["why"] == "error" and len(spy.calls) == 1
+       and stt.get("tries") == 1 and stt.get("last_why") == "error" and "ok_day" not in stt, (r, stt))
+    ok("E ... so pa_due holds off a re-run for the retry spacing", E.pa_due(due_time() + 60) is False)
+    os.remove(sp)
+    with Mut("pa_run", 'if res["ran"]:', 'if False:') as m:
+        r2, _spy2, stt2 = after_run_error()
+        ok("E mutant: without counting the try after the tool ran, nothing is recorded and pa_due would run again at once", m.good and not stt2 and E.pa_due(due_time() + 60) is True, (r2, stt2))
+    if os.path.exists(sp):
+        os.remove(sp)
     os.environ["HOME"] = REAL_HOME
 
 

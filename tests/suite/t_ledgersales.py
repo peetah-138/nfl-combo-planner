@@ -117,7 +117,7 @@ def c():
     E.auto_cap_reached = lambda: False
     E.hands_off = lambda t: False
     E.sell_held = lambda out: False
-    E.single_sell_reason = lambda x, bid, ask, cut_ok=False: ("smart", 1.0)
+    E.single_sell_reason = lambda x, bid, ask, cut_ok=False, **k: ("smart", 1.0)
     E.CFG.update(stop_loss_mode="allow", smart_sell=True)
     T = "KXNBAGAME-26NOV21LALBOS-LAL"
 

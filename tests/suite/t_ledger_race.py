@@ -37,11 +37,11 @@ ths = [threading.Thread(target=work) for _ in range(8)]
 [t.start() for t in ths]; [t.join(30) for t in ths]
 E.store_rows = real_rows
 E._add_column = real_add
-ok("each missing column is ALTERed exactly once across 8 threads", len(alters) == 10 and len(set(alters)) == 10, sorted(alters))
+ok("each missing column is ALTERed exactly once across 8 threads", len(alters) == 11 and len(set(alters)) == 11, sorted(alters))
 ok("no thread raised", not errs, errs)
 ok("no history error logged", not [n for n in notes if n.startswith("history:")], notes[:3])
 for tbl, cols in (("ledger", ("nf", "n_bought", "unit_cost")),
-                  ("sell_log", ("live", "ask", "disc", "mins_left", "lead", "bf_at", "bf_n"))):
+                  ("sell_log", ("live", "ask", "disc", "mins_left", "lead", "bf_at", "bf_n", "spring"))):
     names = [r["name"] for r in real_rows(f"pragma table_info({tbl})")]
     ok(f"{tbl}: each new column present exactly once", all(names.count(c) == 1 for c in cols), names)
 ok("migration marked done", E.STORE.get("ledger_ok") is True and E.STORE.get("sell_live") and E.STORE.get("sell_ctx") and E.STORE.get("sell_bf"))

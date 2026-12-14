@@ -45,6 +45,8 @@ def build(E):
         E.RTS_ST.update(flag=(0.0, False), errors=0, err_by={}, last=0.0, last_scan=0.0, last_place=0.0, last_recon=0.0, booted=False, tried={}, yielded={},
                         logged={}, pos_ok=time.time(), bad_logged=False, last_probe=0.0, last_trip=0.0)
         E.SINGLE_RESTING.update(at=0, t=set())
+        E.CFG["resting_all_off"] = True; E.RTS_ST["all_flag"] = (0.0, False)     # these scenarios pin the OLD behaviour (switch resting_all_off OFF = byte-identical); the new path is t_resting_all
+        E.CFG["auto_sell"] = True                                            # Auto cash-out on (the waiting sells need it)
         E.CFG["ltt_sizing_off"] = True; E.SZ_ST["rts"] = (0.0, None)          # these scenarios pin the OLD fixed shares; the evidence sizing has its own test (t_ltt_sizing)
     reset.__doc__ = None
 
@@ -249,12 +251,32 @@ def scenarios(E, label, real):
     E.rts_place(T, time.time())
     R["cap_used"] = len(BR["posts"]) == 0
     reset()
-    F["lim"], F["sold"] = 5, 4          # one cash-out left: our ask uses it
+    F["lim"], F["sold"] = 6, 3          # room for one waiting ask (a third of the cap stays free for protective sells): ours uses it
     E.rts_place(T, time.time())
     E.RTS_ST["last_place"] = 0.0
     F["held"].append({"ticker": T2, "position_fp": "3.00", "market_exposure_dollars": "1.00"})
     E.rts_place(T2, time.time())
     R["cap_counts_waiting"] = len(BR["posts"]) == 1
+    reset()
+    F["lim"], F["sold"] = 5, 4          # only the protective sells' share is left: nothing waits
+    E.rts_place(T, time.time())
+    R["headroom_kept"] = len(BR["posts"]) == 0
+    reset()
+    F["lim"], F["sold"] = 3, 1          # a small cap: still one slot kept free (max(1, ceil(cap / 3)))
+    E.rts_place(T, time.time())
+    E.RTS_ST["last_place"] = 0.0
+    F["held"].append({"ticker": T2, "position_fp": "3.00", "market_exposure_dollars": "1.00"})
+    E.rts_place(T2, time.time())
+    R["headroom_small_cap"] = len(BR["posts"]) == 1
+    reset()
+    F["lim"], F["sold"] = None, 500     # Unlimited is unaffected
+    E.rts_place(T, time.time())
+    R["headroom_unlimited"] = len(BR["posts"]) == 1
+    reset()
+    E.CFG["auto_sell"] = False          # Auto cash-out off: no waiting sell is placed
+    E.rts_place(T, time.time())
+    R["auto_sell_off_blocks"] = len(BR["posts"]) == 0
+    E.CFG["auto_sell"] = True
     reset()
     E.RTS["max_live"] = 1
     F["held"].append({"ticker": T2, "position_fp": "3.00", "market_exposure_dollars": "1.00"})
@@ -362,12 +384,17 @@ def scenarios(E, label, real):
 
     # ---- the cap from the other side: other sellers use it up while ours waits -> ours comes down; and a real fill row feeds the real daily-cap counter
     live_one()
-    F["lim"], F["sold"] = 5, 4
+    F["lim"], F["sold"] = 6, 3
     E.rts_pass(time.time())
     R["cap_ok_keeps"] = BR["cancels"] == []
-    F["sold"] = 5
+    F["sold"] = 4                        # the protective sells' share is being used: ours comes down
     E.rts_pass(time.time())
     R["cap_overrun_cancels"] = BR["cancels"] == ["o1"]
+    live_one()
+    E.CFG["auto_sell"] = False           # Auto cash-out turned off while ours waits: it comes down
+    E.rts_pass(time.time())
+    R["auto_sell_off_cancels"] = BR["cancels"] == ["o1"]
+    E.CFG["auto_sell"] = True
     live_one()
     rl, rs, rlim = REALS
     E.log_decision, E.sold_today, E.auto_cap_limit = rl, rs, rlim
@@ -589,8 +616,8 @@ E.ROLE_BACKUP = False
 # ---- MUTANTS: break one guard in the engine source; the same scenarios must now FAIL on exactly that property
 MUT = [
     ("double-sell guard removed", "            if rts_open_orders(tk):                                        # (1)", "            if False:                                        # (1)", ("dbl_other", "dbl_ours")),
-    ("sized: floors not re-checked under the placement lock", "            why = rts_floors(tk, now, rts_load())                          # (0)", "            why = None                          # (0)", ("sized_floor_recheck",)),
-    ("size cap removed", "        n = min(int(rts_limits(now)[\"size_max\"]), held) ", "        n = int(rts_limits(now)[\"size_max\"]) ", ("size_cap",)),
+    ("sized: floors not re-checked under the placement lock", "            why = floors(rts_load())                       # (0)", "            why = None                       # (0)", ("sized_floor_recheck",)),
+    ("size cap removed", "        n = min(1 if rts_all_on(now) else int(rts_limits(now)[\"size_max\"]), held)", "        n = 1 if rts_all_on(now) else int(rts_limits(now)[\"size_max\"])", ("size_cap",)),
     ("no-whole-contract check removed", [("        if not p or p[\"n\"] < 1:\n            return \"no whole YES contract held\"", "        if not p:\n            return \"no whole YES contract held\""), ("        if n < 1 or not p[\"cost\"] or p[\"cost\"] <= 0:", "        if not p[\"cost\"] or p[\"cost\"] <= 0:")], None, ("size_frac", "size_no_side")),
     ("Pause does not cancel", "    elif trading_paused():\n        reason = \"Pause is on\"", "    elif False:\n        reason = \"Pause is on\"", ("pause_cancels",)),
     ("kill switch does not cancel", "    if not rts_on(now):\n        reason = \"the switch is off\"", "    if False:\n        reason = \"the switch is off\"", ("kill_cancels",)),
@@ -599,8 +626,13 @@ MUT = [
     ("legacy buy-NO fallback allowed", "    if o.get(\"no_legacy\"):\n        return None", "    if False:\n        return None", ("legacy_blocked",)),
     ("position-gone check removed", "            if not p or p[\"n\"] < remaining - 1e-9:", "            if False:", ("posgone_cancels", "possmall_cancels")),
     ("kill switch ignored on placement", "        if not rts_on(now):\n            return \"the switch is off\"", "        if False:\n            return \"the switch is off\"", ("floor_flag",)),
-    ("cap ignores waiting orders", "sold_today() + len(rts_state_live(d)) + 1 > lim", "sold_today() + 1 > lim", ("cap_counts_waiting",)),
-    ("cap overrun not cancelled", "            if lim is not None and sold_today() + len(rts_state_live(rts_load())) > lim:", "            if False:", ("cap_overrun_cancels",)),
+    ("cap ignores waiting orders", "sold_today() + len(rts_state_live(d)) + 1 + rts_cap_reserve(lim) > lim", "sold_today() + 1 + rts_cap_reserve(lim) > lim", ("cap_counts_waiting",)),
+    ("no headroom kept for protective sells", "sold_today() + len(rts_state_live(d)) + 1 + rts_cap_reserve(lim) > lim", "sold_today() + len(rts_state_live(d)) + 1 > lim", ("headroom_kept", "headroom_small_cap")),
+    ("headroom helper returns nothing", "    return max(1, -(-int(lim) // 3))", "    return 0", ("headroom_kept", "headroom_small_cap")),
+    ("take-down ignores the headroom", "> lim - rts_cap_reserve(lim):", "> lim:", ("cap_overrun_cancels",)),
+    ("Auto cash-out off does not block", '        if not CFG.get("auto_sell"):\n            return "Auto cash-out is off"', "        if False:\n            return \"Auto cash-out is off\"", ("auto_sell_off_blocks",)),
+    ("Auto cash-out off does not take down", '    elif not CFG.get("auto_sell"):\n        reason = "Auto cash-out is off"', "    elif False:\n        reason = \"Auto cash-out is off\"", ("auto_sell_off_cancels",)),
+    ("cap overrun not cancelled", "            if lim is not None and sold_today() + len(rts_state_live(rts_load())) > lim - rts_cap_reserve(lim):", "            if False:", ("cap_overrun_cancels",)),
     ("yield ignores Kalshi's list", "            for o in rts_open_orders(t):                                   # strict", "            for o in []:                                   # strict", ("yield_state_elsewhere",)),
     ("yield does not fail closed on unreadable orders", "            for o in rts_open_orders(t):                                   # strict", "            for o in (rts_open_orders(t) if False else []):                                   # strict", ("yield_read_fails_closed", "yield_state_elsewhere")),
     ("lock is in-process only", "            fl = file_lock(rts_path(), timeout=None if timeout is None or timeout < 0 else timeout)\n            fl.__enter__()", "            fl = type(\"N\", (), {\"__enter__\": lambda s: s, \"__exit__\": lambda s, *a: None})()\n            fl.__enter__()", ("lock_is_cross_process",)),

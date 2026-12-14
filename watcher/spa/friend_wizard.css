@@ -1,0 +1,30 @@
+/* First-run friend setup: a full-screen sheet, one question at a time. Large touch targets, no animated numbers. */
+body.fw-open{overflow:hidden}
+#fw{position:fixed;inset:0;z-index:90;background:var(--bg);overflow-y:auto;-webkit-overflow-scrolling:touch;padding:max(16px,env(safe-area-inset-top)) 16px max(24px,env(safe-area-inset-bottom));display:flex;justify-content:center;align-items:flex-start}
+.fw-card{width:100%;max-width:480px;display:flex;flex-direction:column;gap:12px;padding-top:12px}
+.fw-card h1{font-size:var(--t-2xl);line-height:1.15;margin:8px 0 0;letter-spacing:-.01em;outline:none}
+.fw-card p{margin:0;color:var(--ink-2);font-size:var(--t-md);line-height:1.5}
+.fw-card .fw-sub{color:var(--mute);font-size:var(--t-sm)}
+.fw-card .fw-warn{color:var(--ink);background:var(--panel2);border:1px solid var(--line);border-radius:var(--r);padding:14px}
+.fw-card label{font-weight:700;font-size:var(--t-sm);margin-top:6px}
+.fw-card input[type=text],.fw-card input:not([type]),.fw-card input[type=number],.fw-card textarea{width:100%;box-sizing:border-box;min-height:48px;border-radius:var(--r-sm);border:1px solid var(--line);background:var(--panel);color:var(--ink);padding:12px 14px;font:inherit;font-size:16px}
+.fw-card textarea{font-family:ui-monospace,Menlo,monospace;font-size:13px}
+.fw-card input:focus-visible,.fw-card textarea:focus-visible,.fw-card button:focus-visible,.fw-card summary:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+.fw-in{display:flex;align-items:center;gap:10px}.fw-in input{flex:1}.fw-in span{color:var(--mute);font-size:var(--t-sm);min-width:52px}
+.fw-main,.fw-ghost{min-height:52px;border-radius:var(--r);font-weight:700;font-size:var(--t-md);border:1px solid transparent;width:100%}
+.fw-main{background:var(--acc);color:#fff;margin-top:8px}.fw-main:disabled{opacity:.45;cursor:not-allowed}
+.fw-ghost{background:transparent;color:var(--ink-2);border-color:var(--line)}
+.fw-tick{display:flex;gap:14px;align-items:flex-start;background:var(--panel);border:1px solid var(--line);border-radius:var(--r);padding:16px;font-weight:600;font-size:var(--t-md);line-height:1.45}
+.fw-tick input{width:26px;height:26px;flex:none;margin:2px 0 0;accent-color:var(--acc)}
+.fw-row{display:flex;align-items:center;justify-content:space-between;gap:12px;background:var(--panel);border:1px solid var(--line);border-radius:var(--r);padding:14px 16px;font-weight:700}
+.fw-sw{width:56px;height:32px;border-radius:16px;border:0;background:var(--line);position:relative;flex:none;padding:0}
+.fw-sw i{position:absolute;top:3px;left:3px;width:26px;height:26px;border-radius:50%;background:#fff;transition:transform .15s}
+.fw-sw[aria-checked=true]{background:var(--yes)}.fw-sw[aria-checked=true] i{transform:translateX(24px)}
+.fw-card details{background:var(--panel);border:1px solid var(--line);border-radius:var(--r);padding:12px 16px}
+.fw-card summary{min-height:44px;display:flex;align-items:center;font-weight:700;cursor:pointer}
+.fw-card ul{margin:4px 0 8px;padding-left:20px;color:var(--ink-2)}
+.fw-msg{min-height:1.4em;color:var(--ink);font-weight:600}
+.fw-dots{display:flex;gap:6px;list-style:none;margin:0;padding:0}
+.fw-dots li{flex:1;height:4px;border-radius:2px;background:var(--line)}.fw-dots li.done,.fw-dots li.now{background:var(--acc)}
+.fw-sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+@media (prefers-reduced-motion:reduce){.fw-sw i{transition:none}}

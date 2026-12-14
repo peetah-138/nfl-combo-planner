@@ -1,6 +1,6 @@
 # Set up your own Combo Planner in 6 steps (about 15 minutes)
 
-Status: design draft. Steps 1, 2 and 6 work today (the Combo Watcher app already installs the watcher and the Hub on a Mac). Steps 3 to 5 describe the guided first-run that is still to be built (see `docs/design/shared_intelligence.md`, build list PR A). Until then the app asks for the same things one by one.
+Status: the first-run wizard for steps 3 to 5 is built (`friend_wizard.js`, tests in `t_friend_wizard.py`); the shared pool (what is sent is listed under Step 5) is built and your sharing choice controls it: while setup is unfinished, or if you switch sharing off, nothing is sent and nothing from the pool is used. Steps 1, 2 and 6 work today (the Combo Watcher app already installs the watcher and the Hub on a Mac) (see `docs/design/shared_intelligence.md`, build list PR A).
 
 This is YOUR copy. It runs on YOUR computer, with YOUR Kalshi account and YOUR money. Nothing of anyone else's is shared with it: not their keys, not their balance, not their bets. The only thing the two of you share is anonymous "what worked" numbers, both ways, which you can switch off in one tap (Step 5).
 
@@ -35,7 +35,7 @@ You need: a Mac that can stay on and plugged in (leave the lid open), a Kalshi a
 
    **Full auto is ON** once you tick that box: it picks, buys and sells within your limits without asking you each time. Everything is inside the limits above.
 
-5. **Share what works, both ways (ON, one tap to turn off).** The app explains in two lines: "Your planner and the other one swap anonymous what-worked numbers (counts of wins and losses per kind of bet, per league). Yours starts smarter, and theirs gets your results too." It shows exactly what leaves your computer and what never does (keys, balance, bets, stakes, who you are), with a button "Show me what would be sent". Once this is built it will be switched on to begin with (tap it off if you prefer), but it is not built yet, so for now nothing is shared. Later, Settings has a page "What I gave / What I got" so you can see it in numbers. Your first day starts from what the other planner has already learned, and your own results take over as they build up.
+5. **Share what works, both ways (ON, one tap to turn off).** The app explains in two lines: "Your planner and the other one swap anonymous what-worked numbers (counts of wins and losses per kind of bet, per league). Yours starts smarter, and theirs gets your results too." It shows exactly what leaves your computer and what never does (keys, balance, bets, stakes, who you are), with a button "Show me what would be sent". It is switched on to begin with (tap it off if you prefer; it stays off until you finish the setup). What is sent: counts per kind of bet and league (how many, how many won, summed returns, how many days), public market prices and public game scores, and a random install number. On a copy set up for you (the installer includes the small invite marker file `combo_friend_invite`, or the app is started with `CW_FRIEND_SETUP=1`), nothing is sent before you finish setup, or after you turn it off. A friend install made without that marker is treated like the owner's own copy until setup is started, so every friend install must ship with it. Later, Settings has a page "What I gave / What I got" so you can see it in numbers. Your first day starts from what the other planner has already learned, and your own results take over as they build up.
 6. **Look at the Pause button.** On the main screen, top right, there is **Pause**. One tap stops all buying and selling at once. Tap it again to resume. Try it once now so you know where it is.
 
 That is it. Open Combo Hub at the address the app shows (or from the Home Screen icon if you set up your iPhone). Check in on it daily for the first week.
@@ -63,3 +63,6 @@ Open Combo Watcher and tap **Update**. It checks the version, installs only a co
 - "Kalshi not connected": re-run Step 3 with a fresh key.
 - Nothing is buying: that is often correct. It only buys when it likes a price, and Pause, the daily cap or the loss limit may be on. The main screen says in words what is blocking it.
 - Anything about money you do not understand: tap Pause first, ask questions after.
+
+
+The first-run wizard opens by itself only on a copy set up for a friend: start the app with CW_FRIEND_SETUP=1, or create an empty file named combo_friend_invite in the app folder. A normal fresh install is never shown it.

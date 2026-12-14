@@ -13,7 +13,7 @@ from urllib.parse import quote, unquote
 import requests
 
 SEED = None  # leave as is
-VERSION = "2026.12.13.199"
+VERSION = "2026.12.13.200"
 UPDATE_URL = "https://raw.githubusercontent.com/peetah-138/nfl-combo-planner/main"   # new versions (your GitHub repo)
 
 # Starting values. The settings screen changes these for you and remembers them.
@@ -35,13 +35,16 @@ CFG = {
     "hold_veto": True,    # (hold-veto PR 1) record where the old rules sold but the chooser says holding beats the sale by the 5c margin (write-only; nothing reads it but the report); false = off
     "slate_manage": True, # (slate PR 4a) record how the chooser would manage each held slate piece (write-only; nothing reads it but the report); false = off
     "dd_split_gate_off": False,   # KILL SWITCH for the double-down split hold-back (MONEY, hold-back only). Default False = evidence-driven; True = no hold-back from the split record. Junk or unreadable reads as killed (the hold-back is the safe side, see dd_veto_on).
+    "balance_prio_off": False,   # KILL SWITCH for money-path priority on Kalshi's rate limit (#1253; MONEY timing only). Default False = on: panel sizing reads the balance with ONE jittered, Retry-After-aware request retried inside the minute (a balance is reused 60 s at most, dies when money moves), and recorders/shadows skip ticks while a balance read, order write or sell read goes out or after their own 429. True, junk or an unreadable settings file = exactly the old behaviour. No cap, size or limit changes.
     "slate_feed_off": False,      # KILL SWITCH for the weekly-slate feed (MONEY). Default False = it follows the slate evidence on its own (a small share of bets from day one, growing and backing off with evidence). True = off. Junk or unreadable reads as off.
     "live_posterior_off": False,  # KILL SWITCH for the per-game live win-chance posterior (MONEY, read by the live-state loss cut). Default False = on: the model chance is blended with the Kalshi mid and shrunk toward the mid by evidence. True = no posterior (every reader falls back to the old rule). Junk or unreadable settings read as off.
     "live_cut_off": False,        # KILL SWITCH for the live-state loss cut that replaces the half-game clock for a graduated share of positions (MONEY). Default False = on (a small exploration share from day one, growing with pooled evidence, bounded by the loss limit, daily cap and Full auto). True = the old progress clock decides. Junk or unreadable settings read as off.
+    "bars_spring_off": False,         # KILL SWITCH for the per-game state-aware exit bars (MONEY, profit side): a LIVE single bet may be sold at a profit below the old fixed 50% win-chance bar when its live posterior hold value is clearly under what the sale nets after fees (never below cost, never without a fresh score, in play, a fresh two-sided narrow book); the combo real-offer ask back-off tops out sooner while a game is live. Default False = on. True, junk or unreadable = the old fixed bars exactly.
     "sell_retry_spring_off": False,   # KILL SWITCH for the move-triggered sale retry with a short spread-scaled backoff (MONEY, sale timing). Default False = on. True = the old fixed 5-minute loss-cut clock and the 10-minute / 1-hour single-sale waits. Junk or unreadable settings read as off.
     "single_nudge_off": False,     # KILL SWITCH for the single-game panel nudge (MONEY, reorder only). Default False = a small share of pre-game single bets gets a small priority bump when the panel is built (10% day one, up to 50% as the pooled settled record shows singles beating their cost after fees, never under a 5% exploration floor), inside the same total stake, size and limits. True = off. Junk or unreadable settings read as off.
     "look_ahead_off": False,      # KILL SWITCH for look-ahead (MONEY, widens what full auto may see). Default False = on: in the evening (after 4 PM Pacific) and overnight, full auto may also buy single bets on the NEXT panel day's games (up to 24 hours past the 4 AM change), through the same gates, limits and caps as today's bets plus a two-sided Kalshi book, a recent sportsbook line and a share-of-cap limit of their own. True, junk or unreadable = today's games only.
     "ltt_sizing_off": False,      # KILL SWITCH for evidence-scaled sizing of live entries (LTT) and resting sells (RTS) (MONEY). Default False = stake, count and pacing scale with the pooled evidence (small from day one); True, junk or unreadable = the old fixed shares.
+    "friend_auto_off": False,   # KILL SWITCH for the friend first-run wizard's Full auto start (MONEY): default False = the wizard may turn Full auto on, after the risk tick, on a fresh friend install, with the friend's own small limits. True, junk or an unreadable settings file = the wizard saves the limits but leaves Full auto OFF.
     "fast_score_off": False,      # KILL SWITCH for the fast feed spring (#1215; MONEY timing only). Default False = on: late, close and held games get live scores and order books read every 2.5-5 s instead of the normal pace. True, junk or an unreadable settings file = the old cadence everywhere. It changes no price, age limit, confirmation or gate.
     "cell_skip_off": False,   # KILL SWITCH for the cell skip (MONEY, skip-only): default False = Full auto leaves out a new bet from a league and bet-type cell (combo or single) whose own settled record after fees is clearly negative (20+ bets, a day-clustered one-sided 95% upper bound under -2%), apart from a small share that still goes through so the cell can recover. True, junk or an unreadable settings file = off = exactly the old behaviour.
     "shared_pool_off": False,   # KILL SWITCH for the shared intelligence pool (default False = ON; True, junk or an unreadable settings file = OFF = nothing leaves this computer, nothing from the pool is used). On: anonymous counts per league and bet type plus public-market recorder ticks go to the pool, and a signed analysis pack comes back; the pack can only ADD league and bet-type cells to the cell skip (stricter, never a bigger or extra bet). Never shared: keys, balances, positions, stakes, identity, ids.
@@ -110,6 +113,7 @@ CFG = {
     "chooser_doubledown": False,   # OFF by default (PR D): per-game DOUBLE DOWN (buy more of a combo already held) in Full auto, each league only where its own record for that action passed the strict gate; off = it only keeps score
     "chooser_live": True,   # kill switch (PR B): per-game SELL decisions go live in Full auto, ONLY in a league whose own shadow record has passed the evidence gate; off = shadow only, exactly as PR A
     "resting_take_profit": True,   # kill switch (resting take-profit sells): ON at a tiny share (1 contract, a handful live, singles only); one waiting sell per held single, only after a fresh positions + waiting-orders read, always cancelled on Pause / stale score / game over / position gone; off = no new order and every waiting one is taken down
+    "resting_all_off": False,   # KILL SWITCH for resting sells on ALL eligible open singles (MONEY, money-gate): default False = on top of resting_take_profit, every held single in play may carry ONE waiting take-profit sell priced from the live win chance (never below cost + fees) and re-priced when the game moves (hysteresis, capped per position). True, junk or an unreadable settings file = exactly the old tiny-share behaviour (5% share, fixed margin, no re-pricing).
     "live_entry_trade": True,    # kill switch (in-game trading S2): small graduated live entries (resting buys) from the S1 shadow record; off = no new order and any resting entry is taken down
     "live_entry_shadow": True,   # kill switch (in-game trading S1): log would-enter signals with realised outcomes into its own file; shadow only, never buys or sells, no Kalshi call
     "live_recorder_ws": False,   # optional websocket book source for the recorder (default OFF: Kalshi's websocket needs a signed key handshake even for public channels, so it is never connected; the stack is tested with a fake feed). Off = REST polling only
@@ -329,7 +333,7 @@ PRIMARY_SPORTS = ("nfl", "nba", "nhl", "ncaaf")        # on the sport picker; th
 def sport_rule(ticker, key, default):
     """A betting rule for the sport this pick is in (e.g. soccer's draw-aware thresholds)."""
     return (LEAGUES.get(ticker_sport(ticker)) or LG()).get(key, default)
-SHARED_KEYS = ("fast_score_off", "fullslate", "look_ahead_off", "ltt_sizing_off", "pooled_gate_off", "hedge_share_off", "kalshi_key_id", "odds_key", "bankroll", "auto_cash", "cash_every", "ride", "tp_follow", "tp_auto", "tp_ladder", "watcher_code", "auto_sell", "auto_cap", "flex_sell", "flex_learn", "flex_backstop", "auto_hedge", "hedge_cap", "prefer_hedge", "size_auto", "notify_value", "notify_price", "notify_cash", "notify_news", "killer_mode", "maker_mode", "hub_ui", "refresh_secs", "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "panel_live", "line_model", "tp_v2", "panel_rank_dollars", "idea_bar_strict", "smart_buy_gate", "ideas_shown", "knobs_live", "learned_guards", "mkt_hold", "stop_loss_mode", "overlap_guard", "overlap_n", "overlap_pct", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "resting_take_profit", "hold_veto_live", "slate_manage_live", "refused_tol_off", "dd_split_gate", "dd_split_gate_off", "slate_feed_off", "slate_manage_live_off", "live_posterior_off", "live_cut_off", "sell_retry_spring_off", "single_nudge_off", "evidence_pacing_off", "cell_skip_off", "shared_pool_off", "pool_analysis_off", "pool_analysis_host", "thin_edge_record_off")
+SHARED_KEYS = ("fast_score_off", "friend_auto_off", "fullslate", "look_ahead_off", "ltt_sizing_off", "pooled_gate_off", "hedge_share_off", "kalshi_key_id", "odds_key", "bankroll", "auto_cash", "cash_every", "ride", "tp_follow", "tp_auto", "tp_ladder", "watcher_code", "auto_sell", "auto_cap", "flex_sell", "flex_learn", "flex_backstop", "auto_hedge", "hedge_cap", "prefer_hedge", "size_auto", "notify_value", "notify_price", "notify_cash", "notify_news", "killer_mode", "maker_mode", "hub_ui", "refresh_secs", "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "panel_live", "line_model", "tp_v2", "panel_rank_dollars", "idea_bar_strict", "smart_buy_gate", "ideas_shown", "knobs_live", "learned_guards", "mkt_hold", "stop_loss_mode", "overlap_guard", "overlap_n", "overlap_pct", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "resting_take_profit", "resting_all_off", "hold_veto_live", "slate_manage_live", "refused_tol_off", "dd_split_gate", "dd_split_gate_off", "slate_feed_off", "slate_manage_live_off", "live_posterior_off", "live_cut_off", "sell_retry_spring_off", "bars_spring_off", "single_nudge_off", "evidence_pacing_off", "cell_skip_off", "balance_prio_off", "shared_pool_off", "pool_analysis_off", "pool_analysis_host", "thin_edge_record_off")
 
 
 def next_league():
@@ -783,7 +787,11 @@ def _get_429_paused(url, params, pause=True):
     tries = 0
     while True:
         r = requests.get(url, params=params, timeout=20)
+        if getattr(r, "status_code", None) == 429:
+            rec_backoff_note(r)                               # (#1253) recorders back off together; no-op with the switch off
         if not pause or getattr(r, "status_code", None) != 429 or tries >= SERIES_429_TRIES:
+            return r
+        if money_prio_active():                               # (#1253) a money-path call is going out: do not retry beside it (the caller fails this cycle as it would on a 429)
             return r
         wait = SERIES_429_WAIT * (2 ** tries)
         try:
@@ -2861,6 +2869,8 @@ class _AcctCache(dict):
         if k in ("at", "value"):
             ACCT_WRITES["n"] += 1
             acct_partial_clear()
+        if k == "at" and v == 0:
+            _bal_drop_safe()                  # (#1253) money moved: a balance read before it may size nothing
         dict.__setitem__(self, k, v)
 
     def update(self, *a, **k):
@@ -2868,11 +2878,14 @@ class _AcctCache(dict):
         if "at" in d or "value" in d:
             ACCT_WRITES["n"] += 1
             acct_partial_clear()
+        if "at" in d and d["at"] == 0:
+            _bal_drop_safe()
         dict.update(self, d)
 
     def _written(self):
         ACCT_WRITES["n"] += 1
         acct_partial_clear()
+        _bal_drop_safe()
 
     def clear(self):
         self._written()                   # (#178) emptying the cache is a write too: no partial record may outlive it
@@ -2895,6 +2908,13 @@ class _AcctCache(dict):
     def __delitem__(self, k):
         self._written()
         dict.__delitem__(self, k)
+
+
+def _bal_drop_safe():
+    try:
+        _bal_drop()
+    except NameError:                         # only before the money-path block below has loaded
+        pass
 
 
 ACCT_CACHE = _AcctCache(at=0, value=None)
@@ -3241,6 +3261,280 @@ def acct_moved(at, fresh=False, urgent=False, now=None):
     return money_seen() > at
 
 
+# ---- Money-path priority (#1253). Kalshi's 429s on the balance read were blocking panel bets: sizing read the balance as the
+# LAST of a four-request account read (200 days of fills paged, settlements, positions, then balance) and recorders (commodity
+# 15-minute, nonsports ladder) kept reading beside it. Now (KILL SWITCH `balance_prio_off`, default False = on; True, junk or an
+# unreadable settings file = exactly the old behaviour everywhere below):
+#   * sizing reads the balance with ONE request (`balance_for_sizing`), jittered and Retry-After aware, retried inside the same
+#     minute, with a quick follow-up pass (`bal_retry_wait`) instead of waiting out a whole panel cycle;
+#   * a balance read, an order write and a guard/sell read tell the recorders to skip their ticks (`money_prio_note`), and a 429
+#     on a recorder's own public read makes every recorder back off together (`rec_backoff_note`), both through `shadow_cooling`;
+#   * a balance is reused WITHOUT a request for BAL_TTL seconds at most, and dies the moment money moves; if a fresh read fails,
+#     only a balance no older than BAL_STALE_MAX (the old 10-minute account-cache limit) is used; older = no balance = no sizing,
+#     no panel bet bought (fail closed, exactly as before). Nothing here changes a cap, a size formula or a limit.
+BAL_TTL = 60.0                 # seconds a balance read may be reused for sizing without asking Kalshi again
+BAL_STALE_MAX = 600.0          # the old outer limit (fetch_account(max_age=600)): never size from a balance older than this
+BAL_TRIES = 3                  # tries of the one-request balance read inside one sizing call
+BAL_BUDGET = 5.0               # most seconds of WAITING inside one sizing call (a request itself can still take its 20 s timeout); the watcher holds odds.lock meanwhile
+BAL_BASE = 0.5                 # first wait; doubles
+BAL_WAIT_CAP = 2.0             # longest single in-call wait; a longer Retry-After is not slept through: the read gives up and BAL_COOL carries the FULL Retry-After across calls
+BAL_FAIL_TTL = 15.0            # a failed read is remembered this long, so the several sizing_base calls of one panel pass do not each retry
+BAL_COOL_MAX = 600.0           # sanity cap on a Retry-After carried across calls
+BAL_JITTER = 0.25
+BAL_RETRY_MAX = 4              # quick follow-up panel passes per outage
+BAL_RETRY_GAP = 20.0           # seconds between them (plus Retry-After)
+PRIO_HOLD_SIZING, PRIO_HOLD_ORDER, PRIO_HOLD_GUARD = 10.0, 8.0, 3.0   # seconds recorders stay quiet after each kind of money-path call
+REC_COOL_BASE, REC_COOL_MAX = 5.0, 60.0
+BAL_CACHE = {"at": float("-inf"), "wall": 0.0, "v": None}     # monotonic time the read ended, wall time it began, the balance
+BAL_COOL = {"until": 0.0}                                    # a 429's Retry-After on the sizing read, monotonic
+BAL_RETRY = {"due": 0.0, "n": 0}
+BAL_GEN = {"n": 0}                                           # bumped every time money moves: a read begun before a bump is never stored
+BAL_FAIL = {"at": float("-inf"), "note": None}               # the last failed sizing read (monotonic time, note)
+PRIO = {"until": 0.0}                                        # recorders yield until this monotonic time
+REC_COOL = {"until": 0.0, "fails": 0, "at": 0.0}
+_bal_rand = random.random      # tests replace these two
+_bal_sleep = time.sleep
+_BAL_FLIGHT = threading.Lock()
+_SIZING_READ = threading.local()    # set by sizing_base around its fetch_account call, so only that read takes the one-request path
+
+
+def balance_prio_on():
+    """The kill switch `balance_prio_off` (default False): True only for a clean False/missing; True, junk or unreadable = off."""
+    try:
+        return kill_allows("balance_prio_off") is True
+    except Exception:
+        return False
+
+
+def money_prio_note(hold):
+    """A money-path call is going out (sizing balance read, order write, guard/sell read): recorders skip their ticks for `hold`
+    seconds. Never raises, never waits; a no-op with the switch off."""
+    try:
+        if balance_prio_on():
+            PRIO["until"] = max(PRIO["until"], time.monotonic() + float(hold))
+    except Exception:
+        pass
+
+
+def rec_backoff_note(err_or_resp):
+    """A recorder's public read got a 429: all recorders back off together (5 s doubling to 60 s, Retry-After honoured, jittered).
+    It never touches the account cooldown (the money path is not slowed by a recorder's 429). Never raises; no-op with the switch off."""
+    try:
+        if not balance_prio_on():
+            return
+        now = time.monotonic()
+        if now - REC_COOL["at"] > 300:
+            REC_COOL["fails"] = 0
+        REC_COOL["fails"] = min(REC_COOL["fails"] + 1, 8)
+        wait = min(REC_COOL_BASE * 2 ** (REC_COOL["fails"] - 1), REC_COOL_MAX)
+        resp = getattr(err_or_resp, "response", err_or_resp)
+        try:
+            ra = float((getattr(resp, "headers", None) or {}).get("Retry-After"))
+            if ra >= 0:
+                wait = max(wait, min(ra, REC_COOL_MAX))
+        except (TypeError, ValueError, AttributeError):
+            pass
+        wait = min(wait * (1 + ACCT_COOL_JITTER * _cool_rand()), REC_COOL_MAX)
+        REC_COOL.update(until=max(REC_COOL["until"], now + wait), at=now)
+    except Exception:
+        pass
+
+
+def money_prio_active():
+    """True while a money-path call (sizing balance read, order write, guard/sell read) has just gone out. False with the switch off."""
+    try:
+        return time.monotonic() < PRIO["until"] and balance_prio_on()
+    except Exception:
+        return False
+
+
+def recorders_should_yield():
+    """True while a money-path call has just gone out or a recorder's own 429 is cooling. Always False with the switch off."""
+    try:
+        now = time.monotonic()
+        if now >= PRIO["until"] and now >= REC_COOL["until"]:
+            return False
+        return balance_prio_on()
+    except Exception:
+        return False
+
+
+def _bal_drop():
+    """Money moved (a buy, a sale: the account cache was zeroed): no balance read before it may size anything."""
+    BAL_GEN["n"] += 1
+    BAL_CACHE["v"] = None
+
+
+def _bal_ok(v):
+    try:
+        v = float(v)
+        return v if math.isfinite(v) and v >= 0 else None
+    except (TypeError, ValueError):
+        return None
+
+
+def balance_cached(max_age=BAL_TTL, now=None):
+    """A balance read no longer ago than `max_age` seconds, or None. The newest of the sizing read's own cache and the full account
+    read's cache; both are dropped when money moves. Reads only; never asks Kalshi, never raises."""
+    try:
+        now = time.monotonic() if now is None else now
+        best = None
+        if BAL_CACHE["v"] is not None and 0 <= now - BAL_CACHE["at"] < max_age:
+            best = (BAL_CACHE["at"], BAL_CACHE["v"])
+        got = ACCT_CACHE.get("value")
+        age = time.time() - ACCT_CACHE.get("at", 0)
+        if got and len(got) > 1 and ACCT_CACHE.get("at") and 0 <= age < max_age:
+            v = _bal_ok(got[1])
+            if v is not None and (best is None or now - age > best[0]):
+                best = (now - age, v)
+        return best[1] if best else None
+    except Exception:
+        return None
+
+
+def bal_retry_wait(now=None):
+    """Seconds until a quick follow-up panel pass is due after a sizing read failed (None when none is due or the switch is off)."""
+    try:
+        if not BAL_RETRY["due"] or not balance_prio_on():
+            return None
+        return max(0.0, BAL_RETRY["due"] - (time.monotonic() if now is None else now))
+    except Exception:
+        return None
+
+
+def bal_retry_take():
+    """The watcher took the follow-up pass: count it; after BAL_RETRY_MAX of them the normal rounds carry on alone."""
+    BAL_RETRY["n"] += 1
+    BAL_RETRY["due"] = 0.0 if BAL_RETRY["n"] >= BAL_RETRY_MAX else time.monotonic() + BAL_RETRY_GAP
+
+
+def _bal_wait(err, k):
+    """Seconds to wait before try k+1: 0.5 s doubling, never under Retry-After (a 429's or 503's), jittered up to 25%. None = Kalshi asks
+    for longer than BAL_WAIT_CAP: give up for now."""
+    wait = BAL_BASE * 2 ** k
+    try:
+        ra = float((getattr(getattr(err, "response", None), "headers", None) or {}).get("Retry-After"))
+        if ra >= 0:
+            if ra > BAL_WAIT_CAP:
+                return None
+            wait = max(wait, ra)
+    except (TypeError, ValueError, AttributeError):
+        pass
+    return min(wait * (1 + BAL_JITTER * _bal_rand()), BAL_WAIT_CAP)
+
+
+def _bal_cool_left():
+    """Seconds the sizing read must stay quiet: the shared account cooldown or the Retry-After of this read's own last 429."""
+    return max(acct_cooldown_left(), BAL_COOL["until"] - time.monotonic(), 0.0)
+
+
+def _bal_failed(note, err429=None):
+    """The sizing read gave up: remember it for BAL_FAIL_TTL, carry a 429's FULL Retry-After across calls, start the shared cooldown
+    ONCE (not once per try), and schedule the quick follow-up pass no sooner than the cooldown ends."""
+    now = time.monotonic()
+    if err429 is not None:
+        acct_cooldown_start(err429)
+        try:
+            ra = float((getattr(getattr(err429, "response", None), "headers", None) or {}).get("Retry-After"))
+            if ra > 0:
+                BAL_COOL["until"] = max(BAL_COOL["until"], now + min(ra, BAL_COOL_MAX))
+        except (TypeError, ValueError, AttributeError):
+            pass
+    BAL_FAIL.update(at=now, note=note)
+    if BAL_RETRY["n"] < BAL_RETRY_MAX:
+        BAL_RETRY["due"] = now + max(BAL_RETRY_GAP, _bal_cool_left())
+    else:
+        BAL_RETRY["due"] = 0.0
+
+
+def balance_for_sizing():
+    """(balance or None, note). The sizing path's balance with the switch on: a balance reused for BAL_TTL at most, else ONE request
+    for it (not the four of the account read), retried a few times with short jittered Retry-After-aware waits. While the shared
+    account cooldown or this read's own Retry-After runs, or right after a failed read, NO request goes out (the answer is the
+    fallback). The fallback is only a balance no older than BAL_STALE_MAX; otherwise (None, note): no sizing, nothing bought.
+    A read begun before money moved is never stored. Recorders yield meanwhile. A 429 starts the shared account cooldown. Never raises."""
+    try:
+        v = balance_cached()
+        if v is not None:
+            return v, None
+        key_id = CFG.get("kalshi_key_id", "").strip()
+        via_hub = hub_up()                             # a copy that reads through the Mac hub holds no key of its own
+        if not via_hub and (not key_id or not os.path.exists(KEYFILE)):
+            return None, None
+
+        def quiet_answer():                            # no request: a failed read in the last BAL_FAIL_TTL, or a cooldown running
+            now = time.monotonic()
+            if now - BAL_FAIL["at"] < BAL_FAIL_TTL:
+                return balance_cached(BAL_STALE_MAX), BAL_FAIL["note"]
+            if _bal_cool_left() > 0:
+                _bal_failed(ACCT_SLOW_NOTE)
+                return balance_cached(BAL_STALE_MAX), ACCT_SLOW_NOTE
+            return None
+
+        q = quiet_answer()
+        if q is not None:
+            return q
+        money_prio_note(PRIO_HOLD_SIZING)
+        if not _BAL_FLIGHT.acquire(timeout=BAL_BUDGET + 5):
+            return balance_cached(BAL_STALE_MAX), ACCT_SLOW_NOTE
+        try:
+            v = balance_cached()                       # another caller's read finished while this one waited its turn
+            if v is not None:
+                return v, None
+            q = quiet_answer()
+            if q is not None:
+                return q
+            began, began_m = time.time(), time.monotonic()
+            deadline = began_m + BAL_BUDGET
+            bypass = acct_cooldown_left() > 0
+            note = "Couldn't read your Kalshi balance just now."
+            err429 = None
+            key = None
+            if not via_hub:
+                with open(KEYFILE, encoding="utf-8") as f:
+                    key = load_private_key(f.read())
+            for k in range(BAL_TRIES):
+                if k and time.monotonic() >= deadline:
+                    break
+                gen = BAL_GEN["n"]                     # money moving during this read makes its answer unusable
+                money_prio_note(PRIO_HOLD_SIZING)
+                try:
+                    bal = account_get(key, key_id, "/portfolio/balance")
+                except Exception as err:
+                    if isinstance(err, PermissionError) or not transient_read_error(err):
+                        note = str(err) if isinstance(err, PermissionError) else note
+                        break
+                    if getattr(getattr(err, "response", None), "status_code", None) == 429:
+                        err429, note = err, ACCT_SLOW_NOTE
+                    wait = _bal_wait(err, k)
+                    if wait is None or time.monotonic() + wait > deadline or k == BAL_TRIES - 1:
+                        break
+                    _bal_sleep(wait)
+                    continue
+                got = _bal_ok(dollars(bal, "balance")) if isinstance(bal, dict) and (
+                    bal.get("balance") not in (None, "") or bal.get("balance_dollars") not in (None, "")) else None
+                if got is None:                        # an answer with no readable balance is never taken for $0
+                    break
+                if BAL_GEN["n"] != gen:                # a buy or sale landed while this read was out: ask again, never store it
+                    continue
+                BAL_COOL["until"] = 0.0
+                BAL_FAIL.update(at=float("-inf"), note=None)
+                BAL_RETRY.update(due=0.0, n=0)
+                BAL_CACHE.update(at=time.monotonic(), wall=began, v=got)
+                try:
+                    note_pots(bal)
+                except Exception:
+                    pass
+                acct_cooldown_good(bypass, began_m)
+                return got, None
+            _bal_failed(note, err429)
+            return balance_cached(BAL_STALE_MAX), note
+        finally:
+            _BAL_FLIGHT.release()
+    except Exception:
+        return None, None
+
+
 # ---- Learning health (read-only monitor). Says, in plain words, when something that is supposed to keep learning has gone
 # quiet: a tuner or recorder that has not written within its usual period, repeated failures reading the Kalshi account, or
 # no newly settled bets in days while bets exist. It only READS what the learners already save, writes its own tiny file
@@ -3537,6 +3831,10 @@ def fetch_account(max_age=60, every_league=False, urgent=False, flight_wait=45, 
     a read that FINISHED after `since` (the money stamp) already put in the cache, instead of each sending its own. A
     cache a buy or sale zeroed (at = 0) is never after `since`, so it can never serve stale money."""
     import time
+    if getattr(_SIZING_READ, "on", False) and balance_prio_on():
+        _SIZING_READ.on = False                           # (#1253) panel sizing's read: ONE balance request, not the four of the account read
+        bal, note = balance_for_sizing()
+        return ([] if bal is not None else None), bal, note
     if ACCT_CACHE["value"] and time.time() - ACCT_CACHE["at"] < max_age:
         value = ACCT_CACHE["value"]
         acct_stats_note("cache")
@@ -3546,6 +3844,8 @@ def fetch_account(max_age=60, every_league=False, urgent=False, flight_wait=45, 
         # (max_age <= 0) never waits and never uses the cache.
         guard = urgent or (max_age <= 0 and since is None)
         urgent = guard
+        if guard:
+            money_prio_note(PRIO_HOLD_GUARD)              # (#1253) a sell/guard read: recorders skip their next ticks
         flight = not urgent and _ACCT_FLIGHT.acquire(timeout=flight_wait)
         try:
             if flight and ACCT_CACHE["value"] and (time.time() - ACCT_CACHE["at"] < max_age
@@ -7370,14 +7670,18 @@ def exit_policy(s, prm):
     if g("smart"):
         lam = prm["lam"]
         floor2 = max(q * P - lam * P * math.sqrt(max(q * (1 - q), 0)), prm["floor"] * cost)
-        if q >= g("q_min", EXIT_Q_MIN) and (max(val / g("est_smart", EXIT_EST_SMART), real) if combo else val) >= floor2:
+        # (bars spring) `q_spring` (set only by single_sell_reason, only for a LIVE single whose posterior says the sale beats holding) lets the
+        # fixed q_min bar step aside, never the profit line: the sale must still clear floor2 AND what was paid. Absent / False = the old bar.
+        spring_q = g("q_spring") is True and not combo and val >= cost
+        if (q >= g("q_min", EXIT_Q_MIN) or spring_q) and (max(val / g("est_smart", EXIT_EST_SMART), real) if combo else val) >= floor2:
             hits.append(("checkpoint" if g("checkpoint") else "smart", floor2))
         loss = g("loss")
         if loss and live and q <= loss and g("cut_ok") and (combo or val > 0):
             hits.append(("cut loss", g("cut_accept", CUT_ACCEPT) * cost if combo else 0.0))   # learned, every guard held
     if hits:
         why, thr = min(hits, key=lambda x: x[1])
-        return {"sell": True, "reason": why, "threshold": thr, "floor": floor2}
+        return {"sell": True, "reason": why, "threshold": thr, "floor": floor2,
+                **({"spring": True} if why in ("smart", "checkpoint") and q < g("q_min", EXIT_Q_MIN) else {})}
     t_floor = g("trail_floor", TRAIL_FLOOR)
     if g("trail") and peak >= max(g("trail_arm", TRAIL_ARM) * P, g("trail_arm_cost", TRAIL_ARM_COST) * cost) \
             and val <= (1 - g("trail_drop", TRAIL_DROP)) * peak and (max(val, real) if combo else val) >= t_floor * cost:
@@ -7667,7 +7971,7 @@ def real_ask_gate(t, now=None, exempt=False, readonly=False):
             if not mine:
                 low.pop(t, None)                      # nothing asked in the last hour: start fresh
         n_low = int(low.get(t, 0)) if mine else 0
-        wait = REAL_ASK_GAP if exempt else min(REAL_ASK_GAP * 2 ** min(n_low, 10), REAL_ASK_BACKOFF_MAX)
+        wait = REAL_ASK_GAP if exempt else min(REAL_ASK_GAP * 2 ** min(n_low, 10), real_ask_backoff_max(t))
         if mine and now - max(mine) < wait:
             if wait > REAL_ASK_GAP:
                 return False, f"Kalshi's last offer was under the bar, so waiting {wait}s between asks (asked {int(now - max(mine))}s ago)"
@@ -8633,6 +8937,9 @@ def hands_off(t):
     return bool(t) and t in self_sell_set()
 
 
+SPRING_HIT = {}       # ticker -> when single_sell_reason last returned a bars-spring sale (read and cleared by the live seller)
+
+
 def single_sell_reason(x, bid, ask, track=True, cut_ok=False, more=None, cap=None):
     """Smart sell for a single bet, spread or total: the same rules as combos, on Kalshi's order book. A learned
     "cut loss" also needs `cut_ok` (cut_loss_single_check: every loss guard held); without it, never.
@@ -8641,6 +8948,7 @@ def single_sell_reason(x, bid, ask, track=True, cut_ok=False, more=None, cap=Non
     none yet); each answers only with its own kind of sale. Without it, exactly as before.
     `cap` (#375, PAPER ONLY, never passed by a live seller): the most smart sell's profit floor may ask for the whole
     position; None = today's rule, untouched. Only exit_cap_shadow passes it, to record what the capped rule would do.
+    A sale the bars spring allowed (a profit below the q_min bar) leaves SPRING_HIT[ticker] = the time, which the live seller reads for its decision record.
     Returns (reason, the least it may sell the whole position for, after fees) or (None, floor shown on Live)."""
     n, cost, q = x.get("n") or 0, x.get("cost") or 0, x.get("chance")
     if not n or bid is None or bid <= 0 or q is None or x.get("state") not in ("live", "pre"):
@@ -8667,10 +8975,15 @@ def single_sell_reason(x, bid, ask, track=True, cut_ok=False, more=None, cap=Non
         prm.update(smart=True, lam=lam, floor=flr, loss=loss)
         if cap is not None and cost > 0:
             prm["floor"] = min(prm["floor"], cap / cost)     # paper rule only: floor x cost never above what it can sell for
+    if track and x.get("state") == "live" and prm.get("smart") and not more and cap is None and q < prm.get("q_min", EXIT_Q_MIN) \
+            and n * (bid - single_fee(bid, max(1, int(math.floor(float(n) + 1e-6))))) >= cost and harvest_spring(x, bid):   # live seller only (track): never the display, the manual-Sell warning or a paper pass               # (bars spring) the live posterior, not the fixed 50% bar, says this profit is worth taking
+        prm["q_spring"] = True
     d = exit_policy({"kind": "single", "value": net, "peak": peak.get(t, 0.0), "pays": n, "cost": cost, "q": q,
                      "live": x.get("state") == "live"}, prm)
     if more and d["reason"] != {"A": "smart", "B": "cut loss"}[more]:
         return None, d["floor"]
+    if track and d.get("sell") and d.get("spring"):
+        SPRING_HIT[t] = time.time()
     if track and not more and cap is None:            # momentum shadow (the live pass only): write-only, never raises
         try:
             mom_record("single", t, x.get("state") == "live", q, n, cost, net, net, True,
@@ -9498,6 +9811,12 @@ def smart_sell_singles():
     if sell_held(out):                               # Kalshi is refusing sales: don't ask again every pass (#134)
         return out
     resting = None
+    try:                                             # (bars spring) forget spring tags of bets no longer held
+        _held = {i["t"] for i in SINGLES["items"]}
+        for _k in [k for k in SPRING_HIT if k not in _held]:
+            SPRING_HIT.pop(_k, None)
+    except Exception:
+        pass
     for x in list(SINGLES["items"]):
         if hands_off(x["t"]) or x.get("state") not in ("live", "pre"):
             continue
@@ -9520,7 +9839,8 @@ def smart_sell_singles():
                         note_cut_held(x["t"], x.get("label", x["t"]), "cut loss", LCS_GUARD, note=say)
                 except Exception:
                     pass
-        why, floor = single_sell_reason(x, bid, ask, cut_ok=cut_ok)
+        SPRING_HIT.pop(x["t"], None)
+        why, floor = single_sell_reason(x, bid, ask, track=True, cut_ok=cut_ok)
         path = None                                   # smart sell more (A / B): only where the usual rules said no
         try:
             sw = more_settings()
@@ -9557,6 +9877,8 @@ def smart_sell_singles():
         rec = {"combo": x["label"], "ticker": x["t"], "offer": round(x["n"] * bid, 2), "cut_off": round(floor, 2),
                "why": why, "chance": x["chance"], "cost": x["cost"], "pays": x["n"], "kind": x["kind"], "side": side,
                "live": x.get("state") == "live", "ask": ask}
+        if SPRING_HIT.pop(x["t"], None) and not path and why:           # (bars spring) a profit taken below the q_min bar: tagged so harvest vs hold can be measured
+            rec["spring"] = True
         if path:                                      # smart sell more: tagged for the cap and the scorecard
             rec.update(more=path, chance=ev["q"], ref_age=ev["age"],
                        net=round(x["n"] * (bid - single_fee(bid, x["n"])), 2))   # Kalshi's per-order rounded fee
@@ -13288,8 +13610,8 @@ def autosell_pass():
 
 # ---- the Raspberry Pi watcher (see watcher/combo_watcher.py) ----
 NTFY = "https://ntfy.sh"
-WATCHER_SYNCED = ("fast_score_off", "hedge_share_off", "bankroll", "ride", "tp_follow", "tp_auto", "tp_ladder", "refresh_secs", "auto_sell", "auto_cap",
-                  "flex_sell", "flex_learn", "flex_backstop", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "fullslate", "look_ahead_off", "ltt_sizing_off", "pooled_gate_off", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "resting_take_profit", "hold_veto_live", "slate_manage_live", "refused_tol_off", "dd_split_gate", "dd_split_gate_off", "slate_feed_off", "slate_manage_live_off", "live_posterior_off", "live_cut_off", "sell_retry_spring_off", "single_nudge_off", "evidence_pacing_off", "cell_skip_off", "shared_pool_off", "pool_analysis_off", "pool_analysis_host", "thin_edge_record_off", "learned_guards", "mkt_hold",
+WATCHER_SYNCED = ("fast_score_off", "friend_auto_off", "hedge_share_off", "bankroll", "ride", "tp_follow", "tp_auto", "tp_ladder", "refresh_secs", "auto_sell", "auto_cap",
+                  "flex_sell", "flex_learn", "flex_backstop", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "fullslate", "look_ahead_off", "ltt_sizing_off", "pooled_gate_off", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "resting_take_profit", "resting_all_off", "hold_veto_live", "slate_manage_live", "refused_tol_off", "dd_split_gate", "dd_split_gate_off", "slate_feed_off", "slate_manage_live_off", "live_posterior_off", "live_cut_off", "sell_retry_spring_off", "bars_spring_off", "single_nudge_off", "evidence_pacing_off", "cell_skip_off", "balance_prio_off", "shared_pool_off", "pool_analysis_off", "pool_analysis_host", "thin_edge_record_off", "learned_guards", "mkt_hold",
                   "auto_hedge", "hedge_cap", "prefer_hedge", "notify_value", "notify_price", "notify_cash", "notify_news",
                   "killer_mode", "maker_mode", "accept_pct", "size_min", "size_max", "budget", "include_live", "live_min",
                   "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "panel_live", "line_model",
@@ -15385,6 +15707,9 @@ def diagnose():
 CTX = {}   # this session's slate: games, combos, build id, pending offers
 
 
+_RTS_QUIET = threading.local()      # set on the resting-sell thread: its resting asks are not urgent, so they do not keep the recorders yielding (#1257)
+
+
 def kalshi_send(method, path, body=None, params=None):
     """Signed request with your key (used for buying). Returns JSON or None. Order writes go through the V2
     adapter below (same fields in, same answer shape out)."""
@@ -15394,6 +15719,8 @@ def kalshi_send(method, path, body=None, params=None):
         return hub_kalshi(method, path, body, params)
     confirm_backup_trade(method, path)
     note_app_order(method, path, body)
+    if method != "GET" and not getattr(_RTS_QUIET, "on", False):
+        money_prio_note(PRIO_HOLD_ORDER)                  # (#1253) an order write is going out: recorders skip their next ticks
     if is_order_write(method, path):
         return _order_create(body) if method == "POST" else _order_cancel(path, params)
     r = _signed(method, path, body, params)
@@ -15413,16 +15740,17 @@ def kalshi_send(method, path, body=None, params=None):
     return r.json() if r.content else None
 
 
-def _signed(method, path, body=None, params=None, timeout=20):
-    """One signed request to Kalshi with this device's key. Returns the response, whatever its status."""
+def _signed(method, path, body=None, params=None, timeout=20, key_file=None, key_id=None):
+    """One signed request to Kalshi with this device's key. Returns the response, whatever its status. `key_file` and `key_id` (both
+    given only by the friend setup's key check) sign this ONE request with a candidate key, without touching the live key or ID."""
     import base64
     if method != "GET" and role_backup():           # the Pi: nothing that could trade ever leaves this device
         raise KalshiRefused("this device is the alerts-only backup, so it never trades", 403, "app_backup")
-    key_id = CFG.get("kalshi_key_id", "").strip()
+    key_id = (key_id if key_id is not None else CFG.get("kalshi_key_id", "")).strip()
     full = "/trade-api/v2" + path
     ts = str(int(time.time() * 1000))
     try:                                           # nothing has been sent yet: a failure here is a plain refusal
-        with open(KEYFILE, encoding="utf-8") as f:
+        with open(key_file or KEYFILE, encoding="utf-8") as f:
             key = load_private_key(f.read())
         sig = base64.b64encode(sign(key, (ts + method + full).encode())).decode()
     except Exception as err:
@@ -17789,8 +18117,10 @@ def settings_page(all_games, days, counts):
                         + switch("single_nudge_off", "Turn OFF the single-game panel nudge (otherwise a small share of pre-game single bets is ranked a little higher when the panel is built, more as the settled record shows singles beating their cost after fees; the total stake and every limit stay the same)")
                         + switch("look_ahead_off", "Turn OFF look-ahead (otherwise, in the evening and overnight, full auto may also buy single bets on tomorrow's games when their prices and sportsbook lines look good; they use a small share of the daily cap of their own and every limit stays the same)")
                         + switch("ltt_sizing_off", "Turn OFF evidence-scaled sizing of live entries and resting sells (otherwise their stake, count and pacing start small and grow or shrink with the pooled record; every limit, floor and Pause stays the same)")
+                        + switch("friend_auto_off", "Turn OFF the friend setup's Full auto start (otherwise the first-run wizard on a new friend install may turn Full auto on after the risk tick, inside the friend's own small limits)")
                         + switch("fast_score_off", "Turn OFF the fast live feed (otherwise scores and Kalshi prices are read every 2.5 to 5 seconds in the last minutes of a close game and for games where you hold a bet; turned off, the normal pace is back. It never changes a price, a limit or a safety check)")
                         + switch("cell_skip_off", "Turn OFF skipping losing bet types (otherwise Full auto leaves out new bets from a league and bet type, such as NBA combos, whose own settled record after fees is clearly negative; a small share still goes through so it can recover)")
+                        + switch("balance_prio_off", "Turn OFF Kalshi rate-limit priority for buying (otherwise the balance for sizing is read with one request, retried within the minute, and the background recorders step aside while a balance, order or sell read goes out; turned off, the old reading and pacing are back. It never changes a size, a cap or a limit)")
                         + switch("thin_edge_record_off", "Turn OFF the thin-league price recorder (otherwise the app notes, a few times a day per game, Kalshi's buy and sell prices beside the sportsbooks' fair chance for tennis, soccer, UFC and EuroLeague, only to measure whether any gap survives fees; it never buys, sells or changes a limit)")
                         + switch("shared_pool_off", "Turn OFF sharing (otherwise this planner and the other one swap anonymous what-worked counts, per league and bet type, plus public-market prices; nothing about your account, money, bets or who you are ever leaves, and the pooled numbers can only make Full auto leave out more losing bet types, never buy more)")
                         + switch("pool_analysis_off", "Turn OFF the nightly pool analysis (otherwise, on the one computer set as the analysis host, a low-priority job runs once a day: it reads the shared pool's counts, signs the day's analysis and puts it back for both planners; with this on it never runs and the last analysis simply expires; it can only make Full auto leave out more losing bet types)")
@@ -17802,6 +18132,7 @@ def settings_page(all_games, days, counts):
                         + switch("live_posterior_off", "Turn OFF the live win-chance blend (otherwise each game keeps one live chance per pick, the model blended with the Kalshi price and pulled toward it until its own record earns trust)")
                         + switch("live_cut_off", "Turn OFF the live loss cut (otherwise a small share of picks may be cut before the half-game mark when the live chance is clearly under what a sale nets after fees; the old half-game rule is the backup)")
                         + switch("sell_retry_spring_off", "Turn OFF the quick sale retry (otherwise a refused sale is tried again when the price or game moves, with a short wait scaled to the spread, instead of the old fixed waits)")
+                        + switch("bars_spring_off", "Turn OFF the per-game profit harvest (otherwise a single bet that is live, on a fresh score and a two-sided book may be sold at a profit when the live win chance is clearly under what the sale nets after fees, even below the old 50% bar; the fixed 50% bar is the backup)")
                         + switch("dd_split_gate_off", "Turn OFF the double-down hold-back (otherwise a share of new double-downs is held back in leagues where the settled add-on buys lose)")
                         + switch("chooser_doubledown", "Per-game double down in Full auto (off until you turn it on; needs Full auto and Auto cash-out; only in leagues whose own record for it has clearly beaten holding)")
                         + f"<div class='srow'><div class='muted'>{html.escape(chooser_dd_view().get('text') or '')}</div></div>"
@@ -23305,7 +23636,11 @@ def sizing_base(balance=None, save=True):
     s["guess"] is True; the paper panel alone may size from the bankroll setting."""
     s = load_json(SIZING_FILE, {})
     if balance is None:
-        got = fetch_account(max_age=600, every_league=True)
+        _SIZING_READ.on = True                        # (#1253) fetch_account answers this one call from the one-request balance read (switch on)
+        try:
+            got = fetch_account(max_age=600, every_league=True)
+        finally:
+            _SIZING_READ.on = False
         balance = got[1]
         if got[0] is None:
             log_read_failure("panel sizing", got[2] if len(got) > 2 else None)
@@ -27920,9 +28255,31 @@ def _fa_note(st, ev, now=None, **kw):
     del h[:-20]
 
 
-def fa_set(on, override=False, reset_brake=False, limits=None, now=None, explicit_on=True):
+def _fa_newcomer_hold(st, now):
+    """True while a friend profile is inside its first 2 weeks (the smallest-size hold). Anything odd = not held (the normal rules apply)."""
+    try:
+        return st.get("friend_profile") is True and float(st.get("newcomer_until") or 0) > now
+    except (TypeError, ValueError):
+        return False
+
+
+def _fw_first_on():
+    """True for an invited copy or a friend profile whose Full auto has never been started through the setup (the wizard's own tick, or
+    the later one below), whether or not the setup was finished (Not now / Escape then Settings must not skip the tick and the hold).
+    Unreadable or odd = False: such a copy just takes the normal paper-gate path, which is the stricter one. Pete's own copy
+    (not invited, no friend profile) is never touched."""
+    try:
+        st = fw_state()
+        return bool((fw_invited() or st["friend"]) and not st["auto_started"])
+    except Exception:
+        return False
+
+
+def fa_set(on, override=False, reset_brake=False, limits=None, now=None, explicit_on=True, risk_ack=False):
     """Pete's switch. (ok, message, extra). Off is always allowed. On needs this Mac able to trade (never the Pi), and
-    the paper gate passed or override=True (the 'override the paper gate' confirmation); which one is recorded."""
+    the paper gate passed or override=True (the 'override the paper gate' confirmation); which one is recorded.
+    A friend profile that skipped Full auto in its setup and turns it on later here gets the same one-tick risk confirmation
+    (`risk_ack`, strictly True) and the same smallest-size first 2 weeks as the setup gives; without the tick it stays off."""
     now = now or time.time()
     clean = {}
     for k, v in (limits or {}).items():
@@ -27939,6 +28296,18 @@ def fa_set(on, override=False, reset_brake=False, limits=None, now=None, explici
         return False, "Full auto is off, so nothing was changed. Use Turn on if you want it running.", {}
     if on and not can_trade():
         return False, "This computer can't place orders (it isn't the Mac that trades), so full auto stays off.", {}
+    friend_first = bool(on and fa_state()["on"] is not True and _fw_first_on())
+    if friend_first and risk_ack is not True:
+        return False, "Before Full auto starts for the first time, tick the box that says you understand the risk.", {"needs_risk_tick": True, "risk_text": FW_RISK_TEXT}
+    until = round(now + FW_NEWCOMER_DAYS * 86400)
+    unfinished = False
+    if friend_first:
+        try:
+            unfinished = not fw_state()["done"]
+        except Exception:
+            unfinished = True
+        if unfinished:                              # setup skipped or half done: the small defaults apply, never the app's wide ones
+            clean = dict(fw_limits_clean(None)[0] or {})
     gate = None
     snap = None
     if on and fa_state()["on"]:                     # already on (a limit or reset tap): the first choice stands
@@ -27953,6 +28322,8 @@ def fa_set(on, override=False, reset_brake=False, limits=None, now=None, explici
             gate = "passed"
         elif override is True:
             gate = "overridden"
+        elif friend_first and fw_invited() and kill_allows("friend_auto_off") is True and fw_fresh():
+            gate = "overridden"                     # the same Pete-approved friend exception as the setup's own start (invited, fresh, kill switch clean), after the tick
         else:
             return False, ("The paper gate hasn't passed yet, so full auto stays off. To turn it on anyway, confirm "
                            "'override the paper gate'."), {"needs_override": True}
@@ -27964,6 +28335,11 @@ def fa_set(on, override=False, reset_brake=False, limits=None, now=None, explici
             refused.append(True)                    # re-checked under the lock: only the explicit turn-on may switch it on
             return
         was_open = _ap_open_base(st)
+        if friend_first:                            # the friend's first Full auto start: smallest size for 2 weeks, set in the same write that switches it on
+            st["friend_profile"] = True
+            st["newcomer_until"] = until
+            st["caution"] = {"level": len(FA_LADDER) - 1, "base_at": round(now), "since": round(now),
+                             "why": "New setup: starting at the smallest bet size for the first 2 weeks."}
         st.update({k: (int(v) if k in ("max_open", "streak") else round(v, 2)) for k, v in clean.items()})
         if "max_open" in clean and int(clean["max_open"]) != was_open and isinstance(st.get("lessons"), dict):     # (#145) Pete's own number replaces what autopilot learned
             for k in ("vals", "since", "holds"):
@@ -27981,21 +28357,390 @@ def fa_set(on, override=False, reset_brake=False, limits=None, now=None, explici
                 _fa_note(st, "on", now, gate=gate)
             if reset_brake:
                 st["brake"], st["reset_at"] = None, round(now)
-                st["caution"] = {"level": 0, "base_at": round(now), "since": 0, "why": ""}
-                _fa_note(st, "caution", now, text="You reset it: back to normal.", level=0)
+                if not _fa_newcomer_hold(st, now):           # a friend's first 2 weeks stay at the smallest size: Reset can't undo that
+                    st["caution"] = {"level": 0, "base_at": round(now), "since": 0, "why": ""}
+                    _fa_note(st, "caution", now, text="You reset it: back to normal.", level=0)
         else:
             if st.get("on") is True:
                 _fa_note(st, "off", now)
             st["on"] = False
             if reset_brake:
                 st["brake"], st["reset_at"] = None, round(now)
-                st["caution"] = {"level": 0, "base_at": round(now), "since": 0, "why": ""}
+                if not _fa_newcomer_hold(st, now):           # a friend's first 2 weeks stay at the smallest size: Reset can't undo that
+                    st["caution"] = {"level": 0, "base_at": round(now), "since": 0, "why": ""}
     _fa_update(fn)
     if refused:
         return False, "Full auto is off, so nothing was changed. Use Turn on if you want it running.", {}
+    if friend_first:
+        try:
+            if unfinished:                          # this start replaces the unfinished setup: no second path to the wizard's own start
+                _fw_update(lambda s: s.update(friend=True, done=True, done_at=round(now), limits=clean, risk_ack=True,
+                                              auto_started=True, newcomer_until=until))
+            else:
+                _fw_update(lambda s: s.update(auto_started=True, newcomer_until=until))
+        except Exception as err:                    # the 2-week hold is already in the full-auto file; only the setup's own note is missing
+            print("friend setup: couldn't note the Full auto start:", type(err).__name__, flush=True)
     if on:
         return True, ("Full auto is ON" + (" (paper gate overridden)." if gate == "overridden" else ".")), {}
     return True, "Full auto is OFF. Bets already approved still go; nothing new is approved.", {}
+
+
+# ---------------------------------------------------------------- friend profile and first-run wizard (Pete's D1, D2, D3, D5)
+# A friend runs his OWN copy with his OWN Kalshi key. The first-run wizard (web app) walks him through: welcome, Kalshi key,
+# limits (small ones pre-filled), ONE plain-English risk tick, the sharing switch, go. Everything is written through the
+# EXISTING outer-limit file (`fa_set(limits=...)`) so the limits clamp exactly as before; the wizard can only write what the
+# friend chose (or the small defaults), never a looser number than the app's own maximums. Pete-approved exception to hard
+# rule 6 (D2): on a FRESH friend profile only, after the risk tick, Full auto may start without the paper gate, recorded as
+# gate "overridden" and flagged `friend_profile` in its own file. Still inside his own limits, at the smallest bet size
+# (25%) for the first 2 weeks, behind the kill switch `friend_auto_off`, and fail closed on every unreadable read.
+# Pete's own install is never fresh (it has real panel bets), so it is never offered this and stays on the paper gate.
+# Keys, key ids, balances, positions, stakes and identity are never logged, echoed or shared.
+FW_DEFAULTS = {"bank": 50, "cap": 5, "day_loss": 5, "streak": 3, "max_open": 3}   # used when he skips; all inside FA_LIMITS
+FW_NEWCOMER_DAYS = 14        # first 2 weeks: the smallest size level (25%), however the early bets go
+FW_RISK_TEXT = ("This runs by itself and buys and sells for me. I can lose all of the money I allow it, "
+                "and nobody has promised I will make money.")
+FW_SHARE_SENDS = ("Counts for each kind of bet in each league: how many bets, how many won, the total return summed per group and how many days it spans. No names, no bet-by-bet records and no amounts you staked.",
+                  "Public market prices and public game scores, the same numbers anyone can see on Kalshi and ESPN (not your orders).",
+                  "A random install number made up on this computer, so one copy is not counted twice. It is not tied to your name, email or Kalshi account.",
+                  "What comes back is mixed with other people's numbers, with small groups left out, and it can only make Full auto skip more losing kinds of bets, never buy more.")
+FW_SHARE_NEVER = ("Your Kalshi key or key ID", "Your balance or how much money you have", "Which bets you hold or what you staked",
+                  "Who you are, your name, email or this computer")
+FW_LIM_NAME = {"bank": "Money I allow it to use", "cap": "Most it can spend in a day", "day_loss": "Most it can lose in a day",
+               "streak": "Slow down after this many losses in a row", "max_open": "Most bets open at once"}   # the setup screen's own words
+FW_KEY_ID_RX = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{6,63}")
+
+
+def _fw_path():
+    return os.path.join(HERE, "combo_friend.json")
+
+
+def fw_state():
+    """The saved friend profile. Anything unreadable or odd: not a friend profile (fail closed). Only a real true counts."""
+    st = load_json(_fw_path(), {})
+    st = st if isinstance(st, dict) else {}
+    out = {"friend": st.get("friend") is True, "done": st.get("done") is True, "share": st.get("share") is True,
+           "risk_ack": st.get("risk_ack") is True, "auto_started": st.get("auto_started") is True}
+    lim = st.get("limits") if isinstance(st.get("limits"), dict) else {}
+    out["limits"] = {k: lim[k] for k in FW_DEFAULTS if isinstance(lim.get(k), (int, float)) and not isinstance(lim.get(k), bool)}
+    for k in ("started_at", "done_at", "risk_ack_at", "newcomer_until"):
+        v = st.get(k)
+        out[k] = float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else 0.0
+    return out
+
+
+def _fw_update(fn):
+    with file_lock(_fw_path()):
+        st = load_json(_fw_path(), {})
+        st = st if isinstance(st, dict) else {}
+        fn(st)
+        save_json(_fw_path(), st, strict=True)
+        return st
+
+
+def fw_fresh():
+    """A brand-new install: Full auto was never on and the real panel has never held a bet. Anything unreadable = not fresh."""
+    try:
+        fa = load_json(_fa_path(), {})
+        if isinstance(fa, dict) and (fa.get("on_at") or fa.get("history") or fa.get("on") is True):
+            return False
+        if not STORE["db"]:
+            return False
+        _panel_table()
+        rows = store_rows("select count(*) n from panel where (mode='real' or mode like 'real#%')", ())
+        return bool(rows) and int(rows[0]["n"]) == 0
+    except Exception:
+        return False
+
+
+def fw_invited():
+    """The wizard opens by itself only on a copy set up for a friend (CW_FRIEND_SETUP=1, or an empty combo_friend_invite file in
+    the app folder). A plain fresh install, a test run or a developer copy never gets a full-screen setup popped over it."""
+    try:
+        return os.environ.get("CW_FRIEND_SETUP") == "1" or os.path.exists(os.path.join(HERE, "combo_friend_invite"))
+    except Exception:
+        return False
+
+
+def fw_view():
+    """What the wizard page needs, nothing private: no key, key id, balance or position."""
+    st = fw_state()
+    fresh = fw_fresh() and fw_invited()
+    return {"friend": st["friend"], "done": st["done"], "auto_started": st["auto_started"], "risk_ack": st["risk_ack"],
+            "show": bool(st["friend"] and not st["done"]) or bool(fresh and not st["friend"] and not st["done"]),
+            "offer": bool(fresh and not st["friend"] and not st["done"]), "has_key": bool(has_kalshi_key()),
+            "defaults": dict(FW_DEFAULTS), "ranges": {k: list(v) for k, v in FA_LIMITS.items()},
+            "risk_text": FW_RISK_TEXT, "share": st["share"], "share_sends": list(FW_SHARE_SENDS), "share_never": list(FW_SHARE_NEVER),
+            "newcomer_until": st["newcomer_until"], "kill_on": kill_allows("friend_auto_off") is not True}
+
+
+def fw_start(now=None):
+    """Mark this install a friend profile. Only a fresh install can be one: a used install (Pete's) is refused."""
+    now = now or time.time()
+    if not fw_invited():
+        return False, "This copy isn't set up for a friend, so the first-run setup is off."
+    if fw_state()["friend"]:
+        return True, "Setup started."
+    if not fw_fresh():
+        return False, "This copy is already in use, so the first-run setup does not apply to it."
+    _fw_update(lambda st: st.update(friend=True, started_at=round(now)))
+    return True, "Setup started."
+
+
+def fw_limits_clean(raw):
+    """(limits, message): his picks where given, the small defaults where skipped. Each must be a real number inside the app's own
+    range; a blank or missing one takes the default. Never looser than the app's maximums (they are the range's top)."""
+    raw = raw if isinstance(raw, dict) else {}
+    out = {}
+    for k, dflt in FW_DEFAULTS.items():
+        v = raw.get(k)
+        if v is None or (isinstance(v, str) and not v.strip()):
+            out[k] = dflt
+            continue
+        if isinstance(v, bool):
+            return None, f"{FW_LIM_NAME[k]} isn't a number."
+        try:
+            x = float(v)
+        except (TypeError, ValueError):
+            return None, f"{FW_LIM_NAME[k]} isn't a number."
+        lo, hi = FA_LIMITS[k]
+        if not (x == x and lo <= x <= hi):
+            return None, f"{FW_LIM_NAME[k]} must be between {lo} and {hi}."
+        out[k] = int(x) if k in ("max_open", "streak") else round(x, 2)
+    return out, ""
+
+
+def fw_key_check(key_id, pem):
+    """Check a Kalshi key's shape without saving or sending it. (ok, plain-English message). Never echoes the key or ID."""
+    kid = str(key_id or "").strip()
+    if not FW_KEY_ID_RX.fullmatch(kid):
+        return False, "That Key ID doesn't look right. Copy it again from the API keys page on Kalshi."
+    try:
+        load_private_key(str(pem or ""))
+    except ValueError as err:
+        return False, str(err)
+    except Exception:
+        return False, "That doesn't look like the private key Kalshi gave you. Copy the whole thing, from -----BEGIN to -----END."
+    return True, "The key looks right."
+
+
+def _fw_write_private(path, data):
+    """Write a file only this user can read. Never follows a link someone left at that name: any old file or link is removed, the
+    new one is made fresh (O_EXCL, no-follow) and set to 0600 on the open file itself."""
+    try:
+        os.unlink(path)
+    except FileNotFoundError:
+        pass
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600)
+    try:
+        os.fchmod(fd, 0o600)
+        f = os.fdopen(fd, "wb")
+    except Exception:
+        os.close(fd)
+        raise
+    with f:
+        f.write(data)
+
+
+def _fw_shred(path):
+    """Best effort secure delete of a private key copy: overwrite with zeros, flush, then unlink. Never raises."""
+    try:
+        if os.path.islink(path):
+            os.unlink(path)
+            return
+        n = os.path.getsize(path)
+        with open(path, "r+b") as f:
+            f.write(b"\0" * n)
+            f.flush()
+            os.fsync(f.fileno())
+    except OSError:
+        pass
+    try:
+        os.unlink(path)
+    except OSError:
+        pass
+
+
+def _fw_key_parses(data):
+    """True when `data` (bytes) is a private key this app can load."""
+    try:
+        load_private_key(data.decode("utf-8"))
+        return True
+    except Exception:
+        return False
+
+
+def fw_key_save(key_id, pem, test=True, replace=False):
+    """Save the key for this Mac (the file only he can read). Kalshi is asked about the NEW key from a side file first; the live key
+    file and ID are only swapped in after Kalshi says yes, so a wrong key is never used. After setup is finished a working key is only
+    replaced when `replace` is explicitly true. The answer never contains the key, the ID or any balance. (ok, message)."""
+    if fw_state()["done"] and not replace:
+        return False, "Setup is finished, so the saved Kalshi key is kept. Replacing it needs a separate, deliberate step."
+    ok, msg = fw_key_check(key_id, pem)
+    if not ok:
+        return False, msg
+    kid = str(key_id).strip()
+    real, side = KEYFILE, KEYFILE + ".new"
+    old_id = CFG.get("kalshi_key_id", "")
+    try:
+        _fw_write_private(side, (str(pem).strip() + "\n").encode("utf-8"))
+    except Exception as err:
+        print("friend setup: couldn't save the key:", type(err).__name__, flush=True)
+        return False, "Couldn't save the key on this Mac. Nothing was changed."
+    good, status = True, 0
+    if test:
+        try:                                                 # the check signs THIS request with the NEW key; no global (live key, ID) is touched
+            r = _signed("GET", "/portfolio/balance", timeout=15, key_file=side, key_id=kid)
+            good = bool(getattr(r, "ok", False))
+            status = int(getattr(r, "status_code", 0) or 0)
+        except Exception as err:
+            print("friend setup: Kalshi check failed:", type(err).__name__, flush=True)
+            good, status = False, 0
+    if not good:
+        _fw_shred(side)                                      # the unaccepted key is not left on disk
+        if status in (401, 403):
+            return False, ("Kalshi didn't accept this key. Check the Key ID matches the key file, and that the key has read and "
+                           "write access.")
+        return False, "Couldn't reach Kalshi just now, so the key was not saved. Check the internet connection and try again."
+    bak, had_old, old_bytes = real + ".bak", os.path.exists(real), b""
+    try:
+        if had_old:                                          # the old key is kept (private) just for the swap, so a failed swap can always go back
+            with open(real, "rb") as fo:
+                old_bytes = fo.read()
+            _fw_write_private(bak, old_bytes)
+        os.replace(side, real)
+        CFG["kalshi_key_id"] = kid
+        save_cfg()
+        keys = load_json(KEYS_SAVED, {})                     # save_cfg swallows write errors: success is only reported when the new ID is really on disk
+        if not (isinstance(keys, dict) and keys.get("kalshi_key_id") == kid):
+            raise OSError("key id not saved")
+    except Exception as err:
+        print("friend setup: couldn't save the key:", type(err).__name__, flush=True)
+        CFG["kalshi_key_id"] = old_id
+        try:
+            if had_old:
+                good_bak = False
+                try:                                         # a half-written or damaged backup is never put back over a key
+                    with open(bak, "rb") as fb:
+                        bdata = fb.read()
+                    good_bak = bdata == old_bytes and _fw_key_parses(bdata)
+                except OSError:
+                    pass
+                if good_bak:
+                    os.replace(bak, real)                    # the old key file goes back exactly as it was
+                else:
+                    try:
+                        with open(real, "rb") as fr:
+                            cur = fr.read()
+                    except OSError:
+                        cur = b""
+                    if cur != old_bytes:                     # the live file was touched: restore from the copy held in memory
+                        _fw_write_private(real, old_bytes)
+                    _fw_shred(bak)
+            elif not had_old:
+                _fw_shred(real)                              # the new live key goes too: there was no key before
+        except OSError:
+            pass
+        _fw_shred(side)
+        try:
+            save_cfg()
+        except Exception:
+            pass
+        return False, "Couldn't save the key on this Mac. Nothing was changed."
+    if had_old:
+        _fw_shred(bak)                                       # the swap is confirmed (the new ID was read back): the old private key is not left on disk
+    return True, "Kalshi connected." if test else "Key saved."
+
+
+FW_FINISH_LOCK = threading.Lock()
+
+
+def fw_finish(limits=None, risk_ack=False, share=None, now=None):
+    """One finish at a time: two taps at once can't both pass the checks. (See _fw_finish for what it does.)"""
+    with FW_FINISH_LOCK:
+        return _fw_finish(limits, risk_ack, share, now)
+
+
+def _fw_finish(limits=None, risk_ack=False, share=None, now=None):
+    """The wizard's last step. Saves his limits (or the small defaults), his sharing choice, and, ONLY with the risk tick, a fresh
+    friend profile, and the kill switch off, starts Full auto. No tick, or any refusal: everything else is saved and Full auto stays
+    OFF. Returns (ok, message, extra) where extra says whether Full auto is now on. Never raises."""
+    now = now or time.time()
+    try:
+        st = fw_state()
+        if not fw_invited():
+            return False, "This copy isn't set up for a friend, so the first-run setup is off.", {"auto": False}
+        if not st["friend"]:
+            return False, "Start the setup first.", {"auto": False}
+        if st["auto_started"] or st["done"]:
+            return False, "This setup is already finished. Change limits in Settings.", {"auto": False}
+        if not fw_fresh():                                            # a used copy never gets the overridden paper gate or reset limits
+            return False, "This copy is already in use, so the first-run setup does not apply to it.", {"auto": False}
+        clean, why = fw_limits_clean(limits)
+        if clean is None:
+            return False, why, {"auto": False, "fix_limits": True}
+        sharing = True if share is None else (share if isinstance(share, bool) else False)    # default ON; junk = share nothing
+        ack = risk_ack is True
+        ok, msg, _x = fa_set(False, limits=clean, now=now)             # limits only, through the existing outer-limit write
+        if not ok:
+            return False, msg, {"auto": False}
+        _fw_update(lambda s: s.update(done=True, done_at=round(now), limits=clean, share=sharing, risk_ack=ack,
+                                      risk_ack_at=round(now) if ack else 0))
+        if not ack:
+            return True, "Saved. Full auto is OFF until you tick the box that says you understand the risk.", {"auto": False, "needs_tick": True}
+        if kill_allows("friend_auto_off") is not True:
+            return True, "Saved. Full auto is switched off for new setups on this copy, so it stays OFF.", {"auto": False, "killed": True}
+        until = round(now + FW_NEWCOMER_DAYS * 86400)
+        top = len(FA_LADDER) - 1
+
+        def fn(s):
+            s["friend_profile"] = True
+            s["newcomer_until"] = until
+            s["caution"] = {"level": top, "base_at": round(now), "since": round(now),
+                            "why": "New setup: starting at the smallest bet size for the first 2 weeks."}
+        _fa_update(fn)
+        on_ok, on_msg, _y = fa_set(True, override=True, explicit_on=True, now=now, risk_ack=True)
+        if not on_ok:
+            return True, "Saved, but Full auto stayed OFF: " + on_msg, {"auto": False}
+        _fw_update(lambda s: s.update(auto_started=True, newcomer_until=until))
+        print("friend setup: full auto ON (friend profile, overridden gate, smallest size)", flush=True)
+        return True, "All set. Full auto is ON inside your limits.", {"auto": True}
+    except Exception as err:
+        print("friend setup: finish failed:", type(err).__name__, flush=True)
+        return False, "Something went wrong, so Full auto stayed OFF. Try again.", {"auto": False}
+
+
+def fw_share_on():
+    """Whether this install shares with the shared pool: only a finished friend profile whose saved choice is a clean true.
+    Unreadable or odd = off. sp_on() (the pool's one gate) asks fw_pool_blocked(), which uses this."""
+    st = fw_state()
+    return bool(st["friend"] and st["done"] and st["share"])
+
+
+def fw_pool_blocked():
+    """True when the shared pool must stay shut because this is (or is being set up as) a friend copy that has NOT clearly chosen to
+    share: an invited copy (CW_FRIEND_SETUP or the invite file) before, during or after skipping the setup, a friend file that is
+    missing on an invited copy, unreadable, or odd (no `friend` key, junk values), or sharing turned off. Only a clean, finished
+    friend profile with share == true opens it. A copy that is not invited and has no friend file (the owner's own) is unchanged."""
+    p = _fw_path()
+    invited = fw_invited()
+    if not os.path.exists(p):
+        return invited
+    raw = load_json(p, None)
+    if not isinstance(raw, dict):
+        return True
+    if raw.get("friend") is False and not invited:           # only an explicit, clean "not a friend" on a plain copy
+        return False
+    return not fw_share_on()
+
+
+def fw_share_set(on):
+    """One tap on/off for sharing, after setup. A non-bool is off. Before the friend setup is finished it changes nothing (the wizard's
+    own finish is the only way to choose sharing first) and returns False."""
+    if not fw_state()["done"]:
+        return False
+    val = on is True
+    _fw_update(lambda s: s.update(share=val))
+    return val
 
 
 def _fa_in_day(d, c, day):
@@ -28096,6 +28841,8 @@ def _fa_caution_eval(st, after, run, now, legacy=False):
     wl, ww = int(num("wl")), int(num("ww"))
     why = c0.get("why") if isinstance(c0.get("why"), str) else ""
     events = []
+    nu = st.get("newcomer_until")
+    hold = isinstance(nu, (int, float)) and not isinstance(nu, bool) and nu > now   # a new friend setup: smallest size for its first 2 weeks, never eased up before then
     if legacy and level == 0:                         # an older version's saved streak pause: not a stop, not silent either
         level, wl, ww, since = top, 0, 0, now
         base = max([base] + [_fa_stamp(c) for d, c in after])
@@ -28125,7 +28872,7 @@ def _fa_caution_eval(st, after, run, now, legacy=False):
                 events.append(f"Cautious, tighter ({round(F['factors'][level] * 100)}%): {why}")
         else:
             wl = 0
-            if level:
+            if level and not hold:
                 ww += 1
                 if ww >= F["wins"]:
                     level, ww, since = level - 1, 0, stamp
@@ -28133,7 +28880,7 @@ def _fa_caution_eval(st, after, run, now, legacy=False):
                                   f"Easing up to {round(F['factors'][level] * 100)}% after {F['wins']} winning bets.")
                     if level == 0:
                         why = ""
-    if level and now - max(since, loss_at) >= F["calm_days"] * 86400:
+    if level and not hold and now - max(since, loss_at) >= F["calm_days"] * 86400:
         level, ww, wl, since = level - 1, 0, 0, now
         events.append("Back to normal after %d calm days with no loss." % F["calm_days"] if level == 0 else
                       f"Easing up to {round(F['factors'][level] * 100)}% after {F['calm_days']} calm days with no loss.")
@@ -35430,6 +36177,14 @@ def _ledger_table():
             except Exception:
                 pass
         have = {r.get("name") for r in store_rows("pragma table_info(sell_log)")}
+        for col in ("spring",):                    # record-only (bars spring): 1 on a sale the profit harvest allowed below the q_min bar
+            try:
+                if have and col not in have:
+                    _add_column("sell_log", col, "int")
+            except Exception:
+                pass
+        have = {r.get("name") for r in store_rows("pragma table_info(sell_log)")}
+        STORE["sell_spring"] = "spring" in have
         STORE["sell_bf"] = {"bf_at", "bf_n"} <= have
         STORE["sell_ctx"] = {"mins_left", "lead"} <= have   # else the sale is written without them, as before
         STORE["sell_live"] = {"live", "ask"} <= have   # else the old columns (a busy file): sales are never lost
@@ -35694,6 +36449,11 @@ def sale_store(rec):
         if STORE.get("sell_ctx") and (rec.get("mins_left") is not None or rec.get("lead") is not None):
             store_x("update sell_log set mins_left=?, lead=? where ts=? and ticker=? and result=?",
                     (rec.get("mins_left"), rec.get("lead"), row[0], row[1], row[2]))
+    except Exception:
+        pass
+    try:                                          # record-only (bars spring): tells a harvest sale from a normal smart sale; a failure never touches the sale row
+        if STORE.get("sell_spring") and rec.get("spring"):
+            store_x("update sell_log set spring=1 where ts=? and ticker=? and result=?", (row[0], row[1], row[2]))
     except Exception:
         pass
 
@@ -41268,6 +42028,78 @@ def retry_spring_on():
     return lv_flag("sell_retry_spring_off")
 
 
+def bars_spring_on():
+    """(bars spring) The kill switch `bars_spring_off` is clean (default False = on). Junk, True or unreadable settings, and the backup copy = False = the old fixed bars."""
+    return lv_flag("bars_spring_off") and not ROLE_BACKUP
+
+
+BARS = {"ask_backoff_live": 240}    # a LIVE combo's real-offer ask back-off tops out here (240 s) instead of REAL_ASK_BACKOFF_MAX; the per-hour ask caps still hold
+
+
+def harvest_cond(p, bid, evid, cost_per=None, fee=None):
+    """PURE. The profit-side twin of `live_cut_cond`: selling one contract at `bid` nets, after Kalshi's fee, clearly MORE than holding is worth (the posterior chance p
+    of a $1 payout), by the same evidence-shrinking margin, AND that net is at least what one contract cost (`cost_per`, the cost floor; None = refuse). Anything odd = False."""
+    if not (_ecg_num(cost_per) and cost_per > 0 and _ecg_num(bid) and 0 < bid < 1):
+        return False
+    net = bid - (fee if _ecg_num(fee) and fee >= 0 else FEE_RATE * bid * (1 - bid))      # `fee`: the order's own rounded fee per contract when the caller knows the size
+    return net >= cost_per - 1e-12 and live_cut_cond(p, bid, evid)
+
+
+def harvest_spring(x, bid, now=None):
+    """(bars spring) True when this LIVE single may be sold at a profit although its chance is under the fixed EXIT_Q_MIN bar: the live posterior (model blended
+    with the Kalshi mid, shrunk by pooled evidence) must have a MODEL in it, and its hold value must be clearly under the sale's net (`harvest_cond`). Needs a fresh
+    score in play and not at a break, a fresh two-sided narrow book (both inside `live_posterior`), a win bet, the pregame chance and the switch. Memory only; any
+    doubt or error = False (the fixed bar stands). Never sells by itself: `exit_policy` still needs the profit line and the cost; Pause, caps and every guard run after."""
+    try:
+        if not bars_spring_on() or not live_post_on() or not x or x.get("kind") != "win":
+            return False
+        now = now or time.time()
+        n, cost = float(x.get("n") or 0), float(x.get("cost") or 0)
+        if n <= 0 or cost <= 0 or not _ecg_num(bid):
+            return False
+        t, side = x["t"], x.get("side") or "yes"
+        if side == "no" and (LIVE_MODEL.get(ticker_sport(t) or "") or ("", 0))[0] == "goals3":
+            return False                              # soccer's 3-way model ignores the draw on a NO bet, so it mis-values it: never harvest on it
+        leg = _score_leg(t, "win", side, x.get("sport") or "")
+        sc, _why = fresh_live_score(leg["ticker"], leg["side"], now)
+        if not sc or at_break(sc):
+            return False
+        pre = single_pre(x)
+        if pre is None:
+            return False
+        post = live_posterior(leg["ticker"], leg["side"], pre, sc, now)
+        if not post or post.get("mq") is None:
+            return False
+        if not chooser_grad_act_ok(t, 0.0, now, budget=False)[0]:
+            return False                              # act-time trial checks, as the live cut: Pause, the daily cap, Full auto on and not braked
+        if not chooser_grad_member(t, post["league"], "SELL", now):
+            return False                              # the graduated share (like the live cut): a stable slice of the league's positions, growing only on evidence
+        b = min(float(bid), post["bid"])
+        return harvest_cond(post["p"], b, post["evid"], cost / n, single_fee(b, max(1, int(math.floor(n + 1e-6)))))
+    except Exception:
+        return False
+
+
+def _combo_live(t):
+    """A held combo with a pick in play (memory read), False for anything unreadable."""
+    try:
+        h = (MINE.get("hold") or {}).get(t)
+        return bool(h) and any(lv for _, lv, _ in h.get("legs_left") or [])
+    except Exception:
+        return False
+
+
+def real_ask_backoff_max(t):
+    """The longest wait between real-offer asks for combo `t`: REAL_ASK_BACKOFF_MAX, or BARS['ask_backoff_live'] (never longer) while one of its games is live and the
+    switch is clean. Only shortens a wait; the one-a-minute gap, the hourly per-combo and all-combos caps and the 429 cooldown are untouched."""
+    try:
+        if bars_spring_on() and _combo_live(t):
+            return min(REAL_ASK_BACKOFF_MAX, BARS["ask_backoff_live"])
+    except Exception:
+        pass
+    return REAL_ASK_BACKOFF_MAX
+
+
 def lv_evidence(league, now=None):
     """0..1 how much pooled evidence this league's CUT record has earned: 0 at the day-one exploration share, 1 on a strict gate. Memory read."""
     try:
@@ -41352,6 +42184,8 @@ def live_cut_leg(ticker, side, pre, sc, now=None):
         if not live_cut_on():
             return False
         now = now or time.time()
+        if (side or "yes") == "no" and (LIVE_MODEL.get(ticker_sport(ticker) or "") or ("", 0))[0] == "goals3":
+            return False                              # soccer's 3-way model ignores the draw on a NO bet: no early cut on it (the old clock decides); NOT behind bars_spring_off: a protection that stays on
         post = live_posterior(ticker, side, pre, sc, now)
         if not post or post.get("mq") is None:
             return False
@@ -44455,7 +45289,7 @@ def chooser_ask_gate(t, now):
             own["low"].pop(t, None)
         if old and now - max(old) < REAL_ASK_GAP:
             return False, "an old rule asked on this combo a moment ago"
-        wait = min(REAL_ASK_GAP * 2 ** min(int(own["low"].get(t, 0)), 10), REAL_ASK_BACKOFF_MAX)
+        wait = min(REAL_ASK_GAP * 2 ** min(int(own["low"].get(t, 0)), 10), real_ask_backoff_max(t))
         if mine and now - max(mine) < wait:
             return False, "waiting between nominated asks on this combo"
         if len(allx) >= REAL_ASK_HOUR_ALL - CH_ASK["reserve_all"]:
@@ -48772,7 +49606,7 @@ def shadow_cooling():
     Polymarket) skip their pass then and try again next cycle, so their public /markets requests never land beside the
     account reads that are being rate limited. Never raises; reads only, changes no state."""
     try:
-        return acct_cooldown_left() > 0
+        return acct_cooldown_left() > 0 or recorders_should_yield()     # (#1253) also while a money-path call is going out or a recorder's own 429 cools
     except Exception:
         return False
 
@@ -60420,7 +61254,11 @@ def ltt_stop(wait=5.0):
 # resting_sell_log. Combos: ONE tiny, far-from-market test ask is ever tried (table resting_sell_probe keeps Kalshi's exact answer); RFQ stays the default.
 RTS = {"every": 5.0, "flag_every": 5.0, "scan_every": 20.0, "max_live": 3, "size": 1, "margin_c": 3.0, "expire_s": 900.0, "share": 0.05, "retry_s": 90.0,
        "place_gap": 20.0, "yield_wait": 120.0, "pos_stale": 30.0, "post_wait": 90.0, "scan_tries": 2, "recon_every": 120.0, "keep_days": 14,
-       "probe": True, "probe_price": 0.99, "probe_expire": 120.0, "salt": "rts-take-profit-v1", "file": None, "threads": [], "stop": None}
+       "probe": True, "probe_price": 0.99, "probe_expire": 120.0, "salt": "rts-take-profit-v1", "file": None, "threads": [], "stop": None,
+       # resting sells on ALL eligible singles (switch `resting_all_off`, default False = on). Every number here is a SAFETY CEILING or a floor of the hysteresis, not a
+       # trading bar: the price comes from the live win chance and the re-price distance/wait/cap scale with the spread and the pooled evidence.
+       "all_live_cap": 30, "all_gap": 8.0, "all_scan_every": 8.0, "all_scan_tries": 3, "floor_c": 1.0, "poll_every": 30.0, "polls_per_pass": 5, "fill_grace": 120.0, "cancel_fail_max": 3, "down_per_pass": 10, "rp_per_pass": 2,
+       "rp_move_c": 2.0, "rp_move_extra_c": 2.0, "rp_base_s": 45.0, "rp_per_spread": 1500.0, "rp_extra_s": 60.0, "rp_hi_s": 300.0, "rp_cap_lo": 2, "rp_cap_span": 6}
 RTS_ST = {"flag": (0.0, False), "errors": 0, "err_by": {}, "last": 0.0, "last_scan": 0.0, "last_place": 0.0, "last_recon": 0.0, "booted": False, "tried": {},
           "yielded": {}, "logged": {}, "pos_ok": 0.0, "bad_logged": False}
 RTS_LOCK = threading.Lock()           # guards ONLY the small state file's read-change-write; never held across a Kalshi call
@@ -60488,6 +61326,40 @@ def rts_on(now=None):
         return v
     except Exception:
         return False
+
+
+def rts_all_on(now=None):
+    """The kill switch `resting_all_off` (default False = on), strict: True, junk or an unreadable settings file reads OFF (the old tiny-share behaviour). Only
+    ever on when `resting_take_profit` itself is on (and never on the Pi). Read at most every `flag_every` seconds. Never raises."""
+    try:
+        if not rts_on(now):
+            return False
+        now = time.time() if now is None else now
+        at, v = RTS_ST.get("all_flag", (0.0, False))
+        if 0 <= now - at < RTS["flag_every"]:
+            return v
+        v = kill_allows("resting_all_off") is True
+        RTS_ST["all_flag"] = (now, v)
+        return v
+    except Exception:
+        return False
+
+
+def rts_hyst(spread, scale):
+    """PURE. The re-price hysteresis, from the book and the evidence (no fixed global bar): (min move in cents, min seconds since the order was placed, max
+    re-prices per position). A wider spread means a noisier price so a bigger move and a longer wait; thin evidence (scale 0) widens both and allows fewer
+    re-prices; strong evidence (scale 1) shrinks them toward the floors in RTS. Junk input = the widest, slowest and least churn."""
+    try:
+        sp = float(spread)
+        sc = min(1.0, max(0.0, float(scale or 0.0)))
+        if not (math.isfinite(sp) and sp >= 0):
+            raise ValueError("spread")
+    except Exception:
+        sp, sc = LIVE_SPREAD, 0.0
+    move = max(RTS["rp_move_c"], sp * 100.0) + RTS["rp_move_extra_c"] * (1.0 - sc)
+    wait = min(RTS["rp_hi_s"], max(RTS["rp_base_s"], RTS["rp_base_s"] + RTS["rp_per_spread"] * sp) + RTS["rp_extra_s"] * (1.0 - sc))
+    cap = int(RTS["rp_cap_lo"] + int(round(RTS["rp_cap_span"] * sc)))
+    return move, wait, max(1, cap)
 
 
 def rts_path():
@@ -60600,14 +61472,51 @@ def rts_positions():
     return out
 
 
-def rts_price(cost_each):
+def rts_price(cost_each, margin_c=None):
     """The lowest YES price (a whole cent) whose sale, net of Kalshi's fee, still beats cost + the buy fee + the margin; None when none under 99c does."""
-    need = cost_each + single_fee(cost_each, 1) + RTS["margin_c"] / 100.0
+    need = cost_each + single_fee(cost_each, 1) + (RTS["margin_c"] if margin_c is None else margin_c) / 100.0
     for c in range(max(1, int(math.ceil(cost_each * 100 - 1e-9))), 99):
         p = c / 100.0
         if p - single_fee(p, 1) >= need - 1e-9:
             return p
     return None
+
+
+def rts_reserve(p, evid):
+    """PURE. The lowest YES price (a whole cent, under 100) whose sale NETS at least the live hold value of one contract plus the same margin the live loss cut
+    uses (edge_base + edge_extra shrinking with evidence): the price at which selling beats holding. None when no price does or the input is junk."""
+    if not (_ecg_num(p) and 0.0 < p < 1.0):
+        return None
+    ev = min(1.0, max(0.0, float(evid))) if _ecg_num(evid) else 0.0
+    need = float(p) + LVP["edge_base"] + LVP["edge_extra"] * (1.0 - ev)
+    for c in range(1, 100):
+        a = c / 100.0
+        if a - single_fee(a, 1) >= need - 1e-9:
+            return a
+    return None
+
+
+def rts_target(tk, now, book, sc, cost_each):
+    """(price, floor_price, why): where a take-profit ask on single `tk` should rest NOW, from the live win chance (`live_posterior`, the one chance the loss cut
+    and chooser read), never below the cost floor (cost + buy fee + the sell fee + `floor_c`) and never below the best ask (post_only: it can only rest). `price`
+    is None, with the plain reason, when there is no live chance or no price under 99c that clears the floor and beats holding. Never raises."""
+    try:
+        floor_p = rts_price(cost_each, RTS["floor_c"])
+        if floor_p is None:
+            return None, None, "no price under 99c clears cost and fees"
+        post = live_posterior(tk, "yes", pregame_fair(tk), sc, now)
+        if not post or not _ecg_num(post.get("p")):
+            return None, floor_p, "no live win chance for this bet"
+        res = rts_reserve(post["p"], post.get("evid"))
+        if res is None:
+            return None, floor_p, "no price under 99c beats holding"
+        price = min(0.99, math.ceil(max(floor_p, res, float(book["ask"])) * 100 - 1e-9) / 100.0)
+        if price < floor_p - 1e-9:
+            return None, floor_p, "no price under 99c clears cost and fees"
+        return price, floor_p, None
+    except Exception:
+        rts_err("target")
+        return None, None, "the target price could not be worked out"
 
 
 def rts_check_recent(d, now):
@@ -60670,11 +61579,19 @@ def rts_limits(now=None):
         return old
 
 
-def rts_floors(tk, now, d):
+def rts_cap_reserve(lim):
+    """Cash-outs a day kept free for the protective sells (smart sells, loss cuts, combo cash-outs, hedges): a third of the cap rounded up, at least 1.
+    Waiting take-profit sells may use the rest (and every fill still counts toward the cap)."""
+    return max(1, -(-int(lim) // 3))
+
+
+def rts_floors(tk, now, d, reprice=False):
     """Every floor, RE-READ now (fails closed). None when a placement on `tk` (None = the combo probe) may go on, else the plain reason."""
     try:
         if not rts_on(now):
             return "the switch is off"
+        if not CFG.get("auto_sell"):
+            return "Auto cash-out is off"
         if d.get("tripped"):
             return "tripped: " + str(d["tripped"])[:80]
         if trading_paused():
@@ -60684,16 +61601,19 @@ def rts_floors(tk, now, d):
         if acct_cooldown_left() > 0:
             return "Kalshi's account cooldown is running"
         lim = auto_cap_limit()
-        if lim is not None and sold_today() + len(rts_state_live(d)) + 1 > lim:      # waiting orders count as sales already made: the cap can't be overshot
-            return "today's automatic cash-out limit is used up (waiting orders count)"
+        if lim is not None and sold_today() + len(rts_state_live(d)) + 1 + rts_cap_reserve(lim) > lim:      # waiting orders count as sales already made, and a third of the cap (at least 1) stays free for protective sells
+            return "today's automatic cash-out limit is used up (waiting orders count; some are kept free for protective sells)"
         if restriction_holding("buy") or restriction_holding("sell") or hold_refusal("buy", strict=True)[0]:
             return "Kalshi is not taking orders right now"
         if tk is None:
             return None
-        if now - RTS_ST["last_place"] < RTS["place_gap"]:
+        all_on = rts_all_on(now)
+        if not reprice and now - RTS_ST["last_place"] < (RTS["all_gap"] if all_on else RTS["place_gap"]):
             return "one placement at a time"
         if now - RTS_ST["yielded"].get(tk, 0) < RTS["yield_wait"]:
             return "another seller just used this market"
+        if all_on and now - (RTS_ST.get("fill_at") or {}).get(tk, 0) < RTS["fill_grace"]:
+            return "a sell here just filled (the positions read may lag)"
         if order_unsure(tk) or hands_off(tk) or manual_selling(tk) or tk in (MINE.get("selling") or set()) or tk in self_sell_set():
             return "something else is working on this market"
         if is_own(tk):
@@ -60708,9 +61628,9 @@ def rts_floors(tk, now, d):
         if any(t.get("tk") == tk and t.get("state") == "check" and now - float(t.get("posted_at") or 0) < 86400 for t in d["orders"].values()):
             return "an earlier sell there had no clear answer (never resent)"
         lim = rts_limits(now)
-        if len(rts_state_live(d)) >= lim["max_live"]:
+        if len(rts_state_live(d)) >= (RTS["all_live_cap"] if all_on else lim["max_live"]):
             return "the waiting-order limit is reached"
-        if rts_bucket(tk) >= lim["share"]:
+        if not all_on and rts_bucket(tk) >= lim["share"]:           # switch resting_all_off OFF: only the old tiny share (an ON switch lifts the share, not the floors)
             return "not in the exploration share"
         return None
     except Exception as err:
@@ -60733,27 +61653,28 @@ def rts_set(coid, **ch):
     return rts_mut(f)
 
 
-def rts_place(tk, now):
+def rts_place(tk, now, reprice=0):
     """One take-profit ask on single `tk`. Returns "placed" or the plain reason nothing was sent. Never raises (a placement lock that stays busy, in
-    this process or another, is just 'busy': nothing is sent)."""
+    this process or another, is just 'busy': nothing is sent). `reprice` > 0 marks the replacement of an order we just took down (its number)."""
     try:
-        return _rts_place(tk, now)
+        return _rts_place(tk, now, reprice)
     except FileLockTimeout:
         rts_err("place-lock")
         return "another placement is still running (the lock was busy)"
 
 
-def _rts_place(tk, now):
+def _rts_place(tk, now, reprice=0):
     try:
         d = rts_load()
     except LttStateUnreadable:
         return "state unreadable"
-    why = rts_floors(tk, now, d)
+    floors = (lambda dd: rts_floors(tk, now, dd, True)) if reprice else (lambda dd: rts_floors(tk, now, dd))      # a re-price skips only the one-placement-at-a-time gap
+    why = floors(d)
     if why:
         return why
     with RTS_PLACE_LOCK:
         try:
-            why = rts_floors(tk, now, rts_load())                          # (0) the floors once more under the lock: another thread or process may have placed since the first look
+            why = floors(rts_load())                       # (0) the floors once more under the lock: another thread or process may have placed since the first look
             if why:
                 return why
             if rts_open_orders(tk):                                        # (1) fresh waiting-orders read: ANY order on this market stops us
@@ -60764,25 +61685,33 @@ def _rts_place(tk, now):
         if not p or p["n"] < 1:
             return "no whole YES contract held"
         held = int(math.floor(p["n"] + 1e-9))
-        n = min(int(rts_limits(now)["size_max"]), held)                    # never more than held (and the market has no other order to subtract)
+        n = min(1 if rts_all_on(now) else int(rts_limits(now)["size_max"]), held)      # ON: always 1 (the fills-as-wins evidence is biased, so it never scales size up). Never more than held (and the market has no other order to subtract)
         if n < 1 or not p["cost"] or p["cost"] <= 0:
             return "size or cost unknown"
         mk, why = ltt_market_ok(tk)
         if not mk:
             return why
-        book, _sc = mk
+        book, sc = mk
         cost_each = p["cost"] / p["n"]
         floor_p = rts_price(cost_each)
-        if floor_p is None:
-            return "no price under 99c clears cost, fees and margin"
-        price = min(0.99, math.ceil(max(floor_p, float(book["ask"])) * 100 - 1e-9) / 100.0)      # sit on the ask side: at or above the best ask, never a taker
+        price, src = None, "fixed"
+        if rts_all_on(now):                                                # switch resting_all_off ON: the price comes from the live win chance
+            price, floor_t, why = rts_target(tk, now, book, sc, cost_each)
+            if price is not None:
+                floor_p, src = floor_t, "posterior"
+            elif rts_bucket(tk) >= rts_limits(now)["share"]:               # no live chance and not in the old share: nothing rests there
+                return why
+        if price is None:
+            if floor_p is None:
+                return "no price under 99c clears cost, fees and margin"
+            price = min(0.99, math.ceil(max(floor_p, float(book["ask"])) * 100 - 1e-9) / 100.0)      # sit on the ask side: at or above the best ask, never a taker
         if price <= float(book["bid"]) or price < floor_p - 1e-9 or price - single_fee(price, n) < cost_each + single_fee(cost_each) - 1e-9:
             return "the price would not rest above the bid or would not clear cost"
         import uuid
         coid = "%s%d-%s" % (RTS_PREFIX, int(now), uuid.uuid4().hex[:12])
         expire_ts = int(now + RTS["expire_s"])
         rec = {"tk": tk, "state": "posting", "n": n, "price": price, "posted_at": now, "exp": expire_ts, "filled": 0.0, "oid": "", "held": held,
-               "cost_each": round(cost_each, 4)}
+               "cost_each": round(cost_each, 4), "src": src, "rp": int(reprice or 0)}
         try:
             rts_mut(lambda dd: dd["orders"].__setitem__(coid, rec))        # the marker BEFORE any order; if it can't be written, nothing is sent
         except Exception:
@@ -60826,6 +61755,8 @@ def rts_finish(coid, status, filled, now, note=""):
         if not tr:
             return
         tk, price = tr["tk"], float(tr.get("price") or 0)
+        if str(status).lower() == "executed" and rts_all_on(now):          # 'executed' is a full fill even when Kalshi gave no (or a short) count: write the sold row and start the fill grace
+            filled = max(float(filled or 0), float(tr.get("n") or 0))
         if price <= 0 and tr.get("oid"):                                   # an adopted order has no price of ours: ask Kalshi for the real one
             try:
                 price = rts_order_price((kalshi_send("GET", "/portfolio/orders/%s" % tr["oid"]) or {}).get("order") or {}) or 0.0
@@ -60842,6 +61773,7 @@ def rts_finish(coid, status, filled, now, note=""):
                           "offer": round(price * delta, 4), "cost": round(ce * delta, 4), "frac": 1.0, "by": "resting", "ask": price,
                           **({"price_unknown": True} if price <= 0 else {})})     # unknown price: still a "sold" row, so the daily cap counts it
             rts_note("fill", tk, coid, tr.get("oid") or "", n=delta, price=price, note=note)
+            RTS_ST.setdefault("fill_at", {})[tk] = now                    # the positions read can lag a fill: no new ask on this market until it has caught up
             ACCT_CACHE["at"] = 0
             SINGLES["at"] = 0
             ACCT_POS["at"] = 0
@@ -60851,7 +61783,8 @@ def rts_finish(coid, status, filled, now, note=""):
             ch["state"] = end
             ch["ended_at"] = now
             if end == "canceled":
-                rts_note("canceled", tk, coid, tr.get("oid") or "", n=float(filled or 0), price=price, note=note)
+                # a re-price takes its order down on purpose: its own event, so the evidence never reads it as an order that expired unfilled
+                rts_note("repriced" if str(note).startswith("re-price") else "canceled", tk, coid, tr.get("oid") or "", n=float(filled or 0), price=price, note=note)
         rts_set(coid, **ch)
         SINGLE_RESTING["at"] = 0
     except Exception:
@@ -60860,32 +61793,61 @@ def rts_finish(coid, status, filled, now, note=""):
 
 def rts_cancel_one(coid, why, now):
     """Take one of our orders down and CONFIRM it from Kalshi. True when it is no longer waiting. Never raises. A partial fill that landed meanwhile is recorded."""
+    return rts_cancel_state(coid, why, now)[0]
+
+
+def rts_cancel_state(coid, why, now):
+    """(confirmed, end_state, filled): rts_cancel_one with the end state Kalshi reported ('' when unknown) and the fill count (None unknown). The re-price needs
+    to tell 'canceled, nothing filled' (safe to put a new ask out) from 'executed' / 'filled meanwhile' (the position may be gone: put NOTHING out)."""
     try:
         d = rts_load()
         tr = d["orders"].get(coid)
         if not tr:
-            return True
+            return True, "", None
         tk, oid = tr["tk"], tr.get("oid") or ""
         if not oid:                                                        # a marker with no order id: find it by client order id
             found = rts_find_by_coid(tk, coid)
             if found is None:
                 rts_set(coid, state="none")
-                return True
+                return True, "none", None
             oid = str(found.get("order_id") or "")
             rts_set(coid, oid=oid)
         try:
             kalshi_send("DELETE", "/portfolio/orders/%s" % oid, params={"market_ticker": tk})
         except Exception as err:
             rts_err("cancel")                                              # not found / unknown: the read below decides
+            try:
+                if getattr(getattr(err, "response", None), "status_code", None) == 429 or getattr(err, "status", None) == 429:
+                    acct_cooldown_start(err)                               # this module's own 429 slows every caller, like anyone else's
+            except Exception:
+                pass
             console_note("resting take-profit: cancel of %s answered %s; checking" % (tk, type(err).__name__))
         st, filled = ltt_order_state(oid)
         if st in ("canceled", "cancelled", "executed", "expired"):
             rts_finish(coid, st, filled if filled is not None else float(tr.get("filled") or 0), now, why)
-            return True
-        return False
+            return True, st, filled
+        return False, st, filled
     except Exception:
         rts_err("cancel-confirm")
-        return False
+        return False, "", None
+
+
+def rts_cancel_fail(coid, tk, what, now):
+    """A take-down that could not be CONFIRMED. Switch resting_all_off OFF: trip at once (the old rule). ON: a transient 429 or network error on the confirm read
+    must not switch the module off for good, so the order stays as it is (the next pass retries the cancel and the reconcile settles it from Kalshi's list);
+    it trips only after `cancel_fail_max` unconfirmed tries in a row on the same order. The orders are post_only, expire in 15 minutes and cancel on Pause."""
+    try:
+        if not rts_all_on(now):
+            rts_trip(what, now)
+            return
+        if acct_cooldown_left() > 0:                                       # Kalshi is rate-limiting: that failure is the cooldown, not evidence the order is stuck
+            return
+        c = RTS_ST.setdefault("cancel_fail", {})
+        c[coid] = c.get(coid, 0) + 1
+        if c[coid] >= RTS["cancel_fail_max"]:
+            rts_trip("%s (%d tries)" % (what, c[coid]), now)
+    except Exception:
+        rts_err("cancel-fail")
 
 
 def rts_order_price(o):
@@ -60979,16 +61941,20 @@ def rts_manage(coid, tr, now, ctx):
     d = ctx["d"]
     if not rts_on(now):
         reason = "the switch is off"
+    elif not CFG.get("auto_sell"):
+        reason = "Auto cash-out is off"
     elif d.get("tripped"):
         reason = "tripped"
     elif trading_paused():
         reason = "Pause is on"
     elif tr.get("exp") and now >= float(tr["exp"]):
         reason = "its time is up"
+    elif tr.get("src") == "posterior" and not rts_all_on(now):          # the switch resting_all_off went OFF: the orders it placed come down (the old share re-places its own at the old price)
+        reason = "resting sells on every single is off"
     else:
         try:
             lim = auto_cap_limit()
-            if lim is not None and sold_today() + len(rts_state_live(rts_load())) > lim:      # other sellers used the cap while ours waited: never overshoot it
+            if lim is not None and sold_today() + len(rts_state_live(rts_load())) > lim - rts_cap_reserve(lim):      # other sellers used the cap while ours waited: never overshoot it, and keep the protective sells' share free
                 reason = "today's automatic cash-out limit is used up"
         except Exception:
             reason = "the cash-out limit could not be read"
@@ -61010,13 +61976,79 @@ def rts_manage(coid, tr, now, ctx):
             if not p or p["n"] < remaining - 1e-9:
                 reason = "the position is gone or smaller than the waiting order"
     if reason:
-        if rts_cancel_one(coid, reason, now):
+        if ctx.get("down_left", 1) <= 0:                                   # at most `down_per_pass` take-downs per pass (a Pause with 30 orders is 2 requests each): the rest go next pass
             return
-        rts_trip("a waiting order on %s could not be taken down (%s)" % (tk, reason), now)
+        ctx["down_left"] = ctx.get("down_left", 1) - 1
+        if rts_cancel_one(coid, reason, now):
+            RTS_ST.get("cancel_fail", {}).pop(coid, None)
+            return
+        rts_cancel_fail(coid, tk, "a waiting order on %s could not be taken down (%s)" % (tk, reason), now)
         return
+    all_on = rts_all_on(now)
+    if all_on and ctx.get("quiet"):
+        return                                                             # no state read while the account is cooling: nothing here is a take-down
+    if all_on:                                                             # many waiting orders: read each one's state at most every `poll_every` seconds (the reconcile still lists them all every pass)
+        polled = RTS_ST.setdefault("polled", {})
+        if now - polled.get(coid, 0.0) < RTS["poll_every"] or ctx.get("polls_left", RTS["polls_per_pass"]) <= 0:
+            return
+        ctx["polls_left"] = ctx.get("polls_left", RTS["polls_per_pass"]) - 1
+        polled[coid] = now
     st, filled = ltt_order_state(tr["oid"]) if tr.get("oid") else ("", None)
     if st and filled is not None and (filled > float(tr.get("filled") or 0) + 1e-9 or st != "resting"):
         rts_finish(coid, st, filled, now, "seen on a pass")
+    if all_on and st == "resting" and ctx.get("rp_left", 0) > 0:
+        try:
+            rts_reprice(coid, now, ctx)
+        except Exception:
+            rts_err("reprice")
+
+
+def rts_reprice(coid, now, ctx):
+    """Move one waiting ask to the price the game now calls for (the 'spring'), with hysteresis: only when the new price differs from the resting one by at
+    least the evidence-derived minimum move, the order has waited the minimum time, and this position has re-priced fewer than its cap. The count is written
+    BEFORE the cancel, the old order is taken down and CONFIRMED before anything new is sent (never two on a market), and the new one goes through the same
+    floors and fresh reads as any placement. Any doubt = leave the order as it is."""
+    d = rts_load()
+    tr = d["orders"].get(coid)
+    if not tr or tr.get("state") != "resting" or tr.get("orphan") or not (float(tr.get("price") or 0) > 0):
+        return
+    tk = tr["tk"]
+    pos = ctx.get("pos")
+    p = pos.get(tk) if pos else None
+    if not p or p["n"] < 1 or not (p["cost"] or 0) > 0:
+        return
+    mk, _why = ltt_market_ok(tk)
+    if not mk:
+        return
+    book, sc = mk
+    price, _floor, _why = rts_target(tk, now, book, sc, p["cost"] / p["n"])
+    if price is None:
+        return
+    move_c, wait_s, cap = rts_hyst(float(book["ask"]) - float(book["bid"]), 0.0)      # scale 0: fills-as-wins evidence is biased (stale asks fill when the market runs through them), so it never loosens the churn limits
+    done = int(((d.get("rp") or {}).get(tk) or {}).get("n") or 0)
+    if abs(price - float(tr["price"])) * 100.0 < move_c - 1e-9 or now - float(tr.get("posted_at") or 0) < wait_s or done >= cap:
+        return
+    ctx["rp_left"] = ctx.get("rp_left", 0) - 1
+
+    def count(dd):
+        r = dd.setdefault("rp", {}).setdefault(tk, {"n": 0})
+        r["n"] = int(r.get("n") or 0) + 1
+        r["at"] = now
+    try:
+        rts_mut(count)                                                     # counted first: a failed re-place can never loop
+    except Exception:
+        rts_err("rp-count")
+        return
+    ok, st, filled = rts_cancel_state(coid, "re-price %.2f to %.2f" % (float(tr["price"]), price), now)
+    RTS_ST["tried"][tk] = now
+    if not ok:
+        rts_cancel_fail(coid, tk, "a waiting order on %s could not be taken down to re-price it" % tk, now)
+        return                                                             # unconfirmed: nothing new goes out; the next pass / the reconcile settle the old one
+    RTS_ST.get("cancel_fail", {}).pop(coid, None)
+    if st not in ("canceled", "cancelled", "expired") or filled is None or filled > float(tr.get("filled") or 0) + 1e-9:
+        RTS_ST.setdefault("fill_at", {})[tk] = now                         # it FILLED (or filled in part, or the fill count is unknown): the position may be gone and the positions read may lag. Nothing new goes out, and the grace holds the scan off too
+        return
+    rts_place(tk, now, reprice=done + 1)
 
 
 def rts_reconcile(now, d):
@@ -61148,11 +62180,34 @@ def rts_probe(now, d):
             rts_mut(lambda dd: dd["probe"].update(state="check"))
 
 
+def rts_in_play(tk):
+    """True when the single's game is in play on a fresh score (a cheap memory read; any doubt = False)."""
+    try:
+        sc, _why = fresh_live_score(tk, "yes", None)
+        return bool(sc) and sc.get("state") == "in"
+    except Exception:
+        return False
+
+
 def rts_scan(now, d, pos):
     """Look for a held single to leave a take-profit sell on. At most RTS['scan_tries'] placements tried per round."""
     lim = rts_limits(now)
-    if len(rts_state_live(d)) >= lim["max_live"] or not rts_on(now) or d.get("tripped") or trading_paused():
+    all_on = rts_all_on(now)
+    if len(rts_state_live(d)) >= (RTS["all_live_cap"] if all_on else lim["max_live"]) or not rts_on(now) or d.get("tripped") or trading_paused():
         return 0
+    if all_on:                                                             # every held single in play, least recently tried first (a single in the old share is no longer special)
+        have = {t.get("tk") for t in rts_state_live(d).values()}
+        cands = sorted((t for t, p in pos.items() if p["n"] >= 1 and not is_combo(t) and t not in have and now - RTS_ST["tried"].get(t, 0) >= RTS["retry_s"]
+                        and rts_in_play(t)), key=lambda t: (RTS_ST["tried"].get(t, 0), rts_bucket(t)))
+        tries = 0
+        for tk in cands:
+            if tries >= RTS["all_scan_tries"]:
+                break
+            RTS_ST["tried"][tk] = now
+            tries += 1
+            if rts_place(tk, now) == "placed":
+                break
+        return tries
     tries = 0
     for tk in sorted((t for t, p in pos.items() if p["n"] >= 1 and not is_combo(t)), key=rts_bucket):
         if tries >= RTS["scan_tries"]:
@@ -61173,9 +62228,23 @@ def rts_prune(now):
         def f(d):
             for c in [c for c, tr in d["orders"].items() if tr.get("state") not in RTS_LIVE and float(tr.get("ended_at") or tr.get("posted_at") or 0) < cut]:
                 d["orders"].pop(c, None)
+            for k in [k for k, r in (d.get("rp") or {}).items() if float(r.get("at") or 0) < cut]:
+                d["rp"].pop(k, None)
         rts_mut(f)
     except Exception:
         rts_err("prune")
+
+
+def rts_quiet(now):
+    """True (resting_all_off ON only) while Kalshi is rate-limiting the shared account, or a sizing balance read is waiting on its own Retry-After or in flight:
+    this module then sends nothing it can put off (state polls, re-prices, the reconcile list, new asks). Take-downs (Pause, position gone, caps, tripped, switch
+    off) and the opposite-bet check NEVER wait: a post-only ask left up after its position is gone can open a NO bet. Never raises."""
+    try:
+        if not rts_all_on(now):
+            return False
+        return acct_cooldown_left() > 0 or BAL_COOL["until"] > time.monotonic() or _BAL_FLIGHT.locked()
+    except Exception:
+        return False
 
 
 def rts_pass(now=None):
@@ -61187,6 +62256,7 @@ def rts_pass(now=None):
             d = rts_load()
         except LttStateUnreadable:
             return 0
+        quiet = rts_quiet(now)                                             # Kalshi is rate-limiting the account (or the sizing read is waiting): only TAKE-DOWNS and the opposite-bet check run; no polls, re-prices, reconcile or new asks
         live = rts_state_live(d)
         pos = None
         if live or (d["orders"] and now - RTS_ST.get("last_trip", 0) > 60):
@@ -61197,7 +62267,7 @@ def rts_pass(now=None):
                 rts_err("trip-check")
                 pos = None
             d = rts_load()
-        ctx = {"d": d, "pos": pos}
+        ctx = {"d": d, "pos": pos, "rp_left": RTS["rp_per_pass"], "quiet": quiet, "down_left": RTS["down_per_pass"]}
         for coid, tr in list(rts_state_live(d).items()):
             try:
                 if tr.get("state") == "resting":
@@ -61205,7 +62275,7 @@ def rts_pass(now=None):
             except Exception:
                 rts_err("manage")
         d = rts_load()
-        if not RTS_ST["booted"] or rts_state_live(d) or rts_check_recent(d, now) or now - RTS_ST["last_recon"] > RTS["recon_every"]:
+        if not quiet and (not RTS_ST["booted"] or rts_state_live(d) or rts_check_recent(d, now) or now - RTS_ST["last_recon"] > RTS["recon_every"]):
             try:
                 rts_reconcile(now, d)
                 RTS_ST["booted"] = True
@@ -61213,7 +62283,7 @@ def rts_pass(now=None):
                 rts_err("reconcile")
             d = rts_load()
         n = 0
-        if rts_on(now) and not d.get("tripped"):
+        if rts_on(now) and not d.get("tripped") and not quiet:
             if not d.get("probe") and now - RTS_ST.get("last_probe", 0) >= RTS["scan_every"]:
                 RTS_ST["last_probe"] = now
                 try:
@@ -61221,7 +62291,7 @@ def rts_pass(now=None):
                 except Exception:
                     rts_err("probe")
                 d = rts_load()
-            if now - RTS_ST["last_scan"] >= RTS["scan_every"]:
+            if now - RTS_ST["last_scan"] >= (RTS["all_scan_every"] if rts_all_on(now) else RTS["scan_every"]):
                 RTS_ST["last_scan"] = now
                 try:
                     n = rts_scan(now, d, rts_positions())
@@ -61236,6 +62306,7 @@ def rts_pass(now=None):
 
 
 def rts_loop(stop):
+    _RTS_QUIET.on = True
     while not stop.is_set():
         try:
             rts_pass()
@@ -61312,7 +62383,7 @@ SP_PACK_CELL_F = ("type", "league", "n", "wins", "days", "installs", "mean", "se
 def sp_on():
     """True when the shared pool may act. Kill switch `shared_pool_off`: True/junk/unreadable = off (nothing leaves, nothing is used)."""
     try:
-        return kill_allows("shared_pool_off") is True
+        return kill_allows("shared_pool_off") is True and not fw_pool_blocked()
     except Exception:
         return False
 
@@ -62266,10 +63337,13 @@ def pa_run(now=None, runner=None):
         return res
     except Exception as err:
         res["why"] = "error"
-        try:
-            console_note("pool analysis: no new result (" + type(err).__name__ + ")")
-        except Exception:
-            pass
+        if res["ran"]:                  # the tool already ran: count this try (a failed state save or odd output must not re-run every tick all day)
+            _pa_note(res, now, "error")
+        else:
+            try:
+                console_note("pool analysis: no new result (" + type(err).__name__ + ")")
+            except Exception:
+                pass
         return res
     finally:
         if got:
