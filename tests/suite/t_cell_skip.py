@@ -122,6 +122,8 @@ def C():
     pre = [dict(item(7), id=p + "bet7") for p in ("single:", "line:", "early:", "")]
     ok("C8 one market gets ONE roll whatever its id prefix (#1203)", len({bool(E.cell_skip_filter([x], NOW)[0]) for x in pre}) == 1 and
        len({E.cell_bet_key(x) for x in pre}) == 1 and E.cell_bet_key(item(7)) != E.cell_bet_key(item(8)) and E.cell_bet_key({"legs": []}) is None)
+    per = [{len([1 for p in ("single:", "line:", "early:", "") if E.cell_skip_filter([dict(item(i), id=p + "x%d" % i)], NOW)[0]]) for i in range(120)}]
+    ok("C11 for EVERY market all id prefixes get the same answer (0 or all four), and both answers occur across markets", per[0] <= {0, 4} and per[0] == {0, 4}, per)
     ok("C6 a skipped-cell bet with no id is left out", E.cell_skip_filter([{"kind": "combo", "legs": [{"ticker": item(1)["legs"][0]["ticker"]}]}], NOW)[1] != [])
     bad = [{"id": "x", "kind": "combo", "legs": 5}]
     ok("C7 a bet whose check fails is left out (fail closed)", E.cell_skip_filter(bad, NOW) == ([], bad))
@@ -202,6 +204,32 @@ def D2own():
         finally:
             E.cell_table = real_t
 
+def D3own():
+    """(#1203) never looser: when the whole ledger says skip and Full auto's own bets look fine, the cell is still skipped."""
+    settings(); E._ledger_table(); E.store_x("delete from ledger"); E.store_x("delete from panel")
+    own_t = [f"KXNBAGAME-26DEC01LALBOS-WIN{i}" for i in range(10)]
+    for i, t in enumerate(own_t):          # 10 own winners, with real leg lists
+        E.store_x("insert into ledger(ticker, kind, league, cost, back, status, closed, legs) values(?,?,?,?,?,?,?,?)", (t, "win", "nba", 5.0, 12.0, "won", NOW - (i % 10) * 86400 - 60, json.dumps([t])))
+    for i in range(60):                    # 60 manual losers make the whole ledger a clear loser
+        E.store_x("insert into ledger(ticker, kind, league, cost, back, status, closed, legs) values(?,?,?,?,?,?,?,?)", (f"MANL{i}", "win", "nba", 5.0, 1.0, "lost", NOW - (i % 10) * 86400 - 60, json.dumps([f"MANL{i}"])))
+    day = E._panel_day(NOW)
+    E.panel_tx(day, "real", lambda cur, st: ({"at": NOW, "items": [{"id": "single:" + t, "kind": "win", "legs": [{"ticker": t}]} for t in own_t]}, "approved"))
+    json.dump({"bets": {f"{day}|single:{t}": {} for t in own_t}}, open(E._fa_path(), "w"))
+    own = E.cell_own_legs(NOW)
+    ok("D11 setup: ten own winners are recognised as own", own is not None and len(own) == 10)
+    E.CELL_RUN.update({"at": 0.0, "good": 0.0, "cells": {}})
+    ok("D12 whole ledger says skip, own bets say fine: the cell is STILL skipped (never looser)", ("single", "nba") in E.cell_table(NOW))
+    m = mutated("cell_table", "                if k not in out:\n                    n, roi, up, sk = cell_verdict(rs, now)\n                    if sk:\n                        out[k] = (n, roi, up)",
+                "                n, roi, up, sk = cell_verdict(rs, now)\n                if sk:\n                    out[k] = (n, roi, up)\n                else:\n                    out.pop(k, None)")
+    if m is None:
+        ok("E13 mutant built", False); return
+    real_t = E.cell_table; E.cell_table = m
+    try:
+        E.CELL_RUN.update({"at": 0.0, "good": 0.0, "cells": {}})
+        ok("E13 mutant (own verdict replaces the all-ledger one) is caught", ("single", "nba") not in E.cell_table(NOW))
+    finally:
+        E.cell_table = real_t
+
 
 def Ef():
     E.CELL_RUN.update({"at": NOW, "good": NOW, "cells": {("combo", "nba"): (30, -0.6, -0.3)}})
@@ -255,5 +283,5 @@ def Ef():
     ok("E11 the real filter still holds back the skipped cell (sanity)", real_ok)
 
 
-for nm, fn in (("A", A), ("B", B), ("C", C), ("D", D), ("D2", D2own), ("E", Ef)):
+for nm, fn in (("A", A), ("B", B), ("C", C), ("D", D), ("D2", D2own), ("D3", D3own), ("E", Ef)):
     section(nm, fn)
