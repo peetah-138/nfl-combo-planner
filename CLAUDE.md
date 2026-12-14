@@ -7096,6 +7096,60 @@ Kill switches untouched: `friend_auto_off`, `shared_pool_off`, `pool_analysis_of
 
 ROADMAP: none
 
+### Added in release 2026.12.14.202 (folded from docs/changes)
+
+All recorder, measure-only or wording. No new automatic money movement. New kill switch `altcrypto_rec_off` (default off = recording on).
+
+#### Balance 429 counts and the crypto recorder's status line (issue #1275)
+
+**Section:** Money-path priority (#1253) and the crypto minute recorder (#1267)
+
+Measure-only. No retry, cooldown, cache, cap, size or order changes. Reviewed as money-path because it adds one line to `account_get`, the signed read every account read uses.
+
+Why: on release 201 the Air logged 13 HTTP 429s in an hour, all on `GET /portfolio/balance` (11 inside the four-request account read, each recovered on its first retry; 2 on the sizing read, one of which skipped a panel pass, which fails closed and recovered). The mechanisms (retry with Retry-After, shared 429 cooldown, single-flight, 60 s `ACCT_CACHE`, `BAL_TTL`, recorders yielding) already exist, and only the balance step ever 429ed, about every 5 minutes, beside the commodity15 recorder's bursts. The log cannot say which caller sent a throttled request, so no change is justified yet.
+
+- `account_get` calls `bal_req_note(status)` for `/portfolio/balance` only. It counts requests and 429s by caller in `BAL_REQ` (`sizing` = `balance_for_sizing`, `full` = `_fetch_account_read`, `other`), found from the call stack's function names. Wrapped in try/except, counts only, no key, URL, header or amount.
+- The existing hourly "account reads in the last N min" line (`acct_stats_note`) is followed by `balance requests this hour (sent/429): sizing a/b, full c/d, other e/f`, then the counts reset. Requests answered through the Mac hub are not counted by the copy that asked (the Mac counts them).
+- Next step once an hour of data shows a pattern: slow the caller that gets throttled (for example fetch the balance first in the full read, or serve it from `BAL_CACHE`), keeping guard and sell reads unthrottled.
+
+Crypto recorder (#1267) visibility: it logged a line only when a pass wrote rows, and `crypto_rec_loop` sleeps 260 s first, so a restart looked silent for about 5 minutes. Now `crypto_rec_loop` logs `crypto recorder: starting; first read in about 4 minutes...` at once, and `cryp_status()` (engine, called each loop pass, at most once per `CRYP["status_every"]` = 300 s while the switch is on) logs `crypto recorder: on; rows_last_5m=N problems=P backoff=none|resting Ns after a read problem|yielding to the money path`. Reads only its own counters (`rows_total`, `err_total`); no Kalshi call, no lock. Off (kill switch `crypto_rec_off`) = no line.
+
+Tests: `t_balance_429_count.py`.
+
+#### Release 201 review nits (issue #1277)
+
+**Section:** crypto minute recorder (#1267) and the profit harvest scoreboard line (#1266). Recorder-only and display-only; no money-path change.
+
+- Crypto recorder disk: `CRYP["max_rows"]` for `cryp_tob` 1,500,000 -> 400,000, in line with the other recorders' caps. Tests and the retention check follow.
+- `cryp_resolve` now reads through `_get_429_paused` (fail-fast, no pause held, so a 429 is noted for the shared recorder back-off) instead of a bare `requests.get`. It also honours `CRYP["pause_until"]` and sets it after a refused read, like the main pass. Still runs on its own 600 s cadence behind the `shadow_cooling` gate.
+- `tools/crypto_rec_report.py` opens the history file with `Path.as_uri()` (paths with spaces or `?`/`#` no longer break the read-only URI), like `spring_brake_report`.
+- Scoreboard line "Profit harvest": one name everywhere ("Profit harvest (selling a live bet early for a profit)", also the Settings switch label). The "(it adjusts itself)" subtitle is dropped when the harvest is switched off. The line stays hidden until one harvest has finished (`n>0`), unless the switch is off (the view now carries `off`). "; no change." is now "; nothing is being adjusted."
+- Wording: Settings crypto recorder text says "the app's own price estimate" instead of "fair-price model"; the friend sharing note reads "Sharing is ON: only anonymous counts are sent."
+
+#### Solana and XRP hourly ladder recorder, measure only (issue #1279)
+
+**Section:** Fair prices and data (beside the crypto recorder, #1271)
+
+A measure-only recorder and report for Kalshi's hourly "above strike" ladders on Solana (KXSOLD) and XRP (KXXRPD). It asks one question: after about 4-5c round-trip cost, is there a repeatable positive edge against a zero-drift fair price built from the real-time Coinbase spot? It never buys, sells or changes a limit, uses no account and no key, and makes public GETs only.
+
+- Engine (`nfl_combo_planner.py`, block `CALT`): `calt_run` reads each series every 90 s (30 s when a close is within 10 minutes, 10 minutes when nothing is listed), keeps strikes within 3% of spot and closes within 80 minutes, and writes `alt_tob`. `calt_spot_tick` stores the Coinbase price every 30 s into `alt_spot` (through the shared `cryp_spot` cache) so the report's one-minute volatility has a price in most minutes. `calt_resolve` stores settled outcomes in `alt_result` through `_get_429_paused(..., False)`. Retention is 45 days (caps 2M and 300k rows; a live check found about 14 SOL and 2 XRP strikes inside the 3% band per read, roughly 21k rows a day, about 1M over 45 days) so the report's 30% test slice reaches at least 5 days; the crypto recorder had 14 days (about 4.2 test days) until #1281 raised it to 45.
+- Yields to the money path: the pass is skipped while `shadow_cooling()` is true (checked again after the random wait) and rests 60 s, doubling to 5 minutes, after a failed read.
+- Kill switch `altcrypto_rec_off` (default off = recording on), registered in SHARED_KEYS, WATCHER_SYNCED, the watcher SYNCED and SET_KEYS, the settings page toggle and the CFG default. Unreadable settings or junk read as off.
+- Watcher: `altcrypto_rec_loop` thread, logs `calt_status()` (rows, passes and problems) at most every 5 minutes.
+- Report: `python3 tools/altcrypto_rec_report.py [--db PATH] [--vol-window N] [--quiet-unless-positive]`. Read-only. Reuses `crypto_rec_report` (zero-drift fair price, marks at 60/30/10/5 minutes, Eastern-day 70/30 train/test split, 12-cell grid, day-clustered bootstrap with Bonferroni). Verdicts COLLECTING / NO EDGE / INCONCLUSIVE / CANDIDATE need at least 5 test days and 100 entries, so about 17 recording days. Last line: `RESULT: altcryptorec verdict=...`.
+- Honest odds: low, about 5%. Hourly crypto ladders are priced by market makers who hedge on the same spot feed, so a CANDIDATE is more likely a modelling artifact than money. A CANDIDATE only justifies a larger measurement, not trading.
+- Rejected: KXINXU (no free real-time S&P reference; ladders hedged against SPX options), macro series (covered by flscan), KXDOGED (thin).
+- Tests: `tests/suite/t_altcrypto_rec.py` (plan, run, resolve, account-free and registration, report on planted, efficient and informed data, mutants).
+
+#### Crypto recorder keeps 45 days (issue #1281)
+
+**Section:** Crypto minute recorder (#1267). Recorder-only; no money-path change.
+
+- `CRYP["keep_days"]` 14 -> 45. With 14 days the report's 30% test slice was about 4.2 days, under `MIN_TEST_DAYS` (5), so `tools/crypto_rec_report.py` could only ever say COLLECTING. At 45 days the slice is about 13 days. This matches the SOL/XRP recorder (#1279).
+- Row caps sized for 45 days: `max_rows` (`cryp_tob`) 400,000 -> 4,000,000 and `spot_max_rows` 150,000 -> 500,000. A live count inside the 3% band found about 28 BTC and 17 ETH strikes a read (1 each for the 15-minute series), at about 1,920 hourly-ladder reads a day (60 s, 20 s near a close) and about 2,600 15-minute reads, so about 90k `cryp_tob` rows a day (about 4M over 45 days) and about 9k spot rows a day. The old 400k cap held only about 4.4 days, so the cap, not the 14 days, was the real limit; it would have capped the 45 days too. Disk cost is the trade: roughly 0.7 GB at the cap (about 170 bytes a row with its two indexes), against 70 MB before. #1277 had lowered the cap from 1.5M for disk; the history file is the only thing that grows, and nothing reads it but the report.
+- The "Retention: 14 days and row caps (1.5M market rows, 150k spot rows)" line in the #1267 section of `CLAUDE.md` is superseded by this file; the release owner folds it in.
+- Tests (`t_crypto_rec.py`): retention constants, pruning past 45 days, the cap holds 45 days at the measured rate, and the 30% slice at 45 days reaches `MIN_TEST_DAYS`.
+
 ### Added in release 2026.12.14.201 (folded from docs/changes)
 
 #### Profit harvest gets its own evidence brake (issue #1266)
@@ -7140,7 +7194,7 @@ What is stored (the history sqlite, three tables, public data only, nothing abou
 - `cryp_tob`: ts, series, ticker, event, product, close_ts, strike, yes bid/ask, their sizes, last price, volume, the recorded spot, seconds left. Only threshold ("greater" / "greater or equal") markets, closing within 4 hours, strike within 3% of spot, uncrossed books, and only when a spot price was read in the same pass (no spot, no row).
 - `cryp_spot`: the reference price (Coinbase Exchange public ticker `products/<BTC|ETH>-USD/ticker`, the host cryptofair already uses; no key, cached 8 s, 30 s rest after a refused read).
 - `cryp_result`: settled result per ticker from Kalshi's own `/markets?tickers=` (1 yes, 0 no, -1 unsettled after 3 days), filled by `cryp_resolve` every 10 minutes.
-Retention: 14 days and row caps (1.5M market rows, 150k spot rows), pruned every 10 minutes.
+Retention: 45 days and row caps (4M market rows, 500k spot rows; raised from 14 days / 1.5M / 150k in release 202, see #1281 below), pruned every 10 minutes.
 
 Politeness: the Kalshi read is `_get_429_paused(..., False)` (public, fails fast on a 429, no pause held). The pass is skipped while `shadow_cooling()` is true (account reads cooling or the recorders asked to yield), takes one `shadow_jitter()` wait with no lock held, and after a refused read rests 60 s, doubling to 5 minutes. Nothing here calls an order, key, balance or POST path.
 
