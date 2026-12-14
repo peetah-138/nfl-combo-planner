@@ -7,13 +7,13 @@ from the-odds-api.com). It never places a bet.
 Pythonista on iPhone: tap Run, set the sliders and switches, tap Build.
 Everything is remembered. No need to edit anything in this file.
 """
-import bisect, csv, glob, zlib, datetime as dt, hashlib, html, itertools, json, math, os, random, re, shutil, statistics, sys, threading, time
+import bisect, copy, csv, glob, zlib, datetime as dt, hashlib, html, itertools, json, math, os, random, re, shutil, statistics, sys, threading, time
 from collections import Counter, defaultdict
 from urllib.parse import quote, unquote
 import requests
 
 SEED = None  # leave as is
-VERSION = "2026.12.14.202"
+VERSION = "2026.12.14.203"
 UPDATE_URL = "https://raw.githubusercontent.com/peetah-138/nfl-combo-planner/main"   # new versions (your GitHub repo)
 
 # Starting values. The settings screen changes these for you and remembers them.
@@ -36,6 +36,7 @@ CFG = {
     "slate_manage": True, # (slate PR 4a) record how the chooser would manage each held slate piece (write-only; nothing reads it but the report); false = off
     "dd_split_gate_off": False,   # KILL SWITCH for the double-down split hold-back (MONEY, hold-back only). Default False = evidence-driven; True = no hold-back from the split record. Junk or unreadable reads as killed (the hold-back is the safe side, see dd_veto_on).
     "balance_prio_off": False,   # KILL SWITCH for money-path priority on Kalshi's rate limit (#1253; MONEY timing only). Default False = on: panel sizing reads the balance with ONE jittered, Retry-After-aware request retried inside the minute (a balance is reused 60 s at most, dies when money moves), and recorders/shadows skip ticks while a balance read, order write or sell read goes out or after their own 429. True, junk or an unreadable settings file = exactly the old behaviour. No cap, size or limit changes.
+    "bal_share_off": False,       # KILL SWITCH for sharing one full account read between the two engine copies and for the strict overlap base using the sizing read's balance (#1287; MONEY reads only, never a guard/sell read). Default False = on: a background read (max_age > 0) borrows the other copy's good read while no money moved and it is inside the caller's own max_age; the strict overlap base also accepts a sizing-read balance no older than CAP_READ_AGE (the smaller of everything that qualifies). True, junk or an unreadable settings file = exactly the old behaviour. No cap, size or limit changes.
     "slate_feed_off": False,      # KILL SWITCH for the weekly-slate feed (MONEY). Default False = it follows the slate evidence on its own (a small share of bets from day one, growing and backing off with evidence). True = off. Junk or unreadable reads as off.
     "live_posterior_off": False,  # KILL SWITCH for the per-game live win-chance posterior (MONEY, read by the live-state loss cut). Default False = on: the model chance is blended with the Kalshi mid and shrunk toward the mid by evidence. True = no posterior (every reader falls back to the old rule). Junk or unreadable settings read as off.
     "live_cut_off": False,        # KILL SWITCH for the live-state loss cut that replaces the half-game clock for a graduated share of positions (MONEY). Default False = on (a small exploration share from day one, growing with pooled evidence, bounded by the loss limit, daily cap and Full auto). True = the old progress clock decides. Junk or unreadable settings read as off.
@@ -335,7 +336,7 @@ PRIMARY_SPORTS = ("nfl", "nba", "nhl", "ncaaf")        # on the sport picker; th
 def sport_rule(ticker, key, default):
     """A betting rule for the sport this pick is in (e.g. soccer's draw-aware thresholds)."""
     return (LEAGUES.get(ticker_sport(ticker)) or LG()).get(key, default)
-SHARED_KEYS = ("fast_score_off", "friend_auto_off", "fullslate", "look_ahead_off", "ltt_sizing_off", "pooled_gate_off", "hedge_share_off", "kalshi_key_id", "odds_key", "bankroll", "auto_cash", "cash_every", "ride", "tp_follow", "tp_auto", "tp_ladder", "watcher_code", "auto_sell", "auto_cap", "flex_sell", "flex_learn", "flex_backstop", "auto_hedge", "hedge_cap", "prefer_hedge", "size_auto", "notify_value", "notify_price", "notify_cash", "notify_news", "killer_mode", "maker_mode", "hub_ui", "refresh_secs", "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "panel_live", "line_model", "tp_v2", "panel_rank_dollars", "idea_bar_strict", "smart_buy_gate", "ideas_shown", "knobs_live", "learned_guards", "mkt_hold", "stop_loss_mode", "overlap_guard", "overlap_n", "overlap_pct", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "resting_take_profit", "resting_all_off", "hold_veto_live", "slate_manage_live", "refused_tol_off", "dd_split_gate", "dd_split_gate_off", "slate_feed_off", "slate_manage_live_off", "live_posterior_off", "live_cut_off", "sell_retry_spring_off", "bars_spring_off", "single_nudge_off", "evidence_pacing_off", "cell_skip_off", "balance_prio_off", "shared_pool_off", "pool_analysis_off", "pool_analysis_host", "thin_edge_record_off", "crypto_rec_off", "altcrypto_rec_off")
+SHARED_KEYS = ("fast_score_off", "friend_auto_off", "fullslate", "look_ahead_off", "ltt_sizing_off", "pooled_gate_off", "hedge_share_off", "kalshi_key_id", "odds_key", "bankroll", "auto_cash", "cash_every", "ride", "tp_follow", "tp_auto", "tp_ladder", "watcher_code", "auto_sell", "auto_cap", "flex_sell", "flex_learn", "flex_backstop", "auto_hedge", "hedge_cap", "prefer_hedge", "size_auto", "notify_value", "notify_price", "notify_cash", "notify_news", "killer_mode", "maker_mode", "hub_ui", "refresh_secs", "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "panel_live", "line_model", "tp_v2", "panel_rank_dollars", "idea_bar_strict", "smart_buy_gate", "ideas_shown", "knobs_live", "learned_guards", "mkt_hold", "stop_loss_mode", "overlap_guard", "overlap_n", "overlap_pct", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "resting_take_profit", "resting_all_off", "hold_veto_live", "slate_manage_live", "refused_tol_off", "dd_split_gate", "dd_split_gate_off", "slate_feed_off", "slate_manage_live_off", "live_posterior_off", "live_cut_off", "sell_retry_spring_off", "bars_spring_off", "single_nudge_off", "evidence_pacing_off", "cell_skip_off", "balance_prio_off", "bal_share_off", "shared_pool_off", "pool_analysis_off", "pool_analysis_host", "thin_edge_record_off", "crypto_rec_off", "altcrypto_rec_off")
 
 
 def next_league():
@@ -2947,6 +2948,13 @@ def _bal_drop_safe():
         pass
 
 
+# (#1287) One good full account read, shared by the engine copies of one process (the watcher's E and H; combo_watcher.py hands every copy the same
+# dict, like the cooldown and the read lock). `gen` is bumped (and the entry dropped) every time ANY copy zeroes its account cache because money
+# moved, so a read begun before a buy or sale can never be borrowed after it. A lone copy only ever finds its own entry and ignores it.
+ACCT_SHARE = {"gen": 0, "full": None}
+_SHARE_ME = object()                                         # this copy's token: a copy never borrows its own entry
+BAL_SHARE_STATS = {"guard": 0, "since": 0, "bg": 0, "borrow": 0, "overlap_fb": 0, "overlap_none": 0}   # counts since the last hourly line
+BAL_SHARE_CALLERS = {}                                       # "who<whocalled" -> background full reads sent (counts only), top few printed hourly
 ACCT_CACHE = _AcctCache(at=0, value=None)
 
 
@@ -3433,6 +3441,8 @@ def _bal_drop():
     """Money moved (a buy, a sale: the account cache was zeroed): no balance read before it may size anything."""
     BAL_GEN["n"] += 1
     BAL_CACHE["v"] = None
+    ACCT_SHARE["gen"] += 1                                    # (#1287) every copy's borrowable read from before this move dies with it
+    ACCT_SHARE["full"] = None
 
 
 def _bal_ok(v):
@@ -3458,6 +3468,112 @@ def balance_cached(max_age=BAL_TTL, now=None):
             if v is not None and (best is None or now - age > best[0]):
                 best = (now - age, v)
         return best[1] if best else None
+    except Exception:
+        return None
+
+
+def bal_share_on():
+    """The kill switch `bal_share_off` (default False): True only for a clean False/missing; True, junk or unreadable = off (exactly the old behaviour:
+    no borrowing between copies, the strict overlap base reads only the account cache). Same short reuse as `balance_prio_on`."""
+    def compute():
+        try:
+            return kill_allows("bal_share_off") is True
+        except Exception:
+            return False
+    return _gate_cached("bal_share_on", lambda: _kill_sig("bal_share_off"), compute, False)
+
+
+def bal_share_note(kind, caller=None):
+    """(#1287) MEASURE ONLY: count one thing for the hourly line (a full read sent by kind, a borrowed read, an overlap-base fallback). `caller` is
+    the function names two frames up from fetch_account, counts only. Never raises, changes no state anything decides from."""
+    try:
+        BAL_SHARE_STATS[kind] = BAL_SHARE_STATS.get(kind, 0) + 1
+        if caller:
+            if caller in BAL_SHARE_CALLERS or len(BAL_SHARE_CALLERS) < 40:
+                BAL_SHARE_CALLERS[caller] = BAL_SHARE_CALLERS.get(caller, 0) + 1
+    except Exception:
+        pass
+
+
+def acct_share_publish(value, began, gen0, money0):
+    """(#1287) Offer this copy's good full read to the other copy. Only a read that kept its combo record, that begun AND ended with no money move
+    (the in-process generation and the money stamp both unchanged), and whose positions memory it filled. The offer is a private snapshot (a
+    later change to this copy's own lists can never reach the other copy). Never raises."""
+    try:
+        if not bal_share_on() or not value or value[0] is None:
+            return
+        if ACCT_SHARE["gen"] != gen0 or money_seen() != money0:
+            return
+        if float(ACCT_POS.get("read_at") or 0) < began:       # this read did not fill the positions memory: nothing to hand over with it
+            return
+        ACCT_SHARE["full"] = {"at": began, "gen": gen0, "money": money0, "owner": _SHARE_ME, "value": copy.deepcopy(value),
+                              "pos": copy.deepcopy({k: ACCT_POS.get(k) for k in ("at", "items", "seen", "read_at")})}
+    except Exception:
+        pass
+
+
+def acct_share_borrow(max_age, now=None):
+    """(#1287) The other copy's good full read, adopted as this copy's own (same stamp it was read at, NEVER re-stamped with now), or None.
+    Only for a background caller (the caller checks max_age > 0 and no guard/urgent/since): the switch on, an entry from another copy, no money
+    moved since it began (generation and the money stamp both unchanged), younger than the caller's own max_age, newer than this copy's own
+    cache, and with the positions memory it was read with (so strict overlap reads never age out because of a borrow). Never raises."""
+    try:
+        if not bal_share_on():
+            return None
+        e = ACCT_SHARE.get("full")
+        if not e or e["owner"] is _SHARE_ME or e["gen"] != ACCT_SHARE["gen"] or not e.get("pos"):
+            return None
+        now = time.time() if now is None else now
+        if not (0 <= now - e["at"] < max_age) or money_seen() != e["money"]:
+            return None
+        if e["at"] <= (ACCT_CACHE.get("at") or 0):
+            return None
+        value = copy.deepcopy(e["value"])                     # both copies first, so nothing is written between the last gen check and the writes
+        pos = copy.deepcopy(e["pos"])
+        if ACCT_SHARE["gen"] != e["gen"] or money_seen() != e["money"]:
+            return None                                       # money moved while copying: nothing written yet
+        ACCT_CACHE.update(at=e["at"], value=value)
+        if float(ACCT_POS.get("read_at") or 0) < float(pos.get("read_at") or 0):
+            ACCT_POS.update(pos)
+        if ACCT_SHARE["gen"] != e["gen"]:                     # money moved DURING the writes (a sale zeroed the caches): take every borrowed piece back
+            ACCT_CACHE["at"] = 0
+            ACCT_POS["at"] = 0                                # the sale's own zeroing must stand: no pre-sale positions memory survives a borrow
+            SINGLES["at"] = 0
+            return None
+        bal_share_note("borrow")
+        return value
+    except Exception:
+        return None
+
+
+def strict_balance(max_age=None):
+    """(#1287) The balance the STRICT overlap base (full auto's extras, killer deals) may use: the account cache's balance as before (read no longer ago
+    than `max_age`, default CAP_READ_AGE, and not zeroed), and, switch on AND that cache's combo list is itself fresh (same age bound, not zeroed by a
+    money move; overlap_games counts combos from that very list), ALSO the sizing read's balance (`BAL_CACHE`, not dropped by a money move and not
+    begun before the last money stamp) under the same age. A stale or zeroed combo list never gets a base from the sizing read. Several qualifying figures = the SMALLEST (a smaller base only ever makes the
+    overlap rule stricter). Nothing qualifying = None (the caller fails closed, as before). Never raises."""
+    try:
+        max_age = CAP_READ_AGE if max_age is None else max_age
+        cands, acct_ok, combos_fresh = [], False, False
+        at = ACCT_CACHE.get("at")
+        if at and time.time() - at <= max_age:
+            v = ACCT_CACHE.get("value")
+            b = v[1] if v and len(v) > 1 else None
+            combos_fresh = bool(v) and v[0] is not None        # the combo list overlap_games counts is this cache's, and it is no older than max_age
+            if b is not None:
+                cands.append(b)
+                acct_ok = True
+        if bal_share_on() and combos_fresh:                    # the sizing balance only ever stands in for a MISSING balance beside a FRESH, unzeroed combo list
+            now = time.monotonic()
+            if BAL_CACHE["v"] is not None and 0 <= now - BAL_CACHE["at"] <= max_age and BAL_CACHE["wall"] >= money_seen():
+                cands.append(BAL_CACHE["v"])
+                if not acct_ok:
+                    bal_share_note("overlap_fb")
+        if not cands:
+            if bal_share_on():
+                bal_share_note("overlap_none")
+            return None
+        return min(float(c) for c in cands)
     except Exception:
         return None
 
@@ -3889,8 +4005,16 @@ def acct_stats_note(kind, now=None):
                       f"{ACCT_STATS['waited']} shared another read's answer", flush=True)
                 if any(v[0] for v in BAL_REQ.values()):      # (#1275) which caller's balance requests Kalshi throttled (counts only)
                     print("balance requests this hour (sent/429): " + ", ".join(f"{k} {v[0]}/{v[1]}" for k, v in BAL_REQ.items()), flush=True)
+                if any(BAL_SHARE_STATS.values()):            # (#1287) full reads by kind, reads shared between the copies, overlap-base fallbacks (counts only)
+                    top = sorted(BAL_SHARE_CALLERS.items(), key=lambda kv: -kv[1])[:4]
+                    print("full account reads this hour (counts): sent guard {guard}, since {since}, background {bg}; shared from the other copy {borrow}; "
+                          "overlap base from the sizing read {overlap_fb}, none in bounds {overlap_none}".format(**{k: BAL_SHARE_STATS.get(k, 0) for k in ("guard", "since", "bg", "borrow", "overlap_fb", "overlap_none")})
+                          + ("; background callers: " + ", ".join(f"{k} {v}" for k, v in top) if top else ""), flush=True)
             for v in BAL_REQ.values():
                 v[:] = [0, 0]
+            for k in BAL_SHARE_STATS:
+                BAL_SHARE_STATS[k] = 0
+            BAL_SHARE_CALLERS.clear()
             ACCT_STATS.update(sent=0, cache=0, waited=0, guard=0, since=now)
     except Exception:
         pass
@@ -3920,23 +4044,45 @@ def fetch_account(max_age=60, every_league=False, urgent=False, flight_wait=45, 
         urgent = guard
         if guard:
             money_prio_note(PRIO_HOLD_GUARD)              # (#1253) a sell/guard read: recorders skip their next ticks
-        flight = not urgent and _ACCT_FLIGHT.acquire(timeout=flight_wait)
+        can_borrow = not guard and max_age > 0 and since is None         # (#1287) a background read only: never a guard, sell or since read
+        borrowed = acct_share_borrow(max_age) if can_borrow else None    # the other copy just read: use its read instead of waiting for the lock and sending our own
+        flight = borrowed is None and not urgent and _ACCT_FLIGHT.acquire(timeout=flight_wait)
         try:
-            if flight and ACCT_CACHE["value"] and (time.time() - ACCT_CACHE["at"] < max_age
-                                                   or (since is not None and ACCT_CACHE["at"] > since)):
+            if borrowed is not None:
+                value = borrowed
+                acct_stats_note("waited")
+            elif flight and ACCT_CACHE["value"] and (time.time() - ACCT_CACHE["at"] < max_age
+                                                     or (since is not None and ACCT_CACHE["at"] > since)):
+                value = ACCT_CACHE["value"]
+                acct_stats_note("waited")
+            elif flight and can_borrow and acct_share_borrow(max_age) is not None:    # the other copy's read finished while this one queued
                 value = ACCT_CACHE["value"]
                 acct_stats_note("waited")
             else:
                 ACCT_HUB_STALE["v"] = False
+                try:                                                  # (#1287) measure only: which kind of full read, and who asked for the background ones
+                    kind = "guard" if guard else "since" if since is not None else "bg"
+                    who = None
+                    if kind == "bg":
+                        f1 = sys._getframe(1)
+                        f2 = f1.f_back
+                        who = f1.f_code.co_name + "<" + (f2.f_code.co_name if f2 else "")
+                    bal_share_note(kind, who)
+                except Exception:
+                    pass
                 acct_stats_note("guard" if guard else "sent")
                 # (#450, #536) max_age=0 is a guard check: the hub skips its 3s floor. The flag is passed down this one call
                 # (never a module global), so a read another thread starts or ends in between cannot clear it.
                 read_began = time.time()                      # the cache is stamped with when this read BEGAN: a read that started before a trade can never pass `at > since`
+                share_gen, share_money = ACCT_SHARE["gen"], money_seen()   # (#1287) what the other copy needs to know a borrow is still safe
                 value = _fetch_account(fresh=True) if max_age <= 0 else _fetch_account(**({"urgent": True} if urgent else {}))
                 if value[0] is not None:
                     # a copy the hub held back from refreshing (#271) is used but never kept: the next call asks again
-                    ACCT_CACHE.update(at=0 if ACCT_HUB_STALE["v"] else read_began, value=value)
+                    held_back = ACCT_HUB_STALE["v"]
+                    ACCT_CACHE.update(at=0 if held_back else read_began, value=value)
                     ACCT_HUB_STALE["v"] = False
+                    if not held_back and not guard and bal_share_on() and not hub_up():     # a guard/sell read never pays for the offer's copy
+                        acct_share_publish(value, read_began, share_gen, share_money)
         finally:
             if flight:
                 _ACCT_FLIGHT.release()
@@ -13688,7 +13834,7 @@ def autosell_pass():
 # ---- the Raspberry Pi watcher (see watcher/combo_watcher.py) ----
 NTFY = "https://ntfy.sh"
 WATCHER_SYNCED = ("fast_score_off", "friend_auto_off", "hedge_share_off", "bankroll", "ride", "tp_follow", "tp_auto", "tp_ladder", "refresh_secs", "auto_sell", "auto_cap",
-                  "flex_sell", "flex_learn", "flex_backstop", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "fullslate", "look_ahead_off", "ltt_sizing_off", "pooled_gate_off", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "resting_take_profit", "resting_all_off", "hold_veto_live", "slate_manage_live", "refused_tol_off", "dd_split_gate", "dd_split_gate_off", "slate_feed_off", "slate_manage_live_off", "live_posterior_off", "live_cut_off", "sell_retry_spring_off", "bars_spring_off", "single_nudge_off", "evidence_pacing_off", "cell_skip_off", "balance_prio_off", "shared_pool_off", "pool_analysis_off", "pool_analysis_host", "thin_edge_record_off", "crypto_rec_off", "altcrypto_rec_off", "learned_guards", "mkt_hold",
+                  "flex_sell", "flex_learn", "flex_backstop", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "fullslate", "look_ahead_off", "ltt_sizing_off", "pooled_gate_off", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "resting_take_profit", "resting_all_off", "hold_veto_live", "slate_manage_live", "refused_tol_off", "dd_split_gate", "dd_split_gate_off", "slate_feed_off", "slate_manage_live_off", "live_posterior_off", "live_cut_off", "sell_retry_spring_off", "bars_spring_off", "single_nudge_off", "evidence_pacing_off", "cell_skip_off", "balance_prio_off", "bal_share_off", "shared_pool_off", "pool_analysis_off", "pool_analysis_host", "thin_edge_record_off", "crypto_rec_off", "altcrypto_rec_off", "learned_guards", "mkt_hold",
                   "auto_hedge", "hedge_cap", "prefer_hedge", "notify_value", "notify_price", "notify_cash", "notify_news",
                   "killer_mode", "maker_mode", "accept_pct", "size_min", "size_max", "budget", "include_live", "live_min",
                   "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "panel_live", "line_model",
@@ -15838,6 +15984,8 @@ def _signed(method, path, body=None, params=None, timeout=20, key_file=None, key
         headers["Content-Type"] = "application/json"
     r = requests.request(method, KALSHI + path, params=params or {}, timeout=timeout, headers=headers,
                          data=json.dumps(body) if body is not None else None)
+    if path == "/portfolio/balance":
+        bal_req_note(r.status_code)                       # (#1285) measure only: balance requests sent through this signer count too (pots read, transfer check, friend key check)
     deprecation_check(r, path)
     return r
 
@@ -18203,6 +18351,7 @@ def settings_page(all_games, days, counts):
                         + switch("fast_score_off", "Turn OFF the fast live feed (otherwise scores and Kalshi prices are read every 2.5 to 5 seconds in the last minutes of a close game and for games where you hold a bet; turned off, the normal pace is back. It never changes a price, a limit or a safety check)")
                         + switch("cell_skip_off", "Turn OFF skipping losing bet types (otherwise Full auto leaves out new bets from a league and bet type, such as NBA combos, whose own settled record after fees is clearly negative; a small share still goes through so it can recover)")
                         + switch("balance_prio_off", "Turn OFF Kalshi rate-limit priority for buying (otherwise the balance for sizing is read with one request, retried within the minute, and the background recorders step aside while a balance, order or sell read goes out; turned off, the old reading and pacing are back. It never changes a size, a cap or a limit)")
+                        + switch("bal_share_off", "Turn OFF sharing one Kalshi account read between the two copies of the app (otherwise a background read reuses the other copy's read while no money has moved, and the open-bet check may use the balance read for sizing when it is under two minutes old; turned off, each copy reads for itself as before. It never changes a size, a cap or a limit)")
                         + switch("thin_edge_record_off", "Turn OFF the thin-league price recorder (otherwise the app notes, a few times a day per game, Kalshi's buy and sell prices beside the sportsbooks' fair chance for tennis, soccer, UFC and EuroLeague, only to measure whether any gap survives fees; it never buys, sells or changes a limit)")
                         + switch("crypto_rec_off", "Turn OFF the crypto price recorder (otherwise the app notes, about once a minute, Kalshi's public buy and sell prices for the Bitcoin and Ether above-or-below markets beside the public Bitcoin and Ether price, only to measure whether any gap survives fees; it never buys, sells or changes a limit, and stores nothing about your account)")
                         + switch("altcrypto_rec_off", "Turn OFF the Solana and XRP price recorder (otherwise the app notes, about every minute and a half, Kalshi's public buy and sell prices for the Solana and XRP above-or-below markets beside the public Solana and XRP price, only to measure whether any gap survives fees; it never buys, sells or changes a limit, and stores nothing about your account)")
@@ -26603,10 +26752,11 @@ def _overlap_base(strict=False):
     """The panel's sizing base from the balance already read, without saving anything; None when unknown.
     (r163) `strict` (full auto's overlap check, killer deals): a balance read older than CAP_READ_AGE (or one marked
     stale/cleared, `at` 0) is unknown too, so None; the lenient callers (display lists) are unchanged."""
-    if strict and (not ACCT_CACHE.get("at") or time.time() - ACCT_CACHE["at"] > CAP_READ_AGE):
-        return None
-    v = ACCT_CACHE.get("value")
-    bal = v[1] if v else None
+    if strict:
+        bal = strict_balance()                  # (#1287) the account cache's balance as before, switch on also the sizing read's (smallest wins)
+    else:
+        v = ACCT_CACHE.get("value")
+        bal = v[1] if v else None
     if bal is None:
         return None
     try:
@@ -50223,7 +50373,7 @@ CRYP = {"series": {"KXBTCD": "BTC-USD", "KXETHD": "ETH-USD", "KXBTC15M": "BTC-US
         "ua": "combo-planner-recorder/1.0 (read-only public price research)",           # one polite client name, no personal details
         # (#1281) 45 days so the report's 30% test slice (about 13 days) passes MIN_TEST_DAYS; about 90k rows a day (28 BTC + 17 ETH strikes a read), so 4M rows hold the 45 days
         "keep_days": 45, "max_rows": 4_000_000, "spot_max_rows": 500_000, "prune_every": 600, "gap": 0.25,
-        "last": {}, "near": {}, "spot": {}, "spot_saved": {}, "spot_pause": 0.0, "pause_until": 0.0, "errs": 0, "pruned": 0.0, "tbl": None,
+        "last": {}, "near": {}, "spot": {}, "spot_saved": {}, "spot_pause": 0.0, "pause_until": 0.0, "errs": 0, "pruned": 0.0, "tbl": None, "wm": 0.0,
         "status_every": 300, "status_at": 0.0, "rows_total": 0, "rows_seen": 0, "err_total": 0, "err_seen": 0}   # (#1275) the status line's own counters
 
 
@@ -50270,6 +50420,7 @@ def _cryp_tables():
     ok = store_x("create index if not exists cryp_result_close on cryp_result(close_ts)") is not None and ok
     if ok:
         CRYP["tbl"] = db
+        CRYP["wm"] = 0.0
     return ok
 
 
@@ -50437,6 +50588,49 @@ def cryp_run(now=None):
     return n
 
 
+REC_SLICE = 6 * 3600       # (#1285) seconds of recorded rows one resolver query looks at; the history lock is held for one slice at a time
+REC_LOOKBACK = 7 * 86400   # never look for unresolved markets further back than this (the resolver marks anything over 3 days old either way)
+
+
+def rec_unresolved(tob, res, wm, now, limit, horizon):
+    """(#1285, recorder only) Recorded markets (ticker, series, close_ts, strike; oldest close first, at most `limit`) that closed over 120 s ago
+    and have no answer in `res` yet, found WITHOUT scanning the whole table under the history lock. The old one-shot query (every row with
+    close_ts < now, an anti-join on the answers, group by ticker) took the shared history lock for about 2 s on 4M rows, and every money-path
+    history write waited behind it. Rows are only recorded for markets closing within `horizon` seconds, so a market closing at or after `wm`
+    (the resolver's own "everything before this is answered" mark) has a row recorded at or after wm - horizon - 1 h. The read walks that
+    window on the existing `ts` index in REC_SLICE pieces, one short query (and one short lock hold) each, never past REC_LOOKBACK. `tob` and
+    `res` are this module's own table names. Reads only; never raises (an unreadable history answers [])."""
+    try:
+        hi, found = now - 120, {}
+        wm = max(wm, now - REC_LOOKBACK)
+        t = wm - horizon - 3600
+        while t <= now:
+            for x in store_rows(f"select ticker, series, close_ts, strike from {tob} s where ts >= ? and ts < ? and close_ts >= ? and close_ts < ? "
+                                f"and not exists (select 1 from {res} r where r.ticker = s.ticker) group by ticker order by close_ts limit ?",
+                                (t, t + REC_SLICE, wm, hi, limit)):
+                found.setdefault(x["ticker"], x)
+            t += REC_SLICE
+        return sorted(found.values(), key=lambda x: x["close_ts"])[:limit]
+    except Exception:
+        return []
+
+
+def rec_advance(wm, todo, done, limit, now):
+    """(#1285) The new resolved-up-to mark after a pass: the oldest close among markets still unanswered (never answered this pass, or
+    cut off by `limit`), else just under now (an hour of margin for a late row). Never goes backwards; never raises."""
+    try:
+        pending = [x["close_ts"] for x in todo if x["ticker"] not in done]
+        if pending:
+            new = min(pending)
+        elif len(todo) >= limit:
+            new = todo[-1]["close_ts"]
+        else:
+            new = now - 120 - 3600
+        return max(wm, new)
+    except Exception:
+        return wm
+
+
 def cryp_resolve(now=None, limit=200):
     """Record Kalshi's settled answer (and its final value) for recorded markets that have closed. A market still unsettled after 3 days
     is marked -1 (ignored by the report). Public /markets read only; never raises."""
@@ -50446,9 +50640,8 @@ def cryp_resolve(now=None, limit=200):
         now = now or time.time()
         if now < CRYP["pause_until"]:                          # (#1277) a refused read rests the whole recorder, resolver included
             return 0
-        todo = store_rows("select ticker, series, close_ts, strike from cryp_tob s where close_ts < ? and not exists "
-                          "(select 1 from cryp_result r where r.ticker = s.ticker) group by ticker order by close_ts limit ?", (now - 120, limit))
-        n = 0
+        todo = rec_unresolved("cryp_tob", "cryp_result", CRYP["wm"], now, limit, CRYP["horizon"])     # (#1285) a recent window in short slices, not the whole table under the lock
+        n, done = 0, set()
         for i in range(0, len(todo), 50):
             chunk = todo[i:i + 50]
             shadow_jitter()
@@ -50467,10 +50660,13 @@ def cryp_resolve(now=None, limit=200):
                 res = m.get("result")
                 void = res not in ("yes", "no") and x["close_ts"] < now - 3 * 86400
                 if res in ("yes", "no") or void:
-                    store_x("insert or replace into cryp_result(ticker, series, close_ts, strike, final_value, result, ts) values(?,?,?,?,?,?,?)",
+                    wrote = store_x("insert or replace into cryp_result(ticker, series, close_ts, strike, final_value, result, ts) values(?,?,?,?,?,?,?)",
                             (x["ticker"], x["series"], x["close_ts"], x["strike"], _cryp_num(m.get("expiration_value")),
                              (1 if res == "yes" else 0) if res in ("yes", "no") else -1, now))
                     n += 1
+                    if wrote is not None:                  # a result row that failed to write is asked again, never skipped by the mark
+                        done.add(x["ticker"])
+        CRYP["wm"] = rec_advance(CRYP["wm"], todo, done, limit, now)
         return n
     except Exception as err:
         console_note(f"crypto recorder resolve: {type(err).__name__}")
@@ -50492,7 +50688,7 @@ CALT = {"series": {"KXSOLD": "SOL-USD", "KXXRPD": "XRP-USD"},   # Kalshi series 
         "keep_days": 45, "max_rows": 2_000_000, "spot_max_rows": 300_000, "prune_every": 600, "gap": 0.25,
         "spot_every": 30,         # the reference price is noted this often whatever the Kalshi cadence is: the report's volatility needs a price in most minutes
         "idle_every": 600,        # nothing listed near a close (night, holiday): look again in this many seconds
-        "last": {}, "near": {}, "idle": {}, "spot_saved": {}, "spot_at": {}, "pause_until": 0.0, "errs": 0, "pruned": 0.0, "tbl": None,
+        "last": {}, "near": {}, "idle": {}, "spot_saved": {}, "spot_at": {}, "pause_until": 0.0, "errs": 0, "pruned": 0.0, "tbl": None, "wm": 0.0,
         "stat": {"since": 0.0, "rows": 0, "passes": 0, "problems": 0}}
 
 
@@ -50520,6 +50716,7 @@ def _calt_tables():
     ok = store_x("create index if not exists alt_result_close on alt_result(close_ts)") is not None and ok
     if ok:
         CALT["tbl"] = db
+        CALT["wm"] = 0.0
     return ok
 
 
@@ -50703,9 +50900,8 @@ def calt_resolve(now=None, limit=200):
         now = now or time.time()
         if now < CALT["pause_until"]:
             return 0
-        todo = store_rows("select ticker, series, close_ts, strike from alt_tob s where close_ts < ? and not exists "
-                          "(select 1 from alt_result r where r.ticker = s.ticker) group by ticker order by close_ts limit ?", (now - 120, limit))
-        n = 0
+        todo = rec_unresolved("alt_tob", "alt_result", CALT["wm"], now, limit, CALT["horizon"])      # (#1285) same short-slice window as the crypto resolver
+        n, done = 0, set()
         for i in range(0, len(todo), 50):
             chunk = todo[i:i + 50]
             shadow_jitter()
@@ -50724,10 +50920,13 @@ def calt_resolve(now=None, limit=200):
                 res = m.get("result")
                 void = res not in ("yes", "no") and x["close_ts"] < now - 3 * 86400
                 if res in ("yes", "no") or void:
-                    store_x("insert or replace into alt_result(ticker, series, close_ts, strike, final_value, result, ts) values(?,?,?,?,?,?,?)",
+                    wrote = store_x("insert or replace into alt_result(ticker, series, close_ts, strike, final_value, result, ts) values(?,?,?,?,?,?,?)",
                             (x["ticker"], x["series"], x["close_ts"], x["strike"], _cryp_num(m.get("expiration_value")),
                              (1 if res == "yes" else 0) if res in ("yes", "no") else -1, now))
                     n += 1
+                    if wrote is not None:                  # a result row that failed to write is asked again, never skipped by the mark
+                        done.add(x["ticker"])
+        CALT["wm"] = rec_advance(CALT["wm"], todo, done, limit, now)
         return n
     except Exception:
         console_note("altcrypto recorder: a resolve step had problems")

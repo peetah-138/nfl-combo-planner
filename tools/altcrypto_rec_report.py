@@ -37,7 +37,8 @@ def load(path):
     try:
         tob, spot, res = defaultdict(list), defaultdict(list), {}
         if CR.has_table(db, "alt_tob"):
-            for r in db.execute("select " + ", ".join(TOB_COLS) + " from alt_tob order by ts"):
+            keep = CR.mark_rows_sql("alt_tob", "alt_result") if CR.has_table(db, "alt_result") else "0"       # (#1285) only the mark rows of settled markets
+            for r in db.execute("select " + ", ".join(TOB_COLS) + " from alt_tob where " + keep + " order by ts"):
                 tob[r[2]].append(dict(zip(TOB_COLS, r)))
         if CR.has_table(db, "alt_spot"):
             for ts, prod, px in db.execute("select ts, product, price from alt_spot order by ts"):

@@ -66,14 +66,25 @@ def has_table(db, name):
     return db.execute("select 1 from sqlite_master where type='table' and name=?", (name,)).fetchone() is not None
 
 
+def mark_rows_sql(tob, res):
+    """(#1285) The WHERE clause that keeps only the rows the report can ever use: rows of settled markets (a result of 0 or 1) within MARK_TOL_S
+    of one of MARKS_MIN before the close, which is exactly what `pick` accepts. Everything else in a 4M-row table was loaded and then ignored.
+    Same float arithmetic as `pick` (close - ts - mark*60, absolute, <= tol), so the rows picked are identical. `tob` and `res` are table names
+    this module and tools/altcrypto_rec_report.py pass in, never user input."""
+    marks = " or ".join(f"abs((close_ts - ts) - {m * 60}) <= {MARK_TOL_S}" for m in MARKS_MIN)
+    return f"ticker in (select ticker from {res} where result in (0, 1)) and ({marks})"
+
+
 def load(path):
-    """({ticker: [row dicts by ts]}, {product: [(ts, price)]}, {ticker: result 0/1}). Missing tables = empty."""
+    """({ticker: [row dicts by ts]}, {product: [(ts, price)]}, {ticker: result 0/1}). Missing tables = empty. The recorder table is read through
+    one streaming cursor and only the mark rows are kept (#1285), so memory is a few rows per market, not every recorded row."""
     db = connect_ro(path)
     try:
         tob, spot, res = defaultdict(list), defaultdict(list), {}
         if has_table(db, "cryp_tob"):
+            keep = mark_rows_sql("cryp_tob", "cryp_result") if has_table(db, "cryp_result") else "0"
             cur = db.execute("select ts, series, ticker, product, close_ts, strike, yes_bid, yes_ask, yes_bid_sz, yes_ask_sz, spot, tleft "
-                             "from cryp_tob order by ts")
+                             "from cryp_tob where " + keep + " order by ts")
             for r in cur:
                 tob[r[2]].append(dict(zip(("ts", "series", "ticker", "product", "close_ts", "strike", "yes_bid", "yes_ask", "yes_bid_sz",
                                            "yes_ask_sz", "spot", "tleft"), r)))
