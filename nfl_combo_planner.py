@@ -3298,12 +3298,50 @@ _BAL_FLIGHT = threading.Lock()
 _SIZING_READ = threading.local()    # set by sizing_base around its fetch_account call, so only that read takes the one-request path
 
 
-def balance_prio_on():
-    """The kill switch `balance_prio_off` (default False): True only for a clean False/missing; True, junk or unreadable = off."""
+GATE_TTL = 5.0                    # seconds a hot yes/no gate (`balance_prio_on`, `fw_pool_blocked`) may be reused; any change to its files or settings ends it at once
+_GATE_CACHE = {}                  # name -> (monotonic time, signature, answer)
+
+
+def _stat_sig(path):
     try:
-        return kill_allows("balance_prio_off") is True
+        st = os.stat(path)
+        return (st.st_mtime_ns, st.st_size)
+    except OSError:
+        return None
+
+
+def _gate_cached(name, sig, compute, safe):
+    """A short-lived cache for a gate asked many times a second (every recorder tick, every pool call). The answer is reused for at most
+    GATE_TTL seconds AND only while `sig` (the stat of every file the answer reads, plus the in-memory settings it reads) is unchanged,
+    so flipping a kill switch or a friend choice is honoured on the very next call, not after the TTL. Fails closed: if the signature or
+    the answer cannot be computed, nothing is cached and `safe` (the shut answer) is returned. Never raises."""
+    try:
+        now = time.monotonic()
+        hit = _GATE_CACHE.get(name)
+        s = sig()
+        if hit is not None and 0 <= now - hit[0] < GATE_TTL and hit[1] == s:
+            return hit[2]
+        v = compute()
+        _GATE_CACHE[name] = (now, s, v)
+        return v
     except Exception:
-        return False
+        _GATE_CACHE.pop(name, None)
+        return safe
+
+
+def _kill_sig(key):
+    return (_stat_sig(MAIN_SAVED), repr(CFG.get(key, False)))
+
+
+def balance_prio_on():
+    """The kill switch `balance_prio_off` (default False): True only for a clean False/missing; True, junk or unreadable = off.
+    Answers are reused for up to GATE_TTL seconds (see `_gate_cached`); a change to the settings file ends the reuse at once."""
+    def compute():
+        try:
+            return kill_allows("balance_prio_off") is True
+        except Exception:
+            return False
+    return _gate_cached("balance_prio_on", lambda: _kill_sig("balance_prio_off"), compute, False)
 
 
 def money_prio_note(hold):
@@ -3405,7 +3443,7 @@ def bal_retry_wait(now=None):
 def bal_retry_take():
     """The watcher took the follow-up pass: count it; after BAL_RETRY_MAX of them the normal rounds carry on alone."""
     BAL_RETRY["n"] += 1
-    BAL_RETRY["due"] = 0.0 if BAL_RETRY["n"] >= BAL_RETRY_MAX else time.monotonic() + BAL_RETRY_GAP
+    BAL_RETRY["due"] = 0.0 if BAL_RETRY["n"] >= BAL_RETRY_MAX else time.monotonic() + max(BAL_RETRY_GAP, _bal_cool_left())
 
 
 def _bal_wait(err, k):
@@ -28722,6 +28760,14 @@ def fw_share_on():
 
 
 def fw_pool_blocked():
+    """Cached for at most GATE_TTL seconds (`_gate_cached`), and only while the friend file, the invite file, CW_FRIEND_SETUP and the
+    answer's other inputs are unchanged; any error = blocked (shut). The rule itself is `_fw_pool_blocked_raw`."""
+    def sig():
+        return (_stat_sig(_fw_path()), _stat_sig(os.path.join(HERE, "combo_friend_invite")), os.environ.get("CW_FRIEND_SETUP"))
+    return _gate_cached("fw_pool_blocked", sig, _fw_pool_blocked_raw, True)
+
+
+def _fw_pool_blocked_raw():
     """True when the shared pool must stay shut because this is (or is being set up as) a friend copy that has NOT clearly chosen to
     share: an invited copy (CW_FRIEND_SETUP or the invite file) before, during or after skipping the setup, a friend file that is
     missing on an invited copy, unreadable, or odd (no `friend` key, junk values), or sharing turned off. Only a clean, finished
@@ -62259,6 +62305,55 @@ def rts_quiet(now):
         return False
 
 
+def rts_quiet_cause(now):
+    """Why rts_quiet is True, in one word, for the counter only ('cooldown', 'balance_wait', 'balance_read', 'money_prio'; '' when not quiet). It decides nothing:
+    rts_quiet is the gate. Never raises."""
+    try:
+        if not rts_all_on(now):
+            return ""
+        if acct_cooldown_left() > 0:
+            return "cooldown"
+        if BAL_COOL["until"] > time.monotonic():
+            return "balance_wait"
+        if _BAL_FLIGHT.locked():
+            return "balance_read"
+        return "money_prio" if money_prio_active() else ""
+    except Exception:
+        return ""
+
+
+def rts_quiet_count(cause):
+    """Count one quiet pass by its cause (RTS_ST['quiet_by']) and say so in the log every 20th quiet pass: how often the money path or a cooldown held this
+    module back, so the placement it lost can be measured. Counts only, no amounts. Never raises."""
+    try:
+        by = RTS_ST.setdefault("quiet_by", {})
+        by[cause] = by.get(cause, 0) + 1
+        n = sum(by.values())
+        if n % 20 == 1:
+            console_note("resting sells: %d quiet passes so far (%s)" % (n, ", ".join("%s %d" % (k, v) for k, v in sorted(by.items()))))
+    except Exception:
+        pass
+
+
+def rts_down_rank(tr, d, pos, now, cap_hit):
+    """0 for an order with a hazard reason to come down (the position is gone or smaller, tripped, Pause, the cash-out limit used up, a switch off), 1 for one whose
+    ONLY reason is that its own time is up (it also expires on Kalshi by itself). When a 429 or the per-pass cap lets only one take-down through, the hazards go first. Never raises."""
+    try:
+        if not (tr.get("exp") and now >= float(tr["exp"])):
+            return 0
+        if d.get("tripped") or trading_paused() or not rts_on(now) or not CFG.get("auto_sell") or cap_hit:
+            return 0
+        if tr.get("src") == "posterior" and not rts_all_on(now):
+            return 0
+        if pos is not None:
+            p = pos.get(tr["tk"])
+            if not p or p["n"] < float(tr.get("n") or 0) - float(tr.get("filled") or 0) - 1e-9:
+                return 0
+        return 1
+    except Exception:
+        return 0
+
+
 def rts_pass(now=None):
     """One round: manage every waiting order, reconcile with Kalshi (always at start), the opposite-bet check, the combo probe, then look for a new one.
     Never raises. Returns the number of placements tried."""
@@ -62269,6 +62364,8 @@ def rts_pass(now=None):
         except LttStateUnreadable:
             return 0
         quiet = rts_quiet(now)                                             # Kalshi is rate-limiting the account (or the sizing read is waiting): only TAKE-DOWNS and the opposite-bet check run; no polls, re-prices, reconcile or new asks
+        if quiet:
+            rts_quiet_count(rts_quiet_cause(now))
         live = rts_state_live(d)
         pos = None
         if live or (d["orders"] and now - RTS_ST.get("last_trip", 0) > 60):
@@ -62286,6 +62383,13 @@ def rts_pass(now=None):
         if all_on and items:                                               # the take-down cap must not always spare the same orders: start where the last pass stopped
             k = int(RTS_ST.get("rot", 0)) % len(items)
             items = items[k:] + items[:k]
+        if all_on and items:                                               # only so many take-downs go out per pass (and none after a 429): orders with a real hazard first, then those whose time is merely up
+            try:
+                lim = auto_cap_limit()
+                cap_hit = lim is not None and sold_today() + len(items) > lim - rts_cap_reserve(lim)
+            except Exception:
+                cap_hit = True
+            items.sort(key=lambda it: rts_down_rank(it[1], d, pos, now, cap_hit))
         for coid, tr in items:
             try:
                 if tr.get("state") == "resting":
@@ -62402,10 +62506,13 @@ SP_PACK_CELL_F = ("type", "league", "n", "wins", "days", "installs", "mean", "se
 
 def sp_on():
     """True when the shared pool may act. Kill switch `shared_pool_off`: True/junk/unreadable = off (nothing leaves, nothing is used)."""
-    try:
-        return kill_allows("shared_pool_off") is True and not fw_pool_blocked()
-    except Exception:
-        return False
+    def compute():
+        try:
+            return kill_allows("shared_pool_off") is True and not fw_pool_blocked()
+        except Exception:
+            return False
+    return _gate_cached("sp_on", lambda: _kill_sig("shared_pool_off") + (_stat_sig(_fw_path()),
+                        _stat_sig(os.path.join(HERE, "combo_friend_invite")), os.environ.get("CW_FRIEND_SETUP")), compute, False)
 
 
 def sp_home():
