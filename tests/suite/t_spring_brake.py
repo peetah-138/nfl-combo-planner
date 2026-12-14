@@ -3,7 +3,7 @@
 # settlement, in log growth, shrunk toward "no evidence", and moves ONLY its required margin: pickier when it leaves money on the table, a little looser on a
 # league with strong evidence. Never off (capped), the cost floor / fresh score / in play / two-sided book / Pause / cap / kill switch are untouched, and any
 # missing or unreadable data = today's rule exactly. Faked Kalshi/score/settings; no balances. Ends with break-and-run mutants of the engine source.
-import os, time, math, tempfile, importlib.util
+import os, time, tempfile, importlib.util
 os.environ["COMBOWATCH_HOME"] = os.path.abspath("wahome")
 SRC = open("wahome/engine.py").read()
 
@@ -48,33 +48,33 @@ def battery(M, flags):
     dw, dl = M.spring_sale_delta(row), M.spring_sale_delta(dict(row, outcome="lost"))
     A(dw is not None and dw < 0 and dl is not None and dl > 0)                       # 1 gave up a win: negative; saved a loss: positive
     net_per = 0.6 - M.single_fee(0.6, 10)
-    exp = math.log(1 + SB["f"] * (10 * net_per / 4.0 - 1)) - math.log(1 + SB["f"] * (10.0 / 4.0 - 1))
+    exp = (10 * net_per - 10.0) / 4.0
     A(abs(dw - exp) < 1e-9)                                                           # 2 exact value, rounded fee taken off the sale
-    A(abs(dl - (math.log(1 + SB["f"] * (10 * net_per / 4.0 - 1)) - math.log(1 - SB["f"]))) < 1e-9)   # 3 lost: held = total loss of the nominal stake
+    A(abs(dl - 10 * net_per / 4.0) < 1e-9)                                            # 3 lost: held pays nothing, so the whole net is saved (per dollar of cost)
     A(all(M.spring_sale_delta(dict(row, **k)) is None for k in ({"outcome": "void"}, {"outcome": None}, {"frac": 0.5}, {"cost": 0}, {"cost": -1},
          {"pays": 0.5}, {"offer": 0}, {"offer": None}, {"offer": float("nan")}, {"pays": 5.0, "offer": 6.0})))                    # 4 unscoreable = None (offer/pays >= 1 too)
     A(M.spring_sale_delta({}) is None and M.spring_sale_delta(None) is None)         # 5 junk never raises
     # ---------------------------------------------------- calc (pure)
-    A(all(v["extra"] == 0.0 for v in M.spring_brake_calc([("nba", -0.05)] * (SB["min_pool"] - 1))["leagues"].values()))   # 6 too few anywhere: no move
-    c = M.spring_brake_calc([("nba", -0.04)] * 20)
+    A(all(v["extra"] == 0.0 for v in M.spring_brake_calc([("nba", -1.0)] * (SB["min_pool"] - 1))["leagues"].values()))   # 6 too few anywhere: no move
+    c = M.spring_brake_calc([("nba", -0.8)] * 20)
     e = c["leagues"]["nba"]["extra"]
     A(0 < e <= SB["max_tight"] and c["leagues"]["nba"]["state"] == "pickier")        # 7 steady losses tighten, capped
     A(M.spring_brake_calc([("nba", -5.0)] * 400)["leagues"]["nba"]["extra"] <= SB["max_tight"] + 1e-12)   # 8 never beyond the cap
-    es = [M.spring_brake_calc([("nba", -0.03)] * k)["leagues"]["nba"]["extra"] for k in (5, 10, 20, 40, 80)]
+    es = [M.spring_brake_calc([("nba", -0.6)] * k)["leagues"]["nba"]["extra"] for k in (5, 10, 20, 40, 80)]
     A(all(b >= a - 1e-12 for a, b in zip(es, es[1:])) and es[0] < es[-1])            # 9 more evidence = a bigger move (shrinkage, smooth)
-    ds = [-0.001 * k for k in range(0, 60)]
+    ds = [-0.02 * k for k in range(0, 60)]
     ex = [M.spring_brake_calc([("nba", d)] * 30)["leagues"]["nba"]["extra"] for d in sorted(ds, reverse=True)]
     A(all(b >= a - 1e-12 for a, b in zip(ex, ex[1:])))                                # 10 a worse record never tightens less
     A(all(abs(b - a) < 0.02 for a, b in zip(ex, ex[1:])))                              # 11 smooth: no jump between neighbours
-    A(M.spring_brake_calc([("nba", 0.04)] * (SB["loose_min_n"] - 1))["leagues"]["nba"]["extra"] == 0.0)   # 12 good but thin: never looser
-    cl = M.spring_brake_calc([("nba", 0.04)] * 60)["leagues"]["nba"]
+    A(M.spring_brake_calc([("nba", 0.8)] * (SB["loose_min_n"] - 1))["leagues"]["nba"]["extra"] == 0.0)   # 12 good but thin: never looser
+    cl = M.spring_brake_calc([("nba", 0.8)] * 60)["leagues"]["nba"]
     A(-SB["max_loose"] - 1e-12 <= cl["extra"] < 0 and cl["state"] == "looser")       # 13 strong, steady wins loosen a little, capped
-    noisy = [("nba", 0.2)] * 20 + [("nba", -0.18)] * 20                                # mean slightly positive, huge spread
+    noisy = [("nba", 4.0)] * 20 + [("nba", -3.6)] * 20                                # mean slightly positive, huge spread
     A(M.spring_brake_calc(noisy)["leagues"]["nba"]["extra"] == 0.0)                  # 14 positive mean but not clearly: lower bound under 0, no loosen
-    mix = M.spring_brake_calc([("nba", -0.04)] * 30 + [("nfl", 0.03)] * 30)["leagues"]
+    mix = M.spring_brake_calc([("nba", -0.8)] * 30 + [("nfl", 0.6)] * 30)["leagues"]
     A(mix["nba"]["extra"] > 0 and mix["nfl"]["extra"] <= 0)                           # 15 leagues are separate
-    thin = M.spring_brake_calc([("nba", -0.2)] * 2 + [("nfl", 0.02)] * 40)["leagues"]
-    A(thin["nba"]["extra"] < M.spring_brake_calc([("nba", -0.2)] * 40 + [("nfl", 0.02)] * 40)["leagues"]["nba"]["extra"])   # 16 a thin league is pulled to the pool
+    thin = M.spring_brake_calc([("nba", -4.0)] * 2 + [("nfl", 0.4)] * 40)["leagues"]
+    A(thin["nba"]["extra"] < M.spring_brake_calc([("nba", -4.0)] * 40 + [("nfl", 0.4)] * 40)["leagues"]["nba"]["extra"])   # 16 a thin league is pulled to the pool
     A(M.spring_brake_calc([("nba", float("nan")), ("nba", None), ("nba", "x")])["pool"]["n"] == 0)   # 17 junk dropped
     A(M.spring_brake_calc([])["leagues"] == {})                                       # 18 empty
     # ---------------------------------------------------- the margin rule
@@ -111,6 +111,8 @@ def battery_db(M, flags):
     A(M.spring_brake_table(force=True)["leagues"]["nba"]["extra"] < 0)               # 5 a harvest that saves losses loosens a little
     fresh(leak(20) + [(T, 6.0, 4.0, 10.0, 1.0, None, 1, "sold", None)] * 50 + [(T, 6.0, 4.0, 10.0, 1.0, "void", 1, "sold", 5.0)] * 50)
     A(M.spring_brake_table(force=True)["pool"]["n"] == 20)                            # 6 open and void sales are never scored
+    fresh(leak(20) + [(T, 6.0, 4.0, 10.0, 1.0, "won", 1, "sold", None)] * 50)
+    A(M.spring_brake_table(force=True)["pool"]["n"] == 20)                            # 6b a sale not yet marked done is never scored, even when it already has an outcome
     fresh(leak(20) + [(T, 6.0, 4.0, 10.0, 1.0, "won", None, "sold", 5.0)] * 50 + [(T, 6.0, 4.0, 10.0, 1.0, "won", 0, "sold", 5.0)] * 50)
     A(M.spring_brake_table(force=True)["pool"]["n"] == 20)                            # 7 only tagged (spring) sales count
     fresh(leak(20) + [(T, 6.0, 4.0, 10.0, 1.0, "won", 1, "failed", 5.0)] * 50)
@@ -141,6 +143,12 @@ def battery_db(M, flags):
         fresh(rows); w = M.spring_brake_words(M.spring_brake_table(force=True)); v = M.spring_brake_view()
         A(isinstance(w, str) and w and "$" not in w and v["words"] == w)               # 17-20 plain English, no dollar figures
     fresh(leak(20)); A("pickier" in M.spring_brake_words(M.spring_brake_table(force=True)) or "pickier" in M.spring_brake_words())   # 21 says what it is doing
+    fresh(leak(20)); mk = M.spring_brake_table(force=True)
+    pw = dict(mk, pool=dict(mk["pool"], mean=-9.0, hat=0.5)); A("better than waiting" in M.spring_brake_words(pw))   # 22a the words use the shrunk value, not the raw mean
+    pw = dict(mk, pool=dict(mk["pool"], mean=9.0, hat=-0.5)); A("worse than waiting" in M.spring_brake_words(pw))    # 22b
+    real_on = M.bars_spring_on; M.bars_spring_on = lambda: False
+    A("switched off" in M.spring_brake_words(mk) and "switched off" in M.spring_brake_view()["words"])                # 22c the kill switch is said plainly
+    M.bars_spring_on = real_on
     M.store_rows_strict = boom; SB_reset(M)
     A("could not read" in M.spring_brake_view()["words"] and M.spring_brake_view()["n"] == 0)   # 22 unreadable: said plainly
     M.store_rows_strict = real; SB_reset(M)
@@ -192,9 +200,52 @@ def battery_e2e(M, flags):
     return res
 
 
+def battery_part(M, flags):
+    """A part fill of a harvest sale is recorded as the part it was (frac, contracts, offer, cost) and never scored as a whole sale."""
+    res = []
+    A = lambda c: res.append(bool(c))
+    now = time.time()
+    M.kill_allows = lambda k: flags.get(k, True); M.LV_FLAGS.clear(); M.LVP_CACHE.clear()
+    M.BOOK_DEPTH.clear(); M.BOOK_DEPTH[T] = (now, {"bid": BID, "ask": 0.53, "spread": 0.03})
+    M._ecs_model = lambda t, pre, sc: 0.10
+    M.chooser_live_fraction = lambda lg, act, n=None: 1.0
+    M.chooser_grad_act_ok = lambda *a, **k: (True, "")
+    M.fresh_live_score = lambda tk, sd, nw=None, loose=False: (SCx, "")
+    M.single_pre = lambda x: 0.55
+    M.at_break = lambda sc: False
+    logs = []; fill = {"n": None}
+    M.log_decision = lambda rec: logs.append(rec); M.console_note = lambda m: None
+    M.sell_single_now = lambda t, side, n, bid, coid=None: (fill["n"] if fill["n"] is not None else int(n), None)
+    M.resting_single_sells = lambda: set(); M.order_unsure = lambda t: False; M.auto_cap_reached = lambda: False
+    M.hands_off = lambda t: False; M.sell_held = lambda out: False; M.manual_selling = lambda t: False
+    M.sell_backoff_left = lambda *a, **k: 0; M.salebar_blocks = lambda rec: (False, "")
+    M.more_settings = lambda: {"a": False, "b": False}; M.more_eval = lambda x, m: {"a": {"would": False}, "b": {"would": False}, "q": 0.4, "age": 0, "bid": None, "ask": None}
+    M.more_shadow = lambda *a, **k: None; M.cut_loss_single_check = lambda x, loss: (False, 0)
+    M.sell_declined_note = lambda *a, **k: None
+    M.ride_lam = lambda *a, **k: 1.0; M.knob_exit_prm = lambda *a, **k: {}
+    M.smart_params = lambda *a, **k: {"floor": 1.1, "lam": 0.5, "loss": None}
+    M.store_x("delete from sell_log"); M.SB_CACHE["at"] = 0.0; M.SB_CACHE["v"] = None
+    def run(n_fill):
+        fill["n"] = n_fill; logs.clear(); M.LVP_CACHE.clear(); M.MINE["peak"] = {}; M.SPRING_HIT.clear()
+        M.BOOK_DEPTH[T] = (time.time(), {"bid": BID, "ask": 0.53, "spread": 0.03})
+        M.SINGLES.update(at=time.time(), items=[dict(X, label="x")], mk={T: {"yes_bid_dollars": "0.50", "yes_ask_dollars": "0.53"}})
+        M.smart_sell_singles()
+        return [r for r in logs if r.get("result") == "sold"]
+    whole = run(None)
+    A(len(whole) == 1 and whole[0].get("spring") is True and not whole[0].get("frac") and whole[0]["pays"] == 10.0)       # 1 a whole fill is recorded as before
+    part = run(4)
+    A(len(part) == 1 and part[0].get("spring") is True and abs(part[0]["frac"] - 0.4) < 1e-9 and part[0]["pays"] == 10.0 and abs(part[0]["offer"] - 2.0) < 1e-9 and abs(part[0]["cost"] - 4.0) < 1e-9)   # 2 the house layout: offer = the part, pays and cost = the full position
+    pr = dict(part[0], chance=0.40, ask=0.53)
+    ex = M.knob_sale_expect(dict(pr, kind="single"))
+    A(abs(pr["pays"] * pr["frac"] - 4.0) < 1e-9 and abs(pr["cost"] * pr["frac"] - 1.6) < 1e-9 and ex is not None and abs(ex[0] - 1.93) < 0.02 and abs(ex[1] - 1.47) < 0.03)   # 2b readers that multiply by frac see the true 4 contracts, not 1.6
+    row = dict(offer=part[0]["offer"], cost=part[0]["cost"], pays=part[0]["pays"], frac=part[0]["frac"], outcome="won")
+    A(M.spring_sale_delta(row) is None and M.spring_sale_delta(dict(row, frac=1.0)) is not None)                        # 3 and it is never scored as a whole sale
+    return res
+
+
 def both(M, flags):
     M.kill_allows = lambda k: flags.get(k, True)
-    return battery(M, flags) + battery_db(M, flags) + battery_e2e(M, flags)
+    return battery(M, flags) + battery_db(M, flags) + battery_e2e(M, flags) + battery_part(M, flags)
 
 
 flags = {}
@@ -227,7 +278,12 @@ MUT = {
     "junk extra not ignored": ('(float(extra) if _ecg_num(extra) else 0.0)', '(float(extra))'),
     "voids and open sales scored": ('        if r.get("outcome") not in ("won", "lost"):\n            return None\n        offer, cost, pays = r.get("offer")', '        offer, cost, pays = r.get("offer")'),
     "sale fee ignored": ("net = offer - single_fee(bid, n) * pays", "net = offer"),
-    "a lost pick counted as paid": ('r_held = (float(pays) / cost) if r["outcome"] == "won" else 0.0', 'r_held = (float(pays) / cost)'),
+    "a lost pick counted as paid": ('held = float(pays) if r["outcome"] == "won" else 0.0', 'held = float(pays)'),
+    "unfinished (not done) sales scored": ("and outcome in ('won','lost') and done is not null order", "and outcome in ('won','lost') order"),
+    "part fill recorded as a whole sale": ('if sold and rec.get("spring") and x.get("n") and sold < x["n"] - 1e-6:', 'if False:'),
+    "part row scaled twice (pays and cost cut to the part)": ('"offer": round(sold * bid, 2)}', '"offer": round(sold * bid, 2), "pays": sold, "cost": round((x.get("cost") or 0) * sold / x["n"], 2)}'),
+    "words use the raw mean": ('m = t["pool"].get("hat") or 0.0', 'm = t["pool"].get("mean") or 0.0'),
+    "words ignore the kill switch": ('        if not bars_spring_on():\n            return "The profit harvest is switched off', '        if False:\n            return "The profit harvest is switched off'),
     "part sales scored as whole": ("or abs(fr - 1.0) > 1e-6 ", " "),
     "untagged sales counted": ("where spring = 1 and result = 'sold' ", "where result = 'sold' "),
     "unsold harvests counted": ("where spring = 1 and result = 'sold' ", "where spring = 1 "),

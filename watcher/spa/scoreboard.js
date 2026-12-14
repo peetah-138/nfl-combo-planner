@@ -17,7 +17,7 @@ const pbDecl=an=>{const d=an&&an.sell_declined,m=d&&d.summary;if(!m||!m.real)ret
  const L=(m.leagues||[]).filter(l=>l&&l.settled>0).slice(0,4);
  return `<div class="m" style="font-size:12.5px;margin:6px 0"><b>Offers Smart Sell turned down</b> <span class="m">(record only)</span><div>${esc(m.words||'')}</div>${L.map(l=>`<div>${esc(l.name)}: waiting ${l.net>=0?'gained':'lost'} ${money(Math.abs(l.net))} on ${l.settled} finished (right ${l.right})</div>`).join('')}${m.paused?`<div class="m">${m.paused} more were paused for other reasons (a cap, a wait) and are not counted.</div>`:''}</div>`;};
 const pbSpring=an=>{const m=an&&an.spring_brake;if(!m||!m.words)return '';
- return `<div class="m" style="font-size:12.5px;margin:6px 0"><b>Profit harvest vs waiting</b> <span class="m">(it adjusts itself, never switches off)</span><div>${esc(m.words)}</div></div>`;};
+ return `<div class="m" style="font-size:12.5px;margin:6px 0"><b>Profit harvest vs waiting</b> <span class="m">(it adjusts itself)</span><div>${esc(m.words)}</div></div>`;};
 const pbFew=r=>r&&r.few?' <span class="few">too few to trust</span>':'';
 const pbDay=d=>d?new Date(d+'T12:00:00').toLocaleDateString([], {weekday:'short',month:'short',day:'numeric'}):'';
 const pbHold=h=>h==null?'—':h<1?Math.max(1,Math.round(h*60))+' min':h<48?(h<10?h.toFixed(1):Math.round(h))+' h':Math.round(h/24)+' days';
