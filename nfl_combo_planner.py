@@ -15696,7 +15696,7 @@ def kalshi_send(method, path, body=None, params=None):
         return hub_kalshi(method, path, body, params)
     confirm_backup_trade(method, path)
     note_app_order(method, path, body)
-    if method != "GET" and not getattr(_RTS_QUIET, "on", False):
+    if method != "GET" and not (getattr(_RTS_QUIET, "on", False) and rts_all_on(time.time())):
         money_prio_note(PRIO_HOLD_ORDER)                  # (#1253) an order write is going out: recorders skip their next ticks
     if is_order_write(method, path):
         return _order_create(body) if method == "POST" else _order_cancel(path, params)
@@ -16517,6 +16517,11 @@ def _order_fail(r, what, o=None):
         raise KalshiRefused("Kalshi couldn't find that order (it may have filled or been cancelled already)", st, code)
     err = KalshiRefused(kalshi_plain(st, code, msg), st, code)
     err.raw = str(msg or "")[:400]
+    if st == 429:                                             # a 429 carries Kalshi's Retry-After, so a shared cooldown started from it honours it
+        try:
+            err.retry_after = (getattr(r, "headers", None) or {}).get("Retry-After")
+        except Exception:
+            err.retry_after = None
     raise err
 
 
@@ -61660,8 +61665,14 @@ def rts_cancel_state(coid, why, now):
         except Exception as err:
             rts_err("cancel")                                              # not found / unknown: the read below decides
             try:
-                if getattr(getattr(err, "response", None), "status_code", None) == 429 or getattr(err, "status", None) == 429:
-                    acct_cooldown_start(err)                               # this module's own 429 slows every caller, like anyone else's
+                if rts_all_on(now) and (getattr(err, "status", None) == 429 or getattr(getattr(err, "response", None), "status_code", None) == 429):
+                    RTS_ST["pass_429"] = True                              # a 429 on a take-down: no more take-downs for the rest of this pass
+                    ra = getattr(err, "retry_after", None)
+                    cool_err = err
+                    if ra is not None:
+                        cool_err = RuntimeError("429")
+                        cool_err.response = type("R", (), {"headers": {"Retry-After": ra}})()
+                    acct_cooldown_start(cool_err)                               # this module's own 429 slows every caller (Retry-After honoured), like anyone else's
             except Exception:
                 pass
             console_note("resting take-profit: cancel of %s answered %s; checking" % (tk, type(err).__name__))
@@ -61817,9 +61828,10 @@ def rts_manage(coid, tr, now, ctx):
             if not p or p["n"] < remaining - 1e-9:
                 reason = "the position is gone or smaller than the waiting order"
     if reason:
-        if ctx.get("down_left", 1) <= 0:                                   # at most `down_per_pass` take-downs per pass (a Pause with 30 orders is 2 requests each): the rest go next pass
+        if RTS_ST.get("pass_429") or ctx.get("down_left", 1) <= 0:      # (only ever true with the switch ON: the pass sets both that way) after a 429 on a take-down none more this pass; at most `down_per_pass` take-downs per pass (a Pause with 30 orders is 2 requests each): the rest go next pass
             return
         ctx["down_left"] = ctx.get("down_left", 1) - 1
+        ctx["down_tried"] = ctx.get("down_tried", 0) + 1
         if rts_cancel_one(coid, reason, now):
             RTS_ST.get("cancel_fail", {}).pop(coid, None)
             return
@@ -62083,7 +62095,7 @@ def rts_quiet(now):
     try:
         if not rts_all_on(now):
             return False
-        return acct_cooldown_left() > 0 or BAL_COOL["until"] > time.monotonic() or _BAL_FLIGHT.locked()
+        return acct_cooldown_left() > 0 or BAL_COOL["until"] > time.monotonic() or _BAL_FLIGHT.locked() or money_prio_active()
     except Exception:
         return False
 
@@ -62108,13 +62120,21 @@ def rts_pass(now=None):
                 rts_err("trip-check")
                 pos = None
             d = rts_load()
-        ctx = {"d": d, "pos": pos, "rp_left": RTS["rp_per_pass"], "quiet": quiet, "down_left": RTS["down_per_pass"]}
-        for coid, tr in list(rts_state_live(d).items()):
+        all_on = rts_all_on(now)
+        RTS_ST["pass_429"] = False
+        ctx = {"d": d, "pos": pos, "rp_left": RTS["rp_per_pass"], "quiet": quiet, "down_left": RTS["down_per_pass"] if all_on else 10 ** 9}
+        items = list(rts_state_live(d).items())
+        if all_on and items:                                               # the take-down cap must not always spare the same orders: start where the last pass stopped
+            k = int(RTS_ST.get("rot", 0)) % len(items)
+            items = items[k:] + items[:k]
+        for coid, tr in items:
             try:
                 if tr.get("state") == "resting":
                     rts_manage(coid, tr, now, ctx)
             except Exception:
                 rts_err("manage")
+        if all_on:
+            RTS_ST["rot"] = int(RTS_ST.get("rot", 0)) + int(ctx.get("down_tried", 0))
         d = rts_load()
         if not quiet and (not RTS_ST["booted"] or rts_state_live(d) or rts_check_recent(d, now) or now - RTS_ST["last_recon"] > RTS["recon_every"]):
             try:
