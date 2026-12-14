@@ -9513,6 +9513,12 @@ def smart_sell_singles():
     if sell_held(out):                               # Kalshi is refusing sales: don't ask again every pass (#134)
         return out
     resting = None
+    try:                                             # (bars spring) forget spring tags of bets no longer held
+        _held = {i["t"] for i in SINGLES["items"]}
+        for _k in [k for k in SPRING_HIT if k not in _held]:
+            SPRING_HIT.pop(_k, None)
+    except Exception:
+        pass
     for x in list(SINGLES["items"]):
         if hands_off(x["t"]) or x.get("state") not in ("live", "pre"):
             continue
@@ -9536,7 +9542,7 @@ def smart_sell_singles():
                 except Exception:
                     pass
         SPRING_HIT.pop(x["t"], None)
-        why, floor = single_sell_reason(x, bid, ask, cut_ok=cut_ok)
+        why, floor = single_sell_reason(x, bid, ask, track=True, cut_ok=cut_ok)
         path = None                                   # smart sell more (A / B): only where the usual rules said no
         try:
             sw = more_settings()
@@ -35774,6 +35780,14 @@ def _ledger_table():
             except Exception:
                 pass
         have = {r.get("name") for r in store_rows("pragma table_info(sell_log)")}
+        for col in ("spring",):                    # record-only (bars spring): 1 on a sale the profit harvest allowed below the q_min bar
+            try:
+                if have and col not in have:
+                    _add_column("sell_log", col, "int")
+            except Exception:
+                pass
+        have = {r.get("name") for r in store_rows("pragma table_info(sell_log)")}
+        STORE["sell_spring"] = "spring" in have
         STORE["sell_bf"] = {"bf_at", "bf_n"} <= have
         STORE["sell_ctx"] = {"mins_left", "lead"} <= have   # else the sale is written without them, as before
         STORE["sell_live"] = {"live", "ask"} <= have   # else the old columns (a busy file): sales are never lost
@@ -36038,6 +36052,11 @@ def sale_store(rec):
         if STORE.get("sell_ctx") and (rec.get("mins_left") is not None or rec.get("lead") is not None):
             store_x("update sell_log set mins_left=?, lead=? where ts=? and ticker=? and result=?",
                     (rec.get("mins_left"), rec.get("lead"), row[0], row[1], row[2]))
+    except Exception:
+        pass
+    try:                                          # record-only (bars spring): tells a harvest sale from a normal smart sale; a failure never touches the sale row
+        if STORE.get("sell_spring") and rec.get("spring"):
+            store_x("update sell_log set spring=1 where ts=? and ticker=? and result=?", (row[0], row[1], row[2]))
     except Exception:
         pass
 
@@ -41654,6 +41673,8 @@ def harvest_spring(x, bid, now=None):
         post = live_posterior(leg["ticker"], leg["side"], pre, sc, now)
         if not post or post.get("mq") is None:
             return False
+        if not chooser_grad_act_ok(t, 0.0, now, budget=False)[0]:
+            return False                              # act-time trial checks, as the live cut: Pause, the daily cap, Full auto on and not braked
         if not chooser_grad_member(t, post["league"], "SELL", now):
             return False                              # the graduated share (like the live cut): a stable slice of the league's positions, growing only on evidence
         b = min(float(bid), post["bid"])
@@ -41766,8 +41787,8 @@ def live_cut_leg(ticker, side, pre, sc, now=None):
         if not live_cut_on():
             return False
         now = now or time.time()
-        if bars_spring_on() and (side or "yes") == "no" and (LIVE_MODEL.get(ticker_sport(ticker) or "") or ("", 0))[0] == "goals3":
-            return False                              # soccer's 3-way model ignores the draw on a NO bet: no early cut on it (the old clock decides); the bars switch restores the old path
+        if (side or "yes") == "no" and (LIVE_MODEL.get(ticker_sport(ticker) or "") or ("", 0))[0] == "goals3":
+            return False                              # soccer's 3-way model ignores the draw on a NO bet: no early cut on it (the old clock decides); NOT behind bars_spring_off: a protection that stays on
         post = live_posterior(ticker, side, pre, sc, now)
         if not post or post.get("mq") is None:
             return False

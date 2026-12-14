@@ -89,6 +89,7 @@ model = {"v": 0.10}
 E.BOOK_DEPTH.clear(); E.BOOK_DEPTH[T] = (now, {"bid": BID, "ask": 0.53, "spread": 0.03})
 E._ecs_model = lambda t, pre, sc: model["v"]
 E.chooser_live_fraction = lambda lg, act, n=None: 1.0
+E.chooser_grad_act_ok = lambda *a, **k: (True, "")
 E.fresh_live_score = lambda tk, sd, nw=None, loose=False: (SC, "") if SC else (None, "no score feed")
 E.single_pre = lambda x: 0.55
 E.at_break = lambda sc: False
@@ -246,6 +247,7 @@ def battery(M):
     M.BOOK_DEPTH.clear(); M.BOOK_DEPTH[T] = (time.time(), {"bid": BID, "ask": 0.53, "spread": 0.03})
     M._ecs_model = lambda t, pre, sc: 0.10
     M.chooser_live_fraction = lambda lg, act, n=None: 1.0
+    M.chooser_grad_act_ok = lambda *a, **k: (True, "")
     M.fresh_live_score = lambda tk, sd, nw=None, loose=False: (SC, "")
     M.leg_score = lambda l: SC
     M.single_pre = lambda x: 0.55; M.at_break = lambda sc: False
@@ -306,6 +308,7 @@ def battery_b(M):
     M.BOOK_DEPTH.clear(); M.BOOK_DEPTH[T] = (time.time(), {"bid": BID, "ask": 0.53, "spread": 0.03})
     M._ecs_model = lambda t, pre, sc: 0.10
     M.chooser_live_fraction = lambda lg, act, n=None: 1.0
+    M.chooser_grad_act_ok = lambda *a, **k: (True, "")
     calls = []
     real_fls = M.fresh_live_score
     M.fresh_live_score = lambda *a, **k: (calls.append(1), real_fls(*a, **k))[1]
@@ -324,7 +327,7 @@ def battery_b(M):
     xs = dict(X, t=SOC, side="no", sport="soccer")
     M.BOOK_DEPTH[SOC] = (time.time(), {"bid": BID, "ask": 0.53, "spread": 0.03}); M.LVP_CACHE.clear()
     res.append(M.harvest_spring(xs, BID) is False and M.harvest_spring(dict(xs, side="yes"), BID) is True)
-    # 5 ...and the live cut on a soccer NO side stays off (on the switch), as the old path with it off
+    # 5 ...and the live cut on a soccer NO side stays off, with the bars switch on AND off (a protection, not part of the spring)
     M.LVP_CACHE.clear(); M.chooser_grad_act_ok = lambda *a, **k: (True, "")
     M.live_cut_cond = lambda p, b, e: True
     a1 = M.live_cut_leg(SOC, "no", 0.5, SC)
@@ -332,7 +335,7 @@ def battery_b(M):
     f["bars_spring_off"] = False; M.LV_FLAGS.clear(); M.LVP_CACHE.clear()
     a3 = M.live_cut_leg(SOC, "no", 0.5, SC)
     f.clear(); M.LV_FLAGS.clear()
-    res.append(a1 is False and a2 is True and a3 is True)
+    res.append(a1 is False and a2 is True and a3 is False)      # the protection stays on with the bars switch off too (decoupled)
     # 6 a caller bid above the book's bid: the lower one counts (cost between the two nets)
     M.LVP_CACHE.clear()
     xb = dict(X, cost=5.5)                       # 0.55 a contract: over the net of the book bid (0.50), under the net of a 0.60 bid
@@ -375,12 +378,75 @@ def battery_b(M):
     return res
 
 
+def battery_c(M):
+    """Review round 3: rounded-fee cost floor, tagging negatives, act-time checks, the history column. Runs after battery / battery_b set the fakes."""
+    res = []
+    f = {}
+    M.kill_allows = lambda k: f.get(k, True); M.LV_FLAGS.clear(); M.LVP_CACHE.clear(); M.MINE["peak"] = {}
+    M.smart_params = lambda tks, single=False: {"floor": 0.5, "lam": 0.5, "loss": None}
+    M.BOOK_DEPTH.clear(); M.BOOK_DEPTH[T] = (time.time(), {"bid": BID, "ask": 0.53, "spread": 0.03})
+    M._ecs_model = lambda t, pre, sc: 0.10
+    M.chooser_live_fraction = lambda lg, act, n=None: 1.0
+    M.chooser_grad_act_ok = lambda *a, **k: (True, "")
+    # 1 the ROUNDED fee decides the cost floor: n=3 at 0.50 nets 1.44 (the order's fee rounds up), 1.4475 unrounded; a cost of 1.445 is under the unrounded net only
+    x3 = dict(X, n=3.0, cost=1.445)
+    res.append(round(3 * (BID - M.single_fee(BID, 3)), 4) == 1.44 and 3 * (BID - 0.07 * BID * (1 - BID)) >= 1.445)
+    res.append(M.harvest_spring(dict(x3), BID) is False)                       # the harvest rule itself sees the rounded fee
+    M.LVP_CACHE.clear(); res.append(M.harvest_spring(dict(x3, cost=1.44), BID) is True)   # ...and still fires when the rounded net covers the cost
+    # 2 ...and the check in the live seller's own path stops it even if the harvest rule said yes (each guard alone)
+    real_hs = M.harvest_spring
+    M.harvest_spring = lambda x, bid, now=None: True
+    M.LVP_CACHE.clear(); M.MINE["peak"] = {}
+    res.append(M.single_sell_reason(dict(x3), BID, 0.53)[0] is None)
+    M.harvest_spring = real_hs
+    # 3 act-time trial checks (Pause, daily cap, Full auto on and not braked) are asked, and a "no" stops the harvest
+    M.chooser_grad_act_ok = lambda *a, **k: (False, "paused")
+    M.LVP_CACHE.clear(); res.append(M.harvest_spring(dict(X), BID) is False)
+    M.chooser_grad_act_ok = lambda *a, **k: (True, "")
+    M.LVP_CACHE.clear(); res.append(M.harvest_spring(dict(X), BID) is True)
+    # 4 tagging: a normal smart sale (q at or over the bar) is NOT tagged; a stale tag left by a skipped pass never tags it; a gone bet's tag is pruned
+    logs = []
+    M.log_decision = lambda rec: logs.append(rec); M.console_note = lambda m: None
+    M.sell_single_now = lambda t, side, n, bid, coid=None: (int(n), None)
+    M.resting_single_sells = lambda: set(); M.order_unsure = lambda t: False; M.auto_cap_reached = lambda: False
+    M.hands_off = lambda t: False; M.sell_held = lambda out: False; M.manual_selling = lambda t: False
+    M.sell_backoff_left = lambda *a, **k: 0; M.salebar_blocks = lambda rec: (False, "")
+    M.more_settings = lambda: {"a": False, "b": False}; M.more_eval = lambda x, m: {"a": {"would": False}, "b": {"would": False}, "q": 0.4, "age": 0, "bid": None, "ask": None}
+    M.more_shadow = lambda *a, **k: None; M.cut_loss_single_check = lambda x, loss: (False, 0)
+    M.sell_declined_note = lambda *a, **k: None
+    M.ride_lam = lambda *a, **k: 1.0; M.knob_exit_prm = lambda *a, **k: {}
+    M.smart_params = lambda *a, **k: {"floor": 1.1, "lam": 0.5, "loss": None}
+    def run(xx, pre=None):
+        logs.clear(); M.LVP_CACHE.clear(); M.MINE["peak"] = {}
+        M.BOOK_DEPTH[T] = (time.time(), {"bid": BID, "ask": 0.53, "spread": 0.03})
+        M.SPRING_HIT.clear()
+        for k, v in (pre or {}).items(): M.SPRING_HIT[k] = v
+        M.SINGLES.update(at=time.time(), items=[dict(xx, label="x")], mk={T: {"yes_bid_dollars": "0.50", "yes_ask_dollars": "0.53"}})
+        M.smart_sell_singles()
+        return [r for r in logs if r.get("result") == "sold"]
+    s_norm = run(dict(X, chance=0.7))
+    res.append(len(s_norm) == 1 and not s_norm[0].get("spring"))             # a normal sale carries no tag
+    s_stale = run(dict(X, chance=0.7), {T: time.time()})
+    res.append(len(s_stale) == 1 and not s_stale[0].get("spring") and T not in M.SPRING_HIT)   # a stale tag neither tags it nor survives
+    s_sp = run(dict(X))
+    res.append(len(s_sp) == 1 and s_sp[0].get("spring") is True and T not in M.SPRING_HIT)     # a spring sale is tagged, and the tag is used up
+    run(dict(X, chance=0.7), {"KXGONE-1": time.time()})
+    res.append("KXGONE-1" not in M.SPRING_HIT)                                  # an entry for a bet no longer held is pruned
+    # 5 the never-trimmed history keeps the tag: a spring sale reads back as spring, a normal 'smart' sale does not
+    t0 = time.time()
+    M.sale_store({"at": t0, "ticker": T, "result": "sold", "why": "smart", "offer": 5.0, "cost": 4.0, "pays": 10.0, "spring": True})
+    M.sale_store({"at": t0 + 1, "ticker": T, "result": "sold", "why": "smart", "offer": 5.0, "cost": 4.0, "pays": 10.0})
+    rows = M.store_rows("select ts, why, spring from sell_log where ticker=? order by ts", (T,))
+    res.append(len(rows) == 2 and rows[0].get("spring") == 1 and not rows[1].get("spring") and rows[0].get("why") == rows[1].get("why") == "smart")
+    return res
+
+
 # (Not mutated, because they are equivalent by design: the "has a model" check, which the posterior's own mid-only answer can never pass, and a LONGER live
 #  back-off cap, which min() clamps to the old one.)
 MUT = {
     "spring also on the display / paper path (no track)": ("if track and x.get(\"state\") == \"live\" and prm.get(\"smart\")", "if x.get(\"state\") == \"live\" and prm.get(\"smart\")"),
     "soccer NO side harvested": ("if side == \"no\" and (LIVE_MODEL.get(ticker_sport(t) or \"\") or (\"\", 0))[0] == \"goals3\":\n            return False                              # soccer", "if False:\n            return False                              # soccer"),
-    "live cut on soccer NO not stopped": ("if bars_spring_on() and (side or \"yes\") == \"no\" and (LIVE_MODEL", "if False and (side or \"yes\") == \"no\" and (LIVE_MODEL"),
+    "live cut on soccer NO not stopped": ("if (side or \"yes\") == \"no\" and (LIVE_MODEL", "if False and (side or \"yes\") == \"no\" and (LIVE_MODEL"),
     "harvest ignores the graduated share": ("if not chooser_grad_member(t, post[\"league\"], \"SELL\", now):\n            return False  ", "if False:\n            return False  "),
     "harvest trusts the caller's bid": ("b = min(float(bid), post[\"bid\"])", "b = float(bid)"),
     "no spring tag": ("        SPRING_HIT[t] = time.time()", "        pass"),
@@ -394,17 +460,30 @@ MUT = {
     "harvest cond drops the cost floor": ("    return net >= cost_per - 1e-12 and live_cut_cond(p, bid, evid)", "    return live_cut_cond(p, bid, evid)"),
     "harvest margin zero": ("    return net >= cost_per - 1e-12 and live_cut_cond(p, bid, evid)", "    return net >= cost_per - 1e-12 and _ecg_num(p) and p <= net + 0.2"),
     "spring set when the switch is off (call site)": ("and harvest_spring(x, bid):", "and True:"),
+    "harvest skips the act-time checks": ("        if not chooser_grad_act_ok(t, 0.0, now, budget=False)[0]:\n            return False                              # act-time", "        if False:\n            return False                              # act-time"),
+    "harvest fee not rounded (cost floor)": ("cost / n, single_fee(b, max(1, int(math.floor(n + 1e-6)))))", "cost / n)"),
+    "live seller drops its own rounded-fee check": ("and n * (bid - single_fee(bid, max(1, int(math.floor(float(n) + 1e-6))))) >= cost and harvest_spring(x, bid):", "and harvest_spring(x, bid):"),
+    "both rounded-fee checks dropped": (None, None),
+    "tags every sale": ('if SPRING_HIT.pop(x["t"], None) and not path and why:', 'if not path and why:'),
+    "tag not used up": ('if SPRING_HIT.pop(x["t"], None) and not path and why:', 'if SPRING_HIT.get(x["t"]) and not path and why:'),
+    "stale tag not cleared before the pass": ('        SPRING_HIT.pop(x["t"], None)\n        why, floor', '        why, floor'),
+    "tags of gone bets not pruned": ("        for _k in [k for k in SPRING_HIT if k not in _held]:\n            SPRING_HIT.pop(_k, None)", "        pass"),
+    "history column not migrated": ('        for col in ("spring",):', '        for col in ():'),
+    "history column never written": ('store_x("update sell_log set spring=1 where', 'store_x("update sell_log set spring=0 where'),
     "backoff ignores live": ("if bars_spring_on() and _combo_live(t):", "if bars_spring_on():"),
     "backoff ignores kill switch": ("if bars_spring_on() and _combo_live(t):", "if _combo_live(t):"),
     "backoff cap far too short": ('BARS = {"ask_backoff_live": 240}', 'BARS = {"ask_backoff_live": 30}'),
 }
 def both(M):
-    return battery(M) + battery_b(M)
+    return battery(M) + battery_b(M) + battery_c(M)
 
 
 base = both(load(SRC, "Mbase"))
 ok("H0 the real engine passes the whole battery", all(base), base)
 for name, (a, b) in MUT.items():
+    if a is None:
+        r = both(load(SRC.replace("cost / n, single_fee(b, max(1, int(math.floor(n + 1e-6)))))", "cost / n)").replace("and n * (bid - single_fee(bid, max(1, int(math.floor(float(n) + 1e-6))))) >= cost and harvest_spring(x, bid):", "and harvest_spring(x, bid):"), "Mboth"))
+        ok(f"H mutant '{name}' is caught", not all(r)); continue
     if SRC.count(a) != 1:
         ok(f"H mutant '{name}' applies", False, SRC.count(a)); continue
     try:
@@ -440,3 +519,8 @@ ok("I1 the replay changed some decisions (a profit taken below the old 50% bar)"
 ok("I2 every changed decision is a hold -> smart sell, at a profit, with q under 50%", unsafe == 0, unsafe)
 ok("I3 every replayed state at or over 50%, at a loss, or on a thin book decided exactly as before",
    all(o == n for (nm, q, b, c, o, n) in rows if q >= 0.5 or c > b or "thin" in nm or "stale" in nm or "loss" in nm))
+
+# ---------------------------------------------------------------- the live seller is the only caller that asks for tracking by omission (J)
+calls = [m for m in re.finditer(r"single_sell_reason\(([^\n]*)", SRC) if not SRC[max(0, m.start() - 4):m.start()] == "def "]
+bad = [m.group(0)[:90] for m in calls if "track=" not in m.group(1)]
+ok("J1 every call of single_sell_reason in the engine says track= out loud (a new caller cannot get the spring by omission)", len(calls) >= 6 and not bad, bad)
