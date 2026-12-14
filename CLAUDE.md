@@ -48,6 +48,7 @@ Real money is involved. Pete uses it daily.
   `SPA` and `LOGIN_HTML` strings as before (`@@SPA_CSS@@`/`@@SPA_JS@@` lines in the shell). **Edit the screen's own
   file; a new file must be added to `MANIFEST.json`** (keep its shape: the running updater reads the next one's).
   Files keep exact bytes (`login.html` has no final newline). The split was a pure move: `tools/verify_spa_split.py`.
+- **Theme (light / dark / auto, Settings > Appearance).** A script in `index.html`'s head (before the first stylesheet, so no flash) resolves the saved choice (`localStorage cw_theme`, per phone, never sent to the Mac) or the phone's setting into `<html data-theme="light|dark">` (always present). Dark is the default token set in `app.css`. Every light-only rule needs two arms: `@media (prefers-color-scheme:light){:where(:root:not([data-theme=dark])) SEL{...}}` and a twin `:where(:root[data-theme=light]) SEL{...}` (tokens: `:root:where(...)`). Keep the `:where()` so specificity does not change (a bare `:root[data-theme=light] .x` out-ranks `.x:checked` and breaks light mode). `st_theme_ux.py` fails when a media block has no twin.
 - `watcher/install_mac.sh`, `setup_wizard.py`, `wizard_window.js`, `install_pi.sh` — installers. Both shell installers
   read the files at GitHub's newest commit and then run `combo_watcher.py --install-spa` (non-fatal).
 - **Updates and the web app's files:** `update_if_newer` reads everything at one exact commit (`repo_sha`; none = wait),
@@ -2694,6 +2695,8 @@ No money number, price, decision, setting or request changes; nothing fetches or
 - **Polymarket record-only price shadow (#896; default ON, read-only).** `pm_shadow_loop` (watcher daemon thread beside `accuracy_loop`) wakes every 5 minutes and, per shadow league with a game starting within 4 hours, reads the Kalshi winner games the app already holds (under the odds lock, in-memory steps only; Kalshi series read between with no lock held), then reads Polymarket's public market data off the lock and writes one row per matched game (side A) to the new history table `pm_shadow` (ts, league, event, ticker, team, kalshi, poly, sharp, mins, result), 120-day / 200,000-row bound. `pm_shadow_resolve` fills the result from Kalshi's own results (-1 for never settled after 3 days). Reuses `poly_games` (gained optional `timeout`/`headers`; existing callers send exactly what they did). Limits `PMS`: 6 s timeout, 10 s between reads, one pass per 5 minutes, generic client name, no key, no POST. Every step fails silent. Kill switch `CFG["polymarket_shadow"]` (default ON; saved `false` stops reads, writes and the resolver, read per league through `shared_flag`). Nothing decides from it (`t_polymarket_shadow.py` scans engine, watcher and web files). `tools/polymarket_gap_report.py [--db] [--fee-at-50] [--kalshi-fee-at-50]` reads it read-only (gap, beyond-fee count, Brier of Kalshi, Polymarket and the sharp line). Probabilities and counts only; no dollar figures.
 - **Exploration floor extended to `sbwin` (#891; skip-only).** The Release 162 floor (`EXPLORE`, `ap_starved`, `_fal_plan`, `_explore_words`) now also caps the hold-route win-chance bar: if its level already skips more than 85% of a league's settled hold-route buys (20+), it may not tighten further. Tighten candidates are still computed; if one would have qualified there is no step either way, otherwise a gated loosen proceeds through the existing path. Per league fail closed (a non-finite `win` row is dropped by the loader). `skipfilter` is deliberately not floored: its evidence rows are slots the gate already skipped, so share skipped is near 100% at any level. Nothing buys, sizes or touches sells, guards, hedges, `SB_WIN_MIN`, Pause, caps or rule 8. Tests: `t_autopilot_explore_floor_sbwin.py`; `t_autopilot_explore_floor.py` includes `sbwin`.
 - **Release 162 review nits (skip-only).** `_fal_plan` marks a starved key `dropped` only when a qualifying tighten was really removed, and only those go in `plan["explore"]`, so the daily "skips about N%" line no longer fills the 30-entry `FAL["log"]`. When `ap_starved` raises the league is still held but the card says it "had an unreadable row" (`_unreadable_words`). A borrowed (thin) setting reads "of the pooled leagues' buys it is judged on". `_fetch_account`'s hub early return logs one console line (`HUB_SEEN_WARNED`) the first time it is taken with nothing seen. Tests: `t_autopilot_explore_floor.py`.
+- **Thin-league edge recorder (#1226; MEASURE ONLY, default ON, no money path).** Candidate 1 of `docs/design/new_profit_surfaces.md`. `thin_edge_loop` (watcher daemon thread, every 5 minutes) prices tennis, soccer, UFC and EuroLeague games kicking off within 24 hours the way the panel does (`week_games` + `attach_fair`) and records, per side, Kalshi ask, bid, mid and the sharp-book de-vigged fair chance, minutes to kickoff and a `sharp_line` flag, in the history table `thin_edge` (engine `te_plan` / `te_write` / `te_resolve`). Only sides whose fair chance came from sportsbook lines the app ALREADY holds are recorded; both `odds.get` calls use `cached=True` with a blank key, so the pass never asks the odds service for credits and never refreshes free lines. Write budget `TEE`: one row per ticker per 15 minutes, at most 40 rows per pass, one short transaction, 90 days / 100,000 rows. It skips while `ACCT_COOL` is active and uses the shadow jitter (no lock held during the Kalshi series read). Kill switch `thin_edge_record_off` (default False = recording ON; True, junk or an unreadable settings file = no rows; read by `kill_allows`; CFG, `SHARED_KEYS`, both synced lists, settings page toggle). Nothing decides from the table: only `tools/thin_league_edge_report.py [--db] [--sharp-err 0.01]` (read-only) reads it, giving per league the gap (fair minus mid) distribution, the breakeven (half spread + the app's `0.07*p*(1-p)` taker fee + a 1 cent sharp-line error allowance, about 3 cents at mid prices), the share of snapshots beyond breakeven (counted in rows AND games) and the settled average after fee. MLB and esports are absent (no Kalshi winner book in the app yet); a maker-side variant is not built. Honest expectation: no edge after fees; snapshots of one game are correlated and stale sportsbook lines look like edge; the project's evidence gate still decides. Probabilities and cents only, no balances, no keys, no orders. Tests: `t_thin_edge.py` (mutation-tested).
+- **Decided-market report (#1232; MEASURE ONLY, read-only tool, NO new recording, no switch).** Candidate 3 of `docs/design/new_profit_surfaces.md`. The existing live recorder (`lt_quote` bid/ask/depth, `lt_game` score and remaining-time share, `wp_outcome` results) already holds what the late-game version needs, so only `tools/decided_market_report.py [--ticks] [--history-db] [--minutes 10] [--json]` was added (read-only `?mode=ro` via `live_entry_report.load`; no engine, watcher, setting or order change, so no `decided_capture_off` exists). Per game it takes the first state row inside the last N minutes where the score lead meets a documented per-sport safe margin (`need = max(FLOOR, ceil(Z*SD*sqrt(minutes_left)))`, Z 3.5 headline, 3.0 and 4.0 shown), buys the leader at the ask a few seconds later (latency grid 2/10/30/60 s) and holds to settlement. It reports the gap below 100c, spread, the app's `0.07*p*(1-p)` fee, net per contract with a game-bootstrap interval, how often the call was wrong (Wilson upper bound against the breakeven wrong rate `1 - ask - fee`), calls that later lapsed or reversed, and a verdict (COLLECTING under 30 calls; CANDIDATE only with 100+ resolved calls, interval above 0 and the wrong-call bound under breakeven; else NO_EDGE). Not covered: the price path AFTER the final whistle and markets the recorder never watched (a separate recording decision). Honest expectation: thin or no edge after fees; our score clock is when WE saw the score. Test: `t_decided_market.py` (mutation-tested).
 - **Log privacy leftovers (display, log and test only).** The decision log's "REAL OFFER not asked/asked" lines carry `est_vs_bar` and `offer_vs_bar` (ratios) instead of dollar fields; the sale record's `est` became `est_vs_offer`; the flex cash-out text no longer names the "under the first offer" amount. `t_log_no_dollars` also scans `log_decision` calls and the flex text. Still logged (open question, not changed): the "real offer for ..." exit-price lines in `watcher/combo_watcher.py` (allowlisted), the sale record's `offer`, `cut_off`, `loss_cut.offer/cost`, `first_offer`, `tries[].offer`, loss-cut clock-retry skip records' `offer`, and the sold note "cashed out for about ...". #891 doc nits fixed.
 - **Motion pass 4 (display only).** `watcher/spa/motion9.js` and `motion9.css` (in `MANIFEST.json` after `motion_results.*`): the settled count on the Live Today strip pops once when it really rose between two fresh pictures at most 90 s apart (`countRise`, `MAX_GAP_MS`, feed not stale, tab visible); on a real day change in Results Day view the day chip pops (`dayChanged`) and the first six verdict pills stagger in 30 ms apart (`rowCount`, `MAX_ROWS`); `.tdc` and `.tdsw button` scale .95 while pressed. Transform and opacity only, nothing loops, no digit animation; reduced motion, `data-motion=off` and a hidden tab switch it off. Tests: `t_motion_pass4.py`.
 - **Declined-sales report (read-only tool).** The log already existed (`sell_declined_note` into `sell_decline` and `combo_sell_declined.json`). New `tools/declined_sales_report.py --db <copy> [--days N] [--json]` opens `mode=ro` and prints counts and ratios only: holds, pauses (never scored as a no), open, void, unscored, how often holding paid more, less or the same than the declined offer, cut by league, reason, minutes left, offer share of cost and win chance; groups under 20 scored holds flagged "too few". Tests: `t_declined_sales_report.py`.
@@ -6701,7 +6704,7 @@ spend, open stake, open count and loss as any bet does. `_fa_in_day(d, c, day)` 
 can count in more places, never fewer. A scheduled look-ahead bet not bought before the change is simply not bought (`panel_exec`
 reads only the current day's row), and the new day's `build_panel` skips the game through `account_held`.
 
-**Known behaviour (waiting bet at the 4 AM change).** A look-ahead bet still waiting (scheduled, not bought) when the day changes is no longer bought (`panel_exec` reads only the current day's row), but while it stays in the old row it is counted in its own day by `_fa_in_day`, so it can hold a slice of the new day's cap and open-bet room until its row is closed out. This is only ever more conservative, so it is documented rather than changed.
+**Waiting bet at the 4 AM change.** Closed out by `panel_close_stale_ahead` (release 2026.12.13.199, see "Added in release 2026.12.13.199" below): a look-ahead bet left in the previous day's real row no longer holds a slice of the new day's cap and open-bet room.
 
 **Known gap.** Look-ahead bets are extras of an approved panel. On a day with no games today there is no draft, so no approved
 panel and no extras: they only appear after today's panel is approved.
@@ -6769,6 +6772,164 @@ carry no balances or amounts.
 **Tests:** `t_hedge_share.py` (A switch and registrations, B evidence needed, C inputs on and off with each floor, D a 360-point grid showing switch-off equals the
 original expression, E the decision, F mutants: switch ignored, unreadable read as on, slip or score not required, switch ignored by the helper, bar
 dropped for everyone, retirement removed, hedge cap dropped).
+
+ROADMAP: none
+
+### Added in release 2026.12.13.199 (folded from docs/changes)
+
+**Section:** Full auto (look-ahead, cell skip, slate feed)
+
+#### Look-ahead and cell-skip tightening (#1203, #1204), money path, every change only tighter or an accounting correction
+
+- **Slate feed trim (#1204).** `slate_feed_off_pass` (the feed-off comparison that can REPLACE the real buy list when the feed is dropped) now takes the same 30% look-ahead share trim as `_full_auto_pass`, through ONE helper `look_ahead_fit(c, s, guard, a_left, a_taken, why_g)` that both loops call (trim to what is left of the look-ahead room, zero under `PANEL_OWN_MIN`, ask the share guard again, count it on take). `a_left` is passed in. Look-ahead items are also skipped by the feed's own resize/reorder, so the feed can neither enlarge nor revert one. Only ever smaller.
+- **4 AM close-out (#1204).** `panel_close_stale_ahead(now)` (called at the top of `panel_exec`) closes a look-ahead bet left in the PREVIOUS panel day's real row: `scheduled` becomes `skipped` with a note; `buying` for over 300 s becomes `check` (never skipped, never retried), the same rule today's row already follows. STATE ONLY: it places no order, adds and resizes nothing, and touches only look-ahead items of a day that is over. This replaces the old "Known behaviour (waiting bet at the 4 AM change)" paragraph in CLAUDE.md: such a bet no longer holds a slice of the new day's cap and open-bet room. The `look_ahead_off` kill switch is untouched (`look_ahead_on` and every call site are as before).
+- **One roll per bet in the cell skip (#1203).** `cell_through` is now keyed on the bet's sorted leg tickers (`cell_bet_key`), not the candidate id, so `single:T`, `line:T` and an early/look-ahead entry for one market share ONE ~10% roll instead of one each. No readable ticker = not through (skipped), as before. This can only let the same or fewer bets of a skipped cell through.
+- **Full auto's own evidence (#1203).** `cell_table` still builds the all-ledger verdict, and now ALSO judges the cell on Full auto's own settled bets (`cell_own_legs`: its `bets` record plus swapped-in bets, mapped to ledger rows by leg tickers). A cell skipped by EITHER is skipped. Manual winners can therefore no longer hide a losing Full auto record. Ownership unreadable = the all-ledger rule alone, exactly as before. Read-only. Plain statement: this only adds skips; it never removes one.
+- **Not changed:** bankroll, daily cap, loss limit, streak limit, max open bets, Pause, `look_ahead_off`, `cell_skip_off`, the window. No new automatic money movement.
+- **Tests:** `t_look_ahead_fa.py` (feed-off trim, helper, close-out, mutants), `t_cell_skip.py` (C8 one roll per market, D6 to D10 own evidence, E11, E12).
+
+ROADMAP: none
+
+#### Game clock no longer jumps back up (issue #1216; display only)
+
+**Problem.** On a basketball (and hockey, AHL, EuroLeague, college) game sheet the clock counted down on its own between
+polls, then suddenly jumped back up. `clkNote` in `watcher/spa/game.js` kept the local countdown running for up to 25 s
+after the server showed the SAME time twice (timeout, free throws, dead ball), then reset to the polled value.
+
+**Fix (`watcher/spa/game.js`, `scenes.js` `curClock`).** One helper, `clkVal`, gives the shown time for both the clock and
+the power-play timer. Inside a period the shown value never goes up. It ticks only after two polls showed the clock moving,
+at most `CLK_TICK_MAX` (10 s) past the last poll; a poll that is behind our tick holds the shown value; a new period label or
+a source that rewound by more than `CLK_REWIND` (5 s) resets it.
+
+**Money paths.** None changed. The ticking clock lives only in the page (`S.clk`); no engine or watcher code reads it (a
+test checks this). Time-left inputs for decisions still come from the polled score text on the server.
+
+**Tests.** `tests/suite/t_game_clock_monotone.py` (node): running, stopped, free throws, late poll, behind-tick, new period,
+rewind, wobble, hockey, with mutants.
+
+ROADMAP: none
+
+#### Live soccer pitch and baseball diamond scenes (#1224)
+
+Display only, in `watcher/spa/scenes.js` / `scenes.css` beside the hockey rink and basketball court. They read ONLY the scoreboard row `fetch_scores` already fetches (no extra call): `_soccer_scene` / `_baseball_scene` put a side-neutral `scene` on the live row, and `api_game` returns it via `leg_score`.
+
+- Soccer: the ESPN clock on a 90-minute rail and card pips, with a goal or red-card moment when the row's own `details` list gains one. No list = clock only; counts are never guessed from the score; an own goal names no side.
+- Baseball (sport `mlb`): inning, bases, outs and count only for the keys ESPN sent, and a run ripple when the two scores' sum rises. The app has no MLB league yet, so the diamond appears only once a baseball row exists.
+- Moments never play for the first look, a drop, or under reduced motion / the motion kill switch. Never fake a field the feed lacks.
+
+Tests: `t_fieldscene.py`, `t_fieldscene_logic.py`, `test_fieldscene.py`.
+
+ROADMAP: none
+
+#### Mechanical cleanup after #1213, #1194, #1197, #1196, #1168 (issue #1225)
+
+**Problem.** A batch of small follow-ups: the trade ticker made extra history reads outside the history lock and dropped read
+errors silently; the lock-free fallback write of the unsure-order ledger could lose its own entry to another process; resting
+sell evidence skipped canceled rows with an empty or NULL order id (`NULL NOT IN (...)` is never true), so quiet expiries were
+undercounted; the evidence-pacing `seen`/`cum` counters were updated with no lock; some pooled-gate tests only scanned source text.
+
+**Fix.** `trade_ticker`: all history reads under one `_SLOCK` hold, failures go to `klive_log_once`. `mark_unsure_key`: the
+lock-free fallback writes, reads back, retries up to 3 times, and raises (entry kept in memory, as for any failed write) if it
+keeps being overwritten. `rts_evidence`: a canceled row with no order id is its own quiet expiry. `EPC_LOCK` (re-entrant) around
+`sb_epc_counts`, `sb_epc_cum` and `epc_gate`. `live_confirm`: docstring only.
+
+**Money paths.** No gate loosened. The `rts_evidence` change can only ADD losses, so resting-sell sizing gets tighter, never
+looser. The ledger change is fail-closed (an entry that cannot be confirmed stays blocking in memory). The EPC lock only
+serialises existing reads and writes; lock order is `EPC_LOCK` then `_SLOCK`. Not shipped: stake in the sell log line (ambiguous).
+
+**Tests.** `t_ticker_escape.py` (node, real `esc`/`tkrRow`), `t_trade_ticker.py` (lock held, failures logged),
+`t_ltt_sizing.py` (ledger read-back and retry, NULL/empty coid evidence), `t_evidence_pacing.py` (threads), `t_pooled_gate.py`
+(section H: floor_from=0.5, dd_min edge, explore row). G8 (`chooser_dd_act`) stays a source scan.
+
+ROADMAP: none
+
+#### Record final verdicts for non-sports measure-only tools (issue #1235; docs only)
+
+**Problem.** `docs/design/new_profit_surfaces.md` (#1223) found no recorded final verdicts for wxtail, tempdead, flscan,
+parity, cryptofair and the Polymarket gap recorder.
+
+**Change.** New `docs/design/non_sports_verdicts.md`: per tool, the sample size, an after-fee edge with an honest range, a
+verdict (kill / keep measuring / promote) and the rule that would change it. wxtail, tempdead and the Polymarket gap are
+killed; flscan, parity, cryptofair and the BTC/gas shadow keep measuring; nothing is promoted.
+
+**Money paths.** None changed. No trading code, config or tool was edited; reports were run on copies of the data.
+
+**Tests.** None needed (docs only).
+
+ROADMAP: none
+
+#### Test hardening and wording follow-ups to #1231 (no behaviour change)
+
+- `tests/suite/t_evidence_pacing.py` (group RL): the lock test for `sb_epc_counts` / `epc_gate` now opens the real race window. `EPC` is a dict whose read of `seen` sleeps AFTER reading (so all threads hold the same old `prev` before any updates `cum`), and the gate's `mark.get` sleeps (so all threads read the same last mark before any takes it). Copies of both functions with `with EPC_LOCK:` removed must fail these checks (unlocked: `cum` = 130 not 60, 8 of 8 gate looks taken).
+- `tests/suite/t_ltt_sizing.py` (E): the NULL-coid cancel check's message no longer claims the old code read 0 trials (with no fill rows the old subquery was empty and the count was already 2). A new check adds a fill row on another order, which is the case the old code undercounted (expects 1 win, 3 trials).
+- `klive_log_once` prints `live data not read (<what> <key>): ...` instead of `live score skipped (...)`: it is also used for game detail, scenes, plays and the action feed, not only scores. `t_robust.py` follows the new text.
+
+ROADMAP: none
+
+#### 15-minute commodity round-trip scalp study (issue #1249)
+
+**Section:** Fair prices and data (measure-only studies, next to the 15-minute commodity shadow)
+
+MEASURE-ONLY. No order code, no account or key access, nothing decides from it. The question: in Kalshi's 15-minute commodity markets
+(gold first) can we BUY and rest a limit SELL k cents higher and consistently net a few cents after fees and failed fills? This is not the earlier
+hold-to-settle test (about -6c, `docs/design/non_sports_verdicts.md`).
+
+**Recorder (engine, `nfl_combo_planner.py`).** The existing 15-minute commodity shadow (`c15_run`) now also writes `c15_tob`: public yes bid and ask,
+their sizes, last, strike, time into the window, from the same single public read per series it already makes. Cadence: gold every 5 s, the other
+series every 10 s (`C15["scalp_fast"]`, `["scalp_every"]`); `c15_snap` keeps its own 15 s clock. The watcher loop interval went from 15 s to 5 s
+(`c15_shadow_loop(odds, every=5)`); the per-series interval gate keeps request volume at one read per series per 5-10 s, public data only, behind the
+existing cooling/429 pause and jitter.
+- KILL SWITCH `scalp15_record_off` (default False = recording on). True, junk, or an unreadable settings file stops the extra rows and restores the
+  exact old 15 s behaviour (`_scalp_on()` via `kill_allows`). `commodity15_shadow` still gates the whole shadow.
+- DISK BOUND: `c15_tob` live rows older than 7 days (`scalp_keep_days`) and anything beyond 600,000 rows (`scalp_max_rows`) are pruned on write.
+  A gold row is about 150 bytes, so the cap is roughly 90 MB worst case and normally far less.
+- DATA TERMS RISK: Kalshi's public market-data endpoints are read without credentials at a polite rate, and we only store derived quotes for our own
+  research. The terms may restrict redistribution or heavy automated polling; nothing here is republished, and the kill switch stops it at once.
+  A Kalshi terms review is still advisable before this runs for a long period or the data leaves the machine.
+
+**Backfill (`tools/scalp15_backfill.py`).** Public candlestick history (1-minute: close bid/ask plus the minute's bid high and ask low, no sizes) for
+settled windows into a separate sqlite file, same table layout as `c15_tob` (`src='candle'`). Public GET only (allowlist helper from
+`commodity15_backfill`), rate-limited, resumable, cached.
+
+**Report (`tools/scalp15_report.py`, read-only, `mode=ro`, no network).** Named `scalp15_report.py` (the request said `scalp_15m_report.py`).
+`python3 tools/scalp15_report.py --db <history.db> [--db scalp.db] [--series KXGOLD15M|all]`.
+- Entries are chosen by STATE, never by clock: the first touch of each 1c price level per window and side (taker at the ask level, maker resting at
+  the bid level; NO is the mirror of YES), at least 2 minutes left. The first 4 minutes appear only as a labelled CONTROL, excluded from the search.
+  Distance from the strike is represented by the contract price level (no free spot-price feed; Pyth/benchmarks were not usable without credentials and
+  were not worked around).
+- Exits: resting sell at +k (k = 1..20), plus hold-to-the-last-minute, a stop at -3/-5/-10c, a 3-minute time exit, or stop5 + time. A stop sells at the
+  bid with a taker fee.
+- Fill model: a sell fills only on a LATER tick. Optimistic = the tick's bid high touches the target. Conservative (used for every verdict) = through by
+  1c. A stop and a fill on the same tick count as the stop (worst case). A maker buy fills only if the ask trades down to (conservative: through) our bid.
+- Fees: taker `ceil(0.07 * N * P * (1-P) * 100)` cents per order of N=10 contracts (1.8c per contract at 50c). Maker assumed 0 on the quadratic fee
+  type, stated in the output; `--maker-coef 0.0175` is the sensitivity.
+- Search: 10 states x taker/maker x k 1..20 x 6 exits x 99 levels = 237,600 nominal cells (heavily overlapping; levels pooled +/-2). Train on the first
+  70% of days, pick cells with n>=40, positive mean, >=60% of days positive; judge ONCE on the held-out last 30%. 99% day-cluster bootstrap interval,
+  Bonferroni over independent bands (state, mode, exit, k, level/5). The report prints cells searched, bands, expected false candidates, days of data.
+- Verdict COLLECTING / NO EDGE / CANDIDATE. CANDIDATE needs test n>=100, >=3 test days, the guard-adjusted lower bound above 0, >=70% of days positive
+  and a positive centre level. Also printed: ranked table, best-looking-in-sample list marked NOT PROVEN, the max-favourable-excursion distribution
+  (median/p90/reach by level), a volatility profile by level with maker room, the whole-grid net by k and exit, and the early-window control.
+- Honest limits: candle history is 1-minute (no sizes, intra-minute bid low unknown, so stops use the minute's close bid); the live recorder (5-10 s REST,
+  not 1 s) is the real test; no underlying price; a 13-15 day sample.
+
+**First result (candles, 13 days, 894 gold windows, 38,515 entry events).** Gold: NO EDGE. Whole-grid taker hold nets about -3.0c per contract at every k
+(sell fill 82% at +1 falling to 35% at +20); every stop variant is worse (-3 to -5.7). Median spread 1c, but the 1.8c taker fee at 50c plus unfilled
+positions drifting to settlement outweigh a few-cent target. Of 2,065 train-selected cells 503 were positive on test and none survived the guard.
+Brent and Copper: NO EDGE; natgas: COLLECTING (5 days). Best-looking cells are listed as NOT PROVEN; with 237,600 cells searched a positive-looking best is expected by chance.
+
+Tests: `t_scalp15.py` (engine group, no network): recorder rows, cadence, kill switch values, retention and cap; fee maths; taker and maker fill model
+(touch vs through, no same-tick fill, stop beats fill); event construction; a planted edge is found and pure noise is not; verdict rules; report end to
+end and byte-identical read-only; backfill rows match the engine table; isolation (no order/account words); break-and-run mutants (fee rounding,
+dropped N, coefficient, THROUGH=0, same-tick fill, stop ignored, NO not mirrored, early leak, guard skipped, train/test overlap).
+`t_commodity15_shadow.py` pins the legacy recorder (`scalp15_record_off` True) and its loop-interval check is now 5 s.
+
+ROADMAP: adds "15-minute commodity scalp study: live 5-10 s recorder accumulates `c15_tob`; rerun `tools/scalp15_report.py` after 7-14 days for a CANDIDATE/NO EDGE verdict on the real tick data"
+
+#### Theme / phone game page follow-ups (display only)
+
+Low-severity leftovers from #1228. polish5.css's two card-shadow theme arms now use the `:where()` twin convention (no more bare `:root[data-theme]` at (0,3,0)); `login.html` honours the saved `cw_theme` (head script in try/catch, plus data-theme twins for its light rules); dead `.gpl` CSS removed from `phone_game.css`; the game strip reads "could pay $X" instead of "$X riding". No count-up, no trading code.
+
+Tests: `st_theme_ux.py` extended (the specificity check now also catches `:is(`/`:` after the selector); `test_theme_ux.py` expects the new wording.
 
 ROADMAP: none
 
@@ -8419,6 +8580,14 @@ No product behaviour changed.
   - Test added (`t_push_gate`): a held Buy-idea push goes out at the end of a real `panel_collect` pass, once, and only after Smart Buy's verdict is written.
   - `t_orderbook` "caps at the whole contracts on sale" passes on develop. It reads the watcher's source from `wtest/combo_watcher.py`, which only `tests/run_checks.sh` sets up; run on its own outside that folder it reads an empty string and fails. Not a code bug.
 
+**Fast feed spring: late, close and held games are read faster (issue #1215, MONEY timing only).**
+- Pete: "when we get down to the last few minutes of a game, checking the score every 10 seconds is not enough." Kill switch `fast_score_off` (default False = ON; True, junk or an unreadable settings file = the old cadence everywhere; it covers scores AND prices). Wired like the other switches: CFG, `SHARED_KEYS`, engine `WATCHER_SYNCED`, watcher `SYNCED` and its settings list, desktop `switch()`, phone settings `tgl`. Read through `fast_feed_on()` (= `lv_flag`).
+- Where live scores were polled (all kept): the engine's `fetch_scores` (default age 45 s, the watcher lowers it to 8 s), the web app's `paced_fetch_scores` (age 5 s, floor 4 s, 36 reads a minute, back-off 8 s doubling to 60 s), the watcher loop (5 s while a held game is on, else `refresh_secs`, never under 3 s), the live snapshot (5 s) and the game page (polls every 2 s, redraw gate 3-3.5 s).
+- What changed (engine section "the fast feed spring", right after `fetch_scores`): pure `ff_level` (0-3: late = last 5 min of regulation or last 2 min of a half, last minute and overtime = top; "close" is a per-sport swing; a held game counts; never lower when later, closer or held), `ff_interval` (5 / 3.5 / 2.5 s; never under `FF_FLOOR_S` = 2.5 s, never slower than the old pace), `ff_backoff` (the old pace, doubling to 60 s after a failed read), `ff_jitter` (+/-15%), a per-minute budget (`FF_CAPS`: 40 score reads, 30 book reads). One thread (`ff_loop`, main machine only, never the backup) reads ONE scoreboard per hot league and ONE shared `books_batch` for every hot or held ticker; a 429 keeps the last good board. A held, late, close game that moved wakes the main loop early (`ff_wait`), never sooner than 3 s after the pass ENDED, however long the pass took. `fetch_scores` with no explicit age uses `ff_scores_age`; every explicit trading-guard age (`max_age=...`) is untouched. The game page gets `fast` from `/app/api/game` and polls and redraws every 1.5 s for a hot game (`GAME_HOT_GATE_MS`); the pinned 2 s / 3 s / 3.5 s constants are unchanged.
+- No gate was loosened: the fresh-score floor, every confirmation span, the two-sided-book and price-age checks are the same. Sale, hedge, cut and buy paths still re-read a book with `book_depth(max_age=0)` at decision time, so faster pricing changes WHEN a decision is looked at, not the price it is made on. Kalshi's display-only live data never reaches this lane (checked by `t_kalshi_live`).
+- What the sources really do (measured with `tools/feed_latency_probe.py`, public endpoints, counts and seconds only): ESPN's scoreboard is `Cache-Control: max-age=2` while a game is on (7 s idle), has no ETag or Last-Modified (no conditional requests), and its summary is max-age 9; Kalshi's market and series LISTS are CDN-cached 15 s (so never polled faster), a single market 5 s, and order books are uncached (live). Proposal only, not built: the recorder's websocket (needs a signed key handshake, intentionally off) would push book changes instead of polling.
+- Tests: `tests/suite/t_fast_feed.py` (switch, monotonic cadence, floor, never slower than old, back-off, jitter, budget, lanes, mutants).
+
 ## Kalshi API watch (GitHub issue #82)
 
 - `.github/workflows/kalshi-api-watch.yml` runs on GitHub (not the Mac) every 6 hours and runs `tools/kalshi_feed_watch.py`, which reads Kalshi's API changelog RSS feed (`docs.kalshi.com/changelog/rss.xml`) and opens one issue per new entry from the last 14 days (max 5 a run, deduped by the feed id in the body, open or closed), labelled `kalshi-api-change`; two tiers: a removal/deprecation word (deprecat/remov/no longer/sunset/migrat/410...) AND an app area (orders, portfolio, RFQ/quotes, order book, market fields, signing, rate limit, websocket...) in the title/description gets `breaking` + an "ACTION LIKELY NEEDED" first line; everything else is filed as a plain "FYI" issue (2 of the 15 entries at launch were breaking). It never touches `wip:*` labels.
@@ -8469,3 +8638,7 @@ are kept. It never takes a lock and never touches a money path; Pause, the Pi an
 - **Results never errors while an older copy exists (resfix; serving and screen only, no money path).** `api_results` now serves a copy older than 15 minutes (labelled stale with its age) while the rebuild runs, instead of the building error. With no copy ever, the first look waits up to 20 s (under the page's 25 s read limit) and then answers `warming: true`; the page shows a quiet "Getting your results ready" note and asks again every 3 s (up to 14 times), reads only, no timers on POSTs. An old copy older than 15 min says "Updating... showing results from N ago"; quiet retries for an old copy went from 4 to 10. The background loop also refreshes Results about every 10 minutes with nobody looking (one rebuild, bounded; a failed one waits the full gap). The rebuild still holds the account lock through the Kalshi read: left as is (changing it risks the money path). Tests: `test_results_warming.py`, `test_results_stale.py`, `test_results_wording_822.py`.
 
 **Live scenes (display only).** `watcher/spa/scenes.js` and `scenes.css` (listed in `MANIFEST.json`) draw a hockey rink (power play, 5v4/5v3, penalty countdown, attacking-zone shimmer, goal horn) and a basketball half court (run meter, clutch glow) on the game page; `game.js` only calls `Scenes.sceneStrip`. The football field polish is in `field.css`. Hockey data is not on the scoreboard, so `hockey_scene()` in `nfl_combo_planner.py` reads the ESPN NHL summary (own cache, fail-closed, no Kalshi calls) and `api_game` returns it as `scene`. The man count and timer show only when the penalty list fully explains them (never in OT); anything murky shows just "Power play". Basketball run and clutch come from recorded score changes plus the scoreboard clock (margin 5 or less, Q4/OT/H2, under 5:00). No baseball (the app has no MLB feed) and no soccer scene yet; never fake a field the feed lacks. Tests: `t_hockeyscene.py`, `t_scenes_logic.py`, `test_scenes.py`.
+
+- Trade ticker (display only): `A.trade_ticker` reads sell_log, manual_buys and bets into plain-English rows (no dollars, no balances); GET `/app/api/ticker` serves it; `watcher/spa/ticker.js` draws the global strip (`#tkr`) and the game page "Activity" list. No order call lives in ticker.js. The game page now puts the live field first; the pinned Buy buttons still open the Buy straight sheet (`singlequote` then `singlebuy` -> `A.single_buy_quote` / `A.single_buy`).
+
+**Nightly pool analysis (#1238; money path untouched).** `pa_start`/`pa_tick`/`pa_run` in the engine, started from the watcher beside `sp_start`. Runs `tools/pool_analyze.py` as a niced `python -I` subprocess once per UTC day (after 09:00 UTC plus a per-day jitter, 3 tries/day, 3h apart) on the ONE install with `pool_analysis_host` literally True (default false). Gates, fail closed: `pool_analysis_off` (tri-state via `kill_allows`), `sp_on()`, not the Pi, tool/key in `combo_sharedpool.json` (`analysis_tool` named `pool_analyze.py`, `analysis_key` mode 600; both absolute, regular files, no links), `fcntl.flock` on `combo_sharedpool/analysis.lock`, and `SP_RUN["lock"]` (shared with `sp_tick` so git never runs twice in the pool folder). Only the `RESULT` counts lines are parsed; the state file `analysis_state.json` and the one console line hold counts only. The kept pack is re-verified by `sp_import_pack` (signature, pinned key). It does not touch `sp_pooled_verdict`, `sp_skip_cells` or `cell_table`. Read-only report: `tools/pool_status.py`. Test: `t_pool_nightly.py`. Hardening (#1244): `_pa_tool_ok` (owner, no group/other write on tool or folder, outside the pool), `_pa_env` (minimal env), `_pa_spawn` (own session, killpg on timeout), a run is done only when `sp_import_pack` accepts the pack, and `pool_analyze.MAX_AGE_DAYS = 14` drops an install's stale newest cells file.

@@ -1,11 +1,31 @@
 /* ---- makeover phase 3: every remaining screen in the same motion system ---- */
 :root{color-scheme:dark;--fs-xs:var(--t-xs);--fs-s:var(--t-sm);--fs-m:var(--t-base);--fs-l:var(--t-lg);--sp:var(--s4)}
-@media (prefers-color-scheme:light){:root{color-scheme:light}
- .own{background:rgba(217,119,6,.13);color:#a85a06}.ss.me{background:rgba(217,119,6,.11);border-color:rgba(217,119,6,.38);color:#a85a06}
- .sheet{box-shadow:0 24px 60px rgba(16,24,40,.18)}.modal:not(.push){background:rgba(15,20,32,.32)}
- .segind,.seg button.on{box-shadow:0 1px 3px rgba(16,24,40,.16)}.tg{background:#e2e6ee}.tg::after{box-shadow:0 1px 3px rgba(16,24,40,.28)}
- .btn.warn{background:#f2a531}.slipbar{box-shadow:0 8px 28px rgba(36,104,255,.28)}#ptr,.netbar{box-shadow:0 6px 20px rgba(16,24,40,.12)}
- .flipnote.mid b.v{color:#b26b00}.kpis.hero:before{opacity:.8}}
+@media (prefers-color-scheme:light){:root:where(:not([data-theme=dark])){color-scheme:light}
+ :where(:root:not([data-theme=dark])) .own{background:rgba(217,119,6,.13);color:#a85a06}
+ :where(:root:not([data-theme=dark])) .ss.me{background:rgba(217,119,6,.11);border-color:rgba(217,119,6,.38);color:#a85a06}
+ :where(:root:not([data-theme=dark])) .sheet{box-shadow:0 24px 60px rgba(16,24,40,.18)}
+ :where(:root:not([data-theme=dark])) .modal:not(.push){background:rgba(15,20,32,.32)}
+ :where(:root:not([data-theme=dark])) .segind,:where(:root:not([data-theme=dark])) .seg button.on{box-shadow:0 1px 3px rgba(16,24,40,.16)}
+ :where(:root:not([data-theme=dark])) .tg{background:#e2e6ee}
+ :where(:root:not([data-theme=dark])) .tg::after{box-shadow:0 1px 3px rgba(16,24,40,.28)}
+ :where(:root:not([data-theme=dark])) .btn.warn{background:#f2a531}
+ :where(:root:not([data-theme=dark])) .slipbar{box-shadow:0 8px 28px rgba(36,104,255,.28)}
+ :where(:root:not([data-theme=dark])) #ptr,:where(:root:not([data-theme=dark])) .netbar{box-shadow:0 6px 20px rgba(16,24,40,.12)}
+ :where(:root:not([data-theme=dark])) .flipnote.mid b.v{color:#b26b00}
+ :where(:root:not([data-theme=dark])) .kpis.hero:before{opacity:.8}}
+:root:where([data-theme=light]){color-scheme:light}
+:where(:root[data-theme=light]) .own{background:rgba(217,119,6,.13);color:#a85a06}
+:where(:root[data-theme=light]) .ss.me{background:rgba(217,119,6,.11);border-color:rgba(217,119,6,.38);color:#a85a06}
+:where(:root[data-theme=light]) .sheet{box-shadow:0 24px 60px rgba(16,24,40,.18)}
+:where(:root[data-theme=light]) .modal:not(.push){background:rgba(15,20,32,.32)}
+:where(:root[data-theme=light]) .segind,:where(:root[data-theme=light]) .seg button.on{box-shadow:0 1px 3px rgba(16,24,40,.16)}
+:where(:root[data-theme=light]) .tg{background:#e2e6ee}
+:where(:root[data-theme=light]) .tg::after{box-shadow:0 1px 3px rgba(16,24,40,.28)}
+:where(:root[data-theme=light]) .btn.warn{background:#f2a531}
+:where(:root[data-theme=light]) .slipbar{box-shadow:0 8px 28px rgba(36,104,255,.28)}
+:where(:root[data-theme=light]) #ptr,:where(:root[data-theme=light]) .netbar{box-shadow:0 6px 20px rgba(16,24,40,.12)}
+:where(:root[data-theme=light]) .flipnote.mid b.v{color:#b26b00}
+:where(:root[data-theme=light]) .kpis.hero:before{opacity:.8}
 /* safe areas for the Home Screen app (notch, rounded corners, home indicator) */
 @media (max-width:900px){main{padding-left:max(14px,env(safe-area-inset-left));padding-right:max(14px,env(safe-area-inset-right))}
  .top{padding-left:max(16px,env(safe-area-inset-left));padding-right:max(16px,env(safe-area-inset-right))}

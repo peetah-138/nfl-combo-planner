@@ -22,10 +22,10 @@ ENGINE = os.path.join(HOME, "engine.py")
 CONF = os.path.join(HOME, "watcher.json")
 REPO = "https://raw.githubusercontent.com/peetah-138/nfl-combo-planner/main/"
 NTFY = os.environ.get("COMBOWATCH_NTFY", "https://ntfy.sh")
-WATCHER_VERSION = "2026.12.12.198"
+WATCHER_VERSION = "2026.12.13.199"
 
 # Settings the phone may change on the watcher. Keys and anything else are never accepted.
-SYNCED = ("fullslate", "look_ahead_off", "ltt_sizing_off", "pooled_gate_off", "hedge_share_off", "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "bankroll", "ride", "tp_follow", "tp_auto", "tp_ladder", "refresh_secs", "auto_sell", "auto_cap", "flex_sell", "flex_learn", "flex_backstop", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "resting_take_profit", "hold_veto_live", "slate_manage_live", "refused_tol_off", "dd_split_gate", "dd_split_gate_off", "slate_feed_off", "slate_manage_live_off", "live_posterior_off", "live_cut_off", "sell_retry_spring_off", "single_nudge_off", "evidence_pacing_off", "cell_skip_off", "learned_guards", "mkt_hold",
+SYNCED = ("fast_score_off", "fullslate", "look_ahead_off", "ltt_sizing_off", "pooled_gate_off", "hedge_share_off", "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "bankroll", "ride", "tp_follow", "tp_auto", "tp_ladder", "refresh_secs", "auto_sell", "auto_cap", "flex_sell", "flex_learn", "flex_backstop", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "resting_take_profit", "hold_veto_live", "slate_manage_live", "refused_tol_off", "dd_split_gate", "dd_split_gate_off", "slate_feed_off", "slate_manage_live_off", "live_posterior_off", "live_cut_off", "sell_retry_spring_off", "single_nudge_off", "evidence_pacing_off", "cell_skip_off", "shared_pool_off", "pool_analysis_off", "pool_analysis_host", "thin_edge_record_off", "learned_guards", "mkt_hold",
           "auto_hedge", "hedge_cap", "prefer_hedge", "notify_value", "notify_price", "notify_cash", "notify_news",
           "killer_mode", "maker_mode", "accept_pct", "size_min", "size_max", "budget", "include_live", "live_min", "panel_live",
           "line_model", "panel_rank_dollars", "idea_bar_strict", "stop_loss_mode")
@@ -3518,6 +3518,7 @@ def webapp_main():
             age = A.SCORES_MAX_AGE if max_age is None else max_age
             if max_age is None:
                 age = max(age, SCORES_FLOOR_SECS)
+                age = A.ff_scores_age(c, age)        # (#1215) a hot game's league may be read faster (never under 2.5 s); a back-off below still wins
             age = max(age, PACER.backoff_age(c))
             if not sp.get("espn") or sp.get("feed") or time.time() - got["at"] < age:
                 return _orig_fetch_scores(max_age=age, code=c)
@@ -4536,6 +4537,25 @@ def webapp_main():
         except (requests.RequestException, ValueError, TypeError, AttributeError, KeyError) as err:
             A.klive_log_once("hockeyscene", t, err)
             scene = None
+        # Soccer pitch / baseball diamond scene (display only): read off the score row the loop already fetched (no new call).
+        try:
+            if scene is None and leg and leg.get("state") == "live" and A.ticker_sport(t) in ("soccer", "mlb"):
+                fs = (A.leg_score(leg) or {}).get("scene")
+                if fs:
+                    scene = {"sport": A.ticker_sport(t), **fs}
+        except (ValueError, TypeError, AttributeError, KeyError) as err:
+            A.klive_log_once("fieldscene", t, err)
+            scene = None
+        # Text play-by-play (display only, basketball and hockey): its own small ESPN fetch + cache, no prices, nothing learned.
+        pbp = None
+        try:
+            if leg and leg.get("state") in ("live", "over") and A.pbp_kind(A.ticker_sport(t)):
+                full = A.leg_score(leg)
+                pbp = A.game_plays(full.get("game"), A.ticker_sport(t)) if full and full.get("game") else None
+                pbp = pbp or None
+        except (requests.RequestException, ValueError, TypeError, AttributeError, KeyError) as err:
+            A.klive_log_once("gameplays", t, err)
+            pbp = None
         buy = []                                         # the two pinned Buy buttons: each team's Kalshi price now
         try:
             if leg and leg.get("kind") in (None, "win") and leg.get("state") != "over" and leg.get("phase") != "over" \
@@ -4549,7 +4569,8 @@ def webapp_main():
             A.klive_log_once("gamebuy", t, err)
             buy = []
         return jsonable({"leg": leg, "combos": combos, "story": story, "whatif": wi, "start": start,
-                         "detail": detail, "scene": scene, "buy": buy, "fresh": freshness()})
+                         "detail": detail, "scene": scene, "pbp": pbp, "buy": buy, "fresh": freshness(),
+                         "fast": A.ff_game_level(t)})   # (#1215) display only: how urgent this game is (0 = normal pace)
 
     def api_game_warm(t):
         """Warm one live football game's page data in the background (display only; the Games tab calls this when a card
@@ -4649,7 +4670,7 @@ def webapp_main():
                 "prefer_hedge", "hedge_cap", "notify_value", "notify_price", "notify_cash", "notify_news", "killer_mode",
                 "maker_mode", "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "panel_live", "line_model",
                 "panel_rank_dollars", "idea_bar_strict", "smart_buy_gate", "ideas_shown", "knobs_live", "learned_guards", "mkt_hold", "stop_loss_mode",
-                "overlap_guard", "overlap_n", "overlap_pct", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "fullslate", "look_ahead_off", "ltt_sizing_off", "pooled_gate_off", "hedge_share_off", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "resting_take_profit", "hold_veto_live", "slate_manage_live", "refused_tol_off", "dd_split_gate", "dd_split_gate_off", "slate_feed_off", "slate_manage_live_off", "live_posterior_off", "live_cut_off", "sell_retry_spring_off", "single_nudge_off", "evidence_pacing_off", "cell_skip_off")
+                "fast_score_off", "overlap_guard", "overlap_n", "overlap_pct", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "fullslate", "look_ahead_off", "ltt_sizing_off", "pooled_gate_off", "hedge_share_off", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "resting_take_profit", "hold_veto_live", "slate_manage_live", "refused_tol_off", "dd_split_gate", "dd_split_gate_off", "slate_feed_off", "slate_manage_live_off", "live_posterior_off", "live_cut_off", "sell_retry_spring_off", "single_nudge_off", "evidence_pacing_off", "cell_skip_off", "shared_pool_off", "pool_analysis_off", "pool_analysis_host", "thin_edge_record_off")
 
     def send_synced():
         """Settings the Mac's watcher uses go to it signed, exactly like a save on the phone."""
@@ -4740,7 +4761,7 @@ def webapp_main():
                              "full_auto": A.full_auto_view(paused=paused_now(), may_trade=A.can_trade()),
                              "keys": {"kalshi": bool(A.CFG.get("kalshi_key_id")) or bool(A.hub_conf()),
                                       "odds": bool(A.CFG.get("odds_key"))},
-                             "ride": [n for n, _ in A.RIDE], "ride_auto": A.ride_auto_view(), "loss_cut_state": A.lcs_view(), "fullslate": A.fullslate_view(), "chooser_live": A.chooser_live_view(), "chooser_cuthedge": A.chooser_cuthedge_view(), "chooser_doubledown": A.chooser_dd_view(), "windows": A.MIX_WINDOWS, "version": A.VERSION,
+                             "ride": [n for n, _ in A.RIDE], "ride_auto": A.ride_auto_view(), "loss_cut_state": A.lcs_view(), "fullslate": A.fullslate_view(), "chooser_live": A.chooser_live_view(), "chooser_cuthedge": A.chooser_cuthedge_view(), "shared_pool": A.sp_view(), "chooser_doubledown": A.chooser_dd_view(), "windows": A.MIX_WINDOWS, "version": A.VERSION,
                              "killer": A.killer_summary() if A.STORE.get("db") else None,
                              "maker": A.maker_summary() if A.STORE.get("db") else None,
                              "blocks": A.order_blocks(), "flexfb": A.flex_fb_view(),
@@ -5424,6 +5445,13 @@ def webapp_main():
                         out = api_combo(q.get("t") or "")
                     elif path == "/app/api/game":
                         out = api_game(q.get("t") or "")
+                    elif path == "/app/api/ticker":         # read-only: recent actions in plain English (global, or one game's)
+                        try:
+                            out = {"rows": A.trade_ticker(q.get("t") or None, int(q.get("n") or 20)) if A.STORE.get("db") else [],
+                                   "now": time.time()}
+                        except Exception as err:
+                            A.klive_log_once("ticker", q.get("t") or "", err)
+                            out = {"rows": [], "now": time.time()}
                     elif path == "/app/api/game_warm":
                         out = api_game_warm(q.get("t") or "")
                     elif path == "/app/api/games":
@@ -5868,6 +5896,63 @@ def pm_shadow_loop(odds, every=300):
         time.sleep(every)
 
 
+def te_pass(odds, H, code, now=None):
+    """Thin-league edge recorder, one league, one pass: [] when nothing to do (engine `te_*`, MEASURE ONLY). The cheap checks
+    (kill switch, cooldown, a game starting within a day) come BEFORE the odds lock. Both odds.get calls use cached=True and a
+    blank key, so this pass never refreshes free lines and never asks the odds service for credits: it only prices what the
+    app already holds sharp lines for. The Kalshi series are read with NO lock held (pause_429 retries only here)."""
+    if not all(hasattr(H, n) for n in ("te_on", "te_plan", "te_write", "fetch_series_raw", "TEE")):
+        return []                                           # an old engine with a new watcher: nothing to do
+    if not H.te_on() or code not in H.TEE["leagues"] or code not in H.LEAGUES:
+        return []
+    now = now or time.time()
+    cooling = getattr(H, "shadow_cooling", None)
+    if cooling and cooling():                               # Kalshi is rate limiting the account reads: skip, try next cycle
+        return []
+    with odds.lock:
+        soon = odds.soonest(odds.get(code, "", cached=True))
+    if not soon or soon - now > H.TEE["near"]:
+        return []
+    jitter = getattr(H, "shadow_jitter", None)
+    if jitter:
+        jitter()
+        if cooling and cooling():
+            return []
+    markets = [m for ser in str(H.LEAGUES[code]["series"]).split(",") for m in H.fetch_series_raw(ser, pause_429=True)]
+    with odds.lock:                                         # short: in-memory steps only, no network
+        snap = odds.get(code, "", cached=True)
+        games, _, _ = H.week_games(markets)
+        H.attach_fair(games, H.load_book_state(snap))
+        return H.te_plan(games, now)
+
+
+def thin_edge_loop(odds, every=300):
+    """Record-only: Kalshi ask/bid/mid beside the sharp-book fair chance for the thin leagues (engine `te_*`). Every failure is
+    swallowed; nothing here touches a decision, an order or a page. Only tools/thin_league_edge_report.py reads what it writes."""
+    time.sleep(240)
+    last_resolve = 0
+    while True:
+        try:
+            H = odds.engine()
+            if hasattr(H, "te_on") and H.te_on():
+                for code in getattr(H, "TEE", {}).get("leagues", ()):
+                    try:
+                        plan = te_pass(odds, H, code)
+                        if plan:
+                            n = H.te_write(plan)
+                            if n:
+                                log(f"thin edge: recorded {n} {code} row(s)")
+                    except Exception as err:
+                        log(f"thin edge {code} skipped:", type(err).__name__)
+                        time.sleep(pm_backoff_secs(err))
+                if time.time() - last_resolve > 1800:
+                    last_resolve = time.time()
+                    H.te_resolve()
+        except Exception as err:
+            log("thin edge skipped:", type(err).__name__)
+        time.sleep(every)
+
+
 def ns_shadow_loop(odds, every=120):
     """Paper only: note Kalshi's public Bitcoin-daily and weekly-gas ladder prices near each expiry, then the settled answer
     (engine `nss_*`). Public market reads only, no lock held, no account, no order. Every failure is swallowed: nothing here
@@ -5889,7 +5974,7 @@ def ns_shadow_loop(odds, every=120):
         time.sleep(every)
 
 
-def c15_shadow_loop(odds, every=15):
+def c15_shadow_loop(odds, every=5):
     """Measure only: note Kalshi's public 15-minute commodity up/down prices every ~15 s while a window is open, then the settled
     answer (engine `c15_*`). Public market reads only, no lock held, no account, no order. Every failure is swallowed: nothing here
     can touch a decision, an order or a page. Nothing but tools/commodity15_report.py reads what it writes."""
@@ -7082,6 +7167,14 @@ def main():
         except Exception as err:
             log("live recorder off:", type(err).__name__, err)
         try:
+            E.sp_start()                              # the shared pool (kill switch shared_pool_off): its own low-priority thread, no money locks, never trades
+        except Exception as err:
+            log("shared pool off:", type(err).__name__, err)
+        try:
+            E.pa_start()                              # the nightly pool analysis (kill switch pool_analysis_off; only on the install flagged pool_analysis_host): own daemon thread, a separate low-priority process, no money locks, never trades
+        except Exception as err:
+            log("pool analysis off:", type(err).__name__, err)
+        try:
             E.lte_start()                             # (S1) the shadow-only live-entry signal log: one low-priority thread, own file, reads the recorder's file, never trades
         except Exception as err:
             log("live entry shadow off:", type(err).__name__, err)
@@ -7103,12 +7196,15 @@ def main():
                 threading.Thread(target=rebuild_loop, args=(odds, notifier), daemon=True, name="rebuild").start()
         threading.Thread(target=accuracy_loop, args=(odds,), daemon=True, name="accuracy").start()
         threading.Thread(target=pm_shadow_loop, args=(odds,), daemon=True, name="pmshadow").start()
+        threading.Thread(target=thin_edge_loop, args=(odds,), daemon=True, name="thinedge").start()
         threading.Thread(target=ns_shadow_loop, args=(odds,), daemon=True, name="nsshadow").start()
         threading.Thread(target=c15_shadow_loop, args=(odds,), daemon=True, name="c15shadow").start()
         if conf.get("webapp", True):
             start_webapp()
     if not backup:                                     # the Ready-to-promote scoreboard and its one-time push (#541)
         threading.Thread(target=promote_loop, args=(E, conf, notifier), daemon=True, name="promote").start()
+    if not backup:
+        E.ff_start()    # (#1215) the fast feed lane: hot games' scores and order books, one shared read each, with a budget (idle when nothing is hot or the switch is off)
     threading.Thread(target=heartbeat_loop, daemon=True, name="heartbeat").start()    # (#1165) log when the Mac was last alive and any sleep gap
     threading.Thread(target=update_loop, args=(E, conf), daemon=True, name="updates").start()
     log("watcher", WATCHER_VERSION, "engine", E.VERSION, "started")
@@ -7194,7 +7290,7 @@ def main():
             return 0
         playing = any(lv for h in (E.MINE.get("hold") or {}).values() for _, lv, _ in h.get("legs_left") or [])
         every = 5 if playing else int(E.CFG.get("refresh_secs", 15))   # quicker while your games are on
-        time.sleep(max(3, every - (time.time() - t0)))
+        E.ff_wait(max(3, every - (time.time() - t0)), t0)   # (#1215) ends early when a held, late, close game moved; never under 3 s after the pass ended
 
 
 # ---- the web app's pages, built at import ------------------------------------------------------------------

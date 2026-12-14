@@ -2,9 +2,13 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Combo Hub">
 <meta name="theme-color" content="#0b0d12"><link rel="apple-touch-icon" href="/apple-touch-icon.png"><link rel="manifest" href="/manifest.webmanifest">
-<title>Combo Hub</title><style>
+<title>Combo Hub</title>
+<script>/* saved theme (cw_theme: light or dark; anything else follows the phone), applied before first paint; localStorage may throw */
+(function(){try{var v=localStorage.getItem('cw_theme');if(v==='light'||v==='dark'){document.documentElement.setAttribute('data-theme',v);var m=document.querySelector('meta[name=theme-color]');if(m)m.setAttribute('content',v==='light'?'#f6f7fa':'#0b0d12');}}catch(e){}})();</script>
+<style>
 :root{--bg:#0b0d12;--panel:#151821;--line:#262a35;--ink:#f2f4f8;--mute:#8b93a3;--acc:#4f8cff;--bad:#ff6b6b}
-@media (prefers-color-scheme:light){:root{--bg:#f3f5f9;--panel:#fff;--line:#dde1e8;--ink:#12151b;--mute:#667085;--acc:#2f6bff;--bad:#d92d20}}
+@media (prefers-color-scheme:light){:root:where(:not([data-theme=dark])){--bg:#f3f5f9;--panel:#fff;--line:#dde1e8;--ink:#12151b;--mute:#667085;--acc:#2f6bff;--bad:#d92d20}}
+:root:where([data-theme=light]){--bg:#f3f5f9;--panel:#fff;--line:#dde1e8;--ink:#12151b;--mute:#667085;--acc:#2f6bff;--bad:#d92d20}
 *{box-sizing:border-box}html,body{height:100%}
 body{margin:0;background:radial-gradient(1200px 600px at 50% -10%,color-mix(in srgb,var(--acc) 22%,transparent),transparent 60%),var(--bg);
  color:var(--ink);font:16px/1.4 -apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,sans-serif;display:flex;align-items:center;justify-content:center;
@@ -28,7 +32,7 @@ input:focus{border-color:var(--acc);box-shadow:0 0 0 4px color-mix(in srgb,var(-
 .shake{animation:sh .4s}@keyframes sh{20%,60%{transform:translateX(-8px)}40%,80%{transform:translateX(8px)}}
 .spin{width:18px;height:18px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:r .7s linear infinite;display:inline-block}@keyframes r{to{transform:rotate(1turn)}}
 /* the same motion as the app: a soft entrance, press feedback, a haptic tick on every tap */
-:root{color-scheme:dark;--spring:cubic-bezier(.2,.9,.25,1.12);--ease:cubic-bezier(.2,.8,.2,1)}@media (prefers-color-scheme:light){:root{color-scheme:light}}
+:root{color-scheme:dark;--spring:cubic-bezier(.2,.9,.25,1.12);--ease:cubic-bezier(.2,.8,.2,1)}@media (prefers-color-scheme:light){:root:where(:not([data-theme=dark])){color-scheme:light}}:root:where([data-theme=light]){color-scheme:light}
 .box>*{animation:rise .5s var(--ease) both}.box>*:nth-child(2){animation-delay:.06s}.box>*:nth-child(3){animation-delay:.12s}.box>*:nth-child(4){animation-delay:.18s}.box>*:nth-child(5){animation-delay:.24s}.box>*:nth-child(n+6){animation-delay:.3s}
 .logo{animation:pop .6s var(--spring) both!important}@keyframes pop{from{transform:scale(.6);opacity:0}to{transform:none;opacity:1}}
 @keyframes rise{from{opacity:0;transform:translateY(12px)}to{opacity:1;transform:none}}
