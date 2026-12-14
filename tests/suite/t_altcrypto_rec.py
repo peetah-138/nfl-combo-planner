@@ -323,8 +323,6 @@ def c_account_free():
        and "tgl('altcrypto_rec_off'" in spa and E.CFG["altcrypto_rec_off"] is False and re.search(r'"altcrypto_rec_off": False,', ENG) is not None
        and 'switch("altcrypto_rec_off"' in ENG)
     every = {"nfl_combo_planner.py": ENG, "watcher/combo_watcher.py": WAT}
-    sibling = [f for f, s in every.items() for ln in s.split("\n") if "crypto_rec_off" in ln and "altcrypto_rec_off" not in ln]
-    both = [f for f, s in every.items() for ln in s.split("\n") if "altcrypto_rec_off" in ln]
     ok("C every engine/watcher line that lists crypto_rec_off in a tuple also lists altcrypto_rec_off",
        all(("altcrypto_rec_off" in ln) for s in every.values() for ln in s.split("\n") if re.search(r'"crypto_rec_off",', ln) and ("SYNCED" in ln or "SHARED" in ln or "flex_sell" in ln or "fast_score_off" in ln)))
     desc = re.search(r"tgl\('altcrypto_rec_off','([^']*)','((?:[^'\\]|\\.)*)'", spa)
