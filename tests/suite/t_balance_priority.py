@@ -74,6 +74,7 @@ def settings(body=None):
 
 
 def reset():
+    E._GATE_CACHE.clear()
     settings()
     E.acct_cooldown_clear()
     E.ACCT_CACHE.update(at=0, value=None)
@@ -511,6 +512,146 @@ def P_checks():
     return r
 
 
+def I_checks():
+    """Release 200 review follow-ups: the short gate cache, the failed-read memory, the retry wait and the watcher's 0.5 s rule."""
+    r = {}
+    reset(); E._GATE_CACHE.clear()
+    # the gate cache: reused within the TTL, ended at once by a settings change, fail closed
+    calls = {"n": 0}
+    real_ka = E.kill_allows
+    E.kill_allows = lambda key: (calls.__setitem__("n", calls["n"] + 1), real_ka(key))[1]
+    try:
+        for _ in range(20):
+            E.balance_prio_on()
+        r["I1 balance_prio_on: 20 asks inside the TTL read the settings once"] = calls["n"] == 1
+    finally:
+        E.kill_allows = real_ka
+    settings({"balance_prio_off": True})
+    r["I2 flipping the kill switch is honoured on the very next ask (no waiting for the TTL)"] = E.balance_prio_on() is False
+    settings({"balance_prio_off": False})
+    r["I3 ...and flipping it back is too"] = E.balance_prio_on() is True
+    settings("not json")
+    r["I4 an unreadable settings file reads as off at once"] = E.balance_prio_on() is False
+    r["I5 GATE_TTL is short (5 s)"] = E.GATE_TTL == 5.0
+    reset(); E._GATE_CACHE.clear()
+    E.balance_prio_on()
+    name, (at, sig, v) = "balance_prio_on", E._GATE_CACHE["balance_prio_on"]
+    E._GATE_CACHE[name] = (at - E.GATE_TTL - 1, sig, False)          # an old answer, same files: the TTL ends it
+    r["I6 an answer older than the TTL is recomputed"] = E.balance_prio_on() is True
+    real_sig = E._stat_sig
+    E._stat_sig = lambda p: (_ for _ in ()).throw(RuntimeError("boom"))
+    try:
+        r["I7 an error building the cache key fails closed (off)"] = E.balance_prio_on() is False
+        r["I7b ...and the shared pool gate fails closed (blocked)"] = E.fw_pool_blocked() is True
+    finally:
+        E._stat_sig = real_sig
+    # #1257 survivors
+    reset()
+    r["I8 the failed-read memory (BAL_F*_TTL) is pinned at 15 s"] = E.BAL_FAIL_TTL == 15.0
+    fake["seq"] = [http(429)] * 50
+    quiet(E.balance_for_sizing)
+    n = fake["calls"]
+    quiet(E.balance_for_sizing)
+    r["I9 inside the failed-read memory a second sizing call sends no request"] = fake["calls"] == n
+    E.BAL_COOL["until"] = 0.0; E.acct_cooldown_clear()
+    E.BAL_FAIL["at"] = time.monotonic() - E.BAL_FAIL_TTL - 1
+    quiet(E.balance_for_sizing)
+    r["I10 once the failed-read memory has run out, the read is asked again"] = fake["calls"] > n
+    reset()
+    E.BAL_FAIL.update(at=time.monotonic(), note="x")
+    E.BAL_CACHE.update(at=time.monotonic() - E.BAL_STALE_MAX - 5, wall=time.time(), v=88.5)
+    (v, note), _ = quiet(E.balance_for_sizing)
+    r["I11 a recent failed read: a balance older than BAL_STALE_MAX is never the fallback"] = v is None and fake["calls"] == 0
+    E.BAL_CACHE.update(at=time.monotonic() - 100, wall=time.time(), v=88.5)
+    (v, note), _ = quiet(E.balance_for_sizing)
+    r["I12 ...a younger one still is"] = v == 88.5 and fake["calls"] == 0
+    reset()
+    E.acct_cooldown_start(http(429, 90))
+    E.BAL_RETRY.update(due=0.0, n=0)
+    E.bal_retry_take()
+    left = E.BAL_RETRY["due"] - time.monotonic()
+    r["I13 a follow-up taken during a cooldown is not due before the cooldown ends"] = left >= E.acct_cooldown_left() - 1 and left > E.BAL_RETRY_GAP
+    reset(); E.BAL_RETRY.update(due=0.0, n=0); E.bal_retry_take()
+    r["I14 with no cooldown it is due one gap later"] = abs(E.BAL_RETRY["due"] - time.monotonic() - E.BAL_RETRY_GAP) < 1
+    # the watcher's 0.5 s rule: due within half a second goes now; later waits (the loop sleeps at least 1 s, so it never spins)
+    taken = {"n": 0}
+    real_pp, real_w, real_t = E.panel_pass, E.bal_retry_wait, E.bal_retry_take
+    E.panel_pass = lambda log=None, **k: []
+    E.bal_retry_take = lambda: taken.__setitem__("n", taken["n"] + 1)
+
+    class _Odds:
+        lock = threading.RLock()
+        def engine(self):
+            return E
+    try:
+        for w, want in ((None, 0), (0.7, 0), (0.5, 1), (0.0, 1)):
+            taken["n"] = 0
+            E.bal_retry_wait = lambda now=None, w=w: w
+            quiet(W.balance_retry_round, _Odds())
+            r["I15 balance_retry_round with wait %r takes %d pass(es)" % (w, want)] = taken["n"] == want
+    finally:
+        E.panel_pass, E.bal_retry_wait, E.bal_retry_take = real_pp, real_w, real_t
+    # _stat_sig: a same-size change inside one clock tick, with the mtime forced back, is still seen at once (inode + change time)
+    reset(); E._GATE_CACHE.clear()
+    sp = settings('{"balance_prio_off": false}')
+    st0 = os.stat(sp)
+    r["I16 balance_prio_on reads on with the clean False"] = E.balance_prio_on() is True
+    open(sp, "w").write('{"balance_prio_off": "yes"}')                  # same size ('false' and '"yes"' are both 5 characters)
+    os.utime(sp, ns=(st0.st_atime_ns, st0.st_mtime_ns))                 # ...and the modified time put back
+    st1 = os.stat(sp)
+    r["I17 the probe is really same size and same mtime"] = st1.st_size == st0.st_size and st1.st_mtime_ns == st0.st_mtime_ns
+    r["I18 a same-size, same-mtime settings change is honoured on the very next ask (junk = off)"] = E.balance_prio_on() is False
+    base = os.stat(sp)
+
+    class _St:                                                          # one field at a time differs: each must change the fingerprint
+        def __init__(self, **kw):
+            self.st_mtime_ns, self.st_size, self.st_ino, self.st_ctime_ns = base.st_mtime_ns, base.st_size, base.st_ino, base.st_ctime_ns
+            self.__dict__.update(kw)
+    real_stat = os.stat
+    try:
+        os.stat = lambda p, _s=None: _St()
+        same = E._stat_sig("x")
+        for fld in ("st_mtime_ns", "st_size", "st_ino", "st_ctime_ns"):
+            os.stat = lambda p, fld=fld: _St(**{fld: getattr(base, fld) + 1})
+            r["I19 _stat_sig changes with " + fld] = E._stat_sig("x") != same
+    finally:
+        os.stat = real_stat
+    r["I20 a missing file has no fingerprint (None)"] = E._stat_sig(os.path.join(tempfile.mkdtemp(), "nope")) is None
+    # _kill_sig: the in-memory setting is part of the key, so a change to CFG with the file untouched is honoured at once
+    reset(); E._GATE_CACHE.clear()
+    sp = settings({"balance_prio_off": False})
+    r["I21 starts on"] = E.balance_prio_on() is True
+    real_kill = E.kill_allows
+    E.kill_allows = lambda key: False                                   # the answer now comes from memory, not the file
+    try:
+        r["I22 file untouched and the TTL not over: the old answer is still served (control)"] = E.balance_prio_on() is True
+        E.CFG["balance_prio_off"] = True
+        r["I23 CFG changed in memory with the file untouched: honoured on the very next ask"] = E.balance_prio_on() is False
+    finally:
+        E.kill_allows = real_kill
+        E.CFG["balance_prio_off"] = False
+    # sp_on's signature includes the invite file's own stat
+    reset(); E._GATE_CACHE.clear()
+    real_home, real_blocked = E.HERE, E.fw_pool_blocked
+    home = tempfile.mkdtemp()
+    E.HERE = home
+    invite = os.path.join(home, "combo_friend_invite")
+    E.fw_pool_blocked = lambda: os.path.exists(invite)                  # the answer reads only the invite file
+    real_fwp = E._fw_path
+    E._fw_path = lambda: os.path.join(home, "combo_friend.json")
+    try:
+        settings({"shared_pool_off": False})
+        r["I24 sp_on is on with no invite file"] = E.sp_on() is True
+        open(invite, "w").write("x")
+        r["I25 an invite file appearing is honoured on the very next sp_on ask"] = E.sp_on() is False
+        os.remove(invite)
+        r["I26 ...and removing it is too"] = E.sp_on() is True
+    finally:
+        E.HERE, E.fw_pool_blocked, E._fw_path = real_home, real_blocked, real_fwp
+    reset(); E._GATE_CACHE.clear()
+    return r
+
+
 def _cls_mutant(old, new):
     src = ENG[ENG.index("class _AcctCache(dict):"):]
     src = src[:src.index("\n\n\n")] + "\n"
@@ -533,7 +674,17 @@ def G_mutants(caught):
     caught("fetch_account", 'if getattr(_SIZING_READ, "on", False) and balance_prio_on():', 'if getattr(_SIZING_READ, "on", False):', G, "fetch_account ignores the kill switch")
     caught("sizing_base", "finally:\n            _SIZING_READ.on = False", "finally:\n            pass", G, "the sizing flag leaks")
     caught("_bal_failed", "if BAL_RETRY[\"n\"] < BAL_RETRY_MAX:", "if True:", H_checks, "the retry cap is not kept after a failed pass")
-    caught("bal_retry_take", 'BAL_RETRY["due"] = 0.0 if BAL_RETRY["n"] >= BAL_RETRY_MAX else time.monotonic() + BAL_RETRY_GAP', 'BAL_RETRY["due"] = time.monotonic() + BAL_RETRY_GAP', H_checks, "no cap in bal_retry_take")
+    caught("bal_retry_take", 'BAL_RETRY["due"] = 0.0 if BAL_RETRY["n"] >= BAL_RETRY_MAX else time.monotonic() + max(BAL_RETRY_GAP, _bal_cool_left())', 'BAL_RETRY["due"] = time.monotonic() + max(BAL_RETRY_GAP, _bal_cool_left())', H_checks, "no cap in bal_retry_take")
+    caught("bal_retry_take", "max(BAL_RETRY_GAP, _bal_cool_left())", "BAL_RETRY_GAP", I_checks, "a taken follow-up ignores the cooldown")
+    caught("_gate_cached", "hit[1] == s", "True", I_checks, "the gate cache ignores a settings change")
+    caught("_gate_cached", "        return safe", "        return not safe", I_checks, "the gate cache fails open")
+    caught("_stat_sig", "return (st.st_mtime_ns, st.st_size, st.st_ino, st.st_ctime_ns)", "return (st.st_mtime_ns, st.st_size, st.st_ino)", I_checks, "_stat_sig drops the change time")
+    caught("_stat_sig", "return (st.st_mtime_ns, st.st_size, st.st_ino, st.st_ctime_ns)", "return (st.st_mtime_ns, st.st_size, st.st_ctime_ns)", I_checks, "_stat_sig drops the inode")
+    caught("_stat_sig", "return (st.st_mtime_ns, st.st_size, st.st_ino, st.st_ctime_ns)", "return (st.st_mtime_ns, st.st_ino, st.st_ctime_ns)", I_checks, "_stat_sig drops the size")
+    caught("_stat_sig", "return (st.st_mtime_ns, st.st_size, st.st_ino, st.st_ctime_ns)", "return (st.st_size, st.st_ino, st.st_ctime_ns)", I_checks, "_stat_sig drops the modified time")
+    caught("_kill_sig", "repr(CFG.get(key, False))", "None", I_checks, "_kill_sig ignores the in-memory setting")
+    caught("sp_on", "_stat_sig(os.path.join(HERE, \"combo_friend_invite\")), ", "", I_checks, "sp_on's key ignores the invite file")
+    caught("balance_for_sizing", 'return balance_cached(BAL_STALE_MAX), BAL_FAIL["note"]', 'return balance_cached(1e12), BAL_FAIL["note"]', I_checks, "the failed-read answer loses its stale limit")
     caught("_get_429_paused", "if money_prio_active():", "if False:", P_checks, "a pausing recorder retries beside the money path")
     # the watcher's own round must count its passes
     wsrc = open("wtest/combo_watcher.py", encoding="utf-8").read()
@@ -565,5 +716,5 @@ def G_mutants(caught):
         ok("F " + label + ": caught", not all(res.values()))
 
 
-for name, fn in (("A", A), ("B", B), ("C", C), ("D", D), ("E", Echeck), ("G", lambda: [ok(k, v) for k, v in G_checks().items()]), ("H", lambda: [ok(k, v) for k, v in {**H_checks(), **P_checks()}.items()]), ("F", F)):
+for name, fn in (("A", A), ("B", B), ("C", C), ("D", D), ("E", Echeck), ("G", lambda: [ok(k, v) for k, v in G_checks().items()]), ("H", lambda: [ok(k, v) for k, v in {**H_checks(), **P_checks()}.items()]), ("I", lambda: [ok(k, v) for k, v in I_checks().items()]), ("F", F)):
     section(name, fn)

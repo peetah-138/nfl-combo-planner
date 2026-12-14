@@ -13,7 +13,7 @@ from urllib.parse import quote, unquote
 import requests
 
 SEED = None  # leave as is
-VERSION = "2026.12.13.200"
+VERSION = "2026.12.14.201"
 UPDATE_URL = "https://raw.githubusercontent.com/peetah-138/nfl-combo-planner/main"   # new versions (your GitHub repo)
 
 # Starting values. The settings screen changes these for you and remembers them.
@@ -63,6 +63,7 @@ CFG = {
     "mom_shadow": True,   # record the momentum-exit shadow (what a drop-based rule WOULD do; write-only, never sells); false = off
     "sig_shadow": True,   # record the early-exit test's shadow tables (write-only, nothing reads them); false = off
     "thin_edge_record_off": False,   # KILL SWITCH for the thin-league edge recorder (MEASURE ONLY): default False = recording ON; True, junk or an unreadable settings file = no rows. Kalshi ask/bid/mid beside the sharp-book fair chance for tennis, soccer, UFC and EuroLeague; nothing decides from it.
+    "crypto_rec_off": False,   # KILL SWITCH for the crypto minute recorder (MEASURE ONLY): default False = recording ON; True, junk or an unreadable settings file = no request, no row. About once a minute (faster near expiry) Kalshi's public bid/ask/size for BTC and ETH threshold markets beside the public Coinbase spot price, to measure whether cryptofair's fair price beats the market after fees; nothing decides from it.
     "polymarket_shadow": True,   # record-only Kalshi vs Polymarket price log (public read-only data; nothing decides from it); false = off
     "nonsports_shadow": True,   # paper-only Bitcoin daily / weekly gas ladder log (public Kalshi prices + settled result; no orders, nothing decides from it); false = off
     "scalp15_record_off": False,   # KILL SWITCH for the 15-minute commodity top-of-book scalp recorder (MEASURE ONLY): default False = recording ON; True, junk or an unreadable settings file = no rows. Public Kalshi bid/ask and sizes every 5-10 s into the commodity-15 top-of-book table; places no order, nothing decides from it.
@@ -333,7 +334,7 @@ PRIMARY_SPORTS = ("nfl", "nba", "nhl", "ncaaf")        # on the sport picker; th
 def sport_rule(ticker, key, default):
     """A betting rule for the sport this pick is in (e.g. soccer's draw-aware thresholds)."""
     return (LEAGUES.get(ticker_sport(ticker)) or LG()).get(key, default)
-SHARED_KEYS = ("fast_score_off", "friend_auto_off", "fullslate", "look_ahead_off", "ltt_sizing_off", "pooled_gate_off", "hedge_share_off", "kalshi_key_id", "odds_key", "bankroll", "auto_cash", "cash_every", "ride", "tp_follow", "tp_auto", "tp_ladder", "watcher_code", "auto_sell", "auto_cap", "flex_sell", "flex_learn", "flex_backstop", "auto_hedge", "hedge_cap", "prefer_hedge", "size_auto", "notify_value", "notify_price", "notify_cash", "notify_news", "killer_mode", "maker_mode", "hub_ui", "refresh_secs", "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "panel_live", "line_model", "tp_v2", "panel_rank_dollars", "idea_bar_strict", "smart_buy_gate", "ideas_shown", "knobs_live", "learned_guards", "mkt_hold", "stop_loss_mode", "overlap_guard", "overlap_n", "overlap_pct", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "resting_take_profit", "resting_all_off", "hold_veto_live", "slate_manage_live", "refused_tol_off", "dd_split_gate", "dd_split_gate_off", "slate_feed_off", "slate_manage_live_off", "live_posterior_off", "live_cut_off", "sell_retry_spring_off", "bars_spring_off", "single_nudge_off", "evidence_pacing_off", "cell_skip_off", "balance_prio_off", "shared_pool_off", "pool_analysis_off", "pool_analysis_host", "thin_edge_record_off")
+SHARED_KEYS = ("fast_score_off", "friend_auto_off", "fullslate", "look_ahead_off", "ltt_sizing_off", "pooled_gate_off", "hedge_share_off", "kalshi_key_id", "odds_key", "bankroll", "auto_cash", "cash_every", "ride", "tp_follow", "tp_auto", "tp_ladder", "watcher_code", "auto_sell", "auto_cap", "flex_sell", "flex_learn", "flex_backstop", "auto_hedge", "hedge_cap", "prefer_hedge", "size_auto", "notify_value", "notify_price", "notify_cash", "notify_news", "killer_mode", "maker_mode", "hub_ui", "refresh_secs", "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "panel_live", "line_model", "tp_v2", "panel_rank_dollars", "idea_bar_strict", "smart_buy_gate", "ideas_shown", "knobs_live", "learned_guards", "mkt_hold", "stop_loss_mode", "overlap_guard", "overlap_n", "overlap_pct", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "resting_take_profit", "resting_all_off", "hold_veto_live", "slate_manage_live", "refused_tol_off", "dd_split_gate", "dd_split_gate_off", "slate_feed_off", "slate_manage_live_off", "live_posterior_off", "live_cut_off", "sell_retry_spring_off", "bars_spring_off", "single_nudge_off", "evidence_pacing_off", "cell_skip_off", "balance_prio_off", "shared_pool_off", "pool_analysis_off", "pool_analysis_host", "thin_edge_record_off", "crypto_rec_off")
 
 
 def next_league():
@@ -3298,12 +3299,52 @@ _BAL_FLIGHT = threading.Lock()
 _SIZING_READ = threading.local()    # set by sizing_base around its fetch_account call, so only that read takes the one-request path
 
 
-def balance_prio_on():
-    """The kill switch `balance_prio_off` (default False): True only for a clean False/missing; True, junk or unreadable = off."""
+GATE_TTL = 5.0                    # seconds a hot yes/no gate (`balance_prio_on`, `fw_pool_blocked`) may be reused; any change to its files or settings ends it at once
+_GATE_CACHE = {}                  # name -> (monotonic time, signature, answer)
+
+
+def _stat_sig(path):
+    """A file's change fingerprint: modified time, size, inode and change time (all in ns). Inode and change time catch a same-size write inside one
+    clock tick, an mtime set back, and a file replaced by another of the same size (a rename gives a new inode). None = missing or unreadable."""
     try:
-        return kill_allows("balance_prio_off") is True
+        st = os.stat(path)
+        return (st.st_mtime_ns, st.st_size, st.st_ino, st.st_ctime_ns)
+    except OSError:
+        return None
+
+
+def _gate_cached(name, sig, compute, safe):
+    """A short-lived cache for a gate asked many times a second (every recorder tick, every pool call). The answer is reused for at most
+    GATE_TTL seconds AND only while `sig` (the stat fingerprint (`_stat_sig`) of every file the answer reads, plus the in-memory settings it reads) is unchanged,
+    so flipping a kill switch or a friend choice is honoured on the very next call, not after the TTL. Fails closed: if the signature or
+    the answer cannot be computed, nothing is cached and `safe` (the shut answer) is returned. Never raises."""
+    try:
+        now = time.monotonic()
+        hit = _GATE_CACHE.get(name)
+        s = sig()
+        if hit is not None and 0 <= now - hit[0] < GATE_TTL and hit[1] == s:
+            return hit[2]
+        v = compute()
+        _GATE_CACHE[name] = (now, s, v)
+        return v
     except Exception:
-        return False
+        _GATE_CACHE.pop(name, None)
+        return safe
+
+
+def _kill_sig(key):
+    return (_stat_sig(MAIN_SAVED), repr(CFG.get(key, False)))
+
+
+def balance_prio_on():
+    """The kill switch `balance_prio_off` (default False): True only for a clean False/missing; True, junk or unreadable = off.
+    Answers are reused for up to GATE_TTL seconds (see `_gate_cached`); a change to the settings file ends the reuse at once."""
+    def compute():
+        try:
+            return kill_allows("balance_prio_off") is True
+        except Exception:
+            return False
+    return _gate_cached("balance_prio_on", lambda: _kill_sig("balance_prio_off"), compute, False)
 
 
 def money_prio_note(hold):
@@ -3405,7 +3446,7 @@ def bal_retry_wait(now=None):
 def bal_retry_take():
     """The watcher took the follow-up pass: count it; after BAL_RETRY_MAX of them the normal rounds carry on alone."""
     BAL_RETRY["n"] += 1
-    BAL_RETRY["due"] = 0.0 if BAL_RETRY["n"] >= BAL_RETRY_MAX else time.monotonic() + BAL_RETRY_GAP
+    BAL_RETRY["due"] = 0.0 if BAL_RETRY["n"] >= BAL_RETRY_MAX else time.monotonic() + max(BAL_RETRY_GAP, _bal_cool_left())
 
 
 def _bal_wait(err, k):
@@ -9904,7 +9945,10 @@ def smart_sell_singles():
             continue
         sold, err = sell_single_now(x["t"], side, x["n"], bid)
         result = "sold" if sold else "check" if (err or "").startswith("check:") else "failed"
-        log_decision(dict(rec, result=result, note=(err or f"{sold:g} sold")[:140]))
+        _part = {}
+        if sold and rec.get("spring") and x.get("n") and sold < x["n"] - 1e-6:   # a part fill: the row says how much of the position left (same layout as the combo part sales), so the harvest score skips it (not scored as a whole sale)
+            _part = {"frac": round(max(0.0, min(1.0, sold / x["n"])), 4), "offer": round(sold * bid, 2)}   # the house layout: offer = the part sold, pays and cost = the FULL position, frac = the share sold (readers multiply by frac)
+        log_decision(dict(rec, result=result, note=(err or f"{sold:g} sold")[:140], **_part))
         if result == "failed":
             sell_backoff_note(x["t"], side, whole, rec, err, bid=bid)
         else:
@@ -13611,7 +13655,7 @@ def autosell_pass():
 # ---- the Raspberry Pi watcher (see watcher/combo_watcher.py) ----
 NTFY = "https://ntfy.sh"
 WATCHER_SYNCED = ("fast_score_off", "friend_auto_off", "hedge_share_off", "bankroll", "ride", "tp_follow", "tp_auto", "tp_ladder", "refresh_secs", "auto_sell", "auto_cap",
-                  "flex_sell", "flex_learn", "flex_backstop", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "fullslate", "look_ahead_off", "ltt_sizing_off", "pooled_gate_off", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "resting_take_profit", "resting_all_off", "hold_veto_live", "slate_manage_live", "refused_tol_off", "dd_split_gate", "dd_split_gate_off", "slate_feed_off", "slate_manage_live_off", "live_posterior_off", "live_cut_off", "sell_retry_spring_off", "bars_spring_off", "single_nudge_off", "evidence_pacing_off", "cell_skip_off", "balance_prio_off", "shared_pool_off", "pool_analysis_off", "pool_analysis_host", "thin_edge_record_off", "learned_guards", "mkt_hold",
+                  "flex_sell", "flex_learn", "flex_backstop", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "fullslate", "look_ahead_off", "ltt_sizing_off", "pooled_gate_off", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "resting_take_profit", "resting_all_off", "hold_veto_live", "slate_manage_live", "refused_tol_off", "dd_split_gate", "dd_split_gate_off", "slate_feed_off", "slate_manage_live_off", "live_posterior_off", "live_cut_off", "sell_retry_spring_off", "bars_spring_off", "single_nudge_off", "evidence_pacing_off", "cell_skip_off", "balance_prio_off", "shared_pool_off", "pool_analysis_off", "pool_analysis_host", "thin_edge_record_off", "crypto_rec_off", "learned_guards", "mkt_hold",
                   "auto_hedge", "hedge_cap", "prefer_hedge", "notify_value", "notify_price", "notify_cash", "notify_news",
                   "killer_mode", "maker_mode", "accept_pct", "size_min", "size_max", "budget", "include_live", "live_min",
                   "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "panel_live", "line_model",
@@ -15719,7 +15763,7 @@ def kalshi_send(method, path, body=None, params=None):
         return hub_kalshi(method, path, body, params)
     confirm_backup_trade(method, path)
     note_app_order(method, path, body)
-    if method != "GET" and not getattr(_RTS_QUIET, "on", False):
+    if method != "GET" and not (getattr(_RTS_QUIET, "on", False) and rts_all_on(time.time())):
         money_prio_note(PRIO_HOLD_ORDER)                  # (#1253) an order write is going out: recorders skip their next ticks
     if is_order_write(method, path):
         return _order_create(body) if method == "POST" else _order_cancel(path, params)
@@ -16540,6 +16584,11 @@ def _order_fail(r, what, o=None):
         raise KalshiRefused("Kalshi couldn't find that order (it may have filled or been cancelled already)", st, code)
     err = KalshiRefused(kalshi_plain(st, code, msg), st, code)
     err.raw = str(msg or "")[:400]
+    if st == 429:                                             # a 429 carries Kalshi's Retry-After, so a shared cooldown started from it honours it
+        try:
+            err.retry_after = (getattr(r, "headers", None) or {}).get("Retry-After")
+        except Exception:
+            err.retry_after = None
     raise err
 
 
@@ -18122,6 +18171,7 @@ def settings_page(all_games, days, counts):
                         + switch("cell_skip_off", "Turn OFF skipping losing bet types (otherwise Full auto leaves out new bets from a league and bet type, such as NBA combos, whose own settled record after fees is clearly negative; a small share still goes through so it can recover)")
                         + switch("balance_prio_off", "Turn OFF Kalshi rate-limit priority for buying (otherwise the balance for sizing is read with one request, retried within the minute, and the background recorders step aside while a balance, order or sell read goes out; turned off, the old reading and pacing are back. It never changes a size, a cap or a limit)")
                         + switch("thin_edge_record_off", "Turn OFF the thin-league price recorder (otherwise the app notes, a few times a day per game, Kalshi's buy and sell prices beside the sportsbooks' fair chance for tennis, soccer, UFC and EuroLeague, only to measure whether any gap survives fees; it never buys, sells or changes a limit)")
+                        + switch("crypto_rec_off", "Turn OFF the crypto price recorder (otherwise the app notes, about once a minute, Kalshi's public buy and sell prices for the Bitcoin and Ether above-or-below markets beside the public Bitcoin and Ether price, only to measure whether any gap survives fees; it never buys, sells or changes a limit, and stores nothing about your account)")
                         + switch("shared_pool_off", "Turn OFF sharing (otherwise this planner and the other one swap anonymous what-worked counts, per league and bet type, plus public-market prices; nothing about your account, money, bets or who you are ever leaves, and the pooled numbers can only make Full auto leave out more losing bet types, never buy more)")
                         + switch("pool_analysis_off", "Turn OFF the nightly pool analysis (otherwise, on the one computer set as the analysis host, a low-priority job runs once a day: it reads the shared pool's counts, signs the day's analysis and puts it back for both planners; with this on it never runs and the last analysis simply expires; it can only make Full auto leave out more losing bet types)")
                         + switch("pool_analysis_host", "This computer runs the nightly pool analysis (leave OFF unless you are the one analyst: it needs the analyst key and the analysis tool on this computer, otherwise it does nothing)")
@@ -28717,6 +28767,14 @@ def fw_share_on():
 
 
 def fw_pool_blocked():
+    """Cached for at most GATE_TTL seconds (`_gate_cached`), and only while the friend file, the invite file, CW_FRIEND_SETUP and the
+    answer's other inputs are unchanged; any error = blocked (shut). The rule itself is `_fw_pool_blocked_raw`."""
+    def sig():
+        return (_stat_sig(_fw_path()), _stat_sig(os.path.join(HERE, "combo_friend_invite")), os.environ.get("CW_FRIEND_SETUP"))
+    return _gate_cached("fw_pool_blocked", sig, _fw_pool_blocked_raw, True)
+
+
+def _fw_pool_blocked_raw():
     """True when the shared pool must stay shut because this is (or is being set up as) a friend copy that has NOT clearly chosen to
     share: an invited copy (CW_FRIEND_SETUP or the invite file) before, during or after skipping the setup, a friend file that is
     missing on an invited copy, unreadable, or odd (no `friend` key, junk values), or sharing turned off. Only a clean, finished
@@ -36092,6 +36150,7 @@ def analytics(max_age=600):
     out["sell_bar"] = sell_bar_view()                  # record-only sale-margin proposal (no sale reads it)
     out["knob_shadow"] = knob_shadow_view()            # what self-tuning would change, not active yet (#228 PR2)
     out["sell_declined"] = sell_declined_view()        # record-only: offers Smart Sell declined (nothing trades on it)
+    out["spring_brake"] = spring_brake_view()          # display only: how the profit harvest did against waiting (#1266)
     out["league_shadow"] = league_shadow_view()        # per-league numbers beside today's, read-only (#13)
     ANALYTICS.update(at=now, v=out)
     return out
@@ -42036,13 +42095,153 @@ def bars_spring_on():
 BARS = {"ask_backoff_live": 240}    # a LIVE combo's real-offer ask back-off tops out here (240 s) instead of REAL_ASK_BACKOFF_MAX; the per-hour ask caps still hold
 
 
-def harvest_cond(p, bid, evid, cost_per=None, fee=None):
+def harvest_cond(p, bid, evid, cost_per=None, fee=None, extra=0.0):
     """PURE. The profit-side twin of `live_cut_cond`: selling one contract at `bid` nets, after Kalshi's fee, clearly MORE than holding is worth (the posterior chance p
     of a $1 payout), by the same evidence-shrinking margin, AND that net is at least what one contract cost (`cost_per`, the cost floor; None = refuse). Anything odd = False."""
     if not (_ecg_num(cost_per) and cost_per > 0 and _ecg_num(bid) and 0 < bid < 1):
         return False
     net = bid - (fee if _ecg_num(fee) and fee >= 0 else FEE_RATE * bid * (1 - bid))      # `fee`: the order's own rounded fee per contract when the caller knows the size
-    return net >= cost_per - 1e-12 and live_cut_cond(p, bid, evid)
+    return net >= cost_per - 1e-12 and (live_cut_cond(p, bid, evid, extra) if extra else live_cut_cond(p, bid, evid))   # no brake move = the call exactly as before
+
+
+# ---- (spring self-brake, #1266) Measure how the profit harvest's own sales did against holding to settlement, and let the harvest's required margin move.
+# Per finished spring sale (sell_log.spring = 1, outcome won/lost): delta = (sale net - what holding paid) / cost, i.e. the dollars the harvest gained or gave up per dollar
+# staked (no stake-size guess, no curve: a log-growth form leans toward selling). Above 0 = the harvest beat waiting; below 0 = it gave up money. Shrunk
+# toward "no evidence" (pooled first, then each league toward the pooled mean), so a few sales never swing it. The result is ONE number added to the harvest's
+# margin: positive = pickier, negative = looser. It never stops the harvest (the tightening is capped, so a very low posterior still sells) and loosens only
+# on a league with enough sales whose lower confidence bound is above 0. Missing data, a missing column, any error = 0 (today's rule).
+SB = {"ttl": 600.0, "err_ttl": 120.0, "rows": 400, "k_pool": 10.0, "k_league": 15.0, "min_pool": 5, "scale": 0.4, "max_tight": 0.06,
+      "max_loose": 0.01, "loose_min_n": 30, "loose_z": 1.64, "sd_floor": 0.2}
+SB_CACHE = {"at": 0.0, "v": None}
+
+
+def spring_sale_delta(r):
+    """PURE. Gain per dollar of cost of a finished spring sale over holding it to settlement, (net - held) / cost, or None when it cannot be scored (not a whole sale, no contracts, a void,
+    open, junk numbers). `r` is a sell_log row dict: offer, cost, pays, frac, outcome."""
+    try:
+        if r.get("outcome") not in ("won", "lost"):
+            return None
+        offer, cost, pays = r.get("offer"), r.get("cost"), r.get("pays")
+        fr = r.get("frac")
+        fr = 1.0 if fr is None else fr
+        if not all(_ecg_num(v) for v in (offer, cost, pays, fr)) or abs(fr - 1.0) > 1e-6 or cost <= 0 or pays < 1 or offer <= 0:
+            return None
+        n = int(math.floor(float(pays) + 1e-6))
+        bid = offer / pays
+        if not (0 < bid < 1):
+            return None
+        net = offer - single_fee(bid, n) * pays          # what the sale really kept: Kalshi's rounded fee comes off
+        held = float(pays) if r["outcome"] == "won" else 0.0
+        d = (max(0.0, net) - held) / cost
+        return d if math.isfinite(d) else None
+    except Exception:
+        return None
+
+
+def spring_brake_calc(pairs):
+    """PURE. `pairs` = [(league, delta)]. Returns {"pool": {...}, "leagues": {league: {"n", "hat", "extra", "state"}}} where extra is the margin change for that league
+    (+ pickier, - looser) and pool has n, mean, hat. Fewer than SB['min_pool'] scored sales overall = every extra is 0."""
+    pairs = [(lg or "?", d) for lg, d in pairs if _ecg_num(d)]
+    n = len(pairs)
+    tot = sum(d for _, d in pairs)
+    out = {"pool": {"n": n, "mean": (tot / n) if n else None, "hat": 0.0}, "leagues": {}}
+    if n < SB["min_pool"]:
+        for lg in {lg for lg, _ in pairs}:
+            out["leagues"][lg] = {"n": sum(1 for g, _ in pairs if g == lg), "hat": 0.0, "extra": 0.0, "state": "steady"}
+        return out
+    pool_hat = tot / (n + SB["k_pool"])
+    out["pool"]["hat"] = pool_hat
+    for lg in sorted({lg for lg, _ in pairs}):
+        ds = [d for g, d in pairs if g == lg]
+        k = len(ds)
+        hat = (sum(ds) + SB["k_league"] * pool_hat) / (k + SB["k_league"])
+        extra = 0.0
+        if hat < 0:
+            extra = SB["max_tight"] * min(1.0, -hat / SB["scale"])
+        elif k >= SB["loose_min_n"]:
+            m = sum(ds) / k
+            sd = max(math.sqrt(sum((d - m) ** 2 for d in ds) / (k - 1)), SB["sd_floor"])
+            lcb = hat - SB["loose_z"] * sd / math.sqrt(k)
+            if lcb > 0:
+                extra = -SB["max_loose"] * min(1.0, lcb / SB["scale"])
+        out["leagues"][lg] = {"n": k, "hat": hat, "extra": extra, "state": "pickier" if extra > 1e-9 else "looser" if extra < -1e-9 else "steady"}
+    return out
+
+
+def spring_brake_table(now=None, force=False):
+    """The cached brake table ({"pool", "leagues"}) from the history file's finished spring sales, newest SB['rows'] of them, or None when unreadable. Re-read at
+    most every SB['ttl'] s (SB['err_ttl'] after a failure). Never raises."""
+    now = now or time.time()
+    try:
+        c = SB_CACHE
+        if not force and c["v"] is not None and 0 <= now - c["at"] < (SB["ttl"] if c["v"] != "err" else SB["err_ttl"]):
+            return None if c["v"] == "err" else c["v"]
+        out = "err"
+        try:
+            if STORE.get("db") and STORE.get("sell_spring"):
+                rows = store_rows_strict("select ticker, offer, cost, pays, frac, outcome from sell_log where spring = 1 and result = 'sold' "
+                                         "and outcome in ('won','lost') and done is not null order by ts desc limit ?", (SB["rows"],))
+                pairs = []
+                for r in rows or []:
+                    d = spring_sale_delta(r)
+                    if d is not None:
+                        pairs.append((bet_key([r.get("ticker")]), d))
+                out = spring_brake_calc(pairs)
+        except Exception:
+            out = "err"
+        c["at"], c["v"] = now, out
+        return None if out == "err" else out
+    except Exception:
+        return None
+
+
+def spring_brake_extra(league, now=None):
+    """How much the harvest's margin moves for this league right now: + pickier, - looser, 0 = today's rule. Any doubt (no table, unknown league, error) = 0."""
+    try:
+        t = spring_brake_table(now)
+        e = ((t or {}).get("leagues") or {}).get(league or "?", {}).get("extra", 0.0)
+        return float(e) if _ecg_num(e) else 0.0
+    except Exception:
+        return 0.0
+
+
+def spring_brake_words(t=None):
+    """One plain sentence for the app about how the profit harvest is doing against waiting (counts only, no dollars). Display only; never raises."""
+    try:
+        if not bars_spring_on():
+            return "The profit harvest is switched off, so nothing is being sold early by it and nothing is being judged."
+        t = t if t is not None else spring_brake_table()
+        n = ((t or {}).get("pool") or {}).get("n") or 0
+        if t is None:
+            return "The profit harvest check could not read its history just now, so it keeps working as usual."
+        if not n:
+            return "No profit harvest has finished yet, so there is nothing to judge: it works as usual and starts adjusting once enough have."
+        lg = t["leagues"]
+        tight = sorted(k for k, v in lg.items() if v["state"] == "pickier")
+        loose = sorted(k for k, v in lg.items() if v["state"] == "looser")
+        names = lambda ks: ", ".join(league_label(k) for k in ks[:4])
+        if n < SB["min_pool"]:
+            return f"{n} profit harvest{'s' if n != 1 else ''} finished so far: too few to judge, so it works as usual."
+        s = f"Of {n} finished profit harvests, "
+        m = t["pool"].get("hat") or 0.0                   # the shrunk value, the same number the margin move is built from
+        s += "selling early has done better than waiting overall" if m > 0 else "selling early has done worse than waiting overall" if m < 0 else "selling early and waiting have come out even"
+        if tight:
+            s += f"; it is being a little pickier on {names(tight)}"
+        if loose:
+            s += f"; it is a little more willing on {names(loose)}"
+        return s + ("." if tight or loose else "; no change.")
+    except Exception:
+        return ""
+
+
+def spring_brake_view():
+    """Display only: {"n", "words", "leagues": [{"name", "n", "state"}]} for the app. Never raises."""
+    try:
+        t = spring_brake_table()
+        return {"n": ((t or {}).get("pool") or {}).get("n") or 0, "words": spring_brake_words(t),
+                "leagues": [{"name": league_label(k), "n": v["n"], "state": v["state"]} for k, v in sorted(((t or {}).get("leagues") or {}).items())]}
+    except Exception:
+        return {"n": 0, "words": "", "leagues": []}
 
 
 def harvest_spring(x, bid, now=None):
@@ -42075,7 +42274,7 @@ def harvest_spring(x, bid, now=None):
         if not chooser_grad_member(t, post["league"], "SELL", now):
             return False                              # the graduated share (like the live cut): a stable slice of the league's positions, growing only on evidence
         b = min(float(bid), post["bid"])
-        return harvest_cond(post["p"], b, post["evid"], cost / n, single_fee(b, max(1, int(math.floor(n + 1e-6)))))
+        return harvest_cond(post["p"], b, post["evid"], cost / n, single_fee(b, max(1, int(math.floor(n + 1e-6)))), spring_brake_extra(post["league"], now))
     except Exception:
         return False
 
@@ -42166,13 +42365,16 @@ def live_posterior(ticker, side, pre, sc, now=None):
         return None
 
 
-def live_cut_cond(p, bid, evid):
+def live_cut_cond(p, bid, evid, extra=0.0):
     """PURE. The live loss cut's rule: the posterior hold value of one contract (p, a $1 payout) is clearly under what a sale at `bid` nets after Kalshi's fee.
-    The margin starts at edge_base + edge_extra and shrinks to edge_base as pooled evidence grows. Anything missing or odd = False."""
+    The margin starts at edge_base + edge_extra and shrinks to edge_base as pooled evidence grows. `extra` (default 0: the live cut never passes it) is the profit
+    harvest's self-brake: it moves the margin up (tighter) or down (looser) by that much, clamped so the margin never drops below half of edge_base. Anything missing or odd = False."""
     if not (_ecg_num(p) and _ecg_num(bid) and 0 < bid < 1):
         return False
     ev = min(1.0, max(0.0, float(evid))) if _ecg_num(evid) else 0.0
     edge = LVP["edge_base"] + LVP["edge_extra"] * (1.0 - ev)
+    if extra:
+        edge = max(edge + (float(extra) if _ecg_num(extra) else 0.0), LVP["edge_base"] * 0.5)
     return p <= bid - FEE_RATE * bid * (1 - bid) - edge + 1e-12
 
 
@@ -49963,6 +50165,253 @@ def c15_resolve(now=None, limit=100):
         return n
     except Exception as err:
         console_note(f"commodity15 resolve: {type(err).__name__}")
+        return 0
+
+
+# ================================================================ Crypto minute recorder (measure only, record only; issue #1267)
+# Kalshi lists crypto threshold markets ("will BTC be above X at the close"): BTC/ETH ladders (KXBTCD, KXETHD) and 15-minute windows
+# (KXBTC15M, KXETH15M). tools/cryptofair_report.py asked offline whether a plain Black-Scholes fair price beats the ask, but it could only
+# use 1-hour candles (a stale ask flatters the model). This block RECORDS, about once a minute and faster near expiry, the PUBLIC top of
+# book (yes bid/ask and their sizes, last, volume) beside the PUBLIC spot price (Coinbase Exchange ticker, the same free source
+# cryptofair uses; no key) into `cryp_tob`, the spot into `cryp_spot` and Kalshi's settled answer into `cryp_result`. Every column is public
+# market data or a public price: nothing about an account, an order, a key or a person, so the rows are shared-pool compatible.
+# NOTHING decides from them: only tools/crypto_rec_report.py (read-only, no network) and the resolver below read the tables. Kill switch
+# `crypto_rec_off` (default False = recording ON; True, junk or an unreadable settings file = no request, no row). Yields to the money
+# path exactly as the other recorders do (`shadow_cooling`, then a random 0-5 s wait, no lock held; a refused read rests the pass 1, 2, 4
+# ... 5 minutes). Every failure is swallowed. Prices are fractions of 1.
+CRYP = {"series": {"KXBTCD": "BTC-USD", "KXETHD": "ETH-USD", "KXBTC15M": "BTC-USD", "KXETH15M": "ETH-USD"},   # Kalshi series -> Coinbase product
+        "every": 60,              # seconds between reads of one series
+        "near_every": 20,         # ... when its nearest close is within near_secs
+        "near_secs": 600,
+        "horizon": 4 * 3600,      # only markets closing within this many seconds are read and kept
+        "band": 0.03,             # only strikes within +-3% of spot are kept (the ladder's far tails are 1c / 99c and say nothing)
+        "spot_ttl": 8, "spot_max_age": 30, "spot_timeout": 6, "spot_host": "https://api.exchange.coinbase.com",
+        "ua": "combo-planner-recorder/1.0 (read-only public price research)",           # one polite client name, no personal details
+        "keep_days": 14, "max_rows": 1_500_000, "spot_max_rows": 150_000, "prune_every": 600, "gap": 0.25,
+        "last": {}, "near": {}, "spot": {}, "spot_saved": {}, "spot_pause": 0.0, "pause_until": 0.0, "errs": 0, "pruned": 0.0, "tbl": None}
+
+
+def cryp_on():
+    """Recording allowed: the kill switch `crypto_rec_off` reads a clean False/missing. True, junk or unreadable settings = off."""
+    try:
+        return kill_allows("crypto_rec_off") is True
+    except Exception:
+        return False
+
+
+def _cryp_tables():
+    db = STORE.get("db")
+    if db is None or CRYP["tbl"] is db:
+        return db is not None
+    ok = store_x("create table if not exists cryp_tob(id integer primary key, ts real, series text, ticker text, event text, product text, "
+                 "close_ts real, strike real, yes_bid real, yes_ask real, yes_bid_sz real, yes_ask_sz real, last real, vol real, "
+                 "spot real, tleft real)") is not None
+    ok = store_x("create index if not exists cryp_tob_t on cryp_tob(ticker, ts)") is not None and ok
+    ok = store_x("create index if not exists cryp_tob_ts on cryp_tob(ts)") is not None and ok
+    ok = store_x("create table if not exists cryp_spot(id integer primary key, ts real, product text, price real, bid real, ask real)") is not None and ok
+    ok = store_x("create index if not exists cryp_spot_t on cryp_spot(product, ts)") is not None and ok
+    ok = store_x("create table if not exists cryp_result(ticker text primary key, series text, close_ts real, strike real, "
+                 "final_value real, result integer, ts real)") is not None and ok
+    ok = store_x("create index if not exists cryp_result_close on cryp_result(close_ts)") is not None and ok
+    if ok:
+        CRYP["tbl"] = db
+    return ok
+
+
+def _cryp_num(v, positive=True):
+    try:
+        x = float(v)
+        return x if math.isfinite(x) and (x > 0 or not positive) else None
+    except (TypeError, ValueError):
+        return None
+
+
+def cryp_spot(product, now=None):
+    """The public Coinbase Exchange ticker for `product` ({price, bid, ask, ts}), cached `spot_ttl` seconds. None when it cannot be read
+    (a refused or failed read rests the spot reads 30 s). One unauthenticated GET; no lock held; never raises."""
+    try:
+        now = now or time.time()
+        hit = CRYP["spot"].get(product)
+        if hit and now - hit["ts"] < CRYP["spot_ttl"]:
+            return hit
+        if now < CRYP["spot_pause"]:
+            return hit if hit and now - hit["ts"] <= CRYP["spot_max_age"] else None
+        r = requests.get(f"{CRYP['spot_host']}/products/{product}/ticker", headers={"User-Agent": CRYP["ua"]}, timeout=CRYP["spot_timeout"])
+        if getattr(r, "status_code", 200) != 200:
+            CRYP["spot_pause"] = now + 30
+            return None
+        d = r.json()
+        px = _cryp_num(d.get("price"))
+        if px is None:
+            return None
+        got = {"ts": now, "price": px, "bid": _cryp_num(d.get("bid")), "ask": _cryp_num(d.get("ask"))}
+        CRYP["spot"][product] = got
+        return got
+    except Exception as err:
+        CRYP["spot_pause"] = (now or time.time()) + 30
+        console_note(f"crypto recorder spot: {type(err).__name__}")
+        return None
+
+
+def cryp_plan(markets, series, spot, now=None):
+    """Pure: one row dict per OPEN threshold ("above") market of `series` that closes within the horizon, whose strike is within the band
+    of `spot` and that has at least one readable price. No spot, no rows. Never fetches, never raises."""
+    out = []
+    try:
+        now = now or time.time()
+        product = CRYP["series"].get(series)
+        px = _cryp_num(spot)
+        if not product or px is None:
+            return []
+        for m in markets or []:
+            try:
+                t = str(m.get("ticker") or "")
+                if not t.startswith(series + "-") or (m.get("status") or "open").lower() not in ("open", "active"):
+                    continue
+                if m.get("strike_type") not in ("greater", "greater_or_equal"):
+                    continue                                   # a range or "below" market is a different question
+                c = _iso_dt(m.get("close_time"))
+                strike = _cryp_num(m.get("floor_strike"))
+                if c is None or strike is None:
+                    continue
+                tleft = c.timestamp() - now
+                if not (0 < tleft <= CRYP["horizon"]) or abs(strike / px - 1.0) > CRYP["band"]:
+                    continue
+                yb, ya, last = _nss_px(m, "yes_bid"), _nss_px(m, "yes_ask"), _nss_px(m, "last_price")
+                if yb is not None and ya is not None and yb > ya + 1e-9:
+                    continue                                   # a crossed book is bad data: no row
+                if yb is None and ya is None and last is None:
+                    continue
+                out.append({"series": series, "ticker": t, "event": str(m.get("event_ticker") or t.rsplit("-", 1)[0]), "product": product,
+                            "close_ts": c.timestamp(), "strike": strike, "yes_bid": yb, "yes_ask": ya,
+                            "yes_bid_sz": _cryp_num(m.get("yes_bid_size_fp"), False), "yes_ask_sz": _cryp_num(m.get("yes_ask_size_fp"), False),
+                            "last": last, "vol": _cryp_num(m.get("volume_fp"), False), "spot": px, "tleft": round(tleft, 1)})
+            except Exception:
+                continue
+    except Exception as err:
+        console_note(f"crypto recorder plan: {type(err).__name__}")
+        return []
+    return out
+
+
+def cryp_write(plan, now=None, spot_rows=()):
+    """Store the plan's rows (and the spot rows); prune by age and row count at most every `prune_every` s. Rows written; never raises;
+    kill switch off = 0."""
+    try:
+        if not (plan or spot_rows) or not STORE.get("db") or not cryp_on() or not _cryp_tables():
+            return 0
+        now = now or time.time()
+        rows = [(now, r["series"], r["ticker"], r["event"], r["product"], r["close_ts"], r["strike"], r["yes_bid"], r["yes_ask"],
+                 r["yes_bid_sz"], r["yes_ask_sz"], r["last"], r["vol"], r["spot"], r["tleft"]) for r in plan]
+        with _SLOCK:
+            db = STORE["db"]
+            db.execute("begin")
+            try:
+                if rows:
+                    db.executemany("insert into cryp_tob(ts, series, ticker, event, product, close_ts, strike, yes_bid, yes_ask, yes_bid_sz, "
+                                   "yes_ask_sz, last, vol, spot, tleft) values(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", rows)
+                for s in spot_rows:
+                    db.execute("insert into cryp_spot(ts, product, price, bid, ask) values(?,?,?,?,?)", (s["ts"], s["product"], s["price"], s["bid"], s["ask"]))
+                if now - CRYP["pruned"] >= CRYP["prune_every"]:
+                    CRYP["pruned"] = now
+                    cut = now - CRYP["keep_days"] * 86400
+                    db.execute("delete from cryp_tob where ts < ?", (cut,))
+                    db.execute("delete from cryp_tob where id <= (select max(id) from cryp_tob) - ?", (CRYP["max_rows"],))
+                    db.execute("delete from cryp_spot where ts < ?", (cut,))
+                    db.execute("delete from cryp_spot where id <= (select max(id) from cryp_spot) - ?", (CRYP["spot_max_rows"],))
+                    db.execute("delete from cryp_result where close_ts < ?", (cut,))
+                db.execute("commit")
+            except Exception:
+                db.execute("rollback")
+                raise
+        return len(rows)
+    except Exception as err:
+        console_note(f"crypto recorder write: {type(err).__name__}")
+        return 0
+
+
+def cryp_run(now=None):
+    """One pass: for each series whose own clock is due (60 s, 20 s when its nearest close is within 10 minutes) read its public open
+    markets closing within the horizon (no lock, no account) and store the rows beside the spot. Returns rows written; never raises.
+    Kill switch off = no request, no row. Skips the pass while the account reads are cooling (`shadow_cooling`) and rests 1, 2, 4 ... 5
+    minutes after a failed Kalshi read."""
+    n = 0
+    try:
+        wall = now is None
+        now = now or time.time()
+        if not cryp_on() or not STORE.get("db") or not _cryp_tables():
+            return 0
+        if shadow_cooling() or now < CRYP["pause_until"]:
+            return 0
+        due = [s for s in sorted(CRYP["series"]) if now - CRYP["last"].get(s, 0.0) >= (CRYP["near_every"] if CRYP["near"].get(s) else CRYP["every"])]
+        if not due:
+            return 0
+        shadow_jitter()                                        # one random wait per pass, no lock held
+        if shadow_cooling():
+            return 0
+        for s in due:
+            try:
+                CRYP["last"][s] = now
+                product = CRYP["series"][s]
+                sp = cryp_spot(product, time.time() if wall else now)
+                if sp is None:
+                    continue                                   # no spot, no row (a quote without its reference price answers nothing)
+                r = _get_429_paused(f"{KALSHI}/markets", {"series_ticker": s, "status": "open", "limit": 1000,
+                                                          "max_close_ts": int(now + CRYP["horizon"])}, False)     # fails fast on a 429, no pause held
+                r.raise_for_status()
+                got = r.json().get("markets", [])
+                t = time.time() if wall else now
+                plan = cryp_plan(got, s, sp["price"], t)
+                CRYP["near"][s] = bool(plan) and min(x["tleft"] for x in plan) <= CRYP["near_secs"]
+                srows = []
+                if sp["ts"] != CRYP["spot_saved"].get(product):
+                    CRYP["spot_saved"][product] = sp["ts"]
+                    srows = [dict(sp, product=product)]
+                n += cryp_write(plan, t, srows)
+                CRYP["errs"] = 0
+            except Exception as err:
+                CRYP["errs"] += 1
+                CRYP["pause_until"] = now + min(300, 60 * 2 ** (CRYP["errs"] - 1))
+                console_note(f"crypto recorder {s}: {type(err).__name__}")
+                break                                          # a refused read: stop this pass, rest, try again later
+            _shadow_sleep(CRYP["gap"] if wall else 0)
+    except Exception as err:
+        console_note(f"crypto recorder: {type(err).__name__}")
+    return n
+
+
+def cryp_resolve(now=None, limit=200):
+    """Record Kalshi's settled answer (and its final value) for recorded markets that have closed. A market still unsettled after 3 days
+    is marked -1 (ignored by the report). Public /markets read only; never raises."""
+    try:
+        if not cryp_on() or not STORE.get("db") or not _cryp_tables() or shadow_cooling():
+            return 0
+        now = now or time.time()
+        todo = store_rows("select ticker, series, close_ts, strike from cryp_tob s where close_ts < ? and not exists "
+                          "(select 1 from cryp_result r where r.ticker = s.ticker) group by ticker order by close_ts limit ?", (now - 120, limit))
+        n = 0
+        for i in range(0, len(todo), 50):
+            chunk = todo[i:i + 50]
+            shadow_jitter()
+            try:
+                r = requests.get(f"{KALSHI}/markets", params={"tickers": ",".join(x["ticker"] for x in chunk)}, timeout=20)
+                r.raise_for_status()
+                got = {m.get("ticker"): m for m in r.json().get("markets", [])}
+            except Exception as err:
+                console_note(f"crypto recorder resolve: {type(err).__name__}")
+                break
+            for x in chunk:
+                m = got.get(x["ticker"]) or {}
+                res = m.get("result")
+                void = res not in ("yes", "no") and x["close_ts"] < now - 3 * 86400
+                if res in ("yes", "no") or void:
+                    store_x("insert or replace into cryp_result(ticker, series, close_ts, strike, final_value, result, ts) values(?,?,?,?,?,?,?)",
+                            (x["ticker"], x["series"], x["close_ts"], x["strike"], _cryp_num(m.get("expiration_value")),
+                             (1 if res == "yes" else 0) if res in ("yes", "no") else -1, now))
+                    n += 1
+        return n
+    except Exception as err:
+        console_note(f"crypto recorder resolve: {type(err).__name__}")
         return 0
 
 
@@ -61817,8 +62266,14 @@ def rts_cancel_state(coid, why, now):
         except Exception as err:
             rts_err("cancel")                                              # not found / unknown: the read below decides
             try:
-                if getattr(getattr(err, "response", None), "status_code", None) == 429 or getattr(err, "status", None) == 429:
-                    acct_cooldown_start(err)                               # this module's own 429 slows every caller, like anyone else's
+                if rts_all_on(now) and (getattr(err, "status", None) == 429 or getattr(getattr(err, "response", None), "status_code", None) == 429):
+                    RTS_ST["pass_429"] = True                              # a 429 on a take-down: no more take-downs for the rest of this pass
+                    ra = getattr(err, "retry_after", None)
+                    cool_err = err
+                    if ra is not None:
+                        cool_err = RuntimeError("429")
+                        cool_err.response = type("R", (), {"headers": {"Retry-After": ra}})()
+                    acct_cooldown_start(cool_err)                               # this module's own 429 slows every caller (Retry-After honoured), like anyone else's
             except Exception:
                 pass
             console_note("resting take-profit: cancel of %s answered %s; checking" % (tk, type(err).__name__))
@@ -61976,9 +62431,10 @@ def rts_manage(coid, tr, now, ctx):
             if not p or p["n"] < remaining - 1e-9:
                 reason = "the position is gone or smaller than the waiting order"
     if reason:
-        if ctx.get("down_left", 1) <= 0:                                   # at most `down_per_pass` take-downs per pass (a Pause with 30 orders is 2 requests each): the rest go next pass
+        if RTS_ST.get("pass_429") or ctx.get("down_left", 1) <= 0:      # (only ever true with the switch ON: the pass sets both that way) after a 429 on a take-down none more this pass; at most `down_per_pass` take-downs per pass (a Pause with 30 orders is 2 requests each): the rest go next pass
             return
         ctx["down_left"] = ctx.get("down_left", 1) - 1
+        ctx["down_tried"] = ctx.get("down_tried", 0) + 1
         if rts_cancel_one(coid, reason, now):
             RTS_ST.get("cancel_fail", {}).pop(coid, None)
             return
@@ -62242,9 +62698,58 @@ def rts_quiet(now):
     try:
         if not rts_all_on(now):
             return False
-        return acct_cooldown_left() > 0 or BAL_COOL["until"] > time.monotonic() or _BAL_FLIGHT.locked()
+        return acct_cooldown_left() > 0 or BAL_COOL["until"] > time.monotonic() or _BAL_FLIGHT.locked() or money_prio_active()
     except Exception:
         return False
+
+
+def rts_quiet_cause(now):
+    """Why rts_quiet is True, in one word, for the counter only ('cooldown', 'balance_wait', 'balance_read', 'money_prio'; '' when not quiet). It decides nothing:
+    rts_quiet is the gate. Never raises."""
+    try:
+        if not rts_all_on(now):
+            return ""
+        if acct_cooldown_left() > 0:
+            return "cooldown"
+        if BAL_COOL["until"] > time.monotonic():
+            return "balance_wait"
+        if _BAL_FLIGHT.locked():
+            return "balance_read"
+        return "money_prio" if money_prio_active() else ""
+    except Exception:
+        return ""
+
+
+def rts_quiet_count(cause):
+    """Count one quiet pass by its cause (RTS_ST['quiet_by']) and say so in the log every 20th quiet pass: how often the money path or a cooldown held this
+    module back, so the placement it lost can be measured. Counts only, no amounts. Never raises."""
+    try:
+        by = RTS_ST.setdefault("quiet_by", {})
+        by[cause] = by.get(cause, 0) + 1
+        n = sum(by.values())
+        if n % 20 == 1:
+            console_note("resting sells: %d quiet passes so far (%s)" % (n, ", ".join("%s %d" % (k, v) for k, v in sorted(by.items()))))
+    except Exception:
+        pass
+
+
+def rts_down_rank(tr, d, pos, now, cap_hit):
+    """0 for an order with a hazard reason to come down (the position is gone or smaller, tripped, Pause, the cash-out limit used up, a switch off), 1 for one whose
+    ONLY reason is that its own time is up (it also expires on Kalshi by itself). When a 429 or the per-pass cap lets only one take-down through, the hazards go first. Never raises."""
+    try:
+        if not (tr.get("exp") and now >= float(tr["exp"])):
+            return 0
+        if d.get("tripped") or trading_paused() or not rts_on(now) or not CFG.get("auto_sell") or cap_hit:
+            return 0
+        if tr.get("src") == "posterior" and not rts_all_on(now):
+            return 0
+        if pos is not None:
+            p = pos.get(tr["tk"])
+            if not p or p["n"] < float(tr.get("n") or 0) - float(tr.get("filled") or 0) - 1e-9:
+                return 0
+        return 1
+    except Exception:
+        return 0
 
 
 def rts_pass(now=None):
@@ -62257,6 +62762,8 @@ def rts_pass(now=None):
         except LttStateUnreadable:
             return 0
         quiet = rts_quiet(now)                                             # Kalshi is rate-limiting the account (or the sizing read is waiting): only TAKE-DOWNS and the opposite-bet check run; no polls, re-prices, reconcile or new asks
+        if quiet:
+            rts_quiet_count(rts_quiet_cause(now))
         live = rts_state_live(d)
         pos = None
         if live or (d["orders"] and now - RTS_ST.get("last_trip", 0) > 60):
@@ -62267,13 +62774,28 @@ def rts_pass(now=None):
                 rts_err("trip-check")
                 pos = None
             d = rts_load()
-        ctx = {"d": d, "pos": pos, "rp_left": RTS["rp_per_pass"], "quiet": quiet, "down_left": RTS["down_per_pass"]}
-        for coid, tr in list(rts_state_live(d).items()):
+        all_on = rts_all_on(now)
+        RTS_ST["pass_429"] = False
+        ctx = {"d": d, "pos": pos, "rp_left": RTS["rp_per_pass"], "quiet": quiet, "down_left": RTS["down_per_pass"] if all_on else 10 ** 9}
+        items = list(rts_state_live(d).items())
+        if all_on and items:                                               # the take-down cap must not always spare the same orders: start where the last pass stopped
+            k = int(RTS_ST.get("rot", 0)) % len(items)
+            items = items[k:] + items[:k]
+        if all_on and items:                                               # only so many take-downs go out per pass (and none after a 429): orders with a real hazard first, then those whose time is merely up
+            try:
+                lim = auto_cap_limit()
+                cap_hit = lim is not None and sold_today() + len(items) > lim - rts_cap_reserve(lim)
+            except Exception:
+                cap_hit = True
+            items.sort(key=lambda it: rts_down_rank(it[1], d, pos, now, cap_hit))
+        for coid, tr in items:
             try:
                 if tr.get("state") == "resting":
                     rts_manage(coid, tr, now, ctx)
             except Exception:
                 rts_err("manage")
+        if all_on:
+            RTS_ST["rot"] = int(RTS_ST.get("rot", 0)) + int(ctx.get("down_tried", 0))
         d = rts_load()
         if not quiet and (not RTS_ST["booted"] or rts_state_live(d) or rts_check_recent(d, now) or now - RTS_ST["last_recon"] > RTS["recon_every"]):
             try:
@@ -62382,10 +62904,13 @@ SP_PACK_CELL_F = ("type", "league", "n", "wins", "days", "installs", "mean", "se
 
 def sp_on():
     """True when the shared pool may act. Kill switch `shared_pool_off`: True/junk/unreadable = off (nothing leaves, nothing is used)."""
-    try:
-        return kill_allows("shared_pool_off") is True and not fw_pool_blocked()
-    except Exception:
-        return False
+    def compute():
+        try:
+            return kill_allows("shared_pool_off") is True and not fw_pool_blocked()
+        except Exception:
+            return False
+    return _gate_cached("sp_on", lambda: _kill_sig("shared_pool_off") + (_stat_sig(_fw_path()),
+                        _stat_sig(os.path.join(HERE, "combo_friend_invite")), os.environ.get("CW_FRIEND_SETUP")), compute, False)
 
 
 def sp_home():

@@ -124,7 +124,7 @@ function faSet(b,on,o){o=o||{};const lim={};if(o.limits)for(const k of ['cap','m
  const send=(ov,ack)=>{hap('light');btnBusy(b);return api('/app/api/act',{a:'full_auto_set',on:on,turn_on:!!(on&&!o.limits&&!o.reset),override:!!ov,risk_ack:!!ack,reset_brake:!!o.reset,limits:o.limits?lim:undefined}).then(r=>{
   if(r.needs_risk_tick&&!ack){btnState(b,false);return faTickAsk(r.risk_text,ack2=>send(ov,ack2));}   // a friend copy's first start: the same one tick as the setup
   if(r.needs_override&&!ov){btnState(b,false);if(confirm('Its practice run (pretend bets, no real money) has not passed yet. Turn full auto on anyway? It will start approving real bets within your limits.'))return send(true,ack);toast('Left off.');return;}
-  toast(r.msg,5000);btnState(b,!!r.ok);setTimeout(()=>load(S.view),600)}).catch(()=>btnState(b,false));};
+  toast(r.msg,5000);btnState(b,!!r.ok);if(r.ok&&typeof fwRefresh==='function')fwRefresh();setTimeout(()=>load(S.view),600)}).catch(()=>btnState(b,false));};
  if(on&&!o.limits&&!o.reset&&!confirm('Turn full auto on? It will approve and buy bets on its own, inside your limits, until you turn it off.'))return;
  return send(false,false);}
 /* One tick before Full auto first starts on a friend's copy (same sentence the first-run setup shows, sent by the server). The server checks it again. */
