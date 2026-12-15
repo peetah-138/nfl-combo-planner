@@ -9,7 +9,7 @@ function gamesErr(){return `<div class="card empty err" data-ic="⚠️"><b>Game
 function gamesEmpty(all){return `<div class="card empty" data-ic="🏟️"><b>${all?'No games for this bet type':'No games to watch yet'}</b>${all?'Pick another bet type above to see your other games.':'When you have money on a game, it shows up here with the live score and your chance to win.'}<br>${all?'<button class="btn acc" onclick="setGtype(\'all\')">Show all games</button>':'<button class="btn acc" onclick="go(\'build\')">See today\'s bets</button>'}</div>`;}
 /* Bet chips: one row, never more than two, then "+N" (so a card never grows to three rows of chips). */
 const G_CHIPS=2;
-function gBets(g){const all=[g.combos?`<span class="bt">🎯 ${g.combos} combo${g.combos>1?'s':''}</span>`:'',...(g.singles||[]).map(x=>`<span class="bt s">${x.kind==='spread'?'📏':x.kind==='total'?'Σ':'✓'} ${esc(x.plain||x.label||'')}</span>`)].filter(Boolean);
+function gBets(g){const all=[g.combos?`<span class="bt">🎯 ${g.combos} combo${g.combos>1?'s':''}</span>`:'',...(g.singles||[]).map(x=>`<span class="bt s">${x.kind==='spread'?'📏':x.kind==='total'?'↕':'✓'} ${esc(x.plain||x.label||'')}</span>`)].filter(Boolean);
  return all.slice(0,G_CHIPS).join('')+(all.length>G_CHIPS?`<span class="bt more" aria-label="${all.length-G_CHIPS} more bets">+${all.length-G_CHIPS}</span>`:'');}
 function miniLine(pts,col){if(!pts||pts.length<2)return `<div class="mline"><svg viewBox="0 0 300 46" preserveAspectRatio="none"><line x1="0" x2="300" y1="23" y2="23" stroke="var(--line)" stroke-width="2" stroke-dasharray="3 5" vector-effect="non-scaling-stroke"/></svg></div>`;
  const t0=pts[0][0],t1=pts[pts.length-1][0],X=t=>(t-t0)/Math.max(1,t1-t0)*300,Y=v=>42-Math.max(0,Math.min(1,v))*38;

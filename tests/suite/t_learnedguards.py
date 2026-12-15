@@ -386,7 +386,7 @@ for u in users:
         o = owner_of(m.start())
         if o != u:
             callers.add(o)
-allowed = {"harvest_spring",  # (bars spring) reached only from single_sell_reason(track=True), the live seller; t_bars_spring pins that the display/manual/paper callers never run it
+allowed = {"harvest_post", "harvest_spring",  # (bars spring; #1306 harvest_post is the body harvest_spring and the profit line share) reached only from single_sell_reason(track=True), the live seller; t_bars_spring pins that the display/manual/paper callers never run it
            "guards_on", "knob_live_names", "feed_age_limit", "fresh_live_score", "feed_note", "feed_resolve", "stop_loss_leg",
            "break_ok", "guards_view", "hedge_guard", "_knob_res_brk", "_knob_rows_feed", "knob_tune", "knob_pass",
            "rts_manage", "rts_in_play", "sell_more_guard", "more_fresh", "knob_shadow_view", "_knob_league", "knob_view", "_knob_rows", "knob_tune", "knob_state_cached",

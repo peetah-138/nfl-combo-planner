@@ -209,10 +209,30 @@ function smartCheckLine(x){   /* Smart check: what the per-combo chooser says, i
  if(v==='sell'&&!x.ch_sell)return 'Smart check says selling looks better, but per-game selling is turned off';
  if((v==='cut'||v==='hedge')&&x.ch_cuthedge===false)return `Smart check says ${w[0]==='hedge'?'hedging':'cutting the loss'} looks better, but per-game cut and hedge decisions are turned off`;
  return `Smart check: ${w[0]==='sell'?'selling':w[0]==='hedge'?'hedging':'cutting the loss'} now looks better than holding`;}
-function ssLines(x){const chk=smartCheckLine(x);if(x.self||autoOff()||!(x.smart_profit||x.loss_chip||chk))return '';   /* Smart sell: its two jobs, one block (display only) */
- const ln=t=>{const i=t.indexOf(':');return `<span><b>${esc(t.slice(0,i+1))}</b>${esc(t.slice(i+1))}</span>`;};
- const old=t=>{const i=t.indexOf(':');return `<span class="old"><b>Old rule${i>0?' ('+esc(t.slice(0,i).toLowerCase())+')':''}:</b> ${esc(i>0?t.slice(i+1).trim():t)}</span>`;};   /* the fixed-line text, secondary once the chooser has spoken */
- return `<div class="sslines">${chk?`<span class="chk">${esc(chk)}</span>`:''}${[x.smart_profit,x.loss_chip].filter(Boolean).map(chk?old:ln).join('')}</div>`;}
+function cardHeadline(x,chk){   /* ONE plain headline for the card's current decision (display only; the full Smart check and the backup-rule lines sit behind the Why row) */
+ const v=x.ch_verdict,r=String(x.ch_reason||'');if(!chk)return 'Smart sell is watching this one';
+ if(v==='hold'){if(/^holding: nothing else beats/.test(r))return 'Holding — selling now would not pay more than waiting';
+  if(/^holding: no real offer/.test(r))return 'Holding — no one has offered to buy it yet';
+  if(/could not (work it out|read this one)/.test(r))return 'Holding — couldn\'t check this one just now';
+  const t=r.replace(/^holding:\s*/,'').trim();return t?'Holding — '+t:'Holding for now';}
+ const w={sell:['Selling','selling'],cut:['Cutting the loss','cutting the loss'],hedge:['Hedging','hedging']}[v];if(!w)return 'Smart sell is watching this one';
+ if(!x.ch_gate)return `Holding — ${w[1]} looks better, but this league isn't cleared for it yet`;
+ if(x.auto_sells===false)return `${w[0]} looks better, but the app isn't selling this one for you right now`;
+ if(v==='sell'&&!x.ch_sell)return 'Selling looks better, but game-by-game selling is turned off';
+ if((v==='cut'||v==='hedge')&&x.ch_cuthedge===false)return `${w[0]} looks better, but game-by-game cut and hedge decisions are turned off`;
+ return `${w[0]} now looks better than holding`;}
+function whyRows(x,chk){   /* the detail behind the Why row: the full Smart check line, then each backup-rule line once (identical text merged under both names) */
+ const rows=[];if(chk)rows.push(`<span>${esc(chk)}</span>`);
+ const seen=new Map();
+ for(const t of [x.smart_profit,x.loss_chip].filter(Boolean)){const i=t.indexOf(':'),lab=i>0?t.slice(0,i).trim().toLowerCase():'',txt=(i>0?t.slice(i+1):t).trim(),k=txt.toLowerCase();
+  if(seen.has(k)){if(lab)seen.get(k).labs.push(lab);}else seen.set(k,{labs:lab?[lab]:[],txt});}
+ for(const e of seen.values()){const l=e.labs.join(' and ');const nm=chk?'Backup rule'+(l?' ('+l+')':''):l?l.charAt(0).toUpperCase()+l.slice(1):'';rows.push(`<span>${nm?'<b>'+esc(nm)+':</b> ':''}${esc(e.txt)}</span>`);}
+ return rows.join('');}
+function whyTog(b){const w=b.closest('.sslines');if(!w)return;hap();const o=!w.classList.contains('open');w.classList.toggle('open',o);b.setAttribute('aria-expanded',o?'true':'false');
+ const t=w.dataset.t;if(t){S.why=S.why||{};if(o)S.why[t]=1;else delete S.why[t];}}   /* a redraw keeps it open; the tap itself toggles in place so the open/close animates */
+function ssLines(x){const chk=smartCheckLine(x);if(x.self||autoOff()||!(x.smart_profit||x.loss_chip||chk))return '';   /* Smart sell: one headline, details behind "Why" (display only) */
+ const o=!!(S.why&&S.why[x.t]),id='wy'+String(x.t).replace(/\W/g,'');
+ return `<div class="sslines${o?' open':''}" data-t="${esc(x.t)}"><span class="chk">${esc(cardHeadline(x,chk))}</span><button type="button" class="why-row" aria-expanded="${o}" aria-controls="${id}" onclick="event.stopPropagation();whyTog(this)"><span>Why</span><i class="why-chev" aria-hidden="true"></i></button><div class="why-body" id="${id}"><div class="why-in">${whyRows(x,chk)}</div></div></div>`;}
 function rowSingle(x){const st=x.res?(x.res==='yes'?'<span class="tag good">Won</span>':'<span class="tag bad">Lost</span>'):x.state==='live'||x.on?'<span class="tag live">Live</span>':x.state==='over'?'<span class="tag">Settling</span>':x.phase==='probably_over'||x.phase==='over'?'<span class="tag">Waiting on Kalshi</span>':'';
  const line=x.how||x.score||x.note||(x.starts?'starts '+x.starts:'');
  const cls=/^(Covering|On track|Winning)/.test(x.how||'')?'up':/^(Not|Losing)/.test(x.how||'')?'down':'';

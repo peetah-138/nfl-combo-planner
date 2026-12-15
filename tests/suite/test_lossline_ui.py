@@ -1,5 +1,5 @@
 # CHECK: group=page secs=30
-"""Smart sell as one block on a pending combo card: a "Take profit" line and a "Loss cut" line, in plain words, at phone
+"""Smart sell as one block on a pending combo card: a "Take profit" line and a "Loss cut" line (behind the "Why" row, #1302), in plain words, at phone
 width, dark and light (display only; the server words are scripted at the page). Saves screenshots (SHOTS dir, if set)."""
 import sys, os, time, threading, json
 exec(open("test_webapp_pw.py").read().split('sys.argv = ["combo_watcher.py", "--webapp"]')[0])
@@ -52,10 +52,10 @@ with sync_playwright() as pw:
         __import__("upwait").go_and_hold(pg, "live")
         pg.evaluate("(cs=>{if(!S.live||S.live.error)S.live={at:Date.now()/1000,combos:[],riding:0,staked:0,chance_one:0,best:0,cash_now:0,today:{}};S.live.singles=[];S.live.auto_sell=true;S.filter='all';S.live.combos=cs;renderLive()})(" + json.dumps(CARDS) + ")")
         time.sleep(.6)
-        blocks = pg.evaluate("[...document.querySelectorAll('.sslines')].map(e=>e.innerText)")
+        blocks = pg.evaluate("[...document.querySelectorAll('.sslines')].map(e=>e.textContent)")   # textContent: the two lines sit behind the Why row (#1302), collapsed
         btns = pg.evaluate("[...document.querySelectorAll('.trow .ss')].map(e=>e.innerText)")
         print(scheme, blocks, btns)
-        if len(blocks) != 5 or not all("Take profit:" in b and "Loss cut:" in b for b in blocks):
+        if len(blocks) != 5 or not all(("Take profit:" in b and "Loss cut:" in b) or "Take profit and loss cut:" in b for b in blocks):   # identical lines are merged (#1302)
             bad(f"{scheme}: every pending combo shows both Smart sell lines ({blocks})")
         if "this league has not earned automatic loss cuts yet" not in blocks[0] or "waiting for half the game" not in blocks[1] or "backup rule is in charge" not in blocks[2]:
             bad(f"{scheme}: loss states are wrong ({blocks})")

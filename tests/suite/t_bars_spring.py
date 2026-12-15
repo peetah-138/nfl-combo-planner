@@ -5,6 +5,7 @@
 # (2) A LIVE combo's real-offer ask back-off tops out at 240 s instead of 600 s (the per-hour caps and the one-a-minute gap are untouched).
 # Everything Kalshi / score / settings is faked; no balances. Includes break-and-run mutants of the engine source, kill-switch-off = old, and a replay of
 # recorded-style states (synthetic ticks) showing the decision before and after.
+# (#1306) these fakes keep the profit line OFF (kill_allows False for profit_line_off): this file pins the older harvest alone; t_profit_line.py covers the line.
 import os, re, time, tempfile, importlib.util, random, json
 os.environ["COMBOWATCH_HOME"] = os.path.abspath("wahome")
 SRC = open("wahome/engine.py").read()
@@ -30,12 +31,12 @@ flags = {}
 
 
 def setup(M):
-    M.kill_allows = lambda k: flags.get(k, True)
+    M.kill_allows = lambda k: flags.get(k, k != "profit_line_off")
     M.LV_FLAGS.clear(); M.LVP_CACHE.clear()
 
 
 def reset(M=E):
-    flags.clear(); M.kill_allows = lambda k: flags.get(k, True); M.LV_FLAGS.clear(); M.LVP_CACHE.clear(); M.LVC_HIT.clear()
+    flags.clear(); M.kill_allows = lambda k: flags.get(k, k != "profit_line_off"); M.LV_FLAGS.clear(); M.LVP_CACHE.clear(); M.LVC_HIT.clear()
 
 
 reset()
@@ -243,7 +244,7 @@ ok("G1 the kept constants are unchanged", (E.EXIT_Q_MIN, E.TP_MIN_GAIN, E.TRAIL_
 def battery(M):
     """True when the engine behaves as designed on the five properties that matter most. Runs on a fresh module with its own fakes."""
     f = {}
-    M.kill_allows = lambda k: f.get(k, True); M.LV_FLAGS.clear(); M.LVP_CACHE.clear()
+    M.kill_allows = lambda k: f.get(k, k != "profit_line_off"); M.LV_FLAGS.clear(); M.LVP_CACHE.clear()
     M.BOOK_DEPTH.clear(); M.BOOK_DEPTH[T] = (time.time(), {"bid": BID, "ask": 0.53, "spread": 0.03})
     M._ecs_model = lambda t, pre, sc: 0.10
     M.chooser_live_fraction = lambda lg, act, n=None: 1.0
@@ -303,7 +304,7 @@ def battery_b(M):
     """Review round 2: live-seller-only, tagged sales, soccer NO side, the model and the book bid, the graduated share. Runs after `battery` set the fakes."""
     res = []
     f = {}
-    M.kill_allows = lambda k: f.get(k, True); M.LV_FLAGS.clear(); M.LVP_CACHE.clear(); M.MINE["peak"] = {}
+    M.kill_allows = lambda k: f.get(k, k != "profit_line_off"); M.LV_FLAGS.clear(); M.LVP_CACHE.clear(); M.MINE["peak"] = {}
     M.smart_params = lambda tks, single=False: {"floor": 1.1, "lam": 0.5, "loss": None}
     M.BOOK_DEPTH.clear(); M.BOOK_DEPTH[T] = (time.time(), {"bid": BID, "ask": 0.53, "spread": 0.03})
     M._ecs_model = lambda t, pre, sc: 0.10
@@ -382,7 +383,7 @@ def battery_c(M):
     """Review round 3: rounded-fee cost floor, tagging negatives, act-time checks, the history column. Runs after battery / battery_b set the fakes."""
     res = []
     f = {}
-    M.kill_allows = lambda k: f.get(k, True); M.LV_FLAGS.clear(); M.LVP_CACHE.clear(); M.MINE["peak"] = {}
+    M.kill_allows = lambda k: f.get(k, k != "profit_line_off"); M.LV_FLAGS.clear(); M.LVP_CACHE.clear(); M.MINE["peak"] = {}
     M.smart_params = lambda tks, single=False: {"floor": 0.5, "lam": 0.5, "loss": None}
     M.BOOK_DEPTH.clear(); M.BOOK_DEPTH[T] = (time.time(), {"bid": BID, "ask": 0.53, "spread": 0.03})
     M._ecs_model = lambda t, pre, sc: 0.10
@@ -445,12 +446,12 @@ def battery_c(M):
 # (Not mutated, because they are equivalent by design: the "has a model" check, which the posterior's own mid-only answer can never pass, and a LONGER live
 #  back-off cap, which min() clamps to the old one.)
 MUT = {
-    "spring also on the display / paper path (no track)": ("if track and x.get(\"state\") == \"live\" and prm.get(\"smart\")", "if x.get(\"state\") == \"live\" and prm.get(\"smart\")"),
-    "soccer NO side harvested": ("if side == \"no\" and (LIVE_MODEL.get(ticker_sport(t) or \"\") or (\"\", 0))[0] == \"goals3\":\n            return False                              # soccer", "if False:\n            return False                              # soccer"),
+    "spring also on the display / paper path (no track)": ("if track and x.get(\"state\") == \"live\" and prm.get(\"smart\") and not more and cap is None and q < ", "if x.get(\"state\") == \"live\" and prm.get(\"smart\") and not more and cap is None and q < "),
+    "soccer NO side harvested": ("if side == \"no\" and (LIVE_MODEL.get(ticker_sport(t) or \"\") or (\"\", 0))[0] == \"goals3\":\n            return None                              # soccer", "if False:\n            return None                              # soccer"),
     "live cut on soccer NO not stopped": ("if (side or \"yes\") == \"no\" and (LIVE_MODEL", "if False and (side or \"yes\") == \"no\" and (LIVE_MODEL"),
-    "harvest ignores the graduated share": ("if not chooser_grad_member(t, post[\"league\"], \"SELL\", now):\n            return False  ", "if False:\n            return False  "),
+    "harvest ignores the graduated share": ("if not chooser_grad_member(t, post[\"league\"], \"SELL\", now):\n            return None  ", "if False:\n            return None  "),
     "harvest trusts the caller's bid": ("b = min(float(bid), post[\"bid\"])", "b = float(bid)"),
-    "no spring tag": ("        SPRING_HIT[t] = time.time()", "        pass"),
+    "no spring tag": ("    if track and d.get(\"sell\") and d.get(\"spring\"):\n        SPRING_HIT[t] = time.time()", "    if track and d.get(\"sell\") and d.get(\"spring\"):\n        pass"),
     "decision record drops the tag": ("            rec[\"spring\"] = True", "            pass"),
     "no cost check (value >= cost)": ('spring_q = g("q_spring") is True and not combo and val >= cost', 'spring_q = g("q_spring") is True and not combo'),
     "spring also for combos": ('spring_q = g("q_spring") is True and not combo and val >= cost', 'spring_q = g("q_spring") is True and val >= cost'),
@@ -461,7 +462,7 @@ MUT = {
     "harvest cond drops the cost floor": ("    return net >= cost_per - 1e-12 and (live_cut_cond(p, bid, evid, extra) if extra else live_cut_cond(p, bid, evid))   # no brake move = the call exactly as before", "    return live_cut_cond(p, bid, evid)"),
     "harvest margin zero": ("    return net >= cost_per - 1e-12 and (live_cut_cond(p, bid, evid, extra) if extra else live_cut_cond(p, bid, evid))   # no brake move = the call exactly as before", "    return net >= cost_per - 1e-12 and _ecg_num(p) and p <= net + 0.2"),
     "spring set when the switch is off (call site)": ("and harvest_spring(x, bid):", "and True:"),
-    "harvest skips the act-time checks": ("        if not chooser_grad_act_ok(t, 0.0, now, budget=False)[0]:\n            return False                              # act-time", "        if False:\n            return False                              # act-time"),
+    "harvest skips the act-time checks": ("        if not chooser_grad_act_ok(t, 0.0, now, budget=False)[0]:\n            return None                              # act-time", "        if False:\n            return None                              # act-time"),
     "harvest fee not rounded (cost floor)": ("cost / n, single_fee(b, max(1, int(math.floor(n + 1e-6)))), spring_brake_extra(post[\"league\"], now))", "cost / n, None, spring_brake_extra(post[\"league\"], now))"),
     "live seller drops its own rounded-fee check": ("and n * (bid - single_fee(bid, max(1, int(math.floor(float(n) + 1e-6))))) >= cost and harvest_spring(x, bid):", "and harvest_spring(x, bid):"),
     "both rounded-fee checks dropped": (None, None),
@@ -499,7 +500,7 @@ for name, (a, b) in MUT.items():
 # Synthetic ticks (one per row, no balances): ticker, model chance after calibration, held side bid/ask, contracts, cost per contract, score frac left.
 TICKS = json.load(open("fixtures/bars_spring_ticks.json"))
 E2 = load(SRC, "Er"); battery(E2)           # same fakes as the battery, fresh module
-E2.kill_allows = lambda k: flags.get(k, True)
+E2.kill_allows = lambda k: flags.get(k, k != "profit_line_off")
 rows = []; changed = 0; unsafe = 0
 for tk in TICKS:
     flags.clear(); E2.LV_FLAGS.clear(); E2.LVP_CACHE.clear(); E2.MINE["peak"] = {}

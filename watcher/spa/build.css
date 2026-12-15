@@ -111,3 +111,4 @@
 .chips.chrow{flex-wrap:nowrap;overflow-x:auto;overflow-y:hidden;gap:8px;padding:2px 28px 2px 2px;scrollbar-width:none;-webkit-overflow-scrolling:touch;overscroll-behavior-x:contain;-webkit-mask-image:linear-gradient(90deg,#000 calc(100% - 28px),transparent);mask-image:linear-gradient(90deg,#000 calc(100% - 28px),transparent)}
 .chips.chrow::-webkit-scrollbar{display:none}
 .chips.chrow .chip{flex:none;min-height:44px;display:inline-flex;align-items:center;padding:0 16px}
+#pblock .btn.acc{min-height:44px}
