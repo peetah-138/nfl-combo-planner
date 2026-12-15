@@ -147,7 +147,7 @@ def b_switch_budget():
 
 def c_isolation():
     a = ENG.index("# ================================================================ Cross-venue price recorder (measure only")
-    b = ENG.index("def store_open(path=None):")
+    b = ENG.index("# ================================================================ Thin-league edge recorder")
     blk = ENG[a:b]
     outside = ENG.replace(blk, "")
     code = "\n".join(l for l in blk.split("\n") if not l.lstrip().startswith("#"))

@@ -51100,147 +51100,6 @@ def pm_shadow_resolve(now=None, limit=50):
         return 0
 
 
-# ================================================================ Thin-league edge recorder (measure only)
-# docs/design/new_profit_surfaces.md candidate 1. For the thin Kalshi winner markets the app already prices (tennis, soccer,
-# UFC, EuroLeague), note Kalshi's ask, bid and mid beside the sharp books' de-vigged fair chance, over time, in `thin_edge`.
-# NOTHING reads the table except tools/thin_league_edge_report.py (read-only) and the resolver below: no order, no sizing,
-# no gate, no page. It reuses only what the watcher's snapshot already holds (no extra Kalshi or odds-service request of its own
-# beyond the one public Kalshi series read the Polymarket shadow also makes). Every failure is swallowed. Prices are fractions of 1.
-# Kill switch `thin_edge_record_off` (default False = recording ON; True, junk or an unreadable settings file = off).
-# Write budget: one row per ticker per `every` seconds, at most `pass_rows` rows per pass, 90 days / 100,000 rows, one short transaction.
-TEE = {"leagues": ("tennis", "euroleague", "ufc", "soccer"),
-       "near": 24 * 3600,         # only a game kicking off within a day gets rows
-       "every": 900,              # at least this many seconds between two rows for the same ticker (the 24 h, 4 h, 1 h shape and more)
-       "pass_rows": 40,           # the write budget: never more than this many rows from one pass
-       "keep_days": 90, "max_rows": 100_000, "last": {}, "tbl": None}
-
-
-def te_on():
-    """Recording is allowed: the kill switch `thin_edge_record_off` reads a clean False/missing. Unreadable settings = off."""
-    try:
-        return kill_allows("thin_edge_record_off") is True
-    except Exception:
-        return False
-
-
-def _te_tables():
-    db = STORE.get("db")
-    if db is None or TEE["tbl"] is db:
-        return db is not None
-    ok = store_x("create table if not exists thin_edge(id integer primary key, ts real, league text, event text, ticker text, "
-                 "team text, ask real, bid real, mid real, fair real, sharp_line integer, src text, mins real, result integer)") is not None
-    ok = store_x("create index if not exists thin_edge_t on thin_edge(ticker, ts)") is not None and ok
-    ok = store_x("create index if not exists thin_edge_ts on thin_edge(ts)") is not None and ok
-    ok = store_x("create index if not exists thin_edge_res on thin_edge(result)") is not None and ok
-    if ok:
-        TEE["tbl"] = db
-    return ok
-
-
-def te_clean_games(games):
-    """Keep only the games the sharp-line attach can price: exactly two teams, plus at most one draw. Soccer is the one 3-way
-    league, and Kalshi can list a team beside a draw with the other team missing (a price outside 2c-98c is dropped) or a draw
-    alone; the attach step reads the other team by index and would run off the end. Such a game cannot be compared with a
-    sharp line anyway, so the recorder leaves it out. Pure; never raises; changes no price, order or other reader's games."""
-    out = {}
-    try:
-        for e, sides in (games or {}).items():
-            teams = [x for x in sides if not x.get("tie")]
-            if len(teams) == 2 and len(sides) - len(teams) <= 1:
-                out[e] = sides
-    except Exception as err:
-        console_note(f"thin edge clean: {type(err).__name__}")
-    return out
-
-
-def te_plan(games, now=None):
-    """Pure read of what the engine already holds (call it after attach_fair): one dict per side of every pre-game game in
-    the next day whose fair chance came from sportsbook lines. Never fetches, never raises, honours the per-ticker spacing and
-    the per-pass row budget (soonest kickoff first)."""
-    out = []
-    try:
-        now = now or time.time()
-        for e, sides in (games or {}).items():
-            try:
-                kt = dt.datetime.fromisoformat(str(KICKOFF.get(e)).replace("Z", "+00:00")).timestamp()
-            except ValueError:
-                continue
-            if kt <= now or kt - now > TEE["near"]:
-                continue
-            for s in sides:
-                lg = ticker_sport(s.get("ticker"))
-                if lg not in TEE["leagues"] or not s.get("src") or s.get("fair") is None or not s.get("p"):
-                    continue                      # no sharp line for it: nothing to compare Kalshi with
-                if now - TEE["last"].get(s["ticker"], 0) < TEE["every"]:
-                    continue
-                bid = s.get("bid")
-                bid = round(bid, 4) if isinstance(bid, (int, float)) and 0 < bid < 1 else None
-                out.append({"kt": kt, "league": lg, "event": e, "ticker": s["ticker"],
-                            "team": s.get("book_name") or s.get("pick"), "ask": round(s["p"], 4), "bid": bid,
-                            "mid": round((s["p"] + bid) / 2, 4) if bid is not None and bid <= s["p"] else None,
-                            "fair": round(s["fair"], 4), "sharp_line": 1 if s.get("sharp_line") else 0,
-                            "src": str(s["src"])[:40], "mins": round((kt - now) / 60, 1)})
-        out.sort(key=lambda r: r["kt"])
-        return out[:TEE["pass_rows"]]
-    except Exception as err:
-        console_note(f"thin edge plan: {type(err).__name__}")
-        return []
-
-
-def te_write(plan, now=None):
-    """Store the plan's rows in one short transaction. Returns rows written; never raises."""
-    try:
-        if not plan or not STORE.get("db") or not te_on() or not _te_tables():
-            return 0
-        now = now or time.time()
-        rows = [(now, r["league"], r["event"], r["ticker"], r["team"], r["ask"], r["bid"], r["mid"], r["fair"],
-                 r["sharp_line"], r["src"], r["mins"]) for r in plan[:TEE["pass_rows"]]]
-        with _SLOCK:
-            db = STORE["db"]
-            db.execute("begin")
-            try:
-                db.executemany("insert into thin_edge(ts, league, event, ticker, team, ask, bid, mid, fair, sharp_line, src, mins) "
-                               "values(?,?,?,?,?,?,?,?,?,?,?,?)", rows)
-                db.execute("delete from thin_edge where ts < ?", (now - TEE["keep_days"] * 86400,))
-                db.execute("delete from thin_edge where id <= (select max(id) from thin_edge) - ?", (TEE["max_rows"],))
-                db.execute("commit")
-            except Exception:
-                db.execute("rollback")
-                raise
-        for r in plan[:TEE["pass_rows"]]:
-            TEE["last"][r["ticker"]] = now
-        if len(TEE["last"]) > 5000:               # bounded memory: forget the oldest spacing marks
-            for t in sorted(TEE["last"], key=TEE["last"].get)[:2500]:
-                TEE["last"].pop(t, None)
-        return len(rows)
-    except Exception as err:
-        console_note(f"thin edge write: {type(err).__name__}")
-        return 0
-
-
-def te_resolve(now=None, limit=50):
-    """Mark rows of finished games won (1) or lost (0) from Kalshi's own settled results (-1 never settled after 3 days)."""
-    try:
-        if not te_on() or not STORE.get("db") or not _te_tables():
-            return 0
-        now = now or time.time()
-        tk = [r["ticker"] for r in store_rows("select ticker from thin_edge where result is null and ts < ? group by ticker "
-                                              "having max(ts + coalesce(mins, 0) * 60) < ? order by max(ts) desc limit ?",
-                                              (now - 4 * 3600, now - 4 * 3600, limit))]
-        res = fetch_results(tk) if tk else {}
-        n = 0
-        for t, out in res.items():
-            if out in ("yes", "no"):
-                store_x("update thin_edge set result=? where ticker=?", (1 if out == "yes" else 0, t))
-                n += 1
-        store_x("update thin_edge set result=-1 where result is null and ts < ? and ts + coalesce(mins, 0) * 60 < ?",
-                (now - 3 * 86400, now - 3 * 86400))
-        return n
-    except Exception as err:
-        console_note(f"thin edge resolve: {type(err).__name__}")
-        return 0
-
-
 # ================================================================ Cross-venue price recorder (measure only, issue #1308)
 # docs/design/new_profit_surfaces.md rank 2. Beside Kalshi's REAL bid, ask and mid for each winner market, note another venue's
 # implied price for the same team over time, in `xvenue`: Polymarket's public market data (bid/ask/mid, a fresh read per pass,
@@ -51465,6 +51324,147 @@ def xv_resolve(now=None, limit=50):
         return n
     except Exception as err:
         console_note(f"xvenue resolve: {type(err).__name__}")
+        return 0
+
+
+# ================================================================ Thin-league edge recorder (measure only)
+# docs/design/new_profit_surfaces.md candidate 1. For the thin Kalshi winner markets the app already prices (tennis, soccer,
+# UFC, EuroLeague), note Kalshi's ask, bid and mid beside the sharp books' de-vigged fair chance, over time, in `thin_edge`.
+# NOTHING reads the table except tools/thin_league_edge_report.py (read-only) and the resolver below: no order, no sizing,
+# no gate, no page. It reuses only what the watcher's snapshot already holds (no extra Kalshi or odds-service request of its own
+# beyond the one public Kalshi series read the Polymarket shadow also makes). Every failure is swallowed. Prices are fractions of 1.
+# Kill switch `thin_edge_record_off` (default False = recording ON; True, junk or an unreadable settings file = off).
+# Write budget: one row per ticker per `every` seconds, at most `pass_rows` rows per pass, 90 days / 100,000 rows, one short transaction.
+TEE = {"leagues": ("tennis", "euroleague", "ufc", "soccer"),
+       "near": 24 * 3600,         # only a game kicking off within a day gets rows
+       "every": 900,              # at least this many seconds between two rows for the same ticker (the 24 h, 4 h, 1 h shape and more)
+       "pass_rows": 40,           # the write budget: never more than this many rows from one pass
+       "keep_days": 90, "max_rows": 100_000, "last": {}, "tbl": None}
+
+
+def te_on():
+    """Recording is allowed: the kill switch `thin_edge_record_off` reads a clean False/missing. Unreadable settings = off."""
+    try:
+        return kill_allows("thin_edge_record_off") is True
+    except Exception:
+        return False
+
+
+def _te_tables():
+    db = STORE.get("db")
+    if db is None or TEE["tbl"] is db:
+        return db is not None
+    ok = store_x("create table if not exists thin_edge(id integer primary key, ts real, league text, event text, ticker text, "
+                 "team text, ask real, bid real, mid real, fair real, sharp_line integer, src text, mins real, result integer)") is not None
+    ok = store_x("create index if not exists thin_edge_t on thin_edge(ticker, ts)") is not None and ok
+    ok = store_x("create index if not exists thin_edge_ts on thin_edge(ts)") is not None and ok
+    ok = store_x("create index if not exists thin_edge_res on thin_edge(result)") is not None and ok
+    if ok:
+        TEE["tbl"] = db
+    return ok
+
+
+def te_clean_games(games):
+    """Keep only the games the sharp-line attach can price: exactly two teams, plus at most one draw. Soccer is the one 3-way
+    league, and Kalshi can list a team beside a draw with the other team missing (a price outside 2c-98c is dropped) or a draw
+    alone; the attach step reads the other team by index and would run off the end. Such a game cannot be compared with a
+    sharp line anyway, so the recorder leaves it out. Pure; never raises; changes no price, order or other reader's games."""
+    out = {}
+    try:
+        for e, sides in (games or {}).items():
+            teams = [x for x in sides if not x.get("tie")]
+            if len(teams) == 2 and len(sides) - len(teams) <= 1:
+                out[e] = sides
+    except Exception as err:
+        console_note(f"thin edge clean: {type(err).__name__}")
+    return out
+
+
+def te_plan(games, now=None):
+    """Pure read of what the engine already holds (call it after attach_fair): one dict per side of every pre-game game in
+    the next day whose fair chance came from sportsbook lines. Never fetches, never raises, honours the per-ticker spacing and
+    the per-pass row budget (soonest kickoff first)."""
+    out = []
+    try:
+        now = now or time.time()
+        for e, sides in (games or {}).items():
+            try:
+                kt = dt.datetime.fromisoformat(str(KICKOFF.get(e)).replace("Z", "+00:00")).timestamp()
+            except ValueError:
+                continue
+            if kt <= now or kt - now > TEE["near"]:
+                continue
+            for s in sides:
+                lg = ticker_sport(s.get("ticker"))
+                if lg not in TEE["leagues"] or not s.get("src") or s.get("fair") is None or not s.get("p"):
+                    continue                      # no sharp line for it: nothing to compare Kalshi with
+                if now - TEE["last"].get(s["ticker"], 0) < TEE["every"]:
+                    continue
+                bid = s.get("bid")
+                bid = round(bid, 4) if isinstance(bid, (int, float)) and 0 < bid < 1 else None
+                out.append({"kt": kt, "league": lg, "event": e, "ticker": s["ticker"],
+                            "team": s.get("book_name") or s.get("pick"), "ask": round(s["p"], 4), "bid": bid,
+                            "mid": round((s["p"] + bid) / 2, 4) if bid is not None and bid <= s["p"] else None,
+                            "fair": round(s["fair"], 4), "sharp_line": 1 if s.get("sharp_line") else 0,
+                            "src": str(s["src"])[:40], "mins": round((kt - now) / 60, 1)})
+        out.sort(key=lambda r: r["kt"])
+        return out[:TEE["pass_rows"]]
+    except Exception as err:
+        console_note(f"thin edge plan: {type(err).__name__}")
+        return []
+
+
+def te_write(plan, now=None):
+    """Store the plan's rows in one short transaction. Returns rows written; never raises."""
+    try:
+        if not plan or not STORE.get("db") or not te_on() or not _te_tables():
+            return 0
+        now = now or time.time()
+        rows = [(now, r["league"], r["event"], r["ticker"], r["team"], r["ask"], r["bid"], r["mid"], r["fair"],
+                 r["sharp_line"], r["src"], r["mins"]) for r in plan[:TEE["pass_rows"]]]
+        with _SLOCK:
+            db = STORE["db"]
+            db.execute("begin")
+            try:
+                db.executemany("insert into thin_edge(ts, league, event, ticker, team, ask, bid, mid, fair, sharp_line, src, mins) "
+                               "values(?,?,?,?,?,?,?,?,?,?,?,?)", rows)
+                db.execute("delete from thin_edge where ts < ?", (now - TEE["keep_days"] * 86400,))
+                db.execute("delete from thin_edge where id <= (select max(id) from thin_edge) - ?", (TEE["max_rows"],))
+                db.execute("commit")
+            except Exception:
+                db.execute("rollback")
+                raise
+        for r in plan[:TEE["pass_rows"]]:
+            TEE["last"][r["ticker"]] = now
+        if len(TEE["last"]) > 5000:               # bounded memory: forget the oldest spacing marks
+            for t in sorted(TEE["last"], key=TEE["last"].get)[:2500]:
+                TEE["last"].pop(t, None)
+        return len(rows)
+    except Exception as err:
+        console_note(f"thin edge write: {type(err).__name__}")
+        return 0
+
+
+def te_resolve(now=None, limit=50):
+    """Mark rows of finished games won (1) or lost (0) from Kalshi's own settled results (-1 never settled after 3 days)."""
+    try:
+        if not te_on() or not STORE.get("db") or not _te_tables():
+            return 0
+        now = now or time.time()
+        tk = [r["ticker"] for r in store_rows("select ticker from thin_edge where result is null and ts < ? group by ticker "
+                                              "having max(ts + coalesce(mins, 0) * 60) < ? order by max(ts) desc limit ?",
+                                              (now - 4 * 3600, now - 4 * 3600, limit))]
+        res = fetch_results(tk) if tk else {}
+        n = 0
+        for t, out in res.items():
+            if out in ("yes", "no"):
+                store_x("update thin_edge set result=? where ticker=?", (1 if out == "yes" else 0, t))
+                n += 1
+        store_x("update thin_edge set result=-1 where result is null and ts < ? and ts + coalesce(mins, 0) * 60 < ?",
+                (now - 3 * 86400, now - 3 * 86400))
+        return n
+    except Exception as err:
+        console_note(f"thin edge resolve: {type(err).__name__}")
         return 0
 
 
