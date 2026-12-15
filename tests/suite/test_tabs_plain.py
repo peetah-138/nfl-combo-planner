@@ -31,8 +31,8 @@ def wait(pg, js, secs=12):
 
 CARD = {"name": "Boston Celtics", "opp": "New York Knicks", "sport": "nba", "ticker": "KXNBAGAME-26NOV28BOSNYK-BOS", "combos": 1, "pays": 12.5, "kind": "win",
         "state": "pre", "phase": "", "sc": None, "chance": .56, "singles": [{"kind": "total", "plain": "Over 225.5 total points"}], "spark": []}
-RES = """()=>{S.res={settled:1,history:[{id:'h1',pl:9,cost:5,back:14,day:'2026-11-20',week:'2026-11-15',status:'won',legs:[],name:'Boston Celtics',cashed:'2026-11-20',bought:'2026-11-19'}],weeks:[],shadow:null,accuracy_text:''};
- S.view='results';renderResults();const m=document.querySelector('#main');const h=[...m.querySelectorAll('h2')].map(x=>x.textContent.trim());
+RES = """()=>{S.an=null;S.res={pl:9,roi:.8,settled:1,won:1,cashed:0,best:9,board:{n:0},history:[{t:'A',day:'2026-11-20',week:'2026-11-15',status:'won',sports:['nba'],picks:['Aces to win'],cost:5,back:14,pl:9}],weeks:[{week:'2026-11-15',pl:9,n:1}]};
+ S.view='results';try{renderResults()}catch(e){return {err:String(e.message)+' '+String(e.stack).split(' at ')[1]}}const m=document.querySelector('#main');const h=[...m.querySelectorAll('h2')].map(x=>x.textContent.trim());
  const lab=m.querySelector('h2.labhd'),hist=m.querySelector('.hfilters,#hist,[id*=hist]');
  return {h:h,lab:lab?lab.textContent:null,labSub:lab&&lab.nextElementSibling?lab.nextElementSibling.textContent:'',
   histBeforeLab:!!(hist&&lab&&(hist.compareDocumentPosition(lab)&4)),sideways:document.documentElement.scrollWidth>document.documentElement.clientWidth+1};}"""
@@ -51,6 +51,7 @@ with sync_playwright() as pw:
         chips = pg.evaluate(CHIP, CARD)
         if not any(c.startswith("\u2195") for c in chips) or any("\u03a3" in c for c in chips): bad(f"{t}: total chip should start with the up-down arrow, no sigma: {chips}")
         r = pg.evaluate(RES)
+        if r.get("err"): bad(f"{t}: renderResults threw {r['err']}"); ctx.close(); continue
         if r["lab"] != "Behind the scenes": bad(f"{t}: lab heading missing: {r}")
         if "Nothing here moves your money by itself" not in r["labSub"]: bad(f"{t}: lab promise missing: {r}")
         if not r["histBeforeLab"]: bad(f"{t}: history should sit before the lab heading: {r}")
