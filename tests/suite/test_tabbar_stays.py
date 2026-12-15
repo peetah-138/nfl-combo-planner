@@ -46,7 +46,7 @@ with sync_playwright() as pw:
         {"games": [], "at": None, "fresh": {"now": time.time(), "built": time.time(), "scores": None, "fast": False}})))
     pg.evaluate("S.games=null;S.view='live'")
     frames(pg, "go('games')", "empty games"); time.sleep(.4)
-    ic = pg.evaluate("getComputedStyle(document.querySelector('#main .empty'),'::before').content")
+    ic = pg.evaluate("(()=>{const c=getComputedStyle(document.querySelector('#main .empty'),'::before');const m=c.maskImage||c.webkitMaskImage;return m&&m!=='none'?'mask '+m.slice(0,20):c.content})()")  # motion pass 5 draws the icon as a mask, not text
     print("empty card icon:", ic)
     if ic in ('""', "none", "normal", "''") or len(ic.strip('"')) == 0: bad(f"the empty card's icon square is blank (content {ic})")
     # scroll down on a long tab, then switch to the short empty one and others
