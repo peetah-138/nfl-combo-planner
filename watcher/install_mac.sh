@@ -439,7 +439,9 @@ fi
 for app in "/Applications/Combo Watcher.app" "$HOME/Applications/Combo Watcher.app"; do
   if [ -d "$app" ]; then
     t=$(mktemp -d)
-    if curl -fsSL --max-time 30 "$REPO/watcher/Combo-Watcher.zip" -o "$t/a.zip" && ditto -x -k "$t/a.zip" "$t" \
+    zipname="Combo-Watcher.zip"       # a friend's app keeps getting the friend download (the one with the invite marker inside)
+    [ -f "$app/Contents/Resources/combo_friend_invite" ] && zipname="Combo-Watcher-Friend.zip"
+    if curl -fsSL --max-time 30 "$REPO/watcher/$zipname" -o "$t/a.zip" && ditto -x -k "$t/a.zip" "$t" \
        && [ -x "$t/Combo Watcher.app/Contents/MacOS/ComboWatcher" ] \
        && ! cmp -s "$t/Combo Watcher.app/Contents/MacOS/ComboWatcher" "$app/Contents/MacOS/ComboWatcher"; then
       xattr -dr com.apple.quarantine "$t/Combo Watcher.app" 2>/dev/null
