@@ -3559,7 +3559,7 @@ def guard_merge_on():
 
 
 GF_SLACK = 0.5      # (#1303) a guard read may join one in flight only if that one BEGAN no more than this many seconds before the caller asked (monotonic clock)
-GF_WAIT = 5.0       # (#1303) the longest a joiner waits for the read it joined; after that (or on any doubt) it sends its own read
+GF_WAIT = 3.0       # (#1303) the longest a joiner waits, counted from when the read it joined BEGAN; after that, or as soon as money moves, or on any doubt, it sends its own read
 
 
 def gf_enter(mode, call_at, join=True):
@@ -3622,8 +3622,10 @@ def gf_take(rec):
     answer), raises the leader's own exception, or returns None when the joiner must send its own read (timed out, nothing shareable, or money moved
     since the leader began or since it ended). Adopts the answer into this copy's own cache when the leader was the other copy. Never serves
     anything from before a money move."""
-    if not rec["done"].wait(GF_WAIT):
-        return None
+    end = rec.get("began", time.monotonic()) + GF_WAIT                      # counted from the leader's start, so a joiner never waits past the time its own read would be done
+    while not rec["done"].wait(0.05):                                      # short slices: give up EARLY (send its own read) the moment money moves
+        if time.monotonic() >= end or ACCT_SHARE["gen"] != rec["gen"] or money_seen() != rec["money"]:
+            return None
     if rec["err"] is not None:
         bal_share_note("merged")
         raise rec["err"]                                                     # the leader's failure is the joiner's failure: fail closed
@@ -3634,17 +3636,26 @@ def gf_take(rec):
         return None
     value = copy.deepcopy(rec["res"])
     if rec["owner"] is not _SHARE_ME:                                       # the other copy read it: this copy's own cache and positions memory take it too
-        pos = copy.deepcopy(rec["pos"])
-        if ACCT_SHARE["gen"] != rec["gen"] or money_seen() != rec["money"]:
-            return None
-        if rec["at"] > (ACCT_CACHE.get("at") or 0):
-            ACCT_CACHE.update(at=rec["at"], value=copy.deepcopy(value))
-        if pos and float(ACCT_POS.get("read_at") or 0) < float(pos.get("read_at") or 0):
-            ACCT_POS.update(pos)
-        if ACCT_SHARE["gen"] != rec["gen"]:                                  # money moved DURING the writes: take every adopted piece back (as acct_share_borrow does)
-            ACCT_CACHE["at"] = 0
-            ACCT_POS["at"] = 0
-            SINGLES["at"] = 0
+        try:
+            pos = copy.deepcopy(rec["pos"])
+            if ACCT_SHARE["gen"] != rec["gen"] or money_seen() != rec["money"]:
+                return None
+            if rec["at"] > (ACCT_CACHE.get("at") or 0):
+                ACCT_CACHE.update(at=rec["at"], value=copy.deepcopy(value))
+            if pos and float(ACCT_POS.get("read_at") or 0) < float(pos.get("read_at") or 0):
+                ACCT_POS.update(pos)
+            if ACCT_SHARE["gen"] != rec["gen"] or money_seen() != rec["money"]:   # money moved DURING the writes: take every adopted piece back (as acct_share_borrow does)
+                ACCT_CACHE["at"] = 0
+                ACCT_POS["at"] = 0
+                SINGLES["at"] = 0
+                return None
+        except Exception:                                                    # any trouble while adopting: take it all back and send our own read
+            try:
+                ACCT_CACHE["at"] = 0
+                ACCT_POS["at"] = 0
+                SINGLES["at"] = 0
+            except Exception:
+                pass
             return None
     if ACCT_SHARE["gen"] != rec["gen"] or money_seen() != rec["money"]:
         return None
@@ -4195,7 +4206,7 @@ def fetch_account(max_age=60, every_league=False, urgent=False, flight_wait=45, 
                     value = _fetch_account(fresh=True) if max_age <= 0 else _fetch_account(**({"urgent": True} if urgent else {}))
                 except BaseException as exc:
                     if gf_role == "lead":
-                        gf_finish(gf_rec, err=exc)               # joiners get the same failure, never a hang
+                        gf_finish(gf_rec, err=exc if isinstance(exc, Exception) else None)   # a non-Exception (KeyboardInterrupt, SystemExit...) is never re-raised in a joiner; they send their own # joiners get the same failure, never a hang
                     raise
                 gf_share = value[0] is not None and not ACCT_HUB_STALE["v"]        # (#1303) a good read nothing held back
                 if value[0] is not None:

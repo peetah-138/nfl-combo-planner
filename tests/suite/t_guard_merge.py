@@ -92,7 +92,7 @@ def reset():
         m.BAL_CACHE.update(at=float("-inf"), wall=0.0, v=None)
         m.ACCT_STATS["told"] = time.time()                  # the hourly line must not fire (and zero the counts) in the middle of a scenario
         m.ACCT_HUB_STALE["v"] = False
-        m.GF_SLACK, m.GF_WAIT = 3.0, 5.0
+        m.GF_SLACK, m.GF_WAIT = 3.0, 3.0
         for k in m.BAL_SHARE_STATS:
             m.BAL_SHARE_STATS[k] = 0
         m.BAL_SHARE_CALLERS.clear()
@@ -229,10 +229,14 @@ def scenario():
     ta, tb = pair(E1, G0, E1, G0, between=lambda: time.sleep(0.2), expect_join=False)
     c["C1 a read that began before the slack is never joined"] = len(READS) == 2 and cost(tb) == 2.0 and BEH["before"] == 2
     reset()
-    ta, tb = pair(E1, G0, E1, G0, between=lambda: E2._bal_drop(), expect_join=False)
+    seen = []
+    ta, tb = pair(E1, G0, E1, G0, between=lambda: (seen.append(E1.ACCT_SHARE["gf"].get("fresh")), E2._bal_drop()), expect_join=False)
+    c["C2b the late caller never even registered as a joiner"] = bool(seen) and seen[0] is not None and seen[0]["joiners"] == 0
     c["C2 a money move (generation, either copy) before the ask: own read at once"] = len(READS) == 2 and cost(tb) == 2.0 and BEH["before"] == 2
     reset()
-    ta, tb = pair(E1, G0, E1, G0, between=lambda: set_money(time.time()), expect_join=False)
+    seen = []
+    ta, tb = pair(E1, G0, E1, G0, between=lambda: (seen.append(E1.ACCT_SHARE["gf"].get("fresh")), set_money(time.time())), expect_join=False)
+    c["C3b the late caller never even registered as a joiner"] = bool(seen) and seen[0] is not None and seen[0]["joiners"] == 0
     c["C3 a money move (stamp) before the ask: own read at once"] = len(READS) == 2 and cost(tb) == 2.0 and BEH["before"] == 2
     reset()
     ta, tb = pair(E1, G0, E2, G0, after_join=lambda: E1._bal_drop())
@@ -248,10 +252,43 @@ def scenario():
         E1._bal_drop()                                    # a sale zeroes every cache while the other copy is adopting the answer
     E2.ACCT_CACHE.update = upd_then_move
     BEH["failidx"] = {2}                                   # the joiner's own read then fails, so only a take-back can leave the caches zeroed
+    E2.SINGLES["at"] = 123.0
     ta, tb = pair(E1, G0, E2, G0)
     E2.ACCT_CACHE.__dict__.pop("update", None)
     c["C6 a move during the adoption writes: own read, not the adopted answer"] = len(READS) == 2 and tb.res is not None and tb.res[0] is None
     c["C6b the adopted cache and positions memory were taken back"] = E2.ACCT_CACHE["at"] == 0 and E2.ACCT_POS["at"] == 0
+    c["C6c ... and the single-position memory too"] = E2.SINGLES["at"] == 0
+    # a money STAMP (not the generation) moving during the adoption writes is taken back too
+    reset()
+    real_upd = E2.ACCT_CACHE.update
+
+    def upd_then_stamp(*a, **k):
+        real_upd(*a, **k)
+        set_money(time.time() + 5)
+    E2.ACCT_CACHE.update = upd_then_stamp
+    BEH["failidx"] = {2}
+    E2.SINGLES["at"] = 123.0
+    ta, tb = pair(E1, G0, E2, G0)
+    E2.ACCT_CACHE.__dict__.pop("update", None)
+    c["C6d a stamp move during the adoption writes: own read, everything adopted taken back"] = (
+        len(READS) == 2 and tb.res is not None and tb.res[0] is None and E2.ACCT_CACHE["at"] == 0 and E2.ACCT_POS["at"] == 0 and E2.SINGLES["at"] == 0)
+    # an error while adopting: take it all back, send its own read, never raise
+    reset()
+    real_upd = E2.ACCT_CACHE.update
+    nupd = [0]
+
+    def upd_boom(*a, **k):
+        nupd[0] += 1
+        if nupd[0] == 1:
+            real_upd(*a, **k)
+            raise RuntimeError("adopt boom")
+        return real_upd(*a, **k)
+    E2.ACCT_CACHE.update = upd_boom
+    E2.SINGLES["at"] = 123.0
+    ta, tb = pair(E1, G0, E2, G0)
+    E2.ACCT_CACHE.__dict__.pop("update", None)
+    c["C6e an error while adopting: its own read, nothing raised"] = len(READS) == 2 and tb.exc is None and cost(tb) == 2.0
+    c["C6f ... and the half-adopted pieces were taken back first"] = E2.SINGLES["at"] == 0
     reset()
     ta, tb = pair(E1, G0, E1, dict(max_age=0, every_league=True, since=time.time() - 5), expect_join=False)
     c["C7 a since read never joins"] = len(READS) == 2
@@ -294,6 +331,75 @@ def scenario():
     BEH["stale"] = True
     ta, tb = pair(E1, G0, E2, G0)
     c["D5 a held-back (unshareable) leader read is never handed over: own read"] = len(READS) == 2 and cost(tb) == 2.0
+    # D: the joiner never waits longer than its own read would take
+    reset()
+    ta = T(lambda: E1.fetch_account(**G0)); BEH["gate"] = threading.Event(); ta.start()
+    wait_until(lambda: len(READS) >= 1)
+    tb = T(lambda: E2.fetch_account(**G0)); tb.start()
+    wait_until(lambda: any(r["joiners"] for r in E1.ACCT_SHARE["gf"].values()))
+    t0 = time.time()
+    E1._bal_drop()
+    got = wait_until(lambda: len(READS) >= 2, 1.0)
+    took = time.time() - t0
+    BEH["gate"].set(); ta.join(8); tb.join(8)
+    c["D6 a generation move while waiting: the joiner sends its own read AT ONCE (leader still held open)"] = got and took < 0.4 and cost(tb) == 2.0
+    reset()
+    ta = T(lambda: E1.fetch_account(**G0)); BEH["gate"] = threading.Event(); ta.start()
+    wait_until(lambda: len(READS) >= 1)
+    tb = T(lambda: E2.fetch_account(**G0)); tb.start()
+    wait_until(lambda: any(r["joiners"] for r in E1.ACCT_SHARE["gf"].values()))
+    t0 = time.time()
+    set_money(time.time() + 5)
+    got = wait_until(lambda: len(READS) >= 2, 1.0)
+    took = time.time() - t0
+    BEH["gate"].set(); ta.join(8); tb.join(8)
+    c["D7 a money-stamp move while waiting: the joiner sends its own read AT ONCE"] = got and took < 0.4 and cost(tb) == 2.0
+    reset()
+    for m in (E1, E2):
+        m.GF_WAIT = 0.8
+    BEH["gate"] = threading.Event()
+    ta = T(lambda: E1.fetch_account(**G0)); ta.start()
+    wait_until(lambda: len(READS) >= 1)
+    time.sleep(0.5)                                       # the leader began 0.5 s ago; the wait is counted from ITS start
+    tb = T(lambda: E2.fetch_account(**G0)); tb.start()
+    wait_until(lambda: any(r["joiners"] for r in E1.ACCT_SHARE["gf"].values()))
+    t0 = time.time()
+    got = wait_until(lambda: len(READS) >= 2, 2.0)
+    took = time.time() - t0
+    BEH["gate"].set(); ta.join(8); tb.join(8)
+    c["D8 the joiner's wait ends GF_WAIT after the LEADER began, not after it joined"] = got and took < 0.6 and cost(tb) == 2.0
+    # a non-Exception BaseException in the leader is never re-raised in a joiner
+    class Stop(BaseException):
+        pass
+    reset()
+    BEH["raise"] = Stop("stop")
+    ta, tb = pair(E1, G0, E2, G0)
+    c["D9 a BaseException (not Exception) in the leader: the joiner is not given it, sends its own read"] = (
+        isinstance(ta.exc, Stop) and tb.exc is None and len(READS) == 2 and cost(tb) == 2.0)
+    # anything that stops the leader between registering and reading still wakes the joiner at once
+    reset()
+    for m in (E1, E2):
+        m.GF_WAIT = 1.0
+    go = threading.Event()
+    real_note = E1.acct_stats_note
+
+    def note_boom(*a, **k):
+        go.wait(5)
+        raise RuntimeError("stats boom")
+    E1.acct_stats_note = note_boom
+    try:
+        ta = T(lambda: E1.fetch_account(**G0)); ta.start()
+        wait_until(lambda: E1.ACCT_SHARE["gf"])
+        tb = T(lambda: E2.fetch_account(**G0)); tb.start()
+        wait_until(lambda: any(r["joiners"] for r in E1.ACCT_SHARE["gf"].values()))
+        t0 = time.time()
+        go.set()
+        ta.join(5); tb.join(5)
+        took = time.time() - t0
+    finally:
+        E1.acct_stats_note = real_note
+    c["D10 a leader that dies before its read wakes the joiner at once (within GF_WAIT), which sends its own read"] = (
+        ta.exc is not None and tb.exc is None and cost(tb) == 1.0 and took < 0.7 and not E1.ACCT_SHARE["gf"])
     # E: switch off
     reset()
     settings({"guard_merge_off": True})
@@ -344,16 +450,25 @@ MUTANTS = [
     ("stale-serving: slack bound flipped (joins reads that began later only)", "gf_enter", "call_at - GF_SLACK <= cur[\"began\"]", "call_at - GF_SLACK >= cur[\"began\"]"),
     ("cross-money-move: join ignores the generation and the stamp", "gf_enter", "cur[\"gen\"] == gen and cur[\"money\"] == money", "True"),
     ("cross-money-move: join ignores only the stamp", "gf_enter", " and cur[\"money\"] == money", ""),
-    ("cross-money-move: wake-up never looks at the generation or the stamp", "gf_take",
-     [("if not rec[\"ok\"] or ACCT_SHARE[\"gen\"] != rec[\"gen\"] or money_seen() != rec[\"money\"]:", "if not rec[\"ok\"]:"),
-      ("        if ACCT_SHARE[\"gen\"] != rec[\"gen\"] or money_seen() != rec[\"money\"]:\n            return None\n        if rec[\"at\"]", "        if rec[\"at\"]"),
+    ("cross-money-move: wake-up never looks at the generation or the stamp (nor does the wait)", "gf_take",
+     [("time.monotonic() >= end or ACCT_SHARE[\"gen\"] != rec[\"gen\"] or money_seen() != rec[\"money\"]", "time.monotonic() >= end"),
+      ("if not rec[\"ok\"] or ACCT_SHARE[\"gen\"] != rec[\"gen\"] or money_seen() != rec[\"money\"]:", "if not rec[\"ok\"]:"),
+      ("            if ACCT_SHARE[\"gen\"] != rec[\"gen\"] or money_seen() != rec[\"money\"]:\n                return None\n            if rec[\"at\"]", "            if rec[\"at\"]"),
       ("    if ACCT_SHARE[\"gen\"] != rec[\"gen\"] or money_seen() != rec[\"money\"]:\n        return None\n    bal_share_note", "    bal_share_note")], None),
-    ("cross-money-move: adoption writes not taken back", "gf_take", "            ACCT_CACHE[\"at\"] = 0\n", "            pass\n"),
-    ("cross-money-move: positions memory not taken back", "gf_take", "            ACCT_POS[\"at\"] = 0\n", "            pass\n"),
+    ("cross-money-move: adoption writes not taken back", "gf_take", "(as acct_share_borrow does)\n                ACCT_CACHE[\"at\"] = 0\n", "(as acct_share_borrow does)\n                pass\n"),
+    ("cross-money-move: positions memory not taken back", "gf_take", "                ACCT_POS[\"at\"] = 0\n                SINGLES[\"at\"] = 0\n                return None", "                SINGLES[\"at\"] = 0\n                return None"),
     ("the finished read stays registered and open", "gf_finish", [("            rec[\"closed\"] = True\n", "            pass\n"), ("if ACCT_SHARE[\"gf\"].get(rec[\"mode\"]) is rec:", "if False:")], None),
     ("deadlock: joiners are never woken", "gf_finish", "            rec[\"done\"].set()\n", "            pass\n"),
-    ("deadlock: the wait has no short bound", "gf_take", "rec[\"done\"].wait(GF_WAIT)", "rec[\"done\"].wait(3)"),
-    ("leader exception swallowed (joiner told nothing, sends its own)", "fetch_account", "gf_finish(gf_rec, err=exc)", "gf_finish(gf_rec)"),
+    ("deadlock: the wait has no bound", "gf_take", "            return None\n    if rec[\"err\"]", "            pass\n    if rec[\"err\"]"),
+    ("the wait is counted from the join, not the leader's start", "gf_take", "end = rec.get(\"began\", time.monotonic()) + GF_WAIT", "end = time.monotonic() + GF_WAIT"),
+    ("no early give-up on a generation move", "gf_take", "time.monotonic() >= end or ACCT_SHARE[\"gen\"] != rec[\"gen\"] or money_seen() != rec[\"money\"]", "time.monotonic() >= end or money_seen() != rec[\"money\"]"),
+    ("no early give-up on a money-stamp move", "gf_take", "time.monotonic() >= end or ACCT_SHARE[\"gen\"] != rec[\"gen\"] or money_seen() != rec[\"money\"]", "time.monotonic() >= end or ACCT_SHARE[\"gen\"] != rec[\"gen\"]"),
+    ("a BaseException is re-raised in the joiner", "fetch_account", "err=exc if isinstance(exc, Exception) else None", "err=exc"),
+    ("a leader that dies before its read never wakes the joiner", "fetch_account", "gf_finish(gf_rec)                                # no-op", "pass                                # no-op"),
+    ("take-back looks at the generation only", "gf_take", "if ACCT_SHARE[\"gen\"] != rec[\"gen\"] or money_seen() != rec[\"money\"]:   # money moved DURING", "if ACCT_SHARE[\"gen\"] != rec[\"gen\"]:   # money moved DURING"),
+    ("take-back forgets the single-position memory", "gf_take", "                SINGLES[\"at\"] = 0\n                return None", "                return None"),
+    ("an error while adopting is not caught", "gf_take", "        except Exception:                                                    # any trouble while adopting", "        except KeyError:                                                    # any trouble while adopting"),
+    ("leader exception swallowed (joiner told nothing, sends its own)", "fetch_account", "gf_finish(gf_rec, err=exc if isinstance(exc, Exception) else None)", "gf_finish(gf_rec)"),
     ("leader exception: joiner returns instead of raising", "gf_take", "        raise rec[\"err\"]", "        return None"),
     ("a failed read is not carried to the joiner", "gf_take", "    if rec[\"fail\"]:", "    if False:"),
     ("the joiner gets the leader's own list (no snapshot)", "gf_take", "    value = copy.deepcopy(rec[\"res\"])", "    value = rec[\"res\"]"),

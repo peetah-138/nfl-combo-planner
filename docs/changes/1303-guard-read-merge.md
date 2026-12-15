@@ -20,7 +20,7 @@ take and without ever using an answer older than the caller needs.
   those writes takes every adopted piece back (the same rule `acct_share_borrow` uses).
 - **Failure.** A leader whose read failed (no bets) gives the joiner the same failed answer (fail closed, no extra request). A leader that raises raises the
   same error for the joiner. A read the hub held back, or one whose copy could not be made, is never handed over: the joiner sends its own. The joiner's wait
-  is bounded by `GF_WAIT` (5 s); after that it sends its own read. The leader always wakes its joiners (in a `finally`), so there is no hang.
+  is bounded by `GF_WAIT` (3 s, counted from when the leader began, polled in 50 ms slices); it also gives up EARLY and sends its own read the moment the generation or money stamp moves. So a sell check never waits longer than about the time its own read would take. The leader always wakes its joiners (in a `finally`), so there is no hang.
 - **Kill switch `guard_merge_off`** (default False = merging ON; True, junk or an unreadable settings file = every guard read goes out by itself, exactly as before).
   Registered in the defaults, `SHARED_KEYS`, `WATCHER_SYNCED`, the watcher's `SYNCED` and `SET_KEYS`, `settings.js` and the engine's settings page.
 - **Measure.** The hourly "full account reads this hour" line now ends with "guard reads merged into an in-flight read N" (counts only, no amounts).
