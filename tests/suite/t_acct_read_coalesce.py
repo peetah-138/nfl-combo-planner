@@ -144,7 +144,7 @@ def moved_burst(M):
 
 mutant("or (since is not None and ACCT_CACHE[\"at\"] > since)", "or False", lambda M: moved_burst(M) > 4, "M1 mutant: `since` reuse removed is caught (the burst sends many reads)")
 mutant("ACCT_CACHE[\"at\"] > since)", "ACCT_CACHE[\"at\"] > 0)", lambda M: (lambda: (reset(M), quiet(M.fetch_account, 60, True), time.sleep(0.02), fake.update(calls=0), quiet(M.fetch_account, 0, True, since=time.time()), fake["calls"] == 0)[-1])(), "M2 mutant: reuse of a cache older than the stamp is caught (it would skip the read)")
-mutant("guard = urgent or (max_age <= 0 and since is None)", "guard = urgent or max_age <= 0", lambda M: moved_burst(M) > 4, "M3 mutant: `since` ignored (always a guard read) is caught")
+mutant("guard = urgent or (max_age <= 0 and since is None)", "guard = urgent or max_age <= 0", lambda M: (setattr(M, "guard_merge_on", lambda: False), moved_burst(M) > 4)[1], "M3 mutant: `since` ignored (always a guard read) is caught")
 def guard_while_lock_held(M):
     """A guard read must never queue behind another read: with the shared lock held it still goes straight out."""
     reset(M); M._ACCT_FLIGHT.acquire()
