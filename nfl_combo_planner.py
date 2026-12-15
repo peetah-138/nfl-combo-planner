@@ -66,6 +66,7 @@ CFG = {
     "thin_edge_record_off": False,   # KILL SWITCH for the thin-league edge recorder (MEASURE ONLY): default False = recording ON; True, junk or an unreadable settings file = no rows. Kalshi ask/bid/mid beside the sharp-book fair chance for tennis, soccer, UFC and EuroLeague; nothing decides from it.
     "crypto_rec_off": False,   # KILL SWITCH for the crypto minute recorder (MEASURE ONLY): default False = recording ON; True, junk or an unreadable settings file = no request, no row. About once a minute (faster near expiry) Kalshi's public bid/ask/size for BTC and ETH threshold markets beside the public Coinbase spot price, to measure whether cryptofair's fair price beats the market after fees; nothing decides from it.
     "altcrypto_rec_off": False,   # KILL SWITCH for the Solana/XRP ladder recorder (MEASURE ONLY, issue #1279): default False = recording ON; True, junk or an unreadable settings file = no request, no row
+    "dbguard_off": False,   # KILL SWITCH for the history size guard (HYGIENE, issue #1307): default False = guard ON (prunes the measure-only recorders harder and pauses them when the history or the free disk crosses a line); True, junk or an unreadable settings file = guard off (no pause, no extra pruning, no reclaim). Never touches trading.
     "polymarket_shadow": True,   # record-only Kalshi vs Polymarket price log (public read-only data; nothing decides from it); false = off
     "nonsports_shadow": True,   # paper-only Bitcoin daily / weekly gas ladder log (public Kalshi prices + settled result; no orders, nothing decides from it); false = off
     "scalp15_record_off": False,   # KILL SWITCH for the 15-minute commodity top-of-book scalp recorder (MEASURE ONLY): default False = recording ON; True, junk or an unreadable settings file = no rows. Public Kalshi bid/ask and sizes every 5-10 s into the commodity-15 top-of-book table; places no order, nothing decides from it.
@@ -336,7 +337,7 @@ PRIMARY_SPORTS = ("nfl", "nba", "nhl", "ncaaf")        # on the sport picker; th
 def sport_rule(ticker, key, default):
     """A betting rule for the sport this pick is in (e.g. soccer's draw-aware thresholds)."""
     return (LEAGUES.get(ticker_sport(ticker)) or LG()).get(key, default)
-SHARED_KEYS = ("fast_score_off", "friend_auto_off", "fullslate", "look_ahead_off", "ltt_sizing_off", "pooled_gate_off", "hedge_share_off", "kalshi_key_id", "odds_key", "bankroll", "auto_cash", "cash_every", "ride", "tp_follow", "tp_auto", "tp_ladder", "watcher_code", "auto_sell", "auto_cap", "flex_sell", "flex_learn", "flex_backstop", "auto_hedge", "hedge_cap", "prefer_hedge", "size_auto", "notify_value", "notify_price", "notify_cash", "notify_news", "killer_mode", "maker_mode", "hub_ui", "refresh_secs", "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "panel_live", "line_model", "tp_v2", "panel_rank_dollars", "idea_bar_strict", "smart_buy_gate", "ideas_shown", "knobs_live", "learned_guards", "mkt_hold", "stop_loss_mode", "overlap_guard", "overlap_n", "overlap_pct", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "resting_take_profit", "resting_all_off", "hold_veto_live", "slate_manage_live", "refused_tol_off", "dd_split_gate", "dd_split_gate_off", "slate_feed_off", "slate_manage_live_off", "live_posterior_off", "live_cut_off", "sell_retry_spring_off", "bars_spring_off", "single_nudge_off", "evidence_pacing_off", "cell_skip_off", "balance_prio_off", "bal_share_off", "shared_pool_off", "pool_analysis_off", "pool_analysis_host", "thin_edge_record_off", "crypto_rec_off", "altcrypto_rec_off")
+SHARED_KEYS = ("fast_score_off", "friend_auto_off", "fullslate", "look_ahead_off", "ltt_sizing_off", "pooled_gate_off", "hedge_share_off", "kalshi_key_id", "odds_key", "bankroll", "auto_cash", "cash_every", "ride", "tp_follow", "tp_auto", "tp_ladder", "watcher_code", "auto_sell", "auto_cap", "flex_sell", "flex_learn", "flex_backstop", "auto_hedge", "hedge_cap", "prefer_hedge", "size_auto", "notify_value", "notify_price", "notify_cash", "notify_news", "killer_mode", "maker_mode", "hub_ui", "refresh_secs", "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "panel_live", "line_model", "tp_v2", "panel_rank_dollars", "idea_bar_strict", "smart_buy_gate", "ideas_shown", "knobs_live", "learned_guards", "mkt_hold", "stop_loss_mode", "overlap_guard", "overlap_n", "overlap_pct", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "resting_take_profit", "resting_all_off", "hold_veto_live", "slate_manage_live", "refused_tol_off", "dd_split_gate", "dd_split_gate_off", "slate_feed_off", "slate_manage_live_off", "live_posterior_off", "live_cut_off", "sell_retry_spring_off", "bars_spring_off", "single_nudge_off", "evidence_pacing_off", "cell_skip_off", "balance_prio_off", "bal_share_off", "shared_pool_off", "pool_analysis_off", "pool_analysis_host", "thin_edge_record_off", "crypto_rec_off", "altcrypto_rec_off", "dbguard_off")
 
 
 def next_league():
@@ -13834,7 +13835,7 @@ def autosell_pass():
 # ---- the Raspberry Pi watcher (see watcher/combo_watcher.py) ----
 NTFY = "https://ntfy.sh"
 WATCHER_SYNCED = ("fast_score_off", "friend_auto_off", "hedge_share_off", "bankroll", "ride", "tp_follow", "tp_auto", "tp_ladder", "refresh_secs", "auto_sell", "auto_cap",
-                  "flex_sell", "flex_learn", "flex_backstop", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "fullslate", "look_ahead_off", "ltt_sizing_off", "pooled_gate_off", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "resting_take_profit", "resting_all_off", "hold_veto_live", "slate_manage_live", "refused_tol_off", "dd_split_gate", "dd_split_gate_off", "slate_feed_off", "slate_manage_live_off", "live_posterior_off", "live_cut_off", "sell_retry_spring_off", "bars_spring_off", "single_nudge_off", "evidence_pacing_off", "cell_skip_off", "balance_prio_off", "bal_share_off", "shared_pool_off", "pool_analysis_off", "pool_analysis_host", "thin_edge_record_off", "crypto_rec_off", "altcrypto_rec_off", "learned_guards", "mkt_hold",
+                  "flex_sell", "flex_learn", "flex_backstop", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "fullslate", "look_ahead_off", "ltt_sizing_off", "pooled_gate_off", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "resting_take_profit", "resting_all_off", "hold_veto_live", "slate_manage_live", "refused_tol_off", "dd_split_gate", "dd_split_gate_off", "slate_feed_off", "slate_manage_live_off", "live_posterior_off", "live_cut_off", "sell_retry_spring_off", "bars_spring_off", "single_nudge_off", "evidence_pacing_off", "cell_skip_off", "balance_prio_off", "bal_share_off", "shared_pool_off", "pool_analysis_off", "pool_analysis_host", "thin_edge_record_off", "crypto_rec_off", "altcrypto_rec_off", "dbguard_off", "learned_guards", "mkt_hold",
                   "auto_hedge", "hedge_cap", "prefer_hedge", "notify_value", "notify_price", "notify_cash", "notify_news",
                   "killer_mode", "maker_mode", "accept_pct", "size_min", "size_max", "budget", "include_live", "live_min",
                   "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "panel_live", "line_model",
@@ -18355,6 +18356,7 @@ def settings_page(all_games, days, counts):
                         + switch("thin_edge_record_off", "Turn OFF the thin-league price recorder (otherwise the app notes, a few times a day per game, Kalshi's buy and sell prices beside the sportsbooks' fair chance for tennis, soccer, UFC and EuroLeague, only to measure whether any gap survives fees; it never buys, sells or changes a limit)")
                         + switch("crypto_rec_off", "Turn OFF the crypto price recorder (otherwise the app notes, about once a minute, Kalshi's public buy and sell prices for the Bitcoin and Ether above-or-below markets beside the public Bitcoin and Ether price, only to measure whether any gap survives fees; it never buys, sells or changes a limit, and stores nothing about your account)")
                         + switch("altcrypto_rec_off", "Turn OFF the Solana and XRP price recorder (otherwise the app notes, about every minute and a half, Kalshi's public buy and sell prices for the Solana and XRP above-or-below markets beside the public Solana and XRP price, only to measure whether any gap survives fees; it never buys, sells or changes a limit, and stores nothing about your account)")
+                        + switch("dbguard_off", "Turn OFF the history size guard (otherwise, when the saved price history gets very large or the Mac runs low on free space, the price recorders keep a shorter history and then pause until there is room; it never touches buying, selling, your limits or your account)")
                         + switch("shared_pool_off", "Turn OFF sharing (otherwise this planner and the other one swap anonymous what-worked counts, per league and bet type, plus public-market prices; nothing about your account, money, bets or who you are ever leaves, and the pooled numbers can only make Full auto leave out more losing bet types, never buy more)")
                         + switch("pool_analysis_off", "Turn OFF the nightly pool analysis (otherwise, on the one computer set as the analysis host, a low-priority job runs once a day: it reads the shared pool's counts, signs the day's analysis and puts it back for both planners; with this on it never runs and the last analysis simply expires; it can only make Full auto leave out more losing bet types)")
                         + switch("pool_analysis_host", "This computer runs the nightly pool analysis (leave OFF unless you are the one analyst: it needs the analyst key and the analysis tool on this computer, otherwise it does nothing)")
@@ -50213,7 +50215,7 @@ def c15_plan(markets, series, now=None):
 def c15_write(plan, now=None):
     """Store the plan's rows; prune by age and row count (at most every C15['prune_every'] s). Returns rows written; never raises."""
     try:
-        if not plan or not STORE.get("db") or not _c15_on() or not _c15_tables():
+        if not plan or not STORE.get("db") or not _c15_on() or not dbg_record_ok() or not _c15_tables():
             return 0
         now = now or time.time()
         rows = [(now, r["series"], r["ticker"], r["event"], r["open_ts"], r["close_ts"], r["yes_bid"], r["yes_ask"], r["no_bid"],
@@ -50243,7 +50245,7 @@ def c15_tob_write(plan, now=None):
     """MEASURE ONLY. Store the plan's rows in `c15_tob` (top of book: yes bid/ask and their sizes, last, strike, time into the window);
     prune by age (7 days) and row count (600,000) at most every C15['prune_every'] s. Rows written; never raises; kill switch off = 0."""
     try:
-        if not plan or not STORE.get("db") or not _c15_on() or not _scalp_on() or not _c15_tables():
+        if not plan or not STORE.get("db") or not _c15_on() or not _scalp_on() or not dbg_record_ok() or not _c15_tables():
             return 0
         now = now or time.time()
         rows = [(now, r["series"], r["ticker"], r["open_ts"], r["close_ts"], r["yes_bid"], r["yes_ask"], r.get("yes_bid_sz"),
@@ -50276,7 +50278,7 @@ def c15_run(now=None):
     try:
         wall = now is None
         now = now or time.time()
-        if not _c15_on() or not STORE.get("db") or not _c15_tables():
+        if not _c15_on() or not STORE.get("db") or not dbg_record_ok() or not _c15_tables():
             return 0          # no history file to write to: make no request at all
         if shadow_cooling() or now < C15["pause_until"]:
             return 0
@@ -50504,7 +50506,7 @@ def cryp_write(plan, now=None, spot_rows=()):
     """Store the plan's rows (and the spot rows); prune by age and row count at most every `prune_every` s. Rows written; never raises;
     kill switch off = 0."""
     try:
-        if not (plan or spot_rows) or not STORE.get("db") or not cryp_on() or not _cryp_tables():
+        if not (plan or spot_rows) or not STORE.get("db") or not cryp_on() or not dbg_record_ok() or not _cryp_tables():
             return 0
         now = now or time.time()
         rows = [(now, r["series"], r["ticker"], r["event"], r["product"], r["close_ts"], r["strike"], r["yes_bid"], r["yes_ask"],
@@ -50545,7 +50547,7 @@ def cryp_run(now=None):
     try:
         wall = now is None
         now = now or time.time()
-        if not cryp_on() or not STORE.get("db") or not _cryp_tables():
+        if not cryp_on() or not STORE.get("db") or not dbg_record_ok() or not _cryp_tables():
             return 0
         if shadow_cooling() or now < CRYP["pause_until"]:
             return 0
@@ -50765,7 +50767,7 @@ def calt_write(plan, now=None, spot_rows=()):
     """Store the plan's rows (and the spot rows); prune by age and row count at most every `prune_every` s. Rows written; never raises;
     kill switch off = 0."""
     try:
-        if not (plan or spot_rows) or not STORE.get("db") or not calt_on() or not _calt_tables():
+        if not (plan or spot_rows) or not STORE.get("db") or not calt_on() or not dbg_record_ok() or not _calt_tables():
             return 0
         now = now or time.time()
         rows = [(now, r["series"], r["ticker"], r["event"], r["product"], r["close_ts"], r["strike"], r["yes_bid"], r["yes_ask"],
@@ -50826,7 +50828,7 @@ def calt_run(now=None):
     try:
         wall = now is None
         now = now or time.time()
-        if not calt_on() or not STORE.get("db") or not _calt_tables():
+        if not calt_on() or not STORE.get("db") or not dbg_record_ok() or not _calt_tables():
             return 0
         if shadow_cooling() or now < CALT["pause_until"]:
             return 0
@@ -51188,7 +51190,7 @@ def te_plan(games, now=None):
 def te_write(plan, now=None):
     """Store the plan's rows in one short transaction. Returns rows written; never raises."""
     try:
-        if not plan or not STORE.get("db") or not te_on() or not _te_tables():
+        if not plan or not STORE.get("db") or not te_on() or not dbg_record_ok() or not _te_tables():
             return 0
         now = now or time.time()
         rows = [(now, r["league"], r["event"], r["ticker"], r["team"], r["ask"], r["bid"], r["mid"], r["fair"],
@@ -51248,6 +51250,11 @@ def store_open(path=None):
         path = path or os.path.join(HERE, "combo_history.db")
         db = sqlite3.connect(path, timeout=10, check_same_thread=False, isolation_level=None)
         db.row_factory = sqlite3.Row
+        try:                                        # (#1307) a NEW file hands freed pages back in slices (must come before journal_mode and any table); an old file is left alone
+            if db.execute("pragma page_count").fetchone()[0] == 0:
+                db.execute("pragma auto_vacuum=incremental")
+        except Exception:
+            pass
         db.execute("pragma journal_mode=wal")
         db.execute("pragma busy_timeout=8000")
         db.executescript(_SCHEMA)
@@ -51319,6 +51326,285 @@ def store_rows(sql, args=()):
     with _SLOCK:                                     # fetch under the lock too: threads share one connection, and
         cur = store_x(sql, args)                     # reading a cursor while another thread uses it can crash sqlite
         return [dict(r) for r in cur.fetchall()] if cur is not None else []
+
+
+# ================================================================ History size guard (hygiene; issue #1307)
+# The history file can reach about 1.3 GB when every MEASURE-ONLY recorder sits at its retention cap, and it needs about 1.5 GB of free disk.
+# This block watches both numbers and degrades safely. It only ever reads file sizes and the free disk, and it only ever deletes from the
+# recorders' own tables listed in `_dbg_specs` (crypto, Solana/XRP, 15-minute commodity, thin-league). It never touches an order, a sale, a
+# resting sell, the account, a quote, a price path, a chooser row or any gate input. Levels: 0 normal; 1 TIGHT (those tables are pruned to
+# half their usual age and row caps, in small batches); 2 PAUSED (pruned to a quarter AND the recorders stop reading and writing until there is
+# room again). Each level has a trip line and a lower clear line (hysteresis) so it does not flap. Size means LIVE pages (file minus the free
+# list), because an old file made without incremental space return never shrinks and would otherwise pause the recorders for good. A
+# resolver is not paused (it only writes small answer rows), and pruning never waits for a write (a paused recorder is pruned by the hourly
+# tick, not by its own write). Kill switch `dbguard_off` (default False = guard ON; True, junk or an unreadable settings file = guard off:
+# no pause, no extra pruning, no reclaim). Runs on its own low-priority watcher thread (`db_guard_loop`); every step is swallowed.
+DBG = {"check_every": 600, "work_every": 3600,        # measure every 10 minutes (a stat and a disk read), prune and reclaim hourly (at once on a rise)
+       "tight_db_mb": 1500, "pause_db_mb": 2000,      # live history MB: expected peak at the caps is about 1300
+       "tight_free_mb": 2500, "pause_free_mb": 1200,  # free disk MB: the file needs about 1500 MB of headroom
+       "clear": 0.9,                                  # a level clears only 10 percent inside its trip line
+       "scale": {1: 0.5, 2: 0.25}, "min_days": 2.0, "min_rows": 10_000,
+       "chunk": 5000, "pause_s": 0.05, "budget_s": 240,   # a prune batch is 5000 rows and its own short lock hold; a pass stops after 240 s
+       "vac_pages": 1000, "vac_budget_s": 120, "vac_min_free_mb": 8, "vac_skip_free_mb": 500,
+       "level": 0, "since": 0.0, "checked": 0.0, "worked": 0.0, "logged": 0.0, "used": None, "file": None, "wal": None, "free": None,
+       "trimmed": 0, "reclaimed_mb": 0.0, "reclaim": "", "errs": 0}
+
+
+def dbg_on():
+    """The guard is allowed: kill switch `dbguard_off` reads a clean False/missing. True, junk or unreadable settings = off."""
+    try:
+        return kill_allows("dbguard_off") is True
+    except Exception:
+        return False
+
+
+def dbg_record_ok():
+    """(#1307) True unless the guard has PAUSED the measure-only recorders. Reads one number; never raises. Only the recorders' own run/write
+    functions call it; nothing on a money path does."""
+    try:
+        return DBG["level"] < 2 or not dbg_on()
+    except Exception:
+        return True
+
+
+def dbg_level_for(used_mb, free_mb, prev=0, cfg=None):
+    """PURE. The level (0, 1 or 2) for a live history size and a free disk (MB; None = unknown), given the previous level. A level trips at
+    its line and clears only 10 percent inside it. Both unknown, or any error, keeps the previous level."""
+    c = cfg or DBG
+    try:
+        if used_mb is None and free_mb is None:
+            return prev
+
+        def trips(lvl, k=1.0):
+            db_t, fr_t = (c["pause_db_mb"], c["pause_free_mb"]) if lvl == 2 else (c["tight_db_mb"], c["tight_free_mb"])
+            return (used_mb is not None and used_mb >= db_t * k) or (free_mb is not None and free_mb <= fr_t / k)
+        if trips(2) or (prev >= 2 and trips(2, c["clear"])):
+            return 2
+        if trips(1) or (prev >= 1 and trips(1, c["clear"])):
+            return 1
+        return 0
+    except Exception:
+        return prev
+
+
+def dbg_measure():
+    """Sizes in MB: live history pages ("used"), the file, its write-ahead file, and the free disk. A number that cannot be read is None.
+    Pragmas are O(1); no table is scanned. Never raises."""
+    out = {"used": None, "file": None, "wal": None, "free": None}
+    try:
+        path = STORE.get("path")
+        if not path:
+            return out
+        try:
+            out["file"] = os.path.getsize(path) / 1048576
+        except Exception:
+            pass
+        try:
+            out["wal"] = os.path.getsize(path + "-wal") / 1048576 if os.path.exists(path + "-wal") else 0.0
+        except Exception:
+            pass
+        try:
+            out["free"] = shutil.disk_usage(os.path.dirname(os.path.abspath(path))).free / 1048576
+        except Exception:
+            pass
+        try:
+            with _SLOCK:
+                db = STORE["db"]
+                page, total, fl = (db.execute(f"pragma {p}").fetchone()[0] for p in ("page_size", "page_count", "freelist_count"))
+            out["used"] = (total - fl) * page / 1048576
+        except Exception:
+            out["used"] = out["file"]
+    except Exception:
+        pass
+    return out
+
+
+def _dbg_specs():
+    """(table, age column, keep days, row cap or None, extra age filter): ONLY the measure-only recorders' tables, with their own limits."""
+    return (("cryp_tob", "ts", CRYP["keep_days"], CRYP["max_rows"], ""),
+            ("cryp_spot", "ts", CRYP["keep_days"], CRYP["spot_max_rows"], ""),
+            ("cryp_result", "close_ts", CRYP["keep_days"], None, ""),
+            ("alt_tob", "ts", CALT["keep_days"], CALT["max_rows"], ""),
+            ("alt_spot", "ts", CALT["keep_days"], CALT["spot_max_rows"], ""),
+            ("alt_result", "close_ts", CALT["keep_days"], None, ""),
+            ("c15_snap", "ts", C15["keep_days"], C15["max_rows"], ""),
+            ("c15_result", "close_ts", C15["keep_days"], None, ""),
+            ("c15_tob", "ts", C15["scalp_keep_days"], C15["scalp_max_rows"], " and src = 'live'"),
+            ("thin_edge", "ts", TEE["keep_days"], TEE["max_rows"], ""))
+
+
+def _dbg_batch(table, where, args):
+    """One delete of at most DBG['chunk'] rows under ONE short lock hold. Returns the rows deleted (0 on any problem). Table names come only from
+    `_dbg_specs`."""
+    try:
+        with _SLOCK:
+            db = STORE["db"]
+            cur = db.execute(f"delete from {table} where rowid in (select rowid from {table} where {where} limit ?)", tuple(args) + (int(DBG["chunk"]),))
+            return max(0, cur.rowcount or 0)
+    except Exception:
+        return 0
+
+
+def dbg_trim(level, now=None):
+    """Prune the measure-only tables to `DBG['scale'][level]` of their own age and row limits (never below 2 days or 10,000 rows), oldest first,
+    in batches of DBG['chunk'] rows with the lock released and a short sleep between batches, for at most DBG['budget_s'] seconds (the next pass
+    continues). Returns rows deleted; never raises."""
+    n = 0
+    try:
+        k = DBG["scale"].get(level)
+        if not k or not STORE.get("db"):
+            return 0
+        now = time.time() if now is None else now
+        stop = time.time() + DBG["budget_s"]
+        for table, col, days, cap, extra in _dbg_specs():
+            try:
+                with _SLOCK:
+                    have = STORE["db"].execute("select 1 from sqlite_master where type = 'table' and name = ?", (table,)).fetchone()
+                if not have:
+                    continue
+                cut = now - max(DBG["min_days"], days * k) * 86400
+                jobs = [(f"{col} < ?{extra}", (cut,))]
+                if cap:
+                    with _SLOCK:
+                        top = STORE["db"].execute(f"select max(id) from {table}").fetchone()[0]
+                    if top is not None:
+                        jobs.append(("id <= ?", (top - max(DBG["min_rows"], int(cap * k)),)))
+                for where, args in jobs:
+                    while time.time() < stop:
+                        got = _dbg_batch(table, where, args)
+                        n += got
+                        if got < DBG["chunk"]:
+                            break
+                        time.sleep(DBG["pause_s"])
+            except Exception:
+                DBG["errs"] += 1
+        DBG["trimmed"] += n
+    except Exception:
+        DBG["errs"] += 1
+    return n
+
+
+def dbg_reclaim(now=None):
+    """Hand freed pages back to the disk in small slices, only when the file was made with incremental space return (a new history file is; an
+    older one is NOT converted: that needs a full VACUUM, which would hold the history lock for minutes, so freed space in an older file is simply
+    reused and the file stops growing instead of shrinking). Each slice is its own short write; the guard sleeps between them; skipped when the
+    disk is nearly full (the write-ahead file needs room). A passive checkpoint at the end lets the file shrink. Returns MB handed back; never raises."""
+    try:
+        if not STORE.get("db"):
+            return 0.0
+        with _SLOCK:
+            db = STORE["db"]
+            av, page, fl = (db.execute(f"pragma {p}").fetchone()[0] for p in ("auto_vacuum", "page_size", "freelist_count"))
+        if av != 2:
+            DBG["reclaim"] = "reuse only (this history file was made without incremental space return, so it stops growing but does not shrink)"
+            return 0.0
+        free = DBG.get("free")
+        if free is not None and free < DBG["vac_skip_free_mb"]:
+            DBG["reclaim"] = "skipped (disk nearly full)"
+            return 0.0
+        got, stop = 0, time.time() + DBG["vac_budget_s"]
+        while time.time() < stop:
+            with _SLOCK:
+                fl = db.execute("pragma freelist_count").fetchone()[0]
+                if fl * page < DBG["vac_min_free_mb"] * 1048576:
+                    break
+                db.execute(f"pragma incremental_vacuum({int(DBG['vac_pages'])})").fetchall()
+            got += min(fl, int(DBG["vac_pages"])) * page
+            time.sleep(DBG["pause_s"])
+        try:
+            with _SLOCK:
+                db.execute("pragma wal_checkpoint(passive)").fetchall()
+        except Exception:
+            pass
+        DBG["reclaim"] = "incremental"
+        DBG["reclaimed_mb"] += got / 1048576
+        return got / 1048576
+    except Exception:
+        DBG["errs"] += 1
+        return 0.0
+
+
+def _dbg_rows():
+    """Approximate row counts of the big recorder tables (max id minus min id: no scan), as one short text. Never raises."""
+    try:
+        out = []
+        for table, *_ in _dbg_specs():
+            if table.endswith("_result"):
+                continue
+            try:
+                with _SLOCK:
+                    lo, hi = STORE["db"].execute(f"select min(id), max(id) from {table}").fetchone()
+                if hi is not None:
+                    out.append(f"{table}={hi - lo + 1}")
+            except Exception:
+                continue
+        return " ".join(out)
+    except Exception:
+        return ""
+
+
+def dbg_tick(now=None):
+    """The guard's one step, called every minute or so by `db_guard_loop`: measure every `check_every` s, move the level, prune and reclaim
+    (hourly, and at once when the level rises or while it is PAUSED), and return plain log lines (MB and row counts only; no money figures) or
+    None. Guard off: level back to 0, nothing else. Never raises."""
+    try:
+        now = time.time() if now is None else now
+        if not dbg_on():
+            DBG.update(level=0, since=0.0)
+            return None
+        if not STORE.get("db") or now - DBG["checked"] < DBG["check_every"]:
+            return None
+        DBG["checked"] = now
+        m = dbg_measure()
+        DBG.update(used=m["used"], file=m["file"], wal=m["wal"], free=m["free"])
+        prev = DBG["level"]
+        lvl = dbg_level_for(m["used"], m["free"], prev)
+        lines = []
+        if lvl != prev:
+            DBG.update(level=lvl, since=now)
+            lines.append(f"history size guard: level {prev} -> {lvl} ({dbg_say(lvl)})")
+        if lvl > prev or now - DBG["worked"] >= DBG["work_every"]:
+            DBG["worked"] = now
+            if lvl > 0:
+                lines.append(f"history size guard: pruned {dbg_trim(lvl, now)} recorder row(s) at level {lvl}")
+            back = dbg_reclaim(now)
+            if back:
+                lines.append(f"history size guard: handed back {back:.0f} MB")
+        if now - DBG["logged"] >= DBG["work_every"]:
+            DBG["logged"] = now
+            f = lambda v: "?" if v is None else f"{v:.0f}"
+            lines.append(f"history size: live={f(m['used'])} MB file={f(m['file'])} MB wal={f(m['wal'])} MB free_disk={f(m['free'])} MB level={lvl} "
+                         f"rows~ {_dbg_rows()}".rstrip())
+        return "\n".join(lines) or None
+    except Exception:
+        DBG["errs"] += 1
+        return None
+
+
+def dbg_say(level):
+    """Plain English for a level (no jargon, no money figures)."""
+    return {0: "normal", 1: "tight: price recorders keep a shorter history", 2: "paused: price recorders are not recording"}.get(level, "normal")
+
+
+def dbg_view():
+    """The Settings page's guard note: {"level", "text", ...}. Text is empty at level 0. Sizes are MB only. Never raises."""
+    try:
+        lvl = DBG["level"] if dbg_on() else 0
+        if not lvl:
+            return {"level": 0, "text": ""}
+        used, free = DBG.get("used"), DBG.get("free")
+        nums = (f" The saved price history is about {used:.0f} MB" if used is not None else " The saved price history is large") \
+            + (f" and the Mac has about {free:.0f} MB free." if free is not None else ".")
+        if lvl >= 2:
+            text = ("Price recorders are paused to protect disk space." + nums + " They start again by themselves once there is room. "
+                    "Buying, selling, your limits and your account are not affected.")
+        else:
+            text = ("Price recorders are keeping a shorter history to protect disk space." + nums + " They go back to normal by themselves. "
+                    "Buying, selling, your limits and your account are not affected.")
+        return {"level": lvl, "text": text, "used_mb": round(used) if used is not None else None, "free_mb": round(free) if free is not None else None,
+                "since": DBG.get("since") or 0}
+    except Exception:
+        return {"level": 0, "text": ""}
 
 
 def _hours_to(legs):

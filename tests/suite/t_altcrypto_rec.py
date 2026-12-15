@@ -321,7 +321,7 @@ def c_account_free():
     ok("C the block makes no HTTP call of its own: Kalshi through the 429-aware reader, the price through cryp_spot", len(re.findall(r"requests\.(get|post|put|delete)\(", code)) == 0
        and code.count("_get_429_paused(") == 2 and "cryp_spot(" in code)
     ok("C no log line in the block or the loop says error or refused", not re.search(r'console_note\(f?"[^"]*(error|refused)', code, re.I))
-    outside = ENG.replace(blk, "")
+    outside = re.sub(r"# =+ History size guard.*?(?=\ndef _hours_to\()", "", ENG.replace(blk, ""), flags=re.S)   # (#1307) the history size guard block is hygiene shared by every recorder
     out_code = re.sub(r"[^\n]*altcrypto_rec_off[^\n]*", "", outside)
     ok("C nothing outside the block touches the tables or the recorder", not re.search(r"alt_tob|alt_spot|alt_result|\bcalt_(on|run|plan|write|resolve|status|spot_tick)\b|\bCALT\b|_calt_", out_code))
     ok("C no account or order table is written by the block", not re.search(r"(insert|update|delete)[^\n\"']*(orders|fills|positions|suggestions|bets|ledger|live_ticks|c15_|cryp_|nonsports|thin_edge|pm_shadow)", code, re.I))
