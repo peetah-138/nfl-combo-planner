@@ -62,7 +62,7 @@ with sync_playwright() as pw:
         if o["n"] != 2: bad(f"{t}: expected 2 cards: {o}")
         if o["mine"] != [1, 1] or o["mineText"] != "Your pick" or o["mineInRow"] != [0, 0]: bad(f"{t}: Your pick should sit once in each header, not on the team row: {o}")
         if o["gl"] != [1, 1]: bad(f"{t}: every card keeps its chance row (hidden when empty, so heights match): {o['gl']}")
-        if o["bt"][0] != ["\U0001f3af 2 combos", "\u03a3 Over 225.5 total points", "+2"] and o["bt"][0][-1] != "+2": bad(f"{t}: chips should be at most two plus +N: {o['bt']}")
+        if o["bt"][0] != ["\U0001f3af 2 combos", "\u2195 Over 225.5 total points", "+2"] and o["bt"][0][-1] != "+2": bad(f"{t}: chips should be at most two plus +N: {o['bt']}")
         if len(o["bt"][0]) != 3 or o["bt"][0][2] != "+2" or o["bt"][1] != []: bad(f"{t}: chips should be 2 + '+2', and none when there are no bets: {o['bt']}")
         if o["rows"][0] != 1: bad(f"{t}: bet chips wrapped onto {o['rows'][0]} rows")
         if not o["chipH"] or set(o["chipH"]) != {44}: bad(f"{t}: bet-type chips should all be 44px tall: {o['chipH']}")

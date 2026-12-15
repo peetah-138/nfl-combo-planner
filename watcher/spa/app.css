@@ -331,4 +331,15 @@ input.stake{width:72px;border:1px solid var(--line);background:var(--panel2);col
 @keyframes stIn{from{opacity:0;transform:translateY(-4px)}to{opacity:1;transform:none}}
 @keyframes stOut{from{opacity:1;transform:none}to{opacity:0;transform:translateY(-4px)}}
 @media (prefers-reduced-motion:reduce){.stalenote,.stalenote.out{animation:none}}
-.sslines .chk{font-weight:600;color:var(--ink)}.sslines .old,.sslines .old b{font-size:calc(var(--t-sm) - 1px);opacity:.7;font-weight:500}
+/* Live card reason area: one plain headline, the detail behind a small "Why" row that opens smoothly (rows 0fr to 1fr). Tokens only, so dark and light both follow the theme. */
+.sslines{display:block;margin:2px 0 4px}
+.sslines .chk{display:block;font-weight:600;color:var(--ink);line-height:1.35}
+.sslines .why-row{display:inline-flex;align-items:center;gap:6px;min-height:44px;padding:0 12px 0 0;margin:0;border:0;background:none;box-shadow:none;color:var(--sub);font:inherit;font-size:var(--t-sm);font-weight:500;cursor:pointer}
+.sslines .why-chev{width:7px;height:7px;margin-top:-3px;border:solid currentColor;border-width:0 1.5px 1.5px 0;transform:rotate(45deg);transition:transform var(--dur-2) var(--ease)}
+.sslines.open .why-chev{transform:rotate(225deg)}
+.sslines .why-body{display:grid;grid-template-rows:0fr;opacity:0;visibility:hidden;transition:grid-template-rows var(--dur-3) var(--ease),opacity var(--dur-2),visibility 0s linear var(--dur-3)}
+.sslines.open .why-body{grid-template-rows:1fr;opacity:1;visibility:visible;transition-delay:0s}
+.sslines .why-in{overflow:hidden;min-height:0}
+.sslines .why-in span{display:block;padding:2px 0;font-size:calc(var(--t-sm) - 1px);line-height:1.4;color:var(--sub);font-weight:400}
+.sslines .why-in span b{color:var(--ink);font-weight:600}
+@media (prefers-reduced-motion:reduce){.sslines .why-body,.sslines .why-chev{transition:none}}

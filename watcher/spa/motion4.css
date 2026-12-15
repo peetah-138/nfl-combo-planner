@@ -44,11 +44,13 @@ main.enter>*:nth-child(5){animation-delay:120ms}main.enter>*:nth-child(6){animat
 .m4sp i{position:absolute;left:-3px;top:-3px;width:6px;height:6px;border-radius:50%;opacity:0;animation:m4spark .9s var(--out) both}
 @keyframes m4spark{0%{transform:translate3d(0,0,0) scale(.4);opacity:1}100%{transform:translate3d(var(--sx),var(--sy),0) scale(1);opacity:0}}
 
-/* ---- sold at a profit: the check lands with a ring pulse and a glow; sparks leave it ---- */
-.okcard.sold:not(.okloss) .plp{animation:rise .4s .5s both,m4glow 1.6s .9s var(--ease) 1}
-@keyframes m4glow{50%{box-shadow:0 0 0 6px color-mix(in srgb,var(--yes) 22%,transparent)}}
-.okcard.sold:not(.okloss) .amt{animation:rise .4s .45s both,m4glowtx 1.2s .9s var(--ease) 1}
-@keyframes m4glowtx{40%{text-shadow:0 0 22px color-mix(in srgb,var(--yes) 70%,transparent)}}
+/* ---- sold at a profit: the check lands with a ring pulse and a glow; sparks leave it. The glows are pre-drawn pseudo-elements whose OPACITY fades (pass 5: they used to animate box-shadow and text-shadow, which repaint every frame) ---- */
+.okcard.sold:not(.okloss) .plp{position:relative;animation:rise .4s .5s both}
+.okcard.sold:not(.okloss) .plp::after{content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;box-shadow:0 0 0 6px color-mix(in srgb,var(--yes) 22%,transparent);opacity:0;animation:m4glow 1.6s .9s var(--ease) 1}
+@keyframes m4glow{50%{opacity:1}}
+.okcard.sold:not(.okloss) .amt{position:relative;isolation:isolate;animation:rise .4s .45s both}
+.okcard.sold:not(.okloss) .amt::before{content:"";position:absolute;inset:-6px -18px;z-index:-1;pointer-events:none;border-radius:50%;background:radial-gradient(closest-side,color-mix(in srgb,var(--yes) 32%,transparent),transparent);opacity:0;animation:m4glowtx 1.2s .9s var(--ease) 1}
+@keyframes m4glowtx{40%{opacity:1}}
 /* a loss stays sober: slower, softer, opacity only, no spring and no colour alarm */
 .okcard.okloss circle{animation-duration:.9s}.okcard.okloss path{animation:okc .6s .6s var(--ease) forwards}
 .okcard.okloss h3,.okcard.okloss .amt,.okcard.okloss p,.okcard.okloss .plp,.okcard.okloss .tkt,.okcard.okloss .stamp{animation-name:m4fade;animation-duration:.8s}
@@ -70,5 +72,5 @@ html.m4hide .bigwin .ring2,html.m4hide #ptr::before,html.m4hide .confetti.v2 i{a
  body::before,body::after{display:none}html.m4go .top{animation:none}
  main.enter>*,.tabbar button.on,.nav button.on{animation:none}
  .confetti.v2,.m4sp{display:none}.bigwin .amt::after{display:none}.bigwin .ey,.bigwin .lb,.bigwin .mx{animation:none}
- .okcard.sold:not(.okloss) .plp,.okcard.sold:not(.okloss) .amt{animation:none}
+ .okcard.sold:not(.okloss) .plp,.okcard.sold:not(.okloss) .amt{animation:none}.okcard.sold:not(.okloss) .plp::after,.okcard.sold:not(.okloss) .amt::before{animation:none;opacity:0}
  #ptr::before{display:none}#ptr.done svg{animation:none}}
