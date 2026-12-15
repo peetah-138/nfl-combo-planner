@@ -51255,7 +51255,7 @@ def xv_poly_read(code, now=None):
     Call it OFF the odds lock."""
     try:
         now = now or time.time()
-        if not xv_on() or not dbg_record_ok() or now - XVE["last_req"] < XVE["gap"]:
+        if not xv_on() or now - XVE["last_req"] < XVE["gap"]:
             return []
         XVE["last_req"] = now
         return xv_poly_games(code, timeout=XVE["timeout"], headers={"User-Agent": XVE["ua"], "Accept": "application/json"})
@@ -51343,7 +51343,7 @@ def xv_rows(plan, poly, now):
 def xv_write(plan, poly, now=None):
     """Store the plan's rows in one short transaction. Returns rows written; never raises."""
     try:
-        if not plan or not STORE.get("db") or not xv_on() or not dbg_record_ok() or not _xv_tables():
+        if not plan or not STORE.get("db") or not xv_on() or not _xv_tables():
             return 0
         now = now or time.time()
         rows = xv_rows(plan[:XVE["pass_rows"]], poly, now)[:XVE["pass_rows"] * 3]
