@@ -236,7 +236,7 @@ Real money is involved. Pete uses it daily.
   repeated 2026-11-20: "Release on your own"):** that session may release whenever there is enough green in develop,
   without asking each time. All other gates still apply: code review and security review on the release diff, green
   checks, matching versions, screenshots to Pete for visual changes, no new automatic money movement without his opt-in.
-- **Version numbers** are unchanged: `YYYY.MM.DD.N`, currently `2026.12.14.204`. Each release bumps N (N keeps
+- **Version numbers** are unchanged: `YYYY.MM.DD.N`, currently `2026.12.15.205`. Each release bumps N (N keeps
   counting up, it isn't reset) in all three places, which must match: `VERSION` in
   `nfl_combo_planner.py`, `WATCHER_VERSION` in `watcher/combo_watcher.py`, and `version.txt`. Only the release PR
   bumps it; feature PRs don't.
@@ -7093,6 +7093,264 @@ Kill switches untouched: `friend_auto_off`, `shared_pool_off`, `pool_analysis_of
 - **Security (Low):** `fw_key_save` shreds the candidate-key side file and a new live key with no previous key (`_fw_shred`, not `os.unlink`). FRIEND_SETUP.md says friend installs must ship with the invite marker.
 - **Settings Finish setup row:** when the wizard is showing (`FW.info.show`) a Finish setup row clears the skip flag and reopens it; `fwBoot` always fetches `/app/api/friend`, only drawing is skipped. The resting take-profit text states the real sizing (1 contract up to 5, 3 waiting up to 8 in the old mode, 30 in the default mode).
 - **Known limits (documented, not changed):** resting orphan cleanup waits during the shared cooldown; the bars-spring partial fill can miss net >= cost by under 1c (the fee check runs on the planned count).
+
+ROADMAP: none
+
+### Added in release 2026.12.15.205 (folded from docs/changes)
+
+Live card redesign (#1317), plain-English Games/Build/Results polish (#1322), motion pass 5 (#1320), pool invite hardening (#1300) and measure-only studies (#1314 scalp round trip, #1318 factor study, #1323 dip study with no edge, #1315 cross-venue recorder). Two money-path changes, both on by default with kill switches: the per-game profit line (#1319, `profit_line_off`) and the merge of simultaneous guard account reads (#1312, `guard_merge_off`); plus the history size guard (#1321, `dbguard_off`), hygiene only.
+
+#### Live card reason area: one plain headline, details behind a Why row (issue #1302)
+
+**Section:** Web app (phone), Live tab. Display only.
+
+A held combo's card showed up to four lines under the Smart sell pill: the Smart check line plus two "Old rule" lines that often said the
+same thing ("selling now would give up more than it locks in", twice). Too much text, jargon, repeated.
+
+Now (`watcher/spa/live.js` `cardHeadline`, `whyRows`, `whyTog`, `ssLines`; `app.css` `.sslines`):
+- **One headline** in everyday words for the current decision, e.g. "Holding - selling now would not pay more than waiting", "Holding - no one
+  has offered to buy it yet", "Selling now looks better than holding", or the honest "looks better, but ... isn't cleared / turned off"
+  wording when the league gate or a per-game switch stops it. With no chooser verdict: "Smart sell is watching this one".
+- **A small "Why" row** (button, `aria-expanded`/`aria-controls`, 44px tap target) opens the detail: the full Smart check line, then each
+  backup-rule line (take profit, loss cut) once; identical lines are merged under both names. "Old rule" is now "Backup rule". The open/close
+  is toggled in place so it animates (rows 0fr to 1fr, chevron turns); a redraw keeps it open (`S.why`, this page only); collapsed text is
+  `visibility:hidden`. Reduced motion: no transition. Colours are theme tokens only, so dark and light both follow the theme. Nothing counts up.
+- Unchanged: every decision, gate, data field (`ch_verdict`, `ch_reason`, `ch_gate`, `smart_profit`, `loss_chip`...), `smartCheckLine`, the Auto /
+  Smart sell pill, the HOLD badge and the live score line. Double down has no card wording yet (the chooser's verdict is not sent for it).
+
+Tests: `test_card_verdict_line.py` (page: headlines for every case, detail behind Why, dedupe, open/close animates and is remembered,
+card not toggled, 390px, light theme, reduced motion) and `st_live_why_row.py` (static guard, 13 mutants).
+
+#### Simultaneous guard/sell account reads share one in-flight read (issue #1303)
+
+**Section:** Account reads, Selling (money path)
+
+Release 203 shared background full account reads between the watcher's two engine copies but deliberately left guard reads alone (max_age 0 take-profit and
+sell reads, urgent reads): they never wait and never use a cache. They still account for about 350 full reads an hour, and Kalshi still answers some
+balance requests with 429. This change merges guard reads that start at the same moment, without making any sell wait longer than its own read would
+take and without ever using an answer older than the caller needs.
+
+- **Single flight (`gf_enter` / `gf_finish` / `gf_take`, registry in the shared `ACCT_SHARE["gf"]`, lock `ACCT_SHARE["gf_lock"]`).** The first guard read
+  of a kind ("fresh" = max_age 0, "urgent") becomes the leader and sends the request as before. A second guard read of the SAME kind, from either copy,
+  that asks while the leader is still in flight joins it: it waits and uses the leader's answer instead of sending its own four requests.
+- **Freshness.** It joins only if the leader BEGAN no more than `GF_SLACK` (0.5 s, monotonic clock) before the second caller asked, so the answer reflects
+  the account as of the second caller's ask within half a second (a read that is older than that is never joined; the caller leads its own). A
+  read that already finished is never reused. A "since" read and a background read never join (only guard/urgent callers do); fresh and urgent never
+  share with each other. The leader's own cache stamp is the time its read began, unchanged, so nothing is ever re-stamped newer.
+- **Money moves.** The record carries the in-process generation (`ACCT_SHARE["gen"]`, bumped wherever a cache is zeroed because money moved, in either
+  copy) and the cross-process money stamp as they were when the read began. A caller joins only if both are unchanged; a joiner that wakes re-checks both
+  and, if either moved, sends its own read instead. When the other copy's answer is adopted into this copy's cache and positions memory, a move during
+  those writes takes every adopted piece back (the same rule `acct_share_borrow` uses).
+- **Failure.** A leader whose read failed (no bets) gives the joiner the same failed answer (fail closed, no extra request). A leader that raises raises the
+  same error for the joiner. A read the hub held back, or one whose copy could not be made, is never handed over: the joiner sends its own. The joiner's wait
+  is bounded by `GF_WAIT` (3 s, counted from when the leader began, polled in 50 ms slices); it also gives up EARLY and sends its own read the moment the generation or money stamp moves. So a sell check never waits longer than about the time its own read would take. The leader always wakes its joiners (in a `finally`), so there is no hang.
+- **Kill switch `guard_merge_off`** (default False = merging ON; True, junk or an unreadable settings file = every guard read goes out by itself, exactly as before).
+  Registered in the defaults, `SHARED_KEYS`, `WATCHER_SYNCED`, the watcher's `SYNCED` and `SET_KEYS`, `settings.js` and the engine's settings page.
+- **Measure.** The hourly "full account reads this hour" line now ends with "guard reads merged into an in-flight read N" (counts only, no amounts).
+
+**Honest expected reduction.** Only guard reads asked within half a second of a leader that is still reading merge. Of the roughly 350 guard reads an hour, that
+is the share that collide in time (the live loop's tick and a sell or a second tick landing together, or the two copies); measure it on the Air from the new
+counter. It is probably a modest fraction (a tenth to a quarter of guard reads is the plausible range), not a halving. `GF_SLACK` is the one knob: raising it merges more
+and serves slightly older reads, so it was left conservative. Nothing about bet sizes, caps, prices, retries, the cooldown or the background read paths changed.
+
+Tests: `tests/suite/t_guard_merge.py` (real `fetch_account` on two engine copies with a held-open fake read: sharing within and across copies, the slack, money
+moves before the ask, while waiting and during adoption, since/background never join, finished reads never reused, failed/raising/hung/held-back leaders,
+switch off, the hourly line, and 20 mutants including stale-serving, cross-money-move, deadlock and swallowed leader errors).
+
+#### Gold 15-minute round-trip replay and resting-sell quiet-pass report (issue #1304)
+
+**Section:** 15-minute commodity scalp study (measure only) and Resting sells for all positions
+
+Measure-only offline tools. No trading, order, sizing or engine change; no keys; counts and cents only (never a balance).
+
+- `tools/scalp15_roundtrip.py`: the plain per-k view of the existing scalp simulator (`tools/scalp15_report.py` fill model and fees, imported, not copied). For every settled 15-minute window it replays a resting buy plus a resting sell +k (k = 1..`--kmax`, default 10, up to 20; no k is privileged), from minute 4 until 2 minutes are left (not just the window start; first 4 minutes shown as a control), for MAKER entries (rest at the bid) and TAKER entries (pay the ask), YES and the mirrored NO side. Per k it prints attempts, buy fill rate, sell fill rate of the buys, net cents per attempt and per filled round trip, a day-cluster bootstrap interval widened for the 2 x kmax cells tried (Bonferroni), and the optimistic (touch) ceiling beside it. Assumptions are in the docstring and in the output: unknown queue position (conservative model = traded through by 1c, used for every verdict), sells fill only on a later tick, resting orders pay no fee on this fee type (`--maker-coef 0.0175` sensitivity), taker fee `ceil(0.07 x N x P x (1-P) x 100)` per order, the 4-5c taker-in/taker-out price to beat (computed from the fee and the median spread), 5-10 s live samples miss spikes. Verdict per cell and overall: NO EDGE / CANDIDATE / COLLECTING. CANDIDATE is in-sample only, a lead to confirm with the held-out split in `scalp15_report.py`. Small data (under 30 windows or 3 days) prints how many windows and days were seen and gives no verdict; an empty, missing or wrong-shape file degrades to one COLLECTING line.
+- `tools/scalp15_pull.py`: copies `c15_tob` and `c15_result` rows (public quotes and settlements only) for one series from the production Mac into a local sqlite file through `read_prod_logs.py`'s read-only `--source db` access (SELECT pages of 1000, resumable by row id, series name validated against `[A-Z0-9]{2,24}`). No access set up or the Mac asleep: one `RESULT scalp15_pull error ...` line, exit 2.
+- `tools/rts_quiet_report.py`: reads the `resting sells: N quiet passes so far (cause n, ...)` console lines that `rts_quiet_count` prints (plain text or `read_prod_logs.py --json` lines, or `--from-prod`), splits watcher runs where the running total drops, and gives the cause breakdown (`cooldown`, `balance_wait`, `balance_read`, `money_prio`), quiet passes per hour and the share of about 720 passes per hour (`RTS["every"]` 5 s), plus `resting_sell_log` placed / filled / cancelled from a history copy (`--db`, read-only). Verdicts: NO DATA, RARE (share 5% or less, or no quiet line in a log that had other lines), WATCH (5-25%), TUNE PRIORITY (over 25% and money_prio over half of the quiet passes), RATE LIMIT (over 25% but mostly cooldown / balance waits, so priority tuning would not help). Limits stated in the docstring: a line prints only every 20th quiet pass (last total can lag by up to 19), counts alone cannot say TUNE PRIORITY, lost placements are not observable.
+
+Usage against the Air's data: `python3 tools/scalp15_pull.py --out scalp.db --since 7d` then `python3 tools/scalp15_roundtrip.py --db scalp.db`; `python3 tools/read_prod_logs.py --source console --since 1d --limit 500 --json > console.jsonl` then `python3 tools/rts_quiet_report.py --log console.jsonl`.
+
+Tests: `t_scalp15_roundtrip.py` (engine group, synthetic data, no network): planted maker edge (fill rates and +3.0 net per round trip), falling market is NO EDGE, small and empty and missing files, history file byte-identical, pull paging / resume / injection-safe series / no access, quiet-pass parsing, restart split, share and verdict rules, isolation (no order or account path), and break-and-run mutants (interval ignored, small-data guard, any-vs-all NO EDGE, THROUGH removed, restart split, thresholds, series check, resume).
+
+#### Per-game profit line: the profit multiple moves with the game (issue #1306)
+
+**Section:** Selling (bars spring, `harvest_spring` / `harvest_post`, the spring self-brake)
+
+Smart sell's profit multiple (`floor` x cost: 1.5x to start, a league's own 1.2-2.0 once tuned) was the one global number still standing on top of the
+live harvest. A live single the posterior already said to sell could still be refused for not being 1.5x what was paid, and above about 66 cents a
+single could never sell at a profit at all. Now, for a LIVE single that `harvest_post` approves (graduated SELL share, fresh score in play, two-sided
+narrow book, net after the order's rounded fee at least cost, posterior margin), the multiple moves from the league's own number toward the cost floor
+(1.0x cost, `PL["lo"]`) by a share `w = PL["w0"] + (1 - PL["w0"]) * evid` (`w0` 0.5 on day one, 1.0 on full pooled evidence; `evid` is `lv_evidence`, the
+same pooled evidence the live cut and harvest use). `profit_line_floor` is pure and bounded: the result is always in [1.0, the league's own multiple].
+
+The spring self-brake (#1266) shrinks the move: `spring_brake_extra` > 0 scales `w` down to a floor of `PL["brake_keep"]` (25%) of itself at the brake's full
+tightening. The brake adjusts the line; it never switches it off. The sale is tagged in `SPRING_HIT` (so `sell_log.spring` and the brake see it) only when
+the old multiple would NOT have sold it (a pure re-run of `exit_policy` with the old floor).
+
+Never touched: `exit_policy` itself (pure, shared with Smart Buy's simulator and paper passes), the cost floor, Pause, the daily cap, the outer limits, fresh
+score, in play, two-sided book, fail-closed reads. Display (`track=False`), the manual-Sell warning, paper cap passes and "sell more" never see it; only
+the live seller asks. Any error or doubt = the league's own multiple. `harvest_spring` is now a one-line wrapper over the new `harvest_post` (returns the
+posterior dict or None) so the existing q-path is unchanged.
+
+**Kill switch `profit_line_off`** (Settings, default False = on; True, junk, unreadable settings, the backup copy, or the bars spring switched off = the
+league's own multiple), wired in all six places (CFG default, `SHARED_KEYS`, the engine's `WATCHER_SYNCED`, the Settings switch, the watcher's two lists,
+`settings.js`). The proof board's spring card (`spring_brake_view`) carries one plain line about it (`profit_line_words`).
+
+Honest expected effect: the multiple is lowered only where the harvest already approves, and it binds on a large share of the price range, but real profit
+is unmeasured until spring-tagged sales settle. Singles have returned about -15% so far, so nothing on the buy side was loosened.
+
+Tests: `t_profit_line.py` (switch semantics incl. the real settings reader, pure multiple bounds and monotonicity, end-to-end through
+`single_sell_reason`, 600 random states, 13 mutants). `t_bars_spring.py` fakes now keep the profit line off so it still pins the older harvest alone.
+
+#### History size guard: watch the history file and the free disk, prune harder or pause the price recorders (issue #1307)
+
+**Section:** Fair prices and data (hygiene)
+
+The history file can grow to about 1.3 GB at the price recorders' own retention caps and needs about 1.5 GB of headroom. There was no
+watch on its size or on the free disk, and no way to hand freed space back.
+
+What it does (`nfl_combo_planner.py` "History size guard", `watcher/combo_watcher.py` `db_guard_loop`):
+- Every 10 minutes it reads the live size of the history (pages in use, not the file size, so a file that cannot shrink does not stay
+  tripped forever), the file and its write-ahead file, and the free disk. Hourly it logs one plain line: sizes in MB and approximate row
+  counts only, never a balance or an amount.
+- Levels (a level clears only at 90 percent of its line): level 1 "tight" at 1500 MB of history or 2500 MB free or less; level 2 "paused" at
+  2000 MB of history or 1200 MB free or less.
+- Level 1 prunes the recorders' tables to half their own age and row limits, level 2 to a quarter (never below 2 days or 10,000 rows),
+  oldest rows first, in batches of 5000 rows with the history lock released and a short sleep between batches, at most 240 s a pass.
+  Level 2 also pauses new recording in the crypto, alt-crypto, scalp 15-minute and thin-edge recorders (no request and no row).
+  Pruning continues while paused (the guard owns it).
+- Reclaim: a NEW history file is created with incremental space return, and the guard hands freed pages back with sliced
+  `incremental_vacuum` (1000 pages a slice, each its own short write, a sleep between, 120 s budget, skipped when under 500 MB free), then a
+  passive checkpoint. An existing file is not converted (that needs a full VACUUM, which would hold the history lock for minutes, the
+  kind of stall fixed in #1286): it stops growing and reuses freed pages but does not shrink.
+- Settings shows a plain line when the recorders are throttled ("Buying, selling, your limits and your account are not affected"), and a
+  switch "Turn off the disk-space guard for price recorders" (`dbguard_off`, default off = guard on; the six places: CFG, SHARED_KEYS, the
+  engine's synced tuple, the engine switch, the watcher's SYNCED and SET_KEYS, and the Settings toggle).
+
+Trading paths: none touched. The guard deletes only from the ten measure-only recorder tables, pauses only the recorders' own run / write
+functions (the resolvers and the `*_on()` kill-switch functions are unchanged), makes no network call and reads no account. The only
+shared line is in `store_open`: on a brand-new empty history file it sets `pragma auto_vacuum=incremental`; an existing file is unaffected.
+
+Tests: `t_db_guard.py` (levels and hysteresis at exact boundaries, measure, trim scaling / floors / batch size / table whitelist, pause at
+level 2 on every gated recorder, kill switch, tick, reclaim on new and old files, view wording, six-place registration, watcher loop
+survives errors, isolation scans, and 25 mutants).
+
+#### Cross-venue price recorder and report (issue #1308)
+
+**Section:** Cross-venue price recorder (measure only)
+
+Question: does another venue's price lead or beat Kalshi's mid, after fees? This PR only measures. Nothing places an order,
+changes a price, a size, a gate, Pause or a page.
+
+**Recorder (engine `xv_*`, watcher `xvenue_pass` / `xvenue_loop`).** For each NFL, NBA, NHL, college football and college
+basketball game from 6 hours before kickoff to 4 hours after the start (in play), every ~3 minutes per ticker, one row per team
+per venue in the new `xvenue` table: Kalshi's real bid, ask and mid (rows with no two-sided Kalshi price are skipped, unlike
+`pm_shadow`, whose Kalshi column is a no-vig price) beside one other venue's implied chance:
+`polymarket` (a fresh public Gamma read per pass: bid, ask, mid; mid is the bid/ask middle when the spread is 6c or less, else the
+listed price; books under $2,000 liquidity are dropped; before and during the game), `sportsbook` (ESPN/DraftKings, de-vigged) and
+`sharp` (Pinnacle or the odds service), both read from the watcher's CACHED snapshot (pre-game only, no credit, no refresh, age
+unknown). Columns: ts, league, event, ticker, team, market (`winner`; room for spreads and totals later), venue, k_bid, k_ask, k_mid,
+o_bid, o_ask, o_mid, live, mins (negative after the start), result (1 / 0 from Kalshi's own result, -1 never settled after 3 days).
+
+**Safety.** Account-free public GETs only (one Polymarket Gamma GET per league per pass, 10 s apart, client name
+`combo-planner-shadow/1.0 (read-only price research)`, no key, no login, no POST). Kill switch `xvenue_rec_off` (default False =
+recording ON; True, junk or an unreadable settings file = off) registered in all the usual places (CFG, `SHARED_KEYS`,
+`WATCHER_SYNCED`, the settings-page `switch()`, the watcher's two lists, `settings.js`). Retention: at most 120 plans and 360 rows per
+pass, 60 days, 150,000 rows, one short transaction. Yields to `shadow_cooling()`, uses `shadow_jitter()` and `pm_backoff_secs`; the
+Kalshi series read and the Polymarket read both happen with the odds lock released; every failure is swallowed.
+
+**Report (`tools/xvenue_report.py --db ~/combowatch/combo_history.db`).** Read-only (`mode=ro`), no network, no engine import. Per
+venue and for before-game vs in-play: lead/lag (does the gap now predict Kalshi's next move, and the reverse; both read positive on
+noisy mean-reverting prices, so only a clear difference is a lead), Brier score and a 5-bucket calibration table of Kalshi's mid vs
+the other venue's mid against the result with a game-resampled 95% range, and an after-fee out-of-sample trade test (buy YES at the
+ask or NO at 1 - bid when the gap beats fee + 1c slippage + a threshold picked on the oldest 70% of games, applied unchanged to the
+newest 30%, game-resampled range). Final line is one of `COLLECTING`, `NO_EDGE`, `CANDIDATE`; the text says plainly that Kalshi's own
+mid currently beats our models and that `NO_EDGE` is the expected answer (the earlier Polymarket gap study found no gap beyond
+fees). A `CANDIDATE` is a reason to look harder, never a setting change.
+
+**Not done (follow-ups).** The Polymarket US gateway (`gateway.polymarket.us`) answers without a key but its game markets cannot be
+found reliably (most filters are ignored; games sit deep among thousands of futures), so it is not used. Novig and ProphetX need an
+account. Spread and total markets, and a finer than 3 minute cadence for second-level lead/lag, are not recorded.
+
+Tests: `t_xvenue.py` (exact row values, kill switch, budget and prune, isolation and six-place registration, resolver, reader and
+watcher checks, report numbers, and mutants of the engine and the report).
+
+#### Favorite-dip study: does a heavy favorite that falls behind early get priced too low? (issue #1309)
+
+**Section:** Research tools (measure only)
+
+New offline tool `tools/dip_study.py` tests one hypothesis: a heavy pregame favorite (60/65/70/80%+) that falls behind early (the
+opponent scores first, or the favorite trails by N) is priced too low at the dip, so buying there and selling the recovery with a
+resting sell (no wait for resolution) nets a profit after fees. Findings and the honest per-sport verdict are in
+`docs/design/favorite_dip_study.md`.
+
+How it works: `fetch` copies the recorder's settled win markets and their ~1-minute bid/ask/lead paths through the existing
+read-only, credential-scrubbed log window (`tools/read_prod_logs.py` style; only `bp_mkt` and `bp_path`, one SELECT at a time,
+paced under the rate limit, resumable). `espn` pulls public ESPN score timelines (1 request a second, two allowed URL shapes) to put
+a score lead on Kalshi's public 1-minute candles (the cache `tools/kalshi_history_replay.py` fills), which gives years of NBA and
+NFL games instead of three weeks. `report` runs the sweep: favorite threshold x trigger x dip size x entry mode (ask now, next
+ask, resting bid) x sell target x horizon x unfilled policy, with the standard taker fee on entry and on the sell, controls
+(favorites that never trailed, a random in-play moment, a price dip while not behind), game-clustered bootstrap ranges, a
+time-based 70/30 split (best cell chosen on the first 70%, scored on the last 30%), a pre-registered headline cell, and a verdict
+that needs 30 test games, a range above zero and a win over both controls.
+
+Nothing here trades: no keys, no orders, no balances, no engine or watcher change. Local copies live outside the repo
+(`~/dev/research/dip-study`). Tests: `t_dip_study.py` (hand-worked fee, trigger, entry, sell-fill, hold, cut and control cases; the SQL
+allowlist; a fetch with a path longer than one answer, a 429 retry and a rerun; the ESPN team-code split, timeline and URL
+allowlist; an end-to-end world with a built-in edge that must be found and one with none that must not; 16 mutants).
+
+#### 1311: Games / Build / Results design pass (display only)
+
+Audited the three tabs at 390px in dark and light. Tap targets, safe areas, skeleton/empty/error states and themes were already in good shape; the
+gaps were wording and order. No decision logic, gate, setting or data changed.
+
+- **Results:** the user's own bet history now sits right under the profit chart. The learning lab (What's working, Ready to promote, Your edge) follows
+  under a plain "Behind the scenes" heading (`h2.labhd`) with the line "Nothing here moves your money by itself." (`renderResults`, `results.css`).
+- **Build:** plain labels. "Combo cut-off" is "Lowest payout we'll take"; offer numbers read "Our estimate / Your advantage / Pays vs its worth";
+  the route line says "better than fair" instead of "edge"; the Best bets blurb and "Expected" (now "Likely") are plain. The "Look now" button is 44px
+  (`#pblock .btn.acc`).
+- **Games:** the total-points chip uses an up-down arrow instead of a sigma.
+- No count-up animation was added to any dollar amount.
+- Tests: `st_tabs_plain.py` (static guard with mutants), `test_tabs_plain.py` (page test, light and dark); `test_games_polish.py` updated for the arrow.
+
+#### Multi-factor pattern study, measure-only (#1313)
+
+**Section:** Research tooling (nothing here is read by the app, the engine, Full Auto or any money path)
+
+- New `tools/factor_study.py`: for NFL, NBA, soccer and MLB, tests whether pre-game factors (weather, dome, surface, altitude, travel and time zone, rest and back-to-backs, kickoff window, referee tendency, starting pitcher, the toss proxy) move the win chance beyond the market price. Method: Platt recalibration of the market on the earlier 60% of games, time-ordered split (never one date across it), train picks the direction, test is scored once with a one-sided z on the cell minus the other games in the same window, Benjamini-Hochberg q=0.10 over every single and pair cell, a shuffled-flag null (flags moved within season) reported next to the result, an L1 joint model with out-of-sample log-loss gain and bootstrap CI, and a fee check (ask = price + 1c, fee 0.07*p*(1-p), hold to settlement) for survivors only. Referee tendency uses strictly earlier games (`group_excess`).
+- Sample sizes: NFL 5,443 games (sportsbook close) plus 375 with a Kalshi pre-game mid, NBA 8,868 (closing spread), soccer 23,529 (six leagues, 10 seasons, closing odds), MLB 9,712 (Elo baseline, not a market).
+- New `tools/factor_backfill.py`: cached, allowlisted, 1 request/s (`time.sleep`), no keys, no personal data. Open-Meteo archive weather (NFL outdoor games with blank weather, MLB per venue-year), MLB Stats API monthly schedules, football-data.co.uk CSVs. Writes only under `~/dev/research/factor-study/` (about 48 MB), never into the repo.
+- Fixed during review: the first version compared a cell with zero, so a window-wide drift made 8 false survivors in 3 pure-noise worlds. It now compares the cell with the other games in the same window; the same noise worlds give 0.
+- Docs: `docs/FACTOR_CATALOG.md` (every factor, source, coverage, terms, join keys, effort, paid list), `docs/FACTOR_STUDY_RESULTS.md` (aggregates only). Tests: `tests/suite/t_factor_study.py`, `tests/suite/t_factor_backfill.py` (synthetic, no network).
+- Not built: any live use. The one lead (soccer evening kickoffs with a home underdog) is a proposal in the results doc, gated on forward replication.
+
+#### Motion pass 5 (#1316)
+
+Display only. No decision logic, gate, or data changed. Everything new uses transform and opacity only, and is off under reduced motion, `data-motion=off`, and a hidden tab.
+
+| Moment | Before | After |
+|---|---|---|
+| Settled win | a toast and a card stamp | a quiet seal (glow, disc, ring) behind the toast; the card stamp now slams in with a spring. No dollar count-up. |
+| Smart sell executed | sold-at-profit glow animated `box-shadow` / `text-shadow` (paints every frame) | the same glow as an opacity fade of a pseudo-element (compositor only) |
+| New buy arriving | the row simply appeared | a short edge bar and wash on the new row (at most three rows, only for a real new key after a real earlier picture) |
+| Number changes | digits could shift width as they ticked | tabular figures on counting numbers |
+| Loading | skeleton bars | a sweep over the pending bars reusing the existing whitelisted sweep keyframe |
+| Pull to refresh | content snapped back | content eases back in on finish |
+| Empty states | emoji | line icons with the accent gradient, same tile size |
+
+Audited and left alone: tab transitions, `.bar i` width fills, rowpop/rowburst, the check draw and the pull ring (already compositor-friendly), and the skeleton-to-content crossfade (already in polish4/motion7).
+
+Tests: `t_motion_pass5.py` (exact values, static guard, 11 mutants), `test_motion_pass5.py` (390px, dark and light, reduced motion, kill switch).
+
+#### Pool invite hardening (follow-up to #1294)
+
+- `sp_invite_apply`: both new files (key, config) are written before either goes live; the KEY goes live first and the config second, so a crash between them leaves the new key with the old config (harmless), never a new config with a missing key (which would let git fall back to the user's own ssh agent). A config failure puts back exactly what was at the key's name (a hard link `combo_sharedpool.key.old` is made first, so mode, owner or link survive); a bad old key (0644, a link, foreign) therefore stays bad and sync stays fail-closed instead of falling back to the user's ssh agent; if there was no key the new one is removed; if even that fails the message says so instead of "Nothing was changed". The old config is read with O_NOFOLLOW. `.gitignore` covers `*.key.new` and `combo_*.json.new`. Leftover `.new` files are removed on any failure.
+- `import_key_file()` skips `combo_sharedpool.key`, so the pool deploy key is never taken for a Kalshi key.
+- Invite decoding: the base64 part must be strictly URL-safe characters (stray characters were silently skipped); the version must be the integer 1 (`type(d["v"]) is int`); the maker tool's repo pattern is ASCII-only and ends with `\Z` (no trailing newline).
+- Behaviour pinned: a key file open to others (0644) means the nightly analysis returns "no pool", never calls its runner, and its environment carries neither `SSH_AUTH_SOCK` nor `GIT_SSH_COMMAND`.
+- Tests: `tests/suite/t_pool_invite.py` section I plus a mutant for each.
+- The existing config is read without blocking (a FIFO is refused) and an oversized or non-regular config is refused whole rather than treated as empty. `.gitignore` also covers `*.key.old`.
+- `sp_invite_apply` is a thin front door with a non-blocking lock around `_sp_invite_apply`: the page server is threaded and two overlapping saves could end with an ssh config and no key (so git would use the user's own ssh login). A second save while one runs is refused ("Another invite save is in progress").
+- A config that is malformed JSON, not UTF-8 or not an object is refused whole (like an oversized one); only a missing file or a link counts as empty. A stale `combo_sharedpool.key.old` from a crash is removed before the new snapshot; a link at the key's name is snapshotted as a link.
 
 ROADMAP: none
 
