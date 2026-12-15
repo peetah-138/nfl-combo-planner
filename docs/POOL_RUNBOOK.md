@@ -11,11 +11,11 @@ Goal: Pete's Air and one friend share anonymous "what worked" numbers through a 
 ## Pete, on the Air (once)
 1. Keep a git checkout of this repo (the updater does not ship `tools/`). Note its path, for example `~/nfl-combo-planner`.
 2. Make the signing key: `python3 tools/pool_analyze.py --init-key ~/combo_analyst.key` (must end up mode 600; it prints the PUBLIC key, 64 hex characters; the private file never leaves the Air). Copy the public key.
-3. Make the invite: `python3 tools/pool_invite.py --name friend --analyst-pubkey <the 64 hex>`. It writes `~/Desktop/combo-pool-invite-friend.txt` and prints the path, never the key. (The private repo `peetah-138/combo-shared-pool` already exists; do not add anyone as a collaborator.)
+3. Make the invite: `python3 tools/pool_invite.py --name friend --analyst-pubkey <the 64 hex>`. It writes `~/combo-pool-invite-friend.txt` (deliberately not on the Desktop, so iCloud does not copy the key) and prints the path, never the key. (The private repo `peetah-138/combo-shared-pool` already exists; do not add anyone as a collaborator.)
 4. In `~/combowatch/combo_sharedpool.json` on the Air set `"analysis_tool": "<checkout>/tools/pool_analyze.py"` and `"analysis_key": "~/combo_analyst.key"` (use the full path), plus `remote` and `analyst_pubkey` as in `docs/SHARED_POOL.md` step 3.
 5. In Settings, shared pool section, turn on `pool_analysis_host` (this computer only). It runs once a day after 09:00 UTC.
-6. Approve the friend once his first data shows up: the nightly run reports `pending_approval <id>`; check it is his, then `python3 tools/pool_analyze.py --approve <id>`. Until then his data is ignored.
-7. Send him the invite file by AirDrop or iMessage, then delete your copy and the message.
+6. Send him the invite file by AirDrop or iMessage, then delete your copy and the message.
+7. Approve the friend once his first data shows up: the friend's copy shows his pseudonym; on the Air run `python3 tools/pool_analyze.py --pool <pool checkout> --dry-run` to list new ids as `pending_approval <id>` (the status tool only shows a count), check the id matches his, then `python3 tools/pool_analyze.py --approve <id>`. Until then his data is ignored.
 
 ## The friend (no Terminal)
 1. Install the Combo Watcher app as usual and finish the setup wizard.

@@ -84,14 +84,14 @@ def main(argv=None):
     ap.add_argument("--name", required=True, help="a short label for the friend; it only names the deploy key on GitHub")
     ap.add_argument("--analyst-pubkey", required=True, help="the 64-hex PUBLIC key printed by pool_analyze.py --init-key")
     ap.add_argument("--repo", default="peetah-138/combo-shared-pool")
-    ap.add_argument("--out", help="where to write the invite (default ~/Desktop/combo-pool-invite-<name>.txt); must not exist")
+    ap.add_argument("--out", help="where to write the invite (default ~/combo-pool-invite-<name>.txt, outside Desktop/Documents so iCloud does not copy the key); must not exist")
     ap.add_argument("--dry-run", action="store_true", help="make everything but do not call GitHub; writes nothing that stays")
     a = ap.parse_args(argv)
     if not NAME.match(a.name) or not HEX.match(a.analyst_pubkey.strip().lower()) or not REPO.match(a.repo):
         print("RESULT pool_invite ERROR bad --name, --analyst-pubkey or --repo")
         return 2
     pubkey = a.analyst_pubkey.strip().lower()
-    out = os.path.abspath(os.path.expanduser(a.out or "~/Desktop/combo-pool-invite-%s.txt" % a.name))
+    out = os.path.abspath(os.path.expanduser(a.out or "~/combo-pool-invite-%s.txt" % a.name))
     if not a.dry_run and os.path.lexists(out):
         print("RESULT pool_invite ERROR the output file already exists; choose another --out")
         return 2

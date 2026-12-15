@@ -63732,7 +63732,7 @@ def _sp_git(args, cwd, timeout=90, tx=None):
 # pool repo (GitHub cannot limit a key to a folder, nor can any token), and prints a one-line invite. The friend pastes it into Settings; the key is stored
 # owner-only (0600) next to the other private files and is used ONLY through `sp_transport`. Never logged, never shared, never in the pool or the outbox.
 SP_KEY_FILE = "combo_sharedpool.key"
-SP_SSH_REMOTE = re.compile(r"^git@github\.com:[\w.\-]+/[\w.\-]+$")
+SP_SSH_REMOTE = re.compile(r"^git@github\.com:[A-Za-z0-9_.\-]+/[A-Za-z0-9_.\-]+\Z")
 SP_GH_HOST = "github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl\n"     # GitHub's published ed25519 host key (api.github.com/meta)
 SP_INVITE_TAG = "COMBOPOOL1."
 SP_KEY_HEAD, SP_KEY_FOOT = "-----BEGIN OPENSSH PRIVATE KEY-----", "-----END OPENSSH PRIVATE KEY-----"
@@ -64482,7 +64482,7 @@ def _pa_env():
     ok, tx = sp_transport()
     if ok and tx.get("env"):         # the invite's deploy key: the push goes through this key only (no agent, no ssh config)
         env.update(tx["env"])
-    elif os.environ.get("SSH_AUTH_SOCK"):
+    elif ok and os.environ.get("SSH_AUTH_SOCK"):     # a bad key file (ok False) never falls back to the machine's agent
         env["SSH_AUTH_SOCK"] = os.environ["SSH_AUTH_SOCK"]
     return env
 

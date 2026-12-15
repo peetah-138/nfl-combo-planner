@@ -290,6 +290,12 @@ def F():
         ok("F an https pool's analysis environment is unchanged", "GIT_SSH_COMMAND" not in env and env.get("SSH_AUTH_SOCK") == "/tmp/agent.sock")
     finally:
         del os.environ["SSH_AUTH_SOCK"]
+    keyed(mode=0o644); os.environ["SSH_AUTH_SOCK"] = "/tmp/agent.sock"
+    try:
+        ok("F a bad key file never falls back to the machine's ssh agent", "SSH_AUTH_SOCK" not in E._pa_env())
+    finally:
+        del os.environ["SSH_AUTH_SOCK"]
+    ok("F an invite address with a trailing newline is refused", E.sp_invite_decode(raw_invite(dict(GOOD, remote=REMOTE + "\n"))) is None)
     keyed(mode=0o644)
     ok("F the nightly analysis refuses a bad key file (no pool)", E.sp_transport()[0] is False and "not E.sp_transport()[0]" not in ENG and "or not sp_transport()[0]" in ENG)
     ok("F problem line holds words only", E.sp_state().get("problem", "") == "" or SENT not in E.sp_state()["problem"])
