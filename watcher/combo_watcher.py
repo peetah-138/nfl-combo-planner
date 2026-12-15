@@ -22,7 +22,7 @@ ENGINE = os.path.join(HOME, "engine.py")
 CONF = os.path.join(HOME, "watcher.json")
 REPO = "https://raw.githubusercontent.com/peetah-138/nfl-combo-planner/main/"
 NTFY = os.environ.get("COMBOWATCH_NTFY", "https://ntfy.sh")
-WATCHER_VERSION = "2026.12.14.203"
+WATCHER_VERSION = "2026.12.14.204"
 
 # Settings the phone may change on the watcher. Keys and anything else are never accepted.
 SYNCED = ("fast_score_off", "friend_auto_off", "fullslate", "look_ahead_off", "ltt_sizing_off", "pooled_gate_off", "hedge_share_off", "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "bankroll", "ride", "tp_follow", "tp_auto", "tp_ladder", "refresh_secs", "auto_sell", "auto_cap", "flex_sell", "flex_learn", "flex_backstop", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "resting_take_profit", "resting_all_off", "hold_veto_live", "slate_manage_live", "refused_tol_off", "dd_split_gate", "dd_split_gate_off", "slate_feed_off", "slate_manage_live_off", "live_posterior_off", "live_cut_off", "sell_retry_spring_off", "bars_spring_off", "single_nudge_off", "evidence_pacing_off", "cell_skip_off", "balance_prio_off", "bal_share_off", "shared_pool_off", "pool_analysis_off", "pool_analysis_host", "thin_edge_record_off", "crypto_rec_off", "altcrypto_rec_off", "learned_guards", "mkt_hold",
@@ -5036,6 +5036,12 @@ def webapp_main():
                                          share=d.get("share") if d.get("share") is not None else None)   # absent = default ON; a junk value = off (fw_finish)
             log("friend setup finish", "ok" if ok else "refused", "auto on" if extra.get("auto") else "auto off")
             return dict(extra, ok=ok, msg=msg, friend=A.fw_view())
+        if a == "friend_pool_invite":
+            if not local:
+                return {"ok": False, "msg": "For safety, the pool invite can only be entered on the Mac itself, not from a phone."}
+            ok, msg = A.sp_invite_apply(str(d.get("invite", ""))[:9000])
+            log("shared pool invite", "ok" if ok else "refused")      # never the text, never any part of the key
+            return {"ok": ok, "msg": msg}
         if a == "friend_share_set":
             if not local:
                 return {"ok": False, "msg": "For safety, sharing is switched on the Mac itself, not from a phone."}
@@ -6061,6 +6067,7 @@ def te_pass(odds, H, code, now=None):
     with odds.lock:                                         # short: in-memory steps only, no network
         snap = odds.get(code, "", cached=True)
         games, _, _ = H.week_games(markets)
+        games = getattr(H, "te_clean_games", lambda g: g)(games)   # a team beside a draw alone (or two draws) would break attach_fair
         H.attach_fair(games, H.load_book_state(snap))
         return H.te_plan(games, now)
 

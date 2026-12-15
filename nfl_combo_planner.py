@@ -13,7 +13,7 @@ from urllib.parse import quote, unquote
 import requests
 
 SEED = None  # leave as is
-VERSION = "2026.12.14.203"
+VERSION = "2026.12.14.204"
 UPDATE_URL = "https://raw.githubusercontent.com/peetah-138/nfl-combo-planner/main"   # new versions (your GitHub repo)
 
 # Starting values. The settings screen changes these for you and remembers them.
@@ -51135,6 +51135,22 @@ def _te_tables():
     return ok
 
 
+def te_clean_games(games):
+    """Keep only the games the sharp-line attach can price: exactly two teams, plus at most one draw. Soccer is the one 3-way
+    league, and Kalshi can list a team beside a draw with the other team missing (a price outside 2c-98c is dropped) or a draw
+    alone; the attach step reads the other team by index and would run off the end. Such a game cannot be compared with a
+    sharp line anyway, so the recorder leaves it out. Pure; never raises; changes no price, order or other reader's games."""
+    out = {}
+    try:
+        for e, sides in (games or {}).items():
+            teams = [x for x in sides if not x.get("tie")]
+            if len(teams) == 2 and len(sides) - len(teams) <= 1:
+                out[e] = sides
+    except Exception as err:
+        console_note(f"thin edge clean: {type(err).__name__}")
+    return out
+
+
 def te_plan(games, now=None):
     """Pure read of what the engine already holds (call it after attach_fair): one dict per side of every pre-game game in
     the next day whose fair chance came from sportsbook lines. Never fetches, never raises, honours the per-ticker spacing and
@@ -63696,12 +63712,165 @@ def sp_export(now=None):
         return {}
 
 
-def _sp_git(args, cwd, timeout=90):
+def _sp_git(args, cwd, timeout=90, tx=None):
+    """Run system git for the pool. `tx` = the transport from `sp_transport` (the invite's deploy key): when it carries an ssh command, git talks to GitHub ONLY
+    through that command (pinned host key, that one key, no agent, no user ssh config) and no stored login helper is consulted. Without it: unchanged."""
     import subprocess
     env = dict(os.environ, GIT_TERMINAL_PROMPT="0")
-    r = subprocess.run(["git", "-c", "user.name=combo-pool", "-c", "user.email=pool@invalid", "-c", "core.symlinks=false"] + args, cwd=cwd, capture_output=True, text=True,
-                       timeout=timeout, env=env)
+    cfg = []
+    if tx and tx.get("env"):
+        for k in ("SSH_AUTH_SOCK", "GIT_SSH", "GIT_SSH_COMMAND", "GIT_ASKPASS", "SSH_ASKPASS"):
+            env.pop(k, None)
+        env.update(tx["env"])
+        cfg = ["-c", "credential.helper="]
+    r = subprocess.run(["git", "-c", "user.name=combo-pool", "-c", "user.email=pool@invalid", "-c", "core.symlinks=false"] + cfg + args, cwd=cwd, capture_output=True,
+                       text=True, timeout=timeout, env=env)
     return r.returncode == 0, ((r.stdout or "") + (r.stderr or ""))[-300:]
+
+
+# ---- The friend's way in, with no Terminal (issue #1294). Pete runs `tools/pool_invite.py` once: it makes a deploy key that works for the ONE private
+# pool repo (GitHub cannot limit a key to a folder, nor can any token), and prints a one-line invite. The friend pastes it into Settings; the key is stored
+# owner-only (0600) next to the other private files and is used ONLY through `sp_transport`. Never logged, never shared, never in the pool or the outbox.
+SP_KEY_FILE = "combo_sharedpool.key"
+SP_SSH_REMOTE = re.compile(r"^git@github\.com:[A-Za-z0-9_.\-]+/[A-Za-z0-9_.\-]+\Z")
+SP_GH_HOST = "github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl\n"     # GitHub's published ed25519 host key (api.github.com/meta)
+SP_INVITE_TAG = "COMBOPOOL1."
+SP_KEY_HEAD, SP_KEY_FOOT = "-----BEGIN OPENSSH PRIVATE KEY-----", "-----END OPENSSH PRIVATE KEY-----"
+SP_KEY_BODY = re.compile(r"^[A-Za-z0-9+/=\n]+$")
+
+
+def sp_key_path():
+    return os.path.join(HERE, SP_KEY_FILE)
+
+
+def sp_key_state():
+    """'none' (no key file), 'ok', or 'bad'. OK only for a real file (never a link, FIFO or device) owned by this user, closed to group and others, of a
+    sane size, that starts like an OpenSSH private key. The mode is NOT repaired: a loose or foreign file is refused (the invite import always writes 0600)."""
+    import stat as _stat
+    p = sp_key_path()
+    try:
+        fd = os.open(p, os.O_RDONLY | os.O_NOFOLLOW | getattr(os, "O_NONBLOCK", 0))
+    except FileNotFoundError:
+        return "none"
+    except OSError:
+        return "bad"
+    try:
+        st = os.fstat(fd)
+        if not _stat.S_ISREG(st.st_mode) or st.st_uid != os.getuid() or st.st_mode & 0o077 or not 100 <= st.st_size <= 4096:
+            return "bad"
+        with os.fdopen(fd, "rb", closefd=False) as f:
+            head = f.read(len(SP_KEY_HEAD)).decode("ascii", "replace")
+        return "ok" if head == SP_KEY_HEAD else "bad"
+    except Exception:
+        return "bad"
+    finally:
+        os.close(fd)
+
+
+def sp_transport(conf=None):
+    """(ok, tx) for the pool's git. An https or folder pool, or an ssh pool with NO key file here: (True, {}) = exactly the old behaviour. An ssh pool
+    with the invite's key file: tx carries the ssh command (this key only, pinned GitHub host key, no ssh config, no agent, no prompts). A key file that
+    is unusable: (False, {}) = nothing is sent or fetched (fail closed, never a silent fall back to some other login)."""
+    try:
+        conf = conf or sp_conf()
+        if not SP_SSH_REMOTE.match(conf["remote"]):
+            return True, {}
+        ks = sp_key_state()
+        if ks == "none":
+            return True, {}
+        if ks != "ok":
+            return False, {}
+        os.makedirs(sp_home(), exist_ok=True)
+        kh = os.path.join(sp_home(), "known_hosts")
+        cur = ""
+        try:
+            with open(kh, encoding="utf-8") as f:
+                cur = f.read(2000)
+        except OSError:
+            pass
+        if cur != SP_GH_HOST:
+            _fw_write_private(kh + ".new", SP_GH_HOST.encode("ascii"))
+            os.replace(kh + ".new", kh)
+        import shlex
+        ssh = "/usr/bin/ssh" if os.path.exists("/usr/bin/ssh") else "ssh"
+        cmd = " ".join(shlex.quote(x) for x in [ssh, "-F", "/dev/null", "-i", sp_key_path(), "-o", "IdentitiesOnly=yes", "-o", "IdentityAgent=none",
+                                                "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes", "-o", "UserKnownHostsFile=" + kh,
+                                                "-o", "GlobalKnownHostsFile=/dev/null", "-o", "HostKeyAlgorithms=ssh-ed25519", "-o", "ForwardAgent=no",
+                                                "-o", "PasswordAuthentication=no", "-o", "ConnectTimeout=20"])
+        return True, {"env": {"GIT_SSH_COMMAND": cmd}}
+    except Exception:
+        return False, {}
+
+
+def sp_git_ready():
+    """False only on a Mac where `git` is Apple's stub and the developer tools are not installed (the stub would pop an install window every hour)."""
+    try:
+        if sys.platform != "darwin":
+            return True
+        g = shutil.which("git")
+        if g and g != "/usr/bin/git":
+            return True
+        import subprocess
+        return subprocess.run(["/usr/bin/xcode-select", "-p"], capture_output=True, timeout=15).returncode == 0
+    except Exception:
+        return False
+
+
+def sp_invite_decode(text):
+    """PURE. The invite text -> {"remote", "analyst_pubkey", "key"} or None. One line `COMBOPOOL1.<base64url of JSON>`; any whitespace is ignored (a pasted
+    line may wrap). The JSON must hold exactly v, remote (an ssh GitHub address), analyst_pubkey (64 hex) and deploy_key (an OpenSSH private key); anything
+    else is refused whole."""
+    import base64
+    try:
+        t = "".join(str(text or "").split())
+        if len(t) > 8000 or not t.startswith(SP_INVITE_TAG):
+            return None
+        raw = t[len(SP_INVITE_TAG):]
+        d = json.loads(base64.urlsafe_b64decode(raw + "=" * (-len(raw) % 4)).decode("utf-8"))
+        if not isinstance(d, dict) or set(d) != {"v", "remote", "analyst_pubkey", "deploy_key"} or d["v"] != 1 or isinstance(d["v"], bool):
+            return None
+        rem, pub, key = d["remote"], d["analyst_pubkey"], d["deploy_key"]
+        if not all(isinstance(x, str) for x in (rem, pub, key)) or not SP_SSH_REMOTE.match(rem) or len(pub) != 64 or not SP_HEX.match(pub):
+            return None
+        key = key.strip() + "\n"
+        lines = key.split("\n")
+        if len(key) > 3500 or lines[0] != SP_KEY_HEAD or lines[-2] != SP_KEY_FOOT or not SP_KEY_BODY.match("\n".join(lines[1:-2])):
+            return None
+        return {"remote": rem, "analyst_pubkey": pub, "key": key}
+    except Exception:
+        return None
+
+
+def sp_invite_apply(text):
+    """Store the friend's invite: the key (0600, new file, no links followed), then the pool address and the pinned analyst key in combo_sharedpool.json
+    (other fields such as analysis_tool are kept; a folder `dir` is dropped so the pool is unambiguous). Nothing is sent here. Returns (ok, plain message);
+    the message never contains the key. Anything wrong = nothing is changed."""
+    inv = sp_invite_decode(text)
+    if not inv:
+        return False, "That doesn't look like the invite Pete sent. Copy the whole line again, from COMBOPOOL1. to the end."
+    kp, cp = sp_key_path(), os.path.join(HERE, "combo_sharedpool.json")
+    try:
+        old = load_json_dict(cp)
+        old = old if isinstance(old, dict) else {}
+        conf = {k: v for k, v in old.items() if k not in ("dir", "remote", "analyst_pubkey")}
+        conf.update(remote=inv["remote"], analyst_pubkey=inv["analyst_pubkey"])
+        _fw_write_private(kp + ".new", inv["key"].encode("ascii"))
+        os.replace(kp + ".new", kp)
+        _fw_write_private(cp + ".new", json.dumps(conf, sort_keys=True).encode("utf-8"))
+        os.replace(cp + ".new", cp)
+    except Exception as err:
+        print("shared pool: invite not saved (" + type(err).__name__ + ")", flush=True)
+        return False, "Couldn't save the invite on this Mac. Nothing was changed."
+    _GATE_CACHE.clear()
+    msg = "Saved. This Mac can now reach the shared pool."
+    if not sp_git_ready():
+        try:
+            import subprocess
+            subprocess.Popen(["/usr/bin/xcode-select", "--install"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except Exception:
+            pass
+        msg += " Your Mac will now ask to install Apple's developer tools: click Install and wait a few minutes (it is a one-time step; sharing starts by itself afterwards)."
+    return True, msg
 
 
 def _sp_fd_ok():
@@ -63804,13 +63973,22 @@ def sp_sync(now=None, exp=None):
         pseudo = sp_pseudonym()
         out = os.path.join(sp_home(), "outbox")
         if conf["remote"]:
+            tok, tx = sp_transport(conf)
+            if not tok:
+                st["why"] = "the pool key file is not usable"      # fail closed: no fall back to any other login
+                return st
+            if not sp_git_ready():
+                st["why"] = "needs Apple's developer tools (one-time install)"
+                return st
             repo = os.path.join(sp_home(), "repo")
             if not os.path.isdir(os.path.join(repo, ".git")):
-                ok, msg = _sp_git(["clone", "--", conf["remote"], repo], sp_home(), 180)
+                ok, msg = _sp_git(["clone", "--", conf["remote"], repo], sp_home(), 180, tx)
                 if not ok:
                     st["why"] = "can't reach the pool"
                     return st
-            ok, _ = _sp_git(["pull", "--rebase", "--autostash"], repo, 120)
+            elif tx:
+                _sp_git(["remote", "set-url", "origin", conf["remote"]], repo)       # an invite can change the address of an existing copy
+            ok, _ = _sp_git(["pull", "--rebase", "--autostash"], repo, 120, tx)
             if not ok and _sp_git(["rev-parse", "--verify", "-q", "HEAD"], repo)[0]:    # a failed pull is fatal unless the pool is still empty
                 st["why"] = "can't reach the pool"
                 return st
@@ -63841,7 +64019,7 @@ def sp_sync(now=None, exp=None):
                 st["why"] = "couldn't send"
                 return st
             # push whenever a commit exists, not only when something was just staged: an earlier rejected push leaves a local commit that must still go out
-            if _sp_git(["rev-parse", "--verify", "-q", "HEAD"], root)[0] and not _sp_git(["push", "origin", "HEAD"], root, 180)[0]:
+            if _sp_git(["rev-parse", "--verify", "-q", "HEAD"], root)[0] and not _sp_git(["push", "origin", "HEAD"], root, 180, tx)[0]:
                 st["why"] = "couldn't send"
                 return st
         st["sent"] = True
@@ -64076,7 +64254,8 @@ def sp_view(now=None):
             text = "Sharing is on. Pooled numbers from %d planner%s are being used." % (pk["installs"], "" if pk["installs"] == 1 else "s")
         else:
             text = "Sharing is on. No pooled numbers are in use right now, so only your own results count."
-        return {"on": on, "linked": linked, "text": text,
+        prob = st.get("problem") if on and isinstance(st.get("problem"), str) else ""
+        return {"on": on, "linked": linked, "text": text, "problem": prob, "invite": bool(not linked or sp_key_state() == "bad"),
                 "gave": {"at": g.get("at"), "sent": bool(g.get("sent")), "cells": g.get("cells") or [], "ticks": g.get("ticks") or 0, "games": g.get("games") or 0,
                          "week_cells": sum(h.get("cells", 0) for h in hist), "week_ticks": sum(h.get("ticks", 0) for h in hist)},
                 "got": {"at": r.get("at"), "installs": pk["installs"] if pk else 0, "cells_in_pack": len(pk["cells"]) if pk else 0, "skips": skips,
@@ -64085,12 +64264,28 @@ def sp_view(now=None):
         return {"on": False, "linked": False, "text": "", "gave": {}, "got": {}}
 
 
+def sp_note_problem(r):
+    """Keep the last plain-words reason a sync could not run (or clear it on success), for the Settings card. Words only. Never raises."""
+    try:
+        why = "" if r.get("sent") or r.get("why") in ("off", "no pool set up", "sync problem", "") else str(r.get("why"))[:80]
+        s = sp_state()
+        if s.get("problem", "") != why:
+            s["problem"] = why
+            sp_state_save(s)
+    except Exception:
+        pass
+
+
 def sp_tick(now=None):
     """One pass: prepare and send, fetch and check. Never raises, takes none of the money locks, never touches an order."""
     try:
         with SP_RUN["lock"]:      # the nightly analysis (below) holds this too: never two git runs in the pool folder at once
             ex = sp_export(now)
-            return sp_sync(now, ex) if ex else {"sent": False, "got": False, "why": "nothing to share"}
+            if not ex:
+                return {"sent": False, "got": False, "why": "nothing to share"}
+            r = sp_sync(now, ex)
+            sp_note_problem(r)
+            return r
     except Exception:
         return {"sent": False, "got": False, "why": "error"}
 
@@ -64284,7 +64479,10 @@ def _pa_tool_ok(tool, root):
 def _pa_env():
     """A minimal environment for the analysis process: no tokens, no inherited settings; only what python, git and ssh need."""
     env = {"PATH": "/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin:/usr/local/bin", "HOME": os.path.expanduser("~"), "LANG": "C.UTF-8", "GIT_TERMINAL_PROMPT": "0"}
-    if os.environ.get("SSH_AUTH_SOCK"):
+    ok, tx = sp_transport()
+    if ok and tx.get("env"):         # the invite's deploy key: the push goes through this key only (no agent, no ssh config)
+        env.update(tx["env"])
+    elif ok and os.environ.get("SSH_AUTH_SOCK"):     # a bad key file (ok False) never falls back to the machine's agent
         env["SSH_AUTH_SOCK"] = os.environ["SSH_AUTH_SOCK"]
     return env
 
@@ -64329,7 +64527,7 @@ def pa_run(now=None, runner=None):
             res["why"] = "no analysis tool"
         elif not keyf or not _pa_regular(keyf, private=True):
             res["why"] = "no analyst key"
-        elif not root:
+        elif not root or not sp_transport()[0]:
             res["why"] = "no pool"
         if res["why"]:
             _pa_note(res, now, res["why"])

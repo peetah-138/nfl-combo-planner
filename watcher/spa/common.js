@@ -143,13 +143,17 @@ addEventListener('online',()=>netBanner());addEventListener('offline',()=>{S.net
 /* The header tucks (body.hc) only while the page is really scrolled. It is re-read from the page itself (never from a remembered flag) on
    scroll, on every tab switch and every second, so a page that got shorter or was reset without a scroll event can't leave it tucked. */
 function hcSync(){const y=scrollY,cur=document.body.classList.contains('hc'),short=document.documentElement.scrollHeight<=innerHeight+1,want=short?false:cur?y>8:y>40;if(want!==cur)document.body.classList.toggle('hc',want);}
-(()=>{let raf=0;addEventListener('scroll',()=>{if(!raf)raf=requestAnimationFrame(()=>{raf=0;hcSync();});},{passive:true});})();
-/* The tab bar never moves: it is fixed to the bottom of the page, but on iPhones the page's height can stay out of step with what is on
-   screen (after the keyboard closes, after returning to the Home Screen app), which floated the bar above the bottom. Whenever what is
-   visible is taller than the page, the bar is moved down by the difference (--tbo), so it is always flush with the bottom of the screen.
-   A shorter visible area is the keyboard: the bar stays where it is, behind it, as before. */
-function tbSet(vv){const given=!!vv;vv=vv||window.visualViewport;if(!vv)return;const d=Math.round(vv.height+vv.offsetTop-innerHeight),px=d>0&&d<400?d:0;
- /* a drift must show in two readings in a row (a rubber-band at the page's end passes in a moment); a reading handed in (the test) counts at once */
+(()=>{let raf=0;addEventListener('scroll',()=>{if(!raf)raf=requestAnimationFrame(()=>{raf=0;hcSync();tbSet();});},{passive:true});addEventListener('touchend',()=>setTimeout(tbSet,120),{passive:true});})();
+/* The tab bar never moves: it is fixed to the bottom of the page. On iPhones the layout the fixed bar is placed in can go stale (after the
+   keyboard closes, after returning to the Home Screen app, when the address bar collapses mid-scroll) and then the bar floats up the
+   screen with the page showing below it. innerHeight cannot be trusted to notice (it can report the full height while the bar is still
+   placed in the short one), so the bar is MEASURED: where its bottom edge really is (minus the nudge already applied) against the bottom of
+   what is visible. If the bar sits higher, it is moved down by the gap (--tbo), up to most of the screen, so it is always flush with the
+   bottom. A shorter visible area is the keyboard: the bar stays where it is, behind it. A gap must show in two readings in a row (a
+   rubber-band at the page's end passes in a moment); a reading handed in (the test) counts at once. */
+function tbSet(vv){const given=!!vv;vv=vv||window.visualViewport;const bar=document.getElementById('tabbar');if(!bar)return;
+ const vis=getComputedStyle(bar).display!=='none',cur=S.tbo||0,vb=vv?vv.height+vv.offsetTop:innerHeight,cap=Math.round((screen.height||innerHeight)*.7);
+ let px=0;if(vis){const d=Math.round(vb-(bar.getBoundingClientRect().bottom-cur));px=d>=2&&d<=cap?d:0;}
  const ok=px===0||given||S.tbp===px;S.tbp=px;if(!ok)return;
  if(S.tbo!==px){S.tbo=px;document.documentElement.style.setProperty('--tbo',px+'px');}}
 (()=>{const vv=window.visualViewport,f=()=>{tbSet();hcSync();};if(vv){vv.addEventListener('resize',f);vv.addEventListener('scroll',f);}
