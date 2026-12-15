@@ -4340,7 +4340,7 @@ def import_key_file():
     if os.path.exists(KEYFILE):
         return
     for name in sorted(os.listdir(HERE)):
-        if name.lower().endswith((".key", ".pem", ".txt")) and name != os.path.basename(KEYFILE):
+        if name.lower().endswith((".key", ".pem", ".txt")) and name not in (os.path.basename(KEYFILE), SP_KEY_FILE):
             try:
                 with open(os.path.join(HERE, name), encoding="utf-8", errors="ignore") as fh:
                     text = fh.read(20000)
@@ -63736,6 +63736,7 @@ SP_SSH_REMOTE = re.compile(r"^git@github\.com:[A-Za-z0-9_.\-]+/[A-Za-z0-9_.\-]+\
 SP_GH_HOST = "github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl\n"     # GitHub's published ed25519 host key (api.github.com/meta)
 SP_INVITE_TAG = "COMBOPOOL1."
 SP_KEY_HEAD, SP_KEY_FOOT = "-----BEGIN OPENSSH PRIVATE KEY-----", "-----END OPENSSH PRIVATE KEY-----"
+SP_B64URL = re.compile(r"[A-Za-z0-9_-]+\Z", re.ASCII)     # urlsafe_b64decode silently skips stray characters; this refuses them
 SP_KEY_BODY = re.compile(r"^[A-Za-z0-9+/=\n]+$")
 
 
@@ -63826,8 +63827,10 @@ def sp_invite_decode(text):
         if len(t) > 8000 or not t.startswith(SP_INVITE_TAG):
             return None
         raw = t[len(SP_INVITE_TAG):]
+        if not SP_B64URL.match(raw):
+            return None
         d = json.loads(base64.urlsafe_b64decode(raw + "=" * (-len(raw) % 4)).decode("utf-8"))
-        if not isinstance(d, dict) or set(d) != {"v", "remote", "analyst_pubkey", "deploy_key"} or d["v"] != 1 or isinstance(d["v"], bool):
+        if not isinstance(d, dict) or set(d) != {"v", "remote", "analyst_pubkey", "deploy_key"} or type(d["v"]) is not int or d["v"] != 1:
             return None
         rem, pub, key = d["remote"], d["analyst_pubkey"], d["deploy_key"]
         if not all(isinstance(x, str) for x in (rem, pub, key)) or not SP_SSH_REMOTE.match(rem) or len(pub) != 64 or not SP_HEX.match(pub):
@@ -63854,11 +63857,34 @@ def sp_invite_apply(text):
         old = old if isinstance(old, dict) else {}
         conf = {k: v for k, v in old.items() if k not in ("dir", "remote", "analyst_pubkey")}
         conf.update(remote=inv["remote"], analyst_pubkey=inv["analyst_pubkey"])
+        # both new files are written BEFORE either goes live, so a failed write changes nothing; then the config goes live, then the key (a failure
+        # there puts the old config back), which keeps "Nothing was changed" true
         _fw_write_private(kp + ".new", inv["key"].encode("ascii"))
-        os.replace(kp + ".new", kp)
         _fw_write_private(cp + ".new", json.dumps(conf, sort_keys=True).encode("utf-8"))
+        try:
+            with open(cp, "rb") as f:
+                before = f.read()
+        except OSError:
+            before = None
         os.replace(cp + ".new", cp)
+        try:
+            os.replace(kp + ".new", kp)
+        except Exception:
+            try:
+                if before is None:
+                    os.unlink(cp)
+                else:
+                    _fw_write_private(cp + ".new", before)
+                    os.replace(cp + ".new", cp)
+            except Exception:
+                pass
+            raise
     except Exception as err:
+        for leftover in (kp + ".new", cp + ".new"):
+            try:
+                os.unlink(leftover)
+            except OSError:
+                pass
         print("shared pool: invite not saved (" + type(err).__name__ + ")", flush=True)
         return False, "Couldn't save the invite on this Mac. Nothing was changed."
     _GATE_CACHE.clear()

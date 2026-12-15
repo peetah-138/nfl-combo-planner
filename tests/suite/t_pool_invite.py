@@ -9,6 +9,7 @@
 #  E  sp_sync: the kill switch and the friend block still win, a bad key sends nothing, missing developer tools sends nothing, every network git call carries the transport
 #  F  the key never appears in the pool folder, state, view, outbox, git arguments or the analysis environment
 #  G  the maker tool (tools/pool_invite.py) and the registration (watcher action local-only, settings box)
+#  I  hardening: a loose key file stops the nightly analysis cold (runner never called, no agent or ssh command in its environment); invite text, import and key-scan edge cases
 #  H  mutants (each must be caught)
 import os, sys, json, stat, importlib.util, tempfile, traceback, subprocess, io, contextlib
 os.environ["COMBOWATCH_HOME"] = os.path.abspath("wahome")
@@ -355,6 +356,72 @@ def G():
     ok("G the key file name is git- and updater-safe (ignored by the repo)", E.SP_KEY_FILE.endswith(".key") and "*.key" in open(os.path.join(os.environ.get("REPO", "."), ".gitignore")).read())
 
 
+def pa_setup(mode):
+    """A friend's-host-like home: ssh pool with the key file at `mode`, a trusted analysis tool and analyst key, a pool clone folder, host flag on."""
+    h = keyed(mode=mode, extra={})
+    co = os.path.join(h, "co"); os.makedirs(co)
+    tool = os.path.join(co, "pool_analyze.py"); open(tool, "w").write("#!/usr/bin/env python3\n"); os.chmod(tool, 0o644)
+    akey = os.path.join(h, "analyst.key"); open(akey, "w").write("x"); os.chmod(akey, 0o600)
+    os.makedirs(os.path.join(E.sp_home(), "repo", ".git"))
+    json.dump({"remote": REMOTE, "analyst_pubkey": PUB, "analysis_tool": tool, "analysis_key": akey}, open(os.path.join(h, "combo_sharedpool.json"), "w"))
+    json.dump({"pool_analysis_host": True}, open(E.MAIN_SAVED, "w"))
+    return h
+
+
+class PaSpy:
+    def __init__(self):
+        self.calls = []
+
+    def __call__(self, argv, timeout):
+        self.calls.append(argv)
+        return 0, ""
+
+
+def run_loose():
+    """pa_run with the key file at 0644, a SSH agent present; returns (result, runner calls, the environment the tool would get)."""
+    pa_setup(0o644); spy = PaSpy(); os.environ["SSH_AUTH_SOCK"] = "/tmp/agent.sock"
+    try:
+        return E.pa_run(NOW, runner=spy), spy.calls, E._pa_env()
+    finally:
+        del os.environ["SSH_AUTH_SOCK"]
+
+
+def I_():
+    r, calls, env = run_loose()
+    ok("I a 0644 key file: the nightly analysis says no pool and never calls the runner", r["why"] == "no pool" and r["ran"] is False and calls == [], r)
+    ok("I ...and its environment has neither the agent nor the ssh command", "SSH_AUTH_SOCK" not in env and "GIT_SSH_COMMAND" not in env, sorted(env))
+    pa_setup(0o600); spy = PaSpy(); E.pa_run(NOW, runner=spy)
+    ok("I control: with a 0600 key file the same setup reaches the runner", len(spy.calls) == 1, spy.calls)
+    inv = PI.build_invite("peetah-138/combo-shared-pool", PUB, KEYTXT)
+    raw = inv[len(E.SP_INVITE_TAG):]
+    ok("I invite: stray characters inside the base64 are refused (not skipped)", E.sp_invite_decode(E.SP_INVITE_TAG + raw[:20] + "!*!*" + raw[20:]) is None)
+    ok("I invite: the version must be the integer 1 (1.0 refused)", E.sp_invite_decode(E.SP_INVITE_TAG + __import__("base64").urlsafe_b64encode(json.dumps(GOOD).replace('"v": 1', '"v": 1.0').encode()).decode()) is None
+       and E.sp_invite_decode(raw_invite({k: (1.0 if k == "v" else v) for k, v in GOOD.items()})) is None)
+    ok("I maker tool: a repo name with a trailing newline is refused", PI.REPO.match("a/b") and not PI.REPO.match("a/b\n"))
+    ok("I maker tool: non-ASCII digits and letters are refused in a repo name", not PI.REPO.match("\u0663/b"))
+    # the saved key file is not re-imported as a Kalshi key by the folder scan
+    h = keyed(); E.KEYFILE = os.path.join(h, "kalshi_private_key.pem")
+    real_save = E.save_private_key; saved = []
+    E.save_private_key = lambda t: saved.append(t) or True
+    try:
+        open(os.path.join(h, E.SP_KEY_FILE), "w").write("-----BEGIN OPENSSH PRIVATE KEY-----\nx\n-----END OPENSSH PRIVATE KEY-----\n")
+        E.import_key_file()
+        ok("I the pool key file is never taken for a Kalshi key by import_key_file", saved == [], saved)
+        open(os.path.join(h, "other.key"), "w").write("-----BEGIN PRIVATE KEY-----\nx\n-----END PRIVATE KEY-----\n"); E.import_key_file()
+        ok("I control: another .key file in the folder still is imported", len(saved) == 1, saved)
+    finally:
+        E.save_private_key = real_save
+    # a failed save changes nothing: key blocked from becoming live, config untouched, no leftovers
+    h = fresh(); cp = os.path.join(h, "combo_sharedpool.json"); json.dump({"remote": "https://github.com/a/b"}, open(cp, "w")); before = open(cp).read()
+    kp = os.path.join(h, E.SP_KEY_FILE); os.mkdir(kp)      # a folder where the key file goes: replacing it must fail
+    okk, msg = E.sp_invite_apply(inv)
+    ok("I key cannot be put in place: refused, config restored exactly, no .new left", not okk and "Nothing was changed" in msg and open(cp).read() == before and not os.path.exists(kp + ".new") and not os.path.exists(cp + ".new"), (okk, msg))
+    os.rmdir(kp)
+    h = fresh(); cp = os.path.join(h, "combo_sharedpool.json"); os.mkdir(cp)      # the config cannot be written
+    okk, msg = E.sp_invite_apply(inv)
+    ok("I config cannot be put in place: refused and no key file appears", not okk and not os.path.exists(os.path.join(h, E.SP_KEY_FILE)) and not os.path.exists(os.path.join(h, E.SP_KEY_FILE + ".new")), (okk, msg))
+
+
 def H():
     def caught(name, old, new, probe):
         m = mutated(name, old, new)
@@ -437,6 +504,40 @@ def H():
     m = mutated("sp_invite_decode", 'set(d) != {"v", "remote", "analyst_pubkey", "deploy_key"} or ', "")
     ok("H mutant caught: the invite accepts extra fields", m is not None and m(raw_invite(dict(GOOD, extra=1))) is not None)
 
+    # I mutants
+    def pa_probe(src_name, old, new, probe):
+        m = mutated(src_name, old, new)
+        if m is None:
+            ok("H mutant caught: %s %s" % (src_name, old[:40]), False, "mutation did not apply"); return
+        real = getattr(E, src_name); setattr(E, src_name, m)
+        try:
+            ok("H mutant caught: %s %s" % (src_name, old[:40]), probe(*run_loose()))
+        finally:
+            setattr(E, src_name, real)
+    pa_probe("pa_run", "or not sp_transport()[0]", "", lambda r, calls, env: len(calls) > 0 or r["why"] != "no pool")
+    pa_probe("_pa_env", "elif ok and os.environ.get", "elif os.environ.get", lambda r, calls, env: "SSH_AUTH_SOCK" in env)
+    m = mutated("sp_invite_decode", "        if not SP_B64URL.match(raw):\n            return None\n", "")
+    ok("H mutant caught: invite accepts stray base64 characters", m is not None and m(E.SP_INVITE_TAG + PI.build_invite("a/b", PUB, KEYTXT)[len(E.SP_INVITE_TAG):][:20] + "!*!*" + PI.build_invite("a/b", PUB, KEYTXT)[len(E.SP_INVITE_TAG):][20:]) is not None)
+    m = mutated("sp_invite_decode", "type(d[\"v\"]) is not int or d[\"v\"] != 1", "d[\"v\"] != 1")
+    ok("H mutant caught: invite accepts 1.0 or true as the version", m is not None and (m(raw_invite({k: (1.0 if k == "v" else v) for k, v in GOOD.items()})) is not None))
+    m = mutated("import_key_file", "name not in (os.path.basename(KEYFILE), SP_KEY_FILE)", "name != os.path.basename(KEYFILE)")
+    h = keyed(); E.KEYFILE = os.path.join(h, "kalshi_private_key.pem"); real_save = E.save_private_key; got = []
+    E.save_private_key = lambda t: got.append(t) or True
+    try:
+        open(os.path.join(h, E.SP_KEY_FILE), "w").write("-----BEGIN OPENSSH PRIVATE KEY-----\nx\n-----END OPENSSH PRIVATE KEY-----\n")
+        if m:
+            m()
+    finally:
+        E.save_private_key = real_save
+    ok("H mutant caught: import_key_file scans the pool key file", m is not None and got != [])
+    # apply order: config must go live first and be restored if the key cannot follow
+    m = mutated("sp_invite_apply", "                    os.replace(cp + \".new\", cp)\n            except Exception:\n                pass\n            raise", "                    pass\n            except Exception:\n                pass\n            raise")
+    h = fresh(); cp = os.path.join(h, "combo_sharedpool.json"); json.dump({"remote": "https://github.com/a/b"}, open(cp, "w")); before = open(cp).read()
+    os.mkdir(os.path.join(h, E.SP_KEY_FILE))
+    if m:
+        m(PI.build_invite("peetah-138/combo-shared-pool", PUB, KEYTXT))
+    ok("H mutant caught: a failed key placement leaves the new config behind", m is not None and open(cp).read() != before)
 
-for nm, fn in (("A", A), ("B", B), ("C", C), ("D", D), ("E", E_), ("F", F), ("G", G), ("H", H)):
+
+for nm, fn in (("A", A), ("B", B), ("C", C), ("D", D), ("E", E_), ("F", F), ("G", G), ("I", I_), ("H", H)):
     section(nm, fn)
