@@ -357,7 +357,7 @@ api('/api/quit',{}).catch(()=>{});setTimeout(()=>{try{window.close();}catch(e){}
 async function copy(t,b){await api('/api/copy',{text:t});b.textContent='Copied ✓';}
 async function dash(){S.st=await api('/api/state');const s=S.st;$('#steps').innerHTML='';$('#sidefoot').textContent='Combo Watcher '+(s.version?'v'+s.version:'');
 const ts=!!s.tailscale,run=s.running,k=s.kalshi==='ok';
-view(`<h1>Combo Watcher</h1><p class="lead">Your Mac is ${run?'watching your combos and serving your iPhone.':'set up, but the watcher isn\'t running right now.'}</p>
+view(`<h1>Combo Watcher</h1><p class="lead">Your Mac is ${run?(FR?'watching your combos.':'watching your combos and serving your iPhone.'):'set up, but the watcher isn\'t running right now.'}</p>
 <div class="card"><div class="row"><div class="grow"><h3>Watcher</h3><p>${run?'Running'+(s.version?' · v'+s.version:''):'Stopped'}</p></div><span class="pill ${run?'good':'warn'}"><i></i>${run?'Running':'Stopped'}</span></div></div>
 <div class="card"><div class="row"><div class="grow"><h3>Kalshi</h3><p>${k?'Connected':s.kalshi==='trying'?'Retrying the connection':'Not checked yet'}</p></div><span class="pill ${k?'good':'wait'}"><i></i>${k?'Connected':'Checking'}</span></div></div>
 ${FR?'':`<div class="card"><div class="row"><div class="grow"><h3>Tailscale</h3><p>${ts?s.tailscale+' · reachable from your iPhone':'Not signed in: your phone can\'t reach this Mac'}</p></div><span class="pill ${ts?'good':'warn'}"><i></i>${ts?'Connected':'Off'}</span></div></div>`}
@@ -371,7 +371,7 @@ clearTimeout(S.dt);S.dt=setTimeout(()=>{if($('#steps').innerHTML===''&&document.
 async function showCode(){const r=await api('/api/code',{});view(`<h1>Phone pairing code</h1><p class="lead">On your iPhone: planner › Settings › Watcher. You only need this if you're pairing a new phone.</p>
 <div class="card"><div class="code">${esc(r.CODE)}</div><div class="row" style="margin-top:10px"><button class="btn primary" onclick="copy('${esc(r.CODE)}',this)">Copy code</button></div></div>
 <div class="card"><h3>Combo Hub</h3><p>${esc(r.HUB||'')} · passcode ${esc(r.PASS||'')}</p></div>`);foot([{t:'Back',cls:'primary',on:'dash()'}]);}
-function passcode(){view(`<h1>Combo Hub passcode</h1><p class="lead">Needed only on devices other than this Mac and your iPhone's Open Combo Hub link.</p>
+function passcode(){view(`<h1>Combo Hub passcode</h1><p class="lead">Needed only on devices other than this Mac${FR?'':" and your iPhone's Open Combo Hub link"}.</p>
 <div class="card"><label>New passcode</label><input id="np" type="text" placeholder="At least 6 characters"><div class="err" id="perr"></div></div>`);
 foot([{t:'Back',on:'dash()'},{t:'Save',cls:'primary',on:'savePass()'}]);}
 async function savePass(){const r=await api('/api/passcode',{pass:$('#np').value});if(r.ok)dash();else $('#perr').textContent=r.error;}

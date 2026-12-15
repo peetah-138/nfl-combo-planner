@@ -97,6 +97,15 @@ def a_values():
 
 def b_switch_budget():
     reset()
+    E.DBG["level"] = 2
+    try:
+        ok("B paused by the history size guard: nothing is written", E.xv_write(E.xv_plan(games(), SNAP, NOW), POLY, NOW) == 0 and rows() == [])
+        asked_p = []
+        E.requests.get = lambda *a, **k: asked_p.append(1) or FakeResp([])
+        ok("B paused by the history size guard: the Polymarket read makes no request", E.xv_poly_read("nba", NOW) == [] and asked_p == [])
+    finally:
+        E.DBG["level"] = 0
+        E.requests.get = REAL_GET
     ok("B default is ON (CFG False, no file)", E.CFG["xvenue_rec_off"] is False and E.xv_on() is True)
     for body, want, nm in ((False, True, "false"), (True, False, "true"), ("{junk", False, "unreadable"), ('{"xvenue_rec_off": "no"}', False, "junk value"),
                            ({"xvenue_rec_off": 0}, True, "0 clean false")):
@@ -152,6 +161,9 @@ def c_isolation():
     outside = ENG.replace(blk, "")
     code = "\n".join(l for l in blk.split("\n") if not l.lstrip().startswith("#"))
     outside_code = re.sub(r"[^\n]*xvenue_rec_off[^\n]*", "", outside)
+    n_spec = len(re.findall(r'\("xvenue", "ts", XVE\["keep_days"\], XVE\["max_rows"\], ""\)', outside_code))
+    ok("C the only outside mention is the history size guard's one prune line (and the pause gate in the block)", n_spec == 1, n_spec)
+    outside_code = re.sub(r'[^\n]*\("xvenue", "ts", XVE\["keep_days"\], XVE\["max_rows"\], ""\)[^\n]*', "", outside_code)
     ok("C the engine outside the block never mentions the table or its functions", not re.search(r"\bxvenue\b|\bxv_(on|plan|write|resolve|rows|poly_read|poly_games)\b|\bXVE\b|_xv_tables|_xv_same", outside_code))
     ok("C inside the block only the resolver's lookup and the prune's subquery read the table", len(re.findall(r"select[^\"']*from xvenue", code, re.I)) == 2)
     ok("C it never writes another table", not re.search(r"(insert|update|delete)[^\n\"']*(price_path|sig_|live_fairs|closes|bp_|panel|quotes|pm_shadow|thin_edge)", code, re.I))
@@ -426,6 +438,10 @@ def g_mutants():
     caught("resolver marks yes as 0", "xv_resolve", "(1 if out == \"yes\" else 0, t)", "(0 if out == \"yes\" else 1, t)", lambda: (
         E.xv_write(E.xv_plan(games(), SNAP, NOW), POLY, NOW), setattr(E, "fetch_results", lambda tk: {EV + "-LAL": "yes"}), E.xv_resolve(NOW + 8 * 3600),
         {x["ticker"]: x["result"] for x in rows()}[EV + "-LAL"] != 1)[3])
+    caught("write ignores the history size guard's pause", "xv_write", "or not dbg_record_ok()", "",
+           lambda: (E.DBG.update(level=2), E.xv_write(E.xv_plan(games(), SNAP, NOW), POLY, NOW) > 0, E.DBG.update(level=0))[1])
+    caught("Polymarket read ignores the history size guard's pause", "xv_poly_read", "or not dbg_record_ok()", "",
+           _paused_read_asks)
     caught("resolver ignores the switch", "xv_resolve", "if not xv_on() or", "if", _off_resolve_asks)
     caught("thin books accepted", "xv_poly_games", 'liq < XVE["min_liq"]', "False", lambda: _poly_len(mkt(liq=10)) > 0)
     caught("wide spread trusted as mid", "xv_poly_games", 'ask - bid <= XVE["max_spread"]', "True", lambda: abs(_poly_first(mkt(bid=0.40, ask=0.60, pa=0.52))[4] - 0.52) > 1e-9)
@@ -476,6 +492,19 @@ def _poly_len(m):
 
 def _poly_first(m):
     return _poly_with(m)[0]
+
+
+def _paused_read_asks():
+    """True when a Polymarket read still reaches out while the history size guard has paused the recorders."""
+    asked = []
+    E.DBG["level"] = 2
+    E.requests.get = lambda *a, **k: asked.append(1) or FakeResp([])
+    try:
+        E.xv_poly_read("nba", NOW)
+    finally:
+        E.DBG["level"] = 0
+        E.requests.get = REAL_GET
+    return bool(asked)
 
 
 def _off_resolve_asks():
