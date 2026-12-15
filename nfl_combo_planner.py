@@ -68,6 +68,7 @@ CFG = {
     "crypto_rec_off": False,   # KILL SWITCH for the crypto minute recorder (MEASURE ONLY): default False = recording ON; True, junk or an unreadable settings file = no request, no row. About once a minute (faster near expiry) Kalshi's public bid/ask/size for BTC and ETH threshold markets beside the public Coinbase spot price, to measure whether cryptofair's fair price beats the market after fees; nothing decides from it.
     "altcrypto_rec_off": False,   # KILL SWITCH for the Solana/XRP ladder recorder (MEASURE ONLY, issue #1279): default False = recording ON; True, junk or an unreadable settings file = no request, no row
     "dbguard_off": False,   # KILL SWITCH for the history size guard (HYGIENE, issue #1307): default False = guard ON (prunes the measure-only recorders harder and pauses them when the history or the free disk crosses a line); True, junk or an unreadable settings file = guard off (no pause, no extra pruning, no reclaim). Never touches trading.
+    "xvenue_rec_off": False,   # KILL SWITCH for the cross-venue price recorder (MEASURE ONLY, issue #1308): default False = recording ON; True, junk or an unreadable settings file = no request, no row. Kalshi bid/ask/mid beside Polymarket's public price and the sportsbook and sharp lines the app already holds, to measure whether another venue leads or beats Kalshi after fees; nothing decides from it.
     "polymarket_shadow": True,   # record-only Kalshi vs Polymarket price log (public read-only data; nothing decides from it); false = off
     "nonsports_shadow": True,   # paper-only Bitcoin daily / weekly gas ladder log (public Kalshi prices + settled result; no orders, nothing decides from it); false = off
     "scalp15_record_off": False,   # KILL SWITCH for the 15-minute commodity top-of-book scalp recorder (MEASURE ONLY): default False = recording ON; True, junk or an unreadable settings file = no rows. Public Kalshi bid/ask and sizes every 5-10 s into the commodity-15 top-of-book table; places no order, nothing decides from it.
@@ -338,7 +339,7 @@ PRIMARY_SPORTS = ("nfl", "nba", "nhl", "ncaaf")        # on the sport picker; th
 def sport_rule(ticker, key, default):
     """A betting rule for the sport this pick is in (e.g. soccer's draw-aware thresholds)."""
     return (LEAGUES.get(ticker_sport(ticker)) or LG()).get(key, default)
-SHARED_KEYS = ("fast_score_off", "friend_auto_off", "fullslate", "look_ahead_off", "ltt_sizing_off", "pooled_gate_off", "hedge_share_off", "kalshi_key_id", "odds_key", "bankroll", "auto_cash", "cash_every", "ride", "tp_follow", "tp_auto", "tp_ladder", "watcher_code", "auto_sell", "auto_cap", "flex_sell", "flex_learn", "flex_backstop", "auto_hedge", "hedge_cap", "prefer_hedge", "size_auto", "notify_value", "notify_price", "notify_cash", "notify_news", "killer_mode", "maker_mode", "hub_ui", "refresh_secs", "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "panel_live", "line_model", "tp_v2", "panel_rank_dollars", "idea_bar_strict", "smart_buy_gate", "ideas_shown", "knobs_live", "learned_guards", "mkt_hold", "stop_loss_mode", "overlap_guard", "overlap_n", "overlap_pct", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "resting_take_profit", "resting_all_off", "hold_veto_live", "slate_manage_live", "refused_tol_off", "dd_split_gate", "dd_split_gate_off", "slate_feed_off", "slate_manage_live_off", "live_posterior_off", "live_cut_off", "sell_retry_spring_off", "bars_spring_off", "profit_line_off", "single_nudge_off", "evidence_pacing_off", "cell_skip_off", "balance_prio_off", "bal_share_off", "shared_pool_off", "pool_analysis_off", "pool_analysis_host", "thin_edge_record_off", "crypto_rec_off", "altcrypto_rec_off", "dbguard_off")
+SHARED_KEYS = ("fast_score_off", "friend_auto_off", "fullslate", "look_ahead_off", "ltt_sizing_off", "pooled_gate_off", "hedge_share_off", "kalshi_key_id", "odds_key", "bankroll", "auto_cash", "cash_every", "ride", "tp_follow", "tp_auto", "tp_ladder", "watcher_code", "auto_sell", "auto_cap", "flex_sell", "flex_learn", "flex_backstop", "auto_hedge", "hedge_cap", "prefer_hedge", "size_auto", "notify_value", "notify_price", "notify_cash", "notify_news", "killer_mode", "maker_mode", "hub_ui", "refresh_secs", "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "panel_live", "line_model", "tp_v2", "panel_rank_dollars", "idea_bar_strict", "smart_buy_gate", "ideas_shown", "knobs_live", "learned_guards", "mkt_hold", "stop_loss_mode", "overlap_guard", "overlap_n", "overlap_pct", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "resting_take_profit", "resting_all_off", "hold_veto_live", "slate_manage_live", "refused_tol_off", "dd_split_gate", "dd_split_gate_off", "slate_feed_off", "slate_manage_live_off", "live_posterior_off", "live_cut_off", "sell_retry_spring_off", "bars_spring_off", "profit_line_off", "single_nudge_off", "evidence_pacing_off", "cell_skip_off", "balance_prio_off", "bal_share_off", "shared_pool_off", "pool_analysis_off", "pool_analysis_host", "thin_edge_record_off", "crypto_rec_off", "altcrypto_rec_off", "xvenue_rec_off", "dbguard_off")
 
 
 def next_league():
@@ -13852,7 +13853,7 @@ def autosell_pass():
 # ---- the Raspberry Pi watcher (see watcher/combo_watcher.py) ----
 NTFY = "https://ntfy.sh"
 WATCHER_SYNCED = ("fast_score_off", "friend_auto_off", "hedge_share_off", "bankroll", "ride", "tp_follow", "tp_auto", "tp_ladder", "refresh_secs", "auto_sell", "auto_cap",
-                  "flex_sell", "flex_learn", "flex_backstop", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "fullslate", "look_ahead_off", "ltt_sizing_off", "pooled_gate_off", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "resting_take_profit", "resting_all_off", "hold_veto_live", "slate_manage_live", "refused_tol_off", "dd_split_gate", "dd_split_gate_off", "slate_feed_off", "slate_manage_live_off", "live_posterior_off", "live_cut_off", "sell_retry_spring_off", "bars_spring_off", "profit_line_off", "single_nudge_off", "evidence_pacing_off", "cell_skip_off", "balance_prio_off", "bal_share_off", "shared_pool_off", "pool_analysis_off", "pool_analysis_host", "thin_edge_record_off", "crypto_rec_off", "altcrypto_rec_off", "dbguard_off", "learned_guards", "mkt_hold",
+                  "flex_sell", "flex_learn", "flex_backstop", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "fullslate", "look_ahead_off", "ltt_sizing_off", "pooled_gate_off", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "resting_take_profit", "resting_all_off", "hold_veto_live", "slate_manage_live", "refused_tol_off", "dd_split_gate", "dd_split_gate_off", "slate_feed_off", "slate_manage_live_off", "live_posterior_off", "live_cut_off", "sell_retry_spring_off", "bars_spring_off", "profit_line_off", "single_nudge_off", "evidence_pacing_off", "cell_skip_off", "balance_prio_off", "bal_share_off", "shared_pool_off", "pool_analysis_off", "pool_analysis_host", "thin_edge_record_off", "crypto_rec_off", "altcrypto_rec_off", "xvenue_rec_off", "dbguard_off", "learned_guards", "mkt_hold",
                   "auto_hedge", "hedge_cap", "prefer_hedge", "notify_value", "notify_price", "notify_cash", "notify_news",
                   "killer_mode", "maker_mode", "accept_pct", "size_min", "size_max", "budget", "include_live", "live_min",
                   "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "panel_live", "line_model",
@@ -18374,6 +18375,7 @@ def settings_page(all_games, days, counts):
                         + switch("crypto_rec_off", "Turn OFF the crypto price recorder (otherwise the app notes, about once a minute, Kalshi's public buy and sell prices for the Bitcoin and Ether above-or-below markets beside the public Bitcoin and Ether price, only to measure whether any gap survives fees; it never buys, sells or changes a limit, and stores nothing about your account)")
                         + switch("altcrypto_rec_off", "Turn OFF the Solana and XRP price recorder (otherwise the app notes, about every minute and a half, Kalshi's public buy and sell prices for the Solana and XRP above-or-below markets beside the public Solana and XRP price, only to measure whether any gap survives fees; it never buys, sells or changes a limit, and stores nothing about your account)")
                         + switch("dbguard_off", "Turn OFF the history size guard (otherwise, when the saved price history gets very large or the Mac runs low on free space, the price recorders keep a shorter history and then pause until there is room; it never touches buying, selling, your limits or your account)")
+                        + switch("xvenue_rec_off", "Turn OFF the cross-venue price recorder (otherwise the app notes, every few minutes around each game, Kalshi's buy and sell prices beside Polymarket's public price and the sportsbook lines it already holds, only to measure whether another venue leads or beats Kalshi after fees; it never buys, sells or changes a limit)")
                         + switch("shared_pool_off", "Turn OFF sharing (otherwise this planner and the other one swap anonymous what-worked counts, per league and bet type, plus public-market prices; nothing about your account, money, bets or who you are ever leaves, and the pooled numbers can only make Full auto leave out more losing bet types, never buy more)")
                         + switch("pool_analysis_off", "Turn OFF the nightly pool analysis (otherwise, on the one computer set as the analysis host, a low-priority job runs once a day: it reads the shared pool's counts, signs the day's analysis and puts it back for both planners; with this on it never runs and the last analysis simply expires; it can only make Full auto leave out more losing bet types)")
                         + switch("pool_analysis_host", "This computer runs the nightly pool analysis (leave OFF unless you are the one analyst: it needs the analyst key and the analysis tool on this computer, otherwise it does nothing)")
@@ -51163,6 +51165,233 @@ def pm_shadow_resolve(now=None, limit=50):
         return n
     except Exception as err:
         console_note(f"polymarket shadow resolve: {type(err).__name__}")
+        return 0
+
+
+# ================================================================ Cross-venue price recorder (measure only, issue #1308)
+# docs/design/new_profit_surfaces.md rank 2. Beside Kalshi's REAL bid, ask and mid for each winner market, note another venue's
+# implied price for the same team over time, in `xvenue`: Polymarket's public market data (bid/ask/mid, a fresh read per pass,
+# pre-game and in-play) and the sportsbook (ESPN/DraftKings) and sharp lines the watcher's snapshot already holds (cached, pre-game
+# only: no credit, no refresh). Account-free public GETs only, no key, no order. NOTHING reads the table except
+# tools/xvenue_report.py (read-only) and the resolver below: no decision, order, gate, sizing or page. Every failure is swallowed.
+# Prices are fractions of 1. Kill switch `xvenue_rec_off` (default False = recording ON; True, junk or an unreadable settings
+# file = off). Write budget: one row per ticker per venue per `every` seconds, at most `pass_rows` rows per pass, 60 days / 150,000 rows.
+XVE = {"leagues": ("nfl", "nba", "nhl", "ncaaf", "ncaamb"),
+       "pre": 6 * 3600,           # a game kicking off within this many seconds gets rows
+       "post": 4 * 3600,          # ... and one that started up to this long ago (in play)
+       "every": 150,              # at least this many seconds between two rows for the same ticker and venue
+       "gap": 10,                 # at least this many seconds between two Polymarket reads
+       "timeout": 6, "max_spread": 0.06, "min_liq": 2000,
+       "pass_rows": 120, "keep_days": 60, "max_rows": 150_000,
+       "ua": "combo-planner-shadow/1.0 (read-only price research)",   # one polite client name, no personal details
+       "last": {}, "last_req": 0.0, "tbl": None}
+
+
+def xv_on():
+    """Recording is allowed: the kill switch `xvenue_rec_off` reads a clean False/missing. Unreadable settings = off."""
+    try:
+        return kill_allows("xvenue_rec_off") is True
+    except Exception:
+        return False
+
+
+def _xv_tables():
+    db = STORE.get("db")
+    if db is None or XVE["tbl"] is db:
+        return db is not None
+    ok = store_x("create table if not exists xvenue(id integer primary key, ts real, league text, event text, ticker text, "
+                 "team text, market text, venue text, k_bid real, k_ask real, k_mid real, o_bid real, o_ask real, o_mid real, "
+                 "live integer, mins real, result integer)") is not None
+    ok = store_x("create index if not exists xvenue_t on xvenue(ticker, ts)") is not None and ok
+    ok = store_x("create index if not exists xvenue_ts on xvenue(ts)") is not None and ok
+    ok = store_x("create index if not exists xvenue_res on xvenue(result)") is not None and ok
+    if ok:
+        XVE["tbl"] = db
+    return ok
+
+
+def xv_poly_games(code, timeout=6, headers=None):
+    """Polymarket's public two-way game markets for a league: [(name A, name B, bid A, ask A, mid A)]. A GET only, no key.
+    Mid is the bid/ask middle when the spread is at most XVE max_spread, else the listed price. [] on any failure."""
+    out = []
+    try:
+        for tag in POLY_TAGS.get(code, []):
+            try:
+                r = requests.get("https://gamma-api.polymarket.com/events", timeout=timeout,
+                                 params={"tag_slug": tag, "closed": "false", "active": "true", "limit": 200},
+                                 **({"headers": headers} if headers else {}))
+                evs = r.json() if r.ok else []
+            except (requests.RequestException, ValueError):
+                evs = []
+            for ev in evs if isinstance(evs, list) else []:
+                for m in ev.get("markets") or []:
+                    if m.get("sportsMarketType") not in (None, "moneyline") or m.get("closed"):
+                        continue
+                    try:
+                        names, prices = json.loads(m.get("outcomes") or "[]"), json.loads(m.get("outcomePrices") or "[]")
+                        liq = float(m.get("liquidityNum") or m.get("liquidity") or 0)
+                        bid, ask = m.get("bestBid"), m.get("bestAsk")
+                        bid = float(bid) if bid is not None else None
+                        ask = float(ask) if ask is not None else None
+                        listed = float(prices[0])
+                    except (TypeError, ValueError, IndexError):
+                        continue
+                    if len(names) != 2 or len(prices) != 2 or liq < XVE["min_liq"] or "yes" in (str(names[0]).lower(), str(names[1]).lower()):
+                        continue
+                    two = bid and ask and 0 < bid <= ask < 1
+                    p = (bid + ask) / 2 if two and ask - bid <= XVE["max_spread"] else listed
+                    if 0.02 < p < 0.98:
+                        out.append((str(names[0]), str(names[1]), bid if two else None, ask if two else None, p))
+            if out:
+                break
+    except Exception as err:
+        console_note(f"xvenue poly read: {type(err).__name__}")
+        return []
+    return out
+
+
+def xv_poly_read(code, now=None):
+    """Polymarket's public game prices for a league with a global rate limit. [] when off, too soon or on any failure.
+    Call it OFF the odds lock."""
+    try:
+        now = now or time.time()
+        if not xv_on() or now - XVE["last_req"] < XVE["gap"]:
+            return []
+        XVE["last_req"] = now
+        return xv_poly_games(code, timeout=XVE["timeout"], headers={"User-Agent": XVE["ua"], "Accept": "application/json"})
+    except Exception as err:
+        console_note(f"xvenue read: {type(err).__name__}")
+        return []
+
+
+def xv_plan(games, snap, now=None):
+    """Pure read of what the engine already holds (call it after attach_fair): one dict per side of every two-way game
+    that is within the window (before kickoff or in play) and has a Kalshi bid and ask. `books` is the cached sportsbook and
+    sharp price for the team (pre-game only). Never fetches, never raises; honours the per-ticker spacing and the row budget."""
+    out = []
+    try:
+        now = now or time.time()
+        parts = (snap or {}).get("parts") or {}
+        for e, sides in (games or {}).items():
+            if len(sides) != 2 or any(x.get("tie") for x in sides):
+                continue
+            try:
+                kt = dt.datetime.fromisoformat(str(KICKOFF.get(e)).replace("Z", "+00:00")).timestamp()
+            except ValueError:
+                continue
+            if kt - now > XVE["pre"] or now - kt > XVE["post"]:
+                continue
+            for i, s in enumerate(sides):
+                lg = ticker_sport(s.get("ticker"))
+                if lg not in XVE["leagues"] or not s.get("p"):
+                    continue
+                bid = s.get("bid")
+                if not (isinstance(bid, (int, float)) and 0 < bid <= s["p"] < 1):
+                    continue                      # no real two-sided Kalshi price: nothing honest to compare
+                if now - XVE["last"].get(s["ticker"], 0) < XVE["every"]:
+                    continue
+                name = s.get("book_name") or s.get("pick")
+                opp = sides[1 - i].get("book_name") or sides[1 - i].get("pick")
+                pre = kt > now
+                pp = (parts.get(name) or {}) if pre else {}
+                sharp = pp.get("pinnacle") if pp.get("pinnacle") is not None else pp.get("odds service")
+                books = {}
+                if pp.get("sportsbook") is not None:
+                    books["sportsbook"] = round(pp["sportsbook"], 4)
+                if sharp is not None:
+                    books["sharp"] = round(sharp, 4)
+                out.append({"kt": kt, "league": lg, "event": e, "ticker": s["ticker"], "team": name, "opp": opp,
+                            "k_bid": round(bid, 4), "k_ask": round(s["p"], 4), "k_mid": round((bid + s["p"]) / 2, 4),
+                            "books": books, "live": 0 if pre else 1, "mins": round((kt - now) / 60, 1)})
+        out.sort(key=lambda r: abs(r["mins"]))
+        return out[:XVE["pass_rows"]]
+    except Exception as err:
+        console_note(f"xvenue plan: {type(err).__name__}")
+        return []
+
+
+def _xv_same(a, b):
+    a, b = norm_team(a), norm_team(b)
+    return bool(a and b and (a == b or a.endswith(" " + b) or b.endswith(" " + a)))
+
+
+def xv_rows(plan, poly, now):
+    """Pure: the table rows for a plan and Polymarket's games (venue rows per ticker). Never raises."""
+    rows = []
+    try:
+        for r in plan:
+            base = (now, r["league"], r["event"], r["ticker"], r["team"], "winner")
+            tail = (r["k_bid"], r["k_ask"], r["k_mid"])
+            end = (r["live"], r["mins"])
+            for venue, v in (r.get("books") or {}).items():
+                rows.append(base + (venue,) + tail + (None, None, v) + end)
+            for na, nb, bid, ask, mid in poly or []:
+                if _xv_same(na, r["team"]) and (not r.get("opp") or _xv_same(nb, r["opp"])):
+                    ob, oa, om = bid, ask, mid
+                elif _xv_same(nb, r["team"]) and (not r.get("opp") or _xv_same(na, r["opp"])):
+                    ob, oa, om = (1 - ask if ask else None), (1 - bid if bid else None), 1 - mid
+                else:
+                    continue
+                rows.append(base + ("polymarket",) + tail + (None if ob is None else round(ob, 4), None if oa is None else round(oa, 4),
+                                                           round(om, 4)) + end)
+                break
+    except Exception as err:
+        console_note(f"xvenue rows: {type(err).__name__}")
+    return rows
+
+
+def xv_write(plan, poly, now=None):
+    """Store the plan's rows in one short transaction. Returns rows written; never raises."""
+    try:
+        if not plan or not STORE.get("db") or not xv_on() or not _xv_tables():
+            return 0
+        now = now or time.time()
+        rows = xv_rows(plan[:XVE["pass_rows"]], poly, now)[:XVE["pass_rows"] * 3]
+        if not rows:
+            return 0
+        with _SLOCK:
+            db = STORE["db"]
+            db.execute("begin")
+            try:
+                db.executemany("insert into xvenue(ts, league, event, ticker, team, market, venue, k_bid, k_ask, k_mid, o_bid, "
+                               "o_ask, o_mid, live, mins) values(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", rows)
+                db.execute("delete from xvenue where ts < ?", (now - XVE["keep_days"] * 86400,))
+                db.execute("delete from xvenue where id <= (select max(id) from xvenue) - ?", (XVE["max_rows"],))
+                db.execute("commit")
+            except Exception:
+                db.execute("rollback")
+                raise
+        for t in {r[3] for r in rows}:
+            XVE["last"][t] = now
+        if len(XVE["last"]) > 5000:               # bounded memory: forget the oldest spacing marks
+            for t in sorted(XVE["last"], key=XVE["last"].get)[:2500]:
+                XVE["last"].pop(t, None)
+        return len(rows)
+    except Exception as err:
+        console_note(f"xvenue write: {type(err).__name__}")
+        return 0
+
+
+def xv_resolve(now=None, limit=50):
+    """Mark rows of finished games won (1) or lost (0) from Kalshi's own settled results (-1 never settled after 3 days)."""
+    try:
+        if not xv_on() or not STORE.get("db") or not _xv_tables():
+            return 0
+        now = now or time.time()
+        tk = [r["ticker"] for r in store_rows("select ticker from xvenue where result is null and ts < ? group by ticker "
+                                              "having max(ts + coalesce(mins, 0) * 60) < ? order by max(ts) desc limit ?",
+                                              (now - 4 * 3600, now - 4 * 3600, limit))]
+        res = fetch_results(tk) if tk else {}
+        n = 0
+        for t, out in res.items():
+            if out in ("yes", "no"):
+                store_x("update xvenue set result=? where ticker=?", (1 if out == "yes" else 0, t))
+                n += 1
+        store_x("update xvenue set result=-1 where result is null and ts < ? and ts + coalesce(mins, 0) * 60 < ?",
+                (now - 3 * 86400, now - 3 * 86400))
+        return n
+    except Exception as err:
+        console_note(f"xvenue resolve: {type(err).__name__}")
         return 0
 
 

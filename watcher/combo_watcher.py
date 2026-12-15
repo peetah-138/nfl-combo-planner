@@ -25,7 +25,7 @@ NTFY = os.environ.get("COMBOWATCH_NTFY", "https://ntfy.sh")
 WATCHER_VERSION = "2026.12.14.204"
 
 # Settings the phone may change on the watcher. Keys and anything else are never accepted.
-SYNCED = ("fast_score_off", "friend_auto_off", "fullslate", "look_ahead_off", "ltt_sizing_off", "pooled_gate_off", "hedge_share_off", "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "bankroll", "ride", "tp_follow", "tp_auto", "tp_ladder", "refresh_secs", "auto_sell", "auto_cap", "flex_sell", "flex_learn", "flex_backstop", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "resting_take_profit", "resting_all_off", "hold_veto_live", "slate_manage_live", "refused_tol_off", "dd_split_gate", "dd_split_gate_off", "slate_feed_off", "slate_manage_live_off", "live_posterior_off", "live_cut_off", "sell_retry_spring_off", "bars_spring_off", "profit_line_off", "single_nudge_off", "evidence_pacing_off", "cell_skip_off", "balance_prio_off", "bal_share_off", "shared_pool_off", "pool_analysis_off", "pool_analysis_host", "thin_edge_record_off", "crypto_rec_off", "altcrypto_rec_off", "dbguard_off", "learned_guards", "mkt_hold",
+SYNCED = ("fast_score_off", "friend_auto_off", "fullslate", "look_ahead_off", "ltt_sizing_off", "pooled_gate_off", "hedge_share_off", "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "bankroll", "ride", "tp_follow", "tp_auto", "tp_ladder", "refresh_secs", "auto_sell", "auto_cap", "flex_sell", "flex_learn", "flex_backstop", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "resting_take_profit", "resting_all_off", "hold_veto_live", "slate_manage_live", "refused_tol_off", "dd_split_gate", "dd_split_gate_off", "slate_feed_off", "slate_manage_live_off", "live_posterior_off", "live_cut_off", "sell_retry_spring_off", "bars_spring_off", "profit_line_off", "single_nudge_off", "evidence_pacing_off", "cell_skip_off", "balance_prio_off", "bal_share_off", "shared_pool_off", "pool_analysis_off", "pool_analysis_host", "thin_edge_record_off", "crypto_rec_off", "altcrypto_rec_off", "xvenue_rec_off", "dbguard_off", "learned_guards", "mkt_hold",
           "auto_hedge", "hedge_cap", "prefer_hedge", "notify_value", "notify_price", "notify_cash", "notify_news",
           "killer_mode", "maker_mode", "accept_pct", "size_min", "size_max", "budget", "include_live", "live_min", "panel_live",
           "line_model", "panel_rank_dollars", "idea_bar_strict", "stop_loss_mode")
@@ -4759,7 +4759,7 @@ def webapp_main():
                 "prefer_hedge", "hedge_cap", "notify_value", "notify_price", "notify_cash", "notify_news", "killer_mode",
                 "maker_mode", "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "panel_live", "line_model",
                 "panel_rank_dollars", "idea_bar_strict", "smart_buy_gate", "ideas_shown", "knobs_live", "learned_guards", "mkt_hold", "stop_loss_mode",
-                "fast_score_off", "friend_auto_off", "overlap_guard", "overlap_n", "overlap_pct", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "fullslate", "look_ahead_off", "ltt_sizing_off", "pooled_gate_off", "hedge_share_off", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "resting_take_profit", "resting_all_off", "hold_veto_live", "slate_manage_live", "refused_tol_off", "dd_split_gate", "dd_split_gate_off", "slate_feed_off", "slate_manage_live_off", "live_posterior_off", "live_cut_off", "sell_retry_spring_off", "bars_spring_off", "profit_line_off", "single_nudge_off", "evidence_pacing_off", "cell_skip_off", "balance_prio_off", "bal_share_off", "shared_pool_off", "pool_analysis_off", "pool_analysis_host", "thin_edge_record_off", "crypto_rec_off", "altcrypto_rec_off", "dbguard_off")
+                "fast_score_off", "friend_auto_off", "overlap_guard", "overlap_n", "overlap_pct", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "fullslate", "look_ahead_off", "ltt_sizing_off", "pooled_gate_off", "hedge_share_off", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "resting_take_profit", "resting_all_off", "hold_veto_live", "slate_manage_live", "refused_tol_off", "dd_split_gate", "dd_split_gate_off", "slate_feed_off", "slate_manage_live_off", "live_posterior_off", "live_cut_off", "sell_retry_spring_off", "bars_spring_off", "profit_line_off", "single_nudge_off", "evidence_pacing_off", "cell_skip_off", "balance_prio_off", "bal_share_off", "shared_pool_off", "pool_analysis_off", "pool_analysis_host", "thin_edge_record_off", "crypto_rec_off", "altcrypto_rec_off", "xvenue_rec_off", "dbguard_off")
 
     def send_synced():
         """Settings the Mac's watcher uses go to it signed, exactly like a save on the phone."""
@@ -6099,6 +6099,82 @@ def thin_edge_loop(odds, every=300):
         time.sleep(every)
 
 
+def xv_window_open(snap, now, pre, post):
+    """True when a game in the snapshot kicks off within `pre` seconds or started within `post` seconds. Never raises."""
+    try:
+        import datetime as dt
+        for start in (snap or {}).get("kick", {}).values():
+            try:
+                t = dt.datetime.fromisoformat(str(start).replace("Z", "+00:00")).timestamp()
+            except ValueError:
+                continue
+            if -post <= t - now <= pre:
+                return True
+    except Exception:
+        pass
+    return False
+
+
+def xvenue_pass(odds, H, code, now=None):
+    """Cross-venue price recorder, one league, one pass: [] when nothing to do (engine `xv_*`, MEASURE ONLY). The cheap checks
+    (kill switch, cooldown, a game in the window) come BEFORE the odds lock. odds.get uses cached=True and a blank key, so this
+    pass never refreshes free lines and never asks the odds service for credits. The Kalshi series are read with NO lock held;
+    the Polymarket read (xv_poly_read) also happens OFF the lock, in xvenue_loop."""
+    if not all(hasattr(H, n) for n in ("xv_on", "xv_plan", "xv_write", "xv_poly_read", "fetch_series_raw", "XVE")):
+        return []                                           # an old engine with a new watcher: nothing to do
+    if not H.xv_on() or code not in H.XVE["leagues"] or code not in H.LEAGUES or code not in H.POLY_TAGS:
+        return []
+    now = now or time.time()
+    cooling = getattr(H, "shadow_cooling", None)
+    if cooling and cooling():                               # Kalshi is rate limiting the account reads: skip, try next cycle
+        return []
+    with odds.lock:
+        snap0 = odds.get(code, "", cached=True)
+        if not xv_window_open(snap0, now, H.XVE["pre"], H.XVE["post"]):
+            return []
+    jitter = getattr(H, "shadow_jitter", None)
+    if jitter:
+        jitter()
+        if cooling and cooling():
+            return []
+    markets = [m for ser in str(H.LEAGUES[code]["series"]).split(",") for m in H.fetch_series_raw(ser, pause_429=True)]
+    with odds.lock:                                         # short: in-memory steps only, no network
+        snap = odds.get(code, "", cached=True)
+        games, _, _ = H.week_games(markets, loose=True)
+        games = getattr(H, "te_clean_games", lambda g: g)(games)
+        H.attach_fair(games, H.load_book_state(snap))
+        return H.xv_plan(games, snap, now)
+
+
+def xvenue_loop(odds, every=180):
+    """Record-only: Kalshi bid/ask/mid beside Polymarket's public price and the cached sportsbook and sharp lines (engine
+    `xv_*`). Every failure is swallowed; nothing here touches a decision, an order or a page. Only tools/xvenue_report.py
+    reads what it writes."""
+    time.sleep(270)
+    last_resolve = 0
+    while True:
+        try:
+            H = odds.engine()
+            if hasattr(H, "xv_on") and H.xv_on():
+                for code in getattr(H, "XVE", {}).get("leagues", ()):
+                    try:
+                        plan = xvenue_pass(odds, H, code)
+                        if plan:
+                            n = H.xv_write(plan, H.xv_poly_read(code))
+                            if n:
+                                log(f"xvenue: recorded {n} {code} row(s)")
+                            time.sleep(H.XVE["gap"] + 1)     # the rate limit: one Polymarket read per gap
+                    except Exception as err:
+                        log(f"xvenue {code} skipped:", type(err).__name__)
+                        time.sleep(pm_backoff_secs(err))
+                if time.time() - last_resolve > 1800:
+                    last_resolve = time.time()
+                    H.xv_resolve()
+        except Exception as err:
+            log("xvenue skipped:", type(err).__name__)
+        time.sleep(every)
+
+
 def ns_shadow_loop(odds, every=120):
     """Paper only: note Kalshi's public Bitcoin-daily and weekly-gas ladder prices near each expiry, then the settled answer
     (engine `nss_*`). Public market reads only, no lock held, no account, no order. Every failure is swallowed: nothing here
@@ -7407,6 +7483,7 @@ def main():
         threading.Thread(target=accuracy_loop, args=(odds,), daemon=True, name="accuracy").start()
         threading.Thread(target=pm_shadow_loop, args=(odds,), daemon=True, name="pmshadow").start()
         threading.Thread(target=thin_edge_loop, args=(odds,), daemon=True, name="thinedge").start()
+        threading.Thread(target=xvenue_loop, args=(odds,), daemon=True, name="xvenue").start()
         threading.Thread(target=ns_shadow_loop, args=(odds,), daemon=True, name="nsshadow").start()
         threading.Thread(target=c15_shadow_loop, args=(odds,), daemon=True, name="c15shadow").start()
         threading.Thread(target=crypto_rec_loop, args=(odds,), daemon=True, name="cryprec").start()
