@@ -236,7 +236,7 @@ Real money is involved. Pete uses it daily.
   repeated 2026-11-20: "Release on your own"):** that session may release whenever there is enough green in develop,
   without asking each time. All other gates still apply: code review and security review on the release diff, green
   checks, matching versions, screenshots to Pete for visual changes, no new automatic money movement without his opt-in.
-- **Version numbers** are unchanged: `YYYY.MM.DD.N`, currently `2026.12.10.190`. Each release bumps N (N keeps
+- **Version numbers** are unchanged: `YYYY.MM.DD.N`, currently `2026.12.14.204`. Each release bumps N (N keeps
   counting up, it isn't reset) in all three places, which must match: `VERSION` in
   `nfl_combo_planner.py`, `WATCHER_VERSION` in `watcher/combo_watcher.py`, and `version.txt`. Only the release PR
   bumps it; feature PRs don't.
@@ -7093,6 +7093,88 @@ Kill switches untouched: `friend_auto_off`, `shared_pool_off`, `pool_analysis_of
 - **Security (Low):** `fw_key_save` shreds the candidate-key side file and a new live key with no previous key (`_fw_shred`, not `os.unlink`). FRIEND_SETUP.md says friend installs must ship with the invite marker.
 - **Settings Finish setup row:** when the wizard is showing (`FW.info.show`) a Finish setup row clears the skip flag and reopens it; `fwBoot` always fetches `/app/api/friend`, only drawing is skipped. The resting take-profit text states the real sizing (1 contract up to 5, 3 waiting up to 8 in the old mode, 30 in the default mode).
 - **Known limits (documented, not changed):** resting orphan cleanup waits during the shared cooldown; the bars-spring partial fill can miss net >= cost by under 1c (the fee check runs on the planned count).
+
+ROADMAP: none
+
+### Added in release 2026.12.14.204 (folded from docs/changes)
+
+Friend onboarding (installer, first-run wizard, pasted pool invite), a thin-edge recorder fix for soccer and an iPhone tab bar fix. No change to any order, price, Pause, cap or money path.
+
+#### Thin-edge recorder: soccer games with a missing team (issue #1291)
+
+**Section:** Thin-league edge recorder (measure only)
+
+The recorder's soccer pass logged `thin edge soccer skipped: IndexError` every 5 to 10 minutes. Cause: `te_pass` handed every game
+from `week_games` to `attach_fair`. `week_games` keeps any game with two markets, so a soccer game can arrive as one team plus a
+draw (the other team's price fell outside 2c-98c and was dropped) or as two draws; `attach_fair` then reads the other team by
+index (`names[1 - i]`, `names[0]`) on a list that is too short. Tennis, UFC and EuroLeague have no draw market, so only soccer hit it.
+
+Fix: new engine helper `te_clean_games(games)` (inside the thin-edge block) keeps only games with exactly two teams and at most one
+draw; `te_pass` calls it between `week_games` and `attach_fair` (an older engine without it falls back to the unchanged games).
+Those games cannot be compared with a sharp line anyway, so the recorder skips them. Measure only: the shared `week_games` /
+`attach_fair` and every order, price, Pause and cap path are untouched, and the cleaner only builds a new dict for this pass.
+
+Tests: `t_thin_edge.py` section H reproduces the raw IndexError, covers the cleaner, runs `te_pass` end to end on a feed with a
+lone-draw game, and has mutants (cleaner keeps everything, accepts one team, two draws, zero teams).
+
+#### Friend install path: the first-run wizard now opens on a friend's Mac (issue #1293)
+
+**Section:** Friend first-run wizard / installer (Combo Watcher)
+
+Problem: `fw_invited()` needs `~/combowatch/combo_friend_invite` (or `CW_FRIEND_SETUP=1`, which never reaches the launchd watcher),
+and nothing created the file, so a friend never saw the wizard. Fix, without making the owner's own copy a friend copy:
+
+- New download `watcher/Combo-Watcher-Friend.zip`: the normal `Combo-Watcher.zip` byte for byte plus one empty file,
+  `Combo Watcher.app/Contents/Resources/combo_friend_invite`. Built by `tools/build_friend_zip.py` (rerun it whenever
+  `Combo-Watcher.zip` is rebuilt, in the release PR; `t_friend_install.py` fails if they drift). The launcher is identical in both,
+  so the in-place app refresh in `install_mac.sh` never sees a difference; it now fetches the friend zip for an app that carries the file.
+- `setup_wizard.py`: `bundle_is_friend()` looks for that file next to the `--icon` the launcher passes (Resources folder; a file next to
+  the app would be invisible under macOS app translocation). `ensure_friend_marker()` writes `~/combowatch/combo_friend_invite`
+  (empty, 0600) at start and again before an install, only for a friend bundle; a normal bundle, or no `--icon`, writes nothing.
+  `friend_mode()` = friend bundle or marker already present (so a later app swap keeps it).
+- Friend mode in the setup window: no Tailscale step, no "Your phone" step, no iPhone or ntfy cards, no pairing code sent
+  (`CW_PAIR` empty; the installer still makes its own private pairing), no Tailscale card or pairing button on the dashboard; plain
+  welcome and done copy. The owner's page is unchanged.
+- Hub wizard (`friend_wizard.js`) key step: a file picker beside the paste box (the file is read in the browser into the box, checked for
+  BEGIN and PRIVATE KEY, never uploaded; `friend_key_save` and the Mac-only rule are untouched).
+- `docs/FRIEND_SETUP.md` rewritten to match: friend zip, Gatekeeper steps (System Settings, Privacy & Security, Open Anyway), the
+  three installer screens, about 3 minutes in the wizard, the lowest total limit and its allowed range, key picker or paste, no project-page
+  link, and "updates are automatic" (default `auto_update` on a Mac, checked about every 10 minutes).
+
+Not changed: sharing pool, update policy, money paths, limits, kill switches (`friend_auto_off`, the sharing switch), fail-closed behaviour.
+Note: `setup_wizard.py` and `install_mac.sh` are fetched from `main` by the app at run time, so the friend flow works for downloads only
+once this reaches `main`; the bundled copies inside the zips refresh at the next release rebuild.
+
+Tests: `t_friend_install.py` (normal bundle never writes the marker, friend bundle does, zips differ by exactly the marker, page and installer
+checks, picker, mutants for always-write, any-icon-is-friend, friend-always-on).
+
+#### Friend access to the shared pool without a Terminal (#1294)
+
+- New: an invite (`COMBOPOOL1.` line) made by `tools/pool_invite.py` on Pete's Air: a fresh repo-only GitHub deploy key plus the pool address and analyst public key. The friend pastes it in Settings (new box and file picker); no Terminal, no GitHub account, no collaborator.
+- The key is stored owner-only and used only via a pinned ssh command (GitHub's published host key, that key only, no agent, no ssh config, no prompts). Every failure (bad key file, no developer tools on a Mac) sends nothing and shows a plain-words reason.
+- Kill switch `shared_pool_off` and the friend-profile block (`fw_pool_blocked`) still decide first; the invite action is local-only and logs only ok or refused. https and folder pools behave as before.
+- Honest limit: GitHub cannot scope a key to a folder; the pool's existing protections are unchanged.
+- Docs: `docs/POOL_RUNBOOK.md` (new), `docs/SHARED_POOL.md`, `docs/FRIEND_SETUP.md`. Tests: `tests/suite/t_pool_invite.py` (with mutants).
+
+#### Bottom tab bar floated up the screen on iPhone (issue #1296)
+
+**Section:** Web app (phone)
+
+On an iPhone (Safari and the Home Screen app) the bottom tab bar could end up in the middle of the screen with the page showing below it.
+Cause: iOS sometimes leaves the layout that `position:fixed` is placed in out of date (after the keyboard closes, after resuming the Home
+Screen app, while the address bar collapses). The page already had a nudge (`--tbo`) for that, but it only looked at `innerHeight` and
+`visualViewport`; in this state `innerHeight` still reports the full height, so it saw no gap and did nothing, and it refused any gap of
+400px or more.
+
+Fix (`watcher/spa/common.js`, `app.css`): `tbSet()` now measures where the bar's bottom edge really is and compares it with the bottom of
+the visible area, moving the bar down by the gap (up to 70% of the screen; two readings in a row unless handed in by a test). A shorter
+visible area (the keyboard) still leaves the bar alone. It also runs on scroll and after a touch ends, not only once a second. The base
+`.tabbar` rule now states `left:0;right:0;bottom:0;top:auto` itself.
+
+Tests: `st_tabbar_pinned.py` (static guards, 8 mutants) and `test_tabbar_pinned.py` (phone page test: lift the bar 300px, it comes back;
+keyboard and absurd gaps are ignored). Not verifiable without a real iPhone: the exact iOS trigger.
+
+Release 204 also rebuilt `watcher/Combo-Watcher.zip` (the bundled `install_mac.sh` and `setup_wizard.py` were stale) and regenerated `watcher/Combo-Watcher-Friend.zip` with `tools/build_friend_zip.py`.
 
 ROADMAP: none
 
