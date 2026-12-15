@@ -63852,18 +63852,31 @@ def sp_invite_apply(text):
     if not inv:
         return False, "That doesn't look like the invite Pete sent. Copy the whole line again, from COMBOPOOL1. to the end."
     kp, cp = sp_key_path(), os.path.join(HERE, "combo_sharedpool.json")
-    def read_nofollow(path):
-        """The file's bytes (never through a link), or None when there is no such file."""
+    def read_conf(path):
+        """The config's bytes, read without following a link and without blocking on a FIFO. None = no file (or a link: treated as empty, the save
+        replaces it). A folder, FIFO, device or oversized file raises, so the save is refused whole instead of dropping fields such as analysis_tool."""
+        import errno
+        import stat as _stat
         try:
-            fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
-        except OSError:
+            fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
+        except FileNotFoundError:
             return None
+        except OSError as e:
+            if e.errno == errno.ELOOP:
+                return None
+            raise
         with os.fdopen(fd, "rb") as f:
-            return f.read(200000)
+            st = os.fstat(f.fileno())
+            if not _stat.S_ISREG(st.st_mode) or st.st_size > 200000:
+                raise OSError("config is not a normal file or is too big")
+            return f.read(200001)
     key_live = False
+    had_old = False
+    ko = kp + ".old"
     try:
+        raw_old = read_conf(cp)
         try:
-            old = json.loads((read_nofollow(cp) or b"{}").decode("utf-8"))
+            old = json.loads((raw_old or b"{}").decode("utf-8"))
         except ValueError:
             old = {}
         old = old if isinstance(old, dict) else {}
@@ -63871,10 +63884,17 @@ def sp_invite_apply(text):
         conf.update(remote=inv["remote"], analyst_pubkey=inv["analyst_pubkey"])
         # Both new files are written BEFORE either goes live (a failed write changes nothing). Then the KEY goes live first and the config second:
         # a crash in between leaves the new key with the old config (harmless), never the new config with a missing or old key (that would make
-        # sp_transport answer "no key file" and git fall back to the user's own ssh agent/config). A config failure rolls the key back.
+        # sp_transport answer "no key file" and git fall back to the user's own ssh agent/config). A config failure puts back EXACTLY what was at the
+        # key's name (a hard link made first keeps the old file, its mode, owner or link, whatever its state; a bad old file stays bad = fail closed).
         _fw_write_private(kp + ".new", inv["key"].encode("ascii"))
         _fw_write_private(cp + ".new", json.dumps(conf, sort_keys=True).encode("utf-8"))
-        old_key = read_nofollow(kp) if sp_key_state() == "ok" else None
+        try:
+            os.unlink(ko)
+        except FileNotFoundError:
+            pass
+        if os.path.lexists(kp):
+            os.link(kp, ko, follow_symlinks=False)
+            had_old = True
         os.replace(kp + ".new", kp)
         key_live = True
         os.replace(cp + ".new", cp)
@@ -63887,15 +63907,24 @@ def sp_invite_apply(text):
         print("shared pool: invite not saved (" + type(err).__name__ + ")", flush=True)
         if key_live:
             try:
-                if old_key is None:
-                    os.unlink(kp)
+                if had_old:
+                    os.replace(ko, kp)
                 else:
-                    _fw_write_private(kp + ".new", old_key)
-                    os.replace(kp + ".new", kp)
+                    os.unlink(kp)
             except Exception:
                 _GATE_CACHE.clear()
                 return False, "Couldn't save the invite, and the old key file could not be put back. Ask Pete for help before syncing."
+        elif had_old:
+            try:
+                os.unlink(ko)
+            except OSError:
+                pass
         return False, "Couldn't save the invite on this Mac. Nothing was changed."
+    if had_old:
+        try:
+            os.unlink(ko)
+        except OSError:
+            pass
     _GATE_CACHE.clear()
     msg = "Saved. This Mac can now reach the shared pool."
     if not sp_git_ready():
