@@ -9335,9 +9335,11 @@ def single_sell_reason(x, bid, ask, track=True, cut_ok=False, more=None, cap=Non
         prm.update(smart=True, lam=lam, floor=flr, loss=loss)
         if cap is not None and cost > 0:
             prm["floor"] = min(prm["floor"], cap / cost)     # paper rule only: floor x cost never above what it can sell for
+    _hp = []                                          # this pass's one harvest_post answer (the profit line and the bars spring below read the same one; memory only, same inputs, so same answer)
     if track and x.get("state") == "live" and prm.get("smart") and not more and cap is None and profit_line_on() and _ecg_num(prm.get("floor")) and prm["floor"] > PL["lo"]:
         try:                                          # (profit line, #1306) live seller only: the posterior-approved sale's multiple moves toward the cost floor
             _pp = harvest_post(x, bid)
+            _hp.append(_pp)
             if _pp is not None:
                 _f = profit_line_floor(prm["floor"], _pp.get("evid"), spring_brake_extra(_pp.get("league")))
                 if _f < prm["floor"] - 1e-12:
@@ -9345,7 +9347,7 @@ def single_sell_reason(x, bid, ask, track=True, cut_ok=False, more=None, cap=Non
         except Exception:
             pass                                      # any doubt = the league's own multiple
     if track and x.get("state") == "live" and prm.get("smart") and not more and cap is None and q < prm.get("q_min", EXIT_Q_MIN) \
-            and n * (bid - single_fee(bid, max(1, int(math.floor(float(n) + 1e-6))))) >= cost and harvest_spring(x, bid):   # live seller only (track): never the display, the manual-Sell warning or a paper pass               # (bars spring) the live posterior, not the fixed 50% bar, says this profit is worth taking
+            and n * (bid - single_fee(bid, max(1, int(math.floor(float(n) + 1e-6))))) >= cost and ((_hp[0] if _hp else harvest_post(x, bid)) is not None):   # live seller only (track): never the display, the manual-Sell warning or a paper pass               # (bars spring) the live posterior, not the fixed 50% bar, says this profit is worth taking
         prm["q_spring"] = True
     d = exit_policy({"kind": "single", "value": net, "peak": peak.get(t, 0.0), "pays": n, "cost": cost, "q": q,
                      "live": x.get("state") == "live"}, prm)
@@ -42589,7 +42591,10 @@ def spring_brake_view():
 
 
 def harvest_spring(x, bid, now=None):
-    """(bars spring) True when `harvest_post` approves this LIVE single (its guards, one place; the profit line (#1306) reads the same answer)."""
+    """(bars spring) True when `harvest_post` approves this LIVE single (its guards, one place; the profit line (#1306) reads the same answer).
+    One shared spring brake (`spring_brake_extra`, read inside `harvest_cond`) judges BOTH the profit-line sale and the harvest sale: a league the brake has
+    tightened is tightened for each, and a brake that lifts frees each at once; there is no separate brake per sale kind. The sell pass (`single_sell_reason`) asks
+    `harvest_post` once and both uses read that one answer."""
     return harvest_post(x, bid, now) is not None
 
 
@@ -51393,7 +51398,7 @@ def xv_poly_read(code, now=None):
     Call it OFF the odds lock."""
     try:
         now = now or time.time()
-        if not xv_on() or now - XVE["last_req"] < XVE["gap"]:
+        if not xv_on() or not dbg_record_ok() or now - XVE["last_req"] < XVE["gap"]:
             return []
         XVE["last_req"] = now
         return xv_poly_games(code, timeout=XVE["timeout"], headers={"User-Agent": XVE["ua"], "Accept": "application/json"})
@@ -51481,7 +51486,7 @@ def xv_rows(plan, poly, now):
 def xv_write(plan, poly, now=None):
     """Store the plan's rows in one short transaction. Returns rows written; never raises."""
     try:
-        if not plan or not STORE.get("db") or not xv_on() or not _xv_tables():
+        if not plan or not STORE.get("db") or not xv_on() or not dbg_record_ok() or not _xv_tables():
             return 0
         now = now or time.time()
         rows = xv_rows(plan[:XVE["pass_rows"]], poly, now)[:XVE["pass_rows"] * 3]
@@ -51762,9 +51767,9 @@ def store_rows(sql, args=()):
 
 
 # ================================================================ History size guard (hygiene; issue #1307)
-# The history file can reach about 1.3 GB when every MEASURE-ONLY recorder sits at its retention cap, and it needs about 1.5 GB of free disk.
+# The history file can reach about 1.3 GB when every MEASURE-ONLY recorder sits at its retention cap (the cross-venue recorder's 150,000 rows add about 40 MB of that), and it needs about 1.5 GB of free disk.
 # This block watches both numbers and degrades safely. It only ever reads file sizes and the free disk, and it only ever deletes from the
-# recorders' own tables listed in `_dbg_specs` (crypto, Solana/XRP, 15-minute commodity, thin-league). It never touches an order, a sale, a
+# recorders' own tables listed in `_dbg_specs` (crypto, Solana/XRP, 15-minute commodity, thin-league, cross-venue). It never touches an order, a sale, a
 # resting sell, the account, a quote, a price path, a chooser row or any gate input. Levels: 0 normal; 1 TIGHT (those tables are pruned to
 # half their usual age and row caps, in small batches); 2 PAUSED (pruned to a quarter AND the recorders stop reading and writing until there is
 # room again). Each level has a trip line and a lower clear line (hysteresis) so it does not flap. Size means LIVE pages (file minus the free
@@ -51863,7 +51868,8 @@ def _dbg_specs():
             ("c15_snap", "ts", C15["keep_days"], C15["max_rows"], ""),
             ("c15_result", "close_ts", C15["keep_days"], None, ""),
             ("c15_tob", "ts", C15["scalp_keep_days"], C15["scalp_max_rows"], " and src = 'live'"),
-            ("thin_edge", "ts", TEE["keep_days"], TEE["max_rows"], ""))
+            ("thin_edge", "ts", TEE["keep_days"], TEE["max_rows"], ""),
+            ("xvenue", "ts", XVE["keep_days"], XVE["max_rows"], ""))
 
 
 def _dbg_batch(table, where, args):
@@ -65077,7 +65083,9 @@ def sp_tick(now=None):
         with SP_RUN["lock"]:      # the nightly analysis (below) holds this too: never two git runs in the pool folder at once
             ex = sp_export(now)
             if not ex:
-                return {"sent": False, "got": False, "why": "nothing to share"}
+                r = {"sent": False, "got": False, "why": "nothing to share"}
+                sp_note_problem(r)
+                return r
             r = sp_sync(now, ex)
             sp_note_problem(r)
             return r

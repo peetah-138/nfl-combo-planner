@@ -32,6 +32,16 @@ def problems(js, css):
     if "seen" not in rows or "labs" not in rows: out.append("identical lines not merged")
     if re.search(r"data-num|data-f=|data-bar|countUp|Motion\.count|Motion\.tick", head + rows + tog + ss): out.append("a number is counted up here")
     if re.search(r"fetch\(|api\(|/app/api|sell\(|hedge\(|buy\(|ask\(", head + rows + tog + ss): out.append("this display code reaches a money/network path")
+    cj = fn(js, "cantJudge")
+    if not cj: out.append("the can't-judge test is missing")
+    else:
+        pat = re.search(r"/\^holding: \((.*?)\)/", cj)
+        alts = pat.group(1).split("|") if pat else []
+        for why in CANT:     # every reason the chooser gives for being unable to judge must map to the plain headline
+            if not any(why[len("holding: "):].startswith(a) for a in alts): out.append("can't-judge reason not covered: " + why)
+        if "cantJudge(r)" not in head or "backup rules decide" not in head: out.append("headline does not name the backup rules for a can't-judge hold")
+        if head.find("cantJudge(r)") > head.find("'Holding — '+t"): out.append("can't-judge text is passed through before the plain headline")
+        if "cantJudge(r)" not in fn(js, "smartCheckLine"): out.append("Smart check line passes can't-judge text through")
     c = re.sub(r"/\*.*?\*/", "", css, flags=re.S)
     if not re.search(r"\.sslines \.why-body\{[^}]*grid-template-rows:0fr[^}]*visibility:hidden[^}]*transition:grid-template-rows", c): out.append("collapsed body is not 0fr + hidden + animated")
     if not re.search(r"\.sslines\.open \.why-body\{[^}]*grid-template-rows:1fr[^}]*visibility:visible", c): out.append("open body is not 1fr + visible")
@@ -43,6 +53,9 @@ def problems(js, css):
     return out
 
 js, css = rd("live.js"), rd("app.css")
+CANT = ["holding: the league is not known well enough to judge", "holding: a spread, total or other kind of pick is not judged yet",
+        "holding: no fresh score for a game still to play", "holding: no score for a pick still to play", "holding: the score feed is stale",
+        "holding: no chance of winning is known", "holding: smart sell is off or its risk scale is unknown", "holding: what was paid per contract is unknown"]
 base = problems(js, css)
 check("the reason area is one headline plus a Why row", base == [], base)
 MUT = {
@@ -52,6 +65,8 @@ MUT = {
  "tap opens the card": lambda: problems(js.replace("onclick=\"event.stopPropagation();whyTog(this)\"", "onclick=\"whyTog(this)\""), css),
  "redraw forgets": lambda: problems(js.replace("const o=!!(S.why&&S.why[x.t])", "const o=false"), css),
  "no dedupe": lambda: problems(js.replace("const seen=new Map();", "const seen=null;").replace("labs", "labz"), css),
+ "can't-judge reason uncovered": lambda: problems(js.replace("smart sell is off|", ""), css),
+ "can't-judge passed through": lambda: problems(js.replace("if(cantJudge(r))return 'The smart check", "if(false)return 'The smart check"), css),
  "counts up a number": lambda: problems(js.replace('<span class="chk">', '<span class="chk" data-num="x">'), css),
  "sells from the card": lambda: problems(js.replace("function whyTog(b){", "function whyTog(b){sell(1);"), css),
  "collapsed text stays visible": lambda: problems(js, css.replace("opacity:0;visibility:hidden;transition:grid-template-rows", "opacity:0;transition:grid-template-rows")),

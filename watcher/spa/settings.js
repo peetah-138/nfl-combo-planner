@@ -58,8 +58,9 @@ function chLine(){const a=S.set&&S.set.chooser_live;if(!a||!a.text)return '';
 /* (chooser_cuthedge) the read-only line under the per-game cut and hedge switch. No amounts. */
 function chddLine(){const a=S.set&&S.set.chooser_doubledown;if(!a||!a.text)return '';
  return `<div class="srow" id="chddline"><div class="l"><small>${esc(a.text)}</small></div></div>`;}
-/* The shared pool's "What I gave / What I got" card (kill switch shared_pool_off): counts and plain words only, never money, never names. */
+/* (dbguard) the read-only line for the history size guard: only when it is trimming or paused. No amounts. */
 function dbgLine(){const a=S.set&&S.set.db_guard;if(!a||!a.text)return '';return `<div class="srow" id="dbgline"><div class="l"><small>${esc(a.text)}</small></div></div>`;}
+/* The shared pool's "What I gave / What I got" card (kill switch shared_pool_off): counts and plain words only, never money, never names. */
 function spLine(){const a=S.set&&S.set.shared_pool;if(!a||!a.text)return '';const g=a.gave||{},r=a.got||{},nm=t=>t==='combo'?'combos':'singles',up=x=>String(x||'').toUpperCase();
  const ago=t=>{if(!t)return 'not yet';const m=Math.max(0,Math.round((Date.now()/1000-t)/60));return m<2?'just now':m<90?m+' minutes ago':m<2880?Math.round(m/60)+' hours ago':Math.round(m/1440)+' days ago';};
  const gl=(g.cells||[]).map(c=>`<li>${esc(up(c.league))} ${nm(c.type)}: ${esc(c.n)} settled bets counted</li>`).join('');
@@ -74,9 +75,9 @@ function spInvite(){return `<details id="spinv"><summary><b>Join the shared pool
  <textarea id="spinvt" rows="3" autocomplete="off" spellcheck="false" aria-label="Pool invite" style="width:100%"></textarea>
  <input type="file" id="spinvf" accept=".txt,text/plain" aria-label="Or choose the invite file" onchange="spInvFile(this)">
  <button class="btn" onclick="spInvSave(this)">Save invite</button> <small id="spinvm" role="status"></small></details>`;}
-function spInvFile(el){const f=el.files&&el.files[0];if(!f)return;f.text().then(t=>{document.getElementById('spinvt').value=t;}).catch(()=>{});}
+function spInvFile(el){const f=el.files&&el.files[0];if(!f)return;f.text().then(t=>{document.getElementById('spinvt').value=t;}).catch(()=>{const m=document.getElementById('spinvm');if(m)m.textContent='Could not read that file. Paste the invite line instead.';});}
 async function spInvSave(b){const t=document.getElementById('spinvt'),m=document.getElementById('spinvm');b.disabled=true;
- try{const r=await api('/app/api/act',{a:'friend_pool_invite',invite:t.value});m.textContent=r.msg||(r.ok?'Saved.':'That did not work.');if(r.ok)t.value='';}catch(e){m.textContent='Could not reach the app. Try again.';}b.disabled=false;}
+ try{const r=await api('/app/api/act',{a:'friend_pool_invite',invite:t.value});m.textContent=r.msg||(r.ok?'Saved.':'That did not work.');if(r.ok){t.value='';const f=document.getElementById('spinvf');if(f)f.value='';setTimeout(()=>load(S.view),600);}}catch(e){m.textContent='Could not reach the app. Try again.';}b.disabled=false;}
 function chchLine(){const a=S.set&&S.set.chooser_cuthedge;if(!a||!a.text)return '';
  return `<div class="srow" id="chchline"><div class="l"><small>${esc(a.text)}</small></div></div>`;}
 /* (#926) the line under the loss-cut switch: where the hold-back stands in plain words, with Undo and Freeze (or Resume). Own taps, own action. */

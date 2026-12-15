@@ -22,7 +22,7 @@ function fwKeys(e){const r=document.getElementById('fw');if(!r)return;
 function fwPick(inp){const f=inp.files&&inp.files[0];if(!f)return;
  if(f.size>20000){FW.msg='That file is too big to be a Kalshi key. Choose the key file Kalshi downloaded.';fwDrawKeepKey();return;}
  f.text().then(t=>{if(t.indexOf('BEGIN')<0||t.indexOf('PRIVATE KEY')<0){FW.msg="That file isn't a private key. Choose the file Kalshi downloaded when you made the key.";fwDrawKeepKey();return;}
-  document.getElementById('fwpem').value=t;FW.msg='Key file read. Now paste the Key ID and tap Check and connect.';fwDrawKeepKey();}).catch(()=>{FW.msg='That file could not be read. Paste the key below instead.';fwDrawKeepKey();});}
+  document.getElementById('fwpem').value=t;const kid=document.getElementById('fwid');FW.msg=(kid&&kid.value.trim())?'Key file read. Your Key ID is filled in, so tap Check and connect.':'Key file read. Now paste the Key ID and tap Check and connect.';fwDrawKeepKey();}).catch(()=>{FW.msg='That file could not be read. Paste the key below instead.';fwDrawKeepKey();});}
 function fwDrawKeepKey(){const m=document.querySelector('#fw .fw-msg');if(m)m.textContent=FW.msg;}
 function fwGo(n){FW.step=Math.max(0,Math.min(FW_STEPS.length-1,n));FW.msg='';fwDraw();}
 function fwDraw(){const r=fwRoot(),v=FW.view||{},i=FW.step;let h='';

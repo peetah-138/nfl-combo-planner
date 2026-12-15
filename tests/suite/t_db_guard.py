@@ -25,9 +25,9 @@ NOW = 1_800_000_000.0
 REAL = {k: getattr(E, k) for k in ("dbg_measure", "shadow_cooling", "shadow_jitter", "_shadow_sleep", "_get_429_paused", "cryp_spot", "time")} if False else \
     {k: getattr(E, k) for k in ("dbg_measure", "shadow_cooling", "shadow_jitter", "_shadow_sleep", "_get_429_paused", "cryp_spot")}
 REAL_GET = E.requests.get
-TABLES = ("cryp_tob", "cryp_spot", "cryp_result", "alt_tob", "alt_spot", "alt_result", "c15_snap", "c15_result", "c15_tob", "thin_edge")
-BIG = ("cryp_tob", "cryp_spot", "alt_tob", "alt_spot", "c15_snap", "c15_tob", "thin_edge")
-ORIG = {n: dict(d) for n, d in (("CRYP", E.CRYP), ("CALT", E.CALT), ("C15", E.C15), ("TEE", E.TEE))}
+TABLES = ("cryp_tob", "cryp_spot", "cryp_result", "alt_tob", "alt_spot", "alt_result", "c15_snap", "c15_result", "c15_tob", "thin_edge", "xvenue")
+BIG = ("cryp_tob", "cryp_spot", "alt_tob", "alt_spot", "c15_snap", "c15_tob", "thin_edge", "xvenue")
+ORIG = {n: dict(d) for n, d in (("CRYP", E.CRYP), ("CALT", E.CALT), ("C15", E.C15), ("TEE", E.TEE), ("XVE", E.XVE))}
 DEFAULTS = {k: E.DBG[k] for k in ("pause_s", "chunk", "budget_s", "work_every", "check_every", "vac_budget_s", "vac_min_free_mb")}
 
 
@@ -50,7 +50,9 @@ def reset(off=False):
     E.CALT.update(tbl=None, pause_until=0.0, errs=0, pruned=0.0)
     E.C15.update(tbl=None, pause_until=0.0, errs=0, pruned=0.0, tob_pruned=0.0)
     E.TEE.update(tbl=None)
-    E.CFG["crypto_rec_off"] = E.CFG["altcrypto_rec_off"] = E.CFG["thin_edge_record_off"] = E.CFG["scalp15_record_off"] = False
+    E.XVE.update(tbl=None, last_req=0.0)
+    E.XVE["last"].clear()
+    E.CFG["crypto_rec_off"] = E.CFG["altcrypto_rec_off"] = E.CFG["thin_edge_record_off"] = E.CFG["scalp15_record_off"] = E.CFG["xvenue_rec_off"] = False
     for n, d in ORIG.items():
         for k in ("keep_days", "max_rows", "spot_max_rows", "scalp_keep_days", "scalp_max_rows"):
             if k in d:
@@ -64,7 +66,7 @@ def reset(off=False):
     E.shadow_jitter = lambda: 0.0
     E._shadow_sleep = lambda x: None
     E.shadow_cooling = lambda: False
-    E._cryp_tables(); E._calt_tables(); E._c15_tables(); E._te_tables()
+    E._cryp_tables(); E._calt_tables(); E._c15_tables(); E._te_tables(); E._xv_tables()
     E.store_x("create table decoy(id integer primary key, ts real, v text)")
 
 
@@ -198,7 +200,7 @@ def c_trim():
     ok("C a row cap scales to half", 10_000 <= count("cryp_tob") <= 10_001, count("cryp_tob"))
     reset()
     for t, nrows, ag in (("cryp_tob", 800, 30), ("cryp_spot", 800, 30), ("alt_tob", 800, 30), ("alt_spot", 800, 30), ("c15_snap", 800, 15), ("c15_tob", 800, 5),
-                         ("thin_edge", 800, 80)):
+                         ("thin_edge", 800, 80), ("xvenue", 800, 80)):
         fill(t, nrows, ag, 1)
     for t in ("cryp_result", "alt_result", "c15_result"):
         fill(t, 300, 50, 1, True)
@@ -248,8 +250,10 @@ def d_pause():
     plan_15 = [{"series": "KXGOLD15M", "ticker": "T3", "event": "e", "open_ts": NOW - 60, "close_ts": NOW + 600, "yes_bid": .4, "yes_ask": .5, "no_bid": .5,
                 "no_ask": .6, "last": .45, "vol": 1, "strike": 1.0, "tin": 60, "tleft": 600, "yes_bid_sz": 1, "yes_ask_sz": 1}]
     plan_t = [{"league": "tennis", "event": "e", "ticker": "T4", "team": "a", "ask": .5, "bid": .4, "mid": .45, "fair": .46, "sharp_line": 1, "src": "x", "mins": 30}]
+    plan_x = [{"kt": NOW + 1800, "league": "nba", "event": "e", "ticker": "T5", "team": "a", "opp": "b", "k_bid": .4, "k_ask": .5, "k_mid": .45, "books": {"sportsbook": .47}, "live": 0, "mins": 30.0}]
     writes = (("cryp_tob", lambda: E.cryp_write(plan_c, NOW)), ("alt_tob", lambda: E.calt_write(plan_a, NOW)), ("c15_snap", lambda: E.c15_write(plan_15, NOW)),
-              ("c15_tob", lambda: E.c15_tob_write(plan_15, NOW)), ("thin_edge", lambda: E.te_write(plan_t, NOW)))
+              ("c15_tob", lambda: E.c15_tob_write(plan_15, NOW)), ("thin_edge", lambda: E.te_write(plan_t, NOW)),
+              ("xvenue", lambda: E.xv_write(plan_x, [], NOW)))
     for t, fn in writes:
         ok(f"D level 0 writes {t}", fn() >= 1 and count(t) == 1)
     level(1)
@@ -264,6 +268,7 @@ def d_pause():
     E.requests.get = lambda *a, **k: (calls.append(1), (_ for _ in ()).throw(RuntimeError("no request expected")))[1]
     E.cryp_spot = lambda *a, **k: (calls.append(1), None)[1]
     E.fetch_series_raw = (lambda *a, **k: (calls.append(1), [])[1])
+    ok("D a paused cross-venue recorder makes no Polymarket request", E.xv_poly_read("nba", NOW + 5000) == [] and not calls, calls)
     ok("D paused runs make no request and write no row", (E.cryp_run(NOW + 1), E.calt_run(NOW + 1), E.c15_run(NOW + 1))[0:3] == (0, 0, 0) and not calls and counts(BIG) == before, calls)
     level(0)
     E._get_429_paused = lambda *a, **k: (calls.append(1), (_ for _ in ()).throw(RuntimeError("x")))[1]
@@ -456,7 +461,7 @@ def h_isolation():
     ok("H the guard's code names no trading, order, balance or account function", not bad, bad)
     ok("H it makes no network call at all", not re.search(r"requests\.|urlopen|_get_429|http", blk.replace("history size guard", "")), re.findall(r"requests\.\w+|urlopen|http\w*", blk)[:5])
     specs = [t for t, *_ in E._dbg_specs()]
-    ok("H it deletes only from the ten measure-only recorder tables", sorted(specs) == sorted(TABLES), specs)
+    ok("H it deletes only from the eleven measure-only recorder tables", sorted(specs) == sorted(TABLES), specs)
     ok("H every delete in the guard goes through the one batch helper", len(re.findall(r"delete from", blk)) == 1 and "def _dbg_batch(" in blk)
     gated = {}
     for m in re.finditer(r"\ndef (\w+)\(", ENG):
@@ -467,9 +472,9 @@ def h_isolation():
         if "dbg_record_ok()" in ENG[m.start():j]:
             gated[name] = True
     ok("H the pause gate sits only in the recorders' own run / write functions",
-       sorted(gated) == sorted(["cryp_run", "cryp_write", "calt_run", "calt_write", "c15_run", "c15_write", "c15_tob_write", "te_write"]), sorted(gated))
+       sorted(gated) == sorted(["cryp_run", "cryp_write", "calt_run", "calt_write", "c15_run", "c15_write", "c15_tob_write", "te_write", "xv_write", "xv_poly_read"]), sorted(gated))
     ok("H the on/off functions keep meaning the kill switch only (no pause inside them)", all("dbg_" not in func_src(f) for f in ("cryp_on", "calt_on", "te_on", "_c15_on", "_scalp_on")))
-    ok("H the resolvers are not paused", all("dbg_record_ok" not in func_src(f) for f in ("cryp_resolve", "calt_resolve", "c15_resolve", "te_resolve")))
+    ok("H the resolvers are not paused", all("dbg_record_ok" not in func_src(f) for f in ("cryp_resolve", "calt_resolve", "c15_resolve", "te_resolve", "xv_resolve")))
     ok("H store_open only sets incremental space return on an EMPTY new file", "pragma page_count" in func_src("store_open") and "auto_vacuum=incremental" in func_src("store_open"))
     saved(None)
 
@@ -536,9 +541,18 @@ def i_mutants():
              ("c15_tob_write", lambda: E.c15_tob_write([{"series": "S", "ticker": "T", "open_ts": 1.0, "close_ts": 2.0, "yes_bid": .4, "yes_ask": .5, "last": .4, "vol": 1, "strike": 1.0, "tin": 1,
                                                          "tleft": 1}], NOW), "c15_tob"),
              ("te_write", lambda: E.te_write([{"league": "l", "event": "e", "ticker": "T", "team": "a", "ask": .5, "bid": .4, "mid": .45, "fair": .46, "sharp_line": 1, "src": "x", "mins": 3}], NOW),
-              "thin_edge"))
+              "thin_edge"),
+             ("xv_write", lambda: E.xv_write([{"kt": NOW + 9, "league": "nba", "event": "e", "ticker": "T", "team": "a", "opp": "b", "k_bid": .4, "k_ask": .5, "k_mid": .45, "books": {"sportsbook": .47},
+                                                "live": 0, "mins": 3.0}], [], NOW), "xvenue"))
     for name, fn, tab in gates:
         caught(f"{name} ignores the pause", name, " or not dbg_record_ok()", "", lambda fn=fn, tab=tab: (level(2), fn(), count(tab) > 0)[2])
+    def chk_xv():
+        hits = []
+        E.requests.get = lambda *a, **k: (hits.append(1), (_ for _ in ()).throw(RuntimeError("x")))[1]
+        level(2)
+        E.xv_poly_read("nba", NOW + 50_000)
+        return bool(hits)
+    caught("xv_poly_read ignores the pause (still reaches out)", "xv_poly_read", " or not dbg_record_ok()", "", chk_xv)
     for name, mod in (("cryp_run", "E.cryp_run"), ("calt_run", "E.calt_run"), ("c15_run", "E.c15_run")):
         def chk(mod=mod):
             hits = []
