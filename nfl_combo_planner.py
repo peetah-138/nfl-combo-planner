@@ -4342,7 +4342,7 @@ def import_key_file():
     if os.path.exists(KEYFILE):
         return
     for name in sorted(os.listdir(HERE)):
-        if name.lower().endswith((".key", ".pem", ".txt")) and name != os.path.basename(KEYFILE):
+        if name.lower().endswith((".key", ".pem", ".txt")) and name not in (os.path.basename(KEYFILE), SP_KEY_FILE):
             try:
                 with open(os.path.join(HERE, name), encoding="utf-8", errors="ignore") as fh:
                     text = fh.read(20000)
@@ -64088,6 +64088,7 @@ SP_SSH_REMOTE = re.compile(r"^git@github\.com:[A-Za-z0-9_.\-]+/[A-Za-z0-9_.\-]+\
 SP_GH_HOST = "github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl\n"     # GitHub's published ed25519 host key (api.github.com/meta)
 SP_INVITE_TAG = "COMBOPOOL1."
 SP_KEY_HEAD, SP_KEY_FOOT = "-----BEGIN OPENSSH PRIVATE KEY-----", "-----END OPENSSH PRIVATE KEY-----"
+SP_B64URL = re.compile(r"[A-Za-z0-9_-]+\Z", re.ASCII)     # urlsafe_b64decode silently skips stray characters; this refuses them
 SP_KEY_BODY = re.compile(r"^[A-Za-z0-9+/=\n]+$")
 
 
@@ -64178,8 +64179,10 @@ def sp_invite_decode(text):
         if len(t) > 8000 or not t.startswith(SP_INVITE_TAG):
             return None
         raw = t[len(SP_INVITE_TAG):]
+        if not SP_B64URL.match(raw):
+            return None
         d = json.loads(base64.urlsafe_b64decode(raw + "=" * (-len(raw) % 4)).decode("utf-8"))
-        if not isinstance(d, dict) or set(d) != {"v", "remote", "analyst_pubkey", "deploy_key"} or d["v"] != 1 or isinstance(d["v"], bool):
+        if not isinstance(d, dict) or set(d) != {"v", "remote", "analyst_pubkey", "deploy_key"} or type(d["v"]) is not int or d["v"] != 1:
             return None
         rem, pub, key = d["remote"], d["analyst_pubkey"], d["deploy_key"]
         if not all(isinstance(x, str) for x in (rem, pub, key)) or not SP_SSH_REMOTE.match(rem) or len(pub) != 64 or not SP_HEX.match(pub):
@@ -64193,7 +64196,7 @@ def sp_invite_decode(text):
         return None
 
 
-def sp_invite_apply(text):
+def _sp_invite_apply(text):
     """Store the friend's invite: the key (0600, new file, no links followed), then the pool address and the pinned analyst key in combo_sharedpool.json
     (other fields such as analysis_tool are kept; a folder `dir` is dropped so the pool is unambiguous). Nothing is sent here. Returns (ok, plain message);
     the message never contains the key. Anything wrong = nothing is changed."""
@@ -64201,18 +64204,77 @@ def sp_invite_apply(text):
     if not inv:
         return False, "That doesn't look like the invite Pete sent. Copy the whole line again, from COMBOPOOL1. to the end."
     kp, cp = sp_key_path(), os.path.join(HERE, "combo_sharedpool.json")
+    def read_conf(path):
+        """The config's bytes, read without following a link and without blocking on a FIFO. None = no file (or a link: treated as empty, the save
+        replaces it). A folder, FIFO, device or oversized file raises, so the save is refused whole instead of dropping fields such as analysis_tool."""
+        import errno
+        import stat as _stat
+        try:
+            fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
+        except FileNotFoundError:
+            return None
+        except OSError as e:
+            if e.errno == errno.ELOOP:
+                return None
+            raise
+        with os.fdopen(fd, "rb") as f:
+            st = os.fstat(f.fileno())
+            if not _stat.S_ISREG(st.st_mode) or st.st_size > 200000:
+                raise OSError("config is not a normal file or is too big")
+            return f.read(200001)
+    key_live = False
+    had_old = False
+    ko = kp + ".old"
     try:
-        old = load_json_dict(cp)
-        old = old if isinstance(old, dict) else {}
+        raw_old = read_conf(cp)
+        old = json.loads((raw_old or b"{}").decode("utf-8"))      # junk (bad JSON, not UTF-8) raises: refused whole, never treated as empty
+        if not isinstance(old, dict):
+            raise ValueError("config is not an object")
         conf = {k: v for k, v in old.items() if k not in ("dir", "remote", "analyst_pubkey")}
         conf.update(remote=inv["remote"], analyst_pubkey=inv["analyst_pubkey"])
+        # Both new files are written BEFORE either goes live (a failed write changes nothing). Then the KEY goes live first and the config second:
+        # a crash in between leaves the new key with the old config (harmless), never the new config with a missing or old key (that would make
+        # sp_transport answer "no key file" and git fall back to the user's own ssh agent/config). A config failure puts back EXACTLY what was at the
+        # key's name (a hard link made first keeps the old file, its mode, owner or link, whatever its state; a bad old file stays bad = fail closed).
         _fw_write_private(kp + ".new", inv["key"].encode("ascii"))
-        os.replace(kp + ".new", kp)
         _fw_write_private(cp + ".new", json.dumps(conf, sort_keys=True).encode("utf-8"))
+        try:
+            os.unlink(ko)
+        except FileNotFoundError:
+            pass
+        if os.path.lexists(kp):
+            os.link(kp, ko, follow_symlinks=False)
+            had_old = True
+        os.replace(kp + ".new", kp)
+        key_live = True
         os.replace(cp + ".new", cp)
     except Exception as err:
+        for leftover in (kp + ".new", cp + ".new"):
+            try:
+                os.unlink(leftover)
+            except OSError:
+                pass
         print("shared pool: invite not saved (" + type(err).__name__ + ")", flush=True)
+        if key_live:
+            try:
+                if had_old:
+                    os.replace(ko, kp)
+                else:
+                    os.unlink(kp)
+            except Exception:
+                _GATE_CACHE.clear()
+                return False, "Couldn't save the invite, and the old key file could not be put back. Ask Pete for help before syncing."
+        elif had_old:
+            try:
+                os.unlink(ko)
+            except OSError:
+                pass
         return False, "Couldn't save the invite on this Mac. Nothing was changed."
+    if had_old:
+        try:
+            os.unlink(ko)
+        except OSError:
+            pass
     _GATE_CACHE.clear()
     msg = "Saved. This Mac can now reach the shared pool."
     if not sp_git_ready():
@@ -64223,6 +64285,20 @@ def sp_invite_apply(text):
             pass
         msg += " Your Mac will now ask to install Apple's developer tools: click Install and wait a few minutes (it is a one-time step; sharing starts by itself afterwards)."
     return True, msg
+
+
+SP_INVITE_LOCK = threading.Lock()
+
+
+def sp_invite_apply(text):
+    """Serialised front door of the invite save: the page's server handles requests on several threads, and two overlapping saves could end with an
+    ssh config and no key (= the user's own ssh login would be used). A second save while one runs is refused, never queued."""
+    if not SP_INVITE_LOCK.acquire(blocking=False):
+        return False, "Another invite save is in progress. Wait a moment and try again."
+    try:
+        return _sp_invite_apply(text)
+    finally:
+        SP_INVITE_LOCK.release()
 
 
 def _sp_fd_ok():
