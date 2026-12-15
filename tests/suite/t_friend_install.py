@@ -1,4 +1,4 @@
-# CHECK: group=static
+# CHECK: group=engine
 # Friend install path (#1293): the first-run wizard opens only where fw_invited() finds ~/combowatch/combo_friend_invite, and
 # nothing used to create it. Now the FRIEND download (watcher/Combo-Watcher-Friend.zip = the normal app plus one empty file,
 # Contents/Resources/combo_friend_invite) makes the setup window write that marker; the NORMAL download never does, so the
