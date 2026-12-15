@@ -1,7 +1,7 @@
 # CHECK: group=engine
 # The #1319 ramp follow-up (MONEY, profit side; #1266's margin brake already exists, t_spring_brake). The harvest margin and the profit-line ramp read the SELL
 # record instead of the loss-cut record, once the league's SELL record has 20 episodes. Kill switch `harvest_evidence_off` (default False = on). All faked; no balances.
-import os, re, time, tempfile, importlib.util, random, json
+import os, time, tempfile, importlib.util, random, json
 os.environ["COMBOWATCH_HOME"] = os.path.abspath("wahome")
 SRC = open("wahome/engine.py").read()
 
