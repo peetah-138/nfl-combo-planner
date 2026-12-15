@@ -132,7 +132,7 @@ def c_isolation():
     a = ENG.index("# ================================================================ Thin-league edge recorder (measure only)")
     b = ENG.index("def store_open(path=None):")
     blk = ENG[a:b]
-    outside = ENG.replace(blk, "")
+    outside = re.sub(r"# =+ History size guard.*?(?=\ndef _hours_to\()", "", ENG.replace(blk, ""), flags=re.S)   # (#1307) the history size guard block is hygiene shared by every recorder
     code = "\n".join(l for l in blk.split("\n") if not l.lstrip().startswith("#"))
     outside_code = outside.replace('    "thin_edge_record_off": False,', "")
     outside_code = re.sub(r"[^\n]*thin_edge_record_off[^\n]*", "", outside_code)

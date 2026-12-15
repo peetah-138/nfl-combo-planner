@@ -361,7 +361,7 @@ def i_isolation():
         ok(f"I {f} never imports the engine", "nfl_combo_planner" not in t)
     ok("I the recorder block has no order or account path", not re.search(r"portfolio|order|kalshi_send|balance", blk, re.I), re.findall(r"portfolio|order|kalshi_send|balance", blk, re.I)[:3])
     ok("I the report opens files read-only", "mode=ro" in open(os.path.join(REPO, "tools/scalp15_report.py")).read())
-    outside = eng.replace(eng[eng.index("# ================================================================ 15-minute commodity window shadow"):eng.index("# ================================================================ Polymarket price shadow (record only)")], "")
+    outside = re.sub(r"# =+ History size guard.*?(?=\ndef _hours_to\()", "", eng.replace(eng[eng.index("# ================================================================ 15-minute commodity window shadow"):eng.index("# ================================================================ Polymarket price shadow (record only)")], ""), flags=re.S)   # (#1307) the history size guard block is hygiene shared by every recorder
     ok("I nothing outside the block reads c15_tob", "c15_tob" not in outside)
 
 
