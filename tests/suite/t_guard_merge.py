@@ -364,7 +364,7 @@ def scenario():
     tb = T(lambda: E2.fetch_account(**G0)); tb.start()
     wait_until(lambda: any(r["joiners"] for r in E1.ACCT_SHARE["gf"].values()))
     t0 = time.time()
-    got = wait_until(lambda: len(READS) >= 2, 2.0)
+    got = wait_until(lambda: READS.count('H') >= 1, 2.0)
     took = time.time() - t0
     BEH["gate"].set(); ta.join(8); tb.join(8)
     c["D8 the joiner's wait ends GF_WAIT after the LEADER began, not after it joined"] = got and took < 0.6 and cost(tb) == 2.0
