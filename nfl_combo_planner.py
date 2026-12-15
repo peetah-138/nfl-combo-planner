@@ -13,7 +13,7 @@ from urllib.parse import quote, unquote
 import requests
 
 SEED = None  # leave as is
-VERSION = "2026.12.14.203"
+VERSION = "2026.12.14.204"
 UPDATE_URL = "https://raw.githubusercontent.com/peetah-138/nfl-combo-planner/main"   # new versions (your GitHub repo)
 
 # Starting values. The settings screen changes these for you and remembers them.
@@ -41,6 +41,7 @@ CFG = {
     "live_posterior_off": False,  # KILL SWITCH for the per-game live win-chance posterior (MONEY, read by the live-state loss cut). Default False = on: the model chance is blended with the Kalshi mid and shrunk toward the mid by evidence. True = no posterior (every reader falls back to the old rule). Junk or unreadable settings read as off.
     "live_cut_off": False,        # KILL SWITCH for the live-state loss cut that replaces the half-game clock for a graduated share of positions (MONEY). Default False = on (a small exploration share from day one, growing with pooled evidence, bounded by the loss limit, daily cap and Full auto). True = the old progress clock decides. Junk or unreadable settings read as off.
     "bars_spring_off": False,         # KILL SWITCH for the per-game state-aware exit bars (MONEY, profit side): a LIVE single bet may be sold at a profit below the old fixed 50% win-chance bar when its live posterior hold value is clearly under what the sale nets after fees (never below cost, never without a fresh score, in play, a fresh two-sided narrow book); the combo real-offer ask back-off tops out sooner while a game is live. Default False = on. True, junk or unreadable = the old fixed bars exactly.
+    "profit_line_off": False,         # KILL SWITCH for the per-game profit line (MONEY, profit side, #1306): the profit multiple (floor x cost, 1.5x start) for a LIVE single the profit harvest already approves moves toward the cost floor by the share of pooled evidence the league has earned, instead of staying one global number. Default False = on. True, junk or unreadable = the league's own multiple as before. Never below cost; the spring self-brake judges it.
     "sell_retry_spring_off": False,   # KILL SWITCH for the move-triggered sale retry with a short spread-scaled backoff (MONEY, sale timing). Default False = on. True = the old fixed 5-minute loss-cut clock and the 10-minute / 1-hour single-sale waits. Junk or unreadable settings read as off.
     "single_nudge_off": False,     # KILL SWITCH for the single-game panel nudge (MONEY, reorder only). Default False = a small share of pre-game single bets gets a small priority bump when the panel is built (10% day one, up to 50% as the pooled settled record shows singles beating their cost after fees, never under a 5% exploration floor), inside the same total stake, size and limits. True = off. Junk or unreadable settings read as off.
     "look_ahead_off": False,      # KILL SWITCH for look-ahead (MONEY, widens what full auto may see). Default False = on: in the evening (after 4 PM Pacific) and overnight, full auto may also buy single bets on the NEXT panel day's games (up to 24 hours past the 4 AM change), through the same gates, limits and caps as today's bets plus a two-sided Kalshi book, a recent sportsbook line and a share-of-cap limit of their own. True, junk or unreadable = today's games only.
@@ -337,7 +338,7 @@ PRIMARY_SPORTS = ("nfl", "nba", "nhl", "ncaaf")        # on the sport picker; th
 def sport_rule(ticker, key, default):
     """A betting rule for the sport this pick is in (e.g. soccer's draw-aware thresholds)."""
     return (LEAGUES.get(ticker_sport(ticker)) or LG()).get(key, default)
-SHARED_KEYS = ("fast_score_off", "friend_auto_off", "fullslate", "look_ahead_off", "ltt_sizing_off", "pooled_gate_off", "hedge_share_off", "kalshi_key_id", "odds_key", "bankroll", "auto_cash", "cash_every", "ride", "tp_follow", "tp_auto", "tp_ladder", "watcher_code", "auto_sell", "auto_cap", "flex_sell", "flex_learn", "flex_backstop", "auto_hedge", "hedge_cap", "prefer_hedge", "size_auto", "notify_value", "notify_price", "notify_cash", "notify_news", "killer_mode", "maker_mode", "hub_ui", "refresh_secs", "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "panel_live", "line_model", "tp_v2", "panel_rank_dollars", "idea_bar_strict", "smart_buy_gate", "ideas_shown", "knobs_live", "learned_guards", "mkt_hold", "stop_loss_mode", "overlap_guard", "overlap_n", "overlap_pct", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "resting_take_profit", "resting_all_off", "hold_veto_live", "slate_manage_live", "refused_tol_off", "dd_split_gate", "dd_split_gate_off", "slate_feed_off", "slate_manage_live_off", "live_posterior_off", "live_cut_off", "sell_retry_spring_off", "bars_spring_off", "single_nudge_off", "evidence_pacing_off", "cell_skip_off", "balance_prio_off", "bal_share_off", "shared_pool_off", "pool_analysis_off", "pool_analysis_host", "thin_edge_record_off", "crypto_rec_off", "altcrypto_rec_off", "dbguard_off")
+SHARED_KEYS = ("fast_score_off", "friend_auto_off", "fullslate", "look_ahead_off", "ltt_sizing_off", "pooled_gate_off", "hedge_share_off", "kalshi_key_id", "odds_key", "bankroll", "auto_cash", "cash_every", "ride", "tp_follow", "tp_auto", "tp_ladder", "watcher_code", "auto_sell", "auto_cap", "flex_sell", "flex_learn", "flex_backstop", "auto_hedge", "hedge_cap", "prefer_hedge", "size_auto", "notify_value", "notify_price", "notify_cash", "notify_news", "killer_mode", "maker_mode", "hub_ui", "refresh_secs", "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "panel_live", "line_model", "tp_v2", "panel_rank_dollars", "idea_bar_strict", "smart_buy_gate", "ideas_shown", "knobs_live", "learned_guards", "mkt_hold", "stop_loss_mode", "overlap_guard", "overlap_n", "overlap_pct", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "resting_take_profit", "resting_all_off", "hold_veto_live", "slate_manage_live", "refused_tol_off", "dd_split_gate", "dd_split_gate_off", "slate_feed_off", "slate_manage_live_off", "live_posterior_off", "live_cut_off", "sell_retry_spring_off", "bars_spring_off", "profit_line_off", "single_nudge_off", "evidence_pacing_off", "cell_skip_off", "balance_prio_off", "bal_share_off", "shared_pool_off", "pool_analysis_off", "pool_analysis_host", "thin_edge_record_off", "crypto_rec_off", "altcrypto_rec_off", "dbguard_off")
 
 
 def next_league():
@@ -9196,6 +9197,15 @@ def single_sell_reason(x, bid, ask, track=True, cut_ok=False, more=None, cap=Non
         prm.update(smart=True, lam=lam, floor=flr, loss=loss)
         if cap is not None and cost > 0:
             prm["floor"] = min(prm["floor"], cap / cost)     # paper rule only: floor x cost never above what it can sell for
+    if track and x.get("state") == "live" and prm.get("smart") and not more and cap is None and profit_line_on() and _ecg_num(prm.get("floor")) and prm["floor"] > PL["lo"]:
+        try:                                          # (profit line, #1306) live seller only: the posterior-approved sale's multiple moves toward the cost floor
+            _pp = harvest_post(x, bid)
+            if _pp is not None:
+                _f = profit_line_floor(prm["floor"], _pp.get("evid"), spring_brake_extra(_pp.get("league")))
+                if _f < prm["floor"] - 1e-12:
+                    prm["floor_old"], prm["floor"] = prm["floor"], _f
+        except Exception:
+            pass                                      # any doubt = the league's own multiple
     if track and x.get("state") == "live" and prm.get("smart") and not more and cap is None and q < prm.get("q_min", EXIT_Q_MIN) \
             and n * (bid - single_fee(bid, max(1, int(math.floor(float(n) + 1e-6))))) >= cost and harvest_spring(x, bid):   # live seller only (track): never the display, the manual-Sell warning or a paper pass               # (bars spring) the live posterior, not the fixed 50% bar, says this profit is worth taking
         prm["q_spring"] = True
@@ -9205,6 +9215,13 @@ def single_sell_reason(x, bid, ask, track=True, cut_ok=False, more=None, cap=Non
         return None, d["floor"]
     if track and d.get("sell") and d.get("spring"):
         SPRING_HIT[t] = time.time()
+    elif track and d.get("sell") and prm.get("floor_old") and d.get("reason") in ("smart", "checkpoint"):
+        try:                                          # (profit line) tagged only when the old multiple would NOT have sold this (pure re-run): the self-brake judges exactly these
+            if not exit_policy({"kind": "single", "value": net, "peak": peak.get(t, 0.0), "pays": n, "cost": cost, "q": q, "live": x.get("state") == "live"},
+                               dict(prm, floor=prm["floor_old"]))["sell"]:
+                SPRING_HIT[t] = time.time()
+        except Exception:
+            pass
     if track and not more and cap is None:            # momentum shadow (the live pass only): write-only, never raises
         try:
             mom_record("single", t, x.get("state") == "live", q, n, cost, net, net, True,
@@ -13835,7 +13852,7 @@ def autosell_pass():
 # ---- the Raspberry Pi watcher (see watcher/combo_watcher.py) ----
 NTFY = "https://ntfy.sh"
 WATCHER_SYNCED = ("fast_score_off", "friend_auto_off", "hedge_share_off", "bankroll", "ride", "tp_follow", "tp_auto", "tp_ladder", "refresh_secs", "auto_sell", "auto_cap",
-                  "flex_sell", "flex_learn", "flex_backstop", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "fullslate", "look_ahead_off", "ltt_sizing_off", "pooled_gate_off", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "resting_take_profit", "resting_all_off", "hold_veto_live", "slate_manage_live", "refused_tol_off", "dd_split_gate", "dd_split_gate_off", "slate_feed_off", "slate_manage_live_off", "live_posterior_off", "live_cut_off", "sell_retry_spring_off", "bars_spring_off", "single_nudge_off", "evidence_pacing_off", "cell_skip_off", "balance_prio_off", "bal_share_off", "shared_pool_off", "pool_analysis_off", "pool_analysis_host", "thin_edge_record_off", "crypto_rec_off", "altcrypto_rec_off", "dbguard_off", "learned_guards", "mkt_hold",
+                  "flex_sell", "flex_learn", "flex_backstop", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "fullslate", "look_ahead_off", "ltt_sizing_off", "pooled_gate_off", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "resting_take_profit", "resting_all_off", "hold_veto_live", "slate_manage_live", "refused_tol_off", "dd_split_gate", "dd_split_gate_off", "slate_feed_off", "slate_manage_live_off", "live_posterior_off", "live_cut_off", "sell_retry_spring_off", "bars_spring_off", "profit_line_off", "single_nudge_off", "evidence_pacing_off", "cell_skip_off", "balance_prio_off", "bal_share_off", "shared_pool_off", "pool_analysis_off", "pool_analysis_host", "thin_edge_record_off", "crypto_rec_off", "altcrypto_rec_off", "dbguard_off", "learned_guards", "mkt_hold",
                   "auto_hedge", "hedge_cap", "prefer_hedge", "notify_value", "notify_price", "notify_cash", "notify_news",
                   "killer_mode", "maker_mode", "accept_pct", "size_min", "size_max", "budget", "include_live", "live_min",
                   "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "panel_live", "line_model",
@@ -18368,6 +18385,7 @@ def settings_page(all_games, days, counts):
                         + switch("live_cut_off", "Turn OFF the live loss cut (otherwise a small share of picks may be cut before the half-game mark when the live chance is clearly under what a sale nets after fees; the old half-game rule is the backup)")
                         + switch("sell_retry_spring_off", "Turn OFF the quick sale retry (otherwise a refused sale is tried again when the price or game moves, with a short wait scaled to the spread, instead of the old fixed waits)")
                         + switch("bars_spring_off", "Turn OFF the per-game profit harvest (otherwise a single bet that is live, on a fresh score and a two-sided book may be sold at a profit when the live win chance is clearly under what the sale nets after fees, even below the old 50% bar; the fixed 50% bar is the backup)")
+                        + switch("profit_line_off", "Turn OFF the per-game profit line (otherwise, when the profit harvest already says selling a live single beats waiting, the usual 'at least 1.5 times what you paid' line is lowered toward what you paid, a little at first and further only as the app's own record earns it; the fixed multiple is the backup)")
                         + switch("dd_split_gate_off", "Turn OFF the double-down hold-back (otherwise a share of new double-downs is held back in leagues where the settled add-on buys lose)")
                         + switch("chooser_doubledown", "Per-game double down in Full auto (off until you turn it on; needs Full auto and Auto cash-out; only in leagues whose own record for it has clearly beaten holding)")
                         + f"<div class='srow'><div class='muted'>{html.escape(chooser_dd_view().get('text') or '')}</div></div>"
@@ -42424,45 +42442,93 @@ def spring_brake_view():
     """Display only: {"n", "words", "leagues": [{"name", "n", "state"}]} for the app. Never raises."""
     try:
         t = spring_brake_table()
-        return {"n": ((t or {}).get("pool") or {}).get("n") or 0, "off": not bars_spring_on(), "words": spring_brake_words(t),
+        return {"n": ((t or {}).get("pool") or {}).get("n") or 0, "off": not bars_spring_on(), "words": spring_brake_words(t), "line": profit_line_words() if bars_spring_on() else "", "line_off": not profit_line_on(),
                 "leagues": [{"name": league_label(k), "n": v["n"], "state": v["state"]} for k, v in sorted(((t or {}).get("leagues") or {}).items())]}
     except Exception:
         return {"n": 0, "words": "", "leagues": []}
 
 
 def harvest_spring(x, bid, now=None):
-    """(bars spring) True when this LIVE single may be sold at a profit although its chance is under the fixed EXIT_Q_MIN bar: the live posterior (model blended
+    """(bars spring) True when `harvest_post` approves this LIVE single (its guards, one place; the profit line (#1306) reads the same answer)."""
+    return harvest_post(x, bid, now) is not None
+
+
+def harvest_post(x, bid, now=None):
+    """(bars spring) The live posterior dict when this LIVE single may be sold at a profit although its chance is under the fixed EXIT_Q_MIN bar: the live posterior (model blended
     with the Kalshi mid, shrunk by pooled evidence) must have a MODEL in it, and its hold value must be clearly under the sale's net (`harvest_cond`). Needs a fresh
     score in play and not at a break, a fresh two-sided narrow book (both inside `live_posterior`), a win bet, the pregame chance and the switch. Memory only; any
-    doubt or error = False (the fixed bar stands). Never sells by itself: `exit_policy` still needs the profit line and the cost; Pause, caps and every guard run after."""
+    doubt or error = None (the fixed bar stands). Never sells by itself: `exit_policy` still needs the profit line (moved by `profit_line_floor`) and the cost; Pause, caps and every guard run after."""
     try:
         if not bars_spring_on() or not live_post_on() or not x or x.get("kind") != "win":
-            return False
+            return None
         now = now or time.time()
         n, cost = float(x.get("n") or 0), float(x.get("cost") or 0)
         if n <= 0 or cost <= 0 or not _ecg_num(bid):
-            return False
+            return None
         t, side = x["t"], x.get("side") or "yes"
         if side == "no" and (LIVE_MODEL.get(ticker_sport(t) or "") or ("", 0))[0] == "goals3":
-            return False                              # soccer's 3-way model ignores the draw on a NO bet, so it mis-values it: never harvest on it
+            return None                              # soccer's 3-way model ignores the draw on a NO bet, so it mis-values it: never harvest on it
         leg = _score_leg(t, "win", side, x.get("sport") or "")
         sc, _why = fresh_live_score(leg["ticker"], leg["side"], now)
         if not sc or at_break(sc):
-            return False
+            return None
         pre = single_pre(x)
         if pre is None:
-            return False
+            return None
         post = live_posterior(leg["ticker"], leg["side"], pre, sc, now)
         if not post or post.get("mq") is None:
-            return False
+            return None
         if not chooser_grad_act_ok(t, 0.0, now, budget=False)[0]:
-            return False                              # act-time trial checks, as the live cut: Pause, the daily cap, Full auto on and not braked
+            return None                              # act-time trial checks, as the live cut: Pause, the daily cap, Full auto on and not braked
         if not chooser_grad_member(t, post["league"], "SELL", now):
-            return False                              # the graduated share (like the live cut): a stable slice of the league's positions, growing only on evidence
+            return None                              # the graduated share (like the live cut): a stable slice of the league's positions, growing only on evidence
         b = min(float(bid), post["bid"])
-        return harvest_cond(post["p"], b, post["evid"], cost / n, single_fee(b, max(1, int(math.floor(n + 1e-6)))), spring_brake_extra(post["league"], now))
+        ok = harvest_cond(post["p"], b, post["evid"], cost / n, single_fee(b, max(1, int(math.floor(n + 1e-6)))), spring_brake_extra(post["league"], now))
+        return post if ok else None
     except Exception:
-        return False
+        return None
+
+
+# ---- (profit line, #1306) The profit multiple (smart sell's `floor` x cost; 1.5x start, a league's own 1.2-2.0 once tuned) was the one global number still standing
+# on top of the live harvest: a sale the posterior approves could still be refused for not being 1.5x what was paid. For a LIVE single that `harvest_post` approves
+# (graduated SELL share, fresh score, two-sided narrow book, net after the order's rounded fee at least cost, posterior margin), the multiple now moves from the league's
+# own number toward the cost floor by a SHARE: PL['w0'] on day one, growing to 1 with the league's pooled evidence (`lv_evidence`), shrunk back by the spring self-brake when
+# harvests have given up money (never to zero movement: the brake adjusts, it does not switch the feature off). Never below PL['lo'] x cost, never above the old number. Any
+# doubt or error = the old multiple. Display, the manual Sell warning, paper passes and "sell more" never see it (only the live seller, `track=True`, asks).
+PL = {"lo": 1.0, "w0": 0.5, "brake_keep": 0.25}
+
+
+def profit_line_on():
+    """(profit line) The kill switch `profit_line_off` is clean AND the bars spring is on (its guards and brake are this feature's). Junk, True, unreadable settings and the backup copy = False = the league's own multiple."""
+    return lv_flag("profit_line_off") and bars_spring_on()
+
+
+def profit_line_floor(flr, evid, extra=0.0):
+    """PURE. The profit multiple to use for a harvest-approved live single: `flr` (the league's own multiple) moved toward PL['lo'] by w = PL['w0'] + (1 - PL['w0']) * evid
+    (evid 0..1, the league's pooled evidence), then shrunk by the spring self-brake `extra` (> 0 = pickier: w keeps at least PL['brake_keep'] of itself at the brake's
+    full tightening; <= 0 = no change). Result is in [PL['lo'], flr]. Anything missing or odd = flr."""
+    try:
+        if not (_ecg_num(flr) and flr > PL["lo"]):
+            return flr
+        ev = min(1.0, max(0.0, float(evid))) if _ecg_num(evid) else 0.0
+        w = PL["w0"] + (1.0 - PL["w0"]) * ev
+        ex = float(extra) if _ecg_num(extra) else 0.0
+        if ex > 0:
+            w *= 1.0 - (1.0 - PL["brake_keep"]) * min(1.0, ex / SB["max_tight"])
+        return min(float(flr), max(PL["lo"], float(flr) - w * (float(flr) - PL["lo"])))
+    except Exception:
+        return flr
+
+
+def profit_line_words():
+    """One plain sentence for the app about the profit line. Display only; never raises."""
+    try:
+        if not profit_line_on():
+            return "The per-game profit line is switched off, so a sale still has to reach the usual multiple of what you paid."
+        return ("When selling a live bet clearly beats waiting, the usual 'at least about 1.5 times what you paid' line is lowered toward what you paid: "
+                "a little at first, further only as the app's own results show it pays, and pulled back if early sales have cost money.")
+    except Exception:
+        return ""
 
 
 def _combo_live(t):

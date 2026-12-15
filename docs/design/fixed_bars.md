@@ -67,6 +67,8 @@ above is by risk, not by size of the prize; choose between 1 and 4 by what the p
 
 - `HEDGE_LOCK_SHARE` as the chooser's hedge prefilter (kill switch `hedge_share_off`, see `docs/changes/retire-hedge-share.md`). The constant stays as the
   fail-closed fallback and for the rules' own auto-hedge. Graduated, not proven: read the proof board on the Air before growing the slice.
+- The profit multiple (`floor` x cost, 1.5x start) for a live single the harvest already approves (kill switch `profit_line_off`, see
+  `docs/changes/1306-profit-line.md`). Moves toward the cost floor by pooled evidence, shrunk by the spring self-brake. Graduated, not proven.
 
 ## Gate for each retirement
 
