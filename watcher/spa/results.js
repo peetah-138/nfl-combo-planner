@@ -17,8 +17,9 @@ function renderResults(){const d=S.res;const m=$('#main');if(!d){m.innerHTML=(S.
  const sh=d.shadow;
  m.innerHTML=`<div class="grid"><div>${dayPanel(d)}${!d.settled&&!(d.history||[]).length&&d.board===undefined?`<div class="card empty" data-ic="📊" style="margin-bottom:16px"><b>No results yet</b>Profit and what's working fill in as bets settle.<br><button class="btn acc" onclick="go('build')">See today's bets</button></div>`:''}${pbBlock(d.board===undefined?null:d.board,S.an)}${d.board&&d.board.n||!d.settled?'':kpiTiles(d)}
   ${plChart(d)}
-  ${anBlock(S.an)}${promoBlock(S.pr)}${edgeBlock(d)}
   ${historyBlock(d.history||[])}
+  <h2 class="labhd">Behind the scenes</h2><div class="m labsub">How the app is testing and learning. Nothing here moves your money by itself.</div>
+  ${anBlock(S.an)}${promoBlock(S.pr)}${edgeBlock(d)}
  </div><aside class="side">
   <div class="card"><h3>Practice auto-trading <span>paper</span></h3>${sh&&sh.quotes?`<div class="mini">Settled<b>${sh.n}</b></div><div class="mini">Paper P/L<b class="${sh.back-sh.staked>=0?'up':'down'}">${smoney(sh.back-sh.staked)}</b></div>
    <div class="mini">Open<b>${sh.open}</b></div><div class="mini">Kalshi quotes, median<b>${pct(sh.median)} of fair</b></div><div class="mini">Buys at<b>${sh.min_pct}%+</b></div>${sh.same_game&&(sh.same_game.n||sh.same_game.open)?`<div class="mini">Same-game test (winner + total)<b class="${sh.same_game.pl>=0?'up':'down'}">${smoney(sh.same_game.pl)} · ${sh.same_game.n} settled, ${sh.same_game.open} open</b></div>`:''}`:'<div class="m">No quotes yet. The Mac asks within 8 hours of game time.</div>'}</div>

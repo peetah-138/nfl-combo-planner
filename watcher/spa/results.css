@@ -48,3 +48,4 @@ main.arrived .bars2 .tr2 i{animation:grow .7s var(--out) both}@keyframes grow{fr
 .plc .rng2 button{min-height:44px;min-width:44px;padding:4px 10px}
 .seg.ant button{min-height:44px}
 .kpis.rk .kpi .rkn span{display:inline;font-size:inherit;font-weight:inherit;color:inherit;letter-spacing:0;white-space:normal}
+.labhd{margin:26px 2px 4px}.labsub{font-size:12px;margin:0 2px 12px}
