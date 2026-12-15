@@ -560,7 +560,7 @@ def H():
     st = E.sp_sync(NOW + 86400, E.sp_export(NOW + 86400))
     ok("H unreachable pool: not sent, the card says not sent", st["sent"] is False and E.sp_view(NOW)["gave"]["sent"] is False, st)
     # a push the pool refuses leaves a local commit: the next sync must still send it, and nothing says "sent" before then
-    m_push = mutated("sp_sync", 'if _sp_git(["rev-parse", "--verify", "-q", "HEAD"], root)[0] and not _sp_git(["push", "origin", "HEAD"], root, 180)[0]:', 'if False:')
+    m_push = mutated("sp_sync", 'if _sp_git(["rev-parse", "--verify", "-q", "HEAD"], root)[0] and not _sp_git(["push", "origin", "HEAD"], root, 180, tx)[0]:', 'if False:')
     def rejected_then_ok(fn):
         bare, g = repo(False); ex = E.sp_export(NOW)
         hook = os.path.join(bare, "hooks", "pre-receive"); open(hook, "w").write("#!/bin/sh\necho no >&2\nexit 1\n"); os.chmod(hook, 0o755)
@@ -572,7 +572,7 @@ def H():
     ok("H the next sync pushes the kept local commit and only then says sent", s2["sent"] is True and any(x.startswith("contrib/") for x in t_), (s2, t_))
     s1, s2, t_ = rejected_then_ok(m_push) if m_push else ({}, {}, [])
     ok("H mutant (never pushes) is caught: it claims sent with nothing in the pool", m_push is not None and s2.get("sent") is True and not any(x.startswith("contrib/") for x in t_))
-    m_ign = mutated("sp_sync", 'and not _sp_git(["push", "origin", "HEAD"], root, 180)[0]:', 'and False:')
+    m_ign = mutated("sp_sync", 'and not _sp_git(["push", "origin", "HEAD"], root, 180, tx)[0]:', 'and False:')
     s1, s2, t_ = rejected_then_ok(m_ign) if m_ign else ({}, {}, [])
     ok("H mutant (push result ignored) is caught", m_ign is not None and s1.get("sent") is True)
     # a failed pull must stop the sync (not fall through to a push from a stale clone)

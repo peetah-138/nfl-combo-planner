@@ -5036,6 +5036,12 @@ def webapp_main():
                                          share=d.get("share") if d.get("share") is not None else None)   # absent = default ON; a junk value = off (fw_finish)
             log("friend setup finish", "ok" if ok else "refused", "auto on" if extra.get("auto") else "auto off")
             return dict(extra, ok=ok, msg=msg, friend=A.fw_view())
+        if a == "friend_pool_invite":
+            if not local:
+                return {"ok": False, "msg": "For safety, the pool invite can only be entered on the Mac itself, not from a phone."}
+            ok, msg = A.sp_invite_apply(str(d.get("invite", ""))[:9000])
+            log("shared pool invite", "ok" if ok else "refused")      # never the text, never any part of the key
+            return {"ok": ok, "msg": msg}
         if a == "friend_share_set":
             if not local:
                 return {"ok": False, "msg": "For safety, sharing is switched on the Mac itself, not from a phone."}
