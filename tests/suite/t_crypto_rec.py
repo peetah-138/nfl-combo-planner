@@ -286,7 +286,7 @@ def c_account_free():
     ok("C its only HTTP is public GETs (Kalshi markets and the resolver via the shared reader, Coinbase ticker)",
        len(re.findall(r"requests\.(get|post|put|delete)\(", code)) == 1 and "requests.get(" in code and code.count("_get_429_paused(") == 2)
     alt = ENG[b:ENG.index("# ================================================================ Polymarket price shadow (record only)")]   # the sibling recorder reads the shared spot cache on purpose
-    outside = ENG.replace(blk, "").replace(alt, "")
+    outside = re.sub(r"# =+ History size guard.*?(?=\ndef _hours_to\()", "", ENG.replace(blk, "").replace(alt, ""), flags=re.S)   # (#1307) the history size guard block is hygiene shared by every recorder
     out_code = re.sub(r"[^\n]*crypto_rec_off[^\n]*", "", outside)
     ok("C nothing outside the block touches the tables or the recorder", not re.search(r"cryp_tob|cryp_spot|cryp_result|\bcryp_(on|run|plan|write|resolve)\b|\bCRYP\b|_cryp_", out_code))
     ok("C no account or order table is written by the block", not re.search(r"(insert|update|delete)[^\n\"']*(orders|fills|positions|suggestions|bets|ledger|live_ticks|c15_|nonsports|thin_edge|pm_shadow)", code, re.I))

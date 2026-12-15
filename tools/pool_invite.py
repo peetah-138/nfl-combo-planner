@@ -18,7 +18,7 @@ import argparse, base64, json, os, re, shutil, subprocess, sys, tempfile
 
 TAG = "COMBOPOOL1."
 HEX = re.compile(r"^[0-9a-f]{64}$")
-REPO = re.compile(r"^[\w.\-]+/[\w.\-]+$")
+REPO = re.compile(r"^[\w.\-]+/[\w.\-]+\Z", re.ASCII)
 NAME = re.compile(r"^[A-Za-z0-9_-]{1,30}$")
 
 

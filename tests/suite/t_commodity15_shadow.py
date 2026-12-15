@@ -252,7 +252,7 @@ def f_isolation():
     a = src.index("# ================================================================ 15-minute commodity window shadow")
     b = src.index("# ================================================================ Polymarket price shadow (record only)")
     blk = src[a:b]
-    outside = src.replace(blk, "")
+    outside = re.sub(r"# =+ History size guard.*?(?=\ndef _hours_to\()", "", src.replace(blk, ""), flags=re.S)   # (#1307) the history size guard block is hygiene shared by every recorder
     ok("F the engine outside the block never mentions the tables or functions", not re.search(r"c15_|C15\b|_c15_", outside))
     ok("F the one setting key appears outside only in its default", len(re.findall(r"commodity15_shadow", outside)) == 1)
     w = open(os.path.join(REPO, "watcher", "combo_watcher.py")).read()

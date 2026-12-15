@@ -37,10 +37,12 @@ CFG = {
     "dd_split_gate_off": False,   # KILL SWITCH for the double-down split hold-back (MONEY, hold-back only). Default False = evidence-driven; True = no hold-back from the split record. Junk or unreadable reads as killed (the hold-back is the safe side, see dd_veto_on).
     "balance_prio_off": False,   # KILL SWITCH for money-path priority on Kalshi's rate limit (#1253; MONEY timing only). Default False = on: panel sizing reads the balance with ONE jittered, Retry-After-aware request retried inside the minute (a balance is reused 60 s at most, dies when money moves), and recorders/shadows skip ticks while a balance read, order write or sell read goes out or after their own 429. True, junk or an unreadable settings file = exactly the old behaviour. No cap, size or limit changes.
     "bal_share_off": False,       # KILL SWITCH for sharing one full account read between the two engine copies and for the strict overlap base using the sizing read's balance (#1287; MONEY reads only, never a guard/sell read). Default False = on: a background read (max_age > 0) borrows the other copy's good read while no money moved and it is inside the caller's own max_age; the strict overlap base also accepts a sizing-read balance no older than CAP_READ_AGE (the smaller of everything that qualifies). True, junk or an unreadable settings file = exactly the old behaviour. No cap, size or limit changes.
+    "guard_merge_off": False,     # KILL SWITCH for merging guard/sell/urgent account reads that start at the same moment into ONE in-flight read (#1303; MONEY reads). Default False = on: a second guard read asked within GF_SLACK of an in-flight one (same mode, no money moved since it began) waits for it and uses its answer instead of sending its own request. True, junk or an unreadable settings file = every guard read goes out by itself, exactly as before.
     "slate_feed_off": False,      # KILL SWITCH for the weekly-slate feed (MONEY). Default False = it follows the slate evidence on its own (a small share of bets from day one, growing and backing off with evidence). True = off. Junk or unreadable reads as off.
     "live_posterior_off": False,  # KILL SWITCH for the per-game live win-chance posterior (MONEY, read by the live-state loss cut). Default False = on: the model chance is blended with the Kalshi mid and shrunk toward the mid by evidence. True = no posterior (every reader falls back to the old rule). Junk or unreadable settings read as off.
     "live_cut_off": False,        # KILL SWITCH for the live-state loss cut that replaces the half-game clock for a graduated share of positions (MONEY). Default False = on (a small exploration share from day one, growing with pooled evidence, bounded by the loss limit, daily cap and Full auto). True = the old progress clock decides. Junk or unreadable settings read as off.
     "bars_spring_off": False,         # KILL SWITCH for the per-game state-aware exit bars (MONEY, profit side): a LIVE single bet may be sold at a profit below the old fixed 50% win-chance bar when its live posterior hold value is clearly under what the sale nets after fees (never below cost, never without a fresh score, in play, a fresh two-sided narrow book); the combo real-offer ask back-off tops out sooner while a game is live. Default False = on. True, junk or unreadable = the old fixed bars exactly.
+    "profit_line_off": False,         # KILL SWITCH for the per-game profit line (MONEY, profit side, #1306): the profit multiple (floor x cost, 1.5x start) for a LIVE single the profit harvest already approves moves toward the cost floor by the share of pooled evidence the league has earned, instead of staying one global number. Default False = on. True, junk or unreadable = the league's own multiple as before. Never below cost; the spring self-brake judges it.
     "sell_retry_spring_off": False,   # KILL SWITCH for the move-triggered sale retry with a short spread-scaled backoff (MONEY, sale timing). Default False = on. True = the old fixed 5-minute loss-cut clock and the 10-minute / 1-hour single-sale waits. Junk or unreadable settings read as off.
     "single_nudge_off": False,     # KILL SWITCH for the single-game panel nudge (MONEY, reorder only). Default False = a small share of pre-game single bets gets a small priority bump when the panel is built (10% day one, up to 50% as the pooled settled record shows singles beating their cost after fees, never under a 5% exploration floor), inside the same total stake, size and limits. True = off. Junk or unreadable settings read as off.
     "look_ahead_off": False,      # KILL SWITCH for look-ahead (MONEY, widens what full auto may see). Default False = on: in the evening (after 4 PM Pacific) and overnight, full auto may also buy single bets on the NEXT panel day's games (up to 24 hours past the 4 AM change), through the same gates, limits and caps as today's bets plus a two-sided Kalshi book, a recent sportsbook line and a share-of-cap limit of their own. True, junk or unreadable = today's games only.
@@ -66,6 +68,8 @@ CFG = {
     "thin_edge_record_off": False,   # KILL SWITCH for the thin-league edge recorder (MEASURE ONLY): default False = recording ON; True, junk or an unreadable settings file = no rows. Kalshi ask/bid/mid beside the sharp-book fair chance for tennis, soccer, UFC and EuroLeague; nothing decides from it.
     "crypto_rec_off": False,   # KILL SWITCH for the crypto minute recorder (MEASURE ONLY): default False = recording ON; True, junk or an unreadable settings file = no request, no row. About once a minute (faster near expiry) Kalshi's public bid/ask/size for BTC and ETH threshold markets beside the public Coinbase spot price, to measure whether cryptofair's fair price beats the market after fees; nothing decides from it.
     "altcrypto_rec_off": False,   # KILL SWITCH for the Solana/XRP ladder recorder (MEASURE ONLY, issue #1279): default False = recording ON; True, junk or an unreadable settings file = no request, no row
+    "dbguard_off": False,   # KILL SWITCH for the history size guard (HYGIENE, issue #1307): default False = guard ON (prunes the measure-only recorders harder and pauses them when the history or the free disk crosses a line); True, junk or an unreadable settings file = guard off (no pause, no extra pruning, no reclaim). Never touches trading.
+    "xvenue_rec_off": False,   # KILL SWITCH for the cross-venue price recorder (MEASURE ONLY, issue #1308): default False = recording ON; True, junk or an unreadable settings file = no request, no row. Kalshi bid/ask/mid beside Polymarket's public price and the sportsbook and sharp lines the app already holds, to measure whether another venue leads or beats Kalshi after fees; nothing decides from it.
     "polymarket_shadow": True,   # record-only Kalshi vs Polymarket price log (public read-only data; nothing decides from it); false = off
     "nonsports_shadow": True,   # paper-only Bitcoin daily / weekly gas ladder log (public Kalshi prices + settled result; no orders, nothing decides from it); false = off
     "scalp15_record_off": False,   # KILL SWITCH for the 15-minute commodity top-of-book scalp recorder (MEASURE ONLY): default False = recording ON; True, junk or an unreadable settings file = no rows. Public Kalshi bid/ask and sizes every 5-10 s into the commodity-15 top-of-book table; places no order, nothing decides from it.
@@ -336,7 +340,7 @@ PRIMARY_SPORTS = ("nfl", "nba", "nhl", "ncaaf")        # on the sport picker; th
 def sport_rule(ticker, key, default):
     """A betting rule for the sport this pick is in (e.g. soccer's draw-aware thresholds)."""
     return (LEAGUES.get(ticker_sport(ticker)) or LG()).get(key, default)
-SHARED_KEYS = ("fast_score_off", "friend_auto_off", "fullslate", "look_ahead_off", "ltt_sizing_off", "pooled_gate_off", "hedge_share_off", "kalshi_key_id", "odds_key", "bankroll", "auto_cash", "cash_every", "ride", "tp_follow", "tp_auto", "tp_ladder", "watcher_code", "auto_sell", "auto_cap", "flex_sell", "flex_learn", "flex_backstop", "auto_hedge", "hedge_cap", "prefer_hedge", "size_auto", "notify_value", "notify_price", "notify_cash", "notify_news", "killer_mode", "maker_mode", "hub_ui", "refresh_secs", "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "panel_live", "line_model", "tp_v2", "panel_rank_dollars", "idea_bar_strict", "smart_buy_gate", "ideas_shown", "knobs_live", "learned_guards", "mkt_hold", "stop_loss_mode", "overlap_guard", "overlap_n", "overlap_pct", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "resting_take_profit", "resting_all_off", "hold_veto_live", "slate_manage_live", "refused_tol_off", "dd_split_gate", "dd_split_gate_off", "slate_feed_off", "slate_manage_live_off", "live_posterior_off", "live_cut_off", "sell_retry_spring_off", "bars_spring_off", "single_nudge_off", "evidence_pacing_off", "cell_skip_off", "balance_prio_off", "bal_share_off", "shared_pool_off", "pool_analysis_off", "pool_analysis_host", "thin_edge_record_off", "crypto_rec_off", "altcrypto_rec_off")
+SHARED_KEYS = ("fast_score_off", "friend_auto_off", "fullslate", "look_ahead_off", "ltt_sizing_off", "pooled_gate_off", "hedge_share_off", "kalshi_key_id", "odds_key", "bankroll", "auto_cash", "cash_every", "ride", "tp_follow", "tp_auto", "tp_ladder", "watcher_code", "auto_sell", "auto_cap", "flex_sell", "flex_learn", "flex_backstop", "auto_hedge", "hedge_cap", "prefer_hedge", "size_auto", "notify_value", "notify_price", "notify_cash", "notify_news", "killer_mode", "maker_mode", "hub_ui", "refresh_secs", "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "panel_live", "line_model", "tp_v2", "panel_rank_dollars", "idea_bar_strict", "smart_buy_gate", "ideas_shown", "knobs_live", "learned_guards", "mkt_hold", "stop_loss_mode", "overlap_guard", "overlap_n", "overlap_pct", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "resting_take_profit", "resting_all_off", "hold_veto_live", "slate_manage_live", "refused_tol_off", "dd_split_gate", "dd_split_gate_off", "slate_feed_off", "slate_manage_live_off", "live_posterior_off", "live_cut_off", "sell_retry_spring_off", "bars_spring_off", "profit_line_off", "single_nudge_off", "evidence_pacing_off", "cell_skip_off", "balance_prio_off", "bal_share_off", "guard_merge_off", "shared_pool_off", "pool_analysis_off", "pool_analysis_host", "thin_edge_record_off", "crypto_rec_off", "altcrypto_rec_off", "xvenue_rec_off", "dbguard_off")
 
 
 def next_league():
@@ -2951,9 +2955,9 @@ def _bal_drop_safe():
 # (#1287) One good full account read, shared by the engine copies of one process (the watcher's E and H; combo_watcher.py hands every copy the same
 # dict, like the cooldown and the read lock). `gen` is bumped (and the entry dropped) every time ANY copy zeroes its account cache because money
 # moved, so a read begun before a buy or sale can never be borrowed after it. A lone copy only ever finds its own entry and ignores it.
-ACCT_SHARE = {"gen": 0, "full": None}
+ACCT_SHARE = {"gen": 0, "full": None, "gf": {}, "gf_lock": threading.Lock()}     # (#1303) "gf": the guard/sell read in flight per mode; "gf_lock" guards it (shared by both copies like the rest)
 _SHARE_ME = object()                                         # this copy's token: a copy never borrows its own entry
-BAL_SHARE_STATS = {"guard": 0, "since": 0, "bg": 0, "borrow": 0, "overlap_fb": 0, "overlap_none": 0}   # counts since the last hourly line
+BAL_SHARE_STATS = {"guard": 0, "since": 0, "bg": 0, "borrow": 0, "overlap_fb": 0, "overlap_none": 0, "merged": 0}   # counts since the last hourly line
 BAL_SHARE_CALLERS = {}                                       # "who<whocalled" -> background full reads sent (counts only), top few printed hourly
 ACCT_CACHE = _AcctCache(at=0, value=None)
 
@@ -3546,6 +3550,122 @@ def acct_share_borrow(max_age, now=None):
         return None
 
 
+def guard_merge_on():
+    """The kill switch `guard_merge_off` (default False): True only for a clean False/missing; True, junk or unreadable = off (every guard/sell read
+    goes out by itself, exactly the old behaviour). Same short reuse as `bal_share_on`."""
+    def compute():
+        try:
+            return kill_allows("guard_merge_off") is True
+        except Exception:
+            return False
+    return _gate_cached("guard_merge_on", lambda: _kill_sig("guard_merge_off"), compute, False)
+
+
+GF_SLACK = 0.5      # (#1303) a guard read may join one in flight only if that one BEGAN no more than this many seconds before the caller asked (monotonic clock)
+GF_WAIT = 3.0       # (#1303) the longest a joiner waits, counted from when the read it joined BEGAN; after that, or as soon as money moves, or on any doubt, it sends its own read
+
+
+def gf_enter(mode, call_at, join=True):
+    """(#1303) A guard/sell/urgent full read is about to be asked at monotonic time `call_at`. Returns ("join", rec) when a read of the same `mode`
+    ("fresh" = max_age 0, "urgent") is in flight, still open, began no earlier than GF_SLACK before `call_at`, and no money has moved since it began
+    (generation and money stamp both unchanged); else registers a new record and returns ("lead", rec): the caller sends the read and MUST finish
+    the record. `join=False` always leads (a joiner that could not use the answer). The registry is shared by both engine copies. Never raises."""
+    try:
+        with ACCT_SHARE["gf_lock"]:
+            slots = ACCT_SHARE["gf"]
+            cur = slots.get(mode)
+            gen, money = ACCT_SHARE["gen"], money_seen()
+            if (join and cur is not None and not cur["closed"] and cur["gen"] == gen and cur["money"] == money
+                    and call_at - GF_SLACK <= cur["began"]):
+                cur["joiners"] += 1
+                return "join", cur
+            rec = {"mode": mode, "began": time.monotonic(), "gen": gen, "money": money, "closed": False, "done": threading.Event(),
+                   "ok": False, "fail": False, "res": None, "pos": None, "at": 0.0, "err": None, "joiners": 0, "owner": _SHARE_ME}
+            slots[mode] = rec
+            return "lead", rec
+    except Exception:
+        return "lead", {"mode": mode, "closed": True, "done": threading.Event(), "joiners": 0, "owner": _SHARE_ME}
+
+
+def gf_finish(rec, value=None, err=None, at=0.0, shareable=False):
+    """(#1303) The leader's read ended: close the record (no more joins), hand any joiners a private snapshot (or the leader's exception), and ALWAYS
+    wake them. `shareable` = a good read nothing held back. Idempotent. Never raises."""
+    try:
+        with ACCT_SHARE["gf_lock"]:
+            if rec["closed"] and rec["done"].is_set():
+                return
+            rec["closed"] = True
+            if ACCT_SHARE["gf"].get(rec["mode"]) is rec:
+                del ACCT_SHARE["gf"][rec["mode"]]
+            n = rec["joiners"]
+        if n:
+            try:
+                if err is not None:
+                    rec["err"] = err
+                elif value is not None and value[0] is None:
+                    rec["fail"], rec["res"] = True, copy.deepcopy(value)          # a failed read stays a failed read for whoever joined it
+                elif value is not None and shareable:
+                    rec["res"] = copy.deepcopy(value)
+                    rec["pos"] = copy.deepcopy({k: ACCT_POS.get(k) for k in ("at", "items", "seen", "read_at")})
+                    rec["at"] = at
+                    rec["ok"] = True
+            except Exception:
+                rec["ok"], rec["fail"], rec["res"], rec["err"] = False, False, None, None     # nothing usable: joiners send their own
+    except Exception:
+        pass
+    finally:
+        try:
+            rec["done"].set()
+        except Exception:
+            pass
+
+
+def gf_take(rec):
+    """(#1303) A joiner waits (at most GF_WAIT) for the read it joined. Returns the answer (a private copy; a failed read comes back as the failed
+    answer), raises the leader's own exception, or returns None when the joiner must send its own read (timed out, nothing shareable, or money moved
+    since the leader began or since it ended). Adopts the answer into this copy's own cache when the leader was the other copy. Never serves
+    anything from before a money move."""
+    end = rec.get("began", time.monotonic()) + GF_WAIT                      # counted from the leader's start, so a joiner never waits past the time its own read would be done
+    while not rec["done"].wait(0.05):                                      # short slices: give up EARLY (send its own read) the moment money moves
+        if time.monotonic() >= end or ACCT_SHARE["gen"] != rec["gen"] or money_seen() != rec["money"]:
+            return None
+    if rec["err"] is not None:
+        bal_share_note("merged")
+        raise rec["err"]                                                     # the leader's failure is the joiner's failure: fail closed
+    if rec["fail"]:
+        bal_share_note("merged")
+        return copy.deepcopy(rec["res"])
+    if not rec["ok"] or ACCT_SHARE["gen"] != rec["gen"] or money_seen() != rec["money"]:
+        return None
+    value = copy.deepcopy(rec["res"])
+    if rec["owner"] is not _SHARE_ME:                                       # the other copy read it: this copy's own cache and positions memory take it too
+        try:
+            pos = copy.deepcopy(rec["pos"])
+            if ACCT_SHARE["gen"] != rec["gen"] or money_seen() != rec["money"]:
+                return None
+            if rec["at"] > (ACCT_CACHE.get("at") or 0):
+                ACCT_CACHE.update(at=rec["at"], value=copy.deepcopy(value))
+            if pos and float(ACCT_POS.get("read_at") or 0) < float(pos.get("read_at") or 0):
+                ACCT_POS.update(pos)
+            if ACCT_SHARE["gen"] != rec["gen"] or money_seen() != rec["money"]:   # money moved DURING the writes: take every adopted piece back (as acct_share_borrow does)
+                ACCT_CACHE["at"] = 0
+                ACCT_POS["at"] = 0
+                SINGLES["at"] = 0
+                return None
+        except Exception:                                                    # any trouble while adopting: take it all back and send our own read
+            try:
+                ACCT_CACHE["at"] = 0
+                ACCT_POS["at"] = 0
+                SINGLES["at"] = 0
+            except Exception:
+                pass
+            return None
+    if ACCT_SHARE["gen"] != rec["gen"] or money_seen() != rec["money"]:
+        return None
+    bal_share_note("merged")
+    return value
+
+
 def strict_balance(max_age=None):
     """(#1287) The balance the STRICT overlap base (full auto's extras, killer deals) may use: the account cache's balance as before (read no longer ago
     than `max_age`, default CAP_READ_AGE, and not zeroed), and, switch on AND that cache's combo list is itself fresh (same age bound, not zeroed by a
@@ -4008,7 +4128,7 @@ def acct_stats_note(kind, now=None):
                 if any(BAL_SHARE_STATS.values()):            # (#1287) full reads by kind, reads shared between the copies, overlap-base fallbacks (counts only)
                     top = sorted(BAL_SHARE_CALLERS.items(), key=lambda kv: -kv[1])[:4]
                     print("full account reads this hour (counts): sent guard {guard}, since {since}, background {bg}; shared from the other copy {borrow}; "
-                          "overlap base from the sizing read {overlap_fb}, none in bounds {overlap_none}".format(**{k: BAL_SHARE_STATS.get(k, 0) for k in ("guard", "since", "bg", "borrow", "overlap_fb", "overlap_none")})
+                          "overlap base from the sizing read {overlap_fb}, none in bounds {overlap_none}; guard reads merged into an in-flight read {merged}".format(**{k: BAL_SHARE_STATS.get(k, 0) for k in ("guard", "since", "bg", "borrow", "overlap_fb", "overlap_none", "merged")})
                           + ("; background callers: " + ", ".join(f"{k} {v}" for k, v in top) if top else ""), flush=True)
             for v in BAL_REQ.values():
                 v[:] = [0, 0]
@@ -4046,9 +4166,19 @@ def fetch_account(max_age=60, every_league=False, urgent=False, flight_wait=45, 
             money_prio_note(PRIO_HOLD_GUARD)              # (#1253) a sell/guard read: recorders skip their next ticks
         can_borrow = not guard and max_age > 0 and since is None         # (#1287) a background read only: never a guard, sell or since read
         borrowed = acct_share_borrow(max_age) if can_borrow else None    # the other copy just read: use its read instead of waiting for the lock and sending our own
-        flight = borrowed is None and not urgent and _ACCT_FLIGHT.acquire(timeout=flight_wait)
+        gf_role, gf_rec, merged = None, None, None
+        if guard and guard_merge_on() and not hub_up():          # (#1303) a guard/sell read already in flight that began a moment ago answers this one too
+            gf_mode = "fresh" if max_age <= 0 else "urgent"
+            gf_role, gf_rec = gf_enter(gf_mode, time.monotonic())
+            if gf_role == "join":
+                merged = gf_take(gf_rec)                         # the answer, the leader's own exception, or None = send our own
+                if merged is None:
+                    gf_role, gf_rec = gf_enter(gf_mode, time.monotonic(), join=False)
+        flight = borrowed is None and merged is None and not urgent and _ACCT_FLIGHT.acquire(timeout=flight_wait)
         try:
-            if borrowed is not None:
+            if merged is not None:
+                value = merged
+            elif borrowed is not None:
                 value = borrowed
                 acct_stats_note("waited")
             elif flight and ACCT_CACHE["value"] and (time.time() - ACCT_CACHE["at"] < max_age
@@ -4075,7 +4205,13 @@ def fetch_account(max_age=60, every_league=False, urgent=False, flight_wait=45, 
                 # (never a module global), so a read another thread starts or ends in between cannot clear it.
                 read_began = time.time()                      # the cache is stamped with when this read BEGAN: a read that started before a trade can never pass `at > since`
                 share_gen, share_money = ACCT_SHARE["gen"], money_seen()   # (#1287) what the other copy needs to know a borrow is still safe
-                value = _fetch_account(fresh=True) if max_age <= 0 else _fetch_account(**({"urgent": True} if urgent else {}))
+                try:
+                    value = _fetch_account(fresh=True) if max_age <= 0 else _fetch_account(**({"urgent": True} if urgent else {}))
+                except BaseException as exc:
+                    if gf_role == "lead":
+                        gf_finish(gf_rec, err=exc if isinstance(exc, Exception) else None)   # a non-Exception (KeyboardInterrupt, SystemExit...) is never re-raised in a joiner; they send their own # joiners get the same failure, never a hang
+                    raise
+                gf_share = value[0] is not None and not ACCT_HUB_STALE["v"]        # (#1303) a good read nothing held back
                 if value[0] is not None:
                     # a copy the hub held back from refreshing (#271) is used but never kept: the next call asks again
                     held_back = ACCT_HUB_STALE["v"]
@@ -4083,7 +4219,11 @@ def fetch_account(max_age=60, every_league=False, urgent=False, flight_wait=45, 
                     ACCT_HUB_STALE["v"] = False
                     if not held_back and not guard and bal_share_on() and not hub_up():     # a guard/sell read never pays for the offer's copy
                         acct_share_publish(value, read_began, share_gen, share_money)
+                if gf_role == "lead":
+                    gf_finish(gf_rec, value=value, at=read_began, shareable=gf_share)       # after the cache write: a held-back zeroing has already bumped the generation
         finally:
+            if gf_role == "lead":
+                gf_finish(gf_rec)                                # no-op after a normal finish; wakes joiners (who then send their own) if anything slipped through
             if flight:
                 _ACCT_FLIGHT.release()
     bets, balance, note = value
@@ -4340,7 +4480,7 @@ def import_key_file():
     if os.path.exists(KEYFILE):
         return
     for name in sorted(os.listdir(HERE)):
-        if name.lower().endswith((".key", ".pem", ".txt")) and name != os.path.basename(KEYFILE):
+        if name.lower().endswith((".key", ".pem", ".txt")) and name not in (os.path.basename(KEYFILE), SP_KEY_FILE):
             try:
                 with open(os.path.join(HERE, name), encoding="utf-8", errors="ignore") as fh:
                     text = fh.read(20000)
@@ -9195,6 +9335,15 @@ def single_sell_reason(x, bid, ask, track=True, cut_ok=False, more=None, cap=Non
         prm.update(smart=True, lam=lam, floor=flr, loss=loss)
         if cap is not None and cost > 0:
             prm["floor"] = min(prm["floor"], cap / cost)     # paper rule only: floor x cost never above what it can sell for
+    if track and x.get("state") == "live" and prm.get("smart") and not more and cap is None and profit_line_on() and _ecg_num(prm.get("floor")) and prm["floor"] > PL["lo"]:
+        try:                                          # (profit line, #1306) live seller only: the posterior-approved sale's multiple moves toward the cost floor
+            _pp = harvest_post(x, bid)
+            if _pp is not None:
+                _f = profit_line_floor(prm["floor"], _pp.get("evid"), spring_brake_extra(_pp.get("league")))
+                if _f < prm["floor"] - 1e-12:
+                    prm["floor_old"], prm["floor"] = prm["floor"], _f
+        except Exception:
+            pass                                      # any doubt = the league's own multiple
     if track and x.get("state") == "live" and prm.get("smart") and not more and cap is None and q < prm.get("q_min", EXIT_Q_MIN) \
             and n * (bid - single_fee(bid, max(1, int(math.floor(float(n) + 1e-6))))) >= cost and harvest_spring(x, bid):   # live seller only (track): never the display, the manual-Sell warning or a paper pass               # (bars spring) the live posterior, not the fixed 50% bar, says this profit is worth taking
         prm["q_spring"] = True
@@ -9204,6 +9353,13 @@ def single_sell_reason(x, bid, ask, track=True, cut_ok=False, more=None, cap=Non
         return None, d["floor"]
     if track and d.get("sell") and d.get("spring"):
         SPRING_HIT[t] = time.time()
+    elif track and d.get("sell") and prm.get("floor_old") and d.get("reason") in ("smart", "checkpoint"):
+        try:                                          # (profit line) tagged only when the old multiple would NOT have sold this (pure re-run): the self-brake judges exactly these
+            if not exit_policy({"kind": "single", "value": net, "peak": peak.get(t, 0.0), "pays": n, "cost": cost, "q": q, "live": x.get("state") == "live"},
+                               dict(prm, floor=prm["floor_old"]))["sell"]:
+                SPRING_HIT[t] = time.time()
+        except Exception:
+            pass
     if track and not more and cap is None:            # momentum shadow (the live pass only): write-only, never raises
         try:
             mom_record("single", t, x.get("state") == "live", q, n, cost, net, net, True,
@@ -13834,7 +13990,7 @@ def autosell_pass():
 # ---- the Raspberry Pi watcher (see watcher/combo_watcher.py) ----
 NTFY = "https://ntfy.sh"
 WATCHER_SYNCED = ("fast_score_off", "friend_auto_off", "hedge_share_off", "bankroll", "ride", "tp_follow", "tp_auto", "tp_ladder", "refresh_secs", "auto_sell", "auto_cap",
-                  "flex_sell", "flex_learn", "flex_backstop", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "fullslate", "look_ahead_off", "ltt_sizing_off", "pooled_gate_off", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "resting_take_profit", "resting_all_off", "hold_veto_live", "slate_manage_live", "refused_tol_off", "dd_split_gate", "dd_split_gate_off", "slate_feed_off", "slate_manage_live_off", "live_posterior_off", "live_cut_off", "sell_retry_spring_off", "bars_spring_off", "single_nudge_off", "evidence_pacing_off", "cell_skip_off", "balance_prio_off", "bal_share_off", "shared_pool_off", "pool_analysis_off", "pool_analysis_host", "thin_edge_record_off", "crypto_rec_off", "altcrypto_rec_off", "learned_guards", "mkt_hold",
+                  "flex_sell", "flex_learn", "flex_backstop", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "fullslate", "look_ahead_off", "ltt_sizing_off", "pooled_gate_off", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "resting_take_profit", "resting_all_off", "hold_veto_live", "slate_manage_live", "refused_tol_off", "dd_split_gate", "dd_split_gate_off", "slate_feed_off", "slate_manage_live_off", "live_posterior_off", "live_cut_off", "sell_retry_spring_off", "bars_spring_off", "profit_line_off", "single_nudge_off", "evidence_pacing_off", "cell_skip_off", "balance_prio_off", "bal_share_off", "guard_merge_off", "shared_pool_off", "pool_analysis_off", "pool_analysis_host", "thin_edge_record_off", "crypto_rec_off", "altcrypto_rec_off", "xvenue_rec_off", "dbguard_off", "learned_guards", "mkt_hold",
                   "auto_hedge", "hedge_cap", "prefer_hedge", "notify_value", "notify_price", "notify_cash", "notify_news",
                   "killer_mode", "maker_mode", "accept_pct", "size_min", "size_max", "budget", "include_live", "live_min",
                   "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "panel_live", "line_model",
@@ -18352,9 +18508,12 @@ def settings_page(all_games, days, counts):
                         + switch("cell_skip_off", "Turn OFF skipping losing bet types (otherwise Full auto leaves out new bets from a league and bet type, such as NBA combos, whose own settled record after fees is clearly negative; a small share still goes through so it can recover)")
                         + switch("balance_prio_off", "Turn OFF Kalshi rate-limit priority for buying (otherwise the balance for sizing is read with one request, retried within the minute, and the background recorders step aside while a balance, order or sell read goes out; turned off, the old reading and pacing are back. It never changes a size, a cap or a limit)")
                         + switch("bal_share_off", "Turn OFF sharing one Kalshi account read between the two copies of the app (otherwise a background read reuses the other copy's read while no money has moved, and the open-bet check may use the balance read for sizing when it is under two minutes old; turned off, each copy reads for itself as before. It never changes a size, a cap or a limit)")
+                        + switch("guard_merge_off", "Turn OFF merging simultaneous sell-check account reads (otherwise two sell/guard reads that start within a split second of each other share one Kalshi request instead of sending two; turned off, each sends its own as before. It never uses a read from before a buy or sale, and never changes a size, a cap or a limit)")
                         + switch("thin_edge_record_off", "Turn OFF the thin-league price recorder (otherwise the app notes, a few times a day per game, Kalshi's buy and sell prices beside the sportsbooks' fair chance for tennis, soccer, UFC and EuroLeague, only to measure whether any gap survives fees; it never buys, sells or changes a limit)")
                         + switch("crypto_rec_off", "Turn OFF the crypto price recorder (otherwise the app notes, about once a minute, Kalshi's public buy and sell prices for the Bitcoin and Ether above-or-below markets beside the public Bitcoin and Ether price, only to measure whether any gap survives fees; it never buys, sells or changes a limit, and stores nothing about your account)")
                         + switch("altcrypto_rec_off", "Turn OFF the Solana and XRP price recorder (otherwise the app notes, about every minute and a half, Kalshi's public buy and sell prices for the Solana and XRP above-or-below markets beside the public Solana and XRP price, only to measure whether any gap survives fees; it never buys, sells or changes a limit, and stores nothing about your account)")
+                        + switch("dbguard_off", "Turn OFF the history size guard (otherwise, when the saved price history gets very large or the Mac runs low on free space, the price recorders keep a shorter history and then pause until there is room; it never touches buying, selling, your limits or your account)")
+                        + switch("xvenue_rec_off", "Turn OFF the cross-venue price recorder (otherwise the app notes, every few minutes around each game, Kalshi's buy and sell prices beside Polymarket's public price and the sportsbook lines it already holds, only to measure whether another venue leads or beats Kalshi after fees; it never buys, sells or changes a limit)")
                         + switch("shared_pool_off", "Turn OFF sharing (otherwise this planner and the other one swap anonymous what-worked counts, per league and bet type, plus public-market prices; nothing about your account, money, bets or who you are ever leaves, and the pooled numbers can only make Full auto leave out more losing bet types, never buy more)")
                         + switch("pool_analysis_off", "Turn OFF the nightly pool analysis (otherwise, on the one computer set as the analysis host, a low-priority job runs once a day: it reads the shared pool's counts, signs the day's analysis and puts it back for both planners; with this on it never runs and the last analysis simply expires; it can only make Full auto leave out more losing bet types)")
                         + switch("pool_analysis_host", "This computer runs the nightly pool analysis (leave OFF unless you are the one analyst: it needs the analyst key and the analysis tool on this computer, otherwise it does nothing)")
@@ -18366,6 +18525,7 @@ def settings_page(all_games, days, counts):
                         + switch("live_cut_off", "Turn OFF the live loss cut (otherwise a small share of picks may be cut before the half-game mark when the live chance is clearly under what a sale nets after fees; the old half-game rule is the backup)")
                         + switch("sell_retry_spring_off", "Turn OFF the quick sale retry (otherwise a refused sale is tried again when the price or game moves, with a short wait scaled to the spread, instead of the old fixed waits)")
                         + switch("bars_spring_off", "Turn OFF the per-game profit harvest (otherwise a single bet that is live, on a fresh score and a two-sided book may be sold at a profit when the live win chance is clearly under what the sale nets after fees, even below the old 50% bar; the fixed 50% bar is the backup)")
+                        + switch("profit_line_off", "Turn OFF the per-game profit line (otherwise, when the profit harvest already says selling a live single beats waiting, the usual 'at least 1.5 times what you paid' line is lowered toward what you paid, a little at first and further only as the app's own record earns it; the fixed multiple is the backup)")
                         + switch("dd_split_gate_off", "Turn OFF the double-down hold-back (otherwise a share of new double-downs is held back in leagues where the settled add-on buys lose)")
                         + switch("chooser_doubledown", "Per-game double down in Full auto (off until you turn it on; needs Full auto and Auto cash-out; only in leagues whose own record for it has clearly beaten holding)")
                         + f"<div class='srow'><div class='muted'>{html.escape(chooser_dd_view().get('text') or '')}</div></div>"
@@ -42422,45 +42582,93 @@ def spring_brake_view():
     """Display only: {"n", "words", "leagues": [{"name", "n", "state"}]} for the app. Never raises."""
     try:
         t = spring_brake_table()
-        return {"n": ((t or {}).get("pool") or {}).get("n") or 0, "off": not bars_spring_on(), "words": spring_brake_words(t),
+        return {"n": ((t or {}).get("pool") or {}).get("n") or 0, "off": not bars_spring_on(), "words": spring_brake_words(t), "line": profit_line_words() if bars_spring_on() else "", "line_off": not profit_line_on(),
                 "leagues": [{"name": league_label(k), "n": v["n"], "state": v["state"]} for k, v in sorted(((t or {}).get("leagues") or {}).items())]}
     except Exception:
         return {"n": 0, "words": "", "leagues": []}
 
 
 def harvest_spring(x, bid, now=None):
-    """(bars spring) True when this LIVE single may be sold at a profit although its chance is under the fixed EXIT_Q_MIN bar: the live posterior (model blended
+    """(bars spring) True when `harvest_post` approves this LIVE single (its guards, one place; the profit line (#1306) reads the same answer)."""
+    return harvest_post(x, bid, now) is not None
+
+
+def harvest_post(x, bid, now=None):
+    """(bars spring) The live posterior dict when this LIVE single may be sold at a profit although its chance is under the fixed EXIT_Q_MIN bar: the live posterior (model blended
     with the Kalshi mid, shrunk by pooled evidence) must have a MODEL in it, and its hold value must be clearly under the sale's net (`harvest_cond`). Needs a fresh
     score in play and not at a break, a fresh two-sided narrow book (both inside `live_posterior`), a win bet, the pregame chance and the switch. Memory only; any
-    doubt or error = False (the fixed bar stands). Never sells by itself: `exit_policy` still needs the profit line and the cost; Pause, caps and every guard run after."""
+    doubt or error = None (the fixed bar stands). Never sells by itself: `exit_policy` still needs the profit line (moved by `profit_line_floor`) and the cost; Pause, caps and every guard run after."""
     try:
         if not bars_spring_on() or not live_post_on() or not x or x.get("kind") != "win":
-            return False
+            return None
         now = now or time.time()
         n, cost = float(x.get("n") or 0), float(x.get("cost") or 0)
         if n <= 0 or cost <= 0 or not _ecg_num(bid):
-            return False
+            return None
         t, side = x["t"], x.get("side") or "yes"
         if side == "no" and (LIVE_MODEL.get(ticker_sport(t) or "") or ("", 0))[0] == "goals3":
-            return False                              # soccer's 3-way model ignores the draw on a NO bet, so it mis-values it: never harvest on it
+            return None                              # soccer's 3-way model ignores the draw on a NO bet, so it mis-values it: never harvest on it
         leg = _score_leg(t, "win", side, x.get("sport") or "")
         sc, _why = fresh_live_score(leg["ticker"], leg["side"], now)
         if not sc or at_break(sc):
-            return False
+            return None
         pre = single_pre(x)
         if pre is None:
-            return False
+            return None
         post = live_posterior(leg["ticker"], leg["side"], pre, sc, now)
         if not post or post.get("mq") is None:
-            return False
+            return None
         if not chooser_grad_act_ok(t, 0.0, now, budget=False)[0]:
-            return False                              # act-time trial checks, as the live cut: Pause, the daily cap, Full auto on and not braked
+            return None                              # act-time trial checks, as the live cut: Pause, the daily cap, Full auto on and not braked
         if not chooser_grad_member(t, post["league"], "SELL", now):
-            return False                              # the graduated share (like the live cut): a stable slice of the league's positions, growing only on evidence
+            return None                              # the graduated share (like the live cut): a stable slice of the league's positions, growing only on evidence
         b = min(float(bid), post["bid"])
-        return harvest_cond(post["p"], b, post["evid"], cost / n, single_fee(b, max(1, int(math.floor(n + 1e-6)))), spring_brake_extra(post["league"], now))
+        ok = harvest_cond(post["p"], b, post["evid"], cost / n, single_fee(b, max(1, int(math.floor(n + 1e-6)))), spring_brake_extra(post["league"], now))
+        return post if ok else None
     except Exception:
-        return False
+        return None
+
+
+# ---- (profit line, #1306) The profit multiple (smart sell's `floor` x cost; 1.5x start, a league's own 1.2-2.0 once tuned) was the one global number still standing
+# on top of the live harvest: a sale the posterior approves could still be refused for not being 1.5x what was paid. For a LIVE single that `harvest_post` approves
+# (graduated SELL share, fresh score, two-sided narrow book, net after the order's rounded fee at least cost, posterior margin), the multiple now moves from the league's
+# own number toward the cost floor by a SHARE: PL['w0'] on day one, growing to 1 with the league's pooled evidence (`lv_evidence`), shrunk back by the spring self-brake when
+# harvests have given up money (never to zero movement: the brake adjusts, it does not switch the feature off). Never below PL['lo'] x cost, never above the old number. Any
+# doubt or error = the old multiple. Display, the manual Sell warning, paper passes and "sell more" never see it (only the live seller, `track=True`, asks).
+PL = {"lo": 1.0, "w0": 0.5, "brake_keep": 0.25}
+
+
+def profit_line_on():
+    """(profit line) The kill switch `profit_line_off` is clean AND the bars spring is on (its guards and brake are this feature's). Junk, True, unreadable settings and the backup copy = False = the league's own multiple."""
+    return lv_flag("profit_line_off") and bars_spring_on()
+
+
+def profit_line_floor(flr, evid, extra=0.0):
+    """PURE. The profit multiple to use for a harvest-approved live single: `flr` (the league's own multiple) moved toward PL['lo'] by w = PL['w0'] + (1 - PL['w0']) * evid
+    (evid 0..1, the league's pooled evidence), then shrunk by the spring self-brake `extra` (> 0 = pickier: w keeps at least PL['brake_keep'] of itself at the brake's
+    full tightening; <= 0 = no change). Result is in [PL['lo'], flr]. Anything missing or odd = flr."""
+    try:
+        if not (_ecg_num(flr) and flr > PL["lo"]):
+            return flr
+        ev = min(1.0, max(0.0, float(evid))) if _ecg_num(evid) else 0.0
+        w = PL["w0"] + (1.0 - PL["w0"]) * ev
+        ex = float(extra) if _ecg_num(extra) else 0.0
+        if ex > 0:
+            w *= 1.0 - (1.0 - PL["brake_keep"]) * min(1.0, ex / SB["max_tight"])
+        return min(float(flr), max(PL["lo"], float(flr) - w * (float(flr) - PL["lo"])))
+    except Exception:
+        return flr
+
+
+def profit_line_words():
+    """One plain sentence for the app about the profit line. Display only; never raises."""
+    try:
+        if not profit_line_on():
+            return "The per-game profit line is switched off, so a sale still has to reach the usual multiple of what you paid."
+        return ("When selling a live bet clearly beats waiting, the usual 'at least about 1.5 times what you paid' line is lowered toward what you paid: "
+                "a little at first, further only as the app's own results show it pays, and pulled back if early sales have cost money.")
+    except Exception:
+        return ""
 
 
 def _combo_live(t):
@@ -50213,7 +50421,7 @@ def c15_plan(markets, series, now=None):
 def c15_write(plan, now=None):
     """Store the plan's rows; prune by age and row count (at most every C15['prune_every'] s). Returns rows written; never raises."""
     try:
-        if not plan or not STORE.get("db") or not _c15_on() or not _c15_tables():
+        if not plan or not STORE.get("db") or not _c15_on() or not dbg_record_ok() or not _c15_tables():
             return 0
         now = now or time.time()
         rows = [(now, r["series"], r["ticker"], r["event"], r["open_ts"], r["close_ts"], r["yes_bid"], r["yes_ask"], r["no_bid"],
@@ -50243,7 +50451,7 @@ def c15_tob_write(plan, now=None):
     """MEASURE ONLY. Store the plan's rows in `c15_tob` (top of book: yes bid/ask and their sizes, last, strike, time into the window);
     prune by age (7 days) and row count (600,000) at most every C15['prune_every'] s. Rows written; never raises; kill switch off = 0."""
     try:
-        if not plan or not STORE.get("db") or not _c15_on() or not _scalp_on() or not _c15_tables():
+        if not plan or not STORE.get("db") or not _c15_on() or not _scalp_on() or not dbg_record_ok() or not _c15_tables():
             return 0
         now = now or time.time()
         rows = [(now, r["series"], r["ticker"], r["open_ts"], r["close_ts"], r["yes_bid"], r["yes_ask"], r.get("yes_bid_sz"),
@@ -50276,7 +50484,7 @@ def c15_run(now=None):
     try:
         wall = now is None
         now = now or time.time()
-        if not _c15_on() or not STORE.get("db") or not _c15_tables():
+        if not _c15_on() or not STORE.get("db") or not dbg_record_ok() or not _c15_tables():
             return 0          # no history file to write to: make no request at all
         if shadow_cooling() or now < C15["pause_until"]:
             return 0
@@ -50504,7 +50712,7 @@ def cryp_write(plan, now=None, spot_rows=()):
     """Store the plan's rows (and the spot rows); prune by age and row count at most every `prune_every` s. Rows written; never raises;
     kill switch off = 0."""
     try:
-        if not (plan or spot_rows) or not STORE.get("db") or not cryp_on() or not _cryp_tables():
+        if not (plan or spot_rows) or not STORE.get("db") or not cryp_on() or not dbg_record_ok() or not _cryp_tables():
             return 0
         now = now or time.time()
         rows = [(now, r["series"], r["ticker"], r["event"], r["product"], r["close_ts"], r["strike"], r["yes_bid"], r["yes_ask"],
@@ -50545,7 +50753,7 @@ def cryp_run(now=None):
     try:
         wall = now is None
         now = now or time.time()
-        if not cryp_on() or not STORE.get("db") or not _cryp_tables():
+        if not cryp_on() or not STORE.get("db") or not dbg_record_ok() or not _cryp_tables():
             return 0
         if shadow_cooling() or now < CRYP["pause_until"]:
             return 0
@@ -50765,7 +50973,7 @@ def calt_write(plan, now=None, spot_rows=()):
     """Store the plan's rows (and the spot rows); prune by age and row count at most every `prune_every` s. Rows written; never raises;
     kill switch off = 0."""
     try:
-        if not (plan or spot_rows) or not STORE.get("db") or not calt_on() or not _calt_tables():
+        if not (plan or spot_rows) or not STORE.get("db") or not calt_on() or not dbg_record_ok() or not _calt_tables():
             return 0
         now = now or time.time()
         rows = [(now, r["series"], r["ticker"], r["event"], r["product"], r["close_ts"], r["strike"], r["yes_bid"], r["yes_ask"],
@@ -50826,7 +51034,7 @@ def calt_run(now=None):
     try:
         wall = now is None
         now = now or time.time()
-        if not calt_on() or not STORE.get("db") or not _calt_tables():
+        if not calt_on() or not STORE.get("db") or not dbg_record_ok() or not _calt_tables():
             return 0
         if shadow_cooling() or now < CALT["pause_until"]:
             return 0
@@ -51098,6 +51306,233 @@ def pm_shadow_resolve(now=None, limit=50):
         return 0
 
 
+# ================================================================ Cross-venue price recorder (measure only, issue #1308)
+# docs/design/new_profit_surfaces.md rank 2. Beside Kalshi's REAL bid, ask and mid for each winner market, note another venue's
+# implied price for the same team over time, in `xvenue`: Polymarket's public market data (bid/ask/mid, a fresh read per pass,
+# pre-game and in-play) and the sportsbook (ESPN/DraftKings) and sharp lines the watcher's snapshot already holds (cached, pre-game
+# only: no credit, no refresh). Account-free public GETs only, no key, no order. NOTHING reads the table except
+# tools/xvenue_report.py (read-only) and the resolver below: no decision, order, gate, sizing or page. Every failure is swallowed.
+# Prices are fractions of 1. Kill switch `xvenue_rec_off` (default False = recording ON; True, junk or an unreadable settings
+# file = off). Write budget: one row per ticker per venue per `every` seconds, at most `pass_rows` rows per pass, 60 days / 150,000 rows.
+XVE = {"leagues": ("nfl", "nba", "nhl", "ncaaf", "ncaamb"),
+       "pre": 6 * 3600,           # a game kicking off within this many seconds gets rows
+       "post": 4 * 3600,          # ... and one that started up to this long ago (in play)
+       "every": 150,              # at least this many seconds between two rows for the same ticker and venue
+       "gap": 10,                 # at least this many seconds between two Polymarket reads
+       "timeout": 6, "max_spread": 0.06, "min_liq": 2000,
+       "pass_rows": 120, "keep_days": 60, "max_rows": 150_000,
+       "ua": "combo-planner-shadow/1.0 (read-only price research)",   # one polite client name, no personal details
+       "last": {}, "last_req": 0.0, "tbl": None}
+
+
+def xv_on():
+    """Recording is allowed: the kill switch `xvenue_rec_off` reads a clean False/missing. Unreadable settings = off."""
+    try:
+        return kill_allows("xvenue_rec_off") is True
+    except Exception:
+        return False
+
+
+def _xv_tables():
+    db = STORE.get("db")
+    if db is None or XVE["tbl"] is db:
+        return db is not None
+    ok = store_x("create table if not exists xvenue(id integer primary key, ts real, league text, event text, ticker text, "
+                 "team text, market text, venue text, k_bid real, k_ask real, k_mid real, o_bid real, o_ask real, o_mid real, "
+                 "live integer, mins real, result integer)") is not None
+    ok = store_x("create index if not exists xvenue_t on xvenue(ticker, ts)") is not None and ok
+    ok = store_x("create index if not exists xvenue_ts on xvenue(ts)") is not None and ok
+    ok = store_x("create index if not exists xvenue_res on xvenue(result)") is not None and ok
+    if ok:
+        XVE["tbl"] = db
+    return ok
+
+
+def xv_poly_games(code, timeout=6, headers=None):
+    """Polymarket's public two-way game markets for a league: [(name A, name B, bid A, ask A, mid A)]. A GET only, no key.
+    Mid is the bid/ask middle when the spread is at most XVE max_spread, else the listed price. [] on any failure."""
+    out = []
+    try:
+        for tag in POLY_TAGS.get(code, []):
+            try:
+                r = requests.get("https://gamma-api.polymarket.com/events", timeout=timeout,
+                                 params={"tag_slug": tag, "closed": "false", "active": "true", "limit": 200},
+                                 **({"headers": headers} if headers else {}))
+                evs = r.json() if r.ok else []
+            except (requests.RequestException, ValueError):
+                evs = []
+            for ev in evs if isinstance(evs, list) else []:
+                for m in ev.get("markets") or []:
+                    if m.get("sportsMarketType") not in (None, "moneyline") or m.get("closed"):
+                        continue
+                    try:
+                        names, prices = json.loads(m.get("outcomes") or "[]"), json.loads(m.get("outcomePrices") or "[]")
+                        liq = float(m.get("liquidityNum") or m.get("liquidity") or 0)
+                        bid, ask = m.get("bestBid"), m.get("bestAsk")
+                        bid = float(bid) if bid is not None else None
+                        ask = float(ask) if ask is not None else None
+                        listed = float(prices[0])
+                    except (TypeError, ValueError, IndexError):
+                        continue
+                    if len(names) != 2 or len(prices) != 2 or liq < XVE["min_liq"] or "yes" in (str(names[0]).lower(), str(names[1]).lower()):
+                        continue
+                    two = bid and ask and 0 < bid <= ask < 1
+                    p = (bid + ask) / 2 if two and ask - bid <= XVE["max_spread"] else listed
+                    if 0.02 < p < 0.98:
+                        out.append((str(names[0]), str(names[1]), bid if two else None, ask if two else None, p))
+            if out:
+                break
+    except Exception as err:
+        console_note(f"xvenue poly read: {type(err).__name__}")
+        return []
+    return out
+
+
+def xv_poly_read(code, now=None):
+    """Polymarket's public game prices for a league with a global rate limit. [] when off, too soon or on any failure.
+    Call it OFF the odds lock."""
+    try:
+        now = now or time.time()
+        if not xv_on() or now - XVE["last_req"] < XVE["gap"]:
+            return []
+        XVE["last_req"] = now
+        return xv_poly_games(code, timeout=XVE["timeout"], headers={"User-Agent": XVE["ua"], "Accept": "application/json"})
+    except Exception as err:
+        console_note(f"xvenue read: {type(err).__name__}")
+        return []
+
+
+def xv_plan(games, snap, now=None):
+    """Pure read of what the engine already holds (call it after attach_fair): one dict per side of every two-way game
+    that is within the window (before kickoff or in play) and has a Kalshi bid and ask. `books` is the cached sportsbook and
+    sharp price for the team (pre-game only). Never fetches, never raises; honours the per-ticker spacing and the row budget."""
+    out = []
+    try:
+        now = now or time.time()
+        parts = (snap or {}).get("parts") or {}
+        for e, sides in (games or {}).items():
+            if len(sides) != 2 or any(x.get("tie") for x in sides):
+                continue
+            try:
+                kt = dt.datetime.fromisoformat(str(KICKOFF.get(e)).replace("Z", "+00:00")).timestamp()
+            except ValueError:
+                continue
+            if kt - now > XVE["pre"] or now - kt > XVE["post"]:
+                continue
+            for i, s in enumerate(sides):
+                lg = ticker_sport(s.get("ticker"))
+                if lg not in XVE["leagues"] or not s.get("p"):
+                    continue
+                bid = s.get("bid")
+                if not (isinstance(bid, (int, float)) and 0 < bid <= s["p"] < 1):
+                    continue                      # no real two-sided Kalshi price: nothing honest to compare
+                if now - XVE["last"].get(s["ticker"], 0) < XVE["every"]:
+                    continue
+                name = s.get("book_name") or s.get("pick")
+                opp = sides[1 - i].get("book_name") or sides[1 - i].get("pick")
+                pre = kt > now
+                pp = (parts.get(name) or {}) if pre else {}
+                sharp = pp.get("pinnacle") if pp.get("pinnacle") is not None else pp.get("odds service")
+                books = {}
+                if pp.get("sportsbook") is not None:
+                    books["sportsbook"] = round(pp["sportsbook"], 4)
+                if sharp is not None:
+                    books["sharp"] = round(sharp, 4)
+                out.append({"kt": kt, "league": lg, "event": e, "ticker": s["ticker"], "team": name, "opp": opp,
+                            "k_bid": round(bid, 4), "k_ask": round(s["p"], 4), "k_mid": round((bid + s["p"]) / 2, 4),
+                            "books": books, "live": 0 if pre else 1, "mins": round((kt - now) / 60, 1)})
+        out.sort(key=lambda r: abs(r["mins"]))
+        return out[:XVE["pass_rows"]]
+    except Exception as err:
+        console_note(f"xvenue plan: {type(err).__name__}")
+        return []
+
+
+def _xv_same(a, b):
+    a, b = norm_team(a), norm_team(b)
+    return bool(a and b and (a == b or a.endswith(" " + b) or b.endswith(" " + a)))
+
+
+def xv_rows(plan, poly, now):
+    """Pure: the table rows for a plan and Polymarket's games (venue rows per ticker). Never raises."""
+    rows = []
+    try:
+        for r in plan:
+            base = (now, r["league"], r["event"], r["ticker"], r["team"], "winner")
+            tail = (r["k_bid"], r["k_ask"], r["k_mid"])
+            end = (r["live"], r["mins"])
+            for venue, v in (r.get("books") or {}).items():
+                rows.append(base + (venue,) + tail + (None, None, v) + end)
+            for na, nb, bid, ask, mid in poly or []:
+                if _xv_same(na, r["team"]) and (not r.get("opp") or _xv_same(nb, r["opp"])):
+                    ob, oa, om = bid, ask, mid
+                elif _xv_same(nb, r["team"]) and (not r.get("opp") or _xv_same(na, r["opp"])):
+                    ob, oa, om = (1 - ask if ask else None), (1 - bid if bid else None), 1 - mid
+                else:
+                    continue
+                rows.append(base + ("polymarket",) + tail + (None if ob is None else round(ob, 4), None if oa is None else round(oa, 4),
+                                                           round(om, 4)) + end)
+                break
+    except Exception as err:
+        console_note(f"xvenue rows: {type(err).__name__}")
+    return rows
+
+
+def xv_write(plan, poly, now=None):
+    """Store the plan's rows in one short transaction. Returns rows written; never raises."""
+    try:
+        if not plan or not STORE.get("db") or not xv_on() or not _xv_tables():
+            return 0
+        now = now or time.time()
+        rows = xv_rows(plan[:XVE["pass_rows"]], poly, now)[:XVE["pass_rows"] * 3]
+        if not rows:
+            return 0
+        with _SLOCK:
+            db = STORE["db"]
+            db.execute("begin")
+            try:
+                db.executemany("insert into xvenue(ts, league, event, ticker, team, market, venue, k_bid, k_ask, k_mid, o_bid, "
+                               "o_ask, o_mid, live, mins) values(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", rows)
+                db.execute("delete from xvenue where ts < ?", (now - XVE["keep_days"] * 86400,))
+                db.execute("delete from xvenue where id <= (select max(id) from xvenue) - ?", (XVE["max_rows"],))
+                db.execute("commit")
+            except Exception:
+                db.execute("rollback")
+                raise
+        for t in {r[3] for r in rows}:
+            XVE["last"][t] = now
+        if len(XVE["last"]) > 5000:               # bounded memory: forget the oldest spacing marks
+            for t in sorted(XVE["last"], key=XVE["last"].get)[:2500]:
+                XVE["last"].pop(t, None)
+        return len(rows)
+    except Exception as err:
+        console_note(f"xvenue write: {type(err).__name__}")
+        return 0
+
+
+def xv_resolve(now=None, limit=50):
+    """Mark rows of finished games won (1) or lost (0) from Kalshi's own settled results (-1 never settled after 3 days)."""
+    try:
+        if not xv_on() or not STORE.get("db") or not _xv_tables():
+            return 0
+        now = now or time.time()
+        tk = [r["ticker"] for r in store_rows("select ticker from xvenue where result is null and ts < ? group by ticker "
+                                              "having max(ts + coalesce(mins, 0) * 60) < ? order by max(ts) desc limit ?",
+                                              (now - 4 * 3600, now - 4 * 3600, limit))]
+        res = fetch_results(tk) if tk else {}
+        n = 0
+        for t, out in res.items():
+            if out in ("yes", "no"):
+                store_x("update xvenue set result=? where ticker=?", (1 if out == "yes" else 0, t))
+                n += 1
+        store_x("update xvenue set result=-1 where result is null and ts < ? and ts + coalesce(mins, 0) * 60 < ?",
+                (now - 3 * 86400, now - 3 * 86400))
+        return n
+    except Exception as err:
+        console_note(f"xvenue resolve: {type(err).__name__}")
+        return 0
+
+
 # ================================================================ Thin-league edge recorder (measure only)
 # docs/design/new_profit_surfaces.md candidate 1. For the thin Kalshi winner markets the app already prices (tennis, soccer,
 # UFC, EuroLeague), note Kalshi's ask, bid and mid beside the sharp books' de-vigged fair chance, over time, in `thin_edge`.
@@ -51188,7 +51623,7 @@ def te_plan(games, now=None):
 def te_write(plan, now=None):
     """Store the plan's rows in one short transaction. Returns rows written; never raises."""
     try:
-        if not plan or not STORE.get("db") or not te_on() or not _te_tables():
+        if not plan or not STORE.get("db") or not te_on() or not dbg_record_ok() or not _te_tables():
             return 0
         now = now or time.time()
         rows = [(now, r["league"], r["event"], r["ticker"], r["team"], r["ask"], r["bid"], r["mid"], r["fair"],
@@ -51248,6 +51683,11 @@ def store_open(path=None):
         path = path or os.path.join(HERE, "combo_history.db")
         db = sqlite3.connect(path, timeout=10, check_same_thread=False, isolation_level=None)
         db.row_factory = sqlite3.Row
+        try:                                        # (#1307) a NEW file hands freed pages back in slices (must come before journal_mode and any table); an old file is left alone
+            if db.execute("pragma page_count").fetchone()[0] == 0:
+                db.execute("pragma auto_vacuum=incremental")
+        except Exception:
+            pass
         db.execute("pragma journal_mode=wal")
         db.execute("pragma busy_timeout=8000")
         db.executescript(_SCHEMA)
@@ -51319,6 +51759,285 @@ def store_rows(sql, args=()):
     with _SLOCK:                                     # fetch under the lock too: threads share one connection, and
         cur = store_x(sql, args)                     # reading a cursor while another thread uses it can crash sqlite
         return [dict(r) for r in cur.fetchall()] if cur is not None else []
+
+
+# ================================================================ History size guard (hygiene; issue #1307)
+# The history file can reach about 1.3 GB when every MEASURE-ONLY recorder sits at its retention cap, and it needs about 1.5 GB of free disk.
+# This block watches both numbers and degrades safely. It only ever reads file sizes and the free disk, and it only ever deletes from the
+# recorders' own tables listed in `_dbg_specs` (crypto, Solana/XRP, 15-minute commodity, thin-league). It never touches an order, a sale, a
+# resting sell, the account, a quote, a price path, a chooser row or any gate input. Levels: 0 normal; 1 TIGHT (those tables are pruned to
+# half their usual age and row caps, in small batches); 2 PAUSED (pruned to a quarter AND the recorders stop reading and writing until there is
+# room again). Each level has a trip line and a lower clear line (hysteresis) so it does not flap. Size means LIVE pages (file minus the free
+# list), because an old file made without incremental space return never shrinks and would otherwise pause the recorders for good. A
+# resolver is not paused (it only writes small answer rows), and pruning never waits for a write (a paused recorder is pruned by the hourly
+# tick, not by its own write). Kill switch `dbguard_off` (default False = guard ON; True, junk or an unreadable settings file = guard off:
+# no pause, no extra pruning, no reclaim). Runs on its own low-priority watcher thread (`db_guard_loop`); every step is swallowed.
+DBG = {"check_every": 600, "work_every": 3600,        # measure every 10 minutes (a stat and a disk read), prune and reclaim hourly (at once on a rise)
+       "tight_db_mb": 1500, "pause_db_mb": 2000,      # live history MB: expected peak at the caps is about 1300
+       "tight_free_mb": 2500, "pause_free_mb": 1200,  # free disk MB: the file needs about 1500 MB of headroom
+       "clear": 0.9,                                  # a level clears only 10 percent inside its trip line
+       "scale": {1: 0.5, 2: 0.25}, "min_days": 2.0, "min_rows": 10_000,
+       "chunk": 5000, "pause_s": 0.05, "budget_s": 240,   # a prune batch is 5000 rows and its own short lock hold; a pass stops after 240 s
+       "vac_pages": 1000, "vac_budget_s": 120, "vac_min_free_mb": 8, "vac_skip_free_mb": 500,
+       "level": 0, "since": 0.0, "checked": 0.0, "worked": 0.0, "logged": 0.0, "used": None, "file": None, "wal": None, "free": None,
+       "trimmed": 0, "reclaimed_mb": 0.0, "reclaim": "", "errs": 0}
+
+
+def dbg_on():
+    """The guard is allowed: kill switch `dbguard_off` reads a clean False/missing. True, junk or unreadable settings = off."""
+    try:
+        return kill_allows("dbguard_off") is True
+    except Exception:
+        return False
+
+
+def dbg_record_ok():
+    """(#1307) True unless the guard has PAUSED the measure-only recorders. Reads one number; never raises. Only the recorders' own run/write
+    functions call it; nothing on a money path does."""
+    try:
+        return DBG["level"] < 2 or not dbg_on()
+    except Exception:
+        return True
+
+
+def dbg_level_for(used_mb, free_mb, prev=0, cfg=None):
+    """PURE. The level (0, 1 or 2) for a live history size and a free disk (MB; None = unknown), given the previous level. A level trips at
+    its line and clears only 10 percent inside it. Both unknown, or any error, keeps the previous level."""
+    c = cfg or DBG
+    try:
+        if used_mb is None and free_mb is None:
+            return prev
+
+        def trips(lvl, k=1.0):
+            db_t, fr_t = (c["pause_db_mb"], c["pause_free_mb"]) if lvl == 2 else (c["tight_db_mb"], c["tight_free_mb"])
+            return (used_mb is not None and used_mb >= db_t * k) or (free_mb is not None and free_mb <= fr_t / k)
+        if trips(2) or (prev >= 2 and trips(2, c["clear"])):
+            return 2
+        if trips(1) or (prev >= 1 and trips(1, c["clear"])):
+            return 1
+        return 0
+    except Exception:
+        return prev
+
+
+def dbg_measure():
+    """Sizes in MB: live history pages ("used"), the file, its write-ahead file, and the free disk. A number that cannot be read is None.
+    Pragmas are O(1); no table is scanned. Never raises."""
+    out = {"used": None, "file": None, "wal": None, "free": None}
+    try:
+        path = STORE.get("path")
+        if not path:
+            return out
+        try:
+            out["file"] = os.path.getsize(path) / 1048576
+        except Exception:
+            pass
+        try:
+            out["wal"] = os.path.getsize(path + "-wal") / 1048576 if os.path.exists(path + "-wal") else 0.0
+        except Exception:
+            pass
+        try:
+            out["free"] = shutil.disk_usage(os.path.dirname(os.path.abspath(path))).free / 1048576
+        except Exception:
+            pass
+        try:
+            with _SLOCK:
+                db = STORE["db"]
+                page, total, fl = (db.execute(f"pragma {p}").fetchone()[0] for p in ("page_size", "page_count", "freelist_count"))
+            out["used"] = (total - fl) * page / 1048576
+        except Exception:
+            out["used"] = out["file"]
+    except Exception:
+        pass
+    return out
+
+
+def _dbg_specs():
+    """(table, age column, keep days, row cap or None, extra age filter): ONLY the measure-only recorders' tables, with their own limits."""
+    return (("cryp_tob", "ts", CRYP["keep_days"], CRYP["max_rows"], ""),
+            ("cryp_spot", "ts", CRYP["keep_days"], CRYP["spot_max_rows"], ""),
+            ("cryp_result", "close_ts", CRYP["keep_days"], None, ""),
+            ("alt_tob", "ts", CALT["keep_days"], CALT["max_rows"], ""),
+            ("alt_spot", "ts", CALT["keep_days"], CALT["spot_max_rows"], ""),
+            ("alt_result", "close_ts", CALT["keep_days"], None, ""),
+            ("c15_snap", "ts", C15["keep_days"], C15["max_rows"], ""),
+            ("c15_result", "close_ts", C15["keep_days"], None, ""),
+            ("c15_tob", "ts", C15["scalp_keep_days"], C15["scalp_max_rows"], " and src = 'live'"),
+            ("thin_edge", "ts", TEE["keep_days"], TEE["max_rows"], ""))
+
+
+def _dbg_batch(table, where, args):
+    """One delete of at most DBG['chunk'] rows under ONE short lock hold. Returns the rows deleted (0 on any problem). Table names come only from
+    `_dbg_specs`."""
+    try:
+        with _SLOCK:
+            db = STORE["db"]
+            cur = db.execute(f"delete from {table} where rowid in (select rowid from {table} where {where} limit ?)", tuple(args) + (int(DBG["chunk"]),))
+            return max(0, cur.rowcount or 0)
+    except Exception:
+        return 0
+
+
+def dbg_trim(level, now=None):
+    """Prune the measure-only tables to `DBG['scale'][level]` of their own age and row limits (never below 2 days or 10,000 rows), oldest first,
+    in batches of DBG['chunk'] rows with the lock released and a short sleep between batches, for at most DBG['budget_s'] seconds (the next pass
+    continues). Returns rows deleted; never raises."""
+    n = 0
+    try:
+        k = DBG["scale"].get(level)
+        if not k or not STORE.get("db"):
+            return 0
+        now = time.time() if now is None else now
+        stop = time.time() + DBG["budget_s"]
+        for table, col, days, cap, extra in _dbg_specs():
+            try:
+                with _SLOCK:
+                    have = STORE["db"].execute("select 1 from sqlite_master where type = 'table' and name = ?", (table,)).fetchone()
+                if not have:
+                    continue
+                cut = now - max(DBG["min_days"], days * k) * 86400
+                jobs = [(f"{col} < ?{extra}", (cut,))]
+                if cap:
+                    with _SLOCK:
+                        top = STORE["db"].execute(f"select max(id) from {table}").fetchone()[0]
+                    if top is not None:
+                        jobs.append(("id <= ?", (top - max(DBG["min_rows"], int(cap * k)),)))
+                for where, args in jobs:
+                    while time.time() < stop:
+                        got = _dbg_batch(table, where, args)
+                        n += got
+                        if got < DBG["chunk"]:
+                            break
+                        time.sleep(DBG["pause_s"])
+            except Exception:
+                DBG["errs"] += 1
+        DBG["trimmed"] += n
+    except Exception:
+        DBG["errs"] += 1
+    return n
+
+
+def dbg_reclaim(now=None):
+    """Hand freed pages back to the disk in small slices, only when the file was made with incremental space return (a new history file is; an
+    older one is NOT converted: that needs a full VACUUM, which would hold the history lock for minutes, so freed space in an older file is simply
+    reused and the file stops growing instead of shrinking). Each slice is its own short write; the guard sleeps between them; skipped when the
+    disk is nearly full (the write-ahead file needs room). A passive checkpoint at the end lets the file shrink. Returns MB handed back; never raises."""
+    try:
+        if not STORE.get("db"):
+            return 0.0
+        with _SLOCK:
+            db = STORE["db"]
+            av, page, fl = (db.execute(f"pragma {p}").fetchone()[0] for p in ("auto_vacuum", "page_size", "freelist_count"))
+        if av != 2:
+            DBG["reclaim"] = "reuse only (this history file was made without incremental space return, so it stops growing but does not shrink)"
+            return 0.0
+        free = DBG.get("free")
+        if free is not None and free < DBG["vac_skip_free_mb"]:
+            DBG["reclaim"] = "skipped (disk nearly full)"
+            return 0.0
+        got, stop = 0, time.time() + DBG["vac_budget_s"]
+        while time.time() < stop:
+            with _SLOCK:
+                fl = db.execute("pragma freelist_count").fetchone()[0]
+                if fl * page < DBG["vac_min_free_mb"] * 1048576:
+                    break
+                db.execute(f"pragma incremental_vacuum({int(DBG['vac_pages'])})").fetchall()
+            got += min(fl, int(DBG["vac_pages"])) * page
+            time.sleep(DBG["pause_s"])
+        try:
+            with _SLOCK:
+                db.execute("pragma wal_checkpoint(passive)").fetchall()
+        except Exception:
+            pass
+        DBG["reclaim"] = "incremental"
+        DBG["reclaimed_mb"] += got / 1048576
+        return got / 1048576
+    except Exception:
+        DBG["errs"] += 1
+        return 0.0
+
+
+def _dbg_rows():
+    """Approximate row counts of the big recorder tables (max id minus min id: no scan), as one short text. Never raises."""
+    try:
+        out = []
+        for table, *_ in _dbg_specs():
+            if table.endswith("_result"):
+                continue
+            try:
+                with _SLOCK:
+                    lo, hi = STORE["db"].execute(f"select min(id), max(id) from {table}").fetchone()
+                if hi is not None:
+                    out.append(f"{table}={hi - lo + 1}")
+            except Exception:
+                continue
+        return " ".join(out)
+    except Exception:
+        return ""
+
+
+def dbg_tick(now=None):
+    """The guard's one step, called every minute or so by `db_guard_loop`: measure every `check_every` s, move the level, prune and reclaim
+    (hourly, and at once when the level rises or while it is PAUSED), and return plain log lines (MB and row counts only; no money figures) or
+    None. Guard off: level back to 0, nothing else. Never raises."""
+    try:
+        now = time.time() if now is None else now
+        if not dbg_on():
+            DBG.update(level=0, since=0.0)
+            return None
+        if not STORE.get("db") or now - DBG["checked"] < DBG["check_every"]:
+            return None
+        DBG["checked"] = now
+        m = dbg_measure()
+        DBG.update(used=m["used"], file=m["file"], wal=m["wal"], free=m["free"])
+        prev = DBG["level"]
+        lvl = dbg_level_for(m["used"], m["free"], prev)
+        lines = []
+        if lvl != prev:
+            DBG.update(level=lvl, since=now)
+            lines.append(f"history size guard: level {prev} -> {lvl} ({dbg_say(lvl)})")
+        if lvl > prev or now - DBG["worked"] >= DBG["work_every"]:
+            DBG["worked"] = now
+            if lvl > 0:
+                lines.append(f"history size guard: pruned {dbg_trim(lvl, now)} recorder row(s) at level {lvl}")
+            back = dbg_reclaim(now)
+            if back:
+                lines.append(f"history size guard: handed back {back:.0f} MB")
+        if now - DBG["logged"] >= DBG["work_every"]:
+            DBG["logged"] = now
+            f = lambda v: "?" if v is None else f"{v:.0f}"
+            lines.append(f"history size: live={f(m['used'])} MB file={f(m['file'])} MB wal={f(m['wal'])} MB free_disk={f(m['free'])} MB level={lvl} "
+                         f"rows~ {_dbg_rows()}".rstrip())
+        return "\n".join(lines) or None
+    except Exception:
+        DBG["errs"] += 1
+        return None
+
+
+def dbg_say(level):
+    """Plain English for a level (no jargon, no money figures)."""
+    return {0: "normal", 1: "tight: price recorders keep a shorter history", 2: "paused: price recorders are not recording"}.get(level, "normal")
+
+
+def dbg_view():
+    """The Settings page's guard note: {"level", "text", ...}. Text is empty at level 0. Sizes are MB only. Never raises."""
+    try:
+        lvl = DBG["level"] if dbg_on() else 0
+        if not lvl:
+            return {"level": 0, "text": ""}
+        used, free = DBG.get("used"), DBG.get("free")
+        nums = (f" The saved price history is about {used:.0f} MB" if used is not None else " The saved price history is large") \
+            + (f" and the Mac has about {free:.0f} MB free." if free is not None else ".")
+        if lvl >= 2:
+            text = ("Price recorders are paused to protect disk space." + nums + " They start again by themselves once there is room. "
+                    "Buying, selling, your limits and your account are not affected.")
+        else:
+            text = ("Price recorders are keeping a shorter history to protect disk space." + nums + " They go back to normal by themselves. "
+                    "Buying, selling, your limits and your account are not affected.")
+        return {"level": lvl, "text": text, "used_mb": round(used) if used is not None else None, "free_mb": round(free) if free is not None else None,
+                "since": DBG.get("since") or 0}
+    except Exception:
+        return {"level": 0, "text": ""}
 
 
 def _hours_to(legs):
@@ -63736,6 +64455,7 @@ SP_SSH_REMOTE = re.compile(r"^git@github\.com:[A-Za-z0-9_.\-]+/[A-Za-z0-9_.\-]+\
 SP_GH_HOST = "github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl\n"     # GitHub's published ed25519 host key (api.github.com/meta)
 SP_INVITE_TAG = "COMBOPOOL1."
 SP_KEY_HEAD, SP_KEY_FOOT = "-----BEGIN OPENSSH PRIVATE KEY-----", "-----END OPENSSH PRIVATE KEY-----"
+SP_B64URL = re.compile(r"[A-Za-z0-9_-]+\Z", re.ASCII)     # urlsafe_b64decode silently skips stray characters; this refuses them
 SP_KEY_BODY = re.compile(r"^[A-Za-z0-9+/=\n]+$")
 
 
@@ -63826,8 +64546,10 @@ def sp_invite_decode(text):
         if len(t) > 8000 or not t.startswith(SP_INVITE_TAG):
             return None
         raw = t[len(SP_INVITE_TAG):]
+        if not SP_B64URL.match(raw):
+            return None
         d = json.loads(base64.urlsafe_b64decode(raw + "=" * (-len(raw) % 4)).decode("utf-8"))
-        if not isinstance(d, dict) or set(d) != {"v", "remote", "analyst_pubkey", "deploy_key"} or d["v"] != 1 or isinstance(d["v"], bool):
+        if not isinstance(d, dict) or set(d) != {"v", "remote", "analyst_pubkey", "deploy_key"} or type(d["v"]) is not int or d["v"] != 1:
             return None
         rem, pub, key = d["remote"], d["analyst_pubkey"], d["deploy_key"]
         if not all(isinstance(x, str) for x in (rem, pub, key)) or not SP_SSH_REMOTE.match(rem) or len(pub) != 64 or not SP_HEX.match(pub):
@@ -63841,7 +64563,7 @@ def sp_invite_decode(text):
         return None
 
 
-def sp_invite_apply(text):
+def _sp_invite_apply(text):
     """Store the friend's invite: the key (0600, new file, no links followed), then the pool address and the pinned analyst key in combo_sharedpool.json
     (other fields such as analysis_tool are kept; a folder `dir` is dropped so the pool is unambiguous). Nothing is sent here. Returns (ok, plain message);
     the message never contains the key. Anything wrong = nothing is changed."""
@@ -63849,18 +64571,77 @@ def sp_invite_apply(text):
     if not inv:
         return False, "That doesn't look like the invite Pete sent. Copy the whole line again, from COMBOPOOL1. to the end."
     kp, cp = sp_key_path(), os.path.join(HERE, "combo_sharedpool.json")
+    def read_conf(path):
+        """The config's bytes, read without following a link and without blocking on a FIFO. None = no file (or a link: treated as empty, the save
+        replaces it). A folder, FIFO, device or oversized file raises, so the save is refused whole instead of dropping fields such as analysis_tool."""
+        import errno
+        import stat as _stat
+        try:
+            fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
+        except FileNotFoundError:
+            return None
+        except OSError as e:
+            if e.errno == errno.ELOOP:
+                return None
+            raise
+        with os.fdopen(fd, "rb") as f:
+            st = os.fstat(f.fileno())
+            if not _stat.S_ISREG(st.st_mode) or st.st_size > 200000:
+                raise OSError("config is not a normal file or is too big")
+            return f.read(200001)
+    key_live = False
+    had_old = False
+    ko = kp + ".old"
     try:
-        old = load_json_dict(cp)
-        old = old if isinstance(old, dict) else {}
+        raw_old = read_conf(cp)
+        old = json.loads((raw_old or b"{}").decode("utf-8"))      # junk (bad JSON, not UTF-8) raises: refused whole, never treated as empty
+        if not isinstance(old, dict):
+            raise ValueError("config is not an object")
         conf = {k: v for k, v in old.items() if k not in ("dir", "remote", "analyst_pubkey")}
         conf.update(remote=inv["remote"], analyst_pubkey=inv["analyst_pubkey"])
+        # Both new files are written BEFORE either goes live (a failed write changes nothing). Then the KEY goes live first and the config second:
+        # a crash in between leaves the new key with the old config (harmless), never the new config with a missing or old key (that would make
+        # sp_transport answer "no key file" and git fall back to the user's own ssh agent/config). A config failure puts back EXACTLY what was at the
+        # key's name (a hard link made first keeps the old file, its mode, owner or link, whatever its state; a bad old file stays bad = fail closed).
         _fw_write_private(kp + ".new", inv["key"].encode("ascii"))
-        os.replace(kp + ".new", kp)
         _fw_write_private(cp + ".new", json.dumps(conf, sort_keys=True).encode("utf-8"))
+        try:
+            os.unlink(ko)
+        except FileNotFoundError:
+            pass
+        if os.path.lexists(kp):
+            os.link(kp, ko, follow_symlinks=False)
+            had_old = True
+        os.replace(kp + ".new", kp)
+        key_live = True
         os.replace(cp + ".new", cp)
     except Exception as err:
+        for leftover in (kp + ".new", cp + ".new"):
+            try:
+                os.unlink(leftover)
+            except OSError:
+                pass
         print("shared pool: invite not saved (" + type(err).__name__ + ")", flush=True)
+        if key_live:
+            try:
+                if had_old:
+                    os.replace(ko, kp)
+                else:
+                    os.unlink(kp)
+            except Exception:
+                _GATE_CACHE.clear()
+                return False, "Couldn't save the invite, and the old key file could not be put back. Ask Pete for help before syncing."
+        elif had_old:
+            try:
+                os.unlink(ko)
+            except OSError:
+                pass
         return False, "Couldn't save the invite on this Mac. Nothing was changed."
+    if had_old:
+        try:
+            os.unlink(ko)
+        except OSError:
+            pass
     _GATE_CACHE.clear()
     msg = "Saved. This Mac can now reach the shared pool."
     if not sp_git_ready():
@@ -63871,6 +64652,20 @@ def sp_invite_apply(text):
             pass
         msg += " Your Mac will now ask to install Apple's developer tools: click Install and wait a few minutes (it is a one-time step; sharing starts by itself afterwards)."
     return True, msg
+
+
+SP_INVITE_LOCK = threading.Lock()
+
+
+def sp_invite_apply(text):
+    """Serialised front door of the invite save: the page's server handles requests on several threads, and two overlapping saves could end with an
+    ssh config and no key (= the user's own ssh login would be used). A second save while one runs is refused, never queued."""
+    if not SP_INVITE_LOCK.acquire(blocking=False):
+        return False, "Another invite save is in progress. Wait a moment and try again."
+    try:
+        return _sp_invite_apply(text)
+    finally:
+        SP_INVITE_LOCK.release()
 
 
 def _sp_fd_ok():
