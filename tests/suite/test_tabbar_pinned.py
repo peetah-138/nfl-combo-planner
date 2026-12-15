@@ -35,6 +35,7 @@ with sync_playwright() as pw:
     pg.add_style_tag(content=".tabbar{bottom:790px!important}"); time.sleep(.2)
     pg.evaluate("tbSet({height:innerHeight,offsetTop:0})")
     if pg.evaluate("S.tbo") != 0: bad("an absurd gap was chased")
+    pg.add_style_tag(content=".tabbar{bottom:0!important}"); time.sleep(.2)       # placed right again (the lift above is over)
     # the keyboard: shorter visible area -> the bar is left alone
     pg.evaluate("tbSet({height:innerHeight-300,offsetTop:0})")
     if pg.evaluate("S.tbo") != 0: bad("the keyboard moved the bar")
