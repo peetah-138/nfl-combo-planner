@@ -107,7 +107,7 @@ main.enter{animation:pgin var(--dur-2) var(--ease)}   /* calm tab switch: a shor
 .chip.on{animation:chipon .32s var(--spring)}@keyframes chipon{0%{transform:scale(.92)}100%{transform:none}}
 .seg,.ant{position:relative}.segind{position:absolute;border-radius:var(--r-sm);background:var(--panel);box-shadow:0 1px 3px rgba(0,0,0,.3);transition:left .32s var(--spring),width .32s var(--spring),top .32s var(--spring);z-index:0;pointer-events:none}
 .seg.hasind button,.ant.hasind button{position:relative;z-index:1}.seg.hasind button.on,.ant.hasind button.on{background:transparent!important;box-shadow:none!important}
-.tabbar{position:fixed;transform:translateY(var(--tbo,0px))}.tabind{position:absolute;top:4px;height:3px;border-radius:var(--r-xs);background:var(--acc);transition:left .36s var(--spring),width .36s var(--spring);pointer-events:none}
+.tabbar{position:fixed;left:0;right:0;top:auto;bottom:0;transform:translateY(var(--tbo,0px))}.tabind{position:absolute;top:4px;height:3px;border-radius:var(--r-xs);background:var(--acc);transition:left .36s var(--spring),width .36s var(--spring);pointer-events:none}
 /* live scores on Build */
 .lvsc{display:inline-flex;align-items:center;gap:6px;font-weight:700;color:var(--live);font-size:var(--t-xs);letter-spacing:.02em;white-space:nowrap}
 .pickbtn .scr{font-weight:800;font-size:var(--t-md);margin-right:8px;min-width:22px;display:inline-block;font-variant-numeric:tabular-nums}
