@@ -36,5 +36,5 @@ function install(){
   return r;};}
  if(typeof renderLive==='function'){const o=renderLive;renderLive=function(){const r=o.apply(this,arguments);try{paintNew();}catch(e){}return r;};}}
 try{if(typeof document!=='undefined'&&typeof S!=='undefined'&&typeof winMoment==='function')install();}catch(e){}
-return {newKeys,sealPlan,GAP_MS,MAX_NEW,SEAL_MS,NEW_MS};})();
+return {newKeys,sealPlan,seal,GAP_MS,MAX_NEW,SEAL_MS,NEW_MS};})();
 if(typeof module!=='undefined'&&module.exports)module.exports=Motion10;
