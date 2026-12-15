@@ -1,6 +1,6 @@
 # Set up your own Combo Planner in 6 steps (about 15 minutes)
 
-Status: the first-run wizard for steps 3 to 5 is built (`friend_wizard.js`, tests in `t_friend_wizard.py`); the shared pool (what is sent is listed under Step 5) is built and your sharing choice controls it: while setup is unfinished, or if you switch sharing off, nothing is sent and nothing from the pool is used. Steps 1, 2 and 6 work today (the Combo Watcher app already installs the watcher and the Hub on a Mac) (see `docs/design/shared_intelligence.md`, build list PR A).
+Status: the first-run wizard for steps 3 to 5 is built (`friend_wizard.js`, tests in `t_friend_wizard.py`); the shared pool (what is sent is listed under Step 5) is built and your sharing choice controls it: while setup is unfinished, or if you switch sharing off, nothing is sent and nothing from the pool is used. Steps 1, 2 and 6 work today (the Combo Watcher app already installs the watcher and the Hub on a Mac) (see `docs/design/shared_intelligence.md`, build list PR A). Joining the shared pool needs no Terminal and no GitHub account: Pete sends one invite file, you paste it in Settings (steps in `docs/POOL_RUNBOOK.md`).
 
 This is YOUR copy. It runs on YOUR computer, with YOUR Kalshi account and YOUR money. Nothing of anyone else's is shared with it: not their keys, not their balance, not their bets. The only thing the two of you share is anonymous "what worked" numbers, both ways, which you can switch off in one tap (Step 5).
 
