@@ -63852,33 +63852,32 @@ def sp_invite_apply(text):
     if not inv:
         return False, "That doesn't look like the invite Pete sent. Copy the whole line again, from COMBOPOOL1. to the end."
     kp, cp = sp_key_path(), os.path.join(HERE, "combo_sharedpool.json")
+    def read_nofollow(path):
+        """The file's bytes (never through a link), or None when there is no such file."""
+        try:
+            fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+        except OSError:
+            return None
+        with os.fdopen(fd, "rb") as f:
+            return f.read(200000)
+    key_live = False
     try:
-        old = load_json_dict(cp)
+        try:
+            old = json.loads((read_nofollow(cp) or b"{}").decode("utf-8"))
+        except ValueError:
+            old = {}
         old = old if isinstance(old, dict) else {}
         conf = {k: v for k, v in old.items() if k not in ("dir", "remote", "analyst_pubkey")}
         conf.update(remote=inv["remote"], analyst_pubkey=inv["analyst_pubkey"])
-        # both new files are written BEFORE either goes live, so a failed write changes nothing; then the config goes live, then the key (a failure
-        # there puts the old config back), which keeps "Nothing was changed" true
+        # Both new files are written BEFORE either goes live (a failed write changes nothing). Then the KEY goes live first and the config second:
+        # a crash in between leaves the new key with the old config (harmless), never the new config with a missing or old key (that would make
+        # sp_transport answer "no key file" and git fall back to the user's own ssh agent/config). A config failure rolls the key back.
         _fw_write_private(kp + ".new", inv["key"].encode("ascii"))
         _fw_write_private(cp + ".new", json.dumps(conf, sort_keys=True).encode("utf-8"))
-        try:
-            with open(cp, "rb") as f:
-                before = f.read()
-        except OSError:
-            before = None
+        old_key = read_nofollow(kp) if sp_key_state() == "ok" else None
+        os.replace(kp + ".new", kp)
+        key_live = True
         os.replace(cp + ".new", cp)
-        try:
-            os.replace(kp + ".new", kp)
-        except Exception:
-            try:
-                if before is None:
-                    os.unlink(cp)
-                else:
-                    _fw_write_private(cp + ".new", before)
-                    os.replace(cp + ".new", cp)
-            except Exception:
-                pass
-            raise
     except Exception as err:
         for leftover in (kp + ".new", cp + ".new"):
             try:
@@ -63886,6 +63885,16 @@ def sp_invite_apply(text):
             except OSError:
                 pass
         print("shared pool: invite not saved (" + type(err).__name__ + ")", flush=True)
+        if key_live:
+            try:
+                if old_key is None:
+                    os.unlink(kp)
+                else:
+                    _fw_write_private(kp + ".new", old_key)
+                    os.replace(kp + ".new", kp)
+            except Exception:
+                _GATE_CACHE.clear()
+                return False, "Couldn't save the invite, and the old key file could not be put back. Ask Pete for help before syncing."
         return False, "Couldn't save the invite on this Mac. Nothing was changed."
     _GATE_CACHE.clear()
     msg = "Saved. This Mac can now reach the shared pool."

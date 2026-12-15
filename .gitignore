@@ -39,3 +39,6 @@ combo_sharedpool/
 full_run*.log
 ci*.log
 body.md
+# half-written private files from an interrupted save (key / config)
+*.key.new
+combo_*.json.new

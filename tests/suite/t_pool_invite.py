@@ -411,15 +411,61 @@ def I_():
         ok("I control: another .key file in the folder still is imported", len(saved) == 1, saved)
     finally:
         E.save_private_key = real_save
-    # a failed save changes nothing: key blocked from becoming live, config untouched, no leftovers
-    h = fresh(); cp = os.path.join(h, "combo_sharedpool.json"); json.dump({"remote": "https://github.com/a/b"}, open(cp, "w")); before = open(cp).read()
-    kp = os.path.join(h, E.SP_KEY_FILE); os.mkdir(kp)      # a folder where the key file goes: replacing it must fail
+    # the save order: KEY live first, config second; a config failure puts the old key back; a crash in between never leaves new config + old key
+    for case in ("old key", "no old key"):
+        h, cp, kp, oldconf = apply_world(case == "old key")
+        okk, msg, _ = apply_with(inv, h, fail_dst=cp)
+        keyok = (open(kp).read() == KEYTXT.replace(SENT, "OLDKEYBODY0000")) if case == "old key" else not os.path.exists(kp)
+        ok("I config fails (%s): refused, old key back, old config kept, no .new left" % case, not okk and "Nothing was changed" in msg and keyok and open(cp).read() == oldconf
+           and not os.path.exists(kp + ".new") and not os.path.exists(cp + ".new"), (okk, msg))
+    h, cp, kp, oldconf = apply_world(True)
+    okk, msg, _ = apply_with(inv, h, fail_dst=cp, fail_all_after_key=True)
+    ok("I config fails and the key cannot be put back: a different message, never 'Nothing was changed'", not okk and "Nothing was changed" not in msg and "could not be put back" in msg and SENT not in msg, msg)
+    h, cp, kp, oldconf = apply_world(True)
+    okk, msg, crashed = apply_with(inv, h, fail_dst=cp, crash=True)
+    ok("I a crash between the two replaces leaves the NEW key with the OLD config (never the new config with the old key)", crashed and open(kp).read() == KEYTXT and open(cp).read() == oldconf, (crashed,))
+    h, cp, kp, oldconf = apply_world(False); os.unlink(cp); os.symlink("/nonexistent/x", cp)      # a link at the config name is not followed when reading it
     okk, msg = E.sp_invite_apply(inv)
-    ok("I key cannot be put in place: refused, config restored exactly, no .new left", not okk and "Nothing was changed" in msg and open(cp).read() == before and not os.path.exists(kp + ".new") and not os.path.exists(cp + ".new"), (okk, msg))
-    os.rmdir(kp)
-    h = fresh(); cp = os.path.join(h, "combo_sharedpool.json"); os.mkdir(cp)      # the config cannot be written
-    okk, msg = E.sp_invite_apply(inv)
-    ok("I config cannot be put in place: refused and no key file appears", not okk and not os.path.exists(os.path.join(h, E.SP_KEY_FILE)) and not os.path.exists(os.path.join(h, E.SP_KEY_FILE + ".new")), (okk, msg))
+    ok("I a link at the config path is not read through (old config treated as empty) and the save still works", okk and not os.path.islink(cp) and json.load(open(cp))["remote"] == REMOTE, (okk, msg))
+    gi = open(os.path.join(os.environ.get("REPO", "."), ".gitignore")).read().split("\n")
+    ok("I .gitignore covers the interrupted-save leftovers", "*.key.new" in gi and "combo_*.json.new" in gi)
+
+
+def apply_world(with_key):
+    h = fresh(); cp = os.path.join(h, "combo_sharedpool.json"); kp = os.path.join(h, E.SP_KEY_FILE)
+    json.dump({"remote": "https://github.com/a/b"}, open(cp, "w")); oldconf = open(cp).read()
+    if with_key:
+        open(kp, "w").write(KEYTXT.replace(SENT, "OLDKEYBODY0000")); os.chmod(kp, 0o600)
+    return h, cp, kp, oldconf
+
+
+class Crash(BaseException):
+    pass
+
+
+def apply_with(inv, h, fail_dst=None, fail_all_after_key=False, crash=False, fn=None):
+    """Run sp_invite_apply (or `fn`) with os.replace failing on the config (or crashing there); optionally every replace after the key's fails too."""
+    real, seen = os.replace, {"key": False}
+
+    def rep(src, dst, *a, **k):
+        if dst == fail_dst:
+            if crash:
+                raise Crash()
+            raise OSError("boom")
+        if seen["key"] and fail_all_after_key:
+            raise OSError("boom")
+        if dst.endswith(E.SP_KEY_FILE):
+            seen["key"] = True
+        return real(src, dst, *a, **k)
+    os.replace = rep
+    try:
+        try:
+            okk, msg = (fn or E.sp_invite_apply)(inv)
+            return okk, msg, False
+        except Crash:
+            return None, "", True
+    finally:
+        os.replace = real
 
 
 def H():
@@ -530,13 +576,44 @@ def H():
     finally:
         E.save_private_key = real_save
     ok("H mutant caught: import_key_file scans the pool key file", m is not None and got != [])
-    # apply order: config must go live first and be restored if the key cannot follow
-    m = mutated("sp_invite_apply", "                    os.replace(cp + \".new\", cp)\n            except Exception:\n                pass\n            raise", "                    pass\n            except Exception:\n                pass\n            raise")
-    h = fresh(); cp = os.path.join(h, "combo_sharedpool.json"); json.dump({"remote": "https://github.com/a/b"}, open(cp, "w")); before = open(cp).read()
-    os.mkdir(os.path.join(h, E.SP_KEY_FILE))
+    # apply order and rollback mutants
+    inv0 = PI.build_invite("peetah-138/combo-shared-pool", PUB, KEYTXT)
+    m = mutated("sp_invite_apply", "        key_live = True\n", "        key_live = False\n")
+    h, cp, kp, oc = apply_world(True)
+    r = apply_with(inv0, h, fail_dst=cp, fn=m) if m else (None, "", False)
+    ok("H mutant caught: a config failure leaves the new key behind", m is not None and open(kp).read() == KEYTXT)
+    m = mutated("sp_invite_apply", "                if old_key is None:\n                    os.unlink(kp)\n                else:", "                if False:\n                    pass\n                else:")
+    h, cp, kp, oc = apply_world(False)
+    r = apply_with(inv0, h, fail_dst=cp, fn=m) if m else (None, "", False)
+    ok("H mutant caught: a config failure with no old key leaves the new key", m is not None and os.path.exists(kp))
+    m = mutated("sp_invite_apply", "Couldn't save the invite, and the old key file could not be put back. Ask Pete for help before syncing.", "Couldn't save the invite on this Mac. Nothing was changed.")
+    h, cp, kp, oc = apply_world(True)
+    r = apply_with(inv0, h, fail_dst=cp, fail_all_after_key=True, fn=m) if m else (None, "Nothing was changed", False)
+    ok("H mutant caught: a failed rollback still says nothing was changed", m is not None and "Nothing was changed" in r[1])
+    m = mutated("sp_invite_apply", '        os.replace(kp + ".new", kp)\n        key_live = True\n        os.replace(cp + ".new", cp)\n', '        os.replace(cp + ".new", cp)\n        os.replace(kp + ".new", kp)\n        key_live = True\n')
+    h, cp, kp, oc = apply_world(True)
+    seen = []
+    real = os.replace
+    def rep2(src, dst, *a, **k):
+        seen.append(dst)
+        if len(seen) == 2:
+            raise Crash()
+        return real(src, dst, *a, **k)
+    os.replace = rep2
+    try:
+        try:
+            if m:
+                m(inv0)
+        except Crash:
+            pass
+    finally:
+        os.replace = real
+    ok("H mutant caught: config goes live before the key (crash leaves new config + old key)", m is not None and open(cp).read() != oc and open(kp).read() != KEYTXT)
+    m = mutated("sp_invite_apply", 'os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)', "os.O_RDONLY")
+    h, cp, kp, oc = apply_world(False); os.unlink(cp); tgt = os.path.join(h, "t.json"); json.dump({"remote": "x", "keep": 1}, open(tgt, "w")); os.symlink(tgt, cp)
     if m:
-        m(PI.build_invite("peetah-138/combo-shared-pool", PUB, KEYTXT))
-    ok("H mutant caught: a failed key placement leaves the new config behind", m is not None and open(cp).read() != before)
+        m(inv0)
+    ok("H mutant caught: the existing config is read through a link", m is not None and "keep" in json.load(open(cp)))
 
 
 for nm, fn in (("A", A), ("B", B), ("C", C), ("D", D), ("E", E_), ("F", F), ("G", G), ("I", I_), ("H", H)):
