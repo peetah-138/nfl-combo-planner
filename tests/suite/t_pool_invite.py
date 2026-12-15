@@ -386,6 +386,28 @@ def run_loose():
         del os.environ["SSH_AUTH_SOCK"]
 
 
+def race(inv, apply_fn=None):
+    h, cp, kp, oc = apply_world(False)
+    json.dump({"remote": "https://github.com/a/b", "analysis_tool": "/t/x"}, open(cp, "w"))
+    real, st, out = os.replace, {"n": 0}, {}
+
+    def hooked(src, dst, *a, **k):
+        if dst == cp and st["n"] == 0:      # A's config replace: save B runs in full first
+            st["n"] = 1
+            os.replace = real
+            try:
+                out["B"] = (apply_fn or E.sp_invite_apply)(inv)
+            finally:
+                os.replace = hooked
+        return real(src, dst, *a, **k)
+    os.replace = hooked
+    try:
+        out["A"] = (apply_fn or E.sp_invite_apply)(inv)
+    finally:
+        os.replace = real
+    return out, E.sp_conf()["remote"], E.sp_key_state(), E.sp_transport()
+
+
 def I_():
     r, calls, env = run_loose()
     ok("I a 0644 key file: the nightly analysis says no pool and never calls the runner", r["why"] == "no pool" and r["ran"] is False and calls == [], r)
@@ -452,6 +474,28 @@ def I_():
     ok("I a failed rollback leaves no .new behind", not os.path.exists(kp + ".new") and not os.path.exists(cp + ".new"))
     gi = open(os.path.join(os.environ.get("REPO", "."), ".gitignore")).read().split("\n")
     ok("I .gitignore covers *.key.old", "*.key.old" in gi)
+    # overlapping saves (the page server is threaded): a second save while one runs is refused, and the first still finishes with key AND config
+    out, remote, ks, tr = race(inv)
+    ok("I overlapping saves: B is refused, A completes with key and config", out["B"][0] is False and "in progress" in out["B"][1] and out["A"][0] is True and remote == REMOTE and ks == "ok" and "env" in tr[1], (out, remote, ks))
+    ok("I the save lock is released afterwards", E.SP_INVITE_LOCK.acquire(blocking=False) and (E.SP_INVITE_LOCK.release() or True))
+    # (a) a live link at the key name to a user-owned 0600 key-looking file comes back as a link
+    h, cp, kp, oldconf = apply_world(False); tgt = os.path.join(h, "real.key"); open(tgt, "w").write(KEYTXT); os.chmod(tgt, 0o600); os.symlink(tgt, kp)
+    okk, msg, _ = apply_with(inv, h, fail_dst=cp)
+    ok("I a link to a good 0600 key file is restored as the same link on failure", not okk and os.path.islink(kp) and os.readlink(kp) == tgt and open(tgt).read() == KEYTXT and not os.path.exists(kp + ".old"))
+    # (b) a stale .old from a crash does not make saves fail
+    h, cp, kp, oldconf = apply_world(True); open(kp + ".old", "w").write("stale")
+    okk, msg = E.sp_invite_apply(inv)
+    ok("I a stale .old from a crash is replaced and the save works", okk and open(kp).read() == KEYTXT and not os.path.exists(kp + ".old"), msg)
+    # (c) the key cannot go live: no .old left, old key and config untouched
+    h, cp, kp, oldconf = apply_world(True)
+    okk, msg, _ = apply_with(inv, h, fail_dst=kp)
+    ok("I the key replace fails: refused, old key and config kept, no .old or .new", not okk and "Nothing was changed" in msg and open(kp).read() == KEYTXT.replace(SENT, "OLDKEYBODY0000") and open(cp).read() == oldconf
+       and not os.path.exists(kp + ".old") and not os.path.exists(kp + ".new"), (okk, msg))
+    # (d) junk configs are refused whole; a link or no file counts as empty
+    for nm, body in (("malformed JSON", b"{not json"), ("not UTF-8", b"\xff\xfe{}"), ("not an object", b"[1,2]")):
+        h, cp, kp, oldconf = apply_world(True); open(cp, "wb").write(body)
+        okk, msg = E.sp_invite_apply(inv)
+        ok("I a config that is %s is refused whole, key and config untouched" % nm, not okk and "Nothing was changed" in msg and open(cp, "rb").read() == body and open(kp).read() != KEYTXT, (okk, msg))
     gi = open(os.path.join(os.environ.get("REPO", "."), ".gitignore")).read().split("\n")
     ok("I .gitignore covers the interrupted-save leftovers", "*.key.new" in gi and "combo_*.json.new" in gi)
 
@@ -556,9 +600,9 @@ def H():
     old_mask = os.umask(0o022)
     try:
         for name, old, new, probe in (
-            ("sp_invite_apply", '_fw_write_private(kp + ".new", inv["key"].encode("ascii"))', 'open(kp + ".new", "wb").write(inv["key"].encode("ascii"))',
+            ("_sp_invite_apply", '_fw_write_private(kp + ".new", inv["key"].encode("ascii"))', 'open(kp + ".new", "wb").write(inv["key"].encode("ascii"))',
              lambda h: stat.S_IMODE(os.stat(os.path.join(h, E.SP_KEY_FILE)).st_mode) != 0o600),
-            ("sp_invite_apply", 'conf = {k: v for k, v in old.items() if k not in ("dir", "remote", "analyst_pubkey")}', 'conf = dict(old)',
+            ("_sp_invite_apply", 'conf = {k: v for k, v in old.items() if k not in ("dir", "remote", "analyst_pubkey")}', 'conf = dict(old)',
              lambda h: "dir" in json.load(open(os.path.join(h, "combo_sharedpool.json")))),
         ):
             m = mutated(name, old, new)
@@ -603,19 +647,19 @@ def H():
     ok("H mutant caught: import_key_file scans the pool key file", m is not None and got != [])
     # apply order and rollback mutants
     inv0 = PI.build_invite("peetah-138/combo-shared-pool", PUB, KEYTXT)
-    m = mutated("sp_invite_apply", "        key_live = True\n", "        key_live = False\n")
+    m = mutated("_sp_invite_apply", "        key_live = True\n", "        key_live = False\n")
     h, cp, kp, oc = apply_world(True)
     r = apply_with(inv0, h, fail_dst=cp, fn=m) if m else (None, "", False)
     ok("H mutant caught: a config failure leaves the new key behind", m is not None and open(kp).read() == KEYTXT)
-    m = mutated("sp_invite_apply", "                else:\n                    os.unlink(kp)\n            except Exception:", "                else:\n                    pass\n            except Exception:")
+    m = mutated("_sp_invite_apply", "                else:\n                    os.unlink(kp)\n            except Exception:", "                else:\n                    pass\n            except Exception:")
     h, cp, kp, oc = apply_world(False)
     r = apply_with(inv0, h, fail_dst=cp, fn=m) if m else (None, "", False)
     ok("H mutant caught: a config failure with no old key leaves the new key", m is not None and os.path.exists(kp))
-    m = mutated("sp_invite_apply", "Couldn't save the invite, and the old key file could not be put back. Ask Pete for help before syncing.", "Couldn't save the invite on this Mac. Nothing was changed.")
+    m = mutated("_sp_invite_apply", "Couldn't save the invite, and the old key file could not be put back. Ask Pete for help before syncing.", "Couldn't save the invite on this Mac. Nothing was changed.")
     h, cp, kp, oc = apply_world(True)
     r = apply_with(inv0, h, fail_dst=cp, fail_all_after_key=True, fn=m) if m else (None, "Nothing was changed", False)
     ok("H mutant caught: a failed rollback still says nothing was changed", m is not None and "Nothing was changed" in r[1])
-    m = mutated("sp_invite_apply", '        os.replace(kp + ".new", kp)\n        key_live = True\n        os.replace(cp + ".new", cp)\n', '        os.replace(cp + ".new", cp)\n        os.replace(kp + ".new", kp)\n        key_live = True\n')
+    m = mutated("_sp_invite_apply", '        os.replace(kp + ".new", kp)\n        key_live = True\n        os.replace(cp + ".new", cp)\n', '        os.replace(cp + ".new", cp)\n        os.replace(kp + ".new", kp)\n        key_live = True\n')
     h, cp, kp, oc = apply_world(True)
     seen = []
     real = os.replace
@@ -634,15 +678,15 @@ def H():
     finally:
         os.replace = real
     ok("H mutant caught: config goes live before the key (crash leaves new config + old key)", m is not None and open(cp).read() != oc and open(kp).read() != KEYTXT)
-    m = mutated("sp_invite_apply", "                if had_old:\n                    os.replace(ko, kp)\n                else:", "                if False:\n                    pass\n                else:")
+    m = mutated("_sp_invite_apply", "                if had_old:\n                    os.replace(ko, kp)\n                else:", "                if False:\n                    pass\n                else:")
     h, cp, kp, oc = apply_world(True); os.chmod(kp, 0o644)
     if m:
         apply_with(inv0, h, fail_dst=cp, fn=m)
     ok("H mutant caught: a bad old key is deleted on rollback (falls back to the user's ssh agent)", m is not None and E.sp_key_state() == "none")
-    m = mutated("sp_invite_apply", "st.st_size > 200000", "False")
-    h, cp, kp, oc = apply_world(True); open(cp, "w").write(json.dumps({"analysis_tool": "x" * 250000}))
+    m = mutated("_sp_invite_apply", "st.st_size > 200000", "False")
+    h, cp, kp, oc = apply_world(True); open(cp, "w").write('{"a": 1}' + " " * 250000)
     ok("H mutant caught: an oversized config is accepted", m is not None and m(inv0)[0] is True)
-    m = mutated("sp_invite_apply", ' | getattr(os, "O_NONBLOCK", 0)', "")
+    m = mutated("_sp_invite_apply", ' | getattr(os, "O_NONBLOCK", 0)', "")
     h, cp, kp, oc = apply_world(True); os.unlink(cp); os.mkfifo(cp)
     import threading
     th = threading.Thread(target=lambda: m(inv0) if m else None, daemon=True); th.start(); th.join(3)
@@ -653,7 +697,29 @@ def H():
         except OSError:
             pass
     ok("H mutant caught: a FIFO config blocks the save", m is not None and hung)
-    m = mutated("sp_invite_apply", 'os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)', "os.O_RDONLY")
+    m = mutated("sp_invite_apply", "    if not SP_INVITE_LOCK.acquire(blocking=False):\n        return False, \"Another invite save is in progress. Wait a moment and try again.\"\n    try:\n        return _sp_invite_apply(text)\n    finally:\n        SP_INVITE_LOCK.release()", "    return _sp_invite_apply(text)")
+    if m:
+        real_apply = E.sp_invite_apply; E.sp_invite_apply = m
+        try:
+            out, remote, ks, tr = race(inv0)
+        finally:
+            E.sp_invite_apply = real_apply
+        ok("H mutant caught: without the lock overlapping saves end with an ssh config and no key", m is not None and ks == "none" and tr == (True, {}), (ks, tr))
+    else:
+        ok("H mutant caught: lock mutant did not apply", False)
+    m = mutated("_sp_invite_apply", "os.link(kp, ko, follow_symlinks=False)", "os.link(kp, ko)")
+    h, cp, kp, oc = apply_world(False); tgt = os.path.join(h, "real.key"); open(tgt, "w").write(KEYTXT); os.chmod(tgt, 0o600); os.symlink(tgt, kp)
+    if m:
+        apply_with(inv0, h, fail_dst=cp, fn=m)
+    ok("H mutant caught: the old key link is followed by the snapshot", m is not None and not os.path.islink(kp))
+    m = mutated("_sp_invite_apply", "        try:\n            os.unlink(ko)\n        except FileNotFoundError:\n            pass\n", "")
+    h, cp, kp, oc = apply_world(True); open(kp + ".old", "w").write("stale")
+    r = apply_with(inv0, h, fn=m) if m else (True, "", False)
+    ok("H mutant caught: a stale .old makes the save fail", m is not None and r[0] is not True)
+    m = mutated("_sp_invite_apply", "        old = json.loads((raw_old or b\"{}\").decode(\"utf-8\"))", "        try:\n            old = json.loads((raw_old or b\"{}\").decode(\"utf-8\"))\n        except ValueError:\n            old = {}")
+    h, cp, kp, oc = apply_world(True); open(cp, "w").write("{junk")
+    ok("H mutant caught: a malformed config is treated as empty", m is not None and m(inv0)[0] is True)
+    m = mutated("_sp_invite_apply", 'os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)', "os.O_RDONLY")
     h, cp, kp, oc = apply_world(False); os.unlink(cp); tgt = os.path.join(h, "t.json"); json.dump({"remote": "x", "keep": 1}, open(tgt, "w")); os.symlink(tgt, cp)
     if m:
         m(inv0)

@@ -63844,7 +63844,7 @@ def sp_invite_decode(text):
         return None
 
 
-def sp_invite_apply(text):
+def _sp_invite_apply(text):
     """Store the friend's invite: the key (0600, new file, no links followed), then the pool address and the pinned analyst key in combo_sharedpool.json
     (other fields such as analysis_tool are kept; a folder `dir` is dropped so the pool is unambiguous). Nothing is sent here. Returns (ok, plain message);
     the message never contains the key. Anything wrong = nothing is changed."""
@@ -63875,11 +63875,9 @@ def sp_invite_apply(text):
     ko = kp + ".old"
     try:
         raw_old = read_conf(cp)
-        try:
-            old = json.loads((raw_old or b"{}").decode("utf-8"))
-        except ValueError:
-            old = {}
-        old = old if isinstance(old, dict) else {}
+        old = json.loads((raw_old or b"{}").decode("utf-8"))      # junk (bad JSON, not UTF-8) raises: refused whole, never treated as empty
+        if not isinstance(old, dict):
+            raise ValueError("config is not an object")
         conf = {k: v for k, v in old.items() if k not in ("dir", "remote", "analyst_pubkey")}
         conf.update(remote=inv["remote"], analyst_pubkey=inv["analyst_pubkey"])
         # Both new files are written BEFORE either goes live (a failed write changes nothing). Then the KEY goes live first and the config second:
@@ -63935,6 +63933,20 @@ def sp_invite_apply(text):
             pass
         msg += " Your Mac will now ask to install Apple's developer tools: click Install and wait a few minutes (it is a one-time step; sharing starts by itself afterwards)."
     return True, msg
+
+
+SP_INVITE_LOCK = threading.Lock()
+
+
+def sp_invite_apply(text):
+    """Serialised front door of the invite save: the page's server handles requests on several threads, and two overlapping saves could end with an
+    ssh config and no key (= the user's own ssh login would be used). A second save while one runs is refused, never queued."""
+    if not SP_INVITE_LOCK.acquire(blocking=False):
+        return False, "Another invite save is in progress. Wait a moment and try again."
+    try:
+        return _sp_invite_apply(text)
+    finally:
+        SP_INVITE_LOCK.release()
 
 
 def _sp_fd_ok():

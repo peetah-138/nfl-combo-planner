@@ -6,3 +6,5 @@
 - Behaviour pinned: a key file open to others (0644) means the nightly analysis returns "no pool", never calls its runner, and its environment carries neither `SSH_AUTH_SOCK` nor `GIT_SSH_COMMAND`.
 - Tests: `tests/suite/t_pool_invite.py` section I plus a mutant for each.
 - The existing config is read without blocking (a FIFO is refused) and an oversized or non-regular config is refused whole rather than treated as empty. `.gitignore` also covers `*.key.old`.
+- `sp_invite_apply` is a thin front door with a non-blocking lock around `_sp_invite_apply`: the page server is threaded and two overlapping saves could end with an ssh config and no key (so git would use the user's own ssh login). A second save while one runs is refused ("Another invite save is in progress").
+- A config that is malformed JSON, not UTF-8 or not an object is refused whole (like an oversized one); only a missing file or a link counts as empty. A stale `combo_sharedpool.key.old` from a crash is removed before the new snapshot; a link at the key's name is snapshotted as a link.
