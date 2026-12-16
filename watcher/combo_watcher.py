@@ -1637,6 +1637,20 @@ def urllib_host(url):
         return ""
 
 
+_REFUSED_LOGGED = {}
+
+
+def log_refused_host(name):
+    """Say in the log, at most once per name per 10 minutes (and for at most 50 names), that a request with this Host name
+    was refused, so an owner locked out by an unexpected name can see which one. The name only, cleaned and cut short."""
+    now = time.time()
+    clean = "".join(c for c in (name or "") if c.isalnum() or c in ".-:[]_")[:60] or "(none)"
+    if now - _REFUSED_LOGGED.get(clean, 0) < 600 or (clean not in _REFUSED_LOGGED and len(_REFUSED_LOGGED) >= 50):
+        return
+    _REFUSED_LOGGED[clean] = now
+    log("hub: refused a request with Host name", clean, "(add it to hub_hosts in settings if it is yours)")
+
+
 def hub_host_allowed(handler, conf):
     """Is this request's Host one the hub should answer to? Loopback names, any literal IP address (a page cannot
     rebind a bare address), this machine's own names, and Tailscale's own *.ts.net names (which only ever resolve to
@@ -1672,23 +1686,43 @@ def is_local(handler):
 
 # The hub gives the browser copy of the planner (port 8766) one secret per watcher process and sends it on every request it
 # passes through; the web app refuses anything without it, so a web page open on this Mac cannot reach it directly.
+_WEBAPP_SECRET_LOCK = threading.Lock()
 _WEBAPP_SECRET = ""
 
 
 def webapp_secret():
-    """The hub side: the secret, made once per process. The web app process gets the same value from CW_WEBAPP_SECRET."""
+    """The hub side: the secret, made exactly once per process (eagerly at import, below, and under a lock so two threads
+    can never each make one). The web app process gets the same value from CW_WEBAPP_SECRET."""
     global _WEBAPP_SECRET
-    if not _WEBAPP_SECRET:
-        import secrets
-        _WEBAPP_SECRET = os.environ.get("CW_WEBAPP_SECRET") or secrets.token_hex(32)
-    return _WEBAPP_SECRET
+    with _WEBAPP_SECRET_LOCK:
+        if not _WEBAPP_SECRET:
+            import secrets
+            _WEBAPP_SECRET = os.environ.get("CW_WEBAPP_SECRET") or secrets.token_hex(32)
+        return _WEBAPP_SECRET
+
+
+webapp_secret()      # made at import, long before the hub serves or the web app is spawned
+
+
+def waiver_home_ok():
+    """Is HOME a throwaway home that may waive the web app's secret check in the check suite? An allowlist: a folder under
+    the system temp folder, or a dev.sh home (~/combodev.* with its .devhome marker). Links are resolved first, so a link
+    to a real install folder never counts, and a real install folder (even by another spelling) is never under either."""
+    import tempfile
+    here = os.path.realpath(HOME)
+    real = {os.path.realpath(os.path.expanduser("~/combowatch")), os.path.realpath("/var/lib/combowatch")}
+    if any(here == r or here.startswith(r + os.sep) for r in real):
+        return False
+    for t in {os.path.realpath(tempfile.gettempdir()), os.path.realpath("/tmp")}:
+        if t != os.sep and here.startswith(t + os.sep):
+            return True
+    return os.path.basename(here).startswith("combodev.") and os.path.exists(os.path.join(here, ".devhome"))
 
 
 def webapp_secret_ok(given):
     """The web app side: constant-time check. No secret known here (not started by the watcher) means refuse everything.
-    Only a check-suite run in a throwaway home may waive it (CW_WEBAPP_TEST_OPEN=1; never in a real install folder)."""
-    real = {os.path.realpath(os.path.expanduser("~/combowatch")), os.path.realpath("/var/lib/combowatch")}
-    if os.environ.get("CW_WEBAPP_TEST_OPEN") == "1" and os.path.realpath(HOME) not in real:
+    Only a check-suite run in a throwaway home may waive it (CW_WEBAPP_TEST_OPEN=1 and waiver_home_ok(); never a real install folder)."""
+    if os.environ.get("CW_WEBAPP_TEST_OPEN") == "1" and waiver_home_ok():
         return True
     want = os.environ.get("CW_WEBAPP_SECRET") or _WEBAPP_SECRET
     return bool(want) and bool(given) and hmac.compare_digest(str(given).encode(), want.encode())
@@ -6007,6 +6041,10 @@ def webapp_proxy(handler, tok, method, path, body=b""):
             where = r.headers.get("X-CW-Where") or ""
     except urllib.error.HTTPError as err:
         code, ctype, data = err.code, "application/json", b"{}"
+        if act and err.code in (403, 421):          # the web app refused our request (e.g. a secret from before a restart): nothing ran
+            msg = "The planner is starting on your Mac, so nothing was done. Try again in a moment."
+            log("tap proxy: the web app refused the hub's request", err.code)
+            code, data = 503, json.dumps({"ok": False, "msg": msg, "error": msg, "check": False}).encode()
     except (urllib.error.URLError, OSError) as err:
         refused = isinstance(getattr(err, "reason", err), ConnectionRefusedError)   # nothing reached the web app
         if act:                                     # a tap: maybe mid-order, so never a reload page
@@ -7260,11 +7298,12 @@ def start_hub(conf, E, odds=None):
         def _host_refused(self, post=False):
             """Host allowlist for every request (DNS rebinding), and no cross-site browser POST. Bare refusal, no detail."""
             if hub_host_allowed(self, conf):
-                if not (post or self.path.startswith("/app/api/")) or not cross_origin(self):
+                if not (post or self.path.split("?")[0].startswith("/app/api/")) or not cross_origin(self):
                     return False
                 code = 403
             else:
                 code = 421
+                log_refused_host(host_of(self))
             self.send_response(code)
             self.send_header("Content-Length", "0")
             self.send_header("Connection", "close")

@@ -211,4 +211,69 @@ mutant("hub cross-origin check off", "cross_origin", lambda h: False,
        lambda: hub("POST", "/app/api/act", {"Cookie": f"cw={ck}", "X-CW": ck, "Origin": "http://evil.example", "Content-Type": "application/json"},
                    data=json.dumps(ACT)).status_code == 200)
 mutant("proxy sends no secret", "webapp_secret", lambda: "", lambda: hub("GET", "/app/api/settings?lg=nba", {"Cookie": f"cw={ck}", "X-CW": ck}).status_code != 200)
+# ---- the secret is made once, even when threads race for it
+import tempfile
+def race():
+    W._WEBAPP_SECRET = ""
+    seen, gate = [], threading.Barrier(32)
+    def go():
+        gate.wait(); seen.append(W.webapp_secret())
+    ts = [threading.Thread(target=go) for _ in range(32)]
+    [t.start() for t in ts]; [t.join() for t in ts]
+    return seen
+vals = race()
+ok("32 threads racing webapp_secret() all get one value", len(vals) == 32 and len(set(vals)) == 1 and len(vals[0]) >= 32)
+ok("the secret already exists at import (made before the hub serves)", bool(importlib.util.module_from_spec(spec)) and
+   "\nwebapp_secret()" in open("wtest/combo_watcher.py").read())
+W._WEBAPP_SECRET = SECRET
+import itertools
+_n = itertools.count()
+mutant("a secret made fresh on every call", "webapp_secret", lambda: "s%d" % next(_n), lambda: len(set(race_vals := [W.webapp_secret() for _ in range(3)])) > 1)
+
+# ---- the waiver is an allowlist
+os.environ["CW_WEBAPP_TEST_OPEN"] = "1"
+tmp = tempfile.mkdtemp()
+link = os.path.join(tmp, "reallink"); os.symlink(os.path.expanduser("~/combowatch"), link)
+ok_home = os.path.join(tmp, "home"); os.makedirs(ok_home)
+for label, path, want in (("a folder under the temp folder", ok_home, True),
+                          ("the real install folder", os.path.expanduser("~/combowatch"), False),
+                          ("a folder inside it", os.path.expanduser("~/combowatch/sub"), False),
+                          ("a case variant of it", os.path.expanduser("~/COMBOWATCH"), False),
+                          ("the Pi's folder", "/var/lib/combowatch", False),
+                          ("a friend-style folder in the home", os.path.expanduser("~/combowatch-friend"), False),
+                          ("a link in temp that points at the real folder", link, False),
+                          ("a combodev.* name with no marker", os.path.expanduser("~/combodev.none"), False),
+                          ("the filesystem root", "/", False)):
+    W.HOME = path
+    ok(f"waiver: {label} -> {want}", W.waiver_home_ok() is want and W.webapp_secret_ok("") is want)
+W.HOME = real_home
+os.environ.pop("CW_WEBAPP_TEST_OPEN")
+os.environ["CW_WEBAPP_TEST_OPEN"] = "1"; W.HOME = os.path.expanduser("~/combowatch")
+mutant("waiver as a denylist of one spelling", "waiver_home_ok", lambda: True, lambda: W.webapp_secret_ok(""))
+W.HOME = real_home; os.environ.pop("CW_WEBAPP_TEST_OPEN")
+
+# ---- a tap the web app refuses is answered as "starting, nothing done" (503), not a bare 403
+os.environ["CW_WEBAPP_SECRET"] = "a-secret-from-before-a-restart"
+r = hub("POST", "/app/api/act", {"Cookie": f"cw={ck}", "X-CW": ck, "Content-Type": "application/json"}, data=json.dumps(ACT))
+ok("hub: a refused tap becomes the 503 'planner is starting, nothing was done'",
+   r.status_code == 503 and "nothing was done" in r.json().get("msg", "") and r.json().get("check") is False)
+os.environ.pop("CW_WEBAPP_SECRET")
+r = hub("POST", "/app/api/act", {"Cookie": f"cw={ck}", "X-CW": ck, "Content-Type": "application/json"}, data=json.dumps(ACT))
+ok("hub: and the tap works again once the secrets match", r.status_code == 200)
+
+# ---- the Host log: name only, once per name
+logged = []
+real_log = W.log
+W.log = lambda *a: logged.append(" ".join(str(x) for x in a))
+W._REFUSED_LOGGED.clear()
+for _ in range(3): hub("GET", "/", {"Host": "evil.example"})
+hub("GET", "/", {"Host": "evil<script>.example"})
+W.log = real_log
+ok("hub: a refused Host is logged once, name only, cleaned", sum("evil.example" in m for m in logged) == 1
+   and all("<" not in m and "Cookie" not in m for m in logged) and any("evilscript.example" in m for m in logged))
+# the path check uses the parsed path: a query string cannot hide /app/api
+r = hub("POST", "/app/api/act?x=1", {"Cookie": f"cw={ck}", "X-CW": ck, "Origin": "http://evil.example", "Content-Type": "application/json"}, data=json.dumps(ACT))
+ok("hub: a cross-origin POST with a query string is still refused", r.status_code == 403)
+r = hub("GET", "/app/api/settings?lg=nba&u=/x", {"Cookie": f"cw={ck}", "X-CW": ck, "Origin": "http://evil.example"})
+ok("hub: a cross-origin API GET with a query string is refused", r.status_code == 403)
 print("PASS" if not bad_n else "FAIL: %d checks failed" % len(bad_n))

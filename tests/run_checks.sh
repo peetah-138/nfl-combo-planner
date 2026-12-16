@@ -44,7 +44,7 @@ if [ "$PB" -lt 1024 ] || [ "$PB" -gt 65000 ] || { [ "$PB" -le 8766 ] && [ $((PB 
 fi
 # The web app on 8766 refuses any request without the hub proxy's per-process secret. Tests open the web app directly
 # (browsers, requests), so this waives that one check; it only works in a throwaway home, never in ~/combowatch.
-# tests/suite/t_hostauth.py turns it off to prove the check itself.
+# tests/suite/test_hostauth.py turns it off to prove the check itself.
 export CW_WEBAPP_TEST_OPEN=1
 export CW_WEBAPP_PORT=$PB             # tests run their own web apps on $PB+ (18766+), never on the real one (8766)
 command -v timeout >/dev/null 2>&1 || timeout(){ perl -e 'alarm shift; exec @ARGV' "$@"; }   # macOS has no timeout
