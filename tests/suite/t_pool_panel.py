@@ -180,7 +180,7 @@ def C():
     ok("C tools come from the app-found checkout", all(c[2].startswith(os.path.join(home, "nfl-combo-planner", "tools")) for c in argvs))
     ok("C gh only asked for its exit code (auth status)", any(c[1:] == ["auth", "status"] for c in fk.calls if c[0].endswith("gh")))
     ok("C no shell and no --out in the source", "shell=True" not in func_src("pp_run") and '"--out"' not in func_src("pp_invite"))
-    ok("C minimal env", set(E._pp_env()) <= {"PATH", "HOME", "LANG", "GIT_TERMINAL_PROMPT", "GH_PROMPT_DISABLED", "NO_COLOR"})
+    ok("C minimal env", set(E._pp_env()) <= {"PATH", "HOME", "LANG", "GIT_TERMINAL_PROMPT", "GH_PROMPT_DISABLED", "NO_COLOR", "TMPDIR"})
     ok("C the child gets -I env and a new session", "start_new_session=True" in func_src("pp_run") and "env=_pp_env()" in func_src("pp_run"))
 
 
@@ -327,7 +327,7 @@ def H():
         E.PP.update(gh_at=0.0)
         return h, f
     caught("pp_invite", "PP_NAME.fullmatch(name)", "PP_NAME.match(name)", lambda m: (inv_ready(), m("bob\n", False)["ok"])[1] is True)
-    caught("pp_approve", 'PP["confirm"] = {}                      # one use: a second try needs a new first tap', "pass",
+    caught("pp_approve", 'PP["confirm"] = {}                  # read and cleared together under the lock: one use even with two requests at once', "pass",
            lambda m: (fresh(), opt_on(), (lambda a: (m(PID, a["nonce"], False), m(PID, a["nonce"], False)["ok"])[1])(E.pp_approve_ask(PID)))[2] is True)
     home, fk = fresh(); opt_on()
     pc = json.load(open(os.path.join(E.HERE, "combo_sharedpool.json"))); pc["analyst_pubkey"] = PUB; open(os.path.join(E.HERE, "combo_sharedpool.json"), "w").write(json.dumps(pc))
