@@ -61098,6 +61098,32 @@ def bp_maintain(now=None):
         return 0
 
 
+def recorder_extreme_rows(now, path, limit, held_events):
+    """MEASURE ONLY (shared-pool shadow, `sp_xh_read_rows`): the settled, resolver-labelled (rs 1-4) rows of the recorder's markets whose book was in a
+    90-98c or 2-10c band, from a private read-only connection (never the money path's own). `held_events(db)` names the games to drop (the account's own).
+    Read-only: it writes nothing and nothing here trades. [] when the recorder's tables are missing; raises on an unreadable file."""
+    import sqlite3
+    from urllib.parse import quote as _q
+    db = sqlite3.connect("file:" + _q(path) + "?mode=ro", uri=True, timeout=3)
+    try:
+        db.execute("pragma query_only=1")
+        have = {r[0] for r in db.execute("select name from sqlite_master where type='table'")}
+        if not {"bp_mkt", "bp_path", "ledger"} <= have:
+            return []
+        held = held_events(db)
+        lo = int(now - BP["keep_days"] * 86400)
+        band = "(%s between 15 and 105 or %s between 890 and 990)"
+        rows = db.execute("select k.id, k.ev, k.sp, k.kind, k.result, p.ts, p.bid, p.ask from bp_mkt k join bp_path p on p.m = k.id "
+                          "where k.result is not null and k.rs in (1,2,3,4) and k.first > ? and k.ticker not like 'KXMVE%' and p.bid > 0 and p.ask >= p.bid "
+                          "and (" + band % ("p.ask", "p.ask") + " or " + band % ("p.bid", "p.bid") + ") order by k.id, p.ts limit ?", (lo, limit)).fetchall()
+    finally:
+        db.close()
+    if len(rows) >= limit:
+        last = rows[-1][0]
+        rows = [r for r in rows if r[0] != last]
+    return [(r[0], r[2], r[3], r[4], r[5], r[6], r[7]) for r in rows if r[1] not in held]
+
+
 # ---- exit_shadow: old (today's rules) vs new (Smart Buy) for every candidate, for later calibration
 def _exit_shadow_table():
     store_x("create table if not exists exit_shadow(ts real, cand text, source text, league text, kind text, "
@@ -64500,32 +64526,14 @@ def sp_xh_held_events(db):
 
 def sp_xh_read_rows(now, path=None, limit=600000):
     """The candidate rows for `sp_xh_cells_from_rows`, read ONCE from a private read-only connection to the history file (never the money path's own
-    connection, so the history lock is not held). Only markets with a resolver label (`rs` 1-4; never the price-implied `rs` 9, which is circular in exactly
+    connection, so the history lock is not held). Only markets with a resolver label (rs 1-4; never the price-implied rs 9, which is circular in exactly
     these price bands), recorded within the recorder's keep window, not a combo (KXMVE) and not a game of any held or bought market. Bounded by `limit` rows;
-    a market cut off by the limit is dropped whole. Raises on an unreadable file or ledger. [(m, league, cat, result, ts, bid, ask)]."""
-    import sqlite3
-    from urllib.parse import quote as _q
+    a market cut off by the limit is dropped whole. Raises on an unreadable file or ledger. [(m, league, cat, result, ts, bid, ask)]. The table read itself
+    lives with the recorder (`recorder_extreme_rows`): nothing outside that block names the recorder's tables."""
     path = path or STORE.get("path")
     if not path or not os.path.exists(path):
         return []
-    db = sqlite3.connect("file:" + _q(path) + "?mode=ro", uri=True, timeout=3)
-    try:
-        db.execute("pragma query_only=1")
-        have = {r[0] for r in db.execute("select name from sqlite_master where type='table'")}
-        if not {"bp_mkt", "bp_path", "ledger"} <= have:
-            return []
-        held = sp_xh_held_events(db)
-        lo = int(now - BP["keep_days"] * 86400)
-        band = "(%s between 15 and 105 or %s between 890 and 990)"
-        rows = db.execute("select k.id, k.ev, k.sp, k.kind, k.result, p.ts, p.bid, p.ask from bp_mkt k join bp_path p on p.m = k.id "
-                          "where k.result is not null and k.rs in (1,2,3,4) and k.first > ? and k.ticker not like 'KXMVE%' and p.bid > 0 and p.ask >= p.bid "
-                          "and (" + band % ("p.ask", "p.ask") + " or " + band % ("p.bid", "p.bid") + ") order by k.id, p.ts limit ?", (lo, limit)).fetchall()
-    finally:
-        db.close()
-    if len(rows) >= limit:
-        last = rows[-1][0]
-        rows = [r for r in rows if r[0] != last]
-    return [(r[0], r[2], r[3], r[4], r[5], r[6], r[7]) for r in rows if r[1] not in held]
+    return recorder_extreme_rows(now, path, limit, sp_xh_held_events)
 
 
 def sp_xhold_cells(now, path=None):
