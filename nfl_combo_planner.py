@@ -13,7 +13,7 @@ from urllib.parse import quote, unquote
 import requests
 
 SEED = None  # leave as is
-VERSION = "2026.12.16.208"
+VERSION = "2026.12.16.209"
 UPDATE_URL = "https://raw.githubusercontent.com/peetah-138/nfl-combo-planner/main"   # new versions (your GitHub repo)
 
 # Starting values. The settings screen changes these for you and remembers them.
@@ -71,8 +71,11 @@ CFG = {
     "crypto_rec_off": False,   # KILL SWITCH for the crypto minute recorder (MEASURE ONLY): default False = recording ON; True, junk or an unreadable settings file = no request, no row. About once a minute (faster near expiry) Kalshi's public bid/ask/size for BTC and ETH threshold markets beside the public Coinbase spot price, to measure whether cryptofair's fair price beats the market after fees; nothing decides from it.
     "altcrypto_rec_off": False,   # KILL SWITCH for the Solana/XRP ladder recorder (MEASURE ONLY, issue #1279): default False = recording ON; True, junk or an unreadable settings file = no request, no row
     "dbguard_off": False,   # KILL SWITCH for the history size guard (HYGIENE, issue #1307): default False = guard ON (prunes the measure-only recorders harder and pauses them when the history or the free disk crosses a line); True, junk or an unreadable settings file = guard off (no pause, no extra pruning, no reclaim). Never touches trading.
-    "health_digest_off": False,   # KILL SWITCH for the hourly health digest (MEASURE ONLY, issue #1340): default False = one small counters-only row an hour in the history file (kept 14 days); True, junk or an unreadable settings file = no row is written. Never touches trading.
+    "pool_panel_off": False,   # KILL SWITCH for the Pool setup panel (Settings; docs/POOL_RUNBOOK.md): default False = the panel works (from this Mac always; from a phone only after the separate phone opt-in is on, which only this Mac can turn on). True, junk or an unreadable settings file = every panel action refused. It runs fixed pool tools only (never a generic command), never trades, never moves money.
+    "health_digest_off": False,   # KILL SWITCH for the hourly health digest (MEASURE ONLY, issue #1345): default False = one small counters-only row an hour in the history file (kept 14 days); True, junk or an unreadable settings file = no row is written. Never touches trading.
     "xvenue_rec_off": False,   # KILL SWITCH for the cross-venue price recorder (MEASURE ONLY, issue #1308): default False = recording ON; True, junk or an unreadable settings file = no request, no row. Kalshi bid/ask/mid beside Polymarket's public price and the sportsbook and sharp lines the app already holds, to measure whether another venue leads or beats Kalshi after fees; nothing decides from it.
+    "combo_post_rec_off": False,   # KILL SWITCH for the combo live-posterior SHADOW (MEASURE ONLY): default False = recording ON; True, junk or an unreadable settings file = no row. Each cycle, for each open combo, the app notes what it WOULD do (hold or sell) if the combo's win chance came from the live per-leg posteriors, next to what the fixed EXIT_Q_MIN bar did; nothing decides from it, no order is placed.
+    "soccer_fwd_off": False,   # KILL SWITCH for the soccer forward log (MEASURE ONLY): default False = recording ON; True, junk or an unreadable settings file = no row, no request. One row per soccer match: kickoff time, which team is home, Kalshi's pre-game price in cents and the settled result, to replicate (or kill) one candidate from the factor study; nothing decides from it.
     "polymarket_shadow": True,   # record-only Kalshi vs Polymarket price log (public read-only data; nothing decides from it); false = off
     "nonsports_shadow": True,   # paper-only Bitcoin daily / weekly gas ladder log (public Kalshi prices + settled result; no orders, nothing decides from it); false = off
     "scalp15_record_off": False,   # KILL SWITCH for the 15-minute commodity top-of-book scalp recorder (MEASURE ONLY): default False = recording ON; True, junk or an unreadable settings file = no rows. Public Kalshi bid/ask and sizes every 5-10 s into the commodity-15 top-of-book table; places no order, nothing decides from it.
@@ -343,7 +346,7 @@ PRIMARY_SPORTS = ("nfl", "nba", "nhl", "ncaaf")        # on the sport picker; th
 def sport_rule(ticker, key, default):
     """A betting rule for the sport this pick is in (e.g. soccer's draw-aware thresholds)."""
     return (LEAGUES.get(ticker_sport(ticker)) or LG()).get(key, default)
-SHARED_KEYS = ("fast_score_off", "friend_auto_off", "fullslate", "look_ahead_off", "ltt_sizing_off", "pooled_gate_off", "hedge_share_off", "kalshi_key_id", "odds_key", "bankroll", "auto_cash", "cash_every", "ride", "tp_follow", "tp_auto", "tp_ladder", "watcher_code", "auto_sell", "auto_cap", "flex_sell", "flex_learn", "flex_backstop", "auto_hedge", "hedge_cap", "prefer_hedge", "size_auto", "notify_value", "notify_price", "notify_cash", "notify_news", "killer_mode", "maker_mode", "hub_ui", "refresh_secs", "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "panel_live", "line_model", "tp_v2", "panel_rank_dollars", "idea_bar_strict", "smart_buy_gate", "ideas_shown", "knobs_live", "learned_guards", "mkt_hold", "stop_loss_mode", "overlap_guard", "overlap_n", "overlap_pct", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "resting_take_profit", "resting_all_off", "hold_veto_live", "slate_manage_live", "refused_tol_off", "dd_split_gate", "dd_split_gate_off", "slate_feed_off", "slate_manage_live_off", "live_posterior_off", "live_cut_off", "sell_retry_spring_off", "bars_spring_off", "profit_line_off", "harvest_evidence_off", "single_nudge_off", "evidence_pacing_off", "cell_skip_off", "balance_prio_off", "bal_share_off", "guard_merge_off", "guard_share_off", "shared_pool_off", "pool_analysis_off", "pool_analysis_host", "thin_edge_record_off", "crypto_rec_off", "altcrypto_rec_off", "xvenue_rec_off", "dbguard_off", "health_digest_off")
+SHARED_KEYS = ("fast_score_off", "friend_auto_off", "fullslate", "look_ahead_off", "ltt_sizing_off", "pooled_gate_off", "hedge_share_off", "kalshi_key_id", "odds_key", "bankroll", "auto_cash", "cash_every", "ride", "tp_follow", "tp_auto", "tp_ladder", "watcher_code", "auto_sell", "auto_cap", "flex_sell", "flex_learn", "flex_backstop", "auto_hedge", "hedge_cap", "prefer_hedge", "size_auto", "notify_value", "notify_price", "notify_cash", "notify_news", "killer_mode", "maker_mode", "hub_ui", "refresh_secs", "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "panel_live", "line_model", "tp_v2", "panel_rank_dollars", "idea_bar_strict", "smart_buy_gate", "ideas_shown", "knobs_live", "learned_guards", "mkt_hold", "stop_loss_mode", "overlap_guard", "overlap_n", "overlap_pct", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "resting_take_profit", "resting_all_off", "hold_veto_live", "slate_manage_live", "refused_tol_off", "dd_split_gate", "dd_split_gate_off", "slate_feed_off", "slate_manage_live_off", "live_posterior_off", "live_cut_off", "sell_retry_spring_off", "bars_spring_off", "profit_line_off", "harvest_evidence_off", "single_nudge_off", "evidence_pacing_off", "cell_skip_off", "balance_prio_off", "bal_share_off", "guard_merge_off", "guard_share_off", "shared_pool_off", "pool_analysis_off", "pool_analysis_host", "thin_edge_record_off", "crypto_rec_off", "altcrypto_rec_off", "xvenue_rec_off", "soccer_fwd_off", "combo_post_rec_off", "dbguard_off", "health_digest_off", "pool_panel_off")
 
 
 def next_league():
@@ -1419,7 +1422,8 @@ def free_snapshot(codes):
                     snap.setdefault("parts", {})[nm] = parts[side]
                     snap["fair"].setdefault(nm, [p, src])
                     snap["games"].setdefault(nm, []).append({"fair": [p, src], "start": start, "at": fetched,
-                                                             "day": str(espn_day(start) or "") or None, "opp": op})
+                                                             "day": str(espn_day(start) or "") or None, "opp": op,
+                                                             "home": 1 if side == "home" else 0})
                     snap["opp"].setdefault(nm, op)
                     snap["kick"].setdefault(nm, start)
     snap["note"] = " + ".join(sorted(used)) or "none"
@@ -1513,6 +1517,7 @@ def fetch_book_odds_one(key, url, keep=False, regions="us,eu"):
             BOOK_GAMES.setdefault(team, []).append({   # every game, so a pick can be matched by date
                 "fair": f, "start": ev.get("commence_time") or "",
                 "day": espn_day(ev.get("commence_time")), "opp": away if team == home else home,
+                "home": 1 if team == home else 0,
                 "at": fetched, "inplay": bool(ev.get("commence_time")) and ev["commence_time"] <= now_iso})
     left = r.headers.get("x-requests-remaining")
     note = "Chances and fair payouts use sportsbook lines (Pinnacle when available)."
@@ -4168,7 +4173,7 @@ def acct_stats_note(kind, now=None):
                     print("full account reads this hour (counts): sent guard {guard}, since {since}, background {bg}; shared from the other copy {borrow}; "
                           "overlap base from the sizing read {overlap_fb}, none in bounds {overlap_none}; guard reads merged into an in-flight read {merged}".format(**{k: BAL_SHARE_STATS.get(k, 0) for k in ("guard", "since", "bg", "borrow", "overlap_fb", "overlap_none", "merged")})
                           + ("; background callers: " + ", ".join(f"{k} {v}" for k, v in top) if top else ""), flush=True)
-            hd_bank()                                        # (#1340) measure only: keep this hour's counts for the health digest before they reset
+            hd_bank()                                        # (#1345) measure only: keep this hour's counts for the health digest before they reset
             for v in BAL_REQ.values():
                 v[:] = [0, 0]
             for k in BAL_SHARE_STATS:
@@ -5703,7 +5708,7 @@ def in_pythonista():
 
 def console_note(msg):
     """Print only when not running in Pythonista's window (keeps the console hidden)."""
-    hd_note_error(msg)                                # (#1340) measure only: counts lines that name an exception
+    hd_note_error(msg)                                # (#1345) measure only: counts lines that name an exception
     if not in_pythonista():
         print(msg)
 
@@ -8139,6 +8144,10 @@ def take_profit_reason(t, h, cut_ok=False):
                    (time.time() - o["at"]) if real and o.get("at") else None, d, o_gross=real, q_min=prm.get("q_min", EXIT_Q_MIN))
     except Exception:
         pass
+    try:                                              # combo live-posterior shadow: measure-only, write-only, never raises
+        cps_record(t, h, live, est, real, peak[t], prm, d)
+    except Exception:
+        pass
     return (d["reason"], d["threshold"]) if d["sell"] else (None, 0.0)
 
 
@@ -9766,6 +9775,162 @@ def mom_settle(t, outcome, payout):
             pass
 
 
+# ---- combo live-posterior shadow (MEASURE ONLY). The combo exit bar EXIT_Q_MIN judges a combo on its own chance `h["p"]`, built from each
+# game's market price; a single already has a live posterior (`live_posterior`: the model blended with the Kalshi mid and pooled evidence).
+# This shadow asks what a combo would do if its chance came from those per-leg posteriors. It swaps each live win leg's market price for
+# its posterior inside the combo chance the way the existing independent-across-games treatment multiplies legs:
+#     q_post = h["p"] x PRODUCT over adjusted legs of (posterior_i / market_i),   each ratio held to [ratio_lo, ratio_hi].
+# A leg is adjusted only when its game is in play on a fresh score, not at a break, is a win pick with a model posterior, and no other open
+# leg is in the same game (same-game legs are correlated; they keep their market price, as today). Rough combos (priced off the combo's own
+# price) are skipped. It then re-runs the PURE `exit_policy` with that chance (and the matching steady estimate) and stores what that WOULD
+# say (hold / sell) beside what the fixed bar said. Nothing here sells, buys, hedges, cancels or changes a decision or a number the sell
+# path uses; it is called with values the exit rule already worked out, queues its rows on the momentum shadow's background writer, keeps
+# counts and cents only (chances in basis points, values in cents of a $1 payout; no balance, no dollar amount, no key), and swallows every
+# error. Kill switch `combo_post_rec_off` (default False = recording ON; True, junk or an unreadable settings file = off). Pause is not
+# consulted (nothing trades); the size guard's pause (`dbg_record_ok`) is, and its trim covers the `combo_post` table.
+CPS = {"every": 120, "skip_every": 1800, "keep_days": 90, "max_rows": 60000, "ratio_lo": 0.25, "ratio_hi": 4.0, "ch_lo": 0.02, "ch_hi": 0.98,
+       "prune": 0.0, "tbl": None, "seen": {}, "done": set(), "done_cap": 5000}
+
+
+CPS_DDL = ("create table if not exists combo_post(id integer primary key, ts real, ticker text, day integer, n_left integer, n_adj integer, "
+           "q_fix integer, q_post integer, sale_c integer, cost_c integer, fix_sell integer, post_sell integer, fix_why text, post_why text, "
+           "skip text, outcome text, sold integer, proc text)",
+           "create index if not exists combo_post_t on combo_post(ticker, ts)")
+
+
+def cps_on():
+    """Recording is allowed: the kill switch `combo_post_rec_off` reads a clean False/missing (re-read at most every few seconds). Unreadable settings = off."""
+    try:
+        return lv_flag("combo_post_rec_off")
+    except Exception:
+        return False
+
+
+def cps_combine(q_fix, legs):
+    """PURE. (q_post, n_adjusted): the combo chance `q_fix` with each (market chance, posterior or None) leg's market price swapped for its posterior.
+    A leg with no posterior, or a market chance outside CPS['ch_lo']..CPS['ch_hi'], is left alone. No adjusted leg, or anything odd = (None, 0)."""
+    try:
+        if not (_ecg_num(q_fix) and 0.001 < q_fix < 1):
+            return None, 0
+        q, n = float(q_fix), 0
+        for ch, p in legs:
+            if p is None or not (_ecg_num(ch) and _ecg_num(p)) or not CPS["ch_lo"] <= ch <= CPS["ch_hi"] or not 0 < p < 1:
+                continue
+            q *= min(max(p / ch, CPS["ratio_lo"]), CPS["ratio_hi"])
+            n += 1
+        return (min(max(q, 0.001), 0.999), n) if n else (None, 0)
+    except Exception:
+        return None, 0
+
+
+def cps_legs(h, now):
+    """[(market chance, live posterior or None)] for each open leg of the held combo `h`, from memory only (no fetch). None when the legs cannot be judged."""
+    need = [(side, tk) for (side, tk), _ in h.get("need") or []]
+    games = {}
+    for _, tk in need:
+        g = tk.split("-")[1] if tk.count("-") >= 2 else tk
+        games[g] = games.get(g, 0) + 1
+    out = []
+    for side, tk in need:
+        ch = (h.get("ch_of") or {}).get(tk)
+        post = None
+        try:
+            g = tk.split("-")[1] if tk.count("-") >= 2 else tk
+            if games[g] == 1 and _bet_kind(tk) == "win" and not (side == "no" and (LIVE_MODEL.get(ticker_sport(tk) or "") or ("", 0))[0] == "goals3"):
+                sc = leg_score({"ticker": tk, "side": side})
+                pre = (h.get("pre_of") or {}).get(tk)
+                if sc and sc.get("state") == "in" and pre is not None and not at_break(sc) \
+                        and score_age(ticker_sport(tk) or "", now) <= SL_FEED_AGE:
+                    lp = live_posterior(tk, side, pre, sc, now)
+                    if lp and lp.get("mq") is not None:
+                        post = lp["p"]
+        except Exception:
+            post = None
+        out.append((ch, post))
+    return out
+
+
+def cps_write(row):
+    """Queue one `combo_post` row on the background writer. Refused while the history size guard has the recorders paused. Never raises."""
+    try:
+        if not dbg_record_ok() or not STORE.get("db"):
+            return False
+        db = STORE["db"]
+        if CPS["tbl"] is not db:
+            for ddl in CPS_DDL:
+                _mom_put(("sql", ddl, ()))
+            CPS["tbl"] = db
+        _mom_put(("sql", "insert into combo_post(ts, ticker, day, n_left, n_adj, q_fix, q_post, sale_c, cost_c, fix_sell, post_sell, fix_why, "
+                         "post_why, skip, proc) values(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", row))
+        now = row[0]
+        if now - CPS["prune"] > 6 * 3600:
+            CPS["prune"] = now
+            _mom_put(("sql", "delete from combo_post where ts < ?", (now - CPS["keep_days"] * 86400,)))
+            _mom_put(("sql", "delete from combo_post where id <= (select max(id) from combo_post) - ?", (CPS["max_rows"],)))
+        return True
+    except Exception:
+        return False
+
+
+def cps_record(t, h, live, est, real, peak, prm, d):
+    """Shadow of one combo exit evaluation (see the block comment above): `d` is the decision the fixed bar just made, `prm` the exact parameters it
+    used, `est` the steady estimate, `real` the real offer (0 = none). Only a combo with a game in play is recorded. Returns True when a row was queued.
+    Never raises, never sells, never changes a decision."""
+    try:
+        if not live or not h or not h.get("pays") or not cps_on() or not STORE.get("db"):
+            return False
+        now = time.time()
+        pays, cost = float(h["pays"]), float(h["cost"])
+        skip, q_post, n_adj, sh = None, None, 0, None
+        if h.get("rough"):
+            skip = "rough"
+        else:
+            q_post, n_adj = cps_combine(h["p"], cps_legs(h, now))
+            if q_post is None:
+                skip = "no_post"
+        if skip is None:
+            est_c = kalshi_discount(live) * q_post * pays
+            sh = exit_policy({"kind": "combo", "value": est_c, "real": real, "peak": peak, "pays": pays, "cost": cost, "q": q_post, "live": live}, prm)
+        fix_sell = int(bool(d.get("sell")))
+        post_sell = None if sh is None else int(bool(sh.get("sell")))
+        key = (fix_sell, post_sell, skip)
+        last = CPS["seen"].get(t)
+        gap = CPS["skip_every"] if skip else CPS["every"]
+        if last and last[1] == key and now - last[0] < gap:
+            return False
+        if len(CPS["seen"]) > 3000:
+            for k in [k for k, v in CPS["seen"].items() if now - v[0] > 3600]:
+                CPS["seen"].pop(k, None)
+        CPS["seen"][t] = (now, key)
+        val = real if real else est
+        return cps_write((round(now, 1), t, int(now // 86400), len(h.get("need") or []), n_adj, int(round(float(h["p"]) * 10000)),
+                          None if q_post is None else int(round(q_post * 10000)), int(round(100 * val / pays)), int(round(100 * cost / pays)),
+                          fix_sell, post_sell, d.get("reason") or "hold", None if sh is None else (sh.get("reason") or "hold"), skip,
+                          _mom_proc()))
+    except Exception:
+        return False
+
+
+def cps_settle(t, group, v=None):
+    """Label a combo's rows with how it ended ('won' or 'lost'; a combo that was cashed out is labeled by how its own picks finished, once they
+    have, and `sold` = 1). Once per combo. Write-only; never raises."""
+    try:
+        if t in CPS["done"] or not STORE.get("db") or not cps_on():
+            return
+        out = group if group in ("won", "lost") else None
+        if group == "cashed":
+            pv = str((v or {}).get("preview") or "")
+            out = "won" if pv == "Every pick won" else "lost" if pv.startswith("Lost on") else None
+        if out is None:
+            return
+        if len(CPS["done"]) > CPS["done_cap"]:
+            CPS["done"].clear()
+        CPS["done"].add(t)
+        _mom_put(("sql", "update combo_post set outcome=?, sold=? where ticker=? and outcome is null", (out, int(group == "cashed"), t)))
+    except Exception:
+        pass
+
+
 SINGLE_RESTING = {"at": 0, "t": set()}
 
 
@@ -10663,6 +10828,7 @@ def live_view(mine, views, plan, chance_one, balance):
         if not h:
             if v.get("group") in ("won", "lost", "cashed"):     # momentum shadow: label how a flagged bet ended
                 mom_settle(t, v["group"], v.get("pays") if v["group"] == "won" else v.get("back") if v["group"] == "cashed" else 0)
+                cps_settle(t, v["group"], v)
             continue
         o = MINE["cash"].get(t) or {}
         real = fresh_offer(t) if o.get("rfq") != "estimate" else None
@@ -14054,7 +14220,7 @@ def autosell_pass():
 # ---- the Raspberry Pi watcher (see watcher/combo_watcher.py) ----
 NTFY = "https://ntfy.sh"
 WATCHER_SYNCED = ("fast_score_off", "friend_auto_off", "hedge_share_off", "bankroll", "ride", "tp_follow", "tp_auto", "tp_ladder", "refresh_secs", "auto_sell", "auto_cap",
-                  "flex_sell", "flex_learn", "flex_backstop", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "fullslate", "look_ahead_off", "ltt_sizing_off", "pooled_gate_off", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "resting_take_profit", "resting_all_off", "hold_veto_live", "slate_manage_live", "refused_tol_off", "dd_split_gate", "dd_split_gate_off", "slate_feed_off", "slate_manage_live_off", "live_posterior_off", "live_cut_off", "sell_retry_spring_off", "bars_spring_off", "profit_line_off", "harvest_evidence_off", "single_nudge_off", "evidence_pacing_off", "cell_skip_off", "balance_prio_off", "bal_share_off", "guard_merge_off", "guard_share_off", "shared_pool_off", "pool_analysis_off", "pool_analysis_host", "thin_edge_record_off", "crypto_rec_off", "altcrypto_rec_off", "xvenue_rec_off", "dbguard_off", "health_digest_off", "learned_guards", "mkt_hold",
+                  "flex_sell", "flex_learn", "flex_backstop", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "fullslate", "look_ahead_off", "ltt_sizing_off", "pooled_gate_off", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "resting_take_profit", "resting_all_off", "hold_veto_live", "slate_manage_live", "refused_tol_off", "dd_split_gate", "dd_split_gate_off", "slate_feed_off", "slate_manage_live_off", "live_posterior_off", "live_cut_off", "sell_retry_spring_off", "bars_spring_off", "profit_line_off", "harvest_evidence_off", "single_nudge_off", "evidence_pacing_off", "cell_skip_off", "balance_prio_off", "bal_share_off", "guard_merge_off", "guard_share_off", "shared_pool_off", "pool_analysis_off", "pool_analysis_host", "thin_edge_record_off", "crypto_rec_off", "altcrypto_rec_off", "xvenue_rec_off", "soccer_fwd_off", "combo_post_rec_off", "dbguard_off", "health_digest_off", "pool_panel_off", "learned_guards", "mkt_hold",
                   "auto_hedge", "hedge_cap", "prefer_hedge", "notify_value", "notify_price", "notify_cash", "notify_news",
                   "killer_mode", "maker_mode", "accept_pct", "size_min", "size_max", "budget", "include_live", "live_min",
                   "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "panel_live", "line_model",
@@ -18578,8 +18744,11 @@ def settings_page(all_games, days, counts):
                         + switch("crypto_rec_off", "Turn OFF the crypto price recorder (otherwise the app notes, about once a minute, Kalshi's public buy and sell prices for the Bitcoin and Ether above-or-below markets beside the public Bitcoin and Ether price, only to measure whether any gap survives fees; it never buys, sells or changes a limit, and stores nothing about your account)")
                         + switch("altcrypto_rec_off", "Turn OFF the Solana and XRP price recorder (otherwise the app notes, about every minute and a half, Kalshi's public buy and sell prices for the Solana and XRP above-or-below markets beside the public Solana and XRP price, only to measure whether any gap survives fees; it never buys, sells or changes a limit, and stores nothing about your account)")
                         + switch("dbguard_off", "Turn OFF the history size guard (otherwise, when the saved price history gets very large or the Mac runs low on free space, the price recorders keep a shorter history and then pause until there is room; it never touches buying, selling, your limits or your account)")
+                        + switch("pool_panel_off", "Turn OFF the Pool setup panel (otherwise Settings can make the analyst key, approve a friend's install and make a friend's invite for the shared pool: fixed steps only, from this Mac, or from a phone once you switch that on here; it never touches buying, selling, your limits or your account)")
                         + switch("health_digest_off", "Turn OFF the hourly health note (otherwise the app saves one small row an hour of plain counts, such as how many balance requests Kalshi slowed down, so the dev Mac can check a night afterwards; no balances, amounts or names, kept 14 days; it never touches buying, selling, your limits or your account)")
                         + switch("xvenue_rec_off", "Turn OFF the cross-venue price recorder (otherwise the app notes, every few minutes around each game, Kalshi's buy and sell prices beside Polymarket's public price and the sportsbook lines it already holds, only to measure whether another venue leads or beats Kalshi after fees; it never buys, sells or changes a limit)")
+                        + switch("combo_post_rec_off", "Turn OFF the combo live-chance shadow (otherwise, every few minutes for each open combo, the app notes what it WOULD hold or sell if the combo's win chance came from each game's live chance, next to what the fixed bar did, only to measure which is better; it never buys, sells or changes a limit)")
+                        + switch("soccer_fwd_off", "Turn OFF the soccer forward log (otherwise the app notes, once per soccer match just before kickoff, the kickoff time, which team is at home and Kalshi's buy and sell prices in cents, then who won, only to check one pattern from the factor study; it never buys, sells or changes a limit)")
                         + switch("shared_pool_off", "Turn OFF sharing (otherwise this planner and the other one swap anonymous what-worked counts, per league and bet type, plus public-market prices; nothing about your account, money, bets or who you are ever leaves, and the pooled numbers can only make Full auto leave out more losing bet types, never buy more)")
                         + switch("pool_analysis_off", "Turn OFF the nightly pool analysis (otherwise, on the one computer set as the analysis host, a low-priority job runs once a day: it reads the shared pool's counts, signs the day's analysis and puts it back for both planners; with this on it never runs and the last analysis simply expires; it can only make Full auto leave out more losing bet types)")
                         + switch("pool_analysis_host", "This computer runs the nightly pool analysis (leave OFF unless you are the one analyst: it needs the analyst key and the analysis tool on this computer, otherwise it does nothing)")
@@ -24110,7 +24279,7 @@ def sizing_base(balance=None, save=True):
     except (TypeError, ValueError):
         bal = None
     if bal is None:
-        hd_count("sizing_blocked")                    # (#1340) measure only: the panel could not be sized (counts only)
+        hd_count("sizing_blocked")                    # (#1345) measure only: the panel could not be sized (counts only)
         if not SIZING_TOLD.get("no_balance"):
             SIZING_TOLD["no_balance"] = True
             print("panel sizing: your Kalshi balance couldn't be read, so no panel bet is sized or bought until it can",
@@ -51635,6 +51804,182 @@ def xv_resolve(now=None, limit=50):
         return 0
 
 
+# ================================================================ Soccer forward log (measure only)
+# docs/FACTOR_STUDY_RESULTS.md ("Gated live-use proposal"): the factor study found ONE soccer candidate, evening kickoffs with a home
+# underdog (home chance 35% or less), on 10 seasons of historical closing odds, and said to replicate it forward before anyone
+# discusses any use. This is that log: ONE row per soccer match in `soccer_fwd` (upserted until kickoff, then frozen): the kickoff
+# time (UTC) and its bucket on the study's clock, which team is at home (from ESPN / the odds service, never guessed from the
+# ticker), the sportsbook 3-way fair home chance, Kalshi's home and away bid and ask in whole cents, and later the settled result
+# of the HOME market. The thin-league edge log (soccer included) cannot answer this: it has no home flag and no kickoff bucket. Account-free
+# (public Kalshi series read, cached lines), counts and cents only. NOTHING reads the table except tools/soccer_fwd_report.py
+# (read-only) and the resolver below: no order, no sizing, no gate, no page. Every failure is swallowed.
+# Kill switch `soccer_fwd_off` (default False = recording ON; True, junk or an unreadable settings file = off).
+# Write budget: one row per match, refreshed at most every `every` seconds, at most `pass_rows` matches per pass, 540 days / 20,000 rows.
+SFW = {"near": 24 * 3600,         # only a match kicking off within a day is noted
+       "every": 600,              # at least this many seconds between two refreshes of the same match
+       "pass_rows": 60, "keep_days": 540, "max_rows": 20_000,
+       "clock": "Europe/London",  # the study's `t >= "19:00"` is football-data.co.uk's kickoff column (UK time), so evening = UK clock 19:00 or later
+       "last": {}, "tbl": None}
+SFW_BUCKETS = ("early", "afternoon", "evening")       # UK clock before 15:00, 15:00 to 18:59, 19:00 or later
+SFW_STUDY = ("epl", "laliga", "seriea", "bundesliga", "ligue1")   # the study's leagues that Kalshi lists (it also had the English second tier); MLS and Liga MX were never tested
+
+
+def sfw_on():
+    """Recording is allowed: the kill switch `soccer_fwd_off` reads a clean False/missing. Unreadable settings = off."""
+    try:
+        return kill_allows("soccer_fwd_off") is True
+    except Exception:
+        return False
+
+
+def sfw_bucket(kt):
+    """(hour on the study's clock, bucket) for a kickoff time in UTC seconds. (None, None) on a bad time. Pure."""
+    try:
+        try:
+            import zoneinfo
+            local = dt.datetime.fromtimestamp(float(kt), zoneinfo.ZoneInfo(SFW["clock"]))
+        except Exception:
+            local = dt.datetime.fromtimestamp(float(kt), dt.timezone.utc)      # no time zone data: UTC, still a fixed rule
+        h = local.hour
+        return h, ("early" if h < 15 else "afternoon" if h < 19 else "evening")
+    except Exception:
+        return None, None
+
+
+def _sfw_cents(x):
+    return int(round(x * 100)) if isinstance(x, (int, float)) and 0 < x < 1 else None
+
+
+def _sfw_tables():
+    db = STORE.get("db")
+    if db is None or SFW["tbl"] is db:
+        return db is not None
+    ok = store_x("create table if not exists soccer_fwd(id integer primary key, ts real, ts_first real, event text, lg text, kt real, "
+                 "lh integer, bucket text, home_ticker text, h_bid integer, h_ask integer, a_bid integer, a_ask integer, "
+                 "fair_h integer, src text, sharp integer, mins real, n_obs integer, result integer)") is not None
+    ok = store_x("create unique index if not exists soccer_fwd_e on soccer_fwd(event)") is not None and ok
+    ok = store_x("create index if not exists soccer_fwd_ts on soccer_fwd(ts)") is not None and ok
+    ok = store_x("create index if not exists soccer_fwd_res on soccer_fwd(result)") is not None and ok
+    if ok:
+        SFW["tbl"] = db
+    return ok
+
+
+def sfw_plan(games, snap, now=None):
+    """Pure read of what the engine already holds (call it after attach_fair): one dict per two-team match kicking off within the
+    next day, with a real two-sided Kalshi price on both teams and a KNOWN home team. Home comes only from the sportsbook snapshot
+    (`home` on its game entries, set from ESPN's or the odds service's home team); a match whose home cannot be told, or whose two
+    sides do not agree, is left out, never guessed. Never fetches, never raises; honours the per-match spacing and the row budget."""
+    out = []
+    try:
+        now = now or time.time()
+        for e, sides in (games or {}).items():
+            teams = [x for x in sides if not x.get("tie")]
+            if len(teams) != 2 or len(sides) - len(teams) > 1:
+                continue
+            try:
+                kt = dt.datetime.fromisoformat(str(KICKOFF.get(e)).replace("Z", "+00:00")).timestamp()
+            except ValueError:
+                continue
+            if kt <= now or kt - now > SFW["near"] or now - SFW["last"].get(e, 0) < SFW["every"]:
+                continue
+            flags, ok = [], True
+            for s in teams:
+                name = s.get("book_name")
+                bid = s.get("bid")
+                if not name or not s.get("p") or not (isinstance(bid, (int, float)) and 0 < bid <= s["p"] < 1):
+                    ok = False
+                    break
+                ent = [g for g in ((snap or {}).get("games") or {}).get(name, []) if g.get("home") in (0, 1)]
+                near = []
+                for g in ent:
+                    try:
+                        if abs(dt.datetime.fromisoformat(str(g.get("start")).replace("Z", "+00:00")).timestamp() - kt) <= 6 * 3600:
+                            near.append(g)
+                    except ValueError:
+                        continue
+                flags.append(near[0]["home"] if len(near) == 1 else None)
+            if not ok or sorted(f for f in flags if f is not None) != [0, 1]:
+                continue
+            h, a = (teams[0], teams[1]) if flags[0] == 1 else (teams[1], teams[0])
+            lh, bucket = sfw_bucket(kt)
+            if bucket is None:
+                continue
+            m = re.match(r"KX([A-Z0-9]+?)GAME", str(e).upper())
+            out.append({"event": e, "lg": m.group(1).lower() if m else "soccer", "kt": kt, "lh": lh, "bucket": bucket,
+                        "home_ticker": h["ticker"], "h_bid": _sfw_cents(h["bid"]), "h_ask": _sfw_cents(h["p"]),
+                        "a_bid": _sfw_cents(a["bid"]), "a_ask": _sfw_cents(a["p"]),
+                        "fair_h": _sfw_cents(h.get("fair")) if h.get("src") else None,
+                        "src": str(h["src"])[:24] if h.get("src") else None, "sharp": 1 if h.get("sharp_line") else 0,
+                        "mins": round((kt - now) / 60, 1)})
+        out.sort(key=lambda r: r["kt"])
+        return out[:SFW["pass_rows"]]
+    except Exception as err:
+        console_note(f"soccer fwd plan: {type(err).__name__}")
+        return []
+
+
+def sfw_write(plan, now=None):
+    """Store the plan's matches in one short transaction (update the match's row, or insert it). Returns matches written; never raises."""
+    try:
+        if not plan or not STORE.get("db") or not sfw_on() or not dbg_record_ok() or not _sfw_tables():
+            return 0
+        now = now or time.time()
+        plan = [r for r in plan[:SFW["pass_rows"]] if r.get("kt", 0) > now]       # frozen at kickoff: no price after the start
+        if not plan:
+            return 0
+        with _SLOCK:
+            db = STORE["db"]
+            db.execute("begin")
+            try:
+                for r in plan:
+                    cur = db.execute("update soccer_fwd set ts=?, lh=?, bucket=?, home_ticker=?, h_bid=?, h_ask=?, a_bid=?, a_ask=?, fair_h=?, src=?, "
+                                     "sharp=?, mins=?, n_obs=coalesce(n_obs, 0) + 1 where event=? and kt > ?",
+                                     (now, r["lh"], r["bucket"], r["home_ticker"], r["h_bid"], r["h_ask"], r["a_bid"], r["a_ask"], r["fair_h"],
+                                      r["src"], r["sharp"], r["mins"], r["event"], now))
+                    if not cur.rowcount:
+                        db.execute("insert or ignore into soccer_fwd(ts, ts_first, event, lg, kt, lh, bucket, home_ticker, h_bid, h_ask, a_bid, "
+                                   "a_ask, fair_h, src, sharp, mins, n_obs) values(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,1)",
+                                   (now, now, r["event"], r["lg"], r["kt"], r["lh"], r["bucket"], r["home_ticker"], r["h_bid"], r["h_ask"],
+                                    r["a_bid"], r["a_ask"], r["fair_h"], r["src"], r["sharp"], r["mins"]))
+                db.execute("delete from soccer_fwd where ts < ?", (now - SFW["keep_days"] * 86400,))
+                db.execute("delete from soccer_fwd where id <= (select max(id) from soccer_fwd) - ?", (SFW["max_rows"],))
+                db.execute("commit")
+            except Exception:
+                db.execute("rollback")
+                raise
+        for r in plan:
+            SFW["last"][r["event"]] = now
+        if len(SFW["last"]) > 5000:               # bounded memory: forget the oldest spacing marks
+            for t in sorted(SFW["last"], key=SFW["last"].get)[:2500]:
+                SFW["last"].pop(t, None)
+        return len(plan)
+    except Exception as err:
+        console_note(f"soccer fwd write: {type(err).__name__}")
+        return 0
+
+
+def sfw_resolve(now=None, limit=50):
+    """Mark finished matches home-won (1) or not (0: a draw or an away win) from Kalshi's own result of the HOME market (-1 never settled after 3 days)."""
+    try:
+        if not sfw_on() or not STORE.get("db") or not _sfw_tables():
+            return 0
+        now = now or time.time()
+        rs = store_rows("select event, home_ticker from soccer_fwd where result is null and kt < ? order by kt desc limit ?", (now - 4 * 3600, limit))
+        res = fetch_results([r["home_ticker"] for r in rs]) if rs else {}
+        n = 0
+        for r in rs:
+            out = res.get(r["home_ticker"])
+            if out in ("yes", "no"):
+                store_x("update soccer_fwd set result=? where event=?", (1 if out == "yes" else 0, r["event"]))
+                n += 1
+        store_x("update soccer_fwd set result=-1 where result is null and kt < ?", (now - 3 * 86400,))
+        return n
+    except Exception as err:
+        console_note(f"soccer fwd resolve: {type(err).__name__}")
+        return 0
+
+
 # ================================================================ Thin-league edge recorder (measure only)
 # docs/design/new_profit_surfaces.md candidate 1. For the thin Kalshi winner markets the app already prices (tennis, soccer,
 # UFC, EuroLeague), note Kalshi's ask, bid and mid beside the sharp books' de-vigged fair chance, over time, in `thin_edge`.
@@ -51967,6 +52312,8 @@ def _dbg_specs():
             ("c15_tob", "ts", C15["scalp_keep_days"], C15["scalp_max_rows"], " and src = 'live'"),
             ("thin_edge", "ts", TEE["keep_days"], TEE["max_rows"], ""),
             ("xvenue", "ts", XVE["keep_days"], XVE["max_rows"], ""),
+            ("combo_post", "ts", CPS["keep_days"], CPS["max_rows"], ""),
+            ("soccer_fwd", "ts", SFW["keep_days"], SFW["max_rows"], ""),
             ("health_digest", "ts", HD["keep_days"], HD["max_rows"], ""))
 
 
@@ -52144,7 +52491,7 @@ def dbg_view():
         return {"level": 0, "text": ""}
 
 
-# ================================================================ Hourly health digest (measure only; issue #1340)
+# ================================================================ Hourly health digest (measure only; issue #1345)
 # The console tail the dev Mac can read holds only the last ~500 lines, so an overnight trend (the hourly "balance requests (sent/429)" lines, the size
 # guard, errors) is gone by morning. This keeps ONE small row an hour in the history file: COUNTS ONLY (never a balance, an amount, a price, a ticker, a
 # name or a key), kept 14 days, listed in `_dbg_specs` so the size guard prunes it too. Read it with `tools/read_prod_logs.py --digest 24h`.
@@ -52232,28 +52579,45 @@ def hd_fills(since, until):
     try:
         with _SLOCK:
             rows = STORE["db"].execute("select why, count(*) from sell_log where result = 'sold' and ts >= ? and ts < ? group by why", (since, until)).fetchall()
-        cuts = sum(n for w, n in rows if str(w or "").lower().startswith("cut"))
+        cuts = sum(n for w, n in rows if str(w or "").lower().startswith("cut") or "chooser cut" in str(w or "").lower())   # the chooser's cuts are cuts too
+        # (sell_log's primary key starts with ts, so the [since, until) range is an index range scan; no extra index needed)
         return sum(n for _, n in rows) - cuts, cuts
     except Exception:
         return 0, 0
 
 
+def _hd_sink(name):
+    """Count into the digest copy that is currently installed (module-global, so a reloaded engine never chains a second hook)."""
+    try:
+        f = getattr(threading, "_hd_sink", None)
+        if f:
+            f(name)
+    except Exception:
+        pass
+
+
 def hd_install():
-    """Chain the uncaught-exception hooks (main thread and other threads) so each one is counted. The old hook still runs. Once."""
+    """Chain the uncaught-exception hooks (main thread and other threads) so each one is counted. The old hook still runs. Once per PROCESS, not per
+    engine copy: the hooks carry a marker, a second copy (or a reload) only re-points the counter at itself instead of chaining another hook."""
     if HD["hooked"]:
         return
     HD["hooked"] = True
     try:
+        threading._hd_sink = lambda name: hd_count(name)
+        if getattr(sys.excepthook, "_hd_hook", False):
+            return
         old_sys, old_thr = sys.excepthook, getattr(threading, "excepthook", None)
 
         def sys_hook(*a):
-            hd_count("errors")
+            _hd_sink("errors")
             return old_sys(*a)
+        sys_hook._hd_hook = True
         sys.excepthook = sys_hook
-        if old_thr is not None:
+        if old_thr is not None and not getattr(old_thr, "_hd_hook", False):
             def thr_hook(args):
-                hd_count("errors")
+                _hd_sink("errors")
                 return old_thr(args)
+            thr_hook._hd_hook = True
             threading.excepthook = thr_hook
     except Exception:
         pass
@@ -52264,7 +52628,7 @@ def hd_table():
     store_x("create index if not exists health_digest_ts on health_digest(ts)")
 
 
-def hd_row(now):
+def hd_row(now, dbg=None):
     """The counts for one 'hour' row: what happened since the last row (a dict of whole numbers and one short label). Never raises."""
     tot = hd_totals()
     base = HD["base"]
@@ -52272,8 +52636,9 @@ def hd_row(now):
     for k in ("bal_sizing_sent", "bal_sizing_429", "bal_full_sent", "bal_full_429", "bal_other_sent", "bal_other_429", "errors", "sizing_blocked"):
         d.setdefault(k, 0)
     d["sells"], d["cuts"] = hd_fills(HD["since"] or HD["boot"], now)
-    d["guard_level"] = DBG.get("level", 0) if dbg_on() else 0
-    free = DBG.get("free")
+    dbg = DBG if dbg is None else dbg                  # the watcher passes the shadow copy's size-guard state (that copy runs dbg_tick)
+    d["guard_level"] = dbg.get("level", 0) if dbg_on() else 0
+    free = dbg.get("free")
     if free is None:
         try:
             free = shutil.disk_usage(os.path.dirname(os.path.abspath(STORE.get("path") or "."))).free / 1048576
@@ -52284,7 +52649,7 @@ def hd_row(now):
     return d
 
 
-def hd_tick(now=None):
+def hd_tick(now=None, dbg=None):
     """One step, called about every minute by the guard's thread: the first call writes a 'start' row, then one 'hour' row each HD['every'] seconds.
     Kill switch off or no history file: nothing is written. Returns the row's data (a dict) when one was written, else None. Never raises."""
     try:
@@ -52297,9 +52662,9 @@ def hd_tick(now=None):
             return None
         hd_table()
         if first:
-            d = {"guard_level": DBG.get("level", 0) if dbg_on() else 0}
+            d = {"guard_level": (DBG if dbg is None else dbg).get("level", 0) if dbg_on() else 0}
         else:
-            d = hd_row(now)
+            d = hd_row(now, dbg)
         span = 0.0 if first else now - (HD["since"] or HD["boot"])
         done = store_x("insert into health_digest(ts, kind, boot, span, data) values(?,?,?,?,?)",
                        (now, "start" if first else "hour", HD["boot"], span, json.dumps(d, sort_keys=True)))
@@ -61316,6 +61681,10 @@ def recorder_extreme_rows(now, path, limit, held_events):
     if len(rows) >= limit:
         last = rows[-1][0]
         rows = [r for r in rows if r[0] != last]
+        try:
+            console_note(f"extreme-price read hit its {limit}-row limit: markets after id {last} were left out this time (measure only)")
+        except Exception:
+            pass
     return [(r[0], r[2], r[3], r[4], r[5], r[6], r[7]) for r in rows if r[1] not in held]
 
 
@@ -64719,7 +65088,7 @@ def sp_xh_held_events(db):
     return held
 
 
-def sp_xh_read_rows(now, path=None, limit=600000):
+def sp_xh_read_rows(now, path=None, limit=300000):
     """The candidate rows for `sp_xh_cells_from_rows`, read ONCE from a private read-only connection to the history file (never the money path's own
     connection, so the history lock is not held). Only markets with a resolver label (rs 1-4; never the price-implied rs 9, which is circular in exactly
     these price bands), recorded within the recorder's keep window, not a combo (KXMVE) and not a game of any held or bought market. Bounded by `limit` rows;
@@ -65718,13 +66087,13 @@ def _pa_note(rec, now, why, counts=None, pushed=None):
         pass
 
 
-def _pa_tool_ok(tool, root):
-    """The analysis tool is trusted only if: a real file (no link) named pool_analyze.py, owned by this user, not writable by group or others, in a folder
+def _pa_tool_ok(tool, root, name="pool_analyze.py"):
+    """The analysis tool (or, for the Pool setup panel, its sibling pool_invite.py) is trusted only if: a real file (no link) whose name is `name` (default pool_analyze.py), owned by this user, not writable by group or others, in a folder
     that is also ours and not group/other-writable (and no link), and NOT inside the pool folder or the pool home (anyone who can write the pool must not
     be able to swap the program that signs for it)."""
     try:
         import stat as _stat
-        if not tool or os.path.basename(tool) != "pool_analyze.py" or not _pa_regular(tool):
+        if not tool or os.path.basename(tool) != name or not _pa_regular(tool):
             return False
         me = os.getuid()
         st = os.lstat(tool)
@@ -65894,6 +66263,406 @@ def pa_start():
         return True
     except Exception:
         return False
+
+
+# ---- Pool setup panel (Settings; docs/POOL_RUNBOOK.md "From the phone"; kill switch `pool_panel_off`). It does the Air's pool setup steps from Pete's phone, SAFELY:
+# a short FIXED list of actions (status, make the analyst key, approve one id, make one invite), never a generic runner. Every command is a fixed argv list: no shell, our own
+# interpreter with `-I`, a minimal environment, tools found by the app itself in a fixed list of checkout folders (no path comes from the page), the only values taken from a
+# request are an id (16 hex) and a name (letters, digits, - and _, up to 30), both checked against a strict pattern first.
+# Who may call it: THIS Mac's own Settings (local_proven in the watcher) always; a phone only while the separate opt-in `phone` in combo_poolpanel.json is True, and only this Mac
+# can turn that ON (a phone can turn it OFF). Opt-in off, junk or unreadable = local only. Kill switch on, junk or unreadable settings = nothing runs for anyone. At most
+# PP["per_hour"] actions an hour. The log says only `pool action ran: <name> (phone|Mac)`: never an id, a name, a path, a key or any invite text. No response ever carries the
+# analyst private key, a deploy key or invite text (the invite tool never prints them and only a marker line of its output is read). It never trades or moves money.
+PP_STATE = "combo_poolpanel.json"
+PP_PSEUDO = re.compile(r"[0-9a-f]{16}")         # same shape as tools/pool_analyze.py PSEUDO; matched with fullmatch, so a trailing newline never passes
+PP_NAME = re.compile(r"[A-Za-z0-9_-]{1,30}")    # same as tools/pool_invite.py NAME
+PP_HEX64 = re.compile(r"[0-9a-f]{64}")
+PP_REPO = re.compile(r"[\w.\-]+/[\w.\-]+", re.ASCII)
+PP_REMOTE_REPO = re.compile(r"(?:https://github\.com/|git@github\.com:)([\w.\-]+/[\w.\-]+?)(?:\.git)?/?")
+PP_CHECKOUTS = ("~/nfl-combo-planner", "~/dev/nfl-combo-planner", "~/Projects/nfl-combo-planner")     # where the app looks for the git checkout (the updater does not ship tools/)
+PP_KEY = "~/combo_analyst.key"
+PP_GH = ("/opt/homebrew/bin/gh", "/usr/local/bin/gh", "/usr/bin/gh")
+PP = {"per_hour": 5, "window": 3600.0, "ttl": 120.0, "confirm": {}, "lock": threading.Lock(), "timeout": 30, "invite_timeout": 120, "runner": None, "gh_at": 0.0, "gh": False}
+PP_NOTE_OK = re.compile(r"^RESULT approved \d+ install\(s\); \d+ approved in total\s*$", re.M)
+PP_NOTE_KEY = re.compile(r"^RESULT analyst_key written; public key [^\n]*: ([0-9a-f]{64})\s*$", re.M)
+PP_NOTE_PUB = re.compile(r"^RESULT analyst_pubkey ([0-9a-f]{64})\s*$", re.M)
+PP_NOTE_INV = re.compile(r"^RESULT pool_invite written\s*$", re.M)
+
+
+def pp_state():
+    d = load_json_dict(os.path.join(HERE, PP_STATE))
+    return d
+
+
+def pp_phone_on():
+    """True only when the phone opt-in is literally True in this Mac's own file (missing, junk or unreadable = off)."""
+    try:
+        return pp_state().get("phone") is True
+    except Exception:
+        return False
+
+
+def pp_save(st):
+    """Save the panel's small state file (owner-only). Raises on a failed write so a switch is never reported as changed when it was not."""
+    pp_write_private(os.path.join(HERE, PP_STATE), st)
+
+
+def pp_write_private(path, data):
+    """Atomic JSON write whose temp file is created 0600 from the start (O_EXCL, never a link), so no moment exists when it is readable by others. Raises on failure."""
+    tmp = "%s.%d.%d.tmp" % (path, os.getpid(), threading.get_ident())
+    try:
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(data, f)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, path)
+    except Exception:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+        raise
+
+
+def pp_gate(local):
+    """None when the panel may act for this caller, else a plain-words reason. Fail closed."""
+    if ROLE_BACKUP:
+        return "This copy is the backup and never does pool setup."
+    if kill_allows("pool_panel_off") is not True:
+        return "Pool setup is switched off in Settings."
+    if not local and not pp_phone_on():
+        return "Pool setup from a phone is switched off. To use it here, open Settings on the Mac itself and turn on \"Allow Pool setup from my phone\"."
+    return None
+
+
+def pp_rate_take(now=None):
+    """Count one action; False when PP['per_hour'] have already run in the last hour (the counts are kept in the state file so a restart does not reset them). Fail closed."""
+    now = time.time() if now is None else now
+    try:
+        with PP["lock"]:
+            st = pp_state()
+            calls = [t for t in (st.get("calls") if isinstance(st.get("calls"), list) else []) if isinstance(t, (int, float)) and not isinstance(t, bool) and 0 <= now - t < PP["window"]]
+            if len(calls) >= PP["per_hour"]:
+                return False
+            st["calls"] = (calls + [now])[-PP["per_hour"]:]
+            pp_save(st)
+            return True
+    except Exception:
+        return False
+
+
+def pp_calls_left(now=None):
+    now = time.time() if now is None else now
+    try:
+        calls = pp_state().get("calls")
+        n = len([t for t in (calls if isinstance(calls, list) else []) if isinstance(t, (int, float)) and not isinstance(t, bool) and 0 <= now - t < PP["window"]])
+        return max(0, PP["per_hour"] - n)
+    except Exception:
+        return 0
+
+
+def pp_note(name, local):
+    """The one log line: the action's name and where it came from. Never a value."""
+    try:
+        console_note("pool action ran: %s (%s)" % (name, "Mac" if local else "phone"))
+    except Exception:
+        pass
+    try:
+        with PP["lock"]:
+            st = pp_state()
+            st["last"] = {"name": name, "at": int(time.time()), "via": "Mac" if local else "phone"}
+            pp_save(st)
+    except Exception:
+        pass
+
+
+def _pp_env():
+    """A minimal environment: no tokens, no inherited settings, no ssh agent; only what python, git, gh and ssh-keygen need."""
+    env = {"PATH": "/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin:/usr/local/bin", "HOME": os.path.expanduser("~"), "LANG": "C.UTF-8", "GIT_TERMINAL_PROMPT": "0",
+           "GH_PROMPT_DISABLED": "1", "NO_COLOR": "1"}
+    if os.environ.get("TMPDIR"):          # the invite tool's temp folder (ssh-keygen scratch) must be the user's private one, not /tmp
+        env["TMPDIR"] = os.environ["TMPDIR"]
+    return env
+
+
+def pp_run(argv, timeout):
+    """(returncode, stdout) of a fixed argv list: no shell, no stdin, stderr dropped, own process group (a timeout kills the whole group). The caller reads marker lines only."""
+    import subprocess
+    import signal
+    if PP["runner"] is not None:           # test hook
+        return PP["runner"](argv, timeout)
+    proc = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL, text=True, cwd=os.path.expanduser("~"), env=_pp_env(),
+                            start_new_session=True)
+    try:
+        out, _ = proc.communicate(timeout=timeout)
+        return proc.returncode, out or ""
+    except subprocess.TimeoutExpired:
+        for sig, wait in ((signal.SIGTERM, 5), (signal.SIGKILL, 10)):       # a short grace period lets the tool clean up its temp files before the hard kill
+            try:
+                os.killpg(proc.pid, sig)
+            except Exception:
+                pass
+            try:
+                proc.communicate(timeout=wait)
+                break
+            except Exception:
+                continue
+        return 124, ""
+
+
+def pp_gh_ok(now=None):
+    """True when `gh auth status` exits 0: the exit code only, nothing it prints is read (cached 20 s)."""
+    now = time.time() if now is None else now
+    if 0 <= now - PP["gh_at"] < 20:
+        return PP["gh"]
+    ok = False
+    try:
+        gh = next((p for p in PP_GH if os.path.isfile(p) and os.access(p, os.X_OK)), "")
+        if gh:
+            ok = pp_run([gh, "auth", "status"], 20)[0] == 0
+    except Exception:
+        ok = False
+    PP["gh"], PP["gh_at"] = ok, now
+    return ok
+
+
+def pp_tools():
+    """(analyze_tool, invite_tool): full paths of the two tools inside the checkout the APP found, each passing the same trust checks as the nightly job; "" for one that is not. The
+    checkout is the one `analysis_tool` already names (if it is trusted), else the first of PP_CHECKOUTS that has a trusted pool_analyze.py. Nothing comes from the page."""
+    root = ""
+    try:
+        root = _pa_root()
+    except Exception:
+        pass
+    cands = []
+    try:
+        cur = pa_conf()["tool"]
+        if cur:
+            cands.append(os.path.dirname(cur))
+    except Exception:
+        pass
+    cands += [os.path.join(os.path.expanduser(c), "tools") for c in PP_CHECKOUTS]
+    for d in cands:
+        tool = os.path.join(d, "pool_analyze.py")
+        if _pa_tool_ok(tool, root):
+            inv = os.path.join(d, "pool_invite.py")
+            return tool, (inv if _pa_tool_ok(inv, root, "pool_invite.py") else "")
+    return "", ""
+
+
+def pp_key_state():
+    """'none' (no file), 'ok' (a real private file), 'bad' (a link, FIFO, loose file or anything else there)."""
+    p = os.path.expanduser(PP_KEY)
+    if not os.path.lexists(p):
+        return "none"
+    return "ok" if _pa_regular(p, private=True) else "bad"
+
+
+def pp_repo():
+    """owner/name of the pool repo from combo_sharedpool.json's `remote`, or '' (a folder pool or an address that is not on GitHub)."""
+    try:
+        m = PP_REMOTE_REPO.fullmatch(sp_conf()["remote"])
+        return m.group(1) if m and PP_REPO.fullmatch(m.group(1)) else ""
+    except Exception:
+        return ""
+
+
+def pp_status(local):
+    """Read-only status: yes/no answers and counts, never a key, a path, an address or a name. A phone that is not allowed gets only the switch state."""
+    why = pp_gate(local)
+    base = {"ok": True, "local": bool(local), "phone": pp_phone_on(), "off": kill_allows("pool_panel_off") is not True}
+    if why:
+        return dict(base, can_act=False, msg=why)
+    tool, inv = pp_tools()
+    cf = sp_conf()
+    st = pa_state()
+    pend = st.get("pending")
+    last = pp_state().get("last")
+    return dict(base, can_act=True, gh=pp_gh_ok(), tools=bool(tool), invite_tool=bool(inv), key=pp_key_state(), pool_address=bool(cf["remote"]), github_pool=bool(pp_repo()),
+                public_key=bool(cf["analyst_pubkey"]), linked=bool(tool) and pa_conf()["tool"] == tool, host=pa_is_host(), pending=int(pend) if isinstance(pend, int) and not isinstance(pend, bool) and pend >= 0 else 0,
+                calls_left=pp_calls_left(),
+                last=({k: last.get(k) for k in ("name", "at", "via")} if isinstance(last, dict) and isinstance(last.get("name"), str) else None))
+
+
+def pp_phone_set(on, local):
+    """Turn the phone opt-in on (this Mac only) or off (anywhere). Stored in this Mac's own file, which the Settings page can never write."""
+    if on is True:
+        why = pp_gate(True) if local else "Only this Mac itself can turn on Pool setup from a phone."
+        if why:
+            return {"ok": False, "msg": why}
+    try:
+        with PP["lock"]:
+            st = pp_state()
+            st["phone"] = bool(on is True)
+            st["at"] = int(time.time())
+            pp_save(st)
+    except Exception:
+        return {"ok": False, "msg": "Couldn't save that on this Mac. Nothing changed; try again."}
+    pp_note("phone switch " + ("on" if on is True else "off"), local)
+    return dict(pp_status(local), msg="Phone setup is ON. Your phone can do the steps below." if on is True else "Phone setup is OFF. Only this Mac can do the steps.")
+
+
+def _pp_write_conf(pub, tool):
+    """Put the public key (and the app-found tool and the key's standard path) into combo_sharedpool.json, keeping every other field. False if that file is unreadable junk."""
+    path = os.path.join(HERE, "combo_sharedpool.json")
+    d = {}
+    if os.path.lexists(path):
+        d = load_json(path, None)
+        if not isinstance(d, dict):
+            return False
+    d["analyst_pubkey"] = pub
+    try:
+        cur = pa_conf()["tool"]
+        if not cur or not _pa_tool_ok(cur, _pa_root()):
+            d["analysis_tool"] = tool
+    except Exception:
+        d["analysis_tool"] = tool
+    if not isinstance(d.get("analysis_key"), str) or not d["analysis_key"].strip():
+        d["analysis_key"] = os.path.expanduser(PP_KEY)
+    pp_write_private(path, d)
+    return True
+
+
+def pp_make_key(local):
+    """Make the analyst key if there is none (never replaces one) and record its PUBLIC half in combo_sharedpool.json. Returns only the public key."""
+    tool, _ = pp_tools()
+    if not tool:
+        return {"ok": False, "need_person": True, "msg": "I can't find the planner's tools folder on this Mac. Someone has to do this one at the Air: put a copy of the project in your home folder (see the Pool runbook, step 1). Nothing was changed."}
+    kp = os.path.expanduser(PP_KEY)
+    state = pp_key_state()
+    cf = sp_conf()
+    if state == "bad":
+        return {"ok": False, "msg": "There is already something at the key's place that isn't a safe private key file. I won't touch it. Nothing was changed."}
+    if state == "ok" and cf["analyst_pubkey"] and pa_conf()["tool"]:
+        return {"ok": True, "public_key": cf["analyst_pubkey"], "msg": "The key already exists and is already recorded. Nothing was changed."}
+    if not pp_rate_take():
+        return {"ok": False, "msg": "That's the limit for this hour (%d steps). Try again later." % PP["per_hour"]}
+    py = [sys.executable, "-I", tool]
+    if state == "none":
+        rc, out = pp_run(py + ["--init-key", kp], PP["timeout"])
+        m = PP_NOTE_KEY.search(out or "")
+        made = True
+    else:
+        rc, out = pp_run(py + ["--pubkey", kp], PP["timeout"])
+        m = PP_NOTE_PUB.search(out or "")
+        made = False
+    pub = m.group(1) if m and rc == 0 else ""
+    if not pub:
+        return {"ok": False, "msg": "The key step didn't work. Nothing else was changed." + (" The Mac's copy of the tools may be too old: update it and try again." if not made else "")}
+    if made and pp_key_state() != "ok":
+        return {"ok": False, "msg": "The key was made but its file is not private enough, so I stopped. Check the Air's home folder before trying again."}
+    if cf["analyst_pubkey"] and cf["analyst_pubkey"] != pub:
+        return {"ok": False, "msg": "The key on this Mac doesn't match the public key already recorded for the pool. I changed nothing. This needs someone at the Air."}
+    try:
+        if not _pp_write_conf(pub, tool):
+            return {"ok": False, "msg": "The pool settings file on this Mac is unreadable, so I didn't change it. This needs someone at the Air."}
+    except Exception:
+        return {"ok": False, "msg": "Couldn't save the pool settings on this Mac."}
+    pp_note("make key", local)
+    return {"ok": True, "public_key": pub, "msg": ("Made the signing key and saved its public half. " if made else "Found your signing key and saved its public half. ") + "The private key never leaves this Mac."}
+
+
+def pp_approve_ask(pid, local=False):
+    """Step one of approving: check the id and hold it for the second tap (bound to who asked: the Mac or a phone). Nothing is changed yet. Limited to 10 asks an hour."""
+    if not isinstance(pid, str) or not PP_PSEUDO.fullmatch(pid):
+        return {"ok": False, "msg": "That doesn't look like an install id (16 letters and digits, 0-9 and a-f). Check it against the one on your friend's screen."}
+    now = time.time()
+    with PP["lock"]:
+        PP["asks"] = [t for t in PP.get("asks", []) if 0 <= now - t < PP["window"]]
+        if len(PP["asks"]) >= 2 * PP["per_hour"]:
+            return {"ok": False, "msg": "Too many tries this hour. Try again later."}
+        PP["asks"].append(now)
+        nonce = os.urandom(12).hex()
+        PP["confirm"] = {"id": pid, "nonce": nonce, "exp": now + PP["ttl"], "via": bool(local)}
+    return {"ok": True, "id": pid, "nonce": nonce, "msg": "Check this id is the one on your friend's screen, then confirm."}
+
+
+def pp_approve(pid, nonce, local):
+    import hmac
+    with PP["lock"]:
+        c = PP["confirm"]
+        PP["confirm"] = {}                  # read and cleared together under the lock: one use even with two requests at once
+    if not isinstance(pid, str) or not PP_PSEUDO.fullmatch(pid):
+        return {"ok": False, "msg": "That doesn't look like an install id."}
+    if not (isinstance(nonce, str) and c and isinstance(c.get("nonce"), str) and hmac.compare_digest(nonce.encode("utf-8", "replace"), c["nonce"].encode()) and c.get("id") == pid and c.get("via") == bool(local) and time.time() < c.get("exp", 0)):
+        return {"ok": False, "msg": "That confirmation ran out. Tap the id again, check it, then confirm."}
+    tool, _ = pp_tools()
+    if not tool:
+        return {"ok": False, "need_person": True, "msg": "I can't find the planner's tools folder on this Mac, so I can't approve anyone. This needs someone at the Air. Nothing was changed."}
+    fd = _pa_lock()
+    if fd is None:
+        return {"ok": False, "msg": "The nightly pool check is running right now. Try again in a few minutes."}
+    try:
+        if not pp_rate_take():
+            return {"ok": False, "msg": "That's the limit for this hour (%d steps). Try again later." % PP["per_hour"]}
+        rc, out = pp_run([sys.executable, "-I", tool, "--approve", pid], PP["timeout"])
+        if rc != 0 or not PP_NOTE_OK.search(out or ""):
+            return {"ok": False, "msg": "The approval didn't work. Nothing was changed."}
+    finally:
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+    pp_note("approve", local)
+    return {"ok": True, "msg": "Approved. His shared numbers count from the next nightly run."}
+
+
+def pp_invite(name, local):
+    """Make one friend's invite file (0600) in this Mac's home folder through the invite tool. Returns ONLY where the file is: never its contents."""
+    if not isinstance(name, str) or not PP_NAME.fullmatch(name):
+        return {"ok": False, "msg": "Use a short name: letters, numbers, - or _ (up to 30)."}
+    tool, inv = pp_tools()
+    repo = pp_repo()
+    pub = sp_conf()["analyst_pubkey"]
+    if not tool or not inv:
+        return {"ok": False, "need_person": True, "msg": "I can't find the planner's tools folder on this Mac. This needs someone at the Air (see the Pool runbook, step 1). Nothing was changed."}
+    if not pub:
+        return {"ok": False, "msg": "Make the signing key first (step 3). Nothing was changed."}
+    if not repo:
+        return {"ok": False, "need_person": True, "msg": "This Mac's pool address isn't a GitHub repository, so I can't make an invite. This needs someone at the Air. Nothing was changed."}
+    if not pp_gh_ok():
+        return {"ok": False, "need_person": True, "msg": "GitHub isn't signed in on the Air. Signing in needs someone at the Air (the Terminal command is in the Pool runbook). Nothing was changed."}
+    out_path = os.path.join(os.path.expanduser("~"), "combo-pool-invite-%s.txt" % name)
+    if os.path.lexists(out_path):
+        return {"ok": False, "msg": "An invite with that name is already on the Air. Pick another name, or delete the old file there first. Nothing was changed."}
+    if not pp_rate_take():
+        return {"ok": False, "msg": "That's the limit for this hour (%d steps). Try again later." % PP["per_hour"]}
+    rc, out = pp_run([sys.executable, "-I", inv, "--name", name, "--analyst-pubkey", pub, "--repo", repo], PP["invite_timeout"])
+    if rc == 124:
+        return {"ok": False, "need_person": True, "msg": "The invite took too long and was stopped. GitHub may already hold a key for it. Open the pool repo on GitHub, Settings, Deploy keys, and delete the one named combo-pool-%s if it is there, then try again." % name}
+    if rc != 0 or not PP_NOTE_INV.search(out or "") or not _pa_regular(out_path, private=True):
+        if "is registered on GitHub but" in (out or ""):
+            return {"ok": False, "msg": "GitHub accepted a key but the invite file couldn't be written. Open the pool repo on GitHub, Settings, Deploy keys, delete the one named combo-pool-%s, then try again." % name}
+        return {"ok": False, "msg": "The invite wasn't made. Check that GitHub is signed in on the Air, then try again."}
+    pp_note("invite", local)
+    return {"ok": True, "path": "~/combo-pool-invite-%s.txt" % name, "need_person": True,
+            "msg": "Made it. It is waiting on the Air at ~/combo-pool-invite-%s.txt. This page never shows what is inside." % name}
+
+
+def pp_act(d, local):
+    """The panel's single entry (the watcher calls it for every `pool_*` tap). `local` is True only for a request proven to come from this Mac. Never raises; never returns a secret."""
+    try:
+        a = str(d.get("a", ""))
+        if a == "pool_status":
+            return pp_status(local)
+        if a == "pool_phone_set":
+            return pp_phone_set(d.get("on"), local)
+        why = pp_gate(local)
+        if why:
+            return {"ok": False, "msg": why}
+        if a == "pool_make_key":
+            return pp_make_key(local)
+        if a == "pool_approve_ask":
+            return pp_approve_ask(d.get("id"), local)
+        if a == "pool_approve":
+            return pp_approve(d.get("id"), d.get("nonce"), local)
+        if a == "pool_invite":
+            return pp_invite(d.get("name"), local)
+        return {"ok": False, "msg": "That tap isn't recognized."}
+    except Exception:
+        return {"ok": False, "msg": "That didn't work. Nothing was changed."}
+
 
 
 if __name__ == "__main__":

@@ -1,0 +1,9 @@
+/* Pool setup panel (Settings). Theme variables only, so light and dark both work. */
+.pp{margin:6px 0 4px;padding:14px 16px;border:1px solid var(--line);border-radius:var(--r);background:var(--panel2);display:grid;gap:12px}
+.pph b{display:block;font-size:var(--t-md)}.pph small,.pp .ppa small,.pp .pprow small{display:block;color:var(--mute);font-size:12.5px;margin-top:2px}
+.ppl{display:grid;gap:10px}.pprow{display:flex;gap:10px;align-items:flex-start}
+.ppdot{flex:none;width:10px;height:10px;margin-top:6px;border-radius:50%;background:var(--mute)}.ppdot.ok{background:var(--yes)}.ppdot.no{background:var(--no)}
+.ppa{display:grid;gap:8px;padding-top:10px;border-top:1px solid var(--line)}.ppa>.btn{min-height:44px;justify-content:center}
+.ppids{display:flex;flex-wrap:wrap;gap:8px}.ppid{min-height:44px;font-family:ui-monospace,Menlo,monospace}
+.pprowi{display:flex;gap:8px}.ppin{flex:1;min-width:0;min-height:44px;padding:8px 12px;border:1px solid var(--line);border-radius:var(--r-sm);background:var(--panel);color:var(--ink);font:inherit}
+.pprowi .btn{min-height:44px}.ppm{margin:0;color:var(--mute);font-size:12.5px}

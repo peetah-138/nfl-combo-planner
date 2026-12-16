@@ -2,6 +2,157 @@
 
 _Moved verbatim from `CLAUDE.md` (the product section). Per-release "Added in release" sections folded from docs/changes, newest folds at the top of this file. Includes the shared pool (pool-sharing) client and analysis, recorders and kill switches. Index: `CLAUDE.md`._
 
+### Added in release 2026.12.16.209 (folded from docs/changes)
+
+## Health digest: write it from the trading copy (issue #1345, release 208 review follow-ups)
+
+**Section:** Release notes, "Hourly health digest" (`docs/claude/release-notes.md`); measure only, display only.
+
+The watcher loads the engine twice (`E`, the trading copy, and the hub's private copy behind `odds.engine()`); each copy is its own module with its own counters. `db_guard_loop` used to tick the hub's copy, but the counters that matter (`BAL_REQ`, `ACCT_STATS`, `BAL_SHARE_STATS`, `sizing_blocked`, `hd_bank` at the hourly account line) live in `E`, so the rows were nearly empty. Now `main()` registers `E` in `HD_TRADER` and `db_guard_loop` ticks only `E` (`E.hd_tick(dbg=H.DBG)`: the size-guard level and free disk still come from the copy that runs `dbg_tick`). The hub's copy never ticks, so there is one writer, no double rows and one excepthook chain. The watcher replaces `console_note` on both copies with `lambda msg: (hd_count_error(msg), log(msg))`, so error lines from either copy are counted in the trading copy's row (before, the replacement bypassed `hd_note_error`).
+
+Nits: `hd_fills` counts a "chooser cut" as a cut; `hd_install` marks its hooks (`_hd_hook`) and points a process-wide sink (`threading._hd_sink`) at the newest copy, so an engine reload never chains another excepthook; `hd_fills`' `[since, until)` range already rides `sell_log`'s primary key (leading `ts`), so no new index; `sp_xh_read_rows` default limit 600000 -> 300000 and `recorder_extreme_rows` now logs a line when the limit drops later markets; `tools/pool_analyze.py` only `git add`s `xhold_report.json` when it was written; team logos get `referrerpolicy="no-referrer"` (img tags and `fetchImg`) and the SPA files call logos through `LgS` (common.js), which falls back to "no logos" if `logos.js` did not load; wording in Settings and `install_mac.sh` ("tell Pete" -> "ask for help"); the install manifest and both friend zips were rebuilt.
+
+Nothing here touches buying, selling, sizing, Pause or any limit. Tests: `t_health_digest.py` (new section H loads two engine copies like the watcher and proves the trading copy's counters and both copies' error lines land in the one written row, and that a second copy adds no hook; the `0` switch case now matches `kill_allows`).
+
+ROADMAP: none
+
+## Hub and web app request authentication (issue #1351)
+
+**Section:** Combo Hub web app and the hub's proxy (the "Combo Hub web app" bullet near the top of `CLAUDE.md`); `watcher/combo_watcher.py` only. No buy, sell or sizing code is touched.
+
+A security review found two ways a web page open in a browser on the production Mac could act as Pete.
+
+**A. DNS rebinding on the hub.** `is_local` used to trust any request from 127.0.0.1 with no forwarding headers and never read the Host header, while the hub listens on 0.0.0.0. A page that pointed its own name at 127.0.0.1 got a passcode-free session at `/`. Now:
+- `host_of(handler)` reads the Host header (lower case, no port; malformed or missing is `''`).
+- `is_local` also needs a loopback Host (`LOOPBACK_HOSTS`: `127.0.0.1`, `localhost`, `[::1]`).
+- `hub_host_allowed(handler, conf)` runs first in the hub's `do_GET` and `do_POST` (`_host_refused`), for every route including the phone app's `/v1`. Allowed: loopback names, any literal IP address (a page cannot rebind a bare address, and the phone reaches the hub by its Tailscale or LAN IP), this machine's own names (`socket.gethostname()`, its short name, `<short>.local`), the Tailscale name from `conf["https"]["url"]` and its first label, names listed in the `hub_hosts` setting (a list; for a Pi or a custom name), and, only while `conf["https"]["url"]` is unknown (right after a restart, and for as long as Tailscale https stays off or failing), any `*.ts.net` name (Tailscale's DNS only resolves to tailnet addresses). Anything else gets **421 with an empty body**, no cookie, no detail.
+- A browser POST, and any `/app/api/*` call, that says it is cross-site (`cross_origin`: an Origin whose host differs from Host or is `null`, or `Sec-Fetch-Site` cross-site / same-site) gets 403, empty. A tapped notification or link is a navigation (GET, not `/app/api/`), so it still opens the app. The phone app, the proxy and curl send neither header.
+
+**B. The local web app on 127.0.0.1:8766.** It had no login, Host, Origin or Content-Type check, so a `text/plain` form POST (no CORS preflight) from any page reached `/app/api/act`. Now every request to it passes `_gate`:
+- a loopback Host (else 421);
+- the per-process secret in `X-CW-Secret`, compared with `hmac.compare_digest` (else 403). The hub makes the secret once per process (`webapp_secret()`, 32 random bytes), hands it to the web app process in `CW_WEBAPP_SECRET` (`start_webapp`) and `webapp_proxy` sends it on every proxied request. A web app that knows no secret refuses everything (fails closed);
+- no cross-site Origin / Sec-Fetch-Site (403);
+- for a POST, `Content-Type: application/json` (else 415). The page's own calls already send it.
+
+**Phone and desktop access is unchanged**: the phone arrives by Tailscale IP, the Tailscale https name (`tailscale serve` keeps the Host and the browser's Origin matches it), or the Mac's LAN IP or name; all pass the allowlist. The page, passkeys (`rp_of` reads the same Host) and the proxy flow are otherwise as before.
+
+**Startup and refusals.** The secret is made once, at import, under a lock (`webapp_secret`), so the hub's request threads and the web app spawner can never hold different values; a tap the web app refuses (403/421) is answered with the "planner is starting, nothing was done" 503. A refused Host name is logged (name only, cleaned, once per 10 minutes per name, 50 names at most) so a lockout is diagnosable; add the name to `hub_hosts`.
+
+**Origin null follow-up (release blocker found in review).** The hub used to send `Referrer-Policy: no-referrer`, which makes browsers send `Origin: null` on the hub's own same-origin form POSTs (`/login`, the old `/act` buttons); `cross_origin` refuses `null`, so sign-in and those buttons broke. Allowing null when `Sec-Fetch-Site` is `same-origin` is not enough: browsers send no Sec-Fetch-* over plain http (the Tailscale IP fallback). The fix is the header: the hub now sends `Referrer-Policy: same-origin`, so browsers send the real Origin on same-origin POSTs on any scheme, and `cross_origin` keeps refusing `null` always. Covered in `tests/suite/test_hostauth.py` (header check, plain-http real-Origin POSTs pass, null and foreign Origins refused, mutants).
+
+**Tests.** `run_checks.sh` and `dev.sh` set `CW_WEBAPP_TEST_OPEN=1`, which makes the web app skip only the secret check, and only in a throwaway home (an allowlist, `waiver_home_ok()`: a folder under the system temp folder, or a dev.sh home with its `.devhome` marker; real install folders, links to them and other spellings never qualify); about 150 page tests open the web app directly in a browser and cannot carry the secret. `tests/suite/test_hostauth.py` turns the waiver off and proves: wrong, missing and empty secret refused; text/plain, urlencoded and no-Content-Type POSTs refused; cross-origin Origin / Sec-Fetch-Site refused; rebinding-style and missing Host refused on the web app and on every hub route (and no local session); the normal flows (loopback Host, Tailscale name, IP, same-origin POST, proxied page, GET and POST through the hub) pass. It also switches each check off in turn (mutants) and requires the matching predicate to flip. The simulated Mac run exercises the real secret hand-off between the hub and the spawned web app.
+
+## Measure: combo live-posterior shadow (would a per-game chance beat the fixed exit bar?)
+
+**Section:** Fair prices and data (shadow evidence), Selling
+
+MEASURE ONLY. No order is placed, no sell path changes, and nothing in the app reads the new numbers. It is the evidence step for retiring the fixed combo
+exit bar `EXIT_Q_MIN` in favor of a per-game, state-aware call.
+
+## Why
+
+A single bet already has a live posterior (`live_posterior`: the pregame chance moved by the live score and clock). A combo has none: the release notes say
+"Combos keep the fixed EXIT_Q_MIN (no combo-level posterior)". Its chance is built from each game's market price, and the smart-sell bar sells a profit
+only while that chance is at least `EXIT_Q_MIN` (50%). Nothing measured whether a posterior-based chance would have called those holds and sells better.
+
+## What it does
+
+- **Shadow chance.** `cps_combine(q_fix, legs)` (pure) takes the combo's current chance and, for each open leg that has a model posterior, swaps that leg's
+  market price for its posterior: `q_post = q_fix x prod(posterior / market)`. Each ratio is held to 0.25x..4x, a leg priced outside 2%..98% is left
+  alone, and the result stays inside 0.001..0.999. This is the same independence treatment the combo's own chance already uses (no new correlation model).
+- **Which legs.** `cps_legs` adjusts only a win pick that is in play, on a fresh score feed, not at a break, with a posterior that has a model in it, and
+  that is the only open pick in its game (two open picks in one game are correlated, so both keep their market price). Spread and total picks, a soccer NO
+  pick, and a leg with no pregame chance are left at market price. Read from memory only, no fetch.
+- **Counterfactual.** `cps_record`, called from `take_profit_reason` after the decision is made, re-runs the same pure `exit_policy` with the shadow chance
+  and the exact same parameters and records both answers: hold or sell, and the reason.
+- **Which combos.** Only combos with a game in play. A rough combo or one with no leg posterior is recorded as a skip (`rough`, `no_post`).
+- **Table `combo_post`** (counts and cents only): time, ticker, day, legs left, legs adjusted, both chances in basis points, sale and cost in cents of a $1
+  payout, both answers and reasons, skip, outcome, whether it was cashed, process. A row is written when the pair of answers changes, else at most every
+  2 minutes per combo (a skip every 30 minutes). Settle labels (`cps_settle`, from `live_view`'s finished-combo branch) fill `outcome` once; a cashed
+  combo is labeled only once its own picks have finished.
+- **Bounded.** 90 days and 60,000 rows (pruned at most every 6 hours), plus an entry in the history size guard's spec list; the writer pauses when the
+  guard pauses the recorders. Writes go through the momentum shadow's background queue.
+- **Kill switch** `combo_post_rec_off`, default OFF = recording ON. True, a junk value or an unreadable settings file stops recording. Registered in all
+  six places (CFG, SHARED_KEYS, WATCHER_SYNCED, the settings-page switch, the watcher's SYNCED and set-keys, settings.js).
+
+## Report
+
+`python3 tools/combo_post_report.py --db <history db>` (read-only copy, no network, no balances, no tickers in the output):
+
+- agreement rate over rows that have a posterior (skips counted apart);
+- for disagreements, the first row per combo and direction: A (posterior would sell, bar held) edge = sale - hold-to-settlement value, B (posterior would
+  hold, bar sold) edge = hold value - sale; settled combos only;
+- mean edge per direction and overall, with a one-sided 95% lower bound from a day-resampling bootstrap (not computed under 3 days);
+- a `RESULT combo_post ...` line and `READY` (at least 30 observations over 5 days and a lower bound above zero) or `KEEP MEASURING`.
+
+READY would justify a forward trial behind its own gate, never a trade by itself.
+
+## Caveats
+
+The outcome is the hold-to-settlement counterfactual and is gross of the sale fee. The bar's decision is recorded, not whether a sale executed. A combo
+cashed out is labeled only after its own picks finish. Legs the shadow cannot judge keep market price, so the shadow understates the posterior's effect.
+
+## Tests
+
+`tests/suite/t_combo_post_shadow.py` (combine, legs, rows and throttle, kill switch and size-guard pause, retention and settle, sell-path isolation and
+six-place registration, report numbers) and an extended `tests/suite/t_db_guard.py`.
+
+## Pool setup panel (Settings)
+
+**Section:** Shared pool / Settings (`docs/POOL_RUNBOOK.md`, "Pete, from the phone").
+
+**What shipped.** A **Pool setup** panel in Settings so the shared-pool setup can be done from a phone while Pete is away from the Air. It runs a short FIXED list of actions, never a generic runner (no shell, our own interpreter with `-I`, minimal environment, tools found by the app itself in fixed checkout folders, only an id or a name taken from a request and both strictly pattern-checked with `fullmatch`):
+- **Status** (read-only, yes/no and counts): GitHub signed in (exit code only), tools found and trusted (same checks as the nightly job), key present with mode 600, public key recorded, pool is a GitHub repo, host switch, number of pending installs.
+- **Make the signing key** through `pool_analyze.py --init-key` (O_EXCL, 0600, never overwrites). Records only the PUBLIC key plus the tool and key paths in `combo_sharedpool.json`, keeping other fields. A key made earlier is read with the new read-only `--pubkey KEYFILE`.
+- **Approve an install id** (`--approve`): two taps, server-enforced (single-use, id-bound nonce that expires in 2 minutes).
+- **Make an invite** (`pool_invite.py`): needs GitHub signed in, refuses an existing file, returns only `~/combo-pool-invite-<name>.txt`, never the contents.
+
+**Who may call it.** The Air's own Settings (`local_proven`) always. A phone only while the opt-in `phone` in `combo_poolpanel.json` is True: off by default, only the Air can turn it ON (a phone can turn it off), not a Settings key. Kill switch `pool_panel_off` (default False) in all six places refuses everyone. NOTE: `pool_panel_off` is a synced Settings key, so a phone with settings access can flip it; it is a brake, not the remote lock. The remote lock is the opt-in file `combo_poolpanel.json`, which no Settings call can write and only a proven-local request can turn on. Backup (Pi) role refuses. At most 5 actions an hour (kept in the state file). The log line is `pool action ran: <name> (phone|Mac)`: no values. Nothing returns or logs the analyst private key, a deploy key or invite text. `/api/logs` is untouched.
+
+**Hardening.** The approve confirmation is read-and-cleared under a lock, tied to who asked (Mac or phone), and asks are limited to 10 an hour. A timed-out tool gets SIGTERM, a short grace period, then SIGKILL; an invite timeout tells the user to delete the `combo-pool-<name>` deploy key on GitHub. The panel's own files are created 0600 from the start.
+
+**Needs a person at the Air** (the panel says so in plain words): putting the checkout in the home folder, `gh auth login`, the nightly host switch, and moving the invite file to the friend.
+
+**Approve** takes the id typed from the friend's screen (the nightly state still keeps only a count of pending installs, never a pseudonym).
+
+**Tests.** `tests/suite/t_pool_panel.py` (registration, opt-in gating, strict patterns, no overwrite, no secret anywhere, two-tap approve, rate limit, mutants).
+
+**Needs an Opus security review before merge** (runs subprocesses on the production Mac from a phone path).
+
+## Measure: soccer forward log (evening kickoff, home underdog)
+
+**Section:** Fair prices and data (shadow evidence), Settings (history recorders)
+
+MEASURE ONLY. No order is placed, no setting or gate changes, no money-path code is touched, no balance or account amount is read, and nothing in
+the app reads the new numbers. It is the forward replication that `docs/FACTOR_STUDY_RESULTS.md` ("Gated live-use proposal") asked for before anyone
+discusses live use: the study found ONE soccer candidate in 10 seasons of closing odds, an evening kickoff with a home underdog, where the home team
+won less often than the price implied. There was no Kalshi price for most of those matches, so this logs the real Kalshi price from now on.
+
+- **Recorder (engine `sfw_*`, watcher `soccer_fwd_pass` / `soccer_fwd_loop`).** One row per soccer match in `soccer_fwd`, refreshed at most every
+  10 minutes while the match is within a day of kickoff, then frozen at kickoff. It holds the kickoff time (UTC) and its bucket on the study's clock
+  (UK clock: before 15:00 early, 15:00 to 18:59 afternoon, 19:00 or later evening, because the study's `t >= "19:00"` is football-data.co.uk's UK
+  kickoff column), the home team's Kalshi ticker, Kalshi's home and away bid and ask in whole cents, the sportsbook 3-way de-vigged fair home chance
+  in whole cents, and later the settled result of the HOME market (1 home won, 0 draw or away win, -1 never settled). Counts and cents only.
+- **Home team is never guessed.** Kalshi has no home field and the ticker does not say. The sportsbook snapshot's game entries now carry a `home`
+  flag (from ESPN's or the odds service's home team); a match whose home cannot be told, or whose two sides disagree, is not logged.
+- **Why not `thin_edge`?** It already logs soccer prices, but it has no home flag and no kickoff bucket, so the candidate cannot be cut from it.
+- **Free of cost.** Cached sportsbook lines only (no odds-service credits), the same public Kalshi series read the other recorders make, no lock held
+  during the read. 540 days / 20,000 rows, and the table is in the history size guard (#1307): trimmed at the tight levels and paused at the
+  last one, like the other recorders.
+- **Kill switch `soccer_fwd_off`** (default off = recording ON), registered in all six places (CFG, `SHARED_KEYS`, the engine synced tuple, the
+  Settings `switch()` row, the watcher `SYNCED` and `SET_KEYS`, `settings.js` `tgl`). True, junk or an unreadable settings file = no rows.
+- **Report (`tools/soccer_fwd_report.py`, read-only).** `python3 tools/soccer_fwd_report.py --db ~/combowatch/combo_history.db`. For the one
+  pre-registered cell (evening, fair home chance 35% or less, EPL / La Liga / Serie A / Bundesliga / Ligue 1) it prints n, days, mean net edge in
+  cents of buying NO on the home team after Kalshi's fee (`0.07 * p * (1 - p)`, pinned to the engine's `single_fee`), and a one-sided 95% lower
+  bound by resampling whole kickoff days. Other cells are printed as context only. The last line is the verdict: KEEP MEASURING until 1,500
+  tradable matches; STOP if the 95% upper bound is at or below zero from 400 matches, or the lower bound is not above zero at 1,500. Even a
+  met gate is only a reason to talk, never a setting change.
+- **Tests.** `tests/suite/t_soccer_fwd.py` (values, buckets, home never guessed, frozen at kickoff, kill switch, budget, isolation, resolver,
+  watcher, report and mutants); `t_db_guard.py` lists now include the table and `sfw_write`.
+- Not done on purpose: MLS and Liga MX are logged when listed but kept out of the verdict cell (the study never tested them).
+
+ROADMAP: none
+
 ### Added in release 2026.12.16.208 (folded from docs/changes)
 
 ## Release 207 follow-up nits

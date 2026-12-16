@@ -7,6 +7,7 @@ none (every upload went through the exporter's allow-list). Counts, percents and
 
   python3 tools/pool_analyze.py --init-key ~/combo_analyst.key        make the analyst signing key once; prints the PUBLIC key to put in each
                                                                       install's combo_sharedpool.json as "analyst_pubkey" (the private file stays here)
+  python3 tools/pool_analyze.py --pubkey ~/combo_analyst.key          print the PUBLIC key of a key made earlier (read-only)
   python3 tools/pool_analyze.py --pool ~/combo-shared-pool --key ~/combo_analyst.key [--push]
   python3 tools/pool_analyze.py --pool DIR --dry-run                  print what the pack would say, write nothing
 
@@ -440,6 +441,17 @@ def init_key(path):
     return 0
 
 
+def show_pubkey(path):
+    """Print the PUBLIC half of an existing analyst key (read-only: it never writes, never prints the private seed). Used by the Pool setup panel to record a key that was made earlier."""
+    try:
+        seed = load_seed(path)
+    except (OSError, ValueError):
+        print("RESULT analyst_pubkey ERROR the key file is missing or not a key")
+        return 1
+    print("RESULT analyst_pubkey " + ed_pub(seed).hex())
+    return 0
+
+
 def load_known(path):
     """The approved pseudonyms (a JSON list), or [] when the file is missing or junk: nobody is trusted until approved."""
     try:
@@ -452,12 +464,15 @@ def load_known(path):
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--pool"), ap.add_argument("--key"), ap.add_argument("--init-key"), ap.add_argument("--now", type=float)
+    ap.add_argument("--pubkey", metavar="KEYFILE", help="print the PUBLIC key of an existing analyst key file (read-only)")
     ap.add_argument("--known", help="the analyst's approved-installs file (JSON list of pseudonyms), kept on the analyst's machine, NOT in the pool; default ~/combo_pool_known.json")
     ap.add_argument("--approve", nargs="+", metavar="ID", help="explicitly approve these pseudonyms (the only way an install is ever trusted)")
     ap.add_argument("--dry-run", action="store_true"), ap.add_argument("--push", action="store_true")
     a = ap.parse_args(argv)
     if a.init_key:
         return init_key(os.path.expanduser(a.init_key))
+    if a.pubkey:
+        return show_pubkey(os.path.expanduser(a.pubkey))
     kp = os.path.expanduser(a.known or "~/combo_pool_known.json")
     known = load_known(kp)
     if a.approve:
@@ -509,10 +524,11 @@ def main(argv=None):
         print("RESULT pool_pack ERROR refused: the pack folder is missing, a link, or not writable")
         return 1
     print("RESULT pool_pack written")
-    if xc and write_pack(a.pool, json.dumps({"kind": "xhold_report", "built": int(now), "cells": xc}, sort_keys=True).encode("utf-8"), name="xhold_report.json"):
+    xh_written = bool(xc) and write_pack(a.pool, json.dumps({"kind": "xhold_report", "built": int(now), "cells": xc}, sort_keys=True).encode("utf-8"), name="xhold_report.json")
+    if xh_written:
         print("RESULT xhold_report written")       # unsigned, informational, outside the signed pack: nothing in the planner reads it
     if a.push and is_repo:
-        for cmd in (["add", "--", "pack/analysis_pack.json"] + (["pack/xhold_report.json"] if xc else []), ["commit", "-m", "analysis pack"], ["push", "origin", "HEAD"]):
+        for cmd in (["add", "--", "pack/analysis_pack.json"] + (["pack/xhold_report.json"] if xh_written else []), ["commit", "-m", "analysis pack"], ["push", "origin", "HEAD"]):
             ok, _ = git(cmd, a.pool)
             if not ok and cmd[0] != "commit":
                 print("RESULT pool_pack PUSH FAILED at " + cmd[0])

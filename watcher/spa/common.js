@@ -187,6 +187,12 @@ const SVG={live:'<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4.5" fill="
  settings:'<svg viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h4M12 17h8" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><circle cx="16" cy="7" r="2.4" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="10" cy="17" r="2.4" fill="none" stroke="currentColor" stroke-width="2"/></svg>',
  more:'<svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.8" fill="currentColor"/><circle cx="12" cy="12" r="1.8" fill="currentColor"/><circle cx="19" cy="12" r="1.8" fill="currentColor"/></svg>'};
 const lsRead=k=>{try{return localStorage.getItem(k)}catch(e){return null}};   /* storage can throw on every call (private window, blocked site data): the app still boots, settings just don't stick */
+/* (#1345) display only: the team logos' calls go through this stand-in, so a logos.js that failed to load or start leaves the old marks and nothing else breaks */
+var LgS={html:(...a)=>{try{return typeof Logo!=='undefined'&&Logo&&Logo.html?Logo.html(...a):'';}catch(e){return '';}},
+ url:u=>{try{return typeof Logo!=='undefined'&&Logo&&Logo.url?Logo.url(u):'';}catch(e){return '';}},
+ ofLeg:l=>{try{return typeof Logo!=='undefined'&&Logo&&Logo.ofLeg?Logo.ofLeg(l):null;}catch(e){return null;}},
+ off:()=>{try{return typeof Logo==='undefined'||!Logo||!Logo.off||Logo.off();}catch(e){return true;}},
+ fetchImg:(...a)=>{try{return typeof Logo!=='undefined'&&Logo&&Logo.fetchImg?Logo.fetchImg(...a):Promise.resolve(null);}catch(e){return Promise.resolve(null);}}};
 const S={view:(lsRead('cw_view')||'live'),live:null,build:null,res:null,open:{},filter:'all',lg:lsRead('cw_lg')||'nba',slip:[],busy:{}};
 /* A toast always goes away. It has a deadline (not just a timer), and the page also checks that deadline on its own
    every second and whenever you touch, scroll or come back to it, because phones pause timers in the background.
