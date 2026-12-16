@@ -43,6 +43,15 @@ def post(body, headers, data=None):
 # ---- the web app
 r = post(ACT, dict(J, **H()))
 ok("web app: right secret, JSON, plain Host: the act runs", r.status_code == 200 and r.json().get("msg") == "Unknown action.")
+PPS = {"a": "pool_status"}                      # the Pool setup panel's own call (read-only): same JSON POST the page's api() helper sends
+r = post(PPS, dict(J, **H()))
+ok("web app: the Pool setup panel's JSON POST works with the secret and a loopback Host", r.status_code == 200 and "ok" in r.json())
+r = post(None, {"Content-Type": "text/plain", "X-CW-Secret": SECRET}, data=json.dumps(PPS))
+ok("web app: the panel's call as text/plain is refused (415)", r.status_code == 415)
+r = post(PPS, dict(J, **{"X-CW": "x"}))
+ok("web app: the panel's call without the secret is refused (403)", r.status_code == 403 and r.content == b"")
+r = post(PPS, dict(J, **H(Host="evil.example")))
+ok("web app: the panel's call with a rebinding Host is refused (421)", r.status_code == 421)
 r = requests.get(B + "/app/api/settings?lg=nba", headers=H(), timeout=60)
 ok("web app: right secret GET works", r.status_code == 200 and "values" in r.json())
 r = requests.get(B + "/app/api/settings?lg=nba", headers={"Host": f"localhost:{PORT}", "X-CW-Secret": SECRET}, timeout=60)
