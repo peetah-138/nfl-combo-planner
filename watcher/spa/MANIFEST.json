@@ -47,6 +47,7 @@
     "polish5.css",
     "ticker.css",
     "phone_game.css",
+    "logos.css",
     "motion10.css",
     "delight.css"
   ],
@@ -84,6 +85,7 @@
     "motion4.js",
     "motion3.js",
     "moments.js",
+    "logos.js",
     "logaccess.js",
     "overlap.js",
     "fullauto.js",

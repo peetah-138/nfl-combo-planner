@@ -4077,7 +4077,7 @@ def webapp_main():
                 if e in on and teams:
                     try:
                         x = A.display_score({"ticker": teams[0]["ticker"], "side": "yes"}, pre=True)
-                        sc = {k: x.get(k) for k in ("me", "opp", "abbr", "opp_abbr", "detail", "state")} if x else None
+                        sc = {k: x.get(k) for k in ("me", "opp", "abbr", "opp_abbr", "detail", "state", "logo", "opp_logo")} if x else None
                         if sc and x.get("src") == "kalshi" and x.get("state") == "pre":   # due, but not begun yet
                             sc.update(me=None, opp=None, detail="Not started yet")
                     except Exception:
