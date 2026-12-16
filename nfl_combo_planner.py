@@ -72,6 +72,7 @@ CFG = {
     "altcrypto_rec_off": False,   # KILL SWITCH for the Solana/XRP ladder recorder (MEASURE ONLY, issue #1279): default False = recording ON; True, junk or an unreadable settings file = no request, no row
     "dbguard_off": False,   # KILL SWITCH for the history size guard (HYGIENE, issue #1307): default False = guard ON (prunes the measure-only recorders harder and pauses them when the history or the free disk crosses a line); True, junk or an unreadable settings file = guard off (no pause, no extra pruning, no reclaim). Never touches trading.
     "xvenue_rec_off": False,   # KILL SWITCH for the cross-venue price recorder (MEASURE ONLY, issue #1308): default False = recording ON; True, junk or an unreadable settings file = no request, no row. Kalshi bid/ask/mid beside Polymarket's public price and the sportsbook and sharp lines the app already holds, to measure whether another venue leads or beats Kalshi after fees; nothing decides from it.
+    "combo_post_rec_off": False,   # KILL SWITCH for the combo live-posterior SHADOW (MEASURE ONLY): default False = recording ON; True, junk or an unreadable settings file = no row. Each cycle, for each open combo, the app notes what it WOULD do (hold or sell) if the combo's win chance came from the live per-leg posteriors, next to what the fixed EXIT_Q_MIN bar did; nothing decides from it, no order is placed.
     "polymarket_shadow": True,   # record-only Kalshi vs Polymarket price log (public read-only data; nothing decides from it); false = off
     "nonsports_shadow": True,   # paper-only Bitcoin daily / weekly gas ladder log (public Kalshi prices + settled result; no orders, nothing decides from it); false = off
     "scalp15_record_off": False,   # KILL SWITCH for the 15-minute commodity top-of-book scalp recorder (MEASURE ONLY): default False = recording ON; True, junk or an unreadable settings file = no rows. Public Kalshi bid/ask and sizes every 5-10 s into the commodity-15 top-of-book table; places no order, nothing decides from it.
@@ -342,7 +343,7 @@ PRIMARY_SPORTS = ("nfl", "nba", "nhl", "ncaaf")        # on the sport picker; th
 def sport_rule(ticker, key, default):
     """A betting rule for the sport this pick is in (e.g. soccer's draw-aware thresholds)."""
     return (LEAGUES.get(ticker_sport(ticker)) or LG()).get(key, default)
-SHARED_KEYS = ("fast_score_off", "friend_auto_off", "fullslate", "look_ahead_off", "ltt_sizing_off", "pooled_gate_off", "hedge_share_off", "kalshi_key_id", "odds_key", "bankroll", "auto_cash", "cash_every", "ride", "tp_follow", "tp_auto", "tp_ladder", "watcher_code", "auto_sell", "auto_cap", "flex_sell", "flex_learn", "flex_backstop", "auto_hedge", "hedge_cap", "prefer_hedge", "size_auto", "notify_value", "notify_price", "notify_cash", "notify_news", "killer_mode", "maker_mode", "hub_ui", "refresh_secs", "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "panel_live", "line_model", "tp_v2", "panel_rank_dollars", "idea_bar_strict", "smart_buy_gate", "ideas_shown", "knobs_live", "learned_guards", "mkt_hold", "stop_loss_mode", "overlap_guard", "overlap_n", "overlap_pct", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "resting_take_profit", "resting_all_off", "hold_veto_live", "slate_manage_live", "refused_tol_off", "dd_split_gate", "dd_split_gate_off", "slate_feed_off", "slate_manage_live_off", "live_posterior_off", "live_cut_off", "sell_retry_spring_off", "bars_spring_off", "profit_line_off", "harvest_evidence_off", "single_nudge_off", "evidence_pacing_off", "cell_skip_off", "balance_prio_off", "bal_share_off", "guard_merge_off", "guard_share_off", "shared_pool_off", "pool_analysis_off", "pool_analysis_host", "thin_edge_record_off", "crypto_rec_off", "altcrypto_rec_off", "xvenue_rec_off", "dbguard_off")
+SHARED_KEYS = ("fast_score_off", "friend_auto_off", "fullslate", "look_ahead_off", "ltt_sizing_off", "pooled_gate_off", "hedge_share_off", "kalshi_key_id", "odds_key", "bankroll", "auto_cash", "cash_every", "ride", "tp_follow", "tp_auto", "tp_ladder", "watcher_code", "auto_sell", "auto_cap", "flex_sell", "flex_learn", "flex_backstop", "auto_hedge", "hedge_cap", "prefer_hedge", "size_auto", "notify_value", "notify_price", "notify_cash", "notify_news", "killer_mode", "maker_mode", "hub_ui", "refresh_secs", "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "panel_live", "line_model", "tp_v2", "panel_rank_dollars", "idea_bar_strict", "smart_buy_gate", "ideas_shown", "knobs_live", "learned_guards", "mkt_hold", "stop_loss_mode", "overlap_guard", "overlap_n", "overlap_pct", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "resting_take_profit", "resting_all_off", "hold_veto_live", "slate_manage_live", "refused_tol_off", "dd_split_gate", "dd_split_gate_off", "slate_feed_off", "slate_manage_live_off", "live_posterior_off", "live_cut_off", "sell_retry_spring_off", "bars_spring_off", "profit_line_off", "harvest_evidence_off", "single_nudge_off", "evidence_pacing_off", "cell_skip_off", "balance_prio_off", "bal_share_off", "guard_merge_off", "guard_share_off", "shared_pool_off", "pool_analysis_off", "pool_analysis_host", "thin_edge_record_off", "crypto_rec_off", "altcrypto_rec_off", "xvenue_rec_off", "combo_post_rec_off", "dbguard_off")
 
 
 def next_league():
@@ -8136,6 +8137,10 @@ def take_profit_reason(t, h, cut_ok=False):
                    (time.time() - o["at"]) if real and o.get("at") else None, d, o_gross=real, q_min=prm.get("q_min", EXIT_Q_MIN))
     except Exception:
         pass
+    try:                                              # combo live-posterior shadow: measure-only, write-only, never raises
+        cps_record(t, h, live, est, real, peak[t], prm, d)
+    except Exception:
+        pass
     return (d["reason"], d["threshold"]) if d["sell"] else (None, 0.0)
 
 
@@ -9763,6 +9768,162 @@ def mom_settle(t, outcome, payout):
             pass
 
 
+# ---- combo live-posterior shadow (MEASURE ONLY). The combo exit bar EXIT_Q_MIN judges a combo on its own chance `h["p"]`, built from each
+# game's market price; a single already has a live posterior (`live_posterior`: the model blended with the Kalshi mid and pooled evidence).
+# This shadow asks what a combo would do if its chance came from those per-leg posteriors. It swaps each live win leg's market price for
+# its posterior inside the combo chance the way the existing independent-across-games treatment multiplies legs:
+#     q_post = h["p"] x PRODUCT over adjusted legs of (posterior_i / market_i),   each ratio held to [ratio_lo, ratio_hi].
+# A leg is adjusted only when its game is in play on a fresh score, not at a break, is a win pick with a model posterior, and no other open
+# leg is in the same game (same-game legs are correlated; they keep their market price, as today). Rough combos (priced off the combo's own
+# price) are skipped. It then re-runs the PURE `exit_policy` with that chance (and the matching steady estimate) and stores what that WOULD
+# say (hold / sell) beside what the fixed bar said. Nothing here sells, buys, hedges, cancels or changes a decision or a number the sell
+# path uses; it is called with values the exit rule already worked out, queues its rows on the momentum shadow's background writer, keeps
+# counts and cents only (chances in basis points, values in cents of a $1 payout; no balance, no dollar amount, no key), and swallows every
+# error. Kill switch `combo_post_rec_off` (default False = recording ON; True, junk or an unreadable settings file = off). Pause is not
+# consulted (nothing trades); the size guard's pause (`dbg_record_ok`) is, and its trim covers the `combo_post` table.
+CPS = {"every": 120, "skip_every": 1800, "keep_days": 90, "max_rows": 60000, "ratio_lo": 0.25, "ratio_hi": 4.0, "ch_lo": 0.02, "ch_hi": 0.98,
+       "prune": 0.0, "tbl": None, "seen": {}, "done": set(), "done_cap": 5000}
+
+
+CPS_DDL = ("create table if not exists combo_post(id integer primary key, ts real, ticker text, day integer, n_left integer, n_adj integer, "
+           "q_fix integer, q_post integer, sale_c integer, cost_c integer, fix_sell integer, post_sell integer, fix_why text, post_why text, "
+           "skip text, outcome text, sold integer, proc text)",
+           "create index if not exists combo_post_t on combo_post(ticker, ts)")
+
+
+def cps_on():
+    """Recording is allowed: the kill switch `combo_post_rec_off` reads a clean False/missing (re-read at most every few seconds). Unreadable settings = off."""
+    try:
+        return lv_flag("combo_post_rec_off")
+    except Exception:
+        return False
+
+
+def cps_combine(q_fix, legs):
+    """PURE. (q_post, n_adjusted): the combo chance `q_fix` with each (market chance, posterior or None) leg's market price swapped for its posterior.
+    A leg with no posterior, or a market chance outside CPS['ch_lo']..CPS['ch_hi'], is left alone. No adjusted leg, or anything odd = (None, 0)."""
+    try:
+        if not (_ecg_num(q_fix) and 0.001 < q_fix < 1):
+            return None, 0
+        q, n = float(q_fix), 0
+        for ch, p in legs:
+            if p is None or not (_ecg_num(ch) and _ecg_num(p)) or not CPS["ch_lo"] <= ch <= CPS["ch_hi"] or not 0 < p < 1:
+                continue
+            q *= min(max(p / ch, CPS["ratio_lo"]), CPS["ratio_hi"])
+            n += 1
+        return (min(max(q, 0.001), 0.999), n) if n else (None, 0)
+    except Exception:
+        return None, 0
+
+
+def cps_legs(h, now):
+    """[(market chance, live posterior or None)] for each open leg of the held combo `h`, from memory only (no fetch). None when the legs cannot be judged."""
+    need = [(side, tk) for (side, tk), _ in h.get("need") or []]
+    games = {}
+    for _, tk in need:
+        g = tk.split("-")[1] if tk.count("-") >= 2 else tk
+        games[g] = games.get(g, 0) + 1
+    out = []
+    for side, tk in need:
+        ch = (h.get("ch_of") or {}).get(tk)
+        post = None
+        try:
+            g = tk.split("-")[1] if tk.count("-") >= 2 else tk
+            if games[g] == 1 and _bet_kind(tk) == "win" and not (side == "no" and (LIVE_MODEL.get(ticker_sport(tk) or "") or ("", 0))[0] == "goals3"):
+                sc = leg_score({"ticker": tk, "side": side})
+                pre = (h.get("pre_of") or {}).get(tk)
+                if sc and sc.get("state") == "in" and pre is not None and not at_break(sc) \
+                        and score_age(ticker_sport(tk) or "", now) <= SL_FEED_AGE:
+                    lp = live_posterior(tk, side, pre, sc, now)
+                    if lp and lp.get("mq") is not None:
+                        post = lp["p"]
+        except Exception:
+            post = None
+        out.append((ch, post))
+    return out
+
+
+def cps_write(row):
+    """Queue one `combo_post` row on the background writer. Refused while the history size guard has the recorders paused. Never raises."""
+    try:
+        if not dbg_record_ok() or not STORE.get("db"):
+            return False
+        db = STORE["db"]
+        if CPS["tbl"] is not db:
+            for ddl in CPS_DDL:
+                _mom_put(("sql", ddl, ()))
+            CPS["tbl"] = db
+        _mom_put(("sql", "insert into combo_post(ts, ticker, day, n_left, n_adj, q_fix, q_post, sale_c, cost_c, fix_sell, post_sell, fix_why, "
+                         "post_why, skip, proc) values(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", row))
+        now = row[0]
+        if now - CPS["prune"] > 6 * 3600:
+            CPS["prune"] = now
+            _mom_put(("sql", "delete from combo_post where ts < ?", (now - CPS["keep_days"] * 86400,)))
+            _mom_put(("sql", "delete from combo_post where id <= (select max(id) from combo_post) - ?", (CPS["max_rows"],)))
+        return True
+    except Exception:
+        return False
+
+
+def cps_record(t, h, live, est, real, peak, prm, d):
+    """Shadow of one combo exit evaluation (see the block comment above): `d` is the decision the fixed bar just made, `prm` the exact parameters it
+    used, `est` the steady estimate, `real` the real offer (0 = none). Only a combo with a game in play is recorded. Returns True when a row was queued.
+    Never raises, never sells, never changes a decision."""
+    try:
+        if not live or not h or not h.get("pays") or not cps_on() or not STORE.get("db"):
+            return False
+        now = time.time()
+        pays, cost = float(h["pays"]), float(h["cost"])
+        skip, q_post, n_adj, sh = None, None, 0, None
+        if h.get("rough"):
+            skip = "rough"
+        else:
+            q_post, n_adj = cps_combine(h["p"], cps_legs(h, now))
+            if q_post is None:
+                skip = "no_post"
+        if skip is None:
+            est_c = kalshi_discount(live) * q_post * pays
+            sh = exit_policy({"kind": "combo", "value": est_c, "real": real, "peak": peak, "pays": pays, "cost": cost, "q": q_post, "live": live}, prm)
+        fix_sell = int(bool(d.get("sell")))
+        post_sell = None if sh is None else int(bool(sh.get("sell")))
+        key = (fix_sell, post_sell, skip)
+        last = CPS["seen"].get(t)
+        gap = CPS["skip_every"] if skip else CPS["every"]
+        if last and last[1] == key and now - last[0] < gap:
+            return False
+        if len(CPS["seen"]) > 3000:
+            for k in [k for k, v in CPS["seen"].items() if now - v[0] > 3600]:
+                CPS["seen"].pop(k, None)
+        CPS["seen"][t] = (now, key)
+        val = real if real else est
+        return cps_write((round(now, 1), t, int(now // 86400), len(h.get("need") or []), n_adj, int(round(float(h["p"]) * 10000)),
+                          None if q_post is None else int(round(q_post * 10000)), int(round(100 * val / pays)), int(round(100 * cost / pays)),
+                          fix_sell, post_sell, d.get("reason") or "hold", None if sh is None else (sh.get("reason") or "hold"), skip,
+                          _mom_proc()))
+    except Exception:
+        return False
+
+
+def cps_settle(t, group, v=None):
+    """Label a combo's rows with how it ended ('won' or 'lost'; a combo that was cashed out is labeled by how its own picks finished, once they
+    have, and `sold` = 1). Once per combo. Write-only; never raises."""
+    try:
+        if t in CPS["done"] or not STORE.get("db") or not cps_on():
+            return
+        out = group if group in ("won", "lost") else None
+        if group == "cashed":
+            pv = str((v or {}).get("preview") or "")
+            out = "won" if pv == "Every pick won" else "lost" if pv.startswith("Lost on") else None
+        if out is None:
+            return
+        if len(CPS["done"]) > CPS["done_cap"]:
+            CPS["done"].clear()
+        CPS["done"].add(t)
+        _mom_put(("sql", "update combo_post set outcome=?, sold=? where ticker=? and outcome is null", (out, int(group == "cashed"), t)))
+    except Exception:
+        pass
+
+
 SINGLE_RESTING = {"at": 0, "t": set()}
 
 
@@ -10660,6 +10821,7 @@ def live_view(mine, views, plan, chance_one, balance):
         if not h:
             if v.get("group") in ("won", "lost", "cashed"):     # momentum shadow: label how a flagged bet ended
                 mom_settle(t, v["group"], v.get("pays") if v["group"] == "won" else v.get("back") if v["group"] == "cashed" else 0)
+                cps_settle(t, v["group"], v)
             continue
         o = MINE["cash"].get(t) or {}
         real = fresh_offer(t) if o.get("rfq") != "estimate" else None
@@ -14051,7 +14213,7 @@ def autosell_pass():
 # ---- the Raspberry Pi watcher (see watcher/combo_watcher.py) ----
 NTFY = "https://ntfy.sh"
 WATCHER_SYNCED = ("fast_score_off", "friend_auto_off", "hedge_share_off", "bankroll", "ride", "tp_follow", "tp_auto", "tp_ladder", "refresh_secs", "auto_sell", "auto_cap",
-                  "flex_sell", "flex_learn", "flex_backstop", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "fullslate", "look_ahead_off", "ltt_sizing_off", "pooled_gate_off", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "resting_take_profit", "resting_all_off", "hold_veto_live", "slate_manage_live", "refused_tol_off", "dd_split_gate", "dd_split_gate_off", "slate_feed_off", "slate_manage_live_off", "live_posterior_off", "live_cut_off", "sell_retry_spring_off", "bars_spring_off", "profit_line_off", "harvest_evidence_off", "single_nudge_off", "evidence_pacing_off", "cell_skip_off", "balance_prio_off", "bal_share_off", "guard_merge_off", "guard_share_off", "shared_pool_off", "pool_analysis_off", "pool_analysis_host", "thin_edge_record_off", "crypto_rec_off", "altcrypto_rec_off", "xvenue_rec_off", "dbguard_off", "learned_guards", "mkt_hold",
+                  "flex_sell", "flex_learn", "flex_backstop", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "fullslate", "look_ahead_off", "ltt_sizing_off", "pooled_gate_off", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "resting_take_profit", "resting_all_off", "hold_veto_live", "slate_manage_live", "refused_tol_off", "dd_split_gate", "dd_split_gate_off", "slate_feed_off", "slate_manage_live_off", "live_posterior_off", "live_cut_off", "sell_retry_spring_off", "bars_spring_off", "profit_line_off", "harvest_evidence_off", "single_nudge_off", "evidence_pacing_off", "cell_skip_off", "balance_prio_off", "bal_share_off", "guard_merge_off", "guard_share_off", "shared_pool_off", "pool_analysis_off", "pool_analysis_host", "thin_edge_record_off", "crypto_rec_off", "altcrypto_rec_off", "xvenue_rec_off", "combo_post_rec_off", "dbguard_off", "learned_guards", "mkt_hold",
                   "auto_hedge", "hedge_cap", "prefer_hedge", "notify_value", "notify_price", "notify_cash", "notify_news",
                   "killer_mode", "maker_mode", "accept_pct", "size_min", "size_max", "budget", "include_live", "live_min",
                   "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "panel_live", "line_model",
@@ -18576,6 +18738,7 @@ def settings_page(all_games, days, counts):
                         + switch("altcrypto_rec_off", "Turn OFF the Solana and XRP price recorder (otherwise the app notes, about every minute and a half, Kalshi's public buy and sell prices for the Solana and XRP above-or-below markets beside the public Solana and XRP price, only to measure whether any gap survives fees; it never buys, sells or changes a limit, and stores nothing about your account)")
                         + switch("dbguard_off", "Turn OFF the history size guard (otherwise, when the saved price history gets very large or the Mac runs low on free space, the price recorders keep a shorter history and then pause until there is room; it never touches buying, selling, your limits or your account)")
                         + switch("xvenue_rec_off", "Turn OFF the cross-venue price recorder (otherwise the app notes, every few minutes around each game, Kalshi's buy and sell prices beside Polymarket's public price and the sportsbook lines it already holds, only to measure whether another venue leads or beats Kalshi after fees; it never buys, sells or changes a limit)")
+                        + switch("combo_post_rec_off", "Turn OFF the combo live-chance shadow (otherwise, every few minutes for each open combo, the app notes what it WOULD hold or sell if the combo's win chance came from each game's live chance, next to what the fixed bar did, only to measure which is better; it never buys, sells or changes a limit)")
                         + switch("shared_pool_off", "Turn OFF sharing (otherwise this planner and the other one swap anonymous what-worked counts, per league and bet type, plus public-market prices; nothing about your account, money, bets or who you are ever leaves, and the pooled numbers can only make Full auto leave out more losing bet types, never buy more)")
                         + switch("pool_analysis_off", "Turn OFF the nightly pool analysis (otherwise, on the one computer set as the analysis host, a low-priority job runs once a day: it reads the shared pool's counts, signs the day's analysis and puts it back for both planners; with this on it never runs and the last analysis simply expires; it can only make Full auto leave out more losing bet types)")
                         + switch("pool_analysis_host", "This computer runs the nightly pool analysis (leave OFF unless you are the one analyst: it needs the analyst key and the analysis tool on this computer, otherwise it does nothing)")
@@ -51961,7 +52124,8 @@ def _dbg_specs():
             ("c15_result", "close_ts", C15["keep_days"], None, ""),
             ("c15_tob", "ts", C15["scalp_keep_days"], C15["scalp_max_rows"], " and src = 'live'"),
             ("thin_edge", "ts", TEE["keep_days"], TEE["max_rows"], ""),
-            ("xvenue", "ts", XVE["keep_days"], XVE["max_rows"], ""))
+            ("xvenue", "ts", XVE["keep_days"], XVE["max_rows"], ""),
+            ("combo_post", "ts", CPS["keep_days"], CPS["max_rows"], ""))
 
 
 def _dbg_batch(table, where, args):
