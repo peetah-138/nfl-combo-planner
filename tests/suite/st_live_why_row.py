@@ -55,7 +55,7 @@ def problems(js, css):
 js, css = rd("live.js"), rd("app.css")
 CANT = ["holding: the league is not known well enough to judge", "holding: a spread, total or other kind of pick is not judged yet",
         "holding: no fresh score for a game still to play", "holding: no score for a pick still to play", "holding: the score feed is stale",
-        "holding: no chance of winning is known", "holding: smart sell is off or its risk scale is unknown", "holding: what was paid per contract is unknown"]
+        "holding: no chance of winning is known", "holding: smart sell is off, or it cannot tell yet how risky this bet is", "holding: what was paid per contract is unknown"]
 base = problems(js, css)
 check("the reason area is one headline plus a Why row", base == [], base)
 MUT = {

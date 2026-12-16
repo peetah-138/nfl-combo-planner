@@ -151,7 +151,9 @@ function hcSync(){const y=scrollY,cur=document.body.classList.contains('hc'),sho
    what is visible. If the bar sits higher, it is moved down by the gap (--tbo), up to most of the screen, so it is always flush with the
    bottom. A shorter visible area is the keyboard: the bar stays where it is, behind it. A gap must show in two readings in a row (a
    rubber-band at the page's end passes in a moment); a reading handed in (the test) counts at once. */
-function tbSet(vv){const given=!!vv;vv=vv||window.visualViewport;const bar=document.getElementById('tabbar');if(!bar)return;
+function tbSet(vv){const given=!!vv;
+ if(!given){const n=Date.now();if(n-(S.tbt||0)<80){if(!S.tbw)S.tbw=setTimeout(()=>{S.tbw=0;tbSet();},100);return;}S.tbt=n;}
+ vv=vv||window.visualViewport;const bar=document.getElementById('tabbar');if(!bar)return;
  const vis=getComputedStyle(bar).display!=='none',cur=S.tbo||0,vb=vv?vv.height+vv.offsetTop:innerHeight,cap=Math.round((screen.height||innerHeight)*.7);
  let px=0;if(vis){const d=Math.round(vb-(bar.getBoundingClientRect().bottom-cur));px=d>=2&&d<=cap?d:0;}
  const ok=px===0||given||S.tbp===px;S.tbp=px;if(!ok)return;

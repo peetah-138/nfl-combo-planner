@@ -343,3 +343,7 @@ input.stake{width:72px;border:1px solid var(--line);background:var(--panel2);col
 .sslines .why-in span{display:block;padding:2px 0;font-size:calc(var(--t-sm) - 1px);line-height:1.4;color:var(--sub);font-weight:400}
 .sslines .why-in span b{color:var(--ink);font-weight:600}
 @media (prefers-reduced-motion:reduce){.sslines .why-body,.sslines .why-chev{transition:none}}
+
+/* The pool invite box (Settings > Shared pool): same field look as the stake boxes */
+.spinvt{width:100%;box-sizing:border-box;min-height:64px;margin:8px 0;border:1px solid var(--line);background:var(--panel2);color:var(--ink);border-radius:var(--r-sm);padding:10px 12px;font:12px/1.4 ui-monospace,Menlo,monospace;resize:vertical}
+.spinvt:focus-visible{outline:2px solid var(--acc);outline-offset:2px}

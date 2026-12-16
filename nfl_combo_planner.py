@@ -43419,7 +43419,7 @@ def combo_decide(combo, ctx=None):
         if q is None or not 0.0 <= q <= 1.0:
             return hold("holding: no chance of winning is known")
         if lam is None or lam < 0:
-            return hold("holding: smart sell is off or its risk scale is unknown")
+            return hold("holding: smart sell is off, or it cannot tell yet how risky this bet is")
         if cost_c is None or cost_c < 0:
             return hold("holding: what was paid per contract is unknown")
         ev["HOLD"] = round(100.0 * (q - lam * math.sqrt(max(q * (1.0 - q), 0.0))) - cost_c, 3)
@@ -64655,7 +64655,7 @@ def _sp_invite_apply(text):
     the message never contains the key. Anything wrong = nothing is changed."""
     inv = sp_invite_decode(text)
     if not inv:
-        return False, "That doesn't look like the invite Pete sent. Copy the whole line again, from COMBOPOOL1. to the end."
+        return False, "That doesn't look like a pool invite. Copy the whole line again, from COMBOPOOL1. to the end."
     kp, cp = sp_key_path(), os.path.join(HERE, "combo_sharedpool.json")
     def read_conf(path):
         """The config's bytes, read without following a link and without blocking on a FIFO. None = no file (or a link: treated as empty, the save
