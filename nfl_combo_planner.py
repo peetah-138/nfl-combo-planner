@@ -65053,7 +65053,7 @@ def sp_sync(now=None, exp=None):
                     st["why"] = "can't reach the pool"
                     return st
             else:
-                got, cur = _sp_git(["remote", "get-url", "origin"], repo)
+                got, cur = _sp_git(["config", "--get", "remote.origin.url"], repo)     # the STORED address (get-url applies the user's url.*.insteadOf rewrites, so it would never match)
                 if got and cur.strip() and cur.strip() != conf["remote"]:
                     # A different pool (a new invite): the old copy holds ANOTHER repo's history, so pulling would fail for good or, worse, a push would carry
                     # the old pool's commits into the new one. Set it aside, clone the new pool fresh, and send our own files there again.

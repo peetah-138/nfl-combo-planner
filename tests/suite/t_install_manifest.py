@@ -116,7 +116,7 @@ def shim_world(eng=b"ENGINE", wat=b"WATCHER", manifest="good", extra_fragment=No
     os.chmod(shim, 0o755)
     script = os.path.join(w, "run.sh")
     open(script, "w").write("set -euo pipefail\nREPO=https://raw.githubusercontent.com/peetah-138/nfl-combo-planner/main\nPY='" + PYV + "'\nDIR='" + os.path.join(w, "home") + "'\n"
-                            "mkdir -p \"$DIR\"\n" + fragment(src) + 'echo INSTALLED > "$DIR/engine.py"\necho "TMPLEFT:$(ls -d "$tmp" 2>/dev/null || true)"\n')
+                            "GUI=0; AUTO=0\n" + src[src.index("say() {"):src.index("\n}\n", src.index("say() {")) + 3] + "\nmkdir -p \"$DIR\"\n" + fragment(src) + 'echo INSTALLED > "$DIR/engine.py"\necho "TMPLEFT:$(ls -d "$tmp" 2>/dev/null || true)"\n')
     r = subprocess.run(["bash", script], capture_output=True, text=True, env=dict(os.environ, PATH=bindir + ":" + os.environ["PATH"]))
     return r, os.path.exists(os.path.join(w, "home", "engine.py"))
 
@@ -146,4 +146,11 @@ ok("E2 mutant 'a failed check does not stop the script' is caught", m2 is not No
 m3 = mutant("except Exception:\n    sys.exit(1)", "except Exception:\n    sys.exit(0)")
 r, installed = shim_world(eng=b"TAMPERED", src=m3) if m3 else (None, False)
 ok("E3 mutant 'any error counts as a pass' is caught", m3 is not None and installed and verify("not json", src=m3) == 0)
+# the release rule: on a release PR (base = main) the shipped manifest must be current. Feature PRs into develop skip this on purpose.
+if os.environ.get("GITHUB_BASE_REF") == "main":
+    r = subprocess.run([PYV, "-I", os.path.join(repo, "tools", "build_friend_zip.py"), "--check"], capture_output=True, text=True, cwd=repo)
+    ok("F release PR (base main): the installer manifest is current (run python3 tools/build_friend_zip.py)", r.returncode == 0, r.stdout[-200:], r.stderr[-200:])
 ok("E4 the check runs before the compile and before anything is installed", INST.index("MANIFEST-VERIFY-END") < INST.index('"$PY" -m py_compile "$tmp/engine.py"') < INST.index('install -m 600 "$tmp/engine.py"'))
+CI = rd(".github", "workflows", "ci.yml")
+ok("F CI runs the manifest --check on PRs into main only", "build_friend_zip.py --check" in CI and "github.base_ref == 'main'" in CI and "github.event_name == 'pull_request'" in CI)
+ok("F the installer's failure message goes through say (a dialog in the app), not echo", 'say "ERROR: The downloaded files did not pass the safety check' in INST)

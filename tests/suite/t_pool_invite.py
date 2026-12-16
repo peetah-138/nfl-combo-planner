@@ -853,7 +853,7 @@ def J():
         def run(argv, **kw):
             calls.append(list(argv))
             a = argv
-            if "remote" in a and "get-url" in a:
+            if "config" in a and "remote.origin.url" in a:
                 return subprocess.CompletedProcess(argv, 0, origin + "\n", "")
             if "clone" in a:
                 if clone_fail:
@@ -895,6 +895,58 @@ def J():
     repo = os.path.join(E.sp_home(), "repo"); os.makedirs(os.path.join(repo, ".git"))
     ok("J re-pasting an invite for a different pool saves it", E.sp_invite_apply(inv2)[0] is True and E.sp_conf()["remote"] == "git@github.com:peetah-138/other-pool.git")
 
+    # ---- REAL git with the user's own url.*.insteadOf rewrite (the stored address is compared, not the rewritten one `git remote get-url` prints)
+    base = tempfile.mkdtemp()
+    gg = lambda *a, cwd=base: subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@invalid"] + list(a), cwd=cwd, capture_output=True, text=True)
+    for nm in ("poolA", "poolB"):
+        bare = os.path.join(base, nm + ".git"); seed = os.path.join(base, "seed_" + nm); os.makedirs(seed)
+        gg("init", "--bare", "-b", "main", bare); gg("init", "-b", "main", cwd=seed)
+        open(os.path.join(seed, "README"), "w").write(nm); gg("add", "-A", cwd=seed); gg("commit", "-m", "s", cwd=seed); gg("remote", "add", "origin", bare, cwd=seed); gg("push", "origin", "main", cwd=seed)
+    gcfg = os.path.join(base, "gitconfig")
+    open(gcfg, "w").write('[url "%s/"]\n\tinsteadOf = https://github.com/rewritten/\n' % base)
+    saved_env = {k: os.environ.get(k) for k in ("GIT_CONFIG_GLOBAL", "GIT_CONFIG_NOSYSTEM")}
+    os.environ["GIT_CONFIG_GLOBAL"] = gcfg; os.environ["GIT_CONFIG_NOSYSTEM"] = "1"
+    try:
+        ADDR_A, ADDR_B = "https://github.com/rewritten/poolA.git", "https://github.com/rewritten/poolB.git"
+        keyed(remote=ADDR_A, text=None)
+        repo = os.path.join(E.sp_home(), "repo")
+        st = E.sp_sync(NOW, None)
+        if not os.path.isdir(os.path.join(repo, ".git")):
+            raise AssertionError("first sync did not clone: %r" % (st,))
+        shown = subprocess.run(["git", "remote", "get-url", "origin"], cwd=repo, capture_output=True, text=True).stdout.strip()
+        stored = subprocess.run(["git", "config", "--get", "remote.origin.url"], cwd=repo, capture_output=True, text=True).stdout.strip()
+        ok("J real git: the rewrite is live (get-url shows the rewritten address, the stored one is the pool address)", shown != ADDR_A and stored == ADDR_A, shown, stored)
+        open(os.path.join(repo, "old_pool_marker"), "w").write("x")
+        E.sp_state_save({"delivered": ["cells_20260101.json"]})
+        E.sp_sync(NOW, None)
+        ok("J real git: an unchanged address under an insteadOf rewrite is NOT re-cloned (copy and delivered list kept)",
+           os.path.exists(os.path.join(repo, "old_pool_marker")) and "cells_20260101.json" in (E.sp_state().get("delivered") or []), os.listdir(repo))
+        json.dump({"remote": ADDR_B, "analyst_pubkey": PUB}, open(os.path.join(E.HERE, "combo_sharedpool.json"), "w"))
+        E.sp_sync(NOW, None)
+        ok("J real git: a truly different pool address is re-cloned fresh under the same rewrite",
+           not os.path.exists(os.path.join(repo, "old_pool_marker")) and open(os.path.join(repo, "README")).read() == "poolB"
+           and subprocess.run(["git", "config", "--get", "remote.origin.url"], cwd=repo, capture_output=True, text=True).stdout.strip() == ADDR_B, os.listdir(repo))
+        # mutant: reading the rewritten address (the old code) re-clones every time
+        src = func_src("sp_sync")
+        old = '["config", "--get", "remote.origin.url"]'
+        if src.count(old) == 1:
+            real = E.sp_sync
+            exec(src.replace(old, '["remote", "get-url", "origin"]'), E.__dict__)
+            m = E.sp_sync; E.sp_sync = real
+            json.dump({"remote": ADDR_A, "analyst_pubkey": PUB}, open(os.path.join(E.HERE, "combo_sharedpool.json"), "w"))
+            E.sp_sync(NOW, None)                      # moves the copy to pool A
+            open(os.path.join(repo, "old_pool_marker"), "w").write("x")
+            m(NOW, None)
+            ok("J mutant caught: reading the rewritten address re-clones an unchanged pool", not os.path.exists(os.path.join(repo, "old_pool_marker")))
+        else:
+            ok("J mutant did not apply (stored address)", False)
+    finally:
+        for k, v in saved_env.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+
     # ---- the Settings card's invite flag (sp_view)
     fresh(); ok("J view: no pool = box offered, and the failure fallback also carries the field", E.sp_view(NOW)["invite"] is True)
     real_conf = E.sp_conf; E.sp_conf = lambda: (_ for _ in ()).throw(OSError("x"))
@@ -928,7 +980,7 @@ def J():
         try:
             keyed(remote=NEW); repo = os.path.join(E.sp_home(), "repo"); os.makedirs(os.path.join(repo, ".git")); open(os.path.join(repo, "old_pool_marker"), "w").write("x")
             def run(argv, **kw):
-                return subprocess.CompletedProcess(argv, 0, OLD + "\n" if "get-url" in argv else "", "")
+                return subprocess.CompletedProcess(argv, 0, OLD + "\n" if "remote.origin.url" in argv else "", "")
             with_run(run, lambda: m(NOW, None))
         finally:
             E.sp_git_ready = real_ready

@@ -15,6 +15,8 @@ No trading, sizing or money logic changed. This touches the pool key and pool ha
   **Release rule (release owner):** run `python3 tools/build_friend_zip.py` in EVERY release PR, after the version bump (the engine and the watcher change
   every release, so the manifest goes stale otherwise and every new install fails closed). `python3 tools/build_friend_zip.py --check` exits 1 when the
   manifest is stale: run it as the last step before opening the release PR. Feature PRs do not touch the manifest (it only has to be right on `main`).
+  **Enforced:** CI runs `--check` as a step in the static job on pull requests whose base is `main` (and `t_install_manifest` runs it when `GITHUB_BASE_REF` is
+  `main`); PRs into `develop` skip it. The rule is also step 2 of the Releasing list in CLAUDE.md.
   The bundled `install_mac.sh` changed, so `watcher/Combo-Watcher.zip` was rebuilt and `watcher/Combo-Watcher-Friend.zip` regenerated with
   `tools/build_friend_zip.py` in this PR.
 - **File lock around the invite save.** `sp_invite_apply` already had a thread lock. It now also takes an exclusive, non-blocking `flock` on
@@ -25,7 +27,7 @@ No trading, sizing or money logic changed. This touches the pool key and pool ha
   lock is belt and braces rather than a fix for a reachable race.
 - **A different pool's invite leaves no stale copy.** `sp_sync` used to repoint `origin` only when the invite's ssh key was in use, and kept the old
   pool's clone either way: pulling unrelated history then failed for good, and a push could carry the old pool's commits into the new pool. Now it reads
-  `origin` and, when it differs from the configured address, sets the old copy aside, clones the new pool fresh, removes the old copy and clears the
+  the STORED `origin` address (`git config --get remote.origin.url`; not `git remote get-url`, which applies the user's own `url.*.insteadOf` rewrites and would never match, so every sync would re-clone) and, when it differs from the configured address, sets the old copy aside, clones the new pool fresh, removes the old copy and clears the
   `delivered` list so this install's own files go to the new pool again. If the new pool cannot be cloned the old copy is put back and the next sync tries
   again. An address git cannot read keeps the old set-url behaviour. The same pool with a new key keeps its copy. `t_shared_pool` now simulates "the pool
   went away" by moving the pool aside, not by editing `origin` (a hand-edited `origin` is now repaired by a fresh clone).

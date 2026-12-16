@@ -54,6 +54,11 @@ jobs:
         run: ruff check .
       - name: Static checks
         run: bash tests/run_checks.sh
+      # The release rule: a PR into main must carry a current installer manifest (a stale one on main makes every install, repair and hub update stop
+      # with exit 4). Feature PRs into develop skip this step on purpose: the manifest only has to be right on main.
+      - name: Installer manifest is current (release PRs into main only)
+        if: github.event_name == 'pull_request' && github.base_ref == 'main'
+        run: python3 tools/build_friend_zip.py --check
 
   engine:
     name: engine tests ${{ matrix.part }}/4

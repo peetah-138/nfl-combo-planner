@@ -285,7 +285,9 @@ or the bars spring = off or the old behaviour) is wired in **all six places**, o
    directly. `develop` must be fully merged and green.
 2. Bump the version in all three places (see above) on a short `chore/release-…` branch, PR into `develop`,
    squash-merge once `checks` is green. If any installer file changed (see the decisions above), rebuild
-   `Combo-Watcher.zip` in the same PR.
+   `Combo-Watcher.zip` in the same PR. Then run `python3 tools/build_friend_zip.py` (after the version bump; it rewrites
+   `watcher/install_manifest.json` and `Combo-Watcher-Friend.zip`); `--check` is the gate: CI runs it on PRs into `main`,
+   and a stale manifest makes every install, repair and hub update stop with exit 4.
 3. **Fold `docs/changes/*.md` (every file but `README.md`) into `docs/claude/release-notes.md` and `ROADMAP.md`**: each as
    (or inside) an "Added in release <version> (folded from docs/changes)" section at the top of release-notes.md, in the same style, following its `ROADMAP:` lines (add/remove items), then delete those files in
    the same release PR.
