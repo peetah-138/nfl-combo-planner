@@ -67,4 +67,5 @@ Updates are automatic. The planner checks the app's release channel (the project
 
 - "Kalshi not connected": open Combo Watcher, tap **Replace Kalshi key**, and use a fresh key (or re-enter it in Combo Hub, Step 3).
 - Nothing is buying: that is often correct. It only buys when it likes a price, and Pause, the daily cap or the loss limit may be on. The main screen says in words what is blocking it.
+- **"Something went wrong"** (on a screen or after tapping a button): nothing has been bought or changed by that message. Wait a minute and try the same tap once more. If it keeps happening, reload Combo Hub; if it still happens, tell Pete the words on the screen.
 - Anything about money you do not understand: tap Pause first, ask questions after.
