@@ -459,12 +459,12 @@ def g_surface():
 
 
 def h_isolation():
-    blk = ENG[ENG.index("# ================================================================ History size guard"):ENG.index("\ndef _hours_to(")]
+    blk = ENG[ENG.index("# ================================================================ History size guard"):ENG.index("# ================================================================ Hourly health digest")]
     bad = re.findall(r"place_order|cancel_order|sell_|buy_|_signed|balance|portfolio|positions|rts_|fullslate|can_trade|kalshi_order|/orders|CFG\[\"(?:take_profit|ride)", blk)
     ok("H the guard's code names no trading, order, balance or account function", not bad, bad)
     ok("H it makes no network call at all", not re.search(r"requests\.|urlopen|_get_429|http", blk.replace("history size guard", "")), re.findall(r"requests\.\w+|urlopen|http\w*", blk)[:5])
     specs = [t for t, *_ in E._dbg_specs()]
-    ok("H it deletes only from the twelve measure-only recorder tables", sorted(specs) == sorted(TABLES), specs)
+    ok("H it deletes only from the measure-only recorder tables and the counts-only health digest", sorted(specs) == sorted(TABLES + ("health_digest",)), specs)
     ok("H every delete in the guard goes through the one batch helper", len(re.findall(r"delete from", blk)) == 1 and "def _dbg_batch(" in blk)
     gated = {}
     for m in re.finditer(r"\ndef (\w+)\(", ENG):
