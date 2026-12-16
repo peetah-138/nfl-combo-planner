@@ -25,7 +25,7 @@ NTFY = os.environ.get("COMBOWATCH_NTFY", "https://ntfy.sh")
 WATCHER_VERSION = "2026.12.16.208"
 
 # Settings the phone may change on the watcher. Keys and anything else are never accepted.
-SYNCED = ("fast_score_off", "friend_auto_off", "fullslate", "look_ahead_off", "ltt_sizing_off", "pooled_gate_off", "hedge_share_off", "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "bankroll", "ride", "tp_follow", "tp_auto", "tp_ladder", "refresh_secs", "auto_sell", "auto_cap", "flex_sell", "flex_learn", "flex_backstop", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "resting_take_profit", "resting_all_off", "hold_veto_live", "slate_manage_live", "refused_tol_off", "dd_split_gate", "dd_split_gate_off", "slate_feed_off", "slate_manage_live_off", "live_posterior_off", "live_cut_off", "sell_retry_spring_off", "bars_spring_off", "profit_line_off", "harvest_evidence_off", "single_nudge_off", "evidence_pacing_off", "cell_skip_off", "balance_prio_off", "bal_share_off", "guard_merge_off", "guard_share_off", "shared_pool_off", "pool_analysis_off", "pool_analysis_host", "thin_edge_record_off", "crypto_rec_off", "altcrypto_rec_off", "xvenue_rec_off", "dbguard_off", "health_digest_off", "pool_panel_off", "learned_guards", "mkt_hold",
+SYNCED = ("fast_score_off", "friend_auto_off", "fullslate", "look_ahead_off", "ltt_sizing_off", "pooled_gate_off", "hedge_share_off", "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "bankroll", "ride", "tp_follow", "tp_auto", "tp_ladder", "refresh_secs", "auto_sell", "auto_cap", "flex_sell", "flex_learn", "flex_backstop", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "resting_take_profit", "resting_all_off", "hold_veto_live", "slate_manage_live", "refused_tol_off", "dd_split_gate", "dd_split_gate_off", "slate_feed_off", "slate_manage_live_off", "live_posterior_off", "live_cut_off", "sell_retry_spring_off", "bars_spring_off", "profit_line_off", "harvest_evidence_off", "single_nudge_off", "evidence_pacing_off", "cell_skip_off", "balance_prio_off", "bal_share_off", "guard_merge_off", "guard_share_off", "shared_pool_off", "pool_analysis_off", "pool_analysis_host", "thin_edge_record_off", "crypto_rec_off", "altcrypto_rec_off", "xvenue_rec_off", "soccer_fwd_off", "combo_post_rec_off", "dbguard_off", "health_digest_off", "pool_panel_off", "learned_guards", "mkt_hold",
           "auto_hedge", "hedge_cap", "prefer_hedge", "notify_value", "notify_price", "notify_cash", "notify_news",
           "killer_mode", "maker_mode", "accept_pct", "size_min", "size_max", "budget", "include_live", "live_min", "panel_live",
           "line_model", "panel_rank_dollars", "idea_bar_strict", "stop_loss_mode")
@@ -1582,12 +1582,150 @@ class TickGate:
         return True
 
 
+LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "[::1]"})
+
+
+def host_of(handler):
+    """The host name in the request's Host header (lower case, no port, no trailing dot), or '' when it is missing or
+    malformed. Never trusts anything but that one header."""
+    raw = (handler.headers.get("Host") or "").strip().lower()
+    if not raw or len(raw) > 255 or any(c in raw for c in " \t/@\\?#"):
+        return ""
+    if raw.startswith("["):                                 # [::1] or [::1]:8765
+        end = raw.find("]")
+        rest = raw[end + 1:] if end > 0 else "x"
+        return raw[:end + 1] if end > 0 and (not rest or (rest[0] == ":" and rest[1:].isdigit())) else ""
+    name, _, port = raw.partition(":")
+    return name.rstrip(".") if name and (not port or port.isdigit()) else ""
+
+
+def _ip_literal(host):
+    import ipaddress
+    try:
+        ipaddress.ip_address(host.strip("[]"))
+        return True
+    except ValueError:
+        return False
+
+
+def own_host_names(conf):
+    """The names this machine answers to on a network: its own host name (and .local), its Tailscale name when known,
+    and any the install lists in settings key hub_hosts. A page on another site that points its own name at this
+    machine (DNS rebinding) sends that name in Host, which is never in this set."""
+    import socket
+    names = set()
+    try:
+        me = socket.gethostname().lower().rstrip(".")
+    except OSError:
+        me = ""
+    if me:
+        names |= {me, me.split(".")[0], me.split(".")[0] + ".local"}
+    ts = urllib_host((conf.get("https") or {}).get("url") or "")
+    if ts:
+        names |= {ts, ts.split(".")[0]}
+    for h in conf.get("hub_hosts") or []:
+        if isinstance(h, str) and h.strip():
+            names.add(h.strip().lower().rstrip("."))
+    return names
+
+
+def urllib_host(url):
+    from urllib.parse import urlparse
+    try:
+        return (urlparse(str(url)).hostname or "").lower().rstrip(".")
+    except ValueError:
+        return ""
+
+
+_REFUSED_LOGGED = {}
+
+
+def log_refused_host(name):
+    """Say in the log, at most once per name per 10 minutes (and for at most 50 names), that a request with this Host name
+    was refused, so an owner locked out by an unexpected name can see which one. The name only, cleaned and cut short."""
+    now = time.time()
+    clean = "".join(c for c in (name or "") if c.isalnum() or c in ".-:[]_")[:60] or "(none)"
+    if now - _REFUSED_LOGGED.get(clean, 0) < 600 or (clean not in _REFUSED_LOGGED and len(_REFUSED_LOGGED) >= 50):
+        return
+    _REFUSED_LOGGED[clean] = now
+    log("hub: refused a request with Host name", clean, "(add it to hub_hosts in settings if it is yours)")
+
+
+def hub_host_allowed(handler, conf):
+    """Is this request's Host one the hub should answer to? Loopback names, any literal IP address (a page cannot
+    rebind a bare address), this machine's own names, and Tailscale's own *.ts.net names (which only ever resolve to
+    tailnet addresses) while this Mac's own Tailscale name is not known yet. Anything else (a rebinding page's name,
+    a missing Host) is refused."""
+    h = host_of(handler)
+    if not h:
+        return False
+    if h in LOOPBACK_HOSTS or _ip_literal(h) or h in own_host_names(conf):
+        return True
+    return h.endswith(".ts.net") and not urllib_host((conf.get("https") or {}).get("url") or "")
+
+
+def cross_origin(handler):
+    """True when a browser says this request came from another site: an Origin whose host is not the Host the request
+    was sent to (or the opaque 'null'), or Sec-Fetch-Site cross-site / same-site. Calls from the phone app, the proxy
+    and curl send neither header and are not affected."""
+    h = handler.headers
+    origin = (h.get("Origin") or "").strip()
+    if origin and (origin.lower() == "null" or urllib_host(origin) != host_of(handler)):
+        return True
+    return (h.get("Sec-Fetch-Site") or "").strip().lower() in ("cross-site", "same-site")
+
+
 def is_local(handler):
     """A request from this Mac itself, not one that came in through Tailscale's https front door
-    (which also arrives from 127.0.0.1, but carries forwarding headers)."""
+    (which also arrives from 127.0.0.1, but carries forwarding headers). The Host must also be a loopback name: a
+    page that rebinds its own name to 127.0.0.1 arrives from 127.0.0.1 too, but names itself in Host."""
     h = handler.headers
-    return (handler.client_address[0] == "127.0.0.1" and not h.get("X-Forwarded-For")
+    return (handler.client_address[0] == "127.0.0.1" and host_of(handler) in LOOPBACK_HOSTS and not h.get("X-Forwarded-For")
             and not h.get("Tailscale-User-Login") and not h.get("Forwarded"))
+
+
+# The hub gives the browser copy of the planner (port 8766) one secret per watcher process and sends it on every request it
+# passes through; the web app refuses anything without it, so a web page open on this Mac cannot reach it directly.
+_WEBAPP_SECRET_LOCK = threading.Lock()
+_WEBAPP_SECRET = ""
+
+
+def webapp_secret():
+    """The hub side: the secret, made exactly once per process (eagerly at import, below, and under a lock so two threads
+    can never each make one). The web app process gets the same value from CW_WEBAPP_SECRET."""
+    global _WEBAPP_SECRET
+    with _WEBAPP_SECRET_LOCK:
+        if not _WEBAPP_SECRET:
+            import secrets
+            _WEBAPP_SECRET = os.environ.get("CW_WEBAPP_SECRET") or secrets.token_hex(32)
+        return _WEBAPP_SECRET
+
+
+webapp_secret()      # made at import, long before the hub serves or the web app is spawned
+
+
+def waiver_home_ok():
+    """Is HOME a throwaway home that may waive the web app's secret check in the check suite? An allowlist: a folder under
+    the system temp folder, or a dev.sh home (~/combodev.* with its .devhome marker). Links are resolved first, so a link
+    to a real install folder never counts, and a real install folder (even by another spelling) is never under either."""
+    import tempfile
+    here = os.path.realpath(HOME)
+    real = {os.path.realpath(os.path.expanduser("~/combowatch")), os.path.realpath("/var/lib/combowatch")}
+    if any(here == r or here.startswith(r + os.sep) for r in real):
+        return False
+    for t in {os.path.realpath(tempfile.gettempdir()), os.path.realpath("/tmp")}:
+        if t != os.sep and here.startswith(t + os.sep):
+            return True
+    return os.path.basename(here).startswith("combodev.") and os.path.exists(os.path.join(here, ".devhome"))
+
+
+def webapp_secret_ok(given):
+    """The web app side: constant-time check. No secret known here (not started by the watcher) means refuse everything.
+    Only a check-suite run in a throwaway home may waive it (CW_WEBAPP_TEST_OPEN=1 and waiver_home_ok(); never a real install folder)."""
+    if os.environ.get("CW_WEBAPP_TEST_OPEN") == "1" and waiver_home_ok():
+        return True
+    want = os.environ.get("CW_WEBAPP_SECRET") or _WEBAPP_SECRET
+    return bool(want) and bool(given) and hmac.compare_digest(str(given).encode(), want.encode())
 
 
 LOCAL_PROOF_FILE = os.path.join(HOME, "combo_local_proof.json")
@@ -4759,7 +4897,7 @@ def webapp_main():
                 "prefer_hedge", "hedge_cap", "notify_value", "notify_price", "notify_cash", "notify_news", "killer_mode",
                 "maker_mode", "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "panel_live", "line_model",
                 "panel_rank_dollars", "idea_bar_strict", "smart_buy_gate", "ideas_shown", "knobs_live", "learned_guards", "mkt_hold", "stop_loss_mode",
-                "fast_score_off", "friend_auto_off", "overlap_guard", "overlap_n", "overlap_pct", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "fullslate", "look_ahead_off", "ltt_sizing_off", "pooled_gate_off", "hedge_share_off", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "resting_take_profit", "resting_all_off", "hold_veto_live", "slate_manage_live", "refused_tol_off", "dd_split_gate", "dd_split_gate_off", "slate_feed_off", "slate_manage_live_off", "live_posterior_off", "live_cut_off", "sell_retry_spring_off", "bars_spring_off", "profit_line_off", "harvest_evidence_off", "single_nudge_off", "evidence_pacing_off", "cell_skip_off", "balance_prio_off", "bal_share_off", "guard_merge_off", "guard_share_off", "shared_pool_off", "pool_analysis_off", "pool_analysis_host", "thin_edge_record_off", "crypto_rec_off", "altcrypto_rec_off", "xvenue_rec_off", "dbguard_off", "health_digest_off", "pool_panel_off")
+                "fast_score_off", "friend_auto_off", "overlap_guard", "overlap_n", "overlap_pct", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "fullslate", "look_ahead_off", "ltt_sizing_off", "pooled_gate_off", "hedge_share_off", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "resting_take_profit", "resting_all_off", "hold_veto_live", "slate_manage_live", "refused_tol_off", "dd_split_gate", "dd_split_gate_off", "slate_feed_off", "slate_manage_live_off", "live_posterior_off", "live_cut_off", "sell_retry_spring_off", "bars_spring_off", "profit_line_off", "harvest_evidence_off", "single_nudge_off", "evidence_pacing_off", "cell_skip_off", "balance_prio_off", "bal_share_off", "guard_merge_off", "guard_share_off", "shared_pool_off", "pool_analysis_off", "pool_analysis_host", "thin_edge_record_off", "crypto_rec_off", "altcrypto_rec_off", "xvenue_rec_off", "soccer_fwd_off", "combo_post_rec_off", "dbguard_off", "health_digest_off", "pool_panel_off")
 
     def send_synced():
         """Settings the Mac's watcher uses go to it signed, exactly like a save on the phone."""
@@ -5532,6 +5670,30 @@ def webapp_main():
             self.end_headers()
             self.wfile.write(body)
 
+        def _refuse(self, why=""):
+            """A bare refusal with no detail (and the connection closed, so a half-read body is never reused)."""
+            self.send_response(why or 403)
+            self.send_header("Content-Length", "0")
+            self.send_header("Connection", "close")
+            self.end_headers()
+            self.close_connection = True
+            return True
+
+        def _gate(self, post):
+            """Request authentication for everything this server answers (it is only ever called by the hub's proxy):
+            a loopback Host, the per-process secret (constant-time compare, fails closed when none is known), no
+            cross-site Origin / Sec-Fetch-Site, and, for a POST, a JSON Content-Type (a web page cannot send that
+            cross-site without a preflight). Returns True when it already refused."""
+            if host_of(self) not in LOOPBACK_HOSTS:
+                return self._refuse(421)
+            if not webapp_secret_ok(self.headers.get("X-CW-Secret")):
+                return self._refuse(403)
+            if cross_origin(self):
+                return self._refuse(403)
+            if post and (self.headers.get("Content-Type") or "").split(";")[0].strip().lower() != "application/json":
+                return self._refuse(415)
+            return False
+
         def _json(self):
             n = int(self.headers.get("Content-Length") or 0)
             try:
@@ -5540,6 +5702,8 @@ def webapp_main():
                 return {}
 
         def do_GET(self):
+            if self._gate(False):
+                return None
             path, _, query = self.path.partition("?")
             local = self.headers.get("X-CW-Local") == "1"
             if path in ("/app", "/app/"):
@@ -5626,6 +5790,8 @@ def webapp_main():
             self._send(404, "{}")
 
         def do_POST(self):
+            if self._gate(True):
+                return None
             d = self._json()
             if self.path == "/app/api/settings":
                 try:
@@ -5728,7 +5894,7 @@ def start_webapp():
     def keep():
         while True:
             p = subprocess.Popen([sys.executable, os.path.abspath(__file__), "--webapp"],
-                                 env=dict(os.environ, COMBOWATCH_HOME=HOME))
+                                 env=dict(os.environ, COMBOWATCH_HOME=HOME, CW_WEBAPP_SECRET=webapp_secret()))
             p.wait()
             log("browser app stopped (code %s); restarting" % p.returncode)
             time.sleep(10)
@@ -5867,6 +6033,7 @@ def webapp_proxy(handler, tok, method, path, body=b""):
     import urllib.request, urllib.error
     req = urllib.request.Request(f"http://127.0.0.1:{WEBAPP_PORT}{path}", data=body if method == "POST" else None,
                                  method=method, headers={"Content-Type": handler.headers.get("Content-Type") or "application/json",
+                                                         "X-CW-Secret": webapp_secret(),
                                                          "X-CW-Local": "1" if is_local(handler) else "0",
                                                          "X-CW-Proof": local_proof() if is_local(handler) else ""})
     where = ""
@@ -5877,6 +6044,10 @@ def webapp_proxy(handler, tok, method, path, body=b""):
             where = r.headers.get("X-CW-Where") or ""
     except urllib.error.HTTPError as err:
         code, ctype, data = err.code, "application/json", b"{}"
+        if act and err.code in (403, 421):          # the web app refused our request (e.g. a secret from before a restart): nothing ran
+            msg = "The planner is starting on your Mac, so nothing was done. Try again in a moment."
+            log("tap proxy: the web app refused the hub's request", err.code)
+            code, data = 503, json.dumps({"ok": False, "msg": msg, "error": msg, "check": False}).encode()
     except (urllib.error.URLError, OSError) as err:
         refused = isinstance(getattr(err, "reason", err), ConnectionRefusedError)   # nothing reached the web app
         if act:                                     # a tap: maybe mid-order, so never a reload page
@@ -6099,6 +6270,63 @@ def thin_edge_loop(odds, every=300):
                     H.te_resolve()
         except Exception as err:
             log("thin edge skipped:", type(err).__name__)
+        time.sleep(every)
+
+
+def soccer_fwd_pass(odds, H, now=None):
+    """Soccer forward log, one pass: [] when nothing to do (engine `sfw_*`, MEASURE ONLY). The cheap checks (kill switch, cooldown,
+    a match kicking off within a day) come BEFORE the odds lock. odds.get uses cached=True and a blank key, so this pass never
+    refreshes free lines and never asks the odds service for credits. The Kalshi series are read with NO lock held."""
+    if not all(hasattr(H, n) for n in ("sfw_on", "sfw_plan", "sfw_write", "fetch_series_raw", "SFW")):
+        return []                                           # an old engine with a new watcher: nothing to do
+    if not H.sfw_on() or "soccer" not in H.LEAGUES:
+        return []
+    now = now or time.time()
+    cooling = getattr(H, "shadow_cooling", None)
+    if cooling and cooling():                               # Kalshi is rate limiting the account reads: skip, try next cycle
+        return []
+    with odds.lock:
+        soon = odds.soonest(odds.get("soccer", "", cached=True))
+    if not soon or soon - now > H.SFW["near"]:
+        return []
+    jitter = getattr(H, "shadow_jitter", None)
+    if jitter:
+        jitter()
+        if cooling and cooling():
+            return []
+    markets = [m for ser in str(H.LEAGUES["soccer"]["series"]).split(",") for m in H.fetch_series_raw(ser, pause_429=True)]
+    with odds.lock:                                         # short: in-memory steps only, no network
+        snap = odds.get("soccer", "", cached=True)
+        games, _, _ = H.week_games(markets)
+        games = getattr(H, "te_clean_games", lambda g: g)(games)
+        H.attach_fair(games, H.load_book_state(snap))
+        return H.sfw_plan(games, snap, now)
+
+
+def soccer_fwd_loop(odds, every=600):
+    """Record-only: one row per soccer match with the kickoff bucket, the home team, Kalshi's pre-game price in cents and later the
+    settled result (engine `sfw_*`). Every failure is swallowed; nothing here touches a decision, an order or a page. Only
+    tools/soccer_fwd_report.py reads what it writes."""
+    time.sleep(330)
+    last_resolve = 0
+    while True:
+        try:
+            H = odds.engine()
+            if hasattr(H, "sfw_on") and H.sfw_on():
+                try:
+                    plan = soccer_fwd_pass(odds, H)
+                    if plan:
+                        n = H.sfw_write(plan)
+                        if n:
+                            log(f"soccer forward log: noted {n} match(es)")
+                except Exception as err:
+                    log("soccer forward log skipped:", type(err).__name__)
+                    time.sleep(pm_backoff_secs(err))
+                if time.time() - last_resolve > 1800:
+                    last_resolve = time.time()
+                    H.sfw_resolve()
+        except Exception as err:
+            log("soccer forward log skipped:", type(err).__name__)
         time.sleep(every)
 
 
@@ -7127,7 +7355,25 @@ def start_hub(conf, E, odds=None):
             self.end_headers()
             self.wfile.write(body)
 
+        def _host_refused(self, post=False):
+            """Host allowlist for every request (DNS rebinding), and no cross-site browser POST. Bare refusal, no detail."""
+            if hub_host_allowed(self, conf):
+                if not (post or self.path.split("?")[0].startswith("/app/api/")) or not cross_origin(self):
+                    return False
+                code = 403
+            else:
+                code = 421
+                log_refused_host(host_of(self))
+            self.send_response(code)
+            self.send_header("Content-Length", "0")
+            self.send_header("Connection", "close")
+            self.end_headers()
+            self.close_connection = True
+            return True
+
         def do_POST(self):
+            if self._host_refused(True):
+                return None
             if self.path.split("?")[0] == LOG_PATH:            # dev Mac log reading is read-only (404 while off)
                 return log_send(self, 405 if log_enabled(conf) else 404)
             n = int(self.headers.get("Content-Length") or 0)
@@ -7279,6 +7525,8 @@ def start_hub(conf, E, odds=None):
             self._send(200, E.hub_seal(secret, out))
 
         def do_GET(self):
+            if self._host_refused():
+                return None
             from urllib.parse import urlparse, parse_qs
             u = urlparse(self.path)
             if u.path == LOG_PATH:                              # dev Mac log reading (read-only, redacted)
@@ -7489,6 +7737,7 @@ def main():
         threading.Thread(target=pm_shadow_loop, args=(odds,), daemon=True, name="pmshadow").start()
         threading.Thread(target=thin_edge_loop, args=(odds,), daemon=True, name="thinedge").start()
         threading.Thread(target=xvenue_loop, args=(odds,), daemon=True, name="xvenue").start()
+        threading.Thread(target=soccer_fwd_loop, args=(odds,), daemon=True, name="soccerfwd").start()
         threading.Thread(target=ns_shadow_loop, args=(odds,), daemon=True, name="nsshadow").start()
         threading.Thread(target=c15_shadow_loop, args=(odds,), daemon=True, name="c15shadow").start()
         threading.Thread(target=crypto_rec_loop, args=(odds,), daemon=True, name="cryprec").start()
