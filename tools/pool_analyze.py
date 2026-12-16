@@ -509,10 +509,11 @@ def main(argv=None):
         print("RESULT pool_pack ERROR refused: the pack folder is missing, a link, or not writable")
         return 1
     print("RESULT pool_pack written")
-    if xc and write_pack(a.pool, json.dumps({"kind": "xhold_report", "built": int(now), "cells": xc}, sort_keys=True).encode("utf-8"), name="xhold_report.json"):
+    xh_written = bool(xc) and write_pack(a.pool, json.dumps({"kind": "xhold_report", "built": int(now), "cells": xc}, sort_keys=True).encode("utf-8"), name="xhold_report.json")
+    if xh_written:
         print("RESULT xhold_report written")       # unsigned, informational, outside the signed pack: nothing in the planner reads it
     if a.push and is_repo:
-        for cmd in (["add", "--", "pack/analysis_pack.json"] + (["pack/xhold_report.json"] if xc else []), ["commit", "-m", "analysis pack"], ["push", "origin", "HEAD"]):
+        for cmd in (["add", "--", "pack/analysis_pack.json"] + (["pack/xhold_report.json"] if xh_written else []), ["commit", "-m", "analysis pack"], ["push", "origin", "HEAD"]):
             ok, _ = git(cmd, a.pool)
             if not ok and cmd[0] != "commit":
                 print("RESULT pool_pack PUSH FAILED at " + cmd[0])

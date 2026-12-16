@@ -71,7 +71,7 @@ CFG = {
     "crypto_rec_off": False,   # KILL SWITCH for the crypto minute recorder (MEASURE ONLY): default False = recording ON; True, junk or an unreadable settings file = no request, no row. About once a minute (faster near expiry) Kalshi's public bid/ask/size for BTC and ETH threshold markets beside the public Coinbase spot price, to measure whether cryptofair's fair price beats the market after fees; nothing decides from it.
     "altcrypto_rec_off": False,   # KILL SWITCH for the Solana/XRP ladder recorder (MEASURE ONLY, issue #1279): default False = recording ON; True, junk or an unreadable settings file = no request, no row
     "dbguard_off": False,   # KILL SWITCH for the history size guard (HYGIENE, issue #1307): default False = guard ON (prunes the measure-only recorders harder and pauses them when the history or the free disk crosses a line); True, junk or an unreadable settings file = guard off (no pause, no extra pruning, no reclaim). Never touches trading.
-    "health_digest_off": False,   # KILL SWITCH for the hourly health digest (MEASURE ONLY, issue #1340): default False = one small counters-only row an hour in the history file (kept 14 days); True, junk or an unreadable settings file = no row is written. Never touches trading.
+    "health_digest_off": False,   # KILL SWITCH for the hourly health digest (MEASURE ONLY, issue #1345): default False = one small counters-only row an hour in the history file (kept 14 days); True, junk or an unreadable settings file = no row is written. Never touches trading.
     "xvenue_rec_off": False,   # KILL SWITCH for the cross-venue price recorder (MEASURE ONLY, issue #1308): default False = recording ON; True, junk or an unreadable settings file = no request, no row. Kalshi bid/ask/mid beside Polymarket's public price and the sportsbook and sharp lines the app already holds, to measure whether another venue leads or beats Kalshi after fees; nothing decides from it.
     "combo_post_rec_off": False,   # KILL SWITCH for the combo live-posterior SHADOW (MEASURE ONLY): default False = recording ON; True, junk or an unreadable settings file = no row. Each cycle, for each open combo, the app notes what it WOULD do (hold or sell) if the combo's win chance came from the live per-leg posteriors, next to what the fixed EXIT_Q_MIN bar did; nothing decides from it, no order is placed.
     "soccer_fwd_off": False,   # KILL SWITCH for the soccer forward log (MEASURE ONLY): default False = recording ON; True, junk or an unreadable settings file = no row, no request. One row per soccer match: kickoff time, which team is home, Kalshi's pre-game price in cents and the settled result, to replicate (or kill) one candidate from the factor study; nothing decides from it.
@@ -4172,7 +4172,7 @@ def acct_stats_note(kind, now=None):
                     print("full account reads this hour (counts): sent guard {guard}, since {since}, background {bg}; shared from the other copy {borrow}; "
                           "overlap base from the sizing read {overlap_fb}, none in bounds {overlap_none}; guard reads merged into an in-flight read {merged}".format(**{k: BAL_SHARE_STATS.get(k, 0) for k in ("guard", "since", "bg", "borrow", "overlap_fb", "overlap_none", "merged")})
                           + ("; background callers: " + ", ".join(f"{k} {v}" for k, v in top) if top else ""), flush=True)
-            hd_bank()                                        # (#1340) measure only: keep this hour's counts for the health digest before they reset
+            hd_bank()                                        # (#1345) measure only: keep this hour's counts for the health digest before they reset
             for v in BAL_REQ.values():
                 v[:] = [0, 0]
             for k in BAL_SHARE_STATS:
@@ -5707,7 +5707,7 @@ def in_pythonista():
 
 def console_note(msg):
     """Print only when not running in Pythonista's window (keeps the console hidden)."""
-    hd_note_error(msg)                                # (#1340) measure only: counts lines that name an exception
+    hd_note_error(msg)                                # (#1345) measure only: counts lines that name an exception
     if not in_pythonista():
         print(msg)
 
@@ -24277,7 +24277,7 @@ def sizing_base(balance=None, save=True):
     except (TypeError, ValueError):
         bal = None
     if bal is None:
-        hd_count("sizing_blocked")                    # (#1340) measure only: the panel could not be sized (counts only)
+        hd_count("sizing_blocked")                    # (#1345) measure only: the panel could not be sized (counts only)
         if not SIZING_TOLD.get("no_balance"):
             SIZING_TOLD["no_balance"] = True
             print("panel sizing: your Kalshi balance couldn't be read, so no panel bet is sized or bought until it can",
@@ -52489,7 +52489,7 @@ def dbg_view():
         return {"level": 0, "text": ""}
 
 
-# ================================================================ Hourly health digest (measure only; issue #1340)
+# ================================================================ Hourly health digest (measure only; issue #1345)
 # The console tail the dev Mac can read holds only the last ~500 lines, so an overnight trend (the hourly "balance requests (sent/429)" lines, the size
 # guard, errors) is gone by morning. This keeps ONE small row an hour in the history file: COUNTS ONLY (never a balance, an amount, a price, a ticker, a
 # name or a key), kept 14 days, listed in `_dbg_specs` so the size guard prunes it too. Read it with `tools/read_prod_logs.py --digest 24h`.
@@ -52577,28 +52577,45 @@ def hd_fills(since, until):
     try:
         with _SLOCK:
             rows = STORE["db"].execute("select why, count(*) from sell_log where result = 'sold' and ts >= ? and ts < ? group by why", (since, until)).fetchall()
-        cuts = sum(n for w, n in rows if str(w or "").lower().startswith("cut"))
+        cuts = sum(n for w, n in rows if str(w or "").lower().startswith("cut") or "chooser cut" in str(w or "").lower())   # the chooser's cuts are cuts too
+        # (sell_log's primary key starts with ts, so the [since, until) range is an index range scan; no extra index needed)
         return sum(n for _, n in rows) - cuts, cuts
     except Exception:
         return 0, 0
 
 
+def _hd_sink(name):
+    """Count into the digest copy that is currently installed (module-global, so a reloaded engine never chains a second hook)."""
+    try:
+        f = getattr(threading, "_hd_sink", None)
+        if f:
+            f(name)
+    except Exception:
+        pass
+
+
 def hd_install():
-    """Chain the uncaught-exception hooks (main thread and other threads) so each one is counted. The old hook still runs. Once."""
+    """Chain the uncaught-exception hooks (main thread and other threads) so each one is counted. The old hook still runs. Once per PROCESS, not per
+    engine copy: the hooks carry a marker, a second copy (or a reload) only re-points the counter at itself instead of chaining another hook."""
     if HD["hooked"]:
         return
     HD["hooked"] = True
     try:
+        threading._hd_sink = lambda name: hd_count(name)
+        if getattr(sys.excepthook, "_hd_hook", False):
+            return
         old_sys, old_thr = sys.excepthook, getattr(threading, "excepthook", None)
 
         def sys_hook(*a):
-            hd_count("errors")
+            _hd_sink("errors")
             return old_sys(*a)
+        sys_hook._hd_hook = True
         sys.excepthook = sys_hook
-        if old_thr is not None:
+        if old_thr is not None and not getattr(old_thr, "_hd_hook", False):
             def thr_hook(args):
-                hd_count("errors")
+                _hd_sink("errors")
                 return old_thr(args)
+            thr_hook._hd_hook = True
             threading.excepthook = thr_hook
     except Exception:
         pass
@@ -52609,7 +52626,7 @@ def hd_table():
     store_x("create index if not exists health_digest_ts on health_digest(ts)")
 
 
-def hd_row(now):
+def hd_row(now, dbg=None):
     """The counts for one 'hour' row: what happened since the last row (a dict of whole numbers and one short label). Never raises."""
     tot = hd_totals()
     base = HD["base"]
@@ -52617,8 +52634,9 @@ def hd_row(now):
     for k in ("bal_sizing_sent", "bal_sizing_429", "bal_full_sent", "bal_full_429", "bal_other_sent", "bal_other_429", "errors", "sizing_blocked"):
         d.setdefault(k, 0)
     d["sells"], d["cuts"] = hd_fills(HD["since"] or HD["boot"], now)
-    d["guard_level"] = DBG.get("level", 0) if dbg_on() else 0
-    free = DBG.get("free")
+    dbg = DBG if dbg is None else dbg                  # the watcher passes the shadow copy's size-guard state (that copy runs dbg_tick)
+    d["guard_level"] = dbg.get("level", 0) if dbg_on() else 0
+    free = dbg.get("free")
     if free is None:
         try:
             free = shutil.disk_usage(os.path.dirname(os.path.abspath(STORE.get("path") or "."))).free / 1048576
@@ -52629,7 +52647,7 @@ def hd_row(now):
     return d
 
 
-def hd_tick(now=None):
+def hd_tick(now=None, dbg=None):
     """One step, called about every minute by the guard's thread: the first call writes a 'start' row, then one 'hour' row each HD['every'] seconds.
     Kill switch off or no history file: nothing is written. Returns the row's data (a dict) when one was written, else None. Never raises."""
     try:
@@ -52642,9 +52660,9 @@ def hd_tick(now=None):
             return None
         hd_table()
         if first:
-            d = {"guard_level": DBG.get("level", 0) if dbg_on() else 0}
+            d = {"guard_level": (DBG if dbg is None else dbg).get("level", 0) if dbg_on() else 0}
         else:
-            d = hd_row(now)
+            d = hd_row(now, dbg)
         span = 0.0 if first else now - (HD["since"] or HD["boot"])
         done = store_x("insert into health_digest(ts, kind, boot, span, data) values(?,?,?,?,?)",
                        (now, "start" if first else "hour", HD["boot"], span, json.dumps(d, sort_keys=True)))
@@ -61661,6 +61679,10 @@ def recorder_extreme_rows(now, path, limit, held_events):
     if len(rows) >= limit:
         last = rows[-1][0]
         rows = [r for r in rows if r[0] != last]
+        try:
+            console_note(f"extreme-price read hit its {limit}-row limit: markets after id {last} were left out this time (measure only)")
+        except Exception:
+            pass
     return [(r[0], r[2], r[3], r[4], r[5], r[6], r[7]) for r in rows if r[1] not in held]
 
 
@@ -65064,7 +65086,7 @@ def sp_xh_held_events(db):
     return held
 
 
-def sp_xh_read_rows(now, path=None, limit=600000):
+def sp_xh_read_rows(now, path=None, limit=300000):
     """The candidate rows for `sp_xh_cells_from_rows`, read ONCE from a private read-only connection to the history file (never the money path's own
     connection, so the history lock is not held). Only markets with a resolver label (rs 1-4; never the price-implied rs 9, which is circular in exactly
     these price bands), recorded within the recorder's keep window, not a combo (KXMVE) and not a game of any held or bought market. Bounded by `limit` rows;

@@ -39,8 +39,8 @@ function intentDone(id){if(S.intents)delete S.intents[id];}
 function liveMoments(prev,d){if(!d||d.error)return;S.momSeen=S.momSeen||{};const was={};((prev&&prev.combos)||[]).forEach(c=>was[c.t]=c.group);
  if(prev&&!prev.error)(d.combos||[]).forEach(c=>{if(was[c.t]!=='pending')return;
   if(c.group==='won')winMoment(c,prev);
-  else if(c.group==='cashed'&&!S.momSeen['s:'+c.t]){S.momSeen['s:'+c.t]=1;const auto=(d.sales||[]).some(x=>x.ticker===c.t);soldShow({label:momName(c),back:c.back,cost:c.cost,auto,legs:(c.legs||[]).map(betPlain),logos:(c.legs||[]).map(Logo.ofLeg)});}});
- (d.sales||[]).forEach(x=>{if((x.at||0)<S.t0||S.momSeen['s:'+x.ticker])return;S.momSeen['s:'+x.ticker]=1;const cc=(d.combos||[]).find(z=>z.t===x.ticker);soldShow({label:cc?momName(cc):x.combo,back:x.offer,cost:x.cost,auto:true,legs:cc&&cc.legs?cc.legs.map(betPlain):null,logos:cc&&cc.legs?cc.legs.map(Logo.ofLeg):null});soldReload();});}
+  else if(c.group==='cashed'&&!S.momSeen['s:'+c.t]){S.momSeen['s:'+c.t]=1;const auto=(d.sales||[]).some(x=>x.ticker===c.t);soldShow({label:momName(c),back:c.back,cost:c.cost,auto,legs:(c.legs||[]).map(betPlain),logos:(c.legs||[]).map(LgS.ofLeg)});}});
+ (d.sales||[]).forEach(x=>{if((x.at||0)<S.t0||S.momSeen['s:'+x.ticker])return;S.momSeen['s:'+x.ticker]=1;const cc=(d.combos||[]).find(z=>z.t===x.ticker);soldShow({label:cc?momName(cc):x.combo,back:x.offer,cost:x.cost,auto:true,legs:cc&&cc.legs?cc.legs.map(betPlain):null,logos:cc&&cc.legs?cc.legs.map(LgS.ofLeg):null});soldReload();});}
 /* Issue #242: a sale the Mac made shows its Sold moment at once; the list behind it is read again a few seconds
    later (even under the Sold sheet), so the sold bet leaves Live without waiting for the next refresh. */
 function soldReload(){clearTimeout(S.soldT);S.soldT=setTimeout(()=>{if(S.view==='live'&&!S.scrub){S.lastLoad=Date.now();load('live');}},3000);}
@@ -112,7 +112,7 @@ function shcMark(name){const ws=String(name||'').replace(/[^A-Za-z0-9 ]/g,' ').t
 function shcModel(o){o=o||{};const back=+o.back,cost=+o.cost;if(!(cost>0)||!(back>cost))return null;
  if(!(o.legs&&o.legs.length)&&/^combo\s*\d+$/i.test(String(o.label||'').trim()))return null;
  const legs=((o.legs&&o.legs.length)?o.legs:String(o.label||'').split(/\s+\+\s+/)).map(x=>String(x||'').trim()).filter(Boolean);
- const lg=Array.isArray(o.logos)&&o.logos.length===legs.length&&legs.length===((o.legs&&o.legs.length)||0)?o.logos.map(Logo.url):[];   /* a logo per leg, only when the list lines up with the legs */
+ const lg=Array.isArray(o.logos)&&o.logos.length===legs.length&&legs.length===((o.legs&&o.legs.length)||0)?o.logos.map(LgS.url):[];   /* a logo per leg, only when the list lines up with the legs */
  return {kind:o.kind==='won'?'won':'sold',pct:Math.round((back-cost)/cost*100),legs,logos:lg,stake:'$'+cost.toFixed(2).replace(/\.00$/,'')};}
 function shcFit(c,t,w){if(c.measureText(t).width<=w)return t;while(t.length>1&&c.measureText(t+'…').width>w)t=t.slice(0,-1);return t+'…';}
 /* draws the card on cv at `sc` times 360x480; opt.stake adds the stake line */
@@ -145,8 +145,8 @@ function shcOpen(){const o=S.shcSrc,m=shcModel(o);if(!m)return;S.shcBack=$('#mod
 function shcPaint(imgs){const s=S.shc;if(!s)return false;
  try{shcDraw(s.cv,s.m,3,{stake:s.stake,imgs:imgs});const u=s.cv.toDataURL('image/png'),im=$('#shcimg');if(im)im.src=u;s.f=null;if(typeof File==='function'){const b=atob(u.split(',')[1]),a=new Uint8Array(b.length);for(let i=0;i<b.length;i++)a[i]=b.charCodeAt(i);s.f=new File([a],'combo-result.png',{type:'image/png'});}return true;}
  catch(e){if(imgs){s.imgs=null;return shcPaint();}return false;}}
-function shcLogos(){const s=S.shc;if(!s||!s.m.logos||!s.m.logos.some(Boolean)||Logo.off())return;
- Promise.all(s.m.logos.slice(0,5).map(u=>u?Logo.fetchImg(u):null)).then(a=>{if(S.shc!==s||!a.some(Boolean))return;s.imgs=a;if(!shcPaint(a))shcPaint();}).catch(()=>{});}
+function shcLogos(){const s=S.shc;if(!s||!s.m.logos||!s.m.logos.some(Boolean)||LgS.off())return;
+ Promise.all(s.m.logos.slice(0,5).map(u=>u?LgS.fetchImg(u):null)).then(a=>{if(S.shc!==s||!a.some(Boolean))return;s.imgs=a;if(!shcPaint(a))shcPaint();}).catch(()=>{});}
 function shcStake(on){if(!S.shc)return;S.shc.stake=!!on;hap('selection');shcPaint(S.shc.imgs);}
 function shcShare(){const s=S.shc;if(!s)return;hap('success');const f=s.f;   /* the file is built at paint time so navigator.share runs inside the tap (iOS needs that) */
  const save=()=>{if(!f){toast('Press and hold the picture to save it',3500);return;}const u=URL.createObjectURL(f),a=document.createElement('a');a.href=u;a.download='combo-result.png';document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),4000);};

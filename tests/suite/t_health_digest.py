@@ -1,5 +1,5 @@
 # CHECK: group=engine
-# (#1340) Hourly health digest. MEASURE ONLY: one counters-only row an hour in the history file, kept 14 days, pruned by the size guard,
+# (#1345) Hourly health digest. MEASURE ONLY: one counters-only row an hour in the history file, kept 14 days, pruned by the size guard,
 # read back with tools/read_prod_logs.py --digest. No money path is touched.
 #  A  kill switch health_digest_off: default ON, True / junk / unreadable settings = no row
 #  B  counters: balance requests by caller survive the hourly reset; sizing blocks; errors (console notes, uncaught thread errors); sales and cuts
@@ -7,6 +7,8 @@
 #  D  size guard: the table is in `_dbg_specs` and is pruned harder at the tight level
 #  E  six-place switch registration; the watcher calls the tick
 #  F  the dev Mac's reader: parsing, totals, wording, read-only SQL, and the watcher's scrubber leaves the counts alone
+#  H  TWO engine copies like the watcher (trading copy E + the hub's private copy): only the trading copy writes, its counters land in the row,
+#     error lines from BOTH copies' log overrides are counted, and a second copy never chains a second excepthook
 #  G  mutants: each deliberately broken copy is caught
 import os, re, json, sqlite3, tempfile, importlib.util, traceback, threading, io, contextlib, sys
 os.environ["COMBOWATCH_HOME"] = os.path.abspath("wahome")
@@ -58,12 +60,86 @@ def sale(ts, why, result="sold", tk="KXA-1"):
     E.store_x("insert into sell_log(ts, ticker, result, why) values(?,?,?,?)", (ts, tk, result, why))
 
 
+_W = []
+
+
+def load_watcher():
+    if not _W:
+        wspec = importlib.util.spec_from_file_location("W", os.path.join(REPO, "watcher", "combo_watcher.py"))
+        sys.path.insert(0, os.path.abspath("stub"))
+        mod = importlib.util.module_from_spec(wspec); wspec.loader.exec_module(mod)
+        _W.append(mod)
+    return _W[0]
+
+
+def load_copy():
+    sp = importlib.util.spec_from_file_location("E", "wahome/engine.py"); m = importlib.util.module_from_spec(sp); sp.loader.exec_module(m)
+    return m
+
+
+def h_two_copies():
+    """The watcher loads the engine twice: the trading copy `E` (counters that matter) and the hub's private copy. Only E writes the row."""
+    W = load_watcher()
+    saved(None)
+    sys.excepthook, threading.excepthook = ORIG_HOOKS
+    tdb = os.path.join(tempfile.mkdtemp(), "two.db")
+    T, H2 = load_copy(), load_copy()
+    for m in (T, H2):
+        m.store_open(tdb); m.HERE = tempfile.mkdtemp(); m.CFG["health_digest_off"] = False
+        m.HD["boot"] = NOW
+    W.HD_TRADER["eng"] = T
+    T.console_note = lambda msg: (W.hd_count_error(msg), None)        # the watcher's overrides, on both copies
+    H2.console_note = lambda msg: (W.hd_count_error(msg), None)
+
+    class FakeOdds:
+        def engine(self):
+            return H2
+    calls = {"n": 0}
+    real_sleep = W.time.sleep
+
+    def fake_sleep(sec):
+        calls["n"] += 1
+        if calls["n"] == 2:                                    # between the first pass and the second: the trading copy's counters move
+            T.BAL_REQ["sizing"][:] = [5, 2]
+            T.BAL_SHARE_STATS["borrow"] = 3
+            T.hd_count("sizing_blocked", 2)
+            T.HD["every"] = 0.0
+            T.console_note("scores: KeyError: 'x'")
+            H2.console_note("hub: ValueError: bad")            # an error line from the hub's copy lands in the trading copy's row
+            H2.BAL_REQ["sizing"][:] = [9, 9]                   # the hub copy's own counters are NOT the row (and it writes none)
+        if calls["n"] >= 3:
+            raise RuntimeError("stop")
+    W.time.sleep = fake_sleep
+    try:
+        try:
+            W.db_guard_loop(FakeOdds(), 60)
+        except RuntimeError:
+            pass
+    finally:
+        W.time.sleep = real_sleep
+    con = sqlite3.connect(tdb)
+    got = [(k, json.loads(d)) for k, d in con.execute("select kind, data from health_digest order by ts, id")]
+    con.close()
+    ok("H the guard thread wrote exactly one start row and one hour row (no double rows)", [k for k, _ in got] == ["start", "hour"], got)
+    hour = got[1][1] if len(got) > 1 else {}
+    ok("H the trading copy's counters (balance requests, shared reads, sizing blocks) are in the written row",
+       hour.get("bal_sizing_sent") == 5 and hour.get("bal_sizing_429") == 2 and hour.get("share_borrow") == 3 and hour.get("sizing_blocked") == 2, hour)
+    ok("H error lines from both copies' log overrides are counted", hour.get("errors") == 2, hour)
+    ok("H the hub copy wrote nothing and never started its digest", H2.HD["started"] is False and H2.HD["rows"] == 0 and T.HD["rows"] == 2)
+    hook = sys.excepthook
+    H2.hd_install(); T.HD["hooked"] = False; T.hd_install(); load_copy().hd_install()
+    ok("H a second or reloaded copy chains no extra excepthook", sys.excepthook is hook and getattr(hook, "_hd_hook", False) is True)
+    sys.excepthook, threading.excepthook = ORIG_HOOKS
+    T.HD["hooked"] = False
+    saved(None)
+
+
 def a_switch():
     reset()
     ok("A default is ON (CFG False, no file)", E.CFG["health_digest_off"] is False and E.hd_on() is True)
     for body, want, nm in ((False, True, "false"), (True, False, "true"), ("{junk", False, "unreadable"), ('{"health_digest_off": "no"}', False, "junk value"),
-                           ({"health_digest_off": 0}, False, "0 (only a clean false allows)")):
-        saved(body if isinstance(body, (str, bool)) and not isinstance(body, bool) else {"health_digest_off": body})
+                           (0, True, "0 (a number zero reads as false, like kill_allows: allowed)"), (1, False, "1")):
+        saved(body if isinstance(body, str) else {"health_digest_off": body})
         ok(f"A switch {nm}: allowed={want}", E.hd_on() is want)
     saved({"health_digest_off": True})
     ok("A switch on writes nothing", E.hd_tick(NOW) is None and E.STORE["db"].execute("select count(*) from sqlite_master where name='health_digest'").fetchone()[0] == 0)
@@ -126,6 +202,9 @@ def c_rows():
     d = E.hd_tick(NOW + HOUR + 200)
     ok("C an hour later: one hour row with the counts since the start", d is not None and len(rows()) == 2 and rows()[1]["kind"] == "hour", rows())
     ok("C balance sent/429 by caller", d["bal_sizing_sent"] == 5 and d["bal_sizing_429"] == 3 and d["bal_full_sent"] == 0, d)
+    sale(NOW + 450, "chooser cut: the game turned", tk="KXA-7")
+    E.BAL_REQ["sizing"][:] = [5, 3]
+    ok("C a chooser cut counts as a cut", E.hd_fills(NOW + 440, NOW + 460) == (0, 1))
     ok("C sizing blocks, sales (cuts counted apart; failed and hedged rows are not fills), guard level, free disk label",
        d["sizing_blocked"] == 2 and d["sells"] == 2 and d["cuts"] == 1 and d["guard_level"] == 1 and d["disk"] == "1.2-2.5GB", d)
     ok("C the row keeps only whitelisted names; every value is a whole number except the disk label",
@@ -177,7 +256,9 @@ def e_surface():
     ok("E six places: engine settings page switch", 'switch("health_digest_off"' in ENG)
     ok("E six places: Settings page toggle", "tgl('health_digest_off'" in SPA)
     m = re.search(r"def db_guard_loop.*?\n\n\n", WAT, re.S)
-    ok("E the guard's thread calls the tick, inside its try", m is not None and "H.hd_tick()" in m.group(0) and m.group(0).index("H.hd_tick()") < m.group(0).index("except Exception"))
+    ok("E the guard's thread ticks the TRADING copy, inside its try", m is not None and "T.hd_tick(" in m.group(0) and "H.hd_tick(" not in m.group(0) and m.group(0).index("T.hd_tick(") < m.group(0).index("except Exception"))
+    ok("E both watcher copies' log overrides count error lines, and main registers E as the digest's copy",
+       WAT.count("lambda msg: (hd_count_error(msg), log(msg))") == 2 and 'HD_TRADER["eng"] = E' in WAT)
     body = "".join(re.findall(r"def (?:hd_\w+|_hd_live)\(.*?(?=\n\ndef |\n\n\n)", ENG, re.S))
     ok("E no order, balance read, key or account call anywhere in the digest block",
        body and not re.search(r"kalshi_send|fetch_account|requests\.|account_get|place_order|sell_single|rts_|log_decision|CFG\[[^]]*\]\s*=", body), re.findall(r"kalshi_send|fetch_account|requests\.", body))
@@ -215,10 +296,8 @@ def f_reader():
     ok("F the question is one plain SELECT on the one table", sql.lower().startswith("select ") and ";" not in sql and "health_digest" in sql and not re.search(r"insert|update|delete|drop|attach", sql, re.I), sql)
     ok("F the reader sends only that SELECT and never writes", "fetch_db(url, tok, None, DIGEST_SQL" in open(os.path.join(REPO, "tools", "read_prod_logs.py")).read())
     # the Mac's own scrubber (read-only connection, SELECT only) must leave the counts alone
-    wspec = importlib.util.spec_from_file_location("W", os.path.join(REPO, "watcher", "combo_watcher.py"))
     try:
-        sys.path.insert(0, os.path.abspath("stub"))
-        W = importlib.util.module_from_spec(wspec); wspec.loader.exec_module(W)
+        W = load_watcher()
     except Exception as err:
         ok("F watcher module loads for the scrubber check", False, repr(err)); return
     reset()
@@ -293,7 +372,7 @@ def g_mutants():
     caught("cut loss counted as a plain sale", 'startswith("cut")', 'startswith("zzz")', lambda m: run_with(m, cuts))
 
 
-for name, fn in (("a", a_switch), ("b", b_counters), ("c", c_rows), ("d", d_guard), ("e", e_surface), ("f", f_reader), ("g", g_mutants)):
+for name, fn in (("a", a_switch), ("b", b_counters), ("c", c_rows), ("d", d_guard), ("e", e_surface), ("f", f_reader), ("h", h_two_copies), ("g", g_mutants)):
     try:
         fn()
     except Exception:

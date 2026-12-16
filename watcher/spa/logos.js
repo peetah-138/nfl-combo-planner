@@ -23,7 +23,7 @@ var Logo=(function(){
   mem()[u]=[ok?1:-1,Date.now()];if(Object.keys(m).length>LG_MAX+20){const ks=Object.keys(m).sort((a,b)=>m[a][1]-m[b][1]);ks.slice(0,ks.length-LG_MAX).forEach(k=>delete m[k]);}save();}
  /* the box: the old mark underneath, the logo (if the address is good, we are online and it has not failed before) on top */
  function html(u,name,px,cls){if(u===null)return '';const k=typeof shcMark==='function'?shcMark(name):{txt:'?',col:'#5b66b5'},a=url(u),st=a?state(a):0,px2=px||20;
-  const img=a&&!off()&&st>=0&&navigator.onLine!==false?`<img src="${esc(a)}" alt="" width="${px2}" height="${px2}" loading="lazy" decoding="async" draggable="false" onload="Logo.ok(this)" onerror="Logo.bad(this)">`:'';
+  const img=a&&!off()&&st>=0&&navigator.onLine!==false?`<img src="${esc(a)}" alt="" width="${px2}" height="${px2}" loading="lazy" decoding="async" referrerpolicy="no-referrer" draggable="false" onload="Logo.ok(this)" onerror="Logo.bad(this)">`:'';
   return `<span class="tlg${img&&st===1?' ok':''}${cls?' '+cls:''}" aria-hidden="true" style="--lg:${px2}px;--lc:${k.col}"><span class="tx">${esc(k.txt)}</span>${img}</span>`;}
  function ok(el){try{note(el.getAttribute('src'),true);const p=el.parentNode;if(p)p.classList.add('ok');}catch(e){}}
  function bad(el){try{note(el.getAttribute('src'),false);const p=el.parentNode;if(p)p.classList.remove('ok');el.remove();}catch(e){}}
@@ -31,7 +31,7 @@ var Logo=(function(){
  function fetchImg(u,ms){u=url(u);if(!u||off()||navigator.onLine===false||state(u)<0)return Promise.resolve(null);
   if(imgs.has(u)){const v=imgs.get(u);imgs.delete(u);imgs.set(u,v);return Promise.resolve(v);}
   return new Promise(res=>{let done=false;const im=new Image(),fin=v=>{if(done)return;done=true;clearTimeout(tm);if(v){imgs.set(u,v);if(imgs.size>24)imgs.delete(imgs.keys().next().value);}res(v);};
-   const tm=setTimeout(()=>fin(null),ms||2500);im.crossOrigin='anonymous';im.onload=()=>fin(im.naturalWidth>0?im:null);im.onerror=()=>fin(null);try{im.src=u;}catch(e){fin(null);}});}
+   const tm=setTimeout(()=>fin(null),ms||2500);im.crossOrigin='anonymous';im.referrerPolicy='no-referrer';im.onload=()=>fin(im.naturalWidth>0?im:null);im.onerror=()=>fin(null);try{im.src=u;}catch(e){fin(null);}});}
  /* the logo address for one leg ('' when ESPN sent none: the box then shows the mark), or null for a total (no side, so no box at all) */
  function ofLeg(l){try{if(!l||l.kind==='total'||/^(over|under)\b/i.test(String((l.plain||l.label||l.name)||'')))return null;return url(l.sc&&l.sc.logo);}catch(e){return null;}}
  return {html,ok,bad,url,state,note,fetchImg,ofLeg,off,_mem:mem,_reset(){m=null;imgs.clear();}};})();
