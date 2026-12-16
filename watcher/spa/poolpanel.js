@@ -14,11 +14,11 @@ function ppDraw(){const el=ppBox(),r=S.pp;if(!el||!r)return;
   ppRow(r.github_pool,'The pool is a GitHub repository',r.github_pool?'':'Set up the shared pool first (the box above).'),
   ppRow(r.linked,'The nightly check knows where its tools are',''),
   ppRow(r.host,'This Mac is the nightly analysis host',r.host?'':'Only one computer should be the host (the nightly switch above).')].join('');
- const ids=(r.pending_ids||[]).map(i=>`<button class="btn ppid" type="button" onclick="ppApproveAsk('${esc(i)}')">${esc(i)}</button>`).join('');
  const last=r.last?`<p class="ppm">Last step: ${esc(r.last.name)} (${esc(r.last.via)}), ${ppAgo(r.last.at)}.</p>`:'';
  el.innerHTML=`<div class="pph"><b>Pool setup</b><small>Do the shared-pool steps from here. It only runs fixed steps and never shows a key.</small></div>${sw}<div class="ppl">${steps}</div>
   <div class="ppa"><button class="btn acc" type="button" id="ppkey" onclick="ppMakeKey()" ${r.tools?'':'disabled'}>${r.key==='ok'&&r.public_key?'Check the key':'Make the signing key'}</button></div>
-  <div class="ppa"><b>Approve a friend's install</b><small>${ids?'Tap the id shown on your friend\'s screen.':'Nothing is waiting. Ids show up after the nightly check sees a new install.'}</small><div class="ppids">${ids}</div></div>
+  <div class="ppa"><b>Approve a friend's install</b><small>${r.pending?r.pending+' waiting. ':'Nothing is waiting yet. '}Type the 16-letter id shown on your friend's screen, then check it again on the next screen.</small>
+   <div class="pprowi"><input id="ppid" class="ppin" maxlength="16" autocapitalize="none" autocomplete="off" spellcheck="false" placeholder="16 letters and digits" aria-label="Install id"><button class="btn acc" type="button" onclick="ppAsk()">Approve...</button></div></div>
   <div class="ppa"><b>Make an invite for a friend</b><small>Pick a short name. The invite file stays on the Air; it is never shown here.</small>
    <div class="pprowi"><input id="ppname" class="ppin" maxlength="30" autocapitalize="none" autocomplete="off" spellcheck="false" placeholder="friend-name" aria-label="Friend name"><button class="btn acc" type="button" onclick="ppInvite()" ${r.invite_tool?'':'disabled'}>Make invite</button></div></div>
   <p class="ppm">${r.calls_left} of 5 steps left this hour.</p>${last}`;}
@@ -26,6 +26,7 @@ function ppAgo(t){const s=Math.max(0,Math.round(Date.now()/1000-t));return s<90?
 async function ppPhone(el){const on=el.checked;el.disabled=true;const r=await ppCall({a:'pool_phone_set',on});el.disabled=false;if(!r||r.ok===false){toast((r&&r.msg)||'Couldn\'t change it.',4000,'bad');el.checked=!on;return;}S.pp=r;toast(r.msg||'Saved');ppDraw();}
 async function ppMakeKey(){const b=$('#ppkey');if(b)b.disabled=true;const r=await ppCall({a:'pool_make_key'});if(b)b.disabled=false;if(!r)return;
  modal(`<h3>${r.ok?'Signing key ready':'Not done'}</h3><p>${esc(r.msg||'')}</p>${r.ok&&r.public_key?`<p class="m" style="font-size:12.5px">Public key (safe to share):</p><div class="code">${esc(r.public_key)}</div>`:''}<div class="row" style="margin-top:12px"><button class="btn" onclick="closeModal();ppLoad()">Done</button></div>`);}
+function ppAsk(){ppApproveAsk((($('#ppid')||{}).value||'').trim().toLowerCase());}
 async function ppApproveAsk(id){const r=await ppCall({a:'pool_approve_ask',id});if(!r)return;if(!r.ok){toast(r.msg||'That id isn\'t valid.',4500,'bad');return;}
  modal(`<h3>Approve this install?</h3><p>Check this id is the one on your friend's screen. Approving lets his shared numbers count.</p><div class="code">${esc(r.id)}</div><div class="row" style="margin-top:12px"><button class="btn" onclick="closeModal()">Cancel</button><button class="btn acc" onclick="ppApproveGo('${esc(r.id)}','${esc(r.nonce)}')">Approve</button></div>`);}
 async function ppApproveGo(id,nonce){closeModal();const r=await ppCall({a:'pool_approve',id,nonce});if(!r)return;toast(r.msg||'Done',4500,r.ok?'good':'bad');ppLoad();}

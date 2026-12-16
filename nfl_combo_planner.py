@@ -65701,18 +65701,16 @@ def _pa_lock():
         return None
 
 
-def _pa_note(rec, now, why, counts=None, pushed=None, pending_ids=None):
+def _pa_note(rec, now, why, counts=None, pushed=None):
     """Write the state record (counts and plain words only) and the one log line. Never raises."""
     try:
         day = time.strftime("%Y-%m-%d", time.gmtime(now))
         st = pa_state()
-        st = {k: v for k, v in st.items() if k in ("ok_day", "ok_at", "installs", "cells", "losing_agreed", "ignored", "pending", "pending_ids", "pushed", "try_day", "tries")}
+        st = {k: v for k, v in st.items() if k in ("ok_day", "ok_at", "installs", "cells", "losing_agreed", "ignored", "pending", "pushed", "try_day", "tries")}
         tries = (st.get("tries") if st.get("try_day") == day and isinstance(st.get("tries"), int) else 0) + (0 if why == "not due" else 1)
         st.update(try_day=day, try_at=int(now), tries=tries, last_why=why)
         if counts:
             st.update(ok_day=day, ok_at=int(now), installs=counts[0], cells=counts[1], losing_agreed=counts[2], ignored=counts[3], pending=counts[4], pushed=bool(pushed))
-            if pending_ids is not None:
-                st["pending_ids"] = pending_ids
         save_json(os.path.join(sp_home(), "analysis_state.json"), st)
         if counts:
             console_note("pool analysis: ok installs=%d cells=%d losing_agreed=%d ignored=%d pending=%d%s" % (counts + (("" if pushed is not False else " (not pushed)"),)))
@@ -65827,10 +65825,8 @@ def pa_run(now=None, runner=None):
             return res
         m, written = PA_COUNTS.search(out or ""), PA_WRITTEN.search(out or "")
         pending = 0
-        pending_ids = []
         for p in PA_PENDING.findall(out or ""):
             pending += len([x for x in p.split(",") if x])
-            pending_ids += [x for x in p.split(",") if re.fullmatch(r"[0-9a-f]{16}", x)]        # random pseudonyms, listed so the Pool setup panel can offer them for approval
         pushed = "PUSH FAILED" not in (out or "")
         if not m or not written or rc not in (0, 1) or (rc == 1 and pushed):
             res["why"] = "tool failed"
@@ -65847,7 +65843,7 @@ def pa_run(now=None, runner=None):
             _pa_note(res, now, res["why"])
             return res
         res.update(ok=True, why="ok")
-        _pa_note(res, now, "ok", counts, pushed, pending_ids[:20])
+        _pa_note(res, now, "ok", counts, pushed)
         return res
     except Exception as err:
         res["why"] = "error"
@@ -66096,12 +66092,11 @@ def pp_status(local):
     tool, inv = pp_tools()
     cf = sp_conf()
     st = pa_state()
-    ids = [i for i in (st.get("pending_ids") if isinstance(st.get("pending_ids"), list) else []) if isinstance(i, str) and PP_PSEUDO.fullmatch(i)][:20]
     pend = st.get("pending")
     last = pp_state().get("last")
     return dict(base, can_act=True, gh=pp_gh_ok(), tools=bool(tool), invite_tool=bool(inv), key=pp_key_state(), pool_address=bool(cf["remote"]), github_pool=bool(pp_repo()),
-                public_key=bool(cf["analyst_pubkey"]), linked=bool(tool) and pa_conf()["tool"] == tool, host=pa_is_host(), pending=int(pend) if isinstance(pend, int) and not isinstance(pend, bool) and pend >= 0 else len(ids),
-                pending_ids=ids, calls_left=pp_calls_left(),
+                public_key=bool(cf["analyst_pubkey"]), linked=bool(tool) and pa_conf()["tool"] == tool, host=pa_is_host(), pending=int(pend) if isinstance(pend, int) and not isinstance(pend, bool) and pend >= 0 else 0,
+                calls_left=pp_calls_left(),
                 last=({k: last.get(k) for k in ("name", "at", "via")} if isinstance(last, dict) and isinstance(last.get("name"), str) else None))
 
 
@@ -66216,15 +66211,6 @@ def pp_approve(pid, nonce, local):
         rc, out = pp_run([sys.executable, "-I", tool, "--approve", pid], PP["timeout"])
         if rc != 0 or not PP_NOTE_OK.search(out or ""):
             return {"ok": False, "msg": "The approval didn't work. Nothing was changed."}
-        try:
-            st = pa_state()
-            ids = [i for i in (st.get("pending_ids") if isinstance(st.get("pending_ids"), list) else []) if i != pid]
-            pend = st.get("pending")
-            st["pending_ids"] = ids
-            st["pending"] = max(0, pend - 1) if isinstance(pend, int) and not isinstance(pend, bool) and pend > 0 else 0
-            save_json(os.path.join(sp_home(), "analysis_state.json"), st)
-        except Exception:
-            pass
     finally:
         try:
             os.close(fd)
