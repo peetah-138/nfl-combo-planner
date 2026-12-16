@@ -321,7 +321,7 @@ def G():
     try:
         buf = io.StringIO()
         with contextlib.redirect_stdout(buf):
-            rc = PI.main(["--name", "pal", "--analyst-pubkey", PUB.upper(), "--out", out])
+            rc = PI.main(["--name", "pal", "--repo", "peetah-138/combo-shared-pool", "--analyst-pubkey", PUB.upper(), "--out", out])
         printed = buf.getvalue()
         ok("G maker: wrote the invite, mode 600, and it decodes to the pool address", rc == 0 and stat.S_IMODE(os.stat(out).st_mode) == 0o600
            and E.sp_invite_decode(open(out).read())["remote"] == REMOTE, (rc, printed))
@@ -331,19 +331,26 @@ def G():
         ok("G maker: the temp folder is gone", not [d for d in os.listdir(tempfile.gettempdir()) if d.startswith("pool-invite-") and os.path.exists(os.path.join(tempfile.gettempdir(), d, "k"))])
         buf = io.StringIO()
         with contextlib.redirect_stdout(buf):
-            rc2 = PI.main(["--name", "pal", "--analyst-pubkey", PUB, "--out", out])
+            rc2 = PI.main(["--name", "pal", "--repo", "peetah-138/combo-shared-pool", "--analyst-pubkey", PUB, "--out", out])
         ok("G maker: refuses to overwrite an existing invite", rc2 == 2)
         seen["gh_ok"] = False; out2 = os.path.join(tempfile.mkdtemp(), "inv2.txt")
         buf = io.StringIO()
         with contextlib.redirect_stdout(buf):
-            rc3 = PI.main(["--name", "pal", "--analyst-pubkey", PUB, "--out", out2])
+            rc3 = PI.main(["--name", "pal", "--repo", "peetah-138/combo-shared-pool", "--analyst-pubkey", PUB, "--out", out2])
         ok("G maker: if GitHub says no, no invite file is written", rc3 == 1 and not os.path.exists(out2) and SENT not in buf.getvalue())
-        for bad in (["--name", "a b", "--analyst-pubkey", PUB], ["--name", "ok", "--analyst-pubkey", "zz"], ["--name", "ok", "--analyst-pubkey", PUB, "--repo=--evil"]):
+        for bad in (["--name", "a b", "--repo", "peetah-138/combo-shared-pool", "--analyst-pubkey", PUB], ["--name", "ok", "--repo", "peetah-138/combo-shared-pool", "--analyst-pubkey", "zz"], ["--name", "ok", "--analyst-pubkey", PUB, "--repo=--evil"]):
             with contextlib.redirect_stdout(io.StringIO()):
                 ok("G maker: bad arguments refused: " + " ".join(bad[:2]), PI.main(bad + ["--out", os.path.join(tempfile.mkdtemp(), "x")]) == 2)
+        try:
+            with contextlib.redirect_stderr(io.StringIO()):
+                PI.main(["--name", "pal", "--analyst-pubkey", PUB, "--dry-run"])
+            req = False
+        except SystemExit as e:
+            req = e.code == 2
+        ok("G maker: --repo is required (no silent default pool)", req)
         seen["gh_ok"] = True; seen.pop("gh")
         with contextlib.redirect_stdout(io.StringIO()):
-            rc4 = PI.main(["--name", "pal", "--analyst-pubkey", PUB, "--dry-run"])
+            rc4 = PI.main(["--name", "pal", "--repo", "peetah-138/combo-shared-pool", "--analyst-pubkey", PUB, "--dry-run"])
         ok("G maker: a dry run never calls GitHub", rc4 == 0 and "gh" not in seen)
     finally:
         PI.run = real_run

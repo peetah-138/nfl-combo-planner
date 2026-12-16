@@ -13,7 +13,7 @@ from urllib.parse import quote, unquote
 import requests
 
 SEED = None  # leave as is
-VERSION = "2026.12.15.205"
+VERSION = "2026.12.15.206"
 UPDATE_URL = "https://raw.githubusercontent.com/peetah-138/nfl-combo-planner/main"   # new versions (your GitHub repo)
 
 # Starting values. The settings screen changes these for you and remembers them.
@@ -42,6 +42,7 @@ CFG = {
     "live_posterior_off": False,  # KILL SWITCH for the per-game live win-chance posterior (MONEY, read by the live-state loss cut). Default False = on: the model chance is blended with the Kalshi mid and shrunk toward the mid by evidence. True = no posterior (every reader falls back to the old rule). Junk or unreadable settings read as off.
     "live_cut_off": False,        # KILL SWITCH for the live-state loss cut that replaces the half-game clock for a graduated share of positions (MONEY). Default False = on (a small exploration share from day one, growing with pooled evidence, bounded by the loss limit, daily cap and Full auto). True = the old progress clock decides. Junk or unreadable settings read as off.
     "bars_spring_off": False,         # KILL SWITCH for the per-game state-aware exit bars (MONEY, profit side): a LIVE single bet may be sold at a profit below the old fixed 50% win-chance bar when its live posterior hold value is clearly under what the sale nets after fees (never below cost, never without a fresh score, in play, a fresh two-sided narrow book); the combo real-offer ask back-off tops out sooner while a game is live. Default False = on. True, junk or unreadable = the old fixed bars exactly.
+    "harvest_evidence_off": False,    # KILL SWITCH for the harvest evidence self-brake (MONEY, profit side, #1319 follow-up): the profit harvest margin and the profit-line ramp read the SELL record (not the loss-cut record) for their evidence, falling back to the loss-cut record while the SELL record is thin (under 20 episodes). Default False = on. True, junk or unreadable = the old (loss-cut) evidence.
     "profit_line_off": False,         # KILL SWITCH for the per-game profit line (MONEY, profit side, #1306): the profit multiple (floor x cost, 1.5x start) for a LIVE single the profit harvest already approves moves toward the cost floor by the share of pooled evidence the league has earned, instead of staying one global number. Default False = on. True, junk or unreadable = the league's own multiple as before. Never below cost; the spring self-brake judges it.
     "sell_retry_spring_off": False,   # KILL SWITCH for the move-triggered sale retry with a short spread-scaled backoff (MONEY, sale timing). Default False = on. True = the old fixed 5-minute loss-cut clock and the 10-minute / 1-hour single-sale waits. Junk or unreadable settings read as off.
     "single_nudge_off": False,     # KILL SWITCH for the single-game panel nudge (MONEY, reorder only). Default False = a small share of pre-game single bets gets a small priority bump when the panel is built (10% day one, up to 50% as the pooled settled record shows singles beating their cost after fees, never under a 5% exploration floor), inside the same total stake, size and limits. True = off. Junk or unreadable settings read as off.
@@ -340,7 +341,7 @@ PRIMARY_SPORTS = ("nfl", "nba", "nhl", "ncaaf")        # on the sport picker; th
 def sport_rule(ticker, key, default):
     """A betting rule for the sport this pick is in (e.g. soccer's draw-aware thresholds)."""
     return (LEAGUES.get(ticker_sport(ticker)) or LG()).get(key, default)
-SHARED_KEYS = ("fast_score_off", "friend_auto_off", "fullslate", "look_ahead_off", "ltt_sizing_off", "pooled_gate_off", "hedge_share_off", "kalshi_key_id", "odds_key", "bankroll", "auto_cash", "cash_every", "ride", "tp_follow", "tp_auto", "tp_ladder", "watcher_code", "auto_sell", "auto_cap", "flex_sell", "flex_learn", "flex_backstop", "auto_hedge", "hedge_cap", "prefer_hedge", "size_auto", "notify_value", "notify_price", "notify_cash", "notify_news", "killer_mode", "maker_mode", "hub_ui", "refresh_secs", "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "panel_live", "line_model", "tp_v2", "panel_rank_dollars", "idea_bar_strict", "smart_buy_gate", "ideas_shown", "knobs_live", "learned_guards", "mkt_hold", "stop_loss_mode", "overlap_guard", "overlap_n", "overlap_pct", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "resting_take_profit", "resting_all_off", "hold_veto_live", "slate_manage_live", "refused_tol_off", "dd_split_gate", "dd_split_gate_off", "slate_feed_off", "slate_manage_live_off", "live_posterior_off", "live_cut_off", "sell_retry_spring_off", "bars_spring_off", "profit_line_off", "single_nudge_off", "evidence_pacing_off", "cell_skip_off", "balance_prio_off", "bal_share_off", "guard_merge_off", "shared_pool_off", "pool_analysis_off", "pool_analysis_host", "thin_edge_record_off", "crypto_rec_off", "altcrypto_rec_off", "xvenue_rec_off", "dbguard_off")
+SHARED_KEYS = ("fast_score_off", "friend_auto_off", "fullslate", "look_ahead_off", "ltt_sizing_off", "pooled_gate_off", "hedge_share_off", "kalshi_key_id", "odds_key", "bankroll", "auto_cash", "cash_every", "ride", "tp_follow", "tp_auto", "tp_ladder", "watcher_code", "auto_sell", "auto_cap", "flex_sell", "flex_learn", "flex_backstop", "auto_hedge", "hedge_cap", "prefer_hedge", "size_auto", "notify_value", "notify_price", "notify_cash", "notify_news", "killer_mode", "maker_mode", "hub_ui", "refresh_secs", "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "panel_live", "line_model", "tp_v2", "panel_rank_dollars", "idea_bar_strict", "smart_buy_gate", "ideas_shown", "knobs_live", "learned_guards", "mkt_hold", "stop_loss_mode", "overlap_guard", "overlap_n", "overlap_pct", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "resting_take_profit", "resting_all_off", "hold_veto_live", "slate_manage_live", "refused_tol_off", "dd_split_gate", "dd_split_gate_off", "slate_feed_off", "slate_manage_live_off", "live_posterior_off", "live_cut_off", "sell_retry_spring_off", "bars_spring_off", "profit_line_off", "harvest_evidence_off", "single_nudge_off", "evidence_pacing_off", "cell_skip_off", "balance_prio_off", "bal_share_off", "guard_merge_off", "shared_pool_off", "pool_analysis_off", "pool_analysis_host", "thin_edge_record_off", "crypto_rec_off", "altcrypto_rec_off", "xvenue_rec_off", "dbguard_off")
 
 
 def next_league():
@@ -9335,9 +9336,11 @@ def single_sell_reason(x, bid, ask, track=True, cut_ok=False, more=None, cap=Non
         prm.update(smart=True, lam=lam, floor=flr, loss=loss)
         if cap is not None and cost > 0:
             prm["floor"] = min(prm["floor"], cap / cost)     # paper rule only: floor x cost never above what it can sell for
+    _hp = []                                          # this pass's one harvest_post answer (the profit line and the bars spring below read the same one; memory only, same inputs, so same answer)
     if track and x.get("state") == "live" and prm.get("smart") and not more and cap is None and profit_line_on() and _ecg_num(prm.get("floor")) and prm["floor"] > PL["lo"]:
         try:                                          # (profit line, #1306) live seller only: the posterior-approved sale's multiple moves toward the cost floor
             _pp = harvest_post(x, bid)
+            _hp.append(_pp)
             if _pp is not None:
                 _f = profit_line_floor(prm["floor"], _pp.get("evid"), spring_brake_extra(_pp.get("league")))
                 if _f < prm["floor"] - 1e-12:
@@ -9345,7 +9348,7 @@ def single_sell_reason(x, bid, ask, track=True, cut_ok=False, more=None, cap=Non
         except Exception:
             pass                                      # any doubt = the league's own multiple
     if track and x.get("state") == "live" and prm.get("smart") and not more and cap is None and q < prm.get("q_min", EXIT_Q_MIN) \
-            and n * (bid - single_fee(bid, max(1, int(math.floor(float(n) + 1e-6))))) >= cost and harvest_spring(x, bid):   # live seller only (track): never the display, the manual-Sell warning or a paper pass               # (bars spring) the live posterior, not the fixed 50% bar, says this profit is worth taking
+            and n * (bid - single_fee(bid, max(1, int(math.floor(float(n) + 1e-6))))) >= cost and ((_hp[0] if _hp else harvest_post(x, bid)) is not None):   # live seller only (track): never the display, the manual-Sell warning or a paper pass               # (bars spring) the live posterior, not the fixed 50% bar, says this profit is worth taking
         prm["q_spring"] = True
     d = exit_policy({"kind": "single", "value": net, "peak": peak.get(t, 0.0), "pays": n, "cost": cost, "q": q,
                      "live": x.get("state") == "live"}, prm)
@@ -13990,7 +13993,7 @@ def autosell_pass():
 # ---- the Raspberry Pi watcher (see watcher/combo_watcher.py) ----
 NTFY = "https://ntfy.sh"
 WATCHER_SYNCED = ("fast_score_off", "friend_auto_off", "hedge_share_off", "bankroll", "ride", "tp_follow", "tp_auto", "tp_ladder", "refresh_secs", "auto_sell", "auto_cap",
-                  "flex_sell", "flex_learn", "flex_backstop", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "fullslate", "look_ahead_off", "ltt_sizing_off", "pooled_gate_off", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "resting_take_profit", "resting_all_off", "hold_veto_live", "slate_manage_live", "refused_tol_off", "dd_split_gate", "dd_split_gate_off", "slate_feed_off", "slate_manage_live_off", "live_posterior_off", "live_cut_off", "sell_retry_spring_off", "bars_spring_off", "profit_line_off", "single_nudge_off", "evidence_pacing_off", "cell_skip_off", "balance_prio_off", "bal_share_off", "guard_merge_off", "shared_pool_off", "pool_analysis_off", "pool_analysis_host", "thin_edge_record_off", "crypto_rec_off", "altcrypto_rec_off", "xvenue_rec_off", "dbguard_off", "learned_guards", "mkt_hold",
+                  "flex_sell", "flex_learn", "flex_backstop", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "fullslate", "look_ahead_off", "ltt_sizing_off", "pooled_gate_off", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "resting_take_profit", "resting_all_off", "hold_veto_live", "slate_manage_live", "refused_tol_off", "dd_split_gate", "dd_split_gate_off", "slate_feed_off", "slate_manage_live_off", "live_posterior_off", "live_cut_off", "sell_retry_spring_off", "bars_spring_off", "profit_line_off", "harvest_evidence_off", "single_nudge_off", "evidence_pacing_off", "cell_skip_off", "balance_prio_off", "bal_share_off", "guard_merge_off", "shared_pool_off", "pool_analysis_off", "pool_analysis_host", "thin_edge_record_off", "crypto_rec_off", "altcrypto_rec_off", "xvenue_rec_off", "dbguard_off", "learned_guards", "mkt_hold",
                   "auto_hedge", "hedge_cap", "prefer_hedge", "notify_value", "notify_price", "notify_cash", "notify_news",
                   "killer_mode", "maker_mode", "accept_pct", "size_min", "size_max", "budget", "include_live", "live_min",
                   "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "panel_live", "line_model",
@@ -18526,6 +18529,7 @@ def settings_page(all_games, days, counts):
                         + switch("sell_retry_spring_off", "Turn OFF the quick sale retry (otherwise a refused sale is tried again when the price or game moves, with a short wait scaled to the spread, instead of the old fixed waits)")
                         + switch("bars_spring_off", "Turn OFF the per-game profit harvest (otherwise a single bet that is live, on a fresh score and a two-sided book may be sold at a profit when the live win chance is clearly under what the sale nets after fees, even below the old 50% bar; the fixed 50% bar is the backup)")
                         + switch("profit_line_off", "Turn OFF the per-game profit line (otherwise, when the profit harvest already says selling a live single beats waiting, the usual 'at least 1.5 times what you paid' line is lowered toward what you paid, a little at first and further only as the app's own record earns it; the fixed multiple is the backup)")
+                        + switch("harvest_evidence_off", "Turn OFF the sell-record evidence for the profit harvest (otherwise the harvest and the profit line judge how far to trust themselves from the app's own selling record once that has enough results; the loss-cut record is the backup)")
                         + switch("dd_split_gate_off", "Turn OFF the double-down hold-back (otherwise a share of new double-downs is held back in leagues where the settled add-on buys lose)")
                         + switch("chooser_doubledown", "Per-game double down in Full auto (off until you turn it on; needs Full auto and Auto cash-out; only in leagues whose own record for it has clearly beaten holding)")
                         + f"<div class='srow'><div class='muted'>{html.escape(chooser_dd_view().get('text') or '')}</div></div>"
@@ -42588,8 +42592,40 @@ def spring_brake_view():
         return {"n": 0, "words": "", "leagues": []}
 
 
+# ---- (harvest ramp evidence, the #1319 follow-up; #1266's margin brake already exists above) The harvest margin (`harvest_cond`) and the profit-line ramp (`profit_line_floor`)
+# scaled their trust by the loss-cut record (`lv_evidence`). They now read the SELL record (`chooser_live_fraction(league, "SELL")`, the rows scoring SELL against HOLD), but only
+# once that league's own SELL record has HV['min_n'] episodes and is fresh; until then the loss-cut record stands exactly as before. The same shrink, bounds, spring-brake extra
+# and every guard are unchanged. Kill switch `harvest_evidence_off` (default False = on; True, junk, unreadable settings, the backup copy or the bars spring off = the old evidence).
+HV = {"min_n": 20}
+
+
+def harvest_evid_on():
+    """(harvest ramp evidence) The kill switch `harvest_evidence_off` is clean AND the bars spring is on. Anything else = False = the old evidence."""
+    return lv_flag("harvest_evidence_off") and bars_spring_on()
+
+
+def sell_evidence(league, now=None):
+    """0..1 evidence for the harvest and the profit-line ramp: the league's SELL record mapped like `lv_evidence` (0 at the day-one share, 1 on a strict gate), but only once that
+    league's own SELL record holds HV['min_n'] episodes and is fresh; otherwise (thin, missing, stale, switch off, error) the loss-cut record `lv_evidence`. Memory read."""
+    try:
+        if harvest_evid_on():
+            now = now or time.time()
+            tbl = (CH_GRAD.get("frp") if pooled_on() else CH_GRAD.get("fr")) or {}
+            e = ((tbl.get("SELL") or {}).get(league) or {})
+            if chooser_graduated_on() and now - CH_GRAD["at"] <= GRAD["ttl"] and int(_chn(e.get("n")) or 0) >= HV["min_n"]:
+                f = float(chooser_live_fraction(league, "SELL", now))
+                if math.isfinite(f) and f > 0:
+                    return 1.0 if f >= 1.0 else max(0.0, min(1.0, (f - GRAD["start"]) / max(GRAD["cap_pre"] - GRAD["start"], 1e-9)))
+    except Exception:
+        pass
+    return lv_evidence(league, now)
+
+
 def harvest_spring(x, bid, now=None):
-    """(bars spring) True when `harvest_post` approves this LIVE single (its guards, one place; the profit line (#1306) reads the same answer)."""
+    """(bars spring) True when `harvest_post` approves this LIVE single (its guards, one place; the profit line (#1306) reads the same answer).
+    One shared spring brake (`spring_brake_extra`, read inside `harvest_cond`) judges BOTH the profit-line sale and the harvest sale: a league the brake has
+    tightened is tightened for each, and a brake that lifts frees each at once; there is no separate brake per sale kind. The sell pass (`single_sell_reason`) asks
+    `harvest_post` once and both uses read that one answer."""
     return harvest_post(x, bid, now) is not None
 
 
@@ -42622,6 +42658,7 @@ def harvest_post(x, bid, now=None):
             return None                              # act-time trial checks, as the live cut: Pause, the daily cap, Full auto on and not braked
         if not chooser_grad_member(t, post["league"], "SELL", now):
             return None                              # the graduated share (like the live cut): a stable slice of the league's positions, growing only on evidence
+        post = dict(post, evid=sell_evidence(post["league"], now))   # (#1319 follow-up) the SELL record's evidence for the harvest margin and the profit-line ramp (loss-cut record while thin or switched off)
         b = min(float(bid), post["bid"])
         ok = harvest_cond(post["p"], b, post["evid"], cost / n, single_fee(b, max(1, int(math.floor(n + 1e-6)))), spring_brake_extra(post["league"], now))
         return post if ok else None
@@ -51393,7 +51430,7 @@ def xv_poly_read(code, now=None):
     Call it OFF the odds lock."""
     try:
         now = now or time.time()
-        if not xv_on() or now - XVE["last_req"] < XVE["gap"]:
+        if not xv_on() or not dbg_record_ok() or now - XVE["last_req"] < XVE["gap"]:
             return []
         XVE["last_req"] = now
         return xv_poly_games(code, timeout=XVE["timeout"], headers={"User-Agent": XVE["ua"], "Accept": "application/json"})
@@ -51481,7 +51518,7 @@ def xv_rows(plan, poly, now):
 def xv_write(plan, poly, now=None):
     """Store the plan's rows in one short transaction. Returns rows written; never raises."""
     try:
-        if not plan or not STORE.get("db") or not xv_on() or not _xv_tables():
+        if not plan or not STORE.get("db") or not xv_on() or not dbg_record_ok() or not _xv_tables():
             return 0
         now = now or time.time()
         rows = xv_rows(plan[:XVE["pass_rows"]], poly, now)[:XVE["pass_rows"] * 3]
@@ -51762,9 +51799,9 @@ def store_rows(sql, args=()):
 
 
 # ================================================================ History size guard (hygiene; issue #1307)
-# The history file can reach about 1.3 GB when every MEASURE-ONLY recorder sits at its retention cap, and it needs about 1.5 GB of free disk.
+# The history file can reach about 1.3 GB when every MEASURE-ONLY recorder sits at its retention cap (the cross-venue recorder's 150,000 rows add about 40 MB of that), and it needs about 1.5 GB of free disk.
 # This block watches both numbers and degrades safely. It only ever reads file sizes and the free disk, and it only ever deletes from the
-# recorders' own tables listed in `_dbg_specs` (crypto, Solana/XRP, 15-minute commodity, thin-league). It never touches an order, a sale, a
+# recorders' own tables listed in `_dbg_specs` (crypto, Solana/XRP, 15-minute commodity, thin-league, cross-venue). It never touches an order, a sale, a
 # resting sell, the account, a quote, a price path, a chooser row or any gate input. Levels: 0 normal; 1 TIGHT (those tables are pruned to
 # half their usual age and row caps, in small batches); 2 PAUSED (pruned to a quarter AND the recorders stop reading and writing until there is
 # room again). Each level has a trip line and a lower clear line (hysteresis) so it does not flap. Size means LIVE pages (file minus the free
@@ -51863,7 +51900,8 @@ def _dbg_specs():
             ("c15_snap", "ts", C15["keep_days"], C15["max_rows"], ""),
             ("c15_result", "close_ts", C15["keep_days"], None, ""),
             ("c15_tob", "ts", C15["scalp_keep_days"], C15["scalp_max_rows"], " and src = 'live'"),
-            ("thin_edge", "ts", TEE["keep_days"], TEE["max_rows"], ""))
+            ("thin_edge", "ts", TEE["keep_days"], TEE["max_rows"], ""),
+            ("xvenue", "ts", XVE["keep_days"], XVE["max_rows"], ""))
 
 
 def _dbg_batch(table, where, args):
@@ -65077,7 +65115,9 @@ def sp_tick(now=None):
         with SP_RUN["lock"]:      # the nightly analysis (below) holds this too: never two git runs in the pool folder at once
             ex = sp_export(now)
             if not ex:
-                return {"sent": False, "got": False, "why": "nothing to share"}
+                r = {"sent": False, "got": False, "why": "nothing to share"}
+                sp_note_problem(r)
+                return r
             r = sp_sync(now, ex)
             sp_note_problem(r)
             return r

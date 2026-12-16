@@ -395,11 +395,11 @@ def battery_c(M):
     res.append(M.harvest_spring(dict(x3), BID) is False)                       # the harvest rule itself sees the rounded fee
     M.LVP_CACHE.clear(); res.append(M.harvest_spring(dict(x3, cost=1.44), BID) is True)   # ...and still fires when the rounded net covers the cost
     # 2 ...and the check in the live seller's own path stops it even if the harvest rule said yes (each guard alone)
-    real_hs = M.harvest_spring
-    M.harvest_spring = lambda x, bid, now=None: True
+    real_hs = M.harvest_post
+    M.harvest_post = lambda x, bid, now=None: {"league": "x", "evid": 0, "p": 0.5, "bid": bid}   # the seller reads harvest_post once per pass
     M.LVP_CACHE.clear(); M.MINE["peak"] = {}
     res.append(M.single_sell_reason(dict(x3), BID, 0.53)[0] is None)
-    M.harvest_spring = real_hs
+    M.harvest_post = real_hs
     # 3 act-time trial checks (Pause, daily cap, Full auto on and not braked) are asked, and a "no" stops the harvest
     M.chooser_grad_act_ok = lambda *a, **k: (False, "paused")
     M.LVP_CACHE.clear(); res.append(M.harvest_spring(dict(X), BID) is False)
@@ -461,10 +461,10 @@ MUT = {
     "harvest ignores a stale score feed": ("sc, _why = fresh_live_score(leg[\"ticker\"], leg[\"side\"], now)", "sc, _why = leg_score({\"ticker\": leg[\"ticker\"], \"side\": leg[\"side\"]}), \"\""),
     "harvest cond drops the cost floor": ("    return net >= cost_per - 1e-12 and (live_cut_cond(p, bid, evid, extra) if extra else live_cut_cond(p, bid, evid))   # no brake move = the call exactly as before", "    return live_cut_cond(p, bid, evid)"),
     "harvest margin zero": ("    return net >= cost_per - 1e-12 and (live_cut_cond(p, bid, evid, extra) if extra else live_cut_cond(p, bid, evid))   # no brake move = the call exactly as before", "    return net >= cost_per - 1e-12 and _ecg_num(p) and p <= net + 0.2"),
-    "spring set when the switch is off (call site)": ("and harvest_spring(x, bid):", "and True:"),
+    "spring set when the switch is off (call site)": ("and ((_hp[0] if _hp else harvest_post(x, bid)) is not None):", "and True:"),
     "harvest skips the act-time checks": ("        if not chooser_grad_act_ok(t, 0.0, now, budget=False)[0]:\n            return None                              # act-time", "        if False:\n            return None                              # act-time"),
     "harvest fee not rounded (cost floor)": ("cost / n, single_fee(b, max(1, int(math.floor(n + 1e-6)))), spring_brake_extra(post[\"league\"], now))", "cost / n, None, spring_brake_extra(post[\"league\"], now))"),
-    "live seller drops its own rounded-fee check": ("and n * (bid - single_fee(bid, max(1, int(math.floor(float(n) + 1e-6))))) >= cost and harvest_spring(x, bid):", "and harvest_spring(x, bid):"),
+    "live seller drops its own rounded-fee check": ("and n * (bid - single_fee(bid, max(1, int(math.floor(float(n) + 1e-6))))) >= cost and ((_hp[0] if _hp else harvest_post(x, bid)) is not None):", "and ((_hp[0] if _hp else harvest_post(x, bid)) is not None):"),
     "both rounded-fee checks dropped": (None, None),
     "tags every sale": ('if SPRING_HIT.pop(x["t"], None) and not path and why:', 'if not path and why:'),
     "tag not used up": ('if SPRING_HIT.pop(x["t"], None) and not path and why:', 'if SPRING_HIT.get(x["t"]) and not path and why:'),
@@ -485,7 +485,7 @@ base = both(load(SRC, "Mbase"))
 ok("H0 the real engine passes the whole battery", all(base), base)
 for name, (a, b) in MUT.items():
     if a is None:
-        r = both(load(SRC.replace("cost / n, single_fee(b, max(1, int(math.floor(n + 1e-6)))), spring_brake_extra(post[\"league\"], now))", "cost / n, None, spring_brake_extra(post[\"league\"], now))").replace("and n * (bid - single_fee(bid, max(1, int(math.floor(float(n) + 1e-6))))) >= cost and harvest_spring(x, bid):", "and harvest_spring(x, bid):"), "Mboth"))
+        r = both(load(SRC.replace("cost / n, single_fee(b, max(1, int(math.floor(n + 1e-6)))), spring_brake_extra(post[\"league\"], now))", "cost / n, None, spring_brake_extra(post[\"league\"], now))").replace("and n * (bid - single_fee(bid, max(1, int(math.floor(float(n) + 1e-6))))) >= cost and ((_hp[0] if _hp else harvest_post(x, bid)) is not None):", "and ((_hp[0] if _hp else harvest_post(x, bid)) is not None):"), "Mboth"))
         ok(f"H mutant '{name}' is caught", not all(r)); continue
     if SRC.count(a) != 1:
         ok(f"H mutant '{name}' applies", False, SRC.count(a)); continue

@@ -236,7 +236,7 @@ Real money is involved. Pete uses it daily.
   repeated 2026-11-20: "Release on your own"):** that session may release whenever there is enough green in develop,
   without asking each time. All other gates still apply: code review and security review on the release diff, green
   checks, matching versions, screenshots to Pete for visual changes, no new automatic money movement without his opt-in.
-- **Version numbers** are unchanged: `YYYY.MM.DD.N`, currently `2026.12.15.205`. Each release bumps N (N keeps
+- **Version numbers** are unchanged: `YYYY.MM.DD.N`, currently `2026.12.15.206`. Each release bumps N (N keeps
   counting up, it isn't reset) in all three places, which must match: `VERSION` in
   `nfl_combo_planner.py`, `WATCHER_VERSION` in `watcher/combo_watcher.py`, and `version.txt`. Only the release PR
   bumps it; feature PRs don't.
@@ -7095,6 +7095,53 @@ Kill switches untouched: `friend_auto_off`, `shared_pool_off`, `pool_analysis_of
 - **Known limits (documented, not changed):** resting orphan cleanup waits during the shared cooldown; the bars-spring partial fill can miss net >= cost by under 1c (the fee check runs on the planned count).
 
 ROADMAP: none
+
+### Added in release 2026.12.15.206 (folded from docs/changes)
+
+Post-205 follow-ups (#1327: cross-venue recorder under the size guard, Live "can't judge" headline, one `harvest_post` call per pass, invite nits) and the harvest and profit-line ramp reading the SELL evidence record (#1328; kill switch `harvest_evidence_off`). Release 206 also rebuilt `watcher/Combo-Watcher.zip` (bundled `setup_wizard.py` changed in #1327) and regenerated `watcher/Combo-Watcher-Friend.zip` with `tools/build_friend_zip.py`.
+
+#### Post-205 follow-ups from release reviews (issue #1326)
+
+**Section:** History size guard, Live page, Shared pool, Selling (docs and cleanup only)
+
+Small measure, hygiene, display and doc items from the release reviews. None changes what is bought or sold.
+
+- **Cross-venue recorder under the history size guard (#1321).** `xv_write` now stops writing at guard level 2 (`not dbg_record_ok()`), and so does the
+  Polymarket read (`xv_poly_read` makes no request while paused). `xv_resolve` is left running on purpose: the guard's rule is that a resolver only writes
+  small answer rows and is never paused. `_dbg_specs` now prunes `xvenue` by `XVE["keep_days"]` and `XVE["max_rows"]`; the sizing note above DBG names it.
+  Tests: `t_db_guard.py` (gated set, specs, pause, prune, mutants), `t_xvenue.py` (paused write and read, isolation count, mutants).
+- **Settings page.** `dbgLine()` moved so the shared-pool card's comment sits above `spLine` again.
+- **Live card headline.** When the per-game chooser holds because it cannot judge (unknown league, spread or total pick, no fresh score, no chance known,
+  smart sell off or its risk scale unknown, cost unknown) the card says "The smart check can't judge this one yet - the backup rules decide when to sell".
+  Traced: `chooser_live_pick`, `_grad_decide` and `hvl_review` all need real SELL and HOLD numbers, so in these cases the chooser never sells and only
+  the fixed rules (`take_profit_reason`, loss cuts) can. `cantJudge()` in `live.js` is display only; `st_live_why_row.py` checks every engine reason is covered.
+- **#1319 doc note and one `harvest_post` call per pass.** One shared spring brake (`spring_brake_extra`, read in `harvest_cond`) judges both the profit-line
+  sale and the harvest sale (note on `harvest_spring`). `single_sell_reason` now asks `harvest_post` once and the bars-spring check reuses the answer
+  (same inputs, memory only, so the same answer). `t_bars_spring.py` mutants follow the new call site.
+- **Nits.** `tools/pool_invite.py --repo` is required (tests and runbook updated); invite file input is cleared after a save, settings refresh after a
+  successful save, and a file-read error is shown; `sp_tick` reports "nothing to share" through `sp_note_problem`; runbook says "Choose File"; friend setup
+  says "Open" then "Open Combo Hub"; the setup wizard only mentions the iPhone when not a friend copy; the friend wizard words the key message differently
+  when the Key ID is already filled in.
+
+Deferred: the ramp-evidence change (use the SELL/harvest evidence record instead of the loss-cut record `lv_evidence`) needs an Opus review; design is in the PR.
+
+#### Harvest and profit-line ramp read the SELL record (#1266 remainder, #1319 follow-up)
+
+The self-brake of #1266 already exists (`spring_brake_*`: it tightens the harvest margin and shrinks the profit-line move when spring sales gave up money; #1270/#1272).
+What was left: both the harvest margin (`harvest_cond`) and the profit-line ramp (`profit_line_floor`) scaled their trust by the LOSS-CUT record (`lv_evidence`).
+
+Now `harvest_post` replaces the posterior's `evid` with `sell_evidence(league)`: the league's SELL share (`chooser_live_fraction(league, "SELL")`, the rows scoring SELL against HOLD)
+mapped like `lv_evidence` (0 at the day-one share, 1 on a strict gate, bounded 0..1). Used only when the league's own SELL record has `HV["min_n"]` (20) episodes, the
+read is fresh (`GRAD["ttl"]`) and the share is above 0; otherwise (thin, stale, missing, error, switch off) `lv_evidence` stands, exactly as before.
+`live_posterior`, the live cut and everything else still read `lv_evidence`. The returned post is a copy; the cached posterior is not changed.
+
+Kill switch `harvest_evidence_off` (Settings, default False = on; True, junk, unreadable settings, the backup copy or the bars spring off = the old evidence), in the six places
+(defaults, `SHARED_KEYS`, `WATCHER_SYNCED`, watcher `SYNCED`, `SET_KEYS`, settings.js toggle and the engine's settings switch).
+
+Unchanged: the cost floor (net after the order's rounded fee), fresh score, in play, two-sided narrow book, Pause, daily cap, outer limits, the graduated SELL share, the spring
+brake, `exit_policy`. No buy-side change. The evidence can move either way (SELL evidence below the loss-cut evidence makes the ramp slower; above, faster).
+
+Tests: `tests/suite/t_harvest_evidence.py` (switch semantics, mapping, thin/stale/junk fallbacks, end to end through `single_sell_reason`, 400 random states, 12 mutants).
 
 ### Added in release 2026.12.15.205 (folded from docs/changes)
 

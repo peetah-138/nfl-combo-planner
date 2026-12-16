@@ -197,11 +197,14 @@ function ssChip(x){if(autoOff()&&!x.self)return '';   /* one shared note says it
  return `<button class="ss${x.self?' me':''}" data-t="${esc(x.t)}" onclick="event.stopPropagation();selfSell(this.dataset.t,${!x.self})">${x.self?'✋ I\'ll sell it':'🤖 Smart sell'+hint}</button>`;}
 async function selfSell(t,mine){hap();const d=S.live;for(const x of [...(d.singles||[]),...(d.combos||[])])if(x.t===t)x.self=mine;renderLive();
  const r=await api('/app/api/act',{a:'selfsell',t,on:mine}).catch(()=>({ok:false}));toast(r.msg||'Couldn\'t reach the Mac.',3500);if(!r.ok){for(const x of [...(d.singles||[]),...(d.combos||[])])if(x.t===t)x.self=!mine;renderLive();}}
+function cantJudge(r){   /* display only: the chooser holds back because it cannot judge this one (unknown league, spread/total pick, no fresh score, no chance known, smart sell off, cost unknown). It then never sells (chooser_live_pick/_grad_decide need real SELL and HOLD numbers), so only the backup rules can */
+ return /^holding: (the league is not known|a spread, total|no fresh score|no score for|the score feed is stale|no pick still to play|no chance of winning|smart sell is off|what was paid per contract)/.test(r);}
 function smartCheckLine(x){   /* Smart check: what the per-combo chooser says, in plain words (display only; '' when it has no say) */
  const v=x.ch_verdict,r=String(x.ch_reason||'');if(!v||x.self)return '';
  if(v==='hold'){if(/^holding: nothing else beats/.test(r))return 'Smart check: holding for now — selling would not beat holding by enough';
   if(/^holding: no real offer/.test(r))return 'Smart check: no buyer offer to compare yet';
   if(/could not (work it out|read this one)/.test(r))return 'Smart check: holding \u2014 couldn\'t read this one right now';
+  if(cantJudge(r))return 'Smart check: can\'t judge this one yet ('+r.replace(/^holding:\s*/,'')+')';
   return r?'Smart check: '+r.replace(/^holding:\s*/,''):'';}
  const w={sell:['sell','selling'],cut:['cut the loss','cutting losses'],hedge:['hedge','hedging']}[v];if(!w)return '';
  if(!x.ch_gate)return `Smart check would ${w[0]}, but this league has not earned live ${w[1]} yet`;
@@ -214,6 +217,7 @@ function cardHeadline(x,chk){   /* ONE plain headline for the card's current dec
  if(v==='hold'){if(/^holding: nothing else beats/.test(r))return 'Holding — selling now would not pay more than waiting';
   if(/^holding: no real offer/.test(r))return 'Holding — no one has offered to buy it yet';
   if(/could not (work it out|read this one)/.test(r))return 'Holding — couldn\'t check this one just now';
+  if(cantJudge(r))return 'The smart check can\'t judge this one yet \u2014 the backup rules decide when to sell';
   const t=r.replace(/^holding:\s*/,'').trim();return t?'Holding — '+t:'Holding for now';}
  const w={sell:['Selling','selling'],cut:['Cutting the loss','cutting the loss'],hedge:['Hedging','hedging']}[v];if(!w)return 'Smart sell is watching this one';
  if(!x.ch_gate)return `Holding — ${w[1]} looks better, but this league isn't cleared for it yet`;

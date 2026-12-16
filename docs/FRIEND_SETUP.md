@@ -20,7 +20,7 @@ You need: a Mac that can stay on and plugged in (leave the lid open), a Kalshi a
    - The installer window opens in your browser. You will see three screens:
      1. **Welcome** (what you need). Click **Get started**.
      2. **Kalshi key.** Click **Open Kalshi** if you still need to make the key. Paste the Key ID (there is a Paste button), then click **Choose file...** and pick the key file from Step 1. If you would rather paste the key text, click **Paste instead** after copying the whole key (from BEGIN to END). Click **Continue**. There is no Skip on this screen; the app cannot run without a key.
-     3. **Setting up.** A short list ticks off (Python, download, key, start, Kalshi check). It takes a minute or two. Then it says **Your planner is installed**: click **Open Combo Hub**.
+     3. **Setting up.** A short list ticks off (Python, download, key, start, Kalshi check). It takes a minute or two. Then it says **Your planner is installed**: click **Open** on the Combo Hub card, then **Done**. (The last screen has an **Open Combo Hub** button too.)
    - On the friend download there is no Tailscale step and no iPhone "pairing code" step. Those (with their Skip for now button) belong to Pete's own copy. You do not need Tailscale or an iPhone.
    - It installs everything for you (no admin password, nothing outside your home folder) and starts it. If macOS asks whether python3.12 may accept incoming connections, click Allow.
 

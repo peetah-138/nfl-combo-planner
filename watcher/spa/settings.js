@@ -58,8 +58,9 @@ function chLine(){const a=S.set&&S.set.chooser_live;if(!a||!a.text)return '';
 /* (chooser_cuthedge) the read-only line under the per-game cut and hedge switch. No amounts. */
 function chddLine(){const a=S.set&&S.set.chooser_doubledown;if(!a||!a.text)return '';
  return `<div class="srow" id="chddline"><div class="l"><small>${esc(a.text)}</small></div></div>`;}
-/* The shared pool's "What I gave / What I got" card (kill switch shared_pool_off): counts and plain words only, never money, never names. */
+/* (dbguard) the read-only line for the history size guard: only when it is trimming or paused. No amounts. */
 function dbgLine(){const a=S.set&&S.set.db_guard;if(!a||!a.text)return '';return `<div class="srow" id="dbgline"><div class="l"><small>${esc(a.text)}</small></div></div>`;}
+/* The shared pool's "What I gave / What I got" card (kill switch shared_pool_off): counts and plain words only, never money, never names. */
 function spLine(){const a=S.set&&S.set.shared_pool;if(!a||!a.text)return '';const g=a.gave||{},r=a.got||{},nm=t=>t==='combo'?'combos':'singles',up=x=>String(x||'').toUpperCase();
  const ago=t=>{if(!t)return 'not yet';const m=Math.max(0,Math.round((Date.now()/1000-t)/60));return m<2?'just now':m<90?m+' minutes ago':m<2880?Math.round(m/60)+' hours ago':Math.round(m/1440)+' days ago';};
  const gl=(g.cells||[]).map(c=>`<li>${esc(up(c.league))} ${nm(c.type)}: ${esc(c.n)} settled bets counted</li>`).join('');
@@ -74,9 +75,9 @@ function spInvite(){return `<details id="spinv"><summary><b>Join the shared pool
  <textarea id="spinvt" rows="3" autocomplete="off" spellcheck="false" aria-label="Pool invite" style="width:100%"></textarea>
  <input type="file" id="spinvf" accept=".txt,text/plain" aria-label="Or choose the invite file" onchange="spInvFile(this)">
  <button class="btn" onclick="spInvSave(this)">Save invite</button> <small id="spinvm" role="status"></small></details>`;}
-function spInvFile(el){const f=el.files&&el.files[0];if(!f)return;f.text().then(t=>{document.getElementById('spinvt').value=t;}).catch(()=>{});}
+function spInvFile(el){const f=el.files&&el.files[0];if(!f)return;f.text().then(t=>{document.getElementById('spinvt').value=t;}).catch(()=>{const m=document.getElementById('spinvm');if(m)m.textContent='Could not read that file. Paste the invite line instead.';});}
 async function spInvSave(b){const t=document.getElementById('spinvt'),m=document.getElementById('spinvm');b.disabled=true;
- try{const r=await api('/app/api/act',{a:'friend_pool_invite',invite:t.value});m.textContent=r.msg||(r.ok?'Saved.':'That did not work.');if(r.ok)t.value='';}catch(e){m.textContent='Could not reach the app. Try again.';}b.disabled=false;}
+ try{const r=await api('/app/api/act',{a:'friend_pool_invite',invite:t.value});m.textContent=r.msg||(r.ok?'Saved.':'That did not work.');if(r.ok){t.value='';const f=document.getElementById('spinvf');if(f)f.value='';setTimeout(()=>load(S.view),600);}}catch(e){m.textContent='Could not reach the app. Try again.';}b.disabled=false;}
 function chchLine(){const a=S.set&&S.set.chooser_cuthedge;if(!a||!a.text)return '';
  return `<div class="srow" id="chchline"><div class="l"><small>${esc(a.text)}</small></div></div>`;}
 /* (#926) the line under the loss-cut switch: where the hold-back stands in plain words, with Undo and Freeze (or Resume). Own taps, own action. */
@@ -247,6 +248,7 @@ function renderSettings(){const m=$('#main');const d=S.set;if(!d){m.innerHTML=(S
    +tgl('live_cut_off','Turn off the live loss cut','A small share of picks may be cut before the half-game mark when their live chance is clearly under what a sale nets after fees; the share grows only as results come in, and your loss limit, daily cap and Pause always hold. Turn this on to go back to the half-game rule only.')
    +tgl('sell_retry_spring_off','Turn off the quick sale retry','A refused sale is tried again when the price or the game moves, after a short wait scaled to the spread, instead of the old fixed 5 and 10 minute waits. Turn this on to go back to the old waits.')
    +tgl('profit_line_off','Turn off the per-game profit line (the "1.5 times what you paid" rule)','Normally, when selling a live bet clearly beats waiting, the usual rule that a sale must be at least about 1.5 times what you paid is lowered toward what you paid: a little at first, and further only as the app\'s own results show it pays. A fresh score, the game under way, a two-sided price, never selling below what you paid, Pause and your limits always hold. Turn this on to go back to the fixed multiple.')
+   +tgl('harvest_evidence_off','Turn off the sell-record evidence for profit taking','Normally the profit harvest and the profit line judge how far to trust themselves from the app\'s own selling record once it has enough results (before that, from its loss-cutting record). A fresh score, the game under way, a two-sided price, never selling below what you paid, Pause and your limits always hold. Turn this on to go back to the old record.')
    +tgl('bars_spring_off','Turn off profit harvest (selling a live bet early for a profit)','Normally a live bet may be sold for a profit as soon as selling is clearly worth more than waiting, judged from how the game is going right now, and the app waits less between asking Kalshi for a price while the game is on. A fresh score, the game under way, a two-sided price, never selling below what you paid, Pause and your limits always hold. Turn this on to go back to the older, stricter rule that waits for a fixed win chance first.')
    +tgl('dd_split_gate_off','Turn off the double-down hold-back','When the settled add-on buys of doubled-down positions in a league lose money, a share of new double-downs there is held back (never added). Turn this on to remove the hold-back.')
    +tgl('lock_trail','Lock in a run-up','After the offer reaches 60% of the payout, sell if it drops 20% from its high, while still a profit',!v.auto_sell)

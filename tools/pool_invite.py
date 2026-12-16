@@ -83,7 +83,7 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description="Make a friend's invite to the private shared pool.")
     ap.add_argument("--name", required=True, help="a short label for the friend; it only names the deploy key on GitHub")
     ap.add_argument("--analyst-pubkey", required=True, help="the 64-hex PUBLIC key printed by pool_analyze.py --init-key")
-    ap.add_argument("--repo", default="peetah-138/combo-shared-pool")
+    ap.add_argument("--repo", required=True, help="the private pool repo as owner/name, e.g. peetah-138/combo-shared-pool")
     ap.add_argument("--out", help="where to write the invite (default ~/combo-pool-invite-<name>.txt, outside Desktop/Documents so iCloud does not copy the key); must not exist")
     ap.add_argument("--dry-run", action="store_true", help="make everything but do not call GitHub; writes nothing that stays")
     a = ap.parse_args(argv)
