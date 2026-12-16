@@ -242,7 +242,7 @@ curl -fsSL "$AT/watcher/combo_watcher.py" -o "$tmp/combo_watcher.py"
 # download never reaches the Mac.
 verify_fail() {
   rm -rf "$tmp"
-  say "ERROR: The downloaded files did not pass the safety check, so nothing was installed. This is usually a download that was cut short, or GitHub or your internet connection was still catching up. Wait a few minutes and run setup again. If it keeps happening, tell Pete."
+  say "ERROR: The downloaded files did not pass the safety check, so nothing was installed. This is usually a download that was cut short, or GitHub or your internet connection was still catching up. Wait a few minutes and run setup again. If it keeps happening, ask for help."
   exit 4
 }
 curl -fsSL "$AT/watcher/install_manifest.json" -o "$tmp/install_manifest.json" || verify_fail

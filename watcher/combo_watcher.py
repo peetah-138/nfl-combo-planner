@@ -1236,7 +1236,7 @@ class HubOdds:
                 self.H.store_open(os.path.join(HOME, "combo_history.db"))
             except Exception as err:
                 log("history off for the odds engine:", err)
-            self.H.console_note = lambda msg: log(msg)
+            self.H.console_note = lambda msg: (hd_count_error(msg), log(msg))   # (#1345) the digest counts this copy's error lines too (one row, written by the trading copy)
             self.H.TRADING_PAUSED = watcher_paused     # killer deals and standing orders: Pause read live
             if is_backup(DEP.get("conf")):
                 self.H.ROLE_BACKUP = True
@@ -6242,6 +6242,19 @@ def crypto_rec_loop(odds, every=10):
         time.sleep(every)
 
 
+HD_TRADER = {"eng": None}     # (#1345) the trading copy `E` (set in main): the ONE engine copy that writes the health digest
+
+
+def hd_count_error(msg):
+    """Measure only: count a console line that names an exception into the trading copy's digest (both copies' log overrides call this). Never raises."""
+    try:
+        e = HD_TRADER.get("eng")
+        if e is not None and hasattr(e, "hd_note_error"):
+            e.hd_note_error(msg)
+    except Exception:
+        pass
+
+
 def db_guard_loop(odds, every=60):
     """Hygiene only: watch the history file's size and the free disk, prune the measure-only recorders' tables harder and pause those recorders
     when a line is crossed, and hand freed space back in small slices (engine `dbg_*`, kill switch `dbguard_off`). Reads sizes and the free disk,
@@ -6253,8 +6266,9 @@ def db_guard_loop(odds, every=60):
             if hasattr(H, "dbg_tick"):
                 for line in (H.dbg_tick() or "").splitlines():
                     log(line)
-            if hasattr(H, "hd_tick"):                 # (#1340) the hourly health digest: counts only, one small row (kill switch health_digest_off)
-                H.hd_tick()
+            T = HD_TRADER.get("eng")                  # (#1345) the hourly health digest is written by the TRADING copy `E` only (its counters are the ones that move;
+            if T is not None and hasattr(T, "hd_tick"):   # the shadow copy's private module never ticks, so there are no double rows). Counts only, kill switch health_digest_off
+                T.hd_tick(dbg=getattr(H, "DBG", None))
         except Exception as err:
             log("history size guard skipped:", type(err).__name__)
         time.sleep(every)
@@ -7401,7 +7415,8 @@ def main():
     E.loading = lambda *a, **k: None
     E.notify = lambda msg: push(conf, msg.replace("Open the planner to confirm.", "Open the planner to cash out."),
                                 pause_button=bool(E.CFG.get("auto_sell")), click=trade_link(E, msg))
-    E.console_note = lambda msg: log(msg)
+    E.console_note = lambda msg: (hd_count_error(msg), log(msg))   # (#1345) the replacement must count error lines itself: the engine's own console_note is gone
+    HD_TRADER["eng"] = E
     E.auto_cash_checks = lambda: []        # no quotes on every combo; see estimate_offers
     E.set_league("nfl")                    # Live covers every sport; this only picks the main game list
     fetch_settings(conf, E)
