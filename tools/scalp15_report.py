@@ -30,7 +30,7 @@ HONEST FILL MODEL (queue position is unknown, so two models are always reported)
   time3m (3 minutes after entry) or stop5+time3m. `--exit settle` instead holds a never-exited hold position to settlement (win 1, lose 0, no exit fee).
 FEES (what was assumed): Kalshi quadratic taker fee = ceil(0.07 x N x P x (1-P) x 100) cents per ORDER of N contracts (rounded UP
   to the next cent, so small orders pay more per contract; `--contracts`, default 10). The 15-minute series report fee_type quadratic,
-  multiplier 1. A RESTING (maker) order is assumed to pay NO fee on this fee type (as read from the series metadata in CLAUDE.md);
+  multiplier 1. A RESTING (maker) order is assumed to pay NO fee on this fee type (as read from the series metadata in docs/claude/per-game-chooser-and-gate.md);
   `--maker-coef 0.0175` charges Kalshi's maker schedule as a sensitivity. The settlement itself pays no fee.
 
 SEARCH AND THE MULTIPLE-TESTING GUARD. The search is (state x mode x k x exit x level) = up to 10 x 2 x 20 x 6 x 99 = 237,600 cells (heavily correlated). A level cell is the level
