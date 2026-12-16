@@ -1666,13 +1666,19 @@ def hub_host_allowed(handler, conf):
 
 def cross_origin(handler):
     """True when a browser says this request came from another site: an Origin whose host is not the Host the request
-    was sent to (or the opaque 'null'), or Sec-Fetch-Site cross-site / same-site. Calls from the phone app, the proxy
+    was sent to (or the opaque 'null', unless Sec-Fetch-Site says same-origin), or Sec-Fetch-Site cross-site / same-site. Calls from the phone app, the proxy
     and curl send neither header and are not affected."""
     h = handler.headers
     origin = (h.get("Origin") or "").strip()
-    if origin and (origin.lower() == "null" or urllib_host(origin) != host_of(handler)):
+    site = (h.get("Sec-Fetch-Site") or "").strip().lower()
+    if origin.lower() == "null":
+        # The hub sends Referrer-Policy: no-referrer, so a browser sends 'Origin: null' on its own same-origin form POSTs
+        # (passcode sign-in, the old /act buttons). Accept that only when the browser also says same-origin: Sec-Fetch-Site
+        # is set by the browser and a web page cannot forge it. A sandboxed or cross-site 'null' never carries it.
+        return site != "same-origin"
+    if origin and urllib_host(origin) != host_of(handler):
         return True
-    return (h.get("Sec-Fetch-Site") or "").strip().lower() in ("cross-site", "same-site")
+    return site in ("cross-site", "same-site")
 
 
 def is_local(handler):

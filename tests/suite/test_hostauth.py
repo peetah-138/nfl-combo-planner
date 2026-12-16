@@ -166,6 +166,14 @@ ok("cross_origin: another host, null, cross-site and same-site are cross-origin"
    W.cross_origin(FakeH("a.ts.net", Origin="https://b.example")) and W.cross_origin(FakeH("a", Origin="null"))
    and W.cross_origin(FakeH("a", Sec_Fetch_Site="cross-site")) and W.cross_origin(FakeH("a", Sec_Fetch_Site="same-site"))
    and not W.cross_origin(FakeH("a", Sec_Fetch_Site="same-origin")) and not W.cross_origin(FakeH("a", Sec_Fetch_Site="none")))
+ok("cross_origin: Origin null is accepted ONLY with Sec-Fetch-Site same-origin",
+   not W.cross_origin(FakeH("a", Origin="null", Sec_Fetch_Site="same-origin"))
+   and not W.cross_origin(FakeH("a", Origin="null", Sec_Fetch_Site=" Same-Origin "))
+   and W.cross_origin(FakeH("a", Origin="null")) and W.cross_origin(FakeH("a", Origin="null", Sec_Fetch_Site="cross-site"))
+   and W.cross_origin(FakeH("a", Origin="null", Sec_Fetch_Site="same-site")) and W.cross_origin(FakeH("a", Origin="null", Sec_Fetch_Site="none"))
+   and W.cross_origin(FakeH("a", Origin="null", Sec_Fetch_Site="")))
+ok("cross_origin: a real foreign Origin stays refused even with Sec-Fetch-Site same-origin",
+   W.cross_origin(FakeH("a", Origin="https://evil.example", Sec_Fetch_Site="same-origin")))
 
 # ---- the hub
 s0 = socket.socket(); s0.bind(("127.0.0.1", 0)); HP = s0.getsockname()[1]; s0.close()
@@ -285,4 +293,41 @@ r = hub("POST", "/app/api/act?x=1", {"Cookie": f"cw={ck}", "X-CW": ck, "Origin":
 ok("hub: a cross-origin POST with a query string is still refused", r.status_code == 403)
 r = hub("GET", "/app/api/settings?lg=nba&u=/x", {"Cookie": f"cw={ck}", "X-CW": ck, "Origin": "http://evil.example"})
 ok("hub: a cross-origin API GET with a query string is refused", r.status_code == 403)
+# ---- Origin: null from the hub's own pages (Referrer-Policy: no-referrer makes browsers send it on same-origin form POSTs)
+FORM = {"Content-Type": "application/x-www-form-urlencoded", "X-Forwarded-For": "1.2.3.4"}
+def login_null(**extra):
+    return hub("POST", "/login", dict(FORM, Origin="null", **extra), data="pass=wrong-passcode")
+r = login_null(**{"Sec-Fetch-Site": "same-origin"})
+ok("hub: /login with Origin null + Sec-Fetch-Site same-origin reaches the normal login handling (not 403)",
+   r.status_code != 403 and r.status_code != 421 and "cw=" not in (r.headers.get("Set-Cookie") or ""))
+r = hub("POST", "/login", dict(FORM, Origin="null", **{"Sec-Fetch-Site": "same-origin"}), data="pass=pass1234")
+ok("hub: /login with Origin null + same-origin and the right passcode signs in", r.status_code in (200, 302, 303) and "cw=" in (r.headers.get("Set-Cookie") or ""))
+for label, extra in (("no Sec-Fetch-Site", {}), ("cross-site", {"Sec-Fetch-Site": "cross-site"}),
+                     ("same-site", {"Sec-Fetch-Site": "same-site"}), ("none", {"Sec-Fetch-Site": "none"})):
+    r = hub("POST", "/login", dict(FORM, Origin="null", **extra), data="pass=pass1234")
+    ok(f"hub: /login with Origin null and {label} is refused (403, no cookie)", r.status_code == 403 and "Set-Cookie" not in r.headers)
+r = hub("POST", "/login", dict(FORM, Origin="http://evil.example", **{"Sec-Fetch-Site": "same-origin"}), data="pass=pass1234")
+ok("hub: /login with a real foreign Origin is refused even claiming same-origin", r.status_code == 403 and "Set-Cookie" not in r.headers)
+# the old hub page's /act buttons post a form with the session cookie
+def act_null(**extra):
+    return hub("POST", "/act", {"Cookie": f"cw={ck}", "Content-Type": "application/x-www-form-urlencoded", "Origin": "null", **extra}, data="a=no_such_action")
+r = act_null(**{"Sec-Fetch-Site": "same-origin"})
+ok("hub: /act form POST with Origin null + same-origin passes the origin gate (not 403)", r.status_code != 403 and r.status_code != 421)
+for label, extra in (("no Sec-Fetch-Site", {}), ("cross-site", {"Sec-Fetch-Site": "cross-site"}), ("same-site", {"Sec-Fetch-Site": "same-site"})):
+    r = act_null(**extra)
+    ok(f"hub: /act form POST with Origin null and {label} is refused (403)", r.status_code == 403)
+# mutants: loosening the rule to accept any null must be noticed
+def loose_null(h):
+    o = (h.headers.get("Origin") or "").strip()
+    if o.lower() == "null": return False
+    return real_cross(h)
+real_cross = W.cross_origin
+mutant("hub accepts any Origin null", "cross_origin", loose_null,
+       lambda: hub("POST", "/login", dict(FORM, Origin="null"), data="pass=pass1234").status_code != 403)
+mutant("hub accepts Origin null with cross-site", "cross_origin", loose_null,
+       lambda: act_null(**{"Sec-Fetch-Site": "cross-site"}).status_code != 403)
+mutant("hub accepts Origin null with same-site", "cross_origin", loose_null,
+       lambda: hub("POST", "/login", dict(FORM, Origin="null", **{"Sec-Fetch-Site": "same-site"}), data="pass=pass1234").status_code != 403)
+mutant("hub refuses every Origin null", "cross_origin", lambda h: (h.headers.get("Origin") or "").strip().lower() == "null" or real_cross(h),
+       lambda: login_null(**{"Sec-Fetch-Site": "same-origin"}).status_code == 403)
 print("PASS" if not bad_n else "FAIL: %d checks failed" % len(bad_n))
