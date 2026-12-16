@@ -18564,6 +18564,7 @@ def settings_page(all_games, days, counts):
                         + switch("bars_spring_off", "Turn OFF the per-game profit harvest (otherwise a single bet that is live, on a fresh score and a two-sided book may be sold at a profit when the live win chance is clearly under what the sale nets after fees, even below the old 50% bar; the fixed 50% bar is the backup)")
                         + switch("profit_line_off", "Turn OFF the per-game profit line (otherwise, when the profit harvest already says selling a live single beats waiting, the usual 'at least 1.5 times what you paid' line is lowered toward what you paid, a little at first and further only as the app's own record earns it; the fixed multiple is the backup)")
                         + switch("harvest_evidence_off", "Turn OFF the sell-record evidence for the profit harvest (otherwise the harvest and the profit line judge how far to trust themselves from the app's own selling record once that has enough results; the loss-cut record is the backup)")
+                        + switch("refused_tol_off", "Turn OFF the small price give on refused profit sales (otherwise a profit sale whose offer is refused as too low may be taken anyway when the offer is within 2, 4 or 8 percent of the bar, but only in a league whose own record proves it pays, a few times a day at most; turned off, a refused offer is just retried as before)")
                         + switch("dd_split_gate_off", "Turn OFF the double-down hold-back (otherwise a share of new double-downs is held back in leagues where the settled add-on buys lose)")
                         + switch("chooser_doubledown", "Per-game double down in Full auto (off until you turn it on; needs Full auto and Auto cash-out; only in leagues whose own record for it has clearly beaten holding)")
                         + f"<div class='srow'><div class='muted'>{html.escape(chooser_dd_view().get('text') or '')}</div></div>"
@@ -42628,7 +42629,7 @@ def spring_brake_view():
 
 # ---- (harvest ramp evidence, the #1319 follow-up; #1266's margin brake already exists above) The harvest margin (`harvest_cond`) and the profit-line ramp (`profit_line_floor`)
 # scaled their trust by the loss-cut record (`lv_evidence`). They now read the SELL record (`chooser_live_fraction(league, "SELL")`, the rows scoring SELL against HOLD), but only
-# once that league's own SELL record has HV['min_n'] episodes and is fresh; until then the loss-cut record stands exactly as before. The same shrink, bounds, spring-brake extra
+# once that league's SELL record (its own table, or the pooled table when pooled evidence is on) has HV['min_n'] episodes and is fresh; until then the loss-cut record stands exactly as before. The same shrink, bounds, spring-brake extra
 # and every guard are unchanged. Kill switch `harvest_evidence_off` (default False = on; True, junk, unreadable settings, the backup copy or the bars spring off = the old evidence).
 HV = {"min_n": 20}
 
@@ -42640,7 +42641,7 @@ def harvest_evid_on():
 
 def sell_evidence(league, now=None):
     """0..1 evidence for the harvest and the profit-line ramp: the league's SELL record mapped like `lv_evidence` (0 at the day-one share, 1 on a strict gate), but only once that
-    league's own SELL record holds HV['min_n'] episodes and is fresh; otherwise (thin, missing, stale, switch off, error) the loss-cut record `lv_evidence`. Memory read."""
+    league's SELL record (its own table, or the pooled table when pooled evidence is on) holds HV['min_n'] episodes and is fresh; otherwise (thin, missing, stale, switch off, error) the loss-cut record `lv_evidence`. Memory read."""
     try:
         if harvest_evid_on():
             now = now or time.time()

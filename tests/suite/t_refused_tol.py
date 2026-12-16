@@ -328,4 +328,4 @@ for other in ("watcher/combo_watcher.py",):
     ws = open(os.path.join(os.environ["REPO"], other)).read()
     ok("the watcher never reads the shadow columns (%s)" % other, not re.search(r"would_[248]\b|refused_tol(?!_off)", ws))
 sp = [f for f in os.listdir(os.path.join(os.environ["REPO"], "watcher", "spa"))]
-ok("the web app never reads them", not any(re.search(r"would_[248]\b|refused_tol", open(os.path.join(os.environ["REPO"], "watcher", "spa", f), errors="ignore").read()) for f in sp))
+ok("the web app never reads them", not any(re.search(r"would_[248]\b|refused_tol(?!_off)", open(os.path.join(os.environ["REPO"], "watcher", "spa", f), errors="ignore").read()) for f in sp))

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Make one friend's invite to the private shared pool (docs/SHARED_POOL.md, "Inviting a friend"). Run it on Pete's Air, which is logged in to GitHub (`gh`).
 
-  python3 tools/pool_invite.py --name friend --analyst-pubkey <64 hex printed by pool_analyze.py --init-key> [--out FILE] [--repo OWNER/NAME] [--dry-run]
+  python3 tools/pool_invite.py --name friend --analyst-pubkey <64 hex printed by pool_analyze.py --init-key> --repo OWNER/NAME [--out FILE] [--dry-run]
 
 What it does, in order (any failure stops it and writes no invite file):
   1. makes a fresh ed25519 keypair in a private temp folder (ssh-keygen, no passphrase);
