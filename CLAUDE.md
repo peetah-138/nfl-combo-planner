@@ -244,7 +244,7 @@ or the bars spring = off or the old behaviour) is wired in **all six places**, o
   repeated 2026-11-20: "Release on your own"):** that session may release whenever there is enough green in develop,
   without asking each time. All other gates still apply: code review and security review on the release diff, green
   checks, matching versions, screenshots to Pete for visual changes, no new automatic money movement without his opt-in.
-- **Version numbers** are unchanged: `YYYY.MM.DD.N`, currently `2026.12.16.207`. Each release bumps N (N keeps
+- **Version numbers** are unchanged: `YYYY.MM.DD.N`, currently `2026.12.16.208`. Each release bumps N (N keeps
   counting up, it isn't reset) in all three places, which must match: `VERSION` in
   `nfl_combo_planner.py`, `WATCHER_VERSION` in `watcher/combo_watcher.py`, and `version.txt`. Only the release PR
   bumps it; feature PRs don't.
@@ -285,7 +285,9 @@ or the bars spring = off or the old behaviour) is wired in **all six places**, o
    directly. `develop` must be fully merged and green.
 2. Bump the version in all three places (see above) on a short `chore/release-…` branch, PR into `develop`,
    squash-merge once `checks` is green. If any installer file changed (see the decisions above), rebuild
-   `Combo-Watcher.zip` in the same PR.
+   `Combo-Watcher.zip` in the same PR. Then run `python3 tools/build_friend_zip.py` (after the version bump; it rewrites
+   `watcher/install_manifest.json` and `Combo-Watcher-Friend.zip`); `--check` is the gate: CI runs it on PRs into `main`,
+   and a stale manifest makes every install, repair and hub update stop with exit 4.
 3. **Fold `docs/changes/*.md` (every file but `README.md`) into `docs/claude/release-notes.md` and `ROADMAP.md`**: each as
    (or inside) an "Added in release <version> (folded from docs/changes)" section at the top of release-notes.md, in the same style, following its `ROADMAP:` lines (add/remove items), then delete those files in
    the same release PR.
