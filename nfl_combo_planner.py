@@ -65721,7 +65721,7 @@ def _pa_note(rec, now, why, counts=None, pushed=None):
 
 
 def _pa_tool_ok(tool, root, name="pool_analyze.py"):
-    """The analysis tool (or, for the Pool setup panel, its sibling pool_invite.py: `name`) is trusted only if: a real file (no link) named pool_analyze.py, owned by this user, not writable by group or others, in a folder
+    """The analysis tool (or, for the Pool setup panel, its sibling pool_invite.py) is trusted only if: a real file (no link) whose name is `name` (default pool_analyze.py), owned by this user, not writable by group or others, in a folder
     that is also ours and not group/other-writable (and no link), and NOT inside the pool folder or the pool home (anyone who can write the pool must not
     be able to swap the program that signs for it)."""
     try:
@@ -65937,12 +65937,25 @@ def pp_phone_on():
 
 def pp_save(st):
     """Save the panel's small state file (owner-only). Raises on a failed write so a switch is never reported as changed when it was not."""
-    path = os.path.join(HERE, PP_STATE)
-    save_json(path, st, strict=True)
+    pp_write_private(os.path.join(HERE, PP_STATE), st)
+
+
+def pp_write_private(path, data):
+    """Atomic JSON write whose temp file is created 0600 from the start (O_EXCL, never a link), so no moment exists when it is readable by others. Raises on failure."""
+    tmp = "%s.%d.%d.tmp" % (path, os.getpid(), threading.get_ident())
     try:
-        os.chmod(path, 0o600)
-    except OSError:
-        pass
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(data, f)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, path)
+    except Exception:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+        raise
 
 
 def pp_gate(local):
@@ -65999,8 +66012,11 @@ def pp_note(name, local):
 
 def _pp_env():
     """A minimal environment: no tokens, no inherited settings, no ssh agent; only what python, git, gh and ssh-keygen need."""
-    return {"PATH": "/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin:/usr/local/bin", "HOME": os.path.expanduser("~"), "LANG": "C.UTF-8", "GIT_TERMINAL_PROMPT": "0",
-            "GH_PROMPT_DISABLED": "1", "NO_COLOR": "1"}
+    env = {"PATH": "/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin:/usr/local/bin", "HOME": os.path.expanduser("~"), "LANG": "C.UTF-8", "GIT_TERMINAL_PROMPT": "0",
+           "GH_PROMPT_DISABLED": "1", "NO_COLOR": "1"}
+    if os.environ.get("TMPDIR"):          # the invite tool's temp folder (ssh-keygen scratch) must be the user's private one, not /tmp
+        env["TMPDIR"] = os.environ["TMPDIR"]
+    return env
 
 
 def pp_run(argv, timeout):
@@ -66015,14 +66031,16 @@ def pp_run(argv, timeout):
         out, _ = proc.communicate(timeout=timeout)
         return proc.returncode, out or ""
     except subprocess.TimeoutExpired:
-        try:
-            os.killpg(proc.pid, signal.SIGKILL)
-        except Exception:
-            pass
-        try:
-            proc.communicate(timeout=10)
-        except Exception:
-            pass
+        for sig, wait in ((signal.SIGTERM, 5), (signal.SIGKILL, 10)):       # a short grace period lets the tool clean up its temp files before the hard kill
+            try:
+                os.killpg(proc.pid, sig)
+            except Exception:
+                pass
+            try:
+                proc.communicate(timeout=wait)
+                break
+            except Exception:
+                continue
         return 124, ""
 
 
@@ -66135,11 +66153,7 @@ def _pp_write_conf(pub, tool):
         d["analysis_tool"] = tool
     if not isinstance(d.get("analysis_key"), str) or not d["analysis_key"].strip():
         d["analysis_key"] = os.path.expanduser(PP_KEY)
-    save_json(path, d, strict=True)
-    try:
-        os.chmod(path, 0o600)
-    except OSError:
-        pass
+    pp_write_private(path, d)
     return True
 
 
@@ -66182,22 +66196,29 @@ def pp_make_key(local):
     return {"ok": True, "public_key": pub, "msg": ("Made the signing key and saved its public half. " if made else "Found your signing key and saved its public half. ") + "The private key never leaves this Mac."}
 
 
-def pp_approve_ask(pid):
-    """Step one of approving: check the id and hold it for the second tap. Nothing is changed yet."""
+def pp_approve_ask(pid, local=False):
+    """Step one of approving: check the id and hold it for the second tap (bound to who asked: the Mac or a phone). Nothing is changed yet. Limited to 10 asks an hour."""
     if not isinstance(pid, str) or not PP_PSEUDO.fullmatch(pid):
         return {"ok": False, "msg": "That doesn't look like an install id (16 letters and digits, 0-9 and a-f). Check it against the one on your friend's screen."}
-    nonce = os.urandom(12).hex()
-    PP["confirm"] = {"id": pid, "nonce": nonce, "exp": time.time() + PP["ttl"]}
+    now = time.time()
+    with PP["lock"]:
+        PP["asks"] = [t for t in PP.get("asks", []) if 0 <= now - t < PP["window"]]
+        if len(PP["asks"]) >= 2 * PP["per_hour"]:
+            return {"ok": False, "msg": "Too many tries this hour. Try again later."}
+        PP["asks"].append(now)
+        nonce = os.urandom(12).hex()
+        PP["confirm"] = {"id": pid, "nonce": nonce, "exp": now + PP["ttl"], "via": bool(local)}
     return {"ok": True, "id": pid, "nonce": nonce, "msg": "Check this id is the one on your friend's screen, then confirm."}
 
 
 def pp_approve(pid, nonce, local):
     import hmac
-    c = PP["confirm"]
-    PP["confirm"] = {}                      # one use: a second try needs a new first tap
+    with PP["lock"]:
+        c = PP["confirm"]
+        PP["confirm"] = {}                  # read and cleared together under the lock: one use even with two requests at once
     if not isinstance(pid, str) or not PP_PSEUDO.fullmatch(pid):
         return {"ok": False, "msg": "That doesn't look like an install id."}
-    if not (isinstance(nonce, str) and c and isinstance(c.get("nonce"), str) and hmac.compare_digest(nonce.encode("utf-8", "replace"), c["nonce"].encode()) and c.get("id") == pid and time.time() < c.get("exp", 0)):
+    if not (isinstance(nonce, str) and c and isinstance(c.get("nonce"), str) and hmac.compare_digest(nonce.encode("utf-8", "replace"), c["nonce"].encode()) and c.get("id") == pid and c.get("via") == bool(local) and time.time() < c.get("exp", 0)):
         return {"ok": False, "msg": "That confirmation ran out. Tap the id again, check it, then confirm."}
     tool, _ = pp_tools()
     if not tool:
@@ -66233,7 +66254,7 @@ def pp_invite(name, local):
         return {"ok": False, "msg": "Make the signing key first (step 3). Nothing was changed."}
     if not repo:
         return {"ok": False, "need_person": True, "msg": "This Mac's pool address isn't a GitHub repository, so I can't make an invite. This needs someone at the Air. Nothing was changed."}
-    if not pp_gh_ok(0.0 if PP["runner"] is None else None):
+    if not pp_gh_ok():
         return {"ok": False, "need_person": True, "msg": "GitHub isn't signed in on the Air. Signing in needs someone at the Air (the Terminal command is in the Pool runbook). Nothing was changed."}
     out_path = os.path.join(os.path.expanduser("~"), "combo-pool-invite-%s.txt" % name)
     if os.path.lexists(out_path):
@@ -66241,6 +66262,8 @@ def pp_invite(name, local):
     if not pp_rate_take():
         return {"ok": False, "msg": "That's the limit for this hour (%d steps). Try again later." % PP["per_hour"]}
     rc, out = pp_run([sys.executable, "-I", inv, "--name", name, "--analyst-pubkey", pub, "--repo", repo], PP["invite_timeout"])
+    if rc == 124:
+        return {"ok": False, "need_person": True, "msg": "The invite took too long and was stopped. GitHub may already hold a key for it. Open the pool repo on GitHub, Settings, Deploy keys, and delete the one named combo-pool-%s if it is there, then try again." % name}
     if rc != 0 or not PP_NOTE_INV.search(out or "") or not _pa_regular(out_path, private=True):
         if "is registered on GitHub but" in (out or ""):
             return {"ok": False, "msg": "GitHub accepted a key but the invite file couldn't be written. Open the pool repo on GitHub, Settings, Deploy keys, delete the one named combo-pool-%s, then try again." % name}
@@ -66264,7 +66287,7 @@ def pp_act(d, local):
         if a == "pool_make_key":
             return pp_make_key(local)
         if a == "pool_approve_ask":
-            return pp_approve_ask(d.get("id"))
+            return pp_approve_ask(d.get("id"), local)
         if a == "pool_approve":
             return pp_approve(d.get("id"), d.get("nonce"), local)
         if a == "pool_invite":

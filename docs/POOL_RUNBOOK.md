@@ -19,7 +19,7 @@ Goal: Pete's Air and one friend share anonymous "what worked" numbers through a 
 
 ## Pete, from the phone (Pool setup panel)
 Settings, shared pool section, has a **Pool setup** panel that does steps 2, 3, 4 and 7 above for you, as fixed steps only (never a generic command).
-- It is **off for phones by default**. Open Settings on the Air itself and turn on **Allow Pool setup from my phone**; only the Air can turn it on (a phone can turn it off). The kill switch **Turn off the Pool setup panel** switches the whole panel off everywhere.
+- It is **off for phones by default**. Open Settings on the Air itself and turn on **Allow Pool setup from my phone**; only the Air can turn it on (a phone can turn it off). The kill switch **Turn off the Pool setup panel** switches the whole panel off everywhere, but it is a synced setting a phone can flip, so it is a brake only; the phone switch (only the Air can turn it on) is the real lock.
 - The panel shows a checklist (tools folder found, GitHub signed in, key made, ...): yes/no answers only, never a key.
 - **Make the signing key** never replaces an existing key, saves only the PUBLIC key into the pool settings and points the nightly check at the checkout's tool. **Approve** shows the install id and needs a second tap. **Make invite** writes `~/combo-pool-invite-<name>.txt` on the Air and shows only that place, never the contents.
 - Still needs a person at the Air: put the checkout in the home folder (step 1), `gh auth login` (the panel says so when GitHub is not signed in), turning on the nightly host switch, and moving the invite file to your friend (step 6).

@@ -241,6 +241,20 @@ def E_():
     ok("E a failed tool run is reported as not done and leaks nothing", r["ok"] is False and SECRET not in everything(r))
     fk.approve_ok = True
     a = E.pp_act({"a": "pool_approve_ask", "id": PID}, True)
+    ok("E a Mac-made confirmation can't be used by a phone", E.pp_act({"a": "pool_approve", "id": PID, "nonce": a["nonce"]}, False)["ok"] is False)
+    for _ in range(12):
+        r = E.pp_act({"a": "pool_approve_ask", "id": PID}, False)
+    ok("E asking is rate-limited", r["ok"] is False)
+    import threading
+    E.PP["asks"] = []
+    a = E.pp_act({"a": "pool_approve_ask", "id": PID}, False); res = []
+    ts = [threading.Thread(target=lambda: res.append(E.pp_act({"a": "pool_approve", "id": PID, "nonce": a["nonce"]}, False)["ok"])) for _ in range(6)]
+    [t.start() for t in ts]; [t.join() for t in ts]
+    ok("E two requests at once: only one approval runs", res.count(True) == 1)
+    ok("E temp files are made 0600 from the start", "O_EXCL" in func_src("pp_write_private") and "0o600" in func_src("pp_write_private"))
+    ok("E timeout asks politely first", "SIGTERM" in func_src("pp_run") and "TMPDIR" in func_src("_pp_env"))
+    E.PP["asks"] = []
+    a = E.pp_act({"a": "pool_approve_ask", "id": PID}, True)
     ok("E the opt-in off still lets the Mac approve", E.pp_gate(True) is None and a["ok"])
 
 
