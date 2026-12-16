@@ -71,6 +71,7 @@ CFG = {
     "crypto_rec_off": False,   # KILL SWITCH for the crypto minute recorder (MEASURE ONLY): default False = recording ON; True, junk or an unreadable settings file = no request, no row. About once a minute (faster near expiry) Kalshi's public bid/ask/size for BTC and ETH threshold markets beside the public Coinbase spot price, to measure whether cryptofair's fair price beats the market after fees; nothing decides from it.
     "altcrypto_rec_off": False,   # KILL SWITCH for the Solana/XRP ladder recorder (MEASURE ONLY, issue #1279): default False = recording ON; True, junk or an unreadable settings file = no request, no row
     "dbguard_off": False,   # KILL SWITCH for the history size guard (HYGIENE, issue #1307): default False = guard ON (prunes the measure-only recorders harder and pauses them when the history or the free disk crosses a line); True, junk or an unreadable settings file = guard off (no pause, no extra pruning, no reclaim). Never touches trading.
+    "health_digest_off": False,   # KILL SWITCH for the hourly health digest (MEASURE ONLY, issue #1340): default False = one small counters-only row an hour in the history file (kept 14 days); True, junk or an unreadable settings file = no row is written. Never touches trading.
     "xvenue_rec_off": False,   # KILL SWITCH for the cross-venue price recorder (MEASURE ONLY, issue #1308): default False = recording ON; True, junk or an unreadable settings file = no request, no row. Kalshi bid/ask/mid beside Polymarket's public price and the sportsbook and sharp lines the app already holds, to measure whether another venue leads or beats Kalshi after fees; nothing decides from it.
     "polymarket_shadow": True,   # record-only Kalshi vs Polymarket price log (public read-only data; nothing decides from it); false = off
     "nonsports_shadow": True,   # paper-only Bitcoin daily / weekly gas ladder log (public Kalshi prices + settled result; no orders, nothing decides from it); false = off
@@ -342,7 +343,7 @@ PRIMARY_SPORTS = ("nfl", "nba", "nhl", "ncaaf")        # on the sport picker; th
 def sport_rule(ticker, key, default):
     """A betting rule for the sport this pick is in (e.g. soccer's draw-aware thresholds)."""
     return (LEAGUES.get(ticker_sport(ticker)) or LG()).get(key, default)
-SHARED_KEYS = ("fast_score_off", "friend_auto_off", "fullslate", "look_ahead_off", "ltt_sizing_off", "pooled_gate_off", "hedge_share_off", "kalshi_key_id", "odds_key", "bankroll", "auto_cash", "cash_every", "ride", "tp_follow", "tp_auto", "tp_ladder", "watcher_code", "auto_sell", "auto_cap", "flex_sell", "flex_learn", "flex_backstop", "auto_hedge", "hedge_cap", "prefer_hedge", "size_auto", "notify_value", "notify_price", "notify_cash", "notify_news", "killer_mode", "maker_mode", "hub_ui", "refresh_secs", "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "panel_live", "line_model", "tp_v2", "panel_rank_dollars", "idea_bar_strict", "smart_buy_gate", "ideas_shown", "knobs_live", "learned_guards", "mkt_hold", "stop_loss_mode", "overlap_guard", "overlap_n", "overlap_pct", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "resting_take_profit", "resting_all_off", "hold_veto_live", "slate_manage_live", "refused_tol_off", "dd_split_gate", "dd_split_gate_off", "slate_feed_off", "slate_manage_live_off", "live_posterior_off", "live_cut_off", "sell_retry_spring_off", "bars_spring_off", "profit_line_off", "harvest_evidence_off", "single_nudge_off", "evidence_pacing_off", "cell_skip_off", "balance_prio_off", "bal_share_off", "guard_merge_off", "guard_share_off", "shared_pool_off", "pool_analysis_off", "pool_analysis_host", "thin_edge_record_off", "crypto_rec_off", "altcrypto_rec_off", "xvenue_rec_off", "dbguard_off")
+SHARED_KEYS = ("fast_score_off", "friend_auto_off", "fullslate", "look_ahead_off", "ltt_sizing_off", "pooled_gate_off", "hedge_share_off", "kalshi_key_id", "odds_key", "bankroll", "auto_cash", "cash_every", "ride", "tp_follow", "tp_auto", "tp_ladder", "watcher_code", "auto_sell", "auto_cap", "flex_sell", "flex_learn", "flex_backstop", "auto_hedge", "hedge_cap", "prefer_hedge", "size_auto", "notify_value", "notify_price", "notify_cash", "notify_news", "killer_mode", "maker_mode", "hub_ui", "refresh_secs", "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "panel_live", "line_model", "tp_v2", "panel_rank_dollars", "idea_bar_strict", "smart_buy_gate", "ideas_shown", "knobs_live", "learned_guards", "mkt_hold", "stop_loss_mode", "overlap_guard", "overlap_n", "overlap_pct", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "resting_take_profit", "resting_all_off", "hold_veto_live", "slate_manage_live", "refused_tol_off", "dd_split_gate", "dd_split_gate_off", "slate_feed_off", "slate_manage_live_off", "live_posterior_off", "live_cut_off", "sell_retry_spring_off", "bars_spring_off", "profit_line_off", "harvest_evidence_off", "single_nudge_off", "evidence_pacing_off", "cell_skip_off", "balance_prio_off", "bal_share_off", "guard_merge_off", "guard_share_off", "shared_pool_off", "pool_analysis_off", "pool_analysis_host", "thin_edge_record_off", "crypto_rec_off", "altcrypto_rec_off", "xvenue_rec_off", "dbguard_off", "health_digest_off")
 
 
 def next_league():
@@ -4167,6 +4168,7 @@ def acct_stats_note(kind, now=None):
                     print("full account reads this hour (counts): sent guard {guard}, since {since}, background {bg}; shared from the other copy {borrow}; "
                           "overlap base from the sizing read {overlap_fb}, none in bounds {overlap_none}; guard reads merged into an in-flight read {merged}".format(**{k: BAL_SHARE_STATS.get(k, 0) for k in ("guard", "since", "bg", "borrow", "overlap_fb", "overlap_none", "merged")})
                           + ("; background callers: " + ", ".join(f"{k} {v}" for k, v in top) if top else ""), flush=True)
+            hd_bank()                                        # (#1340) measure only: keep this hour's counts for the health digest before they reset
             for v in BAL_REQ.values():
                 v[:] = [0, 0]
             for k in BAL_SHARE_STATS:
@@ -5701,6 +5703,7 @@ def in_pythonista():
 
 def console_note(msg):
     """Print only when not running in Pythonista's window (keeps the console hidden)."""
+    hd_note_error(msg)                                # (#1340) measure only: counts lines that name an exception
     if not in_pythonista():
         print(msg)
 
@@ -14051,7 +14054,7 @@ def autosell_pass():
 # ---- the Raspberry Pi watcher (see watcher/combo_watcher.py) ----
 NTFY = "https://ntfy.sh"
 WATCHER_SYNCED = ("fast_score_off", "friend_auto_off", "hedge_share_off", "bankroll", "ride", "tp_follow", "tp_auto", "tp_ladder", "refresh_secs", "auto_sell", "auto_cap",
-                  "flex_sell", "flex_learn", "flex_backstop", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "fullslate", "look_ahead_off", "ltt_sizing_off", "pooled_gate_off", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "resting_take_profit", "resting_all_off", "hold_veto_live", "slate_manage_live", "refused_tol_off", "dd_split_gate", "dd_split_gate_off", "slate_feed_off", "slate_manage_live_off", "live_posterior_off", "live_cut_off", "sell_retry_spring_off", "bars_spring_off", "profit_line_off", "harvest_evidence_off", "single_nudge_off", "evidence_pacing_off", "cell_skip_off", "balance_prio_off", "bal_share_off", "guard_merge_off", "guard_share_off", "shared_pool_off", "pool_analysis_off", "pool_analysis_host", "thin_edge_record_off", "crypto_rec_off", "altcrypto_rec_off", "xvenue_rec_off", "dbguard_off", "learned_guards", "mkt_hold",
+                  "flex_sell", "flex_learn", "flex_backstop", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "fullslate", "look_ahead_off", "ltt_sizing_off", "pooled_gate_off", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "resting_take_profit", "resting_all_off", "hold_veto_live", "slate_manage_live", "refused_tol_off", "dd_split_gate", "dd_split_gate_off", "slate_feed_off", "slate_manage_live_off", "live_posterior_off", "live_cut_off", "sell_retry_spring_off", "bars_spring_off", "profit_line_off", "harvest_evidence_off", "single_nudge_off", "evidence_pacing_off", "cell_skip_off", "balance_prio_off", "bal_share_off", "guard_merge_off", "guard_share_off", "shared_pool_off", "pool_analysis_off", "pool_analysis_host", "thin_edge_record_off", "crypto_rec_off", "altcrypto_rec_off", "xvenue_rec_off", "dbguard_off", "health_digest_off", "learned_guards", "mkt_hold",
                   "auto_hedge", "hedge_cap", "prefer_hedge", "notify_value", "notify_price", "notify_cash", "notify_news",
                   "killer_mode", "maker_mode", "accept_pct", "size_min", "size_max", "budget", "include_live", "live_min",
                   "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "panel_live", "line_model",
@@ -18575,6 +18578,7 @@ def settings_page(all_games, days, counts):
                         + switch("crypto_rec_off", "Turn OFF the crypto price recorder (otherwise the app notes, about once a minute, Kalshi's public buy and sell prices for the Bitcoin and Ether above-or-below markets beside the public Bitcoin and Ether price, only to measure whether any gap survives fees; it never buys, sells or changes a limit, and stores nothing about your account)")
                         + switch("altcrypto_rec_off", "Turn OFF the Solana and XRP price recorder (otherwise the app notes, about every minute and a half, Kalshi's public buy and sell prices for the Solana and XRP above-or-below markets beside the public Solana and XRP price, only to measure whether any gap survives fees; it never buys, sells or changes a limit, and stores nothing about your account)")
                         + switch("dbguard_off", "Turn OFF the history size guard (otherwise, when the saved price history gets very large or the Mac runs low on free space, the price recorders keep a shorter history and then pause until there is room; it never touches buying, selling, your limits or your account)")
+                        + switch("health_digest_off", "Turn OFF the hourly health note (otherwise the app saves one small row an hour of plain counts, such as how many balance requests Kalshi slowed down, so the dev Mac can check a night afterwards; no balances, amounts or names, kept 14 days; it never touches buying, selling, your limits or your account)")
                         + switch("xvenue_rec_off", "Turn OFF the cross-venue price recorder (otherwise the app notes, every few minutes around each game, Kalshi's buy and sell prices beside Polymarket's public price and the sportsbook lines it already holds, only to measure whether another venue leads or beats Kalshi after fees; it never buys, sells or changes a limit)")
                         + switch("shared_pool_off", "Turn OFF sharing (otherwise this planner and the other one swap anonymous what-worked counts, per league and bet type, plus public-market prices; nothing about your account, money, bets or who you are ever leaves, and the pooled numbers can only make Full auto leave out more losing bet types, never buy more)")
                         + switch("pool_analysis_off", "Turn OFF the nightly pool analysis (otherwise, on the one computer set as the analysis host, a low-priority job runs once a day: it reads the shared pool's counts, signs the day's analysis and puts it back for both planners; with this on it never runs and the last analysis simply expires; it can only make Full auto leave out more losing bet types)")
@@ -24106,6 +24110,7 @@ def sizing_base(balance=None, save=True):
     except (TypeError, ValueError):
         bal = None
     if bal is None:
+        hd_count("sizing_blocked")                    # (#1340) measure only: the panel could not be sized (counts only)
         if not SIZING_TOLD.get("no_balance"):
             SIZING_TOLD["no_balance"] = True
             print("panel sizing: your Kalshi balance couldn't be read, so no panel bet is sized or bought until it can",
@@ -51961,7 +51966,8 @@ def _dbg_specs():
             ("c15_result", "close_ts", C15["keep_days"], None, ""),
             ("c15_tob", "ts", C15["scalp_keep_days"], C15["scalp_max_rows"], " and src = 'live'"),
             ("thin_edge", "ts", TEE["keep_days"], TEE["max_rows"], ""),
-            ("xvenue", "ts", XVE["keep_days"], XVE["max_rows"], ""))
+            ("xvenue", "ts", XVE["keep_days"], XVE["max_rows"], ""),
+            ("health_digest", "ts", HD["keep_days"], HD["max_rows"], ""))
 
 
 def _dbg_batch(table, where, args):
@@ -52136,6 +52142,176 @@ def dbg_view():
                 "since": DBG.get("since") or 0}
     except Exception:
         return {"level": 0, "text": ""}
+
+
+# ================================================================ Hourly health digest (measure only; issue #1340)
+# The console tail the dev Mac can read holds only the last ~500 lines, so an overnight trend (the hourly "balance requests (sent/429)" lines, the size
+# guard, errors) is gone by morning. This keeps ONE small row an hour in the history file: COUNTS ONLY (never a balance, an amount, a price, a ticker, a
+# name or a key), kept 14 days, listed in `_dbg_specs` so the size guard prunes it too. Read it with `tools/read_prod_logs.py --digest 24h`.
+# Nothing here is read by anything that decides: the counters are incremented from a few places that already had the number (the hourly account-read
+# line, `sizing_base` when it cannot size, `console_note`, the uncaught-exception hooks) and the tick only reads them, the sale log (counts) and the free disk.
+# A row is written at start (kind 'start', so a restart is visible even if the process lived under an hour) and then every hour (kind 'hour'). Kill switch
+# `health_digest_off` (default False = on; True, junk or an unreadable settings file = no row). Written from the guard's own low-priority thread.
+HD = {"keep_days": 14, "max_rows": 600, "every": 3600.0,
+      "boot": time.time(), "since": 0.0, "last_at": 0.0, "started": False, "hooked": False, "rows": 0, "errs": 0,
+      "acc": {}, "base": {}, "cnt": {"errors": 0, "sizing_blocked": 0}}
+HD_ERR_RX = re.compile(r"Traceback|\b[A-Za-z]+(?:Error|Exception)\b")
+
+
+def hd_on():
+    """The digest is allowed: kill switch `health_digest_off` reads a clean False/missing. True, junk or unreadable settings = off."""
+    try:
+        return kill_allows("health_digest_off") is True
+    except Exception:
+        return False
+
+
+def hd_count(name, n=1):
+    """Add to one of the digest's own counters. Never raises, returns nothing."""
+    try:
+        HD["cnt"][name] = HD["cnt"].get(name, 0) + n
+    except Exception:
+        pass
+
+
+def hd_note_error(msg):
+    """Called by console_note: count a line that names a Traceback or an exception type. The text is not kept."""
+    try:
+        if HD_ERR_RX.search(msg if isinstance(msg, str) else str(msg)):
+            HD["cnt"]["errors"] = HD["cnt"].get("errors", 0) + 1
+    except Exception:
+        pass
+
+
+def _hd_live():
+    """The live (not yet banked) counters as one flat dict of whole numbers."""
+    out = {}
+    for who, v in BAL_REQ.items():
+        out[f"bal_{who}_sent"], out[f"bal_{who}_429"] = v[0], v[1]
+    for k, v in BAL_SHARE_STATS.items():
+        out[f"share_{k}"] = v
+    for k in ("sent", "cache", "waited", "guard"):
+        out[f"acct_{k}"] = ACCT_STATS.get(k, 0)
+    return out
+
+
+def hd_bank():
+    """Called right before the hourly account-read line resets its counters: add them to a running total so the digest never loses them."""
+    try:
+        acc = HD["acc"]
+        for k, v in _hd_live().items():
+            acc[k] = acc.get(k, 0) + v
+    except Exception:
+        pass
+
+
+def hd_totals():
+    """Every counter's total since this process started: the banked part plus what is in the live counters now. Counts only."""
+    out = dict(HD["acc"])
+    try:
+        for k, v in _hd_live().items():
+            out[k] = out.get(k, 0) + v
+        out.update(HD["cnt"])
+    except Exception:
+        pass
+    return out
+
+
+def hd_disk_bucket(free_mb):
+    """A coarse free-disk label (never an exact number)."""
+    if free_mb is None:
+        return "unknown"
+    for top, name in ((1200, "<1.2GB"), (2500, "1.2-2.5GB"), (5000, "2.5-5GB"), (20000, "5-20GB")):
+        if free_mb < top:
+            return name
+    return "20GB+"
+
+
+def hd_fills(since, until):
+    """(sales, loss cuts) written to the sale log in [since, until): counts of rows with result 'sold'. 0, 0 when the table is not there."""
+    try:
+        with _SLOCK:
+            rows = STORE["db"].execute("select why, count(*) from sell_log where result = 'sold' and ts >= ? and ts < ? group by why", (since, until)).fetchall()
+        cuts = sum(n for w, n in rows if str(w or "").lower().startswith("cut"))
+        return sum(n for _, n in rows) - cuts, cuts
+    except Exception:
+        return 0, 0
+
+
+def hd_install():
+    """Chain the uncaught-exception hooks (main thread and other threads) so each one is counted. The old hook still runs. Once."""
+    if HD["hooked"]:
+        return
+    HD["hooked"] = True
+    try:
+        old_sys, old_thr = sys.excepthook, getattr(threading, "excepthook", None)
+
+        def sys_hook(*a):
+            hd_count("errors")
+            return old_sys(*a)
+        sys.excepthook = sys_hook
+        if old_thr is not None:
+            def thr_hook(args):
+                hd_count("errors")
+                return old_thr(args)
+            threading.excepthook = thr_hook
+    except Exception:
+        pass
+
+
+def hd_table():
+    store_x("create table if not exists health_digest(id integer primary key autoincrement, ts real, kind text, boot real, span real, data text)")
+    store_x("create index if not exists health_digest_ts on health_digest(ts)")
+
+
+def hd_row(now):
+    """The counts for one 'hour' row: what happened since the last row (a dict of whole numbers and one short label). Never raises."""
+    tot = hd_totals()
+    base = HD["base"]
+    d = {k: max(0, v - base.get(k, 0)) for k, v in tot.items() if isinstance(v, (int, float))}
+    for k in ("bal_sizing_sent", "bal_sizing_429", "bal_full_sent", "bal_full_429", "bal_other_sent", "bal_other_429", "errors", "sizing_blocked"):
+        d.setdefault(k, 0)
+    d["sells"], d["cuts"] = hd_fills(HD["since"] or HD["boot"], now)
+    d["guard_level"] = DBG.get("level", 0) if dbg_on() else 0
+    free = DBG.get("free")
+    if free is None:
+        try:
+            free = shutil.disk_usage(os.path.dirname(os.path.abspath(STORE.get("path") or "."))).free / 1048576
+        except Exception:
+            free = None
+    d["disk"] = hd_disk_bucket(free)
+    HD["base"] = {k: v for k, v in tot.items() if isinstance(v, (int, float))}
+    return d
+
+
+def hd_tick(now=None):
+    """One step, called about every minute by the guard's thread: the first call writes a 'start' row, then one 'hour' row each HD['every'] seconds.
+    Kill switch off or no history file: nothing is written. Returns the row's data (a dict) when one was written, else None. Never raises."""
+    try:
+        now = time.time() if now is None else now
+        hd_install()
+        if not hd_on() or not STORE.get("db"):
+            return None
+        first = not HD["started"]
+        if not first and now - HD["last_at"] < HD["every"]:
+            return None
+        hd_table()
+        if first:
+            d = {"guard_level": DBG.get("level", 0) if dbg_on() else 0}
+        else:
+            d = hd_row(now)
+        span = 0.0 if first else now - (HD["since"] or HD["boot"])
+        done = store_x("insert into health_digest(ts, kind, boot, span, data) values(?,?,?,?,?)",
+                       (now, "start" if first else "hour", HD["boot"], span, json.dumps(d, sort_keys=True)))
+        if done is None:
+            HD["errs"] += 1
+            return None
+        HD.update(started=True, last_at=now, since=HD["boot"] if first else now, rows=HD["rows"] + 1)   # the first hour row counts from the start
+        store_x("delete from health_digest where ts < ?", (now - HD["keep_days"] * 86400,))
+        return d
+    except Exception:
+        HD["errs"] += 1
+        return None
 
 
 def _hours_to(legs):
