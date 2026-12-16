@@ -3647,10 +3647,16 @@ def gf_take(rec):
         raise rec["err"]                                                     # the leader's failure is the joiner's failure: fail closed
     if rec["fail"]:
         bal_share_note("merged")
-        return copy.deepcopy(rec["res"])
+        try:
+            return copy.deepcopy(rec["res"])
+        except Exception:                                                    # cannot snapshot the failed answer: send our own read
+            return None
     if not rec["ok"] or ACCT_SHARE["gen"] != rec["gen"] or money_seen() != rec["money"]:
         return None
-    value = copy.deepcopy(rec["res"])
+    try:
+        value = copy.deepcopy(rec["res"])
+    except Exception:                                                        # cannot snapshot the leader's answer: send our own read (fail closed)
+        return None
     if rec["owner"] is not _SHARE_ME:                                       # the other copy read it: this copy's own cache and positions memory take it too
         try:
             pos = copy.deepcopy(rec["pos"])
@@ -18564,7 +18570,7 @@ def settings_page(all_games, days, counts):
                         + switch("bars_spring_off", "Turn OFF the per-game profit harvest (otherwise a single bet that is live, on a fresh score and a two-sided book may be sold at a profit when the live win chance is clearly under what the sale nets after fees, even below the old 50% bar; the fixed 50% bar is the backup)")
                         + switch("profit_line_off", "Turn OFF the per-game profit line (otherwise, when the profit harvest already says selling a live single beats waiting, the usual 'at least 1.5 times what you paid' line is lowered toward what you paid, a little at first and further only as the app's own record earns it; the fixed multiple is the backup)")
                         + switch("harvest_evidence_off", "Turn OFF the sell-record evidence for the profit harvest (otherwise the harvest and the profit line judge how far to trust themselves from the app's own selling record once that has enough results; the loss-cut record is the backup)")
-                        + switch("refused_tol_off", "Turn OFF the small price give on refused profit sales (otherwise a profit sale whose offer is refused as too low may be taken anyway when the offer is within 2, 4 or 8 percent of the bar, but only in a league whose own record proves it pays, a few times a day at most; turned off, a refused offer is just retried as before)")
+                        + switch("refused_tol_off", "Turn OFF accepting a slightly lower offer on refused profit sales (otherwise a profit sale whose offer is refused as too low may be taken anyway when the offer is within 2, 4 or 8 percent of the app's minimum price, but only when the league's own record, blended with the pooled all-leagues record, shows it pays, up to about ten times a day per league; turned off, a refused offer is just retried as before)")
                         + switch("dd_split_gate_off", "Turn OFF the double-down hold-back (otherwise a share of new double-downs is held back in leagues where the settled add-on buys lose)")
                         + switch("chooser_doubledown", "Per-game double down in Full auto (off until you turn it on; needs Full auto and Auto cash-out; only in leagues whose own record for it has clearly beaten holding)")
                         + f"<div class='srow'><div class='muted'>{html.escape(chooser_dd_view().get('text') or '')}</div></div>"
@@ -64570,6 +64576,13 @@ def sp_transport(conf=None):
             return True, {}
         ks = sp_key_state()
         if ks == "none":
+            try:
+                with open(os.path.join(sp_home(), "known_hosts"), encoding="utf-8") as f:
+                    was_keyed = f.read(2000) == SP_GH_HOST      # only a key that worked here ever wrote this file: the invite's key is gone (hand-deleted)
+            except OSError:
+                was_keyed = False
+            if was_keyed:
+                return False, {"why": "pool key missing"}        # fail closed with a clear note, never a silent fall back to the user's own login
             return True, {}
         if ks != "ok":
             return False, {}
@@ -64709,6 +64722,9 @@ def _sp_invite_apply(text):
                 os.unlink(ko)
             except OSError:
                 pass
+        if os.path.isdir(ko) and not os.path.islink(ko):
+            return False, ("Couldn't save the invite: there is a folder named " + SP_KEY_FILE + ".old next to the app's files, and it is in the way. "
+                           "Move or delete that folder, then paste the invite again. Nothing was changed.")
         return False, "Couldn't save the invite on this Mac. Nothing was changed."
     if had_old:
         try:
@@ -64843,7 +64859,7 @@ def sp_sync(now=None, exp=None):
         if conf["remote"]:
             tok, tx = sp_transport(conf)
             if not tok:
-                st["why"] = "the pool key file is not usable"      # fail closed: no fall back to any other login
+                st["why"] = tx.get("why") or "the pool key file is not usable"      # fail closed: no fall back to any other login
                 return st
             if not sp_git_ready():
                 st["why"] = "needs Apple's developer tools (one-time install)"
@@ -65123,7 +65139,7 @@ def sp_view(now=None):
         else:
             text = "Sharing is on. No pooled numbers are in use right now, so only your own results count."
         prob = st.get("problem") if on and isinstance(st.get("problem"), str) else ""
-        return {"on": on, "linked": linked, "text": text, "problem": prob, "invite": bool(not linked or sp_key_state() == "bad"),
+        return {"on": on, "linked": linked, "text": text, "problem": prob, "invite": bool(not linked or sp_key_state() == "bad" or prob == "pool key missing" or sp_transport(conf)[1].get("why") == "pool key missing"),
                 "gave": {"at": g.get("at"), "sent": bool(g.get("sent")), "cells": g.get("cells") or [], "ticks": g.get("ticks") or 0, "games": g.get("games") or 0,
                          "week_cells": sum(h.get("cells", 0) for h in hist), "week_ticks": sum(h.get("ticks", 0) for h in hist)},
                 "got": {"at": r.get("at"), "installs": pk["installs"] if pk else 0, "cells_in_pack": len(pk["cells"]) if pk else 0, "skips": skips,
