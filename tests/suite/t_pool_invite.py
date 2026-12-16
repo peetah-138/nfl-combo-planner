@@ -196,8 +196,13 @@ def D():
     keyed(); E.sp_transport(); os.unlink(os.path.join(E.HERE, E.SP_KEY_FILE))
     ok("D a key file that WAS in use and is now hand-deleted: refused with a 'pool key missing' note, never the machine's own login",
        E.sp_transport() == (False, {"why": "pool key missing"}) and E.sp_key_state() == "none")
-    keyed(); E.sp_transport(); os.unlink(os.path.join(E.HERE, E.SP_KEY_FILE)); os.environ.pop("SSH_AUTH_SOCK", None)
-    ok("D the same on a Mac with no ssh agent: the pool problem line says the key is missing", E.sp_transport()[1].get("why") == "pool key missing")
+    keyed(); E.sp_transport(); os.unlink(os.path.join(E.HERE, E.SP_KEY_FILE)); _agent = os.environ.pop("SSH_AUTH_SOCK", None)
+    try:
+        ok("D the same on a Mac with no ssh agent: the pool problem line says the key is missing", E.sp_transport()[1].get("why") == "pool key missing")
+    finally:
+        if _agent is not None:
+            os.environ["SSH_AUTH_SOCK"] = _agent
+    ok("D after a hand-deletion the view offers the invite box again (a friend can recover without Terminal)", E.sp_view(NOW)["invite"] is True)
     keyed(mode=0o644); ok("D ssh pool with a loose key file: refused, not a silent fall back", E.sp_transport() == (False, {}))
     h = fresh(); json.dump({"dir": tempfile.mkdtemp()}, open(os.path.join(h, "combo_sharedpool.json"), "w")); ok("D folder pool: unchanged", E.sp_transport() == (True, {}))
     # the git runner: network calls with a transport use only that ssh command, and no agent or login helper

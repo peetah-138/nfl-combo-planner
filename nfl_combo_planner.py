@@ -3647,7 +3647,10 @@ def gf_take(rec):
         raise rec["err"]                                                     # the leader's failure is the joiner's failure: fail closed
     if rec["fail"]:
         bal_share_note("merged")
-        return copy.deepcopy(rec["res"])
+        try:
+            return copy.deepcopy(rec["res"])
+        except Exception:                                                    # cannot snapshot the failed answer: send our own read
+            return None
     if not rec["ok"] or ACCT_SHARE["gen"] != rec["gen"] or money_seen() != rec["money"]:
         return None
     try:
@@ -65136,7 +65139,7 @@ def sp_view(now=None):
         else:
             text = "Sharing is on. No pooled numbers are in use right now, so only your own results count."
         prob = st.get("problem") if on and isinstance(st.get("problem"), str) else ""
-        return {"on": on, "linked": linked, "text": text, "problem": prob, "invite": bool(not linked or sp_key_state() == "bad"),
+        return {"on": on, "linked": linked, "text": text, "problem": prob, "invite": bool(not linked or sp_key_state() == "bad" or prob == "pool key missing" or sp_transport(conf)[1].get("why") == "pool key missing"),
                 "gave": {"at": g.get("at"), "sent": bool(g.get("sent")), "cells": g.get("cells") or [], "ticks": g.get("ticks") or 0, "games": g.get("games") or 0,
                          "week_cells": sum(h.get("cells", 0) for h in hist), "week_ticks": sum(h.get("ticks", 0) for h in hist)},
                 "got": {"at": r.get("at"), "installs": pk["installs"] if pk else 0, "cells_in_pack": len(pk["cells"]) if pk else 0, "skips": skips,
