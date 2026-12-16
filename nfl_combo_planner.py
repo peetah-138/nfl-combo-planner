@@ -64900,16 +64900,42 @@ def _sp_invite_apply(text):
 
 
 SP_INVITE_LOCK = threading.Lock()
+SP_BUSY_MSG = "Another invite save is in progress. Wait a moment and try again."
 
 
 def sp_invite_apply(text):
-    """Serialised front door of the invite save: the page's server handles requests on several threads, and two overlapping saves could end with an
-    ssh config and no key (= the user's own ssh login would be used). A second save while one runs is refused, never queued."""
+    """Serialised front door of the invite save. Two layers, because two saves overlapping could end with an ssh config and no key (= the user's own
+    ssh login would be used): a thread lock (the page's server handles requests on several threads) and an exclusive file lock `combo_sharedpool.lock`
+    (two processes can overlap for a moment: the old and the new web app during a restart). The only caller is the web app's local-only
+    `friend_pool_invite` action (the watcher loop, the sync and the phone never call it), so this is belt and braces. A second save while one runs is
+    refused, never queued. A lock file that can't be opened safely refuses the save (nothing changed); a platform with no `fcntl` keeps the thread lock."""
     if not SP_INVITE_LOCK.acquire(blocking=False):
-        return False, "Another invite save is in progress. Wait a moment and try again."
+        return False, SP_BUSY_MSG
+    fd = None
     try:
+        try:
+            import fcntl
+            import stat as _stat
+        except ImportError:
+            fcntl = None
+        if fcntl is not None:
+            try:
+                fd = os.open(os.path.join(HERE, "combo_sharedpool.lock"), os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0), 0o600)
+                if not _stat.S_ISREG(os.fstat(fd).st_mode):
+                    raise OSError("lock is not a normal file")
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                return False, SP_BUSY_MSG
+            except OSError:
+                print("shared pool: invite not saved (lock unavailable)", flush=True)
+                return False, "Couldn't save the invite on this Mac. Nothing was changed."
         return _sp_invite_apply(text)
     finally:
+        if fd is not None:
+            try:
+                os.close(fd)                       # closing drops the flock
+            except OSError:
+                pass
         SP_INVITE_LOCK.release()
 
 
@@ -65026,8 +65052,26 @@ def sp_sync(now=None, exp=None):
                 if not ok:
                     st["why"] = "can't reach the pool"
                     return st
-            elif tx:
-                _sp_git(["remote", "set-url", "origin", conf["remote"]], repo)       # an invite can change the address of an existing copy
+            else:
+                got, cur = _sp_git(["config", "--get", "remote.origin.url"], repo)     # the STORED address (get-url applies the user's url.*.insteadOf rewrites, so it would never match)
+                if got and cur.strip() and cur.strip() != conf["remote"]:
+                    # A different pool (a new invite): the old copy holds ANOTHER repo's history, so pulling would fail for good or, worse, a push would carry
+                    # the old pool's commits into the new one. Set it aside, clone the new pool fresh, and send our own files there again.
+                    side = repo + ".stale"
+                    shutil.rmtree(side, ignore_errors=True)
+                    os.rename(repo, side)
+                    ok, msg = _sp_git(["clone", "--", conf["remote"], repo], sp_home(), 180, tx)
+                    if not ok:
+                        shutil.rmtree(repo, ignore_errors=True)
+                        os.rename(side, repo)           # keep the old copy; the next sync sees the same change and tries again
+                        st["why"] = "can't reach the pool"
+                        return st
+                    shutil.rmtree(side, ignore_errors=True)
+                    s1 = sp_state()
+                    s1["delivered"] = []
+                    sp_state_save(s1)
+                elif tx:
+                    _sp_git(["remote", "set-url", "origin", conf["remote"]], repo)       # same address or not readable: set it (the old behaviour)
             ok, _ = _sp_git(["pull", "--rebase", "--autostash"], repo, 120, tx)
             if not ok and _sp_git(["rev-parse", "--verify", "-q", "HEAD"], repo)[0]:    # a failed pull is fatal unless the pool is still empty
                 st["why"] = "can't reach the pool"
@@ -65285,6 +65329,11 @@ def sp_view(now=None):
         pk = sp_pack(now) if on else None
         skips = sorted(({"type": k[0], "league": k[1], "n": v[0]} for k, v in sp_skip_cells(now).items()), key=lambda x: (x["league"], x["type"]))
         linked = bool(conf["remote"] or conf["dir"])
+        # The invite box is offered when there is no pool, or an ssh pool's key file is unusable or was hand-deleted. Worked out from the key file as it is NOW (never from
+        # the saved `problem` text, which lingers until the next sync and would keep the box up after a good save), and only for an ssh pool (a key means nothing to an
+        # https or folder pool).
+        ssh_pool = bool(SP_SSH_REMOTE.match(conf["remote"]))
+        need_invite = (not linked) or (ssh_pool and (sp_key_state() == "bad" or sp_transport(conf)[1].get("why") == "pool key missing"))
         why = r.get("why") if r.get("ok") is False and isinstance(r.get("why"), str) else ""
         if not on:
             text = "Sharing is off: nothing leaves this computer and the other planners' numbers are not used."
@@ -65295,13 +65344,13 @@ def sp_view(now=None):
         else:
             text = "Sharing is on. No pooled numbers are in use right now, so only your own results count."
         prob = st.get("problem") if on and isinstance(st.get("problem"), str) else ""
-        return {"on": on, "linked": linked, "text": text, "problem": prob, "invite": bool(not linked or sp_key_state() == "bad" or prob == "pool key missing" or sp_transport(conf)[1].get("why") == "pool key missing"),
+        return {"on": on, "linked": linked, "text": text, "problem": prob, "invite": need_invite,
                 "gave": {"at": g.get("at"), "sent": bool(g.get("sent")), "cells": g.get("cells") or [], "ticks": g.get("ticks") or 0, "games": g.get("games") or 0,
                          "week_cells": sum(h.get("cells", 0) for h in hist), "week_ticks": sum(h.get("ticks", 0) for h in hist)},
                 "got": {"at": r.get("at"), "installs": pk["installs"] if pk else 0, "cells_in_pack": len(pk["cells"]) if pk else 0, "skips": skips,
                         "held_back": why, "valid_until": pk["valid_until"] if pk else None}}
     except Exception:
-        return {"on": False, "linked": False, "text": "", "gave": {}, "got": {}}
+        return {"on": False, "linked": False, "text": "", "invite": False, "gave": {}, "got": {}}
 
 
 def sp_note_problem(r):
