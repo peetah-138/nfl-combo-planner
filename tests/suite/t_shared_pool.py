@@ -533,7 +533,7 @@ def H():
     ex = E.sp_export(NOW); st = E.sp_sync(NOW, ex)
     ok("H cells-only sync (no ticks folder) really pushes and says sent", st["sent"] is True and any(x.startswith("contrib/") for x in tree(bare, g)), (st, tree(bare, g)))
     ok("H the card says sent only then", E.sp_view(NOW)["gave"]["sent"] is True)
-    m = mutated("sp_sync", 'paths = [x + "/" + pseudo for x in ("contrib", "ticks") if os.path.isdir(os.path.join(root, x, pseudo))]', 'paths = [x + "/" + pseudo for x in ("contrib", "ticks")]')
+    m = mutated("sp_sync", 'paths = [x + "/" + pseudo for x in ("contrib", "ticks", "xhold") if os.path.isdir(os.path.join(root, x, pseudo))]', 'paths = [x + "/" + pseudo for x in ("contrib", "ticks", "xhold")]')
     bare, g = repo(False); ex = E.sp_export(NOW); st = m(NOW, ex) if m else {}
     ok("H mutant (add a path that does not exist) is caught: it fails to send", m is not None and st.get("sent") is False and tree(bare, g) == ["README"], st)
     bare, g = repo(True); ex = E.sp_export(NOW); st = E.sp_sync(NOW, ex)

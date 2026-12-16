@@ -7,9 +7,10 @@
   `ROADMAP.md`. A new file never conflicts with anyone else's.
 - **Only a rule or decision change edits `CLAUDE.md` directly** (a hard rule, the Git workflow, Pete's standing
   decisions, how work is done). Say so in the PR description. These are rare; a product change is not one.
-- **The release owner folds the files into `CLAUDE.md` / `ROADMAP.md` during the release** (into the matching product
-  section, in the same style) and deletes them in the same PR, then back-merges as usual. Until a file is folded, it
-  is the truth for what it describes: `CLAUDE.md` plus the files in this folder is the whole brief.
+- **The release owner folds the files into `docs/claude/release-notes.md` and `ROADMAP.md` during the release** (a new
+  "Added in release <version> (folded from docs/changes)" section at the top of release-notes.md, in the same style) and
+  deletes them in the same PR, then back-merges as usual. Until a file is folded, it is the truth for what it
+  describes: `CLAUDE.md`, the topic docs under `docs/claude/` and the files in this folder are the whole brief.
 - Do not put anything here that must never be committed (keys, key IDs, topics, emails, settings, history). The repo
   is public.
 
@@ -22,7 +23,7 @@ what is isolated from the money paths, and the tests.
 ```markdown
 # <Short title> (issue #N)
 
-**Section:** <where it belongs in CLAUDE.md: e.g. "Fair prices and data", "Selling", "Live page", "Build page", "Results page">
+**Section:** <which topic doc under docs/claude/ it relates to, and where in it: e.g. "Fair prices and data", "Selling", "Live page", "Build page", "Results page">
 
 <What shipped / what changed in the product. Behaviour first, then the names (`function`, `setting`, table, file),
 the numbers and thresholds, what it never touches (Pause, caps, rule 8, selling...), and the tests that cover it
