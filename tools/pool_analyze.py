@@ -32,6 +32,11 @@ CAP_N = 300          # one install's bets in one cell never count for more than 
 CAP_DAYS = 90
 CAP_TICK_ROWS = 20000  # per tick file, per install, for coverage counts
 MAX_AGE_DAYS = 14    # an install's newest cells file older than this is ignored whole (that install then counts for nothing): stale numbers must not be renewed by every nightly run
+XH_TOP = ("schema", "kind", "pseudo", "day", "cells")
+XH_CELL_F = ("league", "cat", "band", "side", "n", "wins", "days", "sum_c", "sum_c2")
+XH_BANDS = ("fav", "long")       # the contract bought costs 90-98 cents (fav) or 2-10 cents (long); see the engine's SP_XH_BANDS
+XH_INFLATE = 1.5                 # same widening as the engine's SP["inflate"]: day clusters are not visible in counts
+XH_Z = 1.645                     # one-sided 95%
 MIN_INSTALLS = 2     # a cell can only be called "agreed losing" with at least this many distinct APPROVED installs holding 20+ bets in it
 
 
@@ -71,6 +76,89 @@ def clean_cells_file(raw, pseudo, now):
         return out
     except Exception:
         return None
+
+
+def clean_xhold_file(raw, pseudo, now):
+    """MEASURE-ONLY extreme-price shadow cells of one install's file (same strictness as `clean_cells_file`: ANY unknown field, bad number or impossible sum
+    and the whole file is ignored), else None. Cents per contract AFTER the one-leg taker fee; counts and cents only."""
+    try:
+        if not isinstance(raw, dict) or set(raw) != set(XH_TOP) or raw["kind"] != "xhold" or raw["schema"] != SCHEMA:
+            return None
+        if raw["pseudo"] != pseudo:      # the folder name must be the file's own id
+            return None
+        day = raw["day"]
+        if not isinstance(day, str) or not DAY.match(day):
+            return None
+        t_day = time.mktime(time.strptime(day, "%Y-%m-%d"))
+        if t_day > now + 2 * 86400 or t_day < now - MAX_AGE_DAYS * 86400:
+            return None
+        if not isinstance(raw["cells"], list) or len(raw["cells"]) > 500:
+            return None
+        out = []
+        for c in raw["cells"]:
+            if not isinstance(c, dict) or set(c) != set(XH_CELL_F) or not isinstance(c["league"], str) or not LEAGUE.match(c["league"]) \
+                    or not isinstance(c["cat"], str) or not LEAGUE.match(c["cat"]) or c["band"] not in XH_BANDS or c["side"] not in ("yes", "no"):
+                return None
+            n, w, d = num(c["n"], 1, 10 ** 7, True), num(c["wins"], 0, 10 ** 7, True), num(c["days"], 1, 400, True)
+            s, q = num(c["sum_c"], -10 ** 9, 10 ** 9), num(c["sum_c2"], 0, 10 ** 11)
+            if None in (n, w, d, s, q) or w > n or d > n or not (abs(s) <= 100 * n and q <= 10000 * n and q * n >= s * s - 1e-6):
+                return None
+            out.append({"league": c["league"], "cat": c["cat"], "band": c["band"], "side": c["side"], "n": n, "wins": w, "days": d, "s": s, "q": q})
+        return out
+    except Exception:
+        return None
+
+
+def read_xhold(pool, now, known=None):
+    """({pseudo: (day, cells)}, bad_count) from `xhold/<pseudo>/<day>.json`. Read-only, approved installs only, newest valid file per install. A folder
+    older analyzers never read: this data can never reach the signed pack or the cell skip."""
+    known = set(known or ())
+    newest, bad = {}, 0
+    for pseudo in sorted(list_dir(pool, ["xhold"])):
+        if not PSEUDO.match(pseudo) or pseudo not in known:
+            continue
+        for fn in sorted(list_dir(pool, ["xhold", pseudo]))[-MAX_FILES:]:
+            try:
+                data = read_in(pool, ["xhold", pseudo], fn, MAX_BYTES) if fn.endswith(".json") else None
+                if data is None or len(data) > MAX_BYTES:
+                    bad += 1
+                    continue
+                raw = json.loads(data.decode("utf-8"))
+                day = fn[:-5]
+                cells = clean_xhold_file(raw, pseudo, now) if DAY.match(day) and isinstance(raw, dict) and raw.get("day") == fn[:-5] else None
+            except Exception:
+                cells = None
+            if cells is None:
+                bad += 1
+                continue
+            prev = newest.get(pseudo)
+            if prev is None or day > prev[0]:
+                newest[pseudo] = (day, cells)
+    return newest, bad
+
+
+def xhold_cells(newest):
+    """Pooled shadow cells per (league, cat, band, side): n, wins, days, installs, mean net cents per contract after the fee, and the one-sided 95% LOWER bound
+    (normal approximation on the summed counts, se widened by XH_INFLATE; a per-install weight cap like `pool_cells`). Descriptive: nothing decides from it."""
+    g = {}
+    for pseudo, (_d, cells) in newest.items():
+        for c in cells:
+            x = g.setdefault((c["league"], c["cat"], c["band"], c["side"]), {"n": 0, "wins": 0, "s": 0.0, "q": 0.0, "days": 0, "ids": set()})
+            share = min(1.0, CAP_N / c["n"])        # one install never outweighs the rest (same cap as the cells' pooling)
+            x["n"] += int(round(c["n"] * share)); x["wins"] += int(round(c["wins"] * share)); x["s"] += c["s"] * share; x["q"] += c["q"] * share
+            x["days"] = max(x["days"], min(c["days"], CAP_DAYS))
+            x["ids"].add(pseudo)
+    out = []
+    for (lg, cat, band, side), x in sorted(g.items()):
+        n = x["n"]
+        if n < 1:
+            continue
+        mean = x["s"] / n
+        var = max(0.0, (x["q"] - n * mean * mean) / (n - 1)) if n > 1 else 0.0
+        se = math.sqrt(var / n) * XH_INFLATE
+        out.append({"league": lg, "cat": cat, "band": band, "side": side, "n": n, "wins": x["wins"], "days": x["days"], "installs": len(x["ids"]),
+                    "mean_c": round(mean, 3), "lcb95_c": round(mean - XH_Z * se, 3)})
+    return out
 
 
 def _read_fd(fd, limit):
@@ -151,13 +239,13 @@ def git(args, cwd, timeout=180):
     return r.returncode == 0, ((r.stdout or "") + (r.stderr or ""))[-300:]
 
 
-def write_pack(pool, blob):
+def write_pack(pool, blob, name="analysis_pack.json"):
     """Write pack/analysis_pack.json: through directory fds (refuses a symlinked or non-folder `pack`), a fresh temp file created O_EXCL|O_NOFOLLOW, then a
     rename over the target (never writes through a link or a hard link). True when written."""
     dfd = dir_fd(pool, ["pack"], create=True)
     if dfd is None:
         return False
-    tmp = ".analysis_pack.tmp-%d" % os.getpid()
+    tmp = ".%s.tmp-%d" % (name.rsplit(".", 1)[0], os.getpid())
     try:
         try:
             os.unlink(tmp, dir_fd=dfd)
@@ -168,7 +256,7 @@ def write_pack(pool, blob):
             f.write(blob)
             f.flush()
             os.fsync(f.fileno())
-        os.rename(tmp, "analysis_pack.json", src_dir_fd=dfd, dst_dir_fd=dfd)
+        os.rename(tmp, name, src_dir_fd=dfd, dst_dir_fd=dfd)
         return True
     except OSError:
         return False
@@ -405,6 +493,12 @@ def main(argv=None):
     for c in body["cells"]:
         print("RESULT pool_cell %s %s n=%d days=%d installs=%d mean=%+.2f%% se=%.2f%% agree=%s" % (c["league"], c["type"], c["n"], c["days"], c["installs"],
                                                                                               c["mean"] * 100, c["se"] * 100, c["agree"]))
+    xnew, xbad = read_xhold(a.pool, now, known)
+    xc = xhold_cells(xnew)
+    print("RESULT xhold_pack installs=%d cells=%d files_ignored=%d" % (len(xnew), len(xc), xbad))
+    for c in xc:
+        print("RESULT xhold_cell %s %s %s %s n=%d days=%d installs=%d wins=%d mean=%+.2fc lcb95=%+.2fc" % (c["league"], c["cat"], c["band"], c["side"], c["n"], c["days"],
+                                                                                                        c["installs"], c["wins"], c["mean_c"], c["lcb95_c"]))
     if a.dry_run:
         return 0
     if not a.key:
@@ -415,8 +509,10 @@ def main(argv=None):
         print("RESULT pool_pack ERROR refused: the pack folder is missing, a link, or not writable")
         return 1
     print("RESULT pool_pack written")
+    if xc and write_pack(a.pool, json.dumps({"kind": "xhold_report", "built": int(now), "cells": xc}, sort_keys=True).encode("utf-8"), name="xhold_report.json"):
+        print("RESULT xhold_report written")       # unsigned, informational, outside the signed pack: nothing in the planner reads it
     if a.push and is_repo:
-        for cmd in (["add", "--", "pack/analysis_pack.json"], ["commit", "-m", "analysis pack"], ["push", "origin", "HEAD"]):
+        for cmd in (["add", "--", "pack/analysis_pack.json"] + (["pack/xhold_report.json"] if xc else []), ["commit", "-m", "analysis pack"], ["push", "origin", "HEAD"]):
             ok, _ = git(cmd, a.pool)
             if not ok and cmd[0] != "commit":
                 print("RESULT pool_pack PUSH FAILED at " + cmd[0])

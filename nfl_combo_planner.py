@@ -64226,8 +64226,14 @@ SP_DAY = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 SP_HEX = re.compile(r"^[0-9a-f]+$")
 SP_REMOTE = re.compile(r"^(https://github\.com/[\w.\-]+/[\w.\-]+|git@github\.com:[\w.\-]+/[\w.\-]+|file:///[\w./\-]+|/[\w./\-]+)$")
 # The allow-list: exactly these fields, per kind of file. Anything else is dropped on the way out (and refused on the way in).
-SP_TOP = {"cells": ("schema", "kind", "pseudo", "day", "cells"), "ticks": ("schema", "kind", "pseudo", "day", "ticks", "games")}
+SP_TOP = {"cells": ("schema", "kind", "pseudo", "day", "cells"), "ticks": ("schema", "kind", "pseudo", "day", "ticks", "games"),
+          "xhold": ("schema", "kind", "pseudo", "day", "cells")}
 SP_CELL_F = ("type", "league", "n", "wins", "days", "sum_r", "sum_r2")
+# MEASURE-ONLY evidence (#1339 follow-up, docs/changes/measure-extreme-hold-maker-taker.md): the extreme-price hold-to-settlement shadow. Its own file kind
+# and pool folder (`xhold/`), NEVER mixed into `cells` (so an older analyzer, the signed pack, `sp_skip_cells` and `cell_table` never see it).
+SP_XH_CELL_F = ("league", "cat", "band", "side", "n", "wins", "days", "sum_c", "sum_c2")
+SP_XH_BANDS = {"fav": (90, 98), "long": (2, 10)}      # whole cents of the price of the contract that would be BOUGHT
+SP_XH_SIDES = ("yes", "no")
 SP_TICK_F = ("t", "league", "game", "mk", "bid", "ask")
 SP_GAMEROW_F = ("t", "league", "game", "sa", "sb", "per", "clk")
 SP_PACK_TOP = ("schema", "kind", "built", "valid_until", "pool_hash", "installs", "cells", "coverage")
@@ -64347,6 +64353,22 @@ def sp_clean_cell(c):
         return None
 
 
+def sp_clean_xh_cell(c):
+    """One extreme-price shadow cell rebuilt field by field, or None. Cents per contract AFTER the fee, per bet within -100..+100, so the sums are bounded."""
+    try:
+        lg, cat, band, side = c.get("league"), c.get("cat"), c.get("band"), c.get("side")
+        n, w, d = sp_num(c.get("n"), 1, 10 ** 7, True), sp_num(c.get("wins"), 0, 10 ** 7, True), sp_num(c.get("days"), 1, 400, True)
+        s, q = sp_num(c.get("sum_c"), -10 ** 9, 10 ** 9), sp_num(c.get("sum_c2"), 0, 10 ** 11)
+        if not isinstance(lg, str) or not SP_LEAGUE.match(lg) or not isinstance(cat, str) or not SP_LEAGUE.match(cat) or band not in SP_XH_BANDS \
+                or side not in SP_XH_SIDES or None in (n, w, d, s, q) or w > n or d > n:
+            return None
+        if not (abs(s) <= 100 * n and q <= 10000 * n and q * n >= s * s - 1e-6):     # the sums must be possible for n bets: no forged sums
+            return None
+        return {"league": lg, "cat": cat, "band": band, "side": side, "n": n, "wins": w, "days": d, "sum_c": s, "sum_c2": q}
+    except Exception:
+        return None
+
+
 def sp_clean_tick(t):
     try:
         ts, bid, ask = sp_num(t.get("t"), 1e9, 4e9, True), sp_num(t.get("bid"), 0, 100), sp_num(t.get("ask"), 0, 100)
@@ -64389,6 +64411,8 @@ def sp_clean_batch(raw):
         out = {"schema": SP["schema"], "kind": kind, "pseudo": pseudo, "day": day}
         if kind == "cells":
             out["cells"] = [c for c in (sp_clean_cell(x) for x in (raw.get("cells") or [])[:SP["cells_max"]]) if c]
+        elif kind == "xhold":
+            out["cells"] = [c for c in (sp_clean_xh_cell(x) for x in (raw.get("cells") or [])[:SP["cells_max"]]) if c]
         else:
             out["ticks"] = [t for t in (sp_clean_tick(x) for x in (raw.get("ticks") or [])[:SP["max_rows"]]) if t]
             out["games"] = [g for g in (sp_clean_gamerow(x) for x in (raw.get("games") or [])[:SP["max_rows"]]) if g]
@@ -64403,7 +64427,7 @@ def sp_assert_allowed(batch):
         raise ValueError("unknown batch")
     if set(batch) != set(SP_TOP[batch["kind"]]):
         raise ValueError("field outside the allow-list: " + ",".join(sorted(set(batch) ^ set(SP_TOP[batch["kind"]]))))
-    for key, fields in (("cells", SP_CELL_F), ("ticks", SP_TICK_F), ("games", SP_GAMEROW_F)):
+    for key, fields in (("cells", SP_XH_CELL_F if batch["kind"] == "xhold" else SP_CELL_F), ("ticks", SP_TICK_F), ("games", SP_GAMEROW_F)):
         for r in batch.get(key) or []:
             if not isinstance(r, dict) or set(r) != set(fields):
                 raise ValueError("field outside the allow-list in " + key)
@@ -64415,6 +64439,97 @@ def sp_ledger_cells(now):
     _ledger_table()
     rows = store_rows_strict("select kind, league, cost, back, closed from ledger where cost > 0 and status in ('won','lost','sold')")
     return sp_cells_from_rows(rows, now)
+
+
+def sp_xh_fee_c(p):
+    """Cents per contract: the taker fee on a 10-contract order at price p (dollars), rounded up to the cent (the same formula as `single_fee(p, 10)`)."""
+    return math.ceil(round(10 * FEE_RATE * p * (1 - p) * 100, 6)) / 10.0
+
+
+def sp_xh_cells_from_rows(rows, now=None, min_n=None, min_days=None):
+    """PURE. MEASURE ONLY: the extreme-price hold-to-settlement shadow. `rows` = (m, league, cat, result, ts, bid, ask) for recorded markets with a resolver label,
+    bid and ask in whole tenths of a cent (`BP_SCALE`), ordered by (m, ts). For each market and each side of the book, the FIRST row where the contract that
+    would be bought (YES at the ask, or NO at 1 - the YES bid) costs 90-98 cents (band `fav`) or 2-10 cents (band `long`) is one would-be hold-to-settlement
+    bet: net cents per contract = 100 x (it won) - its price - the one-leg taker fee (`sp_xh_fee_c`; settlement is free). A market can add one bet per (side, band).
+    Cells are per (league, bet kind, band, side) with n, wins, distinct entry days and the sum and sum of squares of the net cents (counts and cents only: no
+    ticker, stake or dollar). A cell under SP["min_n"] bets or SP["min_days"] days is left out (small-cell suppression)."""
+    min_n = SP["min_n"] if min_n is None else min_n
+    min_days = SP["min_days"] if min_days is None else min_days
+    seen, g = set(), {}
+    for r in rows or []:
+        try:
+            m, lg, cat, res, ts, bid, ask = r
+            if res not in (0, 1) or isinstance(res, bool) or not bid or not ask or bid <= 0 or ask < bid or ask >= 1000:
+                continue
+            lg, cat = str(lg or "").lower(), str(cat or "other").lower()
+            if not SP_LEAGUE.match(lg) or not SP_LEAGUE.match(cat):
+                continue
+            for side, price, won in (("yes", ask / 1000.0, res == 1), ("no", 1 - bid / 1000.0, res == 0)):
+                c = int(round(price * 100))
+                for band, (lo, hi) in SP_XH_BANDS.items():
+                    if not lo <= c <= hi or (m, side, band) in seen:
+                        continue
+                    seen.add((m, side, band))
+                    x = 100.0 * (1 if won else 0) - 100.0 * price - sp_xh_fee_c(price)
+                    k = g.setdefault((lg, cat, band, side), {"n": 0, "wins": 0, "s": 0.0, "q": 0.0, "d": set()})
+                    k["n"] += 1
+                    k["wins"] += 1 if won else 0
+                    k["s"] += x
+                    k["q"] += x * x
+                    k["d"].add(int(ts // 86400))
+        except Exception:
+            continue
+    out = []
+    for (lg, cat, band, side), k in sorted(g.items()):
+        if k["n"] >= min_n and len(k["d"]) >= min_days:
+            out.append({"league": lg, "cat": cat, "band": band, "side": side, "n": k["n"], "wins": k["wins"], "days": len(k["d"]),
+                        "sum_c": round(k["s"], 3), "sum_c2": round(k["q"], 3)})
+    return out
+
+
+def sp_xh_held_events(db):
+    """The games (as the broad recorder names them) of every market this account ever held or bought, from the ledger's tickers and combo legs. Raises on an unreadable ledger
+    (the caller shares nothing): a game the account holds is never part of the shared evidence."""
+    held = set()
+    for tk, legs in db.execute("select ticker, legs from ledger"):
+        for text in (tk, legs):
+            for mk in re.findall(r"KX[A-Z0-9_]{1,40}-[A-Z0-9]{1,30}", str(text or "")):
+                held.add(game_event(mk))      # the recorder's `ev` is the game form (a spread or total event is its game's winner event)
+    return held
+
+
+def sp_xh_read_rows(now, path=None, limit=600000):
+    """The candidate rows for `sp_xh_cells_from_rows`, read ONCE from a private read-only connection to the history file (never the money path's own
+    connection, so the history lock is not held). Only markets with a resolver label (`rs` 1-4; never the price-implied `rs` 9, which is circular in exactly
+    these price bands), recorded within the recorder's keep window, not a combo (KXMVE) and not a game of any held or bought market. Bounded by `limit` rows;
+    a market cut off by the limit is dropped whole. Raises on an unreadable file or ledger. [(m, league, cat, result, ts, bid, ask)]."""
+    import sqlite3
+    from urllib.parse import quote as _q
+    path = path or STORE.get("path")
+    if not path or not os.path.exists(path):
+        return []
+    db = sqlite3.connect("file:" + _q(path) + "?mode=ro", uri=True, timeout=3)
+    try:
+        db.execute("pragma query_only=1")
+        have = {r[0] for r in db.execute("select name from sqlite_master where type='table'")}
+        if not {"bp_mkt", "bp_path", "ledger"} <= have:
+            return []
+        held = sp_xh_held_events(db)
+        lo = int(now - BP["keep_days"] * 86400)
+        band = "(%s between 15 and 105 or %s between 890 and 990)"
+        rows = db.execute("select k.id, k.ev, k.sp, k.kind, k.result, p.ts, p.bid, p.ask from bp_mkt k join bp_path p on p.m = k.id "
+                          "where k.result is not null and k.rs in (1,2,3,4) and k.first > ? and k.ticker not like 'KXMVE%' and p.bid > 0 and p.ask >= p.bid "
+                          "and (" + band % ("p.ask", "p.ask") + " or " + band % ("p.bid", "p.bid") + ") order by k.id, p.ts limit ?", (lo, limit)).fetchall()
+    finally:
+        db.close()
+    if len(rows) >= limit:
+        last = rows[-1][0]
+        rows = [r for r in rows if r[0] != last]
+    return [(r[0], r[2], r[3], r[4], r[5], r[6], r[7]) for r in rows if r[1] not in held]
+
+
+def sp_xhold_cells(now, path=None):
+    return sp_xh_cells_from_rows(sp_xh_read_rows(now, path), now)
 
 
 def sp_read_ticks(now, since, path=None):
@@ -64473,7 +64588,7 @@ def sp_export(now=None):
         os.makedirs(out, exist_ok=True)
         old = sp_day(now - SP["keep_days"] * 86400)
         for fn in os.listdir(out):      # the outbox keeps only the last keep_days of files (name carries the day)
-            m = re.match(r"^(?:cells_|ticks_)(\d{4}-\d{2}-\d{2})", fn)
+            m = re.match(r"^(?:cells_|ticks_|xhold_)(\d{4}-\d{2}-\d{2})", fn)
             if m and m.group(1) < old:
                 try:
                     os.unlink(os.path.join(out, fn))
@@ -64484,6 +64599,17 @@ def sp_export(now=None):
         files = {}
         save_json(os.path.join(out, "cells_%s.json" % day), cells)
         files["cells"] = os.path.join(out, "cells_%s.json" % day)
+        nx = None
+        xh_fn = os.path.join(out, "xhold_%s.json" % day)
+        if not os.path.exists(xh_fn):      # once per UTC day (one bounded read of the history file); a failed pass leaves no file and is retried next hour
+            try:
+                xb = sp_clean_batch({"schema": SP["schema"], "kind": "xhold", "pseudo": pseudo, "day": day, "cells": sp_xhold_cells(now)})
+                sp_assert_allowed(xb)
+                save_json(xh_fn, xb)
+                files["xhold"] = xh_fn
+                nx = len(xb["cells"])
+            except Exception as err:
+                console_note("shared pool: no extreme-price shadow cells this pass (" + type(err).__name__ + ")")
         since = st.get("cursor") if isinstance(st.get("cursor"), (int, float)) and not isinstance(st.get("cursor"), bool) else now - 7 * 86400
         tk, gm, cur = sp_read_ticks(now, max(since, now - 8 * 86400))
         nt = ng = 0
@@ -64504,7 +64630,10 @@ def sp_export(now=None):
                       "ticks": nt, "games": ng, "sent": False}
         sp_state_save(st)
         console_note("shared pool: prepared %d evidence cells, %d market rows, %d score rows (counts only)" % (len(cells["cells"]), nt, ng))
-        return {"cells": len(cells["cells"]), "ticks": nt, "games": ng, "files": files, "pseudo": pseudo, "day": day}
+        out_r = {"cells": len(cells["cells"]), "ticks": nt, "games": ng, "files": files, "pseudo": pseudo, "day": day}
+        if nx is not None:
+            out_r["xhold"] = nx
+        return out_r
     except Exception as err:
         console_note("shared pool: nothing shared this pass (" + type(err).__name__ + ")")
         return {}
@@ -64887,7 +65016,7 @@ def sp_sync(now=None, exp=None):
         today, fresh = sp_day(now), []
         if os.path.isdir(out):
             for fn in sorted(os.listdir(out)):
-                sub = "contrib" if fn.startswith("cells_") else "ticks" if fn.startswith("ticks_") else None
+                sub = "contrib" if fn.startswith("cells_") else "ticks" if fn.startswith("ticks_") else "xhold" if fn.startswith("xhold_") else None
                 if not sub or (fn in done and not fn.startswith("cells_" + today)):    # a past file already delivered is never copied again
                     continue
                 if not _sp_copy_in(root, sub, pseudo, os.path.join(out, fn), fn.split("_", 1)[1]):
@@ -64895,7 +65024,7 @@ def sp_sync(now=None, exp=None):
                     return st
                 fresh.append(fn)
         if conf["remote"]:
-            paths = [x + "/" + pseudo for x in ("contrib", "ticks") if os.path.isdir(os.path.join(root, x, pseudo))]
+            paths = [x + "/" + pseudo for x in ("contrib", "ticks", "xhold") if os.path.isdir(os.path.join(root, x, pseudo))]
             if paths and not _sp_git(["add", "--"] + paths, root)[0]:
                 st["why"] = "couldn't send"
                 return st
