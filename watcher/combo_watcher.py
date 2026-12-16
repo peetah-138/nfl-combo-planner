@@ -1666,19 +1666,15 @@ def hub_host_allowed(handler, conf):
 
 def cross_origin(handler):
     """True when a browser says this request came from another site: an Origin whose host is not the Host the request
-    was sent to (or the opaque 'null', unless Sec-Fetch-Site says same-origin), or Sec-Fetch-Site cross-site / same-site. Calls from the phone app, the proxy
+    was sent to (or the opaque 'null', always refused), or Sec-Fetch-Site cross-site / same-site. This relies on the hub's
+    Referrer-Policy being same-origin (not no-referrer): with no-referrer a browser sends 'Origin: null' on its own same-origin
+    form POSTs, and over plain http it sends no Sec-Fetch-Site to tell them apart. Calls from the phone app, the proxy
     and curl send neither header and are not affected."""
     h = handler.headers
     origin = (h.get("Origin") or "").strip()
-    site = (h.get("Sec-Fetch-Site") or "").strip().lower()
-    if origin.lower() == "null":
-        # The hub sends Referrer-Policy: no-referrer, so a browser sends 'Origin: null' on its own same-origin form POSTs
-        # (passcode sign-in, the old /act buttons). Accept that only when the browser also says same-origin: Sec-Fetch-Site
-        # is set by the browser and a web page cannot forge it. A sandboxed or cross-site 'null' never carries it.
-        return site != "same-origin"
-    if origin and urllib_host(origin) != host_of(handler):
+    if origin and (origin.lower() == "null" or urllib_host(origin) != host_of(handler)):
         return True
-    return site in ("cross-site", "same-site")
+    return (h.get("Sec-Fetch-Site") or "").strip().lower() in ("cross-site", "same-site")
 
 
 def is_local(handler):
@@ -7365,7 +7361,7 @@ def start_hub(conf, E, odds=None):
             self.send_header("Cache-Control", "no-store")
             self.send_header("X-Frame-Options", "DENY")
             self.send_header("Content-Security-Policy-Report-Only", CSP_REPORT_ONLY)
-            self.send_header("Referrer-Policy", "no-referrer")
+            self.send_header("Referrer-Policy", "same-origin")   # not no-referrer: that makes browsers send Origin: null on our own form POSTs
             if cookie:
                 self.send_header("Set-Cookie", f"cw={cookie}; Max-Age=2592000; Path=/; HttpOnly; SameSite=Strict"
                                  + ("; Secure" if is_https(self) else ""))
