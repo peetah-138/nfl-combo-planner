@@ -228,7 +228,7 @@ ok("the secret already exists at import (made before the hub serves)", bool(impo
 W._WEBAPP_SECRET = SECRET
 import itertools
 _n = itertools.count()
-mutant("a secret made fresh on every call", "webapp_secret", lambda: "s%d" % next(_n), lambda: len(set(race_vals := [W.webapp_secret() for _ in range(3)])) > 1)
+mutant("a secret made fresh on every call", "webapp_secret", lambda: "s%d" % next(_n), lambda: len({W.webapp_secret() for _ in range(3)}) > 1)
 
 # ---- the waiver is an allowlist
 os.environ["CW_WEBAPP_TEST_OPEN"] = "1"
