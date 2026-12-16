@@ -10538,7 +10538,7 @@ def open_singles(max_age=30):
         hkind = "other" if kind == "total" and not _full_game_total(t) else kind    # no pace claim for a half or team total
         out.append({"t": t, "ticker": t, "name": team if kind != "total" else (label or t),
                     "opp": (dsc or {}).get("opp_name") or (dsc or {}).get("opp_abbr") or "", "live": chance if state == "live" else None,
-                    "sc": {k: dsc.get(k) for k in ("me", "opp", "abbr", "opp_abbr", "detail")} if dsc else None,
+                    "sc": {k: dsc.get(k) for k in ("me", "opp", "abbr", "opp_abbr", "detail", "logo", "opp_logo")} if dsc else None,
                     "on": bool(ksc and not sc and ksc["state"] == "in"),       # display: Kalshi's data says it's playing
                     "src": "kalshi" if ksc and not sc else "",
                     "kind": kind, "sport": code, "side": side, "label": label or m.get("title") or t,
@@ -11561,6 +11561,7 @@ def _parse_game_detail(data, event_id=None):
                            "name": tm.get("displayName") or tm.get("name") or "",
                            "color": "#" + (tm.get("color") or "").lstrip("#") if tm.get("color") else "",
                            "alt": "#" + (tm.get("alternateColor") or "").lstrip("#") if tm.get("alternateColor") else "",
+                           "logo": _logo_url(tm),
                            "score": _to_int(c.get("score")), "record": rec, "homeAway": side}
         if "home" not in teams or "away" not in teams:
             return {}
@@ -12321,6 +12322,23 @@ def _event_scene(sp, comp, teams, st, typ, sit):
     return {}
 
 
+LOGO_RE = re.compile(r"^https://a[0-9]?\.espncdn\.com/[A-Za-z0-9_./-]{1,200}\.(?:png|webp|svg)$")
+
+
+def _logo_url(tm):
+    """A team's logo address as ESPN itself sent it in the scoreboard / game summary the app already reads (display only,
+    no request is made here). Only an https ESPN CDN image address with a plain path passes (never a query, never another
+    host); the large 'default' variant is preferred over the small ones. '' when absent or odd. Never raises."""
+    try:
+        tm = tm if isinstance(tm, dict) else {}
+        cands = [str(lg.get("href") or "") for lg in (tm.get("logos") or [])
+                 if isinstance(lg, dict) and "default" in (lg.get("rel") or []) and "dark" not in (lg.get("rel") or [])]
+        cands.append(str(tm.get("logo") or ""))
+        return next((u for u in cands if LOGO_RE.match(u)), "")
+    except Exception:
+        return ""
+
+
 def fetch_scores(max_age=None, code=None):
     """Live scores for one league (default: the one on screen), by team (ESPN's free scoreboard).
     Keeps the last good copy if ESPN can't be reached."""
@@ -12393,6 +12411,7 @@ def fetch_scores(max_age=None, code=None):
                         "abbr": tm.get("abbreviation", ""),
                         "opp_abbr": (opp.get("team") or {}).get("abbreviation", ""),
                         "opp_name": (opp.get("team") or {}).get("displayName", ""),
+                        "logo": _logo_url(tm), "opp_logo": _logo_url(opp.get("team")),   # display only: ESPN's own address, never fetched here
                         "state": state, "detail": detail, "start": ev.get("date") or "",
                         "tbd": comp.get("timeValid") is False,      # ESPN: date known, kick-off time not yet
                         "ball": str(sit.get("possession", "")) == str(me.get("id") or tm.get("id")),
@@ -15742,7 +15761,7 @@ def mine_page(live=False):
             vlegs.append({"ticker": l["ticker"], "name": name, "opp": _opp, "chance": ch, "live": _lp, "res": res,
                           "state": _st, "phase": (_rs or {}).get("phase", ""), "note": (_rs or {}).get("text", ""),
                           "short": (_rs or {}).get("short", ""), "score": re.sub(r"<[^>]+>", "", score_line(_sc)) if _sc else "",
-                          "sc": {k: _sc.get(k) for k in ("me", "opp", "abbr", "opp_abbr", "detail")} if _sc else None,
+                          "sc": {k: _sc.get(k) for k in ("me", "opp", "abbr", "opp_abbr", "detail", "logo", "opp_logo")} if _sc else None,
                           "src": "kalshi" if _ks else "",
                           "starts": start_label(l.get("event") or "") if not res else "",
                           "sport": ticker_sport(l["ticker"]) or "other", "side": l.get("side", "yes"),
@@ -23593,7 +23612,7 @@ def idea_game_leg(t):
             return {"ticker": t, "t": t, "name": name, "opp": opp, "sport": code, "kind": kind,
                     "label": plain, "state": "live" if on else "pre", "phase": "", "res": None,
                     "chance": r.get("chance") if len(r.get("legs") or []) == 1 and not on else None, "live": None,
-                    "sc": {k: sc.get(k) for k in ("me", "opp", "abbr", "opp_abbr", "detail")} if sc and sc.get("me") is not None else None,
+                    "sc": {k: sc.get(k) for k in ("me", "opp", "abbr", "opp_abbr", "detail", "logo", "opp_logo")} if sc and sc.get("me") is not None else None,
                     "note": "", "short": "", "idea": True,
                     "starts": when_label(dt.datetime.fromtimestamp(li["kick"], dt.timezone.utc)) if li.get("kick") and not on else ""}
     return None
