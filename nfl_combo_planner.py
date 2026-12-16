@@ -13,7 +13,7 @@ from urllib.parse import quote, unquote
 import requests
 
 SEED = None  # leave as is
-VERSION = "2026.12.16.207"
+VERSION = "2026.12.16.208"
 UPDATE_URL = "https://raw.githubusercontent.com/peetah-138/nfl-combo-planner/main"   # new versions (your GitHub repo)
 
 # Starting values. The settings screen changes these for you and remembers them.
@@ -71,6 +71,7 @@ CFG = {
     "crypto_rec_off": False,   # KILL SWITCH for the crypto minute recorder (MEASURE ONLY): default False = recording ON; True, junk or an unreadable settings file = no request, no row. About once a minute (faster near expiry) Kalshi's public bid/ask/size for BTC and ETH threshold markets beside the public Coinbase spot price, to measure whether cryptofair's fair price beats the market after fees; nothing decides from it.
     "altcrypto_rec_off": False,   # KILL SWITCH for the Solana/XRP ladder recorder (MEASURE ONLY, issue #1279): default False = recording ON; True, junk or an unreadable settings file = no request, no row
     "dbguard_off": False,   # KILL SWITCH for the history size guard (HYGIENE, issue #1307): default False = guard ON (prunes the measure-only recorders harder and pauses them when the history or the free disk crosses a line); True, junk or an unreadable settings file = guard off (no pause, no extra pruning, no reclaim). Never touches trading.
+    "health_digest_off": False,   # KILL SWITCH for the hourly health digest (MEASURE ONLY, issue #1340): default False = one small counters-only row an hour in the history file (kept 14 days); True, junk or an unreadable settings file = no row is written. Never touches trading.
     "xvenue_rec_off": False,   # KILL SWITCH for the cross-venue price recorder (MEASURE ONLY, issue #1308): default False = recording ON; True, junk or an unreadable settings file = no request, no row. Kalshi bid/ask/mid beside Polymarket's public price and the sportsbook and sharp lines the app already holds, to measure whether another venue leads or beats Kalshi after fees; nothing decides from it.
     "polymarket_shadow": True,   # record-only Kalshi vs Polymarket price log (public read-only data; nothing decides from it); false = off
     "nonsports_shadow": True,   # paper-only Bitcoin daily / weekly gas ladder log (public Kalshi prices + settled result; no orders, nothing decides from it); false = off
@@ -342,7 +343,7 @@ PRIMARY_SPORTS = ("nfl", "nba", "nhl", "ncaaf")        # on the sport picker; th
 def sport_rule(ticker, key, default):
     """A betting rule for the sport this pick is in (e.g. soccer's draw-aware thresholds)."""
     return (LEAGUES.get(ticker_sport(ticker)) or LG()).get(key, default)
-SHARED_KEYS = ("fast_score_off", "friend_auto_off", "fullslate", "look_ahead_off", "ltt_sizing_off", "pooled_gate_off", "hedge_share_off", "kalshi_key_id", "odds_key", "bankroll", "auto_cash", "cash_every", "ride", "tp_follow", "tp_auto", "tp_ladder", "watcher_code", "auto_sell", "auto_cap", "flex_sell", "flex_learn", "flex_backstop", "auto_hedge", "hedge_cap", "prefer_hedge", "size_auto", "notify_value", "notify_price", "notify_cash", "notify_news", "killer_mode", "maker_mode", "hub_ui", "refresh_secs", "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "panel_live", "line_model", "tp_v2", "panel_rank_dollars", "idea_bar_strict", "smart_buy_gate", "ideas_shown", "knobs_live", "learned_guards", "mkt_hold", "stop_loss_mode", "overlap_guard", "overlap_n", "overlap_pct", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "resting_take_profit", "resting_all_off", "hold_veto_live", "slate_manage_live", "refused_tol_off", "dd_split_gate", "dd_split_gate_off", "slate_feed_off", "slate_manage_live_off", "live_posterior_off", "live_cut_off", "sell_retry_spring_off", "bars_spring_off", "profit_line_off", "harvest_evidence_off", "single_nudge_off", "evidence_pacing_off", "cell_skip_off", "balance_prio_off", "bal_share_off", "guard_merge_off", "guard_share_off", "shared_pool_off", "pool_analysis_off", "pool_analysis_host", "thin_edge_record_off", "crypto_rec_off", "altcrypto_rec_off", "xvenue_rec_off", "dbguard_off")
+SHARED_KEYS = ("fast_score_off", "friend_auto_off", "fullslate", "look_ahead_off", "ltt_sizing_off", "pooled_gate_off", "hedge_share_off", "kalshi_key_id", "odds_key", "bankroll", "auto_cash", "cash_every", "ride", "tp_follow", "tp_auto", "tp_ladder", "watcher_code", "auto_sell", "auto_cap", "flex_sell", "flex_learn", "flex_backstop", "auto_hedge", "hedge_cap", "prefer_hedge", "size_auto", "notify_value", "notify_price", "notify_cash", "notify_news", "killer_mode", "maker_mode", "hub_ui", "refresh_secs", "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "panel_live", "line_model", "tp_v2", "panel_rank_dollars", "idea_bar_strict", "smart_buy_gate", "ideas_shown", "knobs_live", "learned_guards", "mkt_hold", "stop_loss_mode", "overlap_guard", "overlap_n", "overlap_pct", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "resting_take_profit", "resting_all_off", "hold_veto_live", "slate_manage_live", "refused_tol_off", "dd_split_gate", "dd_split_gate_off", "slate_feed_off", "slate_manage_live_off", "live_posterior_off", "live_cut_off", "sell_retry_spring_off", "bars_spring_off", "profit_line_off", "harvest_evidence_off", "single_nudge_off", "evidence_pacing_off", "cell_skip_off", "balance_prio_off", "bal_share_off", "guard_merge_off", "guard_share_off", "shared_pool_off", "pool_analysis_off", "pool_analysis_host", "thin_edge_record_off", "crypto_rec_off", "altcrypto_rec_off", "xvenue_rec_off", "dbguard_off", "health_digest_off")
 
 
 def next_league():
@@ -3647,10 +3648,16 @@ def gf_take(rec):
         raise rec["err"]                                                     # the leader's failure is the joiner's failure: fail closed
     if rec["fail"]:
         bal_share_note("merged")
-        return copy.deepcopy(rec["res"])
+        try:
+            return copy.deepcopy(rec["res"])
+        except Exception:                                                    # cannot snapshot the failed answer: send our own read
+            return None
     if not rec["ok"] or ACCT_SHARE["gen"] != rec["gen"] or money_seen() != rec["money"]:
         return None
-    value = copy.deepcopy(rec["res"])
+    try:
+        value = copy.deepcopy(rec["res"])
+    except Exception:                                                        # cannot snapshot the leader's answer: send our own read (fail closed)
+        return None
     if rec["owner"] is not _SHARE_ME:                                       # the other copy read it: this copy's own cache and positions memory take it too
         try:
             pos = copy.deepcopy(rec["pos"])
@@ -4161,6 +4168,7 @@ def acct_stats_note(kind, now=None):
                     print("full account reads this hour (counts): sent guard {guard}, since {since}, background {bg}; shared from the other copy {borrow}; "
                           "overlap base from the sizing read {overlap_fb}, none in bounds {overlap_none}; guard reads merged into an in-flight read {merged}".format(**{k: BAL_SHARE_STATS.get(k, 0) for k in ("guard", "since", "bg", "borrow", "overlap_fb", "overlap_none", "merged")})
                           + ("; background callers: " + ", ".join(f"{k} {v}" for k, v in top) if top else ""), flush=True)
+            hd_bank()                                        # (#1340) measure only: keep this hour's counts for the health digest before they reset
             for v in BAL_REQ.values():
                 v[:] = [0, 0]
             for k in BAL_SHARE_STATS:
@@ -5695,6 +5703,7 @@ def in_pythonista():
 
 def console_note(msg):
     """Print only when not running in Pythonista's window (keeps the console hidden)."""
+    hd_note_error(msg)                                # (#1340) measure only: counts lines that name an exception
     if not in_pythonista():
         print(msg)
 
@@ -10532,7 +10541,7 @@ def open_singles(max_age=30):
         hkind = "other" if kind == "total" and not _full_game_total(t) else kind    # no pace claim for a half or team total
         out.append({"t": t, "ticker": t, "name": team if kind != "total" else (label or t),
                     "opp": (dsc or {}).get("opp_name") or (dsc or {}).get("opp_abbr") or "", "live": chance if state == "live" else None,
-                    "sc": {k: dsc.get(k) for k in ("me", "opp", "abbr", "opp_abbr", "detail")} if dsc else None,
+                    "sc": {k: dsc.get(k) for k in ("me", "opp", "abbr", "opp_abbr", "detail", "logo", "opp_logo")} if dsc else None,
                     "on": bool(ksc and not sc and ksc["state"] == "in"),       # display: Kalshi's data says it's playing
                     "src": "kalshi" if ksc and not sc else "",
                     "kind": kind, "sport": code, "side": side, "label": label or m.get("title") or t,
@@ -11555,6 +11564,7 @@ def _parse_game_detail(data, event_id=None):
                            "name": tm.get("displayName") or tm.get("name") or "",
                            "color": "#" + (tm.get("color") or "").lstrip("#") if tm.get("color") else "",
                            "alt": "#" + (tm.get("alternateColor") or "").lstrip("#") if tm.get("alternateColor") else "",
+                           "logo": _logo_url(tm),
                            "score": _to_int(c.get("score")), "record": rec, "homeAway": side}
         if "home" not in teams or "away" not in teams:
             return {}
@@ -12315,6 +12325,23 @@ def _event_scene(sp, comp, teams, st, typ, sit):
     return {}
 
 
+LOGO_RE = re.compile(r"^https://a[0-9]?\.espncdn\.com/[A-Za-z0-9_./-]{1,200}\.(?:png|webp|svg)$")
+
+
+def _logo_url(tm):
+    """A team's logo address as ESPN itself sent it in the scoreboard / game summary the app already reads (display only,
+    no request is made here). Only an https ESPN CDN image address with a plain path passes (never a query, never another
+    host); the large 'default' variant is preferred over the small ones. '' when absent or odd. Never raises."""
+    try:
+        tm = tm if isinstance(tm, dict) else {}
+        cands = [str(lg.get("href") or "") for lg in (tm.get("logos") or [])
+                 if isinstance(lg, dict) and "default" in (lg.get("rel") or []) and "dark" not in (lg.get("rel") or [])]
+        cands.append(str(tm.get("logo") or ""))
+        return next((u for u in cands if LOGO_RE.match(u)), "")
+    except Exception:
+        return ""
+
+
 def fetch_scores(max_age=None, code=None):
     """Live scores for one league (default: the one on screen), by team (ESPN's free scoreboard).
     Keeps the last good copy if ESPN can't be reached."""
@@ -12387,6 +12414,7 @@ def fetch_scores(max_age=None, code=None):
                         "abbr": tm.get("abbreviation", ""),
                         "opp_abbr": (opp.get("team") or {}).get("abbreviation", ""),
                         "opp_name": (opp.get("team") or {}).get("displayName", ""),
+                        "logo": _logo_url(tm), "opp_logo": _logo_url(opp.get("team")),   # display only: ESPN's own address, never fetched here
                         "state": state, "detail": detail, "start": ev.get("date") or "",
                         "tbd": comp.get("timeValid") is False,      # ESPN: date known, kick-off time not yet
                         "ball": str(sit.get("possession", "")) == str(me.get("id") or tm.get("id")),
@@ -14026,7 +14054,7 @@ def autosell_pass():
 # ---- the Raspberry Pi watcher (see watcher/combo_watcher.py) ----
 NTFY = "https://ntfy.sh"
 WATCHER_SYNCED = ("fast_score_off", "friend_auto_off", "hedge_share_off", "bankroll", "ride", "tp_follow", "tp_auto", "tp_ladder", "refresh_secs", "auto_sell", "auto_cap",
-                  "flex_sell", "flex_learn", "flex_backstop", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "fullslate", "look_ahead_off", "ltt_sizing_off", "pooled_gate_off", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "resting_take_profit", "resting_all_off", "hold_veto_live", "slate_manage_live", "refused_tol_off", "dd_split_gate", "dd_split_gate_off", "slate_feed_off", "slate_manage_live_off", "live_posterior_off", "live_cut_off", "sell_retry_spring_off", "bars_spring_off", "profit_line_off", "harvest_evidence_off", "single_nudge_off", "evidence_pacing_off", "cell_skip_off", "balance_prio_off", "bal_share_off", "guard_merge_off", "guard_share_off", "shared_pool_off", "pool_analysis_off", "pool_analysis_host", "thin_edge_record_off", "crypto_rec_off", "altcrypto_rec_off", "xvenue_rec_off", "dbguard_off", "learned_guards", "mkt_hold",
+                  "flex_sell", "flex_learn", "flex_backstop", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "fullslate", "look_ahead_off", "ltt_sizing_off", "pooled_gate_off", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "resting_take_profit", "resting_all_off", "hold_veto_live", "slate_manage_live", "refused_tol_off", "dd_split_gate", "dd_split_gate_off", "slate_feed_off", "slate_manage_live_off", "live_posterior_off", "live_cut_off", "sell_retry_spring_off", "bars_spring_off", "profit_line_off", "harvest_evidence_off", "single_nudge_off", "evidence_pacing_off", "cell_skip_off", "balance_prio_off", "bal_share_off", "guard_merge_off", "guard_share_off", "shared_pool_off", "pool_analysis_off", "pool_analysis_host", "thin_edge_record_off", "crypto_rec_off", "altcrypto_rec_off", "xvenue_rec_off", "dbguard_off", "health_digest_off", "learned_guards", "mkt_hold",
                   "auto_hedge", "hedge_cap", "prefer_hedge", "notify_value", "notify_price", "notify_cash", "notify_news",
                   "killer_mode", "maker_mode", "accept_pct", "size_min", "size_max", "budget", "include_live", "live_min",
                   "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "panel_live", "line_model",
@@ -15736,7 +15764,7 @@ def mine_page(live=False):
             vlegs.append({"ticker": l["ticker"], "name": name, "opp": _opp, "chance": ch, "live": _lp, "res": res,
                           "state": _st, "phase": (_rs or {}).get("phase", ""), "note": (_rs or {}).get("text", ""),
                           "short": (_rs or {}).get("short", ""), "score": re.sub(r"<[^>]+>", "", score_line(_sc)) if _sc else "",
-                          "sc": {k: _sc.get(k) for k in ("me", "opp", "abbr", "opp_abbr", "detail")} if _sc else None,
+                          "sc": {k: _sc.get(k) for k in ("me", "opp", "abbr", "opp_abbr", "detail", "logo", "opp_logo")} if _sc else None,
                           "src": "kalshi" if _ks else "",
                           "starts": start_label(l.get("event") or "") if not res else "",
                           "sport": ticker_sport(l["ticker"]) or "other", "side": l.get("side", "yes"),
@@ -18550,6 +18578,7 @@ def settings_page(all_games, days, counts):
                         + switch("crypto_rec_off", "Turn OFF the crypto price recorder (otherwise the app notes, about once a minute, Kalshi's public buy and sell prices for the Bitcoin and Ether above-or-below markets beside the public Bitcoin and Ether price, only to measure whether any gap survives fees; it never buys, sells or changes a limit, and stores nothing about your account)")
                         + switch("altcrypto_rec_off", "Turn OFF the Solana and XRP price recorder (otherwise the app notes, about every minute and a half, Kalshi's public buy and sell prices for the Solana and XRP above-or-below markets beside the public Solana and XRP price, only to measure whether any gap survives fees; it never buys, sells or changes a limit, and stores nothing about your account)")
                         + switch("dbguard_off", "Turn OFF the history size guard (otherwise, when the saved price history gets very large or the Mac runs low on free space, the price recorders keep a shorter history and then pause until there is room; it never touches buying, selling, your limits or your account)")
+                        + switch("health_digest_off", "Turn OFF the hourly health note (otherwise the app saves one small row an hour of plain counts, such as how many balance requests Kalshi slowed down, so the dev Mac can check a night afterwards; no balances, amounts or names, kept 14 days; it never touches buying, selling, your limits or your account)")
                         + switch("xvenue_rec_off", "Turn OFF the cross-venue price recorder (otherwise the app notes, every few minutes around each game, Kalshi's buy and sell prices beside Polymarket's public price and the sportsbook lines it already holds, only to measure whether another venue leads or beats Kalshi after fees; it never buys, sells or changes a limit)")
                         + switch("shared_pool_off", "Turn OFF sharing (otherwise this planner and the other one swap anonymous what-worked counts, per league and bet type, plus public-market prices; nothing about your account, money, bets or who you are ever leaves, and the pooled numbers can only make Full auto leave out more losing bet types, never buy more)")
                         + switch("pool_analysis_off", "Turn OFF the nightly pool analysis (otherwise, on the one computer set as the analysis host, a low-priority job runs once a day: it reads the shared pool's counts, signs the day's analysis and puts it back for both planners; with this on it never runs and the last analysis simply expires; it can only make Full auto leave out more losing bet types)")
@@ -18564,7 +18593,7 @@ def settings_page(all_games, days, counts):
                         + switch("bars_spring_off", "Turn OFF the per-game profit harvest (otherwise a single bet that is live, on a fresh score and a two-sided book may be sold at a profit when the live win chance is clearly under what the sale nets after fees, even below the old 50% bar; the fixed 50% bar is the backup)")
                         + switch("profit_line_off", "Turn OFF the per-game profit line (otherwise, when the profit harvest already says selling a live single beats waiting, the usual 'at least 1.5 times what you paid' line is lowered toward what you paid, a little at first and further only as the app's own record earns it; the fixed multiple is the backup)")
                         + switch("harvest_evidence_off", "Turn OFF the sell-record evidence for the profit harvest (otherwise the harvest and the profit line judge how far to trust themselves from the app's own selling record once that has enough results; the loss-cut record is the backup)")
-                        + switch("refused_tol_off", "Turn OFF the small price give on refused profit sales (otherwise a profit sale whose offer is refused as too low may be taken anyway when the offer is within 2, 4 or 8 percent of the bar, but only in a league whose own record proves it pays, a few times a day at most; turned off, a refused offer is just retried as before)")
+                        + switch("refused_tol_off", "Turn OFF accepting a slightly lower offer on refused profit sales (otherwise a profit sale whose offer is refused as too low may be taken anyway when the offer is within 2, 4 or 8 percent of the app's minimum price, but only when the league's own record, blended with the pooled all-leagues record, shows it pays, up to about ten times a day per league; turned off, a refused offer is just retried as before)")
                         + switch("dd_split_gate_off", "Turn OFF the double-down hold-back (otherwise a share of new double-downs is held back in leagues where the settled add-on buys lose)")
                         + switch("chooser_doubledown", "Per-game double down in Full auto (off until you turn it on; needs Full auto and Auto cash-out; only in leagues whose own record for it has clearly beaten holding)")
                         + f"<div class='srow'><div class='muted'>{html.escape(chooser_dd_view().get('text') or '')}</div></div>"
@@ -23587,7 +23616,7 @@ def idea_game_leg(t):
             return {"ticker": t, "t": t, "name": name, "opp": opp, "sport": code, "kind": kind,
                     "label": plain, "state": "live" if on else "pre", "phase": "", "res": None,
                     "chance": r.get("chance") if len(r.get("legs") or []) == 1 and not on else None, "live": None,
-                    "sc": {k: sc.get(k) for k in ("me", "opp", "abbr", "opp_abbr", "detail")} if sc and sc.get("me") is not None else None,
+                    "sc": {k: sc.get(k) for k in ("me", "opp", "abbr", "opp_abbr", "detail", "logo", "opp_logo")} if sc and sc.get("me") is not None else None,
                     "note": "", "short": "", "idea": True,
                     "starts": when_label(dt.datetime.fromtimestamp(li["kick"], dt.timezone.utc)) if li.get("kick") and not on else ""}
     return None
@@ -24081,6 +24110,7 @@ def sizing_base(balance=None, save=True):
     except (TypeError, ValueError):
         bal = None
     if bal is None:
+        hd_count("sizing_blocked")                    # (#1340) measure only: the panel could not be sized (counts only)
         if not SIZING_TOLD.get("no_balance"):
             SIZING_TOLD["no_balance"] = True
             print("panel sizing: your Kalshi balance couldn't be read, so no panel bet is sized or bought until it can",
@@ -43413,7 +43443,7 @@ def combo_decide(combo, ctx=None):
         if q is None or not 0.0 <= q <= 1.0:
             return hold("holding: no chance of winning is known")
         if lam is None or lam < 0:
-            return hold("holding: smart sell is off or its risk scale is unknown")
+            return hold("holding: smart sell is off, or it cannot tell yet how risky this bet is")
         if cost_c is None or cost_c < 0:
             return hold("holding: what was paid per contract is unknown")
         ev["HOLD"] = round(100.0 * (q - lam * math.sqrt(max(q * (1.0 - q), 0.0))) - cost_c, 3)
@@ -51936,7 +51966,8 @@ def _dbg_specs():
             ("c15_result", "close_ts", C15["keep_days"], None, ""),
             ("c15_tob", "ts", C15["scalp_keep_days"], C15["scalp_max_rows"], " and src = 'live'"),
             ("thin_edge", "ts", TEE["keep_days"], TEE["max_rows"], ""),
-            ("xvenue", "ts", XVE["keep_days"], XVE["max_rows"], ""))
+            ("xvenue", "ts", XVE["keep_days"], XVE["max_rows"], ""),
+            ("health_digest", "ts", HD["keep_days"], HD["max_rows"], ""))
 
 
 def _dbg_batch(table, where, args):
@@ -52111,6 +52142,176 @@ def dbg_view():
                 "since": DBG.get("since") or 0}
     except Exception:
         return {"level": 0, "text": ""}
+
+
+# ================================================================ Hourly health digest (measure only; issue #1340)
+# The console tail the dev Mac can read holds only the last ~500 lines, so an overnight trend (the hourly "balance requests (sent/429)" lines, the size
+# guard, errors) is gone by morning. This keeps ONE small row an hour in the history file: COUNTS ONLY (never a balance, an amount, a price, a ticker, a
+# name or a key), kept 14 days, listed in `_dbg_specs` so the size guard prunes it too. Read it with `tools/read_prod_logs.py --digest 24h`.
+# Nothing here is read by anything that decides: the counters are incremented from a few places that already had the number (the hourly account-read
+# line, `sizing_base` when it cannot size, `console_note`, the uncaught-exception hooks) and the tick only reads them, the sale log (counts) and the free disk.
+# A row is written at start (kind 'start', so a restart is visible even if the process lived under an hour) and then every hour (kind 'hour'). Kill switch
+# `health_digest_off` (default False = on; True, junk or an unreadable settings file = no row). Written from the guard's own low-priority thread.
+HD = {"keep_days": 14, "max_rows": 600, "every": 3600.0,
+      "boot": time.time(), "since": 0.0, "last_at": 0.0, "started": False, "hooked": False, "rows": 0, "errs": 0,
+      "acc": {}, "base": {}, "cnt": {"errors": 0, "sizing_blocked": 0}}
+HD_ERR_RX = re.compile(r"Traceback|\b[A-Za-z]+(?:Error|Exception)\b")
+
+
+def hd_on():
+    """The digest is allowed: kill switch `health_digest_off` reads a clean False/missing. True, junk or unreadable settings = off."""
+    try:
+        return kill_allows("health_digest_off") is True
+    except Exception:
+        return False
+
+
+def hd_count(name, n=1):
+    """Add to one of the digest's own counters. Never raises, returns nothing."""
+    try:
+        HD["cnt"][name] = HD["cnt"].get(name, 0) + n
+    except Exception:
+        pass
+
+
+def hd_note_error(msg):
+    """Called by console_note: count a line that names a Traceback or an exception type. The text is not kept."""
+    try:
+        if HD_ERR_RX.search(msg if isinstance(msg, str) else str(msg)):
+            HD["cnt"]["errors"] = HD["cnt"].get("errors", 0) + 1
+    except Exception:
+        pass
+
+
+def _hd_live():
+    """The live (not yet banked) counters as one flat dict of whole numbers."""
+    out = {}
+    for who, v in BAL_REQ.items():
+        out[f"bal_{who}_sent"], out[f"bal_{who}_429"] = v[0], v[1]
+    for k, v in BAL_SHARE_STATS.items():
+        out[f"share_{k}"] = v
+    for k in ("sent", "cache", "waited", "guard"):
+        out[f"acct_{k}"] = ACCT_STATS.get(k, 0)
+    return out
+
+
+def hd_bank():
+    """Called right before the hourly account-read line resets its counters: add them to a running total so the digest never loses them."""
+    try:
+        acc = HD["acc"]
+        for k, v in _hd_live().items():
+            acc[k] = acc.get(k, 0) + v
+    except Exception:
+        pass
+
+
+def hd_totals():
+    """Every counter's total since this process started: the banked part plus what is in the live counters now. Counts only."""
+    out = dict(HD["acc"])
+    try:
+        for k, v in _hd_live().items():
+            out[k] = out.get(k, 0) + v
+        out.update(HD["cnt"])
+    except Exception:
+        pass
+    return out
+
+
+def hd_disk_bucket(free_mb):
+    """A coarse free-disk label (never an exact number)."""
+    if free_mb is None:
+        return "unknown"
+    for top, name in ((1200, "<1.2GB"), (2500, "1.2-2.5GB"), (5000, "2.5-5GB"), (20000, "5-20GB")):
+        if free_mb < top:
+            return name
+    return "20GB+"
+
+
+def hd_fills(since, until):
+    """(sales, loss cuts) written to the sale log in [since, until): counts of rows with result 'sold'. 0, 0 when the table is not there."""
+    try:
+        with _SLOCK:
+            rows = STORE["db"].execute("select why, count(*) from sell_log where result = 'sold' and ts >= ? and ts < ? group by why", (since, until)).fetchall()
+        cuts = sum(n for w, n in rows if str(w or "").lower().startswith("cut"))
+        return sum(n for _, n in rows) - cuts, cuts
+    except Exception:
+        return 0, 0
+
+
+def hd_install():
+    """Chain the uncaught-exception hooks (main thread and other threads) so each one is counted. The old hook still runs. Once."""
+    if HD["hooked"]:
+        return
+    HD["hooked"] = True
+    try:
+        old_sys, old_thr = sys.excepthook, getattr(threading, "excepthook", None)
+
+        def sys_hook(*a):
+            hd_count("errors")
+            return old_sys(*a)
+        sys.excepthook = sys_hook
+        if old_thr is not None:
+            def thr_hook(args):
+                hd_count("errors")
+                return old_thr(args)
+            threading.excepthook = thr_hook
+    except Exception:
+        pass
+
+
+def hd_table():
+    store_x("create table if not exists health_digest(id integer primary key autoincrement, ts real, kind text, boot real, span real, data text)")
+    store_x("create index if not exists health_digest_ts on health_digest(ts)")
+
+
+def hd_row(now):
+    """The counts for one 'hour' row: what happened since the last row (a dict of whole numbers and one short label). Never raises."""
+    tot = hd_totals()
+    base = HD["base"]
+    d = {k: max(0, v - base.get(k, 0)) for k, v in tot.items() if isinstance(v, (int, float))}
+    for k in ("bal_sizing_sent", "bal_sizing_429", "bal_full_sent", "bal_full_429", "bal_other_sent", "bal_other_429", "errors", "sizing_blocked"):
+        d.setdefault(k, 0)
+    d["sells"], d["cuts"] = hd_fills(HD["since"] or HD["boot"], now)
+    d["guard_level"] = DBG.get("level", 0) if dbg_on() else 0
+    free = DBG.get("free")
+    if free is None:
+        try:
+            free = shutil.disk_usage(os.path.dirname(os.path.abspath(STORE.get("path") or "."))).free / 1048576
+        except Exception:
+            free = None
+    d["disk"] = hd_disk_bucket(free)
+    HD["base"] = {k: v for k, v in tot.items() if isinstance(v, (int, float))}
+    return d
+
+
+def hd_tick(now=None):
+    """One step, called about every minute by the guard's thread: the first call writes a 'start' row, then one 'hour' row each HD['every'] seconds.
+    Kill switch off or no history file: nothing is written. Returns the row's data (a dict) when one was written, else None. Never raises."""
+    try:
+        now = time.time() if now is None else now
+        hd_install()
+        if not hd_on() or not STORE.get("db"):
+            return None
+        first = not HD["started"]
+        if not first and now - HD["last_at"] < HD["every"]:
+            return None
+        hd_table()
+        if first:
+            d = {"guard_level": DBG.get("level", 0) if dbg_on() else 0}
+        else:
+            d = hd_row(now)
+        span = 0.0 if first else now - (HD["since"] or HD["boot"])
+        done = store_x("insert into health_digest(ts, kind, boot, span, data) values(?,?,?,?,?)",
+                       (now, "start" if first else "hour", HD["boot"], span, json.dumps(d, sort_keys=True)))
+        if done is None:
+            HD["errs"] += 1
+            return None
+        HD.update(started=True, last_at=now, since=HD["boot"] if first else now, rows=HD["rows"] + 1)   # the first hour row counts from the start
+        store_x("delete from health_digest where ts < ?", (now - HD["keep_days"] * 86400,))
+        return d
+    except Exception:
+        HD["errs"] += 1
+        return None
 
 
 def _hours_to(legs):
@@ -61092,6 +61293,32 @@ def bp_maintain(now=None):
         return 0
 
 
+def recorder_extreme_rows(now, path, limit, held_events):
+    """MEASURE ONLY (shared-pool shadow, `sp_xh_read_rows`): the settled, resolver-labelled (rs 1-4) rows of the recorder's markets whose book was in a
+    90-98c or 2-10c band, from a private read-only connection (never the money path's own). `held_events(db)` names the games to drop (the account's own).
+    Read-only: it writes nothing and nothing here trades. [] when the recorder's tables are missing; raises on an unreadable file."""
+    import sqlite3
+    from urllib.parse import quote as _q
+    db = sqlite3.connect("file:" + _q(path) + "?mode=ro", uri=True, timeout=3)
+    try:
+        db.execute("pragma query_only=1")
+        have = {r[0] for r in db.execute("select name from sqlite_master where type='table'")}
+        if not {"bp_mkt", "bp_path", "ledger"} <= have:
+            return []
+        held = held_events(db)
+        lo = int(now - BP["keep_days"] * 86400)
+        band = "(%s between 15 and 105 or %s between 890 and 990)"
+        rows = db.execute("select k.id, k.ev, k.sp, k.kind, k.result, p.ts, p.bid, p.ask from bp_mkt k join bp_path p on p.m = k.id "
+                          "where k.result is not null and k.rs in (1,2,3,4) and k.first > ? and k.ticker not like 'KXMVE%' and p.bid > 0 and p.ask >= p.bid "
+                          "and (" + band % ("p.ask", "p.ask") + " or " + band % ("p.bid", "p.bid") + ") order by k.id, p.ts limit ?", (lo, limit)).fetchall()
+    finally:
+        db.close()
+    if len(rows) >= limit:
+        last = rows[-1][0]
+        rows = [r for r in rows if r[0] != last]
+    return [(r[0], r[2], r[3], r[4], r[5], r[6], r[7]) for r in rows if r[1] not in held]
+
+
 # ---- exit_shadow: old (today's rules) vs new (Smart Buy) for every candidate, for later calibration
 def _exit_shadow_table():
     store_x("create table if not exists exit_shadow(ts real, cand text, source text, league text, kind text, "
@@ -64220,8 +64447,14 @@ SP_DAY = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 SP_HEX = re.compile(r"^[0-9a-f]+$")
 SP_REMOTE = re.compile(r"^(https://github\.com/[\w.\-]+/[\w.\-]+|git@github\.com:[\w.\-]+/[\w.\-]+|file:///[\w./\-]+|/[\w./\-]+)$")
 # The allow-list: exactly these fields, per kind of file. Anything else is dropped on the way out (and refused on the way in).
-SP_TOP = {"cells": ("schema", "kind", "pseudo", "day", "cells"), "ticks": ("schema", "kind", "pseudo", "day", "ticks", "games")}
+SP_TOP = {"cells": ("schema", "kind", "pseudo", "day", "cells"), "ticks": ("schema", "kind", "pseudo", "day", "ticks", "games"),
+          "xhold": ("schema", "kind", "pseudo", "day", "cells")}
 SP_CELL_F = ("type", "league", "n", "wins", "days", "sum_r", "sum_r2")
+# MEASURE-ONLY evidence (#1339 follow-up, docs/changes/measure-extreme-hold-maker-taker.md): the extreme-price hold-to-settlement shadow. Its own file kind
+# and pool folder (`xhold/`), NEVER mixed into `cells` (so an older analyzer, the signed pack, `sp_skip_cells` and `cell_table` never see it).
+SP_XH_CELL_F = ("league", "cat", "band", "side", "n", "wins", "days", "sum_c", "sum_c2")
+SP_XH_BANDS = {"fav": (90, 98), "long": (2, 10)}      # whole cents of the price of the contract that would be BOUGHT
+SP_XH_SIDES = ("yes", "no")
 SP_TICK_F = ("t", "league", "game", "mk", "bid", "ask")
 SP_GAMEROW_F = ("t", "league", "game", "sa", "sb", "per", "clk")
 SP_PACK_TOP = ("schema", "kind", "built", "valid_until", "pool_hash", "installs", "cells", "coverage")
@@ -64341,6 +64574,22 @@ def sp_clean_cell(c):
         return None
 
 
+def sp_clean_xh_cell(c):
+    """One extreme-price shadow cell rebuilt field by field, or None. Cents per contract AFTER the fee, per bet within -100..+100, so the sums are bounded."""
+    try:
+        lg, cat, band, side = c.get("league"), c.get("cat"), c.get("band"), c.get("side")
+        n, w, d = sp_num(c.get("n"), 1, 10 ** 7, True), sp_num(c.get("wins"), 0, 10 ** 7, True), sp_num(c.get("days"), 1, 400, True)
+        s, q = sp_num(c.get("sum_c"), -10 ** 9, 10 ** 9), sp_num(c.get("sum_c2"), 0, 10 ** 11)
+        if not isinstance(lg, str) or not SP_LEAGUE.match(lg) or not isinstance(cat, str) or not SP_LEAGUE.match(cat) or band not in SP_XH_BANDS \
+                or side not in SP_XH_SIDES or None in (n, w, d, s, q) or w > n or d > n:
+            return None
+        if not (abs(s) <= 100 * n and q <= 10000 * n and q * n >= s * s - 1e-6):     # the sums must be possible for n bets: no forged sums
+            return None
+        return {"league": lg, "cat": cat, "band": band, "side": side, "n": n, "wins": w, "days": d, "sum_c": s, "sum_c2": q}
+    except Exception:
+        return None
+
+
 def sp_clean_tick(t):
     try:
         ts, bid, ask = sp_num(t.get("t"), 1e9, 4e9, True), sp_num(t.get("bid"), 0, 100), sp_num(t.get("ask"), 0, 100)
@@ -64383,6 +64632,8 @@ def sp_clean_batch(raw):
         out = {"schema": SP["schema"], "kind": kind, "pseudo": pseudo, "day": day}
         if kind == "cells":
             out["cells"] = [c for c in (sp_clean_cell(x) for x in (raw.get("cells") or [])[:SP["cells_max"]]) if c]
+        elif kind == "xhold":
+            out["cells"] = [c for c in (sp_clean_xh_cell(x) for x in (raw.get("cells") or [])[:SP["cells_max"]]) if c]
         else:
             out["ticks"] = [t for t in (sp_clean_tick(x) for x in (raw.get("ticks") or [])[:SP["max_rows"]]) if t]
             out["games"] = [g for g in (sp_clean_gamerow(x) for x in (raw.get("games") or [])[:SP["max_rows"]]) if g]
@@ -64397,7 +64648,7 @@ def sp_assert_allowed(batch):
         raise ValueError("unknown batch")
     if set(batch) != set(SP_TOP[batch["kind"]]):
         raise ValueError("field outside the allow-list: " + ",".join(sorted(set(batch) ^ set(SP_TOP[batch["kind"]]))))
-    for key, fields in (("cells", SP_CELL_F), ("ticks", SP_TICK_F), ("games", SP_GAMEROW_F)):
+    for key, fields in (("cells", SP_XH_CELL_F if batch["kind"] == "xhold" else SP_CELL_F), ("ticks", SP_TICK_F), ("games", SP_GAMEROW_F)):
         for r in batch.get(key) or []:
             if not isinstance(r, dict) or set(r) != set(fields):
                 raise ValueError("field outside the allow-list in " + key)
@@ -64409,6 +64660,79 @@ def sp_ledger_cells(now):
     _ledger_table()
     rows = store_rows_strict("select kind, league, cost, back, closed from ledger where cost > 0 and status in ('won','lost','sold')")
     return sp_cells_from_rows(rows, now)
+
+
+def sp_xh_fee_c(p):
+    """Cents per contract: the taker fee on a 10-contract order at price p (dollars), rounded up to the cent (the same formula as `single_fee(p, 10)`)."""
+    return math.ceil(round(10 * FEE_RATE * p * (1 - p) * 100, 6)) / 10.0
+
+
+def sp_xh_cells_from_rows(rows, now=None, min_n=None, min_days=None):
+    """PURE. MEASURE ONLY: the extreme-price hold-to-settlement shadow. `rows` = (m, league, cat, result, ts, bid, ask) for recorded markets with a resolver label,
+    bid and ask in whole tenths of a cent (`BP_SCALE`), ordered by (m, ts). For each market and each side of the book, the FIRST row where the contract that
+    would be bought (YES at the ask, or NO at 1 - the YES bid) costs 90-98 cents (band `fav`) or 2-10 cents (band `long`) is one would-be hold-to-settlement
+    bet: net cents per contract = 100 x (it won) - its price - the one-leg taker fee (`sp_xh_fee_c`; settlement is free). A market can add one bet per (side, band).
+    Cells are per (league, bet kind, band, side) with n, wins, distinct entry days and the sum and sum of squares of the net cents (counts and cents only: no
+    ticker, stake or dollar). A cell under SP["min_n"] bets or SP["min_days"] days is left out (small-cell suppression)."""
+    min_n = SP["min_n"] if min_n is None else min_n
+    min_days = SP["min_days"] if min_days is None else min_days
+    seen, g = set(), {}
+    for r in rows or []:
+        try:
+            m, lg, cat, res, ts, bid, ask = r
+            if res not in (0, 1) or isinstance(res, bool) or not bid or not ask or bid <= 0 or ask < bid or ask >= 1000:
+                continue
+            lg, cat = str(lg or "").lower(), str(cat or "other").lower()
+            if not SP_LEAGUE.match(lg) or not SP_LEAGUE.match(cat):
+                continue
+            for side, price, won in (("yes", ask / 1000.0, res == 1), ("no", 1 - bid / 1000.0, res == 0)):
+                c = int(round(price * 100))
+                for band, (lo, hi) in SP_XH_BANDS.items():
+                    if not lo <= c <= hi or (m, side, band) in seen:
+                        continue
+                    seen.add((m, side, band))
+                    x = 100.0 * (1 if won else 0) - 100.0 * price - sp_xh_fee_c(price)
+                    k = g.setdefault((lg, cat, band, side), {"n": 0, "wins": 0, "s": 0.0, "q": 0.0, "d": set()})
+                    k["n"] += 1
+                    k["wins"] += 1 if won else 0
+                    k["s"] += x
+                    k["q"] += x * x
+                    k["d"].add(int(ts // 86400))
+        except Exception:
+            continue
+    out = []
+    for (lg, cat, band, side), k in sorted(g.items()):
+        if k["n"] >= min_n and len(k["d"]) >= min_days:
+            out.append({"league": lg, "cat": cat, "band": band, "side": side, "n": k["n"], "wins": k["wins"], "days": len(k["d"]),
+                        "sum_c": round(k["s"], 3), "sum_c2": round(k["q"], 3)})
+    return out
+
+
+def sp_xh_held_events(db):
+    """The games (as the broad recorder names them) of every market this account ever held or bought, from the ledger's tickers and combo legs. Raises on an unreadable ledger
+    (the caller shares nothing): a game the account holds is never part of the shared evidence."""
+    held = set()
+    for tk, legs in db.execute("select ticker, legs from ledger"):
+        for text in (tk, legs):
+            for mk in re.findall(r"KX[A-Z0-9_]{1,40}-[A-Z0-9]{1,30}", str(text or "")):
+                held.add(game_event(mk))      # the recorder's `ev` is the game form (a spread or total event is its game's winner event)
+    return held
+
+
+def sp_xh_read_rows(now, path=None, limit=600000):
+    """The candidate rows for `sp_xh_cells_from_rows`, read ONCE from a private read-only connection to the history file (never the money path's own
+    connection, so the history lock is not held). Only markets with a resolver label (rs 1-4; never the price-implied rs 9, which is circular in exactly
+    these price bands), recorded within the recorder's keep window, not a combo (KXMVE) and not a game of any held or bought market. Bounded by `limit` rows;
+    a market cut off by the limit is dropped whole. Raises on an unreadable file or ledger. [(m, league, cat, result, ts, bid, ask)]. The table read itself
+    lives with the recorder (`recorder_extreme_rows`): nothing outside that block names the recorder's tables."""
+    path = path or STORE.get("path")
+    if not path or not os.path.exists(path):
+        return []
+    return recorder_extreme_rows(now, path, limit, sp_xh_held_events)
+
+
+def sp_xhold_cells(now, path=None):
+    return sp_xh_cells_from_rows(sp_xh_read_rows(now, path), now)
 
 
 def sp_read_ticks(now, since, path=None):
@@ -64467,7 +64791,7 @@ def sp_export(now=None):
         os.makedirs(out, exist_ok=True)
         old = sp_day(now - SP["keep_days"] * 86400)
         for fn in os.listdir(out):      # the outbox keeps only the last keep_days of files (name carries the day)
-            m = re.match(r"^(?:cells_|ticks_)(\d{4}-\d{2}-\d{2})", fn)
+            m = re.match(r"^(?:cells_|ticks_|xhold_)(\d{4}-\d{2}-\d{2})", fn)
             if m and m.group(1) < old:
                 try:
                     os.unlink(os.path.join(out, fn))
@@ -64478,6 +64802,17 @@ def sp_export(now=None):
         files = {}
         save_json(os.path.join(out, "cells_%s.json" % day), cells)
         files["cells"] = os.path.join(out, "cells_%s.json" % day)
+        nx = None
+        xh_fn = os.path.join(out, "xhold_%s.json" % day)
+        if not os.path.exists(xh_fn):      # once per UTC day (one bounded read of the history file); a failed pass leaves no file and is retried next hour
+            try:
+                xb = sp_clean_batch({"schema": SP["schema"], "kind": "xhold", "pseudo": pseudo, "day": day, "cells": sp_xhold_cells(now)})
+                sp_assert_allowed(xb)
+                save_json(xh_fn, xb)
+                files["xhold"] = xh_fn
+                nx = len(xb["cells"])
+            except Exception as err:
+                console_note("shared pool: no extreme-price shadow cells this pass (" + type(err).__name__ + ")")
         since = st.get("cursor") if isinstance(st.get("cursor"), (int, float)) and not isinstance(st.get("cursor"), bool) else now - 7 * 86400
         tk, gm, cur = sp_read_ticks(now, max(since, now - 8 * 86400))
         nt = ng = 0
@@ -64498,7 +64833,10 @@ def sp_export(now=None):
                       "ticks": nt, "games": ng, "sent": False}
         sp_state_save(st)
         console_note("shared pool: prepared %d evidence cells, %d market rows, %d score rows (counts only)" % (len(cells["cells"]), nt, ng))
-        return {"cells": len(cells["cells"]), "ticks": nt, "games": ng, "files": files, "pseudo": pseudo, "day": day}
+        out_r = {"cells": len(cells["cells"]), "ticks": nt, "games": ng, "files": files, "pseudo": pseudo, "day": day}
+        if nx is not None:
+            out_r["xhold"] = nx
+        return out_r
     except Exception as err:
         console_note("shared pool: nothing shared this pass (" + type(err).__name__ + ")")
         return {}
@@ -64570,6 +64908,13 @@ def sp_transport(conf=None):
             return True, {}
         ks = sp_key_state()
         if ks == "none":
+            try:
+                with open(os.path.join(sp_home(), "known_hosts"), encoding="utf-8") as f:
+                    was_keyed = f.read(2000) == SP_GH_HOST      # only a key that worked here ever wrote this file: the invite's key is gone (hand-deleted)
+            except OSError:
+                was_keyed = False
+            if was_keyed:
+                return False, {"why": "pool key missing"}        # fail closed with a clear note, never a silent fall back to the user's own login
             return True, {}
         if ks != "ok":
             return False, {}
@@ -64642,7 +64987,7 @@ def _sp_invite_apply(text):
     the message never contains the key. Anything wrong = nothing is changed."""
     inv = sp_invite_decode(text)
     if not inv:
-        return False, "That doesn't look like the invite Pete sent. Copy the whole line again, from COMBOPOOL1. to the end."
+        return False, "That doesn't look like a pool invite. Copy the whole line again, from COMBOPOOL1. to the end."
     kp, cp = sp_key_path(), os.path.join(HERE, "combo_sharedpool.json")
     def read_conf(path):
         """The config's bytes, read without following a link and without blocking on a FIFO. None = no file (or a link: treated as empty, the save
@@ -64709,6 +65054,9 @@ def _sp_invite_apply(text):
                 os.unlink(ko)
             except OSError:
                 pass
+        if os.path.isdir(ko) and not os.path.islink(ko):
+            return False, ("Couldn't save the invite: there is a folder named " + SP_KEY_FILE + ".old next to the app's files, and it is in the way. "
+                           "Move or delete that folder, then paste the invite again. Nothing was changed.")
         return False, "Couldn't save the invite on this Mac. Nothing was changed."
     if had_old:
         try:
@@ -64728,16 +65076,42 @@ def _sp_invite_apply(text):
 
 
 SP_INVITE_LOCK = threading.Lock()
+SP_BUSY_MSG = "Another invite save is in progress. Wait a moment and try again."
 
 
 def sp_invite_apply(text):
-    """Serialised front door of the invite save: the page's server handles requests on several threads, and two overlapping saves could end with an
-    ssh config and no key (= the user's own ssh login would be used). A second save while one runs is refused, never queued."""
+    """Serialised front door of the invite save. Two layers, because two saves overlapping could end with an ssh config and no key (= the user's own
+    ssh login would be used): a thread lock (the page's server handles requests on several threads) and an exclusive file lock `combo_sharedpool.lock`
+    (two processes can overlap for a moment: the old and the new web app during a restart). The only caller is the web app's local-only
+    `friend_pool_invite` action (the watcher loop, the sync and the phone never call it), so this is belt and braces. A second save while one runs is
+    refused, never queued. A lock file that can't be opened safely refuses the save (nothing changed); a platform with no `fcntl` keeps the thread lock."""
     if not SP_INVITE_LOCK.acquire(blocking=False):
-        return False, "Another invite save is in progress. Wait a moment and try again."
+        return False, SP_BUSY_MSG
+    fd = None
     try:
+        try:
+            import fcntl
+            import stat as _stat
+        except ImportError:
+            fcntl = None
+        if fcntl is not None:
+            try:
+                fd = os.open(os.path.join(HERE, "combo_sharedpool.lock"), os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0), 0o600)
+                if not _stat.S_ISREG(os.fstat(fd).st_mode):
+                    raise OSError("lock is not a normal file")
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                return False, SP_BUSY_MSG
+            except OSError:
+                print("shared pool: invite not saved (lock unavailable)", flush=True)
+                return False, "Couldn't save the invite on this Mac. Nothing was changed."
         return _sp_invite_apply(text)
     finally:
+        if fd is not None:
+            try:
+                os.close(fd)                       # closing drops the flock
+            except OSError:
+                pass
         SP_INVITE_LOCK.release()
 
 
@@ -64843,7 +65217,7 @@ def sp_sync(now=None, exp=None):
         if conf["remote"]:
             tok, tx = sp_transport(conf)
             if not tok:
-                st["why"] = "the pool key file is not usable"      # fail closed: no fall back to any other login
+                st["why"] = tx.get("why") or "the pool key file is not usable"      # fail closed: no fall back to any other login
                 return st
             if not sp_git_ready():
                 st["why"] = "needs Apple's developer tools (one-time install)"
@@ -64854,8 +65228,26 @@ def sp_sync(now=None, exp=None):
                 if not ok:
                     st["why"] = "can't reach the pool"
                     return st
-            elif tx:
-                _sp_git(["remote", "set-url", "origin", conf["remote"]], repo)       # an invite can change the address of an existing copy
+            else:
+                got, cur = _sp_git(["config", "--get", "remote.origin.url"], repo)     # the STORED address (get-url applies the user's url.*.insteadOf rewrites, so it would never match)
+                if got and cur.strip() and cur.strip() != conf["remote"]:
+                    # A different pool (a new invite): the old copy holds ANOTHER repo's history, so pulling would fail for good or, worse, a push would carry
+                    # the old pool's commits into the new one. Set it aside, clone the new pool fresh, and send our own files there again.
+                    side = repo + ".stale"
+                    shutil.rmtree(side, ignore_errors=True)
+                    os.rename(repo, side)
+                    ok, msg = _sp_git(["clone", "--", conf["remote"], repo], sp_home(), 180, tx)
+                    if not ok:
+                        shutil.rmtree(repo, ignore_errors=True)
+                        os.rename(side, repo)           # keep the old copy; the next sync sees the same change and tries again
+                        st["why"] = "can't reach the pool"
+                        return st
+                    shutil.rmtree(side, ignore_errors=True)
+                    s1 = sp_state()
+                    s1["delivered"] = []
+                    sp_state_save(s1)
+                elif tx:
+                    _sp_git(["remote", "set-url", "origin", conf["remote"]], repo)       # same address or not readable: set it (the old behaviour)
             ok, _ = _sp_git(["pull", "--rebase", "--autostash"], repo, 120, tx)
             if not ok and _sp_git(["rev-parse", "--verify", "-q", "HEAD"], repo)[0]:    # a failed pull is fatal unless the pool is still empty
                 st["why"] = "can't reach the pool"
@@ -64871,7 +65263,7 @@ def sp_sync(now=None, exp=None):
         today, fresh = sp_day(now), []
         if os.path.isdir(out):
             for fn in sorted(os.listdir(out)):
-                sub = "contrib" if fn.startswith("cells_") else "ticks" if fn.startswith("ticks_") else None
+                sub = "contrib" if fn.startswith("cells_") else "ticks" if fn.startswith("ticks_") else "xhold" if fn.startswith("xhold_") else None
                 if not sub or (fn in done and not fn.startswith("cells_" + today)):    # a past file already delivered is never copied again
                     continue
                 if not _sp_copy_in(root, sub, pseudo, os.path.join(out, fn), fn.split("_", 1)[1]):
@@ -64879,7 +65271,7 @@ def sp_sync(now=None, exp=None):
                     return st
                 fresh.append(fn)
         if conf["remote"]:
-            paths = [x + "/" + pseudo for x in ("contrib", "ticks") if os.path.isdir(os.path.join(root, x, pseudo))]
+            paths = [x + "/" + pseudo for x in ("contrib", "ticks", "xhold") if os.path.isdir(os.path.join(root, x, pseudo))]
             if paths and not _sp_git(["add", "--"] + paths, root)[0]:
                 st["why"] = "couldn't send"
                 return st
@@ -65113,6 +65505,11 @@ def sp_view(now=None):
         pk = sp_pack(now) if on else None
         skips = sorted(({"type": k[0], "league": k[1], "n": v[0]} for k, v in sp_skip_cells(now).items()), key=lambda x: (x["league"], x["type"]))
         linked = bool(conf["remote"] or conf["dir"])
+        # The invite box is offered when there is no pool, or an ssh pool's key file is unusable or was hand-deleted. Worked out from the key file as it is NOW (never from
+        # the saved `problem` text, which lingers until the next sync and would keep the box up after a good save), and only for an ssh pool (a key means nothing to an
+        # https or folder pool).
+        ssh_pool = bool(SP_SSH_REMOTE.match(conf["remote"]))
+        need_invite = (not linked) or (ssh_pool and (sp_key_state() == "bad" or sp_transport(conf)[1].get("why") == "pool key missing"))
         why = r.get("why") if r.get("ok") is False and isinstance(r.get("why"), str) else ""
         if not on:
             text = "Sharing is off: nothing leaves this computer and the other planners' numbers are not used."
@@ -65123,13 +65520,13 @@ def sp_view(now=None):
         else:
             text = "Sharing is on. No pooled numbers are in use right now, so only your own results count."
         prob = st.get("problem") if on and isinstance(st.get("problem"), str) else ""
-        return {"on": on, "linked": linked, "text": text, "problem": prob, "invite": bool(not linked or sp_key_state() == "bad"),
+        return {"on": on, "linked": linked, "text": text, "problem": prob, "invite": need_invite,
                 "gave": {"at": g.get("at"), "sent": bool(g.get("sent")), "cells": g.get("cells") or [], "ticks": g.get("ticks") or 0, "games": g.get("games") or 0,
                          "week_cells": sum(h.get("cells", 0) for h in hist), "week_ticks": sum(h.get("ticks", 0) for h in hist)},
                 "got": {"at": r.get("at"), "installs": pk["installs"] if pk else 0, "cells_in_pack": len(pk["cells"]) if pk else 0, "skips": skips,
                         "held_back": why, "valid_until": pk["valid_until"] if pk else None}}
     except Exception:
-        return {"on": False, "linked": False, "text": "", "gave": {}, "got": {}}
+        return {"on": False, "linked": False, "text": "", "invite": False, "gave": {}, "got": {}}
 
 
 def sp_note_problem(r):

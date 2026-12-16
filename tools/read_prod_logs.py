@@ -17,6 +17,7 @@ Examples:
   python3 tools/read_prod_logs.py --since 30m --grep "cash-out|Traceback"
   python3 tools/read_prod_logs.py --follow              # keep printing new lines (Ctrl-C to stop)
   python3 tools/read_prod_logs.py --source autopilot    # what the autopilot learned, per setting, plus its brakes
+  python3 tools/read_prod_logs.py --digest 24h          # the hourly health digest (counts only, kept 14 days): balance requests sent/429, errors, restarts...
   python3 tools/read_prod_logs.py --source db --tables  # the tables and their columns
   python3 tools/read_prod_logs.py --source db --table sell_log --since 1d --limit 50
   python3 tools/read_prod_logs.py --source db --sql "select ticker, count(*) from offers group by 1 limit 20" --json
@@ -151,6 +152,73 @@ def show_db(ans, as_json):
         print("# more rows exist than were sent: narrow the question or raise --limit (the Mac caps it at 1000)", file=sys.stderr)
 
 
+DIGEST_KEEP_DAYS = 14                                         # what the engine keeps (health_digest, HD["keep_days"])
+DIGEST_SQL = "select ts, kind, boot, span, data from health_digest where ts >= {since:.0f} order by ts limit 400"
+
+
+def digest_rows(ans):
+    """The answer's rows as dicts with `data` parsed (a row whose data is not a JSON object is kept with data = {})."""
+    out = []
+    cols = ans.get("columns") or []
+    for r in ans.get("rows") or []:
+        row = dict(zip(cols, r))
+        try:
+            d = json.loads(row.get("data") or "{}")
+        except (TypeError, ValueError):
+            d = {}
+        row["data"] = d if isinstance(d, dict) else {}
+        out.append(row)
+    return out
+
+
+def digest_summary(rows):
+    """Totals over the rows: counts add up, the guard level is the highest seen, restarts = 'start' rows, the disk bucket is the latest."""
+    t = {"hours": 0, "restarts": 0, "guard_level_max": 0, "disk": None}
+    for r in rows:
+        if r.get("kind") == "start":
+            t["restarts"] += 1
+            continue
+        t["hours"] += 1
+        for k, v in r["data"].items():
+            if k == "guard_level":
+                t["guard_level_max"] = max(t["guard_level_max"], int(v or 0))
+            elif k == "disk":
+                t["disk"] = v
+            elif isinstance(v, (int, float)):
+                t[k] = t.get(k, 0) + v
+    return t
+
+
+def show_digest(ans, as_json):
+    """The hourly health digest as one line per hour, then totals (or JSON lines with --json). Counts only."""
+    rows = digest_rows(ans)
+    if as_json:
+        for r in rows:
+            print(json.dumps(r, ensure_ascii=False))
+        return
+    if not rows:
+        print("No digest rows in that window (the production Mac may not be on a version that writes them yet, the switch "
+              "'health_digest_off' may be on, or it has not run an hour since it started).")
+        return
+    g = lambda d, k: int(d.get(k) or 0)
+    for r in rows:
+        t = time.strftime("%Y-%m-%d %H:%M", time.localtime(r["ts"])) if r.get("ts") else "?"
+        d = r["data"]
+        if r.get("kind") == "start":
+            print(f"{t}  START (restart) · size guard level {g(d, 'guard_level')}")
+            continue
+        print(f"{t}  {int((r.get('span') or 0) / 60):>3} min · balance sent/429 sizing {g(d, 'bal_sizing_sent')}/{g(d, 'bal_sizing_429')}"
+              f" full {g(d, 'bal_full_sent')}/{g(d, 'bal_full_429')} other {g(d, 'bal_other_sent')}/{g(d, 'bal_other_429')}"
+              f" · reads shared {g(d, 'share_borrow')} merged {g(d, 'share_merged')} · sizing blocks {g(d, 'sizing_blocked')}"
+              f" · errors {g(d, 'errors')} · sales {g(d, 'sells')} cuts {g(d, 'cuts')} · guard {g(d, 'guard_level')} · disk {d.get('disk', '?')}")
+    t = digest_summary(rows)
+    sent = sum(t.get(f"bal_{w}_sent", 0) for w in ("sizing", "full", "other"))
+    lim = sum(t.get(f"bal_{w}_429", 0) for w in ("sizing", "full", "other"))
+    print(f"\nTotal over {t['hours']} hourly row(s): balance requests {int(sent)} sent, {int(lim)} answered 429"
+          f" · sizing blocks {int(t.get('sizing_blocked', 0))} · errors {int(t.get('errors', 0))} · restarts {t['restarts']}"
+          f" · sales {int(t.get('sells', 0))} cuts {int(t.get('cuts', 0))} · highest size guard level {t['guard_level_max']} · free disk now {t['disk'] or '?'}")
+
+
 def show_autopilot(ans, as_json):
     """The autopilot's learning as plain lines (or one JSON object with --json)."""
     if as_json:
@@ -200,6 +268,7 @@ def show(ans, rx, as_json, seen):
 def main():
     ap = argparse.ArgumentParser(description="Read the production Mac's redacted logs (read-only).")
     ap.add_argument("--source", choices=("console", "autosell", "both", "db", "autopilot"), default="console")
+    ap.add_argument("--digest", metavar="WINDOW", help="the hourly health digest the engine keeps for 14 days (counts only): e.g. 24h, 3d. Read-only")
     ap.add_argument("--table", help="with --source db: a table's newest rows (--since limits by its ts column)")
     ap.add_argument("--sql", help="with --source db: one SELECT (the Mac refuses anything else, and stops it after 5 s)")
     ap.add_argument("--tables", action="store_true", help="with --source db: list the tables and their columns")
@@ -216,6 +285,22 @@ def main():
         ap.error("--problems filters log lines, not --source db")
     if a.source == "autopilot" and (a.problems or a.grep or a.follow or a.table or a.sql or a.tables or a.since):
         ap.error("--source autopilot takes only --limit and --json")
+    if a.digest:
+        if a.source != "console" or a.table or a.sql or a.tables or a.follow or a.grep or a.problems or a.since:
+            ap.error("--digest takes only --json (and --limit is ignored); give the window as --digest 24h")
+        since = parse_since(a.digest)
+        if since is None or since < time.time() - DIGEST_KEEP_DAYS * 86400 - 3600:
+            sys.exit(f"--digest looks back at most {DIGEST_KEEP_DAYS} days (try 24h or 3d).")
+        url, tok = settings()
+        try:
+            ans = fetch_db(url, tok, None, DIGEST_SQL.format(since=since), None, 400)
+        except Failed as err:
+            if "no such table" in str(err):
+                sys.exit("The production Mac has no health digest yet: it is not on a version that writes one, the switch "
+                         "'health_digest_off' is on, or it has not been up long enough for the first row.")
+            sys.exit(str(err))
+        show_digest(ans, a.json)
+        return
     rx = re.compile(PROBLEMS if a.problems else a.grep, re.I) if (a.problems or a.grep) else None
     url, tok = settings()
     since = parse_since(a.since)

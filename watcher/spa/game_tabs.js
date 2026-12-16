@@ -146,7 +146,7 @@ function tcol(t,fb){const ok=c=>{c=fcolor(c,'');if(!c)return '';const n=parseInt
 function tcols(r){const T=gTeams(r);const a=tcol(T.away,'var(--yes)');let h=tcol(T.home,'var(--no)');if(h===a)h='var(--sub)';return {a,h};}
 function tmName(T,s){return T[s].name||T[s].abbr||(s==='home'?'Home':'Away');}
 function tmHead(r){const T=gTeams(r),c=tcols(r);
- return `<div class="h2h"><b><i class="tdot" style="background:${c.a}"></i>${esc(T.away.abbr||'Away')}</b><b>${esc(T.home.abbr||'Home')}<i class="tdot" style="background:${c.h}"></i></b></div>`;}
+ return `<div class="h2h"><b><i class="tdot" style="background:${c.a}"></i>${Logo.html(T.away.logo,T.away.abbr||T.away.name||'Away',20)}${esc(T.away.abbr||'Away')}</b><b>${Logo.html(T.home.logo,T.home.abbr||T.home.name||'Home',20)}${esc(T.home.abbr||'Home')}<i class="tdot" style="background:${c.h}"></i></b></div>`;}
 /* a head-to-head share bar; even and quiet when there is nothing to compare */
 function sbar(key,an,hn,c,lo){const ok=an!=null&&hn!=null&&an>=0&&hn>=0&&an+hn>0;const tie=ok&&an===hn;
  /* a lower-is-better row (turnovers, sacks, penalties...) gives the longer bar to the side with the FEWER: its share is the other side's count */

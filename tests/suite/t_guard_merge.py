@@ -215,6 +215,13 @@ def scenario():
     c["B5 the other copy joins too: one request"] = len(READS) == 1 and cost(tb) == 1.0
     c["B6 the other copy adopted the read with the leader's original stamp"] = (
         E2.ACCT_CACHE["at"] == E1.ACCT_CACHE["at"] > 0 and E2.ACCT_POS["items"] == [{"ticker": "T1"}] and E2.BAL_SHARE_STATS["merged"] == 1)
+    # B9 the positions-memory recency guard: the other copy's own NEWER positions read is never overwritten by the leader's older one
+    reset()
+    newer = time.time() + 500
+    E2.ACCT_POS.update(at=newer, items=[{"ticker": "OWN-NEWER"}], seen=True, read_at=newer)
+    ta, tb = pair(E1, G0, E2, G0)
+    c["B9 the joiner keeps its own newer positions memory (recency guard)"] = (
+        len(READS) == 1 and cost(tb) == 1.0 and E2.ACCT_POS["items"] == [{"ticker": "OWN-NEWER"}] and float(E2.ACCT_POS["read_at"]) == newer)
     # urgent with a max_age shares with urgent only
     reset()
     ta, tb = pair(E1, GU, E2, GU)
@@ -472,6 +479,7 @@ MUTANTS = [
     ("leader exception: joiner returns instead of raising", "gf_take", "        raise rec[\"err\"]", "        return None"),
     ("a failed read is not carried to the joiner", "gf_take", "    if rec[\"fail\"]:", "    if False:"),
     ("the joiner gets the leader's own list (no snapshot)", "gf_take", "    value = copy.deepcopy(rec[\"res\"])", "    value = rec[\"res\"]"),
+    ("positions memory recency guard dropped (older read overwrites a newer one)", "gf_take", "if pos and float(ACCT_POS.get(\"read_at\") or 0) < float(pos.get(\"read_at\") or 0):", "if pos:"),
     ("the other copy does not adopt the read", "gf_take", "    if rec[\"owner\"] is not _SHARE_ME:", "    if False:"),
     ("adopted read re-stamped with now", "gf_take", "ACCT_CACHE.update(at=rec[\"at\"], value=copy.deepcopy(value))", "ACCT_CACHE.update(at=time.time(), value=copy.deepcopy(value))"),
     ("fresh and urgent reads share", "fetch_account", "gf_mode = \"fresh\" if max_age <= 0 else \"urgent\"", "gf_mode = \"fresh\""),

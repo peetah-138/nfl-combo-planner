@@ -10,8 +10,9 @@
 #  F  the key never appears in the pool folder, state, view, outbox, git arguments or the analysis environment
 #  G  the maker tool (tools/pool_invite.py) and the registration (watcher action local-only, settings box)
 #  I  hardening: a loose key file stops the nightly analysis cold (runner never called, no agent or ssh command in its environment); invite text, import and key-scan edge cases
+#  J  the file lock around the save, a different pool's invite leaving no stale copy, the Settings card's invite flag
 #  H  mutants (each must be caught)
-import os, sys, json, stat, importlib.util, tempfile, traceback, subprocess, io, contextlib
+import os, sys, re, json, stat, importlib.util, tempfile, traceback, subprocess, io, contextlib
 os.environ["COMBOWATCH_HOME"] = os.path.abspath("wahome")
 ok = lambda n, c, *why: print(("PASS " if c else "FAIL ") + n + ("" if c or not why else f" {why}"))
 spec = importlib.util.spec_from_file_location("E", "wahome/engine.py"); E = importlib.util.module_from_spec(spec); spec.loader.exec_module(E)
@@ -193,6 +194,16 @@ def D():
     ok("D a tampered known_hosts file is rewritten", open(kh).read() == E.SP_GH_HOST)
     keyed(remote="https://github.com/a/b"); ok("D https pool: unchanged (no transport)", E.sp_transport() == (True, {}))
     keyed(text=None); ok("D ssh pool with no key file: unchanged (the machine's own login)", E.sp_transport() == (True, {}))
+    keyed(); E.sp_transport(); os.unlink(os.path.join(E.HERE, E.SP_KEY_FILE))
+    ok("D a key file that WAS in use and is now hand-deleted: refused with a 'pool key missing' note, never the machine's own login",
+       E.sp_transport() == (False, {"why": "pool key missing"}) and E.sp_key_state() == "none")
+    keyed(); E.sp_transport(); os.unlink(os.path.join(E.HERE, E.SP_KEY_FILE)); _agent = os.environ.pop("SSH_AUTH_SOCK", None)
+    try:
+        ok("D the same on a Mac with no ssh agent: the pool problem line says the key is missing", E.sp_transport()[1].get("why") == "pool key missing")
+    finally:
+        if _agent is not None:
+            os.environ["SSH_AUTH_SOCK"] = _agent
+    ok("D after a hand-deletion the view offers the invite box again (a friend can recover without Terminal)", E.sp_view(NOW)["invite"] is True)
     keyed(mode=0o644); ok("D ssh pool with a loose key file: refused, not a silent fall back", E.sp_transport() == (False, {}))
     h = fresh(); json.dump({"dir": tempfile.mkdtemp()}, open(os.path.join(h, "combo_sharedpool.json"), "w")); ok("D folder pool: unchanged", E.sp_transport() == (True, {}))
     # the git runner: network calls with a transport use only that ssh command, and no agent or login helper
@@ -359,7 +370,7 @@ def G():
     blk = WAT[i:i + 700]
     ok("G watcher: the invite action exists, is local-only and logs no text", "if not local:" in blk and "sp_invite_apply" in blk and 'log("shared pool invite", "ok" if ok else "refused")' in blk)
     ok("G watcher: friend_ actions are only taken with the local proof", 'startswith("friend_")' in WAT and "local_proven(" in WAT)
-    ok("G settings: the invite box exists and posts to that action only", "function spInvite()" in SET and "a:'friend_pool_invite'" in SET and "a.invite?spInvite()" in SET)
+    ok("G settings: the invite box exists and posts to that action only", "function spInvite()" in SET and "a:'friend_pool_invite'" in SET and "a.invite&&LOCAL?spInvite()" in SET)
     ok("G the key file name is git- and updater-safe (ignored by the repo)", E.SP_KEY_FILE.endswith(".key") and "*.key" in open(os.path.join(os.environ.get("REPO", "."), ".gitignore")).read())
 
 
@@ -465,6 +476,11 @@ def I_():
     h, cp, kp, oldconf = apply_world(False); os.symlink("/nonexistent/k", kp)
     okk, msg, _ = apply_with(inv, h, fail_dst=cp)
     ok("I an old LINK at the key name is put back as a link", not okk and os.path.islink(kp) and os.readlink(kp) == "/nonexistent/k" and E.sp_key_state() == "bad")
+    h, cp, kp, oldconf = apply_world(False); os.mkdir(kp + ".old")
+    okk, msg = E.sp_invite_apply(inv)
+    ok("I a folder sitting at combo_sharedpool.key.old: a plain message that names it, nothing changed, the folder is left alone",
+       not okk and ".key.old" in msg and "folder" in msg and "Nothing was changed" in msg and os.path.isdir(kp + ".old") and not os.path.exists(kp) and open(cp).read() == oldconf, msg)
+    os.rmdir(kp + ".old")
     h, cp, kp, oldconf = apply_world(True)
     okk, msg = E.sp_invite_apply(inv)
     ok("I a good save leaves no .old or .new behind", okk and open(kp).read() == KEYTXT and not os.path.exists(kp + ".old") and not os.path.exists(kp + ".new"))
@@ -704,16 +720,56 @@ def H():
         except OSError:
             pass
     ok("H mutant caught: a FIFO config blocks the save", m is not None and hung)
-    m = mutated("sp_invite_apply", "    if not SP_INVITE_LOCK.acquire(blocking=False):\n        return False, \"Another invite save is in progress. Wait a moment and try again.\"\n    try:\n        return _sp_invite_apply(text)\n    finally:\n        SP_INVITE_LOCK.release()", "    return _sp_invite_apply(text)")
+    def mut_front(pairs):
+        src = func_src("sp_invite_apply")
+        if any(src.count(o) != 1 for o, _ in pairs):
+            return None
+        real = E.sp_invite_apply
+        for o, n in pairs:
+            src = src.replace(o, n)
+        exec(src, E.__dict__)
+        m = E.sp_invite_apply
+        E.sp_invite_apply = real
+        return m
+    TL = ("    if not SP_INVITE_LOCK.acquire(blocking=False):\n        return False, SP_BUSY_MSG\n", "")
+    TR = ("        SP_INVITE_LOCK.release()", "        pass")
+    FL = ("                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)", "                pass")
+    m = mut_front([TL, TR, FL])
     if m:
         real_apply = E.sp_invite_apply; E.sp_invite_apply = m
         try:
             out, remote, ks, tr = race(inv0)
         finally:
             E.sp_invite_apply = real_apply
-        ok("H mutant caught: without the lock overlapping saves end with an ssh config and no key", m is not None and ks == "none" and tr == (True, {}), (ks, tr))
+        ok("H mutant caught: without either lock overlapping saves end with an ssh config and no key", ks == "none" and tr == (True, {}), (ks, tr))
     else:
         ok("H mutant caught: lock mutant did not apply", False)
+    m = mut_front([TL, TR])           # thread lock gone: the file lock alone must still stop the overlap
+    if m:
+        real_apply = E.sp_invite_apply; E.sp_invite_apply = m
+        try:
+            out, remote, ks, tr = race(inv0)
+        finally:
+            E.sp_invite_apply = real_apply
+        ok("H the file lock alone also stops the overlap (the second save is refused, the first stays whole)", ks == "ok" and tr[0] is True and "in progress" in out["B"][1], (ks, tr, out))
+    else:
+        ok("H thread-lock-only mutant did not apply", False)
+    m = mut_front([FL])               # file lock gone: another process holding it no longer stops a save
+    if m:
+        h, cp, kp, oc = apply_world(True)
+        import fcntl
+        hold = os.open(os.path.join(h, "combo_sharedpool.lock"), os.O_RDWR | os.O_CREAT, 0o600); fcntl.flock(hold, fcntl.LOCK_EX)
+        try:
+            real_apply = E.sp_invite_apply; E.sp_invite_apply = m
+            try:
+                r = E.sp_invite_apply(inv0)
+            finally:
+                E.sp_invite_apply = real_apply
+        finally:
+            os.close(hold)
+        ok("H mutant caught: with the file lock removed a save goes ahead while another process holds it", r[0] is True)
+    else:
+        ok("H file-lock mutant did not apply", False)
     m = mutated("_sp_invite_apply", "os.link(kp, ko, follow_symlinks=False)", "os.link(kp, ko)")
     h, cp, kp, oc = apply_world(False); tgt = os.path.join(h, "real.key"); open(tgt, "w").write(KEYTXT); os.chmod(tgt, 0o600); os.symlink(tgt, kp)
     if m:
@@ -733,5 +789,215 @@ def H():
     ok("H mutant caught: the existing config is read through a link", m is not None and "keep" in json.load(open(cp)))
 
 
-for nm, fn in (("A", A), ("B", B), ("C", C), ("D", D), ("E", E_), ("F", F), ("G", G), ("I", I_), ("H", H)):
+def J():
+    import fcntl, threading
+    inv1 = PI.build_invite("peetah-138/combo-shared-pool", PUB, KEYTXT)
+    inv2 = PI.build_invite("peetah-138/other-pool", PUB, KEYTXT.replace(SENT, "SECONDKEYBODY"))
+    # ---- the file lock around the save (the only caller is the web app's local-only friend_pool_invite action)
+    h, cp, kp, oc = apply_world(True)
+    lp = os.path.join(h, "combo_sharedpool.lock")
+    hold = os.open(lp, os.O_RDWR | os.O_CREAT, 0o600); fcntl.flock(hold, fcntl.LOCK_EX)
+    try:
+        r = E.sp_invite_apply(inv1)
+        ok("J another process holds the file lock: the save is refused plainly and changes nothing", r[0] is False and "in progress" in r[1] and open(cp).read() == oc
+           and "OLDKEYBODY0000" in open(kp).read(), r)
+        ok("J ...and the thread lock was let go (the busy answer does not leave the front door shut)", E.SP_INVITE_LOCK.acquire(blocking=False) and not E.SP_INVITE_LOCK.release())
+    finally:
+        os.close(hold)
+    r = E.sp_invite_apply(inv1)
+    ok("J once the other process lets go the save goes through", r[0] is True and E.sp_conf()["remote"] == REMOTE, r)
+    ok("J the lock file is a normal 0600 file and is not held after the save", stat.S_IMODE(os.stat(lp).st_mode) == 0o600 and stat.S_ISREG(os.stat(lp).st_mode))
+    fd = os.open(lp, os.O_RDWR); ok("J ...(the save released it: it can be taken again)", fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB) is None); os.close(fd)
+    # a link at the lock's name is never followed: the save is refused, the target untouched, nothing changed
+    h, cp, kp, oc = apply_world(True)
+    away = os.path.join(tempfile.mkdtemp(), "victim"); open(away, "w").write("keep")
+    os.symlink(away, os.path.join(h, "combo_sharedpool.lock"))
+    r = E.sp_invite_apply(inv1)
+    ok("J a link at the lock file's name: refused, target untouched, config and key unchanged", r[0] is False and "Nothing was changed" in r[1] and open(away).read() == "keep"
+       and open(cp).read() == oc and "OLDKEYBODY0000" in open(kp).read(), r)
+    ok("J ...and the thread lock was let go", E.SP_INVITE_LOCK.acquire(blocking=False) and not E.SP_INVITE_LOCK.release())
+    # many overlapping saves in one process: whatever wins, the key and the address always belong to the same invite
+    h, cp, kp, oc = apply_world(False)
+    res, ths = [], []
+    gate = threading.Event()
+
+    def go(inv):
+        gate.wait()
+        res.append(E.sp_invite_apply(inv)[0])
+    for i in range(12):
+        ths.append(threading.Thread(target=go, args=(inv1 if i % 2 else inv2,)))
+    for t in ths:
+        t.start()
+    gate.set()
+    for t in ths:
+        t.join(20)
+    key = open(kp).read()
+    rem = E.sp_conf()["remote"]
+    ok("J twelve overlapping saves: at least one wins, and key and address belong to the same invite",
+       any(res) and ((SENT in key and rem == REMOTE) or ("SECONDKEYBODY" in key and rem == "git@github.com:peetah-138/other-pool.git")) and E.sp_key_state() == "ok", (res, rem))
+    # who can call it: only the web app's local-only action (never the sync, the watcher loop or a phone)
+    uses = [ln for ln in (ENG + "\n" + WAT).splitlines() if re.search(r"(?<![\w])sp_invite_apply\(", ln) and "def " not in ln]
+    ok("J the only non-test caller of the save is the web app's local-only action", len(uses) == 1 and "A.sp_invite_apply(" in uses[0] and 'if a == "friend_pool_invite":\n            if not local:' in WAT, uses)
+
+    # ---- a different pool's invite must not leave the old pool's copy behind (stale remote)
+    OLD, NEW = "git@github.com:peetah-138/old-pool.git", REMOTE
+
+    def world(origin=OLD, remote=NEW, clone_fail=False, text=KEYTXT):
+        keyed(remote=remote, text=text)
+        repo = os.path.join(E.sp_home(), "repo")
+        os.makedirs(os.path.join(repo, ".git"))
+        open(os.path.join(repo, "old_pool_marker"), "w").write("x")
+        E.sp_state_save({"delivered": ["cells_20260101.json", "ticks_20260101.json"]})
+        calls = []
+
+        def run(argv, **kw):
+            calls.append(list(argv))
+            a = argv
+            if "config" in a and "remote.origin.url" in a:
+                return subprocess.CompletedProcess(argv, 0, origin + "\n", "")
+            if "clone" in a:
+                if clone_fail:
+                    return subprocess.CompletedProcess(argv, 1, "", "no")
+                os.makedirs(os.path.join(a[-1], ".git"), exist_ok=True)
+            return subprocess.CompletedProcess(argv, 0, "", "")
+        real_ready = E.sp_git_ready
+        E.sp_git_ready = lambda: True
+        try:
+            st = with_run(run, lambda: E.sp_sync(NOW, None))
+        finally:
+            E.sp_git_ready = real_ready
+        return st, calls, repo
+
+    st, calls, repo = world()
+    flat = [" ".join(c) for c in calls]
+    ok("J a copy of another pool is not pulled or pushed: the new pool is cloned fresh", any("clone -- " + NEW in f for f in flat) and not any("push" in f and flat.index(f) < next(i for i, g in enumerate(flat) if "clone" in g) for f in flat), flat)
+    ok("J ...the old copy is gone (nothing of the old pool is left in the new clone) and no .stale folder remains",
+       not os.path.exists(os.path.join(repo, "old_pool_marker")) and not os.path.exists(repo + ".stale"), os.listdir(repo))
+    ok("J ...the delivered list is cleared so our own files go to the new pool again", "cells_20260101.json" not in (E.sp_state().get("delivered") or []))
+    ok("J ...and the sync went on to finish", st["sent"] is True, st)
+    st, calls, repo = world(origin=NEW)
+    flat = [" ".join(c) for c in calls]
+    ok("J the same pool again (a new key for it): no re-clone, the old copy and its delivered list are kept",
+       not any("clone" in f for f in flat) and os.path.exists(os.path.join(repo, "old_pool_marker")) and "cells_20260101.json" in (E.sp_state().get("delivered") or []), flat)
+    st, calls, repo = world(clone_fail=True)
+    ok("J the new pool cannot be reached: the old copy is put back, nothing is sent, the delivered list is kept, the next sync tries again",
+       st["sent"] is False and st["why"] == "can't reach the pool" and os.path.exists(os.path.join(repo, "old_pool_marker")) and not os.path.exists(repo + ".stale")
+       and "cells_20260101.json" in (E.sp_state().get("delivered") or []), (st, os.listdir(repo)))
+    st, calls, repo = world(remote="https://github.com/a/new", text=None, origin="https://github.com/a/old")
+    flat = [" ".join(c) for c in calls]
+    ok("J an https pool with no key (the case the old code missed) is also cloned fresh when its address changed", any("clone -- https://github.com/a/new" in f for f in flat)
+       and not os.path.exists(os.path.join(repo, "old_pool_marker")), flat)
+    st, calls, repo = world(origin="")
+    flat = [" ".join(c) for c in calls]
+    ok("J an address that cannot be read keeps the old behaviour (set-url, no re-clone)", any("set-url origin " + NEW in f for f in flat) and not any("clone" in f for f in flat), flat)
+    # the whole path: a friend re-pastes an invite for a different pool, the next sync moves to it
+    h = keyed(remote=OLD, text=KEYTXT)
+    repo = os.path.join(E.sp_home(), "repo"); os.makedirs(os.path.join(repo, ".git"))
+    ok("J re-pasting an invite for a different pool saves it", E.sp_invite_apply(inv2)[0] is True and E.sp_conf()["remote"] == "git@github.com:peetah-138/other-pool.git")
+
+    # ---- REAL git with the user's own url.*.insteadOf rewrite (the stored address is compared, not the rewritten one `git remote get-url` prints)
+    base = tempfile.mkdtemp()
+    gg = lambda *a, cwd=base: subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@invalid"] + list(a), cwd=cwd, capture_output=True, text=True)
+    for nm in ("poolA", "poolB"):
+        bare = os.path.join(base, nm + ".git"); seed = os.path.join(base, "seed_" + nm); os.makedirs(seed)
+        gg("init", "--bare", "-b", "main", bare); gg("init", "-b", "main", cwd=seed)
+        open(os.path.join(seed, "README"), "w").write(nm); gg("add", "-A", cwd=seed); gg("commit", "-m", "s", cwd=seed); gg("remote", "add", "origin", bare, cwd=seed); gg("push", "origin", "main", cwd=seed)
+    gcfg = os.path.join(base, "gitconfig")
+    open(gcfg, "w").write('[url "%s/"]\n\tinsteadOf = https://github.com/rewritten/\n' % base)
+    saved_env = {k: os.environ.get(k) for k in ("GIT_CONFIG_GLOBAL", "GIT_CONFIG_NOSYSTEM")}
+    os.environ["GIT_CONFIG_GLOBAL"] = gcfg; os.environ["GIT_CONFIG_NOSYSTEM"] = "1"
+    try:
+        ADDR_A, ADDR_B = "https://github.com/rewritten/poolA.git", "https://github.com/rewritten/poolB.git"
+        keyed(remote=ADDR_A, text=None)
+        repo = os.path.join(E.sp_home(), "repo")
+        st = E.sp_sync(NOW, None)
+        if not os.path.isdir(os.path.join(repo, ".git")):
+            raise AssertionError("first sync did not clone: %r" % (st,))
+        shown = subprocess.run(["git", "remote", "get-url", "origin"], cwd=repo, capture_output=True, text=True).stdout.strip()
+        stored = subprocess.run(["git", "config", "--get", "remote.origin.url"], cwd=repo, capture_output=True, text=True).stdout.strip()
+        ok("J real git: the rewrite is live (get-url shows the rewritten address, the stored one is the pool address)", shown != ADDR_A and stored == ADDR_A, shown, stored)
+        open(os.path.join(repo, "old_pool_marker"), "w").write("x")
+        E.sp_state_save({"delivered": ["cells_20260101.json"]})
+        E.sp_sync(NOW, None)
+        ok("J real git: an unchanged address under an insteadOf rewrite is NOT re-cloned (copy and delivered list kept)",
+           os.path.exists(os.path.join(repo, "old_pool_marker")) and "cells_20260101.json" in (E.sp_state().get("delivered") or []), os.listdir(repo))
+        json.dump({"remote": ADDR_B, "analyst_pubkey": PUB}, open(os.path.join(E.HERE, "combo_sharedpool.json"), "w"))
+        E.sp_sync(NOW, None)
+        ok("J real git: a truly different pool address is re-cloned fresh under the same rewrite",
+           not os.path.exists(os.path.join(repo, "old_pool_marker")) and open(os.path.join(repo, "README")).read() == "poolB"
+           and subprocess.run(["git", "config", "--get", "remote.origin.url"], cwd=repo, capture_output=True, text=True).stdout.strip() == ADDR_B, os.listdir(repo))
+        # mutant: reading the rewritten address (the old code) re-clones every time
+        src = func_src("sp_sync")
+        old = '["config", "--get", "remote.origin.url"]'
+        if src.count(old) == 1:
+            real = E.sp_sync
+            exec(src.replace(old, '["remote", "get-url", "origin"]'), E.__dict__)
+            m = E.sp_sync; E.sp_sync = real
+            json.dump({"remote": ADDR_A, "analyst_pubkey": PUB}, open(os.path.join(E.HERE, "combo_sharedpool.json"), "w"))
+            E.sp_sync(NOW, None)                      # moves the copy to pool A
+            open(os.path.join(repo, "old_pool_marker"), "w").write("x")
+            m(NOW, None)
+            ok("J mutant caught: reading the rewritten address re-clones an unchanged pool", not os.path.exists(os.path.join(repo, "old_pool_marker")))
+        else:
+            ok("J mutant did not apply (stored address)", False)
+    finally:
+        for k, v in saved_env.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+
+    # ---- the Settings card's invite flag (sp_view)
+    fresh(); ok("J view: no pool = box offered, and the failure fallback also carries the field", E.sp_view(NOW)["invite"] is True)
+    real_conf = E.sp_conf; E.sp_conf = lambda: (_ for _ in ()).throw(OSError("x"))
+    try:
+        v = E.sp_view(NOW)
+    finally:
+        E.sp_conf = real_conf
+    ok("J view: an unreadable view still has a boolean invite field (False)", v.get("invite") is False, v)
+    keyed(); ok("J view: ssh pool with a good key = no box", E.sp_view(NOW)["invite"] is False)
+    keyed(); st0 = E.sp_state(); st0["problem"] = "pool key missing"; E.sp_state_save(st0)
+    ok("J view: a stale 'pool key missing' note does not keep the box up once the key is fine", E.sp_view(NOW)["invite"] is False and E.sp_view(NOW)["problem"] == "pool key missing")
+    keyed(remote="https://github.com/a/b", text=KEYTXT, mode=0o644)
+    ok("J view: an https pool does not care about a loose key file (no box)", E.sp_view(NOW)["invite"] is False)
+    h = fresh(); json.dump({"dir": tempfile.mkdtemp()}, open(os.path.join(h, "combo_sharedpool.json"), "w"))
+    ok("J view: a folder pool is linked, no box", E.sp_view(NOW)["invite"] is False and E.sp_view(NOW)["linked"] is True)
+    keyed(); E.sp_transport(); os.unlink(os.path.join(E.HERE, E.SP_KEY_FILE))
+    ok("J view: ssh pool whose key was hand-deleted = box offered", E.sp_view(NOW)["invite"] is True)
+    keyed(mode=0o644); ok("J view: ssh pool with a loose key = box offered", E.sp_view(NOW)["invite"] is True)
+    keyed(on=False); ok("J view: sharing switched off with a good key = no box", E.sp_view(NOW)["invite"] is False and E.sp_view(NOW)["on"] is False)
+    fresh(on=False); ok("J view: sharing off and no pool = box still offered (the invite can be pasted before sharing is switched on)", E.sp_view(NOW)["invite"] is True)
+
+    # ---- mutants
+    src = func_src("sp_sync")
+    old = 'cur.strip() != conf["remote"]'
+    if src.count(old) == 1:
+        real = E.sp_sync
+        exec(src.replace(old, "False"), E.__dict__)
+        m = E.sp_sync; E.sp_sync = real
+        real_ready = E.sp_git_ready
+        E.sp_git_ready = lambda: True
+        try:
+            keyed(remote=NEW); repo = os.path.join(E.sp_home(), "repo"); os.makedirs(os.path.join(repo, ".git")); open(os.path.join(repo, "old_pool_marker"), "w").write("x")
+            def run(argv, **kw):
+                return subprocess.CompletedProcess(argv, 0, OLD + "\n" if "remote.origin.url" in argv else "", "")
+            with_run(run, lambda: m(NOW, None))
+        finally:
+            E.sp_git_ready = real_ready
+        ok("J mutant caught: a changed pool address is ignored and the old copy is kept", os.path.exists(os.path.join(repo, "old_pool_marker")))
+    else:
+        ok("J mutant did not apply (stale remote)", False)
+    src = func_src("sp_view")
+    old = "(ssh_pool and ("
+    if src.count(old) == 1:
+        real = E.sp_view
+        exec(src.replace(old, "(True and ("), E.__dict__)
+        m = E.sp_view; E.sp_view = real
+        keyed(remote="https://github.com/a/b", text=KEYTXT, mode=0o644)
+        ok("J mutant caught: the box is offered for an https pool over a loose key", m(NOW)["invite"] is True)
+    else:
+        ok("J mutant did not apply (view)", False)
+
+
+for nm, fn in (("A", A), ("B", B), ("C", C), ("D", D), ("E", E_), ("F", F), ("G", G), ("I", I_), ("J", J), ("H", H)):
     section(nm, fn)

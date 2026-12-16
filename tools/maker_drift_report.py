@@ -23,6 +23,13 @@ Gate (headline horizon 15 minutes, whole games resampled): PROVE if mean edge >=
 above zero; KILL if the whole range is below zero; otherwise INCONCLUSIVE. Under MIN_FILLS filled bets it is always
 INCONCLUSIVE. A PROVE means Pete may decide about widening maker_mode; nothing here changes anything by itself.
 
+Maker-vs-taker per attempt (design note on PR #1338, idea 3's falsifier): `maker_vs_taker` turns the same fills into the number that matters for a
+resting entry, cents per contract per ATTEMPTED buy = fill rate x mean 15-minute edge (a resting bid that never fills earns and costs nothing here: the
+trade is simply not made), overall and per league, each with a one-sided 95% LOWER bound (fill rate x the bootstrap's 2.5% end; a deliberately cautious
+stand-in for the 5th percentile). The falsifier line says STOP when the per-attempt mean is under 1 cent and its lower bound is under zero. The drift is
+read from `price_path` (the recorded top of book: best bid and ask each minute). `real_resting_fills_drift_check` also shows the saving of the few real
+resting fills against the ask at the time and the same-fee-ratio edge that implies (a real fill's own adverse selection is the drift columns beside it).
+
 Output is cents and counts only: no ticker, no game name, no dollar balance.
 """
 import argparse
@@ -181,21 +188,49 @@ def verdict(main, small_note=""):
     return f"INCONCLUSIVE ({size}): mean edge {mean:g} cents per contract, range {rng[0]:g} to {rng[1]:g}; neither the prove nor the kill rule is met.{small_note}"
 
 
+def per_attempt(summary_block, n_attempts):
+    """{n_attempts, n_filled, fill_rate, mean_edge_cents, edge_95_low_cents, per_attempt_cents, per_attempt_low_cents} from one summarize() block (headline horizon)."""
+    h = summary_block.get(f"{HEADLINE}m") or {}
+    nf = summary_block.get("n_filled", 0)
+    rate = round(nf / n_attempts, 4) if n_attempts else None
+    mean, rng = h.get("mean_edge_cents"), h.get("edge_95")
+    return {"n_attempts": n_attempts, "n_filled": nf, "fill_rate": rate, "mean_edge_cents": mean,
+            "edge_95_low_cents": rng[0] if rng else None,
+            "per_attempt_cents": round(rate * mean, 3) if rate is not None and mean is not None else None,
+            "per_attempt_low_cents": round(rate * rng[0], 3) if rate is not None and rng else None}
+
+
+def falsifier(pa):
+    """The design note's stop rule: fill rate x mean edge under 1 cent per contract with a 95% low end under zero = stop."""
+    m, lo = pa.get("per_attempt_cents"), pa.get("per_attempt_low_cents")
+    if m is None or lo is None:
+        return "INCONCLUSIVE: too few filled bets with a path to compute a per-attempt edge and its lower bound."
+    if m < 1.0 and lo < 0:
+        return f"STOP: per attempted buy a resting entry is worth {m:g} cents per contract (lower bound {lo:g}); under 1 cent with a low end below zero."
+    return f"KEEP MEASURING: per attempted buy {m:g} cents per contract (lower bound {lo:g}); the stop rule is not met."
+
+
 def real_fills(db, boot_unused=None):
     """Cross-check from the few REAL resting fills (maker rows, mode 'on', filled): mean drift per horizon vs their price."""
     if R.need(db, "maker", ["ts", "ticker", "mode", "price", "filled"]) or R.need(db, "price_path", ["ts", "ticker", "bid", "ask"]):
         return {"n": 0, "note": "no maker table or price_path: no real resting fills to check"}
     sums = {h: [] for h in HORIZONS}
+    saving = []
     n = 0
     for r in db.execute("select ts, ticker, price from maker where mode='on' and filled>0 and price is not null and ts is not null"):
         n += 1
         rows = path_rows(db, r["ticker"], r["ts"], r["ts"] + 60 * 60 + TOL_MINS[60] * 60)
+        before = db.execute("select ask from price_path where ticker=? and ts<=? and ts>=? and ask is not null order by ts desc limit 1",
+                            (r["ticker"], r["ts"], r["ts"] - 600)).fetchone()
+        if before is not None:       # what the resting price saved against paying the ask then (cents per contract, before fee differences)
+            saving.append(100 * (before["ask"] - r["price"]))
         for h in HORIZONS:
             m = mid_after(rows, r["ts"] + h * 60, TOL_MINS[h] * 60)
             if m is not None:
                 sums[h].append(100 * (m - r["price"]))
     return {"n": n, **{f"{h}m": {"n": len(v), "mean_drift_cents": round(sum(v) / len(v), 2) if v else None}
-                       for h, v in sums.items()}}
+                       for h, v in sums.items()},
+            "saving_vs_ask": {"n": len(saving), "mean_cents": round(sum(saving) / len(saving), 2) if saving else None}}
 
 
 def run(path, cents=1.0, window_mins=180, boot=1000, seed=1, through=None, out=None):
@@ -235,6 +270,15 @@ def run(path, cents=1.0, window_mins=180, boot=1000, seed=1, through=None, out=N
         summary["by_spread_at_fill"] = split(
             fills, lambda f: spread_bucket(f["width"]) if f["width"] is not None else "unknown", ratio, boot, seed)
         summary["real_resting_fills_drift_check"] = real_fills(db)
+        attempts = {}
+        for b in buys:
+            lg = classify(b["ticker"])[0]
+            attempts[lg] = attempts.get(lg, 0) + 1
+        mvt = {"overall": per_attempt(main, len(buys)),
+               "by_league": {k: per_attempt(v, attempts.get(k, 0)) for k, v in summary["by_league"].items()},
+               "basis": "fill rate x mean 15-minute edge vs taking the ask, cents per contract per attempted buy; an unfilled bid is a trade not made (0)"}
+        mvt["falsifier"] = falsifier(mvt["overall"])
+        summary["maker_vs_taker"] = mvt
         small = f" Small sample (under {SMALL_FILLED_N} filled): treat as a lean, not a result." \
             if main["n_filled"] < SMALL_FILLED_N else ""
         summary["verdict"] = verdict(main, small)
@@ -242,8 +286,9 @@ def run(path, cents=1.0, window_mins=180, boot=1000, seed=1, through=None, out=N
         text = json.dumps(summary, indent=2, default=str)
         print(text)
         print("VERDICT: " + summary["verdict"])
+        print("FALSIFIER: " + mvt["falsifier"])
         if out:
-            Path(out).write_text(text + "\nVERDICT: " + summary["verdict"] + "\n")
+            Path(out).write_text(text + "\nVERDICT: " + summary["verdict"] + "\nFALSIFIER: " + mvt["falsifier"] + "\n")
         return 0, summary
     finally:
         cleanup()
