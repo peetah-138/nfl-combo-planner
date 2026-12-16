@@ -88,7 +88,7 @@ with sync_playwright() as pw:
     check("no buyer offer: plain headline", r and r["main"] == "Holding \u2014 no one has offered to buy it yet" and r["det"][0] == "Smart check: no buyer offer to compare yet")
     r = lines(combo("hold", "holding: the score feed is stale"))
     check("can't judge (stale score): plain headline naming the backup rules", r and r["main"] == "The smart check can't judge this one yet \u2014 the backup rules decide when to sell" and r["det"][0].startswith("Smart check: can't judge this one yet"))
-    for why in ("the league is not known well enough to judge", "a spread, total or other kind of pick is not judged yet", "no fresh score for a game still to play", "no chance of winning is known", "smart sell is off or its risk scale is unknown", "what was paid per contract is unknown"):
+    for why in ("the league is not known well enough to judge", "a spread, total or other kind of pick is not judged yet", "no fresh score for a game still to play", "no chance of winning is known", "smart sell is off, or it cannot tell yet how risky this bet is", "what was paid per contract is unknown"):
         r = lines(combo("hold", "holding: " + why))
         check("can't judge (" + why[:24] + "): same plain headline", r and r["main"] == "The smart check can't judge this one yet \u2014 the backup rules decide when to sell")
     r = lines(combo("hold", "holding: something else entirely"))

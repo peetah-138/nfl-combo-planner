@@ -369,7 +369,7 @@ def G():
     blk = WAT[i:i + 700]
     ok("G watcher: the invite action exists, is local-only and logs no text", "if not local:" in blk and "sp_invite_apply" in blk and 'log("shared pool invite", "ok" if ok else "refused")' in blk)
     ok("G watcher: friend_ actions are only taken with the local proof", 'startswith("friend_")' in WAT and "local_proven(" in WAT)
-    ok("G settings: the invite box exists and posts to that action only", "function spInvite()" in SET and "a:'friend_pool_invite'" in SET and "a.invite?spInvite()" in SET)
+    ok("G settings: the invite box exists and posts to that action only", "function spInvite()" in SET and "a:'friend_pool_invite'" in SET and "a.invite&&LOCAL?spInvite()" in SET)
     ok("G the key file name is git- and updater-safe (ignored by the repo)", E.SP_KEY_FILE.endswith(".key") and "*.key" in open(os.path.join(os.environ.get("REPO", "."), ".gitignore")).read())
 
 
