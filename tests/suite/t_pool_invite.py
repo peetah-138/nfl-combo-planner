@@ -193,6 +193,11 @@ def D():
     ok("D a tampered known_hosts file is rewritten", open(kh).read() == E.SP_GH_HOST)
     keyed(remote="https://github.com/a/b"); ok("D https pool: unchanged (no transport)", E.sp_transport() == (True, {}))
     keyed(text=None); ok("D ssh pool with no key file: unchanged (the machine's own login)", E.sp_transport() == (True, {}))
+    keyed(); E.sp_transport(); os.unlink(os.path.join(E.HERE, E.SP_KEY_FILE))
+    ok("D a key file that WAS in use and is now hand-deleted: refused with a 'pool key missing' note, never the machine's own login",
+       E.sp_transport() == (False, {"why": "pool key missing"}) and E.sp_key_state() == "none")
+    keyed(); E.sp_transport(); os.unlink(os.path.join(E.HERE, E.SP_KEY_FILE)); os.environ.pop("SSH_AUTH_SOCK", None)
+    ok("D the same on a Mac with no ssh agent: the pool problem line says the key is missing", E.sp_transport()[1].get("why") == "pool key missing")
     keyed(mode=0o644); ok("D ssh pool with a loose key file: refused, not a silent fall back", E.sp_transport() == (False, {}))
     h = fresh(); json.dump({"dir": tempfile.mkdtemp()}, open(os.path.join(h, "combo_sharedpool.json"), "w")); ok("D folder pool: unchanged", E.sp_transport() == (True, {}))
     # the git runner: network calls with a transport use only that ssh command, and no agent or login helper
@@ -465,6 +470,11 @@ def I_():
     h, cp, kp, oldconf = apply_world(False); os.symlink("/nonexistent/k", kp)
     okk, msg, _ = apply_with(inv, h, fail_dst=cp)
     ok("I an old LINK at the key name is put back as a link", not okk and os.path.islink(kp) and os.readlink(kp) == "/nonexistent/k" and E.sp_key_state() == "bad")
+    h, cp, kp, oldconf = apply_world(False); os.mkdir(kp + ".old")
+    okk, msg = E.sp_invite_apply(inv)
+    ok("I a folder sitting at combo_sharedpool.key.old: a plain message that names it, nothing changed, the folder is left alone",
+       not okk and ".key.old" in msg and "folder" in msg and "Nothing was changed" in msg and os.path.isdir(kp + ".old") and not os.path.exists(kp) and open(cp).read() == oldconf, msg)
+    os.rmdir(kp + ".old")
     h, cp, kp, oldconf = apply_world(True)
     okk, msg = E.sp_invite_apply(inv)
     ok("I a good save leaves no .old or .new behind", okk and open(kp).read() == KEYTXT and not os.path.exists(kp + ".old") and not os.path.exists(kp + ".new"))
