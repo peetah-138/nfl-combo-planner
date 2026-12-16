@@ -1582,12 +1582,116 @@ class TickGate:
         return True
 
 
+LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "[::1]"})
+
+
+def host_of(handler):
+    """The host name in the request's Host header (lower case, no port, no trailing dot), or '' when it is missing or
+    malformed. Never trusts anything but that one header."""
+    raw = (handler.headers.get("Host") or "").strip().lower()
+    if not raw or len(raw) > 255 or any(c in raw for c in " \t/@\\?#"):
+        return ""
+    if raw.startswith("["):                                 # [::1] or [::1]:8765
+        end = raw.find("]")
+        rest = raw[end + 1:] if end > 0 else "x"
+        return raw[:end + 1] if end > 0 and (not rest or (rest[0] == ":" and rest[1:].isdigit())) else ""
+    name, _, port = raw.partition(":")
+    return name.rstrip(".") if name and (not port or port.isdigit()) else ""
+
+
+def _ip_literal(host):
+    import ipaddress
+    try:
+        ipaddress.ip_address(host.strip("[]"))
+        return True
+    except ValueError:
+        return False
+
+
+def own_host_names(conf):
+    """The names this machine answers to on a network: its own host name (and .local), its Tailscale name when known,
+    and any the install lists in settings key hub_hosts. A page on another site that points its own name at this
+    machine (DNS rebinding) sends that name in Host, which is never in this set."""
+    import socket
+    names = set()
+    try:
+        me = socket.gethostname().lower().rstrip(".")
+    except OSError:
+        me = ""
+    if me:
+        names |= {me, me.split(".")[0], me.split(".")[0] + ".local"}
+    ts = urllib_host((conf.get("https") or {}).get("url") or "")
+    if ts:
+        names |= {ts, ts.split(".")[0]}
+    for h in conf.get("hub_hosts") or []:
+        if isinstance(h, str) and h.strip():
+            names.add(h.strip().lower().rstrip("."))
+    return names
+
+
+def urllib_host(url):
+    from urllib.parse import urlparse
+    try:
+        return (urlparse(str(url)).hostname or "").lower().rstrip(".")
+    except ValueError:
+        return ""
+
+
+def hub_host_allowed(handler, conf):
+    """Is this request's Host one the hub should answer to? Loopback names, any literal IP address (a page cannot
+    rebind a bare address), this machine's own names, and Tailscale's own *.ts.net names (which only ever resolve to
+    tailnet addresses) while this Mac's own Tailscale name is not known yet. Anything else (a rebinding page's name,
+    a missing Host) is refused."""
+    h = host_of(handler)
+    if not h:
+        return False
+    if h in LOOPBACK_HOSTS or _ip_literal(h) or h in own_host_names(conf):
+        return True
+    return h.endswith(".ts.net") and not urllib_host((conf.get("https") or {}).get("url") or "")
+
+
+def cross_origin(handler):
+    """True when a browser says this request came from another site: an Origin whose host is not the Host the request
+    was sent to (or the opaque 'null'), or Sec-Fetch-Site cross-site / same-site. Calls from the phone app, the proxy
+    and curl send neither header and are not affected."""
+    h = handler.headers
+    origin = (h.get("Origin") or "").strip()
+    if origin and (origin.lower() == "null" or urllib_host(origin) != host_of(handler)):
+        return True
+    return (h.get("Sec-Fetch-Site") or "").strip().lower() in ("cross-site", "same-site")
+
+
 def is_local(handler):
     """A request from this Mac itself, not one that came in through Tailscale's https front door
-    (which also arrives from 127.0.0.1, but carries forwarding headers)."""
+    (which also arrives from 127.0.0.1, but carries forwarding headers). The Host must also be a loopback name: a
+    page that rebinds its own name to 127.0.0.1 arrives from 127.0.0.1 too, but names itself in Host."""
     h = handler.headers
-    return (handler.client_address[0] == "127.0.0.1" and not h.get("X-Forwarded-For")
+    return (handler.client_address[0] == "127.0.0.1" and host_of(handler) in LOOPBACK_HOSTS and not h.get("X-Forwarded-For")
             and not h.get("Tailscale-User-Login") and not h.get("Forwarded"))
+
+
+# The hub gives the browser copy of the planner (port 8766) one secret per watcher process and sends it on every request it
+# passes through; the web app refuses anything without it, so a web page open on this Mac cannot reach it directly.
+_WEBAPP_SECRET = ""
+
+
+def webapp_secret():
+    """The hub side: the secret, made once per process. The web app process gets the same value from CW_WEBAPP_SECRET."""
+    global _WEBAPP_SECRET
+    if not _WEBAPP_SECRET:
+        import secrets
+        _WEBAPP_SECRET = os.environ.get("CW_WEBAPP_SECRET") or secrets.token_hex(32)
+    return _WEBAPP_SECRET
+
+
+def webapp_secret_ok(given):
+    """The web app side: constant-time check. No secret known here (not started by the watcher) means refuse everything.
+    Only a check-suite run in a throwaway home may waive it (CW_WEBAPP_TEST_OPEN=1; never in a real install folder)."""
+    real = {os.path.realpath(os.path.expanduser("~/combowatch")), os.path.realpath("/var/lib/combowatch")}
+    if os.environ.get("CW_WEBAPP_TEST_OPEN") == "1" and os.path.realpath(HOME) not in real:
+        return True
+    want = os.environ.get("CW_WEBAPP_SECRET") or _WEBAPP_SECRET
+    return bool(want) and bool(given) and hmac.compare_digest(str(given).encode(), want.encode())
 
 
 LOCAL_PROOF_FILE = os.path.join(HOME, "combo_local_proof.json")
@@ -5532,6 +5636,30 @@ def webapp_main():
             self.end_headers()
             self.wfile.write(body)
 
+        def _refuse(self, why=""):
+            """A bare refusal with no detail (and the connection closed, so a half-read body is never reused)."""
+            self.send_response(why or 403)
+            self.send_header("Content-Length", "0")
+            self.send_header("Connection", "close")
+            self.end_headers()
+            self.close_connection = True
+            return True
+
+        def _gate(self, post):
+            """Request authentication for everything this server answers (it is only ever called by the hub's proxy):
+            a loopback Host, the per-process secret (constant-time compare, fails closed when none is known), no
+            cross-site Origin / Sec-Fetch-Site, and, for a POST, a JSON Content-Type (a web page cannot send that
+            cross-site without a preflight). Returns True when it already refused."""
+            if host_of(self) not in LOOPBACK_HOSTS:
+                return self._refuse(421)
+            if not webapp_secret_ok(self.headers.get("X-CW-Secret")):
+                return self._refuse(403)
+            if cross_origin(self):
+                return self._refuse(403)
+            if post and (self.headers.get("Content-Type") or "").split(";")[0].strip().lower() != "application/json":
+                return self._refuse(415)
+            return False
+
         def _json(self):
             n = int(self.headers.get("Content-Length") or 0)
             try:
@@ -5540,6 +5668,8 @@ def webapp_main():
                 return {}
 
         def do_GET(self):
+            if self._gate(False):
+                return None
             path, _, query = self.path.partition("?")
             local = self.headers.get("X-CW-Local") == "1"
             if path in ("/app", "/app/"):
@@ -5626,6 +5756,8 @@ def webapp_main():
             self._send(404, "{}")
 
         def do_POST(self):
+            if self._gate(True):
+                return None
             d = self._json()
             if self.path == "/app/api/settings":
                 try:
@@ -5725,7 +5857,7 @@ def start_webapp():
     def keep():
         while True:
             p = subprocess.Popen([sys.executable, os.path.abspath(__file__), "--webapp"],
-                                 env=dict(os.environ, COMBOWATCH_HOME=HOME))
+                                 env=dict(os.environ, COMBOWATCH_HOME=HOME, CW_WEBAPP_SECRET=webapp_secret()))
             p.wait()
             log("browser app stopped (code %s); restarting" % p.returncode)
             time.sleep(10)
@@ -5864,6 +5996,7 @@ def webapp_proxy(handler, tok, method, path, body=b""):
     import urllib.request, urllib.error
     req = urllib.request.Request(f"http://127.0.0.1:{WEBAPP_PORT}{path}", data=body if method == "POST" else None,
                                  method=method, headers={"Content-Type": handler.headers.get("Content-Type") or "application/json",
+                                                         "X-CW-Secret": webapp_secret(),
                                                          "X-CW-Local": "1" if is_local(handler) else "0",
                                                          "X-CW-Proof": local_proof() if is_local(handler) else ""})
     where = ""
@@ -7124,7 +7257,24 @@ def start_hub(conf, E, odds=None):
             self.end_headers()
             self.wfile.write(body)
 
+        def _host_refused(self, post=False):
+            """Host allowlist for every request (DNS rebinding), and no cross-site browser POST. Bare refusal, no detail."""
+            if hub_host_allowed(self, conf):
+                if not (post or self.path.startswith("/app/api/")) or not cross_origin(self):
+                    return False
+                code = 403
+            else:
+                code = 421
+            self.send_response(code)
+            self.send_header("Content-Length", "0")
+            self.send_header("Connection", "close")
+            self.end_headers()
+            self.close_connection = True
+            return True
+
         def do_POST(self):
+            if self._host_refused(True):
+                return None
             if self.path.split("?")[0] == LOG_PATH:            # dev Mac log reading is read-only (404 while off)
                 return log_send(self, 405 if log_enabled(conf) else 404)
             n = int(self.headers.get("Content-Length") or 0)
@@ -7276,6 +7426,8 @@ def start_hub(conf, E, odds=None):
             self._send(200, E.hub_seal(secret, out))
 
         def do_GET(self):
+            if self._host_refused():
+                return None
             from urllib.parse import urlparse, parse_qs
             u = urlparse(self.path)
             if u.path == LOG_PATH:                              # dev Mac log reading (read-only, redacted)

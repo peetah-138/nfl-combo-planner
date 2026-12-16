@@ -42,6 +42,10 @@ case "$PB$CHECK_WORKERS" in *[!0-9]*) echo "CHECK_PORT_BASE and CHECK_WORKERS mu
 if [ "$PB" -lt 1024 ] || [ "$PB" -gt 65000 ] || { [ "$PB" -le 8766 ] && [ $((PB + ${CHECK_WORKERS:-4})) -ge 8765 ]; }; then
   echo "CHECK_PORT_BASE=$PB is out of range (use 1024 or more, and never the real app's 8765/8766)"; exit 2
 fi
+# The web app on 8766 refuses any request without the hub proxy's per-process secret. Tests open the web app directly
+# (browsers, requests), so this waives that one check; it only works in a throwaway home, never in ~/combowatch.
+# tests/suite/t_hostauth.py turns it off to prove the check itself.
+export CW_WEBAPP_TEST_OPEN=1
 export CW_WEBAPP_PORT=$PB             # tests run their own web apps on $PB+ (18766+), never on the real one (8766)
 command -v timeout >/dev/null 2>&1 || timeout(){ perl -e 'alarm shift; exec @ARGV' "$@"; }   # macOS has no timeout
 G=" $(echo "${CHECK_GROUPS:-static engine sim pages}" | tr ',' ' ') "
