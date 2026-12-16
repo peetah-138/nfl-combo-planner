@@ -236,7 +236,7 @@ Real money is involved. Pete uses it daily.
   repeated 2026-11-20: "Release on your own"):** that session may release whenever there is enough green in develop,
   without asking each time. All other gates still apply: code review and security review on the release diff, green
   checks, matching versions, screenshots to Pete for visual changes, no new automatic money movement without his opt-in.
-- **Version numbers** are unchanged: `YYYY.MM.DD.N`, currently `2026.12.15.206`. Each release bumps N (N keeps
+- **Version numbers** are unchanged: `YYYY.MM.DD.N`, currently `2026.12.16.207`. Each release bumps N (N keeps
   counting up, it isn't reset) in all three places, which must match: `VERSION` in
   `nfl_combo_planner.py`, `WATCHER_VERSION` in `watcher/combo_watcher.py`, and `version.txt`. Only the release PR
   bumps it; feature PRs don't.
@@ -7093,6 +7093,61 @@ Kill switches untouched: `friend_auto_off`, `shared_pool_off`, `pool_analysis_of
 - **Security (Low):** `fw_key_save` shreds the candidate-key side file and a new live key with no previous key (`_fw_shred`, not `os.unlink`). FRIEND_SETUP.md says friend installs must ship with the invite marker.
 - **Settings Finish setup row:** when the wizard is showing (`FW.info.show`) a Finish setup row clears the skip flag and reopens it; `fwBoot` always fetches `/app/api/friend`, only drawing is skipped. The resting take-profit text states the real sizing (1 contract up to 5, 3 waiting up to 8 in the old mode, 30 in the default mode).
 - **Known limits (documented, not changed):** resting orphan cleanup waits during the shared cooldown; the bars-spring partial fill can miss net >= cost by under 1c (the fee check runs on the planned count).
+
+ROADMAP: none
+
+### Added in release 2026.12.16.207 (folded from docs/changes)
+
+Live loop's urgent account read shared with the other copy (#1334; kill switch `guard_share_off`) and release 206 wording cleanup (#1333).
+
+#### Share the live loop's account read with the other engine copy (issue #1334)
+
+**Section:** Fair prices and data (account reads, #1253 sizing balance, #1287 share between copies, #1303 merge)
+
+Why Kalshi was slowing us down (Air logs, release 205, about an hour): 438 full balance reads went out and 78 came back "slow down"
+(about 18%). The #1303 "merged into an in-flight read" counter was 0 in every block, and that is by design, not a bug: the live loop's
+urgent reads are serial (about one every 10 s), the join window is `GF_SLACK` 0.5 s, so two reads never overlap; a sell-confirm read
+(`max_age` 0, "fresh") never joins an urgent one. The biggest source is the live loop's own urgent read (about 357 an hour, several
+requests each). Those never published an offer (#1287 offers background reads only), so the other copy (panel sizing, cap checks,
+standing orders) paid for its own reads. A 429 starts the shared cooldown and silences panel sizing ("your Kalshi balance couldn't be
+read, so no panel bet is sized or bought"), and a just-restarted copy has no balance at all.
+
+What changed: the live loop's urgent read (`fetch_account(urgent=True, max_age>0)`, no `since`) now publishes its good full read through
+the existing `acct_share_publish`, and panel sizing (`balance_for_sizing` via `bal_borrow_for_sizing`) tries `acct_share_borrow(BAL_TTL)`
+before it sends a request, so it takes the other copy's fresh read instead of asking Kalshi. Cap checks (`cap_bets`, `max_age` 60) already
+borrowed once an offer existed, so they now find one. Nothing else about the reads changed.
+
+Safety (unchanged rules, reused): an offer is adopted only if the money generation and the cross-process money stamp are unchanged since it
+began, it is younger than the borrower's own bound (sizing uses its 60 s `BAL_TTL`, never the 600 s fallback), it came from the other copy and
+carries its positions memory; it keeps its original stamp (never re-stamped) and is taken back if money moves while writing. A sell-confirm
+read (`max_age` 0) never publishes, nor does a failed or held-back read, nor a read that began before a money move. Pause, the daily cap,
+limits and the sell side are untouched; every sell still takes its own fresh read.
+
+Kill switch `guard_share_off` (default False = on; True, junk or unreadable settings = off, `guard_share_on()`): off means no live-loop offer
+and no sizing borrow, exactly the old behaviour. Registered in all six places (CFG default, `SHARED_KEYS`, `WATCHER_SYNCED`, the engine
+settings-page switch, the watcher `SYNCED` and `SET_KEYS`, `watcher/spa/settings.js`). `bal_share_off` also stops it.
+
+Not changed (a design decision, reported): the live loop's own ~357 urgent reads an hour. Cutting them changes sell-decision freshness.
+
+Tests: `t_guard_share.py` (switch, offer and borrow by a cap read and by sizing with one request in total, age/generation/money/sell-confirm
+refusals, switch-off parity, no amounts printed, 12 mutants).
+
+ROADMAP: none
+
+#### Release 206 wording cleanup (no behaviour change)
+
+**Section:** Selling, Settings page, Shared pool (docs, tests and one missing settings switch)
+
+Nothing here changes what is bought or sold.
+
+- `tools/pool_invite.py` usage line shows `--repo OWNER/NAME` as required (it already was in code).
+- `t_harvest_evidence.py`: the mutant count in `CLAUDE.md` is 6, not 12; E15 now asserts the real answer (a crashing evidence read never raises and never sells);
+  A2 now checks the watcher `SYNCED` tuple and the watcher `SET_KEYS` tuple separately instead of counting the key twice anywhere in the file.
+- `CLAUDE.md`: the folded #1326 text no longer says the ramp-evidence change is deferred; it shipped in 206 (#1328). The `sell_evidence` docstring and docs say the
+  league's SELL record is its own table, or the pooled table when pooled evidence is on.
+- Settings page: the `harvest_evidence_off` help text ends "go back to judging from the loss-cutting record".
+- Settings page and engine settings switches: `refused_tol_off` had the key in its code places but no toggle; it now has a `tgl` row in `settings.js` and a `switch` in the
+  engine page (no change to the key, its default False, or `rtl_on()`).
 
 ROADMAP: none
 
