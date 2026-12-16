@@ -166,6 +166,11 @@ ok("cross_origin: another host, null, cross-site and same-site are cross-origin"
    W.cross_origin(FakeH("a.ts.net", Origin="https://b.example")) and W.cross_origin(FakeH("a", Origin="null"))
    and W.cross_origin(FakeH("a", Sec_Fetch_Site="cross-site")) and W.cross_origin(FakeH("a", Sec_Fetch_Site="same-site"))
    and not W.cross_origin(FakeH("a", Sec_Fetch_Site="same-origin")) and not W.cross_origin(FakeH("a", Sec_Fetch_Site="none")))
+ok("cross_origin: Origin null is refused whatever Sec-Fetch-Site says",
+   all(W.cross_origin(FakeH("a", Origin="null", **sf)) for sf in ({}, {"Sec_Fetch_Site": "same-origin"}, {"Sec_Fetch_Site": "cross-site"},
+                                                                    {"Sec_Fetch_Site": "same-site"}, {"Sec_Fetch_Site": "none"})))
+ok("cross_origin: a real same-host Origin with no Sec-Fetch-Site (plain http) is fine; a foreign one is not",
+   not W.cross_origin(FakeH("100.1.2.3:8765", Origin="http://100.1.2.3:8765")) and W.cross_origin(FakeH("a", Origin="https://evil.example", Sec_Fetch_Site="same-origin")))
 
 # ---- the hub
 s0 = socket.socket(); s0.bind(("127.0.0.1", 0)); HP = s0.getsockname()[1]; s0.close()
@@ -285,4 +290,44 @@ r = hub("POST", "/app/api/act?x=1", {"Cookie": f"cw={ck}", "X-CW": ck, "Origin":
 ok("hub: a cross-origin POST with a query string is still refused", r.status_code == 403)
 r = hub("GET", "/app/api/settings?lg=nba&u=/x", {"Cookie": f"cw={ck}", "X-CW": ck, "Origin": "http://evil.example"})
 ok("hub: a cross-origin API GET with a query string is refused", r.status_code == 403)
+# ---- the hub's pages say Referrer-Policy: same-origin (no-referrer made browsers send Origin: null on our own form POSTs)
+FORM = {"Content-Type": "application/x-www-form-urlencoded", "X-Forwarded-For": "1.2.3.4"}
+for label, rr in (("login page", hub("GET", "/login", {"X-Forwarded-For": "1.2.3.4"})),
+                  ("hub page", hub("GET", "/", {"Cookie": f"cw={ck}", "Accept": "text/html"})),
+                  ("refused page", hub("GET", "/nothing-here", {"Cookie": f"cw={ck}", "Accept": "text/html"}))):
+    ok(f"hub: the {label} carries Referrer-Policy: same-origin", rr.headers.get("Referrer-Policy") == "same-origin")
+PLAIN = "http://100.99.98.97:7373"             # plain-http Tailscale IP: the browser sends the real Origin and NO Sec-Fetch-Site
+r = hub("POST", "/login", dict(FORM, Host="100.99.98.97:7373", Origin=PLAIN), data="pass=pass1234")
+ok("hub: /login with the real same-origin Origin and no Sec-Fetch-Site (plain http) signs in", r.status_code in (200, 302, 303) and "cw=" in (r.headers.get("Set-Cookie") or ""))
+r = hub("POST", "/login", dict(FORM, Host="100.99.98.97:7373", Origin=PLAIN), data="pass=wrong-passcode")
+ok("hub: the same request with a wrong passcode gets the normal failure, not 403", r.status_code not in (403, 421) and "cw=" not in (r.headers.get("Set-Cookie") or ""))
+def act_post(origin, **extra):
+    return hub("POST", "/act", {"Cookie": f"cw={ck}", "Content-Type": "application/x-www-form-urlencoded", "Host": "100.99.98.97:7373",
+                                "Origin": origin, **extra}, data="a=no_such_action")
+r = act_post(PLAIN)
+ok("hub: /act form POST with the real same-origin Origin and no Sec-Fetch-Site passes the gate", r.status_code not in (403, 421))
+for sf in ({}, {"Sec-Fetch-Site": "same-origin"}, {"Sec-Fetch-Site": "cross-site"}):
+    r = hub("POST", "/login", dict(FORM, Origin="null", **sf), data="pass=pass1234")
+    ok(f"hub: /login with Origin null is refused (Sec-Fetch-Site {sf.get('Sec-Fetch-Site', 'absent')})", r.status_code == 403 and "Set-Cookie" not in r.headers)
+    ok(f"hub: /act with Origin null is refused (Sec-Fetch-Site {sf.get('Sec-Fetch-Site', 'absent')})", act_post("null", **sf).status_code == 403)
+r = hub("POST", "/login", dict(FORM, Origin="http://evil.example", **{"Sec-Fetch-Site": "same-origin"}), data="pass=pass1234")
+ok("hub: /login with a foreign Origin is refused even claiming same-origin", r.status_code == 403 and "Set-Cookie" not in r.headers)
+r = act_post("http://evil.example")
+ok("hub: /act with a foreign Origin is refused", r.status_code == 403)
+# mutants
+import re as _re
+real_cross = W.cross_origin
+def accept_null(h):
+    return False if (h.headers.get("Origin") or "").strip().lower() == "null" else real_cross(h)
+mutant("hub accepts Origin null", "cross_origin", accept_null,
+       lambda: hub("POST", "/login", dict(FORM, Origin="null"), data="pass=pass1234").status_code != 403)
+mutant("hub accepts Origin null on /act", "cross_origin", accept_null, lambda: act_post("null").status_code != 403)
+mutant("hub refuses the real same-origin Origin", "cross_origin", lambda h: bool((h.headers.get("Origin") or "").strip()) or real_cross(h),
+       lambda: hub("POST", "/login", dict(FORM, Host="100.99.98.97:7373", Origin=PLAIN), data="pass=pass1234").status_code == 403)
+mutant("hub accepts a foreign Origin", "cross_origin", lambda h: False,
+       lambda: hub("POST", "/login", dict(FORM, Origin="http://evil.example"), data="pass=pass1234").status_code != 403)
+_src = open("wtest/combo_watcher.py").read()
+ok("mutant: the test notices a no-referrer header in the source",
+   'send_header("Referrer-Policy", "same-origin")' in _src and 'send_header("Referrer-Policy", "no-referrer")' not in _src
+   and not (hub("GET", "/login", {"X-Forwarded-For": "1.2.3.4"}).headers.get("Referrer-Policy") == "no-referrer"))
 print("PASS" if not bad_n else "FAIL: %d checks failed" % len(bad_n))

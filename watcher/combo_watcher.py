@@ -22,7 +22,7 @@ ENGINE = os.path.join(HOME, "engine.py")
 CONF = os.path.join(HOME, "watcher.json")
 REPO = "https://raw.githubusercontent.com/peetah-138/nfl-combo-planner/main/"
 NTFY = os.environ.get("COMBOWATCH_NTFY", "https://ntfy.sh")
-WATCHER_VERSION = "2026.12.16.208"
+WATCHER_VERSION = "2026.12.16.209"
 
 # Settings the phone may change on the watcher. Keys and anything else are never accepted.
 SYNCED = ("fast_score_off", "friend_auto_off", "fullslate", "look_ahead_off", "ltt_sizing_off", "pooled_gate_off", "hedge_share_off", "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "bankroll", "ride", "tp_follow", "tp_auto", "tp_ladder", "refresh_secs", "auto_sell", "auto_cap", "flex_sell", "flex_learn", "flex_backstop", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "resting_take_profit", "resting_all_off", "hold_veto_live", "slate_manage_live", "refused_tol_off", "dd_split_gate", "dd_split_gate_off", "slate_feed_off", "slate_manage_live_off", "live_posterior_off", "live_cut_off", "sell_retry_spring_off", "bars_spring_off", "profit_line_off", "harvest_evidence_off", "single_nudge_off", "evidence_pacing_off", "cell_skip_off", "balance_prio_off", "bal_share_off", "guard_merge_off", "guard_share_off", "shared_pool_off", "pool_analysis_off", "pool_analysis_host", "thin_edge_record_off", "crypto_rec_off", "altcrypto_rec_off", "xvenue_rec_off", "soccer_fwd_off", "combo_post_rec_off", "dbguard_off", "health_digest_off", "pool_panel_off", "learned_guards", "mkt_hold",
@@ -1666,7 +1666,9 @@ def hub_host_allowed(handler, conf):
 
 def cross_origin(handler):
     """True when a browser says this request came from another site: an Origin whose host is not the Host the request
-    was sent to (or the opaque 'null'), or Sec-Fetch-Site cross-site / same-site. Calls from the phone app, the proxy
+    was sent to (or the opaque 'null', always refused), or Sec-Fetch-Site cross-site / same-site. This relies on the hub's
+    Referrer-Policy being same-origin (not no-referrer): with no-referrer a browser sends 'Origin: null' on its own same-origin
+    form POSTs, and over plain http it sends no Sec-Fetch-Site to tell them apart. Calls from the phone app, the proxy
     and curl send neither header and are not affected."""
     h = handler.headers
     origin = (h.get("Origin") or "").strip()
@@ -7359,7 +7361,7 @@ def start_hub(conf, E, odds=None):
             self.send_header("Cache-Control", "no-store")
             self.send_header("X-Frame-Options", "DENY")
             self.send_header("Content-Security-Policy-Report-Only", CSP_REPORT_ONLY)
-            self.send_header("Referrer-Policy", "no-referrer")
+            self.send_header("Referrer-Policy", "same-origin")   # not no-referrer: that makes browsers send Origin: null on our own form POSTs
             if cookie:
                 self.send_header("Set-Cookie", f"cw={cookie}; Max-Age=2592000; Path=/; HttpOnly; SameSite=Strict"
                                  + ("; Secure" if is_https(self) else ""))
