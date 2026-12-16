@@ -1,7 +1,7 @@
 # CHECK: group=engine
 # The #1319 ramp follow-up (MONEY, profit side; #1266's margin brake already exists, t_spring_brake). The harvest margin and the profit-line ramp read the SELL
 # record instead of the loss-cut record, once the league's SELL record has 20 episodes. Kill switch `harvest_evidence_off` (default False = on). All faked; no balances.
-import os, time, tempfile, importlib.util, random, json
+import os, re, time, tempfile, importlib.util, random, json
 os.environ["COMBOWATCH_HOME"] = os.path.abspath("wahome")
 SRC = open("wahome/engine.py").read()
 
@@ -82,7 +82,8 @@ reset()
 ok("A1 the switch defaults to False (on)", E.CFG.get("harvest_evidence_off") is False)
 w = open("wtest/combo_watcher.py").read()
 ok("A2 six places: defaults, SHARED_KEYS, WATCHER_SYNCED, watcher SYNCED, SET_KEYS, settings page + phone switch",
-   "harvest_evidence_off" in E.SHARED_KEYS and "harvest_evidence_off" in E.WATCHER_SYNCED and w.count('"harvest_evidence_off"') >= 2
+   "harvest_evidence_off" in E.SHARED_KEYS and "harvest_evidence_off" in E.WATCHER_SYNCED and re.search(r'^SYNCED = \((?:(?!^\)).)*?"harvest_evidence_off"', w, re.S | re.M) is not None
+   and re.search(r'SET_KEYS = \((?:(?!^\)).)*?"harvest_evidence_off"', w, re.S) is not None
    and 'switch("harvest_evidence_off"' in SRC and "'harvest_evidence_off'" in open("wtest/spa/settings.js").read())
 ok("A3 clean: on", E.harvest_evid_on() is True)
 off(); ok("A4 killed: off", E.harvest_evid_on() is False)
@@ -139,7 +140,7 @@ reset(); sell_rec(E, 30, 0.50); frac["v"] = 0.0; ok("E11 not in any SELL share: 
 reset(); sell_rec(E, 30, 0.50); E.chooser_grad_act_ok = lambda *a, **k: (False, "paused"); ok("E12 Pause / daily cap / outer limits: never", sell(E)[0] is None)
 reset(); sell_rec(E, 30, 0.50); E.fresh_live_score = lambda tk, sd, nw=None, loose=False: (None, "stale"); ok("E13 no fresh score: never", sell(E)[0] is None)
 reset(); sell_rec(E, 30, 0.50); E.BOOK_DEPTH[T] = (time.time(), {"bid": BID, "ask": None}); ok("E14 a one-sided book: never", sell(E)[0] is None)
-reset(); sell_rec(E, 30, 0.50); E.sell_evidence = lambda *a, **k: 1 / 0; ok("E15 a crashing evidence read: the old answer, never raises", sell(E)[0] is None or True)
+reset(); sell_rec(E, 30, 0.50); E.sell_evidence = lambda *a, **k: 1 / 0; r15 = sell(E); ok("E15 a crashing evidence read: never raises and never sells (the old answer, hold)", r15[0] is None, r15)
 
 # random: with the switch on a sale is never under cost, and with the SELL record equal to the loss-cut one on equals off
 E5 = load(SRC, "E5"); rng = random.Random(1266); under = diff = 0

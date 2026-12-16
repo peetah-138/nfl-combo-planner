@@ -236,7 +236,7 @@ Real money is involved. Pete uses it daily.
   repeated 2026-11-20: "Release on your own"):** that session may release whenever there is enough green in develop,
   without asking each time. All other gates still apply: code review and security review on the release diff, green
   checks, matching versions, screenshots to Pete for visual changes, no new automatic money movement without his opt-in.
-- **Version numbers** are unchanged: `YYYY.MM.DD.N`, currently `2026.12.15.206`. Each release bumps N (N keeps
+- **Version numbers** are unchanged: `YYYY.MM.DD.N`, currently `2026.12.16.207`. Each release bumps N (N keeps
   counting up, it isn't reset) in all three places, which must match: `VERSION` in
   `nfl_combo_planner.py`, `WATCHER_VERSION` in `watcher/combo_watcher.py`, and `version.txt`. Only the release PR
   bumps it; feature PRs don't.
@@ -4288,7 +4288,7 @@ mutants for each).
 Stage 1 (record-only shadow) and its follow-ups wait for `refused_tol_pick` to name a tolerance in a league on the loosening-grade gate. Stage 2 is the roadmap's "live tolerance, per league, Opus money review". This is the most conservative reading of it. **Post-192 (auto-enable):** it shipped OFF behind `refused_tol_live`; per Pete's rule that evidence-gated learning ships enabled, there is no opt-in any more. The old `refused_tol_live` key is retired (every install that ever saved Settings carries an explicit `false` for it, so it could never mean "unset"); the global kill switch is the new `refused_tol_off` (default False). A league's tolerance is on exactly when that league's own strict record names one (the `refused_tol_pick` gate below) and its tolerated sales have not slipped (the back-down).
 
 - **What it does.** An automatic PROFIT sale whose retry offer `_accept_with_retries` would refuse ("offer too low") is taken instead when the offer is within the league's tolerance of the smart-sell bar (`offer >= bar * (1 - t)`), t being the SMALLEST of 2 / 4 / 8% whose own strict, loosening-grade gate QUALIFIES for that league (`refused_tol_pick`: 30+ scored rows, strict se 3.0, seeded bootstrap above 0, 3-tolerance correction). The pooled "all" row is the PRIOR only (it never acts by itself): a league acts on its own strict pick, or on the shrunk estimate above, or (no rows at all) the pooled pick; a league in `none` never borrows it. Cross-league rows ("mix"/"other") feed the pool only.
-- **Kill switch `refused_tol_off`**: strict shared flag, default False = evidence-driven (no opt-in; CFG default, `SHARED_KEYS`, the engine's and the watcher's synced lists; no settings-page toggle). `rtl_on()` reads the shared settings file: key missing or a clean False/'false'/0 = allowed; True or ANY other value = killed; a settings file that exists but cannot be read as an object = None = closed (never reads as 'not killed'). Killed or unreadable = `rtl_take` answers None at once and `rtl_refresh` reads nothing; every round is byte-identical to Stage 1.
+- **Kill switch `refused_tol_off`**: strict shared flag, default False = evidence-driven (no opt-in; CFG default, `SHARED_KEYS`, the engine's and the watcher's synced lists; settings-page toggle in the engine page and settings.js, added in the 206 cleanup). `rtl_on()` reads the shared settings file: key missing or a clean False/'false'/0 = allowed; True or ANY other value = killed; a settings file that exists but cannot be read as an object = None = closed (never reads as 'not killed'). Killed or unreadable = `rtl_take` answers None at once and `rtl_refresh` reads nothing; every round is byte-identical to Stage 1.
 - **Never** for a tap, a loss cut, a one-try chooser or full-slate sale, Flexible's own verdict, while Kalshi's sale restriction holds, or when the net-of-fee cost floor fails (the same pure rule `rfo_would` that Stage 1 scored; a profit sale must also carry a cost floor). The `low = ...` line is unchanged; the tolerance only runs after it, for `fx is None and auto`.
 - **Back-down (`rtl_withdrawn`, in `rtl_refresh` via `rtl_audit`).** The `offers` table stops once a combo is sold, so a tolerated row never gets an `l30`; instead each tolerated profit sale is scored from the combo's own record after the sale (`combo_post_sale`, `rtl_slip_gain`): 1 - (its chance 30 minutes later / its chance right after the sale), the gate's own sign (below 0 = it got better after we took the lower price, value given away; a lost combo = chance 0). Per league, over sales whose 30-minute window has closed (45 minutes): 5+ scored sales whose gains sum below -KNOB_EPS (the put-back rule's shape in `lcs_tick`) = the league is WITHDRAWN (dropped from `RTL["pick"]`, listed in `RTL["out"]` and the hourly note, refused by `rtl_take`); ANY aged sale that cannot be scored (no record, too short, junk) = cannot be audited = withdrawn too (fail closed: no record, no tolerance), and so is a sale the budget file names that has no tolerated row (same ticker, 15 minutes); a tolerated offer whose combo is still pending (never sold) is not judged. To make the record exist, `_pse_cands`/`pse_pass` record EVERY bet the tolerance took (singles too, loss cut on or off; `PSE_TOL` in memory at once, the tolerated rows after a restart), and `rfo_note` writes a tolerated sale's row with no 120 s dedupe. The budget file also lists the sales taken ([league, time, ticker], 3 days). An unreadable sales record clears every pick until the next refresh. Withdrawal is sticky in practice: a withdrawn league makes no new tolerated sales, so it lifts only when those rows age out of the 14-day audit window (`RTL["audit_days"]`), after which it can graduate again. A combo's sale is charged to every leg league (label `nfl+nba`), and the pooled `*` withdrawal (all scored sales together summing below -KNOB_EPS over 5+) stops every tolerated sale and every exploration. The report prints `RESULT refused_tol_backdown league=.. tolerated_n=.. aged=.. scored=.. gain_sum=.. verdict=kept|withdrawn` (counts and ratios only).
 - **Fail closed.** Kill switch set or settings unreadable, a withdrawn league or leg or `*`, a pick older than 6 hours, an unreadable switch, unreadable or empty or unknown-league (`mix`/`other`) legs, a leg with no tolerance AND no exploration slice hit, an allowance used up (any leg), an unreadable audit or allowance (picks cleared AND `RTL["audited"]` False, which stops exploration and the allowance floor too until a refresh reads the audit strictly), a tolerance outside 2 / 4 / 8% except an exploration gap of 1 cent per contract (at most 2% of the bar), any error = refuse exactly as before.
@@ -7096,6 +7096,61 @@ Kill switches untouched: `friend_auto_off`, `shared_pool_off`, `pool_analysis_of
 
 ROADMAP: none
 
+### Added in release 2026.12.16.207 (folded from docs/changes)
+
+Live loop's urgent account read shared with the other copy (#1334; kill switch `guard_share_off`) and release 206 wording cleanup (#1333).
+
+#### Share the live loop's account read with the other engine copy (issue #1334)
+
+**Section:** Fair prices and data (account reads, #1253 sizing balance, #1287 share between copies, #1303 merge)
+
+Why Kalshi was slowing us down (Air logs, release 205, about an hour): 438 full balance reads went out and 78 came back "slow down"
+(about 18%). The #1303 "merged into an in-flight read" counter was 0 in every block, and that is by design, not a bug: the live loop's
+urgent reads are serial (about one every 10 s), the join window is `GF_SLACK` 0.5 s, so two reads never overlap; a sell-confirm read
+(`max_age` 0, "fresh") never joins an urgent one. The biggest source is the live loop's own urgent read (about 357 an hour, several
+requests each). Those never published an offer (#1287 offers background reads only), so the other copy (panel sizing, cap checks,
+standing orders) paid for its own reads. A 429 starts the shared cooldown and silences panel sizing ("your Kalshi balance couldn't be
+read, so no panel bet is sized or bought"), and a just-restarted copy has no balance at all.
+
+What changed: the live loop's urgent read (`fetch_account(urgent=True, max_age>0)`, no `since`) now publishes its good full read through
+the existing `acct_share_publish`, and panel sizing (`balance_for_sizing` via `bal_borrow_for_sizing`) tries `acct_share_borrow(BAL_TTL)`
+before it sends a request, so it takes the other copy's fresh read instead of asking Kalshi. Cap checks (`cap_bets`, `max_age` 60) already
+borrowed once an offer existed, so they now find one. Nothing else about the reads changed.
+
+Safety (unchanged rules, reused): an offer is adopted only if the money generation and the cross-process money stamp are unchanged since it
+began, it is younger than the borrower's own bound (sizing uses its 60 s `BAL_TTL`, never the 600 s fallback), it came from the other copy and
+carries its positions memory; it keeps its original stamp (never re-stamped) and is taken back if money moves while writing. A sell-confirm
+read (`max_age` 0) never publishes, nor does a failed or held-back read, nor a read that began before a money move. Pause, the daily cap,
+limits and the sell side are untouched; every sell still takes its own fresh read.
+
+Kill switch `guard_share_off` (default False = on; True, junk or unreadable settings = off, `guard_share_on()`): off means no live-loop offer
+and no sizing borrow, exactly the old behaviour. Registered in all six places (CFG default, `SHARED_KEYS`, `WATCHER_SYNCED`, the engine
+settings-page switch, the watcher `SYNCED` and `SET_KEYS`, `watcher/spa/settings.js`). `bal_share_off` also stops it.
+
+Not changed (a design decision, reported): the live loop's own ~357 urgent reads an hour. Cutting them changes sell-decision freshness.
+
+Tests: `t_guard_share.py` (switch, offer and borrow by a cap read and by sizing with one request in total, age/generation/money/sell-confirm
+refusals, switch-off parity, no amounts printed, 12 mutants).
+
+ROADMAP: none
+
+#### Release 206 wording cleanup (no behaviour change)
+
+**Section:** Selling, Settings page, Shared pool (docs, tests and one missing settings switch)
+
+Nothing here changes what is bought or sold.
+
+- `tools/pool_invite.py` usage line shows `--repo OWNER/NAME` as required (it already was in code).
+- `t_harvest_evidence.py`: the mutant count in `CLAUDE.md` is 6, not 12; E15 now asserts the real answer (a crashing evidence read never raises and never sells);
+  A2 now checks the watcher `SYNCED` tuple and the watcher `SET_KEYS` tuple separately instead of counting the key twice anywhere in the file.
+- `CLAUDE.md`: the folded #1326 text no longer says the ramp-evidence change is deferred; it shipped in 206 (#1328). The `sell_evidence` docstring and docs say the
+  league's SELL record is its own table, or the pooled table when pooled evidence is on.
+- Settings page: the `harvest_evidence_off` help text ends "go back to judging from the loss-cutting record".
+- Settings page and engine settings switches: `refused_tol_off` had the key in its code places but no toggle; it now has a `tgl` row in `settings.js` and a `switch` in the
+  engine page (no change to the key, its default False, or `rtl_on()`).
+
+ROADMAP: none
+
 ### Added in release 2026.12.15.206 (folded from docs/changes)
 
 Post-205 follow-ups (#1327: cross-venue recorder under the size guard, Live "can't judge" headline, one `harvest_post` call per pass, invite nits) and the harvest and profit-line ramp reading the SELL evidence record (#1328; kill switch `harvest_evidence_off`). Release 206 also rebuilt `watcher/Combo-Watcher.zip` (bundled `setup_wizard.py` changed in #1327) and regenerated `watcher/Combo-Watcher-Friend.zip` with `tools/build_friend_zip.py`.
@@ -7123,7 +7178,7 @@ Small measure, hygiene, display and doc items from the release reviews. None cha
   says "Open" then "Open Combo Hub"; the setup wizard only mentions the iPhone when not a friend copy; the friend wizard words the key message differently
   when the Key ID is already filled in.
 
-Deferred: the ramp-evidence change (use the SELL/harvest evidence record instead of the loss-cut record `lv_evidence`) needs an Opus review; design is in the PR.
+The ramp-evidence change (use the SELL/harvest evidence record instead of the loss-cut record `lv_evidence`) was first deferred for an Opus review; it then shipped in release 206 (#1328, see "Harvest and profit-line ramp read the SELL record" below).
 
 #### Harvest and profit-line ramp read the SELL record (#1266 remainder, #1319 follow-up)
 
@@ -7131,7 +7186,7 @@ The self-brake of #1266 already exists (`spring_brake_*`: it tightens the harves
 What was left: both the harvest margin (`harvest_cond`) and the profit-line ramp (`profit_line_floor`) scaled their trust by the LOSS-CUT record (`lv_evidence`).
 
 Now `harvest_post` replaces the posterior's `evid` with `sell_evidence(league)`: the league's SELL share (`chooser_live_fraction(league, "SELL")`, the rows scoring SELL against HOLD)
-mapped like `lv_evidence` (0 at the day-one share, 1 on a strict gate, bounded 0..1). Used only when the league's own SELL record has `HV["min_n"]` (20) episodes, the
+mapped like `lv_evidence` (0 at the day-one share, 1 on a strict gate, bounded 0..1). Used only when the league's SELL record (its own table, or the pooled table when pooled evidence is on, `pooled_on()`) has `HV["min_n"]` (20) episodes, the
 read is fresh (`GRAD["ttl"]`) and the share is above 0; otherwise (thin, stale, missing, error, switch off) `lv_evidence` stands, exactly as before.
 `live_posterior`, the live cut and everything else still read `lv_evidence`. The returned post is a copy; the cached posterior is not changed.
 
@@ -7141,7 +7196,7 @@ Kill switch `harvest_evidence_off` (Settings, default False = on; True, junk, un
 Unchanged: the cost floor (net after the order's rounded fee), fresh score, in play, two-sided narrow book, Pause, daily cap, outer limits, the graduated SELL share, the spring
 brake, `exit_policy`. No buy-side change. The evidence can move either way (SELL evidence below the loss-cut evidence makes the ramp slower; above, faster).
 
-Tests: `tests/suite/t_harvest_evidence.py` (switch semantics, mapping, thin/stale/junk fallbacks, end to end through `single_sell_reason`, 400 random states, 12 mutants).
+Tests: `tests/suite/t_harvest_evidence.py` (switch semantics, mapping, thin/stale/junk fallbacks, end to end through `single_sell_reason`, 400 random states, 6 mutants).
 
 ### Added in release 2026.12.15.205 (folded from docs/changes)
 

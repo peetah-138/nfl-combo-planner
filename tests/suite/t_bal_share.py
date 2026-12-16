@@ -341,7 +341,7 @@ MUTANTS = [
     ("a guard read may borrow", "fetch_account", "can_borrow = not guard and max_age > 0 and since is None", "can_borrow = max_age >= 0"),
     ("a sale during the writes leaves the positions memory", "acct_share_borrow", "ACCT_POS[\"at\"] = 0 ", "pass "),
     ("a sale during the writes leaves the singles memory", "acct_share_borrow", "SINGLES[\"at\"] = 0\n", "pass\n"),
-    ("a guard read offers its read", "fetch_account", "not held_back and not guard and", "not held_back and"),
+    ("a guard read offers its read", "fetch_account", "(not guard or (live_urgent and guard_share_on()))", "True"),
     ("a since read may borrow", "fetch_account", "can_borrow = not guard and max_age > 0 and since is None", "can_borrow = not guard and max_age > 0"),
     ("switch off does not turn sharing off", "bal_share_on", "return kill_allows(\"bal_share_off\") is True", "return True"),
     ("the money move does not drop the shared read", "_bal_drop", "    ACCT_SHARE[\"full\"] = None\n", ""),

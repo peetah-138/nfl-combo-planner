@@ -13,7 +13,7 @@ from urllib.parse import quote, unquote
 import requests
 
 SEED = None  # leave as is
-VERSION = "2026.12.15.206"
+VERSION = "2026.12.16.207"
 UPDATE_URL = "https://raw.githubusercontent.com/peetah-138/nfl-combo-planner/main"   # new versions (your GitHub repo)
 
 # Starting values. The settings screen changes these for you and remembers them.
@@ -37,6 +37,7 @@ CFG = {
     "dd_split_gate_off": False,   # KILL SWITCH for the double-down split hold-back (MONEY, hold-back only). Default False = evidence-driven; True = no hold-back from the split record. Junk or unreadable reads as killed (the hold-back is the safe side, see dd_veto_on).
     "balance_prio_off": False,   # KILL SWITCH for money-path priority on Kalshi's rate limit (#1253; MONEY timing only). Default False = on: panel sizing reads the balance with ONE jittered, Retry-After-aware request retried inside the minute (a balance is reused 60 s at most, dies when money moves), and recorders/shadows skip ticks while a balance read, order write or sell read goes out or after their own 429. True, junk or an unreadable settings file = exactly the old behaviour. No cap, size or limit changes.
     "bal_share_off": False,       # KILL SWITCH for sharing one full account read between the two engine copies and for the strict overlap base using the sizing read's balance (#1287; MONEY reads only, never a guard/sell read). Default False = on: a background read (max_age > 0) borrows the other copy's good read while no money moved and it is inside the caller's own max_age; the strict overlap base also accepts a sizing-read balance no older than CAP_READ_AGE (the smaller of everything that qualifies). True, junk or an unreadable settings file = exactly the old behaviour. No cap, size or limit changes.
+    "guard_share_off": False,     # KILL SWITCH for sharing the live loop's urgent account read with the other engine copy (borrowed by its background cap reads and by panel sizing's balance read, only while the read is young and no money moved; MONEY reads, #1334). Default False = on. True, junk or an unreadable settings file = the old behaviour: a copy only borrows another copy's BACKGROUND read, and panel sizing never borrows.
     "guard_merge_off": False,     # KILL SWITCH for merging guard/sell/urgent account reads that start at the same moment into ONE in-flight read (#1303; MONEY reads). Default False = on: a second guard read asked within GF_SLACK of an in-flight one (same mode, no money moved since it began) waits for it and uses its answer instead of sending its own request. True, junk or an unreadable settings file = every guard read goes out by itself, exactly as before.
     "slate_feed_off": False,      # KILL SWITCH for the weekly-slate feed (MONEY). Default False = it follows the slate evidence on its own (a small share of bets from day one, growing and backing off with evidence). True = off. Junk or unreadable reads as off.
     "live_posterior_off": False,  # KILL SWITCH for the per-game live win-chance posterior (MONEY, read by the live-state loss cut). Default False = on: the model chance is blended with the Kalshi mid and shrunk toward the mid by evidence. True = no posterior (every reader falls back to the old rule). Junk or unreadable settings read as off.
@@ -341,7 +342,7 @@ PRIMARY_SPORTS = ("nfl", "nba", "nhl", "ncaaf")        # on the sport picker; th
 def sport_rule(ticker, key, default):
     """A betting rule for the sport this pick is in (e.g. soccer's draw-aware thresholds)."""
     return (LEAGUES.get(ticker_sport(ticker)) or LG()).get(key, default)
-SHARED_KEYS = ("fast_score_off", "friend_auto_off", "fullslate", "look_ahead_off", "ltt_sizing_off", "pooled_gate_off", "hedge_share_off", "kalshi_key_id", "odds_key", "bankroll", "auto_cash", "cash_every", "ride", "tp_follow", "tp_auto", "tp_ladder", "watcher_code", "auto_sell", "auto_cap", "flex_sell", "flex_learn", "flex_backstop", "auto_hedge", "hedge_cap", "prefer_hedge", "size_auto", "notify_value", "notify_price", "notify_cash", "notify_news", "killer_mode", "maker_mode", "hub_ui", "refresh_secs", "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "panel_live", "line_model", "tp_v2", "panel_rank_dollars", "idea_bar_strict", "smart_buy_gate", "ideas_shown", "knobs_live", "learned_guards", "mkt_hold", "stop_loss_mode", "overlap_guard", "overlap_n", "overlap_pct", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "resting_take_profit", "resting_all_off", "hold_veto_live", "slate_manage_live", "refused_tol_off", "dd_split_gate", "dd_split_gate_off", "slate_feed_off", "slate_manage_live_off", "live_posterior_off", "live_cut_off", "sell_retry_spring_off", "bars_spring_off", "profit_line_off", "harvest_evidence_off", "single_nudge_off", "evidence_pacing_off", "cell_skip_off", "balance_prio_off", "bal_share_off", "guard_merge_off", "shared_pool_off", "pool_analysis_off", "pool_analysis_host", "thin_edge_record_off", "crypto_rec_off", "altcrypto_rec_off", "xvenue_rec_off", "dbguard_off")
+SHARED_KEYS = ("fast_score_off", "friend_auto_off", "fullslate", "look_ahead_off", "ltt_sizing_off", "pooled_gate_off", "hedge_share_off", "kalshi_key_id", "odds_key", "bankroll", "auto_cash", "cash_every", "ride", "tp_follow", "tp_auto", "tp_ladder", "watcher_code", "auto_sell", "auto_cap", "flex_sell", "flex_learn", "flex_backstop", "auto_hedge", "hedge_cap", "prefer_hedge", "size_auto", "notify_value", "notify_price", "notify_cash", "notify_news", "killer_mode", "maker_mode", "hub_ui", "refresh_secs", "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "panel_live", "line_model", "tp_v2", "panel_rank_dollars", "idea_bar_strict", "smart_buy_gate", "ideas_shown", "knobs_live", "learned_guards", "mkt_hold", "stop_loss_mode", "overlap_guard", "overlap_n", "overlap_pct", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "resting_take_profit", "resting_all_off", "hold_veto_live", "slate_manage_live", "refused_tol_off", "dd_split_gate", "dd_split_gate_off", "slate_feed_off", "slate_manage_live_off", "live_posterior_off", "live_cut_off", "sell_retry_spring_off", "bars_spring_off", "profit_line_off", "harvest_evidence_off", "single_nudge_off", "evidence_pacing_off", "cell_skip_off", "balance_prio_off", "bal_share_off", "guard_merge_off", "guard_share_off", "shared_pool_off", "pool_analysis_off", "pool_analysis_host", "thin_edge_record_off", "crypto_rec_off", "altcrypto_rec_off", "xvenue_rec_off", "dbguard_off")
 
 
 def next_league():
@@ -3562,6 +3563,17 @@ def guard_merge_on():
     return _gate_cached("guard_merge_on", lambda: _kill_sig("guard_merge_off"), compute, False)
 
 
+def guard_share_on():
+    """The kill switch `guard_share_off` (default False): True only for a clean False/missing; True, junk or unreadable = off (the live loop's urgent read
+    is never offered to the other copy, and panel sizing never borrows: exactly the old behaviour). Same short reuse as `guard_merge_on`."""
+    def compute():
+        try:
+            return kill_allows("guard_share_off") is True
+        except Exception:
+            return False
+    return _gate_cached("guard_share_on", lambda: _kill_sig("guard_share_off"), compute, False)
+
+
 GF_SLACK = 0.5      # (#1303) a guard read may join one in flight only if that one BEGAN no more than this many seconds before the caller asked (monotonic clock)
 GF_WAIT = 3.0       # (#1303) the longest a joiner waits, counted from when the read it joined BEGAN; after that, or as soon as money moves, or on any doubt, it sends its own read
 
@@ -3754,6 +3766,21 @@ def _bal_failed(note, err429=None):
         BAL_RETRY["due"] = 0.0
 
 
+def bal_borrow_for_sizing():
+    """(#1334) A balance the OTHER engine copy read a moment ago (its good full read, offered through `acct_share_publish`), or None. Goes through
+    `acct_share_borrow`, so it is only ever a read that began after this copy's own cache, is younger than BAL_TTL (the same reuse sizing already
+    allows), kept its combo record, and began and ended with no buy or sale (generation and money stamp both unchanged, re-checked after the copy). Never
+    re-stamped. Off with `guard_share_off` (or `bal_share_off`). Sends no request. Never raises."""
+    try:
+        if not guard_share_on() or hub_up():
+            return None
+        if acct_share_borrow(BAL_TTL) is None:
+            return None
+        return balance_cached()
+    except Exception:
+        return None
+
+
 def balance_for_sizing():
     """(balance or None, note). The sizing path's balance with the switch on: a balance reused for BAL_TTL at most, else ONE request
     for it (not the four of the account read), retried a few times with short jittered Retry-After-aware waits. While the shared
@@ -3762,6 +3789,9 @@ def balance_for_sizing():
     A read begun before money moved is never stored. Recorders yield meanwhile. A 429 starts the shared account cooldown. Never raises."""
     try:
         v = balance_cached()
+        if v is not None:
+            return v, None
+        v = bal_borrow_for_sizing()                    # (#1334) the other copy's fresh read, before asking Kalshi (and instead of going quiet in a cooldown)
         if v is not None:
             return v, None
         key_id = CFG.get("kalshi_key_id", "").strip()
@@ -4162,6 +4192,7 @@ def fetch_account(max_age=60, every_league=False, urgent=False, flight_wait=45, 
         # then use its answer from the cache instead of each sending their own four requests. A guard read
         # (max_age <= 0) never waits and never uses the cache.
         guard = urgent or (max_age <= 0 and since is None)
+        live_urgent = bool(urgent) and max_age > 0 and since is None     # (#1334) the live loop's urgent read: the only guard read that may be offered to the other copy
         urgent = guard
         if guard:
             money_prio_note(PRIO_HOLD_GUARD)              # (#1253) a sell/guard read: recorders skip their next ticks
@@ -4218,7 +4249,9 @@ def fetch_account(max_age=60, every_league=False, urgent=False, flight_wait=45, 
                     held_back = ACCT_HUB_STALE["v"]
                     ACCT_CACHE.update(at=0 if held_back else read_began, value=value)
                     ACCT_HUB_STALE["v"] = False
-                    if not held_back and not guard and bal_share_on() and not hub_up():     # a guard/sell read never pays for the offer's copy
+                    if not held_back and bal_share_on() and (not guard or (live_urgent and guard_share_on())) and not hub_up():
+                        # a sell-confirm read (max_age 0) never pays for the offer's copy; the live loop's urgent read does (#1334): it is a fresh full read
+                        # roughly every tick, and the other copy's cap checks and sizing balance borrow it (young, no money moved) instead of asking Kalshi
                         acct_share_publish(value, read_began, share_gen, share_money)
                 if gf_role == "lead":
                     gf_finish(gf_rec, value=value, at=read_began, shareable=gf_share)       # after the cache write: a held-back zeroing has already bumped the generation
@@ -13993,7 +14026,7 @@ def autosell_pass():
 # ---- the Raspberry Pi watcher (see watcher/combo_watcher.py) ----
 NTFY = "https://ntfy.sh"
 WATCHER_SYNCED = ("fast_score_off", "friend_auto_off", "hedge_share_off", "bankroll", "ride", "tp_follow", "tp_auto", "tp_ladder", "refresh_secs", "auto_sell", "auto_cap",
-                  "flex_sell", "flex_learn", "flex_backstop", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "fullslate", "look_ahead_off", "ltt_sizing_off", "pooled_gate_off", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "resting_take_profit", "resting_all_off", "hold_veto_live", "slate_manage_live", "refused_tol_off", "dd_split_gate", "dd_split_gate_off", "slate_feed_off", "slate_manage_live_off", "live_posterior_off", "live_cut_off", "sell_retry_spring_off", "bars_spring_off", "profit_line_off", "harvest_evidence_off", "single_nudge_off", "evidence_pacing_off", "cell_skip_off", "balance_prio_off", "bal_share_off", "guard_merge_off", "shared_pool_off", "pool_analysis_off", "pool_analysis_host", "thin_edge_record_off", "crypto_rec_off", "altcrypto_rec_off", "xvenue_rec_off", "dbguard_off", "learned_guards", "mkt_hold",
+                  "flex_sell", "flex_learn", "flex_backstop", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "fullslate", "look_ahead_off", "ltt_sizing_off", "pooled_gate_off", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "resting_take_profit", "resting_all_off", "hold_veto_live", "slate_manage_live", "refused_tol_off", "dd_split_gate", "dd_split_gate_off", "slate_feed_off", "slate_manage_live_off", "live_posterior_off", "live_cut_off", "sell_retry_spring_off", "bars_spring_off", "profit_line_off", "harvest_evidence_off", "single_nudge_off", "evidence_pacing_off", "cell_skip_off", "balance_prio_off", "bal_share_off", "guard_merge_off", "guard_share_off", "shared_pool_off", "pool_analysis_off", "pool_analysis_host", "thin_edge_record_off", "crypto_rec_off", "altcrypto_rec_off", "xvenue_rec_off", "dbguard_off", "learned_guards", "mkt_hold",
                   "auto_hedge", "hedge_cap", "prefer_hedge", "notify_value", "notify_price", "notify_cash", "notify_news",
                   "killer_mode", "maker_mode", "accept_pct", "size_min", "size_max", "budget", "include_live", "live_min",
                   "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "panel_live", "line_model",
@@ -18511,6 +18544,7 @@ def settings_page(all_games, days, counts):
                         + switch("cell_skip_off", "Turn OFF skipping losing bet types (otherwise Full auto leaves out new bets from a league and bet type, such as NBA combos, whose own settled record after fees is clearly negative; a small share still goes through so it can recover)")
                         + switch("balance_prio_off", "Turn OFF Kalshi rate-limit priority for buying (otherwise the balance for sizing is read with one request, retried within the minute, and the background recorders step aside while a balance, order or sell read goes out; turned off, the old reading and pacing are back. It never changes a size, a cap or a limit)")
                         + switch("bal_share_off", "Turn OFF sharing one Kalshi account read between the two copies of the app (otherwise a background read reuses the other copy's read while no money has moved, and the open-bet check may use the balance read for sizing when it is under two minutes old; turned off, each copy reads for itself as before. It never changes a size, a cap or a limit)")
+                        + switch("guard_share_off", "Turn OFF sharing the live loop's account read with the other copy (otherwise the sell-side loop's fresh read of your account is also used by the copy that sizes panel bets and checks spending caps, when it is a few seconds old and nothing was bought or sold since, so that copy sends fewer requests to Kalshi and is less often told to slow down; turned off, each copy reads for itself as before. It never uses a read from before a buy or sale, never changes a size, a cap or a limit, and Pause still stops everything)")
                         + switch("guard_merge_off", "Turn OFF merging simultaneous sell-check account reads (otherwise two sell/guard reads that start within a split second of each other share one Kalshi request instead of sending two; turned off, each sends its own as before. It never uses a read from before a buy or sale, and never changes a size, a cap or a limit)")
                         + switch("thin_edge_record_off", "Turn OFF the thin-league price recorder (otherwise the app notes, a few times a day per game, Kalshi's buy and sell prices beside the sportsbooks' fair chance for tennis, soccer, UFC and EuroLeague, only to measure whether any gap survives fees; it never buys, sells or changes a limit)")
                         + switch("crypto_rec_off", "Turn OFF the crypto price recorder (otherwise the app notes, about once a minute, Kalshi's public buy and sell prices for the Bitcoin and Ether above-or-below markets beside the public Bitcoin and Ether price, only to measure whether any gap survives fees; it never buys, sells or changes a limit, and stores nothing about your account)")
@@ -18530,6 +18564,7 @@ def settings_page(all_games, days, counts):
                         + switch("bars_spring_off", "Turn OFF the per-game profit harvest (otherwise a single bet that is live, on a fresh score and a two-sided book may be sold at a profit when the live win chance is clearly under what the sale nets after fees, even below the old 50% bar; the fixed 50% bar is the backup)")
                         + switch("profit_line_off", "Turn OFF the per-game profit line (otherwise, when the profit harvest already says selling a live single beats waiting, the usual 'at least 1.5 times what you paid' line is lowered toward what you paid, a little at first and further only as the app's own record earns it; the fixed multiple is the backup)")
                         + switch("harvest_evidence_off", "Turn OFF the sell-record evidence for the profit harvest (otherwise the harvest and the profit line judge how far to trust themselves from the app's own selling record once that has enough results; the loss-cut record is the backup)")
+                        + switch("refused_tol_off", "Turn OFF the small price give on refused profit sales (otherwise a profit sale whose offer is refused as too low may be taken anyway when the offer is within 2, 4 or 8 percent of the bar, but only in a league whose own record proves it pays, a few times a day at most; turned off, a refused offer is just retried as before)")
                         + switch("dd_split_gate_off", "Turn OFF the double-down hold-back (otherwise a share of new double-downs is held back in leagues where the settled add-on buys lose)")
                         + switch("chooser_doubledown", "Per-game double down in Full auto (off until you turn it on; needs Full auto and Auto cash-out; only in leagues whose own record for it has clearly beaten holding)")
                         + f"<div class='srow'><div class='muted'>{html.escape(chooser_dd_view().get('text') or '')}</div></div>"
@@ -42594,7 +42629,7 @@ def spring_brake_view():
 
 # ---- (harvest ramp evidence, the #1319 follow-up; #1266's margin brake already exists above) The harvest margin (`harvest_cond`) and the profit-line ramp (`profit_line_floor`)
 # scaled their trust by the loss-cut record (`lv_evidence`). They now read the SELL record (`chooser_live_fraction(league, "SELL")`, the rows scoring SELL against HOLD), but only
-# once that league's own SELL record has HV['min_n'] episodes and is fresh; until then the loss-cut record stands exactly as before. The same shrink, bounds, spring-brake extra
+# once that league's SELL record (its own table, or the pooled table when pooled evidence is on) has HV['min_n'] episodes and is fresh; until then the loss-cut record stands exactly as before. The same shrink, bounds, spring-brake extra
 # and every guard are unchanged. Kill switch `harvest_evidence_off` (default False = on; True, junk, unreadable settings, the backup copy or the bars spring off = the old evidence).
 HV = {"min_n": 20}
 
@@ -42606,7 +42641,7 @@ def harvest_evid_on():
 
 def sell_evidence(league, now=None):
     """0..1 evidence for the harvest and the profit-line ramp: the league's SELL record mapped like `lv_evidence` (0 at the day-one share, 1 on a strict gate), but only once that
-    league's own SELL record holds HV['min_n'] episodes and is fresh; otherwise (thin, missing, stale, switch off, error) the loss-cut record `lv_evidence`. Memory read."""
+    league's SELL record (its own table, or the pooled table when pooled evidence is on) holds HV['min_n'] episodes and is fresh; otherwise (thin, missing, stale, switch off, error) the loss-cut record `lv_evidence`. Memory read."""
     try:
         if harvest_evid_on():
             now = now or time.time()
