@@ -25,9 +25,9 @@ NOW = 1_800_000_000.0
 REAL = {k: getattr(E, k) for k in ("dbg_measure", "shadow_cooling", "shadow_jitter", "_shadow_sleep", "_get_429_paused", "cryp_spot", "time")} if False else \
     {k: getattr(E, k) for k in ("dbg_measure", "shadow_cooling", "shadow_jitter", "_shadow_sleep", "_get_429_paused", "cryp_spot")}
 REAL_GET = E.requests.get
-TABLES = ("cryp_tob", "cryp_spot", "cryp_result", "alt_tob", "alt_spot", "alt_result", "c15_snap", "c15_result", "c15_tob", "thin_edge", "xvenue", "soccer_fwd")
+TABLES = ("cryp_tob", "cryp_spot", "cryp_result", "alt_tob", "alt_spot", "alt_result", "c15_snap", "c15_result", "c15_tob", "thin_edge", "xvenue", "combo_post", "soccer_fwd")
 BIG = ("cryp_tob", "cryp_spot", "alt_tob", "alt_spot", "c15_snap", "c15_tob", "thin_edge", "xvenue")
-ORIG = {n: dict(d) for n, d in (("CRYP", E.CRYP), ("CALT", E.CALT), ("C15", E.C15), ("TEE", E.TEE), ("XVE", E.XVE))}
+ORIG = {n: dict(d) for n, d in (("CRYP", E.CRYP), ("CALT", E.CALT), ("C15", E.C15), ("TEE", E.TEE), ("XVE", E.XVE), ("CPS", E.CPS))}
 DEFAULTS = {k: E.DBG[k] for k in ("pause_s", "chunk", "budget_s", "work_every", "check_every", "vac_budget_s", "vac_min_free_mb")}
 
 
@@ -51,6 +51,7 @@ def reset(off=False):
     E.C15.update(tbl=None, pause_until=0.0, errs=0, pruned=0.0, tob_pruned=0.0)
     E.TEE.update(tbl=None)
     E.XVE.update(tbl=None, last_req=0.0)
+    E.CPS.update(tbl=None, prune=0.0)
     E.XVE["last"].clear()
     E.SFW.update(tbl=None); E.SFW["last"].clear()
     E.CFG["crypto_rec_off"] = E.CFG["altcrypto_rec_off"] = E.CFG["thin_edge_record_off"] = E.CFG["scalp15_record_off"] = E.CFG["xvenue_rec_off"] = E.CFG["soccer_fwd_off"] = False
@@ -68,6 +69,8 @@ def reset(off=False):
     E._shadow_sleep = lambda x: None
     E.shadow_cooling = lambda: False
     E._cryp_tables(); E._calt_tables(); E._c15_tables(); E._te_tables(); E._xv_tables(); E._sfw_tables()
+    for ddl in E.CPS_DDL:
+        E.store_x(ddl)
     E.store_x("create table decoy(id integer primary key, ts real, v text)")
 
 
@@ -201,7 +204,7 @@ def c_trim():
     ok("C a row cap scales to half", 10_000 <= count("cryp_tob") <= 10_001, count("cryp_tob"))
     reset()
     for t, nrows, ag in (("cryp_tob", 800, 30), ("cryp_spot", 800, 30), ("alt_tob", 800, 30), ("alt_spot", 800, 30), ("c15_snap", 800, 15), ("c15_tob", 800, 5),
-                         ("thin_edge", 800, 80), ("xvenue", 800, 80), ("soccer_fwd", 800, 600)):
+                         ("thin_edge", 800, 80), ("xvenue", 800, 80), ("combo_post", 800, 80), ("soccer_fwd", 800, 600)):
         fill(t, nrows, ag, 1)
     for t in ("cryp_result", "alt_result", "c15_result"):
         fill(t, 300, 50, 1, True)
@@ -475,7 +478,7 @@ def h_isolation():
         if "dbg_record_ok()" in ENG[m.start():j]:
             gated[name] = True
     ok("H the pause gate sits only in the recorders' own run / write functions",
-       sorted(gated) == sorted(["cryp_run", "cryp_write", "calt_run", "calt_write", "c15_run", "c15_write", "c15_tob_write", "te_write", "xv_write", "xv_poly_read", "sfw_write"]), sorted(gated))
+       sorted(gated) == sorted(["cryp_run", "cryp_write", "calt_run", "calt_write", "c15_run", "c15_write", "c15_tob_write", "te_write", "xv_write", "xv_poly_read", "cps_write", "sfw_write"]), sorted(gated))
     ok("H the on/off functions keep meaning the kill switch only (no pause inside them)", all("dbg_" not in func_src(f) for f in ("cryp_on", "calt_on", "te_on", "_c15_on", "_scalp_on")))
     ok("H the resolvers are not paused", all("dbg_record_ok" not in func_src(f) for f in ("cryp_resolve", "calt_resolve", "c15_resolve", "te_resolve", "xv_resolve")))
     ok("H store_open only sets incremental space return on an EMPTY new file", "pragma page_count" in func_src("store_open") and "auto_vacuum=incremental" in func_src("store_open"))
