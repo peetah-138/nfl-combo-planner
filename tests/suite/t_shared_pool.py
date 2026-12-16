@@ -555,8 +555,7 @@ def H():
     ok("H mutant (re-copy everything) is caught", m is not None and any(c.endswith(".json.gz") for c in calls), calls)
     # the pool goes away: a failed pull/push is not "sent"
     bare, g = repo(False); E.sp_sync(NOW, E.sp_export(NOW))
-    sp_repo = os.path.join(E.HERE, "combo_sharedpool", "repo")
-    subprocess.run(["git", "remote", "set-url", "origin", os.path.join(bare, "gone")], cwd=sp_repo, capture_output=True)
+    os.rename(bare, bare + ".away")        # the pool goes away (a changed origin address would now be re-cloned, see t_pool_invite J)
     st = E.sp_sync(NOW + 86400, E.sp_export(NOW + 86400))
     ok("H unreachable pool: not sent, the card says not sent", st["sent"] is False and E.sp_view(NOW)["gave"]["sent"] is False, st)
     # a push the pool refuses leaves a local commit: the next sync must still send it, and nothing says "sent" before then
@@ -580,8 +579,8 @@ def H():
     for fnx, nm in ((E.sp_sync, "real"), (m_pull, "mutant")):
         if fnx is None:
             continue
-        bare, g = repo(False); E.sp_sync(NOW, E.sp_export(NOW)); sp_repo = os.path.join(E.HERE, "combo_sharedpool", "repo")
-        subprocess.run(["git", "remote", "set-url", "origin", os.path.join(bare, "gone")], cwd=sp_repo, capture_output=True)
+        bare, g = repo(False); E.sp_sync(NOW, E.sp_export(NOW))
+        os.rename(bare, bare + ".away")        # the pool goes away (a changed origin address would now be re-cloned, see t_pool_invite J)
         stp = fnx(NOW + 86400, E.sp_export(NOW + 86400))
         if nm == "real":
             ok("H a failed pull stops the sync before anything is sent", stp["sent"] is False and stp["why"] == "can't reach the pool", stp)

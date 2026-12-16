@@ -237,6 +237,36 @@ SHA=$(curl -fsSL --max-time 15 -H "Accept: application/vnd.github.sha" \
 AT="$REPO"; [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] && AT="${REPO%/main}/$SHA"
 curl -fsSL "$AT/nfl_combo_planner.py" -o "$tmp/engine.py"
 curl -fsSL "$AT/watcher/combo_watcher.py" -o "$tmp/combo_watcher.py"
+# Check both downloads against the manifest published at the SAME commit (watcher/install_manifest.json, SHA-256, made by tools/build_friend_zip.py at
+# release time). A missing, unreadable or non-matching file stops the install before anything is replaced (fail closed): a half-finished or mixed-up
+# download never reaches the Mac.
+verify_fail() {
+  rm -rf "$tmp"
+  echo "ERROR: The downloaded files did not pass the safety check, so nothing was installed. This is usually a download that was cut short or GitHub still publishing a new version. Wait a few minutes and run setup again. If it keeps happening, tell Pete."
+  exit 4
+}
+curl -fsSL "$AT/watcher/install_manifest.json" -o "$tmp/install_manifest.json" || verify_fail
+# MANIFEST-VERIFY-BEGIN
+"$PY" -I - "$tmp/install_manifest.json" "nfl_combo_planner.py=$tmp/engine.py" "watcher/combo_watcher.py=$tmp/combo_watcher.py" <<'PYV' || verify_fail
+import hashlib, json, re, sys
+try:
+    with open(sys.argv[1], "rb") as f:
+        raw = f.read(100000)
+    files = json.loads(raw.decode("utf-8")).get("files")
+    if not isinstance(files, dict) or not files:
+        raise ValueError("no files")
+    for arg in sys.argv[2:]:
+        rel, path = arg.split("=", 1)
+        want = files.get(rel)
+        if not isinstance(want, str) or not re.fullmatch(r"[0-9a-f]{64}", want):
+            raise ValueError("no hash for " + rel)
+        with open(path, "rb") as f:
+            if hashlib.sha256(f.read()).hexdigest() != want:
+                raise ValueError("hash mismatch for " + rel)
+except Exception:
+    sys.exit(1)
+PYV
+# MANIFEST-VERIFY-END
 "$PY" -m py_compile "$tmp/engine.py" "$tmp/combo_watcher.py"
 install -m 600 "$tmp/engine.py" "$DIR/engine.py"
 install -m 600 "$tmp/combo_watcher.py" "$DIR/combo_watcher.py"
