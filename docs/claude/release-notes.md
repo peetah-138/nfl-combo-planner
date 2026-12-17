@@ -2,6 +2,96 @@
 
 _Moved verbatim from `CLAUDE.md` (the product section). Per-release "Added in release" sections folded from docs/changes, newest folds at the top of this file. Includes the shared pool (pool-sharing) client and analysis, recorders and kill switches. Index: `CLAUDE.md`._
 
+### Added in release 2026.12.16.210 (folded from docs/changes)
+
+#### Hand-placed combos are exempt from Full auto's hedge room (follow-up to #1146)
+
+**Section:** Selling / hedge budget (old auto-hedge `auto_hedge`, Full auto's daily room). Money path: it only STOPS a cap from blocking a hedge, never buys anything new.
+
+PR #1146 made the old auto-hedge fit Full auto's whole daily `room` while Full auto is ON, and noted the side effect: hedges on Pete's own hand-placed combos were
+limited too. Now `old_hedge_room_ok(cost, fresh=None, ticker=None)` skips the room check for a combo that is PROVABLY hand-placed (`_hedge_hand_placed`): it has a
+real panel bet, Full auto's ledger (`bets`) is readable and not empty, and no Full auto bet or swapped-in bet (`_ap_fa_tickers`) shares its market. Both checks in
+`auto_sell_now` (board price and fresh order-book price) pass the combo's ticker.
+
+**Fails closed.** No ticker, an unknown ticker, a market bought both ways, a swap of a Full auto bet, an empty, missing or damaged ledger, or any unreadable read all
+mean the room still applies, exactly as in #1146. Full auto OFF is unchanged.
+
+**Not changed.** The hedge cap (`hedge_cap_now`, still checked first), the hedge guards, the hedge spend count (a hand-placed hedge still counts in Full auto's
+spent-today and so still uses up room for Full auto's own bets), Pete's outer limits, Pause and the daily cap. No new automatic buying, so no kill switch.
+
+**Tests.** `t_hedge_hand_placed.py` (engine group): 13 cases plus 7 mutants (each guard removed, the matching case must fail). `t_hedge_hardening.py` is unchanged and passes.
+
+#### combo_post: settle before the table exists (release 209 startup log burst)
+
+After the 209 restart the console showed 12 identical `history: OperationalError: no such table: combo_post` lines in one second.
+Cause: `cps_settle` (the shadow's outcome labeler, called from `live_view` for each already-finished combo) queued
+`update combo_post ...` on the background writer, but only `cps_write` ever queued the create-table statements, and only when
+the first live combo row was written. On the first run after the release (and on a fresh install / friend first run) the settle
+calls for 12 old finished combos ran before any row, so each update hit a missing table. `store_x` swallows errors by design.
+
+Impact: log noise only. The recorder is measure-only; no trade, sell, or money path touches it, and no trading data was lost
+(only the outcome label for combos that had no shadow rows yet, which have nothing to label). Self-healed once the first row wrote.
+
+Fix: new `cps_ensure()` queues the create-if-missing statements once per open history file; `cps_write` and `cps_settle` both call it,
+so the create always precedes any statement that names `combo_post` in the writer queue. Test: `t_combo_post_shadow.py` section H.
+
+#### Log noise and review nits (cell skip line, 208 shadow read, known_hosts read path, pool-settings lock, combo shadow cache)
+
+**Section:** Full auto console, shared pool (Settings card, Pool setup), measure-only shadows. No buy, sell, sizing or limit change.
+
+- **`cell skip` console line.** `full auto cell skip: left out N bets from a losing cell` printed on every Full auto pass (about every 2 minutes) with the
+  same count. `cell_log_due(n, now)` now prints it when the count changes, else at most once per `CELL_LOG["every"]` (30 minutes); a pass that leaves nothing
+  out resets it so the next skip prints at once. Log text only: `cell_skip_filter` and what is left out are untouched.
+- **208 extreme-price shadow read.** `recorder_extreme_rows` streams the cursor and keeps only the first row per (market, side, band) (the only rows
+  `sp_xh_cells_from_rows` counts), through one shared pure `sp_xh_entries(bid, ask)`. Same cells, far fewer rows held. The 300000-row limit still bounds the
+  rows scanned and still drops the cut-off market whole.
+- **`sp_view` no longer writes `known_hosts`.** `sp_transport(conf, write=False)` gives the same verdict but never creates or rewrites the pinned file; the
+  Settings card uses it. The sync and analysis paths still pin it.
+- **`_pp_write_conf` takes the shared-pool save lock.** The thread-plus-file lock moved out of `sp_invite_apply` into `_sp_save_take` / `_sp_save_drop`
+  (the invite save behaves exactly as before: a second save is refused as busy). The pool-settings writer waits up to 5 s for it, so it can no longer
+  interleave with an invite save on `combo_sharedpool.json`; if it cannot get it, "Couldn't save the pool settings" and nothing changes.
+- **Combo shadow cache.** `live_posterior(..., store=False)` still reads the shared `LVP_CACHE` but never writes or clears it; `cps_legs` uses it.
+
+Review note: touches known_hosts and save-lock code (security-adjacent), so an Opus review of those two hunks is worth it.
+
+Tests: `tests/suite/t_log_noise_nits.py` (new), `t_xhold_shadow.py` (limit case now keeps one row per market), `t_pool_invite.py` (lock mutants aim at the new helper),
+`t_combo_post_shadow.py` (stand-ins accept the new keyword).
+
+#### Test harness: FAIL lines now fail CI, plus release 209 review nits
+
+**Section:** Tests (`tests/run_checks.sh`, `tests/suite/test_hostauth.py`), Hub and web app request authentication, Pool setup panel. No buy, sell or sizing change.
+
+**The gap.** `tests/suite/test_hostauth.py` printed `FAIL ...` lines but never exited non-zero, and `page_bad` in `tests/run_checks.sh` only looked for
+Traceback, JS errors and PROBLEMS, so a failing check was invisible to CI. Now the test calls `sys.exit(1)` when any check failed, and `page_bad` /
+`page_why` also treat a line that starts with `FAIL` as a failure (the whole pages group was run to find any other test this exposed). A test label that
+must contain the word FAIL should not start a line with it.
+
+**Test fixes found by that.** The login page is served at `/` when signed out (there is no `/login` GET), and the signed-in `/` is the proxied web app, so the
+Referrer-Policy checks now look there; `_proxy_send` also sends `Referrer-Policy: same-origin`. The `/act` form test sends a valid `tok`, so a pass is the app's
+200 and a refusal is the gate's own short message (not the app's "sign in again" 403 page). The "hub Host allowlist off" mutant now checks for "no longer 421".
+
+**Plain-English refusals.** The hub's `_host_refused` answers 421 with "This address isn't one your Mac recognises. Open the app from your Combo Watcher
+link." and 403 (cross-origin) with a matching sentence; still no cookie and no detail. `webapp_proxy` turns a web-app refusal on a non-tap request in the restart
+gap into a 503: the self-reloading "starting" page for a page, `{"ok": false, "starting": true, "msg": ...}` for an API read (it used to forward a bare 403 `{}`, which the
+page took as signed out). `apiRaw` in `spa/common.js` reads a non-JSON 503 as "starting", never as signed out.
+
+**Pool setup panel.** Make invite and Approve are disabled while a request is in flight ("Making the invite... this can take a minute"). Checklist rows show a
+visible Yes / Not yet word with the hint under it (not colour only). One name, "your Mac", replaces "this Mac" / "the Air" in the panel and the `pp_*` messages;
+"their" replaces "his"; the id wording is "16-character id (numbers and the letters a to f)". `PP_NAME` (and `tools/pool_invite.py` NAME) rejects a leading `-`;
+`PP_REPO`, `PP_REMOTE_REPO`, `SP_REMOTE` (and the invite tool's REPO) reject parts that start with `.` or `-` (so never `.` or `..`).
+
+**Release notes.** Headings under the 209, 208 and 196 sections are one level below their "Added in release" heading.
+
+Skipped (not safe or not needed): the hub's own non-proxied 403 `_send(403, b"")` bodies and the web app's direct gate refusals stay bare, because the
+tests assert them and only the hub proxy path is user-visible.
+
+## Review follow-up (restart gap)
+
+- `apiRaw` no longer turns a 503 "starting" read into a data object. A GET that gets a 503 with no JSON body, or with `starting: true`, throws a soft error, so every screen keeps its last good data with the stale note and the starting answer is never stored in `S.*` or the local cache. POSTs stay on the existing `postDown` path.
+- The hub's refused-connection branch sends JSON with `error` set for `/app/api/` reads (HTML only for pages). The self-reloading starting page now stops after 6 reloads (backed off, counted per tab for 2 minutes) and then says to reload in a minute.
+- The hub refusal reply adds `X-Content-Type-Options: nosniff`. GitHub name parts in `SP_REMOTE` are ASCII only (local file paths are left alone so a non-ASCII home folder still works).
+- New test `test_restart_gap_ui` (503 JSON and 503 HTML both leave Live's data and cache intact); `test_hedge_dismiss_ui` clicks Clear inside the hedge row itself; `test_hostauth` covers the refused-connection API read, the page reload cap and nosniff.
+
 ### Added in release 2026.12.16.209 (folded from docs/changes)
 
 #### Health digest: write it from the trading copy (issue #1345, release 208 review follow-ups)
