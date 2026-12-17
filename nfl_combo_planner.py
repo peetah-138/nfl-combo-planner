@@ -7828,15 +7828,34 @@ def hedge_lock_cost(tickers):
     return max(1.0, _knob_nums(("hedge_lock_cost",), (HEDGE_LOCK_COST,), tickers)[0])
 
 
-def old_hedge_room_ok(cost, fresh=None):
+def _hedge_hand_placed(ticker, now=None):
+    """True only when `ticker` is PROVABLY a hand-placed combo: it has a real panel bet, and no Full auto bet (or a bet swapped in for one) shares its
+    market. Anything unreadable, unknown, empty or mixed is False (fail closed: the caller then applies Full auto's room). Read-only."""
+    try:
+        if not ticker:
+            return False
+        now = time.time() if now is None else now
+        if not fa_state().get("bets"):                   # no Full auto ledger to tell its bets apart by (empty, lost or damaged): never guess
+            return False
+        mine = _ap_fa_tickers(now)
+        if not isinstance(mine, set) or ticker in mine:
+            return False
+        return ticker in {_panel_ticker(c) for _, c in _fa_rows(now)}
+    except Exception:
+        return False
+
+
+def old_hedge_room_ok(cost, fresh=None, ticker=None):
     """(ok, why) for the old auto-hedge (Pete's own `auto_hedge`) against Full auto's daily room (hedge budget). Its spend is counted in Full auto's
     spent-today, so while Full auto is ON it may only buy what fits in `fa_check`'s whole `room` (the same room the per-game chooser's hedge reads).
-    Full auto OFF: there is no cap to check, so it behaves as it always did (it still acts on any held combo, a hand-placed one too: that is the
-    existing, Pete-approved behaviour and is NOT changed here). Fails closed while Full auto is on: an unreadable limit, room or cost means no hedge.
+    Full auto OFF: there is no cap to check, so it behaves as it always did. A combo PROVABLY hand-placed (`_hedge_hand_placed`) is exempt from the room
+    while Full auto is on (#1146 note); a Full auto bet, a mixed or unknown one still has to fit it. Fails closed while Full auto is on: an unreadable limit, room or cost means no hedge.
     `fresh` is only a test hook for the Full auto check."""
     try:
         st = fa_state()
         if not st.get("on"):
+            return True, ""
+        if ticker and _hedge_hand_placed(ticker):         # Pete's own hand-placed combo: Full auto's room is not its cap (the hedge cap and the hedge spend count still apply)
             return True, ""
         fc = (fresh or fa_check)(st, paused=trading_paused())
         room, c = fc.get("room"), float(cost)
@@ -8763,7 +8782,7 @@ def auto_sell_now(plan):
                     better = False
                     hedge_seen_tag(t, seen, "cap")
             if better:
-                _rm_ok, _rm_why = old_hedge_room_ok(hg["cost"])
+                _rm_ok, _rm_why = old_hedge_room_ok(hg["cost"], ticker=t)
                 if not _rm_ok:                            # (hedge budget) Full auto on: this hedge is Full auto spend, so it must fit the day's room; else no hedge (the cash-out path decides as if hedging were off)
                     rec["hedge_skipped"] = _rm_why
                     better = False
@@ -8774,7 +8793,7 @@ def auto_sell_now(plan):
                     hg, gw = hedge_fresh(t, h, whole)
                     ready = hg is not None
                     if ready:                             # the fresh price can cost more than the board's: the room is checked on what will really be bought
-                        _rm_ok, _rm_why = old_hedge_room_ok(hg["cost"])
+                        _rm_ok, _rm_why = old_hedge_room_ok(hg["cost"], ticker=t)
                         if not _rm_ok:
                             hg, gw, ready = None, _rm_why, False
                     if ready and below_skip and hg["locked"] < h["cost"] - 0.005:
