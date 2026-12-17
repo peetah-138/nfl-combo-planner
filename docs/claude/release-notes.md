@@ -49,7 +49,7 @@ so the create always precedes any statement that names `combo_post` in the write
   Settings card uses it. The sync and analysis paths still pin it.
 - **`_pp_write_conf` takes the shared-pool save lock.** The thread-plus-file lock moved out of `sp_invite_apply` into `_sp_save_take` / `_sp_save_drop`
   (the invite save behaves exactly as before: a second save is refused as busy). The pool-settings writer waits up to 5 s for it, so it can no longer
-  interleave with an invite save on `combo_sharedpool.json`; if it cannot get it, "Couldn't save the pool settings" and nothing changes.
+  interleave with an invite save on `combo_sharedpool.json`; if it cannot get it, "Couldn't save the pool settings on your Mac." and nothing changes.
 - **Combo shadow cache.** `live_posterior(..., store=False)` still reads the shared `LVP_CACHE` but never writes or clears it; `cps_legs` uses it.
 
 Review note: touches known_hosts and save-lock code (security-adjacent), so an Opus review of those two hunks is worth it.
@@ -85,7 +85,7 @@ visible Yes / Not yet word with the hint under it (not colour only). One name, "
 Skipped (not safe or not needed): the hub's own non-proxied 403 `_send(403, b"")` bodies and the web app's direct gate refusals stay bare, because the
 tests assert them and only the hub proxy path is user-visible.
 
-## Review follow-up (restart gap)
+##### Review follow-up (restart gap)
 
 - `apiRaw` no longer turns a 503 "starting" read into a data object. A GET that gets a 503 with no JSON body, or with `starting: true`, throws a soft error, so every screen keeps its last good data with the stale note and the starting answer is never stored in `S.*` or the local cache. POSTs stay on the existing `postDown` path.
 - The hub's refused-connection branch sends JSON with `error` set for `/app/api/` reads (HTML only for pages). The self-reloading starting page now stops after 6 reloads (backed off, counted per tab for 2 minutes) and then says to reload in a minute.
