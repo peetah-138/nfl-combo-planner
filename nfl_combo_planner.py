@@ -64825,7 +64825,8 @@ SP_CLOCK = re.compile(r"^[0-9:. ]{0,10}$")
 SP_PSEUDO = re.compile(r"^[0-9a-f]{16}$")
 SP_DAY = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 SP_HEX = re.compile(r"^[0-9a-f]+$")
-SP_REMOTE = re.compile(r"^(https://github\.com/[\w.\-]+/[\w.\-]+|git@github\.com:[\w.\-]+/[\w.\-]+|file:///[\w./\-]+|/[\w./\-]+)$")
+SP_GH_PART = r"(?![.\-])[A-Za-z0-9_.\-]+"      # a GitHub owner or repo name never starts with . or - (so never ., .. or an option)
+SP_REMOTE = re.compile(r"^(https://github\.com/" + SP_GH_PART + "/" + SP_GH_PART + r"|git@github\.com:" + SP_GH_PART + "/" + SP_GH_PART + r"|file:///[\w./\-]+|/[\w./\-]+)$")
 # The allow-list: exactly these fields, per kind of file. Anything else is dropped on the way out (and refused on the way in).
 SP_TOP = {"cells": ("schema", "kind", "pseudo", "day", "cells"), "ticks": ("schema", "kind", "pseudo", "day", "ticks", "games"),
           "xhold": ("schema", "kind", "pseudo", "day", "cells")}
@@ -66286,10 +66287,11 @@ def pa_start():
 # analyst private key, a deploy key or invite text (the invite tool never prints them and only a marker line of its output is read). It never trades or moves money.
 PP_STATE = "combo_poolpanel.json"
 PP_PSEUDO = re.compile(r"[0-9a-f]{16}")         # same shape as tools/pool_analyze.py PSEUDO; matched with fullmatch, so a trailing newline never passes
-PP_NAME = re.compile(r"[A-Za-z0-9_-]{1,30}")    # same as tools/pool_invite.py NAME
+PP_NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_-]{0,29}")    # same as tools/pool_invite.py NAME (no leading -: it could pass for a command-line option)
 PP_HEX64 = re.compile(r"[0-9a-f]{64}")
-PP_REPO = re.compile(r"[\w.\-]+/[\w.\-]+", re.ASCII)
-PP_REMOTE_REPO = re.compile(r"(?:https://github\.com/|git@github\.com:)([\w.\-]+/[\w.\-]+?)(?:\.git)?/?")
+PP_PART = r"(?![.\-])[\w.\-]+"      # one part of OWNER/NAME: never starts with . or - (so never ., .. or an option)
+PP_REPO = re.compile(PP_PART + "/" + PP_PART, re.ASCII)
+PP_REMOTE_REPO = re.compile(r"(?:https://github\.com/|git@github\.com:)(" + PP_PART + "/" + PP_PART + r"?)(?:\.git)?/?")
 PP_CHECKOUTS = ("~/nfl-combo-planner", "~/dev/nfl-combo-planner", "~/Projects/nfl-combo-planner")     # where the app looks for the git checkout (the updater does not ship tools/)
 PP_KEY = "~/combo_analyst.key"
 PP_GH = ("/opt/homebrew/bin/gh", "/usr/local/bin/gh", "/usr/bin/gh")
@@ -66499,7 +66501,7 @@ def pp_status(local):
 def pp_phone_set(on, local):
     """Turn the phone opt-in on (this Mac only) or off (anywhere). Stored in this Mac's own file, which the Settings page can never write."""
     if on is True:
-        why = pp_gate(True) if local else "Only this Mac itself can turn on Pool setup from a phone."
+        why = pp_gate(True) if local else "Only your Mac itself can turn on Pool setup from a phone."
         if why:
             return {"ok": False, "msg": why}
     try:
@@ -66509,9 +66511,9 @@ def pp_phone_set(on, local):
             st["at"] = int(time.time())
             pp_save(st)
     except Exception:
-        return {"ok": False, "msg": "Couldn't save that on this Mac. Nothing changed; try again."}
+        return {"ok": False, "msg": "Couldn't save that on your Mac. Nothing changed; try again."}
     pp_note("phone switch " + ("on" if on is True else "off"), local)
-    return dict(pp_status(local), msg="Phone setup is ON. Your phone can do the steps below." if on is True else "Phone setup is OFF. Only this Mac can do the steps.")
+    return dict(pp_status(local), msg="Phone setup is ON. Your phone can do the steps below." if on is True else "Phone setup is OFF. Only your Mac can do the steps.")
 
 
 def _pp_write_conf(pub, tool):
@@ -66539,7 +66541,7 @@ def pp_make_key(local):
     """Make the analyst key if there is none (never replaces one) and record its PUBLIC half in combo_sharedpool.json. Returns only the public key."""
     tool, _ = pp_tools()
     if not tool:
-        return {"ok": False, "need_person": True, "msg": "I can't find the planner's tools folder on this Mac. Someone has to do this one at the Air: put a copy of the project in your home folder (see the Pool runbook, step 1). Nothing was changed."}
+        return {"ok": False, "need_person": True, "msg": "I can't find the planner's tools folder on your Mac. Someone has to do this one at your Mac: put a copy of the project in your home folder (see the Pool runbook, step 1). Nothing was changed."}
     kp = os.path.expanduser(PP_KEY)
     state = pp_key_state()
     cf = sp_conf()
@@ -66562,22 +66564,22 @@ def pp_make_key(local):
     if not pub:
         return {"ok": False, "msg": "The key step didn't work. Nothing else was changed." + (" The Mac's copy of the tools may be too old: update it and try again." if not made else "")}
     if made and pp_key_state() != "ok":
-        return {"ok": False, "msg": "The key was made but its file is not private enough, so I stopped. Check the Air's home folder before trying again."}
+        return {"ok": False, "msg": "The key was made but its file is not private enough, so I stopped. Check your Mac's home folder before trying again."}
     if cf["analyst_pubkey"] and cf["analyst_pubkey"] != pub:
-        return {"ok": False, "msg": "The key on this Mac doesn't match the public key already recorded for the pool. I changed nothing. This needs someone at the Air."}
+        return {"ok": False, "msg": "The key on your Mac doesn't match the public key already recorded for the pool. I changed nothing. This needs someone at your Mac."}
     try:
         if not _pp_write_conf(pub, tool):
-            return {"ok": False, "msg": "The pool settings file on this Mac is unreadable, so I didn't change it. This needs someone at the Air."}
+            return {"ok": False, "msg": "The pool settings file on your Mac is unreadable, so I didn't change it. This needs someone at your Mac."}
     except Exception:
-        return {"ok": False, "msg": "Couldn't save the pool settings on this Mac."}
+        return {"ok": False, "msg": "Couldn't save the pool settings on your Mac."}
     pp_note("make key", local)
-    return {"ok": True, "public_key": pub, "msg": ("Made the signing key and saved its public half. " if made else "Found your signing key and saved its public half. ") + "The private key never leaves this Mac."}
+    return {"ok": True, "public_key": pub, "msg": ("Made the signing key and saved its public half. " if made else "Found your signing key and saved its public half. ") + "The private key never leaves your Mac."}
 
 
 def pp_approve_ask(pid, local=False):
     """Step one of approving: check the id and hold it for the second tap (bound to who asked: the Mac or a phone). Nothing is changed yet. Limited to 10 asks an hour."""
     if not isinstance(pid, str) or not PP_PSEUDO.fullmatch(pid):
-        return {"ok": False, "msg": "That doesn't look like an install id (16 letters and digits, 0-9 and a-f). Check it against the one on your friend's screen."}
+        return {"ok": False, "msg": "That doesn't look like an install id (16 characters: the numbers 0 to 9 and the letters a to f). Check it against the one on your friend's screen."}
     now = time.time()
     with PP["lock"]:
         PP["asks"] = [t for t in PP.get("asks", []) if 0 <= now - t < PP["window"]]
@@ -66600,7 +66602,7 @@ def pp_approve(pid, nonce, local):
         return {"ok": False, "msg": "That confirmation ran out. Tap the id again, check it, then confirm."}
     tool, _ = pp_tools()
     if not tool:
-        return {"ok": False, "need_person": True, "msg": "I can't find the planner's tools folder on this Mac, so I can't approve anyone. This needs someone at the Air. Nothing was changed."}
+        return {"ok": False, "need_person": True, "msg": "I can't find the planner's tools folder on your Mac, so I can't approve anyone. This needs someone at your Mac. Nothing was changed."}
     fd = _pa_lock()
     if fd is None:
         return {"ok": False, "msg": "The nightly pool check is running right now. Try again in a few minutes."}
@@ -66616,27 +66618,27 @@ def pp_approve(pid, nonce, local):
         except OSError:
             pass
     pp_note("approve", local)
-    return {"ok": True, "msg": "Approved. His shared numbers count from the next nightly run."}
+    return {"ok": True, "msg": "Approved. Their shared numbers count from the next nightly run."}
 
 
 def pp_invite(name, local):
     """Make one friend's invite file (0600) in this Mac's home folder through the invite tool. Returns ONLY where the file is: never its contents."""
     if not isinstance(name, str) or not PP_NAME.fullmatch(name):
-        return {"ok": False, "msg": "Use a short name: letters, numbers, - or _ (up to 30)."}
+        return {"ok": False, "msg": "Use a short name: letters, numbers, - or _ (up to 30), not starting with -."}
     tool, inv = pp_tools()
     repo = pp_repo()
     pub = sp_conf()["analyst_pubkey"]
     if not tool or not inv:
-        return {"ok": False, "need_person": True, "msg": "I can't find the planner's tools folder on this Mac. This needs someone at the Air (see the Pool runbook, step 1). Nothing was changed."}
+        return {"ok": False, "need_person": True, "msg": "I can't find the planner's tools folder on your Mac. This needs someone at your Mac (see the Pool runbook, step 1). Nothing was changed."}
     if not pub:
         return {"ok": False, "msg": "Make the signing key first (step 3). Nothing was changed."}
     if not repo:
-        return {"ok": False, "need_person": True, "msg": "This Mac's pool address isn't a GitHub repository, so I can't make an invite. This needs someone at the Air. Nothing was changed."}
+        return {"ok": False, "need_person": True, "msg": "Your Mac's pool address isn't a GitHub repository, so I can't make an invite. This needs someone at your Mac. Nothing was changed."}
     if not pp_gh_ok():
-        return {"ok": False, "need_person": True, "msg": "GitHub isn't signed in on the Air. Signing in needs someone at the Air (the Terminal command is in the Pool runbook). Nothing was changed."}
+        return {"ok": False, "need_person": True, "msg": "GitHub isn't signed in on your Mac. Signing in needs someone at your Mac (the Terminal command is in the Pool runbook). Nothing was changed."}
     out_path = os.path.join(os.path.expanduser("~"), "combo-pool-invite-%s.txt" % name)
     if os.path.lexists(out_path):
-        return {"ok": False, "msg": "An invite with that name is already on the Air. Pick another name, or delete the old file there first. Nothing was changed."}
+        return {"ok": False, "msg": "An invite with that name is already on your Mac. Pick another name, or delete the old file there first. Nothing was changed."}
     if not pp_rate_take():
         return {"ok": False, "msg": "That's the limit for this hour (%d steps). Try again later." % PP["per_hour"]}
     rc, out = pp_run([sys.executable, "-I", inv, "--name", name, "--analyst-pubkey", pub, "--repo", repo], PP["invite_timeout"])
@@ -66645,10 +66647,10 @@ def pp_invite(name, local):
     if rc != 0 or not PP_NOTE_INV.search(out or "") or not _pa_regular(out_path, private=True):
         if "is registered on GitHub but" in (out or ""):
             return {"ok": False, "msg": "GitHub accepted a key but the invite file couldn't be written. Open the pool repo on GitHub, Settings, Deploy keys, delete the one named combo-pool-%s, then try again." % name}
-        return {"ok": False, "msg": "The invite wasn't made. Check that GitHub is signed in on the Air, then try again."}
+        return {"ok": False, "msg": "The invite wasn't made. Check that GitHub is signed in on your Mac, then try again."}
     pp_note("invite", local)
     return {"ok": True, "path": "~/combo-pool-invite-%s.txt" % name, "need_person": True,
-            "msg": "Made it. It is waiting on the Air at ~/combo-pool-invite-%s.txt. This page never shows what is inside." % name}
+            "msg": "Made it. It is waiting on your Mac at ~/combo-pool-invite-%s.txt. This page never shows what is inside." % name}
 
 
 def pp_act(d, local):

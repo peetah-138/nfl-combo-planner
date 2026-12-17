@@ -4,7 +4,7 @@ _Moved verbatim from `CLAUDE.md` (the product section). Per-release "Added in re
 
 ### Added in release 2026.12.16.209 (folded from docs/changes)
 
-## Health digest: write it from the trading copy (issue #1345, release 208 review follow-ups)
+#### Health digest: write it from the trading copy (issue #1345, release 208 review follow-ups)
 
 **Section:** Release notes, "Hourly health digest" (`docs/claude/release-notes.md`); measure only, display only.
 
@@ -16,7 +16,7 @@ Nothing here touches buying, selling, sizing, Pause or any limit. Tests: `t_heal
 
 ROADMAP: none
 
-## Hub and web app request authentication (issue #1351)
+#### Hub and web app request authentication (issue #1351)
 
 **Section:** Combo Hub web app and the hub's proxy (the "Combo Hub web app" bullet near the top of `CLAUDE.md`); `watcher/combo_watcher.py` only. No buy, sell or sizing code is touched.
 
@@ -42,20 +42,20 @@ A security review found two ways a web page open in a browser on the production 
 
 **Tests.** `run_checks.sh` and `dev.sh` set `CW_WEBAPP_TEST_OPEN=1`, which makes the web app skip only the secret check, and only in a throwaway home (an allowlist, `waiver_home_ok()`: a folder under the system temp folder, or a dev.sh home with its `.devhome` marker; real install folders, links to them and other spellings never qualify); about 150 page tests open the web app directly in a browser and cannot carry the secret. `tests/suite/test_hostauth.py` turns the waiver off and proves: wrong, missing and empty secret refused; text/plain, urlencoded and no-Content-Type POSTs refused; cross-origin Origin / Sec-Fetch-Site refused; rebinding-style and missing Host refused on the web app and on every hub route (and no local session); the normal flows (loopback Host, Tailscale name, IP, same-origin POST, proxied page, GET and POST through the hub) pass. It also switches each check off in turn (mutants) and requires the matching predicate to flip. The simulated Mac run exercises the real secret hand-off between the hub and the spawned web app.
 
-## Measure: combo live-posterior shadow (would a per-game chance beat the fixed exit bar?)
+#### Measure: combo live-posterior shadow (would a per-game chance beat the fixed exit bar?)
 
 **Section:** Fair prices and data (shadow evidence), Selling
 
 MEASURE ONLY. No order is placed, no sell path changes, and nothing in the app reads the new numbers. It is the evidence step for retiring the fixed combo
 exit bar `EXIT_Q_MIN` in favor of a per-game, state-aware call.
 
-## Why
+##### Why
 
 A single bet already has a live posterior (`live_posterior`: the pregame chance moved by the live score and clock). A combo has none: the release notes say
 "Combos keep the fixed EXIT_Q_MIN (no combo-level posterior)". Its chance is built from each game's market price, and the smart-sell bar sells a profit
 only while that chance is at least `EXIT_Q_MIN` (50%). Nothing measured whether a posterior-based chance would have called those holds and sells better.
 
-## What it does
+##### What it does
 
 - **Shadow chance.** `cps_combine(q_fix, legs)` (pure) takes the combo's current chance and, for each open leg that has a model posterior, swaps that leg's
   market price for its posterior: `q_post = q_fix x prod(posterior / market)`. Each ratio is held to 0.25x..4x, a leg priced outside 2%..98% is left
@@ -75,7 +75,7 @@ only while that chance is at least `EXIT_Q_MIN` (50%). Nothing measured whether 
 - **Kill switch** `combo_post_rec_off`, default OFF = recording ON. True, a junk value or an unreadable settings file stops recording. Registered in all
   six places (CFG, SHARED_KEYS, WATCHER_SYNCED, the settings-page switch, the watcher's SYNCED and set-keys, settings.js).
 
-## Report
+##### Report
 
 `python3 tools/combo_post_report.py --db <history db>` (read-only copy, no network, no balances, no tickers in the output):
 
@@ -87,17 +87,17 @@ only while that chance is at least `EXIT_Q_MIN` (50%). Nothing measured whether 
 
 READY would justify a forward trial behind its own gate, never a trade by itself.
 
-## Caveats
+##### Caveats
 
 The outcome is the hold-to-settlement counterfactual and is gross of the sale fee. The bar's decision is recorded, not whether a sale executed. A combo
 cashed out is labeled only after its own picks finish. Legs the shadow cannot judge keep market price, so the shadow understates the posterior's effect.
 
-## Tests
+##### Tests
 
 `tests/suite/t_combo_post_shadow.py` (combine, legs, rows and throttle, kill switch and size-guard pause, retention and settle, sell-path isolation and
 six-place registration, report numbers) and an extended `tests/suite/t_db_guard.py`.
 
-## Pool setup panel (Settings)
+#### Pool setup panel (Settings)
 
 **Section:** Shared pool / Settings (`docs/POOL_RUNBOOK.md`, "Pete, from the phone").
 
@@ -119,7 +119,7 @@ six-place registration, report numbers) and an extended `tests/suite/t_db_guard.
 
 **Needs an Opus security review before merge** (runs subprocesses on the production Mac from a phone path).
 
-## Measure: soccer forward log (evening kickoff, home underdog)
+#### Measure: soccer forward log (evening kickoff, home underdog)
 
 **Section:** Fair prices and data (shadow evidence), Settings (history recorders)
 
@@ -155,7 +155,7 @@ ROADMAP: none
 
 ### Added in release 2026.12.16.208 (folded from docs/changes)
 
-## Release 207 follow-up nits
+#### Release 207 follow-up nits
 
 **Section:** Selling (refused-offer tolerance text), Fair prices and data (account-read sharing), Shared pool (invite)
 
@@ -173,7 +173,7 @@ Small wording and robustness fixes after release 207. No money logic changed.
   Tests in `t_pool_invite.py`.
 - Docs: `docs/POOL_RUNBOOK.md` has no line 107 (31 lines) and `docs/FRIEND_SETUP.md`'s Applications wording is not stale, so no change.
 
-## Hourly health digest and autosell double-entry finding (issue #1340)
+#### Hourly health digest and autosell double-entry finding (issue #1340)
 
 **Section:** Operations / reading production logs (`docs/claude/` logs and history size guard topics).
 
@@ -218,7 +218,7 @@ that would be a money-path issue to report, not to patch here.)
 
 ROADMAP: none
 
-## Installer SHA-256 manifest and shared-pool invite hardening (release 207 follow-ups)
+#### Installer SHA-256 manifest and shared-pool invite hardening (release 207 follow-ups)
 
 **Section:** Installers (friend download), Shared pool (invite)
 
@@ -259,14 +259,14 @@ No trading, sizing or money logic changed. This touches the pool key and pool ha
   through a curl shim, mutants); `t_pool_invite.py` section J (file lock held by another process, link at the lock path, twelve overlapping saves, the one
   caller, stale remote cases, the view flag, mutants) and the lock mutants in H rewritten for the two-layer lock.
 
-## Measure: extreme-price hold shadow and maker-vs-taker per attempt
+#### Measure: extreme-price hold shadow and maker-vs-taker per attempt
 
 **Section:** Fair prices and data (shadow evidence), Shared pool
 
 MEASURE ONLY. No order is placed, no setting changes, no money-path code is touched, and nothing in the app reads the new numbers. It makes the top
 two untested ideas of the design note on PR #1338 (`docs/design/profit_opportunities_2026-12.md`) measurable automatically.
 
-### 1. Extreme-price hold-to-settlement shadow
+##### 1. Extreme-price hold-to-settlement shadow
 
 Question: for markets priced 90-98 cents or 2-10 cents, would buying the extreme contract and holding it to settlement have paid after the fee?
 
@@ -297,7 +297,7 @@ Caveats: the entry is the first in-band row (a selection effect), markets of one
 1.5x widening on pooled counts), and the pooled cells carry sums, not per-day detail. The project's evidence gate (70/30 split, newest 30% sign, 60+
 days) still decides anything that could trade.
 
-### 2. Maker-vs-taker edge per attempt
+##### 2. Maker-vs-taker edge per attempt
 
 `tools/maker_drift_report.py` already replays a resting bid and computes the fee-adjusted edge versus taking the ask with 5/15/60-minute drift from the
 recorded top of book (`price_path`). It now also reports `maker_vs_taker`: **fill rate x mean 15-minute edge** per attempted buy (an unfilled bid is a
@@ -306,12 +306,12 @@ and prints the design note's falsifier line: `STOP` when the per-attempt mean is
 (or `INCONCLUSIVE` with too few fills). `real_resting_fills_drift_check` adds the real resting fills' saving against the ask just before the fill.
 Account-free: cents and counts only.
 
-### Tests
+##### Tests
 
 `tests/suite/t_xhold_shadow.py` (cells, read guards, export, analyst checks and pack identity, both reports); `t_shared_pool.py` mutant updated for the
 new sync folder.
 
-## Team logos on cards, Live and the share card
+#### Team logos on cards, Live and the share card
 
 **Section:** Display (Games cards, Live legs, game page, share card). No money logic changed; nothing on the sell/buy path touches logos.
 
@@ -331,7 +331,7 @@ underneath, so any failure looks exactly like before.
 - **Tests.** `t_team_logos.py` (address validation, score rows) and `test_team_logos_ui.py` (cards, Live, fallbacks, cache bound, offline, kill
   switch, share card with a logo / tainting logo / none, both themes).
 
-## UX wording pass: friend wizard and pool invite
+#### UX wording pass: friend wizard and pool invite
 
 **Section:** Friend setup, Shared pool, Web app. No money logic changed.
 
@@ -383,7 +383,7 @@ New offline `tools/live_replay_labels.py` (North Star PR 6) turns the live recor
 
 Test: `tests/suite/t_live_replay_labels.py` (columns, no ticker/date/dollar, files byte-identical, folds do not mix, features unchanged when later quotes are removed, labels equal hand-computed prices, lead/lag sign, summary speed-up).
 
-### Result share card and combo chart scrub (GitHub #1178; display only, no money-path or order code)
+#### Result share card and combo chart scrub (GitHub #1178; display only, no money-path or order code)
 
 - **Share card (`moments.js`).** A profitable Sold sheet shows a small "Share this" button under Nice, and a closed winning or cashed bet's page shows "Share this result". It opens a sheet with a preview of a PNG drawn on a canvas at 3x (1080x1440): the word SOLD or WON, the percent return, up to five legs (each with a mark: its first word on a solid colour picked from the name; the app carries no team logos) and a small wordmark. It never shows a balance or any account amount. A line "Staked $X" can be turned on with a switch that is off by default, offered only because both screens that open it already show what was paid. A loss, a flat close or an unknown stake offers no card (`shcModel`). Share uses the phone's share sheet with the image when it can (`navigator.canShare({files})`), else it downloads the PNG. Nothing animates in a loop; the preview's pop-in is skipped under reduced motion.
 - **Combo chart scrub (`charts.js`).** The value-over-time chart on the combo page and the closed bet page can be dragged with a finger: a line and dot follow it, a readout above the chart shows the time, the worth-holding value and the offer, and each new point ticks a haptic (the shared `wireScrubs`). Refreshes wait while a finger is down. Lifting the finger puts the "Drag along the chart" line back.

@@ -134,17 +134,17 @@ if on pages; then PAGE=$("$PY" checklist.py page "$CHECK_SHARD") || bad "page te
 [ -n "$CHECK_ONLY" ] && PAGE=$(keep "$PAGE")   # e.g. CHECK_ONLY="test_klive" while fixing one
 [ -n "$CHECK_ONLY" ] && [ -z "$PAGE$ENG" ] && bad "CHECK_ONLY" "'$CHECK_ONLY' names no engine or page test in the groups being run"
 RETRY=" $("$PY" checklist.py retry) "
-page_bad(){   # $1 = a page test's output; succeeds (= the test failed) on no output, a real traceback, JS errors or PROBLEMS
+page_bad(){   # $1 = a page test's output; succeeds (= the test failed) on no output, a real traceback, JS errors, PROBLEMS or a line that starts with FAIL
   local o tb benign
   o=$(grep -v Deprecation "$1" 2>/dev/null)
   tb=$(echo "$o" | grep -c Traceback); benign=$(echo "$o" | grep -cE "BrokenPipeError|ConnectionResetError|ConnectionAbortedError")
-  [ -z "$o" ] || [ "$tb" -gt "$benign" ] || echo "$o" | grep -qE "JS errors: \[.+\]|errs: \[.+\]|PROBLEMS"
+  [ -z "$o" ] || [ "$tb" -gt "$benign" ] || echo "$o" | grep -qE "JS errors: \[.+\]|errs: \[.+\]|PROBLEMS|^FAIL"
 }
 page_why(){   # $1 = a failed page test's output -> what went wrong, the PROBLEM lines first, then the end of a traceback
   # (the old "first 16 lines around any match" showed only passing lines when the failure came late, e.g. test_hsw's WebKit pass)
   local o; o=$(grep -v Deprecation "$1" 2>/dev/null)
   [ -z "$o" ] && { echo "(no output)"; return; }
-  echo "$o" | grep -E 'PROBLEM|JS errors: \[.+\]|errs: \[.+\]' | head -5
+  echo "$o" | grep -E 'PROBLEM|JS errors: \[.+\]|errs: \[.+\]|^FAIL' | head -8
   echo "$o" | grep -q Traceback && echo "$o" | awk '/Traceback/{n=NR} {l[NR]=$0} END{for(i=n;i<=NR;i++)print l[i]}' | grep -vE '^\s+(self\._sync|return (task|await|func)|\^+$)' | tail -7
 }
 if [ -n "$PAGE" ] || on sim; then
