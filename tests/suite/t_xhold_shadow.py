@@ -109,7 +109,7 @@ def B():
     ms = [(i, "KXNBAGAME-26DEC02%03dAAA-A" % i, "KXNBAGAME-26DEC02%03dAAA" % i, "nba", "game", 1, 1, inwin, [(inwin + k, 910, 920) for k in range(3)]) for i in range(1, 4)]
     p3 = mkdb(os.path.join(d, "h3.db"), ms)
     r3 = E.sp_xh_read_rows(NOW, p3, limit=7)
-    ok("B a limit hit drops the last market whole", sorted({r[0] for r in r3}) == [1, 2] and all(len([r for r in r3 if r[0] == m]) == 3 for m in (1, 2)), r3)
+    ok("B a limit hit drops the last market whole (scanned rows counted; first row per market kept)", sorted({r[0] for r in r3}) == [1, 2] and all(len([r for r in r3 if r[0] == m]) == 1 for m in (1, 2)), r3)
     ok("B a missing file or missing tables read as nothing", E.sp_xh_read_rows(NOW, os.path.join(d, "none.db")) == []
        and E.sp_xh_read_rows(NOW, (lambda q: (sqlite3.connect(q).execute("create table t(a)"), q)[1])(os.path.join(d, "e.db"))) == [])
     ok("B the file is never changed", hashlib.md5(open(p, "rb").read()).hexdigest() == hashlib.md5(open(p, "rb").read()).hexdigest())

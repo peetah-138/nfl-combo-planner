@@ -13,7 +13,7 @@ from urllib.parse import quote, unquote
 import requests
 
 SEED = None  # leave as is
-VERSION = "2026.12.16.209"
+VERSION = "2026.12.16.210"
 UPDATE_URL = "https://raw.githubusercontent.com/peetah-138/nfl-combo-planner/main"   # new versions (your GitHub repo)
 
 # Starting values. The settings screen changes these for you and remembers them.
@@ -7828,15 +7828,34 @@ def hedge_lock_cost(tickers):
     return max(1.0, _knob_nums(("hedge_lock_cost",), (HEDGE_LOCK_COST,), tickers)[0])
 
 
-def old_hedge_room_ok(cost, fresh=None):
+def _hedge_hand_placed(ticker, now=None):
+    """True only when `ticker` is PROVABLY a hand-placed combo: it has a real panel bet, and no Full auto bet (or a bet swapped in for one) shares its
+    market. Anything unreadable, unknown, empty or mixed is False (fail closed: the caller then applies Full auto's room). Read-only."""
+    try:
+        if not ticker:
+            return False
+        now = time.time() if now is None else now
+        if not fa_state().get("bets"):                   # no Full auto ledger to tell its bets apart by (empty, lost or damaged): never guess
+            return False
+        mine = _ap_fa_tickers(now)
+        if not isinstance(mine, set) or ticker in mine:
+            return False
+        return ticker in {_panel_ticker(c) for _, c in _fa_rows(now)}
+    except Exception:
+        return False
+
+
+def old_hedge_room_ok(cost, fresh=None, ticker=None):
     """(ok, why) for the old auto-hedge (Pete's own `auto_hedge`) against Full auto's daily room (hedge budget). Its spend is counted in Full auto's
     spent-today, so while Full auto is ON it may only buy what fits in `fa_check`'s whole `room` (the same room the per-game chooser's hedge reads).
-    Full auto OFF: there is no cap to check, so it behaves as it always did (it still acts on any held combo, a hand-placed one too: that is the
-    existing, Pete-approved behaviour and is NOT changed here). Fails closed while Full auto is on: an unreadable limit, room or cost means no hedge.
+    Full auto OFF: there is no cap to check, so it behaves as it always did. A combo PROVABLY hand-placed (`_hedge_hand_placed`) is exempt from the room
+    while Full auto is on (#1146 note); a Full auto bet, a mixed or unknown one still has to fit it. Fails closed while Full auto is on: an unreadable limit, room or cost means no hedge.
     `fresh` is only a test hook for the Full auto check."""
     try:
         st = fa_state()
         if not st.get("on"):
+            return True, ""
+        if ticker and _hedge_hand_placed(ticker):         # Pete's own hand-placed combo: Full auto's room is not its cap (the hedge cap and the hedge spend count still apply)
             return True, ""
         fc = (fresh or fa_check)(st, paused=trading_paused())
         room, c = fc.get("room"), float(cost)
@@ -8763,7 +8782,7 @@ def auto_sell_now(plan):
                     better = False
                     hedge_seen_tag(t, seen, "cap")
             if better:
-                _rm_ok, _rm_why = old_hedge_room_ok(hg["cost"])
+                _rm_ok, _rm_why = old_hedge_room_ok(hg["cost"], ticker=t)
                 if not _rm_ok:                            # (hedge budget) Full auto on: this hedge is Full auto spend, so it must fit the day's room; else no hedge (the cash-out path decides as if hedging were off)
                     rec["hedge_skipped"] = _rm_why
                     better = False
@@ -8774,7 +8793,7 @@ def auto_sell_now(plan):
                     hg, gw = hedge_fresh(t, h, whole)
                     ready = hg is not None
                     if ready:                             # the fresh price can cost more than the board's: the room is checked on what will really be bought
-                        _rm_ok, _rm_why = old_hedge_room_ok(hg["cost"])
+                        _rm_ok, _rm_why = old_hedge_room_ok(hg["cost"], ticker=t)
                         if not _rm_ok:
                             hg, gw, ready = None, _rm_why, False
                     if ready and below_skip and hg["locked"] < h["cost"] - 0.005:
@@ -9841,7 +9860,7 @@ def cps_legs(h, now):
                 pre = (h.get("pre_of") or {}).get(tk)
                 if sc and sc.get("state") == "in" and pre is not None and not at_break(sc) \
                         and score_age(ticker_sport(tk) or "", now) <= SL_FEED_AGE:
-                    lp = live_posterior(tk, side, pre, sc, now)
+                    lp = live_posterior(tk, side, pre, sc, now, store=False)    # shadow: reads the shared cache, never writes it
                     if lp and lp.get("mq") is not None:
                         post = lp["p"]
         except Exception:
@@ -9850,16 +9869,26 @@ def cps_legs(h, now):
     return out
 
 
+def cps_ensure():
+    """Queue the `combo_post` create-if-missing statements once per open history file, ahead of any write that names the table (the writer runs
+    queued ops in order). Both `cps_write` and `cps_settle` call it: a settle can fire before any row was ever written in this run (first run after
+    the release, a fresh install), and an `update combo_post` with no table logged 'no such table' once per settled combo. Never raises."""
+    try:
+        db = STORE.get("db")
+        if db and CPS["tbl"] is not db:
+            for ddl in CPS_DDL:
+                _mom_put(("sql", ddl, ()))
+            CPS["tbl"] = db
+    except Exception:
+        pass
+
+
 def cps_write(row):
     """Queue one `combo_post` row on the background writer. Refused while the history size guard has the recorders paused. Never raises."""
     try:
         if not dbg_record_ok() or not STORE.get("db"):
             return False
-        db = STORE["db"]
-        if CPS["tbl"] is not db:
-            for ddl in CPS_DDL:
-                _mom_put(("sql", ddl, ()))
-            CPS["tbl"] = db
+        cps_ensure()
         _mom_put(("sql", "insert into combo_post(ts, ticker, day, n_left, n_adj, q_fix, q_post, sale_c, cost_c, fix_sell, post_sell, fix_why, "
                          "post_why, skip, proc) values(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", row))
         now = row[0]
@@ -9926,6 +9955,7 @@ def cps_settle(t, group, v=None):
         if len(CPS["done"]) > CPS["done_cap"]:
             CPS["done"].clear()
         CPS["done"].add(t)
+        cps_ensure()
         _mom_put(("sql", "update combo_post set outcome=?, sold=? where ticker=? and outcome is null", (out, int(group == "cashed"), t)))
     except Exception:
         pass
@@ -30119,6 +30149,25 @@ def _fa_account_ok(log, quiet=False):
         return False
 
 
+CELL_LOG = {"n": 0, "at": 0.0, "every": 1800}
+
+
+def cell_log_due(n, now):
+    """True when the 'cell skip: left out N bets' console line should print: the count changed since the last line, or CELL_LOG['every'] seconds
+    passed with the same count (the pass repeats about every 2 minutes and the line was identical each time). A pass that leaves nothing out
+    resets it, so the next skip prints at once. Log text only: it never changes which bets are left out. Never raises."""
+    try:
+        if not n:
+            CELL_LOG["n"] = 0
+            return False
+        if n != CELL_LOG["n"] or not (0 <= now - CELL_LOG["at"] < CELL_LOG["every"]):
+            CELL_LOG["n"], CELL_LOG["at"] = n, now
+            return True
+        return False
+    except Exception:
+        return bool(n)
+
+
 def _fa_candidates(st, real, now, caut, log, quiet=False):
     """The bets this pass could approve or add, before the size, cap, bankroll and open-bet checks: the fresh draft, or the
     extras on the approved panel, minus what Autopilot's learned numbers and a cautious level's higher bar leave out. None =
@@ -30157,7 +30206,7 @@ def _fa_candidates(st, real, now, caut, log, quiet=False):
             log(f"full auto lessons: left out {len(held)} bet{'' if len(held) == 1 else 's'}")
     try:                                                  # (north-star PR 8) skip-only: a bet from a clearly losing league and bet-type cell is left out
         items, cheld = cell_skip_filter(items, now)
-        if cheld and not quiet:
+        if not quiet and cell_log_due(len(cheld), now):
             log(f"full auto cell skip: left out {len(cheld)} bet{'' if len(cheld) == 1 else 's'} from a losing cell")
     except Exception as err:                              # cannot happen (the filter never raises); if it does, approve nothing this pass
         log("full auto cell skip: nothing approved:", type(err).__name__, err)
@@ -42995,10 +43044,11 @@ def live_post_book(ticker, side, now):
     return bid, ask, (bid + ask) / 2.0
 
 
-def live_posterior(ticker, side, pre, sc, now=None):
+def live_posterior(ticker, side, pre, sc, now=None, store=True):
     """The one live win chance for this pick, or None: {"p", "mid", "mq", "w", "evid", "bid", "ask", "league"}. The model's chance (`_ecs_model`) blended with
     the Kalshi mid and pulled toward the mid by the league's pooled evidence. No model = the mid itself. A game not in play, no score, no fresh two-sided
-    book, the kill switch or any error = None (every reader then keeps its old rule). Cached LVP['ttl'] s."""
+    book, the kill switch or any error = None (every reader then keeps its old rule). Cached LVP['ttl'] s. `store=False` (a measure-only shadow) still
+    reads the cache but never writes or clears the shared one, so a shadow cannot change what the money path finds there."""
     try:
         if not live_post_on():
             return None
@@ -43020,9 +43070,10 @@ def live_posterior(ticker, side, pre, sc, now=None):
         if p is None:
             return None
         out = {"p": float(p), "mid": float(mid), "mq": mq, "w": float(w), "evid": float(evid), "bid": bid, "ask": ask, "league": league}
-        if len(LVP_CACHE) > 3000:
-            LVP_CACHE.clear()
-        LVP_CACHE[k] = (now, out)
+        if store:
+            if len(LVP_CACHE) > 3000:
+                LVP_CACHE.clear()
+            LVP_CACHE[k] = (now, out)
         return out
     except Exception:
         return None
@@ -61658,10 +61709,12 @@ def bp_maintain(now=None):
         return 0
 
 
-def recorder_extreme_rows(now, path, limit, held_events):
+def recorder_extreme_rows(now, path, limit, held_events, entry_keys=None):
     """MEASURE ONLY (shared-pool shadow, `sp_xh_read_rows`): the settled, resolver-labelled (rs 1-4) rows of the recorder's markets whose book was in a
     90-98c or 2-10c band, from a private read-only connection (never the money path's own). `held_events(db)` names the games to drop (the account's own).
-    Read-only: it writes nothing and nothing here trades. [] when the recorder's tables are missing; raises on an unreadable file."""
+    Read-only: it writes nothing and nothing here trades. [] when the recorder's tables are missing; raises on an unreadable file.
+    `entry_keys(bid, ask)` (optional) names the (side, band) pairs a book row could open; the rows are STREAMED and a row is kept only when it is the
+    first for some (market, pair) the caller would count, so memory holds the first rows, not every row (`limit` still bounds the rows scanned)."""
     import sqlite3
     from urllib.parse import quote as _q
     db = sqlite3.connect("file:" + _q(path) + "?mode=ro", uri=True, timeout=3)
@@ -61673,19 +61726,30 @@ def recorder_extreme_rows(now, path, limit, held_events):
         held = held_events(db)
         lo = int(now - BP["keep_days"] * 86400)
         band = "(%s between 15 and 105 or %s between 890 and 990)"
-        rows = db.execute("select k.id, k.ev, k.sp, k.kind, k.result, p.ts, p.bid, p.ask from bp_mkt k join bp_path p on p.m = k.id "
-                          "where k.result is not null and k.rs in (1,2,3,4) and k.first > ? and k.ticker not like 'KXMVE%' and p.bid > 0 and p.ask >= p.bid "
-                          "and (" + band % ("p.ask", "p.ask") + " or " + band % ("p.bid", "p.bid") + ") order by k.id, p.ts limit ?", (lo, limit)).fetchall()
+        cur = db.execute("select k.id, k.ev, k.sp, k.kind, k.result, p.ts, p.bid, p.ask from bp_mkt k join bp_path p on p.m = k.id "
+                         "where k.result is not null and k.rs in (1,2,3,4) and k.first > ? and k.ticker not like 'KXMVE%' and p.bid > 0 and p.ask >= p.bid "
+                         "and (" + band % ("p.ask", "p.ask") + " or " + band % ("p.bid", "p.bid") + ") order by k.id, p.ts limit ?", (lo, limit))
+        rows, seen, scanned, last = [], set(), 0, None
+        for r in cur:
+            scanned += 1
+            last = r[0]
+            if r[1] in held:
+                continue
+            if entry_keys is not None:
+                new = {(r[0],) + k for k in entry_keys(r[6], r[7])} - seen
+                if not new:
+                    continue
+                seen |= new
+            rows.append(r)
     finally:
         db.close()
-    if len(rows) >= limit:
-        last = rows[-1][0]
+    if scanned >= limit:
         rows = [r for r in rows if r[0] != last]
         try:
             console_note(f"extreme-price read hit its {limit}-row limit: markets after id {last} were left out this time (measure only)")
         except Exception:
             pass
-    return [(r[0], r[2], r[3], r[4], r[5], r[6], r[7]) for r in rows if r[1] not in held]
+    return [(r[0], r[2], r[3], r[4], r[5], r[6], r[7]) for r in rows]
 
 
 # ---- exit_shadow: old (today's rules) vs new (Smart Buy) for every candidate, for later calibration
@@ -64814,7 +64878,8 @@ SP_CLOCK = re.compile(r"^[0-9:. ]{0,10}$")
 SP_PSEUDO = re.compile(r"^[0-9a-f]{16}$")
 SP_DAY = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 SP_HEX = re.compile(r"^[0-9a-f]+$")
-SP_REMOTE = re.compile(r"^(https://github\.com/[\w.\-]+/[\w.\-]+|git@github\.com:[\w.\-]+/[\w.\-]+|file:///[\w./\-]+|/[\w./\-]+)$")
+SP_GH_PART = r"(?![.\-])[A-Za-z0-9_.\-]+"      # a GitHub owner or repo name never starts with . or - (so never ., .. or an option)
+SP_REMOTE = re.compile(r"^(https://github\.com/" + SP_GH_PART + "/" + SP_GH_PART + r"|git@github\.com:" + SP_GH_PART + "/" + SP_GH_PART + r"|file:///[\w./\-]+|/[\w./\-]+)$")
 # The allow-list: exactly these fields, per kind of file. Anything else is dropped on the way out (and refused on the way in).
 SP_TOP = {"cells": ("schema", "kind", "pseudo", "day", "cells"), "ticks": ("schema", "kind", "pseudo", "day", "ticks", "games"),
           "xhold": ("schema", "kind", "pseudo", "day", "cells")}
@@ -65036,6 +65101,21 @@ def sp_xh_fee_c(p):
     return math.ceil(round(10 * FEE_RATE * p * (1 - p) * 100, 6)) / 10.0
 
 
+def sp_xh_entries(bid, ask):
+    """PURE. [(side, price, band)] for one book row (whole tenths of a cent): every (side, band) whose bought contract costs 90-98c or 2-10c.
+    [] for a missing, crossed or unusable book. The ONE place the bands are applied: `sp_xh_cells_from_rows` counts the first row of each (market, side,
+    band), and the reader keeps only rows that could be such a first row."""
+    if not bid or not ask or bid <= 0 or ask < bid or ask >= 1000:
+        return []
+    out = []
+    for side, price in (("yes", ask / 1000.0), ("no", 1 - bid / 1000.0)):
+        c = int(round(price * 100))
+        for band, (lo, hi) in SP_XH_BANDS.items():
+            if lo <= c <= hi:
+                out.append((side, price, band))
+    return out
+
+
 def sp_xh_cells_from_rows(rows, now=None, min_n=None, min_days=None):
     """PURE. MEASURE ONLY: the extreme-price hold-to-settlement shadow. `rows` = (m, league, cat, result, ts, bid, ask) for recorded markets with a resolver label,
     bid and ask in whole tenths of a cent (`BP_SCALE`), ordered by (m, ts). For each market and each side of the book, the FIRST row where the contract that
@@ -65049,24 +65129,23 @@ def sp_xh_cells_from_rows(rows, now=None, min_n=None, min_days=None):
     for r in rows or []:
         try:
             m, lg, cat, res, ts, bid, ask = r
-            if res not in (0, 1) or isinstance(res, bool) or not bid or not ask or bid <= 0 or ask < bid or ask >= 1000:
+            if res not in (0, 1) or isinstance(res, bool):
                 continue
             lg, cat = str(lg or "").lower(), str(cat or "other").lower()
             if not SP_LEAGUE.match(lg) or not SP_LEAGUE.match(cat):
                 continue
-            for side, price, won in (("yes", ask / 1000.0, res == 1), ("no", 1 - bid / 1000.0, res == 0)):
-                c = int(round(price * 100))
-                for band, (lo, hi) in SP_XH_BANDS.items():
-                    if not lo <= c <= hi or (m, side, band) in seen:
-                        continue
-                    seen.add((m, side, band))
-                    x = 100.0 * (1 if won else 0) - 100.0 * price - sp_xh_fee_c(price)
-                    k = g.setdefault((lg, cat, band, side), {"n": 0, "wins": 0, "s": 0.0, "q": 0.0, "d": set()})
-                    k["n"] += 1
-                    k["wins"] += 1 if won else 0
-                    k["s"] += x
-                    k["q"] += x * x
-                    k["d"].add(int(ts // 86400))
+            for side, price, band in sp_xh_entries(bid, ask):
+                if (m, side, band) in seen:
+                    continue
+                seen.add((m, side, band))
+                won = res == 1 if side == "yes" else res == 0
+                x = 100.0 * (1 if won else 0) - 100.0 * price - sp_xh_fee_c(price)
+                k = g.setdefault((lg, cat, band, side), {"n": 0, "wins": 0, "s": 0.0, "q": 0.0, "d": set()})
+                k["n"] += 1
+                k["wins"] += 1 if won else 0
+                k["s"] += x
+                k["q"] += x * x
+                k["d"].add(int(ts // 86400))
         except Exception:
             continue
     out = []
@@ -65097,7 +65176,7 @@ def sp_xh_read_rows(now, path=None, limit=300000):
     path = path or STORE.get("path")
     if not path or not os.path.exists(path):
         return []
-    return recorder_extreme_rows(now, path, limit, sp_xh_held_events)
+    return recorder_extreme_rows(now, path, limit, sp_xh_held_events, lambda bid, ask: [(s_, b_) for s_, _, b_ in sp_xh_entries(bid, ask)])
 
 
 def sp_xhold_cells(now, path=None):
@@ -65267,10 +65346,11 @@ def sp_key_state():
         os.close(fd)
 
 
-def sp_transport(conf=None):
+def sp_transport(conf=None, write=True):
     """(ok, tx) for the pool's git. An https or folder pool, or an ssh pool with NO key file here: (True, {}) = exactly the old behaviour. An ssh pool
     with the invite's key file: tx carries the ssh command (this key only, pinned GitHub host key, no ssh config, no agent, no prompts). A key file that
-    is unusable: (False, {}) = nothing is sent or fetched (fail closed, never a silent fall back to some other login)."""
+    is unusable: (False, {}) = nothing is sent or fetched (fail closed, never a silent fall back to some other login).
+    `write=False` (a read path such as the Settings card) never creates or rewrites the pinned `known_hosts` file: the verdict is the same, only the file is left alone."""
     try:
         conf = conf or sp_conf()
         if not SP_SSH_REMOTE.match(conf["remote"]):
@@ -65295,7 +65375,7 @@ def sp_transport(conf=None):
                 cur = f.read(2000)
         except OSError:
             pass
-        if cur != SP_GH_HOST:
+        if cur != SP_GH_HOST and write:
             _fw_write_private(kh + ".new", SP_GH_HOST.encode("ascii"))
             os.replace(kh + ".new", kh)
         import shlex
@@ -65454,8 +65534,27 @@ def sp_invite_apply(text):
     (two processes can overlap for a moment: the old and the new web app during a restart). The only caller is the web app's local-only
     `friend_pool_invite` action (the watcher loop, the sync and the phone never call it), so this is belt and braces. A second save while one runs is
     refused, never queued. A lock file that can't be opened safely refuses the save (nothing changed); a platform with no `fcntl` keeps the thread lock."""
-    if not SP_INVITE_LOCK.acquire(blocking=False):
+    fd, why = _sp_save_take()
+    if why == "busy":
         return False, SP_BUSY_MSG
+    if why:
+        print("shared pool: invite not saved (lock unavailable)", flush=True)
+        return False, "Couldn't save the invite on this Mac. Nothing was changed."
+    try:
+        return _sp_invite_apply(text)
+    finally:
+        _sp_save_drop(fd)
+
+
+def _sp_save_take(wait=0.0):
+    """Take BOTH layers of the shared-pool save lock (the thread lock and the file lock `combo_sharedpool.lock`): (fd, "") when held (give it back with
+    `_sp_save_drop(fd)`), (None, "busy") when another save holds it (after waiting up to `wait` seconds), (None, "unavailable") when the lock file can't be
+    opened safely. A platform with no `fcntl` keeps the thread lock alone (fd None, "")."""
+    end = time.time() + max(0.0, wait)
+    while not SP_INVITE_LOCK.acquire(blocking=False):
+        if time.time() >= end:
+            return None, "busy"
+        time.sleep(0.05)
     fd = None
     try:
         try:
@@ -65464,24 +65563,42 @@ def sp_invite_apply(text):
         except ImportError:
             fcntl = None
         if fcntl is not None:
-            try:
-                fd = os.open(os.path.join(HERE, "combo_sharedpool.lock"), os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0), 0o600)
-                if not _stat.S_ISREG(os.fstat(fd).st_mode):
-                    raise OSError("lock is not a normal file")
-                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except BlockingIOError:
-                return False, SP_BUSY_MSG
-            except OSError:
-                print("shared pool: invite not saved (lock unavailable)", flush=True)
-                return False, "Couldn't save the invite on this Mac. Nothing was changed."
-        return _sp_invite_apply(text)
-    finally:
+            while True:
+                try:
+                    fd = os.open(os.path.join(HERE, "combo_sharedpool.lock"), os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0), 0o600)
+                    if not _stat.S_ISREG(os.fstat(fd).st_mode):
+                        raise OSError("lock is not a normal file")
+                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except BlockingIOError:
+                    if fd is not None:
+                        os.close(fd)
+                        fd = None
+                    if time.time() >= end:
+                        raise
+                    time.sleep(0.05)
+    except BlockingIOError:
+        SP_INVITE_LOCK.release()
+        return None, "busy"
+    except OSError:
         if fd is not None:
             try:
-                os.close(fd)                       # closing drops the flock
+                os.close(fd)
             except OSError:
                 pass
         SP_INVITE_LOCK.release()
+        return None, "unavailable"
+    return fd, ""
+
+
+def _sp_save_drop(fd):
+    """Give back what `_sp_save_take` took (closing the file drops its flock)."""
+    if fd is not None:
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+    SP_INVITE_LOCK.release()
 
 
 def _sp_fd_ok():
@@ -65878,7 +65995,7 @@ def sp_view(now=None):
         # the saved `problem` text, which lingers until the next sync and would keep the box up after a good save), and only for an ssh pool (a key means nothing to an
         # https or folder pool).
         ssh_pool = bool(SP_SSH_REMOTE.match(conf["remote"]))
-        need_invite = (not linked) or (ssh_pool and (sp_key_state() == "bad" or sp_transport(conf)[1].get("why") == "pool key missing"))
+        need_invite = (not linked) or (ssh_pool and (sp_key_state() == "bad" or sp_transport(conf, write=False)[1].get("why") == "pool key missing"))
         why = r.get("why") if r.get("ok") is False and isinstance(r.get("why"), str) else ""
         if not on:
             text = "Sharing is off: nothing leaves this computer and the other planners' numbers are not used."
@@ -66275,10 +66392,11 @@ def pa_start():
 # analyst private key, a deploy key or invite text (the invite tool never prints them and only a marker line of its output is read). It never trades or moves money.
 PP_STATE = "combo_poolpanel.json"
 PP_PSEUDO = re.compile(r"[0-9a-f]{16}")         # same shape as tools/pool_analyze.py PSEUDO; matched with fullmatch, so a trailing newline never passes
-PP_NAME = re.compile(r"[A-Za-z0-9_-]{1,30}")    # same as tools/pool_invite.py NAME
+PP_NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_-]{0,29}")    # same as tools/pool_invite.py NAME (no leading -: it could pass for a command-line option)
 PP_HEX64 = re.compile(r"[0-9a-f]{64}")
-PP_REPO = re.compile(r"[\w.\-]+/[\w.\-]+", re.ASCII)
-PP_REMOTE_REPO = re.compile(r"(?:https://github\.com/|git@github\.com:)([\w.\-]+/[\w.\-]+?)(?:\.git)?/?")
+PP_PART = r"(?![.\-])[\w.\-]+"      # one part of OWNER/NAME: never starts with . or - (so never ., .. or an option)
+PP_REPO = re.compile(PP_PART + "/" + PP_PART, re.ASCII)
+PP_REMOTE_REPO = re.compile(r"(?:https://github\.com/|git@github\.com:)(" + PP_PART + "/" + PP_PART + r"?)(?:\.git)?/?")
 PP_CHECKOUTS = ("~/nfl-combo-planner", "~/dev/nfl-combo-planner", "~/Projects/nfl-combo-planner")     # where the app looks for the git checkout (the updater does not ship tools/)
 PP_KEY = "~/combo_analyst.key"
 PP_GH = ("/opt/homebrew/bin/gh", "/usr/local/bin/gh", "/usr/bin/gh")
@@ -66488,7 +66606,7 @@ def pp_status(local):
 def pp_phone_set(on, local):
     """Turn the phone opt-in on (this Mac only) or off (anywhere). Stored in this Mac's own file, which the Settings page can never write."""
     if on is True:
-        why = pp_gate(True) if local else "Only this Mac itself can turn on Pool setup from a phone."
+        why = pp_gate(True) if local else "Only your Mac itself can turn on Pool setup from a phone."
         if why:
             return {"ok": False, "msg": why}
     try:
@@ -66498,37 +66616,43 @@ def pp_phone_set(on, local):
             st["at"] = int(time.time())
             pp_save(st)
     except Exception:
-        return {"ok": False, "msg": "Couldn't save that on this Mac. Nothing changed; try again."}
+        return {"ok": False, "msg": "Couldn't save that on your Mac. Nothing changed; try again."}
     pp_note("phone switch " + ("on" if on is True else "off"), local)
-    return dict(pp_status(local), msg="Phone setup is ON. Your phone can do the steps below." if on is True else "Phone setup is OFF. Only this Mac can do the steps.")
+    return dict(pp_status(local), msg="Phone setup is ON. Your phone can do the steps below." if on is True else "Phone setup is OFF. Only your Mac can do the steps.")
 
 
 def _pp_write_conf(pub, tool):
     """Put the public key (and the app-found tool and the key's standard path) into combo_sharedpool.json, keeping every other field. False if that file is unreadable junk."""
     path = os.path.join(HERE, "combo_sharedpool.json")
-    d = {}
-    if os.path.lexists(path):
-        d = load_json(path, None)
-        if not isinstance(d, dict):
-            return False
-    d["analyst_pubkey"] = pub
+    fd, why = _sp_save_take(wait=5.0)      # the invite save rewrites this same file under this lock: read-modify-write only while holding it (never both at once)
+    if why:
+        raise OSError("pool settings are being saved by something else (" + why + ")")
     try:
-        cur = pa_conf()["tool"]
-        if not cur or not _pa_tool_ok(cur, _pa_root()):
+        d = {}
+        if os.path.lexists(path):
+            d = load_json(path, None)
+            if not isinstance(d, dict):
+                return False
+        d["analyst_pubkey"] = pub
+        try:
+            cur = pa_conf()["tool"]
+            if not cur or not _pa_tool_ok(cur, _pa_root()):
+                d["analysis_tool"] = tool
+        except Exception:
             d["analysis_tool"] = tool
-    except Exception:
-        d["analysis_tool"] = tool
-    if not isinstance(d.get("analysis_key"), str) or not d["analysis_key"].strip():
-        d["analysis_key"] = os.path.expanduser(PP_KEY)
-    pp_write_private(path, d)
-    return True
+        if not isinstance(d.get("analysis_key"), str) or not d["analysis_key"].strip():
+            d["analysis_key"] = os.path.expanduser(PP_KEY)
+        pp_write_private(path, d)
+        return True
+    finally:
+        _sp_save_drop(fd)
 
 
 def pp_make_key(local):
     """Make the analyst key if there is none (never replaces one) and record its PUBLIC half in combo_sharedpool.json. Returns only the public key."""
     tool, _ = pp_tools()
     if not tool:
-        return {"ok": False, "need_person": True, "msg": "I can't find the planner's tools folder on this Mac. Someone has to do this one at the Air: put a copy of the project in your home folder (see the Pool runbook, step 1). Nothing was changed."}
+        return {"ok": False, "need_person": True, "msg": "I can't find the planner's tools folder on your Mac. Someone has to do this one at your Mac: put a copy of the project in your home folder (see the Pool runbook, step 1). Nothing was changed."}
     kp = os.path.expanduser(PP_KEY)
     state = pp_key_state()
     cf = sp_conf()
@@ -66551,22 +66675,22 @@ def pp_make_key(local):
     if not pub:
         return {"ok": False, "msg": "The key step didn't work. Nothing else was changed." + (" The Mac's copy of the tools may be too old: update it and try again." if not made else "")}
     if made and pp_key_state() != "ok":
-        return {"ok": False, "msg": "The key was made but its file is not private enough, so I stopped. Check the Air's home folder before trying again."}
+        return {"ok": False, "msg": "The key was made but its file is not private enough, so I stopped. Check your Mac's home folder before trying again."}
     if cf["analyst_pubkey"] and cf["analyst_pubkey"] != pub:
-        return {"ok": False, "msg": "The key on this Mac doesn't match the public key already recorded for the pool. I changed nothing. This needs someone at the Air."}
+        return {"ok": False, "msg": "The key on your Mac doesn't match the public key already recorded for the pool. I changed nothing. This needs someone at your Mac."}
     try:
         if not _pp_write_conf(pub, tool):
-            return {"ok": False, "msg": "The pool settings file on this Mac is unreadable, so I didn't change it. This needs someone at the Air."}
+            return {"ok": False, "msg": "The pool settings file on your Mac is unreadable, so I didn't change it. This needs someone at your Mac."}
     except Exception:
-        return {"ok": False, "msg": "Couldn't save the pool settings on this Mac."}
+        return {"ok": False, "msg": "Couldn't save the pool settings on your Mac."}
     pp_note("make key", local)
-    return {"ok": True, "public_key": pub, "msg": ("Made the signing key and saved its public half. " if made else "Found your signing key and saved its public half. ") + "The private key never leaves this Mac."}
+    return {"ok": True, "public_key": pub, "msg": ("Made the signing key and saved its public half. " if made else "Found your signing key and saved its public half. ") + "The private key never leaves your Mac."}
 
 
 def pp_approve_ask(pid, local=False):
     """Step one of approving: check the id and hold it for the second tap (bound to who asked: the Mac or a phone). Nothing is changed yet. Limited to 10 asks an hour."""
     if not isinstance(pid, str) or not PP_PSEUDO.fullmatch(pid):
-        return {"ok": False, "msg": "That doesn't look like an install id (16 letters and digits, 0-9 and a-f). Check it against the one on your friend's screen."}
+        return {"ok": False, "msg": "That doesn't look like an install id (16 characters: the numbers 0 to 9 and the letters a to f). Check it against the one on your friend's screen."}
     now = time.time()
     with PP["lock"]:
         PP["asks"] = [t for t in PP.get("asks", []) if 0 <= now - t < PP["window"]]
@@ -66589,7 +66713,7 @@ def pp_approve(pid, nonce, local):
         return {"ok": False, "msg": "That confirmation ran out. Tap the id again, check it, then confirm."}
     tool, _ = pp_tools()
     if not tool:
-        return {"ok": False, "need_person": True, "msg": "I can't find the planner's tools folder on this Mac, so I can't approve anyone. This needs someone at the Air. Nothing was changed."}
+        return {"ok": False, "need_person": True, "msg": "I can't find the planner's tools folder on your Mac, so I can't approve anyone. This needs someone at your Mac. Nothing was changed."}
     fd = _pa_lock()
     if fd is None:
         return {"ok": False, "msg": "The nightly pool check is running right now. Try again in a few minutes."}
@@ -66605,27 +66729,27 @@ def pp_approve(pid, nonce, local):
         except OSError:
             pass
     pp_note("approve", local)
-    return {"ok": True, "msg": "Approved. His shared numbers count from the next nightly run."}
+    return {"ok": True, "msg": "Approved. Their shared numbers count from the next nightly run."}
 
 
 def pp_invite(name, local):
     """Make one friend's invite file (0600) in this Mac's home folder through the invite tool. Returns ONLY where the file is: never its contents."""
     if not isinstance(name, str) or not PP_NAME.fullmatch(name):
-        return {"ok": False, "msg": "Use a short name: letters, numbers, - or _ (up to 30)."}
+        return {"ok": False, "msg": "Use a short name: letters, numbers, - or _ (up to 30), not starting with -."}
     tool, inv = pp_tools()
     repo = pp_repo()
     pub = sp_conf()["analyst_pubkey"]
     if not tool or not inv:
-        return {"ok": False, "need_person": True, "msg": "I can't find the planner's tools folder on this Mac. This needs someone at the Air (see the Pool runbook, step 1). Nothing was changed."}
+        return {"ok": False, "need_person": True, "msg": "I can't find the planner's tools folder on your Mac. This needs someone at your Mac (see the Pool runbook, step 1). Nothing was changed."}
     if not pub:
         return {"ok": False, "msg": "Make the signing key first (step 3). Nothing was changed."}
     if not repo:
-        return {"ok": False, "need_person": True, "msg": "This Mac's pool address isn't a GitHub repository, so I can't make an invite. This needs someone at the Air. Nothing was changed."}
+        return {"ok": False, "need_person": True, "msg": "Your Mac's pool address isn't a GitHub repository, so I can't make an invite. This needs someone at your Mac. Nothing was changed."}
     if not pp_gh_ok():
-        return {"ok": False, "need_person": True, "msg": "GitHub isn't signed in on the Air. Signing in needs someone at the Air (the Terminal command is in the Pool runbook). Nothing was changed."}
+        return {"ok": False, "need_person": True, "msg": "GitHub isn't signed in on your Mac. Signing in needs someone at your Mac (the Terminal command is in the Pool runbook). Nothing was changed."}
     out_path = os.path.join(os.path.expanduser("~"), "combo-pool-invite-%s.txt" % name)
     if os.path.lexists(out_path):
-        return {"ok": False, "msg": "An invite with that name is already on the Air. Pick another name, or delete the old file there first. Nothing was changed."}
+        return {"ok": False, "msg": "An invite with that name is already on your Mac. Pick another name, or delete the old file there first. Nothing was changed."}
     if not pp_rate_take():
         return {"ok": False, "msg": "That's the limit for this hour (%d steps). Try again later." % PP["per_hour"]}
     rc, out = pp_run([sys.executable, "-I", inv, "--name", name, "--analyst-pubkey", pub, "--repo", repo], PP["invite_timeout"])
@@ -66634,10 +66758,10 @@ def pp_invite(name, local):
     if rc != 0 or not PP_NOTE_INV.search(out or "") or not _pa_regular(out_path, private=True):
         if "is registered on GitHub but" in (out or ""):
             return {"ok": False, "msg": "GitHub accepted a key but the invite file couldn't be written. Open the pool repo on GitHub, Settings, Deploy keys, delete the one named combo-pool-%s, then try again." % name}
-        return {"ok": False, "msg": "The invite wasn't made. Check that GitHub is signed in on the Air, then try again."}
+        return {"ok": False, "msg": "The invite wasn't made. Check that GitHub is signed in on your Mac, then try again."}
     pp_note("invite", local)
     return {"ok": True, "path": "~/combo-pool-invite-%s.txt" % name, "need_person": True,
-            "msg": "Made it. It is waiting on the Air at ~/combo-pool-invite-%s.txt. This page never shows what is inside." % name}
+            "msg": "Made it. It is waiting on your Mac at ~/combo-pool-invite-%s.txt. This page never shows what is inside." % name}
 
 
 def pp_act(d, local):

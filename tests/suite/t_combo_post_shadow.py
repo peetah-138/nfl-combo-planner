@@ -95,7 +95,7 @@ def b_legs():
     E.leg_score = lambda l: dict(sc)
     E.score_age = lambda sport, now=None: 10
     seen = []
-    E.live_posterior = lambda tk, side, pre, s, now=None: (seen.append((tk, side, pre)), {"p": 0.8 if tk == LAL else 0.7, "mq": 0.8})[1]
+    E.live_posterior = lambda tk, side, pre, s, now=None, **kw: (seen.append((tk, side, pre)), {"p": 0.8 if tk == LAL else 0.7, "mq": 0.8})[1]
     h = hold()
     out = E.cps_legs(h, NOW)
     ok("B a live win pick with a model posterior is adjusted; each leg is asked with its own side and pregame chance",
@@ -104,7 +104,7 @@ def b_legs():
     ok("B a posterior with no model in it is not used", E.cps_legs(h, NOW) == [(0.7, None), (0.64, None)])
     E.live_posterior = lambda *a, **k: None
     ok("B no posterior = left alone", E.cps_legs(h, NOW) == [(0.7, None), (0.64, None)])
-    E.live_posterior = lambda tk, side, pre, s, now=None: {"p": 0.8, "mq": 0.8}
+    E.live_posterior = lambda tk, side, pre, s, now=None, **kw: {"p": 0.8, "mq": 0.8}
     E.score_age = lambda sport, now=None: E.SL_FEED_AGE + 1
     ok("B a stale score feed = left alone", E.cps_legs(h, NOW) == [(0.7, None), (0.64, None)])
     E.score_age = lambda sport, now=None: 10
@@ -379,7 +379,25 @@ def g_report():
        not re.search(r"nfl_combo_planner|requests|urllib|socket|insert into|update combo|delete from|drop table", src) and "mode=ro" in open(os.path.join(REPO, "tools", "resting_bid_replay.py")).read())
 
 
-for n, f in (("a", a_combine), ("b", b_legs), ("c", c_rows), ("d", d_switch), ("e", e_retention_settle), ("f", f_sellpath), ("g", g_report)):
+def h_settle_before_create():
+    reset()                                           # fresh history: no combo_post table, nothing written yet this run
+    notes = []
+    real_note = E.console_note
+    E.console_note = lambda m, *a, **k: notes.append(str(m))
+    try:
+        for i in range(12):
+            E.cps_settle("S%d" % i, "won")
+        E.mom_flush()
+    finally:
+        E.console_note = real_note
+    have = E.STORE["db"].execute("select 1 from sqlite_master where type='table' and name='combo_post'").fetchone()
+    ok("H settle before any row: the table is created first and no 'no such table' line is logged", have and not any("no such table" in m for m in notes), notes[:2])
+    reset()
+    E.cps_settle("S0", "won"); E.cps_write((NOW, T1, 1, 1, 1, 1, 1, 1, 1, 0, 0, "hold", "hold", None, "main")); E.mom_flush()
+    ok("H settle then write on the same file still records the row", E.STORE["db"].execute("select count(*) from combo_post").fetchone()[0] == 1)
+
+
+for n, f in (("a", a_combine), ("b", b_legs), ("c", c_rows), ("d", d_switch), ("e", e_retention_settle), ("f", f_sellpath), ("g", g_report), ("h", h_settle_before_create)):
     section(n, f)
     for k, v in REAL.items():
         setattr(E, k, v)

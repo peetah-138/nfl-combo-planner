@@ -56,14 +56,14 @@ with sync_playwright() as pw:
     eq("the old default format still works (money)", ev("()=>fmtNum(12.7)"), "$13")
 
     # 2) settled pill: same rule, true minus
-    eq("won pill", ev("c=>plPill(c).replace(/<[^>]*>/g,'|')", combo(group="won", cost=5, pays=14.4)), "||+$9.40|Won||")
-    eq("lost pill", ev("c=>plPill(c).replace(/<[^>]*>/g,'|')", combo(group="lost", cost=2.5)), "||−$2.50|Lost||")
+    eq("won pill", ev("c=>plPill(c).replace(/<[^>]*>/g,'|')", combo(group="won", cost=5, pays=14.4)), "||+$9.40||Won||")   # <div><b>amount</b><small>word</small></div>, each tag shown as one |
+    eq("lost pill", ev("c=>plPill(c).replace(/<[^>]*>/g,'|')", combo(group="lost", cost=2.5)), "||−$2.50||Lost||")
 
     # 3) auto cash-out OFF: one note, no per-card jargon
     ev("()=>{S.live=S.live||{};S.live.auto_sell=false;}")
     note = ev("()=>autoNote(3)")
     eq("one calm note when auto cash-out is off", re.sub(r"\s+", " ", re.sub(r"<[^>]*>", "", note)).strip(),
-       "Auto cash-out is off. Nothing sells on its own; offers below still update. Settings")
+       "Auto cash-out is off. Nothing sells on its own; offers below still update.Settings")   # tags removed, so the button text follows with no space (on screen it is its own button)
     eq("the note opens Settings", re.findall(r"onclick=\"([^\"]*)\"", note), ["go('settings')"])
     eq("no note when nothing is riding", ev("()=>autoNote(0)"), "")
     eq("smart-sell chip is hidden per card", ev("c=>ssChip(c)", combo()), "")
@@ -77,13 +77,14 @@ with sync_playwright() as pw:
     ev("()=>{S.live.auto_sell=true;}")
     eq("no note when auto cash-out is on", ev("()=>autoNote(3)"), "")
     check("smart-sell chip is back on", "Smart sell" in ev("c=>ssChip(c)", combo()))
-    check("both lines are back on", "Take profit" in ev("c=>ssLines(c)", combo()) and "Loss cut" in ev("c=>ssLines(c)", combo()))
+    ssl = ev("c=>ssLines(c)", combo())      # the two backup-rule lines are merged into one row with one label: "Take profit and loss cut"
+    check("both lines are back on", "Take profit" in ssl and "loss cut" in ssl.lower())
 
     # 5) a pending card: exact numbers and labels, worth-now cell, real vs estimated offer
     def cells(c):
         h = ev("c=>rowLive(c)", c)
         out = ev("""h=>{const d=document.createElement('div');d.innerHTML=h;
-            return [...d.querySelectorAll('.numwrap>div')].map(x=>[x.dataset.l,x.textContent.replace(/\\s+/g,' ').trim()]);}""", h)
+            return [...d.querySelectorAll('.numwrap>div')].map(x=>[x.dataset.l,[...x.childNodes].map(n=>n.textContent).join(' ').replace(/\\s+/g,' ').trim()]);}""", h)
         return out
     got = cells(combo())
     eq("estimate card: labels", [g[0] for g in got], ["Paid", "Pays", "To hit", "Worth now"])

@@ -209,7 +209,7 @@ for name, passed in base.items():
     print(("PASS " if passed else "FAIL ") + name)
 
 MUTANTS = [
-    ("m1 no room check in auto_sell_now", '_rm_ok, _rm_why = old_hedge_room_ok(hg["cost"])\n                if not _rm_ok:                            # (hedge budget)', '_rm_ok, _rm_why = True, ""\n                if not _rm_ok:                            # (hedge budget)', "1 flow: over the room the cash-out is not kept waiting on a hedge that cannot happen"),
+    ("m1 no room check in auto_sell_now", '_rm_ok, _rm_why = old_hedge_room_ok(hg["cost"], ticker=t)\n                if not _rm_ok:                            # (hedge budget)', '_rm_ok, _rm_why = True, ""\n                if not _rm_ok:                            # (hedge budget)', "1 flow: over the room the cash-out is not kept waiting on a hedge that cannot happen"),
     ("m1 room check ignores the room", 'float(room) + 1e-9 < c:', 'False:', "1 room: a hedge over the room is held back"),
     ("m1 unreadable limits allow it", 'return False, "held back: Full auto\'s daily cap could not be read"', 'return True, ""', "1 room: Full auto's limits unreadable: held back"),
     ("m1 Full auto off still checked", 'if not st.get("on"):\n            return True, ""', 'if False:\n            return True, ""', "1 room: Full auto off, no cap to check (unchanged)"),

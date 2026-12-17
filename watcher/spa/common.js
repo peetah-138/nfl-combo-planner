@@ -91,7 +91,7 @@ const apiRaw=(p,b,o)=>{const get=b===undefined,ac=get&&typeof AbortController!==
  const init=get?{credentials:'same-origin',headers:{'X-CW':TOK}}:{method:'POST',credentials:'same-origin',headers:{'X-CW':TOK,'Content-Type':'application/json'},body:JSON.stringify(b)};
  if(ac){init.signal=ac.signal;tm=setTimeout(()=>{ac.timedOut=true;try{ac.abort();}catch(e){}},(o&&o.ms)||GET_TIMEOUT_MS);
   if(o&&o.view){S.gets=S.gets||{};set=S.gets[o.view]=S.gets[o.view]||new Set();set.add(ac);}}
- return fetch(p,init).then(r=>{if(r.status==403){location.href='/';throw 0;}netUp(r.ok||r.status<500);return r.json().then(rsSee);},e=>{if(!(ac&&ac.cancelled))netUp(false);throw e;})
+ return fetch(p,init).then(r=>{if(r.status==403){location.href='/';throw 0;}netUp(r.ok||r.status<500);return r.json().catch(x=>{if(r.status==503&&get)return{starting:true};throw x;}).then(j=>{if(get&&r.status==503&&(!j||j.starting)){const m='The planner is starting on your Mac. Try again in a moment.';throw Object.assign(new Error(m),{soft:true,say:m});}return rsSee(j);});},e=>{if(!(ac&&ac.cancelled))netUp(false);throw e;})
   .catch(e=>{if(ac&&ac.cancelled)throw ABORTED;if(e===0)throw e;if(!get)return postDown(b);if(ac&&ac.timedOut)throw TIMED_OUT;throw e;})
   .finally(()=>{clearTimeout(tm);if(set)set.delete(ac);});};
 /* Every POST in flight is counted (update.js never reloads under one), and a money result holds a reload for 15 s so its message can be read. */
