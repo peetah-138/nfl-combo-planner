@@ -720,52 +720,52 @@ def H():
         except OSError:
             pass
     ok("H mutant caught: a FIFO config blocks the save", m is not None and hung)
-    def mut_front(pairs):
-        src = func_src("sp_invite_apply")
-        if any(src.count(o) != 1 for o, _ in pairs):
-            return None
-        real = E.sp_invite_apply
-        for o, n in pairs:
-            src = src.replace(o, n)
-        exec(src, E.__dict__)
-        m = E.sp_invite_apply
-        E.sp_invite_apply = real
-        return m
-    TL = ("    if not SP_INVITE_LOCK.acquire(blocking=False):\n        return False, SP_BUSY_MSG\n", "")
-    TR = ("        SP_INVITE_LOCK.release()", "        pass")
-    FL = ("                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)", "                pass")
-    m = mut_front([TL, TR, FL])
-    if m:
-        real_apply = E.sp_invite_apply; E.sp_invite_apply = m
+    class NoLock:
+        def acquire(self, blocking=True, timeout=-1):
+            return True
+        def release(self):
+            pass
+    def lock_mut(thread=False, file=False):
+        """Break the save lock helper (`_sp_save_take`, shared by the invite save and the pool-settings writer): the thread lock swapped for a no-op, and/or the
+        file lock's flock removed. Returns the undo function, or None when the mutation did not apply."""
+        saved = (E.SP_INVITE_LOCK, E._sp_save_take)
+        if file:
+            src, old = func_src("_sp_save_take"), "fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)"
+            if src.count(old) != 1:
+                return None
+            exec(src.replace(old, "pass"), E.__dict__)
+        if thread:
+            E.SP_INVITE_LOCK = NoLock()
+        def undo():
+            E.SP_INVITE_LOCK, E._sp_save_take = saved
+        return undo
+    undo = lock_mut(True, True)
+    if undo:
         try:
             out, remote, ks, tr = race(inv0)
         finally:
-            E.sp_invite_apply = real_apply
+            undo()
         ok("H mutant caught: without either lock overlapping saves end with an ssh config and no key", ks == "none" and tr == (True, {}), (ks, tr))
     else:
         ok("H mutant caught: lock mutant did not apply", False)
-    m = mut_front([TL, TR])           # thread lock gone: the file lock alone must still stop the overlap
-    if m:
-        real_apply = E.sp_invite_apply; E.sp_invite_apply = m
+    undo = lock_mut(thread=True)      # thread lock gone: the file lock alone must still stop the overlap
+    if undo:
         try:
             out, remote, ks, tr = race(inv0)
         finally:
-            E.sp_invite_apply = real_apply
+            undo()
         ok("H the file lock alone also stops the overlap (the second save is refused, the first stays whole)", ks == "ok" and tr[0] is True and "in progress" in out["B"][1], (ks, tr, out))
     else:
         ok("H thread-lock-only mutant did not apply", False)
-    m = mut_front([FL])               # file lock gone: another process holding it no longer stops a save
-    if m:
+    undo = lock_mut(file=True)        # file lock gone: another process holding it no longer stops a save
+    if undo:
         h, cp, kp, oc = apply_world(True)
         import fcntl
         hold = os.open(os.path.join(h, "combo_sharedpool.lock"), os.O_RDWR | os.O_CREAT, 0o600); fcntl.flock(hold, fcntl.LOCK_EX)
         try:
-            real_apply = E.sp_invite_apply; E.sp_invite_apply = m
-            try:
-                r = E.sp_invite_apply(inv0)
-            finally:
-                E.sp_invite_apply = real_apply
+            r = E.sp_invite_apply(inv0)
         finally:
+            undo()
             os.close(hold)
         ok("H mutant caught: with the file lock removed a save goes ahead while another process holds it", r[0] is True)
     else:
