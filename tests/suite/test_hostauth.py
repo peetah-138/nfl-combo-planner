@@ -178,6 +178,8 @@ conf = {"topic": "t", "secret": "s", "hub_port": HP, "web_pass": "pass1234", "ht
         "https": {"state": "on", "url": "https://air.tail1234.ts.net"}}
 srv = W.start_hub(conf, AA["A"])
 HB = f"http://127.0.0.1:{HP}"
+HOST_MSG = b"This address isn't one your Mac recognises. Open the app from your Combo Watcher link.\n"     # spelled out here, not read from W: the test proves the words
+ORIGIN_MSG = b"That request came from another web page, so it was refused. Open the app from your Combo Watcher link.\n"
 def hub(method, path, headers=None, **kw):
     return requests.request(method, HB + path, headers=headers or {}, allow_redirects=False, timeout=90, **kw)
 r = hub("GET", "/")
@@ -191,7 +193,7 @@ ok("hub: a proxied API call works end to end through the secret", r.status_code 
 r = hub("POST", "/app/api/act", {"Cookie": f"cw={ck}", "X-CW": ck, "Content-Type": "application/json"}, data=json.dumps(ACT))
 ok("hub: a proxied POST works end to end", r.status_code == 200 and r.json().get("msg") == "Unknown action.")
 r = hub("POST", "/app/api/act", {"Cookie": f"cw={ck}", "X-CW": ck, "Origin": "http://evil.example", "Content-Type": "application/json"}, data=json.dumps(ACT))
-ok("hub: a cross-origin POST through the proxy is refused", r.status_code == 403 and r.content == b"")
+ok("hub: a cross-origin POST through the proxy is refused (403, the short plain message)", r.status_code == 403 and r.content == ORIGIN_MSG)
 r = hub("GET", "/app/api/settings?lg=nba", {"Cookie": f"cw={ck}", "X-CW": ck, "Sec-Fetch-Site": "cross-site"})
 ok("hub: a cross-site fetch of the API is refused", r.status_code == 403)
 r = hub("GET", "/", {"Cookie": f"cw={ck}", "Accept": "text/html", "Sec-Fetch-Site": "cross-site", "Sec-Fetch-Mode": "navigate"})
@@ -199,12 +201,12 @@ ok("hub: a cross-site NAVIGATION (a tapped notification or link) still opens the
 for host in ("evil.example", f"evil.example:{HP}", "127.0.0.1.evil.example", "other.tail9999.ts.net", ""):
     for path in ("/", "/app/api/settings?lg=nba", "/once?t=x", "/sw.js", "/login"):
         r = hub("GET", path, {"Host": host, "Cookie": f"cw={ck}", "X-CW": ck})
-        if not (r.status_code == 421 and r.content == b"" and "Set-Cookie" not in r.headers):
-            ok(f"hub: rebinding Host {host!r} on GET {path} refused (421, empty, no cookie)", False); break
+        if not (r.status_code == 421 and r.content == HOST_MSG and "Set-Cookie" not in r.headers):
+            ok(f"hub: rebinding Host {host!r} on GET {path} refused (421, the short plain message, no cookie)", False); break
     else:
-        ok(f"hub: rebinding Host {host!r} is refused on every route (421, empty, no cookie)", True)
+        ok(f"hub: rebinding Host {host!r} is refused on every route (421, the short plain message, no cookie)", True)
 r = hub("POST", "/v1", {"Host": "evil.example"}, data=b"x" * 40)
-ok("hub: a rebinding Host on the phone app's own /v1 route is refused too", r.status_code == 421 and r.content == b"")
+ok("hub: a rebinding Host on the phone app's own /v1 route is refused too", r.status_code == 421 and r.content == HOST_MSG)
 r = hub("POST", "/login", {"Host": "evil.example", "Content-Type": "application/x-www-form-urlencoded"}, data="pass=pass1234")
 ok("hub: a rebinding Host cannot log in even with the right passcode", r.status_code == 421 and "Set-Cookie" not in r.headers)
 r = hub("GET", "/", {"Host": "evil.example"})
@@ -218,7 +220,7 @@ ok("hub: signing in through Tailscale's https name (same-origin Origin) works", 
 r = hub("POST", "/login", {"X-Forwarded-For": "1.2.3.4", "Origin": "http://evil.example", "Content-Type": "application/x-www-form-urlencoded"}, data="pass=pass1234")
 ok("hub: a cross-site login POST is refused", r.status_code == 403 and "Set-Cookie" not in r.headers)
 mutant("hub Host allowlist off", "hub_host_allowed", lambda h, c: True,
-       lambda: hub("GET", "/", {"Host": "evil.example"}).status_code == 303)
+       lambda: hub("GET", "/", {"Host": "evil.example"}).status_code != 421)   # (not 303: with the allowlist off the page still is not a local session)
 mutant("hub is_local ignores Host", "host_of", lambda h: "127.0.0.1",
        lambda: hub("GET", "/", {"Host": "evil.example"}).status_code == 303)
 mutant("hub cross-origin check off", "cross_origin", lambda h: False,
@@ -271,6 +273,11 @@ os.environ["CW_WEBAPP_SECRET"] = "a-secret-from-before-a-restart"
 r = hub("POST", "/app/api/act", {"Cookie": f"cw={ck}", "X-CW": ck, "Content-Type": "application/json"}, data=json.dumps(ACT))
 ok("hub: a refused tap becomes the 503 'planner is starting, nothing was done'",
    r.status_code == 503 and "nothing was done" in r.json().get("msg", "") and r.json().get("check") is False)
+r = hub("GET", "/app/api/settings?lg=nba", {"Cookie": f"cw={ck}", "X-CW": ck})
+ok("hub: a refused API read in the restart gap is a 503 'starting' answer, not a bare {} (and not a 403 the page reads as signed out)",
+   r.status_code == 503 and r.json().get("starting") is True and "starting" in r.json().get("msg", "") and r.headers.get("Referrer-Policy") == "same-origin")
+r = hub("GET", "/", {"Cookie": f"cw={ck}", "Accept": "text/html"})
+ok("hub: a refused page in the restart gap is the self-reloading 'starting' page (503)", r.status_code == 503 and b"starting on your Mac" in r.content and b"location.reload" in r.content)
 os.environ.pop("CW_WEBAPP_SECRET")
 r = hub("POST", "/app/api/act", {"Cookie": f"cw={ck}", "X-CW": ck, "Content-Type": "application/json"}, data=json.dumps(ACT))
 ok("hub: and the tap works again once the secrets match", r.status_code == 200)
@@ -292,8 +299,8 @@ r = hub("GET", "/app/api/settings?lg=nba&u=/x", {"Cookie": f"cw={ck}", "X-CW": c
 ok("hub: a cross-origin API GET with a query string is refused", r.status_code == 403)
 # ---- the hub's pages say Referrer-Policy: same-origin (no-referrer made browsers send Origin: null on our own form POSTs)
 FORM = {"Content-Type": "application/x-www-form-urlencoded", "X-Forwarded-For": "1.2.3.4"}
-for label, rr in (("login page", hub("GET", "/login", {"X-Forwarded-For": "1.2.3.4"})),
-                  ("hub page", hub("GET", "/", {"Cookie": f"cw={ck}", "Accept": "text/html"})),
+for label, rr in (("login page (the signed-out /)", hub("GET", "/", {"X-Forwarded-For": "1.2.3.4"})),
+                  ("signed-in page (the proxied web app)", hub("GET", "/", {"Cookie": f"cw={ck}", "Accept": "text/html"})),
                   ("refused page", hub("GET", "/nothing-here", {"Cookie": f"cw={ck}", "Accept": "text/html"}))):
     ok(f"hub: the {label} carries Referrer-Policy: same-origin", rr.headers.get("Referrer-Policy") == "same-origin")
 PLAIN = "http://100.99.98.97:7373"             # plain-http Tailscale IP: the browser sends the real Origin and NO Sec-Fetch-Site
@@ -301,19 +308,20 @@ r = hub("POST", "/login", dict(FORM, Host="100.99.98.97:7373", Origin=PLAIN), da
 ok("hub: /login with the real same-origin Origin and no Sec-Fetch-Site (plain http) signs in", r.status_code in (200, 302, 303) and "cw=" in (r.headers.get("Set-Cookie") or ""))
 r = hub("POST", "/login", dict(FORM, Host="100.99.98.97:7373", Origin=PLAIN), data="pass=wrong-passcode")
 ok("hub: the same request with a wrong passcode gets the normal failure, not 403", r.status_code not in (403, 421) and "cw=" not in (r.headers.get("Set-Cookie") or ""))
+def gate_refused(r): return r.status_code == 403 and r.content == ORIGIN_MSG     # the gate's own short refusal, not the app's login page
 def act_post(origin, **extra):
     return hub("POST", "/act", {"Cookie": f"cw={ck}", "Content-Type": "application/x-www-form-urlencoded", "Host": "100.99.98.97:7373",
-                                "Origin": origin, **extra}, data="a=no_such_action")
+                                "Origin": origin, **extra}, data=f"tok={ck}&do=no_such_action")   # a valid tok: past the gate the app answers 200, never its 'sign in again' 403 page
 r = act_post(PLAIN)
-ok("hub: /act form POST with the real same-origin Origin and no Sec-Fetch-Site passes the gate", r.status_code not in (403, 421))
+ok("hub: /act form POST with the real same-origin Origin and no Sec-Fetch-Site passes the gate", r.status_code == 200 and r.content != ORIGIN_MSG)
 for sf in ({}, {"Sec-Fetch-Site": "same-origin"}, {"Sec-Fetch-Site": "cross-site"}):
     r = hub("POST", "/login", dict(FORM, Origin="null", **sf), data="pass=pass1234")
     ok(f"hub: /login with Origin null is refused (Sec-Fetch-Site {sf.get('Sec-Fetch-Site', 'absent')})", r.status_code == 403 and "Set-Cookie" not in r.headers)
-    ok(f"hub: /act with Origin null is refused (Sec-Fetch-Site {sf.get('Sec-Fetch-Site', 'absent')})", act_post("null", **sf).status_code == 403)
+    ok(f"hub: /act with Origin null is refused (Sec-Fetch-Site {sf.get('Sec-Fetch-Site', 'absent')})", gate_refused(act_post("null", **sf)))
 r = hub("POST", "/login", dict(FORM, Origin="http://evil.example", **{"Sec-Fetch-Site": "same-origin"}), data="pass=pass1234")
 ok("hub: /login with a foreign Origin is refused even claiming same-origin", r.status_code == 403 and "Set-Cookie" not in r.headers)
 r = act_post("http://evil.example")
-ok("hub: /act with a foreign Origin is refused", r.status_code == 403)
+ok("hub: /act with a foreign Origin is refused by the gate", gate_refused(r))
 # mutants
 import re as _re
 real_cross = W.cross_origin
@@ -321,7 +329,7 @@ def accept_null(h):
     return False if (h.headers.get("Origin") or "").strip().lower() == "null" else real_cross(h)
 mutant("hub accepts Origin null", "cross_origin", accept_null,
        lambda: hub("POST", "/login", dict(FORM, Origin="null"), data="pass=pass1234").status_code != 403)
-mutant("hub accepts Origin null on /act", "cross_origin", accept_null, lambda: act_post("null").status_code != 403)
+mutant("hub accepts Origin null on /act", "cross_origin", accept_null, lambda: not gate_refused(act_post("null")))
 mutant("hub refuses the real same-origin Origin", "cross_origin", lambda h: bool((h.headers.get("Origin") or "").strip()) or real_cross(h),
        lambda: hub("POST", "/login", dict(FORM, Host="100.99.98.97:7373", Origin=PLAIN), data="pass=pass1234").status_code == 403)
 mutant("hub accepts a foreign Origin", "cross_origin", lambda h: False,
@@ -331,3 +339,4 @@ ok("mutant: the test notices a no-referrer header in the source",
    'send_header("Referrer-Policy", "same-origin")' in _src and 'send_header("Referrer-Policy", "no-referrer")' not in _src
    and not (hub("GET", "/login", {"X-Forwarded-For": "1.2.3.4"}).headers.get("Referrer-Policy") == "no-referrer"))
 print("PASS" if not bad_n else "FAIL: %d checks failed" % len(bad_n))
+if bad_n: sys.exit(1)       # the runner reads the exit status too (a FAIL line alone used to leave CI green)

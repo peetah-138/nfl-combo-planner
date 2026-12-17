@@ -11,7 +11,7 @@ SPA = os.path.join(os.path.abspath("wtest"), "spa")
 css = "\n".join(open(os.path.join(SPA, f), encoding="utf-8").read() for f in ("app.css", "press.css", "motion_base.css", "motion_live.css", "fullauto.css"))
 PAGE = """<!doctype html><html><head><meta charset=utf-8><meta name=viewport content="width=device-width"><style>%s</style></head><body>
 <main id=main><button id=sssell class="btn yes fb-ok"><i>x</i>Sold</button><button id=sellgo class="btn fb-bad">Sell</button>
-<button id=pend class="btn yes fb-pend">...</button><div class=sacts><button id=acts class="btn yes fb-ok">Sell</button></div>
+<div class=sacts><button id=pend class="btn yes fb-pend">...</button><button id=acts class="btn yes fb-ok">Sell</button></div>
 <span id=px class="num offer mlf mlf-up">52c</span><span id=pd class="num offer mlf mlf-dn">48c</span>
 <div class="card fa fain" id=fa data-fa=run><h3>Full auto <span class=tag>On</span></h3></div></main></body></html>""" % css
 ok = lambda n, c, info=None: print(("PASS " if c else "FAIL ") + n + ("" if c or info is None else f"  ({info})"))

@@ -319,7 +319,7 @@ def H():
     caught("pp_gate", "if not local and not pp_phone_on():", "if False:", lambda m: m(False) is None)
     caught("pp_gate", 'kill_allows("pool_panel_off") is not True', "False", lambda m: (lambda: (open(E.MAIN_SAVED, "w").write('{"pool_panel_off": true}'), m(True))[1] is None)())
     caught("pp_phone_on", "is True", "", lambda m: (open(os.path.join(E.HERE, E.PP_STATE), "w").write('{"phone": "x"}'), bool(m()))[1] is True)
-    caught("pp_phone_set", 'why = pp_gate(True) if local else "Only this Mac itself can turn on Pool setup from a phone."', "why = None", lambda m: (m(True, False).get("ok") is not False))
+    caught("pp_phone_set", 'why = pp_gate(True) if local else "Only your Mac itself can turn on Pool setup from a phone."', "why = None", lambda m: (m(True, False).get("ok") is not False))
     caught("pp_approve_ask", "PP_PSEUDO.fullmatch(pid)", "PP_PSEUDO.match(pid)", lambda m: m(PID + "\n")["ok"] is True)
     def inv_ready():
         h, f = fresh(); opt_on()

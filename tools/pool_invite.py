@@ -9,7 +9,7 @@ What it does, in order (any failure stops it and writes no invite file):
      repo, needs no GitHub account for the friend, and is cancelled by deleting it on the repo's Settings > Deploy keys page. GitHub cannot limit a key to a
      folder (nor can any token), so the friend's key can write anywhere in the pool repo; the pool's real protections are in docs/SHARED_POOL.md;
   3. writes ONE line `COMBOPOOL1.<text>` to the --out file (mode 600): the pool's ssh address, the analyst's public key and the private key. Send that file
-     to the friend by AirDrop or iMessage; he pastes it into Settings. Delete your copy and the message afterwards;
+     to the friend by AirDrop or iMessage; they paste it into Settings. Delete your copy and the message afterwards;
   4. wipes the temp folder.
 The private key is never printed, never logged and never put in the repo (the repo ignores *.key and the invite file lives outside it).
 --dry-run does steps 1 and 3 into a temp folder without calling GitHub, prints only a summary, and removes everything.
@@ -18,8 +18,8 @@ import argparse, base64, json, os, re, shutil, subprocess, sys, tempfile
 
 TAG = "COMBOPOOL1."
 HEX = re.compile(r"^[0-9a-f]{64}$")
-REPO = re.compile(r"^[\w.\-]+/[\w.\-]+\Z", re.ASCII)
-NAME = re.compile(r"^[A-Za-z0-9_-]{1,30}$")
+REPO = re.compile(r"^(?![.\-])[\w.\-]+/(?![.\-])[\w.\-]+\Z", re.ASCII)
+NAME = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_-]{0,29}\Z")
 
 
 def run(argv):

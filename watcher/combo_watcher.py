@@ -6030,6 +6030,14 @@ def open_admin():
         return False
 
 
+STARTING_MSG = "The planner is starting on your Mac, so nothing was done. Try again in a moment."
+STARTING_HTML = (b"<!doctype html><meta name='viewport' content='width=device-width,initial-scale=1'>"
+                 b"<body style='font:17px -apple-system;padding:40px'>The planner is starting on your Mac. "
+                 b"<script>setTimeout(function(){location.reload()},3000)</script>")
+REFUSED_HOST_MSG = b"This address isn't one your Mac recognises. Open the app from your Combo Watcher link.\n"
+REFUSED_ORIGIN_MSG = b"That request came from another web page, so it was refused. Open the app from your Combo Watcher link.\n"
+
+
 def webapp_proxy(handler, tok, method, path, body=b""):
     """Pass a signed-in request through to the browser copy of the planner on this Mac."""
     import urllib.request, urllib.error
@@ -6046,10 +6054,16 @@ def webapp_proxy(handler, tok, method, path, body=b""):
             where = r.headers.get("X-CW-Where") or ""
     except urllib.error.HTTPError as err:
         code, ctype, data = err.code, "application/json", b"{}"
-        if act and err.code in (403, 421):          # the web app refused our request (e.g. a secret from before a restart): nothing ran
-            msg = "The planner is starting on your Mac, so nothing was done. Try again in a moment."
+        if err.code in (403, 421):                  # the web app refused our request (e.g. a secret from before a restart): nothing ran
+            msg = STARTING_MSG
             log("tap proxy: the web app refused the hub's request", err.code)
-            code, data = 503, json.dumps({"ok": False, "msg": msg, "error": msg, "check": False}).encode()
+            code = 503
+            if act:
+                data = json.dumps({"ok": False, "msg": msg, "error": msg, "check": False}).encode()
+            elif "text/html" in (handler.headers.get("Accept") or ""):      # a page: the 'starting' page that reloads itself
+                ctype, data = "text/html; charset=utf-8", STARTING_HTML
+            else:                                                           # an API read: a short answer the page can show, never a bare {}
+                data = json.dumps({"ok": False, "starting": True, "msg": msg, "error": msg}).encode()
     except (urllib.error.URLError, OSError) as err:
         refused = isinstance(getattr(err, "reason", err), ConnectionRefusedError)   # nothing reached the web app
         if act:                                     # a tap: maybe mid-order, so never a reload page
@@ -6058,7 +6072,7 @@ def webapp_proxy(handler, tok, method, path, body=b""):
                 order = str((json.loads(body or b"{}") or {}).get("a", "")) in ORDER_ACTS
             except (ValueError, AttributeError):
                 order = True
-            msg = ("The planner is starting on your Mac, so nothing was done. Try again in a moment." if refused else
+            msg = (STARTING_MSG if refused else
                    "This may or may not have gone through: check Kalshi before trying again." if order else
                    "Your Mac took too long to answer. Pull to refresh to see whether it went through.")
             data = json.dumps({"ok": False, "msg": msg, "error": msg, "check": order and not refused}).encode()
@@ -6066,9 +6080,7 @@ def webapp_proxy(handler, tok, method, path, body=b""):
                 f"({type(err).__name__})")
             return _proxy_send(handler, code, ctype, data, where)
         code, ctype = 503, "text/html; charset=utf-8"
-        data = (b"<!doctype html><meta name='viewport' content='width=device-width,initial-scale=1'>"
-                b"<body style='font:17px -apple-system;padding:40px'>The planner is starting on your Mac. "
-                b"<script>setTimeout(function(){location.reload()},3000)</script>")
+        data = STARTING_HTML
     if ctype.startswith("text/html"):
         data = data.replace(b"__CWTOK__", tok.encode())
     _proxy_send(handler, code, ctype, data, where)
@@ -6093,6 +6105,7 @@ def _proxy_send(handler, code, ctype, data, where=""):
     handler.send_header("Content-Type", ctype)
     handler.send_header("Cache-Control", "no-store")
     handler.send_header("X-Frame-Options", "DENY")
+    handler.send_header("Referrer-Policy", "same-origin")   # as the hub's own pages: never no-referrer (browsers then send Origin: null on form POSTs)
     if ctype.startswith("text/html"):
         handler.send_header("Content-Security-Policy-Report-Only", CSP_REPORT_ONLY)
     if where:
@@ -7380,11 +7393,16 @@ def start_hub(conf, E, odds=None):
             else:
                 code = 421
                 log_refused_host(host_of(self))
+            body = REFUSED_HOST_MSG if code == 421 else REFUSED_ORIGIN_MSG       # a short plain sentence, no detail and no cookie
             self.send_response(code)
-            self.send_header("Content-Length", "0")
+            self.send_header("Content-Type", "text/plain; charset=utf-8")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Length", str(len(body)))
             self.send_header("Connection", "close")
             self.end_headers()
             self.close_connection = True
+            if self.command != "HEAD":
+                self.wfile.write(body)
             return True
 
         def do_POST(self):
