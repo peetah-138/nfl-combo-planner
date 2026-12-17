@@ -25,3 +25,10 @@ visible Yes / Not yet word with the hint under it (not colour only). One name, "
 
 Skipped (not safe or not needed): the hub's own non-proxied 403 `_send(403, b"")` bodies and the web app's direct gate refusals stay bare, because the
 tests assert them and only the hub proxy path is user-visible.
+
+## Review follow-up (restart gap)
+
+- `apiRaw` no longer turns a 503 "starting" read into a data object. A GET that gets a 503 with no JSON body, or with `starting: true`, throws a soft error, so every screen keeps its last good data with the stale note and the starting answer is never stored in `S.*` or the local cache. POSTs stay on the existing `postDown` path.
+- The hub's refused-connection branch sends JSON with `error` set for `/app/api/` reads (HTML only for pages). The self-reloading starting page now stops after 6 reloads (backed off, counted per tab for 2 minutes) and then says to reload in a minute.
+- The hub refusal reply adds `X-Content-Type-Options: nosniff`. GitHub name parts in `SP_REMOTE` are ASCII only (local file paths are left alone so a non-ASCII home folder still works).
+- New test `test_restart_gap_ui` (503 JSON and 503 HTML both leave Live's data and cache intact); `test_hedge_dismiss_ui` clicks Clear inside the hedge row itself; `test_hostauth` covers the refused-connection API read, the page reload cap and nosniff.

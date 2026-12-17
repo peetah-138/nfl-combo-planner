@@ -64825,7 +64825,7 @@ SP_CLOCK = re.compile(r"^[0-9:. ]{0,10}$")
 SP_PSEUDO = re.compile(r"^[0-9a-f]{16}$")
 SP_DAY = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 SP_HEX = re.compile(r"^[0-9a-f]+$")
-SP_GH_PART = r"(?![.\-])[\w.\-]+"      # a GitHub owner or repo name never starts with . or - (so never ., .. or an option)
+SP_GH_PART = r"(?![.\-])[A-Za-z0-9_.\-]+"      # a GitHub owner or repo name never starts with . or - (so never ., .. or an option)
 SP_REMOTE = re.compile(r"^(https://github\.com/" + SP_GH_PART + "/" + SP_GH_PART + r"|git@github\.com:" + SP_GH_PART + "/" + SP_GH_PART + r"|file:///[\w./\-]+|/[\w./\-]+)$")
 # The allow-list: exactly these fields, per kind of file. Anything else is dropped on the way out (and refused on the way in).
 SP_TOP = {"cells": ("schema", "kind", "pseudo", "day", "cells"), "ticks": ("schema", "kind", "pseudo", "day", "ticks", "games"),

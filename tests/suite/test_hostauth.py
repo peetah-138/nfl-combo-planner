@@ -279,6 +279,19 @@ ok("hub: a refused API read in the restart gap is a 503 'starting' answer, not a
 r = hub("GET", "/", {"Cookie": f"cw={ck}", "Accept": "text/html"})
 ok("hub: a refused page in the restart gap is the self-reloading 'starting' page (503)", r.status_code == 503 and b"starting on your Mac" in r.content and b"location.reload" in r.content)
 os.environ.pop("CW_WEBAPP_SECRET")
+# the web app's port refusing the connection altogether (it is restarting): an API read gets JSON with `error` set (never HTML the page
+# cannot parse), a page gets the self-reloading page, and that page stops reloading by itself after a few tries
+_wp = W.WEBAPP_PORT
+_s = socket.socket(); _s.bind(("127.0.0.1", 0)); W.WEBAPP_PORT = _s.getsockname()[1]; _s.close()
+r = hub("GET", "/app/api/live", {"Cookie": f"cw={ck}", "X-CW": ck})
+ok("hub: a refused-connection API read is a 503 JSON with `starting` and `error` set (not HTML)",
+   r.status_code == 503 and "json" in r.headers.get("Content-Type", "") and r.json().get("starting") is True and bool(r.json().get("error")))
+r = hub("GET", "/", {"Cookie": f"cw={ck}", "Accept": "text/html"})
+ok("hub: a refused-connection page is the 'starting' page, and it gives up reloading after a few tries",
+   r.status_code == 503 and "html" in r.headers.get("Content-Type", "") and b"n<6" in r.content)
+W.WEBAPP_PORT = _wp
+r = hub("GET", "/", {"Host": "evil.example", "Cookie": f"cw={ck}"})
+ok("hub: the refusal reply says nosniff", r.status_code == 421 and r.headers.get("X-Content-Type-Options") == "nosniff")
 r = hub("POST", "/app/api/act", {"Cookie": f"cw={ck}", "X-CW": ck, "Content-Type": "application/json"}, data=json.dumps(ACT))
 ok("hub: and the tap works again once the secrets match", r.status_code == 200)
 

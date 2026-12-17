@@ -114,14 +114,15 @@ with sync_playwright() as pw:
             pg.screenshot(path=os.path.join(SHOTS, f"moments_{scheme}.png"), full_page=True)
         MOM = "[...document.querySelectorAll('.moment')].map(e=>e.innerText)"
         before = pg.evaluate(MOM)
-        pg.click(".momx")          # the newest row is shown first (Moments lists S.events newest first), so this clears "Another note"
+        # clear the clear button INSIDE the hedge advice row itself (rows are newest first, so it is not the first one)
+        pg.evaluate("[...document.querySelectorAll('.moment')].find(e=>e.innerText.includes('lock in $3.11')).querySelector('.momx').click()")
         time.sleep(.3)
         gone = [t for t in before if t not in pg.evaluate(MOM)]
         check(f"{scheme}: clearing a Moments row removes just that row", pg.evaluate("document.querySelectorAll('.moment').length") == n0 - 1)
         pg.reload(); pg.evaluate("go('live')"); time.sleep(1.5)
         pg.evaluate("S.events=[{kind:'advice',text:'Hedge Chicago + Las Vegas: lock in $3.11',at:Date.now()/1000},{kind:'alert',text:'Another note',at:Date.now()/1000}];renderLive()")
         after = pg.evaluate(MOM)
-        check(f"{scheme}: a cleared Moments row stays cleared after a reload", len(gone) == 1 and gone[0] not in after and len(after) == len(before) - 1)
+        check(f"{scheme}: a cleared Moments row stays cleared after a reload", len(gone) == 1 and "lock in $3.11" in gone[0] and not any("lock in $3.11" in t for t in after) and any("Another note" in t for t in after) and len(after) == len(before) - 1)
         check(f"{scheme}: no page errors", not errs)
         ctx.close()
     br.close()
