@@ -9850,16 +9850,26 @@ def cps_legs(h, now):
     return out
 
 
+def cps_ensure():
+    """Queue the `combo_post` create-if-missing statements once per open history file, ahead of any write that names the table (the writer runs
+    queued ops in order). Both `cps_write` and `cps_settle` call it: a settle can fire before any row was ever written in this run (first run after
+    the release, a fresh install), and an `update combo_post` with no table logged 'no such table' once per settled combo. Never raises."""
+    try:
+        db = STORE.get("db")
+        if db and CPS["tbl"] is not db:
+            for ddl in CPS_DDL:
+                _mom_put(("sql", ddl, ()))
+            CPS["tbl"] = db
+    except Exception:
+        pass
+
+
 def cps_write(row):
     """Queue one `combo_post` row on the background writer. Refused while the history size guard has the recorders paused. Never raises."""
     try:
         if not dbg_record_ok() or not STORE.get("db"):
             return False
-        db = STORE["db"]
-        if CPS["tbl"] is not db:
-            for ddl in CPS_DDL:
-                _mom_put(("sql", ddl, ()))
-            CPS["tbl"] = db
+        cps_ensure()
         _mom_put(("sql", "insert into combo_post(ts, ticker, day, n_left, n_adj, q_fix, q_post, sale_c, cost_c, fix_sell, post_sell, fix_why, "
                          "post_why, skip, proc) values(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", row))
         now = row[0]
@@ -9926,6 +9936,7 @@ def cps_settle(t, group, v=None):
         if len(CPS["done"]) > CPS["done_cap"]:
             CPS["done"].clear()
         CPS["done"].add(t)
+        cps_ensure()
         _mom_put(("sql", "update combo_post set outcome=?, sold=? where ticker=? and outcome is null", (out, int(group == "cashed"), t)))
     except Exception:
         pass
