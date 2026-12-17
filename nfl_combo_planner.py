@@ -9860,7 +9860,7 @@ def cps_legs(h, now):
                 pre = (h.get("pre_of") or {}).get(tk)
                 if sc and sc.get("state") == "in" and pre is not None and not at_break(sc) \
                         and score_age(ticker_sport(tk) or "", now) <= SL_FEED_AGE:
-                    lp = live_posterior(tk, side, pre, sc, now)
+                    lp = live_posterior(tk, side, pre, sc, now, store=False)    # shadow: reads the shared cache, never writes it
                     if lp and lp.get("mq") is not None:
                         post = lp["p"]
         except Exception:
@@ -30149,6 +30149,25 @@ def _fa_account_ok(log, quiet=False):
         return False
 
 
+CELL_LOG = {"n": 0, "at": 0.0, "every": 1800}
+
+
+def cell_log_due(n, now):
+    """True when the 'cell skip: left out N bets' console line should print: the count changed since the last line, or CELL_LOG['every'] seconds
+    passed with the same count (the pass repeats about every 2 minutes and the line was identical each time). A pass that leaves nothing out
+    resets it, so the next skip prints at once. Log text only: it never changes which bets are left out. Never raises."""
+    try:
+        if not n:
+            CELL_LOG["n"] = 0
+            return False
+        if n != CELL_LOG["n"] or not (0 <= now - CELL_LOG["at"] < CELL_LOG["every"]):
+            CELL_LOG["n"], CELL_LOG["at"] = n, now
+            return True
+        return False
+    except Exception:
+        return bool(n)
+
+
 def _fa_candidates(st, real, now, caut, log, quiet=False):
     """The bets this pass could approve or add, before the size, cap, bankroll and open-bet checks: the fresh draft, or the
     extras on the approved panel, minus what Autopilot's learned numbers and a cautious level's higher bar leave out. None =
@@ -30187,7 +30206,7 @@ def _fa_candidates(st, real, now, caut, log, quiet=False):
             log(f"full auto lessons: left out {len(held)} bet{'' if len(held) == 1 else 's'}")
     try:                                                  # (north-star PR 8) skip-only: a bet from a clearly losing league and bet-type cell is left out
         items, cheld = cell_skip_filter(items, now)
-        if cheld and not quiet:
+        if not quiet and cell_log_due(len(cheld), now):
             log(f"full auto cell skip: left out {len(cheld)} bet{'' if len(cheld) == 1 else 's'} from a losing cell")
     except Exception as err:                              # cannot happen (the filter never raises); if it does, approve nothing this pass
         log("full auto cell skip: nothing approved:", type(err).__name__, err)
@@ -43025,10 +43044,11 @@ def live_post_book(ticker, side, now):
     return bid, ask, (bid + ask) / 2.0
 
 
-def live_posterior(ticker, side, pre, sc, now=None):
+def live_posterior(ticker, side, pre, sc, now=None, store=True):
     """The one live win chance for this pick, or None: {"p", "mid", "mq", "w", "evid", "bid", "ask", "league"}. The model's chance (`_ecs_model`) blended with
     the Kalshi mid and pulled toward the mid by the league's pooled evidence. No model = the mid itself. A game not in play, no score, no fresh two-sided
-    book, the kill switch or any error = None (every reader then keeps its old rule). Cached LVP['ttl'] s."""
+    book, the kill switch or any error = None (every reader then keeps its old rule). Cached LVP['ttl'] s. `store=False` (a measure-only shadow) still
+    reads the cache but never writes or clears the shared one, so a shadow cannot change what the money path finds there."""
     try:
         if not live_post_on():
             return None
@@ -43050,9 +43070,10 @@ def live_posterior(ticker, side, pre, sc, now=None):
         if p is None:
             return None
         out = {"p": float(p), "mid": float(mid), "mq": mq, "w": float(w), "evid": float(evid), "bid": bid, "ask": ask, "league": league}
-        if len(LVP_CACHE) > 3000:
-            LVP_CACHE.clear()
-        LVP_CACHE[k] = (now, out)
+        if store:
+            if len(LVP_CACHE) > 3000:
+                LVP_CACHE.clear()
+            LVP_CACHE[k] = (now, out)
         return out
     except Exception:
         return None
@@ -61688,10 +61709,12 @@ def bp_maintain(now=None):
         return 0
 
 
-def recorder_extreme_rows(now, path, limit, held_events):
+def recorder_extreme_rows(now, path, limit, held_events, entry_keys=None):
     """MEASURE ONLY (shared-pool shadow, `sp_xh_read_rows`): the settled, resolver-labelled (rs 1-4) rows of the recorder's markets whose book was in a
     90-98c or 2-10c band, from a private read-only connection (never the money path's own). `held_events(db)` names the games to drop (the account's own).
-    Read-only: it writes nothing and nothing here trades. [] when the recorder's tables are missing; raises on an unreadable file."""
+    Read-only: it writes nothing and nothing here trades. [] when the recorder's tables are missing; raises on an unreadable file.
+    `entry_keys(bid, ask)` (optional) names the (side, band) pairs a book row could open; the rows are STREAMED and a row is kept only when it is the
+    first for some (market, pair) the caller would count, so memory holds the first rows, not every row (`limit` still bounds the rows scanned)."""
     import sqlite3
     from urllib.parse import quote as _q
     db = sqlite3.connect("file:" + _q(path) + "?mode=ro", uri=True, timeout=3)
@@ -61703,19 +61726,30 @@ def recorder_extreme_rows(now, path, limit, held_events):
         held = held_events(db)
         lo = int(now - BP["keep_days"] * 86400)
         band = "(%s between 15 and 105 or %s between 890 and 990)"
-        rows = db.execute("select k.id, k.ev, k.sp, k.kind, k.result, p.ts, p.bid, p.ask from bp_mkt k join bp_path p on p.m = k.id "
-                          "where k.result is not null and k.rs in (1,2,3,4) and k.first > ? and k.ticker not like 'KXMVE%' and p.bid > 0 and p.ask >= p.bid "
-                          "and (" + band % ("p.ask", "p.ask") + " or " + band % ("p.bid", "p.bid") + ") order by k.id, p.ts limit ?", (lo, limit)).fetchall()
+        cur = db.execute("select k.id, k.ev, k.sp, k.kind, k.result, p.ts, p.bid, p.ask from bp_mkt k join bp_path p on p.m = k.id "
+                         "where k.result is not null and k.rs in (1,2,3,4) and k.first > ? and k.ticker not like 'KXMVE%' and p.bid > 0 and p.ask >= p.bid "
+                         "and (" + band % ("p.ask", "p.ask") + " or " + band % ("p.bid", "p.bid") + ") order by k.id, p.ts limit ?", (lo, limit))
+        rows, seen, scanned, last = [], set(), 0, None
+        for r in cur:
+            scanned += 1
+            last = r[0]
+            if r[1] in held:
+                continue
+            if entry_keys is not None:
+                new = {(r[0],) + k for k in entry_keys(r[6], r[7])} - seen
+                if not new:
+                    continue
+                seen |= new
+            rows.append(r)
     finally:
         db.close()
-    if len(rows) >= limit:
-        last = rows[-1][0]
+    if scanned >= limit:
         rows = [r for r in rows if r[0] != last]
         try:
             console_note(f"extreme-price read hit its {limit}-row limit: markets after id {last} were left out this time (measure only)")
         except Exception:
             pass
-    return [(r[0], r[2], r[3], r[4], r[5], r[6], r[7]) for r in rows if r[1] not in held]
+    return [(r[0], r[2], r[3], r[4], r[5], r[6], r[7]) for r in rows]
 
 
 # ---- exit_shadow: old (today's rules) vs new (Smart Buy) for every candidate, for later calibration
@@ -65067,6 +65101,21 @@ def sp_xh_fee_c(p):
     return math.ceil(round(10 * FEE_RATE * p * (1 - p) * 100, 6)) / 10.0
 
 
+def sp_xh_entries(bid, ask):
+    """PURE. [(side, price, band)] for one book row (whole tenths of a cent): every (side, band) whose bought contract costs 90-98c or 2-10c.
+    [] for a missing, crossed or unusable book. The ONE place the bands are applied: `sp_xh_cells_from_rows` counts the first row of each (market, side,
+    band), and the reader keeps only rows that could be such a first row."""
+    if not bid or not ask or bid <= 0 or ask < bid or ask >= 1000:
+        return []
+    out = []
+    for side, price in (("yes", ask / 1000.0), ("no", 1 - bid / 1000.0)):
+        c = int(round(price * 100))
+        for band, (lo, hi) in SP_XH_BANDS.items():
+            if lo <= c <= hi:
+                out.append((side, price, band))
+    return out
+
+
 def sp_xh_cells_from_rows(rows, now=None, min_n=None, min_days=None):
     """PURE. MEASURE ONLY: the extreme-price hold-to-settlement shadow. `rows` = (m, league, cat, result, ts, bid, ask) for recorded markets with a resolver label,
     bid and ask in whole tenths of a cent (`BP_SCALE`), ordered by (m, ts). For each market and each side of the book, the FIRST row where the contract that
@@ -65080,24 +65129,23 @@ def sp_xh_cells_from_rows(rows, now=None, min_n=None, min_days=None):
     for r in rows or []:
         try:
             m, lg, cat, res, ts, bid, ask = r
-            if res not in (0, 1) or isinstance(res, bool) or not bid or not ask or bid <= 0 or ask < bid or ask >= 1000:
+            if res not in (0, 1) or isinstance(res, bool):
                 continue
             lg, cat = str(lg or "").lower(), str(cat or "other").lower()
             if not SP_LEAGUE.match(lg) or not SP_LEAGUE.match(cat):
                 continue
-            for side, price, won in (("yes", ask / 1000.0, res == 1), ("no", 1 - bid / 1000.0, res == 0)):
-                c = int(round(price * 100))
-                for band, (lo, hi) in SP_XH_BANDS.items():
-                    if not lo <= c <= hi or (m, side, band) in seen:
-                        continue
-                    seen.add((m, side, band))
-                    x = 100.0 * (1 if won else 0) - 100.0 * price - sp_xh_fee_c(price)
-                    k = g.setdefault((lg, cat, band, side), {"n": 0, "wins": 0, "s": 0.0, "q": 0.0, "d": set()})
-                    k["n"] += 1
-                    k["wins"] += 1 if won else 0
-                    k["s"] += x
-                    k["q"] += x * x
-                    k["d"].add(int(ts // 86400))
+            for side, price, band in sp_xh_entries(bid, ask):
+                if (m, side, band) in seen:
+                    continue
+                seen.add((m, side, band))
+                won = res == 1 if side == "yes" else res == 0
+                x = 100.0 * (1 if won else 0) - 100.0 * price - sp_xh_fee_c(price)
+                k = g.setdefault((lg, cat, band, side), {"n": 0, "wins": 0, "s": 0.0, "q": 0.0, "d": set()})
+                k["n"] += 1
+                k["wins"] += 1 if won else 0
+                k["s"] += x
+                k["q"] += x * x
+                k["d"].add(int(ts // 86400))
         except Exception:
             continue
     out = []
@@ -65128,7 +65176,7 @@ def sp_xh_read_rows(now, path=None, limit=300000):
     path = path or STORE.get("path")
     if not path or not os.path.exists(path):
         return []
-    return recorder_extreme_rows(now, path, limit, sp_xh_held_events)
+    return recorder_extreme_rows(now, path, limit, sp_xh_held_events, lambda bid, ask: [(s_, b_) for s_, _, b_ in sp_xh_entries(bid, ask)])
 
 
 def sp_xhold_cells(now, path=None):
@@ -65298,10 +65346,11 @@ def sp_key_state():
         os.close(fd)
 
 
-def sp_transport(conf=None):
+def sp_transport(conf=None, write=True):
     """(ok, tx) for the pool's git. An https or folder pool, or an ssh pool with NO key file here: (True, {}) = exactly the old behaviour. An ssh pool
     with the invite's key file: tx carries the ssh command (this key only, pinned GitHub host key, no ssh config, no agent, no prompts). A key file that
-    is unusable: (False, {}) = nothing is sent or fetched (fail closed, never a silent fall back to some other login)."""
+    is unusable: (False, {}) = nothing is sent or fetched (fail closed, never a silent fall back to some other login).
+    `write=False` (a read path such as the Settings card) never creates or rewrites the pinned `known_hosts` file: the verdict is the same, only the file is left alone."""
     try:
         conf = conf or sp_conf()
         if not SP_SSH_REMOTE.match(conf["remote"]):
@@ -65326,7 +65375,7 @@ def sp_transport(conf=None):
                 cur = f.read(2000)
         except OSError:
             pass
-        if cur != SP_GH_HOST:
+        if cur != SP_GH_HOST and write:
             _fw_write_private(kh + ".new", SP_GH_HOST.encode("ascii"))
             os.replace(kh + ".new", kh)
         import shlex
@@ -65485,8 +65534,27 @@ def sp_invite_apply(text):
     (two processes can overlap for a moment: the old and the new web app during a restart). The only caller is the web app's local-only
     `friend_pool_invite` action (the watcher loop, the sync and the phone never call it), so this is belt and braces. A second save while one runs is
     refused, never queued. A lock file that can't be opened safely refuses the save (nothing changed); a platform with no `fcntl` keeps the thread lock."""
-    if not SP_INVITE_LOCK.acquire(blocking=False):
+    fd, why = _sp_save_take()
+    if why == "busy":
         return False, SP_BUSY_MSG
+    if why:
+        print("shared pool: invite not saved (lock unavailable)", flush=True)
+        return False, "Couldn't save the invite on this Mac. Nothing was changed."
+    try:
+        return _sp_invite_apply(text)
+    finally:
+        _sp_save_drop(fd)
+
+
+def _sp_save_take(wait=0.0):
+    """Take BOTH layers of the shared-pool save lock (the thread lock and the file lock `combo_sharedpool.lock`): (fd, "") when held (give it back with
+    `_sp_save_drop(fd)`), (None, "busy") when another save holds it (after waiting up to `wait` seconds), (None, "unavailable") when the lock file can't be
+    opened safely. A platform with no `fcntl` keeps the thread lock alone (fd None, "")."""
+    end = time.time() + max(0.0, wait)
+    while not SP_INVITE_LOCK.acquire(blocking=False):
+        if time.time() >= end:
+            return None, "busy"
+        time.sleep(0.05)
     fd = None
     try:
         try:
@@ -65495,24 +65563,42 @@ def sp_invite_apply(text):
         except ImportError:
             fcntl = None
         if fcntl is not None:
-            try:
-                fd = os.open(os.path.join(HERE, "combo_sharedpool.lock"), os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0), 0o600)
-                if not _stat.S_ISREG(os.fstat(fd).st_mode):
-                    raise OSError("lock is not a normal file")
-                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except BlockingIOError:
-                return False, SP_BUSY_MSG
-            except OSError:
-                print("shared pool: invite not saved (lock unavailable)", flush=True)
-                return False, "Couldn't save the invite on this Mac. Nothing was changed."
-        return _sp_invite_apply(text)
-    finally:
+            while True:
+                try:
+                    fd = os.open(os.path.join(HERE, "combo_sharedpool.lock"), os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0), 0o600)
+                    if not _stat.S_ISREG(os.fstat(fd).st_mode):
+                        raise OSError("lock is not a normal file")
+                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except BlockingIOError:
+                    if fd is not None:
+                        os.close(fd)
+                        fd = None
+                    if time.time() >= end:
+                        raise
+                    time.sleep(0.05)
+    except BlockingIOError:
+        SP_INVITE_LOCK.release()
+        return None, "busy"
+    except OSError:
         if fd is not None:
             try:
-                os.close(fd)                       # closing drops the flock
+                os.close(fd)
             except OSError:
                 pass
         SP_INVITE_LOCK.release()
+        return None, "unavailable"
+    return fd, ""
+
+
+def _sp_save_drop(fd):
+    """Give back what `_sp_save_take` took (closing the file drops its flock)."""
+    if fd is not None:
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+    SP_INVITE_LOCK.release()
 
 
 def _sp_fd_ok():
@@ -65909,7 +65995,7 @@ def sp_view(now=None):
         # the saved `problem` text, which lingers until the next sync and would keep the box up after a good save), and only for an ssh pool (a key means nothing to an
         # https or folder pool).
         ssh_pool = bool(SP_SSH_REMOTE.match(conf["remote"]))
-        need_invite = (not linked) or (ssh_pool and (sp_key_state() == "bad" or sp_transport(conf)[1].get("why") == "pool key missing"))
+        need_invite = (not linked) or (ssh_pool and (sp_key_state() == "bad" or sp_transport(conf, write=False)[1].get("why") == "pool key missing"))
         why = r.get("why") if r.get("ok") is False and isinstance(r.get("why"), str) else ""
         if not on:
             text = "Sharing is off: nothing leaves this computer and the other planners' numbers are not used."
@@ -66538,22 +66624,28 @@ def pp_phone_set(on, local):
 def _pp_write_conf(pub, tool):
     """Put the public key (and the app-found tool and the key's standard path) into combo_sharedpool.json, keeping every other field. False if that file is unreadable junk."""
     path = os.path.join(HERE, "combo_sharedpool.json")
-    d = {}
-    if os.path.lexists(path):
-        d = load_json(path, None)
-        if not isinstance(d, dict):
-            return False
-    d["analyst_pubkey"] = pub
+    fd, why = _sp_save_take(wait=5.0)      # the invite save rewrites this same file under this lock: read-modify-write only while holding it (never both at once)
+    if why:
+        raise OSError("pool settings are being saved by something else (" + why + ")")
     try:
-        cur = pa_conf()["tool"]
-        if not cur or not _pa_tool_ok(cur, _pa_root()):
+        d = {}
+        if os.path.lexists(path):
+            d = load_json(path, None)
+            if not isinstance(d, dict):
+                return False
+        d["analyst_pubkey"] = pub
+        try:
+            cur = pa_conf()["tool"]
+            if not cur or not _pa_tool_ok(cur, _pa_root()):
+                d["analysis_tool"] = tool
+        except Exception:
             d["analysis_tool"] = tool
-    except Exception:
-        d["analysis_tool"] = tool
-    if not isinstance(d.get("analysis_key"), str) or not d["analysis_key"].strip():
-        d["analysis_key"] = os.path.expanduser(PP_KEY)
-    pp_write_private(path, d)
-    return True
+        if not isinstance(d.get("analysis_key"), str) or not d["analysis_key"].strip():
+            d["analysis_key"] = os.path.expanduser(PP_KEY)
+        pp_write_private(path, d)
+        return True
+    finally:
+        _sp_save_drop(fd)
 
 
 def pp_make_key(local):

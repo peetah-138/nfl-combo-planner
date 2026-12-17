@@ -95,7 +95,7 @@ def b_legs():
     E.leg_score = lambda l: dict(sc)
     E.score_age = lambda sport, now=None: 10
     seen = []
-    E.live_posterior = lambda tk, side, pre, s, now=None: (seen.append((tk, side, pre)), {"p": 0.8 if tk == LAL else 0.7, "mq": 0.8})[1]
+    E.live_posterior = lambda tk, side, pre, s, now=None, **kw: (seen.append((tk, side, pre)), {"p": 0.8 if tk == LAL else 0.7, "mq": 0.8})[1]
     h = hold()
     out = E.cps_legs(h, NOW)
     ok("B a live win pick with a model posterior is adjusted; each leg is asked with its own side and pregame chance",
@@ -104,7 +104,7 @@ def b_legs():
     ok("B a posterior with no model in it is not used", E.cps_legs(h, NOW) == [(0.7, None), (0.64, None)])
     E.live_posterior = lambda *a, **k: None
     ok("B no posterior = left alone", E.cps_legs(h, NOW) == [(0.7, None), (0.64, None)])
-    E.live_posterior = lambda tk, side, pre, s, now=None: {"p": 0.8, "mq": 0.8}
+    E.live_posterior = lambda tk, side, pre, s, now=None, **kw: {"p": 0.8, "mq": 0.8}
     E.score_age = lambda sport, now=None: E.SL_FEED_AGE + 1
     ok("B a stale score feed = left alone", E.cps_legs(h, NOW) == [(0.7, None), (0.64, None)])
     E.score_age = lambda sport, now=None: 10
