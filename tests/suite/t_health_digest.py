@@ -190,6 +190,8 @@ def b_counters():
 def i_samples():
     """(#1377) the per-hour error sample: type name + function name only, up to 3 distinct, display-only, off with the kill switch."""
     reset()
+    E.HD["samp"] = []
+    E.HD["cnt"]["errors"] = 0
     def noisy_fn():
         E.console_note("history: OperationalError: database is locked for key KXABC-123 balance $45.67")
     noisy_fn(); noisy_fn()
@@ -213,6 +215,7 @@ def i_samples():
     E.hd_sample("Bad Type: $9.99 \n", "fn(key=abc)")
     ok("I a label is cut to identifier characters only", all(re.fullmatch(r"[A-Za-z0-9_]{1,40}@[A-Za-z0-9_<>]{1,40}", x) for x in E.HD["samp"]), E.HD["samp"])
     reset()
+    E.HD["samp"] = []
     E.hd_tick(NOW)
     E.hd_sample("KeyError", "f1")
     d = E.hd_tick(NOW + HOUR + 5)
@@ -224,9 +227,10 @@ def i_samples():
     ok("I kill switch on: no row is written (so no sample is kept)", E.hd_tick(NOW + 5 * HOUR) is None)
     saved(None)
     # guard: nothing outside the digest block reads the sample
-    body = "".join(re.findall(r"def (?:hd_\w+|_hd_live|_hd_sink)\(.*?(?=\n\ndef |\n\n\n)", ENG, re.S))
-    outside = ENG.replace(body, "")
-    ok("I record-only guard: no code outside the digest block touches the sample", 'HD["samp"]' not in outside and "hd_sample(" not in outside and "HD_SAMP_MAX" not in outside.replace("HD_SAMP_MAX = 3", ""))
+    lo, hi = ENG.index("HD = {"), ENG.index("def _hours_to(")
+    body, outside = ENG[lo:hi], ENG[:lo] + ENG[hi:]
+    ok("I record-only guard: no code outside the digest block touches the sample",
+       'HD["samp"]' not in outside and "hd_sample(" not in outside and "HD_SAMP_MAX" not in outside, re.findall(r".{30}(?:HD\[.samp.\]|hd_sample\(|HD_SAMP_MAX).{10}", outside))
     ok("I the sample code makes no order, balance, key or account call", not re.search(r"kalshi_send|fetch_account|requests\.|place_order|sell_single", body))
 
 
