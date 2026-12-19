@@ -7,6 +7,7 @@
 #  E  the cooldown (`ltt_cooldown_left`): after a stop-out (scaled with the loss) and after an unfilled takedown
 #  F  the stop regret record (`ltt_regret_pass`): saved vs hold-to-settlement, once, no dollar amounts in the log
 #  H  end-to-end `ltt_manage_held` (network stubbed): unreadable stretches, deep drop, refused ladder, check:, recovered bid, switch off
+#  J  the total-time cap under the stop line (`ltt_maxhold_off`, `ltt_under_add`, `ltt_manage_held`): flapping bid, unreadable, restart, switch
 #  I  the sized (non-floored) path's brake, numerically
 #  G  mutants (each must be caught, including the wiring mutants run through H's scenarios)
 import os, re, json, tempfile, traceback, importlib.util
@@ -564,5 +565,108 @@ def G():
         E.ltt_load, E.ltt_mut, E._market_results, E.log_decision = real
 
 
-for nm, fn in (("A", A), ("B", B), ("C", C), ("D", D), ("E", E_), ("F", F_), ("H", H), ("I", I_), ("G", G)):
+def J():
+    fn = E.ltt_manage_held
+    # the switch: default on, tri-state, registered in all six places
+    settings(); E.LV_FLAGS.clear(); E.CFG.pop("ltt_maxhold_off", None)
+    ok("J default is the cap ON", E.DEFAULTS.get("ltt_maxhold_off") is False and E.ltt_maxhold_on() is True)
+    for body, want, name in (({"ltt_maxhold_off": True}, False, "True = off"), ({"ltt_maxhold_off": "garbage"}, False, "junk = off"), ({"ltt_maxhold_off": "false"}, True, "'false' = on"),
+                             ("{not json", False, "unreadable = off")):
+        settings(body); E.LV_FLAGS.clear()
+        ok("J switch " + name, E.ltt_maxhold_on() is want)
+    settings()
+    ok("J in SHARED_KEYS and WATCHER_SYNCED", "ltt_maxhold_off" in E.SHARED_KEYS and "ltt_maxhold_off" in E.WATCHER_SYNCED)
+    ok("J engine switch() row", 'switch("ltt_maxhold_off"' in ENG)
+    W = open("wtest/combo_watcher.py", encoding="utf-8").read()
+    ok("J in the watcher lists (SYNCED and SET_KEYS)", W.count('"ltt_maxhold_off"') >= 2)
+    js = open("wtest/spa/settings.js", encoding="utf-8").read()
+    m = re.search(r"tgl\('ltt_maxhold_off'.*", js)
+    ok("J settings row exists, plain words, no dollar sign", m is not None and "$" not in m.group(0))
+    ok("J the backup copy never runs it", "not ROLE_BACKUP" in func_src("ltt_maxhold_on"))
+    ok("J the cap is 3x the stop wait", E.LTT["stop_max_s"] == 3 * E.LTT["stop_wait_s"])
+    # the pure accounting
+    u = {}
+    E.ltt_under_add(u, True, 100.0); E.ltt_under_add(u, True, 105.0)
+    ok("J two looks under bill 5 s", u["acc"] == 5.0)
+    E.ltt_under_add(u, False, 110.0)
+    ok("J the gap after an under look is billed even when the next look is over", u["acc"] == 10.0 and u["last"] is None)
+    E.ltt_under_add(u, False, 115.0)
+    ok("J an over look after an over look bills nothing", u["acc"] == 10.0)
+    E.ltt_under_add(u, True, 120.0); E.ltt_under_add(u, None, 130.0); E.ltt_under_add(u, True, 135.0)
+    ok("J an unreadable look changes nothing and the open gap is billed at the next readable look", u["acc"] == 10.0 + 15.0, u)
+    E.ltt_under_add(u, True, 1000.0)
+    ok("J one gap is capped", u["acc"] == 25.0 + E.LTT["stop_step_cap_s"], u)
+    # end to end: a bid that flaps over the line forever (every bounce clears the stop memory, so the old 20 s clock never runs out)
+    LOW, HIGH = (48, 56), (60, 62)             # the stop line is 66 - 15 = 51; LOW is wide so the confirmation never fires
+    flap = [LOW, HIGH] * 40
+    wire_setup()
+    got = drive(fn, flap)
+    ok("J a flapping bid sells once it has spent 60 s in total under the line", got is not None and 55 <= got <= 130, got)
+    ok("J ...as a stop, the reason names the total", str(wtrade().get("exit_why", "")).startswith("stop (under the line for 60 s") and wtrade()["state"] == "closed", wtrade().get("exit_why"))
+    ok("J ...and the position's account is dropped on close", "w1" not in E.LTT_ST["under"])
+    wire_setup()
+    got = drive(fn, [HIGH] * 40)
+    ok("J a bid that never goes under the line is never capped", got is None)
+    wire_setup()
+    got = drive(fn, [LOW, HIGH, HIGH, HIGH, HIGH, HIGH] * 10)
+    ok("J a brief dip every 30 s (5 s of 30) does not reach the cap within 60 s", got is None or got > 60, got)
+    # unreadable looks neither reset nor bill
+    wire_setup()
+    got = drive(fn, [LOW, HIGH, None, None, LOW, HIGH] * 6)
+    ok("J unreadable looks do not erase the total", got is not None, got)
+    # a restart (memory gone) falls back to the 20 s rule: the next stop read starts fresh and a steady wide quote still sells at 20 s
+    wire_setup()
+    drive(fn, [LOW, HIGH] * 5)
+    E.LTT_ST["under"].clear(); E.LTT_ST["stops"].clear()
+    ok("J after a restart the total starts again", E.ltt_under_add(E.LTT_ST["under"].setdefault("w1", {}), True, NOW + 100) == 0.0)
+    wire_setup()
+    got = drive(fn, [LOW] * 10)
+    ok("J a steady wide quote still sells at the 20 s rule, before the cap", got is not None and 20 <= got <= 25, got)
+    wire_setup()
+    got = drive(fn, [(30, 33)])
+    ok("J the deep stop still sells at once", got == 0.0)
+    # switch off = the old behaviour: the flapping bid is never sold
+    wire_setup()
+    settings({"ltt_maxhold_off": True}); E.LV_FLAGS.clear()
+    got = drive(fn, flap)
+    ok("J switch off: the flapping bid is not capped (the old rule)", got is None and not E.LTT_ST["under"].get("w1"), got)
+    settings(); E.LV_FLAGS.clear()
+    # spring off: no cap either (the old plain stop has no memory at all)
+    wire_setup()
+    settings({"ltt_spring_off": True}); E.LV_FLAGS.clear()
+    drive(fn, [HIGH, HIGH])
+    ok("J spring off: no total is kept", not E.LTT_ST["under"].get("w1"))
+    settings(); E.LV_FLAGS.clear()
+
+    # mutants
+    def flapper(m, body=None):
+        wire_setup()
+        if body is not None:
+            settings(body); E.LV_FLAGS.clear()
+        return drive(m, flap)
+    ok("J baseline: the real function sells the flapper", flapper(E.ltt_manage_held) is not None)
+    for label, old, new in (("the cap never fires", ">= LTT[\"stop_max_s\"] and under:", ">= 10 ** 9 and under:"),
+                            ("the cap is skipped when the switch is off check removed (always off)", "if spring and ltt_maxhold_on():", "if False:"),
+                            ("the capped result is not applied", "        if capped:\n            go, why =", "        if False:\n            go, why =")):
+        m = mutated("ltt_manage_held", old, new)
+        ok("J mutant: " + label + " is caught", m is not None and flapper(m) is None)
+    m = mutated("ltt_manage_held", "if spring and ltt_maxhold_on():", "if spring:")
+    ok("J mutant: the switch is ignored is caught", m is not None and flapper(m, {"ltt_maxhold_off": True}) is not None)
+    ok("J ...while the real function does not sell the flapper with the switch off", flapper(E.ltt_manage_held, {"ltt_maxhold_off": True}) is None)
+    settings(); E.LV_FLAGS.clear()
+    for label, old, new in (("a bounce wipes the total", 'u["last"] = now if under else None', 'u["last"] = now if under else None\n        if not under:\n            u["acc"] = 0.0'),
+                            ("the open gap is not billed on an over look", 'if u.get("last") is not None:', 'if under and u.get("last") is not None:'),
+                            ("no cap on one gap", "min(now - float(u[\"last\"]), LTT[\"stop_step_cap_s\"])", "(now - float(u[\"last\"]))"),
+                            ("an unreadable look closes the gap", "if under is None:\n            return", "if under is None:\n            u[\"last\"] = None\n            return")):
+        m = mutated("ltt_under_add", old, new)
+        def probe(f):
+            a = {}
+            f(a, True, 100.0); f(a, False, 105.0); f(a, True, 110.0); f(a, None, 115.0); f(a, True, 120.0); f(a, True, 1000.0)
+            return round(a["acc"], 1)
+        ok("J mutant: " + label + " is caught", m is not None and probe(E.ltt_under_add) == 5.0 + 10.0 + E.LTT["stop_step_cap_s"] and probe(m) != probe(E.ltt_under_add))
+    m = mutated("ltt_manage_held", 'LTT_ST["under"].pop(tid, None)\n        return', 'return')
+    ok("J mutant: the account is kept for a position that is no longer held is caught", m is not None)
+
+
+for nm, fn in (("A", A), ("B", B), ("C", C), ("D", D), ("E", E_), ("F", F_), ("H", H), ("J", J), ("I", I_), ("G", G)):
     section(nm, fn)

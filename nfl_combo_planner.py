@@ -50,6 +50,7 @@ CFG = {
     "look_ahead_off": False,      # KILL SWITCH for look-ahead (MONEY, widens what full auto may see). Default False = on: in the evening (after 4 PM Pacific) and overnight, full auto may also buy single bets on the NEXT panel day's games (up to 24 hours past the 4 AM change), through the same gates, limits and caps as today's bets plus a two-sided Kalshi book, a recent sportsbook line and a share-of-cap limit of their own. True, junk or unreadable = today's games only.
     "ltt_sizing_off": False,      # KILL SWITCH for evidence-scaled sizing of live entries (LTT) and resting sells (RTS) (MONEY). Default False = stake, count and pacing scale with the pooled evidence (small from day one); True, junk or unreadable = the old fixed shares.
     "ltt_spring_off": False,      # KILL SWITCH for the live entry trade (LTT) spring (MONEY): the brake moves on every closed live trade (pooled per strategy, recent window, recovers, never to zero), the stop confirms on fresh reads and ignores a momentary wide or stale quote (bounded), sells in a short passive-then-aggressive IOC ladder with a short retry, a per-ticker cooldown after a stop-out (scales with the loss) or an unfilled takedown, and stop regret is recorded. Default False = on. True, junk or unreadable = the old behaviour (halving per 30 closed trades, one-try IOC stop, no cooldown).
+    "ltt_maxhold_off": False,     # KILL SWITCH for the live entry trade's total-time cap under the stop line (MONEY). Default False = on: a live trade whose bid has spent `stop_max_s` (60 s) IN TOTAL under the stop line, across any number of bounces back over it, sells at the next look. True, junk or unreadable = the old rule (the 20 s clock restarts after every bounce).
     "friend_auto_off": False,   # KILL SWITCH for the friend first-run wizard's Full auto start (MONEY): default False = the wizard may turn Full auto on, after the risk tick, on a fresh friend install, with the friend's own small limits. True, junk or an unreadable settings file = the wizard saves the limits but leaves Full auto OFF.
     "fast_score_off": False,      # KILL SWITCH for the fast feed spring (#1215; MONEY timing only). Default False = on: late, close and held games get live scores and order books read every 2.5-5 s instead of the normal pace. True, junk or an unreadable settings file = the old cadence everywhere. It changes no price, age limit, confirmation or gate.
     "cell_skip_off": False,   # KILL SWITCH for the cell skip (MONEY, skip-only): default False = Full auto leaves out a new bet from a league and bet-type cell (combo or single) whose own settled record after fees is clearly negative (20+ bets, a day-clustered one-sided 95% upper bound under -2%), apart from a small share that still goes through so the cell can recover. True, junk or an unreadable settings file = off = exactly the old behaviour.
@@ -350,7 +351,7 @@ PRIMARY_SPORTS = ("nfl", "nba", "nhl", "ncaaf")        # on the sport picker; th
 def sport_rule(ticker, key, default):
     """A betting rule for the sport this pick is in (e.g. soccer's draw-aware thresholds)."""
     return (LEAGUES.get(ticker_sport(ticker)) or LG()).get(key, default)
-SHARED_KEYS = ("fast_score_off", "friend_auto_off", "fullslate", "look_ahead_off", "ltt_sizing_off", "ltt_spring_off", "pooled_gate_off", "hedge_share_off", "kalshi_key_id", "odds_key", "bankroll", "auto_cash", "cash_every", "ride", "tp_follow", "tp_auto", "tp_ladder", "watcher_code", "auto_sell", "auto_cap", "flex_sell", "flex_learn", "flex_backstop", "auto_hedge", "hedge_cap", "prefer_hedge", "size_auto", "notify_value", "notify_price", "notify_cash", "notify_news", "killer_mode", "maker_mode", "hub_ui", "refresh_secs", "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "panel_live", "line_model", "tp_v2", "panel_rank_dollars", "idea_bar_strict", "smart_buy_gate", "ideas_shown", "knobs_live", "learned_guards", "mkt_hold", "stop_loss_mode", "overlap_guard", "overlap_n", "overlap_pct", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "resting_take_profit", "resting_all_off", "hold_veto_live", "slate_manage_live", "refused_tol_off", "dd_split_gate", "dd_split_gate_off", "slate_feed_off", "slate_manage_live_off", "live_posterior_off", "live_cut_off", "sell_retry_spring_off", "bars_spring_off", "profit_line_off", "harvest_evidence_off", "single_nudge_off", "evidence_pacing_off", "cell_skip_off", "combo_edge_off", "fresh_sell_off", "audit_trail_off", "balance_prio_off", "bal_share_off", "guard_merge_off", "guard_share_off", "shared_pool_off", "pool_analysis_off", "pool_analysis_host", "thin_edge_record_off", "crypto_rec_off", "altcrypto_rec_off", "xvenue_rec_off", "soccer_fwd_off", "combo_post_rec_off", "dbguard_off", "health_digest_off", "pool_panel_off")
+SHARED_KEYS = ("fast_score_off", "friend_auto_off", "fullslate", "look_ahead_off", "ltt_sizing_off", "ltt_spring_off", "ltt_maxhold_off", "pooled_gate_off", "hedge_share_off", "kalshi_key_id", "odds_key", "bankroll", "auto_cash", "cash_every", "ride", "tp_follow", "tp_auto", "tp_ladder", "watcher_code", "auto_sell", "auto_cap", "flex_sell", "flex_learn", "flex_backstop", "auto_hedge", "hedge_cap", "prefer_hedge", "size_auto", "notify_value", "notify_price", "notify_cash", "notify_news", "killer_mode", "maker_mode", "hub_ui", "refresh_secs", "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "panel_live", "line_model", "tp_v2", "panel_rank_dollars", "idea_bar_strict", "smart_buy_gate", "ideas_shown", "knobs_live", "learned_guards", "mkt_hold", "stop_loss_mode", "overlap_guard", "overlap_n", "overlap_pct", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "resting_take_profit", "resting_all_off", "hold_veto_live", "slate_manage_live", "refused_tol_off", "dd_split_gate", "dd_split_gate_off", "slate_feed_off", "slate_manage_live_off", "live_posterior_off", "live_cut_off", "sell_retry_spring_off", "bars_spring_off", "profit_line_off", "harvest_evidence_off", "single_nudge_off", "evidence_pacing_off", "cell_skip_off", "combo_edge_off", "fresh_sell_off", "audit_trail_off", "balance_prio_off", "bal_share_off", "guard_merge_off", "guard_share_off", "shared_pool_off", "pool_analysis_off", "pool_analysis_host", "thin_edge_record_off", "crypto_rec_off", "altcrypto_rec_off", "xvenue_rec_off", "soccer_fwd_off", "combo_post_rec_off", "dbguard_off", "health_digest_off", "pool_panel_off")
 
 
 def next_league():
@@ -14311,7 +14312,7 @@ def autosell_pass():
 # ---- the Raspberry Pi watcher (see watcher/combo_watcher.py) ----
 NTFY = "https://ntfy.sh"
 WATCHER_SYNCED = ("fast_score_off", "friend_auto_off", "hedge_share_off", "bankroll", "ride", "tp_follow", "tp_auto", "tp_ladder", "refresh_secs", "auto_sell", "auto_cap",
-                  "flex_sell", "flex_learn", "flex_backstop", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "fullslate", "look_ahead_off", "ltt_sizing_off", "ltt_spring_off", "pooled_gate_off", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "resting_take_profit", "resting_all_off", "hold_veto_live", "slate_manage_live", "refused_tol_off", "dd_split_gate", "dd_split_gate_off", "slate_feed_off", "slate_manage_live_off", "live_posterior_off", "live_cut_off", "sell_retry_spring_off", "bars_spring_off", "profit_line_off", "harvest_evidence_off", "single_nudge_off", "evidence_pacing_off", "cell_skip_off", "combo_edge_off", "fresh_sell_off", "audit_trail_off", "balance_prio_off", "bal_share_off", "guard_merge_off", "guard_share_off", "shared_pool_off", "pool_analysis_off", "pool_analysis_host", "thin_edge_record_off", "crypto_rec_off", "altcrypto_rec_off", "xvenue_rec_off", "soccer_fwd_off", "combo_post_rec_off", "dbguard_off", "health_digest_off", "pool_panel_off", "learned_guards", "mkt_hold",
+                  "flex_sell", "flex_learn", "flex_backstop", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "fullslate", "look_ahead_off", "ltt_sizing_off", "ltt_spring_off", "ltt_maxhold_off", "pooled_gate_off", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "resting_take_profit", "resting_all_off", "hold_veto_live", "slate_manage_live", "refused_tol_off", "dd_split_gate", "dd_split_gate_off", "slate_feed_off", "slate_manage_live_off", "live_posterior_off", "live_cut_off", "sell_retry_spring_off", "bars_spring_off", "profit_line_off", "harvest_evidence_off", "single_nudge_off", "evidence_pacing_off", "cell_skip_off", "combo_edge_off", "fresh_sell_off", "audit_trail_off", "balance_prio_off", "bal_share_off", "guard_merge_off", "guard_share_off", "shared_pool_off", "pool_analysis_off", "pool_analysis_host", "thin_edge_record_off", "crypto_rec_off", "altcrypto_rec_off", "xvenue_rec_off", "soccer_fwd_off", "combo_post_rec_off", "dbguard_off", "health_digest_off", "pool_panel_off", "learned_guards", "mkt_hold",
                   "auto_hedge", "hedge_cap", "prefer_hedge", "notify_value", "notify_price", "notify_cash", "notify_news",
                   "killer_mode", "maker_mode", "accept_pct", "size_min", "size_max", "budget", "include_live", "live_min",
                   "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "panel_live", "line_model",
@@ -18825,6 +18826,7 @@ def settings_page(all_games, days, counts):
                         + switch("look_ahead_off", "Turn OFF look-ahead (otherwise, in the evening and overnight, full auto may also buy single bets on tomorrow's games when their prices and sportsbook lines look good; they use a small share of the daily cap of their own and every limit stays the same)")
                         + switch("ltt_sizing_off", "Turn OFF evidence-scaled sizing of live entries and resting sells (otherwise their stake, count and pacing start small and grow or shrink with the pooled record; every limit, floor and Pause stays the same)")
                         + switch("ltt_spring_off", "Turn OFF the live entry trade spring (otherwise a losing streak shrinks live entries trade by trade and a win lets them recover, the stop waits for a second fresh read and sells in short steps instead of one try, a market that just stopped out or went unfilled rests for a while, and what each stop saved or cost is recorded; every limit, floor and Pause stays the same)")
+                        + switch("ltt_maxhold_off", "Turn OFF the total-time cap on the live stop (otherwise a live bet whose price has spent 60 seconds in total under its stop line, even if it bounced back over the line in between, is sold; the 30c deep stop, the sale steps and the retry timing are unchanged)")
                         + switch("friend_auto_off", "Turn OFF the friend setup's Full auto start (otherwise the first-run wizard on a new friend install may turn Full auto on after the risk tick, inside the friend's own small limits)")
                         + switch("fast_score_off", "Turn OFF the fast live feed (otherwise scores and Kalshi prices are read every 2.5 to 5 seconds in the last minutes of a close game and for games where you hold a bet; turned off, the normal pace is back. It never changes a price, a limit or a safety check)")
                         + switch("cell_skip_off", "Turn OFF skipping losing bet types (otherwise Full auto leaves out new bets from a league and bet type, such as NBA combos, whose own settled record after fees is clearly negative; a small share still goes through so it can recover)")
@@ -63359,10 +63361,10 @@ LTT = {"every": 5.0, "flag_every": 5.0, "rest_secs": 45.0, "margin_c": 3.0, "tic
        "doubt_wait": 6 * 3600.0, "chk_reads": 5, "chk_wait": 900.0, "scan_tries": 3, "file": None, "threads": [], "stop": None,
        # (spring, kill switch `ltt_spring_off`) the live brake window, the stop's confirmation and ladder, the entry spread cap, the cooldowns
        "brake_n": 12, "brake_s": 3 * 86400.0, "brake_per": 3.0, "brake_max": 3.0, "explore_frac": 0.03, "entry_spread_c": 4.0, "book_age": 3,
-       "stop_need": 2, "stop_gap": 3.5, "stop_spread_c": 5.0, "stop_wait_s": 20.0, "stop_deep_c": 30.0, "stop_retry_s": 6.0, "step_wait": 2.0,
+       "stop_need": 2, "stop_gap": 3.5, "stop_spread_c": 5.0, "stop_wait_s": 20.0, "stop_max_s": 60.0, "stop_step_cap_s": 30.0, "stop_deep_c": 30.0, "stop_retry_s": 6.0, "step_wait": 2.0,
        "pass_min_spread_c": 3, "step_down_c": 2, "step_max_c": 4, "cd_base": 300.0, "cd_per_loss": 2400.0, "cd_cap": 3600.0, "cd_day_cap": 7200.0,
        "unf_base": 60.0, "unf_cap": 600.0, "unf_window": 1800.0, "regret_every": 300.0, "regret_days": 12}
-LTT_ST = {"flag": (0.0, False), "ev": {}, "holds": {}, "stops": {}, "regret_at": 0.0, "errors": 0, "err_by": {}, "last": 0.0, "bad_logged": False, "pend": {}}
+LTT_ST = {"flag": (0.0, False), "ev": {}, "holds": {}, "stops": {}, "under": {}, "regret_at": 0.0, "errors": 0, "err_by": {}, "last": 0.0, "bad_logged": False, "pend": {}}
 LTT_LOCK = threading.Lock()          # guards ONLY the small state file's read-change-write; never held across a Kalshi call
 LTT_FILE = os.path.join(HERE, "combo_live_trade.json")
 
@@ -63420,6 +63422,31 @@ def ltt_spring_on():
         return bool(lv_flag("ltt_spring_off")) and not ROLE_BACKUP
     except Exception:
         return False
+
+
+def ltt_maxhold_on():
+    """The kill switch `ltt_maxhold_off` (default False = on): True when the total-time cap under the stop line may sell. Killed, junk or an unreadable settings
+    file read False = the old rule (the 20 s clock restarts after every bounce). The backup copy never runs it. Never raises."""
+    try:
+        return kill_allows("ltt_maxhold_off") is True and not ROLE_BACKUP
+    except Exception:
+        return False
+
+
+def ltt_under_add(u, under, now):
+    """PURE (changes `u`, {acc, last}). Total seconds a position's readable bid has spent under its stop line, kept across bounces back over it. Sample and hold:
+    a look that found the bid under the line bills the time until the NEXT readable look (whether that look finds it under or over), one gap capped at
+    `stop_step_cap_s` so a quiet stretch with no looks is not billed in full. `under` True/False: close the open gap, then open a new one only when True.
+    `under` None (an unreadable book): nothing changes, the gap stays open. Returns the total."""
+    try:
+        if under is None:
+            return float(u.get("acc", 0.0))
+        if u.get("last") is not None:
+            u["acc"] = float(u.get("acc", 0.0)) + max(0.0, min(now - float(u["last"]), LTT["stop_step_cap_s"]))
+        u["last"] = now if under else None
+        return float(u.get("acc", 0.0))
+    except Exception:
+        return 0.0
 
 
 def _ltt_recent(t, now):
@@ -64559,6 +64586,7 @@ def ltt_manage_held(tid, now):
     is sold during Pause or an account cooldown or while another path is working on the market. Unknown = 'check'."""
     tr = ltt_load()["trades"].get(tid)
     if not tr or tr.get("state") != "held":
+        LTT_ST["under"].pop(tid, None)
         return
     tk = tr["ticker"]
     if trading_paused() or not can_trade() or acct_cooldown_left() > 0:
@@ -64576,6 +64604,12 @@ def ltt_manage_held(tid, now):
     sc = leg_score({"ticker": tk, "side": "yes"}) or {}
     snap = [sc.get("me"), sc.get("opp")] if sc else None
     act, why = ltt_exit_decide(tr, bid_c, snap, now)
+    capped = False
+    if spring and ltt_maxhold_on():
+        # total time under the stop line survives every bounce back over it (in memory only: after a restart it starts again, and the 20 s rule still holds)
+        under = None if bid_c is None else bool(act == "sell" and why == "stop")
+        if ltt_under_add(LTT_ST["under"].setdefault(tid, {}), under, now) >= LTT["stop_max_s"] and under:
+            capped = True
     if spring and bid_c is not None and not (act == "sell" and why == "stop"):
         LTT_ST["stops"].pop(tid, None)                          # a READABLE bid back over the stop line: the confirmation starts over (an unreadable read never clears it)
         mem = None
@@ -64590,6 +64624,8 @@ def ltt_manage_held(tid, now):
         mem = LTT_ST["stops"].setdefault(tid, {})
         mem["bid"] = bid_c                                      # the last readable quote, for the blind sale above
         go, why = ltt_stop_gate(mem, bid_c, ask_c, float(tr["entry_c"]), now)
+        if capped:
+            go, why = True, "stop (under the line for %d s in total)" % int(LTT["stop_max_s"])
         if not go:
             return
     try:
@@ -64640,6 +64676,7 @@ def ltt_manage_held(tid, now):
                 extra["stop_post"] = None
         ltt_set(tid, state="closed", pl=round(pl, 2), exit_c=info.get("bid_c") or bid_c, **extra)
         LTT_ST["stops"].pop(tid, None)
+        LTT_ST["under"].pop(tid, None)
         _set_items(tr["day"], "real#lt", {tid: {"result": "won" if pl > 0 else "lost", "pl": round(pl, 2), "pl_acc": 0, "sold_at": int(now)}})
         ltt_tally_add(tr, pl)
     else:
