@@ -29826,11 +29826,44 @@ def _fa_at_day(r):
         return None
 
 
+_FA_UNSTAMPED_KEEP_DAYS = 60                   # a remembered unstamped hedge row is forgotten after this many days (long after the log trim has dropped it)
+
+
+def _fa_unstamped_path():
+    return SELL_LOG + ".unstamped"
+
+
+def _fa_unstamped_load():
+    """{row key: the panel day it was FIRST counted} for hedge rows whose "at" stamp cannot be read. A missing, unreadable or damaged file
+    is an empty map (every such row is then counted as first seen today: the conservative side, and the file heals on the next write)."""
+    try:
+        with open(_fa_unstamped_path(), encoding="utf-8") as f:
+            d = json.load(f)
+        return {str(k): v for k, v in d.items() if isinstance(v, str)} if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _fa_unstamped_save(mem, keep, day):
+    """Write the map atomically, dropping entries not in `keep` that are older than the retention. True when written. Never raises."""
+    try:
+        cut = _panel_day(time.time() - _FA_UNSTAMPED_KEEP_DAYS * 86400)
+        out = {k: v for k, v in mem.items() if k in keep or v >= cut}
+        tmp = _fa_unstamped_path() + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(out, f)
+        os.replace(tmp, _fa_unstamped_path())
+        return True
+    except Exception:
+        return False
+
+
 def _fa_hedge_scan(day, fallback, cap_now=None):
     """Dollars the app's AUTOMATIC hedges bought on panel day `day` (the sale log's 'hedged' rows and the 'hedge check' rows, whose fill is unknown, so
     their whole cost counts): the per-game chooser's hedge and the old auto-hedge. `cap_now` is the hedge cap the caller already read (a no-cost row counts at it;
-    none given: read it here). A hedge row whose "at" is missing or not a number cannot be placed on a day, so it counts as TODAY's (conservative); a
-    non-hedge row with such a stamp is just skipped. Counted once per combo (the larger of its rows, so a second 'check'
+    none given: read it here). A hedge row whose "at" is missing or not a number cannot be placed on a day, so it counts on the FIRST day it is seen
+    (remembered in `SELL_LOG + ".unstamped"`, keyed by the row's text) and is not counted on any later day; if that memory cannot be read it counts as
+    today's (conservative); a non-hedge row with such a stamp is just skipped. Counted once per combo (the larger of its rows, so a second 'check'
     row for the same hedge never doubles it). A row with no recorded cost counts as the hedge cap. It only ever ADDS to Full auto's spent-today
     (a hedge counts against the daily cap the way a new bet does). An unreadable log or row returns `fallback` (the whole cap: no room), never 0.
     A missing log is no hedges. Never raises. Returns (dollars, unreadable, cacheable): `unreadable` is True when the number is the fail-closed fallback, so a
@@ -29841,6 +29874,7 @@ def _fa_hedge_scan(day, fallback, cap_now=None):
             cap_now = hedge_cap_now()
         by, anon, pending = {}, 0.0, False
         by_real, anon_real = {}, 0.0                     # the same sums over rows that RECORDED a cost (no stand-in at the hedge cap)
+        mem, occ, keys, changed = None, {}, set(), False   # the first-seen memory of unstamped hedge rows (loaded only when one turns up)
         _FA_SCAN_STANDIN[0] = 0.0
         with open(SELL_LOG, encoding="utf-8", errors="replace") as f:     # a stray bad byte becomes a bad line below, never a frozen cap
             for line in f:
@@ -29868,7 +29902,20 @@ def _fa_hedge_scan(day, fallback, cap_now=None):
                     continue
                 rday = _fa_at_day(r)
                 if rday is not None and rday != day:
-                    continue                             # (an unreadable stamp falls through: counted as today's)
+                    continue
+                if rday is None:                         # (post-189 follow-up) an unreadable stamp is counted on the FIRST day it is seen, then ages out
+                    if mem is None:
+                        mem = _fa_unstamped_load()
+                    k = hashlib.sha1(line.strip().encode("utf-8", "replace")).hexdigest()[:16]
+                    occ[k] = occ.get(k, 0) + 1
+                    k = "%s#%d" % (k, occ[k])            # identical damaged lines are told apart by their order
+                    keys.add(k)
+                    first = mem.get(k)
+                    if not isinstance(first, str):
+                        first = mem[k] = day
+                        changed = True
+                    if first < day:
+                        continue                         # first counted on an earlier day: aged out, never counted again
                 cost = _chn(r.get("hedge_cost"))
                 priced = cost is not None
                 cost = cap_now if cost is None else cost
@@ -29885,8 +29932,11 @@ def _fa_hedge_scan(day, fallback, cap_now=None):
         if pending:                                      # a bad line at the end could be today's: no room
             return float(fallback), True, True
         total = round(sum(by.values()) + anon, 2)
+        saved = True
+        if mem is not None and (changed or any(k not in keys and v < _panel_day(time.time() - _FA_UNSTAMPED_KEEP_DAYS * 86400) for k, v in mem.items())):
+            saved = _fa_unstamped_save(mem, keys, day)
         _FA_SCAN_STANDIN[0] = round(max(0.0, total - (sum(by_real.values()) + anon_real)), 2)   # DISPLAY ONLY: what unpriced rows add at the hedge cap
-        return total, False, True
+        return total, False, saved                       # (a failed memory write is counted as today's but never cached, so it is retried)
     except Exception:
         return float(fallback), True, False
 
@@ -44381,6 +44431,9 @@ def chooser_did_note(rec):
     Never raises, never a network or database call."""
     try:
         res = rec.get("result")
+        if res == "hedge check" and rec.get("why") == "chooser hedge" and chooser_on() and not ROLE_BACKUP:
+            _chooser_hedge_unknown_note(rec)             # (post-189 follow-up) a hedge of unknown fill leaves one evidence row, marked unknown
+            return
         if res not in ("sold", "hedged", "doubled") or not chooser_on() or ROLE_BACKUP:
             return
         t, now = rec.get("ticker"), time.time()
@@ -44432,6 +44485,22 @@ def chooser_did_note(rec):
                 hold_veto_note(row, rec)           # (hold-veto PR 1) record-only: this rule sale against holding; the sale already went out and nothing reads this back
             except Exception:
                 pass
+    except Exception:
+        pass
+
+
+def _chooser_hedge_unknown_note(rec):
+    """(post-189 follow-up) The chooser's own hedge went out but its fill count is unknown ('hedge check'). Writes ONE row (forced) so the
+    attempt is on record, marked unknown: kind "hedge_unknown", not "combo", acted 0, no win chance, no price value. Every gate, posterior and
+    report reads only kind 'combo' rows (and the acted=1 counts and the trial budget read acted/source), so this row feeds NONE of them: it can
+    neither open a gate nor change a spend count (the hedge's cost is already counted by the 'hedge check' row itself). Never raises, no network."""
+    try:
+        t, now = rec.get("ticker"), time.time()
+        if not t:
+            return
+        row = {"ts": now, "ticker": t, "kind": "hedge_unknown", "side": "yes", "league": ((rec.get("chooser") or {}).get("league") if isinstance(rec.get("chooser"), dict) else None) or "",
+               "would_do": "HEDGE", "rules_did": "HOLD", "reason": "hedge fill unknown (marked for a look)", "live": int(bool(rec.get("live"))), "acted": 0}
+        _chooser_put("rows", row, ("hu", t), now, force=True)
     except Exception:
         pass
 
