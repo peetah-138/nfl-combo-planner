@@ -63388,18 +63388,8 @@ def _ltt_seed(t, now):
         l = n - w
         if l < 1 or net >= 0:
             return []
-        lc = (net - w * 1.0) / l
-        m = min(n, LTT["brake_n"])
-        wm = int(round(w * m / float(n)))                 # the last `brake_n` closes keep the tally's own win share, spread through the list (not all losses at the end)
-        out, acc = [], 0.0
-        for _i in range(m):
-            acc += wm / float(m)
-            if acc >= 1.0 - 1e-9:
-                acc -= 1.0
-                out.append((now, 1.0))
-            else:
-                out.append((now, lc))
-        return out
+        out = [(now, 1.0)] * w + [(now, (net - w * 1.0) / l)] * l
+        return out[-LTT["brake_n"]:]
     except Exception:
         return []
 

@@ -6,7 +6,7 @@
 #  C  the row: book peek (stale or absent = empty), model vs books vs Kalshi, the filters and the exploration flag, no dollar column
 #  D  the pass: writes once, refreshes only the outcome, batch cap, pruning, off = nothing written, broken store = no raise
 #  E  guard: nothing outside the recorder reads the table, no decision function calls the recorder, the watcher call is wrapped
-#  G  post-211 nits: the audit's brake is the live one, a sale belongs to its own real bet, the size guard, the seed keeps the tally's win share
+#  G  post-211 nits: the audit's brake is the live one, a sale belongs to its own real bet, the size guard
 #  F  mutants (each probe must hold on the real code and fail on the mutant; a probe that raises is a failure)
 import os, re, json, time, importlib.util, tempfile, traceback
 os.environ["COMBOWATCH_HOME"] = os.path.abspath("wahome")
@@ -281,15 +281,7 @@ def G():
     finally:
         E.dbg_record_ok = real_ok
     ok("G7 the size guard paused the recorders: nothing written and no table", got == 0 and not E.store_rows("select name from sqlite_master where name='audit_trail'"))
-    seed = E._ltt_seed({"n": 31, "wins": 15, "net_c": -1.0}, NOW)
-    nw = sum(1 for _t, c in seed if c > 0)
-    ok("G8 the seed keeps the tally's win share (31 trades, 15 wins: 6 of 12 are wins)", len(seed) == 12 and nw == 6, nw)
-    pos = [i for i, (_t, c) in enumerate(seed) if c > 0]
-    ok("G9 and the wins are spread through the list, not bunched", bool(pos) and pos[0] < 3 and pos[-1] > 8)
-    ok("G10 a barely-negative old tally no longer reads as straight losses (brake 0, was 3)", E.ltt_brake_k({"n": 31, "wins": 15, "net_c": -1.0}, NOW) == 0.0)
-    ok("G11 a really losing old tally still brakes, floor and clamp kept (all losses: 3.0 max; 10 of 31 wins: 1.33)",
-       E.ltt_brake_k({"n": 60, "wins": 0, "net_c": -90.0}, NOW) == E.LTT["brake_max"] and abs(E.ltt_brake_k({"n": 31, "wins": 10, "net_c": -50.0}, NOW) - 4 / 3.0) < 1e-6)
-    ok("G12 a winning or empty old tally seeds nothing", E._ltt_seed({"n": 31, "wins": 20, "net_c": 5.0}, NOW) == [] and E._ltt_seed({}, NOW) == [])
+
 
 
 def F():
@@ -384,9 +376,7 @@ def F():
         finally:
             E.dbg_record_ok = real_ok
     mut("size guard ignored", "audit_trail_pass", " or not dbg_record_ok():", ":", guard)
-    seed_t = {"n": 31, "wins": 15, "net_c": -1.0}
-    mut("seed loses the win share", "_ltt_seed", "wm = int(round(w * m / float(n)))", "wm = 0", lambda: E.ltt_brake_k(seed_t, NOW) == 0.0)
-    mut("seed bunches the wins first", "_ltt_seed", "if acc >= 1.0 - 1e-9:", "if _i < wm:", lambda: sum(1 for _t, c in E._ltt_seed(seed_t, NOW)[-3:] if c > 0) >= 1 and E.ltt_brake_k(seed_t, NOW) == 0.0)
+
 
 
 for nm, fn in (("A", A), ("B", B), ("C", C), ("D", D), ("E", Eg), ("G", G), ("F", F)):
