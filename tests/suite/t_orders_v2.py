@@ -10,6 +10,7 @@
 import os, sys, json, time, tempfile, importlib.util
 os.environ["COMBOWATCH_HOME"] = os.path.abspath("wahome")
 spec = importlib.util.spec_from_file_location("E", "wahome/engine.py"); E = importlib.util.module_from_spec(spec); spec.loader.exec_module(E)
+_bd0 = E.book_depth; E.book_depth = lambda tk, max_age=60, _r=_bd0: None if max_age == 0 else _r(tk, max_age)   # (fresh sell) the automatic single sale's fresh book read: unreadable here = the saved price, as before
 E.store_open(os.path.join(tempfile.mkdtemp(), "h.db")); E.HERE = tempfile.mkdtemp()
 E.HEDGES = os.path.join(E.HERE, "hedges.json"); E.SELL_LOG = os.path.join(E.HERE, "sells.jsonl")
 E.ORDER_LEDGER = os.path.join(E.HERE, "orders.json")
@@ -169,7 +170,7 @@ reset("v2")
 ok("take-profit cancel goes through V2 with the combo's market", E.cancel_take_profit("KXMVECOMBO-1") == 1 and
    D["sent"][-1][3] == {"market_ticker": "KXMVECOMBO-1"})
 reset("v2")
-E.book_depth = lambda tk, max_age=60: {"bid": 0.50, "ask": 0.52, "spread": 0.02}
+E.book_depth = lambda tk, max_age=60: None if max_age == 0 else {"bid": 0.50, "ask": 0.52, "spread": 0.02}   # max_age 0 = the automatic single sale's fresh read: unreadable here, saved price as before
 good, note, d = E._buy_panel_bet({"kind": "single", "code": "nba", "stake": 10.0, "legs": [{"ticker": T, "fair": 0.9}]})
 ok(f"panel single bet bought end to end on V2 ({note})", good is True and d["filled"] >= 1 and len(D["sent"]) == 1)
 reset("v2")

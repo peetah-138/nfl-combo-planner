@@ -180,6 +180,7 @@ E.CFG["auto_cap"] = 5
 real = dict(MK)
 E.SINGLES.update(at=time.time(), mk={real["ticker"]: real},
                  items=[{"t": real["ticker"], "side": "yes", "state": "live", "label": "Knicks", "n": 10, "cost": 4.0, "chance": 0.5, "kind": "win"}])
+E.CFG["fresh_sell_off"] = True    # this check is about the saved market fields; the fresh read has its own tests (t_fresh_sell)
 msgs = E.smart_sell_singles()
 ok("smart sell single: sold into the bid from the real market fields (52c, sent as 52 cents)",
    len(SENT) == 1 and SENT[0][2]["yes_price"] == 52 and SENT[0][2]["count"] == 10 and SENT[0][2]["reduce_only"] and msgs)

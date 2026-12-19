@@ -15,6 +15,7 @@ def load(src, name):
     d = tempfile.mkdtemp()
     p = os.path.join(d, name + ".py"); open(p, "w").write(src)
     spec = importlib.util.spec_from_file_location(name, p); M = importlib.util.module_from_spec(spec); spec.loader.exec_module(M)
+    _bd0 = M.book_depth; M.book_depth = lambda tk, max_age=60, _r=_bd0: None if max_age == 0 else _r(tk, max_age)   # (fresh sell) the automatic single sale's fresh book read: unreadable here = the saved price, as before
     M.store_open(os.path.join(tempfile.mkdtemp(), "h.db")); M.HERE = tempfile.mkdtemp(); M.console_note = lambda *a, **k: None
     return M
 
