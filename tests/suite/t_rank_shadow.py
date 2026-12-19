@@ -3,7 +3,7 @@
 # calibrated expected profit net of the combo fee and spread) and later scores them on finished games. Held here: live candidates, the
 # chooser's picks and stakes are byte-identical with the switch on, off or broken; failures are swallowed; the buffer, the row table and the
 # once-per-10-minutes rule are capped; the own hit rate falls back to the books' chance and is never zero; the settlement fills hit, bought
-# and the net after the combo fee; nothing in the engine reads the table to decide anything or calls rank_gate_rows; and each rule has a
+# and the net after the combo fee; nothing in the engine reads the table to decide anything (the single whitelisted reader is rs_cal_rows, used by the combo edge's calibration) or calls rank_gate_rows; and each rule has a
 # mutant that the check catches.
 import os, time, json, copy, tempfile, importlib.util
 os.environ["COMBOWATCH_HOME"] = os.path.abspath("wahome")
@@ -235,7 +235,12 @@ ok("E a missing table or database never raises", E.rs_tick(now) is not None and 
 src = open("wahome/engine.py").read()
 lo, hi = src.index("def _rs_table"), src.index("def rank_gate_rows")
 outside = src[:lo] + src[hi:]
-ok("F nothing outside the recorder reads rank_shadow", "from rank_shadow" not in outside and "join rank_shadow" not in outside)
+# The ONE whitelisted reader: rs_cal_rows (the combo edge's calibration and recovery evidence; it only ever removes combos from Full auto's list, and
+# only through ce_read). Anything else reading the table still fails this check.
+wl_lo = outside.index("def rs_cal_rows"); wl_hi = outside.index("def ce_read", wl_lo)
+outside = outside[:wl_lo] + outside[wl_hi:]
+ok("F nothing outside the recorder (and the whitelisted rs_cal_rows) reads rank_shadow", "from rank_shadow" not in outside and "join rank_shadow" not in outside)
+ok("F rs_cal_rows is called only by ce_read", src.count("rs_cal_rows(") == 2 and "rs_cal_rows(since" in src[src.index("def ce_read"):src.index("def ce_table")])
 ok("F rank_gate_rows has no call site in the engine", src.count("rank_gate_rows(") == 1)
 ok("F the switch is a known setting, default on, and listed as measurement-only", E.DEFAULTS.get("rank_shadow") is True and any("Ranking practice run" in n for n, w in E.FAL_NOT_WIRED))
 ok("F the panel hook is guarded by its own try", "rank_shadow(code, cands, games)\n    except Exception:\n        pass" in src)

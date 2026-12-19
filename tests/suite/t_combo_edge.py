@@ -1,13 +1,14 @@
 # CHECK: group=engine
-# Combo edge (MONEY-GATE, skip-only): Full auto's pregame combos get a per-league buy-window wait, an after-fee edge bar and a de-burst, one kill switch.
-#  A  the kill switch `combo_edge_off`: default on, tri-state, registered in all six places (CFG, SHARED_KEYS, WATCHER_SYNCED, both watcher lists, settings.js, engine switch)
-#  B  the wait (`ce_clv_means`, `ce_wait_pays`): RELATIVE (all windows equally negative waits for nothing), shrunk, thin = no wait, never the last hour, decays
+# Combo edge (MONEY-GATE, skip-only): Full auto's pregame combos get a longshot floor, a calibrated after-fee edge bar (a spring capped inside the
+# COMBO_SUSPECT ceiling), an exploration share, and a de-burst, under one kill switch.
+#  A  the kill switch `combo_edge_off`: default on, tri-state, registered in all six places
 #  C  the allowance (`ce_allowance`): a spring between 0 and the old allowance, 0 on a losing record, decays back, junk ignored
-#  D  the filter (`combo_edge_filter`): the bar's maths, fail closed, exempt bets, off = untouched, unreadable evidence = strict
-#  E  the evidence reader (`ce_read`) on a real timing_log and panel: real auto settled combos for the allowance, paper rows for the wait
+#  D  the filter (`combo_edge_filter`): the bar's maths, never more than pct_cap, exploration share, fail closed, exempt bets, off = untouched
+#  E  the evidence reader (`ce_read`) on a real timing_log and panel
 #  F  the de-burst: few a pass, a gap, remove-only, exempt bets not counted, off = untouched
-#  G  wiring: the filter sits in _fa_candidates, the de-burst after the CLV veto, the commit before the approve
-#  H  mutants (each must be caught)
+#  G  wiring: the filter sits in _fa_candidates (own skip source), the de-burst after the CLV veto, the commit before the approve
+#  I  calibration (both ways, above the floor only, deduped, game weighted), the floor, shadow recovery evidence
+#  H  mutants (each probe must hold on the real code and fail on the mutant; a probe that raises is a failure)
 import os, re, json, time, importlib.util, tempfile, traceback
 os.environ["COMBOWATCH_HOME"] = os.path.abspath("wahome")
 ok = lambda n, c, *why: print(("PASS " if c else "FAIL ") + n + ("" if c or not why else f" {why}"))
@@ -18,6 +19,7 @@ WAT = open("wtest/combo_watcher.py", encoding="utf-8").read()
 SET = open("wtest/spa/settings.js", encoding="utf-8").read()
 NOW = time.time()
 DAY = 86400
+E.CEDGE["share"] = 0.0; E.CEDGE["ls_share"] = 0.0      # no exploration unless a check turns it on
 
 
 def section(name, fn):
@@ -52,9 +54,9 @@ def mutated(name, old, new):
     return m
 
 
-def inject(allow=None, clv=None, cal=1.0, floor=0.10):
+def inject(allow=None, cal=1.0, floor=0.10):
     """Put an evidence table in the cache (no database read)."""
-    E.CEDGE_RUN.update(at=NOW, good=NOW, db=id(E.STORE.get("db")), val={"clv": clv or E.ce_clv_means([], NOW), "allow": allow or {"2": 0.02, "3+": 0.02}, "cal": cal, "floor": floor})
+    E.CEDGE_RUN.update(at=NOW, good=NOW, db=id(E.STORE.get("db")), val={"allow": allow or {"2": 0.02, "3+": 0.02}, "cal": cal, "floor": floor})
 
 
 def combo(i=0, chance=0.20, pct=1.10, legs=2, hours=2.0, lg="nba", **kw):
@@ -63,10 +65,6 @@ def combo(i=0, chance=0.20, pct=1.10, legs=2, hours=2.0, lg="nba", **kw):
          "legs": [{"ticker": t + "%d_%d" % (i, k)} for k in range(legs)], "stake": 5.0}
     c.update(kw)
     return c
-
-
-def crows(league, bucket, clv, n, age_days=1):
-    return [(league, bucket, NOW - age_days * DAY - k, clv) for k in range(n)]
 
 
 def A():
@@ -80,28 +78,6 @@ def A():
     ok("A8 in both watcher lists (synced and set keys)", WAT.count('"combo_edge_off"') >= 2)
     ok("A9 a toggle on the settings page and a switch() row in the engine", "tgl('combo_edge_off'" in SET and 'switch("combo_edge_off"' in ENG)
     ok("A10 the settings words are plain: no CLV, no 'allowance', no dollars", all(w not in SET.split("tgl('combo_edge_off'")[1].split("\n")[0] for w in ("CLV", "allowance", "$")))
-
-
-def B():
-    flat = E.ce_clv_means(crows("nba", "6-24h", -0.04, 20) + crows("nba", "1-6h", -0.04, 20) + crows("nba", "lt1h", -0.04, 20), NOW)
-    ok("B1 RELATIVE: every window equally negative (the maker's vig) waits for nothing", not E.ce_wait_pays(flat, "nba", "6-24h") and not E.ce_wait_pays(flat, "nba", "1-6h"))
-    worse = E.ce_clv_means(crows("nba", "6-24h", -0.08, 12) + crows("nba", "1-6h", -0.02, 12) + crows("nba", "lt1h", -0.02, 12), NOW)
-    ok("B2 6-24h clearly worse than the closer windows: wait", E.ce_wait_pays(worse, "nba", "6-24h"))
-    ok("B3 the last hour and live never wait (and have no closer window to wait for)", "lt1h" not in E.CE_CLOSER and "live" not in E.CE_CLOSER and not E.ce_wait_pays(worse, "nba", "lt1h") and not E.ce_wait_pays(worse, "nba", "live"))
-    ok("B4 1-6h waits only if lt1h is clearly better", not E.ce_wait_pays(worse, "nba", "1-6h"))
-    thin = E.ce_clv_means(crows("nba", "6-24h", -0.30, 3) + crows("nba", "1-6h", 0.0, 30) + crows("nba", "lt1h", 0.0, 30), NOW)
-    ok("B5 3 bad rows are not enough to wait on (n under the minimum)", not E.ce_wait_pays(thin, "nba", "6-24h"))
-    mix = E.ce_clv_means(crows("nba", "6-24h", -0.10, 6) + crows("nhl", "6-24h", 0.0, 60) + crows("nba", "1-6h", -0.01, 30) + crows("nhl", "1-6h", -0.01, 30), NOW)
-    s_nba = E.ce_shrunk(mix, "nba", "6-24h")[0]
-    ok("B6 a thin league mean is shrunk toward the all-league mean of the window", -0.10 < s_nba < E.ce_shrunk(mix, "nhl", "6-24h")[0] + 0.0 or -0.10 < s_nba, s_nba)
-    ok("B6b the shrunk mean lies between the league's own mean and the pool's", -0.10 < s_nba < mix["pool"]["6-24h"][1])
-    ok("B7 a league with no rows of its own never waits (needs its own evidence)", not E.ce_wait_pays(worse, "nhl", "6-24h"))
-    old = E.ce_clv_means(crows("nba", "6-24h", -0.08, 12, age_days=200) + crows("nba", "1-6h", -0.02, 12, age_days=200) + crows("nba", "lt1h", -0.02, 12, age_days=200), NOW)
-    ok("B8 old evidence decays: a window that stopped buying recovers (own weight falls under the minimum)", not E.ce_wait_pays(old, "nba", "6-24h"))
-    ok("B9 junk rows are dropped, never raise", E.ce_clv_means([("nba", "6-24h", NOW, float("nan")), ("nba", "6-24h", "x", -0.1), None, ("a",)], NOW) == {"pool": {}, "lg": {}})
-    big = E.ce_clv_means(crows("nba", "6-24h", -50.0, 12) + crows("nba", "1-6h", 0.0, 12), NOW)
-    ok("B10 one wild close is clipped", abs(big["lg"][("nba", "6-24h")][1]) <= E.CEDGE["clip_clv"] + 1e-12)
-    ok("B11 no evidence, or junk means: no wait, no raise", not E.ce_wait_pays(None, "nba", "6-24h") and not E.ce_wait_pays({}, "nba", "6-24h") and not E.ce_wait_pays({"pool": 5}, "nba", "6-24h"))
 
 
 def C():
@@ -126,7 +102,7 @@ def D():
     good, bad = combo(1, 0.2, 1.10), combo(2, 0.2, 0.98)
     kept, held = E.combo_edge_filter([good, bad], NOW)
     ok("D1 a combo with real after-fee edge passes, one without is held", kept == [good] and [h[0] for h in held] == [bad] and held[0][1] == "combo edge: bar", held)
-    ok("D2 the maths: 1.10 of fair at 20% = +4% after the 7% fee on the price", abs(1.10 / (1 + E.FEE_RATE * (1 - 0.2 / 1.10)) - 1 - 0.0405) < 1e-3)
+    ok("D2 the maths: the share of fair asked for = (1 - allowance) x (1 + fee on the price) / calibration", abs(E.ce_required_pct(0.2, 0.0, 1.0) - (1 + E.FEE_RATE * 0.8)) < 1e-9 and abs(E.ce_required_pct(0.2, 0.02, 1.0) - 0.98 * (1 + E.FEE_RATE * 0.8)) < 1e-9)
     ok("D3 at 95% of fair (the old cut-off) the combo is held", E.combo_edge_filter([combo(3, 0.2, 0.95)], NOW)[1] != [])
     inject(allow={"2": 0.0, "3+": 0.0})
     ok("D4 allowance 0: the edge must be at least 0", E.combo_edge_filter([combo(4, 0.2, 1.06)], NOW)[1] == [] and E.combo_edge_filter([combo(5, 0.2, 1.03)], NOW)[1] != [])
@@ -152,15 +128,30 @@ def D():
         k, h = E.combo_edge_filter([combo(30, 0.5, 1.04), combo(31, 0.5, 1.40)], NOW)
     finally:
         E.STORE["db"] = st
-    ok("D12 evidence unreadable = allowance 0 and no wait: a 1.04 combo is held, a 1.40 one passes", len(k) == 1 and k[0]["id"] == "combo:c31" and len(h) == 1)
-    ok("D13 the filter never raises on garbage", E.combo_edge_filter([None, 5, {"kind": "combo"}, "x"], NOW)[1] != [] or True)
-    wait = E.ce_clv_means(crows("nhl", "1-6h", -0.08, 12) + crows("nhl", "lt1h", -0.02, 12) + crows("nba", "1-6h", -0.02, 12) + crows("nba", "lt1h", -0.02, 12), NOW)
-    inject(clv=wait)
-    k, h = E.combo_edge_filter([combo(40, 0.2, 1.10, lg="nhl"), combo(41, 0.2, 1.10, lg="nba")], NOW)
-    ok("D14 the wait is per league: NHL in the worse window waits, NBA does not", [c["id"] for c in k] == ["combo:c41"] and h[0][1] == "combo edge: wait" and h[0][2]["league"] == "nhl", h)
-    k, h = E.combo_edge_filter([combo(42, 0.2, 1.10, lg="nhl", hours=0.5)], NOW)
-    ok("D15 the same league inside the last hour is bought", len(k) == 1 and not h)
-    ok("D16 a wait writes no timing skip (it is looked at again next pass)", "timing_skip_record" not in func_src("combo_edge_filter") and "_tskip_row" not in func_src("combo_edge_filter"))
+    ok("D12 evidence unreadable = the priors: a 1.04 combo is held, a 1.40 one passes", len(k) == 1 and k[0]["id"] == "combo:c31" and len(h) == 1)
+    ok("D13 the filter never raises on garbage", E.combo_edge_filter([None, 5, {"kind": "combo"}, "x"], NOW) is not None)
+    prior = {"2": E.CEDGE["a_prior"], "3+": E.CEDGE["a_prior"]}
+    inject(allow=prior, cal=E.CEDGE["cal_prior"], floor=E.CEDGE["ls_start"])
+    ok("D14 the ask is a spring, never a wall: with only the prior it is capped at pct_cap, well inside the COMBO_SUSPECT ceiling",
+       E.ce_required_pct(0.4, 0.0, 0.5) == E.CEDGE["pct_cap"] and E.CEDGE["pct_cap"] <= E.COMBO_SUSPECT - 0.1 and all(E.ce_required_pct(p / 100, a / 100, c / 100) <= E.CEDGE["pct_cap"] for p in (5, 30, 60, 95) for a in (0, 4) for c in (50, 82, 110)))
+    ok("D15 a combo at 1.13 of fair passes even on the prior-only evidence (a real edge is never banned)", E.combo_edge_filter([combo(80, 0.4, 1.13)], NOW)[1] == [])
+    E.CEDGE["share"] = 0.20
+    try:
+        batch = [combo(100 + i, 0.4, 1.05) for i in range(300)]
+        k, h = E.combo_edge_filter(batch, NOW)
+        ok("D16 realistic 1.05-of-fair combos on thin evidence are NOT blanket-held: a bounded exploration share goes through (10-30%)", 0.10 * 300 <= len(k) <= 0.30 * 300 and len(k) + len(h) == 300, len(k))
+        k2, _h2 = E.combo_edge_filter(batch, NOW)
+        ok("D17 the share is deterministic: the same combos go through every pass", [c["id"] for c in k] == [c["id"] for c in k2])
+        ok("D18 the same share keeps the stake untouched (kept items are the very same dicts)", all(c is b for c in k for b in [batch[int(c["id"].split(":c")[1]) - 100]]))
+    finally:
+        E.CEDGE["share"] = 0.0
+    E.CEDGE["ls_share"] = 0.10
+    try:
+        lows = [combo(500 + i, 0.05, 1.5) for i in range(300)]
+        k, h = E.combo_edge_filter(lows, NOW)
+        ok("D19 longshots get a smaller exploration share (3-20%) and the rest are held with reason longshot", 9 <= len(k) <= 60 and all(x[1] == "combo edge: longshot" for x in h), len(k))
+    finally:
+        E.CEDGE["ls_share"] = 0.0
 
 
 def Ef():
@@ -192,9 +183,7 @@ def Ef():
     E.CEDGE_RUN.update(at=0.0, good=0.0, val=None, db=None)
     v = E.ce_read(NOW)
     ok("E1 the allowance is read per leg count from real auto settled combos", v["allow"]["2"] < E.CEDGE["a_prior"] + 1e-12 and v["allow"]["3+"] == 0.0, v["allow"])
-    ok("E2 paper and manual rows count for the price evidence, live and singles do not",
-       v["clv"]["lg"][("nba", "1-6h")][0] > 11 and v["clv"]["lg"][("nba", "lt1h")][0] > 11 and ("nba", "live") not in v["clv"]["lg"] and abs(v["clv"]["lg"][("nba", "6-24h")][0] - 23.2) < 0.5, v["clv"]["lg"])
-    ok("E3 so the 6-24h NBA window waits (24 rows, worse than 1-6h and the last hour)", E.ce_wait_pays(v["clv"], "nba", "6-24h"))
+    ok("E2 the table has no price-drift part any more: allowance, calibration and floor only", set(v) == {"allow", "cal", "floor"})
     got = E.ce_table(NOW)
     ok("E4 ce_table caches the read for the ttl", E.ce_table(NOW + 10) is got)
     ok("E5 a failed read falls back to the last good copy, then to None", True)
@@ -236,7 +225,7 @@ def Ical():
     hits = lambda n, p, h, age=1: [(NOW - age * DAY - k, p, 1.0 if k < round(n * h) else 0.0) for k in range(n)]
     ok("I1 no evidence: the factor is the prior (15.1 / 18.5)", abs(E.ce_cal_factor([], NOW) - E.CEDGE["cal_prior"]) < 1e-12)
     ok("I2 450 settled at 18.5% modeled and 15.1% hit pull the factor to about 0.82", abs(E.ce_cal_factor(hits(450, 0.185, 0.151), NOW) - 0.816) < 0.02)
-    ok("I3 a model that was right springs the factor back to 1 (and never above)", E.ce_cal_factor(hits(2000, 0.2, 0.30), NOW) == 1.0 and E.ce_cal_factor(hits(2000, 0.2, 0.2), NOW) > 0.97)
+    ok("I3 a model that was right springs the factor back to 1, and strong evidence it was too modest goes a little above 1, never past cal_max", E.ce_cal_factor(hits(2000, 0.2, 0.30), NOW) == E.CEDGE["cal_max"] > 1.0 and 0.97 < E.ce_cal_factor(hits(2000, 0.2, 0.2), NOW) < 1.03)
     ok("I4 a very bad model is floored", E.ce_cal_factor(hits(2000, 0.5, 0.0), NOW) == E.CEDGE["cal_min"])
     ok("I5 old evidence decays toward the prior", abs(E.ce_cal_factor(hits(500, 0.2, 0.40, age=600), NOW) - E.CEDGE["cal_prior"]) < 0.02)
     ok("I6 junk rows dropped, never raise", E.ce_cal_factor([(NOW, 0.2, 5), (NOW, 2.0, 1), ("x", 0.2, 1), None], NOW) == E.CEDGE["cal_prior"])
@@ -255,17 +244,46 @@ def Ical():
     ok("I14 calibration marks the chance down before the bar: 1.10 of fair passes at factor 1 and fails at 0.82", E.combo_edge_filter([combo(73, 0.2, 1.10)], NOW)[1] != []
        and (inject(floor=0.10, cal=1.0), E.combo_edge_filter([combo(73, 0.2, 1.10)], NOW)[1])[1] == [])
     inject(floor=0.10, cal=0.82)
-    ok("I15 a combo priced 30% over fair still passes at 0.82 (never a ban)", E.combo_edge_filter([combo(74, 0.2, 1.30)], NOW)[1] == [])
+    ok("I15 a combo priced 15% over fair still passes at 0.82 (never a ban), well inside the suspect ceiling", E.combo_edge_filter([combo(74, 0.2, 1.15)], NOW)[1] == [] and E.CEDGE["pct_cap"] < E.COMBO_SUSPECT)
     ok("I16 CLV veto and Full auto timing windows now use 28 days of data", E.CLV_VETO["min_days"] == 28 and E.FAL_TIMING["min_days"] == 28)
     E.CEDGE_RUN.update(at=0.0, good=0.0, val=None, db=None)
     E._rs_table()
+
+    def shadow(cand, game, mult=4.0, hit=0, chance=0.2, kind="combo", n_legs=2, net=None, day="2026-12-01", ts=None):
+        E.store_x("insert into rank_shadow(ts, day, game, cand_id, kind, n_legs, chance_model, pay_mult, hit, net_per_dollar) values(?,?,?,?,?,?,?,?,?,?)",
+                  (NOW - DAY if ts is None else ts, day, game, cand, kind, n_legs, chance, mult, hit, net))
     for i in range(40):
-        E.store_x("insert into rank_shadow(ts, kind, n_legs, chance_model, hit) values(?,?,?,?,?)", (NOW - DAY, "combo", 2, 0.2, 1 if i < 4 else 0))
-    E.store_x("insert into rank_shadow(ts, kind, n_legs, chance_model, hit) values(?,?,?,?,?)", (NOW - DAY, "single", 1, 0.2, 1))
-    E.store_x("insert into rank_shadow(ts, kind, n_legs, chance_model, hit) values(?,?,?,?,?)", (NOW - DAY, "combo", 2, 0.2, -1))
+        shadow("c%d" % i, "g%d" % i, hit=1 if i < 4 else 0)
+    shadow("s", "gs", kind="single", n_legs=1, hit=1)
+    shadow("v", "gv", hit=-1)
+    for i in range(50):
+        shadow("dup", "gd", hit=0)                                  # one candidate seen on 50 passes
+    for i in range(5):
+        shadow("cheap%d" % i, "gc%d" % i, mult=10.0, hit=0)         # price 0.10, under the floor
+    got = E.rs_cal_rows(NOW - 5 * DAY, 1000, 0.22)
+    ok("I17 rs_cal_rows: settled combos at or above the floor only (no singles, no unknown results, no cheap longshots), one row per candidate", len(got) == 41 and all(1.0 / 4.0 >= 0.22 for _ in got), len(got))
+    ok("I17b with no floor the cheap ones are there too", len(E.rs_cal_rows(NOW - 5 * DAY, 1000, 0.0)) == 46)
+    for i in range(10):
+        shadow("same%d" % i, "gsame", hit=0)
+    w = [r for r in E.rs_cal_rows(NOW - 5 * DAY, 1000, 0.22) if r[5] < 0.5]
+    ok("I17c ten candidates of one game weigh about one in all", len(w) == 10 and abs(sum(r[5] for r in w) - 1.0) < 1e-9, len(w))
+    E.CEDGE_RUN.update(at=0.0, good=0.0, val=None, db=None)
     v = E.ce_read(NOW)
-    ok("I17 ce_read gets the calibration from settled combo candidates only (not singles, not unknown results)", 0.5 <= v["cal"] < E.CEDGE["cal_prior"], v["cal"])
-    ok("I18 and the floor from the cheap settled combos in the timing log", 0.15 <= v["floor"] <= 0.30)
+    ok("I18 ce_read: calibration under the prior (4 hits in ~50 at 20%), and the floor inside its range", 0.5 <= v["cal"] < E.CEDGE["cal_prior"] and 0.15 <= v["floor"] <= 0.30, v)
+    E.store_x("delete from rank_shadow")
+    for i in range(60):
+        shadow("w%d" % i, "gw%d" % i, hit=1, chance=0.25, net=0.30, n_legs=2)
+    E.CEDGE_RUN.update(at=0.0, good=0.0, val=None, db=None)
+    v = E.ce_read(NOW)
+    ok("I19 held kinds that would have paid loosen the bar: the allowance rises above the prior and calibration above the prior", v["allow"]["2"] > E.CEDGE["a_prior"] and v["cal"] > E.CEDGE["cal_prior"], v)
+    E.store_x("delete from rank_shadow")
+    for i in range(60):
+        shadow("l%d" % i, "gl%d" % i, hit=0, chance=0.25, net=-1.0, n_legs=2)
+    E.CEDGE_RUN.update(at=0.0, good=0.0, val=None, db=None)
+    v = E.ce_read(NOW)
+    ok("I20 held kinds that would have lost tighten it: the allowance falls under the prior", v["allow"]["2"] < E.CEDGE["a_prior"], v)
+    E.store_x("delete from rank_shadow")
+    E.CEDGE_RUN.update(at=0.0, good=0.0, val=None, db=None)
 
 
 def G():
@@ -273,8 +291,10 @@ def G():
     ok("G1 the filter is in _fa_candidates (so the approve and the extras path both use it), before the timing skip", "combo_edge_filter(items, now)" in fc and fc.index("combo_edge_filter") < fc.index("timing_skip_ids"))
     fp = func_src("_full_auto_pass")
     ok("G2 the de-burst sits after the CLV veto and the commit sits right before the approve", fp.index("fa_clv_veto(") < fp.index("combo_deburst(") < fp.index("combo_deburst_commit(") < fp.index("panel_approve(ids"))
-    ok("G3 a combo that waits is never written as a timing skip or a settings change", "timing_skip_record" not in func_src("combo_deburst") and "_fa_update" not in func_src("combo_edge_filter"))
-    body = "".join(func_src(n) for n in ("combo_edge_filter", "combo_deburst", "ce_read", "ce_table", "ce_allowance", "ce_wait_pays"))
+    ok("G3 a combo the de-burst spaces out is never written as a timing skip or a settings change", "timing_skip_record" not in func_src("combo_deburst") and "_fa_update" not in func_src("combo_edge_filter"))
+    fc2 = func_src("_fa_candidates")
+    ok("G6 held combos are written under their own skip source, not the autopilot filter's", "_skipl_edge(c" in fc2 and 'skip_note("combo_edge"' in func_src("_skipl_edge") and "fa_filter" not in func_src("_skipl_edge"))
+    body = "".join(func_src(n) for n in ("combo_edge_filter", "combo_deburst", "ce_read", "ce_table", "ce_allowance", "ce_through", "ce_required_pct"))
     ok("G4 nothing here reads skip_learn or buys, sells or writes a setting", not re.search(r"skip_learn|post_buy|post_sell|accept_offer|kalshi_send|save_settings|write_text|_fa_update", body))
     ok("G5 the fee is the engine's own rate", "FEE_RATE" in func_src("combo_edge_filter"))
 
@@ -282,74 +302,116 @@ def G():
 def H():
     settings()
     inject()
-    flat = E.ce_clv_means(crows("nba", "6-24h", -0.04, 20) + crows("nba", "1-6h", -0.04, 20) + crows("nba", "lt1h", -0.04, 20), NOW)
     items = [combo(i) for i in range(10)]
     rows_lose = [(NOW - DAY - k, 5.0, -0.5) for k in range(45)]
+
+    def shadow(cand, game, mult=4.0, hit=0, day="2026-12-01"):
+        E.store_x("insert into rank_shadow(ts, day, game, cand_id, kind, n_legs, chance_model, pay_mult, hit, net_per_dollar) values(?,?,?,?,?,?,?,?,?,?)",
+                  (NOW - DAY, day, game, cand, "combo", 2, 0.2, mult, hit, None))
+
+    def seed(kind):
+        E._rs_table(); E.store_x("delete from rank_shadow")
+        if kind == "dup":
+            for i in range(30):
+                shadow("one", "g")
+        elif kind == "cheap":
+            shadow("a", "ga"); shadow("b", "gb", mult=10.0)
+        elif kind == "game":
+            for i in range(10):
+                shadow("x%d" % i, "same")
+
+    def through_share(share=0.2, n=200, kind="bar"):
+        old = E.CEDGE["share"]; E.CEDGE["share"] = share
+        try:
+            return sum(1 for i in range(n) if E.ce_through(combo(900 + i), kind)) / n
+        finally:
+            E.CEDGE["share"] = old
+    # (tag, function, old text, new text, probe): the probe returns True when the behaviour is RIGHT. It must be True on the real code and
+    # must NOT be True on the mutant; a probe that raises on either is a failure (never counted as caught).
     muts = [
-        ("M1 bar without the fee", "ce_filter_fee", "combo_edge_filter", "(1 + FEE_RATE * (1 - p))", "1",
-         lambda: E.combo_edge_filter([combo(1, 0.2, 1.04)], NOW)[1] != []),
-        ("M2 bar ignores the allowance (always strict)", "ce_filter_allow", "combo_edge_filter", "if edge < -allow - 1e-12", "if edge < -1e-12",
+        ("M1 bar without the fee", "ce_required_pct", "(1.0 + FEE_RATE * (1.0 - p))", "1.0",
+         lambda: (inject(allow={"2": 0.0, "3+": 0.0}), E.combo_edge_filter([combo(1, 0.2, 1.04)], NOW)[1] != [])[1]),
+        ("M2 bar ignores the allowance", "ce_required_pct", "(1.0 - allow)", "1.0",
          lambda: (inject(allow={"2": 0.04, "3+": 0.04}), E.combo_edge_filter([combo(1, 0.2, 1.03)], NOW)[1] == [])[1]),
-        ("M3 bar never holds", "ce_filter_hold", "combo_edge_filter", "if edge < -allow - 1e-12", "if False",
+        ("M3 bar never holds", "combo_edge_filter", "if pct < need - 1e-12:", "if False:",
          lambda: E.combo_edge_filter([combo(1, 0.2, 0.95)], NOW)[1] != []),
-        ("M4 unreadable numbers kept instead of left out", "ce_filter_closed", "combo_edge_filter", 'held.append((c, "combo edge: unreadable", {}))', "kept.append(c)",
+        ("M4 unreadable numbers kept instead of left out", "combo_edge_filter", 'held.append((c, "combo edge: unreadable", {}))', "kept.append(c)",
          lambda: E.combo_edge_filter([combo(1, pct=None)], NOW)[0] == []),
-        ("M6 exempt bets are checked too", "ce_exempt", "ce_exempt", 'c.get("kind") != "combo" or ', "",
+        ("M6 exempt bets are checked too", "ce_exempt", 'c.get("kind") != "combo" or ', "",
          lambda: E.combo_edge_filter([dict(combo(1, pct=0.5), kind="single")], NOW)[1] == []),
-        ("M7 live bucket not exempt", "ce_live", "combo_edge_filter", 'if bucket == "live":', "if False:",
+        ("M7 live bucket not exempt", "combo_edge_filter", 'if bucket == "live":', "if False:",
          lambda: E.combo_edge_filter([combo(1, pct=0.5, hours=-1.0)], NOW)[1] == []),
-        ("M8 wait is absolute (any negative CLV waits)", "ce_wait_abs", "ce_wait_pays", "best is not None and best - here[0] >= CEDGE[\"gap\"]", "here[0] < 0",
-         lambda: E.ce_wait_pays(flat, "nba", "6-24h") is False),
-        ("M10 wait with no own evidence", "ce_wait_thin", "ce_wait_pays", "here[1] < CEDGE[\"min_n\"]", "False",
-         lambda: E.ce_wait_pays(E.ce_clv_means(crows("nba", "6-24h", -0.30, 2) + crows("nba", "1-6h", 0.0, 30) + crows("nba", "lt1h", 0.0, 30), NOW), "nba", "6-24h") is False),
-        ("M11 no shrinkage", "ce_shrink", "ce_shrunk", "(n * m + k * pm) / (n + k)", "m",
-         lambda: E.ce_shrunk(E.ce_clv_means(crows("nba", "6-24h", -0.10, 6) + crows("nhl", "6-24h", 0.0, 60), NOW), "nba", "6-24h")[0] > -0.099),
-        ("M12 no time decay", "ce_decay", "ce_weight", "0.5 ** (age / CEDGE[\"half_life\"])", "1.0",
+        ("M12 no time decay", "ce_weight", "0.5 ** (age / CEDGE[\"half_life\"])", "1.0",
          lambda: E.ce_allowance([(NOW - 400 * DAY - k, 5.0, -0.9) for k in range(45)], NOW)[0] > 0.015),
-        ("M13 allowance can go negative", "ce_floor", "ce_allowance", "max(0.0, CEDGE[\"a_prior\"] + r_hat)", "(CEDGE[\"a_prior\"] + r_hat)",
+        ("M13 allowance can go negative", "ce_allowance", "max(0.0, CEDGE[\"a_prior\"] + r_hat)", "(CEDGE[\"a_prior\"] + r_hat)",
          lambda: E.ce_allowance(rows_lose, NOW)[0] >= 0.0),
-        ("M14 allowance has no cap", "ce_cap", "ce_allowance", "min(CEDGE[\"a_max\"], ", "(",
+        ("M14 allowance has no cap", "ce_allowance", "min(CEDGE[\"a_max\"], ", "(",
          lambda: E.ce_allowance([(NOW - DAY - k, 5.0, 15.0) for k in range(60)], NOW)[0] <= E.CEDGE["a_max"]),
-        ("M21 calibration not applied", "ce_nocal", "combo_edge_filter", "chance * cal / (p", "chance / (p",
+        ("M21 calibration not applied", "ce_required_pct", "(1.0 - p)) / cal", "(1.0 - p)) / 1.0",
          lambda: (inject(floor=0.10, cal=0.82), E.combo_edge_filter([combo(1, 0.2, 1.10)], NOW)[1] != [])[1]),
-        ("M22 floor ignored", "ce_nofloor", "combo_edge_filter", "if p < floor - 1e-12:", "if False:",
+        ("M22 floor ignored", "combo_edge_filter", "if p < floor - 1e-12:", "if False:",
          lambda: (inject(floor=0.22), E.combo_edge_filter([combo(1, 0.05, 1.5)], NOW)[1] != [])[1]),
-        ("M23 calibration can mark a model up", "ce_calup", "ce_cal_factor", "min(1.0, (hit", "min(9.0, (hit",
-         lambda: E.ce_cal_factor([(NOW - DAY - k, 0.2, 1.0) for k in range(300)], NOW) == 1.0),
-        ("M24 floor has no tight end", "ce_floor_tight", "ce_longshot_floor", 'min(1.0, roi / CEDGE["ls_roi_tight"])', "0.0",
+        ("M23 calibration can mark the model up without a bound", "ce_cal_factor", 'min(CEDGE["cal_max"], (hit', "min(9.0, (hit",
+         lambda: E.ce_cal_factor([(NOW - DAY - k, 0.2, 1.0) for k in range(300)], NOW) == E.CEDGE["cal_max"]),
+        ("M33 calibration can never go above 1", "ce_cal_factor", 'min(CEDGE["cal_max"], (hit', "min(1.0, (hit",
+         lambda: E.ce_cal_factor([(NOW - DAY - k, 0.2, 1.0) for k in range(300)], NOW) > 1.0),
+        ("M24 floor has no tight end", "ce_longshot_floor", 'min(1.0, roi / CEDGE["ls_roi_tight"])', "0.0",
          lambda: E.ce_longshot_floor([(NOW - DAY - k, 5.0, -2.0) for k in range(216)], NOW) > 0.29),
-        ("M25 floor has no loose end", "ce_floor_loose", "ce_longshot_floor", 'min(1.0, roi / CEDGE["ls_roi_loose"])', "0.0",
+        ("M25 floor has no loose end", "ce_longshot_floor", 'min(1.0, roi / CEDGE["ls_roi_loose"])', "0.0",
          lambda: E.ce_longshot_floor([(NOW - DAY - k, 5.0, 1.5) for k in range(200)], NOW) < 0.16),
-        ("M16 de-burst has no cap", "ce_cap_n", "combo_deburst", "elif room > 0:", "elif True:",
+        ("M26 the ask has no cap (a wall again)", "ce_required_pct", 'min(CEDGE["pct_cap"], need)', "need",
+         lambda: (inject(floor=0.10, cal=0.82), E.combo_edge_filter([combo(1, 0.2, 1.15)], NOW)[1] == [])[1]),
+        ("M27 no exploration share", "ce_through", 'return h < CEDGE["ls_share" if kind == "longshot" else "share"]', "return False",
+         lambda: through_share() > 0.05),
+        ("M28 everything goes through", "ce_through", 'return h < CEDGE["ls_share" if kind == "longshot" else "share"]', "return True",
+         lambda: through_share() < 0.5),
+        ("M29 the share ignores its own setting", "ce_through", '"ls_share" if kind == "longshot" else "share"', '"ls_share"',
+         lambda: through_share(0.2) > 0.1),
+        ("M30 calibration includes the cheap longshots", "rs_cal_rows", "if 1.0 / float(r[\"pay_mult\"]) < floor - 1e-12:", "if False:",
+         lambda: (seed("cheap"), len(E.rs_cal_rows(NOW - 5 * DAY, 100, 0.22)) == 1)[1]),
+        ("M31 repeats of one candidate all count", "rs_cal_rows", " group by day, cand_id", " group by rowid",
+         lambda: (seed("dup"), len(E.rs_cal_rows(NOW - 5 * DAY, 100, 0.0)) == 1)[1]),
+        ("M32 one game's candidates all count in full", "rs_cal_rows", 'm = 1.0 / per[(r["day"], r["game"])]', "m = 1.0",
+         lambda: (seed("game"), abs(sum(r[5] for r in E.rs_cal_rows(NOW - 5 * DAY, 100, 0.0)) - 1.0) < 1e-9)[1]),
+        ("M16 de-burst has no cap", "combo_deburst", "elif room > 0:", "elif True:",
          lambda: len(E.combo_deburst(items, [c["id"] for c in items], {}, NOW + 1e6)) == E.CEDGE["burst_n"]),
-        ("M17 de-burst has no gap", "ce_gap", "combo_deburst", 'room = CEDGE["burst_n"] if now - CEDGE_RUN["last_buy"] >= CEDGE["burst_gap"] else 0', 'room = CEDGE["burst_n"]',
+        ("M17 de-burst has no gap", "combo_deburst", 'room = CEDGE["burst_n"] if now - CEDGE_RUN["last_buy"] >= CEDGE["burst_gap"] else 0', 'room = CEDGE["burst_n"]',
          lambda: (E.CEDGE_RUN.update(last_buy=NOW), E.combo_deburst(items, [c["id"] for c in items], {}, NOW + 5))[1] == []),
-        ("M18 de-burst ignores the switch", "ce_burst_off", "combo_deburst", "if not combo_edge_on():", "if False:",
+        ("M18 de-burst ignores the switch", "combo_deburst", "if not combo_edge_on():", "if False:",
          lambda: (settings({"combo_edge_off": True}), E.combo_deburst(items, [c["id"] for c in items], {}, NOW + 1e6))[1] == [c["id"] for c in items]),
-        ("M19 a dropped bet keeps its stake", "ce_own", "combo_deburst", "own.pop(i, None)", "pass",
+        ("M19 a dropped bet keeps its stake", "combo_deburst", "own.pop(i, None)", "pass",
          lambda: (lambda o: (E.combo_deburst(items, [c["id"] for c in items], o, NOW + 1e6), len(o))[1] == E.CEDGE["burst_n"])({c["id"]: 4.0 for c in items})),
-        ("M20 commit starts the gap on exempt bets", "ce_commit", "combo_deburst_commit", "any(not ce_exempt(c) for c in items if c[\"id\"] in ids)", "True",
+        ("M20 commit starts the gap on exempt bets", "combo_deburst_commit", "any(not ce_exempt(c) for c in items if c[\"id\"] in ids)", "True",
          lambda: (E.CEDGE_RUN.update(last_buy=0.0), E.combo_deburst_commit([combo(1, live=True)], ["combo:c1"], NOW), E.CEDGE_RUN["last_buy"] == 0.0)[2]),
     ]
-    for tag, _k, fname, old, new, probe in muts:
-        if probe is None:
-            continue
+
+    def fresh():
+        settings(); inject(); E.CEDGE_RUN["last_buy"] = 0.0
+    for tag, fname, old, new, probe in muts:
         real = getattr(E, fname)
+        fresh()
+        try:
+            sound = probe() is True
+        except Exception as err:
+            sound = False
+            print("  probe raised on the real code:", type(err).__name__, err)
+        ok(tag + " (the probe holds on the real code)", sound)
         m = mutated(fname, old, new)
         if m is None:
             ok(tag + " (mutation applies)", False)
             continue
-        settings(); inject(); E.CEDGE_RUN["last_buy"] = 0.0
+        fresh()
         setattr(E, fname, m)
         try:
-            caught = probe()
-        except Exception:
-            caught = False
+            right, err = probe() is True, None
+        except Exception as e:
+            right, err = True, e                 # a raising probe is a failure of the test, never a catch
         finally:
             setattr(E, fname, real)
-        settings(); inject(); E.CEDGE_RUN["last_buy"] = 0.0
-        ok(tag + " is caught", caught is not True)
+        fresh()
+        ok(tag + " is caught", err is None and not right, err)
+    E.store_x("delete from rank_shadow")
 
 
-for nm, fn in (("A", A), ("B", B), ("C", C), ("D", D), ("E", Ef), ("F", F), ("G", G), ("I", Ical), ("H", H)):
+for nm, fn in (("A", A), ("C", C), ("D", D), ("E", Ef), ("F", F), ("G", G), ("I", Ical), ("H", H)):
     section(nm, fn)
