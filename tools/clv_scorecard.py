@@ -1,0 +1,247 @@
+#!/usr/bin/env python3
+"""Closing-line-value scorecard. READ-ONLY (same access as tools/timing_report.py): opens the history file with mode=ro, or
+asks the production Mac's read-only log window through tools/read_prod_logs.py. Never writes, never starts the watcher, never
+places an order, no other network call, nothing the app calls.
+
+    python3 tools/clv_scorecard.py --db ~/combowatch/combo_history.db
+    python3 tools/clv_scorecard.py --prod [--limit N]
+    python3 tools/clv_scorecard.py --db FILE --json
+
+The question: do we buy at a better price than the market ends up at? CLV here is the market's closing price minus the price we
+paid, in cents per contract (positive = the market moved our way after we bought). It is the quickest honest read on "smarter =
+bets more likely to make money", because it needs no result: it is known at kickoff, so it fills in far faster than profit.
+
+Cut by league, bet type (single / 2-3 legs / 4+ legs), how long before the start we bought (live / under 1h / 1-6h / 6-24h /
+24h+), cheap longshots (paid under 30 cents a contract) and live-entry against pregame. Live buys have no closing price (the
+close came before them), so they show a count and realised cents per contract only. Output is counts, rates and cents per
+contract: never dollar balances, account amounts or identity. A group under MIN_N bets is flagged TOO FEW and never ranked.
+
+It reads `timing_log` (price paid `p_buy`, closing price `close`, stake, result, net) and the saved panel bets (leg count).
+Overlap with tools/timing_report.py: that one cuts net dollars and ROI by hours-before and league, with CLV against the
+build price; this one is cents-per-contract CLV against the price actually paid, adds bet type, longshots and live-vs-pregame,
+and ends with a plain-English summary. It reuses that tool's league names and the same bucket cut-offs.
+"""
+import argparse
+import importlib.util
+import json
+import math
+import os
+import sqlite3
+import subprocess
+import sys
+from collections import defaultdict
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+MIN_N = 30                      # under this many bets with a readable price: "too few bets to tell", never ranked
+LONGSHOT = 0.30                 # paid under 30 cents a contract
+DEFAULT_LIMIT = 1000
+AGES = (("live", "During the game"), ("lt1h", "Under 1 hour before"), ("1-6h", "1-6 hours before"),
+        ("6-24h", "6-24 hours before"), ("24h+", "A day or more before"), (None, "Unknown timing"))
+AGE_NAME = dict(AGES)
+TYPES = (("single", "Single"), ("2-3", "2-3 legs"), ("4+", "4+ legs"), ("combo?", "Combo, legs unknown"), ("?", "Unknown type"))
+TYPE_NAME = dict(TYPES)
+
+TIMING_SQL = ("select key, mode, day, kind, league, live, bucket, p_buy, close, stake, result, pl, pl_real from timing_log")
+LEGS_SQL = ("select panel.mode mode, panel.day day, json_extract(i.value,'$.id') id, json_array_length(i.value,'$.legs') nlegs "
+            "from panel, json_each(panel.body,'$.items') i where (panel.mode in ('real','paper','lab') or panel.mode like 'real#%') "
+            "and json_extract(i.value,'$.state') in ('bought','paper')")
+
+
+def _load_timing_report():
+    spec = importlib.util.spec_from_file_location("timing_report", os.path.join(HERE, "timing_report.py"))
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    return m
+
+
+TR = _load_timing_report()          # canon_league (one league key for every spelling)
+
+
+def _num(x):
+    return float(x) if isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x) else None
+
+
+def type_of(kind, nlegs):
+    n = nlegs if isinstance(nlegs, int) and not isinstance(nlegs, bool) and nlegs > 0 else None
+    if n is not None:
+        return "single" if n == 1 else "2-3" if n <= 3 else "4+"
+    return "single" if kind == "single" else "combo?" if kind == "combo" else "?"
+
+
+def normalise(r, legs):
+    """One timing_log row (plus the leg-count map) to what the card needs. Unreadable numbers stay None, never 0."""
+    pb, cl, stake = _num(r.get("p_buy")), _num(r.get("close")), _num(r.get("stake"))
+    pb = pb if pb is not None and 0 < pb < 1 else None
+    live = bool(r.get("live")) or r.get("bucket") == "live"
+    key = r.get("key") or ""
+    nlegs = legs.get(key)
+    net = _num(r.get("pl_real"))
+    if net is None:
+        net = _num(r.get("pl"))
+    won_lost = r.get("result") in ("won", "lost")
+    contracts = stake / pb if (stake and pb) else None
+    return {"mode": str(r.get("mode") or "").split("#")[0] or "?", "league": TR.canon_league(r.get("league")) or "other",
+            "type": type_of(r.get("kind"), nlegs), "age": r.get("bucket"), "live": live,
+            "longshot": pb is not None and pb < LONGSHOT, "pb": pb,
+            # live buys have no usable close (it came before the buy)
+            "clv": None if live or pb is None or cl is None or not 0 <= cl <= 1 else (cl - pb) * 100,
+            "net": net if won_lost and contracts else None, "contracts": contracts if won_lost else None}
+
+
+def stats(rows):
+    """{n, clv_n, clv_c, clv_up, se, settled, net_c} for rows: counts, mean cents per contract, share beating the close."""
+    cl = [r["clv"] for r in rows if r["clv"] is not None]
+    setl = [r for r in rows if r["net"] is not None]
+    n = len(cl)
+    mean = sum(cl) / n if n else None
+    se = None
+    if n >= 2:
+        var = sum((x - mean) ** 2 for x in cl) / (n - 1)
+        se = math.sqrt(var / n)
+    cts = sum(r["contracts"] for r in setl)
+    return {"n": len(rows), "clv_n": n, "clv_c": round(mean, 2) if mean is not None else None,
+            "clv_up": round(sum(1 for x in cl if x > 0) / n, 3) if n else None, "se": round(se, 2) if se is not None else None,
+            "settled": len(setl), "net_c": round(sum(r["net"] for r in setl) / cts * 100, 2) if cts else None,
+            "few": n < MIN_N}
+
+
+def verdict(s):
+    """'losing' / 'fine' when the 95% band around the mean CLV clears zero, 'unclear' inside it, 'too few' under MIN_N."""
+    if s["few"] or s["clv_c"] is None:
+        return "too few"
+    lo = s["se"] or 0
+    if s["clv_c"] + 1.96 * lo < 0:
+        return "losing"
+    if s["clv_c"] - 1.96 * lo > 0:
+        return "fine"
+    return "unclear"
+
+
+def cuts(rows):
+    """Every cut for one mode: {dimension: {group: stats}}."""
+    dims = {"league": lambda r: r["league"], "bet type": lambda r: r["type"], "entry age": lambda r: r["age"],
+            "price": lambda r: "cheap longshot (<30c)" if r["longshot"] else "30c and up" if r["pb"] is not None else "price unknown",
+            "entry": lambda r: "live entry" if r["live"] else "pregame"}
+    out = {}
+    for d, f in dims.items():
+        g = defaultdict(list)
+        for r in rows:
+            g[f(r)].append(r)
+        out[d] = {k: stats(v) for k, v in g.items()}
+    return out
+
+
+def build(timing_rows, legs_rows):
+    legs = {f"{r.get('mode')}|{r.get('day')}|{r.get('id')}": r.get("nlegs") for r in legs_rows}
+    rows = [normalise(r, legs) for r in timing_rows]
+    out = {"min_n": MIN_N, "n": len(rows), "modes": {}}
+    for mode in sorted({r["mode"] for r in rows}):
+        rs = [r for r in rows if r["mode"] == mode]
+        out["modes"][mode] = {"all": stats(rs), "cuts": cuts(rs)}
+        out["modes"][mode]["summary"] = summary(out["modes"][mode]["cuts"])
+    return out
+
+
+def _name(dim, k):
+    return AGE_NAME.get(k, str(k)) if dim == "entry age" else TYPE_NAME.get(k, str(k)) if dim == "bet type" else str(k)
+
+
+def summary(cut):
+    """Plain-English top 5: the groups (n >= MIN_N) whose average CLV is furthest from zero and clearly so, losers first."""
+    items = []
+    few = 0
+    for dim, grp in cut.items():
+        for k, s in grp.items():
+            v = verdict(s)
+            if v == "too few":
+                few += 1
+            else:
+                items.append((dim, k, s, v))
+    clear = sorted((i for i in items if i[3] != "unclear"), key=lambda i: -abs(i[2]["clv_c"]))[:5]
+    lines = []
+    for dim, k, s, v in clear:
+        what = {"losing": "LOSES against the closing line", "fine": "does NOT lose (beats the close)"}[v]
+        lines.append(f"{_name(dim, k)} ({dim}) {what}: {s['clv_c']:+.1f} cents a contract on average over {s['clv_n']} bets, "
+                     f"{s['clv_up']*100:.0f}% beat the close.")
+    return {"top": lines, "unclear": sum(1 for i in items if i[3] == "unclear"), "too_few": few}
+
+
+def _fmt(x, f):
+    return "   n/a" if x is None else f.format(x)
+
+
+def render(rep):
+    lines = [f"CLV scorecard: {rep['n']} bought bets. CLV = closing price minus price paid, cents per contract (positive = the market "
+             f"moved our way). A group under {rep['min_n']} bets with a readable close is flagged TOO FEW and never ranked."]
+    if not rep["modes"]:
+        lines.append("No bought bets found.")
+    for mode, sec in rep["modes"].items():
+        a = sec["all"]
+        lines += ["", f"=== [{mode}] {a['n']} bets, {a['clv_n']} with a closing price; average CLV {_fmt(a['clv_c'], '{:+.1f}')} cents/contract ==="]
+        for dim, grp in sec["cuts"].items():
+            order = ([k for k, _ in AGES] if dim == "entry age" else [k for k, _ in TYPES] if dim == "bet type"
+                     else sorted(grp, key=lambda k: -grp[k]["n"]))
+            lines += ["", f"[{mode}] by {dim}", f"  {'group':<26}{'bets':>5}{'w/ close':>9}{'CLV c':>8}{'beat close':>11}{'settled':>8}{'net c/ct':>9}  note"]
+            for k in order:
+                if k not in grp:
+                    continue
+                s = grp[k]
+                up = "   n/a" if s["clv_up"] is None else f"{s['clv_up']*100:.0f}%"
+                lines.append(f"  {_name(dim, k):<26}{s['n']:>5}{s['clv_n']:>9}{_fmt(s['clv_c'], '{:+.1f}'):>8}{up:>11}{s['settled']:>8}"
+                             f"{_fmt(s['net_c'], '{:+.1f}'):>9}  {'TOO FEW BETS TO TELL' if s['few'] else ''}")
+        sm = sec["summary"]
+        lines += ["", f"[{mode}] What loses and what does not (top 5, plain English)"]
+        lines += [f"  {i}. {t}" for i, t in enumerate(sm["top"], 1)] or ["  Nothing is clearly good or bad yet."]
+        lines.append(f"  Not ranked: {sm['unclear']} groups are inside the noise (unclear), {sm['too_few']} have too few bets to tell (under {rep['min_n']}).")
+    return "\n".join(lines)
+
+
+def _query(con, sql):
+    cur = con.execute(sql)
+    cols = [c[0] for c in cur.description]
+    return [dict(zip(cols, r)) for r in cur.fetchall()]
+
+
+def from_db(path):
+    con = sqlite3.connect(f"file:{os.path.expanduser(path)}?mode=ro", uri=True)
+    try:
+        timing = _query(con, TIMING_SQL)
+        try:
+            legs = _query(con, LEGS_SQL)
+        except sqlite3.Error:
+            legs = []
+        return timing, legs
+    finally:
+        con.close()
+
+
+def from_prod(limit=DEFAULT_LIMIT):
+    out = []
+    for sql in (TIMING_SQL, LEGS_SQL):
+        p = subprocess.run([sys.executable, os.path.join(HERE, "read_prod_logs.py"), "--source", "db", "--sql", sql, "--json",
+                            "--limit", str(limit)], capture_output=True, text=True, timeout=120)
+        out.append(TR.parse_prod_lines(p.stdout))
+    return out[0], out[1]
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("--db", help="path to combo_history.db (opened read-only)")
+    ap.add_argument("--prod", action="store_true", help="read through tools/read_prod_logs.py")
+    ap.add_argument("--limit", type=int, default=DEFAULT_LIMIT)
+    ap.add_argument("--json", action="store_true")
+    a = ap.parse_args(argv)
+    if not a.db and not a.prod:
+        ap.error("give --db FILE or --prod")
+    try:
+        timing, legs = from_db(a.db) if a.db else from_prod(a.limit)
+    except (sqlite3.Error, OSError, ValueError, subprocess.SubprocessError) as err:
+        print(f"skipped: could not read the data ({type(err).__name__}: {err})")
+        return 1
+    rep = build(timing, legs)
+    print(json.dumps(rep, indent=1) if a.json else render(rep))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
