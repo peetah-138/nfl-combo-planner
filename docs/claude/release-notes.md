@@ -4,7 +4,7 @@ _Moved verbatim from `CLAUDE.md` (the product section). Per-release "Added in re
 
 ### Added in release 2026.12.18.211 (folded from docs/changes)
 
-In plain English: the live entry trade now cuts its size after a run of losing stops, waits longer before it sells on a stop, and rests a market after a loss (#1369). Full auto's combo buys skip cheap longshots and combos offered at too little of fair, and no longer buy in bursts (#1370, with review nits in #1373). Every bet now leaves one record-only audit row (#1372). Two small hedge follow-ups ride along (#1363, #1366). New kill switches, each default on, turning the new behaviour off when set to true: `ltt_spring_off`, `combo_edge_off`, `audit_trail_off`. No new automatic money movement beyond the existing gates; #1369 and #1370 each passed Opus money review.
+In plain English: the live entry trade now cuts its size after a run of losing stops, waits longer before it sells on a stop, and rests a market after a loss (#1369). Full auto's combo buys skip cheap longshots and combos offered at too little of fair, and no longer buy in bursts (#1370, with review nits in #1373). Every bet now leaves one record-only audit row (#1372). Two small hedge follow-ups ride along (#1363, #1366). Three new kill switches, `ltt_spring_off`, `combo_edge_off` and `audit_trail_off`. Each is false by default, which means the new behaviour is ON; set one to true to turn that behaviour off and go back to the old rules. No new automatic money movement beyond the existing gates; #1369 and #1370 each passed Opus money review.
 
 #### Live entry trade: per-trade brake, smarter stop, cooldown, stop regret (issue #1367)
 

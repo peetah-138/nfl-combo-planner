@@ -478,7 +478,7 @@ def h_isolation():
         if "dbg_record_ok()" in ENG[m.start():j]:
             gated[name] = True
     ok("H the pause gate sits only in the recorders' own run / write functions",
-       sorted(gated) == sorted(["cryp_run", "cryp_write", "calt_run", "calt_write", "c15_run", "c15_write", "c15_tob_write", "te_write", "xv_write", "xv_poly_read", "cps_write", "sfw_write"]), sorted(gated))
+       sorted(gated) == sorted(["cryp_run", "cryp_write", "calt_run", "calt_write", "c15_run", "c15_write", "c15_tob_write", "te_write", "xv_write", "xv_poly_read", "cps_write", "sfw_write", "audit_trail_pass"]), sorted(gated))
     ok("H the on/off functions keep meaning the kill switch only (no pause inside them)", all("dbg_" not in func_src(f) for f in ("cryp_on", "calt_on", "te_on", "_c15_on", "_scalp_on")))
     ok("H the resolvers are not paused", all("dbg_record_ok" not in func_src(f) for f in ("cryp_resolve", "calt_resolve", "c15_resolve", "te_resolve", "xv_resolve")))
     ok("H store_open only sets incremental space return on an EMPTY new file", "pragma page_count" in func_src("store_open") and "auto_vacuum=incremental" in func_src("store_open"))

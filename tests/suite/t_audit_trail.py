@@ -6,6 +6,7 @@
 #  C  the row: book peek (stale or absent = empty), model vs books vs Kalshi, the filters and the exploration flag, no dollar column
 #  D  the pass: writes once, refreshes only the outcome, batch cap, pruning, off = nothing written, broken store = no raise
 #  E  guard: nothing outside the recorder reads the table, no decision function calls the recorder, the watcher call is wrapped
+#  G  post-211 nits: the audit's brake is the live one, a sale belongs to its own real bet, the size guard
 #  F  mutants (each probe must hold on the real code and fail on the mutant; a probe that raises is a failure)
 import os, re, json, time, importlib.util, tempfile, traceback
 os.environ["COMBOWATCH_HOME"] = os.path.abspath("wahome")
@@ -167,7 +168,7 @@ def C():
     real_ll = E.ltt_load
     E.ltt_load = lambda: {"tally": {"nba|E2_drift": {"n": 2 * E.LTT["back_n"], "net_c": -5.0}}}
     lt = {"league": "NBA", "why": E.ltt_item_why("E2_drift")}
-    ok("C22 live-entry brake state from the live tally: halvings and closed trades", E._audit_ltt(lt) == "k=2 n=%d" % (2 * E.LTT["back_n"]))
+    ok("C22 live-entry brake state from the live tally: halvings and closed trades", E._audit_ltt(lt) == "k=3.00 n=%d" % (2 * E.LTT["back_n"]))
     E.ltt_load = lambda: (_ for _ in ()).throw(RuntimeError("unreadable"))
     ok("C23 an unreadable live state = empty, never a raise", E._audit_ltt(lt) is None)
     E.ltt_load = real_ll
@@ -249,6 +250,40 @@ def Eg():
     ok("E9 the audit pass makes no network request", not re.search(r"requests\.|book_depth\(|fetch_|kalshi_send", blk))
 
 
+def G():
+    now = time.time()
+    real_ll = E.ltt_load
+    lt = {"league": "NBA", "why": E.ltt_item_why("E2_drift")}
+    rec = [[now - 10 * i, 1.0 if i in (1, 4, 7) else -5.0] for i in range(9)]        # 3 wins, 6 losses, net below zero: live brake (6-3)/3 = 1.0
+    E.ltt_load = lambda: {"tally": {"nba|E2_drift": {"n": 60, "wins": 3, "net_c": -33.0, "recent": rec}}}
+    ok("G1 the audit records the brake actually applied (1.00), not the old halving (60 // 30 = 2)", E._audit_ltt(lt) == "k=1.00 n=60")
+    E.ltt_load = real_ll
+    rows = [{"ts": NOW, "x": 1}]
+    ok("G2 a paper or lab bet never gets a real sale", E._audit_pick_sale("paper", "2026-12-01", rows, {"2026-12-01"}) is None and E._audit_pick_sale("lab", "2026-12-01", rows, None) is None)
+    d0, d1 = E._panel_day(NOW - 3 * 86400), E._panel_day(NOW)
+    ok("G3 a sale before the bet's own day is not its sale", E._audit_pick_sale("real", d1, [{"ts": NOW - 3 * 86400}], {d1}) is None)
+    ok("G4 a sale after the same ticker was bought again on a later day belongs to that later bet",
+       E._audit_pick_sale("real", d0, rows, {d0, d1}) is None and E._audit_pick_sale("real", d1, rows, {d0, d1}) is not None)
+    ok("G5 a real bet takes the latest sale in its window", E._audit_pick_sale("real", d1, [{"ts": NOW - 60, "n": 1}, {"ts": NOW, "n": 2}], {d1})["n"] == 2)
+    E.store_x("drop table if exists audit_trail"); E.store_x("delete from panel"); E.store_x("delete from sell_log")
+    day = E._panel_day(); inject()
+    r, pp = combo(95), combo(95, state="paper")
+    put("real", day, [r]); put("paper", day, [pp])
+    E.store_x("insert into sell_log(ts, ticker, result, why, offer, pays, frac, held) values(?,?,?,?,?,?,?,?)", (NOW, r["market"], "sold", "smart sell", 4.0, 25.0, 1.0, 25.0))
+    E.audit_trail_pass(NOW + 5)
+    ex = {x["mode"]: x["exit"] for x in E.store_rows("select mode, exit from audit_trail")}
+    ok("G6 pass: the real bet shows the sale, the paper bet on the same ticker stays open", ex.get("real") == "sold" and ex.get("paper") == "open", ex)
+    E.store_x("drop table if exists audit_trail")
+    real_ok = E.dbg_record_ok
+    E.dbg_record_ok = lambda: False
+    try:
+        got = E.audit_trail_pass(NOW)
+    finally:
+        E.dbg_record_ok = real_ok
+    ok("G7 the size guard paused the recorders: nothing written and no table", got == 0 and not E.store_rows("select name from sqlite_master where name='audit_trail'"))
+
+
+
 def F():
     def mut(label, name, old, new, probe):
         m = mutated(name, old, new)
@@ -304,7 +339,7 @@ def F():
             return E.audit_trail_pass(NOW) == 0
         finally:
             settings()
-    mut("kill switch ignored", "audit_trail_pass", " or not audit_trail_on():", ":", off)
+    mut("kill switch ignored", "audit_trail_pass", " or not audit_trail_on() or", " or", off)
 
     def refresh():
         E.store_x("drop table if exists audit_trail"); E.store_x("delete from panel"); d = E._panel_day()
@@ -320,6 +355,29 @@ def F():
         return E.store_rows("select count(*) n from audit_trail")[0]["n"] == 0
     mut("trim keeps everything", "_audit_trim", "delete from audit_trail where ts < ?", "delete from audit_trail where ts < 0 and ?", trimmed)
 
+    E.store_x("create table if not exists sell_log(ts real, ticker text, result text, why text, offer real, cost real, pays real, frac real, held real)")
+    lt = {"league": "NBA", "why": E.ltt_item_why("E2_drift")}
+    rec = [[time.time() - 10 * i, 1.0 if i in (1, 4, 7) else -5.0] for i in range(9)]
+    real_ll = E.ltt_load
+    E.ltt_load = lambda: {"tally": {"nba|E2_drift": {"n": 60, "wins": 3, "net_c": -33.0, "recent": rec}}}
+    mut("audit brake is the old halving", "_audit_ltt", 'k = ltt_brake_k(t, time.time(), ltt_pool_tally({"tally": tally}, strat))', 'k = min(3, tn // LTT["back_n"])', lambda: E._audit_ltt(lt) == "k=1.00 n=60")
+    E.ltt_load = real_ll
+    d1 = E._panel_day(NOW)
+    rw = [{"ts": NOW}]
+    mut("paper bet takes a real sale", "_audit_pick_sale", 'not str(mode).startswith("real") or ', "", lambda: E._audit_pick_sale("paper", d1, rw, {d1}) is None)
+    mut("sale from before the bet's day", "_audit_pick_sale", "sd >= day and", "True and", lambda: E._audit_pick_sale("real", d1, [{"ts": NOW - 3 * 86400}], {d1}) is None)
+    mut("sale after a later re-buy", "_audit_pick_sale", "(hi is None or sd < hi)", "True", lambda: E._audit_pick_sale("real", E._panel_day(NOW - 3 * 86400), rw, {E._panel_day(NOW - 3 * 86400), d1}) is None)
 
-for nm, fn in (("A", A), ("B", B), ("C", C), ("D", D), ("E", Eg), ("F", F)):
+    def guard():
+        E.store_x("drop table if exists audit_trail"); E.store_x("delete from panel"); put("real", E._panel_day(), [combo(96)])
+        real_ok = E.dbg_record_ok; E.dbg_record_ok = lambda: False
+        try:
+            return E.audit_trail_pass(NOW) == 0
+        finally:
+            E.dbg_record_ok = real_ok
+    mut("size guard ignored", "audit_trail_pass", " or not dbg_record_ok():", ":", guard)
+
+
+
+for nm, fn in (("A", A), ("B", B), ("C", C), ("D", D), ("E", Eg), ("G", G), ("F", F)):
     section(nm, fn)
