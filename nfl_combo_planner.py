@@ -28801,7 +28801,8 @@ def _audit_clv(c, bought_at):
 
 
 def _audit_ltt(c):
-    """The live-entry brake from the live tally of its league and strategy family: 'k=<halvings> n=<closed trades>', else None."""
+    """The live-entry brake from the live tally of its league and strategy family: 'k=<halvings applied now> n=<closed trades>', else None. k is the live
+    brake (ltt_brake_k, the same pure read the sizing uses, pooled per strategy), to two decimals; record only, nothing is written or changed."""
     try:
         w = str(c.get("why") or "")
         fam = "E2" if "sharp price move" in w else "E4" if "game model" in w else "E3"
@@ -28811,8 +28812,11 @@ def _audit_ltt(c):
             lgk, _, strat = str(key).partition("|")
             if strat.startswith(fam) and lgk in lg and isinstance(t, dict):
                 tn = max(0, int(t.get("n", 0)))
-                k = min(3, tn // LTT["back_n"]) if (tn >= LTT["back_n"] and float(t.get("net_c", 0.0)) < 0) else 0
-                return f"k={k} n={tn}"
+                if ltt_spring_on():
+                    k = ltt_brake_k(t, time.time(), ltt_pool_tally({"tally": tally}, strat))
+                else:
+                    k = min(3, tn // LTT["back_n"]) if (tn >= LTT["back_n"] and float(t.get("net_c", 0.0)) < 0) else 0
+                return f"k={k:.2f} n={tn}"
         return None
     except Exception:
         return None
@@ -28872,11 +28876,30 @@ def _audit_trim(now):
     store_x("delete from audit_trail where key in (select key from audit_trail order by ts desc limit -1 offset ?)", (AUDIT["max_rows"],))
 
 
+def _audit_pick_sale(mode, day, rows, days):
+    """PURE. The sale that belongs to one bet: only a REAL bet has one (paper and lab bets never sold on Kalshi), and only a sale made on the bet's own
+    panel day or later and before the next later day the same ticker was bought for real. `rows` the ticker's sales oldest first, `days` the days it
+    was bought for real. The latest sale in that window, else None."""
+    if not str(mode).startswith("real") or not rows:
+        return None
+    later = [d for d in (days or ()) if d > day]
+    hi = min(later) if later else None
+    pick = None
+    for r in rows:
+        try:
+            sd = _panel_day(float(r["ts"]))
+        except Exception:
+            continue
+        if sd >= day and (hi is None or sd < hi):
+            pick = r
+    return pick
+
+
 def audit_trail_pass(now=None, log=console_note):
     """Write the audit rows for bets first seen bought in the last AUDIT["days"] days, and refresh the outcome of the ones already written.
     Returns rows written or refreshed. Never raises, never reads a price from the network."""
     try:
-        if not STORE.get("db") or not audit_trail_on():
+        if not STORE.get("db") or not audit_trail_on() or not dbg_record_ok():
             return 0
         now = time.time() if now is None else now
         _panel_table()
@@ -28899,15 +28922,19 @@ def audit_trail_pass(now=None, log=console_note):
                 part = tks[i:i + 400]
                 for r in store_rows("select ticker, result, why, offer, pays, frac, held, ts from sell_log where result in ('sold','hedged') "
                                     "and ticker in (" + ",".join("?" * len(part)) + ") order by ts", tuple(part)):
-                    sells[r["ticker"]] = r                      # the latest sale of a ticker stands
+                    sells.setdefault(r["ticker"], []).append(r)   # oldest first; each bet takes the latest sale inside its own window
         except Exception:
             sells = {}
+        starts = {}
+        for m_, d_, c_ in items:
+            if str(m_).startswith("real"):
+                starts.setdefault(_panel_ticker(c_), set()).add(d_)
         have = {r["key"]: tuple(r[k] for k in AUDIT_OUT) for r in
                 store_rows("select key, " + ",".join(AUDIT_OUT) + " from audit_trail where ts >= ?", (now - AUDIT["keep"],))}
         wrote = new = 0
         for mode, day, c in items:
             key = f"{mode}|{day}|{c['id']}"
-            sell = sells.get(_panel_ticker(c))
+            sell = _audit_pick_sale(mode, day, sells.get(_panel_ticker(c)), starts.get(_panel_ticker(c)))
             if key in have:
                 out = _audit_exit(c, sell, _audit_paid_c(c))
                 if out == have[key] or wrote >= AUDIT["batch"] * 4:
@@ -63361,8 +63388,18 @@ def _ltt_seed(t, now):
         l = n - w
         if l < 1 or net >= 0:
             return []
-        out = [(now, 1.0)] * w + [(now, (net - w * 1.0) / l)] * l
-        return out[-LTT["brake_n"]:]
+        lc = (net - w * 1.0) / l
+        m = min(n, LTT["brake_n"])
+        wm = int(round(w * m / float(n)))                 # the last `brake_n` closes keep the tally's own win share, spread through the list (not all losses at the end)
+        out, acc = [], 0.0
+        for _i in range(m):
+            acc += wm / float(m)
+            if acc >= 1.0 - 1e-9:
+                acc -= 1.0
+                out.append((now, 1.0))
+            else:
+                out.append((now, lc))
+        return out
     except Exception:
         return []
 
