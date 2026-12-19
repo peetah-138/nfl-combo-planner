@@ -29846,7 +29846,7 @@ def _fa_unstamped_load():
 
 _FA_UNSTAMPED_RE = re.compile(r"^(\d{4}-\d{2}-\d{2})@([0-9]+(?:\.[0-9]+)?)#([0-9]+)$")
 _FA_SOFT_CACHE_S = 60.0                                # how long an answer is kept when the memory file cannot be written
-_FA_UNSAVED = set()                                    # keys whose recorded (lowered) count could not be saved: the file still holds the older, higher count, so they count as first seen today until a save succeeds
+_FA_UNSAVED = set()                                    # keys whose recorded (lowered, or gone-from-the-log) count could not be saved: the file still holds the older, higher count, so they count as first seen today until a save succeeds. "*" = a scan ended early (fail closed) without recording anything: every key counts today until a save succeeds. Shared by the watcher's engine copies; lost on restart
 _FA_SCAN_SOFT = [False]                                # set by _fa_hedge_scan: the answer is sound but the memory file could not be written
 
 
@@ -29898,6 +29898,18 @@ def _fa_unstamped_save(mem, keep, day):
 
 
 def _fa_hedge_scan(day, fallback, cap_now=None):
+    """`_fa_hedge_scan_body`, plus: a scan that ended early (fail closed or an error) never recorded the lowered copy counts, so the stale higher counts
+    in the memory file could later hide a new identical line. Mark that ("*") whenever a memory file exists; the next scan that saves clears it."""
+    r = _fa_hedge_scan_body(day, fallback, cap_now)
+    try:
+        if r[1] and os.path.exists(_fa_unstamped_path()):
+            _FA_UNSAVED.add("*")
+    except Exception:
+        _FA_UNSAVED.add("*")
+    return r
+
+
+def _fa_hedge_scan_body(day, fallback, cap_now=None):
     """Dollars the app's AUTOMATIC hedges bought on panel day `day` (the sale log's 'hedged' rows and the 'hedge check' rows, whose fill is unknown, so
     their whole cost counts): the per-game chooser's hedge and the old auto-hedge. `cap_now` is the hedge cap the caller already read (a no-cost row counts at it;
     none given: read it here). A hedge row whose "at" is missing or not a number cannot be placed on a day, so it counts on the FIRST day it is seen
@@ -29975,7 +29987,7 @@ def _fa_hedge_scan(day, fallback, cap_now=None):
             for k, n in occ.items():
                 keys.add(k)
                 v = _fa_unstamped_parse(mem.get(k), day, now_)
-                if v is None or n > v[1] or k in _FA_UNSAVED:  # untrusted, MORE identical lines than before (a new one), or a lowered count that never reached the file (the stale count could hide a new copy): every copy counts today
+                if v is None or n > v[1] or k in _FA_UNSAVED or "*" in _FA_UNSAVED:  # untrusted, MORE identical lines than before (a new one), or a lowered count that never reached the file (the stale count could hide a new copy): every copy counts today
                     mem[k] = _fa_unstamped_val(day, n, now_)
                     changed = True
                     occ[k] = -n
@@ -29991,7 +30003,7 @@ def _fa_hedge_scan(day, fallback, cap_now=None):
                     return float(fallback), True, True
         elif os.path.exists(_fa_unstamped_path()):         # no unstamped row left in the log: forget every remembered key at once (a later identical line starts fresh)
             mem = _fa_unstamped_load()
-            if mem:
+            if mem or _FA_UNSAVED:
                 changed = True
         total = round(sum(by.values()) + anon, 2)
         saved = True
@@ -30001,7 +30013,7 @@ def _fa_hedge_scan(day, fallback, cap_now=None):
             if saved:
                 _FA_UNSAVED.clear()                        # the file now holds every recorded count
             else:
-                _FA_UNSAVED.update(lowered)                # keep treating these as first seen today until a save succeeds
+                _FA_UNSAVED.update(lowered | {k for k in mem if k not in keys})   # lowered or gone from the log: keep treating these as first seen today until a save succeeds
         _FA_SCAN_STANDIN[0] = round(max(0.0, total - (sum(by_real.values()) + anon_real)), 2)   # DISPLAY ONLY: what unpriced rows add at the hedge cap
         return total, False, saved                       # (a failed memory write is counted as today's and cached ~60 s only, so it is retried)
     except Exception:

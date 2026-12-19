@@ -209,3 +209,28 @@ ok("s3: repeat read is served from the cache (no rescan)", E._fa_hedge_spend_rea
 open(E.SELL_LOG, "a").write(GOOD)
 ok("s3: a line added drops the cached answer", E._fa_hedge_spend_read3(DAY, 100.0)[0] == 10.0)
 ok("s3: a changed day drops the cached answer", E._fa_hedge_spend_read3(TOMORROW, 100.0)[0] == 0.0)
+
+# ---- review 3: a key that left the log (count 0) and a fail-closed early return are covered too
+def rescan3(first_lines, then_append, others=()):
+    fresh(list(others) + first_lines); memold(A3, 3)
+    for l in others: pass
+    nosave()
+    scan(DAY)                                          # the log is cut to fewer lines (save fails)
+    open(E.SELL_LOG, "a").write("".join(then_append))
+    r = scan(DAY)
+    realsave()
+    return r
+ok("t1: 3 copies -> 0 (nothing else damaged) -> 1 new copy: counts today", rescan3([], [A3])[0] == 3.0)
+ok("t1: ...the mark clears once a save works", scan(DAY)[0] == 3.0 and not E._FA_UNSAVED)
+OTHER = '{"at": "q", "ticker": "T7", "result": "hedged", "hedge_cost": 2.0}\n'
+r = rescan3([OTHER], [A3, A3, A3])
+ok("t2: 3 copies -> 0 while another damaged row stays -> 3 new copies: all count today, not cached long", r[0] == 11.0 and r[2] is False)
+# fail-closed early return: stale counts must not hide a new copy
+fresh([A3]); memold(A3, 3)
+open(E.SELL_LOG, "a").write("{not json at all\n")
+nosave()
+ok("t3: a fail-closed scan is reported as such", scan(DAY)[1] is True)
+open(E.SELL_LOG, "w").write(A3 + A3 + A3)
+r = scan(DAY)
+realsave()
+ok("t3: after the early return, the stale count cannot hide the copies (all count today)", r[0] == 9.0)

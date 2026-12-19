@@ -351,6 +351,13 @@ def share_account_cooldown(E):
             E.ACCT_SHARE = _COOL_SHARED["acct_share"]
     except AttributeError:
         pass                                       # an older engine without the shared read
+    try:                                           # the hedge memory's "could not save" marks: one set for both copies (updated in place only)
+        if "fa_unsaved" not in _COOL_SHARED:
+            _COOL_SHARED["fa_unsaved"] = E._FA_UNSAVED
+        else:
+            E._FA_UNSAVED = _COOL_SHARED["fa_unsaved"]
+    except AttributeError:
+        pass                                       # an older engine without the marks
     try:                                           # (r160) the live loop's bypass throttle is one clock too, not one per copy
         if "bypass" not in _COOL_SHARED:
             _COOL_SHARED["bypass"] = E.ACCT_LIVE_BYPASS
