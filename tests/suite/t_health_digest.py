@@ -26,7 +26,7 @@ NOW = 1_800_000_000.0
 HOUR = 3600.0
 KEYS_OK = {"bal_sizing_sent", "bal_sizing_429", "bal_full_sent", "bal_full_429", "bal_other_sent", "bal_other_429", "share_guard", "share_since", "share_bg",
            "share_borrow", "share_overlap_fb", "share_overlap_none", "share_merged", "acct_sent", "acct_cache", "acct_waited", "acct_guard",
-           "sizing_blocked", "errors", "sells", "cuts", "guard_level", "disk"}
+           "sizing_blocked", "errors", "sells", "cuts", "guard_level", "disk", "samples"}
 
 
 def saved(body):
@@ -187,6 +187,49 @@ def b_counters():
         E.fetch_account = real
 
 
+def i_samples():
+    """(#1377) the per-hour error sample: type name + function name only, up to 3 distinct, display-only, off with the kill switch."""
+    reset()
+    def noisy_fn():
+        E.console_note("history: OperationalError: database is locked for key KXABC-123 balance $45.67")
+    noisy_fn(); noisy_fn()
+    E.console_note("scores: KeyError: 'x'")
+    E.console_note("ValueError one"); E.console_note("TypeError two")
+    ok("I distinct labels only, capped at 3, type + function", E.HD["samp"] == ["OperationalError@noisy_fn", "KeyError@i_samples", "ValueError@i_samples"], E.HD["samp"])
+    ok("I the errors count is still exact", E.HD["cnt"]["errors"] == 5, E.HD["cnt"])
+    sys.excepthook, threading.excepthook = ORIG_HOOKS
+    E.HD["hooked"] = False
+    try:
+        E.hd_install()
+        E.HD["samp"] = []
+        def boom():
+            return 1 / 0
+        with contextlib.redirect_stderr(io.StringIO()):
+            th = threading.Thread(target=boom); th.start(); th.join()
+        ok("I an uncaught thread error is sampled as type@innermost function", E.HD["samp"] == ["ZeroDivisionError@boom"], E.HD["samp"])
+    finally:
+        sys.excepthook, threading.excepthook = ORIG_HOOKS
+        E.HD["hooked"] = False
+    E.hd_sample("Bad Type: $9.99 \n", "fn(key=abc)")
+    ok("I a label is cut to identifier characters only", all(re.fullmatch(r"[A-Za-z0-9_]{1,40}@[A-Za-z0-9_<>]{1,40}", x) for x in E.HD["samp"]), E.HD["samp"])
+    reset()
+    E.hd_tick(NOW)
+    E.hd_sample("KeyError", "f1")
+    d = E.hd_tick(NOW + HOUR + 5)
+    ok("I the hour row carries the sample and the next row starts empty", d.get("samples") == ["KeyError@f1"] and E.HD["samp"] == [], d)
+    d2 = E.hd_tick(NOW + 2 * HOUR + 10)
+    ok("I a quiet hour has no samples key", "samples" not in d2, d2)
+    saved({"health_digest_off": True})
+    E.HD["samp"] = []
+    ok("I kill switch on: no row is written (so no sample is kept)", E.hd_tick(NOW + 5 * HOUR) is None)
+    saved(None)
+    # guard: nothing outside the digest block reads the sample
+    body = "".join(re.findall(r"def (?:hd_\w+|_hd_live|_hd_sink)\(.*?(?=\n\ndef |\n\n\n)", ENG, re.S))
+    outside = ENG.replace(body, "")
+    ok("I record-only guard: no code outside the digest block touches the sample", 'HD["samp"]' not in outside and "hd_sample(" not in outside and "HD_SAMP_MAX" not in outside.replace("HD_SAMP_MAX = 3", ""))
+    ok("I the sample code makes no order, balance, key or account call", not re.search(r"kalshi_send|fetch_account|requests\.|place_order|sell_single", body))
+
+
 def c_rows():
     reset()
     E.BAL_REQ["sizing"][:] = [2, 1]
@@ -265,6 +308,15 @@ def e_surface():
     ok("E the only table it writes is health_digest", set(re.findall(r"(?:insert into|delete from|create table if not exists|drop table)\s+(\w+)", body)) == {"health_digest"})
 
 
+def T_sample_txt():
+    ans = {"columns": ["ts", "kind", "boot", "span", "data"], "rows": [[1_800_100_000.0, "hour", 1_800_100_000.0, 3600,
+           json.dumps({"errors": 2, "samples": ["KeyError@f", "ValueError@g"], "disk": "5-20GB"})]]}
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        T.show_digest(ans, False)
+    return buf.getvalue()
+
+
 def f_reader():
     now = 1_800_100_000.0
     sample = [
@@ -287,6 +339,7 @@ def f_reader():
     buf = io.StringIO()
     with contextlib.redirect_stdout(buf):
         T.show_digest({"columns": [], "rows": []}, False)
+    ok("F the reader shows the hour's error sample", "error sample: KeyError@f" in T_sample_txt(), None)
     ok("F empty answer says why", "No digest rows" in buf.getvalue())
     buf = io.StringIO()
     with contextlib.redirect_stdout(buf):
@@ -372,7 +425,7 @@ def g_mutants():
     caught("cut loss counted as a plain sale", 'startswith("cut")', 'startswith("zzz")', lambda m: run_with(m, cuts))
 
 
-for name, fn in (("a", a_switch), ("b", b_counters), ("c", c_rows), ("d", d_guard), ("e", e_surface), ("f", f_reader), ("h", h_two_copies), ("g", g_mutants)):
+for name, fn in (("a", a_switch), ("b", b_counters), ("i", i_samples), ("c", c_rows), ("d", d_guard), ("e", e_surface), ("f", f_reader), ("h", h_two_copies), ("g", g_mutants)):
     try:
         fn()
     except Exception:

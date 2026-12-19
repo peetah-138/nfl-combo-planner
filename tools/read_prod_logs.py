@@ -211,6 +211,9 @@ def show_digest(ans, as_json):
               f" full {g(d, 'bal_full_sent')}/{g(d, 'bal_full_429')} other {g(d, 'bal_other_sent')}/{g(d, 'bal_other_429')}"
               f" · reads shared {g(d, 'share_borrow')} merged {g(d, 'share_merged')} · sizing blocks {g(d, 'sizing_blocked')}"
               f" · errors {g(d, 'errors')} · sales {g(d, 'sells')} cuts {g(d, 'cuts')} · guard {g(d, 'guard_level')} · disk {d.get('disk', '?')}")
+        smp = d.get("samples")
+        if isinstance(smp, list) and smp:                 # (#1377) up to 3 "ExceptionType@function" labels for that hour
+            print("      error sample: " + ", ".join(str(x)[:90] for x in smp[:3]))
     t = digest_summary(rows)
     sent = sum(t.get(f"bal_{w}_sent", 0) for w in ("sizing", "full", "other"))
     lim = sum(t.get(f"bal_{w}_429", 0) for w in ("sizing", "full", "other"))
