@@ -63781,10 +63781,12 @@ def ltt_exit_ladder(tk, n, bid_c, ask_c, entry_c, tries):
     """The stop's sale as a short IOC ladder (V2 refuses a resting sell, so every step is fill-at-once and reduce-only through `sell_single_now`). Step 1, only
     when the gap is `pass_min_spread_c` or more: ONE try at the middle of the gap (a better price if a buyer is there; it can only miss). Then a FRESH book:
     if the bid has climbed back over the stop line the sale stops (the drop was a blip), else the rest sells at the fresh bid, `step_down_c` lower for every
-    earlier refused ladder on this trade, never more than `step_max_c` under it. Pause is re-read between steps. Returns (sold, err, proceeds in dollars after
-    fees, average limit in cents). Proceeds are priced at each step's limit (never better than Kalshi paid), so the P/L is the careful one."""
+    earlier refused ladder on this trade, never more than `step_max_c` under it. Pause, a hands-off marker and a manual sale are re-read between steps.
+    Returns (sold, err, proceeds in dollars after fees, average limit in cents, info) with info = {"recovered": the bid climbed back so the rest was left held,
+    "bid_c": the last bid read}. Proceeds are priced at each step's limit (never better than Kalshi paid), so the P/L is the careful one."""
     sold_tot, proceeds, value_c = 0, 0.0, 0.0
     err = None
+    info = {"recovered": False, "bid_c": bid_c}
     steps = []
     if ask_c is not None and ask_c - bid_c >= LTT["pass_min_spread_c"] and bid_c > float(entry_c) - LTT["stop_deep_c"]:
         steps.append(("pass", bid_c + max(1, int((ask_c - bid_c) // 2))))
@@ -63795,21 +63797,23 @@ def ltt_exit_ladder(tk, n, bid_c, ask_c, entry_c, tries):
             break
         if kind == "bid":
             if i > 0:
-                if trading_paused():
+                if trading_paused() or hands_off(tk) or manual_selling(tk):
                     break
                 if LTT["step_wait"] > 0:
                     time.sleep(LTT["step_wait"])
                 b = book_depth(tk, max_age=0) or {}                    # a truly fresh read before the second step
-                if (b.get("bid") or 0) > 0:
+                if (b.get("bid") or 0) > 0 and b.get("ask") is not None and b["ask"] < 1:
                     bid_c = round(b["bid"] * 100)
+                    info["bid_c"] = bid_c
                 if bid_c > float(entry_c) - LTT["stop_c"]:             # climbed back over the stop line: a blip, the rest stays held
+                    info["recovered"] = True
                     break
             price_c = max(1, bid_c - min(LTT["step_max_c"], LTT["step_down_c"] * tries))
         sold, err = sell_single_now(tk, "yes", left, price_c / 100.0)
         refusal_take()
         unread_take()
         if err and str(err).startswith("check:"):
-            return sold_tot + int(math.floor(float(sold or 0) + 1e-9)), err, proceeds, (value_c / sold_tot if sold_tot else None)
+            return sold_tot + int(math.floor(float(sold or 0) + 1e-9)), err, proceeds, (value_c / sold_tot if sold_tot else None), info
         got = min(int(math.floor(float(sold or 0) + 1e-9)), left)
         if got >= 1:
             p = price_c / 100.0
@@ -63818,7 +63822,7 @@ def ltt_exit_ladder(tk, n, bid_c, ask_c, entry_c, tries):
             value_c += got * price_c
         elif err and kind == "bid":
             break                                                      # the last step was refused: nothing more to try this pass (a refused passive step goes on to the bid)
-    return sold_tot, err, round(proceeds, 4), (value_c / sold_tot if sold_tot else None)
+    return sold_tot, err, round(proceeds, 4), (value_c / sold_tot if sold_tot else None), info
 
 
 def ltt_manage_held(tid, now):
@@ -63833,8 +63837,9 @@ def ltt_manage_held(tid, now):
     if hands_off(tk) or manual_selling(tk) or tk in (MINE.get("selling") or set()) or order_unsure(tk) or tk in resting_sells():
         return
     spring = ltt_spring_on()
-    stopped = str(tr.get("exit_why") or "").startswith("stop")
-    if now - float(tr.get("exit_at") or 0) < (LTT["stop_retry_s"] if spring and stopped else LTT["retry_s"]):       # (spring) a refused stop looks again within seconds
+    mem = LTT_ST["stops"].get(tid) if spring else None            # this trade's stop memory (first stop read, last readable quote), if a stop is in progress
+    stopped = bool(mem) and str(tr.get("exit_why") or "").startswith("stop")
+    if now - float(tr.get("exit_at") or 0) < (LTT["stop_retry_s"] if stopped else LTT["retry_s"]):       # (spring) a refused stop looks again within seconds
         return
     b = book_depth(tk, max_age=LTT["book_age"] if spring else 5) or {}
     bid_c = round(b["bid"] * 100) if (b.get("bid") or 0) > 0 and b.get("ask") is not None and b["ask"] < 1 else None
@@ -63842,12 +63847,20 @@ def ltt_manage_held(tid, now):
     sc = leg_score({"ticker": tk, "side": "yes"}) or {}
     snap = [sc.get("me"), sc.get("opp")] if sc else None
     act, why = ltt_exit_decide(tr, bid_c, snap, now)
-    if spring and not (act == "sell" and why == "stop"):
-        LTT_ST["stops"].pop(tid, None)                          # the price is back over the stop line: the confirmation starts over
+    if spring and bid_c is not None and not (act == "sell" and why == "stop"):
+        LTT_ST["stops"].pop(tid, None)                          # a READABLE bid back over the stop line: the confirmation starts over (an unreadable read never clears it)
+        mem = None
+    if spring and bid_c is None and mem:
+        mem["reads"] = 0                                        # an unreadable or one-sided book confirms nothing, but the stop's clock (`first`) keeps running
+        if now - float(mem.get("first", now)) >= LTT["stop_wait_s"] and mem.get("bid") is not None:
+            act, why = "sell", "stop (book unreadable for %d s)" % int(LTT["stop_wait_s"])      # the 20 s rule holds even blind: the old plain IOC at the last bid read
+            bid_c, ask_c = int(mem["bid"]), None
     if act != "sell":
         return
     if spring and why == "stop":
-        go, why = ltt_stop_gate(LTT_ST["stops"].setdefault(tid, {}), bid_c, ask_c, float(tr["entry_c"]), now)
+        mem = LTT_ST["stops"].setdefault(tid, {})
+        mem["bid"] = bid_c                                      # the last readable quote, for the blind sale above
+        go, why = ltt_stop_gate(mem, bid_c, ask_c, float(tr["entry_c"]), now)
         if not go:
             return
     try:
@@ -63863,9 +63876,11 @@ def ltt_manage_held(tid, now):
         return
     ltt_set(tid, state="selling", sell_at=now, exit_at=now, exit_why=why, n0=tr.get("n0") or tr.get("filled"))          # the marker BEFORE the order
     ladder = spring and why.startswith("stop")
-    proceeds, avg_c = None, None
+    proceeds, avg_c, info = None, None, {}
     if ladder:
-        sold, err, proceeds, avg_c = ltt_exit_ladder(tk, n, bid_c, ask_c, float(tr["entry_c"]), int(tr.get("stop_tries") or 0))
+        sold, err, proceeds, avg_c, info = ltt_exit_ladder(tk, n, bid_c, ask_c, float(tr["entry_c"]), int(tr.get("stop_tries") or 0))
+        if info.get("recovered"):
+            LTT_ST["stops"].pop(tid, None)                      # the bid came back during the ladder: the stop starts over
     else:
         sold, err = sell_single_now(tk, "yes", n, bid_c / 100.0)
         refusal_take()
@@ -63875,7 +63890,8 @@ def ltt_manage_held(tid, now):
         return
     sold = min(int(math.floor(float(sold or 0) + 1e-9)), n)
     if sold < 1:
-        ltt_set(tid, state="held", stop_tries=int(tr.get("stop_tries") or 0) + int(ladder))      # a definite refusal: nothing sold, may look again after the retry wait
+        # a definite refusal: nothing sold, may look again after the retry wait. A ladder that stopped because the bid recovered is not a refusal.
+        ltt_set(tid, state="held", stop_tries=int(tr.get("stop_tries") or 0) + int(ladder and not info.get("recovered")))
         return
     p = bid_c / 100.0
     if proceeds is None:
@@ -63893,7 +63909,7 @@ def ltt_manage_held(tid, now):
                 extra["stop_post"] = None if not lp else round(float(lp["p"]), 4)
             except Exception:
                 extra["stop_post"] = None
-        ltt_set(tid, state="closed", pl=round(pl, 2), exit_c=bid_c, **extra)
+        ltt_set(tid, state="closed", pl=round(pl, 2), exit_c=info.get("bid_c") or bid_c, **extra)
         LTT_ST["stops"].pop(tid, None)
         _set_items(tr["day"], "real#lt", {tid: {"result": "won" if pl > 0 else "lost", "pl": round(pl, 2), "pl_acc": 0, "sold_at": int(now)}})
         ltt_tally_add(tr, pl)

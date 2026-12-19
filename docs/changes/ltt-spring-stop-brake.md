@@ -17,8 +17,8 @@ SHARED_KEYS, WATCHER_SYNCED, watcher SYNCED, watcher SET_KEYS, settings.js `tgl`
 - **Entry tightening**: a spread cap (`entry_spread_c`, 4c) in `ltt_signal_ok` and a fresher book (`book_age`, 3 s) for entries.
 - **Stop** (`ltt_stop_gate`, `ltt_exit_ladder`): the plain stop rule (bid at or under entry - 15c) still decides WHEN to look. Then a drop of 30c or more sells at once;
   otherwise `stop_need` (2) reads at least `stop_gap` (3.5 s) apart inside a `stop_spread_c` (5c) two-sided quote must agree, a wide or one-sided quote resets the
-  count, and a stop that has stood `stop_wait_s` (20 s) sells whatever the quote looks like (a guard that can wait forever loosens itself). A stale or unreadable
-  book means hold. The sale is a short IOC ladder: one try at the middle of the gap when it is 3c or wider, then a FRESH book; if the bid has climbed back over the
+  count, and a stop that has stood `stop_wait_s` (20 s) sells whatever the quote looks like (a guard that can wait forever loosens itself). An unreadable or one-sided book never clears the stop's memory (only a readable bid above the stop line does) and confirms nothing, but the stop's clock keeps
+  running: once it has stood 20 s and the book still cannot be read, the stop sells blind with one plain IOC at the last bid read (the old behaviour). The sale is a short IOC ladder: one try at the middle of the gap when it is 3c or wider, then a FRESH book; if the bid has climbed back over the
   stop line the rest stays held, else the rest sells at the fresh bid (stepping down at most 4c after earlier refused ladders). A refused stop looks again after
   `stop_retry_s` (6 s) instead of 30 s. Pause is re-read between steps and an unknown outcome (`check:`) stops the ladder and is never resent.
 - **No resting stop**: V2 refuses resting reduce-only orders and a resting sell would be a plain ask that can open a NO position, so every step is IOC.
@@ -30,9 +30,11 @@ SHARED_KEYS, WATCHER_SYNCED, watcher SYNCED, watcher SET_KEYS, settings.js `tgl`
   `stops_won`, `stops_saved_c`, and a "live stop regret" decision row is written with no amounts. `ltt_regret_summary` reads it for audits. Nothing trades on it.
   Closed stops also record `stop_bid_c`, `stop_level_c`, `stop_spread_c`, `exit_avg_c`, `stop_post` (live posterior if readable).
 
+Review notes: the brake can let the live share rise above the old sizing when the lifetime tally is negative but the recent 12-close / 3-day window is clean (intended recovery), and the 3% exploration floor means a small live share continues where the old code would have stopped.
+
 Known gap, not widened here: `ltt_evidence` scores E3 on hold-to-settlement (`settle_net_c`), but live trades apply the 15c stop the shadow record never priced in,
 and `live_entry_shadow` has no stop-path column. The regret record is the first data to judge that; a posterior-gated stop is a separate decision.
 
-Tests: `t_ltt_spring.py` (registration, brake, stop gate, ladder, cooldown, regret, mutants); the existing `t_live_entry_trade.py` and `t_ltt_sizing.py` still pass.
+Tests: `t_ltt_spring.py` (registration, brake, stop gate, ladder, cooldown, regret, an end-to-end `ltt_manage_held` section, a numeric sized-path section, and mutants that run the mutated functions); the existing `t_live_entry_trade.py` and `t_ltt_sizing.py` still pass.
 
 ROADMAP: none

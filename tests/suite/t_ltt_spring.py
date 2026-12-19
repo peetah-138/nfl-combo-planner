@@ -6,7 +6,9 @@
 #  D  the exit ladder (`ltt_exit_ladder`): IOC-only steps, passive first, aborts when the bid climbs back, refusal handling
 #  E  the cooldown (`ltt_cooldown_left`): after a stop-out (scaled with the loss) and after an unfilled takedown
 #  F  the stop regret record (`ltt_regret_pass`): saved vs hold-to-settlement, once, no dollar amounts in the log
-#  G  mutants (each must be caught)
+#  H  end-to-end `ltt_manage_held` (network stubbed): unreadable stretches, deep drop, refused ladder, check:, recovered bid, switch off
+#  I  the sized (non-floored) path's brake, numerically
+#  G  mutants (each must be caught, including the wiring mutants run through H's scenarios)
 import os, re, json, tempfile, traceback, importlib.util
 os.environ["COMBOWATCH_HOME"] = os.path.abspath("wahome")
 ok = lambda n, c, *why: print(("PASS " if c else "FAIL ") + n + ("" if c or not why else f" {why}"))
@@ -15,6 +17,7 @@ E.store_open(os.path.join(tempfile.mkdtemp(), "h.db")); E.HERE = tempfile.mkdtem
 ENG = open("wahome/engine.py", encoding="utf-8").read()
 NOW = 1_760_000_000.0
 STRAT = "E3_ask_30_50"
+HANDS = {"off": False}
 
 
 def section(name, fn):
@@ -135,7 +138,10 @@ class Sells:
 
 
 def D():
-    real = (E.sell_single_now, E.refusal_take, E.unread_take, E.book_depth, E.trading_paused)
+    real = (E.sell_single_now, E.refusal_take, E.unread_take, E.book_depth, E.trading_paused, E.hands_off, E.manual_selling)
+    E.hands_off = lambda t: HANDS["off"]
+    E.manual_selling = lambda t: False
+    HANDS["off"] = False
     E.refusal_take = lambda: None
     E.unread_take = lambda: None
     E.trading_paused = lambda: False
@@ -144,36 +150,42 @@ def D():
         bk = {"bid": 0.44, "ask": 0.47}
         E.book_depth = lambda tk, max_age=5: dict(bk)
         s = Sells([("fill", None)]); E.sell_single_now = s
-        sold, err, proc, avg = E.ltt_exit_ladder("T", 10, 44, 50, 60.0, 0)
+        sold, err, proc, avg, info = E.ltt_exit_ladder("T", 10, 44, 50, 60.0, 0)
         ok("D a wide gap tries the middle first, IOC through sell_single_now, and a fill ends it", sold == 10 and err is None and len(s.calls) == 1 and s.calls[0][3] == 0.47)
         ok("D the proceeds are priced at the limit, after fees", 4.5 < proc < 4.71, proc)
         s = Sells([("none", "Kalshi didn't take the order"), ("fill", None)]); E.sell_single_now = s
-        sold, err, proc, avg = E.ltt_exit_ladder("T", 10, 44, 50, 60.0, 0)
+        sold, err, proc, avg, info = E.ltt_exit_ladder("T", 10, 44, 50, 60.0, 0)
         ok("D a refused passive step falls back to the fresh bid", sold == 10 and len(s.calls) == 2 and s.calls[1][3] == 0.44)
         s = Sells([("none", "no"), ("none", "no")]); E.sell_single_now = s
-        sold, err, proc, avg = E.ltt_exit_ladder("T", 10, 44, 50, 60.0, 0)
+        sold, err, proc, avg, info = E.ltt_exit_ladder("T", 10, 44, 50, 60.0, 0)
         ok("D two refusals sell nothing and report it", sold == 0 and err and proc == 0.0)
         s = Sells([("none", "no"), ("fill", None)]); E.sell_single_now = s
         E.ltt_exit_ladder("T", 10, 44, 46, 60.0, 5)
         ok("D tight gap: no passive step; repeated refusals step down at most step_max_c", len(s.calls) == 1 and s.calls[0][3] == round((44 - E.LTT["step_max_c"]) / 100.0, 4))
         s = Sells([("part", 4), ("fill", None)]); E.sell_single_now = s
-        sold, err, proc, avg = E.ltt_exit_ladder("T", 10, 44, 50, 60.0, 0)
+        sold, err, proc, avg, info = E.ltt_exit_ladder("T", 10, 44, 50, 60.0, 0)
         ok("D a partial passive fill sells only the remainder next", sold == 10 and s.calls[1][2] == 6)
         s = Sells([("none", "check: Timeout")]); E.sell_single_now = s
-        sold, err, proc, avg = E.ltt_exit_ladder("T", 10, 44, 50, 60.0, 0)
+        sold, err, proc, avg, info = E.ltt_exit_ladder("T", 10, 44, 50, 60.0, 0)
         ok("D an unknown outcome stops the ladder at once (never resent)", len(s.calls) == 1 and str(err).startswith("check:"))
         bk.update(bid=0.50, ask=0.52)           # the bid climbs back over the stop line during the wait
         s = Sells([("none", "no")]); E.sell_single_now = s
-        sold, err, proc, avg = E.ltt_exit_ladder("T", 10, 44, 50, 60.0, 0)
-        ok("D if the bid climbs back over the stop line the rest is NOT sold", sold == 0 and len(s.calls) == 1)
+        sold, err, proc, avg, info = E.ltt_exit_ladder("T", 10, 44, 50, 60.0, 0)
+        ok("D if the bid climbs back over the stop line the rest is NOT sold", sold == 0 and len(s.calls) == 1 and info["recovered"] is True)
         bk.update(bid=0.44, ask=0.47)
         E.trading_paused = lambda: True
         s = Sells([("none", "no")]); E.sell_single_now = s
         E.ltt_exit_ladder("T", 10, 44, 50, 60.0, 0)
         ok("D Pause between steps stops the ladder", len(s.calls) == 1)
+        E.trading_paused = lambda: False
+        HANDS["off"] = True
+        s = Sells([("none", "no")]); E.sell_single_now = s
+        E.ltt_exit_ladder("T", 10, 44, 50, 60.0, 0)
+        ok("D a hands-off marker between steps stops the ladder", len(s.calls) == 1)
+        HANDS["off"] = False
         ok("D only IOC sells: the ladder never posts a resting order", "kalshi_send" not in func_src("ltt_exit_ladder") and "good_till_canceled" not in func_src("ltt_exit_ladder"))
     finally:
-        E.sell_single_now, E.refusal_take, E.unread_take, E.book_depth, E.trading_paused = real
+        E.sell_single_now, E.refusal_take, E.unread_take, E.book_depth, E.trading_paused, E.hands_off, E.manual_selling = real
         E.LTT["step_wait"] = 2.0
 
 
@@ -196,7 +208,6 @@ def E_():
     du["trades"]["v"] = dict(base, state="skipped", note="not filled", done_at=now - 5)
     ok("E repeated unfilled takedowns back off, never over unf_cap", lu < E.ltt_cooldown_left(du, "KXT-A", now)[0] <= E.LTT["unf_cap"])
     ok("E junk never raises", E.ltt_cooldown_left(None, "x", now) == (0.0, ""))
-    ok("E the cooldown never touches the exit path", "ltt_cooldown_left" not in func_src("ltt_manage_held"))
     ok("E the scan and the floors read it", "ltt_cooldown_left" in func_src("ltt_scan") and "ltt_cooldown_left" in func_src("ltt_floors"))
 
 
@@ -238,6 +249,158 @@ def F_():
         E.ltt_load, E.ltt_mut, E._market_results, E.log_decision = real
 
 
+# ---- end-to-end wiring of ltt_manage_held (the network stubbed): the real gate, ladder and state file together
+WIRE = {"tk": "KXWIRE-A", "book": None, "sells": None, "pos": 10}
+
+
+def wire_setup(plan=None, extra_trades=None):
+    settings(); E.LV_FLAGS.clear(); E.CFG.pop("ltt_spring_off", None)
+    E.LTT.update(file=os.path.join(tempfile.mkdtemp(), "lt.json"), step_wait=0)
+    E.LTT_ST["stops"].clear()
+    E.trading_paused = lambda: False
+    E.can_trade = lambda: True
+    E.acct_cooldown_left = lambda now=None: 0
+    E.hands_off = lambda t: False
+    E.manual_selling = lambda t: False
+    E.order_unsure = lambda t: False
+    E.resting_sells = lambda: set()
+    E.MINE.setdefault("selling", set()).clear()
+    E.leg_score = lambda l: {"me": 50, "opp": 48}
+    E.live_posterior = lambda *a, **k: None
+    E.refusal_take = lambda: None
+    E.unread_take = lambda: None
+    E.log_decision = lambda rec: None
+    E._set_items = lambda *a, **k: None
+    E.ltt_positions = lambda: {WIRE["tk"]: WIRE["pos"]}
+    E.book_depth = lambda tk, max_age=5: (dict(WIRE["book"]) if WIRE["book"] else None)
+    WIRE["sells"] = Sells(plan or [])
+    E.sell_single_now = WIRE["sells"]
+    tr = dict(id="w1", ticker=WIRE["tk"], game="G", league="nhl", strategy=STRAT, day="2025-10-09", state="held", filled=10, stake=6.9, entry_c=66.0,
+              held_at=NOW - 100, horizon_s=None, ref_c=None, hold_c=None, snap=[50, 48], posted_at=NOW - 200)
+    E.ltt_mut(lambda st: st["trades"].update(w1=tr, **(extra_trades or {})))
+
+
+def wtrade():
+    return E.ltt_load()["trades"]["w1"]
+
+
+def drive(fn, reads, step=5.0):
+    """One look every `step` seconds; `reads` is [(bid, ask) or None] per look. Returns the seconds after the first look at which the first sale went out (None = never)."""
+    t = NOW
+    for i, rd in enumerate(reads):
+        WIRE["book"] = None if rd is None else {"bid": rd[0] / 100.0, "ask": rd[1] / 100.0}
+        n0 = len(WIRE["sells"].calls)
+        fn("w1", t)
+        if len(WIRE["sells"].calls) > n0:
+            return t - NOW
+        t += step
+    return None
+
+
+def H():
+    fn = E.ltt_manage_held
+    WIDE = (48, 56)           # 8c apart: wide; the stop line is 66 - 15 = 51
+    wire_setup()
+    got = drive(fn, [WIDE, None, WIDE, None, WIDE, WIDE, WIDE])
+    ok("H a wide quote with unreadable reads between still sells within 25 s of the first stop read", got is not None and got <= 25, got)
+    ok("H ...and the trade is closed with the stop recorded", wtrade()["state"] == "closed" and str(wtrade().get("exit_why", "")).startswith("stop"))
+    wire_setup()
+    got = drive(fn, [WIDE, None, None, None, None, None, None, None])
+    ok("H unreadable from the second look on: the stop still sells blind at the last bid once it has stood 20 s", got is not None and 20 <= got <= 25 and WIRE["sells"].calls[0][3] <= 0.48, got)
+    wire_setup()
+    got = drive(fn, [WIDE, WIDE, WIDE])
+    ok("H a wide quote is NOT sold in the first seconds", got is None)
+    wire_setup()
+    got = drive(fn, [(30, 33)])
+    ok("H a 30c+ drop sells at once", got == 0.0)
+    wire_setup()
+    got = drive(fn, [(48, 50), (48, 50), (48, 50)], step=4.0)
+    ok("H two tight confirming reads sell", got is not None and got <= 8.0, got)
+    # a refused ladder looks again after 6 s, not before
+    wire_setup(plan=[("none", "refused"), ("none", "refused"), ("none", "refused"), ("none", "refused"), ("fill", None)])
+    t = NOW
+    WIRE["book"] = {"bid": 0.30, "ask": 0.33}
+    fn("w1", t); c1 = len(WIRE["sells"].calls)
+    fn("w1", t + 3); c2 = len(WIRE["sells"].calls)
+    fn("w1", t + 6.5); c3 = len(WIRE["sells"].calls)
+    ok("H a refused stop is not retried inside 6 s and is looked at again after it", c1 >= 1 and c2 == c1 and c3 > c2 and wtrade()["state"] in ("held", "closed"))
+    wire_setup(plan=[("none", "refused"), ("none", "refused")])
+    WIRE["book"] = {"bid": 0.30, "ask": 0.33}
+    fn("w1", NOW)
+    ok("H a refusal counts a stop try", int(wtrade().get("stop_tries") or 0) == 1 and wtrade()["state"] == "held")
+    # an unknown outcome is never resent
+    wire_setup(plan=[("none", "check: Timeout")])
+    WIRE["book"] = {"bid": 0.30, "ask": 0.33}
+    fn("w1", NOW)
+    n1 = len(WIRE["sells"].calls)
+    for k in range(1, 6):
+        fn("w1", NOW + 10 * k)
+    ok("H a check: outcome goes to 'check' and is never resent", wtrade()["state"] == "check" and len(WIRE["sells"].calls) == n1)
+    # the bid recovers during the ladder: nothing more is sold, no try is counted, the memory starts over
+    wire_setup(plan=[("none", "no")])
+    WIRE["book"] = {"bid": 0.44, "ask": 0.50}
+    real_bd = E.book_depth
+    calls = {"n": 0}
+
+    def bd(tk, max_age=5):
+        calls["n"] += 1
+        return {"bid": 0.44, "ask": 0.48} if calls["n"] <= 2 else {"bid": 0.60, "ask": 0.62}
+    E.book_depth = bd
+    fn("w1", NOW)               # a deep-ish 22c drop: sells at once on the first read? bid 44 is 22c under, not deep (30c), so it waits for a second read
+    fn("w1", NOW + 4)
+    E.book_depth = real_bd
+    ok("H a recovered bid above the stop line re-holds with no stop try counted", len(WIRE["sells"].calls) == 1 and wtrade()["state"] == "held" and int(wtrade().get("stop_tries") or 0) == 0 and "w1" not in E.LTT_ST["stops"])
+    # a readable bid above the line clears the stop memory; an unreadable read does not
+    wire_setup()
+    drive(fn, [WIDE])
+    ok("H the stop memory exists after a wide read", "w1" in E.LTT_ST["stops"])
+    drive(fn, [None])
+    ok("H an unreadable read keeps the stop's clock", "first" in E.LTT_ST["stops"].get("w1", {}))
+    WIRE["book"] = {"bid": 0.60, "ask": 0.62}
+    fn("w1", NOW + 50)
+    ok("H a readable bid above the stop line clears it", "w1" not in E.LTT_ST["stops"])
+    # the cooldown never blocks an exit
+    wire_setup(extra_trades={"o": dict(id="o", ticker=WIRE["tk"], league="nhl", strategy=STRAT, state="closed", exit_why="stop", exit_at=NOW - 30, pl=-3.0, stake=3.0)})
+    got = drive(fn, [(30, 33)])
+    ok("H a recent stop-out cooldown on the market never blocks an exit", got == 0.0)
+    # the exit price recorded is the ladder's fresh bid, and exit_why does not keep a stale 'stop' that shortens a later non-stop retry
+    wire_setup()
+    drive(fn, [(30, 33)])
+    ok("H the closed stop records its bid and the stop details", wtrade().get("exit_c") == 30 and wtrade().get("stop_level_c") == 51.0)
+    # the spring off = exactly the old one-try stop: first look sells at the bid with one IOC and no gate
+    settings({"ltt_spring_off": True}); E.LV_FLAGS.clear()
+    wire_setup()
+    settings({"ltt_spring_off": True}); E.LV_FLAGS.clear()
+    got = drive(fn, [WIDE])
+    ok("H switch off: the old one-try stop sells at the first look, one order, no gate", got == 0.0 and len(WIRE["sells"].calls) == 1 and WIRE["sells"].calls[0][3] == 0.48)
+    settings(); E.LV_FLAGS.clear()
+
+
+def I_():
+    """The sized (non-floored) path's use of the brake, numerically."""
+    ev = {"n": 40, "p": 0.6, "mean_c": 6.0, "games": 20, "refuted": False}
+    now = NOW
+    t8 = recent(*([-34.0] * 8))
+    s_old, k_old = E.ltt_scale(ev, t8, False, None, now)
+    s_new, k_new = E.ltt_scale(ev, t8, True, None, now)
+    ok("I with 8 stop-outs the old rule has not braked at all", k_old == 0)
+    ok("I with 8 stop-outs the spring brake is on, matching ltt_brake_k", abs(k_new - E.ltt_brake_k(t8, now)) < 1e-9 and k_new > 2.0)
+    ok("I the sized scale shrinks by about 2**k and never under hard_min", s_new < s_old and s_new >= E.SZ["hard_min"] - 1e-9)
+    s0, k0 = E.ltt_scale(ev, None, True, None, now)
+    ok("I no losses = no brake, same scale as without the spring", k0 == 0 and abs(s0 - E.ltt_scale(ev, None, False, None, now)[0]) < 1e-9)
+    f_new = E.ltt_slice(ev, t8, True, None, now)[0]
+    f_old = E.ltt_slice(ev, t8, False, None, now)[0]
+    ok("I the live share is smaller under the brake and still above zero", 0 < f_new < f_old)
+    big = recent(*([-34.0] * 12))
+    ok("I the sized share never reaches zero even at the cap", E.ltt_slice(ev, big, True, None, now)[0] >= E.SZ["slice_lo"] - 1e-9 or E.ltt_slice(ev, big, True, None, now)[0] > 0)
+    f_floor = E.ltt_fraction(ev, big, True, None, now)
+    ok("I the sizing-off share floors at explore_frac, not zero", f_floor >= E.LTT["explore_frac"] - 1e-9)
+    rec = recent(*([-34.0] * 8 + [60.0] * 6))
+    ok("I a recovering record relaxes the brake", E.ltt_scale(ev, rec, True, None, now)[1] < k_new)
+    pool = recent(*([-34.0] * 8))
+    ok("I a league with no losses of its own is braked by the pool on the sized path", E.ltt_scale(ev, {"n": 0, "wins": 0, "net_c": 0.0, "recent": []}, True, pool, now)[1] > 2.0)
+
+
 def G():
     now = NOW
     eight = recent(*([-34.0] * 8))
@@ -250,10 +413,63 @@ def G():
     ok("G mutant: wide quote counts as a read is caught", (lambda m: m is not None and (m({}, 44, 56, 60.0, NOW), m({"first": NOW, "reads": 1, "last": NOW}, 44, 56, 60.0, NOW + 4))[1][0] is True)(mutated("ltt_stop_gate", "or (ask_c - bid_c) > LTT[\"stop_spread_c\"] + 1e-9 or ask_c <= bid_c:", "or False:")))
     ok("G mutant: cooldown scaled flat is caught", (lambda m: m is not None and m({"trades": {"a": {"ticker": "K", "state": "closed", "exit_why": "stop", "exit_at": NOW - 60, "pl": -3.0, "stake": 3.0}}}, "K", NOW)[0] == m({"trades": {"a": {"ticker": "K", "state": "closed", "exit_why": "stop", "exit_at": NOW - 60, "pl": -0.3, "stake": 3.0}}}, "K", NOW)[0])(mutated("ltt_cooldown_left", "LTT[\"cd_per_loss\"] * share", "0")))
     ok("G mutant: unfilled takedown ignored is caught", (lambda m: m is not None and m({"trades": {"u": {"ticker": "K", "state": "skipped", "note": "not filled", "done_at": NOW - 5}}}, "K", NOW)[0] == 0.0)(mutated("ltt_cooldown_left", "elif st == \"skipped\" and", "elif False and")))
-    ok("G mutant: the stop is not gated in manage_held is caught", mutated("ltt_manage_held", "if spring and why == \"stop\":", "if False:") is not None and "ltt_stop_gate" in func_src("ltt_manage_held"))
-    ok("G manage_held uses the short retry only for a stop on spring", "stop_retry_s" in func_src("ltt_manage_held") and "retry_s" in func_src("ltt_manage_held"))
-    ok("G mutant: regret recorded twice is caught", mutated("ltt_regret_pass", "and t.get(\"held_result\") is None", "") is not None)
+
+    # the wiring mutants run the mutated function through the same scenarios
+    def run_wire(m, reads, **kw):
+        wire_setup(**kw)
+        return drive(m, reads)
+    WIDE = (48, 56)
+    m = mutated("ltt_manage_held", 'if spring and why == "stop":', "if False:")
+    ok("G mutant: the stop is not gated in manage_held is caught", m is not None and run_wire(m, [WIDE, WIDE, WIDE]) == 0.0)
+    m = mutated("ltt_manage_held", 'if spring and bid_c is not None and not (act == "sell" and why == "stop"):', 'if spring and not (act == "sell" and why == "stop"):')
+    ok("G mutant: an unreadable read wipes the stop memory is caught (the stop is held past 25 s)", m is not None and (run_wire(m, [WIDE, None, WIDE, None, None, None, None, None, None, None, None]) or 99) > 25)
+    m = mutated("ltt_manage_held", 'if now - float(mem.get("first", now)) >= LTT["stop_wait_s"] and mem.get("bid") is not None:', "if False:")
+    ok("G mutant: no blind sale after 20 s is caught", m is not None and run_wire(m, [WIDE, None, None, None, None, None, None, None, None]) is None)
+    m = mutated("ltt_manage_held", "int(ladder and not info.get(\"recovered\"))", "int(ladder)")
+    def recov(mm):
+        wire_setup(plan=[("none", "no")])
+        calls = {"n": 0}
+
+        def bd(tk, max_age=5):
+            calls["n"] += 1
+            return {"bid": 0.44, "ask": 0.48} if calls["n"] <= 2 else {"bid": 0.60, "ask": 0.62}
+        E.book_depth = bd
+        mm("w1", NOW); mm("w1", NOW + 4)
+        return int(wtrade().get("stop_tries") or 0)
+    ok("G mutant: a recovered ladder counts as a refusal is caught", m is not None and recov(E.ltt_manage_held) == 0 and recov(m) == 1)
+    m = mutated("ltt_manage_held", "LTT[\"stop_retry_s\"] if stopped else LTT[\"retry_s\"]", "LTT[\"retry_s\"]")
+    def retry6(mm):
+        wire_setup(plan=[("none", "r"), ("none", "r"), ("none", "r"), ("none", "r"), ("fill", None)])
+        WIRE["book"] = {"bid": 0.30, "ask": 0.33}
+        mm("w1", NOW); c1 = len(WIRE["sells"].calls); mm("w1", NOW + 7)
+        return len(WIRE["sells"].calls) > c1
+    ok("G mutant: the 6 s stop retry is replaced by 30 s is caught", m is not None and retry6(E.ltt_manage_held) and not retry6(m))
+    m = mutated("ltt_exit_ladder", "if bid_c > float(entry_c) - LTT[\"stop_c\"]:", "if False:")
+    def climb(mm):
+        wire_setup(plan=[("none", "no"), ("fill", None)])
+        E.book_depth = lambda tk, max_age=5: {"bid": 0.60, "ask": 0.62}
+        sold, err, pr, av, info = mm("T", 10, 44, 50, 60.0, 0)
+        return len(WIRE["sells"].calls)
+    ok("G mutant: the ladder does not re-check the bid is caught", m is not None and climb(E.ltt_exit_ladder) == 1 and climb(m) == 2)
+    # regret recorded twice
+    m = mutated("ltt_regret_pass", 'and t.get("held_result") is None', "")
+    real = (E.ltt_load, E.ltt_mut, E._market_results, E.log_decision)
+    try:
+        st = {"trades": {"a": dict(id="a", ticker="KXA", league="nhl", strategy=STRAT, state="closed", exit_why="stop", exit_at=NOW - 3600, pl=-1.5, stake=3.0, stake0=3.0, n0=5, filled=5)},
+              "tally": {}}
+        E.ltt_load = lambda: json.loads(json.dumps(st))
+        E.ltt_mut = lambda f: f(st)
+        E._market_results = lambda tks: {"KXA": "no"}
+        E.log_decision = lambda rec: None
+        r1 = m(NOW, force=True) if m else None
+        r2 = m(NOW, force=True) if m else None
+        st["trades"]["a"].pop("held_result"); st["trades"]["a"].pop("stop_saved_c", None); st["tally"].clear()
+        E.ltt_regret_pass(NOW, force=True)
+        r3 = E.ltt_regret_pass(NOW, force=True)
+        ok("G mutant: regret recorded twice is caught", m is not None and r1 == 1 and r2 == 1 and r3 == 0)
+    finally:
+        E.ltt_load, E.ltt_mut, E._market_results, E.log_decision = real
 
 
-for nm, fn in (("A", A), ("B", B), ("C", C), ("D", D), ("E", E_), ("F", F_), ("G", G)):
+for nm, fn in (("A", A), ("B", B), ("C", C), ("D", D), ("E", E_), ("F", F_), ("H", H), ("I", I_), ("G", G)):
     section(nm, fn)
