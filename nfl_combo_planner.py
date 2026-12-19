@@ -53,6 +53,7 @@ CFG = {
     "friend_auto_off": False,   # KILL SWITCH for the friend first-run wizard's Full auto start (MONEY): default False = the wizard may turn Full auto on, after the risk tick, on a fresh friend install, with the friend's own small limits. True, junk or an unreadable settings file = the wizard saves the limits but leaves Full auto OFF.
     "fast_score_off": False,      # KILL SWITCH for the fast feed spring (#1215; MONEY timing only). Default False = on: late, close and held games get live scores and order books read every 2.5-5 s instead of the normal pace. True, junk or an unreadable settings file = the old cadence everywhere. It changes no price, age limit, confirmation or gate.
     "cell_skip_off": False,   # KILL SWITCH for the cell skip (MONEY, skip-only): default False = Full auto leaves out a new bet from a league and bet-type cell (combo or single) whose own settled record after fees is clearly negative (20+ bets, a day-clustered one-sided 95% upper bound under -2%), apart from a small share that still goes through so the cell can recover. True, junk or an unreadable settings file = off = exactly the old behaviour.
+    "audit_trail_off": False,  # KILL SWITCH for the per-bet audit trail (record-only): default False = a row per bought bet (why, prices, checks passed, exit) is kept for the report; True, junk or an unreadable settings file = nothing is written. Nothing reads it to decide anything
     "combo_edge_off": False,  # KILL SWITCH for the combo edge (MONEY, skip-only): default False = Full auto leaves a pregame combo out when its price is a longshot under an adaptive floor or when it shows negative expected return after fees (modeled chance marked down by the settled hit rate) under an adaptive allowance, apart from a small share that still goes through so the evidence keeps arriving, and spaces combo buys a few per pass. True, junk or an unreadable settings file = off = exactly the old behaviour.
     "shared_pool_off": False,   # KILL SWITCH for the shared intelligence pool (default False = ON; True, junk or an unreadable settings file = OFF = nothing leaves this computer, nothing from the pool is used). On: anonymous counts per league and bet type plus public-market recorder ticks go to the pool, and a signed analysis pack comes back; the pack can only ADD league and bet-type cells to the cell skip (stricter, never a bigger or extra bet). Never shared: keys, balances, positions, stakes, identity, ids.
     "pool_analysis_off": False,   # KILL SWITCH for the nightly pool analysis job (default False = ON; True, junk or an unreadable settings file = OFF = no run, the pack on disk just ages out). It only runs on the ONE install flagged `pool_analysis_host`; the result is read back only through the cell skip, which can only add skips.
@@ -348,7 +349,7 @@ PRIMARY_SPORTS = ("nfl", "nba", "nhl", "ncaaf")        # on the sport picker; th
 def sport_rule(ticker, key, default):
     """A betting rule for the sport this pick is in (e.g. soccer's draw-aware thresholds)."""
     return (LEAGUES.get(ticker_sport(ticker)) or LG()).get(key, default)
-SHARED_KEYS = ("fast_score_off", "friend_auto_off", "fullslate", "look_ahead_off", "ltt_sizing_off", "ltt_spring_off", "pooled_gate_off", "hedge_share_off", "kalshi_key_id", "odds_key", "bankroll", "auto_cash", "cash_every", "ride", "tp_follow", "tp_auto", "tp_ladder", "watcher_code", "auto_sell", "auto_cap", "flex_sell", "flex_learn", "flex_backstop", "auto_hedge", "hedge_cap", "prefer_hedge", "size_auto", "notify_value", "notify_price", "notify_cash", "notify_news", "killer_mode", "maker_mode", "hub_ui", "refresh_secs", "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "panel_live", "line_model", "tp_v2", "panel_rank_dollars", "idea_bar_strict", "smart_buy_gate", "ideas_shown", "knobs_live", "learned_guards", "mkt_hold", "stop_loss_mode", "overlap_guard", "overlap_n", "overlap_pct", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "resting_take_profit", "resting_all_off", "hold_veto_live", "slate_manage_live", "refused_tol_off", "dd_split_gate", "dd_split_gate_off", "slate_feed_off", "slate_manage_live_off", "live_posterior_off", "live_cut_off", "sell_retry_spring_off", "bars_spring_off", "profit_line_off", "harvest_evidence_off", "single_nudge_off", "evidence_pacing_off", "cell_skip_off", "combo_edge_off", "balance_prio_off", "bal_share_off", "guard_merge_off", "guard_share_off", "shared_pool_off", "pool_analysis_off", "pool_analysis_host", "thin_edge_record_off", "crypto_rec_off", "altcrypto_rec_off", "xvenue_rec_off", "soccer_fwd_off", "combo_post_rec_off", "dbguard_off", "health_digest_off", "pool_panel_off")
+SHARED_KEYS = ("fast_score_off", "friend_auto_off", "fullslate", "look_ahead_off", "ltt_sizing_off", "ltt_spring_off", "pooled_gate_off", "hedge_share_off", "kalshi_key_id", "odds_key", "bankroll", "auto_cash", "cash_every", "ride", "tp_follow", "tp_auto", "tp_ladder", "watcher_code", "auto_sell", "auto_cap", "flex_sell", "flex_learn", "flex_backstop", "auto_hedge", "hedge_cap", "prefer_hedge", "size_auto", "notify_value", "notify_price", "notify_cash", "notify_news", "killer_mode", "maker_mode", "hub_ui", "refresh_secs", "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "panel_live", "line_model", "tp_v2", "panel_rank_dollars", "idea_bar_strict", "smart_buy_gate", "ideas_shown", "knobs_live", "learned_guards", "mkt_hold", "stop_loss_mode", "overlap_guard", "overlap_n", "overlap_pct", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "resting_take_profit", "resting_all_off", "hold_veto_live", "slate_manage_live", "refused_tol_off", "dd_split_gate", "dd_split_gate_off", "slate_feed_off", "slate_manage_live_off", "live_posterior_off", "live_cut_off", "sell_retry_spring_off", "bars_spring_off", "profit_line_off", "harvest_evidence_off", "single_nudge_off", "evidence_pacing_off", "cell_skip_off", "combo_edge_off", "audit_trail_off", "balance_prio_off", "bal_share_off", "guard_merge_off", "guard_share_off", "shared_pool_off", "pool_analysis_off", "pool_analysis_host", "thin_edge_record_off", "crypto_rec_off", "altcrypto_rec_off", "xvenue_rec_off", "soccer_fwd_off", "combo_post_rec_off", "dbguard_off", "health_digest_off", "pool_panel_off")
 
 
 def next_league():
@@ -14252,7 +14253,7 @@ def autosell_pass():
 # ---- the Raspberry Pi watcher (see watcher/combo_watcher.py) ----
 NTFY = "https://ntfy.sh"
 WATCHER_SYNCED = ("fast_score_off", "friend_auto_off", "hedge_share_off", "bankroll", "ride", "tp_follow", "tp_auto", "tp_ladder", "refresh_secs", "auto_sell", "auto_cap",
-                  "flex_sell", "flex_learn", "flex_backstop", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "fullslate", "look_ahead_off", "ltt_sizing_off", "ltt_spring_off", "pooled_gate_off", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "resting_take_profit", "resting_all_off", "hold_veto_live", "slate_manage_live", "refused_tol_off", "dd_split_gate", "dd_split_gate_off", "slate_feed_off", "slate_manage_live_off", "live_posterior_off", "live_cut_off", "sell_retry_spring_off", "bars_spring_off", "profit_line_off", "harvest_evidence_off", "single_nudge_off", "evidence_pacing_off", "cell_skip_off", "combo_edge_off", "balance_prio_off", "bal_share_off", "guard_merge_off", "guard_share_off", "shared_pool_off", "pool_analysis_off", "pool_analysis_host", "thin_edge_record_off", "crypto_rec_off", "altcrypto_rec_off", "xvenue_rec_off", "soccer_fwd_off", "combo_post_rec_off", "dbguard_off", "health_digest_off", "pool_panel_off", "learned_guards", "mkt_hold",
+                  "flex_sell", "flex_learn", "flex_backstop", "sell_more_cheap", "sell_more_loss", "sell_more_cap", "real_offer_ask", "loss_cut_default", "loss_cut_state", "fullslate", "look_ahead_off", "ltt_sizing_off", "ltt_spring_off", "pooled_gate_off", "chooser_shadow", "chooser_offer_probe", "slate_alloc", "hold_veto", "slate_manage", "chooser_live", "chooser_cuthedge", "chooser_ask_nominate", "chooser_doubledown", "chooser_graduated", "slate_feed", "ride_auto", "live_recorder", "live_recorder_ws", "live_entry_shadow", "live_entry_trade", "resting_take_profit", "resting_all_off", "hold_veto_live", "slate_manage_live", "refused_tol_off", "dd_split_gate", "dd_split_gate_off", "slate_feed_off", "slate_manage_live_off", "live_posterior_off", "live_cut_off", "sell_retry_spring_off", "bars_spring_off", "profit_line_off", "harvest_evidence_off", "single_nudge_off", "evidence_pacing_off", "cell_skip_off", "combo_edge_off", "audit_trail_off", "balance_prio_off", "bal_share_off", "guard_merge_off", "guard_share_off", "shared_pool_off", "pool_analysis_off", "pool_analysis_host", "thin_edge_record_off", "crypto_rec_off", "altcrypto_rec_off", "xvenue_rec_off", "soccer_fwd_off", "combo_post_rec_off", "dbguard_off", "health_digest_off", "pool_panel_off", "learned_guards", "mkt_hold",
                   "auto_hedge", "hedge_cap", "prefer_hedge", "notify_value", "notify_price", "notify_cash", "notify_news",
                   "killer_mode", "maker_mode", "accept_pct", "size_min", "size_max", "budget", "include_live", "live_min",
                   "take_profit", "lock_trail", "stop_loss", "smart_sell", "panel_budget", "panel_live", "line_model",
@@ -18770,6 +18771,7 @@ def settings_page(all_games, days, counts):
                         + switch("fast_score_off", "Turn OFF the fast live feed (otherwise scores and Kalshi prices are read every 2.5 to 5 seconds in the last minutes of a close game and for games where you hold a bet; turned off, the normal pace is back. It never changes a price, a limit or a safety check)")
                         + switch("cell_skip_off", "Turn OFF skipping losing bet types (otherwise Full auto leaves out new bets from a league and bet type, such as NBA combos, whose own settled record after fees is clearly negative; a small share still goes through so it can recover)")
                         + switch("combo_edge_off", "Turn OFF the combo edge brakes (otherwise Full auto skips a cheap longshot combo and a combo that is expected to lose money after fees, apart from a small share that still goes through so it can learn, and spaces its combo buys a few at a time)")
+                        + switch("audit_trail_off", "Turn OFF the per-bet audit trail (otherwise each bought bet is written down once with why it was bought, the prices and checks at the time and how it ended, for a read-only report; it never decides, buys, sells or sizes anything)")
                         + switch("balance_prio_off", "Turn OFF Kalshi rate-limit priority for buying (otherwise the balance for sizing is read with one request, retried within the minute, and the background recorders step aside while a balance, order or sell read goes out; turned off, the old reading and pacing are back. It never changes a size, a cap or a limit)")
                         + switch("bal_share_off", "Turn OFF sharing one Kalshi account read between the two copies of the app (otherwise a background read reuses the other copy's read while no money has moved, and the open-bet check may use the balance read for sizing when it is under two minutes old; turned off, each copy reads for itself as before. It never changes a size, a cap or a limit)")
                         + switch("guard_share_off", "Turn OFF sharing the live loop's account read with the other copy (otherwise the sell-side loop's fresh read of your account is also used by the copy that sizes panel bets and checks spending caps, when it is a few seconds old and nothing was bought or sold since, so that copy sends fewer requests to Kalshi and is less often told to slow down; turned off, each copy reads for itself as before. It never uses a read from before a buy or sale, never changes a size, a cap or a limit, and Pause still stops everything)")
@@ -24710,7 +24712,8 @@ def _cand(kind, code, legs, chance, ret, why, **extra):
     pre = [k for k in (_kick_ts(l) for l in legs if not l.get("live")) if k]
     out = dict({"id": kind + ":" + "+".join(sorted(l["ticker"] for l in legs)), "kind": kind, "code": code,
                 "icon": (LEAGUES.get(code) or SPORTS.get(code) or {}).get("icon", ""),
-                "legs": [{k: l.get(k) for k in ("ticker", "event", "pick", "p", "fair", "game", "vs", "me", "sharp_line")} for l in legs],
+                "legs": [dict({k: l.get(k) for k in ("ticker", "event", "pick", "p", "fair", "game", "vs", "me", "sharp_line")},
+                              **({"fair_book": l["fair_book"]} if l.get("fair_book") is not None else {})) for l in legs],   # the books' devigged chance, kept for the audit trail
                 "league": league_tag(code, legs[0]["ticker"] if legs else ""),
                 "chance": round(chance, 4), "ret": round(ret, 4), "why": why,
                 "kick": min(kicks) if kicks else None, "last": max(kicks) if kicks else None}, **extra)
@@ -28642,6 +28645,293 @@ def timing_log_pass(now=None, log=console_note):
         except Exception:
             pass
         return 0
+
+
+# ---- (audit trail) per-bet audit trail. RECORD ONLY: one flat row per bought panel bet (real, paper and lab; the combo, the single, the
+# full-slate, the double-down and the live-entry modes), written by the watcher AFTER the panel pass (never on a buy path, never before an
+# order, outside the odds lock), so a later look can ask "why did we make this bet, what did the books and Kalshi think, which checks it
+# passed, and how did it end" by kind and by exploration share. A row is written when a bet is first seen bought (the filters are re-judged
+# then with the same pure functions the buy path used: the answer is what they say a few minutes after the buy, not a stored decision) and
+# only its outcome columns (exit, exit price, what holding would have paid, result) are refreshed afterwards. The book is the cached Kalshi
+# book (a peek, never a request) and is kept only when it was read within AUDIT["book_age"] seconds of the buy; the column book_lag says how
+# far. Prices are cents per contract; no dollar balance, stake, key or identity is stored. Nothing decides from this table: no buy, sale,
+# size, gate or learner reads it (t_audit_trail.py scans the engine for that). Switch `audit_trail_off` (default False = on; True, junk or an
+# unreadable settings file = off). Writes are best effort: every failure is swallowed. Storage is bounded: at most AUDIT["batch"] new rows a
+# pass; rows older than AUDIT["keep"] or beyond AUDIT["max_rows"] are trimmed hourly.
+AUDIT = {"keep": 180 * 86400, "max_rows": 20000, "batch": 150, "days": 10, "trim_every": 3600, "book_age": 300, "why": 400}
+AUDIT_RUN = {"trim": 0.0}
+AUDIT_KINDS = ("combo", "single", "fullslate", "doubledown", "live_entry")
+AUDIT_COLS = ("key", "ts", "upd", "mode", "day", "kind", "league", "legs_n", "origin", "why", "bought_at", "paid_c", "bid", "ask", "spread",
+              "book_lag", "p_model", "p_consensus", "p_kalshi", "p_mid", "f_edge", "f_cell", "f_clv", "f_ltt", "explore",
+              "exit", "exit_c", "held_c", "regret_c", "result", "net_c")
+AUDIT_OUT = ("exit", "exit_c", "held_c", "regret_c", "result", "net_c")     # the columns a later pass refreshes
+
+
+def audit_trail_on():
+    """True when the audit trail may write. Kill switch `audit_trail_off`: True/junk/unreadable = off."""
+    try:
+        return kill_allows("audit_trail_off") is True
+    except Exception:
+        return False
+
+
+def _audit_table():
+    store_x("create table if not exists audit_trail(key text primary key, ts real, upd real, mode text, day text, kind text, league text, "
+            "legs_n int, origin text, why text, bought_at real, paid_c real, bid real, ask real, spread real, book_lag real, p_model real, "
+            "p_consensus real, p_kalshi real, p_mid real, f_edge text, f_cell text, f_clv text, f_ltt text, explore int, exit text, "
+            "exit_c real, held_c real, regret_c real, result text, net_c real)")
+    store_x("create index if not exists audit_trail_ts on audit_trail(ts)")
+
+
+def _audit_num(v):
+    """A finite float, else None."""
+    try:
+        v = float(v)
+    except (TypeError, ValueError):
+        return None
+    return v if math.isfinite(v) else None
+
+
+def _audit_kind(mode, c):
+    """The bet's kind: combo, single, fullslate, doubledown or live_entry (its panel mode or its marks say which)."""
+    m, o = str(mode or ""), str(c.get("origin") or "")
+    if m.endswith("#fs") or o == "fullslate" or c.get("fullslate"):
+        return "fullslate"
+    if m.endswith("#dd") or o == "doubledown" or c.get("doubledown"):
+        return "doubledown"
+    if m.endswith("#lt") or o == "livetrade":
+        return "live_entry"
+    return "combo" if c.get("kind") == "combo" else "single"
+
+
+def _audit_paid_c(c):
+    """Cents paid per contract (a combo: its stake over what it pays; a single: its price), else None."""
+    if c.get("kind") == "combo":
+        pays, stake = _audit_num(c.get("pays")), _audit_num(c.get("stake"))
+        v = stake / pays if pays and stake is not None else None
+    else:
+        v = _audit_num(c.get("paid") or c.get("price"))
+    return round(100.0 * v, 3) if v and 0 < v <= 1.5 else None
+
+
+def _audit_book(c, bought_at):
+    """(bid, ask, spread, mid, lag) in dollars from the cached order books, no request. A single: its own book. A combo: the widest leg spread and the
+    product of the leg mids (bid and ask stay empty). A book is used only when read within AUDIT["book_age"] seconds of the buy. All None when absent."""
+    none = (None, None, None, None, None)
+    try:
+        bt = _audit_num(bought_at)
+        legs = [l for l in (c.get("legs") or []) if isinstance(l, dict) and l.get("ticker")]
+        got = []
+        for l in legs:
+            hit = BOOK_DEPTH.get(l["ticker"])
+            if not hit or bt is None or abs(hit[0] - bt) > AUDIT["book_age"]:
+                got.append(None)
+            else:
+                got.append((hit[0] - bt, hit[1]))
+        if not got or any(g is None for g in got):
+            return none
+        mids = []
+        for _lag, b in got:
+            bid, ask = _audit_num(b.get("bid")), _audit_num(b.get("ask"))
+            mids.append((bid + ask) / 2 if bid is not None and ask is not None else None)
+        mid = math.prod(mids) if all(m is not None for m in mids) else None
+        sp = [_audit_num(b.get("spread")) for _lag, b in got]
+        spread = max(sp) if sp and all(x is not None for x in sp) else None
+        lag = max(abs(g[0]) for g in got)
+        if len(legs) == 1:
+            b = got[0][1]
+            return _audit_num(b.get("bid")), _audit_num(b.get("ask")), spread, mid, round(got[0][0], 1)
+        return None, None, spread, mid, round(lag, 1)
+    except Exception:
+        return none
+
+
+def _audit_edge(c, bought_at):
+    """(state, explore) for the combo edge: 'exempt' (not a pregame combo), 'off', 'pass', 'through-longshot' / 'through-bar' (it would have been held
+    and is in the small share that goes through), 'unreadable'. A pure re-judgement with the same functions the buy path used."""
+    try:
+        if ce_exempt(c):
+            return "exempt", 0
+        if not combo_edge_on():
+            return "off", 0
+        bucket, _h = timing_bucket(c.get("kick"), bought_at, False)
+        if bucket == "live":
+            return "exempt", 0
+        chance, pct = float(c["chance"]), float(c["pct"])
+        if not (math.isfinite(chance) and math.isfinite(pct) and 0 < chance < 1 and pct > 0):
+            return "unreadable", 0
+        p = chance / pct
+        tab = ce_table()
+        floor = tab["floor"] if tab else CEDGE["ls_start"]
+        if p < floor - 1e-12:
+            return ("through-longshot", 1) if ce_through(c, "longshot") else ("held-longshot", 0)
+        g = ce_group(len(c.get("legs") or []))
+        need = ce_required_pct(p, tab["allow"][g] if tab else CEDGE["a_prior"], tab["cal"] if tab else CEDGE["cal_prior"])
+        if pct < need - 1e-12:
+            return ("through-bar", 1) if ce_through(c, "bar") else ("held-bar", 0)
+        return "pass", 0
+    except Exception:
+        return "unreadable", 0
+
+
+def _audit_cell(c):
+    """(state, explore) for the cell skip: 'off', 'clear' (its cell is not skipped), 'through' (a skipped cell's share that goes through)."""
+    try:
+        typ = CELL["kinds"].get(c.get("kind"))
+        if not cell_skip_on():
+            return "off", 0
+        if not typ:
+            return "clear", 0
+        tks = [l.get("ticker") for l in c.get("legs") or [] if l.get("ticker")]
+        lg = bet_key(tks) if tks else "mix"
+        if (typ, lg) not in (cell_table() or {}):
+            return "clear", 0
+        return ("through", 1) if cell_through(typ, lg, cell_bet_key(c)) else ("held", 0)
+    except Exception:
+        return "unreadable", 0
+
+
+def _audit_clv(c, bought_at):
+    """'vetoed-window' when the CLV veto is skipping this buy's window right now (read from its cache, nothing is recomputed), else 'clear'."""
+    try:
+        bucket, _h = timing_bucket(c.get("kick"), bought_at, bool(c.get("live")))
+        return "vetoed-window" if bucket in set(CLV_RUN.get("val") or ()) else "clear"
+    except Exception:
+        return "unreadable"
+
+
+def _audit_ltt(c):
+    """The live-entry brake from the live tally of its league and strategy family: 'k=<halvings> n=<closed trades>', else None."""
+    try:
+        w = str(c.get("why") or "")
+        fam = "E2" if "sharp price move" in w else "E4" if "game model" in w else "E3"
+        tally = ltt_load().get("tally") or {}
+        lg = {str(c.get("league") or ""), str(canon_league(c.get("league")) or "")}
+        for key, t in sorted(tally.items()):
+            lgk, _, strat = str(key).partition("|")
+            if strat.startswith(fam) and lgk in lg and isinstance(t, dict):
+                tn = max(0, int(t.get("n", 0)))
+                k = min(3, tn // LTT["back_n"]) if (tn >= LTT["back_n"] and float(t.get("net_c", 0.0)) < 0) else 0
+                return f"k={k} n={tn}"
+        return None
+    except Exception:
+        return None
+
+
+def _audit_exit(c, sell, paid_c):
+    """(exit, exit_c, held_c, regret_c, result, net_c): how the bet ended. exit = settle (held to the end), sold, stop (a loss cut), hedged, or open.
+    Prices are cents per contract. regret_c = what holding would have paid minus what the sale paid (needs the sale's backfilled outcome)."""
+    res = c.get("result")
+    if isinstance(sell, dict) and sell.get("result") in ("sold", "hedged"):
+        n = (_audit_num(sell.get("pays")) or 0) * (_audit_num(sell.get("frac")) or 1.0)
+        offer = _audit_num(sell.get("offer"))
+        ex_c = round(100.0 * offer / n, 3) if n > 0 and offer is not None else None
+        held = _audit_num(sell.get("held"))
+        held_c = round(100.0 * held / n, 3) if n > 0 and held is not None else None
+        why = str(sell.get("why") or "").lower()
+        kind = "hedged" if sell.get("result") == "hedged" else "stop" if (why in ("cut loss", "chooser cut") or "stop" in why) else "sold"
+        return (kind, ex_c, held_c, round(held_c - ex_c, 3) if held_c is not None and ex_c is not None else None, res,
+                round(ex_c - paid_c, 3) if ex_c is not None and paid_c is not None else None)
+    if res in ("won", "lost"):
+        return "settle", None, None, None, res, (round((100.0 if res == "won" else 0.0) - paid_c, 3) if paid_c is not None else None)
+    return "open", None, None, None, res, None
+
+
+def audit_row(mode, day, c, sell=None, now=None):
+    """The flat audit row for one panel item (pure apart from cache peeks: no request, no write). None for an item that was not bought."""
+    if not isinstance(c, dict) or c.get("state") not in ("bought", "paper") or not c.get("id"):
+        return None
+    now = time.time() if now is None else now
+    at = c.get("bought_at") or c.get("at")
+    kind = _audit_kind(mode, c)
+    paid_c = _audit_paid_c(c)
+    legs = [l for l in (c.get("legs") or []) if isinstance(l, dict)]
+    prod = lambda key: (math.prod(float(l[key]) for l in legs) if legs and all(_audit_num(l.get(key)) for l in legs) else None)
+    bid, ask, spread, mid, lag = _audit_book(c, at)
+    edge, ex1 = _audit_edge(c, at) if kind == "combo" else ("exempt", 0)
+    cell, ex2 = _audit_cell(c) if kind in ("combo", "single") else ("off", 0)
+    why = c.get("why")
+    why = " | ".join(str(x) for x in why) if isinstance(why, (list, tuple)) else str(why or "")
+    row = {"key": f"{mode}|{day}|{c['id']}", "ts": now, "upd": now, "mode": str(mode).split("#")[0], "day": day, "kind": kind,
+           "league": canon_league(c.get("league") or (league_key(legs[0].get("ticker")) if legs else None)), "legs_n": len(legs),
+           "origin": c.get("origin"), "why": why[:AUDIT["why"]], "bought_at": _audit_num(at), "paid_c": paid_c, "bid": bid, "ask": ask,
+           "spread": spread, "book_lag": lag, "p_model": _audit_num(c.get("chance")), "p_consensus": prod("fair_book"), "p_kalshi": prod("p"),
+           "p_mid": mid, "f_edge": edge, "f_cell": cell, "f_clv": _audit_clv(c, at) if kind in ("combo", "single") else "exempt",
+           "f_ltt": _audit_ltt(c) if kind == "live_entry" else None, "explore": 1 if (ex1 or ex2) else 0}
+    for k, v in zip(AUDIT_OUT, _audit_exit(c, sell, paid_c)):
+        row[k] = v
+    return row
+
+
+def _audit_trim(now):
+    """At most hourly: drop rows past AUDIT["keep"], then anything beyond the newest AUDIT["max_rows"]."""
+    if now - AUDIT_RUN["trim"] < AUDIT["trim_every"]:
+        return
+    AUDIT_RUN["trim"] = now
+    store_x("delete from audit_trail where ts < ?", (now - AUDIT["keep"],))
+    store_x("delete from audit_trail where key in (select key from audit_trail order by ts desc limit -1 offset ?)", (AUDIT["max_rows"],))
+
+
+def audit_trail_pass(now=None, log=console_note):
+    """Write the audit rows for bets first seen bought in the last AUDIT["days"] days, and refresh the outcome of the ones already written.
+    Returns rows written or refreshed. Never raises, never reads a price from the network."""
+    try:
+        if not STORE.get("db") or not audit_trail_on():
+            return 0
+        now = time.time() if now is None else now
+        _panel_table()
+        _audit_table()
+        since = (dt.datetime.now(PACIFIC).date() - dt.timedelta(days=AUDIT["days"])).isoformat()
+        items = []
+        for r in store_rows("select day, mode, body from panel where (mode in ('real','paper','lab') or mode like 'real#%') and day >= ?", (since,)):
+            try:
+                items += [(r["mode"], r["day"], c) for c in json.loads(r["body"]).get("items", [])]
+            except (ValueError, AttributeError, TypeError):
+                continue
+        items = [x for x in items if isinstance(x[2], dict) and x[2].get("state") in ("bought", "paper") and x[2].get("id")]
+        if not items:
+            _audit_trim(now)
+            return 0
+        tks = sorted({t for _m, _d, c in items for t in [_panel_ticker(c)] if t})
+        sells = {}
+        try:
+            for i in range(0, len(tks), 400):
+                part = tks[i:i + 400]
+                for r in store_rows("select ticker, result, why, offer, pays, frac, held, ts from sell_log where result in ('sold','hedged') "
+                                    "and ticker in (" + ",".join("?" * len(part)) + ") order by ts", tuple(part)):
+                    sells[r["ticker"]] = r                      # the latest sale of a ticker stands
+        except Exception:
+            sells = {}
+        have = {r["key"]: tuple(r[k] for k in AUDIT_OUT) for r in
+                store_rows("select key, " + ",".join(AUDIT_OUT) + " from audit_trail where ts >= ?", (now - AUDIT["keep"],))}
+        wrote = new = 0
+        for mode, day, c in items:
+            key = f"{mode}|{day}|{c['id']}"
+            sell = sells.get(_panel_ticker(c))
+            if key in have:
+                out = _audit_exit(c, sell, _audit_paid_c(c))
+                if out == have[key] or wrote >= AUDIT["batch"] * 4:
+                    continue
+                store_x("update audit_trail set upd=?," + ",".join(f"{k}=?" for k in AUDIT_OUT) + " where key=?", (now,) + tuple(out) + (key,))
+                wrote += 1
+                continue
+            if new >= AUDIT["batch"]:
+                continue
+            row = audit_row(mode, day, c, sell, now)
+            if row:
+                store_x("insert or ignore into audit_trail(" + ",".join(AUDIT_COLS) + ") values(" + ",".join("?" * len(AUDIT_COLS)) + ")",
+                        tuple(row[k] for k in AUDIT_COLS))
+                new += 1
+                wrote += 1
+        _audit_trim(now)
+        return wrote
+    except Exception as err:
+        try:
+            log(f"audit trail: {type(err).__name__}: {err}")
+        except Exception:
+            pass
+        return 0
+# ---- end (audit trail)
 
 
 PANEL_FILL_TOL = (0.10, 0.03)   # a ledger row is this panel bet's own when its cost is within max($0.10, 3%) of it
