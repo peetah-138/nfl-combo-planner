@@ -418,6 +418,15 @@ def H():
     settings({"ltt_spring_off": True}); E.LV_FLAGS.clear()
     got = drive(fn, [WIDE])
     ok("H switch off: the old one-try stop sells at the first look, one order, no gate", got == 0.0 and len(WIRE["sells"].calls) == 1 and WIRE["sells"].calls[0][3] == 0.48)
+    # switch off: a stop retry waits the old 30 s, not the 6 s of the spring
+    wire_setup(plan=[("fill", None)])
+    settings({"ltt_spring_off": True}); E.LV_FLAGS.clear()
+    E.ltt_mut(lambda st: st["trades"]["w1"].update(exit_why="stop", exit_at=NOW))
+    WIRE["book"] = {"bid": 0.30, "ask": 0.33}
+    fn("w1", NOW + 10)
+    waited = len(WIRE["sells"].calls) == 0
+    fn("w1", NOW + 31)
+    ok("H switch off: a stop retry waits 30 s, not 6 s", waited and len(WIRE["sells"].calls) == 1)
     settings(); E.LV_FLAGS.clear()
 
 

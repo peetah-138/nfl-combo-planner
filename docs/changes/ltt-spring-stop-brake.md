@@ -39,3 +39,5 @@ and `live_entry_shadow` has no stop-path column. The regret record is the first 
 Tests: `t_ltt_spring.py` (registration, brake, stop gate, ladder, cooldown, regret, an end-to-end `ltt_manage_held` section, a numeric sized-path section, and mutants that run the mutated functions); the existing `t_live_entry_trade.py` and `t_ltt_sizing.py` still pass.
 
 ROADMAP: none
+
+Note: the 6 s retry follows the trade's recorded `exit_why`, so while it still reads "stop" a non-stop exit (horizon, retrace, state event) may also go out at +6 s instead of +30 s; that is harmless (it is one more look, never a second order while one is working).
